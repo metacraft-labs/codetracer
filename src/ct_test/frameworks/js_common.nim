@@ -1,6 +1,8 @@
 import std/[
   algorithm, json, options, os, osproc, sequtils, strutils, tables, times
 ]
+import ../../common/tool_lookup
+import ../recorder_location
 
 import ../contracts
 import ../discovery
@@ -431,11 +433,30 @@ proc event(
     diagnostic: none(TestDiagnostic))
 
 proc executableAvailable(name: string): bool =
-  findExe(name).len > 0
+  findTool(name, batchFiles = true).len > 0
 
 const JsRecorderRepo = "codetracer-js-recorder"
 
-proc jsRecorderCommandPrefix(workspaceRoot: string): seq[string] =
+proc isRecorderCliFile(configured: string): bool =
+  ## The recorder's CLI file, which its build does not make executable: node
+  ## runs it.
+  configured.endsWith(".js") and configured.isFullyQualified and
+    fileExists(configured)
+
+proc jsRecorderProblem*(): string =
+  ## Why ``jsRecorderCommandPrefix`` has no recorder.
+  if getEnv("CODETRACER_JS_RECORDER_PATH").isRecorderCliFile and
+      not executableAvailable("node"):
+    # The words of `ct record` (``recorder_dispatch.missingRecorderMessage``).
+    "the JavaScript runtime `node` was not found. " &
+      "Install Node.js and put `node` on PATH"
+  else:
+    "codetracer-js-recorder is required for node:test recording. " &
+      "Set CODETRACER_JS_RECORDER_PATH, put codetracer-js-recorder on " &
+      "PATH, or install it beside ct. A recorder in or beside the " &
+      "workspace under test is not used"
+
+proc jsRecorderCommandPrefix*(): seq[string] =
   ## Resolve the argv prefix that invokes the JavaScript recorder, in strict
   ## precedence order:
   ##
@@ -448,32 +469,31 @@ proc jsRecorderCommandPrefix(workspaceRoot: string): seq[string] =
   ##    sibling's ``node_modules/.bin``. That directory only exists when ``npm
   ##    install`` could write it, which it cannot when ``node_modules`` comes
   ##    from a read-only Nix derivation; the script warns loudly in that case.
-  ## 3. The recorder checkout inside ``workspaceRoot``, run through ``node``.
-  ##    This is what makes the recorder reachable in the configuration step 2
-  ##    cannot cover — the caller names the workspace that contains it.
+  ## 3. The one installed beside ``ct``, and for a ``ct`` built in its own
+  ##    development tree the checkout beside that tree, run through ``node``
+  ##    (``recorder_location``).
   ##
-  ## ``workspaceRoot`` is ``TestScope.projectRoot``, which
-  ## ``run_orchestration.scopeForItem`` sets to the workspace root the caller
-  ## named. Step 3 used to start from ``getCurrentDir().parentDir`` instead, so
-  ## whether a trace could be recorded at all — and by *which* repository's
-  ## recorder — depended on the directory the shell happened to be in. Measured
-  ## with one workspace, one binary and one environment, only the cwd differing:
-  ## the workspace's own recorder from a directory beside it, a flat refusal
-  ## from ``$HOME``, and an unrelated checkout's recorder from a third
-  ## directory. See ``workspace_scope.siblingRepoInWorkspace``.
+  ## The workspace under test is not asked: a recorder checkout in or beside a
+  ## project does not record it.
   let configured = getEnv("CODETRACER_JS_RECORDER_PATH", "")
+  if configured.isRecorderCliFile:
+    return if executableAvailable("node"): @["node", configured] else: @[]
   if configured.len > 0:
-    return @[configured]
+    let named = configuredTool("CODETRACER_JS_RECORDER_PATH", configured,
+                               batchFiles = true)
+    return if named.len > 0: @[named] else: @[]
 
-  let onPath = findExe(JsRecorderRepo)
+  let onPath = findTool(JsRecorderRepo, batchFiles = true)
   if onPath.len > 0:
     return @[onPath]
 
-  let repo = siblingRepoInWorkspace(workspaceRoot, JsRecorderRepo)
-  if repo.len > 0:
-    let siblingCli = repo / "packages" / "cli" / "dist" / "index.js"
-    if fileExists(siblingCli) and executableAvailable("node"):
-      return @["node", siblingCli]
+  let beside = recorderBesideCt(JsRecorderRepo)
+  if beside.len > 0:
+    return @[beside]
+  let developed = developmentRecorder(
+    JsRecorderRepo / "packages" / "cli" / "dist" / "index.js")
+  if developed.len > 0 and executableAvailable("node"):
+    return @["node", developed]
 
   @[]
 
@@ -773,7 +793,7 @@ proc runNodeTestCommand*(providerId: string; scope: TestScope): ProviderResult[
       event(tekRunStarted, providerId, runId, testId, message = command),
       event(tekTestStarted, providerId, runId, testId, message = scope.selector)
     ]
-    let result = execCapturedShell(command, cwd = scope.projectRoot)
+    let result = execCaptured(args, cwd = scope.projectRoot)
     if result.output.len > 0:
       events.add event(tekOutput, providerId, runId, testId,
           output = result.output)
@@ -895,16 +915,10 @@ proc recordNodeTestCommand*(providerId: string;
             scope.file)],
         value: @[])
 
-    let recorderPrefix = jsRecorderCommandPrefix(scope.projectRoot)
+    let recorderPrefix = jsRecorderCommandPrefix()
     if recorderPrefix.len == 0:
       return ProviderResult[seq[TestEvent]](
-        diagnostics: @[diagnostic(dsError,
-            "codetracer-js-recorder is required for node:test recording. " &
-            "Set CODETRACER_JS_RECORDER_PATH, put codetracer-js-recorder on " &
-            "PATH, or name a workspace that contains the " &
-            "codetracer-js-recorder checkout (looked under " &
-            scope.projectRoot & ")",
-            scope.file)],
+        diagnostics: @[diagnostic(dsError, jsRecorderProblem(), scope.file)],
         value: @[])
 
     let
@@ -922,7 +936,7 @@ proc recordNodeTestCommand*(providerId: string;
       event(tekTestStarted, providerId, runId, testId, message = scope.selector)
     ]
 
-    let result = execCapturedShell(command, cwd = scope.projectRoot)
+    let result = execCaptured(args, cwd = scope.projectRoot)
     if result.output.len > 0:
       events.add event(tekOutput, providerId, runId, testId,
           output = result.output)
@@ -930,7 +944,7 @@ proc recordNodeTestCommand*(providerId: string;
     # ---- "did the RECORDER work" vs "did the RECORDED SUITE pass" ------------
     # These are two different questions and the exit code cannot answer both.
     #
-    # Per `codetracer-specs/Recorder-CLI-Conventions.md` §6 a recorder's exit
+    # By CodeTracer's recorder command-line convention, a recorder's exit
     # code is 1 for its OWN errors and otherwise the target program's code,
     # passed through. `node:test` exits 1 when a test fails, so 1 is ambiguous
     # by construction — and it is the single most likely non-zero code here.
@@ -944,7 +958,8 @@ proc recordNodeTestCommand*(providerId: string;
     # and every per-test event with it, and pointing the reader at the
     # recorder instead of at their test.
     #
-    # §6 also lists a `--no-propagate-script-exit` escape hatch, which this
+    # The same convention also lists a `--no-propagate-script-exit` escape
+    # hatch, which this
     # recorder does not implement. It is deliberately NOT the mechanism used
     # here: suppressing the pass-through would remove the only signal for "the
     # recorded program died outside its tests" (a module that throws at load

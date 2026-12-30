@@ -1,4 +1,5 @@
 import std/os
+from ../process_exec import nixToolWord
 
 import ../discovery
 import m12_fallback_common
@@ -8,7 +9,7 @@ const
   OdinFallbackVersion* = "m12"
 
 proc odinFileCommand(projectRoot, filePath: string): string {.gcsafe.} =
-  "odin run " & shellQuote(projectRoot) & " -debug"
+  nixToolWord("odin") & " run " & shellQuote(projectRoot) & " -debug"
 
 proc odinProjectCommand(projectRoot: string): string {.gcsafe.} =
   odinFileCommand(projectRoot, projectRoot / "main.odin")

@@ -37,7 +37,7 @@ func valuesText(values: seq[FlowValueText]; maxValues: int): string =
       break
     if v.expression.len == 0:
       continue
-    parts.add v.expression & "=" & v.text
+    parts.add v.expression & "=" & textOf(v)
   parts.join(", ")
 
 proc flowLineValues*(window: FlowLayoutWindow; rrTicks: int;

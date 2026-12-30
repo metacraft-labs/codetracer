@@ -3,8 +3,10 @@
 ## `replay-server` behind it, driven by the bytes a terminal sends.
 ##
 ##   * 9, THE FOCUS HIGHLIGHT (Native-Front-End-Parity.md §2): the focused
-##     pane's tab strip on the focus colour (ui/border/secondary), on ONE
-##     strip, moving with Tab; `:set focus-highlight off` removes it and the
+##     pane's ACTIVE TAB on a ground of its own (`srTabActiveFocused`, a tint
+##     of the unfocused active tab's; since 2026-11-30 the strip's ground and
+##     other tabs are an unfocused strip's; the ring's side lines stay
+##     ui/border/secondary), on ONE strip, moving with Tab; `:set focus-highlight off` removes it and the
 ##     choice is REMEMBERED across a restart (`tui-preferences` beside the
 ##     remembered layout); `--focus-highlight=on|off` on the command line;
 ##   * 11, LIVE REFLOW (Layout-ViewModel §4.3a): a divider held mid-drag has
@@ -34,6 +36,7 @@
 ## record`, a real pty.
 
 import std/[monotimes, os, sets, strutils, times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 import nim_libvterm
@@ -41,6 +44,7 @@ import nim_libvterm
 import ../fixtures/fixture_provider
 import ./lifecycle_support
 import ../../app/theme/colour_math
+import ../../app/theme/roles
 import ../../../styles/generated/design_tokens
 
 const EditorTabText = " calc/main.py "
@@ -86,7 +90,7 @@ proc ctUnderTest(): string =
   ## the engine) when this one is missing.
   let named = getEnv("CT_BIN", "")
   if named.len > 0: named
-  else: lifecycle_support.repoRoot() / "src" / "build-debug" / "bin" / "ct"
+  else: lifecycle_support.repoRoot() / "src" / "build-debug-repro" / "bin" / "ct"
 
 proc builder(args: seq[string]; layoutDir: string;
              subject = ""): TuiTestBuilder =
@@ -163,6 +167,32 @@ proc waitStatus(sess: var TuiTestSession; needle: string;
   raise newException(AssertionFailedError,
     "status never said '" & needle & "': " & result)
 
+proc snapWhen(sess: var TuiTestSession; settled: proc(s: Snapshot): bool;
+              timeoutMs = 15000): Snapshot =
+  ## THE BARRIER FOR A REPORT'S EFFECT: the first frame for which `settled`
+  ## holds, or the last frame read when the deadline passes (the check after
+  ## it then fails on what the terminal showed). A fixed sleep before the read
+  ## raced the product's next frame on a loaded host: the plat51 harness's
+  ## control run read a mid-drag divider, a guide and two drop decisions
+  ## before they were drawn.
+  let deadline = getMonoTime() + initDuration(milliseconds = timeoutMs)
+  result = sess.snap()
+  while getMonoTime() < deadline and not settled(result):
+    sleep(40)
+    result = sess.snap()
+
+proc decisionOf(status: string): string
+
+proc decisionWhen(sess: var TuiTestSession; want: string;
+                  timeoutMs = 15000): string =
+  ## The drop decision the status line names once it is `want`, or the last
+  ## one it named when the deadline passes.
+  let deadline = getMonoTime() + initDuration(milliseconds = timeoutMs)
+  result = sess.status().decisionOf()
+  while getMonoTime() < deadline and result != want:
+    sleep(40)
+    result = sess.status().decisionOf()
+
 proc report(sess: var TuiTestSession; code, x, y: int; release = false) =
   ## An SGR report at 1-based `(x, y)` — cells, or pixels under 1016.
   sess.send("\x1b[<" & $code & ";" & $x & ";" & $y &
@@ -186,12 +216,17 @@ proc bgHex(c: Cell): string =
   if c.bg.kind == ckRgb: hexOf((c.bg.r.int, c.bg.g.int, c.bg.b.int)) else: ""
 
 let focusHex = DesignTokenHex[dtColorsUiBorderSecondary][dmDark]
+  ## The RING's colour: the focused pane's side lines.
+let groundHex = DesignTokenHex[RoleSpecs[srTabActiveFocused].bg][dmDark]
+  ## The focused pane's ACTIVE TAB'S ground — the only cells of a strip that
+  ## change with the focus (the user, 2026-11-30); a tint of the unfocused
+  ## active tab's (ui/surface/primary/tertiary-hover).
 
 proc focusCells(s: Snapshot): seq[(int, int)] =
-  ## Every body cell on the focus colour.
+  ## Every body cell on the focused active tab's ground.
   for r in 1 ..< StatusRow:
     for c in 0 ..< Cols:
-      if s[r][c].bgHex == focusHex:
+      if s[r][c].bgHex == groundHex:
         result.add (r, c)
 
 proc fgHex(c: Cell): string =
@@ -201,47 +236,51 @@ let stripHex = DesignTokenHex[dtColorsUiSurfacePrimaryDefault][dmDark]
 
 proc edgeProblems(s: Snapshot; cells: seq[(int, int)];
                   checkedLeft, checkedRight, bodyRows: var int): seq[string] =
-  ## The two edges of the focused pane, read off the terminal's cells. A
-  ## divider cell's fill is what lies RIGHT of its left-aligned `▏`, so:
-  ##   * the cell RIGHT of the focused strip belongs to the next pane: it is
-  ##     an ordinary strip-row divider — the strip colour on the unfocused
-  ##     strip ground (PLAT-50's rule), never on the focus colour;
-  ##   * the cell LEFT of the focused strip is on the focused ground with its
-  ##     line in the strip colour — visible, never drawn in its own ground;
+  ## The focused pane's strip and its two edges, read off the terminal's
+  ## cells. `cells` is its active tab; the strip runs from the divider left
+  ## of it to the divider right of it. Since 2026-11-30 only the active tab
+  ## shows the focus, so:
+  ##   * every other cell of the focused strip is on the UNFOCUSED strip's
+  ##     ground (`srTabBar`) — the strip itself does not change;
+  ##   * both dividers on the strip row are ordinary strip-row dividers — the
+  ##     strip colour on the strip ground (PLAT-50's rule) — so no ground
+  ##     leaks past the pane (the user, 2026-10-09);
   ##   * on the pane's body rows both side lines are the focus colour and
-  ##     neither cell's ground is.
+  ##     neither cell is on the focused tab's ground.
   if cells.len == 0:
-    return @["no focused strip"]
+    return @["no focused tab"]
   let row = cells[0][0]
   var cmin = Cols
   var cmax = -1
   for (_, c) in cells:
     cmin = min(cmin, c)
     cmax = max(cmax, c)
-  let where = "strip row " & $row & " cols " & $cmin & ".." & $cmax & ": "
-  let right = cmax + 1
-  if right < Cols and $s[row][right].rune == "▏":
-    inc checkedRight
-    let c = s[row][right]
-    if c.bgHex == focusHex:
-      result.add where & "the cell right of it is on the focus ground"
+  var left = cmin - 1
+  while left >= 0 and $s[row][left].rune != "▏": dec left
+  var right = cmax + 1
+  while right < Cols and $s[row][right].rune != "▏": inc right
+  let where = "strip row " & $row & " cols " & $(left + 1) & ".." &
+              $(right - 1) & ": "
+  for c in left + 1 ..< right:
+    if c >= cmin and c <= cmax: continue
+    if s[row][c].bgHex != stripHex:
+      result.add where & "col " & $c & " is not on the unfocused strip's " &
+        "ground: " & s[row][c].bgHex
+  for col in [left, right]:
+    if col < 0 or col >= Cols: continue
+    if col == left: inc checkedLeft else: inc checkedRight
+    let c = s[row][col]
     if c.bgHex != stripHex or c.fgHex != stripHex:
-      result.add where & "the cell right of it is not an ordinary strip " &
-        "divider: " & c.fgHex & " on " & c.bgHex
-  if $s[row][cmin].rune == "▏":
-    inc checkedLeft
-    let c = s[row][cmin]
-    if c.fgHex == c.bgHex:
-      result.add where & "the left edge's line is drawn in its own ground"
-    if c.fgHex != stripHex:
-      result.add where & "the left edge's line is not the strip colour: " & c.fgHex
+      result.add where & "the divider at col " & $col & " is not an " &
+        "ordinary strip divider: " & c.fgHex & " on " & c.bgHex
   for r in row + 1 ..< StatusRow:
     var any = false
-    for col in [cmin, right]:
-      if col < Cols and $s[r][col].rune == "▏" and s[r][col].fgHex == focusHex:
+    for col in [left, right]:
+      if col >= 0 and col < Cols and $s[r][col].rune == "▏" and
+         s[r][col].fgHex == focusHex:
         any = true
         inc bodyRows
-        if s[r][col].bgHex == focusHex:
+        if s[r][col].bgHex == groundHex:
           result.add "body row " & $r & " col " & $col & " is on the focus ground"
     if not any: break
 
@@ -278,8 +317,8 @@ suite "PLAT-51 part B on a real terminal: the focus highlight":
     # Off at runtime: no cell on the focus colour.
     sess.send(":set focus-highlight off\r")
     discard sess.waitStatus("focus-highlight")
-    sleep(300)
-    ck sess.snap().focusCells().len == 0
+    ck sess.snapWhen(proc(s: Snapshot): bool = s.focusCells().len == 0)
+      .focusCells().len == 0
     sess.quit()
     # REMEMBERED: the preference beside the remembered layout, and a restart
     # reads it.
@@ -352,8 +391,10 @@ suite "PLAT-51 part B on a real terminal: live reflow while a divider is dragged
     sess.cellReport(0, row, d)
     for dc in [2, 4, 6, 8]:
       sess.cellReport(32, row, d + dc)
-    sleep(400)
-    let mid = sess.snap()
+    let mid = sess.snapWhen(proc(s: Snapshot): bool =
+      let cols = s.dividerCols(row)
+      d notin cols and (d + 8 in cols or d + 7 in cols or d + 9 in cols) and
+      s.text(1).cellFind(EditorTabText) > srcAt)
     let midDivs = mid.dividerCols(row)
     checkpoint("dividers before " & $divs & ", mid-drag " & $midDivs)
     # THE DIVIDER HAS MOVED BEFORE THE RELEASE, and the pane right of it
@@ -372,8 +413,8 @@ suite "PLAT-51 part B on a real terminal: live reflow while a divider is dragged
     # One undo: the divider is back.
     sess.send(":undo-layout\r")
     discard sess.waitStatus("layout undone")
-    sleep(300)
-    ck sess.snap().dividerCols(row) == divs
+    ck sess.snapWhen(proc(s: Snapshot): bool = s.dividerCols(row) == divs)
+      .dividerCols(row) == divs
     sess.quit()
 
   test "with --live-resize=off a guide is drawn and nothing moves; Esc cancels":
@@ -389,39 +430,38 @@ suite "PLAT-51 part B on a real terminal: live reflow while a divider is dragged
     var s0 = sess.snap()
     let focusDeadline = getMonoTime() + initDuration(seconds = 20)
     while getMonoTime() < focusDeadline:
-      if vcsRow >= 0 and s0[vcsRow][vcsCol + 1].bgHex == focusHex:
+      if s0[filesRow][filesCol + 1].bgHex == groundHex:
         break
       sleep(30)
       s0 = sess.snap()
-    ck vcsRow >= 0 and s0[vcsRow][vcsCol + 1].bgHex == focusHex
+    ck vcsRow >= 0 and s0[filesRow][filesCol + 1].bgHex == groundHex
     let divs = s0.dividerCols(row)
     let d = divs[0]
     sess.cellReport(0, row, d)
     for dc in [2, 4, 6, 8]:
       sess.cellReport(32, row, d + dc)
-    sleep(400)
-    let mid = sess.snap()
-    ck mid.dividerCols(row) == divs
     # The guide: the edge the release would make, drawn down the body near
     # the pointer's column (the glyph `binding.ResizeGuideGlyph`).
-    var guideRows = 0
-    for r in 2 ..< StatusRow - 1:
-      var drawn = false
-      for c in d + 6 .. d + 10:
-        if $mid[r][c].rune != $s0[r][c].rune or
-           mid[r][c].bgHex != s0[r][c].bgHex:
-          drawn = true
-      if drawn: inc guideRows
+    proc guideRowsOf(m: Snapshot): int =
+      for r in 2 ..< StatusRow - 1:
+        var drawn = false
+        for c in d + 6 .. d + 10:
+          if $m[r][c].rune != $s0[r][c].rune or m[r][c].bgHex != s0[r][c].bgHex:
+            drawn = true
+        if drawn: inc result
+    let mid = sess.snapWhen(proc(s: Snapshot): bool = s.guideRowsOf() >= 10)
+    ck mid.dividerCols(row) == divs
+    let guideRows = mid.guideRowsOf()
     checkpoint("guide rows: " & $guideRows)
     ck guideRows >= 10
     sess.send("\x1b")
     discard sess.waitStatus("cancelled")
-    sleep(300)
-    let after = sess.snap()
-    var changed = 0
-    for r in 1 ..< StatusRow:
-      for c in 0 ..< Cols:
-        if after[r][c].bgHex != s0[r][c].bgHex: inc changed
+    proc changedOf(m: Snapshot): int =
+      for r in 1 ..< StatusRow:
+        for c in 0 ..< Cols:
+          if m[r][c].bgHex != s0[r][c].bgHex: inc result
+    let changed = sess.snapWhen(proc(s: Snapshot): bool = s.changedOf() == 0)
+      .changedOf()
     ck changed == 0
     sess.quit()
 
@@ -509,8 +549,7 @@ suite "PLAT-51 part B on a real terminal: GoldenLayout's decisions, cells and pi
     cells.cellReport(32, vr, vc + 6)
     discard cells.waitStatus("would ")
     cells.cellReport(32, row, pick.col)
-    sleep(400)
-    let atCell = cells.status().decisionOf()
+    let atCell = cells.decisionWhen(pick.atCentre)
     checkpoint("cell report: " & cells.status())
     ck atCell == pick.atCentre
     cells.send("\x1b")
@@ -549,19 +588,18 @@ suite "PLAT-51 part B on a real terminal: GoldenLayout's decisions, cells and pi
     let y = row * PixelH + PixelH div 2 + 1
     # The pixel: decided where it is.
     px.report(32, pick.px + 1, pick.py + 1)
-    sleep(400)
+    let atPixel = px.decisionWhen(pick.atPixel)
     checkpoint("pixel report: " & px.status())
-    ck px.status().decisionOf() == pick.atPixel
+    ck atPixel == pick.atPixel
     # The same cell's centre, as a pixel: the cell report's decision.
     px.report(32, pick.col * PixelW + PixelW div 2 + 1, y)
-    sleep(400)
-    ck px.status().decisionOf() == pick.atCentre
+    ck px.decisionWhen(pick.atCentre) == pick.atCentre
     # GoldenLayout's 50 px ground band along the right edge: the whole
     # layout splits there.
     px.report(32, Cols * PixelW - 10, y)
-    sleep(400)
+    let band = px.decisionWhen("splitRoot(right)")
     checkpoint("right band: " & px.status())
-    ck px.status().decisionOf() == "splitRoot(right)"
+    ck band == "splitRoot(right)"
     px.send("\x1b")
     px.quit()
 
@@ -680,7 +718,6 @@ suite "M74 (#841) on a real terminal: the File menu reaches the welcome flow":
     ck sess.snap().findRow("Welcome to CodeTracer")[0] < 0
     sess.quit()
 
-suite "PLAT-51 part B real terminal: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

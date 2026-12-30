@@ -18,6 +18,7 @@
 ## Lane: `ct-cli-units` (discovered by `src/ct/**/*_test.nim`).
 
 import std/[asyncdispatch, json, strutils, unittest]
+import ../../common/assertion_tally
 import nim_everywhere/http
 import nim_everywhere/platform
 import ./oidc
@@ -267,7 +268,6 @@ suite "keys":
     ck r.error.contains("no usable signing keys")
     ck r.keys.len == 0
 
-suite "the tally":
-  test "assertion count":
-    echo "CHECKS: " & $counted
-    check counted == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $counted
+  check counted == ExpectedAssertions

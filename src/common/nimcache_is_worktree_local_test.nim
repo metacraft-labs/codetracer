@@ -154,15 +154,30 @@ let selfRel = relativePath(selfFile, root).replace('\\', '/')
 echo "nimcache-locality: [1] the cache this test binary was compiled with"
 # `ci/lib/run-nim-test-lane.sh` compiles every lane file with its own explicit
 # cache, keyed on this checkout's absolute path:
-# `$CT_NIM_CACHE_ROOT/...` or `/tmp/ct-nim-cache/<checkout basename>-<cksum>/...`.
+# `$CT_NIM_CACHE_ROOT/...` or `/tmp/ct-nim-cache-<uid>/<checkout basename>-<cksum>/...`
+# (per account since the runner's 89f87e2a1; `/tmp/ct-nim-cache/...` before).
 # That is per-checkout too, so it counts; anything else outside the tree fails.
 # (An explicit `$CT_NIM_CACHE_ROOT` is used as-is by the runner, so anything
 # under it counts.)
+proc inLaneRunnerCache(cache: string): bool =
+  ## Whether `cache` is under one of the runner's default roots
+  ## (`/tmp/ct-nim-cache` or `/tmp/ct-nim-cache-<uid>`), in this checkout's
+  ## own `<basename>-<cksum>` directory.
+  if not isInside(cache, "/tmp"):
+    return false
+  let parts = relativePath(cache, "/tmp").replace('\\', '/').split('/')
+  if parts.len < 2:
+    return false
+  let account = parts[0]
+  let rootOk = account == "ct-nim-cache" or
+               (account.startsWith("ct-nim-cache-") and
+                account["ct-nim-cache-".len .. ^1].len > 0 and
+                account["ct-nim-cache-".len .. ^1].allCharsInSet(Digits))
+  rootOk and parts[1].startsWith(root.extractFilename & "-")
+
 let explicitLaneRoot = getEnv("CT_NIM_CACHE_ROOT")
-let laneCachePrefix = "/tmp/ct-nim-cache" / (root.extractFilename & "-")
 if (explicitLaneRoot.len > 0 and isInside(SelfNimcache, explicitLaneRoot)) or
-    (isInside(SelfNimcache, "/tmp/ct-nim-cache") and
-     comparable(SelfNimcache).startsWith(comparable(laneCachePrefix))):
+    inLaneRunnerCache(SelfNimcache):
   notePass("this binary was compiled in the lane runner's per-checkout cache " &
        SelfNimcache)
 elif isInside(SelfNimcache, root):

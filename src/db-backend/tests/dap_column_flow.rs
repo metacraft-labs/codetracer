@@ -286,7 +286,8 @@ fn make_trace_dir(tag: &str) -> PathBuf {
 fn cadence_column_breakpoint_stops_at_recorded_column() {
     let trace_dir = make_trace_dir("strict");
     let (reader, recorded_path) = build_trace(&trace_dir);
-    let mut handler = Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
+    let mut handler =
+        Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
     handler.step_id = StepId(0);
 
     let body = invoke_set_breakpoints(
@@ -331,7 +332,8 @@ fn cadence_column_breakpoint_stops_at_recorded_column() {
 fn cadence_line_only_breakpoint_still_stops_at_line_start() {
     let trace_dir = make_trace_dir("legacy");
     let (reader, recorded_path) = build_trace(&trace_dir);
-    let mut handler = Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
+    let mut handler =
+        Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
     handler.step_id = StepId(0);
 
     let body = invoke_set_breakpoints(
@@ -371,7 +373,8 @@ fn cadence_line_only_breakpoint_still_stops_at_line_start() {
 fn cadence_column_breakpoint_skips_same_line_other_columns() {
     let trace_dir = make_trace_dir("skip");
     let (reader, recorded_path) = build_trace(&trace_dir);
-    let mut handler = Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
+    let mut handler =
+        Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
     handler.step_id = StepId(0);
 
     let body = invoke_set_breakpoints(

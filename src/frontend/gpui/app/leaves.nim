@@ -86,10 +86,11 @@
 ## naming another front-end and draws the refusal, so the field has a
 ## PRODUCTION READER and the arm has something to break.
 
-import std/[json, math, options, os, sets, strutils, tables]
+import std/[json, math, options, sets, strutils, tables]
 from std/unicode import runeLen, runeSubstr, Rune, toUTF8
 
 import isonim_gpui/renderer
+import ./extensions_view
 # `PLAT35-F3`: the pane's own padding, so the scrollbar's track covers
 # exactly the span the rows do. `chrome.ChromePaddingPx`'s own comment says
 # why the number lives there — "two spellings of one number is §30" — and an
@@ -106,11 +107,14 @@ from ../../view_vocabulary/fact_reader import ViewIdAttribute,
                                               ViewKindAttribute
 import ../../view_vocabulary/editor_surface
 import ../../../common/view_vocabulary
+import ../../../common/content_file_cache
 import ../../../common/value_presentation
 # Every ViewModel comes through the SDK facade, like every other ViewModel a
 # front-end consumes (`ci/test/sdk-facade-boundary.sh`, consumer-facade-only).
 # The siblings `shell.nim` and `edit_arm.nim` import it exactly this way.
 import codetracer_embed
+from codetracer_embed import wrapRowsOf, DisplayRow, ColumnPolicy
+from isonim_tui/text/width import awNarrow
 import isonim/core/[signals, computation]
 # PLAT-47 B1: the editor is classified by the TERMINAL'S tokenizers (the
 # tree-sitter-free half of its highlighter) and painted from the one editor
@@ -119,7 +123,9 @@ import ../../tui/app/syntax/lexical
 import ../../tui/app/theme/editor_theme
 import ../../styles/generated/design_tokens
 import codetracer_ui_components
+import ../../styles/editor_mark_tokens
 import ../devicon_marks
+import ../element_reuse
 from std/hashes import hash
 
 export shell, editor_surface
@@ -216,19 +222,25 @@ const
     ## PLAT-60: the line the Low Level Code listing's selected instruction
     ## came from, on the hover ground the listing's linked rows use.
   EditorCrossRefAttribute* = "data-ct-cross-ref"
+  EditorWrapRowAttribute* = "data-ct-wrap-row"
+    ## Soft wrap: `<row>/<rows>` on each display row of a wrapped line (0 is
+    ## the first, the one with the line's number).
+  EditorWrapStartAttribute* = "data-ct-wrap-start"
+    ## The display row's first code column (0-based), for the hit-test.
     ## The editor's ground — Monaco's `editor.background` (PLAT-47 B1).
   EditorLineNumberColour* = DesignTokenHex[dtEditorThemeLineNumber][dmDark]
   EditorTextColour* = DesignTokenHex[dtEditorThemeRuleDefault][dmDark]
     ## The editor's default foreground (PLAT-51: the omnibox's text in every
     ## state — Commands-And-Omnibox.md, "Omnibox colours on every front-end").
   EditorSelectionColour* = DesignTokenHex[dtEditorThemeSelection][dmDark]
-  FindMatchColour* = DesignTokenHex[dtColorsUiSurfaceAlertWarning][dmDark]
+  FindMatchColour* = DesignTokenHex[dtEditorThemeFindMatchHighlight][dmDark]
     ## PLAT-70 Part C: every find match — the terminal's
-    ## `srSurfaceFindMatch` token (`theme/roles.nim` records why: the design
-    ## system has no find-match token).
-  FindMatchCurrentColour* =
-    DesignTokenHex[dtColorsUiSurfaceAlertInformation][dmDark]
-    ## The current match — the terminal's `srSurfaceFindMatchCurrent`.
+    ## `srSurfaceFindMatch`, Monaco's `editor.findMatchHighlightBackground`:
+    ## the design system's `colors/editor/surface/find-match-highlight`
+    ## through the editor theme (OQ-F6).
+  FindMatchCurrentColour* = DesignTokenHex[dtEditorThemeFindMatch][dmDark]
+    ## The current match — the terminal's `srSurfaceFindMatchCurrent`,
+    ## Monaco's `editor.findMatchBackground`.
     ## The editor's selection ground (the omnibox's selected result).
   EditorActiveLineNumberColour* =
     DesignTokenHex[dtEditorThemeActiveLineNumber][dmDark]
@@ -253,6 +265,8 @@ const
     ## browser accumulates inline runs at 1/64 px and rounds once.
     ##
     ## This asks for the same thing: one rounding for the whole row.
+  GutterHintAttribute* = "data-ct-gutter-hint"
+    ## On the hover hint's disc: its line (gesture 7a).
   GutterLaneAttribute* = "data-ct-gutter-lane"
     ## **WHICH LANE OF THE GUTTER A RUN IS** — `pointer`, `mark` or `number`
     ## (`GutterRunKind`). PLAT-35 / `PLAT35-F13`, `PLAT35-F14`.
@@ -321,6 +335,12 @@ const
     ## PLAT-51: on the read-only editor's caret, `<line>:<column>`.
   EditorSelectionAttribute* = "data-ct-selection"
   FindMatchAttribute* = "data-ct-find-match"
+  EditorOccurrenceAttribute* = "data-ct-occurrence"
+    ## An occurrence of the word at the caret (`editor.occurrencesHighlight`).
+  EditorBracketMatchAttribute* = "data-ct-bracket-match"
+    ## One of the matching brackets (`editor.matchBrackets`).
+  EditorWhitespaceAttribute* = "data-ct-whitespace"
+    ## A rendered blank (`editor.renderWhitespace`).
     ## PLAT-70 Part C: a find highlight's band, `line:from-to` (1-based cell
     ## columns, `find_vm.FindMark`'s).
   FindCurrentAttribute* = "data-ct-find-current"
@@ -340,6 +360,7 @@ const
   BreakpointGlyph* = "●"
   BreakpointDisabledGlyph* = "○"
   TracepointGlyph* = "◆"
+  BreakpointTracepointGlyph* = "◉"
   EmptyLaneGlyph* = "\u00A0"
     ## **AN EMPTY LANE IS ONE NO-BREAK SPACE, and the no-break is load-bearing
     ## rather than tidy.** Each lane is drawn as its own span (see
@@ -400,12 +421,18 @@ func markGlyph*(m: EditorMark): string =
   of emBreakpoint: BreakpointGlyph
   of emBreakpointDisabled: BreakpointDisabledGlyph
   of emTracepoint: TracepointGlyph
-
-var executionMarkFile {.threadvar.}: string
+  of emBreakpointTracepoint: BreakpointTracepointGlyph
 
 const
   InlineValuesAttribute* = "data-ct-inline-values"
     ## On a row's inline values: `inlineValueText`'s spelling of them.
+  PluginMarkerAttribute* = "data-ct-plugin-marker"
+    ## On a gutter mark lane drawing a plugin's marker: the plugin's id.
+  PluginDecorationAttribute* = "data-ct-plugin-decoration"
+    ## On a row's plugin decorations: the plugins' ids, comma-separated.
+  PluginMarkColour = DesignTokenHex[dtColorsUiTextPrimaryLabelSubtle][dmDark]
+    ## A plugin's marker and decoration: the subdued annotation tier, so a
+    ## plugin's mark never outshouts the debugger's own.
   InlineChipGround = DesignTokenHex[dtColorsUiSurfacePrimaryDefault][dmDark]
     ## `.ct-omni-value`'s ground (#1b1b1b).
   InlineMoreGround = DesignTokenHex[dtColorsUiSurfacePrimaryTertiary][dmDark]
@@ -420,15 +447,15 @@ const
     ## `ui/flow.nim`'s `max-width: 30ch` on a long value.
   FlowHideSvg = staticRead("../../../public/resources/shared/flow_hide_dark.svg")
 
-var flowHideFile {.threadvar.}: string
+const IconArea* = "gpui-icons"
+  ## The directory of the per-user cache (`content_file_cache`) the shell's
+  ## generated icons live in. A file is named by its content, so the number
+  ## of files is bounded by the distinct icons and no process leaves one
+  ## behind (codetracer-pm issue 2026-11-08, "The GPUI shell leaves a temp
+  ## icon directory behind for every process").
 
-proc flowHidePath(): string =
-  if flowHideFile.len == 0 or not fileExists(flowHideFile):
-    let dir = getTempDir() / ("codetracer-gpui-marks-" & $getCurrentProcessId())
-    createDir(dir)
-    flowHideFile = dir / "flow-hide.svg"
-    writeFile(flowHideFile, FlowHideSvg)
-  flowHideFile
+proc flowHidePath*(): string =
+  contentFile(IconArea, "flow-hide.svg", FlowHideSvg)
 
 const FoldChevronSvg = """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 16 16"><path fill="#c5c5c5" fill-rule="evenodd" clip-rule="evenodd" d="M7.976 10.072l4.357-4.357.62.618L8.284 11h-.618L3 6.333l.619-.618 4.357 4.357z"/></svg>"""
   ## Monaco's `codicon-folding-expanded` (the codicon chevron-down), in the
@@ -442,56 +469,42 @@ const StickyChevronSvg = FoldChevronSvg.replace("#c5c5c5", "#717171")
   ## The same chevron as a sticky header draws it: dimmed, its ink #717171
   ## (measured 2026-10-17).
 
-var foldChevronFile {.threadvar.}: string
-var stickyChevronFile {.threadvar.}: string
-
-proc stickyChevronPath(): string =
-  if stickyChevronFile.len == 0 or not fileExists(stickyChevronFile):
-    let dir = getTempDir() / ("codetracer-gpui-marks-" & $getCurrentProcessId())
-    createDir(dir)
-    stickyChevronFile = dir / "fold-sticky.svg"
-    writeFile(stickyChevronFile, StickyChevronSvg)
-  stickyChevronFile
+proc stickyChevronPath*(): string =
+  contentFile(IconArea, "fold-sticky.svg", StickyChevronSvg)
 
 proc foldChevronPath*(): string =
-  ## The fold chevron written once to a file the shim's `img` can load.
-  if foldChevronFile.len == 0 or not fileExists(foldChevronFile):
-    let dir = getTempDir() / ("codetracer-gpui-marks-" & $getCurrentProcessId())
-    createDir(dir)
-    foldChevronFile = dir / "fold-expanded.svg"
-    writeFile(foldChevronFile, FoldChevronSvg)
-  foldChevronFile
+  ## The fold chevron as a file the shim's `img` can load.
+  contentFile(IconArea, "fold-expanded.svg", FoldChevronSvg)
 
-func indentOf(text: string): int =
-  for c in text:
-    if c == ' ': inc result
-    elif c == '\t': result += 4
-    else: return
-  -1
+func heldRuns(rows: openArray[EditorRow]): seq[tuple[first, last: int]] =
+  ## The maximal runs of rows the window holds text for: a fold or a guide
+  ## is decided within one run, as the window knows nothing past a gap.
+  var i = 0
+  while i < rows.len:
+    if not rows[i].held:
+      inc i
+      continue
+    var j = i
+    while j + 1 < rows.len and rows[j + 1].held: inc j
+    result.add (i, j)
+    i = j + 1
 
-func foldableRows*(rows: openArray[EditorRow]): seq[bool] =
-  ## Which rows open an indented block — Monaco's indentation folding: a
-  ## non-blank line whose next non-blank line is indented deeper.
+func foldableRows*(rows: openArray[EditorRow];
+                   policy = DefaultColumnPolicy): seq[bool] =
+  ## Which rows open an indented block — the editing core's indentation
+  ## folding (`editor/folding.opensScope`, Monaco's rule): a non-blank line
+  ## whose next non-blank line is indented deeper.
   result = newSeq[bool](rows.len)
-  for i in 0 ..< rows.len:
-    if not rows[i].held: continue
-    let own = indentOf(rows[i].text)
-    if own < 0: continue
-    for j in i + 1 ..< rows.len:
-      if not rows[j].held: break
-      let next = indentOf(rows[j].text)
-      if next < 0: continue
-      result[i] = next > own
-      break
+  for (first, last) in heldRuns(rows):
+    var lines: seq[string] = @[]
+    for i in first .. last: lines.add rows[i].text
+    let scopes = indentScopesOf(lines, policy)
+    for i in first .. last:
+      result[i] = scopes.opensScope(i - first)
 
 proc executionMarkPath*(): string =
   ## The desktop's mark written once to a file the shim's `img` can load.
-  if executionMarkFile.len == 0 or not fileExists(executionMarkFile):
-    let dir = getTempDir() / ("codetracer-gpui-marks-" & $getCurrentProcessId())
-    createDir(dir)
-    executionMarkFile = dir / "highlight_line_arrow.svg"
-    writeFile(executionMarkFile, ExecutionMarkSvg)
-  executionMarkFile
+  contentFile(IconArea, "highlight_line_arrow.svg", ExecutionMarkSvg)
 
 func pointerGlyph*(p: EditorPointer): string =
   case p
@@ -545,6 +558,7 @@ func markColour*(m: EditorMark; inherited: string): string =
   of emBreakpointDisabled:
     DesignTokenHex[dtColorsUiSurfacePrimaryTertiary][dmDark]
   of emTracepoint: DesignTokenHex[dtColorsUiBorderAction][dmDark]
+  of emBreakpointTracepoint: DesignTokenHex[dtColorsUiTextErrorPrimary][dmDark]
 
 const GutterGap* = "\u00A0\u00A0\u00A0\u00A0"
   ## Between the gutter and the code. A reader — a person, or PLAT-39's
@@ -684,7 +698,8 @@ type
       ## gutter's own line-number colour — resting, or Monaco's active one on
       ## the execution row — and `mark` carries `markColour`'s.
 
-func gutterRuns*(row: EditorRow; numberWidth: int): array[3, GutterRun] =
+func gutterRuns*(row: EditorRow; numberWidth: int;
+                 label = ""): array[3, GutterRun] =
   ## **THE GUTTER, AS THE THREE RUNS IT IS DRAWN AS:**
   ## `<pointer><mark><lane gap><right-aligned number><GutterGap>`.
   ##
@@ -754,7 +769,10 @@ func gutterRuns*(row: EditorRow; numberWidth: int): array[3, GutterRun] =
   ## `gpuiMetricFor(trGutterLineNumber)`), and the total width is still a
   ## constant for a surface — `2 + 1 + numberWidth + 4` cells, one more than
   ## before — which is what keeps `PLAT35-F16` closed.
-  let number = $row.line
+  # `label`: `editor.lineNumbers`' text for the row (`lineNumberLabel`:
+  # relative, or "" with no number field when off); "" with a field: the line.
+  let number = if numberWidth <= 0: "" elif label.len > 0: label
+               else: $row.line
   # THE GUTTER'S OWN COLOUR, UNCHANGED: Monaco's resting line number, and its
   # active one on the execution line.
   let own = if row.pointer == eptExecution: EditorActiveLineNumberColour
@@ -845,6 +863,7 @@ func gpuiTokenFor*(role: TextRole; row: EditorRow): string =
     of emBreakpoint: "gutter.breakpoint.enabled"
     of emBreakpointDisabled: "gutter.breakpoint.disabled"
     of emTracepoint: "gutter.tracepoint"
+    of emBreakpointTracepoint: "gutter.breakpoint.enabled"
     of emNone: "editor.lineNumber.foreground"
   of trPaneTitle: "pane.title.foreground"
   of trValueName: "value.name.foreground"
@@ -1109,6 +1128,9 @@ func editorNumberWidth*(rows: openArray[EditorRow]): int =
     result = max(result, len($row.line))
 
 const
+  GutterBreakpointHintColour* = DesignTokenHex[dtColorsUiSurfaceAlertError][dmDark]
+    ## `gutter.breakpoint.hint`: distinct from the enabled breakpoint's red and
+    ## the disabled one's muted ground (Editor-Pane.md MC.5).
   EditorGutterPx* = 110
     ## The code column starts after this margin. Lane order, ownership and
     ## widths inside it come from editor_gutter_lanes at CodeFontPx.
@@ -1275,6 +1297,91 @@ var editorPaneHeightPx* = 0
 var editorScrollbarShown* = false
   ## Whether the editor's scrollbar is shown — the window sets it while the
   ## pointer is over the editor.
+
+var editorWrapColumns* = 0
+  ## Soft word wrap (codetracer-pm GUI/Editor-Word-Wrap.md): the code columns
+  ## a display row holds while the shown file wraps, 0 when it does not. Set
+  ## by the window from its `WordWrapState` and the pane's width
+  ## (`wrapColumnsFor(mode, editorViewCols(width), column)`) before every
+  ## draw, and read by the editor's draw and its row hit-test alike.
+
+type
+  WrappedEditorRow* = object
+    ## One DISPLAY row of the editor: a piece of surface row `index`.
+    index*: int
+    line*: int
+    rowInLine*, rowsInLine*: int
+    startByte*, endByte*: int
+      ## The piece's bytes within the line's text.
+    startCol*, endCol*: int
+      ## The same, in the face's columns (runes, as `dropColumns` counts
+      ## them): `[startCol, endCol)`.
+
+const GpuiWrapPolicy = ViewColumnPolicy
+  ## The columns the GPUI editor draws a line in: the editing core's. A row's
+  ## text arrives with its tabs already expanded (`row_projection`), so a
+  ## rune is a column, as `dropColumns` counts it.
+
+proc editorPaneRows*(): int =
+  ## How many display rows the editor's body shows (0: unknown).
+  if editorPaneHeightPx <= EditorLinePx: 0
+  else: max(1, (editorPaneHeightPx - 4) div EditorLinePx)
+
+proc wrappedEditorRows*(surface: EditorSurface; cols = editorWrapColumns;
+                        paneRows = editorPaneRows()): seq[WrappedEditorRow] =
+  ## THE ROWS THE EDITOR DRAWS, one per display row: a surface row as one
+  ## piece when nothing wraps (`cols <= 0`, or a row the window does not
+  ## hold yet), else the pieces `word_wrap_setting.wrapRowsOf` breaks it
+  ## into — the rows the editing core's display motions move over.
+  ##
+  ## While wrapping, the window's lines can need more display rows than the
+  ## pane has: the rows above the caret's line are then left out, whole
+  ## lines at a time, until the caret's row is on screen (the window's
+  ## viewport top stays a logical line, which is what it scrolls by).
+  for i, row in surface.rows:
+    if cols <= 0 or not row.held:
+      result.add WrappedEditorRow(index: i, line: row.line, rowsInLine: 1,
+                                  endByte: row.text.len,
+                                  endCol: high(int) div 2)
+      continue
+    let pieces = wrapRowsOf(row.text, cols, GpuiWrapPolicy, row.line - 1)
+    for k, p in pieces:
+      result.add WrappedEditorRow(
+        index: i, line: row.line, rowInLine: k, rowsInLine: pieces.len,
+        startByte: p.startByte, endByte: p.endByte,
+        startCol: row.text[0 ..< p.startByte].runeLen,
+        endCol: (if k == pieces.len - 1: high(int) div 2
+                 else: row.text[0 ..< p.endByte].runeLen))
+  if cols <= 0 or paneRows <= 0 or surface.caretLine <= 0 or
+     result.len <= paneRows:
+    return
+  # The caret's display row: the piece holding its column on its line.
+  var caretAt = -1
+  for k, w in result:
+    if w.line == surface.caretLine and
+       (surface.caretColumn - 1 >= w.startCol or w.rowInLine == 0) and
+       (surface.caretColumn - 1 < w.endCol):
+      caretAt = k
+      break
+  if caretAt < paneRows:
+    return
+  var first = 0
+  while caretAt - first >= paneRows and first < result.len:
+    let line = result[first].line
+    while first < result.len and result[first].line == line: inc first
+  result = result[min(first, result.len) .. ^1]
+
+func truncatedRuns(runs: seq[TokenRun]; bytes: int): seq[TokenRun] =
+  ## The runs of a line cut after its first `bytes` bytes.
+  var left = bytes
+  for run in runs:
+    if left <= 0: break
+    if run.text.len <= left:
+      result.add run
+      left -= run.text.len
+    else:
+      result.add TokenRun(text: run.text[0 ..< left], class: run.class)
+      left = 0
 
 proc renderEditorScrollbar(r: GpuiRenderer; scroll: EditorHScroll;
                            caretMark = -1): GpuiElement =
@@ -1444,32 +1551,16 @@ func bracketDepths*(rows: openArray[EditorRow];
           if ch in {'(', '[', '{'}: inc depth
           elif ch in {')', ']', '}'}: depth = max(0, depth - 1)
 
-func indentGuides*(rows: openArray[EditorRow]): seq[int] =
-  ## How many indent guides each row draws: its indentation levels, a blank
-  ## line taking the smaller of its neighbours' (Monaco runs a block's guide
-  ## through the blank lines inside it).
-  var own = newSeq[int](rows.len)
+func indentGuides*(rows: openArray[EditorRow];
+                   policy = DefaultColumnPolicy): seq[int] =
+  ## How many indent guides each row draws (`editor/folding.guideLevels`):
+  ## its indentation levels, a blank line taking the smaller of its
+  ## neighbours' (Monaco runs a block's guide through the blank lines inside
+  ## it). A row the window holds no text for counts as blank.
+  var lines = newSeq[string](rows.len)
   for i, row in rows:
-    var n = 0
-    var blank = true
-    for c in row.text:
-      if c == ' ': inc n
-      elif c == '\t': n += IndentUnitCols
-      else:
-        blank = false
-        break
-    own[i] = if blank or not row.held: -1 else: n div IndentUnitCols
-  result = newSeq[int](rows.len)
-  for i in 0 ..< rows.len:
-    if own[i] >= 0:
-      result[i] = own[i]
-    else:
-      var above, below = 0
-      for j in countdown(i - 1, 0):
-        if own[j] >= 0: above = own[j]; break
-      for j in i + 1 ..< rows.len:
-        if own[j] >= 0: below = own[j]; break
-      result[i] = min(above, below)
+    if row.held: lines[i] = row.text
+  guideLevels(indentScopesOf(lines, policy), IndentUnitCols)
 
 const
   EditorDiagnosticAttribute* = "data-ct-diagnostic"
@@ -1479,16 +1570,34 @@ const
   DiagnosticSquigglePx* = 2
     ## The squiggle's thickness at the row's foot.
 
+func extrasOn(surface: EditorSurface; line: int): seq[int] =
+  for c in surface.extraCarets:
+    if c.line == line:
+      result.add c.column
+
+func hasGutterMark(marks: openArray[EditorPluginMark]): bool =
+  for m in marks:
+    if m.gutter: return true
+  false
+
 proc renderEditorRow(r: GpuiRenderer; row: EditorRow; runs: seq[TokenRun];
                      numberWidth = 1; skipCols = 0;
                      caretColumn = 0;
+                     extraCarets: openArray[int] = [];
                      selected: openArray[tuple[fromColumn, toColumn: int]] = [];
                      findMarks: openArray[tuple[fromColumn, toColumn: int;
                                                 current: bool]] = [];
                      foldable = false; bracketDepth = 0;
                      guides = 0; stickyHeader = false;
                      markersView = HorizontalView();
-                     diagnostics: openArray[EditorDiagnostic] = []):
+                     diagnostics: openArray[EditorDiagnostic] = [];
+                     pluginMarks: openArray[EditorPluginMark] = [];
+                     continuation = false;
+                     numberLabel = "";
+                     whitespace: openArray[WhitespaceMark] = [];
+                     bracketCols: openArray[int] = [];
+                     occurrences: openArray[tuple[fromColumn,
+                                                  toColumn: int]] = []):
                      GpuiElement =
   ## One row of the source editor. `stickyHeader`: drawn as Monaco's sticky
   ## widget draws a scope's first line — no number, a dim chevron after the
@@ -1551,7 +1660,7 @@ proc renderEditorRow(r: GpuiRenderer; row: EditorRow; runs: seq[TokenRun];
   r.setStyle(gutter, "color",
              if row.pointer == eptExecution: EditorActiveLineNumberColour
              else: EditorLineNumberColour)
-  let runs3 = gutterRuns(row, numberWidth)
+  let runs3 = gutterRuns(row, numberWidth, numberLabel)
   for band in resolveBands(CodeFontPx, EditorGutterPx):
     let lane = r.createElement("div")
     r.setAttribute(lane, "data-ct-gutter-band", $band.band)
@@ -1564,7 +1673,11 @@ proc renderEditorRow(r: GpuiRenderer; row: EditorRow; runs: seq[TokenRun];
     of gbPointer:
       r.setAttribute(lane, GutterLaneAttribute, $grkPointer)
       r.setStyle(lane, "color", runs3[0].colour)
-      if row.pointer == eptExecution:
+      if continuation:
+        # A wrapped line's continuation row: its gutter is empty (the
+        # pointer, the number and the marks are the line's first row's).
+        discard
+      elif row.pointer == eptExecution:
         r.setAttribute(lane, PointerMarkAttribute, "highlight_line_arrow.svg")
         let mark = r.createElement("img")
         r.setAttribute(mark, "src", executionMarkPath())
@@ -1588,21 +1701,24 @@ proc renderEditorRow(r: GpuiRenderer; row: EditorRow; runs: seq[TokenRun];
       r.setAttribute(lane, GutterLaneAttribute, $grkNumber)
       r.setStyle(lane, "color", runs3[2].colour)
       r.setStyle(lane, "justify", "end")
-      if not stickyHeader:
+      if not stickyHeader and not continuation:
         r.appendChild(lane, r.createTextNode($row.line))
-    of gbMarker:
+    of gbGlyph:
       r.setAttribute(lane, GutterLaneAttribute, $grkMark)
       r.setStyle(lane, "color", runs3[1].colour)
       r.setStyle(lane, "position", "relative")
-      if row.mark != emNone:
+      if continuation:
+        discard
+      elif row.mark != emNone:
         # The breakpoint and tracepoint share the map's marker band. Their
         # glyph sizes and separation stay local to that band; neither changes
         # the flow width or the following folding control's position.
         let side = if row.mark == emTracepoint: 10 else: GutterBreakpointPx
+        let widthOfLane = band.rightPx - band.leftPx
         let disc = r.createElement("div")
         r.setAttribute(disc, "data-ct-mark-glyph", runs3[1].text)
         r.setStyle(disc, "position", "absolute")
-        r.setStyle(disc, "left", (if row.mark == emTracepoint: "11px" else: "0px"))
+        r.setStyle(disc, "left", $((widthOfLane - side) div 2) & "px")
         r.setStyle(disc, "top", formatFloat(float(EditorLinePx - side) / 2,
                                             ffDecimal, 1) & "px")
         r.setStyle(disc, "width", $side & "px")
@@ -1611,8 +1727,31 @@ proc renderEditorRow(r: GpuiRenderer; row: EditorRow; runs: seq[TokenRun];
         r.setStyle(disc, "background-color", runs3[1].colour)
         r.setStyle(disc, "flex-shrink", "0")
         r.appendChild(lane, disc)
+      elif hasGutterMark(pluginMarks):
+        # A plugin's marker surface (§11.4.4) takes the mark column only where
+        # no breakpoint or tracepoint is: it never covers one.
+        for m in pluginMarks:
+          if m.gutter:
+            r.setAttribute(lane, PluginMarkerAttribute, m.plugin)
+            r.setStyle(lane, "color", PluginMarkColour)
+            r.appendChild(lane, r.createTextNode(m.glyph))
+            break
+      elif row.hinted:
+        # Gesture 7a: `gutter.breakpoint.hint`, a colour of its own.
+        let disc = r.createElement("div")
+        r.setAttribute(disc, GutterHintAttribute, $row.line)
+        r.setStyle(disc, "position", "absolute")
+        r.setStyle(disc, "left", $((band.rightPx - band.leftPx - GutterBreakpointPx) div 2) & "px")
+        r.setStyle(disc, "top", formatFloat(float(EditorLinePx - GutterBreakpointPx) / 2,
+                                            ffDecimal, 1) & "px")
+        r.setStyle(disc, "width", $GutterBreakpointPx & "px")
+        r.setStyle(disc, "height", $GutterBreakpointPx & "px")
+        r.setStyle(disc, "rounded", $(GutterBreakpointPx div 2 + 1) & "px")
+        r.setStyle(disc, "background-color", GutterBreakpointHintColour)
+        r.setStyle(disc, "flex-shrink", "0")
+        r.appendChild(lane, disc)
     of gbFolding:
-      if foldable and not stickyHeader:
+      if foldable and not stickyHeader and not continuation:
         # Anchor the ordinary chevron to its owner band, never a parallel
         # gutter-relative x. Keep the icon within the band's reserved width.
         r.setStyle(lane, "position", "relative")
@@ -1632,7 +1771,7 @@ proc renderEditorRow(r: GpuiRenderer; row: EditorRow; runs: seq[TokenRun];
         r.setStyle(chevron, "height", $side & "px")
         r.appendChild(holder, chevron)
         r.appendChild(lane, holder)
-    of gbVcs, gbVcsSplit, gbMarkerGap:
+    of gbVcs, gbVcsSplit:
       discard # Reserved even when this row has no indicator to paint.
     r.appendChild(gutter, lane)
   if stickyHeader:
@@ -1704,6 +1843,48 @@ proc renderEditorRow(r: GpuiRenderer; row: EditorRow; runs: seq[TokenRun];
     r.setStyle(band, "background", (if m.current: FindMatchCurrentColour
                                     else: FindMatchColour))
     r.appendChild(column, band)
+  # THE EDITOR'S DISPLAY MARKS (`editor_display`), in the colours of
+  # `styles/editor_mark_tokens` — the one place they are chosen. An
+  # occurrence of the word at the caret is underlined in the text's colour,
+  # with no ground, so it never reads as a find match; the matching brackets
+  # are boxed; a rendered blank shows Monaco's glyph.
+  proc markBand(fromColumn, toColumn: int; attr: string): GpuiElement =
+    let fromCol = max(fromColumn, skipCols + 1)
+    if toColumn <= fromCol: return nil
+    r.setStyle(column, "position", "relative")
+    let band = r.createElement("div")
+    r.setAttribute(band, attr, $row.line & ":" & $fromColumn & "-" & $toColumn)
+    r.setStyle(band, "position", "absolute")
+    r.setStyle(band, "left", formatFloat(float(fromCol - 1 - skipCols) *
+                                         EditorColumnPx, ffDecimal, 1) & "px")
+    r.setStyle(band, "width", formatFloat(float(toColumn - fromCol) *
+                                          EditorColumnPx, ffDecimal, 1) & "px")
+    band
+  for o in occurrences:
+    let band = markBand(o.fromColumn, o.toColumn, EditorOccurrenceAttribute)
+    if band.isNil: continue
+    r.setStyle(band, "top", $(EditorLinePx - 2) & "px")
+    r.setStyle(band, "height", "1px")
+    r.setStyle(band, "background", EditorTextColour)
+    r.appendChild(column, band)
+  for c in bracketCols:
+    let band = markBand(c, c + 1, EditorBracketMatchAttribute)
+    if band.isNil: continue
+    r.setStyle(band, "top", "0px")
+    r.setStyle(band, "height", "100%")
+    r.setStyle(band, "border-width", "1px")
+    r.setStyle(band, "border-color",
+               DesignTokenHex[BracketMatchBorderToken][dmDark])
+    r.appendChild(column, band)
+  for m in whitespace:
+    let band = markBand(m.column + 1, m.column + 1 + m.cells,
+                        EditorWhitespaceAttribute)
+    if band.isNil: continue
+    r.setStyle(band, "top", "0px")
+    r.setStyle(band, "height", "100%")
+    r.setStyle(band, "color", DesignTokenHex[WhitespaceMarkToken][dmDark])
+    r.appendChild(band, r.createTextNode(m.glyphOf))
+    r.appendChild(column, band)
   for want in [blsInfo, blsWarning, blsError]:
     for d in diagnostics:
       # §3.9: A SQUIGGLE under each diagnostic's span — a line in its
@@ -1726,6 +1907,19 @@ proc renderEditorRow(r: GpuiRenderer; row: EditorRow; runs: seq[TokenRun];
       r.setStyle(band, "height", $DiagnosticSquigglePx & "px")
       r.setStyle(band, "background", colourOf(d.severity))
       r.appendChild(column, band)
+  for extra in extraCarets:
+    if extra > skipCols:
+      r.setStyle(column, "position", "relative")
+      let caret = r.createElement("div")
+      r.setAttribute(caret, EditorCaretAttribute, $row.line & ":" & $extra)
+      r.setStyle(caret, "position", "absolute")
+      r.setStyle(caret, "left", formatFloat(float(extra - 1 - skipCols) *
+                                            EditorColumnPx, ffDecimal, 1) & "px")
+      r.setStyle(caret, "top", "0px")
+      r.setStyle(caret, "width", "2px")
+      r.setStyle(caret, "height", "100%")
+      r.setStyle(caret, "background", EditorTextColour)
+      r.appendChild(column, caret)
   if caretColumn > 0 and caretColumn > skipCols:
     # PLAT-51: THE CARET of the read-only debugging editor — a thin bar
     # before its column, in the editor's foreground (Monaco's cursor),
@@ -1930,17 +2124,40 @@ proc renderEditorRow(r: GpuiRenderer; row: EditorRow; runs: seq[TokenRun];
       r.appendChild(chip, value)
       r.appendChild(ann, chip)
     r.appendChild(column, ann)
+  # A plugin's decorations (§11.4.4): its glyph and text after the code and
+  # the inline values, in the subdued annotation colour, one run per
+  # decoration. Drawn from what the plugin pushed; nothing here asks it.
+  var decorations: seq[string]
+  var decoratedBy: seq[string]
+  for m in pluginMarks:
+    if not m.gutter:
+      decorations.add m.glyph & " " & m.text
+      decoratedBy.add m.plugin
+  if decorations.len > 0:
+    let dec = r.createElement("div")
+    r.setAttribute(dec, PluginDecorationAttribute, decoratedBy.join(","))
+    r.setStyle(column, "position", "relative")
+    r.setStyle(dec, "position", "absolute")
+    let afterCols = row.text.runeLen + 1 +
+                    (if annotation.len > 0: annotation.runeLen + 2 else: 0)
+    r.setStyle(dec, "left", $(int(round(float(afterCols) * InlineChipCh -
+                                         float(skipCols) * EditorColumnPx))) & "px")
+    r.setStyle(dec, "top", "2px")
+    r.setStyle(dec, "white-space", "nowrap")
+    r.setStyle(dec, "color", PluginMarkColour)
+    r.appendChild(dec, r.createTextNode(decorations.join("   ")))
+    r.appendChild(column, dec)
   r.appendChild(el, column)
   el
 
 proc editorRunsOf*(surface: EditorSurface): seq[seq[TokenRun]] =
   ## Every row's text classified as the terminal classifies it: the path's
-  ## Monaco tokenizer (`lexical.lexerForPath`; a tree-sitter language or an
-  ## unknown one is left plain), the state running on from row to row from
+  ## line tokenizer (`lexical.lineLexerForPath`: its Monaco tokenizer, TOML's
+  ## own; another tree-sitter language or an unknown one is left plain), the
+  ## state running on from row to row from
   ## the surface's `entryContext`. A row still loading is empty and leaves
   ## the state where it was.
-  let lexer = if grammarForPath(surface.path) != giNone: lxNone
-              else: lexerForPath(surface.path)
+  let lexer = lineLexerForPath(surface.path)
   var context = if surface.entryContext.len > 0: surface.entryContext
                 else: initialContext(lexer)
   for row in surface.rows:
@@ -1949,8 +2166,33 @@ proc editorRunsOf*(surface: EditorSurface): seq[seq[TokenRun]] =
     else:
       result.add tokenRuns(lexer, row.text, context)
 
+func gpuiRunsToTokenRuns*(runs: openArray[GpuiRun]): seq[TokenRun] =
+  ## Project unified `GpuiRun`s from `codetracer_embed`'s shared syntax core
+  ## into GPUI `TokenRun`s (preserving exact contiguous text and `TokenClass`).
+  result = newSeqOfCap[TokenRun](runs.len)
+  for run in runs:
+    if run.text.len > 0:
+      result.add TokenRun(text: run.text, class: run.class)
+
+proc editorRunsFromSyntaxVM*(vm: SyntaxHighlightVM;
+                             surface: EditorSurface): seq[seq[TokenRun]] =
+  ## Project GPUI editor row runs directly from the shared headless
+  ## `SyntaxHighlightVM` (Tree-sitter + nested injections + LSP semantic
+  ## tokens + Monarch Tier 2), strictly over the surface's visible window.
+  if vm.isNil or surface.rows.len == 0:
+    return @[]
+  let firstLine = max(1, surface.viewportTop)
+  let vmRuns = vm.viewportGpuiRuns(firstLine, surface.rows.len)
+  result = newSeq[seq[TokenRun]](surface.rows.len)
+  for i, row in surface.rows:
+    if not row.held or i >= vmRuns.len:
+      result[i] = @[]
+    else:
+      result[i] = gpuiRunsToTokenRuns(vmRuns[i])
+
 func stickyScopeLines*(lines: openArray[string]; firstRow, offset: int;
-                       maxLines = 5): seq[tuple[line, top: int]] =
+                       maxLines = 5;
+                       policy = DefaultColumnPolicy): seq[tuple[line, top: int]] =
   ## **MONACO'S STICKY SCROLL** (`editor.stickyScroll`, on by default in the
   ## desktop's editor): the first lines of the indentation scopes around the
   ## line under the headers already pinned, outermost first, each answered
@@ -1962,24 +2204,9 @@ func stickyScopeLines*(lines: openArray[string]; firstRow, offset: int;
   ## it (Monaco's `StickyScrollController`). Its scopes are its indentation
   ## folds, which read no strings: an indented run inside a docstring is a
   ## scope too. `file` is the whole text.
-  let file = @lines
-  func indent(s: string): int =
-    for c in s:
-      if c == ' ': inc result
-      elif c == '\t': result += 4
-      else: return
-    -1
-  func scopeEnd(start: int): int =
-    let own = indent(file[start - 1])
-    result = start
-    for j in start + 1 .. file.len:
-      let n = indent(file[j - 1])
-      if n < 0: continue
-      if n <= own: break
-      result = j
-  func opens(j: int): bool =
-    j >= 1 and j <= file.len and indent(file[j - 1]) >= 0 and
-      scopeEnd(j) > j
+  let scopes = indentScopesOf(lines, policy)
+  func indent(line: int): int = scopes.indentOf(line - 1)
+  func scopeEnd(start: int): int = scopes.scopeEnd(start - 1) + 1
   func lineAtY(y: int): int =
     firstRow + int(floor(float(y - offset) / float(EditorLinePx)))
   func lineTop(line: int): int = (line - firstRow) * EditorLinePx + offset
@@ -1988,29 +2215,14 @@ func stickyScopeLines*(lines: openArray[string]; firstRow, offset: int;
   while result.len < maxLines:
     let natural = result.len * EditorLinePx
     let under = lineAtY(natural)
-    if under < 1 or under > file.len: break
+    if under < 1 or under > scopes.lineCount: break
     # The scopes around `under`, innermost first (one starting at it too).
     var around: seq[int] = @[]
-    var limit = high(int)
-    if opens(under):
-      around.add under
-      limit = indent(file[under - 1])
-    else:
-      var probe = under
-      while probe >= 1 and indent(file[probe - 1]) < 0: dec probe
-      if probe >= 1: limit = indent(file[probe - 1])
-      if probe >= 1 and opens(probe) and probe == under: around.add probe
-    for j in countdown(under - 1, 1):
-      let n = indent(file[j - 1])
-      if n < 0 or n >= limit: continue
-      if opens(j) and scopeEnd(j) >= under:
-        around.add j
-        limit = n
-      if n == 0: break
+    for head in scopes.enclosingScopes(under - 1): around.add head + 1
     # The outermost of them deeper than what is pinned.
     var next = -1
     for k in countdown(around.high, 0):
-      if indent(file[around[k] - 1]) > deepest:
+      if indent(around[k]) > deepest:
         next = around[k]
         break
     if next < 0: break
@@ -2019,9 +2231,9 @@ func stickyScopeLines*(lines: openArray[string]; firstRow, offset: int;
     let top = min(natural, lineTop(last + 1) - EditorLinePx)
     if top + EditorLinePx <= 0: break
     result.add (next, top)
-    deepest = indent(file[next - 1])
+    deepest = indent(next)
 
-proc stateIconPath(name, svg, ink: string): string
+proc stateIconPath*(name, svg, ink: string): string
   ## Forward-declared: an icon written once in `ink` (defined with the state
   ## pane's controls).
 
@@ -2155,12 +2367,38 @@ proc loopZoneElement(r: GpuiRenderer; z: LoopZone): GpuiElement =
   r.appendChild(track, rest)
   r.appendChild(result, track)
 
+var editorPools: Table[uint64, ElementPool]
+  ## The rows and overlays each editor element drew last time
+  ## (`element_reuse`), by the element's node id: a pool is never shared by
+  ## two editors, so one cannot take the other's rows.
+
+var panePools: Table[(string, uint64), ElementPool]
+  ## The same for the other panes' native drawings, by the drawing's name
+  ## and the node id of the element it draws into.
+
+template openPanePool(name: string; parent: GpuiElement) =
+  ## Begin the pool of the drawing `name` into `parent`, finished when the
+  ## calling procedure returns; `pool` names it (`element_reuse`).
+  let poolKey {.inject.} = (name, nodeId(parent))
+  panePools.mgetOrPut(poolKey, ElementPool()).begin()
+  defer: panePools[poolKey].finish()
+  template pool: untyped {.inject.} = panePools[poolKey]
+
 proc renderEditor*(r: GpuiRenderer; parent: GpuiElement;
                    escape: ViewNode; surface: EditorSurface;
                    viewportPx = 0; scrollLeftCols = 0; contentCols = -1;
                    caretMark = -1; overflowMarkers = false;
-                   sticky: seq[tuple[line: int; text: string; top: int]] = @[]): bool =
+                   sticky: seq[tuple[line: int; text: string; top: int]] = @[];
+                   firstRowInsetPx = 0): bool =
   ## Draw the source editor into `parent`. Answers whether it drew ROWS.
+  ##
+  ## A row, a loop control or an overlay drawn last time from the same
+  ## inputs is not drawn again: its element is taken back from the editor's
+  ## pool and appended where a new one would go (`element_reuse`), so a step
+  ## that moves the execution line writes the two rows it moved between and
+  ## leaves the others, and their ids, in place. `firstRowInsetPx`, when
+  ## negative, pulls the first row up by it (a row scrolled partly above the
+  ## editor's top).
   ##
   ## `viewportPx` is the editor pane's INNER width in pixels and
   ## `scrollLeftCols` how far right the code is scrolled — `PLAT35-F3`. The
@@ -2188,6 +2426,10 @@ proc renderEditor*(r: GpuiRenderer; parent: GpuiElement;
       GpuiMedium & "'"
     r.appendChild(parent, r.createTextNode(detail))
     return false
+  let poolKey = nodeId(parent)
+  editorPools.mgetOrPut(poolKey, ElementPool()).begin()
+  defer: editorPools[poolKey].finish()
+  template pool: untyped = editorPools[poolKey]
   r.setAttribute(parent, EditorMediumAttribute, surface.medium)
   r.setAttribute(parent, EditorProvenanceAttribute, $surface.provenance)
   r.setAttribute(parent, EditorExecutionAttribute, $surface.executionLine)
@@ -2210,15 +2452,22 @@ proc renderEditor*(r: GpuiRenderer; parent: GpuiElement;
     r.setAttribute(parent, EditorSourceStatementAttribute,
                    surface.sourceStatement)
   if surface.notice.len > 0:
-    let note = r.createElement("div")
-    r.setAttribute(note, "data-ct-editor-notice", surface.notice)
-    r.appendChild(note, r.createTextNode(surface.notice))
+    let note = pool.keyed("notice", hash(surface.notice)):
+      let note = r.createElement("div")
+      r.setAttribute(note, "data-ct-editor-notice", surface.notice)
+      r.appendChild(note, r.createTextNode(surface.notice))
+      note
     r.appendChild(parent, note)
   if surface.degradedMessage.len > 0:
-    let msg = r.createElement("div")
-    r.appendChild(msg, r.createTextNode(surface.degradedMessage))
+    let msg = pool.keyed("degraded", hash(surface.degradedMessage)):
+      let msg = r.createElement("div")
+      r.appendChild(msg, r.createTextNode(surface.degradedMessage))
+      msg
     r.appendChild(parent, msg)
-  let widest = editorNumberWidth(surface.rows)
+  # No number field while `editor.lineNumbers` is off.
+  let widest = if showsLineNumbers(surface.lineNumbers):
+                 editorNumberWidth(surface.rows)
+               else: 0
   # PLAT-47 B1: the editor's own ground, Monaco's `editor.background`.
   r.setStyle(parent, "background-color", EditorGround)
   # `PLAT35-F3`. The extent is decided ONCE, before the rows are drawn, and
@@ -2229,10 +2478,15 @@ proc renderEditor*(r: GpuiRenderer; parent: GpuiElement;
   # presence (which does not depend on it), and then the horizontal bar is
   # measured on the track the vertical one leaves it — one decision each, so
   # the corner is neither's (Scrollbar-Scrubbers.md §6).
-  let hasH = editorHScrollOf(surface.rows, widest, viewportPx, scrollLeftCols,
+  # SOFT WRAP: a wrapped line does not overflow, so the editor has no
+  # horizontal bar and its code is not scrolled sideways (a zero width is
+  # `editorHScrollOf`'s "no bar").
+  let wrapping = editorWrapColumns > 0
+  let hViewportPx = if wrapping: 0 else: viewportPx
+  let hasH = editorHScrollOf(surface.rows, widest, hViewportPx, scrollLeftCols,
                              contentCols).present
   let vscroll = editorVScrollOf(surface, editorPaneHeightPx, hasH)
-  let scroll = editorHScrollOf(surface.rows, widest, viewportPx,
+  let scroll = editorHScrollOf(surface.rows, widest, hViewportPx,
                                scrollLeftCols, contentCols,
                                reservePx = (if vscroll.present:
                                               EditorVScrollbarPx else: 0))
@@ -2246,88 +2500,207 @@ proc renderEditor*(r: GpuiRenderer; parent: GpuiElement;
     # #353535), 15 px in from the editor's right edge, the pane's height —
     # drawn first, under the rows' inline values as the desktop's is.
     r.setStyle(parent, "position", "relative")
-    let rule = r.createElement("div")
-    r.setAttribute(rule, "data-ct-overview-border", "true")
-    r.setStyle(rule, "position", "absolute")
-    r.setStyle(rule, "left", $(viewportPx - 15) & "px")
-    r.setStyle(rule, "top", $EditorTopPadPx & "px")
-    r.setStyle(rule, "width", "1px")
-    r.setStyle(rule, "height", $(editorPaneHeightPx - EditorTopPadPx) & "px")
-    r.setStyle(rule, "background-color", "#353535")
+    let rule = pool.keyed("rule", hash((viewportPx, editorPaneHeightPx))):
+      let rule = r.createElement("div")
+      r.setAttribute(rule, "data-ct-overview-border", "true")
+      r.setStyle(rule, "position", "absolute")
+      r.setStyle(rule, "left", $(viewportPx - 15) & "px")
+      r.setStyle(rule, "top", $EditorTopPadPx & "px")
+      r.setStyle(rule, "width", "1px")
+      r.setStyle(rule, "height", $(editorPaneHeightPx - EditorTopPadPx) & "px")
+      r.setStyle(rule, "background-color", "#353535")
+      rule
     r.appendChild(parent, rule)
-  for i, row in surface.rows:
-    for z in editorLoopZones:
-      if z.line == row.line:
-        r.appendChild(parent, loopZoneElement(r, z))
+  for w in wrappedEditorRows(surface):
+    let i = w.index
+    let full = surface.rows[i]
+    let first = w.rowInLine == 0
+    let last = w.rowInLine == w.rowsInLine - 1
+    if first:
+      for z in editorLoopZones:
+        if z.line == full.line:
+          let zone = pool.keyed("zone:" & $z.line, hash(z)):
+            loopZoneElement(r, z)
+          r.appendChild(parent, zone)
+    # A display row of a wrapped line is the line drawn from its piece's
+    # first column (`skipCols`, the horizontal scroll's own mechanism) and
+    # cut after its piece's last byte; the inline values and the plugin's
+    # decorations are on its LAST row, the gutter's number and marks on its
+    # FIRST. Unwrapped, `w` is the whole row and every value below is the
+    # row's own, as before.
+    var row = full
+    var rowRuns = runs[i]
+    if w.rowsInLine > 1:
+      row.text = full.text[0 ..< w.endByte]
+      rowRuns = truncatedRuns(runs[i], w.endByte)
+      if not last:
+        row.values = @[]
+    let skip = scroll.leftCols + w.startCol
+    let endCol1 = if last: high(int) div 2 else: w.endCol + 1
+      ## the piece's end as a 1-based exclusive column
     var selected: seq[tuple[fromColumn, toColumn: int]] = @[]
     for cell in surface.selection:
-      if cell.line == row.line: selected.add (cell.fromColumn, cell.toColumn)
+      if cell.line == row.line:
+        if w.rowsInLine == 1:
+          selected.add (cell.fromColumn, cell.toColumn)
+        else:
+          let a = max(cell.fromColumn, w.startCol + 1)
+          let b = min(cell.toColumn, endCol1)
+          if b > a: selected.add (a, b)
     var found: seq[tuple[fromColumn, toColumn: int; current: bool]] = @[]
     for m in surface.findMarks:
-      if m.line == row.line: found.add (m.fromColumn, m.toColumn, m.current)
-    let rowEl = renderEditorRow(r, row, runs[i], widest,
-                                scroll.leftCols,
-                                (if row.line == surface.caretLine:
-                                   surface.caretColumn else: 0),
-                                selected, found, folds[i], depths[i],
-                                guideCounts[i],
-                                markersView =
-                                  (if overflowMarkers and
-                                      scroll.present: scroll.view
-                                   else: HorizontalView()),
-                                diagnostics = surface.diagnostics)
+      if m.line == row.line:
+        if w.rowsInLine == 1:
+          found.add (m.fromColumn, m.toColumn, m.current)
+        else:
+          let a = max(m.fromColumn, w.startCol + 1)
+          let b = min(m.toColumn, endCol1)
+          if b > a: found.add (a, b, m.current)
+    let caretIn = surface.caretColumn - 1 >= w.startCol and
+                  surface.caretColumn - 1 < (if last: high(int) div 2
+                                             else: w.endCol)
+    let caretColumn = if row.line == surface.caretLine and
+                         (w.rowsInLine == 1 or caretIn): surface.caretColumn
+                      else: 0
+    var extras: seq[int] = @[]
+    for x in extrasOn(surface, row.line):
+      if w.rowsInLine == 1 or
+         (x - 1 >= w.startCol and (last or x - 1 < w.endCol)):
+        extras.add x
+    let markersView = if overflowMarkers and scroll.present: scroll.view
+                      else: HorizontalView()
+    # The row's draw reads only the diagnostics on its own line.
+    var ownDiagnostics: seq[EditorDiagnostic] = @[]
+    for d in surface.diagnostics:
+      if d.line == row.line:
+        var piece = d
+        if w.rowsInLine > 1 and not last:
+          piece.toColumn = min(piece.toColumn, w.endCol)
+        if piece.toColumn > max(piece.fromColumn, w.startCol) or
+           w.rowsInLine == 1:
+          ownDiagnostics.add piece
+    var ownPluginMarks: seq[EditorPluginMark] = @[]
+    for m in surface.pluginMarks:
+      if m.line == row.line and ((first and m.gutter) or
+                                 (last and not m.gutter)):
+        ownPluginMarks.add m
     # PLAT-60: the Low Level Code listing's cross-reference — the line its
     # selected instruction came from — on the hover ground.
-    if surface.crossRefLine > 0 and row.line == surface.crossRefLine:
-      r.setAttribute(rowEl, EditorCrossRefAttribute, "true")
-      r.setStyle(rowEl, "background-color", EditorCrossRefGround)
+    let crossRef = surface.crossRefLine > 0 and row.line == surface.crossRefLine
+    let inset = if i == 0 and first and firstRowInsetPx < 0: firstRowInsetPx
+                else: 0
+    let guides = if first: guideCounts[i] else: 0
+    # Every input of the row's draw: `renderEditorRow` reads nothing else
+    # that can change while the window is open (its colours and sizes are
+    # constants of the build).
+    # The display marks of this piece of the row (`editor_display`).
+    let numberLabel = lineNumberLabel(surface.lineNumbers, row.line,
+                                      surface.caretLine)
+    let pieceEnd = if last: high(int) div 2 else: w.endCol
+    var ownWhitespace: seq[WhitespaceMark] = @[]
+    var whitespaceKey: seq[(int, int, bool)] = @[]
+    for (line, marks) in surface.whitespace:
+      if line == row.line:
+        for m in marks:
+          if m.column >= w.startCol and m.column < pieceEnd:
+            ownWhitespace.add m
+            whitespaceKey.add (m.column, m.cells, m.tab)
+    var ownBrackets: seq[int] = @[]
+    for b in surface.bracketCells:
+      if b.line == row.line and b.column - 1 >= w.startCol and
+         b.column - 1 < pieceEnd:
+        ownBrackets.add b.column
+    var ownOccurrences: seq[tuple[fromColumn, toColumn: int]] = @[]
+    for o in surface.occurrences:
+      if o.line == row.line:
+        let a = max(o.fromColumn, w.startCol + 1)
+        let b = min(o.toColumn, pieceEnd + 1)
+        if b > a: ownOccurrences.add (a, b)
+    let digest = hash((row, rowRuns, widest, skip, caretColumn,
+                       extras, selected, found, folds[i], depths[i],
+                       guides, markersView, ownDiagnostics, crossRef,
+                       inset, ownPluginMarks, w.rowInLine, w.rowsInLine,
+                       numberLabel, whitespaceKey, ownBrackets,
+                       ownOccurrences))
+    let key = if w.rowsInLine == 1: "row:" & $row.line
+              else: "row:" & $row.line & ":" & $w.rowInLine
+    let rowEl = pool.keyed(key, digest):
+      let rowEl = renderEditorRow(r, row, rowRuns, widest,
+                                  skip, caretColumn, extras,
+                                  selected, found, folds[i] and first,
+                                  depths[i], guides,
+                                  markersView = markersView,
+                                  diagnostics = ownDiagnostics,
+                                  pluginMarks = ownPluginMarks,
+                                  continuation = not first,
+                                  numberLabel = numberLabel,
+                                  whitespace = ownWhitespace,
+                                  bracketCols = ownBrackets,
+                                  occurrences = ownOccurrences)
+      if w.rowsInLine > 1:
+        r.setAttribute(rowEl, EditorWrapRowAttribute,
+                       $w.rowInLine & "/" & $w.rowsInLine)
+        r.setAttribute(rowEl, EditorWrapStartAttribute, $w.startCol)
+      if crossRef:
+        r.setAttribute(rowEl, EditorCrossRefAttribute, "true")
+        r.setStyle(rowEl, "background-color", EditorCrossRefGround)
+      if inset < 0:
+        r.setStyle(rowEl, "margin-top", $inset & "px")
+      rowEl
     r.appendChild(parent, rowEl)
   if scroll.present:
-    r.appendChild(parent, renderEditorScrollbar(r, scroll, caretMark))
+    let bar = pool.keyed("hbar", hash((scroll, caretMark,
+                                       editorScrollbarShown))):
+      renderEditorScrollbar(r, scroll, caretMark)
+    r.appendChild(parent, bar)
   if editorPaneHeightPx > 0 and viewportPx > 0:
     # The editor's top inset is ground: a row scrolled partly above the
     # viewport is cut at its top edge, as Monaco's lines are, rather than
     # drawn into the inset.
     r.setStyle(parent, "position", "relative")
-    let inset = r.createElement("div")
-    r.setStyle(inset, "position", "absolute")
-    r.setStyle(inset, "left", "0px")
-    r.setStyle(inset, "top", "0px")
-    r.setStyle(inset, "width", $viewportPx & "px")
-    r.setStyle(inset, "height", $EditorTopPadPx & "px")
-    r.setStyle(inset, "background-color", EditorGround)
+    let inset = pool.keyed("inset", hash(viewportPx)):
+      let inset = r.createElement("div")
+      r.setStyle(inset, "position", "absolute")
+      r.setStyle(inset, "left", "0px")
+      r.setStyle(inset, "top", "0px")
+      r.setStyle(inset, "width", $viewportPx & "px")
+      r.setStyle(inset, "height", $EditorTopPadPx & "px")
+      r.setStyle(inset, "background-color", EditorGround)
+      inset
     r.appendChild(parent, inset)
-  if sticky.len > 0:
+  if sticky.len > 0 and not wrapping:
     # The sticky scope headers, over the top rows, each a full editor row
     # on the sticky ground.
     r.setStyle(parent, "position", "relative")
     let widest = editorNumberWidth(surface.rows)
-    let lexer = if grammarForPath(surface.path) != giNone: lxNone
-                else: lexerForPath(surface.path)
+    let lexer = lineLexerForPath(surface.path)
     # Clipped to the viewport's top edge, as Monaco's sticky widget is: a
     # header pushed up shows only its bottom.
     var stickyBottom = 0
     for (_, _, top) in sticky: stickyBottom = max(stickyBottom, top + EditorLinePx)
-    let clip = r.createElement("div")
-    r.setStyle(clip, "position", "absolute")
-    r.setStyle(clip, "left", "0px")
-    r.setStyle(clip, "top", $EditorTopPadPx & "px")
-    r.setStyle(clip, "width", $max(1, viewportPx) & "px")
-    r.setStyle(clip, "height", $max(1, stickyBottom) & "px")
-    r.setStyle(clip, "overflow", "hidden")
-    for k, (line, text, top) in sticky:
-      var context = initialContext(lexer)
-      let runs = if lexer == lxNone: @[] else: tokenRuns(lexer, text, context)
-      let el = renderEditorRow(r, EditorRow(line: line, text: text, held: true),
-                               runs, widest, scrollLeftCols,
-                               stickyHeader = true)
-      r.setAttribute(el, "data-ct-sticky-line", $line)
-      r.setStyle(el, "position", "absolute")
-      r.setStyle(el, "left", "0px")
-      r.setStyle(el, "top", $top & "px")
-      r.setStyle(el, "width", $max(1, viewportPx) & "px")
-      r.setStyle(el, "background-color", EditorGround)
-      r.appendChild(clip, el)
+    let clip = pool.keyed("sticky", hash((sticky, widest, lexer,
+                                          scrollLeftCols, viewportPx))):
+      let clip = r.createElement("div")
+      r.setStyle(clip, "position", "absolute")
+      r.setStyle(clip, "left", "0px")
+      r.setStyle(clip, "top", $EditorTopPadPx & "px")
+      r.setStyle(clip, "width", $max(1, viewportPx) & "px")
+      r.setStyle(clip, "height", $max(1, stickyBottom) & "px")
+      r.setStyle(clip, "overflow", "hidden")
+      for k, (line, text, top) in sticky:
+        var context = initialContext(lexer)
+        let runs = if lexer == lxNone: @[] else: tokenRuns(lexer, text, context)
+        let el = renderEditorRow(r, EditorRow(line: line, text: text, held: true),
+                                 runs, widest, scrollLeftCols,
+                                 stickyHeader = true)
+        r.setAttribute(el, "data-ct-sticky-line", $line)
+        r.setStyle(el, "position", "absolute")
+        r.setStyle(el, "left", "0px")
+        r.setStyle(el, "top", $top & "px")
+        r.setStyle(el, "width", $max(1, viewportPx) & "px")
+        r.setStyle(el, "background-color", EditorGround)
+        r.appendChild(clip, el)
+      clip
     r.appendChild(parent, clip)
   if editorPaneHeightPx > 0 and viewportPx > 0:
     r.setStyle(parent, "position", "relative")
@@ -2339,14 +2712,17 @@ proc renderEditor*(r: GpuiRenderer; parent: GpuiElement;
       let y = EditorTopPadPx + int(round(float(surface.executionLine - 1) /
                                          float(surface.totalLineCount) *
                                          float(body)))
-      let mark = r.createElement("div")
-      r.setAttribute(mark, "data-ct-overview-mark", $surface.executionLine)
-      r.setStyle(mark, "position", "absolute")
-      r.setStyle(mark, "left", $(viewportPx - 14) & "px")
-      r.setStyle(mark, "top", $y & "px")
-      r.setStyle(mark, "width", "12px")
-      r.setStyle(mark, "height", "2px")
-      r.setStyle(mark, "background-color", "#b6b9bb")
+      let mark = pool.keyed("overview", hash((surface.executionLine, y,
+                                               viewportPx))):
+        let mark = r.createElement("div")
+        r.setAttribute(mark, "data-ct-overview-mark", $surface.executionLine)
+        r.setStyle(mark, "position", "absolute")
+        r.setStyle(mark, "left", $(viewportPx - 14) & "px")
+        r.setStyle(mark, "top", $y & "px")
+        r.setStyle(mark, "width", "12px")
+        r.setStyle(mark, "height", "2px")
+        r.setStyle(mark, "background-color", "#b6b9bb")
+        mark
       r.appendChild(parent, mark)
     # Scrolled, Monaco's shadow under the top edge (`.scroll-decoration`,
     # 6 px from #161616 to the ground) — or, under sticky headers, the
@@ -2369,21 +2745,27 @@ proc renderEditor*(r: GpuiRenderer; parent: GpuiElement;
                    @[0.225, 0.475, 0.225, 0.075]
                  else: @[0.95, 0.7, 0.325, 0.075, 0.025]
       for i, alpha in alphas:
-        let band = r.createElement("div")
-        r.setAttribute(band, "data-ct-scroll-shadow", $i)
-        r.setStyle(band, "position", "absolute")
-        r.setStyle(band, "left", $left & "px")
-        r.setStyle(band, "top", $(EditorTopPadPx + max(0, below) + i) & "px")
-        r.setStyle(band, "width", $max(1, width) & "px")
-        r.setStyle(band, "height", "1px")
-        r.setStyle(band, "background-color",
-                   "#000000" & toHex(int(round(alpha * 255)), 2).toLowerAscii)
+        let band = pool.keyed("shadow:" & $i, hash((left, below, width,
+                                                    alpha))):
+          let band = r.createElement("div")
+          r.setAttribute(band, "data-ct-scroll-shadow", $i)
+          r.setStyle(band, "position", "absolute")
+          r.setStyle(band, "left", $left & "px")
+          r.setStyle(band, "top", $(EditorTopPadPx + max(0, below) + i) & "px")
+          r.setStyle(band, "width", $max(1, width) & "px")
+          r.setStyle(band, "height", "1px")
+          r.setStyle(band, "background-color",
+                     "#000000" & toHex(int(round(alpha * 255)), 2).toLowerAscii)
+          band
         r.appendChild(parent, band)
   # M73: the vertical scrubber LAST, over the sticky headers and the
   # shadow, as Monaco's slider is over its sticky widget.
   if vscroll.present and viewportPx > EditorVScrollbarPx:
     r.setStyle(parent, "position", "relative")
-    r.appendChild(parent, renderEditorVScrollbar(r, vscroll, viewportPx))
+    let bar = pool.keyed("vbar", hash((vscroll, viewportPx,
+                                       editorScrollbarShown))):
+      renderEditorVScrollbar(r, vscroll, viewportPx)
+    r.appendChild(parent, bar)
   surface.rows.len > 0
 
 const
@@ -2484,7 +2866,6 @@ const
     ("expand-active", staticRead("../../../public/resources/calltrace/expand-active-call-calltrace-dark.svg")),
     ("dot-active", staticRead("../../../public/resources/calltrace/dot-active-call-calltrace-dark.svg"))]
 
-var callIconFiles {.threadvar.}: Table[string, string]
 
 # ---------------------------------------------------------------------------
 # PLAT-70 Part B — the table panes' cut cells (Horizontal-Overflow.md §5)
@@ -2591,16 +2972,11 @@ proc tableHBar*(r: GpuiRenderer; parent: GpuiElement; view: HorizontalView;
   r.appendChild(parent, track)
 
 
-proc callIconPath(name: string): string =
-  if callIconFiles.hasKey(name) and fileExists(callIconFiles[name]):
-    return callIconFiles[name]
-  let dir = getTempDir() / ("codetracer-gpui-marks-" & $getCurrentProcessId())
-  createDir(dir)
-  let path = dir / ("call-" & name & ".svg")
+proc callIconPath*(name: string): string =
   for (n, svg) in CallIcons:
-    if n == name: writeFile(path, svg)
-  callIconFiles[name] = path
-  path
+    if n == name: return contentFile(IconArea, "call-" & name & ".svg", svg)
+  # An unknown name has no icon: an empty one, as the file it used to be.
+  contentFile(IconArea, "call-" & name & ".svg", "")
 
 func callRowTopPx*(i: int): int =
   ## Row `i`'s top below the first row's, at the desktop's pitch — which is
@@ -2669,38 +3045,43 @@ proc renderCallTrace*(r: GpuiRenderer; parent: GpuiElement;
     r.setStyle(pane, "position", "relative")
     r.setStyle(pane, "height", "100%")
     r.setStyle(pane, "overflow", "hidden")
+  # The search field, the connectors and each row are kept from the last
+  # draw when they are drawn from the same inputs (`element_reuse`).
+  openPanePool("calltrace", parent)
   # The search field.
-  let field = r.createElement("div")
-  r.setAttribute(field, CallSearchAttribute, "true")
-  r.setStyle(field, "display", "flex")
-  r.setStyle(field, "items", "center")
-  r.setStyle(field, "flex-shrink", "0")
-  r.setStyle(field, "height", $CallSearchPx & "px")
-  r.setStyle(field, "margin-left", "4px")
-  r.setStyle(field, "margin-right", "4px")
-  r.setStyle(field, "padding-left", "7px")
-  r.setStyle(field, "rounded", "6px")
-  r.setStyle(field, "border-width", "1px")
-  r.setStyle(field, "border-color", DesignTokenHex[dtColorsUiBorderSecondary][dmDark])
-  r.setStyle(field, "background-color", DesignTokenHex[dtColorsUiSurfaceBasePanel][dmDark])
-  r.setStyle(field, "font-family", WindowFontFamily)
-  r.setStyle(field, "font-size", "14px")
-  r.setStyle(field, "white-space", "nowrap")
-  r.setStyle(field, "overflow", "hidden")
   let query = vm.searchQuery.val
-  # `.ct-input-search-image`: the magnifier at 0.5em, the text from 1.875em.
-  let glass = r.createElement("img")
-  r.setAttribute(glass, "src", stateIconPath("search", SearchGlassSvg,
-    DesignTokenHex[dtColorsUiIconPrimarySubtle][dmDark]))
-  r.setStyle(glass, "width", "14px")
-  r.setStyle(glass, "height", "14px")
-  r.setStyle(glass, "flex-shrink", "0")
-  r.appendChild(field, glass)
-  let text = r.createElement("div")
-  r.setStyle(text, "padding-left", "5px")
-  r.setStyle(text, "color", DesignTokenHex[dtColorsUiTextPrimaryLabel][dmDark])
-  r.appendChild(text, r.createTextNode(if query.len > 0: query else: "Search"))
-  r.appendChild(field, text)
+  let field = pool.keyed("search", hash(query)):
+    let field = r.createElement("div")
+    r.setAttribute(field, CallSearchAttribute, "true")
+    r.setStyle(field, "display", "flex")
+    r.setStyle(field, "items", "center")
+    r.setStyle(field, "flex-shrink", "0")
+    r.setStyle(field, "height", $CallSearchPx & "px")
+    r.setStyle(field, "margin-left", "4px")
+    r.setStyle(field, "margin-right", "4px")
+    r.setStyle(field, "padding-left", "7px")
+    r.setStyle(field, "rounded", "6px")
+    r.setStyle(field, "border-width", "1px")
+    r.setStyle(field, "border-color", DesignTokenHex[dtColorsUiBorderSecondary][dmDark])
+    r.setStyle(field, "background-color", DesignTokenHex[dtColorsUiSurfaceBasePanel][dmDark])
+    r.setStyle(field, "font-family", WindowFontFamily)
+    r.setStyle(field, "font-size", "14px")
+    r.setStyle(field, "white-space", "nowrap")
+    r.setStyle(field, "overflow", "hidden")
+    # `.ct-input-search-image`: the magnifier at 0.5em, the text from 1.875em.
+    let glass = r.createElement("img")
+    r.setAttribute(glass, "src", stateIconPath("search", SearchGlassSvg,
+      DesignTokenHex[dtColorsUiIconPrimarySubtle][dmDark]))
+    r.setStyle(glass, "width", "14px")
+    r.setStyle(glass, "height", "14px")
+    r.setStyle(glass, "flex-shrink", "0")
+    r.appendChild(field, glass)
+    let text = r.createElement("div")
+    r.setStyle(text, "padding-left", "5px")
+    r.setStyle(text, "color", DesignTokenHex[dtColorsUiTextPrimaryLabel][dmDark])
+    r.appendChild(text, r.createTextNode(if query.len > 0: query else: "Search"))
+    r.appendChild(field, text)
+    field
   r.appendChild(pane, field)
 
   let list = r.createElement("div")
@@ -2753,150 +3134,44 @@ proc renderCallTrace*(r: GpuiRenderer; parent: GpuiElement;
       # cover it, as they do on the desktop.
       for (a, b) in [(y0, y1)]:
         if b > a:
-          let v = r.createElement("div")
-          r.setAttribute(v, "data-ct-call-connector", "v")
-          r.setStyle(v, "position", "absolute")
-          r.setStyle(v, "left", $x & "px")
-          r.setStyle(v, "top", $a & "px")
-          r.setStyle(v, "width", "2px")
-          r.setStyle(v, "height", $(b - a) & "px")
-          r.setStyle(v, "background-color", CallConnectorColour)
+          let v = pool.keyed("v:" & $k, hash((x, a, b))):
+            let v = r.createElement("div")
+            r.setAttribute(v, "data-ct-call-connector", "v")
+            r.setStyle(v, "position", "absolute")
+            r.setStyle(v, "left", $x & "px")
+            r.setStyle(v, "top", $a & "px")
+            r.setStyle(v, "width", "2px")
+            r.setStyle(v, "height", $(b - a) & "px")
+            r.setStyle(v, "background-color", CallConnectorColour)
+            v
           r.appendChild(list, v)
       if k < rows.high:
         let nx = CallToggleLeftPx + 7 + max(rows[k + 1].depth, 0) * CallIndentPx
         if nx != x:
-          let h = r.createElement("div")
-          r.setAttribute(h, "data-ct-call-connector", "h")
-          r.setStyle(h, "position", "absolute")
-          r.setStyle(h, "left", $min(x, nx) & "px")
-          r.setStyle(h, "top", $foot & "px")
-          r.setStyle(h, "width", $(abs(nx - x) + 1) & "px")
-          r.setStyle(h, "height", "2px")
-          r.setStyle(h, "background-color", CallConnectorColour)
+          let h = pool.keyed("h:" & $k, hash((x, nx, foot))):
+            let h = r.createElement("div")
+            r.setAttribute(h, "data-ct-call-connector", "h")
+            r.setStyle(h, "position", "absolute")
+            r.setStyle(h, "left", $min(x, nx) & "px")
+            r.setStyle(h, "top", $foot & "px")
+            r.setStyle(h, "width", $(abs(nx - x) + 1) & "px")
+            r.setStyle(h, "height", "2px")
+            r.setStyle(h, "background-color", CallConnectorColour)
+            h
           r.appendChild(list, h)
   callCuts = @[]
   for k, row in rows:
-    let el = r.createElement("div")
-    r.setAttribute(el, CallRowAttribute, $row.index)
-    r.setAttribute(el, CallToggleAttribute, $row.toggle)
-    let selected = crfSelected in row.flags
-    r.setAttribute(el, CallSelectedAttribute,
-                   (if selected: "true" else: "false"))
-    r.setStyle(el, "display", "flex")
-    r.setStyle(el, "white-space", "nowrap")
-    r.setStyle(el, "overflow", "hidden")
-    r.setStyle(el, "flex-shrink", "0")
-    r.setStyle(el, "height", $(callRowTopPx(slotOf[k] + 1) -
-                               callRowTopPx(slotOf[k])) & "px")
-    r.setStyle(el, "items", "center")
-    r.setStyle(el, "padding-left", $(CallToggleLeftPx + row.depth * CallIndentPx) & "px")
-    # ONE ROUNDING PER RUN OF TEXT, not one per span. GPUI rounds every text
-    # element's width up to a whole logical pixel, so a row built as one
-    # element per coloured segment accumulates that rounding segment by
-    # segment and drifts right of where the browser puts the same text —
-    # measured at +2.55 device px across this pane, growing left to right.
-    # The renderer draws each maximal run of adjacent plain spans as a single
-    # piece of text (`isonim_gpui/renderer`), which rounds the run once.
-    #
-    # The row is NOT fusable end to end, and does not need to be: the toggle
-    # icon, the 8 px spacer and the `=>` in the interface face each keep
-    # their own element, so their spacing and their face are preserved
-    # exactly. Only the text spans between them fuse. The `(` carrying
-    # `.call-args`' 5 px fuses WITH its neighbours: the row declares
-    # `white-space: nowrap` and no `text-overflow`, so the renderer carries
-    # a span's own horizontal padding as an inset of the run (the
-    # `inlineTextRunsAttribute` rule) and the 5 px is kept exactly. Nor does fusing cost per-span identity — it happens in the render
-    # plan's CONSUMER, so every segment, with its `data-call-part` and its
-    # `data-call-arg`, is still in the plan for hit-testing to resolve.
-    r.setAttribute(el, InlineTextRunsAttribute, "1")
-    if selected:
-      r.setStyle(el, "background", CallSelectedBackground)
-    var afterIndex = false
     # PLAT-70 Part B (§5.1): THE ROW IS ONE CELL — its text after the toggle,
     # fitted to the pane in characters of the code face; a cut row keeps
-    # its parts up to `keep` characters, then `…`.
+    # its parts up to `keep` characters, then `…`. Fitted, and a cut row
+    # reported for the hover, whether or not the row is drawn again.
     let textX = callTextLeftPx(row.depth)
     let full = row.callRowText
     # (No width yet — a plan drawn before the window laid out — fits all.)
     let fitted = if callTracePaneWidthPx <= 0: fitCell(full, high(int) div 2)
                  else: fitCell(full, cellsInPx(layoutW - textX))
     let keep = if fitted.truncated: fitted.text.runeLen - 1 else: high(int)
-    var used = 0
-    var lastColour = CallTextColour
-    for seg in row.callRowSegments(indent = false):
-      if seg.kind != csToggle and used >= keep:
-        break
-      if seg.kind == csToggle:
-        let icon = r.createElement("div")
-        r.setAttribute(icon, CallPartAttribute, $seg.kind)
-        r.setStyle(icon, "width", "14px")
-        r.setStyle(icon, "height", "14px")
-        r.setStyle(icon, "flex-shrink", "0")
-        r.setStyle(icon, "display", "flex")
-        r.setStyle(icon, "items", "center")
-        r.setStyle(icon, "justify", "center")
-        let kind = case row.toggle
-                   of crtExpanded: "collapse"
-                   of crtCollapsed: "expand"
-                   of crtLeaf: "dot"
-        let img = r.createElement("img")
-        r.setAttribute(img, "src", callIconPath(kind &
-                                                (if selected: "-active" else: "")))
-        let side = if row.toggle == crtLeaf: 4 else: 14
-        r.setStyle(img, "width", $side & "px")
-        r.setStyle(img, "height", $side & "px")
-        r.appendChild(icon, img)
-        r.appendChild(el, icon)
-        let gap = r.createElement("div")
-        r.setStyle(gap, "width", "8px")
-        r.setStyle(gap, "flex-shrink", "0")
-        r.appendChild(el, gap)
-        continue
-      if seg.kind == csPunct and seg.text == " " and not afterIndex:
-        # The toggle's own space: the gap above stands for it.
-        continue
-      let piece = r.createElement("span")
-      r.setAttribute(piece, CallPartAttribute, $seg.kind)
-      # PLAT-50 (K23): an argument's parts name it, for its right-click menu.
-      if seg.arg > 0:
-        r.setAttribute(piece, CallArgAttribute, $(seg.arg - 1))
-      r.setStyle(piece, "flex-shrink", "0")
-      if seg.kind == csPunct and seg.text == "(" and afterIndex and seg.arg == 0:
-        # `.call-args { margin-left: 0.3125em }`.
-        r.setStyle(piece, "padding-left", "5px")
-      if seg.kind == csReturnArrow:
-        # `.return-arrow`: `=>` in the interface face, 5 px after the `)`
-        # and the value directly after it — no spaces in the code face.
-        r.setStyle(piece, "font-family", WindowFontFamily)
-        r.setStyle(piece, "padding-left", "5px")
-        r.setStyle(piece, "padding-right", "4px")
-        r.setStyle(piece, "color", CallReturnColour)
-        let arrow = seg.text.strip()
-        let shown = arrow.runeSubstr(0, max(0, keep - used))
-        used += seg.text.runeLen
-        r.appendChild(piece, r.createTextNode(shown))
-        r.appendChild(el, piece)
-        lastColour = CallReturnColour
-        continue
-      lastColour =
-        case seg.kind
-        of csPunct, csArgName, csArgValue: CallArgsColour
-        of csReturnArrow, csReturnValue: CallReturnColour
-        else: CallTextColour
-      r.setStyle(piece, "color", lastColour)
-      let shown = seg.text.runeSubstr(0, max(0, keep - used))
-      used += seg.text.runeLen
-      r.appendChild(piece, r.createTextNode(shown))
-      r.appendChild(el, piece)
-      if seg.kind == csIndex: afterIndex = true
     if fitted.truncated:
-      let mark = r.createElement("span")
-      r.setAttribute(mark, CallPartAttribute, "ellipsis")
-      r.setStyle(mark, "flex-shrink", "0")
-      r.setStyle(mark, "color", lastColour)
-      r.appendChild(mark, r.createTextNode(Ellipsis))
-      r.appendChild(el, mark)
-      r.setAttribute(el, TableCutAttribute, "call")
       let rowTop = 8 + CallRowsTopPx + callRowTopPx(slotOf[k])
       callCuts.add CutCell(row: rowTop,
                            height: callRowTopPx(slotOf[k] + 1) -
@@ -2906,6 +3181,121 @@ proc renderCallTrace*(r: GpuiRenderer; parent: GpuiElement;
                            ellipsisCol: textX - hLeft + pxOfText(keep) + 5,
                            ellipsisWidth: pxOfText(2),
                            key: $row.index, column: "call", full: full)
+    let rowPx = callRowTopPx(slotOf[k] + 1) - callRowTopPx(slotOf[k])
+    let el = pool.keyed("call:" & $row.index,
+                        hash((row, rowPx, fitted, keep))):
+      let el = r.createElement("div")
+      r.setAttribute(el, CallRowAttribute, $row.index)
+      r.setAttribute(el, CallToggleAttribute, $row.toggle)
+      let selected = crfSelected in row.flags
+      r.setAttribute(el, CallSelectedAttribute,
+                     (if selected: "true" else: "false"))
+      r.setStyle(el, "display", "flex")
+      r.setStyle(el, "white-space", "nowrap")
+      r.setStyle(el, "overflow", "hidden")
+      r.setStyle(el, "flex-shrink", "0")
+      r.setStyle(el, "height", $rowPx & "px")
+      r.setStyle(el, "items", "center")
+      r.setStyle(el, "padding-left", $(CallToggleLeftPx + row.depth * CallIndentPx) & "px")
+      # ONE ROUNDING PER RUN OF TEXT, not one per span. GPUI rounds every text
+      # element's width up to a whole logical pixel, so a row built as one
+      # element per coloured segment accumulates that rounding segment by
+      # segment and drifts right of where the browser puts the same text —
+      # measured at +2.55 device px across this pane, growing left to right.
+      # The renderer draws each maximal run of adjacent plain spans as a single
+      # piece of text (`isonim_gpui/renderer`), which rounds the run once.
+      #
+      # The row is NOT fusable end to end, and does not need to be: the toggle
+      # icon, the 8 px spacer and the `=>` in the interface face each keep
+      # their own element, so their spacing and their face are preserved
+      # exactly. Only the text spans between them fuse. The `(` carrying
+      # `.call-args`' 5 px fuses WITH its neighbours: the row declares
+      # `white-space: nowrap` and no `text-overflow`, so the renderer carries
+      # a span's own horizontal padding as an inset of the run (the
+      # `inlineTextRunsAttribute` rule) and the 5 px is kept exactly. Nor does fusing cost per-span identity — it happens in the render
+      # plan's CONSUMER, so every segment, with its `data-call-part` and its
+      # `data-call-arg`, is still in the plan for hit-testing to resolve.
+      r.setAttribute(el, InlineTextRunsAttribute, "1")
+      if selected:
+        r.setStyle(el, "background", CallSelectedBackground)
+      var afterIndex = false
+      var used = 0
+      var lastColour = CallTextColour
+      for seg in row.callRowSegments(indent = false):
+        if seg.kind != csToggle and used >= keep:
+          break
+        if seg.kind == csToggle:
+          let icon = r.createElement("div")
+          r.setAttribute(icon, CallPartAttribute, $seg.kind)
+          r.setStyle(icon, "width", "14px")
+          r.setStyle(icon, "height", "14px")
+          r.setStyle(icon, "flex-shrink", "0")
+          r.setStyle(icon, "display", "flex")
+          r.setStyle(icon, "items", "center")
+          r.setStyle(icon, "justify", "center")
+          let kind = case row.toggle
+                     of crtExpanded: "collapse"
+                     of crtCollapsed: "expand"
+                     of crtLeaf: "dot"
+          let img = r.createElement("img")
+          r.setAttribute(img, "src", callIconPath(kind &
+                                                  (if selected: "-active" else: "")))
+          let side = if row.toggle == crtLeaf: 4 else: 14
+          r.setStyle(img, "width", $side & "px")
+          r.setStyle(img, "height", $side & "px")
+          r.appendChild(icon, img)
+          r.appendChild(el, icon)
+          let gap = r.createElement("div")
+          r.setStyle(gap, "width", "8px")
+          r.setStyle(gap, "flex-shrink", "0")
+          r.appendChild(el, gap)
+          continue
+        if seg.kind == csPunct and seg.text == " " and not afterIndex:
+          # The toggle's own space: the gap above stands for it.
+          continue
+        let piece = r.createElement("span")
+        r.setAttribute(piece, CallPartAttribute, $seg.kind)
+        # PLAT-50 (K23): an argument's parts name it, for its right-click menu.
+        if seg.arg > 0:
+          r.setAttribute(piece, CallArgAttribute, $(seg.arg - 1))
+        r.setStyle(piece, "flex-shrink", "0")
+        if seg.kind == csPunct and seg.text == "(" and afterIndex and seg.arg == 0:
+          # `.call-args { margin-left: 0.3125em }`.
+          r.setStyle(piece, "padding-left", "5px")
+        if seg.kind == csReturnArrow:
+          # `.return-arrow`: `=>` in the interface face, 5 px after the `)`
+          # and the value directly after it — no spaces in the code face.
+          r.setStyle(piece, "font-family", WindowFontFamily)
+          r.setStyle(piece, "padding-left", "5px")
+          r.setStyle(piece, "padding-right", "4px")
+          r.setStyle(piece, "color", CallReturnColour)
+          let arrow = seg.text.strip()
+          let shown = arrow.runeSubstr(0, max(0, keep - used))
+          used += seg.text.runeLen
+          r.appendChild(piece, r.createTextNode(shown))
+          r.appendChild(el, piece)
+          lastColour = CallReturnColour
+          continue
+        lastColour =
+          case seg.kind
+          of csPunct, csArgName, csArgValue: CallArgsColour
+          of csReturnArrow, csReturnValue: CallReturnColour
+          else: CallTextColour
+        r.setStyle(piece, "color", lastColour)
+        let shown = seg.text.runeSubstr(0, max(0, keep - used))
+        used += seg.text.runeLen
+        r.appendChild(piece, r.createTextNode(shown))
+        r.appendChild(el, piece)
+        if seg.kind == csIndex: afterIndex = true
+      if fitted.truncated:
+        let mark = r.createElement("span")
+        r.setAttribute(mark, CallPartAttribute, "ellipsis")
+        r.setStyle(mark, "flex-shrink", "0")
+        r.setStyle(mark, "color", lastColour)
+        r.appendChild(mark, r.createTextNode(Ellipsis))
+        r.appendChild(el, mark)
+        r.setAttribute(el, TableCutAttribute, "call")
+      el
     r.appendChild(list, el)
     for j, text in detailLines.getOrDefault(k):
       let at = slotOf[k] + 1 + j
@@ -2976,7 +3366,14 @@ const
     ## PLAT-51: on a value-history row under its variable — `<ticks>`; a
     ## click goes to that moment.
   StateOriginHopAttribute* = "data-ct-origin-hop"
-    ## PLAT-51: on a value-origin hop under its variable.
+    ## PLAT-51: on a value-origin hop under its variable — the hop's index.
+  StateOriginPathAttribute* = "data-ct-origin-path"
+    ## On a hop — the path of the variable whose chain it belongs to.
+  StateOriginTickAttribute* = "data-ct-origin-tick"
+    ## PLAT-70 Part E: on a hop — the tick `Enter` on it seeks to.
+  StateOriginOperandAttribute* = "data-ct-origin-operand"
+    ## PLAT-70 Part E: on an operand snapshot shown under its hop (`→`) —
+    ## `<hop>:<operand>`.
   StateAddWatchAttribute* = "data-ct-add-watch"
     ## PLAT-51: the Watches tab's "Add watch expression…" row.
   StateNameColumn* = "name"
@@ -3104,6 +3501,24 @@ type
     isWatch*: bool     ## a watched expression's row (top level only)
     watchInvalid*: bool ## the stop cannot answer this watch; `value` says why
 
+var stateVisualisers*: seq[Visualiser] = @[]
+  ## The visualiser tier the Variables pane renders values with: the open
+  ## checkout's project definitions (`.codetracer/visualisers.toml`, the
+  ## recorded program's own visualiser function, and the project's sandboxed
+  ## visualiser once granted), set by the window for the session on screen.
+  ## Empty is the built-in presenters alone.
+
+var stateVisualisersOf*: proc(vm: StateVM): seq[Visualiser] = nil
+  ## How the window answers `stateVisualisers` for a ViewModel: asked once per
+  ## `stateRows`, which every drawing and every keyboard read of the pane goes
+  ## through, so the tier follows the session on screen. Nil keeps the tier
+  ## as it is (the suites set `stateVisualisers` directly).
+
+proc statePresenters*(): PresenterSet =
+  ## The presenters every value of the Variables pane goes through — the row,
+  ## its cut and its detail — so the three cannot render one value two ways.
+  withVisualisers(stateVisualisers)
+
 proc appendStateRows(v: Variable; path: string; depth: int;
                      budget: Budget; expanded: HashSet[string];
                      selected: string; acc: var seq[StateRow]) =
@@ -3119,7 +3534,7 @@ proc appendStateRows(v: Variable; path: string; depth: int;
   ## (which is the durable answer, and would move two more harnesses').
   let rendered =
     if v.presented.isNil: v.value
-    else: presentText(v.presented, budget)
+    else: present(v.presented, budget, presenters = statePresenters()).root.text
   acc.add StateRow(path: path, name: v.name, value: rendered,
                    typeName: v.typeName, presented: v.presented,
                    whole: v.value, depth: depth,
@@ -3142,6 +3557,8 @@ proc stateRows*(vm: StateVM; budget: Budget): seq[StateRow] =
   result = @[]
   if vm.isNil:
     return
+  if not stateVisualisersOf.isNil:
+    stateVisualisers = stateVisualisersOf(vm)
   let expanded = vm.expandedPaths.val
   let selected = vm.selectedPath.val
   let vars = vm.currentVariables.val
@@ -3194,23 +3611,15 @@ func originIconSvg(name: string): string =
     if n == name: return svg
   OriginIconSvgs[5][1]
 
-var stateIconFiles {.threadvar.}: Table[string, string]
-
-proc stateIconPath(name, svg, ink: string): string =
+proc stateIconPath*(name, svg, ink: string): string =
   ## A state-pane icon written once in `ink` — the desktop paints these as
   ## masks in `colors-ui-icon-primary-default`.
-  let key = name & ink
-  if stateIconFiles.hasKey(key) and fileExists(stateIconFiles[key]):
-    return stateIconFiles[key]
-  let dir = getTempDir() / ("codetracer-gpui-marks-" & $getCurrentProcessId())
-  createDir(dir)
-  let path = dir / ("state-" & name & ".svg")
   var body = svg.replace("currentColor", ink)
   for fill in ["#DDDDDD", "#dddddd", "#F3F3F3", "#919191", "white", "#fff"]:
     body = body.replace("\"" & fill & "\"", "\"" & ink & "\"")
-  writeFile(path, body)
-  stateIconFiles[key] = path
-  path
+  # Named by content, so one icon in two inks is two files, never one
+  # overwritten under a path GPUI has already cached.
+  contentFile(IconArea, "state-" & name & ".svg", body)
 
 proc stateText(r: GpuiRenderer; text, colour: string; sizePx = 16;
                weight = ""; mono = true): GpuiElement =
@@ -3252,6 +3661,7 @@ proc stateIconButton(r: GpuiRenderer; attr, iconName, svg: string;
 var statePaneSizePx*: tuple[w, h: int] = (0, 0)
   ## The state pane body's size, set by the window: its scrollbars are drawn
   ## from it (`stateScrollbars`).
+
 var stateFitContentPx* = 0
   ## PLAT-70 Part I: the rows' width while they SCROLL (the widest floor), 0
   ## while they fit the pane.
@@ -3394,6 +3804,9 @@ proc renderState*(r: GpuiRenderer; parent: GpuiElement; vm: StateVM;
   if vm.isNil:
     return false
   let rows = stateRows(vm, budget)
+  # The head, the code line and each value's row are kept from the last
+  # draw when they are drawn from the same inputs (`element_reuse`).
+  openPanePool("state", parent)
   let body = r.createElement("div")
   r.setAttribute(body, "data-ct-state", "desktop")
   r.setStyle(body, "display", "flex")
@@ -3403,13 +3816,6 @@ proc renderState*(r: GpuiRenderer; parent: GpuiElement; vm: StateVM;
   r.setStyle(body, "font-family", MonoFontFamily)
 
   # The tabs and the watch field.
-  let head = r.createElement("div")
-  r.setStyle(head, "display", "flex")
-  r.setStyle(head, "items", "center")
-  r.setStyle(head, "flex-shrink", "0")
-  r.setStyle(head, "height", "26px")
-  r.setStyle(head, "padding-left", $StateInsetPx & "px")
-  r.setStyle(head, "gap", "6px")
   # ONE LIST, NO TABS (Variable-State-Pane.md § Decisions, 2026-10-24). The
   # head offers "Hide watches from other processes" only when some watch was
   # added in another process (or while it is on).
@@ -3419,82 +3825,58 @@ proc renderState*(r: GpuiRenderer; parent: GpuiElement; vm: StateVM;
       if origin.len > 0 and origin != vm.recordingId:
         otherProcess = true
         break
-  if otherProcess:
-    let hide = vm.hideOtherProcessWatches.val
-    let t = stateText(r, (if hide: "◉ " else: "○ ") &
-                         "Hide watches from other processes",
-                      StateEmptyColour, 12, mono = false)
-    r.setAttribute(t, StateControlAttribute, "hide-other-process-watches:" &
-                                             (if hide: "off" else: "on"))
-    r.appendChild(head, t)
-  # The watch field: a press opens the omnibox on `:watch ` (the window's
-  # one text field), as this pane's watch row did.
-  let field = r.createElement("div")
-  r.setAttribute(field, StateAddWatchAttribute, "true")
-  r.setStyle(field, "display", "flex")
-  r.setStyle(field, "items", "center")
-  r.setStyle(field, "flex-shrink", "1")
-  r.setStyle(field, "flex-grow", "1")
-  r.setStyle(field, "max-width", $StateWatchFieldPx & "px")
-  r.setStyle(field, "margin-right", "11px")
-  r.setStyle(field, "height", "26px")
-  r.setStyle(field, "padding-left", "11px")
-  r.setStyle(field, "padding-right", "12px")
-  r.setStyle(field, "rounded", "6px")
-  r.setStyle(field, "border-width", "1px")
-  r.setStyle(field, "border-color", StateControlBorder)
-  r.setStyle(field, "background-color", DesignTokenHex[dtColorsUiSurfaceBasePanel][dmDark])
-  r.setStyle(field, "overflow", "hidden")
-  let ph = stateText(r, "Enter a watch expression",
-                     DesignTokenHex[dtColorsUiTextPrimaryLabel][dmDark], 14,
-                     mono = false)
-  # Clipped at the CONTENT edge, as an `input` clips its text — the field's
-  # own `overflow` clips at its padding edge, 12 px further right.
-  let clip = r.createElement("div")
-  r.setStyle(clip, "display", "flex")
-  r.setStyle(clip, "items", "center")
-  r.setStyle(clip, "flex-grow", "1")
-  r.setStyle(clip, "flex-shrink", "1")
-  r.setStyle(clip, "min-width", "0px")
-  r.setStyle(clip, "height", "100%")
-  r.setStyle(clip, "overflow", "hidden")
-  r.appendChild(clip, ph)
-  r.appendChild(field, clip)
-  r.appendChild(head, field)
+  let hide = vm.hideOtherProcessWatches.val
+  let head = pool.keyed("head", hash((otherProcess, hide))):
+    let head = r.createElement("div")
+    r.setStyle(head, "display", "flex")
+    r.setStyle(head, "items", "center")
+    r.setStyle(head, "flex-shrink", "0")
+    r.setStyle(head, "height", "26px")
+    r.setStyle(head, "padding-left", $StateInsetPx & "px")
+    r.setStyle(head, "gap", "6px")
+    if otherProcess:
+      let t = stateText(r, (if hide: "◉ " else: "○ ") &
+                           "Hide watches from other processes",
+                        StateEmptyColour, 12, mono = false)
+      r.setAttribute(t, StateControlAttribute, "hide-other-process-watches:" &
+                                               (if hide: "off" else: "on"))
+      r.appendChild(head, t)
+    # The watch field: a press opens the omnibox on `:watch ` (the window's
+    # one text field), as this pane's watch row did.
+    let field = r.createElement("div")
+    r.setAttribute(field, StateAddWatchAttribute, "true")
+    r.setStyle(field, "display", "flex")
+    r.setStyle(field, "items", "center")
+    r.setStyle(field, "flex-shrink", "1")
+    r.setStyle(field, "flex-grow", "1")
+    r.setStyle(field, "max-width", $StateWatchFieldPx & "px")
+    r.setStyle(field, "margin-right", "11px")
+    r.setStyle(field, "height", "26px")
+    r.setStyle(field, "padding-left", "11px")
+    r.setStyle(field, "padding-right", "12px")
+    r.setStyle(field, "rounded", "6px")
+    r.setStyle(field, "border-width", "1px")
+    r.setStyle(field, "border-color", StateControlBorder)
+    r.setStyle(field, "background-color", DesignTokenHex[dtColorsUiSurfaceBasePanel][dmDark])
+    r.setStyle(field, "overflow", "hidden")
+    let ph = stateText(r, "Enter a watch expression",
+                       DesignTokenHex[dtColorsUiTextPrimaryLabel][dmDark], 14,
+                       mono = false)
+    # Clipped at the CONTENT edge, as an `input` clips its text — the field's
+    # own `overflow` clips at its padding edge, 12 px further right.
+    let clip = r.createElement("div")
+    r.setStyle(clip, "display", "flex")
+    r.setStyle(clip, "items", "center")
+    r.setStyle(clip, "flex-grow", "1")
+    r.setStyle(clip, "flex-shrink", "1")
+    r.setStyle(clip, "min-width", "0px")
+    r.setStyle(clip, "height", "100%")
+    r.setStyle(clip, "overflow", "hidden")
+    r.appendChild(clip, ph)
+    r.appendChild(field, clip)
+    r.appendChild(head, field)
+    head
   r.appendChild(body, head)
-
-  # The stop's code line.
-  let formatted = vm.codeStateLine.val
-  let sep = formatted.find(CodeStateLineSeparator)
-  let (number, source) =
-    if sep < 0: ("", formatted)
-    else: (formatted[0 ..< sep], formatted[sep + CodeStateLineSeparator.len .. ^1])
-  let code = r.createElement("div")
-  r.setAttribute(code, "data-ct-code-state-line", formatted)
-  r.setStyle(code, "display", "flex")
-  r.setStyle(code, "items", "center")
-  r.setStyle(code, "flex-shrink", "0")
-  r.setStyle(code, "height", $StateValueRowPx & "px")
-  r.setStyle(code, "margin-top", "8px")
-  r.setStyle(code, "padding-left", $StateInsetPx & "px")
-  r.setStyle(code, "white-space", "nowrap")
-  r.setStyle(code, "overflow", "hidden")
-  r.setStyle(code, "background-color", StateCodeLineGround)
-  if vm.hasCodeState.val:
-    let arrow = r.createElement("img")
-    r.setAttribute(arrow, "src", executionMarkPath())
-    r.setStyle(arrow, "width", "7px")
-    r.setStyle(arrow, "height", "10px")
-    r.setStyle(arrow, "flex-shrink", "0")
-    r.appendChild(code, arrow)
-    let n = stateText(r, number, DesignTokenHex[dtColorsUiTextPrimaryLabel][dmDark],
-                      14, GutterNumberWeight)
-    r.setStyle(n, "padding-left", "6px")
-    r.appendChild(code, n)
-    let src = stateText(r, source, DesignTokenHex[dtColorsUiTextPrimaryBody][dmDark])
-    r.setStyle(src, "padding-left", "12px")
-    r.appendChild(code, src)
-  r.appendChild(body, code)
 
   let table = r.createElement("div")
   r.setAttribute(table, StateTableAttribute, "rows")
@@ -3504,6 +3886,12 @@ proc renderState*(r: GpuiRenderer; parent: GpuiElement; vm: StateVM;
   r.setStyle(table, "overflow", "hidden")
   r.setStyle(table, "margin-top", "12px")
   r.setStyle(table, "padding-left", $StateInsetPx & "px")
+  # The table is the pane's scroll box, so it fills what is left of the pane
+  # (as the VCS pane's box does). Sized by its content instead, it was as
+  # tall as the rows LESS their scroll, since the scroller's negative margin
+  # counts against it: in the window a wheel to the end left a box that
+  # clipped every row, while the plan, which lays nothing out, was right.
+  r.setStyle(table, "flex-grow", "1")
   # The rows, moved by the box's scroll (`stateScroll`): the table clips.
   let scroller = r.createElement("div")
   r.setAttribute(scroller, "data-ct-state-scroll",
@@ -3555,60 +3943,12 @@ proc renderState*(r: GpuiRenderer; parent: GpuiElement; vm: StateVM;
   template slotTop(): int =
     StateRowsTopPx + slot * StateValueRowPx - stateScroll.top
   for i, row in rows:
-    let el = r.createElement("div")
-    r.setAttribute(el, StateRowAttribute, $i)
-    r.setAttribute(el, StateDepthAttribute, $row.depth)
-    r.setAttribute(el, StateSelectedAttribute,
-                   (if row.selected: "true" else: "false"))
-    r.setAttribute(el, ViewKindAttribute, vocabularyName(pkTree))
-    r.setAttribute(el, ViewIdAttribute, row.path)
-    r.setStyle(el, "display", "flex")
-    r.setStyle(el, "items", "center")
-    r.setStyle(el, "flex-shrink", "0")
-    r.setStyle(el, "height", $StateValueRowPx & "px")
-    r.setStyle(el, "white-space", "nowrap")
-    r.setStyle(el, "overflow", "hidden")
-    r.setStyle(el, "gap", "8px")
-    if row.depth > 0:
-      r.setStyle(el, "padding-left", $(row.depth * StateRowIndentPx) & "px")
-    # The name: the caret of a compound value, then `name:` in indigo.
-    let name = r.createElement("div")
-    r.setAttribute(name, StateColumnAttribute, StateNameColumn)
-    r.setStyle(name, "display", "flex")
-    r.setStyle(name, "items", "center")
-    r.setStyle(name, "flex-shrink", "0")
-    if row.hasChildren:
-      # `.caret-collapse` / `.caret-expand`: the desktop's chevrons
-      # (`SHARED_OPEN_FA_ICON`, `SHARED_CLOSE_FA_ICON`) in an 8 px box.
-      let box = r.createElement("div")
-      r.setStyle(box, "display", "flex")
-      r.setStyle(box, "items", "center")
-      r.setStyle(box, "justify", "center")
-      r.setStyle(box, "width", "8px")
-      r.setStyle(box, "height", "8px")
-      r.setStyle(box, "flex-shrink", "0")
-      let caret = r.createElement("img")
-      r.setAttribute(caret, "src", stateIconPath(
-        if row.expanded: "caret-open" else: "caret-closed",
-        if row.expanded: FileTreeOpenSvg else: FileTreeClosedSvg, "#dddddd"))
-      r.setStyle(caret, "width", if row.expanded: "8px" else: "5px")
-      r.setStyle(caret, "height", if row.expanded: "5px" else: "8px")
-      r.appendChild(box, caret)
-      r.appendChild(name, box)
-      let gap = r.createElement("div")
-      r.setStyle(gap, "width", "7px")
-      r.setStyle(gap, "flex-shrink", "0")
-      r.appendChild(name, gap)
-    r.appendChild(name, stateText(r, row.name & ":", StateNameColour))
-    # `name:value` with nothing between (`.value-name` then `.value-view`).
-    let pair = r.createElement("div")
-    r.setStyle(pair, "display", "flex")
-    r.setStyle(pair, "items", "center")
-    r.setStyle(pair, "flex-shrink", "0")
-    r.appendChild(pair, name)
-    r.appendChild(el, pair)
+    # What the row shows, worked out whether or not it is drawn again: its
+    # cut value is reported for the hover on every draw.
+    # PLAT-70 Part E: with the keyboard cursor on a hop of the row's chain,
+    # the hop is the selected row, not the variable.
+    let selectedRow = row.selected and vm.selectedHop.val < 0
     let changed = vm.isChanged(row.path)
-    r.setAttribute(el, StateChangedAttribute, (if changed: "true" else: "false"))
     # The value's cells: the pane less the row's indent, the caret, the
     # `name:`, the type, the controls and the gaps between them.
     let watchControl = row.isWatch
@@ -3631,19 +3971,13 @@ proc renderState*(r: GpuiRenderer; parent: GpuiElement; vm: StateVM;
       else:
         var b = budget
         if paneW > 0: b.cells = max(1, cells)
-        let p = present(row.presented, b)
+        let p = present(row.presented, b, presenters = statePresenters())
         presentedCell(oneLine(p.root.text),
-                      (if p.truncated: fullValueText(row.presented, row.whole)
+                      (if p.truncated: fullValueText(row.presented, row.whole,
+                                                     statePresenters())
                        else: p.root.text),
                       p.truncated)
-    # One line, as the desktop's `white-space: nowrap` collapses a value's
-    # newlines and runs of space; in the warning tier (`.value-expanded-text`),
-    # the changed accent when the step changed it.
-    let value = stateText(r, oneLine(fitted.text),
-                          if changed: StateChangedColour else: StateValueTextColour)
-    r.setAttribute(value, StateColumnAttribute, StateValueColumn)
     if fitted.truncated:
-      r.setAttribute(value, TableCutAttribute, StateValueColumn)
       let drawn = fitted.text.runeLen
       stateCuts.add CutCell(row: slotTop(), height: StateValueRowPx,
                             col: valueX, width: pxOfText(drawn),
@@ -3651,29 +3985,102 @@ proc renderState*(r: GpuiRenderer; parent: GpuiElement; vm: StateVM;
                             ellipsisWidth: pxOfText(1),
                             key: row.path, column: StateValueColumn,
                             full: fitted.full)
-    r.appendChild(pair, value)
-    if row.typeName.len > 0:
-      r.appendChild(el, stateText(r, row.typeName, StateTypeColour))
     let historyOpen = row.path in vm.expandedHistories.val
-    let originOpen = row.path in vm.originLines.val
-    r.appendChild(el, stateIconButton(r, "history:" & row.path, "history",
-                                      HistoryToggleSvg, historyOpen))
+    let originOpen = row.path in vm.originHops.val
     let summary = vm.originSummaryFor(row.name)
     let icon = if summary.isSome:
                  iconClassForTerminator(summary.get.terminatorKind).replace(
                    "ct-origin-icon-", "")
                else: "question"
-    r.appendChild(el, stateIconButton(r, "origin:" & row.path, icon,
-                                      originIconSvg(icon), originOpen))
-    if row.isWatch:
-      let c = stateText(r, "×", StateEmptyColour, mono = false)
-      r.setAttribute(c, StateControlAttribute, "unwatch:" & row.name)
-      r.appendChild(el, c)
+    let digest = hash((i, row.path, row.name, row.typeName, row.depth,
+                       row.hasChildren, row.expanded, row.isWatch,
+                       selectedRow, changed, paneW, fitted.text,
+                       fitted.truncated, historyOpen, originOpen, icon))
+    let el = pool.keyed("value:" & row.path, digest):
+      let el = r.createElement("div")
+      r.setAttribute(el, StateRowAttribute, $i)
+      r.setAttribute(el, StateDepthAttribute, $row.depth)
+      r.setAttribute(el, StateSelectedAttribute,
+                     (if selectedRow: "true" else: "false"))
+      r.setAttribute(el, ViewKindAttribute, vocabularyName(pkTree))
+      r.setAttribute(el, ViewIdAttribute, row.path)
+      r.setStyle(el, "display", "flex")
+      r.setStyle(el, "items", "center")
+      r.setStyle(el, "flex-shrink", "0")
+      r.setStyle(el, "height", $StateValueRowPx & "px")
+      # A row takes its natural width so a long value reaches past the pane
+      # (`items: start` on the scroll box), but never less than the pane's: a
+      # press anywhere on a row's line is that row's, as on the desktop. A row
+      # only as wide as its text took no press right of its last control.
+      if paneW > StateInsetPx:
+        r.setStyle(el, "min-width", $(paneW - StateInsetPx) & "px")
+      r.setStyle(el, "white-space", "nowrap")
+      r.setStyle(el, "overflow", "hidden")
+      r.setStyle(el, "gap", "8px")
+      if row.depth > 0:
+        r.setStyle(el, "padding-left", $(row.depth * StateRowIndentPx) & "px")
+      # The name: the caret of a compound value, then `name:` in indigo.
+      let name = r.createElement("div")
+      r.setAttribute(name, StateColumnAttribute, StateNameColumn)
+      r.setStyle(name, "display", "flex")
+      r.setStyle(name, "items", "center")
+      r.setStyle(name, "flex-shrink", "0")
+      if row.hasChildren:
+        # `.caret-collapse` / `.caret-expand`: the desktop's chevrons
+        # (`SHARED_OPEN_FA_ICON`, `SHARED_CLOSE_FA_ICON`) in an 8 px box.
+        let box = r.createElement("div")
+        r.setStyle(box, "display", "flex")
+        r.setStyle(box, "items", "center")
+        r.setStyle(box, "justify", "center")
+        r.setStyle(box, "width", "8px")
+        r.setStyle(box, "height", "8px")
+        r.setStyle(box, "flex-shrink", "0")
+        let caret = r.createElement("img")
+        r.setAttribute(caret, "src", stateIconPath(
+          if row.expanded: "caret-open" else: "caret-closed",
+          if row.expanded: FileTreeOpenSvg else: FileTreeClosedSvg, "#dddddd"))
+        r.setStyle(caret, "width", if row.expanded: "8px" else: "5px")
+        r.setStyle(caret, "height", if row.expanded: "5px" else: "8px")
+        r.appendChild(box, caret)
+        r.appendChild(name, box)
+        let gap = r.createElement("div")
+        r.setStyle(gap, "width", "7px")
+        r.setStyle(gap, "flex-shrink", "0")
+        r.appendChild(name, gap)
+      r.appendChild(name, stateText(r, row.name & ":", StateNameColour))
+      # `name:value` with nothing between (`.value-name` then `.value-view`).
+      let pair = r.createElement("div")
+      r.setStyle(pair, "display", "flex")
+      r.setStyle(pair, "items", "center")
+      r.setStyle(pair, "flex-shrink", "0")
+      r.appendChild(pair, name)
+      r.appendChild(el, pair)
+      r.setAttribute(el, StateChangedAttribute, (if changed: "true" else: "false"))
+      # One line, as the desktop's `white-space: nowrap` collapses a value's
+      # newlines and runs of space; in the warning tier
+      # (`.value-expanded-text`), the changed accent when the step changed it.
+      let value = stateText(r, oneLine(fitted.text),
+                            if changed: StateChangedColour else: StateValueTextColour)
+      r.setAttribute(value, StateColumnAttribute, StateValueColumn)
+      if fitted.truncated:
+        r.setAttribute(value, TableCutAttribute, StateValueColumn)
+      r.appendChild(pair, value)
+      if row.typeName.len > 0:
+        r.appendChild(el, stateText(r, row.typeName, StateTypeColour))
+      r.appendChild(el, stateIconButton(r, "history:" & row.path, "history",
+                                        HistoryToggleSvg, historyOpen))
+      r.appendChild(el, stateIconButton(r, "origin:" & row.path, icon,
+                                        originIconSvg(icon), originOpen))
+      if row.isWatch:
+        let c = stateText(r, "×", StateEmptyColour, mono = false)
+        r.setAttribute(c, StateControlAttribute, "unwatch:" & row.name)
+        r.appendChild(el, c)
+      el
     r.appendChild(scroller, el)
     inc slot
     # The full value under the row, wrapped in the value's column (§5.3).
     if tableDetail.isOpen(StateDetailPane, row.path):
-      let full = fullValueText(row.presented, row.whole)
+      let full = fullValueText(row.presented, row.whole, statePresenters())
       for line in detailView(full, max(1, cells), bodyRows,
                              tableCopyChord).lines:
         let d = r.createElement("div")
@@ -3700,15 +4107,36 @@ proc renderState*(r: GpuiRenderer; parent: GpuiElement; vm: StateVM;
         r.appendChild(scroller, h)
         inc slot
     if originOpen:
-      for i, hop in vm.originLines.val.getOrDefault(row.path):
+      for i, hop in vm.originHops.val.getOrDefault(row.path):
         let o = r.createElement("div")
         r.setAttribute(o, StateOriginHopAttribute, $i)
+        r.setAttribute(o, StateOriginTickAttribute, $hop.tick)
+        r.setAttribute(o, StateOriginPathAttribute, row.path)
+        # PLAT-70 Part E: a hop is a row the keyboard cursor stops on
+        # (Value-Origin-Tracking.md §13.0), drawn on the selected row's
+        # ground while it is there.
+        let onHop = row.selected and vm.selectedHop.val == i
+        r.setAttribute(o, StateSelectedAttribute,
+                       (if onHop: "true" else: "false"))
+        if onHop:
+          r.setStyle(o, "background", CallSelectedBackground)
         r.setStyle(o, "flex-shrink", "0")
         r.setStyle(o, "height", $StateValueRowPx & "px")
         r.setStyle(o, "padding-left", $((row.depth + 1) * StateRowIndentPx) & "px")
-        r.appendChild(o, stateText(r, "⇠ " & hop, StateEmptyColour))
+        r.appendChild(o, stateText(r, "⇠ " & hop.text, StateEmptyColour))
         r.appendChild(scroller, o)
         inc slot
+        if operandKey(row.path, i) in vm.openOperands.val:
+          for k, operand in hop.operands:
+            let p = r.createElement("div")
+            r.setAttribute(p, StateOriginOperandAttribute, $i & ":" & $k)
+            r.setStyle(p, "flex-shrink", "0")
+            r.setStyle(p, "height", $StateValueRowPx & "px")
+            r.setStyle(p, "padding-left",
+                       $((row.depth + 2) * StateRowIndentPx) & "px")
+            r.appendChild(p, stateText(r, operand, StateValueColour))
+            r.appendChild(scroller, p)
+            inc slot
   if childCount(scroller) > 0:
     r.appendChild(table, scroller)
   r.appendChild(body, table)
@@ -4098,6 +4526,7 @@ proc renderFileTree*(r: GpuiRenderer; parent: GpuiElement;
   var rows: seq[tuple[node: FilesystemEntryNode; path: string; depth: int;
                       open: bool]] = @[]
   fileTreeRows(vm, root, "fileTree", 0, rows)
+  openPanePool("fileTree", parent)
   let tree = r.createElement("div")
   r.setAttribute(tree, ViewIdAttribute, "fileTree.view")
   r.setStyle(tree, "display", "flex")
@@ -4162,77 +4591,85 @@ proc renderFileTree*(r: GpuiRenderer; parent: GpuiElement;
       of ftlEntry: discard
       r.appendChild(rootMark, el)
       continue
-    let el = r.createElement("div")
-    r.setAttribute(el, ViewKindAttribute, vocabularyName(pkTree))
-    r.setAttribute(el, ViewIdAttribute, row.path)
-    r.setStyle(el, "display", "flex")
-    r.setStyle(el, "items", "center")
-    r.setStyle(el, "flex-shrink", "0")
-    r.setStyle(el, "height", $FileTreeRowPx & "px")
-    r.setStyle(el, "white-space", "nowrap")
-    r.setStyle(el, "position", "relative")
-    let indent = row.depth * FileTreeIndentPx
-    let folder = row.node.children.len > 0
-    proc place(child: GpuiElement; left, top, w, h: int) =
-      # In a positioned box of its own: the shim places a `div`, not an `img`.
-      let slot = r.createElement("div")
-      r.setStyle(slot, "position", "absolute")
-      r.setStyle(slot, "left", $(indent + left) & "px")
-      r.setStyle(slot, "top", $top & "px")
-      r.setStyle(slot, "width", $w & "px")
-      r.setStyle(slot, "height", $h & "px")
-      r.setStyle(child, "width", $w & "px")
-      r.setStyle(child, "height", $h & "px")
-      r.appendChild(slot, child)
-      r.appendChild(el, slot)
-    if folder:
-      let tw = r.createElement("img")
-      r.setAttribute(tw, "src", stateIconPath(
-        if row.open: "tree-open" else: "tree-closed",
-        if row.open: FileTreeOpenSvg else: FileTreeClosedSvg, "#999999"))
-      if row.open: place(tw, FileTreeTwistyLeft, 10, 8, 4)
-      else: place(tw, FileTreeTwistyLeft + 2, 8, 4, 8)
-      let icon = r.createElement("img")
-      r.setAttribute(icon, "src", stateIconPath("tree-folder", FileTreeFolderSvg,
-                                                "#cccccc"))
-      place(icon, FileTreeIconLeft, 4, 16, 16)
-    else:
-      let mark = deviconSvgFor(row.node.text)
-      let icon = r.createElement("img")
-      if mark.len > 0:
-        r.setAttribute(icon, "data-ct-file-icon", row.node.text)
-        let ink = if mark == deviconSvgFor("x.py"): DeviconPythonColour
-                  else: DesignTokenHex[dtColorsUiTextPrimaryLabel][dmDark]
-        r.setAttribute(icon, "src", stateIconPath(
-          "devicon-" & $hash(mark), mark, ink))
-        place(icon, FileTreeIconLeft + 1, 4, 14, 15)
-      else:
-        r.setAttribute(icon, "src", stateIconPath("tree-file", FileTreeFileSvg,
+    # An entry drawn last time from the same inputs is kept
+    # (`element_reuse`).
+    let renaming = edit.kind == fneRename and row.node.path.len > 0 and
+                   row.node.path == edit.path
+    let digest = hash((row.path, row.depth, row.open, row.node.children.len > 0,
+                       row.node.text, renaming,
+                       (if renaming: vm.nameEditDraft else: "")))
+    let el = pool.keyed("entry:" & row.path, digest):
+      let el = r.createElement("div")
+      r.setAttribute(el, ViewKindAttribute, vocabularyName(pkTree))
+      r.setAttribute(el, ViewIdAttribute, row.path)
+      r.setStyle(el, "display", "flex")
+      r.setStyle(el, "items", "center")
+      r.setStyle(el, "flex-shrink", "0")
+      r.setStyle(el, "height", $FileTreeRowPx & "px")
+      r.setStyle(el, "white-space", "nowrap")
+      r.setStyle(el, "position", "relative")
+      let indent = row.depth * FileTreeIndentPx
+      let folder = row.node.children.len > 0
+      proc place(child: GpuiElement; left, top, w, h: int) =
+        # In a positioned box of its own: the shim places a `div`, not an `img`.
+        let slot = r.createElement("div")
+        r.setStyle(slot, "position", "absolute")
+        r.setStyle(slot, "left", $(indent + left) & "px")
+        r.setStyle(slot, "top", $top & "px")
+        r.setStyle(slot, "width", $w & "px")
+        r.setStyle(slot, "height", $h & "px")
+        r.setStyle(child, "width", $w & "px")
+        r.setStyle(child, "height", $h & "px")
+        r.appendChild(slot, child)
+        r.appendChild(el, slot)
+      if folder:
+        let tw = r.createElement("img")
+        r.setAttribute(tw, "src", stateIconPath(
+          if row.open: "tree-open" else: "tree-closed",
+          if row.open: FileTreeOpenSvg else: FileTreeClosedSvg, "#999999"))
+        if row.open: place(tw, FileTreeTwistyLeft, 10, 8, 4)
+        else: place(tw, FileTreeTwistyLeft + 2, 8, 4, 8)
+        let icon = r.createElement("img")
+        r.setAttribute(icon, "src", stateIconPath("tree-folder", FileTreeFolderSvg,
                                                   "#cccccc"))
-        place(icon, FileTreeIconLeft + 1, 4, 16, 16)
-    let label = r.createElement("div")
-    r.setStyle(label, "font-family", WindowFontFamily)
-    r.setStyle(label, "color", DesignTokenHex[dtColorsUiTextPrimaryBody][dmDark])
-    r.setStyle(label, "position", "absolute")
-    r.setStyle(label, "left", $(indent + FileTreeTextLeft + (if folder: 0 else: 1)) & "px")
-    r.setStyle(label, "top", "0px")
-    r.setStyle(label, "line-height", "24px")
-    r.setStyle(label, "white-space", "nowrap")
-    if edit.kind == fneRename and row.node.path.len > 0 and
-       row.node.path == edit.path:
-      # Rename's field in place of the label, holding the name typed so far.
-      r.setAttribute(label, FilesFieldAttribute, "rename")
-      r.setAttribute(label, FilesFieldTextAttribute, vm.nameEditDraft)
-      r.setStyle(label, "border-width", "1px")
-      r.setStyle(label, "border-color",
-                 DesignTokenHex[dtColorsUiBorderAction][dmDark])
-      r.setStyle(label, "line-height", "22px")
-      r.setStyle(label, "padding-left", "4px")
-      r.setStyle(label, "padding-right", "4px")
-      r.appendChild(label, r.createTextNode(fieldText()))
-    else:
-      r.appendChild(label, r.createTextNode(row.node.text))
-    r.appendChild(el, label)
+        place(icon, FileTreeIconLeft, 4, 16, 16)
+      else:
+        let mark = deviconSvgFor(row.node.text)
+        let icon = r.createElement("img")
+        if mark.len > 0:
+          r.setAttribute(icon, "data-ct-file-icon", row.node.text)
+          let ink = if mark == deviconSvgFor("x.py"): DeviconPythonColour
+                    else: DesignTokenHex[dtColorsUiTextPrimaryLabel][dmDark]
+          r.setAttribute(icon, "src", stateIconPath(
+            "devicon-" & $hash(mark), mark, ink))
+          place(icon, FileTreeIconLeft + 1, 4, 14, 15)
+        else:
+          r.setAttribute(icon, "src", stateIconPath("tree-file", FileTreeFileSvg,
+                                                    "#cccccc"))
+          place(icon, FileTreeIconLeft + 1, 4, 16, 16)
+      let label = r.createElement("div")
+      r.setStyle(label, "font-family", WindowFontFamily)
+      r.setStyle(label, "color", DesignTokenHex[dtColorsUiTextPrimaryBody][dmDark])
+      r.setStyle(label, "position", "absolute")
+      r.setStyle(label, "left", $(indent + FileTreeTextLeft + (if folder: 0 else: 1)) & "px")
+      r.setStyle(label, "top", "0px")
+      r.setStyle(label, "line-height", "24px")
+      r.setStyle(label, "white-space", "nowrap")
+      if renaming:
+        # Rename's field in place of the label, holding the name typed so far.
+        r.setAttribute(label, FilesFieldAttribute, "rename")
+        r.setAttribute(label, FilesFieldTextAttribute, vm.nameEditDraft)
+        r.setStyle(label, "border-width", "1px")
+        r.setStyle(label, "border-color",
+                   DesignTokenHex[dtColorsUiBorderAction][dmDark])
+        r.setStyle(label, "line-height", "22px")
+        r.setStyle(label, "padding-left", "4px")
+        r.setStyle(label, "padding-right", "4px")
+        r.appendChild(label, r.createTextNode(fieldText()))
+      else:
+        r.appendChild(label, r.createTextNode(row.node.text))
+      r.appendChild(el, label)
+      el
     r.appendChild(rootMark, el)
   r.appendChild(tree, rootMark)
   r.appendChild(parent, tree)
@@ -4328,45 +4765,9 @@ proc eventSeparatorAt*(c: EventLogColumns; paneW, x, y: int):
     if x >= edge - EventSeparatorPx and x < edge + 2:
       return (true, cols[k].col, cols[k].x - shift, edge)
 
-proc renderEventLog*(r: GpuiRenderer; parent: GpuiElement; vm: EventLogVM;
-                     pv: var PaneView): bool =
-  ## **THE EVENT LOG AS THE DESKTOP DRAWS IT** (`ui/event_log.nim`'s dense
-  ## table, `components/event_log.styl`; measured 2026-10-17): the toolbar —
-  ## the menu button, the find field, the column picker — then the header in
-  ## the code face's bold, then one row per event: the tick over its progress
-  ## bar (the event's share of the recording), the event's number, its kind's
-  ## cell and its text (`eventLogText`, `stdout: …`), the current event on
-  ## the editor's selection ground; and the pager at the pane's foot,
-  ## `Rows [first] to last of total`. Drawn from `EventLogVM`, with the
-  ## vocabulary table's own attributes (`data-view-id`, `data-row-index`,
-  ## `data-column-index`), so a press does what it did.
-  if vm.isNil or pv.report.len > 0:
-    return false
-  let rows = vm.eventRows.val
-  let shown = vm.columns.val.visibleColumns
-  let order = vm.order()
-  let start = vm.store.eventLog.loadedStart.val
-  let maxTicks = max(1'u64, vm.store.eventLog.maxRRTicks.val)
-  # The current event: the one the user selected, else the last at or
-  # before the debugger's tick (`currentIndex`, or the rows read when the
-  # engine named none) — the desktop's `.event-selected`.
-  # The selected row: the one the user selected, else the desktop's — the
-  # first event at or after the debugger's tick, or the last event when every
-  # one is before it.
-  # The selected row: the one the user selected, else the table's first —
-  # the desktop's DataTables starts with its first row `.event-selected`
-  # (measured on both a past and a future window).
-  var current = 0
-  let sel = vm.selectedRow.val
-  if sel.isSome: current = sel.get
-
-  let pane = r.createElement("div")
-  r.setStyle(pane, "display", "flex")
-  r.setStyle(pane, "flex-direction", "column")
-  r.setStyle(pane, "flex-grow", "1")
-  r.setStyle(pane, "height", "100%")
-
-  # The toolbar.
+proc drawEventToolbar(r: GpuiRenderer): GpuiElement =
+  ## The event log's toolbar: the menu button, the find field, the column
+  ## picker. It draws from nothing that moves.
   let bar = r.createElement("div")
   r.setAttribute(bar, "data-ct-event-toolbar", "true")
   r.setStyle(bar, "display", "flex")
@@ -4412,6 +4813,53 @@ proc renderEventLog*(r: GpuiRenderer; parent: GpuiElement; vm: EventLogVM;
   r.setStyle(columns, "color", DesignTokenHex[dtColorsUiTextPrimaryBodySubtle][dmDark])
   r.appendChild(columns, r.createTextNode("Columns +"))
   r.appendChild(bar, columns)
+  bar
+
+proc renderEventLog*(r: GpuiRenderer; parent: GpuiElement; vm: EventLogVM;
+                     pv: var PaneView): bool =
+  ## **THE EVENT LOG AS THE DESKTOP DRAWS IT** (`ui/event_log.nim`'s dense
+  ## table, `components/event_log.styl`; measured 2026-10-17): the toolbar —
+  ## the menu button, the find field, the column picker — then the header in
+  ## the code face's bold, then one row per event: the tick over its progress
+  ## bar (the event's share of the recording), the event's number, its kind's
+  ## cell and its text (`eventLogText`, `stdout: …`), the current event on
+  ## the editor's selection ground; and the pager at the pane's foot,
+  ## `Rows [first] to last of total`. Drawn from `EventLogVM`, with the
+  ## vocabulary table's own attributes (`data-view-id`, `data-row-index`,
+  ## `data-column-index`), so a press does what it did.
+  if vm.isNil or pv.report.len > 0:
+    return false
+  let rows = vm.eventRows.val
+  let shown = vm.columns.val.visibleColumns
+  let order = vm.order()
+  let start = vm.store.eventLog.loadedStart.val
+  let maxTicks = max(1'u64, vm.store.eventLog.maxRRTicks.val)
+  # The current event: the one the user selected, else the last at or
+  # before the debugger's tick (`currentIndex`, or the rows read when the
+  # engine named none) — the desktop's `.event-selected`.
+  # The selected row: the one the user selected, else the desktop's — the
+  # first event at or after the debugger's tick, or the last event when every
+  # one is before it.
+  # The selected row: the one the user selected, else the table's first —
+  # the desktop's DataTables starts with its first row `.event-selected`
+  # (measured on both a past and a future window).
+  var current = 0
+  let sel = vm.selectedRow.val
+  if sel.isSome: current = sel.get
+  # The toolbar, the header, each row and the pager are kept from the last
+  # draw when they are drawn from the same inputs (`element_reuse`); the
+  # containers that hold them are built anew, a few elements a draw.
+  openPanePool("eventLog", parent)
+
+  let pane = r.createElement("div")
+  r.setStyle(pane, "display", "flex")
+  r.setStyle(pane, "flex-direction", "column")
+  r.setStyle(pane, "flex-grow", "1")
+  r.setStyle(pane, "height", "100%")
+
+  # The toolbar.
+  let bar = pool.keyed("toolbar", hash(0)):
+    drawEventToolbar(r)
   r.appendChild(pane, bar)
 
   # The table: the header, then the rows.
@@ -4423,13 +4871,6 @@ proc renderEventLog*(r: GpuiRenderer; parent: GpuiElement; vm: EventLogVM;
   r.setStyle(table, "flex-shrink", "1")
   r.setStyle(table, "overflow", "hidden")
   r.setStyle(table, "font-family", MonoFontFamily)
-  let head = r.createElement("div")
-  r.setAttribute(head, EventLogHeaderAttribute, "true")
-  r.setStyle(head, "display", "flex")
-  r.setStyle(head, "flex-shrink", "0")
-  r.setStyle(head, "height", $EventHeaderPx & "px")
-  r.setStyle(head, "font-weight", "600")
-  r.setStyle(head, "color", DesignTokenHex[dtColorsUiTextPrimaryBody][dmDark])
   # PLAT-70 Part I (Horizontal-Overflow.md §5.5): the columns' widths from
   # what the drawn rows hold — each column's widest cell — by the shared
   # solver; in SCROLL the header and the rows move together by the view.
@@ -4456,7 +4897,6 @@ proc renderEventLog*(r: GpuiRenderer; parent: GpuiElement; vm: EventLogVM;
       r.setStyle(el, "min-width", $fitPx.contentUnits & "px")
     if hLeft > 0:
       r.setStyle(el, "margin-left", $(-hLeft) & "px")
-  slide(head)
   proc widthOf(col: EventLogColumn): int =
     for (c, _, w) in layout:
       if c == col: return w
@@ -4474,31 +4914,51 @@ proc renderEventLog*(r: GpuiRenderer; parent: GpuiElement; vm: EventLogVM;
     0
   let barPx = max(10, widthOf(elcTick) - 20)
   eventCuts = @[]
-  for ci, col in shown:
-    let c = eventCell(r, drawnWidthOf(col), eventCellPad(col))
-    r.setAttribute(c, "data-column-index", $ci)
-    if col == elcIndex:
-      r.setStyle(c, "justify", "center")
-    let title = if col == elcKind: "" else: eventLogColumnTitle(col)
-    r.appendChild(c, r.createTextNode(title &
-      (if order != RecordedEventOrder and order.column == col:
-         (if order.ascending: " ▲" else: " ▼")
-       else: "")))
-    if ci < shown.high:
-      # PLAT-70 Part B (§5.2): the separator's grip at the cell's right edge
-      # — a drag on it resizes the column (`main.pressEventSeparator`). AFTER
-      # the title: the header's first child is its title, which the window's
-      # click targets read (`window_clicks`, `gcpEventHeader`).
-      r.setStyle(c, "position", "relative")
-      let grip = r.createElement("div")
-      r.setAttribute(grip, EventSeparatorAttribute, $col)
-      r.setStyle(grip, "position", "absolute")
-      r.setStyle(grip, "left", $(widthOf(col) - EventSeparatorPx) & "px")
-      r.setStyle(grip, "top", "0px")
-      r.setStyle(grip, "width", $EventSeparatorPx & "px")
-      r.setStyle(grip, "height", $EventHeaderPx & "px")
-      r.appendChild(c, grip)
-    r.appendChild(head, c)
+  # Every width a cell is drawn at, for the digests below.
+  var drawnWidths, widths, lefts: seq[int]
+  for col in shown:
+    drawnWidths.add drawnWidthOf(col)
+    widths.add widthOf(col)
+    lefts.add widthOfX(col)
+  let slideDigest = hash((scrolls, fitPx.contentUnits, hLeft))
+  let head = pool.keyed("header", hash((shown, drawnWidths, widths, order,
+                                        slideDigest))):
+    let head = r.createElement("div")
+    r.setAttribute(head, EventLogHeaderAttribute, "true")
+    r.setStyle(head, "display", "flex")
+    r.setStyle(head, "flex-shrink", "0")
+    r.setStyle(head, "height", $EventHeaderPx & "px")
+    r.setStyle(head, "font-weight", "600")
+    r.setStyle(head, "color", DesignTokenHex[dtColorsUiTextPrimaryBody][dmDark])
+    slide(head)
+    for ci, col in shown:
+      let c = eventCell(r, drawnWidthOf(col), eventCellPad(col))
+      r.setAttribute(c, "data-column-index", $ci)
+      if col == elcIndex:
+        r.setStyle(c, "justify", "center")
+      # Every column's own title, the kind column's included: the desktop
+      # labels it "kind" (issue #885), and its cells stay empty there too.
+      let title = eventLogColumnTitle(col)
+      r.appendChild(c, r.createTextNode(title &
+        (if order != RecordedEventOrder and order.column == col:
+           (if order.ascending: " ▲" else: " ▼")
+         else: "")))
+      if ci < shown.high:
+        # PLAT-70 Part B (§5.2): the separator's grip at the cell's right edge
+        # — a drag on it resizes the column (`main.pressEventSeparator`). AFTER
+        # the title: the header's first child is its title, which the window's
+        # click targets read (`window_clicks`, `gcpEventHeader`).
+        r.setStyle(c, "position", "relative")
+        let grip = r.createElement("div")
+        r.setAttribute(grip, EventSeparatorAttribute, $col)
+        r.setStyle(grip, "position", "absolute")
+        r.setStyle(grip, "left", $(widthOf(col) - EventSeparatorPx) & "px")
+        r.setStyle(grip, "top", "0px")
+        r.setStyle(grip, "width", $EventSeparatorPx & "px")
+        r.setStyle(grip, "height", $EventHeaderPx & "px")
+        r.appendChild(c, grip)
+      r.appendChild(head, c)
+    head
   r.appendChild(table, head)
   let bodyRows = max(1, int(float(eventLogPaneHeightPx - EventRowsTopPx -
                                   EventFooterPx) / EventRowPitch))
@@ -4506,77 +4966,93 @@ proc renderEventLog*(r: GpuiRenderer; parent: GpuiElement; vm: EventLogVM;
   var line = 0
   for i, ev in rows:
     let rowTop = EventRowsTopPx + eventRowTopPx(line)
-    let row = r.createElement("div")
-    r.setAttribute(row, "data-row-index", $i)
-    r.setStyle(row, "display", "flex")
-    r.setStyle(row, "flex-shrink", "0")
-    r.setStyle(row, "height", $(eventRowTopPx(line + 1) - eventRowTopPx(line)) & "px")
-    r.setStyle(row, "color", DesignTokenHex[dtColorsUiTextPrimaryBody][dmDark])
-    slide(row)
-    if i == current:
-      r.setAttribute(row, "data-ct-event-current", "true")
-      r.setStyle(row, "background-color", EventSelectedGround)
-    if ev.rrTicks > eventLogNowTicks:
-      r.setAttribute(row, "data-ct-event-future", "true")
-      r.setStyle(row, "opacity", "0.5")
+    let rowPx = eventRowTopPx(line + 1) - eventRowTopPx(line)
+    # PLAT-70 Part B (§5.1): each cell's text fitted to its column's
+    # characters; a cut one ends in `…` and is reported for the hover and the
+    # `…` click. Worked out whether or not the row is drawn again: the cut
+    # cells are the window's to read on every draw.
+    var fits = newSeq[FittedCell](shown.len)
     for ci, col in shown:
-      case col
-      of elcTick:
-        let c = eventCell(r, widthOf(elcTick), 8)
-        r.setAttribute(c, "data-column-index", $ci)
-        r.setStyle(c, "flex-direction", "column")
-        r.setStyle(c, "items", "start")
-        let t = r.createElement("div")
-        r.setStyle(t, "height", "21px")
-        r.setStyle(t, "line-height", "20px")
-        r.setStyle(t, "font-size", "13.6px")
-        r.appendChild(t, r.createTextNode($ev.rrTicks))
-        r.appendChild(c, t)
-        let track = r.createElement("div")
-        r.setStyle(track, "display", "flex")
-        r.setStyle(track, "width", $barPx & "px")
-        r.setStyle(track, "height", "3px")
-        r.setStyle(track, "background-color", EventBarTrack)
-        let fill = r.createElement("div")
-        let share = min(1.0, float(ev.rrTicks) / float(maxTicks))
-        r.setStyle(fill, "width", $int(round(share * float(barPx))) & "px")
-        r.setStyle(fill, "height", "3px")
-        r.setStyle(fill, "background-color", EventBarFill)
-        r.appendChild(track, fill)
-        r.appendChild(c, track)
-        r.appendChild(row, c)
-      else:
-        let c = eventCell(r, drawnWidthOf(col), eventCellPad(col))
-        r.setAttribute(c, "data-column-index", $ci)
-        if col == elcIndex:
-          # `dt-type-num`, centred in its column.
-          r.setStyle(c, "justify", "center")
-        # PLAT-70 Part B (§5.1): the cell's text fitted to its column's
-        # characters; a cut one ends in `…` and is reported for the hover and
-        # the `…` click.
-        let full = eventCellTextOf(ev, col)
-        let cellX = widthOfX(col)
-        let room = widthOf(col) - eventCellPad(col)
-        # PLAT-71 (§9.2): the location loses its middle, a number is never
-        # cut silently, the output loses its end.
-        let kind = cutKindOf(EventLogTablePane, $col)
-        let fitted = if eventLogPaneWidthPx <= 0: fitCell(full, high(int) div 2)
-                     else: fitCellAs(full, cellsInPx(room), kind)
-        if fitted.truncated:
-          r.setAttribute(c, TableCutAttribute, $col)
-          let drawn = if fitted.midMarker > 0:
-                        fitted.text[0 ..< fitted.midMarker].runeLen + 1
-                      else: fitted.text.runeLen
-          let textX = cellX + eventCellPad(col)
-          eventCuts.add CutCell(row: rowTop,
-                                height: eventRowTopPx(line + 1) -
-                                        eventRowTopPx(line),
-                                col: cellX - hLeft, width: widthOf(col),
-                                ellipsisCol: textX - hLeft + pxOfText(drawn - 1),
-                                ellipsisWidth: pxOfText(1),
-                                key: $ev.eventIndex, column: $col, full: full)
-        r.appendChild(c, r.createTextNode(fitted.text))
-        r.appendChild(row, c)
+      if col == elcTick: continue
+      let full = eventCellTextOf(ev, col)
+      let cellX = widthOfX(col)
+      let room = widthOf(col) - eventCellPad(col)
+      # PLAT-71 (§9.2): the location loses its middle, a number is never
+      # cut silently, the output loses its end.
+      let kind = cutKindOf(EventLogTablePane, $col)
+      let fitted = if eventLogPaneWidthPx <= 0: fitCell(full, high(int) div 2)
+                   else: fitCellAs(full, cellsInPx(room), kind)
+      fits[ci] = fitted
+      if fitted.truncated:
+        let drawn = if fitted.midMarker > 0:
+                      fitted.text[0 ..< fitted.midMarker].runeLen + 1
+                    else: fitted.text.runeLen
+        let textX = cellX + eventCellPad(col)
+        eventCuts.add CutCell(row: rowTop, height: rowPx,
+                              col: cellX - hLeft, width: widthOf(col),
+                              ellipsisCol: textX - hLeft + pxOfText(drawn - 1),
+                              ellipsisWidth: pxOfText(1),
+                              key: $ev.eventIndex, column: $col, full: full)
+    let isCurrent = i == current
+    let isFuture = ev.rrTicks > eventLogNowTicks
+    var fitTexts: seq[(string, bool)]
+    for f in fits: fitTexts.add (f.text, f.truncated)
+    # The row's position is not in its digest: a kept row that moved (the
+    # log scrolled) has its `data-row-index` set in place below, and its
+    # listener reads the index when it fires (`window_clicks.wireOne`).
+    let digest = hash((ev, isCurrent, isFuture, shown, drawnWidths, widths,
+                       fitTexts, barPx, maxTicks, rowPx, slideDigest))
+    let row = pool.keyed("event:" & $ev.eventIndex, digest):
+      let row = r.createElement("div")
+      r.setStyle(row, "display", "flex")
+      r.setStyle(row, "flex-shrink", "0")
+      r.setStyle(row, "height", $rowPx & "px")
+      r.setStyle(row, "color", DesignTokenHex[dtColorsUiTextPrimaryBody][dmDark])
+      slide(row)
+      if isCurrent:
+        r.setAttribute(row, "data-ct-event-current", "true")
+        r.setStyle(row, "background-color", EventSelectedGround)
+      if isFuture:
+        r.setAttribute(row, "data-ct-event-future", "true")
+        r.setStyle(row, "opacity", "0.5")
+      for ci, col in shown:
+        case col
+        of elcTick:
+          let c = eventCell(r, widthOf(elcTick), 8)
+          r.setAttribute(c, "data-column-index", $ci)
+          r.setStyle(c, "flex-direction", "column")
+          r.setStyle(c, "items", "start")
+          let t = r.createElement("div")
+          r.setStyle(t, "height", "21px")
+          r.setStyle(t, "line-height", "20px")
+          r.setStyle(t, "font-size", "13.6px")
+          r.appendChild(t, r.createTextNode($ev.rrTicks))
+          r.appendChild(c, t)
+          let track = r.createElement("div")
+          r.setStyle(track, "display", "flex")
+          r.setStyle(track, "width", $barPx & "px")
+          r.setStyle(track, "height", "3px")
+          r.setStyle(track, "background-color", EventBarTrack)
+          let fill = r.createElement("div")
+          let share = min(1.0, float(ev.rrTicks) / float(maxTicks))
+          r.setStyle(fill, "width", $int(round(share * float(barPx))) & "px")
+          r.setStyle(fill, "height", "3px")
+          r.setStyle(fill, "background-color", EventBarFill)
+          r.appendChild(track, fill)
+          r.appendChild(c, track)
+          r.appendChild(row, c)
+        else:
+          let c = eventCell(r, drawnWidthOf(col), eventCellPad(col))
+          r.setAttribute(c, "data-column-index", $ci)
+          if col == elcIndex:
+            # `dt-type-num`, centred in its column.
+            r.setStyle(c, "justify", "center")
+          if fits[ci].truncated:
+            r.setAttribute(c, TableCutAttribute, $col)
+          r.appendChild(c, r.createTextNode(fits[ci].text))
+          r.appendChild(row, c)
+      row
+    r.setAttributeOnce(row, "data-row-index", $i)
     r.appendChild(table, row)
     inc line
     # The event's full text under its row (§5.3), in its column.
@@ -4617,25 +5093,27 @@ proc renderEventLog*(r: GpuiRenderer; parent: GpuiElement; vm: EventLogVM;
   r.setStyle(spring, "flex-grow", "1")
   r.appendChild(pane, spring)
   let total = eventLogTotalOf(start, rows.len, vm.totalEventCount.val)
-  let foot = r.createElement("div")
-  r.setAttribute(foot, EventLogFooterAttribute, "true")
-  r.setAttribute(foot, EventLogTotalAttribute, $total)
-  r.setStyle(foot, "display", "flex")
-  r.setStyle(foot, "items", "center")
-  r.setStyle(foot, "flex-shrink", "0")
-  r.setStyle(foot, "height", $EventFooterPx & "px")
-  r.setStyle(foot, "padding-left", "8px")
-  r.setStyle(foot, "gap", "3px")
-  r.setStyle(foot, "font-family", WindowFontFamily)
-  r.setStyle(foot, "font-size", "12px")
-  r.setStyle(foot, "color", DesignTokenHex[dtColorsUiTextPrimaryBody][dmDark])
-  r.appendChild(foot, r.createTextNode("Rows"))
-  let firstBox = eventField(r, 54, 20)
-  r.setStyle(firstBox, "padding-left", "6px")
-  r.appendChild(firstBox, r.createTextNode($(if rows.len > 0: start + 1 else: 0)))
-  r.appendChild(foot, firstBox)
-  r.appendChild(foot, r.createTextNode("to " & $(start + rows.len) & " of " &
-                                       $total))
+  let foot = pool.keyed("pager", hash((total, start, rows.len))):
+    let foot = r.createElement("div")
+    r.setAttribute(foot, EventLogFooterAttribute, "true")
+    r.setAttribute(foot, EventLogTotalAttribute, $total)
+    r.setStyle(foot, "display", "flex")
+    r.setStyle(foot, "items", "center")
+    r.setStyle(foot, "flex-shrink", "0")
+    r.setStyle(foot, "height", $EventFooterPx & "px")
+    r.setStyle(foot, "padding-left", "8px")
+    r.setStyle(foot, "gap", "3px")
+    r.setStyle(foot, "font-family", WindowFontFamily)
+    r.setStyle(foot, "font-size", "12px")
+    r.setStyle(foot, "color", DesignTokenHex[dtColorsUiTextPrimaryBody][dmDark])
+    r.appendChild(foot, r.createTextNode("Rows"))
+    let firstBox = eventField(r, 54, 20)
+    r.setStyle(firstBox, "padding-left", "6px")
+    r.appendChild(firstBox, r.createTextNode($(if rows.len > 0: start + 1 else: 0)))
+    r.appendChild(foot, firstBox)
+    r.appendChild(foot, r.createTextNode("to " & $(start + rows.len) & " of " &
+                                         $total))
+    foot
   r.appendChild(pane, foot)
   r.appendChild(parent, pane)
   true
@@ -4682,6 +5160,37 @@ proc renderPaneView(r: GpuiRenderer; parent: GpuiElement;
     r.appendChild(parent, binding.root)
   pv.report.len == 0
 
+const ContributedPaneInk = DesignTokenHex[dtColorsUiTextPrimaryBody][dmDark]
+  ## A plugin pane's text: the panes' body colour.
+
+const ContributedPaneAttribute* = "data-ct-contributed-pane"
+  ## A contributed leaf drawing its plugin's view names the qualified pane id
+  ## it drew (`renderContributedView`).
+
+const NoContributedViewReport* =
+  "no view was attached to this contributed pane: the window runs no " &
+  "plugin host for it"
+  ## A contributed leaf the host attached no view to. Not the "extension that
+  ## is not loaded" report: the pane's plugin IS loaded (that is what
+  ## `glkContributed` says), and a host that forgot to attach its view must
+  ## not read as a plugin the user has to install.
+
+proc renderContributedView*(r: GpuiRenderer; parent: GpuiElement;
+                            leaf: GpuiLeaf; view: ViewNode) =
+  ## A contributed pane's view, through the vocabulary's GPUI binding — the
+  ## binding every built-in pane's generic view is drawn by.
+  r.setAttribute(parent, ContributedPaneAttribute, leaf.paneId)
+  # The vocabulary's binding draws structure and no ink (its elements carry
+  # no colour), so the view sits on a body that gives its text the panes'
+  # body colour; without one it was drawn in the renderer's default, dark on
+  # the dark pane, and could not be read.
+  let body = r.createElement("div")
+  r.setStyle(body, "color", ContributedPaneInk)
+  r.setStyle(body, "padding-left", "8px")
+  r.setStyle(body, "padding-top", "4px")
+  r.appendChild(body, renderGpui(r, view).root)
+  r.appendChild(parent, body)
+
 proc paneTitleElement(r: GpuiRenderer; leaf: GpuiLeaf): GpuiElement =
   ## A leaf's title, carrying its TEXT ROLE, its metric and its token.
   ##
@@ -4702,7 +5211,9 @@ proc renderLeaf*(r: GpuiRenderer; leaf: GpuiLeaf;
                 editorViewportPx = 0;
                 editorScrollLeftCols = 0;
                 editorContentCols = -1;
-                editorCaretMark = -1): (GpuiElement, bool) =
+                editorCaretMark = -1;
+                contributedView: ViewNode = nil;
+                extensionsVM: ExtensionsPageVM = nil): (GpuiElement, bool) =
   ## One leaf's subtree, and whether it is a REPORT rather than a live pane.
   ##
   ## Three states and not two, which is PLAT-9's `PaneRefKind` arriving at a
@@ -4744,6 +5255,13 @@ proc renderLeaf*(r: GpuiRenderer; leaf: GpuiLeaf;
     # .report`), so moving the decision here loses no honesty: it moves it to
     # the value that actually knows.
     if leaf.kind == glkBuiltin and leaf.builtin == paneEditor:
+      if not extensionsVM.isNil and extensionsVM.isOpen.val:
+        r.setAttribute(node, StateAttribute, "live")
+        let heading = r.createElement("div")
+        r.appendChild(heading, r.createTextNode("Extensions"))
+        r.appendChild(node, heading)
+        renderGpuiExtensionsPage(r, node, extensionsVM)
+        return (node, false)
       r.setAttribute(node, StateAttribute,
                      if surface.report.len > 0: "editor-report" else: "live")
       let heading = paneTitleElement(r, leaf)
@@ -4764,6 +5282,22 @@ proc renderLeaf*(r: GpuiRenderer; leaf: GpuiLeaf;
       r.appendChild(node, paneTitleElement(r, leaf))
       discard renderPaneView(r, node, leaf, GpuiPanelBudget)
       return (node, true)
+    # A CONTRIBUTED pane from a loaded plugin draws the view its plugin last
+    # pushed (Extensibility-Model §11.4), which the host hands over as
+    # `contributedView` from `Supervisor.renderSurface`: no plugin code runs
+    # to draw it, and the supervisor answers a fault, a starting or disabled
+    # plugin and a refused view with a sentence of its own, never nil. The
+    # view is a parameter, not a field of the leaf, because the shell
+    # (`app/shell.nim`) is vocabulary-free by construction.
+    if leaf.kind == glkContributed:
+      r.appendChild(node, paneTitleElement(r, leaf))
+      if contributedView.isNil:
+        r.setAttribute(node, StateAttribute, "pane-report")
+        r.appendChild(node, r.createTextNode(NoContributedViewReport))
+        return (node, true)
+      r.setAttribute(node, StateAttribute, "live")
+      renderContributedView(r, node, leaf, contributedView)
+      return (node, false)
     if not leaf.live:
       r.setAttribute(node, StateAttribute, "not-launched")
       # **THE SENTENCE NAMES THE PRODUCT MODE**, because "waiting for the
@@ -4793,11 +5327,7 @@ proc renderLeaf*(r: GpuiRenderer; leaf: GpuiLeaf;
         r.setAttribute(node, StateAttribute, "pane-report")
         return (node, true)
       return (node, false)
-    # A CONTRIBUTED pane that IS loaded has no `PaneKind` and therefore no
-    # entry in `pane_views`' exhaustive `case`. It keeps the title it had,
-    # which is what a plugin's pane was before PLAT-22 and still is: PLAT-9
-    # owns what a plugin surface renders, and inventing a tree for it here
-    # would be this front-end deciding a question that milestone owns.
+    # A contributed leaf returned above, drawn from its plugin's view.
     return (node, false)
 
 proc setHeadingText*(r: GpuiRenderer; node: GpuiElement; text: string) =
@@ -4812,16 +5342,21 @@ proc setHeadingText*(r: GpuiRenderer; node: GpuiElement; text: string) =
   r.appendChild(heading, r.createTextNode(text))
 
 proc redrawLeafBody*(r: GpuiRenderer; node: GpuiElement; leaf: GpuiLeaf;
-                     heading = "") =
+                     heading = ""; contributedView: ViewNode = nil) =
   ## PLAT-47 B3: draw a live pane's view again, in place — everything after
   ## its heading removed and rebuilt by `renderPaneView`, the function that
   ## drew it the first time — after its ViewModel moved (a scrolled call
   ## trace). `heading`, when given, replaces the title's text.
-  if node.isNil or leaf.kind != glkBuiltin:
+  if node.isNil or leaf.kind == glkUnloadedExtension:
+    return
+  if leaf.kind == glkContributed and contributedView.isNil:
     return
   while childCount(node) > 1:
     r.removeChild(node, nthChild(node, childCount(node) - 1))
-  discard renderPaneView(r, node, leaf, GpuiPanelBudget)
+  if leaf.kind == glkContributed:
+    renderContributedView(r, node, leaf, contributedView)
+  else:
+    discard renderPaneView(r, node, leaf, GpuiPanelBudget)
   if heading.len > 0:
     setHeadingText(r, node, heading)
 
@@ -4845,7 +5380,8 @@ proc renderLeaves*(r: GpuiRenderer; leafSet: GpuiLeafSet;
                    editorViewportPx = 0;
                    editorScrollLeftCols = 0;
                    editorContentCols = -1;
-                   editorCaretMark = -1):
+                   editorCaretMark = -1;
+                   contributedViews = initTable[string, ViewNode]()):
                    LeafRenderOutcome =
   ## Build the element tree for one window.
   ##
@@ -4873,7 +5409,8 @@ proc renderLeaves*(r: GpuiRenderer; leafSet: GpuiLeafSet;
   for leaf in leafSet.leaves:
     let (node, reported) = renderLeaf(r, leaf, surface, editorViewportPx,
                                       editorScrollLeftCols,
-                                      editorContentCols, editorCaretMark)
+                                      editorContentCols, editorCaretMark,
+                                      contributedViews.getOrDefault(leaf.paneId))
     # PLAT-35's focus-order row. The index is the leaf's position in the
     # projected document's own order — the order this front-end would move
     # focus in — stamped so the question can be answered from the RENDERED

@@ -100,7 +100,8 @@ OMNIVM = "src/frontend/viewmodel/viewmodels/omnibar_vm.nim"
 OMNISRC = "src/frontend/viewmodel/viewmodels/omnibar_sources.nim"
 ICONS = "src/frontend/viewmodel/viewmodels/transport_icons.nim"
 RASTER = "src/common/terminal_graphics/path_raster.nim"
-LAYOUTMODEL = "src/frontend/headless_app/layout_model.nim"
+LAYOUTMODEL = "libs/ct-docking-layout/src/ct_docking_layout/layout_model.nim"
+CTPANES = "src/frontend/headless_app/codetracer_panes.nim"
 TABS = "src/frontend/headless_app/session_tabs.nim"
 TOPBAR = "src/frontend/tui/app/views/top_bar.nim"
 SHELL = "src/frontend/tui/app/views/shell.nim"
@@ -130,6 +131,10 @@ ROUTE = "src/frontend/tui/app/tests/test_layout_command_routing.nim"
 ESCD = "src/frontend/tui/tests/test_esc_delay.nim"
 GPLAN = "src/frontend/gpui/tests/test_plat48_gpui_plan.nim"
 DESKTOP_GATE = "scripts/plat48-capture-electron.sh"
+GATE_WRITES = {DESKTOP_GATE: ["src/tests/visual/answers/plat48-menu.electron.json"]}
+  # The committed files a gate's capture rewrites. `run_gate` puts them back
+  # after every run: a grade compares, it never re-takes an answer (a grade
+  # left stepOver.before changed in the tree, 2026-12-05).
 
 SUBJECTS = [MENUVM, PRODMENU, OMNIVM, OMNISRC, ICONS, RASTER, LAYOUTMODEL,
             TABS, TOPBAR, SHELL, BINDING, PROFILE, RUNTIME, CTLICONS, TUIMAIN,
@@ -180,7 +185,7 @@ C_PRIORITY = "text mode keeps exactly a priority prefix, in toolbar order"
 C_FOOTER = "the desktop's four footer panels, docked at the bottom, in order"
 C_TABS = "activate, step, reorder and close"
 C_SQUARE = "a filled square covers exactly its area"
-T_NARROW = ("at 80 columns: the menu collapses to ≡, the omnibar to ⌕, "
+T_NARROW = ("at 30 columns: the menu collapses to ≡, the omnibar to ⌕, "
             "controls by priority")
 T_GLYPHS = "each icons mode draws its own glyph set"
 T_F12 = ("F12 opens it; keys walk the first level and into a folder; the "
@@ -198,6 +203,7 @@ T_MARKS = ("each control is the desktop's mark, transmitted once and placed "
 P_TICK = ("Ctrl+p, a tick, Enter: the debugger is there; a :sym query lists "
           "functions")
 P_CLICK = "a click on each control performs it on the recording"
+P_HELD = "a press whose release draws nothing is drawn: its held frame is owed"
 G_TOP = ("a top-docked layout projects, lays out a top strip, and the top "
          "margin docks")
 G_POPOVER = "the first level drops below the button; a folder opens to its right"
@@ -228,7 +234,7 @@ CASE_SUITE = {
     C_PRIORITY: VMU, C_FOOTER: VMU, C_TABS: VMU, C_SQUARE: VMU,
     T_NARROW: T1, T_GLYPHS: T1, T_F12: T1, T_REBIND: T1, T_COMMAND: T1,
     T_STRIP: T1, T_LEFT: T1, T_REVEAL: T1, T_MARKS: T1, T_PIN: T1,
-    P_TICK: PTY, P_CLICK: PTY,
+    P_TICK: PTY, P_CLICK: PTY, P_HELD: PTY,
     G_TOP: GTB, G_POPOVER: GTB, G_BINDINGS: GTB, G_TABKEYS: GTB,
     G_PINSHOWN: GTB, T_TABKEYS: T1,
     W_BAND: GPLAN, W_POPOVER: GPLAN, W_HOVER: GPLAN, W_REVEAL: GPLAN,
@@ -366,8 +372,9 @@ ARMS = [
         C_TABS,
         "stepping past the last session tab does not wrap"),
     # --- the shared default's footer ------------------------------------------------
-    Arm("SD1", LAYOUTMODEL,
-        "               order: 2),\n    DockedPane(pane: paneRequests, "
+    Arm("SD1", CTPANES,
+        # Re-aimed 2026-12-07: the shared default's docked footer is CodeTracer's catalogue (codetracer_panes.nim) and names its panes by id.
+        "               order: 2),\n    DockedPane(id: paneId(paneRequests), "
         "title: \"REQUESTS\", edge: leBottom,\n               order: 3)]\n",
         "               order: 2)]\n",
         C_FOOTER,
@@ -389,8 +396,10 @@ ARMS = [
         "    CellArea(col: inner.col, row: inner.row,\n",
         T_REVEAL,
         "a pane revealed from the bottom strip is drawn against the top"),
+    # RV2 and TC1 RE-AIMED 2026-12-01: paintPane answers the editor's caret
+    # (`discard`), and the Edit-mode toolbar's press follows the controls'.
     Arm("RV2", SHELL,
-        "  paintPane(g, region, model, a)\n",
+        "  discard paintPane(g, region, model, a)\n",
         "  discard (region, a)\n",
         T_REVEAL,
         "the reveal overlay is an empty box, not the pane itself"),
@@ -407,8 +416,11 @@ ARMS = [
         "a side strip's slot is one row, so the label is cut to its first "
         "character"),
     # --- pin / unpin -------------------------------------------------------------------
+    # Re-aimed at the rewritten site (codetracer 17f3ccf31: the remembered
+    # anchor is `cameFrom`, a `PaneRef`): the same "forget where it was
+    # pinned from" defect.
     Arm("PN1", LAYOUTMODEL,
-        "                       entry.beside.isSome and tree.contains(entry.beside.get)\n",
+        "                       tree.contains(cameFrom.get)\n",
         "                       false\n",
         B_VERBS,
         "unpin forgets where the pane was pinned from and appends it to the "
@@ -434,9 +446,11 @@ ARMS = [
         "      discard\n",
         T_REBIND,
         "the terminal's menu shows no chord for any item"),
+    # TM2 RE-AIMED 2026-11-09: `e91f95ce8` routes Down to the named
+    # operation `menu.focus-next`; the defect is unchanged — it moves up.
     Arm("TM2", RUNTIME,
-        '  of "Down": vm.moveHighlight(1)\n',
-        '  of "Down": vm.moveHighlight(-1)\n',
+        '  programMenu.bindOp("menu.focus-next", act(rt.app.menu.moveHighlight(1)))\n',
+        '  programMenu.bindOp("menu.focus-next", act(rt.app.menu.moveHighlight(-1)))\n',
         T_F12,
         "Down walks the menu's first level upwards"),
     # --- acting on the recording -------------------------------------------------------
@@ -445,20 +459,32 @@ ARMS = [
         "    rt.runPromptLine(\":goto 0\", outcome)\n",
         P_TICK,
         "the omnibar's tick result goes to the start, not the tick asked for"),
+    # TC1 RE-AIMED 2026-11-09: `e91f95ce8` runs a toolbar control's named
+    # operation instead of its key action; the defect is unchanged — an
+    # enabled control's press runs nothing.
     Arm("TC1", RUNTIME,
-        "    else:\n      rt.performAction(ka, outcome)\n  of thOmnibar:",
-        "    else:\n      discard ka\n  of thOmnibar:",
+        "      rt.runOperation(EditingResolution(kind: erOperation, operation: name,\n"
+        "                                        argument: arg), 0, outcome)\n"
+        "  of thEditCommand:",
+        "      discard (name, arg)\n"
+        "  of thEditCommand:",
         P_CLICK,
         "a click on an enabled control does nothing"),
-    # TF1 RE-AIMED 2026-10-27: PLAT-71 (`4ea31ecc4`) also holds a hover-only
-    # frame on a slow link, so the condition is two lines; the defect is
-    # unchanged — a held frame is never marked owed, so it is never drawn.
+    # TF1 RE-AIMED 2026-12-05: its click case no longer reaches the held
+    # frame. A debugger control starts a move, and the stop is drawn when the
+    # move lands (`landIfDone`), so TF1 SURVIVED at `22e8d5d0b` (codetracer-pm
+    # issue 2026-12-02). It is graded on a press whose release, in the same
+    # write, draws nothing: the menu `≡` opens is drawn only because the held
+    # frame is owed. RE-AIMED 2026-10-27: PLAT-71 (`4ea31ecc4`) also holds a
+    # hover-only frame on a slow link, so the condition is two lines; the
+    # defect is unchanged — a held frame is never marked owed, so it is never
+    # drawn.
     Arm("TF1", TUIMAIN,
         "             (hoverOnly and nowMs() - lastPaintMs < HoverCoalesceMs):\n"
         "            frameOwed = true\n",
         "             (hoverOnly and nowMs() - lastPaintMs < HoverCoalesceMs):\n"
         "            discard\n",
-        P_CLICK,
+        P_HELD,
         "the frame held for a click's release half is never drawn: the step "
         "happened and the screen keeps the old tick"),
     # The later ESC-continuation path can rescue the bytes on another call.
@@ -466,14 +492,14 @@ ARMS = [
     # token collected by a helper that silently loops through idle events.
     Arm("DR1", DRIVER,
         "  while not complete and d.framer.pending.len > 0:\n"
-        "    let more = readByteWithTimeout(0, d.inFd)\n",
+        "    let more = d.takeByte(0)\n",
         "  while false:\n"
-        "    let more = readByteWithTimeout(0, d.inFd)\n",
+        "    let more = d.takeByte(0)\n",
         E_QUEUED,
         "a fully queued mouse report returns idle and needs another event-loop "
         "turn instead of being delivered immediately"),
     Arm("DR2", DRIVER,
-        "    if next >= 0 and char(next) in {'[', 'O'}:\n",
+        "    if next >= 0 and (char(next) in {'[', 'O'} or answer):\n",
         "    if false:\n",
         E_LATE,
         "the queued tail of a held ESC is split into Esc and keys instead "
@@ -550,9 +576,11 @@ ARMS = [
         "the `CSI u` spelling of Ctrl+Tab is not a key: the terminals that "
         "report Ctrl+Tab that way cannot step the tabs"),
     # --- GPUI's drawing, read from the window's own render plan ------------------
+    # GW1 RE-AIMED 2026-11-09: e478a8c14 moved the mark into `markSvgPath`
+    # (one indent level less); same statement, same defect.
     Arm("GW1", GPUIMAIN,
-        "    var svg = svgMarkup(markFor(c.id)).replace(\"currentColor\", ink)\n",
-        "    var svg = svgMarkup(markFor(TransportControls[0].id)).replace(\"currentColor\", ink)\n",
+        "  var svg = svgMarkup(markFor(c.id)).replace(\"currentColor\", ink)\n",
+        "  var svg = svgMarkup(markFor(TransportControls[0].id)).replace(\"currentColor\", ink)\n",
         W_BAND,
         "every debugger control in the window draws the first control's mark"),
     Arm("GW2", GPUIMAIN,
@@ -627,9 +655,12 @@ ARMS = [
         "the window presses the tree's pins through a revealed pane"),
     # GW10 RE-AIMED 2026-10-17: the pin is a tab icon since the redesign,
     # and its press docks through one conditional command (pin or close).
+    # GW10 RE-AIMED 2026-11-14: the pin icon is a button pressed through the
+    # pointer keymap (`24a718a9f2`); its `layout.pin-pane-bottom` operation
+    # docks the pane. Same defect.
     Arm("GW10", GPUIMAIN,
-        "          applyGestureCommand(r, if onPin: cmdDock(k, leBottom)\n",
-        "          applyGestureCommand(r, if onPin: cmdDock(k, leRight)\n",
+        "    applyGestureCommand(r, cmdDock(c.target.pane, leBottom))\n",
+        "    applyGestureCommand(r, cmdDock(c.target.pane, leRight))\n",
         W_PIN,
         "the pin button docks the pane to the right edge, not the footer"),
 ]
@@ -699,6 +730,8 @@ def artefacts_for(path: str) -> tuple:
 
 
 def run_gate(path: str, marker: str) -> RunResult:
+    kept = {rel: (ROOT / rel).read_bytes() for rel in GATE_WRITES.get(path, [])
+            if (ROOT / rel).exists()}
     try:
         proc = subprocess.run(["bash", path], cwd=ROOT, capture_output=True,
                               text=True, timeout=SUITE_TIMEOUT,
@@ -706,6 +739,9 @@ def run_gate(path: str, marker: str) -> RunResult:
                               env=suite_env())
     except subprocess.TimeoutExpired:
         return RunResult(rc=1, ran=False, hung=True)
+    finally:
+        for rel, data in kept.items():
+            (ROOT / rel).write_bytes(data)
     out = proc.stdout + proc.stderr
     res = RunResult(rc=proc.returncode, output=out)
     name = "gate:" + path
@@ -735,9 +771,12 @@ def run_electron(path: str, grep: str) -> RunResult:
     try:
         proc = subprocess.run(["bash", path, "-g", grep], cwd=ROOT,
                               capture_output=True, text=True,
-                              timeout=SUITE_TIMEOUT, encoding="utf-8",
+                              timeout=build_timeout(SUITE_TIMEOUT), encoding="utf-8",
                               errors="replace", env=env)
     except subprocess.TimeoutExpired:
+        print(f"      ---- {path}: NO RESULT AFTER "
+              f"{build_timeout(SUITE_TIMEOUT)}s (the capture builds the "
+              "desktop prefix first; CT_MUTATION_BUILD_TIMEOUT widens it) ----")
         return RunResult(rc=1, ran=False, hung=True)
     out = proc.stdout + proc.stderr
     res = RunResult(rc=proc.returncode, output=out)
@@ -975,7 +1014,8 @@ def check_control_hashes() -> bool:
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "ci" / "lib"))
-from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import build_timeout, refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
 
 
 def main() -> int:
@@ -984,6 +1024,9 @@ def main() -> int:
     refused = refuse_undeclared_arms(sys.argv[1:], globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     only = None
     for arg in sys.argv[1:]:
         if arg == "--needle-scan":
@@ -1043,6 +1086,7 @@ def main() -> int:
     killed = 0
     global _ACTIVE
     for arm in wanted:
+        run_log_tag(arm)
         originals = {path: read_source(path) for path, _f, _r in arm.edits()}
         if any(originals[path].count(find) != 1
                for path, find, _r in arm.edits()):

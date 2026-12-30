@@ -167,7 +167,8 @@ fn p3_replay_server_resolves_lodash_to_original() {
     }
 
     let (reader, fixture, recorded_min_path) = build_trace_into_fixture();
-    let mut handler = Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
+    let mut handler =
+        Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
 
     // Load the sourcemap cache against the fixture dir.  We pass the
     // fixture dir as the "trace_dir" because that's where the cache
@@ -266,7 +267,8 @@ fn p3_a_session_without_host_reads_loads_no_sibling_source_map() {
     );
 
     let (reader, fixture, _) = build_trace_into_fixture();
-    let mut allowed = Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
+    let mut allowed =
+        Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
     allowed.load_sourcemaps(&fixture);
     assert_eq!(allowed.sourcemap_cache.len(), 1);
 }
@@ -277,7 +279,8 @@ fn p3_dap_source_returns_unminified_content() {
     // can show the original source even when no copy of it exists on
     // disk where the recording happened.
     let (reader, fixture, _) = build_trace_into_fixture();
-    let mut handler = Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
+    let mut handler =
+        Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
     handler.load_sourcemaps(&fixture);
 
     if !translation_enabled() {
@@ -457,7 +460,8 @@ fn p6_3_translated_column_flows_through_to_stack_frame() {
     const EXPECTED_TRANSLATED_COLUMN: i64 = 1;
 
     let (reader, fixture, _recorded_min_path) = build_trace_with_column(RECORDED_COLUMN);
-    let mut handler = Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
+    let mut handler =
+        Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
     handler.load_sourcemaps(&fixture);
     assert!(
         !handler.sourcemap_cache.is_empty(),

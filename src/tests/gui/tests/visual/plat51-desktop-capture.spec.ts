@@ -233,6 +233,19 @@ test.describe("PLAT-51: the desktop's Event Log scrubber, no Timeline", () => {
         })
         .map((r) => (r.textContent ?? "").replace(/\s+/g, " ").trim()).slice(-3);
     });
+    // Verify the actual final row is fully visible, independently of the
+    // scrubber's counters and of rows merely present in the virtual DOM.
+    const endGeometry = await ctPage.evaluate(() => {
+      const body = document.querySelector(".eventLog-scroll-body") as HTMLElement;
+      const rows = Array.from(body.querySelectorAll("tbody tr"));
+      const last = rows[rows.length - 1] as HTMLElement;
+      const b = body.getBoundingClientRect(), r = last.getBoundingClientRect();
+      return { position: Number(last.dataset.position), text: last.textContent ?? "",
+        rowTop: r.top, rowBottom: r.bottom, bodyTop: b.top, bodyBottom: b.bottom,
+        scrollTop: body.scrollTop, scrollHeight: body.scrollHeight,
+        clientHeight: body.clientHeight };
+    });
+    out.endGeometry = endGeometry;
     out.afterEndPress = await where(ctPage);
     await pressTrack(ctPage, "eventLog", 0.0);
     out.trackAtTop = await settledTrack(ctPage, "eventLog");
@@ -270,10 +283,110 @@ test.describe("PLAT-51: the desktop's Event Log scrubber, no Timeline", () => {
     // is not vacuous.
     expect(out.viewMenuItems as string[]).toContain("Event Log");
     expect(t0.total).toBe(70);
+    expect(endGeometry.position).toBe(69);
+    expect(endGeometry.text).toContain("shields will not hold as expected");
+    expect(endGeometry.rowTop).toBeGreaterThanOrEqual(endGeometry.bodyTop);
+    expect(endGeometry.rowBottom).toBeLessThanOrEqual(endGeometry.bodyBottom);
     expect(atEnd.first + atEnd.visible).toBeGreaterThanOrEqual(70);
     expect((out.afterEndPress as { ticks: number }).ticks).toBe(start.ticks);
     expect((out.afterDrag as { ticks: number }).ticks).toBe(start.ticks);
     writeAnswers("eventLog", out);
+
+    // ---- the same ends at a FRACTIONAL device-pixel ratio --------------------
+    // Scrollbar-Scrubbers.md §3: the track, drag and wheel endpoints "must all
+    // expose the full final row even at a fractional device-pixel ratio". The
+    // capture's own Xvfb is 96 dpi, so everything above ran at a ratio of 1,
+    // where the Event Log host's outward rounding of its scroll range
+    // (`isonim_event_log_view.physicalScrollExtent`) changes nothing, and a
+    // desktop without that rounding passed every check above (the PLAT-51
+    // mutation harness's D5 survived, graded at 69206138e). So
+    // the ratio is changed here as `pane_measure_resize_loop_chromium_test`
+    // changes it: Chromium's real device scale over CDP, the CSS viewport
+    // kept, and a media re-evaluation so the pane's own resolution listener
+    // (`pane_measure_dom`) hears it. Not recorded in the answers file: the
+    // native front-ends are measured against the ratio-1 desktop above.
+    //
+    // TWO CHECKS AT EACH RATIO. The behaviour: after a track press, a drag and
+    // a wheel to the end, the final event is inside the body. And the rule
+    // that guarantees it, Viewport-Driven-Loading §V4: the host's physical
+    // scroll extent is `C` when `C <= V`, else `V + ceil((C - V) × d) / d`
+    // (`C` the rows' height, `V` the body's measured height, `d` the ratio).
+    // The second is needed because under CDP's emulated ratio this
+    // Chromium does not quantize the scroll offset downward at this
+    // geometry: measured at 69206138e, the desktop without the outward
+    // rounding still showed the final row whole at 67/64 and at 1.25 (its
+    // extent stayed 1820 px where §V4 gives 1820.87 and 1820.4). The extent
+    // is the custom property the host writes
+    // (`--ct-event-log-scroll-height` on the body's parent), as
+    // `pane_measure_resize_loop_chromium_test` reads it.
+    const cdp = await ctPage.context().newCDPSession(ctPage);
+    const setScale = async (deviceScaleFactor: number | null) => {
+      if (deviceScaleFactor === null) {
+        await cdp.send("Emulation.clearDeviceMetricsOverride");
+      } else {
+        const viewport = await ctPage.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+        await cdp.send("Emulation.setDeviceMetricsOverride", { ...viewport, deviceScaleFactor, mobile: false });
+      }
+      const reduced = await ctPage.evaluate(() => matchMedia("(prefers-reduced-motion: reduce)").matches);
+      await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: reduced ? "no-preference" : "reduce" }] });
+      await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: reduced ? "reduce" : "no-preference" }] });
+      if (deviceScaleFactor !== null) {
+        await ctPage.waitForFunction((s: number) => devicePixelRatio === s, deviceScaleFactor, { timeout: 20_000 });
+      }
+      await ctPage.waitForTimeout(1_000);
+    };
+    const finalRow = () => ctPage.evaluate(() => {
+      const body = document.querySelector(".eventLog-scroll-body") as HTMLElement;
+      const rows = Array.from(body.querySelectorAll("tbody tr"));
+      const last = rows[rows.length - 1] as HTMLElement;
+      const b = body.getBoundingClientRect(), r = last.getBoundingClientRect();
+      const track = document.querySelector(".ct-list-scrubber[data-ct-list-scrubber='eventLog']") as HTMLElement;
+      return { dpr: devicePixelRatio, position: Number(last.dataset.position),
+        rowTop: r.top, rowBottom: r.bottom, bodyTop: b.top, bodyBottom: b.bottom,
+        scrollTop: body.scrollTop, scrollHeight: body.scrollHeight, clientHeight: body.clientHeight,
+        total: Number(track.dataset.ctScrubTotal), pitch: last.getBoundingClientRect().height,
+        extent: parseFloat(body.parentElement!.style.getPropertyValue("--ct-event-log-scroll-height")) };
+    });
+    const fractional: Record<string, unknown> = {};
+    try {
+      for (const scale of [67 / 64, 1.25]) {
+        await setScale(scale);
+        await pressTrack(ctPage, "eventLog", 1.0);
+        const track = await finalRow();
+        await pressTrack(ctPage, "eventLog", 0.0);
+        await dragThumb(ctPage, "eventLog", 20);
+        const drag = await finalRow();
+        await pressTrack(ctPage, "eventLog", 0.0);
+        const box = await ctPage.locator(".eventLog-scroll-body").boundingBox();
+        if (!box) throw new Error("PLAT-51: the Event Log's body has no bounds for the wheel");
+        await ctPage.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await ctPage.mouse.wheel(0, 100_000);
+        await ctPage.waitForTimeout(1_500);
+        const wheel = await finalRow();
+        fractional[String(scale)] = { scale, track, drag, wheel };
+      }
+    } finally {
+      console.log("PLAT51-EVENTLOG-FRACTIONAL " + JSON.stringify(fractional));
+      await setScale(null);
+      await cdp.detach();
+    }
+    // Every scale was measured before any is judged, so a failure's log line
+    // shows all of them.
+    expect(Object.keys(fractional).length).toBe(2);
+    for (const { scale, track, drag, wheel } of Object.values(fractional) as any[]) {
+      for (const g of [track, drag, wheel]) {
+        expect(g.dpr).toBe(scale);
+        expect(g.position).toBe(69);
+        expect(g.rowTop).toBeGreaterThanOrEqual(g.bodyTop);
+        expect(g.rowBottom).toBeLessThanOrEqual(g.bodyBottom);
+        const content = g.total * g.pitch;
+        expect(g.total).toBe(70);
+        expect(content).toBeGreaterThan(g.clientHeight);
+        expect(g.extent).toBeCloseTo(
+          g.clientHeight + Math.ceil((content - g.clientHeight) * scale) / scale, 6);
+      }
+    }
+    expect((await where(ctPage)).ticks).toBe((out.afterRowClick as { ticks: number }).ticks);
   });
 });
 
@@ -509,7 +622,7 @@ test.describe("PLAT-51: the desktop's changed-value style", () => {
 // At three window sizes. Written one file per size,
 // `plat51-dropzones-<width>x<height>.electron.json` (one file would exceed the
 // repository's 500 KB limit on added files);
-// `viewmodel/tests/unit/test_golden_layout_hit.nim` replays every sample
+// `libs/ct-docking-layout/tests/test_golden_layout_hit.nim` replays every sample
 // through the shared port and requires the SAME decision at each.
 // ---------------------------------------------------------------------------
 
@@ -794,5 +907,90 @@ test.describe("PLAT-51: the desktop's new tab opens the Welcome Screen", () => {
     });
     writeAnswers("newTab", out);
     expect((out.options as any[]).length).toBe(6);
+  });
+});
+
+
+test.describe("PLAT-51: fractional Event Log physical overflow", () => {
+  test.use({ sourcePath: recording("noir_space_ship"), launchMode: "trace-folder", codetracerPrefixOverride: prefix });
+  test("PLAT-51: a fractional near-fit Event Log reaches its final filtered event", async ({ ctPage, electronApp }) => {
+    if (!electronApp) throw new Error("real Electron owner window is required");
+    await ctPage.waitForSelector(".calltrace-view .call-text", { timeout: 120_000 });
+    await showTab(ctPage, "EVENT LOG", ".eventLog-scroll-body tbody tr");
+    await ctPage.locator(".eventLog-search-field").fill("Damage:");
+    await expect.poll(async () => (await readTrack(ctPage, "eventLog"))?.total, { timeout: 30_000 }).toBe(16);
+    await expect(ctPage.locator(".data-tables-footer-rows-count")).toHaveText("16");
+    const win = await electronApp.browserWindow(ctPage);
+    const original = await win.evaluate((w) => w.getContentSize());
+    const measure = async () => ctPage.evaluate(() => {
+      const body = document.querySelector(".eventLog-scroll-body") as HTMLElement;
+      const first = body.querySelector("tbody tr") as HTMLElement;
+      const last = body.querySelector("tbody tr[data-position='15']") as HTMLElement;
+      if (!body || !first || !last) throw new Error("real filtered rows are missing");
+      const b = body.getBoundingClientRect(), r = last.getBoundingClientRect();
+      const pitch = first.getBoundingClientRect().height;
+      const track = document.querySelector(".ct-list-scrubber[data-ct-list-scrubber='eventLog']") as HTMLElement;
+      const thumb = track.querySelector(".ct-list-scrubber-thumb") as HTMLElement;
+      return { height: body.clientHeight, pitch, ratio: body.clientHeight / pitch,
+        scrollTop: body.scrollTop, scrollHeight: body.scrollHeight, clientHeight: body.clientHeight,
+        bodyTop: b.top, bodyBottom: b.bottom, rowTop: r.top, rowBottom: r.bottom,
+        position: Number(last.dataset.position), text: (last.textContent ?? "").replace(/\s+/g, " ").trim(),
+        overflowY: getComputedStyle(body).overflowY, thumbDisplay: getComputedStyle(thumb).display,
+        track: { total: Number(track.dataset.ctScrubTotal), first: Number(track.dataset.ctScrubFirst), visible: Number(track.dataset.ctScrubVisible) } };
+    });
+    const resize = async (height: number) => {
+      await win.evaluate((w, s) => { w.setResizable(true); w.setFullScreen(false); w.unmaximize(); w.setContentSize(s.width, s.height); }, { width: original[0], height });
+      await expect.poll(async () => Math.abs((await ctPage.evaluate(() => innerHeight)) - height), { timeout: 20_000 }).toBeLessThanOrEqual(2);
+      await ctPage.waitForTimeout(800);
+    };
+    const out: Record<string, any> = { initial: await measure(), original };
+    expect(out.initial.scrollHeight).toBeLessThanOrEqual(out.initial.clientHeight);
+    expect(out.initial.rowTop).toBeGreaterThanOrEqual(out.initial.bodyTop);
+    expect(out.initial.rowBottom).toBeLessThanOrEqual(out.initial.bodyBottom);
+    expect(out.initial.thumbDisplay).toBe("none");
+    try {
+      await resize(original[1] - 40);
+      const sample = await measure();
+      const slope = (out.initial.height - sample.height) / 40;
+      expect(slope).toBeGreaterThan(0);
+      let nativeHeight = original[1] - 40;
+      for (let i = 0; i < 4; i++) {
+        const g = await measure();
+        if (g.ratio > 15.5 && g.ratio < 16) break;
+        nativeHeight += Math.round((15.6 * g.pitch - g.height) / slope);
+        await resize(nativeHeight);
+      }
+      out.before = await measure();
+      console.log("PLAT51-NEARFIT-SETUP " + JSON.stringify(out));
+      expect(out.before.ratio).toBeGreaterThan(15.5); expect(out.before.ratio).toBeLessThan(16);
+      expect(out.before.scrollHeight).toBeGreaterThan(out.before.clientHeight + 1);
+      expect(out.before.thumbDisplay).toBe("block");
+      expect(out.before.rowBottom).toBeGreaterThan(out.before.bodyBottom + 1);
+      expect(out.before.position).toBe(15); expect(out.before.text).toBe(out.initial.text);
+      out.start = await where(ctPage);
+      await pressTrack(ctPage, "eventLog", 1);
+      out.afterTrack = await measure(); out.afterTrackWhere = await where(ctPage);
+      const body = await ctPage.locator(".eventLog-scroll-body").boundingBox();
+      if (!body) throw new Error("real body has no bounds for wheel control");
+      await ctPage.mouse.move(body.x + body.width / 2, body.y + body.height / 2);
+      await ctPage.mouse.wheel(0, Math.ceil(out.before.pitch * 2));
+      await ctPage.waitForTimeout(1_000);
+      out.afterWheel = await measure(); out.afterWheelWhere = await where(ctPage);
+      await pressTrack(ctPage, "eventLog", 0);
+      await dragThumb(ctPage, "eventLog", 20);
+      out.afterDrag = await measure(); out.afterDragWhere = await where(ctPage);
+      console.log("PLAT51-NEARFIT " + JSON.stringify(out));
+      expect(out.afterTrack.position).toBe(15); expect(out.afterTrack.text).toBe(out.initial.text);
+      expect(out.afterTrack.rowTop).toBeGreaterThanOrEqual(out.afterTrack.bodyTop);
+      expect(out.afterTrack.rowBottom).toBeLessThanOrEqual(out.afterTrack.bodyBottom);
+      expect(out.afterTrack.track.first + out.afterTrack.track.visible).toBeGreaterThanOrEqual(16);
+      expect(out.afterTrackWhere.ticks).toBe(out.start.ticks);
+      expect(out.afterWheel.rowBottom).toBeLessThanOrEqual(out.afterWheel.bodyBottom);
+      expect(out.afterWheelWhere.ticks).toBe(out.start.ticks);
+      expect(out.afterDrag.position).toBe(15); expect(out.afterDrag.text).toBe(out.initial.text);
+      expect(out.afterDrag.rowTop).toBeGreaterThanOrEqual(out.afterDrag.bodyTop);
+      expect(out.afterDrag.rowBottom).toBeLessThanOrEqual(out.afterDrag.bodyBottom);
+      expect(out.afterDragWhere.ticks).toBe(out.start.ticks);
+    } finally { await resize(original[1]); }
   });
 });

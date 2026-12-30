@@ -1,11 +1,13 @@
 ## native_state.nim — where a NATIVE host (the terminal, GPUI) keeps the state
-## it writes for itself, and how it writes a small document there.
+## it writes for itself, and how it writes a small document there: through
+## `common/config_file_write` (re-exported), the one writer of files a user
+## may manage, so a state root kept in dotfiles (Stow) stays linked.
 ##
 ## `$CODETRACER_TUI_LAYOUT_DIR` if set, else `$CODETRACER_HOME/state`, else
 ## `$XDG_STATE_HOME/codetracer`, else `~/.local/state/codetracer`. The middle
-## step is `common/ct_home.ctStateDir`'s rule, spelt here because nothing under
-## `viewmodel/host` imports `common/`; `src/common/ct_home_isolation_test.nim`
-## pins that the two agree. The override keeps PLAT-6's name because it is
+## step is `common/ct_home.ctStateDir`'s rule, spelt here (this module imports
+## no more of `common/` than the dependency-free writer);
+## `src/common/ct_home_isolation_test.nim` pins that the two agree. The override keeps PLAT-6's name because it is
 ## the hook every Tier-2 suite already uses to point a spawned binary at a
 ## directory of its own; it overrides the whole root, not only the layout.
 ##
@@ -16,6 +18,10 @@
 
 import std/[os, strutils]
 
+import ../../../common/config_file_write
+
+export config_file_write
+
 const
   NativeStateDirEnvVar* = "CODETRACER_TUI_LAYOUT_DIR"
     ## Overrides the whole state root.
@@ -24,6 +30,8 @@ const
     ## Relocates every per-user location (`common/ct_home`); below the
     ## layout override, above XDG.
   StagedWriteSuffix* = ".new"
+    ## The suffix the old staged write used. Nothing is staged under it any
+    ## more; suites assert that no such file is left behind.
 
 proc nativeStateRoot*(): string =
   let override = getEnv(NativeStateDirEnvVar)
@@ -38,22 +46,12 @@ proc nativeStateRoot*(): string =
   getHomeDir() / ".local" / "state" / "codetracer"
 
 proc writeStaged*(path, text: string): string =
-  ## Write `text` to `<path>.new` and rename it onto `path`, so a process
-  ## killed mid-write leaves the previous document intact (PLAT-6's rule).
-  ## Returns "" on success, else a one-line message naming the path.
-  let temp = path & StagedWriteSuffix
-  try:
-    createDir(path.parentDir)
-    writeFile(temp, text)
-    moveFile(temp, path)
-    ""
-  except CatchableError as e:
-    try:
-      if fileExists(temp):
-        removeFile(temp)
-    except CatchableError:
-      discard
-    path & ": " & e.msg
+  ## Write a state document: `config_file_write.writeConfigFile`, in place
+  ## and journaled, so a document the user keeps linked from dotfiles stays
+  ## linked (this used to rename a `.new` file over `path`, which replaced a
+  ## symlink with a private copy and split a hardlink). Returns "" on
+  ## success, else a one-line message naming the path.
+  writeConfigFile(path, text).failureText
 
 const TerminalViewsFileName* = "terminal-views.json"
   ## PLAT-52: which view (lines / screen) the user chose for each recording's

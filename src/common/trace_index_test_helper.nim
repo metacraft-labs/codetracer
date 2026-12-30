@@ -14,9 +14,10 @@
 ## ``short-prefix-too-short``, ``short-prefix-not-found``,
 ## ``recent-folder-trailing-separators``, ``lang-name-roundtrip``,
 ## ``migrate-legacy-db``, ``retired-lang-rows``, ``observed-axes-round-trip``,
-## ``profile`` (the isolation pin: where this process resolves its index).
+## ``profile`` (the isolation pin: where this process resolves its index),
+## ``delete-recording``, ``delete-interrupted``, ``sweep-deleted``.
 
-import std/[algorithm, options, os, strutils, strformat]
+import std/[algorithm, options, os, strutils, strformat, times]
 
 when NimMajor >= 2:
   import ../db_connector/db_sqlite
@@ -105,6 +106,11 @@ proc scenarioSchema() =
   if "id:INTEGER" notin folderCols or "path:TEXT" notin folderCols or
      "name:TEXT" notin folderCols or "last_opened:TEXT" notin folderCols:
     fail("recent_folders columns wrong: " & $folderCols)
+
+  let ownCols = tableInfo(db, "own_recordings")
+  if "recording_id:TEXT" notin ownCols or "output_folder:TEXT" notin ownCols or
+     "container_id:TEXT" notin ownCols or "container_stamp:TEXT" notin ownCols:
+    fail("own_recordings columns wrong: " & $ownCols)
 
   # Retired tables MUST be gone.
   if tableExists(db, "traces"):
@@ -765,6 +771,377 @@ proc scenarioProfile() =
   echo "TRACE-INDEX ", DB_PATHS[0]
   echo "PASS"
 
+proc recordWithFolder(program: string): string =
+  ## A recording as ``ct record`` leaves it: an index row and its own folder
+  ## with a file in it.
+  result = trace_index.newID(test = false)
+  let folder = ownedRecordingFolder(result)
+  createDir(folder)
+  writeFile(folder / "trace.ct", "recording " & result)
+  discard trace_index.recordTrace(
+    result, program = program, args = @[], compileCommand = "", env = "",
+    workdir = "/tmp", lang = LangNoir, sourceFolders = "",
+    lowLevelFolder = "", outputFolder = folder, test = false,
+    imported = false, shellID = -1, rrPid = 1, exitCode = 0,
+    calltrace = true, calltraceMode = CalltraceMode.FullRecord)
+
+proc scenarioDeleteRecording() =
+  ## Deleting a recording removes its index row and its folder, and leaves
+  ## every other recording -- row and folder -- as it was.
+  let doomed = recordWithFolder("/tmp/doomed")
+  let kept = recordWithFolder("/tmp/kept")
+  registerRecordingForPid(4242, doomed, test = false)
+  if not deleteRecording(doomed, test = false):
+    fail("deleteRecording returned false for an indexed recording")
+  if not trace_index.find(doomed, test = false).isNil:
+    fail("the deleted recording is still in the index")
+  if dirExists(ownedRecordingFolder(doomed)):
+    fail("the deleted recording's folder is still there")
+  if not findByRecordProcessId(4242, test = false).isNil:
+    fail("the deleted recording's recorder pid still resolves")
+  block:
+    var db = open(traceIndexDbPath(), "", "", "")
+    defer: db.close()
+    let pidRows = db.getValue(
+      sql"SELECT count(*) FROM record_pid_recording_map WHERE recording_id = ?",
+      doomed)
+    if pidRows != "0":
+      fail("the deleted recording left " & pidRows & " recorder-pid rows")
+  if trace_index.find(kept, test = false).isNil:
+    fail("deleting one recording dropped another's row")
+  if not fileExists(ownedRecordingFolder(kept) / "trace.ct"):
+    fail("deleting one recording removed another's folder")
+  if deleteRecording(doomed, test = false):
+    fail("deleting an already-deleted recording returned true")
+  echo "PASS"
+
+proc ownMarkCount(id: string): string =
+  var db = open(traceIndexDbPath(), "", "", "")
+  defer: db.close()
+  db.getValue(sql"SELECT count(*) FROM own_recordings WHERE recording_id = ?", id)
+
+proc scenarioOwnMark() =
+  ## A recording is own only after `markOwnRecording`, only in the folder it
+  ## was marked in (links resolved), and no longer after any registration
+  ## of its id, a delete, or with the mark's table gone.
+  let id = recordWithFolder("/tmp/own")
+  let folder = ownedRecordingFolder(id)
+  if trace_index.find(id, test = false).ownRecording:
+    fail("a recording no record command marked is own")
+  markOwnRecording(id, folder, test = false, containerId = "c-" & id)
+  if not trace_index.find(id, test = false).ownRecording:
+    fail("a marked recording is not own")
+  # Beside the recordings, inside the scratch profile (`CODETRACER_HOME`).
+  let scratchBase = folder.parentDir
+  let link = scratchBase / ("own-link-" & id)
+  createSymlink(folder, link)
+  defer: removeFile(link)
+  if not isOwnRecording(id, link, test = false):
+    fail("the marked folder through a link is not own")
+  if isOwnRecording(id, scratchBase, test = false):
+    fail("another folder is own")
+  if ownContainerIdAt(link, test = false) != "c-" & id:
+    fail("the marked container id is not found through a link")
+  # Registered again, as an import does: no longer own.
+  discard trace_index.recordTrace(
+    id, program = "/tmp/own", args = @[], compileCommand = "", env = "",
+    workdir = "/tmp", lang = LangNoir, sourceFolders = "",
+    lowLevelFolder = "", outputFolder = folder, test = false,
+    imported = true, shellID = -1, rrPid = 1, exitCode = 0,
+    calltrace = true, calltraceMode = CalltraceMode.FullRecord)
+  if trace_index.find(id, test = false).ownRecording:
+    fail("a recording registered again keeps the mark")
+  if ownMarkCount(id) != "0":
+    fail("a registration left the mark's row")
+  # Deleted, then the id registered again: not own.
+  markOwnRecording(id, folder, test = false)
+  if not deleteRecording(id, test = false):
+    fail("could not delete the marked recording")
+  if ownMarkCount(id) != "0":
+    fail("a delete left the mark's row")
+  createDir(folder)
+  writeFile(folder / "trace.ct", "received")
+  discard trace_index.recordTrace(
+    id, program = "/tmp/own", args = @[], compileCommand = "", env = "",
+    workdir = "/tmp", lang = LangNoir, sourceFolders = "",
+    lowLevelFolder = "", outputFolder = folder, test = false,
+    imported = false, shellID = -1, rrPid = 1, exitCode = 0,
+    calltrace = true, calltraceMode = CalltraceMode.FullRecord)
+  if trace_index.find(id, test = false).ownRecording:
+    fail("an id reused after its recording was deleted is own")
+  # An older build in between: it moves the row elsewhere and leaves the
+  # mark's row. The folder check decides.
+  let older = recordWithFolder("/tmp/older")
+  let olderFolder = ownedRecordingFolder(older)
+  markOwnRecording(older, olderFolder, test = false, containerId = "c-older")
+  let elsewhere = scratchBase / ("own-elsewhere-" & older)
+  createDir(elsewhere)
+  defer: removeDir(elsewhere)
+  block:
+    var db = open(traceIndexDbPath(), "", "", "")
+    defer: db.close()
+    db.exec(sql"UPDATE recordings SET output_folder = ? WHERE recording_id = ?",
+            elsewhere, older)
+  if trace_index.find(older, test = false).ownRecording:
+    fail("a row an older build moved to another folder is own")
+  if ownContainerIdAt(olderFolder, test = false) != "":
+    fail("the marked folder of a row that moved still names a container")
+  if ownContainerIdAt(elsewhere, test = false) != "":
+    fail("the folder a row moved to names a container")
+  # Where the stamps are equal, the folder decides alone. (a) A recording
+  # with no container (materialized): its stamp is "" in every folder, so a
+  # row moved to a received materialized folder differs only by the folder.
+  let flat = trace_index.newID(test = false)
+  let flatFolder = ownedRecordingFolder(flat)
+  createDir(flatFolder)
+  writeFile(flatFolder / "trace.bin", "events " & flat)
+  discard trace_index.recordTrace(
+    flat, program = "/tmp/flat", args = @[], compileCommand = "", env = "",
+    workdir = "/tmp", lang = LangNoir, sourceFolders = "",
+    lowLevelFolder = "", outputFolder = flatFolder, test = false,
+    imported = false, shellID = -1, rrPid = 1, exitCode = 0,
+    calltrace = true, calltraceMode = CalltraceMode.FullRecord)
+  markOwnRecording(flat, flatFolder, test = false)
+  if containerStamp(flatFolder) != "":
+    fail("a folder with no container has a stamp")
+  if not trace_index.find(flat, test = false).ownRecording:
+    fail("a marked recording with no container is not own")
+  let received = scratchBase / ("own-received-" & flat)
+  createDir(received)
+  defer: removeDir(received)
+  writeFile(received / "trace.bin", "received events")
+  block:
+    var db = open(traceIndexDbPath(), "", "", "")
+    defer: db.close()
+    db.exec(sql"UPDATE recordings SET output_folder = ? WHERE recording_id = ?",
+            received, flat)
+  if trace_index.find(flat, test = false).ownRecording:
+    fail("a recording with no container is own in a received folder")
+  # (c) The same container under another folder (a hard link): the stamp
+  # is equal there.
+  let twin = recordWithFolder("/tmp/twin")
+  let twinFolder = ownedRecordingFolder(twin)
+  markOwnRecording(twin, twinFolder, test = false)
+  if not isOwnRecording(twin, twinFolder, test = false):
+    fail("a marked recording is not own in its folder")
+  let linked = scratchBase / ("own-hardlink-" & twin)
+  createDir(linked)
+  defer: removeDir(linked)
+  createHardlink(twinFolder / "trace.ct", linked / "trace.ct")
+  if containerStamp(linked) != containerStamp(twinFolder):
+    fail("a hard link of the container has another stamp")
+  if isOwnRecording(twin, linked, test = false):
+    fail("the same container under another folder is own")
+  # Another container put in the marked folder (an older build's import into
+  # the same folder, or by hand): not own. ct's own rewrite of the container
+  # (the payload an upload adds) keeps the mark once it names the new one.
+  let swapped = recordWithFolder("/tmp/swapped")
+  let swappedFolder = ownedRecordingFolder(swapped)
+  markOwnRecording(swapped, swappedFolder, test = false, containerId = "c-swapped")
+  if not isOwnRecording(swapped, swappedFolder, test = false):
+    fail("a marked recording with its container is not own")
+  removeFile(swappedFolder / "trace.ct")
+  writeFile(swappedFolder / "trace.ct", "a received recording put in its place")
+  if isOwnRecording(swapped, swappedFolder, test = false):
+    fail("a container replaced in the marked folder is own")
+  updateOwnContainerStamp(swapped, swappedFolder, test = false)
+  if not isOwnRecording(swapped, swappedFolder, test = false):
+    fail("the container ct rewrote is not own after its mark names it")
+  # Each part of the stamp decides alone: the same last write time, with
+  # another file of the same size (another inode), or the same file with
+  # another size.
+  let ct = swappedFolder / "trace.ct"
+  # A whole second, which every file system stores exactly
+  # (`setLastModificationTime` keeps microseconds only).
+  let wholeSecond = fromUnix(getTime().toUnix - 100)
+  setLastModificationTime(ct, wholeSecond)
+  updateOwnContainerStamp(swapped, swappedFolder, test = false)
+  let markedAt = getLastModificationTime(ct)
+  if markedAt != wholeSecond:
+    fail("the container's time is not the one set")
+  let sizeBefore = getFileSize(ct)
+  let idBefore = getFileInfo(ct).id
+  let sameSize = swappedFolder / "same-size.tmp"
+  writeFile(sameSize, readFile(ct).replace('a', 'b'))
+  setLastModificationTime(sameSize, markedAt)
+  moveFile(sameSize, ct)
+  if getFileSize(ct) != sizeBefore or getLastModificationTime(ct) != markedAt or
+      getFileInfo(ct).id == idBefore:
+    fail("the replacement is not another file of the same size and time")
+  if isOwnRecording(swapped, swappedFolder, test = false):
+    fail("another file of the same size and time is own")
+  setLastModificationTime(ct, wholeSecond)
+  updateOwnContainerStamp(swapped, swappedFolder, test = false)
+  if not isOwnRecording(swapped, swappedFolder, test = false):
+    fail("the stamped container is not own")
+  let markedSize = getFileSize(ct)
+  block:
+    let f = open(ct, fmAppend)
+    f.write("more")
+    f.close()
+  setLastModificationTime(ct, markedAt)
+  if getFileSize(ct) == markedSize or getLastModificationTime(ct) != markedAt:
+    fail("the append did not change only the size")
+  if isOwnRecording(swapped, swappedFolder, test = false):
+    fail("the same file with another size is own")
+  # The same file rewritten in place to the same size: only its last write
+  # differs.
+  setLastModificationTime(ct, wholeSecond)
+  updateOwnContainerStamp(swapped, swappedFolder, test = false)
+  if not isOwnRecording(swapped, swappedFolder, test = false):
+    fail("the container stamped again is not own")
+  if ownContainerIdAt(swappedFolder, test = false) != "c-swapped":
+    fail("the container stamped again does not name its id")
+  let sizeInPlace = getFileSize(ct)
+  let idInPlace = getFileInfo(ct).id
+  block:
+    let f = open(ct, fmReadWriteExisting)
+    f.setFilePos(0)
+    f.write("Z")
+    f.close()
+  setLastModificationTime(ct, fromUnix(wholeSecond.toUnix + 7))
+  if getFileSize(ct) != sizeInPlace or getFileInfo(ct).id != idInPlace or
+      getLastModificationTime(ct) == wholeSecond:
+    fail("the rewrite did not change only the last write")
+  if isOwnRecording(swapped, swappedFolder, test = false):
+    fail("the same file rewritten in place is own")
+  if ownContainerIdAt(swappedFolder, test = false) != "":
+    fail("the same file rewritten in place still names the registered id")
+  # A session is own while each member is: a member registered again
+  # makes the session not own.
+  let m1 = recordWithFolder("/tmp/member-1")
+  let m2 = recordWithFolder("/tmp/member-2")
+  markOwnRecording(m1, ownedRecordingFolder(m1), test = false)
+  markOwnRecording(m2, ownedRecordingFolder(m2), test = false)
+  let sess = recordWithFolder("/tmp/session")
+  let sessFolder = ownedRecordingFolder(sess)
+  markOwnSession(sess, sessFolder, [m1, m2], test = false)
+  if not trace_index.find(sess, test = false).ownRecording:
+    fail("a session of own members is not own")
+  # (b) A session's stamp is not looked at: the folder decides alone.
+  if isOwnRecording(sess, scratchBase, test = false):
+    fail("a session of own members is own in another folder")
+  discard trace_index.recordTrace(
+    m2, program = "/tmp/member-2", args = @[], compileCommand = "", env = "",
+    workdir = "/tmp", lang = LangNoir, sourceFolders = "",
+    lowLevelFolder = "", outputFolder = ownedRecordingFolder(m2), test = false,
+    imported = true, shellID = -1, rrPid = 1, exitCode = 0,
+    calltrace = true, calltraceMode = CalltraceMode.FullRecord)
+  if trace_index.find(sess, test = false).ownRecording:
+    fail("a session whose member was registered again is own")
+  # An index without the mark's table (an older build's): nothing is own.
+  let plain = recordWithFolder("/tmp/plain")
+  markOwnRecording(plain, ownedRecordingFolder(plain), test = false)
+  block:
+    var db = open(traceIndexDbPath(), "", "", "")
+    defer: db.close()
+    db.exec(sql"DROP TABLE own_recordings")
+  if trace_index.find(plain, test = false).ownRecording:
+    fail("with no mark table, a recording is own")
+  if ownContainerIdAt(ownedRecordingFolder(plain), test = false) != "":
+    fail("with no mark table, a folder names a container")
+  echo "PASS"
+
+proc scenarioOwnMarkOldTable() =
+  ## First process: leaves an `own_recordings` table of the form without
+  ## `container_stamp`, holding a mark.
+  let id = recordWithFolder("/tmp/old-table")
+  block:
+    var db = open(traceIndexDbPath(), "", "", "")
+    defer: db.close()
+    db.exec(sql"DROP TABLE own_recordings")
+    db.exec(sql"""CREATE TABLE own_recordings (recording_id TEXT PRIMARY KEY,
+                  output_folder TEXT NOT NULL, container_id TEXT NOT NULL DEFAULT '')""")
+    db.exec(sql"INSERT INTO own_recordings VALUES (?, ?, '')", id,
+            ownedRecordingFolder(id))
+  echo "PASS"
+
+proc scenarioOwnMarkOldTableCheck() =
+  ## Second process, same profile: the table is made again with
+  ## `container_stamp` and without the old mark, and the record command's
+  ## mark works in it.
+  let id = recordWithFolder("/tmp/after-old-table")
+  block:
+    var db = open(traceIndexDbPath(), "", "", "")
+    defer: db.close()
+    let cols = tableInfo(db, "own_recordings")
+    if "container_stamp:TEXT" notin cols:
+      fail("an own_recordings table without container_stamp was kept: " & $cols)
+    if db.getValue(sql"SELECT count(*) FROM own_recordings") != "0":
+      fail("a mark of the table without container_stamp was kept")
+  markOwnRecording(id, ownedRecordingFolder(id), test = false)
+  if not trace_index.find(id, test = false).ownRecording:
+    fail("the mark does not work after the table was made again")
+  echo "PASS"
+
+proc scenarioRecordRunKey() =
+  ## A recording is found by the number it was registered under, which can be
+  ## any positive 63-bit number and not only a process id. A recording made
+  ## later under the same number (by the recorded program itself) does not
+  ## take its place, also when the later one's id sorts before it.
+  ## `ct ci exec --record` relies on both to find the recording it attaches;
+  ## `record_exit_code_test.nim` shows that with the real `ct`.
+  const Key: int = 0x7FFF_FFFF_FFFF_FFFE
+  let later = recordWithFolder("/tmp/later")
+  let first = recordWithFolder("/tmp/first")
+  registerRecordingForPid(Key, first, test = false)
+  registerRecordingForPid(Key, later, test = false)
+  let found = findByRecordProcessId(Key, test = false)
+  if found.isNil:
+    fail("no recording found under the key it was registered with")
+  if found.recordingId != first:
+    fail("expected the first recording registered, got " & found.program)
+  if not findByRecordProcessId(Key - 1, test = false).isNil:
+    fail("a key nothing was registered under resolved to a recording")
+  # A recorder that fails has registered its recording's id and stores no
+  # recording. One the program made under the same number is not returned for it.
+  const FailedKey: int = Key - 2
+  let nested = recordWithFolder("/tmp/nested")
+  registerRecordingForPid(FailedKey, trace_index.newID(test = false), test = false)
+  registerRecordingForPid(FailedKey, nested, test = false)
+  if not findByRecordProcessId(FailedKey, test = false).isNil:
+    fail("a nested recording was returned for a recorder that stored none")
+  echo "PASS"
+
+proc scenarioDeleteInterrupted() =
+  ## A deletion that has committed the index change and not yet removed the
+  ## folder; the parent kills this process here. Also leaves a folder with no
+  ## row and no marker, as a recording still being written has.
+  let doomed = recordWithFolder("/tmp/doomed")
+  let kept = recordWithFolder("/tmp/kept")
+  let inProgress = trace_index.newID(test = false)
+  createDir(ownedRecordingFolder(inProgress))
+  if not markRecordingDeleting(doomed):
+    fail("could not mark the recording's folder")
+  if not unindexRecording(doomed, test = false):
+    fail("unindexRecording returned false for an indexed recording")
+  echo "IDS ", doomed, " ", kept, " ", inProgress
+  echo "COMMITTED"
+  flushFile(stdout)
+  sleep(600_000)
+
+proc scenarioSweepDeleted() =
+  ## After the interrupted deletion: the orphan is removed, the indexed
+  ## recording and the unmarked folder are kept.
+  let ids = getEnv("CT_TEST_RECORDING_IDS").splitWhitespace()
+  if ids.len != 3:
+    fail("CT_TEST_RECORDING_IDS must name three recordings")
+  let (doomed, kept, inProgress) = (ids[0], ids[1], ids[2])
+  if not dirExists(ownedRecordingFolder(doomed)):
+    fail("the interrupted deletion left no orphan folder to sweep")
+  if not trace_index.find(doomed, test = false).isNil:
+    fail("the interrupted deletion's row is still in the index")
+  let removed = sweepDeletedRecordingFolders(test = false)
+  if removed != 1:
+    fail("the sweep removed " & $removed & " folders, expected 1")
+  if dirExists(ownedRecordingFolder(doomed)):
+    fail("the orphan folder survived the sweep")
+  if not fileExists(ownedRecordingFolder(kept) / "trace.ct"):
+    fail("the sweep removed an indexed recording's folder")
+  if not dirExists(ownedRecordingFolder(inProgress)):
+    fail("the sweep removed an unmarked folder (a recording being written)")
+  echo "PASS"
+
 when isMainModule:
   if paramCount() < 1:
     fail("usage: trace_index_test_helper <scenario>")
@@ -789,5 +1166,12 @@ when isMainModule:
   of "retired-lang-rows": scenarioRetiredLangRows()
   of "observed-axes-round-trip": scenarioObservedAxesRoundTrip()
   of "profile": scenarioProfile()
+  of "delete-recording": scenarioDeleteRecording()
+  of "record-run-key": scenarioRecordRunKey()
+  of "own-mark": scenarioOwnMark()
+  of "own-mark-old-table": scenarioOwnMarkOldTable()
+  of "own-mark-old-table-check": scenarioOwnMarkOldTableCheck()
+  of "delete-interrupted": scenarioDeleteInterrupted()
+  of "sweep-deleted": scenarioSweepDeleted()
   else:
     fail("unknown scenario: " & paramStr(1))

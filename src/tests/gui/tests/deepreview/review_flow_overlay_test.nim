@@ -806,6 +806,24 @@ suite "the band is sized so a column is never sheared (UD-3)":
     check not reviewValueBandFitsBeside(0.0, 50.0, 120.0)
     check not reviewValueBandFitsBeside(-10.0, 50.0, 120.0)
 
+  test "the horizontal scroll reaches the band's right end":
+    # The values always sit beside the code and the pane scrolls to them
+    # (Nikolay, 2026-12-14). Monaco scrolls to its longest line plus
+    # `scrollBeyondLastColumn` characters, so that number has to cover the
+    # band. Longest annotated line ends at 400px, band ends at 841px, 10px per
+    # character: 44.1 characters, rounded up, plus one = 46.
+    check reviewValueBandScrollColumns(841.0, 400.0, 10.0) == 46
+    # A band ending exactly on a character still gets the one spare.
+    check reviewValueBandScrollColumns(500.0, 400.0, 10.0) == 11
+    # Never below Monaco's own default, and the default when nothing is past
+    # the line or the font is unmeasured.
+    check reviewValueBandScrollColumns(420.0, 400.0, 10.0) ==
+      MonacoScrollBeyondLastColumn
+    check reviewValueBandScrollColumns(300.0, 400.0, 10.0) ==
+      MonacoScrollBeyondLastColumn
+    check reviewValueBandScrollColumns(841.0, 400.0, 0.0) ==
+      MonacoScrollBeyondLastColumn
+
   test "a tab with nothing to place does not claim a placement":
     # No annotations means no column width, and answering "yes" would commit
     # every band of a later repaint to a decision taken against zero.

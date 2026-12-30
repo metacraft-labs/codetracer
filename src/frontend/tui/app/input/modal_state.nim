@@ -376,3 +376,30 @@ proc cursorControlBytes*(mode: ModalMode): string =
   let c = cursorFor(mode)
   "\x1b[" & $decscusrParam(c.shape) & " q" &
     (if c.visible: ShowCursorBytes else: HideCursorBytes)
+
+# ---------------------------------------------------------------------------
+# The editor's caret
+# ---------------------------------------------------------------------------
+
+const
+  EditorBarCaretParam* = 5
+    ## DECSCUSR 5, a BLINKING BAR: vim's insert-mode caret, and the desktop
+    ## editor's (which blinks).
+  EditorBlockCaretParam* = 1
+    ## DECSCUSR 1, a BLINKING BLOCK: vim's caret in normal mode and in
+    ## replace mode — the editor's overwrite mode.
+  CursorShapeRestoreBytes* = "\x1b[0 q"
+    ## DECSCUSR 0: the terminal's own default shape — what the TUI hands
+    ## back when it exits or is suspended.
+
+proc editorCaretBytes*(row, col: int; blockShape, shapes: bool): string =
+  ## The bytes that make the terminal's cursor the focused editor's caret at
+  ## the 0-based cell (`row`, `col`): its shape (DECSCUSR — a blinking block
+  ## when `blockShape`, else a blinking bar), its position (CUP, 1-based)
+  ## and DECTCEM show. On a terminal not known to shape its cursor
+  ## (`shapes` false) the cursor stays hidden and the caret is drawn into
+  ## its cell instead (`shell.shellScreen`).
+  if not shapes:
+    return HideCursorBytes
+  "\x1b[" & $(if blockShape: EditorBlockCaretParam else: EditorBarCaretParam) &
+    " q" & "\x1b[" & $(row + 1) & ";" & $(col + 1) & "H" & ShowCursorBytes

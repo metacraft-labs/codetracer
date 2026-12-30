@@ -91,6 +91,32 @@ type
     emReplace = "replace"
     emOperatorPending = "operator-pending"
 
+  PointerUnit* = enum
+    ## What a pointer gesture selects by (Editor-Pane.md MC.4). `puNone` means
+    ## no gesture holds an anchor.
+    puNone = "none"
+    puCharacter = "character"
+    puWord = "word"
+    puLine = "line"
+    puDocument = "document"
+    puColumn = "column"
+
+  PointerAnchor* = object
+    ## The unit a multi-click or a line-number press selected, Monaco's
+    ## `SingleCursorState.selectionStart` with its `SelectionStartKind`. A drag
+    ## and a Shift+press extend from it a whole unit at a time and never shrink
+    ## below it.
+    ##
+    ## `selection` is the selection the gesture left. The anchor is alive only
+    ## while that is still the document's selection (`pointerAnchorAlive`), so
+    ## a key, a find or an edit ends it without any of them knowing it exists.
+    unit*: PointerUnit
+    first*, last*: int
+      ## Byte offsets of the unit, `[first, last)`.
+    columnLine*, columnFrom*: int
+      ## `puColumn`: the 0-based line and display column the block grew from.
+    selection*: EditorSelection
+
   RegisterKind* = enum
     ## Whether a register's payload was taken linewise. `paste-after` puts a
     ## linewise payload on the NEXT line and a charwise one after the caret,
@@ -109,9 +135,9 @@ type
   SearchState* = object
     ## What `search-next` / `search-prev` consult and what `search-forward` /
     ## `search-backward` / `search-selection` / `search-clear` write. A literal
-    ## pattern, not a regular expression: §5.1 forbids an operation that waits,
-    ## and nothing here needs a regex engine to make the four operations
-    ## executable and total.
+    ## pattern unless `options.regex` says it is a regular expression
+    ## (Find-And-Incremental-Search.md OQ-F5); either way the match is
+    ## computed in memory by `find_match`, which waits on nothing (§5.1).
     ##
     ## PLAT-70 Part C (Find-And-Incremental-Search.md §2 principle 2): THE
     ## ONE PATTERN STORE. The find session's query is this `pattern` while
@@ -121,7 +147,8 @@ type
     pattern*: string
     direction*: SearchDirection
     options*: MatchOptions
-      ## Case and whole word (`find_match.MatchOptions`). `initEditorState`
+      ## Case, whole word and regular expression (`find_match.MatchOptions`).
+      ## `initEditorState`
       ## opens case-sensitive (Vim's `noignorecase`, Kakoune's regex);
       ## `editing_core.initEditingDocument` sets each base's default (§3.1:
       ## CUA case-insensitive, as VS Code; Emacs case-folding, as
@@ -170,9 +197,20 @@ type
     chords*: seq[string]
     startedMs*: int64
 
+  DocumentText = SharedText
+    ## The document's bytes, never written after they are installed: a
+    ## state holds them by reference, so a copy of the state — and every
+    ## operation returns one — shares them rather than copying the document.
+    ## `doc=` installs new bytes in a new handle, which is what keeps the
+    ## state a value. On the JS backend a copied string is a copied array,
+    ## a document's worth of work per copy and several copies per keystroke.
+    ## The handle is `text_store.SharedText`, the one the derived contexts
+    ## hold too (`docText`).
+
   EditorState* = object
     ## **THE VALUE EVERY OPERATION IS PURE OVER.**
-    doc*: string
+    docText: DocumentText
+      ## The document (`doc`, `doc=`).
     selection*: EditorSelection
     mode*: EditingMode
 
@@ -250,6 +288,28 @@ type
       ## same rule (`mapLinesThrough`) but, being this state's own sets, simply
       ## lose a deleted line.
 
+    pointerAnchor*: PointerAnchor
+      ## The pointer gesture's anchor unit (Editor-Pane.md MC.4).
+    wordSeparators*: string
+      ## `editor.wordSeparators`, the pointer's word (MC.3). Empty means the
+      ## default, `word_classifier.UsualWordSeparators`.
+    monacoMotions*: bool
+      ## Whether the collapsing `move-` form follows the desktop editor's
+      ## (Monaco's) conventions, which its base installs (CUA does,
+      ## `editing_core.installBaseDefaults`; the modal bases and Emacs do
+      ## not). Three of them, measured against `cursorMoveOperations.js`:
+      ##
+      ## * a vertical move (`line-up` / `line-down`, `page-up` /
+      ## `page-down`) that runs past the document's first or last line lands
+      ## at that line's start or end, instead of staying put
+      ## (`allowMoveOnEdgeLine`);
+      ## * with a selection, `char-left` / `char-right` collapse it to its
+      ## start / end without moving further;
+      ## * with a selection, an upward move starts from the selection's start
+      ## and a downward one from its end, not from the head.
+      ##
+      ## `extend-` and `select-` forms are unaffected except for the first
+      ## rule, which is about where the head lands.
     search*: SearchState
     comments*: LanguageComments
     indentUnit*: string
@@ -293,6 +353,42 @@ func defaultComments*(): LanguageComments =
   ## matches nothing would make `toggle-comment` a no-op everywhere.
   LanguageComments(lineToken: "#", blockOpen: "#[", blockClose: "]#")
 
+let emptyDocumentText = text_store.sharedText("")
+
+when defined(js):
+  template doc*(st: EditorState): string = text(st.docText)
+    ## The document: the state's own bytes (`text_store.text`). Read in
+    ## place, copied when bound to a name, as on the native backend.
+
+  proc `doc=`*(st: var EditorState; text: string) =
+    ## Install `text` as the document. It is TAKEN, not copied: the caller
+    ## hands over bytes nobody writes afterwards (every caller installs a
+    ## freshly built document).
+    st.docText = text_store.sharedText(text)
+else:
+  func textOf(st: EditorState): DocumentText {.inline.} =
+    {.cast(noSideEffect).}:
+      result = if st.docText.isNil: emptyDocumentText else: st.docText
+
+  func doc*(st: EditorState): lent string =
+    ## The document. The bytes the state holds, not a copy of them.
+    textOf(st).text
+
+  proc `doc=`*(st: var EditorState; text: sink string) =
+    ## Install `text` as the document.
+    st.docText = text_store.sharedText(text)
+
+proc `docText=`*(st: var EditorState; text: SharedText) =
+  ## Install a handle as the document (PLAT-94: an edit's rope-backed
+  ## handle, built without the flat bytes; see `operations.editedText`).
+  st.docText = text
+
+func docText*(st: EditorState): SharedText =
+  ## The document's handle: what `operations.initOpEnv` derives from, so the
+  ## derivation shares the state's bytes and recognises them by identity.
+  {.cast(noSideEffect).}:
+    result = if st.docText.isNil: emptyDocumentText else: st.docText
+
 proc initEditorState*(doc: string; selection = default(EditorSelection);
                       comments = defaultComments();
                       indentUnit = DefaultIndentUnit;
@@ -307,7 +403,7 @@ proc initEditorState*(doc: string; selection = default(EditorSelection);
   if sel.rangeCount == 0:
     sel = caretSelection(0)
   EditorState(
-    doc: doc, selection: sel, mode: emNormal,
+    docText: text_store.sharedText(doc), selection: sel, mode: emNormal,
     registers: initTable[string, Register](),
     activeRegister: "", count: 0, pendingOperator: "",
     pending: PendingChords(chords: @[], startedMs: 0),
@@ -320,6 +416,11 @@ proc initEditorState*(doc: string; selection = default(EditorSelection);
     comments: comments, indentUnit: indentUnit, parse: parse,
     filters: @[],
     history: initHistory())
+
+func pointerAnchorAlive*(st: EditorState): bool =
+  ## Whether a pointer gesture's anchor still describes the selection: any
+  ## selection change that did not come from the pointer ends it (MC.4).
+  st.pointerAnchor.unit != puNone and st.pointerAnchor.selection == st.selection
 
 func `==`*(a, b: Register): bool =
   a.text == b.text and a.kind == b.kind
@@ -335,6 +436,19 @@ func `==`*(a, b: LanguageComments): bool =
 func `==`*(a, b: PendingChords): bool =
   a.chords == b.chords and a.startedMs == b.startedMs
 
+func sameDocument*(a, b: EditorState): bool =
+  ## The two documents are the same bytes. A state copied from another
+  ## shares its handle (`DocumentText`), and an operation that does not edit
+  ## returns the handle it was given, so identity answers almost every
+  ## comparison `settle` makes without reading the bytes; a byte comparison
+  ## per key cost a motion ~4 ms at 1,000,000 lines. Two handles over equal
+  ## bytes are still equal.
+  # Lengths first, from whichever form each handle holds: an edit's handle
+  # may hold only a rope (PLAT-94), and comparing its bytes would build the
+  # whole flat document just to find the lengths differ.
+  a.docText == b.docText or
+    (a.docText.textLen == b.docText.textLen and a.doc == b.doc)
+
 func `==`*(a, b: EditorState): bool =
   ## **FIELD BY FIELD, AND EVERY FIELD.** The display-dependence sweep (§2.3)
   ## compares two results of one operation at two wrap columns and asserts
@@ -345,7 +459,7 @@ func `==`*(a, b: EditorState): bool =
   ## added `pending`; the number is in prose and the FIELD LIST below is
   ## what is executed, so a field added and not compared is a field this
   ## comparison silently ignores — which is exactly what `M15` performs.)
-  a.doc == b.doc and a.selection == b.selection and a.mode == b.mode and
+  sameDocument(a, b) and a.selection == b.selection and a.mode == b.mode and
     a.registers == b.registers and a.activeRegister == b.activeRegister and
     a.count == b.count and a.pendingOperator == b.pendingOperator and
     a.pending == b.pending and
@@ -358,7 +472,9 @@ func `==`*(a, b: EditorState): bool =
     a.search == b.search and a.comments == b.comments and
     a.indentUnit == b.indentUnit and a.parse == b.parse and
     a.filters == b.filters and
-    a.history == b.history
+    a.history == b.history and a.wordSeparators == b.wordSeparators and
+    a.monacoMotions == b.monacoMotions and
+    a.pointerAnchor == b.pointerAnchor
 
 func primaryHead*(st: EditorState): int =
   ## The head of the primary range. Raises through `mainRange` on the zero
@@ -368,8 +484,8 @@ func primaryHead*(st: EditorState): int =
 proc lineOfOffset*(st: EditorState; offset: int): int =
   toTextStore(st.doc).posOf(offset).line
 
-proc recordTransaction*(st: var EditorState; t: Transaction;
-                        docBefore: string; selectionBefore: EditorSelection) =
+proc recordTransaction*[T](st: var EditorState; t: Transaction;
+                           docBefore: T; selectionBefore: EditorSelection) =
   ## Offer a transaction to the history. Called by `commitChange`, in one
   ## place, so "an edit is undoable" stays a property of the dispatcher rather
   ## than of each of the fifty operations that edit.

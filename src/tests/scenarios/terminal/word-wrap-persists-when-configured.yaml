@@ -1,0 +1,34 @@
+scenario: 1
+name: terminal/word-wrap-persists-when-configured
+pack: codetracer
+summary: >-
+  The terminal's half of editor/word-wrap-persists-when-configured: with
+  editor.wordWrapPersistence persistent, Alt+Z's toggle of main.py is
+  remembered across a restart, and so is toggling it back.
+stage:
+  - use: write-project
+    with:
+      files:
+        main.py: "x = 1\ns = \"alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa quebec romeo sierra tango\"\ny = 2\n"
+  - use: plant-config
+    with:
+      file: .config.yaml
+      content: "editor:\n  wordWrap: \"off\"\n  wordWrapColumn: 40\n  wordWrapPersistence: persistent\n"
+  - use: open-project
+    with: { folder: $project, width: 170, height: 40 }
+steps:
+  - wait: { until: ready, timeout: 60s }
+  - wait: { until: { at: 'editor[file="main.py"]/line[number="3"]', present: true }, timeout: 30s }
+  - expect: { at: 'editor[file="main.py"]/line[number="2"]', rows: 1 }
+  - chord: { bound: editor.toggle-word-wrap }
+  - wait: { until: { at: 'editor[file="main.py"]/line[number="2"]', rows: { gt: 1 } }, timeout: 10s }
+  - act: { use: relaunch-front-end }
+  - wait: { until: ready, timeout: 60s }
+  - wait: { until: { at: 'editor[file="main.py"]/line[number="3"]', present: true }, timeout: 30s }
+  - expect: { at: 'editor[file="main.py"]/line[number="2"]', rows: { gt: 1 } }
+  - chord: { bound: editor.toggle-word-wrap }
+  - wait: { until: { at: 'editor[file="main.py"]/line[number="2"]', rows: 1 }, timeout: 10s }
+  - act: { use: relaunch-front-end }
+  - wait: { until: ready, timeout: 60s }
+  - wait: { until: { at: 'editor[file="main.py"]/line[number="3"]', present: true }, timeout: 30s }
+  - expect: { at: 'editor[file="main.py"]/line[number="2"]', rows: 1 }

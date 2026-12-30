@@ -12,7 +12,8 @@
 
 import std/strutils
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 func gpuiPaneName*(kind: PaneKind): string =
   case kind
@@ -36,6 +37,12 @@ func gpuiPaneName*(kind: PaneKind): string =
   of paneProblems: "Problems"
   of paneRequests: "Requests"
   of paneLowLevelCode: "Low Level Code"
+  of paneVerification: "Verification"
+  of paneVideoPlayer: "Video Player"
+  of panePixelHistory: "Pixel History"
+  of paneShaderDebug: "Shader Debug"
+  of paneMacroExpansion: "Macro Expansion"
+  of paneCi: "CI"
 
 func desktopTabTitle*(kind: PaneKind): string =
   ## What the desktop's tab says for a built-in pane: its content's name split

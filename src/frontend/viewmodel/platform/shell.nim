@@ -54,6 +54,20 @@ type
       ## population of one enforcement site and no way to notice the second.
     revealInFileManager*: proc(path: string): PlatformFuture[PlatformOutcome[Nothing]]
 
+    # -- Agent Harbor (capOpenAgentHarborTask) ------------------------------
+    openAgentHarborTask*: proc(sessionId: string): PlatformFuture[PlatformOutcome[Nothing]]
+      ## Open the Agent Harbor session `sessionId` in Agent Harbor's own UI,
+      ## through its registered link `agent-harbor://task/<id>`. This is the
+      ## one handler scheme the front end may reach, and only in this one
+      ## shape: the verb takes an id, never a URL, and builds the link itself
+      ## with `agentHarborTaskUrl`, which refuses every id outside Agent
+      ## Harbor's own session id grammar. So no caller can choose another
+      ## scheme, another command, a path, a query or a fragment, and
+      ## `openExternalUrl`'s allow-list stays as narrow as it was.
+      ##
+      ## It is how an approval request the operator cannot decide in
+      ## CodeTracer is handed to Agent Harbor ("Open in Agent Harbor").
+
     # -- window (capWindowControls / capWindowFullscreen) -------------------
     windowState*: proc(): PlatformFuture[PlatformOutcome[WindowState]]
     minimizeWindow*: proc(): PlatformFuture[PlatformOutcome[Nothing]]
@@ -91,6 +105,43 @@ proc refuseExternalUrl*(url: string): PlatformFuture[PlatformOutcome[Nothing]] =
     pkInvalidArgument,
     "only http, https and mailto links can be opened externally", url)
 
+const
+  AgentHarborTaskLinkPrefix* = "agent-harbor://task/"
+    ## Agent Harbor's link to a session's page: the `task/<id>` form of its
+    ## `agent-harbor://` scheme (agent-harbor `specs/Handling-AH-URL-Scheme.md`
+    ## § URL Forms and Validation).
+  AgentHarborSessionIdMinLen* = 6
+  AgentHarborSessionIdMaxLen* = 128
+    ## Agent Harbor's session id grammar, `^[A-Za-z0-9_-]{6,128}$`, the one
+    ## its own link parser applies to `task/<id>` (crate `ah-intents`,
+    ## `ValidatedId::session`).
+
+proc validAgentHarborSessionId*(sessionId: string): bool =
+  ## Whether `sessionId` is an Agent Harbor session id: 6 to 128 ASCII
+  ## letters, digits, `_` and `-`. Nothing else can reach a link: no `/`,
+  ## `?`, `#`, `%`, `:`, `.`, whitespace or control character, and no
+  ## non-ASCII byte.
+  if sessionId.len notin AgentHarborSessionIdMinLen .. AgentHarborSessionIdMaxLen:
+    return false
+  for ch in sessionId:
+    if ch notin {'A'..'Z', 'a'..'z', '0'..'9', '_', '-'}:
+      return false
+  true
+
+proc agentHarborTaskUrl*(sessionId: string): string =
+  ## `agent-harbor://task/<sessionId>`, or "" when `sessionId` is not an
+  ## Agent Harbor session id (`validAgentHarborSessionId`). The only way an
+  ## implementation of `openAgentHarborTask` builds what it opens.
+  if validAgentHarborSessionId(sessionId): AgentHarborTaskLinkPrefix & sessionId
+  else: ""
+
+proc refuseAgentHarborTask*(sessionId: string): PlatformFuture[PlatformOutcome[Nothing]] =
+  ## The shared refusal of an id outside Agent Harbor's grammar.
+  resolvedErr[Nothing](
+    pkInvalidArgument,
+    "not an Agent Harbor session id: 6 to 128 letters, digits, '_' or '-'",
+    sessionId)
+
 proc unavailableShell*(profile: PlatformProfile): ShellFacade =
   ShellFacade(
     profile: profile,
@@ -98,6 +149,8 @@ proc unavailableShell*(profile: PlatformProfile): ShellFacade =
       resolvedUnsupported[Nothing]("opening external links"),
     revealInFileManager: proc(path: string): auto =
       resolvedUnsupported[Nothing]("revealing files"),
+    openAgentHarborTask: proc(sessionId: string): auto =
+      resolvedUnsupported[Nothing]("opening Agent Harbor"),
     windowState: proc(): auto =
       resolvedUnsupported[WindowState]("window state"),
     minimizeWindow: proc(): auto =

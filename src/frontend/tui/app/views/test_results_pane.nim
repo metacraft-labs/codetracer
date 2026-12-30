@@ -36,6 +36,7 @@
 import std/strutils
 
 import codetracer_embed
+import headless_app/pane_clicks   # the row menu the host builds
 
 from ../formatters/type_formatters import terminalMeasure
 import ../layout/profile
@@ -67,6 +68,8 @@ type
     testId*, selector*: string
     state*: string
       ## The row's `TestResultsRowState` (`passed`, `not-run`, …).
+    freshness*: string
+      ## `unrecorded`, `fresh`, or `stale`.
     tone*: TestsTone
     mark*, name*, where*, duration*: string
     recordingId*: string
@@ -95,12 +98,30 @@ type
       ## The first list row shown (of the WRAPPED list).
 
   TestsPaneTargetKind* = enum
-    tpNone, tpRun, tpRow, tpRefresh, tpOpen, tpTrack, tpText
+    tpNone, tpRun, tpRow, tpOpen, tpTrack, tpText
 
   TestsPaneTarget* = object
     kind*: TestsPaneTargetKind
     row*: int
-      ## tpRow / tpRefresh / tpOpen: the index into `rows`.
+      ## tpRow / tpOpen: the index into `rows`.
+
+  TestsActKind* = enum
+    ## What the Test Results pane asks the HOST to do (`TuiApp.testsAct`).
+    takRowMenu     ## build row `testId`'s context menu with live shortcuts
+    takMenuChoice  ## run a chosen row context menu entry (`action`, `target`)
+    takKeyOp       ## run a catalogued `tests.*` operation on `testId`
+
+  TestsAct* = object
+    kind*: TestsActKind
+    testId*: string
+    action*: ContextAction
+    target*: ContextTarget
+    operation*: string
+
+  TestsActResult* = object
+    note*: string
+    menu*: ContextMenuModel
+    opened*: bool
 
   TestsPaneScreen* = object
     listTop*, listRows*: int
@@ -120,8 +141,8 @@ type
 
 const
   TestsMarkCells* = 1
-  TestsActionsCells* = 4
-    ## `⟳`, a space, then `⏵` — two cells for `⏺⏵` / `⟳⏵`.
+  TestsActionsCells* = 2
+    ## Single smart action button (`⏵`, `⏺⏵`, or `⟳⏵`).
   TestsGapCells* = 1
   RunLabel* = canonical(grRunControl)
     ## The ▶ as the extended tier draws it — the ViewModel's
@@ -134,6 +155,7 @@ const
   TestsRunStyle = CellStyle(role: srChromeText, bold: true)
   TestsDisabledStyle = CellStyle(role: srChromeMuted, dim: true)
   TestsActionStyle = CellStyle(role: srChromeMuted)
+  TestsStaleStyle = CellStyle(role: srChromeNotification, bold: true)
   TestsNameStyle = CellStyle(role: srChromeText)
   TestsMutedStyle = CellStyle(role: srChromeMuted)
   TestsErrorStyle* = CellStyle(role: srChromeError)
@@ -260,11 +282,12 @@ proc paintTestResults*(g: var StyledGrid; area: CellArea;
       g.paint(y, col(3) + pad, d, TestsMutedStyle)
       text.add " " & d
       let a = col(4)
-      g.paint(y, a, r.refresh.label,
-              if r.refresh.enabled: TestsActionStyle else: TestsDisabledStyle)
-      g.paint(y, a + 2, r.open.label,
-              if r.open.enabled: TestsActionStyle else: TestsDisabledStyle)
-      text.add " " & r.refresh.label & " " & r.open.label
+      let openStyle =
+        if not r.open.enabled: TestsDisabledStyle
+        elif r.freshness == "stale": TestsStaleStyle
+        else: TestsActionStyle
+      g.paint(y, a, r.open.label, openStyle)
+      text.add " " & r.open.label
       result.painted.add text
     of tlMessage:
       # Already wrapped to the column, and drawn AS WRITTEN — the desktop's
@@ -310,9 +333,7 @@ proc testsTargetAt*(model: TestResultsPaneModel; screen: TestsPaneScreen;
   of tlRow:
     if screen.fit.starts.len == TestColumnNames.len:
       let a = screen.tableLeft + screen.fit.starts[4]
-      if col == a:
-        return TestsPaneTarget(kind: tpRefresh, row: line.row)
-      if col >= a + 2 and col < a + TestsActionsCells:
+      if col >= a and col < a + TestsActionsCells:
         return TestsPaneTarget(kind: tpOpen, row: line.row)
     TestsPaneTarget(kind: tpRow, row: line.row)
   of tlMessage:

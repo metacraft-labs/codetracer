@@ -24,6 +24,23 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.." || exit 1
 # shellcheck source=ci/lib/lint-steps.sh disable=SC1091
 source ci/lib/lint-steps.sh
 
+# A scratch CODETRACER_HOME for every step below and everything it starts
+# (codetracer-pm spec/Architecture/Per-User-State-Locations.md), and the guard
+# that the stage left the developer's own CodeTracer state as it found it
+# (the last step). On 2026-11-02 this stage ran with neither, and
+# ci/test/cua-keymap-extractor.sh left the VS Code 1.105.0 sources in a
+# developer's real ~/.cache/codetracer/vscode-484fdf69.
+# shellcheck source=ci/lib/codetracer-home.sh disable=SC1091
+source ci/lib/codetracer-home.sh
+# On Linux the whole stage runs again inside one sandbox over those
+# directories, so only this stage's own writes can fail it: a recorder test in
+# another checkout on the same host writing ~/.cache/codetracer is not this
+# stage's doing (`ct_user_state_stage_sandbox`). It returns only when there is
+# no sandbox here, or in the sandboxed run itself.
+ct_user_state_stage_sandbox lint-nim bash ci/lint/nim.sh "$@"
+ct_export_scratch_codetracer_home lint-nim
+trap 'ct_remove_scratch_codetracer_home lint-nim' EXIT
+
 # See the note in ci/lint/bash.sh: the stage names its tools before it runs, so
 # a shell missing one says so by name instead of failing obscurely inside a
 # contract suite. `nimsuggest` is here for ci/test/nimsuggest-check.sh, python3
@@ -55,6 +72,14 @@ lint_step "test-lane runner: recipe-owned lanes are refused, by name" \
 # every omitted file explicitly on other hosts.
 lint_step "test-lane platform eligibility: selection and reporting" \
 	bash ci/test/lane-platform-test.sh
+
+# A batched lane (the TUI tiers) compiles each directory of its shard as one
+# program, so the module graph is analysed once rather than once per file, and
+# still scores, isolates and fails every file on its own; a batch that does not
+# compile or dies part-way falls back to one program per file. Real compiler
+# over small fixtures, about a minute.
+lint_step "test-lane runner: a batched lane compiles a directory once and scores each file" \
+	bash ci/test/nim-test-lane-batch-test.sh
 
 # A suite that embeds the compiled theme finds it through the dev shell's
 # build directory on every platform. This compiles the real suite, because a
@@ -753,6 +778,49 @@ lint_step "frontend reachability: the ratchet's prose agrees with its threshold"
 #       (`viewmodel/platform`'s session helpers, `viewmodel/sync`, `gpui/app`
 #       and others), left for their features, inside the ceiling.
 #   1209 - 3 - 10 = 1196, measured, 7 under the corrected base.
+# THE CEILING MOVED 1206 -> 1043 ON 2026-12-09, DOWN, after `agents` had drifted
+#   to 1348 at `7a4c75982` (red on the branch). ALL OF IT IS A CLASSIFICATION
+#   FIX IN THE GUARD, not a better tree, measured as a DIFF OF TWO RUNS at
+#   `7a4c75982`, by path, line and name: 1348 under the old rule, 1043 under
+#   the new, 305 removed and 0 added. `mentions_in` counted identifiers and
+#   nothing else, so three kinds of export could not be reached whatever the
+#   tree did (the guard's "Readers that are not identifiers" block):
+#   -150, OPERATORS (89 `==`, 50 `$`, 3 `<`, 3 `<=`, 2 `[]`, 2 `%`, 1 `/`),
+#       every one in bucket "nothing" by construction. An operator token in
+#       code now mentions that operator, a backticked name mentions what it
+#       quotes, and `!=`, `>`, `>=` mention the `==`, `<`, `<=` that `system`
+#       defines them over. The ceiling moves of 2026-10-22 and 2026-10-30
+#       below LEFT four of these as "a name scan cannot judge"; it now judges
+#       them at the same name resolution as every identifier.
+#   -18, SETTERS (`types.nim`'s per-session forwarders `trace=`, `status=`,
+#       `services=` and ten more, `folded=` x2, `doc=` x2, `kdom.disabled=`):
+#       `.name = v` now mentions `name=`. `types.minRRTicks=` stays a finding:
+#       nothing assigns it.
+#   -137, IPC HANDLERS (114 "nothing", 23 tested-only): a message string in an
+#       `indexIpcHandlers` or `uiIpcHandlers` block now mentions the
+#       `("on-" & message).toCamelCase` handler the macro builds from it —
+#       `index/traces.nim` 13, `index/files.nim` 11, `index/window.nim` 11,
+#       `renderer.nim` 21, `ui/agent_activity.nim` 11 and 70 more. A handler
+#       whose string is in no block is still reported.
+#   ALLOW-LIST, 24 -> 5 ENTRIES: the eighteen `on<Name>` handlers and
+#       `bindings=` were allow-listed because of exactly these blind spots, and
+#       the guard now reads their readers itself; they were deleted rather than
+#       left to outlive the string each was justified by. The count does not
+#       move with them (each now has a reader). `reachability-ratchet-test.sh`
+#       arm 6 pins all three rules, with positive controls, and fails against
+#       the old guard.
+#   1348 - 305 = 1043, measured.
+# THE CEILING MOVED 1207 -> 1206 ON 2026-11-03, DOWN. The tree had reached
+#   1210 through five new findings (the keymap's compile-once cache and the
+#   Constraints model): `editing_keymap.addBinding` is deleted (no product
+#   caller; its two suites use the `bindings=` setter the import path uses);
+#   `bindings=` is allow-listed (reached as `km.bindings = kept` in
+#   `vim_import.nim`, which a name scan reads as `bindings`);
+#   `constraints_answer.NargoInfoArgs` and `constraints_vm.
+#   ConstraintsCommandVerb` lose their `*` (nothing anywhere reads them; the
+#   terminal and GPUI hosts that will, PLAT-62's second deliverable, can
+#   export them when they do). `table_fit.constraintsFit` stays, tested-only,
+#   the bucket-A shape every earlier move carried. 1210 - 4 = 1206, measured.
 # THE CEILING MOVED 1196 -> 1207 ON 2026-10-30, after `agents` had drifted to
 #   1242 (red on the branch from the PLAT-51/53/54/56/58/68/70 landings on).
 #   THE ACCOUNT is a DIFF OF TWO RUNS of this script, by path, kind and name:
@@ -786,8 +854,8 @@ lint_step "frontend reachability: the ratchet's prose agrees with its threshold"
 #       (`CodeTracerUiComponentsModule`), and one `==` (`find_match`) a name
 #       scan cannot judge, for the reason given above for `$`.
 #   1242 - 35 = 1207, measured.
-lint_step "frontend reachability: exported symbols nothing reaches (ratchet at 1207 + allow-list hygiene)" \
-	env CT_REACHABILITY_MAX=1207 bash ci/test/frontend-reachability.sh
+lint_step "frontend reachability: exported symbols nothing reaches (ratchet at 1043 + allow-list hygiene)" \
+	env CT_REACHABILITY_MAX=1043 bash ci/test/frontend-reachability.sh
 
 # ONE CHAIN, ENFORCED, BECAUSE THE RATCHET ABOVE CANNOT ENFORCE IT.
 #
@@ -863,6 +931,16 @@ lint_step "Plugin reactive boundary: a plugin cannot reach a raw reactive primit
 lint_step "Editor import closure: no async, no I/O, no clock in the editor model" \
 	bash ci/test/editor-import-closure.sh
 
+# The front-end layering (codetracer-pm spec/Architecture/Front-End-Layering.md):
+# the editing and docking-layout cores import nothing of CodeTracer, ViewModels
+# import no view and no live service, and nothing below the views imports one.
+# The contract suite plants each kind of violation in a synthetic tree first, so
+# a gate that has stopped seeing violations goes red here before it goes quiet
+# on the real tree; the suite's last case is the real tree against the
+# baseline, so the gate itself does not run twice.
+lint_step "Front-end layering: the planted violations redden the gate, and the tree matches its baseline" \
+	bash ci/test/front-end-layering-test.sh
+
 # PLAT-68: the CUA base keymap is VS Code's. Every row CUA-Keymap.md cites
 # from VS Code re-extracts from VS Code 1.105.0 (monaco-editor 0.54.0's ESM and
 # the workbench sources at the same commit), and every default the extraction
@@ -884,6 +962,14 @@ lint_step "Keymap clean code: contract suite" \
 lint_step "Keymap clean code: one resolver, one decoder per device, one modifier order, bases as data" \
 	bash ci/test/keymap-clean-code.sh
 
+# Input-Routing-And-Keymaps.md §9 IR-1: no view module binds a chord or switches
+# on a key name. Its contract suite plants each violation first.
+lint_step "Input routing: contract suite" \
+	bash ci/test/input-routing-gate-test.sh
+
+lint_step "Input routing: no view switches on a key name" \
+	bash ci/test/input-routing-gate.sh
+
 # PLAT-2's verification gate: no surface formats a value by a path that
 # bypasses the one presenter, and the presenter is pure.
 # CodeTracer-Platform.milestones.org asks for it "in the shape
@@ -895,6 +981,16 @@ lint_step "Value presentation boundary: contract suite" \
 
 lint_step "Value presentation boundary: one pipeline, pure, with no surface bypassing it" \
 	bash ci/test/value-presentation-boundary.sh
+
+# Configuration files are the user's to manage (a GNU Stow symlink into
+# dotfiles, a hardlink): every write of one goes through
+# `src/common/config_file_write.nim`, which writes in place through the link
+# chain. The contract suite runs first, so the guard is seen to fire.
+lint_step "Config write boundary: contract suite" \
+	bash ci/test/config-write-boundary-test.sh
+
+lint_step "Config write boundary: configuration files are written only by config_file_write" \
+	bash ci/test/config-write-boundary.sh
 
 # PLAT-6's residue: the TUI's decide/perform split was a FACT and not an
 # ENFORCED one. `app/layout/persistence.nim`'s header says it imports no
@@ -1040,5 +1136,11 @@ lint_step "nimsuggest starts on src/lsp.nim" \
 	bash ci/test/nimsuggest-check.sh
 
 # TODO: nim check
+
+# Last, so it covers every step above: nothing this stage ran wrote, rewrote or
+# removed a file in the developer's own CodeTracer state
+# (ci/lib/codetracer-home.sh, `ct_user_state_snapshot`).
+lint_step "the stage left the developer's own CodeTracer state untouched" \
+	ct_user_state_guard_check lint-nim
 
 lint_summary

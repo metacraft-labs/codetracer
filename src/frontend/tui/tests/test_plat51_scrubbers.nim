@@ -51,10 +51,12 @@
 ## one (`CODETRACER_TUI_LAYOUT_DIR`), the engine and the recording are real.
 
 import std/[os, osproc, strutils, tables, tempfiles, unicode, unittest]
+import ../../../common/assertion_tally
 
 import headless_session
 import viewmodels/scrollbar_scrubber
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 import ../app/runtime
 import ../app/tui_app
@@ -668,7 +670,7 @@ suite "M71 (#838): the wheel and the track move the State, Files and VCS panes":
     # VCS: the product's source over a real repository, its tab shown.
     let repo = makeVcsRepo()
     defer: removeDir(repo.parentDir)
-    let vcs = newVcsSource(repo)
+    let vcs = newVcsSource(repo, background = false)
     defer: vcs.close()
     vcs.refresh(rt)
     ck rt.app.vcs.files.len == InHandRows
@@ -697,7 +699,7 @@ suite "M71 (#838): the wheel and the track move the State, Files and VCS panes":
                         proc(): int = rt.app.fileTree.scrollTop)
     let repo = makeVcsRepo()
     defer: removeDir(repo.parentDir)
-    let vcs = newVcsSource(repo)
+    let vcs = newVcsSource(repo, background = false)
     defer: vcs.close()
     vcs.refresh(rt)
     ck s.showVcsTab(rt)
@@ -705,7 +707,6 @@ suite "M71 (#838): the wheel and the track move the State, Files and VCS panes":
                         proc(): int = rt.app.vcs.scrollTop)
     ck s.session.getCurrentRRTicks() == tick
 
-suite "PLAT-51 / M71 scrubbers: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

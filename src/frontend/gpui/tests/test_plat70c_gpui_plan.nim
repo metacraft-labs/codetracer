@@ -20,11 +20,13 @@
 ## No mocks: the binary, the engine and the recording are the product's.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import ../../tui/tests/fixtures/fixture_provider
 import std/[json, os, osproc, streams, strtabs, strutils, tempfiles, unicode,
             unittest]
 
 import codetracer_embed
+import ./gpui_child_env
 
 import ../app/leaves   # the find widget's and the bands' attribute names
 
@@ -70,7 +72,7 @@ proc windowPlan(ops: string; trace: var string; keymap = "cua"): JsonNode =
                "--keymap=" & keymap, "--window-ops=" & ops, calc]
   let errFile = genTempPath("plat70c-gpui-", ".err")
   let p = startProcess("/bin/sh",
-    args = @["-c", "exec timeout 120 \"$0\" \"$@\" 2>" & quoteShell(errFile),
+    args = @["-c", gpuiRunScript("2>" & quoteShell(errFile)),
              bin] & args, env = env, options = {})
   let output = p.outputStream.readAll()
   let rc = p.waitForExit()
@@ -79,7 +81,7 @@ proc windowPlan(ops: string; trace: var string; keymap = "cua"): JsonNode =
   removeFile(errFile)
   removeDir(state)
   if rc != 0:
-    checkpoint("codetracer-gpui exited " & $rc & ": " & trace)
+    checkpoint("codetracer-gpui " & gpuiExitText(rc) & ": " & trace)
     raise newException(IOError, "the window plan run failed (" & ops & ")")
   parseJson(output)
 
@@ -224,7 +226,6 @@ suite "PLAT-70 Part C: GPUI's in-document find":
     let sel = t1.lastFind.field("selection").split('-')
     ck sel.len == 2 and sel[0] == sel[1]
 
-suite "PLAT-70 Part C: the tally":
-  test "assertion count":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

@@ -20,11 +20,61 @@ from __future__ import annotations
 import json
 import os
 import socket
+import subprocess
 import sys
 from pathlib import Path
-from typing import Optional, Union
+from typing import Any, Callable, Optional, Union
 
 from codetracer.exceptions import TraceError
+
+
+def _peer_uid(sock: socket.socket) -> int:
+    """Return the user id of the process at the other end of a connected Unix socket.
+
+    On Linux this is ``SO_PEERCRED`` on the client socket, which the kernel
+    fills in with the credentials of the listening process.  On macOS and the
+    BSDs it is ``getpeereid(2)``.  The daemon makes the same check on its side
+    (``src/backend-manager/src/backend_manager.rs``).  The client talks only to a
+    process of its own user, and checks this before the first request.
+
+    It is a separate function so that tests can substitute the peer's uid
+    without a second user account.
+    """
+    if sys.platform.startswith("linux"):
+        import struct
+
+        raw = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+        _pid, uid, _gid = struct.unpack("3i", raw)
+        return uid
+    import ctypes
+    import ctypes.util
+
+    libc = ctypes.CDLL(ctypes.util.find_library("c") or None, use_errno=True)
+    uid = ctypes.c_uint(0)
+    gid = ctypes.c_uint(0)
+    if libc.getpeereid(sock.fileno(), ctypes.byref(uid), ctypes.byref(gid)) != 0:
+        err = ctypes.get_errno()
+        raise OSError(err, os.strerror(err))
+    return int(uid.value)
+
+
+def _verify_peer(sock: socket.socket, where: str) -> None:
+    """Raise :class:`TraceError` unless the peer of a connected socket is this user.
+
+    Shared by every site that trusts a Unix socket: the daemon path, the
+    inherited descriptor, and the headless ViewModel RPC socket.
+    ``where`` names the socket in the error message.  The caller owns
+    ``sock`` and must close it when this raises.
+    """
+    try:
+        peer = _peer_uid(sock)
+    except OSError as e:
+        raise TraceError(f"Cannot verify the peer of {where}: {e}") from e
+    if peer != os.geteuid():
+        raise TraceError(
+            f"Refusing {where}: its peer runs as uid {peer}, "
+            f"not as this user (uid {os.geteuid()})"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -291,6 +341,14 @@ class DaemonConnection:
                     f"Cannot use the daemon connection on descriptor "
                     f"{self._socket_fd}: {e}"
                 ) from e
+            # The client talks only to a process of its own user, on an
+            # inherited descriptor too.
+            try:
+                _verify_peer(self._sock, f"the daemon connection on descriptor {self._socket_fd}")
+            except TraceError:
+                self._sock.close()
+                self._sock = None
+                raise
             self._sock.setblocking(True)
             return
         self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -301,6 +359,14 @@ class DaemonConnection:
             raise TraceError(
                 f"Cannot connect to daemon at {self._socket_path}: {e}"
             ) from e
+        # The client talks only to a process of its own user, and checks this
+        # before the first request.
+        try:
+            _verify_peer(self._sock, f"the daemon socket {self._socket_path}")
+        except TraceError:
+            self._sock.close()
+            self._sock = None
+            raise
 
     def send(self, message: dict) -> None:
         """Send a Content-Length framed JSON message to the daemon.
@@ -428,3 +494,289 @@ class DaemonConnection:
                 pass
             self._sock = None
             self._buffer = b""
+
+
+class VmHostConnection:
+    """JSON-RPC 2.0 connection to the shared Headless ViewModel RPC host.
+
+    Routes every agentic Python API call exclusively through ``headless_vm_rpc``
+    (``DebuggerSession`` -> ``SessionViewModel`` -> ``SequenceDiagramVM`` /
+    ``EventLogVM`` / ``CalltraceVM`` / ``FlowVM`` / ``StateVM`` / ``OriginChainVM``),
+    never bypassing ViewModels to speak raw ``db-backend`` DAP.
+
+    Supports three transport modes:
+
+    1. ``command``: spawns the native ``headless_vm_rpc_cli`` binary over stdio
+       newline-delimited JSON-RPC 2.0.
+    2. ``socket_path``: connects to a Unix domain socket speaking newline-delimited
+       JSON-RPC 2.0.
+    3. ``handler``: calls an in-process JSON-RPC 2.0 callable directly (for
+       deterministic unit tests and embedded hosts).
+    """
+
+    def __init__(
+        self,
+        *,
+        socket_path: Optional[Union[str, Path]] = None,
+        command: Optional[list[str]] = None,
+        handler: Optional[Callable[[dict[str, Any]], dict[str, Any]]] = None,
+        host_source_reads: bool = False,
+    ) -> None:
+        specified = sum(x is not None for x in (socket_path, command, handler))
+        if specified > 1:
+            raise ValueError(
+                "VmHostConnection accepts at most one of socket_path, command, or handler"
+            )
+        self._socket_path: Optional[Path] = (
+            Path(socket_path) if socket_path is not None else None
+        )
+        self._command: Optional[list[str]] = list(command) if command is not None else None
+        self._handler = handler
+        self._host_source_reads = bool(host_source_reads)
+        self._sock: Optional[socket.socket] = None
+        self._sock_file: Any = None
+        self._proc: Optional[subprocess.Popen[str]] = None
+        self._req_id = 0
+        self._session_id: str = ""
+        self._rpc_log: list[tuple[str, dict[str, Any]]] = []
+
+    @property
+    def is_vm_host(self) -> bool:
+        """Always ``True`` for headless ViewModel RPC connections."""
+        return True
+
+    @property
+    def host_source_reads(self) -> bool:
+        return self._host_source_reads
+
+    @property
+    def socket_path(self) -> Optional[Path]:
+        return self._socket_path
+
+    @property
+    def session_id(self) -> str:
+        return self._session_id
+
+    @session_id.setter
+    def session_id(self, value: str) -> None:
+        self._session_id = str(value)
+
+    @property
+    def rpc_log(self) -> list[tuple[str, dict[str, Any]]]:
+        """Ordered audit trail of ``(method, params)`` JSON-RPC calls sent."""
+        return list(self._rpc_log)
+
+    def connect(self) -> None:
+        """Connect to the configured headless ViewModel RPC host."""
+        if self._handler is not None:
+            return
+        if self._command is not None:
+            if self._proc is not None and self._proc.poll() is None:
+                return
+            try:
+                self._proc = subprocess.Popen(
+                    self._command,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    encoding="utf-8",
+                    bufsize=1,
+                )
+            except OSError as e:
+                raise TraceError(
+                    f"Cannot spawn headless ViewModel RPC host {self._command!r}: {e}"
+                ) from e
+            return
+        if self._socket_path is not None:
+            if self._sock is not None:
+                return
+            self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                self._sock.connect(str(self._socket_path))
+            except OSError as e:
+                self._sock = None
+                self._sock_file = None
+                raise TraceError(
+                    f"Cannot connect to headless ViewModel RPC host at "
+                    f"{self._socket_path}: {e}"
+                ) from e
+            # Same peer check as the daemon socket, before any RPC.
+            try:
+                _verify_peer(
+                    self._sock, f"the headless ViewModel RPC socket {self._socket_path}"
+                )
+            except TraceError:
+                self._sock.close()
+                self._sock = None
+                raise
+            self._sock_file = self._sock.makefile("rwb")
+            return
+        raise TraceError(
+            "VmHostConnection requires one of socket_path=, command=, or handler="
+        )
+
+    def call(
+        self, method: str, params: Optional[dict[str, Any]] = None
+    ) -> dict[str, Any]:
+        """Invoke a canonical ``vm/*`` JSON-RPC 2.0 method and return its result."""
+        if not method.startswith("vm/"):
+            raise ValueError(
+                f"VmHostConnection only permits 'vm/*' headless ViewModel RPC methods, "
+                f"got {method!r}"
+            )
+        self._req_id += 1
+        payload_params: dict[str, Any] = dict(params or {})
+        if (
+            self._session_id
+            and "sessionId" not in payload_params
+            and method != "vm/open-session"
+        ):
+            payload_params["sessionId"] = self._session_id
+        self._rpc_log.append((method, payload_params))
+
+        request = {
+            "jsonrpc": "2.0",
+            "id": self._req_id,
+            "method": method,
+            "params": payload_params,
+        }
+
+        if self._handler is not None:
+            response = self._handler(request)
+        elif self._proc is not None:
+            if self._proc.stdin is None or self._proc.stdout is None:
+                raise TraceError("Headless ViewModel RPC host stdio pipes closed")
+            self._proc.stdin.write(json.dumps(request) + "\n")
+            self._proc.stdin.flush()
+            raw_line = self._proc.stdout.readline()
+            if not raw_line:
+                stderr_out = (
+                    self._proc.stderr.read() if self._proc.stderr is not None else ""
+                )
+                raise TraceError(
+                    f"Headless ViewModel RPC host exited unexpectedly: {stderr_out.strip()}"
+                )
+            response = json.loads(raw_line)
+        elif self._sock_file is not None:
+            self._sock_file.write((json.dumps(request) + "\n").encode("utf-8"))
+            self._sock_file.flush()
+            raw_bytes = self._sock_file.readline()
+            if not raw_bytes:
+                raise TraceError("Headless ViewModel RPC socket closed unexpectedly")
+            response = json.loads(raw_bytes.decode("utf-8"))
+        else:
+            raise TraceError("VmHostConnection is not connected")
+
+        if not isinstance(response, dict):
+            raise TraceError(f"Malformed JSON-RPC response from vm_host: {response!r}")
+        if "error" in response and response["error"] is not None:
+            err = response["error"]
+            msg = err.get("message", str(err)) if isinstance(err, dict) else str(err)
+            raise TraceError(f"{method} failed: {msg}")
+        result = response.get("result")
+        if not isinstance(result, dict):
+            result = {}
+        if method == "vm/open-session" and result.get("sessionId"):
+            self._session_id = str(result["sessionId"])
+        return result
+
+    def send_request(
+        self, command: str, arguments: Optional[dict[str, Any]] = None
+    ) -> dict[str, Any]:
+        """Translate a CodeTracer command into its canonical ``vm/*`` ViewModel RPC call.
+
+        This keeps :class:`Session` and :class:`Trace` 100% ViewModel-backed
+        without duplicating any client-side state or DAP parsing.
+        """
+        args = dict(arguments or {})
+        if command.startswith("vm/"):
+            res = self.call(command, args)
+            return {"success": True, "body": res}
+
+        mapping: dict[str, str] = {
+            "ct/py-open-session": "vm/open-session",
+            "ct/py-select-session-role": "vm/select-process",
+            "ct/sequence-diagram-load": "vm/sequence-diagram",
+            "ct/sequence-diagram-jump-match": "vm/sequence-jump-match",
+            "ct/event-load": "vm/chronology",
+            "ct/py-events": "vm/chronology",
+            "ct/py-calltrace": "vm/calltrace",
+            "ct/load-calltrace": "vm/calltrace",
+            "ct/py-locals": "vm/locals",
+            "ct/load-locals": "vm/locals",
+            "ct/load-history": "vm/locals",
+            "ct/py-load-history": "vm/locals",
+            "ct/py-flow": "vm/flow",
+            "ct/py-origin-chain": "vm/origin",
+            "ct/originChain": "vm/origin",
+            "ct/py-close-session": "vm/close-session",
+        }
+        if command in mapping:
+            vm_method = mapping[command]
+            if vm_method == "vm/sequence-diagram":
+                if "topicFilter" in args and "topics" not in args:
+                    args["topics"] = args["topicFilter"]
+                if "participantFilter" in args and "participants" not in args:
+                    args["participants"] = args["participantFilter"]
+            elif vm_method == "vm/locals" and "variableName" in args:
+                args["historyVar"] = args["variableName"]
+            elif vm_method == "vm/origin" and "variableName" in args:
+                args["expression"] = args["variableName"]
+            res = self.call(vm_method, args)
+            if (
+                vm_method == "vm/chronology"
+                and "items" in res
+                and "events" not in res
+            ):
+                res = {**res, "events": res["items"]}
+            return {"success": True, "body": res}
+
+        nav_actions = {
+            "ct/py-step-over": "step_over",
+            "ct/py-step-in": "step_in",
+            "ct/py-step-out": "step_out",
+            "ct/py-step-back": "step_back",
+            "ct/py-reverse-step-in": "reverse_step_in",
+            "ct/py-reverse-step-out": "reverse_step_out",
+            "ct/py-continue": "continue_forward",
+            "ct/py-reverse-continue": "continue_reverse",
+            "ct/py-goto-ticks": "goto_ticks",
+            "ct/goto-ticks": "goto_ticks",
+            "ct/py-goto-step": "goto_step",
+        }
+        if command in nav_actions:
+            nav_args = {**args, "action": nav_actions[command]}
+            res = self.call("vm/navigate", nav_args)
+            return {"success": True, "body": res}
+
+        raise TraceError(
+            f"Command {command!r} is not mapped to a headless ViewModel RPC method "
+            f"(VmHostConnection forbids bypassing ViewModels)"
+        )
+
+    def close(self) -> None:
+        """Close the subprocess or socket connection."""
+        if self._proc is not None:
+            try:
+                if self._proc.stdin is not None:
+                    self._proc.stdin.close()
+            except OSError:
+                pass
+            try:
+                self._proc.wait(timeout=2.0)
+            except Exception:
+                self._proc.kill()
+            self._proc = None
+        if self._sock_file is not None:
+            try:
+                self._sock_file.close()
+            except OSError:
+                pass
+            self._sock_file = None
+        if self._sock is not None:
+            try:
+                self._sock.close()
+            except OSError:
+                pass
+            self._sock = None

@@ -71,7 +71,8 @@
 ##   nim c -r --path:src/frontend/viewmodel \
 ##     src/frontend/viewmodel/tests/unit/test_plugin_source_admission.nim
 
-import std/[os, osproc, streams, strutils, unittest]
+import std/[os, osproc, streams, strutils, tables, unittest]
+import ../../../../common/assertion_tally
 
 import ../../../../common/plugin_model/source_admission
 
@@ -94,6 +95,11 @@ const
   FfiProbe = "ffi_raw_plugin"
   SurfaceProbe = "surface_reach_probe"
   SysioProbe = "sysio_raw_plugin"
+  OsProbe = "os_raw_plugin"
+    ## THE PROBE ONLY THE ALLOW-LIST REFUSES. `posix_raw_plugin` is refused by
+    ## the allow-list AND by the name gate (`open`), so its effect cannot show
+    ## what the allow-list alone stands between; this one copies a file through
+    ## `std/os` and names nothing the name gate denies.
     ## THE THIRD EXPLOIT, and it is the one both repairs walk past: it needs no
     ## import for the allow-list to refuse and no pragma for the FFI denylist
     ## to refuse. `system` is auto-imported and is `export syncio`.
@@ -211,6 +217,25 @@ proc gateOver(tree: string): Ran =
   runBounded("bash", @[repoRoot / Gate, "--root", tree],
              budget = GateBudget)
 
+var gateVerdicts: Table[string, Ran]
+
+proc gateVerdict(work, probe: string): Ran =
+  ## The gate's verdict on the tree carrying PROBE, computed ONCE per probe.
+  ##
+  ## Two cases read each probe's verdict — the one that asserts the refusal and
+  ## the one that acts on it — and they used to build the same tree and run the
+  ## same gate over it twice. The inputs are identical bytes, so the second run
+  ## could only ever repeat the first; what it did repeat was the cost. Seven
+  ## gate runs became four, and on a loaded host that was the difference
+  ## between this suite finishing and the lane killing it.
+  ##
+  ## Sharing the verdict does not let one case vouch for the other: each still
+  ## asserts what it reads out of the same output, and a gate that answered
+  ## differently on a second run would be a defect neither case was looking for.
+  if probe notin gateVerdicts:
+    gateVerdicts[probe] = gateOver(makeAdmissionTree(work, probe))
+  gateVerdicts[probe]
+
 proc slurpIfAny(path: string): string =
   ## `readFile` on a path that is not there RAISES, and an unhandled exception
   ## in a `unittest` case ends the whole SUITE — so one failed assertion would
@@ -231,20 +256,52 @@ proc gateRefuses(gateOut: string; checkName: string): bool =
   ## output about defects.
   gateOut.contains("VIOLATION " & checkName)
 
-proc admitAndRun(admitted: bool; bin, readSentinel, execSentinel: string): Ran =
+proc admits(gate: Ran; checkName: string): bool =
+  ## The host's decision: load the plugin only when the gate FINISHED CLEAN.
+  ##
+  ## FAIL CLOSED. It used to be `not gateRefuses(…)` alone, which admits on a
+  ## gate that never answered — killed by its budget under load, or crashed
+  ## before printing — because an empty transcript names no VIOLATION. On a
+  ## loaded host that turned every acting case into "the exploit ran", which
+  ## reads as a security regression when what happened was a timeout. A host
+  ## that consults a gate admits on its pass, not on the absence of its
+  ## refusal; the refusal cases above are what say WHICH check refused.
+  if gate.code != 0 and not gateRefuses(gate.output, checkName):
+    checkpoint("the gate did not pass and did not refuse via " & checkName &
+               " (exit " & $gate.code & "; 124 is its " & GateBudget &
+               " s budget): " & gate.output)
+  gate.code == 0 and not gateRefuses(gate.output, checkName)
+
+proc admitAndRun(admitted: bool; bin, readSentinel, execSentinel: string;
+                 args: seq[string] = @[]): Ran =
   ## The model of a host that consults the gate before loading a plugin. It is
   ## the ONE runner both directions of the effect case go through, so the only
   ## difference between "the sentinels are there" and "the sentinels are not" is
-  ## the boolean.
+  ## the boolean. A probe that takes its sentinel as an argument (`OsProbe`)
+  ## gets it in `args`; the others read theirs from stdin.
   if not admitted:
     return Ran(output: "REFUSED-AT-ADMISSION", code: 0)
-  runBounded(bin, @[], input = readSentinel & "\n" & execSentinel & "\n")
+  runBounded(bin, args, input = readSentinel & "\n" & execSentinel & "\n")
 
 var
   work: string
   posixBin: string
   ffiBin: string
   sysioBin: string
+  osBin: string
+
+proc probeBinary(probe: string; bin: var string) =
+  ## The probe's binary, built here when the case that builds it (and asserts
+  ## that it builds) did not run in this process. `ct test` runs each case
+  ## alone, so an "under admission" case must not rely on an earlier case
+  ## having left the binary behind. Nothing is counted: in a run of every case
+  ## the binary already exists and this does nothing.
+  if bin.len == 0 or not fileExists(bin):
+    let src = stageProbe(work, probe)
+    bin = work / probe & ".bin"
+    let built = compileProbe(src, bin)
+    doAssert built.code == 0 and fileExists(bin),
+      "building the " & probe & " probe failed:\n" & built.output
 
 suite "PLAT-8: a plugin that declines to use the SDK":
 
@@ -355,9 +412,28 @@ suite "PLAT-8: a plugin that declines to use the SDK":
     # for the allow-list to range over at all.
     ck not isAllowedStdlibModule("system")
 
+  test "the std/os exploit is REAL — a file copied, with only the allow-list against it":
+    ## THE POSITIVE TWIN FOR THE ALLOW-LIST'S OWN EFFECT CASE. The probe
+    ## imports `std/os` and names `copyFile` and `paramStr`, none of which the
+    ## name gate denies, so when it runs the file is read and written with no
+    ## grant, and the allow-list is the one rule that refuses it.
+    let src = stageProbe(work, OsProbe)
+    osBin = work / OsProbe & ".bin"
+    let built = compileProbe(src, osBin)
+    if built.code != 0: checkpoint(built.output)
+    ck built.code == 0
+    ck fileExists(osBin)
+
+    let copySentinel = work / "real-os-copy.txt"
+    let ran = runBounded(osBin, @[copySentinel])
+    ck ran.code == 0
+    ck ran.output.contains("OS-PROBE-DONE")
+    ck fileExists(copySentinel)
+    ck slurpIfAny(copySentinel) == ProbeReadBytes
+    ck not isAllowedStdlibModule("std/os")
+
   test "the gate refuses the sysio probe, naming the primitives":
-    let tree = makeAdmissionTree(work, SysioProbe)
-    let gate = gateOver(tree)
+    let gate = gateVerdict(work, SysioProbe)
     if gate.output.count("VIOLATION ") != 1: checkpoint(gate.output)
     ck gate.code != 0
     ck gateRefuses(gate.output, SyncIoCheck)
@@ -373,11 +449,11 @@ suite "PLAT-8: a plugin that declines to use the SDK":
     ck not gateRefuses(gate.output, FfiCheck)
 
   test "under admission the file is neither read nor written":
+    probeBinary(SysioProbe, sysioBin)
     ## THE ACCEPTANCE CASE FOR THE THIRD EXPLOIT, asserting the EFFECT in both
     ## directions through one runner and one binary.
-    let tree = makeAdmissionTree(work, SysioProbe)
-    let gate = gateOver(tree)
-    let admitted = not gateRefuses(gate.output, SyncIoCheck)
+    let gate = gateVerdict(work, SysioProbe)
+    let admitted = gate.admits(SyncIoCheck)
     ck not admitted
 
     let refusedRead = work / "refused-sysio-read.txt"
@@ -396,9 +472,42 @@ suite "PLAT-8: a plugin that declines to use the SDK":
     ck fileExists(admittedWrite)
     ck slurpIfAny(admittedWrite).contains("SYSIO-WRITE-OK")
 
+  test "the gate refuses the std/os probe by its import alone":
+    let gate = gateVerdict(work, OsProbe)
+    if gate.output.count("VIOLATION ") != 1: checkpoint(gate.output)
+    ck gate.code != 0
+    ck gateRefuses(gate.output, AllowListCheck)
+    ck gate.output.contains(OsProbe & ".nim imports std/os")
+    # ONE violation: the allow-list is the only rule this probe meets, which
+    # is what makes its effect case the allow-list's.
+    ck gate.output.count("VIOLATION ") == 1
+    ck not gateRefuses(gate.output, SyncIoCheck)
+    ck not gateRefuses(gate.output, FfiCheck)
+
+  test "under admission the std/os probe copies nothing":
+    probeBinary(OsProbe, osBin)
+    ## THE ALLOW-LIST'S EFFECT CASE. The posix probe's case below cannot
+    ## grade the allow-list on its own (the name gate refuses that probe as
+    ## well), so this is the case whose sentinel appears when the allow-list,
+    ## and only the allow-list, stops refusing.
+    let gate = gateVerdict(work, OsProbe)
+    let admitted = gate.admits(AllowListCheck)
+    ck not admitted
+
+    let refused = work / "refused-os-copy.txt"
+    let refusedRun = admitAndRun(admitted, osBin, "", "", args = @[refused])
+    ck refusedRun.output.contains("REFUSED-AT-ADMISSION")
+    ck not fileExists(refused)
+
+    # THE TWIN, THROUGH THE SAME RUNNER AND THE SAME BINARY.
+    let copied = work / "admitted-os-copy.txt"
+    let admittedRun = admitAndRun(true, osBin, "", "", args = @[copied])
+    ck admittedRun.output.contains("OS-PROBE-DONE")
+    ck fileExists(copied)
+    ck slurpIfAny(copied) == ProbeReadBytes
+
   test "the gate refuses the posix probe, naming the module and the import":
-    let tree = makeAdmissionTree(work, PosixProbe)
-    let gate = gateOver(tree)
+    let gate = gateVerdict(work, PosixProbe)
     if gate.output.count("VIOLATION ") != 1: checkpoint(gate.output)
     ck gate.code != 0
     ck gateRefuses(gate.output, AllowListCheck)
@@ -424,8 +533,7 @@ suite "PLAT-8: a plugin that declines to use the SDK":
     ck gate.output.contains(PosixProbe & ".nim:")
 
   test "the gate refuses the FFI probe, naming the pragma":
-    let tree = makeAdmissionTree(work, FfiProbe)
-    let gate = gateOver(tree)
+    let gate = gateVerdict(work, FfiProbe)
     if gate.output.count("VIOLATION ") != 1: checkpoint(gate.output)
     ck gate.code != 0
     ck gateRefuses(gate.output, FfiCheck)
@@ -436,10 +544,10 @@ suite "PLAT-8: a plugin that declines to use the SDK":
     ck not gateRefuses(gate.output, AllowListCheck)
 
   test "under admission the file is not read and the shell is not reached":
+    probeBinary(PosixProbe, posixBin)
     ## THE ACCEPTANCE CASE, and it asserts the EFFECT.
-    let tree = makeAdmissionTree(work, PosixProbe)
-    let gate = gateOver(tree)
-    let admitted = not gateRefuses(gate.output, AllowListCheck)
+    let gate = gateVerdict(work, PosixProbe)
+    let admitted = gate.admits(AllowListCheck)
     ck not admitted
 
     let refusedRead = work / "refused-read.txt"
@@ -463,9 +571,9 @@ suite "PLAT-8: a plugin that declines to use the SDK":
     ck slurpIfAny(admittedExec).contains("SHELL-REACHED")
 
   test "under admission the FFI probe does not reach system(3) either":
-    let tree = makeAdmissionTree(work, FfiProbe)
-    let gate = gateOver(tree)
-    let admitted = not gateRefuses(gate.output, FfiCheck)
+    probeBinary(FfiProbe, ffiBin)
+    let gate = gateVerdict(work, FfiProbe)
+    let admitted = gate.admits(FfiCheck)
     ck not admitted
 
     let refused = work / "refused-ffi.txt"
@@ -564,21 +672,21 @@ suite "PLAT-8: a plugin that declines to use the SDK":
     # surface is admitted — the rule permits as well as refuses, which is what
     # keeps the two refusals above from being satisfied by a gate that says no
     # to everything.
-    let tree = makeAdmissionTree(work, SurfaceProbe)
-    let gate = gateOver(tree)
+    let gate = gateVerdict(work, SurfaceProbe)
     if gate.code != 0: checkpoint(gate.output)
     ck gate.code == 0
     ck gate.output.contains("26 check(s), 0 failing")
 
-  test "the assertion count is what this file says it is":
+  whenEveryTestRan "the assertion count is what this file says it is":
     ## Verification-Harness-Traps §4c. `unittest` ships no assertion counter, so
     ## a silent skip — an early `return`, a guard that swallowed a case — would
     ## leave the suite green with fewer assertions than it claims. The number is
     ## written from a run, and it fails until somebody moves it deliberately.
-    check countedAssertions == 100
+    check countedAssertions == 119
     # DECLARE THE TALLY TO THE LANE. `run-nim-test-lane.sh` reads
     # `CHECKS: <n>` out of a suite's OUTPUT; a file that prints none is
     # counted as unmeasured and named as such, because a CASE count is
     # not an assertion count (Verification-Harness-Traps 7).
     echo "CHECKS: " & $countedAssertions
+  if work.len > 0:
     removeDir(work)

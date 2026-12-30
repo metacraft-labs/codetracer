@@ -1,12 +1,16 @@
 ## PixelHistoryVM — ViewModel for RenderDoc-style pixel history entries.
 
-import std/options
+import std/[math, options, strformat]
 
 import isonim/core/[async_compat, signals]
 import isonim/viewmodel
 
 import ../store/replay_data_store
 import visual_replay_client
+import origin_chain_types
+from origin_chain_vm import OriginChainVM, onShowPixelOrigin, refusalText
+
+export ShowValueOriginLabel
 
 type
   PixelHistoryPixel* = object
@@ -25,7 +29,58 @@ type
     error*: Signal[string]
     selectedEntry*: Signal[Option[int]]
     onEntrySelected*: proc(entry: VisualReplayPixelHistoryEntry)
+    onEntryActivated*: proc(entry: VisualReplayPixelHistoryEntry)
+      ## A row NAVIGATED to (`selectEntry` with `seekSource`, a click): the
+      ## Video Player shows that draw call (Visual-Replay.md § Pixel History
+      ## Tab, "Click an entry to seek the Video Player to that draw call").
+      ## Set by `VisualReplayPanesVM`, which owns the player.
     onHistoryLoaded*: proc(entryCount: int; error: string; loading: bool)
+
+const
+  PixelHistoryHeading* = "Pixel History"
+  PixelHistoryLoadingText* = "Loading pixel history..."
+  PixelHistoryEmptyText* = "Click a frame pixel"
+    ## The pane's words, every front-end's (Visual-Replay.md § Pixel History
+    ## Tab): the desktop's view and the terminal's and GPUI's panes print
+    ## these, so the three cannot come to say different things.
+
+proc pixelText*(vm: PixelHistoryVM): string =
+  ## The header's pixel: `Pixel 12, 34 frame 2`, or that none is picked.
+  if vm.selectedPixel.val.isSome:
+    let pixel = vm.selectedPixel.val.get
+    "Pixel " & $pixel.x & ", " & $pixel.y & " frame " & $pixel.frame
+  else:
+    "No pixel selected"
+
+proc colorByte*(channel: float): int =
+  ## A 0..1 channel as the 0..255 byte the swatch is painted with.
+  int(round(max(0.0, min(channel, 1.0)) * 255.0))
+
+proc colorText*(color: VisualReplayPixelColor): string =
+  &"{color.r:.2f}, {color.g:.2f}, {color.b:.2f}, {color.a:.2f}"
+
+proc passText*(entry: VisualReplayPixelHistoryEntry): string =
+  if entry.passed:
+    "Passed"
+  elif entry.failureReason.len > 0:
+    "Failed: " & entry.failureReason
+  else:
+    "Failed"
+
+proc testsText*(entry: VisualReplayPixelHistoryEntry): string =
+  "Depth " & entry.testStatus.depth &
+    "  Stencil " & entry.testStatus.stencil &
+    "  Blend " & entry.testStatus.blend &
+    "  Cull " & entry.testStatus.cull
+
+proc drawText*(entry: VisualReplayPixelHistoryEntry): string =
+  "Draw " & $entry.drawCallIndex
+
+proc geidText*(entry: VisualReplayPixelHistoryEntry): string =
+  "GEID " & $entry.geid
+
+proc showsEmptyHint*(vm: PixelHistoryVM): bool =
+  vm.entries.val.len == 0 and not vm.loading.val and vm.error.val.len == 0
 
 proc beginLoad(vm: PixelHistoryVM): int =
   inc vm.requestSerial
@@ -96,8 +151,60 @@ proc selectEntry*(vm: PixelHistoryVM; index: int; seekSource = true) =
     # icon — can call ``jumpToSourceForEntry`` directly without first
     # toggling the selection signal.
     discard vm.jumpToSourceForEntry(index)
+    if not vm.onEntryActivated.isNil:
+      vm.onEntryActivated(vm.entries.val[index])
   if not vm.onEntrySelected.isNil:
     vm.onEntrySelected(vm.entries.val[index])
+
+proc pixelOriginQueryFor*(vm: PixelHistoryVM;
+                          index: int): Option[PixelOriginQuery] =
+  ## The origin question of the entry at `index`: the colour its draw call
+  ## wrote to the picked pixel. `none` when `index` is outside the history or
+  ## no pixel is picked.
+  if index < 0 or index >= vm.entries.val.len or vm.selectedPixel.val.isNone:
+    return none(PixelOriginQuery)
+  let pixel = vm.selectedPixel.val.get
+  let entry = vm.entries.val[index]
+  some(PixelOriginQuery(x: pixel.x, y: pixel.y, frame: pixel.frame,
+                        drawCallIndex: entry.drawCallIndex, geid: entry.geid))
+
+proc showValueOriginForEntry*(vm: PixelHistoryVM; index: int;
+                              origin: OriginChainVM): bool =
+  ## "Show value origin" on the entry at `index` (its context menu, every
+  ## front-end's): open the Origin Chain side panel of `origin` on the
+  ## colour that draw wrote to the pixel (`OriginChainVM.onShowPixelOrigin`,
+  ## which today refuses by name: no back end answers a pixel's origin yet).
+  ## `false`, and nothing changes, when the entry or the pixel is not there
+  ## or the host has no Origin Chain model.
+  if origin.isNil:
+    return false
+  let query = vm.pixelOriginQueryFor(index)
+  if query.isNone:
+    return false
+  origin.onShowPixelOrigin(query.get)
+  true
+
+const NoHistoryEntryText* =
+  "No value origin: that draw call is no longer listed"
+    ## What a front-end without the side panel says when the entry it was
+    ## asked about is gone (a new pixel's history replaced the list).
+
+proc valueOriginWordsForEntry*(vm: PixelHistoryVM; index: int;
+                               origin: OriginChainVM): string =
+  ## "Show value origin" on the entry at `index` for a front-end that draws
+  ## no Origin Chain side panel (the terminal, the GPUI window): the same
+  ## question asked of the same model (`showValueOriginForEntry`), answered
+  ## with the words the panel shows in place of a chain — the refusal by
+  ## name, `pixelOriginRefusalText` — for the host's status line. A host
+  ## with no Origin Chain model gets the same words. "" when the model
+  ## answered with a chain instead (no back end does yet), which the host
+  ## then shows as it shows any origin chain.
+  let query = vm.pixelOriginQueryFor(index)
+  if query.isNone:
+    return NoHistoryEntryText
+  if origin.isNil or not vm.showValueOriginForEntry(index, origin):
+    return pixelOriginRefusalText(query.get)
+  origin.refusalText()
 
 proc bindReplayStore*(vm: PixelHistoryVM; store: ReplayDataStore) =
   if store.isNil or vm.store == store:

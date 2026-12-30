@@ -119,6 +119,17 @@ proc valueProvenance*(presentation: Presentation): string =
   if degradation.len == 0: describeAttribution(presentation)
   else: describeAttribution(presentation) & "\n" & degradation
 
+proc valueTooltip*(value: Value; presentation: Presentation): string =
+  ## Hover tooltip for a rendered `ValueComponent` cell: for a Nim AST node
+  ## (`NimNode`), its multi-line `treeRepr` representation followed by
+  ## provenance; otherwise the provenance string alone.
+  let tree = nimAstTreeReprOf(value)
+  let prov = valueProvenance(presentation)
+  if tree.len > 0:
+    if prov.len > 0: tree & "\n\n" & prov else: tree
+  else:
+    prov
+
 proc sessionLang*(): Lang =
   ## The loaded recording's language.
   ##
@@ -171,3 +182,8 @@ proc callArgValue*(value: Value): Presentation =
   ## `Pointer` or an `Enum` argument as the empty string, so those chips were
   ## blank. They now read the same as they do everywhere else.
   presentValue(value, CalltraceArgBudget, sessionLang(), activeVisualisers)
+
+proc valueHoverTooltip*(value: Value): string =
+  ## Companion hover tooltip for `value` (full 64-digit BN254 hex for Noir
+  ## `Field` witnesses; empty for ordinary values).
+  valueTooltip(toPValue(value))

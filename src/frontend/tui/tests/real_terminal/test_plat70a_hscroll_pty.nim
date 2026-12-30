@@ -24,6 +24,7 @@
 ## the build runs is a real `/bin/sh` command. State in a scratch directory.
 
 import std/[algorithm, monotimes, os, strutils, times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 import nim_libvterm
@@ -32,6 +33,7 @@ import codetracer_embed
 
 import ../fixtures/fixture_provider
 import ./lifecycle_support
+import ./screen_tick
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
@@ -147,15 +149,9 @@ proc press(sess: var TuiTestSession; row, col: int) =
   sess.mouse(0, row, col, release = true)
 
 proc tick(sess: var TuiTestSession): int =
-  let line = sess.snap().text(0)
-  let at = line.find("tick: ")
-  if at < 0: return -1
-  var digits = ""
-  for c in line[at + "tick: ".len .. ^1]:
-    if c in {'0' .. '9'}: digits.add c
-    elif c == ',': discard
-    else: break
-  if digits.len == 0: -1 else: parseInt(digits)
+  ## The debugger's tick, as the status line says it: its location
+  ## (`…:<line>#<ticks>`), else a note's (`screen_tick.statusTick`).
+  statusTick(sess.snap().text(Rows - 1))
 
 proc omnibox(sess: var TuiTestSession; line: string) =
   sess.send("\x10")  # Ctrl+P
@@ -580,7 +576,7 @@ suite "PLAT-70 Part A: the output panes scroll sideways on a real terminal":
         s.cells(row, textLeft, cols) == Wide.shown(Wide.len - cols, cols))
     ck s.text(row).contains("<<BUILD-RIGHT>>")
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

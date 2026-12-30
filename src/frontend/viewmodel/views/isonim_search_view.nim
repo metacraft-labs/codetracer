@@ -29,6 +29,7 @@ when defined(js):
   import isonim/web/dom_api as isonim_dom
 
 import ../viewmodels/search_vm
+import ./tab_list_a11y
 
 # The generic procs expand the DSL at their instantiation site.
 export signals, computation, components
@@ -110,17 +111,23 @@ proc renderSearchPanel*[R, N](r: R; vm: SearchVM): N =
   var rowsHost: N
   let panel = ui(r):
     tdiv(class = "search-component isonim-search"):
-      tdiv(class = "search-mode-selector"):
-        button(class = modeButtonClass(vm, smCommand),
+      # D-134: a tab list for screen readers; keyboard_focus moves in it.
+      tdiv(class = "search-mode-selector", role = "tablist",
+           `aria-label` = "Search mode"):
+        button(class = modeButtonClass(vm, smCommand), role = "tab",
+               `aria-selected` = ariaSelected(vm.mode.val == smCommand),
                onclick = onSetMode(vm, smCommand)):
           text modeLabel(smCommand)
-        button(class = modeButtonClass(vm, smFile),
+        button(class = modeButtonClass(vm, smFile), role = "tab",
+               `aria-selected` = ariaSelected(vm.mode.val == smFile),
                onclick = onSetMode(vm, smFile)):
           text modeLabel(smFile)
-        button(class = modeButtonClass(vm, smFindInFiles),
+        button(class = modeButtonClass(vm, smFindInFiles), role = "tab",
+               `aria-selected` = ariaSelected(vm.mode.val == smFindInFiles),
                onclick = onSetMode(vm, smFindInFiles)):
           text modeLabel(smFindInFiles)
-        button(class = modeButtonClass(vm, smFindSymbol),
+        button(class = modeButtonClass(vm, smFindSymbol), role = "tab",
+               `aria-selected` = ariaSelected(vm.mode.val == smFindSymbol),
                onclick = onSetMode(vm, smFindSymbol)):
           text modeLabel(smFindSymbol)
       tdiv(class = "search-input-row"):

@@ -43,11 +43,11 @@
 ## is what makes the Tier-1 half of the campaign's testing architecture
 ## possible, and it is why `host/` stays as small as it does.
 
-import std/[options, tables]
+import std/[options, os, tables]
 
 import codetracer_embed
 import headless_app/headless_app
-import headless_app/layout_interaction
+import ct_docking_layout/layout_interaction
 import isonim_tui
 
 import ./edit_binding
@@ -55,6 +55,7 @@ import ./views/terminal_info
 import ./views/shell
 # PLAT-48: the top bar's shared models come through `codetracer_embed`.
 import headless_app/welcome_tabs   # exports `session_tabs`
+import headless_app/sessions_bar_config   # `SessionsBarSetting`
 import ./views/welcome_view
 import headless_app/footer_info
 import ./views/status_bar   # `productIndicator`, for the status row's room
@@ -65,9 +66,16 @@ import ./views/vcs_pane
 import ./views/search_results_pane
 import ./views/test_results_pane
 import ./views/agent_activity_pane
+import ./views/agent_session_view   # CTF-M3: an Agent Harbor session's tab
+import ./agent_harbor_hooks
 import ./views/problems_pane
 import ./views/requests_pane
 import ./views/low_level_code_pane
+import ./views/macro_expansion_pane   # Editor-Hosted-Front-Ends §E15
+import ./views/verification_pane   # PLAT-63
+import ./views/constraints_pane
+import ./views/shell_session_pane   # PLAT-61
+import ./views/visual_replay_panes
 import ./views/point_list
 
 export headless_app
@@ -87,6 +95,11 @@ type
     ## Not reactive, for the reason `HeadlessApp` records about itself: every
     ## pane's state is already a signal, and the shell's own state is read once
     ## per redraw.
+    sessionsBar*: SessionsBarSetting
+      ## CTF-M3 4e: the sessions bar's setting (ACI-AREQ6), which the top
+      ## bar's session tabs follow (`sessionsBarOverflow`); the host reads it
+      ## from the configuration (`sessions_bar_config`), the default until
+      ## then.
     shell*: HeadlessApp
       ## The session set, its active member, and each session's `LayoutNode`.
       ## Shared with the desktop by construction rather than by convention —
@@ -176,6 +189,13 @@ type
       ## `follow`) and the screen scrubber's preview are the pane's own.
     terminalDrag*: TerminalDragKind
       ## PLAT-52: a press held on one of the pane's scrubbers.
+    editorPointer*: EditorPointerState
+      ## The editor's click count and the gesture a held press is making
+      ## (Editor-Pane.md MC.1, MC.4).
+    editorSettings*: EditorSettings
+      ## The editor's settings (`viewmodels/editor_settings`): `word-separators`
+      ## and the parameters every document takes from them, handed to each
+      ## document a press lands on (`applyTo`).
     textDrag*: bool
       ## PLAT-68: a left press on the editor's text is held — the pointer's
       ## motion extends the selection from where it was pressed.
@@ -303,17 +323,40 @@ type
       ## `AgentActivityVM` through the shared feed; its `scroll` is the
       ## pane's own reading position.
     lowLevel*: LowLevelPaneModel
+    macroExpansion*: MacroExpansionPaneModel
+      ## Editor-Hosted-Front-Ends §E15. THE MACRO EXPANSION pane's model, as a
+      ## value, filled by the host (`tui_session.refreshMacroExpansion`) from
+      ## the session's `MacroExpansionVM`; its `scrollTop` is the pane's own.
+    ci*: CiPaneModel
+      ## CTFEAT-M4 (CIP-AREQ3). Narrow-sidebar CodeTracer CI pane model.
+    pixelHistory*: PixelHistoryPaneModel
+    shaderDebug*: ShaderDebugPaneModel
+      ## PLAT-59: the Pixel History and Shader Debug panes, as values
+      ## (`frame_viewer_binding.pixelHistoryPaneModelFor` /
+      ## `shaderDebugPaneModelFor`). Unloaded until a session whose recording
+      ## carries graphics fills them; the Video Player is `frameViewer`.
       ## PLAT-60. THE LOW LEVEL CODE pane's model, as a value, filled by the
       ## host (`host/tui_session.lowLevelModelOf`) from the session's
       ## `LowLevelCodeVM`; its `scrollTop` is the pane's own reading position.
+    verification*: VerificationPaneModel
+      ## PLAT-63. The VERIFICATION pane's model, as a value, filled by the
+      ## host (`host/verification_source.nim`) from the window's
+      ## `VerificationVM`; its `scrollTop` is the pane's own.
     problems*: ProblemsPaneModel
       ## PLAT-55. The PROBLEMS pane's model, as a value, filled by the host
       ## (`host/problems_source.nim`) from the window's `ErrorsVM`, which the
       ## window's builds feed; its `scrollTop` is the pane's own.
+    shellPane*: ShellPaneModel
+      ## PLAT-61. THE SHELL pane's model, as a value, filled by the host
+      ## (`host/tui_session.shellModelOf`) from the session's `ShellVM`.
     requests*: RequestsPaneModel
       ## PLAT-58. THE REQUESTS pane's model, as a value, filled by the host
       ## (`host/tui_session.requestsModelOf`) from the session's
       ## `RequestPanelVM`; its `scrollTop` is the pane's own reading position.
+    constraints*: ConstraintsPaneModel
+      ## PLAT-62. THE CONSTRAINTS pane's model, as a value, filled by the host
+      ## (`host/constraints_source.paneModelOf`) from the window's
+      ## `ConstraintsVM`; its `scrollTop` is the pane's own reading position.
     build*: BuildSession
       ## PLAT-16. The build or run in flight, or the last one's verdict, or
       ## `nil` for a session that has never built. `nil` is a state the pane
@@ -354,6 +397,12 @@ type
     traceName*: string
     tick*: int
     totalTicks*: int
+    busyOperation*: string
+      ## The move in flight, in the desktop's words (`runtime.operationWhileMoving`:
+      ## `next`, `reverse-next`, …), or "" when the replay is idle. The status
+      ## line draws it as the desktop's busy state, `stable: <operation>`, in
+      ## the frame `main.nim` paints between sending the move and drawing its
+      ## stop — so a long move visibly shows that it is in progress.
     menu*: MenuVM
       ## PLAT-48. The program menu — the shared tree, the shared state.
     omnibar*: OmnibarVM
@@ -368,6 +417,9 @@ type
     hoveredControl*: int
     hoveredStop*: bool
       ## M76: the pointer is on the top bar's Stop control.
+    hoveredExtra*: TopBarHitKind
+      ## Desktop parity: hovered extra toolbar control (`thHistoryBack`,
+      ## `thHistoryForward`, `thResetOperation`, `thRunTests`), or `thNone`.
     hoveredTab*: int
       ## PLAT-49 part B: the session tab under the pointer, -1 for none.
     hoveredTabAdd*: bool
@@ -386,11 +438,29 @@ type
       ## PLAT-57: the HOST's Find in Files toggle, by its operation
       ## (`search.toggle-case` / `-whole-word` / `-regex`): flipped, and a
       ## search that ran run again. The words the status line shows.
+    visualAct*: proc(act: VisualAct): VisualActResult {.closure.}
+      ## PLAT-59: the Visual Replay panes' acts (`VisualAct`), done by the
+      ## host over the session's `VisualReplayPanesVM`
+      ## (`tui_session.visualAct`), which refreshes the three panes. nil when
+      ## the session has no graphics.
     lowLevelAct*: proc(act: LowLevelAct): LowLevelActResult {.closure.}
+    toggleMacroExpansion*: proc(path: string; line: int):
+        tuple[ok, opened: bool; detail: string] {.closure.}
+      ## Editor-Hosted-Front-Ends §E15: Toggle Macro Expansion on the call at
+      ## `path:line`, done by the host through the session's
+      ## `MacroExpansionVM` (`tui_session.toggleMacroExpansion`), the pane's
+      ## model refreshed. `opened`: an expansion is open afterwards, so the
+      ## pane is to be shown. Nil when no replay session owns the window.
       ## PLAT-60: the HOST's answer to an act on the Low Level Code pane — a
       ## press, a menu built or chosen, a key, the sync toggle, a step —
       ## done through the session's `LowLevelCodeVM`, the pane's model
       ## refreshed. Nil when no host owns the pane.
+    verificationAct*: proc(act: VerificationAct):
+        VerificationActResult {.closure.}
+      ## PLAT-63: the HOST's answer to an act on the Verification pane — a
+      ## press, a menu built or chosen, a key, Run, Stop — done through the
+      ## window's `VerificationVM`, the pane's model refreshed. Nil when no
+      ## host owns the pane.
     problemsCommand*: proc(kind: ProblemsCommandKind;
                            index: int): string {.closure.}
       ## PLAT-55: the HOST's Problems pane — select diagnostic `index`, open
@@ -416,7 +486,24 @@ type
       ## the next prompt (`native_agent_host.attachContext`; an editor
       ## selection is attached as the editor names it, `mustExist` false).
       ## The words the status line shows.
+    constraintsAct*: proc(act: ConstraintsAct): ConstraintsActResult {.closure.}
+      ## PLAT-62: the HOST's answer to an act on the Constraints pane — a
+      ## press, a menu built or chosen, a key — done through the window's
+      ## `ConstraintsVM` (`constraints_source.act`), the pane's model
+      ## refreshed. Nil when no host owns the pane.
+    testsAct*: proc(act: TestsAct): TestsActResult {.closure.}
+      ## CTFEAT-M3: the HOST's answer to Test Results row context menu and
+      ## keyboard row operations, through the window's `TestResultsVM`.
+    ciAct*: proc(act: CiAct): CiActResult {.closure.}
+      ## CTFEAT-M4: the HOST's answer to a press or a key on the CI pane,
+      ## through the window's `CiPanelVM` (`ci_host_source`). Nil when no
+      ## host owns the pane.
     requestsAct*: proc(act: RequestsAct): RequestsActResult {.closure.}
+    shellAct*: proc(act: ShellAct): ShellActResult {.closure.}
+      ## PLAT-61: the HOST's answer to an act on the Shell pane — a key, a
+      ## press on a recorded command, the scrollback, the pane's size — done
+      ## through the session's `ShellVM` (`tui_session.shellAct`), the pane's
+      ## model refreshed. Nil when no host owns the pane.
       ## PLAT-58: the HOST's answer to an act on the Requests pane — a press,
       ## a menu built or chosen, the URL search, a key — done through the
       ## session's `RequestPanelVM` (`tui_session.requestsAct`), the pane's
@@ -430,6 +517,10 @@ type
     sessionCloser*: proc(index: int): bool {.closure.}
       ## PLAT-49 part B: the host closes the session behind tab `index`
       ## (its engine too); nil means the shell's own `closeTab` does.
+    pluginEntries*: seq[OmnibarEntry]
+      ## Extensibility-Model.md §11: the plugins' palette entries — each
+      ## contributed command and pane, and the plugin entries no plugin can
+      ## shadow (§11.7.6) — as `CommandLineTargetPrefix` command lines.
     recordings*: seq[OmnibarEntry]
       ## PLAT-49 part B: the recordings the host can see (`omRecording`
       ## entries), what the "+"'s `:open ` lists.
@@ -456,6 +547,23 @@ type
       ## recording in that tab, starts `ct record`, or roots Edit mode at the
       ## folder — "" when it did (or started to), else why not. Nil when the
       ## host cannot; the strip then draws no "+".
+    agentHarbor*: AgentHarborHooks
+      ## CTF-M3: the host's Agent Harbor source, installed by the host when it
+      ## follows a server (`agent_harbor_hooks`); nil hooks when it follows
+      ## none.
+    agentHarborItem*: string
+      ## CTF-M3: the top bar's Agent Harbor item, `[N Agent Harbor sessions]`,
+      ## published by the host on every tick; "" draws nothing.
+    agentHarborItemShort*: string
+      ## Its short form (`[N AH]`), drawn when the full one has no room.
+    agentHarborInbox*: TopBarInboxGroup
+      ## CTF-M7 4b: the top bar's inbox group, published by the host on every
+      ## tick; not `shown` while no Agent Harbor server is followed.
+    hoveredInbox*: int
+      ## CTF-M7 4b: the inbox group's part under the pointer (`TopBarModel`).
+    inboxPopover*: tuple[open: bool, area: CellArea]
+      ## CTF-M7 4b: the bell's popover (CTF-P1d step 8 D34), open under the
+      ## bell at `area`.
     hoveredTooltip*: string
       ## PLAT-49: the hovered control's tooltip, from
       ## `debug_controls_vm.transportTooltip`.
@@ -466,6 +574,13 @@ type
     caretDrawn*: bool
       ## PLAT-49: the terminal is not known to honour caret shapes
       ## (DECSCUSR), so the omnibar's caret is drawn into its cell.
+    editToolbarComposer*: proc(listing: seq[string]): seq[EditCommandView]
+      ## Edit mode's toolbar buttons for a project listing — the host's
+      ## (`host/edit_toolbar_host.composeEditCommands`, the shared Edit-mode
+      ## toolbar model). Nil: Edit mode's bar has no buttons.
+    editToolbarKey: string
+    editToolbarShown: seq[EditCommandView]
+      ## The last composition and the listing it was composed for.
     tabScroll*: int
     controls*: DebugControlsVM
       ## The session's transport ViewModel, for which controls are available.
@@ -477,22 +592,31 @@ type
       ## (`runtime.installProjectListing`).
     store*: ReplayDataStore
       ## What the omnibar's index is gathered from (`omnibar_sources`).
-      ## §3.1's header fields for a session a HOST opened.
+      ## The session a HOST opened: its name, the stop's tick and the
+      ## recording's last tick. Not drawn as such since the session header
+      ## went (2026-11-29): the tick is in the status line's location.
       ##
       ## SEPARATE FROM `shell.activeSlot()`, and that is the point rather than
       ## duplication. `HeadlessApp`'s slots are the DESKTOP's multi-session
       ## model — a tab strip, a persisted `LayoutNode` per session — and the
       ## terminal front-end opens one trace through `host/tui_session.nim`,
       ## which spawns `replay-server` and therefore cannot be an `app/` concern.
-      ## Left at "" and 0 these change nothing: `shellModel` prefers the active
-      ## slot's title when there is one, so every existing caller paints the
-      ## header it painted before.
+
+proc readSessionsBarSetting*(app: TuiApp) =
+  ## CTF-M3 4e: the sessions bar's setting from the user's configuration
+  ## (`sessions_bar_config`); a value it does not know is said on the status
+  ## line, and leaves the default.
+  let (setting, problems) = configuredSessionsBarSetting()
+  app.sessionsBar = setting
+  if problems.len > 0:
+    app.notification = problems[0]
 
 proc newTuiApp*(title: string = "CodeTracer TUI"): TuiApp =
   ## An application with no sessions. Constructing it sends nothing anywhere
   ## and opens nothing: creation is passive, exactly as `newHeadlessApp` and
   ## `newDebuggerSession` are.
   TuiApp(shell: newHeadlessApp(), title: title,
+         editorSettings: defaultEditorSettings(),
          highlighting: newHighlighterCache(),
          modes: initModeRegister(),
          menu: newMenuVM(nativeFrontEndMenu("CodeTracer")),
@@ -520,12 +644,29 @@ proc controlsEnabledOf*(app: TuiApp): seq[bool] =
   for c in TransportControls:
     result.add app.controls.transportAvailable(c.id)
 
+proc editCommandsOf*(app: TuiApp): seq[EditCommandView] =
+  ## Edit mode's toolbar buttons for the project the Files pane lists,
+  ## composed again only when the listing changed.
+  if app.isNil or app.editToolbarComposer.isNil:
+    return
+  let files = app.fileTree.files
+  var key = $files.len
+  if files.len > 0:
+    key.add "\n" & files[0] & "\n" & files[^1]
+  if key != app.editToolbarKey:
+    app.editToolbarShown = app.editToolbarComposer(files)
+    app.editToolbarKey = key
+  app.editToolbarShown
+
+const CommandLineTargetPrefix* = "commandLine:"
+  ## An omnibar entry whose target runs a command line as typed.
+
 proc refreshOmnibarIndex*(app: TuiApp) =
   ## Rebuild what the omnibar can find from the session's ViewModels.
   if app.isNil or app.omnibar.isNil:
     return
   app.omnibar.setIndex(omnibarIndexOf(app.filesVM, app.store, app.menu) &
-                       app.recordings &
+                       app.recordings & app.pluginEntries &
                        # PLAT-71: the terminal's own report (§10.1).
                        @[OmnibarEntry(kind: OmnibarMode.omCommand,
                                       label: TerminalInfoLabel,
@@ -583,6 +724,35 @@ proc shownWelcome*(app: TuiApp): NativeWelcome =
     return nil
   app.welcomes[w.active]
 
+proc editorTabTitle*(app: TuiApp): string =
+  ## D91: the editor's tab in the strip, in Edit mode: the open file's name,
+  ## else "Editor". "" outside Edit mode (the strip draws no editor tab).
+  if app.modes.product != pmEdit: return ""
+  if not app.editSession.isNil and not app.editSession.activeBuffer().isNil:
+    let name = app.editSession.activeBuffer().path.extractFilename
+    if name.len > 0: return name
+  "Editor"
+
+proc agentSessionViewOf*(app: TuiApp): AgentSessionView =
+  ## CTF-M3: the shown tab is an Agent Harbor session's: what it shows.
+  let w = app.welcomeTabs
+  if not w.welcomeShown or w.shownTab.kind != wtkAgentSession or
+     app.agentHarbor.view.isNil:
+    return AgentSessionView(shown: false)
+  result = app.agentHarbor.view(w.shownTab.agentSessionId)
+  result.shown = true
+
+proc agentSessionActivityOf*(app: TuiApp): proc(width, height: int): StyledGrid =
+  ## CTF-M3: the shown Agent Harbor session's activity, as the host draws it;
+  ## nil when the shown tab is not a session's or the host draws none.
+  let w = app.welcomeTabs
+  if not w.welcomeShown or w.shownTab.kind != wtkAgentSession or
+     app.agentHarbor.activity.isNil:
+    return nil
+  let id = w.shownTab.agentSessionId
+  let draw = app.agentHarbor.activity
+  result = proc(width, height: int): StyledGrid = draw(id, width, height)
+
 proc welcomeViewOf*(app: TuiApp): WelcomeView =
   let w = app.shownWelcome()
   if w.isNil:
@@ -620,20 +790,9 @@ proc shellModel*(app: TuiApp; width, height: int): ShellModel =
   ## `Alt+1`, which is exactly the divergence CTUI-3 exists to prevent.
   ##
   ## With no session open there is nothing to carry, so the profile's default
-  ## tree is used and the header says so.
+  ## tree is used.
   let selected = selectProfile(width, height)
-  var header = initHeaderModel(
-    traceName = (if app.traceName.len > 0: app.traceName else: "-"),
-    tick = app.tick, totalTicks = app.totalTicks)
   let active = app.shell.activeSlot()
-  if not active.isNil:
-    header.traceName = (if active.title.len > 0: active.title else: $active.id)
-  for id in app.shell.slotIds():
-    let s = app.shell.slot(id)
-    if not s.isNil:
-      header.sessions.add SessionTab(
-        title: (if s.title.len > 0: s.title else: $s.id),
-        active: s.id == app.shell.activeSessionId())
   # PLAT-6: when a layout binding is enabled it is the authority on the
   # arrangement — the session's tree is what it was CREATED from, and letting
   # the session's node win here would throw away every gesture on the next
@@ -683,27 +842,54 @@ proc shellModel*(app: TuiApp; width, height: int): ShellModel =
   build.hview = app.buildView.hview
   build.overflowMarkers = not app.overflowMarkersOff
   result = ShellModel(
-    header: header,
     dividers: app.dividers,
     focusHighlightOff: app.focusHighlightOff,
     tabPlaceholder: (if bound: app.layoutBinding.placeholderOf()
                      else: (false, "", -1, 0)),
     contextMenu: app.contextMenu,
+    inboxPopoverArea: (if app.inboxPopover.open and not app.agentHarbor.inboxPanel.isNil:
+                         app.inboxPopover.area else: CellArea()),
+    inboxPopoverGrid: (if app.inboxPopover.open and not app.agentHarbor.inboxPanel.isNil:
+                         app.agentHarbor.inboxPanel(app.inboxPopover.area.width,
+                                                    app.inboxPopover.area.height)
+                       else: StyledGrid()),
     content: app.content,
     cellTooltip: app.cellTooltip,
     topBar: TopBarModel(menu: app.menu, omnibar: app.omnibar,
                         icons: app.icons, graphicsDrawn: app.graphicsDrawn,
                         controlsEnabled: app.controlsEnabledOf(),
+                        # Edit mode's own toolbar, as the desktop's
+                        # (Edit-Mode-Toolbar.md §7.3): no debugger controls.
+                        editSurface: app.modes.product == pmEdit,
+                        editCommands: (if app.modes.product == pmEdit:
+                                         app.editCommandsOf()
+                                       else: @[]),
+                        hideControls: not app.shownWelcome().isNil,
                         hoveredControl: app.hoveredControl,
                         stopEnabled: app.hasDebugSession,
                         hoveredStop: app.hoveredStop,
+                        historyBackEnabled: (not app.controls.isNil and
+                                             app.controls.canGoBack.val),
+                        historyForwardEnabled: (not app.controls.isNil and
+                                                app.controls.canGoForward.val),
+                        resetOperationEnabled: app.hasDebugSession,
+                        runTestsEnabled: (app.hasDebugSession and
+                                          not app.controls.isNil and
+                                          not app.controls.runTestsPending.val),
+                        hoveredExtra: app.hoveredExtra,
                         hoverTooltip: app.hoveredTooltip,
                         hoveredTab: app.hoveredTab,
                         canAddTab: not app.welcomeHost.isNil or
                                    not app.recordingOpener.isNil,
                         hoveredTabAdd: app.hoveredTabAdd,
-                        tabs: app.shell.stripTabsOf(app.welcomeTabs),
+                        stripOverflow: app.sessionsBar.overflow,
+                        tabs: app.shell.stripTabsOf(app.welcomeTabs,
+                                                    app.editorTabTitle),
                         tabScroll: app.tabScroll,
+                        agentHarborItem: app.agentHarborItem,
+                        agentHarborItemShort: app.agentHarborItemShort,
+                        inboxGroup: app.agentHarborInbox,
+                        hoveredInbox: app.hoveredInbox,
                         caretDrawn: app.caretDrawn),
     status: initStatusBarModel(mode = umNormal, profile = selected,
                                notification = app.notification,
@@ -734,6 +920,8 @@ proc shellModel*(app: TuiApp; width, height: int): ShellModel =
                   else: none((int, int))),
     profile: selected,
     welcome: app.welcomeViewOf(),
+    agentSession: app.agentSessionViewOf(),
+    agentActivity: app.agentSessionActivityOf(),
     source: app.sourceWithCaret(),
     highlighting: app.highlighting,
     callStack: app.callStack,
@@ -753,9 +941,22 @@ proc shellModel*(app: TuiApp; width, height: int): ShellModel =
     problems: app.problems,
     requests: app.requests,
     lowLevel: app.lowLevel,
+    macroExpansion: app.macroExpansion,
+    ci: app.ci,
+    verification: app.verification,
+    constraints: app.constraints,
+    shellPane: app.shellPane,
+    pixelHistory: app.pixelHistory,
+    shaderDebug: app.shaderDebug,
     build: build,
     product: app.modes.product,
     edit: app.editPaneModel())
+  # THE DESKTOP'S BUSY STATE AND LOCATION (`views/status_bar`): both are a
+  # replay's, so Edit mode shows neither.
+  if app.modes.product == pmDebug:
+    result.status.busy = app.busyOperation
+    if app.location.len > 0:
+      result.status.location = app.location & "#" & $app.tick
   # THE FILE INFO YIELDS TO A NOTE. The status row carries the file info, the
   # bottom labels, the mode indicators and the notification; where they do
   # not all fit, the file info is the one left out — a message the user
@@ -778,6 +979,9 @@ proc shellModel*(app: TuiApp; width, height: int): ShellModel =
                         (if result.status.fold.len > 0: " " & result.status.fold
                          else: "") &
                         (if app.buildStatus.len > 0: "  " & app.buildStatus
+                         else: "") &
+                        (if result.status.busy.len > 0:
+                           "  " & busyText(result.status.busy)
                          else: ""))
   let noteW = noteRowCells(app.notification)
   let fileInfo =

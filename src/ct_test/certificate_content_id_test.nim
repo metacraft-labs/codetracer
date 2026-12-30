@@ -21,6 +21,9 @@ import std/[algorithm, os, osproc, random, sequtils, streams, strutils, times,
 
 import certificate_content_id
 import certificate_content_id_native
+import ../common/[git_args, git_args_testing, git_own_settings, git_process_env]
+when defined(posix):
+  from std/posix import umask
 
 const
   EmptyTreeSha1 = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
@@ -38,10 +41,18 @@ proc isolateGit() =
   ## process's environment) must not be redirected into some caller's
   ## repository — a hook exports GIT_DIR — or shaped by the developer's
   ## configuration (autocrlf, a default object format, commit signing).
+  ##
+  ## Nor by GIT_OPTIONAL_LOCKS, which agent shells and some developer setups
+  ## export as `0`: it stops `git status` from writing the index, so the
+  ## filesystem-monitor case's setup would never record the monitor's token
+  ## and its control (the monitor hides an edit from `git status`) would fail
+  ## for the caller's reason. The recipe is unaffected either way — it never
+  ## relies on `git status` writing the index — so clearing it here changes
+  ## only what the suite's own setup can do.
   for key in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
               "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
               "GIT_COMMON_DIR", "GIT_NAMESPACE", "GIT_LITERAL_PATHSPECS",
-              "GIT_DEFAULT_HASH"]:
+              "GIT_DEFAULT_HASH", "GIT_OPTIONAL_LOCKS"]:
     delEnv(key)
   let emptyConfig = suiteDir / "gitconfig"
   writeFile(emptyConfig, "")
@@ -142,9 +153,25 @@ proc scopedBySpecRecipe(repo, tree: string; scope: openArray[string]): string =
     "/scoped git update-index -z --index-info && " &
     "GIT_INDEX_FILE=" & scratch & "/scoped git write-tree")
 
-proc treePaths(repo, tree: string): seq[string] =
+proc recorded(repo: string): string {.discardable.} =
+  ## The tree of the working tree's tracked files, written into the repository
+  ## by git itself. A computation leaves no object there.
+  let index = repo / ".git/recorded"
+  copyFile(repo / ".git/index", index)
+  let made = shell(repo, "export GIT_INDEX_FILE=.git/recorded; git add --update; git write-tree")
+  removeFile(index)
+  made
+
+proc treePaths(repo, tree: string; scope: openArray[string]): seq[string] =
+  ## The files of the scoped `tree`, which the specification's recipe writes into
+  ## the repository.
+  check scopedBySpecRecipe(repo, recorded(repo), scope) == tree
   git(repo, "ls-tree", "-r", "--name-only", "--full-tree", tree).splitLines()
     .filterIt(it.len > 0)
+
+proc putExecutable(path, content: string) =
+  writeFile(path, content)
+  setFilePermissions(path, {fpUserRead, fpUserWrite, fpUserExec})
 
 proc digestOf(id: string): string = id[id.find(':') + 1 .. ^1]
 
@@ -157,9 +184,69 @@ proc pathsOf(r: ContentIdResult; condition: NoContentIdCondition): seq[string] =
     if state.condition == condition:
       return state.paths
 
+const SparseCheckouts = [
+  # The three ways `git sparse-checkout set` builds a sparse checkout, each
+  # leaving `out/` outside the patterns: non-cone patterns, cone mode, and
+  # cone mode with a sparse index (where `out/` is one directory entry until
+  # something expands the index). git-sparse-checkout(1).
+  @["--no-cone", "/in/"],
+  @["--cone", "in"],
+  @["--cone", "--sparse-index", "in"]]
+
+proc sparseRepo(mode: seq[string]): string =
+  ## A repository committing ``in/a.txt`` and ``out/b.txt``, then made a real
+  ## sparse checkout of ``in/`` by ``git sparse-checkout set <mode>``. git
+  ## removes ``out/b.txt`` from the working tree and marks its index entry
+  ## skip-worktree; nothing here sets a mark by hand.
+  result = newRepo()
+  put(result, "in/a.txt", "a\n")
+  put(result, "out/b.txt", "b\n")
+  commitAll(result, "base")
+  discard git(result, @["sparse-checkout", "set"] & mode)
+
 # ---------------------------------------------------------------------------
 
 suite "content ids (Content-Id.md)":
+
+  test "an id is computed without the repository's helpers":
+    let repo = suiteDir / "settings"
+    let (made, code) = execCmdEx("sh -c " & quoteShell(RepositoryWithSettingsScript) &
+                                 " sh " & quoteShell(repo))
+    checkpoint(made)
+    check code == 0
+    for state in [workingTreeState(), indexState(), commitState("HEAD")]:
+      let computed = computeContentId(host, repo, state, caGitTreeSha1)
+      checkpoint(computed.reason)
+      check computed.outcome == cioComputed
+    check not fileExists(repo / SettingsMarker)
+    # The control: a plain git in the same repository does use one.
+    discard execCmdEx("git -C " & quoteShell(repo) & " status --porcelain")
+    check fileExists(repo / SettingsMarker)
+
+  test "a working tree with files that go through a filter has no id here":
+    # A commit would record what the filter makes of them, and CodeTracer runs
+    # none. The staged content is what the index holds, so it has one.
+    let repo = suiteDir / "filtered"
+    let (made, code) = execCmdEx("sh -c " & quoteShell(RepositoryWithSettingsScript) &
+                                 " sh " & quoteShell(repo) & " filter")
+    checkpoint(made)
+    check code == 0
+    let worktree = computeContentId(host, repo, workingTreeState(), caGitTreeSha1)
+    check worktree.outcome == cioCannotCompute
+    checkpoint(worktree.reason)
+    check "goes through a git filter (a.b)" in worktree.reason
+    check computeContentId(host, repo, indexState(), caGitTreeSha1).outcome == cioComputed
+    check not fileExists(repo / SettingsMarker)
+    # A filter the user has and this repository does not use changes nothing.
+    let plain = newRepo()
+    put(plain, "a.txt", "a1\n")
+    commitAll(plain)
+    discard git(plain, "config", "filter.lfs.clean", "false")
+    check computeContentId(host, plain, workingTreeState(), caGitTreeSha1).outcome ==
+      cioComputed
+    put(plain, ".gitattributes", "*.txt filter=lfs\n")
+    check computeContentId(host, plain, workingTreeState(), caGitTreeSha1).outcome ==
+      cioCannotCompute
 
   test "the content id is the tree a commit of the tested state records":
     let repo = newRepo()
@@ -242,12 +329,13 @@ suite "content ids (Content-Id.md)":
     # is the tree object at the scoped directory, which has lost its path.
     check srcDb != libDb
     let wholeTree = digestOf(whole)
+    check recorded(repo) == wholeTree
     let subtree = git(repo, "rev-parse", wholeTree & ":src/db")
     check digestOf(srcDb) != subtree
     check digestOf(libDb) != subtree
-    check treePaths(repo, digestOf(srcDb)) == @["src/db/query.c", "src/db/schema.sql"]
+    check treePaths(repo, digestOf(srcDb), ["src/db"]) == @["src/db/query.c", "src/db/schema.sql"]
     # `src/db` names a path component: `src/dbx` is not in it.
-    check "src/dbx/extra.c" notin treePaths(repo, digestOf(srcDb))
+    check "src/dbx/extra.c" notin treePaths(repo, digestOf(srcDb), ["src/db"])
     # The library's scoping agrees with §4.1's recipe run verbatim.
     check digestOf(srcDb) == scopedBySpecRecipe(repo, wholeTree, ["src/db"])
     check digestOf(idOf(repo, scope = ["README.md", "src/db"])) ==
@@ -266,9 +354,9 @@ suite "content ids (Content-Id.md)":
     put(repo, "x", "matched by [x] as a glob\n")
     discard git(repo, "add", "-A")
     let star = idOf(repo, scope = ["a*"])
-    check treePaths(repo, digestOf(star)) == @["a*"]
+    check treePaths(repo, digestOf(star), ["a*"]) == @["a*"]
     let bracket = idOf(repo, scope = ["[x]"])
-    check treePaths(repo, digestOf(bracket)) == @["[x]"]
+    check treePaths(repo, digestOf(bracket), ["[x]"]) == @["[x]"]
     # Every pattern-like or magic-looking name, a non-ASCII name, and a
     # directory whose name is a string prefix of its siblings', each agrees
     # with §4.1's recipe and selects exactly what it names.
@@ -282,14 +370,15 @@ suite "content ids (Content-Id.md)":
     put(repo, "src/db/g.c", "sibling directory\n")
     discard git(repo, "add", "-A")
     let whole = digestOf(idOf(repo))
+    check recorded(repo) == whole
     for (scope, paths) in [("a*", @["a*"]), ("a?", @["a?"]), ("[x]", @["[x]"]),
                            (":foo", @[":foo"]), (":(glob)x", @[":(glob)x"]),
                            ("café.txt", @["café.txt"]),
                            ("src/d", @["src/d/f.c"])]:
       let scoped = digestOf(idOf(repo, scope = [scope]))
+      check scoped == scopedBySpecRecipe(repo, whole, [scope])
       check git(repo, "-c", "core.quotePath=false", "ls-tree", "-r",
                 "--name-only", "--full-tree", scoped).splitLines() == paths
-      check scoped == scopedBySpecRecipe(repo, whole, [scope])
     check digestOf(idOf(repo, scope = ["a*", ":foo", "src/d"])) ==
       scopedBySpecRecipe(repo, whole, ["a*", ":foo", "src/d"])
     # Under an inherited GIT_GLOB_PATHSPECS the scope still means the file.
@@ -508,6 +597,18 @@ suite "content ids (Content-Id.md)":
       check modified.outcome == cioNoContentId
       check modified.conditionsOf == @[ncSubmoduleModified]
       check modified.pathsOf(ncSubmoduleModified) == @["vendor/dep"]
+      # Found without what the submodule's own settings name.
+      let marker = repo / "helper-started"
+      putExecutable(repo / "helper.sh", "#!/bin/sh\necho x >>" & quoteShell(marker) & "\ncat\n")
+      discard shell(repo / "vendor/dep", "echo '* filter=own' >\"$(git rev-parse --git-path info/attributes)\"; " &
+        "git config filter.own.clean ../../helper.sh; git config core.fsmonitor ../../helper.sh")
+      check w(repo).pathsOf(ncSubmoduleModified) == @["vendor/dep"]
+      check not fileExists(marker)
+      discard shell(repo, "git status --porcelain </dev/null")
+      check fileExists(marker)
+      discard shell(repo / "vendor/dep", "git config --unset filter.own.clean; " &
+        "git config --unset core.fsmonitor; rm \"$(git rev-parse --git-path info/attributes)\"; " &
+        "rm ../../helper.sh ../../helper-started")
       check w(repo, scope = ["main.c"]).outcome == cioComputed
       # An untracked file inside it is not modified content.
       discard git(repo / "vendor/dep", "checkout", "--", "dep.c")
@@ -519,8 +620,71 @@ suite "content ids (Content-Id.md)":
       discard git(repo / "vendor/dep", "commit", "-q", "-am", "edit")
       let moved = idOf(repo)
       check moved != clean
+      check recorded(repo) == digestOf(moved)
       check git(repo, "rev-parse", digestOf(moved) & ":vendor/dep") ==
         git(repo / "vendor/dep", "rev-parse", "HEAD")
+
+  test "a sparse checkout keeps the indexed content of files it left absent":
+    # Content-Id §3 refuses a skip-worktree entry only while its file is
+    # PRESENT. Absent is how a sparse checkout normally leaves it, and then
+    # the indexed content is the content: the id is the commit's, unscoped
+    # and scoped to the excluded directory, in both algorithms. This guards
+    # against over-refusal, so it passes with or without the setting that
+    # keeps skip-worktree marks visible.
+    for mode in SparseCheckouts:
+      checkpoint "git sparse-checkout set " & mode.join(" ")
+      let repo = sparseRepo(mode)
+      check not fileExists(repo / "out/b.txt")
+      check not dirExists(repo / "out")
+      let headTree = "git-tree-sha1:" & git(repo, "rev-parse", "HEAD^{tree}")
+      let indexBefore = indexBytes(repo)
+      for scope in [newSeq[string](), @["out"]]:
+        for algorithm in [caGitTreeSha1, caManifestV1Sha256]:
+          checkpoint $algorithm & " over " & $scope
+          let committed = computeContentId(host, repo, commitState("HEAD"),
+                                           algorithm, scope)
+          let worktree = w(repo, algorithm, scope)
+          check committed.outcome == cioComputed
+          check worktree.outcome == cioComputed
+          check worktree.states.len == 0
+          check worktree.id == committed.id
+          if algorithm == caGitTreeSha1 and scope.len == 0:
+            check worktree.id == headTree
+      check indexBytes(repo) == indexBefore
+
+  test "a file written back outside a sparse checkout has no content id":
+    # A tracked file outside the patterns that a program wrote back is
+    # present while its entry is skip-worktree: Content-Id §3, no content id.
+    # git clears such a mark while it reads the index unless
+    # `sparse.expectFilesOutsideOfPatterns` is set, yet `add --update` still
+    # leaves the file out, so a recipe that does not keep the mark would name
+    # the indexed bytes while the tests read the file. Unlike the hand-set
+    # skip-worktree case above, git's own sparse checkout makes the mark.
+    for mode in SparseCheckouts:
+      checkpoint "git sparse-checkout set " & mode.join(" ")
+      let repo = sparseRepo(mode)
+      check not fileExists(repo / "out/b.txt")
+      let headTree = "git-tree-sha1:" & git(repo, "rev-parse", "HEAD^{tree}")
+      check idOf(repo) == headTree
+      put(repo, "out/b.txt", "what the tests really read\n")
+      let indexBefore = indexBytes(repo)
+      for algorithm in [caGitTreeSha1, caManifestV1Sha256]:
+        checkpoint $algorithm
+        let refused = w(repo, algorithm)
+        check refused.outcome == cioNoContentId
+        check refused.id == ""
+        check refused.conditionsOf == @[ncSkipWorktreePresent]
+        check refused.pathsOf(ncSkipWorktreePresent) == @["out/b.txt"]
+      # Scoped away from the written-back file, the state has an id again.
+      let scoped = w(repo, scope = ["in"])
+      check scoped.outcome == cioComputed
+      check scoped.id == computeContentId(host, repo, commitState("HEAD"),
+                                          caGitTreeSha1, ["in"]).id
+      # The index being committed is taken as it is: not refused.
+      let staged = computeContentId(host, repo, indexState(), caGitTreeSha1)
+      check staged.outcome == cioComputed
+      check staged.id == headTree
+      check indexBytes(repo) == indexBefore
 
   test "untracked files are outside the content":
     let repo = newRepo()
@@ -819,339 +983,12 @@ suite "content ids (Content-Id.md)":
   test "no temporary directory is left behind":
     check hostLitter().len == 0
 
-# ---------------------------------------------------------------------------
-# runResumable: the same recipe, with git answered later
-# ---------------------------------------------------------------------------
-#
-# The Electron renderer cannot wait for git (Status-Bar.md, "A refresh never
-# stalls the window"), so it drives the recipe through `runResumable` over an
-# asynchronous git runner. These cases drive it over a DEFERRED runner — each
-# call is queued, and the test answers it later, in order, by running it
-# through the real native runner — and require exactly the synchronous
-# recipe's answers. Not a mock of git: every reply is git's own; only the
-# moment it is delivered is the test's, which is the property under test.
+suite "manifest-v1-sha256 reads every blob":
 
-type
-  DeferredGit = ref object
-    queue: seq[tuple[call: GitCall; done: proc(reply: GitReply) {.closure, gcsafe.}]]
-    delivered: int
-
-  HostLedger = ref object
-    ## What the file operations and git actually did, counted at the host.
-    gitRuns, temps, copies, removals: int
-    gitRunsAtRemoval: seq[int]
-
-proc ledgerHost(ledger: HostLedger): ContentIdHost =
-  ## The native host, counting. Every operation is the real one.
-  let base = nativeContentIdHost()
-  result = base
-  result.git = proc(call: GitCall): GitReply {.closure, gcsafe.} =
-    inc ledger.gitRuns
-    base.git(call)
-  result.makeTempDir = proc(): HostFileResult {.closure, gcsafe.} =
-    inc ledger.temps
-    base.makeTempDir()
-  result.copyFile = proc(source, destination: string): HostFileResult
-                        {.closure, gcsafe.} =
-    inc ledger.copies
-    base.copyFile(source, destination)
-  result.removeDir = proc(path: string) {.closure, gcsafe.} =
-    inc ledger.removals
-    ledger.gitRunsAtRemoval.add ledger.gitRuns
-    base.removeDir(path)
-
-proc deferredHost(files: ContentIdHost; deferred: DeferredGit): AsyncContentIdHost =
-  asyncContentIdHost(files,
-    proc(call: GitCall; done: proc(reply: GitReply) {.closure, gcsafe.})
-        {.closure, gcsafe.} =
-      deferred.queue.add (call, done))
-
-proc pump(deferred: DeferredGit; files: ContentIdHost) =
-  ## Answer every queued call, oldest first, with the real git.
-  while deferred.queue.len > 0:
-    let (call, done) = deferred.queue[0]
-    deferred.queue.delete(0)
-    inc deferred.delivered
-    done(files.git(call))
-
-type ResumableRun = object
-  result: ContentIdResult
-  finishedInline: bool
-  queuedAfterStart: int
-  ledger: HostLedger
-  deliveries: int
-
-proc resumable(repo: string; state: ContentState; algorithm: ContentAlgorithm;
-               scope: seq[string] = @[]): ResumableRun =
-  let ledger = HostLedger()
-  let files = ledgerHost(ledger)
-  let deferred = DeferredGit()
-  var finished = false
-  var got: ContentIdResult
-  runResumable(deferredHost(files, deferred),
-    proc(h: ContentIdHost): ContentIdResult =
-      computeContentId(h, repo, state, algorithm, scope),
-    proc(value: ContentIdResult) =
-      check not finished      # `done` runs exactly once
-      finished = true
-      got = value)
-  result.finishedInline = finished
-  result.queuedAfterStart = deferred.queue.len
-  pump(deferred, files)
-  check finished
-  result.result = got
-  result.ledger = ledger
-  result.deliveries = deferred.delivered
-
-proc sameResult(a, b: ContentIdResult): bool =
-  a.outcome == b.outcome and a.id == b.id and a.reason == b.reason and
-    a.states == b.states and
-    (a.outcome == cioFailed or a.algorithm == b.algorithm)
-
-suite "runResumable (the recipe over an asynchronous git)":
-
-  test "every state gives the synchronous recipe's answer, git answered later":
-    let repo = newRepo()
-    put(repo, "a.txt", "alpha\n")
-    put(repo, "src/b.nim", "echo 1\n")
-    var binary = newString(256)
-    for i in 0 ..< 256: binary[i] = char(i)
-    put(repo, "blob.bin", binary & "\x80\xc0\xaf\xff")
-    commitAll(repo)
-    put(repo, "src/b.nim", "echo 2\n")
-    discard git(repo, "add", "src/b.nim")
-    put(repo, "a.txt", "alpha, edited\n")
-
-    let assumed = newRepo()
-    put(assumed, "hidden.txt", "one\n")
-    commitAll(assumed)
-    discard git(assumed, "update-index", "--assume-unchanged", "hidden.txt")
-    put(assumed, "hidden.txt", "two\n")
-
-    let outside = createTempDir("ct-content-id-outside-", "", suiteDir)
-
-    let cases = @[
-      ("W", repo, workingTreeState(), caGitTreeSha1, newSeq[string]()),
-      ("H", repo, commitState("HEAD"), caGitTreeSha1, newSeq[string]()),
-      ("S", repo, indexState(), caGitTreeSha1, newSeq[string]()),
-      ("W scoped", repo, workingTreeState(), caGitTreeSha1, @["src"]),
-      ("W sha256 in sha1", repo, workingTreeState(), caGitTreeSha256, newSeq[string]()),
-      ("W manifest, binary blob", repo, workingTreeState(), caManifestV1Sha256,
-       newSeq[string]()),
-      ("H manifest, binary blob", repo, commitState("HEAD"), caManifestV1Sha256,
-       newSeq[string]()),
-      ("W assume-unchanged", assumed, workingTreeState(), caGitTreeSha1,
-       newSeq[string]()),
-      ("outside any repository", outside, workingTreeState(), caGitTreeSha1,
-       newSeq[string]())]
-    var kinds: seq[ContentIdOutcome]
-    for (label, dir, state, algorithm, scope) in cases:
-      checkpoint label
-      let indexBefore = indexBytes(dir)
-      let expected = computeContentId(host, dir, state, algorithm, scope)
-      let run = resumable(dir, state, algorithm, scope)
-      check sameResult(run.result, expected)
-      if not sameResult(run.result, expected):
-        checkpoint "resumable: " & $run.result.outcome & " " & run.result.id &
-                   " " & run.result.reason
-        checkpoint "sync:      " & $expected.outcome & " " & expected.id &
-                   " " & expected.reason
-      kinds.add run.result.outcome
-      # No reply arrives inside the initial call: it launched exactly one git
-      # call (the first) and returned without an answer.
-      check not run.finishedInline
-      check run.queuedAfterStart == 1
-      # Each git call is run exactly once: replaying the journal never
-      # re-runs git, so the count of real runs equals the deliveries.
-      check run.ledger.gitRuns == run.deliveries
-      # The index is copied at most once (once for W and S), a temporary
-      # directory is made at most once, and it is removed exactly as often
-      # as it was made — after the LAST git call, never mid-computation.
-      check run.ledger.copies == (if state.kind in {cskWorkingTree, cskIndex} and
-                                    run.result.outcome != cioFailed and
-                                    algorithm != caGitTreeSha256: 1 else: 0)
-      check run.ledger.temps <= 1
-      check run.ledger.removals == run.ledger.temps
-      if run.ledger.removals == 1:
-        check run.ledger.gitRunsAtRemoval == @[run.ledger.gitRuns]
-      check indexBytes(dir) == indexBefore
-      check hostLitter().len == 0
-    # The cases cover every outcome the indicator can meet.
-    check cioComputed in kinds
-    check cioCannotCompute in kinds
-    check cioNoContentId in kinds
-    check cioFailed in kinds
-    # W, H and S really are three computations.
-    let ids = [resumable(repo, workingTreeState(), caGitTreeSha1).result.id,
-               resumable(repo, commitState("HEAD"), caGitTreeSha1).result.id,
-               resumable(repo, indexState(), caGitTreeSha1).result.id]
-    check ids[0] != ids[1] and ids[1] != ids[2] and ids[0] != ids[2]
-
-  test "a runner that answers inside the call still gives one answer":
-    ## A host may deliver a reply synchronously (a cached answer, a launch
-    ## error reported inline). `runResumable` must neither re-enter the
-    ## attempt nor lose the reply, and with every reply inline it finishes
-    ## inside the call.
-    let repo = newRepo()
-    put(repo, "a.txt", "a\n")
-    commitAll(repo)
-    let native = host   # a local: a gcsafe closure cannot read a GC'd global
-    let inline = asyncContentIdHost(native,
-      proc(call: GitCall; done: proc(reply: GitReply) {.closure, gcsafe.})
-          {.closure, gcsafe.} =
-        done(native.git(call)))
-    var answers = 0
-    var got: ContentIdResult
-    runResumable(inline,
-      proc(h: ContentIdHost): ContentIdResult =
-        computeContentId(h, repo, workingTreeState(), caGitTreeSha1),
-      proc(value: ContentIdResult) =
-        inc answers
-        got = value)
-    check answers == 1
-    check sameResult(got, computeContentId(host, repo, workingTreeState(),
-                                           caGitTreeSha1))
-    check hostLitter().len == 0
-
-  test "a computation that needs no git finishes inside the call":
-    var answers = 0
-    let deferred = DeferredGit()
-    runResumable(deferredHost(host, deferred),
-      proc(h: ContentIdHost): ContentIdResult =
-        computeContentId(h, suiteDir, workingTreeState(), caGitTreeSha1,
-                         ["/absolute"]),
-      proc(value: ContentIdResult) =
-        inc answers
-        check value.outcome == cioFailed)
-    check answers == 1
-    check deferred.queue.len == 0
-
-  test "a non-deterministic computation ends in a failure, not a hang":
-    ## Replay is only sound for a deterministic computation. One that asks a
-    ## DIFFERENT git command on its second attempt must be told so, and must
-    ## finish — a hang would freeze the indicator forever.
-    var attempts = 0
-    var answers = 0
-    var last: GitReply
-    let deferred = DeferredGit()
-    runResumable(deferredHost(host, deferred),
-      proc(h: ContentIdHost): GitReply =
-        inc attempts
-        h.git(GitCall(argv: @["git", "--version", "--attempt-" & $attempts],
-                      cwd: suiteDir)),
-      proc(value: GitReply) =
-        inc answers
-        last = value)
-    check answers == 0
-    check deferred.queue.len == 1
-    pump(deferred, host)
-    check answers == 1
-    check attempts == 2
-    check last.exitCode < 0
-    check "non-deterministic" in last.stderr
-
-  test "a late or repeated reply is ignored":
-    var answers = 0
-    var saved: seq[proc(reply: GitReply) {.closure, gcsafe.}]
-    let capturing = asyncContentIdHost(host,
-      proc(call: GitCall; done: proc(reply: GitReply) {.closure, gcsafe.})
-          {.closure, gcsafe.} =
-        saved.add done)
-    runResumable(capturing,
-      proc(h: ContentIdHost): int =
-        h.git(GitCall(argv: @["git", "--version"], cwd: suiteDir)).exitCode,
-      proc(value: int) =
-        inc answers
-        check value == 0)
-    check saved.len == 1
-    saved[0](GitReply(exitCode: 0, complete: true))
-    saved[0](GitReply(exitCode: 7, complete: true))
-    check answers == 1
-
-  test "a manifest's blobs are one operation: the attempts do not grow with the tree":
-    ## Journaled one `git cat-file` at a time, a manifest over F files would
-    ## re-run the recipe F times, each re-reading every blob before it — main-
-    ## thread work quadratic in the tree (measured: 48 s and 326 ms tasks
-    ## over 400 files under node). The blobs are one journaled operation
-    ## instead, so a tree of 3 files and one of 60 take the same number of
-    ## attempts, and every blob is still read exactly once, by real git.
-    proc attemptsFor(repo: string; state: ContentState):
-        tuple[attempts: int; run: ResumableRun] =
-      let ledger = HostLedger()
-      let files = ledgerHost(ledger)
-      let deferred = DeferredGit()
-      var attempts = 0
-      var got: ContentIdResult
-      var answers = 0
-      runResumable(deferredHost(files, deferred),
-        proc(h: ContentIdHost): ContentIdResult =
-          inc attempts
-          computeContentId(h, repo, state, caManifestV1Sha256),
-        proc(value: ContentIdResult) =
-          inc answers
-          got = value)
-      pump(deferred, files)
-      check answers == 1
-      result.attempts = attempts
-      result.run = ResumableRun(result: got, ledger: ledger,
-                                deliveries: deferred.delivered)
-
-    let small = newRepo()
-    for i in 0 ..< 3:
-      put(small, "f" & $i & ".txt", "small " & $i & "\n")
-    commitAll(small)
-    let large = newRepo()
-    for i in 0 ..< 60:
-      put(large, "dir" & $(i mod 4) & "/f" & $i & ".txt", "large " & $i & "\n")
-    commitAll(large)
-    put(large, "dir0/f0.txt", "edited\n")
-
-    for state in [workingTreeState(), commitState("HEAD")]:
-      checkpoint $state.kind
-      let a = attemptsFor(small, state)
-      let b = attemptsFor(large, state)
-      check sameResult(a.run.result, computeContentId(host, small, state,
-                                                      caManifestV1Sha256))
-      check sameResult(b.run.result, computeContentId(host, large, state,
-                                                      caManifestV1Sha256))
-      check b.run.result.outcome == cioComputed
-      check a.attempts == b.attempts
-      # Each blob read once: 60 of them, plus the recipe's own calls, all
-      # delivered by the deferred runner and run once by the real git.
-      check b.run.ledger.gitRuns == b.run.deliveries
-      check b.run.deliveries - a.run.deliveries == 60 - 3
-      check b.run.ledger.removals == b.run.ledger.temps
-      check hostLitter().len == 0
-
-  test "a manifest whose every blob answers inline gives the synchronous answer":
-    ## The blob reader handles a reply delivered inside the call in a loop,
-    ## not by recursion, so the stack does not grow with the tree.
-    let repo = newRepo()
-    for i in 0 ..< 500:
-      put(repo, "many/f" & $i & ".txt", $i & "\n")
-    commitAll(repo)
-    let native = host
-    let inline = asyncContentIdHost(native,
-      proc(call: GitCall; done: proc(reply: GitReply) {.closure, gcsafe.})
-          {.closure, gcsafe.} =
-        done(native.git(call)))
-    var answers = 0
-    var got: ContentIdResult
-    runResumable(inline,
-      proc(h: ContentIdHost): ContentIdResult =
-        computeContentId(h, repo, commitState("HEAD"), caManifestV1Sha256),
-      proc(value: ContentIdResult) =
-        inc answers
-        got = value)
-    check answers == 1
-    check got.outcome == cioComputed
-    check sameResult(got, computeContentId(host, repo, commitState("HEAD"),
-                                           caManifestV1Sha256))
-
-  test "a blob that cannot be read fails the manifest, as the synchronous loop does":
-    ## The driver folds each reply with the recipe's own `stepOf`, so a
-    ## failed `git cat-file` is the same failure on both paths, and the
-    ## computation finishes rather than waiting.
+  test "a blob that cannot be read fails the manifest":
+    ## Each `git cat-file` reply is folded with the recipe's own `stepOf`, so a
+    ## failed blob read is a failure that names git's diagnostic — never a
+    ## digest of an empty blob.
     let repo = newRepo()
     put(repo, "a.txt", "a\n")
     put(repo, "b.txt", "b\n")
@@ -1165,22 +1002,28 @@ suite "runResumable (the recipe over an asynchronous git)":
     var syncHost = host
     syncHost.git = proc(call: GitCall): GitReply {.closure, gcsafe.} =
       {.cast(gcsafe).}: failingBlobs(call)
-    let expected = computeContentId(syncHost, repo, commitState("HEAD"),
-                                    caManifestV1Sha256)
-    check expected.outcome == cioFailed
-    check "planted" in expected.reason
-    let deferred = DeferredGit()
-    var answers = 0
-    var got: ContentIdResult
-    runResumable(deferredHost(host, deferred),
-      proc(h: ContentIdHost): ContentIdResult =
-        computeContentId(h, repo, commitState("HEAD"), caManifestV1Sha256),
-      proc(value: ContentIdResult) =
-        inc answers
-        got = value)
-    pump(deferred, syncHost)
-    check answers == 1
-    check sameResult(got, expected)
+    let failed = computeContentId(syncHost, repo, commitState("HEAD"),
+                                  caManifestV1Sha256)
+    check failed.outcome == cioFailed
+    check "planted" in failed.reason
     check hostLitter().len == 0
+
+  when defined(posix):
+    test "the directories are the user's alone, under any umask":
+      let repo = newRepo()
+      put(repo, "a.txt", "a\n")
+      commitAll(repo)
+      var own = ownSettings(["status"])
+      while own.next.more: own.told(askNativeGit(repo, own.next.line))
+      let hosted = nativeContentIdHost()
+      let mask = umask(0o022)
+      let temporary = hosted.makeTempDir()
+      let made = hosted.makeOwnDirectory(own)
+      discard umask(mask)
+      check temporary.ok and made.problem == ""
+      for directory in [temporary.path, made.directory]:
+        checkpoint(directory)
+        check getFilePermissions(directory) == {fpUserRead, fpUserWrite, fpUserExec}
+        hosted.removeDir(directory)
 
 removeDir(suiteDir)

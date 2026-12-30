@@ -8,12 +8,11 @@
 # PATH is not checked out next to this repo.
 #
 # CodeTracer is built inside a multi-repo workspace: `<workspace>/codetracer`
-# sits next to `<workspace>/isonim`, `<workspace>/io-mon`, ... and both build
-# drivers reach across by relative path:
+# sits next to `<workspace>/isonim`, `<workspace>/io-mon`, ... and the build
+# reaches across by relative path:
 #
-#   * Nim   -- `src/Tuprules.tup:72-88` passes `--path:$(ROOT)/../<sibling>/src`
-#              unconditionally, and `config.nims` adds the same directories
-#              through `addPathIfDir`.
+#   * Nim   -- `config.nims` adds `../<sibling>/src` through `addPathIfDir`,
+#              which is silent on a directory that is not there.
 #   * Cargo -- `src/db-backend/Cargo.toml` declares `path = "../../../
 #              codetracer-trace-format/<crate>"` dependencies.
 #   * cc    -- `src/db-backend/build.rs` compiles the Nim MCR emulator out of
@@ -72,10 +71,10 @@ workspace_root="$(cd "$repo_root/.." && pwd)"
 #
 # `workspace_root` is the checkout's PARENT, and that is not an accident this
 # script could route around: `config.nims` (`repoRoot.parentDir()`),
-# `src/Tuprules.tup` (`$(ROOT)/../<sibling>`), `src/db-backend/Cargo.toml`
+# `src/db-backend/Cargo.toml`
 # (`path = "../../../..."`), `build.rs` and `.envrc` all reach siblings by the
 # same relative path. The parent directory of a checkout IS the workspace root,
-# for four independent resolvers, and only one of them reads anything this
+# for independent resolvers, and only one of them reads anything this
 # script could set.
 #
 # So a `git worktree` has to be created BESIDE the sibling repos -- directly
@@ -172,35 +171,31 @@ sibling_remote_org="${CODETRACER_SIBLING_REMOTE_ORG:-https://github.com/metacraf
 # them as packages, so `ci/repro-lock-build-input-siblings.sh` lists them and
 # the action clones them -- and src/ imports all three (see their rows). Being
 # lock-declared does not make a sibling required: this tier is what a
-# `build-once` build cannot compile without, and theirs are other targets'
-# needs (the advisory paragraph below).
+# `build-once` build cannot compile without. For isonim-gpui and nim-termctl
+# that is other targets' needs (the advisory paragraph below); nim-pty became
+# required on 2026-11-08 (its paragraph below).
 #
 # `runquota` was added to that tier after issue #641. `src/ct/codetracer.nim`
 # imports `../ct_test/ct_test`, which reaches `src/ct_test/process_exec.nim` ->
 # `import runquota_process`, so every `ct` build needs it somehow.
 #
-# The two build drivers get it from different places, and that is the whole
-# reason this entry is worded the way it is:
+# The Nim search path gets it from two places, and that is the whole reason
+# this entry is worded the way it is:
 #
-#   * tup (the Linux default) takes its Nim search path from
-#     `src/Tuprules.tup`'s NIM_REPO_PATH_FLAGS, whose runquota entries are
-#     `$(ROOT)/../runquota/...`. Tup also sanitizes the environment down to that
-#     file's `export` list, which does NOT name RUNQUOTA_SRC. On this driver the
-#     sibling checkout is the ONLY way in.
-#   * reprobuild (Darwin/Windows, opt-in on Linux) resolves runquota as a nix
-#     flake input, with RUNQUOTA_SRC as its repo-path alias (`repro.nim`'s
-#     CodeTracerNixSiblingInputs / CodeTracerRepoEnvAliases). This driver does
-#     not strictly need a checkout at all.
+#   * the sibling checkout: `config.nims` reaches `../runquota/libs/runquota_*/src`
+#     by relative path;
+#   * reprobuild resolves runquota as a nix flake input, with RUNQUOTA_SRC as its
+#     repo-path alias (`repro.nim`'s CodeTracerNixSiblingInputs /
+#     CodeTracerRepoEnvAliases), which does not strictly need a checkout.
 #
-# The override column is nonetheless left EMPTY, i.e. the checkout is required
-# on both drivers. Honouring RUNQUOTA_SRC here would make this check pass on the
-# strength of a variable tup strips, and hand the tup lane back precisely the
-# `cannot open file: runquota_process` that this entry exists to pre-empt --
-# a false green on the one driver that actually needed the warning. Requiring
-# the checkout keeps ONE workspace-completeness rule that holds on every driver,
-# which is also how every other `--path` sibling in NIM_REPO_PATH_FLAGS is
-# handled. The cost is that a reprobuild-only build now wants a checkout it
-# could have done without; CODETRACER_SKIP_SIBLING_CHECK=1 is the escape hatch.
+# The override column is nonetheless left EMPTY, i.e. the checkout is required.
+# Honouring RUNQUOTA_SRC here would make this check pass for a tree with no
+# checkout, on the strength of a variable that reaches the compiler only when
+# the build's environment carries it, and would hand back precisely the
+# `cannot open file: runquota_process` that this entry exists to pre-empt. Requiring the checkout keeps ONE workspace-completeness rule, which
+# is also how every other relative-path sibling is handled. The cost is that a
+# build that resolves runquota from the flake wants a checkout it could have
+# done without; CODETRACER_SKIP_SIBLING_CHECK=1 is the escape hatch.
 #
 # All four jobs that reach `just build-once` (visual-replay-regression-gate,
 # test-ui-tests, viewmodel-tests, cross-process-linux) provision it in
@@ -219,39 +214,55 @@ sibling_remote_org="${CODETRACER_SIBLING_REMOTE_ORG:-https://github.com/metacraf
 # read-file capture in the runner that `ct test` IS, and gates only the LIVE
 # capture -- at run time, on the interpose shim being locatable -- never the
 # compile. A tree without io-mon passed this preflight as "5 optional sibling
-# repo(s) are missing ... The build continues" and then died in tup on
+# repo(s) are missing ... The build continues" and then died in the compile on
 # `cannot open file: io_mon/depfile`.
 #
 # Their override columns are EMPTY for the same reason as runquota's: the dev
 # shell seeds IO_MON_SRC / NIM_STACKABLE_HOOKS_SRC from flake inputs
-# (nix/shells/main.nix), but `src/Tuprules.tup` exports neither, so under tup
-# the repo-root `config.nims` sees only the `../io-mon` / `../nim-stackable-hooks`
-# sibling checkouts. Honouring the variables here is exactly how the issue's
-# failing tree got its green preflight.
+# (nix/shells/main.nix), and `config.nims` reads them, but only a build whose
+# environment carries them sees them; the `../io-mon` / `../nim-stackable-hooks`
+# sibling checkouts are what every build sees. Honouring the variables here is
+# exactly how the issue's failing tree got its green preflight.
+#
+# `nim-pty` joined that tier on 2026-11-08 (codetracer-pm issue
+# 2026-11-08-ct-core-imports-nim-pty-which-the-sibling-check-calls-optional).
+# It used to be advisory, as a TUI-only dependency, and stopped being one with
+# 4e856d570 ("a shell session any front-end can drive"):
+# `src/common/shell_session.nim` imports `nim_pty`, and the desktop runs that
+# session behind its main process as `ct shell-session`
+# (src/ct/codetracer.nim -> shell_session_command -> ../common/shell_session,
+# CodeTracer-Shell.md §7.2). So every `ct` build compiles it, on every
+# platform: the import sits under `when not defined(js)` only, and nim-pty
+# carries a Windows backend. A tree without nim-pty passed this preflight as
+# advisory and then died in `Build the codetracer-desktop core` on
+# `shell_session.nim(40, 8) Error: cannot open file: nim_pty`. Its override
+# column is empty because no override exists: `config.nims` reaches it only as
+# `../nim-pty/src`.
 #
 # Everything else the source references across a relative path goes in the
 # advisory tier: a warning naming the module that will fail to resolve, and a
-# zero exit. `isonim-gpui` / `nim-termctl` / `nim-pty` are on
-# `src/Tuprules.tup`'s `--path` list and are imported, but only by the GPUI and
+# zero exit. `isonim-gpui` / `nim-termctl` are on
+# `config.nims`'s search path and are imported, but only by the GPUI and
 # TUI frontends and their tests (`just build-gpui`, `just build-tui`,
 # `just test-tui`), which `build-once` does not compile: no file in the import
 # closure of its targets (src/ct/{codetracer,db_backend_record}.nim,
 # src/ct_test/ct_test.nim, the src/frontend/{index,subwindow,ui_js}.nim JS
-# bundles and the two src/frontend/tests JS tests) reaches any of them.
+# bundles and the two src/frontend/tests JS tests) reaches either of them.
 # Note isonim-tui's umbrella imports nim_termctl, but `build-once` reaches
 # only `isonim_tui/text/width`, which does not. `just test`'s plat37 shim gate
 # (`ci/test/plat37-shim-gate-test.sh`) reads `${ISONIM_GPUI:-../isonim-gpui}/tools`
 # and refuses by name on its own when that is absent, so it needs no tier here.
-# `nim-shm-queue` / `nim-shm-gset` are on `config.nims`'s search path for
-# io-mon's CAPTURE half (`io_mon/writer`, `io_mon/fs_snoop`, and so the
-# `io_mon` umbrella), which nothing in this repo imports: the closure of
-# `io_mon/depfile` (types, capabilities, codec, encode, reader, render,
-# shim_discovery, paths) reaches neither library. Measured 2026-10-31: `nim
-# check` of io_mon_capture.nim with --skipParentCfg and ONLY io-mon (6fccd929)
-# and nim-stackable-hooks (059c549) on the path exits 0; drop either one and it
-# fails on that repo's module. They stay advisory so a workspace that carries
-# them keeps its `--path`, and so a future import of the umbrella is warned
-# about by name.
+# `nim-shm-gset` is on `config.nims`'s search path for io-mon's CAPTURE half
+# (`io_mon/writer`, `io_mon/fs_snoop`, and so the `io_mon` umbrella), which
+# nothing in this repo imports: the closure of `io_mon/depfile` (types,
+# capabilities, codec, encode, reader, render, shim_discovery, paths) does not
+# reach it. Measured 2026-10-31: `nim check` of io_mon_capture.nim with
+# --skipParentCfg and ONLY io-mon (6fccd929) and nim-stackable-hooks (059c549)
+# on the path exits 0; drop either one and it fails on that repo's module. It
+# stays advisory so a workspace that carries it keeps its `--path`, and so a
+# future import of the umbrella is warned about by name. nim-shm-queue is in
+# neither tier: io-mon no longer uses it (io-mon 34306f1) and nothing here
+# imports `shm_queue` (ci/test/no-nim-shm-queue-test.sh).
 #
 # CODETRACER_STRICT_SIBLING_CHECK=1 promotes the advisory tier to required,
 # for a lane that means to assert a complete workspace.
@@ -259,20 +270,20 @@ sibling_remote_org="${CODETRACER_SIBLING_REMOTE_ORG:-https://github.com/metacraf
 required_siblings=(
 	'isonim|src/isonim.nim|ISONIM_SRC|the reactive UI framework the whole renderer is written against — hundreds of `import isonim/...` sites across the frontend; count them with: grep -rl "import isonim/" --include=*.nim src | wc -l . Also the source `build-tailwind.sh` extracts utility classes from'
 	'nim-agents|src/nim_agents.nim||`import nim_agents` in src/frontend/viewmodel/agent_service.nim and the agentic-session UI'
-	"nim-agent-harbor|src/nim_agent_harbor.nim||the session/worktree backend nim_agents is written against; passed unconditionally by src/Tuprules.tup:80"
-	"nim-acp|src||the Agent Client Protocol bindings src/Tuprules.tup:79 puts on the Nim search path"
-	"nim-everywhere|src||the patched Nim 2.x distribution src/Tuprules.tup:78 puts on the Nim search path"
+	"nim-agent-harbor|src/nim_agent_harbor.nim||the session/worktree backend nim_agents is written against; on the Nim search path (config.nims)"
+	"nim-acp|src||the Agent Client Protocol bindings config.nims puts on the Nim search path"
+	"nim-everywhere|src||the patched Nim 2.x distribution config.nims puts on the Nim search path"
 	'isonim-tui|src/isonim_tui/text/width.nim|ISONIM_TUI_SRC|`import isonim_tui/text/width` -- the grapheme segmenter -- in src/frontend/viewmodel/editor/{selection,selection_ops,wrap}.nim, so every editor-model build and the editor import-closure gate need it'
 	'codetracer-trace-format-nim|src/codetracer_ct_print_lib.nim|CODETRACER_TRACE_FORMAT_NIM_SRC|`ct print` (src/ct/cli/print_trace.nim) imports codetracer_trace_writer/* and codetracer_ct_print_lib'
 	'codetracer-trace-format|codetracer_trace_types/Cargo.toml||every `path = "../../../codetracer-trace-format/..."` dependency in src/db-backend/Cargo.toml resolves through it (grep -c that path in the manifest for how many); cargo cannot even parse the manifest without them'
 	'codetracer-native-recorder|ct_emulator/src/ct_emulator/emulator_wasm_api.nim|CT_CODETRACER_NATIVE_RECORDER_SIBLING|src/db-backend/build.rs compiles the Nim MCR emulator from ct_emulator/ and links it as lib${CT_MCR_EMULATOR_LINK_NAME}.so; without it the db-backend link fails with 81 undefined `mcr*` symbols'
 	# Override column deliberately empty -- see the RUNQUOTA_SRC discussion in
-	# the tier notes above. Accepting the env var here would green this check on
-	# the tup driver, which strips it.
-	'runquota|libs/runquota_process/src/runquota_process.nim||`import runquota_process` in src/ct_test/process_exec.nim, reached from EVERY `ct` build via src/ct/codetracer.nim -> ../ct_test/ct_test; src/Tuprules.tup puts libs/runquota_*/src on the Nim search path'
-	# The override IS honoured here, unlike runquota's: src/Tuprules.tup exports
-	# TEST_CERTIFICATES_TOOLS_SRC, so the tup driver sees it too, and the dev
-	# shell seeds it from the pinned flake input (nix/shells/main.nix).
+	# the tier notes above. Accepting the env var here would green this check
+	# on a variable the build's environment may not carry.
+	'runquota|libs/runquota_process/src/runquota_process.nim||`import runquota_process` in src/ct_test/process_exec.nim, reached from EVERY `ct` build via src/ct/codetracer.nim -> ../ct_test/ct_test; config.nims puts libs/runquota_*/src on the Nim search path'
+	# The override IS honoured here, unlike runquota's: the dev shell seeds
+	# TEST_CERTIFICATES_TOOLS_SRC from the pinned flake input
+	# (nix/shells/main.nix).
 	'test-certificates-tools|src/test_certificates.nim|TEST_CERTIFICATES_TOOLS_SRC|`ct` links the test-certificate reference library (`test_certificates/*`) in src/ct_test/certificate_local_store.nim and certificate_store_roots_native.nim, reached from EVERY `ct` build via src/ct/codetracer.nim -> ../ct_test/ct_test'
 	# Probe the FORMAT module, not the `io_mon` umbrella -- the umbrella is a
 	# false green. Nothing in this repo imports `io_mon`: the only io-mon
@@ -292,24 +303,29 @@ required_siblings=(
 	# imports turns that into a refusal, by name, before any compile.
 	#
 	# Override columns deliberately empty -- see the io-mon paragraph in the
-	# tier notes above: tup strips IO_MON_SRC / NIM_STACKABLE_HOOKS_SRC.
+	# tier notes above: a build's environment may not carry IO_MON_SRC / NIM_STACKABLE_HOOKS_SRC.
 	'io-mon|src/io_mon/depfile.nim||`import io_mon/depfile` in src/ct_test/incremental/io_mon_capture.nim:83, reached from EVERY `ct` build via src/ct/codetracer.nim -> ../ct_test/incremental_cli -> incremental/io_mon_capture; config.nims puts ../io-mon/src on the Nim search path'
 	# Probe the module imported, for the same reason as io-mon's row.
 	'nim-stackable-hooks|src/stackable_hooks/propagation.nim||`import stackable_hooks/propagation` in src/ct_test/incremental/io_mon_capture.nim:91, reached from EVERY `ct` build by the same chain as io-mon; config.nims puts ../nim-stackable-hooks/src on the Nim search path'
+	# Override column empty because none exists -- see the nim-pty paragraph in
+	# the tier notes above.
+	'nim-pty|src/nim_pty.nim||`import nim_pty` in src/common/shell_session.nim, reached from EVERY `ct` build via src/ct/codetracer.nim -> shell_session_command (`ct shell-session`); the TUI tests (test_terminal_driver_start.nim, test_focus_reporting.nim) and src/frontend/tui/benchmarks/tui_benchmarks.nim import it too. config.nims puts ../nim-pty/src on the Nim search path'
 )
 
 advisory_siblings=(
 	# Not in `ct`'s import closure (see the tier notes above): only io-mon's
 	# capture half -- `io_mon/writer`, `io_mon/fs_snoop`, the `io_mon` umbrella
-	# -- imports them, and nothing in this repo imports that half.
-	"nim-shm-queue|src/shm_queue.nim|SHM_QUEUE_SRC|io-mon's capture half (\`io_mon/writer\`, the \`io_mon\` umbrella) imports \`shm_queue\`; \`ct\`'s \`io_mon/depfile\` closure does not, so this matters only to code that imports that half"
+	# -- imports it, and nothing in this repo imports that half.
 	"nim-shm-gset|src/shm_gset.nim|SHM_GSET_SRC|io-mon's capture half (\`io_mon/writer\`, \`io_mon/fs_snoop\`) imports \`shm_gset/transport\` (the symptom config.nims documents); \`ct\`'s \`io_mon/depfile\` closure does not"
 	# Not in `build-once`'s import closure either: only the GPUI/TUI frontends
 	# and their tests import these (see the tier notes above). Probe a module
 	# file, so a checkout that is only an empty `src` is not a pass.
 	'isonim-gpui|src/isonim_gpui/renderer.nim||`import isonim_gpui/...` in src/frontend/gpui/main.nim and the rest of src/frontend/gpui/, and in src/frontend/view_vocabulary/gpui_binding.nim, so `just build-gpui` needs it; `just test-plat37-shim-gate` reads its tools/ and refuses without it'
 	"nim-termctl|src/nim_termctl.nim||\`import nim_termctl\` in src/frontend/tui/host/terminal_driver.nim and resize.nim (and isonim-tui's \`isonim_tui\` umbrella), so \`just build-tui\` needs it"
-	'nim-pty|src/nim_pty.nim||`import nim_pty` in src/frontend/tui/tests/test_terminal_driver_start.nim, test_focus_reporting.nim and src/frontend/tui/benchmarks/tui_benchmarks.nim, so `just test-tui` and `just build-tui-benchmarks` need it'
+	# Not in `build-once`'s import closure: only StoryBook's component bundle
+	# imports it. It is not declared in repro.nim yet, so the lock-provisioned
+	# CI checkouts do not carry it.
+	'nim-agents-isonim-viewmodels|src/nim_agents_isonim_viewmodels/agent_harbor/fleet_vm.nim||`import nim_agents_isonim_viewmodels/agent_harbor/...` in src/frontend/storybook_components.nim (the Agent Harbor stories), so `just build-storybook-components` and `just storybook-build` need it'
 )
 
 if [ -n "${CODETRACER_STRICT_SIBLING_CHECK:-}" ]; then
@@ -484,7 +500,7 @@ EOF
 A checkout of this repo -- INCLUDING A WORKTREE -- must sit directly under the
 workspace root, beside the sibling repos. The parent directory of a checkout is
 the workspace root by definition for four independent resolvers, none of which
-can be redirected per-worktree: Nim (\`config.nims\`, \`src/Tuprules.tup\`), Cargo
+can be redirected per-worktree: Nim (\`config.nims\`), Cargo
 (\`src/db-backend/Cargo.toml\` path dependencies), cc (\`src/db-backend/build.rs\`)
 and direnv (\`.envrc\`). Moving the worktree is the only thing that fixes all four.
 
@@ -599,13 +615,18 @@ if [ -f "$devshell_guard" ]; then
 		# the delegate's single exit code to mean the same thing forever.
 		uninit_submodules=0
 		if command -v git >/dev/null 2>&1; then
-			# `grep -c` PRINTS 0 and EXITS 1 when nothing matches -- the same
-			# trap ci/test/renderer-pane-parity.sh's `in_bundle` documents. Under
-			# this file's `set -euo pipefail` (line 62) `pipefail` propagates that
-			# 1 out of the pipeline and `-e` then kills the SCRIPT, at an
-			# assignment, before a single line of the report below is printed.
+			# The count must never kill this script. It used to be
+			# `submodule status | grep -c '^-'`, and `grep -c` PRINTS 0 and EXITS
+			# 1 when nothing matches -- the same trap
+			# ci/test/renderer-pane-parity.sh's `in_bundle` documents. Under this
+			# file's `set -euo pipefail` (line 62) `pipefail` propagated that 1
+			# out of the pipeline and `-e` then killed the SCRIPT, at an
+			# assignment, before a single line of the report below was printed.
+			# The shared count (`ct_uninit_build_submodules`) prints a number and
+			# exits 0 either way; the `|| true` and the empty-capture default
+			# below stay as the belt.
 			#
-			# That is not a hypothetical. It took out `launcher-recorder-e2e
+			# That was not a hypothetical. It took out `launcher-recorder-e2e
 			# (desktop edge)`: every arm reported only
 			#
 			#   bash scripts/build-once.sh
@@ -619,9 +640,10 @@ if [ -f "$devshell_guard" ]; then
 			# a guard that goes silent exactly when the thing it guards is
 			# healthy, while some OTHER precondition is the real failure.
 			#
-			# Capture, then default only if the capture is genuinely empty; a
-			# trailing `|| echo 0` would emit "0\n0" and break the comparison.
-			uninit_submodules="$(git -C "$repo_root" submodule status 2>/dev/null | grep -c '^-' | tr -d ' ')" || true
+			# Every submodule the build needs (scripts/lib/uninit-submodules.sh).
+			# shellcheck source=scripts/lib/uninit-submodules.sh
+			. "$(dirname "${BASH_SOURCE[0]}")/lib/uninit-submodules.sh"
+			uninit_submodules="$(ct_uninit_build_submodules "$repo_root")" || true
 			[ -n "$uninit_submodules" ] || uninit_submodules=0
 		fi
 		if [ "${uninit_submodules:-0}" -gt 0 ]; then

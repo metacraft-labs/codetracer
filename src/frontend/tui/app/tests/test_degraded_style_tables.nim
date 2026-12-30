@@ -55,6 +55,7 @@
 ## `programResult` goes to 1.
 
 import std/[strutils, tables, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import ../theme/colour_math
 import ../theme/degradation
@@ -65,7 +66,19 @@ import ../views/styled_row
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count, and inside a `const` block the
 # declaration is invisible to it.
-const ExpectedAssertions = 3733
+const ExpectedAssertions = 3789
+  ## +32 on 2026-12-29, computed from the change on 2026-12-03 (confirm by
+  ## running): the role `srEditorWhitespace` (`editor.renderWhitespace`) and
+  ## its per-tier and per-palette sweep (+28), its two-glyph mapping row, and
+  ## its three named merges.
+  ## -28 on 2026-11-30, measured: the role `srTabBarFocused` was removed
+  ## (only the focused pane's active tab shows the focus now), and its
+  ## per-tier and per-palette sweep with it.
+  ## +26 on 2026-11-09, measured: `ffec0f79a` added the role
+  ## `srGutterBreakpointHint` (swept per tier and per palette) and the
+  ## tracepoint glyph `◉` (`grBreakpointTracepoint`, new to the ASCII table).
+  ## +2 on 2026-10-29 (PLAT-61): the Shell pane's four gutter roles, of which
+  ## one glyph (`◌`) is new to the ASCII table, swept per tier.
   ## +32 on 2026-10-25 (PLAT-70 Part C): two more roles, swept per tier.
   ## PLAT-51: 3387 -> 3389, measured: the ASCII fallback table grew by the
   ## current-line and inspection triangles, the role table traded the `[MOD]`
@@ -84,7 +97,14 @@ const
   AllModes = [dmDark, dmLight]
   AllPalettes = [pkDesign, pkTerminal]
 
-  ExpectedRoleCount = 138
+  ExpectedRoleCount = 140
+    ## 2026-12-29: +1, the rendered-whitespace glyphs' role
+    ## (`srEditorWhitespace`, `editor.renderWhitespace`).
+    ## 2026-11-30: -1, the focused pane's strip ground (`srTabBarFocused`):
+    ## the focused strip is now on an unfocused strip's ground, and only its
+    ## active tab (`srTabActiveFocused`) shows the focus.
+    ## 2026-11-09: +1, the editor's inline breakpoint hint
+    ## (`srGutterBreakpointHint`, group `dgGutter`, `ffec0f79a`).
     ## PLAT-70 Part C: +2, the find highlights (`srSurfaceFindMatch`,
     ## `srSurfaceFindMatchCurrent`, group `dgSurface`).
     ## PLAT-70 Part H: +6, a scrollbar's parts (`srScrollbarTrack`,
@@ -116,7 +136,9 @@ const
   ExpectedGroupCount = 22
     ## PLAT-70 Part H: +1, `dgScrollbar`.
     ## PLAT-52: `dgScrubber`.
-  ExpectedMergeCount = 22
+  ExpectedMergeCount = 28
+    ## 2026-12-29: + rendered whitespace with syntax-plain, -identifier and
+    ## -variable, the three inks it shares on a monochrome rung.
     ## PLAT-51: + (chrome-text, editor-text), the omnibox's editor foreground.
     ## `degradation.PermittedMerges`'s size, asserted so a second merge cannot
     ## be added without the number moving in a diff a reviewer reads.
@@ -191,9 +213,9 @@ proc sampleScreen(width, height: int;
   var model = newShellModel(width, height,
                             notification = "capability negotiation")
   # (PLAT-51: the Timeline bar filled here was removed with the pane; the
-  # header's tick counters are the second painted model.)
-  model.header.tick = 120
-  model.header.totalTicks = 400
+  # status line's location is the second painted model since the session
+  # header went, 2026-11-29.)
+  model.status.location = "/tmp/main.py:12#120"
   model.callStack = initCallStackModel(
     frames = @[StackFrame(name: "main", path: "/tmp/main.py", line: 12),
                StackFrame(name: "evaluate", path: "/tmp/main.py", line: 40)],
@@ -580,6 +602,11 @@ suite "CTUI-11 Tier 1: degraded style tables":
       if tee notin expected: expected.add tee
     checkpoint("chrome glyphs from the role table: " & $expected.len)
     ck expected.len <= mapped
+    # PLAT-61: the Shell pane's working mark `◌` (`~`) (83); 2026-11-09: the
+    # tracepoint glyph `◉` (`@`) `ffec0f79a` added (84); 2026-12-05: the
+    # Agent Harbor status marks `✗`, `■` and `⟳` that the progress pie
+    # replaced, dropped with their roles in `b95bb1e33` (81); 2026-12-29: the
+    # rendered-whitespace tab arrow `→` (`>`) (82).
     ck mapped == 82
     # A rune that is NOT chrome passes through unchanged, in both modes — the
     # rule that keeps a Python identifier or a recorded path out of the
@@ -660,7 +687,11 @@ suite "CTUI-11 Tier 1: degraded style tables":
     ck not text.contains("▏")
     ck not text.contains("▕")
     ck not text.contains("●")
-    ck text.contains("-")
+    # (This was `text.contains("-")` until 2026-11-29, and the only `-` on
+    # the screen was the removed session header's `trace: -`: no rule row has
+    # been drawn since PLAT-50. The status line's location, the screen's
+    # second painted model now, is what is read off the ASCII rows instead.)
+    ck text.contains("/tmp/main.py:12#120")
     ck text.contains("|")
 
     # EVERY ROW KEEPS ITS CELL COUNT. A substitution of a different width would
@@ -782,7 +813,7 @@ suite "CTUI-11 Tier 1: degraded style tables":
     for i in 0 ..< rows.len:
       ck rowText(truecolor[i]) == rowText(rows[i])
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

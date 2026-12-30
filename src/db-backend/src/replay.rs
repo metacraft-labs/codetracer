@@ -13,6 +13,20 @@ use crate::value::ValueRecordWithType;
 pub trait ReplaySession: std::fmt::Debug {
     fn load_location(&mut self, expr_loader: &mut ExprLoader) -> Result<Location, Box<dyn Error>>;
 
+    /// A watch on the CPU time of the worker process this session drives, for
+    /// a session that drives one (see `recreator_session::WorkerCpuWatch`).
+    fn cpu_watch(&self) -> Option<crate::recreator_session::WorkerCpuWatch> {
+        None
+    }
+
+    /// Wait for a motion of this replay while its worker is busy, past the
+    /// query timeout, even when the replay is a side one. A side replay's
+    /// queries give up at the timeout by default: a flow walk is better off
+    /// with a fresh worker than with one that stopped answering. A motion one
+    /// user request waits on (the flow value popup returning to a step's stop)
+    /// is not, on a loaded host. A no-op for a session without a worker.
+    fn set_waits_on_busy_motions(&mut self, _on: bool) {}
+
     /// Returns the C-level location from the last `load_location` call, if available.
     ///
     /// For sourcemapped languages (e.g. Nim compiled to C), this returns the
@@ -25,9 +39,29 @@ pub trait ReplaySession: std::fmt::Debug {
     fn load_events(&mut self) -> Result<Events, Box<dyn Error>>;
     fn step(&mut self, action: Action, forward: bool) -> Result<bool, Box<dyn Error>>;
 
+    /// The flag a DAP `pause` sets while a move runs (`None` between moves).
+    /// An engine whose moves traverse the recording checks it at its
+    /// cancellation points and stops where it got to; one that does not
+    /// keeps the default and runs every move to its end.
+    fn set_move_cancel(&mut self, _cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>) {}
+
     /// Whether this engine implements native instruction into/over motions
     /// in both directions. Source-only recordings retain their line fallback.
     fn supports_instruction_stepping(&mut self) -> bool {
+        false
+    }
+
+    /// Does a line breakpoint of this engine stop once per visit to its line?
+    ///
+    /// The materialized engine decides visits from the recording
+    /// (`MaterializedReplaySession::breakpoint_slot_fires_at`): one stop per
+    /// run of the line, and a loop's next iteration is a new run.  A
+    /// debugger-driven engine can resolve one source line to several
+    /// addresses and stop at each of them, so a caller that wants one hit per
+    /// visit steps past the line itself, which is right there and wrong here:
+    /// it would also step past every further iteration of a loop that never
+    /// leaves the line.
+    fn breakpoints_stop_once_per_visit(&self) -> bool {
         false
     }
 
@@ -92,6 +126,27 @@ pub trait ReplaySession: std::fmt::Debug {
         depth_limit: Option<usize>,
         lang: Lang,
     ) -> Result<ValueRecordWithType, Box<dyn Error>>;
+
+    /// `load_value`, loading at most `count_limit` elements of each collection
+    /// (`ValueRecordWithType::Sequence::len` then says how long a cut one
+    /// really is). A replay that cannot limit a load loads it whole.
+    fn load_value_limited(
+        &mut self,
+        expression: &str,
+        depth_limit: Option<usize>,
+        count_limit: Option<usize>,
+        lang: Lang,
+    ) -> Result<ValueRecordWithType, Box<dyn Error>> {
+        let _ = count_limit;
+        self.load_value(expression, depth_limit, lang)
+    }
+
+    /// The current stop's exact identity: a `replay_position` that
+    /// `jump_to_call` returns to from anywhere. `None` when the replay cannot
+    /// name its stops, or cannot return to them.
+    fn load_stop_position(&mut self) -> Option<String> {
+        None
+    }
 
     // assuming currently the replay is stopped in the right `call`(frame) for both trace kinds;
     //   and if rr: possibly near the return value
@@ -326,6 +381,14 @@ pub trait ReplaySession: std::fmt::Debug {
 
     fn current_step_id(&mut self) -> StepId;
 
+    /// The steps where Reverse Continue and Continue end when nothing stops
+    /// them: the step the recording opens on and its last source step.
+    /// `None` when the session doesn't know them (a recreated replay) or the
+    /// recording has no steps.
+    fn record_limits(&mut self) -> Option<(StepId, StepId)> {
+        None
+    }
+
     /// Enumerate the processes captured in this trace.
     ///
     /// Multi-process traces (fork / exec) record multiple processes; this
@@ -350,6 +413,15 @@ pub trait ReplaySession: std::fmt::Debug {
             command: "main".to_string(),
             replayed: true,
         }])
+    }
+
+    /// Returns true when querying process metadata would eagerly spawn
+    /// an out-of-process native replay worker that has not yet been
+    /// started. Multi-trace sessions use this to avoid launching N-1
+    /// idle native workers (`rr`/`mcr`) at session-open time before the
+    /// user activates those secondary traces.
+    fn has_unstarted_worker(&self) -> bool {
+        false
     }
 
     /// Downcast hook used by `Handler::origin_chain` to call into the

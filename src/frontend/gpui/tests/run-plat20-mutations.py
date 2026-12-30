@@ -67,9 +67,12 @@ HARNESS_DIR = Path(__file__).resolve().parent
 DOCK = "src/frontend/gpui/app/dock_projection.nim"
 SHELL = "src/frontend/gpui/app/shell.nim"
 LEAVES = "src/frontend/gpui/app/leaves.nim"
-EXTENT = "src/frontend/headless_app/extent_distribution.nim"
+EXTENT = "libs/ct-docking-layout/src/ct_docking_layout/extent_distribution.nim"
 UISEL = "src/ct/ui_selection.nim"
 UIDISP = "src/ct/launch/ui_dispatch.nim"
+MODEL = "libs/ct-docking-layout/src/ct_docking_layout/layout_model.nim"
+BINDING = "src/frontend/tui/app/layout/binding.nim"
+WGEOM = "src/frontend/gpui/window_geometry.nim"
 
 # --- the suites the arms are graded against ---------------------------------
 # §16c: these are NOT mutation subjects, and they are in TOUCHED anyway. A
@@ -80,7 +83,7 @@ SUITE_SPLIT = "src/frontend/gpui/tests/test_gpui_shell_split.nim"
 SUITE_CROSS = "src/frontend/tui/tests/test_cross_frontend_layout.nim"
 SUITE_UISEL = "src/ct/ui_selection_test.nim"
 
-TOUCHED = [DOCK, SHELL, LEAVES, EXTENT, UISEL, UIDISP,
+TOUCHED = [DOCK, SHELL, LEAVES, EXTENT, UISEL, UIDISP, MODEL, BINDING, WGEOM,
            SUITE_DOCK, SUITE_SPLIT, SUITE_CROSS, SUITE_UISEL]
 
 CONTROL_HASHES = HARNESS_DIR / "plat20-mutation-control.sha256"
@@ -251,8 +254,8 @@ ARMS = [
         "different questions, and only `classify` asks the second."),
 
     Arm("G8", UISEL,
-        '  AcceptedUiValues*: array[5, string] = ["electron", "gui", "gpui", "tui",\n                                         "webui"]',
-        '  AcceptedUiValues*: array[4, string] = ["electron", "gui", "tui",\n                                         "webui"]',
+        '  AcceptedUiValues*: array[6, string] = ["electron", "gui", "gpui", "tui",\n                                         "webui", "zgui"]',
+        '  AcceptedUiValues*: array[5, string] = ["electron", "gui", "tui",\n                                         "webui", "zgui"]',
         SUITE_UISEL,
         "`gpui` is ACCEPTED, and reaches its own component — PLAT-20",
         "  UiEnvVar* = \"CODETRACER_UI\"",
@@ -357,6 +360,86 @@ ARMS = [
         "measured to die against the same new case. They are not three arms "
         "because all three print the identical substituted failure text "
         "(`Check failed: found`), and §17a REFUSES a shared `because`."),
+
+    # ------------------------------------------------------------------
+    # RESIDUE 3, 2026-11-23: the dock's size is the MODEL's. Each arm puts
+    # one medium's private size back, or loses the size on its way through
+    # the model, and each is killed by the cross-front-end suite's
+    # dock-size cases.
+    # ------------------------------------------------------------------
+    Arm("G15", DOCK,
+        "  var share = docked[0].openSharePercent\n  for d in docked:\n    if d.open:\n      share = d.openSharePercent",
+        "  var share = DefaultDockOpenSharePercent",
+        SUITE_CROSS,
+        "one command sizes the open dock in the terminal, the window and the document",
+        "  let axis = if edge in {leLeft, leRight}: viewport.width",
+        "  let axis = if edge in {leLeft, leRight}: viewport.width  # ctl",
+        "THE DOCK DOCUMENT SIZES EVERY DOCK BY THE DEFAULT, ignoring the pane's "
+        "own share — the host-owned `dockExtent` this residue removed, "
+        "arriving as a constant instead of a viewport field."),
+
+    Arm("G16", MODEL,
+        # Re-aimed 2026-12-07: the control line reads the command's subject by id.
+        "    next.docked[at].openShare = share\n",
+        "    discard share\n",
+        SUITE_CROSS,
+        "one command sizes the open dock in the terminal, the window and the document",
+        "    let sizing = cmd.subjectId",
+        "    let sizing = cmd.subjectId  # ctl",
+        "`cmdSetDockShare` IS APPLIED AND STORES NOTHING: the outcome is "
+        "`loApplied`, so a caller logs an undo entry for a size no medium "
+        "draws."),
+
+    Arm("G17", MODEL,
+        '  if d.openShare > 0:\n    result["openShare"] = %d.openShare\n',
+        "",
+        SUITE_CROSS,
+        "the size survives a save and a restore, and an old document has none",
+        '  if d.besideBefore:\n    result["besideBefore"] = %true\n',
+        '  if d.besideBefore:  # ctl\n    result["besideBefore"] = %true\n',
+        "THE SIZE IS NOT PERSISTED: it holds for the session and is gone after "
+        "a restart, which is the difference between the model's size and a "
+        "front-end's."),
+
+    Arm("G18", BINDING,
+        "  let h = max(2, inner.height * sharePercent div 100)",
+        "  let h = max(2, inner.height * DockedOpenSharePercent div 100)",
+        SUITE_CROSS,
+        "one command sizes the open dock in the terminal, the window and the document",
+        "  let w = max(2, inner.width * sharePercent div 100)",
+        "  let w = max(2, inner.width * sharePercent div 100)  # ctl",
+        "THE TERMINAL CUTS ITS OPEN BAND FROM ITS OWN CONSTANT again, so a size "
+        "set in the window is not the size the terminal draws."),
+
+    Arm("G19", WGEOM,
+        "    let share = opened.get.openSharePercent",
+        "    let share = DockedOpenSharePercent",
+        SUITE_CROSS,
+        "one command sizes the open dock in the terminal, the window and the document",
+        "    if not band.isEmpty:\n      result.openDock = band",
+        "    if not band.isEmpty:  # ctl\n      result.openDock = band",
+        "THE GPUI WINDOW CUTS ITS OPEN BAND FROM ITS OWN CONSTANT again — the "
+        "same defect as G18, one medium over."),
+
+    Arm("G20", BINDING,
+        "  if b.layout.dockedIndex(b.focusRef) >= 0:\n    return b.dispatch(cmdSetDockShare(b.focusRef, percent))\n",
+        "",
+        SUITE_CROSS,
+        "the terminal's `:resize` sizes a focused docked pane, and the window draws that size",
+        "  let started = beginResize(b.layout, b.focusRef)",
+        "  let started = beginResize(b.layout, b.focusRef)  # ctl",
+        "`:resize` ON A DOCKED PANE IS REFUSED as a pane with no divider, so "
+        "the terminal has no way to set the size every medium draws."),
+
+    Arm("G21", MODEL,
+        '      d.openShare = clamp(entry["openShare"].getInt, MinDockSharePercent,\n                          MaxDockSharePercent)',
+        '      d.openShare = entry["openShare"].getInt',
+        SUITE_CROSS,
+        "the size is clamped, refused for a pane that is not docked, and a no-op when unchanged",
+        '      if entry["openShare"].kind != JInt:',
+        '      if entry["openShare"].kind != JInt:  # ctl',
+        "THE DECODER TRUSTS A HAND-EDITED SIZE, so a document can hand a "
+        "front-end an open band larger than the area it is cut from."),
 ]
 
 
@@ -502,7 +585,7 @@ def run_suite(suite: str) -> tuple[int, str]:
            f"--nimcache:{NIMCACHE}/{stem}",
            f"-o:{NIMCACHE}/{stem}.out"] + SUITE_CMD[suite] + [suite]
     p = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True,
-                       timeout=2400)
+                       timeout=2400, env=SUITE_ENV.get(suite))
     return p.returncode, p.stdout + p.stderr
 
 
@@ -559,6 +642,7 @@ def load_because() -> dict:
 def derive(selected: list[Arm]) -> int:
     derived = {}
     for arm in selected:
+        run_log_tag(arm)
         original = (REPO / arm.path).read_text()
         try:
             apply_patch(arm.path, arm.find, arm.replace)
@@ -614,6 +698,7 @@ def grade(selected: list[Arm]) -> int:
 
     results = []
     for arm in selected:
+        run_log_tag(arm)
         original = (REPO / arm.path).read_text()
         before = hashlib.sha256(original.encode()).hexdigest()
 
@@ -630,7 +715,7 @@ def grade(selected: list[Arm]) -> int:
             continue
 
         if "Error: " in out and "[OK]" not in out and "[FAILED]" not in out:
-            results.append((arm, "DID-NOT-COMPILE", ""))
+            results.append((arm, classify_unfinished_run(out), ""))
             continue
 
         v = verdict_for(out, arm.kills)
@@ -686,6 +771,25 @@ def grade(selected: list[Arm]) -> int:
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
+from harness_guard import classify_unfinished_run  # noqa: E402
+from harness_guard import shim_suite_envs  # noqa: E402
+
+# The suites that load isonim-gpui's shim IN THE TEST PROCESS, by the lane
+# that owns each. They run with that lane's run library path
+# (`test_lane_run_library_path`), and a shim that is not built is a refusal,
+# not a run that could not start (`ci/lib/harness_guard.py`).
+SHIM_SUITES = {SUITE_SPLIT: "gpui-shell"}
+SUITE_ENV = {}
+
+
+def prepare_suite_env():
+    envs, why = shim_suite_envs(SHIM_SUITES, root=REPO)
+    if envs is None:
+        print(f"REFUSING TO RUN: {why}")
+        return False
+    SUITE_ENV.update(envs)
+    return True
 
 
 def main() -> int:
@@ -694,6 +798,9 @@ def main() -> int:
     refused = refuse_undeclared_arms(sys.argv[1:], globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     ap = argparse.ArgumentParser()
     ap.add_argument("--needle-scan", action="store_true")
     ap.add_argument("--record-control-hashes", action="store_true")
@@ -720,6 +827,8 @@ def main() -> int:
         return rc
     if not check_control_hashes():
         return 3
+    if not prepare_suite_env():
+        return 2
 
     selected = ARMS
     if args.only:

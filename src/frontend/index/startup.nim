@@ -2,7 +2,7 @@ import
   std/[ async, jsffi, jsconsole, json, os, strformat ],
   results,
   window, traces, files, config, install, electron_vars, debugger, launch_config,
-  recent_items, keybindings, load_admission, tab_answers,
+  recent_items, keybindings, load_admission, tab_answers, hcr_apply_edit,
   ipc_subsystems/socket,
   ../[ config, types, trace_metadata ],
   ../lib/[ jslib, electron_lib ],
@@ -40,8 +40,16 @@ proc onStarted*(sender: js, response: js) {.async.} =
   # `keybindings.json` (imported once from the old files first), and again
   # whenever the file changes.
   startKeybindings()
+  tellRunningEdit()
+  # Every page answers its own handshake. A window opened after startup, or a
+  # page reloaded after it, is sent its session then; the answer of the
+  # startup's window — its first page, or one that reloaded while the startup
+  # still waited — is the startup's, which goes on below and sends that page
+  # everything (`window.answerIsStartups`).
+  if not answerIsStartups():
+    return
+  startedReceived = true
   if not startedFuture.isNil:
-    startedReceived = true
     startedFuture()
 
     echo "Trying to send acp msg"
@@ -59,6 +67,12 @@ const StartupAnnouncesAtStart = defined(server)
 
 proc started*: Future[void] =
   var future = newPromise() do (resolve: (proc: void)):
+    if startedReceived:
+      # Already answered: a page that reloaded while the startup was still
+      # starting its replay answered its own handshake before the startup
+      # asked, and answers only once.
+      resolve()
+      return
     if startedFuture.isNil:
       startedFuture = resolve
     mainWindow.webContents.send "CODETRACER::started", js{}
@@ -204,8 +218,6 @@ proc init*(config: Config, layout: js, helpers: Helpers) {.async.} =
         quit(1)
       data.trace = trace
       data.pluginClient.trace = trace
-      if data.trace.compileCommand.len == 0:
-        data.trace.compileCommand = data.config.defaultBuild
       # Started now, announced below: the renderer is not listening yet.
       replayFailure = await startReplayForTrace(trace.recordingId,
         nodeProcess.pid.to(int), announce = StartupAnnouncesAtStart)

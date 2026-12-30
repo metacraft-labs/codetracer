@@ -30,7 +30,7 @@
 ## **It now lives in ``src/common/toml_subset.nim``** and is re-exported from
 ## here unchanged, because PLAT-11's project definitions read the same subset
 ## out of a cloned repository and a second copy of a parser is two answers to
-## "what does this text mean" (Verification-Harness-Traps §14a).
+## "what does this text mean".
 
 import std/[algorithm, options, strutils, tables]
 
@@ -373,9 +373,9 @@ proc isSigned*(cert: TestCertificate): bool =
 # with a shorter supply chain than the git notes a certificate travels in — and
 # wants the same reader and, more to the point, the same REFUSALS: the
 # duplicate key, the table reopened, the array nested past `MaxTomlNesting`.
-# Writing a second reader would be Verification-Harness-Traps §14a's worst
-# shape, "a whole re-derived module", with the disagreements between the two
-# copies exactly where the interesting inputs are.
+# Writing a second reader would be the worst kind of duplication, a whole
+# re-derived module, with the disagreements between the two copies exactly
+# where the interesting inputs are.
 #
 # `src/common/` rather than here because `common` is what both `ct_test` and
 # `common/project_definitions` may depend on; a dependency the other way would

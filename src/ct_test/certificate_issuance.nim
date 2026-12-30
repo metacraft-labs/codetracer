@@ -170,6 +170,7 @@ import std/[algorithm, atomics, options, os, sequtils, sets, strutils, tables,
 
 import contracts
 import certificate
+import ../common/[git_args, private_dir]
 import ../common/project_definitions/model as project_model
 import incremental/native_readfiles
 import incremental/io_mon_capture
@@ -465,8 +466,7 @@ proc probeGit(host: ContentIdHost; cwd: string;
               args: openArray[string]): GitReply =
   ## One read-only git call. ``GIT_OPTIONAL_LOCKS=0`` stops ``git status``
   ## from opportunistically rewriting the user's index while it reads it.
-  host.git(GitCall(argv: @["git"] & @args, cwd: cwd,
-                   env: @[("GIT_OPTIONAL_LOCKS", "0")]))
+  readGit(host, cwd, args, @[("GIT_OPTIONAL_LOCKS", "0")])
 
 proc replyProblem(args: openArray[string]; reply: GitReply): string =
   ## Why ``reply`` is not an answer, or ``""`` when it is one.
@@ -649,7 +649,7 @@ proc startReadCapture(session: var ReadCaptureSession;
          IoMonSnoopEnvVar
        else: "no interpose shim; set $" & IoMonShimEnvVar) & ")"
   try:
-    session.dir = createTempDir("ct-test-reads-", "")
+    session.dir = createPrivateDir("ct-test-reads-", getTempDir())
   except OSError as err:
     return "no directory for the capture could be created: " & err.msg
   session.snoopCli = snoop
@@ -891,10 +891,20 @@ proc recordUnitResult(run: var AttestedRun; target: string;
   ## The registry's other providers are not on that list and are not a gap
   ## either, because they never report a finished test at all: ``js-jest`` and
   ## ``js-vitest`` wire ``provider.run`` to ``js_common.unsupportedRun``, and
-  ## ``python-pytest``, ``python-unittest`` and ``nim-unittest`` wire it to
-  ## their own not-implemented stub. All of them return a diagnostic and an
-  ## empty event seq, so this fold sees no
-  ## ``tekTestFinished`` and claims no target for them.
+  ## ``python-pytest`` and ``python-unittest`` wire it to their own
+  ## not-implemented stub. All of them return a diagnostic and an empty event
+  ## seq, so this fold sees no ``tekTestFinished`` and claims no target for
+  ## them. ``nim-unittest`` runs only the tests a built binary lists through
+  ## its tests entry, one per unit by exact name, and reports each from that
+  ## process's exit code (``nim_tests_entry.runThroughEntry``). That is the
+  ## exit-code gap above at the granularity of one test: the tests entry
+  ## exits 0 for a test that called ``skip``. A binary built with the
+  ## codetracer Nim fork's ``std/unittest`` also writes the test's result
+  ## file, and a skip it records there finishes ``tsSkipped``; for a binary
+  ## that writes none (nim-entrypoints' ``testCase``, reprobuild's
+  ## ``ct_test_unittest_parallel``) a skipped test still reads as passed.
+  ## The tests it found only by reading the source are refused before
+  ## dispatch (``contracts.NotRunnableTag``), so they claim nothing.
   ##
   ## **Do not check this with a grep for ``tsSkipped``.** A token search answers
   ## "which files mention it", not "which providers can emit it from ``run``" —

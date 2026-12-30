@@ -351,8 +351,21 @@ function Invoke-CodeTracerGitCommand {
     [Parameter(Mandatory)][string[]]$Arguments
   )
 
-  $output = (& $GitPath @Arguments 2>&1 | Out-String)
-  $status = $LASTEXITCODE
+  # Git's stderr is part of the result, not an error of this function. Under
+  # Windows PowerShell 5.1 with ErrorActionPreference=Stop, `2>&1` turns each
+  # stderr line into a terminating NativeCommandError, so a git warning
+  # ("unable to access ...: Permission denied") would escape as the
+  # exception, ahead of the caller's own exit-status handling (seen on
+  # win-ci-bare-001, run 45236060796). Run the command with Continue, so
+  # its stderr is captured and its exit status decides.
+  $savedPreference = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
+  try {
+    $output = (& $GitPath @Arguments 2>&1 | Out-String)
+    $status = $LASTEXITCODE
+  } finally {
+    $ErrorActionPreference = $savedPreference
+  }
   if ($null -eq $status) {
     $status = if ($?) { 0 } else { 1 }
   }
@@ -362,7 +375,7 @@ function Invoke-CodeTracerGitCommand {
   }
 }
 
-function Enable-CodeTracerGitSystemLongPaths {
+function Enable-CodeTracerGitGlobalLongPaths {
   [CmdletBinding()]
   param(
     [Parameter(Mandatory)][string]$GitPath,
@@ -381,37 +394,57 @@ function Enable-CodeTracerGitSystemLongPaths {
   # runner's `C:\actions-runner\_work\...` workspace, which is where the
   # eph-win-x64 jobs were dying.
   #
-  # This is the SYSTEM scope, and it is not a duplicate of the job-scoped
-  # numbered environment installed below. That environment reaches the git
-  # processes this job's own steps launch; `actions/checkout` is a separate
-  # action that runs its own git -- and, for `submodules: recursive`, a tree of
-  # further git processes below that -- so the setting has to live somewhere
-  # that does not depend on the environment being handed down intact. A
-  # configuration FILE is read by every git process on the machine whatever
-  # environment it was given. `--local` and `--global` would not do: the deep
-  # paths are inside the submodules, and each submodule is its own repository,
-  # cloned by a process that never reads the superproject's config.
+  # This is the GLOBAL scope, the runner account's own ~/.gitconfig, and it is
+  # not a duplicate of the job-scoped numbered environment installed below.
+  # That environment reaches the git processes this job's own steps launch;
+  # `actions/checkout` runs its own git -- and, for `submodules: recursive`, a
+  # tree of further git processes below that -- so the setting also lives in a
+  # file. Every git process of the account reads that file, in each submodule's
+  # repository too; `--local` would reach the superproject only. checkout moves
+  # HOME to a temporary directory and copies ~/.gitconfig there first. It edits
+  # that copy by its path, so this does not point GIT_CONFIG_GLOBAL elsewhere.
+  #
+  # Git's system file belongs to the Git installation, which the account may
+  # read and not write.
   # https://git-scm.com/docs/git-config#Documentation/git-config.txt-corelongpaths
-  $set = & $GitRunner $GitPath `
-    @("config", "--system", "--replace-all", "core.longpaths", "true")
-  if ($null -eq $set -or $set.ExitCode -ne 0) {
-    $detail = if ($null -eq $set) { "no result" } else { "git exit $($set.ExitCode): $($set.Output)" }
-    throw "Enabling core.longpaths in the system Git configuration failed ($detail)."
+  $readArguments = @("config", "--global", "--get", "core.longpaths")
+
+  # Already set, by an earlier job of this account: leave the file alone, so
+  # that jobs which start together do not meet at its lock.
+  $read = & $GitRunner $GitPath $readArguments
+  if ($null -ne $read -and $read.ExitCode -eq 0 -and
+      ([string]$read.Output).Trim() -ceq "true") {
+    return "true"
   }
 
-  # Read it back rather than trusting the exit status. `git config --system`
-  # writes into the Git installation's own configuration file, which the runner
-  # account may not own; a write that is reported as successful but lands
-  # nowhere would otherwise surface minutes later, in the middle of
-  # actions/checkout, as the original "Filename too long" -- with nothing
+  $set = & $GitRunner $GitPath `
+    @("config", "--global", "--replace-all", "core.longpaths", "true")
+  if ($null -ne $set -and $set.ExitCode -ne 0) {
+    # Another job of this account can hold the file's lock while it sets the
+    # same value.
+    Start-Sleep -Seconds 1
+    $read = & $GitRunner $GitPath $readArguments
+    if ($null -ne $read -and $read.ExitCode -eq 0 -and
+        ([string]$read.Output).Trim() -ceq "true") {
+      return "true"
+    }
+  }
+  if ($null -eq $set -or $set.ExitCode -ne 0) {
+    $detail = if ($null -eq $set) { "no result" } else { "git exit $($set.ExitCode): $($set.Output)" }
+    throw "Enabling core.longpaths in the global Git configuration failed ($detail)."
+  }
+
+  # Read it back rather than trusting the exit status: a write that is reported
+  # as successful but lands nowhere would otherwise surface minutes later, in
+  # the middle of actions/checkout, as "Filename too long" -- with nothing
   # pointing at the cause. Failing here fails the job's FIRST step instead.
-  $read = & $GitRunner $GitPath @("config", "--system", "--get", "core.longpaths")
+  $read = & $GitRunner $GitPath $readArguments
   if ($null -eq $read) {
-    throw "Reading back the system core.longpaths setting produced no result."
+    throw "Reading back the global core.longpaths setting produced no result."
   }
   $value = ([string]$read.Output).Trim()
   if ($read.ExitCode -ne 0 -or $value -cne "true") {
-    throw ("Windows long-path support is not enabled: system core.longpaths " +
+    throw ("Windows long-path support is not enabled: global core.longpaths " +
       "reads back as '$value' (git exit $($read.ExitCode)).")
   }
   return $value
@@ -432,9 +465,9 @@ function Ensure-CodeTracerGitForCheckout {
         -Destination $destination `
         -VersionReader $versionReader
     },
-    [scriptblock]$EnableSystemLongPaths = {
+    [scriptblock]$EnableGlobalLongPaths = {
       param($gitPath)
-      Enable-CodeTracerGitSystemLongPaths -GitPath $gitPath
+      Enable-CodeTracerGitGlobalLongPaths -GitPath $gitPath
     }
   )
 
@@ -459,10 +492,10 @@ function Ensure-CodeTracerGitForCheckout {
     -GitHubPathFile $GitHubPathFile)
   # Both long-path channels are installed here, before this function returns,
   # because the step that returns from it is immediately followed by
-  # actions/checkout. The selected git is named by absolute path so the system
-  # write goes to the installation that checkout will actually use, not to
-  # whichever git happens to be first on PATH.
-  & $EnableSystemLongPaths $git.Path | Out-Null
+  # actions/checkout. The selected git is named by absolute path, so the git
+  # that checkout will actually use is the one that writes the setting and
+  # reads it back, not whichever git happens to be first on PATH.
+  & $EnableGlobalLongPaths $git.Path | Out-Null
   Add-CodeTracerGitLongPathEnvironment -GitHubEnvFile $GitHubEnvFile
   Write-Host "Using git version $verifiedVersion from $($git.Path) for checkout."
   return [PSCustomObject]@{

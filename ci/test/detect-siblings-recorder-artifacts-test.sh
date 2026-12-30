@@ -311,6 +311,27 @@ else
 	ok "the detector never executes the managed interpreter"
 fi
 
+# --- Case 9: a caller under `set -e`, and a `nix` that cannot build ---------
+# ci/test/ui-tests-db.sh sources the detector that way. With ct-native-replay
+# built and no rr beside it, the failed build ended the caller without a word.
+ws="$tmp_root/strict-caller"
+build_ws "$ws" "codetracer_ruby_recorder.$host_dlext" "1"
+mkdir -p "$ws/codetracer-native-backend/target/debug" "$ws/stub"
+printf '#!/bin/sh\nexit 0\n' >"$ws/codetracer-native-backend/target/debug/ct-native-replay"
+printf '#!/bin/sh\nexit 1\n' >"$ws/stub/nix"
+chmod +x "$ws/codetracer-native-backend/target/debug/ct-native-replay" "$ws/stub/nix"
+# shellcheck disable=SC2016 # Expanded by the inner shell, as in run_detect.
+out="$(env -u CT_RR_EXE -u DETECT_SIBLINGS_QUIET PATH="$ws/stub:$PATH" bash -c '
+	set -euo pipefail
+	source "$1" "$2/codetracer" 2>&1
+	echo "REACHED THE END"
+' _ "$DETECT" "$ws")"
+if grep -q 'ct-native-replay available' <<<"$out" && grep -q 'REACHED THE END' <<<"$out"; then
+	ok "a failing nix does not end a caller that runs under set -e"
+else
+	fail "a failing nix does not end a caller that runs under set -e" "$out"
+fi
+
 printf '\n'
 if [ "$failures" -ne 0 ]; then
 	printf '%d of %d assertions failed\n' "$failures" "$assertions"

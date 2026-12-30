@@ -33,7 +33,7 @@
 #
 #   THE ENTRY IS CHOSEN DELIBERATELY: `codetracer-beam-recorder`, a recorder
 #   with the default trace-format dependency set.  The previous version of this
-#   suite took the FIRST `build_sibling` entry in the script, which is
+#   suite took the FIRST `sibling_entry` in the script, which is
 #   `codetracer-trace-format` itself — the one entry for which "a trace-format
 #   repo moved" is the same thing as "the sibling moved", so the dependency
 #   case could not have been written against it.  Its artifact path is read
@@ -91,6 +91,7 @@ die() {
 WS="$WORK/ws"
 mkdir -p "$WS/codetracer/scripts" "$WS/stub-bin"
 cp "$SRC_ROOT/scripts/build-siblings.sh" "$WS/codetracer/scripts/"
+cp "$SRC_ROOT/scripts/runquota-bridge.sh" "$WS/codetracer/scripts/"
 STAMP_DIR="$WS/codetracer/.tools/build-siblings-stamps"
 
 # --- stubs -----------------------------------------------------------------
@@ -135,7 +136,7 @@ SIB=codetracer-beam-recorder
 # inside a single-quoted shell word trips SC1003.  awk's own program body is
 # not shell, so the same match costs no suppression.
 ART="$(awk -v sib="$SIB" '
-	/^build_sibling / {
+	/^sibling_entry / {
 		getline name
 		gsub(/[[:space:]]|\\/, "", name)
 		if (name == sib) {

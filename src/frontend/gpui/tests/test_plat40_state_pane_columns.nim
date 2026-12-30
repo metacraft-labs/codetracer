@@ -230,6 +230,7 @@
 ## Every helper that calls `check` is a `template`. The `proc`s return values.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import ../../tui/tests/fixtures/fixture_provider
 import std/[json, os, osproc, sets, streams, strtabs, strutils, tables,
             tempfiles, unittest]
@@ -247,7 +248,11 @@ template ck(cond: untyped) =
   check(cond)
 
 const
-  ExpectedAssertions = 3231
+  ExpectedAssertions = 3237
+    ## **3231 → 3237, 2026-11-19: EVERY ROW IS AT LEAST THE PANE'S WIDTH**,
+    ## so a press right of a short row's text is that row's: three readings
+    ## (every row has a floor, one floor, a pane's width) at each of the two
+    ## viewports.
     ## **3263 → 3231, 2026-10-30: THE TAB STRIP IS GONE** (`9ae2786b72a`, one
     ## list of variables and watches). Per viewport, the strip case's eight
     ## readings (the strip, its kind, three option indices, the labels, the
@@ -392,7 +397,7 @@ proc windowPlan(width, height: int; ops: string): JsonNode =
   args.add calc
   let errFile = genTempPath("plat40-statecols-", ".err")
   let p = startProcess("/bin/sh",
-    args = @["-c", "exec \"$0\" \"$@\" 2>" & quoteShell(errFile), bin] & args,
+    args = @["-c", gpuiRunScript("2>" & quoteShell(errFile)), bin] & args,
     env = env, options = {})
   let output = p.outputStream.readAll()
   let rc = p.waitForExit()
@@ -401,7 +406,7 @@ proc windowPlan(width, height: int; ops: string): JsonNode =
   removeFile(errFile)
   removeDir(state)
   if rc != 0:
-    checkpoint("codetracer-gpui exited " & $rc & ": " & err)
+    checkpoint("codetracer-gpui " & gpuiExitText(rc) & ": " & err)
     raise newException(IOError, "the window plan run failed (" & ops & ")")
   result = parseJson(output)
   planCache[key] = result
@@ -827,6 +832,17 @@ suite "PLAT-40 / PLAT35-F4: the pane draws the desktop's name:value rows":
         if k.has(StateRowAttribute): inc inBox
       ck inBox == pane.bodyRows.len
       ck inBox > 1
+      # A row takes its natural width, but never less than the pane's: a
+      # press anywhere on a row's line is that row's, as on the desktop. A
+      # row only as wide as its text (`value:17 Int`) took no press right of
+      # its last control. Every row has the one floor, whatever its text,
+      # and the floor is a pane's width, not a text's.
+      var floors: seq[int]
+      for k in box.kids:
+        if k.has(StateRowAttribute): floors.add k.pxStyle("min_w")
+      ck floors.len == inBox
+      ck floors.len > 0 and min(floors) == max(floors)
+      ck floors.len > 0 and min(floors) >= w div 8
       var horizontal = 0
       for t in pane.nodesWith(ScrollbarAttr):
         ck t.style("position") == "absolute"
@@ -938,11 +954,9 @@ suite "PLAT-40 / PLAT35-F4: the pane draws the desktop's name:value rows":
       # (Variable-State-Pane.md, "Decisions (2026-10-24)").
       ck "Globals" notin pane.textOf
 
-suite "PLAT-40 / PLAT35-F4: every case in this file ran":
-
-  test "the assertion count is the one this file declares":
-    checkpoint("counted " & $CHECKS & ", expected " & $ExpectedAssertions)
-    doAssert CHECKS == ExpectedAssertions,
-      "this suite's assertion count moved: counted " & $CHECKS &
-      ", declared " & $ExpectedAssertions &
-      ". A case that stopped running is not a case that passed."
+whenEveryTestRan "the assertion count is the one this file declares":
+  checkpoint("counted " & $CHECKS & ", expected " & $ExpectedAssertions)
+  doAssert CHECKS == ExpectedAssertions,
+    "this suite's assertion count moved: counted " & $CHECKS &
+    ", declared " & $ExpectedAssertions &
+    ". A case that stopped running is not a case that passed."

@@ -43,6 +43,9 @@ import ../platform/shell
 import ../platform/platform
 import ../platform/paths
 import ./node_certificate_host
+import ./main_process_wire
+import ../../../common/[config_file_write, git_own_directory_node,
+  git_own_settings, git_version_queue]
 
 # ---------------------------------------------------------------------------
 # Node and Electron bindings
@@ -75,12 +78,15 @@ proc nodeMkdtemp(prefix: cstring): cstring
 proc nodeHomedir(): cstring {.importjs: "require('os').homedir()".}
 proc nodeEnv(name: cstring): cstring {.importjs: "process.env[#]".}
 
+proc nodePathIsAbsolute(p: cstring): bool {.importjs: "require('path').isAbsolute(#)".}
+
 proc electronUserConfigDir(): string =
   ## `$CODETRACER_HOME/config`, else `~/.config/codetracer` —
   ## `common/ct_home.ctConfigDir`'s rule, spelt with this module's own node
   ## bindings because `ct_home` reads no environment in a renderer build.
   let ctHome = nodeEnv(cstring"CODETRACER_HOME")
-  if not ctHome.isNil and ctHome.len > 0:
+  # A relative value is ignored (`common/ct_home`'s rule, SEC-895).
+  if not ctHome.isNil and ctHome.len > 0 and nodePathIsAbsolute(ctHome):
     $ctHome / "config"
   else:
     $nodeHomedir() / ".config" / "codetracer"
@@ -88,6 +94,15 @@ proc electronUserConfigDir(): string =
 proc nodeExecFileSync(program: cstring; args: seq[cstring];
                       cwd: cstring; input: cstring): cstring
   {.importjs: "require('child_process').execFileSync(#, #, { cwd: (# || undefined), input: (# || undefined), encoding: 'utf8', windowsHide: true })".}
+
+proc nodeExecWithEnvSync(program: cstring; args: seq[cstring];
+                         env: seq[seq[cstring]]; cwd: cstring;
+                         input: cstring): cstring
+  {.importjs: "require('child_process').execFileSync(#, #, { env: Object.assign({}, process.env, Object.fromEntries(#)), cwd: (# || undefined), input: (# || undefined), encoding: 'utf8', windowsHide: true })".}
+
+proc envJs(env: openArray[tuple[key, value: string]]): seq[seq[cstring]] =
+  for (name, value) in env:
+    result.add @[cstring(name), cstring(value)]
 
 proc electronClipboardWrite(text: cstring)
   {.importjs: "require('electron').clipboard.writeText(#)".}
@@ -123,6 +138,145 @@ proc nodePlatform(): cstring =
   var value: cstring = ""
   {.emit: "`value` = (typeof process === 'undefined') ? '' : process.platform;".}
   value
+
+# ---------------------------------------------------------------------------
+# The main process, over IPC
+# ---------------------------------------------------------------------------
+#
+# Two facade operations are served by the Electron main process rather than in
+# this renderer: the content ids and declared scopes the certificate indicator
+# reads (`index/content_id_service.nim`, which computes them in a worker
+# thread so neither this thread nor main's event loop waits for git), and
+# `fs.watch` (`index/renderer_fs_watch.nim`: the desktop's watchers live in
+# main). Both go through `rendererIpc`.
+
+type
+  RendererIpc* = ref object
+    ## The renderer's half of Electron's IPC, reduced to what this facade
+    ## uses: send on a channel, and listen on one. `ipcRenderer`'s listener
+    ## receives `(event, payload)`; `listen`'s handler receives the payload.
+    send*: proc(channel: cstring; payload: JsObject)
+    listen*: proc(channel: cstring; handler: proc(payload: JsObject))
+
+var rendererIpc*: RendererIpc = nil
+  ## The IPC this facade talks to the main process over. Nil until first
+  ## used, when it becomes Electron's `ipcRenderer`; a suite installs its own
+  ## before the first call (a recorder, or a loopback to the main process's
+  ## modules running in the same node process).
+
+proc electronIpcSend(channel: cstring; payload: JsObject)
+  {.importjs: "require('electron').ipcRenderer.send(#, #)".}
+proc electronIpcListen(channel: cstring; handler: proc(payload: JsObject))
+  {.importjs: "require('electron').ipcRenderer.on(#, function (event, payload) { (#)(payload); })".}
+
+proc electronIpcPresent(): bool =
+  ## Whether this page runs in Electron's renderer, with `ipcRenderer` to
+  ## reach a main process. False in a browser (a page `ct host` serves has
+  ## no `require`) and under a plain node without the `electron` module.
+  var present = false
+  {.emit: [present, """ = (function () {
+    try {
+      return typeof require === 'function' &&
+        !!require('electron').ipcRenderer;
+    } catch (e) { return false; }
+  })();"""].}
+  present
+
+proc mainProcessIpcAvailable*(): bool =
+  ## Whether `mainProcessIpc` reaches a main process: a suite installed its
+  ## own IPC, or this is Electron's renderer. The same `ui.js` is served to
+  ## browsers by `ct host`, where there is none, so a feature that needs the
+  ## main process asks this first instead of failing on `require`.
+  not rendererIpc.isNil or electronIpcPresent()
+
+proc mainProcessIpc*(): RendererIpc =
+  ## The IPC to the main process: `rendererIpc`, Electron's `ipcRenderer`
+  ## unless a suite installed its own. Ask `mainProcessIpcAvailable` first
+  ## where the page may be a browser's.
+  if rendererIpc.isNil:
+    rendererIpc = RendererIpc(
+      send: proc(channel: cstring; payload: JsObject) =
+        electronIpcSend(channel, payload),
+      listen: proc(channel: cstring; handler: proc(payload: JsObject)) =
+        electronIpcListen(channel, handler))
+  rendererIpc
+
+type
+  MainRequests = ref object
+    ## The requests on one channel pair that are waiting for main's answer,
+    ## by the id each carried.
+    channel: cstring
+    answered: cstring
+    listening: RendererIpc
+      ## The IPC the answer listener was installed on; a suite that installs
+      ## another IPC gets a listener on it too.
+    nextId: int
+    waiting: seq[tuple[id: int; settle: proc(answer: cstring)]]
+
+type
+  MainWatches = ref object
+    ## The watches main runs for this renderer, by the handle minted here.
+    listening: RendererIpc
+    nextId: int
+    callbacks: seq[tuple[handle: string; onEvent: proc(event: FsWatchEvent)]]
+
+var mainWatches = MainWatches()
+
+proc eventKindOf(name: string): FsWatchEventKind =
+  case name
+  of "fwkCreated": fwkCreated
+  of "fwkDeleted": fwkDeleted
+  of "fwkRenamed": fwkRenamed
+  else: fwkModified
+
+proc add(watches: MainWatches; onEvent: proc(event: FsWatchEvent)): string =
+  let ipc = mainProcessIpc()
+  if watches.listening != ipc:
+    watches.listening = ipc
+    ipc.listen(cstring(FsWatchEventChannel), proc(payload: JsObject) =
+      if payload.isNil or payload.isUndefined:
+        return
+      let handle = $payload[cstring"handle"].to(cstring)
+      let event = FsWatchEvent(
+        kind: eventKindOf($payload[cstring"kind"].to(cstring)),
+        path: $payload[cstring"path"].to(cstring))
+      for entry in watches.callbacks:
+        if entry.handle == handle:
+          entry.onEvent(event)
+          return)
+  inc watches.nextId
+  result = "renderer-watch-" & $watches.nextId
+  watches.callbacks.add (handle: result, onEvent: onEvent)
+
+proc remove(watches: MainWatches; handle: string) =
+  for i, entry in watches.callbacks:
+    if entry.handle == handle:
+      watches.callbacks.delete(i)
+      return
+
+proc newMainRequests(channel, answered: string): MainRequests =
+  MainRequests(channel: cstring(channel), answered: cstring(answered))
+
+proc ask(requests: MainRequests; request: string;
+         settle: proc(answer: cstring)) =
+  ## Send `request` (its JSON text) to main; `settle` receives the answer's
+  ## outcome text when it arrives. Never inline: main answers on a later turn.
+  let ipc = mainProcessIpc()
+  if requests.listening != ipc:
+    requests.listening = ipc
+    ipc.listen(requests.answered, proc(payload: JsObject) =
+      if payload.isNil or payload.isUndefined:
+        return
+      let id = payload[cstring"id"].to(int)
+      for i, entry in requests.waiting:
+        if entry.id == id:
+          requests.waiting.delete(i)
+          entry.settle(payload[cstring"outcome"].to(cstring))
+          return)
+  inc requests.nextId
+  requests.waiting.add (id: requests.nextId, settle: settle)
+  ipc.send(requests.channel, JsObject{id: requests.nextId,
+                                      request: cstring(request)})
 
 # ---------------------------------------------------------------------------
 # Small helpers
@@ -193,7 +347,11 @@ proc errorText(): string = lastErrorText
 # Filesystem
 # ---------------------------------------------------------------------------
 
-proc electronFileSystem(profile: PlatformProfile): FileSystemFacade =
+proc electronFileSystem*(profile: PlatformProfile): FileSystemFacade =
+  ## The Electron renderer's filesystem facade. Exported for the suite that
+  ## installs it under node (`tests/certificate_indicator_watch_dom_test.nim`),
+  ## for the reason `electronVcs` is: `newDesktopElectronPlatform` finds no
+  ## Electron there.
   result = unavailableFileSystem(profile)
 
   result.readText = proc(path: string): PlatformFuture[PlatformOutcome[string]] =
@@ -313,6 +471,35 @@ proc electronFileSystem(profile: PlatformProfile): FileSystemFacade =
     do:
       resolvedErr[string](pkFailed, "cannot create a temporary directory", errorText())
 
+  # `watch` through the main process, which owns the desktop's watchers
+  # (`index/renderer_fs_watch.nim`): main runs node's `fs.watch` for this
+  # window and sends each change back on `CODETRACER::fs-watch-event`. The
+  # handle is minted here, so the call answers at once; a path that does not
+  # exist is `pkNotFound` without a round trip, which is what a caller asking
+  # again later (the certificate indicator's store directories) needs.
+  result.watch = proc(path: string; recursive: bool;
+                      onEvent: proc(event: FsWatchEvent)
+                     ): PlatformFuture[PlatformOutcome[FsWatchHandle]] =
+    if path.len == 0 or not nodeExistsSync(path.cstring):
+      return resolvedErr[FsWatchHandle](pkNotFound, "cannot watch " & path &
+        ": no such file or directory")
+    jsGuard:
+      let handle = mainWatches.add(onEvent)
+      mainProcessIpc().send(cstring(FsWatchChannel), JsObject{
+        handle: cstring(handle), path: cstring(path), recursive: recursive})
+      resolvedOk(FsWatchHandle(handle))
+    do:
+      resolvedErr[FsWatchHandle](pkFailed, "cannot watch " & path, errorText())
+
+  result.unwatch = proc(handle: FsWatchHandle): PlatformFuture[PlatformOutcome[Nothing]] =
+    mainWatches.remove(string(handle))
+    jsGuard:
+      mainProcessIpc().send(cstring(FsUnwatchChannel), JsObject{
+        handle: cstring(string(handle))})
+      resolvedOk()
+    do:
+      resolvedErr[Nothing](pkFailed, "cannot stop watching", errorText())
+
   result.certificateStoreRoots = proc(
       ): PlatformFuture[PlatformOutcome[CertificateStoreRoots]] =
     # Resolved from the renderer's own `process.env`, which Electron gives the
@@ -343,8 +530,8 @@ proc electronProcess*(profile: PlatformProfile): ProcessFacade =
     var args: seq[cstring] = @[]
     for a in spec.args: args.add a.cstring
     jsGuard:
-      let output = $nodeExecFileSync(
-        spec.command.cstring, args, spec.workingDir.cstring,
+      let output = $nodeExecWithEnvSync(
+        spec.command.cstring, args, envJs(spec.env), spec.workingDir.cstring,
         spec.stdinText.cstring)
       resolvedOk(ProcessRunResult(
         exit: ProcessExit(exitCode: 0, signalled: false),
@@ -467,16 +654,68 @@ proc gitReadLater[T](runner: AsyncContentGitRunner; repository: string;
   let shown = "git " & args.join(" ")
   jsGuard:
     settledLater(proc(settle: proc(value: PlatformOutcome[T])) =
-      runner(GitCall(argv: @["git"] & noIndexLockGitArgs(args), cwd: repository),
-        proc(reply: GitReply) {.closure, gcsafe.} =
-          {.cast(gcsafe).}:
-            if reply.exitCode == 0 and reply.complete:
-              settle(succeeded(parse(reply.stdout)))
+      proc start(line: GitCommandLine; directory = "") =
+        if gitRefusal().len > 0:
+          settle(failed[T](pkNotSupported, gitRefusal()))
+          return
+        if not line.ok:
+          removeOwnDirectory(directory)
+          settle(failed[T](pkFailed, shown & " failed", line.problem))
+          return
+        runner(GitCall(argv: @["git"] & noIndexLockGitArgs(line),
+                       cwd: repository, env: line.env),
+          proc(reply: GitReply) {.closure, gcsafe.} =
+            {.cast(gcsafe).}:
+              removeOwnDirectory(directory)
+              if reply.exitCode == 0 and reply.complete:
+                settle(succeeded(parse(reply.stdout)))
+              else:
+                settle(failed[T](pkFailed, shown & " failed",
+                  if reply.stderr.strip().len > 0: reply.stderr.strip()
+                  elif not reply.complete: "the output was more than could be captured"
+                  else: "exit " & $reply.exitCode)))
+      var own = ownSettings(args)
+      proc step() =
+        ## The questions of `git_own_settings`, one after the other, and the read.
+        let question = own.next
+        if not question.more:
+          let made = if own.problem.len > 0: (directory: "", problem: own.problem)
+                     else: makeOwnDirectory(own)
+          if made.problem.len > 0:
+            settle(failed[T](pkFailed, shown & " failed", made.problem))
+          else:
+            start(ownCommandLine(own, made.directory), made.directory)
+          return
+        runner(GitCall(argv: @["git"] & noIndexLockGitArgs(question.line),
+                       cwd: repository),
+          proc(reply: GitReply) {.closure, gcsafe.} =
+            {.cast(gcsafe).}:
+              if reply.exitCode < 0 or (reply.exitCode > 1 and reply.stderr.strip().len > 0):
+                # git's reason, or why there is no git.
+                settle(failed[T](pkFailed, shown & " failed", reply.stderr.strip()))
+              else:
+                own.told((code: (if reply.complete: reply.exitCode else: -1),
+                          output: reply.stdout))
+                step())
+      proc go() =
+        if comparesFiles(gckRead, args) and gitRefusal().len == 0: step()
+        else: start(gitCommandLineFor(gckRead, args))
+      if not needsGitVersion(gckRead, args):
+        go()
+      else:
+        afterGitVersion(
+          proc(done: proc(answer: GitAnswer; problem: string)) =
+            runner(GitCall(argv: @["git"] & noIndexLockGitArgs(gitVersionLine()),
+                           cwd: repository),
+              proc(reply: GitReply) {.closure, gcsafe.} =
+                {.cast(gcsafe).}:
+                  done((code: reply.exitCode, output: reply.stdout),
+                       reply.stderr.strip())),
+          proc(problem: string) =
+            if problem.len > 0:
+              settle(failed[T](pkFailed, shown & " failed", problem))
             else:
-              settle(failed[T](pkFailed, shown & " failed",
-                if reply.stderr.strip().len > 0: reply.stderr.strip()
-                elif not reply.complete: "the output was more than could be captured"
-                else: "exit " & $reply.exitCode))))
+              go()))
   do:
     resolvedErr[T](pkFailed, shown & " failed", errorText())
 
@@ -496,8 +735,11 @@ proc electronVcs*(profile: PlatformProfile): VcsFacade =
   ##
   ## ## The reads a periodic refresh makes do not block
   ##
-  ## `contentId`, `repositoryRoot`, `status` and `log` run git through
-  ## `child_process.spawn` and settle their futures when it answers. The
+  ## `repositoryRoot`, `status` and `log` run git through
+  ## `child_process.spawn` and settle their futures when it answers;
+  ## `contentId` and `declaredScopes` are asked of the main process, which
+  ## computes them in its content-id worker thread
+  ## (`index/content_id_service.nim`), and settle when it answers. The
   ## certificate indicator gathers W, H, S and the root on every refresh, and
   ## the VCS pane reads the status and the last 30 commit ids every 5 s and on
   ## focus (`ui/git_cli.readRefreshSnapshot`). Through `execFileSync` /
@@ -515,19 +757,57 @@ proc electronVcs*(profile: PlatformProfile): VcsFacade =
   ## facade's `runLater`, which does not block either.
   result = unavailableVcs(profile)
 
-  proc git(repository: string; args: seq[string]): PlatformOutcome[string] =
+  proc gitAs(kind: GitCallKind; repository: string;
+             args: seq[string]): PlatformOutcome[string] =
     ## Every git call this facade makes is built by `noIndexLockGitArgs`, so
     ## the pane's refresh never writes the index nor takes its lock
     ## (`platform/vcs.NoIndexLockGitOptions`).
-    var jsArgs: seq[cstring] = @[]
-    for a in noIndexLockGitArgs(args): jsArgs.add a.cstring
+    proc start(line: GitCommandLine; env: seq[tuple[key, value: string]]): string =
+      var jsArgs: seq[cstring] = @[]
+      for a in noIndexLockGitArgs(line): jsArgs.add a.cstring
+      $nodeExecWithEnvSync(cstring"git", jsArgs, envJs(env),
+                           repository.cstring, cstring"")
+    var why = ""
+    proc ask(question: GitCommandLine): GitAnswer =
+      try: (code: 0, output: start(question, gitCallEnv(gckRead, [])))
+      except:
+        why = errorText()
+        (code: 1, output: "")
+    var directory = ""
+    defer: removeOwnDirectory(directory)
+    var line = gitCommandLineOf(kind, args, question, ask(question))
+    if comparesFiles(kind, args) and not needsGitVersion(kind, args) and
+       gitRefusal().len == 0:
+      var own = ownSettings(args)
+      while own.next.more:
+        own.told(ask(own.next.line))
+      if own.problem.len == 0:
+        why = ""
+        let made = makeOwnDirectory(own)
+        directory = made.directory
+        why = made.problem
+        line = ownCommandLine(own, directory)
+      elif why.len == 0:
+        why = own.problem
+    if not line.ok or why.len > 0:
+      if kind == gckRead and gitRefusal().len > 0:
+        return failed[string](pkNotSupported, gitRefusal())
+      return failed[string](pkFailed, "git " & args.join(" ") & " failed",
+                            if why.len > 0: why else: line.problem)
     jsGuard:
-      succeeded($nodeExecFileSync(cstring"git", jsArgs, repository.cstring, cstring""))
+      succeeded(start(line, gitCallEnv(kind, args) & line.env))
     do:
       failed[string](pkFailed, "git " & args.join(" ") & " failed", errorText())
 
+  proc git(repository: string; args: seq[string]): PlatformOutcome[string] =
+    gitAs(gckRead, repository, args)
+  proc userGit(repository: string; args: seq[string]): PlatformOutcome[string] =
+    gitAs(gckUser, repository, args)
+
   result.isRepository = proc(path: string): PlatformFuture[PlatformOutcome[bool]] =
     let res = git(path, @["rev-parse", "--is-inside-work-tree"])
+    if gitRefusal().len > 0:
+      return resolvedErr[bool](pkNotSupported, gitRefusal())
     resolvedOk(res.ok and res.value.strip() == "true")
 
   # The three reads below settle later and share one runner and one outcome
@@ -591,53 +871,73 @@ proc electronVcs*(profile: PlatformProfile): VcsFacade =
     let res = git(repository, args)
     if res.ok: resolvedOk(res.value) else: resolved(failed[string](res.error))
 
-  # The content-id recipe through node's `child_process.spawn`, its temporary
-  # index under the OS temporary directory, settling when the last git call
-  # answers (`contentIdOverAsync`). `node_certificate_host` returns every
-  # failure as a value; `jsGuard` is the facade's own contract on top, so even
-  # a lapse there — a throw before the first git call is launched — arrives
-  # as an outcome rather than on `window.onerror`.
-  let contentHost = nodeAsyncContentIdHost()
+  # The content ids and the declared scopes are computed by the MAIN process,
+  # in its content-id worker thread (`index/content_id_service.nim`), and
+  # this facade only asks for them. Computed here, they cost the renderer
+  # seconds of work per refresh on a large repository even with git in child
+  # processes: driven over an asynchronous git, the recipe is replayed once
+  # per git answer, re-reading the full index listing each time, on this
+  # thread. The
+  # capability check stays here, so a profile without `capVcsRead` is refused
+  # without a round trip.
+  let contentIds = newMainRequests(ContentIdChannel, ContentIdReceivedChannel)
+  let scopeReads = newMainRequests(DeclaredScopesChannel,
+                                   DeclaredScopesReceivedChannel)
   result.contentId = proc(repository: string; state: VcsBlobSource;
                           algorithm: string; scope: seq[string]
                          ): PlatformFuture[PlatformOutcome[VcsContentId]] =
+    if not profile.hasAll(ContentIdRequires):
+      return resolved(contentIdRefusal(profile))
+    let request = requestText(ContentIdRequest(
+      op: OpContentId, repository: repository, state: state,
+      algorithm: algorithm, scope: scope))
     jsGuard:
-      contentIdOverAsync(contentHost, profile, repository, state, algorithm,
-                         scope)
+      settledLater(proc(settle: proc(value: PlatformOutcome[VcsContentId])) =
+        contentIds.ask(request, proc(answer: cstring) =
+          settle(decodeContentIdOutcome($answer))))
     do:
       resolvedErr[VcsContentId](pkFailed, "computing a content id failed",
                                 errorText())
   result.declaredScopes = proc(repository: string
                               ): PlatformFuture[PlatformOutcome[VcsDeclaredScopes]] =
+    if not profile.hasAll(DeclaredScopesRequires):
+      return resolved(declaredScopesRefusal(profile))
+    let request = requestText(ContentIdRequest(
+      op: OpDeclaredScopes, repository: repository))
     jsGuard:
-      declaredScopesOverAsync(contentHost, profile, repository)
+      settledLater(proc(settle: proc(value: PlatformOutcome[VcsDeclaredScopes])) =
+        scopeReads.ask(request, proc(answer: cstring) =
+          settle(decodeDeclaredScopesOutcome($answer))))
     do:
       resolvedErr[VcsDeclaredScopes](pkFailed,
         "reading the declared certificate scopes failed", errorText())
 
   result.stage = proc(repository: string;
                       paths: seq[string]): PlatformFuture[PlatformOutcome[Nothing]] =
-    let res = git(repository, @["add", "--"] & paths)
+    let res = userGit(repository, @["add", "--"] & paths)
     if res.ok: resolvedOk() else: resolved(failed[Nothing](res.error))
 
   result.unstage = proc(repository: string;
                         paths: seq[string]): PlatformFuture[PlatformOutcome[Nothing]] =
-    let res = git(repository, @["restore", "--staged", "--"] & paths)
+    let res = userGit(repository, @["restore", "--staged", "--"] & paths)
     if res.ok: resolvedOk() else: resolved(failed[Nothing](res.error))
 
   result.discardChanges = proc(repository: string;
                                paths: seq[string]): PlatformFuture[PlatformOutcome[Nothing]] =
-    let res = git(repository, @["restore", "--"] & paths)
+    let res = userGit(repository, @["restore", "--"] & paths)
     if res.ok: resolvedOk() else: resolved(failed[Nothing](res.error))
 
   result.applyPatch = proc(repository, patch: string;
                            reverse: bool): PlatformFuture[PlatformOutcome[Nothing]] =
     var jsArgs: seq[cstring] = @[]
-    for a in noIndexLockGitArgs(if reverse: @["apply", "--reverse", "-"]
-                                else: @["apply", "-"]):
+    for a in noIndexLockGitArgs(gitCommandLineFor(gckUser,
+                                if reverse: @["apply", "--reverse", "-"]
+                                else: @["apply", "-"])):
       jsArgs.add a.cstring
     jsGuard:
-      discard nodeExecFileSync(cstring"git", jsArgs, repository.cstring, patch.cstring)
+      discard nodeExecWithEnvSync(cstring"git", jsArgs,
+                                  envJs(gitCallEnv(gckUser, ["apply"])),
+                                  repository.cstring, patch.cstring)
       resolvedOk()
     do:
       resolvedErr[Nothing](pkConflict, "the patch did not apply", errorText())
@@ -647,7 +947,7 @@ proc electronVcs*(profile: PlatformProfile): VcsFacade =
     var args = @["commit", "-m", message]
     if authorName.len > 0 and authorEmail.len > 0:
       args.add "--author=" & authorName & " <" & authorEmail & ">"
-    let res = git(repository, args)
+    let res = userGit(repository, args)
     if not res.ok:
       return resolved(failed[VcsCommit](res.error))
     let head = git(repository, @["rev-parse", "HEAD"])
@@ -656,16 +956,16 @@ proc electronVcs*(profile: PlatformProfile): VcsFacade =
     resolvedOk(VcsCommit(id: head.value.strip(), subject: message))
 
   result.initRepository = proc(path: string): PlatformFuture[PlatformOutcome[Nothing]] =
-    let res = git(path, @["init", "-q"])
+    let res = userGit(path, @["init", "-q"])
     if res.ok: resolvedOk() else: resolved(failed[Nothing](res.error))
 
   result.fetch = proc(repository, remote: string): PlatformFuture[PlatformOutcome[Nothing]] =
-    let res = git(repository, @["fetch", remote])
+    let res = userGit(repository, @["fetch", remote])
     if res.ok: resolvedOk() else: resolved(failed[Nothing](res.error))
 
   result.push = proc(repository, remote,
                      refspec: string): PlatformFuture[PlatformOutcome[Nothing]] =
-    let res = git(repository, @["push", remote, refspec])
+    let res = userGit(repository, @["push", remote, refspec])
     if res.ok: resolvedOk() else: resolved(failed[Nothing](res.error))
 
 # ---------------------------------------------------------------------------
@@ -678,7 +978,9 @@ proc electronSettings(profile: PlatformProfile): SettingsFacade =
   proc scopeDir(scope: SettingsScope): string =
     case scope
     of ssUser: electronUserConfigDir()
-    of ssWorkspace: ".codetracer"
+    # Settings come only from the user's own configuration (SEC-895): the
+    # workspace scope is kept under it, never in the working directory.
+    of ssWorkspace: electronUserConfigDir() / "workspace"
     of ssSession: electronUserConfigDir() / "session"
 
   proc keyPath(scope: SettingsScope; key: string): string =
@@ -699,23 +1001,23 @@ proc electronSettings(profile: PlatformProfile): SettingsFacade =
 
   result.set = proc(scope: SettingsScope; key,
                     value: string): PlatformFuture[PlatformOutcome[Nothing]] =
-    jsGuard:
-      nodeMkdirRecursive(scopeDir(scope).cstring)
-      nodeWriteFileSync(keyPath(scope, key).cstring, value.cstring)
+    # Through `config_file_write`: a setting under the user's configuration
+    # directory may be a link into their dotfiles, and stays one.
+    let written = writeConfigFile(keyPath(scope, key), value)
+    if written.ok:
       resolvedOk()
-    do:
-      resolvedErr[Nothing](pkFailed, "writing setting " & key & " failed", errorText())
+    else:
+      resolvedErr[Nothing](pkFailed, "writing setting " & key & " failed",
+                           written.message)
 
   result.delete = proc(scope: SettingsScope;
                        key: string): PlatformFuture[PlatformOutcome[Nothing]] =
-    let path = keyPath(scope, key)
-    if not nodeExistsSync(path.cstring):
-      return resolvedOk()
-    jsGuard:
-      nodeRm(path.cstring, false)
+    let removed = removeConfigFile(keyPath(scope, key))
+    if removed.ok:
       resolvedOk()
-    do:
-      resolvedErr[Nothing](pkFailed, "deleting setting " & key & " failed", errorText())
+    else:
+      resolvedErr[Nothing](pkFailed, "deleting setting " & key & " failed",
+                           removed.message)
 
   result.keys = proc(scope: SettingsScope;
                      prefix: string): PlatformFuture[PlatformOutcome[seq[string]]] =
@@ -786,6 +1088,20 @@ proc electronShell(profile: PlatformProfile): ShellFacade =
       resolvedOk()
     do:
       resolvedErr[Nothing](pkFailed, "cannot reveal " & path, errorText())
+
+  result.openAgentHarborTask = proc(sessionId: string): PlatformFuture[PlatformOutcome[Nothing]] =
+    # Not `openExternalUrl`: its allow-list refuses every handler scheme, and
+    # stays that way. This verb opens one link it builds itself, from an id
+    # checked against Agent Harbor's grammar (`platform/shell.agentHarborTaskUrl`),
+    # so `shell.openExternal` only ever sees `agent-harbor://task/<id>`.
+    let url = agentHarborTaskUrl(sessionId)
+    if url.len == 0:
+      return refuseAgentHarborTask(sessionId)
+    jsGuard:
+      electronOpenExternal(url.cstring)
+      resolvedOk()
+    do:
+      resolvedErr[Nothing](pkFailed, "cannot open Agent Harbor", errorText())
 
 # ---------------------------------------------------------------------------
 # The instantiation

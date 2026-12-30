@@ -94,6 +94,7 @@ import viewmodels/test_results_vm
 # PLAT-54 — the Agent Activity pane's ViewModel and its shared feed.
 import viewmodels/agent_activity_vm
 import viewmodels/request_panel_vm   # PLAT-58: the Requests pane
+import viewmodels/constraints_vm   # PLAT-62: the Constraints pane
 import viewmodels/agent_activity_feed
 # PLAT-55 — the Problems pane's ViewModel.
 import viewmodels/errors_vm
@@ -101,8 +102,13 @@ import viewmodels/errors_vm
 import viewmodels/build_vm
 # PLAT-60 — the Low Level Code pane's ViewModel.
 import viewmodels/low_level_code_vm
+import viewmodels/macro_expansion_vm   # §E15: the Macro Expansion pane
+import viewmodels/verification_vm   # PLAT-63: the Verification pane
+import viewmodels/visual_replay_panes_vm   # PLAT-59: the Visual Replay panes
+import viewmodels/ci_panel_vm   # CTFEAT-M4: CodeTracer CI narrow sidebar pane
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 import ../../common/view_vocabulary
 import ../../common/value_presentation
@@ -167,7 +173,26 @@ const
                                          # is in as instructions under their
                                          # source lines, from the session's
                                          # `LowLevelCodeVM`.
-                                         paneLowLevelCode}
+                                         paneLowLevelCode,
+                                         # PLAT-63: a Verno run's findings
+                                         # by kind, from the window's
+                                         # `VerificationVM`.
+                                         paneVerification,
+                                         # PLAT-62: the project's circuit,
+                                         # from the window's `ConstraintsVM`.
+                                         paneConstraints,
+                                         # PLAT-59: the Visual Replay panes,
+                                         # from the session's
+                                         # `VisualReplayPanesVM`.
+                                         paneVideoPlayer, panePixelHistory,
+                                         paneShaderDebug,
+                                         # Editor-Hosted-Front-Ends §E15: the
+                                         # open macro expansions, from the
+                                         # session's `MacroExpansionVM`.
+                                         paneMacroExpansion,
+                                         # CTFEAT-M4 (`CIP-AREQ2`, `CIP-AREQ3`):
+                                         # CodeTracer CI narrow sidebar panel.
+                                         paneCi}
     ## The panes expressed in the vocabulary. A CLOSED SET a test asserts, not
     ## a list a reader infers from which procs exist.
 
@@ -180,14 +205,15 @@ const
     ## the scrubbers that remain — Visual Replay's, the terminal screen's —
     ## are parts of their panes, not panes.)
 
-  PaneAcceptedExceptions*: set[PaneKind] = {
+  PaneAcceptedExceptions*: set[PaneKind] = {}
                                             # PLAT-45 — the desktop's panes
-                                            # (PLAT-47 drew `paneVcs`,
-                                            # PLAT-52 `paneTerminalOutput`,
-                                            # PLAT-53 `paneTestResults`,
-                                            # PLAT-54 `paneAgentActivity`;
-                                            # PLAT-56 `paneBuildOutput`).
-                                            paneConstraints}
+                                            # were here until each was drawn
+                                            # (PLAT-47 `paneVcs`, PLAT-52
+                                            # `paneTerminalOutput`, PLAT-53
+                                            # `paneTestResults`, PLAT-54
+                                            # `paneAgentActivity`, PLAT-56
+                                            # `paneBuildOutput`, PLAT-62
+                                            # `paneConstraints`).
                                             # PLAT-48 — the desktop's footer
                                             # panels the shared default docks
                                             # were here until PLAT-55 drew
@@ -577,7 +603,7 @@ proc flowPaneView*(vm: FlowVM): PaneView =
     return
   var cells: seq[seq[string]] = @[]
   for s in steps:
-    cells.add @[$s.step, s.location, s.expression, s.beforeValue, s.afterValue]
+    cells.add @[$s.step, s.location, s.expression, s.beforeText, s.afterText]
   let table = viewTable("flow",
     @["step", "location", "expression", "before", "after"], cells)
   let hovered = vm.hoveredStep.val
@@ -838,6 +864,191 @@ proc lowLevelCodePaneView*(vm: LowLevelCodeVM): PaneView =
                              expanded = true)
   result.entries = entriesOf(result.root)
 
+const MacroExpansionColumns* = @["", "row", "code"]
+  ## Editor-Hosted-Front-Ends §E15: the execution pointer's mark, the row in
+  ## its expansion (from 1) and the expanded code.
+
+proc macroExpansionPaneView*(vm: MacroExpansionVM): PaneView =
+  ## Editor-Hosted-Front-Ends §E15. THE MACRO EXPANSION PANE: each open
+  ## expansion's heading (the call, where the expansion is) over a table of
+  ## its lines, the debugger's marked — the ViewModel's `displayRows`, every
+  ## word its own.
+  result.pane = paneMacroExpansion
+  if vm.isNil:
+    result.report = "macro expansions have no ViewModel; no host attached one"
+    result.root = viewText("macroExpansion.report", result.report)
+    result.entries = entriesOf(result.root)
+    return
+  var children: seq[ViewNode] = @[]
+  var cells: seq[seq[string]] = @[]
+  proc flush() =
+    if cells.len > 0:
+      children.add viewTable("macroExpansion.rows", MacroExpansionColumns, cells)
+      cells = @[]
+  for r in vm.displayRows():
+    case r.kind
+    of merHeading:
+      flush()
+      children.add viewText("macroExpansion.heading", r.text)
+    of merNotice:
+      flush()
+      children.add viewText("macroExpansion.notice", r.text)
+    of merLine:
+      cells.add @[(if r.executing: "▶" else: ""), $r.number, r.text]
+  flush()
+  if children.len == 0:
+    children.add viewText("macroExpansion.empty", NoExpansionOpenText)
+    result.report = "no macro expansion open"
+  result.root = viewTreeNode("macroExpansion", MacroExpansionPaneTitle,
+                             children, expanded = true)
+  result.entries = entriesOf(result.root)
+
+const VerificationColumns* = @["kind", "title", "message", "location"]
+  ## PLAT-63: a finding's row — its kind in words, its title, the verifier's
+  ## message and its `file:line:column`.
+
+proc verificationPaneView*(vm: VerificationVM): PaneView =
+  ## PLAT-63. THE VERIFICATION PANE (the desktop's View › Verification,
+  ## `isonim_verification_view`): the run's status and command, the notes,
+  ## then the findings BY KIND — each kind's heading over a `Table` of its
+  ## rows (`VerificationPanelModel.groups`), every word the ViewModel's.
+  ## The headless replay session owns no `VerificationVM` (a run is the
+  ## window's project's), so a front-end attaches the window's.
+  result.pane = paneVerification
+  if vm.isNil:
+    result.report = "verification has no ViewModel; no host attached one"
+    result.root = viewText("verification.report", result.report)
+    result.entries = entriesOf(result.root)
+    return
+  let model = panelModel(vm)
+  var children = @[viewText("verification.status", model.statusText)]
+  if model.commandLine.len > 0:
+    children.add viewText("verification.command", model.commandLine)
+  for line in model.lines:
+    if line.kind == vlNote:
+      children.add viewText("verification.note", line.text)
+  for group in model.groups:
+    var cells: seq[seq[string]] = @[]
+    for index in group.rows:
+      let row = model.rows[index]
+      cells.add @[row.kindLabel, row.title, row.message, row.location]
+    children.add viewTreeNode("verification.group." & $group.kind,
+      group.heading,
+      @[viewTable("verification.rows." & $group.kind, VerificationColumns,
+                  cells)], expanded = true)
+  if model.groups.len == 0:
+    result.report = "no findings"
+  result.root = viewTreeNode("verification", "Verification", children,
+                             expanded = true)
+  result.entries = entriesOf(result.root)
+
+proc videoPlayerPaneView*(vm: VideoPlayerVM): PaneView =
+  ## PLAT-59. THE VIDEO PLAYER (Visual-Replay.md § Video Player Pane): the
+  ## frame shown and its draw call, the transport's controls and state in the
+  ## shared words (`videoTransportLabel` / `videoTransportStatus`), the
+  ## frame scrubber's position and scene marks. The frame itself is pixels,
+  ## which no vocabulary node carries; the front-end draws them.
+  result.pane = paneVideoPlayer
+  if vm.isNil:
+    result.report = "the video player has no ViewModel; this recording " &
+                    "carries no graphics"
+    result.root = viewText("videoPlayer.report", result.report)
+    result.entries = entriesOf(result.root)
+    return
+  let f = vm.frameVm
+  var children: seq[ViewNode] = @[]
+  var title = vm.frameLabel()
+  if vm.drawLabel().len > 0:
+    title.add "  " & vm.drawLabel()
+  children.add viewText("videoPlayer.frame", title)
+  let playing = vm.playState.val == Playing
+  var controls: seq[string] = @[]
+  for action in VideoTransportOrder:
+    controls.add videoTransportLabel(action, playing)
+  children.add viewText("videoPlayer.controls", controls.join(" "))
+  children.add viewText("videoPlayer.status", videoTransportStatus(playing,
+    vm.direction.val == Reverse, vm.rate.val.rateNumber,
+    vm.bufferingDegraded.val, f.loading.val, f.error.val))
+  if f.clearFrames.val.len > 0:
+    var marks: seq[string] = @[]
+    for m in f.clearFrames.val: marks.add $m
+    children.add viewText("videoPlayer.sceneMarks", marks.join(" "))
+  result.root = viewTreeNode("videoPlayer", "Video Player", children,
+                             expanded = true)
+  result.entries = entriesOf(result.root)
+
+proc pixelHistoryPaneView*(vm: PixelHistoryVM): PaneView =
+  ## PLAT-59. THE PIXEL HISTORY (Visual-Replay.md § Pixel History Tab): the
+  ## picked pixel, then a `Table` of the draw calls that wrote it in the
+  ## desktop's words — draw, GEID, pass, the three colours, the four tests.
+  result.pane = panePixelHistory
+  if vm.isNil:
+    result.report = "the pixel history has no ViewModel; this recording " &
+                    "carries no graphics"
+    result.root = viewText("pixelHistory.report", result.report)
+    result.entries = entriesOf(result.root)
+    return
+  var children = @[viewText("pixelHistory.pixel", vm.pixelText())]
+  if vm.loading.val:
+    children.add viewText("pixelHistory.loading", PixelHistoryLoadingText)
+  if vm.error.val.len > 0:
+    children.add viewText("pixelHistory.error", vm.error.val)
+  if vm.entries.val.len > 0:
+    var cells: seq[seq[string]] = @[]
+    for e in vm.entries.val:
+      cells.add @[drawText(e), geidText(e), passText(e),
+                  colorText(e.preColor), colorText(e.shaderOutput),
+                  colorText(e.postColor), testsText(e)]
+    children.add viewTable("pixelHistory.rows", @["Draw", "GEID", "Result",
+      "Pre", "Shader", "Post", "Tests"], cells)
+  elif vm.showsEmptyHint():
+    children.add viewText("pixelHistory.empty", PixelHistoryEmptyText)
+    result.report = "no pixel picked"
+  result.root = viewTreeNode("pixelHistory", PixelHistoryHeading, children,
+                             expanded = true)
+  result.entries = entriesOf(result.root)
+
+proc shaderDebugPaneView*(vm: ShaderDebugVM): PaneView =
+  ## PLAT-59. THE SHADER DEBUG PANE (Visual-Replay.md § Shader Debug Tab):
+  ## the fragment, the stage and step, the source with the step's line, the
+  ## instruction, the variables and the registers.
+  result.pane = paneShaderDebug
+  if vm.isNil:
+    result.report = "the shader debugger has no ViewModel; this recording " &
+                    "carries no graphics"
+    result.root = viewText("shaderDebug.report", result.report)
+    result.entries = entriesOf(result.root)
+    return
+  var children = @[viewText("shaderDebug.context", vm.contextText())]
+  if vm.loading.val:
+    children.add viewText("shaderDebug.loading", ShaderDebugLoadingText)
+  if vm.error.val.len > 0:
+    children.add viewText("shaderDebug.error", vm.error.val)
+  if vm.debugInfo.val.isSome:
+    children.add viewText("shaderDebug.step",
+                          vm.stageText() & "  " & vm.stepText())
+    var lines: seq[seq[string]] = @[]
+    let current = vm.currentSourceLine()
+    for i, l in vm.sourceLinesOf():
+      lines.add @[(if i + 1 == current: ">" else: ""), lineNumberText(i + 1),
+                  l]
+    children.add viewTable("shaderDebug.source", @["", "Line", "Source"],
+                           lines)
+    children.add viewText("shaderDebug.instruction", vm.instructionText())
+    var values: seq[seq[string]] = @[]
+    for v in vm.variablesOf():
+      values.add @["variable", v.name, v.valueType, v.value]
+    for v in vm.registersOf():
+      values.add @["register", v.name, v.valueType, v.value]
+    children.add viewTable("shaderDebug.values",
+                           @["Kind", "Name", "Type", "Value"], values)
+  elif vm.showsEmptyHint():
+    children.add viewText("shaderDebug.empty", ShaderDebugEmptyText)
+    result.report = "no shader context"
+  result.root = viewTreeNode("shaderDebug", ShaderDebugHeading, children,
+                             expanded = true)
+  result.entries = entriesOf(result.root)
+
 proc problemsPaneView*(vm: ErrorsVM): PaneView =
   ## PLAT-55. THE PROBLEMS PANE (`Build-Output-Pane.md` §3.3): the header's
   ## counts (and what navigation last announced), then a `Table` of the
@@ -868,6 +1079,48 @@ proc problemsPaneView*(vm: ErrorsVM): PaneView =
     children.add viewText("problems.empty", ProblemsEmptyText)
     result.report = "no problems"
   result.root = viewTreeNode("problems", "Problems", children,
+                             expanded = true)
+  result.entries = entriesOf(result.root)
+
+const ConstraintsColumns* = @["name", "kind", "count", "where"]
+  ## PLAT-62: the Constraints table's columns — the desktop row's name, kind,
+  ## count and the line that declares the function.
+
+proc constraintsPaneView*(vm: ConstraintsVM): PaneView =
+  ## PLAT-62. THE CONSTRAINTS PANE: the headline (the circuit's opcode
+  ## counts, `(stale)` when the sources changed since), the notice when the
+  ## report has counts and no printed rows, then a `Table` of the rows —
+  ## name, kind, count, where it is declared, every cell the ViewModel's
+  ## (`ConstraintsVM.rows`) — and the provenance; with no report, why there
+  ## is none as `Text`. The headless replay session owns no `ConstraintsVM`
+  ## (the circuit is the window's project's), so a front-end attaches the
+  ## window's, as it attaches Test Results'.
+  result.pane = paneConstraints
+  if vm.isNil:
+    result.report = "constraints have no ViewModel; no host attached one"
+    result.root = viewText("constraints.report", result.report)
+    result.entries = entriesOf(result.root)
+    return
+  let report = vm.report.val
+  var children = @[viewText("constraints.headline", vm.headline.val)]
+  if report.absence.len > 0:
+    children.add viewText("constraints.absence", report.absence)
+    result.report = "no report"
+  else:
+    let notice = listingNoticeFor(report)
+    if notice.len > 0:
+      children.add viewText("constraints.notice", notice)
+    var cells: seq[seq[string]] = @[]
+    for row in vm.rows.val:
+      case row.kind
+      of crkFunction:
+        cells.add @[row.name, row.kindLabel, row.count, whereText(row.source)]
+      of crkOpcode:
+        cells.add @[rowText(row), "", row.count, whereText(row.source)]
+    children.add viewTable("constraints.rows", ConstraintsColumns, cells)
+    if report.provenance.len > 0:
+      children.add viewText("constraints.provenance", report.provenance)
+  result.root = viewTreeNode("constraints", "Constraints", children,
                              expanded = true)
   result.entries = entriesOf(result.root)
 
@@ -943,34 +1196,33 @@ proc requestsPaneView*(vm: RequestPanelVM): PaneView =
   result.entries = entriesOf(result.root)
 
 proc shellPaneView*(vm: ShellVM): PaneView =
-  ## The shell: a `Tree` of the input `Input` and a `List` of history.
-  ##
-  ## **IT IS HISTORY AND NOT A TRANSCRIPT, BECAUSE THAT IS WHAT THE VIEWMODEL
-  ## HAS.** `ShellVM` carries `inputBuffer`, `inputHistory`, `historyIndex` and
-  ## `scrollPosition` — and no output. A view that drew an output pane would be
-  ## drawing a field nothing fills, which is the well-formed apology this
-  ## milestone exists to delete, one level further in. The absence is recorded
-  ## in `result.report` rather than papered over with an empty box.
+  ## PLAT-61. THE SHELL (CodeTracer-Shell.md §7.5): the session's state words
+  ## and the lines the pane shows, each its gutter (the action's glyph, a bar,
+  ## or a blank) and its text — the rows `shellRows` gives every front-end.
+  ## A session whose shell has not started is a report, not a blank.
   result.pane = paneShell
   if vm.isNil:
     result.report = "the shell has no ViewModel; the session has not launched"
     result.root = viewText("shell.report", result.report)
     result.entries = entriesOf(result.root)
     return
-  var children: seq[ViewNode] = @[]
-  children.add viewInput("shell.input", vm.inputBuffer.val)
-  var options: seq[ViewOption] = @[]
-  for i, h in vm.inputHistory.val:
-    options.add ViewOption(id: "shell.history." & $i, label: h)
-  let list = viewList("shell.history", options)
-  let idx = vm.historyIndex.val
-  if idx >= 0 and idx < options.len:
-    list.cursor = idx
-  children.add list
-  result.root = viewTreeNode("shell", "Shell", children)
+  var children = @[viewText("shell.status", vm.statusWords)]
+  if vm.note.val.len > 0:
+    children.add viewText("shell.note", vm.note.val)
+  var cells: seq[seq[string]] = @[]
+  for row in vm.shellRows(vm.screen.rows):
+    let gutter =
+      case row.mark
+      of srmNone: ""
+      of srmStart: vm.actions[row.action].actionGlyph
+      of srmRange: actionBar()
+    cells.add @[gutter, row.text]
+  children.add viewTable("shell.rows", @["", "Output"], cells)
+  if vm.state.val == sssIdle and vm.revision.val == 0:
+    # Nothing started and nothing written: said, never a blank box.
+    result.report = "the shell starts when the pane is shown"
+  result.root = viewTreeNode("shell", "Shell", children, expanded = true)
   result.entries = entriesOf(result.root)
-  result.report = "the shell ViewModel carries input and history and no " &
-                  "output; this pane shows what exists"
 
 # ---------------------------------------------------------------------------
 # Source — the sanctioned native escape
@@ -1108,6 +1360,32 @@ proc vcsPaneView*(vm: VCSVM): PaneView =
                     expanded = true)], expanded = true)
   result.entries = entriesOf(result.root)
 
+proc ciPaneView*(vm: CiPanelVM): PaneView =
+  ## CTFEAT-M4 (`CIP-AREQ2`, `CIP-AREQ3`). Narrow-column CodeTracer CI sidebar
+  ## view projected directly from `CiPanelVM.displayRows` so GPUI and headless
+  ## renderers show identical status glyphs, run hierarchy, and auth prompts.
+  result.pane = paneCi
+  if vm.isNil:
+    result.report = "CodeTracer CI has no ViewModel; no host attached one"
+    result.root = viewText("ci.report", result.report)
+    result.entries = entriesOf(result.root)
+    return
+  var children = @[viewText("ci.headline", vm.headline.val)]
+  if vm.authState.val in {casUnauthenticated, casError}:
+    children.add viewText("ci.auth.message", vm.authError.val)
+    children.add viewText("ci.auth.remedy", vm.authRemedy.val)
+  else:
+    let rows = vm.displayRows.val
+    for i, row in rows:
+      let prefix = repeat("  ", row.indentLevel) & row.statusGlyph & " "
+      let right = if row.durationText.len > 0: " (" & row.durationText & ")" else: ""
+      children.add viewText("ci.row." & $i, prefix & row.primaryLabel & right)
+    if rows.len == 0:
+      children.add viewText("ci.empty", "No CI runs.")
+      result.report = "no CI runs"
+  result.root = viewTreeNode("ci", "CI", children, expanded = true)
+  result.entries = entriesOf(result.root)
+
 proc paneView*(kind: PaneKind; vm: ViewModel; budget: Budget;
                medium: string): PaneView =
   ## **The ONE entry point a front-end calls.**
@@ -1147,23 +1425,16 @@ proc paneView*(kind: PaneKind; vm: ViewModel; budget: Budget;
   of paneRequests: requestsPaneView(RequestPanelVM(vm))
   # PLAT-60.
   of paneLowLevelCode: lowLevelCodePaneView(LowLevelCodeVM(vm))
-  of paneConstraints:
-    # **PLAT-45: THE DESKTOP'S PANES, PLACED AND REPORTED — NOT OMITTED.**
-    # (PLAT-48 adds the desktop's PROBLEMS and REQUESTS footer panels, which
-    # the shared default DOCKS: revealed, each says what it is and why it is
-    # not drawn here, on this rule. PLAT-58 drew REQUESTS, above.)
-    #
-    # The shared default (`layout_model.sharedDefaultLayout`) places these four (five until PLAT-47 drew the VCS pane)
-    # because the desktop's default did, and "every product opens with the
-    # same panes" is only literally true if a front-end without a view still
-    # puts the pane where it goes. Their ViewModels are the desktop's; the
-    # headless replay session owns none (`headless_app.paneViewModel` answers
-    # nil for each). So this is a REPORT that names the pane and why — the
-    # same rule the GPUI capability (`gpui/app/capability.nim`) states.
-    PaneView(
-      pane: kind,
-      root: viewText($kind & ".report",
-        "the " & $kind & " pane is drawn by the desktop front-end; this " &
-        "front-end has no view for it yet"),
-      entries: {pkText},
-      report: "accepted exception: desktop pane, no native view")
+  # PLAT-63.
+  of paneVerification: verificationPaneView(VerificationVM(vm))
+  # PLAT-62 drew the last of PLAT-45's desktop panes, whose report arm
+  # (an accepted exception: placed, and said not drawn) stood here.
+  of paneConstraints: constraintsPaneView(ConstraintsVM(vm))
+  # PLAT-59.
+  of paneVideoPlayer: videoPlayerPaneView(VideoPlayerVM(vm))
+  of panePixelHistory: pixelHistoryPaneView(PixelHistoryVM(vm))
+  of paneShaderDebug: shaderDebugPaneView(ShaderDebugVM(vm))
+  # Editor-Hosted-Front-Ends §E15.
+  of paneMacroExpansion: macroExpansionPaneView(MacroExpansionVM(vm))
+  # CTFEAT-M4 (`CIP-AREQ2`, `CIP-AREQ3`).
+  of paneCi: ciPaneView(CiPanelVM(vm))

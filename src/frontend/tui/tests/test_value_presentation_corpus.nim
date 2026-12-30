@@ -119,7 +119,7 @@
 ## that detects a missing prerequisite, returns early and is counted as PASSED
 ## is a lie. This suite reports the same three outcomes
 ## `test_fixture_corpus.nim` does — verified, a counted `MISSING-PREREQ SKIP:`,
-## or failed — and its last case asserts that at least one fixture was verified
+## or failed — and its final whole-run check asserts that at least one fixture was verified
 ## and that the run's assertion tally equals a number derived from the run's own
 ## shape (Verification-Harness-Traps §4c).
 ##
@@ -127,6 +127,7 @@
 ## tested a corpus, it has tested nothing.
 
 import std/[os, strutils, unittest]
+import ../../../common/assertion_tally
 
 import headless_session
 import store/types
@@ -157,7 +158,7 @@ const
 
   ChecksPerVerifiedFixture = 6
     ## The fixed assertions a verified fixture makes, before the per-variable
-    ## loop. Written here so the final case's expectation is DERIVED.
+    ## loop. Written here so the final whole-run check's expectation is DERIVED.
   ChecksPerSkippedFixture = 2
   ChecksSummaryCase = 5
 
@@ -270,7 +271,7 @@ proc openAt(tracePath: string): HeadlessDebugSession =
   ## ONE STEP AND NOT ZERO: at the entry point a recording may have no locals
   ## at all, and a suite that asserted over an empty variable list would be
   ## asserting nothing — the empty-set pass Verification-Harness-Traps §4
-  ## describes. The `variablesSeen` floor in the final case is the control that
+  ## describes. The `variablesSeen` floor in the final whole-run check is the control that
   ## says so out loud.
   result = newHeadlessDebugSession(tracePath, findReplayServer())
   for _ in 0 ..< MaxStepsForLocals:
@@ -721,64 +722,62 @@ suite "PLAT-2: the renderings, written down":
     ck byName == @["state-panel", "tracepoint", "flow", "scratchpad",
                    "event-log", "tui-tree", "calltrace-arg", "gpui-panel"]
 
-suite "PLAT-2: the corpus run measured itself":
+whenEveryTestRan "every declared fixture was examined, and the tally is the run's own":
+  checkpoint("examined " & $examinedFixtures & " of " &
+             $DeclaredFixtures.len & "; verified " & $verifiedFixtures &
+             ", skipped " & $skippedFixtures)
+  # THE COUNT, not "at least one" — Verification-Harness-Traps §4b.
+  ck examinedFixtures == DeclaredFixtures.len
+  ck verifiedFixtures + skippedFixtures == examinedFixtures
 
-  test "every declared fixture was examined, and the tally is the run's own":
-    checkpoint("examined " & $examinedFixtures & " of " &
-               $DeclaredFixtures.len & "; verified " & $verifiedFixtures &
-               ", skipped " & $skippedFixtures)
-    # THE COUNT, not "at least one" — Verification-Harness-Traps §4b.
-    ck examinedFixtures == DeclaredFixtures.len
-    ck verifiedFixtures + skippedFixtures == examinedFixtures
+  # A FIXED FLOOR, DERIVED FROM THE DECLARATION AND NOT FROM THE RUN.
+  #
+  # `ck verifiedFixtures >= 1` used to stand here, and it was satisfiable by
+  # any ONE of the four declared fixtures. That mattered because the tally
+  # below is derived from `variablesSeen`: a fixture that stopped resolving
+  # moved the COUNTED assertions and the EXPECTED assertions by the same
+  # amount, so the derivation could not notice it either, and the only
+  # remaining signal was one `>= 1` that three fixtures could go missing
+  # without disturbing.
+  #
+  # So the floor is now a property of `DeclaredFixtures` itself: every
+  # fixture whose `blockedOn` is empty is OBTAINABLE and must verify.
+  # `blockedOn` is the provider's own word for "declared but unobtainable —
+  # the replay layer cannot express what this fixture is for", which is a
+  # different fact from "the recorder is not installed here" and is the only
+  # skip this corpus accepts.
+  #
+  # This is deliberately STRICTER than a skip-tolerant floor: a machine
+  # without the Noir or Python recorders now FAILS this suite instead of
+  # quietly measuring a third of it. That is the intended reading — a corpus
+  # result is evidence about the corpus, and a partial corpus reporting
+  # success is the defect this control exists for. The remedy is named in
+  # each skip line the provider prints.
+  var obtainableFixtures = 0
+  var blockedFixtures = 0
+  for spec in DeclaredFixtures:
+    if spec.blockedOn.len == 0: inc obtainableFixtures
+    else: inc blockedFixtures
+  checkpoint("obtainable " & $obtainableFixtures & ", declared-blocked " &
+             $blockedFixtures)
+  ck verifiedFixtures == obtainableFixtures
+  ck skippedFixtures == blockedFixtures
 
-    # A FIXED FLOOR, DERIVED FROM THE DECLARATION AND NOT FROM THE RUN.
-    #
-    # `ck verifiedFixtures >= 1` used to stand here, and it was satisfiable by
-    # any ONE of the four declared fixtures. That mattered because the tally
-    # below is derived from `variablesSeen`: a fixture that stopped resolving
-    # moved the COUNTED assertions and the EXPECTED assertions by the same
-    # amount, so the derivation could not notice it either, and the only
-    # remaining signal was one `>= 1` that three fixtures could go missing
-    # without disturbing.
-    #
-    # So the floor is now a property of `DeclaredFixtures` itself: every
-    # fixture whose `blockedOn` is empty is OBTAINABLE and must verify.
-    # `blockedOn` is the provider's own word for "declared but unobtainable —
-    # the replay layer cannot express what this fixture is for", which is a
-    # different fact from "the recorder is not installed here" and is the only
-    # skip this corpus accepts.
-    #
-    # This is deliberately STRICTER than a skip-tolerant floor: a machine
-    # without the Noir or Python recorders now FAILS this suite instead of
-    # quietly measuring a third of it. That is the intended reading — a corpus
-    # result is evidence about the corpus, and a partial corpus reporting
-    # success is the defect this control exists for. The remedy is named in
-    # each skip line the provider prints.
-    var obtainableFixtures = 0
-    var blockedFixtures = 0
-    for spec in DeclaredFixtures:
-      if spec.blockedOn.len == 0: inc obtainableFixtures
-      else: inc blockedFixtures
-    checkpoint("obtainable " & $obtainableFixtures & ", declared-blocked " &
-               $blockedFixtures)
-    ck verifiedFixtures == obtainableFixtures
-    ck skippedFixtures == blockedFixtures
+  # …and it saw values. A verified fixture whose locals were empty would
+  # satisfy every assertion in the loop above by vacuity.
+  checkpoint("values compared: " & $variablesSeen)
+  ck variablesSeen >= 1
 
-    # …and it saw values. A verified fixture whose locals were empty would
-    # satisfy every assertion in the loop above by vacuity.
-    checkpoint("values compared: " & $variablesSeen)
-    ck variablesSeen >= 1
-
-    let expected =
-      verifiedFixtures * ChecksPerVerifiedFixture +
-      verifiedFixtures * ChecksPlat12PerVerifiedFixture +
-      skippedFixtures * ChecksPerSkippedFixture +
-      variablesSeen * ChecksPerVariable +
-      scalarValuesSeen * ChecksPerScalarValue +
-      ChecksOracleSuite + ChecksSummaryCase
-    echo "CHECKS: " & $countedAssertions
-    checkpoint("counted " & $countedAssertions & ", derived " & $expected &
-               " (values " & $variablesSeen & " x " & $ChecksPerVariable &
-               ", scalars " & $scalarValuesSeen & ", oracle " &
-               $ChecksOracleSuite & ")")
-    check countedAssertions == expected
+  let expected =
+    verifiedFixtures * ChecksPerVerifiedFixture +
+    verifiedFixtures * ChecksPlat12PerVerifiedFixture +
+    skippedFixtures * ChecksPerSkippedFixture +
+    variablesSeen * ChecksPerVariable +
+    scalarValuesSeen * ChecksPerScalarValue +
+    ChecksOracleSuite + ChecksSummaryCase
+  echo "CHECKS: " & $countedAssertions
+  checkpoint("counted " & $countedAssertions & ", derived " & $expected &
+             " (values " & $variablesSeen & " x " & $ChecksPerVariable &
+             ", scalars " & $scalarValuesSeen & ", oracle " &
+             $ChecksOracleSuite & ")")
+  check countedAssertions == expected

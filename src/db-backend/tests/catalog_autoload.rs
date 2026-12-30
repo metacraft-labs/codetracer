@@ -155,7 +155,8 @@ fn catalog_autoload_off_default() {
     let (_cat_guard, cat_root, _trace_guard, trace_dir, bundle_path) = build_tinylib_fixture();
     let reader = build_trace_for_bundle(&bundle_path);
 
-    let mut handler = Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
+    let mut handler =
+        Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
     handler.load_sourcemaps(&trace_dir);
     handler.load_catalog_autoload(&trace_dir, Some(&cat_root));
 
@@ -189,7 +190,8 @@ fn catalog_autoload_on_applies_matching_entry() {
     let (_cat_guard, cat_root, _trace_guard, trace_dir, bundle_path) = build_tinylib_fixture();
     let reader = build_trace_for_bundle(&bundle_path);
 
-    let mut handler = Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
+    let mut handler =
+        Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
     handler.load_sourcemaps(&trace_dir);
     handler.load_catalog_autoload(&trace_dir, Some(&cat_root));
 
@@ -278,7 +280,8 @@ fn catalog_sha_mismatch_refuses_to_apply() {
 
     let reader = build_trace_for_bundle(&bundle_path);
 
-    let mut handler = Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
+    let mut handler =
+        Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
     handler.load_sourcemaps(&trace_dir);
     handler.load_catalog_autoload(&trace_dir, Some(&cat_root));
 
@@ -352,7 +355,8 @@ fn handler_skips_catalog_when_sibling_renames_exists() {
     .unwrap();
 
     let reader = build_trace_for_bundle(&bundle_path);
-    let mut handler = Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
+    let mut handler =
+        Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
     handler.load_sourcemaps(&trace_dir);
     handler.load_rename_list(&trace_dir, None);
     handler.load_catalog_autoload(&trace_dir, Some(&cat_root));

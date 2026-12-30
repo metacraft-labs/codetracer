@@ -24,6 +24,7 @@ import ../platform/paths
 import ../agent_service
 import ../store/[replay_data_store, types]
 import agent_activity_vm, agent_workspace_vm, deepreview_vm, editor_vm, vcs_vm
+import agent_diff_rows
 import review_entry
 
 type
@@ -57,24 +58,11 @@ type
     activeTabId*: Memo[string]
     activeCaption*: Memo[string]
 
-proc findSession*(state: AgentSessionsState; tabId: string):
-    AgentServiceSessionEntry =
-  for session in state.sessions:
-    if session.tabId == tabId:
-      return session
-  AgentServiceSessionEntry()
+# `findSession` and `captionForSession` live in `nim_agents/agent_tabs`
+# (CTF-M1 slice 7), reached through `store/types`.
 
 proc activeSession*(vm: AgenticSessionVM): AgentServiceSessionEntry =
   vm.store.agentSessions.val.findSession(vm.store.agentSessions.val.activeTabId)
-
-proc captionForSession*(session: AgentServiceSessionEntry): string =
-  result =
-    if session.title.len > 0: session.title
-    elif session.tabId.len > 0: session.tabId
-    else: "Agent task"
-  if session.milestonesTotal > 0:
-    result.add " " & $session.milestonesCompleted & "/" &
-      $session.milestonesTotal
 
 proc agentTabCaptions*(vm: AgenticSessionVM): seq[string] =
   for session in vm.store.agentSessions.val.sessions:
@@ -119,53 +107,7 @@ proc projectActivity(vm: AgenticSessionVM; session: AgentServiceSessionEntry) =
   # .applyAgentSession`), shared with the native front-ends' agent host.
   vm.activity.applyAgentSession(session)
 
-proc diffRows(diff: string): seq[VCSDiffLineRow] =
-  var oldLine = 0
-  var newLine = 0
-  for line in diff.splitLines():
-    if line.startsWith("@@"):
-      result.add VCSDiffLineRow(lineType: "hunk", content: line,
-        oldLine: oldLine, newLine: newLine)
-    elif line.startsWith("+") and not line.startsWith("+++"):
-      inc newLine
-      result.add VCSDiffLineRow(lineType: "add", content: line,
-        oldLine: 0, newLine: newLine)
-    elif line.startsWith("-") and not line.startsWith("---"):
-      inc oldLine
-      result.add VCSDiffLineRow(lineType: "delete", content: line,
-        oldLine: oldLine, newLine: 0)
-    else:
-      inc oldLine
-      inc newLine
-      result.add VCSDiffLineRow(lineType: "context", content: line,
-        oldLine: oldLine, newLine: newLine)
-
-proc deepReviewLineType(line: string): string =
-  if line.startsWith("+") and not line.startsWith("+++"): "added"
-  elif line.startsWith("-") and not line.startsWith("---"): "removed"
-  else: "context"
-
-proc deepReviewLines(diff: string): seq[DeepReviewDiffLineEntry] =
-  var oldLine = 0
-  var newLine = 0
-  for line in diff.splitLines():
-    if line.startsWith("@@"):
-      continue
-    let lineType = line.deepReviewLineType()
-    case lineType
-    of "added":
-      inc newLine
-      result.add DeepReviewDiffLineEntry(lineType: lineType,
-        content: line, oldLine: 0, newLine: newLine)
-    of "removed":
-      inc oldLine
-      result.add DeepReviewDiffLineEntry(lineType: lineType,
-        content: line, oldLine: oldLine, newLine: 0)
-    else:
-      inc oldLine
-      inc newLine
-      result.add DeepReviewDiffLineEntry(lineType: lineType,
-        content: line, oldLine: oldLine, newLine: newLine)
+# `diffRows` and `deepReviewLines` live in `agent_diff_rows` (CTF-M1 slice 8).
 
 proc evidenceToVcsFile(file: AgentServiceEvidenceFileEntry; selected: bool):
     VCSFileRow =
@@ -262,10 +204,24 @@ proc projectAcpWorkspace(vm: AgenticSessionVM;
   vm.activeEditorContent.val = firstContent
 
 proc projectHarborWorkspace(vm: AgenticSessionVM;
-    session: AgentServiceSessionEntry) =
+    session: AgentServiceSessionEntry; fileListOnly = false) =
   let agentSession = AgentSession(id: session.sessionId,
     taskId: session.taskId, backend: abkHarbor)
-  let changed = vm.service.client.changedFiles(agentSession)
+  # A session Harbor has only queued has no worktree yet, and its files
+  # endpoint answers 404 ("... is not a git worktree"). That is a workspace
+  # with nothing in it so far, not a failed session: the lists stay as they
+  # are, and the next refresh (`refreshAgentWorkspaceFiles`) reads them again.
+  var changed: typeof(vm.service.client.changedFiles(agentSession))
+  try:
+    changed = vm.service.client.changedFiles(agentSession)
+  except CatchableError:
+    return
+  if fileListOnly:
+    var listed: seq[AgentWorkspaceFileEntry] = @[]
+    for item in changed.items:
+      listed.add AgentWorkspaceFileEntry(path: item.path)
+    vm.workspace.setFiles(listed)
+    return
   var files: seq[VCSFileRow] = @[]
   var workspaceFiles: seq[AgentWorkspaceFileEntry] = @[]
   var diffFiles: seq[VCSDiffFileRow] = @[]
@@ -326,6 +282,32 @@ proc activateAgentTab*(vm: AgenticSessionVM; tabId: string) =
     cursorColumn: vm.editor.cursorColumn.val,
     dirty: false)
 
+proc toggleWorkspaceMode*(vm: AgenticSessionVM) =
+  ## The Agent Workspace's "Switch to User" / "Switch to Agent": the user's
+  ## workspace from the agent's, the active agent tab's from the user's.
+  ##
+  ## The mode has one owner, this ViewModel. The pane's button used to flip
+  ## only its own component's view, and the launcher, which redraws the pane
+  ## from `workspaceMode` on every poll of a running Harbor session, put the
+  ## agent's workspace back within a second: the switch did not hold.
+  if vm.workspaceMode.val == awmAgentWorkspace:
+    vm.restoreUserWorkspace()
+  else:
+    let tabId = vm.store.agentSessions.val.activeTabId
+    if tabId.len > 0:
+      vm.activateAgentTab(tabId)
+
+proc refreshAgentWorkspaceFiles*(vm: AgenticSessionVM;
+                                 fileListOnly = false) =
+  ## Re-read a running Harbor session's changed files while its worktree is
+  ## shown: the agent edits after the tab was activated. `fileListOnly`
+  ## updates the Agent Workspace's file list and leaves the VCS pane and the
+  ## editor to whoever filled them (DeepReview, once the evidence is in).
+  let session = vm.activeSession()
+  if session.tabId.len > 0 and session.backend == asbHarbor and
+      vm.workspaceMode.val == awmAgentWorkspace:
+    vm.projectHarborWorkspace(session, fileListOnly)
+
 proc refreshActiveProjection*(vm: AgenticSessionVM) =
   let session = vm.activeSession()
   if session.tabId.len > 0:
@@ -365,7 +347,7 @@ proc applyDeepReviewEvidence*(vm: AgenticSessionVM;
   if not vm.deepReview.isNil:
     vm.deepReview.setHasData(true)
     vm.deepReview.setHeader(
-      "DeepReview: " & (if session.title.len >
+      "LiveDiff: " & (if session.title.len >
           0: session.title else: session.tabId),
       if session.evidence.traceId.len > 0: session.evidence.traceId
         else: session.evidence.tracePath,
@@ -373,7 +355,8 @@ proc applyDeepReviewEvidence*(vm: AgenticSessionVM;
     vm.deepReview.setTraceContexts(@[
       DeepReviewTraceContextEntry(id: 1,
         label: if session.evidence.testName.len > 0:
-          session.evidence.testName else: "recorded test")
+          session.evidence.testName else: "recorded test",
+        recordingId: session.evidence.traceId)
     ])
     vm.deepReview.setSelectedTraceContextId(1)
     vm.deepReview.setFiles(reviewFiles)
@@ -408,7 +391,7 @@ proc agenticReviewDataset*(vm: AgenticSessionVM): ReviewDataset =
   if vm.isNil:
     return ReviewDataset(files: @[], traceContexts: @[])
   let session = vm.activeSession()
-  result.title = "DeepReview: " & session.captionForSession()
+  result.title = "LiveDiff: " & session.captionForSession()
   result.files = @[]
   for file in vm.vcs.changedFiles.val:
     result.files.add(ReviewFile(
@@ -423,7 +406,8 @@ proc agenticReviewDataset*(vm: AgenticSessionVM): ReviewDataset =
   # review that names its run rather than crashing on the read.
   if not vm.deepReview.isNil:
     for ctx in vm.deepReview.traceContexts.val:
-      result.traceContexts.add(VCSTraceContextRow(id: ctx.id, label: ctx.label))
+      result.traceContexts.add(VCSTraceContextRow(id: ctx.id, label: ctx.label,
+        recordingId: ctx.recordingId))
   if result.traceContexts.len == 0 and result.files.len > 0:
     # A review always has at least the run that produced it; naming it after
     # the recorded test is what `applyDeepReviewEvidence` does, and the

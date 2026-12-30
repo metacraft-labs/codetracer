@@ -122,8 +122,10 @@ proc invokeContextMenu(callbacks: AutoHideSideStripCallbacks; index: int; x: int
     callbacks.onContextMenu(index, x, y)
 
 when defined(js):
-  proc stopPropagation(ev: isonim_dom.Event) {.importcpp: "#.stopPropagation()".}
-  proc preventDefault(ev: isonim_dom.Event) {.importcpp: "#.preventDefault()".}
+  when not declared(isonim_dom.stopPropagation):
+    proc stopPropagation(ev: isonim_dom.Event) {.importcpp: "#.stopPropagation()".}
+  when not declared(isonim_dom.preventDefault):
+    proc preventDefault(ev: isonim_dom.Event) {.importcpp: "#.preventDefault()".}
   proc eventClientX(ev: isonim_dom.Event): int {.importcpp: "(#.clientX || 0)".}
   proc eventClientY(ev: isonim_dom.Event): int {.importcpp: "(#.clientY || 0)".}
 
@@ -139,6 +141,7 @@ proc renderSideStripTab[R, N](
     tdiv(ref = tabEl,
          class = cls,
          `data-ct-panel-key` = tab.key,
+         `data-ct-strip-index` = $index,
          role = "button", tabindex = "0",
          onclick = proc() = callbacks.invokeSelect(index)):
       span(class = AutoHideSideStripTabLabelClass):
@@ -167,11 +170,6 @@ proc renderSideStripTab[R, N](
       isonim_dom.addEventListener(isonim_dom.Node(tabEl), cstring"mouseleave",
         proc(ev: isonim_dom.Event) =
           callbacks.invokeHoverLeave(index))
-      isonim_dom.addEventListener(isonim_dom.Node(tabEl), cstring"contextmenu",
-        proc(ev: isonim_dom.Event) =
-          ev.preventDefault()
-          ev.stopPropagation()
-          callbacks.invokeContextMenu(index, ev.eventClientX(), ev.eventClientY()))
 
 proc renderCollapsedLine[R, N](
     r: R;

@@ -61,7 +61,8 @@
 
 import std/strutils
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 # PLAT-16. `ProductMode` from the core: a mode's default layout is a function
 # OF THE MODE (Mode-Transitions.md §4a).
@@ -127,12 +128,24 @@ proc terminalCapability*(): PaneCapability =
      # PLAT-58: Requests (`views/requests_pane.nim`).
      paneRequests,
      # PLAT-60: Low Level Code (`views/low_level_code_pane.nim`).
-     paneLowLevelCode},
+     paneLowLevelCode,
+     # PLAT-63: Verification (`views/verification_pane.nim`).
+     paneVerification,
+     # PLAT-62: Constraints (`views/constraints_pane.nim`).
+     paneConstraints,
+     # PLAT-61: the interactive shell (`views/shell_session_pane.nim`).
+     paneShell,
+     # PLAT-59: the Visual Replay panes (`views/frame_viewer.nim`,
+     # `views/visual_replay_panes.nim`).
+     paneVideoPlayer, panePixelHistory, paneShaderDebug,
+     # Editor-Hosted-Front-Ends §E15: the open macro expansions
+     # (`views/macro_expansion_pane.nim`).
+     paneMacroExpansion,
+     # CTFEAT-M4 (CIP-AREQ3): narrow-sidebar CodeTracer CI pane (`views/ci_panel_pane.nim`).
+     paneCi},
     [(paneDebugControls, "the terminal draws the debugger controls in its " &
                          "top bar, not as a pane"),
-     (paneFlow, "the terminal draws flow inside the source pane"),
-     (paneShell, "the terminal has no embedded shell view yet"),
-     (paneConstraints, "the terminal has no constraints view yet")])
+     (paneFlow, "the terminal draws flow inside the source pane")])
 
 # ---------------------------------------------------------------------------
 # PLAT-45 deliverable 5 — the fold depth this terminal needs
@@ -159,21 +172,48 @@ proc regionPanes(tree: LayoutNode; visible: PaneKind): seq[PaneKind] =
   else:
     result.add visible
 
+proc leafMinimum(n: LayoutNode): (int, int) =
+  ## A leaf's minimum in cells, in whichever namespace it is: a contributed
+  ## leaf's `pane` is the enum's zero value, so reading `minPaneWidth(n.pane)`
+  ## off one would hold an extension's pane to the editor's minimum.
+  if n.isContributed:
+    (minContributedWidth(n.contributedPane),
+     minContributedHeight(n.contributedPane))
+  else:
+    (minPaneWidth(n.pane), minPaneHeight(n.pane))
+
+proc regionNeeds(tree: LayoutNode; r: PaneRef): (int, int) =
+  ## The minimum of the region showing `r`: its WIDEST and TALLEST tab, of
+  ## either namespace, when it is a stack (`regionPanes`' rule).
+  let leaf = find(tree, r)
+  if leaf.isNil:
+    return (0, 0)
+  let parent = parentOf(tree, leaf)
+  var kids = @[leaf]
+  if not parent.isNil and parent.kind == lnStack:
+    kids = parent.children
+  for c in kids:
+    if c.kind == lnPane:
+      let (w, h) = leafMinimum(c)
+      result = (max(result[0], w), max(result[1], h))
+
 proc fitProblems*(tree: LayoutNode; width, height: int): seq[string] =
   ## Why `tree` does not fit a `width` x `height` terminal: one entry per
   ## visible region whose rectangle is smaller than its panes' minimum, or the
-  ## projection's own refusal. Empty exactly when it fits.
+  ## projection's own refusal. Empty exactly when it fits. Contributed
+  ## regions are held to their own minimum (`minContributedWidth`).
   let projection = projectLayout(tree, bodyArea(width, height), ppDegrade)
   if projection.status != prOk:
     return @["the projection answered " & $projection.status]
   for r in projection.regions:
-    var needW = 0
-    var needH = 0
-    for p in regionPanes(tree, r.pane):
-      needW = max(needW, minPaneWidth(p))
-      needH = max(needH, minPaneHeight(p))
+    let (needW, needH) = regionNeeds(tree, builtinRef(r.pane))
     if r.area.width < needW or r.area.height < needH:
       result.add $r.pane & " has " & $r.area.width & "x" & $r.area.height &
+                 ", needs " & $needW & "x" & $needH
+  for r in projection.contributed:
+    let (needW, needH) = regionNeeds(tree, contributedRef(r.id))
+    if r.area.width < needW or r.area.height < needH:
+      result.add r.id & " has " & $r.area.width & "x" & $r.area.height &
                  ", needs " & $needW & "x" & $needH
 
 proc fitsAt*(tree: LayoutNode; width, height: int): bool =
@@ -214,7 +254,7 @@ proc terminalFolds*(shared: SharedLayout;
     var pick = 0
     for i, step in remaining:
       let r = regionOf(tree, step.region)
-      if not r.isNil and not drawsAny(tree, step.region, c):
+      if not r.isNil and not drawsAny(tree, builtinOf(step.region), c):
         pick = i
         break
     let step = remaining[pick]
@@ -444,7 +484,7 @@ proc minimumWidth*(tree: LayoutNode): int =
       return 0
     case n.kind
     of lnPane:
-      minPaneWidth(n.pane)
+      leafMinimum(n)[0]
     of lnRow:
       var total = 0
       for c in n.children:
@@ -466,7 +506,7 @@ proc minimumHeight*(tree: LayoutNode): int =
       return 0
     case n.kind
     of lnPane:
-      minPaneHeight(n.pane)
+      leafMinimum(n)[1]
     of lnColumn:
       var total = 0
       for c in n.children:

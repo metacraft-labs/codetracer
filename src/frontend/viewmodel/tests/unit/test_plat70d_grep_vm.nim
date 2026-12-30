@@ -23,6 +23,7 @@
 ## is the claim, and answers nothing.
 
 import std/unittest
+import ../../../../common/assertion_tally
 
 import ../../editing_core
 import ../../viewmodels/find_vm
@@ -144,5 +145,5 @@ suite "PLAT-70 Part D: Find in Files' field opens seeded":
     d.extendSelectionTo(0, 9)
     ck selectionText(d) == "scale"
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     check countedAssertions == ExpectedAssertions

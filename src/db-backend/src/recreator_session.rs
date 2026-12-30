@@ -13,7 +13,7 @@ use std::net::TcpStream;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
-use codetracer_trace_types::StepId;
+use codetracer_trace_types::{EventLogKind, StepId};
 use log::{debug, error, info, warn};
 use serde::Deserialize;
 
@@ -25,6 +25,7 @@ use crate::ctfs_trace_reader::materialization_cache::{
 use crate::ctfs_trace_reader::server_prep_encoding::{decode_linehits, decode_memwrites};
 use crate::db::DbRecordEvent;
 use crate::expr_loader::ExprLoader;
+use crate::flow_supersession::FlowCancel;
 use crate::lang::Lang;
 #[cfg(windows)]
 use crate::paths::CODETRACER_PATHS;
@@ -94,6 +95,10 @@ struct WorkerStopLine {
 pub struct ReplayWorkerStartError {
     /// The parsed stop reason, when the worker wrote a machine-readable one.
     pub stop_reason: Option<WorkerStopReason>,
+    /// The error the worker exited with, in its own words (see
+    /// [`worker_exit_error`]), when its stderr holds one: what the user is
+    /// shown when there is no stop reason.
+    pub worker_error: Option<String>,
     /// The untyped detail (transport error plus raw worker stderr), kept for
     /// diagnostics and for every failure the worker does not classify.
     pub detail: String,
@@ -138,6 +143,15 @@ impl std::fmt::Display for ReplayWorkerStartError {
                 "replay worker for pid {} refused to start: {}",
                 self.worker_pid, reason.code
             ),
+            // The worker said why: that, and that the replay did not start, is
+            // what the user reads (`Multi-Window-Tab-Management.md` item 7).
+            // Not the pid or the worker's log lines, which differ between
+            // attempts and name source files of the worker; they are logged.
+            None if self.worker_error.is_some() => write!(
+                f,
+                "The replay could not start: {}",
+                self.worker_error.as_deref().unwrap_or_default()
+            ),
             None => write!(
                 f,
                 "failed to initialize replay-worker transport for pid {}: {}",
@@ -148,6 +162,21 @@ impl std::fmt::Display for ReplayWorkerStartError {
 }
 
 impl Error for ReplayWorkerStartError {}
+
+/// The error a replay worker exited with, from its stderr: a Rust `main` that
+/// returns `Err` writes `Error: <the error's Debug form>` as its last words,
+/// and a string error's Debug form is a quoted, escaped literal, which is read
+/// back here. `None` when the worker wrote no such line.
+pub fn worker_exit_error(stderr: &str) -> Option<String> {
+    let line = stderr.lines().map(str::trim).find(|line| line.starts_with("Error: "))?;
+    let error = line["Error: ".len()..].trim();
+    let unquoted = if error.starts_with('"') {
+        serde_json::from_str::<String>(error).unwrap_or_else(|_| error.trim_matches('"').to_string())
+    } else {
+        error.to_string()
+    };
+    (!unquoted.is_empty()).then_some(unquoted)
+}
 
 /// A replay worker that went away while a query was in flight: it closed its
 /// connection without answering, or the connection broke under the query.
@@ -204,6 +233,18 @@ impl Error for ReplayWorkerDied {}
 /// the death report carries.
 const WORKER_EXIT_GRACE: Duration = Duration::from_secs(10);
 
+/// How often a query waiting on a worker checks that the worker's process is
+/// still there (see `dispatch_replay_query`).
+#[cfg(any(unix, windows))]
+const WORKER_EXIT_POLL: Duration = Duration::from_millis(200);
+
+/// Whether the worker's process has exited. Its status stays with the
+/// `Child`, so a later reap still reports how it ended.
+#[cfg(any(unix, windows))]
+fn worker_has_exited(process: Option<&mut Child>) -> bool {
+    process.is_some_and(|child| matches!(child.try_wait(), Ok(Some(_))))
+}
+
 /// The kind of a serialized replay query, for naming it in a diagnostic
 /// without repeating its payload: `ReplayQuery` is internally tagged
 /// (`#[serde(tag = "kind")]`), so `{"kind":"JumpToCall",…}` → `JumpToCall`.
@@ -245,6 +286,361 @@ fn replay_query_timeout() -> Duration {
         .unwrap_or_else(|| Duration::from_secs(10))
 }
 
+/// Initial worker connect handshake (`SupportsMotionInterrupt`) timeout:
+/// `CODETRACER_REPLAY_CONNECT_TIMEOUT_SECS`, 45 s by default (large full-DWARF
+/// binaries such as Rust Ethereum clients can take >10 s to load symbols in LLDB).
+fn replay_connect_timeout() -> Duration {
+    std::env::var("CODETRACER_REPLAY_CONNECT_TIMEOUT_SECS")
+        .ok()
+        .and_then(|raw| raw.parse::<u64>().ok())
+        .filter(|seconds| *seconds > 0)
+        .map(Duration::from_secs)
+        .unwrap_or_else(|| replay_query_timeout().max(Duration::from_secs(45)))
+}
+
+/// The longest a query waits for a worker that is still working (see
+/// [`WorkerProgress`]): `CODETRACER_REPLAY_QUERY_MAX_SECS`, 600 s by default.
+fn replay_query_ceiling() -> Duration {
+    std::env::var("CODETRACER_REPLAY_QUERY_MAX_SECS")
+        .ok()
+        .and_then(|raw| raw.parse::<u64>().ok())
+        .filter(|seconds| *seconds > 0)
+        .map(Duration::from_secs)
+        .unwrap_or_else(|| Duration::from_secs(600))
+}
+
+fn is_read_timeout(e: &std::io::Error) -> bool {
+    e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::TimedOut
+}
+
+/// Whether a replay worker that has not answered within the read timeout is
+/// still working on the query: the CPU time of its process tree (the worker,
+/// the rr it started and the program rr replays) grew since the last look.
+/// A worker that hangs (blocked, deadlocked) uses no CPU and is given up on
+/// at the read timeout, as before; a slow one is waited for, up to
+/// [`replay_query_ceiling`].
+///
+/// Linux reads the CPU times from `/proc`. Elsewhere a worker is never
+/// known to be working, so the read timeout alone decides, as before.
+/// Whether a query that outlives its read timeout is waited on while the
+/// worker is busy (`WorkerProgress`), rather than ending in a timeout that
+/// replaces the worker.
+///
+/// Only a query that moves the replay holding the user's position: killing
+/// that worker loses where the user stands, and those queries (a run to
+/// entry, a step, a reverse continue) are the ones a loaded host makes slow.
+/// The side replays (`flow`, `tracepoint`) hold no position of the user's,
+/// and every other query is a read. For them the timeout stays the cure for
+/// a worker that is busy but no longer answering: a CPU-using worker tree is
+/// not proof that the query is being answered. Waiting on every query left
+/// an MCR call trace's flow undrawn for over a minute, where the timeout and
+/// a fresh worker had drawn it in seconds (C, D and Crystal sudoku,
+/// 2026-11-15).
+///
+/// A call search (`SearchCalls`) is waited on too: it replays the whole
+/// recording in a companion replay, so it is slow by nature, and a native
+/// recording's call tree is one (`Handler::native_call_tree`). On a loaded
+/// host a Rust or Nim program's search outlived the 10 s timeout while its
+/// companion rr was still replaying (2026-12-03).
+fn waits_on_a_busy_worker(worker_name: &str, raw_json: &str) -> bool {
+    const SIDE_REPLAYS: &[&str] = &["flow", "tracepoint"];
+    let kind = replay_query_kind(raw_json);
+    (!SIDE_REPLAYS.contains(&worker_name) && (is_motion(raw_json) || kind == "SupportsMotionInterrupt"))
+        || kind == "SearchCalls"
+}
+
+/// Tell worker `pid`, which has said that it listens (`motion_interrupt`), to
+/// interrupt the motion it is running.
+#[cfg(unix)]
+fn interrupt_motion(name: &str, index: usize, pid: u32) {
+    info!("pause: interrupting worker {name}[{index}] pid {pid}");
+    // SAFETY: `kill` with a valid signal number has no memory-safety
+    // preconditions.
+    unsafe {
+        libc::kill(pid as libc::pid_t, libc::SIGUSR1);
+    }
+}
+
+/// There is no `SIGUSR1` here: nothing is sent and nothing is ended, and the
+/// motion runs to where it was going.
+#[cfg(not(unix))]
+fn interrupt_motion(name: &str, index: usize, pid: u32) {
+    info!("pause: worker {name}[{index}] pid {pid} cannot be interrupted on this system; its motion runs to its end");
+}
+
+/// Whether a serialized replay query moves the replay (see
+/// [`waits_on_a_busy_worker`]).
+fn is_motion(raw_json: &str) -> bool {
+    const MOTIONS: &[&str] = &[
+        "RunToEntry",
+        "Step",
+        "JumpToCall",
+        "EventJump",
+        "CallstackJump",
+        "TracepointJump",
+        "LocationJump",
+        "RestoreAt",
+        "SeekToGeid",
+        "SeekToTicks",
+        "ReverseContinue",
+        "SaveReplayPosition",
+        "RestoreReplayPosition",
+    ];
+    MOTIONS.contains(&replay_query_kind(raw_json).as_str())
+}
+
+struct WorkerProgress {
+    pid: Option<u32>,
+    last: Option<std::collections::HashMap<u32, u64>>,
+    ceiling: Duration,
+}
+
+impl WorkerProgress {
+    /// A progress record whose first look is put off until [`Self::begin`].
+    /// A look reads `/proc/<pid>/status` for every process on the host (to
+    /// find the processes rr traces, see `worker_tree_cpu_ticks`): tens of
+    /// milliseconds on a busy host. Taken for every query, it was most of the
+    /// cost of a flow step (a Pascal loop's 1,934 steps, 2026-11-18), for
+    /// queries that answer in a few milliseconds and never wait.
+    fn deferred(pid: Option<u32>) -> Self {
+        Self {
+            pid,
+            last: None,
+            ceiling: replay_query_ceiling(),
+        }
+    }
+
+    /// Take the first look, unless one was taken.
+    fn begin(&mut self) {
+        if self.last.is_none() {
+            self.last = self.pid.and_then(worker_tree_cpu_ticks);
+        }
+    }
+
+    /// Whether the worker's processes used CPU since the last look: one of
+    /// them that was there before has more CPU time, or one is new.
+    ///
+    /// Per process, not a total. rr discards the processes it is done with
+    /// (an old replay session, a checkpoint), so a total over the live
+    /// processes can fall while rr works, and a fall read as "no progress"
+    /// gave up on a working worker.
+    fn still_working(&mut self, waited: Duration) -> bool {
+        if waited >= self.ceiling {
+            return false;
+        }
+        let Some(now) = self.pid.and_then(worker_tree_cpu_ticks) else {
+            return false;
+        };
+        let progressed = self.last.as_ref().is_some_and(|before| used_cpu_since(before, &now));
+        self.last = Some(now);
+        progressed
+    }
+}
+
+/// Wait for a starting worker's socket: `connect` is tried until it answers,
+/// `check` (superseded, exited) may end the wait with its error, and the wait
+/// gives up after `base` only when the worker's processes did no work during
+/// it. A worker that is busy starting is waited for, a `base` at a time, up to
+/// the query ceiling (`WorkerProgress::still_working`).
+///
+/// A Windows portable MCR recording is why: its worker binds the socket only
+/// once its `ct-mcr debugserver` has mapped the recording's START boundary
+/// (34 MB over 9,430 pages, `stage0 START boundary applied`), which took 25 s
+/// on an idle host and more than the 30 s `base` on a loaded one. Given up on
+/// there, the launch failed and was retried from scratch, each retry adding
+/// another 30 s and another emulator replay to the load, and
+/// replay/portable-windows-recording-replays waited out its 300 s budget with
+/// no location (2026-12-05, codetracer-pm five-desktop-reds issue).
+#[cfg(any(unix, windows))]
+fn wait_for_worker_socket<T>(
+    mut connect: impl FnMut() -> Option<T>,
+    mut check: impl FnMut() -> Result<(), String>,
+    progress: &mut WorkerProgress,
+    base: Duration,
+) -> Result<T, String> {
+    let started = Instant::now();
+    let mut deadline = started + base;
+    progress.begin();
+    loop {
+        if let Some(connected) = connect() {
+            return Ok(connected);
+        }
+        check()?;
+        if Instant::now() >= deadline {
+            if progress.still_working(started.elapsed()) {
+                info!(
+                    "[rr-worker] no socket after {}s, but the worker is working: waiting another {}s",
+                    started.elapsed().as_secs(),
+                    base.as_secs()
+                );
+                deadline = Instant::now() + base;
+                continue;
+            }
+            return Err(format!(
+                "timeout after {}s waiting for the worker socket, with the worker idle",
+                started.elapsed().as_secs()
+            ));
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Whether a process in `now` has more CPU time than in `before`, or was not
+/// there before.
+fn used_cpu_since(before: &std::collections::HashMap<u32, u64>, now: &std::collections::HashMap<u32, u64>) -> bool {
+    now.iter()
+        .any(|(pid, ticks)| before.get(pid).is_none_or(|earlier| ticks > earlier))
+}
+
+/// CPU ticks (user + system) of every process doing the worker's work: the
+/// worker's descendants, and every process a tracer among them traces.
+///
+/// The traced ones are not always descendants. rr keeps a replay's
+/// checkpoints as forks of the replayed process, and when it moves the
+/// replay on it kills the old process and goes on with a fork, whose parent
+/// is then gone: the fork is reparented (to init or a subreaper), still
+/// traced by rr, and it is where the replay runs. Counted only by parentage,
+/// the worker looked idle while rr replayed in that fork, and a reverse
+/// continue on a loaded host was given up at its read timeout (under
+/// `stress-ng --cpu 64` at load about 90, after 20.8 s).
+#[cfg(target_os = "linux")]
+fn worker_tree_cpu_ticks(pid: u32) -> Option<std::collections::HashMap<u32, u64>> {
+    use std::collections::{HashMap, HashSet};
+    let mut ticks: HashMap<u32, u64> = HashMap::new();
+    let mut seen: HashSet<u32> = HashSet::new();
+    let mut pending = vec![pid];
+    // Processes traced by a process of the tree, by tracer: read once per
+    // look, and only when the tree reaches them.
+    let mut traced_by: Option<HashMap<u32, Vec<u32>>> = None;
+    while let Some(current) = pending.pop() {
+        if !seen.insert(current) || seen.len() > 4096 {
+            continue;
+        }
+        let Some(cpu) = process_cpu_ticks(current) else {
+            if current == pid {
+                return None;
+            }
+            continue;
+        };
+        ticks.insert(current, cpu);
+        if let Ok(tasks) = std::fs::read_dir(format!("/proc/{current}/task")) {
+            for task in tasks.flatten() {
+                if let Ok(children) = std::fs::read_to_string(task.path().join("children")) {
+                    pending.extend(
+                        children
+                            .split_whitespace()
+                            .filter_map(|child| child.parse::<u32>().ok()),
+                    );
+                }
+            }
+        }
+        let traced = traced_by.get_or_insert_with(processes_by_tracer);
+        if let Some(tracees) = traced.get(&current) {
+            pending.extend(tracees.iter().copied());
+        }
+    }
+    Some(ticks)
+}
+
+/// utime + stime of `pid`, from /proc/<pid>/stat.
+#[cfg(target_os = "linux")]
+fn process_cpu_ticks(pid: u32) -> Option<u64> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // The command name may hold spaces and parentheses: fields after the last ')'.
+    let after_comm = &stat[stat.rfind(')')? + 1..];
+    let fields: Vec<&str> = after_comm.split_whitespace().collect();
+    let field = |index: usize| fields.get(index).and_then(|f| f.parse::<u64>().ok()).unwrap_or(0);
+    Some(field(11) + field(12))
+}
+
+/// Every traced process of the host, by its tracer (`TracerPid` in
+/// /proc/<pid>/status).
+/// How many sweeps of `/proc` [`processes_by_tracer`] has made in this
+/// process. Each reads every process's status, so a query that sweeps is
+/// slow on a busy host; tests use the count to hold queries answered at once
+/// to none (`tests/replay_query_proc_sweep_test.rs`).
+static PROC_SWEEPS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// The number of `/proc` sweeps made so far (see [`PROC_SWEEPS`]).
+pub fn proc_sweeps() -> usize {
+    PROC_SWEEPS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[cfg(target_os = "linux")]
+fn processes_by_tracer() -> std::collections::HashMap<u32, Vec<u32>> {
+    PROC_SWEEPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut by_tracer: std::collections::HashMap<u32, Vec<u32>> = std::collections::HashMap::new();
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return by_tracer;
+    };
+    for entry in entries.flatten() {
+        let Some(pid) = entry.file_name().to_str().and_then(|name| name.parse::<u32>().ok()) else {
+            continue;
+        };
+        let Ok(status) = std::fs::read_to_string(format!("/proc/{pid}/status")) else {
+            continue;
+        };
+        let tracer = status
+            .lines()
+            .find_map(|line| line.strip_prefix("TracerPid:"))
+            .and_then(|value| value.trim().parse::<u32>().ok())
+            .unwrap_or(0);
+        if tracer != 0 {
+            by_tracer.entry(tracer).or_default().push(pid);
+        }
+    }
+    by_tracer
+}
+
+#[cfg(not(target_os = "linux"))]
+fn worker_tree_cpu_ticks(_pid: u32) -> Option<std::collections::HashMap<u32, u64>> {
+    None
+}
+
+/// What each process doing the worker's work (see [`worker_tree_cpu_ticks`])
+/// is doing now: `pid comm state wchan cpu-ticks`, one per process, by pid.
+///
+/// A motion query is given up when none of these used CPU for a whole
+/// timeout. The state says why: waiting on the disk (`D`), stopped (`T`, `t`),
+/// or asleep (`S`) and on what (`wchan`). A reverse continue that stalled
+/// this way for 10 s at load 77-91 left nothing to tell those apart
+/// (codetracer-pm issue
+/// 2026-11-30-rr-origin-walk-first-reverse-continue-stalls-10-s-with-no-worker-cpu).
+#[cfg(target_os = "linux")]
+fn describe_worker_tree(pid: u32) -> String {
+    let Some(ticks) = worker_tree_cpu_ticks(pid) else {
+        return format!("process {pid} is gone");
+    };
+    let mut pids: Vec<u32> = ticks.keys().copied().collect();
+    pids.sort_unstable();
+    pids.iter()
+        .map(|process| {
+            let stat = std::fs::read_to_string(format!("/proc/{process}/stat")).unwrap_or_default();
+            let comm = stat
+                .find('(')
+                .zip(stat.rfind(')'))
+                .map_or("?", |(open, close)| &stat[open + 1..close]);
+            let state = stat
+                .rfind(')')
+                .and_then(|close| stat[close + 1..].split_whitespace().next())
+                .unwrap_or("?");
+            let wchan = std::fs::read_to_string(format!("/proc/{process}/wchan")).unwrap_or_default();
+            let wchan = if wchan.is_empty() || wchan == "0" {
+                "-"
+            } else {
+                wchan.as_str()
+            };
+            format!("{process} {comm} {state} {wchan} {}", ticks[process])
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+#[cfg(not(target_os = "linux"))]
+fn describe_worker_tree(_pid: u32) -> String {
+    String::from("not read on this platform")
+}
+
 fn replay_worker_startup_timeout() -> Duration {
     std::env::var("CODETRACER_REPLAY_WORKER_STARTUP_TIMEOUT_SECS")
         .ok()
@@ -280,7 +676,17 @@ pub struct RecreatorReplaySession {
     /// Whether a query after the worker died may start a replacement. See
     /// [`RecreatorReplaySession::without_respawn_after_worker_death`].
     respawn_after_worker_death: bool,
+    /// The replay positions handed out as the points cut-off value-origin
+    /// chains continue from (`recreator_origin`, spec §5.3.1), oldest first.
+    /// An rr position holds a checkpoint, a forked copy of the replayed
+    /// process, so only the newest [`MAX_ORIGIN_CONTINUATIONS`] are kept:
+    /// handing out one more lets go of the oldest.
+    origin_continuations: std::collections::VecDeque<serde_json::Value>,
 }
+
+/// How many cut-off value-origin chains can be continued at once in one
+/// replay (see `RecreatorReplaySession::origin_continuations`).
+pub const MAX_ORIGIN_CONTINUATIONS: usize = 4;
 
 #[derive(Debug)]
 pub struct ReplayWorker {
@@ -313,6 +719,24 @@ pub struct ReplayWorker {
     /// How this worker last died with a query in flight, until a later
     /// [`ReplayWorker::start`] replaces it. See [`ReplayWorkerDied`].
     last_death: Option<ReplayWorkerDied>,
+    /// The cancellation token of the `ct/load-flow` this worker serves, for a
+    /// flow worker (see [`RecreatorReplaySession::with_flow_cancel`]). Once
+    /// the flow is superseded the worker is stopped at once, even with a
+    /// query in flight, and is not started again.
+    cancel: Option<FlowCancel>,
+    /// The pid of the worker process while it runs, 0 when there is none:
+    /// shared, so another thread can watch the worker without the session
+    /// (see [`WorkerCpuWatch`]).
+    live_pid: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    /// A motion of this worker's replay is waited for while the worker is
+    /// busy, even on a side replay (see
+    /// [`ReplaySession::set_waits_on_busy_motions`]).
+    waits_on_busy_motions: bool,
+    /// Whether this worker interrupts a motion on `SIGUSR1`
+    /// (`ReplayQuery::SupportsMotionInterrupt`), asked once per worker
+    /// process as it starts. An older worker would be KILLED by the signal
+    /// (its default action), so it is never sent one.
+    motion_interrupt: Option<bool>,
 }
 
 #[derive(Default, Debug, Clone)]
@@ -381,7 +805,11 @@ impl ReplayWorker {
             recording_id: recording_id.to_string(),
             process: None,
             stream: None,
+            live_pid: Default::default(),
+            waits_on_busy_motions: false,
             last_death: None,
+            cancel: None,
+            motion_interrupt: None,
         }
     }
 
@@ -443,6 +871,9 @@ impl ReplayWorker {
     }
 
     pub fn start(&mut self) -> Result<(), Box<dyn Error>> {
+        self.motion_interrupt = None;
+        // A superseded flow starts no worker: its result would be discarded.
+        self.refuse_if_superseded()?;
         if let Some(program) = &self.live_program {
             info!(
                 "start: {} replay-worker --name {} --index {} --live-program {}",
@@ -527,8 +958,9 @@ impl ReplayWorker {
             .spawn()?;
 
         let worker_pid = ct_worker.id();
-        eprintln!("[rr-worker] spawned worker pid={}", worker_pid);
+        info!("[rr-worker] spawned worker pid={}", worker_pid);
         self.process = Some(ct_worker);
+        self.live_pid.store(worker_pid, std::sync::atomic::Ordering::Relaxed);
         if let Err(err) = self.setup_worker_sockets() {
             let worker_stderr = std::fs::read_to_string(&log_path)
                 .ok()
@@ -539,6 +971,7 @@ impl ReplayWorker {
                 let _ = child.wait();
             }
             self.process = None;
+            self.live_pid.store(0, std::sync::atomic::Ordering::Relaxed);
             self.stream = None;
             self.active = false;
             // #689: the worker's stderr is not just a diagnostic blob — when
@@ -558,8 +991,10 @@ impl ReplayWorker {
                      raw detail: {detail}"
                 );
             }
+            warn!("replay worker pid {worker_pid} failed to start: {detail}");
             return Err(Box::new(ReplayWorkerStartError {
                 stop_reason,
+                worker_error: worker_stderr.as_deref().and_then(worker_exit_error),
                 detail,
                 worker_pid,
             }));
@@ -568,6 +1003,29 @@ impl ReplayWorker {
         // A fresh worker replaces the one that died: the death no longer
         // describes this worker.
         self.last_death = None;
+        // Whether a `pause` may signal this worker. A worker that predates the
+        // query answers it with an error, and one that fails to answer is
+        // found dead by the next query: neither is ever signalled.
+        // Give the first handshake a wider timeout (default 45 s) so large
+        // full-DWARF binaries (e.g. Rust clients in LLDB) finish symbol setup.
+        if let Some(stream) = self.stream.as_mut() {
+            let _ = stream.set_read_timeout(Some(replay_connect_timeout()));
+        }
+        let supported = self.dispatch_replay_query(ReplayQuery::SupportsMotionInterrupt);
+        if let Some(stream) = self.stream.as_mut() {
+            let _ = stream.set_read_timeout(Some(replay_query_timeout()));
+        }
+        if !self.active {
+            // The worker died, or never answered, during this first query: it
+            // did not start, and the caller is told why.
+            return Err(supported
+                .err()
+                .unwrap_or_else(|| "the replay worker stopped while it started".into()));
+        }
+        if let Err(e) = &supported {
+            info!("worker {}[{}] does not interrupt motions: {e}", self.name, self.index);
+        }
+        self.motion_interrupt = Some(supported.is_ok_and(|answer| answer.trim() == "true"));
         Ok(())
     }
 
@@ -578,36 +1036,31 @@ impl ReplayWorker {
         // compute the same socket path.
         let socket_path = recreator_socket_path_in(&self.runtime_dir, "", &self.name, self.index, &self.run_id)?;
 
-        eprintln!("[rr-worker] connecting to socket {}", socket_path.display());
+        info!("[rr-worker] connecting to socket {}", socket_path.display());
 
         let startup_timeout = replay_worker_startup_timeout();
-        let deadline = Instant::now() + startup_timeout;
-        loop {
-            if let Ok(stream) = UnixStream::connect(&socket_path) {
-                stream.set_read_timeout(Some(replay_query_timeout()))?;
-                self.stream = Some(stream);
-                eprintln!("[rr-worker] socket connected");
-                return Ok(());
-            }
-
-            if Instant::now() >= deadline {
-                return Err(format!(
-                    "timeout after {}s waiting for worker socket at {}",
-                    startup_timeout.as_secs(),
-                    socket_path.display(),
-                )
-                .into());
-            }
-
-            // Check if the worker process is still alive.
-            if let Some(ref mut child) = self.process
-                && let Some(status) = child.try_wait()?
-            {
-                return Err(format!("worker process exited with {} before creating socket", status).into());
-            }
-
-            thread::sleep(Duration::from_millis(10));
-        }
+        let mut progress = WorkerProgress::deferred(self.process.as_ref().map(Child::id));
+        let stream = wait_for_worker_socket(
+            || UnixStream::connect(&socket_path).ok(),
+            || {
+                self.refuse_if_superseded().map_err(|e| e.to_string())?;
+                // Check if the worker process is still alive.
+                if let Some(ref mut child) = self.process
+                    && let Some(status) = child.try_wait().map_err(|e| e.to_string())?
+                {
+                    return Err(format!("worker process exited with {} before creating socket", status));
+                }
+                Ok(())
+            },
+            &mut progress,
+            startup_timeout,
+        )
+        .map_err(|e| format!("{e} at {}", socket_path.display()))?;
+        stream.set_read_timeout(Some(replay_query_timeout()))?;
+        self.register_interrupt(&stream)?;
+        self.stream = Some(stream);
+        info!("[rr-worker] socket connected");
+        Ok(())
     }
 
     #[cfg(windows)]
@@ -636,6 +1089,7 @@ impl ReplayWorker {
         );
 
         while Instant::now() < deadline {
+            self.refuse_if_superseded()?;
             {
                 let preferred_manifest = tmp_path.join(format!("run-{}", preferred_run_id)).join(&manifest_name);
                 if preferred_manifest.exists() {
@@ -673,6 +1127,7 @@ impl ReplayWorker {
 
                             match connect_tcp_endpoint_with_timeout(&endpoint.address, Duration::from_millis(250)) {
                                 Ok(stream) => {
+                                    self.register_interrupt(&stream)?;
                                     self.stream = Some(stream);
                                     info!(
                                         "worker stream is now setup via tcp {} using preferred manifest {}",
@@ -763,6 +1218,7 @@ impl ReplayWorker {
 
                         match connect_tcp_endpoint_with_timeout(&endpoint.address, Duration::from_millis(250)) {
                             Ok(stream) => {
+                                self.register_interrupt(&stream)?;
                                 self.stream = Some(stream);
                                 info!(
                                     "worker stream is now setup via tcp {} using manifest {}",
@@ -813,14 +1269,37 @@ impl ReplayWorker {
     #[cfg(any(unix, windows))]
     pub fn dispatch_replay_query(&mut self, query: ReplayQuery) -> Result<String, Box<dyn Error>> {
         let raw_json = serde_json::to_string(&query)?;
+        // A superseded flow sends nothing more: stop its worker now rather
+        // than when the session is dropped.
+        if self.superseded().is_some() {
+            self.abandon_connection();
+            self.refuse_if_superseded()?;
+        }
 
+        let worker_pid = self.process.as_ref().map(Child::id);
+        if self.stream.is_some() && worker_has_exited(self.process.as_mut()) {
+            // The worker died between queries. Its socket can outlive it
+            // (`rr` and the replayed program inherit it), so the send would
+            // succeed and the answer never come.
+            return Err(Box::new(
+                self.record_death(&raw_json, "its process had exited before the query was sent"),
+            ));
+        }
         let Some(stream) = self.stream.as_mut() else {
             return Err(format!("the replay worker is not connected; cannot send: {raw_json}").into());
         };
+        // Report the timeout actually installed on this connection, rather
+        // than re-reading an environment variable after the query failed.
+        let query_timeout = stream.read_timeout()?;
+        let started_ms = crate::wall_clock::monotonic_ms();
 
         debug!("send to worker {raw_json}\n");
         // `clippy::unused_io_amount` catched we need write_all, not write
         if let Err(e) = stream.write_all(&format!("{raw_json}\n").into_bytes()) {
+            if self.superseded().is_some() {
+                self.abandon_connection();
+                self.refuse_if_superseded()?;
+            }
             // The worker's end of the socket is gone (EPIPE / ECONNRESET): it
             // died after answering the previous query.
             return Err(Box::new(
@@ -828,11 +1307,106 @@ impl ReplayWorker {
             ));
         }
 
-        let mut res = "".to_string();
         debug!("wait to read");
 
-        let read_result = BufReader::new(stream).read_line(&mut res);
+        // For a query that moves the user's replay, the read timeout is a
+        // bound on a worker that stopped working, not on a slow one: when it
+        // passes while the worker's process tree (the worker, rr and the
+        // replayed program) is still using CPU, the wait goes on, up to
+        // `replay_query_ceiling`. Killing a healthy worker for being slow lost
+        // the user's position: on a loaded host an rr `RunToEntry` or reverse
+        // continue took more than 10 s, the worker was stopped, and the next
+        // query (a value-origin walk) found no worker. Every other query keeps
+        // the plain timeout (`waits_on_a_busy_worker`).
+        let waits_on_busy =
+            waits_on_a_busy_worker(&self.name, &raw_json) || (self.waits_on_busy_motions && is_motion(&raw_json));
+        // Its first look is taken once the answer is late (the first read
+        // slice passes), so a query answered at once never pays for it.
+        let mut progress = WorkerProgress::deferred(worker_pid);
+        // A DAP `pause` raised while this MOTION runs (`move_cancel`): the
+        // worker is told once, by `SIGUSR1`, to interrupt the replay where it
+        // has got to; it then answers the motion as usual, from there. Where
+        // there is no such signal the log says once that the motion runs on.
+        let interruptible = is_motion(&raw_json) && (cfg!(not(unix)) || self.motion_interrupt == Some(true));
+        let mut interrupt_sent = false;
+        let mut line = Vec::new();
+        // The wait is read in short slices, and between them the worker's
+        // process is checked: a worker that exits while its socket stays open
+        // (`rr` and the replayed program inherit the socket, so its peer end
+        // does not close) sends no EOF, and without the check the query
+        // waited out its whole timeout -- or, while that orphaned tree kept
+        // using CPU, the busy-worker ceiling -- on a worker that was gone.
+        let slice = query_timeout.map_or(WORKER_EXIT_POLL, |timeout| timeout.min(WORKER_EXIT_POLL));
+        let _ = stream.set_read_timeout(Some(slice));
+        let mut next_timeout_check = query_timeout;
+        let mut worker_exited = false;
+        let read_result = {
+            let mut reader = BufReader::new(&mut *stream);
+            loop {
+                match reader.read_until(b'\n', &mut line) {
+                    Err(e) if is_read_timeout(&e) => {
+                        if worker_has_exited(self.process.as_mut()) {
+                            worker_exited = true;
+                            break Err(e);
+                        }
+                        if interruptible && !interrupt_sent && crate::move_cancel::requested() {
+                            interrupt_sent = true;
+                            if let Some(pid) = worker_pid {
+                                interrupt_motion(&self.name, self.index, pid);
+                            }
+                        }
+                        if waits_on_busy {
+                            progress.begin();
+                        }
+                        let waited =
+                            Duration::from_millis(crate::wall_clock::monotonic_ms().saturating_sub(started_ms));
+                        let Some(timeout_at) = next_timeout_check else {
+                            continue;
+                        };
+                        if waited < timeout_at {
+                            continue;
+                        }
+                        if waits_on_busy && progress.still_working(waited) {
+                            info!(
+                                "worker {}[{}] has not answered {} yet but is still working; waiting on",
+                                self.name,
+                                self.index,
+                                replay_query_kind(&raw_json)
+                            );
+                            next_timeout_check = query_timeout.map(|timeout| waited + timeout);
+                            continue;
+                        }
+                        break Err(e);
+                    }
+                    other => break other,
+                }
+            }
+        };
+        let _ = stream.set_read_timeout(query_timeout);
+        if worker_exited {
+            return Err(Box::new(self.record_death(
+                &raw_json,
+                "its process exited without answering, while its connection was still open",
+            )));
+        }
+        let mut res = String::from_utf8_lossy(&line).into_owned();
+        // The flow this worker serves was superseded while the query was in
+        // flight: its interrupter shut the socket down, so the read returned
+        // (an end of file or an error) without the worker having answered.
+        // Stop the worker now. The death path below would first wait up to
+        // `WORKER_EXIT_GRACE` for a worker that is still busy with the query.
+        if self.superseded().is_some() {
+            self.abandon_connection();
+            self.refuse_if_superseded()?;
+        }
         if let Err(e) = read_result {
+            // Capture these before cleanup kills/reaps the worker: that time
+            // is not part of the query wait, and its PID is lost on cleanup.
+            let elapsed = Duration::from_millis(crate::wall_clock::monotonic_ms().saturating_sub(started_ms));
+            let worker_pid = self.process.as_ref().map(Child::id);
+            let worker_tree = (is_read_timeout(&e) && waits_on_busy)
+                .then(|| worker_pid.map(describe_worker_tree))
+                .flatten();
             // The protocol pairs answers with queries by order alone. An
             // answer that did not arrive is still owed: the worker writes it
             // whenever it finishes, and the next query would read it as its
@@ -840,17 +1414,22 @@ impl ReplayWorker {
             // so it is closed and the worker stopped; the next query starts a
             // fresh one.
             self.abandon_connection();
-            return Err(
-                if e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::TimedOut {
-                    format!(
-                        "dispatch_replay_query timed out ({:?}) waiting for worker response to: {raw_json}",
-                        replay_query_timeout()
-                    )
-                } else {
-                    format!("dispatch_replay_query IO error: {e}")
-                }
-                .into(),
-            );
+            let message = if is_read_timeout(&e) {
+                let message = format!(
+                    "dispatch_replay_query timed out (configured timeout {query_timeout:?}; elapsed {elapsed:?}) \
+                     waiting for worker {}[{}] pid {worker_pid:?} response to: {raw_json}{}",
+                    self.name,
+                    self.index,
+                    worker_tree.map_or(String::new(), |tree| format!(
+                        "; its processes when it was given up (pid comm state wchan cpu-ticks): {tree}"
+                    ))
+                );
+                warn!("{message}");
+                message
+            } else {
+                format!("dispatch_replay_query IO error: {e}")
+            };
+            return Err(message.into());
         }
 
         res = String::from(res.trim()); // trim newlines/whitespace!
@@ -905,6 +1484,44 @@ impl ReplayWorker {
         self.last_death.as_ref()
     }
 
+    /// Serve the `ct/load-flow` that `cancel` belongs to (see
+    /// [`RecreatorReplaySession::with_flow_cancel`]).
+    pub fn set_flow_cancel(&mut self, cancel: Option<FlowCancel>) {
+        self.cancel = cancel;
+    }
+
+    /// The request that superseded the flow this worker serves, if one has.
+    fn superseded(&self) -> Option<i64> {
+        self.cancel.as_ref().and_then(FlowCancel::superseded_by)
+    }
+
+    /// `Err` naming the superseding request once the flow is superseded.
+    fn refuse_if_superseded(&self) -> Result<(), Box<dyn Error>> {
+        match self.superseded() {
+            Some(newer_seq) => Err(format!(
+                "the {}[{}] replay worker was stopped: its flow was superseded by ct/load-flow request {newer_seq}",
+                self.name, self.index
+            )
+            .into()),
+            None => Ok(()),
+        }
+    }
+
+    /// Let a cancel of the flow this worker serves interrupt a query blocked
+    /// on `stream`: shutting the socket down makes the read return at once.
+    /// The registered handle is a duplicate of the socket, so it is shut down
+    /// (not closed) and cannot reach any other connection.
+    #[cfg(any(unix, windows))]
+    fn register_interrupt(&self, stream: &WorkerStream) -> Result<(), Box<dyn Error>> {
+        if let Some(cancel) = &self.cancel {
+            let handle = stream.try_clone()?;
+            cancel.on_supersede(Box::new(move || {
+                let _ = handle.shutdown(std::net::Shutdown::Both);
+            }));
+        }
+        Ok(())
+    }
+
     /// Record that the worker went away while answering `raw_json`: drop the
     /// connection, reap the process to learn how it ended, and remember the
     /// death (see [`ReplayWorkerDied`]). `connection` says what was observed
@@ -913,6 +1530,7 @@ impl ReplayWorker {
         self.stream = None;
         self.active = false;
         let pid = self.process.as_ref().map(Child::id);
+        self.live_pid.store(0, std::sync::atomic::Ordering::Relaxed);
         let process_end = match self.process.take() {
             Some(mut child) => reap_worker(&mut child, WORKER_EXIT_GRACE),
             None => "the session holds no process handle for it".to_string(),
@@ -938,7 +1556,66 @@ impl ReplayWorker {
             let _ = child.wait();
         }
         self.process = None;
+        self.live_pid.store(0, std::sync::atomic::Ordering::Relaxed);
         self.active = false;
+    }
+
+    /// Wait for a motion of this worker's replay while the worker is busy,
+    /// even on a side replay (see [`ReplaySession::set_waits_on_busy_motions`]).
+    pub fn set_waits_on_busy_motions(&mut self, on: bool) {
+        self.waits_on_busy_motions = on;
+    }
+
+    /// A watch on this worker's CPU time, usable from another thread.
+    pub fn cpu_watch(&self) -> WorkerCpuWatch {
+        WorkerCpuWatch {
+            pid: self.live_pid.clone(),
+            watched_pid: 0,
+            last: None,
+        }
+    }
+}
+
+/// Whether a replay worker is working: its process tree (the worker, the rr
+/// it started, the processes rr traces) used CPU since the last look.
+///
+/// A flow walk's heartbeat (`dap_handler::FlowHeartbeat`) beats only while
+/// this holds, so a worker that hangs -- alive and asleep -- still leaves the
+/// front-end in silence, and it gives up within its own budget.
+#[derive(Debug)]
+pub struct WorkerCpuWatch {
+    pid: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    watched_pid: u32,
+    last: Option<std::collections::HashMap<u32, u64>>,
+}
+
+impl WorkerCpuWatch {
+    /// A watch on `pid` and its process tree, for a worker started elsewhere.
+    pub fn of_pid(pid: u32) -> WorkerCpuWatch {
+        WorkerCpuWatch {
+            pid: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(pid)),
+            watched_pid: 0,
+            last: None,
+        }
+    }
+
+    /// Whether the worker's processes used CPU since the last call. The first
+    /// look at a worker (and the first after it was replaced) answers false:
+    /// it has nothing to compare with.
+    pub fn advanced(&mut self) -> bool {
+        let pid = self.pid.load(std::sync::atomic::Ordering::Relaxed);
+        if pid == 0 {
+            self.last = None;
+            return false;
+        }
+        let Some(now) = worker_tree_cpu_ticks(pid) else {
+            self.last = None;
+            return false;
+        };
+        let advanced = self.watched_pid == pid && self.last.as_ref().is_some_and(|before| used_cpu_since(before, &now));
+        self.watched_pid = pid;
+        self.last = Some(now);
+        advanced
     }
 }
 
@@ -1006,7 +1683,7 @@ fn connect_tcp_endpoint_with_timeout(address: &str, timeout: Duration) -> Result
 /// the pending resolver; the full Rust expression still decides each result.
 /// When no such set exists, all entries are candidates rather than omitting
 /// valid calls. Prefix extraction's contract is documented by regex-syntax.
-fn call_search_name_filter(pattern: &str) -> Result<String, Box<dyn Error>> {
+pub(crate) fn call_search_name_filter(pattern: &str) -> Result<String, Box<dyn Error>> {
     let hir = regex_syntax::Parser::new().parse(pattern)?;
     let extracted = regex_syntax::hir::literal::Extractor::new().extract(&hir);
     let Some(literals) = extracted.literals() else {
@@ -1039,6 +1716,45 @@ fn call_search_name_filter(pattern: &str) -> Result<String, Box<dyn Error>> {
 }
 
 impl RecreatorReplaySession {
+    /// Keep `mark` as the point a cut-off value-origin chain continues from.
+    /// When that makes more than [`MAX_ORIGIN_CONTINUATIONS`], the oldest is
+    /// let go (`ReplayQuery::ForgetReplayPosition`): its chain can no longer
+    /// be continued, and says so when asked (`take_origin_continuation`).
+    pub fn hold_origin_continuation(&mut self, mark: serde_json::Value) {
+        self.origin_continuations.push_back(mark);
+        while self.origin_continuations.len() > MAX_ORIGIN_CONTINUATIONS {
+            if let Some(oldest) = self.origin_continuations.pop_front()
+                && let Err(e) = self
+                    .stable
+                    .dispatch_replay_query(ReplayQuery::ForgetReplayPosition { mark: oldest })
+            {
+                warn!("origin_chain: letting go of an old continuation point failed: {e}");
+            }
+        }
+    }
+
+    /// Take back a point [`Self::hold_origin_continuation`] holds, to
+    /// continue its chain from. `false` when it is not held: let go for a
+    /// newer one, continued already (an rr point is good for one return), or
+    /// handed out by a worker that has since been replaced.
+    pub fn take_origin_continuation(&mut self, mark: &serde_json::Value) -> bool {
+        match self.origin_continuations.iter().position(|held| held == mark) {
+            Some(index) => {
+                self.origin_continuations.remove(index);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Forget every held continuation point without asking the worker: it
+    /// is gone, and its points with it.
+    fn drop_origin_continuations(&mut self) {
+        self.origin_continuations.clear();
+    }
+}
+
+impl RecreatorReplaySession {
     pub fn new(name: &str, index: usize, ct_rr_args: RecreatorArgs) -> RecreatorReplaySession {
         let mut stable = ReplayWorker::new_with_recording_id(
             name,
@@ -1064,6 +1780,7 @@ impl RecreatorReplaySession {
             materialization_cache: MaterializationCache::new(),
             materialization_cache_ctfs_path: default_materialization_cache_ctfs_path(&ct_rr_args.rr_trace_folder),
             respawn_after_worker_death: true,
+            origin_continuations: std::collections::VecDeque::new(),
         }
     }
 
@@ -1079,6 +1796,15 @@ impl RecreatorReplaySession {
     /// replacement and returned the first steps of `main` as the flow.
     pub fn without_respawn_after_worker_death(mut self) -> Self {
         self.respawn_after_worker_death = false;
+        self
+    }
+
+    /// Run this session for the `ct/load-flow` whose token is `cancel`: when
+    /// a newer request supersedes the flow, a query in flight returns at once
+    /// with an error, the worker is stopped (killed and reaped), and no
+    /// further query starts a worker (`flow_supersession`).
+    pub fn with_flow_cancel(mut self, cancel: Option<FlowCancel>) -> Self {
+        self.stable.set_flow_cancel(cancel);
         self
     }
 
@@ -1104,14 +1830,15 @@ impl RecreatorReplaySession {
             {
                 return Err(Box::new(death.clone()));
             }
-            eprintln!("[rr-dispatcher] starting worker for '{}'", self.name);
+            info!("[rr-dispatcher] starting worker for '{}'", self.name);
+            // The points a dead worker handed out went with it.
+            self.drop_origin_continuations();
             let res = self.stable.start();
             if let Err(e) = res {
-                eprintln!("[rr-dispatcher] worker start FAILED: {:?}", e);
                 error!("can't start ct rr worker for {}! error is {:?}", self.name, e);
                 return Err(e);
             }
-            eprintln!("[rr-dispatcher] worker started successfully");
+            info!("[rr-dispatcher] worker started successfully");
         }
         // check again:
         if !self.stable.active {
@@ -1195,7 +1922,112 @@ fn default_materialization_cache_ctfs_path(path: &Path) -> Option<PathBuf> {
     }
 }
 
+fn load_rr_events_from_write_events_file(path: &Path) -> Result<Events, Box<dyn Error>> {
+    let file = std::fs::File::open(path)?;
+    let reader = BufReader::new(file);
+    let mut events = Events {
+        events: Vec::new(),
+        first_events: Vec::new(),
+        contents: String::new(),
+    };
+    let mut max_rr_ticks: i64 = -1;
+
+    for (i, line_result) in reader.lines().enumerate() {
+        let Ok(line) = line_result else { continue };
+        let mut groups = line.splitn(2, ' ');
+        let Some(ct_event_name) = groups.next() else { continue };
+        let data = groups.next().unwrap_or("");
+        if ct_event_name != "write" && ct_event_name != "read" {
+            continue;
+        }
+        let tokens: Vec<&str> = data.splitn(8, ' ').collect();
+        if tokens.len() != 8 {
+            continue;
+        }
+        let Ok(rr_ticks) = tokens[0].parse::<i64>() else {
+            continue;
+        };
+        let Ok(rr_event_id) = tokens[1].parse::<usize>() else {
+            continue;
+        };
+        let fd = tokens[2];
+        let filename = tokens[3].to_string();
+        let file_target = tokens[4];
+        let Ok(bytes) = tokens[6].parse::<usize>() else {
+            continue;
+        };
+        let original_content = tokens[7];
+        let content = if let Some(stripped) = original_content.strip_suffix("\\n") {
+            format!("{stripped}\n")
+        } else {
+            original_content.to_string()
+        };
+        let kind = if ct_event_name == "write" {
+            if file_target == "stdout" && fd == "2" {
+                EventLogKind::WriteStderr
+            } else if file_target == "stdout" {
+                EventLogKind::Write
+            } else if file_target == "stderr" {
+                EventLogKind::WriteStderr
+            } else {
+                EventLogKind::WriteFile
+            }
+        } else if file_target == "stdin" {
+            EventLogKind::Read
+        } else {
+            EventLogKind::ReadFile
+        };
+        if kind == EventLogKind::ReadFile
+            && (filename.contains(".so.")
+                || filename.ends_with(".so")
+                || (filename.starts_with("/proc/") && filename.ends_with("/maps"))
+                || filename.starts_with("/sys/kernel/")
+                || (filename.contains("-tzdata-") && filename.contains("/share/zoneinfo/")))
+        {
+            continue;
+        }
+        max_rr_ticks = rr_ticks;
+        let stdout = kind == EventLogKind::Write;
+        let program_event = ProgramEvent {
+            kind,
+            content: content.clone(),
+            bytes,
+            rr_event_id,
+            direct_location_rr_ticks: rr_ticks,
+            metadata: filename,
+            stdout,
+            event_index: events.events.len(),
+            high_level_line: -1,
+            tracepoint_result_index: -1,
+            max_rr_ticks: -1,
+            ..ProgramEvent::default()
+        };
+        events.events.push(program_event.clone());
+        if i < 20 {
+            events.first_events.push(program_event);
+            events.contents.push_str(&content);
+            events.contents.push('\n');
+        }
+    }
+
+    for ev in &mut events.events {
+        ev.max_rr_ticks = max_rr_ticks;
+    }
+    for ev in &mut events.first_events {
+        ev.max_rr_ticks = max_rr_ticks;
+    }
+    Ok(events)
+}
+
 impl ReplaySession for RecreatorReplaySession {
+    fn cpu_watch(&self) -> Option<WorkerCpuWatch> {
+        Some(self.stable.cpu_watch())
+    }
+
+    fn set_waits_on_busy_motions(&mut self, on: bool) {
+        self.stable.set_waits_on_busy_motions(on);
+    }
+
     fn supports_instruction_stepping(&mut self) -> bool {
         if let Some(supported) = self.instruction_stepping {
             return supported;
@@ -1233,22 +2065,34 @@ impl ReplaySession for RecreatorReplaySession {
 
     fn run_to_entry(&mut self) -> Result<(), Box<dyn Error>> {
         self.ensure_active_stable()?;
+        // The worker removes the breakpoints its run to entry set for itself
+        // and keeps every other one. A `DeleteBreakpoints` here used to clear
+        // them, and with them the user's: a breakpoint set before "run to
+        // entry" was gone after it, and the next continue ran to the end of
+        // the recording (`test_rr_run_to_entry_twice_then_continue_to_a_breakpoint`).
         let _ok = self.stable.dispatch_replay_query(ReplayQuery::RunToEntry)?;
-        if let Err(err) = self.stable.dispatch_replay_query(ReplayQuery::DeleteBreakpoints) {
-            warn!("failed to clear internal run-to-entry breakpoints: {err}");
-        }
         Ok(())
     }
 
     fn load_events(&mut self) -> Result<Events, Box<dyn Error>> {
+        // Fast path for non-live rr traces: parse `write_events.txt` directly
+        // from disk without spawning an idle LLDB/Delve replay worker. This
+        // makes multi-client `ct/pairIndexLookup` instantaneous across N traces.
+        if self.stable.live_program.is_none() {
+            let write_events_path = self.rr_trace_folder.join("write_events.txt");
+            if write_events_path.is_file() {
+                match load_rr_events_from_write_events_file(&write_events_path) {
+                    Ok(events) => return Ok(events),
+                    Err(e) => warn!(
+                        "direct write_events.txt load failed for {}: {e}; falling back to worker",
+                        write_events_path.display()
+                    ),
+                }
+            }
+        }
         self.ensure_active_stable()?;
         let events = serde_json::from_str::<Events>(&self.stable.dispatch_replay_query(ReplayQuery::LoadAllEvents)?)?;
         Ok(events)
-        // Ok(Events {
-        //     events: vec![],
-        //     first_events: vec![],
-        //     contents: "".to_string(),
-        // })
     }
 
     fn step(&mut self, action: Action, forward: bool) -> Result<bool, Box<dyn Error>> {
@@ -1286,6 +2130,37 @@ impl ReplaySession for RecreatorReplaySession {
             },
         )?)?;
         Ok(res)
+    }
+
+    fn load_value_limited(
+        &mut self,
+        expression: &str,
+        depth_limit: Option<usize>,
+        count_limit: Option<usize>,
+        lang: Lang,
+    ) -> Result<ValueRecordWithType, Box<dyn Error>> {
+        self.ensure_active_stable()?;
+        Ok(serde_json::from_str::<ValueRecordWithType>(
+            &self.stable.dispatch_replay_query(ReplayQuery::LoadValueLimited {
+                expression: expression.to_string(),
+                depth_limit,
+                count_limit,
+                lang,
+            })?,
+        )?)
+    }
+
+    fn load_stop_position(&mut self) -> Option<String> {
+        self.ensure_active_stable().ok()?;
+        let answer = self.stable.dispatch_replay_query(ReplayQuery::LoadStopPosition);
+        match answer.and_then(|json| Ok(serde_json::from_str::<String>(&json)?)) {
+            Ok(position) if !position.is_empty() => Some(position),
+            Ok(_) => None,
+            Err(e) => {
+                warn!("load_stop_position: the worker named no stop: {e}");
+                None
+            }
+        }
     }
 
     fn load_return_value(
@@ -1613,6 +2488,10 @@ impl ReplaySession for RecreatorReplaySession {
         Ok(processes)
     }
 
+    fn has_unstarted_worker(&self) -> bool {
+        !self.stable.active
+    }
+
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
@@ -1798,6 +2677,233 @@ fn tracepoint_return_value_from_class(response: &TtdTracepointEvalResponseEnvelo
 mod tests {
     use super::*;
     use codetracer_trace_types::{TypeKind, TypeRecord, TypeSpecificInfo};
+
+    /// A worker whose work runs in a process it traces but is not the parent
+    /// of (rr's reparented checkpoint fork, `worker_tree_cpu_ticks`) is seen
+    /// working. The "worker" here is a python tracer that, as rr does, keeps a
+    /// process whose parent has gone: an intermediate starts a busy loop in a
+    /// session of its own, the tracer seizes it, and the intermediate exits.
+    /// The tracer itself only waits, so all the CPU is the orphan's.
+    ///
+    /// CONTROL: without the traced processes the orphan is not part of the
+    /// worker, and the worker reads as idle (asserted below on the parentage
+    /// walk alone).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_worker_is_working_while_a_process_it_traces_runs_elsewhere() {
+        const TRACER: &str = r#"
+import ctypes, os, sys
+libc = ctypes.CDLL(None, use_errno=True)
+r, w = os.pipe(); gr, gw = os.pipe()
+mid = os.fork()
+if mid == 0:
+    orphan = os.fork()
+    if orphan == 0:
+        os.setsid()
+        while True:
+            pass
+    os.write(w, f"{orphan}\n".encode()); os.read(gr, 1); os._exit(0)
+orphan = int(os.read(r, 64).decode())
+if libc.ptrace(0x4206, orphan, None, None) != 0:
+    sys.exit("PTRACE_SEIZE failed: errno %d" % ctypes.get_errno())
+print(orphan, flush=True)
+os.write(gw, b"x"); os.waitpid(mid, 0)
+while True:
+    try:
+        _, st = os.waitpid(orphan, 0x40000000)
+    except ChildProcessError:
+        break
+    if os.WIFEXITED(st) or os.WIFSIGNALED(st):
+        break
+    libc.ptrace(7, orphan, None, os.WSTOPSIG(st) if os.WIFSTOPPED(st) else 0)
+"#;
+        let Ok(mut tracer) = std::process::Command::new("python3")
+            .arg("-c")
+            .arg(TRACER)
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+        else {
+            panic!("python3 is required (the codetracer dev shell has it)");
+        };
+        let mut first = String::new();
+        std::io::BufRead::read_line(&mut std::io::BufReader::new(tracer.stdout.take().unwrap()), &mut first).unwrap();
+        let orphan: u32 = first.trim().parse().unwrap_or_else(|_| panic!("tracer said {first:?}"));
+        let cleanup = |tracer: &mut std::process::Child| {
+            unsafe { libc::kill(orphan as i32, libc::SIGKILL) };
+            let _ = tracer.kill();
+            let _ = tracer.wait();
+        };
+
+        let tree = worker_tree_cpu_ticks(tracer.id()).unwrap();
+        let mut progress = WorkerProgress::deferred(Some(tracer.id()));
+        progress.begin();
+        std::thread::sleep(Duration::from_millis(500));
+        let working = progress.still_working(Duration::from_secs(11));
+
+        // The control: the parentage walk alone (no tracer map) does not
+        // reach the orphan, so its CPU is not the worker's.
+        let only_children: Vec<u32> = std::fs::read_dir(format!("/proc/{}/task", tracer.id()))
+            .unwrap()
+            .flatten()
+            .filter_map(|task| std::fs::read_to_string(task.path().join("children")).ok())
+            .flat_map(|children| {
+                children
+                    .split_whitespace()
+                    .filter_map(|c| c.parse::<u32>().ok())
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        cleanup(&mut tracer);
+
+        assert!(
+            !only_children.contains(&orphan),
+            "the busy process must not be a child of the worker, or this tests nothing"
+        );
+        assert!(
+            tree.contains_key(&orphan),
+            "the traced orphan {orphan} is part of the worker: {tree:?}"
+        );
+        assert!(working, "a worker whose traced process burns CPU is working");
+    }
+
+    /// A worker that is busy starting (here: a process burning CPU, whose
+    /// "socket" appears only after three `base` periods) is waited for: the
+    /// wait goes on while the worker works. The same wait with an idle worker
+    /// gives up after one `base`, naming the idle worker.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_starting_worker_that_is_working_is_waited_for_past_the_startup_timeout() {
+        let base = Duration::from_millis(400);
+
+        let mut busy = std::process::Command::new("sh")
+            .args(["-c", "while :; do :; done"])
+            .spawn()
+            .expect("sh");
+        let mut progress = WorkerProgress::deferred(Some(busy.id()));
+        // Taken after the spawn: on a loaded host the spawn itself takes long
+        // enough to make the wait measured from here shorter than three bases.
+        let waited = Instant::now();
+        let ready_at = waited + base * 3;
+        let busy_result = wait_for_worker_socket(
+            || (Instant::now() >= ready_at).then_some("connected"),
+            || Ok(()),
+            &mut progress,
+            base,
+        );
+        let busy_waited = waited.elapsed();
+        let _ = busy.kill();
+        let _ = busy.wait();
+        assert_eq!(busy_result, Ok("connected"), "a working worker is waited for");
+        assert!(busy_waited >= base * 3, "it was waited for past base: {busy_waited:?}");
+
+        let mut idle = std::process::Command::new("sleep").arg("30").spawn().expect("sleep");
+        // Its own start is work too: wait until it sleeps.
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !describe_worker_tree(idle.id()).contains(" sleep S ") && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        let mut progress = WorkerProgress::deferred(Some(idle.id()));
+        // Attempts to connect, and not elapsed time, show that it gave up
+        // after one base: the first attempt comes after the wait has started,
+        // so at most one can come a base or more after it, however slow the
+        // host is.
+        let mut first_attempt = None;
+        let mut attempts_past_base = 0;
+        let idle_result = wait_for_worker_socket(
+            || {
+                let now = Instant::now();
+                if now >= *first_attempt.get_or_insert(now) + base {
+                    attempts_past_base += 1;
+                }
+                None::<&str>
+            },
+            || Ok(()),
+            &mut progress,
+            base,
+        );
+        let _ = idle.kill();
+        let _ = idle.wait();
+        let err = idle_result.expect_err("an idle worker is given up on");
+        assert!(err.contains("with the worker idle"), "{err}");
+        assert!(
+            attempts_past_base <= 1,
+            "given up after one base, not more: {attempts_past_base} attempts past it"
+        );
+    }
+
+    /// The wait still ends at once on what `check` reports (a worker that
+    /// exited, a superseded flow), whatever its progress.
+    #[test]
+    fn a_starting_worker_that_exited_ends_the_wait_with_its_error() {
+        let mut progress = WorkerProgress::deferred(None);
+        let result = wait_for_worker_socket(
+            || None::<()>,
+            || Err("worker process exited with exit status: 3 before creating socket".to_string()),
+            &mut progress,
+            Duration::from_secs(30),
+        );
+        assert_eq!(
+            result,
+            Err("worker process exited with exit status: 3 before creating socket".to_string())
+        );
+    }
+
+    /// A stalled query's error says what each process of the worker was
+    /// doing: here a sleeping child, by name and state.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_worker_tree_is_described_by_each_process_state() {
+        let mut parent = std::process::Command::new("sh")
+            .args(["-c", "sleep 30 & wait"])
+            .spawn()
+            .expect("sh");
+        // Wait for both processes to be asleep, not merely present: right after
+        // the fork and exec they are still Running (`R`) on a loaded host, and
+        // the asserts below are about the sleeping states.
+        let asleep = |described: &str| {
+            described.starts_with(&format!("{} sh S ", parent.id()))
+                && described.split(", ").any(|process| process.contains(" sleep S "))
+        };
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let mut described = describe_worker_tree(parent.id());
+        while !asleep(&described) && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+            described = describe_worker_tree(parent.id());
+        }
+        for process in described.split(", ").filter(|process| process.contains(" sleep ")) {
+            if let Some(child) = process.split(' ').next().and_then(|pid| pid.parse::<i32>().ok()) {
+                unsafe { libc::kill(child, libc::SIGKILL) };
+            }
+        }
+        let _ = parent.kill();
+        let _ = parent.wait();
+        assert!(described.starts_with(&format!("{} sh S ", parent.id())), "{described}");
+        assert!(
+            described.split(", ").any(|process| process.contains(" sleep S ")),
+            "the sleeping child is named with its state: {described}"
+        );
+        assert_eq!(
+            describe_worker_tree(parent.id()),
+            format!("process {} is gone", parent.id())
+        );
+    }
+
+    /// A process of the worker that ends between two looks (rr discarding an
+    /// old session) does not hide the work the others did, and a worker
+    /// whose processes all stood still is idle.
+    #[test]
+    fn a_process_that_ends_does_not_hide_progress() {
+        let before: std::collections::HashMap<u32, u64> = [(1, 100), (2, 5000)].into_iter().collect();
+        let moved: std::collections::HashMap<u32, u64> = [(1, 101)].into_iter().collect();
+        assert!(
+            used_cpu_since(&before, &moved),
+            "pid 1 used CPU although the total fell from 5100 to 101"
+        );
+        let still: std::collections::HashMap<u32, u64> = [(1, 100)].into_iter().collect();
+        assert!(!used_cpu_since(&before, &still), "nothing moved");
+        let new_process: std::collections::HashMap<u32, u64> = [(1, 100), (3, 0)].into_iter().collect();
+        assert!(used_cpu_since(&before, &new_process), "a new process is work");
+    }
 
     #[test]
     fn call_search_filter_never_excludes_a_rust_regex_match() {
@@ -2181,7 +3287,11 @@ mod tests {
                 recording_id: "test-recording".to_string(),
                 process: None,
                 stream: Some(client),
+                live_pid: Default::default(),
+                waits_on_busy_motions: false,
                 last_death: None,
+                cancel: None,
+                motion_interrupt: None,
             },
             recreator_exe: PathBuf::new(),
             rr_trace_folder: PathBuf::new(),
@@ -2191,6 +3301,7 @@ mod tests {
             materialization_cache: MaterializationCache::new(),
             materialization_cache_ctfs_path: None,
             respawn_after_worker_death: true,
+            origin_continuations: std::collections::VecDeque::new(),
         };
 
         let materialized = session.re_execute_and_materialize(10, 20).unwrap();
@@ -2258,7 +3369,11 @@ mod tests {
                 recording_id: "test-recording".to_string(),
                 process: None,
                 stream: Some(client),
+                live_pid: Default::default(),
+                waits_on_busy_motions: false,
                 last_death: None,
+                cancel: None,
+                motion_interrupt: None,
             },
             recreator_exe: PathBuf::new(),
             rr_trace_folder: PathBuf::new(),
@@ -2268,6 +3383,7 @@ mod tests {
             materialization_cache: MaterializationCache::new(),
             materialization_cache_ctfs_path: None,
             respawn_after_worker_death: true,
+            origin_continuations: std::collections::VecDeque::new(),
         };
 
         assert_eq!(
@@ -2327,6 +3443,124 @@ mod tests {
             .unwrap_or_else(|| panic!("expected a ReplayWorkerDied, got: {err}"))
     }
 
+    /// A call search replays the whole recording, so its worker is waited on
+    /// while it works, whichever worker runs it; a plain read is not.
+    #[test]
+    fn a_call_search_waits_on_its_busy_worker() {
+        let query = |q: ReplayQuery| serde_json::to_string(&q).unwrap();
+        let search = query(ReplayQuery::SearchCalls {
+            pattern: "mean".into(),
+            filter: "(mean)".into(),
+            limit: 0,
+        });
+        assert!(waits_on_a_busy_worker("stable", &search));
+        assert!(waits_on_a_busy_worker("flow", &search));
+        assert!(!waits_on_a_busy_worker("stable", &query(ReplayQuery::LoadCallstack)));
+    }
+
+    /// A `pause` raised while a motion runs reaches a worker that listens for
+    /// it, once, and the worker's answer is the motion's. CONTROL: a worker
+    /// that has not said that it listens is sent nothing (the signal would end
+    /// it) and answers when it is done.
+    #[cfg(unix)]
+    #[test]
+    fn a_pause_signals_a_listening_worker_once_and_no_other() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let dir = std::env::temp_dir().join(format!("ct_pause_signal_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let paused = |listens: bool, then: &str| {
+            let ready = dir.join(format!("ready-{listens}"));
+            let raised = dir.join(format!("raised-{listens}"));
+            let script = then
+                .replace("READY", &format!("'{}'", ready.display()))
+                .replace("RAISED", &format!("'{}'", raised.display()));
+            let mut worker = worker_that_reads_one_query_then(&script, "stable");
+            worker.motion_interrupt = Some(listens);
+            let flag = Arc::new(AtomicBool::new(false));
+            crate::move_cancel::set(Some(flag.clone()));
+            // Raised only when the worker is in its motion, its trap set.
+            let pause = thread::spawn(move || {
+                for _ in 0..2000 {
+                    if ready.exists() {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(10));
+                }
+                flag.store(true, Ordering::Relaxed);
+                std::fs::write(raised, "").unwrap();
+            });
+            let answer = worker.dispatch_replay_query(ReplayQuery::Step {
+                action: Action::Next,
+                forward: true,
+            });
+            crate::move_cancel::set(None);
+            pause.join().unwrap();
+            answer.map_err(|e| e.to_string())
+        };
+        // Answers with the number of signals, a second after the first.
+        let counts = "n=0; trap 'n=$((n+1))' USR1; : >READY; \
+                      while [ $n = 0 ]; do sleep 0.05; done; sleep 1; echo \"signals $n\" >&0";
+        // Answers a second after the pause was raised, whatever came of it.
+        let untouched = ": >READY; while [ ! -e RAISED ]; do sleep 0.05; done; sleep 1; echo untouched >&0";
+        assert_eq!(paused(true, counts).as_deref(), Ok("signals 1"));
+        assert_eq!(paused(false, untouched).as_deref(), Ok("untouched"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A flow superseded while its worker is busy with a query does not wait
+    /// for the answer (up to the read timeout, which a step over a large call
+    /// of an MCR recording reaches): the query returns at once naming the
+    /// superseding request, the worker is killed and reaped, and no later
+    /// query starts a new one (`flow_supersession`).
+    #[cfg(unix)]
+    #[test]
+    fn a_superseded_flow_stops_its_busy_worker_at_once() {
+        use crate::flow_supersession::FlowCancel;
+        // `exec`: the busy "worker" is the process the session holds, so
+        // killing it leaves nothing behind.
+        let mut worker = worker_that_reads_one_query_then("exec sleep 60", "flow");
+        let pid = worker.process.as_ref().unwrap().id();
+        let cancel = FlowCancel::new();
+        worker.set_flow_cancel(Some(cancel.clone()));
+        let stream = worker.stream.as_ref().unwrap().try_clone().unwrap();
+        worker.register_interrupt(&stream).unwrap();
+
+        let canceller = {
+            let cancel = cancel.clone();
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(300));
+                cancel.supersede(42)
+            })
+        };
+        let started = Instant::now();
+        let err = worker
+            .dispatch_replay_query(ReplayQuery::Step {
+                action: Action::Next,
+                forward: true,
+            })
+            .expect_err("a superseded flow's query is not answered");
+        let waited = started.elapsed();
+        assert!(canceller.join().unwrap(), "the cancel took effect");
+        assert!(
+            err.to_string().contains("superseded by ct/load-flow request 42"),
+            "the error names the superseding request: {err}"
+        );
+        // The helper's own read timeout is 30 s and the "worker" sleeps 60 s:
+        // only the interrupt ends the wait this early.
+        assert!(waited < Duration::from_secs(10), "the query returned after {waited:?}");
+        assert!(worker.process.is_none() && !worker.active, "the worker is stopped");
+        // Reaped, not left as a zombie or running: its pid is gone.
+        assert!(
+            !Path::new(&format!("/proc/{pid}")).exists(),
+            "the worker process {pid} is still there"
+        );
+        // And nothing starts again for this flow.
+        let again = worker.start().expect_err("a superseded flow starts no worker");
+        assert!(again.to_string().contains("superseded"), "{again}");
+    }
+
     /// A worker that dies with a query in flight is reported as a death that
     /// names it, the query and the signal — not as an anonymous "disconnected",
     /// which is what let a SIGSEGV in the `flow` worker pass for an empty flow.
@@ -2373,6 +3607,27 @@ mod tests {
             "the exit must carry the status: {}",
             death.exit
         );
+    }
+
+    /// The worker's own error is what a start failure shows the user, read
+    /// back from the `Error: "…"` line a failing Rust `main` writes, among
+    /// the worker's log lines.
+    #[test]
+    fn a_start_failure_shows_the_workers_own_error() {
+        let stderr = "src/rr_engine.rs:253 2026-11-12T06:22:45.597 [INFO] - start rr replay\n\
+                      Error: \"rr could not replay this recording: rr: Trace file `/t/version' not found.\"\n\
+                      src/main_non_windows.inc.rs:695 2026-11-12T06:22:45.655 [ERROR] - replay error\n";
+        let error = ReplayWorkerStartError {
+            stop_reason: None,
+            worker_error: worker_exit_error(stderr),
+            detail: format!("worker exited; worker stderr: {stderr}"),
+            worker_pid: 42,
+        };
+        assert_eq!(
+            error.to_string(),
+            "The replay could not start: rr could not replay this recording: rr: Trace file `/t/version' not found."
+        );
+        assert_eq!(worker_exit_error("no error line here\n"), None);
     }
 
     /// A session built `without_respawn_after_worker_death` answers every

@@ -14,6 +14,7 @@
 ## Lane: renderer-dom. Browser-target unittest needs an explicit exit status.
 import ./legacy_loop_dom_bootstrap
 import std/[unittest, jsffi, dom, strutils]
+import ../../common/assertion_tally
 import ../types
 import ../utils
 import ../lib/monaco_lib
@@ -209,7 +210,10 @@ suite "desktop Agent Activity attaches the editor selection":
 mounted.dispose()
 session.dispose()
 window.toJs.close()
-if assertions != ExpectedAssertions or completedTests != ExpectedTests:
+# The two totals hold only for a run of every test; a run of one test
+# (`--entrypoint=tests --run-exact=...`) is judged by its own checks.
+if everyTestRan() and
+    (assertions != ExpectedAssertions or completedTests != ExpectedTests):
   inc failures
 echo "editor-selection assertions: ", assertions, "; failures: ", failures
 {.emit: "if (`failures` !== 0) process.exitCode = 1;".}

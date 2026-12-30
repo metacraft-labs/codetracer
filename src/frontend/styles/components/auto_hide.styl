@@ -1,3 +1,6 @@
+@import "../generated/index"
+@import "widget_constants"
+@import "font_stacks"
 // Auto-hide panes: edge strips, strip tabs, overlay, and backdrop.
 // Styling follows Visual Studio's auto-hide behavior: overlays are flush
 // with window edges, no border-radius, and side strip tabs use vertical text.
@@ -53,7 +56,19 @@ OVERLAY_SLIDE_EASING = cubic-bezier(0.42, 0, 1, 1)
     transform: translateY(calc(100% + 2rem))
 
 // Hovered (overlay) panels' elevation — see `#auto-hide-overlay`.
-OVERLAY_ELEVATION_SHADOW = 0 0.75rem 2rem rgba(0, 0, 0, 0.55), 0 0.125rem 0.5rem rgba(0, 0, 0, 0.45)
+// Light: the dark theme's 55%/45% black reads as a thick grey band on a light
+// screen, so it takes a hairline edge in the ink colour plus a short, faint
+// drop (stone 1000, #1D1C1A) — enough to lift the panel, no heavier.
+OVERLAY_ELEVATION_SHADOW_DARK = 0 0.75rem 2rem rgba(0, 0, 0, 0.55), 0 0.125rem 0.5rem rgba(0, 0, 0, 0.45)
+OVERLAY_ELEVATION_SHADOW_LIGHT = 0 0 0 0.0625rem rgba(29, 28, 26, 0.08), 0 0.5rem 1.5rem rgba(29, 28, 26, 0.1), 0 0.125rem 0.25rem rgba(29, 28, 26, 0.06)
+OVERLAY_ELEVATION_SHADOW = by-mode(OVERLAY_ELEVATION_SHADOW_DARK, OVERLAY_ELEVATION_SHADOW_LIGHT)
+
+// A strip tab's fill — the tab itself and, on the active tab, the bridge and the
+// two curves that join it to its open panel.  One custom property, so whatever
+// lies over the panel can lie over its tab in the same stroke: the Agent
+// panel's settings sheet dims both with its veil (D-84, agent_activity.styl).
+// Unset, it is the panel colour.
+STRIP_TAB_FILL = unquote("var(--ct-strip-tab-fill, %s)" % colors-ui-surface-base-panel)
 
 #auto-hide-layout-row
   display: flex
@@ -288,7 +303,6 @@ body:has(#auto-hide-overlay.closing) .ct-overlay-outline
   top: 0
   bottom: 0
   width: 0.25rem
-  cursor: col-resize
   z-index: 10
   flex-shrink: 0
   background: colors-ui-surface-primary-default
@@ -321,7 +335,7 @@ body:has(#auto-hide-overlay.closing) .ct-overlay-outline
 // colour is painted by `.collapsed-strip-line` below.
 // ---------------------------------------------------------------------------
 COLLAPSED_STRIP_WIDTH = 0.375rem
-COLLAPSED_STRIP_RADIUS = 0.375rem
+COLLAPSED_STRIP_RADIUS = 0.25rem
 
 #auto-hide-strip-left.collapsed-mode,
 #auto-hide-strip-right.collapsed-mode
@@ -333,7 +347,6 @@ COLLAPSED_STRIP_RADIUS = 0.375rem
   padding-left: 0
   padding-right: 0
   background-color: colors-ui-surface-base-canvas
-  cursor: pointer
   overflow: hidden
   align-items: center
 
@@ -474,7 +487,6 @@ COLLAPSED_STRIP_RADIUS = 0.375rem
   position: relative
   width: 100%
   height: 100%
-  cursor: pointer
 
   &::before
     content: ""
@@ -557,7 +569,6 @@ DOCK_BOTTOM_HANDLE_SIZE = 0.25rem
   bottom: auto
   height: DOCK_BOTTOM_HANDLE_SIZE
   width: auto
-  cursor: ns-resize
 
 // ---------------------------------------------------------------------------
 // Bottom auto-hide strip — one of #status-base's flex children, taking the
@@ -603,7 +614,7 @@ DOCK_BOTTOM_HANDLE_SIZE = 0.25rem
   margin: 0 auto
   flex: none
 
-  // The tabs' trailing 0.24em gap would sit the row that much left of centre.
+  // The tabs' trailing 4px gap would sit the row that much left of centre.
   .auto-hide-strip-tab:last-child
     margin-right: 0
 
@@ -621,7 +632,8 @@ DOCK_BOTTOM_HANDLE_SIZE = 0.25rem
   // on each side that the side strip uses as padding-left/right.
   padding: 0 0.5em
   margin-bottom: 0
-  margin-right: 0.24em
+  // 4px, a whole pixel; 0.24em came to 3.84px.
+  margin-right: 0.25rem
   // Tab height is the full status-bar height — no explicit height needed
   // since the parent is align-items: stretch.
   // All corners TAB_CORNER_RADIUS (golden_layout.styl), like every other tab.
@@ -632,13 +644,13 @@ DOCK_BOTTOM_HANDLE_SIZE = 0.25rem
     color: colors-ui-text-primary-label
     border-radius: TAB_CORNER_RADIUS
     // Shadow bridges the gap between the strip top edge and the docked panel.
-    box-shadow: 0em -0.48em 0em 0em colors-ui-surface-base-panel
+    box-shadow: 0em -0.48em 0em 0em STRIP_TAB_FILL
     overflow: visible
     z-index: 1
 
     // Kept when focused, as on the side strips below (D-25).
     &:focus
-      box-shadow: 0em -0.48em 0em 0em colors-ui-surface-base-panel !important
+      box-shadow: 0em -0.48em 0em 0em STRIP_TAB_FILL !important
 
     // LEFT curve — to the left of the active tab.
     &::before
@@ -651,9 +663,9 @@ DOCK_BOTTOM_HANDLE_SIZE = 0.25rem
       top: 0em
       left: -1.625em
       z-index: 1
-      border-radius: 0 0.625em 0 0
+      border-radius: 0 LAYOUT_TAB_CONNECTOR_RADIUS 0 0
       opacity: 1
-      box-shadow: 0.625em -0.34em 0 -0.25em colors-ui-surface-base-panel
+      box-shadow: 0.625em -0.34em 0 -0.25em STRIP_TAB_FILL
       transform: translate(0em, -0.25625em)
 
     // RIGHT curve — to the right of the active tab.
@@ -667,9 +679,9 @@ DOCK_BOTTOM_HANDLE_SIZE = 0.25rem
       top: 0em
       right: -1.625em
       z-index: 1
-      border-radius: 0.625em 0 0 0
+      border-radius: LAYOUT_TAB_CONNECTOR_RADIUS 0 0 0
       opacity: 1
-      box-shadow: -0.625em -0.34em 0 -0.25em colors-ui-surface-base-panel
+      box-shadow: -0.625em -0.34em 0 -0.25em STRIP_TAB_FILL
       transform: translate(0em, -0.25625em)
 
 // Label: no writing-mode rotation for horizontal tabs.
@@ -709,7 +721,7 @@ DOCK_BOTTOM_HANDLE_SIZE = 0.25rem
 // ---------------------------------------------------------------------------
 
 .auto-hide-strip-tab
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   font-size: inherit
   // font-weight: 600
   letter-spacing: -0.00875rem
@@ -734,9 +746,8 @@ DOCK_BOTTOM_HANDLE_SIZE = 0.25rem
   // `colors-ui-text-primary-label` (grey-150, 8.81:1), and the state cue is
   // the GAP between the two, which a brighter idle value would close.
   color: colors-ui-text-primary-label-subtle
-  background-color: colors-ui-surface-base-panel
+  background-color: STRIP_TAB_FILL
   border-radius: TAB_CORNER_RADIUS
-  cursor: pointer
   // No horizontal padding — the tab is only 2em wide and removing horizontal
   // padding gives the rotated label enough block-size to render without clipping.
   // top/bottom 0.5em matches lm_tab left/right rotated; horizontal padding is
@@ -776,7 +787,7 @@ DOCK_BOTTOM_HANDLE_SIZE = 0.25rem
     // the overlay area. The overlay (z-index: 101) renders above the strip (100)
     // and covers the overlap with its own panel-color background — seamless join,
     // no GL content exposed since the overlay covers ROOT at that position.
-    box-shadow: 0.48em 0em 0em 0em colors-ui-surface-base-panel
+    box-shadow: 0.48em 0em 0em 0em STRIP_TAB_FILL
     overflow: visible
     z-index: 1
 
@@ -784,7 +795,7 @@ DOCK_BOTTOM_HANDLE_SIZE = 0.25rem
     // on a mouse click" rule in shared_widgets.styl clears `box-shadow` on anything
     // focused, and without this the strip shows through as a dark bar.
     &:focus
-      box-shadow: 0.48em 0em 0em 0em colors-ui-surface-base-panel !important
+      box-shadow: 0.48em 0em 0em 0em STRIP_TAB_FILL !important
 
     // TOP curve — above the active tab (same geometry as lm_tabs ::before rotated).
     &::before
@@ -797,9 +808,9 @@ DOCK_BOTTOM_HANDLE_SIZE = 0.25rem
       right: 0em
       top: -1.625em
       z-index: 1
-      border-radius: 0 0 0.625em 0
+      border-radius: 0 0 LAYOUT_TAB_CONNECTOR_RADIUS 0
       opacity: 1
-      box-shadow: 0.34em 0.625em 0 -0.25em colors-ui-surface-base-panel
+      box-shadow: 0.34em 0.625em 0 -0.25em STRIP_TAB_FILL
       transform: translate(0.25625em, 0em)
 
     // BOTTOM curve — below the active tab (same geometry as lm_tabs ::after rotated).
@@ -813,9 +824,9 @@ DOCK_BOTTOM_HANDLE_SIZE = 0.25rem
       right: 0em
       bottom: -1.625em
       z-index: 1
-      border-radius: 0 0.625em 0 0
+      border-radius: 0 LAYOUT_TAB_CONNECTOR_RADIUS 0 0
       opacity: 1
-      box-shadow: 0.34em -0.625em 0 -0.25em colors-ui-surface-base-panel
+      box-shadow: 0.34em -0.625em 0 -0.25em STRIP_TAB_FILL
       transform: translate(0.25625em, 0em)
 
 // -------------------------------------------------------------------------
@@ -830,24 +841,24 @@ DOCK_BOTTOM_HANDLE_SIZE = 0.25rem
   border-bottom-right-radius: TAB_CORNER_RADIUS
   // Shadow bridges the 0.25em gap to the strip left edge; overlay (z-index: 101)
   // renders above and covers the slight overlap with its panel-color background.
-  box-shadow: -0.48em 0em 0em 0em colors-ui-surface-base-panel
+  box-shadow: -0.48em 0em 0em 0em STRIP_TAB_FILL
 
   // Kept when focused, as on the left strip above (D-25).
   &:focus
-    box-shadow: -0.48em 0em 0em 0em colors-ui-surface-base-panel !important
+    box-shadow: -0.48em 0em 0em 0em STRIP_TAB_FILL !important
 
   &::before  // TOP curve — anchored to LEFT side of tab
     left: 0em
     right: auto
-    border-radius: 0 0 0 0.625em  // BL rounded
-    box-shadow: -0.34em 0.625em 0 -0.25em colors-ui-surface-base-panel
+    border-radius: 0 0 0 LAYOUT_TAB_CONNECTOR_RADIUS  // BL rounded
+    box-shadow: -0.34em 0.625em 0 -0.25em STRIP_TAB_FILL
     transform: translate(-0.25625em, 0em)
 
   &::after  // BOTTOM curve — anchored to LEFT side of tab
     left: 0em
     right: auto
-    border-radius: 0.625em 0 0 0  // TL rounded
-    box-shadow: -0.34em -0.625em 0 -0.25em colors-ui-surface-base-panel
+    border-radius: LAYOUT_TAB_CONNECTOR_RADIUS 0 0 0  // TL rounded
+    box-shadow: -0.34em -0.625em 0 -0.25em STRIP_TAB_FILL
     transform: translate(-0.25625em, 0em)
 
 // First active tab has no top curve (nothing above it to connect to).
@@ -930,22 +941,26 @@ body:has(#auto-hide-strip-right .auto-hide-strip-tab.active:first-child)
   display: block
   background-repeat: no-repeat
   background-position: center
-  cursor: pointer
   border: none
   padding: 0
   background-color: transparent
   user-select: none
-  border-radius: 0.375em
+  border-radius: calc(max(0rem, 0.375em - 0.125rem))
   transition: background-color 150ms ease
 
   // Hover matches .lm_controls > *:hover — subtle filled rounded rect.
   &:hover
     background-color: colors-ui-surface-primary-default-hover
 
-// Close button — same icon and size as .lm_close_tab.
+// Close button — same icon and size as .lm_close_tab.  In the light theme it
+// is painted in the same icon colour as the unpin beside it (D-42), so the two
+// icons of one tab never differ in tone.
 .auto-hide-strip-tab-close
   background-image: LAYOUT_TAB_CLOSE_ICON_PATH
   background-size: 0.6em 0.6em
+  light-icon(LAYOUT_TAB_CLOSE_ICON_PATH, 0.6em 0.6em, colors-ui-icon-primary-subtle)
+  dark-icon(LAYOUT_TAB_CLOSE_ICON_PATH, 0.6em 0.6em)  // D-86
+  icon-hover()
   width: 0.6em
   height: 0.6em
 
@@ -954,9 +969,13 @@ body:has(#auto-hide-strip-right .auto-hide-strip-tab.active:first-child)
 .auto-hide-strip-tab-unpin
   background-image: url('../../public/resources/shared/sidebar_unpin.svg')
   background-size: 0.85em 0.85em
+  light-icon(url('../../public/resources/shared/sidebar_unpin.svg'), 0.85em 0.85em, colors-ui-icon-primary-subtle) // D-42
+  dark-icon(url('../../public/resources/shared/sidebar_unpin.svg'), 0.85em 0.85em)  // D-86
+  icon-hover()
   width: 0.85em
   height: 0.85em
-  opacity: 0.7
+  // Dark: full strength, the icon colour is the rest state (D-86).
+  opacity: by-mode(1, 0.7)
 
   &:hover
     opacity: 1
@@ -975,23 +994,25 @@ body:has(#auto-hide-strip-right .auto-hide-strip-tab.active:first-child)
 
 .auto-hide-strip-tab-hide
   display: block
-  flex: 0 0 1rem
-  width: 1rem
-  height: 1rem
-  margin-top: 0.25rem
-  cursor: pointer
+  // D-70: drawn 16px, clicked 20x20.  The box is 20px with the 16px mask
+  // centred; -2px margins give the space back, so nothing moves.
+  flex: 0 0 1.25rem
+  width: 1.25rem
+  height: 1.25rem
+  margin: -0.125rem
+  margin-top: 0.125rem
   tab-icon(url('../../public/resources/shared/close_sm.svg'), 1rem 1rem)
 
 #auto-hide-strip-right .auto-hide-strip-tab-hide
   order: -1
-  margin-top: 0
-  margin-bottom: 0.25rem
+  margin-top: -0.125rem
+  margin-bottom: 0.125rem
 
 // Status-bar tabs (Nikolay, 2026-10-17): the same ×, after the label on the
 // row, 4px from it.
 #auto-hide-bottom-strip .auto-hide-strip-tab-hide
-  margin-top: 0
-  margin-left: 0.25rem
+  margin-top: -0.125rem
+  margin-left: 0.125rem
 
 // ...and 4px from the tab's right end, not the tab's usual 8px (Nikolay,
 // 2026-10-17).  Only the tab carrying the ×; the label side keeps its 8px.
@@ -1023,6 +1044,19 @@ body:has(#auto-hide-strip-right .auto-hide-strip-tab.active:first-child)
 
 #auto-hide-overlay.visible ~ #auto-hide-backdrop
   display: block
+
+// D-85: every place a pinned panel is drawn gets the text colour the docked
+// layout has (`#ROOT`, shared_widgets.styl).  These hosts sit outside #ROOT,
+// so text that does not set its own colour — a user's message in Agent
+// Activity, a panel's plain labels — fell through to the page's `body`
+// colour, Bootstrap's near-black #212529, and all but vanished on the dark
+// panel the moment the panel was pinned to a side.
+#auto-hide-docked-left
+#auto-hide-docked-right
+#auto-hide-docked-bottom
+#auto-hide-overlay
+#auto-hide-standalone-host
+  color: colors-ui-text-primary-body
 
 // ---------------------------------------------------------------------------
 // Overlay — the slide-in panel that appears when a strip tab is clicked.
@@ -1163,7 +1197,6 @@ body:has(#auto-hide-strip-right .auto-hide-strip-tab.active:first-child)
   top: 0
   bottom: 0
   width: 0.25rem
-  cursor: col-resize
 
 // Right overlay: drag the LEFT edge to widen.
 .auto-hide-overlay-right .auto-hide-overlay-resize-handle
@@ -1171,7 +1204,6 @@ body:has(#auto-hide-strip-right .auto-hide-strip-tab.active:first-child)
   top: 0
   bottom: 0
   width: 0.25rem
-  cursor: col-resize
 
 // Bottom overlay: drag the TOP edge upward to increase height.
 .auto-hide-overlay-bottom .auto-hide-overlay-resize-handle
@@ -1179,7 +1211,6 @@ body:has(#auto-hide-strip-right .auto-hide-strip-tab.active:first-child)
   left: 0
   right: 0
   height: 0.25rem
-  cursor: ns-resize
 
 // The body carries the panel background and clips content to rounded corners.
 // The resize handle is outside the body (absolute in the outer overlay) so it
@@ -1278,14 +1309,13 @@ body:has(#auto-hide-strip-right .auto-hide-strip-tab.active:first-child)
   top: 0.25rem
   right: 0.25rem
   z-index: 5
-  cursor: pointer
   font-size: 0.875rem
   width: 1.5rem
   height: 1.5rem
   display: flex
   align-items: center
   justify-content: center
-  border-radius: 0.1875rem
+  border-radius: 0.0625rem
   color: colors-ui-text-primary-label
   background-color: rgba(40, 40, 40, 0.7)
   border: 0.0625rem solid colors-ui-surface-primary-tertiary
@@ -1308,6 +1338,18 @@ body:has(#auto-hide-strip-right .auto-hide-strip-tab.active:first-child)
     background-size: contain
     background-repeat: no-repeat
     background-position: center
+    // D-86: dark theme, the same mark as a mask in the icon colour.
+    if not BUTTON_IS_LIGHT
+      background-image: none
+      background-color: var(--ct-icon-color, var(--ct-ui-icon, currentColor))
+      -webkit-mask: url('../../public/resources/shared/sidebar_unpin.svg') center / contain no-repeat
+      mask: url('../../public/resources/shared/sidebar_unpin.svg') center / contain no-repeat
+    // D-42: a #919191 file; the light theme paints the shape in a token.
+    if COLOR_MODE is defined and COLOR_MODE == "Light"
+      background-image: none
+      background-color: colors-ui-icon-primary-subtle
+      -webkit-mask: url('../../public/resources/shared/sidebar_unpin.svg') center / contain no-repeat
+      mask: url('../../public/resources/shared/sidebar_unpin.svg') center / contain no-repeat
 
 // ---------------------------------------------------------------------------
 // Collapsed-mode icon zone — rendered in the status bar.
@@ -1349,9 +1391,8 @@ body:has(#auto-hide-strip-right .auto-hide-strip-tab.active:first-child)
   // the stricter text threshold is the one `footer-contrast-guard.spec.ts`
   // holds them to.
   color: colors-ui-icon-primary-default
-  cursor: pointer
   padding: 0.0625rem 0.1875rem
-  border-radius: 0.125rem
+  border-radius: 0
   background-color: transparent
   user-select: none
   transition: background-color 150ms ease
@@ -1397,12 +1438,11 @@ body:has(#auto-hide-strip-right .auto-hide-strip-tab.active:first-child)
   writing-mode: vertical-lr
   text-orientation: mixed
   transform: rotate(180deg)
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   font-size: 0.75rem
   font-weight: 600
   color: colors-ui-text-primary-label
   background-color: colors-ui-surface-primary-secondary
-  cursor: pointer
   padding: 0.1875rem 0.375rem
   margin: 0.125rem
   max-height: 7.5rem
@@ -1445,11 +1485,10 @@ body:has(#auto-hide-strip-right .auto-hide-strip-tab.active:first-child)
   min-height: 1.625rem
   flex-shrink: 0
   border: 0
-  border-radius: 0.1875rem
+  border-radius: 0.0625rem
   background: transparent
   color: colors-ui-icon-primary-default
   font-size: 1.25rem
-  cursor: pointer
   -webkit-app-region: no-drag
 
   &:hover
@@ -1559,6 +1598,8 @@ CLOSE_SM_ICON_PATH = url('../../public/resources/shared/close_sm.svg')
   max-width: 22.5rem
   max-height: 60vh
   dropdown-surface()
+  // The rows stand 4px inside the frame, as in every menu (D-51).
+  padding: DROPDOWN_INSET
   // After the mixin on purpose, as the tab-overflow menu does: it sets
   // `overflow: hidden`, but a long list of pinned tabs has to scroll.
   overflow-y: auto
@@ -1571,15 +1612,10 @@ CLOSE_SM_ICON_PATH = url('../../public/resources/shared/close_sm.svg')
   // Handler button).
   flex: 0 0 auto !important
   white-space: nowrap
-  // Rows are square, as in every dropdown; only the menu's outer corners
-  // round.  The generic `button` rule rounds each row to 7px otherwise.
+  // Rows are square, as in every dropdown, the first and last too: they stand
+  // DROPDOWN_INSET inside the frame (D-51).  The generic `button` rule rounds
+  // each row to 7px otherwise.
   border-radius: 0 !important
-
-  &:first-child
-    border-radius: DROPDOWN_RADIUS DROPDOWN_RADIUS 0 0 !important
-
-  &:last-child
-    border-radius: 0 0 DROPDOWN_RADIUS DROPDOWN_RADIUS !important
 
   .ct-menu-item-label
     overflow: hidden
@@ -1597,11 +1633,26 @@ CLOSE_SM_ICON_PATH = url('../../public/resources/shared/close_sm.svg')
     width: 1rem
     height: 1rem
     margin-left: auto
-    cursor: pointer
     tab-icon(CLOSE_SM_ICON_PATH, 1rem 1rem)
 
-  // The tab whose panel is showing.  On the label as well: `ct-menu-item`
-  // gives the label its own colour, which beat the row's.
-  &.active,
-  &.active .ct-menu-item-label
-    color: colors-ui-text-primary-active
+  // The tab whose panel is showing: the chosen-row look of every dropdown,
+  // a grey fill and the Design System check (D-18; Nikolay, 2026-12-21: one
+  // logic for every menu).  The check comes before the ×, which stays last.
+  &.active
+    background: colors-ui-surface-primary-tertiary
+
+    &::after
+      content: ""
+      order: 1
+      mask-icon(CHECKMARK_CHECK_16)
+      margin-left: auto
+      color: colors-ui-text-primary-body
+
+    .auto-hide-tablist-close
+      order: 2
+      margin-left: 0
+
+// Layout-Gestures §6.3: zooming to the whole window hides the dock strips
+// (`ui/layout_gestures_gl`, `layout.zoom-window`).
+body.ct-zoom-window [id^="auto-hide-strip-"]
+  display: none

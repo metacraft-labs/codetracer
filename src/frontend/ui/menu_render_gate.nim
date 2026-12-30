@@ -82,6 +82,8 @@ proc putNode(dest: var string; node: MenuNodeRecord) =
   dest.putField node.nodeClass
   dest.putField node.nameWidth
   dest.putField node.beforeNextSubGroup
+  dest.putField node.checkable
+  dest.putField node.checked
   dest.putField node.path.len
   for index in node.path:
     dest.putField index

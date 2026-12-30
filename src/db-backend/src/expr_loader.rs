@@ -7,7 +7,7 @@ use crate::{
     },
 };
 use codetracer_trace_types::Line;
-use log::{debug, info, warn};
+use log::{debug, info, trace, warn};
 use once_cell::sync::Lazy;
 use std::collections::HashMap;
 use std::error::Error;
@@ -32,6 +32,38 @@ pub struct NodeNames {
     comments: Vec<String>,
 }
 
+/// Languages whose name extractor names every variable a line uses, so a
+/// line of an analysed file with no names has none: the flow shows nothing
+/// for it rather than falling back to the recorded frame's locals
+/// ([`ExprLoader::get_expr_list`]).
+///
+/// - Solidity: an EVM recording's frame also carries the contract's storage
+///   (state variables), which are not locals of the function.
+/// - Python: a module frame's locals are its globals — every import, every
+///   function, and `__builtins__`, the whole builtins module. The fallback
+///   copied them, at full depth, into each name-less module-level step: the
+///   first-stop flow of `py_sudoku_solver` was 16.7 MB, 15.2 MB of it
+///   `__builtins__` (codetracer-pm issue
+///   `2026-11-04-python-first-stop-load-flow-returns-14-mb-twice-and-stalls-the-vscode-extension-host`).
+///   Inside a function the fallback showed every local on a line such as
+///   `pass` or `print("…")`, which mentions none of them.
+/// - Rust: the fallback reads the frame's locals from the replay worker with
+///   no depth limit, so each name-less line of a loop (`print!(". ")`,
+///   `println!()`, a closing `}`) carried a full copy of every local. In the
+///   flow of `print_board` in the Rust sudoku solver (a 9×9 `board`), 61 such
+///   steps carried 2.1 MB of the 3.4 MB `ct/updated-flow`, and their `LoadLocals`
+///   queries were the slowest the walk made (codetracer-pm issue
+///   `2026-11-15-mcr-rust-sudoku-load-flow-takes-19-to-48-seconds`). The Rust
+///   extractor names the variables a macro's arguments use (`print!("{} ", val)`
+///   names `val`), so an empty list means the line uses none.
+/// - PHP: PHP variables are syntactically distinct (`$name`), so the tree-sitter
+///   extractor names every local variable a line touches. A line with no `$var`
+///   references (`return;`, `ct_annotate('http.route', '/api/checkout');`,
+///   `json_response(500, [`) uses none; without this entry `get_expr_list`
+///   returned `None` and the flow walker fell back to `load_locals()`, listing
+///   every live frame variable on every unrelated line.
+const LINE_NAMES_ARE_AUTHORITATIVE: &[Lang] = &[Lang::Solidity, Lang::PythonDb, Lang::Rust, Lang::Php];
+
 #[cfg(feature = "syntax-highlight")]
 static NODE_NAMES: Lazy<HashMap<Lang, NodeNames>> = Lazy::new(|| {
     let mut m = HashMap::new();
@@ -40,7 +72,7 @@ static NODE_NAMES: Lazy<HashMap<Lang, NodeNames>> = Lazy::new(|| {
         NodeNames {
             if_conditions: vec!["if".to_string()],
             else_conditions: vec!["elsif".to_string(), "else".to_string()],
-            loops: vec!["while".to_string(), "until".to_string()],
+            loops: vec!["while".to_string(), "until".to_string(), "for".to_string()],
             branches_body: vec!["then".to_string(), "call".to_string()],
             branches: vec!["then".to_string(), "call".to_string()],
             functions: vec!["method".to_string()],
@@ -138,8 +170,17 @@ static NODE_NAMES: Lazy<HashMap<Lang, NodeNames>> = Lazy::new(|| {
             if_conditions: vec!["if_stmt".to_string(), "when_stmt".to_string(), "case_stmt".to_string()],
             else_conditions: vec!["else_branch".to_string()],
             loops: vec!["for_stmt".to_string(), "while_stmt".to_string()],
-            branches_body: vec!["inline_stmt_list".to_string()],
-            branches: vec!["inline_stmt_list".to_string()],
+            branches_body: vec![
+                "inline_stmt_list".to_string(),
+                "simple_stmt_line".to_string(),
+                "compound_stmt".to_string(),
+                "section_stmt".to_string(),
+            ],
+            // Multi-line Nim `if`/`else` bodies are flattened child lists of
+            // `simple_stmt_line` / `compound_stmt` / `section_stmt`; leaving
+            // `branches` empty lets `extract_branches` accumulate all body lines
+            // into a single Branch before flushing on `else_branch` or loop end.
+            branches: vec![],
             functions: vec!["routine_definition".to_string()],
             values: vec!["identifier".to_string()],
             comments: vec!["comment".to_string()],
@@ -228,6 +269,33 @@ static NODE_NAMES: Lazy<HashMap<Lang, NodeNames>> = Lazy::new(|| {
         },
     );
 
+    // PHP language support
+    // tree-sitter-php node types reference:
+    // https://github.com/tree-sitter/tree-sitter-php/blob/master/php/src/node-types.json
+    m.insert(
+        Lang::Php,
+        NodeNames {
+            // `else_if_clause` appears in both `if_conditions` and `else_conditions`:
+            // `else_conditions` prevents `process_file` from visiting it as a
+            // standalone top-level `if`, while `if_conditions` tells `extract_branches`
+            // to keep scanning sibling `else_if_clause` / `else_clause` arms of the
+            // same `if_statement`.
+            if_conditions: vec!["if_statement".to_string(), "else_if_clause".to_string()],
+            else_conditions: vec!["else_if_clause".to_string(), "else_clause".to_string()],
+            loops: vec![
+                "for_statement".to_string(),
+                "foreach_statement".to_string(),
+                "while_statement".to_string(),
+                "do_statement".to_string(),
+            ],
+            branches_body: vec!["compound_statement".to_string()],
+            branches: vec!["compound_statement".to_string()],
+            functions: vec!["function_definition".to_string(), "method_declaration".to_string()],
+            values: vec!["name".to_string()],
+            comments: vec!["comment".to_string()],
+        },
+    );
+
     // Solidity language support
     // tree-sitter-solidity node types reference:
     // https://github.com/JoranHonig/tree-sitter-solidity/blob/master/src/node-types.json
@@ -285,19 +353,23 @@ static NODE_NAMES: Lazy<HashMap<Lang, NodeNames>> = Lazy::new(|| {
         },
     );
 
-    // Cairo language support
-    // tree-sitter-cairo node types: if_expression (Cairo 1), loop_expression, block, function_definition
+    // Cairo language support (Cairo 1/2 uses Rust-family syntax; tree-sitter-rust
+    // parses loop_expression, while_expression, for_expression, if_expression, and function_item cleanly)
     m.insert(
         Lang::Cairo,
         NodeNames {
             if_conditions: vec!["if_expression".to_string()],
             else_conditions: vec!["else_clause".to_string()],
-            loops: vec!["loop_expression".to_string()],
+            loops: vec![
+                "for_expression".to_string(),
+                "loop_expression".to_string(),
+                "while_expression".to_string(),
+            ],
             branches_body: vec!["block".to_string()],
             branches: vec!["block".to_string()],
-            functions: vec!["function_definition".to_string()],
+            functions: vec!["function_item".to_string(), "function_definition".to_string()],
             values: vec!["identifier".to_string()],
-            comments: vec!["comment".to_string()],
+            comments: vec!["//".to_string(), "comment".to_string()],
         },
     );
 
@@ -465,6 +537,9 @@ static NODE_NAMES: Lazy<HashMap<Lang, NodeNames>> = Lazy::new(|| {
 pub struct FileInfo {
     loop_shapes: Vec<LoopShape>,
     position_loops: HashMap<Position, LoopShapeId>,
+    /// The line each loop's `body` node starts on, keyed like
+    /// `position_loops`, for the loops whose header spans several lines.
+    loop_body_first: HashMap<Position, Position>,
     variables: HashMap<Position, Vec<String>>,
     functions: HashMap<Position, Vec<(String, Position, Position)>>,
     source_code: String,
@@ -485,6 +560,7 @@ impl FileInfo {
         FileInfo {
             loop_shapes: vec![LoopShape::default()],
             position_loops: HashMap::new(),
+            loop_body_first: HashMap::new(),
             variables: HashMap::new(),
             functions: HashMap::new(),
             file_lines: vec!["".to_string()],
@@ -613,6 +689,47 @@ fn locatable_extent(branch: &Branch) -> Option<BranchExtent> {
     })
 }
 
+/// Whether ANY sibling arm in `branch`'s `if`/`else if`/`else` chain was
+/// observed `Taken` in `check_list`.
+///
+/// Walks the full `opposite` connected component (guarded by `visited`) so
+/// multi-arm `if / else if / else` chains work identically to two-arm
+/// `if / else` pairs.
+fn sibling_observed_taken(branches: &[Branch], branch: &Branch, check_list: &HashMap<usize, BranchState>) -> bool {
+    let start_idx = branch.branch_id.0;
+    if start_idx < 0 || (start_idx as usize) >= branches.len() {
+        return false;
+    }
+    let start_idx = start_idx as usize;
+    let mut visited = vec![false; branches.len()];
+    visited[start_idx] = true;
+    let mut stack: Vec<usize> = branch
+        .opposite
+        .iter()
+        .filter_map(|id| usize::try_from(id.0).ok().filter(|&i| i < branches.len()))
+        .collect();
+    while let Some(idx) = stack.pop() {
+        if visited[idx] {
+            continue;
+        }
+        visited[idx] = true;
+        let sib = &branches[idx];
+        let sib_header = sib.header_line.0 as usize;
+        if check_list.get(&sib_header) == Some(&BranchState::Taken) {
+            return true;
+        }
+        for op in &sib.opposite {
+            if let Ok(next) = usize::try_from(op.0)
+                && next < branches.len()
+                && !visited[next]
+            {
+                stack.push(next);
+            }
+        }
+    }
+    false
+}
+
 thread_local! {
     /// How many source files [`ExprLoader::parse_file`] has parsed on this
     /// thread. See [`tree_sitter_parses_on_this_thread`].
@@ -648,6 +765,31 @@ pub struct ExprLoader {
     /// A loader made with [`Self::new`] has its own, which reads the host
     /// as this loader always did.
     source_access: SourceAccessHandle,
+    /// Paths [`Self::load_file`] could not read, with the error it got, the
+    /// [`crate::vfs::vfs_generation`] it got it at, and the source-reading
+    /// rule it was read under.
+    ///
+    /// `load_location` loads the step's source on EVERY step. In a browser no
+    /// path is ever readable from the filesystem, so before this every step
+    /// re-ran the whole failing lookup (the filesystem probe, two VFS reads, an
+    /// error value) and logged it: a 673,363-step EVM launch logged it about
+    /// 245,800 times, each line a worker message. A failure now costs one
+    /// lookup per path per loader and is logged once.
+    ///
+    /// Forgotten when the VFS is written to (the host may push the recording's
+    /// sources after the first failure) and when the source-reading rule
+    /// changes — whether this loader is handed a new rule
+    /// ([`Self::set_source_access`]) or the SHARED rule it holds gains a root.
+    /// The second is the common case: the handler's loader fails every
+    /// stepped path at construction (`StepLinesLoader::new`), before the trace
+    /// folder's `files/` and the extracted bundle are recorded on the handle
+    /// (`SourceAccessHandle::set_files_root` / `set_bundled_root`), so a memo
+    /// keyed on the VFS alone would hide those copies for the whole session.
+    /// A file that APPEARS on disk later is not re-read by this
+    /// loader — the same contract as a successful load, which `processed_files`
+    /// keeps for the loader's lifetime and never re-reads either. Loaders that
+    /// must see a fresh disk are made fresh (each flow walk makes its own).
+    failed_loads: HashMap<PathBuf, (u64, crate::source_access::SourceAccess, String)>,
     /// FALSIFIER ARM ONLY — see the arm's note in `get_source_line_v2`. Keyed
     /// by path STRING, which is the whole point: it is design §7.2's named
     /// implementation error made real so the reverse-navigation gate can be
@@ -738,16 +880,201 @@ pub fn source_text(path: &Path) -> Option<String> {
     }
 }
 
+/// Log that `path` could not be read, the first time any loader in this
+/// process fails on it.
+///
+/// Per process, not per loader: every flow walk makes its own loader, and a
+/// browser session walks a flow per step, so a per-loader log would still be
+/// a worker message per step. The set holds one entry per distinct unreadable
+/// path, which a session bounds by its recording's path table.
+fn warn_load_failure_once(path: &Path, message: &str) {
+    static WARNED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<PathBuf>>> =
+        std::sync::OnceLock::new();
+    let first = WARNED
+        .get_or_init(Default::default)
+        .lock()
+        .map(|mut warned| warned.insert(path.to_path_buf()))
+        // A poisoned set only loses the dedupe; logging again is harmless.
+        .unwrap_or(true);
+    if first {
+        warn!(
+            "expr loader: cannot read {}: {message} — using the trace's own function boundaries \
+             (reported once per path)",
+            path.display()
+        );
+    }
+}
+
+/// Preprocess Noir `f"..."` format strings for `tree-sitter-rust` while
+/// preserving exact byte length, line numbers, and byte column offsets of every
+/// interpolated expression.
+///
+/// Noir uses `f"...{expr1}...{expr2}..."` which `tree-sitter-rust` cannot parse
+/// as a single string literal (causing ERROR recovery that turns literal words
+/// into identifiers and drops subsequent `let` bindings).
+///
+/// Rewrites:
+/// - `f"text {a} more {b}"` -> `(      a      , b )` (valid Rust tuple/expr at
+///   identical byte offsets, keeping every `\n`/`\r` intact)
+/// - `f"plain text"` (no interpolations) -> ` "plain text"` (valid Rust string)
+#[cfg(feature = "syntax-highlight")]
+pub(crate) fn preprocess_noir_fmt_strings(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = bytes.to_vec();
+    let len = bytes.len();
+    let mut i = 0;
+
+    while i < len {
+        // Line comment: skip to newline
+        if bytes[i] == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
+            i += 2;
+            while i < len && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        // Block comment: skip to matching */
+        if bytes[i] == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(len);
+            continue;
+        }
+        // Noir format string: `f"..."` where `f` is not preceded by an ident char
+        if bytes[i] == b'f'
+            && i + 1 < len
+            && bytes[i + 1] == b'"'
+            && (i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_'))
+        {
+            let start = i;
+            let mut j = i + 2;
+            while j < len {
+                if bytes[j] == b'\\' {
+                    j = (j + 2).min(len);
+                    continue;
+                }
+                if bytes[j] == b'"' {
+                    break;
+                }
+                j += 1;
+            }
+            if j >= len {
+                // Unterminated string: stop scanning
+                break;
+            }
+            let close_quote = j;
+
+            // Locate `{...}` interpolations (skipping `{{` and `}}`)
+            let mut spans: Vec<(usize, usize)> = Vec::new();
+            let mut k = start + 2;
+            while k < close_quote {
+                if bytes[k] == b'\\' {
+                    k = (k + 2).min(close_quote);
+                    continue;
+                }
+                if bytes[k] == b'{' {
+                    if k + 1 < close_quote && bytes[k + 1] == b'{' {
+                        k += 2;
+                        continue;
+                    }
+                    let expr_start = k + 1;
+                    let mut depth = 1usize;
+                    k += 1;
+                    while k < close_quote && depth > 0 {
+                        if bytes[k] == b'{' {
+                            depth += 1;
+                        } else if bytes[k] == b'}' {
+                            depth -= 1;
+                            if depth == 0 {
+                                break;
+                            }
+                        }
+                        k += 1;
+                    }
+                    if depth == 0 {
+                        let expr_end = k;
+                        let inner = &bytes[expr_start..expr_end];
+                        if inner.iter().any(|b| !b.is_ascii_whitespace()) {
+                            spans.push((expr_start, expr_end));
+                        }
+                        k += 1;
+                    }
+                } else if bytes[k] == b'}' && k + 1 < close_quote && bytes[k + 1] == b'}' {
+                    k += 2;
+                } else {
+                    k += 1;
+                }
+            }
+
+            if spans.is_empty() {
+                // No interpolations: turn `f"..."` into ` "..."`
+                out[start] = b' ';
+            } else {
+                // Replace entire `f"..."` with `( ...expr1..., ...expr2... )`
+                for b in &mut out[start..=close_quote] {
+                    if *b != b'\n' && *b != b'\r' {
+                        *b = b' ';
+                    }
+                }
+                out[start] = b'(';
+                out[close_quote] = b')';
+                for (span_idx, &(es, ee)) in spans.iter().enumerate() {
+                    out[es..ee].copy_from_slice(&bytes[es..ee]);
+                    if span_idx + 1 < spans.len() {
+                        // Place comma at the closing `}` byte right after `ee`
+                        if ee < close_quote && out[ee] != b'\n' && out[ee] != b'\r' {
+                            out[ee] = b',';
+                        }
+                    }
+                }
+            }
+            i = close_quote + 1;
+            continue;
+        }
+        // Regular string literal: skip contents so `f"` inside `"..."` is ignored
+        if bytes[i] == b'"' {
+            i += 1;
+            while i < len {
+                if bytes[i] == b'\\' {
+                    i = (i + 2).min(len);
+                    continue;
+                }
+                if bytes[i] == b'"' {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        i += 1;
+    }
+
+    debug_assert_eq!(out.len(), bytes.len());
+    String::from_utf8(out).unwrap_or_else(|_| raw.to_string())
+}
+
 #[allow(clippy::unwrap_used)]
 impl ExprLoader {
     pub fn new(trace: CoreTrace) -> Self {
         Self::with_source_access(trace, SourceAccessHandle::default())
     }
 
+    /// A loader that may read recorded paths on this host (see
+    /// [`crate::source_access::SourceAccess::reading_host`]). [`Self::new`]
+    /// reads only the recording's own copies.
+    pub fn reading_host(trace: CoreTrace) -> Self {
+        let access = SourceAccessHandle::new(crate::source_access::SourceAccess::reading_host());
+        Self::with_source_access(trace, access)
+    }
+
     /// A loader that reads source text under a session's rule.
     pub fn with_source_access(trace: CoreTrace, source_access: SourceAccessHandle) -> Self {
         ExprLoader {
             processed_files: HashMap::new(),
+            failed_loads: HashMap::new(),
             loop_index: 1,
             trace,
             source_access,
@@ -767,19 +1094,27 @@ impl ExprLoader {
     pub fn set_source_access(&mut self, source_access: SourceAccessHandle) {
         self.source_access = source_access;
         self.processed_files.clear();
+        self.failed_loads.clear();
     }
 
     /// The spelling of a recorded path the origin code probes: under the
     /// recorded working directory when that file is reachable, else the
     /// recorded path as given ([`crate::db::source_probe_path`]). With host
-    /// reads off nothing on this host is consulted to choose (the
-    /// working-directory spelling is used; the recording's copies are found
-    /// from it by suffix), so a recorded path is never stat'ed there.
+    /// reads off nothing on this host is consulted to choose: only the
+    /// in-memory VFS, which holds the recording's own bytes (a browser host
+    /// fills it from the recording), decides between the two spellings, and
+    /// otherwise the working-directory spelling is used (the recording's
+    /// copies are found from it by suffix). A recorded path is never stat'ed
+    /// on this host.
     pub fn source_probe_path(&self, workdir: &Path, path_str: &str) -> PathBuf {
         if self.source_access.get().host_reads_allowed() {
-            crate::db::source_probe_path(workdir, path_str)
+            return crate::db::source_probe_path(workdir, path_str);
+        }
+        let joined = workdir.join(path_str);
+        if vfs_source_text(&joined).is_none() && vfs_source_text(Path::new(path_str)).is_some() {
+            PathBuf::from(path_str)
         } else {
-            workdir.join(path_str)
+            joined
         }
     }
 
@@ -877,8 +1212,18 @@ impl ExprLoader {
                 Lang::Elixir
             } else if extension == "erl" || extension == "hrl" {
                 Lang::Erlang
+            } else if extension == "php" {
+                Lang::Php
             } else if extension == "gd" {
                 Lang::GDScript
+            } else if extension == "cairo" {
+                Lang::Cairo
+            } else if extension == "circom" {
+                Lang::Circom
+            } else if extension == "leo" {
+                Lang::Leo
+            } else if extension == "sw" {
+                Lang::Sway
             } else {
                 Lang::Unknown
             }
@@ -900,7 +1245,7 @@ impl ExprLoader {
         );
 
         let mut parser = Parser::new();
-        if lang == Lang::Noir || lang == Lang::Rust {
+        if lang == Lang::Noir || lang == Lang::Rust || lang == Lang::Cairo {
             parser.set_language(&tree_sitter_rust::LANGUAGE.into())?;
         } else if lang == Lang::C {
             parser.set_language(&tree_sitter_c::LANGUAGE.into())?;
@@ -920,12 +1265,12 @@ impl ExprLoader {
             parser.set_language(&tree_sitter_javascript::LANGUAGE.into())?;
         } else if lang == Lang::Bash || lang == Lang::Zsh {
             parser.set_language(&tree_sitter_bash::LANGUAGE.into())?;
+        } else if lang == Lang::Php {
+            parser.set_language(&tree_sitter_php::LANGUAGE_PHP.into())?;
         } else if lang == Lang::D {
             parser.set_language(&tree_sitter_d::LANGUAGE.into())?;
         } else if lang == Lang::Solidity {
             parser.set_language(&tree_sitter_solidity::LANGUAGE.into())?;
-        } else if lang == Lang::Cairo {
-            parser.set_language(&tree_sitter_cairo::LANGUAGE.into())?;
         } else if lang == Lang::Circom {
             parser.set_language(&tree_sitter_circom::LANGUAGE.into())?;
         } else if lang == Lang::Leo {
@@ -947,8 +1292,16 @@ impl ExprLoader {
             parser.set_language(&tree_sitter_rust::LANGUAGE.into())?;
         }
 
+        let noir_preprocessed;
+        let parse_src: &str = if lang == Lang::Noir {
+            noir_preprocessed = preprocess_noir_fmt_strings(raw);
+            &noir_preprocessed
+        } else {
+            raw
+        };
+
         parser
-            .parse(raw, None)
+            .parse(parse_src, None)
             .ok_or(format!("problem with parsing {:?}", path).into())
     }
 
@@ -1088,6 +1441,18 @@ impl ExprLoader {
     #[cfg(feature = "syntax-highlight")]
     fn get_method_name(&self, node: &Node, path: &PathBuf, row: usize) -> Option<String> {
         let lang = self.get_current_language(path);
+        if lang == Lang::Php {
+            if let Some(name_node) = node.child_by_field_name("name") {
+                let name_row = name_node.start_position().row + 1;
+                let line = self.get_source_line(path, name_row);
+                let start = name_node.start_position().column;
+                let end = name_node.end_position().column;
+                if end <= line.len() {
+                    return Some(line[start..end].to_string());
+                }
+            }
+            return None;
+        }
         let source_code = self.get_source_line(path, row);
 
         // Helper function to recursively search for the identifier and return its column range
@@ -1118,6 +1483,16 @@ impl ExprLoader {
         None
     }
 
+    /// The line of the first statement in a body node (comments skipped),
+    /// if it has one.
+    #[cfg(feature = "syntax-highlight")]
+    fn first_statement_line(body: &Node) -> Option<Position> {
+        let mut cursor = body.walk();
+        body.named_children(&mut cursor)
+            .find(|child| child.kind() != "comment")
+            .map(|child| Position((child.start_position().row + 1) as i64))
+    }
+
     #[cfg(feature = "syntax-highlight")]
     fn get_first_line(&self, node: &Node) -> Position {
         Position((node.start_position().row + 1) as i64)
@@ -1134,6 +1509,7 @@ impl ExprLoader {
         let mut branch = Branch::new();
         branch.header_line = *start;
         branch.code_first_line = self.get_first_line(node).inc();
+        let mut pushed_branch = false;
 
         for (i, n) in node.children(&mut node.walk()).enumerate() {
             if NODE_NAMES[&lang].branches_body.contains(&n.kind().to_string()) {
@@ -1148,6 +1524,7 @@ impl ExprLoader {
                             .push(branch.branch_id.clone());
                     }
                     self.processed_files.get_mut(path).unwrap().branch.push(branch.clone());
+                    pushed_branch = true;
                 }
             } else if (NODE_NAMES[&lang].if_conditions.contains(&n.kind().to_string())
                 || NODE_NAMES[&lang].else_conditions.contains(&n.kind().to_string()))
@@ -1162,11 +1539,22 @@ impl ExprLoader {
                         .push(branch.branch_id.clone());
                 }
                 self.processed_files.get_mut(path).unwrap().branch.push(branch.clone());
+                pushed_branch = true;
                 self.extract_branches(&n, &self.get_first_line(&n), path, &branch.branch_id.clone());
                 if !NODE_NAMES[&lang].if_conditions.contains(&n.kind().to_string()) {
                     break;
                 }
             }
+        }
+        if !pushed_branch && !branch.is_none {
+            branch.branch_id = BranchId(self.processed_files[path].branch.len() as i64);
+            if opposite != &NO_BRANCH_ID {
+                branch.opposite.push(opposite.clone());
+                self.processed_files.get_mut(path).unwrap().branch[opposite.0 as usize]
+                    .opposite
+                    .push(branch.branch_id.clone());
+            }
+            self.processed_files.get_mut(path).unwrap().branch.push(branch);
         }
     }
 
@@ -1182,7 +1570,7 @@ impl ExprLoader {
     #[cfg(feature = "syntax-highlight")]
     fn is_variable_node(&self, lang: Lang, node: &Node) -> bool {
         match lang {
-            Lang::Rust => {
+            Lang::Rust | Lang::Noir => {
                 // NOTE: this is by no mean complete
                 if node.kind() != "identifier" {
                     return false;
@@ -1210,6 +1598,10 @@ impl ExprLoader {
                 let Some(node_name_in_parent) = field_name_in_parent(node) else {
                     return true;
                 };
+
+                if parent_kind == "call_expression" && node_name_in_parent == "function" {
+                    return false;
+                }
 
                 if parent_kind == "scoped_identifier" && node_name_in_parent == "path" {
                     return false;
@@ -1844,6 +2236,45 @@ impl ExprLoader {
 
                 true
             }
+            Lang::Php => {
+                // In tree-sitter-php, a PHP variable `$foo` is parsed as
+                // `(variable_name "$" (name "foo"))`. Matching the inner `name`
+                // node extracts `"foo"` without the leading `$`, matching how
+                // `codetracer-php-recorder` registers compiled variables
+                // (`ZSTR_VAL(op_array->vars[i])`).
+                //
+                // Function names, method names, class names, types, constants,
+                // and `$obj->prop` property names are NOT children of
+                // `variable_name`, so they are excluded automatically.
+                //
+                // Exclude non-local `variable_name` positions:
+                //   - `property_element`: class property declarations (`private int $x;`)
+                //   - `scoped_property_access_expression` (field `name`): static
+                //     property access (`Foo::$bar`, `self::$count`) — whereas a
+                //     dynamic class variable `$cls::$bar` is field `scope` and
+                //     remains a local variable.
+                if node.kind() != "name" {
+                    return false;
+                }
+                let Some(parent) = node.parent() else {
+                    return false;
+                };
+                if parent.kind() != "variable_name" {
+                    return false;
+                }
+                if let Some(grandparent) = parent.parent() {
+                    match grandparent.kind() {
+                        "property_element" => return false,
+                        "scoped_property_access_expression"
+                            if field_name_in_parent(&parent).as_deref() == Some("name") =>
+                        {
+                            return false;
+                        }
+                        _ => {}
+                    }
+                }
+                true
+            }
             Lang::C | Lang::Cpp => {
                 // Filter out non-variable identifiers in C/C++ code.
                 //
@@ -2061,14 +2492,20 @@ impl ExprLoader {
                 let parent_kind = parent.kind();
                 // Filter out function definitions, use/import, type names
                 match parent_kind {
-                    "function_definition" => {
+                    "function_definition" | "function_item" => {
                         if let Some(field) = field_name_in_parent(node)
                             && field == "name"
                         {
                             return false;
                         }
                     }
-                    "use_path" | "use_clause" | "mod_item" | "trait_definition" | "impl_item" => return false,
+                    "use_path"
+                    | "use_clause"
+                    | "mod_item"
+                    | "trait_definition"
+                    | "impl_item"
+                    | "type_identifier"
+                    | "scoped_type_identifier" => return false,
                     "call_expression" => {
                         if let Some(field) = field_name_in_parent(node)
                             && field == "function"
@@ -2414,6 +2851,14 @@ impl ExprLoader {
         // extract variable names
         if self.is_variable_node(lang, node) {
             let value = self.extract_expr(node, path, row);
+            if lang == Lang::Noir
+                && matches!(
+                    value.as_str(),
+                    "pub" | "unconstrained" | "comptime" | "global" | "Field"
+                )
+            {
+                return Ok(());
+            }
             let lookup = if lang == Lang::Pascal {
                 value.to_lowercase()
             } else {
@@ -2421,7 +2866,10 @@ impl ExprLoader {
             };
             let file = self.processed_files.get_mut(path).unwrap();
             if !file.non_variable_names.contains(&lookup) {
-                file.variables.entry(start).or_default().push(value);
+                let vars = file.variables.entry(start).or_default();
+                if !matches!(lang, Lang::Cairo | Lang::Php) || !vars.contains(&value) {
+                    vars.push(value);
+                }
             }
         // extract function names and positions
         } else if NODE_NAMES[&lang].functions.contains(&node.kind().to_string()) {
@@ -2439,18 +2887,39 @@ impl ExprLoader {
                 self.loop_index = 1;
             }
         } else if NODE_NAMES[&lang].loops.contains(&node.kind().to_string()) && start != end {
-            self.register_loop(start, end, path)
+            let body_first = if lang == Lang::RubyDb {
+                // A Ruby loop is registered at its body's first statement.
+                node.child_by_field_name("body")
+                    .and_then(|body| Self::first_statement_line(&body))
+            } else {
+                // Where the body begins, when the header is written over
+                // several lines; see `loop_body_first`.
+                node.child_by_field_name("body")
+                    .map(|body| self.get_first_line(&body))
+                    .filter(|body_first| body_first.0 > start.0 + 1)
+            };
+            // A Ruby loop with no statement in its body has no line to mark
+            // a pass by: it is not registered, rather than at a line that is
+            // not its body's (its `end`, a comment).
+            if lang != Lang::RubyDb || body_first.is_some() {
+                self.register_loop(start, end, path, body_first)
+            }
         } else if lang == Lang::RubyDb && node.kind() == "call" {
+            // Any block may run several times (`times`, `loop`, `each`,
+            // `map`, `upto`, a project's own iterators), and the parser
+            // cannot know how often a method calls its block: each run of a
+            // block is a pass. A block that runs once is a loop of one pass.
+            // A block on one line has no line of its own to mark a pass by,
+            // and is left as it is.
             if let Some(block_node) = node.child_by_field_name("block")
-                && let Some(method_node) = node.child_by_field_name("method")
+                && let Some(body_first) = block_node
+                    .child_by_field_name("body")
+                    .and_then(|body| Self::first_statement_line(&body))
+                && body_first.0 > self.get_first_line(&block_node).0
             {
-                let row = method_node.start_position().row + 1;
-                let method_name = self.extract_expr(&method_node, path, row);
-                if method_name == "each" {
-                    let start = self.get_first_line(&block_node);
-                    let end = self.get_last_line(&block_node);
-                    self.register_loop(start, end, path);
-                }
+                let start = self.get_first_line(&block_node);
+                let end = self.get_last_line(&block_node);
+                self.register_loop(start, end, path, Some(body_first));
             }
         } else if NODE_NAMES[&lang].if_conditions.contains(&node.kind().to_string()) {
             self.extract_branches(node, &start, path, &NO_BRANCH_ID);
@@ -2504,35 +2973,30 @@ impl ExprLoader {
                     None => Err(format!("{}: {}", path.display(), HOST_READS_REFUSED).into()),
                 };
             }
-            let read_path = self.find_real_path(path);
-            info!("try to read {read_path:?}");
-            let source_result = fs::read_to_string(&read_path);
-            match source_result {
+            // An imported recording's own copy comes first, read as every
+            // copy is (`SourceAccess::read_recording_copy`: inside its
+            // folder, no link followed); then the recorded path on this host.
+            if self.trace.imported
+                && let Some(text) = access.read_recording_copy(path)
+            {
+                return Ok(text);
+            }
+            info!("try to read {path:?}");
+            match fs::read_to_string(path) {
                 Ok(source_code) => Ok(source_code),
                 Err(e) => {
                     // The recording's own copy, if the host pushed one. Tried
                     // only AFTER the filesystem so that a native session keeps
-                    // reading the working tree exactly as it did before; in a
-                    // browser the read above is `Unsupported` for every path,
-                    // so this is the only branch that can ever succeed there.
-                    if let Some(text) = vfs_source_text(&read_path) {
+                    // reading the working tree; in a browser the read above is
+                    // `Unsupported` for every path, so this is the only branch
+                    // that can ever succeed there.
+                    if let Some(text) = vfs_source_text(&self.find_real_path(path)) {
                         return Ok(text);
                     }
                     if let Some(text) = vfs_source_text(path) {
                         return Ok(text);
                     }
-                    if self.trace.imported {
-                        // trying with original path
-                        // instead of trace source one
-                        // if we fail again, we return error with ?
-                        // for the whole function
-                        info!("now try to read {path:?}");
-                        Ok(fs::read_to_string(path)?)
-                    } else {
-                        // we tried the original path if not imported
-                        // directly return the error
-                        Err(e.into())
-                    }
+                    Err(e.into())
                 }
             }
         } else {
@@ -2540,9 +3004,33 @@ impl ExprLoader {
         }
     }
 
+    /// Read and index `path`, once: a loaded file is kept for this loader's
+    /// lifetime, and so is a failure, until the VFS is written to or the
+    /// source-reading rule changes (see `failed_loads`). The first failure for
+    /// a path is logged (once per process); a repeat returns the same error
+    /// without reading anything or logging again.
     pub fn load_file(&mut self, path: &PathBuf) -> Result<(), Box<dyn Error>> {
         if !self.processed_files.contains_key(path) {
-            let source_code = self.file_source_code(path)?;
+            let generation = crate::vfs::vfs_generation();
+            let rule = self.source_access.get();
+            if let Some((failed_at, failed_under, message)) = self.failed_loads.get(path)
+                && *failed_at == generation
+                && *failed_under == rule
+            {
+                return Err(message.clone().into());
+            }
+            let source_code = match self.file_source_code(path) {
+                Ok(source_code) => {
+                    self.failed_loads.remove(path);
+                    source_code
+                }
+                Err(e) => {
+                    let message = e.to_string();
+                    warn_load_failure_once(path, &message);
+                    self.failed_loads.insert(path.clone(), (generation, rule, message));
+                    return Err(e);
+                }
+            };
             let mut file_info = FileInfo::new(&source_code);
             file_info
                 .file_lines
@@ -2592,14 +3080,45 @@ impl ExprLoader {
         check_list: &HashMap<usize, BranchState>,
     ) -> HashMap<usize, BranchState> {
         let mut results: HashMap<usize, BranchState> = HashMap::default();
-        if self.processed_files.contains_key(path) {
-            for branch in &self.processed_files[path].branch {
-                if !check_list.contains_key(&(branch.header_line.0 as usize)) && branch.status == BranchState::Unknown {
-                    results.insert(branch.header_line.0 as usize, BranchState::NotTaken);
+        if let Some(file_info) = self.processed_files.get(path) {
+            let branches = &file_info.branch;
+            for branch in branches {
+                let header = branch.header_line.0 as usize;
+                if check_list.contains_key(&header) || branch.status != BranchState::Unknown {
+                    continue;
+                }
+                // Never stamp `NotTaken` onto an `if`/`else` sibling group when
+                // *neither* sibling arm was observed in the walk (e.g. a Noir
+                // branchless tail `if cond { a } else { b }` emitting zero
+                // source steps inside either arm): stamping both headers red
+                // and dimming both bodies equally is false. Only stamp
+                // `NotTaken` on an unobserved sibling arm when at least one
+                // sibling arm WAS observed `Taken`. Lone `if` headers (empty
+                // `opposite`) are decided by `resolve_pending_branches` or the
+                // per-iteration loop skip pass rather than fabricated here.
+                if !branch.opposite.is_empty() && sibling_observed_taken(branches, branch, check_list) {
+                    results.insert(header, BranchState::NotTaken);
                 }
             }
         }
         results
+    }
+
+    /// Every branch in `path` whose body extent was located by the grammar,
+    /// as `(header_line, extent, is_lone_if)` where `is_lone_if` is true when
+    /// the conditional has no sibling `else` / `else if` arm.
+    pub fn locatable_branches(&self, path: &PathBuf) -> Vec<(usize, BranchExtent, bool)> {
+        let Some(file_info) = self.processed_files.get(path) else {
+            return Vec::new();
+        };
+        file_info
+            .branch
+            .iter()
+            .filter_map(|branch| {
+                let extent = locatable_extent(branch)?;
+                Some((branch.header_line.0 as usize, extent, branch.opposite.is_empty()))
+            })
+            .collect()
     }
 
     /// Where every arm in `path` begins and ends, keyed by its header line.
@@ -2651,8 +3170,8 @@ impl ExprLoader {
     }
 
     pub fn get_loop_shape(&self, line: Position, path: &PathBuf) -> Option<LoopShape> {
-        info!("path {}", path.display());
-        info!(
+        trace!("path {}", path.display());
+        trace!(
             "get_loop_shape {} {:?}",
             line.0,
             self.processed_files.get(path)?.position_loops
@@ -2698,14 +3217,20 @@ impl ExprLoader {
         // && !file_info.active_loops.contains(start)
     }
 
-    pub fn register_loop(&mut self, start: Position, end: Position, path: &PathBuf) {
+    pub fn register_loop(&mut self, start: Position, end: Position, path: &PathBuf, body_first: Option<Position>) {
         let lang = self.get_current_language(path);
-        // Ruby blocks begin at their first body line. Rust's parsed start is
+        // The Ruby recorder does not step on a loop's or block's header again
+        // from its body, so a Ruby loop is registered at its body's first
+        // statement (`body_first`), which runs at every pass, or at the line
+        // after the header when that is not known. Rust's parsed start is
         // already the loop header: the first body statement may have no
         // executable stop, so shifting there can hide the loop entirely.
-        let offset = if lang == Lang::RubyDb { 1 } else { 0 };
+        let start_with_offset = if lang == Lang::RubyDb {
+            body_first.unwrap_or(Position(start.0 + 1))
+        } else {
+            start
+        };
         info!("current lang: {lang:?}");
-        let start_with_offset = Position(start.0 + offset);
         if self.is_new_loop_shape(&start_with_offset, &self.processed_files[path]) {
             info!("new loop shape: {start_with_offset:?}");
             let loop_shape = LoopShape::new(
@@ -2726,7 +3251,42 @@ impl ExprLoader {
                 .unwrap()
                 .position_loops
                 .insert(start_with_offset, loop_shape.base);
+            if let Some(body_first) = body_first.filter(|_| lang != Lang::RubyDb) {
+                self.processed_files
+                    .get_mut(path)
+                    .unwrap()
+                    .loop_body_first
+                    .insert(start_with_offset, body_first);
+            }
         }
+    }
+
+    /// The first line of the body of the loop whose header is `header`, when
+    /// the header is written over several lines (`for i in range(` / `n):`).
+    /// CPython reports such a header as `10, 11, 10` before the first pass:
+    /// the lines from the header to the one before the body are all the
+    /// header. It is the line the grammar's `body` node starts on: for a
+    /// brace language that is the line of the opening `{`, which may still
+    /// hold header text (`i++) {`). `None` when that is the header's own line
+    /// or the next one, and for a loop the parser did not register.
+    pub fn loop_body_first(&self, header: Position, path: &PathBuf) -> Option<Position> {
+        self.processed_files
+            .get(path)
+            .and_then(|file| file.loop_body_first.get(&header))
+            .copied()
+    }
+
+    /// The lines of the header of the loop registered at `first`, as
+    /// `first .. body_first` (the body's first line, or the line after the
+    /// header when it is written on one line). `None` for a loop without a
+    /// header the recorder steps on: a Ruby loop or block, registered at its
+    /// body's first statement.
+    pub fn loop_header_lines(&self, first: Position, path: &PathBuf) -> Option<std::ops::Range<i64>> {
+        if self.get_current_language(path) == Lang::RubyDb {
+            return None;
+        }
+        let body_first = self.loop_body_first(first, path).map_or(first.0 + 1, |b| b.0);
+        Some(first.0..body_first)
     }
 
     // line: &Line
@@ -2801,7 +3361,7 @@ impl ExprLoader {
             }
             if updated_location.function_name.is_empty() {
                 let lang = self.get_current_language(path_buf);
-                if lang == Lang::Javascript || lang == Lang::PythonDb || lang == Lang::RubyDb {
+                if lang == Lang::Javascript || lang == Lang::PythonDb || lang == Lang::RubyDb || lang == Lang::Php {
                     updated_location.function_name = "<module>".to_string();
                     updated_location.high_level_function_name = "<module>".to_string();
                     updated_location.function_first = 1;
@@ -2816,8 +3376,13 @@ impl ExprLoader {
         }
         let access = self.source_access.get();
         updated_location.missing_path = if access.host_reads_allowed() {
-            let real_path = self.find_real_path(path_buf);
-            !source_is_reachable(&real_path)
+            // For an imported recording, whether it carries the copy (read as
+            // every copy is); otherwise whether the recorded path is there.
+            if self.trace.imported {
+                !access.has_recording_copy(path_buf)
+            } else {
+                !source_is_reachable(path_buf)
+            }
         } else {
             // Whether the RECORDING carries the file: the host is not asked,
             // so a location does not report whether a listed host file exists.
@@ -2829,15 +3394,19 @@ impl ExprLoader {
     /// The expressions a flow shows for `line`, or `None` when the flow
     /// should show the recorded frame's locals instead.
     ///
-    /// For Solidity an analysed file's list is authoritative even when it is
-    /// empty: an EVM recording's frame also carries the contract's storage
-    /// (state variables), which are not locals of the function.
+    /// `None` sends the flow walker to its fallback
+    /// (`CallFlowPreloader::log_expressions`), which loads EVERY local of the
+    /// frame with no depth limit. That fallback exists for grammars whose
+    /// extractor yields no names. For a language in
+    /// [`LINE_NAMES_ARE_AUTHORITATIVE`] an analysed file's list is
+    /// authoritative even when it is empty — see that constant for why each
+    /// language is there.
     pub fn get_expr_list(&self, line: Position, location: &Location) -> Option<Vec<String>> {
         let path = PathBuf::from(&location.path);
         let file = self.processed_files.get(&path)?;
         match file.variables.get(&line) {
             Some(names) => Some(names.clone()),
-            None if self.get_current_language(&path) == Lang::Solidity => Some(vec![]),
+            None if LINE_NAMES_ARE_AUTHORITATIVE.contains(&self.get_current_language(&path)) => Some(vec![]),
             None => None,
         }
     }
@@ -3434,7 +4003,7 @@ mod tests {
 "#,
         )?;
         let path = file.path().to_path_buf();
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&path)?;
         assert_eq!(loader.processed_files[&path].loop_shapes.len(), 4);
         for (first, last) in [(2, 5), (6, 8), (9, 11)] {
@@ -3453,7 +4022,7 @@ mod tests {
         let file_path = tmp_dir.join("each_loop_test.rb");
         fs::write(&file_path, "arr = [1]\narr.each do |x|\n  puts x\nend\n")?;
 
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&file_path)?;
 
         let info = &loader.processed_files[&file_path];
@@ -3472,7 +4041,7 @@ mod tests {
         let file_path = tmp_dir.join("main_func_test.js");
         fs::write(&file_path, "const x = 10;\nconsole.log(x);")?;
 
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&file_path)?;
 
         let loc = Location {
@@ -3516,7 +4085,7 @@ when isMainModule:
         let file_path = tmp_dir.join("nim_func_test.nim");
         fs::write(&file_path, code).unwrap();
 
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&file_path).unwrap();
 
         let info = &loader.processed_files[&file_path];
@@ -3557,7 +4126,7 @@ main()
         let file_path = tmp_dir.join("nim_proc_vars.nim");
         fs::write(&file_path, code).unwrap();
 
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&file_path).unwrap();
 
         let info = &loader.processed_files[&file_path];
@@ -3629,7 +4198,7 @@ main()
         let file_path = tmp_dir.join("nim_proc_test.nim");
         fs::write(&file_path, code).unwrap();
 
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&file_path).unwrap();
 
         let info = &loader.processed_files[&file_path];
@@ -3695,7 +4264,7 @@ func main() {
         let file_path = tmp_dir.join("go_var_test.go");
         fs::write(&file_path, code).unwrap();
 
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&file_path).unwrap();
 
         let info = &loader.processed_files[&file_path];
@@ -3788,7 +4357,7 @@ print("Result:", result)
         let file_path = tmp_dir.join("python_func_test.py");
         fs::write(&file_path, code).unwrap();
 
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&file_path).unwrap();
 
         let info = &loader.processed_files[&file_path];
@@ -3848,7 +4417,7 @@ x = 10
         let file_path = tmp_dir.join("python_import_test.py");
         fs::write(&file_path, code).unwrap();
 
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&file_path).unwrap();
 
         let info = &loader.processed_files[&file_path];
@@ -3888,7 +4457,7 @@ y = 20
         let file_path = tmp_dir.join("python_class_test.py");
         fs::write(&file_path, code).unwrap();
 
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&file_path).unwrap();
 
         let info = &loader.processed_files[&file_path];
@@ -3942,7 +4511,7 @@ puts "Result: #{result}"
         let file_path = tmp_dir.join("ruby_func_test.rb");
         fs::write(&file_path, code).unwrap();
 
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&file_path).unwrap();
 
         let info = &loader.processed_files[&file_path];
@@ -4000,7 +4569,7 @@ y = 10
         let file_path = tmp_dir.join("ruby_method_def_test.rb");
         fs::write(&file_path, code).unwrap();
 
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&file_path).unwrap();
 
         let info = &loader.processed_files[&file_path];
@@ -4055,7 +4624,7 @@ console.log("Result:", result);
         let file_path = tmp_dir.join("js_func_test.js");
         fs::write(&file_path, code).unwrap();
 
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&file_path).unwrap();
 
         let info = &loader.processed_files[&file_path];
@@ -4128,7 +4697,7 @@ contract FlowTest {
 "#;
         let file_path = std::env::temp_dir().join(format!("sol_vars_{}.sol", std::process::id()));
         fs::write(&file_path, code).unwrap();
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&file_path).unwrap();
         let info = &loader.processed_files[&file_path];
         let all_vars: Vec<String> = info.variables.values().flatten().cloned().collect();
@@ -4163,7 +4732,7 @@ var y = 10;
         let file_path = tmp_dir.join("js_func_decl_test.js");
         fs::write(&file_path, code).unwrap();
 
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&file_path).unwrap();
 
         let info = &loader.processed_files[&file_path];
@@ -4202,7 +4771,7 @@ var y = 20;
         let file_path = tmp_dir.join("js_class_test.js");
         fs::write(&file_path, code).unwrap();
 
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&file_path).unwrap();
 
         let info = &loader.processed_files[&file_path];
@@ -4234,7 +4803,7 @@ mod flow_fixture_extraction_tests {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("test-programs")
             .join(fixture);
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&path).unwrap();
         loader.processed_files[&path]
             .variables
@@ -4313,7 +4882,7 @@ mod flow_fixture_extraction_tests {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("test-programs")
             .join("solidity/solidity_flow_test.sol");
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&path).unwrap();
         let location = Location {
             path: path.to_string_lossy().to_string(),
@@ -4325,6 +4894,88 @@ mod flow_fixture_extraction_tests {
             loader.get_expr_list(Position(39), &location),
             Some(vec!["final_result".to_string(), "doubled".to_string()])
         );
+    }
+
+    #[test]
+    fn a_python_line_without_names_shows_none_rather_than_the_recorded_frame() {
+        // A module frame's locals are its globals, `__builtins__` included; a
+        // line the analysis found no names on must not fall back to them.
+        let path = std::env::temp_dir().join(format!("ct_py_nameless_{}.py", std::process::id()));
+        fs::write(
+            &path,
+            "\"\"\"A module.\"\"\"\n\
+             import os\n\
+             total = 1\n\
+             print(\"done\")\n",
+        )
+        .unwrap();
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
+        loader.load_file(&path).unwrap();
+        let location = Location {
+            path: path.to_string_lossy().to_string(),
+            ..Location::default()
+        };
+        let docstring = loader.get_expr_list(Position(1), &location);
+        let assignment = loader.get_expr_list(Position(3), &location);
+        let call = loader.get_expr_list(Position(4), &location);
+        fs::remove_file(&path).unwrap();
+        assert_eq!(docstring, Some(vec![]), "a docstring names no variable");
+        assert_eq!(call, Some(vec![]), "`print(\"done\")` names no variable");
+        assert_eq!(assignment, Some(vec!["total".to_string()]));
+    }
+
+    /// A Rust line that names no variable shows none, rather than the
+    /// recorded frame's locals at full depth (codetracer-pm issue
+    /// `2026-11-15-mcr-rust-sudoku-load-flow-takes-19-to-48-seconds`). The
+    /// function is `print_board` from the Rust sudoku solver the VS Code
+    /// extension's deep test records: its name-less lines are the ones the
+    /// fallback filled with the whole `board`.
+    #[test]
+    fn a_rust_line_without_names_shows_none_rather_than_the_recorded_frame() {
+        let path = std::env::temp_dir().join(format!("ct_rs_nameless_{}.rs", std::process::id()));
+        fs::write(
+            &path,
+            "fn print_board(board: &[[u8; 9]; 9]) {\n\
+             \x20   for row in 0..9 {\n\
+             \x20       for col in 0..9 {\n\
+             \x20           let val = board[row][col];\n\
+             \x20           if val == 0 {\n\
+             \x20               print!(\". \");\n\
+             \x20           } else {\n\
+             \x20               print!(\"{} \", val);\n\
+             \x20           }\n\
+             \x20       }\n\
+             \x20       println!();\n\
+             \x20   }\n\
+             }\n",
+        )
+        .unwrap();
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
+        loader.load_file(&path).unwrap();
+        let location = Location {
+            path: path.to_string_lossy().to_string(),
+            ..Location::default()
+        };
+        let names = |line: i64| loader.get_expr_list(Position(line), &location);
+        let (element, dot, formatted, newline, closing) = (names(4), names(6), names(8), names(11), names(13));
+        fs::remove_file(&path).unwrap();
+        // The control: the extractor does name what a line uses, macro
+        // arguments included, so an empty list below is a finding, not a
+        // grammar that yields nothing.
+        let Some(element) = element else {
+            panic!("an analysed Rust line has a name list");
+        };
+        for name in ["val", "board", "row", "col"] {
+            assert!(element.contains(&name.to_string()), "line 4 names {name}: {element:?}");
+        }
+        assert_eq!(
+            formatted,
+            Some(vec!["val".to_string()]),
+            "`print!(\"{{}} \", val)` names val"
+        );
+        assert_eq!(dot, Some(vec![]), "`print!(\". \")` names no variable");
+        assert_eq!(newline, Some(vec![]), "`println!()` names no variable");
+        assert_eq!(closing, Some(vec![]), "a closing brace names no variable");
     }
 
     #[test]
@@ -4345,7 +4996,7 @@ mod flow_fixture_extraction_tests {
              }\n",
         )
         .unwrap();
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&path).unwrap();
         let by_line: HashMap<usize, Vec<String>> = loader.processed_files[&path]
             .variables
@@ -4392,5 +5043,446 @@ mod flow_fixture_extraction_tests {
             by_line.get(&24).cloned().unwrap_or_default(),
             vec!["final_result".to_string()]
         );
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+#[allow(clippy::panic)]
+mod load_failure_memo_tests {
+    use super::*;
+
+    /// A path `load_file` could not read fails again WITHOUT being read again,
+    /// until the VFS is written to. Shown by making the file readable on disk
+    /// after the first failure: a re-read would now succeed, the memo must not.
+    ///
+    /// The VFS is process-wide and other tests write to it, so an attempt
+    /// during which its generation moved is inconclusive and is retried on a
+    /// fresh path; the assertion is only ever made over a quiet window.
+    #[test]
+    fn a_failed_load_is_not_retried_until_the_vfs_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        for attempt in 0..50 {
+            let path = dir.path().join(format!("appears_later_{attempt}.py"));
+            let mut loader = ExprLoader::reading_host(CoreTrace::default());
+            let quiet_from = crate::vfs::vfs_generation();
+            let first = loader.load_file(&path).expect_err("the file does not exist yet");
+            std::fs::write(&path, "x = 1\n").unwrap();
+            let second = loader.load_file(&path);
+            if crate::vfs::vfs_generation() != quiet_from {
+                continue;
+            }
+            let second = second.expect_err("a memoized failure must not re-read the file");
+            assert_eq!(second.to_string(), first.to_string(), "the memo returns the same error");
+
+            // Any VFS write invalidates the memo, so the file is read now.
+            crate::vfs::vfs_write("load-failure-memo-test/unrelated", vec![]);
+            loader
+                .load_file(&path)
+                .expect("after a VFS write the path is read again, and it exists now");
+            return;
+        }
+        panic!("the VFS generation never stayed still for one attempt");
+    }
+
+    /// A root recorded on the SHARED rule after a failed load makes the path
+    /// readable to every loader holding that rule, without any of them being
+    /// handed a new rule. The handler's loader is the case: it fails every
+    /// stepped path at construction (`StepLinesLoader::new`), before the trace
+    /// folder's `files/` and the extracted bundle are recorded on the handle.
+    #[test]
+    fn a_root_recorded_on_the_shared_rule_after_a_failure_is_read() {
+        use crate::source_access::{HostSourceReads, SourceAccess};
+        let dir = tempfile::tempdir().unwrap();
+        let recorded = PathBuf::from("/project/late_root.py");
+        let files = dir.path().join("files");
+        std::fs::create_dir_all(files.join("project")).unwrap();
+        std::fs::write(files.join("project/late_root.py"), "z = 3\n").unwrap();
+        let rule = SourceAccessHandle::new(SourceAccess {
+            host_reads: HostSourceReads::Refused,
+            files_root: None,
+            bundled_root: None,
+        });
+        let mut loader = ExprLoader::with_source_access(CoreTrace::default(), rule.clone());
+        assert!(loader.load_file(&recorded).is_err(), "no root carries a copy yet");
+        rule.set_files_root(Some(files));
+        loader
+            .load_file(&recorded)
+            .expect("the files root recorded on the shared rule now carries the copy");
+    }
+
+    /// With host reads allowed, an imported recording's copy is read as every
+    /// copy is: a `files` that is a link holds no copy, so the source comes
+    /// from its recorded path on this host, not from the link's target.
+    #[cfg(unix)]
+    #[test]
+    fn with_host_reads_a_files_link_is_not_a_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = dir.path().join("host/app.py");
+        std::fs::create_dir_all(host.parent().unwrap()).unwrap();
+        std::fs::write(&host, "host = 1\n").unwrap();
+        let relative = host.strip_prefix("/").unwrap();
+        let recording = dir.path().join("recording");
+        let files = recording.join("files");
+        let elsewhere = dir.path().join("elsewhere");
+        let planted = elsewhere.join(relative);
+        std::fs::create_dir_all(planted.parent().unwrap()).unwrap();
+        std::fs::write(&planted, "elsewhere = 1\n").unwrap();
+        std::fs::create_dir_all(&recording).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &files).unwrap();
+        let trace = CoreTrace {
+            imported: true,
+            trace_output_folder: recording.display().to_string(),
+            ..CoreTrace::default()
+        };
+        let loader = ExprLoader::reading_host(trace.clone());
+        loader.source_access().set_files_root(Some(files.clone()));
+        assert_eq!(loader.file_source_code(&host).unwrap(), "host = 1\n");
+
+        // Control: the same copy in a folder of the recording's own is read.
+        std::fs::remove_file(&files).unwrap();
+        std::fs::rename(&elsewhere, &files).unwrap();
+        let loader = ExprLoader::reading_host(trace);
+        loader.source_access().set_files_root(Some(files.clone()));
+        assert_eq!(loader.file_source_code(&host).unwrap(), "elsewhere = 1\n");
+    }
+
+    /// Changing the source-reading rule forgets the failures made under the
+    /// old one, as it forgets the loads.
+    #[test]
+    fn a_new_source_access_rule_forgets_failures() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("appears_later.py");
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
+        assert!(loader.load_file(&path).is_err());
+        std::fs::write(&path, "x = 1\n").unwrap();
+        let rule = loader.source_access().clone();
+        loader.set_source_access(rule);
+        loader
+            .load_file(&path)
+            .expect("the failure was forgotten with the rule");
+    }
+
+    #[cfg(feature = "syntax-highlight")]
+    #[test]
+    fn noir_fmt_strings_preserve_offsets_and_extract_only_real_variables() {
+        let src = r#"fn status_report(iteration: u32, initial_shield: Field, remaining_shield: Field, damage: Field, regenerated_shield: Field) {
+    println(f"----- iteration {iteration} -----");
+
+    let damage_as_u32 = damage as u32;
+    println(f"Damage: {damage_as_u32}");
+
+    let regenerated_shield_as_u32 = regenerated_shield as u32;
+    println(f"Regenerated {regenerated_shield_as_u32} energy");
+
+    let remaining_shield_as_u32 = remaining_shield as u32;
+    let remaining_shield_pct = calculate_remaining_shield_pct(initial_shield, remaining_shield);
+    let remaining_shield_pct_as_u32 = remaining_shield_pct as u32;
+    println(f"Shield status {remaining_shield_pct_as_u32}% {remaining_shield_as_u32}");
+}
+
+fn main(initial_shield: Field, asteroid_masses: pub [Field; 8]) -> pub bool {
+    println("--------------------------------");
+    println("Negative Test Case");
+    true
+}
+"#;
+        let pre = preprocess_noir_fmt_strings(src);
+        assert_eq!(pre.len(), src.len(), "byte length must be preserved");
+        assert_eq!(pre.lines().count(), src.lines().count(), "line count must be preserved");
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("shield.nr");
+        std::fs::write(&path, src).unwrap();
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
+        loader.load_file(&path).expect("load shield.nr");
+        let vars_at = |line: i64| -> Vec<String> {
+            loader.processed_files[&path]
+                .variables
+                .get(&Position(line))
+                .cloned()
+                .unwrap_or_default()
+        };
+
+        // Line 2: println(f"----- iteration {iteration} -----");
+        assert_eq!(vars_at(2), vec!["iteration"]);
+        // Line 4: let damage_as_u32 = damage as u32; (must not be lost to ERROR recovery!)
+        assert_eq!(vars_at(4), vec!["damage_as_u32", "damage"]);
+        // Line 5: println(f"Damage: {damage_as_u32}"); (must NOT extract "Damage"!)
+        assert_eq!(vars_at(5), vec!["damage_as_u32"]);
+        // Line 8: println(f"Regenerated {regenerated_shield_as_u32} energy");
+        assert_eq!(vars_at(8), vec!["regenerated_shield_as_u32"]);
+        // Line 13: two interpolations in one f"..."
+        assert_eq!(
+            vars_at(13),
+            vec!["remaining_shield_pct_as_u32", "remaining_shield_as_u32"]
+        );
+        // Line 16: Noir `pub` keyword must not be extracted as a variable
+        let sig_vars = vars_at(16);
+        assert!(!sig_vars.contains(&"pub".to_string()), "sig_vars={sig_vars:?}");
+        assert!(!sig_vars.contains(&"main".to_string()), "sig_vars={sig_vars:?}");
+        // Lines 17-18: plain println("...") must have zero bogus variable exprs
+        assert!(vars_at(17).is_empty());
+        assert!(vars_at(18).is_empty());
+    }
+
+    #[test]
+    fn get_current_language_maps_cairo_circom_leo_and_sway_extensions() {
+        let loader = ExprLoader::reading_host(CoreTrace::default());
+        assert_eq!(loader.get_current_language(Path::new("src/vault.cairo")), Lang::Cairo);
+        assert_eq!(
+            loader.get_current_language(Path::new("circuits/mixer.circom")),
+            Lang::Circom
+        );
+        assert_eq!(loader.get_current_language(Path::new("src/main.leo")), Lang::Leo);
+        assert_eq!(loader.get_current_language(Path::new("src/main.sw")), Lang::Sway);
+    }
+
+    #[cfg(feature = "syntax-highlight")]
+    #[test]
+    fn cairo_source_parses_functions_loops_and_deduplicates_line_vars() {
+        let src = "\
+fn compute_reward(stake: u128, rate: u128) -> u128 {
+    let mut total = stake + stake;
+    while total < rate {
+        total = total + stake;
+    }
+    total
+}
+";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault.cairo");
+        std::fs::write(&path, src).unwrap();
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
+        loader.load_file(&path).expect("load vault.cairo");
+        let vars_at = |line: i64| -> Vec<String> {
+            loader.processed_files[&path]
+                .variables
+                .get(&Position(line))
+                .cloned()
+                .unwrap_or_default()
+        };
+        assert_eq!(vars_at(2), vec!["total", "stake"]);
+        assert_eq!(vars_at(4), vec!["total", "stake"]);
+        let loc = Location {
+            path: path.to_string_lossy().into_owned(),
+            line: 2,
+            ..Location::default()
+        };
+        assert_eq!(loader.get_first_last_fn_lines(&loc), (1, 7));
+    }
+
+    #[test]
+    fn get_current_language_maps_php_extension() {
+        let loader = ExprLoader::reading_host(CoreTrace::default());
+        assert_eq!(loader.get_current_language(Path::new("src/pricing.php")), Lang::Php);
+    }
+
+    #[cfg(feature = "syntax-highlight")]
+    #[test]
+    fn a_loop_header_over_several_lines_knows_where_its_body_begins() {
+        let py = "def f(n):\n    t = 0\n    for k in range(\n            n):\n        t += k\n    while (t > 0 and\n           n > 0):\n        t -= 1\n    for j in range(n):\n        t += j\n    return t\n";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("loops.py");
+        std::fs::write(&path, py).unwrap();
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
+        loader.load_file(&path).expect("load loops.py");
+        let body: Vec<Option<i64>> = [3, 6, 9]
+            .iter()
+            .map(|&h| {
+                assert!(
+                    loader.get_loop_shape(Position(h), &path).is_some(),
+                    "no loop at line {h}"
+                );
+                loader.loop_body_first(Position(h), &path).map(|b| b.0)
+            })
+            .collect();
+        // A header of one line has no span to record.
+        assert_eq!(body, vec![Some(5), Some(8), None]);
+    }
+
+    /// Every Ruby block that spans lines is a loop, registered at its first
+    /// statement (the line the recorder steps on at every run of the block),
+    /// and so is a `for`; a block on one line is not.
+    #[cfg(feature = "syntax-highlight")]
+    #[test]
+    fn ruby_blocks_and_for_loops_are_registered_at_their_first_statement() {
+        let rb = "\
+def f(items)
+  total = 0
+  items.each do |v|
+    # a comment
+    total += v
+  end
+  items.map { |v| v * 2 }
+  3.times do |i|
+    total += i
+  end
+  for i in
+      0..2
+    total += i
+  end
+  loop do
+    break
+  end
+  [1].each do |v| total += v end
+  items.select {
+    |v| v > 1
+  }
+  while total < 0
+  end
+  items.each do |v|
+    # nothing
+  end
+  for v in items
+    # nothing
+  end
+  total
+end
+";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("blocks.rb");
+        std::fs::write(&path, rb).unwrap();
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
+        loader.load_file(&path).expect("load blocks.rb");
+        // Loops with an empty body or only a comment are not loops.
+        let registered: Vec<i64> = (1..=32)
+            .filter(|&line| loader.get_loop_shape(Position(line), &path).is_some())
+            .collect();
+        assert_eq!(registered, vec![5, 9, 13, 16, 20]);
+        let ends: Vec<i64> = registered
+            .iter()
+            .map(|&line| loader.get_loop_shape(Position(line), &path).unwrap().last.0)
+            .collect();
+        assert_eq!(ends, vec![6, 10, 14, 17, 21], "each loop ends at its block's end");
+    }
+
+    #[cfg(feature = "syntax-highlight")]
+    #[test]
+    fn php_source_extracts_only_line_variables_functions_loops_and_branches() {
+        let src = "\
+<?php
+function compute_order(array $items, int $discountPct): int {
+    ct_annotate('http.route', '/api/checkout');
+    $subtotal = 0;
+    foreach ($items as &$item) {
+        $subtotal += $item['unit_cents'] * $item['qty'];
+    }
+    unset($item);
+    $discount = intdiv($subtotal * $discountPct, 100);
+    $tax = intdiv(($subtotal - $discount) * 8, 100);
+    $total = $subtotal - $discount + $tax;
+    if ($total > 1000) {
+        echo \"High total: $total\\n\";
+    } elseif ($total === 0) {
+        return 0;
+    } else {
+        echo \"Standard\\n\";
+    }
+    return $total;
+}
+";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pricing.php");
+        std::fs::write(&path, src).unwrap();
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
+        loader.load_file(&path).expect("load pricing.php");
+        let loc = Location {
+            path: path.to_string_lossy().into_owned(),
+            line: 4,
+            ..Location::default()
+        };
+        let exprs = |line: i64| loader.get_expr_list(Position(line), &loc);
+
+        // Parameters on function header line
+        assert_eq!(exprs(2), Some(vec!["items".to_string(), "discountPct".to_string()]));
+        // Line without PHP variables returns Some([]) — never None (which would fall back to load_locals)
+        assert_eq!(exprs(3), Some(vec![]));
+        // Each assignment line mentions only its own variables, deduplicated in source order
+        assert_eq!(exprs(4), Some(vec!["subtotal".to_string()]));
+        assert_eq!(exprs(5), Some(vec!["items".to_string(), "item".to_string()]));
+        assert_eq!(exprs(6), Some(vec!["subtotal".to_string(), "item".to_string()]));
+        assert_eq!(exprs(8), Some(vec!["item".to_string()]));
+        assert_eq!(
+            exprs(9),
+            Some(vec![
+                "discount".to_string(),
+                "subtotal".to_string(),
+                "discountPct".to_string()
+            ])
+        );
+        assert_eq!(
+            exprs(10),
+            Some(vec!["tax".to_string(), "subtotal".to_string(), "discount".to_string()])
+        );
+        assert_eq!(
+            exprs(11),
+            Some(vec![
+                "total".to_string(),
+                "subtotal".to_string(),
+                "discount".to_string(),
+                "tax".to_string()
+            ])
+        );
+        assert_eq!(exprs(12), Some(vec!["total".to_string()]));
+        // Interpolated string variable is extracted
+        assert_eq!(exprs(13), Some(vec!["total".to_string()]));
+        assert_eq!(exprs(14), Some(vec!["total".to_string()]));
+        // Variable-free statements return Some([])
+        assert_eq!(exprs(15), Some(vec![]));
+        assert_eq!(exprs(17), Some(vec![]));
+        assert_eq!(exprs(19), Some(vec!["total".to_string()]));
+
+        // Function bounds, foreach loop, and if/elseif/else branches
+        assert_eq!(loader.get_first_last_fn_lines(&loc), (2, 20));
+        let loop_shape = loader.get_loop_shape(Position(5), &path).expect("foreach loop shape");
+        assert_eq!(loop_shape.first, Position(5));
+        assert_eq!(loop_shape.last, Position(7));
+        let branches = loader.branch_extents(&path);
+        assert!(branches.contains_key(&12), "if branch on line 12: {branches:?}");
+        assert!(branches.contains_key(&14), "elseif branch on line 14: {branches:?}");
+        assert!(branches.contains_key(&16), "else branch on line 16: {branches:?}");
+    }
+
+    #[cfg(feature = "syntax-highlight")]
+    #[test]
+    fn php_class_excludes_property_decls_and_static_property_names() {
+        let src = "\
+<?php
+class Counter {
+    private int $count = 0;
+    public static int $total = 0;
+
+    public function bump(int $delta): int {
+        $next = $this->count + $delta + self::$total + Counter::$total;
+        return $next;
+    }
+}
+";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("counter.php");
+        std::fs::write(&path, src).unwrap();
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
+        loader.load_file(&path).expect("load counter.php");
+        let loc = Location {
+            path: path.to_string_lossy().into_owned(),
+            line: 7,
+            ..Location::default()
+        };
+        let exprs = |line: i64| loader.get_expr_list(Position(line), &loc);
+
+        // Class property declarations are not frame locals
+        assert_eq!(exprs(3), Some(vec![]));
+        assert_eq!(exprs(4), Some(vec![]));
+        // Method parameter extracted
+        assert_eq!(exprs(6), Some(vec!["delta".to_string()]));
+        // Member property `count` and static property `$total` are excluded; locals remain
+        assert_eq!(
+            exprs(7),
+            Some(vec!["next".to_string(), "this".to_string(), "delta".to_string()])
+        );
+        assert_eq!(exprs(8), Some(vec!["next".to_string()]));
+        // Method bounds resolved cleanly via `name` field
+        assert_eq!(loader.get_first_last_fn_lines(&loc), (6, 9));
     }
 }

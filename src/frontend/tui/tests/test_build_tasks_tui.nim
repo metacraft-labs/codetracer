@@ -29,12 +29,13 @@
 ## `main.nim`'s Edit loop wires them (`wireEditServices`).
 
 import std/[os, strutils, monotimes, times, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 
 import ../app/runtime
 import ../app/tui_app
-import ../app/build_session
+import ../../headless_app/build_session
 import ../app/edit_binding
 import ../app/theme/capabilities
 import ../app/views/shell
@@ -42,11 +43,13 @@ import ../app/views/edit_pane
 import ../app/views/build_output
 import ../host/problems_source
 import ../host/build_output_source
-import ../host/build_runner
-from ../host/edit_host import readProjectFile, TuiHostError
+import ../../host/build_runner
+from ../../host/edit_host import readProjectFile, TuiHostError
 import ../../viewmodel/tests/unit/build_fixtures/plat56_c_build
-import ../../headless_app/layout_model
-import ../../headless_app/layout_interaction
+import ../../viewmodel/tests/unit/build_fixtures/plat56_gcc_quotes
+import ct_docking_layout/layout_model
+import ../../headless_app/codetracer_panes
+import ct_docking_layout/layout_interaction
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count.
@@ -345,7 +348,8 @@ suite "build tasks on the terminal":
     discard s.rt.tickCellHover(1700)
     let tip = s.rt.app.cellTooltip.lines.join("\n")
     checkpoint(tip)
-    ck tip.contains("error: ‘undefined_name’ undeclared")
+    ck tip.contains(plat56LocalGccText(
+      "error: ‘undefined_name’ undeclared"))
     ck tip.contains("note: each undeclared identifier")
     # Off the span: no tooltip.
     discard s.rt.handleToken(sgr(35, hoverRow, ed.col + paneGutterWidth(m) + 2,
@@ -358,7 +362,6 @@ suite "build tasks on the terminal":
 
 removeDir(project)
 
-suite "the count":
-  test "every assertion ran":
-    checkpoint("asserted: " & $countedAssertions)
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  checkpoint("asserted: " & $countedAssertions)
+  check countedAssertions == ExpectedAssertions

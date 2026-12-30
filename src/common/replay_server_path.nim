@@ -37,20 +37,26 @@
 ##    and the `ci/test` shell lanes use for the same tree (the dev shell
 ##    exports it as an absolute path). Relative paths are taken against the
 ##    checkout root, which is where those lanes run.
-## 4. `src/build-<buildType>-repro/bin`, then `src/build-<buildType>/bin` — the
-##    Repro output root, then tup's variant directory (still real on hosts
-##    that drive tup). `<buildType>` is `$CODETRACER_CONFIG`, default `debug`,
-##    derived exactly as `scripts/build-once.sh` derives it for both branches.
+## 4. `src/build-<buildType>-repro/bin` — the Repro output root.
+##    `<buildType>` is `$CODETRACER_CONFIG`, default `debug`, derived exactly
+##    as `scripts/build-once.sh` derives it. (tup's `src/build-<buildType>/bin`
+##    was searched here until the tup build was retired: a stale tree of that
+##    name would outrank nothing a current build produced, and name a backend
+##    nobody had built for months.)
 ## 5. `src/db-backend/target/debug`, then `target/release` — cargo's own
 ##    output, LAST: it is what a developer's ad-hoc `cargo build` leaves
 ##    behind, and it is the tree most likely to be days older than the build
 ##    the rest of the checkout came from.
 ##
-## Every candidate is tested for the BINARY, never for its directory:
-## `src/build-debug/` is tracked in git holding only `tup.config`, so "the
-## directory exists" is true on every checkout and answers the wrong question.
+## Every candidate is tested for the BINARY, never for its directory: an output
+## directory can exist, empty, on a checkout that was never built, so "the
+## directory exists" answers the wrong question.
 
 import std/[monotimes, os, osproc, streams, strutils, times]
+
+import ./git_args
+import ./git_process_env
+import ./tool_lookup
 when defined(windows):
   import std/winlean
 else:
@@ -106,9 +112,11 @@ proc replayServerCandidates*(root: string): seq[string] =
     if path.len > 0 and path notin acc:
       acc.add(path)
 
-  # Taken as given, not anchored: an override is a path the user typed, and
-  # it has always been resolved against the cwd it was typed in.
-  result.addOnce(getEnv(ReplayServerBinEnv, ""))
+  # Taken as given, not anchored. After a relative path, which is refused with
+  # a message, nothing else is looked at.
+  let named = getEnv(ReplayServerBinEnv, "")
+  result.addOnce(configuredPath(ReplayServerBinEnv, named))
+  if relativePathProblem(ReplayServerBinEnv, named).len > 0: return
   for envName in [BuildOutRootEnv, BuildDirEnv]:
     let tree = getEnv(envName, "")
     if tree.len > 0:
@@ -119,7 +127,6 @@ proc replayServerCandidates*(root: string): seq[string] =
     let buildType = replayServerBuildType()
     result.addOnce(root / "src" / ("build-" & buildType & "-repro") / "bin" /
                ReplayServerExe)
-    result.addOnce(root / "src" / ("build-" & buildType) / "bin" / ReplayServerExe)
     for profile in ["debug", "release"]:
       result.addOnce(root / "src" / "db-backend" / "target" / profile /
                  ReplayServerExe)
@@ -130,10 +137,24 @@ proc findReplayServerIn*(root: string): string =
   ## failure contract: the TUI host reports a remedy, a fixture provider
   ## counts a prerequisite, a headless suite raises with
   ## `missingReplayServerMessage`.
+  let named = getEnv(ReplayServerBinEnv, "")
   for candidate in replayServerCandidates(root):
     if fileExists(candidate):
       return candidate
+    if candidate == named:
+      stderr.writeLine "note: " & ReplayServerBinEnv & " names " & named &
+        ", which is not there; it is ignored"
   ""
+
+proc replayServerBeside*(exe: string): string =
+  ## The `replay-server` installed beside `exe` (a `ct` from the same build:
+  ## the build that produced one produced the other), or "" when there is
+  ## none. For a caller that already holds a binary from the build whose engine
+  ## it wants; it is not a step of the checkout search above.
+  if exe.len == 0:
+    return ""
+  let beside = exe.parentDir / ReplayServerExe
+  if fileExists(beside): beside else: ""
 
 proc codetracerCheckoutRoot*(): string =
   ## The checkout this module was compiled from, found by walking up from its
@@ -154,11 +175,8 @@ proc codetracerCheckoutRoot*(): string =
     dir = parent
 
 proc gitOutput(root: string; args: seq[string]): tuple[output: string, code: int] =
-  let p = startProcess("git", workingDir = root, args = args,
-    options = {poUsePath, poStdErrToStdOut})
-  defer: p.close()
-  result.output = p.outputStream.readAll()
-  result.code = p.waitForExit()
+  let run = runNativeGit(gckRead, root, args)
+  if run.problem.len > 0: (run.problem, 1) else: (run.output, run.code)
 
 proc isGitHash(value: string): bool =
   if value.len notin [40, 64]: return false
@@ -193,8 +211,11 @@ proc replaySourceFingerprint*(root: string): string =
     var input = ""
     for i in 2 ..< args.len:
       input.add(args[i] & '\0' & hashes[i - 2] & '\n')
-    let p = startProcess("git", workingDir = root,
-      args = ["hash-object", "--stdin"], options = {poUsePath})
+    let line = nativeGitLine(root, @["hash-object", "--stdin"])
+    if not line.ok: return ""
+    let p = startProcess(resolvedTool("git"), workingDir = root, args = line.args,
+                         env = gitProcessEnv(gckRead, ["hash-object"]),
+                         options = {poStdErrToStdOut})
     defer: p.close()
     p.inputStream.write(input)
     p.inputStream.close()

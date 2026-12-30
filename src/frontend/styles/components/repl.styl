@@ -1,8 +1,13 @@
+@import "../generated/index"
+@import "font_stacks"
+
+// Where code starts inside the field and in every history line.
+REPL_TEXT_INSET = 0.9375rem
 // Code surface: keep a monospace face.  This used to be inherited from the
 // app-wide `body` rule, which is now Space Grotesk (the interface face), so
 // it has to be stated here — REPL input and results are code.
 #replComponent, .repl
-  font-family: "SpaceMono", monospace
+  font-family: FONT_CODE
 
 .repl-component
   height: 100%
@@ -12,18 +17,20 @@
   color: colors-ui-text-primary-body
   overflow: hidden
 
+// The pane's message when the REPL is not available.  Only the layout is
+// here; the text (font, size, upright, dimmed) is every empty panel's, from
+// empty_states.styl (D-78).
 .repl-msg-wrapper
   width: inherit
   height: inherit
   display: flex
   justify-content: center
   align-items: center
-  color: colors-ui-text-primary-body
-  font-style: italic
 
+  // The "disabled" message is numbered steps, so its own line breaks stay.
   .repl-disabled-msg
     text-align: center
-    white-space: break-spaces
+    white-space: pre-line
 
 #repl
   height: 100%
@@ -36,18 +43,25 @@
   form
     flex: 0 0 auto
 
+  // The panel's toolbar row (D-121): the field is 24px tall, 8px in from
+  // both sides, 8px down to the history; it starts at the panel body's 8px.
+  // It was 28px tall, 5px above the history, and its width (100% less 6px)
+  // with the 8px margins ran 2px past the panel's right edge.
   #repl-input
     color: colors-ui-text-primary-body
-    height: 1.75rem
-    font-size: 1.0625rem !important
+    box-sizing: border-box
+    height: CONTROL_HEIGHT_MD
+    font-size: 1rem !important
     border: 0
     background-color: colors-ui-surface-primary-tertiary
-    width: calc(100% - 0.375rem)
-    margin-left: 0.5rem !important
-    margin-right: 0.5rem
-    margin-bottom: 0.3125rem !important
-    border-radius: 0.25rem
-    padding-left: 0.9375rem
+    width: "calc(100% - 2 * %s)" % PANEL_INSET
+    margin-left: PANEL_INSET !important
+    margin-right: PANEL_INSET
+    margin-bottom: PANEL_INSET !important
+    border-radius: 0.125rem
+    padding-top: 0
+    padding-bottom: 0
+    padding-left: REPL_TEXT_INSET
     overflow: hidden !important
     text-overflow: ellipsis !important
     white-space: nowrap !important
@@ -58,41 +72,55 @@
       text-overflow: ellipsis !important
       white-space: nowrap !important
 
+  // The history (D-121): 8px in from both sides and the bottom, under the
+  // field's 8px. Every line's code starts where the field's does (its 15px
+  // text inset), so the typed line, its echo and the answer share one edge.
+  // Entries are 8px apart; an echo and its answer 4px. Was 5px all round
+  // (13px under the field, 5px sides) with the browser's 16px around each
+  // answer, and named colours (blue, red, grey) and bold in place of tokens.
   #repl-history
     flex: 1 1 auto
     min-height: 0
     overflow: auto
+    padding: 0 PANEL_INSET PANEL_INSET
 
     .repl-input-history
       background-color: BACKGROUND_NEIGHBOUR_COLOR
-      border-radius: 0.625rem
-      margin: 0.3125rem
-      padding-left: 0.3125rem
+      border-radius: 0.125rem
+      margin: 0
+      padding: 0 REPL_TEXT_INSET
+      line-height: CONTROL_HEIGHT_MD
+      font-size: 1rem
+      overflow-wrap: anywhere
 
     .repl-output-history
       overflow-x: auto
-      margin: 0.3125rem
-      padding-left: 0.625rem
-      padding-right: 0.625rem
+      margin: 0.25rem 0 PANEL_INSET
+      padding: 0 REPL_TEXT_INSET
+
+      pre
+        margin: 0
+        font-family: inherit
+        font-size: 1rem
+        font-weight: 400
+        line-height: 1.5rem
+        white-space: pre-wrap
 
       .repl-output-loading
         font-style: italic
-        white-space: pre-wrap
+        color: colors-ui-text-primary-caption
 
+      // An answer is a value: the values' orange, as Variables and Call
+      // Trace show them (D-117).
       .repl-output-result
-        color: blue
-        white-space: pre-wrap
+        color: colors-ui-text-warning-primary
 
       .repl-output-move
-        font-style:italic
-        color: grey
-        white-space: pre-wrap
+        font-style: italic
+        color: colors-ui-text-primary-caption
 
       .repl-output-error
-        font-weight: bold
-        font-style: italic
-        color: red
-        white-space: pre-wrap
+        color: colors-ui-text-error-primary
 
 #replComponent
   height: inherit

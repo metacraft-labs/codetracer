@@ -12,7 +12,8 @@
 import std/[json, strutils, unittest]
 
 import codetracer_embed
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 import ../cli
 import ../pane_protocol

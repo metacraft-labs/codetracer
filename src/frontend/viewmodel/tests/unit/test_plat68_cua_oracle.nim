@@ -34,6 +34,7 @@
 ## tables. A missing document is a compile error naming its path.
 
 import std/[algorithm, sequtils, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../editing_core
 import ../../../test_support/spec_documents
@@ -67,7 +68,10 @@ const
                  "3.9", "4"]
   EmacsSections = ["3.1", "3.2", "3.3", "3.4", "3.5", "3.6", "3.7", "3.8",
                    "3.9", "3.10", "3.11", "3.12"]
-  ExpectedCuaTuples = 315
+  ExpectedCuaTuples = 335
+    ## +1 on 2026-12-07: the arrange mode's `Ctrl+K A` (Layout-Gestures §5.4);
+    ## +8: §5.4's `Ctrl+K` arrows (4), `Ctrl+K Ctrl+M`, `Ctrl+K =`, `Ctrl+\`
+    ## and `Ctrl+K Ctrl+\`.
     ## The binding tuples CUA-Keymap.md §3.1 – §3.9 and §4 publish (their
     ## legacy fallbacks are §3.10's), counted from the document on 2026-10-12
     ## (293, then +10 for §3.8's program-menu rows: `Alt`, `` Alt+` ``, `F10`
@@ -80,8 +84,16 @@ const
     ## `Right` on the output panes, `view.scroll-left` / `-right`, PLAT-70;
     ## +1 for §3.6's `Ctrl+K Ctrl+I`, `list.show-detail`, PLAT-70 Part B;
     ## +1 for §3.6's `Ctrl+Enter`, `list.activate-redirected`,
-    ## Test-Results-Pane.md §9.3).
-  ExpectedEmacsTuples = 190
+    ## Test-Results-Pane.md §9.3; +3 for PLAT-70 Part E: §3.8's `Menu` and
+    ## `Ctrl+K Shift+F10` → `context-menu.open`, §4's `Ctrl+Shift+O` →
+    ## `variables.show-value-origin`; +4 for §3.9's `Ctrl+K T M` / `S` / `C` /
+    ## `E`, the Nim trace operations; +1 for §3.3's `Insert`,
+    ## `input.toggle-overwrite` in the editor; +2 for §3.7's `Ctrl+K G C` / `Ctrl+K G D`,
+    ## the generated C and the disassembly).
+  ExpectedEmacsTuples = 203
+    ## +1 on 2026-12-07: the arrange mode's `Ctrl+X W A` (Layout-Gestures §5.4);
+    ## +9: §5.4's `C-x 2` / `3`, `C-x +`, `C-x ^` / `}` / `{`, `C-x w ^ f`,
+    ## `C-x w 2` / `3`.
     ## 188 until PLAT-70 Part C moved isearch's `Ctrl+W` (§3.9) and `Alt+S .`
     ## (§3.6) into the oracle (`Ctrl+G` and `Enter` changed operation only).
     ## Emacs-Keymap.md §3.1 – §3.12's (+1: `` Alt+` ``, `tmm-menubar`; +1:
@@ -89,7 +101,9 @@ const
     ## +2: §3.6's `Alt+G N` / `Alt+G P`, `next-error` / `previous-error`;
     ## +3: §3.6's `Alt+C` / `Alt+W` / `Alt+R` in Find in Files' field; +2:
     ## §3.7's `Ctrl+X <` / `Ctrl+X >` on the output panes, PLAT-70; +1:
-    ## §3.12's `Ctrl+H .`, `list.show-detail`, PLAT-70 Part B).
+    ## §3.12's `Ctrl+H .`, `list.show-detail`, PLAT-70 Part B; +2: PLAT-70
+    ## Part E's §3.6 `Menu` → `palette.open-commands` and §3.8 `Ctrl+Shift+O`
+    ## → `variables.show-value-origin`).
 
 type
   Tuple = object
@@ -502,7 +516,7 @@ suite "PLAT-68 KL-3: the Emacs data is Emacs-Keymap.md §3, both directions":
     ck missing.len == 0
     ck extra.len == 0
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

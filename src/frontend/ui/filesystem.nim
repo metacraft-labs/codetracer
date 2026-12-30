@@ -31,10 +31,11 @@
 ## process (``file-tree-create`` / ``-rename`` / ``-delete``) and handles
 ## the answer (``onFileTreeOperationDone``).  jstree's animated
 ## open/close, search plugin and drag-and-drop have no counterpart yet.
-## The IsoNim view renders a dependency-free collapsible tree; the legacy
-## ``changeIcons`` helper is kept exported because ui_js.nim's
-## ``filesystem-category-loaded`` handler uses it to populate the
-## devicon class on freshly-loaded subtrees.
+## The IsoNim view renders a dependency-free collapsible tree.  The legacy
+## ``changeIcons`` helper is defined here but no longer called from
+## ``ui_js.nim``: both root loads and lazy ``update-path-content`` loads
+## now use the ``file-icons-js`` classes that ``index/files.nim`` assigns,
+## giving the tree a consistent icon set throughout (issue #911).
 ## ---------------------------------------------------------------------------
 
 import
@@ -54,9 +55,9 @@ from ../viewmodel/store/types as vmtypes import
   fdcNone, fdcAdded, fdcChanged, fdcDeleted
 from ../viewmodel/viewmodels/filesystem_vm import
   FilesystemVM, createFilesystemVM,
-  setRoot, clearRoot, toggleExpanded, expandPath, collapsePath,
-  setExpandedPaths, isExpanded, setDiffEntries, emptyEntry, failLoad,
-  showNoProjectFolder, FileTreeHostFacts, ToolbarMode
+  toggleExpanded, expandPath, collapsePath, isExpanded, setDiffEntries,
+  emptyEntry, FileTreeRootAnswer, applyRootAnswer, FileTreeHostFacts,
+  ToolbarMode
 from ../lib/electron_presence import inElectron
 from ../../common/trace_source_paths import isSamePath
 from git_cli import sessionHasNoProjectFolder, startOptionsHaveNoProjectFolder
@@ -66,11 +67,10 @@ proc jsHasKey(obj: JsObject; key: cstring): bool {.importjs: "#.hasOwnProperty(#
 # ---------------------------------------------------------------------------
 # Devicon mapping (preserved from the legacy module).
 #
-# Used by the ``filesystem-category-loaded`` IPC handler in ui_js.nim
-# (``response.content.changeIcons()``) so the VM bridge below can query
-# the devicon when translating a CodetracerFile into a
-# FilesystemEntryNode.  Kept verbatim from the legacy implementation so
-# any historical caller keeps the same icon mapping.
+# ``changeIcons`` is no longer called by ui_js.nim (removed as part of the
+# icon-consistency fix for issue #911 — both root and lazy loads now keep
+# the ``file-icons-js`` classes that ``index/files.nim`` assigns).
+# The table and proc are kept here in case a future caller wants the mapping.
 # ---------------------------------------------------------------------------
 
 const ICON_MAP = {
@@ -268,11 +268,15 @@ proc nodeForPathContent*(root: CodetracerFile; parentIndices: seq[int];
   findFileByPath(root, path)
 
 proc isLoadingStub(file: CodetracerFile): bool =
-  ## A folder whose entries were not loaded yet: its only child is the
-  ## "Loading..." placeholder (`index/files.loadFile`).
-  file.children.len > 0 and $file.children[0].text == "Loading..."
+  ## A folder whose entries were not loaded yet: it carries the "Loading..."
+  ## placeholder (`index/files.loadFile`).
+  for child in file.children:
+    if not child.isNil and not child.text.isNil and $child.text == "Loading...":
+      return true
+  false
 
 proc requestFolderContent(file: CodetracerFile)
+proc findFolderNamed(file: CodetracerFile; path: string): CodetracerFile
 
 proc loadFolderContentIfNeeded*(path: string) =
   ## Ask the index process for the entries of the folder at ``path`` when
@@ -283,7 +287,9 @@ proc loadFolderContentIfNeeded*(path: string) =
   ## not say for a folder overlaid from the payload's top level.
   if data.isNil or data.services.editor.filesystem.isNil:
     return
-  let file = findFileByPath(data.services.editor.filesystem, path)
+  var file = findFileByPath(data.services.editor.filesystem, path)
+  if file.isNil:
+    file = findFolderNamed(data.services.editor.filesystem, path)
   if file.isNil:
     return
   if file.isLoadingStub:
@@ -406,11 +412,35 @@ proc ipcAnswers(ipc: JsObject; ids: openArray[cstring]): bool =
       return false
   true
 
+proc recordedPathOfTreeEntry*(workdir, treePath: string): string =
+  ## The path a recording names the file at ``treePath`` of its Files tree
+  ## by. A recording's tree is rooted in the sources it carries
+  ## (Filesystem-Pane.md, "Imported (self-contained) traces"), so a payload
+  ## root and everything below it is RELATIVE (``src/shield.nr``), while its
+  ## steps, breakpoints and moves name the file under the recording's working
+  ## directory (``<workdir>/src/shield.nr``, as replay-server's locations
+  ## do). An absolute entry, and any entry when there is no working
+  ## directory, is already that path.
+  if treePath.len == 0 or workdir.len == 0 or isAbsolutePath(treePath):
+    return treePath
+  var relative = treePath
+  while relative.startsWith("./"):
+    relative = relative[2 .. ^1]
+  if workdir.endsWith("/") or workdir.endsWith("\\"):
+    workdir & relative
+  else:
+    workdir & "/" & relative
+
 proc wireFilesystemOpenBridge() =
   if filesystemVMInstance.isNil:
     return
   filesystemVMInstance.onOpenFile = proc(path: string) =
-    openTab(cstring(path))
+    # A replay's tree holds relative payload paths; open the file under the
+    # path the recording names it by (Filesystem-Pane.md, "Opening a file").
+    let workdir =
+      if data.isNil or data.trace.isNil or data.trace.workdir.isNil: ""
+      else: $data.trace.workdir
+    openTab(cstring(recordedPathOfTreeEntry(workdir, path)))
   # The context menu's host facts and requests (Filesystem-Pane.md
   # § "Context menu"); the ViewModel decides what they allow.
   filesystemVMInstance.hostFacts = proc(): FileTreeHostFacts =
@@ -492,8 +522,19 @@ proc legacyFileToVm*(file: CodetracerFile): FilesystemEntryNode =
     diffClass: resolveDiffClass(path),
     children: @[],
   )
+  var converted: seq[FilesystemEntryNode] = @[]
+  var hasRealChild = false
   for child in file.children:
-    result.children.add(legacyFileToVm(child))
+    let vmChild = legacyFileToVm(child)
+    if vmChild.path.len > 0 or vmChild.text != "Loading...":
+      hasRealChild = true
+    converted.add(vmChild)
+  if hasRealChild:
+    for c in converted:
+      if c.path.len > 0 or c.text != "Loading...":
+        result.children.add(c)
+  else:
+    result.children = converted
 
 proc legacyFileIsOpened(file: CodetracerFile): bool =
   if file.isNil or file.state.isNil:
@@ -558,32 +599,22 @@ proc syncLegacyFilesystemIntoVM*(self: FilesystemComponent) =
       sessionHasNoProjectFolder(if self.data.isNil: data else: self.data)
     else:
       startOptionsHaveNoProjectFolder(ownSession.startOptions)
-  if noProjectFolder:
-    # NEW FILE: the session has no project folder, so its tree is the empty
-    # "source folders" container and nothing will ever be loaded into it.
-    # Checked BEFORE the tree, because that empty container is a perfectly
-    # good tree to `setRoot`, and the pane would then show the generic
-    # "No filesystem loaded yet." — which reads as a load still to come and,
-    # with the hidden "Loading..." overlay beside it, was reported as a pane
-    # stuck loading (codetracer-pm issue 2026-10-21). `Welcome-Screen.md`
-    # §"New file, and what it creates": an empty project, not a tree.
-    ownVM.showNoProjectFolder()
-  elif not self.service.isNil and not self.service.filesystem.isNil:
-    var openedPaths = initHashSet[string]()
-    collectLegacyOpenedPaths(self.service.filesystem, openedPaths)
-    ownVM.setRoot(legacyFileToVm(self.service.filesystem))
-    var mergedPaths = ownVM.expandedPaths.val
-    for path in openedPaths:
-      mergedPaths.incl(path)
-    ownVM.setExpandedPaths(mergedPaths)
-  elif not self.service.isNil and not self.service.filesystemLoadError.isNil and
-      self.service.filesystemLoadError.len > 0:
-    # The root load answered with a failure: end the pane on it rather
-    # than on "Loading..." (GitHub #785).
-    ownVM.failLoad($self.service.filesystemLoadError)
-  else:
-    # No answer yet: the pane waits for ``filesystem-loaded``.
-    ownVM.clearRoot()
+  # Report what this tab has; the ViewModel decides the pane's state from
+  # it (`applyRootAnswer`), including that a folderless session wins over
+  # its empty "source folders" tree and that no answer means waiting for
+  # ``filesystem-loaded``.
+  var answer = FileTreeRootAnswer(noProjectFolder: noProjectFolder)
+  # A folderless session never shows its tree, so do not pay for walking
+  # whatever tree the service still holds.
+  if not noProjectFolder and not self.service.isNil and
+      not self.service.filesystem.isNil:
+    answer.hasTree = true
+    answer.tree = legacyFileToVm(self.service.filesystem)
+    collectLegacyOpenedPaths(self.service.filesystem, answer.openedPaths)
+  if not self.service.isNil and not self.service.filesystemLoadError.isNil:
+    # A failed root load (GitHub #785) ends the pane on its reason.
+    answer.loadError = $self.service.filesystemLoadError
+  ownVM.applyRootAnswer(answer)
   ownVM.setDiffEntries(legacyDiffEntries())
 
 proc refreshIsoNimFilesystemPanel*() =
@@ -609,6 +640,9 @@ proc initFilesystemVMFromSession*(vm: FilesystemVM) =
       for _, component in data.ui.componentMapping[Content.Filesystem]:
         syncLegacyFilesystemIntoVM(FilesystemComponent(component))
         break
+      if not data.services.editor.isNil and
+         not data.services.editor.filesystem.isNil:
+        loadExpandedStubsBelow(data.services.editor.filesystem)
 
 # ---------------------------------------------------------------------------
 # Component registration. The pane's view is mounted by the panel host.

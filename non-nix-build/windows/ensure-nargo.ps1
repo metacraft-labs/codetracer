@@ -163,6 +163,62 @@ function Ensure-Nargo {
     }
   }
 
+  # nargo_cli links codetracer_trace_writer_nim, whose build.rs compiles the
+  # Nim trace writer from `.codetracer-deps/codetracer-trace-format-nim` (noir's
+  # .cargo/config.toml names it). A cargo git checkout has no such siblings, and
+  # noir's own scripts/fetch-trace-format-nim.sh provisions them at its pinned
+  # revisions. Without it the build stopped at "Nim FFI entry point not found"
+  # (run 44900586259, origin-DAP Windows, noir f09f4597). It is a bash script,
+  # run with Git for Windows' bash: the bash on PATH can be the WSL launcher.
+  $fetchScript = Join-Path $sourceDir "scripts/fetch-trace-format-nim.sh"
+  if (Test-Path -LiteralPath $fetchScript -PathType Leaf) {
+    $gitBash = Join-Path (Split-Path -Parent (Split-Path -Parent $gitCommand.Source)) "bin/bash.exe"
+    if (-not (Test-Path -LiteralPath $gitBash -PathType Leaf)) {
+      $gitBash = Get-BashExe
+    }
+    # Without the WindowsApps directory on PATH: its `python3` is the
+    # Microsoft Store alias, which `command -v` finds and which exits 49 when
+    # run, and the script's optional pin cross-check then ended it under
+    # `set -e` before it wrote .codetracer-deps/nim.cfg (measured on
+    # win-ci-bare-001). With no python3 the script skips that check.
+    $savedPath = $env:PATH
+    $env:PATH = (($env:PATH -split ';') | Where-Object { $_ -and ($_ -notmatch '\\WindowsApps\\?$') }) -join ';'
+    Push-Location -LiteralPath $sourceDir
+    try {
+      & $gitBash "scripts/fetch-trace-format-nim.sh"
+      if ($LASTEXITCODE -ne 0) {
+        throw "noir's scripts/fetch-trace-format-nim.sh failed (exit $LASTEXITCODE) with '$gitBash'; nargo_cli's trace writer needs its .codetracer-deps/."
+      }
+    } finally {
+      Pop-Location
+      $env:PATH = $savedPath
+    }
+    foreach ($needed in @(".codetracer-deps/codetracer-trace-format-nim/src/codetracer_trace_writer_ffi.nim", ".codetracer-deps/nim.cfg")) {
+      if (-not (Test-Path -LiteralPath (Join-Path $sourceDir $needed) -PathType Leaf)) {
+        throw "noir's scripts/fetch-trace-format-nim.sh exited 0 but left no '$needed' under '$sourceDir'."
+      }
+    }
+
+    # The trace writer's build script runs `nim` from PATH ("failed to run
+    # `nim` -- the Nim compiler must be on PATH", run 44940608244). env.ps1
+    # puts Nim on PATH only after every bootstrap step, so resolve the
+    # directory the NIM step (which runs before this one) installed, the way
+    # env.ps1 does, and put its bin first for the cargo build below.
+    $nimVersionRoot = Join-Path $Root ("nim\" + $Toolchain["NIM_VERSION"])
+    $nimDir = Resolve-InstallDirFromRelativePathFile -InstallRoot $Root -RelativePathFile (Join-Path $nimVersionRoot "nim.install.relative-path")
+    if ([string]::IsNullOrWhiteSpace($nimDir)) {
+      foreach ($candidate in @((Join-Path $nimVersionRoot ("prebuilt\nim-" + $Toolchain["NIM_VERSION"])), (Join-Path $nimVersionRoot ("nim-" + $Toolchain["NIM_VERSION"])))) {
+        if (Test-Path -LiteralPath $candidate -PathType Container) { $nimDir = $candidate; break }
+      }
+    }
+    $nimExe = if ($nimDir) { Join-Path $nimDir "bin/nim.exe" } else { "" }
+    if (-not $nimExe -or -not (Test-Path -LiteralPath $nimExe -PathType Leaf)) {
+      throw "nargo's trace writer needs nim.exe, and the NIM bootstrap step left none under '$nimVersionRoot'."
+    }
+    $env:PATH = "$(Split-Path -Parent $nimExe);$env:PATH"
+    Write-Host "nargo bootstrap: the trace writer compiles with $nimExe"
+  }
+
   $windowsDir = Join-Path $RepoRoot "non-nix-build/windows"
   $msvcExportScript = Join-Path $windowsDir "export-msvc-env.ps1"
   if (Test-Path -LiteralPath $msvcExportScript -PathType Leaf) {
@@ -273,7 +329,48 @@ function Ensure-Nargo {
   $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER = $resolvedLink.Source
   Write-Host "nargo bootstrap will link with $($resolvedLink.Source) ($($verdict.reason))"
 
-  Push-Location $sourceDir
+  # BUILD FROM A SHORT PATH. The trace writer's build script has Nim compile
+  # C through MSVC, and Nim hands cl.exe sources relative to a nimcache deep
+  # in cargo's OUT_DIR, e.g. ..\..\..\..\..\..\nargo\cache\source\<rev>\noir\
+  # .codetracer-deps\...\crossing_state.c. cl.exe is not long-path aware, so
+  # once that cwd plus the relative path pass 260 characters, it fails with
+  # "C1083: Cannot open source file". That happened in windows-nargo run
+  # 44954823072 under C:\Users\runner\AppData\Local\codetracer\windows-diy.
+  # `subst` maps a free drive letter to the source's parent for the build, so
+  # both paths start at X:\noir. It needs no administrator rights and is
+  # removed afterwards.
+  $buildDir = $sourceDir
+  $substDrive = $null
+  $freeLetter = [char[]](90..68) | Where-Object { -not (Test-Path -LiteralPath "$($_):\") } | Select-Object -First 1
+  if ($freeLetter) {
+    & subst.exe "$($freeLetter):" $cacheRoot
+    if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath "$($freeLetter):\noir")) {
+      $substDrive = "$($freeLetter):"
+      $buildDir = "$substDrive\noir"
+      Write-Host "nargo bootstrap builds from $buildDir (subst of $cacheRoot), to keep cl.exe's paths under MAX_PATH"
+    }
+  }
+  if (-not $substDrive) {
+    Write-Host "::warning::nargo bootstrap could not map a short drive with subst; building from '$sourceDir', where cl.exe may hit MAX_PATH"
+  }
+  # The trace writer's build script puts its nimcache under the temp
+  # directory (%TEMP%\ctnw\...), and Nim hands lib.exe its objects relative
+  # to cargo's OUT_DIR. With the build on the subst drive and %TEMP% on C:,
+  # that relative path crosses drives, which no relative path can, and the
+  # link fails with "LNK1181: cannot open input file
+  # '..\..\..\..\..\..\..\..\Temp\ctnw\...obj'" (windows-nargo run
+  # 45134129306, a cold build). So the build's temp directory moves onto the
+  # subst drive too, for the build only.
+  $savedTemp = $env:TEMP
+  $savedTmp = $env:TMP
+  $buildTemp = $null
+  if ($substDrive) {
+    $buildTemp = "$substDrive\.nargo-build-tmp"
+    New-Item -ItemType Directory -Force -Path $buildTemp | Out-Null
+    $env:TEMP = $buildTemp
+    $env:TMP = $buildTemp
+  }
+  Push-Location $buildDir
   try {
     & $rustupExe toolchain install nightly --profile minimal
     if ($LASTEXITCODE -ne 0) {
@@ -281,10 +378,18 @@ function Ensure-Nargo {
     }
     & $cargoExe +nightly build --release -p nargo_cli --bin nargo
     if ($LASTEXITCODE -ne 0) {
-      throw "Failed to build nargo from '$sourceDir'."
+      throw "Failed to build nargo from '$buildDir'."
     }
   } finally {
     Pop-Location
+    $env:TEMP = $savedTemp
+    $env:TMP = $savedTmp
+    if ($buildTemp) {
+      Remove-Item -LiteralPath $buildTemp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if ($substDrive) {
+      & subst.exe $substDrive /D | Out-Null
+    }
   }
 
   $builtNargoCandidates = @(

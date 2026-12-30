@@ -1,5 +1,4 @@
-## CTFS `.ct` dependency discovery — the M12 deliverable of the
-## Trace-Based-Incremental-Testing prototype campaign (Phase 3).
+## CTFS `.ct` dependency discovery.
 ##
 ## The engine reads the executed-function set of every CTFS `.ct` bundle here —
 ## the binary container the native recorders and the interpreted-language
@@ -69,14 +68,15 @@
 ##
 ##   1. the `CT_PRINT` environment variable, if it points at an executable file;
 ##   2. a `ct-print` on `PATH`;
-##   3. a known build path: `/tmp/ctprint_build/ct-print` (the location the M12
-##      test setup builds it into).
+##   3. a `ct-print` in the folder of the running program, where an installed
+##      suite keeps its programs side by side.
 ##
 ## If `ct-print` cannot be resolved, or the bundle cannot be read, the reader
 ## returns an `Err` — so the engine RE-RUNS (never silently skips). A CTFS read
 ## error can therefore NEVER yield a skip.
 
 import std/[json, os, osproc, algorithm, tables, strutils]
+import ../../common/tool_lookup
 import results
 
 import trace_reader   # ExecutedFunction, refuseTestOracleOutput
@@ -90,29 +90,30 @@ const
     ## `ct-print` resolution (highest precedence).
   CtPrintExeName* = "ct-print"
     ## The `ct-print` executable name searched on `PATH`.
-  CtPrintKnownBuildPath* = "/tmp/ctprint_build/ct-print"
-    ## The known build path the M12 test setup builds `ct-print` into; used as a
-    ## last-resort fallback so the tests can run without `CT_PRINT`/`PATH` set.
   CtfsExtension* = ".ct"
     ## A CTFS bundle file extension.
 
 proc resolveCtPrint*(): Result[string, string] =
   ## Resolve the `ct-print` executable, in the documented precedence order:
-  ## `CT_PRINT` env var → `PATH` → the known build path. Returns the resolved
-  ## absolute-or-relative path, or an `Err` listing where it was looked for.
+  ## `CT_PRINT` env var → `PATH` → the folder of the running program. Returns
+  ## the resolved absolute-or-relative path, or an `Err` listing where it was
+  ## looked for. A test set-up that builds its own passes it in `CT_PRINT`.
   let envPath = getEnv(CtPrintEnvVar)
   if envPath.len > 0:
+    let refused = relativePathProblem(CtPrintEnvVar, envPath)
+    if refused.len > 0:
+      return err(refused)
     if fileExists(envPath):
       return ok(envPath)
     return err("CT_PRINT points at a non-existent file: " & envPath)
-  let onPath = findExe(CtPrintExeName)
+  let onPath = findTool(CtPrintExeName)
   if onPath.len > 0:
     return ok(onPath)
-  if fileExists(CtPrintKnownBuildPath):
-    return ok(CtPrintKnownBuildPath)
+  let beside = getAppDir() / addFileExt(CtPrintExeName, ExeExt)
+  if fileExists(beside):
+    return ok(beside)
   err("ct-print not found: set $" & CtPrintEnvVar &
-    ", put '" & CtPrintExeName & "' on PATH, or build it into " &
-    CtPrintKnownBuildPath)
+    ", put '" & CtPrintExeName & "' on PATH, or install it as " & beside)
 
 proc resolveCtBundle*(traceDirOrCtFile: string): Result[string, string] =
   ## Resolve the `.ct` bundle to read. Accepts EITHER:

@@ -24,11 +24,11 @@ when isMainModule:
     let rc = reasonCounts(imp)
     tm += mappingOutcomes(imp); tt += translatedMappingLines(imp)
     tr += reportedMappingLines(imp); ts += optionOutcomes(imp)
-    tso += translatedOptionLines(imp); tsr += reportedOptionLines(imp)
+    tso += recognisedOptionLines(imp); tsr += reportedOptionLines(imp)
     echo [id, $mappingOutcomes(imp), $translatedMappingLines(imp),
           $reportedMappingLines(imp), $boundLines(imp), $unbindLines(imp),
           $uniqueRefusedLines(imp), $optionOutcomes(imp),
-          $translatedOptionLines(imp), $reportedOptionLines(imp),
+          $recognisedOptionLines(imp), $reportedOptionLines(imp),
           $imp.report.len, $rc[irVimscript], $rc[irPlugin], $rc[irNoOperation],
           $rc[irNoOption], $rc[irSyntax], $imp.divergences.len,
           $imp.macros.len(), $countMappingLines(text),

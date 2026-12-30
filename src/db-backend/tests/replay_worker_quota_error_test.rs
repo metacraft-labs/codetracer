@@ -280,6 +280,7 @@ fn a_quota_refused_launch_reaches_the_dap_client() {
             json!({
                 "traceFolder": trace_folder,
                 "ctRRWorkerExe": stub,
+                "hostSourceReads": true,
             }),
         ),
         client.request("configurationDone", json!({})),

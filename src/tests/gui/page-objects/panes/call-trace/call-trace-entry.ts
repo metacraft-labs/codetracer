@@ -5,10 +5,19 @@ import type { CallTracePane } from "./call-trace-pane";
 import { retry } from "../../../lib/retry-helpers";
 import { debugLogger } from "../../../lib/debug-logger";
 
-// A call row's menu is its children's toggle alone: "Expand Full Callstack"
-// unfolded calls the engine auto-collapses, which no view asks it to do.
-const EXPAND_CHILDREN_OPTIONS = ["Expand Call Children"];
-const COLLAPSE_CHILDREN_OPTIONS = ["Collapse Call Children"];
+// A call row's menu is the spec's six entries, those that apply to the call
+// (codetracer-specs GUI/Core-Panes/Call-Trace-Pane.md § Context Menu; D-117,
+// `CalltraceVM.callRowMenuOf`): no call site for a top-level call, nothing to
+// expand or collapse for a leaf, no arguments to add for a call without any.
+const JUMP_TO_DEFINITION = "Jump to Definition";
+const JUMP_TO_CALL_SITE = "Jump to Call Site";
+const EXPAND_ALL_CHILDREN = "Expand All Children";
+const COLLAPSE = "Collapse";
+const ADD_ARGUMENTS_TO_SCRATCHPAD = "Add Arguments to Scratchpad";
+const COPY_FUNCTION_NAME = "Copy Function Name";
+
+// The row's indent per level: `CallRowIndentPx` (20 px since D-117).
+const CALL_ROW_INDENT_PX = 20;
 
 const ACTIVATE_RETRY_ATTEMPTS = 5;
 const ACTIVATE_RETRY_DELAY_MS = 50;
@@ -125,7 +134,7 @@ export class CallTraceEntry {
     const style = (await this.offsetLocator().getAttribute("style")) ?? "";
     const match = style.match(/min-width:\s*([\d.]+)px/);
     if (!match) return 0;
-    return Math.round(parseFloat(match[1]) / 8);
+    return Math.round(parseFloat(match[1]) / CALL_ROW_INDENT_PX);
   }
 
   private async hasClass(className: string): Promise<boolean> {
@@ -158,9 +167,13 @@ export class CallTraceEntry {
   }
 
   async expectedContextMenu(): Promise<readonly string[]> {
-    return (await this.hasExpandedChildren())
-      ? COLLAPSE_CHILDREN_OPTIONS
-      : EXPAND_CHILDREN_OPTIONS;
+    const entries: string[] = [];
+    if (((await this.sourcePathAttr()) ?? "").length > 0) entries.push(JUMP_TO_DEFINITION);
+    if ((await this.depth()) > 0) entries.push(JUMP_TO_CALL_SITE);
+    if (await this.hasToggle()) entries.push(EXPAND_ALL_CHILDREN, COLLAPSE);
+    if ((await this.arguments()).length > 0) entries.push(ADD_ARGUMENTS_TO_SCRATCHPAD);
+    entries.push(COPY_FUNCTION_NAME);
+    return entries;
   }
 
   /** Right-clicks the call's text and waits for the context menu to show. */

@@ -237,7 +237,7 @@ assert_fires "${t}" "consumer-facade-only" \
 # rule in this repository — this one, and the TUI's own
 # `src/frontend/tui/tests/test_tui_facade_boundary.nim` — was evadable by one
 # pair of quotation marks. It was demonstrated rather than theorised: planting
-# `import "tui/host/native_host"` in the real `src/frontend/tui/app/tui_app.nim`
+# `import "host/native_host"` in the real `src/frontend/tui/app/tui_app.nim`
 # compiled, reached the host layer, and left BOTH guards green, while six other
 # spellings of the same import went red by name.
 #
@@ -956,6 +956,42 @@ EOF
 assert_fires "${t}" "facade-graph-no-chain-concept" \
 	"a chain-aware entry point on the facade is caught" \
 	"chainId"
+
+# Each spelling below is one that was, or could have been, reachable from the
+# facade while the scan matched whole words only: a longer name, a hump inside
+# a name, a snake-case spelling Nim treats as the same identifier, and a field
+# key that is a string and so no identifier at all.
+chain_spelling_fires() {
+	local name="$1" line="$2" token="$3"
+	t="$(make_tree "chain-spelling-${name}")"
+	printf '%s\n' "${line}" >>"${t}/src/frontend/viewmodel/store/replay_data_store.nim"
+	assert_fires "${t}" "facade-graph-no-chain-concept" \
+		"a chain concept inside a longer name is caught: ${line}" "${token}"
+}
+chain_spelling_fires "suffix" 'func txHashOf*(row: int): string = ""' "tx_hash"
+chain_spelling_fires "hump" 'const cdmTxHash* = 1' "tx_hash"
+chain_spelling_fires "snake" 'var last_block_number_seen = 0' "block_number"
+chain_spelling_fires "acronym" 'func EVMTxHash*(): int = 0' "tx_hash"
+chain_spelling_fires "plural" 'let knownChainIds* = 0' "chain_id"
+chain_spelling_fires "preset" 'const cpTransactions* = 1' "cp_transactions"
+chain_spelling_fires "field-key" 'const gasKey* = "tx.gas"' "tx_gas"
+
+t="$(make_tree chain-lookalikes)"
+cat >>"${t}/src/frontend/viewmodel/store/replay_data_store.nim" <<'EOF'
+let ctxHash* = 0
+let mtxFee* = 0
+let subblockHeightPx* = 0
+let originChainIdx* = 0
+let originChainIdentity* = 0
+let txFeed* = 0
+EOF
+mkdir -p "${t}/consumer"
+cat >"${t}/consumer/pane.nim" <<'EOF'
+## SDK-CONSUMER: fine.
+import ../src/frontend/viewmodel/codetracer_embed
+EOF
+assert_clean "${t}" \
+	"a token in the middle of an unrelated word is not a chain concept"
 
 t="$(make_tree chain-in-a-comment)"
 mkdir -p "${t}/consumer"

@@ -39,13 +39,17 @@ export class StatePanel {
         : "";
 
       if (expr.length > 0) {
+        const inlineType = valueLocator.locator(".value-type");
+        const typeText =
+          (await inlineType.count()) > 0
+            ? (await inlineType.first().textContent()) ?? ""
+            : (await valueLocator.locator("..").getAttribute("data-variable-type")) ?? "";
         values[expr] = {
           text:
             (await valueLocator
               .locator(".value-expanded-text")
               .textContent()) ?? "",
-          typeText:
-            (await valueLocator.locator(".value-type").textContent()) ?? "",
+          typeText,
         };
       }
     }

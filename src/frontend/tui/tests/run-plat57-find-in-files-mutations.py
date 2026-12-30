@@ -95,7 +95,7 @@ EMACS = "src/frontend/viewmodel/keymap/emacs_keymap.nim"
 RUNTIME = "src/frontend/tui/app/runtime.nim"
 TPANE = "src/frontend/tui/app/views/search_results_pane.nim"
 TSESSION = "src/frontend/tui/host/tui_session.nim"
-THOST = "src/frontend/tui/host/native_host.nim"
+THOST = "src/frontend/host/native_host.nim"
 TMAIN = "src/frontend/tui/main.nim"
 GLEAF = "src/frontend/gpui/search_results_leaf.nim"
 GMAIN = "src/frontend/gpui/main.nim"
@@ -395,11 +395,13 @@ ARMS = [
         "    element(ekInput, SearchQueryInput)\n",
         U_FIELD, "the palette on `:grep` is not Find in Files' field"),
     # --- the terminal ------------------------------------------------------------
+    # T1 RE-AIMED 2026-12-01: an extension's revealed pane is answered first
+    # (f594351d5); the reveal's test is the same.
     Arm("T1", RUNTIME,
         "  if geometry.revealing and geometry.reveal.contains(row, col):\n"
-        "    return (true, PaneRegion(pane: geometry.revealPane, area: geometry.reveal,\n",
+        "    if geometry.revealContributed.len > 0:\n",
         "  if false:\n"
-        "    return (true, PaneRegion(pane: geometry.revealPane, area: geometry.reveal,\n",
+        "    if geometry.revealContributed.len > 0:\n",
         P_ALL, "a press on the revealed pane lands on the pane under it"),
     Arm("T2", RUNTIME,
         "      rt.app.omnibar.close()\n      rt.runFindInFiles(needle, outcome)\n",
@@ -442,8 +444,8 @@ ARMS = [
         P_ALL, "the terminal's omnibox on `:grep` is not the field: its "
                "toggle keys do nothing"),
     Arm("T11", RUNTIME,
-        "            else: rt.app.toggleSearchOption(res.operation))\n",
-        '            else: rt.app.toggleSearchOption("search.toggle-case"))\n',
+        "            else: rt.app.toggleSearchOption(c.name)))\n",
+        '            else: rt.app.toggleSearchOption("search.toggle-case")))\n',
         P_ALL, "every one of the terminal's field keys flips case"),
     Arm("T12", TPANE,
         "    for i, o in model.options:\n",
@@ -463,8 +465,8 @@ ARMS = [
         '  of gmrFindInFiles: discard\n',
         G_MENU, "GPUI's Edit menu Find in Files does nothing"),
     Arm("G4", GMAIN,
-        '    stepSearchResult(r, (if res.operation == "search.next-result": 1 else: -1))\n',
-        '    stepSearchResult(r, (if res.operation == "search.next-result": -1 else: 1))\n',
+        '    stepSearchResult(r, (if c.name == "search.next-result": 1 else: -1)))\n',
+        '    stepSearchResult(r, (if c.name == "search.next-result": -1 else: 1)))\n',
         G_F4, "GPUI's F4 opens the previous result"),
     Arm("G5", GMAIN,
         "  vm.toggleOption(which)\n  traceGesture(",
@@ -481,7 +483,7 @@ ARMS = [
         G_KEYS, "GPUI's omnibox on `:grep` is not the field: its toggle keys "
                 "do nothing"),
     Arm("G8", GMAIN,
-        "    toggleSearchOption(r, searchOptionOf(res.operation).option)\n",
+        "    toggleSearchOption(r, searchOptionOf(c.name).option)\n",
         "    toggleSearchOption(r, soCase)\n",
         G_KEYS, "every one of GPUI's field keys flips case"),
     Arm("G9", GLEAF,
@@ -623,7 +625,7 @@ def build_prefix() -> tuple:
     shutil.rmtree(str(PREFIX) + ".build", ignore_errors=True)
     p = subprocess.run(["bash", "scripts/plat45-desktop-prefix.sh", str(PREFIX),
                         "src/config/default_layout.json"], cwd=ROOT,
-                       capture_output=True, text=True, timeout=SUITE_TIMEOUT)
+                       capture_output=True, text=True, timeout=build_timeout(SUITE_TIMEOUT))
     if p.returncode != 0:
         return False, p.stdout + p.stderr
     frontend = PREFIX / "frontend"
@@ -681,7 +683,7 @@ def run_electron(path: str) -> RunResult:
                             text=True, encoding="utf-8", errors="replace",
                             env=env, start_new_session=True)
     try:
-        stdout, stderr = proc.communicate(timeout=SUITE_TIMEOUT)
+        stdout, stderr = proc.communicate(timeout=build_timeout(SUITE_TIMEOUT))
     except BaseException as e:
         try:
             os.killpg(proc.pid, signal.SIGKILL)
@@ -908,7 +910,8 @@ def check_control_hashes() -> bool:
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "ci" / "lib"))
-from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import build_timeout, refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
 
 
 def main() -> int:
@@ -917,6 +920,9 @@ def main() -> int:
     refused = refuse_undeclared_arms(sys.argv[1:], globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     only = None
     for arg in sys.argv[1:]:
         if arg == "--needle-scan":
@@ -980,6 +986,7 @@ def main() -> int:
     killed = 0
     global _ACTIVE
     for arm in wanted:
+        run_log_tag(arm)
         originals = {path: read_source(path) for path, _f, _r in arm.edits()}
         if any(originals[path].count(find) != 1
                for path, find, _r in arm.edits()):

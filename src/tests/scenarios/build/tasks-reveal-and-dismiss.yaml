@@ -1,0 +1,47 @@
+scenario: 1
+name: build/tasks-reveal-and-dismiss
+pack: codetracer
+summary: >-
+  With the BUILD panel on its strip, a build reveals it in the overlay and
+  it stays up after the build, a clean success too (D-71: the verdict is
+  the news); a click on the backdrop puts it away.
+
+stage:
+  - use: project-fixture
+    with: { name: c-build-tasks }
+  - use: open-project
+    with: { folder: $project }
+
+steps:
+  - wait: { until: { at: 'strip-tab[label="BUILD"]', present: true }, timeout: 60s }
+  - wait: { until: settled, timeout: 30s }
+  - expect: { at: auto-hide-overlay, absent: true }
+
+  - beat: clean-success
+    steps:
+      - chord: { bound: build.run }
+      - wait: { until: { at: omnibox, present: true }, timeout: 15s }
+      - type: "clean"
+      - key: Enter
+        settle: false
+      - wait: { until: { at: build-panel, where: overlay }, timeout: 60s }
+      - wait: { until: { at: build-panel, verdict: { contains: "Build succeeded" } }, timeout: 120s }
+      # The pointer rests elsewhere well past the two seconds a clean
+      # success used to stay up (before D-71): it stays.
+      - hover: { at: window, for: 3500ms }
+      - expect: { at: build-panel, where: overlay }
+      - click: { at: auto-hide-backdrop }
+      - wait: { until: { at: auto-hide-overlay, absent: true }, timeout: 15s }
+
+  - beat: success-with-warning
+    steps:
+      - chord: { bound: build.run }
+      - wait: { until: { at: omnibox, present: true }, timeout: 15s }
+      - type: "pass"
+      - key: Enter
+        settle: false
+      - wait: { until: { at: build-panel, where: overlay }, timeout: 60s }
+      - wait: { until: { at: build-panel, verdict: { contains: "Build succeeded 1 warning" } }, timeout: 120s }
+      - hover: { at: window, for: 3500ms }
+      - expect: { at: build-panel, where: overlay }
+      - expect: { at: auto-hide-overlay, present: true }

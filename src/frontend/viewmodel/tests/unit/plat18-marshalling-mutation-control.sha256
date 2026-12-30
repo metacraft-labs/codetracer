@@ -1,8 +1,8 @@
 # Control digests for run-plat18-marshalling-mutations.py.
 #
 # The bytes every arm restores to, and the bytes every arm's verdict
-# was taken against. Both halves of TOUCHED are here — the seven
-# mutation subjects AND the four graders no arm mutates — which is
+# was taken against. Both halves of TOUCHED are here — the twelve
+# mutation subjects AND the five graders no arm mutates — which is
 # §16c's gap paid rather than inherited.
 #
 # TWO ENTRIES ARE OUTSIDE THIS REPOSITORY:
@@ -14,15 +14,26 @@
 # Refreshed with --record-control-hashes, which the needle scan GATES
 # (§16): re-recording from a tree whose arms have stopped matching
 # certifies the arms along with the bytes.
-3230eb3e98abf259fa750b0e19772b0fa0ec64fc2d49d3f560a78064d5d15be7  ../isonim/src/isonim/core/boundary_meter.nim
-2e3858c24d44ed29853bd9f71652c2f48c2388f988a14e0f37e1cc1fdd918185  src/frontend/viewmodel/tests/manual/plat18_frame_renderer.nim
-3241725a81fff05ae7528693a6e4184014e7d418fef581da81627f59d89c1d71  src/frontend/viewmodel/tests/manual/plat18_marshalling_probe.nim
-e13a65b6d2133d798c64de3024322884cc2b0c299ce0c26a1fe66d89dea49c6d  src/frontend/viewmodel/tests/manual/plat18_slice.nim
-914aabf06a4ccaef9e5a29e4dd048e07d9337aad75134d0c75238a2a93e00ae1  src/frontend/viewmodel/tests/manual/plat18_slice_host/applier.js
-79cf7c3f46169497b9436fd56c53d5c3824c2703e22d9e2b7d3ec8b81e68c1e5  src/frontend/viewmodel/views/isonim_state_view.nim
-e5245968be0aa7b0cabeb5c297979a7cc7541e6bdb65db5dba6829f804b23682  ci/test/plat18-fake-timer-builds.sh
-49cbc3ff48245a981cfbdfda47a5bb890d50022f011cd0ca3a4a6389224b2ece  ci/test/plat18-dev-loop.sh
-3ad5543a03f08a60199dd65ee3e5543a8f45771b1aaabc8b05e83d9ae753cb40  ci/test/plat18-electron-slice.sh
-4300816fb9e49279e51c9f2bccfc2e91e15f76566db506b54e219c2324b2d95d  ../isonim/src/isonim/testing/mock_dom.nim
-8d3e757784b6a01bb8138a23b2fb17310187331ff086ec0aa0f28dedbcce1d19  src/frontend/viewmodel/tests/manual/plat18_slice_host/driver.js
+b73f53de65dc3da7eb6c8ef66b2c98055a31dc3ab6a9564a6a1e31f9e3ccdd7c  ../isonim/src/isonim/core/boundary_meter.nim
+1eb22445af8b8bdcc4e5a0b8f6abe34023fc34d5bb02c8e25ca55ab4ddc4af1f  ../isonim/src/isonim/web/frame_renderer.nim
+2d5aaed15ece9c997a392ce081cd4f19b95baa2f2e0ce6a6460d5d90eceec134  src/frontend/viewmodel/tests/manual/plat18_marshalling_probe.nim
+b60b0bd36f2888bce54fb90e8129cddc581b6bad3f0e004527fd0ed68bbbacff  src/frontend/viewmodel/tests/manual/plat18_slice.nim
+65d18290ca599c786f19bd06da21338ab5b4a36f6ddc5ddd84a93548711f194e  ../isonim/src/isonim/web/frame_applier.js
+c5e63c95cd242f329d15409bbabcd9609c65a37d6ad8f07fa40dc27c13a62afe  src/frontend/viewmodel/views/isonim_state_view.nim
+68e0f1a49c73351855d235c60ff17a5f88774af45cca2438e607ac8adc09fb5f  ci/test/plat18-fake-timer-builds.sh
+79fb4c49d1fe5196195d7391ebde47f3333b1cdad4f0c577046864251b4c41ec  ci/test/plat18-dev-loop.sh
+884a057702ffcab231e1dccd5499822576af6f80c4675c2d8e8dc5eb2f22d9de  src/frontend/viewmodel/tests/manual/plat18_calltrace_slice.nim
+4bed090ce130f4dee097ce52cbacbb74e328d2421266f989b74544c1348ac705  src/frontend/viewmodel/tests/manual/plat18_slice_host/browser.mjs
+3b46fa76fcde5542b8546c49084b95306c02e1bafebd33cfcc1078430ab1a344  ci/lib/wasm-cc.sh
+351031a09dbcce39bbe91557046ecb904c7fa5d64a277dfa331c2cb1cb55396f  ci/test/plat18-electron-slice.sh
+4d9ddf5587a6a57e3e0d6aab5463e4d784a7cabd58342beca3355a5e82516ee7  ../isonim/src/isonim/testing/mock_dom.nim
+af0cc6855b27a84151c7b76ec07ea7762ca6259ebf30de6048c8b988a6e37e59  src/frontend/viewmodel/tests/manual/plat18_slice_host/driver.js
 f82d5d9bb1d134cba0df3de54c3d44c78ba0f978c8d884a5bd2dabe9c4ed5a98  src/frontend/viewmodel/tests/manual/wasm_fake_timer_probe.nim
+cc855a9bdf52a947e8b99020bbe5b5b5c35f72a3ca8048cf22fba5c54cae439e  ci/test/wasm-dev-profile-test.sh
+40023c013986e509bc5712a69ab98b1a9943cbd19d9ad911967244c0ed1a41f3  src/frontend/viewmodel/views/isonim_calltrace_view.nim
+cab52ac3e3b08841dd1d8ba25c33c084944309a352b030bdc939d053a8983ed5  ci/test/frame-renderer-suite.sh
+ec01d43a57a407c5bdc9ebab49176e2b5385529630472586682d91f652a4c1f8  ../isonim/tests/test_frame_renderer.nim
+4a28b9c6965e839ec5afd7b8ddcf1affdb08988848095b822be53649b7f00f26  ci/test/frame-applier-browser.sh
+7abb247618e9c7b621323d74af09a8e3b2c5da11cb3b9a4a536d2af85844453d  src/frontend/viewmodel/tests/e2e/frame_applier/frame_events_core.nim
+c60df95ff96f21fbc1b3cad3929f027de3fb9f4c01c57c3e517ec353b03643fb  src/frontend/viewmodel/tests/e2e/frame_applier/host.js
+c9c373f961e8c8da38dfd5b75ffd08833563f8af6a727776af6bbf12012a7664  src/frontend/viewmodel/tests/e2e/frame_applier/browser.mjs

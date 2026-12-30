@@ -810,16 +810,21 @@ OUT="$(timeout "${HARD_CAP_SECONDS}" bash "$CHECK" --list-declared 2>&1)"
 RC=$?
 expect_rc 0 "derivation/defaults"
 
-# Declared ONLY in .github/sibling-repos — the name the old hard-coded probe
-# could never have covered, and the reason its justifying comment was false.
-expect_contains "codetracer-launcher" "derivation/defaults"
+# Declared ONLY in .github/sibling-repos — the kind of name the old hard-coded
+# probe could never have covered. This was codetracer-launcher until
+# 58d020d5dc6 took the private corners off the list (the public lock cannot
+# pin them); codetracer-python-recorder is on it, and in no workflow bare.
+expect_contains "codetracer-python-recorder" "derivation/defaults"
+# ...and the private corners are NOT declared: the public lock cannot pin them.
+expect_not_contains "codetracer-launcher" "derivation/defaults"
 # Declared ONLY as a bare entry in a workflow (launcher-recorder-e2e.yml).
 expect_contains "nim-everywhere" "derivation/defaults"
 ok "the default set spans BOTH declaration sites, from the real files"
 
 # ...and stops at the declarations. `codetracer-native-test-programs` appears
 # in this repo's `siblings:` blocks only ever as `name=ref` (`=dev`), and
-# `isonim-tui` only ever SHA-pinned; neither resolves from the lock, so neither
+# `codetracer-example-recordings` only ever SHA-pinned; neither resolves from the
+# lock, so neither
 # may be probed against it. A derivation that swept every token in those
 # blocks would fail here.
 #
@@ -828,6 +833,9 @@ ok "the default set spans BOTH declaration sites, from the real files"
 # declared both bare in codetracer.yml — so they are declared now, and the
 # derivation is right to include them.
 #
+# `isonim-tui` held the SHA-pinned role until 2026-11-16, when 55955601770
+# declared it bare in visual-replay-regression-gate (build-once requires it).
+#
 # This contract used to name `codetracer-native-backend` as the `=ref`-only
 # repo. e705fbad5 (2026-09-19, LRC-4: the native edge of the launcher<->recorder
 # gate) declared it bare in `.github/sibling-repos`, so it IS declared now and
@@ -835,9 +843,12 @@ ok "the default set spans BOTH declaration sites, from the real files"
 # this suite on every run from then on. The name chosen for the `=ref`-only
 # role must be one that no declaration site names bare — check with
 # `--list-declared` before replacing it.
-expect_contains "codetracer-native-backend" "derivation/defaults"
+# 58d020d5dc6 then took it off the list again (private: the public lock
+# cannot pin it), so it is excluded, like the launcher above.
+expect_not_contains "codetracer-native-backend" "derivation/defaults"
 expect_not_contains "codetracer-native-test-programs" "derivation/defaults"
-expect_not_contains "isonim-tui" "derivation/defaults"
+expect_not_contains "codetracer-example-recordings" "derivation/defaults"
+expect_contains "isonim-tui" "derivation/defaults"
 # shellcheck disable=SC2016 # literal backticks, nothing to expand
 ok 'names that are only ever `=ref` or SHA-pinned in the real workflows are excluded'
 

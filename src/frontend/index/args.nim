@@ -33,6 +33,11 @@ proc parseArgs* =
       electronProcess.env[cstring"CODETRACER_TEST"] == cstring"1":
     data.startOptions.inTest = true
 
+  if electronProcess.env.hasKey(cstring"CT_COLLAB_JOIN"):
+    data.startOptions.collabJoinUrl = electronProcess.env[cstring"CT_COLLAB_JOIN"]
+  if electronProcess.env.hasKey(cstring"CT_COLLAB_NAME"):
+    data.startOptions.collabDisplayName = electronProcess.env[cstring"CT_COLLAB_NAME"]
+
   # M-REC-6: legacy ``CODETRACER_TRACE_ID`` is retired.  The Electron
   # index process refuses to start if the legacy variable is still set,
   # so a stale caller surfaces immediately instead of silently being
@@ -242,6 +247,22 @@ proc parseArgs* =
           continue
         else:
           errorPrint "expected --idle-timeout-ms <milliseconds>"
+          break
+      elif arg == cstring"--collab-join":
+        if i + 1 < args.len:
+          data.startOptions.collabJoinUrl = args[i + 1]
+          i += 2
+          continue
+        else:
+          errorPrint "expected --collab-join <url>"
+          break
+      elif arg == cstring"--collab-name":
+        if i + 1 < args.len:
+          data.startOptions.collabDisplayName = args[i + 1]
+          i += 2
+          continue
+        else:
+          errorPrint "expected --collab-name <name>"
           break
       elif arg == cstring"--caller-pid":
         if i + 1 < args.len:

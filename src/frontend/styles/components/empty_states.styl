@@ -1,3 +1,4 @@
+@import "font_stacks"
 // Empty-state text — one treatment for every panel's "nothing here yet" message.
 //
 // Imported LAST from codetracer.styl on purpose: most of these messages already
@@ -35,19 +36,48 @@
 .frame-viewer-empty,
 .frame-viewer-draw-calls-empty,
 .pixel-history-empty,
+.cell-history-empty,
 .shader-debug-empty,
 .shader-debug-values-empty,
 .video-player-empty,
 .agent-workspace-empty,
+.vcs-no-repo-message,
+.repl-msg-wrapper,
+.test-results-empty,
+.constraints-absence,
+.low-level-code-empty,
+.build-empty,
+.request-panel-empty,
+.ct-ext-empty,
+.ct-verification-empty,
 .ct-counterexample-closed,
-.ct-counterexample:has(> .ct-counterexample-closed) > .ct-counterexample-provenance
-  font-family: "SpaceGrotesk"
+.ct-counterexample:has(> .ct-counterexample-closed) > .ct-counterexample-provenance,
+.cell-history-empty,
+.ct-seq-empty,
+.ct-ext-empty,
+.step-list-empty,
+.ci-empty-state,
+.ct-origin-side-empty,
+.ct-origin-refusal
+  font-family: FONT_UI
   font-size: 0.875rem
   // Upright, always.  A panel's own stylesheet set the Problems message in
   // italic, the only one of these that was; stating it here keeps any one
   // panel from drifting off the shared treatment the same way.
   font-style: normal
-  opacity: 0.6
+  // Running interface text: 300 in the dark theme, 400 in the light one
+  // (typography.md, "Dark theme: no weight above 300").  Most of these
+  // messages inherited 400 in both, so they read heavier than Shader Debug's
+  // and Pixel History's, which already followed the rule.
+  font-weight: by-mode(300, 400)
+  // The body text colour, dimmed.  Stated here because several panels gave
+  // their message a greyer colour of their own, which the 60% then made
+  // darker still than every other panel's.
+  color: colors-ui-text-primary-body
+  // 60% in dark (5.8:1 on the panel), 70% in light: at 60% the light theme's
+  // dark text came to 3.95:1, under WCAG AA's 4.5:1; 70% is 5.3:1, about as
+  // quiet as the dark theme's (Nikolay, 2026-12-17).
+  opacity: by-mode(0.6, 0.7)
   line-height: 1.25rem
   text-align: center
   // Required: these boxes take their width from the panel, so without it the
@@ -65,6 +95,35 @@
   // third-party table plugins, where it cannot be caught at the call site.
   br
     display: none
+
+// Some panels style their message under the panel's own class
+// (`.traceLog .trace-log-empty`), which outranks a single class whatever the
+// import order.  The same two-class selectors here, loaded last, put the shared
+// size and colour back on top, so a panel cannot drift off them (D-78).
+.traceLog .trace-log-empty,
+.flow-component .flow-steps-empty,
+.frame-viewer-component .frame-viewer-empty,
+.frame-viewer-component .frame-viewer-draw-calls-empty,
+.pixel-history-component .pixel-history-empty,
+.cell-history-component .cell-history-empty,
+.shader-debug-component .shader-debug-empty,
+.shader-debug-component .shader-debug-values-empty,
+.video-player-component .video-player-empty,
+.repl-msg-wrapper .repl-disabled-msg,
+.build-panel .build-empty,
+.ct-seq-window > .ct-seq-empty,
+// Cell History and Extensions put their stylesheet into the page when the
+// panel first opens, after this one, so two classes would not be enough:
+// these carry three.
+.isonim-cell-history.cell-history-component > .cell-history-empty,
+.ct-extensions-page .ct-ext-body .ct-ext-empty,
+#ct-origin-chain-side-panel .ct-origin-side-empty,
+#ct-origin-chain-side-panel section > .ct-origin-refusal
+  font-family: FONT_UI
+  font-size: 0.875rem
+  font-style: normal
+  font-weight: by-mode(300, 400)
+  color: colors-ui-text-primary-body
 
 // Centre every message in its panel, not just across it.  Most of these were
 // plain blocks sitting at the top of an otherwise empty panel; this gives them
@@ -94,6 +153,74 @@
   height: 100%
   justify-content: center
   align-items: center
+
+// Test Results and Constraints keep their header row at the top (Test
+// Results' ▶; the headline itself is blank while the pane is empty, so the
+// message is the pane's one message, part89), so their message takes the
+// rest of the pane (both panes are flex columns) and centres in it.  `:not(.hidden)`: these nodes stay in the page while hidden, and this
+// file loads after ns9_panes.styl's `.hidden`, so a bare `display: flex` here
+// would show them.  The Constraints line is centred only while the pane has
+// no rows; beside rows it stays a note under them.
+.test-results-empty:not(.hidden),
+.constraints:has(> .constraints-body:empty) > .constraints-absence:not(.hidden)
+  display: flex
+  flex: 1 1 auto
+  justify-content: center
+  align-items: center
+
+// Messages the centring above cannot reach on its own (D-78):
+//
+// - Shader Debug and Pixel History put the message in an unnamed slot under
+//   their title bar, as tall as the text, so the slot takes the rest of the
+//   pane and the message fills it.
+// - Pixel History and Breakpoints keep their (empty) list beside the message,
+//   and the list's `flex: 1` took the spare height; while the message shows,
+//   the list gives it up.
+// - Breakpoints and BUILD write `display: block` on the message inline, which
+//   no stylesheet outranks, so it is centred the block way (`align-content`).
+// - Disassembly's slot is hidden while its editor is shown (`--editor-active`,
+//   low_level_editor.styl); that mode is left alone.
+.shader-debug-component > div:has(> .shader-debug-empty),
+.pixel-history-component > div:has(> .pixel-history-empty),
+.low-level-code:not(.low-level-code--editor-active) > .low-level-code-empty-slot:has(> .low-level-code-empty)
+  flex: 1 1 0
+  min-height: 0
+  display: flex
+  flex-direction: column
+
+.shader-debug-component > div > .shader-debug-empty,
+.pixel-history-component > div > .pixel-history-empty,
+.low-level-code-empty-slot > .low-level-code-empty
+  display: flex
+  flex: 1 1 auto
+  height: auto
+  justify-content: center
+  align-items: center
+
+.pixel-history-component:has(.pixel-history-empty) > .pixel-history-list,
+.point-list-component[data-empty="true"] > .point-list-items,
+.build-panel[data-empty="true"] > .build-output-container
+  flex: 0 0 0
+  // BUILD's output area is also `height: 100%` (#build), and empty here.
+  height: 0
+  min-height: 0
+
+// Requests: while the message shows, the (empty) list gives up its height.
+.request-panel:has(> .request-panel-empty:not(.hidden)) > .request-table-body
+  display: none
+
+.request-panel > .request-panel-empty:not(.hidden)
+  display: flex
+  justify-content: center
+  align-items: center
+
+.point-list-component > .point-list-empty,
+.build-panel > .build-empty,
+.request-panel > .request-panel-empty
+  flex: 1 1 0
+  min-height: 0
+  height: auto
+  align-content: center
 
 // The Verification panel's counterexample view always opens with its provenance
 // note — "the panel says what it is before it says anything it contains"
@@ -140,3 +267,167 @@ table:has(> tbody > tr > .dataTables_empty)
   place-items: center
   width: 100%
   height: 100%
+
+// Five more panels whose message sat at the top (Nikolay, 2026-12-19), each
+// for its own reason.  The rule (D-78) is the same for all of them: the
+// message centres in the space the panel's header rows leave.
+//
+// - Agent Workspace: the message's slot was only as tall as the text.
+.agent-workspace-container > div:has(> .agent-workspace-empty)
+  flex: 1 1 0
+  min-height: 0
+  display: flex
+  flex-direction: column
+
+.agent-workspace-container > div > .agent-workspace-empty
+  flex: 1 1 auto
+  height: auto
+  // agent_workspace.styl pads it 1.5rem all round; the side gap is the
+  // shared one above, and padding above or below would move it off centre.
+  padding-top: 0
+  padding-bottom: 0
+
+// - Verification: the pane, and the counterexample under the run's line, were
+//   only as tall as their text, so the counterexample's own centring (below)
+//   had no room to work in.  `min-height`, not `height`, and `flex-shrink: 0`,
+//   so a long run report above still pushes the message down rather than
+//   overlapping it.
+.ct-verification-pane:has(.ct-counterexample-closed)
+  display: flex
+  flex-direction: column
+  min-height: 100%
+
+.ct-verification-pane:has(.ct-counterexample-closed) > .ct-counterexample-host
+  flex: 1 0 auto
+  display: flex
+  flex-direction: column
+
+.ct-verification-pane > .ct-counterexample-host > .ct-counterexample:has(> .ct-counterexample-closed)
+  flex: 1 0 auto
+  height: auto
+
+//   Since 2026-12-21 (Nikolay) one text says what state the pane is in:
+//   before a run the centred status sentence ("No verification yet — …"),
+//   after it the result in the verdict bar.  A closed counterexample's
+//   provenance note and "No counterexample is open." would be a second answer
+//   to that question, and the note describes values that are not on screen,
+//   so the counterexample shows only while one is open: its note then heads
+//   the values it is about.  The way to open one is the verdict bar's "Step
+//   through the counterexample", and when there is none to open the bar's
+//   no-model note says why.  The centring rules above still lay the closed
+//   message out wherever the counterexample view is shown on its own.
+.ct-verification-pane > .ct-counterexample-host:has(> .ct-counterexample > .ct-counterexample-closed)
+  display: none
+
+.ct-verification-pane:has(.ct-verification-empty)
+  display: flex
+  flex-direction: column
+  min-height: 100%
+
+.ct-verification-pane > .ct-verification-run-host:has(.ct-verification-empty),
+.ct-verification-run-host > .ct-verification-panel:has(> .ct-verification-empty)
+  flex: 1 0 auto
+  display: flex
+  flex-direction: column
+
+.ct-verification-panel > .ct-verification-empty
+  flex: 1 1 auto
+  display: flex
+  align-items: center
+  justify-content: center
+
+.ct-verification-panel:has(> .ct-verification-empty) > .ct-verification-findings:empty
+  display: none
+
+// - Cell History: never had the shared rule.  Its (empty) list took the
+//   spare height under the message; while the message shows, the list gives
+//   it up.  `display` is written inline, so the message centres the block way.
+.isonim-cell-history.cell-history-component > .cell-history-empty
+  flex: 1 1 0
+  min-height: 0
+  align-content: center
+  padding-top: 0
+  padding-bottom: 0
+
+.isonim-cell-history.cell-history-component[data-empty="true"] > .cell-history-list
+  flex: 0 0 0
+
+// - Sequence Diagram: the message is drawn inside the diagram's scrolling
+//   area, in a slot one row tall under the participant header.  While it
+//   shows, that slot (`.ct-seq-spacer`, whose inline height is one row) takes
+//   the rest of the scrolling area, and the message fills it.
+.ct-seq-viewport:has(.ct-seq-empty)
+  display: flex
+  flex-direction: column
+
+.ct-seq-viewport > .ct-seq-spacer:has(.ct-seq-empty)
+  flex: 1 0 auto
+  display: flex
+  flex-direction: column
+
+.ct-seq-spacer > .ct-seq-window:has(> .ct-seq-empty)
+  flex: 1 0 auto
+  display: flex
+  flex-direction: column
+
+.ct-seq-window > .ct-seq-empty
+  flex: 1 0 auto
+  display: flex
+  justify-content: center
+  align-items: center
+  padding-top: 0
+  padding-bottom: 0
+
+// - Extensions: never had the shared rule.  Each of its two columns (the
+//   list, and the detail of the chosen extension) centres its own message.
+.ct-extensions-page .ct-ext-body .ct-ext-empty
+  // Its own stylesheet sets 70% in both themes.
+  opacity: by-mode(0.6, 0.7)
+  flex: 1 1 auto
+  display: flex
+  justify-content: center
+  align-items: center
+  padding-top: 0
+  padding-bottom: 0
+
+// - CI: never had the shared rule ("No CI runs match the current filter.",
+//   and a CI log tab's "Virtual log closed.").  The panel's (empty) run list
+//   took the spare height; while the message shows, the list gives it up.
+//   In a log tab the message replaces the lines, in the lines' own area.
+.ci-panel > .ci-empty-state:not(.hidden),
+.ci-virtual-log-lines > .ci-empty-state
+  flex: 1 1 auto
+  display: flex
+  justify-content: center
+  align-items: center
+  padding-top: 0
+  padding-bottom: 0
+
+.ci-panel:has(> .ci-empty-state:not(.hidden)) > .ci-panel-list
+  flex: 0 0 0
+
+.ci-virtual-log-lines:has(> .ci-empty-state)
+  display: flex
+  flex-direction: column
+
+// ONE MESSAGE IN AN EMPTY PANEL (part89, amends D-78). An empty panel says
+// its one thing once, in the middle: no headline, title bar or "nothing
+// selected" line above the centred message. The views leave those out while
+// the message shows (Test Results, Constraints, CI, Cell History, Pixel
+// History, Shader Debug, Frame Viewer's side panel).
+//
+// - Value origin, a refused question ("No value origin: that cell write is no
+//   longer listed"): the breadcrumbs stay at the top, and the refusal is the
+//   pane's message, centred in the rest of it, with the shared look.
+#ct-origin-chain-side-panel section:has(> .ct-origin-refusal)
+  display: flex
+  flex-direction: column
+
+#ct-origin-chain-side-panel section > .ct-origin-refusal
+  flex: 1 1 auto
+  display: flex
+  justify-content: center
+  align-items: center
+  text-align: center
+  margin: 0
+  padding: 0 EMPTY_OVERLAY_SIDE_GAP

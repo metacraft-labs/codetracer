@@ -1,5 +1,4 @@
-## Native call trace via compile-time instrumentation — the M14/M15 deliverable
-## of the Trace-Based-Incremental-Testing campaign (Phase 4).
+## Native call trace via compile-time instrumentation.
 ##
 ## This module is the native runtime dependency-discovery source for hosts that
 ## have NO Intel PT / RR / MCR emulator (notably arm64-macOS). The executed-
@@ -21,9 +20,9 @@
 ## + Nim), exactly as the M13 live-recorder drivers do for the other recorders.
 ##
 ## See:
-##   * `codetracer-specs/Planned-Features/Nim-Parallel-Test-Framework.md` §16.7
-##     — the executed-function set drives incremental test selection.
-##   * MCR-Calltrace-Design §22d — the compile-time-instrumentation alternative.
+##   * The executed-function set drives incremental test selection; compile-time
+##     instrumentation is the alternative to a recorded calltrace on hosts
+##     where the native recorder cannot run.
 ##   * `codetracer-native-recorder/ct_instrument/src/ct_instrument/ct_calltrace.nim`
 ##     — the facet's build/run helpers and the output file format (one function
 ##     name per line, de-duplicated; Mach-O names carry a leading underscore).
@@ -60,6 +59,9 @@
 ## engine turns that into a re-run, NEVER a silent skip. No proc here raises.
 
 import std/[os, osproc, sets, sequtils, algorithm, strutils, tables]
+from ../process_exec import toolWord
+from ../../common/tool_lookup import configuredFolder
+from ../recorder_location import developmentWorkspace
 import results
 
 import trace_reader  # ExecutedFunction
@@ -86,8 +88,8 @@ const
 
   NativeRecorderRepoEnvVar* = "CT_NATIVE_RECORDER_REPO"
     ## Optional override for the `codetracer-native-recorder` checkout location.
-    ## When unset, the sibling is resolved relative to this checkout's workspace
-    ## root (see `nativeRecorderRepo`).
+    ## When unset, only a development build of ``ct`` looks for one, beside the
+    ## checkout it was built in (see `nativeRecorderRepo`).
 
 # ---------------------------------------------------------------------------
 # Locating the ct_instrument plugin (sibling native-recorder repo)
@@ -95,22 +97,13 @@ const
 
 proc nativeRecorderRepo*(): string =
   ## Absolute path to the `codetracer-native-recorder` checkout that hosts the
-  ## `ct_instrument` plugin. Honour `CT_NATIVE_RECORDER_REPO` if set; otherwise
-  ## resolve the sibling relative to THIS module's source file.
-  ##
-  ## Layout: this file is
-  ## `<workspace>/codetracer/src/ct_test/incremental/native_instrument.nim`; the
-  ## native recorder is a workspace sibling `<workspace>/codetracer-native-recorder`.
-  ## The codetracer repo root is four parents up from this module's file
-  ## (`incremental` → `ct_test` → `src` → `codetracer`); the workspace that holds
-  ## the recorder sibling is one further parent up.
+  ## `ct_instrument` package: `NativeRecorderRepoEnvVar`, else the checkout
+  ## beside the development tree this program was built in, else "".
   let fromEnv = getEnv(NativeRecorderRepoEnvVar)
   if fromEnv.len > 0:
-    return fromEnv
-  let here = currentSourcePath()
-  # …/codetracer/src/ct_test/incremental/native_instrument.nim → codetracer root.
-  let codetracerRoot = here.parentDir.parentDir.parentDir.parentDir
-  codetracerRoot.parentDir / "codetracer-native-recorder"
+    return configuredFolder(NativeRecorderRepoEnvVar, fromEnv)
+  let workspace = developmentWorkspace()
+  if workspace.len > 0: workspace / "codetracer-native-recorder" else: ""
 
 proc ctInstrumentDir(repo: string): string =
   repo / "ct_instrument"
@@ -133,10 +126,11 @@ proc runInNativeRecorderShell(repo, command: string):
   ## raises — a launch failure is reported as a non-zero code with the exception
   ## text as output, so callers always get a diagnostic.
   let pkgDir = ctInstrumentDir(repo)
-  let wrapped =
-    "repro exec " & quoteShell(repo) & " -- bash -c " &
-    quoteShell("cd " & quoteShell(pkgDir) & " && " & command)
   try:
+    let wrapped =
+      toolWord("repro") & " exec " & quoteShell(repo) & " -- " &
+      toolWord("bash") & " -c " &
+      quoteShell("cd " & quoteShell(pkgDir) & " && " & command)
     let (output, exitCode) = execCmdEx(wrapped)
     result = (output, exitCode)
   except CatchableError as e:

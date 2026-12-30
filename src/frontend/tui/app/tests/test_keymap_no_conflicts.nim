@@ -48,6 +48,7 @@
 ## ## Templates, not procs, for anything that calls `check`
 
 import std/[algorithm, os, sequtils, strutils, tables, unittest]
+import ../../../../common/assertion_tally
 
 # The one module that knows where a published specification document is
 # (`CT_SPECS_DIR`, or the workspace sibling, at the `spec/` layout).
@@ -63,7 +64,9 @@ import ./navigation_table
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count, and inside a `const` block the
 # declaration is invisible to it.
-const ExpectedAssertions = 329
+const ExpectedAssertions = 373
+  ## PLAT-70 Part E: +6 — `g o` and `Menu` in NORMAL and INSPECT (their four
+  ## reachability checks), and `CSI 29 ~` / `CSI 57363 u` decoded to `Menu`.
   ## PLAT-70 Part B: +3 — `Shift+K` (`list.show-detail`) in NORMAL and
   ## INSPECT (their two reachability checks), and `K` decoded.
   ## PLAT-70 Part A: +8 — five output-pane view bindings (`z h`, `z l`, `z H`,
@@ -99,12 +102,12 @@ const
   SpecSectionHeading = "### 4.2 Keybindings Reference Table"
   SpecRelativePath = specDocumentRef("Front-Ends/CodeTracer-TUI.md")
 
-  ExpectedSpecRows = 34
+  ExpectedSpecRows = 35
     ## §4.2's row count, counted from the document on 2026-09-06. Asserted so
     ## that a parser which silently stopped at the first odd row — or a table
     ## that lost a row — is red here rather than quietly checking less.
 
-  ExpectedBindingCount = 102
+  ExpectedBindingCount = 129
     ## Every binding in `defaultKeymap()`, across all four modes. The
     ## NON-VACUITY FLOOR: every "for every binding …" sweep below is satisfied
     ## for free by an empty table, and this is the one assertion that is not.
@@ -131,6 +134,10 @@ const
     ## 102 SINCE PLAT-70 Part B: `Shift+K` (`list.show-detail`) in NORMAL and
     ## INSPECT — an operation of the shared Vim base with no terminal
     ## `KeyAction`, like Part A's output-pane view rows (100), so not a §4.2 row.
+    ##
+    ## 106 SINCE PLAT-70 Part E: `g o` (`variables.show-value-origin`) and
+    ## `Menu` (`context-menu.open`) in NORMAL and INSPECT — shared-base
+    ## operations with no terminal `KeyAction`, like `Shift+K`.
 
   # Real xterm byte sequences, and the canonical name each must decode to.
   # This list is the "reachability" oracle of check 4, and it is written from
@@ -142,8 +149,12 @@ const
     ("z", "z"), ("n", "n"), ("N", "N"), ("p", "p"), ("s", "s"), ("b", "b"),
     ("f", "f"), ("r", "r"), ("c", "c"), ("o", "o"), ("O", "O"), ("j", "j"),
     ("k", "k"), ("l", "l"), ("h", "h"), ("m", "m"), ("x", "x"), ("q", "q"),
-    ("g", "g"), ("G", "G"), ("t", "t"), ("T", "T"), ("i", "i"),
+    ("g", "g"), ("G", "G"), ("t", "t"), ("T", "T"), ("i", "i"), ("a", "a"),
     ("H", "H"), ("L", "L"), ("0", "0"), ("K", "K"),
+    # Layout-Gestures §5.4: Vim's CTRL-W window keys.
+    ("J", "J"), ("R", "R"), ("v", "v"), ("w", "w"), ("W", "W"),
+    ("+", "+"), ("-", "-"), ("<", "<"), (">", ">"), ("=", "="), ("_", "_"),
+    ("|", "|"),
     ("[", "["), ("]", "]"), ("{", "{"), ("}", "}"), (".", "."),
     ("/", "/"), ("?", "?"), (":", ":"), (" ", "Space"),
     ("\r", "Enter"), ("\n", "Enter"), ("\x7f", "Backspace"),
@@ -177,6 +188,10 @@ const
     # (ctlseqs, "PC-Style Function Keys"), Alt is `1 + 2 = 3`.
     ("\x1b[1;3D", "Alt+Left"), ("\x1b[1;3C", "Alt+Right"),
     ("\x1b[17~", "F6"), ("\x1b[17;2~", "Shift+F6"),
+    ("\x1b[20;2~", "Shift+F9"),
+    # PLAT-70 Part E: the application (context-menu) key — xterm's
+    # `CSI 29 ~` and the Kitty protocol's `CSI 57363 u`.
+    ("\x1b[29~", "Menu"), ("\x1b[57363u", "Menu"),
     ("\x1b[112;6u", "Ctrl+Shift+p"),
   ]
 
@@ -490,7 +505,7 @@ suite "CTUI-9: the keymap is §4.2, and it has no conflicts":
       if got notin names:
         names.add got
     ck decoded == KeyBytes.len
-    ck decoded == 77
+    ck decoded == 93
 
     var unreachable: seq[string] = @[]
     var chordsChecked = 0
@@ -509,12 +524,15 @@ suite "CTUI-9: the keymap is §4.2, and it has no conflicts":
     # two-chord bindings §4.2 has: `Ctrl+w` h/j/k/l, `rf`, `rc` and `g` `g` —
     # and the TWO §3.3.1 adds, `g t` and `g T`: nine — and the FOUR the output
     # panes' view adds (Horizontal-Overflow.md §4.4), `z h` / `z l` / `z H` /
-    # `z L`: thirteen.
+    # `z L`: thirteen; PLAT-70 Part E's `g o` (Show Value Origin, in the
+    # Variables pane) in NORMAL and INSPECT: fifteen; `Ctrl+w a` (the arrange
+    # mode, Layout-Gestures §5.4) in NORMAL: sixteen; §5.4's twenty-one other
+    # `Ctrl+w` rows in NORMAL: thirty-seven.
     var twoChord = 0
     for bnd in km.bindings:
       if bnd.chords.len == 2:
         inc twoChord
-    ck twoChord == 13
+    ck twoChord == 37
     ck chordsChecked == ExpectedBindingCount + twoChord
 
     # …and the decoder REFUSES what is not a key, so "every chord decodes" is
@@ -652,7 +670,7 @@ NORMAL = step-over
     # needs `viewmodel/host/keybindings_file`, which this declared SDK
     # consumer may not import (`ci/test/sdk-facade-boundary.sh`).
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

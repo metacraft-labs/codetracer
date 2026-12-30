@@ -1,5 +1,7 @@
-import ui_imports, ../[types, communication], build_location_parser, auto_hide, errors
+import ui_imports, ../[types, communication, event_helpers], build_location_parser, auto_hide, errors
 import session_viewmodels
+from ../platform_host import ctPlatform, ctAwaitSync
+from ../recording_runs import inferredBuildCommand
 from ../viewmodel/viewmodels/errors_vm import ErrorsVM
 
 # ---------------------------------------------------------------------------
@@ -306,8 +308,8 @@ proc autoDismissBuildPanel*() =
       buildOverlayInteracted = true
       cancelBuildAutoDismiss()
     # Attach listeners that fire once and then remove themselves.
-    overlayEl.addEventListener(cstring"pointerdown", handler)
-    overlayEl.addEventListener(cstring"keydown", handler)
+    overlayEl.addEventListener(cstring"pointerdown", handler)  # ir1-gate: activity (cancels the auto-dismiss)
+    overlayEl.addEventListener(cstring"keydown", handler)  # ir1-gate: not a key: any activity
 
   buildAutoDismissTimer = windowSetTimeout(proc() =
     buildAutoDismissTimer = 0
@@ -402,7 +404,7 @@ proc appendBuild(self: BuildComponent, buildLine: string, stdout: bool) =
   let vm = self.paneVM()
   let read =
     if vm.isNil: orphanReader.read(buildLine, stdout)
-    else: vm.feedOutput(buildLine, stdout)
+    else: vm.feedOutput(buildLine, stdout, dateNowMs())
   if read.line.located:
     self.build.errors.add((types.Location(path: cstring(read.line.locationPath),
                                           line: read.line.locationLine),
@@ -535,9 +537,13 @@ proc revealStep(self: BuildComponent): BuildRevealStep =
                       (if errs.isNil: 0 else: errs.warningCount.val),
                       dateNowMs())
 
-proc readProjectText(path: cstring): JsObject {.importjs: """(function(p) {
-  try { return {ok: true, text: require('fs').readFileSync(p, 'utf8')}; }
-  catch (e) { return {ok: false, text: ''}; } })(#)""".}
+proc readProjectText(path: string): tuple[ok: bool, text: string] =
+  ## The project file's text through the platform's file facade: the
+  ## renderer asks its platform rather than Node's `fs`
+  ## (ci/test/renderer-host-reach-budget.sh), so a platform that cannot read
+  ## files answers "absent" instead of the bundle reaching for `require`.
+  let outcome = ctAwaitSync(ctPlatform().fs.readText(path))
+  if outcome.ok: (true, outcome.value) else: (false, "")
 
 proc projectFolder(): string =
   if data.isNil or data.startOptions.folder.isNil: ""
@@ -545,20 +551,45 @@ proc projectFolder(): string =
 
 proc desktopBuildTasks*(): BuildTaskConfig =
   ## Build-Output-Pane.md §3.6, §5.2: the project's tasks, read from its
-  ## `.codetracer/build.yaml` NOW; with no file, the session's own build
-  ## command (`trace.compileCommand`, the configuration's `defaultBuild`).
+  ## `.codetracer/build.yaml` NOW; with no file, the recording's compile
+  ## command when the recording is own, else the configuration's
+  ## `defaultBuild` (`recording_runs.inferredBuildCommand`).
   let folder = projectFolder()
-  var inferred = ""
-  if not data.isNil and not data.trace.isNil and
-     not data.trace.compileCommand.isNil:
-    inferred = $data.trace.compileCommand
+  var recorded, userDefault = ""
+  var own = false
+  if not data.isNil and not data.trace.isNil:
+    own = data.trace.ownRecording == true
+    if not data.trace.compileCommand.isNil:
+      recorded = $data.trace.compileCommand
+  if not data.isNil and not data.config.isNil and not data.config.defaultBuild.isNil:
+    userDefault = $data.config.defaultBuild
+  let inferred = inferredBuildCommand(own, recorded, userDefault)
   if folder.len == 0:
     return loadBuildTasks("", false, inferred)
-  let read = readProjectText(cstring(folder & "/" & BuildTasksFile))
-  loadBuildTasks($read["text"].to(cstring), read["ok"].to(bool), inferred)
+  let read = readProjectText(folder & "/" & BuildTasksFile)
+  loadBuildTasks(read.text, read.ok, inferred)
 
 proc desktopBuildRunning(): bool =
   not buildVMInstance.isNil and buildVMInstance.running.val
+
+var desktopBuildsRequested* = 0
+  ## Builds `startDesktopBuild` has asked the main process for. A `:build`
+  ## line's answer is a sentence either way ("running task …" or why
+  ## nothing ran); whether this count moved is what tells the two apart
+  ## (`sayDesktopBuild`).
+
+proc sayDesktopBuild*(said: string; requestedBefore: int) =
+  ## What a build request answered, said to the user when nothing was
+  ## started (EMT-D14/EMT-D34: a refusal the user cannot see is a button that
+  ## does nothing); a build that started speaks through the BUILD panel, so
+  ## its sentence only reaches the log.
+  if said.len == 0:
+    return
+  if desktopBuildsRequested == requestedBefore and not data.isNil and
+     not data.viewsApi.isNil:
+    data.viewsApi.warnMessage(cstring(said))
+  else:
+    cwarn "build: " & said
 
 proc startDesktopBuild*(command, dir, task, matcher: string): string =
   ## A build run by the main process (`index/build_runner`): its command in
@@ -571,9 +602,40 @@ proc startDesktopBuild*(command, dir, task, matcher: string): string =
   if not onDesktopBuildRequested.isNil:
     onDesktopBuildRequested()
   pendingBuildTask = (task, matcher, dir)
+  inc desktopBuildsRequested
   data.ipc.send cstring"CODETRACER::build-start",
     js{command: cstring(command), cwd: cstring(dir)}
   ""
+
+var pendingDesktopBuildAfterSave: tuple[commandLine, folder: string]
+var pendingDesktopBuildSaves: int
+
+proc queueDesktopBuildAfterSave*(commandLine, folder: string; count: int) =
+  ## Defer a desktop build until `count` async (untitled-file) saves complete.
+  ## Called by `desktop_edit_toolbar` when the build button is pressed while
+  ## one or more untitled editors are open (issue #837).
+  pendingDesktopBuildAfterSave = (commandLine, folder)
+  pendingDesktopBuildSaves = count
+
+proc clearPendingDesktopBuild*() =
+  ## Drop any pending build — called when a save fails or is cancelled.
+  pendingDesktopBuildAfterSave = ("", "")
+  pendingDesktopBuildSaves = 0
+
+proc checkPendingDesktopBuild*() =
+  ## Called from `ui_js.onSavedAs` / `ui_js.onSaveFileError` after each
+  ## async save so the build starts once all untitled-file saves complete.
+  if pendingDesktopBuildAfterSave.commandLine.len == 0:
+    return
+  if pendingDesktopBuildSaves > 1:
+    dec pendingDesktopBuildSaves
+    return
+  let p = pendingDesktopBuildAfterSave
+  pendingDesktopBuildAfterSave = ("", "")
+  pendingDesktopBuildSaves = 0
+  let why = startDesktopBuild(p.commandLine, p.folder, "", "")
+  if why.len > 0:
+    cwarn "toolbar build (after save): " & why
 
 proc stopDesktopBuild*(): string =
   ## ■ Stop / `:build: stop`: the main process stops the build it runs.
@@ -699,34 +761,30 @@ method onBuildCode*(self: BuildComponent, response: BuildCode) {.async.} =
   if response.runner:
     # A TASK OR A TYPED COMMAND (`index/build_runner`): the mode stays as it
     # is — this is a build of the working tree, not the record-and-debug
-    # flow below. §3.8: a failure reveals the panel and Problems and
-    # highlights the first error (EMT-D21); a clean success puts the
-    # revealed panel away.
+    # flow below.
+    #
+    # D-71: THE BUILD PANE IS WHERE A BUILD'S RESULT IS READ, so the desktop
+    # applies §3.8's steps to it alone:
+    # * a failure reveals the Build pane (its failed step open, Jump to first
+    #   error) and highlights the first error in Problems without revealing
+    #   Problems (EMT-D21: `next error` still has its origin). Revealing
+    #   Problems too put its overlay over the Build pane — an auto-hide edge
+    #   shows one pane at a time — so the redesigned pane was never seen;
+    # * a success leaves the pane on screen with its verdict ("Build
+    #   succeeded 0.4 s"), not put away two seconds on: it goes when the user
+    #   clicks outside it, like any revealed pane. `build.autoDismissOnSuccess`
+    #   is the terminal's and GPUI's (their panes are not redesigned yet).
     if step == brsRevealProblems:
       autoRevealBuildPanel()
-      if not autoHideState.isNil:
-        let errorsPanel = autoHideState.findPanelByContent(Content.BuildErrors)
-        if not errorsPanel.isNil:
-          revealOverlay(errorsPanel)
       errors.highlightFirstBuildErrorIn(errorsVMOf(self))
-    elif buildReveal.pending:
-      autoDismissBuildPanel()
     self.data.redraw()
     return
   if self.build.code != 0:
     self.focusBuild()
-    # Also focus the build errors tab via the component mapping,
-    # instead of hard-coded GL tree indices that break with layout changes.
-    if self.data.ui.componentMapping[Content.BuildErrors].len > 0:
-      self.data.openLayoutTab(Content.BuildErrors)
-
-    # BP-M6: Auto-reveal the build pane on failure so errors are visible,
-    # and also reveal the Problems (BuildErrors) panel if it is pinned.
+    # BP-M6: Auto-reveal the build pane on failure so errors are visible.
+    # D-71: the Build pane alone — Problems is neither activated nor revealed
+    # over it (its first error is highlighted below), as for a task's build.
     autoRevealBuildPanel()
-    if not autoHideState.isNil:
-      let errorsPanel = autoHideState.findPanelByContent(Content.BuildErrors)
-      if not errorsPanel.isNil:
-        revealOverlay(errorsPanel)
 
     # HIGHLIGHT THE FIRST ERROR, AND DO NOT FOCUS ANYTHING (EMT-D21).
     #
@@ -756,9 +814,159 @@ method onBuildCode*(self: BuildComponent, response: BuildCode) {.async.} =
 # The pane's view (``viewmodel/views/isonim_build_view.nim``) is mounted by
 # the panel host.
 
+# ---------------------------------------------------------------------------
+# The BUILD tab's hot-reload (HCR) marker (D-99). This code only sets
+# `data-reprobuild-state` and a tooltip on each BUILD tab; the look (the
+# BUILD pane's 12px status icon before the name) is in
+# styles/components/build_hcr_marker.styl.
+# ---------------------------------------------------------------------------
+
+var onReprobuildHcrReloaded*: proc(generation: int; symbol: string) {.closure.}
+  ## Installed by `ui/terminal_output` so live HCR completions also place a
+  ## crisp HCR marker directly on the Terminal Output scrubber track.
+
+when defined(js):
+  var reproHcrWatcherStarted = false
+  var lastReproHcrGen = 0
+  var lastReproState = ""
+  var lastReproFile = ""
+  var lastReproSymbol = ""
+
+  proc applyReprobuildTabIndicatorDom(state, file, symbol: cstring; generation: int) {.importjs: """
+    (function(state, file, symbol, gen) {
+      if (typeof document === 'undefined') return;
+      var targets = [];
+      var seen = new Set();
+      function addTarget(el) {
+        if (el && !seen.has(el)) { seen.add(el); targets.push(el); }
+      }
+      // 1. Collapsed auto-hide bottom/side Build tab (.auto-hide-strip-tab with data-ct-panel-key)
+      document.querySelectorAll('.auto-hide-strip-tab, .auto-hide-tab, [data-ct-panel-key]').forEach(function(el) {
+        var key = (el.getAttribute('data-ct-panel-key') || '').toLowerCase();
+        var lblEl = el.querySelector('.auto-hide-strip-tab-label');
+        var txt = ((lblEl ? lblEl.textContent : el.textContent) || '').trim().toUpperCase();
+        if ((key.indexOf('build') >= 0 && key.indexOf('error') < 0) ||
+            txt === 'BUILD' || txt.indexOf('BUILD ') === 0) {
+          addTarget(el);
+        }
+      });
+      // 2. GoldenLayout Build tab header (never expands or widens the tab!)
+      document.querySelectorAll('.lm_tab[data-ct-panel-content="Build"]').forEach(function(el) {
+        addTarget(el);
+      });
+      // 3. Fallback: status-bar build status slot when Build is docked/collapsed in status bar
+      if (targets.length === 0) {
+        var sbRoot = document.getElementById('status-bar');
+        var sb = sbRoot ? (sbRoot.querySelector('.status-build, .status-bar-build') || sbRoot) : null;
+        if (sb) addTarget(sb);
+      }
+
+      targets.forEach(function(host) {
+        // Remove any legacy widening pill if present.
+        var oldPill = host.querySelector('.ct-reprobuild-tab-pill');
+        if (oldPill && oldPill.parentNode) oldPill.parentNode.removeChild(oldPill);
+
+        if (state === 'idle' || !state) {
+          if (host.hasAttribute('data-reprobuild-state')) host.removeAttribute('title');
+          host.removeAttribute('data-reprobuild-state');
+          host.removeAttribute('data-hcr-gen');
+          host.removeAttribute('data-hcr-symbol');
+          return;
+        }
+        var shown = (state === 'compiling' || state === 'reloaded') ? state : 'error';
+        host.setAttribute('data-reprobuild-state', shown);
+        host.setAttribute('data-hcr-gen', String(gen));
+        if (symbol) host.setAttribute('data-hcr-symbol', symbol);
+        var what = symbol || file;
+        var tip = (shown === 'compiling') ? 'Hot reload: compiling' + (file ? ' ' + file : '') + '…'
+                : (shown === 'reloaded') ? 'Hot reload: ' + (what ? what + ' ' : '') + 'reloaded' + (gen > 0 ? ' (generation ' + gen + ')' : '')
+                : 'Hot reload failed' + (file ? ': ' + file : '');
+        host.setAttribute('title', tip);
+      });
+    })(#, #, #, #)""".}
+
+  proc reportReprobuildHcrStatus*(state, file, symbol: string; generation: int) =
+    ## Update the zero-resize Build tab visual state indicator WITHOUT
+    ## expanding or widening the Build tab, and emit an HCR marker to the
+    ## Terminal scrubber whenever a new HCR generation completes.
+    lastReproState = state
+    lastReproFile = file
+    lastReproSymbol = symbol
+    applyReprobuildTabIndicatorDom(cstring(state), cstring(file),
+                                   cstring(symbol), generation)
+    if state == "reloaded" and generation > lastReproHcrGen:
+      lastReproHcrGen = generation
+      if not onReprobuildHcrReloaded.isNil:
+        onReprobuildHcrReloaded(generation, symbol)
+
+  proc reapplyReprobuildTabIndicator*() =
+    if lastReproState.len > 0 and lastReproState != "idle":
+      applyReprobuildTabIndicatorDom(cstring(lastReproState), cstring(lastReproFile),
+                                     cstring(lastReproSymbol), lastReproHcrGen)
+
+  proc startReprobuildHcrWatcherJs(
+      onUpdate: proc(state, file, symbol: cstring; generation: int)) {.importjs: """
+    (function(onUpdate) {
+      if (typeof window === 'undefined' || window.__ctReproHcrWatcherInstalled) return;
+      window.__ctReproHcrWatcherInstalled = true;
+      window.__ctReportReprobuildHcr = function(state, file, symbol, gen) {
+        onUpdate(String(state || ''), String(file || ''), String(symbol || ''), Number(gen || 0) | 0);
+      };
+      window.addEventListener('ct-reprobuild-hcr', function(ev) {
+        var d = (ev && ev.detail) || {};
+        onUpdate(String(d.state || ''), String(d.file || ''), String(d.symbol || ''), Number(d.generation || 0) | 0);
+      });
+      // Poll the REPRO_HCR_STATUS_FILE written by hcr_watch_driver /
+      // reprobuild. Only when that file is named (the variable does not
+      // change while the app runs), never in a hidden window, and the file
+      // is read only when its time stamp moves (or a redraw dropped the
+      // marker), so an idle window does almost nothing. A browser has
+      // neither the variable nor node's `fs`, so it keeps the event above.
+      var hcrPath = (typeof process !== 'undefined' && process.env) ? process.env.REPRO_HCR_STATUS_FILE : '';
+      if (!hcrPath || typeof require !== 'function') return;
+      var fs = require('fs');
+      var lastRaw = '';
+      var lastMtime = -1;
+      var lastState = '';
+      function pollFile() {
+        try {
+          if (document.hidden) return;
+          var st = fs.statSync(hcrPath, { throwIfNoEntry: false });
+          if (!st) return;
+          var lost = lastState !== '' && lastState !== 'idle' && document.querySelectorAll('[data-reprobuild-state]').length === 0;
+          if (st.mtimeMs === lastMtime && !lost) return;
+          lastMtime = st.mtimeMs;
+          var raw = fs.readFileSync(hcrPath, 'utf8');
+          if (raw && (raw !== lastRaw || lost)) {
+            lastRaw = raw;
+            var obj = JSON.parse(raw);
+            lastState = String(obj.state || '');
+            onUpdate(
+              String(obj.state || ''),
+              String(obj.file || ''),
+              String(obj.symbol || ''),
+              Number(obj.generation || obj.symbolGeneration || 0) | 0
+            );
+          }
+        } catch (e) {}
+      }
+      setInterval(pollFile, 250);
+      setTimeout(pollFile, 120);
+    })(#)""".}
+
+  proc ensureReprobuildHcrWatcher*() =
+    if reproHcrWatcherStarted:
+      return
+    reproHcrWatcherStarted = true
+    startReprobuildHcrWatcherJs(proc(state, file, symbol: cstring; generation: int) =
+      reportReprobuildHcrStatus($state, $file, $symbol, generation))
+else:
+  proc ensureReprobuildHcrWatcher*() = discard
+
 method register*(self: BuildComponent, api: MediatorWithSubscribers) =
   ## Register the BuildComponent with the mediator. Its handlers feed the
   ## session's `BuildVM` once `initBuildVMFromSession` has installed it.
   self.api = api
   if buildComponentRef.isNil:
     buildComponentRef = self
+  ensureReprobuildHcrWatcher()

@@ -80,8 +80,12 @@ when defined(js):
   {.error: "src/frontend/gpui is native-only: it opens a window.".}
 
 import ./design_fonts
+from sdk/breakpoints import columnBreakpointAt
+from sdk/stop_loader import StopPane, spFlow, setPaneOpen   # the first stop's flow, after the window
+import viewmodels/editor_gutter_lanes
 import std/[cpuinfo, json, math, options, os, sequtils, sets, strutils, tables,
-            times]
+            times, exitprocs]
+from std/unicode import runeLen   # PLAT-61: a typed character
 when defined(posix):
   import std/posix   # PLAT-53: `tests:kill`
 
@@ -100,21 +104,53 @@ import ./window_geometry
 import ./window_gestures
 import ./welcome_leaf
 import headless_app/welcome_tabs
+import headless_app/layout_gesture_ops   # Layout-Gestures §5.2: what a gesture does
+import headless_app/layout_arrange_mode  # …and §5.3, the arrange mode
 import ./window_top_bar
+import ./abs_box
+import ./agent_harbor/ah_inbox_group
+from ./agent_harbor/ah_pie import drawPie   # a session tab's progress pie
+from ./agent_harbor/ah_session_views import drawOverflowChip, hangMenuLeft,
+  MenuGapPx
+from ../viewmodel/views/agent_harbor_words import hiddenSummary
+from ../styles/agent_harbor_palette import ahPalette, PieTabPx
+import ./hover_label                     # the hover label: a control's tooltip, a menu item's reason
 import ./window_chrome                   # PLAT-69: the top bar as the title bar
 import ../../common/window_policy        # PLAT-69: how the window opens
 from ../../common/ct_home import ctConfigDir
 from ../../ct/trace/ctfs_sources import readCtfsMetaDat
 from ../viewmodel/platform/displayed_product import sessionDocumentTitle
 import ./window_clicks
+import ./window_pointer
+import ./element_reuse   # a redraw keeps the elements that did not move
 import ./window_preflight               # refuse by kind when no window can open
 import ./list_scrubber
 import ../viewmodel/views/debug_control_marks
+import ../viewmodel/views/cut_text_rules   # the status bar's location: the shared path cut
 import ../viewmodel/viewmodels/history_cursor   # history back / forward: the desktop's cursor rule
+import ../viewmodel/viewmodels/generated_code_presenter   # Generated-Code-Listing §13.4
+from ../viewmodel/sdk/source_provider import newDapSourceProvider, fetch,
+  SourceFetch
+from ../viewmodel/viewmodels/source_vm import SourceLineRequest
+# HSF-E11: Edit mode's generated C — the compile, and the listing's own
+# ViewModels for a window with no replay session.
+import ../viewmodel/host/native_nim_c_compiler
+import ../viewmodel/host/native_notices   # the About dialog's license notices, read beside bin/
+from ../viewmodel/viewmodels/low_level_code_vm import createLowLevelCodeVM
+from ../viewmodel/viewmodels/generated_code_vm import createGeneratedCodeVM,
+  GeneratedCodeVM, noteBuildStarted,
+  GeneratedListing
+from ../viewmodel/viewmodels/generated_code_operation import targetById,
+  GeneratedCodeTarget
+from ../viewmodel/viewmodels/nim_c_producer import NimCTargetId
+from ../viewmodel/store/types import StopLocation
+import ./host/trace_nimcache   # a `ct record` recording's own nimcache
 import ./host/certificate_indicator
 import ./design_font_metrics
-import ../tui/host/native_host   # `loadStopPanes`, the terminal's own producer
-import ../tui/host/session_driver   # HSF-S1: what follows a control or a click, shared with the terminal
+import ../host/native_host   # `loadStopPanes`, the terminal's own producer
+import ../recording_runs   # what may be run or opened from the loaded recording
+import ../host/session_driver   # HSF-S1: what follows a control or a click, shared with the terminal
+import ../host/project_definitions_host   # the checkout's .codetracer/, per session
 import ../styles/generated/design_tokens
 
 # PLAT-34. The editing core, through the sanctioned facade: `editSurfaceFor`
@@ -123,20 +159,60 @@ import ../styles/generated/design_tokens
 import codetracer_embed
 
 import ./app/shell
+import ../../common/content_file_cache
 import ./app/leaves
+import ./app/extensions_view
+import ../host/extensions_port_native
 from ../../common/view_vocabulary/layout_questions import trPaneTitle
 import ./app/pane_names
 import ./app/edit_arm
 import ../view_vocabulary/pane_views   # `sourcePaneView`, for the redraw
 import ../viewmodel/host/keymap_preference
+import ../viewmodel/viewmodels/find_dispatch   # the in-document find's operations, shared with zgui
+import ../view_vocabulary/find_widget_view   # the in-document find's widget, shared with zgui
 import ../viewmodel/keymap/alt_tap
 import ../viewmodel/host/keybindings_file
 import ../viewmodel/host/layout_preferences
+import ../viewmodel/host/word_wrap_preference   # soft word wrap: the setting, the toggle, the remembered state
+import ../viewmodel/host/editor_settings_preference   # the editor settings: the configuration's editor block
 import ../viewmodel/host/table_column_widths
 import ../viewmodel/host/native_state
 import ./host/gpui_host
+import ./host/gpui_plugins             # Extensibility-Model §11: the session's plugin processes
 import ./host/pixel_capture             # PLAT-35: `--pixels-out`'s capture
-import headless_app/auto_hide_hover
+# CTF-M3: the Agent Harbor sessions the caption bar lists and opens as tabs
+# (D88). Named imports: the host re-exports the viewmodels, whose names
+# (`openSession`, `close`, ...) this window must not take wholesale.
+from ../viewmodel/input/element_press import routerResolver
+from ./host/agent_harbor_window import AgentHarborWindow,
+  newAgentHarborWindow, topBarItem, sessionsMenu, openSession, shownView,
+  shownTimeline, activityScopePath, runActivityKey, wheelActivity,
+  pressActivity,
+  shownPart, shownChanges, shownChangesContext, shownChangesScroll, showPart,
+  takeChangesFailure, takeChangesRequest,
+  closeSessionTab, tick, close, inboxGroup, stepInbox, openRequested,
+  windowOpenInAgentHarbor
+from ./agent_harbor/ah_inbox_popover import drawInboxPopover
+from ../headless_app/agent_harbor_host import chooseConfiguredServer,
+  newAgentHarborSource, listedCount, AgentHarborServerChoice, soEnvironment,
+  AgentHarborSource
+from ./agent_harbor/ah_agent_session_tab import drawAgentSessionTab, footPxOf
+from ./agent_harbor/ah_changes_panel import changesPresses
+from ../headless_app/agent_harbor_session_parts import SessionPart
+from ../viewmodel/views/agent_harbor_changes_inbox_words import
+  AgentHarborInboxContext, AgentHarborInboxItemContext
+from ./host/agent_harbor_session_composers import SessionComposers,
+  newSessionComposers, shownSession, shownComposer, shownHeld, ComposerField, focusedField,
+  fieldCaret, focusInstruction, focusAnswer, fieldScopePath, typeIntoField,
+  runFieldOperation
+from ../viewmodel/views/agent_harbor_session_composer_words import
+  SessionComposerFocusOperation
+from ./agent_harbor/ah_changes_inbox_parts import panelPresses, PanelPress
+from ../viewmodel/keymap/scope_path import SessionComposerScope
+from ../styles/agent_harbor_palette import ahPalette
+import ct_docking_layout/auto_hide_hover
+from ct_docking_layout/layout_interaction import equalizeContainerCommand
+import headless_app/codetracer_panes
 import headless_app/footer_info
 import headless_app/file_tree_menu   # K19: the Files pane's menu
 from ../viewmodel/host/native_file_tree import wireNativeFileOperations
@@ -153,21 +229,37 @@ import ../viewmodel/viewmodels/[point_list_vm, scratchpad_vm, state_vm,
 import ./terminal_output_leaf
 import ./search_results_leaf   # PLAT-57: Find in Files, drawn natively
 import ./test_results_leaf     # PLAT-53: Test Results, drawn natively
+import ./ci_panel_leaf         # CTFEAT-M4: CI panel, drawn natively
+import ../viewmodel/viewmodels/ci_panel_vm
+import ../viewmodel/host/native_ci_host   # CTFEAT-M4: `ct ci --json` behind it
 import ./problems_leaf         # PLAT-55: Problems, drawn natively
+import ./verification_leaf     # PLAT-63: Verification, drawn natively
+import ../viewmodel/host/native_verification_host   # PLAT-63: its host
 import ./low_level_code_leaf   # PLAT-60: Low Level Code, drawn natively
+import ./visual_replay_leaf   # PLAT-59: the Visual Replay panes, drawn natively
+import ../viewmodel/host/native_visual_replay_host   # PLAT-59: their producer
 import headless_app/low_level_menu   # PLAT-60: its row menu (K59)
+import headless_app/verification_menu   # PLAT-63: its row menu (K65)
+import headless_app/test_results_menu   # CTFEAT-M3: Test Results row menu
 import ./build_output_leaf     # PLAT-56: Build Output, drawn natively
 # PLAT-55: the window's builds (`:build`, the terminal's runner) and the
 # shared reader that fills its Problems pane — PLAT-56's Build Output reads
 # the same `BuildSession`.
-import ../tui/app/build_session
-import ../tui/host/build_runner
-import ../tui/host/build_problems
+import ../headless_app/build_session
+import ../host/build_runner
+import ../host/build_problems
 import ./requests_leaf         # PLAT-58: the Requests pane, drawn natively
 import ../viewmodel/host/native_requests_host   # PLAT-58: its host
+import ./constraints_leaf      # PLAT-62: the Constraints pane, drawn natively
+import ../viewmodel/host/native_constraints_host   # PLAT-62: its host
+import ../viewmodel/viewmodels/constraints_vm
+import headless_app/constraint_menu   # PLAT-62: its row menu (K68)
+import ./shell_leaf            # PLAT-61: the Shell pane, drawn natively
+import ../viewmodel/host/native_shell_host   # PLAT-61: its shell's process
 from isonim/core/async_compat import drainPlatformCallbacks
 import ../viewmodel/host/native_test_host   # PLAT-53: the desktop's host, native producers
 import ./agent_activity_leaf   # PLAT-54: Agent Activity, drawn natively
+import ../viewmodel/host/native_nim_tracer   # Nim's compile-time tracing
 import ../viewmodel/host/native_agent_host   # PLAT-54: its host
 import ../viewmodel/viewmodels/trace_open   # PLAT-54: a test's recording opened
 import ../viewmodel/viewmodels/search_results_vm
@@ -201,16 +293,34 @@ OPTIONS:
                     hover label, exactly as a window draws them — over a
                     detached root, apply `--window-ops`, print that root's
                     render plan and exit 0. No window, no compositor.
+  --follow-agent-harbor
+                    FOR TESTS. CTF-M3, with `--report-window-plan`: follow
+                    the Agent Harbor server the caller names, and only it
+                    (CODETRACER_AGENT_HARBOR_URL, with
+                    CODETRACER_AGENT_HARBOR_API_KEY); never the user's
+                    configuration or the local daemon. With no server named
+                    the run is refused. Without it a plan run contacts no
+                    server; a window follows the one it finds.
   --window-ops=<spec>
                     PLAT-48, with `--report-window-plan`. A comma-separated
                     list of window events, dispatched through the window's
                     OWN pointer and key handlers (in an Edit window a
                     key reaches the editor, which holds the focus):
                       key:<key>[:<mod>+<mod>]   press:<x>:<y>
+                      contextmenu:<x>:<y> (a right-click's second event)
                       move:<x>:<y>              release:<x>:<y>
                     and the same events aimed at a part of the window by
                     name, read off the window's geometry:
                       menu:<title>  control:<id> (the pointer rests on it)
+                      ah:wait:<n>[:<ms>] (CTF-M3: the window's Agent
+                        Harbor source ticked, as its loop ticks it, until
+                        the server lists <n> sessions; needs
+                        --follow-agent-harbor)
+                      ah:item (CTF-M3: the caption bar's Agent Harbor
+                        item pressed; it opens the session list)
+                      divider:<i>[:<d>] (the i-th divider pressed and
+                        released, or dragged d px along its axis first)
+                      menuitem:<label> (an item of the open menu, pressed)
                       label:<pane> (its strip label)  pin:<pane>  unpin
                       drag:<pane>:top (its tab to the top margin)
                       hold:<pane>:<over>[:left|:strip|:outer-right] (its
@@ -290,10 +400,28 @@ OPTIONS:
                     and (PLAT-60) the Low Level Code pane (`<index>` an
                     instruction's index in the listing):
                       lowlevel:show (Alt+1's `view.low-level-code`)
+                      lowlevel:generated-c  lowlevel:disassembly (the View
+                      menu's View Generated C Source / View Disassembly)
                       lowlevel:row:<index>  lowlevel:menu:<index>
                       lowlevel:choose:<label>  lowlevel:sync
                       lowlevel:key:<operation>  lowlevel:caret:<line>
                       lowlevel:wheel:<rows>
+                    and (PLAT-63) the Verification pane (`<line>` a list
+                    line's index):
+                      verify:show (View › Verification)  verify:run
+                      verify:stop  verify:wait[:<ms>]  verify:line:<line>
+                      verify:menu:<line>  verify:choose:<label>
+                      verify:key:<operation>  verify:wheel:<rows>
+                    and (PLAT-62) the Constraints pane (`<row>` a row's
+                    index in the pane's rows):
+                      constraints:show  constraints:wait[:<ms>]
+                      constraints:row:<row>  constraints:menu:<row>
+                      constraints:key:<operation>
+                      constraints:wheel:<rows>  constraints:track:<permille>
+                    and (PLAT-61) the Shell pane (`type:` and `key:` reach
+                    its shell while it has the focus):
+                      shell:show  shell:wait:<text>[:<ms>]
+                      shell:gutter:<action>  shell:wheel:<rows>
                     and (PLAT-69) what an open window's renderer reports:
                       resize:<width>:<height> (the content area resized)
                       chrome:<spec> (its frame changed; `--window-chrome`'s
@@ -343,6 +471,10 @@ OPTIONS:
                     remembered layouts are other files and are not read.
   --reset-layout    PLAT-45. Delete this product's remembered layout and open
                     the shared default arrangement.
+  --no-extensions   Safe mode: start no plugin process (as does
+                    CODETRACER_NO_EXTENSIONS=1). A pane a remembered layout
+                    places from a plugin keeps its slot and says which
+                    extension is not loaded.
   --dock-out=<file> PLAT-45. Write the window's projected dock document.
   --replay-ops=<spec>
                     Advance the recording before the window is drawn.
@@ -500,6 +632,10 @@ type
       ## the field is shared deliberately: `ct` passes one positional and the
       ## mode is what says which it is, exactly as `codetracer-tui` parses
       ## `--edit` into `tckEditProject`.
+    editFile: string
+      ## `pmEdit` only: the file `ct edit <file>` named, relative to the
+      ## project root its folder became (`edit_host.editLaunchTarget`,
+      ## Edit-Mode-Toolbar.md EMT-D34) — shown first. "" for a folder.
     product: ProductMode
       ## **PLAT-16's dimension, carried into a second front-end.**
       ##
@@ -515,6 +651,10 @@ type
       ## detached root, `windowOps` applied, the root's plan printed.
     windowOps: seq[string]
       ## PLAT-48. `--window-ops`: window events for `--report-window-plan`.
+    followAgentHarbor: bool
+      ## CTF-M3, for tests. `--follow-agent-harbor`: a plan run follows the
+      ## Agent Harbor server its caller names (`followAgentHarbor`), and no
+      ## other, so no plan suite contacts a server it did not start.
     width: int
     height: int
     widthGiven, heightGiven: bool
@@ -559,6 +699,9 @@ type
     reviewDataset: string
       ## PLAT-54: `--deepreview=<dataset>` — the review this window opens on
       ## (the desktop's `--deepreview`), entered into the VCS pane.
+    noExtensions: bool
+      ## `--no-extensions` (Extensibility-Model §11.7.6, safe mode): the
+      ## window starts no plugin process.
     keymap: string
       ## PLAT-68: `--keymap=<cua|emacs|vim|kakoune>`, this window only — the
       ## terminal's flag, through the same `sessionKeymap` precedence.
@@ -632,6 +775,8 @@ func parseGpuiCommand*(argv: openArray[string]): GpuiCommand =
       result.reportPlan = true
     elif arg == "--report-window-plan":
       result.reportWindowPlan = true
+    elif arg == "--follow-agent-harbor":
+      result.followAgentHarbor = true
     elif arg.startsWith("--window-ops="):
       let spec = arg["--window-ops=".len .. ^1]
       if spec.len == 0:
@@ -649,13 +794,15 @@ func parseGpuiCommand*(argv: openArray[string]): GpuiCommand =
         # the copy nothing exercised was the wrong one. The op is now driven
         # by `test_plat48_gpui_plan.nim`, so an arm added to one and not the
         # other reddens by name instead of being discovered by hand.
-        if head notin ["key", "press", "move", "release", "menu", "control",
+        if head notin ["key", "press", "contextmenu", "move", "release", "menu", "menuitem", "control",  # ir1-gate: not a key (`--window-ops` op names)
                        "label", "pin", "unpin", "drag", "hold",
                        "hover-label", "wait", "tab", "tab-close",
                        "tab-add", "hwheel", "swheel", "hbar", "click",
                        # M73 (#840), M71 (#838): the plain vertical wheel.
                        "wheel", "vbar",
                        "ctx", "label-menu",
+                       # Layout-Gestures §5.5: a divider pressed or dragged.
+                       "divider",
                        # PLAT-52: the Terminal Output pane's events.
                        "term",
                        # PLAT-51: a list pane's scrollbar scrubber, and
@@ -676,14 +823,25 @@ func parseGpuiCommand*(argv: openArray[string]): GpuiCommand =
                        "build",
                        # PLAT-58: the Requests pane's rows, menus, field.
                        "requests",
+                       # PLAT-59: the Visual Replay panes.
+                       "visual",
                        # PLAT-60: the Low Level Code listing.
                        "lowlevel",
+                       # PLAT-63: the Verification pane.
+                       "verify",
+                       # PLAT-62: the Constraints pane's rows and menu.
+                       "constraints",
+                       # PLAT-61: the Shell pane's shell and gutter.
+                       "shell",
                        # PLAT-69: the window resized, its frame changed.
                        "resize", "chrome",
                        # Build-Output-Pane.md §3.8, §3.9: a pane docked to
                        # the footer; the pointer resting on an editor
                        # character.
-                       "dock", "hover-code"]:
+                       "dock", "hover-code",
+                       # CTF-M3: the window's Agent Harbor source (a run
+                       # with --follow-agent-harbor).
+                       "ah"]:
           return GpuiCommand(kind: gckUsageError,
             message: "codetracer-gpui: --window-ops: unknown event '" & op &
                      "'")
@@ -738,6 +896,8 @@ func parseGpuiCommand*(argv: openArray[string]): GpuiCommand =
       result.reviewSession = arg["--review-session=".len .. ^1]
     elif arg.startsWith("--deepreview="):
       result.reviewDataset = arg["--deepreview=".len .. ^1]
+    elif arg == "--no-extensions":
+      result.noExtensions = true
     elif arg.startsWith("--keymap="):
       let name = arg["--keymap=".len .. ^1]
       let selection = selectKeymap(name, "--keymap")
@@ -928,6 +1088,9 @@ type
 
 var
   openArm: GpuiEditArm = nil
+  gEditorPointer: EditorPointerState
+    ## The editor's click count and the gesture a held press is making
+    ## (Editor-Pane.md MC.1, MC.4).
   gEditorTab = ""
     ## PLAT-49: what the editor's lone tab says — the open file's name, with
     ## " ●" while an Edit buffer is modified (`product_mode.editorTabLabel`,
@@ -952,6 +1115,7 @@ var
     ## leaf of an Edit window or a folder tab draws.
   editViewportRows = 0
   gEditorSurface: EditorSurface
+  gExtensionsVM: ExtensionsPageVM
     ## **The surface the editor pane was last drawn from** (`PLAT35-F3`).
     ## Kept so a horizontal scroll can draw the rows again without rebuilding
     ## the surface from the session — a second derivation of one value is
@@ -1096,11 +1260,17 @@ proc shownWelcome(): NativeWelcome
   ## PLAT-51: forward-declared; defined with the welcome tabs.
 proc drawWelcome(r: GpuiRenderer): GpuiElement
 proc folderShown(): bool
+proc agentHarborTabShown(): bool
+  ## CTF-M3: forward-declared; defined with the welcome tabs.
+proc copyToClipboard(text, what: string)
+  ## Forward-declared for the status bar's copy button and the Agent Harbor
+  ## activity's Copy.
+proc drawAgentHarborTab(r: GpuiRenderer): GpuiElement
 proc welcomeKey(r: GpuiRenderer; key: string; mods: seq[string]): bool
 proc welcomePress(r: GpuiRenderer; x, y: int): bool
 
 var
-  gAutoHide = initAutoHideHover()
+  gAutoHide = initCodeTracerAutoHide()
     ## PLAT-49 part B: the pointer's timing over the auto-hide labels.
   gHoverClockOffsetMs = 0'i64
     ## What `--window-ops`'s `wait:<ms>` advanced the hover clock by.
@@ -1151,7 +1321,11 @@ proc syncTestsTabs()
   ## Test-Results-Pane.md §9: forward-declared; defined with the tests host.
 
 proc drawTestsPane(r: GpuiRenderer)
+proc drawCiPane(r: GpuiRenderer)
 proc drawRequestsPane(r: GpuiRenderer)
+proc drawConstraintsPane(r: GpuiRenderer)
+  ## PLAT-62: forward-declared; defined beside the Requests pane's drawing.
+proc drawShellPane(r: GpuiRenderer)   # PLAT-61
   ## PLAT-58: forward-declared; defined beside Test Results' drawing.
   ## PLAT-53: forward-declared; defined beside Find in Files' drawing.
 proc drawAgentPane(r: GpuiRenderer)
@@ -1159,6 +1333,8 @@ proc drawAgentPane(r: GpuiRenderer)
 proc drawProblemsPane(r: GpuiRenderer)
 proc drawLowLevelPane(r: GpuiRenderer)
   ## PLAT-60: forward-declared; defined beside Problems' drawing.
+proc drawVerificationPane(r: GpuiRenderer)
+  ## PLAT-63: forward-declared; defined beside Problems' drawing.
   ## PLAT-55: forward-declared; defined beside Test Results' drawing.
 proc drawBuildPane(r: GpuiRenderer)
   ## PLAT-56: forward-declared; defined beside Problems' drawing.
@@ -1167,8 +1343,57 @@ proc drawBuildPane(r: GpuiRenderer)
   ## clicks, before `windowPointer`).
 
 proc drawEditorBody(r: GpuiRenderer; pane: GpuiElement;
-                    sticky: seq[tuple[line: int; text: string; top: int]] = @[])
+                    sticky: seq[tuple[line: int; text: string; top: int]] = @[];
+                    firstRowInsetPx = 0)
   ## PLAT-70: forward-declared; defined with the window's editor helpers.
+
+var
+  gEditLowLevel: LowLevelCodeVM = nil
+    ## HSF-E11: the Edit window's Low Level Code listing. An Edit window has
+    ## no replay session, so no session's `LowLevelCodeVM`: this one has no
+    ## store (`createLowLevelCodeVM(nil)`) and holds only the generated C
+    ## View Generated C Source puts in it. Made on that first request.
+  gEditGeneratedCode: GeneratedCodeVM = nil
+    ## HSF-E11: the operation's state for that listing (§8's build, open,
+    ## failed), as a session's `generatedCodeVM` is for a recording's.
+
+proc editArmPath(arm: GpuiEditArm): string
+  ## The absolute path of an edit arm's file; defined with the Edit window's
+  ## files.
+
+var
+  gNimCCompile: NimCCompile = nil
+    ## HSF-E11: Edit mode's `nim c --compileOnly` for View Generated C
+    ## Source (`host/native_nim_c_compiler`), polled on the record tick so
+    ## the window keeps painting while the compiler runs.
+  gNimCCompileAt: tuple[path: string; line: int]
+    ## The file and the caret line the compile in flight was asked for: the
+    ## listing is anchored there when it settles, wherever the caret went.
+  gNimCCompilingText = ""
+    ## What the pane says while that compile runs (its empty listing's
+    ## words, `drawLowLevelPane`).
+
+var
+  gFind: FindVM
+    ## PLAT-70 Part C (Find-And-Incremental-Search.md §3): the editor's
+    ## in-document find session — the shared ViewModel the terminal drives
+    ## too — over the shown file's Debug-mode document (`gDebugDocs`), or the
+    ## folder window's open file (its edit arm, OQ-F7). Its widget is drawn
+    ## over the editor's top right (`drawFindWidget`), its highlights in the
+    ## editor's rows. Declared here, before the edit arm's `redrawEditor`
+    ## reads it.
+
+proc nimCCompileRunning(): bool =
+  not gNimCCompile.isNil and gNimCCompile.running
+
+proc editLowLevelShown(): bool =
+  ## HSF-E11: whether an Edit window's generated-C listing is on screen
+  ## (`syncLowLevelShown` keeps `shown`). Only an Edit window has an open
+  ## arm, and only it makes this listing.
+  not openArm.isNil and not gEditLowLevel.isNil and gEditLowLevel.shown.val
+
+proc gEditorSettings(): EditorSettings
+  ## The window's editor settings (defined with `gEditorPrefs` below).
 
 proc redrawEditor() =
   ## PLAT-44. Redraw the editor pane from the arm's CURRENT document.
@@ -1186,10 +1411,28 @@ proc redrawEditor() =
                 isHeading(nthChild(editPane, 0)): 1 else: 0
   while childCount(editPane) > keep:
     r.removeChild(editPane, nthChild(editPane, childCount(editPane) - 1))
-  gEditorSurface = openArm.surfaceOf(editViewportRows)
+  # OQ-F7: the window's find session, when it is open over this document.
+  if gFind.open and gFind.owner == "editor:" & openArm.path:
+    gEditorSurface = openArm.surfaceOf(editViewportRows, gFind, gEditorSettings())
+  else:
+    gEditorSurface = openArm.surfaceOf(editViewportRows, gEditorSettings())
+  for row in gEditorSurface.rows.mitems:
+    row.hinted = row.line == gEditorPointer.hintLine and row.mark == emNone
+  # HSF-E11: the generated-C listing's cross-reference, both ways, as a
+  # replay's editor has it (PLAT-60). INSTRUCTION -> SOURCE: the line the
+  # listing's selected C row came from, on the cross-reference ground.
+  # SOURCE -> INSTRUCTIONS: the listing drawn again, so the rows the caret's
+  # line compiled to are its linked rows (`syncLowLevelShown` hands it the
+  # caret).
+  if editLowLevelShown():
+    let x = gEditLowLevel.crossRefSource
+    if x.line > 0 and sameSourcePath(x.path, editArmPath(openArm)):
+      gEditorSurface.crossRefLine = x.line
   drawEditorBody(r, editPane)
   noteEditorTab(r, editorTabLabel(openArm.root / openArm.path, openArm.isDirty))
   applyTextFaces(r, editPane)
+  if editLowLevelShown():
+    drawLowLevelPane(r)
 
 proc cancelWindowGesture(): bool
   ## PLAT-47: `Esc` during a layout gesture (defined with the gestures below).
@@ -1201,6 +1444,9 @@ proc leaveFilesField(r: GpuiRenderer)
 
 proc routeWindowKey(r: GpuiRenderer; key: string; mods: seq[string])
   ## PLAT-68: forward-declared; defined with the router below.
+proc showPluginsRecovery(r: GpuiRenderer)
+  ## Extensibility-Model §11.7.6: forward-declared for `windowKey`; defined
+  ## with the plugins' pump.
 proc editKeyInert(name: string): bool
   ## PLAT-68 (Mode-Transitions §8.1): FORWARD-DECLARED; defined with the
   ## router's section beside `routeWindowKey`.
@@ -1209,10 +1455,21 @@ proc editWindowRoutesKey(key: string; mods: seq[string]): bool
   ## PLAT-68 (Mode-Transitions §8.1): FORWARD-DECLARED; defined with the
   ## router's section beside `routeWindowKey`.
 
+proc editDismissalRoutes(key: string; mods: seq[string];
+                         operation: string): bool
+  ## Input-Routing-And-Keymaps §6: FORWARD-DECLARED; defined beside
+  ## `editWindowRoutesKey`.
+
 proc editKey(key: string; mods: seq[string]) =
   ## One key of an EDIT window's editor pane: its `keydown` listener's body,
   ## and what `--window-ops`' `key:` dispatches in an edit window (the editor
   ## holds the focus there).
+  # The capture's sentinel ends the loop whatever the key does here: `F12` is
+  # a replay-only key, which `editKeyInert` takes before the document sees
+  # it, so a check after the key's handling never ran in an Edit window.
+  let sentinel = probeSentinel.len > 0 and key == probeSentinel
+  defer:
+    if sentinel: gpui_quit()
   if openArm.isNil: return
   # K19: the Files pane's name field or Delete question takes the keys
   # while it is open; an open right-click menu closes on `Esc`.
@@ -1221,15 +1478,24 @@ proc editKey(key: string; mods: seq[string]) =
   # Find in Files, which Edit mode docks and which searches the project: its
   # keys (`Ctrl+Shift+F`, the next / previous result) and the omnibox's
   # `:grep` line they open are the window router's, as in a replay window.
+  # OQ-F7: so are the in-document find's — `/` and `?` under Vim and
+  # Kakoune, `Ctrl+F` under CUA, every key while the widget is open, and a
+  # committed search's browsing.
   if editWindowRoutesKey(key, mods):
     return
   # A key that runs an operation only in a replay (`F12`, step out) is inert
   # here AND SAYS SO on the status bar — the router's answer for this window's
   # scope path in Edit mode — instead of reaching the document as nothing.
   if editKeyInert(canonicalKeyOfGpui(key, mods)):
+    if editTrace:
+      # Traced like a key the document handled, so a window lane's record
+      # still lists every key that arrived (the sentinel `F12` is one).
+      stderr.writeLine("edit-key " & key & " -> " &
+                       canonicalKeyOfGpui(key, mods) & " inert 0.0ms")
     return
-  # PLAT-47: `Esc` cancels a layout gesture in flight, and is not typed.
-  if key.toLowerAscii in ["escape", "esc"] and cancelWindowGesture():
+  # PLAT-47: the key the router resolves to `layout.cancel-drag` (`Esc`, or
+  # the user's rebinding) cancels a layout gesture in flight, and is not typed.
+  if editDismissalRoutes(key, mods, "layout.cancel-drag"):
     return
   block:
     let started = epochTime()
@@ -1245,8 +1511,6 @@ proc editKey(key: string; mods: seq[string]) =
       stderr.writeLine("edit-key " & key & " -> " & applied.name & " " &
                        $applied.outcome & " " & formatFloat(handledMs,
                        ffDecimal, 1) & "ms")
-    if probeSentinel.len > 0 and key == probeSentinel:
-      gpui_quit()
 
 proc editKeyHandler(el: GpuiElement): GpuiEventHandler =
   ## The editor pane's `keydown` listener. Built by a separate proc so `el`
@@ -1263,7 +1527,7 @@ proc armEditorPane(r: GpuiRenderer) =
   armedEditPane = editPane
   setFocusable(editPane)
   discard focusElement(editPane)
-  r.addEventListener(editPane, "keydown", editKeyHandler(editPane))
+  r.addEventListener(editPane, "keydown", editKeyHandler(editPane))  # ir1-gate: not a key: the pane's listener, into the router
 
 proc focusEditKeys() =
   ## K19: the Edit window's keys back to its editor's listener — the one
@@ -1285,8 +1549,14 @@ var
   gWindow = WindowId(0)
   gRemember = false
     ## Write a committed rearrangement through to this product's remembered
-    ## layout: a Debug window whose remembered file was readable. Edit mode
-    ## opens its shared default and remembers nothing (PLAT-45).
+    ## DEBUG layout: a Debug window whose remembered file was readable.
+  gRememberEdit = false
+    ## The same for the EDIT arrangement (`gpui-layout-edit.json`,
+    ## Mode-Transitions.md §4b: one store per mode): an Edit window, or a
+    ## folder tab, whose remembered Edit file was readable.
+  gEditWindowShell: GpuiShell = nil
+    ## `ct edit --ui=gpui`'s shell (`runEdit`), whose arrangement is Edit
+    ## mode's.
   gRoot: GpuiElement = nil
   gContainer: GpuiElement = nil
   gTop: GpuiElement = nil
@@ -1310,11 +1580,37 @@ var
   gSearch = initGSearchPane()
   gTests = initGTestsPane()
   gRequests = initGRequestsPane()
+  gConstraintsPane = initGConstraintsPane()
+    ## PLAT-62: the Constraints pane's reading position and a held thumb.
+  gConstraintsVM: ConstraintsVM = nil
+    ## PLAT-62: the WINDOW's Constraints ViewModel, shared by every tab: the
+    ## circuit is the project's (as Test Results' is).
+  gConstraintsHost: NativeConstraintsHost = nil
+    ## PLAT-62: the host that measures the project with `nargo info`.
+  gConstraintsRoot = ""
+    ## PLAT-62: the window's project — its working directory for a replay,
+    ## the Edit window's folder, a folder tab's folder.
+  gConstraintsStarted = false
+    ## PLAT-62: the project has been measured once (the pane was on screen).
     ## PLAT-58: the Requests pane's reading position and a held thumb.
+  gShells: seq[NativeShell] = @[]
+    ## PLAT-61: every session's Shell pane process side (`wireShellOf`), so
+    ## each is pumped and closed with the window.
     ## PLAT-53: the Test Results pane's reading position and selection.
   gTestsVM: TestResultsVM = nil
     ## PLAT-53: the WINDOW's Test Results ViewModel — its project's tests
     ## (`Test-Results-Pane.md` §8.2), shared by every tab of the window.
+  gCiVM: CiPanelVM = nil
+    ## CTFEAT-M4 (CIP-AREQ2/3): narrow-sidebar CodeTracer CI ViewModel.
+  gCiPane: GCiPane = initGCiPane()
+  gCiHost: NativeCiHost = nil
+    ## CTFEAT-M4: the host that runs `ct ci --json …` for `gCiVM`
+    ## (`viewmodel/host/native_ci_host`), created with it.
+  gCiStarted = false
+    ## CTFEAT-M4: the CI pane has been refreshed once (it was on screen).
+  gCiNoSessionTabs = false
+    ## CTFEAT-M4: the Edit window has no session tabs, so a CI trace is not
+    ## opened in it; the status line says where it is.
   gTestsHost: NativeTestHost = nil
     ## PLAT-53: the desktop's host over the native producers
     ## (`viewmodel/host/native_test_host`), installed on `gTestsVM`.
@@ -1329,11 +1625,22 @@ var
     ## replay, the project of the Edit window, a folder tab's folder.
   gProblems: BuildProblems = nil
     ## PLAT-55: the WINDOW's Problems ViewModel and the reader that fills it
-    ## from the window's builds (`tui/host/build_problems`), shared by every
+    ## from the window's builds (`host/build_problems`), shared by every
     ## tab: a build is of the working tree.
   gProblemsPane = initGProblemsPane()
   gLowLevel = initGLowLevelPane()
+  gVisual = GVisualPanes()
+    ## PLAT-59: the Visual Replay panes' held scrubber, the history's
+    ## reading position, the loupe's cursor.
+  gVisualHosts = initTable[int, NativeVisualReplay]()
+    ## PLAT-59: each session's player and client, by the session's address.
     ## PLAT-60: the Low Level Code listing's reading position and a held thumb.
+  gVerification: NativeVerificationHost = nil
+    ## PLAT-63: the WINDOW's Verification ViewModels and the project's Verno
+    ## run (`viewmodel/host/native_verification_host`), shared by every tab,
+    ## as the desktop keeps one pair per window.
+  gVerificationPane = initGVerificationPane()
+    ## PLAT-63: the Verification pane's reading position and a held thumb.
     ## PLAT-55: the Problems pane's reading position and a held scrubber.
   gBuildPane = initGBuildPane()
     ## PLAT-56: the Build Output pane's reading position, horizontal view,
@@ -1342,7 +1649,7 @@ var
     ## PLAT-56: where the footer's build indicator is drawn (empty when none).
   gBuild: RunningBuild = nil
     ## PLAT-55: the window's `:build` in flight, or the last one (the
-    ## terminal's runner, `tui/host/build_runner`).
+    ## terminal's runner, `host/build_runner`).
   gBuildRoot = ""
     ## PLAT-55: where a `:build` runs — the window's project, as for the
     ## terminal's `:build` (the Edit window's folder, a folder tab's, a
@@ -1371,9 +1678,6 @@ var
     ## PLAT-68 (Mode-Transitions §8.1): the status line's note
     ## (`gStatusNote`) is a key's inert-in-this-mode note, which the next key
     ## the router answers takes away.
-  gMaximised = none(PaneKind)
-    ## PLAT-50 (K7): the pane whose container "Maximise container" shows
-    ## alone, until "Minimise container".
   gTracepointsRun = 0
     ## PLAT-50: how many tracepoints the omnibar swept (each its own id).
   gTracepointAt: tuple[path: string, line: int]
@@ -1395,12 +1699,6 @@ var
   gCalltraceLoads = 0
     ## How many call-trace sections the window has read (the first, at open,
     ## included) — reported for the paging test.
-  gFind: FindVM
-    ## PLAT-70 Part C (Find-And-Incremental-Search.md §3): the editor's
-    ## in-document find session — the shared ViewModel the terminal drives
-    ## too — over the shown file's Debug-mode document (`gDebugDocs`). Its
-    ## widget is drawn over the editor's top right (`drawFindWidget`), its
-    ## highlights in the editor's rows.
   gFindBrowsing = false
     ## PLAT-70 Part C: a search committed under Vim or Kakoune is
     ## CodeTracer-TUI.md §4.2's SEARCH mode, browsing — `n` / `N` walk the
@@ -1444,13 +1742,33 @@ var
     ## replay sessions — the Welcome Screen, or an Edit-mode folder.
   gWelcomes: seq[NativeWelcome] = @[]
     ## Each welcome tab's screen (`viewmodels/native_welcome`), parallel to
-    ## `gWelcomeTabs.tabs`.
+    ## `gWelcomeTabs.tabs`; nil for an Agent Harbor session's tab, which has
+    ## none (`alignWelcomes`).
+  gAgentHarbor: AgentHarborWindow = nil
+  gTopInbox: GInboxGroup
+    ## CTF-M7 4b: the caption bar's inbox group as last laid out.
+  gInboxPopoverOpen = false
+    ## CTF-M7 4b: the bell's popover (CTF-P1d step 8 D34) is open, at
+    ## `inboxPopoverRect` under the bell.
+    ## CTF-M3: the Agent Harbor server this window follows, its sessions in
+    ## the caption bar's item and the tabs opened from it; nil when none was
+    ## found (nothing of Agent Harbor is drawn then).
+  gSessionComposers: SessionComposers = newSessionComposers()
+    ## CTF-M13: the composer of each opened Agent Harbor session's tab.
+  gOpenInAgentHarbor: proc(sessionId: string) = nil
+  gOpenInAgentHarborAsked = false
+    ## An approval request's `Open in Agent Harbor` (`heldCardContext`):
+    ## asked of the native platform for a window once, the first time a card
+    ## is drawn.
   gWelcomeLayout: WelcomeLayoutPx
     ## Where the shown Welcome Screen's rows were drawn (the press hit-test).
   gRecentFolders: seq[string] = @[]
   gRecordJob: NativeRecordJob = nil
   gRecordSerial = -1
   gTestJob: NativeRecordJob = nil
+  gNimTracer: NativeNimTracer = nil
+    ## Nim's compile-time tracing (`host/native_nim_tracer`): the trace in
+    ## flight, polled on the record tick (`pollGpuiNimTrace`).
     ## The top bar's run-tests, running (`native_host.startRecordTestJob`).
   gFolderArms = initTable[int, GpuiEditArm]()
     ## A folder tab's editing core (`app/edit_arm`), by the tab's serial.
@@ -1481,8 +1799,57 @@ var
     ## A shell of its own because a pane is in one window of a set at most
     ## (`wpPaneInTwoWindows`), and the editor is in both arrangements.
 
+proc openInAgentHarbor(): proc(sessionId: string) =
+  ## The window's `Open in Agent Harbor` on an approval request handed to
+  ## Agent Harbor: the native platform's for a window (`nsWindow`: the GPUI
+  ## window is a graphical session), offered where the operating system has
+  ## a handler for `agent-harbor://`; nil elsewhere, so the card shows the
+  ## link alone.
+  if not gOpenInAgentHarborAsked:
+    gOpenInAgentHarborAsked = true
+    gOpenInAgentHarbor = windowOpenInAgentHarbor()
+  gOpenInAgentHarbor
+
+proc heldCardContext(): AgentHarborInboxItemContext =
+  ## What the session tab's held card is drawn and measured with.
+  AgentHarborInboxItemContext(onOpenInAgentHarbor: openInAgentHarbor())
+
+var gEditorPrefs = defaultEditorSettings()
+  ## The window's editor settings from the configuration file
+  ## (`loadWordWrap` reads them with word wrap), changed by the menu's editor
+  ## items and `:set` (`editorSettingsChanged`).
+var gEditorConfigFile = ""
+  ## The configuration file `gEditorPrefs` was read from, which a change is
+  ## written back to (`saveEditorSetting`).
+
+proc ensureWordWrap()
+  ## Loads the configuration's editor settings into `gEditorPrefs` (defined
+  ## with word wrap below).
+
+proc gEditorSettings(): EditorSettings =
+  ## The window's editor settings (`viewmodels/editor_settings`): the
+  ## configuration's, with the layout preferences' editor entries over them.
+  ## Loaded from the configuration on first use, so the first document a
+  ## window opens (`ct edit --ui=gpui`'s file) is configured from the user's
+  ## settings, not the defaults.
+  ensureWordWrap()
+  gEditorPrefs.withLayoutSettings(gLayoutSettings)
+
 proc mainShell(): GpuiShell =
   if gMainShell.isNil: gShell else: gMainShell
+
+proc stripEditorTitle(): string =
+  ## CTF-M3 (manager decision D91): in an Edit window, the title of the
+  ## editor's own tab, which starts the strip while an Agent Harbor tab is
+  ## open (`stripTabsOf`'s `editorTitle`), so the editor stays one press
+  ## away: the open file's name, or `Editor` with none. "" in a replay
+  ## window, whose strip has no editor's tab. The strip is drawn and its
+  ## presses resolved (`stripTabAt`) with the same title, so a strip index
+  ## means the same tab in both.
+  if gEditWindowShell.isNil:
+    return ""
+  if openArm.isNil or openArm.path.len == 0: "Editor"
+  else: extractFilename(openArm.path)
 
 proc drawListScrubbers(r: GpuiRenderer)
   ## PLAT-51: forward-declared for the window's redraws.
@@ -1507,6 +1874,12 @@ const
     ## scrolled to is on screen, not clipped below the pane.
 
 proc drawTopBar(r: GpuiRenderer)
+proc currentTopBandPx(): int
+  ## CTF-M3 4e: what the top bar takes above the arrangement now, its rows
+  ## band included (`window_top_bar.topBandPxOf`).
+proc containerHeightPx(): int
+  ## CTF-M3 4e: the arrangement's container height, the top band taken out
+  ## (defined with the viewport's sizing below).
 proc toolAvailable(tool: GToolButton): bool
   ## PLAT-48: the top bar over the window (defined with its handlers below).
 proc handleTopPress(r: GpuiRenderer; x, y: int): bool
@@ -1558,6 +1931,98 @@ proc sayStatus(line: string) =
   gInertNoteShown = false
   traceGesture("status: " & line)
 
+# ---------------------------------------------------------------------------
+# Extensibility-Model §11: the session's plugins (`host/gpui_plugins`)
+# ---------------------------------------------------------------------------
+
+var
+  gPlugins: SessionPlugins = nil
+    ## The window's session's plugin processes; nil before the window opens,
+    ## in a plan or an off-screen frame, and in an Edit window.
+  gPluginMoves = new(seq[string])
+    ## The plugins' relayed debugger moves, as transport control ids, for
+    ## the loop to run as its own (`pumpPluginsWindow`).
+  gPluginsState = ""
+    ## The last status report the gesture trace was given, one line.
+  gPluginsFooter = ""
+    ## And the last footer note.
+  gPluginPanes: PluginPanes = nil
+    ## The plugins' panes as the window acts on them: a focused plugin pane's
+    ## keys sent as `view-event`s (`routePaneKey`), and the editor's plugin
+    ## decorations and markers (`editorPluginMarks`).
+  gPluginMarksTraced = ""
+    ## The last `plugin marks` line the gesture trace was given.
+  gPluginRecoveryKey = false
+    ## The key being handled is the recovery chord's third `Escape`: it is
+    ## delivered as usual but never to a plugin layer (`routeWindowKey`).
+
+proc pluginPanes(): HashSet[string] =
+  ## The contributed panes this window can draw (`leavesFor`'s
+  ## `loadedExtensions`).
+  gPlugins.loadedPanes
+
+proc editorPluginMarks(path: string): seq[EditorPluginMark] =
+  ## §11.4.4: the running plugins' decorations and declared markers for the
+  ## file the editor shows (`gpui_plugins.editorDecorations` /
+  ## `editorMarkers`), as the editor surface carries them; the gesture trace
+  ## is told when they change.
+  if gPluginPanes.isNil or path.len == 0:
+    return
+  # §11.4.5: a shown file the user made writable and edited is reconciled
+  # against its edit timeline; one never edited is at `InitialVersion`.
+  let decorations =
+    if gDebugDocs.hasKey(path) and
+       gDebugDocs[path].timeline.version != InitialVersion:
+      gPluginPanes.editorDecorations(path, gDebugDocs[path].timeline)
+    else:
+      gPluginPanes.editorDecorations(path)
+  for d in decorations:
+    result.add EditorPluginMark(line: d.line, glyph: d.glyph, text: d.text,
+                                plugin: d.plugin, gutter: false)
+  for m in gPluginPanes.editorMarkers(path):
+    result.add EditorPluginMark(line: m.line, glyph: m.glyph, text: m.text,
+                                plugin: m.plugin, gutter: true)
+  var parts: seq[string]
+  for m in result:
+    parts.add (if m.gutter: "marker " else: "decoration ") & $m.line & " " &
+              m.glyph & " " & m.text & " (" & m.plugin & ")"
+  let line = path.extractFilename & ": " & parts.join(" | ")
+  if line != gPluginMarksTraced:
+    gPluginMarksTraced = line
+    traceGesture("plugin marks " & line)
+
+proc footerLineNote(): string =
+  ## A plugin's decoration on the execution line, for the footer.
+  if gPluginPanes.isNil: ""
+  else: gPluginPanes.lineDecorationNote(gEditorSurface.path,
+                                        gEditorSurface.executionLine)
+
+proc pluginView(leaf: GpuiLeaf): ViewNode =
+  ## A contributed leaf's view: the tree its plugin last pushed
+  ## (`Supervisor.renderSurface`, never plugin code); nil for any other leaf.
+  if gPlugins.isNil or leaf.kind != glkContributed: nil
+  else: gPlugins.paneView(leaf.paneId)
+
+proc pluginViews(leafSet: GpuiLeafSet): Table[string, ViewNode] =
+  ## Every contributed leaf's view, for `renderLeaves`.
+  for leaf in leafSet.leaves:
+    if leaf.kind == glkContributed and not gPlugins.isNil:
+      result[leaf.paneId] = pluginView(leaf)
+
+proc tracePluginsState() =
+  ## The gesture trace's reading of the plugins' state, when it changed:
+  ## what a window lane reads to know a plugin started, ran or stopped.
+  if gPlugins.isNil:
+    return
+  let line = gPlugins.stateLine
+  if line != gPluginsState:
+    gPluginsState = line
+    traceGesture("plugins state " & line)
+  let footer = gPlugins.windowFooterNote(gStatusNote, footerLineNote())
+  if footer != gPluginsFooter:
+    gPluginsFooter = footer
+    traceGesture("plugins footer " & footer)
+
 proc committedLayout(): Layout =
   let idx = gShell.windows.indexOf(gWindow)
   gShell.windows.windows[idx].layout
@@ -1595,14 +2060,18 @@ proc applyTextFaces*(r: GpuiRenderer; node: GpuiElement): int {.discardable.} =
   ## exists against — which is why `test_plat35_text_faces.nim` asserts the
   ## number against an independent count of the elements carrying a metric
   ## rather than merely asserting the walk returned.
+  ##
+  ## The subtree is read in one call (`snapshotTree`), and a face is written
+  ## only to an element that does not carry it yet (`setStyleOnce`): this
+  ## runs after every redraw, and a write to an element whose face did not
+  ## move would mark it changed in the shim and cost it its cached plan.
   if node.isNil:
     return 0
-  let family = fontFamilyForMetric(getAttribute(node, TextMetricAttribute))
-  if family.len > 0:
-    r.setStyle(node, "font-family", family)
-    result = 1
-  for i in 0 ..< childCount(node):
-    result += applyTextFaces(r, nthChild(node, i))
+  for n in snapshotTree(node):
+    let family = fontFamilyForMetric(n.attr(TextMetricAttribute))
+    if family.len > 0:
+      r.setStyleOnce(n.id, "font-family", family)
+      inc result
 
 proc editorTopInsetPx(): int =
   ## Where the editor's first drawn row starts below its pane's top. At the
@@ -1903,6 +2372,8 @@ proc drawStrip(r: GpuiRenderer; st: GeomStrip;
       r.setStyle(slot, "flex-direction", "row")
       r.setStyle(slot, "padding-left", $TabPadPx & "px")
       r.setStyle(slot, "white-space", "nowrap")
+      # Measured with `LabelLetterSpacing` (`slotExtentPx`), so drawn with it.
+      r.setStyle(slot, "letter-spacing", LabelLetterSpacingCss)
       r.appendChild(slot, r.createTextNode(sl.label))
     else:
       r.setStyle(slot, "flex-direction", "column")
@@ -2018,6 +2489,20 @@ proc drawOverlay(r: GpuiRenderer) =
   # (a strip row stays the strips' ground, so two strips connect). The
   # default draws nothing: the gaps are the window's own ground, the colour
   # of the desktop's splitters and of the strips.
+  # Pointer-Affordances §3.2: each divider's own element, the shape's owner.
+  for d in gGeom.dividers:
+    if d.rect.w <= 0 or d.rect.h <= 0:
+      continue
+    let zone = r.createElement("div")
+    r.setStyle(zone, "position", "absolute")
+    r.setStyle(zone, "left", $d.rect.x & "px")
+    r.setStyle(zone, "top", $d.rect.y & "px")
+    r.setStyle(zone, "width", $d.rect.w & "px")
+    r.setStyle(zone, "height", $d.rect.h & "px")
+    r.setAttribute(zone, (if d.horizontal: "data-ct-divider-vertical"
+                          else: "data-ct-divider-horizontal"),
+                   d.container & "/" & $d.index)
+    gOverlay.add zone
   if gOpenCmd.subtleDividers:
     for d in gGeom.dividers:
       if not d.horizontal or d.rect.w <= 0 or d.rect.h <= TabStripPx:
@@ -2092,6 +2577,18 @@ proc drawOverlay(r: GpuiRenderer) =
     r.appendChild(gRoot, e)
 
 let geometryOut = getEnv("CODETRACER_GPUI_GEOMETRY_OUT", "")
+var
+  gGeometryInputs = 0
+    ## Pointer and key events handled, for the geometry report: a capture
+    ## waits until the window has handled its input, not for the screen to
+    ## look still.
+  gGeometryKeys = 0
+    ## Key events alone. A capture that sends a key needs to know whether
+    ## THAT key arrived: `gGeometryInputs` also moves for a pointer event
+    ## the compositor delivers late, and under load one did, so the plat47
+    ## capture read a lost Esc as handled and never sent it again (the drag
+    ## it should have ended stayed active).
+  gGeometryPointer = (x: -1, y: -1)
   ## A window lane's instrument: where the window drew every pane, tab and
   ## divider, rewritten after every redraw — so a lane can AIM a pointer
   ## (which tab to press, where a divider is). What a gesture did is read
@@ -2123,9 +2620,17 @@ proc editorVScrollbarGeometry(rect: proc (p: PxRect): JsonNode): JsonNode =
 
 proc unpinButtonRect(): PxRect
 
-proc writeGeometry() =
+var gGeometryChangedAt = -1'i64
+  ## The shim's drawn-frame count when the window's state last CHANGED (a
+  ## `writeGeometry` call from an input, a refresh, a redraw, not from the
+  ## per-frame callback). `frames > changedAt` in the report means a frame
+  ## was drawn after the last change, however late the reader looks.
+
+proc writeGeometry(afterFrame = false) =
   if geometryOut.len == 0:
     return
+  if not afterFrame:
+    gGeometryChangedAt = int64(gpui_frames_drawn())
   proc rect(p: PxRect): JsonNode = %*[p.x, p.y, p.w, p.h]
   var nodes = newJArray()
   for n in gGeom.nodes:
@@ -2149,6 +2654,11 @@ proc writeGeometry() =
       var pins = newJArray()
       for p in n.pins: pins.add rect(p)
       j["pins"] = pins
+      # And each tab's close icon (`layout.close-pane`), the one way an Edit
+      # window removes a pane: its tab menu is a replay window's.
+      var closes = newJArray()
+      for p in n.closes: closes.add rect(p)
+      j["closes"] = closes
     nodes.add j
   var dividers = newJArray()
   for d in gGeom.dividers:
@@ -2182,7 +2692,12 @@ proc writeGeometry() =
     let openDock =
       if gGeom.openDock.isEmpty: newJNull()
       else: %*{"pane": gGeom.openDockPane, "rect": rect(gGeom.openDock)}
-    writeFile(geometryOut, $(%*{"area": rect(gGeom.area),
+    # Written to a sibling file and renamed over the report: since the report
+    # is rewritten after every drawn frame, a capture reading it mid-write
+    # read an empty or partial file (JSONDecodeError at plat47's VCS step,
+    # load loop under generated load). A rename is atomic on one file system.
+    let geometryTmp = geometryOut & ".tmp"
+    writeFile(geometryTmp, $(%*{"area": rect(gGeom.area),
                                 "inner": rect(gGeom.inner), "nodes": nodes,
                                 "dividers": dividers, "strips": strips,
                                 "revealed": revealed, "topBar": top,
@@ -2190,7 +2705,19 @@ proc writeGeometry() =
                                 "openDock": openDock,
                                 "editorVScrollbar":
                                   editorVScrollbarGeometry(rect),
-                                "eventColumns": eventColumns}))
+                                "eventColumns": eventColumns,
+                                # What the window has handled when it wrote
+                                # this: a capture waits on these, since a
+                                # still screen can be one not yet redrawn.
+                                "input": %*{"handled": gGeometryInputs,
+                                            "keys": gGeometryKeys,
+                                            "frames": gpui_frames_drawn(),
+                                            "changedAt": gGeometryChangedAt,
+                                            "pointer": [gGeometryPointer.x,
+                                                        gGeometryPointer.y]},
+                                "gesture": %*{"active": gGestures.active,
+                                              "revealing": gGestures.revealing}}))
+    moveFile(geometryTmp, geometryOut)
   except IOError:
     discard
 
@@ -2203,8 +2730,20 @@ proc footerInfo(): string =
     footerFileInfoText(gSession.getCurrentFile())
   else: ""
 
-proc maximisedLayout(layout: Layout; pane: PaneKind): Layout
-  ## PLAT-50 (K7): forward-declared; defined with the clicks.
+
+var gArrange = initArrangeMode()
+  ## Layout-Gestures §5.3: the arrange mode (`layout_arrange_mode`).
+var gArrangeSession: JsonNode
+  ## The arrangement when the resize sub-mode opened (`saveWindowLayout`):
+  ## `Escape` puts it back, `Enter` keeps what the session did.
+
+proc arrangeEvent(r: GpuiRenderer; ev: ArrangeEvent)
+  ## Forward-declared: a press ends the mode (`windowPointer`).
+
+var gDividerPress: tuple[container: string; index: int; atMs: int64] =
+  ("", -1, 0'i64)
+  ## The last press on a divider: a second one on the same divider within
+  ## the multi-click interval is a double-click (Layout-Gestures §5.5).
 
 proc stripHeading(r: GpuiRenderer; pane: GpuiElement)
   ## Forward-declared for `adoptNewLeaves`.
@@ -2228,7 +2767,7 @@ proc adoptNewLeaves(r: GpuiRenderer) =
   ## draws it.
   if gShell.isNil:
     return
-  let fresh = gShell.leavesFor(gWindow)
+  let fresh = gShell.leavesFor(gWindow, pluginPanes())
   for adopted in fresh.leaves:
     if adopted.paneId.len == 0 or gPanes.hasKey(adopted.paneId):
       continue
@@ -2247,7 +2786,10 @@ proc adoptNewLeaves(r: GpuiRenderer) =
       let vm = searchVM()
       if not vm.isNil:
         leaf.vm = ViewModel(vm)
-    let (node, _) = renderLeaf(r, leaf, gEditorSurface, gEditorViewportPx)
+    # A plugin's pane docked by the omnibar draws its plugin's last view.
+    let (node, _) = renderLeaf(r, leaf, gEditorSurface, gEditorViewportPx,
+                               contributedView = pluginView(leaf),
+                               extensionsVM = gExtensionsVM)
     stripHeading(r, node)
     applyTextFaces(r, node)
     gPanes[leaf.paneId] = node
@@ -2270,6 +2812,20 @@ proc followListViewports(r: GpuiRenderer)
 proc syncEditorViewport(r: GpuiRenderer)
 proc refitEditorRows(r: GpuiRenderer)
 
+const VisualTickMs = 16
+  ## How soon the window's tick comes back while the Visual Replay panes have
+  ## work due (`visualBusy`).
+
+proc pressVisual(r: GpuiRenderer; x, y: int): bool
+  ## PLAT-59: forward-declared; defined beside the Visual Replay host.
+proc pressPixelHistoryMenu(r: GpuiRenderer; x, y: int): bool
+proc moveVisual(r: GpuiRenderer; x, y: int): bool
+proc releaseVisual(r: GpuiRenderer; x, y: int): bool
+proc visualKey(r: GpuiRenderer; key: string; mods: seq[string]): bool
+proc drawVisualPanes(r: GpuiRenderer)
+proc visualBusy(): bool
+proc visualTick() {.cdecl.}
+
 proc drawArrangement(r: GpuiRenderer): bool =
   ## Lay the window out from the layout it should show NOW — the committed
   ## one, or, while a divider is dragged, the committed one with the pending
@@ -2278,14 +2834,14 @@ proc drawArrangement(r: GpuiRenderer): bool =
   ## arrangement was drawn (a refused projection leaves the last one).
   var layout = gGestures.previewLayout(committedLayout(),
                                       gLayoutSettings.liveResize)
-  # PLAT-50 (K7): a maximised container is drawn alone.
-  if gMaximised.isSome:
-    layout = maximisedLayout(layout, gMaximised.get)
+  # Layout-Gestures §6 (PLAT-50 K7): the zoomed region is drawn alone
+  # (`shownLayout`); "Maximise container" is that zoom.
+  layout = shownLayout(layout)
   let projection = projectDock(layout, gShell.viewport)
   if projection.status == dpsRefused:
     return false
   gGeom = windowGeometryOf(layout, projection.state, pendingViewportWidth,
-                           pendingViewportHeight, GpuiTopBandPx,
+                           pendingViewportHeight, currentTopBandPx(),
                            @[($paneEditor, gEditorTab)],
                            footerLeadPx(footerInfo()))
   if gGeom.root < 0:
@@ -2303,12 +2859,17 @@ proc drawArrangement(r: GpuiRenderer): bool =
       r.removeChild(parent, pane)
   if not gTop.isNil:
     r.removeChild(gContainer, gTop)
-  gTop = drawWindowBody(r, (if gGestures.revealing: some(gGestures.reveal.pane)
+  gTop = drawWindowBody(r, (if gGestures.revealing:
+                              some(builtinOf(gGestures.reveal.pane))
                             else: none(PaneKind)))
   # PLAT-51 deliverable 8: A NEW TAB'S WELCOME SCREEN takes the layout's
   # place — the panes belong to a session, and this tab has none yet.
   if not shownWelcome().isNil:
     gTop = drawWelcome(r)
+  elif agentHarborTabShown():
+    # CTF-M3: an Agent Harbor session's tab takes the layout's place too:
+    # it has no recording, so no panes (D88).
+    gTop = drawAgentHarborTab(r)
   r.appendChild(gContainer, gTop)
   # PLAT-52: the Terminal Output pane is laid out from the box it now has.
   drawTerminalPane(r)
@@ -2316,14 +2877,24 @@ proc drawArrangement(r: GpuiRenderer): bool =
   drawSearchPane(r)
   # PLAT-53: and Test Results from its own.
   drawTestsPane(r)
+  # CTFEAT-M4: narrow-sidebar CodeTracer CI panel.
+  drawCiPane(r)
   # PLAT-58: and the Requests pane from the session's.
   drawRequestsPane(r)
+  # PLAT-62: and the Constraints pane from the window's.
+  drawConstraintsPane(r)
+  # PLAT-61: and the Shell pane from the session's.
+  drawShellPane(r)
   # PLAT-54: and Agent Activity from its own.
   drawAgentPane(r)
   # PLAT-55: and Problems from its own.
   drawProblemsPane(r)
+  # PLAT-59: and the Visual Replay panes from the session's.
+  drawVisualPanes(r)
   # PLAT-60: and Low Level Code from the session's.
   drawLowLevelPane(r)
+  # PLAT-63: and Verification from the window's.
+  drawVerificationPane(r)
   # PLAT-56: and Build Output from its own.
   drawBuildPane(r)
   # PLAT-51: and the list panes' scrubbers from theirs.
@@ -2353,10 +2924,17 @@ proc applyGestureCommand(r: GpuiRenderer; cmd: LayoutCommand) =
     traceGesture("refused " & $cmd & ": " & $applied.problem.kind)
     return
   traceGesture("applied " & $cmd)
-  # PLAT-51: a folder tab's Edit arrangement is never this product's
-  # remembered (Debug) layout.
-  if gRemember and (gMainShell.isNil or gShell == gMainShell):
-    let failed = saveGpuiLayoutDocument(gShell.saveWindowLayout(gWindow))
+  # Each mode's arrangement is written to that mode's own file: an Edit
+  # window's and a folder tab's (PLAT-51) to the Edit file, a replay
+  # window's to the Debug file — never one into the other's.
+  let editArrangement = gShell == gEditWindowShell or
+    (not gEditShell.isNil and gShell == gEditShell)
+  let remember =
+    if editArrangement: gRememberEdit
+    else: gRemember and (gMainShell.isNil or gShell == gMainShell)
+  if remember:
+    let failed = saveGpuiLayoutDocument(gShell.saveWindowLayout(gWindow),
+                                        if editArrangement: pmEdit else: pmDebug)
     if failed.len > 0:
       stderr.writeLine("codetracer-gpui: the layout could not be saved: " &
                        failed)
@@ -2413,7 +2991,8 @@ proc syncLeafContext() =
     callTracePaneWidthPx = gGeom.nodes[ct].body.w
     callTracePaneHeightPx = gGeom.nodes[ct].body.h
 
-proc redrawWindowLeaf(r: GpuiRenderer; pane: GpuiElement; leaf: GpuiLeaf) =
+proc redrawWindowLeaf(r: GpuiRenderer; pane: GpuiElement; leaf: GpuiLeaf;
+                      contributedView: ViewNode = nil) =
   ## `leaves.redrawLeafBody` for a pane whose heading the window removed:
   ## that procedure keeps its node's FIRST child as the heading and redraws
   ## the rest, so the old content is cleared first and a stand-in first child
@@ -2426,7 +3005,7 @@ proc redrawWindowLeaf(r: GpuiRenderer; pane: GpuiElement; leaf: GpuiLeaf) =
     r.removeChild(pane, nthChild(pane, childCount(pane) - 1))
   let stand = r.createElement("div")
   r.appendChild(pane, stand)
-  redrawLeafBody(r, pane, leaf)
+  redrawLeafBody(r, pane, leaf, contributedView = contributedView)
   r.removeChild(pane, stand)
   # M71 (#838): the Files and VCS panes' scrollbars were the pane's children
   # too; drawn again over what the leaf now shows.
@@ -2516,66 +3095,70 @@ proc editorCaretMark(): int =
 
 proc drawFindWidget(r: GpuiRenderer; pane: GpuiElement; d: EditingDocument) =
   ## PLAT-70 Part C: GPUI's IN-DOCUMENT FIND WIDGET (Find-And-Incremental-
-  ## Search.md §3.3 step 5), over the editor's top right as VS Code's: the
-  ## field (its caret drawn), the count — `3 of 17`, `no matches` — and the
-  ## Match Case / Match Whole Word toggles, each carrying its state. Drawn
-  ## from the session on every draw of the editor's body.
-  const WidgetPx = 380
-  r.setStyle(pane, "position", "relative")
-  let w = r.createElement("div")
-  r.setAttribute(w, FindWidgetAttribute, "open")
-  r.setAttribute(w, "data-ct-find-field", gFind.field)
-  r.setAttribute(w, "data-ct-find-count", gFind.countText(d))
-  r.setAttribute(w, "data-ct-find-case",
-                 (if d.state.search.options.caseSensitive: "on" else: "off"))
-  r.setAttribute(w, "data-ct-find-word",
-                 (if d.state.search.options.wholeWord: "on" else: "off"))
-  r.setStyle(w, "position", "absolute")
-  r.setStyle(w, "left", $max(0, gEditorViewportPx - WidgetPx) & "px")
-  r.setStyle(w, "top", $EditorTopPadPx & "px")
-  r.setStyle(w, "width", $WidgetPx & "px")
-  r.setStyle(w, "height", "28px")
-  r.setStyle(w, "display", "flex")
-  r.setStyle(w, "align-items", "center")
-  r.setStyle(w, "padding-left", "8px")
-  r.setStyle(w, "background-color",
-             DesignTokenHex[dtColorsUiSurfaceInputDefault][dmDark])
-  r.setStyle(w, "border-color", DesignTokenHex[dtColorsUiBorderSecondary][dmDark])
-  r.setStyle(w, "border-width", "1px")
-  let field = r.createElement("div")
-  r.setStyle(field, "flex-grow", "1")
-  r.setStyle(field, "white-space", "nowrap")
-  r.setStyle(field, "overflow", "hidden")
-  r.setStyle(field, "color", EditorTextColour)
-  let shown = gFind.field[0 ..< gFind.cursor] & "\u2502" &
-              gFind.field[gFind.cursor .. ^1]
-  r.appendChild(field, r.createTextNode(shown))
-  r.appendChild(w, field)
-  let count = r.createElement("div")
-  r.setStyle(count, "padding-left", "8px")
-  r.setStyle(count, "padding-right", "8px")
-  r.setStyle(count, "color",
-             DesignTokenHex[dtColorsUiTextPrimaryCaptionSubtle][dmDark])
-  let text = gFind.countText(d)
-  r.appendChild(count, r.createTextNode(if text.len > 0: text
-                                        else: NoMatchesText))
-  r.appendChild(w, count)
-  for (label, on) in [("Aa", d.state.search.options.caseSensitive),
-                      ("ab", d.state.search.options.wholeWord)]:
-    let t = r.createElement("div")
-    r.setAttribute(t, "data-ct-find-toggle", label)
-    r.setStyle(t, "padding-left", "4px")
-    r.setStyle(t, "padding-right", "4px")
-    r.setStyle(t, "color", EditorTextColour)
-    if on:
-      r.setStyle(t, "background-color",
-                 DesignTokenHex[dtColorsUiSurfaceActionPrimary][dmDark])
-    r.appendChild(t, r.createTextNode(label))
-    r.appendChild(w, t)
-  r.appendChild(pane, w)
+  ## Search.md §3.3 step 5), over the editor's top right as VS Code's — the
+  ## shared drawing (`find_widget_view`), from the session on every draw of
+  ## the editor's body.
+  discard renderFindWidget(r, pane, gFind, d, gEditorViewportPx)
+
+var
+  gWordWrap: WordWrapState
+    ## The window's soft word wrap (codetracer-pm GUI/Editor-Word-Wrap.md):
+    ## the configuration's `editor:` block and the files toggled away from
+    ## it, loaded once (`wordWrapLoaded`).
+  gWordWrapLoaded = false
+
+proc ensureWordWrap() =
+  ## The configuration file the desktop reads (found as it finds it), and in
+  ## a persistent session the toggles remembered in the native state root.
+  if gWordWrapLoaded: return
+  gWordWrapLoaded = true
+  let file = findUserConfigFile(ctConfigDir())
+  let (setting, problems) = wordWrapSettingOfConfigFile(file)
+  for p in problems:
+    stderr.writeLine("codetracer-gpui: " & file & ": " & p)
+  gEditorPrefs = editorSettingsOfConfigFile(file).settings
+  gEditorConfigFile = editorConfigFileToWrite(file, ctConfigDir())
+  let load = loadWordWrapState(setting)
+  gWordWrap = load.state
+  if load.message.len > 0:
+    stderr.writeLine("codetracer-gpui: " & load.message)
+
+proc markWordWrapChecked(on: bool)
+  ## View > Word Wrap's checkmark (defined with the menu below).
+
+proc wordWrapPathOf(surface: EditorSurface): string =
+  ## The file a toggle acts on — the one the editor shows — by its ABSOLUTE
+  ## path, the key the desktop and the terminal write into the remembered
+  ## `word-wrap` document too: an Edit window's project-relative path joined
+  ## with its project folder.
+  let path = surface.path
+  if path.len == 0: return ""
+  if path.isAbsolute: return normalizedPath(path)
+  let base = if not openArm.isNil: openArm.root else: getCurrentDir()
+  normalizedPath(absolutePath(path, base))
+
+proc wrapColumnsNow(): int =
+  ## The code columns a display row holds for the shown file at the pane's
+  ## width now, 0 when it does not wrap.
+  ensureWordWrap()
+  let path = wordWrapPathOf(gEditorSurface)
+  if path.len == 0 or gEditorViewportPx <= EditorGutterPx: 0
+  else: gWordWrap.wrapColumnsFor(path, editorViewCols(gEditorViewportPx))
+
+proc applyWordWrapToDocuments(cols: int) =
+  ## The edited (or Debug-mode) document of the shown file moves over the
+  ## rows the editor draws: its display motions and its paging read them.
+  let path = gEditorSurface.path
+  if not openArm.isNil and gEditorSurface.productMode == pmEdit:
+    if openArm.doc.settings.wrapColumn != cols:
+      openArm.doc.settings = wrapSettingsFor(cols, openArm.doc.settings.policy)
+  if gDebugDocs.hasKey(path) and gDebugDocs[path].settings.wrapColumn != cols:
+    gDebugDocs[path].settings = wrapSettingsFor(cols,
+                                                gDebugDocs[path].settings.policy)
 
 proc drawEditorBody(r: GpuiRenderer; pane: GpuiElement;
-                    sticky: seq[tuple[line: int; text: string; top: int]] = @[]) =
+                    sticky: seq[tuple[line: int; text: string; top: int]] = @[];
+                    firstRowInsetPx = 0) =
   ## The editor's rows and bar from `gEditorSurface`, at the window's width
   ## and the followed horizontal view — every draw of the editor's body.
   followEditorView()
@@ -2596,13 +3179,26 @@ proc drawEditorBody(r: GpuiRenderer; pane: GpuiElement;
         for row in rows:
           if row.line == line: return row.text
         "")
+  gEditorSurface.pluginMarks = editorPluginMarks(gEditorSurface.path)
+  # Soft word wrap: the rows the editor draws, its documents' motions and
+  # View > Word Wrap's checkmark, for the shown file.
+  editorWrapColumns = wrapColumnsNow()
+  if editorWrapColumns > 0:
+    # A wrapped line does not overflow: nothing is scrolled sideways.
+    gEditorView.leftCol = 0
+  applyWordWrapToDocuments(editorWrapColumns)
+  markWordWrapChecked(editorWrapColumns > 0)
   discard renderEditor(r, pane, sourcePaneView(GpuiMedium).root,
                        gEditorSurface, gEditorViewportPx, gEditorView.leftCol,
                        gEditorView.contentCols, editorCaretMark(),
-                       gLayoutSettings.overflowMarkers, sticky)
-  if gFind.open and gFind.owner == "editor:" & gEditorSurface.path and
-     gDebugDocs.hasKey(gEditorSurface.path):
-    drawFindWidget(r, pane, gDebugDocs[gEditorSurface.path])
+                       gLayoutSettings.overflowMarkers, sticky,
+                       firstRowInsetPx)
+  if gFind.open and gFind.owner == "editor:" & gEditorSurface.path:
+    # OQ-F7: the folder window's widget over its arm's document.
+    if not openArm.isNil and gEditorSurface.productMode == pmEdit:
+      drawFindWidget(r, pane, openArm.doc)
+    elif gDebugDocs.hasKey(gEditorSurface.path):
+      drawFindWidget(r, pane, gDebugDocs[gEditorSurface.path])
   # The editor is redrawn on its own (the hover that shows its scrollbars, a
   # scroll), without the arrangement's redraw that writes the geometry: write
   # it here too, so the scrubber it reports is the one just drawn.
@@ -2625,6 +3221,57 @@ proc redrawEditorRows(r: GpuiRenderer) =
     r.removeChild(pane, nthChild(pane, childCount(pane) - 1))
   drawEditorBody(r, pane)
   applyTextFaces(r, pane)
+
+proc toggleWordWrap(r: GpuiRenderer) =
+  ## `editor.toggle-word-wrap` — `Alt+Z` under CUA, View > Word Wrap, the
+  ## omnibox's View: Toggle Word Wrap: the shown file's wrap flipped,
+  ## remembered when the configuration says so, the editor drawn again.
+  ensureWordWrap()
+  let path = wordWrapPathOf(gEditorSurface)
+  if path.len == 0:
+    traceGesture("word wrap: there is no file in the editor")
+    return
+  let mode = gWordWrap.toggle(path)
+  let saved = saveWordWrapState(gWordWrap)
+  traceGesture("word wrap " & $mode & " " & path &
+               (if saved.len > 0: " (" & saved & ")" else: ""))
+  if not openArm.isNil and gEditorSurface.productMode == pmEdit:
+    redrawEditor()
+  else:
+    redrawEditorRows(r)
+  markWordWrapChecked(mode.wraps)
+
+proc syncEditorMenuChecks()
+  ## The editor settings' menu ticks (defined with the menu below).
+
+proc editorSettingsChanged(r: GpuiRenderer;
+                           outcomes: openArray[EditorSetOutcome]) =
+  ## The editor settings changed (a menu item, `:set`): every open document
+  ## takes them (`configureDocument`: a new tab size re-measures it), the
+  ## menu re-ticks, each changed key is persisted, the editor is drawn
+  ## again.
+  let s = gEditorSettings()
+  for _, d in gDebugDocs.mpairs:
+    s.configureDocument(d)
+  for _, arm in gFolderArms.mpairs:
+    if not arm.isNil: s.configureDocument(arm.doc)
+  for _, arm in gEditArms.mpairs:
+    # The Edit-mode files opened earlier, which switching back reuses.
+    if not arm.isNil: s.configureDocument(arm.doc)
+  if not openArm.isNil: s.configureDocument(openArm.doc)
+  syncEditorMenuChecks()
+  var note = describe(outcomes)
+  for o in outcomes:
+    if o.ok and o.key.len > 0:
+      let failure = saveEditorSetting(gEditorConfigFile, o.key, o.value)
+      if failure.len > 0:
+        note.add " (" & failure & ")"
+        break
+  traceGesture(note)
+  if not openArm.isNil and gEditorSurface.productMode == pmEdit:
+    redrawEditor()
+  else:
+    redrawEditorRows(r)
 
 proc recordedLines(path: string): tuple[lines: seq[string], detail: string] =
   ## The whole of `path` as the recording holds it, read through the source
@@ -2655,6 +3302,7 @@ proc debugDocumentFor(path: string; executionLine: int): bool =
     return false
   var d = initEditingDocument(path, read.lines.join("\n") & "\n",
                               gRouter.base, delivery = GpuiDelivery)
+  gEditorSettings().configureDocument(d)
   d.setReadOnly(true)
   d.moveCaretTo(max(1, executionLine) - 1, 0)
   gDebugDocs[path] = d
@@ -2677,12 +3325,17 @@ proc withDebugDocument(surface: EditorSurface): EditorSurface =
               else: surface.viewportTop
     result = editorSurfaceForDocument(
       d, GpuiMedium, mutableHere = true,
-      viewportTop = followedViewportTop(max(1, top), d.caretLine, rows),
-      viewportHeight = rows)
+      viewportTop = followedViewportTop(max(1, top), d.caretLine, rows,
+                                        gEditorSettings().scrollMarginOf),
+      viewportHeight = rows, display = gEditorSettings())
   else:
     result.caretLine = d.caretLine
     result.caretColumn = d.caretColumn + 1
+    result.applyDisplay(d, gEditorSettings())
   result.selection = d.selectionCells
+  result.extraCarets = d.secondaryCarets
+  for row in result.rows.mitems:
+    row.hinted = row.line == gEditorPointer.hintLine
   # PLAT-60: the Low Level Code listing's cross-reference — the line its
   # selected instruction came from — while the listing is shown.
   if not gSession.isNil and not gSession.session.lowLevelCodeVM.isNil and
@@ -2825,6 +3478,18 @@ proc pressEditorVBar(r: GpuiRenderer; x, y: int): bool
 proc scrubEditorVBar(r: GpuiRenderer; y: int; click: bool)
   ## M73: FORWARD-DECLARED for `windowPointer`; defined with the scroll above.
 
+var gPressGesture = "Click"
+  ## The gesture a press on a call row was made with, modifiers and all.
+
+proc runElementGesture(r: GpuiRenderer; gesture: string; pane: PaneKind;
+                       kind: ElementKind; target: ContextTarget;
+                       menu = ContextMenuModel(); x = 0; y = 0;
+                       scope = ""): bool {.discardable.}
+proc pressElement(r: GpuiRenderer; pane: PaneKind; kind: ElementKind;
+                  operation: string; target: ContextTarget;
+                  gesture = "Click"; x = 0; y = 0; scope = ""): bool
+  ## PLAT-64: forward-declared; defined beside `runElementGesture`.
+
 proc clickCalltrace(r: GpuiRenderer; x, y: int): bool =
   ## PLAT-49 part B: a press on the call trace's body. On a row: go to that
   ## call (`ct/calltrace-jump`, the desktop's click) and redraw the window
@@ -2853,21 +3518,13 @@ proc clickCalltrace(r: GpuiRenderer; x, y: int): bool =
   let local = row.index - store.calltrace.startLineIndex.val
   if local < 0 or local >= store.calltrace.lines.val.len.int64:
     return false
-  if row.toggle != crtLeaf and x >= toggleX and x < toggleX + 14:
-    traceGesture("calltrace toggle #" & $row.index)
-    let why = gSession.toggleCallChildren(row.index)
-    if why.len > 0:
-      traceGesture("calltrace toggle failed: " & why)
-    redrawCalltrace(r)
-    return true
-  traceGesture("calltrace jump #" & $row.index)
-  vm.selectEntry(some(row.index))
-  let why = gSession.jumpToCall(row.index)
-  if why.len > 0:
-    traceGesture("calltrace jump failed: " & why)
-    return true
-  refreshReplayWindow(r)
-  true
+  # `gPressGesture` is the press's own modifiers when a row listener heard it
+  # first (the row's listener runs before the root's that calls this).
+  let gesture = gPressGesture
+  gPressGesture = "Click"
+  let onToggle = row.toggle != crtLeaf and x >= toggleX and x < toggleX + 14
+  runElementGesture(r, gesture, paneCalltrace, (if onToggle: ekToggle else: ekRow),
+                    ContextTarget(pane: paneCalltrace, index: row.index))
 
 proc handlePopoverPress(r: GpuiRenderer; kind: GpuiEventKind;
                         x, y: int): bool
@@ -2883,6 +3540,10 @@ proc runContextAction(r: GpuiRenderer; action: ContextAction;
 
 proc openContextMenuAt(r: GpuiRenderer; menu: ContextMenuModel; x, y: int)
   ## PLAT-50: forward-declared for the dock labels' right-click menu.
+proc toggleOverflowMenu(r: GpuiRenderer)
+  ## CTF-M3 4e: the caption strip's `+N` menu, opened or closed (defined with
+  ## the context menu's handlers below).
+
 
 # ---------------------------------------------------------------------------
 # PLAT-52: the Terminal Output pane — drawn natively from the shared model,
@@ -3043,7 +3704,9 @@ proc pressTerminalOutput(r: GpuiRenderer; x, y: int): bool =
     traceGesture("terminal view " & $vm.view.val)
     drawTerminalPane(r)
   of ghWrite:
-    return terminalJump(r, hit.write)
+    return pressElement(r, paneTerminalOutput, ekRow, "",
+                        ContextTarget(pane: paneTerminalOutput,
+                                      index: int64(hit.write)))
   of ghLineTrack:
     scrubTerminalLines(r, y, click = true)
   of ghLineThumb:
@@ -3090,29 +3753,13 @@ proc releaseTerminal(r: GpuiRenderer; x, y: int) =
       vm.cancelScrub()
     drawTerminalPane(r)
 
-proc terminalKey(r: GpuiRenderer; key: string): bool =
-  ## The pane's keys while it has the pointer's focus: in the SCREEN view
-  ## Left / Right step a write back / forward (Terminal-Output-Pane §3's
-  ## step-by-write keys); `v` toggles lines / screen. In the LINE view the
-  ## arrows are the view's (PLAT-70, Horizontal-Overflow.md §4.4:
-  ## `view.scroll-left` / `-right`, through the router).
-  let vm = terminalVM()
-  if vm.isNil or not gTerminal.focused:
-    return false
-  case key.toLowerAscii
-  of "left", "arrowleft", "right", "arrowright":
-    if not vm.screenShown:
-      return false
-    let delta = if key.toLowerAscii in ["left", "arrowleft"]: -1 else: 1
-    let target = vm.stepTarget(delta)
-    if target >= 0:
-      discard terminalJump(r, target)
-    true
-  of "v":
-    vm.toggleView()
-    drawTerminalPane(r)
-    true
-  else: false
+proc stepTerminalWrite(r: GpuiRenderer; delta: int) =
+  ## `view.scroll-left` / `-right` in the SCREEN view step a write back /
+  ## forward (Terminal-Output-Pane §3's step-by-write keys). In the LINE view
+  ## those operations scroll it sideways (Horizontal-Overflow.md §4.4).
+  let target = terminalVM().stepTarget(delta)
+  if target >= 0:
+    discard terminalJump(r, target)
 
 # ---------------------------------------------------------------------------
 # PLAT-57: Find in Files, drawn natively (`search_results_leaf`)
@@ -3232,8 +3879,9 @@ proc drawBuildPane(r: GpuiRenderer) =
     applyTextFaces(r, pane)
 
 proc lowLevelVM(): LowLevelCodeVM =
-  ## PLAT-60: the shown session's `LowLevelCodeVM`.
-  if gSession.isNil: nil else: gSession.session.lowLevelCodeVM
+  ## PLAT-60: the shown session's `LowLevelCodeVM` — in an Edit window
+  ## (HSF-E11), the window's own generated-C listing, or nil before one.
+  if gSession.isNil: gEditLowLevel else: gSession.session.lowLevelCodeVM
 
 proc lowLevelBody(): PxRect =
   ## PLAT-60: the Low Level Code pane's body in window pixels — the visible
@@ -3257,9 +3905,17 @@ proc syncLowLevelShown(): bool =
   let shown = lowLevelBody().w > 0
   result = shown and not vm.shown.val
   vm.setShown(shown)
-  if shown and gDebugDocs.hasKey(gEditorSurface.path):
+  if shown and gSession.isNil and not openArm.isNil:
+    # HSF-E11: an Edit window's caret is its open arm's.
+    vm.setSourceCursor(editArmPath(openArm), caretLine(openArm.doc))
+  elif shown and gDebugDocs.hasKey(gEditorSurface.path):
     vm.setSourceCursor(gEditorSurface.path,
                        gDebugDocs[gEditorSurface.path].caretLine)
+
+var gLowLevelReveal = -1
+  ## A row to bring into view once the pane has a body: an operation that
+  ## fills a pane the layout has only just placed (`showGeneratedC`) runs
+  ## before the draw that gives the pane its geometry.
 
 proc drawLowLevelPane(r: GpuiRenderer) =
   ## PLAT-60: draw the Low Level Code pane from the session's ViewModel,
@@ -3269,9 +3925,94 @@ proc drawLowLevelPane(r: GpuiRenderer) =
   let vm = lowLevelVM()
   if pane.isNil or vm.isNil:
     return
-  if syncLowLevelShown():
+  # A session's listing is the engine's, asked for once the pane is on
+  # screen; an Edit window's (HSF-E11) is already in its ViewModel.
+  if syncLowLevelShown() and not gSession.isNil:
     discard gSession.loadStopPanes()
-  if drawLowLevelCode(r, pane, vm, gLowLevel, lowLevelBody()):
+  if gLowLevelReveal >= 0 and lowLevelBody().w > 0:
+    gLowLevel.revealIndex(vm, lowLevelBody(), gLowLevelReveal)
+    gLowLevelReveal = -1
+  # HSF-E11: an Edit-mode listing on its way says so as the listing's own
+  # words, not as an error.
+  let pending = if gSession.isNil and nimCCompileRunning(): gNimCCompilingText
+                else: ""
+  if drawLowLevelCode(r, pane, vm, gLowLevel, lowLevelBody(), pending):
+    applyTextFaces(r, pane)
+
+proc verificationRoot(): string =
+  ## PLAT-63: the window's project — the folder of a folder tab or the Edit
+  ## window, a replay's working directory (Test Results' §8.2 root).
+  if gTestsRoot.len > 0: gTestsRoot else: getCurrentDir()
+
+# The open checkout's project definitions, per session: the Variables pane
+# renders through its visualisers as the terminal's does
+# (`project_definitions_host`, front-end-agnostic).
+var gDefinitions: Table[int, SessionDefinitions]
+var gDefinitionsTier: tuple[session: int, tick: uint64, loads: int,
+                            rows: int, tier: seq[Visualiser]] =
+  (0, 0'u64, -1, -1, @[])
+
+proc definitionsOf(s: HeadlessDebugSession): SessionDefinitions =
+  ## `s`'s definitions, read from the window's project the first time the
+  ## pane asks — and, for a checkout that carries a `.codetracer/`, the
+  ## recorded program's own visualiser function, which outranks them.
+  let key = cast[int](s)
+  if key notin gDefinitions:
+    let sd = openSessionDefinitions(verificationRoot(), [s.getCurrentFile()])
+    if sd.defs.present:
+      sd.inProgram = s.loadInProgramVisualiser()
+    gDefinitions[key] = sd
+  gDefinitions[key]
+
+proc visualisersOnScreen(vm: StateVM): seq[Visualiser] =
+  ## The checkout's visualiser tier for the values the pane shows now. The
+  ## project's executable visualiser (once granted) runs over those values,
+  ## so the answer is kept until the stop, the definitions or the rows move.
+  if gSession.isNil or vm.isNil or vm != gSession.session.stateVM:
+    return stateVisualisers
+  let sd = definitionsOf(gSession)
+  let key = cast[int](gSession)
+  let tick = gSession.getCurrentRRTicks()
+  let rows = vm.currentVariables.val.len
+  if gDefinitionsTier.session != key or gDefinitionsTier.tick != tick or
+     gDefinitionsTier.loads != sd.loads or gDefinitionsTier.rows != rows:
+    gDefinitionsTier = (key, tick, sd.loads, rows,
+      sd.visualisersFor(valuesOnScreen(vm.currentVariables.val)))
+  gDefinitionsTier.tier
+
+proc installVerification() =
+  ## PLAT-63: the window's Verification host, reading the project's
+  ## declared Verno action.
+  if gVerification.isNil:
+    gVerification = newNativeVerificationHost()
+  if not gVerification.running:
+    gVerification.refresh(verificationRoot())
+
+proc verificationBody(): PxRect =
+  ## PLAT-63: the Verification pane's body in window pixels — revealed,
+  ## docked open, or the visible tab of a box — or a zero rectangle.
+  if gGestures.revealing and gGestures.reveal.pane == paneVerification:
+    return dockedBodyOf(gGeom.revealRectOf(gGestures.reveal.edge))
+  if not gGeom.openDock.isEmpty and gGeom.openDockPane == $paneVerification:
+    return dockedBodyOf(gGeom.openDock)
+  let i = gGeom.tabsNodeOfPane($paneVerification)
+  if i < 0:
+    return PxRect()
+  let n = gGeom.nodes[i]
+  if n.panes.len > 0 and n.active >= 0 and n.active < n.panes.len and
+     n.panes[n.active] != $paneVerification:
+    return PxRect()
+  n.body
+
+proc drawVerificationPane(r: GpuiRenderer) =
+  ## PLAT-63: draw Verification from the window's ViewModel, natively,
+  ## replacing whatever the leaf held.
+  let pane = gPanes.getOrDefault($paneVerification)
+  if pane.isNil:
+    return
+  installVerification()
+  if drawVerification(r, pane, gVerification.vm, gVerification.session,
+                      gVerificationPane, verificationBody()):
     applyTextFaces(r, pane)
 
 proc drawProblemsPane(r: GpuiRenderer) =
@@ -3303,6 +4044,46 @@ proc requestsBody(): PxRect =
     return PxRect()
   n.body
 
+proc armRecordTick()
+  ## Forward-declared; defined with the shim's tick below.
+
+proc constraintsBody(): PxRect =
+  ## PLAT-62: the Constraints pane's body in window pixels — revealed, docked
+  ## open, or the visible tab of a box — or a zero rectangle.
+  if gGestures.revealing and gGestures.reveal.pane == paneConstraints:
+    return dockedBodyOf(gGeom.revealRectOf(gGestures.reveal.edge))
+  if not gGeom.openDock.isEmpty and gGeom.openDockPane == $paneConstraints:
+    return dockedBodyOf(gGeom.openDock)
+  let i = gGeom.tabsNodeOfPane($paneConstraints)
+  if i < 0:
+    return PxRect()
+  let n = gGeom.nodes[i]
+  if n.panes.len > 0 and n.active >= 0 and n.active < n.panes.len and
+     n.panes[n.active] != $paneConstraints:
+    return PxRect()
+  n.body
+
+proc drawConstraintsPane(r: GpuiRenderer) =
+  ## PLAT-62: draw the Constraints pane from the window's ViewModel,
+  ## natively, replacing whatever the leaf held. The project is measured the
+  ## first time the pane is on screen (Debug mode places it nowhere by
+  ## default), and again when it is re-rooted or a source is saved.
+  let pane = gPanes.getOrDefault($paneConstraints)
+  if pane.isNil or gConstraintsVM.isNil:
+    return
+  let body = constraintsBody()
+  if body.w > 0 and not gConstraintsHost.isNil:
+    if not gConstraintsStarted:
+      gConstraintsStarted = true
+      if gConstraintsHost.refresh(force = true):
+        traceGesture("constraints: measuring " & gConstraintsRoot)
+      armRecordTick()
+    elif gConstraintsHost.watch():
+      traceGesture("constraints: measuring again")
+      armRecordTick()
+  if drawConstraints(r, pane, gConstraintsVM, gConstraintsPane, body):
+    applyTextFaces(r, pane)
+
 proc drawRequestsPane(r: GpuiRenderer) =
   ## PLAT-58: draw the Requests pane from the session's ViewModel, natively,
   ## replacing whatever the leaf held — after reporting the rows it shows, so
@@ -3323,6 +4104,125 @@ proc drawRequestsPane(r: GpuiRenderer) =
     if rows > 0 and (shown.rows != rows or shown.firstRow != top):
       gSession.showRequestWindow(rows, top)
   if drawRequests(r, pane, vm, gRequests, body):
+    applyTextFaces(r, pane)
+
+proc shellVM(): ShellVM =
+  ## PLAT-61: the shown session's `ShellVM`.
+  if gSession.isNil or gSession.session.isNil: nil
+  else: gSession.session.shellVM
+
+proc shellBody(): PxRect =
+  ## PLAT-61: the Shell pane's body in window pixels — revealed, docked open,
+  ## or the visible tab of a box — or a zero rectangle.
+  if gGestures.revealing and gGestures.reveal.pane == paneShell:
+    return dockedBodyOf(gGeom.revealRectOf(gGestures.reveal.edge))
+  if not gGeom.openDock.isEmpty and gGeom.openDockPane == $paneShell:
+    return dockedBodyOf(gGeom.openDock)
+  let i = gGeom.tabsNodeOfPane($paneShell)
+  if i < 0:
+    return PxRect()
+  let n = gGeom.nodes[i]
+  if n.panes.len > 0 and n.active >= 0 and n.active < n.panes.len and
+     n.panes[n.active] != $paneShell:
+    return PxRect()
+  n.body
+
+proc drawShellPane(r: GpuiRenderer) =
+  ## PLAT-61: draw the Shell pane from the session's ViewModel, natively —
+  ## after starting its shell at the pane's size, or resizing it to the pane
+  ## (CodeTracer-Shell.md §7.2: it runs at the size the pane shows).
+  let pane = gPanes.getOrDefault($paneShell)
+  let vm = shellVM()
+  if pane.isNil or vm.isNil:
+    return
+  let body = shellBody()
+  if body.w > 0 and body.h > 0:
+    let lay = shellLayout(body)
+    if vm.state.val == sssIdle:
+      vm.startShell(lay.cols, lay.rows)
+      traceGesture("shell: started " & $lay.cols & "x" & $lay.rows & " " &
+                   vm.statusWords)
+    elif vm.state.val == sssRunning:
+      vm.resizeShell(lay.cols, lay.rows)
+  if drawShell(r, pane, vm, body):
+    applyTextFaces(r, pane)
+
+proc pumpShellWindow(r: GpuiRenderer; timeoutMs = 0): bool =
+  ## PLAT-61: what every session's shell wrote and reported since the last
+  ## pump, into its model; the shown one drawn again when it changed.
+  for n in gShells:
+    if n.pumpShell(timeoutMs) and not n.vm.isNil and n.vm == shellVM():
+      result = true
+  if result:
+    drawShellPane(r)
+
+proc shellLive(): bool =
+  ## A shell is running in some session: its output is pumped on the tick.
+  for n in gShells:
+    if not n.vm.isNil and n.vm.state.val == sssRunning:
+      return true
+  false
+
+proc shellKey(r: GpuiRenderer; key: string; mods: seq[string]): bool =
+  ## PLAT-61 (CodeTracer-Shell.md §7.5): a key while the Shell pane has the
+  ## focus and its shell runs — to the shell, as the model encodes it; the
+  ## prefix arms; after it the key is CodeTracer's (false: the router runs
+  ## it). Text with no key name (a character no keymap spells) is typed as
+  ## it is.
+  let vm = shellVM()
+  if vm.isNil or gFocusPane != $paneShell or vm.state.val != sssRunning:
+    return false
+  let name = canonicalKeyOfGpui(key, mods)
+  if name.len == 0:
+    if key.runeLen == 1 and "ctrl" notin mods and "alt" notin mods:
+      vm.sendInput(key)
+    else:
+      return false
+  else:
+    let route = vm.pressKey(shellKeyOfChord(name))
+    if route.kind == skrApp:
+      traceGesture("shell: " & name & " to CodeTracer")
+      return false
+    if route.kind == skrConsumed:
+      traceGesture("shell: prefix armed")
+  discard pumpShellWindow(r, 0)
+  drawShellPane(r)
+  true
+
+proc ciBody(): PxRect =
+  ## CTFEAT-M4: CI pane body in window pixels — revealed, docked open, or active tab.
+  if gGestures.revealing and gGestures.reveal.pane == paneCi:
+    return dockedBodyOf(gGeom.revealRectOf(gGestures.reveal.edge))
+  if not gGeom.openDock.isEmpty and gGeom.openDockPane == $paneCi:
+    return dockedBodyOf(gGeom.openDock)
+  let i = gGeom.tabsNodeOfPane($paneCi)
+  if i < 0:
+    return PxRect()
+  let n = gGeom.nodes[i]
+  if n.panes.len > 0 and n.active >= 0 and n.active < n.panes.len and
+     n.panes[n.active] != $paneCi:
+    return PxRect()
+  n.body
+
+proc installCiHost()
+  ## CTFEAT-M4: forward-declared; defined beside the Test Results host.
+
+proc drawCiPane(r: GpuiRenderer) =
+  ## CTFEAT-M4: draw the CI pane from the window's ViewModel. The runs are
+  ## read (`ct ci whoami`, then `ct ci runs`) the first time the pane is on
+  ## screen, as the Constraints pane measures its project.
+  let pane = gPanes.getOrDefault($paneCi)
+  if pane.isNil:
+    return
+  if gCiVM.isNil:
+    installCiHost()
+  let body = ciBody()
+  if body.w > 0 and not gCiHost.isNil and not gCiStarted:
+    gCiStarted = true
+    traceGesture("ci: refreshing")
+    gCiHost.refresh()
+    armRecordTick()
+  if drawCiPanel(r, pane, gCiVM, gCiPane, body):
     applyTextFaces(r, pane)
 
 proc drawTestsPane(r: GpuiRenderer) =
@@ -3423,14 +4323,21 @@ proc agentLive(): bool =
       return true
 
 proc pressSearch(r: GpuiRenderer; x, y: int): bool
-proc pressTests(r: GpuiRenderer; x, y: int): bool
+proc pressTests(r: GpuiRenderer; x, y: int; right = false): bool
 proc pressRequests(r: GpuiRenderer; x, y: int; right = false): bool
+proc pressConstraints(r: GpuiRenderer; x, y: int; right = false): bool
+  ## PLAT-62: forward-declared; defined beside the Constraints pane's host.
   ## PLAT-58: forward-declared; defined beside the Requests pane's host.
   ## PLAT-53: forward-declared; defined beside the Test Results host.
+proc pressCi(r: GpuiRenderer; x, y: int): bool
+  ## CTFEAT-M4: forward-declared; defined beside the Constraints pane's keys.
 proc pressAgent(r: GpuiRenderer; x, y: int): bool
 proc runAgentPrompt(r: GpuiRenderer; text: string)
 proc pressProblems(r: GpuiRenderer; x, y: int): bool
 proc pressLowLevel(r: GpuiRenderer; x, y: int; right = false): bool
+proc pressVerification(r: GpuiRenderer; x, y: int; right = false): bool
+  ## PLAT-63: forward-declared; defined beside the Low Level Code host.
+proc verificationKey(r: GpuiRenderer; operation: string): bool
   ## PLAT-60: forward-declared; defined beside the Low Level Code host.
 proc lowLevelKey(r: GpuiRenderer; operation: string): bool
 proc lowLevelStep(r: GpuiRenderer; operation: string): bool
@@ -3450,6 +4357,15 @@ proc stepSearchResult(r: GpuiRenderer; delta: int)
 proc wireSearch(s: HeadlessDebugSession)
 proc wireRequestsOf(s: HeadlessDebugSession)
 proc pumpRequestsWindow(r: GpuiRenderer): bool
+proc wireShellOf(s: HeadlessDebugSession)
+proc pressShell(r: GpuiRenderer; x, y: int): bool
+  ## PLAT-61: forward-declared; defined beside the Shell pane's host.
+proc visualVM(): VisualReplayPanesVM
+proc attachVisualOf(s: HeadlessDebugSession)
+proc syncVisualLayout(r: GpuiRenderer)
+proc closeVisualOf(s: HeadlessDebugSession)
+proc closeAllVisual()
+  ## PLAT-59: forward-declared; defined with the Visual Replay panes' host.
   ## PLAT-57: forward-declared; defined beside the editor's caret, which
   ## opening a result places.
 
@@ -3769,6 +4685,18 @@ proc pressTableHBar(r: GpuiRenderer; x, y: int): bool =
     return true
   false
 
+proc listScrubberAt(x, y: int): bool =
+  ## Whether `(x, y)` is on a list pane's scrubber track (the State pane's
+  ## bar included): the press there is the scrubber's, not the row's under it.
+  for (kind, sm) in listScrubbers():
+    let body = visibleBodyOf(kind)
+    if body.w > 0 and sm.total > 0 and
+       listScrubHit(body, sm, x, y, $kind).onTrack:
+      return true
+  let track = stateBarTrack()
+  track.h > 0 and x >= track.x and x < track.x + track.w and
+    y >= track.y and y < track.y + track.h
+
 proc pressListScrubber(r: GpuiRenderer; x, y: int): bool =
   ## A left press on a list pane's scrubber: the track jumps the view, the
   ## thumb starts a drag.
@@ -3848,6 +4776,7 @@ proc focusWindowPane(r: GpuiRenderer; pane: string)
   ## PLAT-68: forward-declared; the focus, onto a pane's element.
 
 proc dragTextTo(r: GpuiRenderer; x, y: int)
+proc hoverEditorGutter(r: GpuiRenderer; x, y: int)
   ## PLAT-68: forward-declared; a held press on the text, moved.
 
 func wheelDeltas*(dy, dx: float; shift: bool): tuple[dy, dx: float] =
@@ -3864,14 +4793,31 @@ const GpuiWheelLinePx = 16.0 * 1.618034
   ## the editor's rows are `EditorLinePx` (22 px) high since the window's
   ## redesign, and dividing by that turned a Wayland notch (three lines,
   ## 77.7 px) into 21 columns instead of 3 × `WheelColumns`.
+proc applyWindowCursor(r: GpuiRenderer)
+
 proc windowPointer(r0: GpuiRenderer; kind: GpuiEventKind; x, y: int;
                    dy = 0.0; dx = 0.0) =
   ## One pointer event of the window, wherever it came from: the root's
   ## listener (`pointerHandler`) and `--window-ops` (the plan's scripted
   ## pointer) both call this, so a scripted press is the press a user makes.
+  defer: applyWindowCursor(r0)
+  gGeometryPointer = (x: x, y: y)
+  defer:
+    if geometryOut.len > 0:
+      inc gGeometryInputs
+      writeGeometry()
   var r = r0
   if kind in {gekPointerDown, gekContextMenu, gekAuxDown}:
     gAltTap.interrupted()        # Alt+press is not Alt tapped
+    # Every press the window receives, before anything decides what it does
+    # (or returns early): a capture whose press drew nothing then says whether
+    # the press reached the window at all.
+    traceGesture("press " &
+      (case kind
+       of gekContextMenu: "right"
+       of gekAuxDown: "middle"
+       else: "left") &
+      " at " & $x & "," & $y & " pane=" & gGeom.activePaneAt(x, y))
   if gShell.isNil:
     return
   var step: GestureStep
@@ -3883,6 +4829,10 @@ proc windowPointer(r0: GpuiRenderer; kind: GpuiEventKind; x, y: int;
   # it (a press on a Files row has left it already, `onPaneClick`).
   if kind in {gekPointerDown, gekContextMenu, gekAuxDown}:
     leaveFilesField(r)
+    # Layout-Gestures §5.3: a press ends the arrange mode (a resize
+    # session's sizes stay).
+    if gArrange.isOpen:
+      arrangeEvent(r, aeLeave)
   case kind
   of gekContextMenu:
     # PLAT-58 (K59): a right press on a Requests row opens its menu.
@@ -3890,6 +4840,18 @@ proc windowPointer(r0: GpuiRenderer; kind: GpuiEventKind; x, y: int;
       return
     # PLAT-60 (K62): a right press on an instruction opens its menu.
     if pressLowLevel(r, x, y, right = true):
+      return
+    # PLAT-63 (K65): a right press on a Verification line opens its menu.
+    if pressVerification(r, x, y, right = true):
+      return
+    # PLAT-62 (K68): a right press on a Constraints row opens its menu.
+    if pressConstraints(r, x, y, right = true):
+      return
+    # CTFEAT-M3: a right press on a Test Results row opens its menu.
+    if pressTests(r, x, y, right = true):
+      return
+    # K76: a right press on a Pixel History row opens its menu.
+    if pressPixelHistoryMenu(r, x, y):
       return
     # PLAT-50 (K42): a right-click on a docked pane's label opens the
     # desktop's strip menu (`ui/auto_hide`'s `onContextMenu`).
@@ -3914,6 +4876,11 @@ proc windowPointer(r0: GpuiRenderer; kind: GpuiEventKind; x, y: int;
     # (EMT-D21), so the pane takes the focus only for the others.
     if pressProblems(r, x, y):
       return
+    # PLAT-59: the Visual Replay panes' presses (the transport, the
+    # scrubbers, the picker; a history row; a shader step); the pane takes
+    # the focus.
+    if pressVisual(r, x, y):
+      return
     # PLAT-60: the Low Level Code pane's presses (an instruction goes to its
     # source line, the sync toggle, the scrubber); the pane takes the focus.
     if pressLowLevel(r, x, y):
@@ -3921,6 +4888,12 @@ proc windowPointer(r0: GpuiRenderer; kind: GpuiEventKind; x, y: int;
       if gFocusPane != $paneLowLevelCode:
         focusWindowPane(r, $paneLowLevelCode)
         discard drawArrangement(r)
+      return
+    # PLAT-63 (K64, K66): the Verification pane's presses (a finding goes to
+    # its source, an offer opens its counterexample, a step moves it, Run /
+    # Stop, the scrubber). A file opened focuses the editor, so the pane
+    # takes the focus only for the others (`pressVerification` says which).
+    if pressVerification(r, x, y):
       return
     # PLAT-56: Build Output's presses (a located line opens its file, the
     # header's controls, the history picker, the scrubbers).
@@ -3943,6 +4916,29 @@ proc windowPointer(r0: GpuiRenderer; kind: GpuiEventKind; x, y: int;
       gFocusShown = true
       if gFocusPane != $paneRequests:
         focusWindowPane(r, $paneRequests)
+        discard drawArrangement(r)
+      return
+    # PLAT-62 (K67): the Constraints pane's presses (a row opens its source,
+    # the scrubber). An opened row gives the editor the keys, so the pane
+    # takes the focus only for the others.
+    if pressConstraints(r, x, y):
+      gFocusShown = true
+      if gFocusPane != $paneConstraints and
+         not (gConstraintsVM.selected.val >= 0 and
+              gConstraintsVM.rows.val[gConstraintsVM.selected.val].source.linked):
+        focusWindowPane(r, $paneConstraints)
+        discard drawArrangement(r)
+      return
+    # CTFEAT-M4: the CI pane's presses (`⟳`, a run, a log, a trace).
+    if pressCi(r, x, y):
+      gFocusShown = true
+      return
+    # PLAT-61: the Shell pane's presses (a recorded command's gutter, the
+    # scrubber, the output — which focuses it, so the keys go to its shell).
+    if pressShell(r, x, y):
+      gFocusShown = true
+      if gFocusPane != $paneShell:
+        focusWindowPane(r, $paneShell)
         discard drawArrangement(r)
       return
     # PLAT-54: Agent Activity's presses, on the same rule.
@@ -3994,8 +4990,29 @@ proc windowPointer(r0: GpuiRenderer; kind: GpuiEventKind; x, y: int;
     # PLAT-51: a new tab's Welcome Screen owns the body.
     if welcomePress(r, x, y):
       return
+    # Layout-Gestures §5.5: a double-click on a divider equalizes its row or
+    # column, one level (`equalizeContainerCommand`); the second press
+    # starts no drag.
+    let onDivider = gGeom.dividerAt(x, y)
+    if onDivider >= 0:
+      let dv = gGeom.dividers[onDivider]
+      let nowMs = int64(epochTime() * 1000)
+      if gDividerPress.container == dv.container and
+         gDividerPress.index == dv.index and
+         nowMs - gDividerPress.atMs <= int64(gLayoutSettings.multiClickIntervalMs):
+        gDividerPress = ("", -1, 0'i64)
+        let c = equalizeContainerCommand(committedLayout(), dv.container)
+        if c.isSome:
+          applyGestureCommand(r, c.get)
+          discard drawArrangement(r)
+        return
+      gDividerPress = (dv.container, dv.index, nowMs)
     step = gGestures.pointerDown(committedLayout(), gGeom, x, y)
   of gekPointerMove:
+    # A divider that was dragged was not clicked: its press is no half of a
+    # double-click.
+    if gGestures.active:
+      gDividerPress = ("", -1, 0'i64)
     if gColumnDrag.active:
       dragEventSeparator(r, x, release = false)
       return
@@ -4011,6 +5028,7 @@ proc windowPointer(r0: GpuiRenderer; kind: GpuiEventKind; x, y: int;
     if gTextDrag:
       dragTextTo(r, x, y)
       return
+    hoverEditorGutter(r, x, y)
     if gTerminal.drag != gtdNone:
       moveTerminal(r, x, y)
       return
@@ -4037,6 +5055,16 @@ proc windowPointer(r0: GpuiRenderer; kind: GpuiEventKind; x, y: int;
                                 dragging = true)
         drawLowLevelPane(r)
       return
+    if gVerificationPane.dragging:
+      if not gVerification.isNil:
+        gVerificationPane.scrubVerification(gVerification.vm,
+          gVerification.session, verificationBody(), y, dragging = true)
+        drawVerificationPane(r)
+      return
+    # PLAT-59: a held Video Player scrubber follows the pointer; the
+    # picker's loupe follows it over the frame.
+    if moveVisual(r, x, y):
+      return
     if gTests.dragging:
       if not gTestsVM.isNil:
         gTests.scrubTests(gTestsVM, testsBody(), y, dragging = true)
@@ -4047,6 +5075,12 @@ proc windowPointer(r0: GpuiRenderer; kind: GpuiEventKind; x, y: int;
       if not vm.isNil:
         gRequests.scrubRequests(vm, requestsBody(), y, dragging = true)
         drawRequestsPane(r)
+      return
+    if gConstraintsPane.dragging:
+      if not gConstraintsVM.isNil:
+        gConstraintsPane.scrubConstraints(gConstraintsVM, constraintsBody(),
+                                          y, dragging = true)
+        drawConstraintsPane(r)
       return
     if gAgent.dragging:
       let h = agentHost()
@@ -4080,9 +5114,11 @@ proc windowPointer(r0: GpuiRenderer; kind: GpuiEventKind; x, y: int;
       scrubEditorVBar(r, y, click = false)
       gEditorVBarDrag = false
       return
+    gEditorPointer.counter.noteRelease()
     if gTextDrag:
       dragTextTo(r, x, y)
       gTextDrag = false
+      gEditorPointer.releaseEditor()
       return
     if gTerminal.drag != gtdNone:
       releaseTerminal(r, x, y)
@@ -4095,6 +5131,14 @@ proc windowPointer(r0: GpuiRenderer; kind: GpuiEventKind; x, y: int;
       return
     if gLowLevel.dragging:
       gLowLevel.dragging = false
+      return
+    if gVerificationPane.dragging:
+      gVerificationPane.dragging = false
+      return
+    if gConstraintsPane.dragging:
+      gConstraintsPane.dragging = false
+      return
+    if releaseVisual(r, x, y):
       return
     if gAgent.dragging:
       gAgent.dragging = false
@@ -4110,8 +5154,13 @@ proc windowPointer(r0: GpuiRenderer; kind: GpuiEventKind; x, y: int;
       # PLAT-49 part B: a label's click docked its pane open (or closed it):
       # the hover preview and its timers end.
       if c.kind == lcSetAutoHide and c.autoHideDirection in {ahOpen, ahClose}:
-        gAutoHide.clicked()
-      applyGestureCommand(r, c)
+        # K8: the click on the label is a press of it, through the router
+        # (Input-Routing §5.1); `layout.toggle-docked-pane` docks it.
+        discard pressElement(r, builtinOf(c.autoHidePane), ekButton,
+                             "layout.toggle-docked-pane",
+                             ContextTarget(pane: builtinOf(c.autoHidePane)))
+      else:
+        applyGestureCommand(r, c)
       # A tab's press initially hits the pane that was active before it.
       # Once activated, its own element must own the next key's scope.
       if c.kind == lcActivateTab:
@@ -4125,6 +5174,20 @@ proc windowPointer(r0: GpuiRenderer; kind: GpuiEventKind; x, y: int;
       gContent.top = max(0, gContent.top +
                             (if dy < 0.0: 3 elif dy > 0.0: -3 else: 0))
       drawTopBar(r)
+      return
+    # CTF-M3: the wheel over a shown Agent Harbor session's tab scrolls its
+    # activity. GPUI's delta is the content's motion: a turn toward the user
+    # (down) is a negative `dy`.
+    if agentHarborTabShown() and gGeom.area.contains(x, y) and dy != 0.0:
+      let rows = int(round(-dy / float(GpuiWheelLinePx)))
+      let footPx = footPxOf(ahPalette(dmDark), gGeom.area.w,
+        gSessionComposers.shownComposer(gAgentHarbor, gWelcomeTabs),
+        gSessionComposers.shownHeld(gAgentHarbor, gWelcomeTabs), heldCardContext())
+      if gAgentHarbor.wheelActivity(gWelcomeTabs, gGeom.area.w, gGeom.area.h,
+                                    (if rows != 0: rows
+                                     elif dy < 0.0: 1 else: -1), footPx):
+        traceGesture("agent harbor activity wheel " & $rows)
+        discard drawArrangement(r)
       return
     # PLAT-57: the wheel scrolls Find in Files' rows (revealed or docked
     # open included), before the tree's pane under it.
@@ -4146,6 +5209,15 @@ proc windowPointer(r0: GpuiRenderer; kind: GpuiEventKind; x, y: int;
       gBuildPane.scrollBy(gProblems.build, buildRect,
                           (if rows == 0: (if dy < 0: 1 else: -1) else: rows))
       drawBuildPane(r)
+      return
+    # PLAT-63: and the Verification list.
+    let verificationRect = verificationBody()
+    if verificationRect.w > 0 and verificationRect.contains(x, y) and
+       dy != 0.0 and not gVerification.isNil:
+      let rows = int(round(-dy / float(VerificationRowPx)))
+      gVerificationPane.scrollBy(gVerification.vm, gVerification.session,
+        verificationRect, (if rows == 0: (if dy < 0: 1 else: -1) else: rows))
+      drawVerificationPane(r)
       return
     # PLAT-60: and the Low Level Code listing.
     let lowLevelRect = lowLevelBody()
@@ -4173,6 +5245,25 @@ proc windowPointer(r0: GpuiRenderer; kind: GpuiEventKind; x, y: int;
       gTests.scrollBy(gTestsVM, tests, (if rows == 0: (if dy < 0: 1 else: -1)
                                         else: rows))
       drawTestsPane(r)
+      return
+    # PLAT-62: and the Constraints pane's list.
+    let constraintsRect = constraintsBody()
+    if constraintsRect.w > 0 and constraintsRect.contains(x, y) and
+       dy != 0.0 and not gConstraintsVM.isNil:
+      let rows = int(round(-dy / float(ConstraintsRowPx)))
+      gConstraintsPane.scrollBy(gConstraintsVM, constraintsRect,
+                                (if rows == 0: (if dy < 0: 1 else: -1)
+                                 else: rows))
+      drawConstraintsPane(r)
+      return
+    # PLAT-61: and the Shell pane's scrollback.
+    let shellAt = shellBody()
+    if shellAt.w > 0 and shellAt.contains(x, y) and dy != 0.0 and
+       not shellVM().isNil:
+      let rows = int(round(-dy / float(ShellRowPx)))
+      shellVM().scrollShell((if rows == 0: (if dy < 0: 1 else: -1) else: rows),
+                            shellVM().screen.rows)
+      drawShellPane(r)
       return
     # PLAT-58: and the Requests pane's list.
     let requests = requestsBody()
@@ -4283,6 +5374,40 @@ proc windowPointer(r0: GpuiRenderer; kind: GpuiEventKind; x, y: int;
   if step.changed:
     discard drawArrangement(r)
 
+proc windowPointerGesture(): PointerGesture =
+  ## §3.3: the gesture in flight, read from the machines that hold it.
+  if gGestures.kind == gkDragTab and gGestures.moved:
+    let hover = gGestures.interaction.kind == ikDraggingTab and
+                gGestures.interaction.hover.isSome
+    return PointerGesture(kind: pgTabDrag, legalDrop: hover)
+  if gGestures.kind == gkResize:
+    return PointerGesture(kind: (if gGestures.divider.horizontal: pgColumnDrag
+                                 else: pgRowDrag))
+  if gColumnDrag.active:
+    return PointerGesture(kind: pgColumnDrag)
+  if gEditorBarDrag or gEditorVBarDrag or gTableBarDrag.active or
+     barGrab.held or gTerminal.drag != gtdNone or gSearch.dragging or
+     gBuildPane.dragging or gProblemsPane.dragging or gLowLevel.dragging or
+     gVerificationPane.dragging or gTests.dragging or gRequests.dragging or
+     gAgent.dragging or gListDrag.active:
+    return PointerGesture(kind: pgScrubberDrag)
+  if gTextDrag:
+    return PointerGesture(kind: pgTextSelection)
+  PointerGesture()
+
+const WindowCursorAttribute = "data-ct-window-cursor"
+  ## On the window's root: the override now set, for the render plan's reader.
+
+proc applyWindowCursor(r: GpuiRenderer) =
+  ## §4: while a gesture is in flight its shape wins over every element's,
+  ## through the window-level override; a release or a cancel clears it.
+  let gesture = windowPointerGesture()
+  let name = if gesture.kind == pgNone: ""
+             else: pointerShapeOf(HitTarget(), gesture).cssName
+  r.setWindowCursor(name)
+  if not gRoot.isNil:
+    r.setAttribute(gRoot, WindowCursorAttribute, name)
+
 proc pointerHandler(r0: GpuiRenderer): GpuiEventHandler =
   ## The root's pointer listener: every pointer event of the window. The
   ## root hears a press LAST (GPUI bubbles it from the row under the
@@ -4300,7 +5425,7 @@ proc pointerHandler(r0: GpuiRenderer): GpuiEventHandler =
     windowPointer(r0, ev.kind, int(p.x), int(p.y), dy, dx)
 
 
-proc windowKey(key: string; mods: seq[string]) =
+proc windowKey(key: string; mods: seq[string]; arrivedMs = -1'i64) =
   ## One key of a replay window, from a pane's `keydown` listener or from
   ## `--window-ops`. What draws its own key handling first — the open
   ## program menu or a text shown over the window, a new tab's Welcome
@@ -4309,11 +5434,33 @@ proc windowKey(key: string; mods: seq[string]) =
   ## editor's caret and selection, the palette's and the right-click menu's
   ## keys (their pushed layers), `Esc` ending a layout gesture.
   var r: GpuiRenderer
+  defer:
+    if geometryOut.len > 0:
+      inc gGeometryInputs
+      inc gGeometryKeys
+      writeGeometry()
+  traceGesture("window key " & key & (if mods.len > 0: " " & $mods else: ""))
+  # EXTENSIBILITY-MODEL §11.7.6: EVERY `Escape` is counted towards the
+  # recovery chord before anything below resolves it, so no binding — a
+  # plugin layer's, a menu's, a text over the window — can take it. The key is
+  # still delivered as usual; the third within a second popped every plugin
+  # layer, and the recovery dialog says which plugins held the keyboard.
+  gPluginRecoveryKey = gPlugins.observeWindowEscape(canonicalKeyOfGpui(key, mods),
+                                                    arrivedMs)
+  defer:
+    if gPluginRecoveryKey:
+      gPluginRecoveryKey = false
+      showPluginsRecovery(r)
   # Any key between Alt's press and release makes it a chord, not a tap.
   if key != "alt":
     gAltTap.interrupted()
   # PLAT-70 Part B (§5.3): a key hides a shown table-cell tooltip.
   dismissCellHover(r)
+  # CTF-M7 4b: Escape closes the inbox popover.
+  if gInboxPopoverOpen and canonicalKeyOfGpui(key, mods) == "Esc":
+    gInboxPopoverOpen = false
+    drawTopBar(r)
+    return
   if handleTopKey(r, key, mods):
     return
   # PLAT-51: a new tab's Welcome Screen, and a folder tab's editor.
@@ -4322,8 +5469,9 @@ proc windowKey(key: string; mods: seq[string]) =
   if folderShown() and not openArm.isNil:
     editKey(key, mods)
     return
-  # PLAT-52: the Terminal Output pane's own keys, while it has focus.
-  if mods.len == 0 and terminalKey(r, key):
+  # PLAT-61: the focused, running Shell pane takes every key for its shell
+  # (CodeTracer-Shell.md §7.5) — except after its prefix.
+  if shellKey(r, key, mods):
     return
   routeWindowKey(r, key, mods)
 
@@ -4331,9 +5479,11 @@ proc gestureKeyHandler(el: GpuiElement): GpuiEventHandler =
   ## A replay window's `keydown` listener: `Esc` cancels a layout gesture.
   ## (An edit window's editor listener does the same before typing a key.)
   result = proc(ev: GpuiEvent) =
-    discard ev
     if el.lastEventKind() != gekKeyDown: return
-    windowKey(el.lastEventKey(), modifierNamesOf(el.lastEventModifiers()))
+    # The key's own time on the display server's clock (0 when the platform
+    # gives none): the recovery chord is timed on when keys arrived.
+    windowKey(el.lastEventKey(), modifierNamesOf(el.lastEventModifiers()),
+              (if ev.timeMs > 0: int64(ev.timeMs) else: -1'i64))
 
 proc windowModifiers(mods: seq[string]) =
   ## The held modifiers changed (GPUI's `modifierschange`, or `--window-ops`'
@@ -4349,19 +5499,27 @@ proc modifiersHandler(el: GpuiElement): GpuiEventHandler =
     if el.lastEventKind() != gekModifiers: return
     windowModifiers(modifierNamesOf(el.lastEventModifiers()))
 
+var gPanesArmed: seq[GpuiElement]
+  ## The panes `armPaneKeys` has armed: a second listener would run every key
+  ## twice, and a pane a layout command adds before the first frame's loop is
+  ## reached by both (`adoptNewLeaves` and that loop).
+
 proc armPaneKeys(r: GpuiRenderer; pane: GpuiElement) =
   ## A replay window's pane: focusable, its keys to `windowKey`, its modifier
-  ## changes to `windowModifiers`.
+  ## changes to `windowModifiers`. Once per pane.
+  if pane in gPanesArmed:
+    return
+  gPanesArmed.add pane
   setFocusable(pane)
-  r.addEventListener(pane, "keydown", gestureKeyHandler(pane))
+  r.addEventListener(pane, "keydown", gestureKeyHandler(pane))  # ir1-gate: not a key: the pane's listener, into the router
   r.addEventListener(pane, "modifierschange", modifiersHandler(pane))
 
 proc armPointer(r: GpuiRenderer; root: GpuiElement) =
   if gShell.isNil:
     return
   let handler = pointerHandler(r)
-  for name in ["mousedown", "mousemove", "mouseup", "wheel", "contextmenu",
-               "auxdown"]:
+  for name in ["mousedown", "mousemove", "mouseup", "wheel", "contextmenu",  # ir1-gate: hit test (the window root's pointer router)
+               "auxdown"]:  # ir1-gate: hit test
     r.addEventListener(root, name, handler)
   # A REPLAY window's keys: the editor pane takes focus (the pane the focus
   # outline marks) and `Esc` cancels a gesture. Not while the input probe
@@ -4381,6 +5539,7 @@ proc cancelWindowGesture(): bool =
     return false
   var r: GpuiRenderer
   let step = gGestures.cancelGesture()
+  applyWindowCursor(r)
   traceGesture(step.status)
   discard drawArrangement(r)
   true
@@ -4392,15 +5551,22 @@ proc cancelWindowGesture(): bool =
 # key, hover label and pin / unpin
 # ---------------------------------------------------------------------------
 
-const
-  HoverLabelPx = 24
-
 var
   gMenu: MenuVM = nil
     ## THE SHARED MENU VIEWMODEL — the tree the desktop's menu is built from
     ## (`product_menu`), the state every front-end's menu is drawn from.
   gOmnibar: OmnibarVM = nil
   gTopLayout: GTopLayout
+  gTopSpacer: GpuiElement = nil
+    ## The arrangement's spacer under the top bar (`data-ct-top-bar`): as
+    ## tall as the bar and, CTF-M3 4e, the rows band above it.
+  gLastRowsBandPx = 0
+  gCaptionOverflow = DefaultSessionsBarSetting.overflow
+    ## CTF-M3 4e: the caption strip's `sessionsBarOverflow`, read once when
+    ## the window starts (`captionOverflow`).
+    ## The rows band the arrangement was last laid out under.
+  gTopBandReflow = false
+    ## Set while a changed rows band lays the arrangement out again.
   gTopEls: seq[GpuiElement] = @[]
     ## The band, its parts, the popovers and the hover label: absolutely
     ## placed on the root, rebuilt by `drawTopBar`.
@@ -4423,8 +5589,6 @@ var
     ## that has not moved (after a redraw); a keyboard move of the menu's
     ## highlight must not be taken back by it, so a hover counts only when
     ## the pointer really moved — the desktop menu's rule too.
-  gIconDir = ""
-    ## Where the desktop's marks are written as SVG documents for `img`.
   gChrome: WindowChrome
     ## PLAT-69: THE WINDOW'S FRAME — whether the top bar is the title bar
     ## (client-side decorations), which window buttons it holds and where,
@@ -4437,6 +5601,8 @@ var
   gChromeSpec = ""
     ## PLAT-69: `--window-chrome`, the frame `--report-window-plan` draws.
 
+proc currentTopBandPx(): int = topBandPxOf(gTopLayout)
+
 type
   GpuiMenuRouteKind = enum
     ## How this window performs a menu item (`gpuiMenuRouteOf`).
@@ -4445,8 +5611,23 @@ type
       ## A debugger control (`control`), through `performControl`.
     gmrPane
       ## A View-menu pane brought forward (`pane`).
+    gmrGeneratedC
+      ## View › View Generated C Source: the Generated Code Listing for the
+      ## editor's caret (Generated-Code-Listing §13.4), in the Low Level
+      ## Code pane.
     gmrFindSymbol
     gmrFindInFiles
+    gmrWordWrap
+      ## View › Word Wrap: the shown file's soft wrap (`toggleWordWrap`).
+    gmrAbout
+      ## Help › About CodeTracer: the shared About model (`about_vm`) in the
+      ## window's content overlay, as the terminal shows it (About-Dialog.md).
+    gmrExtensions
+      ## View › Extensions: opens the Extensions Marketplace virtual page tab
+      ## inside the main editor leaf (`ExtensionsPageVM`, EXT-AREQ1).
+    gmrEditorSetting
+      ## An editor setting's item (`editor_menu`): View › Render Whitespace,
+      ## View › Line Numbers, View › Indentation, File › Preferences › Editor.
     gmrExit
       ## File › Exit CodeTracer: the event loop stopped (`gpui_quit`), which
       ## ends the window as its own close does.
@@ -4480,6 +5661,16 @@ const
     ## Close / Reopen / Next / Previous / Switch File act on an editor's open
     ## files; a GPUI edit tab is one file (`GpuiEditArm`).
 
+
+proc syncEditorMenuChecks() =
+  if gMenu.isNil: return
+  for a in EditorMenuAction:
+    gMenu.setChecked($a, gEditorSettings().isChecked(a))
+
+proc markWordWrapChecked(on: bool) =
+  if not gMenu.isNil:
+    gMenu.setChecked(ToggleWordWrapAction, on)
+
 proc gpuiMenuRouteOf(action: string): GpuiMenuRoute =
   ## THE ONE TABLE from a menu item's `ClientAction` to what this window does
   ## with it, read by both `gpuiMenuAvailability` (what the menu shows
@@ -4490,6 +5681,8 @@ proc gpuiMenuRouteOf(action: string): GpuiMenuRoute =
   for c in TransportControls:
     if c.clientAction.len > 0 and c.clientAction == action:
       return GpuiMenuRoute(kind: gmrControl, control: c.id)
+  if isEditorMenuAction(action):
+    return GpuiMenuRoute(kind: gmrEditorSetting, control: action)
   case action
   of "findSymbol": GpuiMenuRoute(kind: gmrFindSymbol)
   of "findInFiles": GpuiMenuRoute(kind: gmrFindInFiles)
@@ -4501,13 +5694,39 @@ proc gpuiMenuRouteOf(action: string): GpuiMenuRoute =
   of "aScratchpad": GpuiMenuRoute(kind: gmrPane, pane: paneScratchpad)
   of "aPointList": GpuiMenuRoute(kind: gmrPane, pane: panePointList)
   of "aAgentActivity": GpuiMenuRoute(kind: gmrPane, pane: paneAgentActivity)
+  # PLAT-63: View › Verification — the window's project's Verno run.
+  of "aVerification": GpuiMenuRoute(kind: gmrPane, pane: paneVerification)
+  of "aConstraints": GpuiMenuRoute(kind: gmrPane, pane: paneConstraints)
   # PLAT-60: Alt+1, the desktop's `aLowLevel1` — the Low Level Code pane
   # beside the source.
   of "aLowLevel1":
     GpuiMenuRoute(kind: gmrPane, pane: paneLowLevelCode,
                   reason: (if gSession.isNil: "the low-level code is a " &
                              "recording's: open one to see it" else: ""))
+  # Generated-Code-Listing §13.4: View › View Disassembly is the same pane
+  # (the stop's machine code); View Generated C Source the listing of the
+  # C the caret's Nim line compiled to, in it. Both did nothing until
+  # 2026-11-12.
+  of "aViewDisassembly":
+    GpuiMenuRoute(kind: gmrPane, pane: paneLowLevelCode,
+                  reason: (if gSession.isNil: "the low-level code is a " &
+                             "recording's: open one to see it" else: ""))
+  of "aViewGeneratedCSource":
+    # HSF-E11: an Edit window compiles the file it edits instead.
+    GpuiMenuRoute(kind: gmrGeneratedC,
+                  reason: (if gSession.isNil and openArm.isNil:
+                             "the generated C is read from a recording or " &
+                             "compiled from an edited file: open one to see it"
+                           else: ""))
+  of "aShell": GpuiMenuRoute(kind: gmrPane, pane: paneShell)   # PLAT-61
+  of ToggleWordWrapAction:
+    GpuiMenuRoute(kind: gmrWordWrap,
+                  reason: (if gEditorSurface.path.len == 0:
+                             "Word Wrap acts on the editor's file: open one"
+                           else: ""))
   of "aExit": GpuiMenuRoute(kind: gmrExit)
+  of AboutAction: GpuiMenuRoute(kind: gmrAbout)
+  of "aExtensions": GpuiMenuRoute(kind: gmrExtensions)
   # File: the Welcome Screen's own flows (Multi-Window-Tab-Management.md rule
   # 3, Welcome-Screen.md § The native front-ends), as in the terminal.
   of "aNewTraceTab": GpuiMenuRoute(kind: gmrNewTab)
@@ -4553,6 +5772,9 @@ const
     "../../public/resources/shared/session_tab_add.svg").replace(
       "#DDDDDD", "#f3f3f3")
     ## `.session-tab-add`'s plus, in its `color: #b0b0b0`.
+    ## CTF-M7 4b: the inbox group's bell (CTF-P1d step 8 D32). INTERIM
+    ## (Manager Note 562): an outlined bell drawn until the design system
+    ## exports its `alert-alarm-bell1` icon, which replaces the file.
   StopIcon = staticRead("../../public/resources/debug/stop_16_dark.svg")
     ## `#stop-image` (`ct-images-stop`).
   RunTestsIcon = staticRead("../../public/resources/shared/run_test_img.svg")
@@ -4567,14 +5789,8 @@ const
     ## `ct-button-image-md-secondary` colour, #b4b4b4 (measured 2026-10-17).
 
 proc topBarSvgPath(name, svg: string): string =
-  ## An icon of the bar, written once as an SVG file beside the marks.
-  if gIconDir.len == 0:
-    gIconDir = getTempDir() / ("codetracer-gpui-marks-" & $getCurrentProcessId())
-    createDir(gIconDir)
-  let path = gIconDir / ("bar-" & name & ".svg")
-  if not fileExists(path):
-    writeFile(path, svg)
-  path
+  ## An icon of the bar, as an SVG file in the per-user content cache.
+  contentFile(IconArea, "bar-" & name & ".svg", svg)
 
 proc toolSvgPath(tool: GToolButton; enabled: bool): string =
   ## A tool button's icon: the desktop's own mark for history and reset
@@ -4607,18 +5823,12 @@ proc markSvgPath(controlIndex: int; enabled: bool): string =
   ## The desktop's mark for a control, written once as an SVG document in
   ## the ink its state is drawn in — `svgMarkup`'s `currentColor` resolved,
   ## as the button's CSS `color` resolves it on the desktop.
-  if gIconDir.len == 0:
-    gIconDir = getTempDir() / ("codetracer-gpui-marks-" & $getCurrentProcessId())
-    createDir(gIconDir)
   let c = TransportControls[controlIndex]
-  let path = gIconDir / (c.id & (if enabled: "-on" else: "-off") & ".svg")
-  if not fileExists(path):
-    let ink = if enabled: ControlInk else: chromeOf(crTabInactiveForeground)
-    var svg = svgMarkup(markFor(c.id)).replace("currentColor", ink)
-    svg = svg.replace("<svg ", "<svg width=\"" & $(2 * ControlIconPx) &
-                      "\" height=\"" & $(2 * ControlIconPx) & "\" ")
-    writeFile(path, svg)
-  path
+  let ink = if enabled: ControlInk else: chromeOf(crTabInactiveForeground)
+  var svg = svgMarkup(markFor(c.id)).replace("currentColor", ink)
+  svg = svg.replace("<svg ", "<svg width=\"" & $(2 * ControlIconPx) &
+                    "\" height=\"" & $(2 * ControlIconPx) & "\" ")
+  contentFile(IconArea, c.id & (if enabled: "-on" else: "-off") & ".svg", svg)
 
 const
   WindowButtonIcons: array[GWindowButton, tuple[svg: string; w, h: int]] = [
@@ -4639,45 +5849,22 @@ const
 
 proc windowButtonSvgPath(button: GWindowButton; restore: bool): string =
   ## A window button's icon, written once as an SVG file for `img` beside
-  ## the debugger's marks (and removed with them, `removeMarkFiles`).
-  if gIconDir.len == 0:
-    gIconDir = getTempDir() / ("codetracer-gpui-marks-" & $getCurrentProcessId())
-    createDir(gIconDir)
+  ## the debugger's marks, in the per-user content cache.
   let name = if restore: "restore" else: $button
-  let path = gIconDir / ("window-" & name & ".svg")
-  if not fileExists(path):
-    writeFile(path, if restore: WindowRestoreIcon.svg
-                    else: WindowButtonIcons[button].svg)
-  path
+  contentFile(IconArea, "window-" & name & ".svg",
+              if restore: WindowRestoreIcon.svg
+              else: WindowButtonIcons[button].svg)
 
 proc tabIconSvgPath(svg: string): string =
-  ## A tab icon, written once as an SVG file beside the debugger's marks.
-  if gIconDir.len == 0:
-    gIconDir = getTempDir() / ("codetracer-gpui-marks-" & $getCurrentProcessId())
-    createDir(gIconDir)
-  let path = gIconDir / (if svg == TabPinIcon: "tab-pin.svg"
-                         else: "tab-close.svg")
-  if not fileExists(path):
-    writeFile(path, svg)
-  path
+  ## A tab icon, as an SVG file in the per-user content cache.
+  contentFile(IconArea, if svg == TabPinIcon: "tab-pin.svg" else: "tab-close.svg",
+              svg)
 
 proc controlsEnabled(): seq[bool] =
   if gSession.isNil or gSession.session.debugControlsVM.isNil:
     return newSeq[bool](TransportControls.len)
   for c in TransportControls:
     result.add gSession.session.debugControlsVM.transportAvailable(c.id)
-
-proc absBox(r: GpuiRenderer; rect: PxRect; bg = ""): GpuiElement =
-  result = r.createElement("div")
-  r.setStyle(result, "position", "absolute")
-  r.setStyle(result, "left", $rect.x & "px")
-  r.setStyle(result, "top", $rect.y & "px")
-  r.setStyle(result, "width", $max(1, rect.w) & "px")
-  r.setStyle(result, "height", $max(1, rect.h) & "px")
-  r.setStyle(result, "flex-direction", "row")
-  r.setStyle(result, "items", "center")
-  if bg.len > 0:
-    r.setStyle(result, "background-color", bg)
 
 proc overlayRects(): seq[PxRect] =
   ## What `drawOverlay` draws OVER the tree right now: the revealed pane, a
@@ -4708,12 +5895,28 @@ proc footerLocation(): string =
 
 proc armHoverTick()
 
+var gOwnMarks = initTable[string, bool]()
+  ## Whether the recording in a folder is own (`native_host.ownRecordingAt`),
+  ## asked once per recording folder for what is drawn on every frame.
+
+proc sessionOwnRecording(): bool =
+  ## Whether the session's recording is one the record command made on this
+  ## machine, as the trace store says.
+  if gSession.isNil:
+    return false
+  let folder = gSession.tracePath
+  if folder notin gOwnMarks:
+    gOwnMarks[folder] = ownRecordingAt(folder)
+  gOwnMarks[folder]
+
 proc certificateLabel(): string =
   ## The status bar's test-certificate indicator (`certificate_indicator_vm`,
   ## the desktop's `.test-certificate-label`), over the recording's source
   ## folder. The native host reads and evaluates on its own worker; drawing
   ## requests a refresh and keeps the previous complete answer until poll.
-  if gSession.isNil:
+  ## No label for a recording that is not own: the folder is one it names,
+  ## and the evaluation runs git there (`recording_runs.folderChecksMayRun`).
+  if gSession.isNil or not folderChecksMayRun(sessionOwnRecording()):
     return ""
   let dir = gSession.getCurrentFile().parentDir
   if dir.len == 0:
@@ -4752,6 +5955,18 @@ proc drawFocusOutline(r: GpuiRenderer) =
       r.setStyle(o, key, value)
     gTopEls.add o
 
+proc footerLabelsEnd*(): int =
+  ## Where the footer's docked labels end: past the last label of the bottom
+  ## strip. Not the strip's own rectangle, which runs the window's whole
+  ## width — what follows the labels (the build indicator, the status note)
+  ## placed after THAT was put past the window's right edge, so a refusal
+  ## the status line said was never seen.
+  for st in gGeom.strips:
+    if st.edge != leBottom or st.rect.isEmpty:
+      continue
+    for sl in st.slots:
+      result = max(result, sl.rect.x + sl.rect.w)
+
 proc drawFooter(r: GpuiRenderer) =
   ## PLAT-49 part B (finding 9): THE WINDOW'S FOOTER — its status bar, along
   ## the bottom, full width — as the desktop's `#status-base` (measured
@@ -4766,9 +5981,14 @@ proc drawFooter(r: GpuiRenderer) =
   let f = absBox(r, gGeom.footer, chromeOf(crWindowBackground))
   r.setAttribute(f, "data-ct-footer", "status-bar")
   gTopEls.add f
-  proc text(r: GpuiRenderer; parent: GpuiElement; s: string) =
+  proc text(r: GpuiRenderer; parent: GpuiElement; s: string;
+            spacing = "") =
     let t = r.createElement("div")
     r.setStyle(t, "font-size", "14px")
+    # `letter-spacing` is not inherited by an element child (isonim-gpui sets
+    # it on the element that holds the text node), so it goes on `t`.
+    if spacing.len > 0:
+      r.setStyle(t, "letter-spacing", spacing)
     r.setStyle(t, "white-space", "nowrap")
     r.setStyle(t, "flex-shrink", "0")
     r.appendChild(t, r.createTextNode(s))
@@ -4805,9 +6025,7 @@ proc drawFooter(r: GpuiRenderer) =
     let vm = gProblems.build
     let words = vm.statusIcon & " " & vm.statusText
     var bx = FooterFileInfoX + (if info.len > 0: FooterFileInfoPx + 16 else: 0)
-    for st in gGeom.strips:
-      if st.edge == leBottom and not st.rect.isEmpty:
-        bx = max(bx, st.rect.x + st.rect.w + 16)
+    bx = max(bx, footerLabelsEnd() + 16)
     let bw = groteskTextPx(words, 14.0) + 8
     gFooterBuildRect = PxRect(x: bx, y: rowY, w: bw, h: TabHeightPx)
     let b = absBox(r, gFooterBuildRect)
@@ -4841,31 +6059,55 @@ proc drawFooter(r: GpuiRenderer) =
       r.setStyle(b, "padding-left", $SlotPadPx & "px")
       r.setStyle(b, "rounded", $TabRadiusPx & "px")
       r.setStyle(b, "color", if shown: chromeOf(crTabActiveForeground) else: ink)
-      text(r, b, sl.label)
+      # Measured with `LabelLetterSpacing` (`slotExtentPx`), so drawn with it.
+      text(r, b, sl.label, LabelLetterSpacingCss)
       r.appendChild(strip, b)
     gTopEls.add strip
   # PLAT-54: the status line's note — after the file info and the bottom
   # strip, before the right-hand items — in the same face.
-  if gStatusNote.len > 0:
-    var noteX = gGeom.footer.x + FooterFileInfoX
-    if info.len > 0:
-      noteX = max(noteX, FooterFileInfoX + FooterFileInfoPx + 16)
-    for st in gGeom.strips:
-      if st.edge == leBottom and not st.rect.isEmpty:
-        noteX = max(noteX, st.rect.x + st.rect.w + 16)
-    var noteEnd = gGeom.footer.x + gGeom.footer.w - 8
-    if not gSession.isNil:
-      let lw = groteskTextPx(footerLocation(), 14.0)
-      noteEnd = copyPathRect().x - 8 - lw - 16
-      let cert = certificateLabel()
-      if cert.len > 0:
-        noteEnd -= groteskTextPx(cert, 14.0) + 8
+  # The note, the location and the certificate label share the row, and the
+  # note keeps its words first (`fitFooterRow`): the location gives way, cut
+  # in its middle down to its file name, line and ticks, then the
+  # certificate label is left out. A long path (a CI runner's work
+  # directory) never cuts what a key just said.
+  var noteX = gGeom.footer.x + FooterFileInfoX
+  if info.len > 0:
+    noteX = max(noteX, FooterFileInfoX + FooterFileInfoPx + 16)
+  noteX = max(noteX, footerLabelsEnd() + 16)
+  let location = footerLocation()
+  let cert = if gSession.isNil: "" else: certificateLabel()
+  let certW = if cert.len > 0: groteskTextPx(cert, 14.0) + 8 else: 0
+  let locationW = if gSession.isNil: 0 else: groteskTextPx(location, 14.0)
+  # The location's floor: its shortest middle cut (`…/main.py:12#345`), with
+  # two pixels for the shaper's rounding, so the cut the text element draws
+  # in it keeps the file name, the line and the ticks.
+  let locationCuts = pathCutCandidates(location)
+  let locationFloor = if locationCuts.len == 0: locationW
+                      else: groteskTextPx(locationCuts[^1], 14.0) + 2
+  let rowEnd = if gSession.isNil: gGeom.footer.x + gGeom.footer.w - 8
+               else: copyPathRect().x - 8
+  # Extensibility-Model §11.7.3: the top plugin layer names its plugin here,
+  # before the note; with no note, the plugins' status items.
+  let footerNote = gPlugins.windowFooterNote(gStatusNote, footerLineNote())
+  let noteNeed = if footerNote.len > 0: groteskTextPx(footerNote, 14.0) + 8
+                 else: 0
+  let fit = if footerNote.len > 0:
+              fitFooterRow(rowEnd - noteX - 16, noteNeed, locationW,
+                           locationFloor, certW)
+            else:
+              (note: 0, location: locationW, certificate: certW)
+  if footerNote.len > 0:
+    let noteEnd = if gSession.isNil: rowEnd
+                  else: rowEnd - fit.location - 16 - fit.certificate
     let note = absBox(r, PxRect(x: noteX, y: rowY, w: max(0, noteEnd - noteX),
                                 h: TabHeightPx))
     r.setAttribute(note, "data-ct-footer-note", gStatusNote)
+    if not gPlugins.isNil:
+      # What the note shows with the plugins: their layer, their items.
+      r.setAttribute(note, "data-ct-footer-plugins", footerNote)
     r.setStyle(note, "color", ink)
     r.setStyle(note, "overflow", "hidden")
-    text(r, note, gStatusNote)
+    text(r, note, footerNote)
     gTopEls.add note
   if not gSession.isNil:
     # From the right: the copy button, the location before it, the
@@ -4881,42 +6123,35 @@ proc drawFooter(r: GpuiRenderer) =
     r.setStyle(icon, "height", "16px")
     r.appendChild(cb, icon)
     gTopEls.add cb
-    let location = footerLocation()
-    let lw = groteskTextPx(location, 14.0)
-    let lx = max(gGeom.footer.x, copy.x - 8 - lw)
+    let lx = max(gGeom.footer.x, copy.x - 8 - fit.location)
     let p = absBox(r, PxRect(x: lx, y: rowY, w: copy.x - 8 - lx,
                              h: TabHeightPx))
     r.setAttribute(p, "data-ct-footer-position", location)
     r.setStyle(p, "color", ink)
     r.setStyle(p, "overflow", "hidden")
-    text(r, p, location)
+    # Cut in its middle by the shared path rule (CTF-P1c D6, amended for
+    # paths), which isonim-gpui's text element draws: it keeps the first
+    # segment and the file name with its line and ticks, with the trim rule
+    # on both sides of the "…".
+    let t = r.createElement("div")
+    r.setStyle(t, "font-size", "14px")
+    r.setStyle(t, "white-space", "nowrap")
+    r.setStyle(t, "overflow", "hidden")
+    r.setStyle(t, "text-overflow", "ellipsis")
+    r.setStyle(t, "flex-shrink", "1")
+    r.setAttribute(t, EllipsisTrimAttribute, CutSeparators.join(""))
+    r.setAttribute(t, EllipsisAtAttribute, "middle")
+    r.setAttribute(t, EllipsisSegmentsAttribute, $PathSeparator)
+    r.appendChild(t, r.createTextNode(location))
+    r.appendChild(p, t)
     gTopEls.add p
-    let cert = certificateLabel()
-    if cert.len > 0:
+    if fit.certificate > 0:
       let cw = groteskTextPx(cert, 14.0)
       let c = absBox(r, PxRect(x: lx - 8 - cw, y: rowY, w: cw, h: TabHeightPx))
       r.setAttribute(c, "data-ct-footer-certificate", cert)
       r.setStyle(c, "color", ink)
       text(r, c, cert)
       gTopEls.add c
-
-proc wrapWords(text: string; maxChars: int): seq[string] =
-  ## `text` broken at spaces into lines of at most `maxChars` characters, the
-  ## way a desktop tooltip wraps at its maximum width. A word longer than
-  ## `maxChars` keeps a line of its own, uncut (cutting could split a UTF-8
-  ## sequence). Joining the lines with one space gives back the words.
-  var line = ""
-  for word in text.splitWhitespace:
-    if line.len == 0:
-      line = word
-    elif line.len + 1 + word.len <= maxChars:
-      line.add ' '
-      line.add word
-    else:
-      result.add line
-      line = word
-  if line.len > 0:
-    result.add line
 
 proc menuRefusalLabel(): tuple[text: string, lines: seq[string], at: PxRect] =
   ## EMT-D14: the open menu's highlighted item, when it is disabled — its
@@ -4928,9 +6163,6 @@ proc menuRefusalLabel(): tuple[text: string, lines: seq[string], at: PxRect] =
   ## puts it over the popover, wrapped to the window. `lines` has one entry
   ## per drawn line. `("", @[], _)` when the highlighted item is enabled, a
   ## folder, or not drawn.
-  const MinSidePx = 20 * TabCharPx + 2 * TabPadPx
-    ## The narrowest side a wrapped reason is put on: about three words a
-    ## line. Narrower than that, it reads better over the popover.
   if gMenu.isNil or not gMenu.isOpen:
     return
   let it = gMenu.highlightedItem()
@@ -4947,39 +6179,39 @@ proc menuRefusalLabel(): tuple[text: string, lines: seq[string], at: PxRect] =
     for row in p.rows:
       if row.item < 0 or lv.items[row.item].index != gMenu.highlight:
         continue
-      let winW = pendingViewportWidth
-      let oneLine = textPx(text) + 2 * TabPadPx
-      let rightX = p.rect.x + p.rect.w + 4
-      let rightRoom = winW - rightX
-      let leftRoom = p.rect.x - 4
-      # The side: the right where the one line fits, else the left, else
-      # wrapped on the roomier of the two; over the popover only when both
-      # are too narrow even for that.
-      type Side = enum sRight, sLeft, sOver
-      let (side, room) =
-        if oneLine <= rightRoom: (sRight, rightRoom)
-        elif oneLine <= leftRoom: (sLeft, leftRoom)
-        elif rightRoom >= MinSidePx and rightRoom >= leftRoom:
-          (sRight, rightRoom)
-        elif leftRoom >= MinSidePx: (sLeft, leftRoom)
-        else: (sOver, winW)
-      let lines = wrapWords(text, max(1, (room - 2 * TabPadPx) div TabCharPx))
-      var widest = 0
-      for l in lines:
-        widest = max(widest, textPx(l))
-      let w = min(widest + 2 * TabPadPx, max(1, winW))
-      let wanted = case side
-        of sRight: rightX
-        of sLeft: leftRoom - w # flush against the popover's left edge
-        of sOver: 0
-      let x = max(0, min(wanted, winW - w))
-      let h = lines.len * HoverLabelPx
-      let y = max(0, min(row.rect.y + (row.rect.h - HoverLabelPx) div 2,
-                         pendingViewportHeight - h))
-      return (text, lines, PxRect(x: x, y: y, w: w, h: h))
+      # Beside the popover, never over it while a side holds it
+      # (`hoverLabelBeside`).
+      let place = hoverLabelBeside(text, p.rect, row.rect,
+                                   pendingViewportWidth, pendingViewportHeight)
+      return (text, place.lines, place.at)
 
 proc drawPopovers(r: GpuiRenderer) =
-  ## The right-click menu and an event's content, over the window.
+  ## The right-click menu and an event's content, over the window, and the
+  ## inbox bell's popover.
+  # CTF-M7 4b: the bell's popover, CTF-P3's Inbox panel under its header.
+  # Its parts take their own presses (their listeners); a row opens its
+  # session's tab and closes the popover. UNTESTED in a window until
+  # isonim-gpui's shim is built here; `test_ctf_m7_gpui_inbox_popover`
+  # presses the same drawing in the shadow tree.
+  if gInboxPopoverOpen and not gAgentHarbor.isNil and
+      not gAgentHarbor.source.isNil and gTopInbox.shown:
+    let rect = gTopLayout.inboxPopoverRect(pendingViewportWidth,
+                                           pendingViewportHeight)
+    if rect.w > 0 and rect.h > 0:
+      let box = absBox(r, rect)
+      r.setAttribute(box, "data-ct-inbox-popover", "open")
+      r.setStyle(box, "rounded", "6px")
+      r.setStyle(box, "border-width", "1px")
+      r.setStyle(box, "border-color", chromeOf(crMenuBorder))
+      drawInboxPopover(r, box, gAgentHarbor.source.inbox, ahPalette(dmDark),
+                       rect.w, rect.h,
+                       ctx = AgentHarborInboxContext(
+                         onOpenInAgentHarbor: openInAgentHarbor()),
+                       onOpened = proc() =
+        discard gAgentHarbor.openRequested(gWelcomeTabs)
+        gInboxPopoverOpen = false
+        drawTopBar(r))
+      gTopEls.add box
   # PLAT-50: THE RIGHT-CLICK MENU, on the desktop's dropdown surface, and an
   # event's CONTENT.
   if gCtxMenu.open:
@@ -4998,14 +6230,30 @@ proc drawPopovers(r: GpuiRenderer) =
                       if selected: chromeOf(crTabActiveBackground) else: "")
       r.setAttribute(rb, "data-ct-context-entry", e.label)
       r.setAttribute(rb, "data-ct-context-enabled", $e.enabled)
+      if e.hint.len > 0:
+        r.setAttribute(rb, "data-ct-context-hint", e.hint)
+      if not e.enabled and e.reason.len > 0:
+        r.setAttribute(rb, "data-ct-context-reason", e.reason)
+      r.setStyle(rb, "display", "flex")
+      r.setStyle(rb, "flex-direction", "row")
+      r.setStyle(rb, "justify-content", "space-between")
+      r.setStyle(rb, "align-items", "center")
       r.setStyle(rb, "padding-left", $TabPadPx & "px")
+      r.setStyle(rb, "padding-right", $TabPadPx & "px")
       r.setStyle(rb, "white-space", "nowrap")
       r.setStyle(rb, "color", chromeOf(
         if not e.enabled: crTabInactiveForeground
         elif selected: crTabActiveForeground
         else: crWindowForeground))
-      r.appendChild(rb, r.createTextNode(
-        e.label & (if e.hint.len > 0: "   " & e.hint else: "")))
+      let labelSpan = r.createElement("span")
+      r.appendChild(labelSpan, r.createTextNode(e.label))
+      r.appendChild(rb, labelSpan)
+      if e.hint.len > 0:
+        let hintSpan = r.createElement("span")
+        r.setStyle(hintSpan, "color", chromeOf(crTabInactiveForeground))
+        r.setStyle(hintSpan, "padding-left", "16px")
+        r.appendChild(hintSpan, r.createTextNode(e.hint))
+        r.appendChild(rb, hintSpan)
       gTopEls.add rb
   if gContent.open:
     let w = min(pendingViewportWidth - 80, 960)
@@ -5052,14 +6300,15 @@ proc drawCellTooltip(r: GpuiRenderer) =
     var widest = 0
     for l in gCellTooltip:
       widest = max(widest, l.runeLen)
+    # Under the cell, above it where the window has no room below — the
+    # hover label's rule, flush against the cell.
     let a = gCellHoverAnchor
-    let w = min(pendingViewportWidth, pxOfText(widest) + 2 * TabPadPx)
-    let h = gCellTooltip.len * HoverLabelPx
-    let below = a.y + a.h
-    let y = if below + h <= pendingViewportHeight: below else: max(0, a.y - h)
-    let x = max(0, min(a.x, pendingViewportWidth - w))
-    let tb = absBox(r, PxRect(x: x, y: y, w: w, h: h),
-                    chromeOf(crWindowBackground))
+    let at = placeBelowOrAbove(
+      PxRect(x: a.x, y: a.y, h: a.h),
+      min(pendingViewportWidth, pxOfText(widest) + 2 * TabPadPx),
+      gCellTooltip.len * HoverLabelPx, 0,
+      pendingViewportWidth, pendingViewportHeight)
+    let tb = absBox(r, at, chromeOf(crWindowBackground))
     r.setAttribute(tb, CellTooltipAttribute, gCellHover.key & "|" &
                                              gCellHover.column)
     r.setStyle(tb, "display", "flex")
@@ -5131,10 +6380,31 @@ proc drawTopBar(r: GpuiRenderer) =
     wireClicks(r)
     return
   let tabs = if gShell.isNil: @[]
-             else: mainShell().app.stripTabsOf(gWelcomeTabs)
+             else: mainShell().app.stripTabsOf(gWelcomeTabs,
+                                               editorTitle = stripEditorTitle())
+  gTopInbox = gAgentHarbor.inboxGroup
   gTopLayout = gpuiTopBarLayout(gMenu, gOmnibar, tabs, pendingViewportWidth,
+                                overflow = gCaptionOverflow,
                                 canAddTab = gSessionsOpened.len > 0,
-                                windowButtons = gChrome.shownButtons)
+                                windowButtons = gChrome.shownButtons,
+                                agentHarbor = gAgentHarbor.topBarItem,
+                                inboxGroup = gTopInbox)
+  # CTF-M3 4e: when the tabs leave the bar's line for rows above it (or come
+  # back), the band's height changes, and the arrangement below it moves:
+  # the spacer and the container take the new height, and the arrangement is
+  # laid out again under it, which draws this bar once more.
+  if gTopLayout.rowsBandPx != gLastRowsBandPx:
+    gLastRowsBandPx = gTopLayout.rowsBandPx
+    if not gTopSpacer.isNil:
+      r.setStyle(gTopSpacer, "height", $currentTopBandPx() & "px")
+    if not gContainer.isNil:
+      r.setStyle(gContainer, "height", $containerHeightPx() & "px")
+    if not gTopBandReflow:
+      gTopBandReflow = true
+      let laidOut = drawArrangement(r)
+      gTopBandReflow = false
+      if laidOut:
+        return
   # PLAT-69 (C2): WHERE THE APPLICATION DRAWS THE WINDOW'S FRAME, THE BAR IS
   # ITS TITLE BAR. A transparent strip the width of the window, from its top
   # edge to the band's bottom, is a drag region: a press on any of it that
@@ -5146,7 +6416,7 @@ proc drawTopBar(r: GpuiRenderer) =
   # platform draws the frame there is no strip (PLAT-69-AREQ3).
   if gChrome.clientDecorated:
     let strip = absBox(r, PxRect(x: 0, y: 0, w: pendingViewportWidth,
-                                 h: TopBarPx))
+                                 h: gTopLayout.topArea.h))
     r.setAttribute(strip, WindowRegionAttribute, $wrDrag)
     r.setAttribute(strip, "data-ct-window-drag", "title-bar")
     gTopEls.add strip
@@ -5163,6 +6433,12 @@ proc drawTopBar(r: GpuiRenderer) =
   drawFooter(r)
   drawFocusOutline(r)
   let enabled = controlsEnabled()
+  # A tab's close control comes BEFORE its tab in the layout (the hit-test
+  # answers the first part under a pixel), so drawn in that order the tab's
+  # ground covered its "✕" (measured 2026-11-27 in a window with an Agent
+  # Harbor session's tab and a recording's). They are drawn after the
+  # strip instead, over their tabs.
+  var closeEls: seq[GpuiElement] = @[]
   for sg in gTopLayout.segs:
     case sg.part
     of gtMenuButton:
@@ -5303,12 +6579,14 @@ proc drawTopBar(r: GpuiRenderer) =
     of gtTab:
       # PLAT-49 part B (finding 7): EACH SESSION TAB A SEPARATE ITEM on its
       # own ground — the active one the strips' selected tab, the others the
-      # strip's card — with the agent's indicator and progress in its text,
-      # rounded as the desktop's `.session-tab` is.
+      # strip's card — rounded as the desktop's `.session-tab` is. The agent
+      # working in the session is its progress pie, before the title, in the
+      # inks of the tab's own fill (`sessionTabGround`); its milestones are
+      # the pie's accessible name and the tooltip, not the tab's words. A tab
+      # with no agent draws no pie.
       let t = tabs[sg.index]
-      let b = absBox(r, sg.rect,
-                     chromeOf(if t.active: crTabActiveBackground
-                              else: crTabStripBackground))
+      let ground = sessionTabGround(t.active)
+      let b = absBox(r, sg.rect, ground)
       r.setAttribute(b, "data-ct-session-tab", t.title)
       r.setAttribute(b, "data-ct-tab-active", $t.active)
       r.setAttribute(b, "data-ct-tab-label", sessionTabText(t))
@@ -5319,7 +6597,29 @@ proc drawTopBar(r: GpuiRenderer) =
       r.setStyle(b, "white-space", "nowrap")
       r.setStyle(b, "overflow", "hidden")
       for (k, v) in tabStyle(t.active): r.setStyle(b, k, v)
-      r.appendChild(b, r.createTextNode(sessionTabText(t)))
+      let pie = pieOf(t.agent)
+      if pie.isSome:
+        r.appendChild(b, drawPie(r, ahPalette(SessionTabPieMode), pie.get,
+                                 ground, PieTabPx))
+        let gap = r.createElement("div")
+        r.setStyle(gap, "width", $SessionTabPieGapPx & "px")
+        r.setStyle(gap, "flex-shrink", "0")
+        r.appendChild(b, gap)
+      if t.agentSession:
+        # CTF-M3: an Agent Harbor session's tab is as wide as the strip
+        # draws every tab (at most 10em, `CaptionStripPx.tabMax`); its title
+        # is elided, clear of the close control.
+        r.setStyle(b, "padding-right", $SessionTabClosePx & "px")
+        let label = r.createElement("span")
+        r.setStyle(label, "white-space", "nowrap")
+        r.setStyle(label, "overflow", "hidden")
+        r.setStyle(label, "text-overflow", "ellipsis")
+        r.setStyle(label, "flex-shrink", "1")
+        r.setStyle(label, "min-width", "0")
+        r.appendChild(label, r.createTextNode(sessionTabText(t)))
+        r.appendChild(b, label)
+      else:
+        r.appendChild(b, r.createTextNode(sessionTabText(t)))
       gTopEls.add b
     of gtTabClose:
       let cb = absBox(r, sg.rect)
@@ -5327,7 +6627,7 @@ proc drawTopBar(r: GpuiRenderer) =
       r.setStyle(cb, "justify", "center")
       r.setStyle(cb, "color", chromeOf(crTabInactiveForeground))
       r.appendChild(cb, r.createTextNode(SessionTabCloseGlyph))
-      gTopEls.add cb
+      closeEls.add cb
     of gtTabAdd:
       # PLAT-49 part B: the desktop's `.session-tab-add` — a borderless
       # button, lit under the pointer, its tooltip "New tab".
@@ -5347,6 +6647,54 @@ proc drawTopBar(r: GpuiRenderer) =
       r.setStyle(plus, "height", "12px")
       r.appendChild(ab, plus)
       gTopEls.add ab
+    of gtAgentHarbor:
+      # CTF-M3: the Agent Harbor item after the strip's "+": how many
+      # sessions wait in the session list (or that the server is
+      # unavailable), a ghost control in the inactive tabs' ink, lifted
+      # while its session list is open; a press opens the list.
+      let item = absBox(r, sg.rect,
+                        if gCtxMenu.open and gCtxMenu.menu.kind ==
+                           cmkAgentHarborSessions:
+                          chromeOf(crTabActiveBackground)
+                        else: "")
+      r.setAttribute(item, "data-ct-agent-harbor-item",
+                     gTopLayout.agentHarborText)
+      r.setStyle(item, "justify", "center")
+      r.setStyle(item, "rounded", "6px")
+      r.setStyle(item, "white-space", "nowrap")
+      r.setStyle(item, "color", chromeOf(crTabInactiveForeground))
+      r.appendChild(item, r.createTextNode(gTopLayout.agentHarborText))
+      gTopEls.add item
+    of gtTabMore:
+      # CTF-M3 4e: the `+N` chip, the shared one every strip draws (D-33):
+      # "⌄ +N", or the pie of the most severe tab it hides, its tooltip
+      # saying so; at the sessions bar's fixed width. A press on it reaches
+      # `handleTopPress`, which opens the `+N` menu.
+      let holder = absBox(r, sg.rect)
+      r.setAttribute(holder, "data-ct-session-tab-more", $sg.index)
+      r.setStyle(holder, "items", "center")
+      var failed = 0
+      for i in gTopLayout.hiddenTabs:
+        if i < tabs.len and tabs[i].agent.present and
+           tabs[i].agent.lifecycle == aslError: inc failed
+      let chip = drawOverflowChip(r, ahPalette(SessionTabPieMode),
+        hiddenSummary(waiting = 0, failed = failed, hidden = sg.index),
+        onClick = nil,
+        open = gCtxMenu.open and gCtxMenu.menu.kind == cmkSessionTabsOverflow)
+      r.setStyle(chip, "min-width", $sg.rect.w & "px")
+      r.setStyle(chip, "padding-left", "0px")
+      r.setStyle(chip, "padding-right", "0px")
+      r.appendChild(holder, chip)
+      gTopEls.add holder
+    of gtInboxBell, gtInboxPrev, gtInboxNext, gtInboxAuto:
+      # CTF-M7 4b: the inbox group (CTF-P1d step 8 D32), drawn by its
+      # component part by part; a story frame draws it the same way.
+      for el in drawInboxGroup(r, [sg], gTopInbox,
+          InboxGroupInks(control: ControlInk,
+                         muted: chromeOf(crTabInactiveForeground),
+                         badgeGround: chromeOf(crTabActiveBackground)),
+          topBarSvgPath):
+        gTopEls.add el
     of gtWindowButton:
       # PLAT-69 (C3): THE DESKTOP'S `.window-menu` BUTTON — a 24 px circle
       # with the desktop's icon centred, at half opacity under the pointer.
@@ -5373,6 +6721,7 @@ proc drawTopBar(r: GpuiRenderer) =
       r.setStyle(img, "height", $icon.h & "px")
       r.appendChild(wb, img)
       gTopEls.add wb
+  gTopEls.add closeEls
   # THE MENU'S POPOVERS: a native-looking menu — rows on the pane surface,
   # the open path and the highlight lifted, the chord right-aligned.
   for p in gpuiMenuPopovers(gMenu, gTopLayout, pendingViewportWidth,
@@ -5396,6 +6745,7 @@ proc drawTopBar(r: GpuiRenderer) =
       let rb = absBox(r, row.rect,
                       if it.active: chromeOf(crTabActiveBackground) else: "")
       r.setAttribute(rb, "data-ct-menu-item", it.label)
+      r.setAttribute(rb, "data-ct-enabled", $it.enabled)
       r.setAttribute(rb, "data-ct-menu-active", $it.active)
       r.setStyle(rb, "padding-left", $TabPadPx & "px")
       r.setStyle(rb, "color", chromeOf(
@@ -5407,6 +6757,13 @@ proc drawTopBar(r: GpuiRenderer) =
       var tail = ""
       if it.shortcut.len > 0: tail.add "   " & it.shortcut
       if it.folder: tail.add "  ›"
+      # A toggle item (View > Word Wrap): its checkmark before the label,
+      # ticked while what it toggles is on.
+      let entry = gMenu.folderAt(lv.folderPath).children[it.index]
+      if entry.checkable:
+        r.setAttribute(rb, "data-ct-menu-checked", $entry.checked)
+        if entry.checked:
+          r.appendChild(rb, r.createTextNode("\u2713 "))
       if it.mnemonic >= 0:
         # The folder's access key underlined (CUA-Keymap.md §3.8:
         # `Alt+<letter>`), the label in three runs on one line.
@@ -5435,12 +6792,13 @@ proc drawTopBar(r: GpuiRenderer) =
     for (k, v) in tabStyle(true): r.setStyle(ub, k, v)
     r.appendChild(ub, r.createTextNode("Unpin"))
     gTopEls.add ub
-  # THE HOVER LABEL: a disabled menu item's reason, a control's tooltip and
-  # key, or an auto-hide label's pane, beside the pointer's target.
+  # THE HOVER LABEL (`hover_label.nim`): a disabled menu item's reason, a
+  # control's tooltip and key, or a session tab's tooltip, beside the
+  # pointer's target.
   var hoverText = ""
   var hoverAt = PxRect()
   var hoverLines: seq[string] = @[]
-    ## Set only by a wrapped reason: one entry per line drawn.
+    ## Set only by a wrapped label: one entry per line drawn.
   let refusal = menuRefusalLabel()
   if refusal.text.len > 0:
     # EMT-D14: the highlighted menu item is disabled, by the keyboard or the
@@ -5452,62 +6810,31 @@ proc drawTopBar(r: GpuiRenderer) =
     hoverText = controlTooltip(gHoverControl,
                                gMenu.shortcutFor(
                                  TransportControls[gHoverControl].clientAction))
-    hoverAt = PxRect(x: sg.rect.x, y: sg.rect.y + sg.rect.h + 2,
-                     w: textPx(hoverText) + 2 * TabPadPx, h: HoverLabelPx)
+    hoverAt = hoverLabelBelow(sg.rect, hoverText, 2)
   elif gHoverTab >= 0 and gHoverTab < tabs.len:
     # PLAT-49 part B: a session tab's tooltip — its title, and with an agent
     # in the session its task, state and progress (`SessionTabView.tooltip`).
     let sg = gTopLayout.segOf(gtTab, gHoverTab)
     hoverText = tabs[gHoverTab].tooltip
-    hoverAt = PxRect(x: sg.rect.x, y: sg.rect.y + sg.rect.h + 6,
-                     w: textPx(hoverText) + 2 * TabPadPx, h: HoverLabelPx)
+    hoverAt = hoverLabelBelow(sg.rect, hoverText, 6)
   elif gHoverTabAdd:
     let sg = gTopLayout.segOf(gtTabAdd)
     hoverText = NewSessionTabTitle
-    hoverAt = PxRect(x: sg.rect.x, y: sg.rect.y + sg.rect.h + 6,
-                     w: textPx(hoverText) + 2 * TabPadPx, h: HoverLabelPx)
+    hoverAt = hoverLabelBelow(sg.rect, hoverText, 6)
   elif gHoverTests.title.len > 0:
     # Test-Results-Pane.md §9.6: a Test Results control's title — the
     # desktop's tooltip — beneath the control, wrapped at a tooltip's width
     # and kept inside the window.
     hoverText = gHoverTests.title
-    const TooltipChars = 60
-    hoverLines = wrapWords(hoverText, TooltipChars)
-    var widest = 0
-    for l in hoverLines:
-      widest = max(widest, textPx(l))
-    let w = min(pendingViewportWidth, widest + 2 * TabPadPx)
-    let h = max(1, hoverLines.len) * HoverLabelPx
-    let a = gHoverTests.at
-    let below = a.y + a.h + 2
-    hoverAt = PxRect(x: max(0, min(a.x, pendingViewportWidth - w)),
-                     y: (if below + h <= pendingViewportHeight: below
-                         else: max(0, a.y - h - 2)),
-                     w: w, h: h)
+    hoverLines = hoverLabelLines(hoverText, HoverLabelWrapChars)
+    hoverAt = hoverLabelUnder(gHoverTests.at, hoverLines, 2,
+                              pendingViewportWidth, pendingViewportHeight)
   # (An auto-hide label's hover shows its PANE — the preview, PLAT-49 part B
   # — not a hint label: the desktop's strip tab has none.)
   if hoverText.len > 0:
-    let hb = absBox(r, hoverAt, chromeOf(crWindowBackground))
-    r.setAttribute(hb, "data-ct-hover-label", hoverText)
+    let hb = drawHoverLabel(r, hoverAt, hoverText, hoverLines)
     if gHoverTests.title.len > 0 and hoverText == gHoverTests.title:
       r.setAttribute(hb, "data-ct-tests-hover", "true")
-    r.setStyle(hb, "padding-left", $TabPadPx & "px")
-    r.setStyle(hb, "white-space", "nowrap")
-    for (k, v) in paneOutlineStyle(true): r.setStyle(hb, k, v)
-    if hoverLines.len > 1:
-      # A wrapped reason: one row per line, stacked.
-      r.setStyle(hb, "flex-direction", "column")
-      r.setStyle(hb, "items", "start")
-      for l in hoverLines:
-        let lb = r.createElement("div")
-        r.setAttribute(lb, "data-ct-hover-label-line", l)
-        r.setStyle(lb, "height", $HoverLabelPx & "px")
-        r.setStyle(lb, "items", "center")
-        r.setStyle(lb, "white-space", "nowrap")
-        r.appendChild(lb, r.createTextNode(l))
-        r.appendChild(hb, lb)
-    else:
-      r.appendChild(hb, r.createTextNode(hoverText))
     gTopEls.add hb
   # PLAT-70 Part B (Horizontal-Overflow.md §5.3): A TRUNCATED CELL'S FULL
   # TEXT, after the pointer rested on it 500 ms — under the cell (above it
@@ -5551,6 +6878,7 @@ proc topBarGeometry(): JsonNode =
       of gtControl: label = TransportControls[sg.index].id
       of gtTool: label = $GToolButton(sg.index)
       of gtWindowButton: label = $GWindowButton(sg.index)
+      of gtAgentHarbor: label = gTopLayout.agentHarborText
       else: discard
       var seg = %*{"part": $sg.part, "index": sg.index, "label": label,
                    "rect": rect(sg.rect)}
@@ -5609,7 +6937,7 @@ proc topBarGeometry(): JsonNode =
     "platform": gChrome.platform,
     "drag": (if gChrome.clientDecorated:
                rect(PxRect(x: 0, y: 0, w: pendingViewportWidth,
-                           h: TopBarPx))
+                           h: gTopLayout.topArea.h))
              else: newJNull()),
     "content": [pendingViewportWidth, pendingViewportHeight],
     "title": gWindowTitle,
@@ -5702,7 +7030,7 @@ proc stickyLinesOf(surface: EditorSurface):
   let file = gSourceService.fileLines[surface.path]
   let offset = editorTopInsetPx() - EditorPadTopPx
   for (line, top) in stickyScopeLines(file, surface.viewportTop, offset):
-    result.add (line, file[line - 1], top)
+    result.add (line, expandTabs(file[line - 1], ViewColumnPolicy), top)
 
 proc redrawReplayEditor(r: GpuiRenderer) =
   ## The replay editor drawn again from the source window as it now holds,
@@ -5730,7 +7058,8 @@ proc redrawReplayEditor(r: GpuiRenderer) =
   # The flow's values are on the surface already (`editor_surface.
   # flowValuesByLine`, the rule the terminal draws too).
   gEditorSurface = withDebugDocument(surface)
-  r.setStyle(editor, "padding-top", $max(0, editorTopInsetPx()) & "px")
+  # Set only when it moved: every write marks the pane changed in the shim.
+  r.setStyleOnce(editor, "padding-top", $max(0, editorTopInsetPx()) & "px")
   editorLoopZones = loopZonesOf(gEditorSurface)
   block:
     let i = gGeom.tabsNodeOfPane($paneEditor)
@@ -5746,22 +7075,24 @@ proc redrawReplayEditor(r: GpuiRenderer) =
                             elif gSourceService.fileLines.hasKey(gEditorSurface.path):
                               gSourceService.fileLines[gEditorSurface.path].len
                             else: -1))
-  drawEditorBody(r, editor, sticky)
   # A negative inset starts the rows above the editor's top: the first row
   # is pulled up by it, the pane's clip cutting off what is above.
-  let inset = editorTopInsetPx()
-  if inset < 0:
-    for k in 0 ..< childCount(editor):
-      let child = nthChild(editor, k)
-      if getAttribute(child, EditorRowAttribute).len > 0:
-        r.setStyle(child, "margin-top", $inset & "px")
-        break
+  drawEditorBody(r, editor, sticky, firstRowInsetPx = editorTopInsetPx())
   noteEditorTab(r, editorTabLabel(surface.path, false))
+  # The rows just drawn take the design's faces here, whoever asked for the
+  # redraw: a divider's resize redraws the editor through `syncEditorViewport`,
+  # which applied none, and the editor showed its code in the default face
+  # until the next press drew it again.
+  discard applyTextFaces(r, editor)
   # The state pane's code line (`updateCodeStateLine`, what the desktop's
   # editor feeds it): the stop's line and its source, unindented.
   for row in gEditorSurface.rows:
     if row.pointer == eptExecution and row.held:
       gSession.session.store.updateCodeStateLine(row.line, row.text.strip())
+
+var gRefreshCosts: seq[tuple[ms: float; reused, built: int]]
+  ## Each `refreshReplayWindow`'s time and what its pools reused and built,
+  ## for `--frame-report`'s `refreshes`: the front-end's own cost of a step.
 
 proc refreshReplayWindow(r: GpuiRenderer) =
   ## After the debugger moved: the source window, the stop's panes, every
@@ -5770,6 +7101,13 @@ proc refreshReplayWindow(r: GpuiRenderer) =
   ## availability moved too).
   if gSession.isNil:
     return
+  let refreshStart = epochTime()
+  let reuseBefore = reuseTotals()
+  defer:
+    let after = reuseTotals()
+    gRefreshCosts.add (ms: (epochTime() - refreshStart) * 1000,
+                       reused: after.reused - reuseBefore.reused,
+                       built: after.built - reuseBefore.built)
   # PLAT-50: a move takes the editor back to the debugger's file.
   gViewedFile = ""
   if not gSourceService.isNil:
@@ -5797,8 +7135,11 @@ proc refreshReplayWindow(r: GpuiRenderer) =
   drawTestsPane(r)
   drawProblemsPane(r)
   drawLowLevelPane(r)
+  drawVerificationPane(r)
   drawBuildPane(r)
   drawRequestsPane(r)
+  drawConstraintsPane(r)
+  drawShellPane(r)
   drawListScrubbers(r)
   gOmnibar.setIndex(omnibarIndexOf(gSession.session.fileTreeVM,
                                    gSession.session.store, gMenu,
@@ -5812,6 +7153,12 @@ proc attachTests(leafSet: var GpuiLeafSet)
   ## PLAT-53: forward-declared for `showSession`; defined beside the ticks.
 proc attachProblems(leafSet: var GpuiLeafSet)
   ## PLAT-55: forward-declared for `showSession`; defined beside the ticks.
+proc attachVerification(leafSet: var GpuiLeafSet)
+  ## PLAT-63: forward-declared for `showSession`; defined beside the ticks.
+proc installConstraints(root: string)
+proc attachConstraints(leafSet: var GpuiLeafSet)
+  ## PLAT-62: forward-declared for `showSession`; defined beside the
+  ## Requests pane's host.
 
 proc showSession(r: GpuiRenderer; id: HeadlessSessionId) =
   ## PLAT-49 part B: the window shows the session behind tab `id` — its
@@ -5826,10 +7173,12 @@ proc showSession(r: GpuiRenderer; id: HeadlessSessionId) =
   applyRememberedColumnWidths()
   let rows = editorRowsOf(gGeom)
   gSourceService = newGpuiSourceService(gSession, gSession.tracePath, rows)
-  var leafSet = gShell.leavesFor(gWindow)
+  var leafSet = gShell.leavesFor(gWindow, pluginPanes())
   attachVcs(leafSet, getCurrentDir())
   attachTests(leafSet)
   attachProblems(leafSet)
+  attachVerification(leafSet)
+  attachConstraints(leafSet)
   gLeafSet = leafSet
   traceGesture("session shown " & $id & " " & gSession.tracePath)
   # PLAT-69: the window is called after the recording it shows.
@@ -5838,6 +7187,10 @@ proc showSession(r: GpuiRenderer; id: HeadlessSessionId) =
   # PLAT-58: the session's requests counted, and the pane revealed once
   # when it serves any.
   discard pumpRequestsWindow(r)
+  # PLAT-59: the Visual Replay panes in the arrangement exactly when this
+  # session's recording carries graphics.
+  attachVisualOf(gSession)
+  syncVisualLayout(r)
   discard drawArrangement(r)
 
 proc openRecordingInTab(r: GpuiRenderer; path: string) =
@@ -5877,6 +7230,7 @@ proc openRecordingInTab(r: GpuiRenderer; path: string) =
     layout = layout, adopt = opened.sdk)
   wireSearch(opened)
   wireRequestsOf(opened)
+  wireShellOf(opened)
   gSessionsOpened[int(slot.id)] = opened
   traceGesture("opened " & path & " as tab " & $slot.id)
   showSession(r, slot.id)
@@ -5898,6 +7252,8 @@ proc closeSessionTab(r: GpuiRenderer; index: int) =
     if gAgentHosts.hasKey(key):
       gAgentHosts[key].close()
       gAgentHosts.del(key)
+    closeVisualOf(gSessionsOpened[int(id)])
+    gDefinitions.del(key)
     gSessionsOpened[int(id)].close()
     gSessionsOpened.del(int(id))
   if not gTestsVM.isNil:
@@ -6060,9 +7416,6 @@ proc drawWelcome(r: GpuiRenderer): GpuiElement =
     discard place(lay.line, rows[w.focus].detail,
                   chromeOf(crTabInactiveForeground))
 
-proc armRecordTick()
-  ## Forward-declared; defined with the shim's tick below.
-
 proc runWelcomeIntent(r: GpuiRenderer; index: int)
 
 # ---------------------------------------------------------------------------
@@ -6080,6 +7433,9 @@ proc editFolderRoot(folder: string): string =
   result = absolutePath(folder).normalizedPath
   while result.len > 1 and result[^1] in {'/', '\\'}:
     result.setLen(result.len - 1)
+
+proc editArmPath(arm: GpuiEditArm): string =
+  joinTreePath(editFolderRoot(arm.root), arm.path)
 
 proc relistEditFiles(vm: FilesystemVM; root: string) =
   ## The opened folder walked again, so the pane follows the disk; the
@@ -6149,7 +7505,7 @@ proc openEditFile(path: string): bool =
     except CatchableError as e:
       filesSay(e.msg)
       return false
-    arm = newGpuiEditArm(root, rel, text, openArm.doc.model)
+    arm = newGpuiEditArm(root, rel, text, openArm.doc.model, gEditorSettings())
     gEditArms[path] = arm
   openArm = arm
   if folderShown():
@@ -6158,6 +7514,10 @@ proc openEditFile(path: string): bool =
   redrawEditor()
   focusEditKeys()
   true
+
+proc revealOpenedEditor(r: GpuiRenderer)
+  ## M102 (#877): forward-declared for the Files pane's open paths; defined
+  ## beside `showPaneFromMenu`, whose rule it uses.
 
 proc editFileOperationDone(root: string; res: FileTreeOperationResult) =
   ## The disk's answer to a Create, Rename or Delete: the folder listed
@@ -6169,7 +7529,8 @@ proc editFileOperationDone(root: string; res: FileTreeOperationResult) =
   if res.error.len == 0 and not vm.isNil:
     relistEditFiles(vm, root)
   if res.error.len == 0 and res.operation == ftaCreate:
-    discard openEditFile(res.path)
+    if openEditFile(res.path):
+      revealOpenedEditor(r)
   filesSay(describeFileTreeOperation(res, root))
   redrawPaneOf(r, paneFileTree)
 
@@ -6195,16 +7556,12 @@ proc filesFieldKey(key: string; mods: seq[string]): bool =
 
 proc editOverlayKey(key: string; mods: seq[string]): bool =
   ## An Edit window's key before its editor: the Files pane's open name field
-  ## or question, then `Esc` on an open right-click menu (which the window
-  ## draws over the editor, with no top bar of its own to route it).
+  ## or question, then the key that closes an open right-click menu (which
+  ## the window draws over the editor): `Esc`, or whatever the user bound
+  ## `context-menu.close` to, asked of the router.
   if filesFieldKey(key, mods):
     return true
-  if gCtxMenu.open and key.toLowerAscii in ["escape", "esc"]:
-    var r: GpuiRenderer
-    gCtxMenu.close()
-    drawTopBar(r)
-    return true
-  false
+  editDismissalRoutes(key, mods, "context-menu.close")
 
 proc leaveFilesField(r: GpuiRenderer) =
   ## A press elsewhere while the name field or the question is open:
@@ -6233,7 +7590,7 @@ proc showFolderTab(r: GpuiRenderer; index: int): string =
     let preference = sessionKeymap(gOpenCmd.keymap)
     arm = newGpuiEditArm(tab.folder, listing.files[0],
                          readProjectFile(tab.folder, listing.files[0]),
-                         preference.model)
+                         preference.model, gEditorSettings())
     if preference.status in {kplRefused, kplMigrated}:
       arm.status = preference.message
     gFolderArms[tab.serial] = arm
@@ -6241,8 +7598,13 @@ proc showFolderTab(r: GpuiRenderer; index: int): string =
     gMainShell = gShell
   if gEditShell.isNil:
     gEditShell = newGpuiShell(gMainShell.viewport)
-    discard gEditShell.openWindow(WindowId(0),
-                                  initLayout(sharedEditLayout().tree, sharedEditLayout().docked))
+    # The remembered Edit arrangement, or Edit mode's shared default; an
+    # unreadable file is reported and left alone, as the Debug one is.
+    let remembered = restoreGpuiLayout(pmEdit)
+    gRememberEdit = remembered.status != grsUnreadable
+    if remembered.status == grsUnreadable:
+      stderr.writeLine("codetracer-gpui: " & remembered.message)
+    discard gEditShell.openWindow(WindowId(0), remembered.layout)
   gWelcomeTabs.active = index
   gShell = gEditShell
   gWindow = WindowId(0)
@@ -6256,11 +7618,15 @@ proc showFolderTab(r: GpuiRenderer; index: int): string =
   # PLAT-55: a `:build` runs in the folder now.
   gBuildRoot = tab.folder
   attachProblems(leafSet)
+  attachVerification(leafSet)
+  # PLAT-62: the circuit measured is the folder's now.
+  installConstraints(tab.folder)
+  attachConstraints(leafSet)
   gLeafSet = leafSet
   openArm = arm
   if editViewportRows <= 0:
     editViewportRows = max(1, editorRowsOf(gGeom))
-  gEditorSurface = arm.surfaceOf(editViewportRows)
+  gEditorSurface = arm.surfaceOf(editViewportRows, gEditorSettings())
   gEditorTab = editorTabLabel(arm.root / arm.path, arm.isDirty)
   # The editor leaf is drawn again for this surface (`adoptNewLeaves`).
   for id in [$paneEditor, $paneFileTree, $paneVcs]:
@@ -6307,6 +7673,15 @@ proc showWelcomeTab(r: GpuiRenderer; index: int) =
   discard drawArrangement(r)
   drawTopBar(r)
 
+proc showEditorTab(r: GpuiRenderer) =
+  ## CTF-M3 (D91): the Edit window's own tab chosen: no welcome or Agent
+  ## Harbor tab is shown, so the window shows its editor, with its open file
+  ## and any unsaved edits as they were (the edit arm is never replaced).
+  gWelcomeTabs.active = -1
+  traceGesture("editor tab")
+  discard drawArrangement(r)
+  drawTopBar(r)
+
 proc showSessionTab(r: GpuiRenderer; index: int) =
   leaveFolder(r)
   gWelcomeTabs.active = -1
@@ -6331,7 +7706,18 @@ proc closeWelcomeTabAt(r: GpuiRenderer; index: int) =
   if index < 0 or index >= gWelcomeTabs.tabs.len:
     return
   let wasShown = gWelcomeTabs.active == index
-  gWelcomeTabs.closeWelcomeTab(index)
+  if gWelcomeTabs.tabs[index].kind == wtkAgentSession:
+    # CTF-M3: an Agent Harbor session's tab; its session goes back to the
+    # session list and keeps running (nothing is stopped).
+    discard gAgentHarbor.closeSessionTab(gWelcomeTabs, index)
+  else:
+    let closing = gWelcomeTabs.tabs[index]
+    if closing.kind == wtkFolder:
+      # Its files are closed with it: the core lets their documents go.
+      let arm = gFolderArms.getOrDefault(closing.serial)
+      releaseFolder(gFolderArms, gEditArms, closing.serial,
+                    if arm.isNil: closing.folder else: arm.root)
+    gWelcomeTabs.closeWelcomeTab(index)
   if index < gWelcomes.len:
     gWelcomes.delete(index)
   if wasShown:
@@ -6340,12 +7726,152 @@ proc closeWelcomeTabAt(r: GpuiRenderer; index: int) =
   discard drawArrangement(r)
   drawTopBar(r)
 
+# ---------------------------------------------------------------------------
+# CTF-M3 slice 3b: the Agent Harbor sessions (D88: an opened session is a tab
+# of the one strip, kept with the welcome tabs; operator decision 2026-11-26:
+# only the sessions the operator opens get one)
+# ---------------------------------------------------------------------------
+
+const AgentHarborPollMs = 100
+  ## How often the Agent Harbor source's reads are delivered while nothing
+  ## else wakes the window (its workers read on their own threads).
+
+proc welcomeSerials(): seq[int] =
+  for t in gWelcomeTabs.tabs: result.add t.serial
+
+proc alignWelcomes(before: seq[int]) =
+  ## `gWelcomes` runs parallel to `gWelcomeTabs.tabs` by index. After the
+  ## Agent Harbor host added or removed tabs, each tab keeps its own
+  ## Welcome Screen (found by its serial in `before`), and an Agent Harbor
+  ## session's tab has none (nil).
+  var next: seq[NativeWelcome]
+  for t in gWelcomeTabs.tabs:
+    let at = before.find(t.serial)
+    next.add(if at >= 0 and at < gWelcomes.len: gWelcomes[at] else: nil)
+  gWelcomes = next
+
+proc agentHarborTabShown(): bool =
+  not gAgentHarbor.isNil and gAgentHarbor.shownView(gWelcomeTabs).shown
+
+proc shownAgentSession(): auto =
+  ## CTF-M13: the shown Agent Harbor session's tab's live source and session
+  ## id; nil and "" while no such tab is shown.
+  shownSession(gAgentHarbor, gWelcomeTabs)
+
+proc shownFieldFocused(): bool =
+  ## CTF-M13: a field of the shown session's tab holds the keys.
+  let shown = shownAgentSession()
+  shown.id.len > 0 and gSessionComposers.focusedField(shown.id) != cfNone
+
+proc drawAgentHarborTab(r: GpuiRenderer): GpuiElement =
+  ## The shown Agent Harbor session's tab over the layout area: its title,
+  ## the facts the session list knows and the server, then the session's
+  ## activity (`agent_harbor/ah_agent_session_tab`).
+  result = absBox(r, gGeom.area, chromeOf(crPaneBackground))
+  r.setAttribute(result, "data-ct-agent-harbor-tab",
+                 gWelcomeTabs.shownTab.agentSessionId)
+  r.setStyle(result, "rounded", "4px")
+  # A press on the activity is resolved through the window's pointer rows
+  # in the activity's scope, run on the timeline, and the tab drawn again.
+  let press = proc(operation, target: string) =
+    let ran = gAgentHarbor.pressActivity(gWelcomeTabs,
+      routerResolver(gRouter, windowSessionFacts()), operation, target,
+      proc(text: string) = copyToClipboard(text, "agent harbor activity"))
+    traceGesture("agent harbor activity press " & operation & " -> " & ran)
+    if ran.len > 0: discard drawArrangement(r)
+  # A press on the composer at the tab's foot runs there, and the tab is
+  # drawn again with what it changed.
+  let shown = shownAgentSession()
+  let composerRoute = panelPresses(SessionComposerScope)
+  let footPress = proc(operation: string; run: proc()) =
+    composerRoute(operation, run)
+    traceGesture("agent harbor composer press " & operation)
+    discard drawArrangement(r)
+  # The tab's other part, and the presses of its Changes panel, the same way.
+  let showPart = proc(part: SessionPart) =
+    if gAgentHarbor.showPart(gWelcomeTabs, part):
+      traceGesture("agent harbor shows " & $part)
+      discard drawArrangement(r)
+  let changes = gAgentHarbor.shownChanges(gWelcomeTabs)
+  var changesPress: PanelPress
+  if not changes.isNil:
+    let route = changesPresses(changes)
+    changesPress = proc(operation: string; run: proc()) =
+      route(operation, run)
+      traceGesture("agent harbor changes press " & operation)
+      let why = gAgentHarbor.takeChangesRequest(gWelcomeTabs)
+      if why.len > 0: sayStatus(why)
+      discard drawArrangement(r)
+  r.drawAgentSessionTab(result, gAgentHarbor.shownView(gWelcomeTabs),
+                        ahPalette(dmDark),
+                        timeline = gAgentHarbor.shownTimeline(gWelcomeTabs),
+                        bodyWidthPx = gGeom.area.w, bodyHeightPx = gGeom.area.h,
+                        press = press,
+                        composer = gSessionComposers.shownComposer(gAgentHarbor, gWelcomeTabs),
+                        held = gSessionComposers.shownHeld(gAgentHarbor, gWelcomeTabs),
+                        heldCtx = heldCardContext(),
+                        footPress = footPress,
+                        composerCaret = gSessionComposers.fieldCaret(shown.id, cfInstruction),
+                        answerCaret = gSessionComposers.fieldCaret(shown.id, cfAnswer),
+                        onComposerFieldPress = proc() =
+                          gSessionComposers.focusInstruction(shown.source, shown.id),
+                        onAnswerPress = proc() =
+                          gSessionComposers.focusAnswer(shown.source, shown.id),
+                        onShowPart = showPart, changes = changes,
+                        changesCtx = gAgentHarbor.shownChangesContext(gWelcomeTabs),
+                        changesScroll = gAgentHarbor.shownChangesScroll(gWelcomeTabs),
+                        changesPress = changesPress)
+
+proc openAgentHarborSession(r: GpuiRenderer; id: string) =
+  ## An entry of the session list, chosen: the session's tab, added and
+  ## shown; or why not, in the gesture trace and the status line.
+  if gAgentHarbor.isNil:
+    sayStatus("no Agent Harbor server is followed")
+    return
+  let before = welcomeSerials()
+  let why = gAgentHarbor.openSession(gWelcomeTabs, id)
+  alignWelcomes(before)
+  if why.len > 0:
+    traceGesture("agent harbor: " & why)
+    sayStatus(why)
+    drawTopBar(r)
+    return
+  traceGesture("agent harbor tab " & id)
+  showWelcomeTab(r, gWelcomeTabs.active)
+
+proc pumpAgentHarborWindow(r: GpuiRenderer): bool =
+  ## What the Agent Harbor source read since the last tick, delivered on the
+  ## loop's thread (never blocks); the caption bar's item, the tabs (a
+  ## session the server no longer lists loses its tab) and a shown
+  ## session's tab drawn again when they changed. Answers whether anything
+  ## did.
+  if gAgentHarbor.isNil:
+    return false
+  let before = welcomeSerials()
+  let wasShown = agentHarborTabShown()
+  if not gAgentHarbor.tick(gWelcomeTabs):
+    return false
+  let unread = gAgentHarbor.takeChangesFailure()
+  if unread.len > 0: sayStatus(unread)
+  alignWelcomes(before)
+  if wasShown and not gWelcomeTabs.welcomeShown and not gShell.isNil:
+    # The shown session's tab closed under it: the session the window
+    # holds is shown again, as closing a shown welcome tab does.
+    leaveFolder(r)
+    showSession(r, gShell.app.activeSessionId())
+  if wasShown or welcomeSerials() != before:
+    discard drawArrangement(r)
+  drawTopBar(r)
+  true
+
 proc runWelcomeIntent(r: GpuiRenderer; index: int) =
   ## The welcome tab's choice, performed — the tab turns into the session
   ## it starts (the terminal's `welcomeHost`, the same three flows).
   if index < 0 or index >= gWelcomes.len:
     return
   let w = gWelcomes[index]
+  if w.isNil:
+    return   # CTF-M3: an Agent Harbor session's tab has no Welcome Screen
   let intent = w.takeIntent()
   case intent.kind
   of niNone:
@@ -6446,29 +7972,13 @@ proc pollTestRun(r: GpuiRenderer): bool =
   drawTopBar(r)
   true
 
-proc welcomeKeyName(key: string; mods: seq[string]): string =
-  ## A window key in the shared model's names.
-  case key.toLowerAscii
-  of "up", "arrowup": "Up"
-  of "down", "arrowdown": "Down"
-  of "left", "arrowleft": "Left"
-  of "right", "arrowright": "Right"
-  of "tab": (if "shift" in mods: "Shift+Tab" else: "Tab")
-  of "enter", "return": "Enter"
-  of "escape", "esc": "Esc"
-  of "backspace": "Backspace"
-  of "space": "Space"
-  else:
-    if key.len == 1 and "control" notin mods and "ctrl" notin mods: key
-    else: ""
-
 proc welcomeKey(r: GpuiRenderer; key: string; mods: seq[string]): bool =
   ## PLAT-51: a key while a Welcome Screen is shown — its form, the arrows,
   ## Enter. True when the screen took it.
   let w = shownWelcome()
   if w.isNil:
     return false
-  let name = welcomeKeyName(key, mods)
+  let name = canonicalKeyOfGpui(key, mods)
   if name.len == 0:
     return false
   let folderDefault = getCurrentDir()
@@ -6516,7 +8026,8 @@ proc performTool(r: GpuiRenderer; tool: GToolButton) =
   ##   * run tests: the tests of the file the debugger is in recorded in the
   ##     background (`ct record-test`), the recording opened in a session tab
   ##     of its own when it finishes — the desktop's new window
-  ##     (`pollTestRun`).
+  ##     (`pollTestRun`); refused while the recording is not one made on this
+  ##     machine (`native_host.startRecordTestJob`).
   if gSession.isNil or not toolAvailable(tool):
     traceGesture("tool " & $tool & " unavailable")
     return
@@ -6553,16 +8064,23 @@ proc performTool(r: GpuiRenderer; tool: GToolButton) =
     # the terminal's Stop uses (`native_host.stopThroughControls`, the
     # session's `DebugControlsVM` Stop), and its slot removed from the
     # REPLAY shell.
+    # The folder is one the recording names: it becomes the Edit tab only
+    # for an own recording (`recording_runs.editFolderRefusal`); any other
+    # leaves a Welcome tab.
     let stopped = gSession
     let folder = stopped.getCurrentFile().parentDir
+    let refusal = editFolderRefusal(ownRecordingAt(stopped.tracePath))
     let replayShell = if gMainShell.isNil: gShell else: gMainShell
     let current = replayShell.app.activeSessionId()
     openWelcomeTab(r)
-    let index = gWelcomeTabs.tabs.high
-    gWelcomeTabs.turnIntoFolder(index, folder)
-    let why = showFolderTab(r, index)
-    if why.len > 0:
-      traceGesture("stop: " & why)
+    if refusal.len > 0:
+      traceGesture("stop: " & refusal)
+    else:
+      let index = gWelcomeTabs.tabs.high
+      gWelcomeTabs.turnIntoFolder(index, folder)
+      let why = showFolderTab(r, index)
+      if why.len > 0:
+        traceGesture("stop: " & why)
     let ended = stopped.stopThroughControls()
     discard replayShell.app.closeSession(current, disconnectBackend = false)
     gSessionsOpened.del(int(current))
@@ -6570,7 +8088,7 @@ proc performTool(r: GpuiRenderer; tool: GToolButton) =
     traceGesture("stop: " & ended.message & " (replay-server " & $ended.pid &
                  ")")
   of gtbRunTests:
-    gTestJob = startRecordTestJob(gSession.getCurrentFile())
+    gTestJob = startRecordTestJob(gSession.getCurrentFile(), gSession.tracePath)
     if gTestJob.done:
       traceGesture("run tests: " & gTestJob.message)
     else:
@@ -6591,6 +8109,157 @@ proc performControl(r: GpuiRenderer; id: string) =
   discard gSession.runDebugControl(id)
   traceGesture("control " & id & " tick=" & $gSession.getCurrentRRTicks())
   refreshReplayWindow(r)
+
+proc showContent(r: GpuiRenderer; title, text: string; diff = false)
+  ## Forward-declared for the plugins' verbs; defined with the overlays.
+
+proc elementText(node: GpuiElement): string =
+  ## The text an element subtree holds in the shim's element store, its
+  ## leaves' texts joined by spaces: what a contributed pane DREW, read back
+  ## across the FFI boundary rather than from the tree it was drawn from.
+  if node.isNil:
+    return ""
+  let n = childCount(node)
+  if n == 0:
+    return textContent(node).strip
+  var parts: seq[string]
+  for i in 0 ..< n:
+    let t = elementText(nthChild(node, i))
+    if t.len > 0:
+      parts.add t
+  parts.join(" ")
+
+proc redrawPluginPanes(r: GpuiRenderer) =
+  ## Every contributed leaf drawn again from the view its plugin last pushed
+  ## — never by running plugin code — and what it drew traced.
+  if gPlugins.isNil:
+    return
+  for leaf in gLeafSet.leaves:
+    if leaf.kind != glkContributed:
+      continue
+    let pane = gPanes.getOrDefault(leaf.paneId)
+    if pane.isNil:
+      continue
+    redrawWindowLeaf(r, pane, leaf, pluginView(leaf))
+    applyTextFaces(r, pane)
+    traceGesture("plugin pane " & leaf.paneId & " drew: " & elementText(pane))
+
+proc pumpPluginsWindow(r: GpuiRenderer): bool =
+  ## Extensibility-Model §11: the plugin processes — what they pushed, their
+  ## liveness, their deadlines and breakers — on every tick. Never blocks. A
+  ## plugin's relayed step runs as the window's own control (`performControl`,
+  ## a toolbar press's path), so the move is settled and drawn. Answers
+  ## whether anything the window shows changed.
+  if gPlugins.isNil:
+    return false
+  var changed = gPlugins.pump()
+  while gPluginMoves[].len > 0:
+    let control = gPluginMoves[][0]
+    gPluginMoves[].delete(0)
+    traceGesture("plugin move " & control)
+    if control.startsWith(GpuiPluginJumpPrefix) or
+       control.startsWith(GpuiPluginWatchPrefix):
+      let isJump = control.startsWith(GpuiPluginJumpPrefix)
+      let body = control[(if isJump: GpuiPluginJumpPrefix.len
+                          else: GpuiPluginWatchPrefix.len) .. ^1]
+      let tab = body.find('\t')
+      let plugin = if tab < 0: "" else: body[0 ..< tab]
+      let arg = if tab < 0: body else: body[tab + 1 .. ^1]
+      if gSession.isNil:
+        gPlugins.refuseRelayed(plugin, "the window has no session to move")
+      elif isJump:
+        # The call trace row's jump (`calltrace.go-to-call`): selected, moved
+        # to, and the window redrawn at the stop it lands on.
+        var index = -1'i64
+        try: index = parseBiggestInt(arg)
+        except ValueError: discard
+        if not gSession.session.calltraceVM.isNil and index >= 0:
+          gSession.session.calltraceVM.selectEntry(some(index))
+        let why = if index < 0: "a call-trace jump names no call"
+                  else: gSession.jumpToCall(index)
+        if why.len > 0:
+          gPlugins.refuseRelayed(plugin, why)
+        else:
+          traceGesture("plugin jump #" & $index)
+          refreshReplayWindow(r)
+      else:
+        # The Watches edit (`:watch EXPRESSION`): added and shown at once.
+        if gSession.session.stateVM.isNil:
+          gPlugins.refuseRelayed(plugin, "the window has no Watches")
+        else:
+          gSession.session.stateVM.addWatch(arg)
+          traceGesture("watches " &
+                       gSession.session.stateVM.watchExpressions.val.join("|"))
+          refreshReplayWindow(r)
+    else:
+      performControl(r, control)
+    changed = true
+  let note = gPlugins.takeNote(" (Plugins: Show status for more)")
+  if note.len > 0:
+    sayStatus(note)
+    changed = true
+  tracePluginsState()
+  if changed:
+    redrawPluginPanes(r)
+    # A plugin's decorations and markers moved (a stop, a disable): the
+    # editor's rows are drawn again from the surface that carries them.
+    if editorPluginMarks(gEditorSurface.path) != gEditorSurface.pluginMarks:
+      redrawEditorRows(r)
+    drawTopBar(r)
+  changed
+
+proc showPluginsRecovery(r: GpuiRenderer) =
+  ## §11.7.6: the recovery dialog, a host modal over every plugin layer.
+  if gPlugins.isNil:
+    return
+  let (title, body) = gPlugins.control(@["recovery-dialog"])
+  traceGesture("plugins dialog " & title & ": " & body.splitLines.join(" / "))
+  showContent(r, title, body)
+  drawTopBar(r)
+
+proc dockPluginPane(r: GpuiRenderer; id: string) =
+  ## *Show pane: …* — a running plugin's pane docked into the arrangement
+  ## (the layout model's `addContributedPane`, the one door), remembered with
+  ## the layout like any other pane, then focused. A pane already placed is
+  ## focused.
+  if gPlugins.isNil or id notin gPlugins.loadedPanes:
+    sayStatus("no plugin in this session contributes '" & id & "'")
+    drawTopBar(r)
+    return
+  if not committedLayout().tree.containsContributed(id):
+    var title = id
+    for pane in gPlugins.pluginPanesShown:
+      if pane.id == id: title = pane.title
+    applyGestureCommand(r, committedLayout().tree.pluginPaneCommand(id, title))
+    discard drawArrangement(r)
+  redrawPluginPanes(r)
+  focusWindowPane(r, id)
+  drawTopBar(r)
+
+proc runPluginsWords(r: GpuiRenderer; words: seq[string]) =
+  ## The `:plugins` verbs (`SessionPlugins.control`, the terminal's), from
+  ## the omnibar: a report is shown over the window, a one-line answer on the
+  ## status bar. `show` docks the pane instead of printing it.
+  if gPlugins.isNil:
+    sayStatus("this window runs no plugins")
+    drawTopBar(r)
+    return
+  if words.len >= 2 and words[0] == "show":
+    dockPluginPane(r, words[1])
+    return
+  let (title, body) = gPlugins.control(words)
+  traceGesture("plugins " & words.join(" ") & " -> " &
+               (if title.len > 0: title else: body))
+  if title.len > 0:
+    for line in body.splitLines:
+      traceGesture("plugins report " & line)
+    showContent(r, title, body)
+  else:
+    sayStatus(body)
+  # A grant, an enable or a disable changes what the panes show.
+  discard pumpPluginsWindow(r)
+  redrawPluginPanes(r)
+  drawTopBar(r)
 
 proc showPaneFromMenu(r: GpuiRenderer; pane: PaneKind) =
   let layout = committedLayout()
@@ -6618,16 +8287,46 @@ proc showPaneFromMenu(r: GpuiRenderer; pane: PaneKind) =
   else:
     # PLAT-50: a pane the arrangement does not place is OPENED, as the
     # desktop's View menu opens its panel — a tab beside the event log, else
-    # at the root (the terminal's rule).
-    applyGestureCommand(r, cmdAddPane(pane,
-      after = (if layout.tree.contains(paneEventLog): some(paneEventLog)
-               else: none(PaneKind))))
+    # (PLAT-63: Edit mode) beside Tests or Build, else at the root (the
+    # terminal's rule).
+    var anchor = none(PaneKind)
+    for candidate in [paneEventLog, paneTestResults, paneBuildOutput]:
+      if layout.tree.contains(candidate):
+        anchor = some(candidate)
+        break
+    applyGestureCommand(r, cmdAddPane(pane, after = anchor))
   # A focus command gives the pane the input as well as bringing its tab
   # forward. The next key's scope comes from GPUI's element focus chain.
   if not revealOnly:
     gFocusShown = true
     focusWindowPane(r, $pane)
   discard drawArrangement(r)
+
+proc revealOpenedEditor(r: GpuiRenderer) =
+  ## M102 (#877): a file opened from the Files pane is the ACTIVE EDITOR —
+  ## *"its tab is the one on screen and the one the editor's commands act
+  ## on"* (codetracer-pm `spec/GUI/Core-Panes/Filesystem-Pane.md` § "Opening
+  ## a file"). Drawing the file into the editor's leaf is not enough when no
+  ## pane shows that leaf: a tab's Close removes the editor from the
+  ## arrangement (`layout_model.lcRemovePane` does not protect it), and the
+  ## arrangement is remembered across launches, so a later start can have no
+  ## editor at all; or the editor's tab can sit behind another of its stack.
+  ## The editor is brought forward by the View menu's rule
+  ## (`showPaneFromMenu`): re-added when the arrangement does not place it
+  ## (PLAT-50), its tab activated when it is behind another, then focused —
+  ## the terminal's `revealEditor`. The leaf is moved into the arrangement,
+  ## never rebuilt, so the file already drawn into it stays.
+  showPaneFromMenu(r, paneEditor)
+  # An Edit window reads its keys from the edit arm's own listener, not the
+  # pane's element `showPaneFromMenu` focused (`focusEditKeys`).
+  if not openArm.isNil:
+    focusEditKeys()
+
+proc windowPluginEntries(): seq[OmnibarEntry] =
+  ## Extensibility-Model §11.7.6: the reserved *Plugins: …* entries, every
+  ## plugin command and pane, and *Review* / *Grant* for a plugin waiting for
+  ## consent — read at each open, so a plugin that started since is listed.
+  if gPlugins.isNil: @[] else: gPlugins.pluginEntries()
 
 proc openOmnibar(r: GpuiRenderer; query = "") =
   if gOmnibar.isNil:
@@ -6642,7 +8341,7 @@ proc openOmnibar(r: GpuiRenderer; query = "") =
     gOmnibar.setIndex(omnibarIndexOf(gSession.session.fileTreeVM,
                                      gSession.session.store, gMenu,
       terminalSettings = false) &
-                      gRecordings)
+                      gRecordings & windowPluginEntries())
   gOmnibar.open(query)
   drawTopBar(r)
 
@@ -6718,6 +8417,9 @@ proc gpuiTestsCommand(r: GpuiRenderer; action: string): bool
   ## Test-Results-Pane.md §9.3's omnibox commands; defined with the pane's
   ## host below.
 
+proc showGeneratedC(r: GpuiRenderer)
+  ## Generated-Code-Listing §13.4: defined beside the point menu items.
+
 proc runGpuiMenuAction(r: GpuiRenderer; action: string) =
   traceGesture("menu action " & action)
   if gpuiTestsCommand(r, action):
@@ -6775,6 +8477,14 @@ proc runGpuiMenuAction(r: GpuiRenderer; action: string) =
     of "find.cancel":
       # PLAT-70 Part C: **Find: Cancel and Return**.
       runFindOperation(r, "find.cancel", 0)
+    of ToggleWordWrapOperation:
+      # The omnibox's **View: Toggle Word Wrap**.
+      toggleWordWrap(r)
+    of ToggleRenderWhitespaceOperation:
+      # The omnibox's **View: Toggle Render Whitespace**.
+      ensureWordWrap()   # the configuration's settings first, then the change
+      editorSettingsChanged(r, [
+        gEditorPrefs.applyEditorMenuAction(emaToggleRenderWhitespace)])
     else: traceGesture(operation.operation & " is not available here")
     drawTopBar(r)
     return
@@ -6811,7 +8521,21 @@ proc runGpuiMenuAction(r: GpuiRenderer; action: string) =
     return
   of gmrFindSymbol: openOmnibar(r, ":sym ")
   of gmrFindInFiles: openFindInFiles(r)
+  of gmrWordWrap: toggleWordWrap(r)
+  of gmrAbout: showContent(r, AboutTitle, aboutText(aboutModel(afGpui, loadNotices())))
+  of gmrExtensions:
+    if gExtensionsVM.isNil:
+      let edVm = if not gSession.isNil and not gSession.session.isNil: gSession.session.editorVM else: nil
+      gExtensionsVM = createExtensionsPageVM(edVm, createNativeExtensionsPort())
+    gExtensionsVM.openExtensionsPage()
+    showPaneFromMenu(r, paneEditor)
+  of gmrEditorSetting:
+    let (_, which) = parseEditorMenuAction(route.control)
+    ensureWordWrap()
+    let o = gEditorPrefs.applyEditorMenuAction(which)
+    editorSettingsChanged(r, [o])
   of gmrPane: showPaneFromMenu(r, route.pane)
+  of gmrGeneratedC: showGeneratedC(r)
   of gmrExit:
     traceGesture("exit")
     gpui_quit()
@@ -6835,8 +8559,6 @@ proc runGpuiMenuAction(r: GpuiRenderer; action: string) =
     # Unreachable: `gpuiMenuRouteOf` gives `gmrNone` a reason.
     traceGesture("menu action " & action & " is not available here")
   drawTopBar(r)
-
-proc showContent(r: GpuiRenderer; title, text: string; diff = false)
 
 proc showTracepointHits(r: GpuiRenderer; hits: seq[TracepointSweepHit];
                         title: string) =
@@ -6866,6 +8588,13 @@ proc runGpuiTracepoint(r: GpuiRenderer; path: string; line: int;
     hits = gSession.runTracepoints(@[TracepointSweepSpec(
       tracepointId: gTracepointsRun - 1, path: path, line: line,
       expression: expression)])
+  except DapRequestRefusedError as e:
+    # The engine refused the sweep (codetracer#880): its sentence on the
+    # window's status line, where the user reads it; the session goes on.
+    sayStatus(tracepointRefusalText(e.msg))
+    refreshReplayWindow(r)
+    drawTopBar(r)
+    return
   except CatchableError as e:
     traceGesture("tracepoint failed: " & e.msg)
     return
@@ -6899,10 +8628,183 @@ proc runGpuiPointMenuOp(r: GpuiRenderer; op: PointMenuOp) =
   gTracepointsRun = nextId
   traceGesture("menu " & PointMenuActions[op] & ": " & done.message)
   refreshReplayWindow(r)
+  if op == pmoRunAllTracepoints and not done.performed:
+    # A sweep that did not run — the engine refused it (codetracer#880), or
+    # there was nothing to run — says why on the status line.
+    sayStatus(done.message)
+    drawTopBar(r)
   if op == pmoRunAllTracepoints and done.performed:
     showTracepointHits(r, done.swept,
       "tracepoints: " & $done.sweptSpecs & " run — " & $done.swept.len &
       " hit(s)")
+
+proc revealGeneratedRow(r: GpuiRenderer; vm: LowLevelCodeVM; line: int) =
+  ## The rows the caret's line compiled to, in view: the listing's active
+  ## row (`showGeneratedListing` aligned it to the caret). The pane may only
+  ## just have been placed, so the row is brought into view on the draw that
+  ## gives it a body (`gLowLevelReveal`).
+  let active = vm.activeOffset.val
+  let rows = vm.instructions.val
+  var at = -1
+  for i, instr in rows:
+    if instr.offset == active:
+      at = i
+      break
+  traceGesture("View Generated C Source: row " & $at & " of " & $rows.len &
+               " (offset " & $active & ", line " & $line & ")")
+  if at >= 0:
+    gLowLevelReveal = at
+  drawLowLevelPane(r)
+
+proc nimCTarget(): GeneratedCodeTarget =
+  ## The `nim.c` rung, for a refusal shown in the pane (`present`).
+  discard targetById(NimCTargetId, result)
+
+proc readFromDisk(path: string; done: proc(r: RecordedText)) =
+  ## A file read whole from disk, as the presenter's fetch answers.
+  # `done` runs outside the `try`, so an error raised by what it does is
+  # not answered as a second, failed read.
+  var got: RecordedText
+  try:
+    got = (ok: true, text: readFile(path), message: "")
+  except CatchableError as e:
+    got = (ok: false, text: "", message: "could not read " & path & ": " & e.msg)
+  done(got)
+
+proc startEditGeneratedC(r: GpuiRenderer) =
+  ## HSF-E11 (Generated-Code-Listing §13.4, "Where the C comes from"): in an
+  ## Edit window there is no recording, so the C is the compiler's, made
+  ## now — the SAVED file compiled as the main module
+  ## (`native_nim_c_compiler`). The compile runs in the background, polled
+  ## from the window's loop (`pollGpuiNimCCompile`); the pane says it is
+  ## compiling until it settles. A compile that cannot start (no compiler,
+  ## a file never saved) is refused in the pane with the reason, as §8 has a
+  ## failed build open the surface carrying it.
+  let path = editArmPath(openArm)
+  if not path.endsWith(".nim"):
+    traceGesture("View Generated C Source: " & path.extractFilename &
+                 " is not a Nim source")
+    return
+  let line = caretLine(openArm.doc)
+  if gNimCCompile.isNil:
+    gNimCCompile = newNimCCompile()
+  if nimCCompileRunning():
+    # The one in flight keeps the pane; asking again only says so.
+    traceGesture("View Generated C Source: " & gNimCCompile.source.extractFilename &
+                 " is still being compiled")
+    return
+  if gEditLowLevel.isNil:
+    gEditLowLevel = createLowLevelCodeVM(nil)
+  if gEditGeneratedCode.isNil:
+    gEditGeneratedCode = createGeneratedCodeVM()
+  gNimCCompileAt = (path, line)
+  if not gNimCCompile.startNimCCompile(path):
+    present(gEditGeneratedCode, gEditLowLevel, nimCTarget(), GeneratedListing(),
+            gNimCCompile.message, path, line)
+    traceGesture("View Generated C Source: " & gNimCCompile.message)
+    showPaneFromMenu(r, paneLowLevelCode)
+    drawLowLevelPane(r)
+    return
+  gEditGeneratedCode.noteBuildStarted(nimCTarget(), path, line)
+  let compiling = "compiling " & path.extractFilename & " to C…" &
+    (if openArm.isDirty: " (the saved file: the buffer has unsaved changes)"
+     else: "")
+  # The listing emptied, with no error: the pane says it is compiling as
+  # its empty listing's words until the compile settles.
+  gNimCCompilingText = compiling
+  discard gEditLowLevel.showGeneratedListing(@[], @[],
+    GeneratedListing().support, path, line, "")
+  gEditLowLevel.setNoirProject(false)
+  traceGesture("View Generated C Source: " & compiling)
+  armHoverTick()
+  showPaneFromMenu(r, paneLowLevelCode)
+  drawLowLevelPane(r)
+
+proc pollGpuiNimCCompile(r: GpuiRenderer): bool =
+  ## HSF-E11: the compile in flight advanced; once it settles, its C files
+  ## go to the shared presenter as a recording's would (`recordedFiles`, read
+  ## from disk), anchored at the line it was asked for and scrolled there —
+  ## or the compiler's error is the pane's refusal. True on the poll it
+  ## settled.
+  if gNimCCompile.isNil or not gNimCCompile.pollNimCCompile():
+    return false
+  let c = gNimCCompile
+  let (path, line) = gNimCCompileAt
+  if c.phase != nccDone:
+    present(gEditGeneratedCode, gEditLowLevel, nimCTarget(), GeneratedListing(),
+            c.message, path, line)
+    traceGesture("View Generated C Source: " & c.message)
+    drawLowLevelPane(r)
+    drawTopBar(r)
+    return true
+  let refused = showGeneratedCode(gEditGeneratedCode, gEditLowLevel,
+    NimCTargetId, path, line, StopLocation(), c.cFiles, readFromDisk,
+    proc(failure: string) =
+      traceGesture(if failure.len > 0: "View Generated C Source: " & failure
+                   else: "Generated C of " & path.extractFilename))
+  if refused.len > 0:
+    traceGesture("View Generated C Source: " & refused)
+  else:
+    revealGeneratedRow(r, gEditLowLevel, line)
+  drawTopBar(r)
+  true
+
+proc showGeneratedC(r: GpuiRenderer) =
+  ## View › View Generated C Source: the shared presenter's listing of the C
+  ## the editor caret's Nim line compiled to, read from the shown recording
+  ## through its source provider, shown in the Low Level Code pane — the
+  ## operation every surface runs (`generated_code_presenter`). In an Edit
+  ## window, compiled from the edited file (`startEditGeneratedC`).
+  if gSession.isNil:
+    if not openArm.isNil:
+      startEditGeneratedC(r)
+    else:
+      traceGesture("View Generated C Source: there is no file in the editor")
+    return
+  let path = editorPath()
+  if not path.endsWith(".nim"):
+    traceGesture("View Generated C Source: " &
+      (if path.len == 0: "there is no file in the editor"
+       else: path.extractFilename & " is not a Nim source"))
+    return
+  let line = if gDebugDocs.hasKey(path): gDebugDocs[path].caretLine
+             else: max(1, gEditorSurface.executionLine)
+  let core = gSession.session
+  var recorded: seq[string] = @[]
+  if not core.fileTreeVM.isNil:
+    recordedPathsOf(core.fileTreeVM.rootEntry.val, recorded)
+  # A `ct record` recording keeps its C and the Source Maps beside them in
+  # `<trace>/nimcache/`, which its file tree serves only in part (none of
+  # the maps): they are offered as candidates too, and read from the trace
+  # folder when the provider cannot serve them (`trace_nimcache`).
+  let traceDir = absolutePath(gSession.tracePath)
+  let files = nimcacheCandidates(traceDir, recorded)
+  let provider = newDapSourceProvider(core.store.backend)
+  let refused = showGeneratedCode(core.generatedCodeVM, core.lowLevelCodeVM,
+    "nim.c", path, line, core.store.stop.val, files,
+    proc(p: string; done: proc(r: RecordedText)) =
+      provider.fetch(SourceLineRequest(path: p, sourceGeneration: 0,
+                                       sourceDigest: "", firstLine: 1,
+                                       lastLine: high(int32)),
+        proc(f: SourceFetch) =
+          let lines = if f.fileLines.len > 0: f.fileLines else: f.lines
+          if lines.len > 0:
+            done((ok: true, text: lines.join("\n") & "\n", message: ""))
+            return
+          let local = nimcacheFileFor(traceDir, p)
+          if local.len > 0:
+            readFromDisk(local, done)
+          else:
+            done((ok: false, text: "",
+                  message: "could not read " & p & ": " & f.detail))),
+    proc(failure: string) =
+      traceGesture(if failure.len > 0: "View Generated C Source: " & failure
+                   else: "Generated C of " & path.extractFilename))
+  if refused.len > 0:
+    traceGesture("View Generated C Source: " & refused)
+    return
+  showPaneFromMenu(r, paneLowLevelCode)
+  revealGeneratedRow(r, core.lowLevelCodeVM, line)
 
 proc runWatchCommand(r: GpuiRenderer; query: string): bool
   ## PLAT-51: forward-declared; defined beside the value history.
@@ -6951,9 +8853,40 @@ proc acceptOmnibar(r: GpuiRenderer) =
   # the search runs into the pane; `:grep` alone keeps the field open.
   # `:cnext` / `:cprev` (`:cn` / `:cp`) open the next / previous result.
   let (mode, needle) = classifyOmnibarQuery(gOmnibar.query)
+  # Extensibility-Model §11: `:plugins …` — the terminal's verbs (status,
+  # review, grant, run, show, disable, recover, bisect, …), typed.
+  if mode == omCommand:
+    let typed = pluginsWordsOf(needle)
+    if typed.ok:
+      gOmnibar.close()
+      drawTopBar(r)
+      runPluginsWords(r, typed.words)
+      return
+  # The editor settings' `:set` items (`editor_settings.runEditorSetLine`):
+  # `:set ts=8 noet`, `:set relativenumber`, `:set scrolloff=3`.
+  if mode == omCommand and needle.strip.startsWith("set "):
+    ensureWordWrap()
+    var probe = gEditorPrefs
+    let es = probe.runEditorSetLine(needle.strip)
+    if es.handled:
+      gEditorPrefs = probe
+      gOmnibar.close()
+      drawTopBar(r)
+      editorSettingsChanged(r, es.outcomes)
+      return
   # PLAT-58 (Request-Panel.md § N.4): `:requests <text>` is the Requests
   # pane's URL search; `:requests` alone keeps the field open; `:requests `
   # with nothing after the verb clears it.
+  # PLAT-62: `:constraints` shows the Constraints pane (opened beside the
+  # event log when the arrangement places it nowhere; a user who opens it
+  # keeps it).
+  if mode == omCommand and needle == ConstraintsCommandVerb:
+    gOmnibar.close()
+    drawTopBar(r)
+    showPaneFromMenu(r, paneConstraints)
+    focusWindowPane(r, $paneConstraints)
+    traceGesture("constraints: shown")
+    return
   let requests = requestsCommandOf(gOmnibar.query)
   if requests.isRequests:
     # `:requests` alone with a search on clears it (the field opens holding
@@ -7069,6 +9002,12 @@ proc acceptOmnibar(r: GpuiRenderer) =
       refreshReplayWindow(r)
       return
   of omCommand:
+    # A plugin entry's target is a `:plugins …` line, not a menu action.
+    let chosen = pluginsWordsOf(entry.target)
+    if entry.target.startsWith(GpuiPluginsTargetPrefix) and chosen.ok:
+      drawTopBar(r)
+      runPluginsWords(r, chosen.words)
+      return
     runGpuiMenuAction(r, entry.target)
     return
   of omRecording:
@@ -7087,7 +9026,7 @@ proc revealNext(r: GpuiRenderer) =
   var next = 0
   if gGestures.revealing:
     for i, d in layout.docked:
-      if d.pane == gGestures.reveal.pane:
+      if not d.isContributed and d.pane == gGestures.reveal.pane:
         next = i + 1
   if next >= layout.docked.len:
     gGestures.reveal = noInteraction()
@@ -7121,6 +9060,7 @@ proc runMenuOperation(operation, argument: string) =
                           else: "closed"))
 
 proc probeWindowResolution(key: string; mods: seq[string]): EditingResolution
+proc runWindowOperation(r: GpuiRenderer; res: EditingResolution; nowMs: int64)
 
 proc handleTopKey(r: GpuiRenderer; key: string;
                   mods: seq[string]): bool =
@@ -7131,17 +9071,12 @@ proc handleTopKey(r: GpuiRenderer; key: string;
   ## router — `routeWindowKey`.)
   if gMenu.isNil or gOmnibar.isNil:
     return false
-  let k = key.toLowerAscii
   let ctrl = "control" in mods
   if gContent.open:
-    case k
-    of "escape", "esc", "enter", "return": gContent = GContent()
-    of "up": gContent.top = max(0, gContent.top - 1)
-    of "down": gContent.top = gContent.top + 1
-    of "pageup": gContent.top = max(0, gContent.top - 10)
-    of "pagedown", "space": gContent.top = gContent.top + 10
-    else: return true
-    drawTopBar(r)
+    # A shown text owns every key; its rows are a pushed layer (`overlay_rows`).
+    let res = probeWindowResolution(key, mods)
+    if res.kind == erOperation and tableOfOperation(res.operation) == ContentViewTable:
+      runWindowOperation(r, res, int64(epochTime() * 1000))
     return true
   if gMenu.isOpen:
     # The keymap's own menu keys keep their meaning inside it: another
@@ -7151,38 +9086,26 @@ proc handleTopKey(r: GpuiRenderer; key: string;
       runMenuOperation(res.operation, res.argument)
       drawTopBar(r)
       return true
-    # The desktop's cascade (PLAT-49): Up/Down within the open level, Right
-    # (or Enter) into a folder's submenu, Left back out, Esc out and closed.
-    case k
-    of "escape", "esc": gMenu.escape()
-    of "enter", "return":
-      let chosen = gMenu.highlightedItem()
-      let act = gMenu.activate()
-      if act.ran:
-        runGpuiMenuAction(r, act.action)
-        return true
-      if refusalOf(chosen).len > 0:
-        traceGesture("menu refused: " & refusalOf(chosen))
-    of "up": gMenu.moveHighlight(-1)
-    of "down": gMenu.moveHighlight(1)
-    of "right": discard gMenu.enterFolder()
-    of "left": discard gMenu.leaveFolder()
+    # The desktop's cascade (PLAT-49): its rows are a pushed layer
+    # (`overlay_rows`), and a character is its type-to-select.
+    if res.kind == erOperation and tableOfOperation(res.operation) == MenuTable:
+      runWindowOperation(r, res, int64(epochTime() * 1000))
+    elif key.len == 1 and not ctrl:
+      gMenu.typeToSelect(key, int64(epochTime() * 1000))
+      drawTopBar(r)
     else:
-      if key.len == 1 and not ctrl:
-        gMenu.typeToSelect(key, int64(epochTime() * 1000))
-    drawTopBar(r)
+      drawTopBar(r)
     return true
   false
 
-proc copyToClipboard(text, what: string)
-  ## Forward-declared for the status bar's copy button.
 
 proc handleTopPress(r: GpuiRenderer; x, y: int): bool =
   ## A left press the top bar, a popover, a pin / unpin button or an open
   ## menu / omnibar takes. Answers whether it was taken.
   if gMenu.isNil:
     return false
-  let band = gTopLayout.band
+  # CTF-M3 4e: the bar and the rows band above it, where tabs spill.
+  let band = gTopLayout.topArea
   if gMenu.isOpen:
     let pops = gpuiMenuPopovers(gMenu, gTopLayout, pendingViewportWidth,
                                 pendingViewportHeight)
@@ -7243,8 +9166,12 @@ proc handleTopPress(r: GpuiRenderer; x, y: int): bool =
         continue
       for k in PaneKind:
         if $k == n.panes[t]:
-          applyGestureCommand(r, if onPin: cmdDock(k, leBottom)
-                                 else: cmdRemovePane(k))
+          # K43: each icon is a button carrying its operation, pressed
+          # through the router (Input-Routing §5.1).
+          discard pressElement(r, k, ekButton,
+                               if onPin: "layout.pin-pane-bottom"
+                               else: "layout.close-pane",
+                               ContextTarget(pane: k))
       discard drawArrangement(r)
       drawTopBar(r)
       return true
@@ -7256,44 +9183,64 @@ proc handleTopPress(r: GpuiRenderer; x, y: int): bool =
   let hit = gTopLayout.topBarHitAt(x, y)
   if hit.index < 0 and hit.rect.w == 0:
     return true
+  # Each element of the band is pressed through the router (Input-Routing
+  # §5.1): a pointer row for the press decides first (a user's
+  # `keybindings.json`, the base's session-tab row), else the element's own
+  # operation runs by name. The procedures are the operation tables'
+  # (`elements`).
+  template press(kind: ElementKind; operation: string; at = -1) =
+    discard pressElement(r, PaneKind.low, kind, operation,
+                         ContextTarget(index: int64(at)), scope = TopBarScope)
   case hit.part
   of gtMenuButton:
-    if gMenu.isOpen:
-      gMenu.close()
-    else:
-      refreshGpuiMenuAvailability()
-      gMenu.open(keyboard = false)
+    press(ekButton, "menu.toggle")
   of gtControl:
-    performControl(r, TransportControls[hit.index].id)
+    # A toolbar button carries its operation (Input-Routing §5.1): the action
+    # it names, by the one table. `performControl` is what a control's
+    # operation runs in this window.
+    let (name, arg) = splitOperation(
+      operationOfClientAction(TransportControls[hit.index].clientAction))
+    runWindowOperation(r, EditingResolution(kind: erOperation, operation: name,
+                                            argument: arg),
+                       int64(epochTime() * 1000))
     return true
   of gtTool:
     performTool(r, GToolButton(hit.index))
     return true
   of gtOmnibar:
     if not gOmnibar.isOpen:
-      openOmnibar(r)
+      press(ekInput, "palette.open-commands")
       return true
   of gtTab:
-    # PLAT-51: a welcome tab (or the folder it became) is shown the same way
-    # a session tab is.
-    let at = mainShell().app.stripTabAt(gWelcomeTabs, hit.index)
-    if at.isWelcome: showWelcomeTab(r, at.welcomeIndex)
-    else: showSessionTab(r, at.sessionIndex)
+    # CTF-M3 4e: where the chip gave way to the active tab (the fit's rule
+    # 6), the active tab is where the `+N` menu opens from.
+    if gTopLayout.menuFromActive and hit.index == gTopLayout.activeTab:
+      toggleOverflowMenu(r)
+      return true
+    press(ekTab, "session-tabs.activate", hit.index)
   of gtTabClose:
-    # PLAT-49 part B: the desktop's `.session-tab-close` — closing a tab
-    # stops its session (Multi-Window-Tab-Management.md, rule 4).
-    let at = mainShell().app.stripTabAt(gWelcomeTabs, hit.index)
-    if at.isWelcome: closeWelcomeTabAt(r, at.welcomeIndex)
-    else:
-      leaveFolder(r)
-      closeSessionTab(r, at.sessionIndex)
-    gHoverTab = -1
+    press(ekButton, "session-tabs.close-tab", hit.index)
   of gtTabAdd:
-    # PLAT-51 deliverable 8 (Multi-Window-Tab-Management.md rule 3): the
-    # desktop's "New tab" opens a tab showing the WELCOME SCREEN. (PLAT-49
-    # part B opened the omnibar on `:open ` here.)
-    gHoverTabAdd = false
-    openWelcomeTab(r)
+    press(ekButton, "session-tabs.new")
+    return true
+  of gtAgentHarbor:
+    # CTF-M3: the session list, dropped from the item.
+    let (ax, ay) = gTopLayout.agentHarborMenuAnchor
+    openContextMenuAt(r, gAgentHarbor.sessionsMenu, ax, ay)
+    return true
+  of gtInboxPrev, gtInboxNext:
+    # CTF-M7 4b: Previous and Next, as Alt+[ and Alt+] run them: the step
+    # switches at once and the item's session tab opens and shows.
+    let why = gAgentHarbor.stepInbox(gWelcomeTabs, next = hit.part == gtInboxNext)
+    if why.len > 0: sayStatus(why)
+  of gtInboxBell:
+    # CTF-M7 4b: the bell opens its popover (the Inbox panel), or closes it.
+    gInboxPopoverOpen = not gInboxPopoverOpen and gTopInbox.shown
+  of gtInboxAuto:
+    return true
+  of gtTabMore:
+    # CTF-M3 4e: the chip opens the `+N` menu, or closes it.
+    toggleOverflowMenu(r)
     return true
   of gtWindowButton:
     # PLAT-69: the renderer acts on a window button's press itself (its
@@ -7332,10 +9279,31 @@ proc applyHoverReply(r: GpuiRenderer; reply: AutoHideReply) =
 
 proc hoverTick() {.cdecl.}
 proc vcsTick() {.cdecl.}
+proc pluginTick() {.cdecl.}
+  ## Extensibility-Model §11: the plugins' own tick (`armHoverTick`).
+proc agentHarborTick() {.cdecl.}
+  ## CTF-M3: the Agent Harbor source's own tick (`armHoverTick`).
+proc flowAfterWindowTick() {.cdecl.}
+  ## Forward-declared; defined with the replay window's refresh.
+
+var gFlowAfterWindow = false
+  ## The first stop's flow is still to be asked for: an interactive window
+  ## opens on the stop's code, values and call trace, and asks for the flow
+  ## once it has drawn (`runOpen`, `flowAfterWindowTick`).
+
+const FlowAfterWindowPollMs = 50
+  ## How often the deferred flow looks for the window's first frame.
+
+proc vcsPollTick() {.cdecl.}
+  ## Forward-declared; defined with the VCS pane's refresh.
 proc recordTick() {.cdecl.}
 proc searchTick() {.cdecl.}
 proc requestsTick() {.cdecl.}
 proc requestsLive(): bool
+proc shellTick() {.cdecl.}
+const ShellPollMs = 30
+  ## PLAT-61: how often a running shell's output is pumped (and every other
+  ## tick pumps it too).
 proc agentTick() {.cdecl.}
 proc certificateTick() {.cdecl.}
 const CertificatePollMs = 25
@@ -7345,11 +9313,35 @@ const AgentPollMs = 100
 const SearchPollMs = 15
   ## PLAT-57: how often a streaming Find in Files search is pumped.
 const RecordPollMs = 200
+
+proc nimTraceRunning(): bool =
+  not gNimTracer.isNil and gNimTracer.vm.running
+
+proc pollGpuiNimTrace(r: GpuiRenderer): bool
+  ## Forward-declared; defined with the editor's Nim trace operations.
+proc runGpuiNimTrace(r: GpuiRenderer; action: NimTraceAction; path = "";
+                     line = 0; column = 0)
+  ## Forward-declared; defined with the editor's Nim trace operations.
   ## PLAT-51: how often a welcome tab's running `ct record` is polled.
 var gVcsDirectory = ""
+const VcsPollMs = 50
+  ## How often a VCS read out on the background worker is looked for.
+var gVcsBackground = false
+  ## Whether the VCS pane reads git off the loop's thread: in a window, so a
+  ## slow `git` never holds its input; not in a one-shot report, which must
+  ## hold the read it reports.
+  ## How often a VCS read out on the background worker is looked for.
   ## The repository the VCS pane shows, re-read every `VCSRefreshIntervalMs`
   ## by `vcsTick` and on every return to the window by `vcsWindowActivated`;
   ## "" when the window has no VCS pane.
+
+const
+  PluginBusyPollMs = 5
+    ## Extensibility-Model §11.7.4: while a plugin request is in flight.
+  PluginIdlePollMs = 50
+    ## While plugins run and nothing is in flight.
+var gPluginVcsAtMs = 0'i64
+  ## When the plugins' tick last refreshed the VCS pane (`pluginTick`).
 
 var gArmedTick = (due: -2'i64, vcs: false)
   ## What the shim's tick is armed for: the hover machine's due moment, or
@@ -7357,9 +9349,25 @@ var gArmedTick = (due: -2'i64, vcs: false)
   ## its wait on every arming, so it is re-armed only when this changes —
   ## a pointer moving over the window must not keep postponing either.
 
+proc findScanTick() {.cdecl.}
+  ## Defined with the in-document find, below.
+
+proc findScanning(): bool
+  ## Defined with the in-document find, below.
+
+const FindScanTickMs = 16
+  ## A frame at 60 Hz: the pace of the in-document find's bounded scan.
+
 proc armHoverTick() =
   ## Wake the loop when the hover machine has something due (a preview, a
   ## dismissal) — the shim's one tick, shared with the VCS refresh.
+  # The gesture trace names the tick each arming chose, so a pane that stops
+  # being pumped (a shell's output never drawn) shows which one took over.
+  let armedBefore = gArmedTick
+  defer:
+    if gArmedTick != armedBefore:
+      traceGesture("tick armed " & $gArmedTick.due &
+                   (if shellLive(): " shell live" else: ""))
   var due = gAutoHide.nextDueMs
   # PLAT-70 Part B: and a truncated cell's tooltip, on the same tick.
   let cellDue = gCellHover.dueMs
@@ -7370,6 +9378,33 @@ proc armHoverTick() =
   # (which now delivers certificate answers alongside that activity's work).
   # PLAT-57: a Find in Files search streaming is pumped on the same tick,
   # every `SearchPollMs`, while it runs.
+  # The first stop's flow, once the window has drawn (`runOpen`): before
+  # anything else, so the editor's flow overlay is the first thing filled in.
+  if due < 0 and gFlowAfterWindow:
+    let want = (due: -11'i64, vcs: false)
+    if gArmedTick != want:
+      gArmedTick = want
+      gpui_set_tick(uint32(FlowAfterWindowPollMs), flowAfterWindowTick)
+    return
+  # Extensibility-Model §11.7.4: a key routed to a plugin has a 50 ms budget
+  # and a 500 ms deadline, and a process starting or due to restart is
+  # watched closely: while one is in flight the plugins are polled every
+  # `PluginBusyPollMs`, ahead of every other activity (each of which pumps
+  # them too).
+  if due < 0 and gPlugins.pluginsBusy:
+    let want = (due: -12'i64, vcs: false)
+    if gArmedTick != want:
+      gArmedTick = want
+      gpui_set_tick(uint32(PluginBusyPollMs), pluginTick)
+    return
+  # The in-document find's bounded scan of a large document, a frame at a
+  # time (Find-And-Incremental-Search.md §3.11).
+  if due < 0 and findScanning():
+    let want = (due: -15'i64, vcs: false)
+    if gArmedTick != want:
+      gArmedTick = want
+      gpui_set_tick(uint32(FindScanTickMs), findScanTick)
+    return
   if due < 0 and nativeFindInFiles.running:
     let want = (due: -4'i64, vcs: false)
     if gArmedTick != want:
@@ -7384,18 +9419,53 @@ proc armHoverTick() =
       gArmedTick = want
       gpui_set_tick(uint32(AgentPollMs), agentTick)
     return
+  # PLAT-59: the Visual Replay panes' clock — playback, a held scrubber's
+  # coalesced frame, a frame on its way — every `VisualTickMs`.
+  if due < 0 and visualBusy():
+    let want = (due: -7'i64, vcs: false)
+    if gArmedTick != want:
+      gArmedTick = want
+      gpui_set_tick(uint32(VisualTickMs), visualTick)
+    return
   # PLAT-58: a live session's request tail, every
   # `RequestSpanPollIntervalMs`.
   if due < 0 and requestsLive():
     gArmedTick = (due: -6'i64, vcs: false)
     gpui_set_tick(uint32(RequestSpanPollIntervalMs), requestsTick)
     return
+  # PLAT-61: a running shell, every `ShellPollMs` — below the activities
+  # above, whose ticks pump it too (`pumpShellWindow`).
+  if due < 0 and shellLive() and gRecordJob.isNil and gTestJob.isNil and
+     not nimTraceRunning() and not nimCCompileRunning() and
+     not gTestsHost.running and not gCiHost.running and (gBuild.isNil or
+                                 gBuild.session.verdict != bvRunning):
+    let want = (due: -7'i64, vcs: false)
+    if gArmedTick != want:
+      gArmedTick = want
+      gpui_set_tick(uint32(ShellPollMs), shellTick)
+    return
+  # A VCS read out on the background worker: polled every `VcsPollMs` until
+  # it comes back, so the pane shows it then, not one refresh interval
+  # later.
+  if due < 0 and gpuiVcsBusy():
+    let want = (due: -9'i64, vcs: false)
+    if gArmedTick != want:
+      gArmedTick = want
+      gpui_set_tick(uint32(VcsPollMs), vcsPollTick)
+    return
   # PLAT-51: a welcome tab's `ct record` is polled on the same tick, every
   # `RecordPollMs`, while it runs.
-  if due < 0 and ((not gRecordJob.isNil and not gRecordJob.done) or
+  if due < 0 and (gVerification.running or   # PLAT-63: a Verno run
+                  nimTraceRunning() or   # a Nim trace, compiling
+                  nimCCompileRunning() or   # HSF-E11: Edit mode's C
+                  (not gRecordJob.isNil and not gRecordJob.done) or
                   (not gTestJob.isNil and not gTestJob.done) or
                   # PLAT-53: a Test Results run, polled on the same tick.
                   gTestsHost.running or
+                  # CTFEAT-M4: a `ct ci` command, on the same tick.
+                  gCiHost.running or
+                  # PLAT-62: the project's `nargo info`, on the same tick.
+                  gConstraintsHost.running or
                   # PLAT-55: a `:build`, polled on the same tick.
                   (not gBuild.isNil and gBuild.session.verdict == bvRunning) or
                   # §3.8: a clean success's pane waiting to be put away.
@@ -7414,6 +9484,25 @@ proc armHoverTick() =
     if gArmedTick != want:
       gArmedTick = want
       gpui_set_tick(uint32(CertificatePollMs), certificateTick)
+    return
+  # A running plugin pushes when it likes (a new view after a step), so a
+  # window with plugins is polled every `PluginIdlePollMs` when nothing else
+  # wakes it — the tick then keeps the VCS refresh's own pace too.
+  if due < 0 and gPlugins.pluginsLive:
+    let want = (due: -13'i64, vcs: false)
+    if gArmedTick != want:
+      gArmedTick = want
+      gpui_set_tick(uint32(PluginIdlePollMs), pluginTick)
+    return
+  # CTF-M3: while an Agent Harbor server is followed, what its source's
+  # workers read is delivered every `AgentHarborPollMs` when nothing else
+  # wakes the window (every activity tick above delivers it too); the tick
+  # keeps the VCS refresh's pace, as the plugins' does.
+  if due < 0 and not gAgentHarbor.isNil:
+    let want = (due: -14'i64, vcs: false)
+    if gArmedTick != want:
+      gArmedTick = want
+      gpui_set_tick(uint32(AgentHarborPollMs), agentHarborTick)
     return
   let want = (due: due, vcs: due < 0 and gVcsDirectory.len > 0)
   if want == gArmedTick:
@@ -7538,8 +9627,13 @@ proc cellHoverAt(r: GpuiRenderer; x, y: int) =
   armHoverTick()
 
 proc tickCellHover(r: GpuiRenderer): bool =
-  ## The clock: the tooltip shows once the pointer has rested 500 ms.
+  ## The clock: the tooltip shows once the pointer has rested 500 ms — not
+  ## while a right-click menu is open: the pointer rests on the cell the menu
+  ## was opened over, and the tooltip would cover the menu's entries.
   if not gCellHover.tick(hoverNowMs()):
+    return false
+  if gCtxMenu.open:
+    discard gCellHover.dismiss()
     return false
   showCellTooltip()
   drawTopBar(r)
@@ -7736,12 +9830,15 @@ proc handleTopHover(r: GpuiRenderer; x, y: int) =
       editorScrollbarShown = over
       if openArm.isNil: redrawReplayEditor(r)
       else: redrawEditor()
+      # The rows are new elements: a press after the pointer came to rest
+      # over them must find them wired, as after `redrawAfterPointer`.
+      wireClicks(r)
   var control = -1
   var tool = -1
   var tab = -1
   var add = false
   var windowButton = -1
-  if gTopLayout.band.contains(x, y):
+  if gTopLayout.topArea.contains(x, y):
     let hit = gTopLayout.topBarHitAt(x, y)
     if hit.part == gtControl and hit.rect.w > 0:
       control = hit.index
@@ -7806,7 +9903,9 @@ proc attachVcs(leafSet: var GpuiLeafSet; directory: string) =
   ## the same rule.
   for leaf in leafSet.leaves.mitems:
     if leaf.kind == glkBuiltin and leaf.builtin == paneVcs:
-      leaf.vm = ViewModel(openGpuiVcs(directory))
+      # In the background: the first read must not hold the window (a slow
+      # `git` froze it at open); `vcsPollTick` applies it when it comes.
+      leaf.vm = ViewModel(openGpuiVcs(directory, background = gVcsBackground))
       gVcsDirectory = directory
   let h = agentHost()
   if not h.isNil:
@@ -7827,6 +9926,13 @@ const NoSessionTabsInEditText* =
   ## The `⏵` refusal of the GPUI Edit window, followed by the recording's
   ## folder (§8.3): stated on the pane, never a silent no-op.
 
+proc openProblemFile(r: GpuiRenderer; path: string; line, col: int): string
+
+proc chordForTestResultsOp(op: string): string =
+  ## Live router-resolved shortcut chord for a Test Results row operation.
+  gRouter.chordFor(op, windowSessionFacts(), testResultsScopePath(),
+                   nmNormal, "")
+
 proc installTestsHost(root: string; openFolder: NativeOpenFolder) =
   ## The window's Test Results ViewModel and the desktop's host over the
   ## native producers, for the project at `root` (§8.2), its catalog read.
@@ -7837,11 +9943,22 @@ proc installTestsHost(root: string; openFolder: NativeOpenFolder) =
   when defined(macosx):
     # Test-Results-Pane.md §9.3: the redirect modifier is Cmd there.
     gTestsVM.redirectKeyName = "Cmd"
+  gTestsVM.setShortcutResolver(chordForTestResultsOp)
   gTestsHost = newNativeTestHost(gTestsVM,
     projectRoot = proc(): string = gTestsRoot,
     ctBinary = proc(): string = nativeCtBinary(),
     resolveFolder = proc(id: string): string = recordingFolderOf(id),
-    openFolder = openFolder)
+    openFolder = openFolder,
+    goToSource = proc(file: string; line: int): string =
+      if file.len == 0:
+        return "this test has no recorded source location"
+      var rr: GpuiRenderer
+      let full = if isAbsolute(file) or gTestsRoot.len == 0: file
+                 else: gTestsRoot / file
+      let why = openProblemFile(rr, full, max(1, line), 1)
+      if why.len == 0:
+        revealOpenedEditor(rr)
+      why)
   discard gTestsHost.refreshCatalog(force = true)
 
 proc syncTestsTabs() =
@@ -7913,12 +10030,31 @@ proc gpuiTestsCommand(r: GpuiRenderer; action: string): bool =
   ## Whether `action` was one of them.
   let openIn = parseReplayOpenCommandTarget(action)
   let runIn = parseRunTestCommandTarget(action)
-  if not openIn.ok and not runIn.ok:
+  let runProgram = parseRunProgramCommandTarget(action)
+  if not openIn.ok and not runIn.ok and not runProgram.ok:
     return false
   if gTestsVM.isNil or gTestsHost.isNil:
-    traceGesture("tests: " & NoRecorderHostText)
+    if runProgram.ok: sayStatus(NoProgramRouteText)
+    else: traceGesture("tests: " & NoRecorderHostText)
   elif openIn.ok:
     traceGesture("tests: " & gTestsHost.setReplayOpen(openIn.policy))
+  elif runProgram.ok:
+    # Edit-Mode-Toolbar.md §9.4: **Project: Run** / **Project: Run in Current
+    # Tab** — the open file written first if it has unsaved changes
+    # (EMT-D17), then the project's program recorded and placed by the
+    # pane's host, as a test's recording is.
+    var unsaved = ""
+    if not openArm.isNil and openArm.isDirty:
+      if openArm.save():
+        noteEditorTab(r, editorTabLabel(openArm.root / openArm.path,
+                                        openArm.isDirty))
+      else:
+        unsaved = "could not write " & openArm.path & " before the run"
+    syncTestsTabs()
+    let said = if unsaved.len > 0: unsaved
+               else: gTestsHost.runProgramIn(runProgram.policy)
+    sayStatus(said)
+    armRecordTick()
   else:
     syncTestsTabs()
     let rows = gTestsVM.rows.val
@@ -7937,11 +10073,18 @@ proc gpuiTestsCommand(r: GpuiRenderer; action: string): bool =
 proc pollTestsHost(r: GpuiRenderer): bool =
   ## PLAT-53: a run that ended, settled into the pane (and, for
   ## record-and-open, its recording opened in a new tab).
-  if gTestsHost.isNil or not gTestsHost.poll():
+  if gTestsHost.isNil:
+    return false
+  # Edit-Mode-Toolbar.md §9.4: the project's Run says how it ended on the
+  # status line, as its palette command said it started.
+  let programRun = gTestsHost.host.programRunning
+  if not gTestsHost.poll():
     return false
   let note = gTestsHost.takeNote()
   if note.len > 0:
     traceGesture("tests: " & note)
+    if programRun:
+      sayStatus(note)
   traceGesture("tests settled: " & gTestsVM.headline.val)
   drawTestsPane(r)
   true
@@ -7950,6 +10093,62 @@ proc stopTestsHost() =
   ## The window ends: a run still going ends with it (its process group).
   if not gTestsHost.isNil:
     gTestsHost.stop()
+
+# ---------------------------------------------------------------------------
+# CTFEAT-M4: the CI pane's host (`viewmodel/host/native_ci_host`)
+# ---------------------------------------------------------------------------
+
+proc openGpuiCiRecording(recordingId, folder: string): string =
+  ## A downloaded and imported CI trace opened in a new session tab, as a
+  ## test's recording is (`placeGpuiTestRecording`'s new tab). "" when it
+  ## opened, else why not.
+  if gCiNoSessionTabs:
+    return NoSessionTabsInEditText & folder
+  let problem = traceFolderProblem(folder)
+  if problem.len > 0:
+    return "could not open " & folder & ": " & problem
+  var rr: GpuiRenderer
+  let before = gSessionsOpened.len
+  openRecordingInTab(rr, folder)
+  if gSessionsOpened.len <= before:
+    return "could not open " & folder & " in a new tab"
+  traceGesture("ci: opened recording " & recordingId & " in a new tab")
+  ""
+
+proc installCiHost() =
+  ## The window's CI ViewModel and the host that feeds it from `ct ci`.
+  if not gCiVM.isNil:
+    return
+  gCiVM = createCiPanelVM()
+  gCiHost = newNativeCiHost(gCiVM,
+    ctBinary = proc(): string = nativeCtBinary(),
+    resolveFolder = proc(id: string): string = recordingFolderOf(id),
+    openFolder = proc(recordingId, folder: string): string =
+      openGpuiCiRecording(recordingId, folder))
+
+proc sayCiNote(r: GpuiRenderer) =
+  ## What the CI host has to say (a trace downloading, opened, or why not)
+  ## on the status line.
+  let note = gCiHost.takeNote()
+  if note.len > 0:
+    sayStatus("CI: " & note)
+    drawTopBar(r)
+
+proc pollCiHost(r: GpuiRenderer): bool =
+  ## CTFEAT-M4: `ct ci` commands that ended, settled into the pane.
+  if gCiHost.isNil:
+    return false
+  if not gCiHost.poll():
+    return false
+  sayCiNote(r)
+  traceGesture("ci settled: " & gCiVM.headline.val)
+  drawCiPane(r)
+  true
+
+proc stopCiHost() =
+  ## The window ends: a `ct ci` command still going ends with it.
+  if not gCiHost.isNil:
+    gCiHost.stop()
 
 proc killTestsRun() =
   ## `tests:kill` — the run in flight's whole process group, SIGKILLed from
@@ -7967,17 +10166,28 @@ proc testsRowNamed(name: string): int =
       return i
   -1
 
-proc pressTests(r: GpuiRenderer; x, y: int): bool =
-  ## A left press on Test Results: the ▶ runs the suite, a row's `⟳`
-  ## records it again, `⏵` opens its recording in a new tab (recording it
-  ## first when it has none; Shift held arms the re-record, as on the
-  ## desktop), a row is selected, the scrubber moves the view. A disabled
-  ## control says why (the trace) and runs nothing.
+proc pressTests(r: GpuiRenderer; x, y: int; right = false): bool =
+  ## A press on Test Results: right-click on a row opens its context menu
+  ## (with disabled states + live keyboard shortcuts); left press runs the
+  ## suite (▶), invokes the row's single smart action button (⏵ / ⏺⏵ / ⟳⏵),
+  ## selects a row, or scrubs the list.
   let body = testsBody()
   if gTestsVM.isNil or body.w <= 0 or not body.contains(x, y):
     return false
   let vm = gTestsVM
   let hit = testsHitAt(vm, gTests, body, x, y)
+  if right:
+    if hit.kind in {gtRow, gtOpen} and hit.row >= 0 and
+       hit.row < vm.rows.val.len:
+      gTests.selected = hit.row
+      let row = vm.rows.val[hit.row]
+      vm.selectTest(row.testId)
+      syncTestsTabs()
+      drawTestsPane(r)
+      openContextMenuAt(r,
+        testResultsRowContextMenuOf(vm, row.testId, chordForTestResultsOp),
+        x, y)
+    return true
   case hit.kind
   of gtNone, gtText: discard
   of gtRun:
@@ -7985,7 +10195,9 @@ proc pressTests(r: GpuiRenderer; x, y: int): bool =
     else: traceGesture("tests: " & vm.runButtonTitle())
   of gtRow:
     gTests.selected = hit.row
-  of gtRefresh, gtOpen:
+    if hit.row >= 0 and hit.row < vm.rows.val.len:
+      vm.selectTest(vm.rows.val[hit.row].testId)
+  of gtOpen:
     gTests.selected = hit.row
     # The hover label goes with the press (§9.6).
     if gHoverTests.title.len > 0:
@@ -7994,18 +10206,14 @@ proc pressTests(r: GpuiRenderer; x, y: int): bool =
     vm.setShiftHeld(gPointerShift)
     vm.setRedirectHeld(gPointerCtrl)
     let row = vm.rows.val[hit.row]
-    if hit.kind == gtRefresh:
-      if vm.refreshAbsence().len > 0:
-        traceGesture("tests: " & vm.refreshButtonTitle(row))
-      else:
-        vm.triggerRefresh(row)
+    vm.selectTest(row.testId)
+    syncTestsTabs()
+    if vm.openAbsence(row).len > 0:
+      traceGesture("tests: " & vm.openButtonTitle(row))
     else:
-      if vm.openAbsence(row).len > 0:
-        traceGesture("tests: " & vm.openButtonTitle(row))
-      else:
-        traceGesture("tests: open " & row.name & " (" &
-                     $vm.openButtonMode(row) & ")")
-        vm.triggerOpen(row)
+      traceGesture("tests: open " & row.name & " (" &
+                   $vm.openButtonMode(row) & ")")
+      vm.triggerSmartAction(row)
     vm.setShiftHeld(false)
     vm.setRedirectHeld(false)
   of gtTrack, gtThumb:
@@ -8022,8 +10230,9 @@ proc pressTests(r: GpuiRenderer; x, y: int): bool =
   true
 
 proc testsKey(r: GpuiRenderer; operation: string): bool =
-  ## PLAT-53 from the keyboard, the pane focused (§8.4): the list's moves
-  ## select a row, `list.activate` is its `⏵`. Whether it was the pane's.
+  ## PLAT-53 + CTFEAT-M3 from the keyboard, the pane focused: the list's moves
+  ## select a row, `context-menu.open` opens the row's menu, and every `tests.*`
+  ## row action dispatches through `TestResultsVM.runRowMenuAction`.
   if gTestsVM.isNil or gFocusPane != $paneTestResults:
     return false
   let n = gTestsVM.rows.val.len
@@ -8035,26 +10244,61 @@ proc testsKey(r: GpuiRenderer; operation: string): bool =
   of "list.focus-last": gTests.selected = n - 1
   of "list.focus-page-down": gTests.selected = clamp(sel + 10, 0, max(0, n - 1))
   of "list.focus-page-up": gTests.selected = clamp(sel - 10, 0, max(0, n - 1))
+  of "context-menu.open":
+    if sel < 0 or sel >= n:
+      traceGesture("tests: no test is selected")
+      return true
+    let row = gTestsVM.rows.val[sel]
+    gTestsVM.selectTest(row.testId)
+    syncTestsTabs()
+    let body = testsBody()
+    let lay = testsLayout(gTestsVM, body)
+    let top = gTests.visibleTop(lay.lines.len, lay.rows)
+    let rowIdx = lay.lineOfRow(sel)
+    let y = if rowIdx >= 0: lay.list.y + (rowIdx - top) * TestsRowPx + TestsRowPx div 2
+            else: body.y + TestsHeaderPx + 12
+    openContextMenuAt(r,
+      testResultsRowContextMenuOf(gTestsVM, row.testId, chordForTestResultsOp),
+      lay.list.x + 16, y)
+    return true
   of "list.activate", "list.activate-redirected":
     if sel < 0 or sel >= n:
       traceGesture("tests: no test is selected")
       return true
     let row = gTestsVM.rows.val[sel]
+    gTestsVM.selectTest(row.testId)
+    syncTestsTabs()
     if gTestsVM.openAbsence(row).len > 0:
       traceGesture("tests: " & gTestsVM.openButtonTitle(row))
     else:
       # §9.3: `Ctrl+Enter` is Ctrl on the press — held for this one open.
       gTestsVM.setRedirectHeld(operation == "list.activate-redirected")
       try:
-        gTestsVM.triggerOpen(row)
+        gTestsVM.triggerSmartAction(row)
       finally:
         gTestsVM.setRedirectHeld(false)
       armRecordTick()
   else:
-    return false
+    let (ok, act) = testRowMenuActionOfOperation(operation)
+    if not ok:
+      return false
+    if sel < 0 or sel >= n:
+      traceGesture("tests: no test is selected")
+      return true
+    let row = gTestsVM.rows.val[sel]
+    gTestsVM.selectTest(row.testId)
+    syncTestsTabs()
+    let why = gTestsVM.runRowMenuAction(row.testId, act)
+    if why.len > 0:
+      traceGesture("tests: " & why)
+    let note = if gTestsHost.isNil: "" else: gTestsHost.takeNote()
+    if note.len > 0:
+      traceGesture("tests: " & note)
+    armRecordTick()
   if n == 0:
     gTests.selected = -1
   else:
+    gTestsVM.selectTest(gTestsVM.rows.val[gTests.selected].testId)
     gTests.revealRow(gTestsVM, testsBody(), gTests.selected)
   drawTestsPane(r)
   true
@@ -8074,7 +10318,7 @@ proc installProblems(root: string) =
   gProblems = newBuildProblems()
   # §5.1: `build.autoReveal` / `build.autoDismissOnSuccess`, from the
   # configuration file the desktop reads.
-  let config = findUserConfigFile(getCurrentDir(), ctConfigDir())
+  let config = findUserConfigFile(ctConfigDir())
   if config.len > 0:
     try:
       gBuildReveal = initBuildAutoReveal(
@@ -8298,7 +10542,8 @@ proc openProblemFile(r: GpuiRenderer; path: string; line, col: int): string =
     openArm.doc.moveCaretTo(max(1, line) - 1, max(1, col) - 1)
     openArm.viewportTop = followedViewportTop(openArm.viewportTop,
                                               caretLine(openArm.doc),
-                                              max(1, openArm.viewportRows))
+                                              max(1, openArm.viewportRows),
+                                              gEditorSettings().scrollMarginOf)
     redrawEditor()
     focusEditKeys()
     # `caretLine` is 1-based, `caretColumn` 0-based (`editing_core`).
@@ -8561,6 +10806,21 @@ proc lowLevelGoTo(r: GpuiRenderer; target: SourceLineRef) =
   if target.line <= 0:
     traceGesture("low-level: " & NoSourceLineReason)
     return
+  if gSession.isNil:
+    # HSF-E11: an Edit window has no debugger to move. A generated-C row of
+    # the edited file puts its caret on the row's line instead, which is
+    # the line the listing then follows.
+    if openArm.isNil or not sameSourcePath(target.path, editArmPath(openArm)):
+      traceGesture("low-level: " & target.path.extractFilename & ":" &
+                   $target.line & " is not the edited file")
+      return
+    openArm.doc.moveCaretTo(target.line - 1, 0)
+    openArm.viewportTop = followedViewportTop(openArm.viewportTop,
+      target.line, openArm.viewportRows, gEditorSettings().scrollMarginOf)
+    traceGesture("low-level: caret to " & $target.line)
+    redrawEditor()
+    drawLowLevelPane(r)
+    return
   try:
     gSession.sourceLineJump(target.path, target.line, "smart")
   except CatchableError as e:
@@ -8582,6 +10842,11 @@ proc lowLevelSelected(r: GpuiRenderer) =
     return
   gLowLevel.revealIndex(vm, lowLevelBody(), vm.selected.val)
   drawLowLevelPane(r)
+  if gSession.isNil:
+    # HSF-E11: an Edit window's editor shows the cross-reference itself
+    # (`redrawEditor`); its view follows the caret, which this does not move.
+    redrawEditor()
+    return
   let x = vm.crossRefSource
   if x.line > 0 and sameSourcePath(x.path, gEditorSurface.path):
     let rows = max(1, editorRowsOf(gGeom))
@@ -8608,14 +10873,12 @@ proc pressLowLevel(r: GpuiRenderer; x, y: int; right = false): bool =
     return true
   case hit.kind
   of glInstruction:
-    vm.selectInstruction(hit.index)
-    traceGesture("low-level: press instruction " & $hit.index)
-    lowLevelGoTo(r, vm.jumpTargetOf(hit.index))
+    discard pressElement(r, paneLowLevelCode, ekRow, "",
+                         ContextTarget(pane: paneLowLevelCode,
+                                       index: int64(hit.index)))
   of glSync:
-    vm.setSyncEnabled(not vm.syncSettings.val.enabled)
-    traceGesture("low-level: " & syncToggleLabel(vm.syncSettings.val.enabled))
-    drawLowLevelPane(r)
-    redrawReplayEditor(r)
+    discard pressElement(r, paneLowLevelCode, ekToggle, "",
+                         ContextTarget(pane: paneLowLevelCode))
   of glTrack, glThumb:
     gLowLevel.dragging = hit.kind == glThumb
     if gLowLevel.dragging:
@@ -8657,19 +10920,639 @@ proc lowLevelStep(r: GpuiRenderer; operation: string): bool =
   ## instruction when the engine offers it (DAP `granularity`); otherwise
   ## the ordinary step runs, by line, as the pane's header says.
   let vm = lowLevelVM()
-  if vm.isNil or gFocusPane != $paneLowLevelCode:
+  # An Edit window's listing (HSF-E11) has no engine to step.
+  if vm.isNil or gSession.isNil or gFocusPane != $paneLowLevelCode:
     return false
   let request = vm.instructionStepRequest(operation)
   if not request.offered:
     return false
   try:
-    discard gSession.sendRawDapRequest(request.command, request.args)
-    discard gSession.drainEvents()
+    gSession.stepByInstruction(request.command, request.args)
   except CatchableError as e:
     traceGesture("low-level: the step by instruction failed: " & e.msg)
     return true
   afterMove(r)
   true
+
+# ---------------------------------------------------------------------------
+# PLAT-63: the Verification pane's host (K64 - K66)
+# ---------------------------------------------------------------------------
+
+proc verificationSay(what: string) =
+  ## What the Verification pane has to say, on the trace.
+  if what.len > 0:
+    traceGesture("verification: " & what)
+
+proc verificationGoTo(r: GpuiRenderer; activation: VerificationActivation):
+    bool =
+  ## A press's source location, opened in the editor (the Problems pane's
+  ## opener) — or why not. Whether a file opened.
+  if activation.kind != vakSource:
+    verificationSay(activation.note)
+    return false
+  let found = gVerification.resolveSource(activation)
+  if not found.ok:
+    verificationSay(found.why)
+    return false
+  let why = openProblemFile(r, found.path, activation.line, activation.column)
+  if why.len > 0:
+    verificationSay(why)
+    return false
+  verificationSay("opened " & activation.note)
+  true
+
+proc verificationShown(r: GpuiRenderer) =
+  ## The cursor moved: kept in view, and the pane drawn again.
+  if gVerification.isNil:
+    return
+  gVerificationPane.revealKey(gVerification.vm, gVerification.session,
+                              verificationBody(),
+                              gVerification.vm.selectedKey.val)
+  drawVerificationPane(r)
+
+proc pollGpuiVerification(r: GpuiRenderer): bool =
+  ## PLAT-63: the Verno run in flight advanced; its verdict, when it ends,
+  ## on the trace.
+  if gVerification.isNil or not gVerification.running:
+    return false
+  discard gVerification.pump()
+  if not gVerification.running:
+    verificationSay(gVerification.vm.statusText.val)
+    for line in gVerification.vm.panelModel(gVerification.session).lines:
+      if line.kind == vlGroup:
+        verificationSay("group " & line.text)
+  drawVerificationPane(r)
+  true
+
+proc runGpuiVerification(r: GpuiRenderer) =
+  ## The Run control: the project's declared Verno action, polled on the
+  ## record tick while it runs.
+  installVerification()
+  gVerification.refresh(verificationRoot())
+  verificationSay(gVerification.runVerification())
+  drawVerificationPane(r)
+  armRecordTick()
+
+var gVerificationOpened = false
+  ## Whether the last press on a Verification line opened a file (the pane
+  ## then leaves the focus to the editor).
+
+proc pressVerification(r: GpuiRenderer; x, y: int; right = false): bool =
+  ## A press on the Verification pane: a finding goes to its source (or says
+  ## why not), an offer opens its counterexample, a step moves it (and to
+  ## its source when recorded); a right press opens the line's menu; Run and
+  ## Stop act on the project's run; the scrubber moves the view. Every press
+  ## on the pane is the pane's; it takes the focus unless a file opened.
+  let body = verificationBody()
+  if gVerification.isNil or body.w <= 0 or not body.contains(x, y):
+    return false
+  let vm = gVerification.vm
+  let session = gVerification.session
+  let hit = verificationHitAt(vm, session, gVerificationPane, body, x, y)
+  var opened = false
+  if right:
+    if hit.kind == gvLine and hit.key.len > 0:
+      vm.selectLine(hit.key)
+      verificationShown(r)
+      openContextMenuAt(r, verificationRowContextMenuOf(vm, session, hit.key),
+                        x, y)
+    return true
+  case hit.kind
+  of gvLine:
+    if hit.key.len > 0:
+      gVerificationOpened = false
+      discard pressElement(r, paneVerification, ekRow, "",
+                           ContextTarget(pane: paneVerification, token: hit.key))
+      opened = gVerificationOpened
+  of gvRun:
+    discard pressElement(r, paneVerification, ekButton, "verification.run",
+                         ContextTarget(pane: paneVerification))
+  of gvStop:
+    discard pressElement(r, paneVerification, ekButton, "verification.stop",
+                         ContextTarget(pane: paneVerification))
+  of gvTrack, gvThumb:
+    let lay = verificationLayout(vm, session, body)
+    gVerificationPane.dragging = hit.kind == gvThumb
+    if gVerificationPane.dragging:
+      gVerificationPane.scrubberOf(lay.lines.len, lay.rows).beginBarGrab(
+        hit.fraction)
+    gVerificationPane.scrubVerification(vm, session, body, y,
+                                        dragging = gVerificationPane.dragging)
+    drawVerificationPane(r)
+  of gvHeader, gvNone: discard
+  if not opened:
+    gFocusShown = true
+    if gFocusPane != $paneVerification:
+      focusWindowPane(r, $paneVerification)
+      discard drawArrangement(r)
+  true
+
+proc verificationKey(r: GpuiRenderer; operation: string): bool =
+  ## PLAT-63 from the keyboard, the pane focused: the `list.*` moves put the
+  ## cursor on a line, `list.activate` is the press on it. Whether it was
+  ## the pane's.
+  if gVerification.isNil or gFocusPane != $paneVerification:
+    return false
+  let vm = gVerification.vm
+  let session = gVerification.session
+  if operation in ["list.activate", "list.activate-redirected"]:
+    if vm.selectedKey.val.len == 0:
+      verificationSay("no line of the Verification pane is selected")
+    else:
+      discard verificationGoTo(r, vm.activateLine(session, vm.selectedKey.val))
+      verificationShown(r)
+    return true
+  let lay = verificationLayout(vm, session, verificationBody())
+  let page = max(1, lay.rows - 1)
+  let key =
+    case operation
+    of "list.focus-first": vm.moveSelection(session, -1, toEnd = true)
+    of "list.focus-last": vm.moveSelection(session, 1, toEnd = true)
+    of "list.focus-page-down": vm.moveSelection(session, page)
+    of "list.focus-page-up": vm.moveSelection(session, -page)
+    of "list.focus-previous": vm.moveSelection(session, -1)
+    of "list.focus-next": vm.moveSelection(session, 1)
+    else: return false
+  if key.len == 0:
+    verificationSay("the Verification pane lists nothing to select")
+  verificationShown(r)
+  true
+
+proc attachVerification(leafSet: var GpuiLeafSet) =
+  ## Hand the Verification leaf, when the arrangement places one, the
+  ## window's ViewModel — the headless replay session owns none
+  ## (`headless_app.paneViewModel`).
+  installVerification()
+  for leaf in leafSet.leaves.mitems:
+    if leaf.kind == glkBuiltin and leaf.builtin == paneVerification:
+      leaf.vm = ViewModel(gVerification.vm)
+
+# ---------------------------------------------------------------------------
+# PLAT-59: the Visual Replay panes' host (Visual-Replay.md)
+# ---------------------------------------------------------------------------
+
+proc visualVM(): VisualReplayPanesVM =
+  ## The shown session's Visual Replay panes; nil for a recording that
+  ## carries no graphics.
+  if gSession.isNil or gSession.session.isNil: nil
+  else: gSession.session.visualReplay
+
+proc visualHost(): NativeVisualReplay =
+  if gSession.isNil: nil
+  else: gVisualHosts.getOrDefault(cast[int](gSession))
+
+proc visualBodyOf(kind: PaneKind): PxRect =
+  ## A Visual Replay pane's body in window pixels — the visible tab of a box
+  ## — or a zero rectangle.
+  let i = gGeom.tabsNodeOfPane($kind)
+  if i < 0:
+    return PxRect()
+  let n = gGeom.nodes[i]
+  if n.panes.len > 0 and n.active >= 0 and n.active < n.panes.len and
+     n.panes[n.active] != $kind:
+    return PxRect()
+  n.body
+
+proc attachVisualOf(s: HeadlessDebugSession) =
+  ## THE PRODUCER (Visual-Replay.md § Activation): a recording that carries
+  ## graphics gets its player and the Visual Replay panes over it — the
+  ## session's `VisualReplayPanesVM`, the one the terminal and the desktop
+  ## draw. A player that cannot start still gets the panes, which say why.
+  if s.isNil or s.session.isNil or gVisualHosts.hasKey(cast[int](s)):
+    return
+  let h = startVisualReplay(s.tracePath)
+  if h.isNil:
+    return
+  gVisualHosts[cast[int](s)] = h
+  # The engine refused this recording and its graphics opened anyway: said in
+  # the footer, the one line this window has for what just happened.
+  if s.engineRefusal.len > 0:
+    gStatusNote = sessionRefusedWords(s.engineRefusal)
+  let panes = h.panesFor(s.session.store)
+  # The window draws the framebuffer's own pixels, scaled by the stage;
+  # the loupe samples them 1:1.
+  panes.frame.setFrameSize(0, 0)
+  s.session.visualReplay = panes
+  traceGesture("visual replay: " &
+    (if h.error.len > 0: h.error else: "player at " & h.url))
+
+proc closeVisualOf(s: HeadlessDebugSession) =
+  ## This session's player stopped: a closed tab or window leaves none behind.
+  let key = cast[int](s)
+  if gVisualHosts.hasKey(key):
+    gVisualHosts[key].close()
+    gVisualHosts.del(key)
+
+proc closeAllVisual() =
+  ## Every session's player stopped, as the window ends. Without this one
+  ## outlived the window, holding the pipes it inherited from whoever ran it.
+  for h in gVisualHosts.values:
+    h.close()
+  gVisualHosts.clear()
+
+proc syncVisualLayout(r: GpuiRenderer) =
+  ## The Visual Replay panes in the arrangement exactly when the shown
+  ## session's recording carries graphics — ADDITIVE: the Video Player a tab
+  ## beside the editor, Pixel History and Shader Debug tabs beside the
+  ## state pane, the user's tabs kept the ones shown — and removed for one
+  ## that carries none (§ Activation, steps 3 and 4).
+  if gShell.isNil:
+    return
+  let want = not visualVM().isNil
+  var layout = committedLayout()
+  if want:
+    for (pane, beside) in [(paneVideoPlayer, paneEditor),
+                           (panePixelHistory, paneState),
+                           (paneShaderDebug, panePixelHistory)]:
+      layout = committedLayout()
+      if layout.tree.contains(pane):
+        continue
+      if layout.tree.contains(beside):
+        applyGestureCommand(r, cmdAddPane(pane, after = some(beside)))
+        if committedLayout().tree.contains(pane):
+          applyGestureCommand(r, cmdMergeIntoStack(pane, beside))
+      else:
+        applyGestureCommand(r, cmdAddPane(pane))
+    layout = committedLayout()
+    if layout.tree.contains(paneEditor):
+      applyGestureCommand(r, cmdActivateTab(paneEditor))
+    if layout.tree.contains(paneState):
+      applyGestureCommand(r, cmdActivateTab(paneState))
+  else:
+    for pane in [paneShaderDebug, panePixelHistory, paneVideoPlayer]:
+      if committedLayout().tree.contains(pane):
+        applyGestureCommand(r, cmdRemovePane(pane))
+
+proc drawVisualPanes(r: GpuiRenderer) =
+  ## PLAT-59: draw the three panes from the session's model, natively,
+  ## replacing whatever their leaves held.
+  let panes = visualVM()
+  if panes.isNil:
+    return
+  let video = gPanes.getOrDefault($paneVideoPlayer)
+  let videoBody = visualBodyOf(paneVideoPlayer)
+  if drawVideoPlayer(r, video, panes, gVisual, videoBody):
+    applyTextFaces(r, video)
+    let lay = videoLayout(panes, videoBody)
+    let img = lay.image
+    if img.w > 0:
+      traceGesture("visual: image " & $img.x & "," & $img.y & "," & $img.w &
+                   "," & $img.h)
+    let track = lay.frameTrack
+    if track.w > 0:
+      traceGesture("visual: track " & $track.x & "," & $track.y & "," &
+                   $track.w & "," & $track.h)
+  let history = gPanes.getOrDefault($panePixelHistory)
+  if drawPixelHistory(r, history, panes, gVisual,
+                      visualBodyOf(panePixelHistory)):
+    applyTextFaces(r, history)
+  let shader = gPanes.getOrDefault($paneShaderDebug)
+  if drawShaderDebug(r, shader, panes, visualBodyOf(paneShaderDebug)):
+    applyTextFaces(r, shader)
+
+proc visualBusy(): bool =
+  let panes = visualVM()
+  if panes.isNil:
+    return false
+  panes.player.playState.val == Playing or panes.player.frameScrub.held or
+    panes.player.drawScrub.held or visualHost().busy
+
+proc pumpVisualWindow(r: GpuiRenderer): bool =
+  ## The player's answers applied, a held scrubber's coalesced frame asked
+  ## for, playback advanced; the panes drawn again when anything moved.
+  let panes = visualVM()
+  if panes.isNil:
+    return false
+  let now = float(nowMonoMs())
+  result = visualHost().pump()
+  if panes.player.pumpScrub(now):
+    result = true
+  if panes.player.playState.val == Playing:
+    panes.player.tickPlayback(now)
+    result = true
+  drainPlatformCallbacks()
+  if result:
+    drawVisualPanes(r)
+
+proc visualTick() {.cdecl.} =
+  var r: GpuiRenderer
+  gArmedTick = (due: -2'i64, vcs: false)
+  discard pumpVisualWindow(r)
+  armHoverTick()
+
+proc settleVisual(r: GpuiRenderer; timeoutMs = 120_000) =
+  ## Wait until every request the panes asked is answered and applied (a
+  ## scripted run has no loop to wait in), then draw them.
+  let h = visualHost()
+  if h.isNil:
+    return
+  discard h.settleAll(timeoutMs)
+  discard pumpVisualWindow(r)
+  drawVisualPanes(r)
+
+proc visualAfterAct(r: GpuiRenderer) =
+  drainPlatformCallbacks()
+  discard visualHost().pump()
+  drawVisualPanes(r)
+  armHoverTick()
+
+proc commitPick(r: GpuiRenderer; x, y: int) =
+  ## The picker's commit: the source pixel's history and shader asked for,
+  ## the picker off, Pixel History brought forward.
+  let panes = visualVM()
+  panes.player.exitPickerMode()
+  gVisual.loupe = none(tuple[x, y: int])
+  panes.frame.selectPixel(x, y)
+  traceGesture("visual: picked " & $x & "," & $y & " of frame " &
+               $panes.frame.currentFrame.val)
+  if committedLayout().tree.contains(panePixelHistory):
+    applyGestureCommand(r, cmdActivateTab(panePixelHistory))
+    discard drawArrangement(r)
+  visualAfterAct(r)
+
+proc pressVisual(r: GpuiRenderer; x, y: int): bool =
+  ## A press on one of the Visual Replay panes. Every press on them is
+  ## theirs.
+  let panes = visualVM()
+  if panes.isNil:
+    return false
+  let now = float(nowMonoMs())
+  let video = visualBodyOf(paneVideoPlayer)
+  if video.contains(x, y):
+    if gFocusPane != $paneVideoPlayer:
+      focusWindowPane(r, $paneVideoPlayer)
+    let hit = videoHitAt(panes, video, x, y)
+    case hit.kind
+    of gvButton:
+      # K69: the button runs the operation it carries.
+      discard pressElement(r, paneVideoPlayer, ekButton,
+                           VideoPlayerOperations[hit.action],
+                           ContextTarget(pane: paneVideoPlayer))
+      return true
+    of gvFrameTrack, gvDrawTrack:
+      gVisual.scrubbing = true
+      gVisual.scrubAxis = if hit.kind == gvFrameTrack: scrubFrame
+                          else: scrubDraw
+      panes.player.beginScrub(gVisual.scrubAxis, hit.position, now)
+      traceGesture("visual: scrub " & $gVisual.scrubAxis & " " &
+                   $hit.position)
+    of gvImage:
+      # K72: the frame is a value; its press is the pointer keymap's
+      # (`video-player.select-pixel`), on the source pixel under it.
+      discard pressElement(r, paneVideoPlayer, ekValue, "",
+                           ContextTarget(pane: paneVideoPlayer, column: hit.x,
+                                         line: hit.y))
+      return true
+    else: discard
+    visualAfterAct(r)
+    return true
+  let history = visualBodyOf(panePixelHistory)
+  if history.contains(x, y):
+    if gFocusPane != $panePixelHistory:
+      focusWindowPane(r, $panePixelHistory)
+    let hit = historyHitAt(panes, gVisual, history, x, y)
+    if hit.kind == gvHistoryRow:
+      # K73: a row's press is the pointer keymap's (`pixel-history.activate`).
+      discard pressElement(r, panePixelHistory, ekRow, "",
+                           ContextTarget(pane: panePixelHistory,
+                                         index: int64(hit.index)))
+      return true
+    visualAfterAct(r)
+    return true
+  let shader = visualBodyOf(paneShaderDebug)
+  if shader.contains(x, y):
+    if gFocusPane != $paneShaderDebug:
+      focusWindowPane(r, $paneShaderDebug)
+    let hit = shaderHitAt(panes, shader, x, y)
+    if hit.kind == gvShaderButton:
+      # K74: the button runs the operation it carries, on its own step.
+      discard pressElement(r, paneShaderDebug, ekButton, "shader-debug.step",
+                           ContextTarget(pane: paneShaderDebug,
+                                         text: hit.button))
+      return true
+    visualAfterAct(r)
+    return true
+  false
+
+proc pressPixelHistoryMenu(r: GpuiRenderer; x, y: int): bool =
+  ## K76: a right press on a Pixel History row selects it and opens its menu
+  ## ("Show value origin"), as a Constraints row's does. Every right press
+  ## on the pane is the pane's.
+  let panes = visualVM()
+  if panes.isNil:
+    return false
+  let history = visualBodyOf(panePixelHistory)
+  if not history.contains(x, y):
+    return false
+  if gFocusPane != $panePixelHistory:
+    focusWindowPane(r, $panePixelHistory)
+  let hit = historyHitAt(panes, gVisual, history, x, y)
+  if hit.kind == gvHistoryRow:
+    panes.selectHistoryEntry(hit.index)
+    visualAfterAct(r)
+    openContextMenuAt(r, pixelHistoryEntryContextMenu(hit.index), x, y)
+  true
+
+proc showPixelValueOrigin(r: GpuiRenderer; index: int) =
+  ## K76: a history entry's "Show value origin" — the pixel's origin
+  ## question, asked of the session's Origin Chain model as the desktop asks
+  ## it. The window draws no side panel, so the answer (today the refusal by
+  ## name) goes to the status line.
+  let panes = visualVM()
+  if panes.isNil:
+    sayStatus("this recording carries no graphics")
+    drawTopBar(r)
+    return
+  let origin =
+    if gSession.isNil or gSession.session.isNil: nil
+    else: gSession.session.originChainVM
+  let words = panes.history.valueOriginWordsForEntry(index, origin)
+  sayStatus(words)
+  drawTopBar(r)
+
+proc moveVisual(r: GpuiRenderer; x, y: int): bool =
+  ## The pointer moved: a held scrubber follows it (the frame under it shown
+  ## at once, the player asked at most every 60 ms); with the picker on, the
+  ## loupe follows it over the frame.
+  let panes = visualVM()
+  if panes.isNil:
+    return false
+  let video = visualBodyOf(paneVideoPlayer)
+  if gVisual.scrubbing:
+    discard panes.player.dragScrub(gVisual.scrubAxis,
+      scrubAt(panes, video, gVisual.scrubAxis, x), float(nowMonoMs()))
+    drawVisualPanes(r)
+    armHoverTick()
+    return true
+  if panes.player.pickerState.val == PickerActive and video.contains(x, y):
+    let hit = videoHitAt(panes, video, x, y)
+    let next = if hit.kind == gvImage: some((x: hit.x, y: hit.y))
+               else: none(tuple[x, y: int])
+    if next != gVisual.loupe:
+      gVisual.loupe = next
+      drawVisualPanes(r)
+  false
+
+proc releaseVisual(r: GpuiRenderer; x, y: int): bool =
+  if not gVisual.scrubbing:
+    return false
+  gVisual.scrubbing = false
+  let panes = visualVM()
+  if panes.isNil:
+    return true
+  panes.player.releaseScrub(gVisual.scrubAxis,
+    scrubAt(panes, visualBodyOf(paneVideoPlayer), gVisual.scrubAxis, x),
+    float(nowMonoMs()))
+  traceGesture("visual: released " & $gVisual.scrubAxis)
+  visualAfterAct(r)
+  true
+
+proc runPlayerAction(r: GpuiRenderer; action: VideoPlayerAction): bool =
+  ## The Video Player's operations (its rows are `overlay_rows`'), onto its
+  ## ViewModel. `false` when the player declined (Esc with the picker off).
+  let panes = visualVM()
+  if panes.isNil or gFocusPane != $paneVideoPlayer:
+    return false
+  if not panes.player.dispatchVideoPlayerAction(action):
+    return false
+  if action in {VpaTogglePicker, VpaCancelPicker}:
+    gVisual.loupe = none(tuple[x, y: int])
+  traceGesture("visual: key " & $action)
+  visualAfterAct(r)
+  true
+
+proc selectPixelAt(r: GpuiRenderer; x, y: int): bool =
+  ## `video-player.select-pixel` on the frame's source pixel `x`, `y`: the
+  ## picker's commit while it is on; otherwise Visual-Replay.md § Selection
+  ## Result's fallback, a press outside the picker still selects the pixel.
+  let panes = visualVM()
+  if panes.isNil:
+    return false
+  if panes.player.pickerState.val == PickerActive:
+    commitPick(r, x, y)
+    return true
+  panes.frame.selectPixel(x, y)
+  traceGesture("visual: selected " & $x & "," & $y)
+  visualAfterAct(r)
+  true
+
+proc activateHistoryRow(r: GpuiRenderer; index: int): bool =
+  ## `pixel-history.activate`: the row's draw call, and every pane follows the
+  ## move it made.
+  let panes = visualVM()
+  if panes.isNil:
+    return false
+  discard panes.activateHistoryEntry(index)
+  traceGesture("visual: history row " & $index)
+  var moved = false
+  for e in gSession.backend.eventQueue:
+    if e{"event"}.getStr("") == "stopped":
+      moved = true
+  if moved:
+    try:
+      gSession.settleAfterSeek()
+      afterMove(r)
+    except CatchableError as e:
+      traceGesture("visual: the move failed: " & e.msg)
+  visualAfterAct(r)
+  true
+
+proc stepShader(r: GpuiRenderer; button: string): bool =
+  ## `shader-debug.step` with the button that carries it.
+  let panes = visualVM()
+  if panes.isNil:
+    return false
+  case button
+  of "First": panes.shader.stepFirst()
+  of "Back": panes.shader.stepBackward()
+  of "Step": panes.shader.stepForward()
+  of "Last": panes.shader.stepLast()
+  else: return false
+  visualAfterAct(r)
+  true
+
+proc runVisualListOperation(r: GpuiRenderer; operation: string): bool =
+  ## The Pixel History's rows (a row's cursor; `list.activate` navigates) and
+  ## the Shader Debug pane's step (next / previous, first / last), as the
+  ## terminal's `runVisualKeyOperation`. Answers whether `operation` was the
+  ## focused pane's.
+  let panes = visualVM()
+  if panes.isNil:
+    return false
+  if gFocusPane == $panePixelHistory:
+    let n = panes.history.entries.val.len
+    if n == 0:
+      return false
+    let at = if panes.history.selectedEntry.val.isSome:
+               panes.history.selectedEntry.val.get else: -1
+    case operation
+    of "list.focus-next": panes.selectHistoryEntry(min(n - 1, at + 1))
+    of "list.focus-previous": panes.selectHistoryEntry(max(0, at - 1))
+    of "list.focus-first": panes.selectHistoryEntry(0)
+    of "list.focus-last": panes.selectHistoryEntry(n - 1)
+    of "list.activate":
+      if at < 0: return false
+      discard panes.activateHistoryEntry(at)
+    of "context-menu.open":
+      # K76 from the keyboard: the selected row's menu, over its row.
+      if at < 0:
+        sayStatus("no row of the Pixel History is selected")
+        drawTopBar(r)
+        return true
+      let body = visualBodyOf(panePixelHistory)
+      let lay = historyLayout(panes, body)
+      let top = gVisual.visibleHistoryTop(n, lay.rows)
+      openContextMenuAt(r, pixelHistoryEntryContextMenu(at), lay.list.x + 16,
+                        lay.list.y + max(0, at - top) * VisualRowPx +
+                          VisualRowPx div 2)
+      return true
+    else: return false
+    gVisual.revealHistory(panes, visualBodyOf(panePixelHistory),
+      (if panes.history.selectedEntry.val.isSome:
+         panes.history.selectedEntry.val.get else: 0))
+    visualAfterAct(r)
+    return true
+  if gFocusPane == $paneShaderDebug:
+    case operation
+    of "list.focus-next": panes.shader.stepForward()
+    of "list.focus-previous": panes.shader.stepBackward()
+    of "list.focus-first": panes.shader.stepFirst()
+    of "list.focus-last": panes.shader.stepLast()
+    else: return false
+    visualAfterAct(r)
+    return true
+  false
+
+proc visualKey(r: GpuiRenderer; key: string; mods: seq[string]): bool =
+  ## `--window-ops`' `visual:key`: the keystroke through the window's router,
+  ## as a delivered key is; whether it reached one of the Visual Replay
+  ## panes' operations (their rows: `overlay_rows`, the list table).
+  syncOverlayLayers()
+  let name = canonicalKeyOfGpui(key, mods)
+  if name.len == 0:
+    return false
+  var probe = gRouter
+  let res = probe.route(windowSessionFacts(), windowScopePath(), nmNormal, name,
+                        int64(epochTime() * 1000))
+  if res.kind != erOperation:
+    return false
+  let visualPane = gFocusPane in [$paneVideoPlayer, $panePixelHistory,
+                                  $paneShaderDebug]
+  if not (res.operation.startsWith("video-player.") or
+          (visualPane and (res.operation.startsWith("list.") or
+                           res.operation == "context-menu.open"))):
+    return false
+  routeWindowKey(r, key, mods)
+  true
+
+proc syncVideoPlayerLayers() =
+  ## The picker's layer while it is on, owned by the pane, so its `Escape`
+  ## holds only while the Video Player has the focus.
+  let panes = visualVM()
+  var wanted: seq[tuple[table, label: string]] = @[]
+  if not panes.isNil and panes.player.pickerState.val == PickerActive:
+    wanted.add (VideoPickerTable, "PICKER")
+  gRouter.syncOwnedLayers($paneVideoPlayer, wanted)
 
 proc pollCertificateIndicator(r: GpuiRenderer) =
   ## Only whole current answers cross the worker's channel. drawTopBar
@@ -8679,6 +11562,9 @@ proc pollCertificateIndicator(r: GpuiRenderer) =
 
 proc certificateTick() {.cdecl.} =
   var r: GpuiRenderer
+  discard pumpShellWindow(r)   # PLAT-61: a running shell rides every tick
+  discard pumpPluginsWindow(r)   # Extensibility-Model §11: and the plugins
+  discard pumpAgentHarborWindow(r)   # CTF-M3: and the Agent Harbor sessions
   gArmedTick = (due: -2'i64, vcs: false)
   pollCertificateIndicator(r)
   armHoverTick()
@@ -8746,15 +11632,21 @@ proc pressRequests(r: GpuiRenderer; x, y: int; right = false): bool =
   of grqNone, grqOther: discard
   of grqRow:
     if hit.index >= 0:
-      let host = gSession.pressRequest(hit.index, nowMs)
-      traceGesture("requests: press #" & $hit.position & " -> " &
-                   $vm.selectedIndex.val)
-      requestsSay(r, host)
+      # K58: the row's press is the pointer keymap's; the session counts a
+      # second press as the double press that goes to the handler.
+      discard pressElement(r, paneRequests, ekRow, "",
+                           ContextTarget(pane: paneRequests,
+                                         index: int64(hit.index),
+                                         line: hit.position))
   of grqMethod, grqStatus:
+    # K60: the picker is a button carrying its filter's operation.
     let lay = requestsLayout(vm, body)
     let at = if hit.kind == grqStatus: lay.statusPicker else: lay.methodPicker
-    openContextMenuAt(r, vm.requestPickerMenuOf(hit.kind == grqStatus),
-                      at.x, at.y + at.h)
+    discard pressElement(r, paneRequests, ekButton,
+                         (if hit.kind == grqStatus: "requests.filter-status"
+                          else: "requests.filter-method"),
+                         ContextTarget(pane: paneRequests, column: at.x,
+                                       line: at.y + at.h))
   of grqField:
     openRequestsField(r)
   of grqHandler:
@@ -8834,22 +11726,235 @@ proc pumpRequestsWindow(r: GpuiRenderer): bool =
   if result:
     drawRequestsPane(r)
 
+# ---------------------------------------------------------------------------
+# PLAT-62: the Constraints pane's host
+# ---------------------------------------------------------------------------
+
+proc installConstraints(root: string) =
+  ## The window's Constraints ViewModel and the host that measures the
+  ## project at `root` with `nargo info`. Nothing runs until the pane is on
+  ## screen (`drawConstraintsPane`).
+  gConstraintsRoot = root
+  if not gConstraintsVM.isNil:
+    return
+  gConstraintsVM = createConstraintsVM()
+  gConstraintsHost = newNativeConstraintsHost(gConstraintsVM,
+    proc(): string = gConstraintsRoot)
+  gConstraintsVM.onOpenSource = proc(path: string; line, column: int) =
+    var rr: GpuiRenderer
+    let full = if gConstraintsRoot.len > 0: gConstraintsRoot / path else: path
+    let why = openProblemFile(rr, full, line, max(1, column))
+    traceGesture("constraints: " &
+                 (if why.len > 0: why else: "opened " & path & ":" & $line))
+
+proc attachConstraints(leafSet: var GpuiLeafSet) =
+  ## Hand the Constraints leaf, when the arrangement places one, the window's
+  ## ViewModel — the headless replay session owns none
+  ## (`headless_app.paneViewModel`).
+  if gConstraintsVM.isNil:
+    return
+  for leaf in leafSet.leaves.mitems:
+    if leaf.kind == glkBuiltin and leaf.builtin == paneConstraints:
+      leaf.vm = ViewModel(gConstraintsVM)
+
+proc pollConstraintsHost(r: GpuiRenderer): bool =
+  ## The project's `nargo info` that ended, settled into the pane.
+  if gConstraintsHost.isNil or not gConstraintsHost.poll():
+    return false
+  traceGesture("constraints settled: " & gConstraintsVM.headline.val)
+  drawConstraintsPane(r)
+  true
+
+proc keepConstraintShown() =
+  ## The selected row kept in view.
+  gConstraintsPane.revealIndex(gConstraintsVM, constraintsBody(),
+                               gConstraintsVM.selected.val)
+
+proc constraintsSay(r: GpuiRenderer; outcome: ConstraintMenuOutcome) =
+  ## What a menu entry did: a name or location copied, a source opened (the
+  ## host traced it), or why nothing ran.
+  if not outcome.done:
+    traceGesture("constraints: that row has changed since the menu opened")
+  elif outcome.copied.len > 0:
+    copyToClipboard(outcome.copied, "the row")
+  elif not outcome.activation.opened:
+    traceGesture("constraints: " & outcome.activation.reason)
+  drawConstraintsPane(r)
+
+proc runConstraintsMenu(r: GpuiRenderer; action: ContextAction;
+                        target: ContextTarget) =
+  ## A Constraints row's menu entry, as the shared model decides it now.
+  if gConstraintsVM.isNil:
+    return
+  constraintsSay(r, runConstraintMenuAction(gConstraintsVM, action, target))
+
+proc activateConstraintRow(r: GpuiRenderer; index: int) =
+  ## A press or Enter: the row selected and its source opened, or why not.
+  let done = gConstraintsVM.activateRow(index)
+  if not done.opened:
+    traceGesture("constraints: " & done.reason)
+  drawConstraintsPane(r)
+
+proc pressConstraints(r: GpuiRenderer; x, y: int; right = false): bool =
+  ## A press on the Constraints pane: a row is selected and its source opened
+  ## (K67), a right press opens its menu (K68), the scrubber moves the view.
+  ## Every press on the pane is the pane's.
+  let body = constraintsBody()
+  if gConstraintsVM.isNil or body.w <= 0 or not body.contains(x, y):
+    return false
+  let hit = constraintsHitAt(gConstraintsVM, gConstraintsPane, body, x, y)
+  if right:
+    if hit.kind == gcRow:
+      gConstraintsVM.selectRow(hit.index)
+      drawConstraintsPane(r)
+      openContextMenuAt(r, constraintRowContextMenuOf(gConstraintsVM,
+                                                      hit.index), x, y)
+    return true
+  case hit.kind
+  of gcNone, gcText: discard
+  of gcRow:
+    discard pressElement(r, paneConstraints, ekRow, "",
+                         ContextTarget(pane: paneConstraints,
+                                       index: int64(hit.index)))
+  of gcTrack, gcThumb:
+    gConstraintsPane.dragging = hit.kind == gcThumb
+    if gConstraintsPane.dragging:
+      let lay = constraintsLayout(gConstraintsVM, body)
+      gConstraintsPane.scrubberOf(lay.total, lay.rows).beginBarGrab(
+        hit.fraction)
+    gConstraintsPane.scrubConstraints(gConstraintsVM, body, y,
+                                      dragging = gConstraintsPane.dragging)
+    drawConstraintsPane(r)
+  true
+
+proc activateCiRow(index: int; key: string) =
+  ## CTFEAT-M4: a CI row pressed, by its kind, as the Desktop panel does
+  ## (`isonim_ci_panel_view`): a run expands or collapses, "open log" and a
+  ## process open their `ct-ci://` log, a trace is downloaded and opened.
+  let rows = gCiVM.displayRows.val
+  var i = index
+  if i < 0 or i >= rows.len or (key.len > 0 and rows[i].key != key):
+    i = -1
+    for j, row in rows:
+      if row.key == key:
+        i = j
+        break
+  if i < 0:
+    return
+  let row = rows[i]
+  case row.kind
+  of csrkRun:
+    gCiVM.toggleRunExpanded(row.runId)
+    traceGesture("ci: toggled run " & row.runId)
+  of csrkOpenLogAction:
+    # GPUI does not show `ct-ci://` virtual log tabs yet: the log is
+    # recorded on the ViewModel (and its details loaded) only.
+    discard gCiVM.openRunLog(row.runId)
+    traceGesture("ci: log of run " & row.runId)
+  of csrkProcess:
+    if row.pid.isSome:
+      discard gCiVM.openProcessLog(row.runId, row.pid.get())
+      traceGesture("ci: log of pid " & $row.pid.get() & " of run " & row.runId)
+  of csrkTrace:
+    if row.traceId.isSome:
+      gCiVM.triggerOpenTrace(row.runId, row.traceId.get())
+      traceGesture("ci: trace " & row.traceId.get())
+
+proc pressCi(r: GpuiRenderer; x, y: int): bool =
+  ## CTFEAT-M4: a press on the CI pane — `⟳` refreshes, a row acts by its
+  ## kind, a trace row opens the trace. Every press on the pane is the pane's.
+  let body = ciBody()
+  if gCiVM.isNil or body.w <= 0 or not body.contains(x, y):
+    return false
+  let hit = hitCiPanel(gCiVM, gCiPane, body, x, y)
+  case hit.kind
+  of GCiHitKind.gcNone:
+    return true
+  of GCiHitKind.gcRefresh:
+    traceGesture("ci: refresh")
+    gCiVM.triggerRefresh()
+  of GCiHitKind.gcRow:
+    gCiPane.selected = hit.rowIndex
+    activateCiRow(hit.rowIndex, hit.rowId)
+  of GCiHitKind.gcTrace:
+    gCiPane.selected = hit.rowIndex
+    gCiVM.triggerOpenTrace(hit.runId, hit.traceId)
+    traceGesture("ci: trace " & hit.traceId)
+  sayCiNote(r)
+  drawCiPane(r)
+  armRecordTick()
+  true
+
+proc constraintsKey(r: GpuiRenderer; operation: string): bool =
+  ## PLAT-62 from the keyboard, the pane focused: the `list.*` moves select a
+  ## row, `list.activate` opens its source, `list.copy` copies its name.
+  ## Whether it was the pane's.
+  if gConstraintsVM.isNil or gFocusPane != $paneConstraints:
+    return false
+  case operation
+  of "list.focus-next", "list.focus-previous", "list.focus-first",
+     "list.focus-last", "list.focus-page-down", "list.focus-page-up":
+    if gConstraintsVM.rows.val.len == 0:
+      traceGesture("constraints: the Constraints pane lists no row")
+    else:
+      let lay = constraintsLayout(gConstraintsVM, constraintsBody())
+      discard gConstraintsVM.moveSelection(operation, max(1, lay.rows - 1))
+      keepConstraintShown()
+    drawConstraintsPane(r)
+  of "list.activate":
+    let i = gConstraintsVM.selected.val
+    if i < 0:
+      traceGesture("constraints: no row is selected")
+    else:
+      activateConstraintRow(r, i)
+  of "list.copy":
+    let i = gConstraintsVM.selected.val
+    if i < 0:
+      traceGesture("constraints: no row is selected")
+    else:
+      copyToClipboard(rowText(gConstraintsVM.rows.val[i]), "the row")
+  else:
+    return false
+  true
+
+proc stopConstraintsHost() =
+  ## The window ends: a measurement still going ends with it.
+  if not gConstraintsHost.isNil:
+    gConstraintsHost.stop()
+
 proc requestsTick() {.cdecl.} =
   ## A live session's tail, every `RequestSpanPollIntervalMs`.
   var r: GpuiRenderer
   gArmedTick = (due: -2'i64, vcs: false)
   discard pumpRequestsWindow(r)
+  discard pumpShellWindow(r)
+
+proc shellTick() {.cdecl.} =
+  ## PLAT-61: a running shell's output and reports, every `ShellPollMs`.
+  var r: GpuiRenderer
+  gArmedTick = (due: -2'i64, vcs: false)
+  discard pumpShellWindow(r)
+  pollCertificateIndicator(r)
+  armHoverTick()
   armHoverTick()
 
 proc recordTick() {.cdecl.} =
   ## PLAT-51: the welcome tab's recording, polled; when it finishes its
   ## recording opens in the tab that asked (`pollWelcomeRecording`).
   var r: GpuiRenderer
+  discard pumpShellWindow(r)   # PLAT-61: a running shell rides every tick
+  discard pumpPluginsWindow(r)   # Extensibility-Model §11: and the plugins
+  discard pumpAgentHarborWindow(r)   # CTF-M3: and the Agent Harbor sessions
   gArmedTick = (due: -2'i64, vcs: false)
   discard pollWelcomeRecording(r)
+  discard pollGpuiNimTrace(r)
+  discard pollGpuiNimCCompile(r)   # HSF-E11
   discard pollTestRun(r)
   discard pollTestsHost(r)
+  discard pollCiHost(r)   # CTFEAT-M4
+  discard pollConstraintsHost(r)
   discard pollGpuiBuild(r)
+  discard pollGpuiVerification(r)
   pollCertificateIndicator(r)
   armHoverTick()
 
@@ -8858,6 +11963,9 @@ proc agentTick() {.cdecl.} =
   ## pane (and the session tabs' indicator) drawn again; re-armed while it
   ## works.
   var r: GpuiRenderer
+  discard pumpShellWindow(r)   # PLAT-61: a running shell rides every tick
+  discard pumpPluginsWindow(r)   # Extensibility-Model §11: and the plugins
+  discard pumpAgentHarborWindow(r)   # CTF-M3: and the Agent Harbor sessions
   gArmedTick = (due: -2'i64, vcs: false)
   var changed = false
   for h in gAgentHosts.values:
@@ -8873,6 +11981,9 @@ proc searchTick() {.cdecl.} =
   ## PLAT-57: the search in flight advanced a bounded step, and the pane
   ## drawn again when what it shows moved; re-armed while it runs.
   var r: GpuiRenderer
+  discard pumpShellWindow(r)   # PLAT-61: a running shell rides every tick
+  discard pumpPluginsWindow(r)   # Extensibility-Model §11: and the plugins
+  discard pumpAgentHarborWindow(r)   # CTF-M3: and the Agent Harbor sessions
   gArmedTick = (due: -2'i64, vcs: false)
   let vm = searchVM()
   let before = if vm.isNil: (-1, false) else: (vm.results.val.len,
@@ -8888,6 +11999,9 @@ proc hoverTick() {.cdecl.} =
   ## re-arm for what is due next — and the VCS refresh it shares the tick
   ## with keeps its own pace.
   var r: GpuiRenderer
+  discard pumpShellWindow(r)   # PLAT-61: a running shell rides every tick
+  discard pumpPluginsWindow(r)   # Extensibility-Model §11: and the plugins
+  discard pumpAgentHarborWindow(r)   # CTF-M3: and the Agent Harbor sessions
   # The arming this tick answered is spent: whatever is due next is armed.
   gArmedTick = (due: -2'i64, vcs: false)
   applyHoverReply(r, gAutoHide.tick(hoverNowMs()))
@@ -8905,19 +12019,60 @@ proc refreshVcsPane() =
   ## with. ONE BODY FOR BOTH TRIGGERS (`vcsTick`, `vcsWindowActivated`), so
   ## the interval and the return to the window cannot come to disagree about
   ## what a re-read is or when it earns a frame. The trace line is the one
-  ## `ci/test/plat47_gpui_window.py` counts, whichever trigger ran.
+  ## `ci/test/plat47_gpui_window.py` counts, whichever trigger ran; it names
+  ## the working tree's row count, so a capture can tell the read that saw
+  ## another program's file from one that was already in flight when the
+  ## file was written.
   if gVcsDirectory.len == 0:
     return
   for leaf in gLeafSet.leaves:
     if leaf.kind == glkBuiltin and leaf.builtin == paneVcs and
        not leaf.vm.isNil:
-      if refreshGpuiVcs(VCSVM(leaf.vm), gVcsDirectory):
+      if refreshGpuiVcs(VCSVM(leaf.vm), gVcsDirectory, background = gVcsBackground):
         var r: GpuiRenderer
         let pane = gPanes.getOrDefault($paneVcs)
         redrawWindowLeaf(r, pane, leaf)
         applyTextFaces(r, pane)
-        traceGesture("vcs refreshed")
+        traceGesture("vcs refreshed working=" &
+                     $VCSVM(leaf.vm).workingTreeFiles.val.len)
+        # A refresh with no input behind it is a state change too: the
+        # geometry report's `changedAt` must move, or a capture waiting for
+        # a frame drawn after it is answered by the frame BEFORE it.
+        if geometryOut.len > 0:
+          writeGeometry()
       break
+  # the read it asked for comes back on the worker: poll for it
+  armHoverTick()
+
+proc pollVcsPane() =
+  ## Apply a background read of the VCS pane that has come back (never start
+  ## one), and draw the pane again when what it shows changed.
+  if gVcsDirectory.len == 0:
+    return
+  for leaf in gLeafSet.leaves:
+    if leaf.kind == glkBuiltin and leaf.builtin == paneVcs and
+       not leaf.vm.isNil:
+      if pollGpuiVcs(VCSVM(leaf.vm), gVcsDirectory):
+        var r: GpuiRenderer
+        let pane = gPanes.getOrDefault($paneVcs)
+        redrawWindowLeaf(r, pane, leaf)
+        applyTextFaces(r, pane)
+        traceGesture("vcs refreshed working=" &
+                     $VCSVM(leaf.vm).workingTreeFiles.val.len)
+        # A refresh with no input behind it is a state change too: the
+        # geometry report's `changedAt` must move, or a capture waiting for
+        # a frame drawn after it is answered by the frame BEFORE it.
+        if geometryOut.len > 0:
+          writeGeometry()
+      break
+
+proc vcsPollTick() {.cdecl.} =
+  ## Every `VcsPollMs` while a VCS read is out: apply it when it is back,
+  ## then let the scheduler pick the next tick (this one again while the
+  ## worker is still busy).
+  pollVcsPane()
+  gArmedTick = (due: -2'i64, vcs: false)
+  armHoverTick()
 
 proc followVcsViewport(r: GpuiRenderer) =
   ## THE VCS HISTORY READS WHAT ITS LIST SHOWS (Viewport-Driven-Loading V6):
@@ -8938,10 +12093,13 @@ proc followVcsViewport(r: GpuiRenderer) =
       let vm = VCSVM(leaf.vm)
       let w = vcsHistoryWindow(vcsPaneView(vm).root, vcsScroll.top,
                                vcsScroll.rows)
-      if followGpuiVcsViewport(vm, gVcsDirectory, w.rows, w.firstRow):
+      if followGpuiVcsViewport(vm, gVcsDirectory, w.rows, w.firstRow,
+                               background = gVcsBackground):
         redrawListPane(r, paneVcs)
         traceGesture("vcs history read to " & $vm.commits.val.len)
       break
+  # a further read it asked for comes back on the worker: poll for it
+  armHoverTick()
 
 proc followListViewports(r: GpuiRenderer) =
   ## The call trace and the event log follow the bodies they were laid out
@@ -8965,12 +12123,63 @@ proc followListViewports(r: GpuiRenderer) =
     inc gEventLogLoads
     redrawPaneOf(r, paneEventLog)
 
+proc pollDefinitions() =
+  ## The authoring loop, as the terminal's idle tick runs it: when the author
+  ## saved a definition file, read the definitions again and draw the
+  ## Variables pane through the new rules.
+  if gSession.isNil or cast[int](gSession) notin gDefinitions:
+    return
+  let sd = gDefinitions[cast[int](gSession)]
+  if sd.pollChanged(int64(epochTime() * 1000)):
+    traceGesture("project definitions re-read — " & sd.openingNotice())
+    var r: GpuiRenderer
+    redrawPaneOf(r, paneState)
+
 proc vcsTick() {.cdecl.} =
   ## The first trigger: every `VCSRefreshIntervalMs` the loop calls this
   ## (`gpui_set_tick`, on the loop's own thread).
   refreshVcsPane()
+  pollDefinitions()
   var r: GpuiRenderer
+  discard pumpPluginsWindow(r)
+  discard pumpAgentHarborWindow(r)   # CTF-M3: and the Agent Harbor sessions
   pollCertificateIndicator(r)
+
+proc pluginTick() {.cdecl.} =
+  ## Extensibility-Model §11: the plugins pumped, then whatever is due next
+  ## armed — and, while this tick stands in for the VCS refresh's, the VCS
+  ## pane refreshed at that refresh's own pace.
+  var r: GpuiRenderer
+  discard pumpShellWindow(r)   # PLAT-61: a running shell rides every tick
+  discard pumpPluginsWindow(r)
+  discard pumpAgentHarborWindow(r)   # CTF-M3: and the Agent Harbor sessions
+  let now = hoverNowMs()
+  if gVcsDirectory.len > 0 and now - gPluginVcsAtMs >= int64(VCSRefreshIntervalMs):
+    gPluginVcsAtMs = now
+    refreshVcsPane()
+  pollCertificateIndicator(r)
+  gArmedTick = (due: -2'i64, vcs: false)
+  armHoverTick()
+
+var gAgentHarborVcsAtMs = 0'i64
+  ## When the Agent Harbor tick last refreshed the VCS pane.
+
+proc agentHarborTick() {.cdecl.} =
+  ## CTF-M3: the Agent Harbor source delivered, then whatever is due next
+  ## armed; while this tick stands in for the VCS refresh's, the VCS pane is
+  ## refreshed at that refresh's own pace (as `pluginTick` does).
+  var r: GpuiRenderer
+  discard pumpShellWindow(r)   # PLAT-61: a running shell rides every tick
+  discard pumpPluginsWindow(r)   # Extensibility-Model §11: and the plugins
+  discard pumpAgentHarborWindow(r)
+  let now = hoverNowMs()
+  if gVcsDirectory.len > 0 and
+     now - gAgentHarborVcsAtMs >= int64(VCSRefreshIntervalMs):
+    gAgentHarborVcsAtMs = now
+    refreshVcsPane()
+  pollCertificateIndicator(r)
+  gArmedTick = (due: -2'i64, vcs: false)
+  armHoverTick()
 
 proc vcsWindowActivated() =
   ## The second trigger: the user came back to the window from another
@@ -8983,6 +12192,7 @@ proc vcsWindowActivated() =
   ## `armHoverTick` shares it with the hover, search and recording polls and
   ## re-arming would postpone whichever of them is pending.
   refreshVcsPane()
+  pollDefinitions()
 
 # ---------------------------------------------------------------------------
 # PLAT-50: the desktop's click behaviours on the window's panes
@@ -9003,6 +12213,9 @@ proc redrawPaneOf(r: GpuiRenderer; pane: PaneKind) =
     return
   if pane == paneTestResults:
     drawTestsPane(r)
+    return
+  if pane == paneCi:
+    drawCiPane(r)
     return
   if pane == paneAgentActivity:
     drawAgentPane(r)
@@ -9062,11 +12275,12 @@ proc showViewedFile(r: GpuiRenderer; atLine = 1; topLine = 0) =
     var mark = emNone
     for p in points:
       if p.path == gViewedFile and p.line == i + 1:
-        mark = (if p.kind == epkTracepoint: emTracepoint
-                elif p.enabled: emBreakpoint
-                else: emBreakpointDisabled)
-    surface.rows.add EditorRow(line: i + 1, text: lines[i], held: true,
-                               mark: mark)
+        mark = markFor(points, gViewedFile, i + 1)
+    # The line as drawn: tabs expanded to the editing core's tab stops, as
+    # every surface row is (`row_projection.RowProjection.policy`).
+    surface.rows.add EditorRow(line: i + 1,
+                               text: expandTabs(lines[i], ViewColumnPolicy),
+                               held: true, mark: mark)
   # PLAT-68: the surface the editor was drawn from is the one its caret,
   # selection and horizontal scroll are redrawn from.
   gEditorSurface = withDebugDocument(surface)
@@ -9215,16 +12429,81 @@ proc afterMove(r: GpuiRenderer) =
   ## A click moved the debugger: the window follows it, as a step does.
   gViewedFile = ""
   refreshReplayWindow(r)
+  ## Redraw the tab arrangement after the content update: navigation can change
+  ## focus state or the active-tab derived from gGeom, and the tab strip colours
+  ## set during drawArrangement must stay coherent with what was just drawn.
+  discard drawArrangement(r)
+
+proc flowAfterWindowTick() {.cdecl.} =
+  ## The first stop's flow, asked for once the window has drawn its first
+  ## frame (`runOpen` left it out), then the window drawn again with it: the
+  ## editor's flow overlay and the flow pane fill in. A native flow can take
+  ## minutes on a loaded host, and the window showed nothing while it opened
+  ## on it; its read is on the window's clock, which the engine's progress
+  ## keeps running (ui-selection.md §8b).
+  if gpui_frame_count() == 0'u64:
+    return   # not drawn yet: this tick looks again
+  gFlowAfterWindow = false
+  if not gSession.isNil:
+    # The rows the editor draws with a flow state: none before the flow, the
+    # lines the stop's call ran after it (`gpui-flow-first-window.sh`).
+    proc flowRows(): int =
+      for row in gEditorSurface.rows:
+        if row.flow != efsUnknown: inc result
+    traceGesture("flow requested after the first frame; flow rows " &
+                 $flowRows())
+    gSession.sdk.stops.setPaneOpen(spFlow, true)
+    var r: GpuiRenderer
+    refreshReplayWindow(r)
+    traceGesture("flow applied; flow rows " & $flowRows())
+  gArmedTick = (due: -2'i64, vcs: false)
+  armHoverTick()
 
 proc openContextMenuAt(r: GpuiRenderer; menu: ContextMenuModel; x, y: int) =
+  # a shown cell tooltip goes with it: the menu is what the press asked for
+  if gCellHover.dismiss():
+    gCellTooltip = @[]
   gCtxMenu.openAt(menu, y, x)
   traceGesture("context menu " & $menu.kind & " " & menu.labels.join("|"))
   drawTopBar(r)
+
+proc toggleOverflowMenu(r: GpuiRenderer) =
+  ## CTF-M3 4e: the caption strip's `+N` menu (`session_tabs.overflowMenuOf`,
+  ## the tabs the chip hides), opened through the shared context menu, so
+  ## its keys and presses are the menu's; hung from the chip's right edge,
+  ## or from the active tab's when the chip gave way, below it, as the
+  ## sessions bar's (`hangMenuLeft`). Pressed again, it closes.
+  if gCtxMenu.open and gCtxMenu.menu.kind == cmkSessionTabsOverflow:
+    gCtxMenu.close()
+    drawTopBar(r)
+    return
+  let (right, bottom) = gTopLayout.overflowMenuAnchor
+  if right < 0 or gTopLayout.hiddenTabs.len == 0:
+    return
+  # The strip's own tabs, the Edit window's editor tab included, so the
+  # menu's entries are the tabs `gTopLayout.hiddenTabs` counts.
+  let tabs = if gShell.isNil: @[]
+             else: mainShell().app.stripTabsOf(gWelcomeTabs,
+                                               editorTitle = stripEditorTitle())
+  let menu = overflowMenuOf(tabs, gTopLayout.hiddenTabs)
+  # Its width, as the menu will draw it, to hang its right edge on the
+  # chip's.
+  var probe: ContextMenuState
+  probe.openAt(menu, 0, 0)
+  let w = contextMenuRect(probe, pendingViewportWidth, pendingViewportHeight).w
+  openContextMenuAt(r, menu, hangMenuLeft(right, w, pendingViewportWidth),
+                    bottom + MenuGapPx)
+
+var gContentOpenedByPress = false
+  ## The content was opened by a press whose `contextmenu` event has not
+  ## arrived yet: a right-click is a pointer-down AND then a contextmenu
+  ## event, and the second must not close what the first opened.
 
 proc showContent(r: GpuiRenderer; title, text: string; diff = false) =
   ## PLAT-50: a text over the window — an event's content, a value's
   ## history, a value's origin, a changed file's diff.
   gContent = GContent(open: true, title: title, text: text, diff: diff)
+  gContentOpenedByPress = true
   traceGesture("content " & title)
   drawTopBar(r)
 
@@ -9297,8 +12576,40 @@ proc lineValuesOf(row: EditorRow): seq[NamedValue] =
   for v in row.values:
     result.add (v.name, v.value)
 
+proc toggleInlineAt(r: GpuiRenderer; path: string; line, column: int) =
+  ## `toggle-inline-breakpoint` (Editor-Pane.md § Inline breakpoints).
+  if gSession.isNil:
+    traceGesture("inline breakpoints need a recording in this window")
+    return
+  let last = lineTextOf(path, line).runeLen + 1
+  if gSession.toggleInlineBreakpoint(path, line, column, last):
+    traceGesture("inline breakpoint " & $line & ":" & $min(max(1, column), last))
+  if gViewedFile.len > 0: showViewedFile(r) else: refreshReplayWindow(r)
+
+proc nimTraceLinesOf(path: string): seq[string] =
+  ## The document's lines for the Nim trace offer: the Edit window's buffer,
+  ## or the shown file's Debug-mode document.
+  if not openArm.isNil:
+    return openArm.doc.lines
+  if debugDocumentFor(path, gEditorSurface.executionLine):
+    return gDebugDocs[path].lines
+  @[]
+
+proc nimTraceEntriesAt(path: string; line, column: int): seq[NimTraceEntry] =
+  ## The editor menu's Nim trace entries at `line:column`, hinted with the
+  ## active base's chords.
+  nimTraceEntriesOf(
+    availableNimTraceActions(path, nimTraceLinesOf(path), line, column),
+    proc(op: string): string =
+      gRouter.chordFor(op, windowSessionFacts(), windowScopePath(),
+                       nmNormal, ""))
+
 proc editorMenuAt(path: string; line, column: int): ContextMenuModel =
   ## The editor menu for a press on `column` of `path:line`.
+  if gSession.isNil or gEditorSurface.productMode == pmEdit:
+    # Edit mode's menu: what makes a recording — the Nim trace entries.
+    return editorEditContextMenu(path, line, lineTextOf(path, line), column,
+                                 nimTraceEntriesAt(path, line, column))
   let session = gSession.session
   let mark = lineMarkOf(path, line)
   var inFile, any = false
@@ -9317,29 +12628,26 @@ proc editorMenuAt(path: string; line, column: int): ContextMenuModel =
   editorTextContextMenu(path, line, lineText = text, column = column,
                         token = token, tokenError = tokenError,
                         breakpoint = onLine, fileHasBreakpoints = inFile,
-                        anyBreakpoints = any)
+                        anyBreakpoints = any,
+                        inlineBreakpoint = columnBreakpointAt(
+                          gSession.heldBreakpoints(path), line, column),
+                        inlineChord = gRouter.chordFor(
+                          "editor.toggle-inline-breakpoint",
+                          windowSessionFacts(), windowScopePath(), nmNormal, ""),
+                        nimTrace = nimTraceEntriesAt(path, line, column))
 
 # ---- the window's maximised container --------------------------------------
 
-proc maximisedLayout(layout: Layout; pane: PaneKind): Layout =
-  ## PLAT-50 (K7): "Maximise container" — the window shows the stack `pane`
-  ## is in (the desktop's GoldenLayout container), alone; the docked panes
-  ## stay docked. The committed layout is untouched: minimising shows it
-  ## again.
-  result = clone(layout)
-  let leaf = result.tree.find(pane)
-  if leaf.isNil:
-    return
-  let parent = result.tree.parentOf(leaf)
-  let container = if not parent.isNil and parent.kind == lnStack: parent
-                  else: leaf
-  result.tree = clone(container)
-  result.tree.weight = 1.0
+proc layoutZoomed(): bool =
+  committedLayout().zoom.mode != zmOff
 
 proc toggleMaximised(r: GpuiRenderer; pane: PaneKind) =
-  gMaximised = if gMaximised.isSome: none(PaneKind) else: some(pane)
-  traceGesture(if gMaximised.isSome: "maximised " & $pane
-               else: "minimised")
+  ## "Maximise container" / "Minimise container": the core's zoom
+  ## (`cmdSetZoom`), so the tab menu, the chord and the remembered layout
+  ## hold one state.
+  let zoomed = layoutZoomed()
+  applyGestureCommand(r, cmdSetZoom(pane, if zoomed: zmOff else: zmRegion))
+  traceGesture(if zoomed: "minimised" else: "maximised " & $pane)
   discard drawArrangement(r)
 
 # ---- the event log's order -------------------------------------------------
@@ -9456,26 +12764,226 @@ proc showValueHistory(r: GpuiRenderer; path: string) =
                $vm.valueHistory.val.getOrDefault(path).len & " value(s)")
   redrawPaneOf(r, paneState)
 
+proc stateKeyRowsOf(vm: StateVM): seq[StateKeyRow]
+proc revealStateRow(at: int)
+
 proc showValueOrigin(r: GpuiRenderer; path: string) =
   ## K28 / K41: "Show value origin" and the row's origin badge — the chain
   ## OPENS IN THE PANE under the row (PLAT-51; the desktop's in-row chain),
-  ## nearest cause first; a second toggle closes it.
+  ## nearest cause first; a second toggle closes it. PLAT-70 Part E: the
+  ## hops are rows (`state_pane_keys.originHopRows`), each with the tick
+  ## `Enter` on it seeks to; a chain that closes takes the keyboard cursor
+  ## off its hops. A chain that opens is scrolled into the pane's box: under
+  ## the last row in view (`value` at module scope) it opened below the box,
+  ## where nothing showed that it had. Its last hop is brought in, then its
+  ## variable's row, which stays in view when the chain is taller than the
+  ## box.
   let vm = gSession.session.stateVM
   if vm.isNil:
     return
-  var lines = vm.originLines.val
-  if lines.hasKey(path):
-    lines.del path
+  var hops = vm.originHops.val
+  if hops.hasKey(path):
+    hops.del path
+    if vm.selectedPath.val == path:
+      vm.selectedHop.val = -1
   else:
     try:
-      lines[path] = gSession.loadValueOrigin(path).originHopLines
+      hops[path] = gSession.loadValueOrigin(path).originHopRows
     except CatchableError as e:
       traceGesture("no origin for " & path & ": " & e.msg)
-      lines[path] = @[]
-  vm.originLines.val = lines
-  traceGesture("origin " & path & " " & $lines.getOrDefault(path).len &
+      hops[path] = @[]
+  vm.originHops.val = hops
+  traceGesture("origin " & path & " " & $hops.getOrDefault(path).len &
                " hop(s)")
+  let shown = hops.getOrDefault(path)
+  if shown.len > 0:
+    let rows = stateKeyRowsOf(vm)
+    for at in [rows.cursorIndex(StateCursor(path: path, hop: shown.len - 1)),
+               rows.cursorIndex(variableCursor(path))]:
+      if at >= 0: revealStateRow(at)
   redrawPaneOf(r, paneState)
+
+# ---------------------------------------------------------------------------
+# PLAT-70 Part E: THE VARIABLES PANE FROM THE KEYBOARD (Variable-State-Pane.md
+# § Value origin from the keyboard; Value-Origin-Tracking.md §13.0). The
+# cursor is `StateVM.selectedPath` + `selectedHop`; what each operation does
+# to it is the shared rule (`state_pane_keys.stateKey`), which the terminal
+# applies too. This section lists the pane's rows as the drawer draws them
+# and applies the rule's effect.
+# ---------------------------------------------------------------------------
+
+var gOriginNav = initOriginNavigator()
+  ## `o` / `O`: the chain in hand and the ticks `O` returns through
+  ## (`origin_walk`, the terminal's navigator).
+
+proc stateKeyRowsOf(vm: StateVM): seq[StateKeyRow] =
+  ## The pane's rows in the order `leaves.renderStatePane` draws them: each
+  ## variable, then its open history entries, then its chain's hops (each
+  ## followed by its shown operands).
+  let hops = vm.originHops.val
+  let expanded = vm.expandedPaths.val
+  for row in stateRows(vm, gpuiRowBudget()):
+    result.add StateKeyRow(kind: srkVariable, path: row.path, hop: -1,
+                           expandable: row.hasChildren,
+                           expanded: row.path in expanded,
+                           chainOpen: hops.hasKey(row.path))
+    if row.path in vm.expandedHistories.val:
+      for e in vm.valueHistory.val.getOrDefault(row.path):
+        result.add StateKeyRow(kind: srkOther, path: row.path, hop: -1)
+    for i, h in hops.getOrDefault(row.path):
+      let open = operandKey(row.path, i) in vm.openOperands.val
+      result.add StateKeyRow(kind: srkHop, path: row.path, hop: i,
+                             tick: h.tick, hasOperands: h.operands.len > 0,
+                             operandsOpen: open)
+      if open:
+        for _ in h.operands:
+          result.add StateKeyRow(kind: srkOther, path: row.path, hop: -1)
+
+proc stateCursor(vm: StateVM): StateCursor =
+  StateCursor(path: vm.selectedPath.val, hop: vm.selectedHop.val)
+
+proc revealStateRow(at: int) =
+  ## Keep row `at` (in `stateKeyRowsOf`'s order) inside the scroll box.
+  let rowsPx = max(StateValueRowPx, statePaneSizePx.h - StateRowsTopPx)
+  let y = at * StateValueRowPx
+  var top = stateScroll.top
+  if y < top: top = y
+  elif y + StateValueRowPx > top + rowsPx: top = y + StateValueRowPx - rowsPx
+  stateScroll.top = clamp(top, 0, max(top, stateScrollMax.top))
+
+proc openStateRowMenu(r: GpuiRenderer) =
+  ## `context-menu.open` on the Variables pane: the selected variable's row
+  ## menu (K28), beside its row.
+  let vm = gSession.session.stateVM
+  let path = vm.selectedPath.val
+  if path.len == 0:
+    traceGesture("no variable is selected in the Variables pane")
+    return
+  let i = gGeom.tabsNodeOfPane($paneState)
+  var x, y = 0
+  if i >= 0:
+    let body = gGeom.nodes[i].body
+    let at = max(0, stateKeyRowsOf(vm).cursorIndex(variableCursor(path)))
+    x = body.x + StateInsetPx + 24
+    y = body.y + StateRowsTopPx + at * StateValueRowPx - stateScroll.top +
+        StateValueRowPx
+  openContextMenuAt(r, variablesContextMenu(path), x, y)
+
+proc applyStateEffect(r: GpuiRenderer; vm: StateVM; rows: openArray[StateKeyRow];
+                      effect: StateKeyEffect; op: string): bool
+
+proc runStateKey(r: GpuiRenderer; operation: string): bool =
+  ## An operation on the focused Variables pane, through the shared rule.
+  ## Answers whether it was the pane's.
+  if gSession.isNil or gSession.session.stateVM.isNil:
+    return false
+  let vm = gSession.session.stateVM
+  if operation == "context-menu.open":
+    openStateRowMenu(r)
+    return true
+  let op =
+    case operation
+    of "editor.scroll-line-down": "list.focus-next"
+    of "editor.scroll-line-up": "list.focus-previous"
+    of "editor.scroll-half-page-down": "list.focus-page-down"
+    of "editor.scroll-half-page-up": "list.focus-page-up"
+    of "modal.return-to-normal": "list.clear-selection"
+    else: operation
+  let rows = stateKeyRowsOf(vm)
+  let page = max(1, (statePaneSizePx.h - StateRowsTopPx) div StateValueRowPx)
+  applyStateEffect(r, vm, rows, stateKey(rows, stateCursor(vm), op, page = page),
+                   op)
+
+proc applyStateEffect(r: GpuiRenderer; vm: StateVM; rows: openArray[StateKeyRow];
+                      effect: StateKeyEffect; op: string): bool =
+  ## What the shared rule answered, applied to the window's Variables pane.
+  case effect.kind
+  of skeUnhandled:
+    return false
+  of skeNone:
+    if op == ShowValueOriginOperation:
+      traceGesture("select a variable to show where its value came from")
+    return true
+  of skeMoved:
+    vm.selectPath(effect.cursor.path)
+    vm.selectedHop.val = effect.cursor.hop
+    revealStateRow(rows.cursorIndex(effect.cursor))
+    traceGesture("state cursor " & effect.cursor.path &
+                 (if effect.cursor.hop >= 0: " hop " & $effect.cursor.hop
+                  else: ""))
+  of skeExpand, skeCollapse:
+    vm.toggleExpand(effect.path)
+  of skeToggleOperands:
+    var open = vm.openOperands.val
+    let key = operandKey(effect.path, effect.hop)
+    if key in open: open.excl key else: open.incl key
+    vm.openOperands.val = open
+    traceGesture("operands of hop " & $effect.hop & " " &
+                 (if key in open: "shown" else: "hidden"))
+  of skeSeek:
+    try:
+      gSession.gotoTick(effect.tick)
+    except CatchableError as e:
+      traceGesture("origin hop jump failed: " & e.msg)
+      return true
+    traceGesture("origin hop at tick " & $effect.tick)
+    afterMove(r)
+    return true
+  of skeCloseChain, skeToggleChain:
+    vm.selectPath(effect.path)
+    vm.selectedHop.val = -1
+    showValueOrigin(r, effect.path)
+    return true
+  redrawPaneOf(r, paneState)
+  true
+
+proc originVariable(): string =
+  ## What `o` / `Ctrl+Shift+O` in the editor ask about: the variable
+  ## selected in the Variables pane.
+  if gSession.isNil or gSession.session.stateVM.isNil: ""
+  else: gSession.session.stateVM.selectedPath.val
+
+proc walkValueOrigin(r: GpuiRenderer; reverse: bool) =
+  ## `editor.jump-to-value-origin` (`o`) and `debugger.reverse-origin`
+  ## (`Shift+O`), by the terminal's rule (`origin_walk`): `o` walks one hop
+  ## deeper into the selected variable's chain and seeks there, `O` returns
+  ## the way `o` came.
+  if gSession.isNil:
+    return
+  if reverse:
+    let (moved, tick) = gOriginNav.retreat()
+    if not moved:
+      traceGesture(OriginAtQueryText)
+      return
+    try: gSession.gotoTick(tick)
+    except CatchableError as e:
+      traceGesture("origin jump failed: " & e.msg)
+      return
+    traceGesture(originNotification(gOriginNav, oqReady))
+    afterMove(r)
+    return
+  let variable = originVariable()
+  if variable.len == 0:
+    traceGesture("no variable selected — `o` acts on the variable selected " &
+                 "in the Variables pane")
+    return
+  let tick = gSession.getCurrentRRTicks()
+  if not gOriginNav.answersFor(variable, tick):
+    try:
+      gOriginNav.adopt(gSession.loadValueOrigin(variable), variable, tick)
+    except CatchableError as e:
+      traceGesture("no origin for " & variable & ": " & e.msg)
+      return
+  let (moved, step) = gOriginNav.advance()
+  if not moved:
+    traceGesture(exhaustedNotification(gOriginNav))
+    return
+  try: gSession.gotoTick(step.tick)
+  except CatchableError as e:
+    traceGesture("origin jump failed: " & e.msg)
+    return
+  traceGesture(originNotification(gOriginNav, oqReady))
+  afterMove(r)
 
 proc runWatchCommand(r: GpuiRenderer; query: string): bool =
   ## PLAT-51: `:watch EXPR`, `:unwatch EXPR`, `:watch-edit OLD -> NEW` — the
@@ -9519,13 +13027,19 @@ proc runWatchCommand(r: GpuiRenderer; query: string): bool =
 
 proc openTreeFile(r: GpuiRenderer; path: string) =
   ## K17 (and the Files menu's Edit): the file in the editor, as the
-  ## desktop's `FilesystemVM.openFile` opens it.
+  ## desktop's `FilesystemVM.openFile` opens it, and the editor brought
+  ## forward to show it (M102, `revealOpenedEditor`).
   gViewedFile = path
   if gViewedFile == gSession.getCurrentFile():
     gViewedFile = ""
     refreshReplayWindow(r)
   else:
     showViewedFile(r)
+    if gViewedFile.len == 0:
+      # It could not be read; `showViewedFile` said why. Nothing was opened,
+      # so the arrangement is left as it is.
+      return
+  revealOpenedEditor(r)
 
 proc runContextAction(r: GpuiRenderer; action: ContextAction;
                       target: ContextTarget) =
@@ -9536,10 +13050,39 @@ proc runContextAction(r: GpuiRenderer; action: ContextAction;
   if gSession.isNil and
      action notin {caFileCreate, caFileRename, caFileDelete, caFileEdit,
                    caAgentAttachUpload, caAgentAttachFilesFolders,
-                   caAgentAttachEditorSelection, caAgentAttachRecording}:
+                   caAgentAttachEditorSelection, caAgentAttachRecording,
+                   # PLAT-63: the Verification pane is the window's
+                   # project's, not a replay's.
+                   caVerificationGoToSource, caVerificationOpenCounterexample,
+                   caVerificationCopyMessage, caVerificationCopyLocation,
+                   caVerificationCloseCounterexample,
+                   # PLAT-62: the Constraints pane is the window's project's.
+                   caConstraintGoToSource, caConstraintCopyName,
+                   caConstraintCopySourceLocation,
+                   # CTFEAT-M3: the Test Results pane is the window's project's.
+                   caTestSmartOpenOrRecord, caTestRerecord,
+                   caTestEnterLastRecording, caTestRunWithoutRecording,
+                   caTestOpenInCurrentTab, caTestGoToSource,
+                   caTestDeleteRecording,
+                   # A Nim trace runs the compiler, not the replay.
+                   caTraceMacro, caTraceStaticBlock, caTraceConstant,
+                   caTraceEval,
+                   # K76 answers (or refuses) from the graphics alone.
+                   caPixelShowValueOrigin,
+                   # CTF-M3: the Agent Harbor session list is the window's,
+                   # with or without a recording.
+                   caOpenAgentHarborSession}:
     return
   case action
   of caNone: discard
+  of caToggleMacroExpansion:
+    # Editor-Hosted-Front-Ends §E15: this window does not offer the entry
+    # (`editorTextContextMenu`'s `macroExpansion` stays false) until it
+    # places the Macro Expansion pane beside its editor.
+    discard
+  of caTraceMacro, caTraceStaticBlock, caTraceConstant, caTraceEval:
+    runGpuiNimTrace(r, nimTraceActionOf(action).action, target.path,
+                    target.line, target.column)
   of caPinLeft, caPinBottom, caPinRight, caPinTop:
     applyGestureCommand(r, cmdDock(target.pane,
       (case action
@@ -9562,6 +13105,22 @@ proc runContextAction(r: GpuiRenderer; action: ContextAction;
     copyToClipboard(target.text & "\n", "line " & $target.line)
   of caFind:
     openOmnibar(r)
+  of caVerificationGoToSource, caVerificationOpenCounterexample,
+     caVerificationCopyMessage, caVerificationCopyLocation,
+     caVerificationCloseCounterexample:
+    # PLAT-63 (K65): a line's entry, as the shared Verification model
+    # decides it now; a source location opens as a press's does.
+    if gVerification.isNil:
+      return
+    let outcome = runVerificationMenu(gVerification.vm,
+                                      gVerification.session, action, target)
+    if outcome.copied.len > 0:
+      copyToClipboard(outcome.copied, "the line")
+    if outcome.activation.kind == vakSource:
+      discard verificationGoTo(r, outcome.activation)
+    else:
+      verificationSay(outcome.note)
+    verificationShown(r)
   of caLowLevelGoToSourceLine, caLowLevelShowSourceLine,
      caLowLevelCopyInstruction, caLowLevelCopySourceLocation:
     # PLAT-60 (K62): an instruction's entry, as the shared listing model
@@ -9610,6 +13169,8 @@ proc runContextAction(r: GpuiRenderer; action: ContextAction;
       refreshReplayWindow(r)
       return
     afterMove(r)
+  of caToggleInlineBreakpoint:
+    toggleInlineAt(r, target.path, target.line, target.column)
   of caAddBreakpoint, caDeleteBreakpoint:
     discard gSession.toggleBreakpoint(target.path, target.line)
     refreshReplayWindow(r)
@@ -9633,10 +13194,56 @@ proc runContextAction(r: GpuiRenderer; action: ContextAction;
     if why.len > 0:
       traceGesture("calltrace toggle failed: " & why)
     redrawCalltrace(r)
+  of caCallJumpToDefinition:
+    # D-117: the function's source at its line; the recording does not move.
+    let why = openProblemFile(r, target.path, max(1, target.line), 1)
+    traceGesture("calltrace: " &
+                 (if why.len > 0: why
+                  else: "opened " & target.path & ":" & $target.line))
+  of caCallJumpToCallSite:
+    # D-117: to the call, then one step out backwards (`session_driver`).
+    let why = gSession.jumpToCallSite(target.index)
+    if why.len > 0:
+      traceGesture("calltrace jump to call site failed: " & why)
+    afterMove(r)
+  of caCallExpandAllChildren, caCallCollapse:
+    let why = if action == caCallCollapse: gSession.collapseCall(target.index)
+              else: gSession.expandAllCallChildren(target.index)
+    if why.len > 0:
+      traceGesture("calltrace " & $action & " failed: " & why)
+    redrawCalltrace(r)
+  of caCallAddArgumentsToScratchpad:
+    for (name, value) in target.values:
+      gSession.addToScratchpad(name, value)
+    traceGesture("scratchpad " &
+                 $gSession.session.scratchpadVM.entries.val.len & " value(s)")
+    redrawPaneOf(r, paneScratchpad)
+  of caCallCopyFunctionName:
+    copyToClipboard(target.text, "the function name")
   of caToggleValueHistory:
     showValueHistory(r, target.path)
   of caShowValueOrigin:
     showValueOrigin(r, target.path)
+  of caPixelShowValueOrigin:
+    showPixelValueOrigin(r, int(target.index))
+  of caOpenAgentHarborSession:
+    # CTF-M3: an entry of the Agent Harbor session list; the session's id is
+    # the entry's value, carried in `target.text`.
+    openAgentHarborSession(r, target.text)
+  of caActivateSessionTab:
+    # CTF-M3 4e: an entry of the caption strip's `+N` menu; the tab's index
+    # is the entry's value, carried in `target.text`.
+    # The same operation a press on that tab runs (`handleTopPress`).
+    var index = -1
+    try: index = parseInt(target.text)
+    except ValueError: discard
+    if index < 0:
+      traceGesture("no session tab " & target.text)
+    else:
+      discard pressElement(r, PaneKind.low, ekTab,
+                           ContextActionOperations[caActivateSessionTab],
+                           ContextTarget(index: int64(index)),
+                           scope = TopBarScope)
   of caAddValueToScratchpad, caAddAllValuesToScratchpad:
     for (name, value) in target.scratchpadSamplesOf(action):
       gSession.addToScratchpad(name, value)
@@ -9646,6 +13253,26 @@ proc runContextAction(r: GpuiRenderer; action: ContextAction;
   of caJumpToValue:
     traceGesture(target.expression & " = " & target.text &
                  " is the value at this step")
+  of caConstraintGoToSource, caConstraintCopyName,
+     caConstraintCopySourceLocation:
+    # PLAT-62 (K68): a Constraints row's entry, as the shared model decides
+    # it now.
+    runConstraintsMenu(r, action, target)
+  of caTestSmartOpenOrRecord, caTestRerecord, caTestEnterLastRecording,
+     caTestRunWithoutRecording, caTestOpenInCurrentTab, caTestGoToSource,
+     caTestDeleteRecording:
+    # CTFEAT-M3: a Test Results row's context menu entry.
+    if gTestsVM.isNil:
+      return
+    syncTestsTabs()
+    let outcome = runTestResultsMenuAction(gTestsVM, action, target)
+    if outcome.refusal.len > 0:
+      traceGesture("tests: " & outcome.refusal)
+    let note = if gTestsHost.isNil: "" else: gTestsHost.takeNote()
+    if note.len > 0:
+      traceGesture("tests: " & note)
+    drawTestsPane(r)
+    armRecordTick()
   of caRequestGoToHandler, caRequestCopyUrl, caRequestFilterMethod,
      caRequestFilterStatus, caRequestClearFilters:
     # PLAT-58 (K59, K60): a Requests row's entry or a picker's option, as
@@ -9665,7 +13292,8 @@ proc runContextAction(r: GpuiRenderer; action: ContextAction;
       if why.len > 0:
         filesSay(why)
       elif not openArm.isNil:
-        discard openEditFile(target.path)
+        if openEditFile(target.path):
+          revealOpenedEditor(r)
       else:
         openTreeFile(r, target.path)
       return
@@ -9716,14 +13344,63 @@ proc wireRequestsOf(s: HeadlessDebugSession) =
     openRecordingInTab(r, path)
     "")
 
+proc wireShellOf(s: HeadlessDebugSession) =
+  ## PLAT-61: the session's Shell pane gets its shell (`native_shell_host`);
+  ## a recorded command's recording opens in a new session tab
+  ## (`openRecordingInTab`).
+  if s.isNil or s.session.isNil or s.session.shellVM.isNil:
+    return
+  for n in gShells:
+    if n.vm == s.session.shellVM:
+      return
+  if gShells.len == 0:
+    # The window's shells end with it (SIGHUP, as a closed terminal's do),
+    # and their session directories go.
+    addExitProc(proc() =
+      for n in gShells: n.closeNativeShell())
+  gShells.add wireNativeShell(s.session.shellVM, proc(path: string): string =
+    var r: GpuiRenderer
+    traceGesture("shell: open " & path)
+    openRecordingInTab(r, path)
+    "")
+
+proc pressShell(r: GpuiRenderer; x, y: int): bool =
+  ## PLAT-61 (§7.6): a press on the Shell pane — a recorded command's gutter
+  ## opens its recording (or says why not), the scrubber moves the view, the
+  ## output takes the focus. Whether the press was the pane's.
+  let vm = shellVM()
+  let body = shellBody()
+  if vm.isNil or body.w <= 0 or not body.contains(x, y):
+    return false
+  let hit = vm.shellHitAt(body, x, y)
+  case hit.kind
+  of gshGutter:
+    let note = vm.activateAction(hit.action)
+    traceGesture("shell: " & note)
+    if note.len > 0:
+      gStatusNote = note
+      drawTopBar(r)
+  of gshTrack:
+    let sm = scrubberModel(vm.lineCount, vm.visibleTop(vm.screen.rows),
+                           vm.screen.rows)
+    vm.scrollShellTo(sm.scrubTop(hit.fraction, dragging = false),
+                     vm.screen.rows)
+  of gshText, gshHeader:
+    discard
+  of gshNone:
+    return false
+  drawShellPane(r)
+  true
+
 proc wireSearch(s: HeadlessDebugSession) =
   ## PLAT-57: the session's Find in Files searches go to the shared runner,
   ## over this recording's scope (`native_host.recordingSearchScope`).
   if s.isNil:
     return
   let folder = s.tracePath
+  let own = ownRecordingAt(folder)
   wireFindInFiles(s.session.searchResultsVM,
-                  proc(): FindInFilesScope = recordingSearchScope(folder))
+                  proc(): FindInFilesScope = recordingSearchScope(folder, readsNamedFolders = own))
 
 proc runGpuiFindInFiles(r: GpuiRenderer; pattern: string) =
   ## `:grep <pattern>` (Find-And-Incremental-Search.md §5.1): the search, and
@@ -9836,7 +13513,9 @@ proc pressSearch(r: GpuiRenderer; x, y: int): bool =
   of gsNone, gsFile: discard
   of gsQuery: openFindInFiles(r)
   of gsOption: toggleSearchOption(r, hit.option)
-  of gsMatch: discard openSearchResult(r, hit.index)
+  of gsMatch:
+    discard pressElement(r, paneSearch, ekRow, "",
+                         ContextTarget(pane: paneSearch, index: int64(hit.index)))
   of gsTrack, gsThumb:
     gSearch.dragging = hit.kind == gsThumb
     if gSearch.dragging:
@@ -9947,52 +13626,242 @@ proc pressAgent(r: GpuiRenderer; x, y: int): bool =
   armHoverTick()
   true
 
-proc editorLineAt(y: int): int =
-  ## The source line of the editor row drawn at window y (the rows below the
-  ## source statement, `GpuiEditorRowPx` each), clamped to the rows shown.
+proc editorRowAt(y: int): WrappedEditorRow =
+  ## The editor's DISPLAY row drawn at window y (the rows below the source
+  ## statement, `GpuiEditorRowPx` each, past the loop controls drawn above
+  ## some lines), clamped to the rows shown — the same rows `renderEditor`
+  ## draws (`wrappedEditorRows`): one per line unwrapped, a piece of one
+  ## while soft wrap breaks it.
   let i = gGeom.tabsNodeOfPane($paneEditor)
   if i < 0 or gEditorSurface.rows.len == 0:
-    return 0
+    return
+  let rows = wrappedEditorRows(gEditorSurface)
+  if rows.len == 0:
+    return
   let top = gGeom.nodes[i].body.y + editorTopInsetPx() + EditorLinesAbovePx
-  # Row by row, past the loop controls drawn above some of them.
   var rowTop = top
-  for k, row in gEditorSurface.rows:
-    rowTop += zonesAbove(row.line) * LoopZonePx -
-              (if k > 0: zonesAbove(gEditorSurface.rows[k - 1].line) * LoopZonePx
-               else: 0)
-    if y < rowTop + GpuiEditorRowPx or k == gEditorSurface.rows.high:
-      return row.line
+  var prevLine = 0
+  for k, w in rows:
+    if w.rowInLine == 0:
+      rowTop += zonesAbove(w.line) * LoopZonePx -
+                (if prevLine > 0: zonesAbove(prevLine) * LoopZonePx else: 0)
+      prevLine = w.line
+    if y < rowTop + GpuiEditorRowPx or k == rows.high:
+      return w
     rowTop += GpuiEditorRowPx
-  gEditorSurface.rows[^1].line
+  rows[^1]
+
+proc editorLineAt(y: int): int =
+  ## The source line of the editor row drawn at window y.
+  editorRowAt(y).line
 
 proc editorYOfLine(line: int): int =
-  ## The inverse: the window y at the middle of `line`'s row.
+  ## The inverse: the window y at the middle of `line`'s (first) row.
   let i = gGeom.tabsNodeOfPane($paneEditor)
   if i < 0:
     return 0
-  for k, row in gEditorSurface.rows:
-    if row.line == line:
+  for k, w in wrappedEditorRows(gEditorSurface):
+    if w.line == line:
       return gGeom.nodes[i].body.y + editorTopInsetPx() + EditorLinesAbovePx +
              k * GpuiEditorRowPx + zonesAbove(line) * LoopZonePx +
              GpuiEditorRowPx div 2
   0
 
+proc editorDocumentOf(path: string): ptr EditingDocument =
+  ## The document a press on the editor acts on: the Edit window's, or the shown
+  ## file's Debug-mode document (which `Ctrl+E` can make writable).
+  if not openArm.isNil:
+    return addr openArm.doc
+  if not debugDocumentFor(path, gEditorSurface.executionLine):
+    return nil
+  addr gDebugDocs[path]
+
+proc runGpuiNimTrace(r: GpuiRenderer; action: NimTraceAction; path: string;
+                     line, column: int) =
+  ## An `editor.trace-*` operation (its chord, the palette, the editor
+  ## menu): the caret's line and column — or the menu's — traced by
+  ## nimsuggest or `nim e` (`host/native_nim_tracer`), polled on the record
+  ## tick; the status bar says what happened.
+  let file = if path.len > 0: path
+             elif not openArm.isNil: openArm.path
+             else: editorPath()
+  if file.len == 0:
+    traceGesture(nimTraceLabelOf(action) & ": there is no file in the editor")
+    drawTopBar(r)
+    return
+  let dp = editorDocumentOf(file)
+  let at = if line > 0: line elif not dp.isNil: dp[].caretLine
+           else: max(1, gEditorSurface.executionLine)
+  let col = if line > 0: max(1, column)
+            elif not dp.isNil: dp[].caretColumn + 1
+            else: 1
+  if gNimTracer.isNil:
+    gNimTracer = newNativeNimTracer()
+  discard gNimTracer.startNimTrace(
+    NimTraceRequest(action: action, path: absolutePath(file), line: at,
+                    column: col),
+    nimTraceLinesOf(file))
+  traceGesture("nim trace: " & gNimTracer.vm.message)
+  armHoverTick()
+  drawTopBar(r)
+
+proc pollGpuiNimTrace(r: GpuiRenderer): bool =
+  ## The Nim trace in flight: once it settles, its recording opens where the
+  ## shared rule places it (`nimTracePlacement`, a new session tab); an Edit
+  ## window, which has no session tabs, says where it is.
+  if gNimTracer.isNil or not gNimTracer.pollNimTrace():
+    return false
+  let vm = gNimTracer.vm
+  if vm.phase != ntpDone:
+    traceGesture("nim trace: " & vm.message)
+  elif gShell.isNil:
+    traceGesture("nim trace: " & vm.message & " (this window has no " &
+                 "session tabs; the recording is at " & vm.tracePath & ")")
+  else:
+    let request = traceOpenRequestOf(vm.tracePath)
+    let current = gShell.app.activeSessionId()
+    let before = gSessionsOpened.len
+    openRecordingInTab(r, request.tracePath)
+    if gSessionsOpened.len <= before:
+      traceGesture("nim trace: could not open " & request.tracePath)
+    else:
+      if request.policy == topCurrentTab:
+        replaceSessionTab(r, current)
+      traceGesture("nim trace: " & vm.message & " — opened in a new " &
+                   "session tab")
+  drawTopBar(r)
+  true
+
+proc redrawAfterPointer(r: GpuiRenderer; path: string) =
+  if not openArm.isNil:
+    redrawEditor()
+  elif gEditorSurface.path == path:
+    drawDebugDocument(r)
+  # The rows are new elements, and a second press must find them wired.
+  wireClicks(r)
+
+proc traceSelection(d: EditingDocument) =
+  let cells = d.selectionCells
+  traceGesture("selection " & (if cells.len == 0: "none" else:
+    $cells[0].line & ":" & $cells[0].fromColumn & "-" & $cells[^1].line &
+    ":" & $cells[^1].toColumn) & " ranges " & $d.state.selection.rangeCount &
+    " mode " & $d.state.mode)
+
+proc editorGutterLeftPx(): int =
+  let left = editorCodeLeftPx()
+  if left < 0: -1 else: left - EditorGutterPx
+
+proc gutterGeometryOf(): GutterGeometry =
+  ## The band map at the editor's font. This window draws no run-test control.
+  windowGutterGeometry(CodeFontPx, EditorGutterPx)
+
+proc editorHitAt(d: EditingDocument; line, x: int; onGutter: bool;
+                 wrapStart = -1): PointerHit =
+  ## The press as the shared model takes it: every position is a caret boundary
+  ## on this medium, the nearest one to the pixel, as Monaco's. Under soft
+  ## wrap `wrapStart` is the pressed display row's first column: a press on a
+  ## continuation row lands in that row's text.
+  result.line = line
+  if onGutter:
+    let at = x - editorGutterLeftPx()
+    result.element = if gutterGeometryOf().gutterZoneAt(at) == gzGlyph:
+                       peGutterGlyph
+                     else: peGutterLineNumber
+  else:
+    result.element = peText
+    let left = editorCodeLeftPx()
+    if editorWrapColumns > 0 and wrapStart >= 0:
+      var col = max(0, int(round(float(x - left) / EditorColumnPx))) + wrapStart
+      for w in wrappedEditorRows(gEditorSurface):
+        if w.line == line and w.startCol == wrapStart and
+           w.rowInLine < w.rowsInLine - 1:
+          # A press past a continued row's text: before its last
+          # character's end, not on the next row's first.
+          col = min(col, max(w.startCol, w.endCol - 1))
+      result.displayColumn = col
+    else:
+      result.displayColumn =
+        max(0, int(round(float(x - left) / EditorColumnPx)) + gEditorView.leftCol)
+  result.offset = d.offsetAtView(line - 1, result.displayColumn)
+
+proc pressEditorAt(r: GpuiRenderer; c: GPaneClick; path: string;
+                   onGutter: bool): PointerAction =
+  ## One press through the shared pointer model. What it selected is drawn here;
+  ## the caller performs what it hands back for the debugger.
+  let dp = editorDocumentOf(path)
+  if dp.isNil:
+    return PointerAction(effect: pfNone, fresh: true)
+  # A document opened before the window's base was known takes it now.
+  if dp[].model != gRouter.base:
+    dp[].switchModel(gRouter.base)
+  gEditorSettings().applyTo(dp[].state)
+  gEditorPointer.counter.intervalMs = gLayoutSettings.multiClickIntervalMs
+  let button = case c.button
+               of gbRight: pbRight
+               of gbMiddle: pbMiddle
+               else: pbLeft
+  result = gEditorPointer.pressEditor(dp[], PointerPress(
+    timeMs: int64(epochTime() * 1000),
+    button: button, mods: pointerModsOf(c.ctrl, c.alt, c.shift),
+    hit: editorHitAt(dp[], c.line, c.x, onGutter, c.wrapStart), documentId: path,
+    platformCount: (if c.clickCount > 0: c.clickCount else: NoPlatformCount)))
+  if result.effect in {pfSelected, pfContextMenu}:
+    # A press in the text gives the editor the keys AND shows it: the strip
+    # and outline move to the editor as for a press on any other pane
+    # (PLAT-51 part B, `windowPointer`). This runs from the row's listener,
+    # BEFORE the window root sees the press; had it only moved the keys, the
+    # root's check would find the editor already focused and redraw nothing,
+    # leaving the outline on the pane pressed before (a tab, a list) while
+    # the keys went to the editor.
+    if gFocusPane != $paneEditor or not gFocusShown:
+      gFocusShown = true
+      focusWindowPane(r, $paneEditor)
+      traceGesture("focus " & $paneEditor)
+      discard drawArrangement(r)
+    gTextDrag = gEditorPointer.held
+    traceGesture("press count " & $result.count & " " & $result.operation)
+    redrawAfterPointer(r, path)
+    traceSelection(dp[])
+    traceGesture("caret " & $dp[].caretLine & ":" & $(dp[].caretColumn + 1))
+
+proc hoverEditorGutter(r: GpuiRenderer; x, y: int) =
+  ## Gesture 7a: the faint breakpoint dot on the hovered line of the glyph column.
+  var element = peText
+  var line = 0
+  let i = gGeom.tabsNodeOfPane($paneEditor)
+  let at = x - editorGutterLeftPx()
+  if i >= 0 and gGeom.nodes[i].body.contains(x, y) and at >= 0 and
+     at < EditorGutterPx:
+    line = editorLineAt(y)
+    if line > 0 and gutterGeometryOf().gutterZoneAt(at) == gzGlyph:
+      element = peGutterGlyph
+  let path = editorPath()
+  let marked = line > 0 and
+    (if openArm.isNil: lineMarkOf(path, line) != emNone
+     else: markFor(openArm.points, openArm.doc.path, line) != emNone)
+  if gEditorPointer.hoverEditor(element, line, marked):
+    traceGesture("gutter hint " & $gEditorPointer.hintLine)
+    redrawAfterPointer(r, path)
+
 proc dragTextTo(r: GpuiRenderer; x, y: int) =
-  ## A held press on the text moved: the selection runs from where it was
-  ## pressed to the cell under the pointer (`extendSelectionTo`, every
-  ## front-end's drag).
-  let path = gEditorSurface.path
-  if not gDebugDocs.hasKey(path):
+  ## A held press on the text moved: the selection grows a whole unit at a time
+  ## to the pointer (`dragEditor`, Editor-Pane.md MC.4), from the numbers too.
+  let path = editorPath()
+  let dp = editorDocumentOf(path)
+  if dp.isNil:
     return
   let line = editorLineAt(y)
   if line <= 0:
     return
-  gDebugDocs[path].extendSelectionTo(line - 1, max(1, editorColumnAt(x)) - 1)
-  drawDebugDocument(r)
-  let cells = gDebugDocs[path].selectionCells
-  traceGesture("selection " & (if cells.len == 0: "none" else:
-    $cells[0].line & ":" & $cells[0].fromColumn & "-" & $cells[^1].line &
-    ":" & $cells[^1].toColumn))
+  let onCode = x >= editorCodeLeftPx()
+  var hit = editorHitAt(dp[], line, max(x, editorCodeLeftPx()), onGutter = false,
+                        wrapStart = (if editorWrapColumns > 0:
+                                       editorRowAt(y).startCol else: -1))
+  if not onCode:
+    hit.element = peGutterLineNumber
+  if gEditorPointer.dragEditor(dp[], hit, int64(epochTime() * 1000)):
+    redrawAfterPointer(r, path)
+    traceSelection(dp[])
 
 proc focusWindowPane(r: GpuiRenderer; pane: string) =
   ## Give `pane` the focus: its element takes GPUI's element focus (the
@@ -10003,8 +13872,85 @@ proc focusWindowPane(r: GpuiRenderer; pane: string) =
     setFocusable(el)
     discard focusElement(el)
 
+proc focusPaneByKeys(r: GpuiRenderer; pane: string) =
+  ## PLAT-70 Part E: a pane focused from the keyboard (`F6` / `Shift+F6`,
+  ## `layout.focus-pane(...)`), as a press on it focuses it: the element
+  ## focus, the outline shown, the arrangement redrawn.
+  gFocusShown = true
+  focusWindowPane(r, pane)
+  traceGesture("focus " & pane)
+  discard drawArrangement(r)
+
+proc cycleFocus(r: GpuiRenderer; step: int) =
+  ## `layout.focus-next-pane` / `layout.focus-previous-pane` (`F6` /
+  ## `Shift+F6`): the next pane shown in the arrangement, in its order, as
+  ## the terminal cycles its panes.
+  var shown: seq[string]
+  for n in gGeom.nodes:
+    if n.kind == gnTabs and n.panes.len > 0:
+      shown.add n.panes[n.active]
+  if shown.len == 0:
+    return
+  let at = shown.find(gFocusPane)
+  let next = if at < 0: 0 else: (at + step + shown.len) mod shown.len
+  focusPaneByKeys(r, shown[next])
+
 proc editorFocused(): bool =
   gFocusPane == $paneEditor
+
+proc performGesture(r: GpuiRenderer; operation: string; edgeFallback: bool) =
+  ## Layout-Gestures §5.2 in the window: the core's answer for `operation`
+  ## with the focus on the focused pane (`gestureFor`), applied through the
+  ## shell's one door (`applyGestureCommand`). A command the core would
+  ## refuse is never proposed: it comes back as a note for the status line.
+  var ctx = initGestureContext(paneId(gFocusPane))
+  ctx.stepPercent = float(gLayoutSettings.resizeStepPercent)
+  ctx.edgeFallback = edgeFallback
+  let layout = committedLayout()
+  let answer = gestureFor(operation, layout, ctx)
+  case answer.kind
+  of gaCommand:
+    applyGestureCommand(r, answer.command.get)
+    discard drawArrangement(r)
+  of gaZoom:
+    let off = layout.zoom.mode == answer.zoomMode
+    applyGestureCommand(r, cmdSetZoom(paneId(gFocusPane),
+                                      if off: zmOff else: answer.zoomMode))
+    traceGesture(if off: "minimised" else: "maximised " & gFocusPane)
+    discard drawArrangement(r)
+  of gaFocus:
+    focusPaneByKeys(r, $answer.focus.get)
+  of gaNote:
+    sayStatus(answer.note)
+  of gaNotGesture:
+    discard
+
+proc arrangeEvent(r: GpuiRenderer; ev: ArrangeEvent) =
+  ## One arrange-mode event: its layers pushed and popped with the state,
+  ## and the resize session kept or put back.
+  let wasResizing = gArrange.state == asResizing
+  let s = gArrange.step(ev, 0)
+  for e in s.effects:
+    case e
+    of efPushResize:
+      if not wasResizing:
+        gArrangeSession = gShell.saveWindowLayout(gWindow)
+    of efSquashSession:
+      gArrangeSession = nil
+    of efRevertSession:
+      if not gArrangeSession.isNil:
+        let back = gShell.restoreWindowLayout(gWindow, gArrangeSession)
+        traceGesture(if back.kind == wsApplied: "resize session reverted"
+                     else: "the resize session could not be reverted")
+        gArrangeSession = nil
+    of efPushArrange, efPopArrange, efPopResize:
+      discard
+  traceGesture("arrange " & $gArrange.state)
+  syncOverlayLayers()
+  discard drawArrangement(r)
+
+proc isArrangeLayer(layer: string): bool =
+  layer.endsWith(":" & ArrangeTable) or layer.endsWith(":" & ArrangeResizeTable)
 
 proc windowSessionFacts(): SessionFacts =
   ## The ViewModels' facts the context keys derive from (`contextKeysOf`) —
@@ -10049,18 +13995,48 @@ proc windowScopePath(): ScopePath =
              paletteFieldOf(gOmnibar.query)]
   if gCtxMenu.open:
     return @[window, element(ekOverlay, "context-menu")]
+  # CTF-M3: an Agent Harbor session's tab covers the panes, and its activity
+  # takes the keys (the `sessionActivity` table), the window's after it, as
+  # in the terminal.
+  if not gAgentHarbor.isNil:
+    # CTF-M13: a field of the tab with the keys ends the path, an input on
+    # the focus path (the input table's keys edit it).
+    let shown = shownAgentSession()
+    let field = gSessionComposers.fieldScopePath(shown.id)
+    if field.len > 0:
+      return @[window] & field
+    let activity = gAgentHarbor.activityScopePath(gWelcomeTabs)
+    if activity.len > 0:
+      return activity
   if chain.len == 0:
-    return @[window]
-  result = chain
+    result = @[window]
+  else:
+    result = chain
+  # PLAT-52: a press in the Terminal Output pane gives it the keys, though no
+  # element of it holds the window's focus.
+  if gTerminal.focused:
+    result.add pane($paneTerminalOutput)
+    return
+  if chain.len == 0:
+    return
   let path = editorPath()
   if result[^1].kind == ekPane and result[^1].paneKind == $paneEditor and
+     not openArm.isNil:
+    # OQ-F7: the folder window's editor is a scope element too, so its keys
+    # resolve through the editor's tables and the navigation table, as the
+    # terminal's Edit pane and the replay window's editor do.
+    result.add element(ekEditor, "editor:" & openArm.path)
+    if gFind.open:
+      result.add element(ekOverlay, "find")
+      result.add element(ekInput, gFind.focusedInputId)
+  elif result[^1].kind == ekPane and result[^1].paneKind == $paneEditor and
      gDebugDocs.hasKey(path):
     result.add element(ekEditor, "editor:" & path)
     # PLAT-70 Part C: an open find widget's field holds the focus inside the
     # editor it searches (Base-Keymaps §5.3).
     if gFind.open:
       result.add element(ekOverlay, "find")
-      result.add element(ekInput, "find-query")
+      result.add element(ekInput, gFind.focusedInputId)
 
 proc syncOverlayLayers() =
   ## THE PUSHED LAYERS MIRROR THE OVERLAYS (§5.3): the palette's and the
@@ -10074,19 +14050,28 @@ proc syncOverlayLayers() =
       discard gRouter.popLayer(gRouter.stack.layers[at].token)
   let palette = not gOmnibar.isNil and gOmnibar.isOpen
   # PLAT-70 Part C: the find widget's layer, owned by the editor it searches.
-  let findAt = block:
-    var at = -1
-    for i, l in gRouter.stack.layers:
-      if l.table == FindTable: at = i
-    at
-  if not gFind.open and findAt >= 0:
-    discard gRouter.popLayer(gRouter.stack.layers[findAt].token)
-  elif gFind.open and findAt < 0:
-    discard gRouter.pushLayer(FindTable, gFind.owner, "FIND")
+  discard gRouter.syncFindLayer(gFind)
+  let menuOpen = not gMenu.isNil and gMenu.isOpen
+  # A layout gesture in flight pushes its own layer (`Escape` ->
+  # `layout.cancel-drag`), as the terminal's does.
+  let gesture = gGestures.active or gGestures.revealing
   if not gCtxMenu.open: want(ContextMenuTable, "MENU", false)
+  if not gesture: want(LayoutGestureTable, "", false)
+  if not menuOpen: want(MenuTable, "", false)
+  if not gContent.open: want(ContentViewTable, "", false)
   if not palette: want(PaletteTable, "PALETTE", false)
   want(PaletteTable, "PALETTE", palette)
   want(ContextMenuTable, "MENU", gCtxMenu.open)
+  want(MenuTable, "", menuOpen)
+  want(LayoutGestureTable, "", gesture)
+  want(ContentViewTable, "", gContent.open)
+  # Layout-Gestures §5.3: the arrange mode's layer, and its resize
+  # sub-mode's above it, exactly while the mode is in that state.
+  if gArrange.state != asResizing: want(ArrangeResizeTable, "RESIZE", false)
+  if not gArrange.isOpen: want(ArrangeTable, "ARRANGE", false)
+  want(ArrangeTable, "ARRANGE", gArrange.isOpen)
+  want(ArrangeResizeTable, "RESIZE", gArrange.state == asResizing)
+  syncVideoPlayerLayers()
 
 proc refreshMenuShortcuts() =
   ## The menu's chords are THE ROUTER'S (KL-8): each item's operation
@@ -10202,7 +14187,7 @@ proc focusedRowText(): tuple[text, what: string] =
       let path = vm.selectedPath.val
       for row in stateRows(vm, gpuiRowBudget()):
         if row.path == path:
-          return (fullValueText(row.presented, row.whole),
+          return (fullValueText(row.presented, row.whole, statePresenters()),
                   "the value of " & row.name)
       return (path, "the variable")
   of $paneEventLog:
@@ -10237,12 +14222,40 @@ proc findTrace(d: EditingDocument) =
   traceGesture("find open=" & $gFind.open & " field=" & gFind.field &
                " count=" & gFind.countText(d) & " wrapped=" & $gFind.wrapped &
                " selection=" & $m.rangeFrom & "-" & $m.rangeTo &
-               " pattern=" & d.state.search.pattern)
+               " pattern=" & d.state.search.pattern &
+               " regex=" & $d.state.search.options.regex &
+               " scope=" & $gFind.scope.len)
+
+proc findDocPath(): string =
+  ## The document the in-document find searches: the folder window's open
+  ## file (its edit arm, OQ-F7), else the replay editor's file — "" when
+  ## there is none.
+  if not openArm.isNil: "edit:" & openArm.path
+  else: editorPath()
+
+proc findDocReady(path: string): bool =
+  if path.len == 0: return false
+  if not openArm.isNil: return path == "edit:" & openArm.path
+  debugDocumentFor(path, gEditorSurface.executionLine)
+
+proc findDoc(path: string): ptr EditingDocument =
+  ## `path`'s document, for the duration of one operation.
+  if not openArm.isNil: addr openArm.doc
+  else: addr gDebugDocs[path]
 
 proc findRevealed(r: GpuiRenderer; path: string; reveal: FindReveal) =
   ## §3.3 step 3: the current match revealed — vertically centred when it
   ## was off-screen — and the editor drawn with the highlights and the
   ## widget; the horizontal view follows the caret on the draw (§4.5).
+  if not openArm.isNil:
+    # OQ-F7: the folder window's editor, drawn from its arm.
+    if reveal.line > 0:
+      openArm.viewportTop = revealTop(openArm.viewportTop,
+                                      max(1, openArm.viewportRows),
+                                      reveal.line)
+    redrawEditor()
+    findTrace(openArm.doc)
+    return
   if reveal.line > 0:
     let rows = max(1, editorRowsOf(gGeom))
     let top = editorTopLine()
@@ -10252,99 +14265,80 @@ proc findRevealed(r: GpuiRenderer; path: string; reveal: FindReveal) =
   drawDebugDocument(r)
   findTrace(gDebugDocs[path])
 
+proc findScanning(): bool =
+  ## The open session's bounded scan has more of the document to read.
+  gFind.open and gFind.scanning
+
+proc stepFindScan(r: GpuiRenderer): bool =
+  ## One frame of the session's bounded scan (`find_dispatch.findScanFrame`):
+  ## the count and the highlights follow it, and a current match it decides
+  ## is revealed as a typed character's is. Answers whether there is more.
+  let path = findDocPath()
+  if not findScanning() or not findDocReady(path): return false
+  let step = gFind.findScanFrame(findDoc(path)[])
+  if step.changed: findRevealed(r, path, step.reveal)
+  step.more
+
+proc findScanTick() {.cdecl.} =
+  ## The window's tick while the scan runs; re-armed until it is done.
+  var r: GpuiRenderer
+  discard pumpShellWindow(r)   # PLAT-61: a running shell rides every tick
+  discard pumpPluginsWindow(r)   # Extensibility-Model §11: and the plugins
+  gArmedTick = (due: -2'i64, vcs: false)
+  discard stepFindScan(r)
+  armHoverTick()
+
 proc findTyped(r: GpuiRenderer; text: string) =
   ## Characters typed into the widget's field (§3.3).
-  let path = editorPath()
-  if not gDebugDocs.hasKey(path): return
-  findRevealed(r, path, gFind.typeText(gDebugDocs[path], text))
+  let path = findDocPath()
+  if not findDocReady(path): return
+  findRevealed(r, path, gFind.typeFind(findDoc(path)[], text).reveal)
 
 proc findFieldOperation(r: GpuiRenderer; operation: string) =
   ## The field's own editing operations (`input.*`), and its `Enter` /
-  ## `Escape` where a base resolves them as the field's.
-  let path = editorPath()
-  if not gDebugDocs.hasKey(path): return
-  var reveal = FindReveal()
-  case operation
-  of "input.delete-backward": reveal = gFind.deleteBackward(gDebugDocs[path])
-  of "input.delete-forward": reveal = gFind.deleteForward(gDebugDocs[path])
-  of "input.move-left": gFind.moveFieldCursor(-1)
-  of "input.move-right": gFind.moveFieldCursor(1)
-  of "input.move-start": gFind.fieldHome()
-  of "input.move-end": gFind.fieldEnd()
-  of "input.paste":
-    let pasted = clipboardText().splitLines()
-    if pasted.len > 0 and pasted[0].len > 0:
-      reveal = gFind.typeText(gDebugDocs[path], pasted[0])
-  of "input.commit":
-    reveal = gFind.accept(gDebugDocs[path])
-    gFindBrowsing = isModal(gRouter.base)
-  of "input.cancel":
-    if gRouter.base == bkCua:
-      reveal = gFind.accept(gDebugDocs[path])
-    else:
-      discard gFind.cancel(gDebugDocs[path])
-      gFindBrowsing = false
-  else:
+  ## `Escape` where a base resolves them as the field's — the shared
+  ## dispatch's (`find_dispatch.runFindField`).
+  let path = findDocPath()
+  if not findDocReady(path): return
+  let o = gFind.runFindField(findDoc(path)[], operation, gRouter.base,
+                             (if operation == "input.paste": clipboardText()
+                              else: ""))
+  if not o.handled:
     traceGesture("`" & operation & "` is not available in the find field")
-  findRevealed(r, path, reveal)
+  applyBrowsing(gFindBrowsing, o.browsing)
+  findRevealed(r, path, o.reveal)
 
 proc runFindOperation(r: GpuiRenderer; operation: string; nowMs: int64) =
-  ## The find session's operations, onto the shared session.
-  let path = editorPath()
-  if not debugDocumentFor(path, gEditorSurface.executionLine):
-    traceGesture("find: there is no document in the editor to search")
+  ## The find session's operations, onto the shared session through the
+  ## shared dispatch (`find_dispatch.runFind`) — over the replay editor's
+  ## document, or the folder window's (OQ-F7). This window only scrolls,
+  ## focuses and draws what the outcome asks for.
+  let path = findDocPath()
+  if not findDocReady(path):
+    traceGesture("find: " & NoFindDocumentText)
     return
-  template d: untyped = gDebugDocs[path]
-  var reveal = FindReveal()
-  case operation
-  of "find.open", "find.open-backward":
-    # §4.1: CUA seeds from the selection or the word at the caret; the
-    # other bases' prompts open empty.
-    gFindBrowsing = false
-    reveal = gFind.openFind(d, gRouter.base, "editor:" & path,
-                            operation == "find.open-backward",
-                            (if gRouter.base == bkCua: fsSelectionOrWord
-                             else: fsNone),
-                            editorTopLine(), gEditorView.leftCol)
-  of "find.open-symbol-at-caret":
-    reveal = gFind.openSymbolAtCaret(d, gRouter.base, "editor:" & path,
-                                     editorTopLine(), gEditorView.leftCol)
-  of "find.next", "find.previous":
-    if gFind.open:
-      reveal = gFind.step(d, operation == "find.next")
-    else:
-      let walked = walkClosed(d, gRouter.base, operation == "find.next")
-      reveal = walked.reveal
-      if walked.message.len > 0: traceGesture("find: " & walked.message)
-  of "find.close", "find.accept":
-    if gFind.open:
-      reveal = gFind.accept(d)
-      gFindBrowsing = isModal(gRouter.base)
-  of "find.cancel":
-    gFindBrowsing = false
-    if gFind.open:
-      let (top, leftCol) = gFind.cancel(d)
-      scrollEditorTo(r, top)
+  template d: untyped = findDoc(path)[]
+  let owner = if openArm.isNil: "editor:" & path else: "editor:" & openArm.path
+  let top = if openArm.isNil: editorTopLine() else: openArm.viewportTop
+  let o = gFind.runFind(d, operation,
+                        FindCall(base: gRouter.base, owner: owner, top: top,
+                                 leftCol: gEditorView.leftCol, nowMs: nowMs))
+  applyBrowsing(gFindBrowsing, o.browsing)
+  if o.message.len > 0: traceGesture("find: " & o.message)
+  if o.restoreOrigin:
+    if openArm.isNil:
+      scrollEditorTo(r, o.originTop)
       followEditorView()
-      discard gEditorView.scrollBy(leftCol - gEditorView.leftCol)
+      discard gEditorView.scrollBy(o.originLeft - gEditorView.leftCol)
       gEditorFollow = d.caretFollowOf
-  of "find.toggle-case":
-    if gFind.open: reveal = gFind.toggleCase(d)
-  of "find.toggle-whole-word":
-    if gFind.open: reveal = gFind.toggleWholeWord(d)
-  of "find.yank-word":
-    if gFind.open: reveal = gFind.yankWord(d)
-  of "find.next-selection-match", "find.previous-selection-match":
-    let ran = nextSelectionMatch(d, operation == "find.previous-selection-match",
-                                 nowMs)
-    reveal = ran.reveal
-    if ran.message.len > 0: traceGesture("find: " & ran.message)
-  else: discard
+    else:
+      openArm.viewportTop = o.originTop
+      discard gEditorView.scrollBy(o.originLeft - gEditorView.leftCol)
   # The editor holds the focus while the widget is open: its field is the
   # focused element's (the scope path's `find-query`).
-  if gFind.open and not editorFocused():
+  if o.open and not editorFocused():
     focusWindowPane(r, $paneEditor)
-  findRevealed(r, path, reveal)
+  findRevealed(r, path, o.reveal)
 
 proc calltraceKey(r: GpuiRenderer; operation: string): bool =
   ## The call trace's routed list operations, using the ViewModel's row
@@ -10409,79 +14403,546 @@ proc calltraceKey(r: GpuiRenderer; operation: string): bool =
   redrawCalltrace(r)
   true
 
-proc runWindowOperation(r: GpuiRenderer; res: EditingResolution;
-                        nowMs: int64) =
-  ## **GPUI'S DISPATCH** of a resolved operation onto its ViewModels — the
-  ## terminal's `runtime.runOperation`, this window's half: the editing
-  ## vocabulary onto the shown file's document, the overlays' operations
-  ## onto the overlay that is open, a `ClientAction` operation onto the
-  ## window's menu action (the desktop's own action names). An operation
-  ## this window does not perform is INERT AND SAYS SO (IR-6).
-  let op = if res.argument.len > 0: res.operation & "(" & res.argument & ")"
-           else: res.operation
-  traceGesture("operation " & op)
-  if '.' notin res.operation:
-    runDebugEditorOperation(r, res, nowMs)
-    return
-  if res.operation.startsWith("palette.") and gOmnibar.isOpen:
-    case res.operation
-    of "palette.focus-previous": gOmnibar.moveSelection(-1)
-    of "palette.focus-next": gOmnibar.moveSelection(1)
-    of "palette.focus-page-up": gOmnibar.moveSelection(-10)
-    of "palette.focus-page-down": gOmnibar.moveSelection(10)
-    of "palette.accept":
-      acceptOmnibar(r)
-      return
-    of "palette.close": gOmnibar.close()
-    else: discard
+type
+  WindowDispatch = object
+    ## Nothing a window's dispatch has to hand back: its state is the window's.
+  WindowCall = OperationCall[ContextTarget]
+  WindowAction = OperationAction[ContextTarget, WindowDispatch]
+
+template act(body: untyped): WindowAction =
+  ## An entry's action procedure. It answers `true` unless the body returns
+  ## `false` ("not this table's").
+  (proc(c {.inject.}: WindowCall; ctx: var WindowDispatch): bool =
+     result = true
+     body)
+
+template ask(answer: untyped): WindowAction =
+  ## An entry whose procedure itself answers whether the operation was its own.
+  (proc(c {.inject.}: WindowCall; ctx: var WindowDispatch): bool =
+     answer)
+
+func fullName(c: WindowCall): string =
+  if c.argument.len > 0: c.name & "(" & c.argument & ")" else: c.name
+
+proc inert(c: WindowCall; ctx: var WindowDispatch): bool =
+  ## Taken and nothing done: an open overlay keeps its whole namespace.
+  true
+
+var gOperations: OperationHub[ContextTarget, WindowDispatch]
+  ## The window's operation tables (`buildWindowOperationTables`).
+
+proc buildWindowOperationTables(r: GpuiRenderer) =
+  ## **GPUI'S OPERATION TABLES** (Input-Routing §3), innermost first: the
+  ## overlays and their fields, the focused pane, the window, and last the
+  ## desktop's action names through the menu's routes. What each entry names is
+  ## the procedure that performs it; which entry a resolved operation reaches
+  ## is `operation_table.invoke`'s walk.
+  let hub = newOperationHub[ContextTarget, WindowDispatch]()
+  gOperations = hub
+
+  # --- What a context menu's entry runs, on the element it was opened on -----
+  # (§5.1: the entries are operation references, `ContextActionOperations`.) From
+  # a key there is no such element, and the walk goes on to the operation's other
+  # tables.
+  let chosenEntries = newOperationTable[ContextTarget, WindowDispatch]("context-menu-entry")
+  for action in ContextAction:
+    closureScope:
+      let chosen = action
+      if ContextActionOperations[chosen].len > 0:
+        chosenEntries.bindOp(ContextActionOperations[chosen], act do:
+          if not c.menu:
+            return false
+          runContextAction(r, chosen, c.target))
+  hub.add chosenEntries
+
+  # --- The palette and its field --------------------------------------------
+  let palette = newOperationTable[ContextTarget, WindowDispatch]("palette",
+    proc(): bool = gOmnibar.isOpen)
+  palette.bindOp("palette.focus-previous", act do:
+    gOmnibar.moveSelection(-1)
+    drawTopBar(r))
+  palette.bindOp("palette.focus-next", act do:
+    gOmnibar.moveSelection(1)
+    drawTopBar(r))
+  palette.bindOp("palette.focus-page-up", act do:
+    gOmnibar.moveSelection(-10)
+    drawTopBar(r))
+  palette.bindOp("palette.focus-page-down", act do:
+    gOmnibar.moveSelection(10)
+    drawTopBar(r))
+  palette.onEach(["palette.accept", "input.commit"], act(acceptOmnibar(r)))
+  palette.onEach(["palette.close", "input.cancel"], act do:
+    gOmnibar.close()
+    drawTopBar(r))
+  palette.bindOp("input.move-left", act do:
+    gOmnibar.moveCursor(-1)
+    drawTopBar(r))
+  palette.bindOp("input.move-right", act do:
+    gOmnibar.moveCursor(1)
+    drawTopBar(r))
+  palette.bindOp("input.move-start", act do:
+    gOmnibar.cursorHome()
+    drawTopBar(r))
+  palette.bindOp("input.move-end", act do:
+    gOmnibar.cursorEnd()
+    drawTopBar(r))
+  palette.bindOp("input.delete-backward", act do:
+    gOmnibar.backspace()
+    drawTopBar(r))
+  palette.bindOp("input.delete-forward", act do:
+    gOmnibar.deleteForward()
+    drawTopBar(r))
+  palette.bindOp("input.toggle-overwrite", act do:
+    gOmnibar.toggleOverwrite()
+    drawTopBar(r))
+  palette.bindOp("input.paste", act do:
+    gOmnibar.typeText(clipboardText())
+    drawTopBar(r))
+  for o in Catalogue:
+    if palette.holds(o.name): continue
+    if o.name.startsWith("palette."):
+      palette.bindOp(o.name, act(drawTopBar(r)))
+    elif o.name.startsWith("input."):
+      palette.bindOp(o.name, act do:
+        traceGesture("`" & c.fullName & "` is not available in the palette")
+        drawTopBar(r))
+  hub.add palette
+
+  # PLAT-70 Part C: the find widget's field.
+  let findField = newOperationTable[ContextTarget, WindowDispatch]("find-field",
+    proc(): bool = gFind.open and editorFocused())
+  for o in Catalogue:
+    if o.name.startsWith("input."):
+      findField.bindOp(o.name, act(findFieldOperation(r, c.name)))
+  hub.add findField
+
+  # CTF-M13: the shown Agent Harbor session tab's field with the keys (the
+  # composer's instruction, or the held card's answer): its input
+  # operations, Enter (send / submit) and the cancel key (back to the
+  # activity), as the find field's.
+  let composerField = newOperationTable[ContextTarget, WindowDispatch](
+    "session-composer-field", proc(): bool = shownFieldFocused())
+  for o in Catalogue:
+    if o.name.startsWith("input."):
+      composerField.bindOp(o.name, act do:
+        let shown = shownAgentSession()
+        if not gSessionComposers.runFieldOperation(shown.source, shown.id, c.name,
+             proc(): string = clipboardText(), int64(epochTime() * 1000)):
+          traceGesture("`" & c.name & "` is not available in the session's field")
+        discard drawArrangement(r))
+  hub.add composerField
+
+  # PLAT-70 Part E: the focused Variables pane's keys — its cursor over the
+  # variables and their origin chains' hops, the row menu — by the shared rule
+  # (`runStateKey`).
+  let state = newOperationTable[ContextTarget, WindowDispatch]("pane:state",
+    proc(): bool = gFocusPane == $paneState and not gCtxMenu.open and
+      not gOmnibar.isOpen)
+  state.onEach(ListMoveOperations & @["editor.scroll-half-page-down",
+                                      "editor.scroll-half-page-up",
+                                      "modal.return-to-normal",
+                                      "list.clear-selection", "list.activate",
+                                      "list.expand", "list.collapse",
+                                      "list.toggle-expand", "context-menu.open",
+                                      ShowValueOriginOperation],
+               ask(runStateKey(r, c.name)))
+  hub.add state
+
+  # --- The overlays every base shares (`overlay_rows`) -----------------------
+  let contentView = newOperationTable[ContextTarget, WindowDispatch]("content-view",
+    proc(): bool = gContent.open)
+  contentView.bindOp("content-view.close", act do:
+    gContent = GContent()
+    drawTopBar(r))
+  contentView.bindOp("content-view.scroll-up", act do:
+    gContent.top = max(0, gContent.top - 1)
+    drawTopBar(r))
+  contentView.bindOp("content-view.scroll-down", act do:
+    gContent.top = gContent.top + 1
+    drawTopBar(r))
+  contentView.bindOp("content-view.page-up", act do:
+    gContent.top = max(0, gContent.top - 10)
+    drawTopBar(r))
+  contentView.bindOp("content-view.page-down", act do:
+    gContent.top = gContent.top + 10
+    drawTopBar(r))
+  hub.add contentView
+
+  let programMenu = newOperationTable[ContextTarget, WindowDispatch]("menu",
+    proc(): bool = not gMenu.isNil and gMenu.isOpen)
+  programMenu.bindOp("menu.focus-previous", act do:
+    gMenu.moveHighlight(-1)
+    drawTopBar(r))
+  programMenu.bindOp("menu.focus-next", act do:
+    gMenu.moveHighlight(1)
+    drawTopBar(r))
+  programMenu.bindOp("menu.enter-folder", act do:
+    discard gMenu.enterFolder()
+    drawTopBar(r))
+  programMenu.bindOp("menu.leave-folder", act do:
+    discard gMenu.leaveFolder()
+    drawTopBar(r))
+  programMenu.bindOp("menu.close", act do:
+    gMenu.escape()
+    drawTopBar(r))
+  programMenu.bindOp("menu.accept", act do:
+    let chosen = gMenu.highlightedItem()
+    let picked = gMenu.activate()
+    if picked.ran:
+      runGpuiMenuAction(r, picked.action)
+      return true
+    if refusalOf(chosen).len > 0:
+      traceGesture("menu refused: " & refusalOf(chosen))
+    drawTopBar(r))
+  hub.add programMenu
+
+  # PLAT-52: the Terminal Output pane's own keys, while it has focus.
+  let terminalOutput = newOperationTable[ContextTarget, WindowDispatch]("pane:terminalOutput",
+    proc(): bool = gTerminal.focused and not terminalVM().isNil)
+  terminalOutput.bindOp("terminal-output.toggle-view", act do:
+    terminalVM().toggleView()
+    drawTerminalPane(r))
+  terminalOutput.onEach(["view.scroll-left", "view.scroll-right"], act do:
+    if not terminalVM().screenShown:
+      return false
+    stepTerminalWrite(r, (if c.name == "view.scroll-left": -1 else: 1)))
+  hub.add terminalOutput
+
+  # PLAT-59: the Video Player's own keys while it has the focus, and the Pixel
+  # History's and Shader Debug's rows (`overlay_rows`, the list table).
+  let player = newOperationTable[ContextTarget, WindowDispatch]("pane:videoPlayer",
+    proc(): bool = gFocusPane == $paneVideoPlayer and not visualVM().isNil)
+  for action in VideoPlayerAction:
+    closureScope:
+      let playerAct = action
+      player.bindOp(VideoPlayerOperations[playerAct],
+                    ask(runPlayerAction(r, playerAct)))
+  player.bindOp("video-player.select-pixel", ask do:
+    c.pointer and selectPixelAt(r, c.target.column, c.target.line))
+  hub.add player
+  let visualLists = newOperationTable[ContextTarget, WindowDispatch]("pane:visual",
+    proc(): bool = gFocusPane in [$panePixelHistory, $paneShaderDebug])
+  visualLists.onEach(["list.focus-next", "list.focus-previous", "list.focus-first",
+                      "list.focus-last", "list.activate", "context-menu.open"],
+                     ask(runVisualListOperation(r, c.name)))
+  visualLists.bindOp("pixel-history.activate", ask do:
+    c.pointer and activateHistoryRow(r, int(c.target.index)))
+  visualLists.bindOp("pixel-history.show-value-origin", ask do:
+    # K76 by name (the palette, a user's key): the pressed row, else the
+    # selected one.
+    let panes = visualVM()
+    if panes.isNil:
+      return false
+    let at = if c.pointer: int(c.target.index)
+             elif panes.history.selectedEntry.val.isSome:
+               panes.history.selectedEntry.val.get
+             else: -1
+    showPixelValueOrigin(r, at)
+    true)
+  visualLists.bindOp("shader-debug.step", ask(stepShader(r, c.target.text)))
+  hub.add visualLists
+
+  # --- The context menu -----------------------------------------------------
+  let menu = newOperationTable[ContextTarget, WindowDispatch]("context-menu",
+    proc(): bool = gCtxMenu.open)
+  menu.bindOp("context-menu.focus-previous", act do:
+    gCtxMenu.move(-1)
+    drawTopBar(r))
+  menu.bindOp("context-menu.focus-next", act do:
+    gCtxMenu.move(1)
+    drawTopBar(r))
+  menu.bindOp("context-menu.focus-first", act do:
+    gCtxMenu.moveToEnd(last = false)
+    drawTopBar(r))
+  menu.bindOp("context-menu.focus-last", act do:
+    gCtxMenu.moveToEnd(last = true)
+    drawTopBar(r))
+  menu.bindOp("context-menu.accept", act do:
+    let chosen = gCtxMenu.choose(-1)
     drawTopBar(r)
-    return
-  if res.operation.startsWith("input.") and gOmnibar.isOpen:
-    case res.operation
-    of "input.move-left": gOmnibar.moveCursor(-1)
-    of "input.move-right": gOmnibar.moveCursor(1)
-    of "input.move-start": gOmnibar.cursorHome()
-    of "input.move-end": gOmnibar.cursorEnd()
-    of "input.delete-backward": gOmnibar.backspace()
-    of "input.delete-forward": gOmnibar.deleteForward()
-    of "input.toggle-overwrite": gOmnibar.toggleOverwrite()
-    of "input.paste": gOmnibar.typeText(clipboardText())
-    of "input.commit":
-      acceptOmnibar(r)
-      return
-    of "input.cancel": gOmnibar.close()
-    else: traceGesture("`" & op & "` is not available in the palette")
-    drawTopBar(r)
-    return
-  if res.operation.startsWith("input.") and gFind.open and editorFocused():
-    # PLAT-70 Part C: the find widget's field.
-    findFieldOperation(r, res.operation)
-    return
-  if res.operation.startsWith("context-menu.") and gCtxMenu.open:
-    case res.operation
-    of "context-menu.focus-previous": gCtxMenu.move(-1)
-    of "context-menu.focus-next": gCtxMenu.move(1)
-    of "context-menu.focus-first": gCtxMenu.moveToEnd(last = false)
-    of "context-menu.focus-last": gCtxMenu.moveToEnd(last = true)
-    of "context-menu.accept":
-      let chosen = gCtxMenu.choose(-1)
-      if chosen.chosen:
-        drawTopBar(r)
-        runContextAction(r, chosen.action, chosen.target)
-        return
-    of "context-menu.close": gCtxMenu.close()
-    else: discard
-    drawTopBar(r)
-    return
-  let palette = paletteQueryOf(res.operation)
-  if palette.ok:
-    openOmnibar(r, palette.query)
-    return
+    if chosen.chosen and ContextActionOperations[chosen.action].len > 0:
+      var inner = WindowDispatch()
+      discard gOperations.invoke(
+        WindowCall(name: ContextActionOperations[chosen.action],
+                   target: chosen.target, pointer: true, menu: true), inner))
+  menu.bindOp("context-menu.close", act do:
+    gCtxMenu.close()
+    drawTopBar(r))
+  for o in Catalogue:
+    if o.name.startsWith("context-menu.") and not menu.holds(o.name):
+      menu.bindOp(o.name, act(drawTopBar(r)))
+  hub.add menu
+
+  # --- The focused pane, each deciding by its own focus test ----------------
+  const ListNames = ["list.focus-next", "list.focus-previous", "list.focus-first",
+                     "list.focus-last", "list.focus-page-down",
+                     "list.focus-page-up", "list.activate",
+                     "list.activate-redirected"]
+  var everyList: seq[string] = @[]
+  for o in Catalogue:
+    if o.name.startsWith("list."): everyList.add o.name
+  proc paneTable(owner: string; names: openArray[string];
+                 action: WindowAction) =
+    let t = newOperationTable[ContextTarget, WindowDispatch](owner)
+    t.onEach(names, action)
+    hub.add t
   # PLAT-58: the focused Requests pane takes its list operations first.
-  if res.operation.startsWith("list.") and requestsKey(r, res.operation):
-    return
-  case res.operation
-  of "editor.toggle-read-only":
+  paneTable("pane:requests", everyList, ask(requestsKey(r, c.name)))
+  # PLAT-62: and the focused Constraints pane.
+  paneTable("pane:constraints", everyList, ask(constraintsKey(r, c.name)))
+  # PLAT-53 + CTFEAT-M3: the focused Test Results pane's list, menu, and row actions.
+  paneTable("pane:testResults",
+            @ListNames & @["context-menu.open",
+                           "tests.smart-open-or-record",
+                           "tests.rerecord-test",
+                           "tests.enter-last-recording",
+                           "tests.run-without-recording",
+                           "tests.open-test-in-current-tab",
+                           "tests.go-to-source",
+                           "tests.delete-recording"],
+            ask(testsKey(r, c.name)))
+  # PLAT-55: and the focused Problems pane's.
+  paneTable("pane:problems", ListNames, ask(problemsKey(r, c.name)))
+  # PLAT-60: and the focused Low Level Code listing's.
+  paneTable("pane:lowLevelCode", @ListNames & @["list.clear-selection"],
+            ask(lowLevelKey(r, c.name)))
+  paneTable("pane:lowLevelCode:step",
+            ["debugger.step-over", "debugger.step-into",
+             "debugger.reverse-step-over", "debugger.reverse-step-into"],
+            ask(lowLevelStep(r, c.name)))
+  # PLAT-63: and the focused Verification pane's.
+  paneTable("pane:verification", ListNames, ask(verificationKey(r, c.name)))
+  # The rest of the list table, on the focused call trace; another pane's press
+  # stays inert and says so.
+  paneTable("pane:calltrace",
+            @ListNames & @["list.clear-selection", "list.expand", "list.collapse",
+                           "list.toggle-expand"],
+            ask(calltraceKey(r, c.name)))
+
+  # --- What an element's press runs (`pointer_rows`) ------------------------
+  let elements = newOperationTable[ContextTarget, WindowDispatch]("elements")
+  template onTarget(name: string; body: untyped) =
+    ## An operation that acts on an element: the row a press hit-tested. From a
+    ## key there is no element here, and it says so.
+    elements.bindOp(name, act do:
+      if not c.pointer or c.menu:
+        return false
+      body)
+  onTarget("calltrace.go-to-call"):
+    let vm = gSession.session.calltraceVM
+    traceGesture("calltrace jump #" & $c.target.index)
+    vm.selectEntry(some(c.target.index))
+    let why = gSession.jumpToCall(c.target.index)
+    if why.len > 0:
+      traceGesture("calltrace jump failed: " & why)
+    else:
+      refreshReplayWindow(r)
+  onTarget("calltrace.toggle-call"):
+    traceGesture("calltrace toggle #" & $c.target.index)
+    let why = gSession.toggleCallChildren(c.target.index)
+    if why.len > 0:
+      traceGesture("calltrace toggle failed: " & why)
+    redrawCalltrace(r)
+  onTarget("event-log.jump"):
+    let rows = gSession.session.eventLogVM.eventRows.val
+    if c.target.index < 0 or c.target.index >= rows.len.int64:
+      return
+    try:
+      gSession.eventJump(toEventLogEntry(rows[c.target.index.int]))
+    except CatchableError as e:
+      traceGesture("event jump failed: " & e.msg)
+      return
+    afterMove(r)
+  onTarget("event-log.show-content"):
+    let rows = gSession.session.eventLogVM.eventRows.val
+    if c.target.index < 0 or c.target.index >= rows.len.int64:
+      return
+    let row = rows[c.target.index.int]
+    showContent(r, "event #" & $row.eventIndex & " at tick " & $row.rrTicks,
+                row.value)
+  onTarget("event-log.sort"):
+    let vm = gSession.session.eventLogVM
+    if vm.isNil:
+      return
+    let shown = vm.columns.val.visibleColumns
+    if c.target.index < 0 or c.target.index >= shown.len:
+      return
+    orderEventLog(r, vm.order.clickedHeader(shown[c.target.index]))
+  onTarget("variables.toggle-expand"):
+    # PLAT-70 Part B: the pressed variable is the pane's row — the one
+    # `list.show-detail` and `list.copy` act on.
+    gSession.session.stateVM.selectPath(c.target.path)
+    gSession.session.stateVM.toggleExpand(c.target.path)
+    redrawPaneOf(r, paneState)
+  onTarget("file-tree.activate"):
+    # K17 / K18.
+    let vm = windowFilesVM()
+    let e = fileEntryOf(vm, c.target.text)
+    if e.text.len == 0:
+      return
+    if e.isFolder:
+      vm.toggleExpanded(e.path)
+      redrawPaneOf(r, paneFileTree)
+    elif not openArm.isNil:
+      if openEditFile(e.path):
+        revealOpenedEditor(r)
+    else:
+      openTreeFile(r, e.path)
+  # What the other panes' elements run (`pointer_rows`, and the operation a
+  # button carries), the procedures their presses always ran.
+  onTarget("point-list.select"):
+    let vm = gSession.session.pointListVM
+    if vm.isNil:
+      return false
+    vm.selectPoint(some(int(c.target.index)))
+    traceGesture("point selected #" & $c.target.index)
+    redrawPaneOf(r, panePointList)
+  onTarget("scratchpad.remove"):
+    let vm = gSession.session.scratchpadVM
+    if vm.isNil:
+      return false
+    vm.removeValue(int(c.target.index))
+    traceGesture("scratchpad " & $vm.entries.val.len & " value(s)")
+    redrawPaneOf(r, paneScratchpad)
+  onTarget("scratchpad.add-value"):
+    gSession.addToScratchpad(c.target.expression, c.target.text)
+    traceGesture("scratchpad " &
+                 $gSession.session.scratchpadVM.entries.val.len & " value(s)")
+    redrawPaneOf(r, paneScratchpad)
+  onTarget("vcs.open-file-diff"):
+    openVcsDiff(r, c.target.text)
+  onTarget("vcs.toggle-commit"):
+    toggleVcsCommit(r, int(c.target.index))
+  onTarget("variables.value-history"):
+    showValueHistory(r, c.target.path)
+  onTarget("variables.value-origin"):
+    showValueOrigin(r, c.target.path)
+  onTarget("variables.hide-other-process-watches"):
+    # Variable-State-Pane.md § Decisions, 2026-10-24.
+    if not gSession.isNil and not gSession.session.stateVM.isNil:
+      gSession.session.stateVM.setHideOtherProcessWatches(c.target.text == "on")
+      redrawPaneOf(r, paneState)
+  onTarget("search.open-result"):
+    discard openSearchResult(r, int(c.target.index))
+  onTarget("terminal-output.jump-to-write"):
+    return terminalJump(r, int(c.target.index))
+  onTarget("requests.select"):
+    let host = gSession.pressRequest(int(c.target.index), nowMonoMs())
+    traceGesture("requests: press #" & $c.target.line & " -> " &
+                 $requestsVM().selectedIndex.val)
+    requestsSay(r, host)
+  for (name, status) in [("requests.filter-method", false),
+                         ("requests.filter-status", true)]:
+    closureScope:
+      let isStatus = status
+      onTarget(name):
+        openContextMenuAt(r, requestsVM().requestPickerMenuOf(isStatus),
+                          c.target.column, c.target.line)
+  onTarget("low-level.go-to-source-line"):
+    let vm = lowLevelVM()
+    vm.selectInstruction(int(c.target.index))
+    traceGesture("low-level: press instruction " & $c.target.index)
+    lowLevelGoTo(r, vm.jumpTargetOf(int(c.target.index)))
+  onTarget("low-level.toggle-sync"):
+    let vm = lowLevelVM()
+    vm.setSyncEnabled(not vm.syncSettings.val.enabled)
+    traceGesture("low-level: " & syncToggleLabel(vm.syncSettings.val.enabled))
+    drawLowLevelPane(r)
+    redrawReplayEditor(r)
+  onTarget("verification.go-to-source"):
+    traceGesture("verification: press " & c.target.token)
+    gVerificationOpened = verificationGoTo(r,
+      gVerification.vm.activateLine(gVerification.session, c.target.token))
+    verificationShown(r)
+  onTarget("verification.run"):
+    runGpuiVerification(r)
+  onTarget("verification.stop"):
+    verificationSay(gVerification.stopVerification())
+    drawVerificationPane(r)
+  onTarget("constraints.go-to-source"):
+    traceGesture("constraints: press row " & $c.target.index)
+    activateConstraintRow(r, int(c.target.index))
+  # The band's elements (`handleTopPress`, K1 - K4), a tab's pin and close
+  # icons (K43) and a docked pane's label (K8): what their presses always
+  # ran. From a key these decline, and the walk goes on to the window's own.
+  onTarget("menu.toggle"):
+    if gMenu.isOpen:
+      gMenu.close()
+    else:
+      refreshGpuiMenuAvailability()
+      gMenu.open(keyboard = false)
+  onTarget("palette.open-commands"):
+    if not gOmnibar.isOpen:
+      openOmnibar(r)
+  onTarget("session-tabs.activate"):
+    # PLAT-51: a welcome tab (or the folder it became) is shown the same way
+    # a session tab is.
+    let at = mainShell().app.stripTabAt(gWelcomeTabs, int(c.target.index),
+                                        editorTitle = stripEditorTitle())
+    if at.isEditor: showEditorTab(r)
+    elif at.isWelcome: showWelcomeTab(r, at.welcomeIndex)
+    else: showSessionTab(r, at.sessionIndex)
+  onTarget("session-tabs.close-tab"):
+    # PLAT-49 part B: the desktop's `.session-tab-close` — closing a tab
+    # stops its session (Multi-Window-Tab-Management.md, rule 4).
+    let at = mainShell().app.stripTabAt(gWelcomeTabs, int(c.target.index),
+                                        editorTitle = stripEditorTitle())
+    if at.isEditor: discard   # the editor's own tab is never closed (D91)
+    elif at.isWelcome: closeWelcomeTabAt(r, at.welcomeIndex)
+    else:
+      leaveFolder(r)
+      closeSessionTab(r, at.sessionIndex)
+    gHoverTab = -1
+  onTarget("session-tabs.new"):
+    # PLAT-51 deliverable 8 (Multi-Window-Tab-Management.md rule 3): the
+    # desktop's "New tab" opens a tab showing the WELCOME SCREEN.
+    gHoverTabAdd = false
+    openWelcomeTab(r)
+  onTarget("layout.pin-pane-bottom"):
+    # The tab's pin docks its pane to the bottom, as the box's pin did.
+    applyGestureCommand(r, cmdDock(c.target.pane, leBottom))
+  onTarget("layout.close-pane"):
+    applyGestureCommand(r, cmdRemovePane(c.target.pane))
+  onTarget("layout.toggle-docked-pane"):
+    # PLAT-49 part B: a label's click docks its pane open, or closes it
+    # again; the hover preview and its timers end.
+    let docked = committedLayout().docked
+    var open = false
+    for d in docked:
+      if not d.isContributed and d.pane == c.target.pane: open = d.open
+    gAutoHide.clicked()
+    applyGestureCommand(r, if open: cmdCloseDocked(c.target.pane)
+                           else: cmdOpenDocked(c.target.pane))
+  hub.add elements
+
+  # --- The window -----------------------------------------------------------
+  let window = newOperationTable[ContextTarget, WindowDispatch]("window")
+  # K37: the footer's location, copied (its press carries this name).
+  window.bindOp("status.copy-path", act do:
+    if gSession.isNil:
+      return false
+    copyToClipboard(gSession.getCurrentFile(), "the path"))
+  window.onEach(["editor.jump-to-value-origin", "debugger.reverse-origin"], act do:
+    walkValueOrigin(r, reverse = c.name == "debugger.reverse-origin"))
+  window.bindOp(ShowValueOriginOperation, act do:
+    traceGesture("Show Value Origin works on the variable selected in the " &
+                 "Variables pane"))
+  for o in Catalogue:
+    if paletteQueryOf(o.name).ok:
+      window.bindOp(o.name, act(openOmnibar(r, paletteQueryOf(c.name).query)))
+  window.bindOp("editor.toggle-inline-breakpoint", act do:
+    let path = editorPath()
+    let dp = editorDocumentOf(path)
+    if not dp.isNil:
+      toggleInlineAt(r, path, dp[].caretLine, dp[].caretColumn + 1))
+  window.bindOp(ToggleWordWrapOperation, act do:
+    # `Alt+Z` under CUA: the shown file's soft wrap.
+    toggleWordWrap(r))
+  window.bindOp(ToggleRenderWhitespaceOperation, act do:
+    ensureWordWrap()
+    editorSettingsChanged(r, [
+      gEditorPrefs.applyEditorMenuAction(emaToggleRenderWhitespace)]))
+  window.bindOp("editor.toggle-read-only", act do:
     let path = editorPath()
     if not debugDocumentFor(path, gEditorSurface.executionLine):
       traceGesture("there is no document in the editor to make writable")
@@ -10491,9 +14952,8 @@ proc runWindowOperation(r: GpuiRenderer; res: EditingResolution;
                  else: "the editor is writable")
     # Back to read-only: the recording's rows again, from the session.
     if gViewedFile.len > 0: showViewedFile(r)
-    else: refreshReplayWindow(r)
-    return
-  of "editor.toggle-tracepoint":
+    else: refreshReplayWindow(r))
+  window.bindOp("editor.toggle-tracepoint", act do:
     # The desktop's `Enter` / `Ctrl+Enter` / `Alt+T` in the read-only
     # editor (`Editor.TracepointCreation`): the tracepoint editor, on the
     # caret's line.
@@ -10502,140 +14962,212 @@ proc runWindowOperation(r: GpuiRenderer; res: EditingResolution;
                else: max(1, gEditorSurface.executionLine)
     gTracepointAt = (path, line)
     traceGesture("tracepoint editor at " & $line)
-    openOmnibar(r, TracepointCommand)
-    return
-  of "menu.open", "menu.toggle", "menu.open-folder":
-    runMenuOperation(res.operation, res.argument)
-    drawTopBar(r)
-    return
-  of "layout.reveal-next-docked":
-    revealNext(r)
-    return
-  of "layout.cancel-drag":
-    discard cancelWindowGesture()
-    return
-  of "session-tabs.next", "session-tabs.previous", "session-tabs.next-recent",
-     "session-tabs.previous-recent":
+    openOmnibar(r, TracepointCommand))
+  # Nim's compile-time tracing at the caret (`nim_tracing_vm`).
+  window.onEach([TraceMacroOperation, TraceStaticBlockOperation,
+                 TraceConstantOperation, TraceEvalOperation], act do:
+    runGpuiNimTrace(r, nimTraceActionOfOperation(c.name).action))
+  window.onEach(["menu.open", "menu.toggle", "menu.open-folder"], act do:
+    runMenuOperation(c.name, c.argument)
+    drawTopBar(r))
+  window.bindOp("layout.reveal-next-docked", act(revealNext(r)))
+  window.bindOp("layout.cancel-drag", act do:
+    discard cancelWindowGesture())
+  window.onEach(["session-tabs.next", "session-tabs.previous",
+                 "session-tabs.next-recent", "session-tabs.previous-recent"], act do:
     if not gShell.isNil:
-      let step = if res.operation.endsWith("next") or
-                    res.operation.endsWith("next-recent"): 1 else: -1
+      let step = if c.name.endsWith("next") or c.name.endsWith("next-recent"): 1
+                 else: -1
       if gShell.app.stepTab(step):
         traceGesture("session tab " & $gShell.app.activeTabIndex())
-    drawTopBar(r)
-    return
-  of "list.focus-next", "list.focus-previous", "list.focus-first",
-     "list.focus-last", "list.focus-page-down", "list.focus-page-up",
-     "list.activate", "list.activate-redirected":
-    # PLAT-53: the focused Test Results pane's list (other panes say below
-    # that the operation is not theirs here, as before).
-    if testsKey(r, res.operation):
-      return
-    # PLAT-55: and the focused Problems pane's.
-    if problemsKey(r, res.operation):
-      return
-    # PLAT-60: and the focused Low Level Code listing's.
-    if lowLevelKey(r, res.operation):
-      return
-    if calltraceKey(r, res.operation):
-      return
-  of "list.clear-selection", "list.expand", "list.collapse",
-     "list.toggle-expand":
-    # The rest of the list table, on the focused call trace and the Low Level
-    # Code listing; another pane's press stays inert and says so below.
-    if calltraceKey(r, res.operation):
-      return
-    if res.operation == "list.clear-selection" and lowLevelKey(r, res.operation):
-      return
-  of "list.copy":
+    drawTopBar(r))
+  # PLAT-70 Part E: `F6` / `Shift+F6` — the keyboard's way to a pane.
+  window.onEach(["layout.focus-next-pane", "layout.focus-previous-pane"], act do:
+    cycleFocus(r, (if c.name == "layout.focus-next-pane": 1 else: -1)))
+  # Layout-Gestures §5.2: the tiling gestures, as the docking core answers
+  # them. `edge` lets a resize step at the outer edge move the other divider.
+  window.onEach(@LayoutGestureOperations, act do:
+    performGesture(r, c.name, edgeFallback = c.argument == "edge"))
+  window.onEach(["layout.arrange-mode", "layout.arrange-resize",
+                 "layout.arrange-resize-keep", "layout.arrange-resize-cancel",
+                 "layout.arrange-leave"], act do:
+    let (_, ev) = operationEvent(c.name)
+    arrangeEvent(r, ev))
+  window.bindOp("list.copy", act do:
     let (text, what) = focusedRowText()
     if text.len == 0: traceGesture("nothing is selected here to copy")
-    else: copyToClipboard(text, what)
-    return
-  of "editor.scroll-line-down", "editor.scroll-line-up",
-     "editor.scroll-half-page-down", "editor.scroll-half-page-up",
-     "editor.scroll-page-down", "editor.scroll-page-up",
-     "editor.center-on-pointer":
-    # M73 (#840): §4.2 Source Navigation on the focused read-only editor —
-    # `j` / `k` (CUA's `Ctrl+Down` / `Ctrl+Up`) a line, `Ctrl+d` / `Ctrl+u`
-    # half the editor (CUA's `Alt+PageDown` / `Alt+PageUp` a page), `.` the
-    # pointer centred — the window only, the pointer and the caret stay.
-    # Until M73 these were inert here ("not available in this window").
-    if editorFocused() and debugSourceShown():
-      let rows = max(1, editorRowsOf(gGeom))
-      case res.operation
-      of "editor.center-on-pointer": centreEditorOnPointer(r)
-      of "editor.scroll-line-down": scrollEditorLines(r, 1)
-      of "editor.scroll-line-up": scrollEditorLines(r, -1)
-      of "editor.scroll-half-page-down": scrollEditorLines(r, max(1, rows div 2))
-      of "editor.scroll-half-page-up": scrollEditorLines(r, -max(1, rows div 2))
-      of "editor.scroll-page-down": scrollEditorLines(r, rows)
-      else: scrollEditorLines(r, -rows)
-      return
-  of "list.show-detail":
-    # PLAT-70 Part B (Horizontal-Overflow.md §5.3).
-    showTableDetail(r)
-    return
-  of "table.resize-column":
-    # PLAT-70 Part B (§5.2): the Event Log is the table whose columns resize.
-    resizeEventLogColumn(r, res.argument)
-    return
-  of "view.scroll-left", "view.scroll-right", "view.scroll-left-half",
-     "view.scroll-right-half", "view.scroll-to-line-start":
-    runGpuiViewOperation(r, res.operation)
-    return
-  of "help.keyboard-shortcuts":
-    showShortcutReference(r)
-    return
-  of "modal.return-to-normal":
-    # PLAT-70 Part C: `Escape` ends a committed search's browsing.
+    else: copyToClipboard(text, what))
+  # M73 (#840): §4.2 Source Navigation on the focused read-only editor — `j` /
+  # `k` (CUA's `Ctrl+Down` / `Ctrl+Up`) a line, `Ctrl+d` / `Ctrl+u` half the
+  # editor (CUA's `Alt+PageDown` / `Alt+PageUp` a page), `.` the pointer centred
+  # — the window only, the pointer and the caret stay.
+  window.onEach(["editor.scroll-line-down", "editor.scroll-line-up",
+                 "editor.scroll-half-page-down", "editor.scroll-half-page-up",
+                 "editor.scroll-page-down", "editor.scroll-page-up",
+                 "editor.center-on-pointer"], act do:
+    if not editorFocused() or not debugSourceShown():
+      return false
+    let rows = max(1, editorRowsOf(gGeom))
+    case c.name
+    of "editor.center-on-pointer": centreEditorOnPointer(r)
+    of "editor.scroll-line-down": scrollEditorLines(r, 1)
+    of "editor.scroll-line-up": scrollEditorLines(r, -1)
+    of "editor.scroll-half-page-down": scrollEditorLines(r, max(1, rows div 2))
+    of "editor.scroll-half-page-up": scrollEditorLines(r, -max(1, rows div 2))
+    of "editor.scroll-page-down": scrollEditorLines(r, rows)
+    else: scrollEditorLines(r, -rows))
+  # PLAT-70 Part B (Horizontal-Overflow.md §5.3, §5.2): the Event Log is the
+  # table whose columns resize.
+  window.bindOp("list.show-detail", act(showTableDetail(r)))
+  window.bindOp("table.resize-column", act(resizeEventLogColumn(r, c.argument)))
+  window.onEach(["view.scroll-left", "view.scroll-right", "view.scroll-left-half",
+                 "view.scroll-right-half", "view.scroll-to-line-start"],
+                act(runGpuiViewOperation(r, c.name)))
+  window.bindOp("help.keyboard-shortcuts", act(showShortcutReference(r)))
+  # The desktop's `Ctrl+N` (CUA `session-tabs.new`): a new tab on the
+  # Welcome screen, as the strip's "+" opens one — the element table answers
+  # only the "+"'s press, so the key reaches it here.
+  window.bindOp("session-tabs.new", act do:
+    gHoverTabAdd = false
+    openWelcomeTab(r))
+  # PLAT-70 Part C: `Escape` ends a committed search's browsing.
+  window.bindOp("modal.return-to-normal", act do:
     gFindBrowsing = false
-    traceGesture("find browsing ended")
+    traceGesture("find browsing ended"))
+  # PLAT-70 Part C: the in-document find session (`find_vm`) — no longer the
+  # omnibar's `:grep`, which is Find in Files (§5).
+  window.onEach(FindOperations, act(runFindOperation(r, c.name, c.nowMs)))
+  # PLAT-57: with a pattern, the search; without, the pane and its field.
+  window.bindOp("search.find-in-files", act do:
+    if c.argument.len > 0: runGpuiFindInFiles(r, c.argument)
+    else: openFindInFiles(r))
+  # Build-Output-Pane.md §3.11: `Ctrl+Shift+B` — the build task picker.
+  window.bindOp("build.run", act(traceGesture(openGpuiBuildTaskPicker(r))))
+  # PLAT-55 (EMT-D22): the desktop's `aGotoNextError` / `aGotoPreviousError`.
+  window.onEach(["problems.next", "problems.previous"],
+                act(stepProblem(r, c.name == "problems.next")))
+  # PLAT-57 (§5.3): `F4` / `Shift+F4`, `Alt+G N` / `Alt+G P`.
+  window.onEach(["search.next-result", "search.previous-result"], act do:
+    stepSearchResult(r, (if c.name == "search.next-result": 1 else: -1)))
+  # `Alt+C` / `Alt+W` / `Alt+R` in Find in Files' field (the omnibox on `:grep`).
+  window.onEach(["search.toggle-case", "search.toggle-whole-word",
+                 "search.toggle-regex"], act do:
+    toggleSearchOption(r, searchOptionOf(c.name).option)
+    drawTopBar(r))
+  # A toolbar control's operation runs what its press has always run.
+  for control in TransportControls:
+    closureScope:
+      let (name, _) = splitOperation(operationOfClientAction(control.clientAction))
+      let id = control.id
+      if not window.holds(name):
+        window.bindOp(name, act(performControl(r, id)),
+                      proc(): Enablement =
+                        if gSession.isNil or gSession.session.debugControlsVM.isNil or
+                           not gSession.session.debugControlsVM.transportAvailable(id):
+                          operationDisabled("`" & name & "` is not available here")
+                        else: AlwaysEnabled)
+  hub.add window
+
+  # --- The desktop's action names, through the menu's routes ----------------
+  let actions = newOperationTable[ContextTarget, WindowDispatch]("menu-actions")
+  for (operation, _) in ClientActionOperations:
+    let (name, _) = splitOperation(operation)
+    if not actions.holds(name):
+      actions.bindOp(name, act do:
+        let action = clientActionOf(c.fullName)
+        if action.len == 0 or not gpuiMenuAvailability(action).enabled:
+          return false
+        runGpuiMenuAction(r, action))
+  hub.add actions
+
+proc runElementGesture(r: GpuiRenderer; gesture: string; pane: PaneKind;
+                       kind: ElementKind; target: ContextTarget;
+                       menu = ContextMenuModel(); x = 0; y = 0;
+                       scope = ""): bool =
+  ## **A PRESS ON AN ELEMENT, THROUGH THE ROUTER** (Input-Routing §5.1): its
+  ## operation is the pointer keymap's, performed by the operation tables. A
+  ## context click opens the element's `menu`. A modified press with no row of
+  ## its own is the plain gesture: a Ctrl+click on a row is still a click on it.
+  ## `scope` names the press's scope when it is not a pane's (`TopBarScope`).
+  let path = @[element(ekWindow, "window"),
+               pane(if scope.len > 0: scope else: $pane), element(kind, "")]
+  let facts = windowSessionFacts()
+  var res = gRouter.routePointer(facts, path, nmNormal, gesture)
+  if res.kind != erOperation and '+' in gesture:
+    res = gRouter.routePointer(facts, path, nmNormal,
+                               gesture[gesture.rfind('+') + 1 .. ^1])
+  if res.kind != erOperation or '.' notin res.operation:
+    return false
+  traceGesture("pointer " & gesture & " -> " & res.operation)
+  if res.operation == "context-menu.open":
+    if menu.entries.len == 0:
+      return false
+    openContextMenuAt(r, menu, x, y)
+    return true
+  if gOperations.isNil:
+    buildWindowOperationTables(r)
+  var ctx = WindowDispatch()
+  let answer = gOperations.invoke(
+    WindowCall(name: res.operation, argument: res.argument, target: target,
+               pointer: true), ctx)
+  case answer.kind
+  of oiRan: discard
+  of oiDisabled: traceGesture(answer.reason)
+  of oiAbsent:
+    traceGesture("`" & res.operation & "` (" & operationLabelOf(res.operation) &
+                 ") is not available in this window")
+  answer.kind != oiAbsent
+
+proc pressElement(r: GpuiRenderer; pane: PaneKind; kind: ElementKind;
+                  operation: string; target: ContextTarget;
+                  gesture = "Click"; x = 0; y = 0; scope = ""): bool =
+  ## **A PRESS ON AN ELEMENT THAT DECLARES ITS OPERATION** (Input-Routing §5.1):
+  ## the hit test found the element and what it is; a pointer row for the
+  ## press decides first (a user's `keybindings.json`, the base's), and
+  ## otherwise the element's own `operation` runs by name through the
+  ## operation tables — a transport button's step, a Shader Debug button's.
+  if runElementGesture(r, gesture, pane, kind, target, x = x, y = y,
+                       scope = scope):
+    return true
+  if operation.len == 0 or gesture.endsWith("RightClick") or
+     gesture.endsWith("MiddleClick"):
+    return false
+  traceGesture("press " & operation)
+  if gOperations.isNil:
+    buildWindowOperationTables(r)
+  var ctx = WindowDispatch()
+  let answer = gOperations.invoke(
+    WindowCall(name: operation, target: target, pointer: true), ctx)
+  case answer.kind
+  of oiRan: discard
+  of oiDisabled: traceGesture(answer.reason)
+  of oiAbsent:
+    traceGesture("`" & operation & "` (" & operationLabelOf(operation) &
+                 ") is not available in this window")
+  answer.kind != oiAbsent
+
+proc runWindowOperation(r: GpuiRenderer; res: EditingResolution; nowMs: int64) =
+  ## **GPUI'S DISPATCH** of a resolved operation — the terminal's
+  ## `runtime.runOperation`, this window's half: the editing vocabulary onto
+  ## the shown file's document, everything else through the operation tables.
+  ## An operation this window does not perform, or one disabled now, is INERT
+  ## AND SAYS SO (IR-6).
+  let call = WindowCall(name: res.operation, argument: res.argument,
+                        args: res.args, nowMs: nowMs)
+  traceGesture("operation " & call.fullName)
+  if '.' notin res.operation:
+    runDebugEditorOperation(r, res, nowMs)
     return
-  of "find.open", "find.open-backward", "find.open-symbol-at-caret",
-     "find.next", "find.previous", "find.close", "find.accept", "find.cancel",
-     "find.toggle-case", "find.toggle-whole-word", "find.yank-word",
-     "find.next-selection-match", "find.previous-selection-match":
-    # PLAT-70 Part C: the in-document find session (`find_vm`) — no longer
-    # the omnibar's `:grep`, which is Find in Files (§5).
-    runFindOperation(r, res.operation, nowMs)
-    return
-  of "search.find-in-files":
-    # PLAT-57: with a pattern, the search; without, the pane and its field.
-    if res.argument.len > 0: runGpuiFindInFiles(r, res.argument)
-    else: openFindInFiles(r)
-    return
-  of "build.run":
-    # Build-Output-Pane.md §3.11: `Ctrl+Shift+B` — the build task picker.
-    traceGesture(openGpuiBuildTaskPicker(r))
-    return
-  of "problems.next", "problems.previous":
-    # PLAT-55 (EMT-D22): the desktop's `aGotoNextError` /
-    # `aGotoPreviousError` — `F8` / `Shift+F8` in Edit mode, `Ctrl+Alt+N` /
-    # `Ctrl+Alt+P`.
-    stepProblem(r, res.operation == "problems.next")
-    return
-  of "search.next-result", "search.previous-result":
-    # PLAT-57 (§5.3): `F4` / `Shift+F4`, `Alt+G N` / `Alt+G P`.
-    stepSearchResult(r, (if res.operation == "search.next-result": 1 else: -1))
-    return
-  of "search.toggle-case", "search.toggle-whole-word", "search.toggle-regex":
-    # `Alt+C` / `Alt+W` / `Alt+R` in Find in Files' field (the omnibox on
-    # `:grep`).
-    toggleSearchOption(r, searchOptionOf(res.operation).option)
-    drawTopBar(r)
-    return
-  of "debugger.step-over", "debugger.step-into", "debugger.reverse-step-over",
-     "debugger.reverse-step-into":
-    # PLAT-60: by instruction from the focused listing, where offered.
-    if lowLevelStep(r, res.operation):
-      return
-  else: discard
-  let action = clientActionOf(op)
-  if action.len > 0 and gpuiMenuAvailability(action).enabled:
-    runGpuiMenuAction(r, action)
-    return
-  traceGesture("`" & op & "` (" & operationLabelOf(res.operation) &
-               ") is not available in this window")
+  if gOperations.isNil:
+    buildWindowOperationTables(r)
+  var ctx = WindowDispatch()
+  let answer = gOperations.invoke(call, ctx)
+  case answer.kind
+  of oiRan: discard
+  of oiDisabled: traceGesture(answer.reason)
+  of oiAbsent:
+    traceGesture("`" & call.fullName & "` (" & operationLabelOf(res.operation) &
+                 ") is not available in this window")
 
 func decodePercent(text: string): string =
   ## `%XX` (two hex digits) → that byte; anything else as it is. Only the
@@ -10653,12 +15185,14 @@ func decodePercent(text: string): string =
 const EditWindowRoutedOperations = ["search.find-in-files",
   "search.next-result", "search.previous-result",
   "build.run", "problems.next", "problems.previous",
-  "palette.quick-open-file", "palette.open-commands"]
+  "palette.quick-open-file", "palette.open-commands",
+  ToggleWordWrapOperation, ToggleRenderWhitespaceOperation]
   ## The window operations an Edit window's keys run through the router
   ## rather than typing into the document: Find in Files' (it searches the
   ## project in Edit mode, Find-And-Incremental-Search.md §5.1); the build
   ## task picker, `F8` / `Shift+F8` and the omnibox's own keys
-  ## (Build-Output-Pane.md §3.9, §3.11, §3.12).
+  ## (Build-Output-Pane.md §3.9, §3.11, §3.12); and `Alt+Z`'s soft word wrap,
+  ## which is the editor PANE's (its rows), not the document's.
 
 proc editWindowRoutesKey(key: string; mods: seq[string]): bool =
   ## An Edit window's key that the window router takes instead of the
@@ -10667,19 +15201,67 @@ proc editWindowRoutesKey(key: string; mods: seq[string]): bool =
   if openArm.isNil:
     return false
   var r: GpuiRenderer
+  # A text shown over the window (About CodeTracer, a `:plugins` report) owns
+  # every key here as it does in a replay window (`handleTopKey`): `Esc`,
+  # `Enter` or `q` close it and the arrows scroll it. Without this the editor
+  # under it took the keys and the text could only be dismissed by a press.
+  if gContent.open:
+    discard handleTopKey(r, key, mods)
+    return true
   if not gOmnibar.isNil and gOmnibar.isOpen:
+    routeWindowKey(r, key, mods)
+    return true
+  # OQ-F7: the open find widget's field takes every key (typing, its
+  # toggles, `Enter`, `Escape`), as in a replay window.
+  if gFind.open and gFind.owner == "editor:" & openArm.path:
     routeWindowKey(r, key, mods)
     return true
   let name = canonicalKeyOfGpui(key, mods)
   if name.len == 0:
     return false
+  syncOverlayLayers()
+  var probe = gRouter
+  let mode = if gFindBrowsing: nmSearch else: nmNormal
+  let res = probe.route(windowSessionFacts(), windowScopePath(), mode,
+                        name, int64(epochTime() * 1000))
+  if res.kind == erOperation and (res.operation in EditWindowRoutedOperations or
+     res.operation.startsWith("find.") or
+     (gFindBrowsing and res.operation == "modal.return-to-normal")):
+    routeWindowKey(r, key, mods)
+    return true
+  # A committed search's browsing ends at the first key that is not one of
+  # its own (the terminal's SEARCH mode leaves on any other key too).
+  gFindBrowsing = false
+  false
+
+proc editDismissalRoutes(key: string; mods: seq[string];
+                         operation: string): bool =
+  ## An Edit window's key on a transient surface — an open right-click menu
+  ## (`context-menu.close`), a layout gesture in flight
+  ## (`layout.cancel-drag`): when the router, with that surface's layer
+  ## pushed (`syncOverlayLayers`), resolves the key to the surface's
+  ## dismissal `operation`, the key runs through the router and is taken
+  ## (Input-Routing-And-Keymaps §6). So `Esc` closes it, and so does the key
+  ## a user bound the operation to in `keybindings.json`, as in a replay
+  ## window. Any other key is the caller's.
+  if openArm.isNil:
+    return false
+  let live = case operation
+             of "context-menu.close": gCtxMenu.open
+             of "layout.cancel-drag": gGestures.active or gGestures.revealing
+             else: false
+  let name = canonicalKeyOfGpui(key, mods)
+  if not live or name.len == 0:
+    return false
+  syncOverlayLayers()
   var probe = gRouter
   let res = probe.route(windowSessionFacts(), windowScopePath(), nmNormal,
                         name, int64(epochTime() * 1000))
-  if res.kind == erOperation and res.operation in EditWindowRoutedOperations:
-    routeWindowKey(r, key, mods)
-    return true
-  false
+  if res.kind != erOperation or res.operation != operation:
+    return false
+  var r: GpuiRenderer
+  routeWindowKey(r, key, mods)
+  true
 
 proc editKeyInert(name: string): bool =
   ## An EDIT window's key, asked of the shared router without effect (its
@@ -10723,13 +15305,43 @@ proc probeWindowKey(key: string; mods: seq[string]): string =
   canonicalKeyOfGpui(key, mods) & " at " & $windowScopePath() & " -> " &
     describeResolution(res)
 
+proc pluginHostModalOpen(): bool =
+  ## §11.7.3: the window's own modal surfaces, every one of which ranks above
+  ## every plugin layer: the omnibar, a text shown over the window, the
+  ## program menu, the right-click menu and the find bar.
+  (not gOmnibar.isNil and gOmnibar.isOpen) or gContent.open or
+    (not gMenu.isNil and gMenu.isOpen) or gCtxMenu.open or gFind.open
+
 proc routeWindowKey(r: GpuiRenderer; key: string; mods: seq[string]) =
   ## One GPUI keystroke through the shared router: decoded to its canonical
   ## name (`canonicalKeyOfGpui`, GPUI's one decoder), resolved for THIS
   ## window's scope path and facts, and run (§6.1 step 5).
+  # A capture's sentinel (`CODETRACER_GPUI_PROBE_SENTINEL`) ends the loop
+  # whatever the key does here, as it does in an Edit window (`editKey`), so a
+  # replay window's capture can tell "the typist finished" from the backstop.
+  let sentinel = probeSentinel.len > 0 and key == probeSentinel
+  defer:
+    if sentinel: gpui_quit()
   let name = canonicalKeyOfGpui(key, mods)
   if name.len == 0:
     return
+  # Input-Routing-And-Keymaps §6: `Escape` on a transient surface — a docked
+  # pane revealed over the window (Ctrl+O, a label's hover), a layout gesture
+  # in flight — closes it BEFORE the key is routed; it never reaches the
+  # focused editor (whose Vim layer would take it as "back to normal mode"
+  # and leave the revealed pane standing).
+  # The router decides which key that is, with the gesture's layer pushed
+  # (`syncOverlayLayers`): `Esc`, or the key the user bound
+  # `layout.cancel-drag` to, as in an Edit window (`editDismissalRoutes`).
+  if gGestures.active or gGestures.revealing:
+    syncOverlayLayers()
+    var probe = gRouter
+    let res = probe.route(windowSessionFacts(), windowScopePath(), nmNormal,
+                          name, int64(epochTime() * 1000))
+    if res.kind == erOperation and res.operation == "layout.cancel-drag" and
+       cancelWindowGesture():
+      traceGesture("dismissed by " & name)
+      return
   let nowMs = int64(epochTime() * 1000)
   # The user's file changed since it loaded: the key resolves under the new
   # rows (the window's loop has no frame hook of its own to poll from).
@@ -10737,10 +15349,39 @@ proc routeWindowKey(r: GpuiRenderer; key: string; mods: seq[string]) =
   if editorFocused():
     discard debugDocumentFor(editorPath(), gEditorSurface.executionLine)
   syncOverlayLayers()
+  # EXTENSIBILITY-MODEL §11.7: THE PLUGINS, DECIDED FROM WHAT THEY PUSHED, in
+  # this turn. Their layers rank below every host modal (the supervisor asks
+  # `pluginHostModalOpen`); the plugin pass is consulted only when the user's
+  # own layer has no row for the key (user, then plugins, then the base). A
+  # key routed to a plugin is consumed here; one it never answers is dropped
+  # and the status bar says so (`pumpPluginsWindow`).
+  if not gPlugins.isNil and not gPluginRecoveryKey:
+    var userBound = false
+    for b in gRouter.user.rows:
+      if b.chords.len == 1 and b.chords[0] == name:
+        userBound = true
+    if gPlugins.routePluginKey(name, userBound):
+      traceGesture("plugin key " & name)
+      drawTopBar(r)
+      return
+  # §11.4.4: A FOCUSED PLUGIN PANE'S VIEW takes the keys its vocabulary entry
+  # reads (a list's arrows and Enter, a checkbox's Space): the entry's own key
+  # handling runs on the tree the plugin pushed and the plugin is sent the
+  # `view-event`; its answer is a new tree, drawn when it arrives. Every other
+  # key is the window's. Not while a window-owned surface takes the keys.
+  if not gPluginPanes.isNil and not gOmnibar.isOpen and not gContent.open and
+     not gCtxMenu.open and gPluginPanes.routePaneKey(gFocusPane, name):
+    traceGesture("plugin view key " & name & " on " & gFocusPane)
+    return
   let path = windowScopePath()
   traceGesture("key " & name & " at " & $path)
   let mode = if gFindBrowsing and not gFind.open: nmSearch else: nmNormal
   let res = gRouter.route(windowSessionFacts(), path, mode, name, nowMs)
+  # Layout-Gestures §5.3: a key the arrange mode's layers do not bind ends
+  # the mode, and is the resolution it already is.
+  if gArrange.isOpen and res.kind != erPending and
+     not isArrangeLayer(res.layer):
+    arrangeEvent(r, aeUnboundKey)
   # An inert note says what the LAST key did; the next one the router
   # answers takes it away (a note `sayStatus` wrote for anything else stays).
   let hadNote = gInertNoteShown
@@ -10767,26 +15408,50 @@ proc routeWindowKey(r: GpuiRenderer; key: string; mods: seq[string]) =
     if gOmnibar.isOpen:
       gOmnibar.typeText(res.character)
       drawTopBar(r)
+    elif shownFieldFocused():
+      # CTF-M13: typed into the session tab's field that has the keys.
+      let shown = shownAgentSession()
+      if gSessionComposers.typeIntoField(shown.source, shown.id, res.character):
+        discard drawArrangement(r)
     elif gFind.open and editorFocused():
       findTyped(r, res.character)
     elif editorFocused():
       runDebugEditorOperation(r, res, nowMs)
   of erOperation:
+    # CTF-M13: `a` in the activity gives the composer's field the keys.
+    if res.operation == SessionComposerFocusOperation:
+      let shown = shownAgentSession()
+      if shown.id.len > 0:
+        gSessionComposers.focusInstruction(shown.source, shown.id)
+        traceGesture("agent harbor composer focus")
+        discard drawArrangement(r)
+        return
+    # CTF-M3: an operation of the shown session's activity runs on it.
+    if not gAgentHarbor.isNil and
+       gAgentHarbor.runActivityKey(gWelcomeTabs, res):
+      traceGesture("agent harbor activity " & res.operation)
+      discard drawArrangement(r)
+      return
     runWindowOperation(r, res, nowMs)
 
 proc refreshStateOrigins() =
   ## PLAT-51: the value-origin chains open in the Variables pane, read at
-  ## THIS stop (an origin is the current value's), one line per hop.
+  ## THIS stop (an origin is the current value's), one row per hop. PLAT-70
+  ## Part E: a cursor on a hop the chain no longer has goes to its last hop,
+  ## or to the variable.
   if gSession.isNil or gSession.session.stateVM.isNil:
     return
   let vm = gSession.session.stateVM
-  var lines = initTable[string, seq[string]]()
-  for path in vm.originLines.val.keys:
+  var hops = initTable[string, seq[OriginHopRow]]()
+  for path in vm.originHops.val.keys:
     try:
-      lines[path] = gSession.loadValueOrigin(path).originHopLines
+      hops[path] = gSession.loadValueOrigin(path).originHopRows
     except CatchableError:
-      lines[path] = @[]
-  vm.originLines.val = lines
+      hops[path] = @[]
+  vm.originHops.val = hops
+  if vm.selectedHop.val >= 0:
+    vm.selectedHop.val = min(vm.selectedHop.val,
+                             hops.getOrDefault(vm.selectedPath.val).len - 1)
 
 proc historyPathAt(ticks: uint64): string =
   ## The variable whose open history holds an entry at `ticks`.
@@ -10798,6 +15463,13 @@ proc historyPathAt(ticks: uint64): string =
       if uint64(max(0'i64, e.locationTicks)) == ticks:
         return path
   ""
+
+func gestureOfClick(c: GPaneClick): string =
+  ## A press as the pointer keymap names it, modifiers and all.
+  pointerGesture((case c.button
+                  of gbMiddle: prMiddle
+                  of gbRight: prSecondary
+                  of gbLeft: prPrimary), c.ctrl, false, c.alt)
 
 proc onPaneClick(c: GPaneClick) =
   ## PLAT-50: a press on a row of a pane (`window_clicks`), as the desktop's
@@ -10815,13 +15487,19 @@ proc onPaneClick(c: GPaneClick) =
      unpinButtonRect().contains(c.x, c.y):
     return
   # K19: an Edit window has no session, and its Files tree is its own.
-  if gSession.isNil and c.part != gcpFileNode:
+  if gSession.isNil and c.part notin {gcpFileNode, gcpGutter, gcpCode}:
     return
   # PLAT-70 Part B: a press on a `…` or a column separator is the table's
   # gesture; GPUI hands the row under it the press first, and the row must
   # not jump the debugger or reorder the log for it.
   if c.button == gbLeft and tableGestureAt(c.x, c.y):
     traceGesture("pane click " & $c.part & " left to the table gesture")
+    return
+  # Likewise a press on a list's scrubber track: the VCS pane's rows run
+  # under its inset track, and the row took the press the track's jump
+  # wanted (the root listener's `pressListScrubber`, which follows).
+  if c.button == gbLeft and listScrubberAt(c.x, c.y):
+    traceGesture("pane click " & $c.part & " left to the list scrubber")
     return
   traceGesture("pane click " & $c.part & " " & c.key & " #" & $c.index &
                " line " & $c.line & " " & $c.button &
@@ -10835,108 +15513,81 @@ proc onPaneClick(c: GPaneClick) =
     let e = fileEntryOf(vm, c.key)
     if e.text.len == 0:
       return
-    if c.button == gbRight:
-      openContextMenuAt(r, vm.fileTreeContextMenuOf(e.path), c.x, c.y)
+    runElementGesture(r, gestureOfClick(c), paneFileTree, ekRow,
+                      ContextTarget(pane: paneFileTree, path: e.path, text: c.key),
+                      menu = vm.fileTreeContextMenuOf(e.path), x = c.x, y = c.y)
+    return
+  if gSession.isNil:
+    # An Edit window: its gutter and text are the shared pointer model's, with
+    # the window's own points (Editor-Pane.md MC.5).
+    if openArm.isNil or c.part notin {gcpGutter, gcpCode}:
       return
-    if c.button != gbLeft:
-      return
-    if e.isFolder:
-      vm.toggleExpanded(e.path)
-      redrawPaneOf(r, paneFileTree)
-    elif not openArm.isNil:
-      discard openEditFile(e.path)
-    else:
-      openTreeFile(r, e.path)
+    let path = editorPath()
+    let action = pressEditorAt(r, c, path, c.part == gcpGutter)
+    case action.effect
+    of pfToggleBreakpoint: openArm.togglePoint(c.line)
+    of pfSetBreakpointEnabled: openArm.setPointEnabled(c.line)
+    else: return
+    redrawAfterPointer(r, path)
     return
   let session = gSession.session
   case c.part
   of gcpNone, gcpFileNode: discard
   of gcpEventRow:
     # K24 / K25.
-    let rows = session.eventLogVM.eventRows.val
-    if c.index < 0 or c.index >= rows.len.int64:
-      return
-    let row = rows[c.index.int]
-    if c.button == gbRight:
-      showContent(r, "event #" & $row.eventIndex & " at tick " &
-                       $row.rrTicks, row.value)
-    elif c.button == gbLeft:
-      try:
-        gSession.eventJump(toEventLogEntry(row))
-      except CatchableError as e:
-        traceGesture("event jump failed: " & e.msg)
-        return
-      afterMove(r)
+    runElementGesture(r, gestureOfClick(c), paneEventLog, ekRow,
+                      ContextTarget(pane: paneEventLog, index: c.index))
   of gcpEventHeader:
     # K26: the column's header orders the log by it, again to reverse.
-    if c.button != gbLeft or session.eventLogVM.isNil:
-      return
-    let shown = session.eventLogVM.columns.val.visibleColumns
-    if c.index < 0 or c.index >= shown.len:
-      return
-    orderEventLog(r, session.eventLogVM.order.clickedHeader(shown[c.index]))
+    runElementGesture(r, gestureOfClick(c), paneEventLog, ekHeader,
+                      ContextTarget(pane: paneEventLog, index: c.index))
   of gcpVariable:
     # K27 / K28.
-    if c.button == gbRight:
-      openContextMenuAt(r, variablesContextMenu(c.key), c.x, c.y)
-    elif c.button == gbLeft:
-      # PLAT-70 Part B: the pressed variable is the pane's row — the one
-      # `list.show-detail` and `list.copy` act on.
-      session.stateVM.selectPath(c.key)
-      session.stateVM.toggleExpand(c.key)
-      redrawPaneOf(r, paneState)
-  of gcpGutter:
-    # K10 / K11.
+    runElementGesture(r, gestureOfClick(c), paneState, ekRow,
+                      ContextTarget(pane: paneState, path: c.key),
+                      menu = variablesContextMenu(c.key), x = c.x, y = c.y)
+  of gcpGutter, gcpCode:
+    # K10 - K15, K47 and the multi-click rows: the shared pointer model
+    # (Editor-Pane.md § Mouse Gestures, MC.1 - MC.7).
     let path = editorPath()
-    if c.button == gbLeft:
+    let onGutter = c.part == gcpGutter
+    let action = pressEditorAt(r, c, path, onGutter)
+    let column = if onGutter: 1 else: editorColumnAt(c.x)
+    case action.effect
+    of pfNone, pfSelected:
+      discard
+    of pfToggleBreakpoint:
       discard gSession.toggleBreakpoint(path, c.line)
       if gViewedFile.len > 0: showViewedFile(r) else: refreshReplayWindow(r)
-    elif c.button == gbRight:
+    of pfSetBreakpointEnabled:
       let mark = lineMarkOf(path, c.line)
-      if mark in {emBreakpoint, emBreakpointDisabled}:
+      if mark in {emBreakpoint, emBreakpointDisabled, emBreakpointTracepoint}:
         discard gSession.setBreakpointEnabled(path, c.line,
                                               mark == emBreakpointDisabled)
         if gViewedFile.len > 0: showViewedFile(r)
         else: refreshReplayWindow(r)
-  of gcpCode:
-    # K12-K15.
-    let path = editorPath()
-    let column = editorColumnAt(c.x)
-    if (c.button == gbLeft and not c.ctrl and not c.alt) or c.button == gbRight:
-      # K47 (PLAT-51): a press on the text PLACES THE CARET there, as
-      # Monaco's does in a read-only model (a right press too, before its
-      # menu opens) — and the editor has the focus.
-      if gFocusPane != $paneEditor:
-        focusWindowPane(r, $paneEditor)
-      placeCaret(r, path, c.line, column)
-      # PLAT-68: a held left press SELECTS as the pointer moves.
-      gTextDrag = c.button == gbLeft
-    if c.button == gbRight:
-      openContextMenuAt(r, editorMenuAt(path, c.line, column), c.x, c.y)
-    elif c.button == gbLeft and c.ctrl and c.alt:
-      # K15: Ctrl+Alt+click on a function's name.
+    of pfContextMenu:
+      let menu = editorMenuAt(path, c.line, column)
+      if menu.entries.len > 0:
+        openContextMenuAt(r, menu, c.x, c.y)
+    of pfCallJump:
       let (token, err) = callTokenAt(lineTextOf(path, c.line), column,
                                      rust = path.endsWith(".rs"))
-      if token.len == 0:
-        traceGesture(if err.len > 0: err & " on line " & $c.line & "."
-                     else: NoWordSelected)
-        return
       try:
-        gSession.sourceCallJump(path, c.line, token, "smart")
+        if token.len > 0:
+          gSession.sourceCallJump(path, c.line, token, "smart")
+        elif c.button == gbMiddle:
+          gSession.sourceLineJump(path, c.line, "smart")
+        else:
+          traceGesture(if err.len > 0: err & " on line " & $c.line & "."
+                       else: NoWordSelected)
+          return
       except CatchableError as e:
         traceGesture("call jump failed: " & e.msg)
         refreshReplayWindow(r)
         return
       afterMove(r)
-    elif c.button == gbLeft and c.alt:
-      # K14: Alt+click — a breakpoint anchored at the column, clamped to the
-      # line (`column_click_resolver`).
-      let width = max(1, lineTextOf(path, c.line).runeLen)
-      let col = max(1, min(column, width))
-      if gSession.setColumnBreakpoint(path, c.line, col):
-        traceGesture("column breakpoint " & $c.line & ":" & $col)
-      if gViewedFile.len > 0: showViewedFile(r) else: refreshReplayWindow(r)
-    elif c.button == gbMiddle or (c.button == gbLeft and c.ctrl):
+    of pfLineJump:
       try:
         gSession.sourceLineJump(path, c.line, "smart")
       except CatchableError as e:
@@ -10957,15 +15608,17 @@ proc onPaneClick(c: GPaneClick) =
                                                 v.value, lineValuesOf(row)),
                         c.x, c.y)
     elif c.button == gbLeft and c.ctrl:
-      gSession.addToScratchpad(v.name, v.value)
-      traceGesture("scratchpad " &
-                   $session.scratchpadVM.entries.val.len & " value(s)")
-      redrawPaneOf(r, paneScratchpad)
+      # K36: Ctrl+click on a value is a pointer row (`scratchpad.add-value`).
+      discard pressElement(r, paneEditor, ekValue, "",
+                           ContextTarget(pane: paneEditor, expression: v.name,
+                                         text: v.value),
+                           gestureOfClick(c), c.x, c.y)
     elif c.button == gbLeft:
       traceGesture(v.name & " = " & v.value & " is the value at this step")
   of gcpCallRow:
     # K22 (K20 / K21 are `clickCalltrace`'s, by the rows' fixed pitch).
     if c.button != gbRight:
+      gPressGesture = gestureOfClick(c)
       return
     let store = session.store
     let local = c.index - store.calltrace.startLineIndex.val
@@ -10973,8 +15626,11 @@ proc onPaneClick(c: GPaneClick) =
     if local < 0 or local >= lines.len.int64:
       return
     let line = lines[local.int]
-    openContextMenuAt(r, callTraceContextMenu(c.index, line.hasChildren,
-                                              line.isExpanded), c.x, c.y)
+    runElementGesture(r, gestureOfClick(c), paneCalltrace, ekRow,
+                      ContextTarget(pane: paneCalltrace, index: c.index),
+                      menu = callTraceContextMenu(line,
+                        store.calltrace.args.val.getOrDefault(line.callKey)),
+                      x = c.x, y = c.y)
   of gcpCallArg:
     # K23: an argument's menu (a left press is the row's, `clickCalltrace`).
     if c.button != gbRight:
@@ -10989,7 +15645,7 @@ proc onPaneClick(c: GPaneClick) =
       return
     for k in PaneKind:
       if $k == c.key:
-        openContextMenuAt(r, tabContextMenu(k, gMaximised.isSome), c.x, c.y)
+        openContextMenuAt(r, tabContextMenu(k, layoutZoomed()), c.x, c.y)
   of gcpStateControl:
     # PLAT-51: a Variables row's value controls — the history button (K40),
     # the origin badge (K41), a watch's remove control.
@@ -11000,16 +15656,43 @@ proc onPaneClick(c: GPaneClick) =
       return
     let kind = c.key[0 ..< sep]
     let arg = c.key[sep + 1 .. ^1]
+    # K40 / K41 / K29: each control is a button carrying its operation.
     case kind
-    of "history": showValueHistory(r, arg)
-    of "origin": showValueOrigin(r, arg)
+    of "history":
+      discard pressElement(r, paneState, ekButton, "variables.value-history",
+                           ContextTarget(pane: paneState, path: arg),
+                           gestureOfClick(c), c.x, c.y)
+    of "origin":
+      discard pressElement(r, paneState, ekButton, "variables.value-origin",
+                           ContextTarget(pane: paneState, path: arg),
+                           gestureOfClick(c), c.x, c.y)
     of "unwatch": discard runWatchCommand(r, ":unwatch " & arg)
     of "hide-other-process-watches":
-      # Variable-State-Pane.md § Decisions, 2026-10-24.
-      if not gSession.isNil and not gSession.session.stateVM.isNil:
-        gSession.session.stateVM.setHideOtherProcessWatches(arg == "on")
-        redrawPaneOf(r, paneState)
+      discard pressElement(r, paneState, ekButton,
+                           "variables.hide-other-process-watches",
+                           ContextTarget(pane: paneState, text: arg),
+                           gestureOfClick(c), c.x, c.y)
     else: discard
+  of gcpOriginHop:
+    # A hop is a navigation row: a click does what `Enter` on it does
+    # (`state_pane_keys.stateRowClick`), and leaves the cursor on it.
+    if c.button != gbLeft or gSession.isNil or
+       gSession.session.stateVM.isNil:
+      return
+    let split = c.key.find('#')
+    if split <= 0:
+      return
+    var hop = -1
+    try: hop = parseInt(c.key[0 ..< split])
+    except ValueError: return
+    let vm = gSession.session.stateVM
+    let rows = stateKeyRowsOf(vm)
+    let effect = stateRowClick(rows, StateCursor(path: c.key[split + 1 .. ^1],
+                                                 hop: hop))
+    if effect.kind == skeSeek:
+      vm.selectPath(effect.cursor.path)
+      vm.selectedHop.val = effect.cursor.hop
+    discard applyStateEffect(r, vm, rows, effect, "list.activate")
   of gcpHistoryEntry:
     # PLAT-51: a value-history row is a NAVIGATION ROW — a click goes to the
     # moment its value was recorded; its menu is the desktop's history-row
@@ -11045,44 +15728,75 @@ proc onPaneClick(c: GPaneClick) =
     # K31: the desktop's click selects the point.
     if c.button != gbLeft or session.pointListVM.isNil:
       return
-    session.pointListVM.selectPoint(some(int(c.index)))
-    traceGesture("point selected #" & $c.index)
-    redrawPaneOf(r, panePointList)
+    discard pressElement(r, panePointList, ekRow, "",
+                         ContextTarget(pane: panePointList, index: c.index),
+                         gestureOfClick(c), c.x, c.y)
   of gcpScratchClose:
     # K33: a pinned value's close button.
     if c.button != gbLeft or session.scratchpadVM.isNil:
       return
-    session.scratchpadVM.removeValue(int(c.index))
-    traceGesture("scratchpad " &
-                 $session.scratchpadVM.entries.val.len & " value(s)")
-    redrawPaneOf(r, paneScratchpad)
+    discard pressElement(r, paneScratchpad, ekButton, "scratchpad.remove",
+                         ContextTarget(pane: paneScratchpad, index: c.index),
+                         gestureOfClick(c), c.x, c.y)
   of gcpPosition:
     # K37: the footer's location — the current file's path copied, as the
     # desktop's copy control copies it (measured: the path, no line).
     if c.button == gbLeft:
-      copyToClipboard(gSession.getCurrentFile(), "the path")
+      discard pressElement(r, paneEditor, ekButton, "status.copy-path",
+                           ContextTarget(), gestureOfClick(c), c.x, c.y)
   of gcpVcsFile:
     if c.button == gbLeft:
-      openVcsDiff(r, c.key)
+      discard pressElement(r, paneVcs, ekRow, "",
+                           ContextTarget(pane: paneVcs, text: c.key),
+                           gestureOfClick(c), c.x, c.y)
   of gcpVcsCommit:
     if c.button == gbLeft and c.key.startsWith("commit-"):
-      try: toggleVcsCommit(r, parseInt(c.key["commit-".len .. ^1]))
+      try:
+        discard pressElement(r, paneVcs, ekToggle, "",
+                             ContextTarget(pane: paneVcs,
+                               index: int64(parseInt(c.key["commit-".len .. ^1]))),
+                             gestureOfClick(c), c.x, c.y)
       except ValueError: discard
+  of gcpPluginNode:
+    # §11.4.4: a press on a plugin pane's row or control focuses the pane and
+    # activates the node, as its Enter would; the plugin is sent the
+    # `view-event` and its answer is drawn when it arrives.
+    if c.button != gbLeft or gPluginPanes.isNil:
+      return
+    focusWindowPane(r, c.key)
+    if gPluginPanes.routePaneClick(c.key, c.node, int(c.index)):
+      traceGesture("plugin view click " & c.node & "#" & $c.index & " on " & c.key)
 
 proc wireClicks(r: GpuiRenderer) =
   ## Give every row the window draws its click listeners (`window_clicks`).
   # The whole window: the panes (`gContainer`) and the footer, whose
   # location is a click target too (K37).
-  if not gRoot.isNil:
-    discard wireWindowClicks(r, gRoot, addr gPressDedupe, onPaneClick)
-  elif not gContainer.isNil:
-    discard wireWindowClicks(r, gContainer, addr gPressDedupe, onPaneClick)
+  let root = if not gRoot.isNil: gRoot else: gContainer
+  if root.isNil:
+    return
+  # The tree is read once for both walks (`snapshotTree`): they run after
+  # every redraw, a divider's live drag redraws on every motion, and reading
+  # it element by element cost that drag about 50 ms a motion.
+  var nodes = snapshotTree(root)
+  discard wireWindowClicks(r, nodes, addr gPressDedupe, onPaneClick)
+  stampPointerShapes(r, nodes)
 
 proc handlePopoverPress(r: GpuiRenderer; kind: GpuiEventKind;
                         x, y: int): bool =
   ## PLAT-50: an open right-click menu or event content owns a press: on an
   ## enabled entry (left button) it runs it; anywhere else in the menu,
   ## nothing; outside, the menu closes. The content closes on any press.
+  ## CTF-M7 4b: the inbox popover leaves a press inside it to its parts and
+  ## closes on one outside it (the bell's own press toggles it).
+  if gInboxPopoverOpen:
+    let rect = gTopLayout.inboxPopoverRect(pendingViewportWidth,
+                                           pendingViewportHeight)
+    if x >= rect.x and x < rect.x + rect.w and y >= rect.y and y < rect.y + rect.h:
+      return false
+    if gTopLayout.topBarHitAt(x, y).part != gtInboxBell:
+      gInboxPopoverOpen = false
+      drawTopBar(r)
+      return true
   if gCtxMenu.open:
     let rect = contextMenuRect(gCtxMenu, pendingViewportWidth,
                                pendingViewportHeight)
@@ -11100,6 +15814,11 @@ proc handlePopoverPress(r: GpuiRenderer; kind: GpuiEventKind;
     drawTopBar(r)
     return true
   if gContent.open:
+    if kind == gekContextMenu and gContentOpenedByPress:
+      # the same right-click's second event: the content stays
+      gContentOpenedByPress = false
+      return true
+    gContentOpenedByPress = false
     gContent = GContent()
     drawTopBar(r)
     return true
@@ -11113,7 +15832,7 @@ proc handlePopoverPress(r: GpuiRenderer; kind: GpuiEventKind;
 proc containerHeightPx(): int =
   ## The arrangement's container: the content height less the root's padding
   ## and the top band.
-  max(1, pendingViewportHeight - GpuiTopBandPx - FooterPx)
+  max(1, pendingViewportHeight - currentTopBandPx() - FooterPx)
 
 proc refitEditorRows(r: GpuiRenderer) =
   ## The editor holds as many source rows as its pane now shows
@@ -11246,7 +15965,8 @@ proc paintWindowChrome(root: GpuiElement) {.cdecl.} =
   let topSpacer = r.createElement("div")
   r.setAttribute(topSpacer, "data-ct-top-bar", "spacer")
   r.setStyle(topSpacer, "width", "100%")
-  r.setStyle(topSpacer, "height", $TopBarPx & "px")
+  r.setStyle(topSpacer, "height", $currentTopBandPx() & "px")
+  gTopSpacer = topSpacer
   r.setStyle(topSpacer, "flex-shrink", "0")
   r.appendChild(root, topSpacer)
 
@@ -11300,7 +16020,7 @@ proc paintWindowChrome(root: GpuiElement) {.cdecl.} =
       setFocusable(pane)
       discard focusElement(pane)
       probeTarget = pane
-      r.addEventListener(pane, "keydown", probeHandler(pane))
+      r.addEventListener(pane, "keydown", probeHandler(pane))  # ir1-gate: not a key: a probe's listener, into the router
     inc painted
 
   # PLAT-45 — THE WINDOW DRAWS THE ARRANGEMENT IT WAS GIVEN, and since
@@ -11322,6 +16042,11 @@ proc paintWindowChrome(root: GpuiElement) {.cdecl.} =
       # PLAT-58: the first session's requests counted, and the docked
       # REQUESTS pane opened when the recording serves any (RS-M4: once).
       discard pumpRequestsWindow(r)
+      # PLAT-59: the Visual Replay panes added when the recording carries
+      # graphics (its player started with the session, in `launch`).
+      if not visualVM().isNil:
+        syncVisualLayout(r)
+        discard drawArrangement(r)
   if not laidOut:
     # No document to follow (a refused projection draws its refusal as its
     # one leaf): the leaves tile one row, as they always have.
@@ -11338,7 +16063,7 @@ proc paintWindowChrome(root: GpuiElement) {.cdecl.} =
           setFocusable(first)
           discard focusElement(first)
           probeTarget = first
-          r.addEventListener(first, "keydown", probeHandler(first))
+          r.addEventListener(first, "keydown", probeHandler(first))  # ir1-gate: not a key: a probe's listener, into the router
         break
 
   # PLAT-44 — THE EDITOR TAKES KEYS. Attached here for the probe's reason:
@@ -11434,12 +16159,24 @@ proc writeFrameReport(path: string; loadStart, loadEnd: string;
                       elapsedMs: int; deadlineMs: uint32): bool =
   ## PLAT-42. The frame-timing record, read out of the shim after the loop.
   var frames, latencies: seq[int64] = @[]
-  for i in 0'u64 ..< gpui_frame_count(): frames.add int64(gpui_frame_ns(i))
+  # Each frame's work, as the shim counted it: shadow nodes the plan build
+  # visited, plans rebuilt, GPUI elements built, and cached subtrees reused
+  # and rendered. A frame that redraws one changed row should count that
+  # row's path, not the window.
+  var work = newJArray()
+  for i in 0'u64 ..< gpui_frame_count():
+    frames.add int64(gpui_frame_ns(i))
+    var counts: array[5, uint64]
+    if gpui_frame_work(i, addr counts) == 1:
+      work.add %*{"nodesVisited": counts[0], "plansRebuilt": counts[1],
+                  "elementsBuilt": counts[2], "subtreesReused": counts[3],
+                  "subtreesRendered": counts[4]}
   for i in 0'u64 ..< gpui_key_latency_count():
     latencies.add int64(gpui_key_latency_ns(i))
   var doc = %*{
     "record": "plat42-frame-budget",
     "renderPathNs": frames,
+    "frameWork": work,
     "keyToFrameNs": latencies,
     "loadAverageStart": loadStart,
     "loadAverageEnd": loadEnd,
@@ -11449,6 +16186,14 @@ proc writeFrameReport(path: string; loadStart, loadEnd: string;
                        elapsedMs >= int(deadlineMs) - 500,
   }
   doc["keyHandlerMs"] = %handlerMs
+  # The front-end's side of each step: the redraw after the debugger moved,
+  # and what the panes' pools kept (`element_reuse`). `fullRedraw` names the
+  # control (`CODETRACER_GPUI_FULL_REDRAW`).
+  doc["fullRedraw"] = %fullRedraw
+  var refreshes = newJArray()
+  for c in gRefreshCosts:
+    refreshes.add %*{"ms": c.ms, "reused": c.reused, "built": c.built}
+  doc["refreshes"] = refreshes
   if not openArm.isNil:
     doc["documentLines"] = %openArm.doc.state.doc.countLines
     doc["keysApplied"] = %openArm.keys
@@ -11468,20 +16213,13 @@ proc writeFrameReport(path: string; loadStart, loadEnd: string;
 
 proc centreOf(r: PxRect): (int, int) = (r.x + r.w div 2, r.y + r.h div 2)
 
-proc removeMarkFiles() =
-  ## The debugger controls' SVG files (`markSvgPath`) live in a directory of
-  ## this process's own; it goes when the window does, so a run leaves
-  ## nothing behind in the temporary directory.
-  if gIconDir.len > 0:
-    try: removeDir(gIconDir)
-    except OSError: discard
-    gIconDir = ""
-
-proc runWindowOp(r: GpuiRenderer; op: string): string =
+proc runWindowOp(r: GpuiRenderer; op: string; release = true): string =
   ## One `--window-ops` event, through the window's own handlers
   ## (`windowPointer`, `windowKey`). A named target is aimed from the
   ## geometry the window drew — the same aim a user's pointer takes. Answers
-  ## "" or why the event could not be aimed.
+  ## "" or why the event could not be aimed. `release = false` leaves a
+  ## `click:` on the editor's text HELD, the button still down, for an op
+  ## (`select:`) that goes on to move and release the pointer itself.
   let parts = op.split(':')
   proc at(i: int): int = parseInt(parts[i])
   proc pressAt(x, y: int) =
@@ -11596,13 +16334,123 @@ proc runWindowOp(r: GpuiRenderer; op: string): string =
           windowPointer(r, gekPointerUp, scrubX(b), y)
       of "key":
         gTerminal.focused = true
-        if not terminalKey(r, parts[2]):
+        let key = parts[2].toLowerAscii
+        let res = probeWindowResolution(key, @[])
+        if res.kind != erOperation or
+           res.layer != "base:" & PaneTablePrefix & $paneTerminalOutput:
           return "the terminal output pane does not take '" & parts[2] & "'"
+        routeWindowKey(r, key, @[])
       of "wheel":
         let (cx, cy) = centreOf(body)
         windowPointer(r, gekWheel, cx, cy, -float(at(2) * TerminalRowPx))
       else:
         return "unknown terminal event '" & parts[1] & "'"
+    of "visual":
+      # PLAT-59: the Visual Replay panes, aimed from the geometry they were
+      # drawn with (`visual_replay_leaf.videoLayout` / `historyLayout` /
+      # `shaderLayout`); `visual:wait` lets the player answer what they
+      # asked (a scripted run has no loop to wait in).
+      let panes = visualVM()
+      if panes.isNil:
+        return "this recording carries no graphics"
+      let video = visualBodyOf(paneVideoPlayer)
+      case parts[1]
+      of "wait":
+        settleVisual(r)
+      of "deliver":
+        # A key the way a window delivers one: through the pane's own keydown
+        # listeners, where the other ops call the handler. How many listeners
+        # the pane has is what a key's effect then shows.
+        discard gPanes.getOrDefault($paneVideoPlayer).fireEvent("keydown",
+          GpuiEvent(kind: gekKeyDown, key: parts[2]))
+      of "show":
+        let pane = case parts[2]
+                   of "history": panePixelHistory
+                   of "shader": paneShaderDebug
+                   else: paneVideoPlayer
+        applyGestureCommand(r, cmdActivateTab(pane))
+        discard drawArrangement(r)
+        focusWindowPane(r, $pane)
+      of "key":
+        let pane = case parts[2]
+                   of "history": panePixelHistory
+                   of "shader": paneShaderDebug
+                   else: paneVideoPlayer
+        focusWindowPane(r, $pane)
+        let mods = if parts.len > 4: parts[4].split('+') else: @[]
+        if not visualKey(r, parts[3], mods):
+          return "the " & $pane & " pane does not take '" & parts[3] & "'"
+      of "control":
+        if video.w <= 0:
+          return "the Video Player is not drawn"
+        for (action, rect) in videoLayout(panes, video).buttons:
+          if $action == parts[2]:
+            let (x, y) = centreOf(rect)
+            pressAt(x, y)
+            return ""
+        return "the Video Player has no control '" & parts[2] & "'"
+      of "scrub":
+        # `scrub:<frame|draw>:<from>:<to>` — a press on the track at
+        # position `from`, a drag to `to`, the release there.
+        if video.w <= 0:
+          return "the Video Player is not drawn"
+        let lay = videoLayout(panes, video)
+        let track = if parts[2] == "draw": lay.drawTrack else: lay.frameTrack
+        let count = if parts[2] == "draw": panes.frame.frameDrawCount.val
+                    else: panes.frame.frameCount.val
+        if track.w <= 0 or count <= 0:
+          return "the Video Player draws no " & parts[2] & " scrubber"
+        proc xOf(p: int): int =
+          if count <= 1: track.x
+          else: track.x + int(round(float(p) / float(count - 1) *
+                                    float(track.w - 1)))
+        let y = track.y + track.h div 2
+        windowPointer(r, gekPointerDown, xOf(at(3)), y)
+        windowPointer(r, gekPointerMove, xOf(at(4)), y)
+        windowPointer(r, gekPointerUp, xOf(at(4)), y)
+      of "pixel":
+        # `pixel:<x>:<y>` — the pointer on source pixel (x, y) of the frame,
+        # and a press there (the picker's commit when it is on).
+        if video.w <= 0:
+          return "the Video Player is not drawn"
+        let img = videoLayout(panes, video).image
+        let pic = panes.frame.picture.val
+        if img.w <= 0 or pic.width <= 0:
+          return "the Video Player shows no frame"
+        let x = img.x + (at(2) * img.w + img.w div 2) div pic.width
+        let y = img.y + (at(3) * img.h + img.h div 2) div pic.height
+        windowPointer(r, gekPointerMove, x, y)
+        if parts.len <= 4 or parts[4] != "hover":
+          pressAt(x, y)
+      of "history":
+        let body = visualBodyOf(panePixelHistory)
+        if body.w <= 0:
+          return "the Pixel History is not drawn"
+        let lay = historyLayout(panes, body)
+        let i = at(2)
+        gVisual.revealHistory(panes, body, i)
+        let top = gVisual.visibleHistoryTop(panes.history.entries.val.len,
+                                            lay.rows)
+        if i < top or i >= top + lay.rows:
+          return "history row " & $i & " is not listed"
+        let (hx, hy) = (lay.list.x + 8, lay.list.y + (i - top) * VisualRowPx +
+                                        VisualRowPx div 2)
+        if parts.len > 3 and parts[3] == "menu":
+          # `history:<i>:menu` — a right-click on the row (K76): its press,
+          # then the `contextmenu` event the window sends after it.
+          windowPointer(r, gekContextMenu, hx, hy)
+        else:
+          pressAt(hx, hy)
+      of "step":
+        let body = visualBodyOf(paneShaderDebug)
+        for (b, rect) in shaderLayout(panes, body).buttons:
+          if b == parts[2]:
+            let (x, y) = centreOf(rect)
+            pressAt(x, y)
+            return ""
+        return "the Shader Debug pane has no button '" & parts[2] & "'"
+      else:
+        return "unknown visual event '" & parts[1] & "'"
     of "lowlevel":
       # PLAT-60: Low Level Code, aimed from the geometry it was drawn with
       # (`low_level_code_leaf.lowLevelLayout`).
@@ -11610,12 +16458,25 @@ proc runWindowOp(r: GpuiRenderer; op: string): string =
       of "show":
         runWindowOperation(r, EditingResolution(
           operation: "view.low-level-code"), 0)
+      of "generated-c", "disassembly":
+        # View › View Generated C Source / View Disassembly: what choosing the
+        # menu item runs (`gpuiMenuRouteOf`).
+        runGpuiMenuAction(r, if parts[1] == "generated-c": "aViewGeneratedCSource"
+                             else: "aViewDisassembly")
       of "key":
         gFocusPane = $paneLowLevelCode
         if not lowLevelKey(r, parts[2]):
           return "the Low Level Code pane does not take '" & parts[2] & "'"
       of "caret":
         # The editor's caret put on a line, as a press on its text puts it.
+        if gSession.isNil and not openArm.isNil:
+          # HSF-E11: an Edit window's caret is its arm's.
+          openArm.doc.moveCaretTo(at(2) - 1, 0)
+          openArm.viewportTop = followedViewportTop(openArm.viewportTop,
+            at(2), openArm.viewportRows, gEditorSettings().scrollMarginOf)
+          redrawEditor()
+          drawLowLevelPane(r)
+          return ""
         let path = gEditorSurface.path
         if not debugDocumentFor(path, gEditorSurface.executionLine):
           return "there is no document in the editor"
@@ -11659,6 +16520,81 @@ proc runWindowOp(r: GpuiRenderer; op: string): string =
           windowPointer(r, gekWheel, cx, cy, -float(at(2) * LowLevelRowPx))
         else:
           return "unknown lowlevel event '" & parts[1] & "'"
+    of "verify":
+      # PLAT-63: Verification, aimed from the geometry it was drawn with
+      # (`verification_leaf.verificationLayout`).
+      case parts[1]
+      of "show":
+        # View › Verification, through the window's menu route.
+        runGpuiMenuAction(r, "aVerification")
+      of "run":
+        runGpuiVerification(r)
+      of "stop":
+        installVerification()
+        verificationSay(gVerification.stopVerification())
+        drawVerificationPane(r)
+      of "wait":
+        let budget = if parts.len > 2: at(2) else: 300_000
+        let deadline = epochTime() + float(budget) / 1000.0
+        while gVerification.running and epochTime() < deadline:
+          sleep(20)
+          discard pollGpuiVerification(r)
+        discard pollGpuiVerification(r)
+        if gVerification.running:
+          return "the verification run did not settle within " & $budget &
+                 " ms"
+      of "key":
+        gFocusPane = $paneVerification
+        if not verificationKey(r, parts[2]):
+          return "the Verification pane does not take '" & parts[2] & "'"
+      of "choose":
+        let label = parts[2 .. ^1].join(":")
+        if not gCtxMenu.open:
+          return "no menu is open"
+        let i = gCtxMenu.menu.labels.find(label)
+        if i < 0:
+          return "the menu has no '" & label & "'"
+        let chosen = gCtxMenu.choose(i)
+        drawTopBar(r)
+        if chosen.chosen:
+          runContextAction(r, chosen.action, chosen.target)
+      else:
+        let body = verificationBody()
+        if gVerification.isNil or body.w <= 0:
+          return "the Verification pane is not drawn"
+        let vm = gVerification.vm
+        let session = gVerification.session
+        case parts[1]
+        of "line", "menu":
+          let line = at(2)
+          var lay = verificationLayout(vm, session, body)
+          if line < 0 or line >= lay.lines.len:
+            return "line " & $line & " is not listed"
+          let top = gVerificationPane.visibleTop(lay.lines.len, lay.rows)
+          if line < top or line >= top + lay.rows:
+            gVerificationPane.scrollTop = line
+            drawVerificationPane(r)
+            lay = verificationLayout(vm, session, body)
+          let c = lay.lineCentre(gVerificationPane, line)
+          if not c.ok:
+            return "line " & $line & " is not drawn"
+          if parts[1] == "menu":
+            windowPointer(r, gekContextMenu, c.x, c.y)
+          else:
+            pressAt(c.x, c.y)
+        of "control":
+          let lay = verificationLayout(vm, session, body)
+          let rect = if parts[2] == "stop": lay.stop else: lay.run
+          if rect.w <= 0:
+            return "the " & parts[2] & " control is not drawn"
+          let (x, y) = centreOf(rect)
+          pressAt(x, y)
+        of "wheel":
+          let (cx, cy) = centreOf(body)
+          windowPointer(r, gekWheel, cx, cy,
+                        -float(at(2) * VerificationRowPx))
+        else:
+          return "unknown verify event '" & parts[1] & "'"
     of "problems":
       # PLAT-55: Problems, aimed from the geometry it was drawn with
       # (`problems_leaf.problemsLayout`):
@@ -11812,7 +16748,7 @@ proc runWindowOp(r: GpuiRenderer; op: string): string =
         of "run":
           let (x, y) = centreOf(testsLayout(gTestsVM, body).run)
           pressAt(x, y)
-        of "row", "refresh", "open":
+        of "row", "open", "menu":
           let i = testsRowNamed(parts[2])
           if i < 0:
             return "no test " & parts[2]
@@ -11824,14 +16760,16 @@ proc runWindowOp(r: GpuiRenderer; op: string): string =
                   TestsRowPx div 2
           let a = lay.list.x + lay.fit.starts[4]
           let x = case parts[1]
-                  of "row": lay.list.x + TestsActionPx
-                  of "refresh": a + TestsActionPx div 2
-                  else: a + TestsActionPx + TestsActionPx div 2
-          gPointerShift = "shift" in parts[3 .. ^1]
-          gPointerCtrl = "ctrl" in parts[3 .. ^1]
-          pressAt(x, y)
-          gPointerShift = false
-          gPointerCtrl = false
+                  of "row", "menu": lay.list.x + TestsActionPx
+                  else: a + TestsActionPx div 2
+          if parts[1] == "menu":
+            windowPointer(r, gekContextMenu, x, y)
+          else:
+            gPointerShift = "shift" in parts[3 .. ^1]
+            gPointerCtrl = "ctrl" in parts[3 .. ^1]
+            pressAt(x, y)
+            gPointerShift = false
+            gPointerCtrl = false
         of "hover":
           # §9.6: the pointer moving over a control, through the window's
           # own motion handler.
@@ -11850,8 +16788,7 @@ proc runWindowOp(r: GpuiRenderer; op: string): string =
             y = lay2.list.y + (lay2.lineOfRow(i) - top) * TestsRowPx +
                 TestsRowPx div 2
             let a = lay2.list.x + lay2.fit.starts[4]
-            x = if parts[2] == "refresh": a + TestsActionPx div 2
-                else: a + TestsActionPx + TestsActionPx div 2
+            x = a + TestsActionPx div 2
           handleTopHover(r, x, y)
         of "wheel":
           let (cx, cy) = centreOf(body)
@@ -11933,6 +16870,65 @@ proc runWindowOp(r: GpuiRenderer; op: string): string =
           at += w
       pressAt(x, y)
       return ""
+    of "constraints":
+      # PLAT-62: the Constraints pane, aimed from the geometry it was drawn
+      # with (`constraints_leaf.constraintsLayout`); a row by its index in
+      # the pane's rows, scrolled into view first.
+      if parts[1] == "show":
+        # View › Constraints, through the window's menu route.
+        runGpuiMenuAction(r, "aConstraints")
+        drawConstraintsPane(r)
+        return ""
+      if parts[1] == "wait":
+        # Let the project's `nargo info` settle, polled as the tick polls it.
+        let budget = if parts.len > 2: at(2) else: 120_000
+        let deadline = epochTime() + float(budget) / 1000.0
+        drawConstraintsPane(r)
+        while not gConstraintsHost.isNil and gConstraintsHost.running and
+              epochTime() < deadline:
+          sleep(20)
+          discard pollConstraintsHost(r)
+        discard pollConstraintsHost(r)
+        if not gConstraintsHost.isNil and gConstraintsHost.running:
+          return "the measurement did not settle within " & $budget & " ms"
+        return ""
+      if parts[1] == "key":
+        gFocusPane = $paneConstraints
+        if not constraintsKey(r, parts[2]):
+          return "the Constraints pane does not take '" & parts[2] & "'"
+        return ""
+      let body = constraintsBody()
+      if gConstraintsVM.isNil or body.w <= 0:
+        return "the Constraints pane is not drawn"
+      let lay = constraintsLayout(gConstraintsVM, body)
+      case parts[1]
+      of "row", "menu":
+        let index = at(2)
+        if index < 0 or index >= lay.total:
+          return "no row " & parts[2] & " is listed"
+        gConstraintsPane.revealIndex(gConstraintsVM, body, index)
+        drawConstraintsPane(r)
+        let (ok, x, y) = constraintsLayout(gConstraintsVM, body).rowCentre(
+          gConstraintsPane, index)
+        if not ok:
+          return "row " & parts[2] & " is not in view"
+        if parts[1] == "menu":
+          windowPointer(r, gekContextMenu, x, y)
+        else:
+          pressAt(x, y)
+      of "wheel":
+        let (cx, cy) = centreOf(lay.list)
+        windowPointer(r, gekWheel, cx, cy, -float(at(2) * ConstraintsRowPx))
+      of "track":
+        if not lay.overflow:
+          return "the list does not overflow"
+        let track = listTrackRect(PxRect(x: body.x,
+          y: lay.list.y - ChromePaddingPx, w: body.w,
+          h: lay.list.h + 2 * ChromePaddingPx))
+        pressAt(track.x + ListTrackPx div 2,
+                track.y + min(track.h - 1, track.h * at(2) div 1000))
+      else:
+        return "unknown constraints event '" & parts[1] & "'"
     of "requests":
       # PLAT-58: the Requests pane, aimed from the geometry it was drawn
       # with (`requests_leaf.requestsLayout`); a row by its request's id,
@@ -11997,6 +16993,58 @@ proc runWindowOp(r: GpuiRenderer; op: string): string =
                 track.y + min(track.h - 1, track.h * at(2) div 1000))
       else:
         return "unknown requests event '" & parts[1] & "'"
+    of "shell":
+      # PLAT-61: the Shell pane. `type:` and `key:` reach its shell through
+      # `windowKey` while it has the focus (`shell:show` gives it the focus).
+      #   shell:show                 show the pane, focused, its shell started
+      #   shell:wait:<text>[:<ms>]   pump the shell until a line shows <text>
+      #   shell:gutter:<action>      press action <action>'s gutter
+      #   shell:wheel:<rows>         the wheel over the output
+      if parts[1] == "show":
+        showPaneFromMenu(r, paneShell)
+        focusWindowPane(r, $paneShell)
+        drawShellPane(r)
+        return ""
+      let vm = shellVM()
+      let body = shellBody()
+      if vm.isNil or body.w <= 0:
+        return "the Shell pane is not drawn"
+      case parts[1]
+      of "wait":
+        let text = parts[2]
+        let limit = if parts.len > 3: at(3) else: 60_000
+        let started = epochTime()
+        proc shows(): bool =
+          for line in vm.firstKeptLine .. vm.lastLine:
+            if text in vm.lineText(line): return true
+          false
+        while not shows():
+          if (epochTime() - started) * 1000.0 > float(limit):
+            return "the shell did not show '" & text & "' in " & $limit & " ms"
+          discard pumpShellWindow(r, 50)
+        # Once more: an event a writer reported BEFORE printing <text> may
+        # have reached the report file after the last poll read it (§7.2).
+        discard pumpShellWindow(r, 0)
+        drawShellPane(r)
+      of "gutter":
+        let action = at(2)
+        if action < 0 or action >= vm.actions.len:
+          return "no shell action " & $action
+        let lay = shellLayout(body)
+        var y = -1
+        for i, row in vm.shellRows(vm.screen.rows):
+          if row.action == action and row.mark == srmStart:
+            y = lay.output.y + i * ShellRowPx + ShellRowPx div 2
+        if y < 0:
+          return "shell action " & $action & " is not in view"
+        pressAt(lay.output.x + 2, y)
+      of "wheel":
+        let lay = shellLayout(body)
+        windowPointer(r, gekWheel, lay.output.x + lay.output.w div 2,
+                      lay.output.y + lay.output.h div 2,
+                      -float(at(2) * ShellRowPx))
+      else:
+        return "unknown shell event '" & parts[1] & "'"
     of "search":
       # PLAT-57: Find in Files, aimed from the geometry it was drawn with
       # (`search_results_leaf.searchLayout`):
@@ -12099,6 +17147,27 @@ proc runWindowOp(r: GpuiRenderer; op: string): string =
       else:
         return "unknown scrub event '" & parts[2] & "'"
     of "press": windowPointer(r, gekPointerDown, at(1), at(2))
+    of "divider":
+      # Layout-Gestures §5.5: `divider:<i>` presses and releases the middle
+      # of the window's i-th divider (`gGeom.dividers`); `divider:<i>:<d>`
+      # drags it `d` pixels along its axis first.
+      let i = at(1)
+      if i < 0 or i >= gGeom.dividers.len:
+        return "no divider " & $i
+      let dv = gGeom.dividers[i]
+      let cx = dv.rect.x + dv.rect.w div 2
+      let cy = dv.rect.y + dv.rect.h div 2
+      windowPointer(r, gekPointerDown, cx, cy)
+      if parts.len > 2:
+        let d = at(2)
+        let (tx, ty) = if dv.horizontal: (cx + d, cy) else: (cx, cy + d)
+        windowPointer(r, gekPointerMove, tx, ty)
+        windowPointer(r, gekPointerUp, tx, ty)
+      else:
+        windowPointer(r, gekPointerUp, cx, cy)
+    of "contextmenu":  # ir1-gate: not a key (the `contextmenu:` window-op, a dispatch)
+      # the `contextmenu` event a right-click sends after its press
+      windowPointer(r, gekContextMenu, at(1), at(2))
     of "move": windowPointer(r, gekPointerMove, at(1), at(2))
     of "release": windowPointer(r, gekPointerUp, at(1), at(2))
     of "vbar":
@@ -12261,6 +17330,25 @@ proc runWindowOp(r: GpuiRenderer; op: string): string =
           pressAt(x, y)
           return ""
       return "no first-level menu '" & parts[1] & "' in the root popover"
+    of "menuitem":
+      # `menuitem:<label>`: press the item `<label>` of the open menu, in
+      # whichever of its popovers draws it (View > Word Wrap after
+      # `menu:View`).
+      if not gMenu.isOpen:
+        return "the menu is not open"
+      let pops = gpuiMenuPopovers(gMenu, gTopLayout, pendingViewportWidth,
+                                  pendingViewportHeight)
+      let levels = gMenu.openLevels()
+      for p in pops:
+        for lv in levels:
+          if lv.folderPath != p.folderPath: continue
+          for row in p.rows:
+            if row.item >= 0 and lv.items[row.item].label == op["menuitem:".len .. ^1]:
+              let (x, y) = centreOf(row.rect)
+              windowPointer(r, gekPointerMove, x, y)
+              pressAt(x, y)
+              return ""
+      return "no item '" & op["menuitem:".len .. ^1] & "' in the open menu"
     of "control":
       for sg in gTopLayout.segs:
         if sg.part == gtControl and TransportControls[sg.index].id == parts[1]:
@@ -12268,6 +17356,38 @@ proc runWindowOp(r: GpuiRenderer; op: string): string =
           windowPointer(r, gekPointerMove, x, y)
           return ""
       return "no control '" & parts[1] & "' in the band"
+    of "ah":
+      # CTF-M3: the window's Agent Harbor source, for the suites that start
+      # their own server (`--follow-agent-harbor`).
+      if gAgentHarbor.isNil or gAgentHarbor.source.isNil:
+        return "the window follows no Agent Harbor server"
+      case parts[1]
+      of "wait":
+        # `ah:wait:<n>[:<ms>]`: what the source read delivered as the
+        # window's loop delivers it (`pumpAgentHarborWindow`), until the
+        # server lists `n` sessions.
+        let want = at(2)
+        let budget = if parts.len > 3: at(3) else: 30_000
+        let deadline = epochTime() + float(budget) / 1000.0
+        while gAgentHarbor.source.listedCount < want and epochTime() < deadline:
+          discard pumpAgentHarborWindow(r)
+          sleep(20)
+        discard pumpAgentHarborWindow(r)
+        if gAgentHarbor.source.listedCount < want:
+          return "the server listed " & $gAgentHarbor.source.listedCount &
+                 " session(s), not " & $want & ", within " & $budget & " ms"
+        return ""
+      of "item":
+        # The caption bar's item, pressed where the band drew it.
+        let sg = gTopLayout.segOf(gtAgentHarbor)
+        if sg.rect.w <= 0:
+          return "no Agent Harbor item in the band"
+        let (x, y) = centreOf(sg.rect)
+        windowPointer(r, gekPointerMove, x, y)
+        pressAt(x, y)
+        return ""
+      else:
+        return "unknown Agent Harbor event '" & op & "'"
     of "tab-add", "tab", "tab-close":
       # PLAT-49 part B: the session strip's "+", tab `n` or its close
       # control, pressed where the band drew it.
@@ -12300,14 +17420,30 @@ proc runWindowOp(r: GpuiRenderer; op: string): string =
         shift = 1
       let button = if parts.len > 3 + shift: parts[3 + shift] else: "left"
       let mods = if parts.len > 4 + shift: parts[4 + shift] else: ""
+      # `count=N`: the platform's click count (GPUI's own), as the shim delivers it.
+      var platformCount = 0
+      if parts.len > 5 + shift and parts[5 + shift].startsWith("count="):
+        try: platformCount = parseInt(parts[5 + shift]["count=".len .. ^1])
+        except ValueError: return "bad count in '" & parts[5 + shift] & "'"
       let ctrl = "ctrl" in mods
       let alt = "alt" in mods
       # An editor press names its COLUMN too: `<line>@<column>`, pressed at
       # that column's pixel (`editorXOfColumn`, the inverse of the mapping a
       # press is read back with).
       var column = 0
+      var half = 0
+      var gutterPx = -1
+      if part == gcpGutter and '@' in key:
+        try: gutterPx = parseInt(key[key.find('@') + 1 .. ^1])
+        except ValueError: return "bad gutter pixel in '" & key & "'"
+        key = key[0 ..< key.find('@')]
       if part in {gcpCode, gcpValue} and '@' in key:
-        try: column = parseInt(key[key.find('@') + 1 .. ^1])
+        # `<line>@<column>l` and `r`: the left or right half of the column.
+        var word = key[key.find('@') + 1 .. ^1]
+        if word.endsWith("l"): half = -1
+        elif word.endsWith("r"): half = 1
+        if half != 0: word = word[0 ..< word.len - 1]
+        try: column = parseInt(word)
         except ValueError: return "bad column in '" & key & "'"
         key = key[0 ..< key.find('@')]
       # PLAT-70 Part B: a table row's press can name its PIXEL,
@@ -12337,15 +17473,23 @@ proc runWindowOp(r: GpuiRenderer; op: string): string =
         return "no " & parts[1] & " row '" & key & "' in the window"
       var x = 0
       if column > 0:
-        x = editorXOfColumn(column)
+        # Soft wrap: the column within the pressed display row.
+        let rowEl = r.parentNode(el)
+        let start = if rowEl.isNil: "" else: getAttribute(rowEl, EditorWrapStartAttribute)
+        let within = if start.len > 0: column - parseInt(start) else: column
+        x = editorXOfColumn(within) + half * int(EditorColumnPx / 4)
+      if part == gcpGutter:
+        # The glyph column's centre, unless the op names its pixel.
+        x = editorGutterLeftPx() +
+            (if gutterPx >= 0: gutterPx else: gbGlyph.widthPx(CodeFontPx) div 2)
       let kind = case button
                  of "right": gekContextMenu
                  of "middle": gekAuxDown
                  else: gekPointerDown
       let name = case button
                  of "right": "contextmenu"
-                 of "middle": "auxdown"
-                 else: "mousedown"
+                 of "middle": "auxdown"  # ir1-gate: dispatch
+                 else: "mousedown"  # ir1-gate: dispatch
       # AS A REAL PRESS BUBBLES: the shim delivers a dispatched event to one
       # node, and GPUI delivers a press to every element under the pointer,
       # innermost first — so the row, then each of its ancestors, up to (not
@@ -12359,7 +17503,8 @@ proc runWindowOp(r: GpuiRenderer; op: string): string =
       # native menu to fall back to (Native-Front-End-Parity.md §1).
       if "shift" in mods: modifiers.incl gmShift
       let ev = GpuiEvent(kind: kind,
-                         key: (if at.x >= 0: $at.x & "," & $at.y else: $x & ",0"),
+                         key: (if at.x >= 0: $at.x & "," & $at.y else: $x & ",0") &
+                              (if platformCount > 0: "," & $platformCount else: ""),
                          modifiers: modifiers)
       var node = el
       while not node.isNil and
@@ -12367,6 +17512,12 @@ proc runWindowOp(r: GpuiRenderer; op: string): string =
         discard fireEvent(node, name, ev)
         node = r.parentNode(node)
       gPressDedupe.clear()
+      # A click: its release too, which a real press has by now — unless the
+      # caller drags from here (`release = false`): the press stays held, so
+      # the pointer's move grows the selection and its release ends it.
+      if release:
+        gEditorPointer.releaseEditor()
+        gTextDrag = false
       if at.x >= 0 and kind == gekPointerDown:
         pressAt(at.x, at.y)
       return ""
@@ -12388,14 +17539,25 @@ proc runWindowOp(r: GpuiRenderer; op: string): string =
       # PLAT-68: `select:<line>@<column>:<line>@<column>` — a left press on
       # the editor's text at the first cell, the pointer moved, with the
       # button held, to the second, and released there: a DRAG, through the
-      # row's press and the window's own pointer handler.
+      # row's press and the window's own pointer handler. The press is HELD
+      # (`release = false`): a `click:` releases at once, and a drag that
+      # starts released selects nothing.
+      #
+      # Both ends are aimed at the LEFT half of their cell (`click:`'s `l`),
+      # so each is the caret boundary BEFORE the named column and the
+      # selection is the columns from the first up to, not including, the
+      # second. A press reads the NEAREST boundary (`editorHitAt`, Monaco's
+      # rule), so the cell's middle — where `editorXOfColumn` aims — lies on
+      # the tie between the boundaries either side and rounds whichever way
+      # the pixel arithmetic happens to fall.
       if parts.len != 3 or '@' notin parts[1] or '@' notin parts[2]:
         return "select takes <line>@<column>:<line>@<column>"
-      let pressed = runWindowOp(r, "click:code:" & parts[1])
+      let pressed = runWindowOp(r, "click:code:" & parts[1] & "l",
+                                release = false)
       if pressed.len > 0:
         return pressed
       let to = parts[2].split('@')
-      let x = editorXOfColumn(parseInt(to[1]))
+      let x = editorXOfColumn(parseInt(to[1])) - int(EditorColumnPx / 4)
       let y = editorYOfLine(parseInt(to[0]))
       if y <= 0:
         return "line " & to[0] & " is not drawn in the editor"
@@ -12460,12 +17622,30 @@ proc runWindowOp(r: GpuiRenderer; op: string): string =
       discard tickCellHover(r)
       # Build-Output-Pane.md §3.8: and a clean success's pane put away.
       discard tickGpuiBuildReveal(r)
+      # PLAT-59: and the Visual Replay panes' answers, waited for.
+      settleVisual(r)
       # PLAT-51: and a welcome tab's running `ct record` — REALLY waited
       # for, up to `ms`, polled as the window's tick polls it.
       if not gRecordJob.isNil and not gRecordJob.done:
         let deadline = epochTime() + float(at(1)) / 1000.0
         while epochTime() < deadline:
           if pollWelcomeRecording(r):
+            break
+          sleep(RecordPollMs)
+      # And a Nim trace compiling — REALLY waited for, up to `ms`, polled
+      # as the record tick polls it.
+      if nimTraceRunning():
+        let deadline = epochTime() + float(at(1)) / 1000.0
+        while epochTime() < deadline:
+          if pollGpuiNimTrace(r):
+            break
+          sleep(RecordPollMs)
+      # HSF-E11: and Edit mode's generated C compiling — REALLY waited for,
+      # up to `ms`, polled as the record tick polls it.
+      if nimCCompileRunning():
+        let deadline = epochTime() + float(at(1)) / 1000.0
+        while epochTime() < deadline:
+          if pollGpuiNimCCompile(r):
             break
           sleep(RecordPollMs)
       # PLAT-54: and a live agent's turn — REALLY waited for, up to `ms`,
@@ -12480,6 +17660,13 @@ proc runWindowOp(r: GpuiRenderer; op: string): string =
           discard h.poll()
         drawAgentPane(r)
         drawTopBar(r)
+      # Find-And-Incremental-Search §3.11: and the in-document find's
+      # bounded scan, a frame at a time as the window's tick runs it, for up
+      # to `ms`.
+      if findScanning():
+        let deadline = epochTime() + float(at(1)) / 1000.0
+        while epochTime() < deadline and stepFindScan(r):
+          sleep(FindScanTickMs)
       # PLAT-57: and a Find in Files search streaming — REALLY waited for,
       # up to `ms`, pumped as the window's tick pumps it.
       if nativeFindInFiles.running:
@@ -12583,17 +17770,43 @@ proc reportWindowPlan(cmd: GpuiCommand; outcome: LeafRenderOutcome;
   let root = r.createElement("div")
   paintWindowChrome(root)
   gHoverScriptBaseMs = int64(epochTime() * 1000.0)
+  # `CODETRACER_GPUI_CHURN_REPORT=<path>`: what each op built, per pane
+  # (`element_reuse.churnSince`), for the suite that holds a step to the
+  # elements it moved.
+  let churnPath = getEnv("CODETRACER_GPUI_CHURN_REPORT")
+  var churn = newJArray()
   for op in cmd.windowOps:
+    let mark = if churnPath.len > 0: idWatermark() else: 0'u64
+    let before = reuseTotals()
     let failure = runWindowOp(r, op)
     if failure.len > 0:
       stderr.writeLine("codetracer-gpui: --window-ops: " & failure)
       return 1
+    if churnPath.len > 0:
+      var panes: seq[(string, GpuiElement)]
+      for id, el in gPanes: panes.add (id, el)
+      let c = churnSince(root, mark, panes)
+      let t = reuseTotals()
+      var byPane = newJObject()
+      for p in c.panes:
+        byPane[p.pane] = %*{"fresh": p.fresh, "replaced": p.replaced,
+                            "total": p.total}
+      churn.add %*{"op": op, "fresh": c.fresh, "total": c.total,
+                   "reused": t.reused - before.reused,
+                   "built": t.built - before.built, "panes": byPane,
+                   "outside": c.outside, "outsideRoots": %c.outsideRoots}
+  if churnPath.len > 0:
+    try:
+      writeFile(churnPath, churn.pretty & "\n")
+    except IOError as e:
+      stderr.writeLine("codetracer-gpui: CODETRACER_GPUI_CHURN_REPORT: " & e.msg)
+      return 1
   if not r.verifyRenderPlan(root):
     stderr.writeLine("codetracer-gpui: the window's render plan did not verify")
     return 1
-  # The marks' SVG files STAY: the plan names them (`img src`) and they are
-  # what a reader of the plan checks the drawn marks against. The reader
-  # removes them (`test_plat48_gpui_plan.nim` does).
+  # The marks' SVG files are in the per-user content cache: the plan names
+  # them (`img src`) and a reader of the plan checks the drawn marks against
+  # them; nothing is left in the temporary directory.
   echo r.renderPlanJson(root)
   0
 
@@ -12623,16 +17836,17 @@ proc capturePixels(cmd: GpuiCommand): int =
     stderr.writeLine("codetracer-gpui: --pixels-out: the root builder ran " &
                      $builderCalls & " times, expected exactly 1")
     return 1
+  # PLAT-59: `--window-ops` before the frame is taken, through the window's
+  # own handlers as `--report-window-plan` applies them — so a capture can be
+  # of a state a user reaches (a frame scrubbed to, a pixel picked).
+  block:
+    var r: GpuiRenderer
+    for op in cmd.windowOps:
+      let failure = runWindowOp(r, op)
+      if failure.len > 0:
+        stderr.writeLine("codetracer-gpui: --window-ops: " & failure)
+        return 1
   let shot = renderRootToPixels(root, cmd.width, cmd.height)
-  # The marks' SVG files GO, as they do when the window closes
-  # (`launchWindow`), and UNLIKE `--report-window-plan`, which leaves them
-  # because the plan it prints names them and a reader checks them. This path
-  # prints no plan: the renderer has already rasterised them into `shot`, so
-  # after this line nothing can read them and leaving them would leak a
-  # temporary directory per capture. Added 2026-10-02 when PLAT-48's top bar
-  # arrived ahead of this change — the capture path had no mark files to
-  # remove before `drawTopBar` existed.
-  removeMarkFiles()
   let failed = writeCapture(cmd.pixelsOut, shot, cmd.pixelsView,
                             cmd.pixelsScenario)
   if failed.len > 0:
@@ -12661,6 +17875,45 @@ proc opensWindow(cmd: GpuiCommand): bool =
   ## Whether this run opens a window (and not a plan, or an off-screen frame).
   not cmd.reportPlan and not cmd.reportWindowPlan and cmd.pixelsOut.len == 0
 
+const FollowNamesNoServer =
+  "codetracer-gpui: --follow-agent-harbor: no server is named " &
+  "(set CODETRACER_AGENT_HARBOR_URL); a plan run follows only the server " &
+  "its caller names"
+
+proc followAgentHarbor(cmd: GpuiCommand): string =
+  ## CTF-M3: the Agent Harbor server this window follows, chosen as the
+  ## terminal chooses it (`CODETRACER_AGENT_HARBOR_URL`, the configuration's
+  ## `agentHarbor.baseUrl`, the local daemon's published endpoint), sending
+  ## only what CodeTracer's own surfaces set (OPERATOR DIRECTION 2026-11-27).
+  ## None found: nothing of Agent Harbor is drawn. The same for a window on a
+  ## recording (`runOpen`) and one on a folder (`runEdit`): following a
+  ## server needs no recording. The source reads on its own threads, so the
+  ## window is drawn, and can be edited in, without waiting for the server.
+  ##
+  ## Only a window that opens follows a server it finds. A plan run follows
+  ## none, unless a test names one with `--follow-agent-harbor`; it then
+  ## follows exactly that one, never the configuration's or the local
+  ## daemon's, and with none named the run is refused: the answer is why
+  ## (`FollowNamesNoServer`), "" otherwise. Pair with
+  ## `stopFollowingAgentHarbor`.
+  var source: AgentHarborSource = nil
+  if opensWindow(cmd):
+    source = newAgentHarborSource(chooseConfiguredServer())
+  elif cmd.followAgentHarbor:
+    let url = getEnv("CODETRACER_AGENT_HARBOR_URL")
+    if url.len == 0:
+      return FollowNamesNoServer
+    source = newAgentHarborSource(AgentHarborServerChoice(found: true,
+      baseUrl: url, apiKey: getEnv("CODETRACER_AGENT_HARBOR_API_KEY"),
+      origin: soEnvironment))
+  if not source.isNil:
+    gAgentHarbor = newAgentHarborWindow(source)
+
+proc stopFollowingAgentHarbor() =
+  ## The window's Agent Harbor source closed, its workers stopped.
+  gAgentHarbor.close()
+  gAgentHarbor = nil
+
 proc applyWindowPolicy(cmd: var GpuiCommand) =
   ## PLAT-69 (C5): THE WINDOW OPENS AS THE USER CONFIGURED IT — the
   ## `window:` entry of the configuration file the desktop reads, found the
@@ -12676,7 +17929,7 @@ proc applyWindowPolicy(cmd: var GpuiCommand) =
   if not opensWindow(cmd):
     return
   var setting = DefaultWindowSetting
-  let file = findUserConfigFile(getCurrentDir(), ctConfigDir())
+  let file = findUserConfigFile(ctConfigDir())
   if file.len > 0:
     try:
       let parsed = windowSettingOfConfigText(readFile(file))
@@ -12691,6 +17944,19 @@ proc applyWindowPolicy(cmd: var GpuiCommand) =
                                 if cmd.heightGiven: cmd.height else: 0)
   cmd.width = gLaunch.width
   cmd.height = gLaunch.height
+
+proc geometryAfterFrame() {.cdecl.} =
+  ## The shim's drawn-frame callback (`gpui_on_frame_drawn`), registered only
+  ## when a capture asked for the geometry report: the report is written
+  ## again after each DRAWN frame, carrying the shim's monotonic frame count
+  ## (`input.frames`). A capture waits for that count to pass the one the
+  ## report carried when its input was handled, so it reads a frame drawn
+  ## after the input. A still screen is not that: under load a window that has
+  ## handled an input and not yet drawn it shows the old frame, still (the
+  ## plat47 suite read pre-move and pre-Esc frames that way). The shim calls
+  ## this once per drawn frame, after the paint, and never while nothing is
+  ## drawn, so it is coalesced to the frames there are.
+  writeGeometry(afterFrame = true)
 
 proc launchWindow(cmd: GpuiCommand; title: string;
                   outcome: LeafRenderOutcome; dock: JsonNode = nil): int =
@@ -12741,11 +18007,14 @@ proc launchWindow(cmd: GpuiCommand; title: string;
   # with the desktop; `gpui_launch`'s size is the windowed (restore) size.
   gWindowTitle = title
   prepareWindowLaunch(gLaunch)
+  # Only for a capture: a window opened without CODETRACER_GPUI_GEOMETRY_OUT
+  # registers no drawn-frame callback and writes nothing per frame.
+  if geometryOut.len > 0:
+    gpui_on_frame_drawn(geometryAfterFrame)
   let startedAt = epochTime()
   gpui_launch(title.cstring, float(cmd.width), float(cmd.height),
               paintWindowChrome)
   let elapsedMs = int((epochTime() - startedAt) * 1000)
-  removeMarkFiles()
   if cmd.frameReport.len > 0:
     if not writeFrameReport(cmd.frameReport, loadStart, loadAverage(),
                             elapsedMs, cmd.quitAfterMs):
@@ -12772,7 +18041,7 @@ proc editorRowsFor(layout: Layout; viewport: DockViewport;
   editorRowsOf(windowGeometryOf(layout,
                                 (if proj.status == dpsRefused: nil
                                  else: proj.state),
-                                cmd.width, cmd.height, GpuiTopBandPx))
+                                cmd.width, cmd.height, currentTopBandPx()))
 
 proc editorSubRowOffsetFor(layout: Layout; viewport: DockViewport;
                            cmd: GpuiCommand): int =
@@ -12781,7 +18050,7 @@ proc editorSubRowOffsetFor(layout: Layout; viewport: DockViewport;
   let proj = projectDock(layout, viewport)
   let g = windowGeometryOf(layout,
                            (if proj.status == dpsRefused: nil else: proj.state),
-                           cmd.width, cmd.height, GpuiTopBandPx)
+                           cmd.width, cmd.height, currentTopBandPx())
   let i = g.tabsNodeOfPane($paneEditor)
   if i < 0: return 0
   ((g.nodes[i].body.h - EditorPadTopPx) div 2) mod GpuiEditorRowPx
@@ -12794,7 +18063,7 @@ proc editorVisibleRowsFor(layout: Layout; viewport: DockViewport;
   editorVisibleRowsOf(windowGeometryOf(layout,
                                        (if proj.status == dpsRefused: nil
                                         else: proj.state),
-                                       cmd.width, cmd.height, GpuiTopBandPx))
+                                       cmd.width, cmd.height, currentTopBandPx()))
 
 proc editorBodyWidthFor(layout: Layout; viewport: DockViewport;
                         cmd: GpuiCommand): int =
@@ -12807,7 +18076,7 @@ proc editorBodyWidthFor(layout: Layout; viewport: DockViewport;
   editorBodyWidthOf(windowGeometryOf(layout,
                                      (if proj.status == dpsRefused: nil
                                       else: proj.state),
-                                     cmd.width, cmd.height, GpuiTopBandPx))
+                                     cmd.width, cmd.height, currentTopBandPx()))
 
 proc editSurfaceFor(cmd: GpuiCommand; rows: int): EditorSurface =
   ## PLAT-22. **Edit mode's surface: the WORKING TREE, and no recording.**
@@ -12859,7 +18128,8 @@ proc editSurfaceFor(cmd: GpuiCommand; rows: int): EditorSurface =
     return EditorSurface(medium: GpuiMedium, productMode: pmEdit,
                          report: "no source files under " & cmd.traceFolder &
                                  " (" & $listing.scanned & " entries scanned)")
-  let relative = listing.files[0]
+  # EMT-D34: the file `ct edit <file>` named, else the listing's first.
+  let relative = if cmd.editFile.len > 0: cmd.editFile else: listing.files[0]
   # THE DOCUMENT IS OPENED, NOT THE TEXT PASSED ON. One `EditingDocument`,
   # which is the same value the terminal's `EditBuffer` holds, and the surface
   # is a derivation of it.
@@ -12872,12 +18142,12 @@ proc editSurfaceFor(cmd: GpuiCommand; rows: int): EditorSurface =
   let preference = sessionKeymap(cmd.keymap)
   openArm = newGpuiEditArm(cmd.traceFolder, relative,
                            readProjectFile(cmd.traceFolder, relative),
-                           preference.model)
+                           preference.model, gEditorSettings())
   if preference.status in {kplRefused, kplMigrated}:
     openArm.status = preference.message
   editViewportRows = rows
   gEditorTab = editorTabLabel(openArm.root / openArm.path, openArm.isDirty)
-  openArm.surfaceOf(editViewportRows)
+  openArm.surfaceOf(editViewportRows, gEditorSettings())
 
 proc runEdit(cmd: GpuiCommand): int =
   ## `ct edit --ui=gpui <project>`, end to end, with NO recording open.
@@ -12885,21 +18155,62 @@ proc runEdit(cmd: GpuiCommand): int =
   defer: stopTestsHost()
   # PLAT-55: and a `:build` still going.
   defer: stopGpuiBuild()
-  var shell = newGpuiShell(DockViewport(width: cmd.width, height: cmd.height,
-                                        dockExtent: DefaultGpuiViewport.dockExtent))
+  defer: gVerification.finishWait()   # PLAT-63: a Verno run still going
+  # PLAT-62: and the project's `nargo info`.
+  defer: stopConstraintsHost()
+  # CTFEAT-M4: and a `ct ci` command.
+  defer: stopCiHost()
+  var shell = newGpuiShell(DockViewport(width: cmd.width, height: cmd.height))
+  # EDIT MODE OPENS WHAT IT REMEMBERS (`gpui-layout-edit.json`), or the
+  # shared Edit default — the arrangement the desktop's edit mode and the
+  # terminal's show — at depth 0 (this front-end has no pixel minimums, so it
+  # never folds). Its own file, never the Debug one (Mode-Transitions.md §4b).
+  # An unreadable file is reported by kind and left alone; `--reset-layout`
+  # deletes it.
+  var editLayout = sharedDefaultValue(pmEdit)
+  var editQuarantined = false
+  if cmd.resetLayout:
+    let failed = resetGpuiLayout(pmEdit)
+    if failed.len > 0:
+      stderr.writeLine("codetracer-gpui: the remembered layout could not be " &
+                       "removed: " & failed)
+  else:
+    let remembered = restoreGpuiLayout(pmEdit)
+    editLayout = remembered.layout
+    if remembered.status == grsUnreadable:
+      editQuarantined = true
+      stderr.writeLine("codetracer-gpui: " & remembered.message)
+  # `--layout-ops`, the window's scripted gesture, as a replay window takes
+  # it: applied, then written through to the Edit file unless that file
+  # could not be read.
+  if cmd.layoutOps.len > 0:
+    for op in cmd.layoutOps:
+      let applied = apply(editLayout, op)
+      case applied.kind
+      of loRefused:
+        stderr.writeLine("codetracer-gpui: --layout-ops: " & $op &
+                         " was refused: " & $applied.problem.kind)
+        return 1
+      of loNoOp: discard
+      of loApplied: editLayout = applied.layout
+    if editQuarantined:
+      stderr.writeLine("codetracer-gpui: the rearranged layout was not " &
+                       "saved: the remembered file could not be read and " &
+                       "was left alone")
+    else:
+      let failed = saveGpuiLayout(editLayout, pmEdit)
+      if failed.len > 0:
+        stderr.writeLine("codetracer-gpui: the layout could not be saved: " &
+                         failed)
   let surface = editSurfaceFor(cmd,
-    editorRowsFor(initLayout(sharedEditLayout().tree, sharedEditLayout().docked), shell.viewport, cmd))
+    editorRowsFor(editLayout, shell.viewport, cmd))
   # `openWindow` and not `openWindowForSession`: there is no session. That is a
   # real product state rather than a test affordance — `shell.openWindow`'s own
   # header says so — and it is exactly the state edit mode is in, because edit
   # mode's subject is the working tree and a `HeadlessSessionSlot` is a replay
   # session.
   let windowId = WindowId(0)
-  # PLAT-45: EDIT MODE OPENS THE SHARED EDIT DEFAULT — the arrangement the
-  # desktop's edit mode and the terminal's show — at depth 0 (this front-end
-  # has no pixel minimums, so it never folds). Not remembered: this product's
-  # remembered file holds its Debug arrangement, as the terminal's does.
-  let opened = shell.openWindow(windowId, initLayout(sharedEditLayout().tree, sharedEditLayout().docked))
+  let opened = shell.openWindow(windowId, editLayout)
   if opened.kind == wsRefused:
     stderr.writeLine("codetracer-gpui: could not open a window: " &
                      $opened.problem.kind)
@@ -12921,31 +18232,54 @@ proc runEdit(cmd: GpuiCommand): int =
     NoSessionTabsInEditText & folder)
   # §9: no session tabs in this window.
   gTestsVM.setSessionTabsShown(false)
+  # CTFEAT-M4: nor does a CI trace open here.
+  gCiNoSessionTabs = true
   gTestsVM.setCurrentTab(-1, false)
   attachTests(leafSet)
   # PLAT-55: Problems over this window's builds (`:build` runs in the
   # project).
   installProblems(cmd.traceFolder)
   attachProblems(leafSet)
+  attachVerification(leafSet)
+  # PLAT-62: Constraints over the project, measured when the pane is shown.
+  installConstraints(cmd.traceFolder)
+  attachConstraints(leafSet)
   # The omnibox, for Find in Files' `:grep` line (`Ctrl+Shift+F` opens it;
   # Find-And-Incremental-Search.md §5.2): its command index is the menu's.
   if gMenu.isNil:
     gMenu = newMenuVM(nativeFrontEndMenu("CodeTracer"))
     refreshGpuiMenuAvailability()
+    # The editor settings' ticks from the configuration, before the menu is
+    # first opened.
+    ensureWordWrap()
+    syncEditorMenuChecks()
   if gOmnibar.isNil:
     gOmnibar = newOmnibarVM()
+  # Edit-Mode-Toolbar.md §9.4 (EMT-D33): this window's Run is the palette
+  # pair, so the omnibox lists **Project: Run** and **Project: Run in Current
+  # Tab** (with the Tests commands beside them) — a project with no Run says
+  # why there, as a lone file's folder does (EMT-D34).
+  # And the menu's own commands, as a replay window's index has them (the
+  # omnibox runs `View › Verification` by name; with only the palette pair
+  # an Edit window answered `:verification` with no match).
+  # View: Toggle Word Wrap is an editor command a replay window's index
+  # carries too (`omnibarIndexOf`).
+  gOmnibar.setIndex(commandsOf(gMenu) & replayOpenCommands() &
+                    wordWrapCommands())
   # `PLAT35-F3`: the editor pane's inner width, from the geometry this
   # window is about to be laid out at.
   gEditorSurface = surface
-  gEditorViewportPx = editorBodyWidthFor(
-    initLayout(sharedEditLayout().tree, sharedEditLayout().docked), shell.viewport, cmd)
+  gEditorViewportPx = editorBodyWidthFor(editLayout, shell.viewport, cmd)
   let drawn = renderLeaves(r, leafSet, surface, gEditorViewportPx)
   editPane = findEditorPane(drawn.root)
-  # PLAT-47 part B: the window's gestures act on this shell; edit mode opens
-  # its shared default and remembers nothing (PLAT-45).
+  # PLAT-47 part B: the window's gestures act on this shell, and a
+  # rearrangement is written through to the Edit file — never over one this
+  # window could not read.
   gShell = shell
   gWindow = windowId
   gRemember = false
+  gEditWindowShell = shell
+  gRememberEdit = not editQuarantined
   gLeafSet = leafSet
   # PLAT-68: the shared router, under the session's base and the user's
   # `keybindings.json` (read, never written: the one-time import of older
@@ -12997,6 +18331,18 @@ proc runEdit(cmd: GpuiCommand): int =
       return 1
     echo leafPlanJson(r, drawn)
     return 0
+  # CTF-M3 4e: the caption strip's overflow, as the user's configuration
+  # says (`sessionsBarOverflow`), for an Edit window as for one on a
+  # recording.
+  if opensWindow(cmd):
+    gCaptionOverflow = captionOverflow()
+  # CTF-M3: an Edit window follows the Agent Harbor server too: its item,
+  # session list, inbox controls and session tabs, with no recording open.
+  let unfollowed = followAgentHarbor(cmd)
+  if unfollowed.len > 0:
+    stderr.writeLine(unfollowed)
+    return 2
+  defer: stopFollowingAgentHarbor()
   let editDock = shell.projectionFor(windowId)
   # PLAT-69 (C4): the desktop's Edit window is called `CodeTracer`.
   launchWindow(cmd, windowTitleFor(nil), drawn,
@@ -13005,7 +18351,12 @@ proc runEdit(cmd: GpuiCommand): int =
 proc runOpen(cmd: GpuiCommand): int =
   ## Open the recording, build the shell, draw the leaves.
   if cmd.product == pmEdit:
-    return runEdit(cmd)
+    # EMT-D34: a lone file opens its folder as the project, the file shown.
+    var edit = cmd
+    let target = editLaunchTarget(cmd.traceFolder)
+    edit.traceFolder = target.root
+    edit.editFile = target.file
+    return runEdit(edit)
   defer:
     if not gCertVm.isNil:
       gCertVm.close()
@@ -13023,6 +18374,11 @@ proc runOpen(cmd: GpuiCommand): int =
   defer: stopTestsHost()
   # PLAT-55: and a `:build` still going.
   defer: stopGpuiBuild()
+  defer: gVerification.finishWait()   # PLAT-63: a Verno run still going
+  # PLAT-62: and the project's `nargo info`.
+  defer: stopConstraintsHost()
+  # CTFEAT-M4: and a `ct ci` command.
+  defer: stopCiHost()
   # The shipped product default for the flow overlay — the same constant the
   # terminal host applies, pinned against `default_config.yaml` by a test.
   if not session.session.editorVM.isNil:
@@ -13078,8 +18434,7 @@ proc runOpen(cmd: GpuiCommand): int =
                        $declared & " declared operations")
       return 1
 
-  var shell = newGpuiShell(DockViewport(width: cmd.width, height: cmd.height,
-                                        dockExtent: DefaultGpuiViewport.dockExtent))
+  var shell = newGpuiShell(DockViewport(width: cmd.width, height: cmd.height))
   # `toBackendService` is the adapter `headless_session` itself uses to inject
   # the stdio transport as the SDK's `BackendService` (spec §3.1). The shell
   # takes its backend BY INJECTION and never constructs one — that is
@@ -13215,7 +18570,7 @@ proc runOpen(cmd: GpuiCommand): int =
     let proj = projectDock(layout, shell.viewport)
     sourceService.fullRows = editorFullRowsOf(windowGeometryOf(layout,
       (if proj.status == dpsRefused: nil else: proj.state),
-      cmd.width, cmd.height, GpuiTopBandPx))
+      cmd.width, cmd.height, currentTopBandPx()))
   sourceService.serveWindow()
 
   # THE VALUES IN SCOPE AT THE STOP, requested here because nothing else does.
@@ -13240,6 +18595,17 @@ proc runOpen(cmd: GpuiCommand): int =
   # PLAT-52 / Q3: the Terminal Output pane asks for the lines it shows as it
   # is drawn (`drawTerminalPane`), as the terminal's does.
   session.openTerminalOutput()
+  # THE WINDOW OPENS BEFORE THE FIRST STOP'S FLOW. The flow walks the call
+  # the debugger stopped in, and a native one (rr, a step at a time) took
+  # more than a minute on a loaded host, with no window on screen meanwhile.
+  # An interactive window loads the stop's other panes now and asks for the
+  # flow once it has drawn (`flowAfterWindowTick`). A run that reports what
+  # it drew (`--plan-out`) or replays operations first keeps the flow in its
+  # first frame, as before.
+  if opensWindow(cmd) and cmd.planOut.len == 0 and cmd.replayOps.len == 0:
+    session.sdk.stops.setPaneOpen(spFlow, false)
+    gFlowAfterWindow = true
+    traceGesture("flow deferred until the first frame")
   discard session.loadStopPanes()
   # The current call is selected once the call trace holds the section its
   # pane shows (`reportListViewports`, with the first frame's geometry).
@@ -13299,7 +18665,30 @@ proc runOpen(cmd: GpuiCommand): int =
   gEditorTab = editorTabLabel(surface.path, false)
 
   var r: GpuiRenderer
-  var leafSet = shell.leavesFor(windowId)
+  # EXTENSIBILITY-MODEL §11: THE SESSION'S PLUGINS, each installed package's
+  # native process beside this session — for a window only (a plan or an
+  # off-screen frame runs no loop to pump them). `--no-extensions` and
+  # `CODETRACER_NO_EXTENSIONS` are read before anything is discovered, so
+  # safe mode starts no process at all. Before the leaves, so a contributed
+  # pane the remembered layout places is drawn from its plugin, and one from
+  # a plugin that is not loaded is the report naming it.
+  if opensWindow(cmd):
+    gPlugins = openWindowPlugins(session.session, cmd.noExtensions,
+                                 cmd.traceFolder)
+    gPlugins.routeMovesToControls(gPluginMoves)
+    gPlugins.setHostModal(pluginHostModalOpen)
+    gPluginPanes = newPluginPanes(gPlugins)
+    for id in gPlugins.awaitingConsent:
+      traceGesture("plugins awaiting consent " & id)
+    tracePluginsState()
+  defer:
+    gPlugins.close()
+    gPlugins = nil
+    gPluginPanes = nil
+  var leafSet = shell.leavesFor(windowId, pluginPanes())
+  for leaf in leafSet.leaves:
+    if leaf.kind == glkUnloadedExtension:
+      traceGesture("leaf " & leaf.paneId & " unloaded-extension")
   # PLAT-54: the session first, so the Agent Activity leaf gets its host's
   # ViewModel beside the VCS pane's.
   gSession = session
@@ -13329,6 +18718,10 @@ proc runOpen(cmd: GpuiCommand): int =
   # PLAT-55: Problems over the window's builds, run in the same directory.
   installProblems(getCurrentDir())
   attachProblems(leafSet)
+  attachVerification(leafSet)
+  # PLAT-62: Constraints over the same directory, the window's project.
+  installConstraints(getCurrentDir())
+  attachConstraints(leafSet)
   # `PLAT35-F3`: the editor pane's inner width, from the geometry this
   # window is about to be laid out at — the same reading `editorRowsFor`
   # takes for the row count, over the same layout.
@@ -13358,7 +18751,7 @@ proc runOpen(cmd: GpuiCommand): int =
     let proj = projectDock(layout, shell.viewport)
     let g = windowGeometryOf(layout,
                              (if proj.status == dpsRefused: nil else: proj.state),
-                             cmd.width, cmd.height, GpuiTopBandPx)
+                             cmd.width, cmd.height, currentTopBandPx())
     let i = g.tabsNodeOfPane($paneEventLog)
     if i >= 0:
       eventLogPaneWidthPx = g.nodes[i].body.w
@@ -13384,7 +18777,8 @@ proc runOpen(cmd: GpuiCommand): int =
   followEditorView()
   let drawn = renderLeaves(r, leafSet, gEditorSurface, gEditorViewportPx,
                            gEditorView.leftCol, gEditorView.contentCols,
-                           editorCaretMark())
+                           editorCaretMark(),
+                           contributedViews = pluginViews(leafSet))
   # PLAT-47 part B: what the window's gestures and the call trace's paging
   # act on. A rearrangement is remembered on the terms `--layout-ops` is:
   # never over a quarantined file, and not for a session opened from a named
@@ -13396,6 +18790,11 @@ proc runOpen(cmd: GpuiCommand): int =
   applyRememberedColumnWidths()
   wireSearch(session)
   wireRequestsOf(session)
+  wireShellOf(session)
+  # PLAT-59: a recording that carries graphics gets its player and the
+  # Visual Replay panes' model before the first frame.
+  attachVisualOf(session)
+  defer: closeAllVisual()
   # PLAT-48: the top bar's shared ViewModels. The menu is the product's tree
   # with what this window performs enabled, its chords none (the window has
   # no keymap of its own for the debugger yet); the omnibar searches the
@@ -13403,6 +18802,18 @@ proc runOpen(cmd: GpuiCommand): int =
   # the index the terminal builds for the same recording.
   gMenu = newMenuVM(nativeFrontEndMenu("CodeTracer"))
   refreshGpuiMenuAvailability()
+  ensureWordWrap()
+  syncEditorMenuChecks()
+  # CTF-M3 4e: the caption strip's overflow, as the user's configuration
+  # says (`sessionsBarOverflow`).
+  if opensWindow(cmd):
+    gCaptionOverflow = captionOverflow()
+  # CTF-M3: the Agent Harbor server this window follows.
+  let unfollowed = followAgentHarbor(cmd)
+  if unfollowed.len > 0:
+    stderr.writeLine(unfollowed)
+    return 2
+  defer: stopFollowingAgentHarbor()
   # PLAT-68: the window's keys resolve through the one router, under the
   # base this session starts with and the user's `keybindings.json`; the
   # menu shows the chords it resolves (`refreshMenuShortcuts`).
@@ -13513,6 +18924,11 @@ proc main() =
   of gckOpen:
     var cmd = cmd
     applyWindowPolicy(cmd)
+    # The Variables pane renders through the open checkout's visualisers.
+    stateVisualisersOf = visualisersOnScreen
+    # An open window reads git in the background; a one-shot plan or frame
+    # reads it before it reports, as it always did.
+    gVcsBackground = opensWindow(cmd)
     try:
       quit(runOpen(cmd))
     except DapLaunchRefusedError as e:

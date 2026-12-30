@@ -1,10 +1,51 @@
+@import "../generated/index"
+@import "widget_constants"
+@import "font_stacks"
 // Every control in the prompt toolbar — icon buttons, the branch and model
 // buttons, send — is this tall, with these corners (see "Prompt toolbar: one
 // size, one corner" at the end of this file); the menus, the message field and
-// the prompt area share the corners.  28px, 6px (Nikolay, 2026-10-11: 8px → 6px,
-// the app's control radius, CONTROL_RADIUS in button.styl).
-AGENT_TOOLBAR_CONTROL_SIZE = 1.75rem
-AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
+// the prompt area share the corners.  D-94: 28px, the large control size the
+// caption bar and menu bar use (CONTROL_HEIGHT_LG, button.styl; Nikolay,
+// 2026-12-21: D-90 had brought it down to the panels' 24px), with the Figma
+// `button` component's 28px spacing: 12px sides, 8px between icon and text,
+// 14px text.  Corners 4px, every button's (D-90).
+AGENT_TOOLBAR_CONTROL_SIZE = CONTROL_HEIGHT_LG
+AGENT_TOOLBAR_CONTROL_RADIUS = 0.25rem
+AGENT_TOOLBAR_BUTTON_SIDE = 0.75rem
+// The right side of the branch and agent buttons is 8px, not 12px (Nikolay,
+// 2026-12-21): the chevron's 16px frame holds an 8px shape, so its 4px of
+// empty frame plus 8px gives about 12px + 2px seen, the same as the left,
+// where the branch and agent icons have 1-2px of empty frame.
+AGENT_TOOLBAR_BUTTON_SIDE_END = 0.5rem
+AGENT_TOOLBAR_BUTTON_GAP = 0.5rem
+AGENT_TOOLBAR_BUTTON_TEXT = 0.875rem
+// Text of the panel's text buttons, in rem so it lands on a whole pixel.
+AGENT_BUTTON_TEXT = 0.75rem
+// D-93: the toolbar's icon-only buttons draw their pictures at the size the
+// files were made ("+" 12px, settings 13px), so their shapes match the branch
+// and agent icons on the text buttons (12-14px shapes in a 16px frame).
+AGENT_ADD_CONTEXT_ICON_SIZE = 0.75rem 0.75rem
+AGENT_SETTINGS_ICON_SIZE = 0.8125rem 0.8125rem
+// D-83 (Nikolay's Agent Activity redesign, Figma "Agent Activity · Process
+// screens", 2026-12-18): the feed's containers — the user's message, the
+// prompt tray, the permission prompt, code blocks, tables and the changes
+// bar — share one 6px corner.  The password prompt takes 8px; the `ct test`
+// and review cards are square with a 1px verdict line.
+AGENT_CARD_RADIUS = 0.375rem
+AGENT_PROMPT_RADIUS = 0.5rem
+// Secondary text in the feed: the "Thought for …" line and "Agent is working".
+AGENT_META_TEXT = 0.75rem
+
+// The remove × on a pasted image and on a context chip (D-83): the Design
+// System's circled ×, 20px, grey at rest and lighter on hover, as every icon
+// button inside another control (D-108, `inset-icon-color()`).
+// The element still holds the "×" character for the accessibility tree; it is
+// hidden with font-size 0 and the mask paints the icon in its place.
+agent-remove-icon()
+  mask-icon(ICON_DELETE_CIRCLE, 1.25rem)
+  font-size: 0
+  user-select: none
+  inset-icon-color()
 
 .log-item
     border-top: 0.0625em solid #4a4a4a
@@ -45,15 +86,17 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
   min-height: 0
   min-width: 0
   display: flex
-  font-family: "SpaceGrotesk", sans-serif !important
+  font-family: FONT_UI !important
   font-size: 0.875em
   flex-direction: column
   gap: 0.5em
   padding: 0.5em 0.5em
   position: relative
 
+  // D-43: the prompt box is a text field, so in light it takes the field token
+  // `surface/input/default` like every other field; dark keeps canvas.
   .agent-input-wrapper
-    background: colors-ui-surface-base-canvas
+    background: by-mode(colors-ui-surface-base-canvas, colors-ui-surface-input-default)
     border-radius: AGENT_TOOLBAR_CONTROL_RADIUS
     display: flex
     flex-direction: column
@@ -74,11 +117,10 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
     position: relative
     width: 4.5em
     height: 4.5em
-    border-radius: 0.375em
+    border-radius: calc(max(0rem, 0.375em - 0.125rem))
     overflow: hidden
     flex-shrink: 0
     background: colors-ui-surface-primary-default
-    cursor: zoom-in
 
     &--loading
       background: colors-ui-surface-primary-default
@@ -89,25 +131,15 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
       object-fit: cover
       display: block
 
+    // D-83: the Design System's circled × (extended-icon-set
+    // delete-circle), 20px, in the thumbnail's top-right corner.  The "×"
+    // character the view writes is hidden (font-size 0); the mask draws the
+    // icon in the text colour.
     .agent-paste-remove
       position: absolute
-      top: 0.2em
-      right: 0.2em
-      width: 1.1em
-      height: 1.1em
-      border-radius: 50%
-      background: rgba(0, 0, 0, 0.65)
-      display: flex
-      align-items: center
-      justify-content: center
-      cursor: pointer
-      font-size: 0.7em
-      color: #fff
-      line-height: 1
-      user-select: none
-
-      &:hover
-        background: rgba(0, 0, 0, 0.85)
+      top: 0
+      right: 0
+      agent-remove-icon()
 
   .agent-paste-shimmer
     width: 100%
@@ -125,12 +157,13 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
     100%
       background-position: -200% 0
 
+  // D-83: a pill, with the circled × at its end.
   .agent-context-path-chip
     display: flex
     align-items: center
-    gap: 0.35em
-    padding: 0.25em 0.5em
-    border-radius: 0.375em
+    gap: 0.375rem
+    padding: 0.25rem 0.375rem 0.25rem 0.5rem
+    border-radius: 999rem
     background: colors-ui-surface-primary-default
     // `colors-ui-border-default` is not a design token (the generator emits
     // border-primary/-secondary/-tertiary), so this edge was dropped. The
@@ -150,22 +183,7 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
 
     .agent-paste-remove
       position: static
-      width: 1.1em
-      height: 1.1em
-      border-radius: 50%
-      background: rgba(0, 0, 0, 0.45)
-      display: flex
-      align-items: center
-      justify-content: center
-      cursor: pointer
-      font-size: 0.7em
-      color: #fff
-      line-height: 1
-      user-select: none
-      flex-shrink: 0
-
-      &:hover
-        background: rgba(0, 0, 0, 0.7)
+      agent-remove-icon()
 
   .agent-input-highlight
     position: absolute
@@ -223,6 +241,9 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
     //   border: 0.125em solid colors-ui-surface-base-panel !important
 
   .agent-command-input
+    // A block, not the textarea's default inline-block, so no baseline space
+    // hangs under it (see `.agent-buttons-container` below).
+    display: block
     color: transparent !important
     caret-color: colors-ui-text-primary-caption !important
 
@@ -233,9 +254,14 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
       // border: 0.0625em solid #0E7490 !important
       outline: 0 !important
 
+// D-125, the row wraps, not its words: in a panel too narrow for the whole
+// toolbar (its names already gone below 24rem, see the `@container` rule
+// below), the buttons that do not fit go to a second line, 6px below.  It
+// never wrapped: in a 105px panel Send and the model button ran past the
+// panel's edge (part103).
 .agent-buttons-container
   display: flex
-  flex-wrap: nowrap
+  flex-wrap: wrap
   align-items: stretch
   // 6px between the controls (Nikolay, 2026-10-12), matching their 6px corners.
   gap: 0.375rem
@@ -245,20 +271,27 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
   // their names (see the `@container` rule below).
   container-type: inline-size
   container-name: agent-toolbar
+  // The branch and model menus are placed against the toolbar, not against
+  // their own button, so they can grow up to the toolbar's far side (see
+  // `agent-toolbar-menu()` below).
+  position: relative
 
   .agent-button
     align-items: center
-    gap: 0.375em
+    gap: AGENT_TOOLBAR_BUTTON_GAP
     min-width: 0
     white-space: nowrap
     overflow: visible
     flex: 0 1 max-content !important
-    padding: 0 0.5em !important
-    height: 1.75em !important
+    padding: 0 AGENT_TOOLBAR_BUTTON_SIDE_END 0 AGENT_TOOLBAR_BUTTON_SIDE !important
+    // D-94: the toolbar's control height and text (28px, 14px).
+    height: AGENT_TOOLBAR_CONTROL_SIZE !important
+    font-size: AGENT_TOOLBAR_BUTTON_TEXT !important
 
     .add-file-img
       background-image: COMMAND_PALETTE_ADD_FILE_IMG
       background-size: 0.625em 1em
+      dark-icon(COMMAND_PALETTE_ADD_FILE_IMG, 0.625em 1em)  // D-86
       background-position: center
       background-repeat: no-repeat
       width: 1em
@@ -268,15 +301,14 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
   .new-agent-instance
     background-image: RERECORD_AGENT_IMAGE
     background-size: 0.875em 0.5em
+    dark-icon(RERECORD_AGENT_IMAGE, 0.875em 0.5em)  // D-86
     background-position: center
     background-repeat: no-repeat
 
+  // The button that stands in while a new agent starts: the one loading
+  // indicator (D-87) on the button's own face.
   .agent-progress-loading
-    background-image: RERECORD_AGENT_ANIMATION
-    background-size: 1.5em 1.5em
-    background-position-y: bottom
-    background-position-x: center
-    background-repeat: no-repeat
+    ct-loading(1em, true, false)
 
   .agent-icon-button
     flex: 0 0 auto !important
@@ -286,8 +318,14 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
     display: flex
     flex: 0 0 auto
 
+  // D-93: "+" and settings are drawn at the size of their files (12px,
+  // 13px), not stretched to 16px. Their files have no empty margin, while the
+  // branch and agent icons sit inside a 16px frame, so at 16px these two
+  // looked larger than the icons on the text buttons beside them.
   .agent-add-context-button
     background-image: AGENT_ADD_CONTEXT_IMG
+    background-size: AGENT_ADD_CONTEXT_ICON_SIZE !important
+    dark-icon(AGENT_ADD_CONTEXT_IMG, AGENT_ADD_CONTEXT_ICON_SIZE)  // D-86
     flex: 0 0 auto !important
     padding: 0 !important
 
@@ -300,7 +338,7 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
     min-width: 0 !important
     // Same start as the branch button (`.agent-branch-button`), now that both
     // open with an icon.
-    padding-left: 0.5em !important
+    padding-left: AGENT_TOOLBAR_BUTTON_SIDE !important
 
     .agent-model-img
       margin-left: auto
@@ -308,6 +346,8 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
 
   .agent-settings-button
     background-image: AGENT_SETTINGS_IMG
+    background-size: AGENT_SETTINGS_ICON_SIZE !important
+    dark-icon(AGENT_SETTINGS_IMG, AGENT_SETTINGS_ICON_SIZE)  // D-86, D-93
     flex: 0 0 auto !important
     padding: 0 !important
 
@@ -315,11 +355,10 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
     flex: 0 0 auto !important
     margin-left: auto !important
 
+  // Send is a primary button, so its arrow is a mask in
+  // `icon/on-action/primary` (D-45), not the picture with white baked in.
   .agent-start-button
-    background-image: COMMAND_PALETTE_START_MSG_IMG
-    background-repeat: no-repeat
-    background-size: 1em
-    background-position: center
+    button-icon(COMMAND_PALETTE_START_MSG_IMG, 1em)
     border-radius: 50% !important
 
   .agent-stop-button
@@ -332,8 +371,10 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
     border-radius: 50% !important
     margin-left: auto !important
 
-    &:hover
-      background-color: colors-red-700 !important
+    // Red says "this stops the agent" (Nikolay, 2026-11-05), and the hover is
+    // one step darker, so it answers the pointer as every button does.
+    &:hover:not(:disabled)
+      background-color: colors-red-800 !important
 
 .agent-model-text
   overflow: hidden
@@ -341,14 +382,17 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
   white-space: nowrap
   min-width: 0
 
+// The chevron on the branch and model buttons: the Design System's
+// chevron-down at 16px in the button's text colour (`mask-icon()`,
+// button.styl), as the session tabs' overflow button draws it (D-33).
 .agent-model-img
-  height: 1.5em
-  min-width: 1.5em
-  background-image: COMMAND_PALETTE_ARROW_IMG
-  background-repeat: no-repeat
-  background-size: 0.5625em 0.375em
-  background-position: center
+  mask-icon(ICON_CHEVRON_DOWN)
 
+// D-95: the feed's scrollbar sits on the panel's right edge, as every pane's
+// does (D-59).  The bar is drawn on the edge of the box that scrolls, and the
+// feed sat inside the panel's 0.5em padding, so the bar stood 0.5em in from
+// the edge.  The feed now reaches through that padding to the edge (and to the
+// top) and takes the same 0.5em back inside, so the messages do not move.
 .agent-com
   flex: 1 1 auto
   min-height: 0
@@ -356,14 +400,18 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
   overflow-x: hidden
   margin-bottom: 0.5em
 
+  // Only in the panel; the command palette's feed has no such padding.
+  .agent-ha-container > &
+    margin: -0.5em -0.5em 0.5em 0
+    padding: 0.5em 0.5em 0 0
+
+// D-83: the user's mark beside "… min. ago" is the Design System's circled
+// person (`extended-icon-set` user-circle), a mask in the label colour, so one
+// file serves both themes.
 .user-img
-  height: 1rem
-  width: 1rem
+  mask-icon(ICON_USER_CIRCLE, 1rem)
   min-width: 1rem
-  background-image: AGENT_USER_AVATAR_IMG
-  background-size: contain
-  background-position: center
-  background-repeat: no-repeat
+  color: colors-ui-text-primary-label
 
 .header-wrapper
   display: flex
@@ -379,7 +427,7 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
 
 .agent-msg-wrapper
   border: 0.0625em solid colors-ui-surface-primary-secondary
-  border-radius: 0.25em
+  border-radius: calc(max(0rem, 0.25em - 0.125rem))
   background: colors-ui-surface-input-default
   margin-bottom: 0.5em
 
@@ -393,11 +441,12 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
   align-items: center
   justify-content: space-between
   padding: 0.25em 0
-  cursor: pointer
   user-select: none
 
-  &:hover
-    opacity: 0.85
+  // Hover brightens the label, as the "N tools used" toggle does, instead of
+  // fading the whole header.
+  &:hover .agent-thought-label
+    color: colors-ui-text-primary-body
 
   .agent-thought-header-left
     display: flex
@@ -405,14 +454,10 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
     align-items: center
     gap: 0.375em
 
+  // The Design System chevron, in the label's colour (`mask-icon()`).
   .agent-chevron
-    display: inline-block
-    width: 0.5625rem
-    height: 0.3125rem
-    background-image: url("data:image/svg+xml,%3Csvg width='9' height='5' viewBox='0 0 9 5' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M0.353577 0.353516L4.35358 4.35352L8.35358 0.353515' stroke='%23DDDDDD' stroke-linejoin='round'/%3E%3C/svg%3E")
-    background-repeat: no-repeat
-    background-position: center
-    background-size: contain
+    mask-icon(ICON_CHEVRON_DOWN)
+    color: colors-ui-text-primary-label
     transition: transform 0.15s ease
     flex-shrink: 0
 
@@ -420,12 +465,12 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
       transform: rotate(-90deg)
 
   .agent-thought-label
-    font-size: 0.8125rem
+    font-size: AGENT_META_TEXT
     color: colors-ui-text-primary-label
 
   .agent-thought-timestamp
     font-size: 0.75rem
-    color: #727272
+    color: colors-grey-400
     margin-left: auto
     padding-left: 1em
 
@@ -434,22 +479,25 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
 
 // #862 — a turn the agent ended with an error (`AgentFailed`,
 // DeepReview/Agentic-Coding-Integration.md §3.2/§3.3: "Red X replaces icon").
-// The same error tokens as a failed tool call (`agent-tc-dot-failed`) and a
+// The same error icon and tokens as a failed tool call (`agent-tc-dot-failed`) and a
 // failed recording (`agent-test-row-recording-failed`), so every failure in
 // the pane reads alike.
 .agent-turn-failed
   .agent-thought-label
     color: colors-ui-text-error-primary
 
+  // The design system's error icon (alert-icons, sm), not a typed cross. The
+  // cross stays in the markup (the terminal front-end prints it); the font
+  // size 0 hides it here and the mask draws the icon.
   .agent-turn-failed-icon
-    color: colors-ui-icon-error-primary
-    font-size: 0.8125rem
-    font-weight: bold
-    line-height: 1
+    mask-icon(ICON_ALERT_ERROR_SM, 0.875rem)
+    background: colors-ui-icon-error-primary
+    font-size: 0
+    vertical-align: middle
 
 .agent-turn-error
   border-left: 0.1875em solid colors-ui-border-error
-  border-radius: 0.125em
+  border-radius: calc(max(0rem, 0.125em - 0.125rem))
   padding: 0.375em 0.5em
   margin: 0.25em 0 0.25em
   color: colors-ui-text-primary-body
@@ -460,13 +508,13 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
 
 .agent-inline-code
   display: inline
-  font-family: "SpaceMono", monospace
+  font-family: FONT_CODE
   // `editor/action/primary` is indigo-400 in both modes, 2.3:1 on the light
   // panel. In the light theme code takes the editor's number colour, its
   // violet (`by-mode`, defaults.styl).
   color: by-mode(colors-editor-action-primary, colors-editor-syntax-number)
   background: colors-ui-surface-primary-secondary
-  border-radius: 0.25em
+  border-radius: calc(max(0rem, 0.25em - 0.125rem))
   padding: 0.05em 0.25em
   font-size: 0.875em
 
@@ -486,8 +534,9 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
 .agent-table
   display: table
   border-collapse: collapse
-  border: 0.0625rem solid colors-ui-border-primary
-  border-radius: 0.375em
+  // D-83: every line of the table is the quiet structural border.
+  border: 0.0625rem solid colors-ui-border-secondary
+  border-radius: AGENT_CARD_RADIUS
   overflow: hidden
   min-width: 100%
 
@@ -498,8 +547,8 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
 .agent-table-header-cell
   display: table-cell
   padding: 0.5em 1em
-  border-bottom: 0.0625rem solid colors-ui-border-primary
-  border-right: 0.0625rem solid colors-ui-border-primary
+  border-bottom: 0.0625rem solid colors-ui-border-secondary
+  border-right: 0.0625rem solid colors-ui-border-secondary
   font-weight: 600
   font-size: 0.875rem
   white-space: nowrap
@@ -509,16 +558,18 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
 
 .agent-table-row
   display: table-row
-  border-bottom: 0.0625rem solid colors-ui-border-primary
+  border-bottom: 0.0625rem solid colors-ui-border-secondary
   &:last-child
     border-bottom: none
+  // LIST_HOVER_BG, the hover of every list and table row (button.styl).
+  // #282828 was the panel's own colour, so the hover did not show.
   &:hover
-    background: colors-ui-surface-primary-secondary
+    background: LIST_HOVER_BG
 
 .agent-table-cell
   display: table-cell
   padding: 0.5em 1em
-  border-right: 0.0625rem solid colors-ui-border-primary
+  border-right: 0.0625rem solid colors-ui-border-secondary
   font-size: 0.875rem
   color: colors-ui-text-primary-label
   vertical-align: top
@@ -542,13 +593,13 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
   display: block
   background: colors-ui-surface-primary-secondary
   border: 0.0625rem solid colors-ui-border-primary
-  border-radius: 0.25em
+  border-radius: AGENT_CARD_RADIUS
   margin: 0.5em 0
   overflow: hidden
 
   .agent-code-block-lang
     display: block
-    font-family: "SpaceMono", monospace
+    font-family: FONT_CODE
     font-size: 0.75rem
     // The subtle label tier; `colors-ui-text-primary-subtle` is not a token.
     color: colors-ui-text-primary-label-subtle
@@ -556,7 +607,7 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
 
   .agent-code-block-content
     display: block
-    font-family: "SpaceMono", monospace
+    font-family: FONT_CODE
     // As `.agent-inline-code`.
     color: by-mode(colors-editor-action-primary, colors-editor-syntax-number)
     font-size: 0.875em
@@ -582,7 +633,7 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
   // overlook is most of the way back to the empty panel this exists to
   // prevent.
   border-left: 0.1875em solid colors-ui-border-information
-  border-radius: 0.125em
+  border-radius: calc(max(0rem, 0.125em - 0.125rem))
   background: colors-ui-surface-input-default
   color: colors-ui-text-primary-body
   padding: 0.5em 0.75em
@@ -598,9 +649,10 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
 // it is a left rule carrying the run's verdict — the only piece of colour, so
 // a reviewer scanning a long session finds the failed run without reading.
 .agent-test-run
+  // D-83: square, and the verdict line is 1px like the rest of the edge.
   border: 0.0625em solid colors-ui-surface-primary-secondary
-  border-left: 0.1875em solid colors-ui-border-information
-  border-radius: 0.25em
+  border-left: 0.0625em solid colors-ui-border-information
+  border-radius: 0
   background: colors-ui-surface-input-default
   margin-bottom: 0.5em
 
@@ -618,16 +670,28 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
   align-items: center
   gap: 0.5em
   padding: 0.5em 0.75em
-  cursor: pointer
 
   // The list hover (LIST_HOVER_BG, button.styl).
   &:hover
     background: LIST_HOVER_BG
 
+// The Design System chevron (D-57), the same as a tool-call row's
+// (`.agent-tc-icon`): right while folded, turning down when the run opens.
 .agent-test-run-toggle
-  color: colors-ui-text-primary-caption
-  width: 1em
+  mask-icon(ICON_CHEVRON_DOWN)
+  color: colors-ui-text-primary-body-subtle
+  transform: rotate(-90deg)
+  transition: transform 0.15s ease, color BUTTON_TRANSITION_TIMING
   flex: 0 0 auto
+
+  @media (prefers-reduced-motion: reduce)
+    transition: none
+
+  &.agent-test-run-toggle-open
+    transform: none
+
+.agent-test-run-header:hover .agent-test-run-toggle
+  color: colors-ui-text-primary-body
 
 .agent-test-run-title
   // The runner's own command line, which is frequently longer than the
@@ -642,6 +706,7 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
 
 .agent-test-run-status
   flex: 0 0 auto
+  font-size: 0.875rem
   color: colors-ui-text-primary-caption
 
 .agent-test-run-body
@@ -656,7 +721,7 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
 .agent-test-row-output
   margin: 0.25em 0 0.5em 0
   padding: 0.5em
-  border-radius: 0.125em
+  border-radius: calc(max(0rem, 0.125em - 0.125rem))
   background: colors-ui-surface-base-canvas
   color: colors-ui-text-primary-body
   white-space: pre-wrap
@@ -671,7 +736,6 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
   align-items: center
   gap: 0.5em
   padding: 0.375em 0.25em
-  cursor: pointer
 
   // The list hover (LIST_HOVER_BG, button.styl).
   &:hover
@@ -703,6 +767,7 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
 
 .agent-test-row-duration
   flex: 0 0 auto
+  font-size: 0.875rem
   color: colors-ui-text-primary-caption
 
 // The drill-down into the recording of this test.  Present only where the
@@ -732,7 +797,7 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
 // Recording failed before a trace existed.  The panel says so and offers
 // nothing to open: "a broken trace tab is worse than none" (§2.1.2).
 .agent-test-row-recording-failed
-  border-left: 0.1875em solid colors-ui-border-error
+  border-left: 0.0625em solid colors-ui-border-error
   padding: 0.25em 0.5em
   margin-bottom: 0.25em
   color: colors-ui-text-primary-body
@@ -747,9 +812,10 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
 // so a reviewer scanning a session that iterated finds the handoff that still
 // has a dataset without reading any of them.
 .agent-evidence
+  // D-83: as the `ct test` card — square, 1px verdict line.
   border: 0.0625em solid colors-ui-surface-primary-secondary
-  border-left: 0.1875em solid colors-ui-border-information
-  border-radius: 0.25em
+  border-left: 0.0625em solid colors-ui-border-information
+  border-radius: 0
   background: colors-ui-surface-input-default
   margin-bottom: 0.5em
   padding: 0.5em 0.75em
@@ -783,6 +849,7 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
 // this never renders an invented shape.
 .agent-evidence-shape
   flex: 0 0 auto
+  font-size: 0.875rem
   color: colors-ui-text-primary-caption
 
 // The dataset path, and the command that produced it.  Both are frequently
@@ -815,7 +882,7 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
 .agent-evidence-output
   margin: 0.5em 0 0 0
   padding: 0.5em
-  border-radius: 0.125em
+  border-radius: calc(max(0rem, 0.125em - 0.125rem))
   background: colors-ui-surface-base-canvas
   color: colors-ui-text-primary-body
   white-space: pre-wrap
@@ -823,13 +890,16 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
   max-height: 16em
 
 .user-wrapper
-  background: colors-ui-surface-primary-default !important
-  border-radius: border-border-radius-2xs !important
+  // D-83: the user's message sits on the lighter tertiary surface, 6px corners.
+  background: colors-ui-surface-primary-tertiary !important
+  border-radius: AGENT_CARD_RADIUS !important
   padding-top: 0.5em !important
   padding-bottom: 0.5em !important
 
 .agent-user-copy-button
   background-image: AGENT_USER_COPY_IMG
+  // D-86.  The picture sat inside the 2px padding (content-box).
+  dark-icon(AGENT_USER_COPY_IMG, calc(100% - 0.25rem) calc(100% - 0.25rem))
   background-origin: content-box
   background-size: contain
   background-position: center
@@ -839,9 +909,11 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
   height: 1rem
   padding: (scale-200 * 0.0625rem)
   flex: 0 0 auto
-  cursor: pointer
+  // Just copied: the shared "copied" tick, the indigo ticked box every copy
+  // button shows (D-137, `copied-tick()` in checkmark.styl).  It was a plain
+  // grey tick (agent_user_copy_success*.svg).
   &.copied
-    background-image: AGENT_USER_COPY_SUCCESS_IMG
+    copied-tick()
 
 .user-name
   margin-left: 0.25em
@@ -865,10 +937,9 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
 .agent-msg-thumb
   width: 5em
   height: 5em
-  border-radius: 0.375em
+  border-radius: calc(max(0rem, 0.375em - 0.125rem))
   overflow: hidden
   flex-shrink: 0
-  cursor: zoom-in
 
   .agent-msg-thumb-img
     width: 100%
@@ -897,6 +968,7 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
 .command-palette-copy-button
   background-image: COMMAND_PALETTE_COPY_IMG
   background-size: 1.0625em 1.0625em
+  dark-icon(COMMAND_PALETTE_COPY_IMG, 1.0625em 1.0625em)  // D-86
   background-position: center
   background-repeat: no-repeat
   flex: 0 0 auto !important
@@ -904,18 +976,21 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
 .command-palette-upload-button
   background-image: COMMAND_PALETTE_UPLOAD_IMG
   background-size: 1.0625em 1em
+  dark-icon(COMMAND_PALETTE_UPLOAD_IMG, 1.0625em 1em)  // D-86
   background-position: center
   background-repeat: no-repeat
 
 .command-palette-redo-button
   background-image: COMMAND_PALETTE_REDO_IMG
   background-size: 1.0625em 0.9375em
+  dark-icon(COMMAND_PALETTE_REDO_IMG, 1.0625em 0.9375em)  // D-86
   background-position: center
   background-repeat: no-repeat
 
 .command-palette-edit-button
   background-image: COMMAND_PALETTE_EDIT_IMG
   background-size: 1.0625em 1.0625em
+  dark-icon(COMMAND_PALETTE_EDIT_IMG, 1.0625em 1.0625em)  // D-86
   background-position: center
   background-repeat: no-repeat
 
@@ -929,12 +1004,13 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
 
 .agent-diff-section
   margin: 0.5em 0 0.25em 0
-  border-radius: 0.375em
+  border-radius: AGENT_CARD_RADIUS
   overflow: hidden
 
 .agent-diff-header
   display: flex
   align-items: center
+  flex-wrap: wrap
   gap: 0.5em
   padding: 0.5em 0.75em
   background: colors-ui-surface-primary-tertiary
@@ -947,30 +1023,37 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
   flex-shrink: 0
 
 .agent-diff-status-label
-  flex: 1
+  flex: 1 1 auto
   font-size: 0.8125rem
-  color: colors-ui-text-primary-body-subtle
+  color: colors-ui-text-primary-body
 
-.agent-diff-unified-btn
-  display: inline-flex !important
+.agent-diff-actions
+  display: flex
   align-items: center
-  gap: 0.375em
-  padding: 0.375em 0.75em !important
-  border-radius: 0.375em !important
-  font-size: 0.8125rem
-  font-family: inherit !important
-  cursor: pointer
-  flex: 0 0 auto !important
-  user-select: none
+  flex-wrap: wrap
+  gap: 0.375rem
+  flex: 0 1 auto
+  min-width: 0
+  max-width: 100%
+
+.agent-diff-decision-badge
+  display: inline-flex
+  align-items: center
+  padding: 0.125rem 0.5rem
+  border-radius: 999rem
+  font-size: 0.75rem
+  font-weight: 500
   white-space: nowrap
 
-.agent-diff-unified-icon
-  width: 0.6875rem
-  height: 0.8125rem
-  background-image: url("data:image/svg+xml,%3Csvg width='11' height='13' viewBox='0 0 11 13' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M0.5 2.57324C0.776004 2.57324 0.999775 2.79729 1 3.07324V9.65234C1.0002 10.4803 1.67147 11.1503 2.5 11.1504H7.09766C7.37351 11.1504 7.59718 11.3747 7.59766 11.6504C7.59766 11.9265 7.3738 12.1504 7.09766 12.1504H2.5C1.11978 12.1503 0.000204816 11.0331 0 9.65234V3.07324C0.000224474 2.79734 0.224065 2.57332 0.5 2.57324ZM7.69629 0.00878906C7.78876 0.0266271 7.87584 0.071257 7.94531 0.136719L10.7393 2.77539C10.8392 2.86976 10.8954 3.00222 10.8955 3.13965V8.85742C10.8955 9.23267 10.7379 9.58654 10.4668 9.84277C10.1965 10.098 9.8354 10.2372 9.46484 10.2373H3.41016C3.0396 10.2372 2.67844 10.098 2.4082 9.84277C2.13723 9.58655 1.97852 9.2326 1.97852 8.85742V1.37988C1.97862 1.00464 2.13706 0.650698 2.4082 0.394531C2.67844 0.139294 3.0396 0.000119562 3.41016 0H7.60156L7.69629 0.00878906ZM3.41016 1C3.28703 1.00012 3.17363 1.04661 3.09473 1.12109C3.01684 1.19469 2.97862 1.28882 2.97852 1.37988V8.85742C2.97852 8.94846 3.01698 9.04256 3.09473 9.11621C3.17363 9.19073 3.287 9.23718 3.41016 9.2373H9.46484C9.58789 9.23721 9.70038 9.19059 9.7793 9.11621C9.85734 9.0425 9.89551 8.94863 9.89551 8.85742V3.35352L7.40234 1H3.41016ZM6.93945 4.55273H8.41895V5.55273H6.93945V7.03223H5.93945V5.55273H4.45996V4.55273H5.93945V3.07324H6.93945V4.55273Z' fill='%23DDDDDD'/%3E%3C/svg%3E")
-  background-repeat: no-repeat
-  background-size: contain
-  flex-shrink: 0
+// D-83: the decision reads by its colour alone, no outline.
+.agent-diff-decision-accepted
+  background: colors-ui-surface-primary-tertiary
+  color: colors-ui-text-success-primary
+
+.agent-diff-decision-discarded
+  background: colors-ui-surface-primary-tertiary
+  color: colors-ui-text-error-primary
+
 
 .agent-diff-file-row
   display: flex
@@ -978,11 +1061,10 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
   gap: 0.75em
   padding: 0.5em 0.75em
   border-top: 0.0625rem solid colors-ui-border-secondary
-  cursor: pointer
   user-select: none
 
   &:hover
-    background: colors-ui-surface-primary-secondary-hover
+    background: LIST_HOVER_BG
 
     .agent-diff-file-path
       color: colors-ui-text-primary-body
@@ -1007,17 +1089,14 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
   color: colors-ui-icon-error-primary
   flex-shrink: 0
 
+// The VCS panel's open-diff icon (vc-open-diff.svg), in the row's text
+// colour, so it brightens with the path on hover.
 .agent-diff-open-icon
-  width: 0.6875rem
-  height: 0.8125rem
-  background-image: url("data:image/svg+xml,%3Csvg width='11' height='13' viewBox='0 0 11 13' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M0.5 2.57324C0.776004 2.57324 0.999775 2.79729 1 3.07324V9.65234C1.0002 10.4803 1.67147 11.1503 2.5 11.1504H7.09766C7.37351 11.1504 7.59718 11.3747 7.59766 11.6504C7.59766 11.9265 7.3738 12.1504 7.09766 12.1504H2.5C1.11978 12.1503 0.000204816 11.0331 0 9.65234V3.07324C0.000224474 2.79734 0.224065 2.57332 0.5 2.57324ZM7.69629 0.00878906C7.78876 0.0266271 7.87584 0.071257 7.94531 0.136719L10.7393 2.77539C10.8392 2.86976 10.8954 3.00222 10.8955 3.13965V8.85742C10.8955 9.23267 10.7379 9.58654 10.4668 9.84277C10.1965 10.098 9.8354 10.2372 9.46484 10.2373H3.41016C3.0396 10.2372 2.67844 10.098 2.4082 9.84277C2.13723 9.58655 1.97852 9.2326 1.97852 8.85742V1.37988C1.97862 1.00464 2.13706 0.650698 2.4082 0.394531C2.67844 0.139294 3.0396 0.000119562 3.41016 0H7.60156L7.69629 0.00878906ZM3.41016 1C3.28703 1.00012 3.17363 1.04661 3.09473 1.12109C3.01684 1.19469 2.97862 1.28882 2.97852 1.37988V8.85742C2.97852 8.94846 3.01698 9.04256 3.09473 9.11621C3.17363 9.19073 3.287 9.23718 3.41016 9.2373H9.46484C9.58789 9.23721 9.70038 9.19059 9.7793 9.11621C9.85734 9.0425 9.89551 8.94863 9.89551 8.85742V3.35352L7.40234 1H3.41016ZM6.93945 4.55273H8.41895V5.55273H6.93945V7.03223H5.93945V5.55273H4.45996V4.55273H5.93945V3.07324H6.93945V4.55273Z' fill='%23DDDDDD'/%3E%3C/svg%3E")
-  background-repeat: no-repeat
-  background-size: contain
-  flex-shrink: 0
-  opacity: 0.7
+  mask-icon(ICON_OPEN_DIFF, 0.8125rem)
+  color: colors-ui-text-primary-body-subtle
 
 .agent-diff-file-row:hover .agent-diff-open-icon
-  opacity: 1
+  color: colors-ui-text-primary-body
 
 .agent-diff-editor-wrapper
   display: none
@@ -1031,12 +1110,18 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
   display: flex
   flex-direction: column
   gap: 0.25em
+  min-width: 0
+  max-width: 100%
+  container-type: inline-size
+  container-name: agent-tc-panel
 
 // History rows: hidden by default, shown when .agent-tc-history-expanded is toggled
 .agent-tc-history
   display: none
   flex-direction: column
   gap: 0.25em
+  min-width: 0
+  max-width: 100%
 
   &.agent-tc-history-expanded
     display: flex
@@ -1047,7 +1132,6 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
   align-items: center
   gap: 0.375em
   padding: 0.25em 0.5em
-  cursor: pointer
   user-select: none
   color: colors-ui-text-primary-body-subtle
   font-size: 0.75rem
@@ -1055,89 +1139,256 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
   &:hover
     color: colors-ui-text-primary-body
 
+// The Design System chevron: up while the history is hidden (it opens
+// above), down once it shows.
 .agent-tc-toggle-icon
-  width: 0.625rem
-  height: 0.625rem
-  flex-shrink: 0
-  opacity: 0.6
-  background-image: url("data:image/svg+xml,%3Csvg width='10' height='10' viewBox='0 0 10 10' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M5 2L9 6H1L5 2Z' fill='%23888'/%3E%3C/svg%3E")
-  background-repeat: no-repeat
-  background-position: center
-  background-size: contain
+  mask-icon(ICON_CHEVRON_DOWN)
+  transform: rotate(180deg)
+  transition: transform 0.15s ease
 
+  @media (prefers-reduced-motion: reduce)
+    transition: none
+
+.agent-tc-toggle:has(+ .agent-tc-history-expanded) .agent-tc-toggle-icon,
 .agent-tc-history-expanded ~ .agent-tc-toggle .agent-tc-toggle-icon
-  background-image: url("data:image/svg+xml,%3Csvg width='10' height='10' viewBox='0 0 10 10' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M5 8L1 4H9L5 8Z' fill='%23888'/%3E%3C/svg%3E")
+  transform: none
 
-// Individual tool call row
+// Individual tool call pill (GAP-4: crisp, high-contrast badge readable at 4K,
+// overflow-proof at every docked panel width with expandable details drawer).
 .agent-tc-row
   display: flex
+  flex-direction: column
+  min-width: 0
+  max-width: 100%
+  box-sizing: border-box
+  overflow: hidden
+  border-radius: 0.5rem
+  border: 0.0625rem solid colors-ui-border-secondary
+  background: colors-ui-surface-base-card
+  color: colors-ui-text-primary-body
+  transition: border-color BUTTON_TRANSITION_TIMING, background BUTTON_TRANSITION_TIMING
+
+  &:hover
+    border-color: colors-ui-border-primary
+
+.agent-tc-row-header
+  display: flex
   align-items: center
-  gap: 0.625em
-  padding: 0.5em 0.75em
-  border-radius: 0.375em
-  background: colors-ui-surface-primary-tertiary
+  gap: 0.5rem
+  padding: 0.4375rem 0.625rem
+  min-width: 0
+  max-width: 100%
+  box-sizing: border-box
+  cursor: pointer
+  user-select: none
 
-.agent-tc-row-current
-  // No extra style needed; kept for selector specificity if needed
+// D-83: a debugger call and the current call look like every other row —
+// one 1px border/secondary edge, no indigo line (Nikolay, 2026-12-18).  The
+// classes stay on the markup for tests and for the row's state.
+.agent-tc-pill-debugger
+  background: colors-ui-surface-base-card
 
-// Expanded state: full tool name wraps instead of truncating with ellipsis
+// Expandable details drawer inside a tool-call row
+.agent-tc-details
+  display: none
+  flex-direction: column
+  gap: 0.25rem
+  padding: 0.35rem 0.5rem 0.45rem
+  border-top: 0.0625rem solid colors-ui-border-secondary
+  // D-83: the drawer is the panel's own colour; its blocks are cards on it.
+  background: colors-ui-surface-base-panel
+  min-width: 0
+  max-width: 100%
+  box-sizing: border-box
+
+.agent-tc-detail-meta
+  display: none
+
+.agent-tc-detail-tool
+  font-family: FONT_CODE
+  font-size: 0.68rem
+  line-height: 1.3
+  color: colors-ui-text-primary-body-subtle
+  overflow-wrap: anywhere
+  word-break: normal
+
+.agent-tc-detail-block
+  display: flex
+  flex-direction: column
+  gap: 0.15rem
+  min-width: 0
+
+.agent-tc-detail-label
+  font-family: "SpaceGrotesk", sans-serif
+  font-size: 0.65rem
+  font-weight: 600
+  text-transform: uppercase
+  letter-spacing: 0.04em
+  color: colors-ui-text-primary-body-subtle
+
+.agent-tc-detail-pre
+  margin: 0
+  padding: 0.25rem 0.4rem
+  border-radius: 0.25rem
+  background: colors-ui-surface-base-card
+  border: 0.0625rem solid colors-ui-border-secondary
+  font-family: FONT_CODE
+  font-size: 0.66rem
+  line-height: 1.28
+  color: colors-ui-text-primary-body
+  white-space: pre-wrap
+  word-break: break-word
+  max-height: 15.5rem
+  overflow: auto
+
+.agent-tc-detail-input
+  max-height: 3.4rem
+
+.agent-tc-detail-output
+  max-height: 15.5rem
+
+.agent-tc-detail-actions
+  display: flex
+  align-items: center
+  justify-content: flex-end
+  gap: 0.375rem
+  padding-top: 0.125rem
+  min-width: 0
+  max-width: 100%
+
+.agent-tc-show-evidence
+  flex: 0 1 auto !important
+  font-size: 0.75rem
+  padding: 0.1875rem 0.625rem
+  max-width: 100%
+  min-width: 0
+  display: block
+  overflow: hidden
+  text-overflow: ellipsis
+  white-space: nowrap
+  text-align: left
+
+// Expanded state: reveal structured details drawer and rotate chevron down
 .agent-tc-row-expanded
-  align-items: flex-start
-
-  .agent-tc-name
-    white-space: normal
-    overflow: visible
-    text-overflow: unset
+  .agent-tc-details
+    display: flex
 
   .agent-tc-icon
     transform: rotate(0deg)
-    margin-top: 0.2em
 
 // Chevron icon (left side of each row) — same icon as model/branch arrow buttons.
 // Default: rotate -90deg so it points right (collapsed). When expanded: 0deg (down).
 .agent-tc-icon
-  width: 1.25em
-  height: 1.25em
-  flex-shrink: 0
-  cursor: pointer
-  opacity: 0.65
-  transition: transform 0.15s ease
+  mask-icon(ICON_CHEVRON_DOWN)
+  color: colors-ui-text-primary-body-subtle
+  transition: transform 0.15s ease, color BUTTON_TRANSITION_TIMING
   transform: rotate(-90deg)
-  background-image: COMMAND_PALETTE_ARROW_IMG
-  background-repeat: no-repeat
-  background-size: 0.5625em 0.375em
-  background-position: center
+  flex-shrink: 0
 
   &:hover
-    opacity: 0.9
+    color: colors-ui-text-primary-body
 
-// Tool name — truncated (Space Grotesk: a UI label, not code)
+// Tool name — high-contrast primary label (Space Grotesk: UI label, not code).
+// Flex-shrinks cleanly (`0 1 auto; min-width: 0`) so the status indicator never
+// overflows the right edge of the panel at any docked width.
 .agent-tc-name
   flex: 1
-  font-family: "SpaceGrotesk", sans-serif
+  font-family: FONT_UI
   font-size: 0.8125rem
-  color: colors-ui-text-primary-body-subtle
+  line-height: 1.25rem
+  color: colors-ui-text-primary-body
   overflow: hidden
   text-overflow: ellipsis
   white-space: nowrap
 
-// Status dot (right side)
-.agent-tc-dot
-  width: 0.625rem
-  height: 0.625rem
-  border-radius: 50%
+// Concise arguments summary chip (Space Mono: code / identifier arguments)
+.agent-tc-args
+  flex: 1 1 2rem
+  min-width: 0
+  font-family: FONT_CODE
+  font-size: 0.75rem
+  line-height: 1.2rem
+  color: colors-ui-text-primary-body
+  background: colors-ui-surface-primary-tertiary
+  border: 0.0625rem solid colors-ui-border-secondary
+  border-radius: 0.25rem
+  padding: 0.0625rem 0.4375rem
+  overflow: hidden
+  text-overflow: ellipsis
+  white-space: nowrap
+
+// Status pill (right side: indicator + status label on wide panels; collapses
+// cleanly to a crisp compact icon with tooltip on narrow/medium panels).
+.agent-tc-status
+  display: inline-flex
+  align-items: center
+  justify-content: center
+  gap: 0.375rem
+  margin-left: auto
   flex-shrink: 0
+  padding: 0.125rem 0.5rem
+  border-radius: 999rem
+  // D-83: no outline; the dot and the label carry the state.
+  background: colors-ui-surface-primary-tertiary
+  box-sizing: border-box
+
+.agent-tc-status-label
+  font-family: "SpaceGrotesk", sans-serif
+  font-size: 0.75rem // D-141: pill text is 12px
+  line-height: 1rem
+  color: colors-ui-text-primary-body-subtle
+  white-space: nowrap
+
+.agent-tc-state-running .agent-tc-status-label
+  color: colors-ui-text-information-primary
+
+.agent-tc-state-done .agent-tc-status-label
+  color: colors-ui-text-success-primary
+
+.agent-tc-state-failed .agent-tc-status-label
+  color: colors-ui-text-error-primary
+
+// The status icon inside the status pill: the design system's alert-icons
+// (Figma "alert-icons"), as masks in the status icon tokens so the light
+// theme re-colours them -- the same three the BUILD pane's steps use (D-71):
+// running = info, done = success, failed = error. (They were a CSS dot and a
+// tick and a cross drawn from rotated lines.)
+.agent-tc-dot
   align-self: center
 
 .agent-tc-dot-running
-  background: colors-ui-icon-warning-primary
+  mask-icon(ICON_ALERT_INFO, 0.875rem)
+  background: colors-ui-icon-information-primary
   animation: agent-tc-pulse 1.2s ease-in-out infinite
 
+  @media (prefers-reduced-motion: reduce)
+    animation: none
+
 .agent-tc-dot-done
+  mask-icon(ICON_ALERT_SUCCESS, 0.875rem)
   background: colors-ui-icon-success-primary
 
 .agent-tc-dot-failed
+  mask-icon(ICON_ALERT_ERROR_SM, 0.875rem)
   background: colors-ui-icon-error-primary
+
+// Narrow & medium Agent Activity panels (<= 26rem / 416px): collapse the
+// status text label ("Completed" / "Running" / "Failed") into a crisp compact
+// circular indicator icon (keeping the native `title` tooltip) so the badge
+// NEVER overflows or clips at 260px or 360px widths.
+@container agent-tc-panel (max-width: 26rem)
+  .agent-tc-status
+    width: 1.375rem
+    height: 1.375rem
+    padding: 0
+    gap: 0
+
+  .agent-tc-status-label
+    display: none
+
+@container agent-tc-panel (max-width: 18rem)
+  .agent-tc-args
+    display: none
 
 @keyframes agent-tc-pulse
   0%, 100%
@@ -1145,16 +1396,40 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
   50%
     opacity: 0.35
 
+// Subtle editor target-line focus pulse when the agent drives the debugger (GAP-2 / GAP-4)
+.ct-agent-focus-pulse
+  background: alpha-tint(colors-brand-500, 22%)
+  box-shadow: inset 0.1875rem 0 0 0 colors-ui-border-focus
+  animation: ct-agent-focus-pulse-anim 1.4s ease-out 1
+
+  @media (prefers-reduced-motion: reduce)
+    animation: none
+
+.ct-agent-focus-pulse-gutter
+  background: by-mode(colors-brand-500, colors-brand-600)
+  width: 0.1875rem !important
+
+@keyframes ct-agent-focus-pulse-anim
+  0%
+    background: alpha-tint(colors-brand-500, 42%)
+    box-shadow: inset 0.25rem 0 0 0 colors-ui-border-focus
+  40%
+    background: alpha-tint(colors-brand-500, 26%)
+    box-shadow: inset 0.1875rem 0 0 0 colors-ui-border-focus
+  100%
+    background: alpha-tint(colors-brand-500, 0%)
+    box-shadow: inset 0.1875rem 0 0 0 transparent
+
 .component-wrapper
   background: colors-ui-surface-base-panel
-  border-radius: 0.25em
+  border-radius: calc(max(0rem, 0.25em - 0.125rem))
   margin: 0.5em
   color: colors-ui-text-primary-body
 
   .header-wrapper
     background: colors-ui-surface-base-canvas
-    border-top-right-radius: 0.375em
-    border-top-left-radius: 0.375em
+    border-top-right-radius: calc(max(0rem, 0.375em - 0.125rem))
+    border-top-left-radius: calc(max(0rem, 0.375em - 0.125rem))
     border-bottom: 0 !important
 
 .editor-wrapper
@@ -1170,20 +1445,27 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
     height: 100%
 
 .agent-interaction
-  background: colors-ui-surface-base-canvas
-  border-radius: AGENT_TOOLBAR_CONTROL_RADIUS
+  // D-43: the whole prompt tray reads as one field in light (Nikolay, 2026-11-19).
+  background: by-mode(colors-ui-surface-base-canvas, colors-ui-surface-input-default)
+  border-radius: AGENT_CARD_RADIUS
   padding: 0.5em
   flex: 0 0 auto
 
   // While a field in the prompt has the caret — the message, or the branch
   // menu's search — the whole prompt area carries the selected-panel line: the same 1px
-  // (SELECTED_PANEL_BORDER, golden_layout.styl), in CodeTracer's active colour
-  // brand/600 #4F46E5 (Nikolay, 2026-10-11).  `outline`, not `border`: it takes
+  // (SELECTED_PANEL_BORDER, golden_layout.styl), in an active field's colour,
+  // FIELD_ACTIVE_BORDER (input.styl, D-105; it was solid brand/600 #4F46E5,
+  // Nikolay, 2026-10-11).  `outline`, not `border`: it takes
   // no space, so nothing shifts by a pixel on focus, and it follows the
-  // corners.  `:focus-within`: whichever control inside has focus.  (Clicking
-  // a toolbar button does not count: on macOS a button takes no focus.)
-  &:focus-within
-    outline: SELECTED_PANEL_BORDER solid colors-brand-600
+  // corners.
+  //
+  // Only a FIELD: the keyboard can also land on a toolbar button inside, and
+  // then that button shows key-focus and the prompt must not show a second
+  // line (Focus rule 4).  Two selectors, not `:has(a, b)`: Stylus splits
+  // selector commas.
+  &:has(textarea:focus),
+  &:has(input:focus)
+    outline: SELECTED_PANEL_BORDER solid FIELD_ACTIVE_BORDER
     outline-offset: 0
 
   // The prompt box itself; a button inside it shows its own key-focus, and only
@@ -1193,7 +1475,7 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
 
 .prompt-wrapper
   background: colors-ui-surface-base-canvas
-  border-radius: 0.375em
+  border-radius: AGENT_PROMPT_RADIUS
   display: flex
   flex-direction: column
   margin-top: 0.5em
@@ -1206,13 +1488,15 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
     align-items: center
     gap: 0.5em
 
+    // The panel field (`ct-input-panel`, input.styl): 26px, the field border
+    // and corners.  Only its width and margins are set here.
     .password-prompt-input
       flex: 1 1 12em
+      width: auto
       background-image: none !important
       margin-left: 0 !important
       margin-bottom: 0 !important
       padding-left: 0.5em !important
-      background: colors-ui-surface-input-secondary
 
     .password-continue-button
       flex: 0 0 auto !important
@@ -1233,7 +1517,7 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
 .permission-prompt
   background: colors-ui-surface-primary-default
   border: 0.0625rem solid colors-ui-border-error
-  border-radius: 0.25em
+  border-radius: AGENT_CARD_RADIUS
   display: flex
   flex-direction: column
   gap: 0.5em
@@ -1284,22 +1568,28 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
     button
       flex: 0 0 auto !importantimportant
 
+// The agent is thinking / working: the one loading indicator (D-87), at the
+// text's size, in the box the bouncing dots had.
 .ai-status
-  background-image: AI_LOADING_ANIMATION
-  background-position-y: 70%
-  background-size: 0.75em 0.75em
+  display: inline-block
+  flex-shrink: 0
+  vertical-align: middle
   width: 1.75em
   height: 1.75em
-  background-repeat: no-repeat
+  ct-loading(1em)
 
 // Final text summary shown outside the collapsed thought block when done.
 // Hidden when the user expands the block (via agent-final-message-hidden toggle).
+// It is the agent's reply like any other, so it keeps the body size every
+// reply and the user's message are drawn at (`.msg-content` sets none; the
+// pane's text size).  It used to set 14px, so the same agent's words shrank
+// the moment it finished: "Started nargo test" at 16px while it ran, "The
+// test fails as expected" at 14px once it was done.
 .agent-final-message
   padding: 0.25em 0.5em 0.375em
   white-space: pre-wrap
   word-break: break-word
   color: colors-ui-text-primary-body
-  font-size: 0.875rem
   line-height: 1.5
 
 .agent-final-message-hidden
@@ -1314,26 +1604,42 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
   gap: 0.25em
   padding: 0.375em 0.5em 0.25em
   color: colors-ui-text-primary-body-subtle
-  font-size: 0.8125rem
+  font-size: AGENT_META_TEXT
 
   .ai-status
     width: 1.25em
     height: 1.25em
-    background-size: 0.625em 0.625em
+    ct-loading(1em)
 
 // ---------------------------------------------------------------------------
 // Empty prompt — idle state (shown when the conversation has no messages yet)
 // ---------------------------------------------------------------------------
 
+// Centred in the panel, with room above and below that gives way first when
+// the panel is short.  It was `height: 100%` with a fixed 1.5em padding, so a
+// panel a couple of pixels too short pushed the suggestions 1px past the bottom
+// and `.agent-com` showed a scrollbar for it (Nikolay, 2026-11-21).  Now the
+// room above and below is two shrinking spacers, and `min-height` plus `safe`
+// centring mean that if the content truly does not fit it scrolls from its top
+// instead of being cut there.
 .agent-idle-state
   display: flex
   flex-direction: column
   align-items: center
-  justify-content: center
-  height: 100%
-  padding: 1.5em 1em
+  justify-content: safe center
+  min-height: 100%
+  padding: 0 1em
   gap: 1.25em
   text-align: center
+
+  // 1.5em each, shrinking to nothing.  The negative margin takes back the
+  // `gap` the spacer itself adds, so with room the content sits 1.5em from the
+  // edges, as before.
+  &::before,
+  &::after
+    content: ""
+    flex: 0 1 1.5em
+    margin-block: -1.25em
 
 .agent-idle-header
   display: flex
@@ -1345,80 +1651,159 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
   font-size: 1.25em
   font-weight: 600
   color: colors-ui-text-primary-headings
-  font-family: "SpaceGrotesk", sans-serif
+  font-family: FONT_UI
   line-height: 1.3
 
 .agent-idle-subtitle
   font-size: 0.9em
   color: colors-ui-text-primary-caption
-  line-height: 1.5
+  // 22px lines, a whole pixel (1.5 came to 21.6px).
+  line-height: 1.375rem
 
 .agent-idle-suggestions
   display: flex
   flex-wrap: wrap
-  gap: 0.5em
+  gap: CONTROL_GAP
   justify-content: center
+  // The whole width, never wider: the chips wrap inside it, and a chip still
+  // too wide for a narrow panel shrinks and ends its words in "…" (below).
+  // As wide as its longest chip, it ran past the panel's edge (part103).
+  width: 100%
+  min-width: 0
+  container-type: inline-size
+  container-name: agent-suggestions
 
+// The suggestion chips keep their pill shape (Nikolay, 2026-11-05), and take
+// everything else from the shared button: the markup gives them
+// `ct-button-md-secondary`, so the border, fill, hover, 100ms timing and the
+// 26px height (CONTROL_HEIGHT_MD) are the same as every panel button's.  Text
+// in rem, so the 12px is the same wherever the panel's font size lands.
 .agent-idle-chip
-  background: colors-ui-surface-input-default
-  border: 0.0625em solid colors-ui-border-secondary
   border-radius: 624.9375rem !important
-  color: colors-ui-text-primary-body
-  font-size: 0.8em
+  font-size: AGENT_BUTTON_TEXT
   font-family: inherit
-  padding: 0.4em 1em
-  cursor: pointer
-  transition: background-color 0.15s ease, border-color 0.15s ease
+  padding: 0 1rem
   white-space: nowrap
-  line-height: 1.5
+  // Never wider than the panel: a chip too long for it ends its words in
+  // "…", and its tooltip holds the whole suggestion (part103, D-125).  Its
+  // own width is where it starts (the shared `button` rule's 1.75em start
+  // would put two squeezed chips on one line), and it may shrink from there.
+  // `!important` only to outrank that rule's own.
+  flex: 0 1 auto !important
+  min-width: 0
+  max-width: 100%
 
-  &:hover
-    background: colors-ui-surface-primary-secondary
-    border-color: colors-ui-border-primary
+.agent-idle-chip-text
+  min-width: 0
+  overflow: hidden
+  text-overflow: ellipsis
 
-// Model selector button wrapper
+// Too narrow for the longest chip (171px): 8px sides instead of 16px, so a
+// squeezed chip keeps room for its first words before the "…".  (Written
+// out: Stylus does not substitute variables inside `@container`.)
+@container agent-suggestions (max-width: 11rem)
+  .agent-idle-chip
+    padding: 0 0.5rem
+
+// D-83: the suggestion chips sit on the lighter tertiary surface (doubled
+// class: it must outrank the shared secondary rule, button.styl).
+.agent-idle-chip.agent-idle-chip
+  background-color: colors-ui-surface-primary-tertiary
+
+  &:hover:not(:disabled)
+    background-color: colors-ui-surface-primary-tertiary-hover
+
+// D-83: the buttons inside the feed — the changes bar's Unified diff, Accept
+// and Discard, a test's Open recording, a review's Open review, a tool call's
+// Show evidence — are the shared md button with the panel's own fill and no
+// outline (Nikolay, Figma "Agent Activity · Process screens", 2026-12-18).
+// Only this panel; every other panel keeps the shared look (D-37).  The
+// border stays as a transparent hairline, so the size does not change and the
+// shared hover, pressed (`control-button-active`), key-focus and disabled
+// states still apply on top.
+.agent-diff-actions > button[class*="ct-button-md-"]
+.agent-test-row-actions > button[class*="ct-button-md-"]
+.agent-evidence-actions > button[class*="ct-button-md-"]
+.agent-tc-detail-actions > button[class*="ct-button-md-"]
+  background-color: colors-ui-surface-base-panel
+  border-color: transparent
+
+// Accept looks like the other buttons of its row (Discard: the panel's colour,
+// no outline, rule above) and takes the shared hover.  Its own darkest-neutral
+// fill is gone
+// (D-104): the hover darkens the ground behind the button, which on that fill
+// all but vanished (Nikolay, 2026-12-22).
+
+// D-83: the prompt box's toolbar — + (add context), branch, model and
+// settings — likewise: the panel fill, no outline.  Hover goes to the lighter
+// tertiary fill, not the shared hover: that is the prompt box's own fill
+// (`surface/primary/default`), so a hovered button would sink into the box.
+// Send / Stop keep their own fills.  The icon buttons' outline is
+// `!important` (button.styl), so this is too — but only while the button is
+// closed: open (`aria-expanded`, `.open`, `.active`) it keeps the shared
+// active line.
+.agent-buttons-container .agent-button.agent-button
+  background-color: colors-ui-surface-base-panel
+
+  &:not([aria-expanded="true"]):not(.open):not(.active)
+    border-color: transparent !important
+
+  // Hover: the shared button hover (`ct-button-image-md-secondary`, D-104).
+
+// Model selector button wrapper.  Not `position: relative`: its menu is placed
+// against the toolbar (`agent-toolbar-menu()` below).  The anchor name lets the
+// menu read this button's width.
 .agent-model-wrapper
-  position: relative
+  anchor-name: --agent-model-trigger
   flex: 0 1 max-content
   min-width: 2em
   display: flex
   overflow: visible
 
-.agent-model-dropdown
+// The model and branch menus are the shared dropdown (Nikolay, 2026-11-05: "we
+// look for consistency"): `dropdown-surface()` with a 4px inset and
+// `ct-menu-item` rows, the Requests pickers' menu (`.ct-picker-dropdown`,
+// shared_widgets.styl) turned upward, because the prompt sits at the bottom of
+// the panel.  The rows, their hover, the chosen row and the keyboard come from
+// the shared row (menu_item.styl, keyboard_focus.nim; D-18, D-26, D-29, D-30).
+//
+// As wide as its longest row (Nikolay, 2026-12-10; `dropdown-fit-content()`,
+// shared_widgets.styl).  It was pinned to its button's two sides, so under the
+// 26px icon button of a narrow panel it was 160px and cut "(HEAD detached a…".
+//
+// How the width is bounded, since the panel clips whatever leaves it:
+//   * The menu's containing block is the TOOLBAR (`.agent-buttons-container` is
+//     `position: relative`; the wrappers are not).  The toolbar is as tall as
+//     its buttons, so `bottom: DROPDOWN_TRIGGER_OFFSET` still measures the 6px
+//     from the button.
+//   * `left` and `right` stay `auto`: the menu then starts where it sits in the
+//     markup, at its button's left side, and `max-width: stretch` is the room
+//     from there to the toolbar's right side.  Giving either a length moves the
+//     menu to the toolbar's side instead.
+//   * Never narrower than 10rem, nor than its button (`anchor-size()`, read
+//     from the wrapper named by the caller's `position-anchor`; a browser
+//     without anchor positioning keeps the plain 10rem line).
+agent-toolbar-menu()
   position: absolute
-  bottom: calc(100% + 0.375em)
-  left: 0
-  right: 0
+  bottom: DROPDOWN_TRIGGER_OFFSET
+  left: auto
+  right: auto
   z-index: 100
-  dropdown-surface-chrome()
-  animation: ct-dropdown-reveal 120ms ease-out
-  @media (prefers-reduced-motion: reduce)
-    animation: none
+  dropdown-surface()
+  padding: DROPDOWN_INSET
+  dropdown-fit-content()
   min-width: 10rem
-  overflow: hidden
+  // Quoted, or Stylus evaluates `max()` itself.
+  min-width: unquote("max(10rem, anchor-size(width))")
 
-.agent-model-item
-  padding: 0.625em 0.75em
-  cursor: pointer
-  font-size: 0.875rem
-  color: colors-ui-text-primary-body
-  border-top: 0.0625rem solid colors-ui-border-tertiary
+.agent-model-dropdown
+  agent-toolbar-menu()
+  position-anchor: --agent-model-trigger
 
-  &:first-child
-    border-top: none
-
-  &:hover
-    // DROPDOWN_HOVER_BG (button.styl), the hover on every dropdown's rows.
-    // The name these rows carried, `colors-ui-surface-primary-hover`,
-    // is not a design token, so the hover was dropped; the same below.
-    background: DROPDOWN_HOVER_BG
-
-  &.agent-model-item--active
-    background: colors-ui-surface-primary-secondary
-
-// Branch context button in the agent toolbar
+// Branch context button in the agent toolbar.  Not `position: relative`, and
+// named as an anchor, for the same reasons as `.agent-model-wrapper` above.
 .agent-branch-wrapper
-  position: relative
+  anchor-name: --agent-branch-trigger
   flex: 0 1 max-content
   min-width: 2em
   display: flex
@@ -1427,7 +1812,7 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
 .agent-branch-button
   flex: 1 1 auto !important
   min-width: 0 !important
-  padding-left: 0.5em !important
+  padding-left: AGENT_TOOLBAR_BUTTON_SIDE !important
 
   .agent-model-img
     margin-left: auto
@@ -1436,7 +1821,7 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
 .agent-branch-label
   display: flex
   align-items: center
-  gap: 0.375em
+  gap: AGENT_TOOLBAR_BUTTON_GAP
   min-width: 0
   overflow: hidden
 
@@ -1452,6 +1837,7 @@ AGENT_TOOLBAR_CONTROL_RADIUS = 0.375rem
 agent-toolbar-icon(img)
   background-image: img
   background-size: 1rem 1rem
+  dark-icon(img, 1rem 1rem)  // D-86
   background-position: center
   background-repeat: no-repeat
   width: 1rem
@@ -1469,31 +1855,28 @@ agent-toolbar-icon(img)
 .agent-model-label
   display: flex
   align-items: center
-  gap: 0.375em
+  gap: AGENT_TOOLBAR_BUTTON_GAP
   min-width: 0
   overflow: hidden
 
+// Search on top, the branches, "New branch" at the bottom.  The search and
+// "New branch" are set apart by a line: they are parts of the menu, not rows
+// of the list, so D-29 (no line between rows) leaves them be.
 .agent-branch-dropdown
-  position: absolute
-  bottom: calc(100% + 0.375em)
-  left: 0
-  right: 0
-  z-index: 100
-  dropdown-surface-chrome()
-  animation: ct-dropdown-reveal 120ms ease-out
-  @media (prefers-reduced-motion: reduce)
-    animation: none
+  agent-toolbar-menu()
+  position-anchor: --agent-branch-trigger
   display: flex
   flex-direction: column
-  min-width: 12rem
   max-height: 18rem
+  // The list scrolls inside the menu, not the menu itself.
   overflow: hidden
 
 .agent-branch-search-row
   display: flex
   align-items: center
-  gap: 0.5em
-  padding: 0.5em 0.75em
+  gap: 0.5rem
+  padding: 0.25rem 0.5rem 0.5rem
+  margin-bottom: 0.25rem
   border-bottom: 0.0625rem solid colors-ui-border-tertiary
   flex-shrink: 0
 
@@ -1506,100 +1889,87 @@ agent-toolbar-icon(img)
 
   .agent-branch-search-input
     flex: 1
+    // The rows decide how wide the menu is, not the field: a text field asks
+    // for about 20 characters by itself, which would hold a menu of short
+    // names at 220px.  `flex: 1` still stretches it across the row.
+    width: 0
     border: none
     background: transparent
     outline: none
     color: colors-ui-text-primary-body
     font-size: 0.875rem
+    line-height: 1.25rem
+    padding: 0.25rem 0
     min-width: 0
 
     // The app-wide placeholder colour (components/input.styl).
     &::placeholder
       color: colors-ui-text-primary-label-subtle
 
+// The line under the list sets "New branch" apart.
 .agent-branch-list
   flex: 1 1 auto
   overflow-y: auto
-
-.agent-branch-item
-  padding: 0.625em 0.75em
-  cursor: pointer
-  font-family: "SpaceGrotesk", sans-serif
-  font-size: 0.875rem
-  color: colors-ui-text-primary-body
-  border-top: 0.0625rem solid colors-ui-border-tertiary
-
-  &:first-child
-    border-top: none
-
-  &:hover
-    background: DROPDOWN_HOVER_BG
-
-  &.agent-branch-item--active
-    background: colors-ui-surface-primary-secondary
+  padding-bottom: 0.25rem
+  margin-bottom: 0.25rem
+  border-bottom: 0.0625rem solid colors-ui-border-tertiary
 
 .agent-branch-create-row
-  display: flex
-  align-items: center
-  gap: 0.625em
-  padding: 0.5em 0.75em
-  cursor: pointer
-  border-top: 0.0625rem solid colors-ui-border-tertiary
   flex-shrink: 0
-  font-size: 0.875rem
-  color: colors-ui-text-primary-body
-
-  &:hover
-    background: LIST_HOVER_BG
-
-  .agent-branch-create-icon
-    display: flex
-    align-items: center
-    justify-content: center
-    flex-shrink: 0
 
 // Dropdown opened by the + (add context) button.
 // Anchors to the left edge of the wrapper and opens upward by default.
 // Flips below (downward) when there is not enough space above — the
 // .agent-add-context-dropdown--below modifier is applied via JS when the menu
 // would overflow the viewport top.
+//
+// The same menu as the model and branch menus beside it (`agent-toolbar-menu()`
+// above): the shared surface, its rows DROPDOWN_INSET from the frame on every
+// side.  It padded only the top and bottom (`0.25em 0`), so a row's hover ran
+// into the left and right edges while standing 4px clear of the top and bottom
+// ones (Nikolay, 2026-12-10; D-51).
 .agent-add-context-dropdown
   position: absolute
-  bottom: calc(100% + 0.375em)
+  bottom: DROPDOWN_TRIGGER_OFFSET
   left: 0
   z-index: 100
   dropdown-surface()
   min-width: 11rem
-  padding: 0.25em 0
+  padding: DROPDOWN_INSET
 
   // Flip downward when there is not enough space above.
   &.agent-add-context-dropdown--below
     bottom: auto
-    top: calc(100% + 0.375em)
+    top: DROPDOWN_TRIGGER_OFFSET
 
+// The row is the shared `ct-menu-item` (menu_item.styl): its height, side
+// padding, icon gap and square corners, like every other dropdown's row.
 .agent-add-context-menu-item
-  display: flex
-  align-items: center
-  gap: 0.625em
-  padding: 0.5em 0.75em
-  cursor: pointer
   white-space: nowrap
-  dropdown-surface-row()
 
   &.ct-menu-item--disabled
     // The row's title explains why it is disabled. Keep it hit-testable for
-    // that tooltip; the view's click guard still prevents activation.
+    // that tooltip; the view's click guard still prevents activation. The
+    // not-allowed pointer comes from ui/pointer_stamp (`.ct-menu-item
+    // .ct-menu-item--disabled`) and components/pointer.styl, the only sheet
+    // that may say `cursor` (Pointer-Affordances.md §4).
     pointer-events: auto
 
   &:hover:not(.ct-menu-item--disabled)
     background: DROPDOWN_HOVER_BG
 
+  // The icons' SVGs draw in `currentColor`: they had `#DDDDDD` baked in,
+  // near-white, so they faded out on the light theme's menu.
   .agent-add-context-menu-icon
     display: flex
     align-items: center
     justify-content: center
     width: 1em
     flex-shrink: 0
+    color: colors-ui-icon-primary-default
+
+  &.ct-menu-item--disabled .agent-add-context-menu-icon
+    color: colors-ui-icon-primary-disabled
 
   .ct-menu-item-label
     font-size: 0.875rem
@@ -1609,36 +1979,210 @@ agent-toolbar-icon(img)
 
 // ── Settings overlay panel ──────────────────────────────────────────────────
 
+// D-84: the settings open as a raised sheet that slides up from the bottom of
+// the Agent panel, over a slightly darker veil (Nikolay, 2026-12-18).  The
+// panel is built when it opens and removed when it closes (#861), so the
+// slide is a CSS animation that runs when the sheet is inserted; closing is
+// instant.  Only `transform` and `opacity` move, so the GPU just composites
+// two layers; with reduced motion both appear at once.
+AGENT_SHEET_SLIDE = 0.2s cubic-bezier(0.2, 0, 0, 1)
+// Leaving accelerates away (ease-in), over the same 0.2s.
+AGENT_SHEET_SLIDE_OUT = 0.2s cubic-bezier(0.4, 0, 1, 1)
+AGENT_SHEET_VEIL = by-mode(rgba(0, 0, 0, 0.32), rgba(29, 28, 26, 0.16))
+// The slide-in panels' raised shadow (auto_hide.styl, D-44), cast upwards.
+AGENT_SHEET_SHADOW_DARK = 0 -0.5rem 2rem alpha-tint(colors-base-black, 55%), 0 -0.125rem 0.5rem alpha-tint(colors-base-black, 45%)
+AGENT_SHEET_SHADOW_LIGHT = 0 0 0 0.0625rem alpha-tint(colors-neutral-stone-1000, 8%), 0 -0.5rem 1.5rem alpha-tint(colors-neutral-stone-1000, 10%), 0 -0.125rem 0.25rem alpha-tint(colors-neutral-stone-1000, 6%)
+AGENT_SHEET_SHADOW = by-mode(AGENT_SHEET_SHADOW_DARK, AGENT_SHEET_SHADOW_LIGHT)
+
+agent-sheet-veil()
+  content: ""
+  position: absolute
+  inset: 0
+  background: AGENT_SHEET_VEIL
+  animation: agent-sheet-veil AGENT_SHEET_SLIDE both
+
+  @media (prefers-reduced-motion: reduce)
+    animation: none
+
+agent-sheet-veil-closing()
+  animation: agent-sheet-veil-out AGENT_SHEET_SLIDE_OUT both
+
+  @media (prefers-reduced-motion: reduce)
+    animation: none
+
+@keyframes agent-sheet-rise
+  from
+    transform: translateY(100%)
+  to
+    transform: none
+
+@keyframes agent-sheet-veil
+  from
+    opacity: 0
+  to
+    opacity: 1
+
+@keyframes agent-sheet-fall
+  from
+    transform: none
+  to
+    transform: translateY(100%)
+
+@keyframes agent-sheet-veil-out
+  from
+    opacity: 1
+  to
+    opacity: 0
+
 .agent-settings-host
   position: absolute
   inset: 0
   z-index: 20
   pointer-events: none  // transparent when empty
+  overflow: hidden  // the sheet starts below the panel's bottom edge
 
-  // When the settings panel is rendered inside, restore pointer events
+  // When the settings panel is rendered inside, restore pointer events, and
+  // darken what is behind the sheet.
   &:not(:empty)
     pointer-events: all
 
+    &::before
+      agent-sheet-veil()
+
+  // Closing (D-84): the sheet is marked `--closing`, slides back down and the
+  // veil fades, and the code removes it once that has played
+  // (`AgentSettingsSheetCloseMs`).  The sheet ignores the pointer meanwhile.
+  &:has(.agent-settings-panel--closing)
+    pointer-events: none
+
+    &::before
+      agent-sheet-veil-closing()
+
+// The veil covers the panel's WHOLE body, edge to edge (D-84).  The host above
+// starts inside the panel's frame, below its top margins (8px docked, 16px in
+// the slide-in pane), and those margins stayed light: with the side tab they
+// drew a light hook around the darkened area (Nikolay, 2026-12-18).  So where
+// the panel sits in a known frame, the veil is drawn on that frame instead —
+// the docked frame (`.lm_content`, 4px corners), or the slide-in pane's content
+// area, which starts at the pane's top edge and is clipped to its corners —
+// and the host's own veil is turned off.  Anywhere else (a story, a bare
+// mount) the host's own veil remains.  It sits below the host (z 20), so the
+// sheet stays above it.  A click on it is outside the sheet, so it closes it.
+.lm_content:has(.agent-settings-host:not(:empty))
+#auto-hide-overlay-content:has(.agent-settings-host:not(:empty))
+  &::after
+    agent-sheet-veil()
+    z-index: 19
+    border-radius: inherit
+
+.lm_content:has(.agent-settings-panel--closing)
+#auto-hide-overlay-content:has(.agent-settings-panel--closing)
+  &::after
+    agent-sheet-veil-closing()
+
+// One veil at a time: the slide-in pane's wins over the frame inside it, and
+// either wins over the host's.
+#auto-hide-overlay-content .lm_content::after
+  content: none
+
+.lm_content .agent-settings-host::before
+#auto-hide-overlay-content .agent-settings-host::before
+  content: none
+
+// The panel's tab is part of the panel, so the veil takes it too (Nikolay,
+// 2026-12-18: "make the tab behave as the other part of the panel, react
+// uniformally").  It had stayed light — a #282828 tab on a #1B1B1B panel —
+// and the tab and its panel stopped reading as one shape.  Pinned to an edge,
+// the panel's strip tab gets exactly the colours the veil gives the panel —
+// its fill and the bridge and curves that join it to the panel
+// (`--ct-strip-tab-fill`, STRIP_TAB_FILL in auto_hide.styl), its label, its ×
+// and the ×'s hover — and they change with the veil: the same 0.2s and curve
+// in, and out.  Colours, not a layer over the tab: the curves are box-shadows
+// that reach outside the tab, and the tab keeps working (its × still closes
+// the panel).  Only colours change, on one small element, so it costs a
+// repaint of the tab and nothing more.  A docked panel's title bar is left as
+// it is: it is a whole row of tabs, not this panel's own shape.
+
+// What the veil makes of a colour: its ink laid over it at its strength —
+// black at 32% in dark, ink at 16% in light — read off AGENT_SHEET_VEIL so the
+// two cannot drift apart.
+AGENT_SHEET_VEIL_INK = rgba(AGENT_SHEET_VEIL, 1)
+AGENT_SHEET_VEIL_STRENGTH = alpha(AGENT_SHEET_VEIL) * 100%
+
+sheet-veiled(c)
+  mix(AGENT_SHEET_VEIL_INK, c, AGENT_SHEET_VEIL_STRENGTH)
+
+// The tab's colours with the veil on (`veiled`) or off, changing over `timing`.
+agent-sheet-strip-tab(veiled, timing)
+  if veiled
+    --ct-strip-tab-fill: sheet-veiled(colors-ui-surface-base-panel)
+    color: sheet-veiled(colors-ui-text-primary-label)
+  else
+    --ct-strip-tab-fill: colors-ui-surface-base-panel
+    color: colors-ui-text-primary-label
+  transition: color timing, background-color timing, box-shadow timing
+
+  &::before
+  &::after
+    transition: box-shadow timing
+
+  .auto-hide-strip-tab-hide
+    background-color: veiled ? sheet-veiled(TAB_ICON_COLOR) : TAB_ICON_COLOR
+    transition: background-color timing
+
+    &:hover
+      background-color: veiled ? sheet-veiled(TAB_ICON_COLOR_HOVER) : TAB_ICON_COLOR_HOVER
+
+  @media (prefers-reduced-motion: reduce)
+    transition: none
+
+    &::before
+    &::after
+    .auto-hide-strip-tab-hide
+      transition: none
+
+// The tab belongs to the panel when the panel is open from the same edge:
+// slid in over the layout (the overlay, while `.visible`) or docked beside it.
+// The closing rules come second and are as specific, so they win while the
+// sheet slides away.
+for edge in left right bottom
+  strip = edge == bottom ? '#auto-hide-bottom-strip' : '#auto-hide-strip-' + edge
+
+  body:has(#auto-hide-overlay.auto-hide-overlay-{edge}.visible .agent-settings-host:not(:empty)) {strip} .auto-hide-strip-tab.active
+  body:has(#auto-hide-docked-{edge}.docked-open .agent-settings-host:not(:empty)) {strip} .auto-hide-strip-tab.active
+    agent-sheet-strip-tab(true, AGENT_SHEET_SLIDE)
+
+  body:has(#auto-hide-overlay.auto-hide-overlay-{edge}.visible .agent-settings-host .agent-settings-panel--closing) {strip} .auto-hide-strip-tab.active
+  body:has(#auto-hide-docked-{edge}.docked-open .agent-settings-host .agent-settings-panel--closing) {strip} .auto-hide-strip-tab.active
+    agent-sheet-strip-tab(false, AGENT_SHEET_SLIDE_OUT)
+
 .agent-settings-panel
   position: absolute
-  inset: 0
+  left: 0
+  right: 0
+  bottom: 0
+  // A strip of the darkened feed stays visible above the sheet, so it reads
+  // as lifted over the panel, not as a new page.
+  max-height: calc(100% - 3rem)
   background: colors-ui-surface-base-panel
   overflow-y: auto
   display: flex
   flex-direction: column
-  border-radius: inherit
+  border-radius: AGENT_PROMPT_RADIUS AGENT_PROMPT_RADIUS 0 0
+  box-shadow: AGENT_SHEET_SHADOW
+  animation: agent-sheet-rise AGENT_SHEET_SLIDE both
 
-  // The scrollbar sits INSIDE the panel, not on its border and outline
-  // (Nikolay, 2026-10-16): the bar is 4px wider than the thumb, and that 4px
-  // on the outer side is transparent border, so the thumb is drawn 4px in
-  // from the edge.  Top to bottom it spans the panel, as every scrollbar in
-  // the app does.
-  &::-webkit-scrollbar
-    width: calc(0.5em + 0.25rem)
+  @media (prefers-reduced-motion: reduce)
+    animation: none
 
-  &::-webkit-scrollbar-thumb:vertical
-    border-right: 0.25rem solid transparent
-    background-clip: padding-box
+  &.agent-settings-panel--closing
+    animation: agent-sheet-fall AGENT_SHEET_SLIDE_OUT both
+
+  // No scrollbar of its own here: the sheet takes every pane's drawn bar
+  // (D-59, ui/panel_scrollbars.nim), which hides the browser's.  Its own
+  // `::-webkit-scrollbar` width (from before D-59) came later than that
+  // hiding rule and won, so the browser's bar showed beside the drawn one
+  // (Nikolay, 2026-12-24: "the scrolls are getting mixed").
 
 .agent-settings-section
   padding: 1em 1em 0.75em
@@ -1666,27 +2210,23 @@ agent-toolbar-icon(img)
 .agent-settings-select-wrapper
   position: relative
 
-.agent-settings-select-trigger
+// A settings select is the shared dropdown (Nikolay, 2026-11-05): the trigger
+// is a `ct-button-md-secondary` button (26px, 6px corners, the shared border,
+// fill and hover; D-06), the list is `dropdown-surface()` with `ct-menu-item`
+// rows, as the Requests pickers' (`.ct-picker`, shared_widgets.styl).  The
+// chosen row has the shared grey fill (D-18) and, here only, keeps a tick.
+.agent-settings-select-trigger.agent-settings-select-trigger
+  // A block, not the shared button's inline-flex: an inline box with no text
+  // (Target branch before a branch is known) sits on its bottom edge and
+  // dropped ~4px below its label.
   display: flex
-  align-items: center
-  background: colors-ui-surface-primary-default
-  border: 0.0625rem solid colors-ui-border-primary
-  border-radius: 0.375em
-  // 28px tall (Nikolay, 2026-10-16; it was 40px from the 24px line plus
-  // 0.5em padding): a fixed border-box height, the text centred by the flex
-  // row, so the vertical padding goes and only the sides keep theirs.
-  box-sizing: border-box
-  height: 1.75rem
-  padding: 0 0.75em
-  cursor: pointer
-  font-family: "SpaceGrotesk", sans-serif
-  font-size: 0.875em
-  color: colors-ui-text-primary-body
-  user-select: none
-  gap: 0.5em
-
-  &:hover
-    background: colors-ui-surface-primary-default-hover
+  width: 100%
+  justify-content: space-between
+  gap: 0.375rem
+  padding: 0 0.5rem 0 0.75rem
+  border-radius: CONTROL_RADIUS !important
+  font-size: AGENT_BUTTON_TEXT
+  text-align: start
 
 .agent-settings-select-text
   flex: 1 1 auto
@@ -1695,51 +2235,31 @@ agent-toolbar-icon(img)
   white-space: nowrap
 
 .agent-settings-select-chevron
-  flex: 0 0 auto
-  width: 0.75em
-  height: 0.75em
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2 4l4 4 4-4' stroke='%23999' stroke-width='1.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
-  background-repeat: no-repeat
-  background-position: center
-  background-size: contain
+  mask-icon(ICON_CHEVRON_DOWN)
 
 .agent-settings-dropdown-list
+  dropdown-surface()
   position: absolute
   left: 0
   right: 0
-  top: calc(100% + 0.25em)
-  background: colors-ui-surface-primary-secondary
-  border: 0.0625rem solid colors-ui-border-primary
-  border-radius: 0.5em
+  top: DROPDOWN_TRIGGER_OFFSET
   z-index: 200
-  overflow: hidden
-  box-shadow: 0 0.5em 1.5em rgba(0, 0, 0, 0.4)
+  padding: DROPDOWN_INSET
 
-.agent-settings-dropdown-item
+  // No room below inside the sheet: it opens above its trigger (D-63's rule,
+  // applied at the sheet's edge; `fitSettingsList` in the view).
+  &.agent-settings-dropdown-list--above
+    top: auto
+    bottom: DROPDOWN_TRIGGER_OFFSET
+
+// The chosen row's tick is the shared one every dropdown draws
+// (`ct-menu-item--chosen`, menu_item.styl), not a second one of its own.
+
+// A label with its select under it, spaced as CPU and Memory are.
+.agent-settings-field
   display: flex
-  align-items: center
-  padding: 0.625em 1em
-  cursor: pointer
-  font-size: 0.875em
-  color: colors-ui-text-primary-body
-  font-family: "SpaceGrotesk", sans-serif
-  gap: 0.5em
-
-  &:hover
-    background: LIST_HOVER_BG
-
-  &--active
-    color: colors-ui-text-primary-label
-
-.agent-settings-check-icon
-  margin-left: auto
-  width: 0.875em
-  height: 0.875em
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14'%3E%3Cpath d='M2 7l4 4 6-6' stroke='%23fff' stroke-width='1.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
-  background-repeat: no-repeat
-  background-position: center
-  background-size: contain
-  flex-shrink: 0
+  flex-direction: column
+  gap: 0.25em
 
 .agent-settings-two-col
   display: flex
@@ -1755,74 +2275,40 @@ agent-toolbar-icon(img)
 .agent-settings-toggle-row
   display: flex
   align-items: center
-  justify-content: space-between
   padding-top: 0.25em
 
-.agent-settings-toggle
-  width: 2.25em
-  height: 1.25em
-  border-radius: 0.625em
-  // Off: #1B1B1B (surface/primary/default), the fill of the select fields
-  // above it, so the track reads against the panel — primary-secondary was
-  // the panel's own colour and left only the knob visible (Nikolay,
-  // 2026-10-16).
-  background: colors-ui-surface-primary-default
-  position: relative
-  cursor: pointer
-  transition: background 0.2s
-  flex-shrink: 0
-
-  &--on
-    background: colors-ui-surface-action-primary
-
-  .agent-settings-toggle-thumb
-    position: absolute
-    top: 0.125em
-    left: 0.125em
-    width: 1em
-    height: 1em
-    border-radius: 50%
-    background: colors-ui-text-on-action-primary
-    transition: left 0.15s
-
-  &--on .agent-settings-toggle-thumb
-    left: 1.125em
+// D-137: "Network access" is the shared checkbox with its words, box first
+// (`.ct-check-button`, checkmark.styl), its own 12px words.  It was the
+// label, then the switch at the row's right end.
 
 .agent-settings-agents-row
   display: flex
   align-items: center
   flex-wrap: wrap
-  gap: 0.375em
-  padding-top: 0.125em
+  gap: CONTROL_GAP
+  padding-top: 0.125rem
 
-// The agent badges look like the design system's Status pill for now
-// (Nikolay, 2026-10-16; Figma `status-pill`, node 3689:26, with its dot):
-// 20px tall, fully round, a 0.5px border, 6px dot + 10px Space Grotesk label,
-// 4px between
-// them, 6px in on the left and 8px on the right.  The dot is the label's own
-// colour in Figma, so it is drawn here as a circle in `currentColor`.
-// GREY, not the pill's blue `running` colours (Nikolay, 2026-10-17): an agent
-// has no run state to colour yet, so the pill takes neutral surface, border
-// and label tokens.
-agent-status-pill()
+// The Agents row in the shared look (Nikolay, 2026-11-05: "not like ours").
+// Each agent is a pill like the suggestion chips: 26px (CONTROL_HEIGHT_MD),
+// fully round, the shared button's 0.5px border, fill and subtle text, 12px,
+// with a dot in the text colour before the name.  It is a label, not a
+// control, so it has no hover.  The dot and the round ends tell it apart from
+// "Add", which is a real button (`ct-button-md-secondary`).
+.agent-settings-agent-chip
   display: inline-flex
   align-items: center
-  gap: 0.25rem
+  gap: 0.375rem
   box-sizing: border-box
-  height: 1.25rem
-  padding: 0.125rem 0.5rem 0.125rem 0.375rem
-  border: 0.03125rem solid colors-ui-border-primary   // border/border-width/thin
-  border-radius: 6.25rem
-  background: colors-ui-surface-primary-tertiary
-  color: colors-ui-text-primary-label
-  font-family: "SpaceGrotesk", sans-serif
+  height: CONTROL_HEIGHT_MD
+  padding: 0 0.75rem 0 0.625rem
+  border: BUTTON_BORDER_WIDTH solid BUTTON_BORDER_COLOR
+  border-radius: 624.9375rem
+  background: colors-ui-surface-primary-default
+  color: colors-ui-text-primary-body-subtle
+  font-family: FONT_UI
   font-weight: 400
-  font-size: 0.625rem      // type/ui/size/label/sm
-  line-height: 1rem        // type/ui/lineheight/label/sm
+  font-size: AGENT_BUTTON_TEXT
   white-space: nowrap
-
-.agent-settings-agent-chip
-  agent-status-pill()
 
   &::before
     content: ''
@@ -1832,15 +2318,17 @@ agent-status-pill()
     border-radius: 50%
     background: currentColor
 
-// "+ add" takes the same pill, without the dot — it is an action, not an
-// agent.  On hover its fill takes the surface's -hover step.
-.agent-settings-add-chip
-  agent-status-pill()
-  padding-left: 0.5rem
-  cursor: pointer
+// "Add" is the shared md button with a plus in front, the toolbar's own plus
+// (agent_add_context.svg) painted in the button's text colour.
+.agent-settings-add-button
+  gap: 0.375rem
+  padding: 0 0.75rem 0 0.5rem !important
+  border-radius: CONTROL_RADIUS !important
+  font-size: AGENT_BUTTON_TEXT
+  font-family: FONT_UI
 
-  &:hover
-    background: colors-ui-surface-primary-tertiary-hover
+.agent-settings-add-icon
+  mask-icon(url('../../public/resources/agent/agent_add_context.svg'), 0.75rem)
 
 .agent-settings-footer
   display: flex
@@ -1855,8 +2343,7 @@ agent-status-pill()
   border: none !important
   color: colors-ui-text-primary-body-subtle
   font-size: 0.8125em
-  font-family: "SpaceGrotesk", sans-serif
-  cursor: pointer
+  font-family: FONT_UI
   padding: 0.25em 0 !important
   text-decoration: underline
   text-underline-offset: 0.2em
@@ -1864,13 +2351,14 @@ agent-status-pill()
   &:hover
     color: colors-ui-text-primary-body
 
+// The md button (26px, CONTROL_HEIGHT_MD) with the control corner, like
+// every other panel button.  It was padded to about 28px, with 6.1px corners.
 .agent-settings-done
-  font-size: 0.875em
-  font-family: "SpaceGrotesk", sans-serif
-  padding: 0.5em 1.25em !important
-  height: auto !important
+  font-size: AGENT_BUTTON_TEXT
+  font-family: FONT_UI
+  padding: 0 1rem !important
   flex: 0 0 auto !important
-  border-radius: 0.5em !important
+  border-radius: CONTROL_RADIUS !important
 
 // ---------------------------------------------------------------------------
 // Narrow Agent panel: branch and model buttons become icons only.
@@ -1882,32 +2370,35 @@ agent-status-pill()
 // buttons (`.agent-add-context-button`, `.agent-settings-button`).  The full
 // name stays on hover (`title`), and the dropdowns open as before.
 //
-// 23rem (368px) is the toolbar width that gives each button 8px padding, the
-// 16px icon, a 6px gap, ~64px of name (≈8 characters, the "…" included), the
-// 24px chevron and 8px padding (128px), beside the three 28px icon buttons and
-// four 6px gaps (108px): 128 + 128 + 108 = 364, rounded up.  At ~48px of name
-// (tried first) the "…" left "ui-de…" and "Cod…" — too little to recognise.
+// 24rem (384px) is the toolbar width that gives each button (D-94, 28px) 12px
+// padding, the 16px icon, an 8px gap, ~66px of name (≈8 characters at 14px,
+// the "…" included), an 8px gap, the 16px chevron and 8px padding (134px),
+// beside the three 28px icon buttons and four 6px gaps (108px):
+// 134 + 134 + 108 = 376, rounded up.  At 12px text it was 128px and 23rem.
+// At ~48px of name (tried first) the "…" left "ui-de…" and "Cod…" — too
+// little to recognise.
 // ---------------------------------------------------------------------------
 // Above that width, neither button is squeezed below those 128px, so a name
 // never gets fewer than ~8 characters.  Without this floor the toolbar shrank
 // the buttons in proportion to their full width, and the short model name was
-// cut to one letter while the long branch name still had plenty.
+// cut to one letter while the long branch name still had plenty.  134px since
+// D-94 (8.375rem; 128px / 8rem at the old 12px text).
 //
 // The floor is never wider than the button's own content, so a short name
-// ("main") keeps the button hugging it (Nikolay, 2026-11-03).  A flat 8rem left
+// ("main") keeps the button hugging it (Nikolay, 2026-11-03).  A flat floor left
 // the button narrower than its wrapper, and the empty rest of the wrapper read
 // as a ~29px gap beside the toolbar's 6px ones.  `calc-size()` is Chromium 129+;
-// a browser without it keeps the flat 8rem.  Quoted, or Stylus evaluates the
-// inner `min()` itself and emits a flat 8rem.
+// a browser without it keeps the flat floor.  Quoted, or Stylus evaluates the
+// inner `min()` itself and emits a flat floor.
 .agent-buttons-container
   .agent-branch-wrapper,
   .agent-model-wrapper
-    min-width: 8rem
-    min-width: unquote("calc-size(max-content, min(size, 8rem))")
+    min-width: 8.375rem
+    min-width: unquote("calc-size(max-content, min(size, 8.375rem))")
 
 // (Written out in the query: Stylus does not substitute variables inside
 // `@container`.)
-@container agent-toolbar (max-width: 23rem)
+@container agent-toolbar (max-width: 24rem)
   .agent-buttons-container
     .agent-branch-wrapper,
     .agent-model-wrapper
@@ -1943,23 +2434,26 @@ agent-status-pill()
 // border that the screen blurs, menu rows padded in fractions of a pixel
 // (41.5px / 66.5px rows), branch names wrapping onto two lines in the code
 // font, the field and the toolbar touching, and the two menus sized by
-// different rules.  All of it is set here, scoped to the prompt: the menus
-// elsewhere in the app keep the shared `dropdown-surface-chrome()` look.
+// different rules.  The controls are set here, scoped to the prompt.  The
+// menus were too, until 2026-11-05, when they moved to the shared dropdown.
 // ---------------------------------------------------------------------------
 
-// 8px between the field and the toolbar; they touched.
+// 14px between the field and the toolbar (Nikolay, 2026-11-03).  The field
+// used to sit on the text baseline, which hung 6.5px of descender space under
+// it, so the 8px margin came to 14.5px; the field is now a block (below) and
+// this margin is the whole gap.
 .agent-interaction .agent-buttons-container
-  margin-top: 0.5rem
+  margin-top: 0.875rem
 
-// Every control 28px tall with 6px corners.  The icon buttons are 28px squares.
-// The send button stays a circle — its shape is what marks it as the action —
-// but at the same 28px.
+// Every control 28px tall with 4px corners (D-94).  The icon buttons are 28px
+// squares.  The send button stays a circle — its shape is what marks it as the
+// action — but at the same 28px.
 .agent-buttons-container
   .agent-button,
   [class*="ct-button-image-"][class*="ct-button-image-"]
     height: AGENT_TOOLBAR_CONTROL_SIZE !important
-    // The md icon-button size also caps the height (`max-height: 1.625rem`,
-    // button.styl), which would hold the icon buttons at 26px.
+    // Set here as well as by the md icon-button size (button.styl), so the
+    // branch and model buttons, which are not icon buttons, match them.
     max-height: AGENT_TOOLBAR_CONTROL_SIZE !important
     border-radius: AGENT_TOOLBAR_CONTROL_RADIUS !important
 
@@ -1971,37 +2465,5 @@ agent-status-pill()
   .agent-stop-button.agent-stop-button
     border-radius: 50% !important
 
-// Both menus: 6px corners like the buttons they open from, a whole 1px border,
-// and the same rule for width — as wide as the button, never under 160px.
-.agent-branch-dropdown,
-.agent-model-dropdown
-  border-radius: AGENT_TOOLBAR_CONTROL_RADIUS
-  border: 0.0625rem solid colors-ui-border-primary
-  min-width: 10rem
-
-// Rows: 14px text on a 20px line with 8px / 12px padding — 36px rows, the
-// height of every other menu row in the app (`ct-menu-item`, 2.25rem), all on
-// whole pixels.
-.agent-branch-item,
-.agent-model-item,
-.agent-branch-create-row
-  font-size: 0.875rem
-  line-height: 1.25rem
-  padding: 0.5rem 0.75rem
-
-// Branch names on one line, cut with "…" (the full name on hover), in the
-// interface font like the branch button that shows the same name — not the
-// code font, which is for program text.
-.agent-branch-item
-  font-family: "SpaceGrotesk", sans-serif
-  white-space: nowrap
-  overflow: hidden
-  text-overflow: ellipsis
-
-.agent-branch-search-row
-  padding: 0.5rem 0.75rem
-
-  .agent-branch-search-input
-    font-size: 0.875rem
-    line-height: 1.25rem
-    padding: 0.25rem 0
+// The model and branch menus are the shared dropdown now: see
+// `agent-toolbar-menu()` above.

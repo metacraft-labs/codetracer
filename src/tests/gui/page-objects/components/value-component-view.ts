@@ -57,10 +57,11 @@ export class ValueComponentView {
    * Returns the type annotation if the component exposes one.
    */
   async valueType(): Promise<string | null> {
-    if ((await this.valueTypeNode().count()) === 0) {
-      return null;
+    if ((await this.valueTypeNode().count()) > 0) {
+      return (await this.valueTypeNode().first().innerText()).trim();
     }
-    return (await this.valueTypeNode().first().innerText()).trim();
+    const attrType = await this.root.getAttribute("data-variable-type");
+    return attrType && attrType.trim().length > 0 ? attrType.trim() : null;
   }
 
   /**

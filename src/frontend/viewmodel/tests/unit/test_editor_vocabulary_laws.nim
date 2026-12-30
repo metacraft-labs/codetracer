@@ -78,6 +78,7 @@
 ## printed above it. Every `check` below is in a `test` body or in a template.
 
 import std/[algorithm, options, sequtils, strutils, tables, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import isonim_tui/text/width as widthMod
 
@@ -85,7 +86,9 @@ import ../generators/vocabulary_generator
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a static assertion count when a suite dies before printing.
-const ExpectedAssertions = 9702
+const ExpectedAssertions = 10109
+  ## **+222 ON 2026-11-29**: two motion declarations joined (`word-start-left`,
+  ## `word-end-right`), six operations swept by every law.
   ## **+37 ON 2026-10-24 (PLAT-70 Part C)**: one declaration joined the
   ## vocabulary (`search-selection-whole-word`), the ~37 checks per operation
   ## the +703 below measured for nineteen.
@@ -119,11 +122,12 @@ const
     ## `page-up` / `page-down`'s parameter. Small, so a page is smaller than
     ## the scenario documents and both directions have somewhere to go.
 
-  ExpectedOperations = 246
-    ## 245 until PLAT-70 Part C added `search-selection-whole-word`.
-  ExpectedDeclarations = 162
+  ExpectedOperations = 257
+    ## 245 until PLAT-70 Part C added `search-selection-whole-word`; +6, the
+    ## three forms of `word-start-left` and `word-end-right`.
+  ExpectedDeclarations = 169
   ExpectedDisplayDependent = 24
-  ExpectedDisplayIndependent = 222
+  ExpectedDisplayIndependent = 233
   ExpectedScenarioDocs = 18
   ExpectedCorpusClasses = 9
 
@@ -642,7 +646,7 @@ suite "PLAT-30: FUZZ-8 — every operation is total, over the corpus classes":
 
 suite "PLAT-30: the sweeps' own counts, asserted as equalities":
 
-  test "the operation sweep ACTED on every operation of every document":
+  whenEveryTestRan "the operation sweep ACTED on every operation of every document":
     let cells = ExpectedOperations * ExpectedScenarioDocs
     checkpoint("acted " & $actedTotal & " / no-op " & $noOpTotal &
                " / refused " & $refusedTotal & " of " & $cells)
@@ -653,12 +657,12 @@ suite "PLAT-30: the sweeps' own counts, asserted as equalities":
     ck refusedTotal == 0
     ck actedTotal + noOpTotal + refusedTotal == cells
 
-  test "every scenario document was used, the same number of times":
+  whenEveryTestRan "every scenario document was used, the same number of times":
     ck docsUsed.len == ExpectedScenarioDocs
     for d in docs:
       ck docsUsed.getOrDefault(d.id) == ExpectedOperations
 
-  test "the display sweep's two halves are 24 and 200, and the 24 are by name":
+  whenEveryTestRan "the display sweep's two halves are 24 and 200, and the 24 are by name":
     checkpoint("display-dependent and differing: " & $positiveDiffering)
     checkpoint("display-independent and identical: " & $negativeIdentical)
     ck positiveDiffering == ExpectedDisplayDependent
@@ -840,7 +844,7 @@ suite "PLAT-30: the sweeps' own counts, asserted as equalities":
       ck jumped.outcome == ooActed
       ck jumped.state.selection.mainRange.head == moved
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

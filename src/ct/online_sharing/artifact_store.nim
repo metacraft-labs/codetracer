@@ -81,6 +81,7 @@
 import std/[algorithm, json, options, os, strutils]
 
 import artifact_transfer, artifact_crypto, api_client, file_transfer
+import ../utilities/bounded_http
 export artifact_transfer, artifact_crypto
 
 type
@@ -408,9 +409,14 @@ proc openDownloadedPayload(path, secret, artifactId: string,
   ## something the service says.  So this looks at the file's own magic
   ## (`protectionOfPayload`), which is also what makes an old-format artifact
   ## download unchanged: no magic, nothing happens, not even a prompt.
+  # The magic is at the start: read only that much until it says there is
+  # an envelope, so an unprotected payload is never read into memory.
   var downloaded: string
   try:
-    downloaded = readFile(path)
+    var f = open(path, fmRead)
+    defer: f.close()
+    downloaded = newString(64)
+    downloaded.setLen(f.readBuffer(addr downloaded[0], 64))
   except CatchableError as e:
     return (apNone, false, "",
       "could not read the downloaded payload: " & e.msg)
@@ -418,6 +424,11 @@ proc openDownloadedPayload(path, secret, artifactId: string,
   let carried = protectionOfPayload(downloaded)
   if carried == apNone:
     return (apNone, false, "", "")
+  try:
+    downloaded = readFile(path)
+  except CatchableError as e:
+    return (carried, false, "",
+      "could not read the downloaded payload: " & e.msg)
 
   if secret.len == 0:
     # The flag names here must be flags that EXIST.  An earlier draft named
@@ -465,9 +476,11 @@ proc fetchArtifact*(client: var ApiClient, artifactId: string,
     bearerToken: string, destinationPath: string,
     kindHint: Option[ArtifactKind] = none(ArtifactKind),
     secret: string = "",
-    onProgress: ArtifactProgressProc = nil): ArtifactFetchOutcome =
+    onProgress: ArtifactProgressProc = nil,
+    maxBytes = DefaultMaxDownloadBytes): ArtifactFetchOutcome =
   ## Fetch the artifact named `artifactId` into `destinationPath`, whatever
-  ## kind it is.
+  ## kind it is. The payload may be at most `maxBytes` long (see
+  ## `file_transfer.downloadToFile`).
   ##
   ## The caller usually does **not** know the kind: a share link carries none
   ## (AS-1 §5.3, and `parseArtifactShareUrl` refuses to infer one from the
@@ -527,7 +540,7 @@ proc fetchArtifact*(client: var ApiClient, artifactId: string,
       (if result.kind.isSome: " (" & kindSpec(result.kind.get).wireToken & ")"
        else: ""))
     try:
-      downloadToFile(issued.downloadUrl, destinationPath)
+      downloadToFile(issued.downloadUrl, destinationPath, maxBytes)
     except CatchableError as e:
       result.error = e.msg
       return

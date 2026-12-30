@@ -4,7 +4,7 @@
 ## `calltrace_vm.currentCallOf` names the call the debugger is in among the
 ## LOADED call-trace lines, from the stop's tick and call stack. The terminal
 ## marks that row (`tui/app/views/call_trace.initCallTraceModel`) and both
-## native front ends select it (`tui/host/native_host.selectCurrentCall`).
+## native front ends select it (`host/native_host.selectCurrentCall`).
 ##
 ## The reported defect: at a stop inside `apply_op #12`, collapsing the
 ## `evaluate` call that contains it hid `apply_op #12`, and the pane then
@@ -23,6 +23,7 @@
 ## No mocks: `currentCallOf` is a pure function of its arguments.
 
 import std/[options, unittest]
+import ../../../../common/assertion_tally
 
 import ../../viewmodels/calltrace_vm
 import ../../store/types
@@ -179,8 +180,7 @@ suite "#845: a loaded SECTION answers only what it can show":
     ck currentCallInSectionOf(fullTrace()[0 .. 9], Stop, @[],
                               reachesTraceEnd = false).isNone
 
-suite "#845: every case in this file ran":
-  test "the assertion count is the one this file declares":
-    checkpoint("counted " & $countedAssertions & ", expected " &
-               $ExpectedAssertions)
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "the assertion count is the one this file declares":
+  checkpoint("counted " & $countedAssertions & ", expected " &
+             $ExpectedAssertions)
+  check countedAssertions == ExpectedAssertions

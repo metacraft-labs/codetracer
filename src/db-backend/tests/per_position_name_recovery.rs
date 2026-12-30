@@ -99,7 +99,7 @@ fn cache_with_map(map_json: &str) -> (SourcemapCache, String, tempfile::TempDir)
     let map = dir.path().join("min.js.map");
     fs::write(&src, b"console.log('min');\n").expect("write src");
     fs::write(&map, map_json).expect("write map");
-    let mut cache = SourcemapCache::new();
+    let mut cache = SourcemapCache::reading_host();
     cache.try_load(PathId(1), &src);
     let path_str = src.display().to_string();
     (cache, path_str, dir)

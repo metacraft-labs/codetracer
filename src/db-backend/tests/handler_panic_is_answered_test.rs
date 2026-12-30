@@ -81,6 +81,7 @@ fn fixture() -> PathBuf {
 
 fn launch_args() -> LaunchRequestArguments {
     LaunchRequestArguments {
+        host_source_reads: Some(true),
         trace_folder: Some(fixture()),
         ..Default::default()
     }

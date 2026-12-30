@@ -14,7 +14,7 @@
 
 import std/options
 
-import isonim/core/signals
+import isonim/core/[signals, computation]
 
 import ../viewmodel/store/[replay_data_store, types]
 import ../viewmodel/sdk/breakpoints
@@ -22,9 +22,11 @@ import ../view_vocabulary/editor_surface
 from ../viewmodel/viewmodels/editor_vm import EditorVM
 from ../viewmodel/viewmodels/state_vm import StateVM
 from ../viewmodel/viewmodels/flow_vm import FlowVM
-from ../viewmodel/viewmodels/flow_layout import FlowLayoutWindow
+from ../viewmodel/viewmodels/flow_layout import FlowLayoutWindow, passAtTick
 from ../viewmodel/viewmodels/scratchpad_vm import ScratchpadVM, addValue
+from ../viewmodel/viewmodels/table_overflow import fullValueText
 from ../../common/value_presentation/surfaces import FlowBudget
+from ../../common/value_presentation/value_model import isNimAstNode
 
 export breakpoints, editor_surface
 
@@ -65,13 +67,62 @@ proc valueInScope*(name: string): Option[string] =
       return some(v.value)
   none(string)
 
+proc valueTooltipInScope*(name: string): Option[string] =
+  ## Tooltip value for a clicked name in the editor: for a Nim AST node
+  ## (`NimNode`), its multi-line `treeRepr`-style representation; otherwise
+  ## the inline one-line value from `valueInScope`.
+  if name.len == 0:
+    return none(string)
+  if not sessionState.isNil:
+    for v in sessionState.currentVariables.val:
+      if v.name == name and isNimAstNode(v.presented):
+        return some(fullValueText(v.presented, v.value))
+  valueInScope(name)
+
+proc stopReading*(valueText: string): ScratchpadReading =
+  ## `valueText` as read at the debugger's stop, with the stop's place, tick
+  ## and loop pass (D-115) — the pass from the session's flow window of the
+  ## stop's file; unknown when there is no stop yet.
+  result = ScratchpadReading(valueText: valueText, iteration: -1)
+  if pointStore.isNil:
+    return
+  let dbg = pointStore.debugger.val
+  if dbg.rrTicks == 0'u64 and dbg.location.file.len == 0:
+    return
+  result.known = true
+  result.path = dbg.location.file
+  result.line = dbg.location.line
+  result.ticks = int64(dbg.rrTicks)
+  for window in sessionFlowWindows():
+    if window.path == dbg.location.file:
+      result.iteration = passAtTick(window, int(dbg.rrTicks))
+      break
+
 proc addToScratchpad*(name, valueText: string): bool =
-  ## Pin `name = valueText` to the session's scratchpad; false when there is
-  ## no session scratchpad.
+  ## Pin `name = valueText` — the name's value at the stop — to the
+  ## session's scratchpad, with where and when it was read; false when there
+  ## is no session scratchpad.
+  ##
+  ## A local or a watch of that name goes in as the State pane holds it —
+  ## its type and its parts — so a list or an object opens in the
+  ## Scratchpad as it does in Variables (D-118), as the VS Code host's "Add
+  ## to scratchpad" already did (`vscode_host.addToScratchpad`). It used to
+  ## send the text only, so a list pinned from the code could not be opened.
   if sessionScratchpad.isNil:
     return false
-  sessionScratchpad.addValue(ScratchpadValueEntry(expression: name,
-                                                  valueText: valueText))
+  var entry = ScratchpadValueEntry(
+    expression: name, valueText: valueText,
+    readings: @[stopReading(valueText)])
+  if not pointStore.isNil:
+    block found:
+      for rows in [pointStore.locals.locals.val, pointStore.locals.watches.val]:
+        for v in rows:
+          if v.name == name:
+            entry.typeName = v.typeName
+            entry.hasChildren = v.hasChildren
+            entry.children = v.children
+            break found
+  sessionScratchpad.addValue(entry)
   true
 
 proc editorStop*(): StopLocation =

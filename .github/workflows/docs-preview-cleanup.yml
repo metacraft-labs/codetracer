@@ -2,7 +2,7 @@ name: "Docs preview cleanup"
 
 # Remove a pull request's documentation preview (`docs.codetracer.com/pr/<N>`)
 # when the pull request closes, and correct the preview comment that linked to
-# it. Previews are published by the `build-and-deploy-docs` job in
+# it. Previews are published by the `publish-docs` job in
 # codetracer.yml; without this, every pull request that ever touched the docs
 # would leave a full copy of the site on `gh-pages` forever.
 #
@@ -43,7 +43,7 @@ jobs:
     # run from a fork gets a read-only token, so it could not push this removal
     # even if it wanted to -- and a fork pull request never had a preview to
     # remove, because it was never allowed to publish one. See the long note on
-    # `build-and-deploy-docs` in codetracer.yml.
+    # `publish-docs` in codetracer.yml.
     if: >-
       ${{ github.event_name == 'workflow_dispatch' ||
           github.event.pull_request.head.repo.full_name == github.repository }}
@@ -62,7 +62,7 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Checkout the deploy script
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           # The BASE branch, never the pull request's merge ref. Two reasons,
           # both load-bearing: a pull request closed without merging may have

@@ -35,6 +35,19 @@ just dev-docs
 nix develop path:../../../isonim-docs -c just dev-docs
 ```
 
+CI builds, tests and publishes the book in a smaller shell, `./shell`, with only
+the tools those three need, and against the sibling revisions this repository
+pins. To reproduce that build, from the root of a checkout that has no siblings
+beside it yet:
+
+```bash
+nix develop path:docs/book-isonim/shell -c bash ci/lib/book-isonim-siblings.sh .
+nix develop path:docs/book-isonim/shell -c just test-book-isonim
+```
+
+`isonim-docs` is pinned in `shell/flake.lock`. Move it with
+`nix flake update isonim-docs --flake path:docs/book-isonim/shell`.
+
 All commands below assume you are in `codetracer/docs/book-isonim/` and in the
 dev shell.
 
@@ -96,9 +109,9 @@ the one `ci/deploy/docs.sh` generates.
 | Path | What |
 |------|------|
 | `content/index.md` | The home page (WebFlow landing: hero, cards, popular articles, video, help footer) |
-| `content/getting_started/`, `usage_guide/`, `deep_review/`, `reference/` | The four doc sections (order controlled by each page's `order:` front matter + `sectionOrder` in `src/docs_config.nim` — without a `sectionOrder` entry a new section sorts *alphabetically*, ahead of Getting Started) |
+| `content/getting_started/`, `usage_guide/`, `live_diff/`, `reference/` | The four doc sections (order controlled by each page's `order:` front matter + `sectionOrder` in `src/docs_config.nim` — without a `sectionOrder` entry a new section sorts *alphabetically*, ahead of Getting Started) |
 | `src/docs_config.nim` | Site config: title, logo, header/sidebar chrome (`headerLinks`, `sidebarLinks`, `sidebarThemeToggle`, `needHelp`), section order, redirects |
-| `src/{build,dev,ssr,redirects,theme_tokens}.nim` | The consumer's build/serve entry points |
+| `src/{build,dev,book_ssr,redirects,theme_tokens}.nim` | The consumer's build/serve entry points (`book_ssr.nim` is the one-shot server-side render; it is not named `ssr.nim` because the framework's module is) |
 | `assets/style.css` | Book-owned CSS (theme + WebFlow-parity layout) |
 | `static/` | Fonts + images |
 | `tests/` | Home-landing, chrome, nav-order, redirect, publish-shape tests |
@@ -113,7 +126,7 @@ links readers have already shared — so a move needs a redirect or the old URL
 starts 404ing. Add the pair to **`movedRoutes` in `src/redirects.nim`**:
 
 ```nim
-(oldRoute: "/usage_guide/deep_review", newRoute: "/deep_review"),
+(oldRoute: "/usage_guide/deep_review", newRoute: "/live_diff"),
 ```
 
 The build then writes a meta-refresh stub at the old route's own `index.html`
@@ -122,6 +135,9 @@ adds the pair to `_redirects`, both carrying the channel prefix. The list is
 **append-only**: deleting an entry re-breaks the URL it was added for. Adding a
 new section is otherwise just a directory plus a `sectionOrder` entry in
 `src/docs_config.nim`.
+
+`just check-pages` opens every page and every old address of the built site by
+the rules of GitHub Pages and fails when one redirects to itself or answers 404.
 
 ## Changing the look (design system)
 
@@ -156,6 +172,13 @@ There are **three channels**, chosen by the event and the branch:
 A push to `main` publishes nothing. All channels commit to the same `gh-pages`
 branch and each run replaces **only its own subtree**, so the other channels
 survive untouched; the deploy is a fast-forward push, never a force-push.
+
+CI builds and publishes in two jobs. `build-docs` runs `docs.sh build`, which
+compiles and runs code from the book's siblings, so it only has a token that
+reads. `publish-docs` downloads the result on another machine and runs
+`docs.sh publish` with the token that writes. That
+refuses a build for another channel or commit, and one that holds links, special
+files, anything called `.git` or another channel's directory.
 
 ### Pull-request previews
 
@@ -196,9 +219,11 @@ CT_DOCS_BASE_PATH=/nightly just build     # or /pr/123
 
 ### Rehearsing a deploy
 
-To rehearse one without pushing anything, from the repo root:
+To rehearse one without pushing anything, from the repo root. `docs.sh` builds
+with the tools on PATH, so outside a dev shell enter the small one first:
 
 ```bash
+nix develop path:docs/book-isonim/shell
 DOCS_DEPLOY_DRY_RUN=1 DOCS_DEPLOY_BRANCH=dev ./ci/deploy/docs.sh   # or =stable
 DOCS_DEPLOY_DRY_RUN=1 DOCS_DEPLOY_CHANNEL=preview DOCS_DEPLOY_PR=123 ./ci/deploy/docs.sh
 ```

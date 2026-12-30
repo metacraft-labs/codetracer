@@ -38,9 +38,10 @@ func pixelPaneViewport*(heightPx, widthPx, rowPx, scrollTopPx: float;
   ## `widthPx`, its rows `rowPx` apart (the measured row ADVANCE), scrolled by
   ## `scrollTopPx`. A row counts when it fits whole — or, with
   ## `countPartialRow`, when any of it shows; the first row shown is the one
-  ## the scroll offset falls in. With `pxPerLevel` > 0 the viewport's
-  ## `cols` is the depth levels that fit across the pane. An unmeasured pane
-  ## (no height, or no row pitch yet) asks for nothing.
+  ## the scroll offset falls in, unless no more than a pixel of it is left
+  ## showing (`HairPx`), when it is the row after. With `pxPerLevel` > 0 the
+  ## viewport's `cols` is the depth levels that fit across the pane. An
+  ## unmeasured pane (no height, or no row pitch yet) asks for nothing.
   if heightPx <= 0.0 or rowPx <= 0.0:
     return Viewport()
   # A whole row, measured at a fractional pitch (the desktop's 1.5625em row
@@ -54,5 +55,14 @@ func pixelPaneViewport*(heightPx, widthPx, rowPx, scrollTopPx: float;
   let cols = if pxPerLevel > 0.0 and widthPx > 0.0:
                max(1, int(widthPx / pxPerLevel + Tolerance))
              else: 0
-  Viewport(rows: rows, cols: cols,
-           firstRow: max(0, int(max(0.0, scrollTopPx) / rowPx + Tolerance)))
+  # A row with at most a pixel of it left above the scroll offset is not on
+  # screen to a reader. At a fractional pitch a body is rarely a whole number
+  # of rows tall, so scrolled to its end a list keeps such a hair of the row
+  # above its first whole one: the desktop's Event Log, at the end of a
+  # 70-event log, read "Rows 57 to 70" over a screen that starts at 58.
+  const HairPx = 1.0
+  let top = max(0.0, scrollTopPx)
+  var first = int(top / rowPx + Tolerance)
+  if float(first + 1) * rowPx - top <= HairPx:
+    inc first
+  Viewport(rows: rows, cols: cols, firstRow: max(0, first))

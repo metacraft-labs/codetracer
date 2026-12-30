@@ -1,0 +1,9 @@
+<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+<!-- CodeTracer Design System, extended-icon-set: type=setting-menu-parallel-hamburger-square, theme=dark (Figma 4393:27231) -->
+<g transform="translate(1.5 1.5)">
+  <path d="M1.42308 0.5H11.5769C12.0867 0.5 12.5 0.913276 12.5 1.42308V11.5769C12.5 12.0867 12.0867 12.5 11.5769 12.5H1.42308C0.913276 12.5 0.5 12.0867 0.5 11.5769V1.42308C0.5 0.913276 0.913276 0.5 1.42308 0.5Z" stroke-linecap="round" stroke-linejoin="round" stroke="#DDDDDD"/>
+  <path d="M4.19229 4.19239H8.80768" stroke-linecap="round" stroke-linejoin="round" stroke="#DDDDDD"/>
+  <path d="M4.19229 6.49992H8.80768" stroke-linecap="round" stroke-linejoin="round" stroke="#DDDDDD"/>
+  <path d="M4.19229 8.80764H8.80768" stroke-linecap="round" stroke-linejoin="round" stroke="#DDDDDD"/>
+</g>
+</svg>

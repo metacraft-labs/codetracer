@@ -1,5 +1,5 @@
 import
-  std / [jsffi, jsconsole],
+  std / [jsffi, jsconsole, times],
   .. / common / ct_event,
   types,
   communication, dap,
@@ -8,10 +8,15 @@ import
 const HISTORY_JUMP_VALUE*: string = "history-jump"
 
 proc makeNotification*(kind: NotificationKind, text: cstring, isOperationStatus: bool = false): Notification =
+  ## `time` is Unix SECONDS, the unit every other producer uses: the engine
+  ## (`wall_clock::unix_seconds`, `src/db-backend/src/wall_clock.rs`) and
+  ## `newNotification` (`getTime().toUnix`). It was `Date.now()`, which is
+  ## milliseconds, so the notification history (`status.notificationTimeText`,
+  ## which reads seconds) showed every notice made here at a wrong clock time.
   Notification(
     kind: kind,
     text: text,
-    time: Date.now(),
+    time: getTime().toUnix,
     active: true,
     isOperationStatus: isOperationStatus)
 
@@ -31,7 +36,7 @@ proc historyJump*(api: MediatorWithSubscribers, location: types.Location) =
   api.emit(CtHistoryJump, location)
 
 proc installCt() =
-  when not defined(ctInExtension):
+  when not defined(ctInExtension) and defined(ctRenderer):
     data.ipc.send "CODETRACER::install-ct", js{}
 
 proc showNotification*(api: MediatorWithSubscribers, notification: Notification) =

@@ -106,6 +106,8 @@ type
 
   GrantResult* = object
     error*: string
+    unreached*: bool
+      ## `error` says why the issuer was not reached, as opposed to refused.
     grant*: TokenGrant
 
   JwksResult* = object
@@ -158,10 +160,10 @@ proc discover*(c: OidcClient): Future[string] {.async.} =
     newRequest(hmGet, discoveryUrl(c.issuerField), "",
                @[HttpHeader(name: "Accept", value: "application/json")]))
   if reply.status != 200:
+    if isTransportFailure(reply):
+      return "the sign-in service at " & reply.body
     return "the issuer's discovery document could not be fetched from " &
-      discoveryUrl(c.issuerField) & ": " &
-      (if isTransportFailure(reply): reply.body
-       else: "HTTP " & $reply.status)
+      discoveryUrl(c.issuerField) & ": HTTP " & $reply.status
   try:
     c.configField = parseDiscovery(reply.body, c.issuerField)
     c.discoveredField = true
@@ -180,11 +182,12 @@ proc beginDeviceAuthorization*(c: OidcClient; nowUnix: int64
     newRequest(hmPost, c.configField.deviceAuthorizationEndpoint,
                formEncode({"client_id": c.clientIdField,
                            "scope": c.scopesField}), FormHeaders))
+  if isTransportFailure(reply):
+    return DeviceAuthorizationResult(error: "the sign-in service at " & reply.body)
   if reply.status != 200:
     return DeviceAuthorizationResult(
-      error: "the device authorization request was refused: " &
-        (if isTransportFailure(reply): reply.body
-         else: "HTTP " & $reply.status & " " & reply.body))
+      error: "the device authorization request was refused: HTTP " &
+        $reply.status & " " & reply.body)
   var auth: DeviceAuthorization
   let parseError = parseDeviceAuthorization(reply.body, nowUnix, auth)
   if parseError.len > 0:
@@ -208,6 +211,26 @@ proc pollOnce*(c: OidcClient; auth: DeviceAuthorization): Future[PollResult] {.a
     return PollResult(outcome: poPending, payload: "",
                       transportError: reply.body)
   PollResult(outcome: classifyPollResponse(reply.body), payload: reply.body)
+
+proc fetchUserinfoEmail*(c: OidcClient; accessToken: string): Future[string] {.async.} =
+  ## The account's email from OpenID Connect Core §5.3's UserInfo endpoint, or
+  ## "" for any reason at all: it is a name to show, and nothing is decided by
+  ## it. Zitadel leaves the claim out of the ID token unless told otherwise.
+  if not c.discoveredField or c.configField.userinfoEndpoint.len == 0:
+    return ""
+  let reply = await c.transportField(
+    newRequest(hmGet, c.configField.userinfoEndpoint, "",
+               @[HttpHeader(name: "Authorization", value: "Bearer " & accessToken),
+                 HttpHeader(name: "Accept", value: "application/json")]))
+  if reply.status != 200:
+    return ""
+  try:
+    let doc = parseJson(reply.body)
+    if doc.kind == JObject:
+      return doc{"email"}.getStr("")
+  except CatchableError:
+    discard
+  ""
 
 proc fetchJwks*(c: OidcClient): Future[JwksResult] {.async.} =
   if not c.discoveredField:
@@ -241,10 +264,11 @@ proc refreshGrant*(c: OidcClient; refreshToken: string
                            "grant_type": "refresh_token",
                            "refresh_token": refreshToken,
                            "scope": c.scopesField}), FormHeaders))
+  if isTransportFailure(reply):
+    return GrantResult(error: "the sign-in service at " & reply.body, unreached: true)
   if reply.status != 200:
-    return GrantResult(error: "the refresh was refused: " &
-      (if isTransportFailure(reply): reply.body
-       else: "HTTP " & $reply.status & " " & reply.body))
+    return GrantResult(error: "the refresh was refused: HTTP " & $reply.status &
+      " " & reply.body)
   var grant: TokenGrant
   let parseError = parseTokenGrant(reply.body, epochTime().int64, grant)
   if parseError.len > 0:

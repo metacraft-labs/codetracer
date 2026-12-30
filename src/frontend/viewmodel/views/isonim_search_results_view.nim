@@ -80,6 +80,12 @@
 
 
 import isonim/core/[signals, computation]
+when defined(ctWasmCore):
+  # The command-frame renderer the WebAssembly core draws through
+  # (`src/frontend/web_core`), imported before the generic procs below.
+  import isonim/web/frame_renderer
+  import ./frame_mock_events
+import ./field_keys
 when defined(js):
   # Enter and Space on a `role="button"` row are its click.
   import ./isonim_activation
@@ -116,11 +122,9 @@ proc matchRowClass(vm: SearchResultsVM; index: int): string =
 proc optionClass(on: bool; which: SearchOption): string =
   "fif-option fif-option-" & $which & (if on: " fif-option-on" else: "")
 
-proc openResultHandler(vm: SearchResultsVM; index: int): proc() =
-  ## A row's click. A factory, so each row's closure owns its index (Nim
-  ## closures capture variables by reference:
-  ## https://nim-lang.org/docs/manual.html#procedures-closures).
-  result = proc() = discard vm.openResult(index)
+# A row's press is the pointer row `search.open-result`, performed by the
+# front-end on the row's `data-search-result-index` (on a DOM front-end
+# `input/pane_presses`).
 
 proc toggleOptionHandler(vm: SearchResultsVM; which: SearchOption): proc() =
   result = proc() = vm.toggleOption(which)
@@ -131,10 +135,11 @@ proc searchAgainHandler(vm: SearchResultsVM; query: string): proc() =
 proc matchRow[R, N](r: R; vm: SearchResultsVM; index: int;
                     row: SearchResultLine): N =
   ## One match row: ":line  text", the runner's match highlighted.
+  mixin appendChild
   var textSpan: N
   result = ui(r):
     tdiv(role = "button", tabindex = "0", class = matchRowClass(vm, index),
-         onclick = openResultHandler(vm, index)):
+         `data-search-result-index` = $index):
       span(class = "fif-line-number"): text $row.line
       span(ref = textSpan, class = "fif-match-text"): discard
   # Highlight children appended imperatively (the DSL discards proc-call
@@ -157,6 +162,7 @@ proc matchRow[R, N](r: R; vm: SearchResultsVM; index: int;
 
 proc fileGroup[R, N](r: R; vm: SearchResultsVM;
                      group: SearchResultGroup): N =
+  mixin appendChild
   result = ui(r):
     tdiv(class = "fif-file-group"):
       tdiv(class = "fif-file-header", title = group.path):
@@ -214,9 +220,9 @@ when defined(js):
         clearNode.setNodeDisplay(if req.seed.len > 0: cstring"flex"
                                  else: cstring"none")
         inputNode.focusAndSelectSoon()
-    isonim_dom.addEventListener(inputNode, cstring"keydown",
+    isonim_dom.addEventListener(inputNode, cstring KeyDownEvent,
       proc(ev: isonim_dom.Event) =
-        if ev.eventKeyCode() == 13:
+        if fieldKeyOfCode(ev.eventKeyCode()) == fkCommit:
           let qs = $inputNode.inputNodeValue()
           if qs.len > 0:
             vm.search(qs)
@@ -236,6 +242,7 @@ proc clearSearchHandler(vm: SearchResultsVM): proc() =
 
 proc renderSearchResultsPanel*[R, N](r: R; vm: SearchResultsVM): N =
   ## The Find in Files panel (see the module header for its structure).
+  mixin setAttribute, clearChildren, appendChild
   var bodyContainer, inputEl, clearBtnEl, optionsEl: N
   var optionEls: array[SearchOption, N]
 

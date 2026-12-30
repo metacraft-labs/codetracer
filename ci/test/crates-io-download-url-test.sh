@@ -51,8 +51,8 @@
 #      host answers. It is the one assertion that can notice the CDN adopting
 #      the same policy.
 #   7. The one package this repository consumes from a FOREIGN flake's package
-#      set -- `metacraft-labs.cargo-stylus`, which `nix/shells/ci-base.nix` puts
-#      in the `ci` dev shell -- fetches no crate from the host that 403s, and
+#      set -- `metacraft-labs.cargo-stylus`, a runtime dependency of the package
+#      and in the `full` dev shell -- fetches no crate from the host that 403s, and
 #      the reach mechanism that gets it there costs nothing: its store path is
 #      the one the un-overridden attribute produces. An overlay declared here
 #      cannot reach that package set, so this assertion covers a mechanism the
@@ -71,7 +71,7 @@
 #   to build them from source" -- was WRONG about the half of them that matters,
 #   and CI is what proved it. It holds for stock nixpkgs build tools. It does
 #   NOT hold for metacraft-labs' OWN packages, which cache.nixos.org has never
-#   heard of: `metacraft-labs.cargo-stylus` is in the `ci` dev shell, its
+#   heard of: `metacraft-labs.cargo-stylus` was in the `ci` dev shell, its
 #   `nix-blockchain-development` package set carries NO overlay, and its 546
 #   crate fetches all went to the host that 403s. Two LRC edges died there in
 #   `nix develop '.?submodules=1#ci'` -- runs 34834104633 (js,
@@ -304,10 +304,17 @@ if [ -z "$NIXPKGS_REV" ]; then
 	fail "flake.lock names a locked nixpkgs revision" \
 		"could not read .nodes.nixpkgs.locked.rev, so the inertness check cannot run"
 else
+	# The flake's own nixpkgs input, as the cargo-stylus check below reads its
+	# inputs, rather than a fresh fetch of nixpkgs from GitHub: the job has
+	# already realised it to evaluate the flake. Fetching
+	# `github:NixOS/nixpkgs/<rev>` failed on fresh runners twice (lint-bash,
+	# runs 44228447027 and 44269676398), the second time with GitHub's "Bad
+	# credentials" for the job's token; the probe's stderr is kept and reported
+	# so a failure says why.
 	inert_expr() { # withOverlay(true|false) -> drvPath of a non-crates fetch
 		nix eval --raw --impure --expr "
       let
-        nixpkgs = builtins.getFlake \"github:NixOS/nixpkgs/$NIXPKGS_REV\";
+        nixpkgs = (builtins.getFlake (toString $REPO_ROOT)).inputs.nixpkgs;
         pkgs = import nixpkgs {
           system = \"$SYSTEM\";
         };
@@ -322,19 +329,21 @@ else
         url = \"https://example.invalid/not-a-crate.tar.gz\";
         sha256 = \"0000000000000000000000000000000000000000000000000000000000000000\";
       }).drvPath
-    " 2>/dev/null
+    " 2>>"$probe_err"
 	}
+	probe_err="$(mktemp)"
 	without=$(inert_expr false)
 	with=$(inert_expr true)
 	if [ -z "$without" ] || [ -z "$with" ]; then
 		fail "the overlay is inert for non-crates.io URLs" \
-			"could not instantiate the probe (without='$without' with='$with')"
+			"could not instantiate the probe (without='$without' with='$with'): $(grep -v '^warning:' "$probe_err" | tail -5)"
 	elif [ "$without" = "$with" ]; then
 		pass "the overlay is inert for non-crates.io URLs (identical .drv)"
 	else
 		fail "the overlay is inert for non-crates.io URLs" \
 			"a non-crate fetch changed .drv: $without -> $with"
 	fi
+	rm -f "$probe_err"
 fi
 
 # -----------------------------------------------------------------------------

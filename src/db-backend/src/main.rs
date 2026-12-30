@@ -1,3 +1,6 @@
+// println!/eprintln! bypass the logger: use the log macros. Output meant for
+// the user carries an allow that says so (clippy.toml).
+#![deny(clippy::print_stdout, clippy::print_stderr)]
 #![allow(clippy::enum_variant_names)]
 #![allow(clippy::new_without_default)]
 #![deny(clippy::panic)]
@@ -28,11 +31,15 @@ use std::{error::Error, panic};
 
 mod async_continuation;
 mod calltrace;
+mod chronology;
 mod core;
+mod sequence_diagram;
+mod sequence_diagram_config;
 // M25 — Correlation markers. Both modules belong to the bin's tree
 // because `main.rs::run_correlations_subcommand` reaches in directly.
 mod correlation_index;
 mod correlation_markers;
+mod patch_anchor;
 // M29 — Cross-process origin chain extender. Mirror of the lib.rs
 // declaration above so the bin's `dap_handler` can reach the
 // extender via the `crate::cross_process_origin` path.
@@ -73,9 +80,11 @@ mod data_watch;
 mod event_db;
 mod expr_loader;
 mod flow_preloader;
+mod flow_supersession;
 mod in_memory_trace_reader;
 mod lang;
 mod macro_sourcemap;
+mod move_cancel;
 // Mirror of the `lib.rs` declaration: `dap_server` refuses test-oracle
 // `trace.json` output with this module's wording.  The bin uses only that
 // part; the collector entry points are the library's.
@@ -87,6 +96,8 @@ mod materialized_source;
 // resolver via the `crate::mixed_altitude` path.
 mod mixed_altitude;
 mod nim_mangling;
+#[allow(dead_code)]
+mod nimony_plugin_manifest;
 // M18 — Omniscient DB trait + FFI-backed default impl. Mirrors the
 // lib.rs declaration above; the bin needs its own copy because
 // `dap_handler` (and the M20 successor) reach for the trait via
@@ -157,6 +168,7 @@ mod catalog_autoload;
 mod session_handler;
 mod session_manifest;
 // Where a session may read source text from; see `source_access.rs`.
+mod call_run_line_index;
 mod source_access;
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod stack_unwinder;
@@ -211,6 +223,11 @@ enum Commands {
     IndexDiff {
         structured_diff_path: std::path::PathBuf,
         trace_folder: std::path::PathBuf,
+        /// Read a source the recording carries no copy of from its recorded
+        /// path on this host. ct gives it for a recording `ct record` made
+        /// on this machine.
+        #[arg(long = "allow-host-source-reads")]
+        allow_host_source_reads: bool,
         // TODO: multitrace_folder: std::path::PathBuf,
     },
     /// M19 — `ct trace ...` subcommands for the origin-metadata streams.
@@ -269,6 +286,12 @@ enum Commands {
         /// carries no title, and the GUI falls back to naming the commit.
         #[arg(long = "session-title")]
         session_title: Option<String>,
+        /// A recording (one of `--recordings`' subdirectories) whose sources
+        /// may also be read at their recorded paths on this host; repeated
+        /// for each. ct names the recordings `ct record` made on this
+        /// machine.
+        #[arg(long = "host-source-reads-for")]
+        host_source_reads_for: Vec<std::path::PathBuf>,
     },
 }
 
@@ -357,15 +380,22 @@ fn main() {}
 
 // #[cfg(not(any(feature = "io-transport", feature = "browser-transport")))]
 
+/// `--build-revision`'s answer, the prerequisite probe's one line of output.
+#[cfg(feature = "io-transport")]
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
+fn print_build_revision() {
+    println!(
+        "codetracer-replay-build-v1 {} {}",
+        env!("CT_REPLAY_REVISION"),
+        env!("CT_REPLAY_FINGERPRINT")
+    );
+}
+
 #[cfg(feature = "io-transport")]
 fn main() -> Result<(), Box<dyn Error>> {
     // A prerequisite probe must not initialize logging, user state or DAP.
     if std::env::args().skip(1).eq(["--build-revision"]) {
-        println!(
-            "codetracer-replay-build-v1 {} {}",
-            env!("CT_REPLAY_REVISION"),
-            env!("CT_REPLAY_FINGERPRINT")
-        );
+        print_build_revision();
         return Ok(());
     }
     panic::set_hook(Box::new(panic_handler));
@@ -433,7 +463,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     // remove_dir_all(&run_dir)?;
     create_dir_all(&run_dir)?;
     let last_link = tmp_path.join("last");
-    eprintln!("last {:?}", last_link.display());
+    log::debug!("last {:?}", last_link.display());
     if last_link.exists() {
         // On Windows this is a directory symlink (`symlink_dir`), so remove_dir is required.
         let _ = std::fs::remove_dir(&last_link);
@@ -441,7 +471,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     if let Err(e) = symlink_path(run_dir, &last_link) {
         // ignore if it can't happen: it's just a help for debugging
-        eprintln!("error symlink {e:?}");
+        log::warn!("could not link {} to this run: {e:?}", last_link.display());
     }
 
     match cli.cmd {
@@ -475,11 +505,17 @@ fn main() -> Result<(), Box<dyn Error>> {
         Commands::IndexDiff {
             structured_diff_path,
             trace_folder,
+            allow_host_source_reads,
             // multitrace_folder,
         } => {
             let raw = std::fs::read_to_string(structured_diff_path)?;
             let structured_diff = serde_json::from_str::<diff::Diff>(&raw)?;
-            diff::index_diff(structured_diff, &trace_folder)?;
+            let host_reads = if allow_host_source_reads {
+                source_access::HostSourceReads::Allowed
+            } else {
+                source_access::HostSourceReads::Refused
+            };
+            diff::index_diff(structured_diff, &trace_folder, host_reads)?;
         }
         Commands::Trace { op } => {
             run_trace_subcommand(op)?;
@@ -496,6 +532,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             preset,
             progress,
             session_title,
+            host_source_reads_for,
         } => {
             let args = db_backend::deepreview::cli::ReviewCollectArgs {
                 repo,
@@ -506,6 +543,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 preset,
                 progress,
                 session_title,
+                host_reads_for: host_source_reads_for,
             };
             db_backend::deepreview::cli::run(&args)?;
         }
@@ -519,6 +557,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 /// command is intentionally read-only so users can verify their
 /// manifest before launching the full DAP session through the
 /// frontend.
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
 fn run_session_subcommand(manifest_path: &std::path::Path) -> Result<(), Box<dyn Error>> {
     use crate::session_manifest::SessionManifest;
     let manifest = SessionManifest::load(manifest_path)
@@ -546,6 +585,7 @@ fn run_session_subcommand(manifest_path: &std::path::Path) -> Result<(), Box<dyn
 /// Dispatcher for the `ct trace ...` family.  Reads
 /// `meta_dat/origin-config.toml` (or creates an empty one when the
 /// trace lacks it) and applies the requested operation.
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
 fn run_trace_subcommand(op: TraceOp) -> Result<(), Box<dyn Error>> {
     use crate::origin_metadata_indexer::{ORIGIN_CONFIG_FILE, OriginConfig, OriginMode, ProbeReport};
     match op {
@@ -598,6 +638,7 @@ fn run_trace_subcommand(op: TraceOp) -> Result<(), Box<dyn Error>> {
 ///
 /// The diagnostic flow per spec §10 makes this command **read-only**:
 /// no tracepoint cache is mutated, no trace files are rewritten.
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
 fn run_correlations_subcommand(path: &std::path::Path) -> Result<(), Box<dyn Error>> {
     use crate::correlation_index::{CorrelationReport, MarkerEventView, PairIndex};
     use crate::correlation_markers::{MarkerPayload, MarkerScanner};
@@ -695,6 +736,7 @@ fn synthesise_path_a(_source_expr_text: &str) -> Option<crate::origin_metadata_i
 /// The text/json/markdown rendering paths are exercised end-to-end;
 /// each rendered hop carries the owning process's role + recording
 /// id so multi-trace surfaces are visible.
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
 fn run_origin_subcommand(
     session: &std::path::Path,
     variable: &str,

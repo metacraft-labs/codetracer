@@ -171,7 +171,13 @@ type
     okBinding = "binding"
     okUnbind = "unbind"
     okUniqueRefused = "unique-refused"
-    okOption = "option"
+    okOption = "option, ignored"
+      ## A `set` of one of the ten options §6.1 recognises. **RECOGNISED, NOT
+      ## APPLIED**: no CodeTracer setting takes a Vim option's value yet
+      ## (codetracer-pm `GUI/Editor-Configuration-Options.md`, gaps G1, G4,
+      ## G5, G8, G16), so the import parses the value into `options` and
+      ## nothing reads it. Every count and every summary says so —
+      ## `ignoredOptionLines` — rather than counting these lines as handled.
     okReported = "reported"
 
   LineKind* = enum
@@ -1221,9 +1227,49 @@ func optionOutcomes*(imp: VimImport): int =
   for o in imp.outcomes:
     if o.kind == lkSet: inc result
 
-func translatedOptionLines*(imp: VimImport): int =
+func recognisedOptionLines*(imp: VimImport): int =
+  ## `set` lines naming an option §6.1 recognises. Not "translated": see
+  ## `ignoredOptionLines`.
   for o in imp.outcomes:
     if o.kind == lkSet and o.outcome == okOption: inc result
+
+const
+  AppliedVimOptions* = {voTabstop, voExpandtab, voScrolloff, voNumber,
+                        voRelativenumber}
+    ## The options a CodeTracer setting applies (Editor-Configuration-
+    ## Options.md §8.1: `editor.tabSize`, `editor.insertSpaces`,
+    ## `editor.cursorSurroundingLines`, `editor.lineNumbers`). Every other
+    ## recognised option is ignored, and counted so.
+
+func ignoredOptionLines*(imp: VimImport): int =
+  ## The recognised `set` lines that change nothing: an option outside
+  ## `AppliedVimOptions`.
+  for o in imp.outcomes:
+    if o.kind == lkSet and o.outcome == okOption and
+       o.option notin AppliedVimOptions:
+      inc result
+
+func ignoredOptions*(imp: VimImport): seq[ImportReportEntry] =
+  ## The ignored option lines, one row each, for a report that lists them.
+  for o in imp.outcomes:
+    if o.kind == lkSet and o.outcome == okOption and
+       o.option notin AppliedVimOptions:
+      result.add ImportReportEntry(
+        line: o.line, text: o.text, reason: irNoOption,
+        detail: "'" & $o.option & "' is recognised but ignored: " &
+                "CodeTracer has no setting for it yet")
+
+func appliedOptions*(imp: VimImport): seq[tuple[word, value: string]] =
+  ## The applied options, in file order, as `:set` items
+  ## (`editor_settings.applySetWord`): `("tabstop", "8")`, `("noexpandtab",
+  ## "")`.
+  for o in imp.outcomes:
+    if o.kind == lkSet and o.outcome == okOption and
+       o.option in AppliedVimOptions:
+      if o.option in BooleanOptions:
+        result.add ((if o.value == "off": "no" else: "") & $o.option, "")
+      else:
+        result.add ($o.option, o.value)
 
 func reportedOptionLines*(imp: VimImport): int =
   for o in imp.outcomes:

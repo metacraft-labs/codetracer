@@ -10,13 +10,16 @@
 ## desktop's pane and the terminal's draw).
 ##
 ## What the desktop's pane draws, in its order and words (`Test-Results-
-## Pane.md` §8.4): the headline beside the ▶ (dimmed with its reason when it
-## cannot run), one row per test — mark, name, location, duration, `⟳` and
-## `⏵` — a failed test's message under it in the error colour, the failure
-## block, the absence and the empty state. Every word is the ViewModel's. The
-## rows have a fixed pitch so a press and the drawing go through one layout
-## (`testsLayout`), as Find in Files' do; the list scrolls (the wheel) and its
-## scrollbar is the shared list scrubber, moving the VIEW.
+## Pane.md` §8.4, TR-AREQ1..TR-AREQ3): the headline beside the ▶ (dimmed with
+## its reason when it cannot run), one row per test — mark, name, location,
+## duration, and one smart action button (`⏵` for a fresh cached recording,
+## `⏺⏵` for an unrecorded test, `⟳⏵` when stale or Shift-armed) — a failed
+## test's message under it in the error colour, the failure block, the absence
+## and the empty state. Secondary per-test actions live in the row's
+## right-click context menu. Every word is the ViewModel's. The rows have a
+## fixed pitch so a press and the drawing go through one layout (`testsLayout`),
+## as Find in Files' do; the list scrolls (the wheel) and its scrollbar is the
+## shared list scrubber, moving the VIEW.
 ##
 ## Shift arms `⏵` here, as on the desktop: the window reads the modifier off
 ## its key and pointer events (`TestResultsVM.setShiftHeld`), so the glyph,
@@ -68,7 +71,7 @@ type
       ## The columns, in pixels from `list.x`.
 
   GTestsHitKind* = enum
-    gtNone, gtRun, gtRow, gtRefresh, gtOpen, gtTrack, gtThumb, gtText
+    gtNone, gtRun, gtRow, gtOpen, gtTrack, gtThumb, gtText
 
   GTestsHit* = object
     kind*: GTestsHitKind
@@ -81,17 +84,18 @@ const
   TestsRunPx* = 26
   TestsMarkPx = 14
   TestsActionPx* = 22
-    ## Each of `⟳` and `⏵`.
+    ## The single smart action button (`⏵` / `⏺⏵` / `⟳⏵`).
   TestsGapPx = 6
   TestsAttribute* = "data-ct-tests"
     ## On the pane: its headline.
   TestsRunAttribute* = "data-ct-tests-run"
     ## On the ▶: its title; `data-ct-disabled` says whether it can run.
   TestRowAttribute* = "data-ct-test-id"
-    ## On a test's row: its id; `data-ct-test-state`, `data-ct-recording-id`.
+    ## On a test's row: its id; `data-ct-test-state`, `data-ct-recording-id`,
+    ## `data-ct-freshness`.
   TestControlAttribute* = "data-ct-test-control"
-    ## On `⟳` / `⏵`: `refresh` / `open`, with `data-ct-title`,
-    ## `data-ct-open-mode` and `data-ct-disabled`.
+    ## On the smart button: `open`, with `data-ct-title`,
+    ## `data-ct-open-mode`, `data-ct-freshness` and `data-ct-disabled`.
   TestLineAttribute* = "data-ct-tests-line"
     ## On a text line: `message`, `failure`, `absence` or `empty`.
   TestsTextColour = DesignTokenHex[dtColorsUiTextPrimaryBody][dmDark]
@@ -105,6 +109,9 @@ const
   TestsArmedColour =
     DesignTokenHex[dtColorsUiTextInformationPrimary][dmDark]
     ## `.test-results-open-btn.shift-armed`.
+  TestsStaleColour =
+    DesignTokenHex[dtColorsUiTextWarningPrimary][dmDark]
+    ## `.test-results-open-btn.stale`.
 
 proc initGTestsPane*(): GTestsPane = GTestsPane(selected: -1)
 
@@ -157,7 +164,7 @@ proc testsLayout*(vm: TestResultsVM; body: PxRect): TestsLayout =
   result.list = PxRect(x: inner.x, y: top, w: width,
                        h: result.rows * TestsRowPx)
   result.fit = testResultsFit(TestsMarkPx, vm.durationPx,
-                              2 * TestsActionPx, width, TestsGapPx)
+                              TestsActionPx, width, TestsGapPx)
 
 proc listBody(lay: TestsLayout): PxRect =
   PxRect(x: lay.body.x, y: lay.list.y - ChromePaddingPx, w: lay.body.w,
@@ -218,16 +225,20 @@ proc cut(text: string; px: int): string =
   fitCell(text, cellsOf(px)).text
 
 proc control(r: GpuiRenderer; which, label, title: string; enabled: bool;
-             mode = ""; armed = false): GpuiElement =
+             mode = ""; freshness = ""; armed = false;
+             stale = false): GpuiElement =
   result = r.createElement("span")
   r.setAttribute(result, TestControlAttribute, which)
   r.setAttribute(result, "data-ct-title", title)
   r.setAttribute(result, "data-ct-disabled", $(not enabled))
   if mode.len > 0:
     r.setAttribute(result, "data-ct-open-mode", mode)
+  if freshness.len > 0:
+    r.setAttribute(result, "data-ct-freshness", freshness)
   r.setStyle(result, "width", $TestsActionPx & "px")
   r.setStyle(result, "flex-shrink", "0")
-  r.setStyle(result, "color", if armed: TestsArmedColour
+  r.setStyle(result, "color", if stale: TestsStaleColour
+                              elif armed: TestsArmedColour
                               elif enabled: TestsMutedColour
                               else: TestsMutedColour & "80")
   r.appendChild(result, r.createTextNode(label))
@@ -282,6 +293,7 @@ proc drawTestResults*(r: GpuiRenderer; pane: GpuiElement; vm: TestResultsVM;
       r.setAttribute(el, TestRowAttribute, row.testId)
       r.setAttribute(el, "data-ct-test-state", $row.state)
       r.setAttribute(el, "data-ct-recording-id", row.recordingId)
+      r.setAttribute(el, "data-ct-freshness", $row.freshness)
       r.setAttribute(el, "data-ct-test-selector", row.selector)
       r.setStyle(el, "gap", $TestsGapPx & "px")
       if line.row == st.selected:
@@ -305,14 +317,14 @@ proc drawTestResults*(r: GpuiRenderer; pane: GpuiElement; vm: TestResultsVM;
                              f.widths[3])
       r.setAttribute(duration, "data-ct-test-duration", rowDuration(row))
       r.appendChild(el, duration)
-      r.appendChild(el, control(r, "refresh", "⟳", vm.refreshButtonTitle(row),
-                                vm.refreshAbsence().len == 0))
+      let mode = vm.openButtonMode(row)
       r.appendChild(el, control(r, "open", vm.openButtonMark(row),
                                 vm.openButtonTitle(row),
                                 vm.openAbsence(row).len == 0,
-                                $vm.openButtonMode(row),
-                                armed = vm.openButtonMode(row) ==
-                                        obmRefreshAndOpen))
+                                $mode,
+                                freshness = $row.freshness,
+                                armed = mode == obmRefreshAndOpen,
+                                stale = row.freshness == tfStale))
     of tdMessage:
       r.setAttribute(el, TestLineAttribute, "message")
       r.setAttribute(el, "data-ct-test-row", $line.row)
@@ -355,8 +367,6 @@ proc testsHitAt*(vm: TestResultsVM; st: GTestsPane; body: PxRect;
   of tdRow:
     let actions = lay.list.x + lay.fit.starts[4]
     if x >= actions and x < actions + TestsActionPx:
-      return GTestsHit(kind: gtRefresh, row: line.row)
-    if x >= actions + TestsActionPx and x < actions + 2 * TestsActionPx:
       return GTestsHit(kind: gtOpen, row: line.row)
     return GTestsHit(kind: gtRow, row: line.row)
   of tdMessage:
@@ -366,12 +376,12 @@ proc testsHitAt*(vm: TestResultsVM; st: GTestsPane; body: PxRect;
 
 proc testsControlAt*(vm: TestResultsVM; st: GTestsPane; body: PxRect;
                      x, y: int): tuple[title: string; at: PxRect] =
-  ## Test-Results-Pane.md §9.6: the ▶, `⟳` or `⏵` under window pixel
+  ## Test-Results-Pane.md §9.6: the ▶ or smart `⏵` under window pixel
   ## `(x, y)` — its title (the desktop's tooltip words, the ones the element
   ## carries as `data-ct-title`) and its rectangle, where the hover label is
   ## anchored. `("", _)` off every control.
   let hit = testsHitAt(vm, st, body, x, y)
-  if hit.kind notin {gtRun, gtRefresh, gtOpen}:
+  if hit.kind notin {gtRun, gtOpen}:
     return
   let lay = testsLayout(vm, body)
   if hit.kind == gtRun:
@@ -380,12 +390,8 @@ proc testsControlAt*(vm: TestResultsVM; st: GTestsPane; body: PxRect;
   let top = st.visibleTop(lay.lines.len, lay.rows)
   let rowY = lay.list.y + (lay.lineOfRow(hit.row) - top) * TestsRowPx
   let a = lay.list.x + lay.fit.starts[4]
-  if hit.kind == gtRefresh:
-    (vm.refreshButtonTitle(row),
-     PxRect(x: a, y: rowY, w: TestsActionPx, h: TestsRowPx))
-  else:
-    (vm.openButtonTitle(row),
-     PxRect(x: a + TestsActionPx, y: rowY, w: TestsActionPx, h: TestsRowPx))
+  (vm.openButtonTitle(row),
+   PxRect(x: a, y: rowY, w: TestsActionPx, h: TestsRowPx))
 
 proc scrubTests*(st: var GTestsPane; vm: TestResultsVM; body: PxRect;
                  y: int; dragging: bool) =

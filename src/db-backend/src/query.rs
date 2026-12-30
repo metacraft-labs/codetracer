@@ -45,6 +45,11 @@ impl From<CtLoadLocalsArguments> for WireLoadLocalsArguments {
 #[serde(tag = "kind")]
 pub enum ReplayQuery {
     SupportsInstructionStepping,
+    /// Whether the worker interrupts a motion in flight when it receives
+    /// `SIGUSR1` (a DAP `pause`), answering the motion from where it got to.
+    /// Answered `true` by a worker that installs the handler; an older one
+    /// refuses the query, and is never signalled.
+    SupportsMotionInterrupt,
     RunToEntry,
     LoadLocation,
     /// Load the current location with Nim sourcemap translation applied.
@@ -53,6 +58,14 @@ pub enum ReplayQuery {
     /// fields set to the Nim source and `low_level_*` fields set to the
     /// generated C location, plus a separate `c_location` for the C-level view.
     LoadLocationWithSourcemap,
+    /// The source line a generated location (`path`, `line`) stands for:
+    /// a Nim program's generated C lifted through its `.c.map` sourcemaps,
+    /// as `LoadLocationWithSourcemap` lifts the current stop. Answers
+    /// `[path, line]`, or `null` for a location no sourcemap maps.
+    LiftLocation {
+        path: String,
+        line: i64,
+    },
     Step {
         action: Action,
         forward: bool,
@@ -71,6 +84,18 @@ pub enum ReplayQuery {
         lang: Lang,
         depth_limit: Option<usize>,
     },
+    /// `LoadValue`, loading at most `count_limit` elements of each collection;
+    /// a sequence cut there carries its true length (`Sequence::len`).
+    LoadValueLimited {
+        expression: String,
+        #[serde(with = "crate::lang::lang_wire")]
+        lang: Lang,
+        depth_limit: Option<usize>,
+        count_limit: Option<usize>,
+    },
+    /// The current stop's exact identity, a `replay_position` `JumpToCall`
+    /// returns to.
+    LoadStopPosition,
     AddBreakpoint {
         path: String,
         line: i64,
@@ -211,6 +236,24 @@ pub enum ReplayQuery {
     MaterializeInterval {
         tick_lo: u64,
         tick_hi: u64,
+    },
+    /// Remember the exact point the replay stands at. The rr worker answers
+    /// with a mark (an rr checkpoint one instruction before the point, and the
+    /// selected thread, frame and registers), which this side does not read:
+    /// it hands it back in [`ReplayQuery::RestoreReplayPosition`]. A tick
+    /// count cannot name the point: rr seeks a tick count on the thread its
+    /// replay last stopped in, which after a cross-thread walk is another.
+    SaveReplayPosition,
+    /// Return the replay to the point a [`ReplayQuery::SaveReplayPosition`]
+    /// mark names, and forget the mark. The reply is a JSON `true`.
+    RestoreReplayPosition {
+        mark: serde_json::Value,
+    },
+    /// Let go of a [`ReplayQuery::SaveReplayPosition`] mark without returning
+    /// to it: an rr mark holds a checkpoint (a forked copy of the replayed
+    /// process) until it is restored or let go. The reply is a JSON `true`.
+    ForgetReplayPosition {
+        mark: serde_json::Value,
     },
 }
 

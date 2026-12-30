@@ -43,6 +43,7 @@
 ## milestone after it asserts against real recordings.
 
 import std/[os, strutils, unicode, unittest]
+import ../../../common/assertion_tally
 
 import isonim_tui
 import codetracer_embed
@@ -58,7 +59,7 @@ import ../app/cli
 # is legitimate from a test, which is not `app/` and carries no
 # `.sdk-consumer` marker: the rule this campaign enforces is that the
 # APPLICATION layer cannot reach a process, not that nothing may.
-import ../host/native_host
+import ../../host/native_host
 
 # The product version the TUI reports. Imported here as well as in `app/cli.nim`
 # so the assertion below compares two independent readings of it rather than
@@ -219,7 +220,7 @@ suite "CTUI-0: the terminal renderer and the ViewModel graph in one process":
     ck (bin.len == 0 or fileExists(bin))
     ck replayServerRemedy().contains("cargo build")
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

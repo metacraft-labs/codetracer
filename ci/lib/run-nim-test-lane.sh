@@ -46,15 +46,34 @@
 #     status before the [OK]/[FAILED] tally. A lane must never invent `OK (0
 #     tests)` for a binary that produced nothing.
 #
+#   * A lane that declares `test_lane_is_batched` (the TUI tiers) compiles the
+#     files of each directory of its shard as ONE program, so the module
+#     graph they share is analysed once instead of once per file; every file
+#     is still scored, isolated and failed on its own. See "batches" below
+#     the per-file functions. CT_LANE_BATCH=0 compiles one program per file.
+#
 #   * A lane that ran zero cases fails. A glob that silently matches nothing,
 #     or suites that compile but assert nothing, is not a pass — it is the same
 #     invisible-coverage failure this whole area is about.
 #
 # Usage:
-#   bash ci/lib/run-nim-test-lane.sh <lane-id> [--compile-only]
+#   bash ci/lib/run-nim-test-lane.sh <lane-id> [--compile-only] [--list-shard]
+#                                    [--file <path>]
+#
+# --file <path> runs ONE of the lane's files, with exactly the lane's flags,
+# environment and scoring. A path that is not one of the lane's files is
+# refused (exit 2), so the option cannot run a file under flags its lane does
+# not give it. The PHP recorder's downstream lane
+# (ci/test/php-recorder-consumers.sh) runs one vm-native suite this way.
+#
+# NIM_TEST_LANE_SHARD=i/n runs one shard of the lane: every n-th of its files,
+# starting with the i-th, so the n shards together run each file exactly once
+# (ci/test/nim-test-lane-shard-test.sh holds them to the lane). CI runs the
+# terminal lanes in shards because one job cannot compile ~225 files within its
+# timeout (run 43859070538). --list-shard prints the shard's files and exits.
 #
 # Environment:
-#   CT_NIM_CACHE_ROOT  nimcache root (default /tmp/ct-nim-cache)
+#   CT_NIM_CACHE_ROOT  nimcache root (default /tmp/ct-nim-cache-<uid>/<checkout>-<tag>)
 #   CT_LANE_TIMEOUT    per-file timeout in seconds (default 1800)
 
 set -uo pipefail
@@ -71,7 +90,7 @@ source "${repo_root}/ci/lib/test-lane-report.sh"
 
 lane="${1:-}"
 if [ -z "${lane}" ]; then
-	echo "usage: run-nim-test-lane.sh <lane-id> [--compile-only]" >&2
+	echo "usage: run-nim-test-lane.sh <lane-id> [--compile-only] [--list-shard]" >&2
 	# Only the lanes this script will actually run; listing the recipe-owned
 	# ones here would advertise an invocation the check below refuses.
 	echo "lanes:" >&2
@@ -84,9 +103,20 @@ fi
 shift
 
 compile_only=0
+list_shard=0
+only_file=""
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--compile-only) compile_only=1 ;;
+	--list-shard) list_shard=1 ;;
+	--file)
+		if [ $# -lt 2 ] || [ -z "$2" ]; then
+			echo "run-nim-test-lane.sh: --file needs a path" >&2
+			exit 2
+		fi
+		only_file="${2#./}"
+		shift
+		;;
 	*)
 		echo "run-nim-test-lane.sh: unknown argument '$1'" >&2
 		exit 2
@@ -94,6 +124,62 @@ while [ $# -gt 0 ]; do
 	esac
 	shift
 done
+
+# The lane's files, or the shard NIM_TEST_LANE_SHARD=i/n names of them, or
+# the one file --file names.
+lane_run_files() {
+	if [ -n "${only_file}" ]; then
+		printf '%s\n' "${only_file}"
+		return
+	fi
+	if [ -z "${NIM_TEST_LANE_SHARD:-}" ]; then
+		test_lane_files "${lane}"
+		return
+	fi
+	local i="${NIM_TEST_LANE_SHARD%%/*}" n="${NIM_TEST_LANE_SHARD##*/}" k=0 f
+	case "${i}/${n}" in
+	[0-9]*/[0-9]*) ;;
+	*)
+		echo "run-nim-test-lane.sh: NIM_TEST_LANE_SHARD must be i/n, got '${NIM_TEST_LANE_SHARD}'" >&2
+		return 2
+		;;
+	esac
+	if [ "${n}" -lt 1 ] || [ "${i}" -lt 1 ] || [ "${i}" -gt "${n}" ]; then
+		echo "run-nim-test-lane.sh: NIM_TEST_LANE_SHARD ${NIM_TEST_LANE_SHARD} is out of range" >&2
+		return 2
+	fi
+	# The lane's files into a variable first: read from a process
+	# substitution, an unknown lane's error was swallowed and its shard listed
+	# as empty, exit 0 (so a sharded run of it ran nothing and passed).
+	local all
+	all="$(test_lane_files "${lane}")" || return $?
+	while read -r f; do
+		[ -n "${f}" ] || continue
+		[ $((k % n)) -eq $((i - 1)) ] && printf '%s\n' "${f}"
+		k=$((k + 1))
+	done <<<"${all}"
+}
+if [ -n "${only_file}" ]; then
+	if [ -n "${NIM_TEST_LANE_SHARD:-}" ]; then
+		echo "run-nim-test-lane.sh: --file and NIM_TEST_LANE_SHARD cannot be combined" >&2
+		exit 2
+	fi
+	# The lane's own list is the authority: a file outside it would be run
+	# under flags nobody chose for it.
+	_ct_lane_all="$(test_lane_files "${lane}")" || exit 2
+	if ! grep -qxF -- "${only_file}" <<<"${_ct_lane_all}"; then
+		echo "run-nim-test-lane.sh: '${only_file}' is not one of lane '${lane}'s files" >&2
+		exit 2
+	fi
+fi
+if [ "${list_shard}" -eq 1 ]; then
+	lane_run_files
+	exit $?
+fi
+if [ -n "${NIM_TEST_LANE_SHARD:-}" ]; then
+	lane_run_files >/dev/null || exit 2
+	echo "${lane}: shard ${NIM_TEST_LANE_SHARD} ($(lane_run_files | wc -l) of $(test_lane_files "${lane}" | grep -c .) file(s))"
+fi
 
 # A RECIPE-OWNED LANE IS REFUSED HERE, BEFORE ANYTHING ELSE HAPPENS — before
 # the cache root, the scratch state directories, the user-state snapshot or a
@@ -115,6 +201,44 @@ if [ -n "${_ct_lane_recipes}" ]; then
 	} >&2
 	exit 2
 fi
+
+# THE SPECIFICATION CHECKOUT, FOR THE SUITES THAT READ THEIR ORACLE FROM IT.
+#
+# `test_support/spec_documents.nim` reads `$CT_SPECS_DIR`, else the sibling
+# `../codetracer-pm`, and never searches; in a workspace the repository is
+# checked out under its manifest path (`codetracer-specs`), so without this
+# every suite that imports it failed to COMPILE, on every tree, in a way that
+# read as a product defect. The lane resolves the checkout once
+# (ci/lib/spec-checkout.sh: the override, the workspace manifest, the sibling
+# names) and exports it. When the lane holds such a suite and nothing
+# resolves, the lane stops HERE, before compiling anything, naming the suites
+# and every place it looked — a missing oracle is a hard red, never a skip.
+# shellcheck source=ci/lib/spec-checkout.sh
+# shellcheck disable=SC1091 # resolved at runtime from $repo_root
+source "${repo_root}/ci/lib/spec-checkout.sh"
+_ct_spec_readers="$(test_lane_files "${lane}" | while read -r _ct_f; do
+	[ -n "${_ct_f}" ] && grep -l 'spec_documents' "${_ct_f}" 2>/dev/null
+done)"
+if _ct_specs_found="$(ct_resolve_specs_dir "${repo_root}" 2>"${TMPDIR:-/tmp}/ct-specs-tried.$$")"; then
+	export CT_SPECS_DIR="${_ct_specs_found}"
+	if [ -n "${_ct_spec_readers}" ]; then
+		echo "    (specifications read from ${CT_SPECS_DIR})"
+		sed 's/^/    /' "${TMPDIR:-/tmp}/ct-specs-tried.$$"
+	fi
+elif [ -n "${_ct_spec_readers}" ]; then
+	{
+		echo "ERROR: lane '${lane}' has suites that read the CodeTracer specification"
+		echo "       checkout (codetracer-pm, checked out as codetracer-specs in a workspace),"
+		echo "       and no checkout was found:"
+		printf '%s\n' "${_ct_spec_readers}" | sed 's/^/         suite: /'
+		sed 's/^/         tried: /' "${TMPDIR:-/tmp}/ct-specs-tried.$$"
+		echo "       Check the repository out beside this one (repro ws enable codetracer)"
+		echo "       or set CT_SPECS_DIR to a checkout holding spec/."
+	} >&2
+	rm -f "${TMPDIR:-/tmp}/ct-specs-tried.$$"
+	exit 2
+fi
+rm -f "${TMPDIR:-/tmp}/ct-specs-tried.$$"
 
 # THE CACHE ROOT IS PER-CHECKOUT, AND THAT IS THE WHOLE POINT.
 #
@@ -146,7 +270,9 @@ if [ -n "${CT_NIM_CACHE_ROOT:-}" ]; then
 else
 	_ct_checkout="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 	_ct_tag="$(printf '%s' "${_ct_checkout}" | cksum | awk '{print $1}')"
-	cache_root="/tmp/ct-nim-cache/$(basename "${_ct_checkout}")-${_ct_tag}"
+	# Per account too, as ci/lib/nim-cache-root.sh says: a shared /tmp root
+	# created by one runner user refuses the others.
+	cache_root="/tmp/ct-nim-cache-$(id -u)/$(basename "${_ct_checkout}")-${_ct_tag}"
 fi
 lane_timeout="${CT_LANE_TIMEOUT:-1800}"
 
@@ -212,49 +338,55 @@ else
 	_ct_lane_home="$(mktemp -d "${TMPDIR:-/tmp}/ct-lane-home.XXXXXX")"
 	_ct_lane_home_owned="${_ct_lane_home}"
 fi
-trap 'rm -rf ${_ct_lane_state:+"${_ct_lane_state}"} ${_ct_lane_home_owned:+"${_ct_lane_home_owned}"}' EXIT
-
-# THE GUARD: the user's own state directory is READ before the lane and after
-# it — every file's path and checksum, never written — and the lane FAILS if
-# anything there changed: a file that APPEARED, whose bytes CHANGED, or that
-# DISAPPEARED. A deletion is damage too (a suite that "cleans up" the layout
-# file at the user's path destroys the arrangement the user left), so it is
-# not excused. Only files are compared — listings and directory times are not,
-# because they move without any file changing. The per-test side of the same
-# property is `tests/real_terminal/test_state_isolation.nim`, which runs the
-# shipped binary against a throwaway HOME and fails on any change there.
-# Someone else changing CodeTracer state on this machine while a lane runs
-# (using CodeTracer, or clearing stale state by hand) trips it as well; the
-# message names that possibility, and the fix is to rerun on a quiet host.
+# The root this lane made is removed when it ends, unless CT_KEEP_SCRATCH_HOME=1
+# asks to keep it for debugging (the knob ci/lib/codetracer-home.sh's
+# `ct_remove_scratch_codetracer_home` reads too).
 #
-# The same guard covers the user's CONFIG directory and their trace index and
-# recordings (`~/.local/share/codetracer`), which `CODETRACER_HOME` now keeps
-# every suite out of. Recordings are compared by NAME only — one can be
-# gigabytes, and a new or vanished recording is the damage that matters; the
-# trace index itself is compared by checksum.
-_ct_user_state="${HOME:-/nonexistent}/.local/state/codetracer"
-_ct_user_config="${HOME:-/nonexistent}/.config/codetracer"
-_ct_user_data="${HOME:-/nonexistent}/.local/share/codetracer"
-_ct_user_state_snapshot() {
-	# One line per file: `<cksum> <size> <path>`, sorted by path. `cksum`
-	# rather than a GNU-only tool: this runner also runs on macOS.
-	local _dir
-	for _dir in "${_ct_user_state}" "${_ct_user_config}"; do
-		if [ -d "${_dir}" ]; then
-			find "${_dir}" -type f -print0 2>/dev/null | sort -z |
-				xargs -0 -r cksum 2>/dev/null
-		fi
-	done
-	if [ -d "${_ct_user_data}" ]; then
-		find "${_ct_user_data}" -maxdepth 1 -type f -name 'trace_index.db*' \
-			-print0 2>/dev/null | sort -z | xargs -0 -r cksum 2>/dev/null
-		# `- - <path>`: the same three columns, so the removal check below can
-		# read the path from field 3.
-		find "${_ct_user_data}" -mindepth 1 -maxdepth 1 ! -name 'trace_index.db*' \
-			-print 2>/dev/null | sort | sed 's/^/- - /'
-	fi
-}
-_ct_user_state_before="$(_ct_user_state_snapshot)"
+# The sandbox's RunQuota relay (`ct_user_state_sandbox_enable`) ends with this
+# shell anyway; stopping it here removes its directory before the lane reports.
+_ct_pool_dir=""
+trap 'rm -rf ${_ct_lane_state:+"${_ct_lane_state}"} ${_ct_pool_dir:+"${_ct_pool_dir}"}
+if [ "${CT_KEEP_SCRATCH_HOME:-}" != 1 ]; then rm -rf ${_ct_lane_batch_run:+"${_ct_lane_batch_run}"}; fi
+if declare -F ct_user_state_sandbox_stop >/dev/null; then ct_user_state_sandbox_stop; fi
+if [ "${CT_KEEP_SCRATCH_HOME:-}" = 1 ] && [ -n "${_ct_lane_home_owned}" ]; then
+	echo "lane: CT_KEEP_SCRATCH_HOME=1: kept the per-file CODETRACER_HOMEs under ${_ct_lane_home_owned}" >&2
+else
+	rm -rf ${_ct_lane_home_owned:+"${_ct_lane_home_owned}"}
+fi' EXIT
+
+# THE GUARD: the user's own state is READ before the lane and after it — and
+# around every file below — never written, and the lane FAILS if anything there
+# changed: a file that APPEARED, whose bytes CHANGED, or that DISAPPEARED. A
+# deletion is damage too (a suite that "cleans up" the layout file at the
+# user's path destroys the arrangement the user left), so it is not excused.
+# The directories (state, config, the trace index and recordings, and the
+# cache) and what is compared in each are `ct_user_state_snapshot`'s, in
+# ci/lib/codetracer-home.sh, so this runner and every other entry point that
+# exports a scratch `CODETRACER_HOME` guard the same thing. The per-test side
+# of the same property is `tests/real_terminal/test_state_isolation.nim`,
+# which runs the shipped binary against a throwaway HOME and fails on any
+# change there. Someone else changing CodeTracer state on this machine while a
+# lane runs (using CodeTracer, or clearing stale state by hand) trips it as
+# well; the message names that possibility, and the fix is to rerun on a quiet
+# host.
+#
+# ON LINUX EACH FILE RUNS IN A SANDBOX instead, and then nobody else can trip
+# it: the run reads the user's real directories through an overlay whose
+# writes land in the run's own layer, and the finding is read from that layer
+# (`ct_user_state_sandbox_enable` in ci/lib/codetracer-home.sh). The snapshot
+# comparison is then kept only for a directory the sandbox cannot cover. It
+# was the comparison alone until 2026-11-04, when another process's
+# `ct-mcr record` failed two GPUI suites that never start a recorder.
+# shellcheck source=ci/lib/codetracer-home.sh
+# shellcheck disable=SC1091 # resolved at runtime from $repo_root
+source "${repo_root}/ci/lib/codetracer-home.sh"
+if ct_user_state_sandbox_enable; then
+	_ct_uss_note="each file runs in a sandbox over the user's state"
+else
+	_ct_uss_note="no sandbox on this host; the user's state is compared around each file"
+fi
+ct_user_state_guard_start
+_ct_user_state_where="$(ct_user_state_guard_dirs_text)"
 backend="$(test_lane_backend "${lane}")"
 read -r -a extra_flags <<<"$(test_lane_extra_flags "${lane}")"
 lane_run_libs="$(test_lane_run_library_path "${lane}")"
@@ -312,7 +444,45 @@ fi
 
 mkdir -p test-logs "${cache_root}"
 
+# THE WASM DEVELOPER PROFILE (ci/lib/wasm-dev-profile.sh): each C file is
+# compiled by Emscripten's clang directly rather than through the `emcc`
+# Python driver (the same object bytes, without a Python start-up per file),
+# and objects are shared between the lane's files through a content-keyed
+# cache beside their nimcaches. Set up once per lane. When Emscripten cannot
+# answer the questions the profile asks, the lane builds through `emcc` as
+# before; the missing-`emcc` check above has already failed the lane if it
+# is absent altogether. CT_WASM_CC=emcc forces the old path.
+wasm_cc=emcc
+if [ "${backend}" = "wasm" ]; then
+	# EMSCRIPTEN'S CACHE, NOT /tmp. Unset, nixpkgs' emcc wrapper puts it in
+	# `/tmp/<emscripten>_cache`, which a tmp cleaner or a reboot empties under
+	# the lane (and on macOS /tmp is a symlink, which breaks emcc's system
+	# library builds). The web core's build already takes its cache from
+	# em-cache.sh; the wasm lanes now use the same one, seeded from the install's
+	# prebuilt sysroot. A caller's EM_CACHE still wins.
+	# shellcheck source=ci/lib/em-cache.sh
+	# shellcheck disable=SC1091 # resolved at runtime from $repo_root
+	source "${repo_root}/ci/lib/em-cache.sh"
+	ct_em_cache_prepare "${repo_root}" ||
+		echo "run-nim-test-lane: no persistent Emscripten cache; emcc keeps its default" >&2
+	# shellcheck source=ci/lib/wasm-dev-profile.sh
+	# shellcheck disable=SC1091 # resolved at runtime from $repo_root
+	source "${repo_root}/ci/lib/wasm-dev-profile.sh"
+	# ONE object cache per developer, not per checkout: a module's object is
+	# keyed on its preprocessed source and flags (`wasm-cc.sh`), so a second
+	# checkout of the same revisions — a worktree, a mirror — reuses every
+	# object the first compiled. CT_WASM_OBJ_CACHE_DIR names another place.
+	wasm_obj_cache="${CT_WASM_OBJ_CACHE_DIR:-${XDG_CACHE_HOME:-${HOME}/.cache}/codetracer/wasm-objects}"
+	if ct_wasm_dev_profile "${wasm_obj_cache}"; then
+		wasm_cc="${CT_WASM_CC_FLAGS[1]#--clang.exe:}"
+	fi
+fi
+
 echo "=== ${lane}: $(test_lane_description "${lane}") ==="
+echo "    (${_ct_uss_note})"
+if [ "${backend}" = "wasm" ]; then
+	echo "    (wasm C compiler: ${wasm_cc})"
+fi
 if [ "${compile_only}" -eq 1 ]; then
 	echo "    (compile-only: these files are never executed — see"
 	echo "     ci/lib/test-lane-files.sh for why)"
@@ -322,6 +492,7 @@ failed=0
 passed=0
 total_oks=0
 total_skips=0
+total_fails=0
 total_checks=0
 declared_files=0
 undeclared_files=0
@@ -329,21 +500,96 @@ files=0
 platform_skipped=0
 host_platform="$(uname -s)"
 
-while read -r f; do
-	[ -n "${f}" ] || continue
-	files=$((files + 1))
-	# Reject only a declared platform mismatch, before invoking the compiler.
-	# The full discovered inventory remains intact for coverage accounting.
-	skip_reason="$(test_lane_file_skip_reason "${f}" "${host_platform}")"
-	if [ -n "${skip_reason}" ]; then
-		printf '  %s ... SKIPPED (%s)\n' "${f}" "${skip_reason}"
-		platform_skipped=$((platform_skipped + 1))
-		continue
+# THE POOL (ci/lib/job-pool.sh). A lane that declares itself parallel-safe
+# (`test_lane_parallel_safe`) runs several files at once, each in a subshell of
+# its own whose report goes to a file; the reports are printed, and the
+# tallies summed, in the lane's own file order, so the output reads the same
+# whatever order the files finish in. Without the user-state sandbox the guard
+# compares the user's state around each file, and a write could then not be
+# told apart from a neighbour's, so such a host runs one file at a time.
+# CT_LANE_JOBS sets the size for any lane; CT_LANE_JOBS=1 is serial.
+# shellcheck source=ci/lib/job-pool.sh
+# shellcheck disable=SC1091 # resolved at runtime from $repo_root
+source "${repo_root}/ci/lib/job-pool.sh"
+_ct_pool_size=1
+if [ -n "${CT_LANE_JOBS:-}" ] || { declare -F test_lane_parallel_safe >/dev/null &&
+	[ "$(test_lane_parallel_safe "${lane}")" = "1" ]; }; then
+	_ct_pool_size="$(ct_pool_size 2048)" || exit 2
+fi
+if [ "${_ct_pool_size}" -gt 1 ] && [ -z "${CT_LANE_JOBS:-}" ] && [ -z "${_ct_uss_enabled:-}" ]; then
+	_ct_pool_size=1
+fi
+if [ "${_ct_pool_size}" -gt 1 ]; then
+	extra_flags+=("--parallelBuild:$(ct_pool_parallel_build "${_ct_pool_size}")")
+fi
+_ct_caller_plugin_scratch="${CT_PLUGIN_TEST_SCRATCH:-}"
+_ct_pool_dir="$(mktemp -d "${TMPDIR:-/tmp}/ct-lane-pool.XXXXXX")"
+_ct_timings="test-logs/${lane}${NIM_TEST_LANE_SHARD:+.shard-${NIM_TEST_LANE_SHARD%%/*}-of-${NIM_TEST_LANE_SHARD##*/}}.timings.tsv"
+echo "    (${_ct_pool_size} file(s) at a time, from $(ct_pool_basis); per-file times in ${_ct_timings})"
+
+# Seconds, with a fraction where bash has one (EPOCHREALTIME is bash 5).
+_ct_now() {
+	if [ -n "${EPOCHREALTIME:-}" ]; then
+		printf '%s\n' "${EPOCHREALTIME}"
+	else
+		date +%s
 	fi
+}
+
+# A FAILING FILE'S WHOLE OUTPUT, after the excerpt its verdict prints. The
+# excerpt is what a reader scans; the whole output is what a reader who has to
+# find the cause needs, and with files running in parallel it is no longer
+# next to anything else that might show it. Folded on GitHub Actions.
+#
+# In a workflow the zgui lane prints verdicts, counts and case names alone: the
+# text goes to build-quietly.sh's folder for this run and job.
+lane_quiet=0
+if [ "${lane}" = "zgui" ] && [ "${GITHUB_ACTIONS:-}" = "true" ]; then lane_quiet=1; fi
+# lane_excerpt: stdin, indented; nothing in a quiet lane.
+lane_excerpt() {
+	if [ "${lane_quiet}" -eq 1 ]; then cat >/dev/null; else sed 's/^/      /'; fi
+}
+# lane_failed_names: the failed cases of a quiet lane's file.
+lane_failed_names() {
+	if [ "${lane_quiet}" -eq 1 ]; then printf '%s\n' "${output}" | grep '^ *\[FAILED\]' | sed 's/^/      /'; fi
+}
+lane_full_output() {
+	local file="$1" what="$2" text="$3"
+	if [ "${lane_quiet}" -eq 1 ]; then
+		"${repo_root}/ci/lib/build-quietly.sh" "${lane} ${what}" cat <<<"${text}" >/dev/null
+		return
+	fi
+	if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+		echo "::group::${file}: full ${what}"
+	else
+		echo "      --- ${file}: full ${what} ---"
+	fi
+	printf '%s\n' "${text}" | sed 's/^/      /'
+	if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+		echo "::endgroup::"
+	else
+		echo "      --- end of ${file} ---"
+	fi
+}
+
+# --- per-file pieces, shared by the one-file path and the batch path ---
+
+# lane_file_env FILE: the per-file roots (see the blocks above), created and
+# exported for FILE; sets `name` and `cache`. The batch path creates the same
+# directories for every file and lets the batch program switch to each in turn
+# (src/frontend/test_support/lane_batch.nim).
+lane_file_env() {
+	local f="$1"
 	name="$(basename "${f}" .nim)"
 	cache="${cache_root}/${lane}-${name}"
 	mkdir -p "${_ct_lane_home}/${name}"
 	export CODETRACER_HOME="${_ct_lane_home}/${name}"
+	# The plugin fixtures' build scratch is shared by every file that uses
+	# them; files running at the same time get one each instead.
+	if [ "${_ct_pool_size}" -gt 1 ] && [ -z "${_ct_caller_plugin_scratch}" ]; then
+		mkdir -p "${_ct_lane_home}/${name}.plugin-scratch"
+		export CT_PLUGIN_TEST_SCRATCH="${_ct_lane_home}/${name}.plugin-scratch"
+	fi
 	# AND THE TWO OTHER XDG ROOTS, per file, beside it: `XDG_DATA_HOME` (the
 	# freedesktop trash, `ct install`'s launchers, and any tool under test that
 	# keeps data by the XDG rule) and `XDG_CONFIG_HOME` (config read or written
@@ -361,8 +607,25 @@ while read -r f; do
 		mkdir -p "${_ct_lane_state}/${name}.xdg-state"
 		export XDG_STATE_HOME="${_ct_lane_state}/${name}.xdg-state"
 	fi
-	printf '  %s ... ' "${f}"
+}
 
+# lane_file_roots_reset FILE: removes FILE's per-file roots, for a file that
+# runs again after a batch already ran it (they are created anew by
+# lane_file_env), so the rerun starts as clean as its first run did.
+lane_file_roots_reset() {
+	local n
+	n="$(basename "$1" .nim)"
+	rm -rf "${_ct_lane_home:?}/${n}" "${_ct_lane_home}/${n}.xdg-data" \
+		"${_ct_lane_home}/${n}.xdg-config" "${_ct_lane_home}/${n}.plugin-scratch"
+	if [ -n "${_ct_lane_state}" ]; then
+		rm -rf "${_ct_lane_state:?}/${n}" "${_ct_lane_state}/${n}.xdg-state"
+	fi
+}
+
+# lane_compile_command SRC CACHE NAME: sets `compile_cmd` and `artifact` for
+# this lane's backend.
+lane_compile_command() {
+	local f="$1" cache="$2" name="$3"
 	if [ "${backend}" = "js" ]; then
 		# `-d:nodejs` is load-bearing: without it `std/exitprocs
 		# .setProgramResult` is undeclared on the JS target, `std/unittest`
@@ -399,10 +662,13 @@ while read -r f; do
 		#       The explicit spelling of the same thing, for anything that
 		#       branches on the toolchain rather than the cpu.
 		#
-		#   --cc:clang --clang.exe:emcc --clang.linkerexe:emcc
-		#       Route Nim's C compile and link through the Emscripten
-		#       wrappers. `emcc` IS clang, so `--cc:clang`'s flag vocabulary
-		#       is the right one.
+		#   --cc:clang --clang.exe:… --clang.linkerexe:emcc
+		#       Route Nim's C compile and link through Emscripten. `emcc` IS
+		#       clang, so `--cc:clang`'s flag vocabulary is the right one.
+		#       The compiler is `ci/lib/wasm-cc.sh` under the developer
+		#       profile set up above the loop (Emscripten's clang with
+		#       `emcc --cflags`, and the shared object cache), `emcc` without
+		#       it; the link is `emcc` either way.
 		#
 		#   --mm:orc
 		#       PLAT-17's deliverable, and not a default: Nim 2.x's default
@@ -458,7 +724,7 @@ while read -r f; do
 		#       the real toolchain instead of grepping for it.
 		compile_cmd=(nim c --hints:off --warnings:off
 			--cpu:wasm32 --os:linux -d:emscripten
-			--cc:clang --clang.exe:emcc --clang.linkerexe:emcc
+			--cc:clang --clang.exe:"${wasm_cc}" --clang.linkerexe:emcc
 			--mm:orc --threads:off
 			--passL:-sSTACK_SIZE=8388608
 			--passL:-sNODERAWFS=1
@@ -467,32 +733,25 @@ while read -r f; do
 			"${extra_flags[@]}" --nimcache:"${cache}" -o:"${cache}/${name}.js" "${f}")
 		artifact="${cache}/${name}.js"
 	else
-		compile_cmd=(nim c --hints:off --warnings:off
+		# `--mm:orc` is named here although it is Nim 2's default, so a
+		# native column names the memory manager it was measured under, as
+		# the wasm arm above does: the vm-unit-wasm parity gate compares this
+		# arm's counts against that one's, and a comparison whose one side
+		# inherits a compiler default cannot say what it compared.
+		# ci/test/vm-unit-wasm-lane-test.sh asserts it. A lane whose extra
+		# flags name another manager (`--mm:refc`) still gets that one: the
+		# extra flags come after it, and the last `--mm` wins.
+		compile_cmd=(nim c --hints:off --warnings:off --mm:orc
 			${extra_flags[@]+"${extra_flags[@]}"} --nimcache:"${cache}" -o:"${cache}/${name}" "${f}")
 		artifact="${cache}/${name}"
 	fi
 
-	if ! compile_output="$(timeout "${lane_timeout}" "${compile_cmd[@]}" 2>&1)"; then
-		echo "COMPILE ERROR"
-		printf '%s\n' "${compile_output}" | grep -E 'Error:' | head -3 | sed 's/^/      /'
-		failed=$((failed + 1))
-		continue
-	fi
+}
 
-	if [ "${compile_only}" -eq 1 ]; then
-		echo "COMPILES (not executed)"
-		passed=$((passed + 1))
-		continue
-	fi
-
-	# THE GUARD, PER FILE: the user's state is read again around this file's
-	# run, so a write is reported against the file that was running when it
-	# happened (the lane-level comparison at the end can only say "this
-	# lane"). The file fails. A writer elsewhere on the host at the same moment
-	# (CodeTracer in use, another checkout's tests) is the other possible
-	# cause, and the message says so; run the file again on a quiet host.
-	_ct_file_before="$(_ct_user_state_snapshot)"
-
+# lane_run_artifact ARTIFACT [TIMEOUT]: runs it the way the backend says, under
+# the sandbox prefix `ct_uss_cmd` already set; sets `output` and `rc`.
+lane_run_artifact() {
+	local artifact="$1" lane_timeout="${2:-${lane_timeout}}" ct_libs run_lib_path
 	ct_libs="${CT_LD_LIBRARY_PATH:-${CODETRACER_LD_LIBRARY_PATH:-}}"
 	# The lane's own run-time libraries (`test_lane_run_library_path`), in
 	# front of the dev shell's set; each part only when non-empty, since an
@@ -501,17 +760,17 @@ while read -r f; do
 		ct_libs="${lane_run_libs}${ct_libs:+:${ct_libs}}"
 	fi
 	if [ "${backend}" = "js" ]; then
-		output="$(timeout "${lane_timeout}" node "${artifact}" 2>&1)" && rc=0 || rc=$?
+		output="$(timeout "${lane_timeout}" ${ct_uss_cmd[@]+"${ct_uss_cmd[@]}"} node "${artifact}" 2>&1)" && rc=0 || rc=$?
 	elif [ "${backend}" = "js-dom" ]; then
 		# A browser-target module, run over jsdom's DOM. The runner fails
 		# (exit 2) when `node_modules/jsdom` is absent rather than skipping.
-		output="$(timeout "${lane_timeout}" node src/frontend/tests/jsdom-run.mjs "${artifact}" 2>&1)" && rc=0 || rc=$?
+		output="$(timeout "${lane_timeout}" ${ct_uss_cmd[@]+"${ct_uss_cmd[@]}"} node src/frontend/tests/jsdom-run.mjs "${artifact}" 2>&1)" && rc=0 || rc=$?
 	elif [ "${backend}" = "js-chromium" ]; then
 		# A browser-target module, run in a real page in headless Chromium.
 		# The runner fails (exit 2) when Playwright or its Chromium is absent
 		# rather than skipping, and fails (exit 1) on a `[FAILED]` line, an
 		# uncaught page error, or a suite that never reports it finished.
-		output="$(timeout "${lane_timeout}" node src/frontend/tests/chromium-run.mjs "${artifact}" 2>&1)" && rc=0 || rc=$?
+		output="$(timeout "${lane_timeout}" ${ct_uss_cmd[@]+"${ct_uss_cmd[@]}"} node src/frontend/tests/chromium-run.mjs "${artifact}" 2>&1)" && rc=0 || rc=$?
 	elif [ "${backend}" = "wasm" ]; then
 		# `emcc -o <name>.js` emits a JS loader beside the `.wasm`; node runs
 		# the loader, which instantiates the module and calls `main`.
@@ -527,32 +786,32 @@ while read -r f; do
 		# are the lines that say a suite reached for something the shipping
 		# host has not got. Discarding them would leave the lane green over
 		# a module that only works by emulation.
-		output="$(timeout "${lane_timeout}" node "${artifact}" 2>&1)" && rc=0 || rc=$?
+		#
+		# INTO A FILE, NOT A PIPE. The first such diagnostic makes node open
+		# `process.stderr`, and node sets a pipe it opens to non-blocking.
+		# With `2>&1` into one pipe the program's stdout is that same pipe,
+		# so its next large write fails (`errno: 6`, EAGAIN on this target),
+		# and the case fails or the suite ends there, its remaining cases
+		# never run. Writes to a regular file do not fail that way.
+		# ci/test/vm-unit-wasm-lane-test.sh proves both halves.
+		timeout "${lane_timeout}" ${ct_uss_cmd[@]+"${ct_uss_cmd[@]}"} node "${artifact}" \
+			>"${cache}/${name}.output" 2>&1 && rc=0 || rc=$?
+		output="$(cat -- "${cache}/${name}.output")"
 	else
 		run_lib_path="${ct_libs}"
 		if [ -n "${LD_LIBRARY_PATH:-}" ]; then
 			run_lib_path="${run_lib_path:+${run_lib_path}:}${LD_LIBRARY_PATH}"
 		fi
 		output="$(LD_LIBRARY_PATH="${run_lib_path}" \
-			timeout "${lane_timeout}" "${artifact}" 2>&1)" && rc=0 || rc=$?
+			timeout "${lane_timeout}" ${ct_uss_cmd[@]+"${ct_uss_cmd[@]}"} "${artifact}" 2>&1)" && rc=0 || rc=$?
 	fi
 
-	_ct_file_after="$(_ct_user_state_snapshot)"
-	if [ "${_ct_file_after}" != "${_ct_file_before}" ]; then
-		echo "TOUCHED THE USER'S STATE"
-		{
-			echo "      ${f} changed the user's own CodeTracer state while it ran" \
-				"(a file created, rewritten or removed under ${_ct_user_state}," \
-				"${_ct_user_config} or ${_ct_user_data}). If CodeTracer was in use" \
-				"on this machine at the same moment, that is the other possible cause:"
-			diff <(printf '%s\n' "${_ct_file_before}") \
-				<(printf '%s\n' "${_ct_file_after}") | grep '^[<>]' |
-				sed 's/^</        before:/; s/^>/        after: /'
-		} >&2
-		failed=$((failed + 1))
-		continue
-	fi
+}
 
+# lane_score_output FILE: scores `output` and `rc` (already set) as FILE's
+# result, prints its verdict and updates the job's tallies.
+lane_score_output() {
+	local f="$1"
 	oks="$(printf '%s\n' "${output}" | grep -c '\[OK\]' || true)"
 	fails="$(printf '%s\n' "${output}" | grep -c '\[FAILED\]' || true)"
 	skips="$(printf '%s\n' "${output}" | grep -c '\[SKIPPED\]' || true)"
@@ -568,7 +827,7 @@ while read -r f; do
 	# on a line of its own. The convention already exists here by hand —
 	# `test_wasm_worker.nim` compares `asyncOk + asyncFailed` against a declared
 	# `expectedAsyncChecks`, and `test_opfs_volume.nim` keeps a `checksRun`
-	# counter and refuses to exit 0 at zero — and this makes the lane able to
+	# counter and refuses to return 0 at zero — and this makes the lane able to
 	# read it instead of each file re-implementing the refusal.
 	#
 	# Summed, not taken once: a file may print a count per suite.
@@ -582,19 +841,21 @@ while read -r f; do
 	elif grep -qE '^[[:space:]]*const[[:space:]]+ExpectedAssertions[[:space:]]*=[[:space:]]*[0-9]+' "${f}" 2>/dev/null; then
 		# THE CONVENTION THIS TREE ALREADY HAS, READ INSTEAD OF REPLACED.
 		#
-		# 27 files under `src/frontend/viewmodel/tests/unit/` declare
+		# Files declare
 		#
 		#     const ExpectedAssertions = <n>
 		#
-		# and ALL 27 also assert `countedAssertions == ExpectedAssertions` in a
-		# case of their own. That second half is what makes the number readable
-		# from here: the file is not merely claiming a count, it FAILS when its
-		# own tally disagrees — so on a run that exited 0, `<n>` has been
-		# validated by the file against itself.
+		# and also assert `countedAssertions == ExpectedAssertions` after their
+		# last test, in a whole-run check (`whenEveryTestRan`,
+		# src/common/assertion_tally.nim; never a test of its own, because
+		# `ct test` runs each test alone). That second half is what makes the
+		# number readable from here: the file is not merely claiming a count,
+		# it FAILS when its own tally disagrees, and this lane runs the whole
+		# file, so on a run that exited 0, `<n>` has been validated by the file
+		# against itself.
 		#
-		# Reading it costs nothing and makes the tally meaningful today, for 27
-		# of the 63 files in the `vm-unit` lane. Inventing `CHECKS:` and waiting
-		# for adoption would have left the report at "0 declared" indefinitely,
+		# Reading it costs nothing. Inventing `CHECKS:` and waiting for
+		# adoption would have left the report at "0 declared" indefinitely,
 		# which is the same shape as the flag nobody sets.
 		#
 		# `CHECKS:` above still wins when present: it is a RUNTIME count, and a
@@ -609,7 +870,8 @@ while read -r f; do
 
 	total_oks=$((total_oks + oks))
 	total_skips=$((total_skips + skips))
-	verdict="$(classify_test_run "${rc}" "${oks}" "${fails}" "${checks}")"
+	total_fails=$((total_fails + fails))
+	verdict="$(classify_test_run "${rc}" "${oks}" "${fails}" "${checks}" "${skips}")"
 	test_run_headline "${verdict}" "${rc}" "${oks}" "${fails}" "${skips}"
 
 	# THE KNOWN-FAILURE LEDGER (ci/lib/known-test-failures.tsv).
@@ -641,11 +903,13 @@ while read -r f; do
 		;;
 	esac
 	if [ -n "${kf_out}" ]; then
-		printf '%s\n' "${kf_out}" | sed 's/^/      /'
+		printf '%s\n' "${kf_out}" | lane_excerpt
+		if [ "${lane_quiet}" -eq 1 ]; then echo "      known-failure ledger: status ${kf_rc}"; fi
 	fi
 	if [ "${kf_rc}" -eq 1 ]; then
+		lane_full_output "${f}" "test output" "${output}"
 		failed=$((failed + 1))
-		continue
+		return 0
 	fi
 	if [ "${kf_rc}" -eq 3 ]; then
 		# Settled: every red is registered and failed for its registered
@@ -653,7 +917,7 @@ while read -r f; do
 		# here is unaccounted for" — the count of registrations is printed
 		# above, so this is never silent.
 		passed=$((passed + 1))
-		continue
+		return 0
 	fi
 
 	case "${verdict}" in
@@ -681,7 +945,7 @@ while read -r f; do
 		if [ "${skips}" -gt 0 ]; then
 			printf '%s\n' "${output}" |
 				grep -E 'MISSING-(RECORDER|PREREQ) SKIP:|^[[:space:]]*SKIP:' |
-				sort -u | head -10 | sed 's/^/      /'
+				sort -u | head -10 | lane_excerpt
 		fi
 		;;
 	no-results)
@@ -689,20 +953,24 @@ while read -r f; do
 		# or ran and reported nothing. Show all of its output — the reason is in
 		# there, and filtering is exactly what lost it last time (a
 		# `could not load: libsqlite3.so` line that matched no `Error:` grep).
-		printf '%s\n' "${output}" | head -20 | sed 's/^/      /'
+		printf '%s\n' "${output}" | head -20 | lane_excerpt
+		lane_full_output "${f}" "test output" "${output}"
 		failed=$((failed + 1))
 		;;
 	crashed)
 		# What it managed to report AND how it died: the traceback in the tail
 		# names the line, which is what turns "it crashed" into "here is the
 		# case that crashed it".
-		printf '%s\n' "${output}" | grep '\[FAILED\]' | sed 's/^/      /'
-		printf '%s\n' "${output}" | tail -20 | sed 's/^/      /'
+		printf '%s\n' "${output}" | grep '\[FAILED\]' | lane_excerpt
+		lane_failed_names
+		printf '%s\n' "${output}" | tail -20 | lane_excerpt
+		lane_full_output "${f}" "test output" "${output}"
 		failed=$((failed + 1))
 		;;
 	silent-failure)
 		printf '%s\n' "${output}" |
-			grep -E 'Check failed|Error|Exception|SIGSEGV' | head -20 | sed 's/^/      /'
+			grep -E 'Check failed|Error|Exception|SIGSEGV' | head -20 | lane_excerpt
+		lane_full_output "${f}" "test output" "${output}"
 		failed=$((failed + 1))
 		;;
 	*)
@@ -721,11 +989,596 @@ while read -r f; do
 		# kind of change that quietly loses a lesson like that, so it is
 		# recorded here rather than left to the reader of a diff.
 		printf '%s\n' "${output}" |
-			grep -B 25 -A 12 '\[FAILED\]' | head -120 | sed 's/^/      /'
+			grep -B 25 -A 12 '\[FAILED\]' | head -120 | lane_excerpt
+		lane_failed_names
+		lane_full_output "${f}" "test output" "${output}"
 		failed=$((failed + 1))
 		;;
 	esac
-done < <(test_lane_files "${lane}")
+}
+
+# lane_run_one_file FILE: compile FILE as its own program, run it, score it.
+lane_run_one_file() {
+	local f="$1"
+	lane_file_env "${f}"
+	printf '  %s ... ' "${f}"
+
+	lane_compile_command "${f}" "${cache}" "${name}"
+
+	if ! compile_output="$(timeout "${lane_timeout}" "${compile_cmd[@]}" 2>&1)"; then
+		_ct_compiled="$(_ct_now)"
+		echo "COMPILE ERROR"
+		printf '%s\n' "${compile_output}" | grep -E 'Error:' | head -3 | lane_excerpt
+		lane_full_output "${f}" "compiler output" "${compile_output}"
+		failed=$((failed + 1))
+		return 0
+	fi
+	_ct_compiled="$(_ct_now)"
+
+	if [ "${compile_only}" -eq 1 ]; then
+		echo "COMPILES (not executed)"
+		passed=$((passed + 1))
+		return 0
+	fi
+
+	# THE GUARD, PER FILE: the user's state is read again around this file's
+	# run, so a write is reported against the file that was running when it
+	# happened (the lane-level comparison at the end can only say "this
+	# lane"). The file fails. A writer elsewhere on the host at the same moment
+	# (CodeTracer in use, another checkout's tests) is the other possible
+	# cause, and the message says so; run the file again on a quiet host.
+	_ct_file_before="$(ct_user_state_snapshot)"
+	# The file's own sandbox layers (empty prefix when there is no sandbox).
+	_ct_uss_root="${_ct_lane_home}/${name}.user-state-layers"
+	ct_user_state_sandbox_prefix "${_ct_uss_root}"
+
+	lane_run_artifact "${artifact}"
+
+	# What the file's own sandbox caught first: those writes were this
+	# file's (or a binary it spawned), and nobody else's.
+	_ct_uss_found="$(ct_user_state_sandbox_findings "${_ct_uss_root}")"
+	if [ -n "${_ct_uss_found}" ]; then
+		echo "TOUCHED THE USER'S STATE"
+		{
+			echo "      ${f} changed the user's own CodeTracer state while it ran" \
+				"(a file created, rewritten or removed under ${_ct_user_state_where})." \
+				"It ran in a sandbox, so these changes were this file's and were" \
+				"kept out of the real directories:"
+			printf '%s\n' "${_ct_uss_found}" | sed 's/^/        /'
+		} >&2
+		failed=$((failed + 1))
+		return 0
+	fi
+	_ct_file_after="$(ct_user_state_snapshot)"
+	if [ "${_ct_file_after}" != "${_ct_file_before}" ]; then
+		echo "TOUCHED THE USER'S STATE"
+		{
+			echo "      ${f} changed the user's own CodeTracer state while it ran" \
+				"(a file created, rewritten or removed under ${_ct_user_state_where})." \
+				"If CodeTracer was in use on this machine at the same moment, that is" \
+				"the other possible cause:"
+			diff <(printf '%s\n' "${_ct_file_before}") \
+				<(printf '%s\n' "${_ct_file_after}") | grep '^[<>]' |
+				sed 's/^</        before:/; s/^>/        after: /'
+		} >&2
+		failed=$((failed + 1))
+		return 0
+	fi
+
+	lane_score_output "${f}"
+}
+
+# --- batches: several files of one directory compiled as ONE program ---
+#
+# WHY. Nim's front end analyses a program's whole module graph every time,
+# and has no usable incremental mode for this code base, so a lane of N files
+# that share a graph paid for analysing it N times: 1.5 to 6 minutes per TUI
+# file, nearly all of it compilation, and a shared nimcache did not help
+# because it only saves the C compile (codetracer-pm issues/2026-11-17-tui-nim-
+# test-files-each-recompile-the-whole-module-graph.md). A lane that declares
+# `test_lane_is_batched` (ci/lib/test-lane-files.sh) is instead compiled one
+# batch per directory of the shard: a generated main module imports the
+# files in lane order, each after a boundary module, and the program runs
+# once. CodeTracer-TUI.md §7.1.6a is the expectation this meets.
+#
+# WHAT IS KEPT PER FILE. The verdict, the case and assertion counts, the
+# known-failure ledger and the skip reasons are all scored per file, from the
+# section of the output between the file's markers, with the `programResult`
+# its cases left (src/frontend/test_support/lane_batch.nim). Each file gets
+# its own per-file roots and per-process private directories, switched to by
+# its boundary, and its own time bound: `CT_LANE_TIMEOUT` is enforced per file
+# inside the program (the batch's own `timeout`, the bound times its files, is
+# only a backstop). What is per BATCH: the user-state sandbox and guard (a
+# write fails every file of the batch, and `CT_LANE_BATCH=0` reruns them one
+# by one to say which).
+#
+# WHAT FALLS BACK. A batch that does not compile is compiled again one file at
+# a time, so the report names the file that does not build, exactly as
+# before. A batch that ends inside a file (a crash, a `quit`, a failed
+# `require`, an escaped exception, its time bound) reports that file as
+# crashed, and the files it never reached are compiled as a new batch; one
+# that reaches no file at all (a `{.dynlib.}` import one file needs and the
+# host lacks stops the whole program at start-up) is split in two and each
+# half tried again; one whose files all ended but whose exit status none of
+# them explains (an exit procedure that fails after the last file) runs its
+# files one by one. So a batch can make a lane faster, never quieter.
+#
+# WHERE THE MAIN MODULE LIVES. Nim reads the `config.nims` of the main
+# module's directory and of every parent, and the repo-root one carries the
+# paths, defines and force-imports every test program here is built with.
+# The main is therefore generated under `<checkout>/.nimcache/` (inside the
+# checkout, so the root config applies; outside `src/`, so no suite that
+# walks the source tree sees it), with a `config.nims` that includes each
+# `config.nims` between the root and the files' own directory, in Nim's order.
+# The state-isolation module the root config force-imports into a test
+# program under `src/` is imported by the main itself.
+
+lane_batch_quote() { # a Nim string literal
+	local s="$1"
+	s="${s//\\/\\\\}"
+	s="${s//\"/\\\"}"
+	printf '"%s"' "${s}"
+}
+
+# lane_batch_sections OUTPUT_FILE DIR: splits a batch's output into
+# DIR/<index>.out (the lines of the index-th BEGIN section, 1-based) and
+# DIR/<index>.state ("end <rc>", "aborted", "timeout", or "open"), plus
+# DIR/preamble.out (before the first BEGIN) and DIR/teardown.out (after an
+# END and before the next BEGIN: in practice the program's teardown after the
+# last file, its exit procedures and destructors). Teardown output is no
+# file's: a file is scored from the lines between its own markers only.
+lane_batch_sections() {
+	# A TIMEOUT is final: whatever the program printed after it, in the grace
+	# before the watchdog's SIGKILL, is not read (a file that finished late
+	# does not pass; a file begun late was never reached).
+	awk -v dir="$2" '
+		dead { next }
+		/^##CT-LANE-FILE-BEGIN / { k++; st[k] = "open"; after = 0; printf "" > (dir "/" k ".out"); next }
+		/^##CT-LANE-FILE-END rc=/ { if (k > 0) { split($2, a, "="); st[k] = "end " a[2]; after = 1 } next }
+		/^##CT-LANE-FILE-ABORTED / { if (k > 0) st[k] = "aborted"; next }
+		/^##CT-LANE-FILE-TIMEOUT$/ { if (k > 0 && st[k] == "open") { st[k] = "timeout"; dead = 1 } next }
+		/^##CT-LANE-BATCH-COMPLETE$/ { next }
+		{
+			if (k == 0) print > (dir "/preamble.out")
+			else if (after) print > (dir "/teardown.out")
+			else print > (dir "/" k ".out")
+		}
+		END { for (i = 1; i <= k; i++) print st[i] > (dir "/" i ".state") }
+	' "$1"
+}
+
+# lane_run_batch FILE... (two or more, one directory): see above.
+lane_run_batch() {
+	local n=$# dir tag bdir bcache main i f name rel d cfgs="" bout bstate state
+	dir="$(dirname "$1")"
+	tag="${lane}-$(printf '%s|%s' "${dir}" "${NIM_TEST_LANE_SHARD:-all}" | cksum | awk '{print $1}')"
+	_ct_lane_batch_seq=$((${_ct_lane_batch_seq:-0} + 1))
+	bdir="${_ct_lane_batch_run}/${tag}-${idx}-${_ct_lane_batch_seq}"
+	bcache="${cache_root}/${lane}-batch-${tag}"
+	rm -rf "${bdir}"
+	mkdir -p "${bdir}" "${bcache}"
+
+	# The configuration the files would get as main modules of their own.
+	d="${dir}"
+	while [ -n "${d}" ] && [ "${d}" != "." ] && [ "${d}" != "/" ]; do
+		[ -f "${repo_root}/${d}/config.nims" ] && cfgs="${repo_root}/${d}/config.nims${cfgs:+
+${cfgs}}"
+		d="$(dirname "${d}")"
+	done
+	if [ -n "${cfgs}" ]; then
+		{
+			echo "# Generated by ci/lib/run-nim-test-lane.sh for one batch: the"
+			echo "# configuration of ${dir}, outermost first."
+			while read -r d; do
+				echo "include $(lane_batch_quote "${d}")"
+			done <<<"${cfgs}"
+		} >"${bdir}/config.nims"
+	fi
+
+	main="${bdir}/ct_lane_batch_main.nim"
+	{
+		echo "# Generated by ci/lib/run-nim-test-lane.sh: ${n} file(s) of ${dir}, lane ${lane}."
+		echo "import $(lane_batch_quote "${repo_root}/src/frontend/test_support/lane_batch")"
+		echo "import $(lane_batch_quote "${repo_root}/src/frontend/test_support/state_isolation")"
+	} >"${main}"
+	i=0
+	for f in "$@"; do
+		i=$((i + 1))
+		name="$(basename "${f}" .nim)"
+		printf 'import %s\nlaneBatchFileBegin(%s, %s)\n' \
+			"$(lane_batch_quote "${repo_root}/src/frontend/test_support/lane_batch")" \
+			"$(lane_batch_quote "${f}")" "$(lane_batch_quote "${name}")" \
+			>"${bdir}/ct_lane_batch_b${i}.nim"
+		echo "import ct_lane_batch_b${i}" >>"${main}"
+		echo "import $(lane_batch_quote "${repo_root}/${f%.nim}")" >>"${main}"
+		# The file's own roots, created as the one-file path creates them.
+		(lane_file_env "${f}")
+	done
+	printf 'import %s\nlaneBatchFinish()\n' \
+		"$(lane_batch_quote "${repo_root}/src/frontend/test_support/lane_batch")" \
+		>"${bdir}/ct_lane_batch_end.nim"
+	echo "import ct_lane_batch_end" >>"${main}"
+
+	echo "  [batch of ${n} file(s) in ${dir}: compiled as one program]"
+	compile_cmd=(nim c --hints:off --warnings:off --mm:orc
+		${extra_flags[@]+"${extra_flags[@]}"} --nimcache:"${bcache}" -o:"${bcache}/ct_lane_batch_main" "${main}")
+	if ! compile_output="$(timeout "$((lane_timeout * n))" "${compile_cmd[@]}" 2>&1)"; then
+		_ct_compiled="${_ct_compiled:-$(_ct_now)}"
+		echo "  [the batch did not compile; compiling its files one by one to say which]"
+		printf '%s\n' "${compile_output}" | grep -E 'Error:' | head -3 | lane_excerpt
+		for f in "$@"; do lane_run_one_file "${f}"; done
+		return 0
+	fi
+	_ct_compiled="${_ct_compiled:-$(_ct_now)}"
+	if [ "${compile_only}" -eq 1 ]; then
+		for f in "$@"; do
+			printf '  %s ... COMPILES (not executed)\n' "${f}"
+			passed=$((passed + 1))
+		done
+		return 0
+	fi
+
+	_ct_file_before="$(ct_user_state_snapshot)"
+	# Per batch DIRECTORY, not per tag: a re-batch of the files a batch never
+	# reached must not see the layers (and tolerated writes) of the first.
+	_ct_uss_root="${_ct_lane_home}/batch-$(basename "${bdir}").user-state-layers"
+	ct_user_state_sandbox_prefix "${_ct_uss_root}"
+	# The batch process starts with the first file's roots; each boundary then
+	# switches to its own file's.
+	lane_file_env "$1"
+	export CT_LANE_BATCH_HOME_ROOT="${_ct_lane_home}"
+	export CT_LANE_BATCH_STATE_ROOT="${_ct_lane_state}"
+	# The lane's per-file bound, enforced per file inside the program by the
+	# boundary's watchdog; the batch's own `timeout` below (the bound times
+	# the files) is only the backstop for a program that cannot run it.
+	export CT_LANE_BATCH_FILE_TIMEOUT="${lane_timeout}"
+	# The plugin scratch the one-file path gives each file under the pool.
+	if [ "${_ct_pool_size}" -gt 1 ] && [ -z "${_ct_caller_plugin_scratch}" ]; then
+		export CT_LANE_BATCH_PLUGIN_SCRATCH_ROOT="${_ct_lane_home}"
+	fi
+	lane_run_artifact "${bcache}/ct_lane_batch_main" "$((lane_timeout * n))"
+	unset CT_LANE_BATCH_HOME_ROOT CT_LANE_BATCH_STATE_ROOT CT_LANE_BATCH_FILE_TIMEOUT \
+		CT_LANE_BATCH_PLUGIN_SCRATCH_ROOT
+	local batch_rc="${rc}"
+	bout="${bdir}/output"
+	printf '%s\n' "${output}" >"${bout}"
+
+	_ct_uss_found="$(ct_user_state_sandbox_findings "${_ct_uss_root}")"
+	_ct_file_after="$(ct_user_state_snapshot)"
+	if [ -n "${_ct_uss_found}" ] || [ "${_ct_file_after}" != "${_ct_file_before}" ]; then
+		for f in "$@"; do
+			printf '  %s ... TOUCHED THE USER'"'"'S STATE (batch)\n' "${f}"
+			failed=$((failed + 1))
+		done
+		{
+			echo "      One of the ${n} file(s) above changed the user's own CodeTracer state" \
+				"(under ${_ct_user_state_where}) while their batch ran. Rerun with" \
+				"CT_LANE_BATCH=0 to run them one by one and name the file:"
+			if [ -n "${_ct_uss_found}" ]; then
+				printf '%s\n' "${_ct_uss_found}" | sed 's/^/        /'
+			else
+				diff <(printf '%s\n' "${_ct_file_before}") \
+					<(printf '%s\n' "${_ct_file_after}") | grep '^[<>]' |
+					sed 's/^</        before:/; s/^>/        after: /'
+			fi
+		} >&2
+		return 0
+	fi
+
+	bstate="${bdir}/sections"
+	mkdir -p "${bstate}"
+	lane_batch_sections "${bout}" "${bstate}"
+
+	# THE PROGRAM NEVER REACHED ITS FIRST FILE. Something every module of the
+	# program shares failed before any of them ran: most often a `{.dynlib.}`
+	# import, which Nim resolves at start-up for the whole program (measured:
+	# one suite reaching `libgpui_nim_shim.so` stopped a batch of 133 with
+	# `could not load: libgpui_nim_shim.so` and not one marker), where it
+	# would have stopped only that suite as a program of its own. So the batch
+	# is split in two and each half tried again, which isolates such a file
+	# in about 2*log2(n) compiles. Never re-batching the same set is what
+	# guarantees this ends.
+	if [ ! -f "${bstate}/1.state" ]; then
+		local half=$(((n + 1) / 2))
+		echo "  [the batch program reached none of its ${n} files (exit ${batch_rc}); splitting it in two]"
+		printf '%s\n' "${output}" | grep -m1 . | cut -c1-120 | lane_excerpt
+		local -a first=("${@:1:half}") second=("${@:half+1}")
+		if [ "${#first[@]}" -eq 1 ]; then lane_run_one_file "${first[0]}"; else lane_run_batch "${first[@]}"; fi
+		if [ "${#second[@]}" -eq 1 ]; then lane_run_one_file "${second[0]}"; else lane_run_batch "${second[@]}"; fi
+		return 0
+	fi
+	# EVERY FILE ENDED, BUT THE PROGRAM'S EXIT STATUS SAYS OTHERWISE. The
+	# boundary module ends a batch whose files all ended with 1 when one of
+	# them failed and 0 when none did; any other status is a failure that came
+	# after the last END marker (an exit procedure that fails, a crash in
+	# teardown), which no file's section shows, but which fails that file as a
+	# program of its own. The files are then run one by one, which names it.
+	local all_ended=1 any_red=0
+	i=0
+	for f in "$@"; do
+		i=$((i + 1))
+		state="$(cat "${bstate}/${i}.state" 2>/dev/null)"
+		case "${state}" in
+		"end 0") ;;
+		"end "*) any_red=1 ;;
+		*) all_ended=0 ;;
+		esac
+	done
+	if [ "${all_ended}" -eq 1 ] && [ "${batch_rc}" -ne "${any_red}" ]; then
+		echo "  [the batch program exited ${batch_rc} after all ${n} file(s) had ended, which none of their results explains; running them one by one to say which]"
+		for f in "$@"; do
+			lane_file_roots_reset "${f}"
+			lane_run_one_file "${f}"
+		done
+		return 0
+	fi
+	# A CASE MARKER IN THE TEARDOWN. An exit procedure that reports a failed
+	# case (a leak check printing `[FAILED]`) belongs to whichever file
+	# registered it, which the teardown cannot say; as a program of its own
+	# that file fails on it. Charging it to the last file would fail the
+	# wrong one, and dropping it would pass the right one, so the files are
+	# run one by one, which names it.
+	if [ "${all_ended}" -eq 1 ] && grep -q '\[FAILED\]' "${bstate}/teardown.out" 2>/dev/null; then
+		echo "  [the batch program reported a failed case after all ${n} file(s) had ended, which no file's section holds; running them one by one to say which]"
+		for f in "$@"; do
+			lane_file_roots_reset "${f}"
+			lane_run_one_file "${f}"
+		done
+		return 0
+	fi
+
+	local -a unreached=()
+	i=0
+	for f in "$@"; do
+		i=$((i + 1))
+		if [ ! -f "${bstate}/${i}.state" ]; then
+			unreached+=("${f}")
+			continue
+		fi
+		state="$(cat "${bstate}/${i}.state")"
+		output="$(cat "${bstate}/${i}.out" 2>/dev/null)"
+		if [ "${i}" -eq 1 ] && [ -s "${bstate}/preamble.out" ]; then
+			output="$(cat "${bstate}/preamble.out")"$'\n'"${output}"
+		fi
+		printf '  %s ... ' "${f}"
+		case "${state}" in
+		"end "*) rc="${state#end }" ;;
+		timeout)
+			# The boundary's watchdog ended the program at this file's bound.
+			# The program dies by its signal (the watchdog's group kill), so
+			# the batch's status is 128+N; the file is scored with the status
+			# `timeout` gives a program of its own that ran out of time, 124.
+			rc=124
+			output="${output}"$'\n'"(this file did not finish within CT_LANE_TIMEOUT=${lane_timeout} s; the batch program was stopped in it, exit status ${batch_rc})"
+			;;
+		*)
+			# The program ended inside this file. Its own exit status is the
+			# batch's; one that says 0 (a `quit(0)` mid-file) still did not
+			# finish the file, so it is scored as a crash, never as a pass.
+			rc="${batch_rc}"
+			[ "${rc}" -eq 0 ] && rc=1
+			output="${output}"$'\n'"(the batch program ended inside this file: exit status ${batch_rc}, ${state})"
+			;;
+		esac
+		lane_score_output "${f}"
+	done
+	# What the program printed after its files ended belongs to none of them;
+	# it is shown, not scored. (Each marker starts with a newline, so a quiet
+	# teardown still leaves an empty line or two: those are not shown.)
+	if grep -q '[^[:space:]]' "${bstate}/teardown.out" 2>/dev/null; then
+		echo "  [the batch program's teardown, after its last file:]"
+		lane_excerpt <"${bstate}/teardown.out"
+	fi
+	# The files the batch never reached run in a NEW batch of their own (one
+	# file: a program of its own). Each restart is one more compile, never
+	# more than one per file, so the worst case is the per-file cost; the
+	# usual case is one `require` failing (std/unittest quits the process on
+	# it) part-way through a shard.
+	if [ "${#unreached[@]}" -eq 1 ]; then
+		echo "  [the batch ended before 1 file; running it as its own program]"
+		lane_run_one_file "${unreached[0]}"
+	elif [ "${#unreached[@]}" -gt 1 ]; then
+		echo "  [the batch ended before ${#unreached[@]} file(s); compiling them as a new batch]"
+		lane_run_batch "${unreached[@]}"
+	fi
+	return 0
+}
+
+# ONE JOB, in a subshell: one file, or one batch of a directory's files (see
+# "batches" above). Its report goes to <i>.out and <i>.err, and its tallies
+# (and times) to <i>.res, written when the subshell exits, whichever branch
+# it leaves by -- each `exit 0` / `return 0` is the old loop's `continue`.
+# `lane_run_job` runs `lane_file_body` or `lane_batch_body` in that subshell.
+lane_job_start() {
+	# Not `local`: the EXIT trap reads them after the function has returned.
+	idx="$1"
+	files=0 failed=0 passed=0 total_oks=0 total_skips=0 total_fails=0 total_checks=0
+	declared_files=0 undeclared_files=0 platform_skipped=0
+	_ct_started="$(_ct_now)"
+	_ct_compiled=""
+	_ct_ended=""
+	trap '_ct_ended="$(_ct_now)"
+printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" \
+	"${files}" "${passed}" "${failed}" "${total_oks}" "${total_skips}" "${total_fails}" \
+	"${total_checks}" "${declared_files}" "${undeclared_files}" "${platform_skipped}" \
+	"${_ct_started}" "${_ct_compiled:-${_ct_ended}}" "${_ct_ended}" \
+	>"${_ct_pool_dir}/${idx}.res.tmp" && mv -f "${_ct_pool_dir}/${idx}.res.tmp" "${_ct_pool_dir}/${idx}.res"' EXIT
+}
+
+# lane_file_body IDX FILE [NOTE]: one file as its own program.
+lane_file_body() {
+	lane_job_start "$1"
+	f="$2"
+	[ -z "${3:-}" ] || echo "  [${f}: its own program — $3]"
+	files=$((files + 1))
+	# Reject only a declared platform mismatch, before invoking the compiler.
+	# The full discovered inventory remains intact for coverage accounting.
+	skip_reason="$(test_lane_file_skip_reason "${f}" "${host_platform}")"
+	if [ -n "${skip_reason}" ]; then
+		printf '  %s ... SKIPPED (%s)\n' "${f}" "${skip_reason}"
+		platform_skipped=$((platform_skipped + 1))
+		exit 0
+	fi
+	lane_run_one_file "${f}"
+}
+
+# lane_batch_body IDX FILE...: two or more files of one directory as one
+# program (lane_run_batch).
+lane_batch_body() {
+	lane_job_start "$1"
+	shift
+	files=$#
+	lane_run_batch "$@"
+}
+lane_run_job() {
+	local i="$1"
+	case "${_ct_job_kind[${i}]}" in
+	batch)
+		local -a members=()
+		while read -r f; do
+			[ -n "${f}" ] && members+=("${f}")
+		done <<<"${_ct_job_members[${i}]}"
+		(lane_batch_body "${i}" "${members[@]}")
+		;;
+	own) (lane_file_body "${i}" "${_ct_job_members[${i}]}" "${_ct_job_note[${i}]}") ;;
+	*) (lane_file_body "${i}" "${_ct_job_members[${i}]}") ;;
+	esac >"${_ct_pool_dir}/${i}.out" 2>"${_ct_pool_dir}/${i}.err"
+}
+
+# Print every finished report that is next in job order, and add its
+# tallies to the lane's.
+_ct_next=0
+lane_flush() {
+	local r res_files res_passed res_failed res_oks res_skips res_fails res_checks
+	local res_declared res_undeclared res_platform t0 t1 t2 outcome
+	while [ "${_ct_next}" -lt "${_ct_count}" ] && [ -f "${_ct_pool_dir}/${_ct_next}.res" ]; do
+		r="${_ct_pool_dir}/${_ct_next}"
+		cat "${r}.out"
+		cat "${r}.err" >&2
+		IFS=$'\t' read -r res_files res_passed res_failed res_oks res_skips res_fails res_checks \
+			res_declared res_undeclared res_platform t0 t1 t2 <"${r}.res"
+		files=$((files + res_files))
+		passed=$((passed + res_passed))
+		failed=$((failed + res_failed))
+		total_oks=$((total_oks + res_oks))
+		total_skips=$((total_skips + res_skips))
+		total_fails=$((total_fails + res_fails))
+		total_checks=$((total_checks + res_checks))
+		declared_files=$((declared_files + res_declared))
+		undeclared_files=$((undeclared_files + res_undeclared))
+		platform_skipped=$((platform_skipped + res_platform))
+		if [ "${res_failed}" -gt 0 ]; then
+			outcome=failed
+		elif [ "${res_platform}" -gt 0 ]; then
+			outcome=skipped
+		else
+			outcome=passed
+		fi
+		awk -v f="${_ct_files[${_ct_next}]}" -v o="${outcome}" -v a="${t0}" -v b="${t1}" -v c="${t2}" \
+			'BEGIN { printf "%s\t%s\t%.1f\t%.1f\n", f, o, b - a, c - b }' >>"${_ct_timings}"
+		rm -f "${r}.out" "${r}.err" "${r}.res"
+		_ct_next=$((_ct_next + 1))
+	done
+}
+
+# THE JOBS, in lane order. Without batching each file is a job. A batched
+# lane (`test_lane_is_batched`, `c` backend, CT_LANE_BATCH not 0) keeps a
+# file that is platform-skipped or needs a program of its own
+# (`test_lane_file_own_process_reason`) as a job of its own, and groups the
+# rest by directory into one batch job each, placed where the directory's
+# first file is. `_ct_files` names each job in the report and the timings
+# (a batch's row is the batch, "<dir>/ (batch of <n>)": its files share one
+# compile and one run, so they have no times of their own).
+# A lane library that predates batching (the contract suites' fixture lanes)
+# declares neither function: such lanes are not batched.
+declare -F test_lane_is_batched >/dev/null || test_lane_is_batched() { echo 0; }
+declare -F test_lane_file_own_process_reason >/dev/null ||
+	test_lane_file_own_process_reason() { :; }
+# The generated batch sources of THIS run (its process id keeps two lanes or
+# shards run from one checkout apart), removed by the EXIT trap above, so an
+# interrupted lane does not leave them behind either.
+_ct_lane_batch_run="${repo_root}/.nimcache/ct-lane-batch/${lane}-$$"
+batching=0
+if [ "$(test_lane_is_batched "${lane}")" = 1 ] && [ "${backend}" = c ] &&
+	[ "${CT_LANE_BATCH:-1}" != 0 ]; then
+	batching=1
+	echo "    (batched: each directory's files compiled as one program; CT_LANE_BATCH=0 compiles one per file)"
+fi
+_ct_files=()
+_ct_job_kind=()
+_ct_job_members=()
+_ct_job_note=()
+_ct_batch_dirs=()
+_ct_batch_jobs=()
+while read -r f; do
+	[ -n "${f}" ] || continue
+	_ct_j="${#_ct_files[@]}"
+	if [ "${batching}" -eq 0 ] ||
+		[ -n "$(test_lane_file_skip_reason "${f}" "${host_platform}")" ]; then
+		_ct_files+=("${f}") _ct_job_kind+=(file) _ct_job_members+=("${f}") _ct_job_note+=("")
+		continue
+	fi
+	_ct_own="$(test_lane_file_own_process_reason "${f}")"
+	if [ -n "${_ct_own}" ]; then
+		_ct_files+=("${f}") _ct_job_kind+=(own) _ct_job_members+=("${f}") _ct_job_note+=("${_ct_own}")
+		continue
+	fi
+	_ct_d="$(dirname "${f}")"
+	_ct_g=-1
+	# By count, not "${!_ct_batch_dirs[@]}": before bash 4.4 (macOS's 3.2),
+	# `set -u` calls an empty array unbound.
+	_ct_k=0
+	while [ "${_ct_k}" -lt "${#_ct_batch_dirs[@]}" ]; do
+		[ "${_ct_batch_dirs[${_ct_k}]}" = "${_ct_d}" ] && _ct_g="${_ct_batch_jobs[${_ct_k}]}"
+		_ct_k=$((_ct_k + 1))
+	done
+	if [ "${_ct_g}" -lt 0 ]; then
+		_ct_batch_dirs+=("${_ct_d}") _ct_batch_jobs+=("${_ct_j}")
+		_ct_files+=("${f}") _ct_job_kind+=(file) _ct_job_members+=("${f}") _ct_job_note+=("")
+	else
+		_ct_job_kind[_ct_g]="batch"
+		_ct_job_members[_ct_g]="${_ct_job_members[${_ct_g}]}"$'\n'"${f}"
+	fi
+done < <(lane_run_files)
+_ct_count="${#_ct_files[@]}"
+_ct_k=0
+while [ "${_ct_k}" -lt "${_ct_count}" ]; do
+	if [ "${_ct_job_kind[${_ct_k}]}" = batch ]; then
+		_ct_files[_ct_k]="$(dirname "${_ct_files[${_ct_k}]}")/ (batch of $(grep -c . <<<"${_ct_job_members[${_ct_k}]}"))"
+	fi
+	_ct_k=$((_ct_k + 1))
+done
+printf 'file\toutcome\tcompile_s\trun_s\n' >"${_ct_timings}"
+_ct_pids=""
+_ct_i=0
+while [ "${_ct_i}" -lt "${_ct_count}" ]; do
+	if [ "${_ct_pool_size}" -le 1 ]; then
+		lane_run_job "${_ct_i}"
+	else
+		ct_pool_wait_for_slot "${_ct_pool_size}" "${_ct_pids}"
+		lane_run_job "${_ct_i}" &
+		_ct_pids="${_ct_pids} $!"
+	fi
+	lane_flush
+	_ct_i=$((_ct_i + 1))
+done
+# Only the file subshells: a bare `wait` also waits for every other job of
+# this shell, and the user-state sandbox's RunQuota relay is one that exits
+# only when this shell does, so the lane hung after its last file once a
+# host had an endpoint to relay (ci/test/lane-runner-relay-wait-test.sh).
+# With no file in the background there is nothing to wait for; `wait` with
+# no pids would wait for everything again.
+if [ -n "${_ct_pids// /}" ]; then
+	# shellcheck disable=SC2086 # a list of pids
+	wait ${_ct_pids} 2>/dev/null
+fi
+lane_flush
+# A file whose subshell died before it could write its report (killed from
+# outside) has no verdict; that is a failure of the lane, never a gap in it.
+if [ "${_ct_next}" -lt "${_ct_count}" ]; then
+	echo "ERROR: lane '${lane}': no report for ${_ct_files[${_ct_next}]} (its run was killed?)" >&2
+	exit 1
+fi
 
 echo ""
 if [ "${total_skips}" -gt 0 ]; then
@@ -738,6 +1591,17 @@ fi
 if [ "${platform_skipped}" -gt 0 ]; then
 	echo "${lane}: ${platform_skipped} file(s) SKIPPED (platform eligibility)"
 fi
+
+# The same tally once more, as one machine-readable line, for a caller that
+# aggregates lanes into a TEST-COUNTS report (ci/test/php-recorder-consumers.sh).
+# `case-failed` counts [FAILED] markers, so a file that crashed or failed to
+# compile shows in `files-failed` and may print no case marker at all; a caller
+# must read both. A failure registered in ci/lib/known-test-failures.tsv is
+# counted in `case-failed` too, although its file passes and the lane stays
+# green.
+echo "NIM-LANE-COUNTS: lane=${lane} files=${files} files-failed=${failed}" \
+	"case-ok=${total_oks} case-failed=${total_fails} case-skipped=${total_skips}" \
+	"files-platform-skipped=${platform_skipped}"
 
 # HOW MUCH OF THAT TALLY IS AN ASSERTION COUNT, AND HOW MUCH IS CASE MARKERS.
 #
@@ -786,37 +1650,8 @@ if [ "${compile_only}" -eq 0 ]; then
 	fi
 fi
 
-_ct_user_state_after="$(_ct_user_state_snapshot)"
-if [ "${_ct_user_state_after}" != "${_ct_user_state_before}" ]; then
-	# Lines only AFTER has: files created, or rewritten (new checksum).
-	_ct_written="$(comm -13 <(printf '%s\n' "${_ct_user_state_before}" | sort) \
-		<(printf '%s\n' "${_ct_user_state_after}" | sort) | sed '/^$/d')"
-	# Paths BEFORE had and AFTER does not: files removed.
-	_ct_removed="$(comm -23 \
-		<(printf '%s\n' "${_ct_user_state_before}" | awk 'NF {print $3}' | sort) \
-		<(printf '%s\n' "${_ct_user_state_after}" | awk 'NF {print $3}' | sort) |
-		sed '/^$/d')"
-	if [ -n "${_ct_removed}" ]; then
-		echo "ERROR: lane '${lane}': these files LEFT the user's own CodeTracer" \
-			"state (${_ct_user_state}, ${_ct_user_config}, ${_ct_user_data}) during the run — a test (or a binary" \
-			"it spawned) deleted real per-user state. (If CodeTracer state was" \
-			"cleared on this machine during the run, that is the other possible" \
-			"cause.)" >&2
-		# One line per path, indented. Unquoted word splitting did this until
-		# 2026-09-30 and would have split a filename containing a space into two
-		# nonexistent ones, in the middle of a message about lost user state.
-		printf '%s\n' "${_ct_removed}" | sed 's/^/    /' >&2
-	fi
-	if [ -n "${_ct_written}" ]; then
-		echo "ERROR: lane '${lane}' WROTE the user's own CodeTracer state" \
-			"(${_ct_user_state}, ${_ct_user_config}, ${_ct_user_data}) — a test (or a binary it spawned) created or" \
-			"rewrote real per-user state. (If CodeTracer was used on this" \
-			"machine during the run, that is the other possible cause.)" >&2
-		printf '    %s\n' "${_ct_written}" >&2
-	fi
-	if [ -n "${_ct_written}" ] || [ -n "${_ct_removed}" ]; then
-		exit 1
-	fi
-fi
+# The lane as a whole, once more: a write between files (or by a process a
+# file left running) is reported against the lane.
+ct_user_state_guard_check "lane '${lane}'" || exit 1
 
 [ "${failed}" -eq 0 ]

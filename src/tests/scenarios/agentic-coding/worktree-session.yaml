@@ -1,0 +1,45 @@
+scenario: 1
+name: agentic-coding/worktree-session
+pack: codetracer
+summary: >-
+  An agent session started from CodeTracer's Agent Activity prompt runs in
+  its own git worktree on Agent Harbor: the caption bar shows its progress,
+  the Agent Workspace lists the feature.nim it changed, the toggle goes back
+  to the user's workspace, and the agent's evidence command enters a
+  DeepReview (the VCS panel's title, the file's diff tab, the Agent Activity
+  panel with no roll-up).
+
+stage:
+  - use: agent-harbor
+  - use: git-workspace
+  - use: open-project
+    with: { folder: $project }
+
+steps:
+  # The omnibox's `/ai` asks the agent (Agentic-Coding-Integration.md §8.1),
+  # and with an Agent Harbor server configured it starts a worktree session
+  # (§6.8). Edit mode's layout has no Agent Activity pane until it opens one.
+  - wait: { until: editor.loaded, timeout: 60s }
+  - chord: Ctrl+p
+  - wait: { until: { at: omnibox, focused: true }, timeout: 10s }
+  - type: "/ai Make featureValue return 42 and record the evidence"
+  - key: Enter
+  - wait: { until: { at: agent-activity/agent-prompt, present: true }, timeout: 60s }
+  # The caption's progress pie: its accessible name carries the milestones.
+  - wait: { until: { at: caption-progress, pie: { matches: "\\d+ of \\d+ milestones?, \\d+%" } }, timeout: 180s }
+
+  - beat: agent-workspace
+    steps:
+      - wait: { until: { at: agent-workspace, label: { contains: "Agent Workspace" } }, timeout: 180s }
+      - wait: { until: { at: agent-workspace, files: { contains: "feature.nim" } }, timeout: 180s }
+
+  - beat: user-workspace
+    steps:
+      - click: { at: 'agent-workspace/panel-button[label="Switch to User"]' }
+      - wait: { until: { at: agent-workspace, label: { contains: "User Workspace" } }, timeout: 30s }
+
+  - beat: deep-review
+    steps:
+      - wait: { until: { at: vcs, title: { contains: "DeepReview:" } }, timeout: 300s }
+      - expect: { at: window, assert: 'has-pane("Diff: feature.nim")' }
+      - expect: { at: agent-activity, roll-up: 0 }

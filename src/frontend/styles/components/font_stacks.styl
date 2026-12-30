@@ -1,0 +1,48 @@
+// THE TWO FONT LISTS — the one place the interface names its fonts.
+//
+// A rule never writes a font name itself: it says `font-family: FONT_UI` or
+// `font-family: FONT_CODE`.  Which of the two a piece of text takes is the font
+// rule in components/font_family.styl (code and program data are FONT_CODE,
+// everything else is FONT_UI).
+//
+// Each list is the brand font first, then what stands in when the brand font
+// cannot be shown (Nikolay, 2026-12-10).  That happens in two ways:
+//   * the font files did not load — a package that ships without them, a
+//     wrong path.  Most rules used to name only "SpaceGrotesk" or "SpaceMono",
+//     and a browser with nothing else to try takes its own default, which on
+//     Linux is a SERIF: the whole interface turned into Noto Serif;
+//   * the font has no glyph for a character.  Space Grotesk has no Cyrillic or
+//     Greek, and the browser picks a stand-in letter by letter, from the same
+//     list.
+//
+// The order, for interface text:
+//   1. "SpaceGrotesk"  the brand font (generated/fonts.styl loads it);
+//   2. "Geist"         the closest sans, used only where it is installed on
+//                      the machine — the app does not ship it;
+//   3. system-ui       the operating system's own interface font (San
+//                      Francisco, Segoe UI, the Linux desktop's font);
+//   4. Arial           for a browser that does not know `system-ui`;
+//   5. sans-serif      whatever sans the system has.  Arial is not on most
+//                      Linux systems, so this is what guarantees a sans there.
+//
+// For code: the chosen code face (Space Mono unless the user picked another
+// from View > Fonts), then "Geist Mono" (where installed), then the system's
+// monospace font under each of its names, then any monospace.
+//
+// A rule that needs another face before the stand-ins (the flow steps keep
+// "FiraMono" second) writes its own start and ends with the *_FALLBACK list.
+//
+// Variables only: this file emits nothing, so every stylesheet that uses a
+// list imports it, and it does not matter how many do.
+FONT_UI_FALLBACK = "Geist", system-ui, Arial, sans-serif
+FONT_UI = "SpaceGrotesk", FONT_UI_FALLBACK
+
+FONT_CODE_FALLBACK = "Geist Mono", ui-monospace, Menlo, Consolas, "DejaVu Sans Mono", monospace
+// The code face is the user's (View > Fonts, D-81): `ui/code_font.nim` sets
+// `--ct-code-font` on the root element to the chosen face followed by
+// "SpaceMono" (`code_font_setting.codeFontStack`). Unset — before the script
+// runs, and in a page without it — it is "SpaceMono", the brand's code face.
+// A rule that names the code face writes FONT_CODE_FACE (or FONT_CODE), never
+// "SpaceMono" itself, or it would not follow the choice.
+FONT_CODE_FACE = var(--ct-code-font, "SpaceMono")
+FONT_CODE = FONT_CODE_FACE, FONT_CODE_FALLBACK

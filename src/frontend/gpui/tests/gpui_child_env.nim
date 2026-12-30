@@ -42,8 +42,40 @@
 
 import std/[os, strtabs, strutils]
 
+const WindowRunCeilingS* = 300
+  ## How long one run of `codetracer-gpui` a GPUI suite starts may take
+  ## before it is killed (`timeout`), in seconds. A HANG CEILING, NOT A
+  ## TIMING EXPECTATION: a run that never finishes (a move the engine never
+  ## answers) fails instead of waiting forever, and nothing else is read
+  ## into it. Two minutes was not enough on a machine at load 150, where
+  ## three plat50 runs were cut off mid-run; CI runners are loaded too.
+
+proc gpuiRunScript*(redirects = ""; ceilingS = WindowRunCeilingS): string =
+  ## The `/bin/sh -c` script a suite starts `codetracer-gpui` with: `$0` is
+  ## the binary, `$@` its arguments, `redirects` its streams' files; run
+  ## under `timeout` at the hang ceiling, so every run a suite starts this
+  ## way has one.
+  "exec timeout " & $ceilingS & " \"$0\" \"$@\"" &
+    (if redirects.len > 0: " " & redirects else: "")
+
+const TimeoutKilledExit* = 124
+  ## The status `timeout` exits with when it killed the run at its ceiling.
+
+proc gpuiExitText*(rc: int; ceilingS = WindowRunCeilingS): string =
+  ## How a suite names a run's non-zero status: a run `gpuiRunScript`'s
+  ## `timeout` killed is a HANG, said as one, not one more failed exit.
+  if rc == TimeoutKilledExit: "hung past WindowRunCeilingS (" & $ceilingS & " s) and was killed"
+  else: "exited " & $rc
+
 const RuntimeLibPathEnvVar* = "CODETRACER_GPUI_RUNTIME_LIB_PATH"
   ## The dev shell's GPUI runtime library path (`nix/shells/ci-base.nix`).
+
+const GpuiShimLibrary* =
+  when defined(windows): "gpui_nim_shim.dll"
+  elif defined(macosx): "libgpui_nim_shim.dylib"
+  else: "libgpui_nim_shim.so"
+  ## The file a `codetracer-gpui` child dlopens from its shim directory (the
+  ## names `ci/lib/gpui-refusal-prereqs.sh` stages).
 
 proc gpuiLibraryPath*(shimDir: string): string =
   ## The `LD_LIBRARY_PATH` for a `codetracer-gpui` child whose shim lives in
@@ -51,6 +83,18 @@ proc gpuiLibraryPath*(shimDir: string): string =
   ## process's `$LD_LIBRARY_PATH`. For the suites that build the rest of the
   ## child's environment themselves (their state variables differ on
   ## purpose); `gpuiChildEnv` uses it too.
+  ##
+  ## Raises `IOError`, naming the file, when `shimDir` holds no shim. A child
+  ## without one dies when it dlopens it, so every case of the suite failed
+  ## as if the window were wrong: a grading layout whose isonim-gpui target
+  ## had no shim ran `test_plat48_gpui_plan` 0 OK / 14 FAILED, and its
+  ## mutation harness read that as a red baseline (`just build-gpui` only
+  ## warns that the shim is not built).
+  let shim = shimDir / GpuiShimLibrary
+  if not fileExists(shim):
+    raise newException(IOError, "prerequisite missing: " & shim &
+      " (isonim-gpui's Rust shim: build it with `cd ../isonim-gpui && just " &
+      "rust-build`, or point ISONIM_GPUI_SHIM_DIR at a built one)")
   # Each part only when non-empty: an empty element (a leading, doubled or
   # trailing ':') is read by the dynamic loader as the current directory
   # (ld.so(8), "LD_LIBRARY_PATH").

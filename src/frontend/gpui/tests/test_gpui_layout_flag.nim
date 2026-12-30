@@ -1,3 +1,8 @@
+## Ported in part to the scenario
+## src/tests/scenarios/gpui/layout-docked-event-log.yaml (a saved layout
+## docking the Event Log at the bottom); kept for the `--layout=` refusal
+## of an unreadable docked entry, a command-line check no scenario ports.
+##
 ## test_gpui_layout_flag.nim — **a saved layout with a DOCKED pane opens
 ## through the shipped binary's `--layout=`.**
 ##
@@ -26,12 +31,14 @@
 ## recording and a real file.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import ../../tui/tests/fixtures/fixture_provider
 import std/[json, os, osproc, sets, streams, strtabs, strutils, tempfiles,
             unittest]
 import ./gpui_child_env
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 var CHECKS = 0
 template ck(cond: untyped) =
@@ -61,10 +68,11 @@ proc runBinary(extra: seq[string]): (int, string, string) =
   args.add calc
   # stderr to a file rather than merged: the plan on stdout must parse as JSON.
   let p = startProcess("/bin/sh",
-    args = @["-c", "exec \"$0\" \"$@\" 2>" & quoteShell(errFile), bin] & args,
+    args = @["-c", gpuiRunScript("2>" & quoteShell(errFile)), bin] & args,
     env = env, options = {})
   let output = p.outputStream.readAll()
   let rc = p.waitForExit()
+  if rc == TimeoutKilledExit: checkpoint("codetracer-gpui " & gpuiExitText(rc))
   p.close()
   let err = if fileExists(errFile): readFile(errFile) else: ""
   removeFile(errFile)
@@ -162,6 +170,6 @@ suite "codetracer-gpui --layout= opens a saved layout with a docked pane":
     finally:
       removeDir(dir)
 
-  test "every check ran":
+  whenEveryTestRan "every check ran":
     echo "CHECKS: ", CHECKS
     check CHECKS == 13

@@ -65,7 +65,7 @@ type
       ## "" for a role that tints text rather than painting a mark.
 
 const
-  PermittedMerges*: array[22, (SemanticRole, SemanticRole, string)] = [
+  PermittedMerges*: array[28, (SemanticRole, SemanticRole, string)] = [
     (srChromeText, srEditorText,
      "PLAT-51: the omnibox's text is the EDITOR's foreground" &
      " (`editor/theme/rule/default`, Commands-And-Omnibox.md 'Omnibox colours" &
@@ -139,6 +139,12 @@ const
     (srSyntaxTag, srSyntaxMetatag,
      "The shebang and a decorator are both markers: bold, at the monochrome" &
      " rung, as the decorator and the keyword already are."),
+    (srSyntaxKeyword, srSyntaxFunction,
+     "A function call (`rgba()`, `texture()`) is bold at the monochrome rung."),
+    (srSyntaxTag, srSyntaxFunction,
+     "A decorator/tag and a function call share bold at the monochrome rung."),
+    (srSyntaxMetatag, srSyntaxFunction,
+     "A metatag and a function call share bold at the monochrome rung."),
     # PLAT-50: three lines of the chrome's border tier.
     (srBorderPane, srDividerStrip,
      "The two `--dividers` choices for the same pane divider (the user's open" &
@@ -151,7 +157,19 @@ const
      " ui/border/primary."),
     (srBorderMenu, srDividerStrip,
      "A dropdown's frame and the strip-coloured divider: told apart by their" &
-     " glyphs as above, and by colour on every colour rung.")]
+     " glyphs as above, and by colour on every colour rung."),
+    (srEditorWhitespace, srSyntaxPlain,
+     "Rendered whitespace (`editor.renderWhitespace`) and plain text: the" &
+     " whitespace marks are told apart by their GLYPH (`·`, `→`; `.`, `>` on" &
+     " ASCII), never by colour alone, so on a monochrome rung they may take" &
+     " the plain text's ink. Colour rungs draw them in the faint mark token."),
+    (srEditorWhitespace, srSyntaxIdentifier,
+     "Rendered whitespace and an identifier: as above — an identifier is" &
+     " plain text's ink on a monochrome rung, and the mark is told by its" &
+     " glyph."),
+    (srEditorWhitespace, srSyntaxVariable,
+     "Rendered whitespace and a variable: as above — a variable is plain" &
+     " text's ink on a monochrome rung, and the mark is told by its glyph.")]
     ## Pairs of roles in one group that share an appearance at some tier ON
     ## PURPOSE, each with the argument for it. The COUNT is asserted by
     ## `app/tests/test_degraded_style_tables.nim`.
@@ -177,6 +195,7 @@ proc roleGlyph*(role: SemanticRole; p: GlyphProfile): string =
     if s == RvSpace: " " else: s
   case role
   of srGutterBreakpoint: g(grBreakpoint)
+  of srGutterBreakpointHint: g(grBreakpoint)
   of srGutterBreakpointDisabled: g(grBreakpointDisabled)
   of srGutterTracepoint: g(grTracepoint)
   of srGutterExecutionPointer: p.pointerField(grExecPointer)
@@ -295,16 +314,21 @@ proc projectStyle*(style: CellStyle; depth: ColorDepth): CellStyle =
       result.fg = nearestAnsiName(result.fg)
     if isRgbSpelling(result.bg):
       result.bg = nearestAnsiName(result.bg)
+    if isRgbSpelling(result.underlineColor):
+      result.underlineColor = nearestAnsiName(result.underlineColor)
   of cdAnsi16:
     result = style
     result.fg = nearestAnsiName(result.fg)
     result.bg = nearestAnsiName(result.bg)
+    result.underlineColor = nearestAnsiName(result.underlineColor)
   of cdMonochrome:
+    # The underline stays; its colour, like every colour, goes.
     result = mergeAttrs(style, monoEmphasisFor(style.fg))
     if style.bg.len > 0:
       result.reverse = true
     result.fg = ""
     result.bg = ""
+    result.underlineColor = ""
 
 proc degradeStyle*(style: CellStyle; caps: TerminalCapabilities): CellStyle =
   ## One painted style at the resolved tier: the ROLES first

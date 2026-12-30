@@ -1,11 +1,16 @@
 import
   std / [ async, jsffi, os, strformat, strutils, sequtils, jsconsole ],
-  electron_vars, served_client, tab_answers,
+  electron_vars, served_client, tab_answers, source_reads, agent_harbor_calls,
   ../[ config, types, lang ],
   ../lib/[ jslib, electron_lib, misc_lib ],
   ./layout_config_repair,
+  ./config_defaults,
+  ./editor_setting_state,
   ./mode_default_layout,
-  ../../common/[ paths, ct_logging, trace_source_paths, review_source_paths ]
+  ../ui/layout_renderer_flag,
+  ../../common/[ paths, ct_logging, trace_source_paths, review_source_paths,
+                 config_file_write ]
+from ../recording_runs import watchesOpenedFile
 
 type
   ServerData* = object
@@ -82,6 +87,14 @@ const selfWriteSuppressionMs* = 750.0
   ## and short enough that a real external edit made right after a save is
   ## still picked up.
 
+proc envOrEmpty(name: cstring): cstring {.importjs: "(process.env[#] || '')".}
+  ## An environment variable of the main process, "" when unset.
+
+proc parseJsonStringArray(text: cstring): seq[cstring] {.importjs: """
+  (function(t) { try { var a = JSON.parse(t); return Array.isArray(a) ? a.map(String) : []; }
+                 catch (e) { return []; } })(#)""".}
+  ## A JSON array of strings; empty when `text` is not one.
+
 proc nowMs(): float {.importjs: "Date.now()".}
 
 proc ensureServerTab(filename: cstring, lang: Lang): ServerTab =
@@ -100,6 +113,11 @@ proc suppressSelfWrite*(filename: cstring) =
     data.tabs[filename].selfWriteUntilMs = nowMs() + selfWriteSuppressionMs
 
 proc notifySourceFileChanged(filename: cstring, lang: Lang) =
+  # No notice for a file that is not watched (`watchesOpenedFile`), whoever
+  # set the watch.
+  let fromRecording = (when defined(server): true else: not data.trace.isNil)
+  if not watchesOpenedFile(fromRecording, readsNamedFiles(data.trace)):
+    return
   let tab = ensureServerTab(filename, lang)
   if nowMs() < tab.selfWriteUntilMs:
     # Our own write.  Unlike the counter this replaced, a time window absorbs
@@ -114,6 +132,13 @@ proc notifySourceFileChanged(filename: cstring, lang: Lang) =
     # (`renderer.onChangeFile`).
     forEveryClient(proc() =
       mainWindow.webContents.send "CODETRACER::change-file", js{path: filename})
+
+proc missingRecordingSourceMessage*(filename: cstring): string =
+  ## What a page is told when the recording it replays carries no copy of
+  ## `filename`.
+  "This recording carries no copy of " & $filename &
+    ", so it is not shown. Record the program again, or import the " &
+    "recording together with its files/ folder."
 
 proc addUniquePathCandidate(paths: var seq[cstring], path: cstring) =
   if path.len == 0:
@@ -135,11 +160,8 @@ proc selfContainedReadPathCandidates(trace: Trace, filename: cstring): seq[cstri
 
 let helpers* {.exportc: "helpers".} = require("./helpers")
 var
-  fsWriteFileWithErr*  {.  importcpp: "helpers.fsWriteFileWithErr(#, #)"                   .}:  proc(f: cstring, s: cstring):                    Future[js]
-  fsCopyFileWithErr    {.  importcpp: "helpers.fsCopyFileWithErr(#, #)"                    .}:  proc(a: cstring, b: cstring):                    Future[js]
   fsMkdirWithErr       {.  importcpp: "helpers.fsMkdirWithErr(#, #)"                       .}:  proc(a: cstring, options: JsObject):             Future[JsObject]
   fsReadFileWithErr*   {.  importcpp: "helpers.fsReadFileWithErr(#)"                       .}:  proc(f: cstring):                                Future[(cstring, js)]
-  fsUnlinkWithErr*     {.  importcpp: "helpers.fsUnlinkWithErr(#)"                         .}:  proc(f: cstring):                                Future[js]
 
 proc readFirstAvailable(pathCandidates: seq[cstring]):
     Future[tuple[source: cstring, err: js, openedPath: cstring]] {.async.} =
@@ -292,12 +314,21 @@ proc open*(data: ServerData, main: js, location: types.Location, editorView: Edi
   # ctrlp/filesystem: maybe based on where the file comes from:
   #   trace paths/trace sourcefolder or direct filesystem/other
   # ctrl+o/similar => direct
-  let traceImported = not data.trace.isNil and data.trace.imported
+  # A recording's source is read from its own copies; at the path it names
+  # only for one the record command registered here (`readsNamedFiles`).
+  # With no recording open the file is the user's own choice.
+  # Under `ct host` a page's file is read only from the hosted recording's
+  # copies, so with none hosted nothing is read.
+  let fromRecording = (when defined(server): true else: not data.trace.isNil)
   let readCandidates =
-    if traceImported:
-      selfContainedReadPathCandidates(data.trace, filename)
-    else:
+    if data.trace.isNil and fromRecording:
+      newSeq[cstring]()
+    elif not fromRecording:
       @[filename]
+    elif readsNamedFiles(data.trace):
+      selfContainedReadPathCandidates(data.trace, filename) & @[filename]
+    else:
+      selfContainedReadPathCandidates(data.trace, filename)
 
   var
     err: js
@@ -311,25 +342,25 @@ proc open*(data: ServerData, main: js, location: types.Location, editorView: Edi
     # filename = cstring"<file missing: " & filename & cstring">"
     # missing = true
     console.log "error reading file directly ", filename, " ", err
-    if traceImported:
-      # try original filename if
-      # it was first tried with a trace copy path
-      (source, err) = await fsReadFileWithErr(filename)
-      if err.isNil:
-        openedPath = filename
-
-      if not err.isNil:
-        console.log "error reading file from trace ", filename, " ", err
-        return
+    if fromRecording:
+      # Not in the recording's copies (nor, for an own recording, where it
+      # was read): the source is not shown.
+      console.log "error reading file from trace ", filename, " ", err
+      main.webContents.send "CODETRACER::new-notification",
+        newNotification(NotificationKind.NotificationError,
+          missingRecordingSourceMessage(filename))
+      return
     else:
-      # we tried the original filename if not imported:
-      # directly stop
-      console.log "error: trace not imported, but file couldn't be read ", filename
+      # No recording is open: the file the user named could not be read.
+      console.log "error: the file couldn't be read ", filename
       return
     # bug "file missing " & $filename
 
   if err.isNil:
-    if not data.tabs.hasKey(filename):
+    # Watched: a file opened with no recording open, or an own recording's.
+    # A recording's copy does not change.
+    let watches = watchesOpenedFile(fromRecording, readsNamedFiles(data.trace))
+    if watches and not data.tabs.hasKey(filename):
       data.tabs[filename] = ServerTab(path: filename, lang: lang, fileWatched: true)
       let watchedDir = nodePath.dirname(openedPath)
       let watchedBase = nodePath.basename(openedPath)
@@ -409,27 +440,16 @@ proc open*(data: ServerData, main: js, location: types.Location, editorView: Edi
   sendTabInfo(main, location, filename, source, editorView, messagePath, lang, tab)
 
 
-proc findConfig(folder: cstring, configPath: cstring): cstring =
-  var current = folder
-  var config = false
-  while true:
-    let path = nodePath.join(current, configPath)
-    if fs.existsSync(path):
-      return path
-    else:
-      if config:
-        return cstring""
-      let parent = nodePath.dirname(current)
-      # On Linux/macOS, the root is "/".  On Windows, path.dirname("D:\")
-      # returns "D:\" (i.e. parent == current).  Detect both cases.
-      if parent == cstring"/" or parent == current:
-        current = userConfigDir
-        config = true
-      else:
-        current = parent
+proc findUserConfig(configPath: cstring): cstring =
+  ## The user's own configuration file (`<user config dir>/.config.yaml`), or
+  ## "" when there is none. Settings come ONLY from there (SEC-895): the
+  ## opened folder and its parents are never searched, so a `.config.yaml`
+  ## that arrives with a checkout is neither read nor written.
+  let path = nodePath.join(cstring(userConfigDir), configPath)
+  if fs.existsSync(path): path else: cstring""
 
 proc loadConfig*(main: js, startOptions: StartOptions, home: cstring = cstring"", send: bool = false): Future[Config] {.async.} =
-  var file = findConfig(startOptions.folder, configPath)
+  var file = findUserConfig(configPath)
   if file.len == 0:
     file = userConfigDir / configPath
 
@@ -438,25 +458,67 @@ proc loadConfig*(main: js, startOptions: StartOptions, home: cstring = cstring""
       errorPrint "mkdir for config folder error: exiting: ", errMkdir
       quit(1)
 
-    let errCopy = await fsCopyFileWithErr(
-      cstring(fmt"{configDir / defaultConfigPath}"),
-      cstring(fmt"{userConfigDir / configPath}")
-    )
+    let installed = copyIntoConfigFile($configDir / defaultConfigPath,
+                                       $userConfigDir / configPath)
 
-    if not errCopy.isNil:
-      errorPrint "can't copy .config.yaml to user config dir:"
+    if not installed.ok:
+      errorPrint "can't copy .config.yaml to user config dir: ", installed.message
       errorPrint "  tried to copy from: ", cstring(fmt"{configDir / defaultConfigPath}")
       errorPrint "  to: ", fmt"{userConfigDir / configPath}"
       quit(1)
 
+  # The user's settings are private (SEC-895): a file other users can read is
+  # made 0600.
+  discard tightenConfigFileMode($file)
   infoPrint "index: load config ", file
+  editorSettingsFile = $file
   let (s, err) = await fsreadFileWithErr(file)
   if not err.isNil:
     errorPrint "read config file error: ", err
     quit(1)
   try:
-    let config = cast[Config](yaml.load(s))
+    # The shipped configuration under the user's, so a key the user did not
+    # write takes its default (`config_defaults.withShippedDefaults`). The
+    # shipped file is the one compiled in (`config.defaultConfigYaml`), so a
+    # missing or edited copy on disk cannot take the defaults away.
+    let loaded = withShippedDefaults(yaml.load(s),
+                                     yaml.load(cstring(defaultConfigYaml)))
+    let config = cast[Config](loaded)
     config.shortcutMap = initShortcutMap(config.bindings)
+    # The developer setting's per-launch override (`common/config.nim`,
+    # `sharedEditor`): `1` turns the shared editor on, `0` off.
+    let sharedEditorEnv = nodeProcess.env[cstring"CODETRACER_SHARED_EDITOR"]
+    if sharedEditorEnv == cstring"1":
+      config.sharedEditor = true
+    elif sharedEditorEnv == cstring"0":
+      config.sharedEditor = false
+    # `layoutRenderer`'s per-launch override (`ui/layout_renderer_flag`):
+    # `native` or `goldenlayout`. Applied here, in the process that loads the
+    # configuration, so it reaches a browser served by `ct host` as well.
+    applyLayoutRendererOverride(config,
+      nodeProcess.env[cstring"CODETRACER_LAYOUT_RENDERER"])
+    # Agentic-Coding-Integration.md §6.8: the Harbor server's URL and key may
+    # be given for one launch.
+    let harborUrlEnv = envOrEmpty(cstring"CODETRACER_AGENT_HARBOR_URL")
+    let harborKeyEnv = envOrEmpty(cstring"CODETRACER_AGENT_HARBOR_API_KEY")
+    if harborUrlEnv.len > 0 or harborKeyEnv.len > 0:
+      if config.agentHarbor.isNil:
+        config.agentHarbor = AgentHarborConfig(baseUrl: cstring"",
+          apiKey: cstring"", agent: cstring"", model: cstring"")
+      if harborUrlEnv.len > 0:
+        config.agentHarbor.baseUrl = harborUrlEnv
+      if harborKeyEnv.len > 0:
+        config.agentHarbor.apiKey = harborKeyEnv
+      let agentEnv = envOrEmpty(cstring"CODETRACER_AGENT_HARBOR_AGENT")
+      if agentEnv.len > 0:
+        config.agentHarbor.agent = agentEnv
+      # A JSON array of strings.
+      let argsEnv = envOrEmpty(cstring"CODETRACER_AGENT_HARBOR_AGENT_ARGS")
+      if argsEnv.len > 0:
+        config.agentHarbor.agentArgs = parseJsonStringArray(argsEnv)
+    when not defined(server):
+      # The windows are sent this object: the server's key stays here.
+      keepHarborKey(config)
     return config
   except CatchableError:
     errorPrint "load config or init shortcut map error: ", getCurrentExceptionMsg()
@@ -629,7 +691,9 @@ proc loadAutoHideState*(): Future[js] {.async.} =
   ## A missing file is the normal first-run case and is not an error.
   var state: js = nil
   let (raw, err) = await fsReadFileWithErr(cstring(autoHideStatePath()))
-  if err.isNil:
+  # Empty is "none", as missing is: a reset empties a linked file
+  # (`config_file_write.removeConfigFile`) rather than deleting it.
+  if err.isNil and raw.len > 0:
     state = parseLayoutJson(raw, "Auto-hide state JSON parse error")
   return state
 
@@ -694,12 +758,12 @@ proc installModeDefault(filename: string; mode: LayoutMode;
   let errMkdir = await fsMkdirWithErr(cstring(directory), mkdirOpts)
   if not errMkdir.isNil:
     warnPrint "mkdir for layout config folder error: ", errMkdir
-  let errWrite = await fsWriteFileWithErr(cstring(filename),
-                                          stringifyJson(derived))
-  if not errWrite.isNil:
+  let written = writeConfigFile(filename, $stringifyJson(derived))
+  if not written.ok:
     # The layout is still usable for this session; only its persistence
     # failed, and the next save will try again.
-    warnPrint "Could not write the default layout to ", filename, ": ", errWrite
+    warnPrint "Could not write the default layout to ", filename, ": ",
+              written.message
   return derived
 
 proc resetLayoutToDefault*(filename: string;
@@ -716,16 +780,18 @@ proc resetLayoutToDefault*(filename: string;
   # was a warning in the log.  `.broken` makes the loss recoverable and gives
   # a bug report something to attach.
   let brokenCopy = filename & ".broken"
-  let errBackup = await fsCopyFileWithErr(cstring(filename), cstring(brokenCopy))
-  if errBackup.isNil:
+  let backup = copyIntoConfigFile(filename, brokenCopy)
+  if backup.ok:
     warnPrint "Previous layout kept for inspection at: ", brokenCopy
   else:
-    warnPrint "Could not preserve the previous layout file: ", errBackup
+    warnPrint "Could not preserve the previous layout file: ", backup.message
 
-  # Try to delete the corrupt file
-  let errUnlink = await fsUnlinkWithErr(cstring(filename))
-  if not errUnlink.isNil:
-    warnPrint "Could not delete corrupt layout file (may not exist): ", errUnlink
+  # Clear the corrupt file. Through `config_file_write`: a plain file is
+  # deleted, a linked one (a layout kept in dotfiles) emptied in place, so
+  # the default installed next lands where the link points.
+  let removed = removeConfigFile(filename)
+  if not removed.ok:
+    warnPrint "Could not clear corrupt layout file: ", removed.message
 
   return await installModeDefault(filename, mode, hiddenOverride,
                                   overrideHidden)
@@ -755,15 +821,17 @@ proc repairAndPersistLayout(config: js; filename: string;
     warnPrint context, ": repaired layout config: ", filename
     for issue in repair.issues:
       warnPrint "  ", issue
-    let errWrite = await fsWriteFileWithErr(
-      cstring(filename), stringifyJson(repair.config))
-    if not errWrite.isNil:
-      warnPrint context, ": could not rewrite the repaired layout: ", errWrite
+    let written = writeConfigFile(filename, $stringifyJson(repair.config))
+    if not written.ok:
+      warnPrint context, ": could not rewrite the repaired layout: ",
+                written.message
   return repair.config
 
 proc loadLayoutConfig*(main: js, filename: string): Future[js] {.async.} =
   let (data, err) = await fsreadFileWithErr(cstring(filename))
-  if err.isNil:
+  # An EMPTY file is a first run too: a reset empties a linked layout
+  # (`config_file_write.removeConfigFile`) instead of deleting the link.
+  if err.isNil and data.len > 0:
     let parsed = parseLayoutJson(data, "Layout config JSON parse error")
     if parsed.isNil:
       return await resetLayoutToDefault(filename)
@@ -821,7 +889,7 @@ proc loadEditLayoutConfig*(main: js, filename: string;
   ## pillars.  The two modes share this loader rather than a copy of it so a
   ## fix to one (the reset paths above, say) cannot reach only one of them.
   let (data, err) = await fsreadFileWithErr(cstring(filename))
-  if err.isNil:
+  if err.isNil and data.len > 0:   # empty = reset, as in `loadLayoutConfig`
     let parsed = parseLayoutJson(data, "Edit layout config JSON parse error")
     if parsed.isNil:
       return await resetHiddenPanelLayoutToDefault(filename, hiddenContents)

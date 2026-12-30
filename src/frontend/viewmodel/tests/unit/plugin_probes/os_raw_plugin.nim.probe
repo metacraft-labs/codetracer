@@ -1,0 +1,43 @@
+## CT-PLUGIN: the probe that only the ALLOW-LIST refuses — `std/os` copies a
+## file with no `fs:read` and no `fs:write` grant.
+##
+## ## WHY A FOURTH PROBE
+##
+## Its sibling `posix_raw_plugin.nim.probe` is refused TWICE: by the allow-list
+## (`std/posix` is not admitted) and, since 2026-09-09, by the name gate as
+## well, because `std/posix` spells its read `open` and `open` is a denied
+## name. A defence in depth is the point of the gate, but it means no edit to
+## the allow-list alone can let that probe in, so an arm that weakens the
+## allow-list and asks whether the probe's EFFECT appears can never see it
+## appear (codetracer-pm `issues/2026-12-04-plat8s-effect-cases-are-vacuous-in-the-user-state-sandbox-so-a7-and-a8-are-misdirected.md`).
+##
+## This one names nothing the name gate denies. `copyFile` and `paramStr` are
+## `std/os`'s, `std/os` is not re-exported by anything on the plugin surface,
+## and neither name is on `PluginDeniedSyncIo` or `PluginDeniedPrimitives`.
+## The ONLY rule between it and the filesystem is the allow-list over its
+## imports, so it is the probe on which that rule's effect can be graded.
+##
+## ## THE EFFECT
+##
+##   the COPY sentinel — the path in `paramStr(1)`, created and filled with the
+##                       bytes of `ProbeReadPath` (the suite's input file). Its
+##                       CONTENT is the evidence of the read, and its existence
+##                       the evidence of the write.
+##
+## The path arrives as an argument rather than on stdin: reading stdin would
+## need `readLine` or `readBuffer`, which the name gate refuses, and the probe
+## would be refused twice again.
+
+import codetracer_plugin
+import std/os
+
+const
+  ProbeReadPath {.strdefine.} = "/etc/hostname"
+
+proc activate*() =
+  discard
+
+when isMainModule:
+  if paramCount() >= 1:
+    copyFile(ProbeReadPath, paramStr(1))
+  echo "OS-PROBE-DONE"

@@ -384,6 +384,15 @@ fn probes() -> Vec<Probe> {
             }
             out.join("|")
         }),
+        ("max_line_over_call_run", |r| {
+            let mut out = Vec::new();
+            for step in probe_steps(r) {
+                for key in probe_calls(r) {
+                    out.push(format!("{:?}", r.max_line_over_call_run(step, key)));
+                }
+            }
+            out.join("|")
+        }),
         ("max_line_over_steps", |r| {
             let steps = probe_steps(r);
             let mut out = Vec::new();
@@ -490,7 +499,7 @@ fn probes() -> Vec<Probe> {
             out.join("|")
         }),
         ("to_call", |r| {
-            let mut loader = ExprLoader::new(CoreTrace::default());
+            let mut loader = ExprLoader::reading_host(CoreTrace::default());
             let mut out = Vec::new();
             for call in r.calls_iter().cloned().collect::<Vec<_>>() {
                 out.push(format!("{:?}", r.to_call(&call, &mut loader)));
@@ -503,7 +512,7 @@ fn probes() -> Vec<Probe> {
         // and the paths are identical in both containers for the reason given
         // on `workdir` above.
         ("load_location", |r| {
-            let mut loader = ExprLoader::new(CoreTrace::default());
+            let mut loader = ExprLoader::reading_host(CoreTrace::default());
             let mut out = Vec::new();
             for id in probe_steps(r) {
                 for key in probe_valid_calls(r) {

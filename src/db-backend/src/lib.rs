@@ -1,3 +1,6 @@
+// println!/eprintln! bypass the logger: use the log macros. Output meant for
+// the user carries an allow that says so (clippy.toml).
+#![deny(clippy::print_stdout, clippy::print_stderr)]
 #![allow(clippy::uninlined_format_args)]
 #![allow(clippy::expect_used)]
 #![allow(dead_code)]
@@ -54,6 +57,9 @@ pub mod watch_expression;
 
 pub mod bench_matrix_report;
 pub mod calltrace;
+pub mod chronology;
+pub mod sequence_diagram;
+pub mod sequence_diagram_config;
 // M25 — Correlation markers (tracepoint-based; no protocol shims).
 // Spec: `codetracer-specs/GUI/Debugging-Features/Correlation-Markers.md`.
 // The scanner + per-language prefix table + TOML loader live here;
@@ -61,6 +67,7 @@ pub mod calltrace;
 // `correlation_index`.
 pub mod correlation_index;
 pub mod correlation_markers;
+pub mod patch_anchor;
 // M29 — Cross-process origin chain extender (spec §14.3). Owns the
 // receive→send composer the dispatcher applies after the per-backend
 // single-trace algorithm. Lives next to `correlation_index` because
@@ -114,9 +121,11 @@ pub mod emulator_wasm_libc_shims;
 pub mod event_db;
 pub mod expr_loader;
 pub mod flow_preloader;
+pub mod flow_supersession;
 pub mod in_memory_trace_reader;
 pub mod lang;
 pub mod macro_sourcemap;
+pub mod move_cancel;
 // Mixed-Trace implicit-language-switch: the span-driven active-altitude
 // resolver (spec `Planned-Features/Mixed-Trace-Implicit-Switch.md`, P1/P3).
 pub mod mixed_altitude;
@@ -125,6 +134,7 @@ pub mod mixed_altitude;
 // refusal) `dap_server`.
 pub mod materialized_source;
 pub mod nim_mangling;
+pub mod nimony_plugin_manifest;
 // M18 — Omniscient DB trait + FFI-backed default impl. The Nim shim
 // at `codetracer-native-recorder/ct_emulator/src/ct_emulator/omniscient_db_ffi.nim`
 // owns the storage; this module exposes it through a Rust trait that
@@ -235,6 +245,7 @@ pub mod source_access;
 // `unwind` entry point that the `EmulatorReplaySession::load_callstack`
 // integration calls into. Kept separate from `dwarf_index` so the line
 // resolver stays focused on PC -> (file, line, function).
+pub mod call_run_line_index;
 pub mod stack_unwinder;
 pub mod step_lines_loader;
 pub mod task;

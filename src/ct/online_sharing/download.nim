@@ -19,9 +19,10 @@
 ## absence is still deliberate: the cryptography lives in
 ## ``artifact_crypto.nim``, reached through the store, and an import here would
 ## once again make this file read as the place where it happens.
+import ../utilities/ct_output
 import std/[ terminal, options, strutils, strformat, os ]
-import ../../common/[ config, trace_index, paths, lang, types ]
-import ../utilities/[ types, zip, language_detection ]
+import ../../common/[ config, trace_index, paths, lang, types, ct_home ]
+import ../utilities/[ types, zip, language_detection, bounded_http ]
 import ../trace/storage_and_import, ../globals
 import remote_config, api_client, artifact_store, artifact_sharing,
   collab_native_session, tenant_resolver
@@ -98,30 +99,59 @@ proc downloadArtifact*(url: string,
   # Validate the user has access to this organization's tenant.
   discard resolveTenantId(client, orgSlug, bearerToken)
 
-  let archivePath = codetracerTmpPath /
-    fmt"downloaded-artifact-{artifactId}.zip"
-  let fetched = client.fetchArtifact(
-    artifactId, bearerToken, archivePath,
-    secret = secret, onProgress = onProgress)
-  if fetched.error.len > 0:
-    return DownloadedArtifact(error: "error: " & fetched.error)
-  if fetched.kind.isNone:
-    # Unreachable through `fetchArtifact`, which pairs a `none` kind with an
-    # error.  Diagnosed rather than defaulted so a future change that breaks
-    # that pairing fails loudly instead of downloading bytes as a recording.
-    return DownloadedArtifact(error:
-      "error: the service did not say what kind of artifact '" & artifactId &
-      "' is, so CodeTracer will not guess.")
+  # A folder of its own (see `bounded_http.newPrivateTempDir`): nobody else
+  # can place or swap the archive between the download and the unpacking. It
+  # is made in the per-run tmp area when CODETRACER_HOME relocates it, else
+  # in the system temporary folder (whose sticky bit keeps the folder ours).
+  # When the fetch raises, the folder and what was written into it are
+  # removed (`removingOnRaise`); a refused fetch removes it below.
+  let archiveDir = newPrivateTempDir("ct-download-",
+    if codetracerHome().len > 0: codetracerTmpPath else: getTempDir())
+  removingOnRaise(archiveDir):
+    let archivePath = archiveDir / "artifact.zip"
+    let fetched = client.fetchArtifact(
+      artifactId, bearerToken, archivePath,
+      secret = secret, onProgress = onProgress)
+    if fetched.error.len > 0:
+      removeDir(archiveDir)
+      return DownloadedArtifact(error: "error: " & fetched.error)
+    if fetched.kind.isNone:
+      removeDir(archiveDir)
+      # Unreachable through `fetchArtifact`, which pairs a `none` kind with an
+      # error.  Diagnosed rather than defaulted so a future change that breaks
+      # that pairing fails loudly instead of downloading bytes as a recording.
+      return DownloadedArtifact(error:
+        "error: the service did not say what kind of artifact '" & artifactId &
+        "' is, so CodeTracer will not guess.")
 
-  DownloadedArtifact(
-    kind: fetched.kind.get,
-    artifactId: artifactId,
-    archivePath: archivePath,
-    record: fetched.record,
-    hasRecord: fetched.hasRecord,
-    protection: fetched.protection,
-    wasDecrypted: fetched.wasDecrypted,
-    sealedForArtifactId: fetched.sealedForArtifactId)
+    return DownloadedArtifact(
+      kind: fetched.kind.get,
+      artifactId: artifactId,
+      archivePath: archivePath,
+      record: fetched.record,
+      hasRecord: fetched.hasRecord,
+      protection: fetched.protection,
+      wasDecrypted: fetched.wasDecrypted,
+      sealedForArtifactId: fetched.sealedForArtifactId)
+
+proc discardArchive(downloaded: DownloadedArtifact) =
+  ## Removes the downloaded archive and the private folder it was saved in.
+  removeDir(downloaded.archivePath.parentDir)
+
+proc unpackOrQuit(downloaded: DownloadedArtifact, destination: string) =
+  ## Unpacks the downloaded archive into `destination`, then removes it,
+  ## whatever the unpacking raised. An archive that `unzipIntoFolder` refuses
+  ## ends the command with its reason.
+  var refusal = ""
+  try:
+    unzipIntoFolder(downloaded.archivePath, destination)
+  except ArchiveRefused as e:
+    refusal = e.msg
+  finally:
+    discardArchive(downloaded)
+  if refusal.len > 0:
+    outputLine "error: ", refusal
+    quit(1)
 
 proc importDownloadedRecording(downloaded: DownloadedArtifact,
     sourceUrl: string): string =
@@ -141,8 +171,7 @@ proc importDownloadedRecording(downloaded: DownloadedArtifact,
   # M-REC-7: downloads land at ``<traces>/<recording_id>/`` — the bare
   # UUIDv7 — to match the on-disk layout for locally recorded traces.
   let unzippedLocation = paths.recordingFolder(codetracerTraceDir, recordingId)
-  unzipIntoFolder(downloaded.archivePath, unzippedLocation)
-  removeFile(downloaded.archivePath)
+  unpackOrQuit(downloaded, unzippedLocation)
 
   # Materialized traces are CTFS-only: the downloaded zip must contain a
   # `.ct` container (legacy JSON sidecar bundles are no longer accepted;
@@ -154,9 +183,9 @@ proc importDownloadedRecording(downloaded: DownloadedArtifact,
       break
 
   if ctPath.len == 0:
-    echo "error: downloaded archive contains no `.ct` CTFS container; "
-    echo "  legacy 3-file materialized bundles are no longer accepted "
-    echo "  (see codetracer-specs/Trace-Files/CTFS-Migration-Guide.md)."
+    outputLine "error: downloaded archive contains no `.ct` CTFS container; "
+    outputLine "  legacy 3-file materialized bundles are no longer accepted "
+    outputLine "  (see codetracer-specs/Trace-Files/CTFS-Migration-Guide.md)."
     quit(1)
 
   # Best-effort language detection from the program name embedded in the
@@ -202,10 +231,11 @@ proc downloadTrace*(url: string,
   ## kind rather than unpacking it in the wrong place.
   let downloaded = downloadArtifact(url, token, baseUrl, secret)
   if downloaded.error.len > 0:
-    echo downloaded.error
+    outputLine downloaded.error
     quit(1)
   if downloaded.kind != akRecording:
-    echo "error: '" & url & "' names a " &
+    discardArchive(downloaded)
+    outputLine "error: '" & url & "' names a " &
       kindSpec(downloaded.kind).wireToken & ", not a recording."
     quit(1)
   importDownloadedRecording(downloaded, url)
@@ -214,8 +244,7 @@ proc unpackDownloadedReviewDataset(downloaded: DownloadedArtifact): string =
   ## Unpack a downloaded review dataset and return the directory holding it.
   let destination = paths.reviewDatasetFolder(
     codetracerTraceDir, downloaded.artifactId)
-  unzipIntoFolder(downloaded.archivePath, destination)
-  removeFile(downloaded.archivePath)
+  unpackOrQuit(downloaded, destination)
   destination
 
 proc receivedArtifact(downloaded: DownloadedArtifact): Artifact =
@@ -281,7 +310,7 @@ proc downloadTraceCommand*(traceDownloadUrl: string,
       if not runtime.isActive:
         raise newException(ValueError,
           "collaboration invite did not start an active native session")
-      echo fmt"OK: joined collaboration room {runtime.activeSession.roomId} " &
+      outputLine fmt"OK: joined collaboration room {runtime.activeSession.roomId} " &
         fmt"via {runtime.transport.kind}"
       return
 
@@ -294,20 +323,20 @@ proc downloadTraceCommand*(traceDownloadUrl: string,
     let source = secretSource(
       passwordStdin, passwordFile.get(""), bareDashInArgv())
     if source.error.len > 0:
-      echo "error: " & source.error
+      outputLine "error: " & source.error
       quit(1)
     var secret = ""
     if source.path.len > 0:
       let supplied = readSecretFromFile(source.path)
       if supplied.error.len > 0:
-        echo "error: " & supplied.error
+        outputLine "error: " & supplied.error
         quit(1)
       secret = supplied.secret
 
     let downloaded = downloadArtifact(
       traceDownloadUrl, token, baseUrl, secret)
     if downloaded.error.len > 0:
-      echo downloaded.error
+      outputLine downloaded.error
       quit(1)
 
     # The ONE per-kind step: put the bytes where that kind belongs, and say
@@ -339,7 +368,7 @@ proc downloadTraceCommand*(traceDownloadUrl: string,
       sealedForArtifactId = downloaded.sealedForArtifactId,
       accessKnown = downloaded.hasRecord)
     if isatty(stdout):
-      echo renderSharingView(received)
+      outputLine renderSharingView(received)
     else:
       # The SAME view a human is shown, machine-readable, on **stderr** — which
       # is where it has to go: the Electron download handler takes the WHOLE of
@@ -360,8 +389,8 @@ proc downloadTraceCommand*(traceDownloadUrl: string,
       # payload the service swapped (§10.3).
       for notice in received.notices & received.kindApiNotices:
         stderr.writeLine notice
-      echo locator
+      outputLine locator
 
   except CatchableError as e:
-    echo fmt"error: downloading file '{e.msg}'"
+    outputLine fmt"error: downloading file '{e.msg}'"
     quit(1)

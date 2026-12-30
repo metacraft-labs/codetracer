@@ -11,9 +11,49 @@
 import ui_imports, ../communication
 
 import ./panel_host
+import ./wasm_pane_split
 import ../viewmodel/session_vm
 import ../viewmodel/viewmodels/calltrace_navigation
 from ../viewmodel/viewmodels/calltrace_vm import CalltraceVM
+from ../viewmodel/views/isonim_calltrace_view import openCallSourceHook
+from ../renderer import step
+from ../../common/ct_event import CtReverseStepOut, DapStepBack
+from ../viewmodel/store/types as call_site_types import StepDirection,
+  sdReverseStepOut
+
+# "Jump to Definition" on a call (D-117): the call's source in an editor tab,
+# at the line its function starts, the debugger left where it is — the path
+# every other "open this file" on the desktop takes (`ui/errors`).
+openCallSourceHook = proc(path: string; line: int) =
+  discard data.openLocation(cstring(path), line)
+
+# "Jump to Call Site" steps with the toolbar's steps, which move the editor
+# with them (D-117; `CalltraceVM.jumpToCallSite`): out of the call
+# backwards, and one step back after a recorder's definition step.
+desktopCallSiteStep = proc(direction: StepDirection) =
+  data.step(if direction == sdReverseStepOut: CtReverseStepOut
+            else: DapStepBack)
+
+when defined(ctWasmPanes):
+  proc ctwPanelsOwns(el: Element): bool
+    {.importjs: "(globalThis.ctwPanels && globalThis.ctwPanels.owns ? globalThis.ctwPanels.owns(#) : false)".}
+  proc ctwPanelsPress(op: cstring; el: Element): bool
+    {.importjs: "(globalThis.ctwPanels ? globalThis.ctwPanels.press(#, #) : false)".}
+
+proc focusInCallTrace(ev: Event): bool {.importjs:
+  "((e) => !!(e.target && e.target.closest && e.target.closest('.calltrace-view')))(#)".}
+
+# D-117 (review G8): focus that lands in the pane — a click on it, or Tab —
+# makes it the component the arrow keys go to (`onUp` / `onDown` / `onLeft`
+# / `onRight` below, through the client actions' `activeFocus`). Only
+# `Alt+C` (`renderer.focusCalltrace`) did, so ↑ ↓ ← → did nothing after a
+# click in the pane.
+document.addEventListener(cstring"focusin", proc(ev: Event) =
+  if not focusInCallTrace(ev):
+    return
+  let found = data.ui.componentMapping[Content.Calltrace]
+  if found.len > 0 and not found[0].isNil:
+    data.ui.activeFocus = found[0])
 
 proc paneVM(): CalltraceVM =
   ## The ViewModel the pane renders: the shown session's.
@@ -22,9 +62,20 @@ proc paneVM(): CalltraceVM =
 
 proc toggleSelectedCall*() =
   ## `list.toggle-expand` on the pane, for the key router, which cannot import
-  ## this module.
+  ## this module. When the WASM core draws the calltrace, routes to the core via
+  ## `ctwPanels.press("calltrace.toggle-call")` on the selected row.
+  when defined(ctWasmPanes):
+    if drawnByWasmCore(Content.Calltrace):
+      let paneEl = document.querySelector(cstring"[data-scope-id='calltrace']")
+      if not paneEl.isNil and ctwPanelsOwns(paneEl):
+        let selectedRow = paneEl.querySelector(
+          cstring".calltrace-call-line.event-selected")
+        if not selectedRow.isNil:
+          discard ctwPanelsPress(cstring"calltrace.toggle-call", selectedRow)
+        return
   let vm = paneVM()
-  if not vm.isNil: vm.toggleSelected()
+  if not vm.isNil:
+    vm.toggleSelected()
 
 method register*(self: CalltraceComponent, api: MediatorWithSubscribers) =
   ## No subscriptions: the pane's data is the session's store.

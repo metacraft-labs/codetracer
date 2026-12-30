@@ -136,6 +136,7 @@ type
   JContext = object
     id: int
     label: string
+    recordingId: string
   JDataset = ref object
     ## `DeepReviewData`'s shape, as `reviewDatasetFrom` reads it.
     sessionTitle, commitSha: string
@@ -149,7 +150,8 @@ proc datasetOf(node: JsonNode): JDataset =
   if contexts != nil and contexts.kind == JArray:
     for c in contexts:
       result.traceContexts.add JContext(id: c{"id"}.getInt(0),
-                                        label: c{"label"}.getStr(""))
+                                        label: c{"label"}.getStr(""),
+                                        recordingId: c{"recordingId"}.getStr(""))
   let files = node{"files"}
   if files != nil and files.kind == JArray:
     for f in files:

@@ -1,4 +1,92 @@
+@import "widget_constants"
 @import "../generated/index"
+@import "font_stacks"
+
+// ---------------------------------------------------------------------------
+// D-129: the Event Log and the Trace Log are one kind of table, each with its
+// own columns.  What makes them alike is written once, here, and both use it:
+// the headings' strip and words (below), the Find field and the Rows footer
+// (their rules name both panels), the 26px rows with the tick bar.
+// ---------------------------------------------------------------------------
+
+// The headings' strip: no fill of its own, a 1px line under it (Nikolay,
+// 2026-10-15, as the Requests panel's).
+log-table-heading()
+  align-items: center
+  min-height: 1.75rem
+  background: transparent
+  border-bottom: 0.0625rem solid colors-ui-border-secondary
+  user-select: none
+
+// A heading's word: small upper case Space Grotesk in the label grey.
+log-table-heading-label()
+  font-family: FONT_UI
+  font-size: 0.6875rem
+  font-weight: 500
+  line-height: 1.125rem
+  letter-spacing: 0.06em
+  text-transform: uppercase
+  white-space: nowrap
+
+// The Rows footer ("Rows [1] to 24 of 25"): 8px in from both sides, on the
+// line of the toolbar and the rows.  The shared `.data-tables-footer`
+// defaults to 4px; this is not changed at the source, because other panels
+// use it too.
+log-table-footer()
+  padding-left: PANEL_INSET
+  padding-right: PANEL_INSET
+  flex: 0 0 auto
+  // 32px, so the 20px Rows fields sit 6px from top and bottom.  2.75em came
+  // to 33px and centred them on a half pixel.
+  min-height: 2rem
+  align-items: center
+  font-family: FONT_UI
+  font-size: 0.75rem
+  line-height: 1.1
+  color: colors-ui-text-primary-body
+
+  .data-tables-footer-info
+    margin-right: 0
+    gap: 0.25em
+    align-items: center
+    font-variant-numeric: tabular-nums
+
+    .data-tables-footer-end-row,
+    .data-tables-footer-rows-count
+      padding-left: 0
+      padding-right: 0
+
+  .data-tables-footer-input
+    width: 4.5em
+    min-width: 4.5em
+    max-width: 4.5em
+    // The extra-small input size (input.styl): a compact inline field in the
+    // footer.  This was 1.75em, which followed the footer's 12px text to 21px.
+    height: INPUT_HEIGHT_XS
+    max-height: INPUT_HEIGHT_XS
+    margin: 0em 0em !important
+    padding: 0 0.75em
+    border-radius: calc(max(0rem, 0.5em - 0.125rem))
+    // Matches the 0.0625rem (1px) field border in input.styl. This rule wins
+    // over `.ct-input-small` on specificity, so leaving it at the old 0.03125em
+    // kept this one field a hairline while every other field went to 1px.
+    border: CONTROL_BORDER_WIDTH solid CONTROL_BORDER_COLOR
+    background: field-fill(colors-ui-surface-input-secondary)
+    color: colors-ui-text-primary-body !important
+    font-family: FONT_UI
+    font-size: 1em !important
+    line-height: 1
+    text-align: left
+    box-sizing: border-box
+
+    &:hover
+      border-color: FIELD_HOVER_BORDER
+      background: field-fill(colors-ui-surface-input-secondary)
+
+    // Border and ring come from the shared active state (input.styl);
+    // the surface stays the field's own, as it does for every other field.
+    &:focus-visible
+      background: field-fill(colors-ui-surface-input-secondary)
 
 .eventLogComponent-columns
   position: relative
@@ -12,10 +100,9 @@
 
 .eventLog-medium-control-button
   user-select: none
-  border-radius: 0.375rem
+  border-radius: 0.25rem
   color: colors-ui-text-primary-body
   white-space: nowrap
-  cursor: pointer
   height: 1.75rem
   // margin-bottom: 10px
   margin-left: 0.625rem
@@ -66,9 +153,8 @@
   align-items: start
 
 .hamburger-dropdown
-  border-radius: 0.375rem
+  border-radius: 0.25rem
   color: colors-ui-text-primary-body
-  cursor: pointer
   height: 1.5rem
   background-color: colors-ui-surface-primary-tertiary
   right: 0
@@ -89,11 +175,9 @@
   &:focus:not(:focus-visible)
     outline: none !important
     box-shadow: none !important
-    cursor: pointer
     background-color: colors-ui-surface-base-panel
 
   &:focus-visible
-    cursor: pointer
     background-color: colors-ui-surface-base-panel
 
   &:hover
@@ -111,28 +195,41 @@
   // than twice every other dropdown, and a value that would have moved again
   // the next time the font size did.
   border-radius: DROPDOWN_RADIUS
-  border: 0.0625em solid colors-ui-border-tertiary
+  // Every menu's frame (D-61): 0.5px `border/primary`.  It was 1px
+  // `border/tertiary`, the panel's own colour in the dark theme.
+  border: 0.03125rem solid colors-ui-border-primary
   background: colors-ui-surface-base-canvas
   color: colors-ui-text-primary-body
   z-index: TRACE_LOG_EDITOR_Z_INDEX + 7
   user-select: none
   transform-origin: top left
   overflow: hidden
-  box-shadow: 0 1em 2.5em rgba(0, 0, 0, 0.32)
+  // Light: a short, faint drop in the ink colour; the dark 32% black read as a
+  // heavy grey band on a light screen (D-44).
+  box-shadow: by-mode(0 1em 2.5em rgba(0, 0, 0, 0.32), 0 0.5rem 1.5rem rgba(29, 28, 26, 0.1))
   // `top` is overwritten inline: the container is appended to `document.body`
   // and positioned from the filter button's measured rect, gap included — see
   // `setupFilterDropdown` in src/frontend/ui/event_log.nim.  This is the
   // fallback for the brief moment before that runs.
   top: 100%
   font-size: 0.875rem
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
 
-  // The menu scrollbar, matching every dropdown that calls
-  // `dropdown-surface()`.  This menu still paints its own surface — it is a
-  // panel-sized filter grid rather than a list of rows, so it carries a shadow
-  // and its own background — and therefore has to take the scrollbar, and the
-  // radius above, on its own.
+  // This menu paints its own surface (panel-sized filter grid, not a row list)
+  // so it cannot use `dropdown-surface()` directly.  Take the scrollbar and
+  // the reveal animation individually so it matches every other dropdown.
   dropdown-scrollbar()
+  animation: ct-dropdown-reveal 120ms ease-out
+
+  @media (prefers-reduced-motion: reduce)
+    animation: none
+
+  // The list is a section of this menu, under the tab row, not a menu of its
+  // own: the container's radius and `overflow: hidden` round the menu's outer
+  // corners, so the list's own DROPDOWN_RADIUS (shared_widgets.styl) only drew
+  // a curve against the tab row at its top corners.
+  > .dropdown-list
+    border-radius: 0
 
 .dropdown-list
   display: flex
@@ -231,7 +328,7 @@ table.dataTable tbody tr:not(.active):hover
 .toggle-buttons
   display: grid
   grid-template-columns: max-content max-content 1fr max-content
-  column-gap: 0.125rem
+  column-gap: SEGMENTED_INSET
   padding: 0 0.5rem
   background: colors-ui-surface-base-canvas
   align-items: center
@@ -242,27 +339,44 @@ table.dataTable tbody tr:not(.active):hover
   min-height: 2.3125rem
   border-bottom: 0.0625rem solid colors-ui-border-tertiary
 
-  // The track: the MEDIUM control size, 26px — 1px border, 2px inset, a 20px
-  // (extra small) tab, 2px, 1px — with the same surface, border and 6px
-  // corners as the State panel's.
+  // The track: 26px — 1px border, 2px inset, a 20px (extra small) tab, 2px,
+  // 1px — with the same surface, border and corners as `segmented-tabs()`.
+  // D-105: SEGMENTED_TRACK_HEIGHT, not CONTROL_HEIGHT_MD: that became 24px
+  // (D-90) and left the tabs only 1px from the track's top and bottom.
   &::before
     content: ""
     grid-row: 1
     grid-column: 1 / 3
-    height: CONTROL_HEIGHT_MD
+    height: SEGMENTED_TRACK_HEIGHT
     box-sizing: border-box
-    background-color: colors-ui-surface-base-raised
-    border: CONTROL_BORDER_WIDTH solid CONTROL_BORDER_COLOR
+    // No fill, as `segmented-tabs()` (shared_widgets.styl, D-132).
+    background-color: transparent
+    border: CONTROL_BORDER_WIDTH solid SEGMENTED_TRACK_BORDER
     border-radius: CONTROL_RADIUS
 
+  // The tabs' own group, there only for screen readers (a tab list that
+  // holds just the tabs, #1075): it takes no box of its own, so the grid
+  // above still places each tab and the switch as before.
+  .ct-filter-tabs
+    display: contents
+
   // Enable/disable toggle — pushed to the far right
+  //
+  // The switch is the same as the Agent Activity settings' "Network access"
+  // (agent_activity.styl, Nikolay 2026-12-19): the shared small switch at the
+  // root size, 32 × 18px with a 14px knob, on whole pixels.  At this menu's
+  // 14px it was 28 × 15.75px with a 12.25px knob.  The gap and the inset are
+  // in rem for the same reason; the switch ends 8px from the menu's edge, as
+  // the tabs start 8px from the other one (it was 11.5px).
   .toggle-enabled-wrapper
     grid-row: 1
     grid-column: 4
     display: flex
     align-items: center
-    gap: 0.375em
-    padding-right: 0.25em
+    gap: 0.375rem
+
+    .ct-toggle
+      font-size: 1rem
 
   .ct-tab
     grid-row: 1
@@ -275,11 +389,11 @@ table.dataTable tbody tr:not(.active):hover
     // border + 2px inset); the 2px between them is the column gap.
     &:nth-of-type(1)
       grid-column: 1
-      margin-left: 0.1875rem
+      margin-left: CONTROL_BORDER_WIDTH + SEGMENTED_INSET
 
     &:nth-of-type(2)
       grid-column: 2
-      margin-right: 0.1875rem
+      margin-right: CONTROL_BORDER_WIDTH + SEGMENTED_INSET
 
     // No hover, as on the State tabs: the shared `.ct-tab` hover wash and
     // underline would give these a state the State tabs do not have.
@@ -288,8 +402,7 @@ table.dataTable tbody tr:not(.active):hover
       color: colors-ui-text-primary-body-subtle
 
     &[data-selected="true"]
-      background: colors-ui-surface-base-card
-      color: colors-ui-text-primary-headings
+      segmented-tab-on()
 
 .eventLog
   font-family: Arial, Helvetica, sans-serif
@@ -307,59 +420,9 @@ table.dataTable tbody tr:not(.active):hover
     padding-left: PANEL_INSET
     padding-right: PANEL_INSET
 
+  // The Rows footer, the Trace Log's too (D-129).
   > .data-tables-footer
-    padding-left: PANEL_INSET
-    padding-right: PANEL_INSET
-    flex: 0 0 auto
-    min-height: 2.75em
-    align-items: center
-    font-family: "SpaceGrotesk"
-    font-size: 0.75rem
-    line-height: 1.1
-    color: colors-ui-text-primary-body
-
-    .data-tables-footer-info
-      margin-right: 0
-      gap: 0.25em
-      align-items: center
-      font-variant-numeric: tabular-nums
-
-      .data-tables-footer-end-row,
-      .data-tables-footer-rows-count
-        padding-left: 0
-        padding-right: 0
-
-    .data-tables-footer-input
-      width: 4.5em
-      min-width: 4.5em
-      max-width: 4.5em
-      // The extra-small input size (input.styl): a compact inline field in the
-      // footer.  This was 1.75em, which followed the footer's 12px text to 21px.
-      height: INPUT_HEIGHT_XS
-      max-height: INPUT_HEIGHT_XS
-      margin: 0em 0em !important
-      padding: 0 0.75em
-      border-radius: 0.5em
-      // Matches the 0.0625rem (1px) field border in input.styl. This rule wins
-      // over `.ct-input-small` on specificity, so leaving it at the old 0.03125em
-      // kept this one field a hairline while every other field went to 1px.
-      border: CONTROL_BORDER_WIDTH solid CONTROL_BORDER_COLOR
-      background: colors-ui-surface-input-secondary
-      color: colors-ui-text-primary-body !important
-      font-family: "SpaceGrotesk"
-      font-size: 1em !important
-      line-height: 1
-      text-align: left
-      box-sizing: border-box
-
-      &:hover
-        border-color: colors-ui-border-primary-hover
-        background: colors-ui-surface-input-secondary
-
-      // Border and ring come from the shared active state (input.styl);
-      // the surface stays the field's own, as it does for every other field.
-      &:focus-visible
-        background: colors-ui-surface-input-secondary
+    log-table-footer()
 
   .eventLog-detailed-table
     display: none // TODO: show
@@ -373,20 +436,20 @@ table.dataTable tbody tr:not(.active):hover
   /* thanks to https://stackoverflow.com/a/52977310 */
 
   .eventLog-index
-    min-width: 5ch
-    max-width: 5ch
-    padding-left: 0.5em
+    min-width: 7.5ch
+    max-width: 7.5ch
+    padding-left: 0.25em
+    padding-right: 0.375em
     text-align: center
 
   .eventLog-event
     // background-image: EVENT_LOG_EVENT_ICON_PATH
     background-repeat: no-repeat
-    width: 1.125em
+    width: auto
     // height: 13px
     position: relative
-    cursor: pointer
-    min-width: 2.3ch !important
-    max-width: 2.3ch !important
+    min-width: 5.5ch
+    max-width: 5.5ch
     height: 1.5em
     display: flex
     align-items: center
@@ -408,6 +471,19 @@ table.dataTable tbody tr:not(.active):hover
     display: flex
     overflow: visible
     padding-right: 0.5em
+
+  // PLAT-70 Part B: a body OUTPUT cell is a table cell, cut with "…" when
+  // its text is wider than the column (table_overflow.styl).  The rule above
+  // out-ranked that shared one, so a long output ran past the cell and was
+  // chopped off at the panel edge with no "…" and no hover (Nikolay,
+  // 2026-12-14).  `block`, not `flex`: `text-overflow` draws no "…" on a
+  // flex box's text.  An expanded row (`.eventLog-expanded`, below) still
+  // opens the whole text.
+  .eventLog-rows .eventLog-text[data-ct-cell]
+    display: block
+    overflow: hidden
+    text-overflow: ellipsis
+    white-space: nowrap
 
   .eventLog-fullpath
     min-width: 20%
@@ -438,9 +514,8 @@ table.dataTable tbody tr:not(.active):hover
     height: 2rem
     line-height: 1.25rem
     text-align: center
-    border-radius: 0.625rem
+    border-radius: 0.5rem
     border: 0
-    cursor: pointer
     background-color: EVENT_LOG_BUTTON_BACKGROUND_COLOR
     color: EVENT_LOG_BUTTON_UNSELECTED_COLOR
 
@@ -564,7 +639,6 @@ label
   .paging-page
     background-color: blue
     color: white
-    cursor: pointer
     margin-left: 0.125rem
     margin-right: 0.125rem
 
@@ -590,17 +664,11 @@ label
     // and not on the cell, whose `ch`/`em` width must stay its body column's.
     .eventLog-column-header
       display: flex
-      align-items: center
-      min-height: 1.75rem
-      // No fill of its own: the header sits on the panel (Nikolay, 2026-10-15).
-      background: transparent
-      border-bottom: 0.0625rem solid colors-ui-border-secondary
-      user-select: none
+      log-table-heading()
       .eventLog-cell
         color: colors-ui-text-primary-label
         overflow: hidden
         // PLAT-50: a header click orders the log by the column.
-        cursor: pointer
         // Every label on one centre line: the body's `.eventLog-text` rules
         // (its 1.1em line box and 0.1em padding) lifted OUTPUT above TICK and #.
         display: flex
@@ -614,14 +682,12 @@ label
       // `text-align`, so its label is centred the flex way.
       .eventLog-index
         justify-content: center
+      // Body `.eventLog-event` carries a fixed `height: 1.5em`; clear it in the
+      // header strip so `KIND` aligns to the same baseline as `TICK`, `#`, and `OUTPUT`.
+      .eventLog-event
+        height: auto
       .eventLog-column-label
-        font-family: "SpaceGrotesk"
-        font-size: 0.6875rem
-        font-weight: 500
-        line-height: 1.125rem
-        letter-spacing: 0.06em
-        text-transform: uppercase
-        white-space: nowrap
+        log-table-heading-label()
     tr
       border-top: none !important
       align-items: center !important
@@ -637,16 +703,29 @@ label
     .eventLog-cell.direct-location-rr-ticks
       overflow: visible !important
 
-    // The tick number on the other cells' 24px line, in a box that holds it:
-    // the shared 1.25em box with a 2em line ran the digits 8px down onto the
-    // bar (data_tables.styl).  The bar's strip is only as tall as the bar and
-    // rises 3px into the empty space under the digits, so the row stays 26px.
-    .rr-ticks-time-container
+    // The tick number and its bar (Nikolay, 2026-12-24): a 2px bar 6px under
+    // the digits.  It was a 3px bar 3px under them, close enough to read as
+    // underlining the number rather than measuring it.  The row stays 26px:
+    // the cell keeps its 1px top padding, the digits sit on a 22px line (1px
+    // higher than on the other cells' 24px line), then 1px, then the bar,
+    // which ends on the row's bottom edge — 1 + 22 + 1 + 2 = 26.  Top-aligned
+    // with no bottom padding, so the 25px of content does not centre on a
+    // half pixel.  The bar's own height is `data_tables.styl`'s 0.1875em
+    // `!important`, so it is overridden the same way.
+    .eventLog-cell.direct-location-rr-ticks
+      vertical-align: top !important
+      padding-top: 0.0625rem !important
+      padding-bottom: 0 !important
+    .rr-ticks-time-container,
+    .rr-ticks-time
       height: auto
-      line-height: 1.5em
+      line-height: 1.375rem
     .rr-ticks-line-container
-      height: 0.1875em
-      margin-top: -0.1875em
+      height: 0.125rem
+      margin-top: 0.0625rem
+      .rr-ticks-line,
+      .rr-ticks-empty-remaining
+        height: 0.125rem !important
 
 // The list (HSF-D6): the IsoNim view's own scroller, which replaced
 // DataTables' Scroller. The scroll area is as tall as the whole (filtered)
@@ -667,12 +746,24 @@ label
     overflow-y: auto
     overflow-x: hidden
 
-  // The empty log's text sits over the list rather than taking its height.
+  // The empty log's text sits over the list rather than taking its height,
+  // and is centred in it, under the column headings (D-78).  It covers the
+  // list from the headings (`.eventLog-column-header`, 1.75rem) to the
+  // table's bottom.  It was pinned 2em from the top, and the shared
+  // `.dt-empty` rule's `height: 100%` then ran it past the panel's bottom
+  // (Nikolay, 2026-12-19).  `display` is written inline (`emptyDisplay`), so
+  // it is centred the block way, with `align-content`.
   > .eventLog-dense-table > .dt-empty
     position: absolute
-    top: 2em
+    top: 1.75rem
+    bottom: 0
     left: 0
     right: 0
+    height: auto
+    // `.dt-empty` below adds 1em above the text, which would put it 8px
+    // under the centre.
+    padding-top: 0
+    align-content: center
     pointer-events: none
 
   .eventLog-scroll-space
@@ -687,10 +778,29 @@ label
     border-collapse: collapse
 
   .eventLog-row
-    cursor: pointer
+    &.past
+      opacity: 1
 
-    &.event-selected, &.selected
-      background-color: colors-ui-surface-primary-secondary-hover
+    // Rows after the current position ("future") at full strength: the shared
+    // table fade (data_tables.styl) read as disabled (Nikolay, 2026-12-14).
+    // On hover too: only the background changes, never the text (Nikolay,
+    // 2026-12-15). data_tables.styl's `tr.future:hover` (0.72) loads later
+    // and outranked the plain `&.future` under the pointer, so the hovered
+    // row greyed out; the `.odd` / `.even` forms outrank its odd/even ones.
+    &.future,
+    &.future:hover,
+    &.future.odd:hover,
+    &.future.even:hover
+      opacity: 1
+
+    // The list hover (LIST_HOVER_BG, widget_constants.styl, D-64), as every
+    // panel row.
+    &:not(.active):not(.event-selected):not(.selected):hover
+      background-color: LIST_HOVER_BG
+
+    &.active, &.event-selected, &.selected
+      background-color: colors-editor-surface-select
+      opacity: 1
 
     &.eventLog-expanded .eventLog-text
       max-height: 20ch
@@ -719,19 +829,125 @@ label
       flex-basis: 20%
 
 .dt-empty
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   padding-left: 0.5em
   padding-top: 1em
 
+// The toolbar (Nikolay, 2026-12-14): one 26px row of Messages (its header;
+// the rows open under the row), Find event, Filter, Columns.  The search
+// field takes the free width; the two
+// buttons each have two faces, and the TOOLBAR's width picks one (not the
+// window's: the panel can be narrow in a wide window):
+//
+//   room      "Filter"   "Columns"      words only, no "+" after Columns
+//   narrow    "…"        "+"            the icon alone, a 26px square
+//
+// The word stays the button's name either way (`aria-label`, the tooltip).
+// The toolbar is the Columns menu's containing block, so the menu opens under
+// its button wherever the toolbar is.
+.eventLog > .eventLog-toolbar
+  position: relative
+  container-type: inline-size
+  container-name: eventlog-toolbar
+  // D-125: the row wraps, not its pieces.  In a pane too narrow for Find
+  // event's 6rem beside Sync Scroll, Filter and Columns, those move to a
+  // second line whole, instead of the field shrinking under its 6rem and
+  // its words running over Sync Scroll (found 2026-12-28 in a 180px pane,
+  // part119).  The lines sit the toolbar's gap apart.
+  flex-wrap: wrap
+  row-gap: CONTROL_GAP
+  // The shared toolbar's 24px is a minimum here (D-121: toolbar heights are
+  // minimums, never fixed), so a second line makes the toolbar taller
+  // instead of hanging over the table.
+  height: auto
+
+// The field's holder starts at the field's own minimum and grows into the
+// free width, so the line breaks only when the field would get less than its
+// 6rem, never earlier; it was `min-width: 0`, shrinking to nothing under the
+// field.
+.eventLog > .eventLog-toolbar > .ct-chronology-search-wrap
+  flex: 1 1 6rem
+  min-width: unquote("min(6rem, 100%)")
+
+// The search field shares the row with the Messages header since
+// 2026-12-14: it starts at 12rem, takes the free width and keeps at least
+// 6rem.
+.eventLog-toolbar .eventLog-search-field
+  flex: 1 1 12rem
+  width: auto
+  min-width: 6rem
+  // A short field ends its placeholder in "…" rather than cutting a word.
+  text-overflow: ellipsis
+
 // PLAT-49 part B (finding 14): the column menu — Event-Log-Pane.md's
 // "[+ Columns]", a row per column of `EventLogVM.columns`: a check to show or
-// hide it, and a move left / right.
-.eventLog-columns-button
-  margin-left: auto
+// hide it, and a move left / right.  The filter button is its twin.
+.eventLog-columns-button,
+.eventLog-filter-button
+  flex-shrink: 0
   white-space: nowrap
-  font-size: 0.75em
-  padding: 0.125em 0.5em
-  cursor: pointer
+  display: inline-flex
+  align-items: center
+  justify-content: center
+  gap: 0.125rem
+  // The search field's and the Messages header's text size, 14px (Nikolay,
+  // 2026-12-14: every text in the toolbar one size).  It was 0.75em, 12px.
+  font-size: 0.875rem
+  padding: 0 0.5rem
+
+// DARK THEME: the toolbar's three buttons (Messages, Filter, Columns) have no
+// fill at rest and the dark button fill under the pointer and while open.
+// That is the shared button look now (`control-button`, button.styl), so it
+// has no rule of its own here.
+
+// LIGHT THEME: Filter's and Columns' open menu take the brand tint of every
+// button that is on (D-103, `control-button-active`, button.styl), named here
+// with `!important` because Filter's open outline is itself `!important`
+// (`#category-image.open`, button.styl).  Since D-110 the Messages header
+// takes the same tint from its own sheet (event_log_messages.styl); it kept
+// D-66's 1px brand/600 line until then.
+if COLOR_MODE is defined and COLOR_MODE == "Light"
+  .eventLog .eventLog-toolbar .eventLog-columns-button.open,
+  .eventLog .eventLog-toolbar #category-image.open
+    control-button-active(true)
+
+// The narrow faces: `icons-lg=tab-menu` (the "…") and `icons-lg=plus-sm` (a
+// 16px box with an 8px plus), in the button's text colour.  Hidden while the
+// toolbar has room for the words.
+.eventLog-filter-icon
+  mask-icon(ICON_TAB_MENU, 1rem)
+
+.eventLog-columns-icon
+  mask-icon(ICON_PLUS_SM, 1rem)
+
+.eventLog-toolbar .eventLog-filter-icon,
+.eventLog-toolbar .eventLog-columns-icon
+  display: none
+
+// 27rem: below it the two words (14px since 2026-12-14) would leave Find
+// event less than 8rem, with the Messages header (~8.5rem) in the row.  (Written out: Stylus does
+// not substitute variables inside `@container`; 1.625rem is
+// CONTROL_HEIGHT_MD.)
+@container eventlog-toolbar (max-width: 27rem)
+  .eventLog-toolbar .eventLog-toolbar-label
+    display: none
+
+  .eventLog-toolbar .eventLog-filter-icon,
+  .eventLog-toolbar .eventLog-columns-icon
+    display: inline-block
+
+  .eventLog-toolbar .eventLog-filter-button,
+  .eventLog-toolbar .eventLog-columns-button
+    // D-90: square at the panel control height.
+    width: CONTROL_HEIGHT_MD
+    min-width: CONTROL_HEIGHT_MD
+    padding: 0
+
+// 22rem: the Messages header keeps its chevron and count; its word goes, the
+// name stays in its tooltip and accessible name.
+@container eventlog-toolbar (max-width: 22rem)
+  .eventLog-toolbar .event-log-messages-title
+    display: none
 
 // The menu is every other dropdown (Nikolay, 2026-10-20): the shared surface
 // (`dropdown-surface()`, shared_widgets.styl — the Requests pickers' menu), its
@@ -743,21 +959,19 @@ label
   dropdown-surface()
   position: absolute
   // Right edge on the button's right edge, and DROPDOWN_TRIGGER_GAP (6px)
-  // below it: the toolbar's 8px top inset + the 26px button + 6px.
+  // below it.  Placed in the toolbar (`.eventLog-toolbar`, position: relative):
+  // the 26px button + 6px from the toolbar's top.
   right: 0.5rem
-  top: 2.5rem
+  top: CONTROL_HEIGHT_MD + DROPDOWN_TRIGGER_GAP
   z-index: 20
   min-width: 12rem
-  // The dropdown row's text size (D-26), and a whole-pixel 4px inset.
+  // The dropdown row's text size (D-26), and the menus' 4px inset (D-51).
   font-size: 0.875rem
-  padding: 0.25rem
+  padding: DROPDOWN_INSET
   .eventLog-column-option
     // The title takes the room; the drag handle sits at the row's end.
     .eventLog-column-title
       flex: 1
-    .eventLog-column-check,
-    .eventLog-column-title
-      cursor: pointer
     // The icon slot is 1em of the 12px menu; the checkbox is 16px.  Let the
     // slot fit it.
     .eventLog-column-check
@@ -772,8 +986,7 @@ label
       flex: 0 0 auto
       width: 1rem
       height: 1rem
-      border-radius: 0.125rem
-      cursor: grab
+      border-radius: 0
       // The icon is drawn on a child box: a mask on the handle itself would
       // also cut away its keyboard focus ring.
       &::before
@@ -801,3 +1014,316 @@ html:not([data-focus-mode="mouse"]) .eventLog-column-option:has(> .eventLog-colu
 
 .eventLog-column-check:focus-visible
   outline: none
+
+// ---------------------------------------------------------------------------
+// Boundary marker rows (§5.1): one line per crossing between processes, above
+// the event table.  They had no styles: the arrow, the boundary name and the
+// value ran together ("↓[account-balance]620") and sat on the panel's edge.
+// Now (Nikolay, 2026-12-13), on the panel's 4/8 scale:
+//   - the rows sit 8px in from the panel's edges (D-11), 4px apart;
+//   - arrow, boundary, value are 8px apart on one 24px line;
+//   - the boundary is the same blue tag as the crossing badge in the Value
+//     origin panel (`.marker-boundary-chip`, origin_chain_panel.styl);
+//   - a long value ends in "…" instead of running past the panel.
+// ---------------------------------------------------------------------------
+.event-log-marker-rows
+  display: flex
+  flex-direction: column
+  gap: 0.25rem
+  padding: PANEL_INSET PANEL_INSET 0
+
+  &:empty
+    display: none
+
+.marker-row
+  display: flex
+  align-items: center
+  gap: 0.5rem
+  min-width: 0
+  min-height: 1.5rem
+  font-family: FONT_UI
+  font-size: 0.875rem
+  line-height: 1.25rem
+  color: colors-ui-text-primary-body
+
+// The direction: sent / received, two Design System icons
+// (arrows-bend-up-right1 / arrows-bend-down-left2), painted as a mask in the
+// caption colour.  A fixed 16px slot, so the tags line up whichever way the
+// row points.  An unknown direction keeps its "?" glyph.
+.marker-direction-icon
+  flex: 0 0 1rem
+  text-align: center
+  color: colors-ui-text-primary-caption
+
+.marker-direction-send .marker-direction-icon
+  mask-icon(ICON_SEND)
+
+.marker-direction-recv .marker-direction-icon
+  mask-icon(ICON_RECEIVE)
+
+.marker-boundary-chip-wrapper
+  position: relative
+  display: inline-flex
+  align-items: center
+  flex: 0 0 auto
+
+// The tag's look is shared (origin_chain_panel.styl); here it is a button:
+// a press jumps to the other side of the boundary.
+.marker-boundary-chip
+  flex: 0 0 auto
+  cursor: pointer
+
+  &:hover
+    background-color: colors-ui-surface-alert-information-subtle
+
+  &:focus-visible
+    outline: 0.09375rem solid colors-ui-border-focus
+    outline-offset: 0.0625rem
+
+// Native 1-to-many multicast peer picker dropdown (reuses `dropdown-surface()`
+// and `.ct-menu-item` per D-26/D-29/D-30; zero left-bracket borders).
+.marker-counterpart-menu
+  dropdown-surface()
+  position: absolute
+  top: "calc(100% + %s)" % DROPDOWN_TRIGGER_GAP
+  left: 0
+  z-index: 20
+  min-width: 12rem
+  max-width: 24rem
+  font-size: 0.875rem
+  padding: 0.25rem
+
+  .marker-counterpart-option
+    justify-content: space-between
+    gap: 0.75rem
+
+    .marker-counterpart-peer
+      flex: 1 1 auto
+      min-width: 0
+
+    .marker-counterpart-meta
+      flex: 0 0 auto
+      font-family: FONT_CODE
+      color: colors-ui-text-primary-body-subtle
+
+.marker-show-value
+  flex: 1 1 auto
+  min-width: 0
+  overflow: hidden
+  text-overflow: ellipsis
+  white-space: nowrap
+
+// Live search input wrapper, clear button, count badge, and Sync Scroll button.
+// The Trace Log's Find field is the same field (D-129).
+.event-log-component,
+.traceLog
+  .ct-chronology-search-wrap
+    display: flex
+    align-items: center
+    flex: 1 1 auto
+    min-width: 0
+    gap: 0.25rem
+
+  .ct-chronology-search-count
+    flex: 0 0 auto
+    align-items: center
+    padding: 0 0.375rem
+    height: 1.25rem
+    border-radius: 999rem
+    background: colors-ui-surface-base-card
+    border: 0.0625rem solid colors-ui-border-secondary
+    color: colors-ui-text-primary-label
+    font-family: FONT_CODE
+    font-size: 0.75rem // D-141: pill text is 12px
+    font-variant-numeric: tabular-nums
+    white-space: nowrap
+
+  .ct-chronology-search-clear
+    appearance: none
+    // 20px, `!important` over the global `button` basis (1.75em), which
+    // with the hidden glyph's font-size 0 shrank the box to its icon.
+    flex: 0 0 CONTROL_HEIGHT_XS !important
+    align-items: center
+    justify-content: center
+    // D-108: an icon button inside the field — the Design System's circled ×
+    // (as on the Agent context chips) in a 20px box, no outline, no fill, grey
+    // at rest and lighter on hover.  It was a raised, outlined circle around a
+    // typed "×", which stays the button's text, set at no size.
+    width: CONTROL_HEIGHT_XS
+    height: CONTROL_HEIGHT_XS
+    padding: 0
+    border: 0
+    border-radius: CONTROL_RADIUS
+    background: transparent
+    font-size: 0
+    line-height: 0
+    button-icon(ICON_DELETE_CIRCLE)
+    inset-icon-color()
+
+  // The toolbar's own 14px words, as Filter and Columns beside it (every text
+  // in the toolbar one size, Nikolay 2026-12-14; D-90 keeps a toolbar's type
+  // size over the 24px button's 12px). It was 11px (Nikolay, 2026-12-21).
+  // D-137: Sync Scroll is the shared checkbox with its words
+  // (`.ct-check-button`, checkmark.styl); on/off is the box, not the brand
+  // tint of a button that is on.
+  .eventLog-sync-scroll-btn
+    font-size: 0.875rem
+    white-space: nowrap
+
+
+// ---------------------------------------------------------------------------
+// D-129: THE TRACE LOG IS THIS TABLE.  The Trace Log lists a tracepoint's
+// stops as the Event Log lists events, so it is drawn the same way, with its
+// own columns (Tick, Location, Function, Locals):
+//   - the toolbar row (D-121) with the same Find field;
+//   - the same headings (`log-table-heading*`, top of this file);
+//   - 26px rows of 16px code, as the Event Log's, Call Trace's and
+//     Variables': the 24px line, then the tick's 2px bar on the row's bottom
+//     edge, 6px under the digits (part72/part74); no line between rows;
+//   - the tick bar is the recording, filled up to the stop, measured as the
+//     Event Log measures its rows (`TraceLogVM.tickPercent`);
+//   - the list hover, the current row in the editor's selection colour;
+//   - the empty message over the list, centred under the headings (D-78);
+//   - the same Rows footer (`log-table-footer`).
+// It had 13px rows with a line under each, white mixed-case headings named
+// "rr-ticks", a bar the same length on every row, and no toolbar or footer.
+// The rules lived in tracepoint.styl, beside the in-editor tracepoint box.
+// ---------------------------------------------------------------------------
+// Tick 80px (the Event Log's is 81), then the place, then the function; the
+// locals take the rest.  In a narrow pane the place and the function give way
+// first, down to 48px each, so the locals keep at least 96px.
+// D-131: and in a pane narrower than those floors (about 270px of table, as a
+// side strip's 219px pane) every floor is also a share of the width -- tick
+// 30%, place 18%, function 18%, locals 34% -- so the four columns always fit
+// and each ends in "…" instead of the locals running past the pane's edge.
+// Wider than that, the shares are larger than the floors and change nothing.
+// (Written out: Stylus would work out `min()` itself and drop the share.)
+TRACE_LOG_COLUMNS = unquote("minmax(min(5rem, 30%), 5rem) minmax(min(3rem, 18%), 10rem) minmax(min(3rem, 18%), 11.25rem) minmax(min(6rem, 34%), 1fr)")
+
+.traceLog
+  display: flex
+  flex-direction: column
+  height: 100%
+  min-height: 0
+  overflow: hidden
+  color: colors-ui-text-primary-body
+  font-family: FONT_UI
+
+  // The Find field takes the toolbar's width, as "Find event" does.
+  .traceLog-search-field
+    flex: 1 1 12rem
+    width: auto
+    min-width: 6rem
+    text-overflow: ellipsis
+
+  > .data-tables-footer
+    log-table-footer()
+
+  .trace-log-table
+    position: relative
+    display: flex
+    flex-direction: column
+    flex: 1 1 auto
+    min-height: 0
+
+  .trace-log-table-header
+    display: grid
+    grid-template-columns: TRACE_LOG_COLUMNS
+    flex: 0 0 auto
+    // 1px on top balances the 1px line under the strip, so the words sit
+    // 5px down the 28px strip, on the Event Log's line.
+    padding: 0.0625rem PANEL_INSET 0
+    color: colors-ui-text-primary-label
+    log-table-heading()
+
+  // A block, so its 18px line is the cell's height and the word sits where
+  // the Event Log's does (5px into the 28px strip); inline, the cell took the
+  // panel's taller line and the words sat 1px lower.
+  .trace-log-column-label
+    display: block
+    log-table-heading-label()
+    // In a narrow pane a heading ends in "…" inside its column, as the
+    // column's text does, instead of running into the next heading.
+    overflow: hidden
+    text-overflow: ellipsis
+
+  // `flex-basis: 0`: the list takes the table's height whatever it holds,
+  // as the Event Log's does.
+  .trace-log-table-body
+    flex: 1 1 0
+    min-height: 0
+    overflow-y: auto
+    overflow-x: hidden
+    font-family: FONT_CODE
+    font-size: 1rem
+    line-height: 1.5rem
+
+  .trace-log-row
+    display: grid
+    grid-template-columns: TRACE_LOG_COLUMNS
+    height: 1.625rem
+    padding: 0 PANEL_INSET
+    align-items: start
+    color: colors-ui-text-primary-body
+
+    // The list hover (LIST_HOVER_BG, D-64), as every panel row.
+    &:not(.selected):hover
+      background: LIST_HOVER_BG
+
+    // The stop you went to, in the colour of the Event Log's current event.
+    &.selected
+      background: colors-editor-surface-select
+
+  .trace-col-rr-ticks,
+  .trace-col-location,
+  .trace-col-function,
+  .trace-col-locals
+    min-width: 0
+    overflow: hidden
+    text-overflow: ellipsis
+    white-space: nowrap
+
+  // The space after each column, as the Event Log's cells keep (12px after
+  // the tick, 10px after the place).
+  .trace-col-rr-ticks
+    padding-right: 0.75rem
+
+  // A row's tick cell: the number on the 24px line, the bar under it.
+  .trace-log-row .trace-col-rr-ticks
+    display: flex
+    flex-direction: column
+
+  .trace-col-location,
+  .trace-col-function
+    padding-right: 0.625rem
+
+  .trace-log-tick
+    line-height: 1.5rem
+    font-variant-numeric: tabular-nums
+    overflow: hidden
+    text-overflow: ellipsis
+
+  .trace-log-tick-track
+    display: block
+    height: 0.125rem
+    background: RR_TICKS_EMPTY_REMAINING_COLOR
+
+    .event-rr-ticks-line
+      display: block
+      height: 100%
+      background: colors-ui-text-primary-active
+
+  // Font, size and colour are every empty panel's (empty_states.styl, D-78);
+  // here it sits over the list, centred under the headings, as the Event
+  // Log's does.
+  .trace-log-empty
+    position: absolute
+    top: 1.75rem
+    bottom: 0
+    left: 0
+    right: 0
+    align-content: center
+    pointer-events: none
+
+    &.hidden
+      display: none

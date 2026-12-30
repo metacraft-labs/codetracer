@@ -85,13 +85,14 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[4]            # .../codetracer
 
 # -- subjects ---------------------------------------------------------------
-MODEL = "src/frontend/headless_app/layout_model.nim"
-WSET = "src/frontend/headless_app/window_set.nim"
+MODEL = "libs/ct-docking-layout/src/ct_docking_layout/layout_model.nim"
+CTPANES = "src/frontend/headless_app/codetracer_panes.nim"
+WSET = "libs/ct-docking-layout/src/ct_docking_layout/window_set.nim"
 APPM = "src/frontend/headless_app/headless_app.nim"
 SHELL = "src/frontend/gpui/app/shell.nim"
 TUIAPP = "src/frontend/tui/app/tui_app.nim"
 
-ALG = "src/frontend/viewmodel/tests/unit/test_layout_algebra.nim"
+ALG = "libs/ct-docking-layout/tests/test_layout_algebra.nim"
 LMOD = "src/frontend/viewmodel/tests/unit/test_layout_model.nim"
 APP = "src/frontend/viewmodel/tests/unit/test_headless_app_entrypoint.nim"
 CROSS = "src/frontend/tui/tests/test_cross_renderer_panes.nim"
@@ -183,18 +184,23 @@ ARMS = [
         "apply works on the caller's tree instead of a copy: every command "
         "now writes through the argument, and undo-by-replay is unsound"),
     Arm("M2", MODEL,
-        "    if tree.isVisible(cmd.activateTarget):\n      return noOp()",
-        "    if tree.isVisible(cmd.activateTarget):\n      return appliedTo(next)",
+        # Re-aimed 2026-11-23: 17f3ccf31 reads the target as `cmd.subjectRef`
+        # (extension panes), bound to `target`.
+        "    if tree.isVisible(target):\n      return noOp()",
+        "    if tree.isVisible(target):\n      return appliedTo(next)",
         C_NOOP,
         "activating a visible tab reports loApplied, so a click on the tab "
         "already showing pushes an undo entry"),
     Arm("M3", MODEL,
+        # Re-aimed 2026-11-23: 17f3ccf31 names the anchor `besideRef`; the
+        # `let destination` line keeps this the first check, not the
+        # re-validation (`destAgain`) further down lcMoveTab.
         "    let destination = parentOf(tree, anchor)\n"
         "    if destination.isNil or destination.kind != lnStack:\n"
-        "      return refusedFor(lpTargetNotAStack, cmd.moveBeside)",
+        "      return refusedFor(lpTargetNotAStack, besideRef)",
         "    let destination = parentOf(tree, anchor)\n"
         "    if destination.isNil or destination.kind != lnStack:\n"
-        "      return refusedFor(lpPaneNotPlaced, cmd.moveBeside)",
+        "      return refusedFor(lpPaneNotPlaced, besideRef)",
         C_NOT_STACK,
         "a move onto a non-stack is still refused, but for the WRONG reason "
         "— the refusal-by-kind claim, not the refusal itself"),
@@ -213,9 +219,11 @@ ARMS = [
         "the stack exemption dropped: a one-tab stack collapses to its tab "
         "and the tab strip a drop was aimed at disappears"),
     Arm("M6", MODEL,
-        "  if allPanes(node).len <= 1:\n    return false\n"
-        "  discard detachPane(node, kind)",
-        "  discard detachPane(node, kind)",
+        # Re-aimed 2026-12-07: the core names panes by id (`detachPane(node,
+        # id)`) and counts every leaf (`paneCount`), not built-in ones only.
+        "  if paneCount(node) <= 1:\n    return false\n"
+        "  discard detachPane(node, id)",
+        "  discard detachPane(node, id)",
         C_RULE3_MODEL,
         "the rule-3 gate deleted from the legacy mutator — the audit's "
         "finding that only the single-tab STACK witness can see this"),
@@ -227,17 +235,19 @@ ARMS = [
         "rule 4 switched off: removing a neighbour changes the container's "
         "total, so saved weights stop meaning the same fraction"),
     Arm("M8", MODEL,
-        "  result = apply(h.value, cmd)\n  if result.kind != loApplied:\n"
+        # Re-aimed 2026-12-07: the history applies under its vocabulary.
+        "  result = apply(h.value, cmd, h.vocab)\n  if result.kind != loApplied:\n"
         "    return",
-        "  result = apply(h.value, cmd)\n  if result.kind == loRefused:\n"
+        "  result = apply(h.value, cmd, h.vocab)\n  if result.kind == loRefused:\n"
         "    return",
         C_UNDO_ONLY,
         "a no-op enters the undo log: the next undo shows the same screen"),
     Arm("M9", MODEL,
-        "    if layout.tree.contains(d.pane):\n"
-        "      result.add(LayoutProblem(kind: lpPaneBothPlacedAndDocked,",
+        # Re-aimed 2026-12-07: the docked entry is checked by its id.
+        "    if layout.tree.contains(d.id):\n"
+        "      result.add(problem(lpPaneBothPlacedAndDocked))",
         "    if false:\n"
-        "      result.add(LayoutProblem(kind: lpPaneBothPlacedAndDocked,",
+        "      result.add(problem(lpPaneBothPlacedAndDocked))",
         C_BOTH,
         "validate no longer sees a pane in the tree and on a strip at once"),
     Arm("M10", MODEL,
@@ -247,7 +257,10 @@ ARMS = [
         "    if false:",
         C_OWNED,
         "the owned-but-nowhere check becomes vacuous for every owned set"),
-    Arm("M11", MODEL,
+    Arm("M11", CTPANES,
+        # Re-aimed 2026-12-07: `validate(Layout, set[PaneKind])` is
+        # CodeTracer's (the core's takes a vocabulary and an id set); the
+        # unqualified call the suite refuses resolves to it.
         "proc validate*(layout: Layout; owned: set[PaneKind]): seq[LayoutProblem] =",
         "proc validate*(layout: Layout; owned: set[PaneKind] = {}): seq[LayoutProblem] =",
         C_NO_DEFAULT,
@@ -290,8 +303,9 @@ ARMS = [
         "merging onto a bare pane drops the moved pane on the floor — a pane "
         "the matrix's conservation law must find missing"),
     Arm("M18", MODEL,
-        "      return refusedFor(lpStackChildNotPane, cmd.mergedPane)",
-        "      return refusedFor(lpDuplicatePane, cmd.mergedPane)",
+        # Re-aimed 2026-11-23: 17f3ccf31 names the pane `merging`.
+        "      return refusedFor(lpStackChildNotPane, merging)",
+        "      return refusedFor(lpDuplicatePane, merging)",
         C_WHOLE,
         "the whole-region drag is still refused but under a kind that "
         "describes a different defect"),
@@ -325,8 +339,9 @@ ARMS = [
         "a window's own single-child row is reported as a cross-window "
         "duplicate again"),
     Arm("W4", WSET,
-        "        kind: wpLayoutInvalid, window: none(WindowId), pane: some(p),",
-        "        kind: wpUnknownWindow, window: none(WindowId), pane: some(p),",
+        # Re-aimed 2026-12-07: the problem names the pane by id.
+        "        kind: wpLayoutInvalid, window: none(WindowId), id: some(p),",
+        "        kind: wpUnknownWindow, window: none(WindowId), id: some(p),",
         C_WIN_OWNED,
         "an owned pane found in no window is reported as an unknown window id"),
     # --- the session slot ---------------------------------------------------
@@ -374,8 +389,8 @@ ARMS = [
         "LayoutNode — a window's docked pane vanishes from the session"),
     # --- the terminal -------------------------------------------------------
     Arm("U1", TUIAPP,
-        "      profileLayoutValue(selected)\n    else: active.layout\n",
-        "      profileLayoutValue(selected)\n"
+        "      layoutValueForMode(product, selected)\n    else: active.layout\n",
+        "      layoutValueForMode(product, selected)\n"
         "    else: initLayout(active.layout.tree)\n",
         C_SHELL_SYNC,
         "the terminal binding is seeded from the session's TREE, as it was "
@@ -453,7 +468,7 @@ def run_one(path: str) -> RunResult:
             ["nim", "c", "-r", *suite_flags(path), "--nimcache:" + nimcache,
              "-o:" + binary, path],
             cwd=ROOT, capture_output=True, text=True, timeout=SUITE_TIMEOUT,
-            encoding="utf-8", errors="replace",
+            encoding="utf-8", errors="replace", env=SUITE_ENV.get(path),
         )
     except subprocess.TimeoutExpired:
         res.hung = True
@@ -600,6 +615,24 @@ def check_control_hashes() -> bool:
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5] / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
+from harness_guard import shim_suite_envs  # noqa: E402
+
+# The suites that load isonim-gpui's shim IN THE TEST PROCESS, by the lane
+# that owns each. They run with that lane's run library path
+# (`test_lane_run_library_path`), and a shim that is not built is a refusal,
+# not a run that could not start (`ci/lib/harness_guard.py`).
+SHIM_SUITES = {CROSS: "tui"}
+SUITE_ENV = {}
+
+
+def prepare_suite_env():
+    envs, why = shim_suite_envs(SHIM_SUITES, root=ROOT)
+    if envs is None:
+        print(f"REFUSING TO RUN: {why}")
+        return False
+    SUITE_ENV.update(envs)
+    return True
 
 
 def main() -> int:
@@ -608,6 +641,9 @@ def main() -> int:
     refused = refuse_undeclared_arms(sys.argv[1:], globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     only = None
     for arg in sys.argv[1:]:
         if arg == "--needle-scan":
@@ -630,6 +666,8 @@ def main() -> int:
     if not check_control_hashes():
         print("REFUSING TO RUN: a control digest moved or is absent (§32)")
         return 1
+    if not prepare_suite_env():
+        return 2
 
     baseline = {p: digest(p) for p in TOUCHED}
     install_restore_on_signal()
@@ -656,6 +694,7 @@ def main() -> int:
     killed = 0
     global _ACTIVE
     for arm in wanted:
+        run_log_tag(arm)
         original = read_source(arm.path)
         if original.count(arm.find) != 1:
             print(f"{arm.id:<4} HARNESS-FAILURE      needle is not unique")

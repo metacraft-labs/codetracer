@@ -23,6 +23,7 @@
 ## user keymap is a real file the binary reads.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import ../../tui/tests/fixtures/fixture_provider
 import std/[json, os, osproc, streams, strtabs, strutils, tempfiles, unittest]
 import ./gpui_child_env
@@ -73,7 +74,7 @@ proc windowPlan(ops: string; keybindings = ""; trace: var string): JsonNode =
                "--window-ops=" & ops, calc]
   let errFile = genTempPath("plat68-gpui-keys-", ".err")
   let p = startProcess("/bin/sh",
-    args = @["-c", "exec timeout 120 \"$0\" \"$@\" 2>" & quoteShell(errFile),
+    args = @["-c", gpuiRunScript("2>" & quoteShell(errFile)),
              bin] & args, env = env, options = {})
   let output = p.outputStream.readAll()
   let rc = p.waitForExit()
@@ -82,7 +83,7 @@ proc windowPlan(ops: string; keybindings = ""; trace: var string): JsonNode =
   removeFile(errFile)
   removeDir(state)
   if rc != 0:
-    checkpoint("codetracer-gpui exited " & $rc & ": " & trace)
+    checkpoint("codetracer-gpui " & gpuiExitText(rc) & ": " & trace)
     raise newException(IOError, "the window plan run failed (" & ops & ")")
   parseJson(output)
 
@@ -494,6 +495,5 @@ suite "PLAT-68 GPUI: the program menu from the keyboard (CUA-Keymap.md §3.8)":
     ck t.lines("operation ") == @["operation menu.open"]
     ck plan.values("data-ct-menu-item").len > 0
 
-suite "PLAT-68 GPUI: assertion count":
-  test "the declared count was reached":
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "the declared count was reached":
+  check countedAssertions == ExpectedAssertions

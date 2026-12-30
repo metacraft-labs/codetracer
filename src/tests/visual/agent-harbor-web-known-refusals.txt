@@ -1,0 +1,21 @@
+# Agent Harbor web captures the render check's judge refuses today, for a
+# reason unrelated to the views a re-take records. Read by the web re-take's
+# `--known-refusals` option through tools/visual-review/known-refusals.mjs,
+# which explains the rules:
+# each line is `<capture id> :: <text>`, every failure the judge reports for
+# that capture must contain <text>, and an entry whose capture the judge
+# passes again fails the re-take until it is removed here.
+#
+# The light theme's surface tokens put the initiative lines' pies and the +N
+# chip's pie on fills that are none of the grounds their contrast is checked
+# against, so those stories' play checks fail in the light theme. Remove
+# these entries when the light theme's pie grounds and fills agree again.
+agent-harbor-control-center-laptop-light :: is none of the pie's grounds
+agent-harbor-initiative-tabs-overflow-menu-over-panel-laptop-light :: is none of the pie's grounds
+agent-harbor-initiatives-laptop-light :: is none of the pie's grounds
+agent-harbor-initiatives-long-names-laptop-light :: is none of the pie's grounds
+agent-harbor-initiatives-overflow-laptop-light :: is none of the pie's grounds
+agent-harbor-initiatives-real-plans-laptop-light :: is none of the pie's grounds
+agent-harbor-initiatives-selected-laptop-light :: is none of the pie's grounds
+agent-harbor-session-tabs-active-overflowed-laptop-light :: is none of the pie's grounds
+agent-harbor-session-tabs-menu-over-panel-laptop-light :: is none of the pie's grounds

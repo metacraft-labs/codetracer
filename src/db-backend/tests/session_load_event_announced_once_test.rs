@@ -85,10 +85,11 @@ fn a_launch_announces_its_session_exactly_once() {
     });
 
     let mut client = DapClient::default();
+    let launch = json!({ "traceFolder": trace_folder, "hostSourceReads": true });
     for request in [
         client.request("initialize", json!({})),
         client.request("configurationDone", json!({})),
-        client.request("launch", json!({ "traceFolder": trace_folder })),
+        client.request("launch", launch),
     ] {
         writer.send(&request).expect("send DAP request");
     }

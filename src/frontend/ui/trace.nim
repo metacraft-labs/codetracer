@@ -12,12 +12,25 @@ import
 # ---------------------------------------------------------------------------
 import std/json
 from ../viewmodel/backend/backend_service import BackendService, BackendFuture
-from ./editor_points import gutterMarkFor, EditorMark, emNone, emBreakpoint,
+from ./editor_points import gutterMarkFor, breakpointsInFile, EditorMark, emNone, emBreakpoint,
+  emBreakpointTracepoint,
   emBreakpointDisabled, emTracepoint
 import ./presented_value
+import ./trace_table_cells
+from ./plugin_hooks import pluginEditorMarks, PluginEditorMark
+import ./editor_surface
+import ../view_vocabulary/editor_replay_classes
+import ./editor_options
+from ../view_vocabulary/markdown_text import markdownText
+import ../viewmodel/input/element_operations
+from ../lib/monaco_appearance import editorGutterLineHtml
 import ../viewmodel/store/replay_data_store
+from ../viewmodel/store/types as store_types import TracepointSweepSpec,
+  TracepointSweepHit
+import ../viewmodel/sdk/tracepoints
 from ../viewmodel/viewmodels/timeline_vm import
   TimelineVM, createTimelineVM
+from ./mode_layouts import isEditingMode
 from isonim/web/dom_api import nil
 
 # Module-level TimelineVM instance. Created once and fed data whenever
@@ -94,6 +107,89 @@ proc ownPaneStore(self: TraceComponent): ReplayDataStore =
   let vm = ownPaneVM(self, timelineVMInstance, timelineVM)
   if vm.isNil: nil else: vm.store
 
+# ---------------------------------------------------------------------------
+# The tracepoint's row of the Breakpoints & Tracepoints pane (codetracer#886)
+#
+# The pane draws its tab's `store.pointList.rows` (`PointListVM.points`). A
+# tracepoint this editor holds is one of those rows from the moment its editor
+# opens under a line, run or not (`sdk/tracepoints.declareTracepoint`). A run's
+# answer annotates the rows (`applyTracepointResults`), disabling flips the
+# row's enabled flag, and closing removes it. The store is the tab's own
+# (`ownPaneStore`), the one its point-list pane and its debugger service's
+# breakpoints share (`ui_js.configureSessionMiddleware`).
+# ---------------------------------------------------------------------------
+
+proc sweptHits(stops: seq[Stop]): seq[TracepointSweepHit] =
+  ## A `ct/tracepoint-results` answer's stops, as the store holds a sweep's
+  ## hits. The locals are not carried: the results grid reads them from the
+  ## legacy session, and the point list needs only where and how often.
+  for stop in stops:
+    if stop.isNil:
+      continue
+    result.add TracepointSweepHit(
+      tracepointId: stop.tracepointId,
+      rrTicks: uint64(max(0, stop.rrTicks)),
+      path: $stop.path,
+      line: stop.line,
+      errorMessage: $stop.errorMessage)
+
+proc sweepSpecs(tracepoints: seq[Tracepoint]): seq[TracepointSweepSpec] =
+  ## The tracepoints a run sent (`TraceSession.tracepoints`), as the store
+  ## matches an answer's hits back to them: by the id the engine echoes.
+  for tp in tracepoints:
+    if tp.isNil:
+      continue
+    result.add TracepointSweepSpec(tracepointId: tp.tracepointId,
+                                   path: $tp.name, line: tp.line,
+                                   expression: $tp.expression)
+
+proc declarePointRow(self: TraceComponent; expression: cstring) =
+  ## Hold this tracepoint as a row of its tab's point list, with `expression`
+  ## and its enabled state. The hits its last run reported let the store find
+  ## a row that run moved (`sdk/tracepoints.heldTracepointLocation`).
+  let store = self.ownPaneStore()
+  if store.isNil or self.tracepoint.isNil:
+    return
+  store.declareTracepoint($self.name, self.line, $expression,
+                          enabled = not self.isDisabled,
+                          swept = sweptHits(self.tracepoint.results))
+
+var lastPointListAnswer: TracepointResultsAggregate
+  ## The last `ct/tracepoint-results` answer written into a point list. Every
+  ## TraceComponent subscribes to the answer and receives the SAME object, but
+  ## the answer is the whole sweep's: it is written once, with every
+  ## tracepoint the run sent. A second write of it would not be a no-op when
+  ## the sweep moved a row (the second pass would find no row at the line it
+  ## sent and add one).
+
+proc ownTraceSession(self: TraceComponent; sessionId: int): TraceSession =
+  ## The run `sessionId` of the tab that holds `self`, or nil. A run is kept
+  ## in the trace service of the tab it was started in (`runTracepoints`), and
+  ## an answer can arrive after another tab was brought to the front, so the
+  ## shown tab's `data.services` may hold a different run under the same id.
+  let owner = data.sessionOfComponent(self)
+  let services =
+    if owner.isNil or owner.services.isNil: data.services else: owner.services
+  if services.isNil or services.trace.isNil or sessionId < 0 or
+     sessionId >= services.trace.traceSessions.len:
+    return nil
+  services.trace.traceSessions[sessionId]
+
+proc applySweepToPointList(self: TraceComponent;
+                           response: TracepointResultsAggregate) =
+  ## Write one sweep's answer into the tab's point list, once per answer.
+  ## The specs are the run's own: the tracepoints of the tab whose store is
+  ## written, never another tab's.
+  if response == lastPointListAnswer:
+    return
+  lastPointListAnswer = response
+  let store = self.ownPaneStore()
+  let session = self.ownTraceSession(response.sessionId)
+  if store.isNil or session.isNil:
+    return
+  store.applyTracepointResults(sweepSpecs(session.tracepoints),
+                               sweptHits(response.results))
+
 proc syncTimelineDebuggerPosition(store: ReplayDataStore;
                                   rrTicks: int, path: cstring, line: int;
                                   sourceGeneration: int = 0;
@@ -123,15 +219,25 @@ let
   NO_RESULTS_MESSAGE: cstring = "No results. Line was not reached (or errors while evaluating logs)."
 
 const
-  TRACE_EDITOR_EXTRA_HEIGHT_PX = 20
-  TRACE_VIEWZONE_EXTRA_HEIGHT_PX = 16
+  TRACE_EDITOR_EXTRA_HEIGHT_PX = 6
+  TRACE_VIEWZONE_EXTRA_HEIGHT_PX = 8
   TRACE_COLLAPSED_RESULTS_EXTRA_PX = 15
   TRACE_MIN_RESULTS_HEIGHT_PX = 36
   TRACE_MENU_MIN_HEIGHT_PX = 36
-  TRACE_FOOTER_MIN_HEIGHT_PX = 18
+  TRACE_FOOTER_MIN_HEIGHT_PX = 32
   TRACE_RESULTS_VISIBLE_ROWS = 10
 
-proc getCurrentMonacoTheme(editor: MonacoEditor): cstring {.importjs:"#._themeService._theme.themeName".}
+proc traceInEditState(editorUI: EditorViewComponent): bool =
+  not editorUI.isNil and not editorUI.data.isNil and not editorUI.data.ui.isNil and
+    (isEditingMode(editorUI.data.ui.mode) or not editorUI.data.ui.readOnly)
+
+proc hideTraceViewZoneForEditMode*(self: TraceComponent)
+proc restoreTraceViewZoneAfterEditMode*(self: TraceComponent)
+
+proc getCurrentMonacoTheme(editor: MonacoEditor): cstring {.importjs:
+  "((e) => (e && e._themeService && e._themeService._theme && e._themeService._theme.themeName) || '')(#)".}
+  ## The theme a Monaco editor wears; "" for the shared editor, which has no
+  ## theme service (the page's configured theme is used then).
 proc toggleTrace*(editorUI: EditorViewComponent, name: cstring, line: int)
 proc closeTrace*(self: TraceComponent)
 proc resizeTraceHandler*(self: TraceComponent)
@@ -211,14 +317,35 @@ proc layoutMonacoViewZone(editor: MonacoEditor, zoneId: int) {.importjs: """
 
 
 
+proc usesExpandedTraceResults(self: TraceComponent): bool
+
 proc calcTraceWidth(self: TraceComponent) =
   let editor = self.editorUI.monacoEditor
   let editorLayout = editor.config.layoutInfo
   let editorWidth = editorLayout.width
-  let contentLeft = editorLayout.contentLeft
   let minimapWidth = editorLayout.minimapWidth
+  # Always span the full editor width (x=0 to right edge before scrollbar) in
+  # both pre-run and post-run states so pressing Ctrl+Enter never jumps the
+  # tracepoint editor horizontally and the tracepoint gutter stays pixel-aligned
+  # with the main editor gutter.
+  self.traceWidth = max(200, editorWidth - minimapWidth - 10)
 
-  self.traceWidth = editorWidth - minimapWidth - contentLeft - 8
+proc syncTraceFullWidthAttr(self: TraceComponent): bool {.discardable.} =
+  ## Keep `data-ct-full-width="1"` on the tracepoint view zone and
+  ## `.trace-full-width` on `.trace-main` in both pre-run and post-run states.
+  result = false
+  if not self.viewZone.isNil and not self.viewZone.domNode.isNil:
+    let zoneNode = cast[Element](self.viewZone.domNode)
+    let curAttr = zoneNode.getAttribute(cstring"data-ct-full-width")
+    let isFull = not curAttr.isNil and curAttr == cstring"1"
+    if not isFull:
+      zoneNode.setAttribute(cstring"data-ct-full-width", cstring"1")
+      result = true
+  let traceRoot = document.getElementById(cstring(fmt"trace-{self.id}"))
+  if not traceRoot.isNil:
+    let mainEl = cast[Element](traceRoot.findNodeInElement(cstring".trace-main"))
+    if not mainEl.isNil:
+      mainEl.classList.add(cstring"trace-full-width")
 
 proc traceMeasuredNodeHeight(node: Node): int =
   if node.isNil:
@@ -246,7 +373,8 @@ proc collapsedTraceResultsHeight(self: TraceComponent): int =
   max(self.traceEditorLineHeight() + TRACE_COLLAPSED_RESULTS_EXTRA_PX, TRACE_MIN_RESULTS_HEIGHT_PX)
 
 proc expandedTraceResultsHeight(self: TraceComponent): int =
-  max(self.traceEditorLineHeight() * TRACE_RESULTS_VISIBLE_ROWS, self.collapsedTraceResultsHeight())
+  let rowH = max(self.traceEditorLineHeight(), 24)
+  max(rowH * TRACE_RESULTS_VISIBLE_ROWS, self.collapsedTraceResultsHeight())
 
 proc traceMenuHeight(self: TraceComponent): int =
   let traceMain = document.getElementById(cstring(fmt"trace-{self.id}"))
@@ -313,10 +441,13 @@ proc applyTraceDomLayout(self: TraceComponent) =
   if traceMain.isNil:
     return
 
+  let fullChanged = self.syncTraceFullWidthAttr()
   if not self.editorUI.isNil and not self.editorUI.monacoEditor.isNil:
     self.editorUI.monacoEditor.config = getConfiguration(self.editorUI.monacoEditor)
     self.calcTraceWidth()
     traceMain.style.width = cstring(fmt"{self.traceWidth}px")
+    if fullChanged and not self.viewZone.isNil and self.zoneId != 0:
+      layoutMonacoViewZone(self.editorUI.monacoEditor, self.zoneId)
 
   let editorTextarea = jq(cstring(fmt"#trace-{self.id} .editor-textarea"))
   if not editorTextarea.isNil:
@@ -379,6 +510,33 @@ proc doRefreshTraceTableLayout(data: TraceLayoutData) {.cdecl.} =
   if not data.self.isNil:
     data.self.refreshTraceTableLayout()
 
+proc applyTraceRowTooltips(self: TraceComponent) =
+  ## Stamp full hover tooltips (including 64-digit BN254 hex for Noir `Field`
+  ## witnesses) onto rendered `.trace-values` cells in the inline table.
+  let rows = document.querySelectorAll(cstring(fmt"#trace-table-{self.id} tbody tr"))
+  if rows.len == 0:
+    return
+  for idx in 0 ..< rows.len:
+    let tr = rows[idx]
+    let cells = tr.querySelectorAll(cstring".trace-values")
+    if cells.len == 0:
+      continue
+    let cell = cells[0]
+    var parts: seq[string] = @[]
+    if idx < self.locals.len:
+      for (name, val) in self.locals[idx]:
+        let tip = valueHoverTooltip(val)
+        if tip.len > 0:
+          parts.add($name & "=" & tip)
+        else:
+          parts.add($name & "=" & tracepointValue(val).root.text)
+    if parts.len > 0:
+      cell.setAttribute(cstring"title", cstring(parts.join("  ")))
+    else:
+      let text = cell.textContent
+      if not text.isNil and text.len > 0:
+        cell.setAttribute(cstring"title", text)
+
 method onUpdatedTable*(self: TraceComponent, response: CtUpdatedTableResponseBody) {.async.} =
   # The DataTable that issued this request may have been torn down while the
   # response was in flight (`releaseDataTable` nils the callback, #566).
@@ -394,6 +552,7 @@ method onUpdatedTable*(self: TraceComponent, response: CtUpdatedTableResponseBod
     self.dataTable.rowsCount = response.tableUpdate.data.recordsTotal
     self.dataTable.updateTableRows()
     self.dataTable.updateTableFooter()
+    self.applyTraceRowTooltips()
     self.redraw()
 
 proc findTracepoint(self: TraceComponent, session: TraceSession, id: int): Tracepoint =
@@ -518,6 +677,7 @@ proc runTracepoints*(data: Data) {.exportc.} =
       trace.indexInSession = i
 
       trace.tracepoint.expression = code
+      trace.declarePointRow(code)
       trace.tracepoint.lastRender = 0
       trace.tracepoint.isChanged = trace.isChanged
       trace.tracepoint.results = @[]
@@ -565,7 +725,8 @@ proc runTracepoints*(data: Data) {.exportc.} =
     id: data.services.trace.traceSessions.len))
   data.pointList.lastTracepoint = 0
   data.pointList.redrawTracepoints = true
-  traceResultsChanged()
+  # Wait for the backend sweep (`onUpdatedTrace` / `onTracepointResultsAggregate`)
+  # before reloading the Event Log so we never race ahead of tracepoint registration.
   data.dapApi.sendCtRequest(
     CtRunTracepoints,
     RunTracepointsArg(
@@ -605,6 +766,10 @@ method onUpdatedTrace*(traceComponent: TraceComponent, response: TraceUpdate) {.
             traceComponent.dataTable.endRow != traceComponent.dataTable.rowsCount:
           traceComponent.dataTable.context.ajax.reload(nil, false)
 
+    if response.firstUpdate:
+      # Sweep results are registered in the backend EventDb; refresh Event Log.
+      traceResultsChanged()
+
     # let duration = timeInMs - tracepointStart
 
 method onTracepointResultsAggregate*(
@@ -616,6 +781,7 @@ method onTracepointResultsAggregate*(
 
   let session = data.services.trace.traceSessions[response.sessionId]
   session.results[response.sessionId] = response.results
+  traceComponent.applySweepToPointList(response)
   traceResultsChanged()
 
   if traceComponent.tracepoint.isNil:
@@ -724,9 +890,15 @@ proc registerTraceTableEvents(self: TraceComponent) {.importjs: """
       }
     });
 
-    table.off("contextmenu", "tr");
-    table.on("contextmenu", "tr", function(event) {
-      handleTraceTableContextMenu(self, event);
+    // A row's right press is the pointer row `context-menu.open`, which opens
+    // the menu the table carries (`dom_pointer.setPressMenu`'s convention):
+    // the row is the press's target.
+    table.each(function() {
+      this.__ctPressMenu = function(event) {
+        handleTraceTableContextMenu(self, event);
+        return true;
+      };
+      this.setAttribute("data-ct-press-menu", "");
     });
   })(#);
 """.}
@@ -743,25 +915,18 @@ proc renderTableResults(
 
     if not element.isNil and element.toJs.length.to(int) > 0:
       # traceSession.tracepoints[self.indexInSession].lastRender += results.len
-      var columns = @[
-        js{
-          className: cstring"direct-location-rr-ticks",
-          data: cstring"directLocationRRTicks",
-        },
-        js{
-          className: cstring"trace-values",
-          data: cstring"content",
-        }
-      ]
+      # Every column renders its recorded text escaped (`trace_table_cells`).
+      let columns = traceTableColumns()
 
       self.dataTable.context = element.DataTable(
         js{
           serverSide: true,
           deferRender: true,
           scrollY: 150,
+          scrollX: true,
+          autoWidth: false,
           scrollCollapse: true,
           processing: true,
-          fixedColumns: true,
           info: false,
           lengthChange: false,
           search: false,
@@ -872,6 +1037,7 @@ proc showErrorMessage(self: TraceComponent, tracepointError: cstring) =
 method onTracepointLocals*(self: TraceComponent, response: TraceValues) {.async.} =
   if self.tracepoint.tracepointId == response.id:
     self.locals = response.locals
+    self.applyTraceRowTooltips()
 
 method refreshTrace*(self: TraceComponent) =
   if self.isDisabled:
@@ -1062,57 +1228,138 @@ proc gutterTestLinesFor*(path: cstring): seq[int] =
 proc gutterHasTest(path: cstring; line: int): bool =
   line in gutterTestLinesFor(path)
 
+proc ensurePluginGlyphClass(glyph: string): cstring =
+  ## A glyph-margin class drawing `glyph` (a plugin marker's), its rule added
+  ## to the document once: Monaco takes a class, not the glyph itself.
+  var hex = ""
+  for c in glyph: hex.add toHex(ord(c), 2)
+  result = cstring("ct-plugin-glyph-" & hex)
+  let name = result
+  let content = cstring(glyph.replace("\\", "\\\\").replace("\"", "\\\""))
+  {.emit: """
+  if (!document.getElementById('ct-plugin-glyph-style')) {
+    var st = document.createElement('style');
+    st.id = 'ct-plugin-glyph-style';
+    document.head.appendChild(st);
+  }
+  var sheet = document.getElementById('ct-plugin-glyph-style').sheet;
+  var sel = '.' + `name` + '::before';
+  var have = false;
+  for (var i = 0; i < sheet.cssRules.length; i++) {
+    if (sheet.cssRules[i].selectorText === sel) { have = true; break; }
+  }
+  if (!have) {
+    sheet.insertRule(sel + ' { content: "' + `content` + '"; }', sheet.cssRules.length);
+  }
+  """.}
+
+proc updateGlyphMarks*(self: EditorViewComponent) =
+  ## The glyph column (Editor-Pane.md MC.5): each line's mark, one per line, as
+  ## Monaco glyph-margin decorations, from the session store (`gutterMarkFor`,
+  ## the one the terminal and GPUI draw), and the hover hint on an unmarked
+  ## line. Tracepoints come from the editor's own traces, which the store's
+  ## rows do not hold until a sweep.
+  let editorInstance = self.monacoEditor
+  if editorInstance.isNil or editorInstance.getModel().isNil:
+    return
+  let firstLine = if self.isExpansion: self.tabInfo.location.expansionFirstLine else: 1
+  var decorations: seq[DeltaDecoration] = @[]
+  var seen: seq[int] = @[]
+  let held = breakpointsInFile($self.path)
+  proc mark(realLine: int) =
+    if realLine in seen:
+      return
+    seen.add realLine
+    let line = realLine - firstLine + 1
+    let traced = self.traces.hasKey(realLine)
+    let class = glyphMarginClassOf(gutterMarkFor($self.path, realLine), traced)
+    if class.len > 0:
+      # A breakpoint with a condition says so, in the mark and on hover
+      # (Breakpoints-And-Tracepoints.md § Conditional breakpoints).
+      var condition = ""
+      for sp in held:
+        if sp.line == realLine and sp.condition.len > 0:
+          condition = sp.condition
+      let glyph = conditionalGlyphClass(class, condition)
+      if glyph != class:
+        decorations.add(DeltaDecoration(
+          `range`: newMonacoRange(line, 1, line, 1),
+          options: js{
+            glyphMarginClassName: cstring(glyph),
+            glyphMarginHoverMessage: js{value: cstring(markdownText(conditionHover(condition)))},
+            stickiness: 1}))
+      else:
+        decorations.add(DeltaDecoration(
+          `range`: newMonacoRange(line, 1, line, 1),
+          options: js{glyphMarginClassName: cstring(class), stickiness: 1}))
+  for sp in held:
+    mark(sp.line)
+  # A `JsAssoc[int, _]`'s keys come back as JavaScript strings.
+  for key, _ in self.traces:
+    mark(parseJSInt(cast[cstring](key)))
+  # §11.4.4: THE PLUGINS' MARKS. A marker is a glyph in the glyph margin,
+  # never over a breakpoint or tracepoint (a line already marked keeps its
+  # mark); a decoration is drawn after the line's code. Read from what the
+  # plugins pushed (`plugin_panes`), never by running plugin code.
+  if not pluginEditorMarks.isNil:
+    # Only the lines this editor's model has: an expansion editor shows one
+    # function's lines of the file, and Monaco throws on a line past its
+    # model's end — inside the effect that draws a stop, which then stopped
+    # drawing (and the session stopped settling) at every later stop.
+    let lineCount = editorInstance.getModel().getLineCount()
+    for markItem in pluginEditorMarks($self.path):
+      # A copy: the iterator yields `lent`, and the `js{...}` decoration
+      # below captures `m`, which a `lent` cannot be (the Nix toolchain's
+      # Nim 2.2 refuses it).
+      let m = markItem
+      let line = m.line - firstLine + 1
+      if line < 1 or line > lineCount: continue
+      if m.marker:
+        if m.line in seen or m.glyph.len == 0: continue
+        seen.add m.line
+        decorations.add(DeltaDecoration(
+          `range`: newMonacoRange(line, 1, line, 1),
+          options: js{
+            glyphMarginClassName: cstring"ct-plugin-marker " &
+                                  ensurePluginGlyphClass(m.glyph),
+            glyphMarginHoverMessage: js{value: cstring(markdownText(m.plugin & ": " & m.text))},
+            stickiness: 1}))
+      else:
+        let endColumn = self.monacoEditor.getModel().getLineMaxColumn(line)
+        decorations.add(DeltaDecoration(
+          `range`: newMonacoRange(line, endColumn, line, endColumn),
+          options: js{
+            showIfCollapsed: true,
+            after: js{content: cstring("  " & m.glyph & " " & m.text &
+                                       " (" & m.plugin & ")"),
+                      inlineClassName: cstring"ct-plugin-decoration"}}))
+  # The hover hint, only where the line has no mark.
+  if self.glyphHintLine > 0 and self.glyphHintLine + firstLine - 1 notin seen:
+    decorations.add(DeltaDecoration(
+      `range`: newMonacoRange(self.glyphHintLine, 1, self.glyphHintLine, 1),
+      options: js{glyphMarginClassName: cstring"gutter-glyph-hint", stickiness: 1}))
+  self.glyphDecorations = editorInstance.deltaDecorations(self.glyphDecorations,
+                                                          decorations)
+
 proc editorLineNumber*(self: EditorViewComponent, path: cstring, line: int, isDeleteChunk: bool = false, lineNumber: int = NO_LINE): cstring =
   ## The custom gutter, as HTML handed to Monaco's `lineNumbers` callback.
   ##
-  ## TWO THINGS ABOUT THIS MARKUP THAT WERE ASKED ABOUT AND ARE NOW MEASURED,
-  ## because both look like defects and only one is.
+  ## THE BREAKPOINT AND TRACEPOINT MARKS ARE NOT HERE. They are Monaco's glyph
+  ## margin, left of this band (`ui/editor.updateGlyphMarks`, Editor-Pane.md MC.5).
   ##
-  ## 1. `onmousedown='event.stopPropagation()'` ON EVERY NODE IS LOAD-BEARING.
-  ##    It reads like a guard on the wrong event — the breakpoint handler is a
-  ##    `click` listener (`ui/editor.nim`), so a guard on `mousedown` cannot
-  ##    stop anything that acts on `click` or `mouseup`, which is how Monaco's
-  ##    folding works.  Measured in a real tab by stripping all 132 of them from
-  ##    a live page and repeating the same click:
-  ##
-  ##        with the guards     breakpoint toggled, no selection, no fold
-  ##        without them        Monaco SELECTS THE LINE, and the breakpoint is
-  ##                            not toggled at all
-  ##
-  ##    So they stop Monaco's line-selection on press, which is their job, and
-  ##    they are also what keeps the click path working.
-  ##
-  ##    AND THEY DO STOP THE FOLD.  The paragraph that used to end this item
-  ##    said they did not, and that "nothing needs to, because `.gutter`
-  ##    subtracts `--ct-gutter-folding-lane` and the chevron is never underneath
-  ##    us".  The second half is true and the first is false, and the whole of
-  ##    the reported defect (c) — "clicking in the gutter to place a breakpoint
-  ##    also triggers the folding collapse" — lives in the difference.
-  ##
-  ##    Measured by stripping the guards from THIS PROC, rebuilding, and
-  ##    repeating the same click at the same coordinates
-  ##    (`ci/test/menu-and-context-menu-in-browser.sh`, which now records
-  ##    Monaco's own `MouseTargetType` for the press):
-  ##
-  ##        with the guards     0 Monaco mouse targets; breakpoint toggled,
-  ##                            22 rendered lines before and after
-  ##        without them        1 target, GUTTER_LINE_DECORATIONS; breakpoint
-  ##                            toggled AND the function folded
-  ##
-  ##    `GUTTER_LINE_DECORATIONS` is the band Monaco's own folding contribution
-  ##    owns, and Monaco resolves a press on OUR markup into it — the chevron's
-  ##    box being elsewhere does not enter into it, because the classification
-  ##    is by band and not by which element was hit.  So the guards are the only
-  ##    thing standing between this gutter and the reported symptom, and they
-  ##    are now asserted by name rather than reasoned about.
+  ## 1. A PRESS ON THE NUMBER AND THE POINTER LANE REACHES MONACO, which selects
+  ##    the line (`startedOnLineNumbers`, gestures 9 - 12). The run-test control
+  ##    and the VCS lane keep `onmousedown='event.stopPropagation()'`: the control
+  ##    has its own click, and the VCS lane lies where Monaco resolves an unguarded
+  ##    press to `GUTTER_LINE_DECORATIONS`, which folds the function (measured,
+  ##    `ci/test/menu-and-context-menu-in-browser.sh`).
   ##
   ## 2. `diffHtml` IS THE VCS BAND, and it was a dead slot until it was given
   ##    one.  Measured on `cloud` 402c1d35: `.diff-line` rendered at 73x0 px —
   ##    a box spanning the whole gutter, lying across the line number by 29px,
   ##    the breakpoint by 9px and the tracepoint by 10px at once, with no
   ##    height, no hit area and nothing drawn.  It now has a reserved band of
-  ##    its own between the line number and the markers, with clearance from
-  ##    both; `viewmodel/viewmodels/editor_gutter_lanes.nim` declares the order
+  ##    its own between the line number and the folding lane; `viewmodel/viewmodels/editor_gutter_lanes.nim` declares the order
   ##    and `ci/test/web-renderer-mounts.sh` asserts the painted boxes.
   let realLine =
     if isDeleteChunk:
@@ -1122,32 +1369,14 @@ proc editorLineNumber*(self: EditorViewComponent, path: cstring, line: int, isDe
     else:
       line + self.tabInfo.location.expansionFirstLine - 1
 
-  var tracepointHtml = cstring"<div class='gutter-no-trace' onmousedown='event.stopPropagation()'></div>"
-  var breakpointHtml = cstring"<div class='gutter-no-breakpoint' onmousedown='event.stopPropagation()'></div>"
-  var highlightHtml = cstring"<div class='gutter-no-highlight' onmousedown='event.stopPropagation()'></div>"
-
-  if self.traces.hasKey(realLine):
-    var editor = self.traces[realLine]
-
-    if not editor.isDisabled:
-      tracepointHtml = cstring"<div class='gutter-trace' onmousedown='event.stopPropagation()'></div>"
-    else:
-      tracepointHtml = cstring"<div class='gutter-disabled-trace' onmousedown='event.stopPropagation()'></div>"
-
-  if line == self.location.line and
-      path == self.location.path and
-      not isDeleteChunk:
-    highlightHtml = cstring"<div class='gutter-highlight-active' onmousedown='event.stopPropagation()'></div>"
-
-  # The line's mark is the session store's (`editor_points.gutterMarkFor`),
-  # the same `EditorMark` the terminal and GPUI draw for this line.
-  case gutterMarkFor($path, realLine)
-  of emBreakpoint:
-    breakpointHtml = cstring"<div class='gutter-breakpoint-enabled' onmousedown='event.stopPropagation()'></div>"
-  of emBreakpointDisabled:
-    breakpointHtml = cstring"<div class='gutter-breakpoint-disabled' onmousedown='event.stopPropagation()'></div>"
-  of emNone, emTracepoint:
-    discard
+  # The slots' markup is `lib/monaco_appearance.editorGutterLineHtml`'s,
+  # which the StoryBook editor builds its gutter with too. The marks are the
+  # glyph margin's (`updateGlyphMarks`).
+  let executionLine =
+    not traceInEditState(self) and
+    line == self.location.line and
+    path == self.location.path and
+    not isDeleteChunk
 
   var runTestHtml = cstring""
   if not isDeleteChunk and gutterHasTest(path, realLine):
@@ -1160,18 +1389,20 @@ proc editorLineNumber*(self: EditorViewComponent, path: cstring, line: int, isDe
     runTestHtml =
       cstring"<div class='" & runClass & cstring"' data-runtest-line='" &
       toCString(realLine) & cstring"' title='" & runTitle &
-      cstring"' onmousedown='event.stopPropagation()'></div>"
+      cstring"' onmousedown='event.stopPropagation()'></div>"  # ir1-gate: propagation
 
-  let trueLineNumber = if not isDeleteChunk: toCString(realLine) else: toCString(line + lineNumber - 1)
-  let lineHtml = cstring"<div class='gutter-line' onmousedown='event.stopPropagation()'>" & trueLineNumber & cstring"</div>"
-  let diffHtml = cstring"<div class='diff-line' onmousedown='event.stopPropagation()'>" & cstring"</div>"
+  # `editor.lineNumbers` (`ui/editor_options.lineNumberText`): off, or each
+  # line's distance from the caret's.
+  let caretLine =
+    if self.monacoEditor.isNil: 0
+    else: self.monacoEditor.getPosition().lineNumber
+  let trueLineNumber =
+    if not isDeleteChunk: lineNumberText(realLine, caretLine)
+    else: toCString(line + lineNumber - 1)
   let klass = if isDeleteChunk: cstring"diff-deleted-gutter" elif line in self.diffAddedLines: cstring"diff-added-gutter" else: cstring""
 
-  # The run slot goes in FIRST, before the highlight, so its `z-index` contest
-  # with the current-line arrow is decided by the stylesheet rather than by
-  # document order — and so a reader of this line sees the lane order the
-  # stylesheet's header describes, left to right.
-  result = cstring"<div class='gutter " & klass & "' data-line=" & trueLineNumber & cstring" onmousedown='event.stopPropagation()'>" & runTestHtml & highlightHtml & lineHtml & diffHtml & tracepointHtml & breakpointHtml & cstring"</div>"
+  result = editorGutterLineHtml(trueLineNumber, klass, runTestHtml,
+                                executionLine)
 
 proc updateLineNumbersOnly*(self: EditorViewComponent) =
   let editorInstance = self.monacoEditor
@@ -1180,6 +1411,7 @@ proc updateLineNumbersOnly*(self: EditorViewComponent) =
 
     currentOptions["lineNumbers"] = proc(line: int): cstring = self.editorLineNumber(self.path, line)
     editorInstance.updateOptions(cast[MonacoEditorOptions](currentOptions))
+    self.updateGlyphMarks()
 
 proc toggleTraceState*(self: TraceComponent) =
   self.api.emit(CtTracepointToggle, TracepointId(id: self.id))
@@ -1189,20 +1421,35 @@ proc toggleTraceState*(self: TraceComponent) =
   self.tracepoint.isDisabled = not self.tracepoint.isDisabled
   self.error = nil
 
+  # The point list's row follows: a disabled tracepoint stays a row, dimmed.
+  let store = self.ownPaneStore()
+  if not store.isNil and not store.setDeclaredTracepointEnabled(
+      $self.name, self.line, not self.isDisabled,
+      sweptHits(self.tracepoint.results)):
+    self.declarePointRow(self.tracepoint.expression)
+
   self.refreshLine()
   self.refreshTrace()
   self.editorUI.updateLineNumbersOnly()
 
+# The options button says whether its menu is open (`aria-expanded`): screen
+# readers read it, and the shared button rule draws the active line on it while
+# the menu shows (D-66, button.styl).
+proc setHamburgerExpanded(self: TraceComponent, expanded: bool) =
+  if not self.hamburgerButton.isNil:
+    self.hamburgerButton.setAttribute(cstring"aria-expanded",
+      if expanded: cstring"true" else: cstring"false")
+
 proc closeHamburger(self: TraceComponent) =
-  # deactivateDomElement(self.hamburgerButton)
   self.toggleState = false
   hideDomElement(self.hamburgerDropdownList)
+  self.setHamburgerExpanded(false)
   self.hamburgerButton.blur()
 
 proc openHamburger(self: TraceComponent) =
-  # activateDomElement(self.hamburgerButton)
   self.toggleState = true
   showDomElement(self.hamburgerDropdownList)
+  self.setHamburgerExpanded(true)
 
 proc toggleHamburger(self: TraceComponent) =
   if self.toggleState:
@@ -1346,10 +1593,15 @@ proc traceChartKindSwitchDom(self: TraceComponent): Node =
 
   result = traceDiv(cstring"select-view-kind")
   result.setAttribute(cstring"tabindex", cstring"0")
-  result.addEventListener(cstring"mousedown", proc(ev: Event) =
-    chart.kindSelectorIsClicked = not chart.kindSelectorIsClicked
-    self.refreshTraceChartKindSwitch()
-  )
+  # A press on the selector or on one of its kinds is routed
+  # (Input-Routing-And-Keymaps.md §5.1): each carries its operation and the
+  # procedure that performs it there (`bindElementOperation`). A press on a
+  # kind is the kind's, not also the selector's, so choosing one closes the
+  # list itself.
+  bindPressOperation(result.toJs, "trace-chart.toggle-kinds",
+    proc(p: PressInfo) =
+      chart.kindSelectorIsClicked = not chart.kindSelectorIsClicked
+      self.refreshTraceChartKindSwitch())
   result.addEventListener(cstring"blur", proc(ev: Event) =
     chart.kindSelectorIsClicked = false
     self.refreshTraceChartKindSwitch()
@@ -1362,42 +1614,49 @@ proc traceChartKindSwitchDom(self: TraceComponent): Node =
   result.appendChild(button)
 
   let dropdown = traceDiv(dropdownClass)
-  dropdown.addEventListener(cstring"mousedown", proc(ev: Event) =
+  dropdown.addEventListener(cstring"mousedown", proc(ev: Event) =  # ir1-gate: propagation
     ev.preventDefault()
   )
   result.appendChild(dropdown)
 
+  proc chosen() =
+    chart.kindSelectorIsClicked = false
+    self.refreshTraceChartKindSwitch()
+
   let tableItem = traceDiv(cstring"dropdown-item")
-  tableItem.addEventListener(cstring"mousedown", proc(ev: Event) =
-    if chart.viewKind != ViewTable:
-      chart.changed = true
-      chart.viewKind = ViewTable
-      chart.line = nil
-      chart.pie = nil
-    chart.redraw()
-  )
+  bindPressOperation(tableItem.toJs, "trace-chart.show-table",
+    proc(p: PressInfo) =
+      if chart.viewKind != ViewTable:
+        chart.changed = true
+        chart.viewKind = ViewTable
+        chart.line = nil
+        chart.pie = nil
+      chosen()
+      chart.redraw())
   tableItem.appendTraceText(cstring"table")
   dropdown.appendChild(tableItem)
 
   let lineItem = traceDiv(cstring"dropdown-item")
-  lineItem.addEventListener(cstring"mousedown", proc(ev: Event) =
-    if chart.viewKind != ViewLine:
-      chart.viewKind = ViewLine
-      chart.pie = nil
-      chart.changed = true
-    chart.redraw()
-  )
+  bindPressOperation(lineItem.toJs, "trace-chart.show-line",
+    proc(p: PressInfo) =
+      if chart.viewKind != ViewLine:
+        chart.viewKind = ViewLine
+        chart.pie = nil
+        chart.changed = true
+      chosen()
+      chart.redraw())
   lineItem.appendTraceText(cstring"line")
   dropdown.appendChild(lineItem)
 
   let pieItem = traceDiv(cstring"dropdown-item")
-  pieItem.addEventListener(cstring"mousedown", proc(ev: Event) =
-    if chart.viewKind != ViewPie:
-      chart.viewKind = ViewPie
-      chart.line = nil
-      chart.changed = true
-    chart.redraw()
-  )
+  bindPressOperation(pieItem.toJs, "trace-chart.show-pie",
+    proc(p: PressInfo) =
+      if chart.viewKind != ViewPie:
+        chart.viewKind = ViewPie
+        chart.line = nil
+        chart.changed = true
+      chosen()
+      chart.redraw())
   pieItem.appendTraceText(cstring"pie")
   dropdown.appendChild(pieItem)
 
@@ -1443,6 +1702,11 @@ proc traceMenuDom(self: TraceComponent): Node =
   hamburgerButton.setAttribute(cstring"id", cstring"hamburger-dropdown")
   hamburgerButton.setAttribute(cstring"title", cstring"Tracepoint options")
   hamburgerButton.setAttribute(cstring"tabindex", cstring"0")
+  # Open or not, from the same state the menu below is drawn from, so a
+  # rebuild keeps the button's active line in step with the menu (D-66).
+  hamburgerButton.setAttribute(cstring"aria-haspopup", cstring"menu")
+  hamburgerButton.setAttribute(cstring"aria-expanded",
+    if self.toggleState: cstring"true" else: cstring"false")
   hamburgerButton.addEventListener(cstring"click", proc(ev: Event) =
     self.toggleHamburger()
   )
@@ -1463,7 +1727,7 @@ proc traceMenuDom(self: TraceComponent): Node =
     else:
       cstring"dropdown-list hidden"
   let dropdown = traceDiv(dropdownClass)
-  dropdown.addEventListener(cstring"mousedown", proc(ev: Event) =
+  dropdown.addEventListener(cstring"mousedown", proc(ev: Event) =  # ir1-gate: propagation
     ev.preventDefault()
   )
   hamburgerContainer.appendChild(dropdown)
@@ -1530,13 +1794,17 @@ proc traceSourceValue(self: TraceComponent): cstring =
 proc traceEditorTheme(self: TraceComponent): cstring =
 
   if not self.editorUI.isNil and not self.editorUI.monacoEditor.isNil:
-    return self.editorUI.monacoEditor.getCurrentMonacoTheme()
+    result = self.editorUI.monacoEditor.getCurrentMonacoTheme()
+    if result.len > 0: return
+    return monacoThemeName(self.data.config.theme)
 
   let active = self.data.services.editor.active
   if not active.isNil and active.len > 0 and self.data.ui.editors.hasKey(active):
     let activeEditor = self.data.ui.editors[active]
     if not activeEditor.isNil and not activeEditor.monacoEditor.isNil:
-      return activeEditor.monacoEditor.getCurrentMonacoTheme()
+      result = activeEditor.monacoEditor.getCurrentMonacoTheme()
+      if result.len > 0: return
+      return monacoThemeName(self.data.config.theme)
 
   cstring""
 
@@ -1558,7 +1826,116 @@ proc traceEditorHost(self: TraceComponent): Element =
 proc hostHasMonacoDom(host: Element): bool =
   not host.isNil and not cast[Node](host).findNodeInElement(cstring".monaco-editor").isNil
 
+proc traceEditorVirtualPath(self: TraceComponent): string =
+  ## Derive a virtual file path carrying the host file's language extension so
+  ## `SharedEditor` runs the real Monarch/lexical tokenizer and applies regular
+  ## syntax highlighting inside the inline tracepoint editor.
+  if not self.editorUI.isNil and not self.editorUI.name.isNil:
+    let name = $self.editorUI.name
+    let dot = name.rfind('.')
+    let slash = max(name.rfind('/'), name.rfind('\\'))
+    if dot > slash and dot < name.len - 1:
+      return "tracepoint" & name[dot .. ^1].toLowerAscii()
+  if not self.editorUI.isNil:
+    let extName = $getExtension(self.editorUI.lang)
+    if extName.len > 0:
+      return "tracepoint." & extName.toLowerAscii()
+    let cLang = toCLang(self.editorUI.lang)
+    let ext = case cLang
+      of "noir": ".nr"
+      of "rust": ".rs"
+      of "nim": ".nim"
+      of "python": ".py"
+      of "javascript": ".js"
+      of "typescript": ".ts"
+      of "ruby": ".rb"
+      of "cpp": ".cpp"
+      of "c": ".c"
+      of "go": ".go"
+      of "java": ".java"
+      of "solidity": ".sol"
+      else: ""
+    if ext.len > 0:
+      return "tracepoint" & ext
+  ""
+
+proc hostEditorLineText(editor: MonacoEditor; line1: int): string =
+  var res: cstring = cstring""
+  {.emit: """
+  try {
+    const m = `editor` && typeof `editor`.getModel === 'function' ? `editor`.getModel() : null;
+    if (m && typeof m.getLineCount === 'function' && `line1` >= 1 && `line1` <= m.getLineCount()) {
+      `res` = m.getLineContent(`line1`) || '';
+    }
+  } catch (_) {}
+  """.}
+  $res
+
+proc leadingIndentCols(lineText: string): int =
+  for ch in lineText:
+    if ch == ' ':
+      inc result
+    elif ch == '\t':
+      result += 4
+    else:
+      break
+
+proc traceTargetIndentCols(self: TraceComponent): int =
+  if self.editorUI.isNil or self.editorUI.monacoEditor.isNil:
+    return 0
+  let ed = self.editorUI.monacoEditor
+  let curLine = hostEditorLineText(ed, self.line)
+  let trimmed = curLine.strip()
+  if trimmed.len > 0:
+    result = leadingIndentCols(curLine)
+    if trimmed.endsWith("{") or trimmed.endsWith(":"):
+      let nextLine = hostEditorLineText(ed, self.line + 1)
+      if nextLine.strip().len > 0:
+        result = max(result, leadingIndentCols(nextLine))
+      else:
+        result += 4
+  else:
+    let nextLine = hostEditorLineText(ed, self.line + 1)
+    if nextLine.strip().len > 0:
+      result = leadingIndentCols(nextLine)
+    elif self.line > 1:
+      result = leadingIndentCols(hostEditorLineText(ed, self.line - 1))
+
+proc traceHostGutterMetrics(self: TraceComponent): tuple[gutterPx, sepLeftPx, contentLeftPx: int] =
+  result = (0, 0, 0)
+  if self.editorUI.isNil or self.editorUI.monacoEditor.isNil:
+    return
+  let ed = self.editorUI.monacoEditor
+  var gutterPx = 0
+  var sepLeftPx = 0
+  var baseContentLeft = 0
+  var charW = 0.0
+  {.emit: """
+  try {
+    const li = (typeof `ed`.getLayoutInfo === 'function')
+      ? `ed`.getLayoutInfo()
+      : (`ed`.config && `ed`.config.layoutInfo ? `ed`.config.layoutInfo : null);
+    if (li) {
+      `baseContentLeft` = Math.round(Number(li.contentLeft) || 0);
+      `gutterPx` = Math.round(Number(li.gutterPx) || Math.max(0, `baseContentLeft` - 10));
+      `sepLeftPx` = Math.round(Number(li.separatorLeftPx) || Math.max(0, `gutterPx` - 16));
+      `charW` = Number(li.charWidth) || 0;
+    }
+  } catch (_) {}
+  """.}
+  if charW <= 0.0:
+    charW = float(self.data.ui.fontSize) * 0.6
+  let indentCols = self.traceTargetIndentCols()
+  let indentPx = int(float(indentCols) * charW + 0.5)
+  result = (
+    gutterPx: gutterPx,
+    sepLeftPx: sepLeftPx,
+    contentLeftPx: (if baseContentLeft > 0: baseContentLeft + indentPx else: 0)
+  )
+
 proc mountMonacoEditor(self: TraceComponent): bool =
+  if traceInEditState(self.editorUI):
+    return false
   let editorHost = self.traceEditorHost()
   if editorHost.isNil:
     return false
@@ -1587,31 +1964,39 @@ proc mountMonacoEditor(self: TraceComponent): bool =
     documentTmp.body.appendChild(overflowHost)
 
     editorHost.innerHTML = cstring""
-    let editor = monaco.editor.create(
-      editorHost,
-      MonacoEditorOptions(
-        value: self.traceSourceValue(),
-        # language: toJsLang(self.editorUI.lang),
-        theme: theme,
-        readOnly: false,
-        automaticLayout: true,
-        lineNumbers: traceLine,
-        folding: false,
-        glyphMargin: false,
-        fontSize: data.ui.fontSize,
-        fontFamily: codeFontFamily(data.ui),
-        minimap: js{ enabled: false },
-        # scrollbar: js{
-        #   vertical: "visible",
-        #   horizontalScrollbarSize: 4,
-        #   horizontalSliderSize: 4,
-        #   verticalScrollbarSize: 4,
-        #   verticalSliderSize: 4
-        # },
-        overflowWidgetsDomNode: overflowHost,
-        fixedOverflowWidgets: true
-      )
-    )
+    let traceLang =
+      if not self.editorUI.isNil: cstring(toCLang(self.editorUI.lang))
+      else: cstring""
+    let tracePath = self.traceEditorVirtualPath()
+    let hostMetrics = self.traceHostGutterMetrics()
+    let traceOpts = cast[JsObject](MonacoEditorOptions(
+      value: self.traceSourceValue(),
+      language: traceLang,
+      theme: theme,
+      readOnly: false,
+      automaticLayout: true,
+      lineNumbers: traceLine,
+      folding: false,
+      glyphMargin: false,
+      fontSize: data.ui.fontSize,
+      fontFamily: codeFontFamily(data.ui),
+      minimap: js{ enabled: false },
+      overflowWidgetsDomNode: overflowHost,
+      fixedOverflowWidgets: true
+    ))
+    if hostMetrics.gutterPx > 0:
+      traceOpts["ctFixedGutterPx"] = hostMetrics.gutterPx
+    if hostMetrics.sepLeftPx > 0:
+      traceOpts["ctFixedSeparatorLeftPx"] = hostMetrics.sepLeftPx
+    if hostMetrics.contentLeftPx > 0:
+      traceOpts["ctFixedContentLeftPx"] = hostMetrics.contentLeftPx
+    # Monaco, or the shared editor under the developer setting
+    # `sharedEditor` (`editor_surface`).
+    let editor = cast[MonacoEditor](createEditorSurface(
+      cast[JsObject](editorHost),
+      traceOpts,
+      data.config, tracePath, data.ui.fontSize, $codeFontFamily(data.ui),
+      darkTheme = $theme != "codetracerWhite", embeddedField = true))
     self.monacoEditor = editor
   except:
     cerror "trace: create monaco editor: " & getCurrentExceptionMsg()
@@ -1711,6 +2096,7 @@ proc traceViewZoneBaseDom(self: TraceComponent): Node =
   result = document.createElement(cstring"div")
   result.setAttribute(cstring"id", cstring(fmt"trace-{self.id}"))
   result.setAttribute(cstring"class", cstring"trace")
+  result.setAttribute(cstring"data-ct-full-width", cstring"1")
 
   let editorHost = document.createElement(cstring"div")
   editorHost.setAttribute(cstring"id", cstring(fmt"trace-editor-{self.id}"))
@@ -1782,7 +2168,10 @@ proc renderTraceDom*(self: TraceComponent): Node =
   traceMain.appendChild(traceModal)
 
   let closeButton = document.createElement(cstring"button")
-  closeButton.setAttribute(cstring"class", cstring"modal-close-button")
+  # The panel close × (D-54): the shared icon-button size plus `ct-panel-close`.
+  closeButton.setAttribute(cstring"class",
+    cstring"ct-button-image-sm-secondary ct-panel-close modal-close-button")
+  closeButton.setAttribute(cstring"title", cstring"Close")
   closeButton.addEventListener(cstring"click", proc(ev: Event) =
     document.getElementById(cstring(fmt"modal-content-{self.line}")).style.display = "none"
     document.getElementById(cstring(fmt"trace-modal-window-{self.line}")).style.display = "none"
@@ -1804,7 +2193,8 @@ proc refreshTraceViewZoneDom*(self: TraceComponent) =
   ## Destructive by design — only call it when there is nothing live to
   ## preserve (`traceResultsDomMounted() == false`); `editorAfterRedraw`
   ## dispatches on `traceRedrawAction` to make that choice (#566).
-  if self.viewZone.isNil:
+  if self.viewZone.isNil or self.viewZone.domNode.isNil or
+      not self.viewZone.domNode.isConnected.to(bool):
     return
   # The old DataTables instance is about to lose its table element; tear it
   # down first so `renderTableResults` will build a new one afterwards.
@@ -1942,12 +2332,63 @@ proc togglePoint*(trace: TraceComponent) =
     # tabInfo.monacoEditor.changeViewZones do (view: js):
     #   trace.zoneId = cast[int](view.addZone(trace.viewZone))
 
-    # # add tracepoint to points register
-    # data.pointList.tracepoints[trace.tracepoint.tracepointId] = trace.tracepoint
-
     trace.finishTraceDomMount()
 
+proc hideTraceViewZoneForEditMode*(self: TraceComponent) =
+  ## Temporarily unmount the tracepoint's editor + results view zone while the
+  ## user is in Edit mode, preserving `self.expanded`, `self.source`, and
+  ## tracepoint metadata so returning to Debug mode restores it cleanly.
+  if self.isNil or self.viewZone.isNil:
+    return
+  if not self.monacoEditor.isNil:
+    let currentValue = self.monacoEditor.getValue()
+    if not currentValue.isNil:
+      self.source = currentValue
+    try:
+      self.monacoEditor.dispose()
+    except:
+      discard
+    for i, me in self.data.ui.traceMonacoEditors:
+      if me == self.monacoEditor:
+        delete(self.data.ui.traceMonacoEditors, i..i)
+        break
+    self.monacoEditor = nil
+  self.releaseDataTable()
+  if not self.editorUI.isNil and not self.editorUI.tabInfo.isNil and
+     not self.editorUI.tabInfo.monacoEditor.isNil and self.zoneId != 0:
+    try:
+      removeMonacoViewZone(self.editorUI.tabInfo.monacoEditor, self.zoneId)
+    except:
+      discard
+  self.viewZone = nil
+  self.zoneId = 0
+
+proc restoreTraceViewZoneAfterEditMode*(self: TraceComponent) =
+  ## Remount an expanded tracepoint's view zone after leaving Edit mode.
+  if self.isNil or not self.expanded or not self.viewZone.isNil:
+    return
+  if self.editorUI.isNil or traceInEditState(self.editorUI):
+    return
+  if self.editorUI.tabInfo.isNil or self.editorUI.tabInfo.monacoEditor.isNil:
+    return
+  self.syncTraceResultsHeight()
+  let traceNode = self.traceViewZoneBaseDom()
+  if self.usesExpandedTraceResults():
+    cast[Element](traceNode).setAttribute(cstring"data-ct-full-width", cstring"1")
+  self.viewZone = js{
+    afterLineNumber: self.line,
+    heightInPx: self.traceViewZoneHeight(),
+    domNode: traceNode
+  }
+  self.zoneId = addMonacoViewZone(self.editorUI.tabInfo.monacoEditor, self.viewZone)
+  self.appendTraceViewZoneDomContent()
+  self.finishTraceDomMount()
+  self.refreshTrace()
+  self.refreshTraceComponentLayout()
+
 proc toggleTrace*(editorUI: EditorViewComponent, name: cstring, line: int) =
+  if traceInEditState(editorUI):
+    return
   let newTime = now()
 
   if editorUI.lastTraceToggleTime > 0 and
@@ -2000,8 +2441,9 @@ proc toggleTrace*(editorUI: EditorViewComponent, name: cstring, line: int) =
 
     trace.zoneId = addMonacoViewZone(tabInfo.monacoEditor, trace.viewZone)
 
-    # add tracepoint to points register
-    data.pointList.tracepoints[trace.tracepoint.tracepointId] = trace.tracepoint
+    # The tracepoint is held from here on, so it is a row of the
+    # Breakpoints & Tracepoints pane before anything is run (codetracer#886).
+    trace.declarePointRow(trace.tracepoint.expression)
 
     # render current trace component
     trace.appendTraceViewZoneDomContent()
@@ -2057,7 +2499,8 @@ method onError*(self: TraceComponent, error: DebuggerError) {.async.} =
 method register*(self: TraceComponent, api: MediatorWithSubscribers) =
   self.api = api
   api.subscribe(CtCompleteMove, proc(kind: CtEventKind, response: MoveState, sub: Subscriber) =
-    self.ensureMonacoEditor()
+    if not traceInEditState(self.editorUI):
+      self.ensureMonacoEditor()
     discard self.onCompleteMove(response)
   )
   api.subscribe(CtUpdatedTable, proc(kind: CtEventKind, response: CtUpdatedTableResponseBody, sub: Subscriber) =
@@ -2084,10 +2527,16 @@ proc closeTrace*(self: TraceComponent) =
   # remove editor view zone
   removeMonacoViewZone(self.editorUI.tabInfo.monacoEditor, self.zoneId)
 
-  # remove tracepoint from pointList
-  if self.data.pointList.tracepoints.hasKey(self.tracepoint.tracepointId):
-    discard jsdelete(self.data.pointList.tracepoints[self.tracepoint.tracepointId])
-    self.data.pointList.redrawTracepoints = true
+  # Every caller of `closeTrace` deletes the tracepoint (the line's "Delete
+  # tracepoint", the editor's own "Delete", `editor.delete-tracepoint`, a
+  # re-record's clean-up), so its row and its hits go, run or not
+  # (codetracer#886; point-list/tracepoint-rows-beside-breakpoints). Dismissing
+  # the editor without deleting is "Hide" (`toggleTrace`), which keeps the row
+  # and what a run found.
+  let store = self.ownPaneStore()
+  if not store.isNil:
+    discard store.deleteDeclaredTracepoint($self.name, self.line,
+                                           sweptHits(self.tracepoint.results))
 
   # remove trace component from the editor register
   discard jsDelete(self.editorUI.traces[self.line])

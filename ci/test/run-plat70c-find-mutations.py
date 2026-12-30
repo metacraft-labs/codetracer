@@ -73,7 +73,9 @@ SOURCE_PANE = "src/frontend/tui/app/views/source_pane.nim"
 RUNTIME = "src/frontend/tui/app/runtime.nim"
 GPUI_MAIN = "src/frontend/gpui/main.nim"
 GPUI_LEAVES = "src/frontend/gpui/app/leaves.nim"
-DESKTOP_EDITOR = "src/frontend/ui/editor.nim"
+SHARED_EDITOR = "src/frontend/ui/shared_editor.nim"
+  # The desktop draws the shared editor by default; its find (D1) is here,
+  # not in src/frontend/ui/editor.nim's Monaco branch (re-aimed 2026-12-05).
 
 # Suites.
 VMU = "src/frontend/viewmodel/tests/unit/test_plat70c_find_vm.nim"
@@ -83,7 +85,7 @@ PLAN = "src/frontend/gpui/tests/test_plat70c_gpui_plan.nim"
 SPEC = "src/tests/gui/tests/editor/plat70c-incremental-find.spec.ts"
 
 SUBJECTS = [MATCH, OPS, FINDVM, VIM, KAK, CUA, EMACS, SEARCH, SOURCE_PANE,
-            RUNTIME, GPUI_MAIN, GPUI_LEAVES, DESKTOP_EDITOR]
+            RUNTIME, GPUI_MAIN, GPUI_LEAVES, SHARED_EDITOR]
 SUITES = [VMU, TBL, PTY, PLAN, SPEC]
 
 PTY_CUA = "*::Ctrl+F seeds; typing highlights matchesOf's spans after every key (FS-3)"
@@ -96,14 +98,18 @@ ARMS = [
              "  result = (f.origin.top, -1)")],
      [(VMU, None)],
      "FS-4: find.cancel restores the selection but not the horizontal scroll"),
-    ("C2", [(FINDVM, "  ## Popped: nothing of the session survives but the pattern in the store.\n  f = FindVM()",
-             "  ## Popped: nothing of the session survives but the pattern in the store.\n  f = FindVM(field: f.field)")],
+    # Re-aimed 2026-12-01: `close` keeps the session's memory (history,
+    # replace text, Preserve Case; codetracer ceb66876e); the arm still keeps
+    # the field's copy of the pattern too.
+    ("C2", [(FINDVM, "  f = FindVM(memory: memory)",
+             "  f = FindVM(memory: memory, field: f.field)")],
      [(VMU, None)],
      "FS-2: the session keeps its own copy of the pattern after close"),
-    ("C3", [(FINDVM, "  f.current = noSpan()\n  if st.pattern.len > 0:",
-             "  if st.pattern.len > 0:"),
-            (FINDVM, "                        f.origin.searchFrom,\n                        forward = f.direction == sdForward)",
-             "                        (if f.hasCurrent: f.current.a + 1 else: f.origin.searchFrom),\n                        forward = f.direction == sdForward)")],
+    # Re-aimed 2026-12-01: the pick from the origin moved into the bounded
+    # scan's `research` (codetracer ceb66876e); the same defect there — the
+    # search taken on from after the previous current match.
+    ("C3", [(FINDVM, "  f.restartScan(d)\n  f.wrapped = false\n  f.current = noSpan()",
+             "  f.restartScan(d)\n  f.wrapped = false\n  if f.current.a >= 0: f.origin.searchFrom = f.current.a + 1\n  f.current = noSpan()")],
      [(VMU, None)],
      "§3.3 step 2: the first match taken after the previous current match, not after the origin"),
     ("C4", [(VIM, "    BaseMacro(id: VimStarMacro, steps: @[\"select-inner-word\",\n      \"search-selection-whole-word\", \"search-forward\", \"flip-selections\",",
@@ -178,8 +184,10 @@ ARMS = [
      [(VMU, None)],
      "§4.5: Emacs's C-g keeps instead of restoring"),
     # ---- the terminal -------------------------------------------------------------
-    ("T1", [(SOURCE_PANE, "        paintCellBand(g, row, codeCol, codeW, left, m.fromColumn, m.toColumn,",
-             "        paintCellBand(g, row, codeCol, codeW, 0, m.fromColumn, m.toColumn,")],
+    # Re-aimed 2026-12-01: soft wrap (`4b7c433c6`) paints each display row
+    # from its own left column (`rowLeft`) over the band's width (`bandW`).
+    ("T1", [(SOURCE_PANE, "        paintCellBand(g, row, codeCol, bandW, rowLeft, m.fromColumn, m.toColumn,",
+             "        paintCellBand(g, row, codeCol, bandW, 0, m.fromColumn, m.toColumn,")],
      [(TBL, None)],
      "the source pane draws a mark ignoring the view's left column"),
     ("T2", [(RUNTIME, "  let reveal = rt.app.find.setQuery(buf.doc, rt.prompt.buffer,\n                                    rt.prompt.cursor)",
@@ -187,8 +195,8 @@ ARMS = [
      [(PTY, PTY_CUA)],
      "§3.3: the terminal's field does not search as it is typed into"),
     # ---- GPUI ---------------------------------------------------------------------
-    ("G1", [(GPUI_MAIN, "    runFindOperation(r, res.operation, nowMs)\n    return",
-             "    openOmnibar(r, CommandPrefix & \"grep \")\n    return")],
+    ("G1", [(GPUI_MAIN, "  window.onEach(FindOperations, act(runFindOperation(r, c.name, c.nowMs)))",
+             "  window.onEach(FindOperations, act(openOmnibar(r, CommandPrefix & \"grep \")))")],
      [(PLAN, None)],
      "GPUI's find is the omnibar's `:grep` again"),
     ("G2", [(GPUI_LEAVES, "    r.setAttribute(band, FindMatchAttribute,",
@@ -196,13 +204,20 @@ ARMS = [
      [(PLAN, None)],
      "GPUI draws no find highlights"),
     # ---- the desktop ----------------------------------------------------------------
-    ("D1", [(DESKTOP_EDITOR, "  discard ed.setSelections(o.selections)",
-             "  discard o.selections")],
+    # Re-aimed 2026-12-05: the desktop draws the shared editor by default
+    # (acbebc7's default flip), so `cancelEditorFind` returns through
+    # `SharedEditor.closeFindWidget(restore = true)` and the Monaco branch
+    # that held this needle no longer runs under the spec (D1 survived on
+    # dead code). Cancel now accepts instead: the match stays selected.
+    ("D1", [(SHARED_EDITOR, "    if restore: back = ed.find.cancel(d)",
+             "    if restore: discard ed.find.accept(d)")],
      [(SPEC, None)],
      "FS-4 on the desktop: Find: Cancel and Return leaves the match selected"),
     # ---- the declared survivor ---------------------------------------------------------
-    ("N1", [(FINDVM, "  f.capped = f.matches.len >= MatchesLimit",
-             "  f.capped = f.matches.len > MatchesLimit - 1")],
+    # Re-aimed 2026-12-01: the cap is the session's `limitOf` inside the
+    # bounded scan (codetracer ceb66876e).
+    ("N1", [(FINDVM, "    f.capped = f.matches.len >= f.limitOf",
+             "    f.capped = f.matches.len > f.limitOf - 1")],
      [(VMU, None)],
      "behaviour-preserving: the DECLARED SURVIVOR (the same comparison over integers)"),
 ]
@@ -214,7 +229,7 @@ IN_BINARY = {MATCH, OPS, FINDVM, VIM, KAK, CUA, EMACS, SEARCH, SOURCE_PANE,
   # Subjects compiled into `codetracer-tui`.
 IN_GPUI = {MATCH, OPS, FINDVM, VIM, KAK, CUA, EMACS, GPUI_MAIN, GPUI_LEAVES}
   # Subjects compiled into `codetracer-gpui`.
-IN_DESKTOP = {DESKTOP_EDITOR, CUA}
+IN_DESKTOP = {SHARED_EDITOR, CUA}
   # Subjects compiled into the desktop's bundle.
 PTY_SUITES = {PTY}
 GPUI_SUITES = {PLAN}
@@ -344,6 +359,7 @@ def run_spec(suite):
     except subprocess.TimeoutExpired:
         return "HUNG", []
     out = (p.stdout or "") + (p.stderr or "")
+    keep_run_output(suite, out)
     if p.returncode == 0:
         return ("GREEN", []) if " passed" in out else ("RAN-NOTHING", [])
     plain = re.sub(r"\x1b\[[0-9;]*m", "", out)
@@ -369,6 +385,7 @@ def run_suite(suite, test_filter):
     except subprocess.TimeoutExpired:
         return "HUNG", []
     out = (p.stdout or "") + (p.stderr or "")
+    keep_run_output(suite, out)
     if p.returncode == 124:
         return "HUNG", []
     failures = [portable_cause(ln.strip().split("Check failed: ", 1)[1])
@@ -384,7 +401,8 @@ def run_suite(suite, test_filter):
     if refused:
         return "RED", refused[:1]
     if not failures and "Error:" in out and "[FAILED]" not in out:
-        return "DID-NOT-COMPILE", failures
+        # A run that could not start is not one that did not compile (ci/lib/harness_guard.py).
+        return classify_unfinished_run(out), failures
     if not failures:
         failures = [portable_cause(ln.strip()) for ln in out.splitlines()
                     if "[FAILED]" in ln or "Unhandled exception" in ln][:1]
@@ -395,7 +413,7 @@ def grade(suites):
     first, verdict = "", "GREEN"
     for s, flt in suites:
         v, f = run_suite(s, flt)
-        if v in ("HUNG", "DID-NOT-COMPILE", "RAN-NOTHING"):
+        if v in ("HUNG", *UNFINISHED_RUN, "RAN-NOTHING"):
             return v, ""
         if v == "RED":
             verdict = "RED"
@@ -406,6 +424,8 @@ def grade(suites):
 
 sys.path.insert(0, str(REPO / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import classify_unfinished_run, UNFINISHED_RUN  # noqa: E402
+from harness_guard import keep_run_output, run_log_start, run_log_tag  # noqa: E402
 
 
 def main():
@@ -448,6 +468,7 @@ def main():
     if needs_desktop and not build_desktop():
         print("ABORT: the unmutated desktop does not build.")
         return 1
+    run_log_start(Path(__file__).stem.removeprefix("run-"), REPO)
     graded = sorted({(s, flt) for arm in selected for s, flt in arm[2]})
     for s, flt in graded:
         v, f = run_suite(s, flt)
@@ -459,6 +480,7 @@ def main():
     digests = {rel: sha(rel) for rel in SUBJECTS}
     derived, bad = {}, []
     for arm_id, edits, suites, what in selected:
+        run_log_tag(arm_id)
         files = sorted({rel for rel, _, _ in edits})
         backups = {}
         for rel in files:

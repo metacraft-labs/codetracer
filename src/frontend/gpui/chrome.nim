@@ -93,8 +93,10 @@ type
       ## PLAT-51. An inactive tab on the FOCUSED pane's strip: the disabled
       ## tier reads 2.36:1 / 2.44:1 on the focus colour, under the floor, so
       ## the subdued body tier (ui/text/primary/body-subtle) — still apart
-      ## from the active tab's headings and bold. The terminal's
-      ## `srTabBarFocused`.
+      ## from the active tab's headings and bold. The terminal has no
+      ## counterpart: since 2026-11-30 its focused strip keeps the unfocused
+      ## strip's colours and only its active tab changes
+      ## (`srTabActiveFocused`).
 
 const
   CodeFontPx* = 16

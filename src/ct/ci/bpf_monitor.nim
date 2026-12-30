@@ -20,6 +20,7 @@
 ## For the exact field layout, see ``BPFParseConstants.cs`` in the EventSourcing repo
 ## and the ``bpftrace-collection.bt`` script.
 
+import ../../common/tool_lookup
 import std/[algorithm, json, os, osproc, posix, streams,
             strformat, strutils, tables, times]
 import nimcrypto/[sha2, hash]
@@ -154,9 +155,9 @@ proc detectBPFCapability*(): BPFCapability =
   # If using nix wrapper or local install with capabilities, test without sudo.
   if isNixManagedBpf() or isLocalBpfInstalled():
     try:
-      let testCmd = startProcess(bpftracePath,
+      let testCmd = startProcess(resolvedTool(bpftracePath),
                                  args = @["-e", "BEGIN { exit(); }"],
-                                 options = {poStdErrToStdOut, poUsePath})
+                                 options = {poStdErrToStdOut})
       let exitCode = waitForExit(testCmd)
       close(testCmd)
       if exitCode == 0:
@@ -167,10 +168,10 @@ proc detectBPFCapability*(): BPFCapability =
 
   # Try with passwordless sudo as a fallback.
   try:
-    let testCmd = startProcess("sudo",
+    let testCmd = startProcess(resolvedTool("sudo"),
                                args = @["-n", bpftracePath, "-e",
                                         "BEGIN { exit(); }"],
-                               options = {poStdErrToStdOut, poUsePath})
+                               options = {poStdErrToStdOut})
     let exitCode = waitForExit(testCmd)
     close(testCmd)
     if exitCode == 0:
@@ -208,8 +209,8 @@ proc findBPFTraceScript*(): string =
     return shareScript
 
   # Development layout: workspace root contains codetracer/ and codetracer-ci/ side by side.
-  # The ct binary is typically at src/build-debug/bin/ct, so we walk up to the repo root.
-  let repoRoot = ctBin.parentDir.parentDir.parentDir  # src/build-debug/bin -> src/build-debug -> src -> repo
+  # The ct binary is typically at src/build-debug-repro/bin/ct, so we walk up to the repo root.
+  let repoRoot = ctBin.parentDir.parentDir.parentDir  # src/build-debug-repro/bin -> src/build-debug-repro -> src -> repo
   let devScript = repoRoot.parentDir / "codetracer-ci" / "apps" /
                   "EventSourcing" / "EventSourcing.Host" / "bpftrace-collection.bt"
   if fileExists(devScript):
@@ -266,13 +267,13 @@ proc startMonitor*(rootPid: int, scriptPath: string): BPFMonitor =
   let useSudo = not (isNixManagedBpf() or isLocalBpfInstalled())
 
   if useSudo:
-    result.process = startProcess("sudo",
+    result.process = startProcess(resolvedTool("sudo"),
       args = @[bpftracePath, "-f", "json", "-B", "none", scriptPath, $rootPid],
-      options = {poUsePath, poStdErrToStdOut})
+      options = {poStdErrToStdOut})
   else:
-    result.process = startProcess(bpftracePath,
+    result.process = startProcess(resolvedTool(bpftracePath),
       args = @["-f", "json", "-B", "none", scriptPath, $rootPid],
-      options = {poUsePath, poStdErrToStdOut})
+      options = {poStdErrToStdOut})
   result.running = true
 
   # Set the stdout pipe to non-blocking mode so that ``pollEvents`` can
@@ -615,11 +616,14 @@ proc hasPendingEvents*(monitor: BPFMonitor): bool =
     monitor.pendingEnvs.len > 0
 
 proc flushEvents*(monitor: var BPFMonitor, client: ApiClient, token: string,
-                  runId: string) =
+                  runId: string, limitMs = 0): bool {.discardable.} =
   ## POSTs all pending process events to the backend in a single batch,
   ## then clears the buffers.
   ##
   ## Silently ignores API errors to avoid disrupting the main exec loop.
+  ## The result is false when there was no answer within `limitMs` (0:
+  ## `AnswerLimitMs`).
+  result = true
   if not hasPendingEvents(monitor):
     return
 
@@ -628,8 +632,9 @@ proc flushEvents*(monitor: var BPFMonitor, client: ApiClient, token: string,
                         monitor.pendingStarts,
                         monitor.pendingExits,
                         monitor.pendingMetrics,
-                        monitor.pendingEnvs)
+                        monitor.pendingEnvs, limitMs)
   except CIApiError as e:
+    result = e.errorCode != AnswerTimedOut
     echo fmt"Warning: failed to report process events: {e.msg}"
   except CatchableError as e:
     echo fmt"Warning: failed to report process events: {e.msg}"

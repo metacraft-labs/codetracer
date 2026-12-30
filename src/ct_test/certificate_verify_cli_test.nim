@@ -23,7 +23,8 @@
 ## ``certificate_cli_test.nim`` justifies. Discovery, orchestration, issuance,
 ## publishing, the content ids and the verifier are the shipped code. The
 ## default registry's ``nim-unittest`` provider discovers ``tests/*.nim`` and
-## cannot run it, which is the "target that cannot run on this platform".
+## cannot run it (the file does not build, see ``newRepo``), which is the
+## "target that cannot run on this platform".
 ##
 ## Every child inherits ``TEST_CERTIFICATES_DIR`` through a role variable,
 ## because the force-imported ``state_isolation`` gives every test PROCESS its
@@ -43,6 +44,7 @@ import certificate_store
 import certificate_content_id
 import certificate_content_id_native
 import certificate_verify_cli
+import ../common/git_args_testing
 import ct_test
 
 const
@@ -237,9 +239,13 @@ proc newRepo(name: string; parent = ""; objectFormat = ""): string =
   createDir(result / "tests")
   writeFile(result / "tests" / "a.fixture", "a\n")
   writeFile(result / "tests" / "b.fixture", "b\n")
+  # The import scan reads `std/unittest`, named only under `when false:`;
+  # the file then does not build, so its test is discovered from the source
+  # and cannot be run. A file that really imports std/unittest is built, and
+  # the codetracer Nim fork's std/unittest makes it runnable.
   writeFile(result / "tests" / "calc_test.nim",
-            "import std/unittest\n\nsuite \"calc\":\n  test \"adds\":\n" &
-            "    check 1 + 1 == 2\n")
+            "when false:\n  import std/unittest\n\nsuite \"calc\":\n" &
+            "  test \"adds\":\n    check 1 + 1 == 2\n")
   writeFile(result / "a.txt", "alpha\n")
   writeFile(result / "b.txt", "beta\n")
   writeFile(result / "gen.txt", "generated v0\n")
@@ -308,6 +314,23 @@ proc contentDir(store: Store; content: string): string =
 # ---------------------------------------------------------------------------
 
 suite "ct test verify (CTC-3f)":
+
+  test "verifying uses no helper of the repository":
+    let repo = scratchRoot / "settings"
+    let made = runIn(scratchRoot, "sh",
+                     ["-c", RepositoryWithSettingsScript, "sh", repo])
+    checkpoint(made.stderr)
+    check made.code == 0
+    # Nothing covers it, which is known only after its content was read.
+    for state in [@["--worktree"], @["--staged"], @["--commit", "HEAD"]]:
+      let (ran, report) = verifyJson(repo, state)
+      checkpoint(state.join(" ") & ": " & ran.stderr)
+      check ran.code != 0
+      check report{"content"}.getStr.len > 0
+      check not fileExists(repo / SettingsMarker)
+    # The control: a plain git in the same repository does use one.
+    discard gitOk(repo, "status", "--porcelain")
+    check fileExists(repo / SettingsMarker)
 
   test "the usage text documents verify, its exit codes and the one-line hook":
     let usage = ctTestUsageMessage()

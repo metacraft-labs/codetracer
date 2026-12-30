@@ -63,10 +63,40 @@ cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 #                                                runner — the desktop's
 #                                                `index/build_runner` over IPC,
 #                                                the web's `data.update(build)`.
+#                                                9: +1 RECORDED 2026-12-01
+#                                                (landed `f1788c93b`, "a second
+#                                                window shows its session…"):
+#                                                registering `panel_transfer`'s
+#                                                init-session and window-list
+#                                                handlers, which only a second
+#                                                window can send.
 #   frontend/platform_host.nim                2  the host-module switch and the
 #                                                bootstrap that matches it
-#   frontend/ui/layout.nim                    2  the `panel_transfer` import and
-#                                                its one call site
+#   frontend/ui/layout.nim                    6  the `panel_transfer` import and
+#                                                its call sites: the panel
+#                                                attach handler, and +1 RECORDED
+#                                                2026-12-01 (landed `b36dc812f`,
+#                                                "reach a second window again…"):
+#                                                a pane tab's Send to Window
+#                                                menu entries. Both call into
+#                                                `panel_transfer`, whose
+#                                                {.error.} is §7.5's trade.
+#                                                6: +3 RECORDED 2026-12-29
+#                                                (landed `c71b86614` and
+#                                                `1690d9ae2`): the same menu
+#                                                entries and attach handler on
+#                                                the native layout renderer, and
+#                                                `windowHasTab`, which both
+#                                                renderers' handlers ask. The
+#                                                same trade: all three exist for
+#                                                `panel_transfer`.
+#   frontend/ui/session_tabs.nim              0  NOT RECORDED: `b36dc812f` and
+#                                                `234a6bcc6` added three branches
+#                                                for a session tab's Open in New
+#                                                Window; converted 2026-12-01 to
+#                                                `can(capMultiWindow)`, since
+#                                                that menu only sends an IPC and
+#                                                needs no web-excluded module.
 #   frontend/ui/shortcuts.nim                 0  CONVERTED 2026-10-01: the ctrl+b
 #                                                re-record binding asks
 #                                                `can(capProcessArbitraryPrograms)`
@@ -83,13 +113,72 @@ cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 #                                                bridge, not product surface
 #   frontend/subwindow.nim                    1  {.error.}: a second window
 #   frontend/lib/electron_lib.nim             1  {.error.}: Electron itself
+#   frontend/viewmodel/plugin_host/process_link.nim
+#                                             1  {.error.}: starting a process.
+#                                                RECORDED 2026-12-01: the module
+#                                                never was in a web build (the
+#                                                renderer imports only the
+#                                                plugin protocol; this arm runs
+#                                                in the Electron main process),
+#                                                and the refusal is what lets
+#                                                renderer-host-reach-budget.sh
+#                                                count its three Node requires
+#                                                as `webexcluded`. A refusal,
+#                                                not a fork: nothing compiles
+#                                                differently on either side.
+#   frontend/vscode.nim                       1  {.error.}: the VS Code
+#   frontend/entries/vscode_host.nim          1  extension's Node side, and the
+#   frontend/headless_app/generate_default_layout.nim
+#                                             1  build step that writes the
+#                                                default layouts. RECORDED
+#                                                2026-12-01, the same kind as
+#                                                process_link: refusals that let
+#                                                renderer-host-reach-budget.sh
+#                                                count their Node requires as
+#                                                `webexcluded`; none of them was
+#                                                ever in a web build.
+#   frontend/ui/git_cli.nim                   1  RECORDED 2026-12-30: the import
+#                                                of `common/git_own_directory_node`
+#                                                (landed `857b0c8e3`, "git: compare
+#                                                the files of a folder with
+#                                                settings of CodeTracer's own")
+#                                                and its web arm, which makes no
+#                                                directory. Its 14 node
+#                                                `require(`s were in the web
+#                                                bundle (renderer-browser-build.sh's
+#                                                budget). A capability query would
+#                                                not take them out of the bundle,
+#                                                and `capProcessArbitraryPrograms`
+#                                                already stops every git on the
+#                                                web, so nothing reads the folder.
+#   common/git_own_directory_node.nim         1  {.error.}: the same module,
+#                                                refusing a web build by name.
+#   frontend/viewmodel/benchmarks/editor_core_bench.nim
+#                                             1  {.error.}: the editing core's
+#                                                benchmark, a native and node
+#                                                program. RECORDED 2026-12-30, the
+#                                                same kind as process_link: the
+#                                                refusal lets
+#                                                renderer-host-reach-budget.sh
+#                                                count its `fs` report write
+#                                                (caf31720e) and its --isolate
+#                                                `child_process` run (1ef0c3bfc)
+#                                                as `webexcluded`. It never was in
+#                                                a web build.
 expected="frontend/lib/electron_lib.nim 1
+common/git_own_directory_node.nim 1
+frontend/ui/git_cli.nim 1
 frontend/platform_host.nim 2
 frontend/subwindow.nim 1
 frontend/ui/agentic_worktree_test_hooks.nim 1
-frontend/ui/layout.nim 2
+frontend/entries/vscode_host.nim 1
+frontend/headless_app/generate_default_layout.nim 1
+frontend/ui/layout.nim 6
 frontend/ui/panel_transfer.nim 1
-frontend/ui_js.nim 8"
+frontend/ui_js.nim 9
+frontend/viewmodel/plugin_host/process_link.nim 1
+frontend/viewmodel/benchmarks/editor_core_bench.nim 1
+frontend/vscode.nim 1"
 
 actual="$(
 	grep -rn 'defined(ctWeb)' src/ |

@@ -136,7 +136,7 @@ GUTTER = "src/frontend/tui/app/views/gutter.nim"
 SESSION = "src/frontend/tui/host/tui_session.nim"
 # The per-stop loads every front-end runs (`d883db0e2`, one per-stop loader
 # for every front-end): the no-call-trace stack fallback moved here from
-# `tui/host/native_host.nim`, which now only asks the loader for it.
+# `host/native_host.nim`, which now only asks the loader for it.
 STOPLOADER = "src/frontend/viewmodel/sdk/stop_loader.nim"
 SHELL = "src/frontend/tui/app/views/shell.nim"
 CTVIEW = "src/frontend/tui/app/views/call_trace.nim"
@@ -161,7 +161,7 @@ VCSPARSE = "src/frontend/viewmodel/platform/vcs.nim"
 VCSVM = "src/frontend/viewmodel/viewmodels/vcs_vm.nim"
 VCSPANE = "src/frontend/tui/app/views/vcs_pane.nim"
 VCSSOURCE = "src/frontend/tui/host/vcs_source.nim"
-INTERACTION = "src/frontend/headless_app/layout_interaction.nim"
+INTERACTION = "libs/ct-docking-layout/src/ct_docking_layout/layout_interaction.nim"
 BINDING = "src/frontend/tui/app/layout/binding.nim"
 FRAMEOVERLAY = "src/frontend/tui/app/views/frame_overlay.nim"
 ISONIM_TUI_SRC_DIR = Path(os.environ.get(
@@ -188,7 +188,7 @@ LEXERS = "src/frontend/tui/tests/test_plat47_monaco_lexers.nim"
 ISOLATE = "src/frontend/tui/tests/real_terminal/test_state_isolation.nim"
 VCSUNIT = "src/frontend/viewmodel/tests/unit/test_vcs_working_tree.nim"
 VCSPTY = "src/frontend/tui/tests/real_terminal/test_plat47_vcs_pane.nim"
-INTERACT = "src/frontend/viewmodel/tests/unit/test_layout_interaction.nim"
+INTERACT = "libs/ct-docking-layout/tests/test_layout_interaction.nim"
 DROPPTY = "src/frontend/tui/tests/real_terminal/test_plat47_drop_overlay.nim"
 GESTURES = "src/frontend/gpui/tests/test_plat47_window_gestures.nim"
 GEDITOR = "src/frontend/gpui/tests/test_plat47_gpui_editor.nim"
@@ -368,10 +368,12 @@ ARMS = [
         G_LAYOUT,
         "the inverse translation gives the editor another share than the "
         "desktop's runtime: the committed shared default is stale"),
+    # G2 RE-AIMED 2026-12-28: 07ca5df4d nests CI into FILES after TESTS; the defect
+    # still drops the TESTS nesting.
     Arm("G2", FRONT,
         "  of DebugMode, CalltraceLayoutMode:\n    @[\n"
-        "      @[ord(Content.TestResults), ord(Content.Filesystem)]\n    ]",
-        "  of DebugMode, CalltraceLayoutMode:\n    @[]",
+        "      @[ord(Content.TestResults), ord(Content.Filesystem)],\n",
+        "  of DebugMode, CalltraceLayoutMode:\n    @[\n",
         C_DERIVE,
         "the desktop's Debug layout no longer nests TESTS into FILES: the "
         "shared default no longer is what the desktop derives"),
@@ -598,8 +600,10 @@ ARMS += [
         "the wheel over the call trace's body scrolls nothing"),
     # --- every language, tokenised as the desktop's Monaco tokenizer ----------
     Arm("Y1", LEXER,
-        "                       endCell: cellOffsetAtByte(line, min(stop, line.len)),\n",
-        "                       endCell: cellOffsetAtByte(line, t.start + 1),\n",
+        "                       endCell: cellOffsetAtByte(line, min(stop, line.len),\n"
+        "                                                 tabSize),\n",
+        "                       endCell: cellOffsetAtByte(line, t.start + 1,\n"
+        "                                                 tabSize),\n",
         C_CHARS,
         "a token's span ends after its first character: the rest of every "
         "token is drawn in the default colour"),
@@ -668,8 +672,11 @@ ARMS += [
         "    line @[StyledSpan(text: \" \", style: DefaultCellStyle),\n           StyledSpan(text: \" \", style: statusStyle(f.status)),",
         C_VCS_PTY,
         "the terminal's VCS rows lose their state letters"),
+    # Both read paths: since 5ecb1dfd2e6 the system git's reads go through
+    # the worker, so the facade call alone is a branch the suite never takes.
     Arm("Q5", VCSSOURCE,
-        "  s.vm.refreshFromFacade(s.facade, s.directory)\n",
+        "  if s.worker.isNil:\n    s.vm.refreshFromFacade(s.facade, s.directory)\n"
+        "  else:\n    s.worker.request(s.directory, s.vm.wantedCommitCount())\n",
         "  discard s.directory\n",
         C_VCS_PTY,
         "the terminal never reads the repository: the pane stays empty"),
@@ -780,14 +787,14 @@ ARMS += [
         "GPUI's call-trace title does not count the trace"),
     # --- the light theme, measured ----------------------------------------------
     Arm("W1", WHITE,
-        '    "executionLine": "#e2e0bc",\n',
-        '    "executionLine": "#e2e0bb",\n',
+        '    "executionLine": "#d9d6d1",\n',
+        '    "executionLine": "#d9d6d0",\n',
         C_MEASURED,
         "the light execution line back to the value COMPOSED from the theme's "
         "rules, not the one the desktop renders",
         also=((TOKENS,
-               '    dtEditorThemeExecutionLine: ["#404040", "#e2e0bc"],\n',
-               '    dtEditorThemeExecutionLine: ["#404040", "#e2e0bb"],\n'),)),
+               '    dtEditorThemeExecutionLine: ["#404040", "#d9d6d1"],\n',
+               '    dtEditorThemeExecutionLine: ["#404040", "#d9d6d0"],\n'),)),
     # --- the VCS pane refreshes --------------------------------------------------
     Arm("U1", VCSVM,
         '  for f in vm.workingTreeFiles.val:\n    result.add "\\x1e" & f.status & " " & f.path\n',
@@ -899,7 +906,9 @@ def lane_flags(lane: str) -> list:
 
 
 def suite_env() -> dict:
-    env = dict(os.environ)
+    # Every suite runs in one environment here; the shim suites are all the
+    # `gpui-shell` lane's, so it is that lane's.
+    env = dict(SUITE_ENV.get(GEDITOR, os.environ))
     env["LD_LIBRARY_PATH"] = str(SHIM) + ":" + env.get("LD_LIBRARY_PATH", "")
     env["CODETRACER_REPO_ROOT"] = str(ROOT)
     # Never the user's own remembered layout (a remembered arrangement from
@@ -955,9 +964,12 @@ def run_electron(path: str, grep: str) -> RunResult:
     try:
         proc = subprocess.run(["bash", path, "-g", grep], cwd=ROOT,
                               capture_output=True, text=True,
-                              timeout=SUITE_TIMEOUT, encoding="utf-8",
+                              timeout=build_timeout(SUITE_TIMEOUT), encoding="utf-8",
                               errors="replace", env=env)
     except subprocess.TimeoutExpired:
+        print(f"      ---- {path}: NO RESULT AFTER "
+              f"{build_timeout(SUITE_TIMEOUT)}s (the capture builds the "
+              "desktop prefix first; CT_MUTATION_BUILD_TIMEOUT widens it) ----")
         return RunResult(rc=1, ran=False, hung=True)
     out = proc.stdout + proc.stderr
     res = RunResult(rc=proc.returncode, output=out)
@@ -1214,7 +1226,25 @@ def check_control_hashes() -> bool:
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "ci" / "lib"))
-from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import build_timeout, refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
+from harness_guard import shim_suite_envs  # noqa: E402
+
+# The suites that load isonim-gpui's shim IN THE TEST PROCESS, by the lane
+# that owns each. They run with that lane's run library path
+# (`test_lane_run_library_path`), and a shim that is not built is a refusal,
+# not a run that could not start (`ci/lib/harness_guard.py`).
+SHIM_SUITES = {GEDITOR: "gpui-shell", GVCSR: "gpui-shell"}
+SUITE_ENV = {}
+
+
+def prepare_suite_env():
+    envs, why = shim_suite_envs(SHIM_SUITES, root=ROOT)
+    if envs is None:
+        print(f"REFUSING TO RUN: {why}")
+        return False
+    SUITE_ENV.update(envs)
+    return True
 
 
 def main() -> int:
@@ -1223,6 +1253,9 @@ def main() -> int:
     refused = refuse_undeclared_arms(sys.argv[1:], globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     only = None
     for arg in sys.argv[1:]:
         if arg == "--needle-scan":
@@ -1245,6 +1278,8 @@ def main() -> int:
     if not check_control_hashes():
         print("REFUSING TO RUN: a control digest moved or is absent (§32)")
         return 1
+    if not prepare_suite_env():
+        return 2
     if not os.environ.get("REPLAY_SERVER_BIN"):
         print("REFUSING TO RUN: REPLAY_SERVER_BIN is not exported")
         return 1
@@ -1282,6 +1317,7 @@ def main() -> int:
     killed = 0
     global _ACTIVE
     for arm in wanted:
+        run_log_tag(arm)
         originals = {path: read_source(path) for path, _f, _r in arm.edits()}
         if any(originals[path].count(find) != 1
                for path, find, _r in arm.edits()):

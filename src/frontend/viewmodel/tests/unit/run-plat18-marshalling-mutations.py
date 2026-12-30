@@ -14,6 +14,24 @@ instruments:
   * `ci/test/plat18-fake-timer-builds.sh`
         §5's rejection criterion, in DEBUG and RELEASE
 
+and, since the adoption decision was funded and re-measured, three more:
+
+  * the same slice over a SECOND PANE, Call Trace
+        (`plat18_calltrace_slice.nim`, `CT_P18_PANE=calltrace`), with the
+        driver's parity check holding the arms to the same document
+  * the same slice in a BROWSER over HTTP (`plat18_slice_host/browser.mjs`,
+        `CT_P18_HOST=chromium|firefox|webkit`)
+  * the wasm32 DEVELOPER PROFILE (`ci/lib/wasm-cc.sh`), graded by
+        `ci/test/wasm-dev-profile-test.sh`: objects identical to emcc's, the
+        object cache used, a changed header a miss, the dependency file kept
+
+The lane-scale developer-loop instrument, `ci/test/plat18-dev-lane.sh`, has
+no arm here: one grading run of it is three lanes of two hundred suites,
+repeated. What it rests on — the profile building the same program — is
+what W1-W3 grade, and its own validity checks (the lanes' counts stable
+across repetitions, the edit present in the generated C) refuse a run
+rather than report one.
+
 **A milestone whose deliverable is a measurement has to show the measurement
 can be wrong.** These arms are that: each removes one property the instrument
 depends on and requires the instrument to say so, by name and for the right
@@ -122,37 +140,57 @@ WORKSPACE = ROOT.parent           # .../codetracer-gui
 
 # -- mutation subjects ------------------------------------------------------
 METER = "../isonim/src/isonim/core/boundary_meter.nim"          # sibling repo
-FRAME = "src/frontend/viewmodel/tests/manual/plat18_frame_renderer.nim"
+FRAME = "../isonim/src/isonim/web/frame_renderer.nim"          # sibling repo
 PROBE = "src/frontend/viewmodel/tests/manual/plat18_marshalling_probe.nim"
 SLICE = "src/frontend/viewmodel/tests/manual/plat18_slice.nim"
-APPLIER = "src/frontend/viewmodel/tests/manual/plat18_slice_host/applier.js"
+APPLIER = "../isonim/src/isonim/web/frame_applier.js"           # sibling repo
 VIEW = "src/frontend/viewmodel/views/isonim_state_view.nim"
 FT_SH = "ci/test/plat18-fake-timer-builds.sh"
 DEV_SH = "ci/test/plat18-dev-loop.sh"
+CT_SLICE = "src/frontend/viewmodel/tests/manual/plat18_calltrace_slice.nim"
+BROWSER = "src/frontend/viewmodel/tests/manual/plat18_slice_host/browser.mjs"
+WASM_CC = "ci/lib/wasm-cc.sh"
 
 # -- graded, never mutated (§16c) -------------------------------------------
 SLICE_SH = "ci/test/plat18-electron-slice.sh"
 MOCK_DOM = "../isonim/src/isonim/testing/mock_dom.nim"          # sibling repo
 DRIVER = "src/frontend/viewmodel/tests/manual/plat18_slice_host/driver.js"
 FT_PROBE = "src/frontend/viewmodel/tests/manual/wasm_fake_timer_probe.nim"
+PROFILE_SH = "ci/test/wasm-dev-profile-test.sh"
+CT_VIEW = "src/frontend/viewmodel/views/isonim_calltrace_view.nim"
+FR_SUITE_SH = "ci/test/frame-renderer-suite.sh"
+FR_SUITE = "../isonim/tests/test_frame_renderer.nim"            # sibling repo
+FA_SH = "ci/test/frame-applier-browser.sh"
+FA_DIR = "src/frontend/viewmodel/tests/e2e/frame_applier"
 
 TOUCHED = [
     # Mutated by at least one arm:
     METER,     # M1 M2 M3 M4        (sibling repo isonim)
-    FRAME,     # M6 M7
+    FRAME,     # M6 M7 E1 E2 E3     (sibling repo isonim)
     PROBE,     # M5 M8              — and the grader for M1-M9
     SLICE,     # S1 S3
-    APPLIER,   # S2
+    APPLIER,   # S2 P1 E4 E5        (sibling repo isonim)
     VIEW,      # M9
     FT_SH,     # F1 F2 F3           — and the grader for itself
     DEV_SH,    # D1                 — and the grader for itself
+    CT_SLICE,  # C1 C2              (the second pane, Call Trace)
+    BROWSER,   # B1                 (the browser host)
+    WASM_CC,   # W1 W2 W3           (the wasm32 developer profile)
     #
     # Graded against, never mutated. A change to any of these invalidates the
     # arms above exactly as a change to a subject would:
     SLICE_SH,  # grades S1 S2 S3
     MOCK_DOM,  # every meter byte the probe counts comes through these hooks
-    DRIVER,    # the slice's row floor, which S1 and S2 are killed by
+    DRIVER,    # P2 — and the slice's row floor, which S1 and S2 are killed by
     FT_PROBE,  # the chain F1-F3's contracts are taken over
+    PROFILE_SH,  # grades W1 W2 W3
+    CT_VIEW,   # the Call Trace pane C1 and C2 render
+    FR_SUITE_SH,  # grades E3
+    FR_SUITE,     # the cases E3 is killed by
+    FA_SH,        # grades E4 E5
+    FA_DIR + "/frame_events_core.nim",  # the core E4 and E5 drive
+    FA_DIR + "/host.js",
+    FA_DIR + "/browser.mjs",            # the checks E4 and E5 are killed by
 ]
 
 CONTROL_HASHES = HERE / "plat18-marshalling-mutation-control.sha256"
@@ -194,7 +232,7 @@ class Arm:
     expect: str = "verdict-fails"   # "verdict-fails" | "script-fails"
 
 
-# THE PROBE IS COMPILED WITH `-d:ctPlat18Slice`, which is what brings the
+# THE PROBE IS COMPILED WITH `-d:ctWasmCore`, which is what brings the
 # wire/meter cross-check into it. Without the define the probe measures the
 # meter alone and six of the nine arms below have nothing to break.
 G_PROBE = Grader("probe", PROBE)
@@ -219,6 +257,28 @@ G_SLICE = Grader("script", SLICE_SH,
 G_DEV = Grader("script", DEV_SH,
                env={"CT_P18_DEV_REPS": "1",
                     "CT_P18_DEV_OUT": str(SCRATCH / "devloop")})
+
+# THE SECOND PANE AND THE BROWSER HOST, through the same script and the same
+# driver as G_SLICE: `CT_P18_PANE` and `CT_P18_HOST` are the only difference.
+G_SLICE_CT = Grader("script", SLICE_SH,
+                    env={"CT_P18_SAMPLES": "1", "CT_P18_PANE": "calltrace",
+                         "CT_P18_OUT": str(SCRATCH / "slice-calltrace")})
+G_SLICE_BROWSER = Grader("script", SLICE_SH,
+                         env={"CT_P18_SAMPLES": "1", "CT_P18_HOST": "chromium",
+                              "CT_P18_OUT": str(SCRATCH / "slice-chromium")})
+
+# THE DEVELOPER PROFILE'S OWN TEST: identity against emcc, the cache used,
+# the suite run, a changed header a miss, the dependency file written.
+G_PROFILE = Grader("script", PROFILE_SH)
+
+# THE FRAME RENDERER'S OWN SUITE on C, nim js and wasm32, and the applier in
+# a real browser. One engine is enough for an arm: the checks are the same
+# code in both, and Firefox doubles the run.
+G_FR_SUITE = Grader("script", FR_SUITE_SH,
+                    env={"CT_FRAME_RENDERER_OUT": str(SCRATCH / "frame-renderer")})
+G_FA = Grader("script", FA_SH,
+              env={"CT_FRAME_APPLIER_ENGINES": "chromium",
+                   "CT_FRAME_APPLIER_OUT": str(SCRATCH / "frame-applier")})
 
 G_FT = Grader("script", FT_SH,
               env={"CT_FAKE_TIMER_ITERATIONS": "100000",
@@ -361,7 +421,7 @@ ARMS = [
         why="THE HANDLE STOPS CROSSING on element creation. §3's whole point "
             "about DOM nodes is that a WASM core holds an INDEX rather than a "
             "node, so the index is part of what every create costs — 4 bytes "
-            "× 11,401 creates on the expand alone",
+            "× 10,800 creates on the expand alone",
         control_name="the handle is written through a local",
         control_find="  op(boCreateElement):\n    wirePutU32(int(result))\n    wirePutStr(tag)\n",
         control_replace="  let handle = int(result)\n  op(boCreateElement):\n    wirePutU32(handle)\n    wirePutStr(tag)\n",
@@ -369,18 +429,18 @@ ARMS = [
     Arm(
         id="M7",
         path=FRAME,
-        find="proc appendChild*(r: FrameRenderer; parent, child: FrameNode) =\n  op(boAppendChild):\n    wirePutU32(int(parent))\n    wirePutU32(int(child))\n",
-        replace="proc appendChild*(r: FrameRenderer; parent, child: FrameNode) =\n  op(boAppendChild):\n    wirePutU32(int(parent))\n",
+        find="  op(boAppendChild):\n    wirePutU32(int(parent))\n    wirePutU32(int(child))\n",
+        replace="  op(boAppendChild):\n    wirePutU32(int(parent))\n",
         grader=G_PROBE,
         killer="(the wire/meter cross-check)",
         expect="verdict-fails",
         why="A TREE OPERATION LOSES ONE OF ITS TWO HANDLES. `AppendChild` is "
-            "the single commonest operation the pane issues — 15,002 appends on the "
+            "the single commonest operation the pane issues — 14,400 appends on the "
             "expand — so undercharging it by four bytes moves "
-            "the headline figure by 60,008 bytes while the stream still applies",
+            "the headline figure by 57,600 bytes while the stream still applies",
         control_name="the two handles are written from a tuple",
-        control_find="proc appendChild*(r: FrameRenderer; parent, child: FrameNode) =\n  op(boAppendChild):\n    wirePutU32(int(parent))\n    wirePutU32(int(child))\n",
-        control_replace="proc appendChild*(r: FrameRenderer; parent, child: FrameNode) =\n  let pair = (int(parent), int(child))\n  op(boAppendChild):\n    wirePutU32(pair[0])\n    wirePutU32(pair[1])\n",
+        control_find="  op(boAppendChild):\n    wirePutU32(int(parent))\n    wirePutU32(int(child))\n",
+        control_replace="  let pair = (int(parent), int(child))\n  op(boAppendChild):\n    wirePutU32(pair[0])\n    wirePutU32(pair[1])\n",
     ),
 
     # -------------------------------------------------------------------
@@ -427,8 +487,8 @@ ARMS = [
     Arm(
         id="S2",
         path=APPLIER,
-        find="  SetAttribute: (c) => { const h = c.u32(); const n = c.str(), v = c.str(); c.nodes[h].setAttribute(n, v); },\n",
-        replace="  SetAttribute: (c) => { c.u32(); c.str(); c.str(); },\n",
+        find="      SetAttribute: (c) => { const h = c.u32(); const n = c.str(), v = c.str(); nodes[h].setAttribute(n, v); },\n",
+        replace="      SetAttribute: (c) => { c.u32(); c.str(); c.str(); },\n",
         grader=G_SLICE,
         killer="(the slice's row floor)",
         expect="script-fails",
@@ -438,8 +498,8 @@ ARMS = [
             "applier has that a direct renderer does not, and the one a "
             "count-only check could never see",
         control_name="the attribute name and value are read into separate statements",
-        control_find="  SetAttribute: (c) => { const h = c.u32(); const n = c.str(), v = c.str(); c.nodes[h].setAttribute(n, v); },\n",
-        control_replace="  SetAttribute: (c) => { const h = c.u32(); const n = c.str(); const v = c.str(); c.nodes[h].setAttribute(n, v); },\n",
+        control_find="      SetAttribute: (c) => { const h = c.u32(); const n = c.str(), v = c.str(); nodes[h].setAttribute(n, v); },\n",
+        control_replace="      SetAttribute: (c) => { const h = c.u32(); const n = c.str(); const v = c.str(); nodes[h].setAttribute(n, v); },\n",
     ),
     Arm(
         id="S3",
@@ -527,7 +587,10 @@ ARMS = [
     Arm(
         id="D1",
         path=DEV_SH,
-        find='\tlimit="${CT_P18_DEV_MAX:-5.0}"\n',
+        # Re-aimed 2026-11-28: the gate moved to CPU time and its limit to
+        # 8.0x (`plat18-dev-loop.sh`, "THE GATE IS ON CPU TIME"). Re-aimed
+        # 2026-12-03: the gate divides by native's CPU, limit 2.2x.
+        find='\tlimit="${CT_P18_DEV_MAX:-2.2}"\n',
         replace='\tlimit="${CT_P18_DEV_MAX:-0.1}"\n',
         grader=G_DEV,
         killer="(contract 2 — the developer-loop regression gate)",
@@ -539,8 +602,253 @@ ARMS = [
             "`plat18-dev-loop: all contracts hold` would be true of a loop "
             "that had become ten times slower",
         control_name="the regression limit is written with a trailing zero",
-        control_find='\tlimit="${CT_P18_DEV_MAX:-5.0}"\n',
-        control_replace='\tlimit="${CT_P18_DEV_MAX:-5.00}"\n',
+        control_find='\tlimit="${CT_P18_DEV_MAX:-2.2}"\n',
+        control_replace='\tlimit="${CT_P18_DEV_MAX:-2.20}"\n',
+    ),
+
+    # -------------------------------------------------------------------
+    # The second pane — Call Trace on the WebAssembly core
+    # -------------------------------------------------------------------
+    Arm(
+        id="C1",
+        path=CT_SLICE,
+        find="    appendChild(theRenderer, NoFrameNode, thePanelRoot)\n",
+        replace="    discard thePanelRoot\n",
+        grader=G_SLICE_CT,
+        killer="(the slice's attachment check, on the Call Trace pane)",
+        expect="script-fails",
+        why="THE SECOND PANE NEVER REACHES THE DOCUMENT. S1 for the Call "
+            "Trace pane: the core still loads its 600-call section and every "
+            "timing is still taken, over a document that stayed empty. The "
+            "floors are the pane's own (its row selector and counts), so this "
+            "is the arm that says they were not inherited from the variables "
+            "pane by accident",
+        control_name="the root handle is bound before it is attached",
+        control_find="    appendChild(theRenderer, NoFrameNode, thePanelRoot)\n",
+        control_replace="    let container = NoFrameNode\n    appendChild(theRenderer, container, thePanelRoot)\n",
+    ),
+    Arm(
+        id="C2",
+        path=CT_SLICE,
+        find="  theStore.calltrace.lines.val.len\n",
+        replace="  WideCallCount\n",
+        grader=G_SLICE_CT,
+        killer="(the slice's row floor, on the Call Trace pane)",
+        expect="script-fails",
+        why="THE CORE REPORTS A ROW COUNT IT DID NOT DRAW. The core-side half "
+            "of the row floor answers 600 whatever the section holds, so only "
+            "the comparison with the DOCUMENT can notice — the reason the "
+            "floor asks both sides rather than trusting the core",
+        control_name="the count is read through a local",
+        control_find="  theStore.calltrace.lines.val.len\n",
+        control_replace="  let held = theStore.calltrace.lines.val\n  held.len\n",
+    ),
+
+    # -------------------------------------------------------------------
+    # Parity — the arms draw the same document, not only the same rows
+    # -------------------------------------------------------------------
+    Arm(
+        id="P1",
+        path=APPLIER,
+        find="      SetStyle: (c) => { const h = c.u32(); const p = c.str(), v = c.str(); nodes[h].style.setProperty(p, v); },\n",
+        replace="      SetStyle: (c) => { c.u32(); c.str(); c.str(); },\n",
+        grader=G_SLICE,
+        killer="(the parity check, js-direct against js-crossing)",
+        expect="script-fails",
+        why="THE HOST DROPS EVERY STYLE. Rows, attachment and op counts all "
+            "still agree — a style changes no row count and the op is still "
+            "read — so every floor the slice had before parity passes over a "
+            "document that is not the one the shipping build draws. Both "
+            "crossing arms lose the styles together, so it is the comparison "
+            "with `js-direct` that has to notice",
+        control_name="the property and value are read in separate statements",
+        control_find="      SetStyle: (c) => { const h = c.u32(); const p = c.str(), v = c.str(); nodes[h].style.setProperty(p, v); },\n",
+        control_replace="      SetStyle: (c) => { const h = c.u32(); const p = c.str(); const v = c.str(); nodes[h].style.setProperty(p, v); },\n",
+    ),
+
+    Arm(
+        id="P2",
+        path=DRIVER,
+        find="    if (snaps['js-crossing'] && snaps['wasm-crossing']) {\n",
+        replace="    if (false) {\n",
+        grader=G_SLICE,
+        killer="(the parity-comparison count)",
+        expect="script-fails",
+        why="THE DRIVER STOPS COMPARING THE TWO CORES. The js and wasm cores "
+            "are the comparison parity exists for — same source, same "
+            "renderer, two compilers — and a driver that skipped it would "
+            "still print a green verdict and the shipping-build comparison. "
+            "The script counts the comparisons rather than trusting the "
+            "verdict, so a check that stopped running is a failure",
+        control_name="the condition is bound to a named constant first",
+        control_find="    if (snaps['js-crossing'] && snaps['wasm-crossing']) {\n",
+        control_replace="    const bothCores = snaps['js-crossing'] && snaps['wasm-crossing'];\n    if (bothCores) {\n",
+    ),
+
+    # -------------------------------------------------------------------
+    # The browser arm — the slice in a browser over HTTP
+    # -------------------------------------------------------------------
+    Arm(
+        id="B1",
+        path=BROWSER,
+        find="    return globalThis.ctP18Run();\n",
+        replace="    return 'ok';\n",
+        grader=G_SLICE_BROWSER,
+        killer="(the three-arm registration check)",
+        expect="script-fails",
+        why="THE BROWSER HOST REPORTS SUCCESS WITHOUT RUNNING THE DRIVER. The "
+            "module still loads and instantiates, the verdict line is still "
+            "`ok`, and every cold-start figure is still printed — a browser "
+            "arm that measured nothing. The script requires the lines only "
+            "the driver prints (the arms it ran, then its parity "
+            "comparisons), which is what tells a run from a report of one",
+        control_name="the driver's result is bound before it is returned",
+        control_find="    return globalThis.ctP18Run();\n",
+        control_replace="    const outcome = globalThis.ctP18Run();\n    return outcome;\n",
+    ),
+
+    # -------------------------------------------------------------------
+    # The developer profile — wasm32 builds without emcc's per-file driver
+    # -------------------------------------------------------------------
+    Arm(
+        id="W1",
+        path=WASM_CC,
+        find='\t\tcat "${pre}"\n',
+        replace='\t\tcat "${src}"\n',
+        grader=G_PROFILE,
+        killer="(a second build comes from the cache)",
+        expect="script-fails",
+        why="THE CACHE KEY IS THE RAW `.c` FILE, not the preprocessed "
+            "source. Two things break and the first is the one that shows: "
+            "Nim writes the nimcache path into every C file's header "
+            "comment, so no object is ever shared between two nimcaches and "
+            "the cache stops doing its job; and a header the file includes "
+            "can change without the key moving, so a hit can be stale",
+        control_name="the preprocessed source is read through a redirect",
+        control_find='\t\tcat "${pre}"\n',
+        control_replace='\t\tcat <"${pre}"\n',
+    ),
+    Arm(
+        id="W2",
+        path=WASM_CC,
+        find='"${clang_bin}" "${target_flags[@]}" -c "${flags[@]}" -o "${obj}" "${src}" || exit $?\n',
+        replace='"${clang_bin}" -c "${flags[@]}" -o "${obj}" "${src}" || exit $?\n',
+        grader=G_PROFILE,
+        killer="(identity against emcc)",
+        expect="script-fails",
+        why="THE TARGET FLAGS ARE DROPPED FROM A CACHE MISS. `emcc --cflags` "
+            "is what makes a direct clang call the same compile emcc would "
+            "run — the target, the sysroot, the Emscripten defines. Without "
+            "them the object is not the one emcc would have written, which "
+            "is the claim the whole profile rests on",
+        control_name="the compile's exit status is taken from a named variable",
+        control_find='"${clang_bin}" "${target_flags[@]}" -c "${flags[@]}" -o "${obj}" "${src}" || exit $?\n',
+        control_replace='"${clang_bin}" "${target_flags[@]}" -c "${flags[@]}" -o "${obj}" "${src}" || { status=$?; exit "${status}"; }\n',
+    ),
+    Arm(
+        id="W3",
+        path=WASM_CC,
+        find='-E -P "${src}" -o "${pre}" ${dep_args[@]+"${dep_args[@]}"}; then\n',
+        replace='-E -P "${src}" -o "${pre}"; then\n',
+        grader=G_PROFILE,
+        killer="(the dependency file is written)",
+        expect="script-fails",
+        why="THE DEPENDENCY FILE IS NOT WRITTEN. Nim asks every compile for "
+            "one (`-MD -MF`) and reads it to decide what to rebuild after a "
+            "header changes; the profile writes it from the preprocessor run, "
+            "so a hit and a miss leave the same thing behind. Without it the "
+            "next incremental build cannot know which objects a header "
+            "change invalidates",
+        control_name="the dependency arguments are expanded unconditionally",
+        control_find='-E -P "${src}" -o "${pre}" ${dep_args[@]+"${dep_args[@]}"}; then\n',
+        control_replace='-E -P "${src}" -o "${pre}" "${dep_args[@]}"; then\n',
+    ),
+
+    # -------------------------------------------------------------------
+    # Same-value elision and events — the frame renderer as a library
+    # -------------------------------------------------------------------
+    Arm(
+        id="E1",
+        path=FRAME,
+        find="  if elisionOn and s != nil and s.attrs.hasKey(name) and s.attrs[name] == value:\n",
+        replace="  if false and elisionOn and s != nil and s.attrs.hasKey(name) and s.attrs[name] == value:\n",
+        grader=G_SLICE_CT,
+        killer="(the step's elision ceiling)",
+        expect="script-fails",
+        why="AN UNCHANGED ATTRIBUTE CROSSES AGAIN. Every Call Trace row's "
+            "class reads the selection, so a step re-runs 600 effects; "
+            "without the shadow each one re-sends its class and the step "
+            "crosses 1,800 operations, the cost PLAT-18 measured. Every "
+            "document still matches, so only a ceiling on what a step "
+            "crosses can see it",
+        control_name="the shadow's lookup is parenthesised",
+        control_find="  if elisionOn and s != nil and s.attrs.hasKey(name) and s.attrs[name] == value:\n",
+        control_replace="  if elisionOn and s != nil and s.attrs.hasKey(name) and (s.attrs[name] == value):\n",
+    ),
+    Arm(
+        id="E2",
+        path=FRAME,
+        find="  if elisionOn and s != nil and s.attrs.hasKey(name) and s.attrs[name] == value:\n",
+        replace="  if elisionOn and s != nil and s.attrs.hasKey(name):\n",
+        grader=G_SLICE_CT,
+        killer="(the parity check, js-direct against js-crossing)",
+        expect="script-fails",
+        why="THE SHADOW ELIDES A CHANGED VALUE. Any write to an attribute it "
+            "has seen is skipped, so the selection never moves in the "
+            "document: the row counts and the op counts agree, and the "
+            "comparison with the shipping build's document is what notices",
+        control_name="the value comparison is written the other way round",
+        control_find="  if elisionOn and s != nil and s.attrs.hasKey(name) and s.attrs[name] == value:\n",
+        control_replace="  if elisionOn and s != nil and s.attrs.hasKey(name) and value == s.attrs[name]:\n",
+    ),
+    Arm(
+        id="E3",
+        path=FRAME,
+        find="proc appendChild*(r: FrameRenderer; parent, child: FrameNode) =\n  forgetText(parent)\n",
+        replace="proc appendChild*(r: FrameRenderer; parent, child: FrameNode) =\n",
+        grader=G_FR_SUITE,
+        killer="(the suite's child-change case)",
+        expect="script-fails",
+        why="A CHILD CHANGE NO LONGER INVALIDATES THE PARENT'S TEXT. After an "
+            "append the DOM's textContent is no longer what the shadow says, "
+            "so writing the old text back is skipped and the child stays. "
+            "Neither slice pane writes a parent's text after appending to it, "
+            "so the library's own suite is the only place this can fail",
+        control_name="the invalidation is called through a local",
+        control_find="proc appendChild*(r: FrameRenderer; parent, child: FrameNode) =\n  forgetText(parent)\n",
+        control_replace="proc appendChild*(r: FrameRenderer; parent, child: FrameNode) =\n  let p = parent\n  forgetText(p)\n",
+    ),
+    Arm(
+        id="E4",
+        path=APPLIER,
+        find="      value = String(ev.target.value);\n",
+        replace="      value = '';\n",
+        grader=G_FA,
+        killer="(the browser test's document check)",
+        expect="script-fails",
+        why="THE HOST STOPS SENDING THE TARGET'S VALUE. A core cannot read a "
+            "DOM input; the value has to arrive with the event, and without "
+            "it every `input` and `change` handler reads an empty string "
+            "while every listener still fires",
+        control_name="the value is converted with a template literal",
+        control_find="      value = String(ev.target.value);\n",
+        control_replace="      value = `${ev.target.value}`;\n",
+    ),
+    Arm(
+        id="E5",
+        path=APPLIER,
+        find="        if (flags & FLAG_PREVENT_DEFAULT) ev.preventDefault();\n",
+        replace="",
+        grader=G_FA,
+        killer="(the browser test's preventDefault check)",
+        expect="script-fails",
+        why="THE HANDLER'S preventDefault NEVER REACHES THE REAL EVENT. The "
+            "core sets the flag on its own event record, and only the host "
+            "can act on it: a form submits and the page navigates away, a "
+            "wheel scrolls the page under the shell",
+        control_name="the flag test is parenthesised",
+        control_find="        if (flags & FLAG_PREVENT_DEFAULT) ev.preventDefault();\n",
+        control_replace="        if ((flags & FLAG_PREVENT_DEFAULT) !== 0) ev.preventDefault();\n",
     ),
 ]
 
@@ -596,6 +904,14 @@ ARMS = [
 # RE-COLLECTED 2026-10-23 for the table panes' cells: each state value now
 # carries its table-cell key (`data-ct-cell`, `isonim_state_view`), so the
 # wire sizes M1 - M7 quote moved by those bytes alone.
+# RE-COLLECTED 2026-12-03 at codetracer 684c858a98c + the train batch (L109,
+# L112-L115), the PLAT-18 re-grade isonim_state_view.nim owed: the wire
+# sizes moved again (e.g. frameBytesFor disagreements 188 -> 184, M4's
+# 6603 -> 6581). Re-collected arms: M1, M2, M3, M4, M6, M7, D1; pasted verbatim.
+# RE-COLLECTED 2026-12-04 at codetracer agents adb87e5e96 (after
+# L114 landed), the PLAT-18 re-grade isonim_state_view.nim owed: the wire
+# sizes moved again (e.g. frameBytesFor disagreements 188 -> 184, M4's
+# 6603 -> 6581). Re-collected arms: M1, M2, M3, M4, M5, M6, M7; pasted verbatim.
 # RE-COLLECTED 2026-10-26 at codetracer 3a7cb34368 with isonim at its pin
 # bc0a4edd: the variables pane changed again (one list of variables and
 # watches, keyboard-clickable rows), and an unmutated probe run measured
@@ -603,24 +919,43 @@ ARMS = [
 # 5922 -> 5948 and M5's sample figures 19/548 -> 18/510. M1-M7 were
 # re-collected from that tree and pasted verbatim; M9 quotes row counts and did
 # not move; M8 was re-aimed (see the arm) and re-collected.
+# RE-COLLECTED 2026-11-11 at codetracer 71d92eb52 (agents 233a98cd3) with
+# isonim at its pin: the panes moved the wire again, MOUNT 8588 -> 8688 and
+# EXPAND 1031671 -> 1047349 bytes, `payload_bytes` 5948 -> 6009 and M5's
+# sample figures 18/510 -> 20/540. M1-M7 were re-collected from that tree and
+# pasted verbatim; M8 and M9 quote row counts and did not move. M6's and M7's
+# undercharges are unchanged (45,604 and 60,008 bytes).
+# RE-COLLECTED 2026-11-14 for the desktop's pointer routing (702190afba7):
+# the State view draws each element's identity as data attributes instead
+# of holding click handlers, so the wire sizes M1 - M7 quote moved by those
+# bytes alone. Every arm still died on the same refusals.
+# RE-COLLECTED 2026-11-15 for the value-origin continuation (e5435a9456)
+# and Continue tracing through the pointer keymap (839937d0c5):
+# the State view draws more per value, so the wire sizes M1 - M7 quote
+# moved by those bytes alone. Every arm still died on the same refusals.
+# RE-COLLECTED 2026-12-30 at codetracer 66180606d36 with isonim at its pin
+# 621bb98cdd9: the State view's D-97 to D-137 markup (data-variable-type,
+# tooltips, floors, aria-expanded) and the Call Trace pane's D-117/D-123
+# moved the wire sizes and the parity snippets. Changed and pasted verbatim:
+# M1, M2, M3, M4, M5, M6, M7, P1, E2.
 BECAUSE: dict = {
     # --- the probe's refusals: COUNTS, quoted verbatim ----------------------
     # Several arms are told apart by WHICH refusals fired together and by the
     # SIZE of the disagreement, so the clauses are ` && `-joined and the
     # numbers are kept. See `derived_because` for why that is the opposite of
     # §17a's usual rule here and why it is right.
-    'M1': 'decode returned 297 byte(s) of 0 && decode returned 3867 byte(s) of 0 && decode returned 484786 byte(s) of 0 && decode returned 5948 byte(s) of 0 && wire/meter disagree on EXPAND: meter 546885 byte(s), wire 1031671 && wire/meter disagree on MOUNT: meter 2640 byte(s), wire 8588',
-    'M2': 'frame size disagreed with frameBytesFor 161 time(s) && frame size disagreed with frameBytesFor 17 time(s) && frame size disagreed with frameBytesFor 20 time(s) && frame size disagreed with frameBytesFor 33620 time(s)',
+    'M1': 'decode returned 4161 byte(s) of 0 && decode returned 546 byte(s) of 0 && decode returned 6812 byte(s) of 0 && decode returned 734457 byte(s) of 0 && wire/meter disagree on EXPAND: meter 645435 byte(s), wire 1379892 && wire/meter disagree on MOUNT: meter 2872 byte(s), wire 9690',
+    'M2': 'frame size disagreed with frameBytesFor 186 time(s) && frame size disagreed with frameBytesFor 31 time(s) && frame size disagreed with frameBytesFor 34 time(s) && frame size disagreed with frameBytesFor 41434 time(s)',
     # M3 is M2's set PLUS the cross-check's, and that is what separates them:
     # M2 breaks the size predicate alone, M3 stops measuring the bytes at all.
-    'M3': 'frame size disagreed with frameBytesFor 161 time(s) && frame size disagreed with frameBytesFor 17 time(s) && frame size disagreed with frameBytesFor 20 time(s) && frame size disagreed with frameBytesFor 33620 time(s) && wire/meter disagree on EXPAND: meter 546885 byte(s), wire 1031671 && wire/meter disagree on MOUNT: meter 2640 byte(s), wire 8588',
-    'M4': 'decode returned 0 byte(s) of 297 && decode returned 0 byte(s) of 3867 && decode returned 0 byte(s) of 484786 && decode returned 0 byte(s) of 5948',
-    'M5': 'structural figures not stable across samples (18/510 vs 18/511)',
+    'M3': 'frame size disagreed with frameBytesFor 186 time(s) && frame size disagreed with frameBytesFor 31 time(s) && frame size disagreed with frameBytesFor 34 time(s) && frame size disagreed with frameBytesFor 41434 time(s) && wire/meter disagree on EXPAND: meter 645435 byte(s), wire 1379892 && wire/meter disagree on MOUNT: meter 2872 byte(s), wire 9690',
+    'M4': 'decode returned 0 byte(s) of 4161 && decode returned 0 byte(s) of 546 && decode returned 0 byte(s) of 6812 && decode returned 0 byte(s) of 734457',
+    'M5': 'structural figures not stable across samples (32/937 vs 32/938)',
     # M6 and M7 print the same SENTENCE and different totals: on the EXPAND
-    # each undercharges four bytes per operation, so 45,604 bytes is 11,401
-    # element creations and 60,008 is 15,002 appends (2026-10-26 figures).
-    'M6': 'wire/meter disagree on EXPAND: meter 1031671 byte(s), wire 986067 && wire/meter disagree on MOUNT: meter 8588 byte(s), wire 8368',
-    'M7': 'wire/meter disagree on EXPAND: meter 1031671 byte(s), wire 971663 && wire/meter disagree on MOUNT: meter 8588 byte(s), wire 8300',
+    # each undercharges four bytes per operation, so 43,200 bytes is 10,800
+    # element creations and 57,600 is 14,400 appends (2026-12-30 figures).
+    'M6': 'wire/meter disagree on EXPAND: meter 1379892 byte(s), wire 1336692 && wire/meter disagree on MOUNT: meter 9690 byte(s), wire 9490',
+    'M7': 'wire/meter disagree on EXPAND: meter 1379892 byte(s), wire 1322292 && wire/meter disagree on MOUNT: meter 9690 byte(s), wire 9434',
     # M8 counts three elements per row; M9 wires no rows at all.
     'M8': 'COLLAPSE drew 6 row(s), expected 2 && EXPAND drew 1806 row(s), expected 602 && MOUNT drew 6 row(s), expected 2 && STEP drew 1806 row(s), expected 602',
     'M9': 'COLLAPSE drew 0 row(s), expected 2 && EXPAND drew 0 row(s), expected 602 && MOUNT drew 0 row(s), expected 2 && STEP drew 0 row(s), expected 602',
@@ -630,20 +965,49 @@ BECAUSE: dict = {
     # "the panel reached the document" and "the rows are identifiable in it"
     # are different properties, and one row count answered 0 for both — §32a,
     # and the repair is in driver.js's `checkAttached`.
-    'S1': 'js-crossing/MOUNT: the panel never reached the document — the container holds 0 child element(s)',
-    'S2': 'js-crossing/MOUNT: core says 2 row(s), the document holds 0, expected 2',
+    'S1': 'variables pane, js-crossing/MOUNT: the panel never reached the document — the container holds 0 child element(s)',
+    'S2': 'variables pane, js-crossing/MOUNT: core says 2 row(s), the document holds 0, expected 2',
     # S3 is the ORC-destroys-globals defect restored. It reaches only the wasm
     # arm, which is what tells it from S1: the two JS arms pass and the
     # transcript names the one that did not.
-    'S3': 'wasm-crossing/MOUNT: the panel never reached the document — the container holds 0 child element(s)',
+    'S3': 'variables pane, wasm-crossing/MOUNT: the panel never reached the document — the container holds 0 child element(s)',
+
+    # --- the second pane, parity, the browser host (2026-11-20) -------------
+    # C1 is S1 on the Call Trace pane and says so: the driver names the pane
+    # in every refusal, which is also what keeps S1 and C1 apart.
+    'C1': 'calltrace pane, js-crossing/MOUNT: the panel never reached the document — the container holds 0 child element(s)',
+    'C2': 'calltrace pane, js-direct/MOUNT: core says 600 row(s), the document holds 2, expected 2',
+    'P1': 'parity js-direct/js-crossing MOUNT (rows): item 0 differs at character 145: "unter\\" data-variable-path=\\"counter\\" data-variable-type=\\"int\\" style=\\"padding-left: 0px;\\"><div class=\\"value-expanded-',
+
+    # P2 is the shell's count of the driver's parity lines; B1 stops before
+    # it, at the arm registration only the driver reports.
+    'P2': 'FAIL: expected N parity comparisons (N phases, N pairs), saw N',
+    'B1': 'FAIL: not all three arms registered: no arm line at all',
+
+    # --- the wasm32 developer profile: its test's `FAIL:` lines --------------
+    'W1': 'FAIL: a rebuild of the same suite added N object(s) to the cache',
+    'W2': 'FAIL: the profile build did not build',
+    'W3': 'FAIL: the dependency file for b does not name b.o and value.h',
 
     # --- the fake-timer contracts: RATIOS, so these ARE normalised ----------
     'F1': 'FAIL: debug/native scores N.N, below N — the chain is deferring to a host loop',
-    'F2': "FAIL: debug: wasm is N.Nx native's wall time, above N.Nx — §N's rejection criterion",
+    'F2': "FAIL: debug: wasm is N.Nx native's CPU time, above N.Nx — §N's rejection criterion",
     'F3': 'FAIL: debug/native wall time is N.N ms, under the N ms floor — raise CT_FAKE_TIMER_ITERATIONS; a N ms clock quantum is worth N.N% of this number',
 
+    # --- the frame renderer as a library (2026-11-21) -----------------------
+    # E1 is the slice's own ceiling on what a step crosses; E2 the parity
+    # check on the first phase whose rows read the selection; E3 the suite's
+    # case by name; E4 and E5 the browser test's document, which loses the
+    # values (E4) or, once the form's submit navigates the page, every line
+    # before the reload (E5).
+    'E1': 'FAIL: a step crossed N operations for N rows (ceiling N) — unchanged writes are not elided',
+    'E2': 'parity js-direct/js-crossing EXPAND (rows): item 2 differs at character 479: " data-ct-cell=\\"call-trace|2|call\\" data-ct-full=\\"worker_2 #2(item: Record(id=2, stage=\'parse\'), budget: 6) → Ok(4)\\" dat',
+    'E3': "FAIL: c: a child change makes the parent's next text write cross",
+    'E4': 'FAIL: chromium/js: the log reads "click N\\nclick N\\nfocus\\ninput \\nblur \\nchange \\nsubmit go\\nkeydown ctrl+V\\npaste ls -la\\nkeydown ctrl+shift+ArrowDown\\nwheel down\\ninner"',
+    'E5': 'FAIL: chromium/js: the log reads "keydown ctrl+V\\npaste ls -la\\nkeydown ctrl+shift+ArrowDown\\nwheel down\\ninner"',
+
     # --- the developer loop: also a ratio, so also normalised --------------
-    'D1': 'FAIL: one edit-compile-run is N.Nx the nim js loop under wasm, above the N.Nx regression limit',
+    'D1': "FAIL: one edit-compile-run costs N.Nx native's CPU under wasm, above the N.Nx regression limit (cpu native N ms, wasm N ms, js N ms; wasm/js N.Nx; wall native N ms, wasm N ms)",
 }
 
 
@@ -946,12 +1310,12 @@ def run_grader(g: Grader) -> RunResult:
     cache = CACHE_ROOT / "probe"
     deps_cache = CACHE_ROOT / "probe-deps"
     artifact = CACHE_ROOT / "probe.bin"
-    # `-d:ctPlat18Slice` is what brings the wire/meter cross-check in, and
+    # `-d:ctWasmCore` is what brings the wire/meter cross-check in, and
     # `--mm:orc` is named rather than defaulted (§12b: a measurement names its
     # memory manager, and so does the run that grades one). ONE flag list for
     # both passes below, so the pass that is checked and the pass that is run
     # resolve their imports from the same command line.
-    flags = ["--hints:off", "--warnings:off", "--mm:orc", "-d:ctPlat18Slice",
+    flags = ["--hints:off", "--warnings:off", "--mm:orc", "-d:ctWasmCore",
              "--path:src/frontend/viewmodel"]
     # ISONIM_SRC IS THE MUTATED TREE'S, whatever the caller's was. It is the
     # only lever there is: config.nims adds it after the sibling, and is read
@@ -1035,8 +1399,8 @@ def write_control_hashes() -> None:
         "# Control digests for run-plat18-marshalling-mutations.py.",
         "#",
         "# The bytes every arm restores to, and the bytes every arm's verdict",
-        "# was taken against. Both halves of TOUCHED are here — the seven",
-        "# mutation subjects AND the four graders no arm mutates — which is",
+        "# was taken against. Both halves of TOUCHED are here — the twelve",
+        "# mutation subjects AND the five graders no arm mutates — which is",
         "# §16c's gap paid rather than inherited.",
         "#",
         "# TWO ENTRIES ARE OUTSIDE THIS REPOSITORY:",
@@ -1122,6 +1486,7 @@ def enumerate_touched() -> int:
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5] / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
 
 
 def main(argv: list) -> int:
@@ -1130,6 +1495,9 @@ def main(argv: list) -> int:
     refused = refuse_undeclared_arms(argv, globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     # AN UNKNOWN FLAG IS REFUSED BEFORE ANYTHING IS TOUCHED. It used to be
     # dropped, and the run became a full, file-mutating grade: `--only=A,B`
     # or `--derive` here graded every arm; `ci/test/harness-argument-refusal.sh`
@@ -1236,6 +1604,7 @@ def main(argv: list) -> int:
         problems = 0
         collected = {}
         for a in arms:
+            run_log_tag(a)
             path = ROOT / a.path
             original = path.read_text()
             if original.count(a.find) != 1:
@@ -1322,6 +1691,7 @@ def main(argv: list) -> int:
         # property" from "any edit to this file breaks the build".
         print(f"\n--- {len(arms)} behaviour-preserving control(s) ---", flush=True)
         for a in arms:
+            run_log_tag(a)
             path = ROOT / a.path
             original = path.read_text()
             if original.count(a.control_find) != 1:

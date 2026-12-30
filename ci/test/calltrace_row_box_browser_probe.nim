@@ -5,7 +5,7 @@
 ##
 ## ## WHY THIS EXISTS
 ##
-## A call-trace row is meant to be exactly its toggle's height, 1.5625em
+## A call-trace row is meant to be exactly its toggle's height, 1.5em
 ## (`calltrace.styl` `.toggle-call`). It was not: a row that showed a return
 ## value laid out ~0.8 px taller at a 16 px root, because `.return` puts the
 ## arrow (SpaceGrotesk) and the value (SpaceMono) on one baseline-aligned

@@ -59,6 +59,10 @@
     # above. The corpus needs both.
     "^src/frontend/viewmodel/tests/corpus/vimrc/.*\\.vim$"
 
+    # The font families' licence texts, byte for byte as their authors publish
+    # them (CRLF line ends, trailing blanks, one without a final newline).
+    "^src/public/resources/fonts/(FiraMono|SpaceGrotesk|SpaceMono)-OFL\\.txt$"
+
     # PLAT-47'S LEXER SAMPLES, where the bytes are compared against a capture.
     #
     # Each `sample.<ext>` is lexer INPUT, not a program: it is never run, and
@@ -90,6 +94,19 @@
     # turning the drift check into noise about whitespace. Formatting hooks
     # must not have opinions about a file this repository does not own.
     "^tools/check-test-assertions\\.sh$"
+
+    # THE TUI'S COMMITTED TERMASSERT SNAPSHOTS, where the bytes are a screen.
+    #
+    # `plaintext.txt` is TermAssert's `renderPlain` of a terminal: a blank
+    # row is kept as the row's width in spaces and the file ends without a
+    # newline, and the suites compare the file byte for byte with a fresh
+    # render (`styledSnapshotDiffs`). MEASURED, 2026-11-09, on the 236
+    # snapshots of `test_ctf_p1b_tui_views_cover_web_states`: with the
+    # directory copied aside, `trim-trailing-whitespace` and
+    # `end-of-file-fixer` rewrote ALL 236 `plaintext.txt` files (none of the
+    # `styles.txt`), so every snapshot would have failed on the commit that
+    # adds it. Re-record them with `SNAP_RECORD=1`, never through a hook.
+    "^src/frontend/tui/tests/snapshots/"
   ];
 
   hooks = {
@@ -257,6 +274,20 @@
       excludes = [ "^storybook/package-lock\\.json$" ];
     };
 
+    # GitHub refuses a workflow file over 512,000 bytes: every run of it, pushed
+    # or dispatched, ends as a startup failure with no jobs ("This run likely
+    # failed because of a workflow file issue"). codetracer.yml crossed it at
+    # 10deaa18de6 (512,978 bytes) and no check inside the workflow can say so,
+    # because the workflow no longer starts. Long explanations go to
+    # docs/ci-server.md, with a pointer in the workflow.
+    workflow-size = {
+      enable = true;
+      name = "workflow files stay under GitHub's 512,000-byte limit";
+      entry = "bash -c 'rc=0; for f in \"$@\"; do n=$(wc -c <\"$f\"); if [ \"$n\" -ge 512000 ]; then echo \"$f: $n bytes; GitHub starts no run of a workflow over 512,000 (docs/ci-server.md)\"; rc=1; fi; done; exit $rc' --";
+      language = "system";
+      files = "^\\.github/workflows/.*\\.ya?ml$";
+    };
+
     check-merge-conflict = {
       enable = true;
       name = "check merge conflict markers";
@@ -311,6 +342,25 @@
       language = "system";
       files = "^\\.gitmodules$";
       pass_filenames = false;
+    };
+
+    # Reprobuild is the organisation's pin: flake.lock's `reprobuild` node at
+    # the rev and narHash of `pins/reprobuild.json` (metacraft-github-actions,
+    # at the revision flake.lock records), and repro.lock / locks/*.lock at the
+    # same rev. On pre-push too, so a drifted lock cannot land even when the
+    # commit that drifted it skipped the pre-commit stage. Only these files
+    # can make it drift, so it runs when a commit or push touches one.
+    reprobuild-org-pin = {
+      enable = true;
+      name = "reprobuild is the organisation's pin";
+      entry = "bash scripts/check-reprobuild-matches-org-pin.sh";
+      language = "system";
+      files = "^(flake\\.lock|repro\\.lock|locks/[^/]+\\.lock|scripts/check-reprobuild-matches-org-pin\\.sh)$";
+      pass_filenames = false;
+      stages = [
+        "pre-commit"
+        "pre-push"
+      ];
     };
   };
 }

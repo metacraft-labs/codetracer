@@ -57,6 +57,7 @@
 ## The second is the sharper and is the one a reader should dispute first.
 
 import std/[sequtils, sets, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../generators/keymap_task_set
 import ../../keymap/vim_keymap
@@ -349,7 +350,7 @@ suite "PLAT-31: DIFF-4 — 41 editing tasks, each through both keymaps":
       ck t.vimKeys != t.kakouneKeys
       ck describeTask(t).contains(t.id)
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

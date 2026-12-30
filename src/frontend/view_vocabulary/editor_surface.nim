@@ -67,6 +67,7 @@
 
 import std/[strutils, tables]
 from std/os import extractFilename
+from ../viewmodel/viewmodels/flow_layout import beforeItsLoopEnded, shownPass
 
 import ../viewmodel/codetracer_embed
 
@@ -86,12 +87,23 @@ export product_mode
 import ../viewmodel/editor/row_projection
 export row_projection.TrailingLinePolicy
 
+import ../../common/source_paths
 import ../../common/view_vocabulary
 import ../../common/value_presentation
 
 export editor_rows
 
 type
+  EditorPluginMark* = object
+    ## One plugin's mark on one line of the editor (`EditorSurface.pluginMarks`).
+    line*: int
+    glyph*: string
+    text*: string
+    plugin*: string
+    gutter*: bool
+      ## A marker surface's row (the gutter's mark column) rather than a
+      ## decoration (after the code).
+
   EditorSurface* = object
     ## **The whole of what a native source editor draws, as a value.**
     ##
@@ -126,6 +138,8 @@ type
       ## moved by the keyboard, distinct from the execution pointer and the
       ## inspection cursor — or 0 for none.
     caretColumn*: int
+    extraCarets*: seq[tuple[line, column: int]]
+      ## The other cursors (Alt+click, MC.4).
       ## Its 1-based column.
     crossRefLine*: int
       ## PLAT-60: the line the Low Level Code listing's selected instruction
@@ -141,6 +155,21 @@ type
       ## session's matches on the drawn rows (`find_vm.marksInWindow`), the
       ## current one flagged — drawn in the editor itself, over the selection.
     rows*: seq[EditorRow]
+    pluginMarks*: seq[EditorPluginMark]
+      ## Extensibility-Model §11.4.4: what the running plugins pushed for this
+      ## file — their editor decorations (a glyph and a text after a line's
+      ## code) and their declared marker surfaces (a glyph in the gutter's
+      ## mark column, never over a breakpoint). Data, never plugin code.
+    lineNumbers*: LineNumbersMode
+      ## `editor.lineNumbers` (`editor_display.lineNumberLabel`).
+    whitespace*: seq[tuple[line: int; marks: seq[WhitespaceMark]]]
+      ## `editor.renderWhitespace`'s marks for the rows shown, by 1-based line
+      ## (`editor_display.whitespaceMarks`, over the line's own text: a row's
+      ## `text` has its tabs expanded already).
+    bracketCells*: seq[tuple[line, column: int]]
+      ## The matching-bracket highlight's two cells.
+    occurrences*: seq[tuple[line, fromColumn, toColumn: int]]
+      ## The occurrence highlight's ranges.
     diagnostics*: seq[EditorDiagnostic]
       ## Build-Output-Pane.md §3.9: the build's diagnostics in this file
       ## (`editor_diagnostics.diagnosticsForFile`, from the Problems pane's
@@ -262,7 +291,8 @@ func editorPointsOf*(rows: openArray[PointListEntry]): seq[EditorPoint] =
       result.add EditorPoint(path: r.path, line: r.line, kind: epkTracepoint,
                              enabled: r.enabled)
 
-proc inlineValuesOf*(vm: StateVM; budget: Budget): seq[EditorValue] =
+proc inlineValuesOf*(vm: StateVM; budget: Budget;
+                     visualisers: seq[Visualiser] = @[]): seq[EditorValue] =
   ## The values in scope at THIS tick, rendered through PLAT-2's pipeline.
   ##
   ## **THE BUDGET IS THE CALLER'S AND THE RENDERING IS THE PRESENTER'S**, which
@@ -278,6 +308,11 @@ proc inlineValuesOf*(vm: StateVM; budget: Budget): seq[EditorValue] =
   ## what it means: it means the formatter had nothing to print, and silence is
   ## the honest rendering of that.
   ##
+  ## `visualisers` is the per-type tier the surface renders every value with
+  ## (the checkout's and the running plugins', `presenter.withVisualisers`),
+  ## so a value reads beside its line as it reads in the Variables pane. The
+  ## default, none, is the built-in table alone.
+  ##
   ## NOTHING IS CACHED, ANYWHERE, and that is the contract rather than an
   ## omission. A stale inline value is worse than none because it is
   ## indistinguishable from a correct one — `x: 42` beside a line where `x` is
@@ -291,6 +326,9 @@ proc inlineValuesOf*(vm: StateVM; budget: Budget): seq[EditorValue] =
       continue
     let rendered =
       if v.presented.isNil: v.value.strip()
+      elif visualisers.len > 0:
+        present(v.presented, budget,
+                presenters = withVisualisers(visualisers)).root.text.strip()
       else: presentText(v.presented, budget).strip()
     if rendered.len == 0:
       continue
@@ -339,7 +377,9 @@ func notTakenLinesOf*(facts: openArray[FlowStyledLine]): seq[int] =
       result.add f.position
 
 proc flowValuesByLine*(flow: FlowVM; path: string; tick: int;
-                       visible: bool): Table[int, seq[EditorValue]] =
+                       visible: bool; visualisers: seq[Visualiser] = @[];
+                       firstLine = 1; lastLine = high(int)):
+                       Table[int, seq[EditorValue]] =
   ## **THE DESKTOP'S INLINE VALUES ARE THE FLOW'S** (`ui/flow.nim`'s parallel
   ## values), per line of `path`: every line of the current function the run
   ## reached carries the values its step recorded — before the step, as
@@ -364,10 +404,19 @@ proc flowValuesByLine*(flow: FlowVM; path: string; tick: int;
   ## `continueForward`). A loop's header carries its control, not values.
   ##
   ## The values arrive pre-rendered (`flowValueText`); each medium fits them
-  ## to its own row as it fits every inline value.
+  ## to its own row as it fits every inline value. With `visualisers` (the
+  ## surface's per-type tier, as `inlineValuesOf` takes it) a step's RECORDED
+  ## value is rendered again through them, at the same flow budget, so a
+  ## call's `return` beside its line reads as the Variables pane reads it.
+  ##
+  ## Only lines `firstLine .. lastLine` are answered: the band the front-end
+  ## draws. Their values are presented in place first (`FlowVM.presentBand`),
+  ## and nothing outside the band is presented (Omniscience-Flow.md "A flow
+  ## value is presented when it is drawn").
   result = initTable[int, seq[EditorValue]]()
   if flow.isNil or not visible:
     return
+  discard flow.presentBand(firstLine, lastLine)
   let base = path.extractFilename
   let loops = flow.loops.val
   var iterationOf = initTable[int, int]()
@@ -376,6 +425,14 @@ proc flowValuesByLine*(flow: FlowVM; path: string; tick: int;
     for k, t in loop.rrTicksForIterations:
       if t <= tick: at = k
     iterationOf[i] = at
+  # A nested loop that the enclosing loop's pass skipped shows no pass.
+  let window = flow.layoutWindow.val
+  if window.loops.len == loops.len:
+    var selectedPass = newSeq[int](loops.len)
+    for i in 0 ..< loops.len:
+      selectedPass[i] = iterationOf[i]
+    for i in 1 ..< loops.len:
+      iterationOf[i] = window.shownPass(i, selectedPass)
   proc shown(loop, iteration: int): bool =
     if loop == 0 and iteration == 0:
       return true
@@ -397,8 +454,13 @@ proc flowValuesByLine*(flow: FlowVM; path: string; tick: int;
   for st in flow.steps.val:
     if not shown(st.loop, st.iteration):
       continue
+    # The check that ended a loop is shown once the debugger has passed it.
+    if st.step >= 0 and st.step < window.steps.len and
+       window.steps[st.step].stepCount == st.step and
+       window.beforeItsLoopEnded(st.step, tick):
+      continue
     let line = lineOf(st.location)
-    if line <= 0:
+    if line <= 0 or line < firstLine or line > lastLine:
       continue
     # A loop's header carries its control, not values (measured: nothing
     # on `for expression in EXPRESSIONS:` at the loop's last iteration).
@@ -410,9 +472,15 @@ proc flowValuesByLine*(flow: FlowVM; path: string; tick: int;
     else:
       for e in eventsOf.getOrDefault(st.step):
         result.mgetOrPut(line, @[]).add e
-    let value = if st.beforeValue.len > 0: st.beforeValue else: st.afterValue
+    var value = if st.hasBefore: st.beforeText else: st.afterText
     if value.len == 0:
       continue
+    if visualisers.len > 0:
+      let recorded = if st.hasBefore: st.beforeRecordedOf
+                     else: st.afterRecordedOf
+      if not recorded.isNil:
+        value = present(recorded, FlowBudget,
+                        presenters = withVisualisers(visualisers)).root.text
     result.mgetOrPut(line, @[]).add EditorValue(name: st.expression,
                                                 value: value)
 
@@ -435,7 +503,7 @@ const FlowOverlayShownByDefault* = true
 
 type
   RowFacts = object
-    ## What one row says beyond its text: the four vocabulary fields a
+    ## What one row says beyond its text: the vocabulary fields a
     ## producer decided. `projectedRows` encodes them as decorations and the
     ## projection decodes them, so a row's fields reach the medium through
     ## PLAT-28's model and through nothing else.
@@ -443,22 +511,20 @@ type
     pointer: EditorPointer
     flow: EditorFlowState
     values: seq[EditorValue]
+    conditionSpans: seq[ConditionHighlightSpan]
 
 proc projectedRows(doc: string; firstLine: int; trailing: TrailingLinePolicy;
                    viewportTop, viewportHeight: int; requested: seq[int];
+                   policy: ColumnPolicy;
                    factsOf: proc (line: int; text: string;
                                   held: bool): RowFacts {.closure.}):
                    seq[EditorRow] =
   ## **EVERY `EditorRow` THIS MODULE RETURNS IS BUILT HERE, AS A PROJECTION**
   ## (PLAT-28, Editor-ViewModel.md §8.4). The producers' per-line answers
   ## become a `DecorationSet` over `doc` — line decorations for the mark, the
-  ## pointer and the flow state, inline widgets for the values — and the rows
-  ## are `row_projection.editorRowsOf` of that set. Until 2026-09-23 both
-  ## surfaces assembled `EditorRow`s field by field beside a projection that
-  ## could have produced them, which is the parallel structure §8.4 names.
-  ##
-  ## `factsOf` is asked only for the lines the viewport shows, so a 40,000-line
-  ## file costs a viewport's worth of decisions, as the direct loop did.
+  ## pointer and the flow state, inline widgets for the values, and mark
+  ## decorations for per-condition spans — and the rows are
+  ## `row_projection.editorRowsOf` of that set.
   let ls = projectionLinesFor(doc, trailing)
   let starts = projectionLineStarts(doc)
   let base = max(1, firstLine)
@@ -473,10 +539,12 @@ proc projectedRows(doc: string; firstLine: int; trailing: TrailingLinePolicy;
     let held = line notin requested
     let f = factsOf(line, if held: ls[idx] else: "", held)
     for d in decorationsForRow(f.mark, f.pointer, f.flow, f.values,
-                               starts[idx], ls[idx].len, nextId):
+                               starts[idx], ls[idx].len, nextId,
+                               f.conditionSpans):
       ds.add d
       inc nextId
   editorRowsOf(RowProjection(doc: doc, decorations: decorationSet(ds),
+                             policy: policy,
                              firstLine: base, viewportTop: viewportTop,
                              viewportHeight: viewportHeight,
                              trailing: trailing, requested: requested))
@@ -484,7 +552,8 @@ proc projectedRows(doc: string; firstLine: int; trailing: TrailingLinePolicy;
 proc rowFactsFor(line: int; text: string; held: bool;
                  executionLine, inspection: int; pts: seq[EditorPoint];
                  path: string; values: seq[EditorValue]; flowVisible: bool;
-                 flowFacts: seq[FlowStyledLine]): RowFacts =
+                 flowFacts: seq[FlowStyledLine];
+                 condSpansByLine: Table[int, seq[ConditionHighlightSpan]]): RowFacts =
   ## One row's facts — the rule every editor surface applies, whoever holds
   ## the text.
   result.pointer = pointerFor(line, executionLine, inspection)
@@ -499,13 +568,18 @@ proc rowFactsFor(line: int; text: string; held: bool;
     result.values = valuesForLine(text, values)
   result.flow = if flowVisible: flowStateOf(flowFacts, line)
                 else: efsUnknown
+  if held and flowVisible and condSpansByLine.hasKey(line):
+    result.conditionSpans = condSpansByLine[line]
 
 proc editorSurfaceFor*(source: SourceVM; editor: EditorVM; state: StateVM;
                        flow: FlowVM; availability: SourceAvailability;
                        budget: Budget; medium: string;
                        points: openArray[EditorPoint] = [];
-                       inspectionLine = 0): EditorSurface =
-  ## **The editor's surface for the CURRENT frame, on any medium.**
+                       inspectionLine = 0;
+                       policy = ViewColumnPolicy;
+                       display = defaultEditorSettings()): EditorSurface =
+  ## **The editor's surface for the CURRENT frame, on any medium.** Its rows
+  ## are drawn at `policy` (the file's tab size, `editor_settings`).
   ##
   ## Everything is read at call time and nothing is retained, so two frames are
   ## two values and the difference between them is exactly the difference on
@@ -603,18 +677,31 @@ proc editorSurfaceFor*(source: SourceVM; editor: EditorVM; state: StateVM;
   let path = result.path
   let flowVisible = result.flowOverlayVisible
   let pts = @points
+  let condSpans = flowConditionHighlights(
+    flow, path, windowLines, currentTickOf(flow), flowVisible,
+    firstLine = reads[0].line)
   result.rows = projectedRows(windowLines.join("\n"), reads[0].line, tlpKeep,
-                              reads[0].line, 0, requested,
+                              reads[0].line, 0, requested, policy,
     proc (line: int; text: string; held: bool): RowFacts =
       rowFactsFor(line, text, held, executionLine, inspection, pts, path,
-                  values, flowVisible, flowFacts))
+                  values, flowVisible, flowFacts, condSpans))
+  # THE DISPLAY OPTIONS a surface without a document carries
+  # (`applyDisplay` does the rest where there is one): the line-number mode
+  # and the rendered whitespace of the recording's own lines.
+  result.lineNumbers = display.lineNumbers
+  if display.renderWhitespace notin {rwNone, rwSelection}:
+    for i, text in windowLines:
+      let marks = whitespaceMarks(text, policy, display.renderWhitespace)
+      if marks.len > 0: result.whitespace.add (reads[0].line + i, marks)
   # THE FLOW'S VALUES, on every line it has values for (`flowValuesByLine`);
   # a line it has nothing for — the execution line included — keeps the rule
   # above. Set on the projected rows rather than through the decoration codec
   # because a flow name is an arbitrary EXPRESSION, and `inlineTextOf` refuses
   # a name containing its separator.
   let flowValues = flowValuesByLine(flow, path, currentTickOf(flow),
-                                    flowVisible)
+                                    flowVisible,
+                                    firstLine = reads[0].line - windowLines.len,
+                                    lastLine = reads[0].line + 2 * windowLines.len)
   if flowValues.len > 0:
     for row in result.rows.mitems:
       if row.held and flowValues.hasKey(row.line):
@@ -624,7 +711,8 @@ proc editorSurfaceForView*(path: string; firstLine, lastLine: int;
                            lineText: proc(line: int): string;
                            store: ReplayDataStore; editor: EditorVM;
                            state: StateVM; flow: FlowVM; budget: Budget;
-                           medium: string; inspectionLine = 0): EditorSurface =
+                           medium: string; inspectionLine = 0;
+                           policy = ViewColumnPolicy): EditorSurface =
   ## **The surface of an editor that holds the file's text itself** — the
   ## web's Monaco (Shared-DOM-Front-Ends D7.4 (a)) — over lines `firstLine ..
   ## lastLine` of `path`, whose text `lineText` reads from that editor.
@@ -655,7 +743,8 @@ proc editorSurfaceForView*(path: string; firstLine, lastLine: int;
   result.path = path
   let dbg = store.debugger.val
   result.executionLine =
-    if dbg.location.file == path and dbg.location.line > 0: dbg.location.line
+    if sameSourceFile(dbg.location.file, path) and dbg.location.line > 0:
+      dbg.location.line
     else: 0
   result.inspectionLine = inspectionLine
   result.viewportTop = max(1, firstLine)
@@ -678,13 +767,20 @@ proc editorSurfaceForView*(path: string; firstLine, lastLine: int;
   let executionLine = result.executionLine
   let inspection = result.inspectionLine
   let flowVisible = result.flowOverlayVisible
+  let condSpans = flowConditionHighlights(
+    flow, path, windowLines, currentTickOf(flow), flowVisible,
+    firstLine = firstLine)
   result.rows = projectedRows(windowLines.join("\n"), firstLine, tlpKeep,
-                              firstLine, 0, @[],
+                              firstLine, 0, @[], policy,
     proc (line: int; text: string; held: bool): RowFacts =
       rowFactsFor(line, text, held, executionLine, inspection, pts, path,
-                  values, flowVisible, flowFacts))
+                  values, flowVisible, flowFacts, condSpans))
+  # The band: the window's lines, and one window either side.
+  let bandSize = lastLine - firstLine + 1
   let flowValues = flowValuesByLine(flow, path, currentTickOf(flow),
-                                    flowVisible)
+                                    flowVisible,
+                                    firstLine = firstLine - bandSize,
+                                    lastLine = lastLine + bandSize)
   if flowValues.len > 0:
     for row in result.rows.mitems:
       if row.held and flowValues.hasKey(row.line):
@@ -706,13 +802,49 @@ proc followAndRequest*(vm: SourceVM): seq[SourceLineRequest] =
   vm.followExecutionPointer()
   vm.requestMissing()
 
+proc applyDisplay*(surface: var EditorSurface; d: EditingDocument;
+                   display: EditorSettings; showCaret = true) =
+  ## THE DISPLAY OPTIONS (`editor_display`) on a surface of `d` — decided
+  ## here once for every window front end: the line-number mode, the rendered
+  ## whitespace of the rows shown, and (with a caret) the matching brackets
+  ## and the occurrences of the word at it. A read-only Debug-mode surface,
+  ## which is built from the recording's rows, takes them from its document
+  ## the same way.
+  # One line's text per row shown (`displayLineText`), not the document split.
+  let lineCount = d.lineCount
+  surface.lineNumbers = display.lineNumbers
+  surface.whitespace = @[]
+  if display.renderWhitespace != rwNone:
+    let selection = d.selectionCells
+    for row in surface.rows:
+      if row.line >= 1 and row.line <= lineCount:
+        var cols: seq[tuple[a, b: int]] = @[]
+        for c in selection:
+          if c.line == row.line: cols.add (c.fromColumn - 1, c.toColumn - 1)
+        let marks = whitespaceMarks(d.displayLineText(row.line - 1),
+                                    d.viewPolicy, display.renderWhitespace,
+                                    cols)
+        if marks.len > 0: surface.whitespace.add (row.line, marks)
+  surface.bracketCells = @[]
+  surface.occurrences = @[]
+  if showCaret:
+    surface.bracketCells = d.bracketCellsOf(display.matchBrackets)
+    let first = if surface.rows.len > 0: surface.rows[0].line else: 1
+    surface.occurrences = d.occurrenceCellsOf(display.occurrencesHighlight,
+                                              max(1, first),
+                                              max(1, surface.rows.len))
+
 proc editorSurfaceForDocument*(d: EditingDocument; medium: string;
                                mutableHere: bool;
                                viewportTop = 1; viewportHeight = 0;
                                points: openArray[EditorPoint] = [];
                                trailing = tlpKeep;
-                               showCaret = true): EditorSurface =
+                               showCaret = true;
+                               display = defaultEditorSettings()):
+                               EditorSurface =
   ## **THE EDIT-MODE SURFACE, DERIVED FROM THE EDITING CORE (PLAT-34).**
+  ## `display` holds the editor's display options (`editor_display`): line
+  ## numbers, rendered whitespace, the bracket and occurrence highlights.
   ##
   ## This is the function that makes "one editing core, two front-ends" a
   ## thing a source scan can check rather than a claim. Its input is an
@@ -818,12 +950,13 @@ proc editorSurfaceForDocument*(d: EditingDocument; medium: string;
   let path = d.path
   let pts = @points
   result.rows = projectedRows(d.text, 1, trailing, viewportTop,
-                              viewportHeight, @[],
+                              viewportHeight, @[], d.viewPolicy,
     proc (line: int; text: string; held: bool): RowFacts =
       RowFacts(pointer: pointerFor(line, executionLine, inspection),
                mark: markFor(pts, path, line), flow: efsUnknown))
   result.totalLineCount = ls.len
   result.viewportTop = viewportTop
+  result.applyDisplay(d, display, showCaret)
 
 proc editorSurfaceForProject*(path, text: string; medium: string;
                               mutableHere: bool;

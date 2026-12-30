@@ -29,13 +29,14 @@
 ## a file, not a stand-in for one.
 
 import std/[os, strutils, tables, tempfiles, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 import ../app/edit_binding
 import ../app/runtime
 import ../app/theme/capabilities
-import ../host/edit_host
-import ../host/native_host
+import ../../host/edit_host
+import ../../host/native_host
 
 var CHECKS = 0
 template ck(cond: untyped) =
@@ -224,7 +225,6 @@ suite "PLAT-36: where a spelled path resolves":
     ck resolveConfigPath(root, "cfg/init.vim") == "/work/project/cfg/init.vim"
     ck resolveConfigPath(root, "../x.vim") == "/work/x.vim"
 
-suite "PLAT-36 :source — assertion tally":
-  test "CHECKS":
-    echo "CHECKS: ", CHECKS
-    check CHECKS > 0
+whenEveryTestRan "CHECKS":
+  echo "CHECKS: ", CHECKS
+  check CHECKS > 0

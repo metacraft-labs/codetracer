@@ -814,13 +814,32 @@ names_in() {
 	if [ "${mode}" = "pragma-only" ]; then
 		body="$(blank_strings <<<"${body}" | pragma_spans)"
 	fi
+	# ONE PASS FOR THE WHOLE SET, NOT ONE `grep` PER NAME. It used to fork a
+	# `grep` and a `$(identifier_pattern …)` subshell for every name, for every
+	# plugin file and for each of the three sets, and that was the larger part
+	# of this gate's wall time. Measured over `test_plugin_source_admission`'s
+	# one-plugin sysio tree at load ~90, the same transcript byte for byte:
+	# 64 s before, 37 s after. That suite runs this gate several times inside
+	# one lane budget and bounds each run at 180 s, and on a busier host it
+	# was taken past the lane's 1200 s.
+	#
+	# The predicate is still `identifier_pattern`, called once per name and
+	# without a subshell, and the rows are the same `<line>:<name>` in the
+	# same order — grouped by name in the set's order, then by line — so every
+	# caller and every control reads what it read before.
 	while IFS= read -r name; do
 		[ -n "${name}" ] || continue
-		while IFS= read -r hit; do
-			[ -n "${hit}" ] || continue
-			printf '%s:%s\n' "${hit%%:*}" "${name}"
-		done < <(grep -nE "$(identifier_pattern "${name}")" <<<"${body}" || true)
-	done <<<"${names}"
+		identifier_pattern "${name}"
+		printf '\t%s\n' "${name}"
+	done <<<"${names}" | awk -F'\t' '
+		NR == FNR { pat[++n] = $1; nm[n] = $2; next }
+		{ line[++m] = $0 }
+		END {
+			for (i = 1; i <= n; i++)
+				for (j = 1; j <= m; j++)
+					if (line[j] ~ pat[i]) printf "%d:%s\n", j, nm[i]
+		}
+	' - <(printf '%s\n' "${body}")
 }
 
 denied_names_in() {
@@ -1912,6 +1931,15 @@ fi
 # The count is pinned rather than "at least one" (§4b). The pin is a coupling
 # and it is the intended kind: adding an operating-system module to the SDK
 # reddens this line and asks for the number to be moved deliberately.
+#
+# 9 -> 10 (2026-11-21): the TLS name check imports `std/openssl` for
+# `SSL_set1_host` and `X509_VERIFY_PARAM_set1_ip_asc`, which `std/net` does
+# not wrap. A real operating-system (library) module, so the move is genuine.
+#
+# 10 -> 9 (2026-11-23): `std/strtabs` is gone. It held the environment table
+# `startProcess` took; a plugin's child is now spawned by `posix_spawn` in
+# `spawnGrouped` (its own process group whichever stdlib built the plugin),
+# which takes the environment as a C array.
 # ---------------------------------------------------------------------------
 
 ALLOWLIST_CONTROL_UNADMITTED=9
@@ -2035,9 +2063,15 @@ fi
 # pragma at all and must yield zero.
 #
 # The count is pinned rather than "at least one" (§4b).
+#
+# 2 -> 3 (2026-11-21): the count is of DISTINCT pragma names. The TLS name
+# check binds `SSL_set1_host`, `SSL_get0_param` and
+# `X509_VERIFY_PARAM_set1_ip_asc` (which `std/openssl` does not declare) with
+# `importc` and `dynlib`, so `dynlib` joins `importc` and `header`. The SDK
+# genuinely gained it.
 # ---------------------------------------------------------------------------
 
-FFI_CONTROL_EXPECTED=2
+FFI_CONTROL_EXPECTED=3
 
 if [ "${ffi_pragma_count}" -gt 0 ] && [ -f "${SYNC_IO_REL}" ] && [ -f "${PRIMITIVES_REL}" ]; then
 	ffi_control_hits="$(ffi_names_in "${SYNC_IO_REL}" | cut -d: -f2- | sort -u)"

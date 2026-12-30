@@ -46,7 +46,8 @@
 
 import std/[json, math, options, strutils]
 
-import layout_model
+import ct_docking_layout/layout_model
+import codetracer_panes
 import ../../common/types
 
 type
@@ -128,10 +129,37 @@ const
     # source on demand (`openLowLevelCode`) and no default places.
     paneLowLevelCode: DesktopPane(placement: dpLayout,
                                   content: Content.LowLevelCode,
-                                  label: "lowLevelCodeComponent-0")]
+                                  label: "lowLevelCodeComponent-0"),
+    # PLAT-63: View › Verification (`aVerification` → `openLayoutTab`), in
+    # no default.
+    paneVerification: DesktopPane(placement: dpLayout,
+                                  content: Content.Verification,
+                                  label: "verificationComponent-0"),
+    # PLAT-59: the Visual Replay panes, which the desktop adds when a
+    # recording carries graphics (`visual_replay_layout.addVisualReplayTabs`)
+    # and no default places.
+    paneVideoPlayer: DesktopPane(placement: dpLayout,
+                                 content: Content.VideoPlayer,
+                                 label: "videoPlayerComponent-0"),
+    panePixelHistory: DesktopPane(placement: dpLayout,
+                                  content: Content.PixelHistory,
+                                  label: "pixelHistoryComponent-0"),
+    paneShaderDebug: DesktopPane(placement: dpLayout,
+                                 content: Content.ShaderDebug,
+                                 label: "shaderDebugComponent-0"),
+    # Editor-Hosted-Front-Ends §E15: the desktop draws a macro expansion
+    # inline under its call (a view zone of the editor), not as a pane.
+    paneMacroExpansion: DesktopPane(placement: dpNone,
+                                    content: Content.EditorView, label: ""),
+    # CTFEAT-M4 (`CIP-AREQ3`): CodeTracer CI narrow-sidebar panel alongside
+    # Files / VCS / Tests / CI.
+    paneCi: DesktopPane(placement: dpLayout,
+                        content: Content.CI,
+                        label: "ciComponent-0")]
     ## **THE TABLE.** Indexed by `PaneKind`, so a `PaneKind` added without a
     ## row does not compile. One-to-one on the rows that have a `Content`
-    ## (`dpNone` is the one row without), asserted by the suite.
+    ## (the `dpNone` rows — flow and the macro expansions, both overlays of
+    ## the editor — have none), asserted by the suite.
 
 
 proc desktopCapability*(): PaneCapability =
@@ -143,8 +171,8 @@ proc desktopCapability*(): PaneCapability =
   for p in PaneKind:
     if PaneContent[p].placement == dpNone:
       reasons.add (p, "the desktop draws " & $p & " inside another pane " &
-                      "(flow is an overlay of the editor), not as a pane of " &
-                      "its own")
+                      "(an overlay of the editor: flow, the macro " &
+                      "expansions), not as a pane of its own")
     else:
       drawable.incl p
   paneCapability(feDesktop, drawable, reasons)
@@ -170,6 +198,13 @@ const
     ## the hand-written file. They describe the ENGINE, not the arrangement,
     ## so they are constants of the translation rather than of the tree.
   GenericComponent = "genericUiComponent"
+  PluginPaneComponent* = "pluginPaneComponent"
+    ## The GoldenLayout component of a CONTRIBUTED pane (PLAT-9's
+    ## `contributedPane`, Extensibility-Model.md §6.1): an installed plugin's
+    ## pane, drawn from the tree its plugin pushed (`ui/plugin_panes`).
+  ContributedPaneStateKey* = "contributedPane"
+    ## The `componentState` field that carries the pane's qualified id —
+    ## the same spelling as the layout model's field and GPUI's dock info.
 
   DesktopEditorIndex* = 1
     ## Where `utils.openNewLayoutContainer` puts the editor: index 1 of the
@@ -196,13 +231,25 @@ proc componentJson(kind: PaneKind): JsonNode =
                                 "content": ord(row.content)}
   result["title"] = %GenericComponent
 
+proc contributedComponentJson*(id, title: string): JsonNode =
+  ## A contributed pane's component: its qualified id in the state, its title
+  ## as the tab's. `content` is `NoInfo`'s ordinal, which no built-in pane
+  ## reads back as itself (`goldenItemToNode` reads `contributedPane` first).
+  result = newJObject()
+  result["type"] = %"component"
+  result["componentType"] = %PluginPaneComponent
+  result["componentState"] = %*{"id": 0, "label": (if title.len > 0: title else: id),
+                                "content": ord(Content.NoInfo),
+                                ContributedPaneStateKey: id}
+  result["title"] = %(if title.len > 0: title else: id)
+
 proc emitted(n: LayoutNode): bool =
   ## Whether a node produces any GoldenLayout item — false for the editor leaf
   ## and for a container holding nothing else.
   if n.isNil: return false
   case n.kind
   of lnPane:
-    not n.isContributed and PaneContent[n.pane].placement != dpRuntimeEditor
+    n.isContributed or PaneContent[n.pane].placement != dpRuntimeEditor
   else:
     for c in n.children:
       if emitted(c): return true
@@ -256,9 +303,14 @@ proc itemJson(n: LayoutNode; size: string): JsonNode =
     var active = 0
     var at = 0
     for i, c in n.children:
-      if c.kind != lnPane or c.isContributed:
+      if c.kind != lnPane:
         raise newException(ValueError,
-          "a desktop stack holds built-in panes only")
+          "a desktop stack holds panes only")
+      if c.isContributed:
+        if i == n.activeIndex: active = at
+        content.add contributedComponentJson(c.contributedPane, c.title)
+        inc at
+        continue
       if PaneContent[c.pane].placement == dpRuntimeEditor:
         continue
       if i == n.activeIndex: active = at
@@ -273,7 +325,9 @@ proc itemJson(n: LayoutNode; size: string): JsonNode =
     result["type"] = %"stack"
     if size.len > 0:
       result["size"] = %size
-    result["content"] = %*[componentJson(n.pane)]
+    result["content"] = %*[(if n.isContributed:
+                              contributedComponentJson(n.contributedPane, n.title)
+                            else: componentJson(n.pane))]
 
 proc layoutNodeToGoldenConfig*(tree: LayoutNode): JsonNode =
   ## **THE TRANSLATION** (PLAT-45 deliverable 7). The whole config the desktop
@@ -380,6 +434,10 @@ proc goldenItemToNode(item: JsonNode): LayoutNode =
   let kind = item{"type"}.getStr
   case kind
   of "component":
+    let contributed = item{"componentState", ContributedPaneStateKey}
+    if not contributed.isNil and contributed.kind == JString:
+      return contributedPaneNode(contributed.getStr,
+                                 item{"componentState", "label"}.getStr(""))
     let content = item{"componentState", "content"}
     if content.isNil or content.kind != JInt:
       raise newException(ValueError, "a component names no content ordinal")
@@ -461,6 +519,66 @@ proc goldenConfigToLayoutNode*(config: JsonNode): LayoutNode =
   if regions.len < DesktopEditorIndex + 1:
     kids.add pane(paneEditor, weight = roundWeight(editorShare))
   result = row(kids)
+
+# ---------------------------------------------------------------------------
+# Zoom: GoldenLayout's maximised stack is the layout's zoom
+# ---------------------------------------------------------------------------
+#
+# Layout-Gestures §6.6 and §7.1: on the desktop, GoldenLayout's own
+# *Maximise container* is the zoom (`zmRegion`), and its resolved config
+# persists the maximised stack as `maximised: true` on that stack. These two
+# keep the core's `Layout.zoom` and that flag equal in both directions, so a
+# saved desktop layout and a saved shared layout say the same thing.
+
+proc activePaneOf(stackItem: JsonNode): Option[PaneId] =
+  ## The pane of a config stack's active component.
+  let items = stackItem{"content"}.getElems
+  if items.len == 0:
+    return none(PaneId)
+  let at = max(0, min(stackItem{"activeItemIndex"}.getInt(0), items.high))
+  try:
+    let n = goldenItemToNode(items[at])
+    if n.kind == lnPane: some(n.id) else: none(PaneId)
+  except ValueError:
+    none(PaneId)
+
+proc zoomOfGoldenConfig*(config: JsonNode): LayoutZoom =
+  ## The zoom a desktop config carries: the maximised stack's active pane,
+  ## zoomed to its region; off when no stack is maximised.
+  result = LayoutZoom(mode: zmOff)
+  if config.isNil or config.kind != JObject:
+    return
+  let root = if config.hasKey("root"): config["root"] else: config
+  var found = none(PaneId)
+  proc walk(item: JsonNode) =
+    if found.isSome or item.isNil or item.kind != JObject:
+      return
+    if item{"type"}.getStr == "stack" and item{"maximised"}.getBool(false):
+      found = activePaneOf(item)
+      return
+    for c in item{"content"}.getElems:
+      walk(c)
+  walk(root)
+  if found.isSome:
+    result = LayoutZoom(mode: zmRegion, pane: found.get)
+
+proc withZoom*(config: JsonNode; zoom: LayoutZoom): JsonNode =
+  ## `config` with GoldenLayout's `maximised` flag set on exactly the stack
+  ## whose active pane is `zoom`'s (any zoom mode: GoldenLayout has one), and
+  ## cleared on every other. A zoom naming no stack's active pane leaves no
+  ## stack maximised.
+  result = config.copy()
+  let root = if result.hasKey("root"): result["root"] else: result
+  proc walk(item: JsonNode) =
+    if item.isNil or item.kind != JObject:
+      return
+    if item{"type"}.getStr == "stack":
+      let on = zoom.mode != zmOff and activePaneOf(item) == some(zoom.pane)
+      if on: item["maximised"] = %true
+      elif item.hasKey("maximised"): item.delete("maximised")
+    for c in item{"content"}.getElems:
+      walk(c)
+  walk(root)
 
 proc generatedSharedDefaultText*(debugModeConfig: JsonNode): string =
   ## The exact bytes `headless_app/shared_default_layout.generated.json` must

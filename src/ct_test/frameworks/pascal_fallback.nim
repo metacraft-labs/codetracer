@@ -1,4 +1,5 @@
 import std/os
+from ../process_exec import nixToolWord, toolWord
 
 import ../discovery
 import m12_fallback_common
@@ -11,7 +12,8 @@ proc pascalFileCommand(projectRoot, filePath: string): string {.gcsafe.} =
   let
     exe = tempExecutable("ct-m12-pascal", filePath)
     buildDir = exe & "-build"
-  "mkdir -p " & shellQuote(buildDir) & " && fpc -g -FU" &
+  toolWord("mkdir") & " -p " & shellQuote(buildDir) & " && " &
+    nixToolWord("fpc") & " -g -FU" &
     shellQuote(buildDir) & " -o" & shellQuote(exe) & " " &
     shellQuote(filePath) & " && " & shellQuote(exe)
 

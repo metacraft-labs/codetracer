@@ -33,7 +33,7 @@ import ../app/tui_app
 import ../app/views/build_output
 import ../../viewmodel/store/types
 import ../../viewmodel/viewmodels/build_auto_reveal
-import ./build_problems
+import ../../host/build_problems
 import ./problems_source
 
 type
@@ -209,7 +209,7 @@ proc revealSetting(): BuildRevealSetting =
   ## configuration file the desktop reads (found as it finds it). A value that
   ## is not true or false leaves the default, and is not fatal.
   result = DefaultBuildRevealSetting
-  let file = findUserConfigFile(getCurrentDir(), ctConfigDir())
+  let file = findUserConfigFile(ctConfigDir())
   if file.len > 0:
     try:
       result = buildRevealSettingOfConfigText(readFile(file)).setting

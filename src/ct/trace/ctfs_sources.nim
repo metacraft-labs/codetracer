@@ -1,6 +1,7 @@
+import ../utilities/ct_output
 import std/[json, os, sets, strutils, sequtils]
 
-import source_paths
+import recording_paths
 
 const
   LastShiftedGlobalIndexVersion* = 3'u16
@@ -18,7 +19,15 @@ const
     ## Extended flag bit 0 (global bit 16) — the execution stream may
     ## contain step-event tag ``0x08`` (``TagSourceReload``).
 
-  KnownExtFlags* = FlagExtHasSourceReload
+  FlagExtMcrOrderedAtomicEvents* = 2'u32
+    ## Extended flag bit 1 (global bit 17) — a capability declared at open:
+    ## an MCR recording's per-thread event streams may contain
+    ## ``evSyncOrderedAtomic`` (type 141).  This reader walks no MCR
+    ## per-thread stream, so it lists the bit as known, as
+    ## ``internal-files.md`` §"Extended flags (``flags_ext``)" requires of a
+    ## reader that ships no MCR stream walker.
+
+  KnownExtFlags* = FlagExtHasSourceReload or FlagExtMcrOrderedAtomicEvents
     ## Every ``flags_ext`` bit this reader understands.  A header carrying
     ## a bit outside it is refused, the same strict-rejection contract the
     ## u16's known-bits mask enforces elsewhere.
@@ -57,6 +66,24 @@ const
     ## non-zero reserved byte, is refused by name (§1c).
 
 type
+  TraceFormatVersionRefused* = object of ValueError
+    ## A trace refused for its format VERSION alone: the CTFS container
+    ## version byte (``openCtfs``) or the ``meta.dat`` schema version
+    ## (``parseCtfsMetaDat``).  ``msg`` is the reader's own text, which names
+    ## the version and tells the user to re-record -- the right advice for an
+    ## old trace.  The fields exist for the one caller that knows better:
+    ## ``ct record`` imports a container its recorder wrote seconds ago, so
+    ## there the stale party is the recorder, and re-recording with it writes
+    ## the same version again (GitHub #909; ``CLI/ct/record.md`` §"Corner
+    ## Cases", "Recorder present but wrong version").  It is a ``ValueError``
+    ## so every existing ``except ValueError`` still catches it.
+    part*: string
+      ## what carries the refused version: "CTFS container" or "meta.dat".
+    found*: int
+      ## the version the trace carries.
+    readable*: seq[int]
+      ## the versions this reader reads, lowest first.
+
   CtfsMetaDat* = object
     ## Subset of the ``meta.dat`` payload that the Nim importer
     ## consumes.  Mirrors the fields used to populate the trace index.
@@ -130,10 +157,14 @@ proc openCtfs(path: string): CtfsReader =
   # ``parseCtfsMetaDat`` gates on, and the two move independently.
   let version = result.data[5].ord
   if version != SupportedCtfsVersion and version != CtfsVersionV6:
-    raise newException(ValueError,
+    let refusal = newException(TraceFormatVersionRefused,
       "CTFS container version " & $version & " is not readable: this " &
       "reader reads versions " & $SupportedCtfsVersion & " and " &
       $CtfsVersionV6 & ". Re-record the trace")
+    refusal.part = "CTFS container"
+    refusal.found = version
+    refusal.readable = @[SupportedCtfsVersion, CtfsVersionV6]
+    raise refusal
   result.blockSize = readU32Le(result.data, 8)
   if result.blockSize notin [uint32 1024, 2048, 4096]:
     raise newException(ValueError, "invalid CTFS block size")
@@ -268,6 +299,10 @@ proc readCtfsFile(reader: CtfsReader, name: string): string =
       raise newException(ValueError, name & ": data block outside file")
     return reader.data[offset ..< offset + n]
 
+  if entry.size > uint64(reader.data.len):
+    raise newException(ValueError,
+      name & ": its size " & $entry.size & " is more than the container's " &
+      $reader.data.len & " bytes")
   let blockSize = int(reader.blockSize)
   let numBlocks = int((entry.size + uint64(blockSize) - 1) div uint64(blockSize))
   var remaining = int(entry.size)
@@ -294,14 +329,19 @@ proc readLeb128(data: string, offset: var int): uint64 =
   raise newException(ValueError, "truncated LEB128")
 
 proc readVarString(data: string, offset: var int): string =
-  let length = int(readLeb128(data, offset))
-  if offset + length > data.len:
+  let stored = readLeb128(data, offset)
+  if stored > uint64(data.len - offset):
     raise newException(ValueError, "truncated string")
+  let length = int(stored)
   result = data[offset ..< offset + length]
   offset += length
 
 proc safePayloadPath*(realPath: string): string =
-  ## Where a recorded path's bytes live under a trace folder's ``files/``.
+  ## Where a recorded path's bytes live under a trace folder's ``files/``:
+  ## the path's ``recording_names.recordingPathName``, or ``""`` when that
+  ## refuses it (a ``..`` part that would go above the path's start, an
+  ## empty name, an absolute path unless ``AbsolutePathsAsNames``), and then
+  ## nothing is written for it.
   ##
   ## Public because the READ side has to derive the same answer: the Embed
   ## SDK's CTFS source provider
@@ -309,41 +349,7 @@ proc safePayloadPath*(realPath: string): string =
   ## path to the payload this function wrote. A second, private spelling of the
   ## same rule in the reader would drift from this one silently — the reader
   ## would simply report "no source" for every path whose mapping had changed.
-  ##
-  ## ``..`` IS THE POINT OF THE "SAFE" IN THE NAME. ``realPath`` comes out of a
-  ## container this process did not write, and ``outputFolder / "files" /
-  ## <result>`` is handed straight to ``createDir`` and ``writeFile``. A
-  ## recorded ``/../../.bashrc`` would put container-supplied bytes anywhere the
-  ## importing user can write, so a path with a parent-directory component is
-  ## collapsed to its bare filename instead.
-  ##
-  ## BOTH separators are checked, not just the host's ``DirSep``, because a
-  ## container is written on one OS and imported on another and the guard has to
-  ## hold on whichever one runs the import. Which spelling actually escaped was
-  ## measured on both hosts rather than reasoned about, and it is the opposite
-  ## of the obvious guess:
-  ##
-  ## * ON WINDOWS (``DirSep == '\'``) the old ``split(DirSep)`` saw a
-  ##   FORWARD-slash path — ``../../evil.rs``, which is what every recorder that
-  ##   interns POSIX-style paths produces — as ONE component that is not
-  ##   ``".."``, so the guard passed it through unchanged; and Win32 honours
-  ##   ``/`` as a separator, so ``outputFolder / "files" / "../../evil.rs"``
-  ##   wrote OUTSIDE ``files/``. That is the escape this split closes.
-  ## * ON LINUX (``DirSep == '/'``) the old guard let the mirror-image spelling
-  ##   ``..\..\evil.rs`` through, but a backslash is an ordinary filename
-  ##   character there, so the bytes still landed inside ``files/``. That
-  ##   spelling was never an escape on Linux — and on Windows the old guard
-  ##   already caught it, because there ``\`` IS ``DirSep``.
-  ##
-  ## So the rule is: neither host's separator set is a superset of the other's,
-  ## and a guard that knows only its own is wrong on some input everywhere. The
-  ## reader in ``sdk/source_provider.nim`` splits on both for the same reason,
-  ## which also keeps the writer's mapping and the reader's in agreement on
-  ## either host.
-  let rel = stripTracePathRoot(realPath)
-  if rel.len == 0 or rel.split({'/', '\\'}).anyIt(it == ".."):
-    return realPath.extractFilename
-  rel
+  recordingPathName(realPath)
 
 proc extractFilemapSources(reader: CtfsReader, outputFolder: string): seq[string] =
   ## Unpack the portable sources an MCR ``filemap.bin`` maps.  Only MCR
@@ -360,25 +366,44 @@ proc extractFilemapSources(reader: CtfsReader, outputFolder: string): seq[string
   if filemap.len < 8 or filemap[0 ..< 4] != "FMAP":
     raise newException(ValueError, "invalid CTFS filemap")
 
+  # Two layouts (codetracer-native-recorder `ct_recorder/filemap.nim`, the
+  # writer): version 1 carries an ELF build id per entry; version 2, what
+  # the recorder writes, carries the file's identity instead -- a 16-byte
+  # content hash and a u64 size -- and, when flags bit 2 is set, a
+  # (st_dev, st_ino, st_mtime_ns) tuple after the path. The source bytes are
+  # read from the member either way; the identity fields are skipped.
+  const StatTupleFlag = 0x04
   let version = readU16Le(filemap, 4)
-  if version == 0 or version > 1:
-    raise newException(ValueError, "unsupported CTFS filemap version")
+  if version == 0 or version > 2:
+    raise newException(ValueError, "unsupported CTFS filemap version " & $version)
   let entryCount = int(readU16Le(filemap, 6))
   var offset = 8
 
   for _ in 0 ..< entryCount:
+    if offset + 10 > filemap.len:
+      raise newException(ValueError, "truncated CTFS filemap entry")
     let ctfsName = base40Decode(readU64Le(filemap, offset))
     offset += 8
-    if offset + 3 > filemap.len:
-      raise newException(ValueError, "truncated CTFS filemap entry")
     let entryType = filemap[offset].ord
     offset += 1
-    offset += 1 # flags
-    let buildIdLength = filemap[offset].ord
-    offset += 1 + buildIdLength
-    if offset > filemap.len:
-      raise newException(ValueError, "truncated CTFS filemap build id")
+    let flags = filemap[offset].ord
+    offset += 1
+    if version == 1:
+      if offset + 1 > filemap.len:
+        raise newException(ValueError, "truncated CTFS filemap entry")
+      let buildIdLength = filemap[offset].ord
+      offset += 1 + buildIdLength
+      if offset > filemap.len:
+        raise newException(ValueError, "truncated CTFS filemap build id")
+    else:
+      offset += 16 + 8 # content_hash, file_size
+      if offset > filemap.len:
+        raise newException(ValueError, "truncated CTFS filemap identity")
     let realPath = readVarString(filemap, offset)
+    if version >= 2 and (flags and StatTupleFlag) != 0:
+      offset += 3 * 8 # st_dev, st_ino, st_mtime_ns
+      if offset > filemap.len:
+        raise newException(ValueError, "truncated CTFS filemap stat tuple")
 
     if entryType == 1:
       offset += 8
@@ -388,9 +413,9 @@ proc extractFilemapSources(reader: CtfsReader, outputFolder: string): seq[string
       discard readVarString(filemap, offset)
       result.add realPath
       let sourceBytes = reader.readCtfsFile(ctfsName)
-      let outputPath = outputFolder / "files" / safePayloadPath(realPath)
-      createDir(outputPath.parentDir)
-      writeFile(outputPath, sourceBytes)
+      # A refused path, or a file the folder has already, is not written.
+      discard writeRecordingFile(outputFolder, safePayloadPath(realPath),
+                                 sourceBytes)
 
 proc metaDatFlagWord(reader: CtfsReader): uint16 =
   ## The ``meta.dat`` flag word, or 0 when the container has no readable
@@ -460,10 +485,10 @@ proc extractInterningTablePaths(reader: CtfsReader): seq[string] =
   let flags = reader.metaDatFlagWord()
   let framed = (flags and (FlagHasColumnAwareSteps or FlagHasLineCountTable)) != 0
   for i in 0 ..< offsetCount - 1:
+    if offsets[i] > offsets[i + 1] or offsets[i + 1] > uint64(datBytes.len):
+      raise newException(ValueError, "CTFS paths.dat offset out of range")
     let startOff = int(offsets[i])
     let endOff = int(offsets[i + 1])
-    if startOff > endOff or endOff > datBytes.len:
-      raise newException(ValueError, "CTFS paths.dat offset out of range")
     if endOff > startOff:
       if framed:
         # `path_len` varint, then exactly that many path bytes. The
@@ -485,7 +510,7 @@ proc extractInterningTablePaths(reader: CtfsReader): seq[string] =
             ok = true
             break
           shift += 7
-        if not ok or pos + int(pathLen) > endOff:
+        if not ok or pathLen > uint64(endOff - pos):
           raise newException(ValueError,
             "CTFS paths.dat record " & $i & ": path_len " & $pathLen &
             " extends past the record. meta.dat flags 0x" & toHex(flags, 4) &
@@ -533,21 +558,21 @@ proc materializeCtfsSources*(ctFilePath, outputFolder: string): bool =
       let interningPaths = extractInterningTablePaths(reader)
       if interningPaths.len > 0:
         paths = interningPaths
-        writeFile(outputFolder / "paths.json", $(%paths))
+        writeListFile(outputFolder / "paths.json", $(%paths))
         result = true
     except CatchableError as e:
-      echo "ct host: warning: failed to decode CTFS paths.dat: ", e.msg
+      outputLine "ct host: warning: failed to decode CTFS paths.dat: ", e.msg
 
   # A ``trace_paths.json`` sidecar already in ``outputFolder`` (written by
   # the local manifest importer to surface request-details JSON files
   # alongside the recorded source) is merged in after the recorded paths;
-  # without the merge ``normalizeImportedTracePaths`` would drop it, because
+  # without the merge ``normalizeRecordingPathList`` would drop it, because
   # it prefers ``paths.json`` whenever that exists.  ``meta.dat`` contributes
   # nothing: it carries no path list (``internal-files.md`` §"``meta.dat``
   # carries no path list").
   block:
     let sidecarPath = outputFolder / "trace_paths.json"
-    if fileExists(sidecarPath):
+    if isPlainFile(sidecarPath):
       try:
         var merged = paths
         var seen = toHashSet(paths)
@@ -561,19 +586,19 @@ proc materializeCtfsSources*(ctFilePath, outputFolder: string): bool =
                 seen.incl p
         if merged.len > 0:
           paths = merged
-          writeFile(outputFolder / "paths.json", $(%paths))
+          writeListFile(outputFolder / "paths.json", $(%paths))
           result = true
       except CatchableError as e:
-        echo "ct host: warning: failed to merge trace_paths.json: ", e.msg
+        outputLine "ct host: warning: failed to merge trace_paths.json: ", e.msg
 
   try:
     let filemapPaths = extractFilemapSources(reader, outputFolder)
     if filemapPaths.len > 0:
       paths = concat(paths, filemapPaths)
-      writeFile(outputFolder / "paths.json", $(%paths))
+      writeListFile(outputFolder / "paths.json", $(%paths))
       result = true
   except CatchableError as e:
-    echo "ct host: warning: failed to extract CTFS portable sources: ", e.msg
+    outputLine "ct host: warning: failed to extract CTFS portable sources: ", e.msg
 
 proc decodeVarintFromString(data: string, pos: var int): uint64 =
   ## Decode a single LEB128 unsigned varint at ``pos`` in ``data``.
@@ -591,9 +616,10 @@ proc decodeVarintFromString(data: string, pos: var int): uint64 =
   raise newException(ValueError, "meta.dat truncated varint")
 
 proc readVarStringFromMetaDat(data: string, pos: var int): string =
-  let len = int(decodeVarintFromString(data, pos))
-  if pos + len > data.len:
+  let stored = decodeVarintFromString(data, pos)
+  if stored > uint64(data.len - pos):
     raise newException(ValueError, "meta.dat truncated string")
+  let len = int(stored)
   result = data[pos ..< pos + len]
   pos += len
 
@@ -629,10 +655,14 @@ proc parseCtfsMetaDat(data: string): CtfsMetaDat =
         "reads one line high"
       else:
         ""
-    raise newException(ValueError,
+    let refusal = newException(TraceFormatVersionRefused,
       "meta.dat: version " & $version & " is not readable: this reader " &
       "reads version " & $SupportedMetaDatVersion & " only" & detail &
       ". Re-record the trace")
+    refusal.part = "meta.dat"
+    refusal.found = int(version)
+    refusal.readable = @[int(SupportedMetaDatVersion)]
+    raise refusal
   if data.len < 12:
     raise newException(ValueError,
       "meta.dat: a version " & $SupportedMetaDatVersion & " header is 12 " &
@@ -644,7 +674,8 @@ proc parseCtfsMetaDat(data: string): CtfsMetaDat =
   if unknownExt != 0:
     raise newException(ValueError,
       "meta.dat: unknown extended flag bits set: 0x" &
-      toHex(BiggestInt(unknownExt), 8))
+      toHex(BiggestInt(unknownExt), 8) & "; this reader implements 0x" &
+      toHex(BiggestInt(KnownExtFlags), 8))
   let bodyStart = 12
 
   var pos = bodyStart
@@ -685,14 +716,66 @@ proc parseCtfsMetaDat(data: string): CtfsMetaDat =
     args: args,
   )
 
-proc readCtfsMetaDat*(ctFilePath: string): CtfsMetaDat =
-  ## Read and parse the canonical ``meta.dat`` from a CTFS ``.ct`` file.
-  ## Raises ``ValueError`` if the file cannot be opened, the internal
-  ## ``meta.dat`` entry is absent, or the payload fails to parse.
-  let reader = openCtfs(ctFilePath)
+proc metaOf(reader: CtfsReader; ctFilePath: string): CtfsMetaDat =
   let data = reader.readCtfsFile("meta.dat")
   if data.len == 0:
     raise newException(ValueError,
       "meta.dat missing or empty in " & ctFilePath)
   result = parseCtfsMetaDat(data)
   result.paths = extractInterningTablePaths(reader)
+
+proc readCtfsMetaDat*(ctFilePath: string): CtfsMetaDat =
+  ## Read and parse the canonical ``meta.dat`` from a CTFS ``.ct`` file.
+  ## Raises ``ValueError`` if the file cannot be opened, the internal
+  ## ``meta.dat`` entry is absent, or the payload fails to parse.
+  metaOf(openCtfs(ctFilePath), ctFilePath)
+
+proc checkBlocks(reader: CtfsReader, entry: CtfsEntry) =
+  ## Raises when a block of the member ``entry`` is not in the file. Nothing is
+  ## copied.
+  if entry.size == 0: return
+  if entry.size > uint64(reader.data.len):
+    raise newException(ValueError,
+      entry.name & ": its size " & $entry.size & " is more than the file holds")
+  if entry.mapBlock != 0 and (entry.mapBlock and CtfsDirect) != 0:
+    discard reader.blockOffset(entry.mapBlock and not CtfsDirect, entry.name,
+      "direct data block")
+    return
+  if entry.mapBlock == 0:
+    raise newException(ValueError,
+      entry.name & ": its MapBlock is a null block pointer")
+  let blockSize = uint64(reader.blockSize)
+  for i in 0'u64 ..< (entry.size + blockSize - 1) div blockSize:
+    discard reader.blockOffset(reader.resolveBlock(entry, i), entry.name,
+      "data block " & $i)
+
+proc unusableContainer*(ctFilePath: string; withSteps = true): string =
+  ## Why the container a recorder left, which itself ended with a status that
+  ## is not 0, cannot be a recording of the program, or "" when it can. It
+  ## opens, its ``meta.dat`` and path table are read, every block of its
+  ## streams is in the file, and with ``withSteps`` (a language recorder's) it
+  ## holds recorded steps.
+  ##
+  ## That does not say whether the recording reaches the program's end. A
+  ## container can be read at every length it had while it was written, and
+  ## the writer keeps the last steps in memory until it has some thousands of
+  ## them or closes the file.
+  try:
+    let reader = openCtfs(ctFilePath)
+    discard metaOf(reader, ctFilePath)
+    var steps = false
+    for entry in reader.entries:
+      # The streams. A namespace (`.ns`) can have pages that were never
+      # written.
+      if not entry.name.endsWith(".ns"): reader.checkBlocks(entry)
+      if entry.name == "steps.dat": steps = entry.size > 0
+    if withSteps and not steps:
+      return "no recorded step reached " & ctFilePath
+  except TraceFormatVersionRefused as e:
+    # Without the reader's advice to record again: the same recorder would
+    # write the same version again.
+    return ctFilePath & " cannot be read: its " & e.part & " version is " &
+      $e.found & ", and this reads " & e.readable.join(" and ")
+  except CatchableError as e:
+    return ctFilePath & " cannot be read: " & e.msg
+  ""

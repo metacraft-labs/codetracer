@@ -1,3 +1,5 @@
+@import "../generated/index"
+@import "font_stacks"
 // The space between two tabs.
 LAYOUT_TAB_GAP = 0.25em
 
@@ -7,26 +9,62 @@ LAYOUT_TAB_GAP = 0.25em
 // strip tabs and the panels share one top line.  4px.
 LAYOUT_TAB_TOP = 0.25rem
 
-// The radius of the curve that joins a tab to its panel.
+// The radius of the curve that joins a tab to its panel: 8px, 4px more than
+// the tab's own corners (TAB_CORNER_RADIUS below, D-12).  At the same 4px the
+// outer, concave curve read visibly tighter than the convex corners beside it,
+// so it is drawn larger to look the same size (Nikolay, 2026-12-04).
 //
-// This is the *painted* radius.  The connectors on a GoldenLayout tab are
-// box-shadows with a -0.25em spread, and a negative spread shrinks a shadow's
-// corners, so their 0.625em border-radius reaches the screen as 0.375em.  The
-// stroked outline used to trace the 0.625em instead and cut across the curve it
-// was meant to follow.  One value now, read by the CSS below and by the path
-// builder in `ui/layout.nim` through the custom property.
-LAYOUT_TAB_CONNECTOR_RADIUS = 0.375em
+// The connectors are box-shadows on a tab's `::before` / `::after`.  A box
+// never paints its own shadow under itself, so the curve you see is the
+// pseudo-element's OWN border-radius cut out of the shadow, not the shadow's
+// (shrunk) corner.  That border-radius therefore has to be this value too.  It
+// used to be 0.625em while this said 0.375em, on the belief that the -0.25em
+// spread shrank the painted curve to match.  It did not: the strip and footer
+// tabs painted a 10px (later 8px) curve under a 6px (later 4px) outline, which
+// left a sliver of fill outside the line at every join (Nikolay, 2026-11-21).
+// One value now, used by every connector in this file and auto_hide.styl, and
+// read back by the path builder in `ui/layout.nim` (from the `::before`, and
+// from the outline path's own `border-top-left-radius`).  `rem`, so it lands on
+// 8px whatever text size the tab has.
+LAYOUT_TAB_CONNECTOR_RADIUS = 0.5rem
 
 // The corner radius of every tab and panel — layout tabs and panels, the side
 // and footer strip tabs, docked and hovered (overlay) panels — selected or
-// not.  6px, the same as the joining curve above, so one selected tab-and-
+// not.  4px, the same as the joining curve above, so one selected tab-and-
 // panel shape has a single corner size all round (Nikolay, 2026-10-15).  It
 // was 0.36em, which at 16px is 5.76px: a quarter-pixel tighter than the 6px
 // curves it sat beside, and off the pixel grid, so those corners rendered a
 // touch softer.  `rem` so it lands on 6px whatever text size the element has.
 // The selected-panel outlines read radii back from computed style, so they
 // follow without a change of their own.
-TAB_CORNER_RADIUS = 0.375rem
+TAB_CORNER_RADIUS = 0.25rem
+
+// A PANEL OUTSIDE THE LAYOUT IS DRAWN AS A PANE (D-58).  The Value origin
+// panel (origin_chain_panel.styl) and the Processes panel (process_tree.styl)
+// are not GoldenLayout panes, so none of the rules below reach them.  They take
+// these, so a pane and a panel beside it cannot drift apart again:
+//
+//   PANE_FRAME        the 4px between two panes, and between a pane and the
+//                     window's edge (GoldenLayout `splitterSize`, ui/layout.nim)
+//   PANE_FRAME_COLOR  what shows through that gap: `.lm_splitter` below (D-46)
+//   pane-tab-title()  `.lm_title` below, value for value
+//
+// with LAYOUT_TAB_TOP and TAB_CORNER_RADIUS above for the tab's place and
+// every corner, and PANEL_INSET (button.styl) for the body's inset.
+PANE_FRAME = 0.25rem
+PANE_FRAME_COLOR = by-mode(colors-ui-surface-primary-default, colors-ui-surface-base-canvas)
+
+pane-tab-title()
+  overflow: hidden
+  white-space: nowrap
+  text-overflow: ellipsis
+  font-family: FONT_UI
+  font-size: 0.875rem
+  font-weight: 400
+  letter-spacing: -0.00875rem
+  line-height: normal
+  text-transform: uppercase
+  color: colors-ui-text-primary-label
 
 .lm_goldenlayout
   background: colors-ui-surface-primary-default !important
@@ -41,17 +79,12 @@ TAB_CORNER_RADIUS = 0.375rem
   z-index: 3 !important
 
 .lm_splitter
-  background: colors-ui-surface-primary-default !important
+  // D-46: the gaps between panels are the frame, `surface/base/canvas` in light.
+  background: by-mode(colors-ui-surface-primary-default, colors-ui-surface-base-canvas) !important
   opacity: unset !important
   transition: background 150ms ease !important
   z-index: 4 !important
-  cursor: col-resize
 
-  &.lm_vertical
-    cursor: row-resize
-
-  &:hover
-    background: colors-ui-border-action !important
 
 .lm_stack
   overflow: hidden !important
@@ -74,7 +107,6 @@ TAB_CORNER_RADIUS = 0.375rem
   gap: LAYOUT_TAB_GAP
 
 .lm_splitter.lm_dragging
-  background: #444444;
   z-index: 11
 
 // EVERY PANE TAB IN THE APP TAKES ITS COLOUR FROM HERE, and the name this
@@ -85,7 +117,7 @@ TAB_CORNER_RADIUS = 0.375rem
 // `colors-ui-text-primary-label` is the label tier, which is what a tab is:
 // #c8c8c8 on this rule's own #282828 background, measured at 8.81:1.
 .lm_tab
-  font-family: "SpaceGrotesk" !important
+  font-family: FONT_UI !important
   font-size: inherit !important
   font-style: normal
   font-weight: 600 !important
@@ -156,19 +188,36 @@ TAB_CORNER_RADIUS = 0.375rem
 .lm_splitter.lm_vertical
   height: 0.25rem !important
 
+// EVERY GAP BETWEEN PANELS IS ONE 1px LINE (D-36): hidden at rest, quiet grey
+// while the pointer is on the gap, the accent while it is dragged.  The whole
+// 4px gap stays the grab area; the line sits 2px in, on a whole pixel.
+.lm_splitter .lm_drag_handle
+  background-color: transparent
+
 .lm_splitter.lm_vertical .lm_drag_handle
-  top: 0 !important
-  height: 0.125rem !important
-  background-color: colors-ui-surface-primary-default
+  top: 0.125rem !important
+  height: 0.0625rem !important
 
 .lm_splitter.lm_horizontal .lm_drag_handle
-  //left: -5px
-  left: 0 !important
-  width: 0.25rem !important
-  background-color: colors-ui-surface-primary-default
+  left: 0.125rem !important
+  width: 0.0625rem !important
+
+.lm_splitter:hover .lm_drag_handle
+  background-color: colors-ui-border-primary
+
+.lm_splitter.lm_dragging .lm_drag_handle
+  background-color: colors-ui-border-action
+
+// The title colour of a tab at the back of its group (`.lm_title` below, D-78).
+// Its pin and × take the same colour (D-91, below).
+TAB_TITLE_IDLE_COLOR = by-mode(colors-ui-text-primary-disabled, colors-ui-text-primary-label-subtle)
 
 .lm_title
-  color: colors-ui-text-primary-disabled !important
+  // A tab at the back of its group is clickable, not disabled.  In dark the
+  // disabled tier still clears AA on the panel; in light it came to 3.08:1
+  // (#8B8780 on #EFEEEC), so light uses label-subtle, 4.80:1 (Nikolay,
+  // 2026-12-17, D-78).
+  color: by-mode(colors-ui-text-primary-disabled, colors-ui-text-primary-label-subtle) !important
   // font-family: sans-serif !important
   // 14px.  Set here and not on `.lm_tab`: the tab's padding, its pin and close
   // icons and the active tab's connector curves are all sized in `em` off the
@@ -213,7 +262,7 @@ TAB_CORNER_RADIUS = 0.375rem
     bottom: 0em
     z-index: 1
     left: -1.625em
-    border-radius: 0 0 0.625em 0
+    border-radius: 0 0 LAYOUT_TAB_CONNECTOR_RADIUS 0
     opacity: 1
     box-shadow: 0.625em 0.34em 0 -0.25em colors-ui-surface-base-panel
     transform: translate(0em, 0.25625em)
@@ -228,7 +277,7 @@ TAB_CORNER_RADIUS = 0.375rem
     bottom: 0em
     z-index: 1
     right: -1.625em
-    border-radius: 0 0 0 0.625em
+    border-radius: 0 0 0 LAYOUT_TAB_CONNECTOR_RADIUS
     opacity: 1
     box-shadow: -0.625em 0.34em 0 -0.25em colors-ui-surface-base-panel
     transform: translate(0em, 0.25625em)
@@ -254,13 +303,12 @@ TAB_CORNER_RADIUS = 0.375rem
   opacity: 1 !important
   background-color: colors-ui-surface-primary-default !important
   border: 0.03125em solid colors-ui-border-tertiary !important
-  border-radius: 0.375em !important
+  border-radius: calc(max(0rem, 0.375em - 0.125rem)) !important
   background-position: center !important
   background-repeat: no-repeat !important
   background-size: 1em 1em !important
   width: 1.5em !important
   height: 1.5em !important
-  cursor: pointer
 
   &:focus:not(:focus-visible)
     outline: none !important
@@ -271,12 +319,16 @@ TAB_CORNER_RADIUS = 0.375rem
 
 .lm_maximise
   background-image: LAYOUT_MAXIMIZE_ICON_PATH !important
+  dark-icon(LAYOUT_MAXIMIZE_ICON_PATH, 1em 1em)  // D-86
+  icon-hover()
 
 .lm_popout
   display: none !important
 
 .lm_close
   background-image: LAYOUT_CLOSE_ICON_PATH !important
+  dark-icon(LAYOUT_CLOSE_ICON_PATH, 1em 1em)  // D-86
+  icon-hover()
 
 /* based on https://codepen.io/sosuke/pen/Pjoqqp : CSS filter generator to convert from black to target hex color
     Barrett Sonntag  found from
@@ -287,11 +339,15 @@ TAB_CORNER_RADIUS = 0.375rem
 //   filter: MENU_BUTTON_SVG_FILTER
 
 .lm_header .lm_tab .lm_close_tab
-  tab-icon(LAYOUT_TAB_CLOSE_ICON_PATH, 0.6em 0.6em)
-  width: 0.6em !important
-  height: 0.6em !important
+  // 10px, a whole pixel (0.6em came to 9.6px).
+  tab-icon(LAYOUT_TAB_CLOSE_ICON_PATH, 0.625rem 0.625rem)
+  // D-70: the × is drawn 10px and clicked 20x20.  The box is 20px with the
+  // 10px mask centred; the -5px margin gives the space back, so the tab's
+  // layout is the same as before.
+  width: 1.25rem !important
+  height: 1.25rem !important
+  margin: -0.3125rem
   position: static !important
-  cursor: pointer
   // `.lm_tab` is a flex row and `.lm_title` asks for `width: 100%`, so the row
   // is always over-constrained and every shrinkable item gives up width. Without
   // this the close box — the only child that could shrink, since `.lm_pin_tab`
@@ -303,29 +359,44 @@ TAB_CORNER_RADIUS = 0.375rem
   flex-shrink: 0
 
 .lm_header .lm_tab .lm_pin_tab
-  tab-icon(LAYOUT_TAB_PIN_ICON_PATH, 0.85em 0.85em)
-  width: 0.85em !important
-  height: 0.85em !important
+  // 14px with 5px after it, whole pixels (0.85em and 0.3em came to 13.6px
+  // and 4.8px).
+  tab-icon(LAYOUT_TAB_PIN_ICON_PATH, 0.875rem 0.875rem)
+  // D-70: drawn 14px, clicked 20x20 (box 20px, -3px margin, same layout).
+  width: 1.25rem !important
+  height: 1.25rem !important
   position: static !important
-  cursor: pointer
-  margin-right: 0.3em
+  margin: -0.1875rem
+  margin-right: 0.125rem
   flex-shrink: 0
 
-// On a tab at the BACK of its group, both icons rest at 40% and come up to full
-// strength under the pointer; on the active tab they stay at full strength.
+// D-91 (Nikolay, 2026-12-21): on a tab at the BACK of its group, the pin and ×
+// are the colour of the tab's name, in both themes; the active tab keeps the
+// icon colour.  They used to rest at the icon colour (#C8C8C8 in dark, D-86;
+// 40% opacity in light), which made them brighter than the name beside them.
+// Hovering the tab brightens the name to the label colour, and the icons with
+// it; hovering an icon brightens it to the icon hover colour, as before.
 //
-// This is the close icon's existing behaviour, but it was never ours: it comes
-// from GoldenLayout's bundled theme (goldenlayout-light-theme.css), which dims
-// `.lm_close_tab` only.  The pin was left at full strength beside a dimmed
-// close, so the two icons of one tab looked unrelated.  Stated here for both,
-// so they cannot drift and neither depends on that sheet loading after ours.
+// `opacity: 1` also overrides GoldenLayout's bundled light theme
+// (goldenlayout-light-theme.css), which dims `.lm_close_tab`.  Colour only:
+// no layout cost.
 .lm_header .lm_tab:not(.lm_active)
   .lm_close_tab,
   .lm_pin_tab
-    opacity: 0.4
+    background-color: TAB_TITLE_IDLE_COLOR
+    opacity: 1
+    transition: background-color 150ms ease
 
-    &:hover
-      opacity: 1
+    @media (prefers-reduced-motion: reduce)
+      transition: none
+
+  &:hover
+    .lm_close_tab,
+    .lm_pin_tab
+      background-color: colors-ui-text-primary-label
+
+      &:hover
+        background-color: TAB_ICON_COLOR_HOVER
 
 // 24px tab, centred in the 32px header: 4px + 24px + 4px.
 //
@@ -341,6 +412,76 @@ TAB_CORNER_RADIUS = 0.375rem
 .lm_header .lm_tab
   height: 1.5rem !important
   margin-top: LAYOUT_TAB_TOP !important
+
+// ---------------------------------------------------------------------------
+// A squeezed tab (D-122)
+//
+// `ui/tab_fit.nim` measures each strip and, when a tab cannot show its name
+// and its icons, gives it one of two classes:
+//
+//   lm_tab--dots   a tab at the back shows the design system's "⋯"
+//                  (`icons-lg=tab-menu`) and nothing else, in a 24px square;
+//                  its name is its tooltip (D-31), a click opens it, and its
+//                  pin and close stay in its right-click menu;
+//   lm_tab--bare   the FRONT tab first drops its pin and × (same menu) and
+//                  keeps its name, cut with "…" down to three letters; it
+//                  becomes a "⋯" only when even that cannot fit.
+//
+// The script also sets each tab's `min-width`, so a tab is never squeezed
+// below what it shows, and keeps the strip ending at the panel's edge (the
+// selected outline and the `:last-child` rules below rely on it).  Classes
+// and inline sizes only: no animation, and nothing runs until a strip
+// changes size or its tabs change.
+// ---------------------------------------------------------------------------
+.lm_header .lm_tab .lm_tab_more
+  display: none
+
+.lm_header .lm_tab.lm_tab--bare
+  .lm_pin_tab,
+  .lm_close_tab
+    display: none !important
+
+  // No icons after it, so no 8px before them.
+  .lm_title
+    margin-right: 0
+
+.lm_header .lm_tab.lm_tab--dots
+  // 24px, square.  The script sets the variable only when a group's tabs
+  // are ALL "⋯": they then share the whole strip, so the last one still ends
+  // at the panel's edge — wider than 24px, or narrower, down to the 16px
+  // icon, in a group too narrow for every tab at 24px.
+  flex: 0 0 var(--ct-tab-dots-width, CONTROL_HEIGHT_MD) !important
+  padding: 0 !important
+  justify-content: center
+
+  .lm_title,
+  .lm_pin_tab,
+  .lm_close_tab
+    display: none !important
+
+  // Not `tab-icon()`: that brightens the icon under the pointer on its own,
+  // and here the whole tab is the button, so the tab's hover (below) does it.
+  .lm_tab_more
+    display: block
+    flex: none
+    // Clicks go through to the tab: Golden Layout opens a tab only when the
+    // click lands on the tab or its title, never on a child like this icon.
+    pointer-events: none
+    width: 1rem
+    height: 1rem
+    -webkit-mask: ICON_TAB_MENU center / 1rem 1rem no-repeat
+    mask: ICON_TAB_MENU center / 1rem 1rem no-repeat
+    // The colour of a name at the back of its group (D-78, D-91), brightened
+    // with it under the pointer and on the front tab.
+    background-color: TAB_TITLE_IDLE_COLOR
+    transition: background-color 150ms ease
+
+    @media (prefers-reduced-motion: reduce)
+      transition: none
+
+.lm_header .lm_tab.lm_tab--dots:hover .lm_tab_more,
+.lm_header .lm_tab.lm_tab--dots.lm_active .lm_tab_more
+  background-color: colors-ui-text-primary-label
 
 // A panel stacked UNDER another one.  Its LAYOUT_TAB_TOP strip above the tab is
 // transparent, so it read as part of the splitter: 4px splitter + 4px strip =

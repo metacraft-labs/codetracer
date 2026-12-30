@@ -35,10 +35,23 @@
 ## function the front-ends call.
 
 import std/[strutils, tables, unittest]
+import ../../../../common/assertion_tally
 
 import ../../editing_core
+import ../../keymap/[overlay_rows, pointer_rows]
 
-const ExpectedAssertions = 1187
+const ExpectedAssertions = 1257
+  ## +2 on 2026-12-07, measured: the arrange mode's entry rows, CUA's
+  ## `Ctrl+K A` and Emacs's `Ctrl+X W A` — one `when` assertion per shipped row;
+  ## +17: Layout-Gestures §5.4's eight CUA and nine Emacs rows.
+  ## +1 on 2026-11-29, measured: CUA's editor `Insert` row
+  ## (`input.toggle-overwrite` while the editor is writable) — one `when`
+  ## assertion per shipped row.
+  ## +8 on 2026-11-08, measured: CUA's four `Ctrl+K T` rows and the four
+  ## catalogued `editor.trace-*` operations they bind.
+  ## +5 on 2026-10-30 (PLAT-70 Part E): CUA's `Menu`, `Ctrl+K Shift+F10` and
+  ## `Ctrl+Shift+O` (`variables.show-value-origin`), Emacs's `Menu` and
+  ## `Ctrl+Shift+O` — one `when` assertion per shipped row.
   ## +1 on 2026-10-28: CUA's `Ctrl+Enter`, `list.activate-redirected`
   ## (Test-Results-Pane.md §9.3; one `when` assertion per shipped row).
   ## +6 on 2026-10-24 (PLAT-70 Part C): one more vocabulary operation
@@ -142,7 +155,7 @@ suite "PLAT-68 KL-2: the data bases cover the vocabulary, filed or bound":
     test "covered + filed == operations, disjoint, nothing private: " & $base:
       let def = keymapOf(base)
       ck def.model == base
-      ck def.keymap.bindings.len == rowsOf(base).len
+      ck def.keymap.bindings.len == rowsOf(base).len + OverlayRows.len + PointerRows.len
       ck coverageGaps(def).len == 0
       ck coverageOverlaps(def).len == 0
       ck unpublishedOperations(def.keymap, base).len == 0
@@ -338,6 +351,25 @@ suite "PLAT-68: editing through the CUA base, one resolver":
     var kitty = docUnder(bkCua, "one\ntwo\n", KittyDelivery)
     ck "delete-line" notin kitty.press(["Ctrl+k", "Ctrl+k"])
     ck kitty.text == "one\ntwo\n"
+  test "Enter after typed text puts the caret on the new line":
+    # The newline goes in at the caret and the caret goes past it, whatever
+    # way the caret leans (its association). A caret left by typing leaned
+    # back towards its text, and `insert-newline-and-indent` mapped it with
+    # that lean, so it stayed in front of the newline: in a tracepoint
+    # editor, "fn", Enter and "x" read "fnx" over an empty line
+    # (keymaps/plat68b-tracepoint-editor-keys).
+    var d = docUnder(bkCua, "")
+    discard d.press(["f", "n", "Enter"])
+    ck d.text == "fn\n"
+    ck d.caretLine == 2 and d.caretColumn == 0
+    discard d.press(["x"])
+    ck d.text == "fn\nx"
+    var e = docUnder(bkCua, "")
+    discard e.press(["Enter"])
+    ck e.caretLine == 2
+    var i = docUnder(bkCua, "  ab")
+    discard i.press(["End", "Enter"])
+    ck i.text == "  ab\n  " and i.caretLine == 2 and i.caretColumn == 2
   test "Home is two-stage, as VS Code's":
     var d = docUnder(bkCua, "    indented\n")
     discard d.press(["End", "Home"])
@@ -418,7 +450,7 @@ suite "PLAT-68: one keystroke sequence, four bases, four documents":
       for j in i + 1 ..< docs.len:
         ck docs[i] != docs[j]
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

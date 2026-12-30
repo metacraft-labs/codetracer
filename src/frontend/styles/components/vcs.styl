@@ -1,3 +1,6 @@
+@import "../generated/index"
+@import "widget_constants"
+@import "font_stacks"
 // ---------------------------------------------------------------------------
 // TEMPORARY: Version Control panel opts out of the monospace panel default.
 //
@@ -16,7 +19,7 @@
 // ---------------------------------------------------------------------------
 [id^="vCSComponent"],
 [id^="vCSComponent"] *:not(.monaco-editor):not(.monaco-editor *)
-  font-family: "SpaceGrotesk" !important
+  font-family: FONT_UI !important
 
 // VCS (Version Control System) panel styles.
 // Matches the CodeTracer dark theme and is designed for a narrow (~200px)
@@ -29,7 +32,7 @@
   overflow: hidden
   background: colors-ui-surface-base-panel
   color: colors-ui-text-primary-body
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   line-height: 1.25em
 
 .vcs-panel-body
@@ -53,13 +56,16 @@
   gap: 0.75em
 
 .vcs-no-repo-icon
-  font-size: 2em
+  // extended-icon-set: type=folder-block.  A mask in an icon token, so one
+  // file serves both themes; it was a font glyph (a question mark in a box)
+  // that is not in the icon collection.
+  mask-icon(ICON_FOLDER_BLOCK, 2rem)
+  background: colors-ui-icon-primary-subtle
+  // Quieter than the message below it (Nikolay, 2026-12-14).
   opacity: 0.5
 
-.vcs-no-repo-message
-  font-size: 0.8125em
-  text-align: center
-  padding: 0 1em
+// Face, size, strength, colour and side inset come from the shared empty-state
+// treatment (components/empty_states.styl), like every other panel's message.
 
 // ---------------------------------------------------------------------------
 // Branch picker
@@ -69,8 +75,10 @@
 // it again: an absolutely positioned child measures `top: 100%` against this
 // box's padding edge, not against the trigger it is supposed to hang from.
 // Its sides are the panel inset (PANEL_INSET, 8px, button.styl), and its top is
-// the panel body's own 8px (`.lm_content`), like every panel.
-VCS_BRANCH_PICKER_INSET = 0.25em
+// the panel body's own 8px (`.lm_content`), like every panel.  Below it, 8px
+// to the next toolbar row (D-121; it was 4px, which with the next row's own
+// padding came to 10px).
+VCS_BRANCH_PICKER_INSET = PANEL_INSET
 
 .vcs-branch-picker
   position: relative
@@ -80,15 +88,16 @@ VCS_BRANCH_PICKER_INSET = 0.25em
 
 // Styled to match .ct-input-small — consistent with other panel input fields.
 .vcs-branch-current
+  // A `div` that opens the branch menu: its chevron brightens on hover (D-86).
+  icon-hover()
   display: flex
   align-items: center
   height: 1.5rem
   max-height: 1.5rem
   padding: 0 0.5em
-  cursor: pointer
   gap: 0.375em
   user-select: none
-  border-radius: 0.375rem
+  border-radius: 0.25rem
   // 0.0625rem (1px), tracking the field border in input.styl. `em` here resolved
   // against this element's own 0.875rem text and gave 0.4375px — a sub-pixel
   // stroke that antialiased to part strength whenever its edge fell off the
@@ -96,7 +105,7 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   // below only swap colour and the control never changes size under the pointer.
   border: 0.0625rem solid transparent
   background: colors-ui-surface-primary-default
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   font-size: 0.875rem
   color: colors-ui-text-primary-label
 
@@ -104,15 +113,28 @@ VCS_BRANCH_PICKER_INSET = 0.25em
     border-color: colors-ui-border-primary-hover
     color: colors-ui-text-primary-body
 
-  // Open/active state: blue border (like lm_controls active dropdown)
+  // D-110: open, the brand tint of every dropdown button that is open
+  // (D-103, control-button-active(), button.styl).  It was D-66's line
+  // alone, `BUTTON_ACTIVE_COLOR` on its 1px border.
   &.vcs-branch-current-open
-    border-color: colors-ui-border-action
-    color: colors-ui-text-primary-body
+    control-button-active()
 
 .vcs-branch-chevron
   display: flex
   align-items: center
   flex-shrink: 0
+  // Dark: the icon colour at full strength (D-86).
+  opacity: by-mode(1, 0.7)
+  color: var(--ct-icon-color, var(--ct-ui-icon, currentColor))
+
+// The header's icon is a Font Awesome glyph (`vcs_vm.headerIcon`, U+F126
+// code-fork), drawn in the face the theme declares for it (`flow.styl`).
+// Without this rule it inherited SpaceGrotesk, which has no glyph at that
+// private-use code point, and the header drew a missing-glyph box before
+// the branch or review title.
+.vcs-branch-icon
+  flex-shrink: 0
+  font-family: FontAwesome
   opacity: 0.7
 
 .vcs-branch-name
@@ -137,8 +159,10 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   right: PANEL_INSET
   z-index: 100
   dropdown-surface()
-  padding: 0.25em
-  max-height: 12.5em
+  // Not `0.25em`, which follows the panel's text size (D-51).
+  padding: DROPDOWN_INSET
+  // The picker list's cap (shared_widgets.styl), not 12.5em of its small text.
+  max-height: DROPDOWN_LIST_MAX_HEIGHT
   overflow-y: auto
 
 // ---------------------------------------------------------------------------
@@ -159,11 +183,14 @@ VCS_BRANCH_PICKER_INSET = 0.25em
 
 .vcs-review-trace-selector
   padding-top: 0.25em
+  min-width: 0
+
+  // The panel is narrow; a long "latest passing run" label must shrink
+  // rather than push the panel into a horizontal scroll.
+  .ah-dropdown
+    min-width: 0
 
   .vcs-review-trace-select
-    width: 100%
-    // The panel is narrow; a long "latest passing run" label must shrink
-    // rather than push the panel into a horizontal scroll.
     min-width: 0
 
 .vcs-review-stats
@@ -184,26 +211,14 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   align-items: center
   flex-shrink: 0
 
-// A <select>: the input surface and body text in the light theme
-// (`by-mode`, defaults.styl, keeps the dark theme's colours exactly).
+// The trace-context picker: the design system's Dropdown (D-88), the shared
+// trigger look (`select-trigger()`, button.styl) at the small control size.
 .deepreview-trace-select
-  font-family: "SpaceGrotesk"
-  font-size: 0.875rem
-  color: by-mode(#cccccc, colors-ui-text-primary-body)
-  background-color: by-mode(#3c3c3c, colors-ui-surface-input-default)
-  border: 0.0625rem solid colors-ui-border-secondary
-  border-radius: 0.1875rem
-  padding: 0.125rem 0.5rem
-  height: 1.5rem
-  cursor: pointer
-  outline: none
-  appearance: auto
-
-  &:hover
-    background-color: by-mode(#4a4a4a, colors-ui-surface-input-secondary)
-
-  &:focus
-    border-color: #007acc
+  select-trigger()
+  height: CONTROL_HEIGHT_SM
+  padding: 0 0.375rem 0 0.5rem
+  gap: 0.375rem
+  box-sizing: border-box
 
 // ---------------------------------------------------------------------------
 // Section headers
@@ -212,7 +227,8 @@ VCS_BRANCH_PICKER_INSET = 0.25em
 .vcs-section-header
   padding: 0.25em 0.5em
   font-size: 0.6875em
-  font-weight: 600
+  // 500 (Nikolay, 2026-12-27, part96; was 600).
+  font-weight: 500
   text-transform: uppercase
   letter-spacing: 0.03125em
   color: colors-ui-text-primary-body
@@ -221,10 +237,15 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   flex-shrink: 0
   user-select: none
 
+// The count "(15)" and the commit id sit inside the header, so `em` here is
+// the header's own 11px: 1em keeps them the header's size (0.625em made them
+// ~7px, the header's size shrunk twice). Lighter weight, no capitals, so they
+// still read as secondary to the title.
 .vcs-changed-files-commit, .vcs-working-count
-  font-family: "SpaceGrotesk"
-  font-size: 0.625em
-  font-weight: 400
+  font-family: FONT_UI
+  font-size: 1em
+  // Running-text weight, 300 dark / 400 light (typography rule; part96).
+  font-weight: by-mode(300, 400)
   text-transform: none
   letter-spacing: 0
   color: colors-ui-text-primary-body
@@ -233,20 +254,49 @@ VCS_BRANCH_PICKER_INSET = 0.25em
 // Unified diff mode toggle
 // ---------------------------------------------------------------------------
 
+// A toolbar button's label never breaks (D-125): one line, and cut with "…"
+// only when the button alone is wider than its line.  A block, not
+// `inline-flex`: the "…" applies to a block's own text, not to a flex item's.
+// The line height is the button's inside height, so the label stays centred.
+vcs-toolbar-label()
+  display: inline-block
+  flex: 0 1 auto
+  min-width: 0
+  max-width: 100%
+  white-space: nowrap
+  overflow: hidden
+  text-overflow: ellipsis
+  line-height: "calc(%s - 2 * %s)" % (CONTROL_HEIGHT_MD BUTTON_BORDER_WIDTH)
+  text-align: center
+
+// The panel's second toolbar row (D-121): 24px buttons 6px apart, 8px in
+// from both sides, 8px down to the line under it, nothing above it (the
+// branch row's 8px is the gap).  It was 4.5px / 8px of its own around 20px
+// buttons.
+//
+// D-125, the row wraps, not its words: in a column too narrow for both
+// buttons, Refresh moves to a line of its own 6px below (it broke "Unified
+// Diff" into two lines instead, in the 100px VCS column of the Linux VM's
+// layout).  `space-between`, not `margin-left: auto` on Refresh: it keeps
+// Refresh at the right end while both share the line, and puts it at the left,
+// under the first button, once it has a line of its own.
 .vcs-diff-toggle
   flex: 0 0 auto
   display: flex
+  flex-wrap: wrap
   align-items: center
-  gap: 0.375em
-  padding: 0.375em 0.5em
+  justify-content: space-between
+  gap: CONTROL_GAP
+  box-sizing: border-box
+  min-height: "calc(%s + %s)" % (CONTROL_HEIGHT_MD PANEL_INSET)
+  padding: 0 PANEL_INSET PANEL_INSET
   border-bottom: 0.0625rem solid colors-ui-border-secondary
   background: colors-ui-surface-base-panel
 
 .vcs-toggle-button
-  // The small control size (button.styl); was 1.5em of its own 12px, 18px.
-  height: CONTROL_HEIGHT_SM
-  display: inline-flex
-  align-items: center
+  // The toolbar button size (D-121; it was the 20px small size).
+  height: CONTROL_HEIGHT_MD
+  box-sizing: border-box
   padding: 0 0.625em
   // 6px, the button corners (CONTROL_RADIUS, button.styl).
   border-radius: CONTROL_RADIUS
@@ -254,6 +304,7 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   control-button()
   user-select: none
   font-size: 0.75em
+  vcs-toolbar-label()
 
   &:hover
     control-button-hover()
@@ -265,14 +316,12 @@ VCS_BRANCH_PICKER_INSET = 0.25em
 // It overrides the standalone `.vcs-refresh` bottom-bar presentation below,
 // and is a button like the toggle beside it: same size, same look.
 .vcs-diff-toggle .vcs-refresh
-  margin-left: auto
-  height: CONTROL_HEIGHT_SM
-  display: inline-flex
-  align-items: center
+  height: CONTROL_HEIGHT_MD
   box-sizing: border-box
   padding: 0 0.625em
   border-radius: CONTROL_RADIUS
   control-button()
+  vcs-toolbar-label()
 
   &:hover
     control-button-hover()
@@ -309,18 +358,17 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   align-items: stretch
   min-height: 1em
   padding-left: 0.5em
-  cursor: pointer
   user-select: none
 
   &:hover
-    background: colors-ui-surface-primary-secondary-hover
+    background: LIST_HOVER_BG
 
   // On the selected (active) row, hover uses the darker action-primary shade
   // so it reads as a pressed / deepened state rather than flipping to grey.
   &.vcs-commit-header-selected:hover
     background: colors-ui-surface-action-primary-hover
 
-// Selected commit: uses colors-ui-surface-action-primary (brand/500, #6366f1) background.
+// Selected commit: uses colors-ui-surface-action-primary (brand/600, #4f46e5, both themes) background.
 // The dot becomes white with a border matching the row background so it
 // visually "punches through" the fill.  Text is forced white for contrast.
 .vcs-commit-header-selected
@@ -355,6 +403,11 @@ VCS_BRANCH_PICKER_INSET = 0.25em
 // left edge of the graph area.  overflow:hidden prevents connectors from
 // bleeding into the commit-message column.
 .vcs-commit-graph
+  // Stroke weight of every lane line and connector: a fixed 1px, not a share
+  // of the font size (it used to scale with the text, about 2px; Nikolay,
+  // 2026-12-24, part70). isonim_vcs_view.nim reads this variable for the
+  // connector geometry too.
+  --vcs-gc-stroke: 0.0625rem
   position: relative
   display: flex
   align-items: stretch
@@ -369,22 +422,32 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   max-width: 0.5em
 
 // Full-height vertical lane bar (gckLine and gckDot lanes).
-// Horizontally centred in the 1em slot.
+// Horizontally centred in the 0.5em slot.
 .vcs-gc-line
   position: absolute
-  left: calc(50% - 0.05em)
+  left: calc(50% - var(--vcs-gc-stroke) / 2)
   top: 0
   bottom: 0
-  width: 0.1em
+  width: var(--vcs-gc-stroke)
 
-// Bottom-half-only bar: used on the first (newest) commit so that no line
-// appears above the topmost dot.
+// Bottom-half-only bar: used on the first (newest) commit and on a branch
+// tip so that no line appears above the dot.
 .vcs-gc-line-bot
   position: absolute
-  left: calc(50% - 0.05em)
+  left: calc(50% - var(--vcs-gc-stroke) / 2)
   top: 50%
   bottom: 0
-  width: 0.1em
+  width: var(--vcs-gc-stroke)
+
+// Top-half-only bar: the line comes down into the dot and ends there — used
+// on the last commit in the list and on a root commit, so the line always
+// ends at a dot instead of running on below it.
+.vcs-gc-line-top
+  position: absolute
+  left: calc(50% - var(--vcs-gc-stroke) / 2)
+  top: 0
+  bottom: 50%
+  width: var(--vcs-gc-stroke)
 
 // Dot centred on the row (gckDot lane).
 // outline instead of border so the ring sits outside the dot box and does
@@ -410,15 +473,15 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   border-width: 0.125em
   border-style: solid
 
-// Right-angle connectors — stroke weight matches the lane line (0.1em).
+// Right-angle connectors — stroke weight matches the lane line (--vcs-gc-stroke).
 // border-radius on the corner creates the smooth curve.
 .vcs-gc-conn-r
   position: absolute
   top: 50%
   height: 50%
-  border-right: 0.1em solid
-  border-top: 0.1em solid
-  border-top-right-radius: 0.5em
+  border-right: var(--vcs-gc-stroke) solid
+  border-top: var(--vcs-gc-stroke) solid
+  border-top-right-radius: calc(max(0rem, 0.5em - 0.125rem))
   background: none
   box-sizing: border-box
   pointer-events: none
@@ -428,9 +491,9 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   position: absolute
   top: 50%
   height: 50%
-  border-left: 0.1em solid
-  border-top: 0.1em solid
-  border-top-left-radius: 0.5em
+  border-left: var(--vcs-gc-stroke) solid
+  border-top: var(--vcs-gc-stroke) solid
+  border-top-left-radius: calc(max(0rem, 0.5em - 0.125rem))
   background: none
   box-sizing: border-box
   pointer-events: none
@@ -440,9 +503,9 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   position: absolute
   top: 0
   height: 50%
-  border-right: 0.1em solid
-  border-bottom: 0.1em solid
-  border-bottom-right-radius: 0.5em
+  border-right: var(--vcs-gc-stroke) solid
+  border-bottom: var(--vcs-gc-stroke) solid
+  border-bottom-right-radius: calc(max(0rem, 0.5em - 0.125rem))
   background: none
   box-sizing: border-box
   pointer-events: none
@@ -452,9 +515,9 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   position: absolute
   top: 0
   height: 50%
-  border-left: 0.1em solid
-  border-bottom: 0.1em solid
-  border-bottom-left-radius: 0.5em
+  border-left: var(--vcs-gc-stroke) solid
+  border-bottom: var(--vcs-gc-stroke) solid
+  border-bottom-left-radius: calc(max(0rem, 0.5em - 0.125rem))
   background: none
   box-sizing: border-box
   pointer-events: none
@@ -479,7 +542,7 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   text-overflow: ellipsis
 
 .vcs-commit-time-col
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   font-size: 0.8125rem
   color: colors-ui-text-primary-body-subtle
   flex-shrink: 0
@@ -487,13 +550,27 @@ VCS_BRANCH_PICKER_INSET = 0.25em
 // The commit's expand control (VCS-Panel.md, "Commit History"): the header
 // opens the commit's whole-commit diff, and this toggles the commit's file
 // list without opening anything.
+// A commit's expand control is the Design System chevron (D-57), as in the
+// Files tree: right while folded, down while open, painted as a mask in the
+// row's subtle text colour so it follows the theme. It was a typed "▸" / "▾"
+// triangle (Nikolay, 2026-12-15).
 .vcs-commit-toggle
   flex-shrink: 0
-  width: 1em
-  text-align: center
-  cursor: pointer
-  color: colors-ui-text-primary-body-subtle
-  opacity: 0.7
+  // D-70: drawn as the 16px chevron, clicked 20x24 (the row's height).  The
+  // mask stays 1rem and centred; negative margins keep the row's layout.
+  width: 1.25rem
+  height: 1.5rem
+  margin: -0.25rem -0.125rem
+  // D-86: the icon colour in the dark theme, at full strength.
+  background-color: var(--ct-icon-color, var(--ct-ui-icon, colors-ui-text-primary-body-subtle))
+  -webkit-mask: ICON_CHEVRON_RIGHT center / 1rem no-repeat
+  mask: ICON_CHEVRON_RIGHT center / 1rem no-repeat
+  opacity: by-mode(1, 0.7)
+  icon-hover()
+
+  &.vcs-commit-toggle-open
+    -webkit-mask-image: ICON_CHEVRON_DOWN
+    mask-image: ICON_CHEVRON_DOWN
 
   &:hover
     opacity: 1
@@ -517,13 +594,12 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   display: flex
   gap: 0.75em
   background: colors-ui-surface-base-raised
-  border: 0.0625em solid colors-ui-border-secondary
-  border-radius: 0.5em
+  hover-raised-border()
   padding: 0.625em
   min-width: 16.25em
   max-width: 26.25em
   box-shadow: 0 0.25em 1.25em rgba(0, 0, 0, 0.5)
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   font-size: 0.75em
 
 // Left column: hash on its own line, then label/value rows.
@@ -547,16 +623,18 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   white-space: nowrap
   margin-bottom: 0.625em
 
-// Author-initial avatar.
+// Author-initial avatar.  10px initials in a 20px circle (Nikolay,
+// 2026-12-14).  In rem: in em it took 0.625 of the tooltip's own 0.75em, so
+// the initials came out at about 7.5px in a 15px circle.
 .vcs-tip-dot
-  width: 2em
-  height: 2em
+  width: 1.25rem
+  height: 1.25rem
   border-radius: 50%
   flex-shrink: 0
   background: colors-ui-text-primary-active
   color: colors-ui-text-on-color-body
-  font-family: "SpaceGrotesk"
-  font-size: 0.625em
+  font-family: FONT_UI
+  font-size: 0.625rem
   font-weight: 600
   display: flex
   align-items: center
@@ -580,23 +658,27 @@ VCS_BRANCH_PICKER_INSET = 0.25em
 // Copy-to-clipboard icon button, pinned to bottom of right column.
 .vcs-tip-copy
   display: block
-  cursor: pointer
   width: 0.8125em
   height: 0.8125em
   background-image: url("../../public/resources/shared/vcs-copy-details.svg")
   background-repeat: no-repeat
   background-size: contain
+  light-icon(url("../../public/resources/shared/vcs-copy-details.svg")) // D-42
+  dark-icon(url("../../public/resources/shared/vcs-copy-details.svg"))  // D-86
+  icon-hover()
   background-position: center
-  opacity: 0.6
+  // Dark: full strength, the icon colour is the rest state (D-86).
+  opacity: by-mode(1, 0.6)
   transition: background-image 0s, opacity 150ms ease
 
   &:hover
     opacity: 1
 
+  // Just copied: the shared "copied" tick, the indigo ticked box every copy
+  // button shows (D-137, `copied-tick()` in checkmark.styl).  It was the
+  // green ticked box (vcs-copy-success.svg).
   &.copied
-    background-image: url("../../public/resources/shared/vcs-copy-success.svg")
-    opacity: 1
-    cursor: default
+    copied-tick()
 
 // Inline file rows inside an expanded accordion entry.
 .vcs-accordion-files
@@ -612,7 +694,6 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   align-items: stretch
   padding: 0
   padding-left: 0.5em
-  cursor: pointer
 
   // The list hover (LIST_HOVER_BG, button.styl), like the commit rows above.
   &:hover
@@ -641,7 +722,7 @@ VCS_BRANCH_PICKER_INSET = 0.25em
 
 // Status letter (M / A / D / …) shown right of the stats.
 .vcs-accordion-file-status
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   font-weight: 700
   flex-shrink: 0
   width: 1em
@@ -651,12 +732,12 @@ VCS_BRANCH_PICKER_INSET = 0.25em
 // +N additions and -N deletions shown to the right of the filename,
 // matching the reference screenshot layout.
 .vcs-accordion-file-adds
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   color: colors-ui-text-success-primary
   flex-shrink: 0
 
 .vcs-accordion-file-dels
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   color: colors-ui-text-error-primary
   flex-shrink: 0
 
@@ -678,7 +759,7 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   font-size: 0.6875em
   color: colors-ui-text-primary-body
   text-align: center
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
 
 // Legacy flat commit items (kept for DeepReview / unified-diff code paths that
 // still call the old rendering procs; not used in the new graph mode).
@@ -686,18 +767,17 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   display: flex
   flex-direction: column
   padding: 0.25em 0.5em
-  cursor: pointer
   border-bottom: 0.0625rem solid colors-ui-border-secondary
   gap: 0.0625em
 
   &:hover
-    background: colors-ui-surface-primary-secondary-hover
+    background: LIST_HOVER_BG
 
 .vcs-commit-selected
   background: colors-ui-surface-primary-secondary-hover !important
 
 .vcs-commit-hash
-  font-family: "SpaceMono", monospace
+  font-family: FONT_CODE
   font-size: 0.6875em
   // VS Code dark's teal; the editor's type colour, its teal, in the light
   // theme (`by-mode`, defaults.styl).
@@ -741,40 +821,48 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   display: flex
   align-items: center
   padding: 0.1875em 0.5em
-  cursor: pointer
   gap: 0.375em
 
   &:hover
-    background: colors-ui-surface-primary-secondary-hover
+    background: LIST_HOVER_BG
 
 .vcs-file-selected
   background: colors-ui-surface-primary-secondary-hover
 
 .vcs-file-status
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   font-size: 0.6875em
   font-weight: bold
   width: 1em
   text-align: center
   flex-shrink: 0
 
-// The status letters were written for the dark ground (1.6-1.9:1 on the
-// light one); the light theme takes the text token of each status
-// (`by-mode`, defaults.styl).
+// The Working Tree's status letters: the design-system status tokens in BOTH
+// themes, the same as the commit file list (`.vcs-accordion-status-*`, above)
+// and the diff's file header (Nikolay, 2026-12-15). Dark used to keep the
+// literals the letters were first written with (#4ec9b0, #f44747, #e5c07b,
+// #888), and R/C fell to `other`'s grey: `statusClass` (isonim_vcs_view)
+// now names them.
 .vcs-status-added
-  color: by-mode(#4ec9b0, colors-ui-text-success-primary)
+  color: colors-ui-text-success-primary
 
 .vcs-status-deleted
-  color: #f44747
+  color: colors-ui-text-error-primary
 
 .vcs-status-modified
-  color: by-mode(#e5c07b, colors-ui-text-warning-primary)
+  color: colors-ui-text-warning-primary
+
+.vcs-status-renamed
+  color: colors-ui-chart-series-2
+
+.vcs-status-copied
+  color: colors-ui-text-primary-active
 
 .vcs-status-other
-  color: #888
+  color: colors-ui-text-primary-body
 
 .vcs-status-untracked
-  color: by-mode(#4ec9b0, colors-ui-text-success-primary)
+  color: colors-ui-text-success-primary
 
 // PLAT-47: the working tree's changed files, above the commit history.
 .vcs-working-tree
@@ -784,8 +872,85 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   max-height: 40%
   min-height: 0
 
+.vcs-working-header
+  display: flex
+  align-items: center
+  justify-content: space-between
+  gap: 0.5em
+  min-height: 1.5rem
+  // Use `PANEL_INSET` (0.5rem = 8px) horizontally instead of `.vcs-section-header`'s
+  // 0.5em (which shrinks to 5.5px at 11px header font-size) so the header icon
+  // aligns pixel-for-pixel with the row Discard icons below it.
+  padding: 0.125rem PANEL_INSET
+
+.vcs-working-title
+  min-width: 0
+  overflow: hidden
+  text-overflow: ellipsis
+  white-space: nowrap
+
+// VS Code-style compact borderless ghost icon buttons for working-tree discard.
+// Uses the design system's `arrows-turn-backward` mask painted in icon tokens so
+// both Dark and Light themes stay restrained and match Variables row icons.
+.vcs-working-discard-all-btn, .vcs-working-discard-btn
+  display: inline-flex
+  align-items: center
+  justify-content: center
+  box-sizing: border-box
+  // Override global `button { flex: 0 0 1.75em !important }` from button.styl.
+  flex: 0 0 CONTROL_HEIGHT_XS !important
+  width: CONTROL_HEIGHT_XS
+  height: CONTROL_HEIGHT_XS
+  padding: 0
+  border: none !important
+  border-radius: CONTROL_RADIUS !important
+  background-color: transparent
+  color: colors-ui-icon-primary-subtle
+  user-select: none
+  transition: BUTTON_TRANSITION, opacity 100ms ease
+
+  &::before
+    content: ""
+    mask-icon(ICON_DISCARD, 0.875rem)
+
+  &:hover:not(:disabled),
+  &:focus-visible
+    background-color: colors-ui-surface-primary-default-hover
+    color: colors-ui-icon-primary-default
+    opacity: 1
+
+  &:focus-visible
+    key-focus()
+
+.vcs-working-discard-all-btn
+  // Dark: full strength, the icon colour is the rest state (D-86).
+  opacity: by-mode(1, 0.72)
+
+.vcs-working-file
+  min-height: 1.375rem
+
+.vcs-working-discard-btn
+  margin-left: auto
+  opacity: 0
+
+.vcs-working-file:hover .vcs-working-discard-btn,
+.vcs-working-file.vcs-pointer-rests .vcs-working-discard-btn,
+.vcs-working-file:focus-within .vcs-working-discard-btn
+  opacity: 0.85
+
+.vcs-working-file:hover .vcs-working-discard-btn:hover,
+.vcs-working-file.vcs-pointer-rests .vcs-working-discard-btn:hover,
+.vcs-working-discard-btn:focus-visible
+  opacity: 1
+
+// The working tree's files sit on a darker fill than the commit history,
+// which keeps the panel colour. Halfway from the panel to the canvas
+// (#222222 dark / #eae8e6 light): the full canvas read too dark, and no
+// token sits between the two in both themes. The section header keeps its
+// own panel fill.
 .vcs-working-list
   flex: 0 1 auto
+  recessed-band()  // D-130 takes this step for every such fill
 
 .vcs-file-name
   flex: 1
@@ -795,7 +960,7 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   font-size: 0.75em
 
 .vcs-file-stats
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   font-size: 0.625em
   flex-shrink: 0
   display: flex
@@ -805,7 +970,7 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   color: by-mode(#4ec9b0, colors-ui-text-success-primary)
 
 .vcs-stat-deleted
-  color: #f44747
+  color: by-mode(#f44747, colors-ui-text-error-primary)
 
 // ---------------------------------------------------------------------------
 // Refresh button
@@ -815,7 +980,6 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   flex-shrink: 0
   padding: 0.25em 0.5em
   text-align: center
-  cursor: pointer
   // 12px, the same as the "Unified Diff" toggle and the commit tooltip.
   font-size: 0.75rem
   color: colors-ui-text-primary-body
@@ -832,12 +996,11 @@ VCS_BRANCH_PICKER_INSET = 0.25em
 // ---------------------------------------------------------------------------
 
 .hunk-header-selectable
-  cursor: pointer
   user-select: none
   transition: background 0.1s ease
 
   &:hover
-    background: colors-ui-surface-primary-secondary-hover
+    background: LIST_HOVER_BG
 
 .hunk-selected
   // The selection's stripe and marker: the focus border and information text
@@ -863,7 +1026,7 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   padding: 0.25em 0.625em
   background: colors-ui-surface-base-panel
   border: 0.0625rem solid colors-ui-border-secondary
-  border-radius: 0.25em
+  border-radius: calc(max(0rem, 0.25em - 0.125rem))
   margin: 0.25em 0 0.375em 0
   box-shadow: 0 0.125em 0.5em rgba(0, 0, 0, 0.3)
   font-size: 0.75em
@@ -876,29 +1039,19 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   display: flex
   gap: 0.375em
 
-// The hunk toolbar's main action is a primary button (the shared action
-// fill, button.styl — it was a hard-coded #0e639c); the subtle one is the
-// button look, like every other secondary button.
+// The hunk toolbar's buttons are the panels' extra-small text button
+// (`ct-button-text-xs-tertiary` in the markup, button.styl: 20px, the 0.5px
+// border, no fill at rest, the dark fill on hover), the same button as the
+// State pane's "Show in side panel" (Nikolay, 2026-12-15). They were indigo
+// action fills, with "Clear" alone in the panel look. Only the label is set
+// here, as "Show in side panel" sets it (state.styl): the interface font at
+// the button label size (`label/md`, 12px), centred by its line height.
 .hunk-toolbar-button
-  padding: 0.125em 0.625em
-  border: BUTTON_BORDER_WIDTH solid transparent
-  border-radius: CONTROL_RADIUS
-  cursor: pointer
-  background: colors-ui-surface-action-primary
-  color: colors-ui-text-on-action-primary
-  transition: BUTTON_TRANSITION
-  font-size: 0.6875em
+  font-family: FONT_UI
+  font-size: unit(type-ui-size-label-md / 16, 'rem')
+  line-height: "calc(%s - 2 * %s)" % (CONTROL_HEIGHT_XS BUTTON_BORDER_WIDTH)
   white-space: nowrap
   user-select: none
-
-  &:hover
-    background: colors-ui-surface-action-primary-hover
-
-.hunk-toolbar-button-subtle
-  control-button()
-
-  &:hover
-    control-button-hover()
 
 // File hover diff button styling
 .vcs-file-diff-btn
@@ -906,19 +1059,21 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   flex-shrink: 0
   position: relative
   order: 2
-  cursor: pointer
-  width: 0.6875rem
-  height: 0.8125rem
+  // D-90: a button in a row is the row-control height, 20px square; the
+  // 11x13 mark keeps its size, centred.
+  width: CONTROL_HEIGHT_XS
+  height: CONTROL_HEIGHT_XS
   margin-right: 0.167em
   background-image: url("../../public/resources/shared/vc-open-diff.svg")
   background-repeat: no-repeat
-  background-size: contain
+  background-size: 0.6875rem 0.8125rem
+  light-icon(url("../../public/resources/shared/vc-open-diff.svg")) // D-42
+  dark-icon(url("../../public/resources/shared/vc-open-diff.svg"))  // D-86
+  // D-90: both icon layers draw the mark at its own 11x13, not the box's 20px.
+  &::before
+    -webkit-mask-size: 0.6875rem 0.8125rem
+    mask-size: 0.6875rem 0.8125rem
   background-position: center
-
-  .custom-tooltip
-    right: 0
-    left: unset
-    z-index: 200
 
 .vcs-file-item:hover .vcs-file-diff-btn
   display: block
@@ -926,8 +1081,17 @@ VCS_BRANCH_PICKER_INSET = 0.25em
 .vcs-accordion-file:hover .vcs-file-diff-btn
   display: block
 
-.vcs-file-diff-btn:hover > .custom-tooltip
-  opacity: 1
-  visibility: visible
-  top: calc(100% + 0.3125em)
-  transition-delay: TOOLTIP_DELAY_TIMER
+// The row under a resting pointer after the panel was rebuilt, which the
+// browser does not give `:hover` until the pointer moves
+// (`isonim_vcs_view.restoreCommitListScroll`).
+.vcs-file-item.vcs-pointer-rests .vcs-file-diff-btn,
+.vcs-accordion-file.vcs-pointer-rests .vcs-file-diff-btn
+  display: block
+
+.vcs-accordion-file.vcs-pointer-rests
+  background: LIST_HOVER_BG
+
+.vcs-file-item.vcs-pointer-rests
+  background: LIST_HOVER_BG
+
+// Its tooltip is the shared one, from the `title` (D-31).

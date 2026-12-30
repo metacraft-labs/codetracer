@@ -50,11 +50,26 @@ proc deliverTabAnswer*(data: Data; message: cstring; answer: JsObject;
   if tab < 0 or data.sessions.len == 0:
     deliver()
     return
-  for session in data.sessions:
+  for i, session in data.sessions:
     if session.isNil or int(session.id) != tab:
       continue
     if session == data.activeSession:
       deliver()
+    elif session.calmSubTabLoad:
+      # Same-workspace calm sub-tab loading: process backend setup messages
+      # in the background while keeping the visible workspace untouched.
+      # Full-screen loading notices are suppressed completely.
+      if message == cstring"CODETRACER::loading-trace":
+        return
+      let prevIdx = data.activeSessionIndex
+      let prevBg = data.backgroundPreparingSession
+      data.activeSessionIndex = i
+      data.backgroundPreparingSession = true
+      try:
+        deliver()
+      finally:
+        data.activeSessionIndex = prevIdx
+        data.backgroundPreparingSession = prevBg
     else:
       session.pendingTabAnswers.add(PendingTabAnswer(message: message, deliver: deliver))
     return

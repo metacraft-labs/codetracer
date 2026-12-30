@@ -1,19 +1,18 @@
 ## Python
 
-This guide explains how to install the Python recorder wheel, capture a trace with your own interpreter, and open the resulting recording in CodeTracer.
+This guide explains what recording a Python program needs, how to capture a trace with your own interpreter, and how to open the resulting recording in CodeTracer.
 
 ### 1. Install the Python recorder package
 
 CodeTracer's Python support runs inside your Python interpreter — the `codetracer_python_recorder` package must be installed in the same environment whose code you intend to trace.  `ct record` discovers and invokes it automatically.
 
 1. Activate the environment that you normally use to run your Python code (virtualenv, `uv`, Conda, system Python, etc.). `ct record` always reuses whichever interpreter is active in your shell.
-2. Install (or upgrade) the recorder package:
+2. Install the recorder package in that environment.
 
-   ```bash
-   python -m pip install --upgrade codetracer_python_recorder
-   ```
+   > [!NOTE]
+   > The recorder that is on PyPI today is too old for this version of CodeTracer. Python recording needs a newer one, which comes with the next release. `ct record` and `ct doctor python` name the version they need.
 
-   If you use a tool like `uv` or `pipx`, run the equivalent command inside that tool so the recorder ends up on the same `sys.path` as your application.
+   If you use a tool like `uv` or `pipx`, install it inside that tool so the recorder ends up on the same `sys.path` as your application.
 3. Optional: confirm the recorder is ready by running CodeTracer's readiness probe.
 
    ```bash

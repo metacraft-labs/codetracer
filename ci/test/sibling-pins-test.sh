@@ -78,7 +78,7 @@ EXPECTED_COUNT=${#SIBLING_NAMES[@]}
 # Mirrors WORKFLOW_PINNED_SIBLINGS in the guard: the flake inputs workflows
 # name by commit, resolved only under `--all`. A drift between the two lists
 # reddens the `--all` count assertion below.
-WORKFLOW_PINNED_NAMES=(codetracer-native-backend codetracer-visual-replay io-mon)
+WORKFLOW_PINNED_NAMES=(codetracer-native-backend codetracer-visual-replay)
 
 # ---------------------------------------------------------------------------
 # Fixture: a throwaway "repo root" holding a copy of the guard plus a flake.lock

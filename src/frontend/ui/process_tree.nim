@@ -78,72 +78,20 @@ proc consumeListProcessesEvent*(session: SessionViewModel; body: JsonNode) =
 
 when defined(js):
   import isonim/web/dom_api as isonim_dom
-  import isonim/web/web_renderer
 
-  proc bodyOf(d: isonim_dom.Document): isonim_dom.Node {.importjs: "#.body".}
-    ## `isonim/web/dom_api` exposes no `document.body` accessor.
-
-  var processTreeHost: isonim_dom.Element
-  var processTreeEffectInstalled = false
-
-  proc ensureProcessTreeHost(): isonim_dom.Element =
-    ## Return the singleton host, creating it on first use.
-    ##
-    ## Preferred placement is as the first flex item of
-    ## `#auto-hide-layout-row`, so the tree tiles beside the
-    ## GoldenLayout container exactly the way the auto-hide side strips
-    ## do rather than floating over the content. When that row is absent
-    ## (shells other than the Electron app) we fall back to the document
-    ## body so the surface still mounts instead of silently vanishing.
-    if not isonim_dom.isNodeNil(isonim_dom.Node(processTreeHost)):
-      return processTreeHost
+  proc mountProcessTree*(session: SessionViewModel) =
+    ## Retired standalone `<aside id="ct-process-tree">` sidebar.
+    ## Multi-process selection now lives natively in the Call Trace panel
+    ## header Process Picker (`isonim_calltrace_view.nim`), fed from the
+    ## same `SessionViewModel.processTree` / `activeProcessRecordingId`
+    ## signals. If a stale host container exists in the DOM, clear it.
+    discard session
     let existing = isonim_dom.getElementById(
       isonim_dom.document, cstring(ProcessTreeHostElementId))
     if not isonim_dom.isNodeNil(isonim_dom.Node(existing)):
-      processTreeHost = existing
-      return processTreeHost
-    let host = isonim_dom.createElement(isonim_dom.document, cstring"div")
-    isonim_dom.setAttribute(
-      host, cstring"id", cstring(ProcessTreeHostElementId))
-    let row = isonim_dom.getElementById(
-      isonim_dom.document, cstring"auto-hide-layout-row")
-    if not isonim_dom.isNodeNil(isonim_dom.Node(row)):
-      isonim_dom.insertBefore(
-        isonim_dom.Node(row), isonim_dom.Node(host), row.firstChild)
-    else:
-      let body = bodyOf(isonim_dom.document)
-      if isonim_dom.isNodeNil(body):
-        return nil
-      isonim_dom.appendChild(body, isonim_dom.Node(host))
-    processTreeHost = host
-    host
-
-  var processTreeSession: Signal[SessionViewModel]
-    ## The session whose tree the one host shows: the tab on screen.
-
-  proc mountProcessTree*(session: SessionViewModel) =
-    ## Show `session`'s process tree — the tab now on screen — in the window's
-    ## one host. The render effect is installed once and follows the session
-    ## (`processTreeSession`), so a tab switch redraws the host from the
-    ## target's tree and repeated calls (every switch, and the State Pane
-    ## bootstrap's stub → shared-store upgrade) do not stack effects.
-    if session.isNil or session.processTree.isNil:
-      return
-    if processTreeEffectInstalled:
-      processTreeSession.val = session
-      return
-    processTreeEffectInstalled = true
-    processTreeSession = createSignal(session)
-    createEffect proc() =
-      let shown = processTreeSession.val
-      if shown.isNil:
-        return
-      let model = shown.processTreeModel()
-      let host = ensureProcessTreeHost()
-      if isonim_dom.isNodeNil(isonim_dom.Node(host)):
-        return
-      renderProcessTreeInto[WebRenderer, isonim_dom.Element](
-        WebRenderer(), host, model, shown.processTreeCallbacks())
+      let node = isonim_dom.Node(existing)
+      while not isonim_dom.isNodeNil(node.firstChild):
+        discard isonim_dom.removeChild(node, node.firstChild)
 
 else:
   proc mountProcessTree*(session: SessionViewModel) =

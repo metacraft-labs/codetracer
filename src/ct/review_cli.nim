@@ -35,7 +35,7 @@
 ##   confutils parses argv, because those verbs carry flags that are not ct's
 ##   own (`--repo`, `--diff-file`, `--preset`, …) and confutils rejects any
 ##   dash-prefixed token it does not recognise.  This is the same interception
-##   `ct-complete` and `ct record --` already use.
+##   `ct shell-session` and `ct record --` already use.
 ## * `src/ct/launch/launch.nim` handles the launch form, which *is* an ordinary
 ##   confutils command (`StartupCommand.review`) so it keeps ct's global
 ##   options (`--inspect`, `--remote-debugging-port`, …) that Playwright and
@@ -91,6 +91,7 @@
 ## two.  Both routes therefore leave the same file in the same place, which is
 ## what lets `ct review <DIR>` stay indifferent to which one ran.
 
+import ../common/tool_lookup
 import std/strutils
 
 import trace/trace_kind
@@ -163,7 +164,7 @@ type
 
 const
   ReviewUsage* = """
-`ct review` — review a diff with its recorded executions (DeepReview).
+`ct review` — review a diff with its recorded executions (LiveDiff).
 
 Usage:
   ct review <PATH>                    open a review over an exported dataset
@@ -195,7 +196,7 @@ func retiredDeepReviewMessage*(): string =
   ## replacement.
   "error: `ct --deepreview <PATH>` was retired: use `ct review <PATH>` " &
     "instead.\n" &
-    "  DeepReview's whole command-line surface is the `ct review` command " &
+    "  LiveDiff's whole command-line surface is the `ct review` command " &
     "group:\n" &
     "    ct review <PATH>            open a review over an exported dataset\n" &
     "    ct review collect …         produce a dataset from recordings\n" &
@@ -582,7 +583,8 @@ func routeReviewCollect*(recordingsDir: string,
   # kind cannot be added and silently produce an empty dataset.
   result.collector = rcvMaterialized
 
-func materializedCollectorArgs*(plan: ReviewPlan): seq[string] =
+func materializedCollectorArgs*(plan: ReviewPlan;
+                                hostReadsFor: seq[string] = @[]): seq[string] =
   ## argv for the db-backend collector, in ITS spelling, starting at the
   ## `review-collect` verb.
   ##
@@ -616,11 +618,16 @@ func materializedCollectorArgs*(plan: ReviewPlan): seq[string] =
     result.add(@["--preset", plan.preset])
   if plan.progress:
     result.add("--progress")
+  # The recordings whose sources may also be read at their recorded paths on
+  # this host: those `ct record` made on this machine (`ownRecordingFolders`).
+  for folder in hostReadsFor:
+    result.add(@["--host-source-reads-for", folder])
 
 when not defined(js):
   import std/[os, osproc]
   import ../common/[paths, ct_state_dir]
   import review_session
+  import trace/own_folders
 
   const
     NativeReplayExeEnvVar* = "CODETRACER_NATIVE_REPLAY_PATH"
@@ -640,12 +647,12 @@ when not defined(js):
     ## already uses) is the normal answer and `PATH` is only the fallback for a
     ## development tree.  Returns "" when it is not installed; callers must
     ## diagnose that rather than spawning an empty path.
-    result = getEnv(ReplayServerExeEnvVar, "")
-    if result.len > 0:
-      return
+    let named = getEnv(ReplayServerExeEnvVar, "")
+    if named.len > 0:
+      return configuredTool(ReplayServerExeEnvVar, named)
     if dbBackendExe.len > 0 and fileExists(dbBackendExe):
       return dbBackendExe
-    result = findExe("replay-server")
+    result = findTool("replay-server")
 
   func missingReplayServerMessage*(): string =
     ## Diagnostic for a materialized collection with no db-backend installed.
@@ -668,10 +675,10 @@ when not defined(js):
     ## an explicit override, then the current name on `PATH`.  Returns ""
     ## when it is not installed; callers must diagnose that rather than
     ## spawning an empty path.
-    result = getEnv(NativeReplayExeEnvVar, "")
-    if result.len > 0:
-      return
-    result = findExe("ct-native-replay")
+    let named = getEnv(NativeReplayExeEnvVar, "")
+    if named.len > 0:
+      return configuredTool(NativeReplayExeEnvVar, named)
+    result = findTool("ct-native-replay")
 
   func missingNativeReplayMessage*(verb: string): string =
     ## Diagnostic for `ct review <verb>` with no native backend installed.
@@ -758,7 +765,9 @@ when not defined(js):
     if exe.len == 0:
       stderr.writeLine(missingReplayServerMessage())
       return 1
-    let process = startProcess(exe, args = materializedCollectorArgs(plan),
+    let own = ownRecordingFolders(plan.recordingsDir,
+      surveyRecordings(plan.recordingsDir))
+    let process = startProcess(exe, args = materializedCollectorArgs(plan, own),
       options = {poParentStreams})
     result = waitForExit(process)
     close(process)

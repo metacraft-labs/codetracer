@@ -34,3 +34,15 @@ type
       ## EMT-D14, asserted there and asserted here by
       ## `ci/test/editor-context-menu-modes.sh`): "an action whose absence
       ## cannot be explained is one whose absence was a guess".
+    keepOpen*: bool
+      ## When true, clicking this row runs `handler` and keeps the menu open
+      ## so the user can toggle multiple options (e.g. per-editor Omniscience
+      ## settings) before dismissing the menu via Escape or clicking outside.
+    checked*: bool
+      ## Whether this toggle/radio menu row is currently active.
+    isRadio*: bool
+      ## When true, renders a radio indicator (`●` / `○`); otherwise checkbox (`✓`).
+    isSectionHeader*: bool
+      ## Non-interactive section label separating groups inside a menu.
+    isSeparator*: bool
+      ## Non-interactive hairline divider between option groups.

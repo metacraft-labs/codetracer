@@ -98,7 +98,7 @@ fixture_allowlist="${work}/empty-allowlist.txt"
 
 run_guard() { python3 "${guard}" --repo-root "${work}" --allowlist "${fixture_allowlist}" "$@" 2>&1; }
 
-echo "=== reachability ratchet contract — seven arms ==="
+echo "=== reachability ratchet contract — eight arms ==="
 echo
 
 # ---------------------------------------------------------------------------
@@ -311,6 +311,101 @@ else
 	bad "5d/counted findings were '${decl_findings}', expected 'Derived:nothing loner:nothing make:nothing selfOnly:nothing'"
 fi
 
+# ---------------------------------------------------------------------------
+# ARM 6 — READERS THAT ARE NOT IDENTIFIERS (added 2026-12-09).
+#
+# THE DEFECT. `mentions_in` counted identifiers and nothing else, so three
+# kinds of export could never be reached: an operator (`a == b` never spells
+# `==` as a name), a setter (`x.level = 3` names `level`, not `level=`), and an
+# IPC handler that `indexIpcHandlers` / `uiIpcHandlers` builds from a message
+# string. At `7a4c75982` that was 150 operators and 18 setters in bucket
+# "nothing" by construction, plus 137 handlers whose registration string sits
+# in `ipc_utils.configureIpcMain` or `ui_js.configureIPC`.
+#
+# THE TREE. `alpha` declares one of each, and `beta` reaches each the way the
+# product does: `==` through `!=`, `<` through `>`, `level=` by assignment,
+# `onLoadThing` by the string "load-thing" in an `indexIpcHandlers` block.
+# Against the guard before this change all four are findings; that is the
+# check that failed, and it passes now.
+#
+# THE CONTROLS: `$` is declared and used nowhere (an operator nobody calls
+# must still be reported), and `onNeverSent` has no string in any block (the
+# rule reads the registration, it does not assume one). The string "orphan" in
+# `beta` sits OUTSIDE the block and must not reach `onOrphan`.
+# ---------------------------------------------------------------------------
+op_tree="${work}/non-identifier"
+mkdir -p "${op_tree}/src/frontend"
+cat >"${op_tree}/src/frontend/alpha.nim" <<'NIM'
+type Thing* = object
+  x: int
+proc `==`*(a, b: Thing): bool = a.x == b.x
+proc `<`*(a, b: Thing): bool = a.x < b.x
+proc `$`*(a: Thing): string = "thing"
+proc `level=`*(a: var Thing, v: int) = a.x = v
+proc onLoadThing*(sender: int, response: int) = discard
+proc onNeverSent*(sender: int, response: int) = discard
+proc onOrphan*(sender: int, response: int) = discard
+NIM
+cat >"${op_tree}/src/frontend/beta.nim" <<'NIM'
+import alpha
+
+proc compare*(a, b: Thing): bool =
+  if a != b: return a > b
+  false
+
+proc reset*(t: var Thing) =
+  t.level = 0
+
+proc configure*() =
+  indexIpcHandlers("CODETRACER::"):
+    # the one message this tree registers
+    "load-thing"
+  let unrelated = "orphan"
+NIM
+
+op_json="${work}/non-identifier.json"
+op_out="$(python3 "${guard}" --repo-root "${op_tree}" \
+	--allowlist "${fixture_allowlist}" --json "${op_json}" 2>&1)"
+op_rc=$?
+op_findings="$(python3 -c '
+import json, sys
+data = json.load(open(sys.argv[1]))
+print(" ".join(sorted(f["name"] + ":" + f["bucket"] for f in data["findings"])))
+' "${op_json}" 2>&1)"
+
+if [ "${op_rc}" -eq 0 ] && [ -n "${op_findings}" ]; then
+	ok "6/CONTROL: the non-identifier tree ran and produced findings (${op_findings})"
+else
+	bad "6/CONTROL: the non-identifier tree did not run cleanly (rc=${op_rc})"
+	printf '%s\n' "${op_out}" | head -8 | sed 's/^/           /'
+fi
+
+case " ${op_findings} " in
+*" ==:"* | *" <:"* | *" level=:"* | *" onLoadThing:"*)
+	bad "6a/an operator, a setter or a string-registered IPC handler with a reader is reported (${op_findings})"
+	;;
+*)
+	ok "6a/!= reaches ==, > reaches <, 't.level = 0' reaches level=, 'load-thing' reaches onLoadThing"
+	;;
+esac
+
+for control in '$' onNeverSent onOrphan; do
+	case " ${op_findings} " in
+	*" ${control}:nothing "*)
+		ok "6b/POSITIVE CONTROL: ${control} (no reader of any kind) is still a finding"
+		;;
+	*)
+		bad "6b/POSITIVE CONTROL: ${control} is not in bucket nothing (${op_findings})"
+		;;
+	esac
+done
+
+if [ "${op_findings}" = '$:nothing compare:nothing configure:nothing onNeverSent:nothing onOrphan:nothing reset:nothing' ]; then
+	ok "6c/the tree's counted findings are exactly \$, compare, configure, onNeverSent, onOrphan and reset"
+else
+	bad "6c/counted findings were '${op_findings}'"
+fi
+
 echo
 echo "${checks} check(s), ${failures} failure(s)"
 if [ "${failures}" -gt 0 ]; then
@@ -319,5 +414,6 @@ if [ "${failures}" -gt 0 ]; then
 fi
 echo "  The ratchet passes at its number and BELOW it, fails above it, and names"
 echo "  the value to lower the ceiling to when the tree has got better. And the"
-echo "  count it compares reads a declaration line's uses, not only its name."
+echo "  count it compares reads a declaration line's uses, not only its name,"
+echo "  and an operator, a setter or a string-registered IPC handler's reader."
 echo "RESULT: OK"

@@ -1,3 +1,7 @@
+when defined(ctWeb):
+  {.error: "vscode.nim is the VS Code extension's side (the extension host's " &
+    "Node context reads the trace store with `fs`); a web build has no extension.".}
+
 when defined(ctInExtension):
   import std / [asyncjs, jsffi, jsconsole, strformat, strutils]
   import .. / common / [ct_event, paths]

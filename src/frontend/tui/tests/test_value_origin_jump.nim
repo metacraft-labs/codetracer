@@ -126,6 +126,7 @@
 ## ## Templates, not procs, for anything that calls `check`
 
 import std/[json, options, os, strutils, unittest]
+import ../../../common/assertion_tally
 
 import isonim/core/[signals, computation]
 import isonim/viewmodel
@@ -147,7 +148,7 @@ import ./fixtures/fixture_provider
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count, and inside a `const` block the
 # declaration is invisible to it.
-const ExpectedAssertions = 230
+const ExpectedAssertions = 228
 
 var countedAssertions = 0
 
@@ -959,7 +960,7 @@ suite "CTUI-10: `o` lands on the origin OriginChainVM reports":
       ck wantTick > 0'u64
       ck h.session.getCurrentRRTicks() == wantTick
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CTUI-10 ORIGIN JUMP: examined ", examinedFixtures,
          " fixture case(s), ", verifiedFixtures, " verified, ",
          skippedFixtures, " skipped"

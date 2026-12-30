@@ -30,6 +30,7 @@
 
 import std/[base64, monotimes, options, os, sets, strutils, times, unicode,
             unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 
@@ -38,13 +39,15 @@ import ./lifecycle_support
 import ../../host/control_icons
 import ../../../../common/terminal_graphics/[raster, path_raster]
 import ../../../viewmodel/viewmodels/transport_icons
+import ./screen_tick
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count. (PLAT-49 part B: +9 — the footer
 # case checks every row the docked-open pane changed, and a docked band is
 # taller than the overlay the click used to open. PLAT-50: -1 — with no
 # divider row between stacked panes the docked band changes one row fewer.)
-const ExpectedAssertions = 88
+const ExpectedAssertions = 90
+  ## 2026-12-05: 88 -> 90, the held-frame case (two assertions).
   ## 2026-10-27: 117 -> 87, measured. The footer case checks the docked band
   ## for fill glyphs in ONE assertion now, so the count no longer moves with
   ## the band's height (it had moved with it four times, below), and it
@@ -118,27 +121,22 @@ proc waitRow(sess: var TuiTestSession; cols, row: int; needle: string;
     "row " & $row & " never showed '" & needle & "': " & result)
 
 proc tickOf(line: string): int =
-  let at = line.find("tick: ")
-  if at < 0: return -1
-  var digits = ""
-  for ch in line[at + 6 .. ^1]:
-    if ch in {'0' .. '9'}: digits.add ch
-    elif ch == ',': discard
-    else: break
-  if digits.len == 0: -1 else: parseInt(digits)
+  ## The debugger's tick in the status row's location (`…:<line>#<ticks>`,
+  ## `screen_tick`).
+  locationTick(line)
 
 proc waitTick(sess: var TuiTestSession; cols: int; want: proc(t: int): bool;
-              timeoutMs = 240000): int =
+              timeoutMs = 240000; rows = 50): int =
   ## Generous: a step is a round trip through `replay-server`, and on a host
   ## at load 150 one step was measured taking tens of seconds.
   let deadline = getMonoTime() + initDuration(milliseconds = timeoutMs)
   while getMonoTime() < deadline:
-    result = tickOf(sess.rowOf(cols, 0))
+    result = tickOf(sess.rowOf(cols, rows - 1))
     if want(result):
       return
   raise newException(AssertionFailedError,
-    "the header's tick never satisfied the wait: " & sess.rowOf(cols, 0) &
-    " | status: " & sess.statusRowText(cols, 50))
+    "the location's tick never satisfied the wait: " &
+    sess.statusRowText(cols, rows))
 
 proc snap(sess: var TuiTestSession; cols, rows: int): Snapshot =
   discard sess.drainOutput(60)
@@ -174,13 +172,20 @@ proc cellFind(line, needle: string; start = 0): int =
   let at = line.find(needle, start)
   if at < 0: -1 else: line[0 ..< at].runeLen
 
-proc esc(sess: var TuiTestSession) =
-  ## One `Esc` KEY: a lone `ESC` byte, then quiet for longer than the
-  ## binary's escape delay (`EscDelayMs`, 50 ms) — two `ESC`s sent back to
-  ## back are framed as ONE key, exactly as a terminal's would be.
+proc escUntil(sess: var TuiTestSession; cols, row: int; gone: string;
+               timeoutMs = 30000) =
+  ## One `Esc` KEY, then wait until row `row` no longer shows `gone` — the
+  ## menu level that Esc closes. Waiting for the close before the next key is
+  ## what keeps two Escs two keys. Until 2026-11-05 this was a fixed 200 ms
+  ## pause, and a binary busy past it read both ESC bytes in one burst. The
+  ## framer delivers `ESC ESC` as one `Esc` (`host/terminal_driver`), so the
+  ## first level stayed open and the rest of the case went through the wrong
+  ## menu. Past the deadline the case goes on, and its next check fails on
+  ## what is drawn.
   sess.send(Esc)
-  sleep(200)
-  discard sess.drainOutput(40)
+  let deadline = getMonoTime() + initDuration(milliseconds = timeoutMs)
+  while sess.rowOf(cols, row).contains(gone) and getMonoTime() < deadline:
+    sleep(25)
 
 proc click(sess: var TuiTestSession; row, col: int) =
   sess.send("\x1b[<0;" & $(col + 1) & ";" & $(row + 1) & "M")
@@ -243,15 +248,15 @@ suite "PLAT-48 on a real terminal: the menu":
           if rest == chord or rest.startsWith(chord & " "):
             found = true
       ck found
-    sess.esc()
-    sess.esc()
+    sess.escUntil(Cols, debugRow, "Continue")   # the Debug cascade
+    sess.escUntil(Cols, 3, " Edit ")            # the first level
     # BY CLICK: the root button, then the Debug folder.
     sess.click(0, 1)
     discard sess.waitRow(Cols, debugRow, "Debug")
     sess.click(debugRow, 2)
     discard sess.waitRow(Cols, debugRow + 1, "Step Over")
-    sess.esc()
-    sess.esc()
+    sess.escUntil(Cols, debugRow, "Continue")
+    sess.escUntil(Cols, 3, " Edit ")
     # REBIND: Step Over becomes Ctrl+N (its other chords removed) in the
     # user's `keybindings.json`, re-read on `:keys reload`; the dropdown says so.
     writeFile(keybindings, """[
@@ -267,7 +272,7 @@ suite "PLAT-48 on a real terminal: the menu":
     let row2 = sess.waitRow(Cols, debugRow + 1, "Step Over")
     ck row2.contains("Ctrl+N")
     # CHOOSE Step Over: the debugger moves.
-    let before = tickOf(sess.rowOf(Cols, 0))
+    let before = tickOf(sess.rowOf(Cols, Rows - 1))
     sess.send(Down)
     sess.send(Enter)
     let after = sess.waitTick(Cols, proc(t: int): bool = t > before)
@@ -340,7 +345,7 @@ suite "PLAT-48 on a real terminal: the debugger controls":
     var sess = open(Cols, Rows, stateDir("click"))
     proc col(sess: var TuiTestSession; glyph: string): int =
       sess.rowOf(Cols, 0).cellFind(" " & glyph & " ") + 1
-    var t = tickOf(sess.rowOf(Cols, 0))
+    var t = tickOf(sess.rowOf(Cols, Rows - 1))
     # An order in which every control has somewhere to go: forward and back
     # inside the program first, then to the entry, the end, and back. Two
     # `next`s first, so the reverse steps start inside a call and not on the
@@ -542,6 +547,34 @@ suite "PLAT-48 on a real terminal: auto-hide panels":
     third.quit()
 
 suite "PLAT-48 pty: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+  test "a press whose release draws nothing is drawn: its held frame is owed":
+    ## PLAT-48: A HELD FRAME IS OWED, NOT DROPPED (`main.nim`'s frame loop).
+    ## The press of `≡` opens the menu; its release, read in the SAME burst,
+    ## is the bar's own (`topBarPressConsumed`) and asks for no frame. The
+    ## press's frame was held because the release was already waiting
+    ## (`holdFrame`), so the menu is drawn only because that frame is owed.
+    ##
+    ## The click case above no longer reaches this path: a debugger control
+    ## starts a move, and the stop is drawn when the move lands
+    ## (`landIfDone`), not by the press's frame (codetracer-pm issue
+    ## 2026-12-02-plat48-tf1-survives-a-held-hover-frame-is-no-longer-noticed).
+    ## Both halves go in ONE write here, so the release is pending when the
+    ## press is handled, which a click sent as two writes leaves to timing.
+    const Cols = 200
+    const Rows = 50
+    var sess = open(Cols, Rows, stateDir("held"))
+    discard sess.settled(Cols, Rows)
+    ck not sess.rowOf(Cols, 3).contains(" Edit ")
+    sess.send("\x1b[<0;2;1M\x1b[<0;2;1m")
+    let deadline = getMonoTime() + initDuration(milliseconds = 10000)
+    var opened = false
+    while getMonoTime() < deadline and not opened:
+      opened = sess.rowOf(Cols, 3).contains(" Edit ")
+      if not opened: sleep(50)
+    checkpoint("row 3: " & sess.rowOf(Cols, 3))
+    ck opened
+    sess.quit()
+
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

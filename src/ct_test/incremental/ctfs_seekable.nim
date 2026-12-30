@@ -1,17 +1,17 @@
-## In-process, seekable executed-function reader for modern CTFS `.ct` bundles
-## — the M1 deliverable of the Incremental-Test-Runner campaign.
+## In-process, seekable executed-function reader for modern CTFS `.ct` bundles.
 ##
 ## # What this replaces
 ##
-## M12 (`ctfs_trace.nim`) read a test's executed-function set by shelling out to
-## `ct-print --json-events <.ct>`, which dumps the ENTIRE trace — paths,
+## Before this reader, a test's executed-function set was read by shelling out
+## to `ct-print --json-events <.ct>` (which `ctfs_trace.nim` keeps only as a
+## legacy fallback). That dumps the ENTIRE trace — paths,
 ## functions, calls, steps AND value payloads — as one JSON array, then parsed
 ## all of it just to collect the functions named by `call` records.  That paid
 ## for the whole step+value stream (the far larger part of a trace) and a
 ## subprocess + JSON round-trip on every read.
 ##
-## This module does the production read the M12 header always documented as the
-## target: it links `codetracer-trace-format-nim`'s seekable `NewTraceReader`
+## This module does the production read that path always named as its target: it
+## links `codetracer-trace-format-nim`'s seekable `NewTraceReader`
 ## directly and reads ONLY:
 ##
 ##   * the **function interning table** (`funcs.dat`/`funcs.off`, loaded eagerly

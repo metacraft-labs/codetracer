@@ -22,6 +22,7 @@
 ## Runs in `vm-unit` (C) and `vm-unit-js` (node).
 
 import std/[json, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../platform/fs
 import ../../platform/process
@@ -256,7 +257,6 @@ suite "scalars":
     ck not decodeFlag(%"true")
     ck decodeFlag(%true)
 
-suite "the tally":
-  test "assertion count":
-    echo "CHECKS: " & $counted
-    check counted == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $counted
+  check counted == ExpectedAssertions

@@ -77,9 +77,10 @@
 ## answered from ``getCurrentDir()``, which names nothing the caller asked for,
 ## so the same command produced different results from different shells.
 
-import std/[algorithm, os, sets, strutils, tables]
+import std/[algorithm, os, sequtils, sets, strutils, tables]
 
 import process_exec
+import ../common/[git_args, git_process_env]
 
 type
   WorkspaceScopeMode* = enum
@@ -307,9 +308,14 @@ proc vcsInventory(root: string; excluded: var seq[string]):
   ## ``ok == false`` means "no usable inventory"; ``failure`` says why, so the
   ## caller can report the real reason instead of a generic one.
   result = (ok: false, files: @[], failure: "")
+  let line = nativeGitLine(root, ["ls-files", "-z", "--cached", "--others",
+                                  "--exclude-standard"])
+  if not line.ok:
+    result.failure = "`git ls-files` was not run under " & root & ": " & line.problem
+    return
   let run = execCaptured(
-    @["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-    cwd = root, captureLimit = vcsInventoryCaptureLimit())
+    @["git"] & line.args,
+    cwd = root, env = gitCallEnv(gckRead, ["ls-files"]).mapIt(it[0] & "=" & it[1]), captureLimit = vcsInventoryCaptureLimit())
   if run.exitCode != 0 or run.timedOut:
     result.failure = "`git ls-files` did not succeed under " & root
     return

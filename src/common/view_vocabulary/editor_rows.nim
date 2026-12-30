@@ -70,6 +70,8 @@
 ##      whole package and which a consumer added carelessly would remove.
 
 import std/strutils
+import ../flow_condition_types
+export flow_condition_types
 
 type
   EditorMark* = enum
@@ -82,6 +84,9 @@ type
     emBreakpoint          ## stops here
     emBreakpointDisabled  ## present, not armed
     emTracepoint          ## records without stopping
+    emBreakpointTracepoint
+      ## An armed line breakpoint and a tracepoint on one line. The glyph column
+      ## is one lane, so they share one mark (Editor-Pane.md MC.5).
 
   EditorPointKind* = enum
     ## What a declared point IS, before a line decides how to show it.
@@ -179,6 +184,8 @@ type
     ## **One row of a source editor, on any medium.**
     line*: int
       ## 1-based.
+    hinted*: bool
+      ## The pointer is over this line's empty glyph cell (gesture 7a).
     text*: string
       ## The source text, or "" when `held` is false.
     held*: bool
@@ -192,6 +199,10 @@ type
     mark*: EditorMark
     values*: seq[EditorValue]
     flow*: EditorFlowState
+    conditionSpans*: seq[ConditionHighlightSpan]
+      ## Per-condition inline Flow highlight spans (`chkTrue`, `chkFalse`,
+      ## `chkSkipped`) on evaluated conditional lines, projected from the
+      ## shared ViewModel planner. Empty on plain `else` and non-conditional lines.
 
   EditorConcern* = enum
     ## **PLAT-22's four evaluation criteria, as a value.**
@@ -366,36 +377,34 @@ func markFor*(points: openArray[EditorPoint]; path: string;
   ## A DISABLED breakpoint does NOT beat an armed one on the same line, because
   ## a line carrying both is a line that stops.
   ##
-  ## **THE FULL RANKING IS armed breakpoint > TRACEPOINT > disabled breakpoint**,
-  ## and the headline above does not say where a tracepoint sits relative to a
-  ## disabled breakpoint — which is exactly the case the two media disagree on.
-  ## Measured 2026-09-16: a line carrying a TRACEPOINT and a DISABLED breakpoint
-  ## renders `○` in the terminal (`app/source_binding.marksForFile` emits
-  ## tracepoints first and then breakpoints of either kind, and
-  ## `views/source_pane.markFor` takes the LAST) and `emTracepoint` here.
-  ## Neither answer is obviously wrong — a disabled breakpoint does nothing, a
-  ## tracepoint records — and **nothing in this repository asserts that the two
-  ## agree, because today they do not.** The remedy is one cross-front-end case
-  ## driving ONE `seq[EditorPoint]` through both media and requiring the same
-  ## mark, and it needs the `tui` lane, which cannot be compiled where this was
-  ## written. Until then this module is the second implementation it was
-  ## written to prevent, which is worth saying in the header rather than only
-  ## in a milestone.
+  ## **THE FULL RANKING IS armed breakpoint > TRACEPOINT > disabled breakpoint**:
+  ## a tracepoint records, and a disabled breakpoint does nothing. Until
+  ## 2026-11-21 the terminal had its own spelling of this rule
+  ## (`app/source_binding.marksForFile` emitted tracepoints and then
+  ## breakpoints of either kind, and `views/source_pane.markFor` took the last),
+  ## and on a line carrying a tracepoint and a disabled breakpoint it drew `○`
+  ## where this answers `emTracepoint`. It reads its marks from this function
+  ## now, and `test_editor_mark_agreement.nim` drives one set of points through
+  ## both front-ends and requires the same mark on every line.
   result = emNone
   var sawTracepoint = false
   var sawDisabled = false
+  var sawArmed = false
   for p in points:
     if p.path != path or p.line != line or line <= 0:
       continue
     case p.kind
     of epkBreakpoint:
       if p.enabled:
-        return emBreakpoint
-      sawDisabled = true
+        sawArmed = true
+      else:
+        sawDisabled = true
     of epkTracepoint:
       sawTracepoint = true
   result =
-    if sawTracepoint: emTracepoint
+    if sawArmed and sawTracepoint: emBreakpointTracepoint
+    elif sawArmed: emBreakpoint
+    elif sawTracepoint: emTracepoint
     elif sawDisabled: emBreakpointDisabled
     else: emNone
 

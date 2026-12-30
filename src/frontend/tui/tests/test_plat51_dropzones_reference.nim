@@ -28,8 +28,9 @@
 ## No mocks: the answers are the real app's; the subject is the shipped port.
 
 import std/[json, os, strutils, unittest]
+import ../../../common/assertion_tally
 
-import headless_app/layout_interaction
+import ct_docking_layout/layout_interaction
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
@@ -227,7 +228,6 @@ suite "PLAT-51: GoldenLayout's drop decisions, through the shared port":
     ck deviated > 50
     ck identical > deviated
 
-suite "PLAT-51: assertion count":
-  test "assertion count":
-    checkpoint("counted assertions: " & $countedAssertions)
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  checkpoint("counted assertions: " & $countedAssertions)
+  check countedAssertions == ExpectedAssertions

@@ -47,7 +47,7 @@ TIMEOUT = 3600
 VIEWS = "src/frontend/view_vocabulary/pane_views.nim"
 FLOWVM = "src/frontend/viewmodel/viewmodels/flow_vm.nim"
 STORE = "src/frontend/viewmodel/store/replay_data_store.nim"
-HOST = "src/frontend/tui/host/native_host.nim"
+HOST = "src/frontend/host/native_host.nim"
 APP = "src/frontend/headless_app/headless_app.nim"
 PATHS = "src/common/trace_source_paths.nim"
 
@@ -64,12 +64,17 @@ ARMS = [
      '  result.root = viewTreeNode("debugControls", "Debug controls", children,\n'
      '                             expanded = false)',
      [PARITY], "the debug controls collapse again: a heading and no buttons"),
-    ("X2", FLOWVM, "  vm.steps.val = flowStepEntriesOf(view)", "  discard",
+    # Re-aimed 2026-11-28: ddda832de decodes the window once, so the call now
+    # takes the decoded window and the step file.
+    ("X2", FLOWVM,
+     "  vm.steps.val = flowStepEntriesOf(windows[0], flowStepFileOf(view))",
+     "  discard",
      [PARITY], "the flow window's steps are dropped again"),
-    ("X3", STORE, "  if maxTicks > store.timeline.val.maxRRTicks:",
+    # Re-aimed 2026-12-29: b9f7f10a28 moved the raise to `raiseRecordingEnd`.
+    ("X3", STORE, "  if ticks > store.timeline.val.maxRRTicks:",
      "  if false:", [PARITY],
      "the timeline's extent stops following the event log"),
-    ("X4", HOST, "    files.setRoot(recordingFileTree(s.tracePath))",
+    ("X4", HOST, "    files.setRoot(recordingFileTree(s.tracePath,\n      readsNamedFolders = ownRecordingAt(s.tracePath)))",
      "    discard", [PARITY], "the replay file tree is never filled"),
     ("X5", APP, "    ViewModel(s.fileTreeVM)", "    nil", [PARITY],
      "a replay slot refuses the file tree again"),
@@ -83,12 +88,15 @@ ARMS = [
     # N1 RE-AIMED 2026-10-17: `flowStepEventsOf` (added with the redesign)
     # derives the same `base`, so the one-line needle occurred twice; it now
     # quotes the step-entries loop head that follows it.
+    # Re-aimed 2026-11-28: ddda832de moved the step rows to
+    # `flowStepEntriesOf`; this loop is now `flowWindowReturnsOf`'s, so the
+    # needle quotes its `events` line.
     ("N1", FLOWVM, "  let base = file[file.rfind('/') + 1 .. ^1]\n"
      "  for st in steps:\n    if st.kind != JObject: continue\n"
-     "    let line = jsonInt(st{\"position\"}, 0)",
+     "    let events = st{\"events\"}",
      "  let base = file[(file.rfind('/') + 1) .. ^1]\n"
      "  for st in steps:\n    if st.kind != JObject: continue\n"
-     "    let line = jsonInt(st{\"position\"}, 0)", [PARITY],
+     "    let events = st{\"events\"}", [PARITY],
      "behaviour-preserving: the DECLARED SURVIVOR"),
 ]
 DECLARED_SURVIVORS = {"N1"}
@@ -190,12 +198,15 @@ def run_suite(suite):
     if p.returncode == 0:
         return "GREEN", ""
     if not failures and "Error:" in out and "[OK]" not in out:
-        return "DID-NOT-COMPILE", out[-600:]
+        # A run that could not start is not one that did not compile (ci/lib/harness_guard.py).
+        return classify_unfinished_run(out), out[-600:]
     return "RED", failures[0] if failures else ""
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
+from harness_guard import classify_unfinished_run, UNFINISHED_RUN  # noqa: E402
 
 
 def main():
@@ -204,6 +215,9 @@ def main():
     refused = refuse_undeclared_arms(sys.argv[1:], globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", default="")
     ap.add_argument("--needle-scan", action="store_true")
@@ -229,6 +243,7 @@ def main():
     digests = {rel: sha(rel) for rel in SUBJECTS}
     derived, bad = {}, []
     for arm_id, rel, find, replace, suites, what in ARMS:
+        run_log_tag(arm_id)
         if only and arm_id not in only:
             continue
         path = REPO / rel
@@ -239,7 +254,7 @@ def main():
             path.write_text(path.read_text().replace(find, replace, 1))
             for s in suites:
                 v, detail = run_suite(s)
-                if v in ("HUNG", "DID-NOT-COMPILE"):
+                if v in ("HUNG", *UNFINISHED_RUN):
                     verdict, first = v, detail
                     break
                 if v == "RED" and verdict == "GREEN":
@@ -260,7 +275,7 @@ def main():
         else:
             ok = False
             mark = verdict if verdict != "GREEN" else "SURVIVED — NOT ENFORCED"
-            if verdict == "DID-NOT-COMPILE":
+            if verdict in UNFINISHED_RUN:
                 print(first)
         print(f"  {arm_id:<4} {mark:<30} {what}")
         if not ok:

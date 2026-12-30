@@ -29,6 +29,7 @@
 ## scratch directory.
 
 import std/[base64, monotimes, os, strutils, times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 import nim_libvterm
@@ -39,6 +40,7 @@ import ../fixtures/fixture_provider
 from ../../app/views/tree_node import fieldWidths, nameFieldColumn,
   valueFieldColumn
 import ./lifecycle_support
+import ./screen_tick
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
@@ -159,15 +161,9 @@ proc press(sess: var TuiTestSession; row, col: int) =
   sess.mouse(0, row, col, release = true)
 
 proc tick(sess: var TuiTestSession): int =
-  let line = sess.snap().text(0)
-  let at = line.find("tick: ")
-  if at < 0: return -1
-  var digits = ""
-  for c in line[at + "tick: ".len .. ^1]:
-    if c in {'0' .. '9'}: digits.add c
-    elif c == ',': discard
-    else: break
-  if digits.len == 0: -1 else: parseInt(digits)
+  ## The debugger's tick, as the status line's location says it
+  ## (`…:<line>#<ticks>`, `screen_tick`).
+  locationTick(sess.snap().text(Rows - 1))
 
 proc quit(sess: var TuiTestSession) =
   sess.send("\x11")  # Ctrl+Q, the CUA base's quit
@@ -290,8 +286,12 @@ suite "PLAT-70 Part B on a real terminal: the table panes":
         sess.hover(r, cellCol + 1)
         var changed = false
         if cut:
-          # A cut cell's tooltip, waited for (the host is loaded) …
-          let deadline = getMonoTime() + initDuration(milliseconds = 5000)
+          # A cut cell's tooltip, waited for (the host is loaded) … 5 s was
+          # not enough at a load average near 100 on 24 cores: measured
+          # 2026-11-13, the tooltip arrived after the deadline on one or two
+          # cells in most runs, and on none in a run at load 60. The wait ends
+          # as soon as the tooltip is drawn, so only a missing one pays it.
+          let deadline = getMonoTime() + initDuration(milliseconds = 15000)
           while getMonoTime() < deadline and not changed:
             sleep(100)
             changed = sess.snap().tooltipUnder()
@@ -419,7 +419,7 @@ suite "PLAT-70 Part B on a real terminal: the table panes":
     let rightEdge = calls.left + calls.width - 2
     let long = s.cells(emit3, at3, rightEdge - at3 + 1).strip(leading = false)
     ck long.endsWith(Ellipsis)
-    ck fitCell("emit #3(text=\"" & output & "\")", rightEdge - at3 + 1).text ==
+    ck fitCell("emit #3(text: \"" & output & "\")", rightEdge - at3 + 1).text ==
        long
     # A call that fits is drawn whole, no mark.
     let short = s.cells(main2, at2, rightEdge - at2 + 1).strip(leading = false)
@@ -518,6 +518,6 @@ suite "PLAT-70 Part B on a real terminal: the table panes":
       proc(s: Snapshot): bool = readFile(doc).contains("event-log.tick=14"))
     ck readFile(doc).contains("event-log.tick=14")
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     check countedAssertions == ExpectedAssertions

@@ -243,7 +243,8 @@ fn make_handler(label: &str) -> (Handler, String) {
         std::fs::create_dir_all(&trace_dir).expect("create trace dir");
     }
     let (reader, recorded_path) = build_move_column_aware_trace(&trace_dir);
-    let mut handler = Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
+    let mut handler =
+        Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
     handler.step_id = StepId(0);
     (handler, recorded_path)
 }

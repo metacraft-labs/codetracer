@@ -37,7 +37,7 @@ These languages use dedicated recorder binaries. Record with the language-specif
 - [**Solidity (EVM)**](./solidity.md): Trace Solidity contracts via debug_traceTransaction.
 - [**Stylus**](./stylus.md): Examples and steps how to trace a Stylus contract.
 - [**Cairo (StarkNet)**](./cairo.md): Trace Cairo programs and StarkNet contracts.
-- [**Aiken (Cardano)**](./aiken.md): Step through UPLC CEK machine execution.
+- [**Aiken (Cardano)**](./aiken.md): Record a simulation of the source code.
 - [**Cadence (Flow)**](./cadence.md): Trace Cadence contracts via interpreter instrumentation.
 - [**Move (Sui / Aptos)**](./move.md): Trace Move VM execution on Sui and Aptos.
 - [**Solana**](./solana.md): Trace Solana SBF programs with DWARF source mapping.

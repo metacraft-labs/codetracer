@@ -64,6 +64,21 @@
 ##     there, while a lane, a harness or a parent suite that chose a scratch
 ##     directory keeps it — and its children inherit it.
 ##
+## ## `AH_HOME`, so no test finds the developer's Agent Harbor daemon
+##
+## The terminal and the window follow the local Agent Harbor daemon when
+## nothing else names a server, through the PID file it publishes:
+## `$AH_HOME/server.pid`, else the per-user state directory. `XDG_STATE_HOME`
+## above covers that directory on Linux only; on macOS it is
+## `~/Library/Application Support/agent-harbor/` and on Windows
+## `%LOCALAPPDATA%\agent-harbor\`. So the module also gives the process a
+## private, empty `AH_HOME` (it outranks every OS's directory), unless the
+## inherited one is already a test scratch directory by
+## `codetracerHomeIsTestScratch`'s rule: a harness that starts its own server
+## (`scripts/test-agentic-worktree-gui.sh`, `mktemp -d`) keeps it. Added
+## 2026-11-27 (CTF-M3); the guard is
+## `tui/tests/test_ctf_m3_agent_harbor_isolation.nim`.
+##
 ## It exports nothing but the queries the guard tests read, so an implicit
 ## import cannot shadow or collide with a suite's own names.
 
@@ -74,6 +89,7 @@ when not defined(js) and not defined(emscripten):
     LayoutDirVar = "CODETRACER_TUI_LAYOUT_DIR"
     StateHomeVar = "XDG_STATE_HOME"
     CodetracerHomeVar = "CODETRACER_HOME"
+    AgentHarborHomeVar = "AH_HOME"
     CodetracerTestHomeMarker* = ".codetracer-test-home"
       ## A file whose presence marks a directory outside the OS temp dir as a
       ## harness's scratch `CODETRACER_HOME`.
@@ -96,6 +112,13 @@ when not defined(js) and not defined(emscripten):
     ## inside the OS temp directory or marked with `CodetracerTestHomeMarker`.
     path.len > 0 and (path.inside(getTempDir()) or
                       fileExists(path / CodetracerTestHomeMarker))
+
+  proc agentHarborHomeIsTestScratch*(path: string): bool =
+    ## Whether `path` is an `AH_HOME` a test may use. The same rule as
+    ## `codetracerHomeIsTestScratch`: a harness that starts its own Agent
+    ## Harbor server puts that server's home in the temp directory (or marks
+    ## it), and everything else is the developer's.
+    codetracerHomeIsTestScratch(path)
 
   var isolatedRoot = ""
 
@@ -125,6 +148,15 @@ when not defined(js) and not defined(emscripten):
       let dir = privateRoot() / "codetracer-home"
       createDir(dir)
       putEnv(CodetracerHomeVar, dir)
+    # The local Agent Harbor daemon's PID file is `$AH_HOME/server.pid`, else
+    # the per-user state directory: `XDG_STATE_HOME` on Linux (moved below),
+    # but `~/Library/Application Support` on macOS and `%LOCALAPPDATA%` on
+    # Windows, which nothing here moves. A private, empty `AH_HOME` outranks
+    # all three, so no test finds the developer's own daemon.
+    if not agentHarborHomeIsTestScratch(getEnv(AgentHarborHomeVar)):
+      let dir = privateRoot() / "agent-harbor-home"
+      createDir(dir)
+      putEnv(AgentHarborHomeVar, dir)
     let home = userStateHome()
     let inheritedStateHome = getEnv(StateHomeVar)
     if inheritedStateHome.len == 0 or inheritedStateHome.inside(home):

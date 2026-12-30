@@ -127,9 +127,12 @@ proc rowNamed(panel: MockNode; testId: string): MockNode =
       return node
   MockNode(nil)
 
-proc refreshButtonOf(row: MockNode): MockNode =
-  let found = allByClass(row, "test-results-refresh-btn")
-  if found.len == 0: MockNode(nil) else: found[0]
+proc menuItemOf(vm: TestResultsVM; testId: string;
+                action: TestRowMenuAction): TestRowMenuItem =
+  for it in vm.rowContextMenuFor(testId):
+    if it.action == action:
+      return it
+  raise newException(ValueError, "missing context menu action: " & $action)
 
 proc openButtonOf(row: MockNode): MockNode =
   let found = allByClass(row, "test-results-open-btn")
@@ -218,37 +221,31 @@ proc paneWithThreeTests(calls: Calls): (TestResultsVM, MockRenderer, MockNode) =
 
 # ---------------------------------------------------------------------------
 
-suite "the TESTS pane offers two different per-row actions":
+suite "the TESTS pane offers a smart per-row button and full context menu":
 
-  test "row-controls: every row carries both controls, and rows are still counted correctly":
-    ## THE AFFORDANCE EXISTS AT ALL. This is the arm that goes red on a tree
-    ## without the feature, and it names both controls separately so a build
-    ## that added one of them cannot pass.
-    ##
-    ## It also re-asserts the row count, which is the substring trap: an
-    ## actions wrapper named `test-results-row-actions` would make this read 6.
+  test "row-controls: every row carries one smart button (no separate refresh button) and rows are counted correctly":
+    ## CTFEAT-M3 (TR-AREQ1 / TR-AREQ2): each row renders ONE smart action
+    ## button (`.test-results-open-btn`) and ZERO `.test-results-refresh-btn`
+    ## controls; Re-record Test lives in the row's right-click context menu.
     startCount()
     createRoot proc(dispose: proc()) =
       let calls = Calls()
       let (vm, _, panel) = paneWithThreeTests(calls)
-      discard vm
 
       ck rowNodes(panel).len == 3
-      ck allByClass(panel, "test-results-refresh-btn").len == 3
+      ck allByClass(panel, "test-results-refresh-btn").len == 0
       ck allByClass(panel, "test-results-open-btn").len == 3
 
-      # AND THE TWO ARE DISTINCT NODES. A view that rendered one element
-      # matching both class names would satisfy the two counts above.
       let row = rowNamed(panel, "a")
       ck not row.isNil
-      ck not refreshButtonOf(row).isNil
       ck not openButtonOf(row).isNil
-      ck refreshButtonOf(row).id != openButtonOf(row).id
+      ck vm.rowContextMenuFor("a").len == 7
+      ck menuItemOf(vm, "a", trmRerecord).enabled
 
       dispose()
     expectCount(7)
 
-  test "row-state never-run: refresh records, and open is labelled record-and-open":
+  test "row-state never-run: context menu Re-record records, and smart button is labelled record-and-open":
     ## A row that has never run has nothing to enter, so `⏵` must not say
     ## "open". The label is checked by value because the lie is the defect.
     startCount()
@@ -260,10 +257,10 @@ suite "the TESTS pane offers two different per-row actions":
       ck row.attr("data-ct-recording-id") == ""
       ck "not-run" in row.attr("class")
 
-      let refreshBtn = refreshButtonOf(row)
-      ck not refreshBtn.isDisabled()
-      ck refreshBtn.attr("title").contains("Record")
-      ck refreshBtn.attr("title").contains("Stays in this pane")
+      let rerecordItem = menuItemOf(vm, "a", trmRerecord)
+      ck rerecordItem.enabled
+      ck vm.refreshButtonTitle(vm.rows.val[0]).contains("Record")
+      ck vm.refreshButtonTitle(vm.rows.val[0]).contains("Stays in this pane")
 
       let openBtn = openButtonOf(row)
       ck not openBtn.isDisabled()
@@ -274,7 +271,6 @@ suite "the TESTS pane offers two different per-row actions":
       ck not openBtn.attr("title").startsWith("Open the recording")
       ck openBtn.attr("title").contains(NeverRecordedText)
 
-      discard vm
       dispose()
     expectCount(11)
 
@@ -336,7 +332,7 @@ suite "the TESTS pane offers two different per-row actions":
       dispose()
     expectCount(15)
 
-  test "row-state failed-with-recording: both controls are live on a red row":
+  test "row-state failed-with-recording: smart button and context menu Re-record are live on a red row":
     ## §9.1's "a red test is one click from a time-travel session". A failing
     ## row is the one a reader most wants to enter, so it gets its own arm.
     startCount()
@@ -350,7 +346,7 @@ suite "the TESTS pane offers two different per-row actions":
       let row = rowNamed(panel, "c")
       ck "failed" in row.attr("class")
       ck row.attr("data-ct-recording-id") == "rec-red"
-      ck not refreshButtonOf(row).isDisabled()
+      ck menuItemOf(vm, "c", trmRerecord).enabled
       ck not openButtonOf(row).isDisabled()
       ck openButtonOf(row).attr("data-ct-open-mode") == "open-existing"
 
@@ -387,13 +383,13 @@ suite "the TESTS pane offers two different per-row actions":
       ck openBtn.attr("title").contains(RecordingDiscardedText)
       ck not openBtn.attr("title").contains(NeverRecordedText)
 
-      ck refreshButtonOf(row).attr("title").contains(RecordingDiscardedText)
+      ck vm.refreshButtonTitle(vm.rows.val[0]).contains(RecordingDiscardedText)
 
       dispose()
     expectCount(7)
 
-  test "row-state running: refresh is disabled and says why, and open is NOT":
-    ## THE TWO BUTTONS DISAGREE, and that is the assertion. A run in flight
+  test "row-state running: Re-record is disabled and says why, and open is NOT":
+    ## THE TWO ACTIONS DISAGREE, and that is the assertion. A run in flight
     ## blocks recording; it does not block entering a recording that already
     ## exists, because entering one executes nothing. An implementation with a
     ## single availability rule fails here and nowhere else.
@@ -407,19 +403,18 @@ suite "the TESTS pane offers two different per-row actions":
       vm.beginRun()
 
       let row = rowNamed(panel, "a")
-      let refreshBtn = refreshButtonOf(row)
-      ck refreshBtn.isDisabled()
-      # IT EXPLAINS ITSELF. A greyed control with an empty title is the dead
+      let rerecordItem = menuItemOf(vm, "a", trmRerecord)
+      ck not rerecordItem.enabled
+      # IT EXPLAINS ITSELF. A greyed control with an empty reason is the dead
       # affordance with better manners.
-      ck refreshBtn.attr("title") == RunInProgressText
+      ck rerecordItem.disabledReason == RunInProgressText
 
       let openBtn = openButtonOf(row)
       ck not openBtn.isDisabled()
       ck openBtn.attr("data-ct-open-mode") == "open-existing"
 
-      # AND THE CLICKS AGREE WITH THE PAINT. `triggerRefresh` guards in the VM
-      # so the two renderers cannot disagree about when a control is live.
-      fireEvent(refreshBtn, "click")
+      # AND DISPATCH AGREES WITH THE MENU.
+      discard vm.runRowMenuAction("a", trmRerecord)
       ck calls.refreshed.len == 0
       fireEvent(openBtn, "click")
       ck calls.openedExisting == @["tests::test_main"]
@@ -442,8 +437,9 @@ suite "the TESTS pane offers two different per-row actions":
       vm.setRunAbsence("This deployment ships no Noir compiler module.")
 
       let row = rowNamed(panel, "a")
-      ck refreshButtonOf(row).isDisabled()
-      ck refreshButtonOf(row).attr("title") ==
+      let rerecordItem = menuItemOf(vm, "a", trmRerecord)
+      ck not rerecordItem.enabled
+      ck rerecordItem.disabledReason ==
         "This deployment ships no Noir compiler module."
       ck not openButtonOf(row).isDisabled()
 
@@ -460,7 +456,7 @@ suite "the TESTS pane offers two different per-row actions":
       dispose()
     expectCount(6)
 
-  test "row-controls: a build with no recorder host disables refresh by name":
+  test "row-controls: a build with no recorder host disables Re-record by name in context menu":
     startCount()
     createRoot proc(dispose: proc()) =
       let calls = Calls()
@@ -468,14 +464,13 @@ suite "the TESTS pane offers two different per-row actions":
       vm.setCatalog(TestCatalog(items: threeTests()))
       vm.installHosts(calls, withRefresh = false)
       let r = MockRenderer()
-      let panel = renderTestResultsPanel[MockRenderer, MockNode](r, vm)
+      discard renderTestResultsPanel[MockRenderer, MockNode](r, vm)
 
-      let row = rowNamed(panel, "a")
-      ck refreshButtonOf(row).isDisabled()
-      ck refreshButtonOf(row).attr("title") == NoRecorderHostText
-      # AND IT IS STILL RENDERED. A control that vanishes cannot be told apart
-      # from a feature that does not exist.
-      ck not refreshButtonOf(row).isNil
+      let rerecordItem = menuItemOf(vm, "a", trmRerecord)
+      ck not rerecordItem.enabled
+      ck rerecordItem.disabledReason == NoRecorderHostText
+      # AND IT IS STILL PRESENT IN THE CONTEXT MENU (grayed out, never hidden).
+      ck rerecordItem.label == labelOf(trmRerecord)
 
       dispose()
     expectCount(3)
@@ -496,35 +491,34 @@ suite "the TESTS pane offers two different per-row actions":
       let row = rowNamed(panel, "a")
       ck openButtonOf(row).isDisabled()
       ck openButtonOf(row).attr("title") == NoReplayHostText
-      # AND REFRESH IS UNAFFECTED — the two absences are genuinely different.
-      ck not refreshButtonOf(row).isDisabled()
+      # AND RE-RECORD IS UNAFFECTED — the two absences are genuinely different.
+      ck menuItemOf(vm, "a", trmRerecord).enabled
 
       dispose()
     expectCount(3)
 
-  test "refresh-control: records the one test and does NOT navigate":
-    ## `⟳` calls the refresh host and neither of the two that end in the
-    ## debugger. The negative half is the point: a "refresh" that opened a
-    ## session would be the single-button design the user ruled out.
+  test "refresh-control: Re-record menu action records the one test and does NOT navigate":
+    ## Re-record calls the refresh host and neither of the two that end in the
+    ## debugger.
     startCount()
     createRoot proc(dispose: proc()) =
       let calls = Calls()
       let (vm, _, panel) = paneWithThreeTests(calls)
+      discard panel
 
       vm.ingestEvent(finished("b", tsPassed))
       vm.ingestEvent(recordingCreated("b", "rec-b1"))
 
-      let row = rowNamed(panel, "b")
-      ck refreshButtonOf(row).attr("title").contains("again")
-      ck refreshButtonOf(row).attr("title").contains("10:04:31")
+      ck vm.refreshButtonTitle(vm.rows.val[1]).contains("again")
+      ck vm.refreshButtonTitle(vm.rows.val[1]).contains("10:04:31")
 
-      fireEvent(refreshButtonOf(row), "click")
+      ck vm.runRowMenuAction("b", trmRerecord) == ""
       ck calls.refreshed == @["tests::test_bounds"]
       ck calls.openedExisting.len == 0
       ck calls.recordedAndOpened.len == 0
 
       dispose()
-    expectCount(5)
+    expectCount(6)
 
   test "shift-arm: Shift turns open into refresh-and-open, and a NEW recording lands":
     ## THE SHIFT ARM'S OWN DISCRIMINATOR, and it is the mirror image of the

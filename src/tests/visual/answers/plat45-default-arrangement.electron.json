@@ -1,7 +1,7 @@
 {
   "generated": {
-    "takenAt": "2026-10-06T20:14:56.738Z",
-    "prefixDefaultSha256": "57fffb7554a326a4023980fa44ee64fb9ebee962a1cc0576a62f801b6613dc2d",
+    "takenAt": "2026-12-29T09:01:52.717Z",
+    "prefixDefaultSha256": "2dd00c6de0eca1ba0739df6dba1877527129a1c2191fc6b5d9d5827844ec7a7f",
     "loadedConfig": {
       "root": {
         "type": "row",
@@ -17,7 +17,7 @@
                     "content": [],
                     "size": 1,
                     "sizeUnit": "fr",
-                    "minSize": 200,
+                    "minSize": 50,
                     "minSizeUnit": "px",
                     "id": "",
                     "maximised": false,
@@ -36,7 +36,7 @@
                     "content": [],
                     "size": 1,
                     "sizeUnit": "fr",
-                    "minSize": 200,
+                    "minSize": 50,
                     "minSizeUnit": "px",
                     "id": "",
                     "maximised": false,
@@ -55,7 +55,7 @@
                     "content": [],
                     "size": 1,
                     "sizeUnit": "fr",
-                    "minSize": 200,
+                    "minSize": 50,
                     "minSizeUnit": "px",
                     "id": "",
                     "maximised": false,
@@ -68,6 +68,25 @@
                       "label": "testResultsComponent-0",
                       "content": 48
                     }
+                  },
+                  {
+                    "type": "component",
+                    "content": [],
+                    "size": 1,
+                    "sizeUnit": "fr",
+                    "minSize": 50,
+                    "minSizeUnit": "px",
+                    "id": "",
+                    "maximised": false,
+                    "isClosable": true,
+                    "reorderEnabled": true,
+                    "title": "genericUiComponent",
+                    "componentType": "genericUiComponent",
+                    "componentState": {
+                      "id": 0,
+                      "label": "ciComponent-0",
+                      "content": 52
+                    }
                   }
                 ],
                 "size": 100,
@@ -79,7 +98,7 @@
                 "activeItemIndex": 0
               }
             ],
-            "size": 17.777777777777782,
+            "size": 20.000000000000004,
             "sizeUnit": "%",
             "minSizeUnit": "px",
             "id": "",
@@ -93,7 +112,6 @@
                 "content": [],
                 "size": 1,
                 "sizeUnit": "fr",
-                "minSize": 200,
                 "minSizeUnit": "px",
                 "id": "",
                 "maximised": false,
@@ -103,10 +121,10 @@
                 "componentType": "editorComponent",
                 "componentState": {
                   "id": 0,
-                  "label": "/home/zahary/m/codetracer-gui/codetracer-plat50/test-programs/calc/main.py",
+                  "label": "<repo>/test-programs/calc/main.py",
                   "content": 2,
-                  "fullPath": "/home/zahary/m/codetracer-gui/codetracer-plat50/test-programs/calc/main.py",
-                  "name": "/home/zahary/m/codetracer-gui/codetracer-plat50/test-programs/calc/main.py",
+                  "fullPath": "<repo>/test-programs/calc/main.py",
+                  "name": "<repo>/test-programs/calc/main.py",
                   "editorView": 0,
                   "isEditor": true,
                   "noInfoMessage": "",
@@ -115,7 +133,7 @@
                 }
               }
             ],
-            "size": 33.33333333333333,
+            "size": 25,
             "sizeUnit": "%",
             "minSizeUnit": "px",
             "id": "",
@@ -137,7 +155,7 @@
                         "content": [],
                         "size": 1,
                         "sizeUnit": "fr",
-                        "minSize": 200,
+                        "minSize": 50,
                         "minSizeUnit": "px",
                         "id": "",
                         "maximised": false,
@@ -156,7 +174,7 @@
                         "content": [],
                         "size": 1,
                         "sizeUnit": "fr",
-                        "minSize": 200,
+                        "minSize": 50,
                         "minSizeUnit": "px",
                         "id": "",
                         "maximised": false,
@@ -187,7 +205,7 @@
                         "content": [],
                         "size": 1,
                         "sizeUnit": "fr",
-                        "minSize": 200,
+                        "minSize": 50,
                         "minSizeUnit": "px",
                         "id": "",
                         "maximised": false,
@@ -206,7 +224,7 @@
                         "content": [],
                         "size": 1,
                         "sizeUnit": "fr",
-                        "minSize": 200,
+                        "minSize": 50,
                         "minSizeUnit": "px",
                         "id": "",
                         "maximised": false,
@@ -244,7 +262,7 @@
                     "content": [],
                     "size": 1,
                     "sizeUnit": "fr",
-                    "minSize": 200,
+                    "minSize": 50,
                     "minSizeUnit": "px",
                     "id": "",
                     "maximised": false,
@@ -263,7 +281,7 @@
                     "content": [],
                     "size": 1,
                     "sizeUnit": "fr",
-                    "minSize": 200,
+                    "minSize": 50,
                     "minSizeUnit": "px",
                     "id": "",
                     "maximised": false,
@@ -287,7 +305,7 @@
                 "activeItemIndex": 0
               }
             ],
-            "size": 48.88888888888889,
+            "size": 55.00000000000001,
             "sizeUnit": "%",
             "minSizeUnit": "px",
             "id": "",
@@ -337,32 +355,33 @@
     },
     "stacks": [
       {
-        "x": 4,
+        "x": 3.999999761581421,
         "y": 34,
-        "w": 335,
-        "h": 1334,
+        "w": 418.9999694824219,
+        "h": 1105,
         "contents": [
           9,
           41,
-          48
+          48,
+          52
         ],
         "active": 0
       },
       {
-        "x": 343,
+        "x": 426.9999694824219,
         "y": 34,
-        "w": 628,
-        "h": 1334,
+        "w": 524,
+        "h": 1105,
         "contents": [
           2
         ],
         "active": 0
       },
       {
-        "x": 975,
+        "x": 954.9999389648438,
         "y": 34,
-        "w": 459,
-        "h": 665,
+        "w": 574,
+        "h": 551,
         "contents": [
           4,
           17
@@ -370,10 +389,10 @@
         "active": 0
       },
       {
-        "x": 1438,
+        "x": 1532.9998779296875,
         "y": 34,
-        "w": 458,
-        "h": 665,
+        "w": 573,
+        "h": 551,
         "contents": [
           6,
           35
@@ -381,10 +400,10 @@
         "active": 0
       },
       {
-        "x": 975,
-        "y": 703,
-        "w": 921,
-        "h": 665,
+        "x": 954.9999389648438,
+        "y": 589,
+        "w": 1151,
+        "h": 550,
         "contents": [
           8,
           24
@@ -393,8 +412,8 @@
       }
     ],
     "viewport": {
-      "w": 1900,
-      "h": 1400
+      "w": 2138,
+      "h": 1171
     }
   },
   "scratch": {

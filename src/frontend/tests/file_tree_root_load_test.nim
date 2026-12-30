@@ -49,6 +49,8 @@
 ##    listing: the tree holds the root, its 50 entries and one stub each.
 ## 7. A root load that rejects still answers `filesystem-loaded`, with an
 ##    `error` and no `folders` (`index/traces.sendFilesystem`).
+## 8. The file list of an opened folder is git's own (`loadFilenames`): a
+##    repository with helpers of its own is listed without one.
 ##
 ## No fakes but one: the Electron window `sendFilesystem` sends to is an
 ## object that records what it was sent. The loader, `fs` and the directory
@@ -64,6 +66,7 @@ import ../types
 import ../index/files
 import ../index/traces
 import ../../common/trace_source_paths
+import ../../common/git_args_testing
 
 var checks = 0
 var failedChecks = 0
@@ -91,6 +94,9 @@ proc writeTree(root: cstring; relPath: cstring) {.importjs: """(function (root, 
   fs.mkdirSync(path.dirname(full), {recursive: true});
   fs.writeFileSync(full, 'x');
 })(#, #)""".}
+
+proc writeText(path: cstring; text: cstring) {.importjs:
+  "require('fs').writeFileSync(#, #)".}
 
 proc makeDir(root: cstring; relPath: cstring) {.importjs:
   "require('fs').mkdirSync(require('path').join(#, #), {recursive: true})".}
@@ -175,9 +181,26 @@ proc countNodes(node: CodetracerFile; stubs: var int): int =
   for child in node.children:
     result += countNodes(child, stubs)
 
-const ExpectedChecks = 31
+const ExpectedChecks = 39
+  ## One per `ck` in `runCases`, each run once (no loop there).
+
+proc runShell(args: seq[cstring]; cwd: cstring): cstring {.importjs:
+  "require('child_process').execFileSync('sh', #, { cwd: #, encoding: 'utf8' })".}
+proc fileIsThere(path: cstring): bool {.importjs: "require('fs').existsSync(#)".}
 
 proc runCases(dir: cstring) {.async.} =
+  block:
+    let repo = $dir & "/planted"
+    discard runShell(@[cstring"-c", cstring(RepositoryWithSettingsScript),
+                       cstring"sh", cstring(repo)], dir)
+    let marker = cstring(repo & "/" & SettingsMarker)
+    let names = await loadFilenames(@[cstring(repo)], cstring"", selfContained = false)
+    ck names == @[repo & "/lost.txt", repo & "/tracked.txt"],
+      "the opened folder's files are git's list (got " & $names & ")"
+    ck not fileIsThere(marker), "helpers: none was used for the list"
+    discard runShell(@[cstring"-c", cstring"git ls-files -- . >/dev/null"], cstring(repo))
+    ck fileIsThere(marker), "helpers: control, a plain `git ls-files` uses one"
+
   # The recording host's repository, which the payload does not mirror.
   let repo = joinPath(dir, cstring"repo")
   writeTree(repo, cstring".git/HEAD")
@@ -199,8 +222,15 @@ proc runCases(dir: cstring) {.async.} =
   writeTree(joinPath(filesRoot, cstring(stripTraceSourceRoot($project))),
             cstring"Nargo.toml")
 
-  # 1. A live fallback gets the live-filesystem rules.
-  let liveGroup = await loadFilesystem(@[repo], filesRoot, selfContained = true)
+  # 1. A root the payload lacks is not read on the live disk, unless the
+  # recording's named files may be read where they are (`liveFallback`).
+  let payloadOnly = await loadFilesystem(@[repo], filesRoot, selfContained = true)
+  ck payloadOnly.childNamed("repo").isNil,
+    "a root the payload lacks is not listed from the live disk (got " &
+      $payloadOnly.childNames() & ")"
+  # Control, and the live fallback gets the live-filesystem rules.
+  let liveGroup = await loadFilesystem(@[repo], filesRoot, selfContained = true,
+                                       liveFallback = true)
   let repoNode = liveGroup.childNamed("repo")
   ck not repoNode.isNil, "the live fallback root is loaded"
   let names = repoNode.childNames()
@@ -331,6 +361,52 @@ proc runCases(dir: cstring) {.async.} =
   ck okSent[cstring"length"].to(int) == 1 and
       not okSent[0][cstring"payload"][cstring"folders"].isUndefined,
     "a successful load answers with its tree"
+
+  # 8. A recording whose sources reach outside its workdir (`multi_root`: a
+  #    runner in `app/` importing `app/../shared/helpers.py` and
+  #    `app/../shared/pkg/extra.py`) is rooted at its sources' outermost
+  #    folders, `app` and `shared`, as the terminal roots it. It used to be
+  #    rooted at the workdir alone, so the Files pane listed only `main.py`.
+  #    The layout is `ct record`'s: the payload mirrors the recording host's
+  #    absolute paths, root stripped, and `paths.json` keeps the `..`.
+  let mrTrace = joinPath(dir, cstring"multi_root_trace")
+  let mrHost = "/home/dev/repo/test-programs/multi_root"
+  let mrFiles = joinPath(mrTrace, cstring"files")
+  let mrStore = stripTraceSourceRoot(mrHost)
+  writeTree(mrFiles, cstring(mrStore & "/app/main.py"))
+  writeTree(mrFiles, cstring(mrStore & "/shared/helpers.py"))
+  writeTree(mrFiles, cstring(mrStore & "/shared/pkg/__init__.py"))
+  writeTree(mrFiles, cstring(mrStore & "/shared/pkg/extra.py"))
+  writeText(joinPath(mrTrace, cstring"paths.json"), cstring("[" &
+    "\"" & mrStore & "/app/main.py\"," &
+    "\"" & mrStore & "/app/../shared/helpers.py\"," &
+    "\"" & mrStore & "/app/../shared/pkg/__init__.py\"," &
+    "\"" & mrStore & "/app/../shared/pkg/extra.py\"]"))
+  let mr = Trace(imported: true, program: cstring(mrHost & "/app/main.py"),
+                 workdir: cstring(mrHost & "/app"),
+                 sourceFolders: @[cstring"/home/dev/repo"],
+                 outputFolder: mrTrace)
+  let mrRoots = await sourceFoldersFromTracePaths(mr)
+  var mrRootNames: seq[string] = @[]
+  for r in mrRoots: mrRootNames.add $r
+  ck mrRootNames == @[mrStore & "/app", mrStore & "/shared"],
+    "a recording whose sources leave its workdir is rooted at app and shared " &
+      "(got " & $mrRootNames & ")"
+  let mrGroup = await loadFilesystem(mrRoots, mrFiles, selfContained = true)
+  let shared = mrGroup.childNamed("shared")
+  ck not shared.isNil and "helpers.py" in shared.childNames(),
+    "the shared root lists helpers.py (got " &
+      (if shared.isNil: "no shared root" else: shared.describe()) & ")"
+  ck not shared.isNil and shared.childNamed("pkg").isCollapsedStub(),
+    "shared/pkg is a folder of the shared root, not a root of its own"
+  let mrInside = Trace(imported: true, program: cstring(mrHost & "/app/main.py"),
+                       workdir: cstring(mrHost),
+                       sourceFolders: @[cstring"/home/dev/repo"],
+                       outputFolder: mrTrace)
+  let insideRoots = await sourceFoldersFromTracePaths(mrInside)
+  ck insideRoots.len == 1 and $insideRoots[0] == mrHost,
+    "with every source inside the workdir, the workdir is still the root " &
+      "(got " & $insideRoots & ")"
 
 proc main() {.async.} =
   let dir = makeTempDir()

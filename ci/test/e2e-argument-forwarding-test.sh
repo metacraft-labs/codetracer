@@ -3,7 +3,8 @@
 # npx are recording doubles: installing dependencies and launching Electron
 # cannot add evidence about argv received at those external process boundaries.
 # Capture recipes use a recording bash only at the capture-script boundary;
-# their recording/build prerequisites are unrelated to argument forwarding.
+# their recording/build prerequisites are unrelated to argument forwarding, so
+# the calc fixture recorder is a no-op double.
 # A recording uname selects the native-display branch of inline captures so
 # their Xvfb setup does not require a display server for an argv assertion.
 set -euo pipefail
@@ -13,9 +14,21 @@ trap 'rm -rf "$work"' EXIT
 real_just="$(command -v just)"
 real_bash="$(command -v bash)"
 export real_bash
-mkdir -p "$work/bin" "$work/tree/src/tests/gui" "$work/tree/ci/lib"
+mkdir -p "$work/bin" "$work/tree/src/tests/gui" "$work/tree/ci/lib" "$work/tree/scripts"
+# A `calc` recording, so plat35-capture-electron forwards its arguments
+# instead of first recording the fixture with the terminal lanes' provider
+# (fa64b72e146), whose sources this scratch tree does not carry.
+mkdir -p "$work/tree/test-logs/tui-fixtures/calc-argument-test"
 cp "$repo/justfile" "$work/tree/justfile"
 cp "$repo/ci/lib/npm-install.sh" "$work/tree/ci/lib/"
+# The lease wrapper of the recipes, stubbed: it runs the command after `--`.
+cat >"$work/tree/scripts/runquota-bridge.sh" <<'EOF'
+#!/bin/sh
+while [ "$1" != -- ]; do shift; done
+shift
+exec "$@"
+EOF
+chmod +x "$work/tree/scripts/runquota-bridge.sh"
 cat >"$work/bin/npm" <<'EOF'
 #!/usr/bin/env bash
 exit 0
@@ -30,6 +43,7 @@ case "$1" in
   scripts/plat*-capture-electron.sh)
     printf '%s\0' "$@" > "$ARGV_LOG"
     ;;
+  scripts/record-calc-fixture.sh) exit 0 ;;
   *) exec "$real_bash" "$@" ;;
 esac
 EOF

@@ -55,6 +55,7 @@
 # `parser.c` a grammar submodule COMMITS, and whether generating one left the
 # submodule dirty.
 import std/[os, osproc, strutils, times, unittest]
+import ../../../common/assertion_tally
 
 import ../app/cli
 
@@ -601,7 +602,7 @@ suite "CTUI-0: TUI build prerequisites":
                reached.join(", "))
     for expected in ["src/frontend/tui/app/cli.nim",
                      "src/frontend/tui/app/tui_app.nim",
-                     "src/frontend/tui/host/native_host.nim",
+                     "src/frontend/host/native_host.nim",
                      "src/ct/version.nim"]:
       if expected notin reached:
         checkpoint("the import walker did not reach " & expected &
@@ -667,7 +668,7 @@ suite "CTUI-0: TUI build prerequisites":
     ck "src/frontend/tui/testing/dual_snap.nim" in indirect
     removeDir(tmp)
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     # Printed as well as asserted: `ci/lib/run-nim-test-lane.sh` reads a
     # `CHECKS: <n>` line as a RUNTIME assertion count, which is strictly
     # better evidence than the `[OK]` markers it otherwise has to tally —

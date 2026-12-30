@@ -1,0 +1,33 @@
+scenario: 1
+name: noir-space-ship/call-trace-context-menus
+pack: codetracer
+summary: >-
+  A call's context menu offers the spec's entries that apply (D-117): for
+  an expanded call with arguments, Jump to Definition, Expand All Children,
+  Collapse, Add Arguments to Scratchpad and Copy Function Name; and an
+  argument's offers only "Add value to scratchpad".
+
+stage:
+  - use: record-program
+    with: { program: noir_space_ship }
+  - use: open-recording
+
+steps:
+  - wait: { until: replay-idle, timeout: 180s }
+  - click: 'pane-tab[label="CALLTRACE"]'
+  - wait: { until: call-trace.loaded, timeout: 60s }
+  - wait: { until: { at: 'call-trace/call[name="main"]', present: true }, timeout: 60s }
+  - expect: { at: 'call-trace/call[name="main"]', expanded: true }
+  - click: { at: 'call-trace/call[name="main"]', anchor: name, button: right }
+  - wait: { until: { at: context-menu, present: true }, timeout: 30s }
+  - expect: { at: context-menu, assert: 'offers("Jump to Definition")' }
+  - expect: { at: context-menu, assert: 'offers("Expand All Children")' }
+  - expect: { at: 'context-menu/menu-item[label="Collapse"]', enabled: true }
+  - expect: { at: context-menu, assert: 'offers("Add Arguments to Scratchpad")' }
+  - expect: { at: context-menu, assert: 'offers("Copy Function Name")' }
+  - expect: { at: context-menu, assert: 'lacks("Expand Full Callstack")' }
+  - key: Esc
+  - wait: { until: { at: context-menu, absent: true }, timeout: 10s }
+  - click: { at: 'call-trace/call[name="main"]/call-argument[name="initial_shield"]', button: right }
+  - wait: { until: { at: context-menu, present: true }, timeout: 30s }
+  - expect: { at: context-menu, assert: 'offers-only("Add value to scratchpad")' }

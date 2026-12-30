@@ -41,6 +41,7 @@
 ## No mocks: the real binary, a real recording, a real engine, a real pty.
 
 import std/[monotimes, os, strutils, tables, times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 import nim_libvterm
@@ -158,6 +159,20 @@ proc waitRow(sess: var TuiTestSession; row: int; needle: string;
     "row " & $row & (if present: " never showed '" else: " kept showing '") &
     needle & "': " & result)
 
+template awaitTerminal(sess: var TuiTestSession; cond: untyped;
+                       timeoutMs = 30000) =
+  ## Reads the terminal until `cond` holds of it, or `timeoutMs` passes; the
+  ## check that follows then fails on what the terminal shows. A key's frame
+  ## (the caret's place, its shape) can take longer than any fixed pause on a
+  ## loaded host: a 300 ms sleep read the caret where the previous key had
+  ## left it.
+  block:
+    let until = getMonoTime() + initDuration(milliseconds = timeoutMs)
+    discard sess.drainOutput(40)
+    while not (cond) and getMonoTime() < until:
+      sleep(25)
+      discard sess.drainOutput(40)
+
 proc esc(sess: var TuiTestSession) =
   sess.send(Esc)
   sleep(200)
@@ -244,8 +259,12 @@ suite "PLAT-49 on a real terminal: the menu is one root button with cascades":
     sess.click(debugRow, 2)
     discard sess.waitRow(debugRow, "Continue")
     ck sess.rowText(debugRow).cellFind(" Continue ") > folderAt + 8
+    # Each Esc's close is waited for, as above: two ESC bytes read in one
+    # burst are one `Esc` key, and the quit would land in the open menu.
     sess.esc()
+    discard sess.waitRow(debugRow, "Continue", present = false)
     sess.esc()
+    discard sess.waitRow(2, " File ", present = false)
     sess.quit()
 
 suite "PLAT-49 on a real terminal: a click is a click":
@@ -340,19 +359,20 @@ suite "PLAT-49 on a real terminal: panes, strips and dividers":
     let initial = sess.snap()
     let initialEditorAt = initial.text(1).cellFind(EditorTabText) + 1
     let initialFilesAt = initial.text(1).cellFind(" Files ") + 1
-    # A replay starts in its editor. Establish the Files focus this colour
+    # A replay starts in its editor: its lone tab is the FOCUSED active tab
+    # (since 2026-11-30 only the focused pane's active tab marks the focus,
+    # roles.nim `srTabActiveFocused`). Establish the Files focus this colour
     # comparison needs through the tab the user can see and press.
+    let focusedActiveBg = dark(dtColorsUiSurfacePrimaryTertiaryHover)
     ck initialEditorAt > 0 and initialFilesAt > 0 and
-       hexOfColor(initial[1][initialEditorAt + 1].bg) ==
-         dark(dtColorsUiSurfacePrimaryDefault)
+       hexOfColor(initial[1][initialEditorAt + 1].bg) == focusedActiveBg
     sess.click(1, initialFilesAt + 1)
     let s = sess.settle(20000, proc(frame: Snapshot): bool =
-      let at = frame.text(1).cellFind(" VCS ") + 1
-      at > 0 and hexOfColor(frame[1][at + 1].bg) ==
-        dark(dtColorsUiBorderSecondary))
-    let focusedVcsAt = s.text(1).cellFind(" VCS ") + 1
-    ck focusedVcsAt > 0 and hexOfColor(s[1][focusedVcsAt + 1].bg) ==
-       dark(dtColorsUiBorderSecondary)
+      let at = frame.text(1).cellFind(" Files ") + 1
+      at > 0 and hexOfColor(frame[1][at + 1].bg) == focusedActiveBg)
+    let focusedFilesAt = s.text(1).cellFind(" Files ") + 1
+    ck focusedFilesAt > 0 and
+       hexOfColor(s[1][focusedFilesAt + 1].bg) == focusedActiveBg
     # 3. NO TITLE ROW anywhere in the body.
     for r in 1 ..< Rows - 2:
       let line = s.text(r)
@@ -366,29 +386,30 @@ suite "PLAT-49 on a real terminal: panes, strips and dividers":
     let activeBg = dark(dtColorsUiSurfacePrimaryTertiary)
     let activeFg = dark(dtColorsUiTextPrimaryHeadings)
     let panel = dark(dtColorsUiSurfaceBasePanel)
-    # PLAT-51 (Native-Front-End-Parity.md §2): the Files stack now holds the
-    # focus, so ITS strip is on the focus colour (ui/border/
-    # secondary), the selected tab keeping its foreground and weight, the
-    # others in the subdued body tier; every other strip keeps its own.
-    let focusGround = dark(dtColorsUiBorderSecondary)
-    let focusInactiveFg = dark(dtColorsUiTextPrimaryBodySubtle)
+    # The Files stack now holds the focus. Since 2026-11-30 (the user: "not
+    # modifying the background of the tab strip when a panel is selected,
+    # but rather only the background of the active tab") its strip is an
+    # unfocused strip cell for cell — the strip's ground, its other tabs in
+    # the strip's tier — but for its selected tab, on the focused active
+    # tab's ground with its foreground and weight.
+    let focusGround = strip
+    let focusInactiveFg = dark(dtColorsUiTextPrimaryDisabled)
     let row1 = s.text(1)
     let filesAt = row1.cellFind(" Files ") + 1
     let vcsAt = row1.cellFind(" VCS ") + 1
     let editorAt = row1.cellFind(EditorTabText) + 1
     ck filesAt > 0 and vcsAt > 0 and editorAt > 0
     # 4. The strip's own ground, distinct from the pane body below it — the
-    # focused one on the focus colour.
+    # focused one on the SAME ground as every other strip.
     ck hexOfColor(s[1][vcsAt + 6].bg) == focusGround
     ck hexOfColor(s[3][vcsAt + 6].bg) == panel
-    ck strip != panel and focusGround != strip
-    # The selected tab: its foreground, bold — on its OWN ground, apart from
-    # the focused strip's (PLAT-68: ui/surface/primary/default, by the
-    # contrast floor).
-    ck hexOfColor(s[1][filesAt + 1].bg) == dark(dtColorsUiSurfacePrimaryDefault)
+    ck strip != panel and focusedActiveBg != activeBg
+    # The selected tab: its foreground, bold — on its OWN ground, the focused
+    # active tab's, a step beyond an unfocused active tab's.
+    ck hexOfColor(s[1][filesAt + 1].bg) == focusedActiveBg
     ck hexOfColor(s[1][filesAt + 1].fg) == activeFg
     ck caBold in s[1][filesAt + 1].attrs
-    # An inactive tab of the focused strip: the subdued tier, not bold.
+    # An inactive tab of the focused strip: an unfocused strip's, not bold.
     ck hexOfColor(s[1][vcsAt + 1].bg) == focusGround
     ck hexOfColor(s[1][vcsAt + 1].fg) == focusInactiveFg
     ck caBold notin s[1][vcsAt + 1].attrs
@@ -507,8 +528,7 @@ suite "PLAT-49 on a real terminal: tooltips and the omnibar":
     ck fieldBg != barBg
     ck caItalic in s[0][field + 3].attrs
     sess.send(CtrlP)
-    sleep(400)
-    discard sess.drainOutput(80)
+    sess.awaitTerminal(sess.cursorVisible())
     let open0 = sess.rowText(0)
     let lead = open0.cellFind("⌕ ")
     ck sess.cursorVisible()
@@ -518,20 +538,17 @@ suite "PLAT-49 on a real terminal: tooltips and the omnibar":
     discard sess.waitRow(0, "⌕ calc")
     ck sess.cursorPosition() == (0, lead + 6)
     sess.send(Left)
-    sleep(300)
-    discard sess.drainOutput(40)
+    sess.awaitTerminal(sess.cursorPosition() == (0, lead + 5))
     ck sess.cursorPosition() == (0, lead + 5)
     sess.send(Insert)
-    sleep(300)
-    discard sess.drainOutput(40)
+    sess.awaitTerminal(sess.cursorShape() == csBlock)
     ck sess.cursorShape() == csBlock
     sess.send("X")
     discard sess.waitRow(0, "⌕ calX")
     ck not sess.rowText(0).contains("⌕ calXc")
     sess.send(Right)
     sess.send(Insert)
-    sleep(300)
-    discard sess.drainOutput(40)
+    sess.awaitTerminal(sess.cursorShape() == csBar)
     ck sess.cursorShape() == csBar
     sess.esc()
     discard sess.waitRow(0, "⌕ calX", present = false)
@@ -551,7 +568,7 @@ suite "PLAT-49 on a real terminal: tooltips and the omnibar":
     # The insert caret: the cell after the query, underlined.
     ck s[0][lead + 4].underline != usNone
     sess.send(Insert)
-    sleep(300)
+    sess.awaitTerminal(caReverse in sess.cellAt(0, lead + 4).attrs)
     let s2 = sess.snap()
     ck caReverse in s2[0][lead + 4].attrs
     sess.esc()
@@ -585,7 +602,6 @@ suite "PLAT-49 on a real terminal: the variables pane":
     ck tagged >= 10
     sess.quit()
 
-suite "PLAT-49 pty: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

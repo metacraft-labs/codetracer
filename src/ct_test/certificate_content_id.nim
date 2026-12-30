@@ -53,18 +53,22 @@
 ## compute it in a temporary index, so the user's staging area is neither read
 ## as the tested state nor modified").
 ##
-## A host whose git answers later
-## ------------------------------
+## A host whose thread must not wait for git
+## ------------------------------------------
 ## The recipe is written synchronously — each git call returns its reply —
 ## and stays that way: it is the specification of the computation, and a
 ## second, callback-shaped copy of it would be the drift this module exists to
-## prevent. A host that must not wait for git (the Electron renderer's main
-## thread: Status-Bar.md, "A refresh never stalls the window") drives the SAME
-## recipe through ``runResumable``, which re-runs it from the start each time
-## a reply arrives and replays the answers it already has. See
-## ``runResumable`` for how, and for what that costs.
+## prevent. A host whose thread must not wait for git (the Electron renderer,
+## whose status bar must never stall the window while it refreshes;
+## ``ct host``'s event loop) runs it on a thread that may: the frontend's
+## content-id worker
+## (``src/frontend/index/content_id_worker.nim``). A driver that re-ran the
+## recipe once per asynchronous git answer existed until 2026-11; it replayed
+## the full index listing per git call, on the very thread it was meant to
+## spare.
 
-import std/[algorithm, sequtils, strutils]
+import std/[algorithm, sequtils, sets, strutils]
+import ../common/[git_args, git_own_settings]
 
 # ---------------------------------------------------------------------------
 # Content ids: form and classification (Content-Id §1)
@@ -545,17 +549,15 @@ type
     pathExists*: proc(path: string): bool {.closure, gcsafe.}
       ## Whether anything — file, directory or symlink, dangling or not — is
       ## at ``path``.
+    makeOwnDirectory*: proc(own: var OwnSettings): tuple[directory, problem: string]
+                             {.closure, gcsafe.}
+      ## The files of `git_own_settings` in a new private directory, which
+      ## ``removeDir`` removes.
+    own: OwnSettings
+    ownDirectory: string
+      ## Set while a computation uses such a directory (``withOwnSettings``).
     removeDir*: proc(path: string) {.closure, gcsafe.}
       ## Remove a directory ``makeTempDir`` created, with its contents.
-    blobDigests: proc(toplevel: string; objectIds: seq[string]): BlobDigests
-                     {.closure, gcsafe.}
-      ## NOT EXPORTED, and ``nil`` on every host but one: the host
-      ## ``runResumable`` builds for each attempt, which answers the whole
-      ## list as ONE journaled operation (see "Driving the recipe over an
-      ## asynchronous git"). ``nil`` means ``readBlobDigests``' own loop of
-      ## ``git cat-file`` calls through ``git``. Private so that no host can
-      ## supply a second way of reading a blob: the driver that sets it lives
-      ## in this module and runs the very command the loop runs.
 
   BlobDigests = object
     ## ``readBlobDigests``' answer: the lowercase hex SHA-256 of each blob's
@@ -569,21 +571,10 @@ type
                                {.closure, gcsafe.}
     ## Run one git command and deliver its reply LATER, by calling ``done``
     ## exactly once. ``done`` may also be called before the runner returns
-    ## (a launch error reported inline); ``runResumable`` accepts both.
-
-  AsyncContentIdHost* = object
-    ## ``ContentIdHost`` for a host whose git answers asynchronously. The
-    ## file operations stay synchronous: they are a temporary directory, one
-    ## file copy and one ``utimes``, which no host has reason to defer, and
-    ## keeping them synchronous is what lets ``runResumable`` hand the recipe
-    ## a plain ``ContentIdHost``.
-    git*: AsyncContentGitRunner
-    makeTempDir*: proc(): HostFileResult {.closure, gcsafe.}
-    copyFile*: proc(source, destination: string): HostFileResult {.closure, gcsafe.}
-    setModificationTime*: proc(path: string; unixSeconds: int64): HostFileResult
-                                {.closure, gcsafe.}
-    pathExists*: proc(path: string): bool {.closure, gcsafe.}
-    removeDir*: proc(path: string) {.closure, gcsafe.}
+    ## (a launch error reported inline). The recipe never runs over one; the
+    ## frontend's short asynchronous git reads do
+    ## (``node_certificate_host.nodeAsyncGitRunner``), sharing ``GitCall`` and
+    ## ``GitReply`` with it.
 
   ContentStateKind* = enum
     ## The states Content-Id §5 computes an id for.
@@ -616,6 +607,7 @@ const
     ("GIT_GLOB_PATHSPECS", "0"),
     ("GIT_NOGLOB_PATHSPECS", "0"),
     ("GIT_ICASE_PATHSPECS", "0"),
+    ("GIT_LITERAL_PATHSPECS", "0"),
     # Read-only commands such as `git status` opportunistically rewrite the
     # index they read. They only ever read a temporary copy here, but no
     # optional write is wanted anywhere in this recipe.
@@ -662,9 +654,8 @@ const StatDistrustTime* = 1'i64
   ## check is a file whose mtime is exactly the epoch (0), with every other
   ## compared stat field unchanged.
 
-proc gitCallOf(cwd: string; args: openArray[string]; indexFile = ""): GitCall =
-  ## The exact command ``runGit`` runs for ``args`` — written once, because
-  ## ``runResumable``'s blob reader runs the same commands outside ``runGit``.
+proc gitCallOf(cwd: string; line: GitCommandLine; indexFile = ""): GitCall =
+  ## The exact command ``runGit`` runs for ``line``.
   var env = PathspecEnvironment
   var argv = @["git"]
   if indexFile.len > 0:
@@ -673,12 +664,26 @@ proc gitCallOf(cwd: string; args: openArray[string]; indexFile = ""): GitCall =
     # a `sharedindex.*` file into the repository's git directory (and expire
     # old ones there). A temporary index is always written whole instead.
     argv.add ["-c", "core.splitIndex=false"]
-    # A filesystem monitor lets git skip the stat check entirely for entries
-    # it last reported unchanged, and a monitor that has not yet delivered an
-    # event is exactly the race `StatDistrustTime` closes. With it off, git
-    # drops the monitor's "valid" marks it read from the copy.
-    argv.add ["-c", "core.fsmonitor=false"]
-  GitCall(argv: argv & @args, cwd: cwd, env: env)
+    # The filesystem monitor is off for every call (`git_args`). Here that
+    # also matters for the answer: a monitor lets git skip the stat check
+    # entirely for entries it last reported unchanged, and one that has not yet
+    # delivered an event is exactly the race `StatDistrustTime` closes. With it
+    # off, git drops the monitor's "valid" marks it read from the copy.
+    # In a sparse checkout git CLEARS the skip-worktree mark of every entry
+    # whose file is present while it reads the index, unless
+    # `sparse.expectFilesOutsideOfPatterns` is true (git-config(1),
+    # https://git-scm.com/docs/git-config#Documentation/git-config.txt-sparseexpectFilesOutsideOfPatterns).
+    # A temporary index is only ever used to compute a content id, and a
+    # tracked file written back outside the patterns is exactly the state
+    # Content-Id §3 says has no id: `ls-files -v` must show its mark so that
+    # the recipe refuses, and every other command of the recipe (`add
+    # --update`, `write-tree`, ...) must read the same marks the detection
+    # read. Without this, `ls-files -v` shows an ordinary entry while `add
+    # --update` still leaves the file out, so the id names the indexed bytes
+    # while the tests read the file. Set here, where the argv is built, so
+    # every host runs git with it.
+    argv.add ["-c", "sparse.expectFilesOutsideOfPatterns=true"]
+  GitCall(argv: argv & line.args, cwd: cwd, env: env & line.env)
 
 proc stepOf(reply: GitReply; args: openArray[string]): GitStep =
   ## Turn every way a git command can fail into a sentence.
@@ -693,10 +698,61 @@ proc stepOf(reply: GitReply; args: openArray[string]): GitStep =
                    reply.stderr.strip())
   GitStep(ok: true, stdout: reply.stdout)
 
+proc askGit*(host: ContentIdHost; cwd: string; question: GitCommandLine): GitAnswer =
+  ## One question of `git_args.gitCommandLineOf`, asked through ``host``.
+  let reply = host.git(gitCallOf(cwd, question))
+  (code: (if reply.complete: reply.exitCode else: -1), output: reply.stdout)
+
+proc askGitVersion(host: ContentIdHost) =
+  if needsGitVersion(gckRead, []):
+    rememberGitVersion(askGit(host, "", gitVersionLine()))
+
+proc withOwnSettings(host: ContentIdHost; cwd: string):
+    tuple[host: ContentIdHost; problem: string] =
+  ## ``host`` with a directory of `git_own_settings` for the repository in
+  ## ``cwd``, which its later commands read with and write new objects into. The
+  ## caller removes ``ownDirectory``.
+  result.host = host
+  result.host.own = ownSettings(["status"])
+  while result.host.own.next.more:
+    result.host.own.told(askGit(host, cwd, result.host.own.next.line))
+  if result.host.own.problem.len > 0:
+    return (host, result.host.own.problem)
+  let made = host.makeOwnDirectory(result.host.own)
+  if made.problem.len > 0:
+    return (host, made.problem)
+  result.host.ownDirectory = made.directory
+
+proc readGit*(host: ContentIdHost; cwd: string; args: openArray[string];
+              env: seq[(string, string)] = @[]): GitReply =
+  ## One read through ``host``. A call that is not to be made is a reply that
+  ## says why.
+  askGitVersion(host)
+  var line: GitCommandLine
+  var directory = ""
+  defer: host.removeDir(directory)
+  if comparesFiles(gckRead, args) and gitRefusal().len == 0:
+    let own = withOwnSettings(host, cwd)
+    if own.problem.len > 0:
+      return GitReply(exitCode: 1, stderr: own.problem, complete: true)
+    directory = own.host.ownDirectory
+    line = ownCommandLine(own.host.own, directory, args)
+  else:
+    line = gitCommandLineFor(gckRead, args)
+  if not line.ok:
+    return GitReply(exitCode: 1, stderr: line.problem, complete: true)
+  host.git(GitCall(argv: @["git"] & line.args, cwd: cwd, env: env & line.env))
+
 proc runGit(host: ContentIdHost; cwd: string; args: openArray[string];
             indexFile = ""): GitStep =
   ## Run one git command and turn every way it can fail into a sentence.
-  stepOf(host.git(gitCallOf(cwd, args, indexFile)), args)
+  askGitVersion(host)
+  let line = if host.ownDirectory.len > 0:
+               ownCommandLine(host.own, host.ownDirectory, args)
+             else: gitCommandLineFor(gckRead, args)
+  if not line.ok:
+    return GitStep(failure: "`git " & args.join(" ") & "` was not run: " & line.problem)
+  stepOf(host.git(gitCallOf(cwd, line, indexFile)), args)
 
 proc blobReadArgs(objectId: string): seq[string] =
   ## The command that reads one blob's content for ``manifest-v1-sha256``.
@@ -708,14 +764,9 @@ proc readBlobDigests(host: ContentIdHost; toplevel: string;
   ## carries (Content-Id §4.2) — or the first read that failed.
   ##
   ## One ``git cat-file blob`` per object, and each content hashed as soon as
-  ## it is read, so no more than one blob is held at a time. A host built by
-  ## ``runResumable`` answers the whole list itself (``blobDigests``),
-  ## running the same commands; see "Driving the recipe over an asynchronous
-  ## git" for why the list is one operation there.
+  ## it is read, so no more than one blob is held at a time.
   if objectIds.len == 0:
     return BlobDigests(ok: true)
-  if not host.blobDigests.isNil:
-    return host.blobDigests(toplevel, objectIds)
   for objectId in objectIds:
     let blob = runGit(host, toplevel, blobReadArgs(objectId))
     if not blob.ok:
@@ -740,6 +791,36 @@ proc nulRecords(output: string): seq[string] =
 # Detecting the states with no content id (Content-Id §3)
 # ---------------------------------------------------------------------------
 
+proc submoduleModified(host: ContentIdHost; dir: string):
+    tuple[modified: bool; failure: string] =
+  ## Whether a tracked file of the repository checked out in ``dir`` is changed,
+  ## or one of a repository inside it: what `git status` prints as `m` in the
+  ## `<sub>` field ("tracked changes", git-status(1), "Porcelain Format Version
+  ## 2"). git would start a second git there, with that repository's settings;
+  ## here each is read like the first. Untracked files inside are not modified
+  ## content, just as at the top level they are reported separately.
+  if not host.pathExists(dir & "/.git"):
+    return
+  var outside = host
+  outside.ownDirectory = ""
+  let settings = withOwnSettings(outside, dir)
+  defer: host.removeDir(settings.host.ownDirectory)
+  if settings.problem.len > 0:
+    return (false, "the submodule in `" & dir & "`: " & settings.problem)
+  let status = runGit(settings.host, dir,
+    @["status", "--porcelain=v2", "-z", "--untracked-files=no", "--no-renames"])
+  if not status.ok:
+    return (false, status.failure)
+  if status.stdout.len > 0:
+    return (true, "")
+  let listing = runGit(settings.host, dir, @["ls-files", "-z", "-s"])
+  if not listing.ok:
+    return (false, listing.failure)
+  for record in nulRecords(listing.stdout):
+    if record.startsWith("160000 "):
+      result = submoduleModified(host, dir & "/" & record[record.find('\t') + 1 .. ^1])
+      if result.modified or result.failure.len > 0: return
+
 proc detectWorkingTreeConditions(host: ContentIdHost; toplevel, indexFile: string;
                                  scope: openArray[string]):
     tuple[ok: bool; states: seq[NoContentIdState]; failure: string] =
@@ -751,7 +832,12 @@ proc detectWorkingTreeConditions(host: ContentIdHost; toplevel, indexFile: strin
   # `ls-files -s -v` lists every index entry with its tag, mode and stage:
   # `<tag> SP <mode> SP <object> SP <stage> TAB <path>`. A lowercase tag is an
   # assume-unchanged entry, an `S`/`s` tag a skip-worktree entry, and a
-  # non-zero stage an unmerged one (git-ls-files(1), "-t" and "-v").
+  # non-zero stage an unmerged one (git-ls-files(1), "-t" and "-v"). The
+  # listing shows skip-worktree marks as the index records them only because
+  # it runs on a temporary index, for which `gitCallOf` sets
+  # `sparse.expectFilesOutsideOfPatterns`; without it git clears the mark of
+  # a present file in a sparse checkout while reading the index, before this
+  # listing could see it.
   let listing = runGit(host, toplevel,
     @["--literal-pathspecs", "ls-files", "-z", "-s", "-v", "--"] & @scope,
     indexFile)
@@ -781,41 +867,14 @@ proc detectWorkingTreeConditions(host: ContentIdHost; toplevel, indexFile: strin
       gitlinks.add path
 
   # A nested repository is identified by its checked-out commit alone, so
-  # modified content inside it is a state the id cannot describe. Only
-  # `git status` reads inside submodules; it is asked only when the scope
-  # holds a gitlink at all. `--ignore-submodules=none` overrides any
-  # configuration that would hide the answer. The `<sub>` field of a
-  # porcelain v2 record is `S<c><m><u>`, and `m` is "tracked changes"
-  # (git-status(1), "Porcelain Format Version 2"). Untracked files inside a
-  # submodule are not modified content, just as untracked files at the top
-  # level are reported separately rather than refused.
+  # modified content inside it is a state the id cannot describe.
   var modifiedSubmodules: seq[string]
-  if gitlinks.len > 0:
-    let status = runGit(host, toplevel,
-      @["--literal-pathspecs", "status", "--porcelain=v2", "-z",
-        "--untracked-files=no", "--ignore-submodules=none", "--no-renames",
-        "--"] & @scope,
-      indexFile)
-    if not status.ok:
-      return (false, @[], status.failure)
-    let records = nulRecords(status.stdout)
-    var i = 0
-    while i < records.len:
-      let record = records[i]
-      inc i
-      if record.startsWith("1 ") or record.startsWith("2 "):
-        # Type 1 has 8 space-separated fields before the path, type 2 has 9
-        # and is followed by its original path as a separate record.
-        let fixed = (if record[0] == '1': 8 else: 9)
-        let fields = record.split(' ', maxsplit = fixed)
-        if fields.len != fixed + 1:
-          return (false, @[], "`git status --porcelain=v2` printed a record " &
-                  "this recipe cannot read: " & record.escape())
-        let sub = fields[2]
-        if sub.len == 4 and sub[0] == 'S' and sub[2] == 'M':
-          modifiedSubmodules.add fields[fixed]
-        if record[0] == '2':
-          inc i
+  for path in gitlinks:
+    let inside = submoduleModified(host, toplevel & "/" & path)
+    if inside.failure.len > 0:
+      return (false, @[], inside.failure)
+    if inside.modified:
+      modifiedSubmodules.add path
 
   var states: seq[NoContentIdState]
   for (condition, paths) in [(ncUnmergedEntries, unmerged),
@@ -825,6 +884,45 @@ proc detectWorkingTreeConditions(host: ContentIdHost; toplevel, indexFile: strin
     if paths.len > 0:
       states.add NoContentIdState(condition: condition, paths: sortedUnique(paths))
   (true, states, "")
+
+proc checkedOutSubmodules(host: ContentIdHost; toplevel, indexFile: string):
+    tuple[paths: seq[string]; failure: string] =
+  ## The submodules in the index that are checked out in the folder.
+  let listing = runGit(host, toplevel, @["ls-files", "-z", "-s"], indexFile)
+  if not listing.ok:
+    return (@[], listing.failure)
+  for record in nulRecords(listing.stdout):
+    if not record.startsWith("160000 "): continue
+    let path = record[record.find('\t') + 1 .. ^1]
+    if host.pathExists(toplevel & "/" & path & "/.git"):
+      result.paths.add path
+
+proc filteredFile(host: ContentIdHost; toplevel: string):
+    tuple[path, filter, failure: string] =
+  ## A tracked file one of the repository's filters applies to, or an empty path.
+  let names = gitFilterNames(askGit(host, toplevel, gitFilterNamesLine()))
+  if not names.ok:
+    return ("", "", names.problem)
+  for name in names.names:
+    var plain = name.len > 0
+    for ch in name:
+      if ch notin {'a'..'z', 'A'..'Z', '0'..'9', '-', '_'}: plain = false
+    if plain:
+      let used = runGit(host, toplevel,
+        @["ls-files", "-z", "--", ":(top,attr:filter=" & name & ")"])
+      if not used.ok: return ("", "", used.failure)
+      let paths = nulRecords(used.stdout)
+      if paths.len > 0: return (paths[0], name, "")
+    else:
+      # A name a pathspec cannot spell: any file with some filter counts.
+      let all = runGit(host, toplevel, @["ls-files", "-z", "--", ":(top)"])
+      if not all.ok: return ("", "", all.failure)
+      let without = runGit(host, toplevel,
+        @["ls-files", "-z", "--", ":(top,attr:!filter)"])
+      if not without.ok: return ("", "", without.failure)
+      let free = nulRecords(without.stdout).toHashSet
+      for path in nulRecords(all.stdout):
+        if path notin free: return (path, name, "")
 
 proc detectUnmerged(host: ContentIdHost; toplevel, indexFile: string;
                     scope: openArray[string]):
@@ -898,9 +996,7 @@ proc manifestOfTree(host: ContentIdHost; toplevel, tree: string): ContentIdResul
     else:
       return failed("`git ls-tree -r` listed a " & kind & " entry `" & path &
                     "`, which a manifest has no record for")
-  # Every blob is read only once the whole listing is known to be readable,
-  # and as ONE list: under `runResumable` that is one journaled operation
-  # rather than one re-run of this recipe per file.
+  # Every blob is read only once the whole listing is known to be readable.
   let read = readBlobDigests(host, toplevel, blobs)
   if not read.ok:
     return failed(read.failure)
@@ -958,6 +1054,10 @@ proc computeContentId*(host: ContentIdHost; repository: string;
     if problem.len > 0:
       return failed(problem)
 
+  askGitVersion(host)
+  if gitRefusal().len > 0:
+    return cannotCompute(algorithm, gitRefusal())
+
   let top = runGit(host, repository, @["rev-parse", "--show-toplevel"])
   if not top.ok:
     return failed("`" & repository & "` is not inside a git working tree: " &
@@ -984,11 +1084,18 @@ proc computeContentId*(host: ContentIdHost; repository: string;
   if not scratch.ok:
     return failed("could not create a temporary directory for the " &
                   "computation's index: " & scratch.error)
+  # What names a revision or the index is asked of the repository itself;
+  # everything after it is computed with settings of CodeTracer's own.
+  let plainHost = host
+  let settings = withOwnSettings(host, toplevel)
   try:
+    if settings.problem.len > 0:
+      return failed(settings.problem)
+    let host = settings.host
     var tree: string
     case state.kind
     of cskCommit:
-      let resolved = runGit(host, toplevel,
+      let resolved = runGit(plainHost, toplevel,
         @["rev-parse", "--verify", "--quiet", state.revision & "^{tree}"])
       if not resolved.ok:
         return failed("`" & state.revision & "` does not name a commit or " &
@@ -998,7 +1105,7 @@ proc computeContentId*(host: ContentIdHost; repository: string;
       # `--git-path index` honours GIT_INDEX_FILE, so "what is tracked" is
       # the index git itself would use here — the one being committed, when
       # this runs inside a commit's hook.
-      let indexPath = runGit(host, toplevel,
+      let indexPath = runGit(plainHost, toplevel,
         @["rev-parse", "--path-format=absolute", "--git-path", "index"])
       if not indexPath.ok:
         return failed(indexPath.failure)
@@ -1035,13 +1142,44 @@ proc computeContentId*(host: ContentIdHost; repository: string;
         if not aged.ok:
           return failed("could not set the temporary index's modification " &
                         "time: " & aged.error)
+        # CodeTracer runs no filter (`git_args`), and a commit does. Where one
+        # applies, the id would name other bytes than the commit records.
+        let filtered = filteredFile(host, toplevel)
+        if filtered.failure.len > 0:
+          return failed(filtered.failure)
+        if filtered.path.len > 0:
+          return cannotCompute(algorithm,
+            "`" & filtered.path & "` goes through a git filter (" &
+            filtered.filter & ") when it is committed, which CodeTracer does " &
+            "not run, so the content a commit would record is not known")
         # No pathspec: since git 2.0 `add --update` without one covers the
         # whole tree, which is what `-- :/` in §4.1 spells, and it stays so
         # under an inherited GIT_LITERAL_PATHSPECS that would make `:/` a
         # file name.
-        let update = runGit(host, toplevel, @["add", "--update"], temporaryIndex)
-        if not update.ok:
-          return failed(update.failure)
+        #
+        # A checked-out submodule is left out: git would look into it with that
+        # repository's own settings, and only its commit is recorded, which is
+        # done below as git would.
+        let links = checkedOutSubmodules(host, toplevel, temporaryIndex)
+        if links.failure.len > 0:
+          return failed(links.failure)
+        var update = @["add", "--update"]
+        if links.paths.len > 0:
+          update.add ["--", ":(top)"]
+          for path in links.paths: update.add ":(top,exclude,literal)" & path
+        let updated = runGit(host, toplevel, update, temporaryIndex)
+        if not updated.ok:
+          return failed(updated.failure)
+        for path in links.paths:
+          let commit = runGit(plainHost, toplevel & "/" & path,
+                              @["rev-parse", "--verify", "HEAD"])
+          if not commit.ok:
+            return failed(commit.failure)
+          let recorded = runGit(host, toplevel,
+            @["update-index", "--cacheinfo",
+              "160000," & singleLine(commit.stdout) & "," & path], temporaryIndex)
+          if not recorded.ok:
+            return failed(recorded.failure)
       let written = runGit(host, toplevel, @["write-tree"], temporaryIndex)
       if not written.ok:
         return failed(written.failure)
@@ -1077,387 +1215,4 @@ proc computeContentId*(host: ContentIdHost; repository: string;
     computed(treeAlgorithm, tree)
   finally:
     host.removeDir(scratch.path)
-
-# ---------------------------------------------------------------------------
-# Driving the recipe over an asynchronous git (runResumable)
-# ---------------------------------------------------------------------------
-#
-# WHY JOURNAL-AND-REPLAY, AND NOT A SECOND RECIPE. The recipe above is
-# synchronous, and it is the ONE implementation of Content-Id §4/§5 every
-# CodeTracer host drives (module header). A host that cannot wait for git —
-# the Electron renderer, whose main thread is the UI — could have been given a
-# continuation-passing copy of it, and the two would then have to agree
-# forever about every git argument, every parse and every refusal: the
-# producer/verifier drift Content-Id §1 warns about, inside one binary.
-#
-# Instead the recipe is RE-RUN. Each run ("attempt") goes through a
-# synthesized synchronous ``ContentIdHost`` that journals every operation by
-# its position in the run. On a later attempt the operations already in the
-# journal are answered from it — the same git reply, the same temporary
-# directory, the same file result — without performing anything again. The
-# first git call that is NOT in the journal is launched through the
-# asynchronous runner, and the attempt is "suspended": every further
-# operation in it returns an inert failure without side effects, so the
-# recipe runs to a (meaningless) end, and its answer is discarded. When the
-# reply arrives it is appended to the journal and the recipe is run again,
-# one step further. The attempt that completes without launching anything
-# is the answer.
-#
-# Sound because the recipe is deterministic in its host's answers: given the
-# same replies it asks the same questions in the same order. That is checked,
-# not assumed — a replayed git call whose argv, cwd or environment differs
-# from the journal's ends the computation with a failure reply naming
-# non-deterministic replay, rather than replaying a wrong answer or waiting
-# for one that will never come.
-#
-# WHAT IT COSTS, honestly. A computation that makes N journaled operations
-# runs N + 1 attempts, and attempt k replays the k - 1 answers before it, so
-# the in-process work is quadratic in N. That is acceptable only while N is a
-# handful and each answer is small, which is why the blobs of a
-# ``manifest-v1-sha256`` are ONE operation here, not one per file.
-#
-# * The tree algorithms make about eight git calls (W), and replaying them is
-#   string parsing measured in microseconds.
-# * ``manifest-v1-sha256`` reads every blob of the tree. Journaled one call at
-#   a time, as the synchronous loop issues them, attempt k would copy and the
-#   final attempt would hash the content of every file read so far: measured
-#   2026-10-22 over 400 files of 27 KB under node, 48 s of main-thread work
-#   instead of 3.6 s, with single tasks of 326 ms, growing with the tree. So
-#   ``readBlobDigests`` asks for the whole list at once (the private
-#   ``blobDigests`` hook of the attempt's host), and the driver answers it by
-#   running the SAME ``git cat-file blob`` commands one at a time, hashing each
-#   content in the task its reply arrives in and keeping only the digest. The
-#   journal then holds one entry of N digests, and the number of attempts no
-#   longer depends on the size of the tree. The longest task left is hashing
-#   the largest single file.
-#
-# Every attempt is one task between two git replies, so the work is spread
-# across the event loop, never one long block of the thread the user is
-# waiting on — the property this exists for.
-#
-# What is NOT replayed: ``removeDir``. The recipe removes its temporary
-# directory in a ``finally``, so every suspended attempt would reach it and
-# remove the directory the next attempt still needs. A removal is therefore
-# recorded and performed only by the attempt that completes without
-# suspending — exactly once, after the last git call.
-
-proc asyncContentIdHost*(files: ContentIdHost;
-                         git: AsyncContentGitRunner): AsyncContentIdHost =
-  ## An asynchronous host with ``files``' file operations and ``git`` for git
-  ## (``files.git`` is not used). One set of file-operation closures then
-  ## serves a host's synchronous and asynchronous forms alike.
-  AsyncContentIdHost(git: git, makeTempDir: files.makeTempDir,
-                     copyFile: files.copyFile,
-                     setModificationTime: files.setModificationTime,
-                     pathExists: files.pathExists, removeDir: files.removeDir)
-
-type
-  JournalKind = enum
-    jkGit, jkMakeTempDir, jkCopyFile, jkSetModificationTime, jkPathExists,
-    jkBlobDigests
-
-  JournalEntry = object
-    ## One operation a previous attempt performed, at its position in the run.
-    kind: JournalKind
-    call: GitCall
-      ## ``jkGit``: the call exactly as the recipe issued it.
-    reply: GitReply
-      ## ``jkGit``: git's answer.
-    arguments: seq[string]
-      ## A file operation's arguments, and ``jkBlobDigests``' top level and
-      ## object ids, so a replay can check it asks the same.
-    file: HostFileResult
-      ## ``jkMakeTempDir``, ``jkCopyFile``, ``jkSetModificationTime``.
-    exists: bool
-      ## ``jkPathExists``.
-    digests: BlobDigests
-      ## ``jkBlobDigests``.
-
-  ResumableAttempt = ref object
-    position: int
-      ## How many journal entries this attempt has consumed.
-    suspended: bool
-      ## This attempt launched a git call; its answer will be discarded.
-    diverged: string
-      ## Non-empty once a replayed operation did not match the journal: why.
-    removals: seq[string]
-      ## ``removeDir`` requests, performed only if the attempt completes.
-
-  ResumableRun = ref object
-    host: AsyncContentIdHost
-    journal: seq[JournalEntry]
-    waiting: bool
-      ## A launched operation — one git call, or one list of blob reads —
-      ## has not answered yet.
-    attempting: bool
-      ## An attempt is on the stack: an answer delivered now (inline, by the
-      ## runner) is journaled and picked up when the attempt returns, never
-      ## by re-entering the recipe from inside itself.
-    finished: bool
-    drive: proc() {.closure.}
-      ## Run attempts until one suspends or completes. Built by
-      ## ``runResumable``, which knows the computation's type.
-
-  BlobRead = ref object
-    ## One ``jkBlobDigests`` operation in progress: its blobs are read one
-    ## ``git cat-file`` at a time, each hashed when its reply arrives.
-    run: ResumableRun
-    toplevel: string
-    objectIds: seq[string]
-    arguments: seq[string]
-    digests: seq[string]
-    next: int
-      ## The blob being read.
-
-const
-  NotYetAnswered = "not performed: the computation is waiting for an " &
-                   "earlier git call to answer"
-  NonDeterministicReplay* = "non-deterministic replay"
-    ## Begins the reason a computation fails when a re-run asked for a
-    ## different operation than the run before it.
-
-proc describeCall(call: GitCall): string =
-  "`" & call.argv.join(" ") & "` in `" & call.cwd & "`"
-
-proc sameCall(a, b: GitCall): bool =
-  a.argv == b.argv and a.cwd == b.cwd and a.env == b.env
-
-type ReplayStep = enum
-  rsReplay      ## answer from the journal entry
-  rsDiverged    ## the journal disagrees; answer a failure
-  rsSuspended   ## not in the journal, and the attempt is suspended: inert
-  rsPerform     ## not in the journal: perform (or launch) it now
-
-proc replayStep(run: ResumableRun; attempt: ResumableAttempt;
-                kind: JournalKind; arguments: seq[string]): ReplayStep =
-  ## Decide how a non-``jkGit`` operation is answered in this attempt.
-  if attempt.diverged.len > 0:
-    return rsDiverged
-  if attempt.position < run.journal.len:
-    let entry = run.journal[attempt.position]
-    if entry.kind != kind or entry.arguments != arguments:
-      attempt.diverged = NonDeterministicReplay & ": the computation asked " &
-        "for " & $kind & " " & arguments.join(" ") & " where its previous " &
-        "run asked for " & $entry.kind & " " & entry.arguments.join(" ")
-      return rsDiverged
-    inc attempt.position
-    return rsReplay
-  if attempt.suspended:
-    return rsSuspended
-  rsPerform
-
-proc receive(run: ResumableRun; entry: JournalEntry) =
-  ## The launched operation answered: journal it and run the next attempt.
-  if run.finished or not run.waiting:
-    return
-  run.waiting = false
-  run.journal.add entry
-  if run.attempting:
-    # Delivered before the runner returned. The attempt that launched it is
-    # still running; `drive` sees `waiting == false` when it returns and runs
-    # the next attempt itself.
-    return
-  run.drive()
-
-proc launch(run: ResumableRun; call: GitCall) =
-  run.waiting = true
-  var delivered = false
-  let target = run
-  run.host.git(call, proc(reply: GitReply) {.closure, gcsafe.} =
-    # Exactly once, whatever the runner does: a node child can report both
-    # `error` and `close`, and a reply after the answer changes nothing.
-    if delivered:
-      return
-    delivered = true
-    # The continuation runs the recipe, which is not annotated gcsafe; it
-    # runs on the thread that delivered the reply, the only one this run is
-    # ever touched from (the bridge `outcome.thenOutcome` also casts).
-    {.cast(gcsafe).}:
-      target.receive(JournalEntry(kind: jkGit, call: call, reply: reply)))
-
-proc advance(read: BlobRead)
-
-proc accept(read: BlobRead; reply: GitReply): bool =
-  ## Fold the reply for blob ``read.next`` in: hash its content and keep
-  ## only the digest. True when the operation is over — a read failed (the
-  ## same sentence ``readBlobDigests``' loop gives), or this was the last.
-  let step = stepOf(reply, blobReadArgs(read.objectIds[read.next]))
-  var answer: BlobDigests
-  if not step.ok:
-    answer = BlobDigests(failure: step.failure)
-  else:
-    read.digests.add sha256Hex(step.stdout)
-    inc read.next
-    if read.next < read.objectIds.len:
-      return false
-    answer = BlobDigests(ok: true, digests: read.digests)
-  read.run.receive(JournalEntry(kind: jkBlobDigests,
-                                arguments: read.arguments, digests: answer))
-  true
-
-proc request(read: BlobRead): tuple[inline: bool; reply: GitReply] =
-  ## Launch the read of blob ``read.next``. A proc of its own so that each
-  ## call's flags live in an environment of their own: a Nim closure made in
-  ## a loop body shares ONE environment across iterations
-  ## (https://nim-lang.org/docs/manual.html#closures-creating-closures-in-loops).
-  ## A reply delivered before the runner returns is handed back to
-  ## ``advance``'s loop rather than handled here, so a runner that answers
-  ## every call inline cannot grow the stack with the number of files.
-  var returned = false
-  var inline = false
-  var inlineReply: GitReply
-  var delivered = false
-  read.run.host.git(gitCallOf(read.toplevel, blobReadArgs(read.objectIds[read.next])),
-    proc(reply: GitReply) {.closure, gcsafe.} =
-      if delivered:
-        return
-      delivered = true
-      if not returned:
-        inline = true
-        inlineReply = reply
-        return
-      {.cast(gcsafe).}:
-        if not read.accept(reply):
-          read.advance())
-  returned = true
-  (inline, inlineReply)
-
-proc advance(read: BlobRead) =
-  ## Read blobs from ``read.next`` on until one answers later or the
-  ## operation is over.
-  while true:
-    let (inline, reply) = read.request()
-    if not inline or read.accept(reply):
-      return
-
-proc readBlobs(run: ResumableRun; toplevel: string; objectIds: seq[string];
-               arguments: seq[string]) =
-  ## Launch one ``jkBlobDigests`` operation (``objectIds`` is not empty:
-  ## ``readBlobDigests`` answers an empty list itself).
-  run.waiting = true
-  BlobRead(run: run, toplevel: toplevel, objectIds: objectIds,
-           arguments: arguments).advance()
-
-proc attemptHost(run: ResumableRun; attempt: ResumableAttempt): ContentIdHost =
-  ## The synchronous host one attempt of the recipe runs against.
-  ContentIdHost(
-    git: proc(call: GitCall): GitReply {.closure, gcsafe.} =
-      if attempt.diverged.len > 0:
-        return GitReply(exitCode: -1, stderr: attempt.diverged, complete: true)
-      if attempt.position < run.journal.len:
-        let entry = run.journal[attempt.position]
-        if entry.kind != jkGit or not sameCall(entry.call, call):
-          attempt.diverged = NonDeterministicReplay & ": the computation ran " &
-            describeCall(call) & " where its previous run " &
-            (if entry.kind == jkGit: "ran " & describeCall(entry.call)
-             else: "performed " & $entry.kind)
-          return GitReply(exitCode: -1, stderr: attempt.diverged, complete: true)
-        inc attempt.position
-        return entry.reply
-      if not attempt.suspended:
-        # The first git call this run has no answer for: ask for it, and
-        # let the rest of this attempt run out inertly.
-        attempt.suspended = true
-        {.cast(gcsafe).}:
-          run.launch(call)
-      GitReply(exitCode: -1, stderr: NotYetAnswered, complete: true),
-    makeTempDir: proc(): HostFileResult {.closure, gcsafe.} =
-      case replayStep(run, attempt, jkMakeTempDir, @[])
-      of rsReplay: run.journal[attempt.position - 1].file
-      of rsDiverged: HostFileResult(error: attempt.diverged)
-      of rsSuspended: HostFileResult(error: NotYetAnswered)
-      of rsPerform:
-        let made = run.host.makeTempDir()
-        run.journal.add JournalEntry(kind: jkMakeTempDir, file: made)
-        inc attempt.position
-        made,
-    copyFile: proc(source, destination: string): HostFileResult {.closure, gcsafe.} =
-      let arguments = @[source, destination]
-      case replayStep(run, attempt, jkCopyFile, arguments)
-      of rsReplay: run.journal[attempt.position - 1].file
-      of rsDiverged: HostFileResult(error: attempt.diverged)
-      of rsSuspended: HostFileResult(error: NotYetAnswered)
-      of rsPerform:
-        let copied = run.host.copyFile(source, destination)
-        run.journal.add JournalEntry(kind: jkCopyFile, arguments: arguments,
-                                     file: copied)
-        inc attempt.position
-        copied,
-    setModificationTime: proc(path: string; unixSeconds: int64): HostFileResult
-                             {.closure, gcsafe.} =
-      let arguments = @[path, $unixSeconds]
-      case replayStep(run, attempt, jkSetModificationTime, arguments)
-      of rsReplay: run.journal[attempt.position - 1].file
-      of rsDiverged: HostFileResult(error: attempt.diverged)
-      of rsSuspended: HostFileResult(error: NotYetAnswered)
-      of rsPerform:
-        let aged = run.host.setModificationTime(path, unixSeconds)
-        run.journal.add JournalEntry(kind: jkSetModificationTime,
-                                     arguments: arguments, file: aged)
-        inc attempt.position
-        aged,
-    pathExists: proc(path: string): bool {.closure, gcsafe.} =
-      case replayStep(run, attempt, jkPathExists, @[path])
-      of rsReplay: run.journal[attempt.position - 1].exists
-      of rsDiverged, rsSuspended: false
-      of rsPerform:
-        let exists = run.host.pathExists(path)
-        run.journal.add JournalEntry(kind: jkPathExists, arguments: @[path],
-                                     exists: exists)
-        inc attempt.position
-        exists,
-    removeDir: proc(path: string) {.closure, gcsafe.} =
-      # Deferred to the end of the attempt, and dropped if it suspended: see
-      # the section header.
-      attempt.removals.add(path),
-    blobDigests: proc(toplevel: string; objectIds: seq[string]): BlobDigests
-                     {.closure, gcsafe.} =
-      # The whole list is ONE journaled operation: see the section header,
-      # "WHAT IT COSTS".
-      let arguments = @[toplevel] & objectIds
-      case replayStep(run, attempt, jkBlobDigests, arguments)
-      of rsReplay: run.journal[attempt.position - 1].digests
-      of rsDiverged: BlobDigests(failure: attempt.diverged)
-      of rsSuspended: BlobDigests(failure: NotYetAnswered)
-      of rsPerform:
-        attempt.suspended = true
-        {.cast(gcsafe).}:
-          run.readBlobs(toplevel, objectIds, arguments)
-        BlobDigests(failure: NotYetAnswered))
-
-proc runResumable*[T](host: AsyncContentIdHost;
-                      compute: proc(host: ContentIdHost): T;
-                      done: proc(value: T)) =
-  ## Run ``compute`` — the recipe, or anything that drives it, such as the
-  ## facade's ``contentIdOver`` with its ``git --version`` probe — over an
-  ## asynchronous git, and call ``done`` with its answer exactly once.
-  ##
-  ## ``compute`` is run once per git call it makes, plus once (see the
-  ## section header for how and at what cost); its value is used only from
-  ## the run that needed no new git call. It must be deterministic in its
-  ## host's answers — a run that asks something different from the run before
-  ## it is answered with a failure naming ``NonDeterministicReplay`` and
-  ## finishes — and it must not raise: an exception propagates to whatever
-  ## delivered the reply, and ``done`` is then never called.
-  ##
-  ## If ``compute`` needs no git at all (an invalid scope, a refusal), or the
-  ## runner answers every call inline, ``done`` runs before this returns.
-  let run = ResumableRun(host: host)
-  run.drive = proc() =
-    while not run.finished:
-      let attempt = ResumableAttempt()
-      run.attempting = true
-      var value: T
-      try:
-        value = compute(attemptHost(run, attempt))
-      finally:
-        run.attempting = false
-      if attempt.suspended:
-        if run.waiting:
-          return          # `receive` resumes when the reply arrives
-        continue          # it arrived inline and is journaled: go on
-      run.finished = true
-      for path in attempt.removals:
-        host.removeDir(path)
-      done(value)
-  run.drive()
+    host.removeDir(settings.host.ownDirectory)

@@ -124,7 +124,14 @@ fn index_function_flow(function_id: FunctionId) -> Result<(), Box<dyn Error>> {
     todo!("index function flow for {function_id:?}");
 }
 
-pub fn index_diff(diff: Diff, trace_folder: &Path) -> Result<(), Box<dyn Error>> {
+/// Index the flow of `diff`'s lines in the recording at `trace_folder`. Its
+/// sources come from the folder's own copies (`files/`), and from the
+/// recorded paths on this host too when `host_reads` allows it.
+pub fn index_diff(
+    diff: Diff,
+    trace_folder: &Path,
+    host_reads: crate::source_access::HostSourceReads,
+) -> Result<(), Box<dyn Error>> {
     info!("index_diff");
     let db = load_and_postprocess_trace(trace_folder)?;
 
@@ -162,9 +169,17 @@ pub fn index_diff(diff: Diff, trace_folder: &Path) -> Result<(), Box<dyn Error>>
     }
 
     info!("diff_lines {diff_lines:?}");
+    let access = crate::source_access::SourceAccess {
+        host_reads,
+        files_root: Some(trace_folder.join("files")),
+        ..crate::source_access::SourceAccess::default()
+    };
+    let access = crate::source_access::SourceAccessHandle::new(access);
     let mut flow_preloader = FlowPreloader::new();
+    flow_preloader.set_source_access(access.clone());
     let reader: Arc<dyn crate::trace_reader::TraceReader> = Arc::new(InMemoryTraceReader::new(db.clone()));
     let mut replay = MaterializedReplaySession::new(Arc::clone(&reader));
+    crate::replay::ReplaySession::set_source_access(&mut replay, access);
     let flow_update =
         match flow_preloader.load_diff_flow(diff_lines, reader.as_ref(), TraceKind::Materialized, &mut replay) {
             Ok(flow_update_direct) => flow_update_direct,

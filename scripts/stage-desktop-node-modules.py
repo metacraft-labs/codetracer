@@ -21,10 +21,9 @@ of them do not resolve on a user's Mac:
 The first is an ABSOLUTE path into the build machine's Nix store.  ``repro.nim``
 staged it with ``cp -a node_modules``, and in a Nix dev shell ``node_modules`` is
 itself a symlink into the store (``nix/shells/ci-base.nix`` creates it), so
-``cp -a`` faithfully copied the LINK.  The store path exists on the build machine
-and on the ``dmg-lib-check`` runner — they are the same self-hosted
-``aarch64-darwin`` host — which is exactly why every release smoke test passed
-while the artefact was broken for everyone else.
+``cp -a`` faithfully copied the LINK.  The store path exists on the build machine,
+where the release smoke tests start the app too, which is exactly why every
+release smoke test passed while the artefact was broken for everyone else.
 
 The other six are relative and escape the bundle regardless of machine: they
 carry the ``../../../..`` that reaches the REPOSITORY root from the build tree,

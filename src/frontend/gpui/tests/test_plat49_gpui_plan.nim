@@ -38,6 +38,7 @@
 ## real recording. A missing prerequisite fails by name.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import ../../tui/tests/fixtures/fixture_provider
 import std/[json, os, osproc, streams, strtabs, strutils, tables, tempfiles,
             unittest]
@@ -99,7 +100,7 @@ proc windowPlan(ops: string; geometry: var JsonNode;
   args.add (if subject.len > 0: subject else: calc)
   let errFile = genTempPath("plat49-gpui-plan-", ".err")
   let p = startProcess("/bin/sh",
-    args = @["-c", "exec \"$0\" \"$@\" 2>" & quoteShell(errFile), bin] & args,
+    args = @["-c", gpuiRunScript("2>" & quoteShell(errFile)), bin] & args,
     env = env, options = {})
   let output = p.outputStream.readAll()
   let rc = p.waitForExit()
@@ -109,7 +110,7 @@ proc windowPlan(ops: string; geometry: var JsonNode;
   geometry = if fileExists(geomFile): parseFile(geomFile) else: newJNull()
   removeDir(state)
   if rc != 0:
-    checkpoint("codetracer-gpui exited " & $rc & ": " & err)
+    checkpoint("codetracer-gpui " & gpuiExitText(rc) & ": " & err)
     raise newException(IOError, "the window plan run failed (" & ops & ")")
   result = parseJson(output)
   # The marks' SVG files the plan names are left for its reader; drop them.
@@ -434,8 +435,7 @@ suite "PLAT-49: the GPUI window's chrome, as drawn":
                               "key:insert,key:c")
     ck replaced.nodesWith("data-ct-omnibar")[0].textOf == "ac█"
 
-suite "PLAT-49 GPUI plan: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $CHECKS
-    check expectedNoHeadingChecks > 0
-    check CHECKS == FixedAssertions + expectedNoHeadingChecks
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $CHECKS
+  check expectedNoHeadingChecks > 0
+  check CHECKS == FixedAssertions + expectedNoHeadingChecks

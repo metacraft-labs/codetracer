@@ -201,6 +201,39 @@ let CoherentFocus = coherentFocusAssignments()
   ## `canBothHold` enumerates these rather than the product it filters — the
   ## start-up cost of loading a base was that product, once per row pair.
 
+func focusMask(read: set[ContextKey]): int =
+  ## `read` as a bit per focus key, in `CoherentKeys`' order.
+  var bit = 0
+  for k in CoherentKeys:
+    if k in read: result = result or (1 shl bit)
+    inc bit
+
+var focusProjections: seq[seq[seq[(ContextKey, string)]]]
+var focusProjected: seq[bool]
+  ## `CoherentFocus` projected onto the focus keys a pair of conditions
+  ## reads, distinct assignments only, by `focusMask` of the keys read.
+
+proc projectedFocus(read: set[ContextKey]): lent seq[seq[(ContextKey, string)]] =
+  ## The coherent assignments of the focus keys `read`, each once. Two
+  ## coherent assignments that agree on `read` make the same conditions true
+  ## (a condition reads no other key), so one of them decides for both:
+  ## loading the CUA base walked 353,000 focus assignments for 205 pairs of
+  ## conditions, most of them repeats of a few projections.
+  let mask = focusMask(read)
+  if focusProjected.len == 0:
+    focusProjections.setLen(1 shl card(CoherentKeys))
+    focusProjected.setLen(1 shl card(CoherentKeys))
+  if not focusProjected[mask]:
+    var kept: seq[seq[(ContextKey, string)]] = @[]
+    for assignment in CoherentFocus:
+      var p: seq[(ContextKey, string)] = @[]
+      for (k, v) in assignment:
+        if k in read: p.add (k, v)
+      if p notin kept: kept.add p
+    focusProjections[mask] = kept
+    focusProjected[mask] = true
+  focusProjections[mask]
+
 func canBothHold*(a, b: WhenExpr): bool =
   ## Whether some assignment of the keys the two conditions read makes both
   ## true — §5.6's conflict test, **decided by enumeration over the closed
@@ -214,8 +247,11 @@ func canBothHold*(a, b: WhenExpr): bool =
   keysOf(b, keys)
   var readsFocus = false
   var free: seq[ContextKey] = @[]
+  var focus: set[ContextKey] = {}
   for k in keys:
-    if k in CoherentKeys: readsFocus = true
+    if k in CoherentKeys:
+      readsFocus = true
+      focus.incl k
     elif k notin free: free.add k
   var domains: seq[seq[string]] = @[]
   for k in free: domains.add domainOf(k)
@@ -225,7 +261,7 @@ func canBothHold*(a, b: WhenExpr): bool =
     for i, k in free: c.values[k] = domains[i][idx[i]]
     if readsFocus:
       {.cast(noSideEffect).}:
-        for assignment in CoherentFocus:
+        for assignment in projectedFocus(focus):
           for (k, v) in assignment: c.values[k] = v
           if evalWhen(a, c) and evalWhen(b, c):
             return true

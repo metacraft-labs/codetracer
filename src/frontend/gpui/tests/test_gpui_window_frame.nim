@@ -67,6 +67,7 @@
 ## return values and call `check` nowhere.
 
 import std/[algorithm, json, os, sequtils, sets, strutils, tables, unittest]
+import ../../../common/assertion_tally
 
 import ./plat37_vision
 import ../chrome
@@ -95,7 +96,90 @@ import ../replay_ops
 # RE-COUNTED 2026-09-23: 535 → 555, by the second route above — PLAT-44 added
 # two non-test files under `src/frontend/gpui/app/` (`edit_arm.nim`,
 # `gpui_keys.nim`), 2 x 10 assertions in the registry scan.
-const ExpectedAssertions = 795
+# RE-COUNTED 2026-11-21: 993 → 1002, by the second route above -- CTF-P2c
+# step 3 added one non-test file under `src/frontend/gpui/agent_harbor/`
+# (`ah_suggested_actions.nim`), 1 x 9 assertions in the registry scan.
+# RE-COUNTED 2026-11-21: 1002 → 1020, by the same route -- CTF-P2c step 4
+# added two non-test files under `src/frontend/gpui/agent_harbor/`
+# (`ah_control_center.nim`, `ah_gaze_mark.nim`), 2 x 9 assertions.
+# RE-COUNTED 2026-11-22: 1020 + 9 (CTF-P1d's `ah_pie.nim`) = 1029 at the
+# merge with agents, and 1029 → 1038 by the same route for the non-test GPUI
+# file agents added after it (`host/gpui_plugins.nim`, `467102fb2`), 1 x 9
+# assertions in the registry scan.
+# RE-COUNTED 2026-11-22: 1038 → 1047, by the same route -- `010bf78b2`
+# ("perf(gpui): a step writes only the elements it moved") added one non-test
+# file under `src/frontend/gpui/` (`element_reuse.nim`) and did not move this
+# pin, 1 x 9 assertions in the registry scan. 1047 → 1056 for CTF-P2c step 5's
+# process switcher (`agent_harbor/ah_process_switcher.nim`), 1 x 9.
+# RE-COUNTED 2026-11-28: 1056 → 1065 measured (`CHECKS: 1065`, `scanned 63
+# source files`) for CTF-P1d step 8's sessions bar frame
+# (`agent_harbor/ah_sessions_bar_frame.nim`), 1 x 9 assertions in the
+# registry scan.
+# RE-COUNTED 2026-12-01: 1056 → 1074, by the same route -- CTF-M3 slice 3b's
+# GPUI window added two non-test files (`agent_harbor/ah_agent_session_tab.nim`,
+# `host/agent_harbor_window.nim`), 2 x 9 assertions in the registry scan.
+# RE-COUNTED 2026-12-04, at the merge of agents ef03225213: 1074 (agents,
+# above and below) + 18 (CTF-M3 slice 3b's two files) = 1092.
+# RE-COUNTED 2026-12-05, at the merge of agents b05d76d20 into the CTF-M7
+# inbox work: 1092 → 1119 measured (`CHECKS: 1119`), 3 x 9 for CTF-M7 4b's
+# `abs_box.nim`, `agent_harbor/ah_inbox_group.nim` and
+# `agent_harbor/ah_inbox_popover.nim`.
+# RE-COUNTED 2026-12-08: 1119 → 1137 measured (`CHECKS: 1137`, `scanned 71
+# source files`) at codetracer `23ba4399a`, 2 x 9 for CTF-M13's GPUI session
+# composer (`agent_harbor/ah_session_composer.nim`,
+# `host/agent_harbor_session_composers.nim`).
+const ExpectedAssertions = 1137
+  ## 2026-12-03 (the merge of the sessions bar frame and the Agent Harbor
+  ## views' tooltips): 1065 -> 1074. Each side added one scanned source file
+  ## (`agent_harbor/ah_sessions_bar_frame.nim`, `agent_harbor/ah_hover_label.nim`);
+  ## the merged tree scans both, at 1 + 8 = 9 per file.
+  ## 2026-11-28 (the Agent Harbor views' tooltips): 1056 -> 1065. One more
+  ## scanned source file, `agent_harbor/ah_hover_label.nim`, at 1 + 8 = 9 per
+  ## file.
+  ## 2026-11-21 (the merge of CTF-P2c step 4 and the progress pie): 1002 ->
+  ## 1029. Step 4 added two scanned source files (1020) and the pie one
+  ## (1011); the merged tree scans all three, at 1 + 8 = 9 per file.
+  ## 2026-11-21 (the progress pie): 1002 -> 1011. One more scanned source
+  ## file, `agent_harbor/ah_pie.nim`, at 1 + 8 = 9 per file.
+  ## 2026-11-20 (the merge of the two entries below): 984 -> 993. Both
+  ## added one scanned source file, so the merged tree scans both, at
+  ## 1 + 8 = 9 per file.
+  ## 2026-11-20 (the Agent Harbor omnibox result commands): 975 -> 984. One
+  ## more scanned source file, `agent_harbor/ah_results.nim`, at 1 + 8 = 9
+  ## per file.
+  ## 2026-11-20 (the hover label moved into a module of its own): 975 -> 984.
+  ## One more scanned source file, `hover_label.nim`, at 1 + 8 = 9 per file.
+  ## 2026-11-19 (the Agent Harbor omnibox composer): 966 -> 975. One more
+  ## scanned source file, `agent_harbor/ah_composer.nim`, at 1 + 8 = 9 per
+  ## file.
+  ## 2026-11-18 (the Changes panel and the Inbox in GPUI): 930 -> 966. Four
+  ## more scanned source files, at 1 + 8 = 9 per file: `agent_harbor/
+  ## ah_changes_inbox_parts.nim`, `ah_changes_panel.nim`, `ah_inbox_panel.nim`
+  ## and `ah_changes_inbox_stories.nim`.
+  ## 2026-11-16 (the Agent Harbor session activity timeline): 921 -> 930. One
+  ## more scanned source file, `agent_harbor/ah_session_activity.nim`, at
+  ## 1 + 8 = 9 per file.
+  ## 2026-11-14 (the Agent Harbor playback stories): 903 -> 921. Two more
+  ## scanned source files, at 1 + 8 = 9 per file: `agent_harbor/
+  ## ah_playback_bar.nim` (the GPUI story host's playback bar), and
+  ## `host/trace_nimcache.nim` (generated C from a trace's nimcache,
+  ## `13835eca3`), whose re-count was owed.
+  ## 2026-11-09 (re-count owed by two earlier changes): 885 -> 903. Two more
+  ## scanned source files, `visual_replay_leaf.nim` (Visual Replay in the
+  ## GPUI window, `cc03748d1`) and `window_pointer.nim` (the pointer's shape,
+  ## `d8e437ee5`), at 1 + 8 = 9 per file. Neither change moved this count.
+  ## 2026-11-07 (the Agent Harbor story window): 876 -> 885. One more scanned
+  ## source file, `agent_harbor/ah_story_window.nim`, at 1 + 8 = 9 per file.
+  ## 2026-11-07 (the Agent Harbor views): 822 -> 876. Six more scanned source
+  ## files under `agent_harbor/` (`ah_theme`, `ah_session_views`,
+  ## `ah_initiative_tab_bar`, `ah_initiative_panels`, `ah_fleet_panel`,
+  ## `ah_stories`), at 1 + 8 = 9 per file.
+  ## 2026-11-05 (the native Shell pane): 813 -> 822. One more scanned source
+  ## file, `shell_leaf.nim`, at 1 + 8 = 9 per file.
+  ## 2026-11-04 (the native Constraints pane): 804 -> 813. One more scanned
+  ## source file, `constraints_leaf.nim`, at 1 + 8 = 9 per file.
+  ## 2026-11-03 (the native Verification pane): 795 -> 804. One more
+  ## scanned source file, `verification_leaf.nim`, at 1 + 8 = 9 per file.
   ## 2026-10-29 (the native Low Level Code pane): 786 -> 795. One more
   ## scanned source file, `low_level_code_leaf.nim`, at 1 + 8 = 9 per file.
   ## 2026-10-28 (the native Requests pane): 777 -> 786. One more scanned
@@ -1577,7 +1661,6 @@ suite "PLAT-37: the front-end reaches the window through gpui_launch":
     ck nimIdentKey("destroy") notin identifierKeys("  gpui_destroy_element(n)")
     ck nimIdentKey("destroy") in identifierKeys("  win.destroy()")
 
-suite "PLAT-37: the assertion count":
-  test "every case ran":
-    echo "CHECKS: ", countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every case ran":
+  echo "CHECKS: ", countedAssertions
+  check countedAssertions == ExpectedAssertions

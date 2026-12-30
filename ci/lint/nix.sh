@@ -30,7 +30,11 @@ flake_check() {
 	fi
 	# The `+` expansion keeps an empty array from tripping `set -u` on the
 	# older bashes this script still has to run under.
-	NIXPKGS_ALLOW_UNFREE=1 nix flake check --impure \
+	# `.?submodules=1`, as every package build is: the packages read their
+	# submodule libraries (libs/tree-sitter-*), and without it the evaluation
+	# stopped on "path '.../libs/tree-sitter-aiken' does not exist" (lint-nix,
+	# run 44269676398).
+	NIXPKGS_ALLOW_UNFREE=1 nix flake check '.?submodules=1' --impure \
 		${override_args[@]+"${override_args[@]}"}
 }
 
@@ -40,9 +44,44 @@ lint_step "backend-manager sandbox package inputs" \
 	nix build --impure --no-link --max-jobs 2 --cores 2 \
 	--expr 'import ./ci/test/backend-manager-package-inputs.nix { }'
 
+# db-backend builds from an explicit file set (nix/packages/default.nix): it
+# must hold every path dependency its manifests reach, and a commit outside it
+# must leave its derivation (and so its cached output) unchanged.
+lint_step "db-backend package inputs" \
+	nix build --impure --no-link --max-jobs 2 --cores 2 \
+	--expr 'import ./ci/test/db-backend-package-inputs.nix { }'
+# The other packages build from an explicit list that leaves out src/tests/,
+# ci/, docs/ and .github/: it must hold every file their modules embed.
+lint_step "the packages' source holds every file their modules embed" \
+	nix build --impure --no-link --max-jobs 2 --cores 2 \
+	--expr 'import ./ci/test/package-src-completeness.nix { }'
+lint_step "a commit outside a package's inputs leaves its derivation alone" \
+	bash ci/test/package-src-invariance-test.sh
+
+# Every flake package is built by a CI job, built as an input of one, or a
+# named exception, so a change that breaks one fails a job rather than going
+# unnoticed (#codetracer-tui did).
+lint_step "every flake package is built by a CI job or excepted" \
+	bash ci/test/flake-packages-built-test.sh
+
+# The dev shells copy tree-sitter-nim's parser from the tree-sitter-nim-parser
+# package instead of generating it per checkout: it must be what `tree-sitter
+# generate` writes for the pinned grammar, and copied only for that grammar.
+lint_step "the prebuilt tree-sitter-nim parser is what the grammar generates" \
+	bash ci/test/tree-sitter-nim-parser-test.sh
+
+# The contract compilers are most of what a machine without our cache
+# builds for a dev shell, so only the lanes that use them enter a shell with them.
+lint_step "the contract compilers are in the full dev shell only" \
+	bash ci/test/dev-shell-contract-compilers-test.sh
+
 # Requires the host's Nix daemon and real local bare repositories, so this
 # belongs to the Nix lane rather than the lightweight shell-only lint lane.
 lint_step "Nix Git hooks in fresh worktrees" bash ci/test/nix-git-hooks-test.sh
+lint_step "concurrent dev-shell entries install one set of Git checks" \
+	bash ci/test/nix-git-hooks-concurrent-entry-test.sh
+lint_step "nix develop .#pre-commit leaves the Reprobuild hook dispatchers alone" \
+	bash ci/test/pre-commit-shell-keeps-dispatchers-test.sh
 
 lint_step "nix flake check" flake_check
 

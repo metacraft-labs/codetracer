@@ -72,6 +72,35 @@ when defined(js):
     ## bootstrapped; the caller is expected to tolerate the nil.
     sharedOriginChainVM
 
+  # ---------------------------------------------------------------------------
+  # The chain's marks in the code editor (spec §8.1: "Origin decorations only
+  # appear while a chain is active in the right-hand panel; dismissing the
+  # chain clears them", #1030). ``ui/state.nim`` says when the Value origin
+  # pane shows a chain; ``ui/editor.nim`` draws its hop marks only then and
+  # installs the redraw of every open editor that runs when that changes.
+  # ---------------------------------------------------------------------------
+
+  var originHopMarksShown = false
+  var originHopMarksRestyle: proc()
+
+  proc originHopMarksVisible*(): bool =
+    ## Whether the code editor shows the chain's hop marks now: only while the
+    ## Value origin pane shows a chain.
+    originHopMarksShown
+
+  proc setOriginHopMarksRestyle*(restyle: proc()) =
+    ## The editor's redraw of its open editors' line marks.
+    originHopMarksRestyle = restyle
+
+  proc setOriginHopMarksVisible*(shown: bool) =
+    ## The pane started or stopped showing a chain: the editors redraw, so
+    ## its marks appear or go.
+    if shown == originHopMarksShown:
+      return
+    originHopMarksShown = shown
+    if not originHopMarksRestyle.isNil:
+      originHopMarksRestyle()
+
   proc flushPlaceholdersNow*() =
     ## Cancel any pending throttle timer and dispatch the
     ## ``ct/originSummary`` batch immediately.  Used by the

@@ -33,6 +33,7 @@
 ## VCS pane needs none), as `test_plat50_shell.nim` drives them.
 
 import std/[os, osproc, strutils, tempfiles, unittest]
+import ../../../common/assertion_tally
 
 import ../app/runtime
 import ../app/tui_app
@@ -44,7 +45,8 @@ import ../app/theme/capabilities
 import ../host/vcs_source
 import viewport
 import viewmodels/vcs_vm
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
@@ -143,7 +145,7 @@ suite "the terminal's VCS history reads what its list shows":
     checkpoint("VCS pane: " & $a)
     # The fixture is what the case says: a list taller than the fallback.
     ck a.height + LeadRows > VcsHistoryUnmeasured
-    let vcs = newVcsSource(repo)
+    let vcs = newVcsSource(repo, background = false)
     defer: vcs.close()
     vcs.refresh(rt)
     checkpoint("commits read: " & $rt.app.vcs.commits.len)
@@ -164,7 +166,7 @@ suite "the terminal's VCS history reads what its list shows":
     checkpoint("VCS pane: " & $a)
     ck a.height > 0
     ck a.height + LeadRows < VcsHistoryUnmeasured
-    let vcs = newVcsSource(repo)
+    let vcs = newVcsSource(repo, background = false)
     defer: vcs.close()
     vcs.refresh(rt)
     checkpoint("commits read: " & $rt.app.vcs.commits.len)
@@ -177,7 +179,7 @@ suite "the terminal's VCS history reads what its list shows":
     defer: removeDir(repo.parentDir)
     let rt = newRuntime(200, 30)
     ck rt.showVcsTab()
-    let vcs = newVcsSource(repo)
+    let vcs = newVcsSource(repo, background = false)
     defer: vcs.close()
     vcs.refresh(rt)
     let before = rt.app.vcs.commits.len
@@ -211,7 +213,7 @@ suite "the terminal's VCS history reads what its list shows":
     defer: removeDir(repo.parentDir)
     let rt = newRuntime(200, 30)
     ck rt.showVcsTab()
-    let vcs = newVcsSource(repo)
+    let vcs = newVcsSource(repo, background = false)
     defer: vcs.close()
     vcs.refresh(rt)
     let before = rt.app.vcs.commits.len
@@ -234,7 +236,7 @@ suite "the terminal's VCS history reads what its list shows":
     defer: removeDir(repo.parentDir)
     let rt = newRuntime(200, 30)
     ck rt.showVcsTab()
-    let vcs = newVcsSource(repo)
+    let vcs = newVcsSource(repo, background = false)
     defer: vcs.close()
     vcs.refresh(rt)
     vcs.toggleCommit(rt, 0)
@@ -250,7 +252,7 @@ suite "the terminal's VCS history reads what its list shows":
     defer: removeDir(repo.parentDir)
     let rt = newRuntime(200, 30)
     ck rt.showVcsTab()
-    let vcs = newVcsSource(repo)
+    let vcs = newVcsSource(repo, background = false)
     defer: vcs.close()
     vcs.refresh(rt)
     ck rt.app.vcs.commits.len == 5
@@ -258,7 +260,6 @@ suite "the terminal's VCS history reads what its list shows":
     ck not vcs.followViewport(rt)
     ck rt.app.vcs.commits.len == 5
 
-suite "VCS history viewport: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

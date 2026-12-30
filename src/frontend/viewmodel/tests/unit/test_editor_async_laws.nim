@@ -73,6 +73,7 @@
 ##     src/frontend/viewmodel/tests/unit/test_editor_async_laws.nim
 
 import std/[algorithm, os, sequtils, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../editor/change_set
 import ../../editor/document_version
@@ -89,7 +90,14 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 1778
+const ExpectedAssertions = 2378
+  ## +2 on 2026-12-29, measured: `indent_detect.nim`
+  ## (detectIndentation) joined the editor directory, so the §35 scan covers
+  ## one more module.
+  ## +296 for a sixth producer, `pkPluginDecorations` (Extensibility-Model.md
+  ## §11.4.5). The per-producer laws and the schedule are derived from
+  ## `ProducerKindCount`, so every producer-quantified check runs once more
+  ## for it, as the fifth (`pkSemanticTokens`) moved 1784 to 2080.
   ## +2 on 2026-10-24: PLAT-70 Part C's `find_match.nim` joined the editor
   ## directory, so the §35 scan covers one more module.
   ## **+1 ON 2026-09-23: `-` on a version is asserted refused** (the case
@@ -111,7 +119,7 @@ const ExpectedAssertions = 1778
   ## AND THIS SUITE SAID SO BEFORE THAT MILESTONE'S OWN SUITES EXISTED.**
   ## §35's enumeration firing for the sixth time, from a milestone that had
   ## been green for a day. The repair is a list entry and this number.
-  ## Asserted by the last case against the runtime tally. Written LAST, from a
+  ## Asserted against the runtime tally after the last test (`whenEveryTestRan`). Written LAST, from a
   ## run, and updated deliberately in the same commit as the checks that moved
   ## it.
   ##
@@ -260,7 +268,7 @@ const
   VersionSource = staticRead("../../editor/document_version.nim")
   GeneratorSource = staticRead("../generators/async_generator.nim")
 
-const ScannedModules = ["anchor.nim", "change_set.nim", "collab_text.nim",
+const ScannedModules = ["brackets.nim", "folding.nim", "indent_detect.nim", "word_classifier.nim", "anchor.nim", "change_set.nim", "collab_text.nim",
                     "decoration.nim",
                         "document_version.nim", "editor_state.nim",
                         "find_match.nim", "history.nim",
@@ -352,7 +360,7 @@ suite "PLAT-29 — the population, before anything is quantified over it":
     counted CorpusClassCount == 9
     counted ClassDocs.len == CorpusClassCount
     counted EditShapeCount == 4
-    counted ProducerKindCount == 4
+    counted ProducerKindCount == 6   # pkSemanticTokens, pkPluginDecorations (Extensibility-Model.md §11.4.5)
     counted ReconcileOutcomeCount == 3
     counted StaleRuleCount == 2
     # The schedule's size is DERIVED from the cardinalities, never written, so
@@ -755,6 +763,10 @@ suite "PLAT-29 — the suite's own non-vacuity":
       counted LawKiller[l].len >= 15
       ids.add LawName[l]
     counted deduplicate(ids).len == LawCount
+
+  # Every law ran: the laws' own tests fill `lawChecks`, so this holds
+  # only of a run of every test.
+  whenEveryTestRan "every law ran":
     # EVERY LAW RAN. A law declared and never exercised is the shape that makes
     # a five-row table mean three.
     for l in LawId:
@@ -827,8 +839,8 @@ suite "PLAT-29 — the suite's own non-vacuity":
     counted compiles(InitialVersion.ordinal)
 
 # ===========================================================================
-suite "PLAT-29 — the tally":
+# PLAT-29 — the tally: whole-run checks, after every test
 # ===========================================================================
-  test "assertion count":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

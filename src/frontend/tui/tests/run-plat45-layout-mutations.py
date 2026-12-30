@@ -86,7 +86,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]            # .../codetracer
 
 # -- subjects ---------------------------------------------------------------
-MODEL = "src/frontend/headless_app/layout_model.nim"
+MODEL = "libs/ct-docking-layout/src/ct_docking_layout/layout_model.nim"
+CTPANES = "src/frontend/headless_app/codetracer_panes.nim"
 DESK = "src/frontend/headless_app/desktop_panes.nim"
 DEFAULT = "src/config/default_layout.json"
 GENERATED = "src/frontend/headless_app/shared_default_layout.generated.json"
@@ -225,11 +226,13 @@ ARMS = [
         C_GPUI3,
         "the Files stack's tabs reordered in the shared default: the GPUI "
         "window's dock document follows, and the pinned decision notices"),
-    Arm("S1b", MODEL,
-        "      stack([pane(paneTestResults)]),\n"
+    Arm("S1b", CTPANES,
+        # Re-aimed 2026-12-07: CodeTracer's catalogue (the shared layouts, the capability reports) moved out of the docking core into codetracer_panes.nim; same defect.
+        # Re-aimed 2026-12-28: 07ca5df4d stacked CI under TESTS; the defect still swaps the two stacks.
+        "      stack([pane(paneTestResults), pane(paneCi)]),\n"
         "      stack([pane(paneConstraints)])],\n      weight = 18.75)])",
         "      stack([pane(paneConstraints)]),\n"
-        "      stack([pane(paneTestResults)])],\n      weight = 18.75)])",
+        "      stack([pane(paneTestResults), pane(paneCi)])],\n      weight = 18.75)])",
         C_FRESH,
         "a pane moved in the authored bundled tree: the desktop's committed "
         "file is no longer what the tree generates"),
@@ -315,7 +318,8 @@ ARMS = [
         "the folded tree keeps the desktop's proportions: the source pane gets "
         "a quarter of the width whatever the fold does"),
     Arm("E2", PROFILE,
-        "      if not r.isNil and not drawsAny(tree, step.region, c):\n"
+        # Re-aimed 2026-12-07: a fold step names its region by pane id, read back as CodeTracer's pane.
+        "      if not r.isNil and not drawsAny(tree, builtinOf(step.region), c):\n"
         "        pick = i\n        break",
         "      discard",
         C_REPORTFIRST,
@@ -334,7 +338,8 @@ ARMS = [
         "a resize inside one depth keeps the old size's cell counts: the "
         "source pane falls under its minimum"),
     # --- the capability --------------------------------------------------------
-    Arm("C1", MODEL,
+    Arm("C1", CTPANES,
+        # Re-aimed 2026-12-07: CodeTracer's catalogue (the shared layouts, the capability reports) moved out of the docking core into codetracer_panes.nim; same defect.
         "  for p in allPanes(tree):\n    if not c.canDraw(p):\n"
         "      result.add ReportLeaf(",
         "  for p in allPanes(tree):\n    if not c.canDraw(p) and p != paneVcs:\n"
@@ -350,9 +355,11 @@ ARMS = [
         "the GPUI window silently omits an undrawable pane from its plan "
         "instead of drawing its report"),
     # --- the format, the table, the translation --------------------------------
-    Arm("V1", MODEL,
-        "    of 3:\n      result = migrateV3toV4(result)\n",
-        "",
+    Arm("V1", CTPANES,
+        # Re-aimed 2026-12-07: CodeTracer's versions map onto the core's shapes (no per-version step remains); the same defect is a v3 document refused by the version check.
+        "  if result > LayoutSchemaVersion or result < FirstLayoutSchemaVersion:\n",
+        "  if result > LayoutSchemaVersion or result < FirstLayoutSchemaVersion or\n"
+        "      result == 3:\n",
         C_V3,
         "the v3 -> v4 step missing from the chain: every v3 document is refused"),
     Arm("T1", DESK,
@@ -616,6 +623,7 @@ def check_control_hashes() -> bool:
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
 
 
 def main() -> int:
@@ -624,6 +632,9 @@ def main() -> int:
     refused = refuse_undeclared_arms(sys.argv[1:], globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     only = None
     for arg in sys.argv[1:]:
         if arg == "--needle-scan":
@@ -678,6 +689,7 @@ def main() -> int:
     killed = 0
     global _ACTIVE
     for arm in wanted:
+        run_log_tag(arm)
         original = read_source(arm.path)
         if original.count(arm.find) != 1:
             print(f"{arm.id:<4} HARNESS-FAILURE      needle is not unique")

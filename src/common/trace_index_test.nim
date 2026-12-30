@@ -338,3 +338,95 @@ suite "M-REC-2 — trace_index schema and UUIDv7 newID":
         echo "stderr: ", stderrStr
       check ok
       check "PASS" in stdoutStr
+
+  test "deleting a recording removes its index row and its folder, and no other recording's":
+    if helperBin.len == 0:
+      skip()
+    else:
+      let (ok, stdoutStr, stderrStr) = runHelperScenario(
+        "delete-recording", "deleterecording")
+      if not ok or "PASS" notin stdoutStr:
+        echo "stdout: ", stdoutStr
+        echo "stderr: ", stderrStr
+      check ok
+      check "PASS" in stdoutStr
+
+  test "a recording is own only as the record command marked it, in its folder":
+    if helperBin.len == 0:
+      skip()
+    else:
+      let (ok, stdoutStr, stderrStr) = runHelperScenario("own-mark", "ownmark")
+      if not ok or "PASS" notin stdoutStr:
+        echo "stdout: ", stdoutStr
+        echo "stderr: ", stderrStr
+      check ok
+      check "PASS" in stdoutStr
+
+  test "a mark table of the form without container_stamp is made again, without its marks":
+    if helperBin.len == 0:
+      skip()
+    else:
+      let home = makeTmpHome("ownmarkold")
+      defer: removeDir(home)
+      let (ok1, out1, err1) = runScenario(helperBin, "own-mark-old-table", home)
+      let (ok2, out2, err2) = runScenario(helperBin, "own-mark-old-table-check", home)
+      if not (ok1 and ok2 and "PASS" in out1 and "PASS" in out2):
+        echo "stdout: ", out1, out2
+        echo "stderr: ", err1, err2
+      check ok1 and "PASS" in out1
+      check ok2 and "PASS" in out2
+
+  test "a recording is found by the number it was registered under, the first one winning":
+    if helperBin.len == 0:
+      check false
+    else:
+      let (ok, stdoutStr, stderrStr) = runHelperScenario(
+        "record-run-key", "recordrunkey")
+      if not ok or "PASS" notin stdoutStr:
+        echo "stdout: ", stdoutStr
+        echo "stderr: ", stderrStr
+      check ok
+      check "PASS" in stdoutStr
+
+  test "a deletion killed between its commit and the folder removal leaves an orphan the next sweep removes":
+    ## The helper commits the index change and is then killed, as a crash
+    ## would stop it, before it removes the folder. A second process sweeps.
+    if helperBin.len == 0:
+      skip()
+    else:
+      let home = makeTmpHome("deleteinterrupted")
+      defer: removeDir(home)
+      var env = newStringTable(
+        when defined(windows): modeCaseInsensitive else: modeCaseSensitive)
+      for k, v in envPairs():
+        env[k] = v
+      env["CODETRACER_HOME"] = home
+      let ctLd = getEnv("CT_LD_LIBRARY_PATH")
+      if ctLd.len > 0:
+        let existing = getEnv("LD_LIBRARY_PATH")
+        env["LD_LIBRARY_PATH"] =
+          if existing.len > 0: ctLd & ":" & existing
+          else: ctLd
+      let p = startProcess(helperBin, args = @["delete-interrupted"],
+                           env = env, options = {})
+      var ids = ""
+      var committed = false
+      var line = ""
+      while p.outputStream.readLine(line):
+        if line.startsWith("IDS "):
+          ids = line[4 .. ^1]
+        elif line == "COMMITTED":
+          committed = true
+          break
+      p.kill()
+      discard p.waitForExit()
+      p.close()
+      check committed
+      putEnv("CT_TEST_RECORDING_IDS", ids)
+      defer: delEnv("CT_TEST_RECORDING_IDS")
+      let (ok, stdoutStr, stderrStr) = runScenario(helperBin, "sweep-deleted", home)
+      if not ok or "PASS" notin stdoutStr:
+        echo "stdout: ", stdoutStr
+        echo "stderr: ", stderrStr
+      check ok
+      check "PASS" in stdoutStr

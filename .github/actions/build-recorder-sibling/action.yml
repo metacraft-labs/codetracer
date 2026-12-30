@@ -1,0 +1,43 @@
+name: Build a recorder sibling
+description: >
+  Mint a new GitHub App installation token, then build one recorder sibling in
+  its own dev shell (ci/test/build-recorder-siblings.sh). A token lives an
+  hour, and the recorders together take longer than that on a cold runner, so
+  each build starts with a token of its own. The App's key goes to the mint
+  alone, never into the environment of a build.
+inputs:
+  recorder:
+    description: The recorder's repository, checked out beside this one.
+    required: true
+  app-id:
+    description: The GitHub App id (the CI_TOKEN_PROVIDER_APP_ID secret).
+    required: true
+  private-key:
+    description: The GitHub App private key (the CI_TOKEN_PROVIDER_PRIVATE_KEY secret).
+    required: true
+  repositories:
+    description: >
+      The private metacraft-labs repositories the new token may read
+      (refresh-github-token's `repositories`); public ones need no entry.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Refresh the GitHub token
+      uses: ./.github/actions/refresh-github-token
+      with:
+        app-id: ${{ inputs.app-id }}
+        private-key: ${{ inputs.private-key }}
+        repositories: ${{ inputs.repositories }}
+
+    - name: Build it
+      # Codetracer's shell only supplies direnv and just. The recorder's own
+      # shell is entered from inside it, so the limit goes through the
+      # environment.
+      shell: bash
+      env:
+        CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+        RECORDER: ${{ inputs.recorder }}
+      run: |
+        export NIX_CONFIG="${NIX_CONFIG:-}"$'\n''max-jobs = 3'$'\n''cores = 4'
+        nix develop .#devShells.x86_64-linux.full --command bash ci/test/build-recorder-siblings.sh "$RECORDER"

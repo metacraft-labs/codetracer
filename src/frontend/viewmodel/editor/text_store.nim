@@ -85,6 +85,41 @@ type
     line*: int
     column*: int
 
+  SharedText* = ref object
+    ## A document's bytes, by reference, NEVER WRITTEN after they are
+    ## installed. The editor state, the derived contexts and the commit hint
+    ## all hold the same one, so a keystroke copies the document once (the
+    ## edit's `apply`) instead of once per holder, and "is this the document
+    ## the last edit produced?" is a pointer comparison instead of a scan.
+    ##
+    ## PLAT-94: on the native backends a handle holds its document in either
+    ## form or both — a flat string and a rope (`editor/rope.nim`) — and
+    ## builds the missing one on first use (`text`, `ropeOf`). A handle made
+    ## from an edit of a rope-backed handle (`editedText`) has only the rope,
+    ## so the edit costs O(log n), and the flat bytes are built only if
+    ## something reads the whole text; `flatMaterialisations` counts that.
+    ## On JavaScript the flat string is the only form (the desktop's core
+    ## moves to wasm, PLAT-95), so the field keeps its name there: the
+    ## importjs patterns that read `#.text.text` depend on it.
+    flat: string
+    hasFlat: bool
+    tree: rope.Rope
+    hasTree: bool
+    flatFromBase: proc (): string {.closure.}
+        ## Set on an edit's handle whose base had flat bytes: builds this
+        ## handle's flat bytes as the edit applied to the base's (one block
+        ## copy, as fast as the edit used to be), instead of from the rope.
+        ## Cleared once used, so a handle keeps at most one base alive.
+    building: rope.RopeBuilder
+        ## The rope part-built by `buildTreeStep` (a host preparing the
+        ## document in slices); `ropeOf` finishes it rather than starting
+        ## over. Nil when no sliced build is under way.
+    lineage: int
+        ## Which document this handle is a version of: a new handle gets a
+        ## new one, an edit's handle its base's (`continueLineage`). What
+        ## the core keeps of a document is found by it (`sameDocument`),
+        ## since an edit replaces the handle the core's memo is keyed by.
+
   TextStore* = object
     ## The editor ViewModel's document storage. A value: assignment copies,
     ## and the rope's nodes are shared structurally until one side writes.
@@ -99,9 +134,159 @@ func `<`*(a, b: TextPos): bool =
 func `<=`*(a, b: TextPos): bool =
   not (b < a)
 
+var flatMaterialisations* = 0
+  ## How many times a handle built its flat string from its rope: a whole-
+  ## document copy. PLAT-94's keystroke budget is zero of them per key.
+
+when defined(js):
+  # On JavaScript a string is an array the backend copies into anything it
+  # constructs or returns, so the handle is built as a literal over the
+  # caller's array and the flat text is read through `ctSharedFlat`, which
+  # builds it once (from the edit's base or the rope) and returns the array
+  # itself. The literal carries an empty rope; `ropeOf` builds the real one.
+  {.emit: """
+var ctLineages = 0;
+function ctNextLineage() { return ++ctLineages; }
+""".}
+  func sharedText*(text: sink string): SharedText {.importjs:
+    "({flat: #, hasFlat: true, tree: {root: null}, hasTree: false, flatFromBase: null, building: null, lineage: ctNextLineage()})".}
+
+  proc materialiseShared(s: SharedText) {.exportc: "ctMaterialiseShared".} =
+    var built: string
+    if s.flatFromBase != nil:
+      built = s.flatFromBase()
+      s.flatFromBase = nil
+    else:
+      built = rope.text(s.tree)
+    {.emit: "`s`.flat = `built`; `s`.hasFlat = true;".}
+    inc flatMaterialisations
+
+  {.emit: """
+function ctSharedFlat(s) {
+  if (s === null || s === undefined) return [];
+  if (!s.hasFlat) ctMaterialiseShared(s);
+  return s.flat;
+}
+function ctEnsureShared(s) {
+  if (s === null || s === undefined) return {flat: [], hasFlat: true};
+  if (!s.hasFlat) ctMaterialiseShared(s);
+  return s;
+}
+""".}
+
+  func ensuredFlat*(s: SharedText): SharedText {.importjs: "ctEnsureShared(#)".}
+    ## `s` with its flat bytes built. For `text` only.
+
+  template text*(s: SharedText): string =
+    ## The whole document as one string: the handle's own array, built from
+    ## the rope the first time a rope-only handle is asked. A FIELD, not a
+    ## call's result: reading it (`len`, an index, an argument) shares the
+    ## array, and binding it (`var t = st.doc`, `let`, a `result`) copies it,
+    ## as a string's value semantics say. A call's result would be bound
+    ## as is, and a caller's `t.add` would then edit the document.
+    ensuredFlat(s).flat
+else:
+  var lineages = 0
+  func sharedText*(text: sink string): SharedText =
+    ## A new handle over `text`, which is taken, not copied.
+    {.cast(noSideEffect).}:
+      inc lineages
+      result = SharedText(flat: text, hasFlat: true, lineage: lineages)
+
+when not defined(js):
+  func text*(s: SharedText): lent string =
+    ## The whole document as one string. Built from the rope the first time
+    ## a rope-only handle is asked (a whole-document copy, counted); every
+    ## later read is the same bytes.
+    if not s.hasFlat:
+      {.cast(noSideEffect).}:
+        if s.flatFromBase != nil:
+          s.flat = s.flatFromBase()
+          s.flatFromBase = nil
+        else:
+          s.flat = rope.text(s.tree)
+        s.hasFlat = true
+        inc flatMaterialisations
+        when defined(probeMat): writeStackTrace()
+    s.flat
+
+when true:
+  func ropeOf*(s: SharedText): rope.Rope =
+    ## The document as a rope, built from the flat string on first use (once
+    ## per document opened; an edit hands its rope on, see `editedText`).
+    if not s.hasTree:
+      {.cast(noSideEffect).}:
+        if s.building != nil:
+          s.tree = rope.finish(s.building, s.flat)
+          s.building = nil
+        else:
+          s.tree = rope.initRope(s.flat)
+        s.hasTree = true
+    s.tree
+
+  proc buildTreeStep*(s: SharedText; budget: int): bool =
+    ## Build the handle's rope by about `budget` bytes more (`ropeOf` in
+    ## slices), resuming where the last step stopped. True once the rope
+    ## exists. A handle is never written, so the bytes a step resumes over
+    ## are the ones the earlier steps cut.
+    if s.hasTree: return true
+    if s.building == nil: s.building = rope.newRopeBuilder()
+    if rope.buildStep(s.building, s.flat, budget):
+      s.tree = rope.finish(s.building, s.flat)
+      s.building = nil
+      s.hasTree = true
+    s.hasTree
+
+  func hasFlatText*(s: SharedText): bool = s.hasFlat
+    ## Whether `text` is free: the flat bytes exist.
+
+  func textLen*(s: SharedText): int =
+    ## The document's byte length, from whichever form the handle holds.
+    if s.hasFlat: s.flat.len else: rope.len(s.tree)
+
+  proc sliceText*(s: SharedText; a, b: int): string =
+    ## Bytes `a ..< b` of the document, from whichever form the handle holds:
+    ## a caret's line read from a rope-only handle without building the flat
+    ## text (PLAT-94).
+    if s.hasFlat: s.flat[a ..< b] else: rope.sliceBytes(s.tree, a, b)
+
+  proc byteOf*(s: SharedText; i: int): char =
+    ## The byte at `i`, from whichever form the handle holds.
+    if s.hasFlat: s.flat[i] else: char(rope.byteAt(s.tree, i))
+
+  func hasRopeText*(s: SharedText): bool = s.hasTree
+    ## Whether the rope exists (an edit can then be applied to it).
+
+  func sharedRope*(r: sink rope.Rope): SharedText =
+    ## A new handle over a rope, without the flat bytes: a new document
+    ## until `continueLineage` says otherwise.
+    result = SharedText(tree: r, hasTree: true)
+    result.lineage = sharedText("").lineage
+
+  func sharedRope*(r: sink rope.Rope;
+                   flatFromBase: proc (): string {.closure.}): SharedText =
+    ## The same, with a cheaper way to build the flat bytes if they are read.
+    result = SharedText(tree: r, hasTree: true, flatFromBase: flatFromBase)
+    result.lineage = sharedText("").lineage
+
+  func continueLineage*(edited, base: SharedText) =
+    ## `edited` is a version of `base`'s document (an edit made it).
+    {.cast(noSideEffect).}: edited.lineage = base.lineage
+
+  func sameDocument*(a, b: SharedText): bool =
+    ## Whether the two handles are versions of one document.
+    not a.isNil and not b.isNil and a.lineage == b.lineage
+
 proc toTextStore*(text: string): TextStore =
   ## Construction. Not one of the seven.
   TextStore(doc: rope.initRope(text))
+
+when true:
+  proc storeOf*(s: SharedText): TextStore =
+    ## Construction over a document handle's rope (PLAT-94): the store shares
+    ## the rope's nodes, so it costs nothing once the rope exists, and a
+    ## view's line index answers in O(log n) from it. Not one of the seven.
+    TextStore(doc: s.ropeOf)
 
 # ===========================================================================
 # PRIMITIVES — the seven. Nothing else exported above the DERIVED marker.

@@ -12,6 +12,8 @@
 ##   * a `title` that repeats the text on screen shows nothing, unless that text is
 ##     cut off;
 ##   * text cut off with an ellipsis shows its full value, with no `title` needed;
+##   * an open control (its dropdown showing) and a pressed one, until the pointer
+##     leaves it, show nothing (D-35);
 ##   * a `.custom-tooltip` child keeps its own hover rule (the debug toolbar's tests
 ##     read it there); only the keyboard reads its text from here.
 ##
@@ -25,18 +27,49 @@ when defined(js):
       if (typeof document === 'undefined' || globalThis.__ctTooltips) return;
       globalThis.__ctTooltips = true;
       var DELAY = 200, GAP = 8, EDGE = 8, CUT_DEPTH = 3;
-      // The editor shows its own hovers; a tracepoint's box inside it is ours.
-      var OWN_TOOLTIPS = '.monaco-editor, [data-ct-cell]', OURS_INSIDE = '.trace';
+      // The editor shows its own hovers; truncated or rich-tooltip table cells
+      // show `.ct-table-tooltip` via `table_overflow_dom`, whereas non-cut
+      // cells with a `title` (such as Variables pane type tooltips) use the
+      // shared `.ct-tooltip` (D-31). A tracepoint's box and value-origin
+      // button inside the editor also use `.ct-tooltip`.
+      var OWN_TOOLTIPS = '.monaco-editor, [data-ct-cut], [data-ct-rich-tooltip="1"]',
+          OURS_INSIDE = '.trace',
+          OURS_INSIDE_TOO = '.ct-origin-badge';
       var BUILT_IN = [['.jstree-ocl', 'Show or hide the folder']];
       var box = null, current = null, timer = 0;
+      // A pressed control stays quiet until the pointer leaves it (D-35).
+      var quiet = null;
 
       function isOwn(el) {
-        return !!el.closest(OWN_TOOLTIPS) && !el.closest(OURS_INSIDE);
+        return !!el.closest(OWN_TOOLTIPS) && !el.closest(OURS_INSIDE) &&
+          !el.closest(OURS_INSIDE_TOO);
       }
       function words(s) { return (s || '').replace(/\s+/g, ' ').trim(); }
       function isCut(el) {
         return el.scrollWidth > el.clientWidth &&
           getComputedStyle(el).textOverflow === 'ellipsis';
+      }
+      // An open control shows no tooltip (D-35): its menu is on screen. The
+      // dropdowns are keyboard_focus.nim's list, the one Escape closes.
+      function onScreen(el) { return !!el && el.getClientRects().length > 0; }
+      function isOpen(el) {
+        if (el.matches('[aria-expanded="true"]') &&
+            el.matches('button, [role="button"], [role="combobox"]')) return true;
+        var list = globalThis.__ctDropdowns || [];
+        for (var i = 0; i < list.length; i++) {
+          var d = list[i];
+          if (el.matches(d.open)) return true;
+          if (d.prev) {
+            if (el.nextElementSibling && el.nextElementSibling.matches(d.open) &&
+                onScreen(el.nextElementSibling)) return true;
+            continue;
+          }
+          if (!d.box) continue;
+          var owner = el.closest(d.box);
+          if (!owner || !(el.closest(d.trigger) || (d.focus && el.closest(d.focus)))) continue;
+          if (owner.matches(d.open) || onScreen(owner.querySelector(d.open))) return true;
+        }
+        return false;
       }
       function restore() {
         if (!current) return;
@@ -53,6 +86,7 @@ when defined(js):
       function leave() { hide(); restore(); current = null; }
       function place() {
         if (!current || !current.text || !current.el.isConnected) return;
+        if (current.el === quiet || isOpen(current.el)) return;
         if (!box) {
           box = document.createElement('div');
           box.className = 'ct-tooltip';
@@ -61,6 +95,12 @@ when defined(js):
           document.body.appendChild(box);
         }
         box.textContent = current.text;
+        // Code or a program's value (a Scratchpad row) is shown in the code
+        // face (D-115): its source says so with `data-ct-tooltip-code`.  The
+        // element whose text this is, not an ancestor: a button inside the
+        // row (its chevron, its ×) keeps the interface face for its own label.
+        box.classList.toggle('ct-tooltip--code',
+          current.el.hasAttribute('data-ct-tooltip-code'));
         // Measured from the corner: at its last place, near an edge, it would wrap.
         box.style.left = '0';
         box.style.top = '0';
@@ -128,13 +168,21 @@ when defined(js):
       }
 
       document.addEventListener('pointerover', function (ev) {
+        if (quiet && !quiet.contains(ev.target)) quiet = null;
+        // Still inside the control that has the tooltip (its edge to its icon
+        // or label): keep it.  Its `title` is off while it is the source, so
+        // looking again from the child found nothing and closed the tooltip
+        // before it showed (Extensions category tabs, 2026-12-27).
+        if (current && current.how === 'pointer' && current.el.contains(ev.target)) return;
         var found = sourceOf(ev.target);
         if (found && current && current.el === found.el) return;
         if (found) enter(found, 'pointer');
         else if (current) leave();
       }, { capture: true, passive: true });
       document.addEventListener('pointerout', function (ev) {
-        if (!ev.relatedTarget && current && current.how === 'pointer') leave();
+        if (ev.relatedTarget) return;
+        quiet = null;
+        if (current && current.how === 'pointer') leave();
       }, { capture: true, passive: true });
       document.addEventListener('focusin', function (ev) {
         var el = ev.target;
@@ -148,10 +196,13 @@ when defined(js):
       document.addEventListener('focusout', function () {
         if (current && current.how === 'focus') leave();
       });
-      window.addEventListener('keydown', function (ev) {
+      window.addEventListener('keydown', function (ev) { // ir1-gate: not a key: any key but Tab hides it
         if (ev.key !== 'Tab') hide();
       }, true);
-      document.addEventListener('pointerdown', hide, { capture: true, passive: true });
+      document.addEventListener('pointerdown', function (ev) {  // ir1-gate: outside press (hides a shown tooltip; a press on its own element quiets it)
+        if (current && current.el.contains(ev.target)) quiet = current.el;
+        hide();
+      }, { capture: true, passive: true });
       document.addEventListener('scroll', function (ev) {
         if (current && ev.target.contains && ev.target.contains(current.el)) hide();
       }, { capture: true, passive: true });

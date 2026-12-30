@@ -82,20 +82,20 @@ fi
 before="$(tree_state)"
 failed=0
 
-out="$(env ISONIM_SRC="${tmp}/isonim-copy/src" \
+suite_output="$(env ISONIM_SRC="${tmp}/isonim-copy/src" \
 	CT_NIM_CACHE_ROOT="${tmp}/nimcache" \
 	CT_P18_HARNESS_OUT="${tmp}/harness" \
 	"${python3_bin}" "${harness}" --only=M1 2>&1)"
 rc=$?
-printf '%s\n' "${out}" >"${tmp}/transcript.txt"
+printf '%s\n' "${suite_output}" >"${tmp}/transcript.txt"
 
 # The arm row is `M1    <grader label>   <verdict padded to 22>  <note>`.
 # `killed` followed by two or more spaces is the plain kill; `killed
 # (UNATTRIBUTED)` has one space and is a different verdict.
-row="$(printf '%s\n' "${out}" | grep -E '^M1 +plat18_marshalling_probe@native ' | head -1)"
+row="$(printf '%s\n' "${suite_output}" | grep -E '^M1 +plat18_marshalling_probe@native ' | head -1)"
 if [ -z "${row}" ]; then
 	echo "FAIL: the transcript carries no M1 arm row (harness rc ${rc})"
-	printf '%s\n' "${out}" | tail -15 | sed 's/^/      /'
+	printf '%s\n' "${suite_output}" | tail -15 | sed 's/^/      /'
 	failed=$((failed + 1))
 elif ! grep -qE '^M1 +plat18_marshalling_probe@native +killed {2,}' <<<"${row}"; then
 	echo "FAIL: M1 was not killed with ISONIM_SRC pointed at another isonim copy:"
@@ -105,7 +105,7 @@ else
 	echo "ok: M1 killed with ISONIM_SRC pointed at another isonim copy"
 fi
 
-if grep -q '^note: ISONIM_SRC overridden' <<<"${out}"; then
+if grep -q '^note: ISONIM_SRC overridden' <<<"${suite_output}"; then
 	echo "ok: the harness said it overrode the ambient ISONIM_SRC"
 else
 	echo "FAIL: the harness did not say it overrode the ambient ISONIM_SRC"
@@ -113,10 +113,10 @@ else
 fi
 
 if [ "${rc}" -eq 0 ]; then
-	echo "ok: the harness exited 0 ($(printf '%s\n' "${out}" | grep -E '^[0-9]+ arms, ' | tail -1))"
+	echo "ok: the harness exited 0 ($(printf '%s\n' "${suite_output}" | grep -E '^[0-9]+ arms, ' | tail -1))"
 else
 	echo "FAIL: the harness exited ${rc}"
-	printf '%s\n' "${out}" | tail -8 | sed 's/^/      /'
+	printf '%s\n' "${suite_output}" | tail -8 | sed 's/^/      /'
 	failed=$((failed + 1))
 fi
 

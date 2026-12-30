@@ -94,13 +94,16 @@ else
 	}
 	trap restore EXIT
 
-	out="$(bash "$SCRIPT" --force --only codetracer-native-backend 2>&1)"
+	# Not `out`: a Nix dev shell exports that name, so the whole build log would
+	# go into the environment of every command below, and none of them could start
+	# ("Argument list too long").
+	build_out="$(bash "$SCRIPT" --force --only codetracer-native-backend 2>&1)"
 	rc=$?
-	if grep -qE 'PASS +codetracer-native-backend +built target/debug/ct-native-replay' <<<"$out"; then
+	if grep -qE 'PASS +codetracer-native-backend +built target/debug/ct-native-replay' <<<"$build_out"; then
 		pass "build-siblings reports codetracer-native-backend built"
 	else
 		fail "build-siblings did not report a PASS for codetracer-native-backend (exit $rc):"
-		echo "$out" | tail -20 | sed 's/^/         /'
+		echo "$build_out" | tail -20 | sed 's/^/         /'
 	fi
 
 	if [ -x "$BIN" ]; then

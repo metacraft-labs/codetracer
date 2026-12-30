@@ -23,16 +23,13 @@
  * an open, recorded product defect and the replay worker's own log records
  * that defect's cause, the case is skipped as "not verified", naming the
  * issue (`knownDefectReport`). On a Linux x86-64 host that is the
- * macos-arm64 and windows-x86_64 fixtures: the replay worker builds its LLDB
- * target from the binary `ct-mcr debugserver` extracted, the debugserver
- * serves the trace from its static checkpoint mode (directly for the macOS
- * cooperative recording; after its cross-platform loader finds no initial
- * state for the Windows one), and the worker answers `RunToEntry` with "MCR
- * run-to-entry could not resolve an entry breakpoint"
- * (codetracer-pm/issues/2026-10-22-ct-mcr-static-checkpoint-mode-serves-a-foreign-isa-trace-as-the-host-isa.md,
- * codetracer-pm/issues/2026-10-22-ct-mcr-cross-platform-replay-ignores-a-windows-stage0-recordings-initial-state.md;
- * neither portable trace carries a line table either,
- * codetracer-pm/issues/2026-10-22-portable-export-bundles-no-dsym-or-pdb-debug-info.md).
+ * windows-x86_64 fixture: the replay worker builds its LLDB target from the
+ * binary `ct-mcr debugserver` extracted, the debugserver's cross-platform
+ * loader finds no initial state it can run to `main`, and the worker answers
+ * `RunToEntry` with "MCR run-to-entry could not resolve an entry breakpoint"
+ * (codetracer-pm/issues/2026-10-22-ct-mcr-cross-platform-replay-ignores-a-windows-stage0-recordings-initial-state.md).
+ * The macos-arm64 fixture replays: it is a cooperative recording with its
+ * entry snapshot, which the debugserver serves from the arm64 emulator.
  * Chrome only, nothing shown, any other error, or the symptom without that
  * fixture's cause in the log still fails.
  *
@@ -73,13 +70,13 @@ import { StatusBar } from "../page-objects/status_bar";
 // M49 — this used to be `path.dirname(path.resolve())`, i.e. one level
 // up from Playwright's cwd. The cwd is `src/tests/gui`, so it resolved
 // to `<repo>/src/tests`: `codetracerPrefix` became
-// `<repo>/src/tests/src/build-debug`, which does not exist, and
+// `<repo>/src/tests/src/build-debug-repro`, which does not exist, and
 // `workspaceRoot` became `<repo>/src` rather than the directory holding
 // the sibling repos. Three levels are needed, and `lib/fixtures.ts`
 // already exports the constant that does it — the same off-by-N this
 // spec family has now hit three times (see the note in
 // `lib/sibling-test-programs.ts`).
-const codetracerPrefix = path.join(codetracerInstallDir, "src", "build-debug");
+const codetracerPrefix = path.join(codetracerInstallDir, "src", "build-debug-repro");
 const ctBinaryName = process.platform === "win32" ? "ct.exe" : "ct";
 const envCodetracerPath = process.env.CODETRACER_E2E_CT_PATH ?? "";
 const codetracerPath =

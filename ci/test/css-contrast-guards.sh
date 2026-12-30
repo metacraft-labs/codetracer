@@ -8,6 +8,8 @@
 #       -- is what is there READABLE against the surface behind it
 #   tests/build/build-panel-contrast-guard.spec.ts
 #       -- is the BUILD output panel readable, on both themes, every severity
+#   tests/empty-states/empty-state-centring-guard.spec.ts
+#       -- is every empty panel's message in the middle of the panel (D-78)
 #
 # WHY A STEP OF ITS OWN, given ``ui-tests-db.sh`` already runs the whole
 # Playwright suite in this job. None of these needs Electron, a recorded trace,

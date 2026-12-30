@@ -45,12 +45,14 @@
 ## host's and is exercised on a real PTY (`real_terminal/test_plat49_panes`).
 
 import std/[options, sets, strutils, unicode, unittest]
+import ../../../common/assertion_tally
 
 import isonim_tui
 
 import headless_app/headless_app
-import headless_app/layout_interaction
-import headless_app/layout_model
+import ct_docking_layout/layout_interaction
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import headless_app/session_tabs
 import codetracer_embed
 
@@ -66,10 +68,17 @@ import ../app/views/top_bar
 import ../app/runtime
 import ../app/tui_app
 import ../app/theme/capabilities
+from ../../styles/agent_harbor_palette import inkContrast
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 214
+const ExpectedAssertions = 243
+  ## 214 -> 226 (CTF-M3): a lone Agent Harbor tab cut to a narrow bar, six
+  ## checks at each of two widths.
+  ## +16: CodeTracer's own agent tab draws its progress pie, counted per
+  ## mode and tab ground (four tab layouts with two checks each, four
+  ## counts, the words and the absent pie), and its words in the
+  ## screen-reader mode (two).
   ## +8: a note's directories give way before the file info does (the
   ## status row's yield rule measured against the note's shortest form).
   ## PLAT-51: +3, measured — the call trace's rows end in their scrollbar
@@ -469,7 +478,11 @@ suite "PLAT-49 part B review: the strip's + opens a recording in a new tab":
     ck g.rowText(0).runeSubStr(add.col, add.width) == " " & NewSessionTabGlyph & " "
     m.hoveredTabAdd = true
     ck m.tooltipText == NewSessionTabTitle
-    ck controlTooltipArea(m, lay, 200).col == add.col
+    # Under the "+", unless that would run it past the row's end: the strip
+    # is right-aligned (CTF-M3 slice 4e), so the tooltip is moved left to fit.
+    let tip = controlTooltipArea(m, lay, 200)
+    ck tip.col == min(add.col, 200 - tip.width)
+    ck tip.col + tip.width <= 200 and add.col < tip.col + tip.width
     # Without a host that can open one, no "+".
     m.canAddTab = false
     ck topBarLayout(m, 200).segmentOf(tpTabAdd).col < 0
@@ -536,10 +549,10 @@ suite "PLAT-49 part B: the call trace's rows are their semantic parts":
     let area = CellArea(col: 0, row: 0, width: 80, height: 6)
     ck paintCallTrace(g, area, m) == 4
     let text = g.rowText(3)
-    ck text.contains("evaluate #2(expression=\"2 + 3\") => 5")
+    ck text.contains("evaluate #2(expression: \"2 + 3\") → 5")
     ck text.startsWith("    " & CallToggleGlyphs[crtCollapsed])
     ck g.rowText(1).startsWith(CallToggleGlyphs[crtExpanded] & " <__main__> #0()")
-    ck g.rowText(4).contains("add #3(left=2, right=3)")
+    ck g.rowText(4).contains("add #3(left: 2, right: 3)")
     ck g.rowText(4).contains(CallToggleGlyphs[crtLeaf])
     var roles: HashSet[SemanticRole]
     for s in g.rowSpans(3): roles.incl s.style.role
@@ -660,7 +673,7 @@ suite "PLAT-49 part B: session tabs are separate items with the spec's state":
       SessionTabView(id: HeadlessSessionId(0), title: "calc", active: true,
                      label: "calc", tooltip: "calc", closable: true),
       SessionTabView(id: HeadlessSessionId(1), title: "agent", active: false,
-                     label: tabLabelOf("agent", agent),
+                     label: tabLabelOf("agent"),
                      tooltip: agentTooltipText("agent", agent),
                      closable: true, agent: agent),
       SessionTabView(id: HeadlessSessionId(2), title: "other", active: false,
@@ -689,7 +702,7 @@ suite "PLAT-49 part B: session tabs are separate items with the spec's state":
     ck surfaceAt(t2.col + 1) == srSessionTab
     ck surfaceAt(t0.col + t0.width) notin {srTabActive, srSessionTab}
     let row = g.rowText(0)
-    ck row.runeSubStr(t1.col, t1.width).contains("⟳ agent 2/5")
+    ck row.runeSubStr(t1.col, t1.width).contains(agentGlyph(m.tabs[1].agent) & " agent ")
     ck row.runeSubStr(t1.col, t1.width).contains(SessionTabCloseGlyph)
     ck lay.topBarHitAt(t1.col + t1.width - 2, m.tabs).kind == thTabClose
     ck lay.topBarHitAt(t1.col + 2, m.tabs).kind == thTab
@@ -703,7 +716,9 @@ suite "PLAT-49 part B: session tabs are separate items with the spec's state":
     m.hoveredTab = 1
     let lay = topBarLayout(m, 240)
     let a = controlTooltipArea(m, lay, 240)
-    ck a.row == 1 and a.col == lay.segmentOf(tpTab, 1).col
+    # Under the tab, moved left only as far as the row's end needs: the
+    # strip is right-aligned (CTF-M3 slice 4e).
+    ck a.row == 1 and a.col == min(lay.segmentOf(tpTab, 1).col, 240 - a.width)
     var g = newStyledGrid(240, 2)
     paintControlTooltip(g, m, lay, 240)
     ck g.rowText(1).contains("agent — agent working: Fix parser — 2/5 milestones (40%)")
@@ -723,12 +738,119 @@ suite "PLAT-49 part B: session tabs are separate items with the spec's state":
     ck tabs[0].closable and tabs[1].closable
     ck not tabs[0].agent.present
     ck tabs[1].agent.running
-    ck tabs[1].label == "fix 1/4"
+    ck tabs[1].label == "fix"
     ck tabs[1].tooltip.contains("Fix it — 1/4 milestones (25%)")
     ck app.closeTab(0)
     ck not app.tabsOf()[0].closable
 
-suite "PLAT-49 part B shell: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+suite "CodeTracer's own agent tab: the progress pie":
+
+  proc agentTabs(active: bool): TopBarModel =
+    ## Two tabs; the agent's is active or not, so its pie is drawn on each of
+    ## the two tab grounds.
+    let agent = SessionTabAgent(present: true, running: true,
+                                lifecycle: aslRunning, task: "Fix parser",
+                                completed: 2, total: 5)
+    TopBarModel(menu: newMenuVM(nativeFrontEndMenu("calc")),
+                omnibar: newOmnibarVM(), hoveredControl: -1, hoveredTab: -1,
+                tabs: @[
+      SessionTabView(id: HeadlessSessionId(0), title: "calc",
+                     active: not active, label: "calc", tooltip: "calc",
+                     closable: true),
+      SessionTabView(id: HeadlessSessionId(1), title: "agent", active: active,
+                     label: tabLabelOf("agent"),
+                     tooltip: agentTooltipText("agent", agent),
+                     closable: true, agent: agent)])
+
+  test "one pie per agent tab, in its ground's ink at 3.3:1, no n/m on the tab":
+    # Counted per mode and ground, so a run that drew no pie on a ground
+    # fails; the tab with no agent draws none.
+    var pies: array[DesignMode, array[bool, int]]
+    for mode in [dmDark, dmLight]:
+      for active in [false, true]:
+        var m = agentTabs(active)
+        m.mode = mode
+        let lay = topBarLayout(m, 240)
+        var g = newStyledGrid(240, 1)
+        paintTopBar(g, m, lay)
+        let s = lay.segmentOf(tpTab, 1)
+        let other = lay.segmentOf(tpTab, 0)
+        let glyph = agentGlyph(m.tabs[1].agent)
+        let ground = sessionTabGround(active, mode)
+        var at = 0
+        for span in g.rowSpans(0):
+          let w = cellWidthOf(span.text)
+          if at == s.col + 1 and span.text == glyph:
+            # The pie's cell: the role's ink for the tab's own ground.
+            if span.style.fg == sessionTabPieInk(m.tabs[1], mode) and
+               span.style.surface == sessionTabRole(active) and
+               inkContrast(span.style.fg, ground) >= 3.3:
+              inc pies[mode][active]
+          at += w
+        let row = g.rowText(0)
+        let words = row.runeSubStr(s.col, s.width)
+        ck not words.contains("2/5") and not words.contains("%")
+        ck not row.runeSubStr(other.col, other.width).contains(glyph)
+    for mode in [dmDark, dmLight]:
+      for active in [false, true]:
+        checkpoint $mode & " active=" & $active
+        ck pies[mode][active] == 1
+    # The pie's words: the state and the milestones, as its tooltip says.
+    let a = agentTabs(true).tabs[1].agent
+    ck pieOf(a).get.label == "working, 2 of 5 milestones, 40%"
+    ck agentGlyph(SessionTabAgent()) == ""
+
+  test "in the screen-reader mode the pie is its words, in the tab's text ink":
+    # A reader hears the state and the milestones; words are text, so they
+    # keep the tab's text role (4.5:1), not the pie's ink (3.3:1).
+    # The shell sets one profile on the bar's model and the grid
+    # (`runtime`: `model.topBar.glyphs = model.glyphs`), so the tab is laid
+    # out as wide as the words it paints.
+    var m = agentTabs(false)
+    m.glyphs.quiet = true
+    var g = newStyledGrid(240, 1)
+    g.glyphs = m.glyphs
+    paintTopBar(g, m, topBarLayout(m, 240))
+    let words = pieOf(m.tabs[1].agent).get.label
+    var inked = false
+    for span in g.rowSpans(0):
+      if span.text.contains(words) and span.style.fg.len > 0: inked = true
+    ck g.rowText(0).contains(" " & words & " agent ")
+    ck not inked
+
+suite "CTF-M3: an opened Agent Harbor session's tab in a narrow bar":
+  test "a lone session's tab with a long title is cut to the room, never dropped":
+    # The omnibar field takes its room before the tabs do; a tab whose whole
+    # title does not fit in what is left is drawn cut, with its close
+    # control, rather than not drawn at all (its body would then show with
+    # no tab to say whose it is, nor a way to close it).
+    let title = "ah claude: claude session that fixes the uploader's retries"
+    let m = TopBarModel(menu: newMenuVM(nativeFrontEndMenu("calc")),
+                        omnibar: newOmnibarVM(), hoveredControl: -1,
+                        hoveredTab: -1,
+                        tabs: @[SessionTabView(id: HeadlessSessionId(0),
+                          title: title, active: true, label: title,
+                          tooltip: "running", closable: true,
+                          agentSession: true)])
+    # The tab is on the bar's row, or, where the omnibox leaves the row no
+    # room even for a cut tab, on a row above it (CTF-M3 slice 4e); either
+    # way drawn, with its close control.
+    for width in [140, 120]:
+      let lay = topBarLayout(m, width)
+      var g = newStyledGrid(width, lay.barRow + 1)
+      paintTopBar(g, m, lay)
+      let tab = lay.segmentOf(tpTab, 0)
+      ck tab.col >= 0
+      ck tab.width >= MinCutTabCells
+      let row = g.rowText(tab.row)
+      checkpoint("width " & $width & ": tab at " & $tab.col & " x " & $tab.width &
+                 ", row: " & row)
+      ck row.runeSubStr(tab.col, tab.width).contains("ah claude")
+      ck row.runeSubStr(tab.col, tab.width).contains(SessionTabCloseGlyph)
+      ck lay.topBarHitAt(tab.col + tab.width - 2, m.tabs, tab.row).kind == thTabClose
+      # The close control ends the tab: its label does not show after it.
+      ck row.runeSubStr(tab.col + tab.width - 1, 1) == " "
+
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

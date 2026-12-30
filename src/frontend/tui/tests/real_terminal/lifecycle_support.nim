@@ -28,6 +28,7 @@ import std/[exitprocs, monotimes, os, posix, strtabs, strutils, sysrand, times]
 import term_assert
 
 import ../../testing/dual_snap
+import ./screen_tick
 import ../../../../common/replay_server_path   # the one search order
 
 const
@@ -312,6 +313,13 @@ proc waitForOpeningFrame*(sess: var TuiTestSession; cols, rows: int;
     "frame 0 never arrived within " & $timeoutMs & " ms: status row was '" &
     last & "', child alive=" & $sess.isAlive)
 
+proc stopIsDrawn*(statusRow, body: string): bool =
+  ## Whether a frame shows a replay's stop: the status line's location, the
+  ## opening note's `tick <n>`, or the editor's execution pointer in the body
+  ## (`▸`, `►` on the basic glyph tier).
+  locationTick(statusRow) >= 0 or statusRow.contains(" tick ") or
+    statusRow.startsWith("tick ") or body.contains("▸") or body.contains("►")
+
 proc settleOnDebugger*(sess: var TuiTestSession; cols, rows: int;
                        timeoutMs = 180000) =
   ## Wait for FRAME 1 — the debugger — rather than for frame 0.
@@ -327,13 +335,24 @@ proc settleOnDebugger*(sess: var TuiTestSession; cols, rows: int;
   ## also building something else — measured at 66 ms idle and tens of seconds
   ## at load 58 on the same machine. A tight timeout here would fail as "the
   ## debugger never painted" for a run that was merely queued behind a compiler.
+  ##
+  ## The status row is not enough on its own: on a terminal that gave the
+  ## session a start-up hint (Terminal-Adaptation §10.2 — e.g. a light
+  ## background under the dark theme, as the captured xterm persona's OSC 11
+  ## answer does) frame 0's status row carries the hint instead of
+  ## `opening …`. So frame 1 is also waited for by what only it draws: the
+  ## stop — the status line's location (`…:<line>#<tick>`), the opening
+  ## note's `tick <n>`, or the editor's execution pointer. (Until 2026-11-29
+  ## the top bar's session header named the trace once it was open, `trace: -`
+  ## before; the user removed that header.)
   discard sess.drainOutput(30)
   let deadline = getMonoTime() + initDuration(milliseconds = timeoutMs)
   var last = ""
   while getMonoTime() < deadline:
     discard sess.drainOutput(40)
     last = statusRowText(sess, cols, rows)
-    if last.len > 0 and not last.contains("opening "):
+    if last.len > 0 and not last.contains("opening ") and
+       stopIsDrawn(last, sess.regionText(1, 0, cols, max(1, rows - 2))):
       waitForCompleteFrame(sess, cols, rows, timeoutMs = 30000)
       return
     if not sess.isAlive:
@@ -472,3 +491,54 @@ proc replayServerPath*(): string =
   ## (codetracer-pm
   ## `issues/2026-09-29-replay-server-discovery-misses-the-repro-build-output-root.md`).
   locateReplayServer()
+
+const ReplayServerRemedy* =
+  "no replay-server found; set REPLAY_SERVER_BIN, or build one with " &
+  "`cd src/db-backend && cargo build`"
+  ## The TUI's own words for a missing engine
+  ## (`host/native_host.replayServerRemedy`), so a suite and the binary it
+  ## starts name the same command. Spelled here because importing `host/`
+  ## pulls the entrypoint's module graph into a suite that only wants a path.
+
+proc requireReplayServer*(): string =
+  ## The `replay-server` a TUI that opens a trace needs, resolved where the TUI
+  ## resolves it (`replayServerPath`), then beside the `ct` the suite records
+  ## with (`CT_BIN`): the build that produced one produced the other. Exported
+  ## as `REPLAY_SERVER_BIN`, so every TUI this process starts uses that engine.
+  ##
+  ## With none, raises at once with the TUI's remedy, the way a missing `ct`
+  ## is already reported (`fixture_provider.requireFixture`). Without this check
+  ## a worktree with no engine failed every case only as "the binary exited
+  ## before painting the debugger, exit code 2", the TUI's own message never
+  ## shown (codetracer-pm
+  ## `issues/2026-11-25-tui-terminal-suites-hide-a-missing-replay-server-behind-exit-2.md`).
+  result = replayServerPath()
+  if result.len == 0:
+    result = replayServerBeside(getEnv("CT_BIN", ""))
+  if result.len == 0:
+    raise newException(IOError, "prerequisite missing: " & ReplayServerRemedy)
+  putEnv("REPLAY_SERVER_BIN", result)
+
+proc stopTookHold*(pid: int; ceilingMs = 5_000): bool =
+  ## Whether every thread of `pid` is stopped (`T` in `/proc/<pid>/task/*/stat`)
+  ## within `ceilingMs` of a SIGSTOP. `kill` returns once the signal is sent,
+  ## not once each thread has stopped: a thread that is running, or wakes on
+  ## input first, can still act, as a plugin's SDK reader thread acknowledging
+  ## a key sent right after the `kill` does. A case about a stopped process
+  ## waits for this before it sends anything.
+  var waited = 0
+  while waited < ceilingMs:
+    var all = true
+    var any = false
+    for kind, dir in walkDir("/proc/" & $pid & "/task"):
+      any = true
+      var stat = ""
+      try: stat = readFile(dir / "stat")
+      except CatchableError: continue
+      let close = stat.rfind(')')
+      if close < 0 or close + 2 >= stat.len or stat[close + 2] != 'T':
+        all = false
+    if any and all: return true
+    os.sleep(5)
+    waited += 5
+  false

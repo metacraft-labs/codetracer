@@ -327,3 +327,51 @@ suite "a refused ct/ request reaches the user as readable text":
     let painted = notificationText(paintStatusBar())
     check painted.contains("ct/run-tracepoints")
     check painted.contains($BackendSentence)
+
+  test "a refused motion request is one the status bar must stop showing":
+    # A refused step or continue brings no move (`CtCompleteMove`), and the
+    # status bar showed its operation until a move came: "stable: reverse-next"
+    # stayed up after the replay refused reverse execution (codetracer-pm
+    # issue 2026-11-15 "Reverse Next never completes on an rr recording of a
+    # Nim program"). `middleware`'s refusal observer ends the operation for
+    # exactly the commands `isMotionCommand` names.
+    for command in ["next", "stepIn", "stepOut", "continue", "stepBack",
+                    "reverseContinue", "ct/reverseStepIn", "ct/reverseStepOut",
+                    "ct/step"]:
+      checkpoint(command)
+      check isMotionCommand(cstring(command))
+    for command in ["ct/run-tracepoints", "ct/load-locals", "ct/update-expansion",
+                    "setBreakpoints", ""]:
+      checkpoint(command)
+      check not isMotionCommand(cstring(command))
+
+  test "a superseded ct/load-flow paints nothing; other refusals still do":
+    ## The engine answers a `ct/load-flow` that a newer one of the same mode
+    ## overtook before it started with `success: false` and a message that
+    ## starts with `superseded` (`dap_server.rs::next_task_request`). That
+    ## is not a failure the user can act on: the flow of the stop they are
+    ## at is on its way. Every quick step on a slow recording produces one,
+    ## so painting it would fill the status bar during normal stepping.
+    let Superseded = cstring("superseded: a newer ct/load-flow (request 13) " &
+      "for the same flow mode arrived before this one started")
+    let dap = freshDap()
+    dap.sendCtRequest(CtLoadFlow, JsObject{})
+    dap.resolvePendingDapResponse(
+      refusalFrame(lastSeq(), cstring"ct/load-flow", Superseded))
+    check handedToObservers.len == 0
+    check notificationText(paintStatusBar()) == ""
+
+    # THE FILTER IS NARROW. Any other refusal of a flow is still a failure
+    # the user must read ...
+    let flowDap = freshDap()
+    flowDap.sendCtRequest(CtLoadFlow, JsObject{})
+    flowDap.resolvePendingDapResponse(
+      refusalFrame(lastSeq(), cstring"ct/load-flow", BackendSentence))
+    check notificationText(paintStatusBar()).contains($BackendSentence)
+
+    # ... and the same words on another request are that request's refusal.
+    let otherDap = freshDap()
+    otherDap.sendCtRequest(CtRunTracepoints, JsObject{})
+    otherDap.resolvePendingDapResponse(
+      refusalFrame(lastSeq(), cstring"ct/run-tracepoints", Superseded))
+    check notificationText(paintStatusBar()).contains("superseded")

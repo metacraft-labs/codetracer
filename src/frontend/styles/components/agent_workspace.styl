@@ -1,3 +1,6 @@
+@import "../generated/index"
+@import "widget_constants"
+@import "font_stacks"
 // Agent Workspace component styles (M9).
 //
 // Layout: header bar, summary bar, and two-panel body with file list
@@ -40,7 +43,7 @@ if COLOR_MODE is defined and COLOR_MODE == "Light"
   height 100%
   width 100%
   overflow hidden
-  font-family "SpaceGrotesk"
+  font-family FONT_UI
 
 // --- Header ---
 
@@ -70,9 +73,8 @@ if COLOR_MODE is defined and COLOR_MODE == "Light"
 .agent-workspace-view-toggle
   font-size 0.75rem
   color colors-ui-text-primary-active
-  cursor pointer
   padding 0.1875rem 0.5rem
-  border-radius 0.25rem
+  border-radius 0.125rem
   transition background-color 0.15s ease
 
   &:hover
@@ -96,11 +98,10 @@ if COLOR_MODE is defined and COLOR_MODE == "Light"
 
 .agent-workspace-overlay-toggle
   margin-left auto
-  cursor pointer
   color colors-ui-text-primary-active
   font-size 0.6875rem
   padding 0.125rem 0.375rem
-  border-radius 0.1875rem
+  border-radius 0.0625rem
   transition background-color 0.15s ease
 
   &:hover
@@ -113,11 +114,9 @@ if COLOR_MODE is defined and COLOR_MODE == "Light"
   flex 1
   overflow hidden
 
+// Font, size and colour are every empty panel's (empty_states.styl, D-78).
 .agent-workspace-empty
   padding 1.5rem
-  font-size 0.875rem
-  color colors-ui-text-primary-label-subtle
-  text-align center
 
 // --- File list sidebar ---
 
@@ -131,7 +130,6 @@ if COLOR_MODE is defined and COLOR_MODE == "Light"
 
 .agent-workspace-file-item
   padding 0.375rem 0.75rem
-  cursor pointer
   border-bottom 0.0625rem solid colors-ui-border-tertiary
   transition background-color 0.15s ease
 
@@ -160,22 +158,22 @@ if COLOR_MODE is defined and COLOR_MODE == "Light"
 .agent-workspace-coverage-badge
   display inline-block
   margin-top 0.125rem
-  font-size 0.6875rem
+  font-size 0.75rem // D-141: pill text is 12px
   color colors-ui-text-primary-label-subtle
   background-color colors-ui-surface-primary-secondary
   padding 0.0625rem 0.375rem
-  border-radius 0.1875rem
+  border-radius 999rem // D-90: a pill is fully round; a button keeps 4px
 
 .agent-workspace-flow-badge
   display inline-block
   margin-top 0.125rem
   margin-left 0.375rem
-  font-size 0.625rem
+  font-size 0.75rem // D-141: pill text is 12px
   // The success text token in the light theme (`by-mode`, defaults.styl).
   color by-mode(rgba(0, 180, 0, 0.8), colors-ui-text-success-primary)
   background-color rgba(0, 180, 0, 0.1)
   padding 0.0625rem 0.25rem
-  border-radius 0.1875rem
+  border-radius 999rem // D-90: a pill is fully round; a button keeps 4px
 
 // --- Editor area ---
 

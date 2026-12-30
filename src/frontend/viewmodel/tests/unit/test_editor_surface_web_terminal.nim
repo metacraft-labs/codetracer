@@ -84,3 +84,27 @@ suite "the web editor and the terminal mark the same lines":
     check web.executionLine == 0
     for row in web.rows:
       check row.pointer != eptExecution
+
+  test "a stop under /private/var or /private/tmp marks the line of a tab without /private":
+    # macOS: a recording made in a temporary folder, or below `/var` as CI's.
+    let store = buildStore()
+    let editor = createEditorVM(store)
+    let state = createStateVM(store)
+    proc executionLineOf(stop, tab: string): int =
+      store.updateDebuggerPosition(7'u64, stop, 3)
+      let web = editorSurfaceForView(tab, 1, Text.len,
+        proc(line: int): string = Text[line - 1],
+        store, editor, state, nil, tuiValueBudget(), "web")
+      for row in web.rows:
+        check (row.pointer == eptExecution) == (row.line == web.executionLine)
+      web.executionLine
+    check executionLineOf("/private/var/x/main.nr", "/var/x/main.nr") == 3
+    check executionLineOf("/var/x/main.nr", "/private/var/x/main.nr") == 3
+    check executionLineOf("/private/var/x/main.nr", "/private/var/x/main.nr") == 3
+    check executionLineOf("/private/tmp/x/main.nr", "/tmp/x/main.nr") == 3
+    check executionLineOf("/tmp/x/main.nr", "/private/tmp/x/main.nr") == 3
+    # Another file, and a folder that only begins like one of them.
+    check executionLineOf("/private/var/y/main.nr", "/var/x/main.nr") == 0
+    check executionLineOf("/private/tmp/x/main.nr", "/var/x/main.nr") == 0
+    check executionLineOf("/private/varied/main.nr", "/varied/main.nr") == 0
+    check executionLineOf("/private/x/main.nr", "/x/main.nr") == 0

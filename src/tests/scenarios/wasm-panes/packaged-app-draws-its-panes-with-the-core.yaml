@@ -1,0 +1,24 @@
+scenario: 1
+name: wasm-panes/packaged-app-draws-its-panes-with-the-core
+pack: codetracer
+summary: >-
+  The app as users get it draws Variables, Call Trace and Event Log with its
+  WebAssembly core: the core boots in Electron's renderer, places the three
+  panes in their hosts, and records no boot error. CI runs this against the
+  nix-built ct (result/bin/ct), because that is what ships; a core linked by a
+  different emscripten once refused Electron's renderer as "not compiled for
+  this environment" and left every pane empty.
+
+stage:
+  # A recording made ahead of time, so no recorder is involved.
+  - use: materialized-recording
+    with: { name: cross-process-three-trace }
+  - use: open-recording
+
+steps:
+  - wait: { until: replay-idle, timeout: 180s }
+  - wait: { until: { at: window, core-panes: { gt: 2 } }, timeout: 120s }
+  - expect: { at: window, core-error: "" }
+  - click: 'pane-tab[label="EVENT LOG"]'
+  - wait: { until: event-log.loaded, timeout: 60s }
+  - expect: { at: event-log, count: { gt: 0 } }

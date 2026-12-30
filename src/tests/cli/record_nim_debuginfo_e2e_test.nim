@@ -93,7 +93,7 @@ proc ctBinary(): string =
   result = getEnv("CODETRACER_E2E_CT_PATH", "")
   if result.len > 0:
     return
-  let buildDir = getEnv("CODETRACER_BUILD_DIR", repoRoot() / "src" / "build-debug")
+  let buildDir = getEnv("CODETRACER_BUILD_DIR", repoRoot() / "src" / "build-debug-repro")
   result = buildDir / "bin" / "ct"
 
 # ---------------------------------------------------------------------------
@@ -141,7 +141,8 @@ proc elfSectionNames*(path: string): seq[string] =
 proc recorderMissing(output: string): bool =
   ## `requireRecorder`'s wording (src/ct/trace/recorder_dispatch.nim
   ## `missingRecorderMessage`) and `recordNim`'s compiler check.
-  "was not found" in output or "Nim compiler not found" in output
+  "was not found" in output or "this package can't record" in output or
+    "Nim compiler not found" in output
 
 # ---------------------------------------------------------------------------
 # A minimal DAP client: stdout is the protocol, stderr goes to a file

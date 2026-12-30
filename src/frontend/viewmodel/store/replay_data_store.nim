@@ -26,7 +26,9 @@ import isonim/core/[signals, owner, async_compat, batch]
 import isonim/viewmodel
 
 import ../backend/backend_service
+import ../viewmodels/action_sink   # `actionSink`: a mirror's breakpoint changes
 import types, request_tracker, degraded_state, stop_timeline
+import locals_answer   # the one `ct/load-locals` answer decoder
 import ../viewport   # the windowed panes' debounce timer
 # PLAT-49 part B: a call's arguments and return value, rendered by the one
 # presenter at the `calltrace-arg` budget — the desktop renders its chips with
@@ -70,6 +72,20 @@ const
     ## probe). Every field is optional and an absent field leaves its
     ## signal alone, so a host that only ever learns about capability can
     ## send `{"capability": "..."}` and nothing else.
+  RecordingHeadEventKind* = "CtMcrGetRecordingHead"
+    ## The live recording head (MCR).
+  StoreEventKindOfDapName* = {
+    "ct/mcr-get-recording-head": RecordingHeadEventKind,
+    "ct/updated-http-requests": UpdatedHttpRequestsEventKind,
+    "ct/load-request-spans-since": LoadRequestSpansSinceEventKind,
+  }
+    ## The DAP event name each store branch also answers to. The desktop's
+    ## transport stamps the ``CtEventKind`` spelling into ``kind``. The core's
+    ## (``WorkerBackend``, and every DAP-speaking transport) stamps the DAP
+    ## event name, so without this table those branches never ran on the
+    ## WebAssembly core: the recording head, the Request panel's live tail and
+    ## its poll response were dropped there without a word. Replay status has no
+    ## DAP spelling yet; it is a ``CtEventKind`` alone.
 
 # ---------------------------------------------------------------------------
 # Store identity tracking — unique ID per store instance for diagnostics
@@ -134,6 +150,24 @@ type
       ## PREVIOUS stop's call for the new one.
     finished*: Signal[bool]
     loadingState*: Signal[LoadingState]
+    requestSerial*: int
+      ## The serial of the latest `ct/load-calltrace-section` request
+      ## (`requestCalltraceSection`), bumped by every send and by
+      ## `supersedeCalltraceRequests`. Only the answer carrying it is applied:
+      ## an answer for a window the viewport has since left never replaces
+      ## the rows of the one it now shows, in whatever order answers arrive
+      ## (Viewport-Driven-Loading V2). Not a signal: nothing
+      ## renders it.
+    heldQuery*: string
+      ## The query the held section answers (`calltraceQueryKey`: the stop,
+      ## the location, the depth, the filter and the collapse flags — every
+      ## argument but the window), "" when the rows came from anywhere but an
+      ## answer to `requestCalltraceSection` (a collab snapshot, a test's
+      ## `updateCalltraceSection`), and "" while a reload of a section the
+      ## engine changed under the same query is in flight
+      ## (`CalltraceVM.requestWindow` with `force`). `holdsCalltraceRows`
+      ## covers a viewport only for the same query, so rows of unknown
+      ## provenance, or stale ones, never stand in for an answer.
 
   LocalsStore* = object
     ## Reactive state for the locals / globals panel.
@@ -356,6 +390,12 @@ type
   ReplayDataStore* = ref object of ViewModel
     ## Central reactive store.  Created via `createReplayDataStore`.
     storeId*: int  ## Unique identity for diagnostics — assigned in createReplayDataStore.
+    breakpointRequests*: Table[string, int]
+      ## Per file, how many `setBreakpoints` requests have been sent
+      ## (`sdk/breakpoints.requestBreakpoints`). An answer is applied only
+      ## while its request is still the file's latest: answers can arrive
+      ## after a newer request was held, and an older answer applied then
+      ## would replace the newer set with the one it superseded.
     session*: Signal[SessionState]
     debugger*: Signal[DebuggerState]
     stop*: Signal[StopLocation]
@@ -370,6 +410,14 @@ type
       ## this instead (BlockTracer's `arrived`, moved here by
       ## Shared-DOM-Front-Ends D8). Set by every write of an engine-reported
       ## position (`updateDebuggerPosition`), whatever tick it names.
+    stopReported*: Signal[int]
+      ## Bumped each time a move is reported AT THE STOP the store already
+      ## holds (`updateDebuggerPosition`), which leaves `debugger` unchanged.
+      ## The stop loader reads it to retry a load that failed at this stop
+      ## (`sdk/stop_loader.follow`): with `debugger` alone, a user who moved
+      ## to the same stop again (a click on the current call in the call
+      ## trace) got nothing new, and a flow the engine failed to load was
+      ## never asked for again.
     currentGeid*: Signal[Option[uint64]]
     timeline*: Signal[TimelineState]
     agentSessions*: Signal[AgentSessionsState]
@@ -389,6 +437,16 @@ type
       ## it makes. A jump from a pane that runs on the page (a Pixel History
       ## entry, a frame, an event) has to take that same connection, or it
       ## is sent to a backend that never answers. nil: `backend`.
+      ##
+      ## The same holds for the requests of the ViewModels whose state is
+      ## the page's own and is not mirrored from the server's session (the
+      ## step list, the origin chain, the event log's counterpart lookup):
+      ## they ask over this connection too (`directBackend`).
+    actionSink*: ActionSink
+      ## Where a MIRROR's store hands the changes it does not make itself:
+      ## a breakpoint change (`sdk/breakpoints.requestBreakpoints`, as
+      ## `breakpoints` / `set`). Set by `mirror_session` with the panels'
+      ## sinks; nil on a primary, which sends them over `backend`.
     requestTracker*: RequestTracker
     stops*: StopTimeline
       ## PLAT-29. The stops the debugger has been at, as versions — so a
@@ -402,6 +460,16 @@ type
       ## `inline_value_timeline.InlineValueGate` withholds its values rather
       ## than guessing which stop they are about.
     hasLocalsStamp*: bool
+    localsRequestSeq: int
+      ## How many `ct/load-locals` requests `requestLocals` has sent. Each
+      ## request remembers its number. A refusal, a failure, a dropped answer
+      ## or an answer with no list writes the locals' loading state (and a
+      ## list-less one `loadedForRRTicks`) only while no newer request has
+      ## been sent since (`adoptLocalsAnswer`'s `isCurrent`); an older
+      ## answer asked at the stop still on screen is
+      ## applied, and its rows mark the locals loaded, as before. Requests
+      ## other senders make (the stop loader) are not counted here; each such
+      ## sender tracks its own.
     pendingLocals*: seq[LocalsRequestRecord]
       ## The `ct/load-locals` requests in flight on a host whose answers
       ## arrive asynchronously (the web renderer), KEYED BY THE REQUEST'S
@@ -657,16 +725,21 @@ proc enterHistoricalModeForNavigation*(store: ReplayDataStore) =
     store.session.val = session
     store.requestRecordingHead()
 
+proc directBackend*(store: ReplayDataStore): BackendService =
+  ## The connection this side's own requests to the replay take: the host's
+  ## `navigationBackend` when it set one (a `ct host` page's connection),
+  ## else `backend`. For a move made from a pane that runs on this side, and
+  ## for a query whose answer only this side keeps.
+  if store.navigationBackend.isNil: store.backend
+  else: store.navigationBackend
+
 proc requestHistoricalNavigation*(store: ReplayDataStore; command: string;
                                   args: JsonNode) =
   ## Send a navigation command that targets a recorded moment. When invoked
   ## from a live session, the UI enters historical mode immediately; the
   ## backend's complete-move event will refresh the exact debugger position.
   store.enterHistoricalModeForNavigation()
-  let backend =
-    if store.navigationBackend.isNil: store.backend
-    else: store.navigationBackend
-  discard backend.send(command, args)
+  discard store.directBackend.send(command, args)
 
 proc updateRecordingHead*(store: ReplayDataStore; rrTicks: uint64) =
   ## Mirror a backend recording-head update into session and timeline state.
@@ -963,6 +1036,13 @@ proc requestRequestSpansSince*(store: ReplayDataStore) =
       s.requestSpans.loadingState.val = lsError,
   )
 
+proc storeEventKind*(kind: string): string =
+  ## The store's spelling of an event ``kind``: a DAP event name becomes the
+  ## ``CtEventKind`` the branches below match, and anything else is itself.
+  for (dap, ct) in StoreEventKindOfDapName:
+    if kind == dap: return ct
+  kind
+
 proc installBackendEventHandlers(store: ReplayDataStore) =
   ## Consume backend responses/events that are not mirrored through the
   ## legacy component bridge. Most panel data still arrives through the
@@ -972,14 +1052,14 @@ proc installBackendEventHandlers(store: ReplayDataStore) =
   store.backend.onEvent proc(event: JsonNode) =
     if event.kind != JObject or not event.hasKey("kind"):
       return
-    let kind = event["kind"].getStr
+    let kind = storeEventKind(event["kind"].getStr)
     case kind
     of "capabilities", "DapCapabilities":
       # The engine becomes known only after launch. Stdio and worker
       # transports use the wire name; the desktop uses CtEventKind names.
       let payload = if event.hasKey("data"): event["data"] else: event
       s.applyDapCapabilities(payload{"capabilities"}, partial = true)
-    of "CtMcrGetRecordingHead":
+    of RecordingHeadEventKind:
       let payload =
         if event.hasKey("data"): event["data"]
         else: event
@@ -1036,6 +1116,7 @@ proc createReplayDataStore*(backend: BackendService): ReplayDataStore =
         threadId: 0'u32,
       )),
       positionReported: createSignal(false),
+      stopReported: createSignal(0),
       currentGeid: createSignal(none(uint64)),
       timeline: createSignal(TimelineState(
         minRRTicks: 0'u64,
@@ -1181,14 +1262,62 @@ proc localsLoadArgs*(store: ReplayDataStore; rrTicks: uint64;
     "lang": (if lang.len > 0: lang else: store.localsLanguage()),
   }
 
+type
+  LocalsVerdict* = enum
+    ## What `adoptLocalsAnswer` did with a decoded `ct/load-locals` answer.
+    lvRefused
+      ## The answer carried no locals list: the rows are left as they were,
+      ## and for the current request (`isCurrent`) the locals are marked
+      ## failed (`lsError`).
+    lvDropped
+      ## The answer is about a stop the debugger has since left: dropped and
+      ## counted in `stops.report`, the rows left as they were.
+    lvApplied
+      ## The answer's rows are now the store's locals and watches, and
+      ## `loadedForRRTicks` names the tick they were asked at.
+
+proc adoptLocalsAnswer*(store: ReplayDataStore; answer: LocalsAnswer;
+                        rrTicks: uint64; isCurrent = true): LocalsVerdict
+  ## Forward-declared: `requestLocals` adopts its own answer.
+
+proc stopStamp*(store: ReplayDataStore): StopStamp
+  ## Forward-declared: `requestLocals` stamps the stop it sends at.
+
 proc requestLocals*(store: ReplayDataStore; rrTicks: uint64;
                     countBudget: int = LocalsCountBudget;
                     minCountLimit: int = LocalsMinCountLimit;
                     depthLimit: int = LocalsDepthLimit;
                     watchExpressions: seq[string] = @[];
+                    onApplied: proc(answer: LocalsAnswer) = nil;
                     lang: string = "") =
   ## Request locals/globals from the backend for the given rrTicks.
   ## Skipped if an identical request is already in flight.
+  ##
+  ## THE ANSWER IS DECODED HERE, by the one decoder (`localsAnswerOf`), and
+  ## adopted by `adoptLocalsAnswer`, the same rule the stop loader applies:
+  ##
+  ##   * an answer carrying a `locals` list becomes the store's locals and
+  ##     watch rows, unless the debugger has left the stop the request was
+  ##     sent at (stamped with `stopStamp` immediately before the send), in
+  ##     which case it is dropped and counted; `onApplied` is then called
+  ##     with the applied answer (the StateVM reads its origin summaries);
+  ##   * a refused request (`responseSucceeded` false) or a failed future
+  ##     leaves the rows and, for the newest request (below), marks the
+  ##     locals failed;
+  ##   * a successful answer with NO `locals` list leaves the rows as they
+  ##     are and, for the newest request (below), marks the locals loaded at
+  ##     `rrTicks`. This is what the
+  ##     stand-in transport's empty auto-reply (`{}`) produces, and front-ends
+  ##     that fill the rows by other means rely on it.
+  ##
+  ## A refusal, a failure, a dropped answer or an answer with no list writes
+  ## the loading state only for the NEWEST request (`localsRequestSeq`): for
+  ## an older request that lands after a newer one was sent it writes
+  ## neither `lsIdle` nor `lsError`, and an older answer with no list writes
+  ## nothing at all, so while the newer request is out its `lsLoading`
+  ## stands. An older answer asked at the stop still on screen is applied as
+  ## above whenever it lands, even after the newer answer, and its rows mark
+  ## the locals loaded, as before (`adoptLocalsAnswer`'s `isCurrent`).
   ##
   ## The backend expects the full ``CtLoadLocalsArguments`` set
   ## (rrTicks, countBudget, minCountLimit, depthLimit,
@@ -1236,31 +1365,89 @@ proc requestLocals*(store: ReplayDataStore; rrTicks: uint64;
     return
 
   store.requestTracker.markPending(key, argsStr)
+  inc store.localsRequestSeq
+  let requestSeq = store.localsRequestSeq
   store.locals.loadingState.val = lsLoading
 
   let args = store.localsLoadArgs(rrTicks, watchExpressions, countBudget,
                                   minCountLimit, depthLimit, lang)
+  # The stop this request is about: taken immediately before the send, so an
+  # answer that lands after a move is reconciled against it and dropped.
+  let requestedAt = store.stopStamp()
   let fut = store.backend.send("ct/load-locals", args)
 
-  # In the native (C) backend the future resolves synchronously in
-  # tests.  The actual JSON→Variable parsing will be added when the
-  # locals panel is converted; for now we just update loading state.
-  # The callback mutates reactive signals which are thread-local
-  # (not gcsafe), but we are single-threaded so the cast is safe.
   let s = store
   let ticks = rrTicks
-  fut.onComplete(
-    onSuccess = proc() =
+  async_compat.onComplete(fut,
+    onSuccess = proc(resp: JsonNode) =
       s.requestTracker.markComplete(key, argsStr)
-      s.locals.loadingState.val = lsIdle
-      s.locals.loadedForRRTicks.val = ticks,
-    onError = proc() =
+      let isCurrent = s.localsRequestSeq == requestSeq
+      if not responseSucceeded(resp):
+        if isCurrent:
+          s.locals.loadingState.val = lsError
+        return
+      var answer = localsAnswerOf(responseBody(resp))
+      if not answer.ok:
+        # No list to adopt: the rows stay; the request itself succeeded.
+        if isCurrent:
+          s.locals.loadingState.val = lsIdle
+          s.locals.loadedForRRTicks.val = ticks
+        return
+      answer.requestedAt = requestedAt
+      if s.adoptLocalsAnswer(answer, ticks, isCurrent) == lvApplied and
+          not onApplied.isNil:
+        onApplied(answer),
+    onError = proc(message: string) =
       s.requestTracker.markComplete(key, argsStr)
-      s.locals.loadingState.val = lsError,
+      if s.localsRequestSeq == requestSeq:
+        s.locals.loadingState.val = lsError,
   )
 
 proc applyCalltraceResponse*(store: ReplayDataStore; body: JsonNode): int
   ## Forward-declared: `requestCalltraceSection` decodes its own answer.
+
+proc calltraceQueryKey*(store: ReplayDataStore;
+                        depth: int;
+                        rrTicks: uint64 = 0;
+                        file: string = "";
+                        line: int = 0;
+                        rawIgnorePatterns: string = "";
+                        optimizeCollapse: bool = true;
+                        autoCollapsing: bool = false): string =
+  ## What a call-trace section answers, apart from WHICH rows: the stop the
+  ## debugger is at (two stops can share a tick and a line), the location,
+  ## the pane's depth, its filter and the collapse flags. Two requests with
+  ## the same key answer the same rows for the same indices.
+  $rrTicks & "|" & stopIdentityOf(store.debugger.val) & "|" & file & "|" &
+    $line & "|" & $depth & "|" & rawIgnorePatterns & "|" &
+    $optimizeCollapse & "|" & $autoCollapsing
+
+proc holdsCalltraceRows*(store: ReplayDataStore; firstRow, rows: int;
+                         query: string): bool =
+  ## Whether the section the store holds already answers `query` for every
+  ## visible row `firstRow ..< firstRow + rows` (clipped to the trace's end).
+  ## A viewport past the trace's end, or rows of unknown provenance
+  ## (`heldQuery` empty), are never held.
+  if query.len == 0 or store.calltrace.heldQuery != query:
+    return false
+  let total = store.calltrace.totalCallsCount.val.int64
+  let first = max(0, firstRow).int64
+  if rows <= 0 or first >= total:
+    return false
+  let last = min(first + rows.int64, total)       # exclusive
+  let heldStart = store.calltrace.startLineIndex.val
+  let heldEnd = heldStart + store.calltrace.lines.val.len.int64
+  first >= heldStart and last <= heldEnd
+
+proc supersedeCalltraceRequests*(store: ReplayDataStore) =
+  ## Drop every call-trace section request in flight: their answers are for
+  ## windows the viewport has left, and the rows held already show where it
+  ## is. Their answers are ignored when they arrive (`requestSerial`), and
+  ## the pane stops showing itself as loading.
+  inc store.calltrace.requestSerial
+  store.requestTracker.forget("load-calltrace")
+  if store.calltrace.loadingState.val == lsLoading:
+    store.calltrace.loadingState.val = lsIdle
 
 proc requestCalltraceSection*(store: ReplayDataStore;
                               startIndex: int64;
@@ -1275,6 +1462,14 @@ proc requestCalltraceSection*(store: ReplayDataStore;
                               renderCallLineIndex: int = 0) =
   ## Request a window of calltrace lines from the backend.
   ## Skipped if an identical request is already in flight.
+  ##
+  ## ONLY THE LATEST REQUEST'S ANSWER IS APPLIED. Each send takes a new
+  ## `requestSerial`; an answer whose serial is no longer the latest — a
+  ## window the viewport has since left, or one `supersedeCalltraceRequests`
+  ## dropped — is discarded without touching the held rows or the loading
+  ## state. A slow engine answers every request in turn, and applying the
+  ## old answers in between drew rows away from where the viewport is and
+  ## marked the pane idle while its window was still loading.
   ##
   ## The command name matches the legacy CtLoadCalltraceSection event
   ## ("ct/load-calltrace-section") so that the RealBackendService can
@@ -1306,6 +1501,11 @@ proc requestCalltraceSection*(store: ReplayDataStore;
     return
 
   store.requestTracker.markPending(key, argsStr)
+  inc store.calltrace.requestSerial
+  let serial = store.calltrace.requestSerial
+  let query = store.calltraceQueryKey(depth, rrTicks, file, line,
+                                      rawIgnorePatterns, optimizeCollapse,
+                                      autoCollapsing)
   store.calltrace.loadingState.val = lsLoading
   let fut = store.backend.send("ct/load-calltrace-section", args)
 
@@ -1313,6 +1513,8 @@ proc requestCalltraceSection*(store: ReplayDataStore;
   onComplete(fut,
     proc(response: JsonNode) =
       s.requestTracker.markComplete(key, argsStr)
+      if serial != s.calltrace.requestSerial:
+        return   # superseded: a window the viewport has left
       # THE STORE DECODES ITS OWN ANSWER, on every transport, through the one
       # section decoder (`applyCalltraceResponse`). The desktop used to read
       # it from the legacy call-trace component's event subscription instead,
@@ -1320,13 +1522,19 @@ proc requestCalltraceSection*(store: ReplayDataStore;
       # not a section (an older engine answering only with the event) leaves
       # the store as it was.
       if responseSucceeded(response):
-        discard s.applyCalltraceResponse(responseBody(response))
-        s.calltrace.loadingState.val = lsIdle
+        if s.applyCalltraceResponse(responseBody(response)) >= 0:
+          s.calltrace.heldQuery = query
+        # Applying the rows runs the pane's effects, and one of them can
+        # send the next request (a reveal that scrolls the pane): the pane
+        # is then still loading.
+        s.calltrace.loadingState.val =
+          if s.requestTracker.hasPending(key): lsLoading else: lsIdle
       else:
         s.calltrace.loadingState.val = lsError,
     proc(message: string) =
       s.requestTracker.markComplete(key, argsStr)
-      s.calltrace.loadingState.val = lsError)
+      if serial == s.calltrace.requestSerial:
+        s.calltrace.loadingState.val = lsError)
 
 # ---------------------------------------------------------------------------
 # Bridge procs — used by the legacy UI layer to feed data into the store
@@ -1363,6 +1571,7 @@ proc updateDebuggerPosition*(store: ReplayDataStore;
      current.location.sourceGeneration == sourceGeneration:
     if geid.isSome:
       store.currentGeid.val = geid
+    store.stopReported.val = store.stopReported.val + 1
     return
   # Construct a NEW object — on JS backend, var = signal.val gets a
   # reference, so mutating and writing back the same object doesn't
@@ -1387,6 +1596,32 @@ proc updateDebuggerPosition*(store: ReplayDataStore;
   # about a stop the debugger has left.
   store.stops.observe(store.debugger.val)
 
+proc expansionCallSiteOf*(loc: JsonNode): tuple[path: string; line: int] =
+  ## The macro call a stop is inside the expansion of: `expansionParents[0]`
+  ## of a `Location` with `isExpanded` (`db-backend`
+  ## `apply_macro_expansion_level`), ("", 0) for any other. Each parent is
+  ## `(path, line, expansion's first line)`, which serde writes as a JSON
+  ## array; a `Field0..` object (Nim's tuple spelling) is read as well, as the
+  ## desktop's `utils.expansionParent` does.
+  if loc.isNil or loc.kind != JObject or
+     not loc.getOrDefault("isExpanded").getBool(false):
+    return ("", 0)
+  let parents = loc.getOrDefault("expansionParents")
+  if parents.isNil or parents.kind != JArray or parents.len == 0:
+    return ("", 0)
+  let first = parents[0]
+  case first.kind
+  of JArray:
+    if first.len >= 2:
+      result = (first[0].getStr(""), first[1].getInt(0))
+  of JObject:
+    result = (first.getOrDefault("Field0").getStr(""),
+              first.getOrDefault("Field1").getInt(0))
+  else:
+    discard
+  if result.path.len == 0 or result.line <= 0:
+    result = ("", 0)
+
 proc applyStopLocation*(store: ReplayDataStore; body: JsonNode) =
   ## Adopt the whole location a `ct/complete-move` event reports
   ## (`MoveState`: `location`, `cLocation`, `frameInfo`) as `stop` — what an
@@ -1408,6 +1643,8 @@ proc applyStopLocation*(store: ReplayDataStore; body: JsonNode) =
     stop.asmName = loc.getOrDefault("asmName").getStr("")
     stop.isExpanded = loc.getOrDefault("isExpanded").getBool(false)
     stop.expansionFirstLine = loc.getOrDefault("expansionFirstLine").getInt(0)
+    stop.expansionLastLine = loc.getOrDefault("expansionLastLine").getInt(0)
+    (stop.expansionCallPath, stop.expansionCallLine) = expansionCallSiteOf(loc)
     stop.rrTicks = loc.getOrDefault("rrTicks").getBiggestInt(0).uint64
     # Native moves carry the top frame's PC here. An explicitly selected
     # frame below overrides it; an absent PC stays absent rather than a tick.
@@ -1470,6 +1707,14 @@ proc applyCompleteMove*(store: ReplayDataStore; body: JsonNode) =
   if not loc.isNil and loc.kind == JObject:
     file = loc.getOrDefault("path").getStr("")
     line = loc.getOrDefault("line").getInt(0)
+    # A stop inside an expanded macro call (Editor-Hosted-Front-Ends §E15):
+    # the position every source follows is the CALL, and where in the
+    # expansion the stop is stays in `stop` (`applyStopLocation`), which the
+    # Macro Expansion pane draws. The position was the compiler's
+    # `expanded.nim`, and every source showed the whole generated file.
+    let call = expansionCallSiteOf(loc)
+    if call.line > 0:
+      (file, line) = call
     sourceGeneration = loc.getOrDefault("sourceGeneration").getInt(0)
     sourceDigest = loc.getOrDefault("sourceDigest").getStr("")
     if loc.hasKey("rrTicks"):
@@ -1588,6 +1833,47 @@ proc applyLocalsResponse*(store: ReplayDataStore;
   store.hasLocalsStamp = true
   store.writeLocalsResponse(rows)
   true
+
+proc adoptLocalsAnswer*(store: ReplayDataStore; answer: LocalsAnswer;
+                        rrTicks: uint64; isCurrent = true): LocalsVerdict =
+  ## Adopt one decoded `ct/load-locals` answer (`localsAnswerOf`), asked at
+  ## `rrTicks` and stamped with the stop it was sent at
+  ## (`answer.requestedAt`, from `stopStamp`). The one rule for what an
+  ## answer does to the locals:
+  ##
+  ##   * no locals list: rows untouched (`lvRefused`), and `lsError` for the
+  ##     current request;
+  ##   * otherwise `lsIdle` for the current request, then
+  ##     `applyLocalsResponse` reconciles it against
+  ##     the current stop: dropped and counted when the debugger has moved
+  ##     (`lvDropped`), or written, with `loadedForRRTicks = rrTicks`
+  ##     (`lvApplied`).
+  ##
+  ## `isCurrent` says whether the answer belongs to a request its sender
+  ## still counts as current: for `requestLocals`, its newest
+  ## (`localsRequestSeq`). For any other answer a refusal writes no
+  ## `lsError` and a dropped answer no `lsIdle`, so while a newer request is
+  ## out its `lsLoading` stands; an answer to an older request asked at the
+  ## stop still on screen is applied whenever it lands, even after the
+  ## newer answer: it is reconciled against the current stop, its rows are
+  ## written over those on screen and `loadedForRRTicks` names their tick,
+  ## and writing rows marks them loaded (`updateLocals`, the one row
+  ## writer). The stop loader passes only its pane's current request's
+  ## answers, always as current: a replaced request's answer never reaches
+  ## this rule (`StopLoader`, "WHICH ANSWER COUNTS").
+  ##
+  ## Origin summaries are the caller's: they belong to the StateVM, which
+  ## the store does not know.
+  if not answer.ok:
+    if isCurrent:
+      store.locals.loadingState.val = lsError
+    return lvRefused
+  if isCurrent:
+    store.locals.loadingState.val = lsIdle
+  if not store.applyLocalsResponse(answer.rows, answer.requestedAt):
+    return lvDropped
+  store.locals.loadedForRRTicks.val = rrTicks
+  lvApplied
 
 const
   LocalsLedgerDepth* = StopTimelineDepth
@@ -1752,6 +2038,147 @@ func firstStr(node: JsonNode; names: varargs[string]): string =
       return child.getStr("")
   ""
 
+func parseEventImportance*(raw: string): EventImportance =
+  case raw.strip().toLowerAscii()
+  of "high_level", "high-level", "highlevel", "high": eiHighLevel
+  else: eiDetail
+
+func parseChronologyCategory*(raw: string): ChronologyCategory =
+  case raw.strip().toLowerAscii()
+  of "http", "web", "web-request", "request": ccHttp
+  of "tx", "evm", "blockchain", "on-chain", "on_chain", "transaction": ccTx
+  of "p2p", "gossipsub", "libp2p", "correlation", "marker", "message": ccP2p
+  of "error", "errors", "err": ccError
+  of "trace", "tracepoint": ccTrace
+  of "process", "proc", "exec": ccProcess
+  of "custom", "plugin", "user": ccCustom
+  else: ccIo
+
+func inferBaseChronologyClassification*(row: var EventLogRow) =
+  ## Pure base classification from `kind` / `kindId` (usable from `func`).
+  let kindLower = row.kind.toLowerAscii()
+  if kindLower == "http" or kindLower == "web-request" or kindLower.startsWith("http."):
+    row.importance = eiHighLevel
+    row.category = ccHttp
+    if row.schemaId.len == 0: row.schemaId = "http"
+  elif row.kindId == 13 or kindLower == "tx" or kindLower.startsWith("tx.") or
+       kindLower.startsWith("evm") or kindLower.startsWith("on-chain"):
+    # EventLogKind.EvmEvent ordinal = 13
+    row.importance = eiHighLevel
+    row.category = ccTx
+    if row.schemaId.len == 0: row.schemaId = "tx"
+  elif "p2p" in kindLower or "gossipsub" in kindLower or "libp2p" in kindLower:
+    row.importance = eiHighLevel
+    row.category = ccP2p
+    if row.schemaId.len == 0: row.schemaId = "p2p"
+  elif row.kindId == 11 or kindLower == "error":
+    # EventLogKind.Error ordinal = 11
+    row.importance = eiHighLevel
+    row.category = ccError
+    if row.statusLabel.len == 0: row.statusLabel = "ERROR"
+    if row.statusTone.len == 0: row.statusTone = "error"
+  elif row.kindId == 12 or kindLower == "trace":
+    # EventLogKind.TraceLogEvent ordinal = 12
+    row.category = ccTrace
+  elif row.kindId in [15, 16, 17, 23]:
+    # Exec, ReadEnv, WriteEnv, ChangeDir
+    row.category = ccProcess
+  else:
+    row.category = ccIo
+
+proc inferChronologyClassification*(row: var EventLogRow; metadata: string = "") =
+  ## Auto-classify an `EventLogRow` when the wire payload predates explicit
+  ## `importance`/`category` fields, keeping legacy traces 100% compatible.
+  inferBaseChronologyClassification(row)
+  let trimmed = metadata.strip()
+  if trimmed.len > 1 and trimmed[0] == '{':
+    try:
+      let obj = parseJson(trimmed)
+      if obj.kind == JObject:
+        if obj.getOrDefault("highLevel").getBool(false) or
+           obj.getOrDefault("high_level").getBool(false):
+          row.importance = eiHighLevel
+        let imp = firstStr(obj, "importance", "importance")
+        if imp.len > 0:
+          row.importance = parseEventImportance(imp)
+        let cat = firstStr(obj, "category", "category")
+        if cat.len > 0:
+          row.category = parseChronologyCategory(cat)
+        let sch = firstStr(obj, "schemaId", "schema_id")
+        if sch.len > 0:
+          row.schemaId = sch
+        let pname = firstStr(obj, "processName", "process_name")
+        if pname.len > 0:
+          row.processName = pname
+        let html = firstStr(obj, "customHtml", "custom_html")
+        if html.len > 0:
+          row.customHtml = html
+          row.importance = eiHighLevel
+          if row.category in {ccIo, ccTrace}:
+            row.category = ccCustom
+          if row.schemaId.len == 0:
+            row.schemaId = "custom"
+        if obj.hasKey("boundaryId") or obj.hasKey("boundary_id"):
+          row.importance = eiHighLevel
+          if row.category in {ccIo, ccTrace}:
+            row.category = ccP2p
+          if row.schemaId.len == 0:
+            row.schemaId = "p2p"
+    except CatchableError:
+      discard
+
+proc chronologyRowFromRequestRecord*(req: RequestRecord;
+                                     processName = ""): EventLogRow =
+  ## Project a `RequestRecord` (from `store.requestSpans.requests`) into a
+  ## unified high-level `EventLogRow` (`schemaId = "http"`).
+  let statusLbl =
+    if req.isOpen: "—"
+    elif req.statusCode > 0: $req.statusCode
+    elif req.status == "error": "ERR"
+    elif req.status == "ok": "OK"
+    else: "—"
+  let tone =
+    if req.isOpen: "neutral"
+    elif req.statusCode >= 200 and req.statusCode < 300: "success"
+    elif req.statusCode >= 300 and req.statusCode < 400: "redirect"
+    elif req.statusCode >= 400 and req.statusCode < 500: "warning"
+    elif req.statusCode >= 500 and req.statusCode < 600: "error"
+    elif req.status == "error": "error"
+    elif req.status == "ok": "success"
+    else: "neutral"
+  let geid = max(0'i64, req.startGeid)
+  EventLogRow(
+    eventId: uint64(max(1, req.id)),
+    eventIndex: max(0, req.id - 1),
+    kindId: 9, # EventLogKind.Socket
+    kind: "http",
+    file: req.externalTracePath,
+    line: 0,
+    value: req.httpMethod & " " & req.url,
+    rrTicks: uint64(geid),
+    noPosition: geid <= 0 and req.externalTracePath.len == 0,
+    maxRRTicks: uint64(geid),
+    importance: eiHighLevel,
+    category: ccHttp,
+    schemaId: "http",
+    processName: processName,
+    spanId: uint64(max(0, req.id)),
+    durationMs: req.durationMs,
+    responseSize: req.responseSize,
+    statusLabel: statusLbl,
+    statusTone: tone,
+    fields: @[
+      ("http.method", req.httpMethod),
+      ("http.url", req.url),
+      ("http.status_code", $req.statusCode),
+      ("http.duration_ms", $req.durationMs),
+      ("http.response_size", $req.responseSize),
+    ],
+    startGeid: req.startGeid,
+    externalTracePath: req.externalTracePath,
+    isOpen: req.isOpen,
+  )
+
 proc eventLogRowFromJson*(node: JsonNode; positionIndex: int): EventLogRow =
   ## ONE `ProgramEvent` off the wire as ONE `EventLogRow`.
   ##
@@ -1800,6 +2227,51 @@ proc eventLogRowFromJson*(node: JsonNode; positionIndex: int): EventLogRow =
     if rrEventId > 0: uint64(rrEventId)
     elif result.rrTicks > 0'u64: result.rrTicks
     else: uint64(result.eventIndex + 1)
+  # Unified chronology fields: infer defaults first, then apply explicit wire values.
+  inferChronologyClassification(result, node.getOrDefault("metadata").getStr(""))
+  let wireImp = firstStr(node, "importance", "importance")
+  if wireImp.len > 0:
+    result.importance = parseEventImportance(wireImp)
+  let wireCat = firstStr(node, "category", "category")
+  if wireCat.len > 0:
+    result.category = parseChronologyCategory(wireCat)
+  let wireSchema = firstStr(node, "schemaId", "schema_id")
+  if wireSchema.len > 0:
+    result.schemaId = wireSchema
+  let wireProc = firstStr(node, "processName", "process_name")
+  if wireProc.len > 0:
+    result.processName = wireProc
+  let wireSpan = firstTicks(node, "spanId", "span_id")
+  if wireSpan > 0'u64:
+    result.spanId = wireSpan
+  let wireDur = firstInt(node, "durationMs", "duration_ms")
+  if wireDur > 0:
+    result.durationMs = wireDur
+  let wireRespSize = firstInt(node, "responseSize", "response_size")
+  if wireRespSize > 0:
+    result.responseSize = wireRespSize
+  let wireStatusLbl = firstStr(node, "statusLabel", "status_label")
+  if wireStatusLbl.len > 0:
+    result.statusLabel = wireStatusLbl
+  let wireStatusTone = firstStr(node, "statusTone", "status_tone")
+  if wireStatusTone.len > 0:
+    result.statusTone = wireStatusTone
+  let wireHtml = firstStr(node, "customHtml", "custom_html")
+  if wireHtml.len > 0:
+    result.customHtml = wireHtml
+  let wireGeid = firstInt(node, "startGeid", "start_geid")
+  if wireGeid > 0:
+    result.startGeid = int64(wireGeid)
+  let fieldsNode = node.getOrDefault("fields")
+  if not fieldsNode.isNil and fieldsNode.kind == JArray:
+    for item in fieldsNode:
+      if item.kind == JArray and item.len >= 2:
+        result.fields.add((item[0].getStr(""), item[1].getStr("")))
+      elif item.kind == JObject:
+        let k = item.getOrDefault("key").getStr("")
+        let v = item.getOrDefault("value").getStr("")
+        if k.len > 0:
+          result.fields.add((k, v))
 
 proc eventLogRowsFromJson*(payload: JsonNode; start: int = 0): seq[EventLogRow] =
   ## Every row of a `ct/event-load` answer, tolerant of the three envelopes
@@ -1968,6 +2440,23 @@ func eventLogRowFromProgramEvent*[E](event: E;
     sourceDigest: $event.sourceDigest,
     stdout: event.stdout,
   )
+  inferBaseChronologyClassification(result)
+
+proc raiseRecordingEnd*(store: ReplayDataStore; ticks: uint64) =
+  ## Raise the recording's extent to `ticks`: the event log's `maxRRTicks`
+  ## and the timeline's. Raised, never lowered.
+  ##
+  ## Also what a page learns from the WebAssembly core that loads its Event
+  ## Log (`-d:ctWasmPanes`, `ui/panel_host.shellAction`'s `recordingEnd`):
+  ## the page's own store loads no event rows there, so without it the end
+  ## stayed unknown and the Trace Log's tick bars (D-129, D-131) measured
+  ## every stop against the desktop's 100 000 placeholder.
+  if ticks > store.eventLog.maxRRTicks.val:
+    store.eventLog.maxRRTicks.val = ticks
+  if ticks > store.timeline.val.maxRRTicks:
+    var timeline = store.timeline.val
+    timeline.maxRRTicks = ticks
+    store.timeline.val = timeline
 
 proc raiseEventLogExtent(store: ReplayDataStore; rows: openArray[EventLogRow]) =
   ## Raise the recording's extent to the largest `maxRRTicks` of `rows`.
@@ -1981,11 +2470,7 @@ proc raiseEventLogExtent(store: ReplayDataStore; rows: openArray[EventLogRow]) =
   for row in rows:
     if row.maxRRTicks > maxTicks:
       maxTicks = row.maxRRTicks
-  store.eventLog.maxRRTicks.val = maxTicks
-  if maxTicks > store.timeline.val.maxRRTicks:
-    var timeline = store.timeline.val
-    timeline.maxRRTicks = maxTicks
-    store.timeline.val = timeline
+  store.raiseRecordingEnd(maxTicks)
 
 proc applyEventLogRows*(store: ReplayDataStore;
                         rows: seq[EventLogRow];
@@ -2043,6 +2528,31 @@ proc applyEventLogRows*(store: ReplayDataStore;
     store.eventLog.recordsFiltered.val = store.eventLog.recordsTotal.val
   store.raiseEventLogExtent(rows)
   store.eventLog.loadingState.val = lsIdle
+
+func isDefaultHiddenBinarySyscallRow(r: EventLogRow): bool =
+  ## Raw non-stdout/stderr binary syscall payloads (`fstat` 144B, `ioctl` 36B,
+  ## loader ELF header reads `<832 bytes of binary data>`, etc.) and raw
+  ## startup `readlink("/proc/self/exe")` executable-path rows (`kindId == 5`,
+  ## `ReadOther`, bare absolute path with no source location) are hidden from
+  ## the default unfiltered Event Log view.
+  if r.kindId == 0 or r.kindId == 14 or r.kind == "stdout" or
+     r.kind == "stderr" or r.kind == "trace" or r.kind == "debugger-stop":
+    return false
+  let t = r.value.strip()
+  const Suffix = " bytes of binary data>"
+  if t.len > Suffix.len + 1 and t[0] == '<' and t.endsWith(Suffix):
+    var allDigits = true
+    for c in t[1 ..< t.len - Suffix.len]:
+      if c notin {'0'..'9'}:
+        allDigits = false
+        break
+    if allDigits:
+      return true
+  if r.kindId == 5 and t.len > 1 and t[0] == '/' and
+     r.file.len == 0 and r.line <= 0 and
+     '\n' notin t and '\r' notin t and ' ' notin t and '\t' notin t:
+    return true
+  false
 
 proc applyEventLogResponse*(store: ReplayDataStore;
                             payload: JsonNode;
@@ -2107,10 +2617,28 @@ proc applyEventLogResponse*(store: ReplayDataStore;
   # A SEARCHED (or kind-filtered) answer's `total` is the number of MATCHING
   # events — the filtered count; the log's size is its `unfilteredTotal` when
   # the engine says it, and otherwise stays what it was.
-  store.applyEventLogRows(eventLogRowsFromJson(payload, start), start,
-                          recordsTotal = (if unfilteredTotal >= 0: unfilteredTotal
+  var rows = eventLogRowsFromJson(payload, start)
+  var dropped = 0
+  if not searched:
+    var filtered: seq[EventLogRow] = @[]
+    for r in rows:
+      if isDefaultHiddenBinarySyscallRow(r):
+        inc dropped
+      else:
+        # A kept row keeps its `eventIndex`: the event's place in the
+        # RECORDED log, which the `#` column shows and an event jump sends.
+        # The window places rows by `start`, not by this index, so a dropped
+        # row leaves a gap in the numbers and not a shift; renumbering by the
+        # page position numbered a sorted log 0..n and sent a click on a row
+        # after a dropped one to a different event.
+        filtered.add r
+    rows = filtered
+  let adjTotal = if total >= 0: max(0, total - dropped) else: total
+  let adjUnfiltered = if unfilteredTotal >= 0: max(0, unfilteredTotal - dropped) else: unfilteredTotal
+  store.applyEventLogRows(rows, start,
+                          recordsTotal = (if adjUnfiltered >= 0: adjUnfiltered
                                           elif searched: -1
-                                          else: total),
+                                          else: adjTotal),
                           recordsFiltered = (if searched: total else: -1),
                           source = elwsEventLoad)
 
@@ -2170,6 +2698,49 @@ proc clearEventLog*(store: ReplayDataStore) =
 # Point list + tracepoint sweeps
 # ---------------------------------------------------------------------------
 
+func pointRowId*(r: PointListEntry): string =
+  ## A point row's stable identity: WHAT the point is, never where in the
+  ## list it sits.
+  ##
+  ## A collection's point is its collection, kind, file and anchor — not its
+  ## line, which an edit above it moves, and not its index, which a sibling
+  ## added above it moves. A breakpoint is its file, line and column, which is
+  ## what DAP's `setBreakpoints` keys a breakpoint by; a tracepoint is its file
+  ## and line, which is what a sweep merges by (`applyTracepointResults`).
+  if r.collection.len > 0:
+    "collection:" & r.collection & ":" & r.kind & ":" & r.path & ":" &
+      (if r.anchor.len > 0: r.anchor else: r.label)
+  elif r.kind == PointKindBreakpoint:
+    "breakpoint:" & r.path & ":" & $r.line & ":" & $r.column
+  else:
+    r.kind & ":" & r.path & ":" & $r.line &
+      (if r.line == 0: ":" & r.label else: "")
+
+func withoutOrdinal(id: string): string =
+  ## `id` without the `#<n>` `withStableIds` may have appended.
+  let hash = id.rfind('#')
+  if hash < 0 or hash == id.len - 1: return id
+  for c in id[hash + 1 .. ^1]:
+    if c notin {'0' .. '9'}: return id
+  id[0 ..< hash]
+
+func withStableIds*(rows: seq[PointListEntry]): seq[PointListEntry] =
+  ## Every row with its `id`: the one a producer gave it, or `pointRowId`'s.
+  ## Two rows that would share an id — two identical points declared twice —
+  ## are told apart by their order among themselves (`#2`, `#3`), which is
+  ## stable for as long as the declaration is.
+  result = rows
+  var seen: seq[string] = @[]
+  for r in result.mitems:
+    let base = if r.id.len > 0: withoutOrdinal(r.id) else: pointRowId(r)
+    var id = base
+    var n = 1
+    while id in seen:
+      inc n
+      id = base & "#" & $n
+    seen.add id
+    r.id = id
+
 proc applyPointRows*(store: ReplayDataStore; rows: seq[PointListEntry]) =
   ## Replace the declared point rows.
   ##
@@ -2177,7 +2748,7 @@ proc applyPointRows*(store: ReplayDataStore; rows: seq[PointListEntry]) =
   ## ends here, as does `PointListVM.setPoints`. Written unconditionally,
   ## including with an empty seq: disabling every collection has to be able to
   ## empty the pane.
-  store.pointList.rows.val = rows
+  store.pointList.rows.val = withStableIds(rows)
   store.pointList.loadingState.val = lsIdle
 
 type
@@ -2222,9 +2793,17 @@ proc applyVerifiedBreakpoints*(store: ReplayDataStore; path: string;
   ## Navigation M9 and M10) onto its row. `resolution` is `requested` for a
   ## set held before the engine has answered (`sdk/breakpoints.requestBreakpoints`).
   var rows: seq[PointListEntry] = @[]
+  # A PROJECT COLLECTION'S BREAKPOINT IS STILL ITS COLLECTION'S once the
+  # engine has bound it (Project-Definitions §4): the engine's answer for its
+  # line carries the collection, the anchor and the id onto the row, and a
+  # collection point the answer does not mention is kept as it was — reported,
+  # never dropped.
+  var declared: seq[PointListEntry] = @[]
   for r in store.pointList.rows.val:
     if not (r.kind == PointKindBreakpoint and r.path == path):
       rows.add r
+    elif r.collection.len > 0:
+      declared.add r
   var name = path
   let slash = max(path.rfind('/'), path.rfind('\\'))
   if slash >= 0: name = path[slash + 1 .. ^1]
@@ -2236,12 +2815,24 @@ proc applyVerifiedBreakpoints*(store: ReplayDataStore; path: string;
       if sp.enabled != armed or sp.line < 1 or sp.line in lines:
         continue
       lines.add sp.line
-      rows.add PointListEntry(kind: PointKindBreakpoint,
+      var row = PointListEntry(kind: PointKindBreakpoint,
         label: name & ":" & $sp.line &
                (if sp.column > 0: ":" & $sp.column else: ""),
         path: path, line: sp.line, column: max(0, sp.column),
         enabled: sp.enabled, resolution: resolution,
         condition: sp.condition, logMessage: sp.logMessage)
+      for i in 0 ..< declared.len:
+        if declared[i].line == sp.line and declared[i].column == row.column:
+          row.collection = declared[i].collection
+          row.anchor = declared[i].anchor
+          row.label = declared[i].label
+          row.id = declared[i].id
+          row.detail = declared[i].detail
+          declared.delete(i)
+          break
+      rows.add row
+  for d in declared:
+    rows.add d
   store.applyPointRows(rows)
 
 proc applyVerifiedBreakpoints*(store: ReplayDataStore; path: string;
@@ -2265,6 +2856,18 @@ proc applyVerifiedBreakpoints*(store: ReplayDataStore; path: string;
   for l in verifiedLines: verified.add (l, 0)
   for l in disabledLines: disabled.add (l, 0)
   store.applyVerifiedBreakpoints(path, verified, disabled)
+
+const TracepointRunRefused* = "the replay refused to run the tracepoint"
+  ## What every front-end says when the engine refused a tracepoint sweep:
+  ## the VS Code host on the tracepoint's row, the terminal and GPUI on their
+  ## status lines. One sentence, here beside the request it answers, so the
+  ## front-ends cannot drift into three different wordings of one fact.
+
+proc tracepointRefusalText*(engineMessage: string): string =
+  ## ``TracepointRunRefused`` followed by the engine's own sentence, when it
+  ## gave one.
+  if engineMessage.len == 0: TracepointRunRefused
+  else: TracepointRunRefused & ": " & engineMessage
 
 proc tracepointSweepRequest*(specs: openArray[TracepointSweepSpec];
                              stopAfter = -1; withLocals = false;
@@ -2420,7 +3023,7 @@ proc applyTracepointResults*(store: ReplayDataStore;
         resolution: resolution,
         detail: detail,
         expression: spec.expression)
-  store.pointList.rows.val = rows
+  store.pointList.rows.val = withStableIds(rows)
   store.pointList.loadingState.val = lsIdle
 
 # ---------------------------------------------------------------------------
@@ -2457,7 +3060,7 @@ proc setTracepointsEnabled*(store: ReplayDataStore; path: string; line: int;
       r.enabled = enabled
       inc result
   if result > 0:
-    store.pointList.rows.val = rows
+    store.pointList.rows.val = withStableIds(rows)
 
 proc deleteTracepoint*(store: ReplayDataStore; path: string; line: int): bool =
   ## Delete the tracepoint at `path:line` — its point-list row and the hits
@@ -2472,7 +3075,7 @@ proc deleteTracepoint*(store: ReplayDataStore; path: string; line: int): bool =
       kept.add r
   if not result:
     return
-  store.pointList.rows.val = kept
+  store.pointList.rows.val = withStableIds(kept)
   var hits: seq[TracepointSweepHit] = @[]
   for h in store.pointList.tracepointHits.val:
     if not (h.path == path and h.line == line):
@@ -2548,6 +3151,9 @@ proc updateCalltraceSection*(store: ReplayDataStore;
       $store.calltrace.lines.val.len & "), startIndex=" & $startIndex &
       " totalCount=" & $totalCount
   store.calltrace.lines.val = lines
+  # Rows from here answer no known query until `requestCalltraceSection`
+  # says which one (`heldQuery`).
+  store.calltrace.heldQuery = ""
   # Replace args atomically with the new section's args.  If the caller
   # didn't supply any (the VM tests that only know about lines), the
   # existing args are cleared so stale entries from a prior section
@@ -2715,6 +3321,13 @@ proc callArgTextOf*(arg: JsonNode): string =
   if v.isNil or v.kind != JObject: return ""
   present(toPValue(v), CalltraceArgBudget).root.text
 
+proc callArgTooltipOf*(arg: JsonNode): string =
+  ## Hover tooltip for a call argument (full 64-digit hex for Noir `Field`).
+  if arg.isNil or arg.kind != JObject: return ""
+  let v = arg.getOrDefault("value")
+  if v.isNil or v.kind != JObject: return ""
+  valueTooltip(toPValue(v))
+
 proc callReturnTextOf*(call: JsonNode): string =
   ## A call's return value as text, "" when it returned none — the rule both
   ## decoders apply (the desktop's in `ui/calltrace.syncCalltraceData`).
@@ -2724,6 +3337,13 @@ proc callReturnTextOf*(call: JsonNode): string =
   if v.getOrDefault("kind").getInt(NoneValueKind) == NoneValueKind: return ""
   present(toPValue(v), CalltraceArgBudget).root.text
 
+proc callReturnTooltipOf*(call: JsonNode): string =
+  if call.isNil or call.kind != JObject: return ""
+  let v = call.getOrDefault("returnValue")
+  if v.isNil or v.kind != JObject: return ""
+  if v.getOrDefault("kind").getInt(NoneValueKind) == NoneValueKind: return ""
+  valueTooltip(toPValue(v))
+
 proc callArgsOf*(call: JsonNode): seq[CallArg] =
   ## A call's `CallArg`s — its arguments, then its return value as
   ## `__return` when it returned one (PLAT-49 part B).
@@ -2732,10 +3352,12 @@ proc callArgsOf*(call: JsonNode): seq[CallArg] =
   if not args.isNil and args.kind == JArray:
     for a in args:
       result.add CallArg(name: a.getOrDefault("name").getStr(""),
-                         text: callArgTextOf(a))
+                         text: callArgTextOf(a),
+                         tooltip: callArgTooltipOf(a))
   let r = callReturnTextOf(call)
   if r.len > 0:
-    result.add CallArg(name: "__return", text: r)
+    result.add CallArg(name: "__return", text: r,
+                       tooltip: callReturnTooltipOf(call))
 
 proc applyCalltraceResponse*(store: ReplayDataStore; body: JsonNode): int =
   ## Decode a `ct/load-calltrace-section` response body into the store.
@@ -2759,7 +3381,8 @@ proc applyCalltraceResponse*(store: ReplayDataStore; body: JsonNode): int =
       if list.kind == JArray:
         for a in list:
           converted.add CallArg(name: a.getOrDefault("name").getStr(""),
-                                text: callArgTextOf(a))
+                                text: callArgTextOf(a),
+                                tooltip: callArgTooltipOf(a))
       argsTable[key] = converted
   for i in 0 ..< entries.len:
     let w = callLineWireOf(entries[i])

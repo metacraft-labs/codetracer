@@ -62,6 +62,7 @@
 ## written at the end of it. Every number was written LAST, from a run.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import ../../tui/tests/fixtures/fixture_provider
 import process_meter   # residentKb, loadAverage1: Linux AND macOS
 import std/[algorithm, monotimes, os, osproc, strutils, times, unittest]
@@ -75,7 +76,9 @@ import ../app/leaves
 import ../app/shell
 import ../host/gpui_host
 import ../../view_vocabulary/pane_views
+import ../../view_vocabulary/gpui_layout_answers
 import ../../../common/view_vocabulary
+import ./gpui_child_env
 
 var asserted = 0
 var countedAssertions = 0
@@ -549,7 +552,12 @@ suite "PLAT-22: the GPUI editing surface":
         EditorPoint(path: path, line: 7, kind: epkTracepoint, enabled: true),
         EditorPoint(path: path, line: 9, kind: epkBreakpoint, enabled: true),
         EditorPoint(path: path, line: 11, kind: epkBreakpoint, enabled: false),
-        # BOTH on one line: the line stops, so it must show the breakpoint.
+        # BOTH on one line: the line stops AND records, so it shows the
+        # combined mark, which draws the breakpoint (`markFor` answers
+        # `emBreakpointTracepoint` for an armed breakpoint with a tracepoint,
+        # the desktop's `gutter-glyph-breakpoint-tracepoint`). The case reads
+        # it back from the RENDERED row, so a projection that refuses the
+        # combined class fails here.
         EditorPoint(path: path, line: 13, kind: epkTracepoint, enabled: true),
         EditorPoint(path: path, line: 13, kind: epkBreakpoint, enabled: true),
         # Another FILE's point must not appear on this one.
@@ -560,16 +568,25 @@ suite "PLAT-22: the GPUI editing surface":
       ck renderedMark(root, 7) == $emTracepoint
       ck renderedMark(root, 9) == $emBreakpoint
       ck renderedMark(root, 11) == $emBreakpointDisabled
-      ck renderedMark(root, 13) == $emBreakpoint
+      ck renderedMark(root, 13) == $emBreakpointTracepoint
       ck renderedMark(root, 8) == $emNone
       # The rendering agrees with the shared rule, asked independently.
       for line in 6 .. 14:
         ck renderedMark(root, line) == $markFor(points, path, line)
       # And the concern is NOT degraded when points are supplied, which is the
       # half that tells "no producer" from "the medium cannot draw it".
+      # The cross-renderer layout ANSWER read off the same rendered tree names
+      # the combined line `breakpoint+tracepoint`, as the Electron extractor
+      # does for `gutter-glyph-breakpoint-tracepoint`; before the fix it named
+      # no mark and the line was absent from the answer.
+      let marks = gpuiGutterMarks(root).split(';')
+      ck "13=breakpoint+tracepoint" in marks
+      ck "7=tracepoint" in marks
+      ck "9=breakpoint" in marks
+      ck "11=breakpoint-disabled" in marks
       ck s.support[ecLineStatus] == esRendered
       ck surfaceOf(h).support[ecLineStatus] == esDegraded
-      expectCount(16)
+      expectCount(20)
     finally:
       closeLive(h)
 
@@ -935,7 +952,8 @@ suite "PLAT-22: the GPUI editing surface":
       removeFile(built)
       removeDir(built & ".cache")
     let trace = calcFixture()
-    let (output, code) = execCmdEx(built & " --report-plan " & trace)
+    let (output, code) = execCmdEx("timeout " & $WindowRunCeilingS & " " & built &
+                                   " --report-plan " & trace)
     ck code == 0
     ck output.len > 0
     # THE PANES ARE LIVE. The negative is the load-bearing half: this exact
@@ -974,7 +992,10 @@ suite "PLAT-22: the GPUI editing surface":
 # 335 -> 338 on 2026-10-17: the edit-mode case also renders the editor's
 # LEAF, not live, through `renderLeaf` (arm U2's re-aimed killer), three.
 
-const ExpectedAssertions = 338
+# 338 -> 342 on 2026-11-09: the per-line status case also reads the gutter-marks
+# layout ANSWER off its rendered tree (the combined line names both points), four.
+
+const ExpectedAssertions = 342
 
 suite "PLAT-28: the rows ARE a projection, asserted against a direct build":
 
@@ -1113,8 +1134,7 @@ suite "PLAT-28: the rows ARE a projection, asserted against a direct build":
       ck s.rows.len == (if height == 0: 5 else: 3)
     expectCount(4)
 
-suite "PLAT-22: the assertion count":
-  test "every case in this file ran":
-    echo "CHECKS: " & $countedAssertions
-    checkpoint("counted assertions: " & $countedAssertions)
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every case in this file ran":
+  echo "CHECKS: " & $countedAssertions
+  checkpoint("counted assertions: " & $countedAssertions)
+  check countedAssertions == ExpectedAssertions

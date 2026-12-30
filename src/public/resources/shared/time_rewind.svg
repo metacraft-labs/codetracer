@@ -1,0 +1,8 @@
+<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+<!-- CodeTracer Design System, extended-icon-set: type=time-rewind, theme=dark (Figma 4393:27395) -->
+<g transform="translate(1.5 1.5)">
+  <path d="M0.5 6.50012C0.5 7.68681 0.851894 8.84685 1.51118 9.83354C2.17047 10.8202 3.10754 11.5893 4.2039 12.0434C5.30025 12.4975 6.50666 12.6163 7.67054 12.3848C8.83443 12.1533 9.90352 11.5819 10.7426 10.7428C11.5818 9.90365 12.1532 8.83455 12.3847 7.67066C12.6162 6.50678 12.4974 5.30038 12.0433 4.20402C11.5891 3.10766 10.8201 2.17059 9.83342 1.5113C8.84672 0.852016 7.68669 0.500122 6.5 0.500122C4.78121 0.49822 3.12795 1.15952 1.88462 2.34628" stroke-linecap="round" stroke-linejoin="round" stroke="#DDDDDD"/>
+  <path d="M2.34611 0.500118L1.88457 2.34627L3.73073 2.80781" stroke-linecap="round" stroke-linejoin="round" stroke="#DDDDDD"/>
+  <path d="M6.50001 3.26926V6.96157L4.10001 8.16157" stroke-linecap="round" stroke-linejoin="round" stroke="#DDDDDD"/>
+</g>
+</svg>

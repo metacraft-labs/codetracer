@@ -1,4 +1,6 @@
+@import "widget_constants"
 @import "../generated/index"
+@import "font_stacks"
 
 /*
  * menu_item.styl — Design-system menu item component
@@ -38,11 +40,10 @@
   height: 2.25rem
   width: 100%
   box-sizing: border-box
-  cursor: pointer
   user-select: none
   background: colors-ui-surface-base-raised
   color: colors-ui-text-primary-body
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   // Every dropdown row's text is 14px (D-26).  rem, and the label and sublabel
   // below inherit it: they were 0.875em, which multiplied against whatever the
   // menu inherited and gave 10.5px in one menu and 12.25px in another.
@@ -65,6 +66,35 @@
     justify-content: center
     color: colors-ui-icon-primary-default
 
+  // A toggle or radio row's check (View > Word Wrap, View > Fonts, the
+  // editor's context-menu toggles, Follow in the live-session menu): the same
+  // Design System check, at the row's right edge, as a chosen dropdown row
+  // below (Nikolay, 2026-12-21: one logic for every menu).  The span stays in
+  // the row, since it carries the menu shell's role and aria-checked, but
+  // `order` moves it to the end.  The typed ✓ ● ○ inside it are hidden
+  // (font-size 0), and an unticked row's span takes no room: its negative
+  // margin gives back the row's gap.
+  .ct-menu-item-check
+    order: 1
+    flex: 0 0 0
+    width: 0
+    margin-left: -0.5em
+    overflow: hidden
+    font-size: 0
+    color: colors-ui-text-primary-body
+
+  .ct-menu-item-check.ct-menu-item-checked,
+  .ct-menu-item-check.is-checked
+    mask-icon(CHECKMARK_CHECK_16)
+    margin-left: auto
+
+  // After a shortcut, which already took the free space.
+  &:has(.ct-menu-item-sublabel) .ct-menu-item-check.ct-menu-item-checked
+    margin-left: 0
+
+  &:has(.ct-menu-item-sublabel) .ct-menu-item-check.is-checked
+    margin-left: 0
+
   .ct-menu-item-label
     font-size: inherit
     font-weight: 400
@@ -74,6 +104,9 @@
     text-overflow: ellipsis
 
   .ct-menu-item-sublabel
+    margin-left: auto
+    flex: 0 0 auto
+    padding-left: 1.25em
     font-size: inherit
     color: colors-ui-text-primary-body-subtle
     white-space: nowrap
@@ -88,10 +121,19 @@
     justify-content: center
     width: 0.5em
     height: 0.75em
-    background-image: url("data:image/svg+xml,%3Csvg width='5' height='9' viewBox='0 0 5 9' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M0.353516 8.35352L4.35352 4.35352L0.353515 0.353516' stroke='%23DDDDDD' stroke-linejoin='round'/%3E%3C/svg%3E")
-    background-repeat: no-repeat
-    background-position: center
-    background-size: contain
+    // Painted in the one icon colour, as every Design System icon
+    // (mask-icon, D-86): #C8C8C8 in the dark theme, the row's text colour in
+    // the light one.  It was a fixed #DDDDDD drawing, which all but vanished
+    // on the light theme's rows (D-112).
+    background: var(--ct-icon-color, var(--ct-ui-icon, currentColor))
+    -webkit-mask-image: url("data:image/svg+xml,%3Csvg width='5' height='9' viewBox='0 0 5 9' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M0.353516 8.35352L4.35352 4.35352L0.353515 0.353516' stroke='black' stroke-linejoin='round'/%3E%3C/svg%3E")
+    mask-image: url("data:image/svg+xml,%3Csvg width='5' height='9' viewBox='0 0 5 9' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M0.353516 8.35352L4.35352 4.35352L0.353515 0.353516' stroke='black' stroke-linejoin='round'/%3E%3C/svg%3E")
+    -webkit-mask-repeat: no-repeat
+    mask-repeat: no-repeat
+    -webkit-mask-position: center
+    mask-position: center
+    -webkit-mask-size: contain
+    mask-size: contain
 
   // ── Hover ─────────────────────────────────────────────────
 
@@ -112,10 +154,31 @@
   &.ct-menu-item--chosen:not(.ct-menu-item--disabled)
     background: colors-ui-surface-primary-tertiary
 
+  // ...and it carries the Design System check at its right edge, in the
+  // row's text colour: the checkbox's own check (checkmark.styl), as the
+  // Agent panel's settings menus first drew it (D-37).  One rule for every
+  // dropdown whose chosen row is `ct-menu-item--chosen` (Nikolay,
+  // 2026-12-21: "on all drop-down menus a selected row should contain a
+  // check icon").  Not the command palette's marked row: that is the row
+  // Enter runs, not a saved value (D-28).
+  &.ct-menu-item--chosen:not(.command-selected)::after
+    content: ""
+    mask-icon(CHECKMARK_CHECK_16)
+    margin-left: auto
+    color: colors-ui-text-primary-body
+
+  // A row with its own right-hand part (a shortcut, a ›) keeps it there; the
+  // check sits after it.
+  // (Two rules: Stylus splits a comma inside `:has()` into two selectors.)
+  &.ct-menu-item--chosen:has(.ct-menu-item-sublabel)::after
+    margin-left: 0
+
+  &.ct-menu-item--chosen:has(.ct-menu-item-trailing)::after
+    margin-left: 0
+
   // ── Disabled ──────────────────────────────────────────────
 
   &.ct-menu-item--disabled
-    cursor: not-allowed
     pointer-events: none
 
     .ct-menu-item-icon
@@ -127,4 +190,3 @@
 
     .ct-menu-item-trailing
       opacity: 0.3
-

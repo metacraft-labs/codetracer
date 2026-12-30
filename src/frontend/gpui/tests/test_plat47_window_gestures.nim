@@ -27,6 +27,7 @@
 ## No mocks: the real layout model, projection, geometry and gesture code.
 
 import std/[json, options, strutils, unittest]
+import ../../../common/assertion_tally
 
 import gpui/window_geometry
 import gpui/window_gestures
@@ -48,8 +49,7 @@ template ck(cond: untyped) =
   check(cond)
 
 proc geometryOf(layout: Layout): WindowGeometry =
-  let proj = projectDock(layout, DockViewport(width: W, height: H,
-                                              dockExtent: 240))
+  let proj = projectDock(layout, DockViewport(width: W, height: H))
   doAssert proj.status == dpsProjected
   windowGeometryOf(layout, proj.state, W, H)
 
@@ -184,7 +184,7 @@ suite "the editor pane shows whole rows":
     # A taller editor holds more.
     let tall = geometryOf(start).editorRowsOf()
     ck windowGeometryOf(start, projectDock(start, DockViewport(width: W,
-         height: 2 * H, dockExtent: 240)).state, W, 2 * H).editorRowsOf() >
+         height: 2 * H)).state, W, 2 * H).editorRowsOf() >
        tall
 
 suite "PLAT-47 deliverable 5: dragging a divider":
@@ -468,7 +468,6 @@ suite "a docked pane stays on screen: its strip, its reveal, its way back":
     ck gb.strips.len == 0 and gb.inner == gb.area
     ck gb.tabsNodeOfPane("state") >= 0
 
-suite "assertion tally":
-  test "count":
-    echo "CHECKS: ", CHECKS
-    check CHECKS == ExpectedAssertions
+whenEveryTestRan "count":
+  echo "CHECKS: ", CHECKS
+  check CHECKS == ExpectedAssertions

@@ -231,7 +231,7 @@ fn child_label() -> String {
 }
 
 fn handler_answering(answer: ProcessAnswer) -> Handler {
-    let mut handler = Handler::new(
+    let mut handler = Handler::new_reading_host(
         TraceKind::Materialized,
         RecreatorArgs::default(),
         Box::new(Db::new(&PathBuf::from(""))),

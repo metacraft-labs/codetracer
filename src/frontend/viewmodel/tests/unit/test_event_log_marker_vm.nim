@@ -239,6 +239,28 @@ suite "M25b — EventLogVM populates marker row metadata":
     check mock.findCommand("ct/event-load").isNone
     check vm.markerRows.val.len == 3
 
+  test "an auto-load answered as a whole DAP response still carries its markers":
+    # The desktop's Event Log is drawn by the WebAssembly core, whose
+    # transport (`WorkerBackendService`) resolves a request with the whole
+    # DAP response, `{"success": true, "body": {...}}`, not with its body
+    # alone. The rows came through (`applyEventLogResponse` reads either
+    # shape); the markers, read from the top level only, did not, and the
+    # log drew every marker as an ordinary row.
+    let mock = newMockBackendService(autoRespond = true)
+    mock.expect("ct/event-load", %*{
+      "seq": 2, "type": "response", "request_seq": 1, "success": true,
+      "command": "ct/event-load",
+      "body": parseJson(SAMPLE_EVENT_LOAD_RESPONSE)})
+    let store = createReplayDataStore(mock.toBackendService())
+    let vm = createEventLogVM(store)
+    vm.setViewport(Viewport(rows: 20))
+    drain()
+
+    check mock.findCommand("ct/event-load").isSome
+    check vm.markerRows.val.len == 3
+    check vm.markerRows.val[0].boundaryId == "order-processing"
+    check vm.markerRows.val[1].direction == mdRecv
+
 # ---------------------------------------------------------------------------
 # Layer-2 Test 5 — counterpart set resolves against cached pair index.
 # ---------------------------------------------------------------------------
@@ -289,6 +311,27 @@ suite "M25b — counterpart set caching":
     vm.requestCounterparts(sendRow)
     drain()
     check mock.findCommand("ct/pairIndexLookup").isNone
+
+  test "a pair-index answer given as a whole DAP response fills the cache":
+    # As for `ct/event-load`: the WebAssembly core's transport resolves
+    # `ct/pairIndexLookup` with the whole response.
+    let (vm, _, mock) = makeEventLogVM()
+    vm.applyMarkerRowsResponse(parseJson(SAMPLE_EVENT_LOAD_RESPONSE))
+    mock.expect("ct/pairIndexLookup", %*{
+      "seq": 3, "type": "response", "request_seq": 2, "success": true,
+      "command": "ct/pairIndexLookup",
+      "body": {"counterparts": [{
+        "recordingId": "trace-B", "stepId": 22,
+        "sourcePath": "src/receiver.py", "sourceLine": 12, "markerId": 1,
+        "boundaryId": "order-processing", "direction": "recv",
+        "keyText": "env.id", "keyValue": "K1", "showText": "env.body",
+        "showValue": "inbound", "format": "json"}]}})
+    let sendRow = vm.markerRows.val[0]
+    vm.requestCounterparts(sendRow)
+    drain()
+    let cps = vm.counterpartsFor(sendRow)
+    check cps.len == 1
+    check cps.len == 1 and cps[0].recordingId == "trace-B"
 
   test "test_event_log_vm_counterpart_set_refreshes_on_incremental_reload":
     let (vm, _, mock) = makeEventLogVM()
@@ -482,6 +525,138 @@ suite "M25b — empty state and one-time toast":
                               workspaceId = "ws-2")
     check vm.toastState.val.kind == mtVisible
     check vm.toastState.val.discoveredCount == 2
+
+suite "1-to-many multicast counterpart picker":
+
+  test "clicking a 1:N sender chip opens peer picker and selecting jumps to chosen peer":
+    let (vm, _, mock) = makeEventLogVM()
+    var switchedTo = ""
+    vm.onSwitchProcessProc = proc(recordingId: string) =
+      switchedTo = recordingId
+
+    let sendRow = MarkerEventRow(
+      eventIndex: 0,
+      markerId: 7,
+      boundaryId: "block-gossip",
+      direction: mdSend,
+      keyText: "block_root",
+      keyValue: "0x9a4f3b8c",
+      showValue: "slot=42",
+      sourcePath: "nimbus/beacon_node.nim",
+      sourceLine: 42,
+      stepId: 100,
+    )
+
+    mock.expect("ct/pairIndexLookup", %*{
+      "counterparts": [
+        {
+          "recordingId": "rec-lighthouse",
+          "role": "lighthouse-cl",
+          "stepId": 210,
+          "sourcePath": "lighthouse/gossip.rs",
+          "sourceLine": 88,
+          "markerId": 1,
+          "boundaryId": "block-gossip",
+          "direction": "recv",
+          "keyText": "block_root",
+          "keyValue": "0x9a4f3b8c"
+        },
+        {
+          "recordingId": "rec-prysm",
+          "role": "prysm-cl",
+          "stepId": 225,
+          "sourcePath": "prysm/sync/sub_block.go",
+          "sourceLine": 115,
+          "markerId": 2,
+          "boundaryId": "block-gossip",
+          "direction": "recv",
+          "keyText": "block_root",
+          "keyValue": "0x9a4f3b8c"
+        },
+        {
+          "recordingId": "rec-lodestar",
+          "role": "lodestar-cl",
+          "stepId": 240,
+          "sourcePath": "lodestar/gossip.ts",
+          "sourceLine": 64,
+          "markerId": 3,
+          "boundaryId": "block-gossip",
+          "direction": "recv",
+          "keyText": "block_root",
+          "keyValue": "0x9a4f3b8c"
+        }
+      ]
+    })
+
+    # First click resolves 3 peers -> opens picker rather than blindly jumping to peer 0.
+    vm.jumpToCounterpartOf(sendRow)
+    drain()
+    check vm.isCounterpartPickerOpenFor(sendRow)
+    check vm.counterpartPicker.val.counterparts.len == 3
+    check counterpartDisplayLabel(vm.counterpartPicker.val.counterparts[1]) == "prysm-cl"
+    check counterpartDisplayMeta(vm.counterpartPicker.val.counterparts[1]) == "sub_block.go:115"
+    check switchedTo == ""
+    check mock.findCommand("ct/goto-ticks").isNone
+
+    # Clicking the same chip toggles the picker closed.
+    vm.jumpToCounterpartOf(sendRow)
+    drain()
+    check not vm.isCounterpartPickerOpenFor(sendRow)
+
+    # Re-open and pick the second peer (`prysm-cl`).
+    vm.jumpToCounterpartOf(sendRow)
+    drain()
+    check vm.isCounterpartPickerOpenFor(sendRow)
+    let chosen = vm.counterpartPicker.val.counterparts[1]
+    vm.selectCounterpart(chosen)
+    drain()
+    check not vm.counterpartPicker.val.open
+    check switchedTo == "rec-prysm"
+    let goto = mock.findCommand("ct/goto-ticks")
+    check goto.isSome
+    check goto.get.args{"ticks"}.getInt == 225
+
+  test "clicking a 1:N receiver chip jumps directly to the single originating proposer":
+    let (vm, _, mock) = makeEventLogVM()
+    var switchedTo = ""
+    vm.onSwitchProcessProc = proc(recordingId: string) =
+      switchedTo = recordingId
+
+    let recvRow = MarkerEventRow(
+      eventIndex: 4,
+      markerId: 2,
+      boundaryId: "block-gossip",
+      direction: mdRecv,
+      keyText: "block_root",
+      keyValue: "0x9a4f3b8c",
+      sourcePath: "prysm/sync/sub_block.go",
+      sourceLine: 115,
+      stepId: 225,
+    )
+    mock.expect("ct/pairIndexLookup", %*{
+      "counterparts": [
+        {
+          "recordingId": "rec-nimbus",
+          "role": "nimbus-cl",
+          "stepId": 100,
+          "sourcePath": "nimbus/beacon_node.nim",
+          "sourceLine": 42,
+          "markerId": 7,
+          "boundaryId": "block-gossip",
+          "direction": "send",
+          "keyText": "block_root",
+          "keyValue": "0x9a4f3b8c"
+        }
+      ]
+    })
+
+    vm.jumpToCounterpartOf(recvRow)
+    drain()
+    check not vm.counterpartPicker.val.open
+    check switchedTo == "rec-nimbus"
+    let goto = mock.findCommand("ct/goto-ticks")
+    check goto.isSome
+    check goto.get.args{"ticks"}.getInt == 100
 
 when isMainModule:
   discard

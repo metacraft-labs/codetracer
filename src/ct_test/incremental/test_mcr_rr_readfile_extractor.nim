@@ -14,7 +14,7 @@
 ## union), de-duplication, the record-time content signature, and the complete
 ## fail-safe surface (every structural defect ⇒ `Err` ⇒ re-run). What is GATED
 ## (not run here, not faked): driving a REAL `rr replay` to emit the records —
-## that needs the Linux/rr backend the campaign gates the same way.
+## that needs the Linux/rr backend, which the suite gates the same way.
 
 import std/[unittest, os]
 import results

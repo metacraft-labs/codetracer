@@ -55,6 +55,8 @@ const RECORDER_REPOS: Record<string, { repoDir: string; envVar: string }> = {
   wasm:    { repoDir: "codetracer-wasm-recorder",       envVar: "CODETRACER_WASM_RECORDER_PATH" },
   python:  { repoDir: "codetracer-python-recorder",     envVar: "CODETRACER_PYTHON_RECORDER_PATH" },
   ruby:    { repoDir: "codetracer-ruby-recorder",       envVar: "CODETRACER_RUBY_RECORDER_PATH" },
+  beam:    { repoDir: "codetracer-beam-recorder",        envVar: "CODETRACER_BEAM_RECORDER_BIN" },
+  php:     { repoDir: "codetracer-php-recorder",         envVar: "CODETRACER_PHP_RECORDER_PATH" },
 };
 
 /**

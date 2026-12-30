@@ -52,6 +52,7 @@
 ## that reaches the corpus.
 
 import std/[strutils, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import ../corpus/unicode_corpus
 import ../../editor/text_store
@@ -68,7 +69,7 @@ template counted(condition: untyped) =
   check condition
 
 const ExpectedAssertions = 928
-  ## Asserted by the last case. Update it deliberately, in the same commit as
+  ## Asserted after the last test (`whenEveryTestRan`). Update it deliberately, in the same commit as
   ## the checks that moved it.
 
 # ---------------------------------------------------------------------------
@@ -759,6 +760,6 @@ suite "PLAT-24 corpus — what each class exists to catch":
     counted runesPerCluster > 110
     counted totalRunes > 100_000
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     check countedAssertions == ExpectedAssertions

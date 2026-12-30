@@ -123,6 +123,38 @@ type
     mediaType*: string   ## `pvkMedia` only, e.g. `image/png`
     mediaBytes*: int     ## `pvkMedia` only
 
+const NimAstTypeNames = ["NimNode", "PNimrodNode", "ref NimNodeObj", "NimNodeObj"]
+
+func isNimAstNode*(v: PValue): bool =
+  ## True when `v` is a serialized Nim compile-time AST node (`NimNode` /
+  ## `PNode`): a `pvkVariant` whose `variantName` is the node kind (e.g.
+  ## `StmtList`, `ConstSection`, `Ident`, `IntLit`) and whose `typeName`
+  ## identifies Nim's AST handle type.
+  not v.isNil and v.kind == pvkVariant and v.variantName.len > 0 and
+    v.typeName in NimAstTypeNames
+
+func nimAstPayload*(v: PValue): PValue =
+  ## The single payload inside a `NimNode` variant (either a `pvkSequence` of
+  ## child AST nodes for branch nodes, or a scalar/nil value for leaf nodes).
+  if not isNimAstNode(v) or v.members.len != 1:
+    return nil
+  v.members[0].value
+
+func isNimAstBranch*(v: PValue): bool =
+  ## True when `v` is a compound/branch Nim AST node carrying a child list.
+  let payload = nimAstPayload(v)
+  not payload.isNil and payload.kind == pvkSequence
+
+func nimAstChildren*(v: PValue): seq[PMember] =
+  ## Direct child AST nodes of a branch `NimNode` (unwrapping the internal
+  ## `pvkSequence` payload so tree views show `[0]`, `[1]`, ... directly under
+  ## the AST node). Empty for leaf AST nodes and non-AST values.
+  let payload = nimAstPayload(v)
+  if not payload.isNil and payload.kind == pvkSequence:
+    payload.members
+  else:
+    @[]
+
 func isContainer*(k: PValueKind): bool =
   ## Whether the kind has members a surface may descend into.
   k in {pvkSequence, pvkRecord, pvkTuple, pvkMap, pvkVariant}
@@ -131,6 +163,8 @@ func childCount*(v: PValue): int =
   ## How many children `v` has, whatever kind of container it is.
   if v.isNil:
     0
+  elif isNimAstNode(v):
+    nimAstChildren(v).len
   elif v.kind == pvkMap:
     v.entries.len
   else:

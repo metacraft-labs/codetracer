@@ -73,6 +73,14 @@ proc sendDiagnosticsRequest(
 proc sendInitializePromise(client: JsObject): JsObject {.importjs: "#.onReady()".}
 proc sendNotification(client: JsObject; methodName: cstring; payload: JsObject) {.importjs: "#.sendNotification(#, #)".}
 proc logPayload(prefix: cstring; payload: JsObject) {.importjs: "console.log(#, JSON.stringify(#, null, 2))".}
+proc lspDebug(): bool {.importjs: "(globalThis.ctLspDebug === true)".}
+  ## Document notifications are logged only when a developer sets
+  ## `globalThis.ctLspDebug = true`, and then only by size: a didOpen or a
+  ## didChange carries document text, and printing it on every keystroke
+  ## (pretty-printed JSON, on the console) is a cost proportional to the
+  ## document.
+proc logDocumentSync(prefix: cstring; params: JsObject) {.importjs:
+  "((p, x) => console.log(p, x.textDocument.uri, JSON.stringify(x).length + ' bytes'))(#, #)".}
 proc objectKeys(obj: JsObject): JsObject {.importjs: "Object.keys(#)".}
 
 proc disposeListener(handle: JsObject) =
@@ -86,8 +94,12 @@ proc disposeListener(handle: JsObject) =
 proc monacoSetModelMarkers(model: MonacoTextModel; owner: cstring; markers: JsObject) {.importjs: "monaco.editor.setModelMarkers(#, #, #)".}
 proc setFieldInt(target: JsObject; name: cstring; value: int) {.importjs: "#[#] = #".}
 
+proc nodeRequireAvailable(): bool {.importjs: "(typeof require === 'function')".}
+
 proc ensureFsModule(): JsObject =
-  if fsModuleCache.isNil:
+  ## Node's `fs`, in the desktop's renderer; nil in a browser page, which has
+  ## no `require` (the browser deployment loads this renderer too).
+  if fsModuleCache.isNil and nodeRequireAvailable():
     fsModuleCache = requireModule("fs")
   fsModuleCache
 
@@ -100,10 +112,17 @@ proc newPosition(line: int; character: int): JsObject =
 proc pathExists(path: string): bool =
   if path.len == 0:
     return false
+  # A browser page answers "no" for every path: it cannot look at the disk.
+  # Asked through `require` there, the check threw a JavaScript
+  # ReferenceError, which `except CatchableError` does not catch, out of the
+  # editor's creation, and the browser deployment opened no editor for a
+  # recording whose source has a copy in the recording's files/.
+  let fsModule = ensureFsModule()
+  if fsModule.isNil:
+    return false
   try:
-    let fsModule = ensureFsModule()
     cast[bool](call1(field(fsModule, "existsSync"), toJs(path.cstring)))
-  except CatchableError:
+  except:
     false
 
 proc normalizeKind(kind: string): string =
@@ -229,7 +248,7 @@ proc ensureDocumentOpened(entry: SyncedEntry) =
   setFieldInt(textDoc, "version", entry.model.getVersionId())
   setField(textDoc, "text", toJs(entry.model.getValue()))
   setField(params, "textDocument", textDoc)
-  logPayload(cstring"[LSP didOpen]", params)
+  if lspDebug(): logDocumentSync(cstring"[LSP didOpen]", params)
   sendNotification(client, didOpenMethod, params)
   entry.opened = true
   if usesPullDiagnostics(entry.lspKind):
@@ -269,7 +288,6 @@ proc sendDidChange(entry: SyncedEntry; changeEvent: JsObject = nil) =
     dec endChar
 
   let lspChanges = newArray()
-  let currentText = $entry.model.getValue()
   if not changeEvent.isNil:
     let rawChanges = field(changeEvent, "changes")
     if not rawChanges.isNil and arrayLen(rawChanges) > 0:
@@ -299,11 +317,15 @@ proc sendDidChange(entry: SyncedEntry; changeEvent: JsObject = nil) =
         push(lspChanges, lspChange)
         inc idx
   if arrayLen(lspChanges) == 0:
+    # Only a change the event did not describe sends the whole document. The
+    # text is read here and nowhere else: reading it on every keystroke
+    # converted the whole document to a JavaScript string and back per key,
+    # most of a keystroke's time on a large file.
     let change = newObject()
-    setField(change, "text", toJs(currentText.cstring))
+    setField(change, "text", toJs(entry.model.getValue()))
     push(lspChanges, change)
   setField(params, "contentChanges", lspChanges)
-  logPayload(cstring"[LSP didChange]", params)
+  if lspDebug(): logDocumentSync(cstring"[LSP didChange]", params)
   sendNotification(client, didChangeMethod, params)
   if usesPullDiagnostics(entry.lspKind):
     requestDiagnostics(entry)
@@ -426,6 +448,18 @@ proc registerSyncedEditor(component: EditorViewComponent; kind: string; candidat
   syncedByEditorId[component.id] = entry
   notifyDocumentObservers(kind)
   ensureDocumentOpened(entry)
+
+proc lspDocumentOf*(editorId: int): tuple[kind, uri: string] =
+  ## The language server family and the document URI this editor is synced
+  ## under (`registerSyncedEditor`), or ("", "") when it is not synced. The
+  ## shared editor's language features (`ui/shared_editor_lsp`) address the
+  ## server with exactly the document the router opened.
+  if not syncedByEditorId.hasKey(editorId):
+    return ("", "")
+  let entry = syncedByEditorId[editorId]
+  if entry.isNil:
+    return ("", "")
+  (normalizeKind(entry.lspKind), entry.uri)
 
 proc removeEditorPaths(editorId: int) =
   if not pathsByEditor.hasKey(editorId):

@@ -32,6 +32,7 @@
 ## `ui_dispatch_test.nim` asserts exactly that case against the shipped default
 ## config rather than against an invented fixture.
 
+import ../../common/tool_lookup
 import std/[os, oserrors, strutils]
 
 import ../ui_selection
@@ -64,6 +65,9 @@ const
     ## PLAT-20. The same override for the GPUI front-end's binary, and the same
     ## reasons hold word for word.
 
+  zguiBinaryEnvVar* = "CODETRACER_ZGUI_BIN"
+    ## The same override for the zgui front-end's binary.
+
 proc configuredUiValue*(): string =
   ## §5's third layer: `ui = "<value>"` in the user's configuration.
   ##
@@ -73,18 +77,11 @@ proc configuredUiValue*(): string =
   ## refusing to start over it would make an unrelated YAML mistake fatal to
   ## every command.
   ##
-  ## The file is located the way `common/config.findConfig` locates it — walking
-  ## up from the working directory, then the user's config directory — but
-  ## WITHOUT its create-and-copy fallback. See the module header.
+  ## The file is the user's own (`common/config.findUserConfig`), read
+  ## WITHOUT its create-and-copy fallback (see the module header). No
+  ## directory is searched from the working directory upwards (SEC-895).
   var candidates: seq[string] = @[]
   try:
-    var current = getCurrentDir()
-    while true:
-      candidates.add current / configPath
-      let parent = current.parentDir
-      if parent == current or parent.len == 0:
-        break
-      current = parent
     candidates.add userConfigDir / configPath
   except CatchableError, Defect:
     return ""
@@ -118,9 +115,7 @@ proc configuredUiValue*(): string =
         return value
       return ""
     # A configuration file that exists and declares no `ui` key is still THE
-    # configuration: `findConfig`'s walk stops at the first file it finds, and
-    # continuing past it here would let a config file three directories up
-    # answer for a project that has one of its own.
+    # configuration.
     return ""
   ""
 
@@ -143,7 +138,7 @@ proc resolveComponentBinary*(componentName, componentBin,
   ## be one order rather than two.
   let override = getEnv(overrideEnvVar, "")
   if override.len > 0:
-    return override
+    return configuredTool(overrideEnvVar, override)
 
   let installed = findComponentBinary(componentName, componentBin)
   if installed.len > 0:
@@ -167,7 +162,7 @@ proc resolveComponentBinary*(componentName, componentBin,
   except CatchableError, Defect:
     discard
 
-  findExe(componentBin)
+  findTool(componentBin)
 
 proc resolveTuiBinary*(componentBin: string): string =
   ## Where `codetracer-tui` is. A thin naming of `resolveComponentBinary`,
@@ -177,6 +172,10 @@ proc resolveTuiBinary*(componentBin: string): string =
 proc resolveGpuiBinary*(componentBin: string): string =
   ## Where `codetracer-gpui` is. PLAT-20.
   resolveComponentBinary("codetracer-gpui", componentBin, gpuiBinaryEnvVar)
+
+proc resolveZguiBinary*(componentBin: string): string =
+  ## Where `codetracer-zgui` is.
+  resolveComponentBinary("codetracer-zgui", componentBin, zguiBinaryEnvVar)
 
 proc resolveHandoffBinary*(plan: UiPlan): string =
   ## The binary a `upkHandoff` plan names, resolved.
@@ -189,6 +188,7 @@ proc resolveHandoffBinary*(plan: UiPlan): string =
     return ""
   case plan.frontEnd
   of uiGpui: resolveGpuiBinary(plan.componentBin)
+  of uiZgui: resolveZguiBinary(plan.componentBin)
   else: resolveTuiBinary(plan.componentBin)
 
 proc execHandoff*(binary: string; args: seq[string]) {.noreturn.} =

@@ -351,7 +351,8 @@ echo "    green, and the -d:ctWeb switch would be decoration."
 # zero, the web zero would mean the marker is wrong, not that the module is
 # absent.
 for marker in __uiZpanel95transfer_:ui/panel_transfer.nim \
-	__uiZagentic95worktree95test95hooks_:ui/agentic_worktree_test_hooks.nim; do
+	__uiZagentic95worktree95test95hooks_:ui/agentic_worktree_test_hooks.nim \
+	__OOZcommonZgit95own95directory95node_:common/git_own_directory_node.nim; do
 	sym="${marker%%:*}"
 	mod="${marker#*:}"
 	e_hits="$(grep -ac "${sym}" "${electron_js}")"
@@ -414,8 +415,8 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# THE DECLARED RESIDUAL. Four call-time `require(` sites remain in the web
-# bundle, in three modules, and they are listed rather than tolerated silently:
+# THE DECLARED RESIDUAL. Three call-time `require(` sites remain in the web
+# bundle, in two modules, and they are listed rather than tolerated silently:
 # a budget that is a number and a name cannot grow by one without this going
 # red, which is what `renderer-host-reach-budget.sh` does for the same class of
 # debt one layer up.
@@ -423,15 +424,17 @@ fi
 #   lsp_controller.nim   nodePath() / an fs read — the LSP client's own file
 #                        access. The web's answer is the project store, and
 #                        that is NS-LSP work, not this milestone's.
-#   lsp_router.nim       nodeFs() — same.
 #   ui/flow.nim          require("tippy.js") — a tooltip library loaded through
 #                        node resolution rather than bundled. Cosmetic, and the
-#                        smallest of the four.
+#                        smallest of the three.
 #
-# All four are inside procs, so they cost nothing until a web build reaches
+# lsp_router.nim's nodeFs() was the fourth: since 021083316 it sits behind
+# nodeRequireAvailable(), so the scan below counts it as guarded.
+#
+# All three are inside procs, so they cost nothing until a web build reaches
 # them; the assertion above is what guarantees that.
 # ---------------------------------------------------------------------------
-declared_unguarded=4
+declared_unguarded=3
 actual_unguarded="$(
 	python3 - "${web_js}" <<'PY'
 import re, sys
@@ -453,7 +456,7 @@ else
 fi
 
 # The counter-check: a bundle in which NOTHING is guarded would also satisfy a
-# budget of 4 if four sites happened to exist. Assert the guarded ones are
+# budget of 3 if three sites happened to exist. Assert the guarded ones are
 # really there, so the classifier is known to be working on this file.
 guarded="$(
 	python3 - "${web_js}" <<'PY'

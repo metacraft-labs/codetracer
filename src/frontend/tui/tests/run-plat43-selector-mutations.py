@@ -200,7 +200,8 @@ def run_suite(suite):
     if p.returncode == 0:
         return "GREEN", failures
     if not failures:
-        return "DID-NOT-COMPILE" if "Error:" in out else "RED", failures
+        return (classify_unfinished_run(out) if "Error:" in out
+                else "RED"), failures
     return "RED", failures
 
 
@@ -219,6 +220,8 @@ def restore(rel, backup, digest):
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
+from harness_guard import classify_unfinished_run  # noqa: E402
 
 
 def main():
@@ -227,6 +230,9 @@ def main():
     refused = refuse_undeclared_arms(sys.argv[1:], globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", default="")
     ap.add_argument("--needle-scan", action="store_true")
@@ -252,6 +258,7 @@ def main():
     digests = {rel: sha(rel) for rel in SUBJECTS}
     derived, bad = {}, []
     for arm_id, rel, find, replace, suite, what in graded():
+        run_log_tag(arm_id)
         if only and arm_id not in only:
             continue
         backup = apply(rel, find, replace)

@@ -4,10 +4,12 @@
 ## cases use the real layout, focus manager, router and gesture binding.
 
 import std/[json, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import codetracer_embed
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import ../runtime
 import ../tui_app
 import ../edit_binding
@@ -207,6 +209,6 @@ suite "keyboard focus during layout input":
     ck rt.focus.focusedPane()[0]
     ck buf.text() == original
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: ", countedAssertions
     check countedAssertions == ExpectedAssertions

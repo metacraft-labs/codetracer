@@ -24,6 +24,7 @@
 ## editor breaking after the record was taken; re-recording does that.
 
 import std/[json, os, sets, strutils, tables, unittest]
+import ../../../common/assertion_tally
 import ./plat42_gutter
 
 var CHECKS = 0
@@ -46,6 +47,13 @@ const Scenarios = ["entry-shell", "stepped-editor", "advanced-state",
 # the stop is on — see surface 3.)
 const ValuesExpected = ["advanced-state", "returned-calltrace",
                         "continued-event-log"]
+const NothingRanYet = "entry-shell"
+  ## The recording's first stop, on line 1, before any statement ran. It
+  ## carries NO value: the only ones it had were the module's globals
+  ## (`__builtins__` and the rest), copied onto the docstring and `def`
+  ## lines while a name-less Python line fell back to every local of its
+  ## frame. A Python line's own names are authoritative since then, and this
+  ## stop is the one that says so — a value here is that fallback back.
 
 proc rec(): JsonNode = parseJson(readFile(recordPath))
 proc rowsOf(s: string): seq[JsonNode] = rec()["scenarios"][s]["rows"].getElems
@@ -134,7 +142,8 @@ suite "PLAT-42 surface 3 — inline values, on the lines the run REACHED":
           checkpoint(s & " row " & r["text"].getStr & " flow " &
                      r["flow"].getStr)
           ck reachedOrHeader(r)
-      ck carrying > 0
+      if s == NothingRanYet: ck carrying == 0
+      else: ck carrying > 0
 
   test "the declined arm carries no value, and every value is on a reached line — noir":
     var declined, carrying = 0
@@ -165,7 +174,7 @@ suite "PLAT-42 surface 2 — per-line status":
       else: ck marks == 0
 
 const FlowScenario = "noir-declined-arm"
-  ## `noir_space_ship`'s `shield.nr`, stopped (`stepIn=28`; `stepIn=33` until 2026-10-17, when the recording began five steps later) on line 29 in the
+  ## `noir_space_ship`'s `shield.nr`, stopped (`stepIn=15`; 28 until 2026-12-09, `stepIn=33` until 2026-10-17, when the recording began five steps later) on line 29 in the
   ## first call of `calculate_damage`: the shield is full, so `shield_pct ==
   ## 100` took its arm and declined the `else` (lines 32-33), and `damage >
   ## remaining_shield` declined its arm (lines 35-36). `calc` cannot carry this
@@ -255,13 +264,19 @@ suite "PLAT-42 — a presentation defect found on the way, FIXED":
     ## the byte-buffer claim; this value is a `list` of `int`). `@[…]` is every
     ## front-end's sequence spelling for a non-Rust recording
     ## (`presentationLangOf`), not a PLAT-42 choice.
+    ##
+    ## A flow value is a preview: at most `FLOW_VALUE_COUNT_BUDGET` (4)
+    ## elements over all its levels (`src/db-backend/src/flow_preloader.rs`,
+    ## cut by `value_budget::apply_count_budget`), and a cut collection ends
+    ## in `…`, so it never reads as complete. `results` has five elements:
+    ## its first four, then the elision.
     let rows = execRows("continued-event-log")
     ck rows.len == 1
     if rows.len == 1:
       let values = rows[0]["values"].getStr
       checkpoint(values)
       ck "bytes)" notin values
-      ck "results=@[5, 7, 42, 17, 2]" in values
+      ck "results=@[5, 7, 42, 17, …]" in values
 
 suite "PLAT-47 — the window is served until it holds still":
   for s in Scenarios:
@@ -278,7 +293,6 @@ suite "PLAT-47 — the window is served until it holds still":
           inc loading
       ck loading == 0
 
-suite "PLAT-42 — assertion tally":
-  test "CHECKS":
-    echo "CHECKS: ", CHECKS
-    check CHECKS > 0
+whenEveryTestRan "CHECKS":
+  echo "CHECKS: ", CHECKS
+  check CHECKS > 0

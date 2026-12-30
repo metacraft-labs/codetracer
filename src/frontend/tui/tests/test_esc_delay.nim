@@ -31,8 +31,10 @@
 ## NO MOCKS: a real pipe, the shipped driver, the shipped framer.
 
 import std/[monotimes, os, posix, strutils, times, unittest]
+import ../../../common/assertion_tally
 
 import ../host/terminal_driver
+import ../host/terminal_probe
 import ../../../common/key_names
 import ../app/theme/capabilities
 
@@ -63,6 +65,17 @@ proc nextToken(d: TerminalDriver; budgetMs: int): (string, int64) =
     if ev.kind == dekToken:
       return (ev.token, (getMonoTime() - t0).inMilliseconds)
   ("", (getMonoTime() - t0).inMilliseconds)
+
+proc events(d: TerminalDriver; budgetMs: int): seq[string] =
+  ## Every token and Escape press in `budgetMs`, in order: a token as its
+  ## bytes, a press (`dekEscapePress`) as "press".
+  let t0 = getMonoTime()
+  while (getMonoTime() - t0).inMilliseconds < budgetMs:
+    let ev = d.nextEvent(20)
+    case ev.kind
+    of dekToken: result.add ev.token
+    of dekEscapePress: result.add "press"
+    else: discard
 
 suite "the lone ESC delay, over a real pipe":
 
@@ -232,6 +245,32 @@ suite "an Esc, then another key's escape sequence":
     let (none, _) = d.nextToken(150)
     ck none == ""
 
+  test "Esc, then Ctrl+Alt+K, in one burst: Esc, then the chord":
+    # A user's Esc and then Ctrl+Alt+K (`ESC 0x0b`), typed while the loop is
+    # busy, reach the kernel together. The pair's second `ESC` is the
+    # chord's Alt, as a lone `ESC` and a control byte frame as Alt.
+    let (d, w) = pipeDriver()
+    w.put("\x1b\x1b\x0b")
+    ck d.nextToken(1000)[0] == "\x1b"
+    ck d.nextToken(1000)[0] == "\x1b\x0b"
+    let (none, _) = d.nextToken(150)
+    ck none == ""
+
+  test "Esc held alone, then Ctrl+Alt+K waiting behind it for a late reader: Esc, then the chord":
+    let (d, w) = pipeDriver()
+    w.put("\x1b")
+    let held = d.nextEvent(20)
+    ck held.kind == dekIdle
+    w.put("\x1b\x0b")
+    os.sleep(int(EscDelayMs) * 3)
+    var got: seq[string]
+    let t0 = getMonoTime()
+    while got.len < 2 and (getMonoTime() - t0).inMilliseconds < 1000:
+      let ev = d.nextEvent(20)
+      if ev.kind == dekToken: got.add ev.token
+    checkpoint("tokens " & $got)
+    ck got == @["\x1b", "\x1b\x0b"]
+
   test "ESC ESC ESC is two Escs, as it always was":
     let (d, w) = pipeDriver()
     w.put("\x1b\x1b\x1b")
@@ -240,7 +279,187 @@ suite "an Esc, then another key's escape sequence":
     let (none, _) = d.nextToken(200)
     ck none == ""
 
-suite "ESC delay — assertion tally":
-  test "CHECKS":
-    echo "CHECKS: ", CHECKS
-    check CHECKS > 0
+suite "Escape presses the keymap reads as one Esc, for the recovery chord":
+  # The plugins' recovery chord (Extensibility-Model §11.7.6) is three Escape
+  # PRESSES within a second. A pair read in one burst is one `Esc` key; its
+  # second `ESC`, continued by nothing, is still a press.
+
+  test "ESC ESC ESC in one burst: two Escs and one press, three in all":
+    let (d, w) = pipeDriver()
+    w.put("\x1b\x1b\x1b")
+    ck d.events(400) == @["\x1b", "\x1b", "press"]
+
+  test "ESC ESC: one Esc, then one press":
+    let (d, w) = pipeDriver()
+    w.put("\x1b\x1b")
+    ck d.events(400) == @["\x1b", "press"]
+
+  test "a lone ESC is a key and no extra press":
+    let (d, w) = pipeDriver()
+    w.put("\x1b")
+    ck d.events(400) == @["\x1b"]
+
+  test "a pair continued by a key: Esc, the key, and the dropped ESC's press":
+    let (d, w) = pipeDriver()
+    w.put("\x1b\x1bj")
+    ck d.events(400) == @["\x1b", "j", "press"]
+
+  test "ESC ESC ESC then a key in one burst: three presses in all":
+    let (d, w) = pipeDriver()
+    w.put("\x1b\x1b\x1bj")
+    ck d.events(400) == @["\x1b", "\x1b", "j", "press"]
+
+  test "a pair held for a late reader, another ESC waiting behind it: Esc, press, Esc":
+    let (d, w) = pipeDriver()
+    w.put("\x1b\x1b")
+    ck d.nextToken(1000)[0] == "\x1b"
+    w.put("\x1b")
+    os.sleep(int(EscDelayMs) * 3)
+    ck d.events(400) == @["press", "\x1b"]
+
+  test "a pair continued by an escape sequence is no press: the ESC begins it":
+    let (d, w) = pipeDriver()
+    w.put("\x1b\x1b[A")
+    ck d.events(400) == @["\x1b", "\x1b[A"]
+
+suite "every key carries when it was read, for the recovery chord":
+  # The chord is timed on when each `Escape` was READ (`lastByteMs`), not on
+  # when the loop handled it (Extensibility-Model §11.7.6). The driver reads
+  # everything pending on each turn (`fillInput`), so keys that reached the
+  # terminal together carry one stamp, however slowly the loop then takes
+  # them one by one.
+
+  proc stamped(d: TerminalDriver; budgetMs, stallMs: int): seq[(string, int64)] =
+    ## Every token and press in `budgetMs`, with `lastByteMs`, the loop
+    ## stalling `stallMs` after each (a repaint, a step's round trip).
+    let t0 = getMonoTime()
+    while (getMonoTime() - t0).inMilliseconds < budgetMs:
+      let ev = d.nextEvent(20)
+      case ev.kind
+      of dekToken: result.add (ev.token, d.lastByteMs)
+      of dekEscapePress: result.add ("press", d.lastByteMs)
+      else: continue
+      os.sleep(stallMs)
+
+  test "keys written together carry one stamp, though the loop takes 600 ms over each":
+    # Plain keys, so the stamps are the subject and not how a held `ESC` is
+    # framed when it falls due (`ESC` pairs have suites of their own above).
+    let (d, w) = pipeDriver()
+    w.put("jkl")
+    let got = d.stamped(3_000, 600)
+    ck got.len == 3
+    ck got.len == 3 and got[0][1] == got[1][1] and got[1][1] == got[2][1]
+    # Timed on handling, the three were 1.2 s apart.
+    ck got.len == 3 and got[0][1] > 0
+
+  test "keys written apart carry their own stamps":
+    let (d, w) = pipeDriver()
+    w.put("a")
+    let first = d.stamped(200, 0)
+    os.sleep(300)
+    w.put("b")
+    let second = d.stamped(200, 0)
+    ck first.len == 1 and second.len == 1
+    ck first.len == 1 and second.len == 1 and second[0][1] - first[0][1] >= 250
+
+  test "a stamp is when the key arrived, not when a stalled loop got to it":
+    # The input reader (`inputReaderLoop`) stamps each read as it returns.
+    # The loop takes the first Escape, then stalls for 1.4 s while two more
+    # arrive 200 ms apart: they carry their arrival, so the three span about
+    # 400 ms and are the recovery chord (Extensibility-Model §11.7.6). A
+    # stamp taken when the loop came back would put them 1.4 s after the
+    # first.
+    let (d, w) = pipeDriver()
+    w.put("\x1b")
+    let first = d.stamped(400, 0)
+    ck first.len == 1
+    os.sleep(200)
+    w.put("\x1b")
+    os.sleep(200)
+    w.put("\x1b")
+    os.sleep(1_000)
+    let rest = d.stamped(600, 0)
+    ck rest.len == 2
+    if first.len == 1 and rest.len == 2:
+      checkpoint "stamps: " & $first[0][1] & " " & $rest[0][1] & " " & $rest[1][1]
+      ck rest[0][1] - first[0][1] >= 150
+      ck rest[1][1] - first[0][1] < 1_000
+
+  test "a burst read while handling an interrupt keeps every key, and finds the interrupt":
+    # `absorbInterruptByte` reads the whole burst onto the driver's buffer;
+    # the `q` at its end must still end the wait, and the keys before it are
+    # queued for the loop in order.
+    let (d, w) = pipeDriver()
+    w.put("abq")
+    # As its caller does: only once the input is readable (`inputFd`).
+    var waited = 0
+    while not d.inputPending() and waited < 2_000:
+      os.sleep(10)
+      waited += 10
+    ck d.absorbInterruptByte()
+    ck d.events(200) == @["a", "b", "q"]
+
+suite "a terminal's answer behind a held ESC":
+  # A DECRQSS answer, as libvterm (and xterm) write it for the start-up
+  # round's SGR query.
+  const answer = "\x1bP1$r48:2:1:2:3m\x1b\\"
+
+  test "an answer waiting behind a lone ESC is one token, however late the reader":
+    # The `ESC` was read alone, the rest of the answer arrived while the loop
+    # was busy. Declared the `Esc` key, `P1$r48:2:1:2:3m` was typed into an
+    # Edit-mode document (measured under load).
+    let (d, w) = pipeDriver()
+    w.put("\x1b")
+    let held = d.nextEvent(20)
+    ck held.kind == dekIdle
+    w.put(answer[1 .. ^1])
+    os.sleep(int(EscDelayMs) * 3)
+    let first = d.nextEvent(20)
+    checkpoint("late event " & $first.kind & " " & first.token.escape)
+    ck first.kind == dekToken
+    ck first.token == answer
+    ck isStringToken(first.token)
+    let (none, _) = d.nextToken(150)
+    ck none == ""
+
+  test "Esc, then P and a key that begins no answer, into a busy loop: Esc, P, the key":
+    # The same shape typed by a user — Vim's Esc, then `P` (paste before) —
+    # is NOT an answer: no byte after the introducer begins one.
+    let (d, w) = pipeDriver()
+    w.put("\x1b")
+    let held = d.nextEvent(20)
+    ck held.kind == dekIdle
+    w.put("Pq")
+    os.sleep(int(EscDelayMs) * 3)
+    var got: seq[string] = @[]
+    for _ in 0 ..< 3:
+      let (t, _) = d.nextToken(150)
+      got.add t
+    checkpoint("tokens " & $got)
+    ck got == @[$Esc, "P", "q"]
+
+  test "the start-up round's bound runs out after an answer's ESC: the answer is still one token":
+    # The round is bounded and checks its deadline before each byte, so it
+    # could stop holding the answer's `ESC` alone. The rest arrives after it
+    # and the loop comes back late: nothing of the answer may be typed.
+    var input, output: array[2, cint]
+    doAssert pipe(input) == 0
+    doAssert pipe(output) == 0
+    let d = newTerminalDriver(caps(), inFd = input[0], outFd = output[1])
+    input[1].put("\x1b")
+    let probe = d.runStartupProbe(
+      initTerminalEnv(term = "xterm-256color", lang = "en_US.UTF-8"),
+      initCapabilityFlags(), timeoutMs = 30)
+    ck not probe.answered
+    input[1].put(answer[1 .. ^1])
+    os.sleep(int(EscDelayMs) * 3)
+    let first = d.nextEvent(20)
+    checkpoint("first event " & $first.kind & " " & first.token.escape)
+    ck first.kind == dekToken
+    ck first.token == answer
+    let (none, _) = d.nextToken(150)
+    ck none == ""
+
+whenEveryTestRan "CHECKS":
+  echo "CHECKS: ", CHECKS
+  check CHECKS > 0

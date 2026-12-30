@@ -35,6 +35,7 @@
 ## Every helper that calls `check` is a `template`.
 
 import std/[json, os, strutils, unittest]
+import ../../../common/assertion_tally
 
 import isonim_gpui/renderer
 
@@ -155,18 +156,52 @@ suite "PLAT-20: the shell is renderer-free":
     # which is Verification-Harness-Traps §4d pointed the other way: matching
     # vocabulary rather than syntax, and refusing prose instead of passing
     # over it.
+    #
+    # ONE PACKAGE IS ADMITTED BY NAME, and the reason is that its name is not
+    # its content. `nim_agents_isonim_viewmodels` is the agent-harbor
+    # ViewModels (`session_tabs` draws the agent tab's progress pie from
+    # `agent_harbor/progress_pie`): it is named for the isonim front-ends
+    # that consume it, and the modules this directory imports from it reach
+    # no isonim module at all — `progress_pie` imports only `nim_agents`
+    # (measured 2026-11-24: its closure is five `nim_agents/agent_harbor`
+    # modules). The admission is checked rather than trusted: each admitted
+    # module's own import lines must name no isonim, GPUI or terminal module.
+    const AdmittedPackages = ["nim_agents_isonim_viewmodels/"]
     let dir = repoSrcFrontend() / "headless_app"
     var scanned = 0
     var importers = 0
+    var admitted: seq[string] = @[]
     for kind, path in walkDir(dir):
       if kind != pcFile or not path.endsWith(".nim"):
         continue
       inc scanned
       for line in importLinesOf(path):
-        if "gpui" in line.toLowerAscii or "isonim" in line.toLowerAscii or
-           "tui" in line.toLowerAscii:
+        var rest = line
+        for pkg in AdmittedPackages:
+          let at = rest.find(pkg)
+          if at >= 0:
+            var stop = at + pkg.len
+            while stop < rest.len and rest[stop] notin {' ', ',', ']', '#'}:
+              inc stop
+            admitted.add rest[at ..< stop]
+            rest = rest[0 ..< at] & rest[stop .. ^1]
+        if "gpui" in rest.toLowerAscii or "isonim" in rest.toLowerAscii or
+           "tui" in rest.toLowerAscii:
           inc importers
-    ck scanned == 17  # headless_app, layout_model, layout_interaction,
+    var admittedLeaks: seq[string] = @[]
+    for module in admitted:
+      let file = repoSrcFrontend().parentDir.parentDir.parentDir /
+                 "nim-agents-isonim-viewmodels" / "src" / (module & ".nim")
+      if not fileExists(file):
+        admittedLeaks.add module & " (not found at " & file & ")"
+        continue
+      for line in importLinesOf(file):
+        let l = line.toLowerAscii
+        if "isonim" in l or "gpui" in l or "tui" in l:
+          admittedLeaks.add module & ": " & line
+    checkpoint("admitted: " & $admitted & "; leaks: " & $admittedLeaks)
+    ck admittedLeaks.len == 0
+    ck scanned == 20  # headless_app, layout_model, layout_interaction,
                       # window_set, extent_distribution — PLAT-45's
                       # desktop_panes, arrangement_relation and
                       # generate_default_layout — and PLAT-48's
@@ -175,7 +210,11 @@ suite "PLAT-20: the shell is renderer-free":
                       # golden_layout_hit and welcome_tabs; the Files
                       # menu's file_tree_menu; the Requests pane's
                       # request_menu (2026-10-27); the Low Level Code
-                      # pane's low_level_menu (2026-10-29)
+                      # pane's low_level_menu (2026-10-29); the
+                      # Verification pane's verification_menu; the
+                      # Constraints pane's constraint_menu (PLAT-62);
+                      # build_session, a build's state, moved here from
+                      # the terminal's app/ (2026-11-23)
     ck importers == 0
     # The positive twin over the same reader (§4a): the scanner really is
     # reading import lines, so `importers == 0` is not an empty scan.
@@ -184,7 +223,7 @@ suite "PLAT-20: the shell is renderer-free":
       if kind == pcFile and path.endsWith(".nim"):
         totalImports += importLinesOf(path).len
     ck totalImports >= 8
-    expectCount(3)
+    expectCount(4)
 
   test "the dock placeholder is a VALUE, so it cannot rot silently":
     resetCount()
@@ -273,7 +312,7 @@ suite "PLAT-20: the leaves are GPUI, through the real shim":
     # A viewport that cannot give every sibling a pixel (`dppViewportTooSmall`)
     # — since PLAT-48 a top-docked pane is projected, so it no longer serves
     # as this case's refusal.
-    var sh = newGpuiShell(DockViewport(width: 1, height: 1, dockExtent: 0))
+    var sh = newGpuiShell(DockViewport(width: 1, height: 1))
     let id = WindowId(0)
     let layout = defaultReplayLayoutValue()
     let docked = (kind: loApplied, layout: layout)
@@ -378,10 +417,9 @@ suite "PLAT-20: the leaves are GPUI, through the real shim":
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count.
-const ExpectedAssertions = 73
+const ExpectedAssertions = 74
 
-suite "PLAT-20: the assertion count":
-  test "every case in this file ran":
-    echo "CHECKS: " & $countedAssertions
-    checkpoint("counted assertions: " & $countedAssertions)
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every case in this file ran":
+  echo "CHECKS: " & $countedAssertions
+  checkpoint("counted assertions: " & $countedAssertions)
+  check countedAssertions == ExpectedAssertions

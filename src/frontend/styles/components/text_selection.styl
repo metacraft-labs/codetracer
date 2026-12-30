@@ -1,0 +1,15 @@
+// Text selection, app-wide.
+//
+// Every panel (Variables, Calltrace, Event Log, Agent Activity, dialogs,
+// inputs ...) highlights selected text in the same colour as the code
+// editor, so a selection looks the same wherever it is made. Without this
+// rule the panels fell back to Chromium's default, a flat grey.
+//
+// The colour is the editor theme's `selection` (codetracerDark.json /
+// codetracerWhite.json, `codetracer.selection`, generated into
+// `editor-theme-selection`): dark = indigo/800 #3730A3, light =
+// indigo/200 #C7D2FE. Change it there, never here, so Monaco and the
+// panels cannot drift apart. The text keeps its own colour; only the
+// background changes.
+::selection
+  background-color: editor-theme-selection

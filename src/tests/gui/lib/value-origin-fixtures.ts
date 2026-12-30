@@ -25,7 +25,7 @@
  * - `isCtBinaryAvailable()` — confirms the `ct` binary exists and is
  *   executable at the same path `lib/fixtures.ts` will launch
  *   (`CODETRACER_E2E_CT_PATH`, else `$CODETRACER_BUILD_DIR/bin/ct`, else
- *   `src/build-debug/bin/ct`); absent on machines that haven't run
+ *   `src/build-debug-repro/bin/ct`); absent on machines that haven't run
  *   `just build-once` (e.g. the dev container where stylus is missing).
  */
 import * as childProcess from "node:child_process";
@@ -91,10 +91,10 @@ export function originFixturePath(
  * This MUST resolve the binary the same way `lib/fixtures.ts` does, or the
  * skip guard lies. `fixtures.ts` honours `CODETRACER_E2E_CT_PATH` and then
  * `CODETRACER_BUILD_DIR` (the dev shells export the latter as the
- * platform/config-specific output tree — `src/build-debug-repro` on macOS and
- * Windows, `src/build-debug` on the Linux tup default; see codetracer-specs
+ * config-specific output tree — `src/build-debug-repro`, or
+ * `src/build-release-repro`; see codetracer-specs
  * `Architecture/Build-Outputs-And-Path-Resolution.md`). This function used to
- * hard-code `src/build-debug`, so on any host whose output tree is named
+ * hard-code one output tree, so on any host whose output tree is named
  * anything else it reported "no `ct` binary" for a `ct` that was present and
  * executable, and every value-origin spec skipped itself with a plausible
  * reason while the harness around it was perfectly able to launch. That is a
@@ -109,7 +109,7 @@ export function ctBinaryPath(): string {
   }
   const buildDir = process.env.CODETRACER_BUILD_DIR ?? "";
   const prefix =
-    buildDir.length > 0 ? buildDir : path.join(repoRoot, "src", "build-debug");
+    buildDir.length > 0 ? buildDir : path.join(repoRoot, "src", "build-debug-repro");
   return path.join(prefix, "bin", process.platform === "win32" ? "ct.exe" : "ct");
 }
 
@@ -135,20 +135,31 @@ export function isCtBinaryAvailable(): boolean {
  * same environments.
  */
 export function pythonRecorderUnavailableReason(): string | null {
-  // The Rust-backed recorder is what `ct record` uses for Python on
-  // the M3 path; it lives as a Python module installable into the
-  // active interpreter. We probe by trying `python3 -c "import
-  // codetracer_python_recorder"` — same heuristic as `find_python_recorder`.
-  const r = childProcess.spawnSync("python3", ["-c", "import codetracer_python_recorder"], {
-    encoding: "utf-8",
-    timeout: 5_000,
-    windowsHide: true,
-  });
-  if (r.status === 0) {
+  // Check CODETRACER_PYTHON_RECORDER_PATH first — set by playwright.config.ts
+  // to the venv's codetracer-python-recorder entry-point script.
+  const recorderPath = process.env.CODETRACER_PYTHON_RECORDER_PATH;
+  if (recorderPath && fs.existsSync(recorderPath)) {
     return null;
   }
-  return "codetracer_python_recorder module not importable from python3 " +
-    "(install codetracer-python-recorder or activate the .python-recorder-venv shell)";
+  // Fall back: try to import the module from the ambient or pinned interpreter.
+  const candidates = [
+    process.env.CODETRACER_PYTHON_INTERPRETER,
+    "python3",
+  ].filter((x): x is string => typeof x === "string" && x.length > 0);
+
+  for (const interpreter of candidates) {
+    const r = childProcess.spawnSync(interpreter, ["-c", "import codetracer_python_recorder"], {
+      encoding: "utf-8",
+      timeout: 5_000,
+      windowsHide: true,
+    });
+    if (r.status === 0) {
+      return null;
+    }
+  }
+  return "codetracer_python_recorder not found: CODETRACER_PYTHON_RECORDER_PATH is unset/invalid and " +
+    "the module is not importable from python3 (install codetracer-python-recorder or set " +
+    "CODETRACER_PYTHON_RECORDER_PATH to the recorder's venv entry-point)";
 }
 
 /**
@@ -249,6 +260,65 @@ export function javascriptSpecSkipReason(): string | null {
   return javascriptRecorderUnavailableReason();
 }
 
+export function beamRecorderUnavailableReason(): string | null {
+  const env = process.env.CODETRACER_BEAM_RECORDER_BIN;
+  if (env && fs.existsSync(env)) {
+    // Beam recorder binary is explicitly provided; also need `mix` for project setup.
+    if (findOnPath("mix") === null) {
+      return "mix not on PATH (Beam spec needs Elixir/mix to build the BEAM fixture project)";
+    }
+    return null;
+  }
+  const sibling = path.resolve(__dirname, "../../../../..", "codetracer-beam-recorder");
+  const siblingBin = path.join(sibling, "scripts", "prepare-beam-fixtures.sh");
+  if (fs.existsSync(siblingBin)) {
+    // Sibling recorder is checked out but the BEAM fixture project needs `mix`.
+    if (findOnPath("mix") === null) {
+      return "mix not on PATH (Beam spec needs Elixir/mix to build the BEAM fixture project)";
+    }
+    return null;
+  }
+  return "codetracer-beam-recorder not found " +
+    "(set CODETRACER_BEAM_RECORDER_BIN or check out the sibling repo beside codetracer)";
+}
+
+export function beamSpecSkipReason(): string | null {
+  if (!isCtBinaryAvailable()) {
+    return "ct binary missing at " + ctBinaryPath() +
+      " — run `just build-once` to produce the Electron build the M5 specs drive";
+  }
+  return beamRecorderUnavailableReason();
+}
+
+export function phpRecorderUnavailableReason(): string | null {
+  const env = process.env.CODETRACER_PHP_RECORDER_PATH;
+  if (env && fs.existsSync(env)) {
+    // PHP recorder binary is explicitly provided; also need `php` for the fixture.
+    if (findOnPath("php") === null) {
+      return "php not on PATH (PHP spec needs the php interpreter to run the fixture)";
+    }
+    return null;
+  }
+  const sibling = path.resolve(__dirname, "../../../../..", "codetracer-php-recorder");
+  if (fs.existsSync(sibling)) {
+    // Sibling recorder is checked out but we also need `php` itself.
+    if (findOnPath("php") === null) {
+      return "php not on PATH (PHP spec needs the php interpreter to run the fixture)";
+    }
+    return null;
+  }
+  return "codetracer-php-recorder not found " +
+    "(set CODETRACER_PHP_RECORDER_PATH or check out the sibling repo beside codetracer)";
+}
+
+export function phpSpecSkipReason(): string | null {
+  if (!isCtBinaryAvailable()) {
+    return "ct binary missing at " + ctBinaryPath() +
+      " — run `just build-once` to produce the Electron build the M5 specs drive";
+  }
+  return phpRecorderUnavailableReason();
+}
+
 /**
  * M11 — RR-backed origin specs (Rust + C + C++ + Nim + Go).
  *
@@ -269,11 +339,17 @@ export function javascriptSpecSkipReason(): string | null {
  * sentinel that the spec emits via `test.skip(!!reason, reason)`.
  */
 export function rrToolchainUnavailableReason(): string | null {
-  if (findOnPath("rr") === null) {
-    return "rr binary not on PATH (install rr to run RR-backed origin tests)";
+  // Check CT_RR_EXE env var first (set by playwright.config.ts from the sibling
+  // codetracer-native-backend/target/debug/rr when rr is not on PATH).
+  const rrExe = process.env.CT_RR_EXE;
+  if ((!rrExe || !fs.existsSync(rrExe)) && findOnPath("rr") === null) {
+    return "rr binary not on PATH and CT_RR_EXE is not set/invalid (install rr to run RR-backed origin tests)";
   }
-  if (findOnPath("ct-native-replay") === null) {
-    return "ct-native-replay not on PATH (M11 RR specs need the native-backend replay worker)";
+  // Check CODETRACER_CT_NATIVE_REPLAY_CMD env var first (set by playwright.config.ts
+  // from the sibling codetracer-native-backend/target/debug/ct-native-replay).
+  const ctNativeReplayCmd = process.env.CODETRACER_CT_NATIVE_REPLAY_CMD;
+  if ((!ctNativeReplayCmd || !fs.existsSync(ctNativeReplayCmd)) && findOnPath("ct-native-replay") === null) {
+    return "ct-native-replay not on PATH and CODETRACER_CT_NATIVE_REPLAY_CMD is not set/invalid (M11 RR specs need the native-backend replay worker)";
   }
   return null;
 }

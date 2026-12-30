@@ -95,7 +95,7 @@
 ## fixtures resolve through `fixtures/fixture_provider.nim` and a missing
 ## RECORDER is a counted, greppable `MISSING-PREREQ SKIP`. A missing
 ## `replay-server` is not a skip — it is a diagnostic failure naming the build
-## command, because a run without it has tested nothing. The last case asserts
+## command, because a run without it has tested nothing. A whole-run check after the last test asserts
 ## that every declared fixture was examined, that at least one was verified,
 ## and that the runtime assertion tally equals the number derived from the run's
 ## own shape (Verification-Harness-Traps §4b/§4c).
@@ -105,6 +105,7 @@
 ##     src/tests/gui/tests/source-access/source_access_test.nim
 
 import std/[os, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import isonim/core/[signals, computation, owner]
 import isonim/viewmodel
@@ -588,8 +589,8 @@ suite "CTUI-4 — source access through a real HeadlessDebugSession":
           discard h.session.drainEvents()
           checkBothProvidersAgree(h)
 
-  test "every fixture was examined, and the assertion tally proves it":
-    removeFile(foreignSourcePath)
+  removeFile(foreignSourcePath)
+  whenEveryTestRan "every fixture was examined, and the assertion tally proves it":
     # Verification-Harness-Traps §4b: the membership is knowable, so the
     # control is the COUNT. §4c: the tally is derived from the run's own shape,
     # so an arm that returned early without asserting reddens this case.

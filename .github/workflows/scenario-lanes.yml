@@ -1,0 +1,530 @@
+name: scenario-lanes
+# Called from codetracer.yml (job `scenario-lanes`), which keeps the triggers, the
+# concurrency group, the job's `needs:` (ct-build) and ci-verdict's view of it.
+on:
+  workflow_call:
+    secrets:
+      ATTIC_TOKEN:
+        required: false
+      ATTIC_PULL_TOKEN:
+        required: false
+      CI_TOKEN_PROVIDER_APP_ID:
+        required: false
+      CI_TOKEN_PROVIDER_PRIVATE_KEY:
+        required: false
+    inputs:
+      legs:
+        # A filtered dispatch (codetracer.yml's `jobs` input, ci/ci-job-select.sh):
+        # a comma list of runs (electron, electron-monaco, firefox) or legs
+        # (electron-3-of-7). Empty: every leg.
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  legs:
+    # The leg table, and the legs this run takes: all of them, or the ones a
+    # filtered dispatch names (inputs.legs). ci/test/scenario-lane-shard-test.sh
+    # reads the table here, and fails unless the legs run every scenario of each
+    # lane exactly once.
+    name: scenario-lanes legs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      include: ${{ steps.legs.outputs.include }}
+    steps:
+      - id: legs
+        env:
+          LEGS: ${{ inputs.legs }}
+        run: |
+          cat >legs.yml <<'TABLE'
+          - {leg: electron-1-of-7, lane: electron, shard: 1/7}
+          - {leg: electron-2-of-7, lane: electron, shard: 2/7}
+          - {leg: electron-3-of-7, lane: electron, shard: 3/7}
+          - {leg: electron-4-of-7, lane: electron, shard: 4/7}
+          - {leg: electron-5-of-7, lane: electron, shard: 5/7}
+          - {leg: electron-6-of-7, lane: electron, shard: 6/7}
+          - {leg: electron-7-of-7, lane: electron, shard: 7/7}
+          - {leg: electron-monaco-1-of-7, lane: electron, shard: 1/7, shared-editor: "0"}
+          - {leg: electron-monaco-2-of-7, lane: electron, shard: 2/7, shared-editor: "0"}
+          - {leg: electron-monaco-3-of-7, lane: electron, shard: 3/7, shared-editor: "0"}
+          - {leg: electron-monaco-4-of-7, lane: electron, shard: 4/7, shared-editor: "0"}
+          - {leg: electron-monaco-5-of-7, lane: electron, shard: 5/7, shared-editor: "0"}
+          - {leg: electron-monaco-6-of-7, lane: electron, shard: 6/7, shared-editor: "0"}
+          - {leg: electron-monaco-7-of-7, lane: electron, shard: 7/7, shared-editor: "0"}
+          - {leg: firefox-1-of-1, lane: firefox, shard: ""}
+          TABLE
+          include="$(yq -o=json -I0 '.' legs.yml | jq -c --arg sel "$LEGS" '
+            ($sel | gsub(" "; "") | split(",") | map(select(. != ""))) as $want
+            | map(select(. as $l | ($want | length) == 0
+                or any($want[]; . as $w | $w == $l.leg or ($l.leg | test("^" + $w + "-[0-9]+-of-[0-9]+$")))))')"
+          if [ "$(jq length <<<"$include")" -eq 0 ]; then
+            echo "::error::scenario-lanes: no leg matches '$LEGS' (runs: electron, electron-monaco, firefox; legs: electron-3-of-7 and the like)"
+            exit 1
+          fi
+          echo "legs: $(jq -r 'map(.leg) | join(" ")' <<<"$include")"
+          echo "include=$include" >>"$GITHUB_OUTPUT"
+
+  scenario-lanes:
+    needs: legs
+    # The scenario lanes, one leg per shard: the desktop lane run twice (the
+    # shared editor, the default, and Monaco) and the web deployment in Firefox.
+    # A leg builds no ct: it restores ct from ct-build, once per run. It builds
+    # ct-native-replay, ct_gfx_player and ct-mcr itself. Seventeen legs that
+    # each built ct and the tools filled the runner disk pool (the host's guard
+    # stopped six jobs of run 45755922336) and timed out the private Nix cache;
+    # `max-parallel` below bounds how many build at once. Seven shards per desktop run, balanced by the lane's
+    # measured times (src/tests/scenarios/lanes/electron.timings.tsv, from run
+    # 45822112077's legs; ci/test/scenario-lane-shard.py): about 79 minutes of
+    # scenarios each, after 45 to 85 of setup. ci/test/scenario-lane-shard-test.sh
+    # fails unless these legs
+    # run every scenario of each lane exactly once.
+    strategy:
+      fail-fast: false
+      # AT MOST 3 AT ONCE. The generic metacraft-labs Linux pool is about 17
+      # slots, shared with infra's PR and helper jobs (the `kvm` label). On
+      # 2026-12-01 two codetracer.yml proof dispatches held all 16 busy `kvm`
+      # runners and infra CI queued for hours behind them. The three big
+      # matrices (scenario-lanes, TUI, GPUI captures) are each capped at 3,
+      # so one dispatch takes about half the pool and the rest keeps moving.
+      max-parallel: 3
+      matrix:
+        include: ${{ fromJSON(needs.legs.outputs.include) }}
+    name: scenario-lanes (${{ matrix.leg }})
+    runs-on: [self-hosted, linux, x64]
+    # About 45 minutes of setup (90 on a loaded host), 50 for the visual replay
+    # tools (130 on a loaded host: ct_cli's compile alone took 40 minutes in
+    # run 45822112077 and over two hours in run 46108428242) and a shard of
+    # about 70 (the Scenarios step's own bound is 120): 165, or 340 with every
+    # upper end.
+    timeout-minutes: 355
+    steps:
+      - name: Record when the job started
+        # For the cache push, whose budget is capped at what the job's time
+        # limit leaves.
+        run: echo "CT_JOB_STARTED_AT=$(date +%s)" >>"$GITHUB_ENV"
+
+      - name: Mint installation token for cross-repo sibling access
+        # GitHub free plan restricts org-level secrets with visibility
+        # ALL from being readable inside private repos, so we mint
+        # per-run installation tokens from the repo-local
+        # CI_TOKEN_PROVIDER_APP_ID + CI_TOKEN_PROVIDER_PRIVATE_KEY
+        # secrets via the CI Token Provider GitHub App.
+        id: ci_token
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          owner: metacraft-labs
+          repositories: |
+            codetracer-flame-demo
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-native-test-programs
+            codetracer-private-recordings
+            codetracer-rr
+            codetracer-snapshot-codecs
+            codetracer-visual-replay
+            lldb-sys.rs
+          permission-contents: read
+
+      - name: Evict stale git credentials from this runner's persistent home
+        # Before any git operation: a stale owner-scoped extraHeader in this
+        # reused runner's ~/.gitconfig outranks checkout's fresh one. A remote
+        # action, so it needs no checkout; the rationale is in its action.yml.
+        uses: metacraft-labs/metacraft-github-actions/evict-stale-git-credentials@2c12f82a56d5000bd47c42ad8c25a3596820057c
+
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          submodules: recursive
+          token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
+
+      - name: Clear the build folders an earlier job left
+        run: bash ci/lib/clear-build-folders.sh
+
+      - name: Setup dev env
+        # Nix, and the siblings cloned beside this checkout: bare names at the
+        # revisions this commit's repro.lock pins, the private ones at their
+        # home's revision (ci/test/sibling-provisioning-test.sh holds every
+        # copy to it): native-backend, native-recorder and visual-replay for
+        # ci/test/visual-replay-tools.sh, the BEAM recorder, and reprobuild for
+        # the HCR scenarios (their flame demo is a test sibling, provisioned by
+        # provision-repro-lock-siblings below).
+        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@8dbeb85223c8802e127716d0a1a9a8bccf5e9acb
+        with:
+          env-flavor: nix
+          gh-token: ${{ steps.ci_token.outputs.token }}
+          substituters: ${{ vars.ATTIC_SUBSTITUTER }}
+          trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
+          attic-cache: ${{ vars.ATTIC_CACHE }}
+          nix-develop-args: '.?submodules=1'
+          siblings: |
+            # A bare name takes the revision this commit's repro.lock pins. Only a
+            # sibling the public lock cannot carry is named by commit, at its home's
+            # revision (setup-db-backend-siblings/action.yml explains both).
+            codetracer-trace-format
+            codetracer-trace-format-nim
+            # Private, so the public repro.lock cannot pin them: flake.lock's revisions.
+            codetracer-native-recorder=0368e526a7f6225b76a2acc8b14986af4fb7c034
+            codetracer-visual-replay=4682289ac45d22320d066518a8bf29b8cb843f9f
+            codetracer-native-backend=599b25facf20c1d811ac08a840c69f6219ac248c
+            # The C, Rust and Nim programs the native-recording scenarios record
+            # (low-level-code/plat60-native-low-level-code records sudoku_solver
+            # with rr): ci/toolchain.pin's PRIVATE_SIBLING_CODETRACER_NATIVE_TEST_PROGRAMS.
+            codetracer-native-test-programs=0d0d64e2ebe2cb261284778fa7959bb7cf761604
+            # The desktop scenario lane's recorders and recordings: the BEAM
+            # recorder at repro.lock's pin, and the example recordings at the
+            # pin of the test lock (ci/test/siblings/repro.lock), the commit their
+            # scenarios were measured against. They are named by commit here, not
+            # in test-siblings below, because their rr traces are Git LFS objects
+            # that clone does not smudge; sibling-provisioning-test.sh holds this
+            # revision to the test lock's pin.
+            codetracer-beam-recorder
+            codetracer-example-recordings=c6d317d291ec1cdb34e814f2ef3539c4fd76a943
+            # The Windows portable recording's system files (its CAS remote):
+            # ci/toolchain.pin's PRIVATE_SIBLING_CODETRACER_PRIVATE_RECORDINGS.
+            codetracer-private-recordings=c20937d81529a2d079676aa6755deb972bdacb64
+            # reprobuild for the HCR coordinator driver, the patchable-profile
+            # emitter and the in-target agent the patchable Godot links. (The HCR
+            # flame scenarios' demo is a test sibling, provisioned below.)
+            # codetracer-visual-replay's config.nims puts both on its --path
+            # (ct_gfx_player's build); snapshot-codecs (private) at ci/toolchain.pin's
+            # PRIVATE_SIBLING_CODETRACER_SNAPSHOT_CODECS, image-diff at repro.lock's pin.
+            codetracer-snapshot-codecs=3e503da83b73e805f30096d4baa45c18d138f6d3
+            codetracer-image-diff
+            reprobuild
+            runquota
+
+      - name: Stage codetracer-trace-format into libs/
+        # The nix flake build below overrides the codetracer-trace-format input
+        # with the in-repo path ./libs/codetracer-trace-format; mirror the
+        # sibling clone (placed at ../codetracer-trace-format by
+        # setup-dev-env) there.
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC="${{ github.workspace }}/../codetracer-trace-format"
+          DEST="${{ github.workspace }}/libs/codetracer-trace-format"
+          rm -rf "$DEST"
+          cp -a "$SRC" "$DEST"
+
+      # --- NixOS setup ---
+
+      - name: Stage codetracer-trace-format-nim into libs/
+        # codetracer-trace-format and codetracer-trace-format-nim are a MATCHED
+        # PAIR across an FFI boundary, and must move together or not at all.
+        # `codetracer-trace-format/codetracer_trace_writer_nim/src/lib.rs` is the
+        # Rust caller; `codetracer-trace-format-nim/src/codetracer_trace_writer_ffi.nim`
+        # is the Nim provider. Overriding only the first one links the newer
+        # caller against the older provider:
+        #
+        #   libcodetracer_trace_writer_nim...rcgu.o: in function
+        #     `codetracer_trace_writer_nim::NimTraceReaderHandle::event_metadata':
+        #     undefined reference to `ct_reader_event_metadata'
+        #   error: could not compile `replay-server` (bin "replay-server")
+        #
+        # `ct_reader_event_metadata` was added to the Nim side on 2026-08-07;
+        # flake.lock pins that repo at 839ed880 (2026-06-24), which does not
+        # define it.
+        #
+        # This is what the per-commit workspace lock was actually buying: not a
+        # pinned SHA, but COORDINATION across repos -- it moved both halves to
+        # one consistent revision. Pinning each sibling independently to `dev`
+        # keeps them current and loses that coordination, so the pair has to be
+        # overridden together, explicitly.
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC="${{ github.workspace }}/../codetracer-trace-format-nim"
+          DEST="${{ github.workspace }}/libs/codetracer-trace-format-nim"
+          rm -rf "$DEST"
+          cp -a "$SRC" "$DEST"
+
+      - name: Refresh the GitHub token
+        id: fresh_token
+        uses: ./.github/actions/refresh-github-token
+        with:
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-flame-demo
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-native-test-programs
+            codetracer-private-recordings
+            codetracer-rr
+            codetracer-snapshot-codecs
+            codetracer-visual-replay
+            lldb-sys.rs
+          keep-refreshing: "true"
+
+      - name: Provision dependency siblings from repro.lock
+        # The sources codetracer's ``config.nims`` puts on the Nim path
+        # (isonim and the nim-* siblings), which the scenario stage compiles
+        # against, and the two dev shells.
+        uses: ./.github/actions/provision-repro-lock-siblings
+        with:
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-flame-demo
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-native-test-programs
+            codetracer-private-recordings
+            codetracer-rr
+            codetracer-snapshot-codecs
+            codetracer-visual-replay
+            lldb-sys.rs
+          # From the test lock, ci/test/siblings/repro.lock: the runner and the
+          # desktop arm (ci/test/scenarios.sh) and the blockchain recorders the
+          # lane's scenarios record with (built only on the shards that use
+          # them; several scenarios record a program from a recorder's own
+          # checkout, so all are cloned), and the demo the HCR flame scenarios
+          # open (ci/test/scenario-lane-provision.sh hcr builds it). Nothing else is
+          # provisioned for the lanes: ct comes from ct-build and the native
+          # tools are built below.
+          test-siblings: DemoVideoScript,DemoVideoScript-Playwright,codetracer-solana-recorder,codetracer-polkavm-recorder,codetracer-evm-recorder,codetracer-cairo-recorder,codetracer-leo-recorder,codetracer-miden-recorder,codetracer-cardano-recorder,codetracer-flow-recorder,codetracer-move-recorder,codetracer-fuel-recorder,codetracer-ton-recorder,codetracer-circom-recorder,codetracer-flame-demo
+
+      - name: Restore ct and replay-server from the ct-build job
+        # build-once's tree (src/build-debug-repro), where the lane's stages and
+        # the Playwright binding look for ct and replay-server first. This job
+        # `needs:` ct-build.
+        id: ct_download
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ct-build-products
+          path: ${{ runner.temp }}/ct-build
+
+      - name: Unpack them beside the siblings
+        # Tested whole first; a short download exits 3 and is fetched again.
+        id: unpack
+        continue-on-error: true
+        run: bash ci/unpack-ct-build-products.sh "${RUNNER_TEMP}/ct-build"
+
+      - name: Restore the ct-build products again, the first download being incomplete
+        if: ${{ steps.unpack.outcome == 'failure' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ct-build-products
+          path: ${{ runner.temp }}/ct-build-retry
+
+      - name: Unpack the second download
+        if: ${{ steps.unpack.outcome == 'failure' }}
+        run: bash ci/unpack-ct-build-products.sh "${RUNNER_TEMP}/ct-build-retry"
+
+      - name: Build the emulator's library
+        # The products leave it out; replay-server loads it from beside itself.
+        env:
+          CODETRACER_DB_BACKEND_SKIP_DIRENV: "1"
+          CT_EMULATOR_EXTRA_NIM_PATHS: ${{ github.workspace }}/libs/nim-stew/stew:${{ github.workspace }}/libs/nim-stew:${{ github.workspace }}/libs/nim-result
+        run: nix develop .#devShells.x86_64-linux.default --command bash ci/build/emulator-library.sh
+
+      - name: ct is there
+        id: ct
+        run: test -x src/build-debug-repro/bin/ct
+
+      - name: ct-native-replay, ct_gfx_player, ct-mcr and the visual replay licence
+        # Built here, from the siblings cloned above.
+        if: ${{ !cancelled() && steps.ct.outcome == 'success' }}
+        uses: ./.github/actions/provide-visual-replay-tools
+        with:
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-flame-demo
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-native-test-programs
+            codetracer-private-recordings
+            codetracer-rr
+            codetracer-snapshot-codecs
+            codetracer-visual-replay
+            lldb-sys.rs
+
+      - name: The portable recordings start from their START boundary
+        # A committed Windows portable recording whose boundary this ct-mcr
+        # refuses still replays, 8 to 9 minutes slower to `main`, and
+        # replay/portable-windows-recording-replays then times out reading
+        # as load. This names the drift instead: the fix is to regenerate the
+        # recordings with the pinned recorder. One leg is enough.
+        if: ${{ !cancelled() && steps.ct.outcome == 'success' && matrix.leg == 'electron-1-of-7' }}
+        env:
+          CODETRACER_PRIVATE_RECORDINGS: ${{ github.workspace }}/../codetracer-private-recordings
+        run: bash ci/test/portable-start-boundary-check.sh "$CODETRACER_CT_MCR_CMD" "${{ github.workspace }}/../codetracer-example-recordings"
+
+      - name: Mint a token for the clone below
+        if: ${{ !cancelled() && steps.ct.outcome == 'success' }}
+        # Late in the job: the clone's own token, freshly minted.
+        id: clone_token
+        uses: ./.github/actions/refresh-github-token
+        with:
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-flame-demo
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-native-test-programs
+            codetracer-private-recordings
+            codetracer-rr
+            codetracer-snapshot-codecs
+            codetracer-visual-replay
+            lldb-sys.rs
+
+      - name: Clone codetracer-js-recorder sibling
+        if: ${{ !cancelled() && steps.ct.outcome == 'success' }}
+        # The recorder the lane's JavaScript recordings are made with
+        # (scripts/materialize-recording.sh), BY COMMIT: the revision flake.lock
+        # and repro.lock lock (it is an `/agents` input in flake.nix), so the lane
+        # records with the recorder the lock names. Refresh it with the lock;
+        # ci/test/sibling-provisioning-test.sh (1d) holds it to flake.lock.
+        uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
+        with:
+          repo: metacraft-labs/codetracer-js-recorder
+          ref: 4f7c1d06af2726ec049ccb03fc4f9c0f4d00b836
+          path: ${{ github.workspace }}/../codetracer-js-recorder
+          gh-token: ${{ steps.clone_token.outputs.token }}
+          submodules: 'false'
+
+      - name: Build codetracer-js-recorder sibling
+        if: ${{ !cancelled() && steps.ct.outcome == 'success' }}
+        # dist/ is produced, never committed; materialize-recording.sh opens
+        # packages/cli/dist/index.js.
+        run: |
+          set -euo pipefail
+          cd "${{ github.workspace }}/../codetracer-js-recorder"
+          nix develop --profile "${CT_GCROOT_DIR:-$RUNNER_TEMP}/codetracer-js-recorder-shell" --no-write-lock-file --command just build
+
+          # The artefact materialize-recording.sh actually opens, asserted by
+          # the same name it uses. A built-looking tree with no dist/index.js
+          # fails later, inside a Playwright fixture, as a suite-wide timeout.
+          if [ ! -f packages/cli/dist/index.js ]; then
+            echo "::error::just build reported success but packages/cli/dist/index.js is missing; scripts/materialize-recording.sh will fail on every recording."
+            ls -la packages/cli/dist 2>/dev/null || echo "  (packages/cli/dist does not exist)"
+            exit 1
+          fi
+          echo "js recorder CLI: $(pwd)/packages/cli/dist/index.js"
+          # `ct record` finds the recorder on PATH only (src/common/paths.nim,
+          # jsRecorderExe). `just build` links node_modules/.bin/codetracer-js-recorder
+          # to the built CLI (codetracer-js-recorder 4f7c1d0), and
+          # scripts/detect-siblings.sh puts that directory on PATH in the dev
+          # shell the scenarios run in.
+
+      - name: What this shard records with
+        # The HCR flame demo and the blockchain recorders are built only on the
+        # shards whose scenarios use them (ci/test/scenario-lane-needs.sh; its
+        # test holds every such scenario to a flagged shard).
+        id: needs
+        if: ${{ !cancelled() && steps.ct.outcome == 'success' }}
+        env:
+          LANE: ${{ matrix.lane }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -o pipefail
+          nix develop .#devShells.x86_64-linux.default --command bash ci/test/scenario-lane-needs.sh "$LANE" "${SHARD:-1/1}" | tee -a "$GITHUB_OUTPUT"
+
+      - name: The BEAM recorder and the GL recording for the desktop scenario lane
+        # What each piece is and where it lands: ci/test/scenario-lane-provision.sh.
+        if: ${{ !cancelled() && steps.ct.outcome == 'success' }}
+        run: bash ci/test/scenario-lane-provision.sh beam
+
+      - name: rr, gdb and dlv for the rr recordings
+        if: ${{ !cancelled() && steps.ct.outcome == 'success' }}
+        run: bash ci/test/scenario-lane-provision.sh rr
+
+      - name: The Ruby recorder's native extension
+        if: ${{ !cancelled() && steps.ct.outcome == 'success' && steps.needs.outputs.ruby == 'true' }}
+        run: bash ci/test/scenario-lane-provision.sh ruby
+
+      - name: ct-instrument for the cross-process recording
+        if: ${{ !cancelled() && steps.ct.outcome == 'success' && steps.needs.outputs.instrument == 'true' }}
+        run: bash ci/test/scenario-lane-provision.sh instrument
+
+      - name: The blockchain recorders for the scenario lane
+        if: ${{ !cancelled() && steps.ct.outcome == 'success' && steps.needs.outputs.recorders != '' }}
+        env:
+          SCENARIO_LANE_RECORDERS: ${{ steps.needs.outputs.recorders }}
+        run: bash ci/test/scenario-lane-provision.sh recorders
+
+      - name: Restore the patchable Godot engine for the HCR flame scenarios
+        # Byte-identical when rebuilt from the same tree (its build script), so
+        # its revision, reprobuild's and the flags are the whole key. Restore and
+        # save are separate: actions/cache saves only when the whole job passes.
+        id: hcr-godot
+        if: ${{ !cancelled() && steps.ct.outcome == 'success' && steps.needs.outputs.hcr == 'true' }}
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ github.workspace }}/../codetracer-engine-godot/bin/godot.linuxbsd.template_debug.x86_64.hcrgpu
+          key: hcr-godot-c2b72fd205bcb509cca8513a2627ae18d9809562-reprobuild-99824dd9c6527ef78ea8783d2714aeffc116d872-vulkan-hcrgpu
+
+      - name: The HCR flame demo for the desktop scenario lane
+        id: hcr-flame
+        if: ${{ !cancelled() && steps.ct.outcome == 'success' && steps.needs.outputs.hcr == 'true' }}
+        env:
+          HCR_ENGINE_REV: c2b72fd205bcb509cca8513a2627ae18d9809562
+        run: bash ci/test/scenario-lane-provision.sh hcr
+
+      - name: Save the patchable Godot engine
+        if: ${{ !cancelled() && steps.hcr-flame.outcome == 'success' && steps.hcr-godot.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ github.workspace }}/../codetracer-engine-godot/bin/godot.linuxbsd.template_debug.x86_64.hcrgpu
+          key: ${{ steps.hcr-godot.outputs.cache-primary-key }}
+
+      - name: Scenarios — ${{ matrix.leg }}
+        # One shard of a lane (SCENARIO_LANE_SHARD; none for an unsharded lane):
+        # the desktop lane is the real `ct` → Electron through
+        # DemoVideoScript-Playwright's arm with CodeTracer's Playwright binding;
+        # its `electron-monaco` legs draw the editor pane with Monaco
+        # (`CODETRACER_SHARED_EDITOR=0`: the shared editor is the default, and
+        # Monaco stays behind the `sharedEditor` setting until it is dropped,
+        # docs/shared-editor-parity.md; scenarios that pin an editor in their
+        # stage keep it). The firefox lane serves the recording from `ct host`
+        # and opens the page in Playwright's Firefox (ci/test/scenarios.sh,
+        # `browser_of`). Under Xvfb at 2560x1440, 96 dpi. The broken-run check
+        # runs once, on the desktop lane's first shard. The timeout is the
+        # shard's own bound: shards are balanced to about 80 minutes
+        # (ci/test/scenario-lane-shard.py --weights), so 120 leaves room for
+        # timings that run long and still ends a stuck leg inside the job's.
+        id: lane
+        if: ${{ !cancelled() && steps.ct.outcome == 'success' }}
+        timeout-minutes: 120
+        env: # Windows system files: the private CAS remote (ct_stages portableRecording)
+          CODETRACER_PRIVATE_RECORDINGS: ${{ github.workspace }}/../codetracer-private-recordings
+          CT_SYMBOL_SERVER: "off"
+          SCENARIO_LANE_SHARD: ${{ matrix.shard }}
+          LANE: ${{ matrix.lane }}
+          LEG: ${{ matrix.leg }}
+          EDITOR_OVERRIDE: ${{ matrix.shared-editor }}
+        run: |
+          nix develop .#devShells.x86_64-linux.full --command bash -c '
+            set -e
+            [ -n "$SCENARIO_LANE_SHARD" ] || unset SCENARIO_LANE_SHARD
+            [ -z "$EDITOR_OVERRIDE" ] || export CODETRACER_SHARED_EDITOR="$EDITOR_OVERRIDE"
+            just scenario-build dvs stage playwright
+            just scenario-lane-xvfb "$LANE"
+            if [ "$LEG" = electron-1-of-7 ]; then
+              . scripts/lib/own-xvfb.sh
+              trap own_xvfb_stop EXIT
+              own_xvfb_start -screen 0 2560x1440x24 -dpi 96 -nolisten tcp
+              bash ci/test/scenario-broken-run.sh electron
+            fi'
+
+      - name: Upload the failed scenario runs
+        if: ${{ failure() && steps.lane.outcome == 'failure' }}
+        uses: metacraft-labs/DemoVideoScript/.github/actions/upload-failed-runs@febe30fd571a600268e4710624ee51911d50e785
+        with:
+          build-dir: build
+          name: scenario-runs-${{ matrix.leg }}
+
+      - name: Clear this job's build folders
+        if: always()
+        run: bash ci/lib/clear-build-folders.sh

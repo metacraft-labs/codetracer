@@ -30,21 +30,28 @@ import
   asyncjs, strformat, strutils, sequtils, jsffi, algorithm, jsconsole, macros,
   options, json, tables,
   ui/[agent_activity, agent_workspace, layout, editor, trace, event_log,
-      state, calltrace, menu, status,
+      sequence_diagram, extensions_page, state, calltrace, menu, status,
       debug_toolbar, flow, filesystem, vcs, value, repl,
       build, errors, search_results, welcome_screen, scratchpad,
-      trace_log, calltrace_editor, terminal_output, shell,
+      trace_log, terminal_output, shell,
       no_source, ui_imports, shortcuts, chord_display, step_list,
       request_panel, session_switch, tab_answer_routing, session_tabs, command, frame_viewer,
-      pixel_history, shader_debug, video_player, agentic_session_launcher],
+      pixel_history, cell_history, shader_debug, video_player, agentic_session_launcher],
   # `layout_config_repair` is dependency-free by design (its own header says
   # so) precisely so a non-Electron caller can use it; `onNoTrace` reads the
   # editor's declared width out of the layout config with it.
   index/[layout_config_repair, editor_working_set],
-  ui/[test_results, constraints, generated_code, point_list, editor_points],
+  ui/[test_results, constraints, ci_panel, generated_code, low_level_code_host,
+      editor_chrome, point_list, editor_points, verification],
+  # Extensibility-Model.md §11: the installed plugins' panes, palette
+  # entries, status item and keys (`ui/plugin_panes`, over `plugin_hooks`).
+  ui/[plugin_panes, plugin_hooks],
+  # A click on a `javascript:` link is cancelled (`installScriptLinkGuard`).
+  ui/script_link_guard,
   # ONE LAYOUT PER MODE. `applyModeLayout` below is this module's only caller;
   # everything about where a mode's arrangement lives is in there.
   ui/mode_layouts,
+  ui/editor_tab_title,  # writes an editor tab's GoldenLayout title as text
   # WHAT A READ-ONLY TRANSITION MUST DO, decided in an importless module so it
   # can be exercised headlessly. `Mode-Transitions.md` §5a states the transition
   # as an arrival; it was implemented as a diff, and the two disagree exactly
@@ -55,6 +62,15 @@ import
   # everything variable goes in as text, and that rule is worth being able to
   # test without loading the renderer.
   ui/hcr_live_edit_panel,
+  # The developer setting `sharedEditor`: its palette toggle.
+  ui/shared_editor_flag,
+  ui/formatted_source_view,
+  ui/word_wrap,
+  ui/code_font,
+  ui/theme_menu,
+  ui/panel_menu,
+  ui/about_dialog,
+  ui/editor_options,
   # THE CONTAINER DEPLOYMENT'S CLIENT — WD1b. `container_boot` performs §6.3's
   # handshake over the socket `startIPC` opens below and installs the platform
   # the server describes; `browser_tab` supplies the ten operations that are
@@ -69,7 +85,7 @@ import
   platform_host,
   ../ct_test/contracts,
   ../common/noir_constraints,
-  viewmodel/viewmodels/[test_results_vm, constraints_vm, point_list_vm],
+  viewmodel/viewmodels/[test_results_vm, constraints_vm, ci_panel_vm, point_list_vm],
   # THE DESKTOP TEST-RUNNER HOST (`GUI/Core-Panes/Test-Results-Pane.md` §4).
   # Imported unconditionally: it is backend-agnostic by construction — its two
   # effects are injected — and compiling it on both arms is what keeps the
@@ -102,13 +118,18 @@ import
   .. / common / ct_event
 # Find in Files' toggles: the operations the pane's field keys run.
 from viewmodel/viewmodels/search_results_vm import SearchOptionOperations
+from viewmodel/viewmodels/flow_vm import clearFlowWindow
 # PLAT-70 Part B: the table panes' palette entries.
 from viewmodel/viewmodels/omnibar_sources import ShowDetailLabel,
   WidenColumnLabel, NarrowColumnLabel, ScrollLeftLabel, ScrollRightLabel,
   FindCancelLabel
 from viewmodel/viewmodels/table_overflow import ColumnStepCells
 from viewmodel/viewmodels/build_vm as build_vm import shownSnapshot
+from viewmodel/viewmodels/build_tasks import hasProjectFolder,
+  NoProjectFolderBuildText
 from viewmodel/viewmodels/build_output_model import BuildSnapshot
+from recording_runs import readsBesideProgram
+from build_sources import listedBuildSources
 
 
 # Desktop-test machinery: it drives an agentic worktree by running arbitrary
@@ -117,11 +138,19 @@ from viewmodel/viewmodels/build_output_model import BuildSnapshot
 # wasm modules and nothing else, so there is no web arm to write.
 when not defined(ctWeb):
   import ui/agentic_worktree_test_hooks
+  # The caption bar's Agent Harbor sessions and inbox (CTF-M3, CTF-M7): its
+  # half of the caption bar, and the inbox's keys (`Alt+]` / `Alt+[`).
+  import ui/agent_harbor_sessions
+  installCaptionBarSessions()
 
 # The Electron desktop's edit-mode topbar (#812). The web studio composes its
 # own in `ui/web_noir_build`.
 when not defined(ctWeb):
   import ui/desktop_edit_toolbar
+  # A window opened for a session (`index/window.openSessionWindow`) learns
+  # its tab and replay, and every window keeps the list of the others.
+  from ui/panel_transfer import registerInitSessionHandler,
+    registerWindowListHandler
 
 from dom import Element, getAttribute, Node, preventDefault, document,
                 getElementById, querySelectorAll, querySelector
@@ -132,6 +161,20 @@ proc jsMissing(value: JsObject): bool {.
   importjs: "((function(v) { return v === undefined || v === null; })(#))".}
 
 proc stringifyJsObject(o: JsObject): cstring {.importjs: "JSON.stringify(#)".}
+
+proc wireSafe(response: js): js {.importjs: """
+  (function(value) {
+    if (value === undefined || value === null) return value;
+    return JSON.parse(JSON.stringify(value, (_, v) =>
+      typeof v === "bigint"
+        ? (Number.isSafeInteger(Number(v)) ? Number(v) : v.toString())
+        : v));
+  })(#)""".}
+  ## What socket.io can send. A Nim `int64` is a JS BigInt, which Electron's
+  ## structured clone carries and `JSON.stringify` refuses by throwing, so in web
+  ## mode a message with one (`tab-load`'s location) never left and the editor
+  ## opened with no tab. A number too large for a double keeps its digits as a
+  ## string, the form the host's JSON readers already take for a large tick.
 
 proc parseJsonFromJsObject(o: JsObject): JsonNode =
   ## Convert a raw DAP payload into a stdlib `JsonNode`.
@@ -144,12 +187,12 @@ proc parseJsonFromJsObject(o: JsObject): JsonNode =
   ## modules would otherwise pull their whole dependency graph in here.
   parseJson($stringifyJsObject(o))
 
-proc fsExistsSync(path: cstring): bool {.importjs: """
-  ((typeof require === 'function') && require('fs').existsSync(#))
-""".}
-proc fsReadFileSync(path: cstring, encoding: cstring): cstring {.importjs: """
-  ((typeof require === 'function') ? require('fs').readFileSync(#, #) : '')
-""".}
+proc fileExistsHere(path: string): bool =
+  ## Whether `path` names an existing entry, asked of the platform facade. A
+  ## host that cannot answer (a browser tab, a page `ct host` serves) counts
+  ## as "no".
+  let answer = ctAwaitSync(ctPlatform().fs.exists(path))
+  answer.ok and answer.value
 
 proc nimSourceCandidate(program: string): cstring =
   if program.len == 0:
@@ -157,17 +200,15 @@ proc nimSourceCandidate(program: string): cstring =
   if program.endsWith(".nim"):
     return cstring(program)
 
-  let adjacentSource = cstring(program & ".nim")
-  if fsExistsSync(adjacentSource):
-    return adjacentSource
+  let adjacentSource = program & ".nim"
+  if fileExistsHere(adjacentSource):
+    return cstring(adjacentSource)
 
-  let buildSourcesPath = cstring(program & ".ct-build-sources.json")
-  if fsExistsSync(buildSourcesPath):
+  let buildSourcesPath = program & ".ct-build-sources.json"
+  if fileExistsHere(buildSourcesPath):
     try:
-      let sources = cast[seq[cstring]](
-        JSON.parse(fsReadFileSync(buildSourcesPath, cstring"utf8")))
-      for source in sources:
-        if ($source).endsWith(".nim") and fsExistsSync(source):
+      for source in listedBuildSources(buildSourcesPath):
+        if ($source).endsWith(".nim") and fileExistsHere($source):
           return source
     except:
       cwarn "failed to inspect Nim build sources for " & program & ": " &
@@ -176,7 +217,10 @@ proc nimSourceCandidate(program: string): cstring =
   return cstring""
 
 proc normalizeTraceProgramForUi(trace: Trace) =
-  if trace.isNil:
+  ## Names the Nim source of an own recording's program, found beside the
+  ## program or in its build-sources list. A recording that is not own keeps
+  ## the program it names: nothing beside that path is read.
+  if trace.isNil or not readsBesideProgram(trace.ownRecording == true):
     return
   if trace.lang != LangNim and trace.lang != LangUnknown:
     return
@@ -198,7 +242,7 @@ proc bootstrapCollabJoinFromLocation() {.importjs: """
   if (!tokenPart || tokenPart.includes("/")) return;
 
   const token = decodeURIComponent(tokenPart);
-  const response = await fetch("/api/v1/collab/invites/exchange", {
+  const response = await fetch("/api/v1/collab/invites/exchange" + (window.location.search || ""), {
     method: "POST",
     credentials: "include",
     headers: { "Content-Type": "application/json" },
@@ -275,31 +319,50 @@ proc hideWelcomeScreenSurface() =
 # `bindWindowToSession` whenever that tab is the one on screen.
 # ---------------------------------------------------------------------------
 import viewmodel/session_vm
+from lsp_controller import syncLanguageServersWithWindowRecordings
 import ui/session_viewmodels
 import ui/panel_host   # the panes it mounts render their tab's ViewModels
+import ui/pointer_stamp
+# Every drop-down stays inside the window (D-63).
+import ui/keep_in_window
+# A squeezed pane tab becomes a "⋯", and no tab leaves its strip (D-122).
+import ui/tab_fit
+import ui/panel_scrollbars   # every pane's scrollbar drawn as the editor's
+import ui/project_visualisers   # the checkout's per-type visualisers
+from viewmodel/keymap/editing_keymap import BaseKeymap, bkCua, bkEmacs, bkVim,
+  bkKakoune
 from ui/pane_host_lookup import tabOfPaneHost
+from ui/key_router import userBindsKey   # a key a user row binds is the user's, not a plugin's
+import ui/layout_preference   # Layout-Gestures §5.5: the desktop's layout settings
+from ui/shared_editor import sharedEditors, setFont   # View > Fonts reaches every open editor
+from ui/unified_diff import applyCodeFont   # ...and every Monaco diff tab
 from isonim/web/dom_api as isonim_dom import nil
 import viewmodel/sdk/[debugger_session, trace_source]
 from viewmodel/viewport import timeoutScheduler
-from viewmodel/sdk/stop_loader import claimLocalsLoading
+from viewmodel/sdk/stop_loader import claimLocalsLoading, paneSettled, spLocals, spFlow
+from viewmodel/viewmodels/event_log_vm import resetLog
 import viewmodel/sync/[mirror_session, socket_transport]
 from viewmodel/platform/deployment_descriptor import SessionPlacement,
   spServer, decodePlacement, DescriptorError
 import viewmodel/backend/[backend_service, real_backend]
 import dap_backend
+when defined(ctWasmPanes):
+  import web_core/renderer_transport
 import viewmodel/collab/[front_end_adapter, invite_bootstrap, join_session,
   reducer, session_core, types]
+import ui/collab_bridge
 import viewmodel/app/isonim_app
 import viewmodel/views/tooltips
 import viewmodel/viewmodels/visual_replay_layout
+import viewmodel/viewmodels/nim_tracing_vm   # the palette's Nim trace entries
 import viewmodel/viewmodels/deepreview_layout
 from viewmodel/viewmodels/product_menu import productMenuTree, MenuItem, mikFolder
 from isonim/core/batch as isoBatch import batch
 import hmr_runtime
 from viewmodel/store/types import liveMcr
-from ui/process_tree import
-  consumeListProcessesEvent, mountProcessTree
+from ui/process_tree import consumeListProcessesEvent
 import viewmodel/viewmodels/state_vm
+from viewmodel/viewmodels/low_level_code_vm import instructionStepRequest
 import viewmodel/viewmodels/origin_chain_types
 from viewmodel/viewmodels/origin_chain_vm import OriginChainVM,
   applyChainResponse, applyChainAnswer,
@@ -320,6 +383,29 @@ template shownSessionVM(): SessionViewModel =
   ## instead (`sessionVMOf(data.sessionOwning(dapApi))`, or the session it
   ## was wired for).
   data.activeSessionVM()
+
+from ui/editor_focus import focusInLowLevelListing
+  # Whether the keyboard is in a Low Level Code listing, on a row or on the
+  # pane that holds it (where a press on the header puts the focus). Asking
+  # for `.low-level-code` alone answered false on the pane, and F10 /
+  # Shift+F10 went by source line (codetracer-pm issue 2026-11-14).
+
+# A step pressed while the tab's Low Level Code listing has the focus goes by
+# instruction when the tab's engine says it can (`renderer.step`,
+# `debug_toolbar.dapStep`), as on the terminal and in the GPUI window.
+listingStepsByInstruction = proc(action: CtEventKind): bool =
+  let operation = case action
+    of DapNext: "debugger.step-over"
+    of DapStepIn: "debugger.step-into"
+    of DapStepBack: "debugger.reverse-step-over"
+    of CtReverseStepIn: "debugger.reverse-step-into"
+    else: ""
+  if operation.len == 0 or not focusInLowLevelListing():
+    return false
+  let vm = shownSessionVM()
+  not vm.isNil and not vm.lowLevelCodeVM.isNil and
+    vm.lowLevelCodeVM.instructionStepRequest(operation).offered
+
 var pageSocket: JsObject
   ## The socket to the page's server, when it has one; every replay tab's
   ## mirror channel rides on it (`socket_transport.sessionSyncEventFor`).
@@ -480,6 +566,7 @@ proc collabTestState*(): cstring {.exportc.} =
   }))
 
 bootstrapCollabJoinFromLocation()
+discard collab_bridge.ensureCollabClientInstalled()
 
 proc rrBackendPath(data: Data): cstring =
   ## Safely retrieve the RR backend executable path from the config.
@@ -719,6 +806,21 @@ proc nimSpecificViewItems(data: Data): seq[MenuNode] =
       aTraceStaticBlockAtCursor)
   ]
 
+var editModeLang = LangUnknown
+  ## The language of the project Edit mode opened (`onNoTrace`), which
+  ## `effectiveTraceLang` answers while no recording is loaded.
+
+proc editProjectLang(lang: Lang; filenames: seq[string]): Lang =
+  ## The Edit-mode project's language: the one the main process classified,
+  ## else Nim when the project holds a Nim source (the classification reads a
+  ## save's project, which a folder opened for the first time has not got).
+  if lang != LangUnknown:
+    return lang
+  for f in filenames:
+    if f.endsWith(".nim"):
+      return LangNim
+  LangUnknown
+
 proc effectiveTraceLang(data: Data): Lang =
   ## Resolve the language of the currently loaded trace defensively.
   ##
@@ -730,7 +832,10 @@ proc effectiveTraceLang(data: Data): Lang =
   ## reflects reality on traces that were recorded before that
   ## upstream classifier fix landed.
   if data.trace.isNil:
-    return LangUnknown
+    # Edit mode has no recording: its project's language, so View Generated
+    # C Source — which compiles the edited file then (Generated-Code-Listing
+    # §13.4, HSF-E11) — is in the menu of a Nim project too.
+    return editModeLang
   if data.trace.lang != LangUnknown:
     return data.trace.lang
   let program = $data.trace.program
@@ -802,7 +907,9 @@ proc menuNodeOf(item: MenuItem): MenuNode =
     isBeforeNextSubGroup: item.separatorAfter,
     menuOs: item.os,
     role: cstring(item.role),
-    mnemonic: item.mnemonic)
+    mnemonic: item.mnemonic,
+    checkable: item.checkable,
+    checked: item.checked)
   for child in item.children:
     result.elements.add menuNodeOf(child)
 
@@ -856,6 +963,12 @@ proc webTechMenu(data: Data, program: cstring): MenuNode =
     # application menu, and any items not present at registration time
     # silently never appear in the OS menu bar.
     appendLanguageSpecificViewItems(result, data)
+
+  # View > Fonts ticks the code face in force (D-81), View > Theme the theme.
+  markCodeFontChecked(result, currentCodeFont())
+  markThemeChecked(result, data.config.theme)
+  # View's panel rows tick the panels that are open (D-107, `ui/panel_menu`).
+  discard markPanelsChecked(result, data)
 
   # Register the (possibly mutated) menu with the macOS native menu
   # bar.  Previously `defineMenu`'s macro expansion did this BEFORE
@@ -964,6 +1077,7 @@ proc setEditorsEditable*(data: Data, editable: bool) =
     editor.monacoEditor.monacoEditorSetEditable(
       not reallyEditable, minimapEnabled)
     editor.updateLineNumbersOnly()
+    editor.syncDebugOverlaysForEditState()
 
 const editModeAuxiliaryContents = [
   Content.State,
@@ -1019,6 +1133,60 @@ proc closeAuxiliaryPanels(data: Data) =
       except:
         cwarn fmt"edit-mode: failed to close {$content} layout tab {id}: {getCurrentExceptionMsg()}"
       component.layoutItem = nil
+
+  # Rebalance the top-level row after hiding debugger auxiliary panels:
+  # when Agent Activity survives in the right-hand column that previously held
+  # State / CallTrace / EventLog (~40-55% of viewport), narrow that column to
+  # ~22% (~25% of the non-Files area) and give the freed width to the Editor
+  # column (~75% of the center+right area). Debug mode's original proportions
+  # are restored verbatim by `reopenAuxiliaryPanels` from
+  # `layoutBeforeAuxiliaryClose`.
+  if not data.ui.layout.isNil and not data.ui.layout.groundItem.isNil and
+     data.ui.layout.groundItem.contentItems.len > 0:
+    let topRow = data.ui.layout.groundItem.contentItems[0]
+    let agentContentId = ord(Content.AgentActivity)
+    let editorContentId = ord(Content.EditorView)
+    {.emit: """
+    try {
+      var row_ = `topRow`;
+      var kids_ = row_ && row_.contentItems;
+      if (kids_ && kids_.length >= 2) {
+        var containsContent = function(item, target) {
+          if (!item) return false;
+          var cfg = item.config || item;
+          var st = cfg.componentState || (item.container && (item.container.state || item.container.initialState)) || (item.component && item.component.state);
+          if (st && Number(st.content) === target) return true;
+          var ch = item.contentItems;
+          if (Array.isArray(ch)) {
+            for (var i = 0; i < ch.length; i++) {
+              if (containsContent(ch[i], target)) return true;
+            }
+          }
+          return false;
+        };
+        var agentIdx = -1;
+        var editorIdx = -1;
+        for (var k = 0; k < kids_.length; k++) {
+          if (editorIdx < 0 && containsContent(kids_[k], `editorContentId`)) editorIdx = k;
+          if (agentIdx < 0 && containsContent(kids_[k], `agentContentId`)) agentIdx = k;
+        }
+        if (agentIdx >= 0 && editorIdx >= 0 && agentIdx !== editorIdx) {
+          var agentSize = Number(kids_[agentIdx].size) || 0;
+          var editorSize = Number(kids_[editorIdx].size) || 0;
+          var pairTotal = agentSize + editorSize;
+          if (pairTotal > 0 && agentSize > pairTotal * 0.27) {
+            var targetAgent = Math.min(22, Math.round(pairTotal * 0.25));
+            var delta = agentSize - targetAgent;
+            if (delta > 0) {
+              kids_[agentIdx].size = targetAgent;
+              kids_[editorIdx].size = editorSize + delta;
+              if (typeof row_.updateSize === 'function') row_.updateSize(false);
+            }
+          }
+        }
+      }
+    } catch (_) {}
+    """.}
 
 proc restoreSavedLayout(data: Data, saved: GoldenLayoutResolvedConfig,
                         what: string): bool {.discardable.} =
@@ -1281,12 +1449,14 @@ proc finishReadOnlyTransition(data: Data, readOnly: bool, changed: bool;
     modeIsEdit = data.ui.mode == EditMode)
   data.applyReadOnlyToEditors(readOnly, plan)
 
-proc setEditorsReadOnlyState(data: Data, readOnly: bool) =
-  ## Keep Monaco editor options and context keys aligned with the requested
-  ## read-only flag, for callers that are NOT rearranging the layout between
-  ## the two halves.
+proc setEditorsReadOnlyState(data: Data, readOnly: bool;
+                             rearrangePanels: bool = true) =
+  ## Keep Monaco editor options, context keys, and auxiliary debug panels
+  ## aligned with the requested read-only flag, for callers that are NOT
+  ## swapping the whole mode layout between the two halves (such as `Ctrl+E`).
   let changed = data.beginReadOnlyTransition(readOnly)
-  data.finishReadOnlyTransition(readOnly, changed)
+  data.finishReadOnlyTransition(readOnly, changed,
+                                rearrangePanels = rearrangePanels)
 
 proc reportLayoutDegraded(data: Data; sentence: string) =
   ## SAY IT ON THE SURFACE THE USER IS LOOKING AT, not only in the console.
@@ -1336,6 +1506,94 @@ proc constructDeclaredComponents(data: Data; config: js) =
       cerror "layout: component " & $declared.content & ": " & e.msg
     except:
       cerror "layout: component " & $declared.content & " failed"
+
+proc ensureTerminalOutputInEditLayout(config: js; terminalContentId, constraintsContentId: int): js {.importjs: """
+  (function(config, termId, constraintsId) {
+    if (!config || !config.root) return config;
+
+    // Strip unavailable Noir Constraints panel from Edit Mode so Editor + Live
+    // Terminal Output have clean breathing room with zero wasted columns.
+    function pruneConstraints(node) {
+      if (!node) return null;
+      if (node.type === 'component' && node.componentState &&
+          Number(node.componentState.content) === constraintsId) {
+        return null;
+      }
+      if (Array.isArray(node.content)) {
+        var kept = [];
+        for (var i = 0; i < node.content.length; i++) {
+          var ch = pruneConstraints(node.content[i]);
+          if (ch) kept.push(ch);
+        }
+        node.content = kept;
+        if (kept.length === 0) return null;
+        if (node.type === 'stack' && typeof node.activeItemIndex === 'number') {
+          node.activeItemIndex = Math.max(0, Math.min(kept.length - 1, node.activeItemIndex));
+        }
+      }
+      return node;
+    }
+    var pruned = pruneConstraints(config.root);
+    if (pruned) config.root = pruned;
+
+    var hasTerm = false;
+    function scan(node) {
+      if (!node) return;
+      if (node.type === 'component' && node.componentState &&
+          Number(node.componentState.content) === termId) {
+        hasTerm = true;
+        return;
+      }
+      if (Array.isArray(node.content)) {
+        for (var i = 0; i < node.content.length; i++) scan(node.content[i]);
+      }
+    }
+    scan(config.root);
+    if (hasTerm) return config;
+
+    var termStack = {
+      type: 'stack',
+      size: '46%',
+      content: [{
+        type: 'component',
+        componentType: 'genericUiComponent',
+        componentState: {
+          id: 0,
+          label: 'terminalOutputComponent-0',
+          content: termId
+        },
+        title: 'TERMINAL OUTPUT'
+      }]
+    };
+
+    if (config.root.type === 'row' && Array.isArray(config.root.content)) {
+      var items = config.root.content;
+      var parsed = [];
+      var sum = 0;
+      for (var i = 0; i < items.length; i++) {
+        var sz = items[i] && items[i].size ? parseFloat(String(items[i].size)) : 0;
+        if (!isFinite(sz) || sz <= 0) sz = 100 / Math.max(1, items.length);
+        parsed.push(sz);
+        sum += sz;
+      }
+      if (sum <= 0) sum = 100;
+      for (var j = 0; j < items.length; j++) {
+        var scaled = Math.max(12, Math.round((parsed[j] / sum) * 54));
+        items[j].size = String(scaled) + '%';
+      }
+      items.push(termStack);
+    } else {
+      var prev = config.root;
+      prev.size = '54%';
+      config.root = {
+        type: 'row',
+        size: '100%',
+        isClosable: false,
+        content: [prev, termStack]
+      };
+    }
+    return config;
+  })(#, #, #)""".}
 
 proc applyModeLayout(data: Data; leaving, entering: LayoutMode) =
   ## THE LAYOUT MOVES WITH THE MODE, in both directions and every time.
@@ -1413,8 +1671,11 @@ proc applyModeLayout(data: Data; leaving, entering: LayoutMode) =
             cast[GoldenLayoutResolvedConfig](config)))
         else: config
       data.ui.editorAreaPercent = max(0, unclaimedTopLevelPercent(unresolved))
-      let merged = carryEditorWorkingSet(unresolved, liveEditors,
-                                        ord(Content.EditorView), activeEditor)
+      var merged = carryEditorWorkingSet(unresolved, liveEditors,
+                                         ord(Content.EditorView), activeEditor)
+      if entering == EditMode:
+        merged = ensureTerminalOutputInEditLayout(
+          merged, ord(Content.TerminalOutput), ord(Content.Constraints))
       data.constructDeclaredComponents(merged)
       data.swapLayout(cast[GoldenLayoutResolvedConfig](merged))
       data.ui.resolvedConfig = data.ui.layout.saveLayout()
@@ -1503,6 +1764,10 @@ proc switchToEdit*(data: Data) =
     switched = true
 
     for content, map in data.ui.componentMapping:
+      if content == Content.TerminalOutput:
+        # Keep the live Terminal Output session alive and uninterrupted across
+        # Debug -> Edit transitions while debug-only panels hide.
+        continue
       for id, component in map:
         # NIL IS A REAL ENTRY IN THIS TABLE, and until now it ended the whole
         # transition.
@@ -1559,6 +1824,8 @@ proc switchToEdit*(data: Data) =
             " raised a Defect and was skipped"
   data.finishReadOnlyTransition(false, readOnlyChanged,
                                 rearrangePanels = not switched)
+  if not data.ui.isNil and not data.ui.status.isNil:
+    data.ui.status.redraw()
   redrawAfterModeSwitch()
   # THE TOPBAR FOLLOWS THE MODE. Every one of these three call sites has just
   # assigned `data.ui.mode`; `syncTopbarToMode` recomposes the edit-mode model
@@ -1608,6 +1875,8 @@ proc switchToDebug*(data: Data) =
 
   data.finishReadOnlyTransition(true, readOnlyChanged,
                                 rearrangePanels = not switched)
+  if not data.ui.isNil and not data.ui.status.isNil:
+    data.ui.status.redraw()
   redrawAfterModeSwitch()
   # THE TOPBAR FOLLOWS THE MODE. Every one of these three call sites has just
   # assigned `data.ui.mode`; `syncTopbarToMode` recomposes the edit-mode model
@@ -1647,7 +1916,9 @@ proc toggleReadOnly*(data: Data) =
   ## in `types.nim` ("not the same: we might want DebugMode layout with
   ## readonly off"). This makes the code agree with the type.
   let goingReadOnly = not data.ui.readOnly
-  data.setEditorsReadOnlyState(goingReadOnly)
+  data.setEditorsReadOnlyState(goingReadOnly, rearrangePanels = true)
+  if not data.ui.isNil and not data.ui.status.isNil:
+    data.ui.status.redraw()
   redrawAfterModeSwitch()
   # THE TOPBAR FOLLOWS THE MODE. Every one of these three call sites has just
   # assigned `data.ui.mode`; `syncTopbarToMode` recomposes the edit-mode model
@@ -1673,6 +1944,14 @@ data.functions.focusCalltrace = focusCalltrace
 data.functions.focusEditorView = focusEditorView
 
 
+proc windowPaintsControlsOverPage(): bool {.importjs:
+  "(typeof navigator !== 'undefined' && !!navigator.windowControlsOverlay && navigator.windowControlsOverlay.visible === true)".}
+  ## Whether the window draws its own buttons over the page right now.
+  ## Electron turns the Window Controls Overlay on when `index/window.nim`
+  ## asks for `titleBarOverlay` (macOS: the traffic lights), and reports the
+  ## covered strip through `navigator.windowControlsOverlay`. False in a
+  ## browser tab, on a window with a normal title bar, and in fullscreen.
+
 proc configure(data: Data) =
   # macOS keeps its native traffic-light buttons and paints them over the top
   # left of the web contents (`titleBarStyle: hidden`, `index/window.nim`), so
@@ -1681,7 +1960,16 @@ proc configure(data: Data) =
   # `#menu` by `ui/session_tabs.nim` independently of the shell, and on the
   # welcome screen it is the only thing there — it would sit under the buttons
   # while waiting for a shell render that never comes.
-  when defined(ctmacos):
+  #
+  # Asked of the window as well as of the build. The buttons are painted by
+  # the main process (`index.js`), the room for them is kept by this renderer
+  # (`ui.js`), and the two are compiled separately: a `ui.js` compiled without
+  # `-d:ctmacos` beside an `index.js` compiled with it kept no room, and
+  # Back / Forward sat under the traffic lights (part104). The window knows
+  # whether it covers the page, so the renderer no longer has to guess from
+  # its own build flags. `applyCaptionBarWindowMode` still reads the platform
+  # profile (`process.platform`), so nothing changes on Windows or Linux.
+  if defined(ctmacos) or windowPaintsControlsOverPage():
     # Reserve room for the traffic-light buttons the OS paints over the caption
     # bar, and follow the window in and out of fullscreen, where they vanish.
     applyCaptionBarWindowMode()
@@ -1718,8 +2006,38 @@ proc configure(data: Data) =
       search_results.toggleSearchOption(operation))
   for operation in SearchOptionOperations:
     registerSearchToggle(operation)
+  # View's panel rows (D-107): the ticks follow the layout. Every open,
+  # close, pin and unpin announces itself as `ct:layoutUpdated`
+  # (`ui/layout`, `ui/auto_hide`); a strip panel's expand and collapse reach
+  # `requestPanelTicks` from `autoHideState.onChanged`. The native macOS menu
+  # is re-sent only when a tick changed.
+  onPanelTicks = proc() =
+    if not data.ui.menuNode.isNil and markPanelsChecked(data.ui.menuNode, data):
+      registerMenu(data.ui.menuNode)
+  listenForLayoutChanges()
+  # View > Word Wrap's checkmark follows the active file's wrap.
+  onWordWrapChanged = proc(path: string) =
+    if not data.ui.menuNode.isNil:
+      markWordWrapChecked(data.ui.menuNode, activeWraps(data))
+      registerMenu(data.ui.menuNode)
+    if not data.redraw.isNil: data.redraw()
+  # The editor settings' items (`ui/editor_options`): every open editor takes
+  # the new settings, its line numbers redrawn; the menu re-ticks.
+  onEditorSettingsChanged = proc() =
+    if not data.ui.editors.isNil:
+      for _, editor in data.ui.editors:
+        if not editor.monacoEditor.isNil:
+          applyEditorOptionsTo(data, editor.monacoEditor.toJs)
+          editor.updateLineNumbersOnly()
+    if not data.ui.menuNode.isNil:
+      markEditorItemsChecked(data.ui.menuNode)
+      registerMenu(data.ui.menuNode)
+    if not data.redraw.isNil: data.redraw()
   toggleMacroExpansionHook = proc(editor: EditorViewComponent) =
-    editor.toggleMacroExpansion()
+    # The line under the pointer is in `pointerEditor`; `editor` (the active
+    # one) only when the pointer has not been over an editor yet.
+    let target = if pointerEditor.isNil: editor else: pointerEditor
+    target.toggleMacroExpansion()
   editorJumpHook = proc(editor: EditorViewComponent; operation: string): bool =
     editor.runEditorJump(operation)
   onKeymapChanged = proc() =
@@ -1727,10 +2045,14 @@ proc configure(data: Data) =
     # `keybindings.json` (re)load re-reads them.
     wireDebugToolbarShortcuts()
     if not data.ui.menu.isNil: data.ui.menu.requestMenuRender()
+    # The shortcuts dialog, if open, shows the new chords (D-138).
+    refreshShortcutsDialog()
 
   domwindow.onresize = proc(e: js) =
     if not data.isNil and not data.ui.isNil and not data.ui.layout.isNil:
       data.ui.layout.updateSize()
+    elif not data.isNil and not data.ui.isNil:
+      updateNativeLayoutSize()
 
   # AA-2 — drilling from a `ct test` result in the Agent Activity session feed
   # into the recording of that test.
@@ -1804,12 +2126,21 @@ proc menuNodeChildren(node: MenuNode): seq[MenuNode] =
   else:
     node.elements
 
-proc getCommand(node: MenuNode, names: var JsAssoc[cstring, Command], parent: Command = nil) =
+proc getCommand(node: MenuNode, names: var JsAssoc[cstring, Command], parent: Command = nil,
+                depth = 0) =
+  ## `depth`: 0 for the menu's root (named after the recording), 1 for the
+  ## menu bar's folders (CodeTracer, File, View…), 2 and more inside them.
   if node.isNil or not node.enabled:
     return
 
   let children = menuNodeChildren(node)
   if children.len == 0:
+    # A macOS system item (`selectAll`, `hideOthers`, `quit`…) is the
+    # operating system's, named by its role, with no action of ours behind
+    # it: the palette listed it under that internal name and could not run
+    # it (D-112).
+    if not node.role.isNil and node.role.len > 0:
+      return
 
     # add node as a subcommand to its parent if it  has one
     if not parent.isNil:
@@ -1821,25 +2152,39 @@ proc getCommand(node: MenuNode, names: var JsAssoc[cstring, Command], parent: Co
     if not names.hasKey(node.name):
       names[node.name] = Command(
         name: node.name,
+        # The folder it is in; not the root, which is the recording's name.
+        menu: (if parent.isNil or depth < 2: cstring"" else: parent.name),
         kind: ActionCommand,
         action: node.action,
         shortcut: displayedChord(node.action))
 
   else:
     # create a parent command from parent
+    let outerMenu = if parent.isNil or depth < 2: cstring"" else: parent.name
     let parent = Command(
       name: node.name,
+      menu: outerMenu,
       kind: ParentCommand,
       subcommands: @[])
 
     # get commands of parent children
     for node in children:
-      node.getCommand(names, parent)
+      node.getCommand(names, parent, depth + 1)
 
 proc getCommands(node: MenuNode): JsAssoc[cstring, Command] =
   var names = JsAssoc[cstring, Command]{}
   node.getCommand(names)
   return names
+
+proc layoutSettingChoice(data: Data; which: LayoutSetting;
+                         value, label: string): proc() =
+  ## One palette entry's action: set and remember the value, and say so. A
+  ## proc of its own so each entry keeps its own value (a closure made in the
+  ## loop would share the loop's last one).
+  result = proc() =
+    if setDesktopLayoutSetting(which, value):
+      data.viewsApi.showNotification(newNotification(
+        NotificationKind.NotificationInfo, label))
 
 proc refreshCommandPaletteMenuIndex*(data: Data) =
   if data.isNil or data.ui.isNil or data.ui.menuNode.isNil:
@@ -1856,6 +2201,11 @@ proc refreshCommandPaletteMenuIndex*(data: Data) =
                           (ScrollLeftLabel, aScrollViewLeft),
                           (ScrollRightLabel, aScrollViewRight),
                           (FindCancelLabel, aFindCancel),
+                          # The editor's soft wrap (the natives'
+                          # `omnibar_sources.wordWrapCommands`).
+                          (ToggleWordWrapLabel, aToggleWordWrap),
+                          # The palette's View: Toggle Render Whitespace.
+                          (ToggleRenderWhitespaceLabel, aToggleRenderWhitespace),
                           # Test-Results-Pane.md §9.3 (the natives'
                           # `omnibar_sources.replayOpenCommands`).
                           (OpenRecordingsInNewTabLabel, aTestsOpenInNewTab),
@@ -1863,10 +2213,72 @@ proc refreshCommandPaletteMenuIndex*(data: Data) =
                            aTestsOpenInCurrentTab),
                           # …and the palette pair.
                           (RunTestLabel, aTestsRun),
-                          (RunTestInCurrentTabLabel, aTestsRunInCurrentTab)]:
+                          (RunTestInCurrentTabLabel, aTestsRunInCurrentTab),
+                          # Nim's compile-time tracing (the natives'
+                          # `omnibar_sources.nimTraceCommands`).
+                          (NimTracePaletteLabels[0], aTraceMacroAtCursor),
+                          (NimTracePaletteLabels[1], aTraceStaticBlockAtCursor),
+                          (NimTracePaletteLabels[2], aTraceConstantAtCursor),
+                          (NimTracePaletteLabels[3], aTraceEval),
+                          # The developer setting `sharedEditor`.
+                          (ToggleSharedEditorLabel, aToggleSharedEditor),
+                          # A minified source's formatted view.
+                          (ToggleFormattedSourceViewLabel,
+                           aToggleFormattedSourceView)]:
     data.ui.commandPalette.interpreter.commands[cstring(label)] = Command(
       name: cstring(label), kind: ActionCommand, action: action,
       shortcut: displayedChord(action))
+  if sharedEditorEnabled(data.config):
+    # The base keymap, while the shared editor (whose modal state the core
+    # keeps) is the editor: Monaco has no Vim or Kakoune modes. A parent
+    # command with the four bases as its subcommands, so `:Keymap: vim` picks
+    # the base by name (the palette reads `Parent: argument`).
+    let keymaps = Command(name: cstring"Keymap", kind: ParentCommand,
+                          subcommands: @[])
+    for (label, action) in [("Keymap CUA", aKeymapCua),
+                            ("Keymap Emacs", aKeymapEmacs),
+                            ("Keymap Vim", aKeymapVim),
+                            ("Keymap Kakoune", aKeymapKakoune)]:
+      data.ui.commandPalette.interpreter.commands[cstring(label)] = Command(
+        name: cstring(label), kind: ActionCommand, action: action,
+        shortcut: displayedChord(action))
+      keymaps.subcommands.add cstring(label)
+    data.ui.commandPalette.interpreter.commands[cstring"Keymap"] = keymaps
+  # The layout settings the desktop has (Layout-Gestures §5.5), one entry
+  # per offered value, labelled as the native front ends' omnibox labels them
+  # (`Resize step: 10`). Each setting is also a parent command over its
+  # values, so `:Resize step: 10` picks the value by its argument, as
+  # `:Keymap: vim` picks a base.
+  for choice in desktopSettingChoices():
+    let (which, value, label) = choice
+    let parentName = cstring(settingCommandLabel(which, value).
+                             split(": ", 1)[0])
+    if not data.ui.commandPalette.interpreter.commands.hasKey(parentName):
+      data.ui.commandPalette.interpreter.commands[parentName] = Command(
+        name: parentName, kind: ParentCommand, subcommands: @[])
+    data.ui.commandPalette.interpreter.commands[parentName].subcommands.add(
+      cstring(label))
+    data.ui.commandPalette.interpreter.commands[cstring(label)] = Command(
+      name: cstring(label), kind: ActionCommand,
+      run: layoutSettingChoice(data, which, value, label))
+  # The installed plugins' entries (Extensibility-Model.md §11.7.6): the
+  # reserved `Plugins:` verbs, which no plugin can shadow, and the running
+  # plugins' commands and panes.
+  if not pluginPaletteCommands.isNil:
+    for entry in pluginPaletteCommands():
+      data.ui.commandPalette.interpreter.commands[cstring(entry.label)] = Command(
+        name: cstring(entry.label), kind: ActionCommand, run: entry.run)
+  if not debug_toolbar.projectRunRoute.isNil:
+    # Edit-Mode-Toolbar.md §9.4: the project's Run at the command's
+    # destination (the natives' `omnibar_sources.replayOpenCommands`), where
+    # the window has a route for it. The web studio runs a program in its own
+    # tab (`build.run-program`).
+    for (label, action) in [(RunProgramLabel, aRunProgram),
+                            (RunProgramInCurrentTabLabel,
+                             aRunProgramInCurrentTab)]:
+      data.ui.commandPalette.interpreter.commands[cstring(label)] = Command(
+        name: cstring(label), kind: ActionCommand, action: action,
+        shortcut: displayedChord(action))
   data.ui.commandPalette.interpreter.commandsPrepared = @[]
   for key, command in data.ui.commandPalette.interpreter.commands:
     data.ui.commandPalette.interpreter.commandsPrepared.add(
@@ -2085,7 +2497,11 @@ window.__ctApplyVisualReplayTabs = function() {
 """.}
 
 proc callInitLayoutUnchecked(config: GoldenLayoutResolvedConfig) =
+  # Before the layout: its first stacks hand their headers to it.
+  installTabFit()
   initLayout(config)
+  installPointerStamp()
+  installKeepInWindow()
 
 proc tryInitLayout*(data: Data) =
   ## Mount the GoldenLayout tree once both the page and the init event are in.
@@ -2119,7 +2535,10 @@ proc tryInitLayout*(data: Data) =
         except:
           cerror "ui_js: could not report the layout failure: " &
             getCurrentExceptionMsg()
-    redrawAll()
+    if not data.backgroundPreparingSession:
+      redrawAll()
+    else:
+      panel_host.refreshPanelSessions()
 
     # DeepReview-GUI.md §7, "Transition into a Review", step 2: "The first
     # modified file opens in the editor with unified diff view."
@@ -2189,6 +2608,9 @@ proc onDapReceiveEvent*(sender: JsObject, raw: JsObject) =
   deliverDapEvent(data, raw)
 
 proc onReady(event: dom.Event) =
+  # First of all, before anything is drawn: from here on a click on a
+  # `javascript:` link anywhere in the document is cancelled.
+  installScriptLinkGuard()
   if cast[cstring](cast[js](dom.document).readyState) == cstring"complete":
     data.ui.pageLoaded = true
     data.tryInitLayout()
@@ -2208,6 +2630,65 @@ proc onReady(event: dom.Event) =
         }
       }, true);
     """.}
+
+    # A scrollbar shows its hover colour while its pane is scrolled by the
+    # wheel, trackpad or keyboard, not only while its thumb is dragged
+    # (Nikolay, 2026-12-15).  Chromium has no state for that, so the pane that
+    # scrolled gets `ct-scrolling` until HOLD_MS after its last step; the
+    # stylesheets light the thumb under that class.  A scroll counts as the
+    # user's when it comes within INPUT_MS of a wheel turn or a key press, or
+    # continues one already lit (smooth and momentum scrolling); the app's own
+    # scrolls (following the current step) leave the bar alone.  The code
+    # editor draws its scrolling and fires no DOM `scroll`, so a wheel it takes
+    # lights it directly.  A list pane's scrubber track is a separate element
+    # (`list_scrubber_dom`): it is listed in the pane's `ctScrollMirrors` and
+    # lit along with it.  One passive listener each, a class flip only when
+    # the state changes, and one timer per scrolling pane.
+    {.emit: """
+      (function () {
+        var HOLD_MS = 600, INPUT_MS = 250, lastInput = -1e9;
+        function setLit(el, on) {
+          el.classList.toggle('ct-scrolling', on);
+          var mirrors = el.ctScrollMirrors;
+          if (mirrors) for (var i = 0; i < mirrors.length; i++)
+            mirrors[i].classList.toggle('ct-scrolling', on);
+        }
+        function mark(el) {
+          el.ctScrollAt = performance.now();
+          if (el.ctScrollTimer) return;
+          setLit(el, true);
+          var tick = function () {
+            var left = HOLD_MS - (performance.now() - el.ctScrollAt);
+            if (left > 0) { el.ctScrollTimer = setTimeout(tick, left); return; }
+            el.ctScrollTimer = 0;
+            setLit(el, false);
+          };
+          el.ctScrollTimer = setTimeout(tick, HOLD_MS);
+        }
+        document.addEventListener('wheel', function () {
+          lastInput = performance.now();
+        }, { capture: true, passive: true });
+        // After the editor's own handler: only an editor that took the wheel
+        // (and so cancelled it) lights; one that passed it on to the page
+        // around it, as a section of a diff document does, does not.
+        document.addEventListener('wheel', function (e) {
+          if (!e.defaultPrevented) return;
+          var t = e.target;
+          var ed = t && t.closest ? t.closest('.ct-shared-editor') : null;
+          if (ed) mark(ed);
+        }, { passive: true });
+        document.addEventListener('keydown', function () {
+          lastInput = performance.now();
+        }, { capture: true, passive: true });
+        document.addEventListener('scroll', function (e) {
+          var el = e.target === document ? document.scrollingElement : e.target;
+          if (!el || !el.classList) return;
+          if (el.ctScrollTimer || performance.now() - lastInput < INPUT_MS) mark(el);
+        }, { capture: true, passive: true });
+      })();
+    """.}
+    # Every pane's scrollbar drawn as the code editor's (D-59).
+    startPanelScrollbars()
 
     # jqueryFind("body").toJs.on(cstring"click", onGlobalClick)
 
@@ -2232,20 +2713,39 @@ proc onInit*(
       startOptions=StartOptions,
       bypass=bool,
       helpers=Helpers)) =
+  if data.backgroundPreparingSession:
+    # Background same-workspace sub-tab init: build this session's components
+    # with its recording's layout (`session_switch.backgroundSubTabLayout`)
+    # and leave global window chrome/theme/shortcuts completely undisturbed.
+    data.startOptions = response.startOptions
+    data.startOptions.welcomeScreen = false
+    data.startOptions.loading = false
+    data.homedir = response.home
+    data.config = response.config
+    data.ui.editorAreaPercent =
+      max(0, unclaimedTopLevelPercent(response.layout))
+    data.ui.resolvedConfig = data.activeSession.backgroundSubTabLayout(
+      cast[GoldenLayoutResolvedConfig](response.layout))
+    data.config.flow.realFlowUI = loadFlowUI(data.config.flow.ui)
+    data.services.flow.enabledFlow = response.config.flow.enabled
+    renderer.helpers = response.helpers
+    data.createUIComponents()
+    return
+
   data.startOptions = response.startOptions
   data.homedir = response.home
   data.config = response.config
   bootstrapCollabJoinFromLocation()
+  discard collab_bridge.ensureCollabClientInstalled()
+  let preserveLiveLayout =
+    response.bypass and not data.ui.layout.isNil and
+    data.lastRestartKind in {RestartSubsystem, RestartRerecord}
   if response.bypass:
-    # if subsystem: DON'T reset the layout:
-    #   keep it, and expect that the event log/other global panels
-    #   are ok with the same info, as we use the same trace
-    #   and more local panels like state/calltrace would be updated
-    #   from the next complete move after resstart: probably entrypoint
-    #
-    #   the goal is for the interface to not change drastically and for this restart
-    #   to be not very visible/jarring
-    if data.lastRestartKind != RestartSubsystem:
+    # Keep the live GoldenLayout & open editors intact across subsystem
+    # restarts and Ctrl+R re-recordings so the center editor never unmounts or
+    # flashes missing while the new trace loads (nor drops editModeHiddenPanels
+    # / layoutBeforeAuxiliaryClose or resets the status bar to blank).
+    if not preserveLiveLayout:
       renderer.resetLayoutState(data)
 
   # THE EDITOR'S DECLARED SHARE, read before GoldenLayout renormalises the
@@ -2255,9 +2755,10 @@ proc onInit*(
   # 1920 px where the debug-mode default declares 20 / 25 / 55 — the shares
   # the terminal and the native window open with. A saved layout that already
   # fills its row reads 0 and is left alone.
-  data.ui.editorAreaPercent =
-    max(0, unclaimedTopLevelPercent(response.layout))
-  data.ui.resolvedConfig = cast[GoldenLayoutResolvedConfig](response.layout)
+  if not preserveLiveLayout:
+    data.ui.editorAreaPercent =
+      max(0, unclaimedTopLevelPercent(response.layout))
+    data.ui.resolvedConfig = cast[GoldenLayoutResolvedConfig](response.layout)
   data.config.flow.realFlowUI = loadFlowUI(data.config.flow.ui)
   data.services.flow.enabledFlow = response.config.flow.enabled
 
@@ -2267,14 +2768,19 @@ proc onInit*(
 
   # SILENT_LOG = not data.config.debug
 
-  data.createUIComponents()
+  if not preserveLiveLayout:
+    data.createUIComponents()
 
   loadTheme(data.config.theme)
 
   configureShortcuts()
+  collab_bridge.maybeAutoJoinFromStartOptions(data)
 
   if not response.bypass:
-    redrawAll()
+    if not data.backgroundPreparingSession:
+      redrawAll()
+    else:
+      panel_host.refreshPanelSessions()
 
 import
   communication, middleware, dap
@@ -2383,10 +2889,100 @@ proc configureWindowMiddleware() =
   initPanelVM("trackOriginChainRequests"):
     trackCtRequests(CtOriginChain,
       onSent = proc(requestId: cstring) =
-        let ocvm = originChainVMForRequest(requestId)
-        if not ocvm.isNil:
-          ocvm.noteChainRequestSent($requestId),
+        if not headlessOriginQueryInFlight:
+          let ocvm = originChainVMForRequest(requestId)
+          if not ocvm.isNil:
+            ocvm.noteChainRequestSent($requestId),
       onAnswered = proc(requestId: cstring) = discard)
+
+proc findSessionIndex(data: Data; target: ReplaySession): int =
+  if data.isNil or target.isNil:
+    return -1
+  for i, s in data.sessions:
+    if s == target:
+      return i
+  -1
+
+proc calmSubTabPanelsReady(session: ReplaySession): bool =
+  ## True once the background-prepared trace sub-tab has its initial stop
+  ## and initial debugger panel data (locals, flow, calltrace) ready to swap
+  ## in cleanly without empty-panel flicker.
+  let vms = viewModelsOf(session)
+  if vms.isNil or vms.vm.isNil:
+    return true
+  if not vms.vm.calltraceVM.isNil and vms.vm.calltraceVM.isLoading.val:
+    return false
+  if not vms.debuggerSession.isNil and not vms.debuggerSession.stops.isNil:
+    if not vms.debuggerSession.stops.paneSettled(spLocals):
+      return false
+    if not vms.debuggerSession.stops.paneSettled(spFlow):
+      return false
+  true
+
+proc activateCalmSubTab(target: ReplaySession) =
+  ## Atomically promote a finished same-workspace trace sub-tab from
+  ## `loading` to `ready` and swap it in cleanly if the user is still in
+  ## that workspace tab.
+  if target.isNil or not target.calmSubTabLoad:
+    return
+  let idx = findSessionIndex(data, target)
+  if idx < 0:
+    target.calmSubTabLoad = false
+    return
+  target.subTabState = cstring"ready"
+  target.subTabError = cstring""
+  target.calmSubTabLoad = false
+  target.calmSubTabReadyScheduled = false
+  promoteBackgroundSessionContainer(idx)
+
+  # Only auto-switch when the user is still viewing the same workspace tab
+  # (either its root or another sibling sub-tab). If they navigated to a
+  # completely different workspace tab, leave them undisturbed — the sub-tab
+  # pill cleanly flips to `ready` so they can click it anytime.
+  let cur = data.activeSession
+  let curRootId =
+    if cur.isNil: -1
+    elif cur.parentSessionId >= 0: cur.parentSessionId
+    else: int(cur.id)
+  let sameWorkspace = (target.parentSessionId < 0) or (curRootId == target.parentSessionId)
+
+  if sameWorkspace:
+    switchSession(data, idx)
+    if not target.trace.isNil:
+      CURRENT_LANG = target.trace.lang
+      dom.document.title = cstring(
+        sessionDocumentTitle($baseName(target.trace.program), displayedProductName()))
+      data.refreshCommandPaletteMenuIndex()
+      if not data.ui.menu.isNil:
+        data.ui.menu.requestMenuRender()
+    if not target.pendingCalmMoveState.isNil:
+      let pendingMove = target.pendingCalmMoveState
+      target.pendingCalmMoveState = nil
+      if not target.services.isNil and not target.services.editor.isNil and
+         not target.services.editor.onCompleteMove.isNil:
+        discard target.services.editor.onCompleteMove(target.services.editor, pendingMove)
+    if not target.viewsApi.isNil:
+      target.viewsApi.emit(InternalLastCompleteMove, EmptyArg())
+  else:
+    requestSessionTabsRender(data)
+
+proc scheduleCalmSubTabActivation(target: ReplaySession) =
+  ## Wait briefly after the first `CtCompleteMove` for initial debugger panel
+  ## loads (Call Trace, Variables, Flow) to settle, bounded so a trace with
+  ## sparse data never stalls in loading state.
+  if target.isNil or not target.calmSubTabLoad or target.calmSubTabReadyScheduled:
+    return
+  target.calmSubTabReadyScheduled = true
+  var attempts = 0
+  proc checkReady() =
+    if not target.calmSubTabLoad or findSessionIndex(data, target) < 0:
+      return
+    inc attempts
+    if calmSubTabPanelsReady(target) or attempts >= 30:
+      activateCalmSubTab(target)
+    else:
+      discard windowSetTimeout(checkReady, 40)
+  discard windowSetTimeout(checkReady, 40)
 
 proc bindWindowToSession(session: ReplaySession) =
   ## Point every window-level pane bridge at `session`'s ViewModels:
@@ -2411,6 +3007,8 @@ proc bindWindowToSession(session: ReplaySession) =
     test_results.bindTestResultsVM(testResultsVMOf(session))
   initPanelVM("bindConstraintsVM"):
     constraints.bindConstraintsVM(constraintsVMOf(session))
+  initPanelVM("bindCiPanelVM"):
+    ci_panel.bindCiPanelVM(ciPanelVMOf(session))
   let vm = sessionVMOf(session)
   if vm.isNil:
     # A tab with no session yet — a "+" tab's welcome screen. It has no
@@ -2421,8 +3019,6 @@ proc bindWindowToSession(session: ReplaySession) =
     return
   initPanelVM("initStateVMFromSession"):
     state.initStateVMFromSession(vm.stateVM, vm.originChainVM)
-  initPanelVM("mountProcessTree"):
-    mountProcessTree(vm)
   # The stepping toolbar only for a session with a replay to step (a dataset
   # review has none until it opens a recording; `configureSessionMiddleware`).
   let vms = viewModelsOf(session)
@@ -2471,6 +3067,8 @@ proc bindWindowToSession(session: ReplaySession) =
     frame_viewer.initFrameViewerVMWithStore(vm.store)
   initPanelVM("initPixelHistoryVMWithStore"):
     pixel_history.initPixelHistoryVMWithStore(vm.store)
+  initPanelVM("initCellHistoryVMWithStore"):
+    cell_history.initCellHistoryVMWithStore(vm.store)
   initPanelVM("initShaderDebugVMWithStore"):
     shader_debug.initShaderDebugVMWithStore(vm.store)
   initPanelVM("initVideoPlayerVMWithStore"):
@@ -2482,6 +3080,10 @@ proc bindWindowToSession(session: ReplaySession) =
   when not defined(ctWeb):
     initPanelVM("installAgenticWorktreeTestHooks"):
       agentic_worktree_test_hooks.installAgenticWorktreeTestHooks(vm.store)
+    # After the test hooks, which install the launcher with their external
+    # action when a test runs: the product path then reuses it.
+    initPanelVM("installUserWorktreePath"):
+      agentic_session_launcher.installUserWorktreePath(vm.store)
 
 # Every tab switch binds the window to the tab it shows.
 session_switch.setSessionBindProc(bindWindowToSession)
@@ -2503,6 +3105,10 @@ proc wireSessionViewModelHooks(vms: SessionViewModels; dapRef: DapApi) =
   let sessionVM = vms.vm
   if sessionVM.isNil:
     return
+  when defined(ctWasmPanes):
+    # The tab's WebAssembly panes run over this tab's own connection to the
+    # engine (`web_core/renderer_transport.nim`), one core per tab.
+    installWasmPaneTransport(dapRef, toJs(sessionVM))
   # The process tree's click handler rotates the ViewModel's active
   # recording; this bridge is what makes that rotation visible in
   # the backend. Requests are routed to a recording purely by the
@@ -2523,7 +3129,23 @@ proc wireSessionViewModelHooks(vms: SessionViewModels; dapRef: DapApi) =
         return
       # This session's requests only: each tab routes to its own recording.
       dapRef.setRoutingThreadId(threadId)
-      dapRef.sendCtRequest(CtRunToEntry, JsObject{})
+      # Clear stale per-process locals/calltrace immediately in both the page
+      # store and the WASM pane core, and reload the Event Log for the newly
+      # selected recording.
+      if not sessionVM.store.isNil:
+        sessionVM.store.locals.locals.val = @[]
+        sessionVM.store.locals.watches.val = @[]
+        sessionVM.store.calltrace.lines.val = @[]
+        sessionVM.store.calltrace.heldQuery = ""
+        sessionVM.store.supersedeCalltraceRequests()
+      if not sessionVM.eventLogVM.isNil:
+        sessionVM.eventLogVM.resetLog()
+      panel_host.notifyProcessSwitched(sessionVM)
+      # Process-tree clicks move the newly selected recording to its entry
+      # point; correlation-chip jumps immediately issue `ct/goto-ticks` so
+      # they set `skipRunToEntryOnSwitch` to avoid a redundant `run-to-entry`.
+      if not sessionVM.skipRunToEntryOnSwitch:
+        dapRef.sendCtRequest(CtRunToEntry, JsObject{})
 
   # Spec §14.8 — the State Pane's "Switch process" right-click
   # entry. Offered only while a cross-process correlation is
@@ -2553,7 +3175,10 @@ proc wireSessionViewModelHooks(vms: SessionViewModels; dapRef: DapApi) =
     # that recording in the process tree would.
     if not sessionVM.eventLogVM.isNil:
       sessionVM.eventLogVM.onSwitchProcessProc = proc(recordingId: string) =
-        sessionVM.onSwitchProcess(recordingId)
+        sessionVM.onSwitchProcess(recordingId, runToEntry = false)
+    if not sessionVM.sequenceDiagramVM.isNil:
+      sessionVM.sequenceDiagramVM.onSwitchProcessProc = proc(recordingId: string) =
+        sessionVM.onSwitchProcess(recordingId, runToEntry = false)
 
   initPanelVM("installBuildRunner"):
     if not sessionVM.buildVM.isNil:
@@ -2565,14 +3190,36 @@ proc wireSessionViewModelHooks(vms: SessionViewModels; dapRef: DapApi) =
         # in the project folder; ■ Stop stops what the runner runs.
         let vm = sessionVM.buildVM
         vm.runBuild = proc() =
+          # Edit-Mode-Toolbar.md EMT-D34: a session with no project folder
+          # (New File) has nothing to build, and says so BEFORE anything is
+          # saved — saving first would put the untitled buffer's Save dialog
+          # in front of a build that cannot run (#837).
+          if not build.desktopBuildTaskHost().hasProjectFolder:
+            build.sayDesktopBuild(NoProjectFolderBuildText,
+                                  build.desktopBuildsRequested)
+            return
+          # Edit-Mode-Toolbar.md EMT-D30 (2026-10-29): Run build writes the
+          # modified editors first, as the toolbar's Build and Run do
+          # (EMT-D17) — a build compiles the files on disk.
+          data.saveFiles()
+          let before = build.desktopBuildsRequested
           let shown = build_vm.shownSnapshot(vm)
           let why =
             if shown.command.len == 0: build.runDesktopBuildLine(":build")
+            # D-71: Rerun runs the same TASK again (its matcher and folder
+            # with it), so the task picker keeps its name.
+            elif shown.task.len > 0:
+              build.runDesktopBuildLine(":build: " & shown.task)
             else: build.startDesktopBuild(shown.command,
                     (if data.startOptions.folder.isNil: ""
                      else: $data.startOptions.folder), "", "")
-          if why.len > 0: cwarn "build: " & why
+          build.sayDesktopBuild(why, before)
         vm.cancelBuildProc = proc() = discard build.stopDesktopBuild()
+        # D-71: the verdict bar's task picker is the `Ctrl+Shift+B` list.
+        vm.pickTask = proc() =
+          let why = build.desktopBuildTaskHost().openPicker()
+          if why.len > 0:
+            build.sayDesktopBuild(why, build.desktopBuildsRequested)
 
 proc buildSessionViewModels(session: ReplaySession; vms: SessionViewModels;
                             realBackend: BackendService; asMirror: bool) =
@@ -2620,8 +3267,10 @@ proc buildSessionViewModels(session: ReplaySession; vms: SessionViewModels;
     sessionVM = vms.mirror.session
     sessionVM.store.claimLocalsLoading()
     # The panes that run on the page jump through the page's connection,
-    # as its toolbar does (`ReplayDataStore.navigationBackend`).
-    sessionVM.store.navigationBackend = realBackend
+    # as its toolbar does (`ReplayDataStore.navigationBackend`), and the
+    # low-level code the page shows is loaded over it at each stop
+    # (`MirrorSession.useDirectBackend`).
+    vms.mirror.useDirectBackend(realBackend)
   else:
     vms.debuggerSession = newDebuggerSession(realBackend)
     sessionVM = vms.debuggerSession.session
@@ -2658,6 +3307,7 @@ proc buildSessionViewModels(session: ReplaySession; vms: SessionViewModels;
     sessionVM.collabCore.localActorId
   )
   sessionVM.collabCore.installFrontEndAdapterProjection(vms.collabAdapter)
+  collab_bridge.attachCollabBridge(sessionVM, data)
   cdebug "[PIPELINE] configureSessionMiddleware: SessionVM + RealBackendService created for session " &
     $dapRef.sessionId
   clog "SessionViewModel: created with real DapApi backend for session " &
@@ -2719,6 +3369,7 @@ proc configureSessionMiddleware(session: ReplaySession; withDebugger = true;
   setupMiddlewareApis(dapRef, viewsApi)
 
   dapRef.ipc = data.ipc
+
 
   dapRef.on(DapCapabilities, proc(kind: CtEventKind, body: JsObject) =
     # The replay engine is selected at launch, after initialize. Remember
@@ -2791,6 +3442,12 @@ proc configureSessionMiddleware(session: ReplaySession; withDebugger = true;
   let realBackend = pageBackendFor(dapRef)
   buildSessionViewModels(session, vms, realBackend,
     asMirror = serverOwnsSession() and withDebugger and initializeDebugger)
+  # THE TAB'S PLUGINS (Extensibility-Model.md §11.2.1). On the desktop the
+  # session is this page's, and the main process runs its plugins beside a
+  # mirror of it (`ui/plugin_panes.hostSessionForPlugins`). Under `ct host`
+  # the server runs them beside its own session of the tab.
+  if withDebugger and initializeDebugger and not serverOwnsSession():
+    hostSessionForPlugins(dapRef.sessionId, vms.vm)
   # Read by the locals wiring below. The move subscription reads the tab's
   # store at each move instead, because `adoptServerSession` can replace it.
   let store = vms.vm.store
@@ -2878,6 +3535,9 @@ proc configureSessionMiddleware(session: ReplaySession; withDebugger = true;
   # that lets it tell which request each answer is for.
   state.wireLocalsAnswers(viewsApi, store)
 
+  session.onCalmSubTabMove = proc(target: ReplaySession) =
+    scheduleCalmSubTabActivation(target)
+
   viewsApi.subscribe(CtCompleteMove,
     proc(kind: CtEventKind, response: MoveState, sub: Subscriber) =
       cdebug ("[PIPELINE] viewsApi.CtCompleteMove: session=" &
@@ -2923,6 +3583,9 @@ proc configureSessionMiddleware(session: ReplaySession; withDebugger = true;
           # execution line from (`ReplayDataStore.stop`).
           store.applyStopLocation(parseJsonFromJsObject(rawResponse))
 
+      if session.calmSubTabLoad:
+        scheduleCalmSubTabActivation(session)
+
       # The status bar of THIS session's tab; it draws only while its tab
       # is shown (`ui/status.nim`).
       let status =
@@ -2933,7 +3596,8 @@ proc configureSessionMiddleware(session: ReplaySession; withDebugger = true;
         status.location = response.location
         status.state.stableBusy = false
         inc status.completeMoveId
-        status.redraw()
+        if not session.calmSubTabLoad:
+          status.redraw()
       else:
         # Stays at ERROR.  The "it just arrived early"
         # reading of this branch does not survive checking: the only
@@ -2964,7 +3628,7 @@ proc configureSessionMiddleware(session: ReplaySession; withDebugger = true;
   # session loads into the tab the user is on — takes them now. Its panes
   # that GoldenLayout built before its ViewModels existed are rendered over
   # them either way (`refreshPanelSessions`, inside `setPanelSession`).
-  if session == data.activeSession:
+  if session == data.activeSession and not data.backgroundPreparingSession:
     bindWindowToSession(session)
     if pendingCollabJoinBootstrapRaw.len > 0:
       discard activateCollabJoinBootstrap(pendingCollabJoinBootstrapRaw)
@@ -3121,6 +3785,9 @@ proc handleDapReplaySelected(response: JsObject; sendInitialize: bool) =
     traceFolder: trace.outputFolder,
     rawDiffIndex: data.startOptions.rawDiffIndex,
     ctRRWorkerExe: data.rrBackendPath,
+    # A recording's sources are read from its own copies only, unless the
+    # record command registered it here (`Trace.ownRecording`).
+    hostSourceReads: trace.ownRecording == true,
   })
 
 proc handleDapLiveSessionSelected(response: JsObject; sendInitialize: bool) =
@@ -3147,6 +3814,9 @@ proc handleDapLiveSessionSelected(response: JsObject; sendInitialize: bool) =
     liveRecordingDir: response["liveRecordingDir"],
     rawDiffIndex: data.startOptions.rawDiffIndex,
     ctRRWorkerExe: data.rrBackendPath,
+    # The program is recorded here, live, at this user's request: its
+    # sources are this machine's own files.
+    hostSourceReads: true,
   })
 
 proc shouldInitializeForDapSelection(): bool =
@@ -3167,7 +3837,13 @@ proc flushPendingDapSessionSelections() =
 
 proc onDapReplaySelected(sender: js; response: JsObject) =
   data.activeSession.liveDebugSession = false
-  if dapSessionSelectionReady:
+  if data.activeSession.calmSubTabLoad and viewModelsOf(data.activeSession).isNil:
+    # Calm background sub-tab: record the replay id now and defer DapLaunch
+    # until `onTraceLoaded` finishes building this sub-tab's layout and
+    # SessionViewModels so the initial stop cannot race ahead of listeners.
+    data.activeSession.assignReplay(response["replayId"].to(int))
+    data.activeSession.pendingCalmReplaySelection = response
+  elif dapSessionSelectionReady:
     handleDapReplaySelected(response, shouldInitializeForDapSelection())
   else:
     # The tab takes its replay NOW, though the launch waits for its first
@@ -3203,6 +3879,17 @@ proc attachLoadedTrace(session: ReplaySession; folder: string) =
     return
   debuggerSession.attach(localFolderTrace(folder))
 
+proc ctFlowSettled*(): bool {.exportc.} =
+  ## Whether the active session's flow window is the CURRENT stop's: its load
+  ## was issued for this stop and answered (`StopLoader.paneSettled`). A
+  ## capture waits on it before taking a frame that draws the inline flow,
+  ## which can arrive seconds after the move. A tab with no debugger session
+  ## of its own (a mirror, edit mode) has nothing to wait for.
+  let vms = viewModelsOf(data.activeSession)
+  if vms.isNil or vms.debuggerSession.isNil or vms.debuggerSession.stops.isNil:
+    return true
+  vms.debuggerSession.stops.paneSettled(spFlow)
+
 proc onTraceLoaded(
   sender: js,
   response: jsobject(
@@ -3216,6 +3903,7 @@ proc onTraceLoaded(
     # traceKind=cstring,
     dontAskAgain=bool,
     sourcemapPaths=seq[cstring],
+    generatedCPaths=seq[cstring],
     macroSourcemapPath=cstring,
     visualReplayAvailable=bool,
     visualReplayPlayerUrl=cstring,
@@ -3224,12 +3912,125 @@ proc onTraceLoaded(
   clog "trace loaded"
   # console.log response.withDiff, response.diff, response.rawDiffIndex
 
+  let targetSession = data.activeSession
+  let isBackgroundCalm = not targetSession.isNil and targetSession.calmSubTabLoad
+
+  if isBackgroundCalm:
+    # Calm same-workspace sub-tab load: prepare the session completely
+    # off-stage (`.bg-preparing` container) without touching the visible
+    # workspace's Welcome overlay, title, menu, toolbar, or panels. Once the
+    # initial stop & debugger panels settle, `activateCalmSubTab` swaps it in.
+    normalizeTraceProgramForUi(response.trace)
+    targetSession.services.editor.forgetSourceRevisions(
+      if targetSession.trace.isNil: cstring"" else: targetSession.trace.outputFolder,
+      response.trace.outputFolder)
+    targetSession.trace = response.trace
+    targetSession.services.debugger.functions = response.functions
+    targetSession.services.editor.tags = response.tags
+    data.save = response.save
+    data.save.fileMap = JsAssoc[cstring, int]{}
+    for i, file in data.save.files:
+      data.save.fileMap[file.path] = i
+    targetSession.ui.menuNode = data.webTechMenu(baseName(response.trace.program))
+
+    var loadedSourcemap = FrontendSourcemap(loaded: false)
+    if targetSession.trace.lang == LangNim and response.sourcemapPaths.len > 0:
+      loadedSourcemap = await loadFrontendSourcemap(response.sourcemapPaths, readFileUtf8)
+
+    let targetIdx = findSessionIndex(data, targetSession)
+    if targetIdx < 0 or not targetSession.calmSubTabLoad:
+      return
+
+    let prevIdx = data.activeSessionIndex
+    let prevBg = data.backgroundPreparingSession
+    data.activeSessionIndex = targetIdx
+    data.backgroundPreparingSession = true
+    try:
+      targetSession.sourcemap = loadedSourcemap
+      targetSession.nimcacheFiles = @[]
+      if targetSession.trace.lang == LangNim:
+        if not seqIsNil(response.generatedCPaths):
+          for p in response.generatedCPaths: targetSession.nimcacheFiles.add p
+        for p in response.sourcemapPaths: targetSession.nimcacheFiles.add p
+      targetSession.hasMacroSourcemap =
+        not response.macroSourcemapPath.isNil and response.macroSourcemapPath.len > 0
+      targetSession.visualReplayAvailable = response.visualReplayAvailable
+      targetSession.visualReplayPlayerUrl =
+        if response.visualReplayPlayerUrl.isNil: cstring""
+        else: response.visualReplayPlayerUrl
+      targetSession.visualReplayPlayerError =
+        if response.visualReplayPlayerError.isNil: cstring""
+        else: response.visualReplayPlayerError
+
+      if not targetSession.services.eventLog.isNil:
+        targetSession.services.eventLog.restart()
+      for id, component in targetSession.ui.componentMapping[Content.EventLog]:
+        if not component.isNil:
+          component.restart()
+      for id, component in targetSession.ui.componentMapping[Content.TerminalOutput]:
+        if not component.isNil:
+          component.restart()
+
+      targetSession.ui.mode = DebugMode
+      targetSession.ui.readOnly = true
+      targetSession.ui.initEventReceived = true
+      discard ensureBackgroundSessionContainer(targetIdx)
+      data.tryInitLayout()
+
+      configureSessionMiddleware(targetSession)
+      adoptServerSession(targetSession)
+      block:
+        let vms = viewModelsOf(targetSession)
+        if not vms.isNil and not vms.debuggerSurface:
+          vms.debuggerSurface = true
+      attachLoadedTrace(targetSession, $targetSession.trace.outputFolder)
+
+      dapSessionSelectionReady = true
+      if not targetSession.pendingCalmReplaySelection.isNil:
+        let payload = targetSession.pendingCalmReplaySelection
+        targetSession.pendingCalmReplaySelection = nil
+        handleDapReplaySelected(payload, shouldInitializeForDapSelection())
+
+      renderer.requestInitialPanelData(data)
+    finally:
+      data.activeSessionIndex = prevIdx
+      data.backgroundPreparingSession = prevBg
+    syncLanguageServersWithWindowRecordings()
+    requestSessionTabsRender(data)
+    return
+
   hideWelcomeScreenSurface()
 
   normalizeTraceProgramForUi(response.trace)
+  data.services.editor.forgetSourceRevisions(
+    if data.trace.isNil: cstring"" else: data.trace.outputFolder,
+    response.trace.outputFolder)
   data.trace = response.trace
+  syncLanguageServersWithWindowRecordings()
   requestSessionTabsRender(data)
+  let wasRerecord = data.lastRestartKind == RestartRerecord
+  if wasRerecord:
+    let session = shownSessionVM()
+    if not session.isNil and not session.flowVM.isNil:
+      session.flowVM.clearFlowWindow()
+    for _, editor in data.ui.editors:
+      if not editor.isNil:
+        if not editor.flow.isNil:
+          editor.flow.clear()
+          editor.flow = nil
+        if not editor.monacoEditor.isNil:
+          editor.clearViewZones()
+          {.emit: """
+            (function(ed) {
+              if (ed && typeof ed.clearContentWidgetsByPrefix === 'function') {
+                ed.clearContentWidgetsByPrefix('ct-flow-');
+                ed.clearContentWidgetsByPrefix('flow-status-widget-');
+              }
+            })(`editor`.monacoEditor);
+          """.}
   data.setEditorsReadOnlyState(true)
+  if wasRerecord:
+    data.lastRestartKind = NoRestart
   data.services.debugger.functions = response.functions
   data.services.editor.tags = response.tags
   data.save = response.save
@@ -3262,6 +4063,14 @@ proc onTraceLoaded(
     data.activeSession.sourcemap = await loadFrontendSourcemap(response.sourcemapPaths, readFileUtf8)
   else:
     data.activeSession.sourcemap = FrontendSourcemap(loaded: false)
+  # The nimcache's C files and their maps, which View Generated C Source
+  # reads from disk when the replay does not serve them (§13.4).
+  data.activeSession.nimcacheFiles = @[]
+  if data.trace.lang == LangNim:
+    # (Absent from a host whose index predates the field.)
+    if not seqIsNil(response.generatedCPaths):
+      for p in response.generatedCPaths: data.activeSession.nimcacheFiles.add p
+    for p in response.sourcemapPaths: data.activeSession.nimcacheFiles.add p
 
   # S6: Track whether a macro sourcemap is available for this trace.
   # The backend loads the macro_sourcemap files during trace setup and handles
@@ -3285,6 +4094,11 @@ proc onTraceLoaded(
   if data.trace.lang in {LangC, LangCpp, LangRust, LangGo}:
     data.startOptions.loading = false
   CURRENT_LANG = data.trace.lang
+  # THE CHECKOUT'S PER-TYPE VISUALISERS, read now and installed on the door
+  # every desktop value surface renders through (Project-Definitions §5).
+  for note in installProjectVisualisers(
+      if data.trace.workdir.isNil: "" else: $data.trace.workdir):
+    clog cstring("project definitions: " & note)
 
   if not data.services.eventLog.isNil:
     data.services.eventLog.restart()
@@ -3550,6 +4364,12 @@ proc onStartDeepReview*(sender: js, response: jsobject(config=Config, startOptio
 
   data.ui.initEventReceived = true
   data.tryInitLayout()
+  # The keyboard and the window's one pointer listener (`dom_pointer`), as
+  # `onNoTrace` and `onInit` install them. A dataset review reaches neither,
+  # and without them every press routed through the pointer keymap did
+  # nothing in a review — its call and loop step buttons among them.
+  configureShortcuts()
+  collab_bridge.maybeAutoJoinFromStartOptions(data)
 
   # The review's first modified file is opened by `tryInitLayout` itself, as
   # soon as the GoldenLayout tree exists (DeepReview-GUI.md §7 step 2).  It
@@ -3700,8 +4520,6 @@ proc onUpdatePathContent(
     nodeId=cstring,
     nodeIndex=int,
     nodeParentIndices=seq[int])) =
-  response.content.changeIcons()
-
   # Keep the old jstree path alive for any remaining legacy hosts, but
   # do not let its absence abort the service-cache update that feeds the
   # IsoNim filesystem renderer.
@@ -3746,6 +4564,7 @@ proc onUpdatePathContent(
 
 proc onUpdateTrace(sender: js, response: jsobject(trace=Trace)) =
   data.trace = response.trace
+  syncLanguageServersWithWindowRecordings()
   requestSessionTabsRender(data)
   data.ui.readOnly = false
   let oldPaths = data.services.debugger.paths
@@ -3781,11 +4600,26 @@ proc onNoTrace(
   data.trace = nil
   data.ui.readOnly = false
   data.startOptions = response.startOptions
-  if data.startOptions.edit and response.path.len > 0:
+  # The welcome screen's Open Folder hands the folder over as `path`. A
+  # `ct edit <file>` launch sends the FILE as `path` (and as
+  # `startOptions.name`, which opens it), with its folder already in
+  # `startOptions.folder` (`index/args`) — the project is that folder
+  # (Edit-Mode-Toolbar.md EMT-D34), so a file never replaces it.
+  if data.startOptions.edit and response.path.len > 0 and
+     (data.startOptions.name.isNil or data.startOptions.name.len == 0 or
+      data.startOptions.name != response.path):
     data.startOptions.folder = response.path
   data.homedir = response.home
   data.services.debugger.paths = response.filenames
   data.services.debugger.functions = response.functions
+  editModeLang =
+    if data.startOptions.edit:
+      editProjectLang(response.lang,
+                      if seqIsNil(response.filenames): @[]
+                      else: response.filenames)
+    else: LangUnknown
+  # The menu ticks the theme in force, so it needs the configuration.
+  data.config = response.config
   data.ui.menuNode = data.webTechMenu(baseName(response.path))
 
   # A NEW PROJECT ASKS FOR LSP AGAIN.
@@ -3815,6 +4649,7 @@ proc onNoTrace(
   # asking a second time when they are already up is a no-op rather than a
   # duplicate.
   data.lspStarted = false
+  syncLanguageServersWithWindowRecordings()
 
   hideWelcomeScreenSurface()
 
@@ -3839,7 +4674,6 @@ proc onNoTrace(
   data.ui.editorAreaPercent =
     max(0, unclaimedTopLevelPercent(cast[js](response.layout)))
   data.ui.resolvedConfig = cast[GoldenLayoutResolvedConfig](response.layout)
-  data.config = response.config
   data.config.flow.realFlowUI = loadFlowUI(data.config.flow.ui)
   data.save = response.save
   data.save.fileMap = JsAssoc[cstring, int]{}
@@ -4014,13 +4848,18 @@ proc onNoTrace(
       js{ folder: data.startOptions.folder, tab: int(data.activeSession.id) }
 
   configureShortcuts()
+  collab_bridge.maybeAutoJoinFromStartOptions(data)
   redrawAll()
   if not data.ui.layout.isNil:
     data.ui.layout.updateSize()
+  else:
+    updateNativeLayoutSize()
   discard windowSetTimeout(proc =
     redrawAll()
     if not data.ui.layout.isNil:
-      data.ui.layout.updateSize(), 1_000)
+      data.ui.layout.updateSize()
+    else:
+      updateNativeLayoutSize(), 1_000)
   discard windowSetTimeout(proc = redrawAll(), 5_000)
   # sometimes stuff isn't rendered and it needs redraw
 
@@ -4103,9 +4942,10 @@ proc onFailedRecord(
 proc onLoadingTrace(
   sender: js,
   response: jsobject(trace=Trace)) =
-  data.ui.welcomeScreen.loading = true
-  data.ui.welcomeScreen.loadingTrace = response.trace
-  data.ui.welcomeScreen.requestWelcomeScreenRender()
+  if data.backgroundPreparingSession or
+     (not data.activeSession.isNil and data.activeSession.calmSubTabLoad):
+    return
+  data.ui.welcomeScreen.announceWelcomeLoad(response.trace)
 
 proc onFailedDownload(
   sender: js,
@@ -4114,6 +4954,15 @@ proc onFailedDownload(
   data.ui.welcomeScreen.newDownload.status.kind = RecordError
   data.ui.welcomeScreen.newDownload.status.errorMessage = response.errorMessage
   data.ui.welcomeScreen.requestWelcomeScreenRender()
+
+proc onBugReportResult(
+  sender: js,
+  response: jsobject(ok = bool, reference = cstring, message = cstring)
+) =
+  # Help → Report a problem: the main process's answer to the send.
+  if not data.ui.status.isNil:
+    data.ui.status.onBugReportResult(
+      response.ok, response.reference, response.message)
 
 proc onSuccessfulDownload(
   sender: js,
@@ -4149,10 +4998,27 @@ proc onWelcomeScreen(
   data.stylusTransactions = response.recentTransactions
   loadTheme(data.config.theme)
   configureShortcuts()
+  collab_bridge.maybeAutoJoinFromStartOptions(data)
 
   if data.ui.welcomeScreen.isNil:
     discard data.makeWelcomeScreenComponent()
   data.ui.welcomeScreen.syncLegacyWelcomeScreenIntoVM()
+
+  # THE CAPTION BAR'S MODEL, before the first layout (issue #884). `onInit`
+  # and `onNoTrace` make the menu component in `createUIComponents()`, and
+  # every other entry sets the navigation menu's model (`onTraceLoaded`,
+  # `onNoTrace`, `onStartShellUi`); this route did neither. Without the
+  # component `ensureSharedRenderers` skips the menu shell
+  # (`if not data.ui.menu.isNil`), so no window buttons were drawn; without
+  # `menuNode` the shell shows no navigation menu (`ui/menu.buildMenuShellModel`,
+  # `showNavigation`). See `session_switch.ensureLaunchCaptionModel` and
+  # `GUI/Welcome-And-Sessions/Welcome-Screen.md` § "The caption bar over a
+  # welcome screen". On macOS building the program menu also hands it to the
+  # OS menu bar (`webTechMenu` -> `registerMenu`).
+  data.ensureLaunchCaptionModel(data.webTechMenu(cstring"CodeTracer"))
+  # As every other writer of `menuNode` does; a no-op while the palette is
+  # not made yet.
+  data.refreshCommandPaletteMenuIndex()
 
   data.ui.initEventReceived = true
   data.tryInitLayout()
@@ -4197,19 +5063,74 @@ proc onCtInstallStatus(sender: js, status: (cstring, cstring)) =
   else:
     data.viewsApi.errorMessage($(status[1]))
 
-proc onSavedAs(sender: js, files: JsAssoc[cstring, cstring]) =
-  # discard
-  # TODO
-  for untitledName, newPath in files:
+proc setMonacoModelLanguage(model: JsObject, language: cstring)
+  {.importjs: "monaco.editor.setModelLanguage(#, #)".}
+
+proc onSavedAs(sender: js, response: jsobject(name=cstring, path=cstring)) =
+  ## The renderer side of `index/files.onSaveUntitled`'s success path.
+  ##
+  ## `response.name` is the untitled placeholder (`#untitled{N}`);
+  ## `response.path` is the destination the user chose.
+  ##
+  ## Key design constraint: GoldenLayout captured `editorPathForTab = "#untitled{N}"`
+  ## in the tab's click handler at creation time (layout.nim §"container.on tab").
+  ## That closure fires `data.services.editor.active = "#untitled{N}"` on every
+  ## subsequent click and cannot be patched.  We therefore keep
+  ## `data.ui.editors["#untitled{N}"]` pointing to the SAME editor object so the
+  ## status-bar lookup by `active` still finds it.  The save path uses
+  ## `services.editor.open` (not `active`), so we move only that map to the new
+  ## key to avoid a second save of the same file (issue #836).
+  let untitledName = response.name
+  let newPath = response.path
+  if data.services.editor.open.hasKey(untitledName):
     data.services.editor.open[newPath] = data.services.editor.open[untitledName]
     data.services.editor.open[newPath].untitled = false
     data.services.editor.open[newPath].changed = false
     data.services.editor.open[newPath].name = newPath
-    # data.services.editor.open[newPath].fileInfo.path = newPath
+    data.services.editor.open[newPath].path = newPath
+    data.services.editor.open[newPath].lang = fromPath(newPath)
     discard jsDelete(data.services.editor.open[untitledName])
-    data.ui.editors[newPath] = data.ui.editors[untitledName]
-    discard jsDelete(data.ui.editors[untitledName])
-    data.ui.editors[newPath].path = newPath
+  try:
+    if data.ui.editors.hasKey(untitledName):
+      let editor = data.ui.editors[untitledName]
+      # Register under the new path WITHOUT deleting the old key: the GoldenLayout
+      # click handler still fires with the old key (see note above), so both must
+      # find the same editor object.
+      data.ui.editors[newPath] = editor
+      let newLang = fromPath(newPath)
+      editor.path = newPath
+      editor.name = newPath
+      editor.lang = newLang
+      if not editor.tabInfo.isNil:
+        editor.tabInfo.untitled = false
+        editor.tabInfo.changed = false
+        editor.tabInfo.name = newPath
+        editor.tabInfo.path = newPath
+        editor.tabInfo.lang = newLang
+      # Register the new path in the Find-in-Files index.
+      if not data.services.search.paths.hasKey(newPath):
+        data.services.search.pathsPrepared.add(fuzzysort.prepare(newPath))
+        data.services.search.paths[newPath] = true
+      # Update the GoldenLayout tab label (the same steps onSavedFile takes).
+      var tokens = rsplit($newPath, {'/'}, maxsplit=1)
+      var label = $newPath
+      if tokens.len >= 2:
+        label = tokens[1]
+      if not editor.contentItem.isNil:
+        editor.contentItem.setTitle(cstring(label))
+        editor.contentItem.config.componentState.label = newPath
+        editor.contentItem.config.componentState.fullPath = newPath
+      # Re-colour the Monaco model for the new file extension.
+      let langId = cstring(toCLang(newLang))
+      if not editor.monacoEditor.isNil:
+        let model = editor.monacoEditor.toJs.getModel()
+        if not model.isNil:
+          setMonacoModelLanguage(model, langId)
+  except:
+    cerror "saved-as: could not update editor tab for " &
+      $newPath & ": " & getCurrentExceptionMsg()
+  checkPendingReRecord(data)
+  build.checkPendingDesktopBuild()
 
 proc onSavedFile(sender: js, response: jsobject(name=cstring)) =
   if data.services.editor.open.hasKey(response.name):
@@ -4231,13 +5152,15 @@ proc onSavedFile(sender: js, response: jsobject(name=cstring)) =
       if not data.services.search.paths.hasKey(response.name):
         data.services.search.pathsPrepared.add(fuzzysort.prepare(response.name))
         data.services.search.paths[response.name] = true
-      var tokens = rsplit($response.name, {'/'}, maxsplit=1)
-      var label = $response.name
-      if tokens.len >= 2:
-        label = tokens[1]
-      editor.contentItem.setTitle(cstring(label))
-      editor.contentItem.config.componentState.label = response.name
-      editor.contentItem.config.componentState.fullPath = response.name
+      # editor.contentItem (GoldenTab) is never assigned and is always nil;
+      # the real tab is at editor.layoutItem.tab.  Its title is reset through
+      # `setEditorTabTitle`, the one writer of editor tab titles, as text and in
+      # the same form the layout gives it (a Windows path included).
+      if not editor.layoutItem.isNil and not editor.layoutItem.tab.isNil:
+        setEditorTabTitle(editor.layoutItem.tab.titleElement, response.name)
+      if not editor.contentItem.isNil:
+        editor.contentItem.config.componentState.label = response.name
+        editor.contentItem.config.componentState.fullPath = response.name
   except:
     cerror "saved-file: could not refresh the editor tab for " &
       $response.name & ": " & getCurrentExceptionMsg()
@@ -4275,6 +5198,9 @@ proc onSavedFile(sender: js, response: jsobject(name=cstring)) =
     # every install and after every save" and it had one call site, in a
     # one-shot startup block.
     debug_toolbar.refreshEditToolbar()
+  # THE RECORDINGS' TABS THAT SHOW THE PANE describe the same project, so they
+  # measure again too, as a native window does on a save.
+  constraints.remeasureRecordingTabs()
 
   data.redraw()
 
@@ -4288,6 +5214,7 @@ proc onSaveFileError(sender: js, response: jsobject(name=cstring, error=cstring)
   data.viewsApi.errorMessage(
     cstring("Could not save " & $response.name & ": " & $response.error))
   data.noteReRecordSaveOutcome(failed = true)
+  build.clearPendingDesktopBuild()
   data.redraw()
 
 proc saveAllFiles*(data: Data): Future[void] =
@@ -4381,24 +5308,47 @@ proc onTraceLoadError*(sender: js, response: jsobject(error=cstring, preserveLoa
   ## Handler for trace loading errors (e.g. from the Trace Macro action).
   ## Displays the error message to the user via the views API.
   let errorMsg = response.error
+  if data.backgroundPreparingSession or
+     (not data.activeSession.isNil and data.activeSession.calmSubTabLoad):
+    # Calm same-workspace sub-tab load failed: mark the sub-tab failed without
+    # disturbing the visible workspace or mounting any welcome overlay.
+    let failedSession = data.activeSession
+    let failedIdx = findSessionIndex(data, failedSession)
+    failedSession.subTabState = cstring"failed"
+    failedSession.subTabError = errorMsg
+    failedSession.calmSubTabLoad = false
+    failedSession.calmSubTabReadyScheduled = false
+    if failedIdx >= 0:
+      destroyBackgroundSessionContainer(failedIdx)
+    cwarn "trace-load-error (calm sub-tab): " & errorMsg
+    requestSessionTabsRender(data)
+    # Surface the error toast on the parent workspace's visible viewsApi.
+    var notifySession: ReplaySession = nil
+    if failedSession.parentSessionId >= 0:
+      for s in data.sessions:
+        if not s.isNil and int(s.id) == failedSession.parentSessionId:
+          notifySession = s
+          break
+    if not notifySession.isNil and not notifySession.viewsApi.isNil:
+      notifySession.viewsApi.errorMessage(errorMsg)
+    elif not data.viewsApi.isNil:
+      data.viewsApi.errorMessage(errorMsg)
+    return
   # Welcome actions optimistically show a loading overlay before IPC. A
   # refused request in another tab must become retryable, while a second
-  # click in the active load's own tab must leave its overlay intact.
+  # click in the active load's own tab must leave its overlay intact. The
+  # welcome ViewModel decides both, and whether a hidden welcome component
+  # behind a replay is concerned at all.
   if not data.ui.welcomeScreen.isNil:
-    let welcome = data.ui.welcomeScreen
-    # Replay tabs retain this component after hiding it. Only refresh an
-    # actual welcome/form/loading surface; remounting a hidden component
-    # would cover the original replay with a welcome screen on refusal.
-    let welcomeVisible = welcome.welcomeScreen or welcome.newRecordScreen or
-      welcome.openOnlineTrace or welcome.loading
-    if welcomeVisible:
-      welcome.loadError = errorMsg
-      if not response.preserveLoading:
-        welcome.loading = false
-        welcome.loadingTrace = nil
-      welcome.requestWelcomeScreenRender()
+    data.ui.welcomeScreen.refuseWelcomeLoad(errorMsg, response.preserveLoading)
   cwarn "trace-load-error: " & errorMsg
-  data.viewsApi.errorMessage(errorMsg)
+  # `data.viewsApi` is nil when the tab's pipeline has not yet initialised
+  # (e.g. a native / C trace whose replay worker refused before the DAP
+  # handshake completed).  Without the guard the call throws and the handler
+  # exits silently — the user sees neither the loading overlay clear nor any
+  # message (issue #689).
+  if not data.viewsApi.isNil:
+    data.viewsApi.errorMessage(errorMsg)
 
 proc onReviewDatasetRead*(sender: js,
     response: jsobject(anchorId=cstring, datasetPath=cstring, kind=cstring,
@@ -4529,8 +5479,15 @@ proc onNs9PanesConstraints(
   if not rawSources.isUndefined and not rawSources.isNull:
     constraintsVM.setSources(
       constraints.sourcesFromJson($rawSources.to(cstring)))
-  constraintsVM.setReport(
-    parseNargoInfoJson($response.info, $response.provenance))
+  let totals = parseNargoInfoJson($response.info, $response.provenance)
+  # The browser's host answers with the bundled counts alone: it has no listing
+  # to say anything about, and the pane says totals are what it holds.
+  let listing = response.toJs[cstring"listing"]
+  if listing.isUndefined or listing.isNull:
+    constraintsVM.setReport(totals)
+  else:
+    constraints.setMeasuredReport(constraintsVM, totals,
+      $listing.to(cstring), $response.toJs[cstring"artefact"].to(cstring))
 
 # ---------------------------------------------------------------------------
 # THE DESKTOP TEST-RUNNER HOST
@@ -4562,6 +5519,34 @@ proc saveReplayOpenIn(data: Data; policy: TraceOpenPolicy) =
   data.ipc.send cstring"CODETRACER::replay-open-in-save",
     js{workspace: cstring(workspace), policy: cstring($policy)}
 
+proc viewGeneratedCAtCaret(data: Data) =
+  ## The View menu's **View Generated C Source**: the active editor's caret,
+  ## through the Generated Code Listing operation
+  ## (`generated_code.showGeneratedCode`, target `nim.c`).
+  let active = data.services.editor.active
+  if not data.ui.editors.hasKey(active):
+    data.viewsApi.warnMessage(cstring(
+      "View Generated C Source: there is no file in the editor"))
+    return
+  let editor = data.ui.editors[active]
+  if not ($editor.path).endsWith(".nim"):
+    data.viewsApi.warnMessage(cstring("View Generated C Source: " &
+      ($editor.path).extractFilename & " is not a Nim source"))
+    return
+  generated_code.showGeneratedCode(data, editor.path, editor.caretLine(),
+                                   "nim.c")
+
+proc runNimTraceInActiveEditor(data: Data; action: NimTraceAction) =
+  ## The palette's **Nim: Trace … at Cursor** entries and the
+  ## `editor.trace-*` chords (`client_actions`): the active editor's caret,
+  ## traced through the shared ViewModel (`editor.runNimTraceAtCaret`).
+  let active = data.services.editor.active
+  if not data.ui.editors.hasKey(active):
+    data.viewsApi.warnMessage(cstring(nimTraceLabelOf(action) &
+                                      ": there is no file in the editor"))
+    return
+  data.ui.editors[active].runNimTraceAtCaret(action)
+
 proc runTestFromPalette(data: Data; policy: TraceOpenPolicy) =
   ## The palette's **Tests: Run** / **Tests: Run in Current Tab** (§9.3):
   ## the pane's selected test, recorded and opened where the command says
@@ -4576,6 +5561,66 @@ proc runTestFromPalette(data: Data; policy: TraceOpenPolicy) =
   else:
     data.viewsApi.infoMessage(cstring(
       vm.runTestStartedText(vm.selectedTestId.val, policy)))
+
+proc runProgramIn(data: Data; policy: TraceOpenPolicy) =
+  ## The project's Run (Edit-Mode-Toolbar.md §9.4): the modified editors
+  ## written first (EMT-D17 — the main process waits for the writes before
+  ## it records), then the project's program recorded by the main process
+  ## and opened by this window's host where §9.1 places it. The toolbar's
+  ## Run passes the setting (inverted while Ctrl is held); the palette pair
+  ## passes its own destination.
+  if desktopTestRunHost.isNil or desktopTestRunHost.vm.isNil:
+    data.viewsApi.warnMessage(cstring(NoProgramRouteText))
+    return
+  let run = debug_toolbar.lastEditToolbarRun()
+  if run.enabled and not desktopTestRunHost.programRunning:
+    # EMT-D17, as the toolbar's Build saves (`desktop_edit_toolbar`): every
+    # modified editor written first; the main process waits for the writes.
+    data.saveFiles()
+  let why = desktopTestRunHost.runProgramIn(policy, run)
+  if why.len > 0:
+    data.viewsApi.warnMessage(cstring(why))
+  else:
+    data.viewsApi.infoMessage(cstring(
+      desktopTestRunHost.programRunStartedText(policy)))
+
+proc onProgramRunSettled(sender: js,
+                         response: jsobject(recordingId=cstring,
+                                            errorMessage=cstring)) =
+  ## `index/traces.onRunProgram` answered — on EVERY one of its exits.
+  if desktopTestRunHost.isNil:
+    return
+  desktopTestRunHost.settleDesktopProgramRun(
+    recordingId = (if response.recordingId.isNil: ""
+                   else: $response.recordingId),
+    errorMessage = (if response.errorMessage.isNil: ""
+                    else: $response.errorMessage))
+
+# THE VERIFICATION PANE'S RUN (`ui/verification`'s host,
+# `index/verification_runner`, Verification-Payload-Contract-v1.md §11): the
+# main process runs the project's declared Verno action and answers with these
+# four; the pane's VM is the window's, so none of them is routed to a tab.
+
+proc onVerificationRunning(sender: js, response: js) =
+  verification.noteDesktopVerificationRunning()
+
+proc onVerificationOutput(sender: js,
+                          response: jsobject(stream=cstring, data=cstring)) =
+  verification.noteDesktopVerificationOutput(
+    if response.stream.isNil: "stdout" else: $response.stream,
+    if response.data.isNil: "" else: $response.data)
+
+proc onVerificationExit(sender: js, response: js) =
+  let code = response["code"]
+  verification.settleDesktopVerification(
+    if code.isNull or code.isUndefined: none(int) else: some(code.to(int)),
+    cancelled = not response["cancelled"].isUndefined and
+                response["cancelled"].to(bool))
+
+proc onVerificationFailedToStart(sender: js,
+                                 response: jsobject(reason=cstring)) =
+  verification.failDesktopVerification(
+    if response.reason.isNil: "could not start" else: $response.reason)
 
 proc onReplayOpenIn(sender: js,
                     response: jsobject(workspace=cstring, policy=cstring,
@@ -4602,20 +5647,35 @@ proc sessionIndexOfId(data: Data; id: int): int =
       return i
   -1
 
+proc testSubTabLabelOf(vm: TestResultsVM; testId: string): tuple[kind, label: string] =
+  ## Derive the sub-tab kind and descriptive label for a test or project run
+  ## opened from the Tests pane or editor test action.
+  if testId.startsWith(ProgramRunKeyPrefix):
+    let tail = testId[ProgramRunKeyPrefix.len .. ^1]
+    let base = cleanPathBaseName(tail)
+    return (kind: "trace", label: if base.len > 0: base else: "Run")
+  if not vm.isNil:
+    for item in vm.catalog.val:
+      if item.id == testId and item.name.len > 0:
+        return (kind: "test", label: "Test: " & item.name)
+  let sep = testId.rfind("::")
+  let name = if sep >= 0 and sep + 2 < testId.len: testId[sep + 2 .. ^1] else: testId
+  (kind: "test", label: if name.len > 0: "Test: " & name else: "Test")
+
 proc desktopPlaceTestRecording(data: Data; vm: TestResultsVM;
                                testId, recordingId: string;
                                policy: TraceOpenPolicy): string =
-  ## Test-Results-Pane.md §9.5 ON THE DESKTOP: test `testId`'s recording
-  ## placed by the shared rule (`placeTestRecording`).
+  ## Test-Results-Pane.md §9.5 + Multi-Window-Tab-Management.md §"Same-workspace
+  ## trace sub-tabs" ON THE DESKTOP: test `testId`'s recording placed by the
+  ## shared rule (`placeTestRecording`).
   ##
-  ##   * a new tab — `createNewSession`, then `CODETRACER::load-recent-trace`
-  ##     for it: `onOpenTraceInTabReady`'s two calls (the load answers the tab
-  ##     the request is stamped with, which is the new one);
-  ##   * the test's own tab, already showing it — switched to;
-  ##   * a tab replaced in place — switched to, its replay stopped
-  ##     (`CODETRACER::close-replay-session`, rule 2), and the recording loaded
-  ##     into it (`openRecordingById`): the session id and its strip position
-  ##     stay (rule 4).
+  ##   * a new trace in the active workspace (`ttpNewTab`) — opens calmly as a
+  ##     same-workspace sub-tab (`createBackgroundSubTabSession`) with an inline
+  ##     loading indicator and `calmLoad: true`, keeping Files/VCS/Editor calm;
+  ##   * the test's own tab/sub-tab, already showing it (`ttpShowTab`) — switched to;
+  ##   * a tab/sub-tab replaced in place (`ttpReplaceTab`) — stops its previous
+  ##     replay and reloads into that slot (staying calm in-place when it is a
+  ##     same-workspace sub-tab).
   ##
   ## The edit session the pane lives in is never the one replaced (rule 3):
   ## the host told the pane it is not replaceable (`setCurrentTab`).
@@ -4625,21 +5685,45 @@ proc desktopPlaceTestRecording(data: Data; vm: TestResultsVM;
   if place.kind != ttpNewTab and at < 0:
     vm.forgetTestTab(place.tab)
     place = TestTabPlacement(kind: ttpNewTab, tab: -1)
+  var placedSessionId = -1
+  let (subKind, subLabel) = testSubTabLabelOf(vm, testId)
   case place.kind
   of ttpShowTab:
     switchSession(data, at)
+    placedSessionId = int(data.sessions[at].id)
   of ttpReplaceTab:
-    switchSession(data, at)
     let replaced = data.sessions[at]
+    placedSessionId = int(replaced.id)
     if replaced.replayId >= 0:
       data.ipc.send cstring"CODETRACER::close-replay-session",
         js{"replayId": replaced.replayId}
-    data.openRecordingById(recordingId)
+    if replaced.parentSessionId >= 0:
+      replaced.subTabKind = cstring(subKind)
+      replaced.subTabLabel = cstring(subLabel)
+      replaced.subTabState = cstring"loading"
+      replaced.subTabError = cstring""
+      replaced.calmSubTabLoad = true
+      replaced.calmSubTabReadyScheduled = false
+      requestSessionTabsRender(data)
+      data.ipc.send cstring"CODETRACER::load-recent-trace",
+        js{traceId: cstring(recordingId), tab: int(replaced.id), calmLoad: true}
+    else:
+      switchSession(data, at)
+      data.openRecordingById(recordingId)
   of ttpNewTab:
-    createNewSession(data)
-    data.ipc.send cstring"CODETRACER::load-recent-trace",
-      js{traceId: cstring(recordingId)}
-  vm.noteTestTab(testId, int(data.activeSession.id), recordingId)
+    if data.sessions.len > 0 and not data.activeSession.isNil:
+      let subSession = createBackgroundSubTabSession(
+        data, data.activeSession, cstring(subKind), cstring(subLabel))
+      placedSessionId = int(subSession.id)
+      data.ipc.send cstring"CODETRACER::load-recent-trace",
+        js{traceId: cstring(recordingId), tab: int(subSession.id), calmLoad: true}
+    else:
+      createNewSession(data)
+      placedSessionId = int(data.activeSession.id)
+      data.ipc.send cstring"CODETRACER::load-recent-trace",
+        js{traceId: cstring(recordingId)}
+  if placedSessionId >= 0:
+    vm.noteTestTab(testId, placedSessionId, recordingId)
   ""
 
 proc onTestRunSettled(
@@ -4772,7 +5856,7 @@ macro uiIpcHandlers*(namespace: static[string], messages: untyped): untyped =
 var hcrLiveEditOverlay: kdom.Element = nil
   ## The Scene-1 live-edit panel while it is open, or `nil`.
   ##
-  ## Declared here, above `onHcrApplyEditResult`, because that proc writes the
+  ## Declared here, above `onHcrApplyEditEnded`, because that proc writes the
   ## provider's answer into it and Nim needs the declaration first. The panel's
   ## own procs are below the result handler.
 var hcrLiveEditTimer: JsObject = nil
@@ -4793,6 +5877,31 @@ proc applyEditAndReload*(actionData: JsObject) =
   data.viewsApi.infoMessage(cstring"Apply Edit & Hot-Reload: asking the HCR provider…")
   data.ipc.send "CODETRACER::hcr-apply-edit", js{edit: edit}
 
+var hcrRunningEdit: cstring = nil
+  ## The edit whose command runs now, or `nil`: a file's path or a typed text.
+
+proc onHcrApplyEditStarted(sender: js, response: js) =
+  ## The apply-edit command started. `onHcrApplyEditEnded` with `ran` follows.
+  hcrRunningEdit = if response.edit.isNil: cstring"" else: cast[cstring](response.edit)
+  setHcrLiveEditStatus(hcrLiveEditOverlay, cstring"applying…", hcrRunningEdit)
+
+proc onHcrApplyEditEnded(sender: js, response: js) =
+  ## Show the answer in the panel, if it is open. The notifications of
+  ## `onHcrApplyEditResult` go away by themselves; this stays until there is
+  ## something newer. It names no tab, because the window has one panel.
+  ##
+  ## An edit that never ran leaves the running one alone.
+  if cast[bool](response.ran):
+    hcrRunningEdit = nil
+  let status = if response.status.isNil: cstring"" else: cast[cstring](response.status)
+  let surfaceRow = if response.surfaceRow.isNil: cstring"" else: cast[cstring](response.surfaceRow)
+  let message = if response.message.isNil: cstring"" else: cast[cstring](response.message)
+  let remedy = if response.remedy.isNil: cstring"" else: cast[cstring](response.remedy)
+  setHcrLiveEditStatus(hcrLiveEditOverlay, status,
+    cstring(
+      (if surfaceRow.len > 0: "(" & $surfaceRow & ") " else: "") & $message &
+      (if remedy.len > 0: "  REMEDY: " & $remedy else: "")))
+
 proc onHcrApplyEditResult(sender: js, response: js) =
   ## Surface what the apply-edit command reported.
   ##
@@ -4812,6 +5921,10 @@ proc onHcrApplyEditResult(sender: js, response: js) =
   if status == cstring"applied":
     text = cstring("Apply Edit & Hot-Reload: applied — " & $message)
     data.viewsApi.successMessage(text)
+  elif status == cstring"nothing-to-reload":
+    # A saved file that changes no running code is not a failure.
+    text = cstring("Apply Edit & Hot-Reload: nothing to reload — " & $message)
+    data.viewsApi.infoMessage(text)
   else:
     var head = "Apply Edit & Hot-Reload refused: " & $status
     if surfaceRow.len > 0:
@@ -4820,14 +5933,6 @@ proc onHcrApplyEditResult(sender: js, response: js) =
     data.viewsApi.errorMessage(text)
   if remedy.len > 0:
     data.viewsApi.warnMessage(cstring("Apply Edit & Hot-Reload remedy: " & $remedy))
-  # And into the live-edit panel, if it is open. The notifications above are
-  # TRANSIENT — a status notification auto-dismisses, which is the trap H4's own
-  # GUI arm walked into and recorded as §21 — so a panel that publishes on every
-  # pause needs a place where the LAST answer stays put. This is that place.
-  setHcrLiveEditStatus(hcrLiveEditOverlay, status,
-    cstring(
-      (if surfaceRow.len > 0: "(" & $surfaceRow & ") " else: "") & $message &
-      (if remedy.len > 0: "  REMEDY: " & $remedy else: "")))
 
 # ---------------------------------------------------------------------------
 # THE SCENE-1 LIVE-EDIT PANEL (`ClientAction.aToggleLiveEditPanel`)
@@ -4844,6 +5949,14 @@ proc onHcrApplyEditResult(sender: js, response: js) =
 proc clearTimeoutJs(handle: JsObject) {.importjs: "clearTimeout(#)".}
 proc setTimeoutJs(callback: proc (), ms: int): JsObject {.importjs: "setTimeout(#, #)".}
 
+proc showHcrLiveEditIdle() =
+  ## What the panel shows with nothing typed: the edit that is running, if any.
+  if hcrRunningEdit.isNil:
+    setHcrLiveEditStatus(hcrLiveEditOverlay, cstring"waiting",
+      cstring"type a parameter edit, for example rise_speed=5.4")
+  else:
+    setHcrLiveEditStatus(hcrLiveEditOverlay, cstring"applying…", hcrRunningEdit)
+
 proc hcrLiveEditPublish() =
   ## Publish whatever is currently in the field.
   ##
@@ -4853,8 +5966,7 @@ proc hcrLiveEditPublish() =
   ## fill the panel with refusals every time the user cleared the box.
   let edit = hcrLiveEditValue(hcrLiveEditOverlay)
   if edit.len == 0:
-    setHcrLiveEditStatus(hcrLiveEditOverlay, cstring"waiting",
-      cstring"type a parameter edit, for example rise_speed=5.4")
+    showHcrLiveEditIdle()
     return
   setHcrLiveEditStatus(hcrLiveEditOverlay, cstring"applying…", edit)
   applyEditAndReload(js{edit: edit})
@@ -4916,8 +6028,7 @@ proc openHcrLiveEditPanel() =
     closeButton.addEventListener(cstring"click", proc (ev: JsObject) =
       closeHcrLiveEditPanel())
   kdom.document.body.appendChild(overlay)
-  setHcrLiveEditStatus(overlay, cstring"waiting",
-    cstring"type a parameter edit, for example rise_speed=5.4")
+  showHcrLiveEditIdle()
   if not input.isNil:
     input.focus()
 
@@ -5030,11 +6141,15 @@ proc stampAskingTab(data: Data) =
   ##   on disk, which concerns every tab that has the file open;
   ## * `hcr-session-status`: the main process runs ONE live-edit session
   ##   (`index/hcr_launch`), not one per tab;
+  ## * `hcr-apply-edit-started`, `hcr-apply-edit-ended`: one command runs at a
+  ##   time (`index/hcr_apply_edit`), and the window has one live-edit panel;
   ## * `replay-open-in`: a workspace's setting, written for the window's one
   ##   Test Results host (`Test-Results-Pane.md` §9.3);
   ## * `open-trace-in-tab-ready`, `open-edit-folder-in-tab-ready`: they ask
   ##   the window for a NEW tab, and the load that follows answers it as the
   ##   tab on screen;
+  ## * `shell-session-message`: routed by the Shell pane's own id
+  ##   (`ui/shell.onShellSessionMessage`);
   ## * `dap-receive-*`, `acp-*`: routed by their own ids — the DAP session id
   ##   (`event_helpers.deliverDapEvent`) and the ACP session id
   ##   (`agent_activity.componentBySessionId`);
@@ -5049,7 +6164,22 @@ proc stampAskingTab(data: Data) =
 
 proc configureIPC(data: Data) =
   stampAskingTab(data)
+  # The installed plugins' state and the hooks the key router, the status
+  # bar and the palette read (`ui/plugin_panes`).
+  installPluginUi(data.ipc.toJs,
+    proc(): int =
+      if data.sessions.len == 0 or data.activeSession.dapApi.isNil: -1
+      else: data.activeSession.dapApi.sessionId,
+    userBindsKey)
+  pluginPaletteChanged = proc() = refreshCommandPaletteMenuIndex(data)
+  layoutOf = proc(): JsObject =
+    if data.ui.isNil or data.ui.layout.isNil: nil else: data.ui.layout.toJs
+  when not defined(ctWeb):
+    registerInitSessionHandler()
+    registerWindowListHandler()
   uiIpcHandlers("CODETRACER::"):
+    "hcr-apply-edit-started"
+    "hcr-apply-edit-ended"
     "hcr-apply-edit-result"
     # H6 — where the live-edit SESSION is: launching, ready, or failed by name.
     "hcr-session-status"
@@ -5074,9 +6204,24 @@ proc configureIPC(data: Data) =
     # AND WHAT SETTLES A DESKTOP SUITE RUN (the pane's header ▶). See
     # `onTestSuiteSettled`.
     "test-suite-settled"
+    # AND WHAT SETTLES THE PROJECT'S RUN (Edit-Mode-Toolbar.md §9.4). See
+    # `onProgramRunSettled`.
+    "program-run-settled"
+    # Edit mode's View Generated C Source: the main process compiled the
+    # edited Nim file to C (`index/nim_c_listing`). See
+    # `generated_code.onNimCListingCompiled`.
+    "nim-c-listing-compiled"
+    # The Verification pane's run (`index/verification_runner`).
+    "verification-running"
+    "verification-output"
+    "verification-exit"
+    "verification-failed-to-start"
     # Test-Results-Pane.md §9.3: a workspace's `replay-open-in` written. See
     # `onReplayOpenIn`.
     "replay-open-in"
+    # The Shell pane's session lines (CodeTracer-Shell.md §7.7), routed by
+    # the pane's own id (`ui/shell.onShellSessionMessage`).
+    "shell-session-message"
     "welcome-screen"
     # #568: the recent-traces / recent-folders push for startup paths whose own
     # startup message does not carry them (`index/recent_items.nim`).
@@ -5152,6 +6297,7 @@ proc configureIPC(data: Data) =
     "error": DebuggerError => [debugger, ui]
     "failed-download"
     "successful-download"
+    "bug-report-result"
 
     "follow-history"
 
@@ -5179,6 +6325,7 @@ proc configureIPC(data: Data) =
     "acp-tool-call"
     "acp-tool-call-update"
     "acp-files-selected"
+    "ui-mcp-request"
 
     "reload-file"
 
@@ -5216,19 +6363,34 @@ proc updateGoldenLayoutHeaderHeight(data: Data, emValue: int) =
   data.ui.layout.layoutConfig.dimensions.headerHeight = newHeaderHeight
 
 proc updateEditors(data: Data) =
+  ## Every open editor to the window's font size and code face: on a zoom,
+  ## and on a code face picked from View > Fonts (`selectCodeFont`).
+  let codeFace = codeFontFamily(data.ui)
   for path, editor in data.ui.monacoEditors:
     let options = cast[MonacoEditorOptions](editor.getOptions())
     options.fontSize = data.ui.fontSize
+    options.fontFamily = codeFace
     options.lineNumbersMinChars = monacoLineNumbersMinChars(editor.getModel().getLineCount())
     options.lineDecorationsWidth = monacoLineDecorationsWidth(data.ui.fontSize)
     editor.updateOptions(options)
   for path, editor in data.ui.traceMonacoEditors:
     let options = cast[MonacoEditorOptions](editor.getOptions())
     options.fontSize = data.ui.fontSize
+    options.fontFamily = codeFace
     editor.updateOptions(options)
   for path, editor in data.ui.editors:
     if not editor.flow.isNil and not editor.flow.flow.isNil:
-      editor.flow.redrawFlow()
+      # Each editor's flow is redrawn on its own. A redraw that throws (a
+      # Monaco query about a line its model does not have, say) is logged and
+      # leaves only that editor's labels unchanged: it must not end this loop,
+      # because every editor after it would then keep its labels at the old
+      # size and position, over the code (#908). The rest of this iteration
+      # (test and diff zones) is per editor too, so it still runs.
+      try:
+        editor.flow.redrawFlow()
+      except:
+        cerror "editor: zoom: flow redraw failed for " & $path & ": " &
+          getCurrentExceptionMsg()
     for id, zone in editor.testDom:
       let textModel = editor.monacoEditor.getModel()
       let lineContent = textModel.getLineContent(id)
@@ -5244,6 +6406,7 @@ proc updateEditors(data: Data) =
     for line, diffEditor in editor.diffEditors:
       let options = cast[MonacoEditorOptions](diffEditor.getOptions())
       options.fontSize = data.ui.fontSize
+      options.fontFamily = codeFace
       options.lineNumbersMinChars = monacoLineNumbersMinChars(diffEditor.getModel().getLineCount())
       options.lineDecorationsWidth = monacoLineDecorationsWidth(data.ui.fontSize)
       diffEditor.updateOptions(options)
@@ -5255,6 +6418,7 @@ proc updateEditors(data: Data) =
 
       let options = orgEditor.getOptions()
       options.fontSize = data.ui.fontSize
+      options.fontFamily = codeFace
       diff.updateOptions(cast[MonacoEditorOptions](options))
 
 proc updateDataTables(data: Data) =
@@ -5263,11 +6427,58 @@ proc updateDataTables(data: Data) =
       let trace = TraceComponent(component)
       trace.refreshTraceComponentLayout()
 
+proc remeasureMonacoFonts() {.importjs: """
+  (function() {
+    try {
+      if (typeof window !== 'undefined' && window.monaco && window.monaco.editor &&
+          window.monaco.editor.remeasureFonts) {
+        window.monaco.editor.remeasureFonts();
+      }
+    } catch (_) {}
+  })()""".}
+
+proc selectTheme(data: Data; index: int) =
+  ## View > Theme: load theme `index` and tick it in the menu, as View >
+  ## Fonts does (`ui/theme_menu`; every menu's chosen row has the check).
+  loadThemeForIndex(index)
+  if not data.ui.menuNode.isNil:
+    markThemeChecked(data.ui.menuNode, data.config.theme)
+    registerMenu(data.ui.menuNode)
+
+proc selectCodeFont(data: Data; index: int) =
+  ## View > Fonts (D-81): make choice `index` the code face. The stylesheets
+  ## follow at once (`--ct-code-font`); the open editors are told once the
+  ## face has loaded, so they measure its cells and not the fallback's; the
+  ## menu ticks the new choice.
+  setCodeFont(index)
+  if not data.ui.menuNode.isNil:
+    markCodeFontChecked(data.ui.menuNode, currentCodeFont())
+    registerMenu(data.ui.menuNode)
+  whenCodeFontLoaded(proc() =
+    remeasureMonacoFonts()
+    data.updateEditors()
+    # The editors no pane lists (the Unified Diff's, the review and agent
+    # diffs, the generated-code views): every live shared editor, at its own
+    # size, in the new face.
+    let face = $codeFontFamily(data.ui)
+    for ed in sharedEditors:
+      if not ed.disposed:
+        ed.setFont(ed.fontSize, face)
+    data.applyCodeFont()
+    redrawAll()
+    discard setTimeout(proc =
+      data.updateDataTables()
+    , 0))
+  clog "view: code font " & CodeFontChoices[currentCodeFont()].label
+
 proc updateLayout(data: Data) =
   dom.document.documentElement.style.fontSize = &"{data.ui.fontSize}px"
   data.updateGoldenLayoutHeaderHeight(2)
 
-  data.ui.layout.updateSize()
+  if not data.ui.layout.isNil:
+    data.ui.layout.updateSize()
+  else:
+    updateNativeLayoutSize()
 
 proc zoomInEditors*(data: Data) =
   if data.ui.fontSize < MAX_FONTSIZE:
@@ -5445,6 +6656,14 @@ proc addBreakpointAtPosition*(data: Data) =
   debuggerService.addBreakpoint(activeEditorPath, line)
   editor.refreshEditorLine(line)
 
+proc toggleInlineBreakpointAtCaret*(data: Data) =
+  ## Shift+F9 (Editor-Pane.md § Inline breakpoints).
+  data.pointsOperationsSetup()
+  let pos = editor.monacoEditor.getPosition()
+  if not pos.isNil:
+    editor.toggleInlineBreakpointAt(activeEditorPath, cast[int](pos.lineNumber),
+                                    cast[int](pos.column))
+
 proc removeBreakpointAtPosition*(data: Data) =
   data.pointsOperationsSetup()
   debuggerService.deleteBreakpoint(activeEditorPath, line)
@@ -5571,7 +6790,15 @@ proc thunkM5AddColumnBreakpoint(path: cstring, line, column: int,
   ## ``data.services.debugger.addColumnBreakpoint.call(svc, path, line,
   ## column, "i > 100")``.  Empty/missing condition preserves the M1
   ## unconditional behaviour.
-  data.services.debugger.addColumnBreakpoint(path, line, column, condition)
+  ##
+  ## "Missing" has to be handled here: a JS caller that passes three
+  ## arguments leaves ``condition`` ``undefined`` — Nim's default value
+  ## applies only to Nim callers — and converting ``undefined`` to a Nim
+  ## string throws in ``cstrToNimstr``.
+  let cond =
+    if cast[JsObject](condition).isUndefined or condition.isNil: cstring""
+    else: condition
+  data.services.debugger.addColumnBreakpoint(path, line, column, cond)
 
 proc thunkM5AddColumnTracepoint(path: cstring, line, column: int,
                                 logMessage: cstring) =
@@ -5607,16 +6834,26 @@ proc thunkM5InstallSourceViewForTest(
   data.services.debugger.installSourceViewForTest(
     recordedPath, formattedViewPath, sourcemapV3Json)
 
-proc thunkM5DapSendCtRequest(kindOrdinal: int, rawValue: JsObject) =
+proc thunkM5DapSendCtRequest(kindName: cstring, rawValue: JsObject) =
   ## The M3 GUI spec drives a plain DAP ``next`` via
-  ## ``data.dapApi.sendCtRequest(DapNext, {threadId: 1})`` — the same
+  ## ``data.dapApi.sendCtRequest("DapNext", {threadId: 1})`` — the same
   ## pipeline ``DebuggerService.step`` uses for the F10 keybind path.
   ## Without an exposed method dispatch the spec fails with
   ## "Neither dapApi.sendCtRequest nor services.debugger.stepForward
-  ## is reachable".  We re-route through the underlying Nim proc with
-  ## the ordinal coerced back to ``CtEventKind`` (the wire enum is a
-  ## plain ordinal in JS).
-  data.dapApi.sendCtRequest(cast[CtEventKind](kindOrdinal), rawValue)
+  ## is reachable".  We re-route through the underlying Nim proc.
+  ##
+  ## The kind is taken BY NAME. It used to be the ``CtEventKind`` ordinal,
+  ## which the spec hard-coded: when a member was added before ``DapNext``
+  ## the spec's 22 became ``DapNextResponse``, and the request it sent
+  ## failed with nothing naming the cause. A name that is not a
+  ## ``CtEventKind`` throws, naming it.
+  let kind =
+    try:
+      parseEnum[CtEventKind]($kindName)
+    except ValueError:
+      raise newException(ValueError,
+        "dapApi.sendCtRequest: no CtEventKind named '" & $kindName & "'")
+  data.dapApi.sendCtRequest(kind, rawValue)
 
 proc installM5ColumnAwareServiceMethods() =
   ## Attach the M1/M2/M3 service procs and the M3 DAP-pipeline
@@ -6052,10 +7289,10 @@ var actions*: array[ClientAction, ClientActionHandler] = [
   aNotifications: nil,
   aStartWindow: nil,
   aFullScreen: nil,
-  aTheme0: proc(actionData: JsObject) = loadThemeForIndex(0), aTheme1: # aTheme0
-  proc(actionData: JsObject) = loadThemeForIndex(1), aTheme2: # aTheme1
-  proc(actionData: JsObject) = loadThemeForIndex(2), aTheme3: # aTheme2
-  proc(actionData: JsObject) = loadThemeForIndex(3), aMonacoTheme0: # aTheme3
+  aTheme0: proc(actionData: JsObject) = data.selectTheme(0), aTheme1: # aTheme0
+  proc(actionData: JsObject) = data.selectTheme(1), aTheme2: # aTheme1
+  proc(actionData: JsObject) = data.selectTheme(2), aTheme3: # aTheme2
+  proc(actionData: JsObject) = data.selectTheme(3), aMonacoTheme0: # aTheme3
   nil,
   aMultiline: nil,
   aSingleLine: nil,
@@ -6144,37 +7381,31 @@ var actions*: array[ClientAction, ClientActionHandler] = [
   aRecordNewTrace: proc(actionData: JsObject) = data.showRecordNewTraceDialog(),
   aRecordFromLaunch: proc(actionData: JsObject) = data.recordFromLaunchConfig(actionData),
   aNewTraceTab: proc(actionData: JsObject) = createNewSession(data), aViewGeneratedCSource: # aNewTraceTab
-  # Language-specific View items.  The real implementations live
-  # behind the Nim langserver / sourcemap flow (S3/S6/S7) and are not
-  # all wired up yet — for now they surface a non-fatal info toast so
-  # the action is observable.  The menu shape is the contract these
-  # entries protect; behaviour will land in follow-up milestones.
+  # The View menu's language-specific items (Generated-Code-Listing §13.4):
+  # the Generated Code Listing operation for the active editor's caret, and
+  # the Low Level Code pane — the stop's machine code, the generated C's for
+  # a Nim recording. (Until 2026-11-12 both showed "not yet wired up".)
   proc(actionData: JsObject) = # aViewGeneratedCSource
-    data.viewsApi.successMessage(
-      cstring"View Generated C Source is not yet wired up"),
+    data.viewGeneratedCAtCaret(),
   aViewDisassembly: proc(actionData: JsObject) = # aViewDisassembly
-    data.viewsApi.successMessage(
-      cstring"View Disassembly is not yet wired up"),
+    generated_code.showDisassembly(data),
   aTraceMacroAtCursor: proc(actionData: JsObject) = # aTraceMacroAtCursor
-    data.viewsApi.successMessage(
-      cstring"Trace Macro at Cursor is not yet wired up"),
+    ## Nim's compile-time tracing at the active editor's caret
+    ## (`trace_macro.startNimTrace`, through the shared ViewModel).
+    data.runNimTraceInActiveEditor(ntaMacro),
   aTraceStaticBlockAtCursor: proc(actionData: JsObject) = # aTraceStaticBlockAtCursor
-    data.viewsApi.successMessage(
-      cstring"Trace Static Block at Cursor is not yet wired up"),
+    data.runNimTraceInActiveEditor(ntaStaticBlock),
   aCollabInvite: proc(actionData: JsObject) = # aCollabInvite
-    openCollabInviteDialog(@[
-      cstring(cgpViewer.presetName),
-      cstring(cgpDriver.presetName),
-      cstring(cgpHost.presetName)]),
+    collab_bridge.openCollabPopover(),
   aRetiredTimeline: proc(actionData: JsObject) = discard, aStartAgenticWorktreeSession: # aRetiredTimeline: the Timeline panel is removed
   proc(actionData: JsObject) = # aStartAgenticWorktreeSession
     agentic_session_launcher.startAgenticWorktreeSessionFromCommandPalette(),
   videoPlayerTogglePlay: # --- M4 Visual Replay / Video Player handlers ----------------------------
   # Each handler delegates to ``dispatchVideoPlayerAction`` on the live
-  # VideoPlayerVM instance.  Focus scoping is enforced by the pane's own keys
-  # in ``ui/key_router.nim`` (``videoPlayerKey``, asked before the router)
-  # — they check ``videoPlayerHasFocus()`` before calling these
-  # handlers, so the handlers themselves do not re-check focus.  This keeps
+  # VideoPlayerVM instance.  Focus scoping is the keymap's: the player's rows
+  # (``keymap/overlay_rows``) are its pane's, and ``ui/key_router.nim`` puts
+  # that pane on the scope path while ``videoPlayerHasFocus()`` — so the
+  # handlers themselves do not re-check focus.  This keeps
   # the handlers usable from menus, the command palette, and the Playwright
   # test hook (``__CODETRACER_TEST__.videoPlayerAction``) without requiring a
   # focused panel.  When the VM is not constructed (no visual recording
@@ -6296,6 +7527,73 @@ var actions*: array[ClientAction, ClientActionHandler] = [
     runTestFromPalette(data, topNewTab),
   aTestsRunInCurrentTab: proc(actionData: JsObject) = # aTestsRunInCurrentTab
     runTestFromPalette(data, topCurrentTab),
+  aRunProgram: proc(actionData: JsObject) = # aRunProgram
+    ## Edit-Mode-Toolbar.md §9.4 — see `runProgramIn`.
+    runProgramIn(data, topNewTab),
+  aRunProgramInCurrentTab: proc(actionData: JsObject) = # aRunProgramInCurrentTab
+    runProgramIn(data, topCurrentTab),
+  aInlineBreakpoint: proc(actionData: JsObject) = data.toggleInlineBreakpointAtCaret(),
+  aConstraints: proc(actionData: JsObject) = # aConstraints
+    data.openLayoutTab(Content.Constraints),
+  aTraceConstantAtCursor: proc(actionData: JsObject) = # aTraceConstantAtCursor
+    data.runNimTraceInActiveEditor(ntaConstant),
+  aTraceEval: proc(actionData: JsObject) = # aTraceEval
+    data.runNimTraceInActiveEditor(ntaEval),
+  aToggleSharedEditor: proc(actionData: JsObject) = # aToggleSharedEditor
+    ## The developer setting `sharedEditor`, switched in this window: every
+    ## open source editor re-mounts with the other editor.
+    setSharedEditorOverride(not sharedEditorEnabled(data.config))
+    remountSourceEditors(data)
+    refreshCommandPaletteMenuIndex(data),
+  aKeymapCua: proc(actionData: JsObject) = selectDesktopKeymap(bkCua),
+  aKeymapEmacs: proc(actionData: JsObject) = selectDesktopKeymap(bkEmacs),
+  aKeymapVim: proc(actionData: JsObject) = selectDesktopKeymap(bkVim),
+  aKeymapKakoune: proc(actionData: JsObject) = selectDesktopKeymap(bkKakoune),
+  aToggleFormattedSourceView: proc(actionData: JsObject) = # aToggleFormattedSourceView
+    ## A minified source's formatted view, on or off for this session
+    ## (`ui/formatted_source_view`): the replay server steps by the view's
+    ## lines and the editor follows it from the next stop.
+    let dbg = data.services.debugger
+    let path = $dbg.location.path
+    let t = toggledFormattedView(dbg.formattedSourceView, path)
+    dbg.formattedSourceView = t.on
+    dbg.setActiveSourceView(cstring(t.viewPath))
+    data.viewsApi.infoMessage(cstring(t.notice)),
+  aVcs: proc(actionData: JsObject) = data.openLayoutTab(Content.VCS),
+  aToggleWordWrap: proc(actionData: JsObject) = # aToggleWordWrap
+    ## View > Word Wrap: the active editor's file (`ui/word_wrap`), the
+    ## operation `Alt+Z` and the palette run (`key_router`).
+    if not toggleActiveWordWrap(data):
+      data.viewsApi.warnMessage(cstring"Toggle Word Wrap needs an open editor"),
+  # View > Fonts (D-81, `ui/code_font`): one action per code face, in the
+  # menu's order.
+  aCodeFont0: proc(actionData: JsObject) = data.selectCodeFont(0),
+  aCodeFont1: proc(actionData: JsObject) = data.selectCodeFont(1),
+  aCodeFont2: proc(actionData: JsObject) = data.selectCodeFont(2),
+  aCodeFont3: proc(actionData: JsObject) = data.selectCodeFont(3),
+  aCodeFont4: proc(actionData: JsObject) = data.selectCodeFont(4),
+  aCodeFont5: proc(actionData: JsObject) = data.selectCodeFont(5),
+  aCodeFont6: proc(actionData: JsObject) = data.selectCodeFont(6),
+  aCodeFont7: proc(actionData: JsObject) = data.selectCodeFont(7),
+  aExtensions: proc(actionData: JsObject) = openExtensionsVirtualTab(data),
+  # The editor settings' items (`viewmodels/editor_menu`, `ui/editor_options`):
+  # View › Render Whitespace, View › Line Numbers, View › Indentation and
+  # File › Preferences › Editor.
+  aToggleRenderWhitespace: proc(actionData: JsObject) = runEditorMenuAction(data, aToggleRenderWhitespace),
+  aLineNumbersOn: proc(actionData: JsObject) = runEditorMenuAction(data, aLineNumbersOn),
+  aLineNumbersRelative: proc(actionData: JsObject) = runEditorMenuAction(data, aLineNumbersRelative),
+  aLineNumbersOff: proc(actionData: JsObject) = runEditorMenuAction(data, aLineNumbersOff),
+  aToggleInsertSpaces: proc(actionData: JsObject) = runEditorMenuAction(data, aToggleInsertSpaces),
+  aToggleDetectIndentation: proc(actionData: JsObject) = runEditorMenuAction(data, aToggleDetectIndentation),
+  aTabWidth2: proc(actionData: JsObject) = runEditorMenuAction(data, aTabWidth2),
+  aTabWidth4: proc(actionData: JsObject) = runEditorMenuAction(data, aTabWidth4),
+  aTabWidth8: proc(actionData: JsObject) = runEditorMenuAction(data, aTabWidth8),
+  aCursorSurroundingLines0: proc(actionData: JsObject) = runEditorMenuAction(data, aCursorSurroundingLines0),
+  aCursorSurroundingLines3: proc(actionData: JsObject) = runEditorMenuAction(data, aCursorSurroundingLines3),
+  aCursorSurroundingLines5: proc(actionData: JsObject) = runEditorMenuAction(data, aCursorSurroundingLines5),
+  aCursorSurroundingLines10: proc(actionData: JsObject) = runEditorMenuAction(data, aCursorSurroundingLines10),
+  aToggleMatchBrackets: proc(actionData: JsObject) = runEditorMenuAction(data, aToggleMatchBrackets),
+  aToggleOccurrencesHighlight: proc(actionData: JsObject) = runEditorMenuAction(data, aToggleOccurrencesHighlight)
 ]
 
 data.actions = actions
@@ -6330,22 +7628,29 @@ data.actions[ClientAction.aGotoPreviousError] = proc(actionData: JsObject) =
 # `false`. These two lines and the menu entries above are the whole of the
 # wiring they were missing.
 #
-# A toggle, not a one-way open, because both surfaces are status-bar popovers
-# with no dismiss control of their own — the same menu item has to close what
-# it opened. `sendBugReport` still sets `showBugReport = false` on submit, so a
+# A toggle, not a one-way open: the same menu item closes what it opened. The
+# bug report is a status-bar popover; the notification history is the right
+# sidebar's Notifications panel (`status.toggleNotificationsPane`). `sendBugReport` still sets `showBugReport = false` on submit, so a
 # sent report closes its own form.
 #
 # `isNil` guarded like every other `data.ui.status` reader in this file: the
 # status component is constructed with the UI and a menu action can arrive
 # before it on a slow start.
 data.actions[ClientAction.aNotifications] = proc(actionData: JsObject) =
-  if not data.ui.status.isNil:
-    data.ui.status.showNotifications = not data.ui.status.showNotifications
-    data.ui.status.redraw()
+  # The history is a right-sidebar panel now (`Content.Notifications`), so
+  # the menu item opens and closes that panel like a click on its strip tab.
+  toggleNotificationsPane(data)
 data.actions[ClientAction.aReportProblem] = proc(actionData: JsObject) =
   if not data.ui.status.isNil:
     data.ui.status.showBugReport = not data.ui.status.showBugReport
     data.ui.status.redraw()
+
+# Help > About CodeTracer (the application menu's item on macOS): the dialog
+# `ui/about_dialog` draws from the shared About model (About-Dialog.md). By
+# name, like the two above, because `aAbout` is the last member of the same
+# four-`nil` group.
+data.actions[ClientAction.aAbout] = proc(actionData: JsObject) =
+  openAboutDialog()
 
 when defined(ctWeb):
   # The entry arms must be MUTUALLY EXCLUSIVE: this one and the dev server's
@@ -6958,7 +8263,17 @@ when defined(ctWeb):
                 if refusal.len > 0 and
                    not test_results.testResultsVMInstance.isNil:
                   test_results.testResultsVMInstance.noteRowActionRefusal(
-                    refusal)))
+                    refusal))
+            testsVM.setSecondaryRowActions(
+              runSingleTest = proc(testId, selector: string) =
+                let refusal = web_noir_build.startNoirTests()
+                if refusal.len > 0 and
+                   not test_results.testResultsVMInstance.isNil:
+                  test_results.testResultsVMInstance.noteRowActionRefusal(
+                    refusal),
+              goToSource = test_results.openTestSourceLocation,
+              deleteRecording = proc(testId, recordingId: string): string =
+                ""))
 
           # AND THE PANE IS TOLD WHICH RECORDING NOW EXISTS.
           #
@@ -7119,6 +8434,9 @@ when defined(ctWeb):
             # GCL-D18: marks the generated-code tab stale, suspends the
             # correspondence, and KEEPS the rows.
             generated_code.noteEditorSourceEdited(path)
+            # TR-AREQ1: editing source marks cached test recordings stale so
+            # the smart button immediately switches to re-record & enter.
+            test_results.noteEditorSourceEdited(path)
 
         # THE CURSOR IS THE SUBJECT OF THE OPERATION (GCL-D10), and this is
         # where the editor's caret reaches it. Named procs on both ends rather
@@ -7932,7 +9250,7 @@ when not defined(ctWeb):
             if not data.connection.connected:
               showDisconnectedWarning(data, data.connection.reason, data.connection.detail)
             console.log cstring"=> ", id, response
-            socket.emit(id, response),
+            socket.emit(id, wireSafe(response)),
           on: proc(id: cstring, code: js) = socket.on(id, proc(response: cstring) =
             console.log cstring"<= ", id, response
             code.call(code, undefined, JSON.parse(response))
@@ -8040,6 +9358,32 @@ when not defined(ctWeb):
         startIPC()))
 
 
+# Generated C renders inside a regular `SharedEditor` (`ui/low_level_code_host`);
+# supply the live editor's font, theme, and chrome settings so it matches the
+# adjacent source editor pixel-for-pixel.
+setLowLevelEditorStyleProvider(proc(): LowLevelEditorStyle =
+  let fSize = if not data.isNil and not data.ui.isNil and data.ui.fontSize > 0:
+                data.ui.fontSize
+              else:
+                14
+  let fFam = if not data.isNil and not data.ui.isNil:
+               $codeFontFamily(data.ui)
+             else:
+               "\"SpaceMono\", \"FiraMono\", monospace"
+  let dark = if not data.isNil and not data.config.isNil:
+               monacoThemeName(data.config.theme) != cstring"codetracerWhite"
+             else:
+               true
+  let chrome = if not data.isNil and not data.config.isNil:
+                 chromeSettingsOfConfig(data.config).settings
+               else:
+                 DefaultEditorChromeSettings
+  LowLevelEditorStyle(
+    fontSize: fSize,
+    fontFamily: fFam,
+    darkTheme: dark,
+    chrome: chrome))
+
 if inElectron:
   once:
     configureIPC(data)
@@ -8089,8 +9433,7 @@ if inElectron:
             line: line,
             column: 1,
             newWindow: false,
-            keepWindow: true))
-          "",
+            keepWindow: true)),
         settleEditor = proc(note: string) =
           editor.settleEditorTestRun(cstring(note)))
 
@@ -8145,12 +9488,39 @@ if inElectron:
             line: line,
             column: 1,
             newWindow: false,
-            keepWindow: true))
-          "",
+            keepWindow: true)),
         openRecording = proc(testId, recordingId: string;
                              policy: TraceOpenPolicy): string =
           data.desktopPlaceTestRecording(desktopTestRunHost.vm, testId,
                                          recordingId, policy))
+      desktopTestRunHost.installDesktopSecondaryRowActions(
+        singleTestDispatch = proc(workspaceRoot, file, selector: string): string =
+          data.runTestSuite(workspaceRoot)
+          "",
+        goToSource = test_results.openTestSourceLocation,
+        deleteRecording = proc(testId, recordingId: string): string =
+          "")
+      block:
+        let prevSourceChanged = editor.editorSourceChangedHook
+        editor.editorSourceChangedHook = proc(path: cstring) =
+          if not prevSourceChanged.isNil:
+            prevSourceChanged(path)
+          test_results.noteEditorSourceEdited(path)
+      # THE PROJECT'S RUN (Edit-Mode-Toolbar.md §9.4): `ct record <folder>` by
+      # the main process (`CODETRACER::run-program`), its recording opened by
+      # `openRecording` above — the same placement as a test's, keyed by the
+      # project — and the toolbar's Run routed to it, at the workspace's
+      # `replay-open-in` inverted while Ctrl is held. Its failures are said
+      # as a notification.
+      desktopTestRunHost.installDesktopProgramRun(
+        dispatch = proc(workspaceRoot: string): string =
+          data.runProgram(workspaceRoot)
+          "",
+        note = proc(text: string) =
+          data.viewsApi.warnMessage(cstring(text)))
+      debug_toolbar.projectRunRoute = proc() =
+        runProgramIn(data, desktopTestRunHost.vm.effectiveOpenPolicy())
+      debug_toolbar.refreshEditToolbar()
       # §9: the pane this host drives lists a catalog in EDIT sessions only
       # (`ns9-panes`), so the tab it is in is an editing session, which a
       # replay never replaces (rule 3) — whatever `startOptions` says yet at

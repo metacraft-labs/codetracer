@@ -49,6 +49,7 @@
 ## `programResult` goes to 1.
 
 import std/[strutils, unittest]
+import ../../../common/assertion_tally
 
 import isonim_tui
 import nim_termctl/image as termctlImage
@@ -213,9 +214,7 @@ suite "PLAT-14: the bytes reach a driver":
     ck firstFrame > 4096
     ckEq tenScrubSteps, 10 * "\x1b_Ga=p,i=21,p=1,c=8,r=4\x1b\\".len
 
-suite "PLAT-14: the tally":
-
-  test "every assertion in this file ran":
-    echo "CHECKS: " & $countedAssertions
-    checkpoint("counted assertions: " & $countedAssertions)
-    ck countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion in this file ran":
+  echo "CHECKS: " & $countedAssertions
+  checkpoint("counted assertions: " & $countedAssertions)
+  ck countedAssertions == ExpectedAssertions

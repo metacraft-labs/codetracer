@@ -32,6 +32,7 @@
 ## every failure in production while this suite stayed green.
 
 import std/[options, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import isonim/core/[signals, computation]
 import std/json
@@ -63,7 +64,7 @@ template counted(condition: untyped) =
   check condition
 
 const ExpectedAssertions = 179
-  ## Asserted by the last case. Update it deliberately, in the same commit as
+  ## Asserted after the last test (`whenEveryTestRan`). Update it deliberately, in the same commit as
   ## the checks that moved it.
 
 # ---------------------------------------------------------------------------
@@ -697,6 +698,6 @@ suite "the paths the two spellings meet on":
     counted noirRunProjectRelative("other/src/main.nr", "app") ==
       "other/src/main.nr"
 
-  test "test_noir_test_run_assertion_count_is_measured":
+  whenEveryTestRan "test_noir_test_run_assertion_count_is_measured":
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

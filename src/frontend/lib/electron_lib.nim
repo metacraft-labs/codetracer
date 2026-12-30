@@ -125,7 +125,11 @@ when defined(ctIndex) or defined(ctTest) or
     # originally in src/tester/tester.nim
     # adapted for javascript backend, as in src/tests/gui/lib/fixtures.ts
     # for more info, please read the comment for `setupLdLibraryPath` there
-    nodeProcess.env["LD_LIBRARY_PATH"] = nodeProcess.env["CT_LD_LIBRARY_PATH"]
+    #
+    # The release packages configure none. An absent entry must not be copied: Node stores the text "undefined" for it.
+    let configured = nodeProcess.env[cstring"CT_LD_LIBRARY_PATH"]
+    if not configured.isNil and configured.len > 0:
+      nodeProcess.env[cstring"LD_LIBRARY_PATH"] = configured
 
   proc readProcessOutput*(
       path: cstring,
@@ -271,12 +275,15 @@ when defined(ctIndex) or defined(ctTest) or
       path: cstring,
       args: seq[cstring],
       onLine: proc(line: cstring),
-      options: JsObject = js{}): Future[Result[void, JsObject]] =
-    ## Like ``readProcessOutput`` but calls ``onLine`` for each newline-
+      options: JsObject = js{}): Future[ProcessOutcome] =
+    ## Like ``readProcessOutcome`` but calls ``onLine`` for each newline-
     ## delimited chunk from stdout instead of buffering everything.
     ## Used by the install flow to stream JSON progress events.
 
-    let futureHandler = proc(resolve: proc(res: Result[void, JsObject])) =
+    var outcome = ProcessOutcome(exitCode: -1, signal: cstring"",
+                                 stdout: cstring"", stderr: cstring"",
+                                 spawnError: cstring"")
+    let futureHandler = proc(resolve: proc(res: ProcessOutcome)) =
       debugPrint "(readProcessOutputStreaming:)"
       debugPrint "RUN PROGRAM: ", path
       debugPrint "WITH ARGS: ", args
@@ -295,7 +302,12 @@ when defined(ctIndex) or defined(ctTest) or
         debugPrint "spawn ok")
 
       process.toJs.on("error", proc(error: JsObject) =
-        resolve(Result[void, JsObject].err(error)))
+        outcome.spawnError = nodeErrorText(error)
+        resolve(outcome))
+
+      process.stderr.setEncoding(cstring"utf8")
+      process.stderr.toJs.on("data", proc(data: cstring) =
+        outcome.stderr.add(data))
 
       process.stdout.toJs.on("data", proc(data: cstring) =
         lineBuf &= $data
@@ -306,16 +318,15 @@ when defined(ctIndex) or defined(ctTest) or
           if lines[i].len > 0:
             onLine(cstring(lines[i])))
 
-      process.toJs.on("exit", proc(code: int, signal: cstring) =
+      # `close`, not `exit`: only then has all of the output arrived.
+      process.toJs.on("close", proc(code: JsObject, signal: JsObject) =
         # Flush any remaining buffered content.
         if lineBuf.len > 0:
           onLine(cstring(lineBuf))
-        if code == 0:
-          resolve(Result[void, JsObject].ok())
-        else:
-          let msg = cstring(&"Exit with code {code}")
-          resolve(Result[void, JsObject].err(
-            cast[JsObject](msg))))
+        outcome.exitCode = nodeExitCode(code)
+        if not signal.isNil and not signal.isUndefined:
+          outcome.signal = signal.to(cstring)
+        resolve(outcome))
 
     var future = newPromise(futureHandler)
     return future

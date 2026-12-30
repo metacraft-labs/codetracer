@@ -44,7 +44,7 @@ PART B (deliverables 8-11, and the future-output issue):
   | claim | arms |
   |---|---|
   | the drop zones are GoldenLayout's, ported | H1 (a surface tie goes to the later area), H2 / H6 (a tab's left half is its first third), H3 (the joining middle is half the body), H4 / H5 (the drag measures with the pane still in), B6 / B7 (1016 never adopted), B17 (a pixel decided half a cell off), B13 (pinned colour flags skip the pointer's questions), W3 (no placeholder in the window) |
-  | the focus highlight | B3 / B14 (no focused strip), B4 (the louder token), B5 (a bare flag taken), B16 (a remembered preference ignored), W1 (the window's focused strip on the unfocused ground), W2 (a press moves no focus) |
+  | the focus highlight | B3 / B14 (no focused strip), B18 (the focused active tab unmarked), B4 (the louder token), B5 (a bare flag taken), B16 (a remembered preference ignored), W1 (the window's focused strip on the unfocused ground), W2 (a press moves no focus), W6 (a press in the editor's text moves the keys but leaves the strip where it was) |
   | live reflow | B1 / B15 (nothing re-laid-out while held), B2 (every motion commits), W5 (the window draws the committed arrangement) |
   | the Welcome Screen on a new tab | B10 (the + opens the omnibar), B11 (Record new trace refused), B12 (a recording made outside the state root), W4 (the window's + opens nothing) |
   | the future keeps its colour, dimmed | B8 (future output at full strength), B9 (not the desktop's 0.5 composite) |
@@ -104,7 +104,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]            # .../codetracer
 
 # --- subjects ---------------------------------------------------------------
-LAYOUT = "src/frontend/headless_app/layout_model.nim"
+CTPANES = "src/frontend/headless_app/codetracer_panes.nim"
 PMENU = "src/frontend/viewmodel/viewmodels/product_menu.nim"
 SCRUB = "src/frontend/viewmodel/viewmodels/scrollbar_scrubber.nim"
 VCH = "src/frontend/viewmodel/viewmodels/value_changes.nim"
@@ -127,14 +127,16 @@ GMAIN = "src/frontend/gpui/main.nim"
 GLEAVES = "src/frontend/gpui/app/leaves.nim"
 GLIST = "src/frontend/gpui/list_scrubber.nim"
 # The desktop Event Log is one view over its ViewModel since 2026-10-23; its
-# track press goes through the shared list scrubber to the view's `jumpTo`.
+# track uses the shared DOM movement directly; pin its view caller too.
 DEVLOG = "src/frontend/viewmodel/views/isonim_event_log_view.nim"
+DMEASURE = "src/frontend/viewmodel/views/pane_measure_dom.nim"
+DOMSCRUB = "src/frontend/viewmodel/views/list_scrubber_dom.nim"
 DCONFIG = "src/frontend/index/config.nim"
 DSTATE = "src/frontend/viewmodel/views/isonim_state_view.nim"
 ENGINE = "src/db-backend/src/dap_handler.rs"
 # Part B (deliverables 8-11, and the future-output issue).
-GLHITS = "src/frontend/headless_app/golden_layout_hit.nim"
-LINTER = "src/frontend/headless_app/layout_interaction.nim"
+GLHITS = "libs/ct-docking-layout/src/ct_docking_layout/golden_layout_hit.nim"
+LINTER = "libs/ct-docking-layout/src/ct_docking_layout/layout_interaction.nim"
 TBINDING = "src/frontend/tui/app/layout/binding.nim"
 TSHELL = "src/frontend/tui/app/views/shell.nim"
 TROLES = "src/frontend/tui/app/theme/roles.nim"
@@ -169,7 +171,7 @@ PRODUCERS = "src/frontend/tui/tests/test_plat40_producers.nim"
 FRAMEV = "src/frontend/tui/app/tests/test_frame_viewer_pane.nim"
 PTY = "src/frontend/tui/tests/real_terminal/test_plat51_pty.nim"
 GPLAN = "src/frontend/gpui/tests/test_plat51_gpui_plan.nim"
-GLHIT = "src/frontend/viewmodel/tests/unit/test_golden_layout_hit.nim"
+GLHIT = "libs/ct-docking-layout/tests/test_golden_layout_hit.nim"
 DROPREF = "src/frontend/tui/tests/test_plat51_dropzones_reference.nim"
 PARITYB = "src/frontend/tui/tests/test_plat51b_parity.nim"
 TOUT = "src/frontend/tui/tests/test_plat52_terminal_output.nim"
@@ -183,18 +185,21 @@ GPLANM71 = "src/frontend/gpui/tests/test_m71_gpui_plan.nim"
 CAPTURE = "scripts/plat51-capture-electron.sh"
 SPEC = "src/tests/gui/tests/visual/plat51-desktop-capture.spec.ts"
 DE_EVENTLOG = CAPTURE + "#scrubber.spans.the.whole.log"
+DE_NEARFIT = CAPTURE + "#fractional.near-fit.Event.Log"
 DE_SAVED = CAPTURE + "#Timeline.tab.is.dropped.on.load"
 DE_CHANGED = CAPTURE + "#carries..value-changed.in.the.accent"
 
-SUBJECTS = [LAYOUT, PMENU, SCRUB, VCH, NAVIGATION, RUNTIME, TSESSION, TEVENT,
+# CTPANES, not LAYOUT, since b7791b238 moved L1-L4 to codetracer_panes.nim
+# (2026-12-28): a subject no arm edits is one the needle scan refuses.
+SUBJECTS = [CTPANES, PMENU, SCRUB, VCH, NAVIGATION, RUNTIME, TSESSION, TEVENT,
             TCALL, TTRACK, TTREE, TGLYPHS, TTOPBAR, TCTX, TFRAME,
             TDRIVER,
-            READER, GMAIN, GLEAVES, GLIST, DEVLOG, DCONFIG, DSTATE, ENGINE,
+            READER, GMAIN, GLEAVES, GLIST, DOMSCRUB, DEVLOG, DCONFIG, DSTATE, ENGINE,
             GLHITS, LINTER, TBINDING, TSHELL, TROLES, TPALETTE, TCAPS, TPROBE,
             TOUTPANE, TMAIN, LSETTINGS, WELCOMEVM, GCHROME, LPREFS, TMOUSE,
             TVARS, TFILES, TVCS, TVCSSRC]
 SUITES = [LAYU, MODELU, SCRUBT, PARITY, PRODUCERS, FRAMEV, PTY, GPLAN,
-          DE_EVENTLOG, DE_SAVED, DE_CHANGED,
+          DE_EVENTLOG, DE_NEARFIT, DE_SAVED, DE_CHANGED,
           GLHIT, DROPREF, PARITYB, TOUT, CAPRES, PTYB, TOUTPTY, GPLANB,
           GPLANM71]
 
@@ -204,8 +209,9 @@ def suite_file(path: str) -> str:
     return path.split("#", 1)[0]
 
 
+# The Event Log view selects the shared defaults; pin that caller too.
 TOUCHED = list(dict.fromkeys(SUBJECTS + [suite_file(p) for p in SUITES] +
-                             [SPEC]))
+                             [SPEC, DMEASURE]))
 
 # How each suite is run: (backend, lane whose `--path`s it needs / the grep).
 # A desktop gate's grep is a REGEX WITHOUT SPACES OR QUOTES: `just test-e2e`
@@ -221,6 +227,7 @@ SUITE_KIND = {
     PTY: ("c", "tui-real-terminal"),
     GPLAN: ("c", "gpui-shell"),
     DE_EVENTLOG: ("electron", "scrubber.spans.the.whole.log"),
+    DE_NEARFIT: ("electron", "fractional.near-fit.Event.Log"),
     DE_SAVED: ("electron", "Timeline.tab.is.dropped.on.load"),
     DE_CHANGED: ("electron", "carries..value-changed.in.the.accent"),
     GLHIT: ("c", "vm-unit"),
@@ -289,8 +296,10 @@ H_MIDDLE = "the user's smaller middle joins, and is carved out of top and bottom
 H_PROXY = "the drag proxy lifts the pane out before anything is measured"
 H_HEADER = "left of a tab's middle before it, right of it after it; past the last, the end"
 X_IDENTICAL = "GoldenLayout's algorithm (no centre): IDENTICAL at every sample"
-B_STRIP = "the focused pane's strip takes the ring's colour; F6 moves strip and ring"
-B_TOKEN = "the subtler token, its contrasts, and a strip told apart on every rung"
+B_STRIP = "the focused pane's active tab takes the focus tint; F6 moves tab and ring"
+# Renamed 2026-12-01 with the suite (2d29c2f8a: the focus is the active
+# tab's ground, measured against the ring token).
+B_TOKEN = "the subtler ring token, its contrasts, and a strip told apart on every rung"
 B_FLAGS = "the flags parse; a bare flag needs a value"
 B_PREF = "the preference is a file beside the remembered layout, and is read back"
 B_LIVE = "mid-drag every pane is drawn at its proposed size; one commit, one undo"
@@ -308,6 +317,8 @@ Z_PIXEL = "without 1016 a report is its cell's centre; with 1016 it is its pixel
 Z_RECORD = "Record new trace runs a real ct record and opens the recording in the tab"
 Z_COMPOSITE = "the desktop's colours, a click landing at the desktop's tick"
 W_FOCUS = "one strip on the focus colour; a press moves it; the command turns it off, remembered"
+W_EDITOR_FOCUS = ("a press in the editor's text, after another pane had the focus, "
+                  "moves the strip to the editor")
 W_LIVE = "held 80 px along, the panes have moved; nothing is written until the release"
 W_DROP = "the carried pane is out of the arrangement; the placeholder; the outer band"
 W_WELCOME = "the + opens it: the desktop's start options in its order, the recent panels"
@@ -333,6 +344,7 @@ Q_FILES_MOVE = ("Files: the wheel scrolls it; a press at the track's end shows "
 Q_STATE = ("a press at its track's end reaches the end the wheel does; its "
            "start the top; the thumb drags")
 D_EVENTLOG = "gate:" + DE_EVENTLOG
+D_NEARFIT = "gate:" + DE_NEARFIT
 D_SAVED = "gate:" + DE_SAVED
 D_CHANGED = "gate:" + DE_CHANGED
 
@@ -347,7 +359,7 @@ CASE_SUITE = {
     Y_TRACK: PTY, Y_ASCII: PTY, Y_CARET: PTY,
     G_EVENTS: GPLAN, G_CALLS: GPLAN, G_CHANGED: GPLAN, G_HISTORY: GPLAN,
     G_CARET: GPLAN, G_MENU: GPLAN, G_OMNIBOX: GPLAN, G_POINTER: GPLAN,
-    D_EVENTLOG: DE_EVENTLOG, D_SAVED: DE_SAVED, D_CHANGED: DE_CHANGED,
+    D_EVENTLOG: DE_EVENTLOG, D_NEARFIT: DE_NEARFIT, D_SAVED: DE_SAVED, D_CHANGED: DE_CHANGED,
     H_SURFACE: GLHIT, H_MIDDLE: GLHIT, H_PROXY: GLHIT, H_HEADER: GLHIT,
     X_IDENTICAL: DROPREF,
     B_STRIP: PARITYB, B_TOKEN: PARITYB, B_FLAGS: PARITYB, B_PREF: PARITYB,
@@ -356,7 +368,7 @@ CASE_SUITE = {
     B_FUTURE: TOUT, B_PROBE: CAPRES,
     Z_FOCUS: PTYB, Z_EDGES: PTYB, Z_LIVE: PTYB, Z_PIXEL: PTYB, Z_RECORD: PTYB,
     Z_COMPOSITE: TOUTPTY,
-    W_FOCUS: GPLANB, W_LIVE: GPLANB, W_DROP: GPLANB, W_WELCOME: GPLANB,
+    W_FOCUS: GPLANB, W_EDITOR_FOCUS: GPLANB, W_LIVE: GPLANB, W_DROP: GPLANB, W_WELCOME: GPLANB,
     N_STATE: SCRUBT, N_FILES: SCRUBT, N_VCS: SCRUBT, N_WHEEL: SCRUBT,
     N_PRESS: SCRUBT, Y_HISTORY: PTY,
     Q_VCS_DRAW: GPLANM71, Q_VCS_MOVE: GPLANM71, Q_FILES_DRAW: GPLANM71,
@@ -381,19 +393,23 @@ class Arm:
 
 ARMS = [
     # --- the layout model: the Timeline removed, a saved layout migrated -----
-    Arm("L1", LAYOUT,
+    Arm("L1", CTPANES,
+        # Re-aimed 2026-12-07: the Timeline drop is CodeTracer's vocabulary migration, which moved out of the docking core into codetracer_panes.nim; same text.
         "  if node.hasKey(\"pane\") and node[\"pane\"].kind == JString and\n      node[\"pane\"].getStr in RetiredPaneSpellings:\n    return nil\n",
         "  if false:\n    return nil\n",
         U_V5, "a v5 document's Timeline leaf is decoded, not dropped"),
-    Arm("L2", LAYOUT,
+    Arm("L2", CTPANES,
+        # Re-aimed 2026-12-07: the Timeline drop is CodeTracer's vocabulary migration, which moved out of the docking core into codetracer_panes.nim; same text.
         "    var mapped = survivors.find(old)\n",
         "    var mapped = 0\n",
         U_ACTIVE, "the stack's active tab falls on its first tab, not the one that slid in"),
-    Arm("L3", LAYOUT,
+    Arm("L3", CTPANES,
+        # Re-aimed 2026-12-07: the Timeline drop is CodeTracer's vocabulary migration, which moved out of the docking core into codetracer_panes.nim; same text.
         "      node[\"kind\"].getStr in [\"row\", \"column\"] and kept.len == 1 and\n",
         "      false and kept.len == 1 and\n",
         U_ALONE, "a row or column left with one child is kept as such"),
-    Arm("L4", LAYOUT,
+    Arm("L4", CTPANES,
+        # Re-aimed 2026-12-07: the Timeline drop is CodeTracer's vocabulary migration, which moved out of the docking core into codetracer_panes.nim; same text.
         "        d.delete(\"beside\")\n",
         "        discard\n",
         U_DOCKED, "a docked pane keeps a `beside` naming the retired Timeline"),
@@ -462,8 +478,12 @@ ARMS = [
     Arm("T8", RUNTIME,
         # RE-AIMED 2026-10-21 (M76): the caret line is `editorCaretLine`, shared
         # with the program menu's "Add a Tracepoint"; same arm, its one call.
-        "    rt.openTracepointEditorAt(rt.app.source.path, rt.editorCaretLine())\n",
-        "    discard rt.editorCaretLine()\n",
+        # RE-AIMED again 2026-11-09: `e91f95ce8` binds it as the named
+        # operation `editor.toggle-tracepoint`; same arm, its one call.
+        '  session.bindOp("editor.toggle-tracepoint",\n'
+        "             act(rt.openTracepointEditorAt(rt.app.source.path, rt.editorCaretLine())))\n",
+        '  session.bindOp("editor.toggle-tracepoint", act do:\n'
+        "    discard rt.editorCaretLine())\n",
         P_CARET, "Alt+t and Ctrl+Enter do not open the tracepoint editor"),
     Arm("T14", TDRIVER,
         "      if (b >= ' ' and b <= '~') or b == '\\x7f' or b < ' ':\n        let alt = Esc & $b\n",
@@ -471,9 +491,13 @@ ARMS = [
         Y_CARET, "the framer drops Alt's ESC: a real terminal's Alt+T is a bare t"),
     # T15 RE-AIMED 2026-10-12 (PLAT-68 Phase B): an Alt chord is the key
     # alone when the router resolves it to nothing.
+    # T15 RE-AIMED 2026-11-13: the bare key is now handed to
+    # `handleTokenUnwatched` (the screen-reader mode's split); same defect.
+    # T15 RE-AIMED 2026-12-01: a plugin's Alt chord is now checked after
+    # the router's probe, so the probe is a line of its own.
     Arm("T15", RUNTIME,
-        "     rt.probeKey(rt.lastKey).kind == erNothing:\n    return rt.handleToken(token[1 .. 1], nowMs)\n",
-        "     false:\n    return rt.handleToken(token[1 .. 1], nowMs)\n",
+        "     rt.probeKey(rt.lastKey).kind == erNothing and\n",
+        "     false and\n",
         P_CARET, "an unbound Alt+<char> is swallowed instead of being the character"),
     Arm("T9", RUNTIME,
         "    if isMouse and event.shift:\n",
@@ -544,9 +568,13 @@ ARMS = [
         "  if path in open:\n    open.excl path\n  else:\n    try:\n      discard gSession.loadValueHistory(path, gpuiRowBudget())\n",
         "  if true:\n    open.excl path\n  else:\n    try:\n      discard gSession.loadValueHistory(path, gpuiRowBudget())\n",
         G_HISTORY, "GPUI's history control never opens the history"),
+    # G6 RE-AIMED 2026-11-09: ffec0f79a moved the caret placement into the
+    # shared pointer model (`editor_pointer.pressEditor`); GPUI's own part is
+    # the hit it hands that model. The defect points the press at the caret
+    # that is already there, so a click in the code places no caret.
     Arm("G6", GMAIN,
-        "      placeCaret(r, path, c.line, column)\n",
-        "      discard column\n",
+        "  result.offset = d.offsetAtView(line - 1, result.displayColumn)\n",
+        "  result.offset = d.offsetAtView(d.caretLine - 1, d.caretViewColumn)\n",
         G_CARET, "a click in GPUI's code places no caret"),
     Arm("G7", GMAIN,
         "  gCtxMenu.openAt(menu, y, x)\n",
@@ -559,10 +587,24 @@ ARMS = [
         "      let b = absBox(r, sg.rect, chromeOf(crInputBackground))\n",
         G_OMNIBOX, "GPUI's omnibox field is on the input surface"),
     # --- the desktop, the real Electron app --------------------------------
-    Arm("D1", DEVLOG,
-        "        scrollBody.setScrollTop(float(max(0, row)) * rowPx()))\n",
-        "        discard row)\n",
+    # D1 drops the common movement hand-off for both click and drag.
+    Arm("D1", DOMSCRUB,
+        "      if firstRow > 0 and firstRow >= s.model().maxFirstVisible:\n"
+        "        s.container.setScrollTop(s.container.scrollHeightOf())\n"
+        "      else:\n"
+        "        s.container.setScrollTop(float(firstRow) * max(1.0, s.rowHeight()))\n",
+        "      discard firstRow\n",
         D_EVENTLOG, "the desktop's event-log track press moves nothing"),
+    Arm("D4", DOMSCRUB,
+        "    if m.totalKnown and m.total > 0 and m.visible >= m.total and\n",
+        "    if false and m.totalKnown and m.total > 0 and m.visible >= m.total and\n",
+        D_NEARFIT, "the desktop hides physical overflow behind rounded row capacity"),
+    # The host's range projection makes the earlier clamp-only ablation
+    # redundant. Drop the final owner's outward rounding instead.
+    Arm("D5", DEVLOG,
+        "    viewport + ceil((content - viewport) * deviceScale) / deviceScale\n",
+        "    content\n",
+        D_EVENTLOG, "the desktop clips its final event at a fractional device scale"),
     Arm("D2", DCONFIG,
         "  sanitizeLayoutConfig(config, -1, retiredContentIds())\n",
         "  sanitizeLayoutConfig(config, -1, @[])\n",
@@ -600,12 +642,16 @@ ARMS += [
         "  NativeCentreShare* = 1.0 / 3.0\n",
         "  NativeCentreShare* = 1.0 / 2.0\n",
         H_MIDDLE, "the joining middle is half the body, not the smaller third"),
+    # H4 and H5 RE-AIMED 2026-12-01: the drag removes a builtin or an
+    # extension's pane through one `cmd` (f594351d5).
     Arm("H4", LINTER,
-        "  let o = apply(layout, cmdRemovePane(source))\n  if o.kind == loApplied: o.layout else: layout\n",
+        # Re-aimed 2026-12-07: the drag layout removes the source by id in one call.
+        "  let o = apply(layout, cmdRemovePane(source), anyPaneVocabulary())\n  if o.kind == loApplied: o.layout else: layout\n",
         "  layout\n",
         H_PROXY, "the drag measures the arrangement with the dragged pane still in it"),
     Arm("H5", LINTER,
-        "  let o = apply(layout, cmdRemovePane(source))\n  if o.kind == loApplied: o.layout else: layout\n",
+        # Re-aimed 2026-12-07: the drag layout removes the source by id in one call.
+        "  let o = apply(layout, cmdRemovePane(source), anyPaneVocabulary())\n  if o.kind == loApplied: o.layout else: layout\n",
         "  layout\n",
         B_LIFT, "the terminal draws and hit-tests the drag with the pane still in place"),
     Arm("H6", GLHITS,
@@ -629,10 +675,12 @@ ARMS += [
         "          return b.previewDivider(geom, event.row, event.col)\n",
         "          return b.dropDivider(geom, event.row, event.col)\n",
         B_LIVE, "every motion of a held divider commits (one undo step per motion)"),
+    # B3 and B14 RE-AIMED 2026-12-01: the call now reads the editor's caret
+    # back and spans three lines (6492eb2cc).
     Arm("B3", TSHELL,
-        "              focusedStrip = highlight and region.pane == model.focused,\n",
-        "              focusedStrip = false,\n",
-        B_STRIP, "the focused pane's strip keeps the unfocused ground"),
+        "                          focusedStrip = highlight and\n                                         region.pane == model.focused and\n",
+        "                          focusedStrip = false and\n                                         region.pane == model.focused and\n",
+        B_STRIP, "the focused pane's active tab is painted as an unfocused one"),
     Arm("B4", TROLES,
         "    srBorderFocused: fgOnly(dgBorder, dtColorsUiBorderSecondary,\n",
         "    srBorderFocused: fgOnly(dgBorder, dtColorsUiBorderPrimary,\n",
@@ -679,19 +727,27 @@ ARMS += [
         "    not (flags.forceTrueColor and flags.themePinned)\n",
         B_PROBE, "colour flags that decide everything skip the start-up round"),
     Arm("B14", TSHELL,
-        "              focusedStrip = highlight and region.pane == model.focused,\n",
-        "              focusedStrip = false,\n",
-        Z_FOCUS, "the shipped binary paints no focused strip"),
-    # The user, 2026-10-09: the focused strip's ground leaked one cell into
-    # the next pane, and the divider line was drawn in its own ground.
+        "                          focusedStrip = highlight and\n                                         region.pane == model.focused and\n",
+        "                          focusedStrip = false and\n                                         region.pane == model.focused and\n",
+        Z_FOCUS, "the shipped binary marks no focused pane on its strips"),
+    # B18 RE-AIMED 2026-11-30: since the user's 2026-11-30 decision the
+    # strip has no focus ground, so the old arm (the focus ground leaking into
+    # the next pane's divider cell) painted the same cell either way — an
+    # equivalent mutant. The one focus marker left on a strip is the focused
+    # pane's active tab (`srTabActiveFocused`): the defect is that tab painted
+    # in the unfocused active tab's colours.
     Arm("B18", TSHELL,
-        "    if cell in ring and row == focused.row and col < focused.col:\n",
-        "    if cell in ring and row == focused.row:\n",
-        Z_EDGES, "the focused ground leaks into the next pane's divider cell"),
+        "  let activeRole = if focused: srTabActiveFocused else: srTabActive\n",
+        "  let activeRole = srTabActive\n",
+        Z_FOCUS, "the focused pane's active tab keeps the unfocused tab's colours"),
     Arm("B19", TSHELL,
-        "              CellStyle(role: srDividerStrip, surface: srTabBarFocused))\n",
-        "              CellStyle(role: srBorderFocused, surface: srTabBarFocused))\n",
-        Z_EDGES, "the left edge's line is drawn in the focused ground (invisible)"),
+        "    if cell in ring and row == focused.row and col < focused.col:\n"
+        "      g.paint(row, col, g.glyphText(grDividerV),\n"
+        "              CellStyle(role: srDividerStrip, surface: srTabBar))\n",
+        "    if cell in ring and row == focused.row and col < focused.col:\n"
+        "      g.paint(row, col, g.glyphText(grDividerV),\n"
+        "              CellStyle(role: srBorderFocused, surface: srTabBar))\n",
+        Z_EDGES, "the left edge's line is drawn in the focus colour on the strip row"),
     Arm("B15", TBINDING,
         "    if b.liveResize and b.interaction.divider.isSome:\n",
         "    if false and b.interaction.divider.isSome:\n",
@@ -707,6 +763,13 @@ ARMS += [
         "    if pressedPane.len > 0 and (pressedPane != gFocusPane or not gFocusShown):\n",
         "    if false:\n",
         W_FOCUS, "a press in the window moves no focus"),
+    # W6 (2026-11-14): a press in the editor's text reaches the editor's
+    # row before the window root, so the editor must show the focus it
+    # takes; without the redraw the strip stays on the pane pressed before.
+    Arm("W6", GMAIN,
+        "      traceGesture(\"focus \" & $paneEditor)\n      discard drawArrangement(r)\n",
+        "      traceGesture(\"focus \" & $paneEditor)\n",
+        W_EDITOR_FOCUS, "a press in the editor's text leaves the focus strip on the pane pressed before"),
     Arm("W3", GMAIN,
         "      let gapAt = if ph.found and ph.stackPath == n.path: ph.index else: -1\n",
         "      let gapAt = -1\n",
@@ -919,9 +982,12 @@ def run_electron(path: str, grep: str) -> RunResult:
         proc = subprocess.run(["bash", suite_file(path),
                                *(["-g", grep] if grep else [])], cwd=ROOT,
                               capture_output=True, text=True,
-                              timeout=SUITE_TIMEOUT, encoding="utf-8",
+                              timeout=build_timeout(SUITE_TIMEOUT), encoding="utf-8",
                               errors="replace", env=env)
     except subprocess.TimeoutExpired:
+        print(f"      ---- {path}: NO RESULT AFTER "
+              f"{build_timeout(SUITE_TIMEOUT)}s (the capture builds the "
+              "desktop prefix first; CT_MUTATION_BUILD_TIMEOUT widens it) ----")
         return RunResult(rc=1, ran=False, hung=True)
     finally:
         for a in ANSWER_FILES:
@@ -1001,6 +1067,36 @@ def engine_target_dir() -> Path:
     """The cargo target directory `REPLAY_SERVER_BIN` was built into
     (`<target>/<profile>/replay-server`)."""
     return Path(os.environ["REPLAY_SERVER_BIN"]).resolve().parents[1]
+
+
+def engine_binary() -> Path:
+    """The replay-server `build_engine` writes: cargo's `dev` profile output
+    in `engine_target_dir()`."""
+    return engine_target_dir() / "debug" / (
+        "replay-server" + (".exe" if os.name == "nt" else ""))
+
+
+def engine_binary_problem() -> str:
+    """Why an engine arm could not be graded with this `REPLAY_SERVER_BIN`,
+    or "" when it can.
+
+    The suites run the replay-server `REPLAY_SERVER_BIN` names
+    (`src/common/replay_server_path`'s first candidate) and `build_engine`
+    writes `<target>/debug/replay-server`. When those are two files, the
+    mutated engine is built and never run: graded at 69206138e with
+    `REPLAY_SERVER_BIN=src/build-debug/bin/replay-server`, E1 SURVIVED
+    because every suite ran the unmutated `bin/` copy, while the same
+    mutant run through `src/build-debug/debug/replay-server` failed the
+    killer case (`knownTotal` 62, not 70). The suites' own provenance check
+    does not catch it: it is opt-in (`CODETRACER_REQUIRE_REPLAY_REVISION`),
+    and it compares a binary with the checkout's sources, which are the
+    mutant's while the arm runs."""
+    named = Path(os.environ["REPLAY_SERVER_BIN"]).resolve()
+    built = engine_binary().resolve()
+    if named != built:
+        return (f"REPLAY_SERVER_BIN is {named}, but an engine arm rebuilds "
+                f"{built}; export REPLAY_SERVER_BIN={built}")
+    return ""
 
 
 def run_cargo_engine(path: str, filt: str, case: str | None) -> RunResult:
@@ -1328,7 +1424,8 @@ def check_control_hashes() -> bool:
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "ci" / "lib"))
-from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import build_timeout, refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
 
 
 def main() -> int:
@@ -1337,6 +1434,9 @@ def main() -> int:
     refused = refuse_undeclared_arms(sys.argv[1:], globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     only = None
     for arg in sys.argv[1:]:
         if arg == "--needle-scan":
@@ -1367,6 +1467,12 @@ def main() -> int:
     install_restore_on_signal()
 
     wanted = [a for a in ARMS if not only or a.id in only]
+    # An engine arm is graded only if the suites run the engine it rebuilds.
+    if any(path in ENGINE_SUBJECTS for a in wanted for path, _f, _r in a.edits()):
+        problem = engine_binary_problem()
+        if problem:
+            print(f"REFUSING TO RUN: {problem}")
+            return 1
     print("\n== control ==")
     if any(CASE_SUITE[a.killer] in BINARY_SUITES for a in wanted) and \
        not build_tui():
@@ -1398,6 +1504,7 @@ def main() -> int:
     killed = 0
     global _ACTIVE
     for arm in wanted:
+        run_log_tag(arm)
         originals = {path: read_source(path) for path, _f, _r in arm.edits()}
         if any(originals[path].count(find) != 1
                for path, find, _r in arm.edits()):

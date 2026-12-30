@@ -114,3 +114,28 @@ suite "the trace log reads the locals of the rows it shows":
     vm.setViewport(Viewport(rows: 10, firstRow: 100))
     drain()
     check e.sent.len == before + 1
+
+  test "under a search, the window is the rows the search leaves (D-129)":
+    # The view reports positions on screen; with Find on, position p is the
+    # p-th row that matches, not row p of the log.
+    let (e, vm) = setup()
+    var rows = vm.entries.val
+    for i in 0 ..< rows.len:
+      rows[i].functionName = if i mod 2 == 0: "even" else: "odd"
+    vm.setEntries(rows)
+    vm.setSearchQuery("odd")
+    check vm.shownRows.val.len == 100
+    vm.setViewport(Viewport(rows: 10, firstRow: 0))
+    drain()
+    # Positions 0 ..< 30 (no rows above the top, 20 below) are rows 1, 3 …
+    # 59: tracepoint 1's hits at places 0 ..< 30, one request; tracepoint 0
+    # is not shown, so it is not asked.
+    check e.sent.len == 1
+    check e.sent[0]["eventSlot"].getInt == 1
+    check e.sent[0]{"tableArgs", "start"}.getInt == 0
+    check e.sent[0]{"tableArgs", "length"}.getInt == 30
+    let after = vm.entries.val
+    check after[1].localsLoaded
+    check after[59].localsLoaded
+    check not after[61].localsLoaded
+    check not after[0].localsLoaded

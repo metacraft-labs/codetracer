@@ -63,6 +63,7 @@
 ##   nim c -r src/common/plugin_source_admission_test.nim
 
 import std/unittest
+import assertion_tally
 
 import ./plugin_model/source_admission
 
@@ -354,7 +355,7 @@ suite "PLAT-8: the std allow-list, measured rather than read":
       ck entry.primitive.len > 0
       ck entry.replacement.len > 0
 
-  test "the assertion count is what this file says it is":
+  whenEveryTestRan "the assertion count is what this file says it is":
     ## Verification-Harness-Traps §4c. Written from a run, and it fails until
     ## somebody moves it deliberately.
     check countedAssertions == 164

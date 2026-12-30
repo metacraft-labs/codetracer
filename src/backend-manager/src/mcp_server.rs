@@ -99,7 +99,7 @@ const TRACE_URI_PREFIX: &str = "trace://";
 fn exec_script_tool() -> Value {
     json!({
         "name": "exec_script",
-        "description": "Execute a Python script against a CodeTracer trace file. The `trace` variable is pre-bound to the opened trace.\n\nAvailable trace methods:\n- Navigation: trace.step_over(), step_in(), step_out(), step_back(), continue_forward(), continue_reverse(), goto_ticks(n), goto_geid(geid) (native recordings: go to right after the event with that global event id, such as a span marker or a dive-in link geid)\n- Breakpoints: trace.add_breakpoint(path, line) -> id, remove_breakpoint(id)\n- Watchpoints: trace.add_watchpoint(var) -> id, remove_watchpoint(id). Value-change watchpoints on materialized recordings only: plain variable names, writes only, no conditions. Unsupported requests raise TraceError naming the reason.\n- Tracepoints: trace.add_tracepoint(path, line, expr) -> id, remove_tracepoint(id), run_tracepoints(limit) -> results (limit=None for every hit)\n- Inspection: trace.locals(), evaluate(expr), stack_trace(), location, ticks\n- Value Trace: trace.value_trace(path, line, mode='call') -> ValueTrace with .steps and .loops\n- Data: trace.source_files, calltrace(), events(), terminal_output()\n- Source: trace.read_source(path)\n- MCR diagnostic (MW47): trace.memory_diff(event_a, event_b, max_diffs=16) -> MemoryDiffResult with first_divergence_event_geid for cascade-peeling binary search; works on .ct traces recorded with CT_MEMORY_SNAPSHOT_AT_EVENT=1\n- MCR record-vs-replay diff (MW47 Phase 3): trace.memory_diff_record_vs_replay(replay_snapshot_path, geid, max_diffs=16) -> MemoryDiffResult; compares the recorded snapshot at GEID N against the replayer's single-shot file at the same GEID; agent binary-searches over N to localise where replay diverges from record. Requires re-recording with CT_MEMORY_SNAPSHOT_AT_GEID=N and re-replaying with CT_REPLAY_SNAPSHOT_AT_GEID=N + CT_REPLAY_SNAPSHOT_OUT_PATH.\n\nAll navigation methods raise StopIteration at trace boundaries. Print results to stdout.\n\nUnless the server was started with --allow-unconfined-scripts, the script runs confined: it may write only its working directory (a scratch directory removed after the call), opens no network or socket connection, and queries only this trace; where the host cannot confine it, the call is refused. Standard output and standard error are each kept up to 1 MiB; a script that writes more is stopped.\n\nUse the optional 'session_id' parameter to preserve execution state (breakpoints, position) across multiple calls — this enables incremental step-by-step debugging.\n\nUse the 'trace_query_api' prompt for the full API reference with data types and examples.",
+        "description": "Execute a Python script against a CodeTracer trace file. The `trace` variable is pre-bound to the opened trace.\n\nAvailable trace methods:\n- Navigation: trace.step_over(), step_in(), step_out(), step_back(), continue_forward(), continue_reverse(), goto_ticks(n), goto_geid(geid) (native recordings: go to right after the event with that global event id, such as a span marker or a dive-in link geid)\n- Breakpoints: trace.add_breakpoint(path, line) -> id, remove_breakpoint(id)\n- Watchpoints: trace.add_watchpoint(var) -> id, remove_watchpoint(id). Value-change watchpoints on materialized recordings only: plain variable names, writes only, no conditions. Unsupported requests raise TraceError naming the reason.\n- Tracepoints: trace.add_tracepoint(path, line, expr) -> id, remove_tracepoint(id), run_tracepoints(limit) -> results (limit=None for every hit)\n- Inspection: trace.locals(), evaluate(expr), stack_trace(), location, ticks\n- Value Trace: trace.value_trace(path, line, mode='call') -> ValueTrace with .steps and .loops\n- Data: trace.source_files, calltrace(), events(), terminal_output()\n- Source: trace.read_source(path)\n- Summaries: trace.digest(question, focus, budget_tokens).text (what ran, how it failed, in a token budget), trace.failure_path(symptom, max_hops).text (the backward chain from a failure to its cause); the get_recording_digest and get_failure_path tools return the same\n- MCR diagnostic (MW47): trace.memory_diff(event_a, event_b, max_diffs=16) -> MemoryDiffResult with first_divergence_event_geid for cascade-peeling binary search; works on .ct traces recorded with CT_MEMORY_SNAPSHOT_AT_EVENT=1\n- MCR record-vs-replay diff (MW47 Phase 3): trace.memory_diff_record_vs_replay(replay_snapshot_path, geid, max_diffs=16) -> MemoryDiffResult; compares the recorded snapshot at GEID N against the replayer's single-shot file at the same GEID; agent binary-searches over N to localise where replay diverges from record. Requires re-recording with CT_MEMORY_SNAPSHOT_AT_GEID=N and re-replaying with CT_REPLAY_SNAPSHOT_AT_GEID=N + CT_REPLAY_SNAPSHOT_OUT_PATH.\n\nAll navigation methods raise StopIteration at trace boundaries. Print results to stdout.\n\nUnless the server was started with --allow-unconfined-scripts, the script runs confined: it may write only its working directory (a scratch directory removed after the call), opens no network or socket connection, and queries only this trace; where the host cannot confine it, the call is refused. Standard output and standard error are each kept up to 1 MiB; a script that writes more is stopped.\n\nUse the optional 'session_id' parameter to preserve execution state (breakpoints, position) across multiple calls — this enables incremental step-by-step debugging.\n\nUse the 'trace_query_api' prompt for the full API reference with data types and examples.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -970,6 +970,10 @@ pub struct McpServerConfig {
     /// `trace mcp --allow-unconfined-scripts`, a command-line option, so no
     /// parent process's environment and no tool argument can set it.
     pub unconfined_scripts: bool,
+    /// When set, the only tools `tools/list` offers and `tools/call`
+    /// answers.  Set only by `trace mcp --tools`; used to compare an agent
+    /// with and without a tool.
+    pub tool_allow_list: Option<Vec<String>>,
 }
 
 /// Whether a recording's listed sources may be read from this host: by
@@ -980,6 +984,13 @@ pub struct McpServerConfig {
 pub use crate::session::HostSourceReads;
 
 impl McpServerConfig {
+    /// Whether this server offers `tool`.
+    fn offers(&self, tool: &str) -> bool {
+        self.tool_allow_list
+            .as_ref()
+            .is_none_or(|names| names.iter().any(|n| n == tool))
+    }
+
     /// `args` for a daemon request that names a trace, marked with this
     /// server's [`HostSourceReads`].  The daemon serves every client on the
     /// machine and keys its sessions by trace AND setting, so every request
@@ -1010,12 +1021,16 @@ pub async fn run_mcp_server(config: McpServerConfig) -> Result<(), Box<dyn std::
     // Populated by handle_exec_script and handle_trace_info on success.
     let mut loaded_traces: HashMap<String, LoadedTrace> = HashMap::new();
 
+    // This process's call references (CodeTracer-MCP-Server.md §5.6): a
+    // prefix drawn now, a count of the `tools/call` requests from 1.
+    let mut call_refs = crate::call_refs::CallRefs::new();
+
     // Process each line from stdin as a JSON-RPC message.
     for line_result in reader.lines() {
         let line = match line_result {
             Ok(l) => l,
             Err(e) => {
-                eprintln!("mcp: stdin read error: {e}");
+                log::error!("mcp: stdin read error: {e}");
                 break;
             }
         };
@@ -1030,7 +1045,7 @@ pub async fn run_mcp_server(config: McpServerConfig) -> Result<(), Box<dyn std::
         let msg: Value = match serde_json::from_str(&line) {
             Ok(v) => v,
             Err(e) => {
-                eprintln!("mcp: invalid JSON: {e}");
+                log::warn!("mcp: invalid JSON: {e}");
                 // JSON-RPC spec: parse errors get id=null.
                 let error = jsonrpc_error(&Value::Null, -32700, &format!("Parse error: {e}"));
                 write_jsonrpc_message(&error);
@@ -1051,15 +1066,23 @@ pub async fn run_mcp_server(config: McpServerConfig) -> Result<(), Box<dyn std::
             }
             "notifications/initialized" => {
                 // Client acknowledges initialization; nothing to do.
-                eprintln!("mcp: client initialized");
+                log::info!("mcp: client initialized");
             }
             "tools/list" => {
-                let response = handle_tools_list(&id);
+                let response = handle_tools_list(&id, &config);
                 write_jsonrpc_message(&response);
             }
             "tools/call" => {
+                // The one place a tool's answer is written: every answer,
+                // an error answer included, begins with the call's reference
+                // (CodeTracer-MCP-Server.md §5.6). The number is taken when
+                // the request is read, so a refused call takes one too.
+                let call_ref = call_refs.next_ref();
                 let params = msg.get("params");
-                let response = handle_tools_call(&id, params, &config, &mut loaded_traces).await;
+                let response = crate::call_refs::stamp(
+                    handle_tools_call(&id, params, &config, &mut loaded_traces).await,
+                    &call_ref,
+                );
                 write_jsonrpc_message(&response);
             }
             "prompts/list" => {
@@ -1106,7 +1129,7 @@ pub async fn run_mcp_server(config: McpServerConfig) -> Result<(), Box<dyn std::
 fn write_jsonrpc_message(msg: &Value) {
     // Serialize to a single line (no pretty-printing).
     let serialized = serde_json::to_string(msg).unwrap_or_else(|e| {
-        eprintln!("mcp: failed to serialize response: {e}");
+        log::error!("mcp: failed to serialize response: {e}");
         // Return a minimal error response as fallback.
         r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32603,"message":"serialization error"}}"#
             .to_string()
@@ -1269,6 +1292,38 @@ mod dispatch {
         Box::pin(handle_resolve_variable_step(id, args, config, traces))
     }
 
+    pub(super) fn get_recording_digest<'a>(
+        id: &'a Value,
+        args: Option<&'a Value>,
+        config: &'a McpServerConfig,
+        traces: &'a mut HashMap<String, LoadedTrace>,
+    ) -> ToolFuture<'a> {
+        Box::pin(handle_fixed_program(
+            id,
+            args,
+            config,
+            traces,
+            crate::agent_digest_tools::digest_arguments,
+            crate::agent_digest_tools::digest_script,
+        ))
+    }
+
+    pub(super) fn get_failure_path<'a>(
+        id: &'a Value,
+        args: Option<&'a Value>,
+        config: &'a McpServerConfig,
+        traces: &'a mut HashMap<String, LoadedTrace>,
+    ) -> ToolFuture<'a> {
+        Box::pin(handle_fixed_program(
+            id,
+            args,
+            config,
+            traces,
+            crate::agent_digest_tools::failure_path_arguments,
+            crate::agent_digest_tools::failure_path_script,
+        ))
+    }
+
     /// The boundary-session tools take no trace and talk to codetracer-ci
     /// only; each answers its text, or a tool error.
     async fn boundary_answer<'a, F>(id: &'a Value, answer: F) -> Value
@@ -1388,6 +1443,16 @@ const TOOLS: &[ToolDef] = &[
         dispatch: dispatch::resolve_variable_step,
     },
     ToolDef {
+        name: "get_recording_digest",
+        schema: crate::agent_digest_tools::get_recording_digest_tool,
+        dispatch: dispatch::get_recording_digest,
+    },
+    ToolDef {
+        name: "get_failure_path",
+        schema: crate::agent_digest_tools::get_failure_path_tool,
+        dispatch: dispatch::get_failure_path,
+    },
+    ToolDef {
         name: "list_boundary_sessions",
         schema: boundary_tools::list_boundary_sessions_tool,
         dispatch: dispatch::list_boundary_sessions,
@@ -1418,9 +1483,32 @@ const TOOLS: &[ToolDef] = &[
 ///
 /// Returns the list of available tools with their input schemas, derived
 /// from [`TOOLS`] — the same table `handle_tools_call` dispatches from.
-fn handle_tools_list(id: &Value) -> Value {
-    let tools: Vec<Value> = TOOLS.iter().map(|tool| (tool.schema)()).collect();
+fn handle_tools_list(id: &Value, config: &McpServerConfig) -> Value {
+    let tools: Vec<Value> = TOOLS
+        .iter()
+        .filter(|tool| config.offers(tool.name))
+        .map(|tool| (tool.schema)())
+        .collect();
     jsonrpc_result(id, json!({ "tools": tools }))
+}
+
+/// Checks `trace mcp --tools` names against [`TOOLS`].
+pub fn check_tool_names(names: &[String]) -> Result<(), String> {
+    let unknown: Vec<&str> = names
+        .iter()
+        .map(String::as_str)
+        .filter(|n| !TOOLS.iter().any(|tool| tool.name == *n))
+        .collect();
+    if unknown.is_empty() {
+        Ok(())
+    } else {
+        let known: Vec<&str> = TOOLS.iter().map(|tool| tool.name).collect();
+        Err(format!(
+            "unknown tool(s) {}; this server has {}",
+            unknown.join(", "),
+            known.join(", ")
+        ))
+    }
 }
 
 /// Handles `tools/call` requests.
@@ -1442,7 +1530,10 @@ async fn handle_tools_call(
         .unwrap_or("");
     let arguments = params.and_then(|p| p.get("arguments"));
 
-    match TOOLS.iter().find(|tool| tool.name == tool_name) {
+    match TOOLS
+        .iter()
+        .find(|tool| tool.name == tool_name && config.offers(tool.name))
+    {
         Some(tool) => (tool.dispatch)(id, arguments, config, loaded_traces).await,
         None => jsonrpc_error(id, -32602, &format!("Unknown tool: {tool_name}")),
     }
@@ -1668,7 +1759,7 @@ fn handle_resources_read<'a>(
                 "ct/open-trace",
                 1,
                 config.trace_request(json!({"tracePath": trace_path})),
-                30,
+                crate::dap_init::open_trace_deadline_secs_from_env(30),
             )
             .await
             {
@@ -1888,7 +1979,7 @@ async fn connect_to_daemon_unverified(config: &McpServerConfig) -> Result<UnixSt
     // Spawn the daemon process.
     let exe =
         std::env::current_exe().map_err(|e| format!("cannot determine current executable: {e}"))?;
-    eprintln!("mcp: auto-starting daemon: {} daemon start", exe.display());
+    log::info!("mcp: auto-starting daemon: {} daemon start", exe.display());
 
     let mut daemon_cmd = std::process::Command::new(&exe);
     daemon_cmd
@@ -1980,7 +2071,7 @@ async fn connect_to_daemon(config: &McpServerConfig) -> Result<UnixStream, Strin
     // Spawn the daemon process.
     let exe =
         std::env::current_exe().map_err(|e| format!("cannot determine current executable: {e}"))?;
-    eprintln!("mcp: auto-starting daemon: {} daemon start", exe.display());
+    log::info!("mcp: auto-starting daemon: {} daemon start", exe.display());
 
     let mut daemon_cmd = std::process::Command::new(&exe);
     daemon_cmd
@@ -2063,7 +2154,7 @@ async fn fetch_trace_metadata(
         "ct/open-trace",
         1,
         config.trace_request(json!({"tracePath": trace_path})),
-        30,
+        crate::dap_init::open_trace_deadline_secs_from_env(30),
     )
     .await?;
 
@@ -2366,13 +2457,48 @@ async fn handle_exec_script(
                 loaded_traces.insert(trace_path.to_string(), meta);
             }
             Err(e) => {
-                eprintln!("mcp: warning: could not cache trace metadata for resources: {e}");
+                log::warn!("mcp: could not cache trace metadata for resources: {e}");
             }
         }
     }
 
     // Success — return stdout as the tool result with timing.
     jsonrpc_result(id, tool_result_text_with_timing(stdout, duration_ms))
+}
+
+/// Answers a tool that is a fixed program over the Python query API
+/// (`get_recording_digest`, `get_failure_path`).
+///
+/// `validate` checks the caller's arguments and returns the program's own
+/// argument object; `program` embeds that object as data.  The program then
+/// runs exactly as an `exec_script` call would: same daemon session, same
+/// confinement, same error reporting.  The caller supplies no code.
+async fn handle_fixed_program(
+    id: &Value,
+    arguments: Option<&Value>,
+    config: &McpServerConfig,
+    loaded_traces: &mut HashMap<String, LoadedTrace>,
+    validate: fn(&Value) -> Result<Value, String>,
+    program: fn(&Value) -> String,
+) -> Value {
+    let empty = json!({});
+    let args = arguments.unwrap_or(&empty);
+    let Some(trace_path) = args.get("trace_path").and_then(Value::as_str) else {
+        return jsonrpc_result(
+            id,
+            tool_result_error("Missing required argument: trace_path"),
+        );
+    };
+    let program_args = match validate(args) {
+        Ok(a) => a,
+        Err(e) => return jsonrpc_result(id, tool_result_error(&e)),
+    };
+    let exec_args = json!({
+        "trace_path": trace_path,
+        "script": program(&program_args),
+        "timeout_seconds": crate::agent_digest_tools::SCRIPT_TIMEOUT_SECONDS,
+    });
+    handle_exec_script(id, Some(&exec_args), config, loaded_traces).await
 }
 
 /// Handles the `trace_info` tool.
@@ -2434,7 +2560,7 @@ async fn handle_trace_info(
         "ct/open-trace",
         1,
         config.trace_request(json!({"tracePath": trace_path})),
-        30,
+        crate::dap_init::open_trace_deadline_secs_from_env(30),
     )
     .await
     {
@@ -2617,7 +2743,7 @@ async fn handle_list_source_files(
         "ct/open-trace",
         1,
         config.trace_request(json!({"tracePath": trace_path})),
-        30,
+        crate::dap_init::open_trace_deadline_secs_from_env(30),
     )
     .await
     {
@@ -2767,7 +2893,7 @@ async fn handle_read_source_file(
         "ct/open-trace",
         1,
         config.trace_request(json!({"tracePath": trace_path})),
-        30,
+        crate::dap_init::open_trace_deadline_secs_from_env(30),
     )
     .await
     {
@@ -3080,7 +3206,7 @@ async fn run_origin_query(
         "ct/open-trace",
         1,
         config.trace_request(json!({ "tracePath": trace_path })),
-        180,
+        crate::dap_init::open_trace_deadline_secs_from_env(180),
     )
     .await
     .map_err(|e| format!("Failed to open trace: {e}"))?;
@@ -4033,13 +4159,35 @@ mod tests {
     }
 
     #[test]
+    fn a_client_of_the_mcp_server_cannot_turn_host_reads_on() {
+        // The server's own setting is what every request carries, whatever
+        // a tool call put in its arguments.
+        let config = every_tool_config();
+        let marked = config.trace_request(json!({"tracePath": "/t", "hostSourceReads": true}));
+        assert_eq!(marked["hostSourceReads"], json!(false));
+    }
+
+    fn every_tool_config() -> McpServerConfig {
+        McpServerConfig {
+            daemon_socket_path: PathBuf::from("/nonexistent/daemon.sock"),
+            daemon_pid_path: PathBuf::from("/nonexistent/daemon.pid"),
+            host_source_reads: HostSourceReads::Refused,
+            unconfined_scripts: false,
+            tool_allow_list: None,
+        }
+    }
+
+    #[test]
     fn test_handle_tools_list() {
-        let resp = handle_tools_list(&json!(2));
+        let resp = handle_tools_list(&json!(2), &every_tool_config());
         let tools = resp["result"]["tools"].as_array().expect("tools array");
         // 4 trace tools + 2 observability-discovery tools + 2 value-origin
-        // discovery handles (get_value_origin + resolve_variable_step) + 5
-        // boundary-session tools.
-        assert_eq!(tools.len(), 13);
+        // discovery handles (get_value_origin + resolve_variable_step) + the
+        // 2 agent digest tools + 5 boundary-session tools.
+        assert_eq!(tools.len(), 15);
+        let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert!(names.contains(&"get_recording_digest"));
+        assert!(names.contains(&"get_failure_path"));
 
         let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
         assert!(names.contains(&"exec_script"));
@@ -4069,11 +4217,43 @@ mod tests {
         }
     }
 
+    /// `--tools` narrows both what is listed and what is answered, and an
+    /// unknown name is refused before the server starts.
+    #[tokio::test]
+    async fn tool_allow_list_hides_and_refuses_other_tools() {
+        let mut config = every_tool_config();
+        config.tool_allow_list = Some(vec!["exec_script".into(), "get_recording_digest".into()]);
+        let listed = handle_tools_list(&json!(1), &config);
+        let names: Vec<&str> = listed["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["exec_script", "get_recording_digest"]);
+        let mut traces = HashMap::new();
+        let refused = handle_tools_call(
+            &json!(2),
+            Some(&json!({"name": "get_failure_path", "arguments": {"trace_path": "/t"}})),
+            &config,
+            &mut traces,
+        )
+        .await;
+        assert_eq!(refused["error"]["code"], -32602);
+        assert!(check_tool_names(&["get_failure_path".into()]).is_ok());
+        let err = check_tool_names(&["exec_scrpt".into()]).unwrap_err();
+        assert!(
+            err.contains("exec_scrpt") && err.contains("exec_script"),
+            "{err}"
+        );
+    }
+
     /// Every row of [`TOOLS`] is named as its schema names itself, no two
     /// rows share a name, and every schema declares an object input whose
     /// required arguments are among its properties: the table that drives
     /// both `tools/list` and dispatch cannot advertise one name and answer to
-    /// another. Thirteen tools: the eight trace and discovery tools and the
+    /// another. Fifteen tools: the eight trace and discovery tools, the two
+    /// agent digest tools and the
     /// five boundary-session tools.
     #[test]
     fn tool_names_match_their_schemas() {
@@ -4114,7 +4294,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(TOOLS.len(), 13);
+        assert_eq!(TOOLS.len(), 15);
     }
 
     #[test]

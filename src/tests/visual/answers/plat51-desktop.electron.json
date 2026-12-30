@@ -8,14 +8,15 @@
   "tabs": [
    "FILES",
    "VCS",
-   "TESTS",
    "calc/main.py",
-   "STATE",
+   "VARIABLES",
    "SCRATCHPAD",
    "CALLTRACE",
    "AGENT ACTIVITY",
    "EVENT LOG",
-   "TERMINAL OUTPUT"
+   "TERMINAL OUTPUT",
+   "TESTS",
+   "CONSTRAINTS"
   ],
   "timelineTabs": 0,
   "emptyTabs": 0,
@@ -27,104 +28,104 @@
     "at": {
      "line": 79,
      "ticks": 22,
-     "path": "/home/zahary/m/codetracer-gui/codetracer-plat50/test-programs/calc/main.py"
+     "path": "/home/nedy/m/dev/codetracer/test-programs/calc/main.py"
     },
     "changed": [
      {
       "name": "EXPRESSIONS",
       "text": "@[\"2 + 3\", \"10 - 4 + 1\", \"6 * 7\", \"100 / 5 - 3\", \"1 + 2 * 3 - 4 / 2\"]",
       "color": "#60a5fa",
-      "weight": "400"
+      "weight": "300"
      },
      {
       "name": "OPERATIONS",
-      "text": "@[(\"+\", <function add at 0x7840fac244a0>), (\"-\", <function sub at 0x7840fac24540>), (\"*\", <function mul at 0x7840fac245e0>), (\"/\", <function div at 0x7840fac24680>)]",
+      "text": "@[(\"+\", <function add at 0x7fc57a0193a0>), (\"-\", <function sub at 0x7fc57a01aa20>), (\"*\", <function mul at 0x7fc57a018cc0>), (\"/\", <function div at 0x7fc57a018d60>)]",
       "color": "#60a5fa",
-      "weight": "400"
+      "weight": "300"
      },
      {
       "name": "__cached__",
       "text": "nil",
       "color": "#60a5fa",
-      "weight": "400"
+      "weight": "300"
      },
      {
       "name": "__doc__",
       "text": "\"calc — the small, fast, deterministic program behind CTUI-1's ``calc`` fixture.\n\nWHY THIS PROGRAM EXISTS, AND WHY IT LOOKS LIKE THIS\n---------------------------------------------------\n``codetracer-specs/Front-Ends/CodeTracer-TUI.milestones.org`` (CTUI-1) asks for\na fixture that is \"small, fast, deterministic; the default for stepping and\nlayout tests\".  Every constraint in that sentence is a constraint on this file:\n\n* **small / fast** — the fixture is recorded on demand by\n  ``src/frontend/tui/tests/fixtures/fixture_provider.nim`` and the Tier-1 TUI\n  lane pays for that recording the first time it runs on a workspace.  The\n  whole program is a few hundred recorded steps, so the record step costs\n  seconds rather than minutes.\n* **deterministic** — no clock, no randomness, no environment lookups, no I/O\n  other than ``print``.  A fixture whose trace differs between two recordings\n  cannot be the ground truth for a stepping test.\n* **stepping and layout** — it is written as a chain of *small named calls*\n  (``main`` -> ``evaluate`` -> ``apply_op`` -> ``add``/``sub``/``mul``/``div``)\n  rather than as one flat loop, because a calltrace pane with a single frame in\n  it exercises nothing.  Every step lands in a named function with live locals.\n\nNothing here asserts anything.  The assertions live in\n``src/frontend/tui/tests/test_fixture_corpus.nim``, which opens the recorded\ntrace through a real ``HeadlessDebugSession``.\n\"",
       "color": "#60a5fa",
-      "weight": "400"
+      "weight": "300"
      },
      {
       "name": "__file__",
-      "text": "\"/home/zahary/m/codetracer-gui/codetracer-plat50/test-programs/calc/main.py\"",
+      "text": "\"/home/nedy/m/dev/codetracer/test-programs/calc/main.py\"",
       "color": "#60a5fa",
-      "weight": "400"
+      "weight": "300"
      },
      {
       "name": "__loader__",
       "text": "nil",
       "color": "#60a5fa",
-      "weight": "400"
+      "weight": "300"
      },
      {
       "name": "__name__",
       "text": "\"__main__\"",
       "color": "#60a5fa",
-      "weight": "400"
+      "weight": "300"
      },
      {
       "name": "__package__",
       "text": "\"\"",
       "color": "#60a5fa",
-      "weight": "400"
+      "weight": "300"
      },
      {
       "name": "__spec__",
       "text": "nil",
       "color": "#60a5fa",
-      "weight": "400"
+      "weight": "300"
      },
      {
       "name": "add",
-      "text": "<function add at 0x7840fac244a0>",
+      "text": "<function add at 0x7fc57a0193a0>",
       "color": "#60a5fa",
-      "weight": "400"
+      "weight": "300"
      },
      {
       "name": "apply_op",
-      "text": "<function apply_op at 0x7840fac24720>",
+      "text": "<function apply_op at 0x7fc57a018b80>",
       "color": "#60a5fa",
-      "weight": "400"
+      "weight": "300"
      },
      {
       "name": "div",
-      "text": "<function div at 0x7840fac24680>",
+      "text": "<function div at 0x7fc57a018d60>",
       "color": "#60a5fa",
-      "weight": "400"
+      "weight": "300"
      },
      {
       "name": "evaluate",
-      "text": "<function evaluate at 0x7840fac247c0>",
+      "text": "<function evaluate at 0x7fc57a01bf60>",
       "color": "#60a5fa",
-      "weight": "400"
+      "weight": "300"
      },
      {
       "name": "main",
-      "text": "<function main at 0x7840fac24860>",
+      "text": "<function main at 0x7fc57a054040>",
       "color": "#60a5fa",
-      "weight": "400"
+      "weight": "300"
      },
      {
       "name": "mul",
-      "text": "<function mul at 0x7840fac245e0>",
+      "text": "<function mul at 0x7fc57a018cc0>",
       "color": "#60a5fa",
-      "weight": "400"
+      "weight": "300"
      },
      {
       "name": "sub",
-      "text": "<function sub at 0x7840fac24540>",
+      "text": "<function sub at 0x7fc57a01aa20>",
       "color": "#60a5fa",
-      "weight": "400"
+      "weight": "300"
      }
     ],
     "plain": "#fdba74"
@@ -133,14 +134,14 @@
     "at": {
      "line": 80,
      "ticks": 23,
-     "path": "/home/zahary/m/codetracer-gui/codetracer-plat50/test-programs/calc/main.py"
+     "path": "/home/nedy/m/dev/codetracer/test-programs/calc/main.py"
     },
     "changed": [
      {
       "name": "tokens",
       "text": "<error: <redacted>>",
       "color": "#60a5fa",
-      "weight": "400"
+      "weight": "300"
      }
     ],
     "plain": "#fdba74"
@@ -149,14 +150,14 @@
     "at": {
      "line": 81,
      "ticks": 24,
-     "path": "/home/zahary/m/codetracer-gui/codetracer-plat50/test-programs/calc/main.py"
+     "path": "/home/nedy/m/dev/codetracer/test-programs/calc/main.py"
     },
     "changed": [
      {
       "name": "total",
       "text": "2",
       "color": "#60a5fa",
-      "weight": "400"
+      "weight": "300"
      }
     ],
     "plain": "#fdba74"
@@ -165,14 +166,14 @@
     "at": {
      "line": 82,
      "ticks": 25,
-     "path": "/home/zahary/m/codetracer-gui/codetracer-plat50/test-programs/calc/main.py"
+     "path": "/home/nedy/m/dev/codetracer/test-programs/calc/main.py"
     },
     "changed": [
      {
       "name": "index",
       "text": "1",
       "color": "#60a5fa",
-      "weight": "400"
+      "weight": "300"
      }
     ],
     "plain": "#fdba74"
@@ -181,7 +182,7 @@
     "at": {
      "line": 83,
      "ticks": 26,
-     "path": "/home/zahary/m/codetracer-gui/codetracer-plat50/test-programs/calc/main.py"
+     "path": "/home/nedy/m/dev/codetracer/test-programs/calc/main.py"
     },
     "changed": [],
     "plain": "#fdba74"
@@ -190,14 +191,14 @@
     "at": {
      "line": 84,
      "ticks": 27,
-     "path": "/home/zahary/m/codetracer-gui/codetracer-plat50/test-programs/calc/main.py"
+     "path": "/home/nedy/m/dev/codetracer/test-programs/calc/main.py"
     },
     "changed": [
      {
       "name": "symbol",
       "text": "\"+\"",
       "color": "#60a5fa",
-      "weight": "400"
+      "weight": "300"
      }
     ],
     "plain": "#fdba74"
@@ -321,8 +322,9 @@
    "FILES",
    "VCS",
    "TESTS",
+   "CI",
    "src/main.nr",
-   "STATE",
+   "VARIABLES",
    "SCRATCHPAD",
    "CALLTRACE",
    "AGENT ACTIVITY",
@@ -334,107 +336,123 @@
   "viewMenuItems": [
    "Filesystem",
    "Calltrace",
-   "State",
+   "Variables",
    "Event Log",
    "Terminal Output",
    "Scratchpad",
    "Breakpoints & Tracepoints",
-   "Agent Activity",
+   "VCS",
    "Verification",
-   "Start Agent Worktree Session",
+   "Constraints",
    "Notifications",
+   "Agent Activity",
    "Reset Layout",
+   "Theme",
+   "Fonts",
    "Shell",
-   "Theme"
+   "Extensions",
+   "Word Wrap",
+   "Start Agent Worktree Session"
   ],
   "menuHasTimeline": false,
   "trackAtStart": {
    "total": 70,
    "first": 0,
-   "visible": 23,
+   "visible": 16,
    "current": -1,
    "thumbTop": 0,
-   "thumbPx": 176,
-   "height": 537,
-   "top": 798,
-   "x": 1891
+   "thumbPx": 97,
+   "height": 425.9999694824219,
+   "top": 679.9999389648438,
+   "x": 2099.999999523163
   },
   "trackAtEnd": {
    "total": 70,
-   "first": 47,
-   "visible": 23,
+   "first": 54,
+   "visible": 16,
    "current": -1,
-   "thumbTop": 361,
-   "thumbPx": 176,
-   "height": 537,
-   "top": 798,
-   "x": 1891
+   "thumbTop": 329,
+   "thumbPx": 97,
+   "height": 425.9999694824219,
+   "top": 679.9999389648438,
+   "x": 2099.999999523163
   },
   "rowsAtEnd": [
    "128467stdout: Regenerated 0 energy",
    "130268stdout: Shield status 0% 0",
    "130969stdout: shields will not hold as expected"
   ],
+  "endGeometry": {
+   "position": 69,
+   "text": "130969stdout: shields will not hold as expected",
+   "rowTop": 1079.9129638671875,
+   "rowBottom": 1105.9129619598389,
+   "bodyTop": 680.9999389648438,
+   "bodyBottom": 1106.9999084472656,
+   "scrollTop": 1394.0869140625,
+   "scrollHeight": 1820,
+   "clientHeight": 426
+  },
   "afterEndPress": {
    "line": 13,
    "ticks": 5,
-   "path": "/home/zahary/m/codetracer-gui/codetracer-plat50/test-programs/noir_space_ship/src/main.nr"
+   "path": "/home/nedy/m/dev/codetracer/test-programs/noir_space_ship/src/main.nr"
   },
   "trackAtTop": {
    "total": 70,
    "first": 0,
-   "visible": 23,
+   "visible": 16,
    "current": -1,
    "thumbTop": 0,
-   "thumbPx": 176,
-   "height": 537,
-   "top": 798,
-   "x": 1891
+   "thumbPx": 97,
+   "height": 425.9999694824219,
+   "top": 679.9999389648438,
+   "x": 2099.999999523163
   },
-  "dragJumps": 20,
+  "dragJumps": 0,
   "trackAfterDrag": {
    "total": 70,
-   "first": 47,
-   "visible": 23,
+   "first": 54,
+   "visible": 16,
    "current": -1,
-   "thumbTop": 361,
-   "thumbPx": 176,
-   "height": 537,
-   "top": 798,
-   "x": 1891
+   "thumbTop": 329,
+   "thumbPx": 97,
+   "height": 425.9999694824219,
+   "top": 679.9999389648438,
+   "x": 2099.999999523163
   },
   "afterDrag": {
    "line": 13,
    "ticks": 5,
-   "path": "/home/zahary/m/codetracer-gui/codetracer-plat50/test-programs/noir_space_ship/src/main.nr"
+   "path": "/home/nedy/m/dev/codetracer/test-programs/noir_space_ship/src/main.nr"
   },
   "start": {
    "line": 13,
    "ticks": 5,
-   "path": "/home/zahary/m/codetracer-gui/codetracer-plat50/test-programs/noir_space_ship/src/main.nr"
+   "path": "/home/nedy/m/dev/codetracer/test-programs/noir_space_ship/src/main.nr"
   },
   "afterRowClick": {
    "line": 54,
    "ticks": 146,
-   "path": "/home/zahary/m/codetracer-gui/codetracer-plat50/test-programs/noir_space_ship/src/shield.nr"
+   "path": "/home/nedy/m/dev/codetracer/test-programs/noir_space_ship/src/shield.nr"
   },
   "trackAfterRowClick": {
    "total": 70,
    "first": 0,
-   "visible": 23,
+   "visible": 16,
    "current": 5,
    "thumbTop": 0,
-   "thumbPx": 176,
-   "height": 537,
-   "top": 798,
-   "x": 1891
+   "thumbPx": 97,
+   "height": 425.9999694824219,
+   "top": 679.9999389648438,
+   "x": 2099.999999523163
   },
   "pageErrors": [],
   "scrollBody": {
    "scrollTop": 0,
-   "scrollHeight": 39340,
-   "clientHeight": 562,
-   "rowHeight": 24
+   "scrollHeight": 1820,
+   "clientHeight": 426,
+   "rowHeight": 25.999998092651367
   }
  },
  "newTab": {

@@ -104,6 +104,7 @@ fn open(trace: &Path, worker: Option<&Path>, envs: &[(&str, &str)]) -> Opened {
     client.initialize().expect("initialize");
     client
         .launch(LaunchRequestArguments {
+            host_source_reads: Some(true),
             trace_folder: Some(trace.to_path_buf()),
             ct_rr_worker_exe: worker.map(Path::to_path_buf),
             ..Default::default()

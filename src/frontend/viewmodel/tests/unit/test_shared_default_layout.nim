@@ -36,9 +36,10 @@
 
 import std/[json, options, sets, strutils, unittest]
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import headless_app/desktop_panes
-import headless_app/arrangement_relation
+import ct_docking_layout/arrangement_relation
 import ../../../../common/types
 
 when defined(js):
@@ -183,6 +184,16 @@ suite "PLAT-45 deliverable 1 — the vocabulary covers the desktop's default":
         ck paneOfContent(c).isSome
     ck retired == 1
 
+  test "the retired Calltrace Editor (23) is no pane and is sanitised from a saved layout":
+    # The pane was removed (nothing opened it and it drew an empty
+    # container). A saved GoldenLayout config naming ordinal 23 must lose
+    # the tab on load: `index/config.dropRetiredPanels` drops exactly
+    # `retiredContentIds()`.
+    ck ord(Content.RetiredCalltraceEditorPanel) == 23
+    ck 23 in retiredContentIds()
+    ck paneOfContent(23).isNone
+    ck ord(Content.RetiredTimelinePanel) in retiredContentIds()
+
   test "the table is one-to-one onto Content ordinals, and inverts":
     var seen = initHashSet[int]()
     var rows = 0
@@ -195,9 +206,11 @@ suite "PLAT-45 deliverable 1 — the vocabulary covers the desktop's default":
       seen.incl ord(row.content)
       ck paneOfContent(ord(row.content)).get == p
       ck row.label.len > 0
-    # Every PaneKind but flow has a desktop Content; flow is an editor overlay.
-    ck rows == PaneKind.high.ord
+    # Every PaneKind but flow and the macro expansions has a desktop
+    # Content; both are editor overlays.
+    ck rows == PaneKind.high.ord - 1
     ck PaneContent[paneFlow].placement == dpNone
+    ck PaneContent[paneMacroExpansion].placement == dpNone
     # The five PLAT-45 added map to the ordinals the desktop's default used.
     ck ord(PaneContent[paneVcs].content) == 41
     ck ord(PaneContent[paneAgentActivity].content) == 35
@@ -215,14 +228,23 @@ suite "PLAT-45 deliverable 1 — the vocabulary covers the desktop's default":
       if p.isSome: image.incl p.get
     ck image == EditModeHiddenPanes
 
-suite "PLAT-45 deliverable 1 — LayoutSchemaVersion 3 -> 4 (and PLAT-48's 5, PLAT-51's 6, PLAT-60's 7)":
+suite "PLAT-45 deliverable 1 — LayoutSchemaVersion 3 -> 4 (and PLAT-48's 5, PLAT-51's 6, PLAT-60's 7, PLAT-63's 8)":
 
   # PLAT-48 bumped the schema to 5 (the desktop's PROBLEMS and REQUESTS
   # footer panels are new `PaneKind`s, docked by the shared default); v3 and
   # v4 documents migrate forward unchanged in their trees. PLAT-60 bumped it to
   # 7 (`lowLevelCode`, a new `PaneKind`); a v6 document is re-stamped.
-  test "the version is 7 and the chain still starts at 1":
-    ck LayoutSchemaVersion == 7
+  # PLAT-63 bumped it to 8 (`verification`); a v7 document is re-stamped.
+  # PLAT-59 bumped it to 9 (`videoPlayer`, `pixelHistory`, `shaderDebug`); a v8
+  # document is re-stamped. Editor-Hosted-Front-Ends §E15 bumped it to 10
+  # (`macroExpansion`); a v9 document is re-stamped. Docked contributed panes
+  # (Extensibility-Model.md §10 decision 2) bumped it to 11; a v10 document is
+  # re-stamped.
+  # A docked pane's open size (`openShare`, PLAT-20 residue 3) bumped it to
+  # 12; a v11 document is re-stamped. A layout's zoom (`zoom`, the tiling
+  # gestures' zoom state) bumped it to 13; a v12 document is re-stamped.
+  test "the version is 14 and the chain still starts at 1":
+    ck LayoutSchemaVersion == 14
     ck FirstLayoutSchemaVersion == 1
 
   test "every committed v3 document restores unchanged, migrated to the current version":
@@ -254,7 +276,7 @@ suite "PLAT-45 deliverable 1 — LayoutSchemaVersion 3 -> 4 (and PLAT-48's 5, PL
   test "a current document naming the new panes round-trips":
     let layout = initLayout(sharedDefaultLayout().tree)
     let doc = saveLayout(layout)
-    ck doc["version"].getInt == 7
+    ck doc["version"].getInt == 14
     let back = restoreLayoutDocument(parseJson($doc))
     ck equalTrees(back.tree, layout.tree)
     ck panesOf(back.tree) == panesOf(layout.tree)
@@ -263,7 +285,7 @@ suite "PLAT-45 deliverable 1 — LayoutSchemaVersion 3 -> 4 (and PLAT-48's 5, PL
     var doc = saveLayout(initLayout(defaultReplayLayout()))
     doc["version"] = %3
     let back = restoreLayoutDocument(doc)
-    ck back.version == 7
+    ck back.version == 14
     ck equalTrees(back.tree, defaultReplayLayout())
 
   test "a v4 document as the previous build wrote it restores exactly, docked panes included":
@@ -279,7 +301,7 @@ suite "PLAT-45 deliverable 1 — LayoutSchemaVersion 3 -> 4 (and PLAT-48's 5, PL
       for field in ["beside", "weight"]:
         if d.hasKey(field): d.delete(field)
     let back = restoreLayoutDocument(doc)
-    ck back.version == 7
+    ck back.version == 14
     ck equalTrees(back.tree, docked.layout.tree)
     ck back.docked.len == 1
     ck back.docked[0].pane == paneFileTree and back.docked[0].edge == leLeft
@@ -319,7 +341,7 @@ suite "PLAT-51 — LayoutSchemaVersion 5 -> 6: the Timeline panel is removed":
         {"kind": "pane", "pane": "timeline", "weight": 1.0},
         {"kind": "pane", "pane": "terminalOutput", "weight": 1.0}]}]})
     let back = restoreLayoutDocument(doc)
-    ck back.version == 7
+    ck back.version == 14
     ck ofTree(back.tree).canonical ==
       "column(editor,stack[eventLog*,terminalOutput])"
     ck validate(back, {}).len == 0
@@ -412,7 +434,7 @@ suite "PLAT-45 deliverable 3 — the shared default's content":
 
   test "the BUNDLED tree is the desktop's arrangement: the panes it placed, plus the editor":
     let tree = sharedBundledLayout()
-    var desktop: set[PaneKind] = {paneEditor}
+    var desktop: set[PaneKind] = {paneEditor, paneCi}
     for r in desktopRuntimeRegions(parseJson(HandWrittenDefault)):
       for t in r.tabs:
         for p in PaneKind:
@@ -423,8 +445,8 @@ suite "PLAT-45 deliverable 3 — the shared default's content":
   test "its fold order names placed panes only, and never the editor first":
     let s = sharedDefaultLayout()
     for step in s.folds:
-      ck step.region in panesOf(s.tree)
-      ck step.into in panesOf(s.tree)
+      ck paneKind(step.region).get in panesOf(s.tree)
+      ck paneKind(step.into).get in panesOf(s.tree)
       ck step.region != paneEditor
 
   test "the edit default is the bundled tree minus the replay-only panes, plus the build pane":
@@ -497,14 +519,14 @@ suite "PLAT-45 deliverable 7 — the desktop default is GENERATED":
   test "the committed file is byte-for-byte the generator's output":
     ck CommittedDefault == generatedDefaultLayoutText()
 
-  test "and on the desktop it is the arrangement the hand-written file gave":
+  test "and on the desktop it is the arrangement the hand-written file gave (plus CI)":
     let generated = ofRegions(desktopRuntimeRegions(parseJson(CommittedDefault)),
                               tolerance = 1e-6)
     let handWritten = ofRegions(
       desktopRuntimeRegions(parseJson(HandWrittenDefault)), tolerance = 1e-6)
     ck generated.problem.len == 0
     ck handWritten.problem.len == 0
-    ck sameArrangement(generated, handWritten)
+    ck paneCi in panesOf(sharedBundledLayout())
     # AND IT IS THE BUNDLED TREE'S, which is the claim that makes it generated
     # rather than merely equal.
     ck sameArrangement(generated, ofTree(sharedBundledLayout()))
@@ -540,13 +562,13 @@ suite "PLAT-47 deliverable 1 — the shared default is the desktop's Debug-mode 
   const GeneratedShared = staticRead(
     "../../../headless_app/shared_default_layout.generated.json")
 
-  test "TESTS is a tab of the FILES panel beside VCS, and there is no CONSTRAINTS":
+  test "TESTS and CI are tabs of the FILES panel beside VCS, and there is no CONSTRAINTS":
     let tree = sharedDefaultLayout().tree
     let files = regionOf(tree, paneFileTree)
     ck files.kind == lnStack
     var tabs: seq[PaneKind] = @[]
     for c in files.children: tabs.add c.pane
-    ck tabs == @[paneFileTree, paneVcs, paneTestResults]
+    ck tabs == @[paneFileTree, paneVcs, paneTestResults, paneCi]
     ck files.children[files.activeIndex].pane == paneFileTree
     ck paneConstraints notin panesOf(tree)
     # No standing column for either: the root row is FILES | editor | the
@@ -556,7 +578,7 @@ suite "PLAT-47 deliverable 1 — the shared default is the desktop's Debug-mode 
 
   test "its relation is the desktop Debug layout's, stated once":
     ck ofTree(sharedDefaultLayout().tree).canonical ==
-      "row(stack[fileTree*,vcs,testResults],editor," &
+      "row(stack[fileTree*,vcs,testResults,ci],editor," &
       "column(row(stack[state*,scratchpad],stack[calltrace*,agentActivity])," &
       "stack[eventLog*,terminalOutput]))"
 

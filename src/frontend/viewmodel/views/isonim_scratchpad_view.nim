@@ -22,7 +22,7 @@
 ##   div#scratchpadComponent-0.component-container.active-state
 ##     div.value-components-container
 ##       div.scratchpad-value-view (one per entry)
-##         button#close-element.ct-button-image-sm-secondary.ct-mr-2
+##         button#close-element.ct-button-image-sm-secondary.ct-panel-close.ct-mr-2
 ##         div.value-expanded.border-value-0.value-expanded-name
 ##           div.value-expanded-atom-parent
 ##             div.value-name-container
@@ -39,6 +39,11 @@
 ##   the row list).
 
 import std/sets
+when defined(ctWasmCore):
+  # The command-frame renderer the WebAssembly core draws through
+  # (`src/frontend/web_core`), imported before the generic procs below.
+  import isonim/web/frame_renderer
+  import ./frame_mock_events
 import isonim/core/[signals, computation]
 import isonim/dsl/[ui, components]
 
@@ -50,13 +55,14 @@ when defined(js):
 import ../store/types
 import ../viewmodels/scratchpad_vm
 import ../viewmodels/origin_chain_types
+import ./value_cut
 
 # The generic view expands the DSL where it is instantiated.
 export signals, computation, components
 
 # Re-export so callers can `import isonim_scratchpad_view` and reach
 # the helpers exercised by the headless tests.
-export origin_chain_types
+export origin_chain_types, value_cut
 
 const ScratchpadContainerClass* = "component-container active-state"
   ## Verbatim string the legacy ``componentContainerClass(
@@ -64,14 +70,14 @@ const ScratchpadContainerClass* = "component-container active-state"
   ## so they assert against the exact class string.
 
 const ScratchpadEmptyStateText* =
-  "You can add values from other components by right clicking on them " &
-  "and then click on 'Add value to scratchpad'."
-  ## Placeholder copy rendered when no values have been pinned yet.
-  ## Verbatim from the legacy ``method render`` so the wording the
-  ## user sees stays unchanged.
+  "Right-click on values in the Call Trace, Flow, or State panes to add " &
+  "them here for comparison."
+  ## Placeholder copy rendered when no values have been pinned yet: the
+  ## wording of the spec, verbatim (codetracer-specs
+  ## `GUI/Core-Panes/Scratchpad-Pane.md`, "Empty State").
 
 const CloseButtonClass* =
-  "ct-button-image-sm-secondary ct-mr-2 scratchpad-value-close"
+  "ct-button-image-sm-secondary ct-panel-close ct-mr-2 scratchpad-value-close"
   ## Class string the legacy panel attached to the per-row close
   ## button, plus the existing page-object hook for the clickable icon.
   ## Kept as a constant so the view + tests share one source.
@@ -81,6 +87,10 @@ const CloseButtonClass* =
 # ---------------------------------------------------------------------------
 
 type
+  ScratchpadRowKind* = enum
+    srValue     ## a pinned value, or a part of one (depth > 0)
+    srReading   ## one reading of a value pinned more than once (D-115)
+
   ScratchpadRowView* = object
     expression*: string
     path*: string
@@ -88,10 +98,18 @@ type
     typeName*: string
     isExpanded*: bool
     hasChildren*: bool
+      ## The row opens: a value with parts, or one with several readings.
     depth*: int
     isError*: bool
     isLiteral*: bool
     entryIndex*: int
+    kind*: ScratchpadRowKind
+    readingIndex*: int
+      ## The reading a ``srReading`` row shows; -1 on a value row.
+    note*: string
+      ## Under a pinned value: where and when it was taken (D-115).
+    tickText*: string
+      ## A reading row's moment, at its right end.
 
 proc flattenScratchpadEntry(
     name: string;
@@ -118,7 +136,8 @@ proc flattenScratchpadEntry(
     depth: depth,
     isError: isError,
     isLiteral: isLiteral,
-    entryIndex: entryIndex
+    entryIndex: entryIndex,
+    readingIndex: -1
   ))
 
   if expanded and hasChildren:
@@ -139,17 +158,58 @@ proc flattenScratchpadEntry(
         result
       )
 
+proc tickLabel*(reading: ScratchpadReading): string =
+  ## ``tick 2104`` — the recording's tick a reading was taken at, as the
+  ## Event Log's tick column numbers moments; empty when unknown.
+  if reading.known: "tick " & $reading.ticks else: ""
+
+proc readingLabel*(reading: ScratchpadReading; index: int): string =
+  ## A reading's name in an opened row: its loop pass, as the flow's loop
+  ## counter numbers passes, else its place in the list.
+  if reading.known and reading.iteration >= 0:
+    "pass " & $reading.iteration
+  else:
+    "#" & $(index + 1)
+
+proc samePlace(readings: openArray[ScratchpadReading]): bool =
+  ## Every reading was taken at one known file and line.
+  if readings.len == 0 or not readings[0].known:
+    return false
+  for r in readings:
+    if not r.known or r.path != readings[0].path or r.line != readings[0].line:
+      return false
+  true
+
+proc noteText*(entry: ScratchpadValueEntry): string =
+  ## The grey line under a pinned value (D-115): where and when it was
+  ## taken — ``main.rb:109 · tick 2104`` — or, for a value pinned more than
+  ## once, where and how many times — ``main.rb:129 · 3 readings``.  Empty
+  ## when nothing about it is known.
+  let readings = entry.readings
+  if readings.len > 1:
+    let count = $readings.len & " readings"
+    if samePlace(readings): placeLabel(readings[0]) & " · " & count
+    else: count
+  elif readings.len == 1 and readings[0].known:
+    let place = placeLabel(readings[0])
+    let tick = tickLabel(readings[0])
+    if place.len > 0: place & " · " & tick else: tick
+  else:
+    ""
+
 proc getScratchpadRowViews*(vm: ScratchpadVM): seq[ScratchpadRowView] =
   let entries = vm.entries.val
   let expandedPaths = vm.expandedPaths.val
   for i, entry in entries:
+    let first = result.len
+    let several = entry.readings.len > 1
     flattenScratchpadEntry(
       entry.expression,
       entry.valueText,
       entry.typeName,
       entry.isError,
       entry.isLiteral,
-      entry.hasChildren,
+      entry.hasChildren or several,
       entry.children,
       expandedPaths,
       depth = 0,
@@ -157,6 +217,21 @@ proc getScratchpadRowViews*(vm: ScratchpadVM): seq[ScratchpadRowView] =
       entryIndex = i,
       result
     )
+    result[first].note = noteText(entry)
+    # An opened value pinned more than once: one line per reading, in the
+    # order they happened (D-115).
+    if several and ($i) in expandedPaths:
+      for k, reading in entry.readings:
+        result.add(ScratchpadRowView(
+          expression: readingLabel(reading, k),
+          path: $i & "#" & $k,
+          valueText: reading.valueText,
+          typeName: entry.typeName,
+          depth: 1,
+          entryIndex: i,
+          kind: srReading,
+          readingIndex: k,
+          tickText: tickLabel(reading)))
 
 proc rowClass*(isError: bool): string =
   if isError:
@@ -165,7 +240,11 @@ proc rowClass*(isError: bool): string =
     "scratchpad-value-view"
 
 proc rowClass*(row: ScratchpadRowView): string =
-  rowClass(row.isError)
+  result = rowClass(row.isError)
+  if row.depth > 0:
+    result.add " scratchpad-value-child"
+  if row.kind == srReading:
+    result.add " scratchpad-value-reading"
 
 # PLAT-2: THE `<error: …>` WRAPPER IS GONE FROM HERE.
 #
@@ -212,10 +291,23 @@ proc caretClass*(row: ScratchpadRowView): string =
   if row.isExpanded: "caret-expand" else: "caret-collapse"
 
 proc atomOrCompoundClass*(row: ScratchpadRowView): string =
-  if row.hasChildren and row.isExpanded:
-    "value-expanded-compound-parent"
-  else:
-    "value-expanded-atom-parent"
+  ## One line whether the row is open or not (D-115): an opened value
+  ## used to switch to the compound layout, which put its summary on a line
+  ## of its own under the name.
+  "value-expanded-atom-parent"
+
+proc expandButtonClass*(row: ScratchpadRowView): string =
+  ## The chevron's column is on every row, empty where there is nothing to
+  ## open, so every name starts at the same place (D-115).
+  if row.hasChildren: "value-expand-button"
+  else: "value-expand-button scratchpad-expand-none"
+
+proc rowTooltip*(row: ScratchpadRowView): string =
+  ## The row's full text, for its hover tooltip: name, value and type — the
+  ## type is shown only here (D-115), as in the Variables panel.
+  result = row.expression & " = " & row.valueText
+  if row.typeName.len > 0:
+    result.add " (" & row.typeName & ")"
 
 proc onCloseClick(vm: ScratchpadVM; index: int): proc() =
   let captured = index
@@ -224,6 +316,29 @@ proc onCloseClick(vm: ScratchpadVM; index: int): proc() =
 proc onToggleExpand(vm: ScratchpadVM; path: string): proc() =
   let captured = path
   result = proc() = vm.toggleExpand(captured)
+
+proc onReadingDoubleClick(vm: ScratchpadVM; index, reading: int): proc() =
+  ## A reading's double-click: back to the moment it was taken (D-115).
+  ## A value row passes reading -1: its double-click does nothing.
+  let i = index
+  let k = reading
+  result = proc() =
+    if k >= 0:
+      vm.goToReading(i, k)
+
+proc onClearAll(vm: ScratchpadVM): proc() =
+  result = proc() = vm.clearAll()
+
+proc pinnedCountText*(vm: ScratchpadVM): string =
+  ## The panel bar's count: ``11 values``, ``1 value and 2 chains``.
+  let values = vm.entries.val.len
+  let chains = vm.chainEntries.val.len
+  proc counted(n: int; one, many: string): string =
+    $n & " " & (if n == 1: one else: many)
+  if chains == 0: counted(values, "value", "values")
+  elif values == 0: counted(chains, "chain", "chains")
+  else: counted(values, "value", "values") & " and " &
+    counted(chains, "chain", "chains")
 
 # ---------------------------------------------------------------------------
 # Origin-chain entry rendering (M4 deliverable §3.5 + spec §8.1
@@ -238,10 +353,10 @@ const ScratchpadChainRowClass* = "scratchpad-chain-view"
 const ScratchpadChainTerminatorClass* = "scratchpad-chain-terminator"
 const ScratchpadChainHopSummaryClass* = "scratchpad-chain-hop-summary"
 const ScratchpadChainCloseClass* =
-  "ct-button-image-sm-secondary ct-mr-2 scratchpad-chain-close"
+  "ct-button-image-sm-secondary ct-panel-close ct-mr-2 scratchpad-chain-close"
 
 proc chainCardLabel*(entry: ScratchpadChainEntry): string =
-  ## Heading text for a chain card: `<queryVariable>: <hopCount> hops →
+  ## Heading text for a chain card: `<queryVariable>: <hopCount> hop(s) →
   ## <terminator.expression>`.  Exposed as a pure helper so headless
   ## tests can assert against the exact string the view emits.
   let hops = entry.chain.hops.len
@@ -249,7 +364,9 @@ proc chainCardLabel*(entry: ScratchpadChainEntry): string =
     if entry.chain.terminator.expression.len > 0:
       " → " & entry.chain.terminator.expression
     else: ""
-  entry.chain.queryVariable & ": " & $hops & " hops" & suffix
+  # "1 hop", not "1 hops" (Nikolay, 2026-12-11).
+  entry.chain.queryVariable & ": " & $hops &
+    (if hops == 1: " hop" else: " hops") & suffix
 
 proc chainTerminatorIconClass*(entry: ScratchpadChainEntry): string =
   ## Convenience accessor used by the view + tests.  Returns the same
@@ -325,8 +442,8 @@ proc chainDiffRows*(left, right: ScratchpadChainEntry): seq[ChainDiffRow] =
   let leftTerm = left.chain.terminator.expression
   let rightTerm = right.chain.terminator.expression
   result.add(ChainDiffRow(
-    leftHop: "[terminator] " & leftTerm,
-    rightHop: "[terminator] " & rightTerm,
+    leftHop: "ends at " & leftTerm,
+    rightHop: "ends at " & rightTerm,
     changed: leftTerm != rightTerm,
   ))
 
@@ -340,7 +457,8 @@ proc diffRowClass*(row: ChainDiffRow): string =
 proc diffHeading*(left, right: ScratchpadChainEntry): string =
   ## One-line caption rendered above the diff table so the user knows
   ## which two chains are being compared.
-  left.chain.queryVariable & " ↔ " & right.chain.queryVariable
+  "Comparing " & left.chain.queryVariable & " and " &
+    right.chain.queryVariable
 
 # ---------------------------------------------------------------------------
 # The panel, under any renderer (Shared-DOM-Front-Ends D3)
@@ -348,31 +466,47 @@ proc diffHeading*(left, right: ScratchpadChainEntry): string =
 
 proc renderRow[R, N](r: R; vm: ScratchpadVM; row: ScratchpadRowView;
                      index: int): N =
-  ## Render a single scratchpad row.  The close button maps onto
-  ## ``vm.removeValue``; the value body keeps the collapsed legacy
-  ## ``ValueComponent`` class surface around the flattened preview.
+  ## Render a single scratchpad row (D-115): a 24px line — the chevron's
+  ## column, the name, the value cut with "…" — then, on a pinned value, the
+  ## remove × and the grey where-and-when note under the line.  A reading
+  ## row (an opened value pinned more than once) shows its pass, its value
+  ## and its tick, and goes back to that moment on a double-click.  The
+  ## class names are the ones the page objects read (`.value-expanded`,
+  ## `.value-name`, `.value-expanded-text`, `.scratchpad-value-close`).
+  mixin setAttribute
   let onClick = onCloseClick(vm, row.entryIndex)
   let onToggle = onToggleExpand(vm, row.path)
   let cell = cellText(row)
+  let isReading = row.kind == srReading
+  # A reading's double-click goes back to its moment; other rows' does
+  # nothing (the row itself is not a control, D-115 / 14 Dec).
+  let onDouble = onReadingDoubleClick(vm, row.entryIndex,
+                                      (if isReading: row.readingIndex else: -1))
   let itemRow = ui(r):
-    tdiv(class = rowClass(row)):
-      if row.depth == 0:
-        button(class = CloseButtonClass, id = "close-element",
-               title = "Remove from the scratchpad",
-               onclick = onClick):
-          discard
+    tdiv(class = rowClass(row), ondblclick = onDouble):
+      # The whole value on hover: the row is cut to the panel's width and
+      # ends in "…" (scratchpad.styl), so this is where the rest of it is.
       tdiv(class = valueExpandedClass(row),
-           padding_left = rowPaddingLeft(row, 16)):
+           padding_left = rowPaddingLeft(row, 16),
+           title = rowTooltip(row),
+           `data-ct-tooltip-code` = "1"):
         tdiv(class = atomOrCompoundClass(row)):
-          tdiv(class = "value-name-container"):
+          tdiv(class = "value-name-container",
+               style = cutFloor("--sp-name-floor", row.expression, NameWholeUpTo)):
             if row.hasChildren:
-              span(class = "value-expand-button", title = "Show or hide the value's parts",
+              span(class = expandButtonClass(row),
+                   title = "Show or hide the value's parts",
                    onclick = onToggle):
                 tdiv(class = caretClass(row)):
                   discard
-            span(class = "value-name"):
-              text row.expression & (if row.depth == 0: ": " else: "")
-          tdiv:
+            else:
+              span(class = expandButtonClass(row)):
+                discard
+            span(class = (if isReading: "value-name scratchpad-reading-label"
+                          else: "value-name")):
+              text row.expression
+          tdiv(class = "scratchpad-value-text",
+               style = cutFloor("--sp-value-floor", cell, ValueWholeUpTo)):
             span(class = "value-view"):
               if row.isError:
                 tdiv(class = valueAtomClass(row, index)):
@@ -381,9 +515,23 @@ proc renderRow[R, N](r: R; vm: ScratchpadVM; row: ScratchpadRowView;
                 tdiv(class = valueAtomClass(row, index)):
                   span(class = "value-expanded-text"):
                     text cell
-                  if row.typeName.len > 0:
-                    span(class = "value-type"):
-                      text row.typeName
+          if isReading and row.tickText.len > 0:
+            span(class = "scratchpad-reading-tick"):
+              text row.tickText
+      if row.depth == 0:
+        button(class = CloseButtonClass, id = "close-element",
+               title = "Remove from the scratchpad",
+               onclick = onClick):
+          discard
+      if row.depth == 0 and row.note.len > 0:
+        tdiv(class = "scratchpad-value-note"):
+          text row.note
+  # What a right press on the row names (`input/dom_pane_presses`): the
+  # pinned value, and on a reading row the reading.
+  r.setAttribute(itemRow, "data-scratchpad-entry", $row.entryIndex)
+  if isReading:
+    r.setAttribute(itemRow, "data-scratchpad-reading", $row.readingIndex)
+    r.setAttribute(itemRow, "title", "Double-click to go back to this moment")
   itemRow
 
 proc renderChainDiff[R, N](r: R; left, right: ScratchpadChainEntry;
@@ -455,11 +603,22 @@ proc renderScratchpadPanel*[R, N](r: R; vm: ScratchpadVM): N =
   ## ``createRenderEffect`` rebuilds the row list whenever ``entries``
   ## changes and also toggles the empty-state placeholder.
   # Bound where instantiated: on JS this module also sees WebRenderer's.
-  mixin clearChildren, appendChild, setAttribute
-  var listContainer, chainListContainer, diffContainer, emptyContainer: N
+  mixin clearChildren, appendChild, setAttribute, createElement, createTextNode
+  var barContainer, countContainer, listContainer, chainListContainer,
+      diffContainer, emptyContainer: N
 
   let panel = ui(r):
     tdiv(class = ScratchpadContainerClass):
+      # The panel's bar (D-115): how much is pinned, and "Clear" (the spec's
+      # `[Clear]`, Scratchpad-Pane.md, "Value Display").
+      tdiv(ref = barContainer, class = "scratchpad-bar hidden"):
+        span(ref = countContainer, class = "scratchpad-count"):
+          discard
+        # A 24px toolbar button, as in every panel's first row (D-121).
+        button(class = "scratchpad-clear-all ct-button-text-md-tertiary",
+               title = "Remove every pinned value",
+               onclick = onClearAll(vm)):
+          text "Clear"
       tdiv(ref = listContainer, class = "value-components-container"):
         discard
       tdiv(ref = chainListContainer, class = "chain-components-container"):
@@ -473,9 +632,20 @@ proc renderScratchpadPanel*[R, N](r: R; vm: ScratchpadVM): N =
     let rowViews = getScratchpadRowViews(vm)
     let chains = vm.chainEntries.val
     r.clearChildren(listContainer)
+    # One group per pinned value: its line, its note, and the lines it
+    # opens into, with no gap between them; the groups keep the panel's 4px
+    # gap between pinned values (scratchpad.styl).
+    var group: N
+    var groupOf = -1
     for i, row in rowViews:
-      let itemRow = renderRow[R, N](r, vm, row, i)
-      r.appendChild(listContainer, itemRow)
+      if row.entryIndex != groupOf:
+        group = r.createElement("div")
+        r.setAttribute(group, "class", "scratchpad-value-group")
+        r.appendChild(listContainer, group)
+        groupOf = row.entryIndex
+      let itemRow =
+        renderRow[R, N](r, vm, row, i)
+      r.appendChild(group, itemRow)
     r.clearChildren(chainListContainer)
     for i, entry in chains:
       let card = renderChainRow[R, N](r, vm, entry, i)
@@ -496,9 +666,13 @@ proc renderScratchpadPanel*[R, N](r: R; vm: ScratchpadVM): N =
     # reactive updates (matches the trace_log / request_panel
     # placeholder pattern).  The overlay hides as soon as EITHER list
     # has rows so a pinned chain alone is enough to hide it.
+    r.clearChildren(countContainer)
     if rowViews.len == 0 and chains.len == 0:
       r.setAttribute(emptyContainer, "class", "empty-overlay")
+      r.setAttribute(barContainer, "class", "scratchpad-bar hidden")
     else:
       r.setAttribute(emptyContainer, "class", "empty-overlay hidden")
+      r.setAttribute(barContainer, "class", "scratchpad-bar")
+      r.appendChild(countContainer, r.createTextNode(pinnedCountText(vm)))
 
   panel

@@ -17,7 +17,7 @@
 
 import std/[strutils, unittest]
 
-import file_conflicts
+import file_conflicts, recording_runs
 
 type
   Workspace = object
@@ -421,6 +421,75 @@ const
     workdir: "/w/demo",
     locationPath: "/w/demo/main.py",
     noirProject: false)
+
+suite "Re-record takes only an own recording":
+  test "a recording ct record did not make here is refused, with the reason":
+    check reRecordRefusal(ownRecording = false) == ReRecordNotOwnMessage
+    check "not made by ct record on this machine" in reRecordRefusal(ownRecording = false)
+
+  test "an own recording is re-recorded":
+    check reRecordRefusal(ownRecording = true) == ""
+
+suite "No test is run from a recording that is not own":
+  test "a recording ct record did not make here runs no test, with the reason":
+    check runTestRefusal(recordingLoaded = true, ownRecording = false) == RunTestNotOwnMessage
+
+  test "an own recording and Edit mode run tests":
+    check runTestRefusal(recordingLoaded = true, ownRecording = true) == ""
+    check runTestRefusal(recordingLoaded = false, ownRecording = false) == ""
+
+suite "The folder a recording names is opened as a project only for an own recording":
+  test "a recording ct record did not make here leaves its folder closed, with the reason":
+    check editFolderRefusal(ownRecording = false) == EditFolderNotOwnMessage
+
+  test "an own recording's folder opens":
+    check editFolderRefusal(ownRecording = true) == ""
+
+suite "No check runs by itself in the folder a recording that is not own names":
+  test "a recording ct record did not make here gets no certificate check":
+    check not folderChecksMayRun(ownRecording = false)
+
+  test "an own recording's folder is checked":
+    check folderChecksMayRun(ownRecording = true)
+
+suite "The build a project without build.yaml offers comes from the recording only when it is own":
+  test "a recording ct record did not make here offers the user's default build, never its own command":
+    check inferredBuildCommand(false, "make all", "nimble build") == "nimble build"
+    check inferredBuildCommand(false, "make all", "") == ""
+
+  test "an own recording offers its compile command, and the user's default without one":
+    check inferredBuildCommand(true, "make all", "nimble build") == "make all"
+    check inferredBuildCommand(true, "", "nimble build") == "nimble build"
+    check inferredBuildCommand(true, "  ", "nimble build") == "nimble build"
+
+suite "Nothing beside the program a recording that is not own names is read":
+  test "a recording ct record did not make here keeps the program it names":
+    check not readsBesideProgram(ownRecording = false)
+
+  test "an own recording's Nim source is looked for beside its program":
+    check readsBesideProgram(ownRecording = true)
+
+suite "A file read from a recording's copy is not watched":
+  test "a recording that is not own: its copy is not watched":
+    check not watchesOpenedFile(fromRecording = true, readsNamedFiles = false)
+
+  test "an own recording's file, and a file with no recording open, are":
+    check watchesOpenedFile(fromRecording = true, readsNamedFiles = true)
+    check watchesOpenedFile(fromRecording = false, readsNamedFiles = false)
+
+suite "The language servers load no project of a recording that is not own":
+  test "a recording ct record did not make here starts no language server":
+    check not languageServersMayStart([false])
+
+  test "nor does any tab of the window while another holds such a recording":
+    check not languageServersMayStart([true, false])
+    check not languageServersMayStart([false, true])
+    check not languageServersMayStart([true, true, false])
+
+  test "own recordings and Edit mode start them":
+    check languageServersMayStart([true])
+    check languageServersMayStart([true, true])
+    check languageServersMayStart([])
 
 suite "Re-record launch derivation (#747)":
   test "a bare program name is anchored to the recorded workdir":

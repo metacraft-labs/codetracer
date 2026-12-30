@@ -160,13 +160,13 @@ pub struct LaunchRequestArguments {
     #[serde(rename = "traceSource", skip_serializing_if = "Option::is_none")]
     pub trace_source: Option<TraceSourceArgument>,
     /// Whether the session may read the recording's listed sources where
-    /// they point on this host (`crate::source_access`). `false` limits
-    /// every source read of the session to the recording's own copies;
-    /// `true` or no value keeps reading the host, as a client that launches
-    /// this server directly (the desktop GUI) expects. The CodeTracer daemon
-    /// always sends it. A server that predates the field refuses a launch
-    /// carrying it (`deny_unknown_fields`), so a daemon never ends up with a
-    /// backend that silently ignores a refusal.
+    /// they point on this host (`crate::source_access`). Only `true` allows
+    /// it, for a recording made on this machine or a program this server
+    /// records live; `false` or no value limits every source read of the
+    /// session to the recording's own copies. The CodeTracer daemon always
+    /// sends it. A server that predates the field refuses a launch carrying
+    /// it (`deny_unknown_fields`), so a daemon never ends up with a backend
+    /// that silently ignores a refusal.
     #[serde(rename = "hostSourceReads", skip_serializing_if = "Option::is_none")]
     pub host_source_reads: Option<bool>,
 }
@@ -286,6 +286,47 @@ pub struct Capabilities {
     /// cannot answer, because reads leave no trace in the data.
     #[serde(rename = "supportsDataBreakpoints", skip_serializing_if = "Option::is_none")]
     pub supports_data_breakpoints: Option<bool>,
+    /// CodeTracer extension: the codetracer revision this replay server was
+    /// built from (`--build-revision`'s, `CT_REPLAY_REVISION`), so a client
+    /// built from codetracer too — the VS Code extension's host bundle — can
+    /// tell a replay server of another build from its own and say so,
+    /// instead of showing panels the two cannot fill. See
+    /// [`reported_build_revision`].
+    #[serde(rename = "ctBuildRevision", skip_serializing_if = "Option::is_none")]
+    pub ct_build_revision: Option<String>,
+}
+
+/// THE ONE TEST SEAM of the build handshake: a test plants a replay server
+/// that reports another build by setting this variable. It never applies by
+/// accident without saying so: every use is logged and written to stderr,
+/// which the VS Code extension shows in the debug console.
+pub const FAKE_BUILD_REVISION_ENV: &str = "CODETRACER_TEST_FAKE_REPLAY_BUILD_REVISION";
+
+/// The revision the `initialize` response reports: this build's, or the one
+/// [`FAKE_BUILD_REVISION_ENV`] plants. Planting `none` reports no revision
+/// at all, as a replay server from before the handshake does.
+/// Writes `note` to stderr, which the VS Code extension shows in the debug
+/// console: a notice for the user, not a log record.
+#[allow(clippy::print_stdout, clippy::print_stderr)] // shown in the debug console, not logging
+fn show_in_debug_console(note: &str) {
+    eprintln!("{note}");
+}
+
+pub fn reported_build_revision() -> Option<String> {
+    match std::env::var(FAKE_BUILD_REVISION_ENV) {
+        Ok(fake) if !fake.trim().is_empty() => {
+            let fake = fake.trim().to_string();
+            let note = format!(
+                "replay-server: {FAKE_BUILD_REVISION_ENV} is set: reporting build revision {fake:?} \
+                 instead of this build's {} (a test seam; unset it outside tests)",
+                env!("CT_REPLAY_REVISION")
+            );
+            log::warn!("{note}");
+            show_in_debug_console(&note);
+            if fake == "none" { None } else { Some(fake) }
+        }
+        _ => Some(env!("CT_REPLAY_REVISION").to_string()),
+    }
 }
 
 pub fn new_dap_variable(name: &str, value: &str, variables_reference: i64) -> dap_types::Variable {
@@ -381,11 +422,21 @@ pub enum DapMessage {
 #[derive(Debug, Clone)]
 pub struct DapClient {
     pub seq: i64,
+    /// The DAP thread id this client's `stopped` events name. A recording
+    /// served alone is thread [`crate::dap_handler::REPLAYED_THREAD_ID`];
+    /// one recording of a session (`session.toml`) is that thread
+    /// composed with its slot (`session_handler::compose_thread_id`), the
+    /// id `threads` lists it under, so a client follows a stop into the
+    /// recording that stopped.
+    pub stopped_thread_id: i64,
 }
 
 impl Default for DapClient {
     fn default() -> Self {
-        DapClient { seq: 1 }
+        DapClient {
+            seq: 1,
+            stopped_thread_id: i64::from(crate::dap_handler::REPLAYED_THREAD_ID),
+        }
     }
 }
 
@@ -452,9 +503,10 @@ impl DapClient {
     pub fn stopped_event(&mut self, reason: &str) -> DapResult<DapMessage> {
         let body = StoppedEventBody {
             reason: reason.to_string(),
-            // The replayed process is always DAP thread 1
-            // (`dap_handler::REPLAYED_THREAD_ID`); it is the one that stopped.
-            thread_id: Some(i64::from(crate::dap_handler::REPLAYED_THREAD_ID)),
+            // The replayed process is DAP thread 1
+            // (`dap_handler::REPLAYED_THREAD_ID`), composed with the
+            // recording's slot in a session; it is the one that stopped.
+            thread_id: Some(self.stopped_thread_id),
             all_threads_stopped: Some(true),
             hit_breakpoint_ids: Some(vec![]),
             description: None,
@@ -471,14 +523,19 @@ impl DapClient {
         }))
     }
 
+    /// The `ct/updated-flow` event. Its step values go out with their
+    /// default-valued fields elided (`ct_flow_wire`): they were most of a
+    /// large flow's bytes.
     pub fn updated_flow_event(&mut self, flow_update: task::FlowUpdate) -> DapResult<DapMessage> {
+        let mut body = serde_json::to_value(flow_update)?;
+        ct_flow_wire::elide_flow_update(&mut body);
         Ok(DapMessage::Event(Event {
             base: ProtocolMessage {
                 seq: self.next_seq(),
                 type_: "event".to_string(),
             },
             event: "ct/updated-flow".to_string(),
-            body: serde_json::to_value(flow_update)?,
+            body,
         }))
     }
 
@@ -669,7 +726,10 @@ impl DapClient {
     }
 
     pub fn with_seq(seq: i64) -> DapClient {
-        DapClient { seq }
+        DapClient {
+            seq,
+            ..DapClient::default()
+        }
     }
 }
 

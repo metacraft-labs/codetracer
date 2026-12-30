@@ -17,7 +17,8 @@
 ## what `project.nim` needed into a module both import. Everything here is a
 ## value or a pure function of integers; nothing projects, nothing draws.
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 type
   CellArea* = object
@@ -51,15 +52,18 @@ const
   MinShellHeight* = ChromeRows + 2
     ## A header, a status bar, and at least a title row plus one content row.
 
-proc bodyArea*(width, height: int): CellArea =
+proc bodyArea*(width, height: int; topRows = 0): CellArea =
   ## The multi-pane region: everything between the header and the status bar.
+  ## `topRows` are the rows of session tabs above the top bar when they no
+  ## longer fit its line (CTF-M3 4e, `top_bar.TopBarLayout.barRow`): the
+  ## body starts below them.
   ##
   ## Clamped at zero rather than allowed to go negative, because a negative
   ## height would propagate into the projection as a rectangle that contains
   ## nothing and overlaps everything. A zero-height body is a reportable
   ## condition (`project.prNoSpace`); a negative one is a bug that hides.
-  CellArea(col: 0, row: HeaderRows, width: max(0, width),
-           height: max(0, height - ChromeRows))
+  CellArea(col: 0, row: HeaderRows + max(0, topRows), width: max(0, width),
+           height: max(0, height - ChromeRows - max(0, topRows)))
 
 proc contentMinWidth(kind: PaneKind): int =
   ## The narrowest column a pane's CONTENT can be given and still say
@@ -116,6 +120,12 @@ proc terminalPaneName*(kind: PaneKind): string =
   of paneProblems: "Problems"
   of paneRequests: "Requests"
   of paneLowLevelCode: "Low Level Code"
+  of paneVerification: "Verification"
+  of paneVideoPlayer: "Video Player"
+  of panePixelHistory: "Pixel History"
+  of paneShaderDebug: "Shader Debug"
+  of paneMacroExpansion: "Macro Expansion"
+  of paneCi: "CI"
 
 proc minPaneWidth*(kind: PaneKind): int =
   ## The narrowest column a pane can be given: its content's minimum, and
@@ -129,3 +139,18 @@ proc minPaneWidth*(kind: PaneKind): int =
   ## reachable as a tab — rather than being drawn illegibly, and a drawable
   ## pane's strip always spells the tab it is on.
   max(contentMinWidth(kind), terminalPaneName(kind).len + 2)
+
+proc minContributedWidth*(id: string): int =
+  ## The narrowest column a CONTRIBUTED pane can be given. The terminal knows
+  ## nothing about what an extension draws, so the floor is a readable line
+  ## of its pushed view and, as for a built-in pane, never less than its own
+  ## bracketed tab label (the surface's name, `<plugin>/<surface>`).
+  const ContentFloor = 20
+  let surface = surfaceOf(id)
+  let name = if surface.len > 0: surface else: id
+  max(ContentFloor, name.len + 2)
+
+proc minContributedHeight*(id: string): int =
+  ## A tab strip and one row of the extension's view, as for every pane.
+  discard id
+  2

@@ -25,6 +25,7 @@
 ## No mocks: the binary, the engine and the recording are the product's.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import ../../tui/tests/fixtures/fixture_provider
 import ../../../common/replay_server_path
 import std/[json, os, osproc, streams, strtabs, strutils, tempfiles, unittest]
@@ -75,7 +76,7 @@ proc windowPlan(ops: string; subject: string; trace: var string): JsonNode =
   args.add subject
   let errFile = genTempPath("plat60-gpui-plan-", ".err")
   let p = startProcess("/bin/sh",
-    args = @["-c", "exec timeout 120 \"$0\" \"$@\" 2>" & quoteShell(errFile),
+    args = @["-c", gpuiRunScript("2>" & quoteShell(errFile)),
              bin] & args, env = env, options = {})
   let output = p.outputStream.readAll()
   let rc = p.waitForExit()
@@ -84,7 +85,7 @@ proc windowPlan(ops: string; subject: string; trace: var string): JsonNode =
   removeFile(errFile)
   removeDir(state)
   if rc != 0:
-    checkpoint("codetracer-gpui exited " & $rc & ": " & trace)
+    checkpoint("codetracer-gpui " & gpuiExitText(rc) & ": " & trace)
     raise newException(IOError, "the window plan run failed (" & ops & ")")
   parseJson(output)
 
@@ -281,7 +282,6 @@ suite "PLAT-60: the Low Level Code pane in the GPUI window":
     ck off.nodesWith("data-ct-low-level-notice").len == 1
     ck off.nodesWith(EditorCrossRefAttribute).len == 0
 
-suite "PLAT-60 GPUI suite self-check":
-  test "plat60_gpui_assertion_count_is_measured":
-    checkpoint("assertions: " & $countedAssertions)
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "plat60_gpui_assertion_count_is_measured":
+  checkpoint("assertions: " & $countedAssertions)
+  check countedAssertions == ExpectedAssertions

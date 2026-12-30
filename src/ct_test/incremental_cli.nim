@@ -1,13 +1,11 @@
 ## `ct test --incremental` — standalone trace-based incremental test selection.
 ##
-## This is milestone M18 of the Trace-Based Incremental Testing campaign: it
-## brings the runtime-dependency test-selection algorithm (spec
-## `codetracer-specs/Planned-Features/Nim-Parallel-Test-Framework.md` §16.7) into
+## It brings the runtime-dependency test-selection algorithm into
 ## CodeTracer's `ct test` WITHOUT reprobuild, on the CANONICAL engine under
 ## `incremental/` (codetracer owns the engine; reprobuild reaches it through the
 ## std-only `ct_incremental_adapter` process seam — a one-way dependency).
 ##
-## # What it does (§16.7.4 workflow)
+## # What it does
 ##
 ## Given a test program for an interpreted language (Python or Ruby) OR a native
 ## C program, on each invocation it:
@@ -51,6 +49,9 @@
 ## (non-zero exit + captured diagnostic) — never a silent skip.
 
 import std/[os, osproc, strutils, times, tables, json]
+import ../common/tool_lookup
+import recorder_location
+from process_exec import toolWord
 import results
 
 import incremental/engine
@@ -59,17 +60,17 @@ import incremental/engine
 # backend hashes against (`InstrumentedBinaryName`, `RecordedBinaryName`).
 import incremental/native_instrument
 import incremental/native_trace
-# M2 (Incremental-Test-Runner): the per-test ROOT HASH + re-decide artifact. The
+# The per-test ROOT HASH + re-decide artifact. The
 # CLI can additionally WRITE/UPDATE the per-test artifact file alongside the
 # decision, reusing the engine's extraction + hashing via `buildArtifact`.
 import incremental/root_hash
-# M4a (Incremental-Test-Runner): the CTFS-namespace-backed artifact codec. Just
-# importing it installs the namespace format as the default behind M2's codec
-# boundary (`setDefaultCodec`), so `writeArtifact`/`readArtifact` persist through
+# The CTFS-namespace-backed artifact codec. Just importing it installs the
+# namespace format as the default behind `root_hash`'s codec boundary
+# (`setDefaultCodec`), so `writeArtifact`/`readArtifact` persist through
 # the CoW B-tree namespaces. The CLI surface and decision behaviour are
 # unchanged — only the on-disk bytes.
 import incremental/ctfs_codec
-# M6b (Incremental-Test-Runner): live read-file capture for MATERIALIZED-trace
+# Live read-file capture for MATERIALIZED-trace
 # recorders (Python/Ruby/JS). Those recorders carry NO accessed-file record in
 # the trace, so the runner runs the recorded program under the shared io-mon
 # filesystem monitor and writes the captured read-file set as the SAME
@@ -135,28 +136,13 @@ const
 # ---------------------------------------------------------------------------
 
 proc workspaceRoot(): string =
-  ## The workspace dir that holds codetracer + the recorder repos as siblings.
-  ## `getAppDir()` points at `<codetracer>/src/build-debug/bin`; the workspace is
-  ## three levels up from the codetracer root. We instead derive it from the
-  ## current executable's path by walking up to the dir that CONTAINS a
-  ## `codetracer` sibling, falling back to the env override.
+  ## The folder that holds the recorder checkouts whose own dev shells record:
+  ## `CODETRACER_WORKSPACE_ROOT`, an absolute path, else the one beside the
+  ## development tree this `ct` was built in. Never the current folder: without
+  ## either the recorder is reported as not there.
   let override = getEnv("CODETRACER_WORKSPACE_ROOT")
-  if override.len > 0:
-    return override
-  # Walk up from the running binary looking for a dir whose parent holds the
-  # recorder siblings. The binary lives at <ws>/codetracer/src/build-*/bin/ct.
-  var dir = getAppDir()
-  for _ in 0 .. 8:
-    let parent = dir.parentDir
-    if parent.len == 0 or parent == dir:
-      break
-    if dirExists(parent / PythonRecorderSubpath) or
-        dirExists(parent / RubyRecorderSubpath) or
-        dirExists(parent / NativeRecorderSubpath):
-      return parent
-    dir = parent
-  # Fallback: the directory two levels above the source checkout.
-  getCurrentDir()
+  if override.len > 0: configuredFolder("CODETRACER_WORKSPACE_ROOT", override)
+  else: developmentWorkspace()
 
 proc runInRecorderShell(repo, command: string): tuple[output: string, code: int] =
   ## Run `command` inside `repo`'s Nix dev shell via `repro exec` (the
@@ -164,10 +150,11 @@ proc runInRecorderShell(repo, command: string): tuple[output: string, code: int]
   ## `repro exec` resets cwd, so the command `cd`s into the repo first. Never
   ## raises: a launch failure is reported as a non-zero code with the exception
   ## text, so callers always get a diagnostic.
-  let wrapped =
-    "repro exec " & quoteShell(repo) & " -- bash -c " &
-    quoteShell("cd " & quoteShell(repo) & " && " & command)
   try:
+    let wrapped =
+      toolWord("repro") & " exec " & quoteShell(repo) & " -- " &
+      toolWord("bash") & " -c " &
+      quoteShell("cd " & quoteShell(repo) & " && " & command)
     let (output, exitCode) = execCmdEx(wrapped)
     result = (output, exitCode)
   except CatchableError as e:
@@ -368,7 +355,12 @@ proc pythonRecorderBuilt(repo: string): bool =
 proc ensurePythonRecorderBuilt(repo: string): tuple[ok: bool, diagnostic: string] =
   if pythonRecorderBuilt(repo):
     return (true, "")
-  let (output, code) = runInRecorderShell(repo, "just venv 3.13 dev")
+  # `just venv dev` builds on the interpreter the recorder's `.python-version`
+  # declares. It no longer takes a version: `just venv 3.13 dev` passed 3.13
+  # to one `uv sync`, and `dev`'s `uv run` then rebuilt `.venv` on the
+  # declared version anyway, so this always got a 3.12 build while asking for
+  # 3.13. Another interpreter is selected with UV_PYTHON, for every uv call.
+  let (output, code) = runInRecorderShell(repo, "just venv dev")
   if code != 0 or not pythonRecorderBuilt(repo):
     return (false, "failed to build the Python recorder (exit " & $code &
       "):\n" & output)
@@ -449,7 +441,11 @@ proc recordNativeLive(program: string): RecorderOutcome =
 
   # (2) Build the clean (non-instrumented) binary the native shallow hash reads.
   let cleanBin = outDir / RecordedBinaryName
-  let cc = (let e = getEnv("CC"); if e.len > 0: e else: "cc")
+  let named = getEnv("CC")
+  let cc = if named.len == 0 or named.isBareName: findTool(if named.len > 0: named else: "cc")
+           else: configuredTool("CC", named)
+  if cc.len == 0:
+    return RecorderOutcome(kind: roGated, diagnostic: "no C compiler was found")
   let cleanCmd =
     quoteShell(cc) & " -O0 -g -fno-stack-protector " &
     "-fno-asynchronous-unwind-tables -o " & quoteShell(cleanBin) & " " &
@@ -938,7 +934,13 @@ proc runIncremental*(rawArgs: seq[string]): int =
     stderr.writeLine(usage())
     return 2
   let args = parsedRes.value
-  let res = decideIncremental(args, workspaceRoot())
+  let workspace = workspaceRoot()
+  if workspace.len == 0 and args.language != ilNative:
+    stderr.writeLine("ct test --incremental: the recorder checkouts were not " &
+      "found. Set CODETRACER_WORKSPACE_ROOT to the full path of the folder " &
+      "that holds them.")
+    return 1
+  let res = decideIncremental(args, workspace)
   case res.kind
   of irkDecided:
     echo res.report

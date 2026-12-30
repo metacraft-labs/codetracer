@@ -1,0 +1,56 @@
+  /s field
+                                             
+                                             
+   18 results from 4 providers
+   Enter opens
+                                             
+                                             
+   FILES                                 2
+  ▎fixtures/positive_field.toml
+   fixtures/negative_field.toml
+                                             
+   PROGRAM TEXT                         10
+   …ugh an asteroid field, changing the c…
+                             src/main.nr:4
+                                             
+   fn main(initial_shield: Field, shield_…
+                            src/main.nr:12
+                                             
+   …initial_shield: Field, shield_regen_p…
+                           src/shield.nr:1
+                                             
+   …initial_shield: Field, remaining_shie…
+                          src/shield.nr:22
+                                             
+   …(initial_shield:Field, remaining_shie…
+                          src/shield.nr:37
+                                             
+   regen as Field
+                          src/shield.nr:43
+                                             
+   …initial_shield: Field, remaining_shie…
+                          src/shield.nr:45
+                                             
+   result as Field
+                          src/shield.nr:47
+                                             
+   +2 more
+                                             
+   AGENT HARBOR SESSIONS                 6
+   Add a test for an asteroid field that…
+   Shield model hardening
+   Codex · completed
+                                             
+   Make calculate_damage safe for masses…
+   Shield model hardening
+   Grok · needs input
+   “Cast the masses to u64 before
+   multiplying, or keep Field arithmetic
+   and range-check the product?”
+                              More below ↓
+                                             
+                                             
+                                             
+                                             
+                                             
+                                             

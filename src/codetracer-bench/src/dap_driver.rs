@@ -210,9 +210,12 @@ impl DapSession {
         //    NOTE: the on-the-wire field is `trace_file` (snake_case)
         //    not `traceFile` — that's the codetracer convention.
         let trace_folder_str = trace_folder.to_string_lossy().to_string();
+        // The fixture is recorded on this machine (`ct record`), so the
+        // replay may read its sources where they point here.
         let launch_args = json!({
             "traceFolder": trace_folder_str,
             "trace_file": trace_file,
+            "hostSourceReads": true,
         });
         // The replay-worker binary (`ct-native-replay`, for both MCR
         // and RR) is resolved by the dap-server's own

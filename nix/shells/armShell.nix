@@ -16,7 +16,7 @@ let
 in
 with pkgs;
 mkShell {
-  # inputsFrom = [ pkgs.codetracer ]; TODO: useful for tup
+  # inputsFrom = [ pkgs.codetracer ];
 
   # TODO: Add comment explaining why this is needed
   hardeningDisable = [ "all" ];
@@ -35,6 +35,10 @@ mkShell {
 
     # general dependencies
     git
+    # examples/recordings (codetracer-example-recordings) stores its rr
+    # traces in Git LFS: without git-lfs on PATH, a checkout of the submodule
+    # and every `git status` over it fail ("git-lfs: command not found").
+    git-lfs
 
     gcc
     binutils
@@ -67,19 +71,6 @@ mkShell {
     killall
     ripgrep
     universal-ctags
-
-    # Tup builds.
-    #
-    # `fuse` (FUSE 2) used to sit here and was removed: tup links
-    # `libfuse3.so.4`, so the FUSE 2 `fusermount` it provides is never
-    # spawned. `fuse3` replaces it because libfuse's second mount attempt is
-    # `posix_spawnp("fusermount3", …)` — a bare name, so PATH is searched
-    # and this copy is used. See the long note in `ci-base.nix`: it still
-    # does not grant the mount, which needs a setuid wrapper and /dev/fuse
-    # from the system, and `scripts/require-fuse-mount-helper.sh` reports
-    # those by name.
-    tup
-    fuse3
 
     # Make alternative
     # https://github.com/casey/just
@@ -215,6 +206,12 @@ mkShell {
     export CT_LD_LIBRARY_PATH="${sqlite.out}/lib/:${pcre.out}/lib:${glib.out}/lib:${openssl.out}/lib:${gcc.cc.lib}/lib:${libzip.out}/lib";
     export CODETRACER_LD_LIBRARY_PATH="$CT_LD_LIBRARY_PATH"
 
+    # libpcre's directory, from this shell's pinned nixpkgs, for
+    # scripts/detect-siblings.sh: the codetracer-nim sibling's bin/nim
+    # dlopen()s libpcre (pcre1; Nim's std/re does not bind pcre2) and the
+    # floating `nixpkgs` registry no longer carries it.
+    export CT_PCRE_LIB_DIR="${pcre.out}/lib";
+
     export RUST_LOG=info
 
     # NODE MODULES
@@ -253,7 +250,7 @@ mkShell {
     export PLAYWRIGHT_BROWSERS_PATH=${pkgs.playwright-driver.browsers}
     export PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=true
 
-    # workaround to reuse devshell node_modules for tup build
+    # workaround to reuse devshell node_modules for the build
     # make sure it's always updated
     if [ -n "$ROOT_PATH" ]; then
       rm -rf "$ROOT_PATH/node_modules"

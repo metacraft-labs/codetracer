@@ -57,16 +57,18 @@
 ##     src/frontend/viewmodel/tests/unit/test_plugin_surfaces.nim
 
 import std/[json, options, os, sets, strutils, tables, unittest]
+import ../../../../common/assertion_tally
 
 import codetracer_embed
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import plugin_host/host
 
 import plugin_fixtures/desktop_only_plugin
 import plugin_fixtures/tool_surface_plugin
 import plugin_fixtures/throwing_view_plugin
 
-const ExpectedAssertions = 231  # PLAT-51: -2, `paneTimeline` removed from the whole-enum case; PLAT-45: +2 per each of the 5 new PaneKinds in the whole-enum case; PLAT-48: +2 each for PROBLEMS and REQUESTS; PLAT-60: +2 for LOW LEVEL CODE
+const ExpectedAssertions = 241  # Editor-Hosted-Front-Ends §E15: +2 for MACRO EXPANSION; PLAT-51: -2, `paneTimeline` removed from the whole-enum case; PLAT-45: +2 per each of the 5 new PaneKinds in the whole-enum case; PLAT-48: +2 each for PROBLEMS and REQUESTS; PLAT-60: +2 for LOW LEVEL CODE; PLAT-63: +2 for VERIFICATION
   ## Written from a run, and asserted against the tally below.
   ## `ci/lib/run-nim-test-lane.sh` READS this name: a file that declares
   ## it AND fails when its own tally disagrees is a file whose assertion
@@ -886,7 +888,5 @@ suite "PLAT-9 §7: --no-extensions produces a working debugger":
 # The counted-assertion tally (Verification-Harness-Traps §4c)
 # ---------------------------------------------------------------------------
 
-suite "PLAT-9: the counted-assertion tally":
-
-  test "the tally":
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "the tally":
+  check countedAssertions == ExpectedAssertions

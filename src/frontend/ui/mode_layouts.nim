@@ -338,6 +338,22 @@ proc rememberModeLayout*(data: Data; mode: LayoutMode) =
       cwarn "mode-layout: the live " & $mode & " layout did not round-trip; " &
         "it was not remembered"
       return
+    # `enforceMinStackWidth` writes `minSize`/`minSizeUnit` onto every live GL
+    # component item so the stack stays at least MIN_STACK_PX wide.  GL
+    # serialises those fields back via `saveLayout()`, and if they reach a
+    # stored config GL enforces them on the next load — which causes panels to
+    # overflow and disappear when the user is zoomed in (the viewport is smaller
+    # so the same absolute pixel minimums do not fit).  Strip them here, as the
+    # `stateChanged` handler in `ui/layout.nim` already does for the desktop's
+    # own save path.
+    {.emit: """
+      (function stripMinSizes(node) {
+        if (!node) return;
+        if (typeof node.minSize !== 'undefined') delete node.minSize;
+        if (typeof node.minSizeUnit !== 'undefined') delete node.minSizeUnit;
+        if (Array.isArray(node.content)) node.content.forEach(stripMinSizes);
+      })(`snapshot`);
+    """.}
     # THE REGISTER KEEPS THE LIVE LAYOUT; THE STORE KEEPS THE SANITISED ONE,
     # and the asymmetry is the desktop's, not an invention here.
     #

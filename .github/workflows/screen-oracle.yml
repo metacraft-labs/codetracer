@@ -1,0 +1,119 @@
+name: Screen oracle
+# Called from codetracer.yml (job `screen-oracle`). PLAT-39's unprivileged
+# oracle reads frames of BOTH front-ends, and frames are never committed, so
+# this job takes them in CI: the Electron frames here
+# (`just plat35-capture-electron`, the desktop from ct-build's products), the
+# GPUI windows from gpui-window-captures shard 1's `plat35-gpui-window-frames`
+# artifact (the caller `needs` that job, so the artifact is there or never
+# will be), and then runs the oracle's case floor over both. Its own job
+# because the ViewModel job already runs past its bound before its last steps.
+on:
+  workflow_call:
+    secrets:
+      ATTIC_TOKEN:
+        required: false
+      ATTIC_PULL_TOKEN:
+        required: false
+      CI_TOKEN_PROVIDER_APP_ID:
+        required: false
+      CI_TOKEN_PROVIDER_PRIVATE_KEY:
+        required: false
+
+permissions:
+  contents: read
+  id-token: write
+  actions: read
+
+jobs:
+  screen-oracle:
+    runs-on: [self-hosted, linux, x64]
+    # Unmeasured until its first green run. ~55m of provisioning on a cold
+    # garm VM (gpui-window-captures' measurement), ~10m of capture and ~60m
+    # of OCR in the case floor. Tighten from the first green run.
+    timeout-minutes: 210
+    name: Screen oracle (both front-ends' frames)
+    steps:
+      - name: Generate CI token
+        id: ci_token
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          owner: metacraft-labs
+          repositories: |
+            codetracer-native-recorder
+            codetracer-pm
+            codetracer-rr
+          permission-contents: read
+
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          submodules: recursive
+          token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
+
+      - name: Setup db-backend siblings
+        uses: ./.github/actions/setup-db-backend-siblings
+        with:
+          env-flavor: nix
+          gh-token: ${{ steps.ci_token.outputs.token }}
+          substituters: ${{ vars.ATTIC_SUBSTITUTER }}
+          trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
+          attic-cache: ${{ vars.ATTIC_CACHE }}
+
+      - name: Provision dependency siblings from repro.lock
+        uses: ./.github/actions/provision-repro-lock-siblings
+        with:
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-recorder
+            codetracer-pm
+            codetracer-rr
+          # The oracle's pixel readers (GuiAssert) and its case floor
+          # (codetracer-pm), at the test lock's pins.
+          test-siblings: GuiAssert,codetracer-pm
+
+      - name: Restore ct and the desktop bundles from the ct-build job
+        id: ct
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ct-build-products
+          path: ${{ runner.temp }}/ct-build
+
+      - name: Unpack them beside the siblings
+        run: bash ci/unpack-ct-build-products.sh "${RUNNER_TEMP}/ct-build"
+
+      - name: Build the emulator's library
+        # The products leave it out; replay-server loads it from beside itself.
+        env:
+          CODETRACER_DB_BACKEND_SKIP_DIRENV: "1"
+          CT_EMULATOR_EXTRA_NIM_PATHS: ${{ github.workspace }}/libs/nim-stew/stew:${{ github.workspace }}/libs/nim-stew:${{ github.workspace }}/libs/nim-result
+        run: nix develop .#devShells.x86_64-linux.default --command bash ci/build/emulator-library.sh
+
+      - name: The Electron frames (PLAT-35's capture)
+        # Its own Xvfb at -dpi 96; records the `calc` fixture when absent.
+        run: nix develop .#devShells.x86_64-linux.default --command just plat35-capture-electron
+
+      - name: Restore the GPUI window frames
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: plat35-gpui-window-frames
+          path: build/plat35/gpui-window
+
+      - name: The screen oracle reads both front-ends' frames
+        # PLAT-39: the Electron frames against the DOM's own models, and the
+        # GPUI windows against them, from pixels alone.
+        run: nix develop .#devShells.x86_64-linux.default --command just plat39-case-floor
+
+      - name: Upload the frames when the oracle fails
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: screen-oracle-frames
+          path: |
+            src/tests/visual/captures/electron/
+            build/plat35/gpui-window/
+          retention-days: 7

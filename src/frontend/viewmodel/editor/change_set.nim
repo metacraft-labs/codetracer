@@ -96,7 +96,7 @@
 ## selections are all mapped through this, and a silently-wrong side means a
 ## breakpoint drifts a line.
 
-import std/[algorithm, strutils]
+import std/[algorithm, macros, strutils]
 
 type
   SectionKind* = enum
@@ -201,6 +201,24 @@ func addKeep(b: var ChangeBuilder; n: int) =
   else:
     b.secs.add Section(kind: skKeep, keep: n)
 
+func appendText*(dst: var string; src: string) =
+  ## `dst.add src`, for a `src` of any length, on every backend. Stock Nim
+  ## 2.2.4 (the desktop's JavaScript build) compiles `dst.add src` to
+  ## `dst.push.apply(dst, src)`, whose argument list is every byte of `src`,
+  ## and V8 refuses one of more than about 100,000 arguments with
+  ## `RangeError: Maximum call stack size exceeded`. A change set carries
+  ## inserts of any size — a paste, or the whole other document when the
+  ## core moves between two files — so every append of an insert here goes
+  ## through this. (`plugin_host/byte_append.appendBytes` is the same rule
+  ## for the plugin wire, which the editor core may not import.)
+  when defined(js):
+    let start = dst.len
+    dst.setLen(start + src.len)
+    for i in 0 ..< src.len:
+      dst[start + i] = src[i]
+  else:
+    dst.add src
+
 func addReplace(b: var ChangeBuilder; delete: int; insert: string;
                 forceJoin = false) =
   if delete <= 0 and insert.len == 0: return
@@ -210,11 +228,11 @@ func addReplace(b: var ChangeBuilder; delete: int; insert: string;
       b.secs[last].delete += delete
       return
     if delete == 0 and b.secs[last].delete == 0:
-      b.secs[last].insert.add insert
+      b.secs[last].insert.appendText insert
       return
     if forceJoin:
       b.secs[last].delete += delete
-      b.secs[last].insert.add insert
+      b.secs[last].insert.appendText insert
       return
   elif forceJoin and b.secs.len > 0:
     raise newException(ChangeSetError,
@@ -222,9 +240,9 @@ func addReplace(b: var ChangeBuilder; delete: int; insert: string;
       "change open across an untouched run")
   b.secs.add Section(kind: skReplace, delete: delete, insert: insert)
 
-func finish(b: ChangeBuilder): ChangeSet =
-  result.sections = b.secs
-  for s in b.secs:
+func finish(b: sink ChangeBuilder): ChangeSet =
+  for i in 0 ..< b.secs.len:
+    template s: untyped = b.secs[i]   # read in place, not copied
     case s.kind
     of skKeep:
       result.oldLen += s.keep
@@ -232,6 +250,7 @@ func finish(b: ChangeBuilder): ChangeSet =
     of skReplace:
       result.oldLen += s.delete
       result.newLen += s.insert.len
+  result.sections = move b.secs
 
 # ===========================================================================
 # CONSTRUCTION AND ACCESS
@@ -356,34 +375,91 @@ proc changeSetOrdered*(docLen: int; edits: openArray[Edit]): ChangeSet
 # APPLY AND INVERT
 # ===========================================================================
 
-proc apply*(cs: ChangeSet; doc: string): string =
-  ## The new document. Raises when `doc` is not the document this change set
-  ## was built over — a change set applied to the wrong document is the defect
-  ## `length` exists to make visible (`LAW-A8`).
+when defined(js):
+  proc applySectionsJs(doc: string; cs: ChangeSet; checked: bool): string {.importjs: """
+    ((doc, cs, checked) => {
+      // One pass into an array of the new length: the kept runs and the
+      // inserts copied element by element (measured against slice + concat
+      // and slice + splice on an 8 MB document: the fastest of the three,
+      // and the only one that copies each byte once).
+      const out = new Array(cs.newLen);
+      let o = 0, pos = 0;
+      for (const s of cs.sections) {
+        if (s.kind === 0) {
+          for (let end = pos + s.keep; pos < end; pos++) out[o++] = doc[pos];
+        } else {
+          const ins = s.insert;
+          for (let i = 0; i < ins.length; i++) out[o++] = ins[i];
+          pos += s.delete;
+        }
+      }
+      return out;
+    })(#, #, #)""".}
+    ## `cs`'s sections over `doc`, in one pass
+    ## (`checked` is `refuseWrongDocument`'s answer, evaluated first):
+    ## `skKeep` is the enum's first value (0) and its run is `keep` bytes; a
+    ## replace inserts `insert` and skips `delete`.
+
+proc refuseWrongDocument(cs: ChangeSet; doc: string): bool {.discardable.} =
+  ## Raises when `doc` is not the document `cs` was built over; true otherwise.
   if doc.len != cs.oldLen:
     raise newException(ChangeSetError,
       "change set over " & $cs.oldLen & " bytes applied to a document of " &
       $doc.len)
-  result = newStringOfCap(cs.newLen)
-  var pos = 0
-  for s in cs.sections:
-    case s.kind
-    of skKeep:
-      result.add doc[pos ..< pos + s.keep]
-      pos += s.keep
-    of skReplace:
-      result.add s.insert
-      pos += s.delete
+  true
 
-proc invert*(cs: ChangeSet; doc: string): ChangeSet =
+when defined(js):
+  # `apply` is a template on the JS backend: a Nim string is an array there,
+  # and a routine copies the array it returns into its `result` — a
+  # document's worth of copying per call, on the path every keystroke takes.
+  # The engine's `slice` and `concat` build the new document
+  # (`applySectionsJs`) and the caller binds it as built. The body is the
+  # one call and nothing else (a doc comment in it would make it a statement
+  # list, which the backend copies too).
+  template apply*(cs: ChangeSet; doc: string): string =
+    applySectionsJs(doc, cs, refuseWrongDocument(cs, doc))
+else:
+  proc apply*(cs: ChangeSet; doc: string): string =
+    ## The new document. Raises when `doc` is not the document this change set
+    ## was built over — a change set applied to the wrong document is the defect
+    ## `length` exists to make visible (`LAW-A8`).
+    refuseWrongDocument(cs, doc)
+    # One allocation and one block copy per section. `result.add doc[a ..< b]`
+    # built each kept run as a temporary string first and copied it twice,
+    # and a keystroke's kept runs are the whole document. Uninitialised:
+    # every byte is written below, and zero-filling first was a second pass
+    # over the new document.
+    result = newStringUninit(cs.newLen)
+    var pos = 0
+    var at = 0
+    for s in cs.sections:
+      case s.kind
+      of skKeep:
+        if s.keep > 0:
+          copyMem(addr result[at], unsafeAddr doc[pos], s.keep)
+        at += s.keep
+        pos += s.keep
+      of skReplace:
+        if s.insert.len > 0:
+          copyMem(addr result[at], unsafeAddr s.insert[0], s.insert.len)
+        at += s.insert.len
+        pos += s.delete
+
+template docLenOf*(s: string): int = s.len
+  ## The byte length of a document `invert` reads (PLAT-94: a rope too).
+template docSliceOf*(s: string; a, b: int): string = s[a ..< b]
+  ## Bytes `a ..< b` of a document `invert` reads.
+
+proc invert*[T](cs: ChangeSet; doc: T): ChangeSet =
   ## The change set that undoes `cs`, against the document it applied to.
   ## `invert(A, d).apply(A.apply(d)) == d` is `LAW-A4`, and the killer named
   ## for it is recording the INSERTED text's length where the DELETED text
   ## belongs — which is why this reads `doc` at all.
-  if doc.len != cs.oldLen:
+  mixin docLenOf, docSliceOf
+  if docLenOf(doc) != cs.oldLen:
     raise newException(ChangeSetError,
       "invert: change set over " & $cs.oldLen &
-      " bytes inverted against a document of " & $doc.len)
+      " bytes inverted against a document of " & $docLenOf(doc))
   var b = ChangeBuilder()
   var pos = 0
   for s in cs.sections:
@@ -392,7 +468,7 @@ proc invert*(cs: ChangeSet; doc: string): ChangeSet =
       b.addKeep(s.keep)
       pos += s.keep
     of skReplace:
-      b.addReplace(s.insert.len, doc[pos ..< pos + s.delete])
+      b.addReplace(s.insert.len, docSliceOf(doc, pos, pos + s.delete))
       pos += s.delete
   b.finish()
 
@@ -426,7 +502,7 @@ iterator changedRanges*(cs: ChangeSet; individual = false): ChangedRange =
       while true:
         endA += cs.sections[i].delete
         endB += cs.sections[i].insert.len
-        text.add cs.sections[i].insert
+        text.appendText cs.sections[i].insert
         inc i
         if individual or i >= cs.sections.len or cs.sections[i].kind == skKeep:
           break
@@ -535,17 +611,33 @@ func mapPosOr*(cs: ChangeSet; pos: int; side: Side): int =
 # THE SECTION ITERATOR — shared by `compose` and `mapOver`
 # ===========================================================================
 
+when defined(js):
+  # A JavaScript object is a reference already, and `unsafeAddr` of a
+  # parameter is not one: the iterator holds the parameter's object itself,
+  # taken through an import so it is not copied into the field.
+  type SetView = ChangeSet
+  func viewOf(cs: ChangeSet): SetView {.importjs: "#".}
+  template walkedSet(v: SetView): ChangeSet = v
+else:
+  type SetView = ptr ChangeSet
+  template viewOf(cs: ChangeSet): SetView = unsafeAddr cs
+  template walkedSet(v: SetView): ChangeSet = v[]
+
 type SectionIter = object
-  cs: ChangeSet
+  cs: SetView
+    ## The set walked, not a copy of it: a copy of its sections per
+    ## iterator made `rebase` and `compose` copy every section of a set on
+    ## every call (on JavaScript, 70 of the 84 seconds of typing at 1,000
+    ## cursors). The iterator never outlives the call that made it.
   idx: int      ## the CURRENT section, or `sections.len` when exhausted
   len: int      ## old-document bytes left in the current section
   ins: int      ## -2 exhausted, -1 a keep, >= 0 insert bytes left
   off: int      ## how far into the current section this iterator has walked
 
 func advance(it: var SectionIter) =
-  if it.idx + 1 < it.cs.sections.len:
+  if it.idx + 1 < walkedSet(it.cs).sections.len:
     inc it.idx
-    let s = it.cs.sections[it.idx]
+    template s: untyped = walkedSet(it.cs).sections[it.idx]   # read in place
     case s.kind
     of skKeep:
       it.len = s.keep
@@ -554,14 +646,45 @@ func advance(it: var SectionIter) =
       it.len = s.delete
       it.ins = s.insert.len
   else:
-    it.idx = it.cs.sections.len
+    it.idx = walkedSet(it.cs).sections.len
     it.len = 0
     it.ins = -2
   it.off = 0
 
-func initSectionIter(cs: ChangeSet): SectionIter =
-  result = SectionIter(cs: cs, idx: -1)
-  result.advance()
+macro viewOfParam(cs: typed): untyped =
+  ## The iterator's pointer, refused at COMPILE time unless `cs` is the
+  ## calling routine's own parameter. A parameter cannot be reassigned,
+  ## moved or freed while its routine runs, and an iterator is a local of
+  ## that routine, so the set it points at outlives every use of it. A
+  ## local `var`, a field or an expression could change under the walk, and
+  ## does not compile here.
+  if cs.kind != nnkSym or cs.symKind != nskParam:
+    error("a SectionIter walks its routine's own ChangeSet parameter " &
+          "(which cannot change while it is walked), not " & cs.repr, cs)
+  result = quote do: viewOf(`cs`)
+
+template initSectionIter(walked: ChangeSet): SectionIter =
+  var iter = SectionIter(cs: viewOfParam(walked), idx: -1)
+  iter.advance()
+  iter
+
+proc sectionIterGuardHolds(p: ChangeSet) {.used.} =
+  ## THE GUARD'S OWN TEST, checked by every compile of this module: an
+  ## iterator over a parameter compiles, and one over a local, a field or
+  ## an expression does not. A change that loosens `viewOfParam` stops this
+  ## module from compiling, naming the case it let through.
+  var local = p
+  let holder = (s: p)
+  when not compiles(initSectionIter(p)):
+    {.error: "SectionIter guard: a ChangeSet parameter must be walkable".}
+  when compiles(initSectionIter(local)):
+    {.error: "SectionIter guard: it accepts a local variable".}
+  when compiles(initSectionIter(holder.s)):
+    {.error: "SectionIter guard: it accepts a field".}
+  when compiles(initSectionIter(identityChangeSet(1))):
+    {.error: "SectionIter guard: it accepts an expression".}
+  discard local
+  discard holder
 
 func done(it: SectionIter): bool = it.ins == -2
 
@@ -570,8 +693,8 @@ func newExtent(it: SectionIter): int =
   if it.ins < 0: it.len else: it.ins
 
 func text(it: SectionIter): string =
-  if it.idx < it.cs.sections.len and it.cs.sections[it.idx].kind == skReplace:
-    it.cs.sections[it.idx].insert
+  if it.idx < walkedSet(it.cs).sections.len and walkedSet(it.cs).sections[it.idx].kind == skReplace:
+    walkedSet(it.cs).sections[it.idx].insert
   else:
     ""
 

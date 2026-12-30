@@ -1,0 +1,106 @@
+name: Provide the visual replay tools
+description: >
+  The one way a job gets ct_gfx_player, ct-native-replay (with a test
+  licence) and ct-mcr: built here by ci/test/visual-replay-tools.sh. The
+  variables that name them (CODETRACER_CT_GFX_PLAYER_CMD and the others
+  visual-replay-tools.sh writes) are exported to the rest of the job, with
+  CT_VISUAL_REPLAY_TOOLS_PREBUILT=1, so a later step of the same job that runs
+  visual-replay-tools.sh reuses the build. The build needs four sibling
+  checkouts (codetracer-native-backend with its submodules,
+  codetracer-native-recorder, codetracer-visual-replay,
+  codetracer-snapshot-codecs) and the default dev shell; the action clones
+  whichever of them is missing or at another revision, at flake.lock's and
+  ci/toolchain.pin's pins, when it is given app-id and private-key.
+inputs:
+  app-id:
+    description: >
+      The GitHub App id (the CI_TOKEN_PROVIDER_APP_ID secret). With
+      private-key, it mints the token the build fetches with, and clones the
+      private siblings the tools are built from when the job has not. Without them a
+      job that lacks those siblings fails, naming them.
+    required: false
+    default: ""
+  private-key:
+    description: The GitHub App private key (the CI_TOKEN_PROVIDER_PRIVATE_KEY secret).
+    required: false
+    default: ""
+  repositories:
+    description: >
+      The metacraft-labs repositories the minted token may read, as
+      refresh-github-token takes them. The token replaces the job's, so name
+      every private repository the job's later steps read too.
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: Which siblings must be cloned to build the tools
+      # Not when an earlier step of this job already provided the tools.
+      id: siblings
+      shell: bash
+      env:
+        CAN_CLONE: ${{ inputs.app-id != '' && inputs.private-key != '' }}
+      run: |
+        set -euo pipefail
+        if [ -n "${CT_VISUAL_REPLAY_TOOLS_PREBUILT:-}" ]; then
+          { echo "clone=false"; echo "mint=false"; } >>"$GITHUB_OUTPUT"
+          exit 0
+        fi
+        echo "mint=${CAN_CLONE}" >>"$GITHUB_OUTPUT"
+        flake_rev() { jq -er --arg r "$1" '[.nodes[] | .locked? | select(.owner? == "metacraft-labs" and .repo? == $r) | .rev] | unique | if length == 1 then .[0] else error("\($r): \(length) revisions in flake.lock") end' flake.lock; }
+        declare -A pin=(
+          [codetracer-native-backend]="$(flake_rev codetracer-native-backend)"
+          [codetracer-native-recorder]="$(flake_rev codetracer-native-recorder)"
+          [codetracer-visual-replay]="$(flake_rev codetracer-visual-replay)"
+          [codetracer-snapshot-codecs]="$(sed -n 's/^PRIVATE_SIBLING_CODETRACER_SNAPSHOT_CODECS=\([0-9a-f]\{40\}\)$/\1/p' ci/toolchain.pin)"
+        )
+        need=""
+        list=""
+        for r in codetracer-native-backend codetracer-native-recorder codetracer-visual-replay codetracer-snapshot-codecs; do
+          [ -n "${pin[$r]}" ] || { echo "::error::no pin for ${r}"; exit 1; }
+          # A reused runner can hold the sibling at another revision.
+          if [ -e "../${r}/.git" ] && [ "$(git -C "../${r}" rev-parse HEAD)" = "${pin[$r]}" ]; then
+            continue
+          fi
+          need="${need} ${r}"
+          list="${list} ${r}=${pin[$r]}"
+        done
+        echo "need=${need}" | tee -a "$GITHUB_OUTPUT"
+        echo "list=${list# }" | tee -a "$GITHUB_OUTPUT"
+        if [ -z "${need}" ]; then
+          echo "clone=false" >>"$GITHUB_OUTPUT"
+        elif [ "${CAN_CLONE}" = true ]; then
+          echo "clone=true" >>"$GITHUB_OUTPUT"
+        else
+          echo "::error::the visual replay tools must be built here and these siblings are not checked out at their pins:${need}; pass app-id and private-key to provide-visual-replay-tools so it can clone them"
+          exit 1
+        fi
+
+    - name: Mint a token for the sibling clones and the build
+      # The build fetches codetracer-native-backend's private submodules and
+      # cargo dependency with the job's git credential.
+      if: ${{ steps.siblings.outputs.mint == 'true' }}
+      id: clone_token
+      uses: ./.github/actions/refresh-github-token
+      with:
+        app-id: ${{ inputs.app-id }}
+        private-key: ${{ inputs.private-key }}
+        repositories: ${{ inputs.repositories }}
+
+    - name: Clone the siblings the tools are built from
+      # Through clone-siblings, the one approved way a composite action
+      # provisions siblings (ci/test/sibling-provisioning-test.sh), at the
+      # pins the step above read.
+      if: ${{ steps.siblings.outputs.clone == 'true' }}
+      uses: metacraft-labs/metacraft-github-actions/clone-siblings@dev
+      with:
+        gh-token: ${{ steps.clone_token.outputs.token }}
+        siblings: ${{ steps.siblings.outputs.list }}
+
+    - name: Provide the tools, and export what names them
+      shell: bash
+      run: |
+        nix develop .#devShells.x86_64-linux.default --command bash ci/test/visual-replay-tools.sh "$RUNNER_TEMP/visual-replay.env"
+        # shellcheck disable=SC1091
+        ( . "$RUNNER_TEMP/visual-replay.env"; env | grep -E '^(CODETRACER_|CT_)' ) >> "$GITHUB_ENV"
+        echo "CT_VISUAL_REPLAY_TOOLS_PREBUILT=1" >> "$GITHUB_ENV"

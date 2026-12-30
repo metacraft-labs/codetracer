@@ -2,7 +2,7 @@
 
 import std/[algorithm, options, strutils]
 
-import isonim/core/[async_compat, computation, graph, owner, signals]
+import isonim/core/[async_compat, clock, computation, graph, owner, signals]
 import isonim/viewmodel
 
 import ../store/replay_data_store
@@ -34,10 +34,22 @@ type
     count*: int             ## Number of valid samples (<= FrameFetchWindowSize).
     nextSlot*: int          ## Write cursor; wraps modulo window size.
 
+  FramePicture* = object
+    ## The shown frame's pixels, for a front-end that draws them itself (the
+    ## terminal's cell tiers, the GPUI window): RGBA8888, `width * height *
+    ## 4` bytes, `width` x `height` being the IMAGE's size (the framebuffer
+    ## scaled to fit the size asked for). `frame` is the frame it shows.
+    width*, height*: int
+    pixels*: string
+    frame*: int
+
   FrameViewerVM* = ref object of ViewModel
     client*: VisualReplayClient
     store*: ReplayDataStore
     reactiveOwner: OwnerBase
+    clock: ClockBase
+      ## The clock fetch latencies are measured on: the real monotonic clock
+      ## in production, a `TestClock` in tests (`createFrameViewerVM`).
     frameRequestSerial: int
     drawCallsFrame: int
       ## The frame whose draw calls `drawCalls` holds; -1 for none. A frame
@@ -83,6 +95,21 @@ type
     ##
     ## Consumed by VideoPlayerVM to drive the M5 buffering detection.
     medianFetchMs*: Signal[int]
+    picture*: Signal[FramePicture]
+      ## The last frame's pixels, KEPT while the next one loads (unlike
+      ## `frameImageSrc`, which a load clears): a scrub shows the frame it
+      ## left until the one it asked for lands. Empty pixels when the client
+      ## sends images rather than pixels (the desktop's).
+    shownDraw*: Signal[int]
+      ## The draw call the shown image is the framebuffer after, counted
+      ## over the whole recording; -1 when the player did not say.
+    frameDrawStart*: Signal[int]
+    frameDrawCount*: Signal[int]
+      ## The shown frame's draw calls: the first one's whole-recording index
+      ## and how many (0 when the player did not say). The nested draw-call
+      ## scrubber's range.
+    drawInFrame*: Signal[int]
+      ## Which of them is shown, counted within the frame; -1 when unknown.
 
 # ---------------------------------------------------------------------------
 # Pure ring-buffer helpers (no signals, no I/O) — unit-tested directly.
@@ -127,29 +154,27 @@ proc resetFetchRing*(ring: var FrameFetchRing) =
     ring.samples[i] = 0
 
 # ---------------------------------------------------------------------------
-# Cross-platform monotonic millisecond clock for fetch-latency timing.
+# Fetch-latency timing, on the clock the ViewModel was given.
 # ---------------------------------------------------------------------------
-#
-# JS uses ``performance.now()`` (monotonic, sub-millisecond resolution).
-# Native uses ``epochTime() * 1000`` from std/times — adequate for tests
-# and the desktop-Nim CLI path.  Both are exposed as plain floats so the
-# (now - start) subtraction in onSuccess closures stays trivial.
 
-when defined(js):
-  proc nowMs*(): float {.importjs: "performance.now()".}
-else:
-  import std/times
-  proc nowMs*(): float =
-    epochTime() * 1000.0
+proc nowMs*(): float {.deprecated:
+    "time is read from the clock passed to createFrameViewerVM".} =
+  ## The real monotonic clock in milliseconds (`performance.now()` on JS).
+  ## Kept for callers of the earlier export; the ViewModel itself reads
+  ## the clock it was constructed with.
+  newRealClock().now()
+
+proc nowMs(vm: FrameViewerVM): float =
+  vm.clock.now()
 
 proc recordFetchLatency(vm: FrameViewerVM; startMs: float) =
   ## Wrap the ring-buffer write + signal update so all three frame
   ## fetchers share the same accounting.  ``startMs`` is captured before
-  ## the request is issued; we subtract from ``nowMs()`` once the async
+  ## the request is issued; we subtract from ``vm.nowMs()`` once the async
   ## callback fires (success or failure path — both feed the median so a
   ## slow error response still triggers degradation rather than
   ## hiding the network problem).
-  let elapsed = int(nowMs() - startMs)
+  let elapsed = int(vm.nowMs() - startMs)
   vm.fetchRing.recordFetchSample(elapsed)
   vm.medianFetchMs.val = medianFetchMsFromRing(vm.fetchRing)
 
@@ -168,6 +193,23 @@ proc setFrame(vm: FrameViewerVM; frame: VisualReplayFrame) =
     vm.currentGeid.val = frame.geid
   if frame.frame.isSome:
     vm.currentFrame.val = frame.frame.get
+  if frame.pixels.len > 0 and
+     frame.pixels.len == frame.width * frame.height * 4:
+    vm.picture.val = FramePicture(width: frame.width, height: frame.height,
+                                  pixels: frame.pixels,
+                                  frame: vm.currentFrame.val)
+  vm.shownDraw.val = frame.drawIndex
+  if frame.frameDrawCount > 0 and frame.frameDrawStart >= 0:
+    vm.frameDrawStart.val = frame.frameDrawStart
+    vm.frameDrawCount.val = frame.frameDrawCount
+    vm.drawInFrame.val =
+      if frame.drawIndex >= frame.frameDrawStart:
+        frame.drawIndex - frame.frameDrawStart
+      else: -1
+  else:
+    vm.frameDrawStart.val = -1
+    vm.frameDrawCount.val = 0
+    vm.drawInFrame.val = -1
 
 proc failFrame(vm: FrameViewerVM; message: string) =
   vm.loading.val = false
@@ -210,7 +252,7 @@ proc loadDrawCalls*(vm: FrameViewerVM) =
 proc loadFrameForGeid*(vm: FrameViewerVM; geid: uint64) =
   vm.reloadShown = proc() = vm.loadFrameForGeid(geid)
   let serial = vm.beginFrameLoad()
-  let startMs = nowMs()
+  let startMs = vm.nowMs()
   vm.currentGeid.val = some(geid)
   let fut = vm.client.getFrameByGeid(geid)
   async_compat.onComplete(fut,
@@ -239,8 +281,17 @@ proc loadFrameByIndex*(vm: FrameViewerVM; frame: int) =
     vm.currentFrame.val = nextFrame
     return
   vm.frameInFlight = true
-  let serial = vm.beginFrameLoad()
-  let startMs = nowMs()
+  # Keep the previously displayed frame visible during interactive scrubbing so
+  # continuous Coarse/Fine drags update smoothly without blanking to "Loading frame...".
+  let hasShownFrame = vm.frameImageSrc.val.len > 0
+  let serial =
+    if hasShownFrame:
+      inc vm.frameRequestSerial
+      vm.error.val = ""
+      vm.frameRequestSerial
+    else:
+      vm.beginFrameLoad()
+  let startMs = vm.nowMs()
   vm.currentFrame.val = nextFrame
   vm.currentGeid.val = none(uint64)
   let fut = vm.client.getFrameByFrame(nextFrame)
@@ -258,16 +309,60 @@ proc loadFrameByIndex*(vm: FrameViewerVM; frame: int) =
   async_compat.onComplete(fut,
     onSuccess = proc(frameData: VisualReplayFrame) =
       vm.recordFetchLatency(startMs)
-      if vm.landed() or not vm.isCurrentFrameRequest(serial):
+      if not vm.isCurrentFrameRequest(serial):
+        discard vm.landed()
         return
       vm.setFrame(frameData)
       vm.loading.val = false
-      vm.loadDrawCalls(),
+      if not vm.landed():
+        vm.loadDrawCalls(),
     onError = proc(message: string) =
       vm.recordFetchLatency(startMs)
       if vm.landed():
         return
       if vm.isCurrentFrameRequest(serial):
+        vm.failFrame(message))
+
+proc reloadCurrentFrame*(vm: FrameViewerVM) =
+  ## Re-fetch the currently displayed frame and its draw-call list from the
+  ## visual replay player (e.g. after a live `reprobuild` hot reload updated
+  ## the target IsoNim app's rendered view).
+  if vm.isNil:
+    return
+  vm.drawCallsFrame = -1
+  vm.loadFrameByIndex(vm.currentFrame.val)
+
+proc loadLivePreviewFrame*(vm: FrameViewerVM; frame: int;
+                           shouldApply: proc(): bool = nil) =
+  ## Flicker-free live recreator preview fetch: requests `frame` without
+  ## blanking `frameImageSrc` or flashing the loading overlay, and only applies
+  ## the landed frame if `shouldApply` still returns true (i.e. the user has not
+  ## scrubbed off the LIVE edge into History mode while the request was in flight).
+  if vm.isNil or vm.frameInFlight:
+    return
+  let nextFrame = max(frame, 0)
+  vm.frameInFlight = true
+  inc vm.frameRequestSerial
+  let serial = vm.frameRequestSerial
+  let startMs = vm.nowMs()
+  let fut = vm.client.getFrameByFrame(nextFrame)
+  async_compat.onComplete(fut,
+    onSuccess = proc(frameData: VisualReplayFrame) =
+      vm.frameInFlight = false
+      vm.recordFetchLatency(startMs)
+      if not vm.isCurrentFrameRequest(serial):
+        return
+      if not shouldApply.isNil and not shouldApply():
+        return
+      vm.error.val = ""
+      vm.setFrame(frameData)
+      vm.loading.val = false,
+    onError = proc(message: string) =
+      vm.frameInFlight = false
+      vm.recordFetchLatency(startMs)
+      if not shouldApply.isNil and not shouldApply():
+        return
+      if vm.isCurrentFrameRequest(serial) and vm.frameImageSrc.val.len == 0:
         vm.failFrame(message))
 
 proc loadFrameForDraw*(vm: FrameViewerVM; draw: int;
@@ -276,7 +371,7 @@ proc loadFrameForDraw*(vm: FrameViewerVM; draw: int;
   let nextDraw = max(draw, 0)
   vm.reloadShown = proc() = vm.loadFrameForDraw(nextDraw)
   let serial = vm.beginFrameLoad()
-  let startMs = nowMs()
+  let startMs = vm.nowMs()
   vm.selectedDrawCall.val = some(nextDraw)
   if sourceGeid.isSome:
     vm.lastStoreGeid = sourceGeid
@@ -296,6 +391,36 @@ proc loadFrameForDraw*(vm: FrameViewerVM; draw: int;
           vm.lastStoreGeid = targetGeid
           vm.store.requestSeekToGeid(targetGeid.get)
       vm.loadDrawCalls(),
+    onError = proc(message: string) =
+      vm.recordFetchLatency(startMs)
+      if vm.isCurrentFrameRequest(serial):
+        vm.failFrame(message))
+
+proc loadDrawInFrame*(vm: FrameViewerVM; draw: int; frame = -1) =
+  ## Show the framebuffer after draw call `draw` OF THE FRAME SHOWN, counted
+  ## within that frame — the nested draw-call scrubber (CodeTracer-TUI-
+  ## Graphics.md §4: "a second axis, … a nested scrubber INSIDE this pane").
+  ## Clamped to the frame's draw calls when the player said how many there
+  ## are. `frame` names another frame (the draw step's roll into the next
+  ## one); its draw calls are then not known yet and `draw` is not clamped.
+  let other = frame >= 0 and frame != vm.currentFrame.val
+  let target = if frame >= 0: frame else: vm.currentFrame.val
+  let count = if other: 0 else: vm.frameDrawCount.val
+  let k = if count > 0: max(0, min(draw, count - 1)) else: max(0, draw)
+  let start = if other: -1 else: vm.frameDrawStart.val
+  vm.reloadShown = proc() = vm.loadDrawInFrame(k, target)
+  let serial = vm.beginFrameLoad()
+  let startMs = vm.nowMs()
+  if not other:
+    vm.drawInFrame.val = k
+  let fut = vm.client.getFrameInFrame(target, k, start)
+  async_compat.onComplete(fut,
+    onSuccess = proc(frameData: VisualReplayFrame) =
+      vm.recordFetchLatency(startMs)
+      if not vm.isCurrentFrameRequest(serial):
+        return
+      vm.setFrame(frameData)
+      vm.loading.val = false,
     onError = proc(message: string) =
       vm.recordFetchLatency(startMs)
       if vm.isCurrentFrameRequest(serial):
@@ -410,10 +535,16 @@ proc bindReplayStore*(vm: FrameViewerVM; store: ReplayDataStore) =
     runWithOwner(vm.reactiveOwner, attachEffect)
 
 proc createFrameViewerVM*(client: VisualReplayClient;
-                          store: ReplayDataStore = nil): FrameViewerVM =
+                          store: ReplayDataStore = nil;
+                          clock: ClockBase = nil): FrameViewerVM =
+  ## `clock` times the frame fetches (`medianFetchMs`). nil is the real
+  ## monotonic clock, which production uses; a test passes a `TestClock`
+  ## and advances it to make the latencies exact.
+  let fetchClock = if clock.isNil: ClockBase(newRealClock()) else: clock
   withViewModel proc(dispose: proc()): FrameViewerVM =
     let vm = FrameViewerVM(
       client: client,
+      clock: fetchClock,
       drawCallsFrame: -1,
       reactiveOwner: getOwner(),
       visualReplayAvailable: createSignal(false),
@@ -431,6 +562,11 @@ proc createFrameViewerVM*(client: VisualReplayClient;
       selectedDrawCall: createSignal(none(int)),
       medianFetchMs: createSignal(-1),
       clearFrames: createSignal(newSeq[int]()),
+      picture: createSignal(FramePicture(frame: -1)),
+      shownDraw: createSignal(-1),
+      frameDrawStart: createSignal(-1),
+      frameDrawCount: createSignal(0),
+      drawInFrame: createSignal(-1),
       disposeProc: dispose,
     )
     vm.bindReplayStore(store)

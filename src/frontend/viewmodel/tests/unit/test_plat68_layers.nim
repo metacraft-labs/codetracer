@@ -21,6 +21,7 @@
 ## suites, not here.
 
 import std/[algorithm, random, sequtils, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../editing_core
 import ../../keymap/keymap_router
@@ -30,7 +31,8 @@ import ../../keymap/operation_catalogue
 import ../../keymap/binding_sets
 import ../../keymap/user_keymap
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 # ---------------------------------------------------------------------------
 # KL-2 beyond the editor: a base covers every catalogued operation of every
@@ -325,7 +327,7 @@ suite "CUA in Debug mode: the desktop's F-keys and the letters (OQ-1)":
     var r = initKeymapRouter(bkCua, Linux)
     ck r.press(debugFacts(), EditorPath, "Shift+Right").op == "extend-char-right"
     ck r.press(debugFacts(), EditorPath, "Ctrl+Shift+Right").op ==
-      "extend-group-right"
+      "extend-word-end-right"
     ck r.press(debugFacts(), EditorPath, "Shift+End").op == "extend-line-end"
     ck r.press(debugFacts(), EditorPath, "Shift+PageDown").op ==
       "extend-page-down"
@@ -520,6 +522,21 @@ suite "KL-11: VS Code's precedence, through input":
     ck r.press(debugFacts(), EditorPath, "Ctrl+Alt+o").op == "debugger.step-over"
     ck bindingSetIndex("stepping:none") >= 0
 
+  test "a user editor row takes Alt+E from the base's global focus row":
+    # CUA's Alt+E focuses the event log (a GLOBAL row). A user's `alt+e` for
+    # an EDITOR operation wins wherever the editor is on the path: the user
+    # pass comes before the base pass (§5.1). The macro expansion issue
+    # (codetracer-pm 2026-11-15) binds Toggle Macro Expansion to Alt+E this
+    # way.
+    let uk = parseUserKeymap("""[{"key": "alt+e", "command": "editor.toggle-macro-expansion"}]""")
+    for delivery in [Linux, Gpui, KeyDelivery(frontEnd: feDesktop, platform: pkLinux,
+                                              keyProtocol: kpNative)]:
+      var r = initKeymapRouter(bkCua, delivery, user = uk)
+      checkpoint($delivery.frontEnd)
+      check r.press(debugFacts(), EditorPath, "Alt+e").op == "editor.toggle-macro-expansion"
+      # Outside the editor the user row does not apply, and the base's does.
+      check r.press(debugFacts(), CallTracePath, "Alt+e").op == "layout.focus-pane(event-log)"
+
 suite "the web studio's Run and Export (CUA-Keymap.md §3.7)":
   test "Ctrl+Enter runs and Ctrl+Shift+E exports on the web; VS Code's rows elsewhere":
     const
@@ -558,6 +575,6 @@ suite "the modal bases: derived layers (§5.5)":
     f.editor.mode = emInsert
     ck v.press(f, EditorPath, "j").op == "char:j"
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     check countedAssertions == ExpectedAssertions

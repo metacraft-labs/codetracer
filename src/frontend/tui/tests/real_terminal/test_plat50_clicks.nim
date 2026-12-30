@@ -24,6 +24,7 @@
 
 import std/[base64, monotimes, os, osproc, strutils, tempfiles, times, unicode,
             unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 import nim_libvterm
@@ -32,11 +33,13 @@ import ../fixtures/fixture_provider
 import ./lifecycle_support
 import ../../app/theme/colour_math
 from viewmodels/product_mode import editorTabLabel
+import ./screen_tick
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 118
-  ## Two checks cover Top in the tab and dock-label menus.
+const ExpectedAssertions = 122
+  ## Two checks cover Top in the tab and dock-label menus; three more the
+  ## call menu's spec entries (D-117).
   ## K19: 108 -> 116 — a Files node opens the Files pane's menu (its four
   ## rows, the reason on three, a disabled entry inert, Edit opening the
   ## file) where the case asserted no menu (6).
@@ -58,7 +61,6 @@ const
   RightButton = 2
   MiddleButton = 1
   CtrlLeft = 16
-  AltLeft = 8
   CtrlAltLeft = 24
 
 type Snapshot = seq[seq[Cell]]
@@ -202,28 +204,27 @@ proc fgHex(c: Cell): string =
   if c.fg.kind == ckRgb: hexOf((c.fg.r.int, c.fg.g.int, c.fg.b.int)) else: ""
 
 proc tickOf(line: string): int =
-  ## The header's `tick: N`.
-  let at = line.find("tick: ")
-  if at < 0: return -1
-  var i = at + 6
-  var n = ""
-  while i < line.len and line[i].isDigit:
-    n.add line[i]
-    inc i
-  if n.len == 0: -1 else: parseInt(n)
+  ## The status row's tick: its location's (`…:<line>#<ticks>`), else the
+  ## move's note's (`screen_tick.statusTick`).
+  statusTick(line)
 
 proc waitTick(sess: var TuiTestSession; changedFrom: int;
               timeoutMs = 20000): int =
   let deadline = getMonoTime() + initDuration(milliseconds = timeoutMs)
-  result = sess.rowText(0).tickOf
+  result = sess.rowText(Rows - 1).tickOf
   while getMonoTime() < deadline and result == changedFrom:
     sleep(80)
-    result = sess.rowText(0).tickOf
+    result = sess.rowText(Rows - 1).tickOf
+
+proc waitAtTick(sess: var TuiTestSession; tick: int; timeoutMs = 20000) =
+  ## Until the status line's location says the debugger is at `tick`.
+  let deadline = getMonoTime() + initDuration(milliseconds = timeoutMs)
+  while getMonoTime() < deadline and sess.rowText(Rows - 1).tickOf != tick:
+    sleep(80)
 
 proc editorRowOfLine(s: Snapshot; line: int): (int, int) =
-  ## The screen row the editor draws source line `line` on, and the column
-  ## of its number — the gutter's line-number field, right of the Files
-  ## pane's divider.
+  ## The screen row the editor draws source line `line` on, and the column of
+  ## its glyph cell, right of the Files pane's divider (Editor-Pane.md MC.5).
   let needle = " " & $line & " "
   for r in 2 ..< Rows - 1:
     let t = s.text(r)
@@ -231,7 +232,7 @@ proc editorRowOfLine(s: Snapshot; line: int): (int, int) =
     if bar < 0: continue
     let c = t.cellFind(needle, t.runeOffset(bar))
     if c >= 0 and c < bar + 8:
-      return (r, c + 1)
+      return (r, bar + 1)
   (-1, -1)
 
 proc pointerLine(s: Snapshot): int =
@@ -324,7 +325,7 @@ suite "PLAT-50 on a real terminal: the editor (K10-K13)":
     ck r31 > 1
     sess.press(r31, c31)
     discard sess.waitFor("● 31")
-    let t0 = sess.rowText(0).tickOf
+    let t0 = sess.rowText(Rows - 1).tickOf
     sess.send("c")
     let t1 = sess.waitTick(t0)
     ck t1 > t0
@@ -352,7 +353,7 @@ suite "PLAT-50 on a real terminal: the editor (K10-K13)":
       sleep(80)
     ck sess.snap().pointerLine == 31
     ck sess.rowText(StatusRow).contains("main.py:31")
-    ck sess.rowText(0).tickOf > 0
+    ck sess.rowText(Rows - 1).tickOf > 0
     let (r36, c36) = sess.snap().editorRowOfLine(36)
     ck r36 > 1
     sess.press(r36, c36 + 12, MiddleButton)
@@ -377,11 +378,11 @@ suite "PLAT-50 on a real terminal: the editor (K10-K13)":
     for label in ["Find", "Jump to line", "Run to Cursor",
                   "Jump backward to line", "Jump to call",
                   "Jump forward to call", "Jump backward to call",
-                  "Add breakpoint", "Add tracepoint"]:
+                  "Add breakpoint", "Add Inline Breakpoint", "Add tracepoint"]:
       order.add s.findRow(label, fromCol = cc - 4)[0]
     ck rcopy >= 0
     ck order == @[rcopy + 1, rcopy + 2, rcopy + 3, rcopy + 4, rcopy + 5,
-                  rcopy + 6, rcopy + 7, rcopy + 8, rcopy + 9]
+                  rcopy + 6, rcopy + 7, rcopy + 8, rcopy + 9, rcopy + 10]
     ck rc == rcopy + 3
     # Every entry is enabled, as on the desktop: none drawn in the
     # disabled (italic) tier.
@@ -411,14 +412,15 @@ suite "PLAT-50 on a real terminal: the editor (K10-K13)":
     let (rd, cd) = sess.waitFor("Disable breakpoint")
     let s = sess.snap()
     ck s.findRow("Delete breakpoint", fromCol = cd - 2)[0] == rd + 1
-    ck s.findRow("Delete breakpoints in file", fromCol = cd - 2)[0] == rd + 2
-    ck s.findRow("Delete ALL breakpoints", fromCol = cd - 2)[0] == rd + 3
+    ck s.findRow("Add Inline Breakpoint", fromCol = cd - 2)[0] == rd + 2
+    ck s.findRow("Delete breakpoints in file", fromCol = cd - 2)[0] == rd + 3
+    ck s.findRow("Delete ALL breakpoints", fromCol = cd - 2)[0] == rd + 4
     ck s.findRow("Add breakpoint", fromCol = cd - 2)[0] < 0
     sess.press(rd, cd + 2)
     discard sess.waitFor("○ 31")
     sess.press(r31, c31 + 12, RightButton)
     let (ra, ca) = sess.waitFor("Delete ALL breakpoints")
-    ck sess.snap().findRow("Enable breakpoint", fromCol = ca - 2)[0] == ra - 3
+    ck sess.snap().findRow("Enable breakpoint", fromCol = ca - 2)[0] == ra - 4
     sess.press(ra, ca + 2)
     discard sess.waitFor("○ 31", present = false)
     ck sess.rowText(StatusRow).contains("deleted the breakpoints")
@@ -429,7 +431,7 @@ suite "PLAT-50 on a real terminal: the event log (K24, K25)":
   test "a click on an event goes to it; a right click shows its whole content":
     var sess = open()
     let (re, ce) = sess.waitFor("10 - 4 + 1 = 7")
-    let t0 = sess.rowText(0).tickOf
+    let t0 = sess.rowText(Rows - 1).tickOf
     sess.press(re, ce + 2)
     let t1 = sess.waitTick(t0)
     ck t1 == 68
@@ -441,34 +443,41 @@ suite "PLAT-50 on a real terminal: the event log (K24, K25)":
     ck ro > 0
     # The content inside the overlay (its own row, under the title).
     ck sess.snap().findRow("6 * 7 = 42")[0] > ro
-    ck sess.rowText(0).tickOf == 68
+    ck sess.rowText(Rows - 1).tickOf == 68
     sess.send("\x1b")
     discard sess.waitFor("event #2 at tick 88", present = false)
     sess.quit()
 
 suite "PLAT-50 on a real terminal: the call trace's menu (K22)":
 
-  test "right-click a call: Collapse Call Children, and choosing it collapses":
+  test "right-click a call: the spec's entries, and Collapse collapses it":
     var sess = open()
-    # A leaf's menu offers expanding, disabled (it made no calls).
-    let (rl, cl) = sess.waitForCall("· add #", "(left=2, right=3)")
+    # D-117: the spec's entries that apply. A leaf made no calls, so its menu
+    # has nothing to expand or collapse.
+    let (rl, cl) = sess.waitForCall("· add #", "(left: 2, right: 3)")
     ck rl > 0
     sess.press(rl, cl + 4, RightButton)
-    let (rx, cx) = sess.waitFor("Expand Call Children")
-    ck caItalic in sess.snap()[rx][cx].attrs
+    discard sess.waitFor("Copy Function Name")
+    let leaf = sess.snap()
+    ck leaf.findRow("Expand All Children")[0] < 0
+    ck leaf.findRow("Jump to Call Site")[0] >= 0
+    ck leaf.findRow("Add Arguments to Scratchpad")[0] >= 0
     sess.send("\x1b")
-    discard sess.waitFor("Expand Call Children", present = false)
-    let (ra, ca) = sess.waitForCall("▾ apply_op #", "(symbol=\"+\", left=2")
+    discard sess.waitFor("Copy Function Name", present = false)
+    let (ra, ca) = sess.waitForCall("▾ apply_op #", "(symbol: \"+\", left: 2")
     sess.press(ra, ca + 4, RightButton)
-    let (rc, cc) = sess.waitFor("Collapse Call Children")
+    let (rx, cx) = sess.waitFor("Expand All Children")
     let s = sess.snap()
-    # The desktop's menu: the one entry ("Expand Full Callstack" was
-    # removed — it could change nothing), enabled.
+    # "Expand Full Callstack" was removed — it could change nothing.
     ck s.findRow("Expand Full Callstack")[0] < 0
+    # Collapse, right below Expand All Children, is enabled: the call is open.
+    let rc = rx + 1
+    let cc = s.text(rc).cellFind("Collapse")
+    ck cc == cx
     ck caItalic notin s[rc][cc].attrs
     sess.press(rc, cc + 2)
-    discard sess.waitForCall("▸ apply_op #", "(symbol=\"+\", left=2")
-    discard sess.waitForCall("· add #", "(left=2, right=3)", present = false)
+    discard sess.waitForCall("▸ apply_op #", "(symbol: \"+\", left: 2")
+    discard sess.waitForCall("· add #", "(left: 2, right: 3)", present = false)
     sess.quit()
 
 suite "PLAT-50 on a real terminal: a tab's menu (K7)":
@@ -560,13 +569,16 @@ suite "PLAT-50 on a real terminal: Variables and the timeline (K27, K28, K30)":
       if hopAt < 0: ""
       else: hopRow[hopAt + "⇠ tick ".len .. ^1].split("▏")[0]
     checkpoint("origin hop: " & hopSeg)
-    ck hopSeg.contains(" <-")
+    # EXPRESSIONS is the module's global, written by the module's own
+    # `EXPRESSIONS = [ … ]` (a statement over six lines) before `main` ran.
+    ck hopSeg.contains("computational  EXPRESSIO")
     # And `:origin` — the walk, which froze the terminal before: it answers.
     sess.send(":origin EXPRESSIONS\r")
     discard sess.waitFor("EXPRESSIONS computed from", timeoutMs = 30000)
     sess.send("n")
+    # The walk goes back in time, to that write.
     let t = sess.waitTick(114)
-    ck t > 114
+    ck t < 114
     sess.quit()
 
   test "`o` on the selected variable asks for its origin and answers":
@@ -587,11 +599,11 @@ suite "PLAT-50 on a real terminal: the call-trace click's status (F2)":
 
   test "after a click moves the debugger the status line says where it landed":
     var sess = open()
-    let (ra, ca) = sess.waitForCall("· add #", "(left=2, right=3)")
+    let (ra, ca) = sess.waitForCall("· add #", "(left: 2, right: 3)")
     ck sess.rowText(StatusRow).contains("main.py:1 ")
     # The entry's tick, read rather than assumed: the program's first step
     # comes after the trace format's `<toplevel>` entry step.
-    let t0 = sess.rowText(0).tickOf
+    let t0 = sess.rowText(Rows - 1).tickOf
     sess.press(ra, ca + 4)
     let t1 = sess.waitTick(t0)
     ck t1 > t0
@@ -626,17 +638,19 @@ proc osc52(sess: var TuiTestSession): seq[string] =
 
 suite "PLAT-50 on a real terminal: column breakpoints and call jumps (K14, K15)":
 
-  test "Alt+click anchors a breakpoint at the column; the replay honours it":
+  test "Shift+F9 at the caret anchors a breakpoint at the column; the replay honours it":
     var sess = open()
     sess.stepToAdd()
     let (r31, _) = sess.snap().editorRowOfLine(31)
     let line = sess.snap().text(r31)
     let at = line.cellFind("left + right")
     ck at > 0
-    sess.press(r31, at, AltLeft)
-    discard sess.waitFor("a breakpoint at line 31, column 12")
+    sess.press(r31, at)
+    sleep(400)
+    sess.send("\e[20;2~")
+    discard sess.waitFor("inline breakpoint toggled at line 31, column 12")
     let s = sess.snap()
-    # The gutter's mark, and the anchored cell underlined in the
+    # The mark in the glyph column, and the anchored cell underlined in the
     # breakpoint's colour (the desktop's `ct-column-breakpoint-marker`).
     ck s.text(r31).contains("● 31")
     ck s[r31][at].underline != usNone
@@ -645,7 +659,7 @@ suite "PLAT-50 on a real terminal: column breakpoints and call jumps (K14, K15)"
     # breakpoint anchored at column 12 is never reached, so continuing from
     # the start runs to the end, where a line breakpoint would stop at 31.
     sess.send(":goto 0\r")
-    discard sess.waitFor("tick: 0 ")
+    sess.waitAtTick(0)
     sess.send("c")
     ck sess.waitTick(0) == 171
     sess.quit()
@@ -721,12 +735,12 @@ suite "PLAT-50 on a real terminal: the scratchpad (K23, K33, K36)":
 
   test "an argument and an inline value pinned; a close button removes one":
     var sess = open()
-    let (ra, ca) = sess.waitForCall("· add #", "(left=2, right=3)")
-    let argAt = sess.snap().text(ra).cellFind("left=2")
+    let (ra, ca) = sess.waitForCall("· add #", "(left: 2, right: 3)")
+    let argAt = sess.snap().text(ra).cellFind("left: 2")
     ck argAt > ca
     # On the argument's VALUE: the desktop's `.call-arg` is the name, the
-    # `=` and the value together.
-    sess.press(ra, argAt + "left=".len, RightButton)
+    # `: ` and the value together.
+    sess.press(ra, argAt + "left: ".len, RightButton)
     let (rm, cm) = sess.waitFor("Add value to scratchpad")
     sess.press(rm, cm + 2)
     discard sess.waitFor("added left to the scratchpad")
@@ -774,7 +788,7 @@ suite "PLAT-50 on a real terminal: the event log's order (K26)":
     ck s.findRow("checksum = 73")[0] == rh + 1
     # A click on an event still goes to IT, whatever the order.
     let (re, ce) = s.findRow("6 * 7 = 42")
-    let t0 = sess.rowText(0).tickOf
+    let t0 = sess.rowText(Rows - 1).tickOf
     sess.press(re, ce + 2)
     ck sess.waitTick(t0) == 88
     sess.quit()
@@ -839,8 +853,14 @@ suite "PLAT-50 on a real terminal: the Points pane from the View menu (K31)":
     let (rp, cp) = sess.waitFor("breakpoint main.py:36")
     ck sess.snap().findRow("breakpoint main.py:31")[0] == rp - 1
     sess.press(rp, cp + 2)
-    sleep(400)
-    let s = sess.snap()
+    # Waits for the selection's frame rather than a fixed time: on a loaded host
+    # the click had not been drawn after 400 ms. A click that selects nothing
+    # still fails the check below, after the deadline.
+    var s = sess.snap()
+    let selectedBy = getMonoTime() + initDuration(seconds = 30)
+    while s[rp][cp].bg == s[rp - 1][cp].bg and getMonoTime() < selectedBy:
+      sleep(50)
+      s = sess.snap()
     ck s[rp][cp].bg != s[rp - 1][cp].bg      # the selection's ground
     sess.quit()
 
@@ -878,7 +898,6 @@ suite "PLAT-50 on a real terminal: the VCS pane (K34, K53)":
     discard sess.waitFor("   A notes.txt", present = false)
     sess.quit()
 
-suite "PLAT-50 real terminal clicks: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

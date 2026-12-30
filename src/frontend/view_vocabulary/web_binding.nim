@@ -124,6 +124,11 @@ type
       ## state without passing through here would mean some other path —
       ## the browser's own default action — did the work.
     lastOutcome*: KeyOutcome
+    openLink*: proc(url: string) {.closure.}
+      ## Where a drawn Markdown link goes when it is clicked (the left or
+      ## the middle button, with any modifier, or Enter on it): the page
+      ## itself never follows one. Nil opens nothing; whoever mounts the view
+      ## decides how an address is opened.
 
 func tagFor*(k: ViewKind): string =
   ## The DOM tag each entry becomes. Exhaustive over `ViewKind`; the suite
@@ -225,6 +230,7 @@ func keyFromDom*(name: string): KeyPress =
 when defined(js):
   proc jsKey(ev: Event): cstring {.importjs: "#.key".}
   proc jsPreventDefault(ev: Event) {.importjs: "#.preventDefault()".}
+  proc jsButton(ev: Event): int {.importjs: "#.button".}
   proc jsStopPropagation(ev: Event) {.importjs: "#.stopPropagation()".}
   proc jsFocus(el: Element) {.importjs: "#.focus()".}
   proc jsIsConnected(el: Element): bool {.importjs: "(#.isConnected === true)".}
@@ -311,7 +317,29 @@ proc applyFacts[R, N](r: R; el: N; v: ViewNode) =
   for f in nodeFacts(v):
     r.setAttribute(el, factAttributeName(f.field), f.value)
 
-proc renderSpans[R, N](r: R; parent: N; spans: seq[MdSpan]) =
+proc installLinkHandlers[R, N](wb: WebBinding[R, N]; a: N; url: string) =
+  ## A drawn link is opened through `wb.openLink` and never by the page: a
+  ## `click` (a plain, Ctrl, Cmd or Shift click, or Enter on the link) and an
+  ## `auxclick` (the middle button) each cancel the browser's own action.
+  when isWebR(R):
+    wb.renderer.addEventListener(a, "click", proc(ev: Event) =
+      jsPreventDefault(ev)
+      if not wb.openLink.isNil: wb.openLink(url))
+    wb.renderer.addEventListener(a, "auxclick", proc(ev: Event) =
+      jsPreventDefault(ev)
+      if jsButton(ev) == 1 and not wb.openLink.isNil: wb.openLink(url))
+  else:
+    wb.renderer.addEventListener(a, "click", proc(ev: MockEvent) =
+      ev.preventDefault()
+      if not wb.openLink.isNil: wb.openLink(url))
+    wb.renderer.addEventListener(a, "auxclick", proc(ev: MockEvent) =
+      ev.preventDefault()
+      if not wb.openLink.isNil: wb.openLink(url))
+
+proc drawMarkdownSpans*[R, N](wb: WebBinding[R, N]; parent: N; spans: seq[MdSpan]) =
+  ## Draw Markdown inline spans into `parent`. Exported so a suite can hand
+  ## it spans directly, links the parser would never make included.
+  let r = wb.renderer
   for s in spans:
     case s.kind
     of mskText: r.appendChild(parent, r.createTextNode(s.text))
@@ -321,25 +349,36 @@ proc renderSpans[R, N](r: R; parent: N; spans: seq[MdSpan]) =
       r.appendChild(c, r.createTextNode(s.text))
       r.appendChild(parent, c)
     of mskEmphasis, mskStrong, mskLink:
+      if s.kind == mskLink and not linkTargetAllowed(s.url):
+        # Only http, https and mailto (`markdown_blocks.linkTargetAllowed`):
+        # the parser never makes another link, and a span built elsewhere
+        # is drawn as its source, as text, with no `<a>` to follow.
+        r.appendChild(parent, r.createTextNode("["))
+        drawMarkdownSpans[R, N](wb, parent, s.children)
+        r.appendChild(parent, r.createTextNode("](" & s.url & ")"))
+        continue
       let tag = case s.kind
         of mskEmphasis: "em"
         of mskStrong: "strong"
         else: "a"
       let e = r.createElement(tag)
-      if s.kind == mskLink: r.setAttribute(e, "href", s.url)
-      renderSpans[R, N](r, e, s.children)
+      if s.kind == mskLink:
+        r.setAttribute(e, "href", s.url)
+        installLinkHandlers[R, N](wb, e, s.url)
+      drawMarkdownSpans[R, N](wb, e, s.children)
       r.appendChild(parent, e)
 
-proc renderBlocks[R, N](r: R; parent: N; blocks: seq[MdBlockNode]) =
+proc renderBlocks[R, N](wb: WebBinding[R, N]; parent: N; blocks: seq[MdBlockNode]) =
+  let r = wb.renderer
   for b in blocks:
     case b.kind
     of mbkHeading:
       let h = r.createElement("h" & $b.level)
-      renderSpans[R, N](r, h, b.spans)
+      drawMarkdownSpans[R, N](wb, h, b.spans)
       r.appendChild(parent, h)
     of mbkParagraph:
       let p = r.createElement("p")
-      renderSpans[R, N](r, p, b.spans)
+      drawMarkdownSpans[R, N](wb, p, b.spans)
       r.appendChild(parent, p)
     of mbkCode:
       let pre = r.createElement("pre")
@@ -352,14 +391,14 @@ proc renderBlocks[R, N](r: R; parent: N; blocks: seq[MdBlockNode]) =
       r.appendChild(parent, r.createElement("hr"))
     of mbkQuote:
       let q = r.createElement("blockquote")
-      renderBlocks[R, N](r, q, b.body)
+      renderBlocks[R, N](wb, q, b.body)
       r.appendChild(parent, q)
     of mbkList:
       let l = r.createElement(if b.ordered: "ol" else: "ul")
       if b.ordered: r.setAttribute(l, "start", $b.start)
       for item in b.items:
         let li = r.createElement("li")
-        renderBlocks[R, N](r, li, item)
+        renderBlocks[R, N](wb, li, item)
         r.appendChild(l, li)
       r.appendChild(parent, l)
 
@@ -459,7 +498,7 @@ proc renderNode[R, N](b: WebBinding[R, N]; v: ViewNode): N =
   of pkText:
     r.appendChild(el, r.createTextNode(v.text))
   of pkMarkdown:
-    renderBlocks[R, N](r, el, parseMdBlocks(v.text))
+    renderBlocks[R, N](b, el, parseMdBlocks(v.text))
   of pkCheckbox, pkToggle:
     if v.checked: r.setAttribute(el, "checked", "")
     r.setAttribute(el, "aria-checked", $v.checked)

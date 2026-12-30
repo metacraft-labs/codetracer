@@ -37,13 +37,14 @@ which carries every ``mapped`` colour token resolved in both modes and which
 ``ci/test/design-tokens-fresh.sh`` holds to the pinned design system.
 
 Then the editor: Monaco's own surface is transparent over its pane (the
-``.monaco-editor-background`` rule in ``components/text_editor.styl``), so the
-editor's ground IS the panel ground, and the light theme's default text
+``.monaco-editor-background`` rule in ``components/text_editor.styl``), and
+so is its gutter in both modes (``TRANSPARENT_GROUNDS``), so the editor's
+ground IS the panel ground, and the light theme's default text
 (``codetracerWhite.json``'s default token rule) must be readable on it —
 WCAG 2.x AA for body text, 4.5:1.
 
 Then EVERY ground (added for GitHub issue #858).  The grounds above are the
-six the window is mostly made of, and fixing them left dozens of rules that
+ones the window is mostly made of, and fixing them left dozens of rules that
 still painted dark under the light theme: they carried hard-coded hex
 (``#3c3c3c`` session tabs, ``#252526`` diff menu, ``var(--bg-hover,
 #2a2b34)`` agent panels, ...) instead of a token, so no token change could
@@ -54,7 +55,11 @@ light sheet is now read whole:
   3. every ``background`` / ``background-color`` / ``background-image``
      declaration of the LIGHT stylesheet, and every custom property
      (``--x``) that such a declaration reads through ``var(--x)``, is split into the colours it names — hex of
-     3, 4, 6 or 8 digits, ``rgb()`` / ``rgba()`` (comma or space syntax), the
+     3, 4, 6 or 8 digits, ``rgb()`` / ``rgba()`` (comma or space syntax), a
+     ``color-mix()`` as the one colour it paints (with ``transparent``, the
+     other colour at its share as alpha, which is what ``alpha-tint()``
+     writes: ``ci/test/css-light-theme-grounds-control-colour-mix.py`` holds
+     that to the ``rgba()`` it equals and keeps solid mixes red), the
      dark CSS named colours, each stop of a gradient, and each ``var()``
      fallback (the fallback is what paints wherever the property is unset)
      unless the property is defined on ``:root``, which reaches every
@@ -68,13 +73,24 @@ light sheet is now read whole:
      in both sheets and is caught), and the rule is shaped like ink: it
      paints through a mask or a glyph image, or one of its sides is a line's
      or a dot's (``ink_shaped``; a custom property counts when every rule
-     that reads it into a background is so shaped, ``read_as_ink``), so a
+     that reads it into a background is so shaped, ``read_as_ink``; a state
+     rule — a ``:hover``, ``.open`` or ancestor-``:hover`` that only
+     recolours such an element — counts when its element is one an ink rule
+     draws, ``ink_state_of``), so a
      text or icon token spread over a pane is still a dark ground —
      or the rule's selector is in ``MODE_INDEPENDENT``, matched EXACTLY
      against one member of the rule's selector list, never by substring, so
      a new rule cannot hide under an old entry.  The list is self-checking:
      an entry whose selector no longer appears in the light sheet, or no
      longer paints dark there, fails too, so it cannot outlive its rule.
+     A colour that is dark or pale by ROLE (an icon's fill, an inverse-video
+     cursor, a disabled control's text) is exempt from this check and from
+     check 5 when its selector is in ``INK_BY_ROLE``, which self-checks the
+     same way.  The progress pie's idle wedge is recognised by its structure
+     instead (``load_pie_idle_wedges``): the ``--ah-pie-wedge`` of an
+     ``.ah-pie-on-<ground>.ah-pie-idle`` rule in the generated pie-ink sheet,
+     at the Light value that sheet gives it, so a new ground or hover state
+     the generator adds needs no entry here.
 
 Then EVERY foreground (added for the light theme's pale text and white
 checkbox outlines, codetracer-pm issue 2026-10-21).  Making every ground
@@ -144,9 +160,9 @@ The web IDE ships no light sheet of its own: its deployment carries the
 dark ``_electron`` sheet (``web_deployment.nim`` ``rendererThemeStylesPath``)
 and ``renderer.nim``'s ``loadTheme`` resolves any other theme to the same
 ``{name}_theme_electron.css`` the desktop loads, so the light sheet graded
-here IS the web IDE's.  The Tupfile's other light output,
-``default_white_theme.css``, is the palette file compiled alone; it defines
-variables only and compiles to an empty sheet.
+here IS the web IDE's.  The retired tup build's other light output,
+``default_white_theme.css``, was the palette file compiled alone; it defined
+variables only and compiled to an empty sheet, and nothing read it.
 
 Usage: css-light-theme-grounds.py --repo-root DIR --light CSS --dark CSS
 """
@@ -160,18 +176,28 @@ from pathlib import Path
 # (selector, property, design-token variable, what it is).  The selector is
 # matched EXACTLY against one member of a rule's selector list.
 GROUNDS = [
-    ("body", "background-color", "colors-ui-surface-primary-default",
+    ("body", "background-color", "colors-ui-surface-base-canvas",
      "the window's ground"),
     (".lm_content", "background-color", "colors-ui-surface-base-panel",
      "every panel's ground, and the editor's (Monaco is transparent over it)"),
-    (".lm_splitter", "background", "colors-ui-surface-primary-default",
+    (".lm_splitter", "background", "colors-ui-surface-base-canvas",
      "the splitters between panels"),
     (".lm_tab", "background-color", "colors-ui-surface-base-panel",
      "a pane tab"),
-    (".margin-view-overlays div", "background-color", "colors-ui-surface-base-panel",
-     "the editor's gutter"),
     (".event-selected", "background", "colors-editor-surface-select",
      "a selected row (the call trace's, the event log's)"),
+]
+
+# (selector, property, what it is): rules that must paint NOTHING in either
+# mode, so the ground under them shows through.  The editor's gutter was a
+# GROUNDS entry in the panel token; it is transparent on purpose since the
+# editor's active-line and gutter parity work (text_editor.styl), so the
+# exec-row highlight runs unbroken across the gutter over the panel ground
+# (`.lm_content`, above).  A gutter that paints a colour again, in either
+# sheet, fails here.
+TRANSPARENT_GROUNDS = [
+    (".margin-view-overlays div", "background-color",
+     "the editor's gutter, over the panel ground"),
 ]
 
 EDITOR_GROUND_SELECTOR = ".lm_content"
@@ -183,15 +209,11 @@ MIN_TEXT_CONTRAST = 4.5
 # active text while its accidentally dark fill still makes it readable.
 # The last column preserves the dark stylesheet's existing appearance; the
 # light column is resolved from the design system, never copied from output.
+# (D-127: "Hide watches from other processes" is no longer a button with its
+# own outline and "on" fill: it is the shared checkbox with its words
+# (D-137, was a switch), `.ct-check-button` + `.ct-checkmark` in
+# checkmark.styl, whose colours the design system's Checkbox page pins.)
 WATCH_COLOURS = [
-    (".isonim-state .hide-other-process-watches", "border",
-     "colors-ui-border-primary", "#3a3a3a"),
-    (".isonim-state .hide-other-process-watches", "color",
-     "colors-ui-text-primary-body-subtle", "#b4b4b4"),
-    (".isonim-state .hide-other-process-watches.active", "background-color",
-     "colors-ui-surface-base-card", "#262626"),
-    (".isonim-state .hide-other-process-watches.active", "color",
-     "colors-ui-text-primary-body", "#f3f3f3"),
     (".isonim-state .value-watch.watch-invalid .value-expanded-text", "color",
      "colors-ui-text-primary-body-subtle", "#b4b4b4"),
     (".isonim-state .value-watch.watch-pending .value-expanded-text", "color",
@@ -205,27 +227,24 @@ WATCH_COLOURS = [
 # near the line.
 DARK_LUMINANCE = 0.05
 
-# Surfaces that are dark in BOTH modes on purpose, as any media viewer's
-# stage is: a video or a captured frame is shown on near-black whatever the
-# chrome around it paints, so its own pixels are judged against the ground
-# they were recorded on.  The last two are controls drawn ON media rather
-# than beside it — the loupe's pixel readout floats over the video stage, the
-# remove chip over a pasted image's thumbnail — so they keep a dark chip with
-# light text that reads over any pixels, in either mode.  Keys are the
-# COMPILED selectors, matched exactly; see check 4 in the header.
+# Surfaces that are dark in BOTH modes on purpose.  The video loupe's
+# canvas shows magnified pixels, judged against the ground they were
+# recorded on; the remove chip floats over a pasted image's thumbnail, so it
+# keeps a dark chip with light text that reads over any pixels; the Tooltip
+# is an inverse chip.  (The media stages themselves, the Video Player's and
+# the Frame Viewer's, and the loupe's readout, are no longer here: since the
+# D-72 and D-73 restyles they paint `surface/base/canvas` and the raised box
+# in each mode, so they follow the mode like any other surface.)  Keys are
+# the COMPILED selectors, matched exactly; see check 4 in the header.
 MODE_INDEPENDENT = {
-    ".video-player-component .video-player-stage":
-        "the video stage (components/video_player.styl)",
     ".video-player-component .video-player-loupe-canvas":
         "the video loupe's magnified pixels (components/video_player.styl)",
-    ".frame-viewer-component .frame-viewer-frame-stage":
-        "the captured-frame stage (components/frame_viewer.styl)",
-    ".frame-viewer-component .frame-viewer-image":
-        "the captured frame (components/frame_viewer.styl)",
-    ".video-player-component .video-player-loupe-readout":
-        "the loupe's pixel readout, over the video stage (components/video_player.styl)",
     ".agent-ha-container .agent-paste-thumb .agent-paste-remove:hover":
         "the remove chip over a pasted image's thumbnail (components/agent_activity.styl)",
+    ".custom-tooltip":
+        "the Tooltip, an inverse dark chip in both modes (D-44, tooltip-look() in components/button.styl)",
+    ".ct-tooltip":
+        "the Tooltip, an inverse dark chip in both modes (D-44, tooltip-look() in components/button.styl)",
 }
 
 # The properties that draw a FOREGROUND: text, its caret and decoration, and
@@ -254,38 +273,20 @@ MIN_FOREGROUND_CONTRAST = 3.0
 
 # Where the DOM puts a foreground on a surface its selector does not name.
 # A compiled selector says which ancestors it requires, and nothing else, so
-# the overlay text of a video stage (`.video-player-component
-# .video-player-empty`) cannot be seen to sit on that stage
-# (`.video-player-component .video-player-stage`, dark in both modes, see
-# MODE_INDEPENDENT).  Each entry names the surface the element is a child of
-# in the markup, and the foreground is then graded against THAT surface's
-# paint: it is not exempted, it must still read there.  Keys and values are
-# compiled selectors, matched exactly.  Self-checking: an entry whose key no
-# longer appears in the light sheet, or that no longer turns any colour from
+# a notice that is a child of a stage cannot be seen to sit on it.  Each
+# entry names the surface the element is a child of in the markup, and the
+# foreground is then graded against THAT surface's paint: it is not
+# exempted, it must still read there.  Keys and values are compiled
+# selectors, matched exactly.  Self-checking: an entry whose key no longer
+# appears in the light sheet, or that no longer turns any colour from
 # failing on the window ground to passing on its surface, fails.
-SITS_ON = {
-    # viewmodel/views/isonim_video_player_view.nim: the empty and loading
-    # notices and the startup chip are children of the stage.
-    ".video-player-component .video-player-empty":
-        ".video-player-component .video-player-stage",
-    ".video-player-component .video-player-loading":
-        ".video-player-component .video-player-stage",
-    ".video-player-component .video-player-startup":
-        ".video-player-component .video-player-stage",
-    # The spinner and its label are children of the startup chip.
-    ".video-player-component .video-player-startup-spinner":
-        ".video-player-component .video-player-startup",
-    ".video-player-component .video-player-startup-label":
-        ".video-player-component .video-player-startup",
-    # The loupe is a child of the stage; its canvas's ring is drawn on it.
-    ".video-player-component .video-player-loupe-canvas":
-        ".video-player-component .video-player-stage",
-    # The RGBA line is a readout chip itself (`video-player-loupe-readout
-    # video-player-loupe-rgba` on one element), so it has the readout's
-    # ground.
-    ".video-player-component .video-player-loupe-rgba":
-        ".video-player-component .video-player-loupe-readout",
-}
+#
+# Empty since the Video Player's stage paints `surface/base/canvas` (D-73):
+# its notices, its startup box and its loupe, which were listed here as
+# children of a stage dark in both modes, now read on the panel ground as
+# well, so no entry changes a verdict (the loupe's white ring is a role,
+# INK_BY_ROLE), and the RGBA readout line and the startup label are gone.
+SITS_ON = {}
 
 # Foreground rules whose markup nothing in the frontend renders, so a pale
 # colour in them never meets a pixel.  Each is the compiled selector of an
@@ -298,6 +299,113 @@ SITS_ON = {
 UNRENDERED = {
     "#status #status-base .whitespace-set": "whitespace-set",
 }
+
+# The role of the six veiled hide-icon rules at the end of INK_BY_ROLE.
+VEILED_TAB_HIDE_ICON = ("the agent-settings tab's hide icon under the settings sheet's veil, a mask "
+                        "(sheet-veiled(TAB_ICON_COLOR_HOVER), components/agent_activity.styl)")
+
+# Rules whose dark or pale colour in the light sheet is right BY ROLE, which
+# neither the ink shape (``ink_shaped``) nor a token's Light value can show:
+#   * an inverse-video block cursor, whose ground IS the text colour of the
+#     shell it sits in.
+# (The progress pie's idle wedge, an icon's fill drawn as a background on an
+# element of icon size, is the same kind of rule, but it is recognised by its
+# structure, not listed here: see PIE_INKS_SHEET.)
+# Matched EXACTLY against one selector of the rule, and exempt from check 4
+# (a dark ground) and check 5 (a pale foreground) only.  Self-checking like
+# MODE_INDEPENDENT and UNRENDERED: an entry whose selector no longer appears
+# in the light sheet, or that neither check would fail any more, fails, so it
+# cannot outlive its rule.  Add an entry only with the role it plays; a colour
+# that is merely wrong for the light ground gets the token of its role.
+SLIDER_HANDLE = ("the shared slider handle, the design system's Slider "
+                 "(slider-handle(), components/shared_widgets.styl, or its copy "
+                 "for the native range thumb in components/frame_viewer.styl)")
+KNOCK_OUT_HALO = ("the selected commit's graph-dot halo, the row's own fill so it cuts the graph "
+                  "line (components/vcs.styl)")
+INK_BY_ROLE = {
+    # The shared slider handle, `slider-handle()` (shared_widgets.styl, D-73):
+    # "a 10x16 handle with 3px corners in `icon/primary/default`, one step
+    # stronger under the pointer", the design system's Slider.  A dark
+    # handle on a light rail is the role; it is not ink-shaped only because
+    # 10x16 is wider than a line (INK_MAX_SIDE).  The Frame Viewer's native
+    # range thumb does not call `slider-handle()`: frame_viewer.styl copies
+    # its geometry and colours by hand.  Exactly these selectors: the rail,
+    # the fill and anything else near them are still graded.
+    ".isonim-terminal-output .ct-term-track-thumb": SLIDER_HANDLE,
+    ".isonim-terminal-output .ct-term-track-wrap:hover .ct-term-track-thumb": SLIDER_HANDLE,
+    ".video-player-component .ct-vp-track-thumb": SLIDER_HANDLE,
+    ".video-player-component .ct-vp-track-wrap:hover .ct-vp-track-thumb": SLIDER_HANDLE,
+    ".frame-viewer-component .frame-viewer-frame-range::-webkit-slider-thumb": SLIDER_HANDLE,
+    ".frame-viewer-component .frame-viewer-frame-range:hover::-webkit-slider-thumb": SLIDER_HANDLE,
+    # The selected commit's graph dot (vcs.styl): its outline is the row's
+    # own fill on purpose, a knock-out ring that cuts the graph line around
+    # the dot, so it is 1:1 on that row by role, in both modes.
+    ".vcs-commit-header-selected .vcs-gc-dot:not(.vcs-gc-dot-hollow)": KNOCK_OUT_HALO,
+    ".vcs-commit-header-selected .vcs-gc-dot-hollow": KNOCK_OUT_HALO,
+    ".shell-component .shell-cursor":
+        "the shell's inverse-video block cursor, painted in its text colour (components/shell.styl)",
+    # The legend's "matched" swatch is the 2px line `.ct-seq-legend-swatch`
+    # draws (sequence_diagram.styl); this class on the same element only
+    # recolours it, so ``ink_state_of`` cannot see the line from its rule.
+    ".ct-seq-swatch-matched":
+        "the Sequence Diagram legend's matched swatch, a 2px line in an icon token "
+        "(components/sequence_diagram.styl)",
+    # The hide (x) icon of the agent-settings tab, under the open settings
+    # sheet's veil: `sheet-veiled(TAB_ICON_COLOR_HOVER)` (agent_activity.styl)
+    # mixes the icon token toward the veil, so it is an icon's fill in no
+    # token's Light value.  Its shape is the strip button's mask.
+    "body:has(#auto-hide-overlay.auto-hide-overlay-left.visible .agent-settings-host:not(:empty)) #auto-hide-strip-left .auto-hide-strip-tab.active .auto-hide-strip-tab-hide:hover":
+        VEILED_TAB_HIDE_ICON,
+    "body:has(#auto-hide-docked-left.docked-open .agent-settings-host:not(:empty)) #auto-hide-strip-left .auto-hide-strip-tab.active .auto-hide-strip-tab-hide:hover":
+        VEILED_TAB_HIDE_ICON,
+    "body:has(#auto-hide-overlay.auto-hide-overlay-right.visible .agent-settings-host:not(:empty)) #auto-hide-strip-right .auto-hide-strip-tab.active .auto-hide-strip-tab-hide:hover":
+        VEILED_TAB_HIDE_ICON,
+    "body:has(#auto-hide-docked-right.docked-open .agent-settings-host:not(:empty)) #auto-hide-strip-right .auto-hide-strip-tab.active .auto-hide-strip-tab-hide:hover":
+        VEILED_TAB_HIDE_ICON,
+    "body:has(#auto-hide-overlay.auto-hide-overlay-bottom.visible .agent-settings-host:not(:empty)) #auto-hide-bottom-strip .auto-hide-strip-tab.active .auto-hide-strip-tab-hide:hover":
+        VEILED_TAB_HIDE_ICON,
+    "body:has(#auto-hide-docked-bottom.docked-open .agent-settings-host:not(:empty)) #auto-hide-bottom-strip .auto-hide-strip-tab.active .auto-hide-strip-tab-hide:hover":
+        VEILED_TAB_HIDE_ICON,
+}
+# The magnifier loupe's ring (video_player.styl, D-40) stays white in both
+# themes because it sits on the video's pixels, not on the stage around
+# them, which now paints `surface/base/canvas`; the loupe follows the
+# pointer over the frame.  Its canvas is MODE_INDEPENDENT; the ring is its
+# edge, which is graded on what surrounds it, so it is listed by role.
+INK_BY_ROLE[".video-player-component .video-player-loupe-canvas"] = (
+    "the video loupe's white ring, drawn over the video's pixels (D-40, "
+    "components/video_player.styl)")
+INK_BY_ROLE_HITS = set()
+
+# The progress pie's idle wedge: an icon's fill (the idle role's ink is the
+# icon token `colors-ui-icon-primary-default`, dark in Light), drawn as a
+# conic-gradient background on an element of icon size, so ``ink_shaped``
+# cannot see it as ink.  Its inks are not this check's to grade: they are
+# generated per ground and per role by `pieStylesheet` in
+# `styles/agent_harbor_palette.nim` into PIE_INKS_SHEET, and the
+# viewmodel unit test `test_agent_harbor_pie.nim` holds the committed sheet
+# equal to the generator's output and every role's ink at 3.3:1 or more
+# against every ground the generator knows, in both modes.  So the role is
+# recognised by the sheet's STRUCTURE, not a list of selectors: every rule of
+# that sheet whose last compound selector is `.ah-pie-on-<ground>.ah-pie-idle`
+# (the grounds and the hovered fills over them alike) and that sets
+# PIE_WEDGE_PROP, at the Light value the sheet gives it (`by-mode(<Dark>,
+# <Light>)`).  Only that property, at that colour, on that selector is
+# exempt, from check 4 only.  Self-checking: the sheet must still be the
+# generated one and hold at least one such rule, every one of them must
+# appear in the light sheet (or this parser has drifted from Stylus's
+# output), and at least one must still paint dark there.
+PIE_INKS_SHEET = "src/frontend/styles/components/agent_harbor_pie_inks.styl"
+PIE_INKS_GENERATED = ("// GENERATED from `styles/agent_harbor_palette.nim` "
+                      "`pieStylesheet`")
+PIE_WEDGE_PROP = "--ah-pie-wedge"
+PIE_IDLE_CLASS = ".ah-pie-idle"
+PIE_GROUND_CLASS_RE = re.compile(r"\.ah-pie-on-[-a-z0-9]+")
+PIE_IDLE_WEDGE_ROLE = ("the idle progress pie's wedge, an icon fill "
+                       "(components/agent_harbor_pie_inks.styl)")
+PIE_IDLE_WEDGE_HITS = set()
+BY_MODE_RE = re.compile(r"by-mode\(\s*([^,()]+?)\s*,\s*([^,()]+?)\s*\)")
+CLASS_RE = re.compile(r"\.[-a-zA-Z0-9_]+")
 
 # `background-image` too: a gradient written there paints exactly as one in
 # the shorthand does (the welcome screen's upload ring was one).
@@ -420,14 +528,117 @@ def parse_rgb_channels(args):
     return tuple(max(0, min(255, c)) for c in rgb) + (max(0.0, min(1.0, alpha)),)
 
 
+def split_top_level(text, sep=","):
+    """`text` cut at each `sep` outside parentheses."""
+    out, buf, depth = [], "", 0
+    for c in text:
+        depth += {"(": 1, ")": -1}.get(c, 0)
+        if c == sep and depth == 0:
+            out.append(buf)
+            buf = ""
+        else:
+            buf += c
+    return out + [buf]
+
+
+MIX_PERCENT_RE = re.compile(r"^(?:(\d*\.?\d+)%\s+)?(.*?)(?:\s+(\d*\.?\d+)%)?$", re.S)
+
+
+def mix_colour(inner):
+    """The (r, g, b, alpha) a `color-mix(<inner>)` paints, or None when this
+    cannot say.  CSS Color 5 (https://www.w3.org/TR/css-color-5/#color-mix):
+    each colour takes an optional percentage; a missing one is 100% less the
+    other (both missing: 50% each); a sum above 100% is scaled down to 100%,
+    and a sum below it scales the result's alpha by the sum.  Mixing is done
+    on premultiplied alpha.
+
+    Mixed with `transparent`, the result is the other colour at its share as
+    alpha, in ANY interpolation space: `transparent` is premultiplied zero
+    and its hue is powerless, so it adds nothing but transparency.  That is
+    the shape `alpha-tint()` (styles/defaults.styl) writes, and it is by
+    definition the same colour as `rgba(<colour>, <share>)`.  Two real
+    colours are mixed only `in srgb` (channel by channel, gamma-encoded);
+    another space returns None and the caller grades the colours named in it
+    one by one, as it always did."""
+    parts = split_top_level(inner)
+    if len(parts) != 3:
+        return None
+    space = parts[0].split()
+    if len(space) < 2 or space[0].lower() != "in":
+        return None
+    comps = []
+    for part in parts[1:]:
+        m = MIX_PERCENT_RE.match(part.strip())
+        if not m or (m.group(1) and m.group(3)):
+            return None
+        pct = m.group(1) or m.group(3)
+        pct = float(pct) if pct is not None else None
+        if pct is not None and not 0 <= pct <= 100:
+            return None
+        spelling = m.group(2).strip()
+        if spelling.lower() == "transparent":
+            comps.append(((0, 0, 0, 0.0), pct, True))
+            continue
+        found = colours_in(spelling)
+        if len(found) != 1:
+            return None  # a var() without a fallback, an unknown name, ...
+        comps.append((found[0][1:], pct, False))
+    (c1, p1, t1), (c2, p2, t2) = comps
+    if p1 is None and p2 is None:
+        p1 = p2 = 50.0
+    elif p1 is None:
+        p1 = 100.0 - p2
+    elif p2 is None:
+        p2 = 100.0 - p1
+    total = p1 + p2
+    if total <= 0:
+        return None
+    w1, w2, scale = p1 / total, p2 / total, min(total, 100.0) / 100.0
+    if not (t1 or t2) and space[1].lower() != "srgb":
+        return None
+    alpha = c1[3] * w1 + c2[3] * w2
+    if alpha <= 0:
+        return (0, 0, 0, 0.0)
+    rgb = tuple(round((c1[i] * c1[3] * w1 + c2[i] * c2[3] * w2) / alpha) for i in range(3))
+    return rgb + (alpha * scale,)
+
+
+def colour_mixes(value):
+    """Each top-level `color-mix(...)` of `value`, as (start, end, inner)."""
+    out, i = [], 0
+    for m in re.finditer(r"color-mix\(", value, re.I):
+        if m.start() < i:
+            continue
+        depth, j = 1, m.end()
+        while j < len(value) and depth:
+            depth += {"(": 1, ")": -1}.get(value[j], 0)
+            j += 1
+        if depth:
+            break
+        out.append((m.start(), j, value[m.end():j - 1]))
+        i = j
+    return out
+
+
 def colours_in(value):
-    """Every colour `value` names, as (spelling, r, g, b, alpha): each hex,
-    each rgb()/rgba(), each dark named colour — wherever it sits, so gradient
-    stops and var() fallbacks are included.  `url()` arguments are cut first:
-    an image cannot be graded, and a `#fragment` or a file name in one is not
-    a colour."""
+    """Every colour `value` names, as (spelling, r, g, b, alpha): each
+    `color-mix()` this can resolve (``mix_colour``), as the one colour it
+    paints, then each hex, each rgb()/rgba(), each dark named colour —
+    wherever it sits, so gradient stops and var() fallbacks are included.  A
+    `color-mix()` that cannot be resolved is left in place, so the colours
+    named inside it are each graded as if solid, as before.  `url()`
+    arguments are cut first: an image cannot be graded, and a `#fragment` or
+    a file name in one is not a colour."""
     value = re.sub(r"url\([^)]*\)", "url()", value)
-    out = []
+    out, rest, at = [], "", 0
+    for start, end, inner in colour_mixes(value):
+        mixed = mix_colour(inner)
+        if mixed is None:
+            continue
+        out.append((value[start:end],) + mixed)
+        rest += value[at:start] + " "
+        at = end
+    value = rest + value[at:]
     for m in HEX_RE.finditer(value):
         h = m.group(1).lower()
         if len(h) in (3, 4):
@@ -549,10 +760,10 @@ def follows_mode(ground, dark_decls, tokens):
                   key=lambda v: (not v.startswith("colors-ui-"), v))
 
 
-def ink_shaped(selector, decls):
+def ink_shaped(selector, decls, every_decl=None):
     """Whether the rule for `selector` draws INK rather than a ground: it
     paints through a mask (``mask`` / ``mask-*``, with or without the
-    ``-webkit-`` prefix), or draws an image over its fill (a non-``none``
+    ``-webkit-`` prefix, unless the rule sets its mask to ``none``), or draws an image over its fill (a non-``none``
     ``background-image`` naming no colour: the slider handle's grip glyph), or
     its ``width`` or ``height`` is at most ``INK_MAX_SIDE`` — a line or a dot.
 
@@ -564,18 +775,98 @@ def ink_shaped(selector, decls):
     ground token, or move the colour into the rule that draws the ink.
     `inline-size` / `block-size` count as `width` / `height`, and a side
     written as `var(--x)` counts when every definition of `--x` is that
-    small (``side_is_ink``)."""
+    small (``side_is_ink``).  `every_decl` is the whole sheet when `decls`
+    holds only the rule's own declarations (``ink_rules``); a `var()` side
+    is looked up there."""
+    sheet = decls if every_decl is None else every_decl
+    mask_off = any(s == selector and p in MASK_PROPS and v.strip().lower() == "none"
+                   for s, p, v, _ in decls)
     for s, p, v, _ in decls:
         if s != selector:
             continue
         bare = p[len("-webkit-"):] if p.startswith("-webkit-") else p
-        if bare == "mask" or bare.startswith("mask-"):
+        if (bare == "mask" or bare.startswith("mask-")) and not mask_off:
             return True
         if p == "background-image" and v.strip().lower() != "none" and not colours_in(v) \
                 and not re.search(r"gradient\(", v, re.I):
             return True
         if p in ("width", "height", "inline-size", "block-size") and \
-                side_is_ink(v, decls):
+                side_is_ink(v, sheet):
+            return True
+    return False
+
+
+# The pseudo-elements a selector written in CSS 2's one-colon form can name.
+LEGACY_PSEUDO_ELEMENTS = ("before", "after", "first-line", "first-letter")
+ID_OR_CLASS_RE = re.compile(r"[.#][-a-zA-Z0-9_]+")
+# A state rule that declares one of these with `none` takes the ink's shape
+# away (`mask: none` paints the element's whole box).
+MASK_PROPS = ("mask", "mask-image", "-webkit-mask", "-webkit-mask-image")
+
+
+def pseudo_element(compound):
+    """The pseudo-element `compound` draws (`before`, `-webkit-scrollbar-
+    thumb`, ...), or None for the element itself."""
+    m = re.search(r"::([-a-zA-Z0-9_]+)", compound)
+    if m:
+        return m.group(1).lower()
+    m = re.search(r"(?<!:):(" + "|".join(LEGACY_PSEUDO_ELEMENTS) + r")(?![-\w])", compound)
+    return m.group(1).lower() if m else None
+
+
+def compound_names(selector):
+    """(the classes and ids of `selector`'s last compound, those of the whole
+    selector, the last compound's pseudo-element), pseudo-classes and their
+    arguments cut (`:not(.lm_active)`, `:has(...)` name no class the element
+    has)."""
+    parts = split_compounds(selector)
+    if not parts:
+        return frozenset(), frozenset(), None
+    last = parts[-1][1]
+    every = frozenset(n for _, p in parts for n in ID_OR_CLASS_RE.findall(strip_pseudo(p)))
+    return frozenset(ID_OR_CLASS_RE.findall(strip_pseudo(last))), every, pseudo_element(last)
+
+
+_INK_RULES = {}
+
+
+def ink_rules(decls):
+    """Every selector of `decls` that ``ink_shaped`` draws as ink, as
+    (last-compound names, all names, pseudo-element), computed once per
+    sheet."""
+    key = id(decls)
+    if key not in _INK_RULES:
+        own = {}
+        for d in decls:
+            own.setdefault(d[0], []).append(d)
+        _INK_RULES[key] = (decls, [compound_names(s) for s, rows in own.items()
+                                   if ink_shaped(s, rows, decls)])
+    return _INK_RULES[key][1]
+
+
+def ink_state_of(selector, decls):
+    """Whether the rule for `selector` is a STATE of an ink rule: it recolours
+    an element that another rule draws through a mask, a glyph or a line
+    (``ink_shaped``), but carries no shape of its own — a `:hover`, a
+    `:focus-visible`, an `.open`, an ancestor's `:hover`.  The shape is on
+    the base rule, and `ink_shaped` looks only at the exact selector.
+
+    It is the same element when the base rule's last compound names a subset
+    of the classes and ids of this one's last compound, both draw the same
+    pseudo-element (the `::before` that carries a mask, not the button under
+    it), and every class and id the base rule names anywhere is named here
+    too (so `.toolbar .icon` does not lend its mask to `.panel .icon`);
+    pseudo-classes and their arguments are ignored.  A state rule that sets
+    a mask to `none` paints its whole box and is not ink.  The legend swatch
+    whose line comes from a different class on the same element cannot be
+    seen this way; it is in ``INK_BY_ROLE``."""
+    if any(s == selector and p in MASK_PROPS and v.strip().lower() == "none"
+           for s, p, v, _ in decls):
+        return False  # its own mask is off: it paints its whole box
+    last, every, element = compound_names(selector)
+    for base_last, base_every, base_element in ink_rules(decls):
+        if base_element == element and base_last and base_last <= last and \
+                base_every <= every:
             return True
     return False
 
@@ -607,8 +898,57 @@ def read_as_ink(prop, decls):
     return bool(readers) and all(ink_shaped(s, decls) for s in readers)
 
 
-def check_every_ground(light_decls, dark_decls, tokens, failures):
-    """Checks 3 and 4 of the header over the LIGHT sheet's declarations."""
+def load_pie_idle_wedges(repo_root, failures):
+    """The idle progress pie's wedge rules of PIE_INKS_SHEET, as
+    {selector: Light #rrggbb}: each rule whose last compound selector carries
+    a `.ah-pie-on-<ground>` class and PIE_IDLE_CLASS and that sets
+    PIE_WEDGE_PROP to `by-mode(<Dark>, <Light>)`.  The sheet is Stylus's
+    indented syntax as `pieStylesheet` writes it: a selector at column 0, its
+    declarations indented under it.  Selectors are whitespace-normalised as
+    ``parse_css`` normalises the compiled ones, so the two compare exactly."""
+    path = repo_root / PIE_INKS_SHEET
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as e:
+        failures.append(f"cannot read the pie-ink sheet {PIE_INKS_SHEET}: {e}")
+        return {}
+    if not text.startswith(PIE_INKS_GENERATED):
+        failures.append(f"{PIE_INKS_SHEET} no longer starts with `{PIE_INKS_GENERATED}`: "
+                        f"the idle pie wedge's role is recognised only in the generated sheet")
+        return {}
+    wedges = {}
+    selectors = []
+    for line in text.splitlines():
+        if not line.strip() or line.lstrip().startswith("//"):
+            continue
+        if not line[0].isspace():
+            selectors = [re.sub(r"\s+", " ", s).strip() for s in line.split(",") if s.strip()]
+            continue
+        prop, _, value = line.strip().partition(":")
+        if prop.strip() != PIE_WEDGE_PROP:
+            continue
+        for selector in selectors:
+            classes = CLASS_RE.findall(selector.split(" ")[-1])
+            if PIE_IDLE_CLASS not in classes or \
+                    not any(PIE_GROUND_CLASS_RE.fullmatch(c) for c in classes):
+                continue
+            m = BY_MODE_RE.fullmatch(value.strip())
+            light = norm_hex(m.group(2)) if m else None
+            if not light:
+                failures.append(f"{PIE_INKS_SHEET}: `{selector} {{ {PIE_WEDGE_PROP}: "
+                                f"{value.strip()} }}` is not `by-mode(<Dark>, <Light hex>)`")
+                continue
+            wedges[selector] = light
+    if not wedges:
+        failures.append(f"{PIE_INKS_SHEET} sets {PIE_WEDGE_PROP} on no "
+                        f"`.ah-pie-on-<ground>{PIE_IDLE_CLASS}` rule: the idle wedge this "
+                        f"check recognises there is gone, so drop its recognition")
+    return wedges
+
+
+def check_every_ground(light_decls, dark_decls, tokens, failures, pie_idle_wedges):
+    """Checks 3 and 4 of the header over the LIGHT sheet's declarations.
+    `pie_idle_wedges` is ``load_pie_idle_wedges``'s map."""
     page_ground = norm_hex(winning(light_decls, "body", "background-color"))
     if not page_ground:
         failures.append("light `body` has no opaque hex background-color to composite "
@@ -620,8 +960,20 @@ def check_every_ground(light_decls, dark_decls, tokens, failures):
         if d["selector"] in MODE_INDEPENDENT:
             allowed.append(d)
             continue
+        if d["selector"] in INK_BY_ROLE:
+            INK_BY_ROLE_HITS.add(d["selector"])
+            print(f"  ok   light {d['selector']} {{ {d['prop']}: {d['spelling']} }} dark by role "
+                  f"({INK_BY_ROLE[d['selector']]})")
+            continue
+        if d["prop"] == PIE_WEDGE_PROP and \
+                pie_idle_wedges.get(d["selector"]) == d["painted"]:
+            PIE_IDLE_WEDGE_HITS.add(d["selector"])
+            print(f"  ok   light {d['selector']} {{ {d['prop']}: {d['spelling']} }} dark by role "
+                  f"({PIE_IDLE_WEDGE_ROLE})")
+            continue
         candidates = follows_mode(d, dark_decls, tokens)
         if candidates and (ink_shaped(d["selector"], light_decls) or
+                           ink_state_of(d["selector"], light_decls) or
                            (d["prop"].startswith("--") and read_as_ink(d["prop"], light_decls))):
             inked.append((d, candidates))
         else:
@@ -976,6 +1328,10 @@ def pale_foregrounds(light_decls, dark_decls, tokens, page_ground):
                 followed.append((hit, names))
             elif selector in UNRENDERED:
                 unrendered.append(hit)
+            elif selector in INK_BY_ROLE:
+                INK_BY_ROLE_HITS.add(selector)
+                print(f"  ok   light {selector} {{ {prop}: {spelling} }} is {ratio:.2f}:1 on "
+                      f"{ground}, pale by role ({INK_BY_ROLE[selector]})")
             else:
                 offending.append(hit)
     unused = [s for s in SITS_ON if s not in sits_on_used]
@@ -1036,6 +1392,19 @@ def check_every_foreground(light_decls, dark_decls, tokens, failures, repo_root)
               f"on its ground")
 
 
+def check_transparent_grounds(sheets, failures):
+    """Each TRANSPARENT_GROUNDS rule paints `transparent` in both sheets."""
+    for selector, prop, what in TRANSPARENT_GROUNDS:
+        for mode in ("dark", "light"):
+            got = winning(sheets[mode], selector, prop)
+            if got != "transparent":
+                failures.append(f"{mode} stylesheet paints {what} (`{selector} {{ {prop} }}`) "
+                                f"{got!s}, not transparent: the ground under it no longer "
+                                f"shows through")
+            else:
+                print(f"  ok   {mode:5} {selector} {{ {prop}: transparent }}  ({what})")
+
+
 def check_watch_colours(sheets, tokens, failures):
     """Require each shipped watch declaration, in its role's colour per mode."""
     for selector, prop, token, dark in WATCH_COLOURS:
@@ -1089,6 +1458,7 @@ def main():
                 f"{mode} stylesheet paints {what} (`{selector} {{ {prop} }}`) "
                 f"{got!s}, not {var}'s {mode.capitalize()} value {want}{why}")
 
+    check_transparent_grounds(sheets, failures)
     check_watch_colours(sheets, tokens, failures)
 
     # The editor's ground: Monaco transparent over its pane, the pane's ground
@@ -1117,8 +1487,26 @@ def main():
                 f"the light editor's default text {text_hex} on its ground {ground} is "
                 f"{ratio:.2f}:1, below {MIN_TEXT_CONTRAST}:1")
 
-    check_every_ground(sheets["light"], sheets["dark"], tokens, failures)
+    pie_idle_wedges = load_pie_idle_wedges(args.repo_root, failures)
+    check_every_ground(sheets["light"], sheets["dark"], tokens, failures, pie_idle_wedges)
     check_every_foreground(sheets["light"], sheets["dark"], tokens, failures, args.repo_root)
+    light_selectors = {s for s, _, _, _ in sheets["light"]}
+    for selector in sorted(pie_idle_wedges):
+        if selector not in light_selectors:
+            failures.append(f"{PIE_INKS_SHEET} has the idle pie wedge rule `{selector}`, which "
+                            f"the light stylesheet does not: this check's reading of the "
+                            f"sheet no longer matches what Stylus compiles")
+    if pie_idle_wedges and not PIE_IDLE_WEDGE_HITS:
+        failures.append(f"no idle pie wedge of {PIE_INKS_SHEET} paints dark in the light "
+                        f"stylesheet any more: drop its recognition ({PIE_IDLE_WEDGE_ROLE})")
+    for selector, reason in INK_BY_ROLE.items():
+        if not any(s == selector for s, _, _, _ in sheets["light"]):
+            failures.append(f"INK_BY_ROLE lists `{selector}` ({reason}), which no longer "
+                            f"appears in the light stylesheet: drop the entry")
+        elif selector not in INK_BY_ROLE_HITS:
+            failures.append(f"INK_BY_ROLE lists `{selector}` ({reason}), which neither paints "
+                            f"a dark ground nor a pale foreground in the light stylesheet any "
+                            f"more: drop the entry")
 
     if failures:
         print(f"FAIL: {len(failures)} light-theme ground(s) or foreground(s) wrong:",

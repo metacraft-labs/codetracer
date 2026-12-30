@@ -199,9 +199,23 @@ assert_server_gone "bound 08"
 # In the other languages that spawn processes here (Python, TypeScript,
 # JavaScript, Nim, Ruby) a launch is "Xvfb" as a quoted argv element:
 # `Popen(["Xvfb", …`, `spawn("Xvfb", […`, `startProcess("Xvfb", …`.
+# The direct-launch pattern, matched against a line whose quoted strings are
+# each replaced by "Q": `Xvfb` inside a message (`echo "… own Xvfb $DISPLAY …"`)
+# is then gone, while a launch with a quoted argument (`Xvfb "$d"`) still reads
+# `Xvfb "Q"`.
+xvfb_launch_re='(^|[[:space:];&|(])((exec|nohup|setsid|command)[[:space:]]+)*Xvfb([[:space:]]+(-|\+|"|'"'"'|:|\$|\\$)|[[:space:]]*&([^&]|$))'
+direct_launches() {
+	local hit code
+	grep -HnE "$xvfb_launch_re" "$@" | while IFS= read -r hit; do
+		code="${hit#*:}"
+		code="${code#*:}"
+		code="$(sed -E 's/"([^"\\]|\\.)*"/"Q"/g; s/'"'"'[^'"'"']*'"'"'/"Q"/g' <<<"$code")"
+		grep -qE "$xvfb_launch_re" <<<"$code" && printf '%s\n' "$hit"
+	done
+}
 shell_launches() {
 	{
-		grep -HnE '(^|[[:space:];&|(])((exec|nohup|setsid|command)[[:space:]]+)*Xvfb([[:space:]]+(-|\+|"|'"'"'|:|\$|\\$)|[[:space:]]*&([^&]|$))' "$@"
+		direct_launches "$@"
 		# xvfb-run waits for its server itself, so a variable naming it is
 		# not a launch.
 		grep -HnE '^[[:space:]]*((exec|nohup|setsid|command)[[:space:]]+)*"?\$\{?[A-Za-z_]*[Xx][Vv][Ff][Bb][A-Za-z_]*\}?"?[[:space:]]+(-|\+|"|:|\$)' "$@" |
@@ -220,6 +234,8 @@ mkdir -p "$plant_dir"
 # shellcheck disable=SC2016 # the planted text is literal shell
 printf '%s\n' 'Xvfb ":${display_num}" -screen 0 1920x1080x24 -nolisten tcp &' >"$plant_dir/old.sh"
 printf '%s\n' 'exec Xvfb :99 -screen 0 1920x1080x24' >"$plant_dir/exec.sh"
+# shellcheck disable=SC2016 # the planted text is literal shell
+printf '%s\n' 'Xvfb "$display" -screen 0 1920x1080x24 &' >"$plant_dir/quoted-arg.sh"
 printf '%s\n' 'cd /tmp && Xvfb :99 &' >"$plant_dir/after-and.sh"
 # shellcheck disable=SC1003 # a backslash at the end of the planted line
 printf '%s\n' 'nohup Xvfb \' '  :99 -screen 0 1920x1080x24 &' >"$plant_dir/continued.sh"
@@ -235,6 +251,7 @@ for planted in "$plant_dir"/*.py "$plant_dir"/*.ts; do
 done
 # shellcheck disable=SC2016 # the planted text is literal shell
 printf '%s\n' 'command -v Xvfb >/dev/null' 'echo "Starting Xvfb..."' '# Xvfb :99 &' \
+	'echo "==> display: own Xvfb ${DISPLAY:-} at 96 dpi"' \
 	'"${xvfb_run}" -a electron .' 'xvfb-run -a -s "-screen 0 1920x1080x24" cmd' >"$plant_dir/benign.bash"
 [ -z "$(shell_launches "$plant_dir/benign.bash")" ] ||
 	fail "gate: a lookup, a message, a comment or xvfb-run read as a launch: $(shell_launches "$plant_dir/benign.bash")"

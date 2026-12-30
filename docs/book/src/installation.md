@@ -18,16 +18,30 @@ helper, on Gentoo the metacraft-overlay, and on macOS the signed DMG from downlo
 ### Manually on Linux
 Here is a list of our Linux packages:
 
-<a href="https://deb.metacraft-labs.com/"><img width="100px" height="100px" src="https://upload.wikimedia.org/wikipedia/commons/9/9e/UbuntuCoF.svg"></a>
-<a href="https://deb.metacraft-labs.com/"><img width="100px" height="100px" src="https://upload.wikimedia.org/wikipedia/commons/6/66/Openlogo-debianV2.svg"></a>
-<a href="https://rpm.metacraft-labs.com/"><img width="100px" height="100px" src="https://upload.wikimedia.org/wikipedia/commons/d/d8/Red_Hat_logo.svg"></a>
-<a href="https://rpm.metacraft-labs.com/"><img width="100px" height="100px" src="https://upload.wikimedia.org/wikipedia/commons/3/3f/Fedora_logo.svg"></a>
+<a href="https://get.codetracer.com/"><img width="100px" height="100px" src="https://upload.wikimedia.org/wikipedia/commons/9/9e/UbuntuCoF.svg"></a>
+<a href="https://get.codetracer.com/"><img width="100px" height="100px" src="https://upload.wikimedia.org/wikipedia/commons/6/66/Openlogo-debianV2.svg"></a>
+<a href="https://get.codetracer.com/"><img width="100px" height="100px" src="https://upload.wikimedia.org/wikipedia/commons/d/d8/Red_Hat_logo.svg"></a>
+<a href="https://get.codetracer.com/"><img width="100px" height="100px" src="https://upload.wikimedia.org/wikipedia/commons/3/3f/Fedora_logo.svg"></a>
 <a href="https://github.com/metacraft-labs/metacraft-overlay"><img width="100px" height="100px" src="https://upload.wikimedia.org/wikipedia/commons/4/48/Gentoo_Linux_logo_matte.svg"></a>
 <a href="https://aur.archlinux.org/packages/codetracer"><img width="100px" height="100px" src="https://upload.wikimedia.org/wikipedia/commons/1/13/Arch_Linux_%22Crystal%22_icon.svg"></a>
 <a href="https://downloads.codetracer.com/CodeTracer-latest-amd64.AppImage"><img width="100px" height="100px" src="https://upload.wikimedia.org/wikipedia/commons/7/73/App-image-logo.svg"></a>
 
 > [!TIP]
 > You can place the downloaded app in a location of your choosing (e.g. `~/.local/bin`)
+
+#### Libraries the AppImage needs
+
+The AppImage brings its own runtime, but the desktop window uses the system's GTK, NSS, ALSA and
+GBM libraries, which a desktop system normally has. If the window does not start, CodeTracer lists
+the missing libraries; these packages provide them:
+
+| System | Command |
+| --- | --- |
+| Ubuntu 24.04, Debian 13 and later | `sudo apt install libgtk-3-0t64 libnss3 libasound2t64 libgbm1` |
+| Ubuntu 22.04, Debian 12 | `sudo apt install libgtk-3-0 libnss3 libasound2 libgbm1` |
+| Fedora, RHEL | `sudo dnf install gtk3 nss alsa-lib mesa-libgbm` |
+
+The `.deb` and `.rpm` packages install them on their own.
 
 ### Manually on macOS
 You can download a `.dmg` app bundle from our website:
@@ -49,7 +63,7 @@ You can download a `.dmg` app bundle from our website:
 > Once homebrew is installed, simply install ruby with `user $ brew install ruby`.
 
 > [!NOTE]
-> Python recordings reuse whichever interpreter resolves when you run `python` (or `python3`) in your shell. Install the `codetracer_python_recorder` package in that environment (for example `pip install codetracer_python_recorder`) before running `ct record my_script.py`. You can point CodeTracer at a specific interpreter by setting `CODETRACER_PYTHON_INTERPRETER`. See the [Python getting-started guide](../getting_started/python.md) for a full walkthrough covering installation, recording, and replay.
+> Python recordings reuse whichever interpreter resolves when you run `python` (or `python3`) in your shell. The `codetracer_python_recorder` package has to be installed in that environment before you run `ct record my_script.py`. The recorder that is on PyPI today is too old for this version of CodeTracer. Python recording needs a newer one, which comes with the next release. You can point CodeTracer at a specific interpreter by setting `CODETRACER_PYTHON_INTERPRETER`. See the [Python getting-started guide](../getting_started/python.md) for a full walkthrough covering installation, recording, and replay.
 
 ## Installation from source
 
@@ -72,7 +86,7 @@ Direnv should be set up in your shell, as shown [here](https://direnv.net/docs/h
    ```
 4. Run `nix develop`
 5. Run `direnv allow`
-6. To build codetracer simply run `just build`. The location of the resulting binary will be `./src/build-debug/bin/ct`
+6. To build codetracer simply run `just build`. The location of the resulting binary will be `./src/build-debug-repro/bin/ct`
 7. Now every time you enter the `codetracer` directory your environment should be updated
 
 > [!TIP]

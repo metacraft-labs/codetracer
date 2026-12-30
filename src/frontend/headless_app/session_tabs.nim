@@ -15,9 +15,13 @@
 ## renderer's (it is a measurement); `scrollToShow` below is the one rule
 ## both renderers use to keep the active tab visible.
 
+import std/options
+
 import codetracer_embed   # the store's agent sessions (`AgentSessionsState`)
+import nim_agents_isonim_viewmodels/agent_harbor/progress_pie
 
 import ./headless_app
+import ./context_menu_model
 
 type
   SessionTabAgent* = object
@@ -38,14 +42,46 @@ type
     completed*, total*: int
       ## Milestones done, and in all (0 when the agent declared none).
 
+  SessionSubTabKind* = enum
+    sstkMain = "main"
+    sstkMacro = "macro"
+    sstkStaticBlock = "static-block"
+    sstkConstant = "constant"
+    sstkTest = "test"
+    sstkTrace = "trace"
+
+  SessionSubTabState* = enum
+    sstsReady = "ready"
+    sstsLoading = "loading"
+    sstsFailed = "failed"
+
+  SessionSubTabDisplayMode* = enum
+    ## Adaptive sub-tab display mode: descriptive labels when the strip has
+    ## horizontal room, compact 1-based numbers with tooltips when tight.
+    sstdmExpanded = "expanded"
+    sstdmCompact = "compact"
+
+  SessionSubTabView* = object
+    ## One numbered trace sub-tab inside a same-workspace session tab
+    ## (Multi-Window-Tab-Management.md §"Same-workspace trace sub-tabs and
+    ## calm in-place loading").
+    id*: string
+    number*: int
+    label*: string
+    tooltip*: string
+    kind*: SessionSubTabKind
+    state*: SessionSubTabState
+    sessionId*: HeadlessSessionId
+    active*: bool
+
   SessionTabView* = object
     id*: HeadlessSessionId
     title*: string
     active*: bool
     label*: string
-      ## What the tab shows: the title, and — while an agent works in the
-      ## session — its `completed/total` (`agentic_session_vm
-      ## .captionForSession`'s spelling).
+      ## What the tab shows in words: its title (`tabLabelOf`). The agent's
+      ## state and its milestones are the tab's progress pie (`pieOf`), and
+      ## `completed/total` is in the tooltip.
     tooltip*: string
       ## What hovering the tab says: the session's full title, and with an
       ## agent in it the task, its state and its progress
@@ -54,6 +90,13 @@ type
       ## Draw a close control: the desktop's `.session-tab-close`, present
       ## only while there are several tabs (`multiSession`).
     agent*: SessionTabAgent
+    agentSession*: bool
+      ## CTF-M3: an opened Agent Harbor session's tab (`welcome_tabs`
+      ## `wtkAgentSession`), not a replay. Always closable: closing it only
+      ## sends the session back to the session list.
+    subTabs*: seq[SessionSubTabView]
+      ## Same-workspace trace sub-tabs (`1`, `2`, …) attached to this workspace
+      ## tab. Empty when the workspace has only a single trace.
 
 const
   SessionTabCloseGlyph* = "×"
@@ -101,6 +144,36 @@ func agentTooltipText*(title: string; a: SessionTabAgent): string =
   if p.len > 0:
     result.add " — " & p
 
+func pieRoleOf*(l: AgentServiceLifecycle): PieRole =
+  ## The colour family of the agent tab's progress pie, in the roles the
+  ## Agent Harbor pies use (`progress_pie.PieRole`), so CodeTracer's own
+  ## agent reads like any other session:
+  ## - starting or working is running: success;
+  ## - failed is error;
+  ## - completed and cancelled have ended: ended, grey;
+  ## - disconnected is not working and has not ended: idle.
+  ## No lifecycle waits for the reader, so none maps to warning.
+  case l
+  of aslConnecting, aslRunning: prSuccess
+  of aslError: prError
+  of aslCompleted, aslCancelled: prEnded
+  of aslDisconnected: prIdle
+
+func pieOf*(a: SessionTabAgent): Option[ProgressPie] =
+  ## The progress pie of the agent working in a tab: its lifecycle's role
+  ## (`pieRoleOf`) and its milestones, completed of total. An agent that
+  ## declared no milestones has unknown progress (the pie's ring and dot,
+  ## never 0 %). The accessible name is built once here, from the state word
+  ## the tooltip uses (`agentStateText`): `working, 13 of 24 milestones,
+  ## 54%`. A tab with no agent draws no pie: `none`. GPUI's top bar and the
+  ## terminal's top bar both draw this pie, so neither decides the role or
+  ## the words itself. (The web's caption indicator draws its progress
+  ## state's pie instead, `caption_bar_progress.captionPieOf`.)
+  if not a.present:
+    return none(ProgressPie)
+  some(progressPie(pieRoleOf(a.lifecycle), agentStateText(a.lifecycle),
+                   a.completed, a.total, puMilestones))
+
 proc agentOf*(state: AgentSessionsState): SessionTabAgent =
   ## The agent a session's tab reports: the store's active agent session,
   ## else the first running one, else the first.
@@ -124,12 +197,12 @@ proc agentOf*(state: AgentSessionsState): SessionTabAgent =
                   completed: e.milestonesCompleted,
                   total: e.milestonesTotal)
 
-func tabLabelOf*(title: string; a: SessionTabAgent): string =
-  ## The tab's text: the title, with the agent's `completed/total` while it
-  ## works (`captionForSession`'s spelling).
-  result = title
-  if a.running and a.total > 0:
-    result.add " " & $a.completed & "/" & $a.total
+func tabLabelOf*(title: string): string =
+  ## The tab's text: its title alone. The agent working in the session is
+  ## drawn as the tab's progress pie (`pieOf`), so nothing of it is printed
+  ## on the tab: its `completed/total` is in the tooltip
+  ## (`agentTooltipText`) and in the pie's accessible name.
+  title
 
 proc tabsOf*(app: HeadlessApp): seq[SessionTabView] =
   ## Every session, in strip order, with its title, whether it is active, and
@@ -147,7 +220,7 @@ proc tabsOf*(app: HeadlessApp): seq[SessionTabView] =
       agent = agentOf(s.session.store.agentSessions.val)
     result.add SessionTabView(id: id, title: title,
                               active: id == app.activeSessionId(),
-                              label: tabLabelOf(title, agent),
+                              label: tabLabelOf(title),
                               tooltip: agentTooltipText(title, agent),
                               closable: ids.len > 1,
                               agent: agent)
@@ -203,3 +276,21 @@ func scrollToShow*(widths: seq[int]; active, budget, current: int): int =
       break
     inc first
   first
+
+proc overflowMenuOf*(tabs: openArray[SessionTabView];
+                     hidden: openArray[int]): ContextMenuModel =
+  ## CTF-M3 4e: the caption strip's `+N` menu, the tabs its chip hides
+  ## (`hidden`, the fit's `popup`), in strip order: one entry per tab, called
+  ## by what the tab says (`label`, else its title) with the agent's state as
+  ## its hint, carrying the tab's index as its value. Choosing one shows that
+  ## tab (`caActivateSessionTab`, `session-tabs.activate`). GPUI and the
+  ## terminal open the same menu, the web the same entries in its own.
+  result = ContextMenuModel(kind: cmkSessionTabsOverflow)
+  for i in hidden:
+    if i notin 0 ..< tabs.len: continue
+    let t = tabs[i]
+    result.entries.add ContextMenuEntry(
+      label: (if t.label.len > 0: t.label else: t.title),
+      hint: (if t.agent.present: agentStateText(t.agent.lifecycle) else: ""),
+      action: caActivateSessionTab, enabled: true, carriesValue: true,
+      value: $i)

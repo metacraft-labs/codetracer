@@ -36,7 +36,7 @@ import std/[options, sequtils, strformat, strutils]
 
 import isonim/core/signals
 
-import ../viewmodel/viewmodels/[origin_chain_types, origin_chain_vm]
+import ../viewmodel/viewmodels/[origin_chain_types, origin_chain_vm, state_pane_keys]
 import origin_badge
 
 type
@@ -217,6 +217,35 @@ proc hopAriaLabel*(hop: OriginHop; index: int): string =
     of okUnknown:         "unknown"
   fmt"hop {index + 1}: {kindLabel} at step {hop.stepId}"
 
+proc frameTransitionLabel*(transition: FrameTransition): string =
+  ## A hop's call crossing as the side panel prints it:
+  ## "↘ into helper" (a parameter pass), "↗ back to main" (a return).
+  case transition.kind
+  of ftkParameterPass:
+    "↘ into " & (if transition.toFunction.len > 0: transition.toFunction
+                 else: "the callee")
+  of ftkReturnCapture:
+    "↗ back to " & (if transition.toFunction.len > 0: transition.toFunction
+                    else: "the caller")
+
+const LowConfidenceBelow* = 0.7
+  ## A hop whose confidence is below this is a low-confidence hop
+  ## (Value-Origin-Tracking.md §3.2.2, "Side panel"; §13.6 holds an ambiguous
+  ## write below it).
+
+proc hopConfidenceLabel*(confidence: float): string =
+  ## A hop's confidence as the side panel prints it: two decimals at most,
+  ## one at least ("0.6", "0.75", "1.0"). The wire carries an f32, so a
+  ## recorded 0.6 arrives as 0.6000000238…; rounding is what keeps it "0.6".
+  result = formatFloat(confidence, ffDecimal, 2)
+  if result.endsWith("0") and not result.endsWith(".0"):
+    result.setLen(result.len - 1)
+
+proc isLowConfidence*(confidence: float): bool =
+  ## Compared at the precision the label shows, so a hop that reads "0.7" is
+  ## not flagged low because its f32 is 0.69999….
+  hopConfidenceLabel(confidence).parseFloat < LowConfidenceBelow
+
 proc focusNextHop*(panel: var OriginChainPanel; chain: OriginChain) =
   ## ↓ key. Wraps from the last hop back to 0.
   if chain.hops.len == 0:
@@ -278,6 +307,11 @@ iterator items*(panel: OriginChainPanel): int =
 
 when defined(js):
   import std/dom
+  import ../viewmodel/input/dom_pointer
+
+  const ContinueChainOperation = "origin-chain.continue"
+  const CloseSidePanelOperation = "origin-chain.close"
+    ## The operation the side panel's "Continue tracing" carries.
 
   # ---------------------------------------------------------------------
   # Per-row event handlers.
@@ -293,6 +327,14 @@ when defined(js):
   # call creates a real per-handler scope, so each closure keeps its own
   # values.
   # ---------------------------------------------------------------------
+
+  proc breadcrumbEntryHandler(vm: OriginChainVM; index: int): proc(ev: Event) =
+    ## A press on a query breadcrumb goes back to it (§3.3,
+    ## `OriginChainVM.onSelectBreadcrumb`). A factory, so each entry's
+    ## closure holds its own index (Nim closures in a loop share the loop's
+    ## variables).
+    result = proc(_: Event) =
+      vm.onSelectBreadcrumb(index)
 
   proc breadcrumbChipHandler(vm: OriginChainVM;
                              chip: BreadcrumbChip): proc(ev: Event) =
@@ -312,22 +354,102 @@ when defined(js):
           vm.onSwitchToSpan(s)
           return
 
-  proc hopSeekHandler(vm: OriginChainVM; index: int): proc(ev: Event) =
+  proc insideOperands(ev: Event): bool {.importjs:
+    "(#.target.closest('details') !== null)".}
+
+  proc hopRowClickHandler(vm: OriginChainVM; index: int): proc(ev: Event) =
+    ## A press anywhere on the row, through the rule every front-end's click
+    ## on a hop goes through (`state_pane_keys.stateRowClick`). The operand
+    ## snapshots under the row open and close by themselves.
     let hopIndex = index
-    result = proc(_: Event) =
+    result = proc(ev: Event) =
       let active = vm.activeChain.val
-      if active.isNone:
+      if active.isNone or insideOperands(ev):
         return
-      vm.seekToHopInOwningProcess(active.get, hopIndex)
+      let effect = stateRowClick(active.get.chainKeyRows,
+                                 StateCursor(hop: hopIndex))
+      if effect.kind == skeSeek:
+        vm.seekToHopInOwningProcess(active.get, effect.hop)
+
+  proc appendQueryBreadcrumbs(nav: Node; vm: OriginChainVM) =
+    ## The strip of the questions asked (`breadcrumbStack`, spec §3.3), each
+    ## a button going back to it; the last is the one the panel shows.
+    let entries = vm.breadcrumbStack.val
+    for index, entry in entries:
+      let crumb = document.createElement(cstring"button")
+      crumb.setAttribute(cstring"class",
+                         cstring"breadcrumb-chip ct-origin-breadcrumb-entry")
+      crumb.innerText = cstring(entry.variableName & "@" & $entry.stepId)
+      if index == entries.len - 1:
+        # The query the panel shows: announced as the current step.
+        crumb.setAttribute(cstring"aria-current", cstring"step")
+      crumb.addEventListener(cstring"click",
+                             breadcrumbEntryHandler(vm, index))
+      nav.appendChild(crumb)
+
+  proc appendPanelHeader(parent: Node; vm: OriginChainVM) =
+    ## The panel's title row: what the panel is, and a close button (Esc does
+    ## the same, `ui/state.nim`). Without it the panel was a list with no name
+    ## that only Escape could shut (Nikolay, 2026-12-11). The close press is
+    ## routed (Input-Routing §5.1), as "Continue tracing" below is.
+    ##
+    ## The row is drawn as a pane's tab (D-58, origin_chain_panel.styl), so
+    ## its × is the tab's ×, not the `ct-panel-close` of a × inside a panel's
+    ## content (D-54): it carries no button-style class.
+    let header = document.createElement(cstring"header")
+    header.setAttribute(cstring"class", cstring"ct-origin-panel-header")
+    let heading = document.createElement(cstring"h2")
+    heading.setAttribute(cstring"class", cstring"ct-origin-panel-heading")
+    heading.textContent = cstring"Value origin"
+    header.appendChild(heading)
+    let close = document.createElement(cstring"button")
+    close.setAttribute(cstring"class", cstring"ct-origin-panel-close")
+    close.setAttribute(cstring"title", cstring"Close")
+    close.setAttribute(cstring"aria-label", cstring"Close")
+    close.setAttribute(cstring OperationAttribute, cstring CloseSidePanelOperation)
+    let closedVm = vm
+    registerElementOperation(CloseSidePanelOperation, proc(p: ElementPress): bool =
+      closedVm.closeSidePanel()
+      true)
+    header.appendChild(close)
+    parent.appendChild(header)
+
+  proc renderRefusalDom(parent: Node; vm: OriginChainVM) =
+    ## The side panel when its question was refused (`OriginChainVM.refusal`,
+    ## a pixel's origin today): the questions' breadcrumbs, then why there is
+    ## no chain — in words, as a status the screen reader announces.
+    let section = document.createElement(cstring"section")
+    section.setAttribute(cstring"aria-label", cstring"Value origin chain")
+    parent.appendChild(section)
+    let nav = document.createElement(cstring"nav")
+    nav.setAttribute(cstring"aria-label", cstring"Origin breadcrumbs")
+    appendQueryBreadcrumbs(nav, vm)
+    section.appendChild(nav)
+    let refusal = document.createElement(cstring"p")
+    refusal.setAttribute(cstring"class", cstring"ct-origin-refusal")
+    refusal.setAttribute(cstring"role", cstring"status")
+    refusal.textContent = cstring(vm.refusalText())
+    section.appendChild(refusal)
 
   proc renderPanelDom*(parent: Node;
                        vm: OriginChainVM;
-                       panel: var OriginChainPanel) {.discardable.} =
+                       panel: var OriginChainPanel;
+                       withTitle = true) {.discardable.} =
     ## Render the side panel into `parent`. Walks the active chain
     ## from `OriginChainVM.activeChain` and emits the semantic HTML
-    ## described in the module docstring.
+    ## described in the module docstring; a refused question
+    ## (`OriginChainVM.refusal`) is drawn as its refusal instead.
+    ##
+    ## `withTitle` draws the panel's own title row and ×. The desktop's Value
+    ## origin pane (`ui/state`, D-119) passes false: it is a layout pane, so
+    ## its tab is GoldenLayout's. A host with no tab of its own keeps it.
     while not parent.firstChild.isNil:
       parent.removeChild(parent.firstChild)
+    if withTitle:
+      appendPanelHeader(parent, vm)
+    if vm.refusalText().len > 0:
+      renderRefusalDom(parent, vm)
+      return
     if vm.activeChain.val.isNone:
       let placeholder = document.createElement(cstring"p")
       placeholder.setAttribute(cstring"class", cstring"ct-origin-side-empty")
@@ -380,12 +502,7 @@ when defined(js):
                                breadcrumbChipHandler(vm, chipCopy))
         nav.appendChild(crumb)
     else:
-      for entry in vm.breadcrumbStack.val:
-        let crumb = document.createElement(cstring"button")
-        crumb.setAttribute(cstring"class",
-                           cstring"breadcrumb-chip ct-origin-breadcrumb-entry")
-        crumb.innerText = cstring(entry.variableName & "@" & $entry.stepId)
-        nav.appendChild(crumb)
+      appendQueryBreadcrumbs(nav, vm)
     section.appendChild(nav)
 
     let ol = document.createElement(cstring"ol")
@@ -416,40 +533,109 @@ when defined(js):
       else:
         li.setAttribute(cstring"class", cstring"ct-origin-hop")
       let button = document.createElement(cstring"button")
-      button.innerText = cstring(fmt"{hop.location.path}:{hop.location.line}")
+      button.setAttribute(cstring"class", cstring"ct-origin-hop-location")
+      # The file's name and line, as the editor's tabs name a file; the full
+      # path is the tooltip. The whole absolute path wrapped over three lines
+      # and broke inside the line number (Nikolay, 2026-12-11).
+      let fullPath = hop.location.path.replace('\\', '/')
+      let fileName = fullPath.rsplit('/', maxsplit = 1)[^1]
+      button.innerText = cstring(fmt"{fileName}:{hop.location.line}")
+      button.setAttribute(cstring"title",
+                          cstring(fmt"{hop.location.path}:{hop.location.line}"))
       # Spec §3.3 "Click a hop" — seek the replay to the hop's step.
       # `seekToHopInOwningProcess` also rotates the active recording
       # when the hop lives in a sibling process, so a chain that walked
       # a boundary can be navigated back across it.
-      button.addEventListener(cstring"click", hopSeekHandler(vm, hopIndex))
       li.appendChild(button)
+      # The hop's confidence, as text (§3.2.2 "Side panel", §13.0): the
+      # number, and for a low-confidence hop the "!" glyph with its label.
+      let confidence = document.createElement(cstring"span")
+      confidence.setAttribute(cstring"class", cstring"ct-origin-hop-confidence")
+      confidence.textContent =
+        cstring("confidence " & hopConfidenceLabel(hop.confidence))
+      li.appendChild(confidence)
+      if hop.frameTransition.isSome:
+        # The hop crosses a call (spec §4.1 `FrameTransition`): ↘ into the
+        # callee for a parameter pass, ↗ back to the caller for a return.
+        let transition = document.createElement(cstring"span")
+        transition.setAttribute(cstring"class", cstring"ct-origin-frame-transition")
+        transition.textContent = cstring(frameTransitionLabel(hop.frameTransition.get))
+        li.appendChild(transition)
+      if isLowConfidence(hop.confidence):
+        let low = document.createElement(cstring"span")
+        low.setAttribute(cstring"class", cstring"ct-origin-low-confidence")
+        let glyph = document.createElement(cstring"span")
+        glyph.setAttribute(cstring"aria-hidden", cstring"true")
+        glyph.textContent = cstring"!"
+        low.appendChild(glyph)
+        low.appendChild(document.createTextNode(cstring" low confidence"))
+        li.appendChild(low)
+      # The line of code that set the value here, under its file:line, so a
+      # reader sees what happened at each hop without opening the file
+      # (Nikolay, 2026-12-13). Leading indentation is the file's, not the
+      # hop's, so it is dropped.
+      let code = hop.sourceText.strip
+      if code.len > 0:
+        let codeLine = document.createElement(cstring"code")
+        codeLine.setAttribute(cstring"class", cstring"ct-origin-hop-code")
+        codeLine.textContent = cstring(code)
+        li.appendChild(codeLine)
+      li.addEventListener(cstring"click", hopRowClickHandler(vm, hopIndex))
       if hop.operandSnapshots.len > 0:
         let details = document.createElement(cstring"details")
         let summary = document.createElement(cstring"summary")
-        summary.innerText = cstring(fmt"{hop.operandSnapshots.len} operand snapshots")
+        let operandCount = hop.operandSnapshots.len
+        summary.innerText = cstring(
+          if operandCount == 1: "1 operand snapshot"
+          else: fmt"{operandCount} operand snapshots")
         details.appendChild(summary)
         for op in hop.operandSnapshots:
           let dt = document.createElement(cstring"div")
+          dt.setAttribute(cstring"class", cstring"ct-origin-operand")
           dt.innerText = cstring(op.name & " = " & op.value)
           details.appendChild(dt)
         li.appendChild(details)
       ol.appendChild(li)
 
     # Terminator row (final SVG icon + expression, no footer per
-    # spec §3.2.2).
-    let termLi = document.createElement(cstring"li")
-    termLi.setAttribute(cstring"class", cstring"ct-origin-terminator-row")
-    let icon = document.createElement(cstring"span")
-    icon.setAttribute(cstring"class",
-                      cstring(iconClassForTerminator(chain.terminator.kind)))
-    termLi.appendChild(icon)
-    let exprNode = document.createElement(cstring"span")
-    exprNode.innerText = cstring(chain.terminator.expression)
-    termLi.appendChild(exprNode)
-    ol.appendChild(termLi)
+    # spec §3.2.2). Only when the engine names an expression: with none it
+    # was an empty grey bar under the last hop (Nikolay, 2026-12-13).
+    if chain.terminator.expression.strip.len > 0:
+      let termLi = document.createElement(cstring"li")
+      termLi.setAttribute(cstring"class", cstring"ct-origin-terminator-row")
+      let icon = document.createElement(cstring"span")
+      icon.setAttribute(cstring"class",
+                        cstring(iconClassForTerminator(chain.terminator.kind)))
+      termLi.appendChild(icon)
+      let exprNode = document.createElement(cstring"span")
+      exprNode.setAttribute(cstring"class", cstring"ct-origin-terminator-expression")
+      exprNode.innerText = cstring(chain.terminator.expression)
+      termLi.appendChild(exprNode)
+      ol.appendChild(termLi)
 
     let footer = document.createElement(cstring"footer")
+    if chain.canContinue:
+      # "Continue tracing" (spec §5.3.1): the engine cut this chain off at
+      # its limits; it goes on from where it stopped.
+      let continueBtn = document.createElement(cstring"button")
+      continueBtn.setAttribute(cstring"class",
+        cstring"ct-origin-continue-chain ct-button-text-xs-tertiary")
+      let continuing = vm.isContinuing(SidePanelContinuation)
+      continueBtn.innerText =
+        if continuing: cstring"Continuing…" else: cstring"Continue tracing"
+      if continuing:
+        continueBtn.setAttribute(cstring"disabled", cstring"true")
+      # The press is routed (Input-Routing §5.1): the button carries its
+      # operation, performed on the panel's chain.
+      continueBtn.setAttribute(cstring OperationAttribute,
+                               cstring ContinueChainOperation)
+      let continuedVm = vm
+      registerElementOperation(ContinueChainOperation, proc(p: ElementPress): bool =
+        continuedVm.continueActiveChain()
+        true)
+      footer.appendChild(continueBtn)
     let pinBtn = document.createElement(cstring"button")
+    pinBtn.setAttribute(cstring"class", cstring"ct-origin-pin ct-button-text-xs-tertiary")
     pinBtn.innerText = cstring"Pin to scratchpad"
     let pinHandler = proc(_: Event) =
       vm.onPinChain(chain)

@@ -48,7 +48,6 @@ AGENT_ADD_CONTEXT_IMG=url("../../public/resources/agent/agent_add_context.svg")
 AGENT_STOP_IMG=url("../../public/resources/agent/agent_stop.svg")
 AGENT_SETTINGS_IMG=url("../../public/resources/agent/agent_settings.svg")
 
-AI_LOADING_ANIMATION=url("../../public/resources/shared/agent_loading_animation.svg")
 RUN_TRACEPOINT_IMAGE=url("../../public/resources/tracepoints/run_tracepoints_dark.svg")
 TRACE_HAMBURGER_IMAGE=url("../../public/resources/tracepoints/trace_hamburger_dark.svg")
 
@@ -72,7 +71,6 @@ VALUE_TYPE_COLOR=PRIMARY_TEXT_COLOR
 ADD_TO_SCRATCHPAD_BUTTON_IMAGE=url('../../public/resources/shared/add_to_scratchpad_button_dark.svg')
 
 RERECORD_AGENT_IMAGE=url('../../public/resources/shared/run_test_img.svg')
-RERECORD_AGENT_ANIMATION=url('../../public/resources/shared/rerecord_animation.svg')
 
 VALUE_NAME_COLOR=#A78BFA
 VALUE_RESULT_COLOR=#FB923C
@@ -81,13 +79,15 @@ LAYOUT_SPLITTER_COLOR = PRIMARY_BASE
 
 // EVENT_LOG_EVENT_ICON_PATH = url('../../public/resources/events/event_icon_13_dark.svg')
 
-FLOW_HIDE_ICON = url('../../public/resources/shared/flow_hide_dark.svg')
-FLOW_SHOW_ICON = url('../../public/resources/shared/flow_show_dark.svg')
+// The Flow chip's hide and show buttons: the design system's `edit-view-off` and
+// `edit-view1` (extended-icon-set, theme=dark; Nikolay, 2026-12-11).  The native
+// front-end (gpui/app/leaves.nim) still uses flow_hide_dark.svg.
+FLOW_HIDE_ICON = url('../../public/resources/shared/edit_view_off.svg')
+FLOW_SHOW_ICON = url('../../public/resources/shared/edit_view.svg')
 
-WINDOW_MINIMIZE_ICON_PATH = url('../../public/resources/window/minimize_window_dark.svg')
-WINDOW_RESTORE_ICON_PATH = url('../../public/resources/window/maximize_window_dark.svg')
-WINDOW_MAXIMIZE_ICON_PATH = url('../../public/resources/window/maximize_window_dark.svg')
-WINDOW_CLOSE_ICON_PATH = url('../../public/resources/window/close_window_dark.svg')
+// The caption bar's window buttons, the logo, Stop and Run Tests are masks of
+// one file each, painted in a role (components/menu_bar.styl, button.styl),
+// so no palette names their artwork.
 
 WELCOME_SCREEN_WINDOW_MINIMIZE_ICON_PATH = url('../../public/resources/window/minimize_16_dark.svg')
 WELCOME_SCREEN_WINDOW_MAXIMIZE_ICON_PATH = url('../../public/resources/window/maximize_16_dark.svg')
@@ -115,7 +115,7 @@ LAYOUT_DROPDOWN_ICON_COLOR = #1e1f26
 
 SHARED_OPEN_FA_ICON = url('../../public/resources/shared/filesystem/filesystem_open_toggle_dark.svg')
 SHARED_CLOSE_FA_ICON = url('../../public/resources/shared/filesystem/filesystem_close_toggle_dark.svg')
-HIGHLIGHT_LINE_ARROW = url('../../public/resources/shared/highlight_line_arrow.svg')
+HIGHLIGHT_LINE_ARROW = embedurl('../../public/resources/shared/highlight_line_arrow.svg')
 // The editor's band behind the line execution is stopped on — the Monaco
 // theme's `editor.lineHighlightBackground`, #3A3A3AB3 (codetracerDark.json) —
 // for places outside Monaco that draw that same line (the State panel).
@@ -228,7 +228,6 @@ INLINE_SEGMENT_COLOR_BG = #787
 INLINE_SEGMENT_CHANGED_COLOR_FG = #000
 INLINE_SEGMENT_CHANGED_COLOR_BG = #294
 
-LOADING_COLOR_BG = #b8f
 OVERLAY_COLOR_BG = #00f
 OVERLAY_COLOR_FG = #fff
 
@@ -263,6 +262,9 @@ HEADER_ACTIVE_PANEL_TEXT_COLOR=PRIMARY_TEXT_COLOR
 
 CALLTRACE_COLLAPSE_IMG='../../public/resources/calltrace/collapse-call-calltrace-dark.svg'
 CALLTRACE_EXPAND_IMG='../../public/resources/calltrace/expand-call-calltrace-dark.svg'
+// D-86: the boxes' #F3F3F3 twins, for the pointer.
+CALLTRACE_COLLAPSE_HOVER_IMG='../../public/resources/calltrace/collapse-call-calltrace-dark-hover.svg'
+CALLTRACE_EXPAND_HOVER_IMG='../../public/resources/calltrace/expand-call-calltrace-dark-hover.svg'
 CALLTRACE_DOT_IMG='../../public/resources/calltrace/dot-call-calltrace-dark.svg'
 CALLTRACE_EOP_IMG='../../public/resources/calltrace/end-of-program-dark.svg'
 CALLTRACE_EOP_ERROR_IMG='../../public/resources/calltrace/end-of-program-error-dark.svg'
@@ -296,7 +298,6 @@ NORMAL_COLOR_BG = #0a0
 WARN_COLOR_FG = #fff
 WARN_COLOR_BG = #0ff
 FUZZY_RESULT_COLOR_BG = #888
-LOADING_TEXT_COLOR_FG = #00f
 SEARCHED_TOKEN_COLOR = #ECF53D
 BREAK_COLOR = #fff
 INSTANTIATIONS_MENU_COLOR_BG = #3761D3
@@ -530,16 +531,7 @@ ct-images-empty-search-icon=url("../../public/resources/shared/input_empty_searc
 
 ct-images-reset-operation-loading = url("../../public/resources/debug/pause_ongoing_16.gif")
 
-ct-images-stop = url("../../public/resources/debug/stop_16_dark.svg")
 
-ct-images-jump-before = url("../../public/resources/debug/jump-before_16_dark.svg")
-ct-images-jump-after = url("../../public/resources/debug/jump-after_16_dark.svg")
-
-
-ct-images-run-tests = url("../../public/resources/shared/run_test_img.svg")
-ct-images-run-tests-loading = url("../../public/resources/shared/rerecord_animation.svg")
-
-ct-images-logo-dark = url("../../public/resources/menu/ct_logo_dark.svg")
 
 ct-images-copy-path = url("../../public/resources/menu/copy_file_path_dark.svg")
 

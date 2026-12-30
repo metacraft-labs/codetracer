@@ -1,3 +1,6 @@
+@import "../generated/index"
+@import "widget_constants"
+@import "font_stacks"
 // ---------------------------------------------------------------------------
 // THE BOTTOM STRIP AND WHAT STACKS ON TOP OF IT
 // ---------------------------------------------------------------------------
@@ -143,139 +146,286 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
   // in a fixture that contains nothing else and would not have in the app.
   color: colors-ui-text-primary-body
 
-  // The panel inset (PANEL_INSET, 8px, button.styl) at the sides; no top of
-  // its own — the dock's 8px (auto_hide.styl) is the whole gap above it.
+  // D-71: the BUILD pane — "say the result first, fold what passed, open
+  // what broke" (Figma: CodeTracer Design System, page "BUILD redesign",
+  // 5914:2 failed, 5918:69 while building). UI words in FONT_UI at the dark
+  // theme's 300 weight, the log in FONT_CODE.
+  font-family: FONT_UI
+  font-weight: 300
+
+  // The verdict bar: the result in words and counts on the left, labelled
+  // actions on the right (the main one, Jump to first error, in the action
+  // fill). 8px above and below the verdict's 24px line: 40px, then the 1px
+  // line under it (the 28px buttons centred, 6px either side).
+  //
+  // PULLED UP BY PANEL_INSET: every host (the bottom dock, the hover overlay,
+  // `.lm_content`) leaves 8px above a panel's first row; above a bar with its
+  // own centred content that gap read as 20px over the verdict and 8px under
+  // it. The bar starts at the panel's visible top edge instead.
   .build-header
-    padding: 0 PANEL_INSET 0.25rem
-    font-size: 0.8125rem
     flex-shrink: 0
     display: flex
     align-items: center
     justify-content: space-between
+    gap: 0.75rem
+    min-height: 2.5625rem
+    margin-top: -(PANEL_INSET)
+    // The panel inset at the sides (8px, the verdict and the last button from
+    // the panel's edges; Nikolay, 2026-12-16 — it was 14px).
+    padding: 0 PANEL_INSET
+    box-sizing: border-box
+    border-bottom: 0.0625rem solid colors-ui-border-secondary
     color: colors-ui-text-primary-label
 
-    &.build-failed
-      color: colors-ui-text-error-primary
+    // The History list open below: no line between the two (D-71).
+    &[data-history="open"]
+      border-bottom-color: transparent
 
-    &.build-succeeded
-      color: colors-ui-text-success-primary
+  .build-verdict
+    display: flex
+    align-items: center
+    gap: 0.5rem
+    min-width: 0
+    overflow: hidden
+    white-space: nowrap
+
+  .build-command-label
+    font-size: 1rem
+    font-weight: 300
+    color: colors-ui-text-primary-body
+
+  .build-header.build-failed .build-command-label
+    color: colors-ui-text-error-primary
+
+  .build-header.build-succeeded .build-command-label
+    color: colors-ui-text-success-primary
+
+  .build-header.build-in-progress .build-command-label
+    color: colors-ui-text-information-primary
+
+  .build-verdict-counts
+    display: flex
+    align-items: center
+    min-width: 0
+    overflow: hidden
+    text-overflow: ellipsis
+    font-size: 0.75rem
+    color: colors-ui-text-primary-caption
+
+  .build-verdict-part + .build-verdict-part::before
+    content: "·"
+    margin: 0 0.375rem
+    color: colors-ui-text-primary-caption
+
+  .build-verdict-part--error
+    color: colors-ui-text-error-primary
+
+  .build-verdict-part--warning
+    color: colors-ui-text-warning-primary
 
   .build-header-controls
     display: flex
     align-items: center
-    gap: 0.25rem
+    // The one space between neighbouring controls (CONTROL_GAP, 6px), as
+    // the Requests panel's filters (Nikolay, 2026-12-16).
+    gap: CONTROL_GAP
     flex-shrink: 0
 
-  .build-ctrl-btn
-    // The small control size (button.styl), square; was 22px, off the scale.
-    width: CONTROL_HEIGHT_SM
-    height: CONTROL_HEIGHT_SM
-    display: flex
+  // The actions (History, the task picker, Jump to first error, Rerun, Clear,
+  // Stop) are the Event Log toolbar's Filter and Columns buttons (Nikolay,
+  // 2026-12-16): the shared secondary button at its medium size
+  // (`ct-button-md-secondary`, 26px, button.styl) with the same 14px words,
+  // 8px sides and 2px gap (event_log.styl, `.eventLog-filter-button`).
+  .build-header-controls button
+    flex-shrink: 0
+    display: inline-flex
     align-items: center
     justify-content: center
-    box-sizing: border-box
-    border-radius: CONTROL_RADIUS
-    font-size: 0.75rem
-    user-select: none
-    // The button look (button.styl).  The icon is a mask painted `currentColor`
-    // (below), so it follows the look's text colour.
-    control-button()
-
-    // Icon = a ui-icons SVG (design system, icons-lg) used as a mask, so it
-    // takes the button's `color` in every state below.
-    &::before
-      content: ""
-      width: 1rem
-      height: 1rem
-      background-color: currentColor
-      -webkit-mask: var(--build-ctrl-icon) center / contain no-repeat
-      mask: var(--build-ctrl-icon) center / contain no-repeat
-
-    &:hover
-      control-button-hover()
-
-    &.disabled
-      color: colors-ui-text-primary-label-subtle
-      cursor: default
-      pointer-events: none
-
-    // Auto-scroll on: the look's active state.  Its icon keeps the green it
-    // had, which says "following" as well as "on".
-    &.active
-      control-button-active()
-      color: colors-ui-text-success-primary
-
-  .build-run-btn
-    --build-ctrl-icon: url('../../public/resources/shared/build_play.svg')
-
-  .build-clear-btn
-    --build-ctrl-icon: url('../../public/resources/shared/build_close.svg')
-
-  .build-scroll-btn
-    --build-ctrl-icon: url('../../public/resources/shared/build_chevron_down.svg')
-
-  .build-stop-btn
-    --build-ctrl-icon: url('../../public/resources/shared/build_stop.svg')
-    color: colors-ui-icon-error-primary
-
-    &:hover
-      // `icon/error/on-color` is for a strong error fill; on this pale tint
-      // it is #fca5a5 in the light theme, 1.3:1, so there the error icon's
-      // hover token (`by-mode`, defaults.styl).
-      color: by-mode(colors-ui-icon-error-on-color, colors-ui-icon-error-primary-hover)
-      background-color: rgba(248, 81, 73, 0.15)
-
-  .build-duration
-    font-size: 0.75rem
-    color: colors-ui-text-primary-caption
-    margin-left: 0.25rem
+    gap: 0.125rem
+    font-size: 0.875rem
+    padding: 0 0.5rem
+    // The control corner (CONTROL_RADIUS, 4px), as the Requests panel's
+    // pickers: every button's `0.5em - 2px` (button.styl) came to 5px at
+    // these 14px words.  `!important` because that rule is.
+    border-radius: CONTROL_RADIUS !important
     white-space: nowrap
-
-  // PLAT-56 (Build-Output-Pane.md §3.7): the history picker — a text button
-  // in the controls (shown once a build has ended before the current one) and
-  // the list it opens under the header, the shown build marked.
-  .build-history-btn
-    font-size: 0.75rem
-    color: colors-ui-text-primary-label
-    padding: 0 0.375rem
-    height: CONTROL_HEIGHT_SM
-    line-height: CONTROL_HEIGHT_SM
-    border-radius: 0.1875rem
-    cursor: pointer
     user-select: none
-    white-space: nowrap
 
-    &:hover
-      color: colors-ui-text-primary-body
-      background-color: rgba(255, 255, 255, 0.1)
+  .build-stop-btn.disabled
+    pointer-events: none
 
-    &.active
-      color: colors-ui-text-success-primary
+  // The task picker: the task's name and a chevron (the design system's
+  // chevron-down, D-57), in the button look.
+
+  // The chevron 8px from the button's edge, as the Requests panel's pickers
+  // draw theirs, and 6px from the words (Nikolay, 2026-12-16), at 0.6.  Its
+  // artwork is 8px wide in a 16px box (3.5px empty each side), so the box is
+  // pulled 4px into the padding (8.5px from the edge + 3.5px empty = 12px
+  // without it) and set 0.5px off the button's 2px gap (2 + 0.5 + 3.5 = 6).
+  .build-task-chevron
+    mask-icon(ICON_CHEVRON_DOWN)
+    margin: 0 -0.25rem 0 0.03125rem
+    opacity: 0.6
+
+  .build-history-btn.active
+    control-button-active()
+
+  // While a build runs: how far it is, a 2px line under the verdict, in the
+  // action colour. Drawn by `transform` (cheap) and only while running.
+  .build-progress
+    flex-shrink: 0
+    height: 0.125rem
+    margin-top: -0.0625rem
+    background-color: colors-ui-border-primary
+    overflow: hidden
+
+    .build-progress-done
+      height: 100%
+      background-color: colors-ui-surface-action-primary
+      transform-origin: left center
+      transition: transform 200ms ease
+
+      @media (prefers-reduced-motion: reduce)
+        transition: none
 
   // PLAT-56: no build has run (the shared `BuildIdleText`).
   .build-empty
     flex-shrink: 0
-    padding: 0.25rem PANEL_INSET
+    padding: 0.5rem PANEL_INSET
     font-size: 0.8125rem
     color: colors-ui-text-primary-label
 
+  // The History list: no lines above or below, a darker fill instead, the
+  // same as the VCS working tree's files (halfway from the panel to the
+  // canvas; see `.vcs-working-list`).
   .build-history-menu
     flex-shrink: 0
-    margin: 0 PANEL_INSET 0.25rem
+    padding: 0.25rem PANEL_INSET
     font-size: 0.875rem
     color: colors-ui-text-primary-body
-    border-bottom: 0.0625rem solid colors-ui-border-primary
+    recessed-band()  // D-130
 
     .build-history-item
       padding: 0.125rem 0.375rem
-      cursor: pointer
       white-space: nowrap
 
       &:hover
-        background-color: rgba(255, 255, 255, 0.1)
+        // D-40: the list hover in the light theme; white at 10% vanished there.
+        background-color: by-mode(rgba(255, 255, 255, 0.1), colors-ui-surface-primary-secondary-hover)
 
       &.active
         color: colors-ui-text-success-primary
+
+  // The status icons (the design system's alert-icons), as masks in the
+  // status icon tokens, so the light theme re-colours them.
+  .build-icon--error
+    mask-icon(ICON_ALERT_ERROR_SM)
+    background: colors-ui-icon-error-primary
+
+  .build-icon--warning
+    mask-icon(ICON_ALERT_WARNING)
+    background: colors-ui-icon-warning-primary
+
+  .build-icon--success
+    mask-icon(ICON_ALERT_SUCCESS)
+    background: colors-ui-icon-success-primary
+
+  .build-icon--info
+    mask-icon(ICON_ALERT_INFO)
+    background: colors-ui-icon-information-primary
+
+  .build-icon--none
+    display: inline-block
+    flex: 0 0 auto
+    width: 1rem
+    height: 1rem
+
+  // An open step: its row and its log are one area, with no line between
+  // them; the line under the log closes the step. (Transparent, not removed,
+  // so the 32px row keeps its height and the row's fill runs to the log.)
+  .build-step.open > .build-step-row
+    border-bottom-color: transparent
+
+  // A step: one 32px row — chevron, status, name, its command, its time —
+  // and, when open, its log. Passed steps fold; failed ones open themselves.
+  .build-step-row
+    display: flex
+    align-items: center
+    gap: 0.625rem
+    height: 2rem
+    // The panel inset at the sides, as the header and the log's lines
+    // (8px; Nikolay, 2026-12-16 — it was 12px left, 14px right).
+    padding: 0 PANEL_INSET
+    box-sizing: border-box
+    border-bottom: 0.0625rem solid colors-ui-border-secondary
+    white-space: nowrap
+    font-family: FONT_UI
+    font-weight: 300
+    user-select: none
+
+    &[role="button"]:hover
+      background-color: LIST_HOVER_BG
+
+    &:focus-visible
+      key-focus()
+
+  .build-step-chevron
+    mask-icon(ICON_CHEVRON_RIGHT)
+    color: colors-ui-icon-primary-subtle
+
+    &.open
+      mask-icon(ICON_CHEVRON_DOWN)
+
+  .build-step-title
+    font-size: 0.875rem
+    color: colors-ui-text-primary-body
+
+  .build-step-detail
+    font-family: FONT_CODE
+    font-size: 0.75rem
+    color: colors-ui-text-primary-caption
+    overflow: hidden
+    text-overflow: ellipsis
+
+  .build-step-spacer
+    flex: 1
+
+  .build-step-time
+    font-family: FONT_CODE
+    font-size: 0.75rem
+    color: colors-ui-text-primary-caption
+
+  // A failed step's row and its error lines: the faint red of the design —
+  // `alert/error-subtle` mixed into the panel (`mix-ink`, as D-64's row
+  // hover), because the design system has no lighter error tint.
+  // The failed step's red row. Light 10% / 14% on hover: at 22% its red
+  // detail ("3 errors", ui/text/error/primary) read 4.01:1 and its time
+  // 4.33:1 (build-panel-contrast-guard.spec.ts); 14% is the most that keeps
+  // both at 4.5:1 or more.
+  .build-step--failed > .build-step-row
+    background-color: mix-ink(colors-ui-surface-base-panel, colors-ui-surface-alert-error-subtle, by-mode(20, 10))
+
+    &:hover
+      background-color: mix-ink(colors-ui-surface-base-panel, colors-ui-surface-alert-error-subtle, by-mode(30, 14))
+
+    .build-step-detail
+      color: colors-ui-text-error-primary
+
+  // A step not reached: its name in the caption colour, not faded — at
+  // `opacity: 0.45` it read 3.91:1 (dark) and 2.63:1 (light), and a colour,
+  // unlike an opacity, is picked against the surface (see the stop button
+  // above). The chevron, which takes no click here, still fades.
+  .build-step--waiting, .build-step--skipped
+    .build-step-title
+      color: colors-ui-text-primary-caption
+
+    .build-step-chevron
+      opacity: 0.45
+
+  .build-step-log
+    // Nothing above the first line: it follows its row straight on (one area).
+    padding: 0 0 0.25rem
+    border-bottom: 0.0625rem solid colors-ui-border-secondary
 
   // THE BUILD PANEL'S FONT — `"FiraCode"` WAS A FAMILY NOBODY DECLARES.
   //
@@ -308,7 +458,7 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
   .build-output-container
     flex: 1
     overflow: auto
-    font-family: "SpaceMono", monospace !important
+    font-family: FONT_CODE !important
     font-size: 0.875rem
     line-height: 1.5rem
     // PLAT-70 (Horizontal-Overflow.md §4): a text pane — its lines are not
@@ -320,7 +470,7 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
       // The panel inset (PANEL_INSET, button.styl) on both sides.
       padding-left: PANEL_INSET
       padding-right: PANEL_INSET
-      font-family: "SpaceMono", monospace !important
+      font-family: FONT_CODE !important
       font-size: 0.875rem
       line-height: 1.5rem
       white-space: pre-wrap
@@ -355,7 +505,7 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
 #build, #build-errors
   background-color: colors-ui-surface-base-panel
   color: colors-ui-text-primary-body
-  font-family: "SpaceMono", monospace !important
+  font-family: FONT_CODE !important
   font-size: 0.875rem
   line-height: 1.5rem
   white-space: pre-wrap
@@ -369,7 +519,7 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
     // outranks the one above, so it is the one that reaches the lines.
     padding-left: PANEL_INSET
     padding-right: PANEL_INSET
-    font-family: "SpaceMono", monospace !important
+    font-family: FONT_CODE !important
     font-size: 0.875rem
     line-height: 1.5rem
     white-space: pre-wrap
@@ -378,13 +528,63 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
     color: colors-ui-text-error-primary
     font-style: italic
 
-  .build-location
-    cursor: pointer
 
-  .build-clickable
-    cursor: pointer
-    &:hover
-      text-decoration: underline
+  // D-71: every line's number in the log, in a gutter (`data-line`, so a
+  // copied line is the compiler's text alone).
+  .build-stdout, .build-stderr, .build-output-line
+    padding-left: 0
+    min-height: 1.25rem
+    font-size: 0.8125rem
+    line-height: 1.25rem
+
+    &[data-line]::before
+      content: attr(data-line)
+      display: inline-block
+      width: 2.75rem
+      margin-right: 0.875rem
+      text-align: right
+      // The editor's resting line numbers (text_editor.styl,
+      // `.ct-shared-editor .line-numbers`): its line-number colour at
+      // LINE_NUMBER_OPACITY, every digit the same width.
+      color: alpha(editor-theme-line-number, LINE_NUMBER_OPACITY)
+      font-variant-numeric: tabular-nums
+      font-style: normal
+
+  // An error or warning with a location: icon, the location as a link to the
+  // editor, the message. Error rows take the faint red.
+  .build-line-error, .build-line-warning
+    display: flex
+    align-items: center
+    gap: 0.5rem
+    min-height: 1.5rem
+
+    &::before
+      margin-right: 0.375rem
+
+  .build-line-error
+    // The failed step's row's tint, in both themes (light 10%: see there).
+    background-color: mix-ink(colors-ui-surface-base-panel, colors-ui-surface-alert-error-subtle, by-mode(20, 10))
+
+  .build-line-error .build-line-icon
+    mask-icon(ICON_ALERT_ERROR_SM)
+    background: colors-ui-icon-error-primary
+
+  .build-line-warning .build-line-icon
+    mask-icon(ICON_ALERT_WARNING)
+    background: colors-ui-icon-warning-primary
+
+  .build-line-link
+    color: colors-ui-text-primary-body
+    text-decoration: underline
+    text-underline-offset: 0.1875rem
+    white-space: nowrap
+
+  .build-line-message
+    color: colors-ui-text-primary-body
+    margin-left: 0.5rem
+
+  .build-clickable:hover .build-line-link
+    text-decoration-thickness: 0.125rem
 
   // A located line whose severity parsed as `blsNone` — `lineClass` in
   // `isonim_build_view.nim` emits `build-output-line build-clickable` with NO
@@ -425,6 +625,10 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
   gap: NOTIFICATION_STACK_GAP
   position: fixed
   z-index: 100
+  // The whole stack scrolls past this height, so toasts carrying long messages
+  // cannot climb over the panes' tab strips and take their clicks.
+  max-height: 60vh
+  overflow-y: auto
   // HORIZONTALLY CENTRED, and this replaces `right: 8px`.
   //
   // THE DEFECT, MEASURED rather than described. On the live deployment at
@@ -497,7 +701,11 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
   width: 100vw
   display: flex
   flex-direction: column-reverse
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
+  // The body weight for every word in the bar: 300 in the dark theme, 400 in
+  // the light one (typography rule: no weight above 300 in dark). Without it
+  // the bar inherited the page's 400 in both themes (Nikolay, 2026-12-21).
+  font-weight: by-mode(300, 400)
 
   // Toasts stack above the bar and carry buttons; they must never become a
   // window handle if one ever overlaps the footer.
@@ -543,12 +751,11 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
     // Concretely, the rule silently deletes three surfaces that no other part
     // of the UI provides:
     //
-    //   * `.location-path` + `#copy-path-image` — the only place the current
-    //     debug location (`path:line#ticks`) is displayed at all; nothing else
-    //     in the frontend renders `StatusBaseModel.locationText`, and the only
-    //     other copy-a-path affordance is the editor tab's "Copy full path"
-    //     context-menu entry (`ui/layout.nim`), which copies the tab label,
-    //     not the location the debugger is actually stopped at.
+    //   * `.location-path` + `#copy-path-image` — the `path:line#ticks`
+    //     readout and its copy button.  These two are now hidden by design,
+    //     one by one and on purpose (the "HIDDEN FOR NOW" rule below, D-05,
+    //     confirmed 2026-11-11), which is the route this note asks for: a
+    //     specific readout removed in the design doc first, not the group.
     //   * `#file-info-status` — language / encoding / `stable: ready`.
     //   * `#auto-hide-collapsed-icon-zone` — the `!important` beat
     //     `.collapsed-icon-zone.has-icons`, so the Auto-Hide-Panes §10.3 icon
@@ -557,8 +764,9 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
     // The layout the spec asks for falls out of the DOM order in
     // `viewmodel/views/isonim_status_view.nim` once nothing is force-hidden:
     // icon zone and `#file-info-status` on the left, the tab strip taking the
-    // slack (`#auto-hide-bottom-strip { flex: 1 }`), `.status-right` (location
-    // + copy button) pinned to the right edge.
+    // slack (`#auto-hide-bottom-strip { flex: 1 }`), `.status-right` (the
+    // test certificate; the location and copy button are hidden by design)
+    // pinned to the right edge.
     //
     // The constraint is checked against the BUILT stylesheet, on effect rather
     // than on wording, by
@@ -601,7 +809,8 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
     // NOTE the guard reads the COMPILED theme, so it only sees an edit to this
     // file after `just build-once`.
     bottom: 0
-    background-color: colors-ui-surface-primary-default
+    // D-46: the status bar is part of the frame, `surface/base/canvas` in light.
+    background-color: by-mode(colors-ui-surface-primary-default, colors-ui-surface-base-canvas)
     // THE BAR DECLARES A TEXT COLOUR, because it declares a background.
     //
     // Reported from noirstudio.dev as *"the colors in the status bar are
@@ -646,7 +855,12 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
     // `src/tests/gui/tests/status-bar/footer-contrast-guard.spec.ts` measures
     // this, and every other painted colour in the bar, against the compiled
     // theme in a browser.
-    color: colors-ui-text-primary-label-subtle
+    //
+    // LIGHT: label-subtle on the light bar (#6A6864 on #E4E2DF) came to
+    // 4.30:1, under AA, so the light theme takes the next tier up, caption,
+    // 5.41:1 — still below the active tab's label tier (Nikolay, 2026-12-17,
+    // D-78).
+    color: by-mode(colors-ui-text-primary-label-subtle, colors-ui-text-primary-caption)
     // THE BAR'S HEIGHT IS READ FROM A VALUE, and `#active-notifications`
     // reads the same one. These used to be `2em`/`0.25em` here and a bare
     // `38px` there, which is how the toast stack came to address a bar edge
@@ -661,6 +875,25 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
     overflow: visible   // allow tab curve pseudo-elements to bleed above the bar
     padding-top: STATUS_BAR_VERTICAL_PADDING    // curves visible above the tabs
     padding-bottom: STATUS_BAR_VERTICAL_PADDING // mirrors side-strip padding
+    // NO top line. The bar is set apart from the panels above by its own
+    // background and the gap between them, as every other edge of the
+    // layout is; a 1px inset hairline here read as a stray border
+    // (Nikolay, 2026-12-21, D-89). Do not add a border, outline or inset
+    // shadow back on this edge.
+    box-shadow: none
+
+    &.ct-status-compact
+      height: 1.5rem
+      padding-top: 0.125rem
+      padding-bottom: 0.125rem
+
+      .status-inline,
+      .ready-status,
+      .test-certificate-label,
+      .finished,
+      #operation-status,
+      .auto-hide-strip-tab-label
+        font-size: 0.8125rem
 
     // The footer drags the window, like the caption bar does.
     //
@@ -710,10 +943,9 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
       text-align: center
       padding-left: 1.25rem
       padding-right: 1.25rem
-      height: 1.3125rem
-      line-height: 1.3125rem
-      border-radius: 0.3125rem
-      cursor: pointer
+      height: CONTROL_HEIGHT_XS // D-90: the row-control height (was 21px)
+      line-height: CONTROL_HEIGHT_XS
+      border-radius: 0.1875rem
       margin-top: 0.125rem
       margin-bottom: 0.125rem
       user-select: none
@@ -728,17 +960,16 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
     // `UNREACHABLE_SELECTORS` rather than repainted.
     .status-button-clicked
       background-color: colors-ui-surface-primary-secondary-hover
-      color: colors-ui-border-primary
+      color: by-mode(colors-ui-border-primary, colors-ui-text-primary-label-subtle)
       float: left
       width: max-content
       margin-left: 1.25rem
       text-align: center
       padding-left: 1.25rem
       padding-right: 1.25rem
-      height: 1.3125rem
-      line-height: 1.3125rem
-      border-radius: 0.3125rem
-      cursor: pointer
+      height: CONTROL_HEIGHT_XS // D-90: the row-control height (was 21px)
+      line-height: CONTROL_HEIGHT_XS
+      border-radius: 0.1875rem
       margin-top: 0.125rem
       margin-bottom: 0.125rem
 
@@ -749,7 +980,7 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
       padding-left: 0.375rem;
       padding-right: 0.375rem;
       background-color: red;
-      border-radius: 0.65625rem;
+      border-radius: 0.53125rem;
       color: white;
       font-weight: bold;
 
@@ -783,9 +1014,10 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
       padding: 0 0.5rem
       margin-right: 0.75rem
       border: 0.0625rem solid colors-ui-text-warning-primary
-      border-radius: 0.375rem
+      border-radius: 0.25rem
       color: colors-ui-text-warning-primary
-      font-weight: 600
+      // The warning colour and outline carry it; 300 in dark, light keeps 600.
+      font-weight: by-mode(300, 600)
 
     #editor-cursor-status
       display: inline-flex
@@ -846,7 +1078,6 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
     .whitespace-change
       height: 0.5rem
       width: 0.625rem
-      cursor: pointer
 
       :hover
         color: colors-ui-text-primary-body
@@ -868,7 +1099,66 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
       margin-left: 0.6em
       display: flex
       align-items: center
-      gap: 0.6em
+      gap: 0.55em
+
+    .status-mode-pill
+      display: inline-flex
+      align-items: center
+      padding: 0 0.375rem
+      border-radius: 999rem // D-90: a pill is fully round
+      // 300 in dark like the rest of the bar (the pill's fill sets it apart);
+      // light keeps its 500.
+      font-weight: by-mode(300, 500)
+      letter-spacing: 0.02em
+      white-space: nowrap
+
+    .status-buffer-fact
+      white-space: nowrap
+      font-variant-numeric: tabular-nums
+
+    .status-diagnostics
+      display: inline-flex
+      align-items: center
+      gap: 0.25rem
+      padding: 0 0.375rem
+      border-radius: 0.25rem
+      white-space: nowrap
+      font-variant-numeric: tabular-nums
+      transition: background-color 120ms ease
+
+      &:hover
+        background-color: by-mode(alpha-tint(colors-base-white, 8%), alpha-tint(colors-base-black, 6%))
+
+    .editor-cursor-position
+      white-space: nowrap
+      flex-shrink: 0
+      font-variant-numeric: tabular-nums
+      letter-spacing: -0.01em
+
+      &:not(:empty)
+        padding-left: 0.55em
+        border-left: 0.0625rem solid colors-ui-divider-subtle
+
+    // Test-only completed-move counter (`CODETRACER_TEST=1`). Kept in the DOM
+    // with a 1x1 non-colliding box pinned to the corner so test harnesses can
+    // read its live `textContent` and `showTestMovementCounter` specs still
+    // observe a non-zero box, without rendering stray digits or peeking behind
+    // the centered `#auto-hide-bottom-strip` (`BUILD`) at split-screen widths.
+    .test-movement
+      position: absolute
+      right: 0
+      bottom: 0
+      width: 0.0625rem
+      height: 0.0625rem
+      overflow: hidden
+      opacity: 0
+      pointer-events: none
+      white-space: nowrap
+      user-select: none
+      font-variant-numeric: tabular-nums
+
+    .build-identity
+      font-variant-numeric: tabular-nums
 
     #file-info-status-editor-whitespace
       margin-left: 2vw
@@ -881,7 +1171,7 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
       // margin-left: 2vw
       white-space: nowrap
       color: colors-ui-text-success-primary
-      font-family: "SpaceGrotesk"
+      font-family: FONT_UI
 
     #version-control-status
       margin-left:0.625rem
@@ -891,10 +1181,12 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
       float: right
       width: auto
       display: flex
+      align-items: center
+      gap: 0.5rem
       // Pinned to the right edge: the tab strip that used to fill the gap
       // (`flex: 1`) is now centred out of flow (auto_hide.styl).
       margin-left: auto
-      padding-right: 0.5rem
+      padding-right: 0.625rem
       // Let the location readout shrink so `.location-path`'s ellipsis can
       // engage: a flex item will not go below its min-content width unless
       // `min-width` is relaxed, and a `nowrap` path's min-content is the whole
@@ -932,7 +1224,6 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
       flex: 0 0 auto
       white-space: nowrap
       margin-right: 0.5rem
-      cursor: default
 
     // THE TEST-CERTIFICATE INDICATOR (SB-1, GUI/Layout-And-Navigation/Status-Bar.md).
     //
@@ -959,8 +1250,13 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
       flex: 0 0 auto
       white-space: nowrap
       margin-right: 0.5rem
-      cursor: pointer
       position: relative
+      padding: 0 0.3125rem
+      border-radius: 0.25rem
+      transition: background-color 120ms ease
+
+      &:hover
+        background-color: by-mode(alpha-tint(colors-base-white, 8%), alpha-tint(colors-base-black, 6%))
 
     // PLAT-56 (Build-Output-Pane.md §3.10): the build indicator. Like the
     // certificate readout it paints no colour of its own — the verdict is in
@@ -973,7 +1269,12 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
       flex: 0 0 auto
       white-space: nowrap
       margin-right: 0.5rem
-      cursor: pointer
+      padding: 0 0.3125rem
+      border-radius: 0.25rem
+      transition: background-color 120ms ease
+
+      &:hover
+        background-color: by-mode(alpha-tint(colors-base-white, 8%), alpha-tint(colors-base-black, 6%))
 
     // THE DISCLOSURE IS OUT OF FLOW, ON PURPOSE.
     //
@@ -997,10 +1298,10 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
       margin-bottom: 0.375rem
       text-align: left
       white-space: normal
-      border-radius: 0.3125rem
+      border-radius: 0.1875rem
       background-color: colors-ui-surface-base-panel
       color: colors-ui-text-primary-label
-      box-shadow: 0 0.125rem 0.5rem rgba(0, 0, 0, 0.45)
+      box-shadow: 0 0.125rem 0.5rem alpha-tint(colors-base-black, 45%)
 
       .test-certificate-summary
         margin-bottom: 0.375rem
@@ -1027,6 +1328,280 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
           flex: 1 1 auto
           word-break: break-word
 
+    // LIVE COLLABORATIVE SESSION INDICATOR & UPWARD POPUP MENU
+    //
+    // Compact ambient status-bar readout (matching `.test-certificate-status`
+    // and `.build-status`): monochrome people icon + connected peer count when
+    // in a live session, or subtle icon + "Share" when disconnected. Clicking
+    // opens a native CodeTracer menu popup (`dropdown-surface-chrome()` +
+    // `.ct-menu-item` rows) anchored upward above the footer.
+    .ct-collab-status-host
+      position: relative
+      display: inline-flex
+      align-items: center
+      height: 100%
+      flex: 0 0 auto
+      -webkit-app-region: no-drag
+
+      .ct-collab-status-slot
+        display: inline-flex
+        align-items: center
+
+      .ct-collab-status-trigger
+        display: inline-flex
+        align-items: center
+        gap: 0.3125rem
+        flex: 0 0 auto !important
+        height: CONTROL_HEIGHT_SM
+        padding: 0 0.375rem
+        margin: 0
+        border: none
+        border-radius: CONTROL_RADIUS !important
+        background: transparent
+        color: colors-ui-text-primary-label-subtle
+        font-family: "SpaceGrotesk", -apple-system, BlinkMacSystemFont, sans-serif
+        font-size: STATUS_BAR_TEXT_SIZE
+        font-weight: by-mode(300, 400)
+        font-variant-numeric: tabular-nums
+        line-height: 1
+        white-space: nowrap
+        user-select: none
+        cursor: pointer
+        transition: background-color 120ms ease, color 120ms ease
+
+        &:hover
+          background-color: by-mode(alpha-tint(colors-base-white, 8%), alpha-tint(colors-base-black, 6%))
+          color: colors-ui-text-primary-body
+
+        &:focus-visible
+          key-focus()
+
+        &.ct-collab-status-trigger--live
+          color: colors-ui-text-primary-label
+
+          &:hover
+            color: colors-ui-text-primary-body
+
+        &.ct-collab-status-trigger--open
+          background-color: by-mode(alpha-tint(colors-base-white, 10%), alpha-tint(colors-base-black, 8%))
+          color: colors-ui-text-primary-body
+
+        .ct-collab-status-icon
+          flex: 0 0 auto
+          display: block
+          // D-86: the icon colour (its paths are currentColor).
+          color: var(--ct-ui-icon, currentColor)
+
+        .ct-collab-status-count,
+        .ct-collab-status-label
+          line-height: 1
+
+      .ct-collab-popover
+        display: none
+        position: absolute
+        bottom: 100%
+        right: 0
+        margin-bottom: STATUS_BAR_VERTICAL_PADDING + 0.375rem
+        z-index: 9600
+        width: 19rem
+        padding: 0.25rem
+        box-sizing: border-box
+        dropdown-surface-chrome()
+        overflow: hidden
+        font-family: "SpaceGrotesk", -apple-system, BlinkMacSystemFont, sans-serif
+        font-size: 0.875rem
+        // Body weight: 300 dark, 400 light; the title keeps 500 in light only
+        // (no weight above 300 in dark; Nikolay, 2026-12-21).
+        font-weight: by-mode(300, 400)
+        color: colors-ui-text-primary-body
+        text-align: left
+        white-space: normal
+        -webkit-app-region: no-drag
+
+        &.open
+          display: block
+
+        .ct-collab-pop-header
+          display: flex
+          align-items: center
+          justify-content: space-between
+          gap: 0.5rem
+          padding: 0.375rem 0.5rem
+          min-height: 2rem
+          box-sizing: border-box
+
+        .ct-collab-pop-heading
+          display: inline-flex
+          align-items: baseline
+          gap: 0.3125rem
+          min-width: 0
+          overflow: hidden
+
+        .ct-collab-pop-title
+          font-size: 0.875rem
+          font-weight: by-mode(300, 500)
+          color: colors-ui-text-primary-label
+          white-space: nowrap
+
+        .ct-collab-pop-count
+          font-size: 0.8125rem
+          font-weight: by-mode(300, 400)
+          font-variant-numeric: tabular-nums
+          color: colors-ui-text-primary-label-subtle
+          white-space: nowrap
+
+        .ct-collab-copy-btn
+          display: inline-flex
+          align-items: center
+          gap: 0.25rem
+          flex: 0 0 auto !important
+          height: CONTROL_HEIGHT_SM
+          padding: 0 0.5rem
+          border-radius: CONTROL_RADIUS !important
+          control-button()
+          font-family: "SpaceGrotesk", -apple-system, BlinkMacSystemFont, sans-serif
+          font-size: 0.75rem
+          font-weight: by-mode(300, 400)
+          line-height: 1
+          cursor: pointer
+          white-space: nowrap
+
+          &:hover
+            control-button-hover()
+
+          &:focus-visible
+            key-focus()
+
+          .ct-collab-btn-icon
+            flex: 0 0 auto
+            display: block
+
+        .ct-collab-pop-divider
+          height: 0.0625rem
+          background-color: colors-ui-divider-subtle
+          margin: 0.25rem 0
+
+        .ct-collab-peer-list
+          max-height: 14rem
+          overflow-y: auto
+          dropdown-scrollbar()
+
+        .ct-menu-item
+          background: transparent
+          border-radius: 0.125rem !important
+          flex: none !important
+          width: 100%
+
+          &:hover:not(.ct-menu-item--disabled)
+            background: DROPDOWN_HOVER_BG
+
+          &:focus-visible
+            key-focus()
+
+        .ct-collab-peer-row
+          cursor: default
+          height: 2rem
+
+          .ct-collab-peer-dot
+            width: 0.375rem
+            height: 0.375rem
+            border-radius: 50%
+            display: inline-block
+            flex: 0 0 auto
+
+          .ct-collab-peer-dot--following
+            background-color: colors-ui-icon-success-primary
+
+          .ct-collab-peer-dot--local
+            background-color: colors-ui-icon-primary-subtle
+
+          .ct-collab-peer-you
+            color: colors-ui-text-primary-body-subtle
+
+          .ct-collab-peer-meta
+            margin-left: auto
+            flex: 0 0 auto
+            font-size: 0.75rem
+            color: colors-ui-text-primary-body-subtle
+
+        .ct-collab-action-row
+          cursor: pointer
+          height: 2.25rem
+
+          .ct-menu-item-check
+            display: flex
+            align-items: center
+            justify-content: center
+
+          .ct-collab-stop-meta
+            margin-left: auto
+            flex: 0 0 auto
+            font-family: FONT_CODE
+            font-size: 0.75rem
+            color: colors-ui-text-primary-body-subtle
+
+        .ct-collab-leave-row
+          .ct-menu-item-icon,
+          .ct-menu-item-label
+            color: colors-ui-text-primary-label
+
+          &:hover
+            .ct-menu-item-icon
+              color: colors-ui-icon-error-primary
+            .ct-menu-item-label
+              color: colors-ui-text-error-primary
+
+        .ct-collab-empty
+          padding: 0.5rem
+          font-size: 0.8125rem
+          color: colors-ui-text-primary-label-subtle
+
+        .ct-collab-join-section
+          padding: 0.375rem 0.5rem 0.5rem
+
+        .ct-collab-join-label
+          font-size: 0.75rem
+          color: colors-ui-text-primary-label-subtle
+          margin-bottom: 0.375rem
+
+        .ct-collab-join-row
+          display: flex
+          align-items: center
+          gap: CONTROL_GAP
+
+        .ct-collab-join-input
+          flex: 1 1 auto
+          min-width: 0
+          width: auto
+          box-sizing: border-box
+
+        .ct-collab-join-btn
+          display: inline-flex
+          align-items: center
+          justify-content: center
+          flex: 0 0 auto !important
+          height: CONTROL_HEIGHT_MD
+          padding: 0 0.625rem
+          border-radius: CONTROL_RADIUS !important
+          control-button()
+          font-family: "SpaceGrotesk", -apple-system, BlinkMacSystemFont, sans-serif
+          // A 24px button: D-90's 12px words (it was 13px).
+          font-size: unit(type-ui-size-label-md / 16, 'rem')
+          font-weight: by-mode(300, 400)
+          cursor: pointer
+
+          &:hover
+            control-button-hover()
+
+          &:focus-visible
+            key-focus()
+
+        .ct-collab-err
+          margin-top: 0.375rem
+          font-size: 0.75rem
+          line-height: 1.35
+          color: colors-ui-text-error-primary
+
     #location-status
       float: left
       display: flex
@@ -1042,7 +1617,7 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
         color: by-mode(white, colors-ui-text-primary-body)
         text-align: left
         background-color: colors-ui-surface-base-panel
-        border-radius: 0.3125rem
+        border-radius: 0.1875rem
         padding: 0.625rem
         display: none
 
@@ -1052,12 +1627,12 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
           color: by-mode(white, colors-ui-text-primary-body)
           text-align: left
           background-color: colors-ui-surface-base-panel
-          border-radius: 0.3125rem
+          border-radius: 0.1875rem
           padding: 0.625rem
           display: block
 
       .status-flow-type
-        border-radius: 0.3125rem
+        border-radius: 0.1875rem
         padding-left: 0.3125rem
         padding-right: 0.3125rem
 
@@ -1065,109 +1640,264 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
           background-color: grey
 
 
-  #notifications-container
-    width: 100%
-    max-height: 50vh
-    overflow-y: scroll
-    background-color: colors-ui-surface-base-panel
-    // THE HISTORY LIST STACKS THE SAME NOTIFICATIONS AS THE LIVE TOAST STACK,
-    // AND OWED THEM THE SAME GAP.
-    //
-    // `#active-notifications` above is `display: flex` with
-    // `gap: NOTIFICATION_STACK_GAP`, so two live toasts sit 0.5rem apart. This
-    // container renders the identical `.status-notification.ct-notification`
-    // elements — same markup, same per-kind 0.0625rem coloured border
-    // (`notifications.styl:11`) — but laid them out as plain blocks with no
-    // gap and no child margin. Adjacent notifications therefore ABUTTED, and
-    // two touching 1px borders read as one 2px divider rather than as two
-    // separate notices; a run of same-kind notifications read as a single
-    // block with lines ruled through it.
-    //
-    // The same token, not a new number, because these are the same objects in
-    // a different place — a second value here would be the thing that drifts.
+  // Help → Report a problem (Figma `issue-report-panel`, node 5793:2750): a
+  // floating card, 480 wide, centred low in the window above the status bar.
+  // States: editing · sending (fields locked) · failed (inline error) · sent.
+  // Fields, buttons and checkboxes are the shared ones (input.styl,
+  // button.styl, checkmark.styl); only the layout and the text roles live here.
+  #bug-report-container
+    // Centred left to right, sitting low: 1rem above the status bar.
+    // `left/right: 0` + `margin-inline: auto` centres it without a transform.
+    position: absolute
+    left: 0
+    right: 0
+    margin-inline: auto
+    bottom: calc(100% + 1rem)
+    z-index: 100
+    box-sizing: border-box
+    width: 30rem
+    max-width: calc(100vw - 1rem)
+    max-height: calc(100vh - 6rem)
+    overflow-y: auto
     display: flex
     flex-direction: column
-    gap: NOTIFICATION_STACK_GAP
-    border-top: 0.3125rem solid colors-ui-surface-primary-tertiary
-    border-left: 0.3125rem solid colors-ui-surface-primary-tertiary
-    border-right: 0.3125rem solid colors-ui-surface-primary-tertiary
-    border-top-left-radius: 0.3125rem
-    border-top-right-radius: 0.3125rem
+    gap: 1rem
+    padding: 1rem
+    background: colors-ui-surface-base-canvas
+    border: 0.03125rem solid colors-ui-border-primary
+    border-radius: DIALOG_RADIUS
+    // Figma elevation/lg. Static: no animation, so no repaint cost.
+    box-shadow: 0 0.5rem 1rem alpha-tint(colors-base-black, 36%), 0 0.25rem 0.5rem alpha-tint(colors-base-black, 24%)
+    font-family: FONT_UI
+    // 300 dark / 400 light. Not `type-ui-fontweight-body`, which compiles to
+    // the string "Light", an invalid weight the browser drops (part96).
+    font-weight: by-mode(300, 400)
+    font-size: 0.875rem
+    line-height: 1.25rem
     color: colors-ui-text-primary-body
-    position: absolute
-    z-index: 100
+    text-align: left
 
-    // The same type as a panel's tab title (`.lm_tab` / `.lm_title`,
-    // golden_layout.styl): Space Grotesk 14px Regular, -0.14px tracking, in
-    // the active title's colour.  Panel names are written in capitals ("FILES",
-    // "EVENT LOG"); this one comes from the status view as "Notifications",
-    // so the capitals are applied here rather than by changing the string.
-    // The indent is layout, not type — it lines the title up with the cards.
-    .status-notification-header
-      font-family: "SpaceGrotesk"
-      font-size: 0.875rem
-      font-weight: 400
-      letter-spacing: -0.00875rem
-      text-transform: uppercase
-      color: colors-ui-text-primary-label !important
-      text-indent: 0.625rem
+    .ct-report-header
+      display: flex
+      align-items: center
+      gap: 0.5rem
 
-  #bug-report-container
-    width: 50%
-    max-height: 50vh
-    overflow-y: scroll
-    background-color: colors-ui-surface-base-panel
-    border-top: 0.3125rem solid colors-ui-surface-primary-tertiary
-    border-left: 0.3125rem solid colors-ui-surface-primary-tertiary
-    border-right: 0.3125rem solid colors-ui-surface-primary-tertiary
-    border-top-left-radius: 0.3125rem
-    border-top-right-radius: 0.3125rem
-    color: colors-ui-text-primary-body
-    position: absolute
-    z-index: 100
-    transform: translate(50%, 0)
+    .ct-report-header-icon
+      mask-icon(ICON_BUG)
+      color: colors-ui-icon-primary-default
 
-    .bug-report-header
-      color: #5885ac !important
-      text-indent: 0.625rem
-      font-weight: bold
+    .ct-report-heading
+      flex: 1 1 auto
+      font-size: 1rem
+      line-height: 1.25rem
+      // The emphasis weight, 300 dark / 500 light. Not
+      // `type-ui-fontweight-emphasis`, which compiles to the string "Light" /
+      // "Medium", an invalid weight the browser drops (part96).
+      font-weight: by-mode(300, 500)
+      color: colors-ui-text-primary-headings
 
-    .bug-report-text
-      color: #5885ac !important
-      text-indent: 0.625rem
-      margin-left: 10%
-      font-weight: bold
+    // Figma: a bare 16px close icon, no box: the panel close × (the button's
+    // `ct-panel-close` class, button.styl, D-54), with a dialog's hover: the
+    // panel tab ×'s colours, no fill (`ct-dialog-close`, D-80).
 
-    .bug-report-description
-      height: 9.375rem
+    .ct-report-intro
+      color: colors-ui-text-information-primary
 
-    #bug-report-title
-      margin-left: 10% !important
+    .ct-report-field
+      display: flex
+      flex-direction: column
+      gap: 0.375rem
 
-    textarea
-      color: colors-ui-text-primary-body
-      height: 6.25rem
-      min-height: 6.25rem
+      .ct-input-form
+        width: 100%
+        box-sizing: border-box
+        padding: 0.5rem
+
+    .ct-report-label
+      display: flex
+      gap: 0.375rem
+      font-size: 0.75rem
+      line-height: 1rem
+      color: colors-ui-text-primary-label
+
+    .ct-report-label-optional
+      color: colors-ui-text-primary-caption-subtle
+
+    // Figma `text area` (node 4140:71): 96 high, resizable, the field's states.
+    .ct-report-textarea
+      box-sizing: border-box
+      width: 100%
+      height: 6rem
+      min-height: 6rem
       max-height: 18.75rem
-      font-size: 1.0625rem !important
-      border: 0
-      background-color: colors-ui-surface-primary-tertiary
-      width: 80%
-      margin-left: 10% !important
-      margin-bottom: 0.3125rem !important
-      border-radius: 0.9375rem
-      padding-left: 0.9375rem
+      margin: 0
+      padding: 0.5rem
+      resize: vertical
+      font: inherit
+      color: colors-ui-text-primary-body
+      background: colors-ui-surface-input-default
+      border: 0.0625rem solid colors-ui-border-primary
+      border-radius: 0.375rem
+      outline: none
       overflow-wrap: break-word
 
-    .bug-report-button-container
-      display: flex
-      justify-content: space-between
-      margin-left: 10%
+      &::placeholder
+        color: colors-ui-text-primary-caption-subtle
 
-    .bug-report-button
-      padding-top: 0.3125rem
-      padding-bottom: 0.3125rem
-      margin-bottom: 0.625rem
+      &:hover
+        border-color: FIELD_HOVER_BORDER
+
+      &:focus
+        border-color: FIELD_ACTIVE_BORDER
+
+      &:disabled
+        color: colors-ui-text-primary-disabled
+        background: colors-ui-surface-primary-disabled
+        border-color: colors-ui-border-disabled
+        resize: none
+
+    .ct-report-field-footer
+      display: flex
+      gap: 0.5rem
+      font-size: 0.625rem
+      line-height: 0.875rem
+      color: colors-ui-text-primary-caption-subtle
+
+    .ct-report-hint
+      flex: 1 1 auto
+
+    // Sending: the attachments look as they were (Figma state=sending) but
+    // take no input.
+    &.ct-report-panel--sending .ct-report-attachments
+      pointer-events: none
+
+    .ct-report-attachments
+      display: flex
+      flex-direction: column
+      gap: 0.5rem
+
+    .ct-report-attachment
+      display: flex
+      align-items: flex-start
+      gap: 0.5rem
+
+      .ct-checkmark-field
+        flex: 1 1 auto
+        align-items: flex-start
+        padding: 0
+
+      // The box sits on the first line of the name (Figma: 2px top inset).
+      .ct-checkmark
+        margin-top: 0.125rem
+
+      .ct-checkmark-label
+        display: flex
+        flex-direction: column
+        gap: 0.125rem
+
+    .ct-report-attachment-note
+      font-size: 0.75rem
+      line-height: 1rem
+      color: colors-ui-text-primary-caption
+
+    // "View": a text link in the active text colour, no button chrome.
+    .ct-report-link
+      flex: 0 0 auto
+      padding: 0
+      border: 0
+      background: none
+      font: inherit
+      color: colors-ui-text-primary-active
+      cursor: pointer
+
+      &:hover
+        text-decoration: underline
+
+      &:focus-visible
+        key-focus()
+
+      &:disabled
+        color: colors-ui-text-primary-disabled
+        text-decoration: none
+
+    .ct-report-error
+      display: flex
+      align-items: flex-start
+      gap: 0.5rem
+      padding: 0.5rem 0.75rem
+      background: colors-ui-surface-base-raised
+      border: 0.03125rem solid colors-ui-border-error
+      border-radius: 0.25rem
+
+    .ct-report-error-icon
+      mask-icon(ICON_ALERT_ERROR_SM)
+      // A status icon: its own colour, not the icon colour (D-86).
+      --ct-icon-color: currentColor
+      margin-top: 0.125rem
+      color: colors-ui-icon-error-primary
+
+    .ct-report-error-title
+      color: colors-ui-text-error-primary
+
+    .ct-report-error-detail
+      font-size: 0.75rem
+      line-height: 1rem
+      color: colors-ui-text-primary-body-subtle
+
+    .ct-report-divider
+      flex: 0 0 auto
+      height: 0.0625rem
+      background: colors-ui-divider-primary
+
+    .ct-report-actions
+      display: flex
+      justify-content: flex-end
+      gap: 0.5rem
+
+    // Figma state=sending: the send button turns into a quiet "Sending…" in
+    // the disabled text colour on the secondary surface.
+    .ct-report-send--sending,
+    .ct-report-send--sending:disabled
+      background: colors-ui-surface-primary-secondary !important
+      color: colors-ui-text-primary-disabled !important
+
+    .ct-report-confirmation
+      display: flex
+      flex-direction: column
+      align-items: center
+      gap: 0.5rem
+      padding: 1.5rem 0
+      text-align: center
+
+      .ct-report-heading
+        flex: 0 0 auto
+
+    .ct-report-sent-icon
+      mask-icon(ICON_ALERT_SUCCESS, 1.25rem)
+      // A status icon: its own colour, not the icon colour (D-86).
+      --ct-icon-color: currentColor
+      color: colors-ui-icon-success-primary
+
+    .ct-report-sent-text
+      color: colors-ui-text-primary-body-subtle
+
+    .ct-report-reference
+      display: flex
+      align-items: center
+      gap: 0.375rem
+
+    .ct-report-reference-label
+      font-size: 0.75rem
+      line-height: 1rem
+      color: colors-ui-text-primary-caption
+
+    .ct-report-reference-id
+      font-family: FONT_CODE
+      font-size: 0.75rem
+      color: colors-ui-text-primary-body
+
+    .ct-report-copy
+      button-icon(ICON_COPY)
 
 // [1vw] file info lang , file info encoding [2vw] file info editor whitespace [20vw] operation [25vw] errors, build output buttons [..] location version control status [3vw] end
 
@@ -1182,10 +1912,16 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
   background-repeat: no-repeat
   background-position: center
   background-image: url("../../public/resources/menu/copy_file_path_dark.svg")
-  cursor: pointer
+  dark-icon(url("../../public/resources/menu/copy_file_path_dark.svg"), auto)  // D-86
+  light-icon(url("../../public/resources/menu/copy_file_path_dark.svg"), auto) // D-42
 
+  // D-65: on light the icon darkens on hover (fading made it paler).
   &:hover
-    opacity: 0.5
+    if COLOR_MODE is defined and COLOR_MODE == "Light"
+      &::before
+        background-color: colors-ui-icon-primary-default-hover
+    else
+      opacity: 0.5
 
 #status-expanded
   bottom: 1.25rem
@@ -1264,7 +2000,6 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
 
 .event-line
   float: left
-  cursor: pointer
   width 100%
 
 .short-event
@@ -1296,6 +2031,9 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
 .debug-skip-toggle
   margin-left: 0.625rem
 
+
+#status.ct-status-hidden #status-base
+  display: none
 
 // Every text in the status bar at STATUS_BAR_TEXT_SIZE (top of this file):
 // language, encoding and the location path (`.status-inline`), the ready /
@@ -1329,11 +2067,13 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
 
   &::before
     content: ""
-    width: 0.9375rem
-    height: 0.875rem
-    background-color: currentColor
-    -webkit-mask-image: ct-images-copy-path
-    mask-image: ct-images-copy-path
+    // D-38: icons-lg=copy.  The variable it used existed only in the dark
+    // theme, so in the light theme the mask was dropped and nothing showed.
+    width: 1rem
+    height: 1rem
+    background-color: var(--ct-icon-color, var(--ct-ui-icon, currentColor))
+    -webkit-mask-image: ICON_COPY
+    mask-image: ICON_COPY
     -webkit-mask-repeat: no-repeat
     mask-repeat: no-repeat
     -webkit-mask-position: center
@@ -1342,11 +2082,15 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
     mask-size: contain
 
 // HIDDEN FOR NOW (Nikolay, 2026-10-15): the location path and its copy button.
-// A deliberate design decision for the current iteration, made knowing the
-// warning at the top of this file: this is the only on-screen readout of the
-// debug location, and footer-visibility-css-guard.spec.ts /
-// status-bar-footer-contract.spec.ts FAIL while this rule exists.  Delete the
-// rule to bring both back.
+// A deliberate design decision for the current iteration
+// (docs/UI-Design-Decisions.md D-05), confirmed on 2026-11-11: the path stays
+// hidden, and the editor's execution-line arrow is where the user reads the
+// current location.  The tests follow that decision: `readyOnEntryTest` waits
+// for the execution line, not for this readout, and the footer guards
+// (footer-visibility-css-guard.spec.ts, status-bar-footer-contract.spec.ts)
+// no longer require these two elements.  Bringing the path back is a design
+// change: ask Nikolay, then add it back to `FOOTER_REQUIRED_REGIONS` in
+// src/tests/gui/page-objects/status-footer-contract.ts.
 #status #status-base .location-path,
 #status #status-base #copy-path-image
   display: none !important

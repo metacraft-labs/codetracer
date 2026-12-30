@@ -225,6 +225,55 @@ for (const [name, value] of Object.entries(HOSTILE)) {
 assertEqual(checkedReaches, HOSTILE_COUNT,
   'every hostile value was also rendered with supportHtml (no silent skip)');
 
+describe('R. A hover CodeTracer builds shows its text as written');
+
+// Every hover CodeTracer builds carries text a user or a plugin wrote: a
+// breakpoint's condition, a plugin marker's words. Without `supportHtml` the
+// HTML in it is inert (arm A), but markdown is not — `**x**` would render bold,
+// `[x](https://…)` a link, `![](https://…)` an image fetched from the network,
+// a bare `https://…` an autolink. So that text goes through
+// `view_vocabulary/markdown_text.markdownText`, and these are its cases (the
+// same file `viewmodel/tests/unit/test_markdown_text.nim` holds the proc to):
+// rendered by Monaco, each draws no element and says exactly its text.
+const MARKDOWN_TEXT_CASES = JSON.parse(fs.readFileSync(
+  path.join(REPO, 'src/frontend/tests/markdown_text_cases.json'), 'utf8'));
+const ACTIVE = 'a,img,strong,em,code,del,h1,h2,h3,h4,h5,h6,ul,ol,li,blockquote,table,pre,hr,input,svg,script,iframe';
+let escapedCases = 0;
+let rawActive = 0;
+for (const { text, markdown } of MARKDOWN_TEXT_CASES) {
+  const shown = render({ value: markdown });
+  escapedCases++;
+  assertEqual(shown.element.querySelectorAll(ACTIVE).length, 0,
+    `${JSON.stringify(text)}: escaped, it draws no element`);
+  // A tab keeps its width as a space; a line break is a paragraph break.
+  assertEqual(shown.element.textContent.replace(/\u00a0/g, ' '),
+    text.replace(/\n/g, '').replace(/\t/g, ' '),
+    `${JSON.stringify(text)}: escaped, it says exactly its text`);
+  // The arm: the same text unescaped is NOT inert, or this proves nothing.
+  if (render({ value: text }).element.querySelectorAll(ACTIVE).length > 0) rawActive++;
+}
+assertEqual(escapedCases, 11, 'every case was rendered (no silent skip)');
+assertEqual(rawActive, 6,
+  'the arm: unescaped, the six cases written with markdown syntax or a URL do draw elements');
+
+// The escape set covers Monaco's own `escapeMarkdownSyntaxTokens` (what its
+// `MarkdownString.appendText` escapes), read from the Monaco this tree ships.
+const htmlContent = fs.readFileSync(
+  path.join(REPO, 'node_modules/monaco-editor/esm/vs/base/common/htmlContent.js'), 'utf8');
+const monacoClass = /function escapeMarkdownSyntaxTokens\(text\)\s*\{[^}]*?text\.replace\(\/\[((?:\\.|[^\]])+)\]\/g/.exec(htmlContent);
+assert(monacoClass !== null, "the scan finds Monaco's escapeMarkdownSyntaxTokens");
+const markdownTextNim = path.join(REPO, 'src/frontend/view_vocabulary/markdown_text.nim');
+const nimEscapes = fs.existsSync(markdownTextNim)
+  ? /const MarkdownTextEscapes\* = "((?:\\.|[^"])*)"/.exec(fs.readFileSync(markdownTextNim, 'utf8'))
+  : null;
+assert(nimEscapes !== null, 'the scan finds markdownText\'s escape set');
+if (monacoClass && nimEscapes) {
+  const ours = nimEscapes[1].replace(/\\(.)/g, '$1');
+  const theirs = monacoClass[1].replace(/\\(.)/g, '$1');
+  assertEqual([...theirs].filter((c) => !ours.includes(c)).join(''), '',
+    'markdownText escapes every character Monaco\'s appendText escapes');
+}
+
 describe('S. Source scan — nothing in CodeTracer sets that flag');
 
 const SCAN_EXTENSIONS = new Set(['.nim', '.js', '.mjs', '.ts']);
@@ -284,7 +333,7 @@ assert(!scanned.some((rel) => rel.split(path.sep).some(isGeneratedDir)),
 // assertions this file runs does not depend on whether the tree has been
 // built. (`htmlSinks.test.mjs` reconciles its total and would fail outright;
 // keeping both files the same shape avoids planting that trap here later.)
-const builtDirs = ['src/build-debug', 'src/public/dist']
+const builtDirs = ['src/build-debug-repro', 'src/public/dist']
   .filter((rel) => fs.existsSync(path.join(REPO, rel)));
 console.log(`  \x1b[2mbuild output present: ${builtDirs.length > 0 ? builtDirs.join(', ') : '(none)'}; generated dirs skipped: ${skippedGenerated.length}\x1b[0m`);
 assert(builtDirs.length === 0 || skippedGenerated.length > 0,
@@ -301,14 +350,99 @@ function filesMatching(pattern) {
 // The paired POSITIVE: the scan must find the one markdown string this
 // product does build.  If this list is ever empty the negatives below are
 // meaningless, whatever caused it.
-assertEqual(filesMatching(/hoverMessage\s*:/).join(','), 'src/frontend/ui/editor.nim',
-  'the scan finds the single IMarkdownString CodeTracer builds');
+// A window test may give Monaco a hover of its own; it is not the program's.
+assertEqual(filesMatching(/[hH]overMessage\s*:/).filter((rel) => !rel.endsWith('.spec.ts')).sort().join(','),
+  'src/frontend/ui/editor.nim,src/frontend/ui/flow_display_modes_editor.nim,'
+  + 'src/frontend/ui/review_omniscience_overlay.nim,src/frontend/ui/trace.nim',
+  'the scan finds the files that build CodeTracer\'s IMarkdownStrings');
 
-const editorNim = sources.get('src/frontend/ui/editor.nim');
-assert(/hoverMessage:\s*js\{value:\s*hoverText\}/.test(editorNim),
-  'that tooltip renders a local `hoverText`, not a caller-supplied string');
-assert(/let hoverText = cstring\("Column breakpoint at line " & \$line &\s*\n?\s*", column " & \$b\.column\)/.test(editorNim),
-  'and `hoverText` is a constant sentence around two integers — no trace content');
+// EVERY hover is its text through `markdownText` (arm R): the value is
+// `cstring(markdownText(…))`, or a local whose every definition in that file
+// is built that way.  Any spacing inside `js{ value: … }`: a hover written
+// with a space there is a hover all the same.  The WHOLE text goes through
+// the one call: after `markdownText(`'s own closing parenthesis comes the
+// `cstring`'s and then only the end of the object or of the line, so
+// `cstring(markdownText(name) & " = `" & value & "`")` is refused.  EXPR is
+// the source from the expression on, so a call that spans lines is read whole.
+// Inside the call the scanner knows plain `"…"` strings (with `\` escapes)
+// and parentheses; a char literal, a comment, a raw or triple-quoted string
+// is refused rather than guessed at.
+function isWholeMarkdownText(expr) {
+  const head = 'cstring(markdownText(';
+  if (!expr.startsWith(head)) return false;
+  let depth = 2;
+  let inString = false;
+  for (let i = head.length; i < expr.length; i++) {
+    const c = expr[i];
+    if (inString) {
+      if (c === '\\') i++;
+      else if (c === '"') inString = false;
+      else if (c === '\n') return false;
+      continue;
+    }
+    if (c === "'" || c === '#') return false;
+    if (c === '"') {
+      if (expr.startsWith('"""', i) || /[A-Za-z0-9_]/.test(expr[i - 1])) return false;
+      inString = true;
+    } else if (c === '(') depth++;
+    else if (c === ')' && --depth === 1) {
+      return expr[i + 1] === ')' && /^[ \t]*(?:\}.*|#.*)?$/.test(expr.slice(i + 2).split('\n')[0]);
+    }
+  }
+  return false;
+}
+for (const [expr, whole] of [
+  ['cstring(markdownText(a & " = " & b))', true],
+  ['cstring(markdownText(conditionHover(c)))},', true],
+  ['cstring(markdownText(a & ")" & b))  # note', true],
+  ['cstring(markdownText("at line " & $line &\n    " of " & file))\nlet next = raw', true],
+  ['cstring(markdownText(a) &\n    b)', false],
+  ['cstring(markdownText(a) & " = `" & b & "`")', false],
+  ['cstring(markdownText(a)) & b', false],
+  ['cstring(a & markdownText(b))', false],
+  ["cstring(markdownText(a & '(') & b & markdownText(')'))", false],
+  ['cstring(markdownText(a & # ))\n  b) & c)', false],
+  ['cstring(markdownText(r"x\\") & b & "))"))', false],
+  ['cstring(markdownText("""x)""") & b)', false],
+]) {
+  assertEqual(isWholeMarkdownText(expr), whole, `the whole-text check on \`${expr}\``);
+}
+// Every place in FILE that gives the local NAME a value: a `let`, `var` or
+// `const` (typed or not, exported or not) and a later assignment.
+function definitionsOf(file, name) {
+  const text = sources.get(file);
+  const at = new RegExp(
+    `(?:\\b(?:let|var|const)\\s+${name}\\b\\*?(?:\\s*:[^=\\n]*)?|^[ \\t]*${name})\\s*=(?!=)\\s*`, 'gm');
+  return [...text.matchAll(at)].map((m) => text.slice(m.index + m[0].length));
+}
+for (const [defn, expected] of [
+  ['let v = cstring(markdownText(a))\nlet v: cstring = cstring(raw)\nv = cstring(raw)\nif v == x: discard', 3],
+]) {
+  sources.set('<self-check>', defn);
+  assertEqual(definitionsOf('<self-check>', 'v').length, expected,
+    'the definition finder sees a typed `let` and a reassignment, and not a comparison');
+  sources.delete('<self-check>');
+}
+const hoverSites = [];
+for (const [rel, text] of sources) {
+  for (const m of text.matchAll(/(?:glyphMarginHoverMessage|hoverMessage)\s*:\s*js\{\s*value:\s*([^\n]*)/g)) {
+    hoverSites.push([rel, m[1], text.slice(m.index + m[0].length - m[1].length)]);
+  }
+}
+assertEqual(hoverSites.map(([rel]) => rel).sort().join(','),
+  'src/frontend/ui/editor.nim,src/frontend/ui/flow_display_modes_editor.nim,'
+  + 'src/frontend/ui/review_omniscience_overlay.nim,src/frontend/ui/review_omniscience_overlay.nim,'
+  + 'src/frontend/ui/trace.nim,src/frontend/ui/trace.nim',
+  'the scan finds the six hovers: a column breakpoint\'s, a conditional breakpoint\'s, a plugin marker\'s, '
+  + 'and the recorded values of the flow and Omniscience inlays');
+for (const [rel, value, valueOn] of hoverSites) {
+  const local = /^(\w+)\s*\}/.exec(value);
+  const defs = local === null ? []
+    : definitionsOf(rel, local[1]);
+  const viaLocal = defs.length > 0 && defs.every(isWholeMarkdownText);
+  assert(isWholeMarkdownText(valueOn) || viaLocal,
+    `${rel}: the hover \`${value.trim()}\` is its text through markdownText`);
+}
 
 // The other channel into that renderer, and the only one carrying content
 // derived from the recorded program's own source: an LSP server's hover,
@@ -332,8 +466,6 @@ assertEqual(filesMatching(/(^|[^.\w])isTrusted\s*:/m).join(','), '',
   'no CodeTracer source sets isTrusted on a markdown string');
 assertEqual(filesMatching(/\bMarkdownString\b/).join(','), '',
   'no CodeTracer source constructs a MarkdownString directly');
-assertEqual(filesMatching(/glyphMarginHoverMessage/).join(','), '',
-  'no CodeTracer source builds a glyph-margin markdown tooltip');
 
 // ---------------------------------------------------------------------------
 

@@ -19,6 +19,7 @@
 ## defect and a recording reaches it only through a front-end click.
 
 import std/[options, strutils, unittest]
+import ../../../common/assertion_tally
 
 import ../app/views/call_trace
 
@@ -121,8 +122,7 @@ suite "#845: a section of the trace marks only what it can show":
                                      StackAtStop, firstIndex = 5, total = 14)
     ck unknown.current == -1
 
-suite "#845: every case in this file ran":
-  test "the assertion count is the one this file declares":
-    checkpoint("counted " & $countedAssertions & ", expected " &
-               $ExpectedAssertions)
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "the assertion count is the one this file declares":
+  checkpoint("counted " & $countedAssertions & ", expected " &
+             $ExpectedAssertions)
+  check countedAssertions == ExpectedAssertions

@@ -27,9 +27,11 @@
 ## `checkPortable`.
 
 import std/[os, sets, strutils, unittest]
+import ../../../common/assertion_tally
 
 import ../../view_vocabulary/pane_views
-import ../../headless_app/layout_model
+import ct_docking_layout/layout_model
+import ../../headless_app/codetracer_panes
 import ../../../common/view_vocabulary
 import ../../../common/value_presentation
 
@@ -43,7 +45,7 @@ import viewmodels/search_results_vm
 import viewmodels/scratchpad_vm
 import viewmodels/shell_vm
 import viewmodels/filesystem_vm
-import ../host/native_host   # `recordingFileTree`, the replay file tree's producer
+import ../../host/native_host   # `recordingFileTree`, the replay file tree's producer
 import ./fixtures/fixture_provider
 import isonim/viewmodel as isonim_viewmodel
 import backend/mock_backend
@@ -102,12 +104,24 @@ suite "PLAT-41 LAW-P1 — the three sets COVER PaneKind":
     # window's `BuildVM`.
     # PLAT-60 added `paneLowLevelCode`, drawn in the vocabulary from the
     # session's `LowLevelCodeVM`.
-    ck card(allPanes()) == 20
+    # PLAT-63 added `paneVerification`, drawn in the vocabulary from the
+    # window's `VerificationVM`.
+    # PLAT-59 added the three Visual Replay panes, drawn in the vocabulary from
+    # the session's `VisualReplayPanesVM`.
+    # Editor-Hosted-Front-Ends §E15 added `paneMacroExpansion`, drawn in the
+    # vocabulary from the session's `MacroExpansionVM`.
+    # CTFEAT-M4 added `paneCi`, drawn in the vocabulary from `CiPanelVM`.
+    ck card(allPanes()) == 26
     # PLAT-58 moved `paneRequests` into the vocabulary: it draws the
     # session's `RequestPanelVM`.
-    ck card(PaneVocabularyPanes) == 18
+    # PLAT-63's Verification is in the vocabulary from its first day.
+    # PLAT-62 moved `paneConstraints`, the last accepted exception, into the
+    # vocabulary: it draws the window's `ConstraintsVM`.
+    # §E15's `paneMacroExpansion` is in the vocabulary from its first day.
+    # CTFEAT-M4's `paneCi` is in the vocabulary from its first day.
+    ck card(PaneVocabularyPanes) == 25
     ck card(PaneNativePanes) == 1
-    ck card(PaneAcceptedExceptions) == 1
+    ck card(PaneAcceptedExceptions) == 0
     ck paneFileTree in PaneVocabularyPanes
     ck paneVcs in PaneVocabularyPanes
     ck paneTerminalOutput in PaneVocabularyPanes
@@ -116,7 +130,8 @@ suite "PLAT-41 LAW-P1 — the three sets COVER PaneKind":
     ck paneProblems in PaneVocabularyPanes
     ck paneBuildOutput in PaneVocabularyPanes
     ck paneRequests in PaneVocabularyPanes
-    ck PaneAcceptedExceptions == {paneConstraints}
+    ck paneConstraints in PaneVocabularyPanes
+    ck PaneAcceptedExceptions == {}
     ck card(PaneVocabularyPanes) + card(PaneNativePanes) +
        card(PaneAcceptedExceptions) == card(allPanes())
 
@@ -286,17 +301,18 @@ suite "PLAT-41 — the five panes DRAW DATA, not only reports":
       ck pv.root.rows.len == 1
       dispose()
 
-  test "shell renders an Input carrying what was typed":
+  test "shell renders a Table of the lines its shell wrote":
     createRoot proc(dispose: proc()) =
+      # PLAT-61: the shell's model carries the OUTPUT now (the session's
+      # bytes, fed through its own entry point); a shell that has not started
+      # still says so.
       let vm = createShellVM(freshStore())
-      vm.setInput("print(checksum)")
+      let idle = paneView(paneShell, ViewModel(vm), GpuiPanelBudget, "gpui")
+      ck idle.report == "the shell starts when the pane is shown"
+      vm.receiveOutput("$ print checksum\r\n73\r\n$ ")
       let pv = paneView(paneShell, ViewModel(vm), GpuiPanelBudget, "gpui")
-      ck pkInput in pv.entries
-      # The shell's report is NON-empty by design and says why: its ViewModel
-      # carries input and history and no output. That is the one pane here
-      # whose report survives having data, and it is recorded rather than
-      # asserted away.
-      ck pv.report.contains("no output")
+      ck pkTable in pv.entries
+      ck pv.report == ""
       dispose()
 
   test "fileTree renders the RECORDING'S OWN source tree, from its paths.json":
@@ -367,7 +383,6 @@ suite "PLAT-41 — the five panes DRAW DATA, not only reports":
       ck withNil.report.len > 0
       dispose()
 
-suite "PLAT-41 — assertion tally":
-  test "CHECKS":
-    echo "CHECKS: ", CHECKS
-    check CHECKS > 0
+whenEveryTestRan "CHECKS":
+  echo "CHECKS: ", CHECKS
+  check CHECKS > 0

@@ -1,4 +1,5 @@
 import ../utils, ../communication, ../../common/ct_event, value, ui_imports, shell, editor, times, std/[strformat, jsconsole]
+import ../viewmodel/page_lifetime
 import ./session_viewmodels
 from unified_diff import registerAgentDiffEntry
 from git_cli import gitWorkingDirectory, gitExec, isGitRepository,
@@ -7,18 +8,25 @@ from git_cli import gitWorkingDirectory, gitExec, isGitRepository,
 import std/json
 from ../viewmodel/backend/backend_service import BackendService, BackendFuture
 import ../viewmodel/store/replay_data_store
+from ../viewmodel/agent_harbor_task import taskFromAgentPrompt
 from ../viewmodel/store/types as vmtypes import
   AgentActivityMessageEntry, AgentActivityMessageRole,
   AgentActivityDiffEntry, AgentActivityTerminalEntry,
   AgentActivityToolCallEntry, AgentActivitySegment,
-  aamrAgent, aamrUser
+  aamrAgent, aamrUser, AgentServiceSessionEntry
 from ../viewmodel/viewmodels/agent_activity_vm import
   AgentActivityVM, createAgentActivityVM, setMessages, setTerminals,
   setInputValue, setLoading, setReRecordInProgress, setPromptFlags,
   setPermissionInfo, setSessionKey, setBranchState, traceOpen, reviewOpen,
   applyEvidenceDataset, retryPendingEvidenceInspections,
   clearPastedImages, getPastedImages, toggleSettingsOpen,
-  addContextPath, removeContextPath, clearContextPaths, getContextPaths
+  addContextPath, removeContextPath, clearContextPaths, getContextPaths,
+  harborDrivesPane, applyAgentSession,
+  acceptMessageDiffs, discardMessageDiffs, resetMessageDiffs,
+  AgentToolCallDetail, setToolCallDetail
+import ./agent_trace_sync
+when defined(js) and not defined(ctAgentTraceSyncPureTest):
+  export agent_trace_sync.onUiMcpRequest, agent_trace_sync.headlessOriginQueryInFlight
 from ../viewmodel/viewmodels/trace_open import
   TraceOpenService, TraceOpenRequest, TraceOpenPolicy, topCurrentTab, topNewTab
 from ../viewmodel/viewmodels/review_open import ReviewOpenService
@@ -30,10 +38,12 @@ from ../viewmodel/viewmodels/agent_prompt_context import
   selectedLinesOf
 when defined(js):
   from isonim/web/dom_api as isonim_dom_api import nil
+  from ../event_helpers import warnMessage
   import ../viewmodel/views/isonim_agent_activity_view
   import isonim/web/web_renderer
   import ./panel_host
   from ../viewmodel/session_vm import SessionViewModel
+  import ../viewmodel/input/dom_pointer
 
 const AGENT_MSG_DIV = "msg-content"
 const DIFF_EDITOR_DIV = "diff-editor"
@@ -42,6 +52,50 @@ const TERMINAL_PREFIX = "acp-term-"
 
 proc jsHasKey(obj: JsObject; key: cstring): bool {.importjs: "#.hasOwnProperty(#)".}
 proc cstringSlice(s: cstring; fromIdx: int): cstring {.importjs: "#.slice(#)".}
+proc safeStringifyJs(obj: JsObject): cstring {.importjs: """
+(function(v) {
+  if (v === undefined || v === null) return '';
+  if (typeof v === 'string') return v;
+  try { return JSON.stringify(v); } catch (e) { return ''; }
+})(#)""".}
+proc setEditorModelValueSafe(editor: MonacoEditor; text: cstring) {.importjs: """
+(function(ed, txt) {
+  try {
+    if (ed && ed.getModel && ed.getModel()) {
+      ed.getModel().setValue(txt);
+    } else if (ed && ed.setValue) {
+      ed.setValue(txt);
+    }
+  } catch (e) {}
+})(#, #)""".}
+
+proc extractRawInputJson(response: JsObject): cstring =
+  if jsHasKey(response, cstring"rawInputJson"):
+    let rawStr = response[cstring"rawInputJson"].to(cstring)
+    if not rawStr.isNil and rawStr.len > 0:
+      return rawStr
+  if jsHasKey(response, cstring"rawInput"):
+    return safeStringifyJs(response[cstring"rawInput"])
+  cstring""
+
+proc extractRawOutputJson(response: JsObject): cstring =
+  if jsHasKey(response, cstring"rawOutputJson"):
+    let rawStr = response[cstring"rawOutputJson"].to(cstring)
+    if not rawStr.isNil and rawStr.len > 0:
+      return rawStr
+  if jsHasKey(response, cstring"rawOutput"):
+    let s = safeStringifyJs(response[cstring"rawOutput"])
+    if not s.isNil and s.len > 0:
+      return s
+  if jsHasKey(response, cstring"output"):
+    let s = safeStringifyJs(response[cstring"output"])
+    if not s.isNil and s.len > 0:
+      return s
+  if jsHasKey(response, cstring"content"):
+    let s = safeStringifyJs(response[cstring"content"])
+    if not s.isNil and s.len > 0:
+      return s
+  cstring""
 
 proc createModel*(value, language: cstring): js
   {.importjs: "monaco.editor.createModel(#, #)".}
@@ -61,6 +115,19 @@ var agentActivityVMInstances*: JsAssoc[int, AgentActivityVM] =
 var agentActivityComponentRefs: JsAssoc[int, AgentActivityComponent] =
   JsAssoc[int, AgentActivityComponent]{}
 var msgSegmentStartOffset = JsAssoc[cstring, int]{}
+
+const AgentHarborWorktreeRuntime* = "Agent Harbor worktree"
+  ## The Runtime choice that sends the prompt to Agent Harbor as a worktree
+  ## session (codetracer-pm DeepReview/Agentic-Coding-Integration.md §6.8).
+
+var startWorktreeSessionHook*: proc(prompt: cstring): bool = nil
+  ## Set by `agentic_session_launcher` (which imports this module): start a
+  ## worktree session with `prompt`; false when it could not (it says why).
+var stopWorktreeSessionHook*: proc(): bool = nil
+  ## Set by `agentic_session_launcher`: stop the running worktree session;
+  ## false when none is running.
+var worktreeRuntimeAvailable*: proc(): bool = nil
+  ## Set by `agentic_session_launcher`: whether a Harbor server is configured.
   ## Buffer byte offset where the current text segment began.
   ## Updated each time a tool call arrives so subsequent text chunks show only
   ## post-tool content rather than the full accumulated message buffer.
@@ -149,8 +216,8 @@ proc componentBySessionId(sessionId: cstring): AgentActivityComponent =
 
 proc editorLineNumber(self: AgentActivityComponent, line: int): cstring =
   let trueLineNumber = toCString(line - 1)
-  let lineHtml = cstring"<div class='gutter-line' onmousedown='event.stopPropagation()'>" & trueLineNumber & cstring"</div>"
-  result = cstring"<div class='gutter " & "' data-line=" & trueLineNumber & cstring" onmousedown='event.stopPropagation()'>" & lineHtml & cstring"</div>"
+  let lineHtml = cstring"<div class='gutter-line' onmousedown='event.stopPropagation()'>" & trueLineNumber & cstring"</div>"  # ir1-gate: propagation
+  result = cstring"<div class='gutter " & "' data-line=" & trueLineNumber & cstring" onmousedown='event.stopPropagation()'>" & lineHtml & cstring"</div>"  # ir1-gate: propagation
 
 proc currentSessionKey(self: AgentActivityComponent): cstring
 
@@ -214,9 +281,9 @@ proc flushMessageBuffer(self: AgentActivityComponent, messageId: cstring, role: 
   if self.messageBuffers.hasKey(messageId):
     content = self.messageBuffers[messageId]
   self.messageBuffers.del(messageId)
-  msgSegmentStartOffset.del(messageId)
   console.log cstring(fmt"[agent-activity] flush sessionKey={self.currentSessionKey()} componentId={self.id} messageId={messageId} len={content.len} canceled={canceled}")
   self.updateAgentMessageContent(messageId, content, false, role, canceled)
+  msgSegmentStartOffset.del(messageId)
 
 proc addTerminal(self: AgentActivityComponent, terminalId: cstring): AgentTerminal =
   if not self.terminals.hasKey(terminalId):
@@ -318,13 +385,19 @@ proc ensureAgentActivityVM(self: AgentActivityComponent;
     else: nil
   if store.isNil:
     return nil
-  result = createAgentActivityVM(store)
+  result = createPageLived(proc(): AgentActivityVM = createAgentActivityVM(store))
   agentActivityVMInstances[data.tabScopedId(self)] = result
   # AA-2: a panel created after `ui_js` installed the service still opens
   # recordings; one created before is back-filled by the installer.
   result.traceOpen = agentActivityTraceOpenService
   # AA-3: the same, for the evidence cards' review datasets.
   result.reviewOpen = agentActivityReviewOpenService
+  # §6.8: the Agent Harbor worktree runtime, when a Harbor server is
+  # configured, and it is the runtime a new pane starts with: configuring a
+  # Harbor server is the user's choice of where agent work runs.
+  if not worktreeRuntimeAvailable.isNil and worktreeRuntimeAvailable():
+    result.settingsExtraRuntimes.val = @[AgentHarborWorktreeRuntime]
+    result.settingsRuntime.val = AgentHarborWorktreeRuntime
   # A panel that mounts into a review already in progress shows that review's
   # session, not an empty conversation.
   replayReviewSessionInto(result)
@@ -350,10 +423,10 @@ proc legacyRoleToVm(role: AgentMessageRole): AgentActivityMessageRole =
   of AgentMessageAgent: aamrAgent
   of AgentMessageUser: aamrUser
 
-proc legacyDiffToVm(diff: DiffPreview): AgentActivityDiffEntry =
+proc legacyDiffToVm(diff: DiffPreview; workspaceRoot: string = ""): AgentActivityDiffEntry =
   AgentActivityDiffEntry(
     id: diff.id,
-    path: safeStr(diff.path),
+    path: formatDiffDisplayPath(safeStr(diff.path), workspaceRoot),
     original: safeStr(diff.original),
     modified: safeStr(diff.modified),
   )
@@ -374,10 +447,11 @@ proc legacySegmentToVm(seg: AgentSegment): AgentActivitySegment =
     toolStatus: safeStr(seg.toolStatus),
   )
 
-proc legacyMessageToVm(message: AgentMessage): AgentActivityMessageEntry =
+proc legacyMessageToVm(message: AgentMessage;
+                       workspaceRoot: string = ""): AgentActivityMessageEntry =
   var diffs: seq[AgentActivityDiffEntry] = @[]
   for diff in message.sessionDiffs:
-    diffs.add(legacyDiffToVm(diff))
+    diffs.add(legacyDiffToVm(diff, workspaceRoot))
   var toolCalls: seq[AgentActivityToolCallEntry] = @[]
   for tc in message.toolCalls:
     toolCalls.add(legacyToolCallToVm(tc))
@@ -404,10 +478,14 @@ proc legacyMessageToVm(message: AgentMessage): AgentActivityMessageEntry =
 proc currentMessagesToVm(self: AgentActivityComponent):
     seq[AgentActivityMessageEntry] =
   let sessionKey = self.currentSessionKey()
+  let workspaceRoot =
+    if self.workspaceDir.len > 0: safeStr(self.workspaceDir)
+    elif not self.data.isNil: safeStr(gitWorkingDirectory(self.data))
+    else: ""
   if self.sessionMessageIds.hasKey(sessionKey):
     for message in self.sessionMessageIds[sessionKey]:
       if not message.isNil:
-        result.add(legacyMessageToVm(message))
+        result.add(legacyMessageToVm(message, workspaceRoot))
 
 proc currentTerminalsToVm(self: AgentActivityComponent):
     seq[AgentActivityTerminalEntry] =
@@ -438,6 +516,12 @@ proc ensureAgentActivityRuntime(self: AgentActivityComponent) =
     })
     self.acpInitSent = true
 
+var harborSessionHook*: proc(): AgentServiceSessionEntry = nil
+  ## Installed by `ui/agentic_session_launcher`: the Agent Harbor worktree
+  ## session it drives the pane with (no session id when none), which owns the
+  ## pane's conversation, busy state and session key while it runs
+  ## (`agent_activity_vm.harborDrivesPane`, `applyAgentSession`).
+
 proc syncLegacyAgentActivityIntoVM*(self: AgentActivityComponent) =
   if self.isNil:
     return
@@ -446,11 +530,17 @@ proc syncLegacyAgentActivityIntoVM*(self: AgentActivityComponent) =
   let vm = ensureAgentActivityVM(self)
   if vm.isNil:
     return
-  vm.setSessionKey(safeStr(self.currentSessionKey()))
-  vm.setMessages(self.currentMessagesToVm())
+  let harbor =
+    if harborSessionHook.isNil: AgentServiceSessionEntry() else: harborSessionHook()
+  if harbor.harborDrivesPane:
+    # The Harbor session owns the conversation, the busy state and the key.
+    vm.applyAgentSession(harbor)
+  else:
+    vm.setSessionKey(safeStr(self.currentSessionKey()))
+    vm.setMessages(self.currentMessagesToVm())
+    vm.setLoading(self.isLoading)
   vm.setTerminals(self.currentTerminalsToVm())
   vm.setInputValue(safeStr(self.inputValue))
-  vm.setLoading(self.isLoading)
   vm.setReRecordInProgress(self.reRecordInProgress)
   vm.setPermissionInfo(safeStr(self.permissionDescription))
   vm.setPromptFlags(self.wantsPassword, self.wantsPermission)
@@ -601,6 +691,15 @@ proc submitPrompt(self: AgentActivityComponent) =
   if promptText.len == 0:
     return
 
+  # §6.8: with the Agent Harbor worktree runtime chosen, the prompt starts a
+  # worktree session on Harbor instead of going to the ACP agent.
+  let vm = ensureAgentActivityVM(self)
+  if not vm.isNil and vm.settingsRuntime.val == AgentHarborWorktreeRuntime and
+     not startWorktreeSessionHook.isNil:
+    self.clear()
+    discard startWorktreeSessionHook(promptText)
+    return
+
   self.updateAgentUi(promptText)
 
 proc clear(self: AgentActivityComponent) =
@@ -665,8 +764,17 @@ proc afterAgentActivityDynamicRender(self: AgentActivityComponent) =
       terminal.shell.initialized = true
 
   if data.lastAgentPrompt != "" and not data.lastAgentPrompt.isNil:
-    self.updateAgentUi(data.lastAgentPrompt)
+    let prompt = data.lastAgentPrompt
     data.lastAgentPrompt = ""
+    # The omnibox's `/ai <prompt>` (Agentic-Coding-Integration.md §8.1) goes
+    # where the pane's own Send would: to Agent Harbor as a worktree session
+    # when that is the runtime (§6.8).
+    let vm = ensureAgentActivityVM(self)
+    if not vm.isNil and vm.settingsRuntime.val == AgentHarborWorktreeRuntime and
+       not startWorktreeSessionHook.isNil:
+      discard startWorktreeSessionHook(cstring(taskFromAgentPrompt($prompt)))
+    else:
+      self.updateAgentUi(prompt)
 
 when defined(js):
   proc activeEditorSelectionContext(): string =
@@ -723,6 +831,12 @@ when defined(js):
         self.sessionMessageIds[key][^1].isLoading = true
       self.syncLegacyAgentActivityIntoVM()
     result.onStopPrompt = proc() =
+      # §6.8: a running worktree session is stopped on Harbor.
+      if not stopWorktreeSessionHook.isNil and stopWorktreeSessionHook():
+        self.isLoading = false
+        self.promptInFlight = false
+        self.syncLegacyAgentActivityIntoVM()
+        return
       var cancelId = cstring""
       if self.activeAgentMessageId.len > 0:
         cancelId = self.activeAgentMessageId
@@ -750,9 +864,12 @@ when defined(js):
         newWindow: true,
         path: data.services.debugger.location.path,
         testName: "")
+      let refusal = data.runTests(options)
+      if refusal.len > 0:
+        data.viewsApi.warnMessage(cstring(refusal))
+        return
       self.reRecordInProgress = true
       self.syncLegacyAgentActivityIntoVM()
-      data.runTests(options)
       discard kdom.setTimeout(proc() =
         self.reRecordInProgress = false
         self.syncLegacyAgentActivityIntoVM(),
@@ -834,6 +951,36 @@ when defined(js):
       let newId = self.data.generateId(Content.UnifiedDiff)
       self.data.openLayoutTab(Content.UnifiedDiff, newId, isEditor = true,
                               path = cstring("diff:agent-diff:" & target))
+    result.onAcceptChanges = proc(msgId: string) =
+      let vm = ensureAgentActivityVM(self)
+      if not vm.isNil:
+        vm.acceptMessageDiffs(msgId)
+    result.onDiscardChanges = proc(msgId: string) =
+      let sessionKey = self.currentSessionKey()
+      if self.sessionMessageIds.hasKey(sessionKey):
+        for msg in self.sessionMessageIds[sessionKey]:
+          if msg.id == cstring(msgId):
+            for idx in 0 ..< msg.sessionDiffs.len:
+              let diffPath = msg.sessionDiffs[idx].path
+              let diffOriginal = msg.sessionDiffs[idx].original
+              if not diffPath.isNil and diffPath.len > 0:
+                data.ipc.send("CODETRACER::save-file", js{
+                  "name": diffPath,
+                  "raw": diffOriginal,
+                  "saveAs": false
+                })
+                let ed = resolveEditorForPath($diffPath)
+                if not ed.isNil and not ed.monacoEditor.isNil:
+                  if not ed.flow.isNil:
+                    try: ed.flow.clear()
+                    except: discard
+                  setEditorModelValueSafe(ed.monacoEditor, diffOriginal)
+            break
+      let vm = ensureAgentActivityVM(self)
+      if not vm.isNil:
+        vm.discardMessageDiffs(msgId)
+    result.onShowToolEvidence = proc(path: string; line, row, step: int) =
+      discard showToolEvidenceInEditor(path, line, row, step)
 
   proc hostComponentId(host: isonim_dom_api.Element): int {.importjs:
     "(function(e){var p=(e.id||'').split('-');var n=Number(p[p.length-1]);return isNaN(n)?0:n;})(#)".}
@@ -863,6 +1010,42 @@ when defined(js):
       renderAgentActivityPanel[WebRenderer, isonim_dom_api.Element](
         r, vm, componentId, safeStr(component.commandInputId),
         component.buildAgentActivityCallbacks()))
+
+  # A message's Accept Changes and Discard Changes buttons carry their
+  # operation and the message (`data-ct-operation`, `data-message-id`): the
+  # pointer router (`dom_pointer`) runs these procedures on the press, so a
+  # user's pointer row can take the press over. Each finds the pane the
+  # button is in — its `agentActivityComponent-<id>` host, in its tab — and
+  # performs the decision through that pane's ViewModel and callbacks, as the
+  # button's own handler did.
+  proc agentActivityHostOf(el: JsObject): isonim_dom_api.Element {.importjs:
+    "((e) => (e && e.closest) ? e.closest('[id^=\"agentActivityComponent-\"]') : null)(#)".}
+
+  proc messageIdOf(el: JsObject): cstring {.importjs:
+    "((e) => (e && e.getAttribute) ? (e.getAttribute('data-message-id') || '') : '')(#)".}
+
+  proc agentActivityPress(press: ElementPress;
+                          decide: proc(vm: AgentActivityVM;
+                                       callbacks: AgentActivityCallbacks;
+                                       messageId: string)): bool =
+    let host = agentActivityHostOf(press.element)
+    let messageId = $messageIdOf(press.element)
+    if host.isNil or messageId.len == 0:
+      return false
+    let key = tabScopedKey(data.hostTab(host), hostComponentId(host))
+    if not agentActivityComponentRefs.hasKey(key):
+      return false
+    let component = agentActivityComponentRefs[key]
+    let vm = ensureAgentActivityVM(component)
+    if vm.isNil:
+      return false
+    decide(vm, component.buildAgentActivityCallbacks(), messageId)
+    true
+
+  registerElementOperation(AgentAcceptChangesOperation,
+    proc(press: ElementPress): bool = agentActivityPress(press, acceptChanges))
+  registerElementOperation(AgentDiscardChangesOperation,
+    proc(press: ElementPress): bool = agentActivityPress(press, discardChanges))
 
 method register*(self: AgentActivityComponent, api: MediatorWithSubscribers) =
   self.api = api
@@ -1096,6 +1279,22 @@ proc onAcpToolCall*(sender: js, response: JsObject) {.async.} =
       response[cstring"toolCallId"].to(cstring)
     else:
       cstring""
+  let rawInputJson = extractRawInputJson(response)
+  let displayToolName = cstring(formatToolCallDisplayName($toolName, $rawInputJson))
+  # Record expandable inputs & evidence target on the ViewModel so every tool
+  # call row can be expanded cleanly by the user.
+  let vm = ensureAgentActivityVM(self)
+  if not vm.isNil and toolCallId.len > 0:
+    let parsedCmd = parseAgentDebuggerCommand($toolName, $rawInputJson, $toolCallId)
+    vm.setToolCallDetail(AgentToolCallDetail(
+      toolCallId: $toolCallId,
+      rawInput: $rawInputJson,
+      rawOutput: lookupLastMcpOutput($toolName, $rawInputJson),
+      evidencePath: parsedCmd.path,
+      evidenceLine: parsedCmd.line,
+      evidenceRow: parsedCmd.row,
+      evidenceStep: parsedCmd.step,
+    ))
   # Add the tool call to the current active agent message (not as a new message)
   if self.sessionMessageIds.hasKey(self.sessionId) and
      self.sessionMessageIds[self.sessionId].len > 0:
@@ -1103,12 +1302,12 @@ proc onAcpToolCall*(sender: js, response: JsObject) {.async.} =
     # Find the last non-user message to attach this tool call to
     for i in countdown(msgs.len - 1, 0):
       if msgs[i].role == AgentMessageAgent:
-        msgs[i].toolCalls.add(ToolCallEntry(toolCallId: toolCallId, name: toolName, status: cstring"in_progress"))
+        msgs[i].toolCalls.add(ToolCallEntry(toolCallId: toolCallId, name: displayToolName, status: cstring"in_progress"))
         # Also record a tool segment in chronological position
         msgs[i].segments.add(AgentSegment(
           isToolCall: true,
           toolCallId: toolCallId,
-          toolName: toolName,
+          toolName: displayToolName,
           toolStatus: cstring"in_progress"))
         # A tool call also marks the end of the "thinking" phase
         if msgs[i].thinkingEndedAt == 0.0:
@@ -1120,6 +1319,9 @@ proc onAcpToolCall*(sender: js, response: JsObject) {.async.} =
   if activeId.len > 0 and self.messageBuffers.hasKey(activeId):
     msgSegmentStartOffset[activeId] = self.messageBuffers[activeId].len
   self.requestAgentActivityPanelRefresh()
+  discard kdom.setTimeout(proc() = scrollAgentCom(), 0)
+  # Trigger synchronized frontend debugger action in lockstep (GAP-2).
+  discard handleAcpToolCallSync(toolName, rawInputJson, toolCallId)
 
 proc onAcpToolCallUpdate*(sender: js, response: JsObject) {.async.} =
   let sessionId =
@@ -1140,12 +1342,21 @@ proc onAcpToolCallUpdate*(sender: js, response: JsObject) {.async.} =
       response[cstring"status"].to(cstring)
     else:
       cstring"completed"
+  let rawInputJson = extractRawInputJson(response)
+  let rawOutputJson = extractRawOutputJson(response)
+  var matchedToolName =
+    if jsHasKey(response, cstring"toolName"):
+      response[cstring"toolName"].to(cstring)
+    else:
+      cstring""
   if toolCallId.len > 0 and self.sessionMessageIds.hasKey(self.sessionId):
     block found:
       for msg in self.sessionMessageIds[self.sessionId]:
         for tc in msg.toolCalls:
           if tc.toolCallId == toolCallId:
             tc.status = status
+            if matchedToolName.len == 0:
+              matchedToolName = tc.name
             break found
     # Also update the matching tool segment
     block foundSeg:
@@ -1153,8 +1364,28 @@ proc onAcpToolCallUpdate*(sender: js, response: JsObject) {.async.} =
         for seg in msg.segments:
           if seg.isToolCall and seg.toolCallId == toolCallId:
             seg.toolStatus = status
+            if matchedToolName.len == 0:
+              matchedToolName = seg.toolName
             break foundSeg
+  let vm = ensureAgentActivityVM(self)
+  if not vm.isNil and toolCallId.len > 0:
+    let parsedCmd = parseAgentDebuggerCommand($matchedToolName, $rawInputJson, $toolCallId)
+    let outText =
+      if rawOutputJson.len > 0: $rawOutputJson
+      else: lookupLastMcpOutput($matchedToolName, $rawInputJson)
+    vm.setToolCallDetail(AgentToolCallDetail(
+      toolCallId: $toolCallId,
+      rawInput: $rawInputJson,
+      rawOutput: outText,
+      evidencePath: parsedCmd.path,
+      evidenceLine: parsedCmd.line,
+      evidenceRow: parsedCmd.row,
+      evidenceStep: parsedCmd.step,
+    ))
   self.requestAgentActivityPanelRefresh()
+  discard kdom.setTimeout(proc() = scrollAgentCom(), 0)
+  if matchedToolName.len > 0 and rawInputJson.len > 0:
+    discard handleAcpToolCallSync(matchedToolName, rawInputJson, toolCallId)
 
 proc onAcpClearDiffs*(sender: js, response: JsObject) {.async.} =
   let sessionId =
@@ -1231,6 +1462,9 @@ proc onAcpRenderDiff*(sender: js, response: JsObject) {.async.} =
   if target.isNil:
     target = self.sessionMessageIds[sessionId][^1]
   target.addDiffPreview(path, original, modified)
+  let vm = ensureAgentActivityVM(self)
+  if not vm.isNil:
+    vm.resetMessageDiffs($target.id)
   self.requestAgentActivityPanelRefresh()
 
 proc onAcpSessionReady*(sender: js, response: JsObject) {.async.} =

@@ -9,7 +9,7 @@ import
   kdom, results,
   # internal
   types, utils, lang,
-  file_conflicts,
+  file_conflicts, recording_runs,
   # `ui/stop_command` is a LEAF (`../types` + `../lib/logging`), so this does
   # not drag the `ui/` tree in — `ui/` modules import THIS one, not the other
   # way round, and that direction is preserved.
@@ -28,7 +28,7 @@ import
   # made `-d:ctWeb` builds of the renderer impossible: `electron_lib` is
   # `{.error.}` on that arm by design. `lib/electron_presence` answers the same
   # question by probing the runtime, and imports nothing.
-  lib/[ logging, monaco_lib, jslib, misc_lib, electron_presence ],
+  lib/[ logging, monaco_lib, monaco_appearance, jslib, misc_lib, electron_presence ],
   ui/file_conflict_dialog,
   # Pure, DOM-free decision for the context menu's non-interactive hint row.
   viewmodel/views/context_menu_hint,
@@ -120,7 +120,7 @@ proc renderContextMenu*(self: ContextMenu): dom.Node =
   return cast[dom.Node](root)
 
 
-proc loadTheme*(name: cstring)
+proc loadTheme*(name: cstring; onApplied: proc() = nil)
 
 proc loadShellTheme*(data: Data, name: cstring) =
   let shellComponent = data.shellComponent(0)
@@ -169,19 +169,12 @@ proc ensureMonacoThemesDefined*() =
   ## `monacoThemeName` does it for every caller that asks for a theme by
   ## configuration, which is all of them.
   ##
-  ## The theme documents are the checked-in Monaco theme JSONs under
-  ## `src/public/third_party/monaco-themes/themes/customThemes/json/`, read at
-  ## Nim compile time and emitted as object literals so no runtime fetch (and
-  ## no ordering against the asset pipeline) is involved.
+  ## The definitions are `lib/monaco_appearance`'s, which the StoryBook bundle
+  ## registers too.
   if monacoThemesDefined:
     return
-  const whiteThemeDef =
-    staticRead("../public/third_party/monaco-themes/themes/customThemes/json/codetracerWhite.json")
-  const darkThemeDef =
-    staticRead("../public/third_party/monaco-themes/themes/customThemes/json/codetracerDark.json")
   try:
-    {.emit: "monaco.editor.defineTheme('codetracerWhite', " & whiteThemeDef & ")\n".}
-    {.emit: "monaco.editor.defineTheme('codetracerDark', " & darkThemeDef & ")\n".}
+    defineCodeTracerMonacoThemes()
     monacoThemesDefined = true
   except:
     # Leave the flag down so a later caller (one running after Monaco has
@@ -202,10 +195,9 @@ proc monacoThemeName*(configTheme: cstring): cstring =
   ## `default_black` and `mac_classic` all map to `codetracerDark`, matching
   ## `monacoThemeNames` below.
   ensureMonacoThemesDefined()
-  if configTheme == cstring"default_white":
-    cstring"codetracerWhite"
-  else:
-    cstring"codetracerDark"
+  # A nil theme (a config not loaded yet) is the dark default: `$` of a nil
+  # cstring would raise on the JS backend.
+  cstring(monacoThemeFor(if configTheme.isNil: "" else: $configTheme))
 
 proc loadMonacoTheme*(themeName: cstring) =
   ## Switch every live Monaco instance to `themeName`.
@@ -277,28 +269,6 @@ proc editorPanel*(data: Data, editorView: EditorView): GoldenContentItem =
 
 proc currentLine*(data: Data): int =
   data.services.debugger.location.line
-
-
-proc openCallViewer*(panel: GoldenContentItem, path: cstring, name: cstring, editorView: EditorView, lang: Lang) =
-  let tab = GoldenLayoutConfig(
-    `type`: cstring"component",
-    componentName: cstring"genericUiComponent",
-    componentState: GoldenItemState(
-      id: 0,
-      label: cstring"calls",
-      content: Content.CalltraceEditor,
-      fullPath: cstring"",
-      name: cstring"calls",
-      editorView: editorView,
-      lang: lang,
-      isEditor: false
-    ) # calltrace of editors, not editor
-  )
-
-  let resolvedConfig = data.ui.contentItemConfig.resolve(tab)
-
-  let contentItem = data.ui.layout.createAndInitContentItem(resolvedConfig, panel)
-  discard panel.addChild(contentItem)
 
 
 func isReviewDatasetSession*(data: Data): bool =
@@ -509,6 +479,7 @@ proc resetLayoutState*(data: Data) =
   let pageLoaded = data.ui.pageLoaded
   let initEventReceived = data.ui.initEventReceived
   let fontSize = data.ui.fontSize
+  keepStatusNotificationsAcrossReset(data.ui.status)
 
   data.ui = Components(
     editors: JsAssoc[cstring, EditorViewComponent]{},
@@ -578,6 +549,19 @@ proc requestInitialPanelData*(data: Data) =
 # proc saveClose(data: Data, index: int) =
 #   ipc.send "CODETRACER::save-close", index
 
+var clearEditorFlowOnReloadHook*: proc(ed: EditorViewComponent) = nil
+  ## Installed by `ui/editor.nim`: clears stale flow widgets/zones and flow
+  ## Monaco decorations before replacing an editor's text on external reload.
+
+proc clearEditorFlowBeforeReload(ed: EditorViewComponent) =
+  if ed.isNil:
+    return
+  if not clearEditorFlowOnReloadHook.isNil:
+    clearEditorFlowOnReloadHook(ed)
+  elif not ed.monacoEditor.isNil and not ed.monacoEditor.decorations.toJs.isNil:
+    ed.monacoEditor.decorations = ed.monacoEditor.deltaDecorations(
+      ed.monacoEditor.decorations, newSeq[DeltaDecoration]())
+
 proc onTabReloaded*(sender: js, response: jsobject(argId=cstring, value=TabInfo)) =
   var tab = data.services.editor.open[response.value.path]
   tab.source = response.value.source
@@ -585,7 +569,10 @@ proc onTabReloaded*(sender: js, response: jsobject(argId=cstring, value=TabInfo)
   tab.changed = false
   redrawAll()
   tab.reloadChange = true
-  data.ui.editors[response.value.path].monacoEditor.setValue(response.value.source)
+  let ed = data.ui.editors[response.value.path]
+  if not ed.isNil:
+    clearEditorFlowBeforeReload(ed)
+    ed.monacoEditor.setValue(response.value.source)
   tab.changed = false
 
 proc placeByRRTicks*(stops: var seq[Stop], currentStop: Stop): int =
@@ -811,6 +798,15 @@ proc jumpLocation*(location: types.Location) {.async.} =
   highlightLine(location.path, location.line)
 
 ## MOVE
+var listingStepsByInstruction*: proc(action: CtEventKind): bool = nil
+  ## Whether a step `action` goes by one machine instruction: set by the
+  ## window (`ui_js.nim`), which knows the tab's Low Level Code listing. True
+  ## while that listing has the keyboard focus and its engine steps by
+  ## instruction (`LowLevelCodeVM.instructionStepRequest`) — then the step
+  ## carries DAP's `granularity: "instruction"`, as the terminal's and the
+  ## GPUI window's do. A hook rather than an import: `ui/` modules import
+  ## this one, not the other way round.
+
 proc step*(
     data: Data,
     action: CtEventKind,
@@ -846,7 +842,10 @@ proc step*(
 
   # eventually always sending a different custom ct/step with more args?
   data.viewsApi.receive(InternalNewOperation, NewOperation(name: ($action).cstring, stableBusy: true).toJs, data.viewsApi.asSubscriber)
-  data.dapApi.sendCtRequest(action, DapStepArguments(threadId: 1).toJs) # TODO: For now hardcode the threadId
+  let stepArgs = DapStepArguments(threadId: 1).toJs # TODO: For now hardcode the threadId
+  if not listingStepsByInstruction.isNil and listingStepsByInstruction(action):
+    stepArgs["granularity"] = cstring"instruction"
+  data.dapApi.sendCtRequest(action, stepArgs)
 
 template forwardContinue*(fromShortcut: bool) =
   data.step DapContinue, fromShortcutArg=fromShortcut
@@ -901,46 +900,119 @@ proc stopAction* {.locks: 0.}=
   discard stopReplaySession(data)
 
 
-proc swapThemeHrefImpl(link: js; newHref, newName, prevHref, prevName: cstring)
+proc swapThemeHrefImpl(link: js; newHref, newName, prevHref, prevName: cstring;
+                       onApplied: proc())
     {.importjs: """
-(function(link, newHref, newName, prevHref, prevName){
+(function(link, newHref, newName, prevHref, prevName, onApplied){
+  // A swap still loading when the user picks again is abandoned.
+  var stale = document.getElementById('theme-pending');
+  if (stale && stale.parentNode) { stale.onload = stale.onerror = null; stale.parentNode.removeChild(stale); }
+  var next = document.createElement('link');
+  next.rel = 'stylesheet';
+  next.id = 'theme-pending';
+  next.dataset.theme = newName;
   var settled = false;
-  function finish(){
-    if (settled) { return true; }
+  function fail(why){
+    if (settled) { return; }
     settled = true;
-    link.onload = null;
-    link.onerror = null;
-    return false;
-  }
-  function revert(why){
-    if (finish()) { return; }
+    next.onload = next.onerror = null;
     console.error("[THEME] '" + newName + "' did not apply (" + why +
-      "); reverting to '" + prevName + "'. This deployment does not serve " +
+      "); keeping '" + prevName + "'. This deployment does not serve " +
       newHref);
-    link.href = prevHref;
-    link.dataset.theme = prevName;
+    if (next.parentNode) { next.parentNode.removeChild(next); }
   }
-  link.onerror = function(){ revert("the stylesheet did not load"); };
-  link.onload = function(){
+  function commit(){
+    // Abandoned by a later pick while its assets were warming up.
+    if (!next.parentNode || document.getElementById('theme-pending') !== next) { return; }
+    // Colour transitions would otherwise animate every control from the old
+    // theme's fill to the new one (white blocks fading out in dark). Off for
+    // the swap, flushed, then back on.
+    var still = document.createElement('style');
+    still.textContent = '*, *::before, *::after { transition: none !important; }';
+    document.head.appendChild(still);
+    if (link.parentNode) { link.parentNode.removeChild(link); }
+    next.id = 'theme';
+    if (onApplied) { onApplied(); }
+    void getComputedStyle(document.body).color;
+    void document.body.offsetHeight;
+    requestAnimationFrame(function(){
+      requestAnimationFrame(function(){
+        if (still.parentNode) { still.parentNode.removeChild(still); }
+      });
+    });
+  }
+  // Everything the new sheet needs to draw, fetched and decoded BEFORE it
+  // takes over: its icon images, and the font faces it registered (the
+  // same files as the current theme's, but new font objects that would
+  // otherwise load lazily and show the system serif for a frame).
+  function warmUp(sheet){
+    var waits = [];
+    var seen = {};
+    var re = /url\(\s*["']?([^"')]+)["']?\s*\)/g;
+    var rules = sheet.cssRules;
+    for (var i = 0; i < rules.length; i++) {
+      var text = rules[i].cssText;
+      if (text.indexOf('url(') < 0 || rules[i] instanceof CSSFontFaceRule) { continue; }
+      var m;
+      while ((m = re.exec(text)) !== null) {
+        var u = m[1];
+        if (u.indexOf('data:') === 0 || seen[u]) { continue; }
+        seen[u] = true;
+        var img = new Image();
+        img.src = new URL(u, next.href).href;
+        waits.push(img.decode().catch(function(){}));
+      }
+    }
+    if (document.fonts) {
+      document.fonts.forEach(function(face){
+        if (face.status === 'unloaded') { waits.push(face.load().catch(function(){})); }
+      });
+    }
+    // Never hold the switch hostage to a slow or missing asset.
+    var cap = new Promise(function(done){ setTimeout(done, 1500); });
+    Promise.race([Promise.all(waits), cap]).then(function(){
+      requestAnimationFrame(commit);
+    });
+  }
+  next.onerror = function(){ fail("the stylesheet did not load"); };
+  next.onload = function(){
+    if (settled) { return; }
     var rules = null;
     try {
-      rules = link.sheet && link.sheet.cssRules;
+      rules = next.sheet && next.sheet.cssRules;
     } catch (e) {
       // A sheet the document may not read is still a sheet that loaded.
-      // Cannot happen same-origin, and guessing "broken" here would revert a
+      // Cannot happen same-origin, and guessing "broken" here would drop a
       // working theme.
-      finish();
+      settled = true;
+      commit();
       return;
     }
-    if (rules && rules.length > 0) { finish(); }
-    else { revert("the stylesheet parsed to zero rules"); }
+    if (!(rules && rules.length > 0)) { fail("the stylesheet parsed to zero rules"); return; }
+    settled = true;
+    next.onload = next.onerror = null;
+    warmUp(next.sheet);
   };
-  link.href = newHref;
-  link.dataset.theme = newName;
-})(#, #, #, #, #)
+  next.href = newHref;
+  // BEFORE the current sheet, so the current one keeps winning every rule
+  // (the page does not change at all) until `commit` removes it.
+  link.parentNode.insertBefore(next, link);
+})(#, #, #, #, #, #)
 """.}
-  ## Point `#theme` at `newHref`, and put it back if that turns out to be
-  ## nothing.
+  ## Load the theme at `newHref` BEHIND the current `#theme` sheet, warm up
+  ## its fonts and icon images, and only then remove the current one (D-48).
+  ##
+  ## ## Why not just repoint `#theme.href`
+  ##
+  ## That is what this did until 2026-11-20. Changing a stylesheet link's
+  ## `href` drops the old sheet AT ONCE, and the new one applies only after
+  ## it has been fetched and parsed — so View → theme painted at least one
+  ## frame with no theme at all: system serif text, blank buttons and the
+  ## caption bar's icons at their natural (huge) size. Swapping two links on
+  ## `load` alone still showed serif text and blank icons for a frame, because
+  ## the new sheet's fonts and images load lazily once it applies; hence the
+  ## warm-up, capped at 1.5 s. A sheet that fails (below) is
+  ## simply removed, so the old theme stays without any revert step.
   ##
   ## ## The swap used to be two unconditional assignments
   ##
@@ -972,7 +1044,98 @@ proc swapThemeHrefImpl(link: js; newHref, newName, prevHref, prevName: cstring)
   ## with a blocker recorded in `rewritePrefixes` — `/demo` on a language host
   ## is served ONLY by the SPA fallback, so a `404.html` would take it out.
 
-proc loadTheme*(name: cstring) =
+proc ensureBundledDesignFontsImpl() {.importjs: """
+(function() {
+  if (typeof document === 'undefined' || !document.head) return;
+  if (document.getElementById('ct-bundled-design-fonts')) return;
+  var faces = [
+    { fam: 'SpaceGrotesk', weight: 300, style: 'normal', file: 'SpaceGrotesk-Light.woff2', fmt: 'woff2', dsRel: 'SpaceGrotesk_Complete/Fonts/WEB/fonts/SpaceGrotesk-Light.woff2' },
+    { fam: 'SpaceGrotesk', weight: 400, style: 'normal', file: 'SpaceGrotesk-Regular.woff2', fmt: 'woff2', dsRel: 'SpaceGrotesk_Complete/Fonts/WEB/fonts/SpaceGrotesk-Regular.woff2' },
+    { fam: 'SpaceGrotesk', weight: 500, style: 'normal', file: 'SpaceGrotesk-Medium.woff2', fmt: 'woff2', dsRel: 'SpaceGrotesk_Complete/Fonts/WEB/fonts/SpaceGrotesk-Medium.woff2' },
+    { fam: 'SpaceGrotesk', weight: 600, style: 'normal', file: 'SpaceGrotesk-SemiBold.woff2', fmt: 'woff2', dsRel: 'SpaceGrotesk_Complete/Fonts/WEB/fonts/SpaceGrotesk-SemiBold.woff2' },
+    { fam: 'SpaceGrotesk', weight: 700, style: 'normal', file: 'SpaceGrotesk-Bold.woff2', fmt: 'woff2', dsRel: 'SpaceGrotesk_Complete/Fonts/WEB/fonts/SpaceGrotesk-Bold.woff2' },
+    { fam: 'SpaceMono', weight: 400, style: 'normal', file: 'SpaceMono-Regular.ttf', fmt: 'truetype', dsRel: 'SpaceGrotesk_Complete/Fonts/Space_Mono/SpaceMono-Regular.ttf' },
+    { fam: 'SpaceMono', weight: 700, style: 'normal', file: 'SpaceMono-Bold.ttf', fmt: 'truetype', dsRel: 'SpaceGrotesk_Complete/Fonts/Space_Mono/SpaceMono-Bold.ttf' },
+    { fam: 'SpaceMono', weight: 400, style: 'italic', file: 'SpaceMono-Italic.ttf', fmt: 'truetype', dsRel: 'SpaceGrotesk_Complete/Fonts/Space_Mono/SpaceMono-Italic.ttf' },
+    { fam: 'SpaceMono', weight: 700, style: 'italic', file: 'SpaceMono-BoldItalic.ttf', fmt: 'truetype', dsRel: 'SpaceGrotesk_Complete/Fonts/Space_Mono/SpaceMono-BoldItalic.ttf' },
+    { fam: 'FiraMono', weight: 400, style: 'normal', file: 'FiraMono-Regular.ttf', fmt: 'truetype', dsRel: 'Fira_Mono/FiraMono-Regular.ttf' },
+    { fam: 'FiraMono', weight: 500, style: 'normal', file: 'FiraMono-Medium.ttf', fmt: 'truetype', dsRel: 'Fira_Mono/FiraMono-Medium.ttf' },
+    { fam: 'FiraMono', weight: 700, style: 'normal', file: 'FiraMono-Bold.ttf', fmt: 'truetype', dsRel: 'Fira_Mono/FiraMono-Bold.ttf' },
+    // The code faces a user can pick from View > Fonts (D-81). Shipped only
+    // in public/resources/fonts (no design-system copy, so no `dsRel`).
+    { fam: 'Fira Code', weight: 400, style: 'normal', file: 'FiraCode/FiraCode-Regular.woff2', fmt: 'woff2' },
+    { fam: 'Fira Code', weight: 700, style: 'normal', file: 'FiraCode/FiraCode-Bold.woff2', fmt: 'woff2' },
+    { fam: 'Commit Mono', weight: 400, style: 'normal', file: 'CommitMono/CommitMono-400-Regular.ttf', fmt: 'truetype' },
+    { fam: 'Commit Mono', weight: 700, style: 'normal', file: 'CommitMono/CommitMono-700-Regular.ttf', fmt: 'truetype' },
+    { fam: 'Commit Mono', weight: 400, style: 'italic', file: 'CommitMono/CommitMono-400-Italic.ttf', fmt: 'truetype' },
+    { fam: 'Commit Mono', weight: 700, style: 'italic', file: 'CommitMono/CommitMono-700-Italic.ttf', fmt: 'truetype' },
+    { fam: 'Cascadia Code', weight: 400, style: 'normal', file: 'CascadiaCode/CascadiaCode-Regular.woff2', fmt: 'woff2' },
+    { fam: 'Cascadia Code', weight: 700, style: 'normal', file: 'CascadiaCode/CascadiaCode-Bold.woff2', fmt: 'woff2' },
+    { fam: 'Cascadia Code', weight: 400, style: 'italic', file: 'CascadiaCode/CascadiaCode-Italic.woff2', fmt: 'woff2' },
+    { fam: 'Cascadia Code', weight: 700, style: 'italic', file: 'CascadiaCode/CascadiaCode-BoldItalic.woff2', fmt: 'woff2' },
+    { fam: 'Victor Mono', weight: 400, style: 'normal', file: 'VictorMono/VictorMono-Regular.woff2', fmt: 'woff2' },
+    { fam: 'Victor Mono', weight: 700, style: 'normal', file: 'VictorMono/VictorMono-Bold.woff2', fmt: 'woff2' },
+    { fam: 'Victor Mono', weight: 400, style: 'italic', file: 'VictorMono/VictorMono-Italic.woff2', fmt: 'woff2' },
+    { fam: 'Victor Mono', weight: 700, style: 'italic', file: 'VictorMono/VictorMono-BoldItalic.woff2', fmt: 'woff2' },
+    { fam: 'Rec Mono Linear', weight: 400, style: 'normal', file: 'RecMonoLinear/RecMonoLinear-Regular-1.085.ttf', fmt: 'truetype' },
+    { fam: 'Rec Mono Linear', weight: 700, style: 'normal', file: 'RecMonoLinear/RecMonoLinear-Bold-1.085.ttf', fmt: 'truetype' },
+    { fam: 'Rec Mono Linear', weight: 400, style: 'italic', file: 'RecMonoLinear/RecMonoLinear-Italic-1.085.ttf', fmt: 'truetype' },
+    { fam: 'Rec Mono Linear', weight: 700, style: 'italic', file: 'RecMonoLinear/RecMonoLinear-BoldItalic-1.085.ttf', fmt: 'truetype' }
+  ];
+  var baseHref = (document.baseURI || (typeof location !== 'undefined' ? location.href : '')) || '';
+  var cssLines = [];
+  var isFile = baseHref.indexOf('file://') === 0;
+  // Only from the app's own folder, `public/resources/fonts`: every package
+  // carries every file named above, and the window loads nothing from outside
+  // that folder (`index/page_policy.nim`).
+
+  for (var i = 0; i < faces.length; i++) {
+    var f = faces[i];
+    var srcs = [];
+    try {
+      var u1 = new URL('public/resources/fonts/' + f.file, baseHref).href;
+      srcs.push("url('" + u1 + "') format('" + f.fmt + "')");
+    } catch (_) {
+      srcs.push("url('public/resources/fonts/" + f.file + "') format('" + f.fmt + "')");
+    }
+    if (!isFile && f.dsRel) {
+      srcs.push("url('/libs/codetracer-design-system/" + f.dsRel + "') format('" + f.fmt + "')");
+    }
+    cssLines.push(
+      "@font-face { font-family: '" + f.fam + "'; font-weight: " + f.weight +
+      "; font-style: " + f.style + "; font-display: swap; src: " + srcs.join(', ') + "; }"
+    );
+  }
+  var st = document.createElement('style');
+  st.id = 'ct-bundled-design-fonts';
+  st.textContent = cssLines.join('\n');
+  document.head.appendChild(st);
+  if (document.fonts && document.fonts.load) {
+    Promise.all([
+      document.fonts.load('400 14px "SpaceGrotesk"'),
+      document.fonts.load('500 14px "SpaceGrotesk"'),
+      document.fonts.load('400 14px "SpaceMono"'),
+      document.fonts.load('700 14px "SpaceMono"')
+    ]).then(function() {
+      if (typeof window !== 'undefined' && window.monaco && window.monaco.editor && window.monaco.editor.remeasureFonts) {
+        try { window.monaco.editor.remeasureFonts(); } catch (_) {}
+      }
+    }).catch(function() {});
+  }
+})()
+""".}
+
+proc ensureBundledDesignFonts*() =
+  ## Guarantee SpaceGrotesk, SpaceMono, and FiraMono `@font-face` rules resolve
+  ## against self-contained `public/resources/fonts/` (or verified repo paths)
+  ## in relocated Electron bundles, Nix packages, and isolated XDG environments.
+  ensureBundledDesignFontsImpl()
+
+ensureBundledDesignFonts()
+
+proc loadTheme*(name: cstring; onApplied: proc() = nil) =
+  ## `onApplied` runs once the theme is on screen: after the new stylesheet
+  ## has loaded, or at once when `name` is already the current theme.
   ## Swap the theme stylesheet for `name`.
   ##
   ## THE DIRECTORY COMES OFF THE LINK THAT IS ALREADY THERE, and it has to,
@@ -1002,6 +1165,7 @@ proc loadTheme*(name: cstring) =
   ## Reading the DOM property rather than the attribute is deliberate: `.href`
   ## is already resolved against the document, so the prefix it yields is
   ## correct on both hosts without this proc having to know which one it is on.
+  ensureBundledDesignFonts()
   var link = jq("#theme")
   let currentTheme = cast[JsObject](link).dataset.theme.to(cstring)
   if currentTheme != name:
@@ -1022,7 +1186,10 @@ proc loadTheme*(name: cstring) =
     # what let a theme the deployment does not carry render the application
     # unstyled while reporting success; see that proc.
     let previousHref = cast[JsObject](link).href.to(cstring)
-    swapThemeHrefImpl(cast[js](link), linkValue, name, previousHref, currentTheme)
+    swapThemeHrefImpl(cast[js](link), linkValue, name, previousHref, currentTheme,
+                      onApplied)
+  elif not onApplied.isNil:
+    onApplied()
 
 
 let monacoThemeNames* = JsAssoc[cstring, cstring]{"mac classic": cstring"codetracerWhite", # TODO
@@ -1044,8 +1211,9 @@ proc loadThemeFromName*(name: cstring) =
   var programName = themeProgramNames[name]
   let monacoTheme = monacoThemeNames[name]
   if not (programName.isNil or monacoTheme.isNil):
-    loadMonacoTheme(monacoTheme)
-    loadTheme(programName)
+    # The editor follows the stylesheet IN THE SAME FRAME: switched first, it
+    # showed the new theme's editor inside the old theme's app (D-48).
+    loadTheme(programName, proc() = loadMonacoTheme(monacoTheme))
   if data.startOptions.shellUi:
     loadShellTheme(data, programName)
   data.config.theme = programName
@@ -1420,6 +1588,17 @@ proc clipboardCopy*(text: cstring) =
   ## instead of a `TypeError` on an undefined `electron`.
   discard ctPlatform().clipboard.writeText($text)
 
+proc readClipboard*(done: proc(text: cstring)) =
+  ## Hand the clipboard's text to `done`; say in the log when it cannot be read.
+  let pending = ctPlatform().clipboard.readText()
+  proc onText(outcome: PlatformOutcome[string]) =
+    if outcome.ok: done(outcome.value.cstring)
+    else: cerror "clipboard: cannot be read: " & outcome.error.message
+  proc onFailure(message: string) =
+    cerror "clipboard: cannot be read: " & message
+  pending.onComplete(onText, onFailure)
+  drainPlatformCallbacks()
+
 proc clipboardPaste*(data: Data) =
   data.ui.menu.activeDomElement.toJs.focus()
   let activeElement = cast[dom.Node](dom.window.document.activeElement)
@@ -1544,6 +1723,11 @@ proc paletteModePrefix(mode: SearchMode): cstring =
   of SearchFindSymbol: cstring":sym "
   else: cstring""
 
+proc firePaletteInput(input: JsObject) {.importjs:
+  "(#)?.dispatchEvent(new Event('input'))".}
+  ## The palette's input handler (`command.onInput`) lists what the field
+  ## holds; a value set from code raises no `input` event of its own.
+
 proc search*(data: Data, mode: SearchMode, query: cstring = cstring"") =
   cdebug fmt"search: {query}"
   if not data.ui.commandPalette.active:
@@ -1564,9 +1748,17 @@ proc search*(data: Data, mode: SearchMode, query: cstring = cstring"") =
         # The mode's prefix, as the branch below writes it for a palette
         # that is already open: `Find Symbol` chosen IN the palette closes it
         # first (`command.runChosen`) and lands here.
+        # Only into an empty field: the input is visible and focusable
+        # before this delay ends, and text typed into it meanwhile (`:wincmd
+        # o` typed as the palette appears) was replaced by the prefix.
         let prefix = paletteModePrefix(mode)
-        if query.len == 0 and prefix.len > 0:
+        if query.len == 0 and prefix.len > 0 and
+           data.ui.commandPalette.inputField.toJs.value.to(cstring).len == 0:
           data.ui.commandPalette.inputField.toJs.value = prefix
+        # List what the field holds now: the start screen for an empty field,
+        # the mode's rows for a prefix (D-113). Nothing was listed until a key
+        # was typed.
+        firePaletteInput(data.ui.commandPalette.inputField.toJs)
     discard windowSetTimeout(focusPaletteInput, 200)
 
   else:
@@ -1582,6 +1774,7 @@ proc search*(data: Data, mode: SearchMode, query: cstring = cstring"") =
           let prefix = paletteModePrefix(mode)
           if prefix.len > 0:
             data.ui.commandPalette.inputField.toJs.value = prefix
+            firePaletteInput(data.ui.commandPalette.inputField.toJs)
         ,
         100
       )
@@ -1672,19 +1865,51 @@ proc appendContextMenuBrowserHint*(container: dom.Element) =
   hintRow.textContent = cstring text
   container.append(cast[dom.Element](hintRow))
 
+var contextMenuKeepOpen: seq[bool]
+var rendererMenuDismissInstalled = false
+
+proc rendererTargetInside(container: kdom.Element; ev: Event): bool {.importjs: """
+  (function(c, e){ return !!(c && e && e.target && c.contains(e.target)); })(#, #)
+""".}
+proc rendererStopProp(ev: Event) {.importjs: "(function(e){ if (e && e.stopPropagation) e.stopPropagation(); })(#)".}
+
 proc showContextMenu*(options: seq[ContextMenuItem], x: int, yPos: int): void =
   let container = dom.document.getElementById("context-menu-container")
   container.style.display = "flex"
   container.innerHTML = ""
   contextMenuHandlers.setLen(options.len)
+  contextMenuKeepOpen.setLen(options.len)
   for i, option in options:
     contextMenuHandlers[i] = option.handler
+    contextMenuKeepOpen[i] = option.keepOpen
+    if option.isSeparator:
+      let sep = kdom.document.createElement("div")
+      sep.classList.add("ct-menu-separator")
+      sep.setAttribute("role", "separator")
+      container.append(cast[dom.Element](sep))
+      continue
+    if option.isSectionHeader:
+      let hdr = kdom.document.createElement("div")
+      hdr.classList.add("ct-menu-section-header")
+      hdr.setAttribute("role", "presentation")
+      hdr.textContent = option.name
+      container.append(cast[dom.Element](hdr))
+      continue
     let newElement = kdom.document.createElement("div")
     let itemContainer = kdom.document.createElement("div")
     itemContainer.classList.add("context-menu-item-container")
     newElement.classList.add("context-menu-item")
     newElement.classList.add("ct-menu-item")
     newElement.id = cstring(fmt"menu-item-{i}")
+    if option.keepOpen:
+      let checkEl = kdom.document.createElement("span")
+      checkEl.classList.add("ct-menu-item-check")
+      if option.checked:
+        checkEl.classList.add("is-checked")
+        checkEl.textContent = cstring(if option.isRadio: "●" else: "✓")
+      else:
+        checkEl.textContent = cstring(if option.isRadio: "○" else: "")
+      cast[dom.Element](newElement).append(cast[dom.Element](checkEl))
     let labelEl = kdom.document.createElement("span")
     labelEl.classList.add("ct-menu-item-label")
     # `textContent`, not `innerHTML` — see the twin of this loop in
@@ -1703,17 +1928,29 @@ proc showContextMenu*(options: seq[ContextMenuItem], x: int, yPos: int): void =
     else:
       newElement.onclick = proc(ev: Event) {.nimcall.} =
         let targetId = $cast[kdom.Element](ev.toJs.currentTarget).id
+        var shouldKeep = false
         if targetId.startsWith("menu-item-"):
           let itemIndex = parseInt(targetId["menu-item-".len..^1])
-          if itemIndex >= 0 and itemIndex < contextMenuHandlers.len:
+          if itemIndex >= 0 and itemIndex < contextMenuKeepOpen.len:
+            shouldKeep = contextMenuKeepOpen[itemIndex]
+          if shouldKeep:
+            rendererStopProp(ev)
+          if itemIndex >= 0 and itemIndex < contextMenuHandlers.len and
+             not contextMenuHandlers[itemIndex].isNil:
             contextMenuHandlers[itemIndex](ev)
-        cast[kdom.Element](dom.document.getElementById("context-menu-container")).style.display = "none"
-    # THE REASON TAKES THE SUBLABEL SLOT when there is one, because a disabled
-    # row's shortcut is not what the reader needs and the reason is.  The row
-    # cannot be hovered, so a `title` would be unreachable.
+        if not shouldKeep:
+          cast[kdom.Element](dom.document.getElementById("context-menu-container")).style.display = "none"
+    # Show BOTH disabledReason and live shortcut hint when a disabled item also
+    # carries a keyboard binding (`TR-AREQ2` + `TR-AREQ3`), never overwriting
+    # the shortcut.
     let sublabel =
-      if option.disabled and option.disabledReason.len > 0: option.disabledReason
-      else: option.hint
+      if option.disabled and option.disabledReason.len > 0:
+        if option.hint.len > 0 and ($option.hint) notin ($option.disabledReason):
+          cstring(($option.disabledReason) & " · " & ($option.hint))
+        else:
+          option.disabledReason
+      else:
+        option.hint
     if sublabel != "":
       let hint = kdom.document.createElement("span")
       hint.classList.add("ct-menu-item-sublabel")
@@ -1739,12 +1976,18 @@ proc showContextMenu*(options: seq[ContextMenuItem], x: int, yPos: int): void =
   container.style.top = cstring(fmt"{topPos}px")
   container.style.left = cstring(fmt"{leftPos}px")
 
-  kdom.document.addEventListener("click", proc(e: Event) =
-    container.style.display = "none")
+  if not rendererMenuDismissInstalled:
+    rendererMenuDismissInstalled = true
+    kdom.document.addEventListener("click", proc(e: Event) =
+      let c = dom.document.getElementById("context-menu-container")
+      if not c.isNil and not rendererTargetInside(cast[kdom.Element](c), e):
+        c.style.display = "none")
 
-  kdom.document.addEventListener("keydown", proc(e: Event) =
-    if cast[int](e.toJs.keyCode) == ESC_KEY_CODE:
-      container.style.display = "none")
+    kdom.document.addEventListener("keydown", proc(e: Event) =
+      if cast[int](e.toJs.keyCode) == ESC_KEY_CODE:
+        let c = dom.document.getElementById("context-menu-container")
+        if not c.isNil:
+          c.style.display = "none")
 
   # Close context menu if clicked outside on any other element
   try:
@@ -1857,6 +2100,9 @@ proc reloadOpenFileFromDisk(data: Data, targetPath: cstring) {.async.} =
 
       var refreshed = await data.services.editor.tabLoad(reloadLocation, editorView.editorView, tab.lang, forceReload = true)
       var newSource = refreshed.source
+      # `tabLoad(forceReload)` stored a fresh TabInfo under `name`; the
+      # mounted editor still edits `tab`. See `utils.keepLiveTab`.
+      data.services.editor.keepLiveTab(name, tab)
 
       # Always prefer the actual file contents on disk to avoid stale cache issues.
       try:
@@ -1866,18 +2112,23 @@ proc reloadOpenFileFromDisk(data: Data, targetPath: cstring) {.async.} =
       except:
         cwarn fmt"reload-file: fs read failed for {targetPath}: {getCurrentExceptionMsg()}"
 
-      tab.source = newSource
-      tab.lastSyncedSource = newSource
-      tab.sourceLines = newSource.split(jsNl)
-      tab.changed = false
-      tab.reloadChange = true
+      let editorBuffer =
+        if editorView.monacoEditor.isNil: cstring(nil)
+        else: editorView.monacoEditor.getValue()
+      # Arms the reload guard only when the buffer is replaced below. See
+      # `utils.applyDiskSource`.
+      let replaceBuffer = tab.applyDiskSource(newSource, editorBuffer)
 
       if not editorView.monacoEditor.isNil:
         # Keep the existing model to avoid Monaco "already exists" errors; just replace buffer contents.
-        let beforeValue = $editorView.monacoEditor.getValue()
-        let afterValue = $tab.source
-        clog fmt"reload-file: applying refreshed content to {name} ({tab.path}); len before={beforeValue.len}, len after={afterValue.len}, changed={beforeValue != afterValue}"
-        editorView.monacoEditor.setValue(tab.source)
+        clog fmt"reload-file: applying refreshed content to {name} ({tab.path}); len before={editorBuffer.len}, len after={newSource.len}, changed={replaceBuffer}"
+        if replaceBuffer:
+          # Clear stale flow decorations and inline value widgets BEFORE
+          # `setValue` replaces `(1,1)..(EOF,EOL)`, preventing Monaco from
+          # stretching stale branch/skip decorations across the entire file
+          # (the all-green editor flash during agent edits).
+          clearEditorFlowBeforeReload(editorView)
+          editorView.monacoEditor.setValue(tab.source)
     except:
       cerror fmt"reload-file: failed to refresh {name}: {getCurrentExceptionMsg()}"
 
@@ -2133,7 +2384,18 @@ proc resetBeforeRestart*(data: Data) =
       except:
         cwarn fmt"resetBeforeRestart exception for {content}#{id}: {getCurrentExceptionMsg()}"
 
-proc runTests*(data: Data, options: RunTestOptions) =
+proc runTestsRefusal*(data: Data): string =
+  ## Why no test may run in this window now, or "" when one may
+  ## (`recording_runs.runTestRefusal`, from the loaded recording).
+  runTestRefusal(not data.trace.isNil,
+                 not data.trace.isNil and data.trace.ownRecording)
+
+proc runTests*(data: Data, options: RunTestOptions): string =
+  ## Send the run to the main process: "" when it was sent, otherwise the
+  ## sentence saying why it was not, which the caller shows and settles on.
+  result = data.runTestsRefusal()
+  if result.len > 0:
+    return
   # A `keepWindow` run records and stays (the Test Results row's `⟳`): no new
   # trace will arrive in this window, so neither the restart kind nor the
   # component reset that prepares the window for one applies — resetting here
@@ -2151,6 +2413,15 @@ proc runTestSuite*(data: Data, workspaceRoot: string) =
   ##
   ## No restart and no reset: a suite run loads nothing into this window.
   data.ipc.send(cstring"CODETRACER::run-test-suite",
+                js{workspaceRoot: cstring(workspaceRoot)})
+
+proc runProgram*(data: Data, workspaceRoot: string) =
+  ## The project's Run (Edit-Mode-Toolbar.md §9.4): ask the main process to
+  ## record the program of the project at `workspaceRoot` (`ct record
+  ## <folder>`). Answered, on every exit, with `CODETRACER::program-run-
+  ## settled` (`index/traces.onRunProgram`). Loads nothing into this window:
+  ## the host opens the recording where it is placed.
+  data.ipc.send(cstring"CODETRACER::run-program",
                 js{workspaceRoot: cstring(workspaceRoot)})
 
 proc openRecordingById*(data: Data, recordingId: string) =
@@ -2229,6 +2500,10 @@ proc launchReRecord(data: Data, projectOnly: bool): bool {.discardable.} =
   ## time.
   if data.trace.isNil:
     data.viewsApi.warnMessage(cstring"No trace is loaded; nothing to re-record.")
+    return false
+  let refusal = reRecordRefusal(data.trace.ownRecording)
+  if refusal.len > 0:
+    data.viewsApi.warnMessage(cstring(refusal))
     return false
   if data.trace.program.len == 0:
     data.viewsApi.errorMessage(cstring"Current trace does not define a program to run.")
@@ -2359,10 +2634,14 @@ proc reRecordCurrent*(data: Data, projectOnly: bool) =
   ## Save edits and restart the recorder for the current file or project
   ##   base args on current trace for now, but we might start a different target
   ##   TODO: maybe rethink this more?
-  data.lastRestartKind = RestartNewTrace
   if data.trace.isNil:
     data.viewsApi.warnMessage(cstring"No trace is loaded; nothing to re-record.")
     return
+  let refusal = reRecordRefusal(data.trace.ownRecording)
+  if refusal.len > 0:
+    data.viewsApi.warnMessage(cstring(refusal))
+    return
+  data.lastRestartKind = RestartRerecord
 
   # maybe it's ok to also rebuild/re-record directly
   # if data.ui.mode != EditMode:
@@ -2414,16 +2693,26 @@ proc restartSubsystem*(data: Data, name: cstring) =
     name
   )
 
+# The arrow keys pass a message row by (`CommandPanelResult.note`, D-112): it
+# is not something Enter can run.
 proc commandSelectPrevious* =
-  if data.ui.commandPalette.selected > 0:
-    data.ui.commandPalette.keyNavigation = true
-    data.ui.commandPalette.selected -= 1
+  let palette = data.ui.commandPalette
+  var i = palette.selected - 1
+  while i >= 0 and palette.results[i].note:
+    i -= 1
+  if i >= 0:
+    palette.keyNavigation = true
+    palette.selected = i
     redrawAll()
 
 proc commandSelectNext* =
-  if data.ui.commandPalette.selected < data.ui.commandPalette.results.len - 1:
-    data.ui.commandPalette.keyNavigation = true
-    data.ui.commandPalette.selected += 1
+  let palette = data.ui.commandPalette
+  var i = palette.selected + 1
+  while i < palette.results.len and palette.results[i].note:
+    i += 1
+  if i < palette.results.len:
+    palette.keyNavigation = true
+    palette.selected = i
     redrawAll()
 
 proc setOpen* =
@@ -2478,6 +2767,8 @@ proc showRecordNewTraceDialog*(data: Data) =
 
 proc recordWithConfigIndex*(data: Data, configIndex: int) =
   ## Record with a specific launch configuration by index
+  if not data.ui.layout.isNil:
+    data.lastRestartKind = RestartRerecord
   data.ipc.send("CODETRACER::record-with-launch-config", js{configIndex: configIndex})
 
 proc recordFromLaunchConfig*(data: Data, actionData: JsObject = nil) =
@@ -2494,6 +2785,8 @@ proc recordFromLaunchConfig*(data: Data, actionData: JsObject = nil) =
   # No specific config selected
   if data.ui.launchConfigs.len == 0:
     # No configs loaded yet, request them from the backend
+    if not data.ui.layout.isNil:
+      data.lastRestartKind = RestartRerecord
     data.ipc.send("CODETRACER::record-from-launch", js{})
   elif data.ui.launchConfigs.len == 1:
     # Only one config, record with it directly

@@ -86,6 +86,7 @@ fn duplicate_launch_does_not_emit_second_stopped() {
     // First launch: the equivalent of backend-manager's dap_init send.
     client
         .launch(LaunchRequestArguments {
+            host_source_reads: Some(true),
             trace_folder: Some(recording.trace_dir.clone()),
             ..Default::default()
         })
@@ -101,6 +102,7 @@ fn duplicate_launch_does_not_emit_second_stopped() {
     // `dap-replay-selected` handler does in production.
     client
         .launch(LaunchRequestArguments {
+            host_source_reads: Some(true),
             trace_folder: Some(recording.trace_dir.clone()),
             ..Default::default()
         })

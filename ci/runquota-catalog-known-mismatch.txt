@@ -1,0 +1,9 @@
+# Pairs of runquota revisions on different reprobuild-packages catalogs that
+# scripts/test-flake-pin-alignment.sh lets pass, each with the issue tracking it.
+#
+#   <codetracer's runquota sha> <its reprobuild's runquota-src sha> <issue>
+#
+# At most the current pair. The check fails on an entry naming any other pair,
+# or on a listed pair whose catalogs agree: delete the line then.
+#
+8461a395da7b6abeeeca3541a4f0eb281b6109a1 8d9564b7867b2e41efba14222dc88709b33806c3 issues/2026-12-28-runquota-8461a395-ahead-of-the-catalog-of-the-reprobuild-pin.md

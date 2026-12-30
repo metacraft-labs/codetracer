@@ -54,12 +54,13 @@
 ## constructed without a `TerminalCapabilities`, and the paint is a method on
 ## the driver.
 
-import std/[os, strutils, tables, times]
+import std/[options, os, strutils, tables, times]
 
 from isonim_tui import caretSupportFor, caretBytes, TextCaret, CaretSupport,
   caretShapes, caretDrawn, ckBar, ckBlock
 
 import ./app/cli
+import ./host/edit_toolbar_host   # Edit mode's toolbar (the desktop's model)
 # `./app/edit_binding` IS DELIBERATELY NOT IMPORTED. It was, until the landing
 # pass moved "open the first file and fill the tree" out of `editInteractive`
 # and into `runtime.ensureEditWorkspace` — which is where it belongs, because
@@ -69,39 +70,60 @@ import ./app/cli
 # every build of the product.
 import ./app/edit_binding   # PLAT-43: `EditSession.selectModel`
 import ./app/runtime
+import ./app/input/move_keys   # the key that stops a move in flight
 import ./app/clipboard_read
 import ./app/tui_app
-import ./host/build_runner
+import ./app/capability_note
+import ../host/build_runner
 import ./host/capabilities
-import ./host/edit_host
+import ../host/edit_host
+import ./host/edit_services
 import ./host/headless
 import ./host/highlight_worker
 import ./host/file_worker
 import ./host/key_journal
 import ./host/layout_store
-import ./host/native_host
+import ../host/native_host
 import ./app/views/low_level_code_pane   # PLAT-60: `LowLevelAct`
+import ./app/views/visual_replay_panes   # PLAT-59: `VisualAct`
 import ./host/pane_server
 from ../viewmodel/host/find_in_files import running   # PLAT-57
 from ../viewmodel/host/native_file_tree import wireNativeFileOperations,
   FilesystemVM, FileTreeOperationResult # K19
 import ./host/terminal_driver
+from ../../common/key_names import keyName
 import ./host/terminal_probe
 import ./app/theme/terminal_report
 import ./app/theme/terminal_settings
 import ./app/theme/degradation
 import ./app/theme/colour_math
 import ./host/tui_session
+import ./host/tui_hcr
 import ./host/vcs_source
 import ./host/test_results_source   # PLAT-53
 import ./host/problems_source       # PLAT-55
+import ./host/verification_source   # PLAT-63
+import ./host/constraints_source    # PLAT-62
+import ./host/ci_host_source        # CTFEAT-M4: the CI pane over `ct ci --json`
 import ./host/edit_search           # Find in Files over the project in Edit mode
 from ../viewmodel/viewmodels/test_results_vm import TraceOpenPolicy,
   TestTabPlacement, TestTabPlacementKind, placeTestRecording, testTabOf,
   noteTestTab, forgetTestTab   # Test-Results-Pane.md §9
 import ./host/build_output_source   # PLAT-56
+import ./host/word_wrap_host        # soft word wrap: the default and the remembered toggles
+import ./host/editor_settings_host  # the editor settings: the configuration file's editor block
+import ./host/about_host            # Help > About: the license notices, read beside bin/
+import ../host/plugin_processes      # Extensibility-Model.md §11: plugins
+import ../host/extensions_port_native
+from ../viewmodel/viewmodels/extensions_page_vm import createExtensionsPageVM
+import ./host/plugin_service
+import ./host/agent_harbor_source   # CTF-M3: the Agent Harbor fleet
+import ../viewmodel/plugin_host/supervisor as plugin_supervisor
+import ../../common/value_presentation/presenter as value_presenter
 from ../viewmodel/host/native_requests_host import wireRequests   # PLAT-58
+import ../viewmodel/host/native_nim_tracer   # Nim's compile-time tracing
 import ./app/views/requests_pane   # PLAT-58: `RequestsAct`
+import ./app/views/shell_session_pane   # PLAT-61: `ShellAct`
 # PLAT-49 part B: the session strip's sessions — opened, adopted, closed here.
 import headless_app/headless_app
 import headless_app/session_tabs
@@ -111,13 +133,17 @@ import ../viewmodel/host/native_agent_host   # PLAT-54: Agent Activity's host
 import ../viewmodel/viewmodels/trace_open   # PLAT-54: a test recording the agent pane opens
 import ../viewmodel/host/native_state
 from ../viewmodel/viewmodels/omnibar_vm import OmnibarEntry, OmnibarMode
-from backend/stdio_backend import toBackendService
+from backend/stdio_backend import toBackendService, outputFd
 from ./app/views/file_tree import FileTreeModel
 import ./host/control_icons
 import ./host/image_probe
+import ./host/frame_image   # PLAT-59: the Video Player's frame at tier 0
+import ./host/scrubber_graphics   # Graphical Kitty/Sixel 3-Scrubber + Transport
 import ./app/theme/palette
 import ../viewmodel/host/keymap_preference
 import ../viewmodel/host/keybindings_file
+import ./host/nested_tiling_host   # PLAT-98: a window manager's gestures
+import ct_docking_layout/layout_gestures        # `Direction`, for `pass`
 import ../viewmodel/keymap/keymap_router
 
 const ShippedDesktopConfig = staticRead("../../config/default_config.yaml")
@@ -130,7 +156,9 @@ import ../viewmodel/host/table_column_widths
 from codetracer_embed import withColumnWidths, ColumnWidthEntry
 
 const
-  IdlePollMs = 200
+  IdlePollMs = 40
+  PluginPollMs = 5
+    ## While a plugin request is in flight (`PluginsService.busy`).
     ## How long the loop blocks when nothing is happening.
     ##
     ## A CEILING ON LATENCY FOR NOTHING, and it is not a poll interval: input
@@ -142,6 +170,9 @@ const
 const SearchPollMs = 10
   ## PLAT-57: how long the loop may block while a Find in Files search
   ## streams, so its batches reach the pane as they arrive.
+const FindScanFrameMs = 16
+  ## A frame at 60 Hz: the in-document find's bounded scan carries on at this
+  ## pace while it runs (`runtime.tickFind`).
 
 proc idleWaitMs(rt: TuiRuntime): int =
   ## How long the loop may block: `IdlePollMs`, or less when the auto-hide
@@ -150,6 +181,19 @@ proc idleWaitMs(rt: TuiRuntime): int =
   ## a search streams (PLAT-57), or while a scrollbar fades (PLAT-70 Part H).
   if nativeFindInFiles.running:
     return SearchPollMs
+  # Extensibility-Model.md §11.7.4: a key routed to a plugin has a 50 ms
+  # acknowledgement budget and a 500 ms deadline, which a 200 ms idle wait
+  # would measure in fifths of a second.
+  if not rt.plugins.isNil and rt.plugins.busy():
+    return PluginPollMs
+  # PLAT-59: the Visual Replay panes' clock (playback, a held scrubber, a
+  # frame on its way).
+  if rt.visualBusy:
+    return VisualTickMs
+  # The in-document find's bounded scan of a large document, a frame at a
+  # time (Find-And-Incremental-Search §3.11).
+  if rt.findScanning:
+    return FindScanFrameMs
   # PLAT-70 Part B: a truncated cell's tooltip is due too (500 ms of rest).
   var due = rt.autoHideDueMs()
   let hover = rt.cellHoverDueMs()
@@ -168,111 +212,6 @@ proc idleWaitMs(rt: TuiRuntime): int =
     return IdlePollMs
   clamp(int(due - nowMs()), 1, IdlePollMs)
 
-type
-  EditHostState = ref object
-    ## The one piece of Edit-mode state a LOOP owns rather than `app/`: the
-    ## process behind `:build` / `:run`.
-    ##
-    ## A `ref` AND NOT A `var` LOCAL, because `startBuild`'s closure has to
-    ## write it and Nim does not let a closure capture a `var` parameter. It is
-    ## also what lets `wireEditServices` be one function called from two loops
-    ## instead of two copies of the same five closures — §14's construction
-    ## rule, and the copy that would have been forgotten is the entrypoint's,
-    ## because no suite compiles this module.
-    running: RunningBuild
-
-proc wireEditServices(rt: TuiRuntime; root: string; keymapFlag: string;
-                      listFiles: proc(): EditListResult): EditHostState =
-  ## Hand `rt` the four capabilities `app/` may not have: read a file, write a
-  ## file, list the project, start a process.
-  ##
-  ## **BOTH LOOPS CALL THIS**, and that is the whole reason it exists as a
-  ## function. `ct edit --ui=tui` obviously needs them; `ct replay --ui=tui`
-  ## needs them too, because `Ctrl+F5` reaches Edit mode from a replay session
-  ## and CodeTracer-TUI-Edit-Mode.md §6 says it must: *"the toggle moves
-  ## between them within one session, as on the desktop."* Until PLAT-16's
-  ## landing pass the replay loop wired none of them, so that toggle arrived at
-  ## an editor with no reader — and §2.1's stale-trace notice, which needs a
-  ## recording AND an edit at the same time, had no route in the product on
-  ## which it could fire at all.
-  ##
-  ## `listFiles` is the parameter because it is the one that differs: see
-  ## `runtime.EditServices.listFiles` for why one loop can walk the project
-  ## before it claims the terminal and the other must not walk it at all until
-  ## asked.
-  let state = EditHostState()
-  # PLAT-51: THE ROOT IS READ AT EACH CALL — a welcome tab's "Open folder"
-  # re-roots the session's Edit mode (`app.projectRoot`), and every service
-  # follows it.
-  proc rootOf(): string =
-    if rt.app.projectRoot.len > 0: rt.app.projectRoot else: root
-  rt.editServices.readFile = proc(relative: string): EditReadResult =
-    try:
-      EditReadResult(ok: true, text: readProjectFile(rootOf(), relative))
-    except TuiHostError as e:
-      EditReadResult(ok: false, message: e.msg)
-  rt.editServices.writeFile = proc(relative, text: string): EditWriteResult =
-    try:
-      writeProjectFile(rootOf(), relative, text)
-      EditWriteResult(ok: true)
-    except TuiHostError as e:
-      EditWriteResult(ok: false, message: e.msg)
-  rt.editServices.readConfig = proc(spelled: string): EditReadResult =
-    try:
-      EditReadResult(ok: true, text: readUserConfigFile(rootOf(), spelled))
-    except TuiHostError as e:
-      EditReadResult(ok: false, message: e.msg)
-  rt.editServices.listFiles = listFiles
-  # K19: Edit mode's Files menu acts on the disk here, in-process, by the
-  # index process's rules (`native_file_tree`).
-  rt.editServices.wireFileTree = proc(vm: FilesystemVM;
-                                      openedFolder: proc(): string;
-                                      done: proc(r: FileTreeOperationResult)) =
-    wireNativeFileOperations(vm, openedFolder, done)
-  # PLAT-43. The keymap model this session starts under is the one the user
-  # last chose, read through the same `selectKeymap` a typed `:keymap` goes
-  # through. A stored value that is not a model is REFUSED BY NAME on the
-  # status line and the session runs the product default — never a silent
-  # fallback a user cannot tell from a working preference.
-  #
-  # PLAT-68: precedence is the `--keymap` flag (this session only, never
-  # stored), then the stored preference, then `cua` (Base-Keymaps §3.6). A
-  # stored `default` — PLAT-43's name for the product default — is read as
-  # `cua` and rewritten, and the notice says so once.
-  let keymapPreference = sessionKeymap(keymapFlag)
-  rt.selectBase(keymapPreference.model,
-                case keymapPreference.reason
-                of "flag": ksFlag
-                of "stored": ksStored
-                else: ksDefault)
-  if keymapPreference.status in {kplRefused, kplMigrated}:
-    rt.keymapNotice = keymapPreference.message
-    rt.app.notification = keymapPreference.message
-  rt.editServices.saveKeymap = proc(model: BaseKeymap): string =
-    saveKeymapPreference(model)
-  rt.editServices.startBuild = proc(kind: BuildKind;
-                                    cmd: string): BuildStartResult =
-    state.running = startBuild(kind, cmd, rootOf(), nowMonoMs())
-    rt.app.build = state.running.session
-    if state.running.session.verdict == bvRunning:
-      BuildStartResult(ok: true, message: $kind & " started: " & cmd)
-    else:
-      BuildStartResult(ok: false, message: describeVerdict(state.running.session))
-  # Build-Output-Pane.md §3.6: a build TASK — its command in its own working
-  # directory, named, read by its problem matcher.
-  rt.editServices.projectDir = proc(): string = rootOf()
-  rt.editServices.startTask = proc(cmd, dir, task,
-                                   matcher: string): BuildStartResult =
-    state.running = startBuild(bkBuild, cmd, (if dir.len > 0: dir
-                                              else: rootOf()), nowMonoMs())
-    state.running.session.taskName = task
-    state.running.session.problemMatcher = matcher
-    rt.app.build = state.running.session
-    if state.running.session.verdict == bvRunning:
-      BuildStartResult(ok: true, message: "")
-    else:
-      BuildStartResult(ok: false, message: describeVerdict(state.running.session))
-  state
 
 proc wireKeybindings(rt: TuiRuntime): ref KeybindingsLoad =
   ## PLAT-68: THE ONE USER KEYMAP (Base-Keymaps-And-Layer-Stack.md §3.5) —
@@ -339,6 +278,18 @@ proc wireTopBar(rt: TuiRuntime) =
       rt.app.notification = NerdSuggestion
   rt.saveIcons = proc(mode: IconsMode): string = saveIconsPreference(mode)
 
+proc wireLayoutWriteThrough(rt: TuiRuntime) =
+  ## PLAT-45: every committed layout change is written through to the
+  ## terminal's document for the mode it was made in, so a crash loses
+  ## nothing. Both loops install it: the replay loop and `ct edit`.
+  rt.layoutCommitted = proc(rt: TuiRuntime) =
+    # WRITE-THROUGH. A failure is the user's to know about, on the status
+    # line, and is not fatal: the arrangement is still on screen and the exit
+    # save tries again.
+    let saved = persistLayoutForSession(rt)
+    if saved.outcome == lpoFailed:
+      rt.app.notification = saved.message
+
 proc wireLayoutPreferences(rt: TuiRuntime;
                            flags: array[LayoutSetting, string]) =
   ## PLAT-51 deliverables 9 and 11, PLAT-70 Part H: the remembered layout
@@ -381,6 +332,17 @@ proc wireColumnWidths(rt: TuiRuntime) =
   rt.saveColumnWidths = proc(table: string;
                              entries: seq[ColumnWidthEntry]): string =
     saveColumnWidths(table, entries)
+  # Issue #854: load persisted event log column layout (order + hidden).
+  let storedLayout = loadEventLogColumns()
+  if storedLayout.message.len > 0:
+    rt.app.notification = storedLayout.message
+  if storedLayout.ok:
+    var c = rt.app.eventLog.columns
+    c.order = storedLayout.c.order
+    c.hidden = storedLayout.c.hidden
+    rt.app.eventLog.columns = c
+  rt.saveEventLogLayout = proc(): string =
+    saveEventLogColumns(rt.app.eventLog.columns)
 
 proc adoptMouseMetrics(driver: TerminalDriver; n: StartupNegotiation) =
   ## PLAT-51 (Layout-ViewModel §4.2.2): what the start-up round said about
@@ -394,36 +356,69 @@ proc adoptMouseMetrics(driver: TerminalDriver; n: StartupNegotiation) =
     driver.enablePixelMouse()
 
 var gIconState: ControlIconState
+var gFrameImage: FrameImageState
+var gScrubberGraphics: ScrubberGraphicsState
+  ## PLAT-59: what the terminal holds of the Video Player's tier-0 frame.
   ## What the terminal already holds of the controls' pictures (one terminal
   ## per process).
 
 type GraphicsProbeState = object
-  ## PLAT-48: the kitty graphics query sent after the first frame, so the
-  ## `icons` default can be `graphics` on a terminal that draws pictures —
-  ## measured, never assumed from `$TERM`. Sent AFTER frame 0 rather than in
-  ## the start-up round, so the cold-start gate pays nothing for it.
-  open: bool
+  ## THE GRAPHICS PROBE (`host/image_probe`), sent LAZILY: once, after the
+  ## frame that first needs its answer — the controls' pictures (PLAT-48)
+  ## while the icons mode may still be `graphics`, or a recording's Video
+  ## Player frame — and never in the start-up round, so the cold-start gate
+  ## pays nothing for it. Its bytes are `graphicsProbeQuery`'s, through tmux's
+  ## passthrough when the pane has it on (`readTmuxPassthrough`, spawned only
+  ## here); its replies arrive as framed tokens and are read by
+  ## `noteProbeReplies`, the parser `probeGraphics` uses; and after
+  ## `DefaultProbeTimeoutMs` with no fence the path counts as unanswered.
+  ## A reply that arrives after that still counts: the capability is
+  ## re-resolved with it, so a slow terminal ends up at the tier it measured.
+  asked: bool
+  waiting: bool
+    ## Asked and not yet fenced, within the timeout.
+  fenced: bool
+    ## The DA1 fence came back.
   deadlineMs: int64
+  probe: GraphicsProbe
+  ienv: ImageEnv
 
-const GraphicsProbeWaitMs = 500'i64
+proc graphicsWanted(rt: TuiRuntime; hasVisual: bool): bool =
+  ## Whether anything on screen needs to know if the terminal draws pictures:
+  ## the controls' pictures (unless the user chose a mode that is not
+  ## `graphics`, or the screen-reader mode, which reads text), or the Video
+  ## Player's frame.
+  hasVisual or
+    (not rt.caps.screenReader and
+     (not rt.app.iconsChosen or rt.app.icons == imGraphics))
 
-proc startGraphicsProbe(driver: TerminalDriver; rt: TuiRuntime):
-    GraphicsProbeState =
-  ## Ask, unless a multiplexer is in the path (tmux or screen would need a
-  ## passthrough this probe does not negotiate; `image_capability` refuses
-  ## tier 0 there too) or the user already chose a mode that is not
-  ## `graphics`.
-  let env = readImageEnv()
-  if env.tmux.len > 0 or env.sty.len > 0:
+proc askGraphics(state: var GraphicsProbeState; driver: TerminalDriver;
+                 askCellSize: bool) =
+  ## Send the probe, once. Not under `screen` (it never passes graphics, and
+  ## the resolver refuses tier 0 there) nor under a tmux whose
+  ## `allow-passthrough` is not on (the query would not reach the terminal).
+  if state.asked:
     return
-  if rt.app.iconsChosen and rt.app.icons != imGraphics:
+  state.asked = true
+  state.ienv = readImageEnv()
+  if state.ienv.sty.len > 0:
     return
+  let wrap = state.ienv.tmux.len > 0
+  if wrap:
+    state.ienv.passthrough = readTmuxPassthrough()
+    if state.ienv.passthrough != ptOn:
+      return
+  # The cell's size rides with the probe when the start-up round did not ask
+  # it (`--no-mouse`): the picture's aspect is corrected against it.
+  let before = if askCellSize: CellSizeQuery else: ""
   driver.expectReplies(true)
-  writeAll(driver.outFd, ProbeQuery & ProbeFence)
-  GraphicsProbeState(open: true, deadlineMs: nowMs() + GraphicsProbeWaitMs)
+  writeAll(driver.outFd, graphicsProbeQuery(wrap, before))
+  state.probe = GraphicsProbe(attempted: true)
+  state.waiting = true
+  state.deadlineMs = nowMs() + DefaultProbeTimeoutMs
 
-proc isGraphicsProbeReply(token: string): bool =
-  token.startsWith("\x1b_Gi=" & $ProbeImageId & ";")
+proc imageEnvOf(state: GraphicsProbeState): ImageEnv =
+  if state.asked: state.ienv else: readImageEnv()
 
 proc startHighlights(rt: TuiRuntime; driver: TerminalDriver): HighlightWorker =
   ## PLAT-29. The Edit pane's parse moves onto a worker thread: the runtime
@@ -457,28 +452,18 @@ proc drainHighlights(rt: TuiRuntime; worker: HighlightWorker;
     if rt.deliverFileJob(res):
       result = true
 
-proc advanceBuild(rt: TuiRuntime; state: EditHostState;
-                  report: bool): bool =
-  ## Advance a running build by one tick. Returns whether the screen changed.
-  ##
-  ## `report` is what tells the two call sites apart, and they are different on
-  ## purpose: on an IDLE tick nothing else is competing for the status line, so
-  ## a verdict goes there; right after a KEY the line belongs to whatever the
-  ## key just said (`:cancel` says *"cancelling …"*), and overwriting it would
-  ## take the user's own answer away from them one tick later.
-  ##
-  ## `pollBuild` does not block — `host/build_runner.nim`'s header carries the
-  ## measurement that says so, and the suite that keeps it true is
-  ## `tests/test_build_runner_process.nim`.
-  if state.isNil or state.running.isNil:
-    return false
-  result = pollBuild(state.running, nowMonoMs())
-  if result and report:
-    rt.app.notification = describeVerdict(state.running.session)
-
 var gCaretSupport = caretShapes
   ## PLAT-49: whether the running terminal shapes its cursor (`interactive`
   ## decides it once, from `TERM` / `TERM_PROGRAM` / `TMUX`).
+
+proc projectPointer(driver: TerminalDriver; rt: TuiRuntime; token: string) =
+  ## Pointer-Affordances §5.3: each mouse report's shape, written on change.
+  ## A Shift-modified report is the terminal's own (`handleToken`).
+  if driver.pointer.caps.dialect == pdOff:
+    return
+  let (isMouse, event) = decodeMouse(token)
+  if isMouse and not event.shift:
+    driver.setPointerShape(rt.pointerShapeAt(event))
 
 proc paint(driver: TerminalDriver; rt: TuiRuntime) =
   ## One frame of `rt` onto `driver`.
@@ -488,15 +473,92 @@ proc paint(driver: TerminalDriver; rt: TuiRuntime) =
   ## does not move the cursor. §3.3.6's prompt DOES move it, so it goes in the
   ## epilogue — `docs/tui-testing.md` records why those two are different hooks
   ## and what it costs a reader of the frame barrier.
-  let screen = rt.shellScreenOf()
+  var screen = rt.shellScreenOf()
+  # Terminal-Adaptation §9.4 (the screen-reader mode): find the focused
+  # element on the frame; a focus change is announced on the status line,
+  # so the frame is painted again with it (SR-D5, SR-D7).
+  if rt.followFocus(screen):
+    screen = rt.shellScreenOf()
   var epilogue = ""
   # PLAT-48: the debugger controls as the desktop's marks, placed over the
-  # cells the top bar reserved — only on a terminal measured to draw them.
+  # cells the top bar reserved — only on a terminal measured to draw them,
+  # and never in the screen-reader mode, which reads text (SR-D3).
   let mode = rt.caps.mode
-  epilogue.add controlIconBytes(gIconState, screen.topBarLayout,
-                                rt.app.controlsEnabledOf(),
-                                RoleColourTable[mode][srChromeText].fgRgb,
-                                RoleColourTable[mode][srChromeMuted].fgRgb)
+  let vpScreen = rt.videoPlayerScreen().screen
+  let frameRect =
+    if rt.app.frameViewer.transmitsProtocol: vpScreen.protocolRect
+    else: CellArea()
+
+  proc emitIconBytes(): string =
+    if rt.caps.screenReader:
+      return ""
+    let tb = screen.topBar
+    let logoHex = if mode == dmDark: "#f3f3f3"
+                  else: RoleColourTable[mode][srChromeText].fgRgb
+    let iconProto = if rt.imageCapability.protocol == ipSixel: ipSixel
+                    else: ipKitty
+    let (cellW, cellH) = rt.imageCapability.sixelCellPx
+    controlIconBytes(
+      gIconState, screen.topBarLayout,
+      rt.app.controlsEnabledOf(),
+      RoleColourTable[mode][srChromeText].fgRgb,
+      RoleColourTable[mode][srChromeMuted].fgRgb,
+      wrapForTmux = rt.imageCapability.wrapForMultiplexer,
+      extra = ExtraControlStates(
+        historyBack: tb.historyBackEnabled,
+        historyForward: tb.historyForwardEnabled,
+        resetOperation: tb.resetOperationEnabled,
+        runTests: tb.runTestsEnabled,
+        stop: tb.stopEnabled),
+      logoInk = logoHex,
+      cellWidthPx = cellW,
+      cellHeightPx = cellH,
+      protocol = iconProto)
+
+  proc emitScrubberBytes(): string =
+    if rt.caps.screenReader:
+      return ""
+    scrubberGraphicsBytes(
+      gScrubberGraphics, vpScreen, rt.app.frameViewer,
+      RoleColourTable[mode][srChromeText].fgRgb,
+      RoleColourTable[mode][srChromeMuted].fgRgb,
+      dark = (mode == dmDark))
+
+  # Full frames emit `ClearScreenBytes` (`\x1b[2J\x1b[H`), which in Kitty
+  # deletes both active placements AND stored image data on the alternate
+  # screen. Clearing both placement signatures and transmitted caches before a
+  # known full frame (startup or resize) re-transmits and re-places every active
+  # graphic cleanly in the same epilogue.
+  let sz = driver.size()
+  let willFullFrame = not driver.emitter.diffing or
+                      not driver.emitter.hasPrevious or
+                      driver.emitter.previous.cols != sz.cols or
+                      driver.emitter.previous.rowsCount != sz.rows
+  if willFullFrame:
+    gIconState.resetPlaced()
+    gScrubberGraphics.signature = ""
+    gFrameImage.placed = CellArea()
+    gFrameImage.key = ""
+
+  epilogue.add emitIconBytes()
+  # PLAT-59: the Video Player's frame at tier 0, transmitted over the cells
+  # the pane reserved (taken down when they go).
+  epilogue.add frameImageBytes(gFrameImage, frameRect, rt.app.frameViewer)
+  epilogue.add emitScrubberBytes()
+  if gFrameImage.repaintNeeded:
+    # An iTerm2 or Sixel frame went away or moved: its pixels stay on the
+    # terminal until the cells under them are written, so this frame writes
+    # every cell, before the epilogue places the frame again.
+    driver.emitter.reset()
+  if gFrameImage.refusedBytes > 0:
+    # §3: on a constrained link this frame costs more emitted bytes than the
+    # budget allows. Nothing was sent; the capability is demoted (the same
+    # `demoteForPayload` that refused it) and the frame is painted as cells.
+    rt.imageCapability = demoteForPayload(rt.imageCapability,
+                                          gFrameImage.refusedBytes)
+    rt.app.frameViewer.capability = rt.imageCapability
+    paint(driver, rt)
+    return
   let (prompting, row, col) = rt.promptCursor()
   if prompting:
     epilogue.add "\x1b[" & $(row + 1) & ";" & $(col + 1) & "H" &
@@ -514,14 +576,38 @@ proc paint(driver: TerminalDriver; rt: TuiRuntime) =
       gCaretSupport)
   # PLAT-51: A WELCOME TAB'S FORM owns the caret when it is open (the
   # omnibar's and the prompt's win, being over it).
+  var formCaret = false
   if not prompting and not caret.shown:
     let wv = rt.app.welcomeViewOf()
     if wv.shown:
       let wc = welcomeCursor(wv, screen.welcomeLayout)
       if wc.on:
+        formCaret = true
         epilogue.add caretBytes(
           TextCaret(row: wc.row, col: wc.col, visible: true, shape: ckBar),
           gCaretSupport)
+  # THE FOCUSED EDITOR'S CARET is the terminal's own cursor, put at the
+  # insertion point at the END of the frame (so it rests there between
+  # frames), in vim's shapes: a thin bar while typing inserts, a block while
+  # it overwrites (`Insert`) or while keys are commands (a modal keymap's
+  # normal mode) — blinking, as the desktop editor's caret blinks; the
+  # terminal does the blinking. A prompt, the omnibar and a form own the
+  # caret while they are open, and `:terminal-info` covers the editor.
+  let editCaret = screen.editCaret
+  let editorCaret = editCaret.shown and not prompting and not caret.shown and
+                    not formCaret and not rt.terminalInfo.open
+  if editorCaret:
+    epilogue.add editorCaretBytes(editCaret.row, editCaret.col,
+                                  editCaret.blockShape,
+                                  gCaretSupport == caretShapes)
+  # Terminal-Adaptation §9.4 SR-D5: THE CURSOR FOLLOWS FOCUS in the
+  # screen-reader mode — shown, a steady block, on the focused element, so a
+  # screen reader's review cursor tracks it. A prompt, the omnibar, a form
+  # and the editor keep the caret they own.
+  if rt.caps.screenReader and rt.focusSpot.found and not prompting and
+     not caret.shown and not formCaret and not editorCaret:
+    epilogue.add "\x1b[" & $(rt.focusSpot.row + 1) & ";" &
+                 $(rt.focusSpot.col + 1) & "H\x1b[2 q" & ShowCursorBytes
   # PLAT-50: TEXT A CLICK COPIED (the editor menu's Copy) goes to the
   # terminal's clipboard — OSC 52 (`ESC ] 52 ; c ; <base64> BEL`, xterm's
   # "Manipulate Selection Data",
@@ -540,10 +626,27 @@ proc paint(driver: TerminalDriver; rt: TuiRuntime) =
     rt.clipboardRead.open = true
     rt.clipboardRead.deadlineMs = nowMs() + ClipboardReadWaitMs
     driver.expectReplies(true)
+  let fullFramesBefore = driver.emitter.fullFrames
   driver.paint(screen.styledRows,
                prologue = cursorControlBytes(rt.modal.mode),
                epilogue = epilogue,
                overlays = screen.frameOverlays)
+  if driver.emitter.fullFrames > fullFramesBefore and not willFullFrame:
+    # `FrameEmitter` chose a full frame (`ClearScreenBytes` = `\x1b[2J\x1b[H`),
+    # e.g. because `diffBody.len >= fullBody.len` after a full-viewport syntax
+    # highlight or scroll. `\x1b[2J` erases both placements and stored images
+    # in Kitty, so invalidate caches and re-transmit/re-place all active graphics.
+    var rePlace = ""
+    gIconState.resetPlaced()
+    rePlace.add emitIconBytes()
+    if frameRect.width > 0 and frameRect.height > 0:
+      gFrameImage.placed = CellArea()
+      gFrameImage.key = ""
+      rePlace.add frameImageBytes(gFrameImage, frameRect, rt.app.frameViewer)
+    gScrubberGraphics.signature = ""
+    rePlace.add emitScrubberBytes()
+    if rePlace.len > 0:
+      writeAll(driver.outFd, bracketFrame(driver.caps, rePlace))
 
 proc takeClipboardReply(rt: TuiRuntime; driver: TerminalDriver;
                         token: string): bool =
@@ -635,7 +738,13 @@ proc reportCapabilities(command: TuiCommand): int =
     let driver = newTerminalDriver(caps)
     driver.start()
     try:
-      negotiated = driver.negotiateOnTerminal(flags, prefs).caps
+      # A one-shot report has no frame to protect: it waits for the fence
+      # up to the late-reply window, and inside tmux for the outer
+      # terminal's wrapped OSC 22 answer too, so a slow terminal is
+      # reported from its answers and not from the environment alone.
+      negotiated = driver.negotiateOnTerminal(
+        flags, prefs, timeoutMs = diagnosticProbeTimeoutMs(),
+        pointerGraceMs = DiagnosticPointerGraceMs).caps
     finally:
       driver.stop()
   if command.capabilitiesJson:
@@ -662,13 +771,14 @@ proc wireTerminalService(rt: TuiRuntime; n: StartupNegotiation;
       var c = TerminalChoices()
       if not choicesOf(which, value, c):
         return "'" & value & "' is not a value of " & $which
-      if which in {lsGlyphs, lsAmbiguousWidth, lsColors, lsReduceMotion} and
-         value == "auto":
+      if which in {lsGlyphs, lsAmbiguousWidth, lsColors, lsReduceMotion,
+                   lsScreenReader} and value == "auto":
         # `auto` at rank 1 SAYS NOTHING: drop an earlier `:set` of this axis.
         case which
         of lsGlyphs: n.session.glyphs = none(GlyphsChoice)
         of lsAmbiguousWidth: n.session.ambiguousWidth = none(AmbiguousChoice)
         of lsColors: n.session.colors = none(ColorsChoice)
+        of lsScreenReader: n.session.screenReader = none(bool)
         else: n.session.reduceMotion = none(bool)
       discard n.setSessionChoice(driver, c)
       rt.adoptCaps(n.caps)
@@ -684,6 +794,8 @@ proc wireTerminalService(rt: TuiRuntime; n: StartupNegotiation;
          of lsColors: "colours " & $caps.colors
          of lsReduceMotion: "motion " &
            (if caps.reduceMotion: "reduced" else: "animated")
+         of lsScreenReader: "screen reader " &
+           (if caps.screenReader: "on" else: "off")
          else: "applied"),
     setForThisTerminal: proc(which: LayoutSetting; value: string): string =
       let name = n.caps.identity.name
@@ -776,10 +888,14 @@ proc interactive(command: TuiCommand): int =
   gCaretSupport = caretSupportFor(getEnv("TERM"), getEnv("TERM_PROGRAM"),
                                   inTmux = getEnv("TMUX").len > 0)
   app.caretDrawn = gCaretSupport == caretDrawn
+  app.editToolbarComposer = composeEditCommands
   # The negotiation's note FIRST: the status line clips a long notification
   # from the right, and a trace folder's path is long.
-  app.notification = capabilityNote(negotiation.caps, hintsOn) &
-                     " | opening " & folder & " …"
+  # A late answer rewrites this note only while it is still on the line
+  # (`app/capability_note`): a message written after it stays.
+  var noteSlot: CapabilityNoteSlot
+  app.notification = noteSlot.startupNote(
+    capabilityNote(negotiation.caps, hintsOn), " | opening " & folder & " …")
   # PLAT-16: THE PROJECT A REPLAY SESSION EDITS IS THE WORKING DIRECTORY, and
   # that is a decision rather than a fallback, so it is written down here.
   #
@@ -809,6 +925,20 @@ proc interactive(command: TuiCommand): int =
   let projectRoot = getCurrentDir()
   app.projectRoot = projectRoot
   let rt = newTuiRuntime(app, negotiation.caps, size.cols, size.rows)
+  rt.extensionsVM = createExtensionsPageVM(nil, createNativeExtensionsPort())
+  wireAbout(rt)
+  wireWordWrap(rt)
+  wireEditorSettings(rt)
+  # A MOVE IN FLIGHT IS DRAWN AS ONE. The frame painted just before a move
+  # is sent carries the desktop's busy state on the status line
+  # (`stable: <operation>`), so a long move visibly shows it is in progress
+  # and the screen never reads idle over the stop being left. Skipped when
+  # the next key is already waiting (that key's frame replaces it before a
+  # terminal could show it). Cleared once the stop is drawn.
+  rt.moveStarting = proc(action: KeyAction) =
+    if not driver.inputPending():
+      app.busyOperation = operationWhileMoving(action)
+      paint(driver, rt)
   # Opening a replay gives its editor the keyboard. Seed this before the
   # layout binding copies the focus; restoring a saved layout then keeps it
   # only while the editor is visible. Empty shells keep projection order.
@@ -821,6 +951,15 @@ proc interactive(command: TuiCommand): int =
     let listing = listProjectFiles(rt.app.projectRoot)
     EditListResult(files: listing.files, truncated: listing.truncated))
   wireTopBar(rt)
+  rt.app.readSessionsBarSetting()
+  # CTF-M3: the Agent Harbor sessions the top bar lists and opens as tabs,
+  # when a server is found (nothing of it is drawn otherwise).
+  let agentHarbor = newAgentHarborSource(chooseConfiguredServer())
+  defer: agentHarbor.close()
+  # An approval request's `Open in Agent Harbor`, where this terminal can
+  # open Agent Harbor (asked of the system only when there is a server).
+  rt.wireAgentHarbor(agentHarbor, openInAgentHarbor =
+    (if not agentHarbor.isNil: terminalOpenInAgentHarbor() else: nil))
   let keybindings = wireKeybindings(rt)
   # PLAT-29: the Edit pane's parse runs on this worker, never on the render
   # path; stopped when the loop that owns it returns.
@@ -837,8 +976,9 @@ proc interactive(command: TuiCommand): int =
   # recording. PLAT-45 deliverable 8 flips both: every session starts on the
   # shared default (or on the arrangement the user last left the TERMINAL in),
   # the `:` layout verbs and the mouse can rearrange it, and every committed
-  # change is written through to ONE document for the terminal product under
-  # the user's state directory (`host/layout_store.layoutDocumentPath`). The
+  # change is written through to the terminal product's document for the
+  # mode it was made in, under the user's state directory
+  # (`host/layout_store.layoutDocumentPath`). The
   # desktop and the GPUI window keep files of their own and never read this
   # one. `--layout-binding` is still accepted, and asks for what is now the
   # default. What made PLAT-6 keep this an opt-in — the session slot holding a
@@ -850,13 +990,13 @@ proc interactive(command: TuiCommand): int =
   discard rt.enableLayoutBinding()
   wireLayoutPreferences(rt, command.layoutFlags)
   wireColumnWidths(rt)
-  rt.layoutCommitted = proc(rt: TuiRuntime) =
-    # WRITE-THROUGH, so a crash loses nothing. A failure is the user's to
-    # know about, on the status line, and is not fatal: the arrangement is
-    # still on screen and the exit save below tries again.
-    let saved = persistLayoutForSession(rt)
-    if saved.outcome == lpoFailed:
-      rt.app.notification = saved.message
+  wireLayoutWriteThrough(rt)
+  # Mode-Transitions.md §4b: the OTHER mode's remembered arrangement is read
+  # on the first switch into it (`Ctrl+F5` into Edit mode), from that mode's
+  # own document, and an unreadable one is reported as this one is.
+  rt.modeDocumentWanted = proc(rt: TuiRuntime; mode: ProductMode): string =
+    let staged = stageLayoutForMode(rt, mode)
+    if staged.status == lrsUnreadable: staged.message else: ""
   let layoutRestore = restoreLayoutForSession(rt)
   if layoutRestore.message.len > 0:
     app.notification = layoutRestore.message
@@ -875,20 +1015,81 @@ proc interactive(command: TuiCommand): int =
   # the loop below had not started — so `Ctrl+c` reached nothing and the user's
   # only recovery was a kill from another terminal.
   #
-  # Both halves are installed here rather than one, because they answer
-  # different users: the clock is for a session nobody is watching, and the
-  # keyboard is for one somebody is. The fd is the DRIVER's, and
-  # `absorbInterruptByte` queues whatever it takes, so nothing typed while the
-  # trace opens is lost.
-  let bound = DapReadBound(
-    timeoutMs: handshakeBudgetMs(),
-    interruptFd: driver.inFd,
-    onInterrupt: proc(): bool = driver.absorbInterruptByte())
+  # Both halves are here, because they answer different users: the clock is
+  # for a session nobody is watching, and the keyboard is for one somebody
+  # is.
+  #
+  # THE HANDSHAKE RUNS FROM A LOOP, NOT INSIDE A READ. The engine can take
+  # seconds to read a large recording — more on a loaded host — and the
+  # session's input loop cannot start before the session exists. So the open
+  # is driven one step at a time (`beginOpenTuiSession`, then
+  # `advanceOpenLocalTrace` on every turn, the engine's output among the fds
+  # that wake the wait): a resize is reflowed and repainted, the status line
+  # counts the seconds, `Ctrl+c` / `q` cancel the open, and every other key is
+  # kept, in order, for the session (`driver.buffered`). The clock is the
+  # handshake's budget of silence, as a blocking read's was.
+  let openStartedMs = nowMs()
+  var openSecondsShown = 0
+  proc keepScreenAlive() =
+    ## A resize reflowed and the seconds counted, while the open works.
+    var repaint = false
+    if not driver.watcher.isNil and driver.watcher.pump():
+      size = driver.watcher.currentSize()
+      rt.resize(size.cols, size.rows)
+      repaint = true
+    let seconds = int((nowMs() - openStartedMs) div 1000)
+    if seconds >= 1 and seconds != openSecondsShown:
+      openSecondsShown = seconds
+      app.notification = noteSlot.startupNote(
+        capabilityNote(negotiation.caps, hintsOn),
+        " | opening " & folder & " … " & $seconds & " s")
+      repaint = true
+    if repaint:
+      paint(driver, rt)
+  let bound = DapReadBound(timeoutMs: handshakeBudgetMs(), interruptFd: -1)
 
   var session: TuiSession = nil
   try:
-    session = openTuiSession(folder, viewportHeight = max(1, size.rows - 6),
-                             bound = bound)
+    let opening = beginOpenTuiSession(folder, bound = bound)
+    var refusal = ""
+    driver.extraWakeFds = proc(): seq[cint] =
+      let fd = opening.opening.backend.outputFd
+      if fd >= 0: @[fd] else: @[]
+    var keptKeys: seq[string] = @[]
+    try:
+      while true:
+        try:
+          if opening.advanceOpenLocalTrace():
+            break
+        except DapLaunchRefusedError as e:
+          refusal = e.msg   # a recording with graphics still opens for them
+          break
+        let ev = driver.nextEvent(50)   # the clock is checked every turn
+        case ev.kind
+        of dekEof:
+          opening.opening.abortOpening()
+          raise newException(DapInterruptedError, "the terminal closed")
+        of dekToken:
+          if keyName(ev.token, driver.eraseByte) in InterruptKeys:
+            opening.opening.abortOpening()
+            raise newException(DapInterruptedError,
+              "the open was cancelled by the user")
+          keptKeys.add ev.token
+        of dekFocus:
+          keptKeys.add ev.token
+        else:
+          discard
+        keepScreenAlive()
+    finally:
+      driver.extraWakeFds = nil
+      driver.buffered = keptKeys & driver.buffered
+    session = finishOpenTuiSession(opening, folder,
+                                   viewportHeight = max(1, size.rows - 6),
+                                   refusal = refusal)
+    # The first stop's panes are asked for below; the screen stays alive
+    # while they load too (`DapReadBound.onWait`, until the loop starts).
+    if not session.session.isNil and not session.session.backend.isNil:
+      session.session.backend.bound.onWait = keepScreenAlive
   except DapInterruptedError:
     # THE USER ENDED IT, so this is not a failure. `driver.stop()` gives the
     # terminal back on the ordinary screen and the status is the one `q` and
@@ -972,7 +1173,27 @@ proc interactive(command: TuiCommand): int =
     wireRequests(session.session, proc(path: string): string =
       if app.recordingOpener.isNil: "this terminal cannot open " & path
       else: app.recordingOpener(path))
+    # PLAT-61: a recorded command's recording opens in a new session tab.
+    session.wireShell(proc(path: string): string =
+      if app.recordingOpener.isNil: "this terminal cannot open " & path
+      else: app.recordingOpener(path))
     session.refresh(rt)
+    # PLAT-59: the image decision the Video Player draws at, and the
+    # recording's graphics — its player and the Visual Replay panes.
+    rt.imageCapability = resolveImageCapability(readTerminalEnv(),
+      readImageEnv(), rt.caps, command.flags,
+      cellAspect = initCellAspect(negotiation.probe.cellWidthPx,
+                                  negotiation.probe.cellHeightPx))
+    session.attachVisualReplay(rt, folder, highlights.wakeWriteFd)
+    session.syncVisualLayout(rt)
+    # The open's screen keeper ends with it (the input loop takes over).
+    if not session.session.isNil and not session.session.backend.isNil:
+      session.session.backend.bound.onWait = nil
+    # FROM THE SECOND STOP ON, the stop's flow window arrives when the engine
+    # has computed it, drawn by the loop (`deferSlowAnswers`), instead of
+    # holding every stop for it. The first stop's is waited for: the opening
+    # frame is the recording's whole first stop, as it always was.
+    session.deferSlowAnswers()
   except DapStalledError as e:
     driver.stop()
     for line in stalledAfterOpenReport(TuiProgramName, folder, e.msg):
@@ -990,6 +1211,46 @@ proc interactive(command: TuiCommand): int =
     adopt = session.session.sdk)
   sessions[int(firstSlot.id)] = session
   var shownId = firstSlot.id
+
+  # EXTENSIBILITY-MODEL §11: THE SESSION'S PLUGINS, each package's native
+  # process beside this session. `--no-extensions` (or the environment's
+  # `CODETRACER_NO_EXTENSIONS`) is read here, before any is discovered, so the
+  # flag starts no process at all; the service still answers `:plugins`.
+  let extensionsOff = command.flags.noExtensions or
+    getEnv("CODETRACER_NO_EXTENSIONS").strip.toLowerAscii in
+      ["1", "true", "yes", "on"]
+  let plugins = openSessionPlugins(session.session.session, "tui-" & $getCurrentProcessId(),
+                               extensionsEnabled = not extensionsOff,
+                               startDir = folder)
+  defer: plugins.close()
+  plugins.attach(session.session.session, "tui-" & $getCurrentProcessId())
+  # A plugin's frame wakes the loop's wait (`Supervisor.wakeFds`): its
+  # `hello` or acknowledgement is read when it arrives, not on the next turn.
+  # …and so does the engine's answer to a move in flight
+  # (`TuiSession.moveWakeFds`): the loop draws the stop the moment it lands.
+  # Nested-Tiling-Protocol §6: a window manager's socket, when one is
+  # advertised; its frames wake the wait too.
+  let nested = startNestedTiling(rt)
+  defer:
+    if not nested.isNil: nested.close()
+  driver.extraWakeFds = proc(): seq[cint] =
+    plugins.sup.wakeFds() & session.moveWakeFds() & nestedWakeFds(nested)
+  defer: driver.extraWakeFds = nil
+  rt.plugins = plugins.service()
+  var pluginMoves = new(seq[PluginMove])
+  plugins.routeMoves(pluginMoves, rt)
+  session.pluginVisualisers = proc(): seq[Visualiser] =
+    plugins.sup.pluginVisualisers()
+  # A plugin's COMPUTED visualiser is asked about the values on screen, never
+  # waited for: the loop renders them again when its answers arrive.
+  session.askPluginVisualisers = proc(values: seq[PValue]) =
+    var asked: seq[VisualiseValue]
+    for v in values:
+      if not v.isNil: asked.add (input: executableInputOf(v), typeName: v.typeName)
+    plugins.sup.requestVisualisations(asked)
+  var shownVisualiserRevision = plugins.sup.visualiserRevision
+  app.pluginEntries = plugins.paletteEntries()
+  app.refreshOmnibarIndex()
   app.recordings = recordingsBeside(folder)
 
   var agentWiring: proc(s: TuiSession) = nil
@@ -1003,7 +1264,7 @@ proc interactive(command: TuiCommand): int =
     ## the desktop's new tab starts from the current one.
     if not sessions.hasKey(int(id)):
       return
-    let fromEnded = not session.isNil and session.ended
+    let fromEnded = not session.isNil and session.ended and not session.refused
     session = sessions[int(id)]
     shownId = id
     let slot = app.shell.activeSlot()
@@ -1011,7 +1272,7 @@ proc interactive(command: TuiCommand): int =
       # The DEBUG arrangement, even when the tab is left in Edit mode: a
       # slot holds a replay arrangement (`runtime.debugArrangementOf`).
       slot.layout = rt.debugArrangementOf().clone()
-    if session.ended:
+    if session.ended and not session.refused:
       # M76: a tab whose session *Stop* ended is an edit tab: nothing of a
       # replay is shown in it, and its workspace is Edit mode.
       rt.forgetSession()
@@ -1028,6 +1289,8 @@ proc interactive(command: TuiCommand): int =
     app.fileTree = FileTreeModel()      # this session's files (`refresh`)
     session.setViewportHeight(rt.sourcePaneRows())
     session.refresh(rt)
+    session.deferSlowAnswers()   # once its first stop is drawn whole, as above
+    session.syncVisualLayout(rt)        # PLAT-59: this recording's graphics
     app.refreshOmnibarIndex()
     app.notification = describe(session)
 
@@ -1075,6 +1338,12 @@ proc interactive(command: TuiCommand): int =
     wireRequests(opened.session, proc(path: string): string =
       if app.recordingOpener.isNil: "this terminal cannot open " & path
       else: app.recordingOpener(path))
+    opened.wireShell(proc(path: string): string =
+      if app.recordingOpener.isNil: "this terminal cannot open " & path
+      else: app.recordingOpener(path))
+    # PLAT-59: this recording's graphics (its panes are placed when its tab
+    # is shown, `showSession`).
+    opened.attachVisualReplay(rt, path, highlights.wakeWriteFd)
     sessions[int(slot.id)] = opened
     # M76: OPENED FROM A TAB WHOSE SESSION *STOP* ENDED — *File › Open
     # Trace…* (or *Record New Trace…*) chosen there, whose welcome tab
@@ -1170,9 +1439,27 @@ proc interactive(command: TuiCommand): int =
     session.requestsAct(rt, act)
   # PLAT-60: the Low Level Code pane — a press, a menu, a key, the sync
   # toggle, the editor's caret, a step — done through the shown session's
-  # `LowLevelCodeVM`.
+  # `LowLevelCodeVM` — in Edit mode, Edit mode's listing of the compiled C
+  # (HSF-E11, `edit_services.editLowLevelAct`).
   app.lowLevelAct = proc(act: LowLevelAct): LowLevelActResult =
-    session.lowLevelAct(rt, act)
+    if app.modes.product == pmEdit: rt.editLowLevelAct(edit, act)
+    else: session.lowLevelAct(rt, act)
+  # Editor-Hosted-Front-Ends §E15: Toggle Macro Expansion, through the shown
+  # session's `MacroExpansionVM`.
+  app.toggleMacroExpansion = proc(path: string; line: int):
+      tuple[ok, opened: bool; detail: string] =
+    session.toggleMacroExpansion(rt, path, line)
+  # PLAT-61: the Shell pane — a key, a press on a recorded command, the
+  # scrollback — done through the shown session's `ShellVM`; its shell is
+  # pumped on the idle tick below.
+  app.shellAct = proc(act: ShellAct): ShellActResult =
+    session.shellAct(rt, act)
+  # PLAT-59: the Visual Replay panes — the transport, the scrubbers, the
+  # picker, a history row, a shader step — done through the shown session's
+  # `VisualReplayPanesVM`; its answers, playback and a held scrubber's
+  # coalesced frame are pumped on the idle tick below.
+  app.visualAct = proc(act: VisualAct): VisualActResult =
+    session.visualAct(rt, act)
 
   # PLAT-47 deliverable 4: the VCS pane reads the directory the desktop's VCS
   # panel reads for a replay — the process's own working directory.
@@ -1224,7 +1511,12 @@ proc interactive(command: TuiCommand): int =
     resolveFolder = proc(id: string): string = recordingFolderOf(id),
     openFolder = proc(testId, recordingId, folder: string;
                       policy: TraceOpenPolicy): string =
-      placeTestRecording(testId, recordingId, folder, policy))
+      placeTestRecording(testId, recordingId, folder, policy),
+    goToSource = proc(path: string; line: int): string =
+      if rt.app.modes.product == pmEdit:
+        rt.openWorkingFileAt(path, max(1, line), 1)
+      else:
+        session.showFileAt(rt, path, max(1, line), 1))
   defer: tests.close()
   proc syncTestsTabs(): bool =
     ## §9: the current tab, and whether a replay may replace it — a live
@@ -1292,6 +1584,43 @@ proc interactive(command: TuiCommand): int =
       else:
         session.showFileAt(rt, path, line, col))
   defer: problems.close()
+  # PLAT-63: the Verification pane — the window's project's declared Verno
+  # run (`app.projectRoot`), one per window as the desktop's; a finding
+  # opens in Edit mode's editor, or, in Debug mode, from the recording.
+  let verification = newVerificationSource(rt,
+    proc(): string = app.projectRoot,
+    proc(path: string; line, col: int): string =
+      if rt.app.modes.product == pmEdit:
+        rt.openWorkingFileAt(path, line, col)
+      else:
+        session.showFileAt(rt, path, line, col))
+  defer: verification.close()
+  # PLAT-62: the Constraints pane — the window's project (`app.projectRoot`)
+  # measured by `nargo info` the first time the pane is on screen; a row opens
+  # its function's line in Edit mode's editor, or, in Debug mode, from the
+  # recording.
+  let constraints = newConstraintsSource(rt,
+    proc(): string = app.projectRoot,
+    proc(path: string; line, col: int): string =
+      if rt.app.modes.product == pmEdit:
+        rt.openWorkingFileAt(path, line, col)
+      else:
+        session.showFileAt(rt, path, line, col))
+  defer: constraints.close()
+  # CTFEAT-M4: the CI pane over `ct ci --json` (`host/ci_host_source`), read
+  # the first time the pane is on screen; a CI trace, downloaded and
+  # imported, opens in a new session tab as the welcome tab's recording does.
+  let ciSrc = newCiSource(rt,
+    ctBinary = proc(): string = nativeCtBinary(),
+    resolveFolder = proc(id: string): string = recordingFolderOf(id),
+    openFolder = proc(recordingId, folder: string): string =
+      let problem = traceFolderProblem(folder)
+      if problem.len > 0:
+        return "could not open " & folder & ": " & problem
+      if app.recordingOpener.isNil:
+        return "this terminal cannot open a recording; it is at " & folder
+      app.recordingOpener(folder))
+  defer: ciSrc.close()
   # PLAT-56: the Build Output pane over the same reader — the window's
   # `BuildVM`, the desktop BUILD panel's ViewModel; a located line opens as a
   # Problems row does, and Run builds the shown command again.
@@ -1407,6 +1736,16 @@ proc interactive(command: TuiCommand): int =
       app.recentFolders.insert(path, 0)
       rt.enterProductMode(pmEdit)
       ""
+  proc openNimTrace(request: TraceOpenRequest): string =
+    ## A Nim trace's recording, opened where `request.policy` says: a new
+    ## session tab, or in place of the current tab's session.
+    if app.recordingOpener.isNil:
+      return "this terminal cannot open " & request.tracePath
+    if request.policy != topCurrentTab:
+      return app.recordingOpener(request.tracePath)
+    replaceTab = int(shownId)
+    try: app.recordingOpener(request.tracePath)
+    finally: replaceTab = -1
   proc pollRecording(): bool =
     ## The background `ct record`, once it finishes: its recording opened
     ## in the tab that asked, or the failure on that tab's screen.
@@ -1427,8 +1766,15 @@ proc interactive(command: TuiCommand): int =
     # THE ONE CAPABILITY FINDING THAT OUTLIVES FRAME 0 (Terminal-Adaptation
     # §10.2): at most one hint per session — the most useful remedy, e.g. a
     # tmux painting a 24-bit terminal at 256 colours — dismissed for good
-    # with `:terminal-info dismiss`.
-    app.notification.add " | " & negotiation.caps.remedies[0]
+    # with `:terminal-info dismiss`. IT LEADS THE LINE: after the position
+    # text it was cut to `tmux withholds 24-bit c` at 120 columns, a fragment
+    # nobody can act on (codetracer-pm issue 2026-11-30, "The tmux 24-bit
+    # remedy is crowded off the status line by the position text").
+    app.notification = negotiation.caps.remedies[0] & " | " & app.notification
+  # The position text (and the remedy leading it) is a routine fact: a late
+  # answer to the start-up round may still report itself over it
+  # (`app/capability_note`).
+  app.notification = noteSlot.positionNote(app.notification)
 
   # §6.2's `--goto=<tick>`: BEFORE THE FIRST DEBUGGER FRAME, which is the whole
   # of what the flag adds over typing `:goto` — `session.seekToStartupTick`
@@ -1437,6 +1783,19 @@ proc interactive(command: TuiCommand): int =
   # bounds, and those are what `ct/event-load`'s `maxRRTicks` just supplied.
   if command.gotoTick != NoGotoTick:
     app.notification = session.seekToStartupTick(rt, command.gotoTick)
+  let collabUrl =
+    if command.collabJoin.len > 0: command.collabJoin
+    else: getEnv("CT_COLLAB_JOIN")
+  if collabUrl.len > 0:
+    let collabName =
+      if command.collabName.len > 0: command.collabName
+      else: getEnv("CT_COLLAB_NAME")
+    let collabSurface =
+      if command.collabSurface.len > 0: command.collabSurface
+      else: "tui"
+    app.notification = session.joinCollab(rt, collabUrl,
+                                          surface = collabSurface,
+                                          displayName = collabName)
   if journal.isReplaying:
     app.notification = describe(journal)
   # A SAVED LAYOUT THAT COULD NOT BE READ OUTLIVES THE "opened" MESSAGE, and
@@ -1453,9 +1812,34 @@ proc interactive(command: TuiCommand): int =
   # ViewModels exist.
   rt.refreshMenuForKeymap()
   paint(driver, rt)
-  var graphicsProbe = startGraphicsProbe(driver, rt)
+  var graphics = GraphicsProbeState()
+  proc imageCapabilityNow(): ImageCapability =
+    ## THE image decision, from everything measured so far: the environment,
+    ## the probe (when it was sent) and the cell's size (`CSI 16 t`, from the
+    ## start-up round or the probe).
+    resolveImageCapability(readTerminalEnv(), graphics.imageEnvOf(),
+      rt.caps, command.flags, graphics.probe,
+      cellAspect = initCellAspect(negotiation.probe.cellWidthPx,
+                                  negotiation.probe.cellHeightPx))
+  proc adoptImageCapability() =
+    ## Re-resolve and, when the answer moved, repaint the Video Player and
+    ## refresh aspect-corrected top bar graphics.
+    let next = imageCapabilityNow()
+    if next != rt.imageCapability:
+      rt.imageCapability = next
+      if next.protocol in {ipKitty, ipSixel} and not rt.app.graphicsDrawn:
+        rt.app.graphicsDrawn = true
+        if not rt.app.iconsChosen:
+          rt.app.icons = imGraphics
+      discard session.refreshVisualIfShown(rt)
+      paint(driver, rt)
+  if graphicsWanted(rt, not session.visualPanes.isNil):
+    graphics.askGraphics(driver, command.flags.noMouse)
+  adoptImageCapability()
 
   var running = true
+  let hcrHost = startTuiHcr()
+  defer: hcrHost.stopTuiHcr()
   var frameOwed = false
   var lastPaintMs = 0'i64
     ## PLAT-71 (Terminal-Adaptation §4.6): when the last token-driven frame
@@ -1471,18 +1855,81 @@ proc interactive(command: TuiCommand): int =
     session.setViewportHeight(viewRows)
     session.refresh(rt)
     paint(driver, rt)
+  # A MOVE IN FLIGHT DOES NOT HOLD THE LOOP. A step, a `continue` or a seek
+  # is sent and left in flight (`TuiSession.startingMoves`): the engine is
+  # silent until the move lands — for seconds over a long recording or a
+  # loaded host — and a loop blocked in that read answered no key, drew no
+  # frame and pumped no plugin for all of it. The loop goes back to its wait
+  # instead, with the engine's output among the fds that wake it, and draws
+  # the stop when the answer arrives (`landMove`).
+  #
+  # THE KEYS TYPED MEANWHILE ARE HELD, IN ORDER, and handled once the stop is
+  # drawn — every one against the state the move left, exactly as the
+  # blocking loop handled them — so a second step key queues behind the
+  # first and `nnn` is still three steps. Three exceptions are handled at
+  # once: the recovery chord's `Esc` (counted when it is pressed; Extensibility
+  # Model §11.7.6), `Ctrl+c` (drops the held keys; a second one, with none
+  # held, ends the session even though the move has not landed), and every
+  # non-key event (a resize, a terminal's reply, a focus report).
+  type HeldKey = tuple[token: string, escCounted: bool, arrivedMs: int64]
+  var heldKeys: seq[HeldKey] = @[]
+  var cancelArmed = false
+  proc landIfDone() =
+    # A landed move asks for its stop's panes (`landMove`); the stop is drawn
+    # once every one is answered (`finishLanding`). The busy state clears
+    # only once the stop has been drawn WHOLE — what a script waiting for the
+    # replay to be idle reads as "this stop is on screen".
+    if session.moveLandedNow(rt):
+      session.landMove(rt)
+      discard session.moveLandedNow(rt)   # answers already sent, if any
+    if session.finishLanding(rt):
+      if not session.answersOwed:
+        app.busyOperation = ""
+      cancelArmed = false
+      # The stop's frame coalesces as a key's does (`holdFrame`): with the
+      # next key already waiting — held, typed or replayed — it is owed.
+      if driver.holdFrame(journal.pendingReplay > 0 or heldKeys.len > 0):
+        frameOwed = true
+      else:
+        paint(driver, rt)
+        lastPaintMs = nowMs()
+        frameOwed = false
+    elif session.drawDeferredAnswers(rt):
+      # A deferred answer (the stop's flow, a call-trace section) is drawn.
+      if not session.answersOwed:
+        app.busyOperation = ""
+      paint(driver, rt)
   while running:
+    landIfDone()
     # §6.2's `--replay-keys`: "replay input events from file and exit". The
     # journal REPLACES the keyboard rather than being merged with it, so a
     # replay is a fixed amount of work — which is what lets
     # `benchmarks/tui_benchmarks.nim` time one and
     # `tests/real_terminal/test_real_high_latency.nim` compare two.
     var ev: DriverEvent
-    if journal.isReplaying:
+    var replayedEsc = false
+    var heldArrivedMs = 0'i64
+    if journal.isReplaying and session.moving:
+      # The journal's next key waits for the stop, as a typed one does; the
+      # keyboard is not read at all in a replay.
+      discard session.waitMove(idleWaitMs(rt))
+      ev = DriverEvent(kind: dekIdle)
+    elif journal.isReplaying:
       let (has, token) = journal.nextReplayToken()
       if not has:
+        # The last stop's flow, then its frame: a replay ends on the screen
+        # the session would show once every answer is in.
+        session.finishDeferred(rt)
+        paint(driver, rt)
         break
       ev = DriverEvent(kind: dekToken, token: token)
+    elif heldKeys.len > 0 and not session.moving:
+      # THE HELD KEYS COME FIRST, before anything typed after them.
+      let held = heldKeys[0]
+      heldKeys.delete(0)
+      ev = DriverEvent(kind: dekToken, token: held.token)
+      replayedEsc = held.escCounted
+      heldArrivedMs = held.arrivedMs
     else:
       ev = driver.nextEvent(idleWaitMs(rt))
     case ev.kind
@@ -1491,11 +1938,19 @@ proc interactive(command: TuiCommand): int =
       # is gone, and the only correct thing left is to give the tty back.
       running = false
     of dekIdle:
-      if graphicsProbe.open and nowMs() > graphicsProbe.deadlineMs:
-        # No answer: the terminal draws no pictures. The default stays.
-        graphicsProbe.open = false
+      if graphics.waiting and nowMs() > graphics.deadlineMs:
+        # No fence within the timeout: the path counts as unanswered and the
+        # Video Player draws its frame as cells. A late reply still counts.
+        graphics.waiting = false
+        adoptImageCapability()
+      if not graphics.asked and
+         graphicsWanted(rt, not session.visualPanes.isNil):
+        # The first need arrived after start-up (a recording with graphics
+        # opened later, or the icons mode set back to `graphics`).
+        graphics.askGraphics(driver, command.flags.noMouse)
+        adoptImageCapability()
       discard rt.clipboardReadDue(driver)
-      if not graphicsProbe.open and not rt.clipboardRead.open:
+      if not graphics.waiting and not rt.clipboardRead.open:
         negotiation.closeReplyWindow(driver)
       # THE BUILD IS ADVANCED FROM THE SAME LOOP THAT READS THE KEYBOARD, on
       # exactly `editInteractive`'s rule and for §5's reason. A replay session
@@ -1513,31 +1968,100 @@ proc interactive(command: TuiCommand): int =
       # PLAT-55: the build's diagnostics, as they arrive.
       let problemsTicked = problems.tick(rt, nowMonoMs())
       let problemsChanged = buildOut.tick(rt) or problemsTicked
+      # PLAT-63: the verification run in flight, polled.
+      let verified = verification.tick(rt)
+      # PLAT-62: the circuit's measurement, as it lands.
+      let constraintsChanged = constraints.tick(rt)
+      # CTFEAT-M4: the `ct ci` commands that ended.
+      let ciChanged = ciSrc.tick(rt)
       # PLAT-57: the search in flight, a bounded step per tick.
       let searched = session.pumpFindInFiles(rt)
       # PLAT-54: what a live agent sent since the last tick.
       let agentChanged = session.pumpAgent(rt)
       # PLAT-58: the Requests pane's tail (a live session's), and its reveal
       # once the recording's requests are known.
-      let requestsChanged = session.pumpRequests(rt, nowMs())
-      # PLAT-51: a welcome tab's recording, when it finishes.
-      let recorded = pollRecording()
+      let requestsChanged = not session.moving and
+                            session.pumpRequests(rt, nowMs())
+      # PLAT-61: what the Shell pane's shell wrote and reported.
+      let shellChanged = session.pumpShell(rt)
+      # PLAT-59: the player's answers, playback, a held scrubber's frame.
+      let visualChanged = session.pumpVisual(rt, nowMs())
+      # Cross-surface collaborative debugging room pump (non-blocking).
+      let collabChanged = not session.moving and session.pumpCollab(rt)
+      # PLAT-51: a welcome tab's recording, when it finishes; a Nim trace's
+      # too.
+      # HSF-E11: Edit mode's generated C, when its compile settles.
+      let recorded = pollRecording() or advanceNimTrace(rt, edit, openNimTrace) or
+                     advanceGeneratedC(rt, edit)
       # PLAT-49 part B: the auto-hide hover's clock — a preview due after
       # the pointer rested on a label, a dismissal due after it left.
       let hoverChanged = rt.tickAutoHide(nowMs()) or
                          rt.tickCellHover(nowMs()) or
-                         rt.tickPendingPrefix(nowMs())
+                         rt.tickPendingPrefix(nowMs()) or
+                         rt.tickFind()
       # PLAT-70 Part H: the scrollbars' fades and a held paging press (a
       # page of the editor is a source scroll the session makes).
       let bars = rt.tickScrollbars(nowMs())
-      if bars.repaint:
+      if bars.repaint and not session.moving:
         session.applyOutcome(rt, bars)
       let barsChanged = bars.repaint
       let keysChanged = rt.pollKeybindings(keybindings)
+      # The checkout's project definitions, when the author saved one.
+      let definitionsChanged = not session.moving and
+                               session.pumpDefinitions(rt, nowMs())
+      # Extensibility-Model.md §11: the plugin processes — what they pushed,
+      # their liveness, their deadlines and breakers. Never blocks.
+      var pluginsChanged = plugins.pump()
+      if rt.pumpNestedTiling(nested, nowMs()): pluginsChanged = true
+      # CTF-M3: what the Agent Harbor source read, the item, the tabs.
+      let harborChanged = rt.tickAgentHarbor(agentHarbor)
+      let hcrReloaded = hcrHost.pumpTuiHcr()
+      # EVERY ACTION A PLUGIN RELAYED, run on the terminal's own route
+      # (`plugin_service.pluginMoveOf`): a step as its command line, a jump
+      # as the pane's own jump, a watch as `:watch` — so the loop pumps a move
+      # to its stop and shows it as it does a key's, and a pane's change is
+      # drawn now rather than at the next stop. Rebuilding the panes after
+      # actions that are not moves is owed once per turn, however many came.
+      var owedRefresh = false
+      # A relayed move waits for the one in flight, as a key does.
+      while pluginMoves[].len > 0 and not session.moving:
+        let move = pluginMoves[][0]
+        pluginMoves[].delete(0)
+        var moved = RuntimeOutcome()
+        session.startingMoves(true)
+        let why =
+          try: move.carryOut(rt, session.session.session, moved)
+          finally: session.startingMoves(false)
+        pluginsChanged = true
+        if why.len > 0:
+          plugins.sup.refuseRelayed(move.plugin, why)
+          continue
+        if moved.refreshesSession and moved.paneClick.kind == pcNone and
+           not moved.awaitsMove and not moved.jumpsToCall:
+          owedRefresh = true
+          continue
+        session.applyOutcome(rt, moved)
+        owedRefresh = false
+      if owedRefresh and not session.moving:
+        session.applyOutcome(rt, RuntimeOutcome(refreshesSession: true,
+                                                repaint: true))
+      # A plugin's visualisers changed — new rows, or a computed visualiser's
+      # answers for the values on screen: they are rendered again.
+      if plugins.sup.visualiserRevision != shownVisualiserRevision:
+        shownVisualiserRevision = plugins.sup.visualiserRevision
+        session.renderValuesAgain(rt)
+        pluginsChanged = true
+      block:
+        let pluginNote = rt.plugins.takeNote()
+        if pluginNote.len > 0:
+          app.notification = pluginNote
+          pluginsChanged = true
       if drainHighlights(rt, highlights, files) or built or vcsChanged or
          hoverChanged or frameOwed or recorded or keysChanged or searched or
          barsChanged or testsChanged or agentChanged or problemsChanged or
-         requestsChanged:
+         requestsChanged or verified or constraintsChanged or shellChanged or visualChanged or
+         definitionsChanged or pluginsChanged or harborChanged or hcrReloaded or collabChanged or
+         ciChanged:
         paint(driver, rt)
         frameOwed = false
     of dekResize:
@@ -1549,12 +2073,22 @@ proc interactive(command: TuiCommand): int =
       # pane — see `runtime.sourcePaneRows`.
       viewRows = rt.sourcePaneRows()
       session.setViewportHeight(viewRows)
-      session.refresh(rt)
+      # Not while a move is in flight: the engine answers in order, so the
+      # refresh would wait for the move. Its landing refreshes at the new
+      # height instead.
+      if not session.moving:
+        session.refresh(rt)
       # The VCS pane's history follows its new height (Viewport-Driven-Loading
       # V6): a taller pane reads the commits it can now show.
       discard vcs.followViewport(rt)
       paint(driver, rt)
+    of dekEscapePress:
+      # A press the framer read as the second `ESC` of a pair: not a key, but
+      # one of the recovery chord's three (`TuiRuntime.observeEscapePress`).
+      if rt.observeEscapePress(driver.lastByteMs).repaint:
+        paint(driver, rt)
     of dekFocus:
+      driver.pointerFocusChanged(ev.focused)
       # THE VCS PANE'S SECOND TRIGGER (VCS-Panel.md's auto-refresh, the
       # desktop's window `focus` listener in `ui/vcs.nim`): the terminal
       # window regained focus (`CSI I`, DECSET 1004), so the repository is
@@ -1567,33 +2101,108 @@ proc interactive(command: TuiCommand): int =
     of dekToken:
       if rt.takeClipboardReply(driver, ev.token):
         continue
-      # PLAT-48: THE ANSWER TO THE GRAPHICS QUERY. `OK` means the terminal
-      # draws pictures: the controls default to the desktop's marks, unless
-      # the user chose otherwise. Never a key, never journalled.
-      if isGraphicsProbeReply(ev.token):
-        graphicsProbe.open = false
-        if ev.token.contains(";OK"):
+      # THE ANSWERS TO THE GRAPHICS PROBE: the Kitty reply (by the probe's
+      # own image id) whenever it comes, and the DA1 fence behind it — the
+      # first one after the start-up round's own fence. `OK` means the
+      # terminal draws pictures: the controls default to the desktop's
+      # marks, unless the user chose otherwise, and the Video Player's frame
+      # goes at tier 0 where the path allows it. Never a key, never
+      # journalled.
+      if graphics.asked and (isProbeReplyToken(ev.token) or
+          (isFenceToken(ev.token) and not graphics.fenced and
+           negotiation.probe.answered)):
+        if graphics.probe.noteProbeReplies(ev.token):
+          graphics.fenced = true
+        graphics.waiting = graphics.waiting and not graphics.fenced and
+                           not graphics.probe.kitty
+        if graphics.probe.kitty and not rt.app.graphicsDrawn:
           rt.app.graphicsDrawn = true
           if not rt.app.iconsChosen:
             rt.app.icons = imGraphics
           paint(driver, rt)
+        adoptImageCapability()
         continue
       # PLAT-46: A TERMINAL'S LATE ANSWER TO THE START-UP ROUND IS NOT A KEY.
       # It re-decides the capabilities and repaints; it is never journalled.
       let (wasReply, changed) = negotiation.takeReply(driver, ev.token)
       if wasReply:
         adoptMouseMetrics(driver, negotiation)
+        # A late `CSI 16 t`: the picture's aspect follows the cell.
+        adoptImageCapability()
         if changed:
           rt.adoptCaps(negotiation.caps)
-          app.notification = capabilityNote(negotiation.caps, hintsOn)
+          let (write, text) = noteSlot.lateNote(
+            app.notification, capabilityNote(negotiation.caps, hintsOn))
+          if write:
+            app.notification = text
           paint(driver, rt)
+        continue
+      # §4.3: A STRING (OSC / DCS / APC) IS NEVER A KEY. One that no query of
+      # this session accounts for — a terminal's late answer after the reply
+      # window, an unsolicited report — is dropped, never typed.
+      if isStringToken(ev.token):
         continue
       # RECORDED BEFORE IT IS HANDLED, so the journal of a session that quit on
       # this token still contains it. A `q` written down only after the loop
       # decided to stop would be a journal that replays to a different screen
       # than the one it recorded.
+      if session.moving:
+        # A KEY TYPED WHILE A MOVE IS IN FLIGHT (see `heldKeys` above).
+        let name = keyName(ev.token, driver.eraseByte)
+        # The key that stops a move is a keymap row (`debugger.cancel-move`,
+        # `Ctrl+C` under every base), resolved with the move's table pushed
+        # over the rest (`input/move_keys`), so a user's keybindings move it.
+        if moveKeyOperation(rt, name) == CancelMoveOperation:
+          if heldKeys.len == 0 and cancelArmed:
+            # The second, with nothing left to drop: the user wants out, and
+            # the move is not waited for (the session's teardown ends the
+            # engine rather than queueing a `disconnect` behind the move).
+            running = false
+            continue
+          # The engine is asked to stop the move where it has got to (DAP
+          # `pause`); it lands there, as moves do.
+          let stopping = session.cancelMove()
+          app.notification =
+            (if heldKeys.len > 0: "dropped " & $heldKeys.len &
+               " key(s) typed during the move; " else: "") &
+            (if stopping: "stopping the move where it has got to"
+             else: "the move in flight still lands") &
+            " — " & name & " again to quit"
+          heldKeys.setLen(0)
+          cancelArmed = true
+          paint(driver, rt)
+          continue
+        var counted = false
+        if name.toLowerAscii in ["escape", "esc"]:
+          # The recovery chord is counted when the key is PRESSED.
+          counted = true
+          if rt.observeEscapePress(driver.lastByteMs).repaint:
+            # The chord fired: its dialog is up, and the keys held behind
+            # the move are dropped with the Escapes that made it.
+            heldKeys.setLen(0)
+            paint(driver, rt)
+            continue
+        heldKeys.add (token: ev.token, escCounted: counted,
+                      arrivedMs: driver.lastByteMs)
+        continue
       journal.note(ev.token)
-      let outcome = rt.handleToken(ev.token, nowMs())
+      # When the token was READ (`TerminalDriver.lastByteMs`): the recovery
+      # chord is timed on it, not on when this loop got round to it.
+      # A key held behind a move keeps the stamp it was READ with.
+      rt.keyArrivedMs =
+        if heldArrivedMs > 0: heldArrivedMs else: driver.lastByteMs
+      # An `Esc` already counted towards the recovery chord when it was
+      # pressed (it was held behind a move) is not counted again.
+      rt.escapeCounted = replayedEsc
+      # A move this key starts is left in flight (`startingMoves`).
+      session.startingMoves(true)
+      let outcome =
+        try: rt.handleToken(ev.token, nowMs())
+        finally:
+          session.startingMoves(false)
+          rt.escapeCounted = false
+      rt.keyArrivedMs = 0
+      driver.projectPointer(rt, ev.token)
       if outcome.quit:
         running = false
       else:
@@ -1607,7 +2216,13 @@ proc interactive(command: TuiCommand): int =
         # on Test Results' controls is the Test Results source's.
         if not vcs.applyClick(rt, outcome.paneClick) and
            not tests.applyClick(rt, outcome.paneClick):
-          session.applyOutcome(rt, outcome)
+          session.startingMoves(true)
+          try: session.applyOutcome(rt, outcome)
+          finally: session.startingMoves(false)
+        # the move (if the token made one) has been drawn at its stop — or is
+        # in flight, and its busy state stays until it lands (`landIfDone`)
+        if not session.answersOwed:
+          app.busyOperation = ""
         # V6: THE VCS HISTORY FOLLOWS ITS LIST. The token may have scrolled the
         # pane, revealed its tab or committed an arrangement that resized it;
         # a list that now reaches the last commit read reads more at once.
@@ -1622,7 +2237,8 @@ proc interactive(command: TuiCommand): int =
           if rows > 0 and rows != viewRows:
             viewRows = rows
             session.setViewportHeight(rows)
-            session.refresh(rt)
+            if not session.moving:   # a move's landing refreshes instead
+              session.refresh(rt)
         # A CANCEL REQUEST IS ACTED ON BEFORE THE NEXT IDLE TICK, so `:cancel`
         # does not wait up to `IdlePollMs` for the process to be signalled.
         # `report = false`: the line the key just wrote is the user's own.
@@ -1645,7 +2261,7 @@ proc interactive(command: TuiCommand): int =
         # PLAT-70 Part H: a fade keeps moving while tokens arrive (a pointer
         # passing over the panes is a stream of them).
         let bars = rt.tickScrollbars(nowMs())
-        if bars.repaint:
+        if bars.repaint and not session.moving:
           session.applyOutcome(rt, bars)
         let barsMoved = bars.repaint
         # PLAT-71 (§4.6): over a slow link, hover-driven repaints are
@@ -1668,7 +2284,8 @@ proc interactive(command: TuiCommand): int =
           if rows > 0 and rows != viewRows:
             viewRows = rows
             session.setViewportHeight(rows)
-            session.refresh(rt)
+            if not session.moving:   # a move's landing refreshes instead
+              session.refresh(rt)
             paint(driver, rt)
 
   # THE ARRANGEMENT IS SAVED AGAIN ON THE WAY OUT, AND ONLY IF IT IS THE
@@ -1743,7 +2360,10 @@ proc editInteractive(command: TuiCommand): int =
   # BEFORE THE TERMINAL IS CLAIMED, on exactly `interactive`'s rule and for the
   # reason recorded there: a diagnosis printed onto a claimed alternate screen
   # is a diagnosis nobody reads.
-  let root = absolutePath(command.projectPath)
+  # EMT-D34: a lone file opens its folder as the project, the file on
+  # screen (`editLaunchTarget`).
+  let target = editLaunchTarget(absolutePath(command.projectPath))
+  let root = target.root
   let problem = editProjectProblem(root)
   if problem.len > 0:
     stderr.writeLine(TuiProgramName & ": " & root & ": " & problem)
@@ -1762,10 +2382,19 @@ proc editInteractive(command: TuiCommand): int =
   let negotiation = driver.negotiateOnTerminal(command.editFlags, terminalPrefs)
   adoptMouseMetrics(driver, negotiation)
   let hintsOn = storedPrefs.settings.terminal.terminalHints != "off"
+  # Edit mode writes no start-up note, so a late answer writes its note only
+  # to an empty status line (`app/capability_note`).
+  var noteSlot: CapabilityNoteSlot
 
   var size = driver.size()
   let app = newTuiApp()
   app.projectRoot = root
+  # The caret's shape support, as `interactive` decides it (the editor's
+  # caret is the terminal's cursor), and Edit mode's toolbar.
+  gCaretSupport = caretSupportFor(getEnv("TERM"), getEnv("TERM_PROGRAM"),
+                                  inTmux = getEnv("TMUX").len > 0)
+  app.caretDrawn = gCaretSupport == caretDrawn
+  app.editToolbarComposer = composeEditCommands
   # THE PRODUCT MODE IS SET BEFORE THE FIRST FRAME, which is Mode-Transitions.md
   # §4 requirement 4 at startup: mode and layout are settled together, so the
   # first paint is Edit mode's arrangement rather than Debug's with an edit
@@ -1774,6 +2403,10 @@ proc editInteractive(command: TuiCommand): int =
   app.projectRoot = root
 
   let rt = newTuiRuntime(app, negotiation.caps, size.cols, size.rows)
+  rt.extensionsVM = createExtensionsPageVM(nil, createNativeExtensionsPort())
+  wireAbout(rt)
+  wireWordWrap(rt)
+  wireEditorSettings(rt)
   rt.eraseByte = driver.eraseByte()
   rt.themeService = themeSwitch(negotiation, driver, rt)
   wireTerminalService(rt, negotiation, driver)
@@ -1800,6 +2433,15 @@ proc editInteractive(command: TuiCommand): int =
     let fresh = listProjectFiles(rt.app.projectRoot)
     EditListResult(files: fresh.files, truncated: fresh.truncated))
   wireTopBar(rt)
+  rt.app.readSessionsBarSetting()
+  # CTF-M3: the Agent Harbor sessions the top bar lists and opens as tabs,
+  # when a server is found (nothing of it is drawn otherwise).
+  let agentHarbor = newAgentHarborSource(chooseConfiguredServer())
+  defer: agentHarbor.close()
+  # An approval request's `Open in Agent Harbor`, where this terminal can
+  # open Agent Harbor (asked of the system only when there is a server).
+  rt.wireAgentHarbor(agentHarbor, openInAgentHarbor =
+    (if not agentHarbor.isNil: terminalOpenInAgentHarbor() else: nil))
   let keybindings = wireKeybindings(rt)
   # THE LAYOUT IS THE USER'S IN EDIT MODE TOO — AND IT IS NOT REMEMBERED.
   #
@@ -1818,23 +2460,24 @@ proc editInteractive(command: TuiCommand): int =
   # default (`tui_app.enableLayoutBinding`, `profile.layoutValueForMode`), not
   # from Debug's.
   #
-  # NO LAYOUT DOCUMENT IS BOUND, deliberately, and that is the half of the
-  # replay loop's wiring left out: no `restoreLayoutForSession`, no
-  # `rt.layoutCommitted` write-through, no exit save. The terminal's remembered
-  # arrangement (`host/layout_store.layoutDocumentPath`) is ONE document, and
-  # it is not keyed by mode — Mode-Transitions.md §4b's second tier is not
-  # implemented (see `views/shell.switchTo`). It holds the replay loop's Debug
-  # arrangement, so restoring it here would paint Debug's panes into an editor
-  # and saving here would overwrite the user's Debug arrangement with Edit's.
-  # With no document bound, `layoutPersistenceEnabled` is false and
-  # `layoutPersistPlanOf` answers the intent that touches nothing, so an Edit
-  # arrangement lasts for the session — which is what the mode register
-  # already promises for Edit mode (§4b tier 1) — and no file is read or
-  # written.
+  # EDIT MODE'S OWN DOCUMENT IS BOUND, as the replay loop binds Debug's
+  # (Mode-Transitions.md §4b: the store is keyed by the mode). The terminal
+  # keeps one document per mode (`host/layout_store.layoutDocumentPath`):
+  # this loop restores `tui-layout-edit.json`, writes every committed change
+  # through to it, and saves it on the way out, and it never reads or writes
+  # the replay loop's Debug document — so an Edit arrangement survives a
+  # restart and the Debug one is never replaced by it. The rules are the
+  # replay loop's: an unreadable document is reported and left alone, and a
+  # session that ends on Edit mode's default removes a stale one.
   discard rt.enableLayoutBinding()
   var noFlags: array[LayoutSetting, string]
   wireLayoutPreferences(rt, noFlags)
   wireColumnWidths(rt)
+  wireLayoutWriteThrough(rt)
+  block:
+    let restored = restoreLayoutForSession(rt)
+    if restored.message.len > 0:
+      app.notification = restored.message
   # PLAT-29: the Edit pane's parse runs on this worker, never on the render
   # path; stopped when the loop that owns it returns.
   let highlights = startHighlights(rt, driver)
@@ -1844,6 +2487,10 @@ proc editInteractive(command: TuiCommand): int =
   let files = startFiles(rt, root, highlights)
   defer: files.stop()
 
+  # HSF-E11: the Low Level Code pane shows Edit mode's generated C, from the
+  # services' own listing (this loop has no replay).
+  app.lowLevelAct = proc(act: LowLevelAct): LowLevelActResult =
+    rt.editLowLevelAct(edit, act)
   # THE SAME FUNCTION THE TOGGLE CALLS. Opening the first file and filling the
   # tree used to be written out here as well as in `app/runtime.nim`; two
   # copies of one behaviour is §14's subject, and this is the copy no suite
@@ -1851,6 +2498,11 @@ proc editInteractive(command: TuiCommand): int =
   let furnished = rt.ensureEditWorkspace()
   if furnished.len > 0:
     app.notification = furnished
+  # EMT-D34: `ct edit <file>` shows that file, in its folder's project.
+  if target.file.len > 0:
+    let why = rt.openWorkingFileAt(root / target.file, 1, 0)
+    if why.len > 0:
+      app.notification = why
   discard rt.focus.focusPaneKind(paneEditor)
   # PLAT-47 deliverable 4: in Edit mode the VCS pane reads the project, the
   # folder the desktop's edit mode hands its VCS panel.
@@ -1866,7 +2518,9 @@ proc editInteractive(command: TuiCommand): int =
     resolveFolder = proc(id: string): string = recordingFolderOf(id),
     openFolder = proc(testId, recordingId, folder: string;
                       policy: TraceOpenPolicy): string =
-      NoSessionTabsText & folder)
+      NoSessionTabsText & folder,
+    goToSource = proc(path: string; line: int): string =
+      rt.openWorkingFileAt(path, max(1, line), 1))
   defer: tests.close()
   # §9: no session tabs here.
   discard tests.setTabs(-1, false, false)
@@ -1877,6 +2531,28 @@ proc editInteractive(command: TuiCommand): int =
     proc(path: string; line, col: int): string =
       rt.openWorkingFileAt(path, line, col))
   defer: problems.close()
+  # PLAT-63: the Verification pane over the project's declared Verno run; a
+  # finding opens in the editor.
+  let verification = newVerificationSource(rt,
+    proc(): string = app.projectRoot,
+    proc(path: string; line, col: int): string =
+      rt.openWorkingFileAt(path, line, col))
+  defer: verification.close()
+  # PLAT-62: the Constraints pane over this window's project; a row opens in
+  # the editor.
+  let constraints = newConstraintsSource(rt,
+    proc(): string = app.projectRoot,
+    proc(path: string; line, col: int): string =
+      rt.openWorkingFileAt(path, line, col))
+  defer: constraints.close()
+  # CTFEAT-M4: the CI pane over `ct ci --json`. This loop has no session
+  # tabs, so a CI trace is not opened here: the status line says where it is.
+  let ciSrc = newCiSource(rt,
+    ctBinary = proc(): string = nativeCtBinary(),
+    resolveFolder = proc(id: string): string = recordingFolderOf(id),
+    openFolder = proc(recordingId, folder: string): string =
+      NoSessionTabsText & folder)
+  defer: ciSrc.close()
 
   # PLAT-56: the Build Output pane over the same reader — the window's
   # `BuildVM`, the desktop BUILD panel's ViewModel; a located line opens as a
@@ -1895,42 +2571,90 @@ proc editInteractive(command: TuiCommand): int =
   # (Find-And-Incremental-Search.md §5.1); a result opens in the editor.
   let editSearch = newEditSearchSource(rt, root)
 
+  # PLAT-48 + Desktop-Parity Graphical Top Bar: probe Kitty/Sixel graphics in
+  # Edit mode just as `interactive` does so the canonical CodeTracer logo
+  # (`ct_logo_dark.svg`) replaces the fallback `≡` glyph on graphical terminals.
+  var graphics = GraphicsProbeState()
+  proc imageCapabilityNow(): ImageCapability =
+    resolveImageCapability(readTerminalEnv(), graphics.imageEnvOf(),
+      rt.caps, command.editFlags, graphics.probe,
+      cellAspect = initCellAspect(negotiation.probe.cellWidthPx,
+                                  negotiation.probe.cellHeightPx))
+  proc adoptImageCapability() =
+    let next = imageCapabilityNow()
+    if next != rt.imageCapability:
+      rt.imageCapability = next
+      if next.protocol in {ipKitty, ipSixel} and not rt.app.graphicsDrawn:
+        rt.app.graphicsDrawn = true
+        if not rt.app.iconsChosen:
+          rt.app.icons = imGraphics
+      paint(driver, rt)
+
+  if graphicsWanted(rt, hasVisual = false):
+    graphics.askGraphics(driver, command.editFlags.noMouse)
+  adoptImageCapability()
   paint(driver, rt)
 
+  # Nested-Tiling-Protocol §6: a window manager's socket, as in replay.
+  let nested = startNestedTiling(rt)
+  defer:
+    if not nested.isNil: nested.close()
+  driver.extraWakeFds = proc(): seq[cint] = nestedWakeFds(nested)
+  defer: driver.extraWakeFds = nil
+
   var loop = true
+  let hcrHost = startTuiHcr()
+  defer: hcrHost.stopTuiHcr()
   while loop:
     let ev = driver.nextEvent(idleWaitMs(rt))
     case ev.kind
     of dekEof:
       loop = false
     of dekIdle:
+      if rt.pumpNestedTiling(nested, nowMs()):
+        paint(driver, rt)
       discard rt.clipboardReadDue(driver)
-      if not rt.clipboardRead.open:
+      if not graphics.waiting and not rt.clipboardRead.open:
         negotiation.closeReplyWindow(driver)
       let searched = editSearch.tick(rt)
       # THE BUILD IS ADVANCED FROM THE SAME LOOP THAT READS THE KEYBOARD, which
       # is the whole of §5's cancellability requirement: the key that cancels is
       # read while the compiler runs, and the clock that bounds an unattended
       # session is checked on every tick. See `host/build_runner.pollBuild`.
-      let built = advanceBuild(rt, edit, report = true)
+      let built = advanceBuild(rt, edit, report = true) or
+                  advanceNimTrace(rt, edit, nil) or
+                  advanceGeneratedC(rt, edit)
       let vcsChanged = vcs.tick(rt)
       let testsChanged = tests.tick(rt)
       let problemsTicked = problems.tick(rt, nowMonoMs())
       let problemsChanged = buildOut.tick(rt) or problemsTicked
+      let verified = verification.tick(rt)
+      let constraintsChanged = constraints.tick(rt)
+      let ciChanged = ciSrc.tick(rt)   # CTFEAT-M4
       let hoverChanged = rt.tickAutoHide(nowMs()) or
                          rt.tickCellHover(nowMs()) or
-                         rt.tickPendingPrefix(nowMs())
+                         rt.tickPendingPrefix(nowMs()) or
+                         rt.tickFind()
       let barsChanged = rt.tickScrollbars(nowMs()).repaint
       let keysChanged = rt.pollKeybindings(keybindings)
+      # CTF-M3: what the Agent Harbor source read, the item, the tabs.
+      let harborChanged = rt.tickAgentHarbor(agentHarbor)
+      let hcrReloaded = hcrHost.pumpTuiHcr()
       if drainHighlights(rt, highlights, files) or built or vcsChanged or
          hoverChanged or keysChanged or barsChanged or testsChanged or
-         problemsChanged or searched:
+         problemsChanged or searched or verified or constraintsChanged or
+         harborChanged or hcrReloaded or ciChanged:
         paint(driver, rt)
     of dekResize:
       size = ev.size
       rt.resize(size.cols, size.rows)
       discard vcs.followViewport(rt)
       paint(driver, rt)
+    of dekEscapePress:
+      # A press the framer read as the second `ESC` of a pair: not a key, but
+      # one of the recovery chord's three (`TuiRuntime.observeEscapePress`).
+      if rt.observeEscapePress(driver.lastByteMs).repaint:
+        paint(driver, rt)
     of dekFocus:
       # The terminal window regained focus: the project's VCS pane re-reads
       # now, exactly as in the replay loop above (`VcsSource.refreshOnFocus`).
@@ -1939,15 +2663,40 @@ proc editInteractive(command: TuiCommand): int =
     of dekToken:
       if rt.takeClipboardReply(driver, ev.token):
         continue
+      if graphics.asked and (isProbeReplyToken(ev.token) or
+          (isFenceToken(ev.token) and not graphics.fenced and
+           negotiation.probe.answered)):
+        if graphics.probe.noteProbeReplies(ev.token):
+          graphics.fenced = true
+        graphics.waiting = graphics.waiting and not graphics.fenced and
+                           not graphics.probe.kitty
+        if graphics.probe.kitty and not rt.app.graphicsDrawn:
+          rt.app.graphicsDrawn = true
+          if not rt.app.iconsChosen:
+            rt.app.icons = imGraphics
+          paint(driver, rt)
+        adoptImageCapability()
+        continue
       let (wasReply, changed) = negotiation.takeReply(driver, ev.token)
       if wasReply:
         adoptMouseMetrics(driver, negotiation)
+        adoptImageCapability()
         if changed:
           rt.adoptCaps(negotiation.caps)
-          app.notification = capabilityNote(negotiation.caps, hintsOn)
+          let (write, text) = noteSlot.lateNote(
+            app.notification, capabilityNote(negotiation.caps, hintsOn))
+          if write:
+            app.notification = text
           paint(driver, rt)
         continue
+      if isStringToken(ev.token):
+        continue   # §4.3: a late or unsolicited answer, never a key
+      # When the token was READ (`TerminalDriver.lastByteMs`): the recovery
+      # chord is timed on it, not on when this loop got round to it.
+      rt.keyArrivedMs = driver.lastByteMs
       let outcome = rt.handleToken(ev.token, nowMs())
+      rt.keyArrivedMs = 0
+      driver.projectPointer(rt, ev.token)
       if outcome.quit:
         loop = false
       else:
@@ -1963,6 +2712,13 @@ proc editInteractive(command: TuiCommand): int =
         let barsMoved = rt.tickScrollbars(nowMs()).repaint
         if outcome.repaint or vcsFollowed or barsMoved:
           paint(driver, rt)
+  # THE EDIT ARRANGEMENT IS SAVED ON THE WAY OUT, on the replay loop's terms:
+  # written if it is the user's, removed if it is the default's, left alone if
+  # the session could not read it.
+  let saved = persistLayoutForSession(rt)
+  if saved.outcome == lpoFailed:
+    driver.stop()
+    stderr.writeLine(TuiProgramName & ": " & saved.message)
   ExitOk
 
 proc run(args: seq[string]): int =

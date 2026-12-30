@@ -1,3 +1,4 @@
+import ../utilities/ct_output
 import
   std/[strformat, strutils, os, options],
   ../../common/[trace_index, types, paths, recording_id]
@@ -9,6 +10,26 @@ proc scriptSessionLogPath*(sessionId: int): string =
   else:
     bashLogFile
 
+proc markShellTerminal*(actionId: int; status: string) =
+  ## The Shell pane's action mark (CodeTracer-Shell.md §7.4): an OSC written
+  ## to this process's terminal — the pane's pty — just before the session's
+  ## report line, so the pane knows exactly which output line a recording
+  ## started or ended on. `status` is `working`, `ok` or `error`. Nothing is
+  ## written without a terminal, or outside a pane's session.
+  when defined(posix):
+    if getEnv("CODETRACER_SHELL_REPORT_FILE", "").len == 0:
+      return
+    var tty: File
+    if not open(tty, "/dev/tty", fmWrite):
+      return
+    try:
+      tty.write("\e]6973;action=" & $actionId & ";status=" & status & "\a")
+      tty.flushFile()
+    except CatchableError:
+      discard
+    finally:
+      tty.close()
+
 proc loadSessionId*: int =
   let sessionIdRaw = getEnv("CODETRACER_SESSION_ID", "-1")
   var sessionId = -1
@@ -19,15 +40,21 @@ proc loadSessionId*: int =
   sessionId
 
 proc loadLine*(sessionId: int, sessionLogPath: string): int =
-  if sessionId == -1:
-    NO_LINE
-  else:
+  ## The shell's current output line from the session's line file (§2.5), or
+  ## `NO_LINE` when the session keeps none: the Shell pane stamps lines itself
+  ## (CodeTracer-Shell.md §7.4) and writes no such file, and a recording must
+  ## not fail over a missing or half-written one.
+  if sessionId == -1 or not fileExists(sessionLogPath):
+    return NO_LINE
+  try:
     let useScript = getEnv("CODETRACER_SHELL_USE_SCRIPT", "0") == "1"
     let raw = readFile(sessionLogPath)
     if not useScript:
-      raw.parseInt
+      raw.strip.parseInt
     else:
       raw.splitLines.len - 1
+  except CatchableError:
+    NO_LINE
 
 proc resolveRecordingId*(arg: string): Trace =
   ## M-REC-6: resolve a user-supplied recording-id argument.  Accepts:
@@ -54,7 +81,7 @@ proc resolveRecordingId*(arg: string): Trace =
   ## the bare 36-char UUIDv7); auto-import requires the full id.
   let trimmed = arg.strip
   if trimmed.len == 0:
-    echo "error: empty recording id"
+    outputLine "error: empty recording id"
     quit(1)
   if recording_id.isCanonicalUuidV7(trimmed):
     return trace_index.find(trimmed, test = false)
@@ -64,17 +91,17 @@ proc resolveRecordingId*(arg: string): Trace =
     return res.trace
   case res.error
   of trace_index.rieTooShort:
-    echo fmt"error: recording-id prefix '{trimmed}' is too short; need at least " &
+    outputLine fmt"error: recording-id prefix '{trimmed}' is too short; need at least " &
       $trace_index.MIN_RECORDING_ID_PREFIX_LEN & " hex chars"
     quit(1)
   of trace_index.rieNotFound:
-    echo fmt"error: no recording matches prefix '{trimmed}'"
+    outputLine fmt"error: no recording matches prefix '{trimmed}'"
     quit(1)
   of trace_index.rieAmbiguous:
-    echo fmt"error: ambiguous prefix '{trimmed}' matches " &
+    outputLine fmt"error: ambiguous prefix '{trimmed}' matches " &
       $res.matches.len & " recordings:"
     for m in res.matches:
-      echo "  " & m
+      outputLine "  " & m
     quit(1)
 
 proc findTraceForArgs*(
@@ -124,15 +151,15 @@ proc findTraceForArgs*(
     let trace = if '#' in programPattern:
         let localTrace = trace_index.findByProgramPattern(programPattern, test=false)
         if localTrace.isNil:
-          echo "trace not found locally: do you want to download it from registry and replay? y/n"
-          echo "  WARNING: might include sensitive data/foreign code"
+          outputLine "trace not found locally: do you want to download it from registry and replay? y/n"
+          outputLine "  WARNING: might include sensitive data/foreign code"
           let userInput = readLine(stdin)
           if userInput.toLowerAscii() != "y":
-            echo "no download and replay!"
+            outputLine "no download and replay!"
             quit(1)
           else:
             # downloadTrace(programPattern)
-            echo "error: unsupported currently!"
+            outputLine "error: unsupported currently!"
             quit(1)
         else:
           localTrace

@@ -206,9 +206,13 @@ proc groundOf(l: LowLevelRowView): string =
   else: ""
 
 proc drawLowLevelCode*(r: GpuiRenderer; pane: GpuiElement; vm: LowLevelCodeVM;
-                       st: GLowLevelPane; body: PxRect): bool =
+                       st: GLowLevelPane; body: PxRect;
+                       pendingText = ""): bool =
   ## Draw the pane into `pane` (its children replaced), its body at `body` in
   ## window pixels. False when there is nothing to draw it from.
+  ## `pendingText`, when given, is what an EMPTY listing says instead of
+  ## `vm.emptyText` — a listing on its way (Edit mode's "compiling…"), which
+  ## is neither an error nor "no low-level code here".
   if pane.isNil or vm.isNil:
     return false
   while childCount(pane) > 0:
@@ -247,7 +251,7 @@ proc drawLowLevelCode*(r: GpuiRenderer; pane: GpuiElement; vm: LowLevelCodeVM;
   r.setAttribute(pane, "data-ct-low-level-rows", $lay.rows)
   r.setAttribute(pane, "data-ct-low-level-total-lines", $lay.lines.len)
   if lay.lines.len == 0:
-    let empty = vm.emptyText
+    let empty = if pendingText.len > 0: pendingText else: vm.emptyText
     if empty.len > 0:
       let el = rowElement(r, lay.list.w)
       r.setAttribute(el, "data-ct-low-level-empty", empty)
@@ -291,8 +295,31 @@ proc drawLowLevelCode*(r: GpuiRenderer; pane: GpuiElement; vm: LowLevelCodeVM;
       let rightPx = pxOf(right)
       let instrPx = max(0, lay.list.w - LowLevelPointerPx - lay.offsetPx -
                            rightPx - 4 * LowLevelGapPx)
-      r.appendChild(el, textRun(r, cut(l.instructionText, instrPx),
-                                LowLevelTextColour, instrPx))
+      let fullText = l.instructionText
+      let fittedText = cut(fullText, instrPx)
+      var combinedTokens = l.nameTokens
+      if l.args.len > 0:
+        combinedTokens.add LowLevelTokenSpan(text: " ", cls: tcPlain)
+        combinedTokens.add l.argsTokens
+      if l.other.len > 0:
+        combinedTokens.add LowLevelTokenSpan(text: " ", cls: tcPlain)
+        combinedTokens.add l.otherTokens
+      if combinedTokens.len > 0 and fittedText == fullText and fullText.len > 0:
+        let box = r.createElement("span")
+        for (k, v) in [("display", "flex"), ("white-space", "pre"),
+                       ("flex-shrink", "0"), ("overflow", "hidden"),
+                       ("width", $instrPx & "px")]:
+          r.setStyle(box, k, v)
+        for sp in combinedTokens:
+          if sp.text.len == 0:
+            continue
+          let colHex = if sp.muted: LowLevelCaptionColour
+                       elif sp.cls == tcPlain: LowLevelTextColour
+                       else: DesignTokenHex[tokenClassToken(sp.cls)][dmDark]
+          r.appendChild(box, textRun(r, sp.text, colHex))
+        r.appendChild(el, box)
+      else:
+        r.appendChild(el, textRun(r, fittedText, LowLevelTextColour, instrPx))
       if right.len > 0:
         r.appendChild(el, textRun(r, right, LowLevelCaptionColour))
     r.appendChild(pane, el)

@@ -8,15 +8,18 @@
 ## the desktop by `ui/panel_host`.
 ##
 ## Structure:
-##   div.point-list-component
-##     div.point-list-header
-##       span.point-list-title             "Points"
+##   div.point-list-component              data-empty="true" while there are none
 ##     div.point-list-items                 indexEach over the points
 ##     div.point-list-empty                 shown while there are none
 ##     span.point-selected-indicator       text + class reactive
 ##     span.point-edit-indicator           text + display reactive
 
 import std/options
+when defined(ctWasmCore):
+  # The command-frame renderer the WebAssembly core draws through
+  # (`src/frontend/web_core`), imported before the generic procs below.
+  import isonim/web/frame_renderer
+  import ./frame_mock_events
 when defined(js):
   # Enter and Space on a `role="button"` row are its click.
   import ./isonim_activation
@@ -30,6 +33,7 @@ when defined(js):
   import isonim/web/web_renderer
 
 import ../viewmodels/point_list_vm
+from ../store/types import PointKindTracepoint
 
 # The generic view expands the DSL (`val=`, `createRenderEffect`, `indexEach`)
 # where it is instantiated.
@@ -64,15 +68,37 @@ proc pointRowClass(vm: PointListVM; index: int; enabled: bool): string =
     cls.add " disabled"
   cls
 
+proc pointKindName(point: PointListEntry): string =
+  ## The point's kind in words. D-82: the row shows it as an icon (the
+  ## editor gutter's mark), and the word stays the icon's accessible name
+  ## and tooltip.
+  if point.kind == PointKindTracepoint:
+    if point.enabled: "Tracepoint" else: "Disabled tracepoint"
+  elif not point.enabled:
+    "Disabled breakpoint"
+  elif point.condition.len > 0:
+    "Conditional breakpoint"
+  else:
+    "Breakpoint"
+
+proc pointKindClass(point: PointListEntry): string =
+  ## D-82: which gutter mark the row's icon draws (point_list.styl).
+  let mark =
+    if point.kind == PointKindTracepoint: "tracepoint"
+    elif not point.enabled: "breakpoint-disabled"
+    elif point.condition.len > 0: "breakpoint-conditional"
+    else: "breakpoint"
+  "point-list-kind point-list-kind-" & mark
+
 proc pointLocationText(point: PointListEntry): string =
   if point.line > 0:
     point.path & ":" & $point.line
   else:
     point.path
 
-proc onPointClick(vm: PointListVM; index: int): proc() =
-  let captured = index
-  result = proc() = vm.selectPoint(some(captured))
+# A point's press is the pointer row `point-list.select`, performed by the
+# front-end on the row's `data-point-index` (on a DOM front-end
+# `input/pane_presses`).
 
 # ---------------------------------------------------------------------------
 # The panel
@@ -81,18 +107,24 @@ proc onPointClick(vm: PointListVM; index: int): proc() =
 proc emptyDisplay(vm: PointListVM): string =
   if vm.points.val.len == 0: "block" else: "none"
 
+proc emptyAttr(vm: PointListVM): string =
+  ## `data-empty` on the panel: the stylesheet keys the empty layout on it,
+  ## not on the message's inline `display` (css-has-invalidation).
+  if vm.points.val.len == 0: "true" else: "false"
+
 proc renderPointRow[R, N](r: R; vm: PointListVM; point: proc(): PointListEntry;
                           index: int): N =
   ## One point. `indexEach` reuses a row for whatever point now sits at
   ## `index`, so every attribute and text reads `point()`.
   ui(r):
     tdiv(role = "button", tabindex = "0", class = pointRowClass(vm, index, point().enabled),
-         onclick = onPointClick(vm, index)):
-      span(class = "point-list-kind"):
+         `data-point-index` = $index):
+      span(class = pointKindClass(point()), role = "img",
+           `aria-label` = pointKindName(point()), title = pointKindName(point())):
         text point().kind
-      span(class = "point-list-label"):
+      span(class = "point-list-label", title = point().label):
         text point().label
-      span(class = "point-list-location"):
+      span(class = "point-list-location", title = pointLocationText(point())):
         text pointLocationText(point())
 
 proc renderPointListPanel*[R, N](r: R; vm: PointListVM): N =
@@ -101,10 +133,8 @@ proc renderPointListPanel*[R, N](r: R; vm: PointListVM): N =
   ## the pane opened appears without re-rendering the panel.
   var items: N
   let panel = ui(r):
-    tdiv(class = "point-list-component isonim-point-list"):
-      tdiv(class = "point-list-header"):
-        span(class = "point-list-title"):
-          text "Points"
+    tdiv(class = "point-list-component isonim-point-list",
+         `data-empty` = emptyAttr(vm)):
       tdiv(class = "point-list-items", ref = items):
         discard
       tdiv(class = "point-list-empty", display = emptyDisplay(vm)):

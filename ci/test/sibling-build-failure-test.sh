@@ -85,6 +85,7 @@ trap 'rm -rf "$TMP"' EXIT
 WS="$TMP/ws"
 mkdir -p "$WS/codetracer/scripts" "$WS/codetracer-ruby-recorder" "$TMP/bin"
 cp "$BUILD_SIBLINGS_SRC" "$WS/codetracer/scripts/build-siblings.sh"
+cp "$ROOT_DIR/scripts/runquota-bridge.sh" "$WS/codetracer/scripts/runquota-bridge.sh"
 
 cat >"$TMP/bin/repro" <<'EOF'
 #!/usr/bin/env bash
@@ -120,12 +121,14 @@ chmod +x "$TMP/bin/"*
 
 run_bs() {
 	# run_bs <stderr-file> [ENV=VAL…] -- runs the copied build-siblings.sh
+	# over $KEY. The runner's own GITHUB_ACTIONS is not inherited: a case that
+	# wants it says so.
 	local err="$1"
 	shift
 	rm -rf "$WS/codetracer/.tools" \
 		"$WS/codetracer-ruby-recorder/gems"
-	env PATH="$TMP/bin:$PATH" "$@" \
-		bash "$WS/codetracer/scripts/build-siblings.sh" --only codetracer-ruby-recorder \
+	env -u GITHUB_ACTIONS PATH="$TMP/bin:$PATH" "$@" \
+		bash "$WS/codetracer/scripts/build-siblings.sh" --only "${KEY:-codetracer-ruby-recorder}" \
 		>"$TMP/stdout" 2>"$err"
 }
 
@@ -259,6 +262,36 @@ if ! has "STALE-LOG-FROM-AN-EARLIER-RUN" "$TMP/verbose-report.err" && has "  | e
 else
 	t_fail "verbose mode: the driver tailed a stale per-repo log or lost the streamed cause"
 fi
+
+echo "a sibling whose build output stays in its log: named, never quoted"
+# The recorder's ct-mcr, in a workflow: the FAIL row and the exit status are
+# there, the build's lines are in the log file alone, streamed or not, and the
+# driver does not quote the log either. Outside a workflow the tail is printed.
+mkdir -p "$WS/codetracer-native-recorder/ct_cli"
+KEY=codetracer-native-recorder/ct-mcr
+KEPT_LOG="$WS/codetracer/.tools/build-siblings-logs/codetracer-native-recorder__ct-mcr.log"
+for mode in 0 1; do
+	run_bs "$TMP/kept.err" GITHUB_ACTIONS=true STUB_BUILD=fail STUB_LINES=100 BUILD_SIBLINGS_VERBOSE="$mode"
+	rc=$?
+	cat "$TMP/stdout" >>"$TMP/kept.err"
+	if [[ $rc -ne 0 ]] && has "FAIL    $KEY" "$TMP/kept.err" && has "build exited 101" "$TMP/kept.err" &&
+		! has "STUB-CAUSE" "$TMP/kept.err" && ! has "stub-build-line" "$TMP/kept.err" && has "STUB-CAUSE" "$KEPT_LOG"; then
+		t_pass "BUILD_SIBLINGS_VERBOSE=$mode: state and exit status are printed, the output is in the log file"
+	else
+		t_fail "BUILD_SIBLINGS_VERBOSE=$mode: rc=$rc, or no FAIL row, or the build's output was printed, or it is in no file"
+	fi
+	GITHUB_ACTIONS=true report_sibling_build_failure "$TMP/kept.err" 2>"$TMP/kept-report.err"
+	if has "FAIL    $KEY" "$TMP/kept-report.err" && ! has "STUB-CAUSE" "$TMP/kept-report.err" && ! has "stub-build-line" "$TMP/kept-report.err"; then
+		t_pass "BUILD_SIBLINGS_VERBOSE=$mode: the driver prints the row and none of the log"
+	else
+		t_fail "BUILD_SIBLINGS_VERBOSE=$mode: the driver lost the row or quoted the log"
+	fi
+done
+run_bs "$TMP/local.err" STUB_BUILD=fail STUB_LINES=100
+expect_has "$TMP/local.err" "  | error: STUB-CAUSE" \
+	"outside a workflow the tail of its log is printed" \
+	"outside a workflow the tail of its log is gone"
+KEY=
 
 echo "ci/test/launcher-recorder-e2e.sh: the driver's build-failure paths"
 DRIVER="$ROOT_DIR/ci/test/launcher-recorder-e2e.sh"

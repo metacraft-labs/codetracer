@@ -300,10 +300,19 @@ Measured against the native `replay-server` while capturing
 `tests/fixtures/flow/zk_shields_flow_window.json` beside this file
 (`capture_zk_shields_flow.nim`), and it is the half a client gets wrong:
 
-* The **response** to `ct/load-flow` carries a placeholder window, not the
-  loaded one. A client that reads the response and stops has an empty flow pane
-  and no error to explain it.
+* The **response** to `ct/load-flow` carries no window. It was measured
+  carrying a placeholder window here, and later a second copy of the event's
+  window; it is now an acknowledgement, `{"event": "ct/updated-flow"}`, sent
+  after the event (`FlowVM.isFlowAcknowledgement`). A client that reads the
+  response and stops has an empty flow pane and no error to explain it.
 * The real window is `ct/updated-flow`'s `body.viewUpdates[0]`.
+* Its step values (`steps[].beforeValues`, `.afterValues`) come with their
+  default-valued fields elided, and the body says so: `valueEncoding:
+  "elided-defaults-1"`. Read them through `common/flow_wire.nim`
+  (`restoreElidedFlowValues`; `FlowVM.applyFlowUpdate` does, and so does the
+  desktop's middleware), which puts the defaults back and refuses an encoding
+  it does not know. The table is `libs/ct-flow-wire`'s; a value whose fields
+  are missing is a value read without it, not an empty one.
 * Events **queue**. `ct/load-flow` is sent after a `continue`/breakpoint
   sequence that has already produced `ct/updated-flow` events for earlier
   positions, so a `waitForEvent("ct/updated-flow")` issued without draining
@@ -312,6 +321,19 @@ Measured against the native `replay-server` while capturing
   which is why it costs an hour rather than a minute.
 
 The working sequence is therefore: drain, request, then wait for the event.
+
+While the walk runs, the engine sends **`ct/flow-progress`** at most every two
+seconds, `{"stepsWalked": <steps visited>, "elapsedMs": <since the walk
+began>}` (`Handler::load_flow`, `FlowPreloader::report_progress`). While
+no step completes it repeats the last count every five seconds, but only
+while the replay worker's processes use CPU (`FlowHeartbeat`): one rr step can
+outlast 30 s on a starved host, and a worker that hangs must still leave the
+client in silence. It is
+advisory: it says the engine is working, not that a window is coming, and a
+client with no kind for it ignores it (the desktop and the VS Code bridge
+catch the unmapped event). It exists for a client that reads silence as a
+stalled engine: GPUI keeps a 30 s per-message clock while its window opens,
+and a first flow on a loaded host took longer than that.
 (This was measured while `flowMode` was still an ordinal; it is a name now —
 see the Status below, which also records that `flow_vm` consumes the event.)
 

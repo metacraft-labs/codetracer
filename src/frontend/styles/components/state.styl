@@ -1,13 +1,15 @@
+@import "../generated/index"
+@import "font_stacks"
+@import "widget_constants"
 .state-component
-  font-family: "SpaceGrotesk" !important
+  font-family: FONT_UI !important
 
 .isonim-state
   // The panel inset (PANEL_INSET, 8px — button.styl) on both sides of every
-  // row: the toolbar, the source line, the watch field and the values start
-  // on the same line as the tab title above them and end 8px from the right.
+  // row: the toolbar, the watch field and the values start on the same line
+  // as the tab title above them and end 8px from the right.
   // The .value-components-container drops its right padding so its scrollbar
   // remains flush with the right edge of the panel.
-  .code-state-line,
   #gdb-evaluate,
   .variables-toolbar,
   .loading-indicator,
@@ -23,24 +25,82 @@
     padding-right: 0
     overflow-x: hidden
 
+    // ...so each row keeps the 8px at its end instead: a long value cut
+    // with "…" pushed the row's history and origin buttons flush against
+    // the panel edge (Nikolay, 2026-12-14).
+    .value-expanded
+      box-sizing: border-box
+      padding-right: PANEL_INSET
+
   // Value rows do not wrap: a long value is cut instead.
+  // Each row spans the full panel width so hovering anywhere on the row
+  // highlights it.
+  .value-expanded > .value-expanded-atom-parent,
+  .value-expanded > .value-expanded-compound-parent
+    width: 100%
+    border-radius: 0.1875rem
+
+  .value-name-container
+    margin-right: 0.375rem
+    // D-116: the chevron's 20px column on every row, empty when there is
+    // nothing to open, so every name starts at the same place — as in
+    // Scratchpad (D-115).  A row with parts puts its chevron in the column
+    // (the negative margin below); one without keeps the column empty.  The
+    // chevron used to take 15px only on rows with parts, so a plain value's
+    // name started where its neighbour's chevron did.
+    padding-left: VALUE_CHEVRON_COLUMN
+
+    .value-expand-button
+      display: inline-flex
+      align-items: center
+      justify-content: center
+      flex: 0 0 VALUE_CHEVRON_COLUMN
+      float: none
+      width: VALUE_CHEVRON_COLUMN
+      min-width: VALUE_CHEVRON_COLUMN
+      max-width: VALUE_CHEVRON_COLUMN
+      height: 1.375rem
+      margin-left: (0 - VALUE_CHEVRON_COLUMN)
+
+      // The click area is now the column itself, the row's height (D-70).
+      &::after
+        top: 0
+        bottom: 0
+        left: 0
+        right: 0
+
+  .value-expanded:hover > .value-expanded-atom-parent,
+  .value-expanded:hover > .value-expanded-compound-parent
+    background-color: LIST_HOVER_BG
+
   .value-view
+    position: relative
+    width: 100%
+    min-height: 1.375rem
     flex-wrap: nowrap
 
-  // One column (Variable-State-Pane.md, "Decisions (2026-10-24)": the pane
-  // is one list of variables and watches, with no tab strip): the watch
-  // field, the toolbar under it, the source line, then the list.  The
-  // toolbar holds only the "Hide watches from other processes" toggle, which
-  // is `display: none` unless some watch came from another process; the
-  // toolbar then has no height, so its row is empty.  A `display: none` child
-  // (the loading line, or a hidden code line) likewise leaves its row empty.
+  // D-97: the value-history button is always shown, in the row's flow, right
+  // after the value and before the value-origin button (value, history,
+  // origin: the order of the two boxes they open below the row, Nikolay
+  // 2026-12-11).  It was pinned to the row's right edge and shown only on
+  // hover (d04ddba3a), which hid it and put it far from the value it belongs
+  // to (Nikolay, 2026-12-22: no hover-only buttons).  A long value is cut
+  // before the buttons (table_overflow.styl: the value cell shrinks, the
+  // buttons do not), so nothing runs under them.
+  .value-history-button
+    flex: 0 0 auto !important
+    margin-left: CONTROL_GAP !important
+
+  // One column (Variable-State-Pane.md, "Decisions (2026-10-24)" & 2026-12-03):
+  // the watch field, the toolbar under it, then the variables list (no
+  // current-position code-state-line bar).
   //
   // `&`: `isonim-state` and `state-component` are classes of the SAME element.
   &.state-component
     display: grid
     grid-template-columns: minmax(0, 1fr)
-    grid-template-rows: auto auto auto auto minmax(0, 1fr)
-    grid-template-areas: "field" "toolbar" "code" "loading" "values"
+    grid-template-rows: auto auto auto minmax(0, 1fr)
+    grid-template-areas: "field" "toolbar" "loading" "values"
     align-items: center
 
     > #gdb-evaluate
@@ -51,11 +111,6 @@
       display: flex
       justify-content: flex-end
 
-    // The source line of the stopped position, 8px below the field.
-    > .code-state-line
-      grid-area: code
-      margin-top: PANEL_INSET
-
     > .loading-indicator
       grid-area: loading
 
@@ -65,6 +120,7 @@
     // bottom 4px out of the panel.  Stretched, it fits the row exactly.
     > .value-components-container
       grid-area: values
+      margin-top: PANEL_INSET
       align-self: stretch
       height: auto
       min-height: 0
@@ -90,25 +146,15 @@
         right: 0
         bottom: 0
 
-  // "Hide watches from other processes": a small toggle, raised while on.
+  // "Hide watches from other processes": D-137, the shared checkbox with
+  // its words (`.ct-check-button`, checkmark.styl), 12px words; a switch
+  // under D-127. It was a 20px
+  // outlined button, brand-tinted while on (D-110), and before that raised.
+  // 8px under the watch field (D-121's gap under a toolbar row); on the
+  // switch, not the row, so a hidden switch leaves no gap.
   .hide-other-process-watches
-    margin-top: 0.25rem
-    height: 1.25rem
-    padding: 0 0.625rem
-    // Preserve the dark outline; the light mode uses its border token.
-    border: 0.0625rem solid by-mode(#3a3a3a, colors-ui-border-primary)
-    border-radius: 0.3125rem
-    background-color: transparent
-    font-family: "SpaceGrotesk"
+    margin-top: PANEL_INSET !important
     font-size: 0.75rem
-    line-height: 1rem
-    white-space: nowrap
-    color: colors-ui-text-primary-body-subtle
-    cursor: pointer
-
-    &.active
-      background-color: colors-ui-surface-base-card
-      color: colors-ui-text-primary-body
 
   // A watch the stop cannot answer stays in the list, its value cell
   // carrying the reason in a muted colour; a watch still waiting for its
@@ -175,7 +221,7 @@
     flex: 1 1 auto
     min-width: 0
     margin-left: 0.75rem
-    font-family: "SpaceMono", monospace
+    font-family: FONT_CODE
     font-size: 1rem
     font-weight: 400
     color: colors-ui-text-primary-body
@@ -186,10 +232,6 @@
 .events-bottom
   height: 12.5em
   float: left
-
-.code-state-line.no-code
-  display: none
-  margin-bottom: 0
 
 
 .value-expanded-type
@@ -211,6 +253,17 @@
   max-width: 0.9375em
   // ?
   float: left
+  // D-70: the arrow is drawn 8px but clicked 20x22 — an invisible area the
+  // row's height, 2.5px past each side. Nothing moves.
+  position: relative
+
+  &::after
+    content: ""
+    position: absolute
+    top: -0.4375rem
+    bottom: -0.4375rem
+    left: -0.15625rem
+    right: -0.15625rem
 
   i
     font-size: inherit
@@ -244,7 +297,8 @@
 
 .value-type
   margin-left: 0.5em
-  color: colors-ui-text-primary-body
+  margin-right: 0.25em
+  color: colors-ui-text-primary-body-subtle
   white-space: nowrap
 
 .value-annotation
@@ -266,21 +320,22 @@
   display: flex
   align-items: center
 
-  .caret-collapse
-    display: block
-    background-image: SHARED_OPEN_FA_ICON
-    background-position: center
-    background-repeat: no-repeat
-    width: 0.5em
-    height: 0.5em
-
+  // D-38: the Design System chevrons in the text colour.  The pictures they
+  // replace were near-white files both themes shared, so in the light theme
+  // the arrows all but vanished.  The 16px artwork is centred in the same
+  // 8px box; its chevron is 4x8, so nothing is cut off.
+  .caret-collapse,
   .caret-expand
     display: block
-    background-image: SHARED_CLOSE_FA_ICON
-    background-position: center
-    background-repeat: no-repeat
     width: 0.5em
     height: 0.5em
+    background-color: var(--ct-icon-color, var(--ct-ui-icon, currentColor))
+    -webkit-mask: ICON_CHEVRON_RIGHT center / 1rem no-repeat
+    mask: ICON_CHEVRON_RIGHT center / 1rem no-repeat
+
+  .caret-expand
+    -webkit-mask-image: ICON_CHEVRON_DOWN
+    mask-image: ICON_CHEVRON_DOWN
 
 .value-line-view-text
   display: flex
@@ -337,6 +392,17 @@
   font-size: 0
   overflow: hidden
 
+// How far a value box's text sits from its left edge: the value history and
+// the "where this value came from" box under a Variables row alike (Nikolay,
+// 2026-12-11: 12px).  The spacing scale has no 12px step, so it is named here.
+INLINE_VALUE_BOX_INSET = 0.75rem
+
+// Both boxes carry a 1px accent line down their left edge, so an open box
+// reads as belonging to the row above it (Nikolay, 2026-12-14).  The line is
+// the accent border `colors/ui/border/action`, the colour of the app's other
+// edge rails.  It sits inside the 12px inset, so the text does not move.
+INLINE_VALUE_BOX_RAIL = 0.0625rem
+
 // Source excerpts preserve their real line breaks and indentation. Long lines
 // scroll inside the expansion instead of wrapping or widening the State pane.
 .ct-origin-inline-chain,
@@ -344,6 +410,7 @@
   min-width: 0
   max-width: 100%
   overflow: auto
+  border-left: INLINE_VALUE_BOX_RAIL solid colors-ui-border-action
 
 .ct-origin-inline-chain-hop,
 .ct-origin-inline-chain-terminator,
@@ -355,8 +422,8 @@
 // -- Inline origin chain rows --
 .ct-origin-inline-chain
   background-color: colors-ui-surface-primary-default
-  font-family: "SpaceMono"
-  padding: 0.25em 0
+  font-family: FONT_CODE
+  padding: 0.25em 0 0.25em (INLINE_VALUE_BOX_INSET - INLINE_VALUE_BOX_RAIL)
   max-height: 8em
 
 .ct-origin-inline-chain-hop,
@@ -375,12 +442,74 @@
     color: colors-ui-text-primary-body
     text-align: left
 
+  // The kind-of-origin icon is no longer painted anywhere (button.styl, the
+  // origin button: "no rule here paints them any more"), but its empty span
+  // still took the line's gap and pushed the text 8px past the box's inset.
+  // The class stays in the markup for the tests and the native front end.
+  > [class^="ct-origin-icon-"]
+    display: none
+
+// The chain's two buttons, "Show in side panel" and "Continue tracing"
+// (isonim_state_view.nim), are the extra-small text button
+// (`ct-button-text-xs-tertiary`, button.styl): 20px tall.  Inside this box
+// they inherited the CODE font (Space Mono, set above) at the panel's 16px
+// with a 24px line, so the label overflowed its 20px frame and read as a tag
+// rather than a button (Nikolay, 2026-12-11).  They take the interface font
+// at the button label size instead (`label/md`, 12px, the Event Log's
+// "Columns" button), on one line the height of the frame's inside.
+//
+// The line height does the centring, not flex: the view writes the buttons'
+// `display` inline (`inline-block` shown, `none` hidden), so a `display` here
+// would either lose or, with `!important`, unhide a hidden button.
+.ct-origin-show-in-side-panel,
+.ct-origin-continue-chain
+  font-family: FONT_UI
+  font-size: unit(type-ui-size-label-md / 16, 'rem')
+  line-height: "calc(%s - 2 * %s)" % (CONTROL_HEIGHT_XS BUTTON_BORDER_WIDTH)
+  vertical-align: top
+  margin: 0.25rem 0.375rem 0.25rem 0
+
 // -- Inline value history rows --
 .ct-history-inline-container
   background-color: colors-ui-surface-primary-default
-  font-family: "SpaceMono"
-  padding: 0.25em 0
-  max-height: 5em
+  font-family: FONT_CODE
+  padding: 0.25em 0 0.25em (INLINE_VALUE_BOX_INSET - INLINE_VALUE_BOX_RAIL)
+  max-height: 7em
+
+  // The box holds the inset; the row's own 4px from `.ct-flex`
+  // (shared_components.styl) would add to it.
+  .ct-history-inline-row
+    padding-left: 0
+
+// The numbers and values are two columns shared by every row: the number
+// column is as wide as the box's widest number, and the values start
+// INLINE_VALUE_GAP after it (Nikolay, 2026-12-11: "make the gap between number
+// and value smaller"; it was 32px, plus the empty end of a fixed 64px column).
+// The value column fills the rest of the box, and grows past it for a long
+// value, which then scrolls as before.
+//
+// Only while the box is OPEN: the view shows and hides it with an inline
+// `display: block` / `display: none` (isonim_state_view.nim), which a class
+// rule cannot beat, so the grid is applied to the open state alone and needs
+// `!important` to replace that `block`.
+INLINE_VALUE_GAP = 0.75rem
+
+.ct-history-inline-container[style*="display: block"]
+  display: grid !important
+  grid-template-columns: max-content minmax(max-content, 1fr)
+  align-content: start
+
+  .ct-history-inline-row
+    display: grid
+    grid-column: 1 / -1
+    grid-template-columns: subgrid
+    column-gap: INLINE_VALUE_GAP
+    width: auto
+    min-width: 0
+
+    .history-location
+      min-width: 0
+      margin-right: 0
 
 .ct-history-inline-row
   display: flex
@@ -389,10 +518,14 @@
   justify-content: flex-start
   gap: 1em
 
+  // The moment in the recording the variable took this value (the trace's
+  // tick count); a click on the row jumps there.  Left-aligned, so every
+  // number starts on the box's inset line.  The fixed width is the fallback
+  // for a closed box; an open one shares one column (below).
   .history-location
     color: colors-ui-text-primary-body
     min-width: 4em
-    text-align: right
+    text-align: left
 
   // `text/warning/primary`, whose Dark value is this amber; its Light value
   // reads on the light ground.

@@ -122,6 +122,11 @@ budget_for() {
 	# inside `if inElectron:` — the IPC transport to the Electron main process,
 	# which the web has no counterpart to and must not pretend to have.
 	src/frontend/renderer.nim) echo "1 guarded" ;;
+	# The reprobuild HCR tab indicator's status-file poll (c9f7c392d):
+	# `require('fs')` after an early return when REPRO_HCR_STATUS_FILE is not
+	# named or there is no `require`. A tab keeps the `ct-reprobuild-hcr`
+	# event and never polls a file.
+	src/frontend/ui/build.nim) echo "1 guarded" ;;
 	src/frontend/subwindow.nim) echo "1 webexcluded" ;;
 	# `guarded`, and it is the module that MAKES the others guardable. Its one
 	# reach is `require('electron').ipcRenderer` inside
@@ -138,17 +143,40 @@ budget_for() {
 	# Electron's entire `fs`/`child_process`/`path` binding layer into the
 	# renderer's import graph, which is what kept `-d:ctWeb` impossible.
 	src/frontend/lib/electron_presence.nim) echo "1 guarded" ;;
-	# STILL `facade`, and deliberately not migrated in the same pass:
-	# `ui_js.nim` does not compile standalone in the dev shell (it needs the tup
-	# build's generated sources; on `dev` it fails at `resolvePendingDapResponse`
-	# before any of this), so an edit here could not be verified. Both sites are
-	# already written as `(typeof require === 'function') && ...`, so they are
-	# runtime-safe in a browser and merely emit `require` into a bundle — the
-	# least urgent two of the set. They want `fs.exists` / `fs.readText` through
-	# `ctAwaitSync`, since both callers are synchronous.
-	src/frontend/ui_js.nim) echo "2 facade" ;;
 	src/frontend/ui/agentic_worktree_test_hooks.nim) echo "3 webexcluded" ;;
-	src/frontend/ui/panel_transfer.nim) echo "7 webexcluded" ;;
+	# The Report a problem panel's trace size (2e4649f71): `folderBytes` reads
+	# the trace folder with node's `fs` and `path`, after an early
+	# `typeof require` return. In a tab it returns -1, and the "This trace"
+	# row shows the name without a size.
+	src/frontend/ui/status.nim) echo "1 guarded" ;;
+	# 7 -> 8: f1788c93b ("a second window shows its session and keeps
+	# working") added one more IPC send. The module is multi-window IPC, which
+	# a web build cannot have (capMultiWindow), so the reach is legitimate.
+	src/frontend/ui/panel_transfer.nim) echo "8 webexcluded" ;;
+	# Node programs, not renderer code: the VS Code extension's side
+	# (vscode.nim, under `ctInExtension`, reading the trace store: abd8b41aa)
+	# and the extension host's session owner (entries/vscode_host.nim, reading
+	# a stop's source: 438766406), and the build step that writes the default
+	# layouts (headless_app/generate_default_layout.nim: ebdd2bc64). Each
+	# refuses a web build by name.
+	src/frontend/vscode.nim) echo "3 webexcluded" ;;
+	src/frontend/entries/vscode_host.nim) echo "2 webexcluded" ;;
+	src/frontend/headless_app/generate_default_layout.nim) echo "2 webexcluded" ;;
+	# Not renderer code at all: it sits under viewmodel/ beside the plugin
+	# protocol, but the renderer imports only plugin_host/protocol and
+	# key_snapshot. Its JavaScript arm starts plugin processes from the
+	# Electron main process (index/plugin_sessions.nim): the signal table
+	# (`os`), the setpriv probe (`fs`, `path`) and the probe's run
+	# (`child_process`). A tab cannot start a process, so the module refuses
+	# a web build.
+	src/frontend/viewmodel/plugin_host/process_link.nim) echo "3 webexcluded" ;;
+	# A benchmark program, not renderer code: viewmodel/benchmarks/ sits in the
+	# region, but nothing in the renderer imports it, and its JavaScript build
+	# runs under node (`just bench-editor-core-js`). Its --json report is
+	# written with `fs` (caf31720e, which added the suite) and `--isolate`
+	# runs each scenario in a process of its own with `child_process`
+	# (1ef0c3bfc). The module refuses a web build by name.
+	src/frontend/viewmodel/benchmarks/editor_core_bench.nim) echo "2 webexcluded" ;;
 	*) echo "0 none" ;;
 	esac
 }

@@ -61,6 +61,7 @@
 ##      the body it is about.
 
 import std/[algorithm, sequtils, sets, strutils, tables, unittest]
+import ../../../../common/assertion_tally
 
 import ../../keymap/vim_keymap
 import ../../keymap/kakoune_keymap
@@ -77,7 +78,7 @@ import ../generators/vocabulary_generator
 proc describeError(e: EditingKeymapError): string =
   "keys:" & $e.line & ": " & e.message & " — in: " & e.text.strip()
 
-const ExpectedAssertions = 18612
+const ExpectedAssertions = 18654
   ## **+56 ON 2026-10-24 (PLAT-70 Part C)**: one declaration joined the
   ## vocabulary (`search-selection-whole-word`), swept like every other, and
   ## Vim's editor table gained `/` / `?` (`find.open`) and the four `*`
@@ -559,7 +560,7 @@ suite "PLAT-31: conflict detection, on PLANTED conflicts, in four scopes":
       let chords = aTerminalChordIn(s)
       ck chords.len == 1
       var planted = keymapOf(model)
-      planted.addBinding EditingBinding(
+      planted.bindings = planted.bindings & EditingBinding(
         model: model, scope: BindingScope(modes: {mode}, products: {},
                                           panes: {epEditor}),
         chords: chords, operation: "undo", args: OpArgs(),
@@ -583,7 +584,7 @@ suite "PLAT-31: conflict detection, on PLANTED conflicts, in four scopes":
       let chords = aTerminalChordIn(s)
       ck chords.len == 1
       var planted = keymapOf(model)
-      planted.addBinding EditingBinding(
+      planted.bindings = planted.bindings & EditingBinding(
         model: model, scope: BindingScope(modes: {mode}, products: {},
                                           panes: {epEditor}),
         chords: chords & @["Ctrl+y"], operation: "redo", args: OpArgs(),
@@ -608,7 +609,7 @@ suite "PLAT-31: what a keymap reaches and what it files, as an equality":
       # could otherwise use to excuse a binding that exists.
       ck coverageOverlaps(def).len == 0
       ck reach.len + filed.len == operations().len
-      ck operations().len == 246
+      ck operations().len == 257
 
   test "every model: the coverage GAP is empty":
     for def in allModels():
@@ -1042,7 +1043,7 @@ suite "PLAT-31: the trie is the structure resolution walks":
     # `conflictsIn`, which is the wrapper.
     let s = scopeFor(bkVim, emNormal)
     var planted = vim.keymap
-    planted.addBinding EditingBinding(
+    planted.bindings = planted.bindings & EditingBinding(
       model: bkVim, scope: BindingScope(modes: {emNormal}, products: {},
                                         panes: {epEditor}),
       chords: @["x"], operation: "undo", args: OpArgs(), spelling: "x")
@@ -1135,7 +1136,7 @@ suite "PLAT-31: the trie is the structure resolution walks":
     for key in LinewiseAroundOperatorKeys:
       ck key notin LinewiseInnerOperatorKeys
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

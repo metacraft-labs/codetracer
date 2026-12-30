@@ -12,7 +12,9 @@ on:
       - 'ci/lib/not-provided-filter.sh'
       - 'scripts/resolve-sibling-rev.sh'
       - 'scripts/run-cross-repo-tests.sh'
+      - 'ci/lib/recorder-lock-sibling.sh'
       - 'ci/test/build-recorder-siblings.sh'
+      - '.github/actions/build-recorder-sibling/action.yml'
       - '.github/workflows/cross-repo-tests.yml'
   push:
     branches: [main, dev, stable]
@@ -25,7 +27,9 @@ on:
       - 'ci/lib/not-provided-filter.sh'
       - 'scripts/resolve-sibling-rev.sh'
       - 'scripts/run-cross-repo-tests.sh'
+      - 'ci/lib/recorder-lock-sibling.sh'
       - 'ci/test/build-recorder-siblings.sh'
+      - '.github/actions/build-recorder-sibling/action.yml'
       - '.github/workflows/cross-repo-tests.yml'
   workflow_dispatch:
     inputs:
@@ -34,7 +38,7 @@ on:
         required: false
         default: ''
       shell_recorders_ref:
-        description: 'shell-recorders git ref to test against (default: dev)'
+        description: 'shell-recorders git ref to test against (default: agents, the branch flake.nix follows)'
         required: false
         default: ''
 
@@ -81,9 +85,16 @@ jobs:
     # cpu_core + cpu_atom it taskset's the suite onto the high-base-frequency
     # cores. So on a 12900K the tracee is confined to CPUs 0-15 twice over.
     #
-    # Placed on -g1 rather than -g2 to balance the split; see the routing
-    # commit for the runtime figures.
-    runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-001
+    # `bare-metal`: not in a container. Incus moves a container's processors
+    # when others start or stop, and rr then cannot replay on the processor it
+    # recorded on ("Can't bind to requested CPU").
+    runs-on: [self-hosted, linux, x64, bare-metal, rr-hw-counters]
+    # Not for a pull request from a fork: this is our own machine.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    # Not beside test-ui-tests-rr, which builds as much on the same disk:
+    # docs/ci-server.md, "Large jobs in pairs".
+    concurrency:
+      group: rr-bare-metal-${{ github.sha }}
 
     steps:
       - name: Mint installation token for cross-repo sibling access
@@ -93,17 +104,34 @@ jobs:
         # CI_TOKEN_PROVIDER_APP_ID + CI_TOKEN_PROVIDER_PRIVATE_KEY
         # secrets via the CI Token Provider GitHub App.
         id: ci_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            lldb-sys.rs
+          permission-contents: read
 
       - name: Checkout codetracer
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
+
+      - name: Clear the build folders an earlier job left
+        run: bash ci/lib/clear-build-folders.sh
+
+      # The build writes more than 20 GB, and other jobs share this disk.
+      - name: Check that the machine has room for the build
+        run: |
+          free="$(df -BG --output=avail . | tail -1 | tr -dc 0-9)"
+          echo "free: ${free} GB"
+          [ "$free" -ge 45 ] || { echo "::error::this job needs 45 GB of free disk, the runner has ${free}"; exit 1; }
 
       - name: Setup dev env
         # setup-dev-env installs Nix (with the Attic substituter/keys) and
@@ -112,31 +140,30 @@ jobs:
         # the former Checkout-manifests / Resolve-lock / per-sibling
         # clone-repo machinery. The rr_backend_ref workflow_dispatch input
         # overrides codetracer-native-backend's ref. Empty means the commit
-        # flake.lock and repro.lock lock, not `dev`: native-backend is an
-        # `/agents` input in flake.nix, so `dev` is a tree the Nix lane does
-        # not build. Refresh it with the lock.
+        # flake.lock locks, not `dev`: native-backend is private, so the
+        # public repro.lock cannot carry it, and `dev` is a tree the Nix lane
+        # does not build. Refresh it with flake.lock.
         # The native-backend submodule unfold below is still bespoke
         # because the path:-flake-input visibility fix is specific to this
         # repo's flake.
-        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
+        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@8dbeb85223c8802e127716d0a1a9a8bccf5e9acb
         with:
           env-flavor: nix
           gh-token: ${{ steps.ci_token.outputs.token }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ secrets.ATTIC_TOKEN }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           attic-cache: ${{ vars.ATTIC_CACHE }}
           siblings: |
-            codetracer-native-backend=${{ github.event.inputs.rr_backend_ref || '1eebd50ba74623316ece25e8808f5a041d8a84c9' }}
-            # codetracer-trace-format{,-nim} BY COMMIT, not `=dev`: the two halves of
-            # the FFI pair are `/agents` inputs in flake.nix, and trace-format's `dev`
-            # tip (051a298, 2026-09-30) predates the FileTable / PathTableKind API that
-            # src/db-backend's ctfs_trace_reader has called since 2026-10-03, so a
-            # sibling cloned at `dev` fails to compile. Full account and the refresh
-            # rule: .github/actions/setup-db-backend-siblings/action.yml.
-            codetracer-trace-format=8794892b43516f033360adaa702219d0d7974449
-            codetracer-trace-format-nim=4c67a4507b1fe64752f71f287e62e8c4a3953b61
-            codetracer-native-recorder=c009b074c22a0a53ab764eb38eb959442697fda6
+            codetracer-native-backend=${{ github.event.inputs.rr_backend_ref || '599b25facf20c1d811ac08a840c69f6219ac248c' }}
+            # A bare name takes the revision this commit's repro.lock pins. Only a
+            # sibling the public lock cannot carry is named by commit, at its home's
+            # revision (setup-db-backend-siblings/action.yml explains both).
+            codetracer-trace-format
+            codetracer-trace-format-nim
+            codetracer-native-recorder=0368e526a7f6225b76a2acc8b14986af4fb7c034
+      - name: Fetch the Nim source
+        run: bash ci/fetch-nim-source.sh
 
       - name: Unfold native-backend submodules into parent index
         # codetracer-native-backend's flake.nix has
@@ -181,6 +208,10 @@ jobs:
         # fix.  ci/test/direnv-provenance-test.sh keeps every direnv call site
         # on a dev shell this repo defines.
         run: |
+          # On an empty store this compiles the dev shell, and the runner may
+          # have no more than 10 GiB.
+          export NIX_CONFIG="${NIX_CONFIG:-}"$'\n''max-jobs = 2'$'\n''cores = 4'
+          bash ci/realise-within-memory.sh nix develop .#devShells.x86_64-linux.default --command true
           nix develop .#devShells.x86_64-linux.default --command \
             direnv allow "$(pwd)/../codetracer-native-recorder"
 
@@ -196,7 +227,8 @@ jobs:
         # ``direnv exec "$RECORDER_DIR"`` loads.
         run: |
           RECORDER_DIR="$(pwd)/../codetracer-native-recorder"
-          nix develop .#devShells.x86_64-linux.default --command \
+          ci/lib/build-quietly.sh "the emulator's dependencies" \
+            nix develop .#devShells.x86_64-linux.default --command \
             direnv exec "$RECORDER_DIR" \
               bash -c "cd '$RECORDER_DIR/ct_emulator' && nimble install --depsOnly -y"
 
@@ -235,7 +267,7 @@ jobs:
           # then found nothing, rebuilt outside this repo's LLDB shell, and died
           # with "unable to locate shared library of liblldb" (run 35707046571).
           # Build where the next step looks, and check it is there.
-          nix develop "$CLONE_DIR" --command \
+          bash ci/lib/build-quietly.sh ct-native-replay nix develop "$CLONE_DIR" --max-jobs 2 --cores 4 --command \
             bash -c "cd '$CLONE_DIR' && CARGO_TARGET_DIR='$CLONE_DIR/target' cargo build"
           if [ ! -x "$CLONE_DIR/target/debug/ct-native-replay" ]; then
             echo "::error::cargo build succeeded but $CLONE_DIR/target/debug/ct-native-replay is missing"
@@ -283,12 +315,16 @@ jobs:
 
       - name: Upload test logs
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: rr-backend-test-logs
           path: target/cross-test-logs/
           retention-days: 14
           if-no-files-found: ignore
+
+      - name: Clear this job's build folders
+        if: always()
+        run: bash ci/lib/clear-build-folders.sh
 
   # The db-backend tests that record through a SIBLING recorder that
   # codetracer's dev shell does not ship: Bash and Zsh, PHP, the value-origin
@@ -307,10 +343,13 @@ jobs:
   # recorders instead of adding a job (and a Linux x64 queue slot) of its own.
   recorder-tests:
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-001
+    env:
+      # The suites read no debug information of this repository's own binaries.
+      CARGO_PROFILE_DEV_DEBUG: "0"
     # The thirteen recorder builds dominate; most of their dependency trees are
     # large (cairo-lang, fuel-vm, solana sbpf, aiken, sui, miden, revm). Bounded
     # so a hung build frees the runner.
-    timeout-minutes: 210
+    timeout-minutes: 300
 
     steps:
       - name: Mint installation token for cross-repo sibling access
@@ -320,17 +359,25 @@ jobs:
         # CI_TOKEN_PROVIDER_APP_ID + CI_TOKEN_PROVIDER_PRIVATE_KEY
         # secrets via the CI Token Provider GitHub App.
         id: ci_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
+          permission-contents: read
 
       - name: Checkout codetracer
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
+
+      - name: Clear the build folders an earlier job left
+        run: bash ci/lib/clear-build-folders.sh
 
       - name: Setup dev env
         # THE SIBLING SET THIS JOB NEEDS IS NOT THE SHELL RECORDERS' SIBLING
@@ -371,14 +418,18 @@ jobs:
           gh-token: ${{ steps.ci_token.outputs.token }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ secrets.ATTIC_TOKEN }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           attic-cache: ${{ vars.ATTIC_CACHE }}
           extra-siblings: |
-            codetracer-shell-recorders=${{ github.event.inputs.shell_recorders_ref || 'dev' }}
+            codetracer-shell-recorders=${{ github.event.inputs.shell_recorders_ref || 'agents' }}
 
       - name: Build shell trace writer
+        # On an empty store this step compiles the dev shell, and one build
+        # per core passes the runner's memory cap.
         run: |
           CLONE_DIR="$(pwd)/../codetracer-shell-recorders"
+          export NIX_CONFIG="${NIX_CONFIG:-}"$'\n''max-jobs = 3'$'\n''cores = 4'
+          bash ci/realise-within-memory.sh nix develop .#devShells.x86_64-linux.default --command true
           nix develop .#devShells.x86_64-linux.default --command \
             bash -c "cd '$CLONE_DIR' && cargo build"
 
@@ -405,14 +456,30 @@ jobs:
         # environment so nim/nimble come from the recorder's flake.
         run: |
           RECORDER_DIR="${{ github.workspace }}/../codetracer-native-recorder"
-          nix develop .#devShells.x86_64-linux.default --command \
+          ci/lib/build-quietly.sh "the emulator's dependencies" \
+            nix develop .#devShells.x86_64-linux.default --command \
             direnv exec "$RECORDER_DIR" \
               bash -c "cd '$RECORDER_DIR/ct_emulator' && nimble install --depsOnly -y"
 
-      # The recorder siblings, cloned with `clone-repo` rather than added to the
-      # `extra-siblings` block above: those entries are `=dev` branch tips, and
-      # ci/test/sibling-provisioning-test.sh's branch-tip ceiling is lowered,
-      # never raised. Same shape `test-non-gui` uses for the js recorder.
+      - name: Mint a token for the clones below
+        # An installation token lives an hour, and the clones below come after
+        # 'Resolve ct_emulator nimble dependencies', which can take most of
+        # one on a cold runner: hand them a token minted here, not the job's first
+        # (ci/test/late-clone-token-test.py).
+        id: late_token
+        uses: ./.github/actions/refresh-github-token
+        with:
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
+
+      # The recorder siblings, cloned with `clone-repo` after the late token
+      # above. Each is cloned at its `dev` branch tip, NOT at a lock revision:
+      # moving one into a `siblings:` block (a bare name there takes the
+      # revision repro.lock or the test lock pins) is what would pin it.
+      # Same shape `test-non-gui` uses for the js recorder.
       - name: Clone codetracer-cairo-recorder sibling
         uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
         with:
@@ -420,7 +487,7 @@ jobs:
           ref: dev
           path: ${{ github.workspace }}/../codetracer-cairo-recorder
           submodules: "false"
-          gh-token: ${{ steps.ci_token.outputs.token }}
+          gh-token: ${{ steps.late_token.outputs.token }}
 
       - name: Clone codetracer-circom-recorder sibling
         uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
@@ -429,7 +496,7 @@ jobs:
           ref: dev
           path: ${{ github.workspace }}/../codetracer-circom-recorder
           submodules: "false"
-          gh-token: ${{ steps.ci_token.outputs.token }}
+          gh-token: ${{ steps.late_token.outputs.token }}
 
       - name: Clone codetracer-leo-recorder sibling
         uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
@@ -438,7 +505,7 @@ jobs:
           ref: dev
           path: ${{ github.workspace }}/../codetracer-leo-recorder
           submodules: "false"
-          gh-token: ${{ steps.ci_token.outputs.token }}
+          gh-token: ${{ steps.late_token.outputs.token }}
 
       - name: Clone codetracer-cardano-recorder sibling
         uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
@@ -447,7 +514,7 @@ jobs:
           ref: dev
           path: ${{ github.workspace }}/../codetracer-cardano-recorder
           submodules: "false"
-          gh-token: ${{ steps.ci_token.outputs.token }}
+          gh-token: ${{ steps.late_token.outputs.token }}
 
       - name: Clone codetracer-solana-recorder sibling
         uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
@@ -456,7 +523,7 @@ jobs:
           ref: dev
           path: ${{ github.workspace }}/../codetracer-solana-recorder
           submodules: "false"
-          gh-token: ${{ steps.ci_token.outputs.token }}
+          gh-token: ${{ steps.late_token.outputs.token }}
 
       - name: Clone codetracer-fuel-recorder sibling
         uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
@@ -465,7 +532,7 @@ jobs:
           ref: dev
           path: ${{ github.workspace }}/../codetracer-fuel-recorder
           submodules: "false"
-          gh-token: ${{ steps.ci_token.outputs.token }}
+          gh-token: ${{ steps.late_token.outputs.token }}
 
       - name: Clone codetracer-php-recorder sibling
         uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
@@ -474,7 +541,7 @@ jobs:
           ref: dev
           path: ${{ github.workspace }}/../codetracer-php-recorder
           submodules: "false"
-          gh-token: ${{ steps.ci_token.outputs.token }}
+          gh-token: ${{ steps.late_token.outputs.token }}
 
       - name: Clone codetracer-evm-recorder sibling
         uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
@@ -483,7 +550,7 @@ jobs:
           ref: dev
           path: ${{ github.workspace }}/../codetracer-evm-recorder
           submodules: "false"
-          gh-token: ${{ steps.ci_token.outputs.token }}
+          gh-token: ${{ steps.late_token.outputs.token }}
 
       - name: Clone codetracer-flow-recorder sibling
         uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
@@ -492,7 +559,7 @@ jobs:
           ref: dev
           path: ${{ github.workspace }}/../codetracer-flow-recorder
           submodules: "false"
-          gh-token: ${{ steps.ci_token.outputs.token }}
+          gh-token: ${{ steps.late_token.outputs.token }}
 
       - name: Clone codetracer-miden-recorder sibling
         uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
@@ -501,7 +568,7 @@ jobs:
           ref: dev
           path: ${{ github.workspace }}/../codetracer-miden-recorder
           submodules: "false"
-          gh-token: ${{ steps.ci_token.outputs.token }}
+          gh-token: ${{ steps.late_token.outputs.token }}
 
       - name: Clone codetracer-move-recorder sibling
         uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
@@ -510,7 +577,7 @@ jobs:
           ref: dev
           path: ${{ github.workspace }}/../codetracer-move-recorder
           submodules: "false"
-          gh-token: ${{ steps.ci_token.outputs.token }}
+          gh-token: ${{ steps.late_token.outputs.token }}
 
       - name: Clone codetracer-polkavm-recorder sibling
         uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
@@ -519,7 +586,7 @@ jobs:
           ref: dev
           path: ${{ github.workspace }}/../codetracer-polkavm-recorder
           submodules: "false"
-          gh-token: ${{ steps.ci_token.outputs.token }}
+          gh-token: ${{ steps.late_token.outputs.token }}
 
       - name: Clone codetracer-ton-recorder sibling
         uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
@@ -528,32 +595,162 @@ jobs:
           ref: dev
           path: ${{ github.workspace }}/../codetracer-ton-recorder
           submodules: "false"
-          gh-token: ${{ steps.ci_token.outputs.token }}
+          gh-token: ${{ steps.late_token.outputs.token }}
 
-      - name: Build recorder siblings
-        # Each recorder is built in its own dev shell with its own `just`
-        # targets; codetracer's shell only supplies direnv and just.
-        env:
-          CARGO_NET_GIT_FETCH_WITH_CLI: "true"
-        run: nix develop .#devShells.x86_64-linux.default --command just build-recorder-siblings
+      # Each recorder is built in its own dev shell with its own `just` targets,
+      # one step each, with a new token at the start of each. The list is the
+      # justfile's `recorder_siblings` (ci/test/dev-shell-contract-compilers-test.sh).
+      - name: Build codetracer-cairo-recorder
+        uses: ./.github/actions/build-recorder-sibling
+        with:
+          recorder: codetracer-cairo-recorder
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
+
+      - name: Build codetracer-circom-recorder
+        uses: ./.github/actions/build-recorder-sibling
+        with:
+          recorder: codetracer-circom-recorder
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
+
+      - name: Build codetracer-leo-recorder
+        uses: ./.github/actions/build-recorder-sibling
+        with:
+          recorder: codetracer-leo-recorder
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
+
+      - name: Build codetracer-cardano-recorder
+        uses: ./.github/actions/build-recorder-sibling
+        with:
+          recorder: codetracer-cardano-recorder
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
+
+      - name: Build codetracer-solana-recorder
+        uses: ./.github/actions/build-recorder-sibling
+        with:
+          recorder: codetracer-solana-recorder
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
+
+      - name: Build codetracer-fuel-recorder
+        uses: ./.github/actions/build-recorder-sibling
+        with:
+          recorder: codetracer-fuel-recorder
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
+
+      - name: Build codetracer-php-recorder
+        uses: ./.github/actions/build-recorder-sibling
+        with:
+          recorder: codetracer-php-recorder
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
+
+      - name: Build codetracer-evm-recorder
+        uses: ./.github/actions/build-recorder-sibling
+        with:
+          recorder: codetracer-evm-recorder
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
+
+      - name: Build codetracer-flow-recorder
+        uses: ./.github/actions/build-recorder-sibling
+        with:
+          recorder: codetracer-flow-recorder
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
+
+      - name: Build codetracer-miden-recorder
+        uses: ./.github/actions/build-recorder-sibling
+        with:
+          recorder: codetracer-miden-recorder
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
+
+      - name: Build codetracer-move-recorder
+        uses: ./.github/actions/build-recorder-sibling
+        with:
+          recorder: codetracer-move-recorder
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
+
+      - name: Build codetracer-polkavm-recorder
+        uses: ./.github/actions/build-recorder-sibling
+        with:
+          recorder: codetracer-polkavm-recorder
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
+
+      - name: Build codetracer-ton-recorder
+        uses: ./.github/actions/build-recorder-sibling
+        with:
+          recorder: codetracer-ton-recorder
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
 
       - name: Run recorder integration tests
         # Graceful skipping OFF (the recipe sets it): every recorder these tests
         # use is built above, and the Solana and Sway fixtures' compilers
-        # (cargo-build-sbf, forc) come from codetracer's Linux dev shell.
+        # (cargo-build-sbf, forc) come from codetracer's `full` dev shell.
         # CT_EMULATOR_EXTRA_NIM_PATHS: the emulator's `syscall_replay.nim`
         # imports `stew/endians2`, which `ct_emulator.nimble` does not declare;
         # codetracer's pinned `libs/nim-stew` and `libs/nim-result` supply it, as
         # in the other db-backend jobs.
         env:
           CT_EMULATOR_EXTRA_NIM_PATHS: ${{ github.workspace }}/libs/nim-stew/stew:${{ github.workspace }}/libs/nim-stew:${{ github.workspace }}/libs/nim-result
-        run: nix develop .#devShells.x86_64-linux.default --command just test-recorder-siblings
+        run: nix develop .#devShells.x86_64-linux.full --command just test-recorder-siblings
 
       - name: Upload test logs
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: recorder-test-logs
           path: target/cross-test-logs/
           retention-days: 14
           if-no-files-found: ignore
+
+      - name: Clear this job's build folders
+        if: always()
+        run: bash ci/lib/clear-build-folders.sh

@@ -18,7 +18,12 @@
 ## supports three (`asyncdispatch`, `chronos`, `none`). Attaching one there
 ## would decide chronos policy for every other consumer of that library.
 ##
-## `ct` is `asyncdispatch`, so this attaches `std/asynchttpclient`.
+## `ct` is `asyncdispatch`, so this attaches `bounded_http.boundedRequestAsync`,
+## which is `std/asynchttpclient` with limits: it follows no redirect (a 3xx
+## is the issuer's answer, returned as it is, so a request body such as a
+## refresh token is never sent on to another URL), keeps at most
+## `MaxIssuerAnswerBytes` of an answer, and gives the exchange one deadline,
+## from connecting to the end of the answer.
 ##
 ## ## The CA file is a PARAMETER, and there is no environment variable
 ##
@@ -32,11 +37,17 @@
 ## environment; this module is held to the same rule by inspection, and
 ## `oidc_test.nim` asserts it mechanically.
 ##
+## The issuer's certificate must chain to that CA (or the system's store)
+## and name the issuer's host; `boundedRequestAsync` checks both during the
+## handshake, before any of the request is sent, with one context per host and
+## CA file in each thread.
+##
 ## There is deliberately **no** "skip verification" argument. A caller that
 ## needs a private CA passes its certificate; a caller that wants no
 ## verification has to write that itself, in the open.
 
-import std/[asyncdispatch, httpclient, net]
+import std/[asyncdispatch, httpclient, strutils, uri]
+import ../utilities/bounded_http
 import nim_everywhere/http
 import nim_everywhere/platform
 import nim_everywhere/async_compat
@@ -45,22 +56,20 @@ const
   DefaultRequestTimeoutMs* = 20_000
     ## Long enough for a slow issuer, short enough that a device-grant poll
     ## cannot outlive its own interval. RFC 8628's default interval is 5s, so a
-    ## request that hung for a minute would stack polls.
+    ## request that hung for a minute would stack polls. It bounds the
+    ## exchange from connecting to the end of the answer (resolving the
+    ## issuer's name is a blocking call it does not bound).
+
+  MaxIssuerAnswerBytes* = MaxSmallAnswerBytes
+    ## The largest 2xx answer kept: a discovery document, a key set or a token
+    ## grant is a few kilobytes. Of an error answer only the first
+    ## `MaxErrorTextBytes` are kept.
 
   TransportFailureStatus* = 599
     ## What `fetchHttp`'s JS arm answers when the fetch itself fails, reused
     ## here so that a caller distinguishing "the issuer said no" from "the
     ## issuer was not reached" reads the same number on both backends. It is
     ## outside the HTTP status space on purpose.
-
-proc newSslContextOrNil(caFile: string): SslContext =
-  ## A context pinned to one CA bundle, or `nil` to mean "the system store".
-  ##
-  ## `nil` is `std/asynchttpclient`'s own "use the default", so the ordinary
-  ## production path adds nothing and a private CA is strictly additive.
-  if caFile.len == 0:
-    return nil
-  newContext(verifyMode = CVerifyPeer, caFile = caFile)
 
 func toStdMethod(m: platform.HttpMethod): httpclient.HttpMethod =
   ## nim-everywhere's four verbs onto `std/httpclient`'s enum. An exhaustive
@@ -72,50 +81,76 @@ func toStdMethod(m: platform.HttpMethod): httpclient.HttpMethod =
   of hmPut: httpclient.HttpPut
   of hmDelete: httpclient.HttpDelete
 
+func failureSentence*(url, error: string; timeoutMs: int): string =
+  ## What went wrong and what to do, for the person who typed the command.
+  ## `error` is the exception's text: an asynchronous one carries its
+  ## traceback in the message, and only its first line is ever used.
+  let u = parseUri(url)
+  let address = u.scheme & "://" & u.hostname &
+    (if u.port.len > 0: ":" & u.port else: "")
+  var first = error.strip()
+  let lineEnd = first.find({'\r', '\n'})
+  if lineEnd >= 0: first.setLen lineEnd
+  let e = first.toLowerAscii()
+  func has(words: varargs[string]): bool =
+    for w in words:
+      if w in e: return true
+    false
+  if has("ssl/tls ca certificate"):
+    # Raised before connecting: this computer's own list is the problem.
+    address & " was not contacted: the certificates to check it against could " &
+      "not be loaded. Check the CA file given with --licensing-ca-file, or " &
+      "this computer's CA certificates"
+  elif has("certificate"):
+    address & " did not prove who it is: its certificate was not accepted, so " &
+      "nothing was sent to it. Check this computer's date and whether a proxy " &
+      "or network filter answers in its place"
+  elif has("refused"):
+    address & " could not be reached: connection refused. Check your network " &
+      "connection and try again"
+  elif has("name or service not known", "name resolution", "no address associated",
+           "nodename nor servname", "no such host", "host not found", "not known"):
+    address & " could not be reached: the name " & u.hostname & " was not found. " &
+      "Check your network connection and try again"
+  elif has("unanswered", "timed out", "timeout", "within", "deadline"):
+    address & " did not answer within " & $((timeoutMs + 999) div 1000) &
+      " seconds. Check your network connection and try again"
+  else:
+    address & " could not be reached: " & first
+
 proc performRequest(request: HttpRequest; caFile: string;
                     timeoutMs: int): Future[HttpResponse] {.async.} =
   ## ONE REQUEST, AND IT NEVER RAISES.
   ##
   ## Every failure — DNS, TLS, refused connection, timeout — comes back as a
-  ## `TransportFailureStatus` response whose body names what went wrong. The
+  ## `TransportFailureStatus` response whose body is a sentence
+  ## (`failureSentence`). The
   ## callers are `oidc.nim`'s discovery and poll loops, and a raised exception
   ## there would have to be caught at every one of them or it would abort a
   ## polling loop that RFC 8628 requires to continue. `PlatformOutcome`'s
   ## header makes the same argument for the facade: errors cross a transport
   ## boundary as values.
+  ##
+  ## A redirect, and any other status a server sends, comes back as that
+  ## status; an answer over its limit comes back as a `TransportFailureStatus`
+  ## whose body names the limit.
   var headers = newHttpHeaders()
   for h in request.headers:
     headers[h.name] = h.value
 
-  var client: AsyncHttpClient
   try:
-    client = newAsyncHttpClient(sslContext = newSslContextOrNil(caFile),
-                                headers = headers)
-  except CatchableError as err:
-    # Almost always the CA file: `newContext` raises when it cannot read it,
-    # and a caller that mistyped the path should learn that rather than see a
-    # connection error.
-    return response(TransportFailureStatus,
-      "the HTTP client could not be created: " & err.msg)
-
-  try:
-    let call = client.request(url = request.url,
-                              httpMethod = toStdMethod(request.httpMethod),
-                              body = request.body)
-    if not await call.withTimeout(timeoutMs):
-      return response(TransportFailureStatus,
-        "no answer from " & request.url & " within " & $timeoutMs & "ms")
-    let reply = call.read()
+    # The headers go with this one request, not with a client that could
+    # carry them anywhere else.
+    let reply = await boundedRequestAsync(request.url, MaxIssuerAnswerBytes,
+      httpMethod = toStdMethod(request.httpMethod), body = request.body,
+      headers = headers, deadlineMs = timeoutMs, caFile = caFile)
     var outHeaders: seq[HttpHeader]
     for name, value in reply.headers.pairs:
       outHeaders.add header(name, value)
-    return response(reply.code.int, await reply.body, outHeaders)
+    return response(reply.code, reply.body, outHeaders)
   except CatchableError as err:
     return response(TransportFailureStatus,
-      "the request to " & request.url & " failed: " & err.msg)
-  finally:
-    try: client.close()
-    except CatchableError: discard
+      failureSentence(request.url, err.msg, timeoutMs))
 
 proc newIssuerHttpTransport*(caFile = ""; timeoutMs = DefaultRequestTimeoutMs
                             ): HttpAsyncTransport =

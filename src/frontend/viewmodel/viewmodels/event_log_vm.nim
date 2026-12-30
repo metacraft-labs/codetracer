@@ -55,7 +55,7 @@
 ##   vm.nextPage()
 ##   echo vm.totalPages.val       # derived from store data
 
-import std/[json, options, strutils, tables, unicode]
+import std/[json, options, sequtils, strutils, tables, unicode]
 import ./action_sink
 
 import isonim/core/[signals, computation, owner, batch]
@@ -69,6 +69,9 @@ export viewport
 export row_address
 import ./table_overflow
 import ./table_fit
+import ./nim_display
+import ./chronology_presets
+export chronology_presets
 from ../keymap/operation_catalogue import parseColumnResize
 
 const
@@ -83,12 +86,30 @@ const
 
 type
   MarkerDirection* = enum
-    ## Per spec §2 — only Send and Recv are well-formed.
+    ## Per spec §2 — Send / Recv cross boundaries; Milestone marks a
+    ## project-configured horizontal chronological divider.
     ## `mdUnknown` covers wire-shape regressions (legacy backend, bad
     ## JSON) so the renderer can degrade gracefully without throwing.
     mdSend
     mdRecv
+    mdMilestone
     mdUnknown
+
+  EventLogScrollRequest* = object
+    ## Programmatic scroll command sent to the Event Log view when synced
+    ## scrolling follows another timeline pane (e.g. Sequence Diagram).
+    serial*: int
+    targetRow*: int
+    targetTick*: uint64
+
+  EventLogVisibleAnchor* = object
+    ## Chronological anchor describing the top/center visible Event Log row
+    ## emitted during user scroll so synced timeline panes follow smoothly.
+    rowIndex*: int
+    tick*: uint64
+    eventId*: uint64
+    markerId*: int
+    processName*: string
 
   MarkerEventRow* = object
     ## §5.1 row metadata returned by `ct/event-load`. Mirrors the
@@ -112,6 +133,22 @@ type
       ## counterpart carries its originating recording id so the §5.3
       ## jump button can render `→ recv (be:thread-1)` correctly).
       ## Empty for rows that come from the local event-load response.
+    role*: string
+      ## Optional manifest role populated by session-wide
+      ## `ct/pairIndexLookup` responses (e.g. `"lighthouse-cl"`,
+      ## `"prysm-cl"`) so 1-to-many multicast pickers label peer
+      ## clients cleanly.
+
+  CounterpartPickerState* = object
+    ## Transient UI state of the 1-to-many multicast counterpart jump
+    ## menu opened when clicking a boundary chip that resolves to more
+    ## than one peer counterpart.
+    open*: bool
+    sourceMarkerId*: int
+    sourceEventIndex*: int
+    boundaryId*: string
+    keyValue*: string
+    counterparts*: seq[MarkerEventRow]
 
   CounterpartKey* = tuple
     ## Composite cache key used by `EventLogVM.counterpartCache`. The
@@ -179,9 +216,7 @@ type
       ## it (`column(2).visible(false)`), and Event-Log-Pane.md's column table
       ## lists the path column "Default Visible: No".
     elcKind = "kind"
-      ## What kind of event it is. The desktop's column has no title and
-      ## draws only a row expander there; the terminal and GPUI draw the
-      ## event's category.
+      ## What kind of event it is: the event's category, shown on all front-ends.
     elcOutput = "output"
       ## The event's text.
 
@@ -242,6 +277,85 @@ func eventLogColumnTitle*(c: EventLogColumn): string =
 func defaultEventLogColumns*(): EventLogColumns =
   EventLogColumns(order: @DesktopEventLogColumnOrder,
                   hidden: DefaultHiddenEventLogColumns)
+
+const EventLogColumnsFileName* = "event-log-columns"
+  ## File name in the native state root for the persisted column layout
+  ## (order and hidden set).  Widths are kept separately in `table-columns`.
+
+func elcStorageName*(col: EventLogColumn): string =
+  ## Storage-safe name for a column. `elcIndex`'s enum value is `"#"`,
+  ## which is not safe in a plain-text format, so it maps to `"index"`.
+  case col
+  of elcIndex: "index"
+  else: $col
+
+func elcFromStorageName*(name: string): Option[EventLogColumn] =
+  ## Reverse of `elcStorageName`.
+  for col in EventLogColumn:
+    if elcStorageName(col) == name:
+      return some(col)
+  none(EventLogColumn)
+
+func encodeEventLogColumns*(c: EventLogColumns): string =
+  ## `"order:tick,index,...\nhidden:location\n"` — the layout minus widths.
+  ## An empty hidden set writes no `hidden:` line so absent == default.
+  result = "order:" & c.order.mapIt(elcStorageName(it)).join(",") & "\n"
+  if card(c.hidden) > 0:
+    var names: seq[string]
+    for col in c.order:        # iterate in order for determinism
+      if col in c.hidden:
+        names.add elcStorageName(col)
+    result &= "hidden:" & names.join(",") & "\n"
+
+func decodeEventLogColumns*(text: string):
+    tuple[ok: bool; c: EventLogColumns; message: string] =
+  ## Parse back what `encodeEventLogColumns` produced.
+  ## Refuses if any column is unknown, duplicated or missing from `order`.
+  var order: seq[EventLogColumn]
+  var hidden: set[EventLogColumn]
+  var hasOrder = false
+  for raw in text.splitLines:
+    let line = raw.strip
+    if line.len == 0 or line.startsWith("#"):
+      continue
+    let colon = line.find(':')
+    if colon < 0:
+      return (false, defaultEventLogColumns(), "not a key:value line: `" & line & "`")
+    let key = line[0 ..< colon]
+    let value = line[colon + 1 .. ^1]
+    case key
+    of "order":
+      for name in value.split(','):
+        let n = name.strip
+        if n.len == 0: continue
+        let colOpt = elcFromStorageName(n)
+        if colOpt.isNone:
+          return (false, defaultEventLogColumns(), "unknown column: `" & n & "`")
+        order.add colOpt.get
+      hasOrder = true
+    of "hidden":
+      for name in value.split(','):
+        let n = name.strip
+        if n.len == 0: continue
+        let colOpt = elcFromStorageName(n)
+        if colOpt.isNone:
+          return (false, defaultEventLogColumns(), "unknown hidden column: `" & n & "`")
+        hidden.incl colOpt.get
+    else:
+      return (false, defaultEventLogColumns(), "unknown key: `" & key & "`")
+  if not hasOrder:
+    return (false, defaultEventLogColumns(), "missing order line")
+  var seen: set[EventLogColumn]
+  for col in order:
+    if col in seen:
+      return (false, defaultEventLogColumns(),
+              "duplicate column in order: `" & elcStorageName(col) & "`")
+    seen.incl col
+  for col in EventLogColumn:
+    if col notin seen:
+      return (false, defaultEventLogColumns(),
+              "missing column in order: `" & elcStorageName(col) & "`")
+  (true, EventLogColumns(order: order, hidden: hidden), "")
 
 func visibleColumns*(c: EventLogColumns): seq[EventLogColumn] =
   ## The columns shown, in display order.
@@ -454,7 +568,9 @@ type
     ##
     ## Mutable signals:
     ##   selectedRow      — index of the selected row, or none
-    ##   viewport         — what the view was given (`setViewport`)
+    ##   viewport         — the window request's viewport: the last report
+    ##                      of a burst (debounced, `setViewport`)
+    ##   shownViewport    — what the view shows now: every report, at once
     ##   currentPage      — zero-based page index, `firstRow div rows`
     ##   pageSize         — the viewport's rows (0 until measured)
     ##   searchQuery      — current search/filter text
@@ -476,8 +592,26 @@ type
     # -- Mutable state --
     selectedRow*: Signal[Option[int]]
     viewport*: Signal[Viewport]
-      ## What the view was given (`setViewport`); `currentPage` and
-      ## `pageSize` are derived from it for the pager and collaboration.
+      ## The viewport the window REQUEST is cut from: the last of a burst of
+      ## `setViewport` reports, written by `viewportGate` once the reports
+      ## stop for `ViewportDebounceMs` (Viewport-Driven-Loading V2). The
+      ## auto-load effect reads it; `currentPage`, `pageSize` and
+      ## `totalPages` are derived from it, the settled page shared with
+      ## collaboration. Nothing that acts on the position the user sees reads
+      ## it: see `shownViewport`.
+    shownViewport*: Signal[Viewport]
+      ## What the view shows NOW: every `setViewport` report, written at once
+      ## and never debounced. The footer's range reads it
+      ## (`isonim_event_log_view.footerStart` / `footerEnd`), and so does
+      ## every action that starts from the position the user sees: the page
+      ## steps (`nextPage` / `prevPage`), the scroll to the top of a search,
+      ## kind filter or filter input, and the relay's merge of a mirror's
+      ## report (`action_relay.applyViewport`); each then reports through
+      ## `setViewport`, so the request stays debounced. `visibleRows` is cut
+      ## from it too. The footer follows each scroll event
+      ## (Event-Log-Pane.md § Table Display); only the request waits for the
+      ## scroll to stop (pxor #904: the footer read `viewport` and stood still
+      ## until ~100 ms after the last scroll event).
     viewportGate: ViewportGate
     followsStop*: bool
       ## Whether each window request names the current stop (`atRRTicks`), so
@@ -512,6 +646,11 @@ type
       ## font, and that character's width — so the desktop lays its columns
       ## out by the shared solver in the same cells as the terminal. (0, 0)
       ## until measured; the terminal and GPUI lay out without it.
+    onColumnsLayoutChanged*: proc()
+      ## Called by `toggleColumn`, `moveColumn`, `placeColumn`, and
+      ## `placeColumnLower` after the layout (order or hidden) changes.
+      ## The desktop registers a handler that persists the new state; nil
+      ## on frontends that persist differently (TUI, GPUI) or not at all.
 
     # -- Event log data — THE STORE'S OWN SIGNALS --
     #
@@ -546,6 +685,9 @@ type
       ## the view never re-issues `ct/pairIndexLookup` for the same
       ## key (the §3.2.1 one-time-evaluation contract on the GUI
       ## side).
+    counterpartPicker*: Signal[CounterpartPickerState]
+      ## Open state and peer list for a 1-to-many multicast boundary
+      ## chip jump menu. Closed when empty/1:1; renderer-local UI state.
     loadingBanner*: Signal[MarkerLoadingBanner]
     filterBar*: Signal[MarkerFilterBar]
     emptyState*: Signal[MarkerEmptyState]
@@ -568,8 +710,11 @@ type
       ## §5.4 filter result. Computed reactively from `markerRows` +
       ## `filterBar` + `counterpartCache`.
     visibleRows*: Memo[seq[EventLogRow]]
-      ## The held rows the viewport shows (`viewport.firstRow` onwards,
-      ## `viewport.rows` of them); every held row while unmeasured.
+      ## The held rows the viewport shows (`shownViewport.firstRow` onwards,
+      ## `shownViewport.rows` of them); every held row while unmeasured.
+      ## No production code reads it (the DOM view draws the held window and
+      ## scrolls it; only `signal_registry` names it, as derived); it is
+      ## pinned by `test_viewport_contract.nim`.
     rowHeightPx*: Signal[float]
       ## A row's measured advance in CSS pixels, from the desktop's rendered
       ## rows (`setRowHeightPx`): the list's scroll height is the log's size
@@ -593,6 +738,55 @@ type
       ## rather than the `SessionViewModel` itself so that a single-
       ## recording session — where there is nothing to switch to —
       ## leaves it nil and the jump degrades to a plain seek.
+
+    # -- Unified Chronology / Typed Presets surface --
+    preset*: ChronologyPreset
+      ## Named instantiation (`cpEventLog`, `cpHttpRequests`, or a
+      ## registered typed table's).
+    presetSignal*: Signal[ChronologyPreset]
+      ## Reactive mirror of `preset` read by `chronologyDisplayMode` and `chronologyRows`.
+    importanceFilter*: Signal[ImportanceFilter]
+      ## `High-level` | `All` segmented toggle in `cpEventLog`.
+    categoryFilters*: Signal[set[ChronologyCategory]]
+      ## Active category chips in `cpEventLog` (empty = all categories).
+    schemaFilter*: Signal[string]
+      ## Optional explicit schema filter (`""`, `"http"`, `"tx"`, etc.).
+    expandedRowKey*: Signal[string]
+      ## Currently expanded row key for the inline detail drawer (empty = none).
+    httpMethodFilter*: Signal[string]
+      ## HTTP method filter used in `cdmHttpTable` mode (`""` = all).
+    statusBucketFilter*: Signal[string]
+      ## Status bucket filter used in typed table modes (`""` = all).
+    typedSortCol*: Signal[ChronologySortCol]
+      ## Active sortable column in typed table modes (`cdmHttpTable` or a registered table's).
+    typedSortAsc*: Signal[bool]
+      ## Sort direction for `typedSortCol`.
+    chronologyRows*: Memo[seq[EventLogRow]]
+      ## Unified chronological stream (interleaving `eventRows` + `store.requestSpans.requests`,
+      ## filtered by preset/importance/category/schema/search and sorted by `typedSortCol`).
+      ## NEVER reads `store.debugger`, strictly preserving the static-row dimming invariant.
+    chronologyDisplayMode*: Memo[ChronologyDisplayMode]
+      ## Derived layout mode: `cdmMixed`, `cdmHttpTable`, or a registered table's.
+    chronologyCategoryChips*: Memo[seq[ChronologyCategoryChip]]
+      ## Derived category chips + live counts for `cpEventLog`.
+    hasMultipleProcesses*: Memo[bool]
+      ## True when merged chronology rows span more than one process/tier.
+    openExternalTrace*: proc(tracePath: string; startGeid: int64)
+      ## Optional host hook for opening an external span container.
+
+    # -- Bidirectional Timeline Synced Scrolling (Sequence Diagram <-> Event Log) --
+    syncScrollEnabled*: Signal[bool]
+      ## Bound to `SessionViewModel.syncScrollTimeline` when part of a session.
+    syncScrollAvailable*: Signal[bool]
+      ## True when a sibling synced timeline pane (Sequence Diagram) is available/open.
+    syncScrollRequest*: Signal[EventLogScrollRequest]
+      ## Programmatic scroll request applied by the Event Log view without re-emitting.
+    onToggleSyncScrollProc*: proc()
+      ## Session-level toggle callback for the toolbar "Sync Scroll" button.
+    onVisibleAnchorChangedProc*: proc(anchor: EventLogVisibleAnchor)
+      ## Fired when the user scrolls the Event Log so sibling timeline panes follow.
+    suppressSyncEmit*: bool
+      ## Loop-prevention guard active while applying a programmatic sync scroll.
 
 # ---------------------------------------------------------------------------
 # Row addresses (Shared-DOM-Front-Ends D10)
@@ -670,6 +864,7 @@ proc resetLog*(vm: EventLogVM) =
   ## A new recording: drop the previous one's rows, counts and live stops,
   ## and ask for the new log's window.
   vm.liveStops = @[]
+  vm.counterpartPicker.val = CounterpartPickerState()
   vm.store.clearEventLog()
   vm.reload()
 
@@ -714,21 +909,30 @@ proc doubleClickRow*(vm: EventLogVM; row: int) =
     }
     vm.store.requestHistoricalNavigation("ct/event-jump", args)
 
+proc emitVisibleAnchorForRow*(vm: EventLogVM; rowIdx: int)
+
 proc setViewport*(vm: EventLogVM; v: Viewport) =
   ## The size and scroll position the view was given — the ONE way a view
-  ## tells this ViewModel what it shows (Viewport-Driven-Loading V1). Reports
-  ## are debounced on the store's `viewportScheduler`; the auto-load effect
-  ## then asks for the window `viewport.listWindow` derives.
+  ## tells this ViewModel what it shows (Viewport-Driven-Loading V1). The
+  ## report is SHOWN at once (`shownViewport`, which the footer reads); the
+  ## REQUEST is debounced on the store's `viewportScheduler`, and the
+  ## auto-load effect then asks for the window `viewport.listWindow` derives.
   # A mirror reports its measured size to the primary and keeps it too.
   discard vm.actionSink.forwards("viewport", "set", %*{
     "pane": "eventLog", "rows": v.rows, "depth": v.cols,
     "firstRow": v.firstRow})
+  vm.shownViewport.val = v
   vm.viewportGate.submit(v)
+  if not vm.suppressSyncEmit and not vm.onVisibleAnchorChangedProc.isNil:
+    let centerRow = v.firstRow + max(0, v.rows div 2)
+    vm.emitVisibleAnchorForRow(centerRow)
 
 proc reportMeasure*(vm: EventLogVM; v: Viewport; rowPx: float) =
   ## What the pane's host measured: `v`, at rows `rowPx` apart. Reports at the
-  ## pitch the ViewModel already holds are debounced like any other (scrolling
-  ## must be); one that carries a NEW pitch is applied at once.
+  ## pitch the ViewModel already holds are debounced like any other (a
+  ## scroll's window request must be; the footer follows each one anyway,
+  ## through `setViewport`'s `shownViewport`); one that carries a NEW pitch
+  ## is applied to the request at once.
   ##
   ## With no row rendered there is no pitch to measure, so the pane has to ask
   ## for its first rows at a fallback pitch, and the size that gives is
@@ -756,22 +960,46 @@ proc followStop*(vm: EventLogVM; follow = true) =
   ## (`followsStop`).
   vm.followsStop = follow
 
+proc isFiltered*(vm: EventLogVM): bool =
+  ## Whether the list the pane pages through is narrower than the log: a
+  ## search or a kind filter is in effect.
+  vm.searchQuery.val.len > 0 or vm.selectedKinds.val.len > 0
+
+proc listTotal*(vm: EventLogVM): int =
+  ## The size of the list the pane pages through: the filtered count under a
+  ## search or a kind filter, the whole log's otherwise.
+  if vm.isFiltered: vm.store.eventLog.recordsFiltered.val
+  else: vm.store.eventLog.recordsTotal.val
+
+proc shownPage(v: Viewport): int =
+  ## The page `v` shows: `currentPage`'s rule, applied to the shown viewport.
+  if v.rows > 0: max(0, v.firstRow) div v.rows else: 0
+
 proc nextPage*(vm: EventLogVM) =
   ## Show the next screenful of rows, clamped to the last page.
+  ##
+  ## The step starts from `shownViewport`, what the footer shows, not from
+  ## the debounced `viewport` / `currentPage`, which lag a scroll burst by
+  ## `ViewportDebounceMs`: stepping from them moved the footer backwards
+  ## (pxor #904 review). The step is one more report, so the burst it joins
+  ## still asks for one window.
   if vm.actionSink.forwards("eventLog", "nextPage", %*{}):
     return
-  let v = vm.viewport.val
-  let maxPage = vm.totalPages.val - 1
-  let next = vm.currentPage.val + 1
-  if v.rows > 0 and maxPage >= 0 and next <= maxPage:
+  let v = vm.shownViewport.val
+  if v.rows <= 0:
+    return
+  let maxPage = (vm.listTotal + v.rows - 1) div v.rows - 1
+  let next = shownPage(v) + 1
+  if next <= maxPage:
     vm.setViewport(v.scrolledTo(next * v.rows))
 
 proc prevPage*(vm: EventLogVM) =
-  ## Show the previous screenful of rows, clamped to the first page.
+  ## Show the previous screenful of rows, clamped to the first page. From
+  ## `shownViewport`, as `nextPage`.
   if vm.actionSink.forwards("eventLog", "prevPage", %*{}):
     return
-  let v = vm.viewport.val
-  let prev = vm.currentPage.val - 1
+  let v = vm.shownViewport.val
+  let prev = shownPage(v) - 1
   if v.rows > 0 and prev >= 0:
     vm.setViewport(v.scrolledTo(prev * v.rows))
 
@@ -809,8 +1037,8 @@ proc sortBy*(vm: EventLogVM; order: EventLogOrder) =
   vm.sortAscending.val = order.ascending
 
 proc toggleColumnsMenu*(vm: EventLogVM) =
-  if vm.actionSink.forwards("eventLog", "toggleColumnsMenu", %*{}):
-    return
+  ## `columnsMenuOpen` is view-local state: not synced, so this must NOT
+  ## forward to the host — the panel owns its own menu visibility.
   vm.columnsMenuOpen.val = not vm.columnsMenuOpen.val
 
 proc showColumn*(vm: EventLogVM; col: EventLogColumn): bool =
@@ -826,22 +1054,30 @@ proc hideColumn*(vm: EventLogVM; col: EventLogColumn): bool =
 proc toggleColumn*(vm: EventLogVM; col: EventLogColumn): bool =
   var c = vm.columns.val
   result = c.toggleColumn(col)
-  if result: vm.columns.val = c
+  if result:
+    vm.columns.val = c
+    if not vm.onColumnsLayoutChanged.isNil: vm.onColumnsLayoutChanged()
 
 proc moveColumn*(vm: EventLogVM; col: EventLogColumn; delta: int): bool =
   var c = vm.columns.val
   result = c.moveColumn(col, delta)
-  if result: vm.columns.val = c
+  if result:
+    vm.columns.val = c
+    if not vm.onColumnsLayoutChanged.isNil: vm.onColumnsLayoutChanged()
 
 proc placeColumn*(vm: EventLogVM; col, target: EventLogColumn): bool =
   var c = vm.columns.val
   result = c.placeColumn(col, target)
-  if result: vm.columns.val = c
+  if result:
+    vm.columns.val = c
+    if not vm.onColumnsLayoutChanged.isNil: vm.onColumnsLayoutChanged()
 
 proc placeColumnLower*(vm: EventLogVM; col: EventLogColumn): bool =
   var c = vm.columns.val
   result = c.placeColumnLower(col)
-  if result: vm.columns.val = c
+  if result:
+    vm.columns.val = c
+    if not vm.onColumnsLayoutChanged.isNil: vm.onColumnsLayoutChanged()
 
 proc setColumnWidth*(vm: EventLogVM; col: EventLogColumn;
                      cells: int): bool =
@@ -872,7 +1108,124 @@ proc setSearchQuery*(vm: EventLogVM; query: string) =
     return
   batch(proc() =
     vm.searchQuery.val = query
-    vm.setViewport(vm.viewport.val.scrolledTo(0)))
+    vm.setViewport(vm.shownViewport.val.scrolledTo(0)))
+
+proc clearSearchQuery*(vm: EventLogVM) =
+  ## Clear the active live search query.
+  if vm.isNil:
+    return
+  if vm.searchQuery.val.len == 0:
+    return
+  vm.setSearchQuery("")
+
+proc filteredRowCountLabel*(vm: EventLogVM): string =
+  ## Compact live filtered row count label (e.g. `"3 / 42"`) shown while
+  ## searching/filtering the Event Log.
+  if vm.isNil:
+    return ""
+  let shown = vm.listTotal
+  let total = vm.totalEventCount.val
+  if total > 0 and shown != total:
+    $shown & " / " & $total
+  else:
+    $shown & (if shown == 1: " match" else: " matches")
+
+proc toggleSyncScroll*(vm: EventLogVM) =
+  if vm.isNil:
+    return
+  if not vm.onToggleSyncScrollProc.isNil:
+    vm.onToggleSyncScrollProc()
+  elif not vm.syncScrollEnabled.isNil:
+    vm.syncScrollEnabled.val = not vm.syncScrollEnabled.val
+
+proc findNearestRowForTick*(rows: openArray[EventLogRow]; targetTick: uint64;
+                            targetEventId: uint64 = 0'u64): int =
+  ## Return the index in `rows` chronologically closest to `targetTick`
+  ## (breaking exact matches by `targetEventId` when supplied), or -1 if empty.
+  if rows.len == 0:
+    return -1
+  if targetEventId != 0'u64:
+    for i, r in rows:
+      if r.eventId == targetEventId:
+        return i
+  var bestIdx = 0
+  var bestDiff = high(uint64)
+  for i, r in rows:
+    let t = if r.rrTicks != 0'u64: r.rrTicks else: r.eventId
+    let diff = if t >= targetTick: t - targetTick else: targetTick - t
+    if diff < bestDiff:
+      bestDiff = diff
+      bestIdx = i
+      if diff == 0'u64:
+        break
+  bestIdx
+
+proc emitVisibleAnchorForRow*(vm: EventLogVM; rowIdx: int) =
+  ## Notify listeners of the visible Event Log row during user scroll.
+  ## Strictly no-op while `suppressSyncEmit` is active to prevent feedback loops.
+  if vm.isNil or vm.suppressSyncEmit or vm.onVisibleAnchorChangedProc.isNil:
+    return
+  let chronRows = vm.chronologyRows.val
+  let rawRows = vm.eventRows.val
+  var chosen: Option[EventLogRow] = none(EventLogRow)
+  var effectiveIdx = max(0, rowIdx)
+  if chronRows.len > 0:
+    let clamped = clamp(effectiveIdx, 0, chronRows.high)
+    effectiveIdx = clamped
+    chosen = some(chronRows[clamped])
+  elif rawRows.len > 0:
+    let loadedStart = vm.store.eventLog.loadedStart.val
+    let localIdx = clamp(effectiveIdx - loadedStart, 0, rawRows.high)
+    effectiveIdx = loadedStart + localIdx
+    chosen = some(rawRows[localIdx])
+  if chosen.isNone:
+    return
+  let row = chosen.get
+  var markerId = 0
+  for m in vm.markerRows.val:
+    if m.eventIndex == row.eventIndex or (m.stepId > 0 and uint64(m.stepId) == row.rrTicks):
+      markerId = m.markerId
+      break
+  vm.onVisibleAnchorChangedProc(EventLogVisibleAnchor(
+    rowIndex: effectiveIdx,
+    tick: if row.rrTicks != 0'u64: row.rrTicks else: row.eventId,
+    eventId: row.eventId,
+    markerId: markerId,
+    processName: row.processName,
+  ))
+
+proc scrollToChronologicalAnchor*(vm: EventLogVM; targetTick: uint64;
+                                  targetEventId: uint64 = 0'u64): int =
+  ## Programmatically scroll the Event Log to the row nearest `targetTick`
+  ## (or `targetEventId`) without re-emitting a scroll sync event back.
+  if vm.isNil:
+    return -1
+  let chronRows = vm.chronologyRows.val
+  let rawRows = vm.eventRows.val
+  var targetIdx = -1
+  if chronRows.len > 0:
+    targetIdx = findNearestRowForTick(chronRows, targetTick, targetEventId)
+  elif rawRows.len > 0:
+    let local = findNearestRowForTick(rawRows, targetTick, targetEventId)
+    if local >= 0:
+      targetIdx = vm.store.eventLog.loadedStart.val + local
+  if targetIdx < 0:
+    return -1
+  let prevSuppress = vm.suppressSyncEmit
+  vm.suppressSyncEmit = true
+  try:
+    let cur = vm.syncScrollRequest.val
+    vm.syncScrollRequest.val = EventLogScrollRequest(
+      serial: cur.serial + 1,
+      targetRow: targetIdx,
+      targetTick: targetTick,
+    )
+    let vp = vm.shownViewport.val
+    if vp.rows > 0:
+      vm.setViewport(vp.scrolledTo(targetIdx))
+  finally:
+    vm.suppressSyncEmit = prevSuppress
+  targetIdx
 
 proc normalizedKinds(kinds: seq[bool]): seq[bool] =
   ## Every kind selected is no filter at all: kept as the empty selection, so
@@ -894,28 +1247,7 @@ proc setSelectedKinds*(vm: EventLogVM; kinds: seq[bool]) =
     return
   batch(proc() =
     vm.selectedKinds.val = normalized
-    vm.setViewport(vm.viewport.val.scrolledTo(0)))
-
-proc isFiltered*(vm: EventLogVM): bool =
-  ## Whether the list the pane pages through is narrower than the log: a
-  ## search or a kind filter is in effect.
-  vm.searchQuery.val.len > 0 or vm.selectedKinds.val.len > 0
-
-proc listTotal*(vm: EventLogVM): int =
-  ## The size of the list the pane pages through: the filtered count under a
-  ## search or a kind filter, the whole log's otherwise.
-  if vm.isFiltered: vm.store.eventLog.recordsFiltered.val
-  else: vm.store.eventLog.recordsTotal.val
-
-func eventLogText*(r: EventLogRow): string =
-  ## The event's text as an Event Log shows it: a write is prefixed with the
-  ## stream it went to — `stdout: 2 + 3 = 5` — and every other event is its
-  ## content, without its line terminator (a cell holding the `\n` of a
-  ## `print` draws a blank line under every event in a medium that honours
-  ## it).
-  let content = r.value.strip(leading = false, chars = {'\n', '\r'})
-  if r.kind == "stdout": "stdout: " & content
-  else: content
+    vm.setViewport(vm.shownViewport.val.scrolledTo(0)))
 
 const EventLogKindSource =
   staticRead("../../../common/common_types/codetracer_features/events.nim")
@@ -935,8 +1267,28 @@ proc declaredEventLogKinds(src: string): seq[string] {.compileTime.} =
       break
     result.add t.split({',', ' '})[0]
 
-const EventLogKindNames* = declaredEventLogKinds(EventLogKindSource)
-  ## `EventLogKind`'s names by ordinal (`kindId`).
+const
+  EventLogKindNames* = declaredEventLogKinds(EventLogKindSource)
+    ## `EventLogKind`'s names by ordinal (`kindId`).
+  TraceLogEventKindId* = EventLogKindNames.find("TraceLogEvent")
+    ## Ordinal of `EventLogKind.TraceLogEvent`, used to prefix tracepoint rows.
+
+func eventLogText*(r: EventLogRow): string =
+  ## The event's text as an Event Log shows it: a write is prefixed with the
+  ## stream it went to — `stdout: 2 + 3 = 5` — a tracepoint hit is prefixed with
+  ## `trace: `, and every other event is its content, without its line
+  ## terminator (a cell holding the `\n` of a `print` draws a blank line under
+  ## every event in a medium that honours it). ANSI SGR color sequences (e.g.
+  ## `std/unittest` `\x1b[1m\x1b[32m`) are stripped so terminal output renders
+  ## cleanly across all surfaces.
+  let content = stripAnsiSgr(r.value).strip(leading = false, chars = {'\n', '\r'})
+  if r.kind == "stdout":
+    "stdout: " & content
+  elif r.kindId == TraceLogEventKindId or r.kind == "trace":
+    if content.startsWith("trace: "): content
+    else: "trace: " & content
+  else:
+    content
 
 func eventLogKindName*(r: EventLogRow): string =
   ## The row's kind as one word: its semantic kind when the producer gave one
@@ -955,11 +1307,12 @@ func eventLogKindName*(r: EventLogRow): string =
 
 proc parseMarkerDirection*(raw: string): MarkerDirection =
   ## Decode the wire-encoded direction (spec §2 — lowercase `send` /
-  ## `recv`). Returns `mdUnknown` for legacy / malformed values so the
-  ## renderer can degrade gracefully instead of throwing.
+  ## `recv` / `milestone`). Returns `mdUnknown` for legacy / malformed values
+  ## so the renderer can degrade gracefully instead of throwing.
   case raw
   of "send": mdSend
   of "recv": mdRecv
+  of "milestone": mdMilestone
   else: mdUnknown
 
 proc directionWireText*(direction: MarkerDirection): string =
@@ -970,6 +1323,7 @@ proc directionWireText*(direction: MarkerDirection): string =
   case direction
   of mdSend: "send"
   of mdRecv: "recv"
+  of mdMilestone: "milestone"
   of mdUnknown: ""
 
 proc directionDisplayIcon*(direction: MarkerDirection): string =
@@ -980,6 +1334,7 @@ proc directionDisplayIcon*(direction: MarkerDirection): string =
   case direction
   of mdSend: "↑"
   of mdRecv: "↓"
+  of mdMilestone: "◆"
   of mdUnknown: "?"
 
 proc rowFromJson*(node: JsonNode): MarkerEventRow =
@@ -1009,6 +1364,8 @@ proc rowFromJson*(node: JsonNode): MarkerEventRow =
   if node.hasKey("stepId"): result.stepId = node["stepId"].getBiggestInt
   if node.hasKey("recordingId") and node["recordingId"].kind == JString:
     result.recordingId = node["recordingId"].getStr
+  if node.hasKey("role") and node["role"].kind == JString:
+    result.role = node["role"].getStr
 
 func summarise*(base: string; width: int): string =
   ## `base` reduced to at most `width` CHARACTERS, with a middle ellipsis.
@@ -1105,6 +1462,7 @@ proc counterpartKey*(row: MarkerEventRow): CounterpartKey =
     case row.direction
     of mdSend: mdRecv
     of mdRecv: mdSend
+    of mdMilestone: mdMilestone
     of mdUnknown: mdUnknown
   (row.boundaryId, opposite, row.keyValue)
 
@@ -1113,16 +1471,20 @@ proc applyMarkerRowsResponse*(vm: EventLogVM; payload: JsonNode) =
   ## body's `markers` field carries the decoded MarkerPayload rows;
   ## this proc converts them to typed `MarkerEventRow`s without
   ## re-evaluating tracepoints (the §3.2.1 contract).
-  if payload.kind != JObject:
+  ##
+  ## `payload` is the answer as any transport resolves it: a bare body, or
+  ## the whole DAP response, which is what the WebAssembly core's transport
+  ## gives the desktop's Event Log (`responseBody`).
+  let body = responseBody(payload)
+  if not body.hasKey("markers"):
     return
-  if not payload.hasKey("markers"):
-    return
-  let markersNode = payload["markers"]
+  let markersNode = body["markers"]
   if markersNode.kind != JArray:
     return
   var rows: seq[MarkerEventRow] = @[]
   for entry in markersNode:
     rows.add(rowFromJson(entry))
+  vm.counterpartPicker.val = CounterpartPickerState()
   vm.markerRows.val = rows
 
 proc applyPairIndexLookupResponse*(vm: EventLogVM; key: CounterpartKey; response: JsonNode) =
@@ -1131,9 +1493,11 @@ proc applyPairIndexLookupResponse*(vm: EventLogVM; key: CounterpartKey; response
   ## decoded into a `MarkerEventRow` (with `recordingId` populated)
   ## so the jump button has every field it needs without a second
   ## DAP request.
+  ## `response` is a bare body or a whole DAP response (`responseBody`).
   var entries: seq[MarkerEventRow] = @[]
-  if response.kind == JObject and response.hasKey("counterparts"):
-    let arr = response["counterparts"]
+  let body = responseBody(response)
+  if body.hasKey("counterparts"):
+    let arr = body["counterparts"]
     if arr.kind == JArray:
       for entry in arr:
         entries.add(rowFromJson(entry))
@@ -1175,7 +1539,10 @@ proc requestCounterparts*(vm: EventLogVM; row: MarkerEventRow;
     "direction": directionWireText(row.direction),
     "keyValue": row.keyValue,
   }
-  let future = vm.store.backend.send("ct/pairIndexLookup", args)
+  # The counterparts are this side's cache (the chip's gesture runs where
+  # the pane is), so the lookup takes this side's connection: on a `ct host`
+  # page the page's, not the mirror's inert backend (`directBackend`).
+  let future = vm.store.directBackend.send("ct/pairIndexLookup", args)
   let vmRef = vm
   let cacheKey = key
   let continuation = then
@@ -1233,7 +1600,7 @@ proc setFilterInput*(vm: EventLogVM; raw: string) =
   batch(proc() =
     vm.filterBar.val = bar
     vm.searchQuery.val = bar.freeText
-    vm.setViewport(vm.viewport.val.scrolledTo(0)))
+    vm.setViewport(vm.shownViewport.val.scrolledTo(0)))
 
 proc rowMatchesFilter*(row: MarkerEventRow; filter: MarkerFilterBar; isUnmatched: bool): bool =
   ## Predicate used by the `visibleMarkerRows` memo. Encapsulated as
@@ -1389,7 +1756,57 @@ proc jumpToCounterpart*(vm: EventLogVM; row: MarkerEventRow) =
     "threadId": threadId,
     "ticks": row.stepId,
   }
-  discard vm.store.backend.send("ct/goto-ticks", gotoArgs)
+  # A move made from the pane, over this side's connection, as the lookup.
+  discard vm.store.directBackend.send("ct/goto-ticks", gotoArgs)
+
+proc isCounterpartPickerOpenFor*(vm: EventLogVM; row: MarkerEventRow): bool =
+  ## True when the 1-to-many counterpart jump menu is currently open
+  ## for `row`.
+  let picker = vm.counterpartPicker.val
+  picker.open and
+    picker.sourceMarkerId == row.markerId and
+    picker.sourceEventIndex == row.eventIndex and
+    picker.boundaryId == row.boundaryId and
+    picker.keyValue == row.keyValue
+
+proc closeCounterpartPicker*(vm: EventLogVM) =
+  ## Dismiss any open 1-to-many counterpart jump menu.
+  if vm.counterpartPicker.val.open:
+    vm.counterpartPicker.val = CounterpartPickerState()
+
+proc selectCounterpart*(vm: EventLogVM; target: MarkerEventRow) =
+  ## Choose one peer counterpart from an open 1-to-many picker menu,
+  ## close the menu, and navigate to that peer's trace and tick.
+  vm.closeCounterpartPicker()
+  vm.jumpToCounterpart(target)
+
+proc counterpartDisplayLabel*(row: MarkerEventRow): string =
+  ## Primary peer label shown in a 1-to-many counterpart menu item.
+  ## Prefers the manifest `role` (e.g. `"lighthouse-cl"`), falling back
+  ## to `recordingId` or `boundaryId`.
+  if row.role.len > 0:
+    return row.role
+  if row.recordingId.len > 0:
+    return row.recordingId
+  row.boundaryId
+
+proc counterpartDisplayMeta*(row: MarkerEventRow): string =
+  ## Compact secondary location/step hint for a 1-to-many menu item.
+  if row.sourcePath.len > 0:
+    var slashIdx = -1
+    for i in countdown(row.sourcePath.len - 1, 0):
+      if row.sourcePath[i] == '/' or row.sourcePath[i] == '\\':
+        slashIdx = i
+        break
+    let baseName =
+      if slashIdx >= 0 and slashIdx + 1 < row.sourcePath.len:
+        row.sourcePath[slashIdx + 1 .. ^1]
+      else:
+        row.sourcePath
+    if row.sourceLine > 0:
+      return baseName & ":" & $row.sourceLine
+    return baseName
+  "@" & $row.stepId
 
 proc jumpToCounterpartOf*(vm: EventLogVM; row: MarkerEventRow) =
   ## §5.3 — the boundary-chip gesture on a marker row.
@@ -1398,18 +1815,39 @@ proc jumpToCounterpartOf*(vm: EventLogVM; row: MarkerEventRow) =
   ## is not itself the jump target: the target is its counterpart on
   ## the other side of the boundary, which lives in a sibling
   ## recording and is the only row that carries a `recordingId`.
-  ## Resolve the counterpart set (from the cache, or by issuing
-  ## `ct/pairIndexLookup`) and navigate to the first member.
   ##
-  ## An unmatched marker — one whose boundary the session's other
-  ## recordings never declared — resolves to an empty set and the
-  ## click does nothing, which is the honest outcome: there is no
-  ## other side to go to.
+  ## - 0 counterparts (unmatched): close any open picker and do nothing.
+  ## - 1 counterpart (1:1 pair or receiver -> 1 proposer): jump directly.
+  ## - >1 counterparts (1:N broadcast/multicast fan-out): toggle the
+  ##   native peer picker dropdown so the user chooses which peer
+  ##   client to jump to.
+  # A mirror's chip (a VS Code panel): the lookup and the jump take the
+  # primary's connection to the replay, which the mirror does not have. The
+  # row is named by what the primary's own copy of it carries.
+  if vm.actionSink.forwards("eventLog", "jumpToCounterpartOf",
+      %*{"markerId": row.markerId, "eventIndex": row.eventIndex}):
+    return
   let vmRef = vm
+  let sourceRow = row
   vm.requestCounterparts(row, proc(counterparts: seq[MarkerEventRow]) =
     if counterparts.len == 0:
+      vmRef.closeCounterpartPicker()
       return
-    vmRef.jumpToCounterpart(counterparts[0]))
+    if counterparts.len == 1:
+      vmRef.closeCounterpartPicker()
+      vmRef.jumpToCounterpart(counterparts[0])
+      return
+    if vmRef.isCounterpartPickerOpenFor(sourceRow):
+      vmRef.closeCounterpartPicker()
+    else:
+      vmRef.counterpartPicker.val = CounterpartPickerState(
+        open: true,
+        sourceMarkerId: sourceRow.markerId,
+        sourceEventIndex: sourceRow.eventIndex,
+        boundaryId: sourceRow.boundaryId,
+        keyValue: sourceRow.keyValue,
+        counterparts: counterparts,
+      ))
 
 # ---------------------------------------------------------------------------
 # Factory
@@ -1427,6 +1865,7 @@ proc createEventLogVM*(store: ReplayDataStore): EventLogVM =
   withViewModel proc(dispose: proc()): EventLogVM =
     let selectedRow = createSignal(none(int))
     let viewport = createSignal(Viewport())
+    let shownViewport = createSignal(Viewport())
     let currentPage = createSignal(0)
     let pageSize = createSignal(0)
     let viewportGate = newViewportGate(
@@ -1456,6 +1895,7 @@ proc createEventLogVM*(store: ReplayDataStore): EventLogVM =
     # M25b — Marker reactive surface (spec §5).
     let markerRows = createSignal(newSeq[MarkerEventRow]())
     let counterpartCache = createSignal(initTable[CounterpartKey, seq[MarkerEventRow]]())
+    let counterpartPicker = createSignal(CounterpartPickerState())
     let loadingBanner = createSignal(MarkerLoadingBanner(phase: mlbIdle, loaded: 0, total: 0))
     let filterBar = createSignal(MarkerFilterBar())
     let emptyState = createSignal(MarkerEmptyState(kind: mesHidden, declaredCount: 0))
@@ -1484,8 +1924,10 @@ proc createEventLogVM*(store: ReplayDataStore): EventLogVM =
     # Derived: the rows the viewport shows, cut from the held window (which
     # carries `TrailRows` above and `LeadRows` below them).
     let loadedStart = store.eventLog.loadedStart
+    # The SHOWN viewport, so the rows follow the scroll like the footer does;
+    # rows the held window does not reach yet are cut off until it arrives.
     let visibleRows = createMemo[seq[EventLogRow]] proc(): seq[EventLogRow] =
-      let v = viewport.val
+      let v = shownViewport.val
       let rows = eventRows.val
       if v.rows <= 0:
         return rows
@@ -1514,10 +1956,51 @@ proc createEventLogVM*(store: ReplayDataStore): EventLogVM =
     let degradedState = createMemo[PaneDegradation] proc(): PaneDegradation =
       resolveDegradation(store.degradedSnapshot(), EventLogPaneDegradations)
 
+    # Unified Chronology / Typed Presets reactive state.
+    let presetSig = createSignal(cpEventLog)
+    let importanceFilter = createSignal(ifAll)
+    let categoryFilters = createSignal(set[ChronologyCategory]({}))
+    let schemaFilter = createSignal("")
+    let expandedRowKey = createSignal("")
+    let httpMethodFilter = createSignal("")
+    let statusBucketFilter = createSignal("")
+    let typedSortCol = createSignal(cscDefault)
+    let typedSortAsc = createSignal(true)
+
+    let mergedChronology = createMemo[seq[EventLogRow]] proc(): seq[EventLogRow] =
+      mergeChronologyRows(eventRows.val, store.requestSpans.requests.val)
+
+    let chronologyDisplayMode = createMemo[ChronologyDisplayMode] proc(): ChronologyDisplayMode =
+      resolveDisplayMode(presetSig.val, categoryFilters.val, schemaFilter.val)
+
+    let chronologyCategoryChips = createMemo[seq[ChronologyCategoryChip]] proc(): seq[ChronologyCategoryChip] =
+      categoryChipCounts(mergedChronology.val, importanceFilter.val, categoryFilters.val)
+
+    let chronologyRows = createMemo[seq[EventLogRow]] proc(): seq[EventLogRow] =
+      filterAndSortChronologyRows(
+        mergedChronology.val,
+        preset = presetSig.val,
+        importance = importanceFilter.val,
+        categories = categoryFilters.val,
+        schemaFilter = schemaFilter.val,
+        searchQuery = searchQuery.val,
+        httpMethodFilter = httpMethodFilter.val,
+        statusFilter = statusBucketFilter.val,
+        sortCol = typedSortCol.val,
+        sortAsc = typedSortAsc.val)
+
+    let hasMultipleProcesses = createMemo[bool] proc(): bool =
+      hasDistinctProcesses(mergedChronology.val)
+
+    let syncScrollEnabled = createSignal(true)
+    let syncScrollAvailable = createSignal(false)
+    let syncScrollRequest = createSignal(EventLogScrollRequest())
+
     let vm = EventLogVM(
       store: store,
       selectedRow: selectedRow,
       viewport: viewport,
+      shownViewport: shownViewport,
       viewportGate: viewportGate,
       visibleRows: visibleRows,
       currentPage: currentPage,
@@ -1536,6 +2019,7 @@ proc createEventLogVM*(store: ReplayDataStore): EventLogVM =
       loadingState: loadingState,
       markerRows: markerRows,
       counterpartCache: counterpartCache,
+      counterpartPicker: counterpartPicker,
       loadingBanner: loadingBanner,
       filterBar: filterBar,
       emptyState: emptyState,
@@ -1545,6 +2029,23 @@ proc createEventLogVM*(store: ReplayDataStore): EventLogVM =
       isLoading: isLoading,
       degradedState: degradedState,
       visibleMarkerRows: visibleMarkerRows,
+      preset: cpEventLog,
+      presetSignal: presetSig,
+      importanceFilter: importanceFilter,
+      categoryFilters: categoryFilters,
+      schemaFilter: schemaFilter,
+      expandedRowKey: expandedRowKey,
+      httpMethodFilter: httpMethodFilter,
+      statusBucketFilter: statusBucketFilter,
+      typedSortCol: typedSortCol,
+      typedSortAsc: typedSortAsc,
+      chronologyRows: chronologyRows,
+      chronologyDisplayMode: chronologyDisplayMode,
+      chronologyCategoryChips: chronologyCategoryChips,
+      hasMultipleProcesses: hasMultipleProcesses,
+      syncScrollEnabled: syncScrollEnabled,
+      syncScrollAvailable: syncScrollAvailable,
+      syncScrollRequest: syncScrollRequest,
       disposeProc: dispose,
     )
 
@@ -1648,8 +2149,18 @@ proc createEventLogVM*(store: ReplayDataStore): EventLogVM =
       let storeRef = store
       let start = w.start
       let searched = query.len > 0 or kinds.len > 0
+      let asked = key
       onComplete(future,
         proc(response: JsonNode) =
+          # AN ANSWER TO A SUPERSEDED REQUEST IS DROPPED. Answers can arrive
+          # in another order than their requests left, and every answer
+          # replaces the store's window, so an older one landing last put
+          # back rows the pane no longer asks for — or none at all. A pane
+          # that follows the stop and is measured before the entry stop
+          # asks twice in quick succession (before the stop, and at it).
+          # Only the newest request's answer describes what it now shows.
+          if asked != lastKey:
+            return
           # BOTH PROJECTIONS OF THE SAME ANSWER. The response carries
           # `events` and `markers`; the rows go through the store rather
           # than into `vm.eventRows` directly, so this effect is one
@@ -1667,6 +2178,39 @@ proc createEventLogVM*(store: ReplayDataStore): EventLogVM =
           vmRef.applyMarkerRowsResponse(response),
         proc(message: string) =
           discard)
+
+    # IMMEDIATE IN-WINDOW CURRENT-ROW SYNC: when the debugger moves (e.g.
+    # clicking an event row or stepping), update `currentIndex` synchronously
+    # from the held window when the window already spans the current tick so
+    # `.event-selected` moves immediately on the same frame as `.past`/`.active`/
+    # `.future` instead of lagging behind on the previous row during the async
+    # `ct/event-load` round-trip. Also drop any stale click selection when the
+    # debugger moves away from the previously clicked row.
+    var prevSyncTicks = store.debugger.val.rrTicks
+    createEffect proc() =
+      let now = store.debugger.val.rrTicks
+      if now == prevSyncTicks:
+        return
+      prevSyncTicks = now
+      untrack proc() =
+        let rows = store.eventLog.rows.val
+        let start = store.eventLog.loadedStart.val
+        if rows.len > 0 and sortColumn.val == 0 and sortAscending.val:
+          var bestIdx = -1
+          for i, r in rows:
+            if not r.noPosition and r.rrTicks <= now:
+              bestIdx = i
+          let firstOk = not rows[0].noPosition and rows[0].rrTicks <= now
+          let lastAfter = rows[^1].noPosition or rows[^1].rrTicks > now
+          if bestIdx >= 0 and (rows[bestIdx].rrTicks == now or (firstOk and lastAfter)):
+            store.eventLog.currentIndex.val = start + bestIdx
+          elif start == 0 and not firstOk and not rows[0].noPosition:
+            store.eventLog.currentIndex.val = -1
+        let sel = selectedRow.val
+        if sel.isSome:
+          let idx = sel.get
+          if idx < 0 or idx >= rows.len or rows[idx].rrTicks != now:
+            selectedRow.val = none(int)
 
     # A LIVE SESSION'S STOPS ARE EVENTS OF ITS LOG: each stop the debugger
     # makes in a live recording is a `debugger-stop` row, visible at once
@@ -1693,3 +2237,200 @@ proc createEventLogVM*(store: ReplayDataStore): EventLogVM =
       untrack proc() = vm.appendLiveDebuggerStop(stop)
 
     vm
+
+# ---------------------------------------------------------------------------
+# Unified Chronology actions & named presets
+# ---------------------------------------------------------------------------
+
+proc setImportanceFilter*(vm: EventLogVM; filter: ImportanceFilter) =
+  ## Toggle between `High-level` (`ifHighLevel`) and `All` (`ifAll`).
+  if vm.actionSink.forwards("eventLog", "setImportanceFilter",
+      %*{"importance": $filter}):
+    return
+  if vm.importanceFilter.val != filter:
+    vm.importanceFilter.val = filter
+    vm.expandedRowKey.val = ""
+
+proc setCategoryFilters*(vm: EventLogVM; categories: set[ChronologyCategory]) =
+  ## Replace the active category chip filter set (locked presets ignore changes).
+  if vm.preset != cpEventLog:
+    return
+  if vm.actionSink.forwards("eventLog", "setCategoryFilters",
+      %*{"count": categories.card}):
+    return
+  vm.categoryFilters.val = categories
+  vm.expandedRowKey.val = ""
+
+proc toggleCategoryFilter*(vm: EventLogVM; category: ChronologyCategory) =
+  ## Toggle one category chip in `cpEventLog`.
+  if vm.preset != cpEventLog:
+    return
+  var cats = vm.categoryFilters.val
+  if category in cats:
+    cats.excl category
+  else:
+    cats.incl category
+  vm.setCategoryFilters(cats)
+
+proc setSchemaFilter*(vm: EventLogVM; schemaId: string) =
+  ## Narrow the chronology to a single typed schema (`"http"`, `"tx"`, etc.)
+  ## or `""` for mixed mode.
+  if vm.preset != cpEventLog:
+    return
+  vm.schemaFilter.val = schemaId.strip().toLowerAscii()
+  vm.expandedRowKey.val = ""
+
+proc setHttpMethodFilter*(vm: EventLogVM; httpMethod: string) =
+  vm.httpMethodFilter.val = httpMethod.strip().toUpperAscii()
+  vm.expandedRowKey.val = ""
+
+proc setStatusBucketFilter*(vm: EventLogVM; statusFilter: string) =
+  vm.statusBucketFilter.val = statusFilter.strip().toLowerAscii()
+  vm.expandedRowKey.val = ""
+
+proc toggleChronologyRowExpanded*(vm: EventLogVM; key: string) =
+  if vm.expandedRowKey.val == key:
+    vm.expandedRowKey.val = ""
+  else:
+    vm.expandedRowKey.val = key
+
+proc sortTypedColumn*(vm: EventLogVM; col: ChronologySortCol) =
+  ## Click a sortable column header in typed table mode (`cdmHttpTable` or a registered table's).
+  if vm.typedSortCol.val == col:
+    vm.typedSortAsc.val = not vm.typedSortAsc.val
+  else:
+    vm.typedSortCol.val = col
+    vm.typedSortAsc.val = true
+
+proc activateChronologyRow*(vm: EventLogVM; row: EventLogRow) =
+  ## Seek the debugger straight to `row`'s `startGeid` / `rrTicks` (switching
+  ## process or opening an external span container when required).
+  if row.noPosition and row.startGeid <= 0 and row.externalTracePath.len == 0:
+    return
+  if row.externalTracePath.len > 0 and not vm.openExternalTrace.isNil:
+    vm.openExternalTrace(row.externalTracePath, row.startGeid)
+    return
+  if row.processName.len > 0 and not vm.onSwitchProcessProc.isNil:
+    vm.onSwitchProcessProc(row.processName)
+  if row.startGeid > 0:
+    let args = %*{
+      "geid": row.startGeid,
+      "spanId": int64(row.spanId),
+      "schemaId": row.schemaId,
+      "category": $row.category,
+      "url": httpUrlOf(row),
+      "httpMethod": httpMethodOf(row),
+      "externalTracePath": row.externalTracePath,
+    }
+    vm.store.requestHistoricalNavigation("ct/seek-to-geid", args)
+  else:
+    let rrTicks =
+      if row.rrTicks != 0'u64: row.rrTicks
+      else: row.eventId
+    let maxRRTicks =
+      if row.maxRRTicks != 0'u64: row.maxRRTicks
+      else: vm.store.timeline.val.maxRRTicks
+    let args = %*{
+      "kind": row.kindId,
+      "content": row.value,
+      "rrEventId": row.eventId,
+      "eventId": row.eventId,
+      "highLevelPath": row.file,
+      "highLevelLine": row.line,
+      "metadata": "",
+      "bytes": row.value.len,
+      "stdout": row.stdout,
+      "directLocationRRTicks": rrTicks,
+      "tracepointResultIndex": -1,
+      "eventIndex": row.eventIndex,
+      "base64Encoded": false,
+      "maxRRTicks": maxRRTicks,
+      "line": row.line,
+      "sourceGeneration": row.sourceGeneration,
+      "sourceDigest": row.sourceDigest,
+    }
+    vm.store.requestHistoricalNavigation("ct/event-jump", args)
+
+proc applyChronologyPreset*(vm: EventLogVM; preset: ChronologyPreset;
+                            initialImportance = ifHighLevel) =
+  ## Reconfigure an `EventLogVM` instance to a named preset (`cpEventLog`,
+  ## `cpHttpRequests`, or a registered typed table's).
+  batch(proc() =
+    vm.preset = preset
+    vm.presetSignal.val = preset
+    vm.importanceFilter.val =
+      if preset == cpEventLog: initialImportance else: ifAll
+    vm.categoryFilters.val = presetLockedCategories(preset)
+    vm.schemaFilter.val = presetSchema(preset)
+    vm.httpMethodFilter.val = ""
+    vm.statusBucketFilter.val = ""
+    vm.typedSortCol.val = cscDefault
+    vm.typedSortAsc.val = true
+    vm.expandedRowKey.val = "")
+
+proc createChronologyVM*(store: ReplayDataStore;
+                         preset: ChronologyPreset = cpEventLog;
+                         initialImportance: ImportanceFilter = ifHighLevel): EventLogVM =
+  ## Instantiate the shared Chronology / Event Log ViewModel with a named preset:
+  ## - `cpEventLog`: full controls (`High-level | All` + category chips + mixed/typed)
+  ## - `cpHttpRequests`: lean preset narrowed to `http`, typed sortable HTTP columns
+  ## - a registered `ChronologyTypedTable`'s preset: that table's schema and columns
+  result = createEventLogVM(store)
+  result.applyChronologyPreset(preset, initialImportance)
+
+proc createHttpRequestsChronologyVM*(store: ReplayDataStore): EventLogVM =
+  ## Lean `HTTP Requests` preset over the shared Chronology ViewModel.
+  createChronologyVM(store, preset = cpHttpRequests, initialImportance = ifAll)
+
+# ---------------------------------------------------------------------------
+# The columns as JSON: one ViewModel's columns given to another
+# ---------------------------------------------------------------------------
+
+proc columnsToJson*(columns: EventLogColumns): JsonNode =
+  ## `columns` as JSON, each column by its name: what a renderer whose Event
+  ## Log is drawn by its WebAssembly core sends that core, and the core sends
+  ## back when its own pane changed them (`columnsFromJson`).
+  var order = newJArray()
+  for col in columns.order:
+    order.add %($col)
+  var hidden = newJArray()
+  var widths = newJObject()
+  for col in EventLogColumn:
+    if col in columns.hidden:
+      hidden.add %($col)
+    widths[$col] = %columns.widths[col]
+  %*{"order": order, "hidden": hidden, "widths": widths,
+     "focused": $columns.focused}
+
+proc columnsFromJson*(node: JsonNode; base: EventLogColumns): EventLogColumns =
+  ## `columnsToJson`'s value read back over `base`: a name this build does not
+  ## know is skipped, and a column `order` does not name keeps its place
+  ## after the named ones, so the result always holds every column once.
+  result = base
+  if node.isNil or node.kind != JObject:
+    return
+  if node.hasKey("order") and node["order"].kind == JArray:
+    var order: seq[EventLogColumn] = @[]
+    for item in node["order"]:
+      let (known, col) = parseEventLogColumn(item.getStr)
+      if known and col notin order:
+        order.add col
+    for col in base.order:
+      if col notin order:
+        order.add col
+    result.order = order
+  if node.hasKey("hidden") and node["hidden"].kind == JArray:
+    result.hidden = {}
+    for item in node["hidden"]:
+      let (known, col) = parseEventLogColumn(item.getStr)
+      if known:
+        result.hidden.incl col
+  if node.hasKey("widths") and node["widths"].kind == JObject:
+    for name, width in node["widths"]:
+      let (known, col) = parseEventLogColumn(name)
+      if known and width.kind == JInt:
+        result.widths[col] = width.getInt
+  if node.hasKey("focused"):
+    let (known, col) = parseEventLogColumn(node["focused"].getStr)
+    if known:
+      result.focused = col

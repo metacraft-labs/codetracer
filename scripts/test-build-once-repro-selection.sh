@@ -15,7 +15,8 @@
 # The real build-once.sh runs against a scratch reprobuild checkout: a git
 # repository carrying reprobuild's own `scripts/bootstrap_guard.sh` (copied
 # from the sibling checkout, not reimplemented) and a native-format
-# `build/bin/repro` + `build/bin/reprobuild` pair compiled here. The guard
+# `build/bin/repro` + `build/bin/reprobuild` + `build/bin/reprobuild-helper`
+# set compiled here. The guard
 # classifies binaries by their machine-format magic, so a shell-script stub
 # would never pass as a build at all; `cc` is required, and its absence fails
 # the test rather than skipping it. Both `repro` binaries are recording stubs
@@ -50,15 +51,17 @@ mkdir -p "$ct/scripts" "$ct/locks" "$work/bin" "$rb/scripts" "$rb/apps" "$rb/lib
 cp "$root/scripts/build-once.sh" "$ct/scripts/"
 printf 'linux lock\n' >"$ct/repro.lock"
 printf 'darwin lock\n' >"$ct/locks/arm64-macosx.lock"
-for helper in require-siblings build-tailwind; do
+for helper in provision-flake-only-siblings require-siblings check-platform-lock-pins build-tailwind; do
 	printf '#!/usr/bin/env bash\nexit 0\n' >"$ct/scripts/$helper.sh"
 done
-for tool in nim tup nix xcrun; do
+for tool in nim node nix xcrun; do
 	printf '#!/usr/bin/env bash\nexit 0\n' >"$work/bin/$tool"
 done
+# The stubs' version is a current one: for an older one build-once.sh looks for
+# a real repro in the Nix store and runs that.
 cat >"$work/bin/repro" <<'TOOL'
 #!/usr/bin/env bash
-if [ "${1:-}" = --version ]; then echo 'repro pinned-stub'; exit 0; fi
+if [ "${1:-}" = --version ]; then echo 'repro 0.2.999 pinned-stub'; exit 0; fi
 printf 'pinned\n' >"$TEST_RAN"
 exit 71
 TOOL
@@ -71,14 +74,14 @@ printf 'echo 1\n' >"$rb/apps/repro.nim"
 printf 'readme\n' >"$rb/README.md"
 git -C "$rb" init -q
 git -C "$rb" -c user.name=t -c user.email=t@t add -A
-git -C "$rb" -c user.name=t -c user.email=t@t commit -qm base
+git -C "$rb" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm base
 base_rev="$(git -C "$rb" rev-parse HEAD)"
 # A commit HEAD does not contain: a pin past the sibling. Only README.md
 # differs, which is outside the guard's source roots, so returning to the base
 # commit leaves the sibling's build fresh by mtime.
 git -C "$rb" checkout -q -b ahead
 printf 'readme 2\n' >"$rb/README.md"
-git -C "$rb" -c user.name=t -c user.email=t@t commit -qam ahead
+git -C "$rb" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qam ahead
 ahead_rev="$(git -C "$rb" rev-parse HEAD)"
 git -C "$rb" checkout -q -
 cat >"$work/stub.c" <<'C'
@@ -87,7 +90,7 @@ cat >"$work/stub.c" <<'C'
 #include <string.h>
 int main(int argc, char **argv) {
 	if (argc > 1 && strcmp(argv[1], "--version") == 0) {
-		puts("repro sibling-stub");
+		puts("repro 0.2.999 sibling-stub");
 		return 0;
 	}
 	const char *ran = getenv("TEST_RAN");
@@ -102,6 +105,9 @@ C
 build_sibling() {
 	cc -o "$rb/build/bin/repro" "$work/stub.c"
 	cp "$rb/build/bin/repro" "$rb/build/bin/reprobuild"
+	# The guard also requires the engine's graph helper image (reprobuild
+	# 49a052b0a, 2026-11-23); without it every case reads "bootstrap missing".
+	cp "$rb/build/bin/repro" "$rb/build/bin/reprobuild-helper"
 }
 
 pin() {
@@ -135,6 +141,7 @@ chmod +x "$work/bin/uname"
 
 # run_driver <path> [extra env...]: runs the driver, leaves its status in
 # $status, its output in $work/log and the stub that ran in $work/ran.
+printf '{"schema":1,"paths":{}}\n' >"$work/tool-paths.json"
 run_driver() {
 	local path="$1"
 	shift
@@ -142,7 +149,8 @@ run_driver() {
 	rm -f "$work/ran"
 	(cd "$ct" && env PATH="$path" TEST_RAN="$work/ran" \
 		CODETRACER_REPROBUILD_REPO_PATH="$rb" \
-		RUNQUOTA_SOCKET="$work/unused.sock" CODETRACER_REPROBUILD_LINUX=1 \
+		RUNQUOTA_SOCKET="$work/unused.sock" \
+		CODETRACER_TRACE_FORMAT_NIM_TOOL_PATHS="$work/tool-paths.json" \
 		"$@" bash "$ct/scripts/build-once.sh") >"$work/log" 2>&1 || status=$?
 }
 expect_ran() {
@@ -176,7 +184,7 @@ build_sibling
 run_driver "$work/bin:$PATH"
 expect_ran sibling 72 'fresh sibling at the pin'
 expect_log "build-once: repro: $rb/build/bin/repro" 'fresh sibling at the pin'
-expect_log 'repro sibling-stub' 'fresh sibling at the pin'
+expect_log 'repro 0.2.999 sibling-stub' 'fresh sibling at the pin'
 # The failure names the binary, not only what it refused.
 expect_log "repro build exited 72; the tool was $rb/build/bin/repro" 'failed sibling build'
 echo 'PASS: a fresh sibling build at the pin is used and named'
@@ -250,7 +258,7 @@ echo 'PASS: a pin reached through a follows edge is resolved and checked'
 #    PATH is the caller's minus every directory that carries a `repro`, with
 #    this test's stubs except its pinned repro.
 mkdir "$work/norepro"
-for tool in nim tup nix xcrun uname; do
+for tool in nim node nix xcrun uname; do
 	ln -s "$work/bin/$tool" "$work/norepro/$tool"
 done
 norepro_path="$work/norepro"

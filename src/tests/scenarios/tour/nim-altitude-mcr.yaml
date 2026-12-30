@@ -1,0 +1,102 @@
+scenario: 1
+name: tour/nim-altitude-mcr
+pack: codetracer
+summary: >-
+  One moment of a Nim program, at three altitudes. On an MCR recording of the
+  program's run time, we step into main and through it by Nim lines, open the
+  C the compiler generated for the line and step again with the C row
+  following the Nim stop, switch the same pane to the machine code and step
+  by single instructions, then return to the Nim source and step by Nim lines
+  again. The same session on every front-end.
+
+stage:
+  - use: record-program
+    with: { program: nim_compile_time_demo/main.nim, backend: mcr }
+  - use: open-recording
+    with: { width: 200, height: 50 }
+
+# Every input is followed by a wait on what it does, so no input waits for the
+# window to go quiet first (`settle: false`); see tour/calc-debugging-session.
+steps:
+  - beat: open
+    narration: { text: "This is a recording of the same Nim program running, made with the multi-core recorder, MCR. It starts where the three counters the macro defined at compile time are set.", voice: narrator }
+    caption: { text: "An MCR recording of main.nim" }
+    steps:
+      - wait: { until: replay-idle, timeout: 300s }
+      - wait: { until: { at: 'editor[file="main.nim"]', assert: "stopped-at(25)" }, timeout: 120s }
+
+  - beat: nim-steps
+    narration: { text: "Stepping in, we enter main, and move through it by Nim lines.", voice: narrator }
+    caption: { text: "Step into main(), then by Nim lines" }
+    steps:
+      - chord: { bound: debugger.step-into }
+        settle: false
+      - wait: { until: { at: 'editor[file="main.nim"]', assert: "stopped-at(35)" }, timeout: 120s }
+        dwell: 700ms
+      - chord: { bound: debugger.step-over }
+        settle: false
+      - wait: { until: { at: 'editor[file="main.nim"]', assert: "stopped-at(36)" }, timeout: 60s }
+        dwell: 700ms
+      - chord: { bound: debugger.step-over }
+        settle: false
+      - wait: { until: { at: 'editor[file="main.nim"]', assert: "stopped-at(37)" }, timeout: 60s }
+        dwell: 700ms
+
+  - beat: generated-c
+    narration: { text: "One level down: the C the Nim compiler generated for this line. As we step, the C row follows the Nim line.", voice: narrator }
+    caption: { text: "The generated C, in step with the Nim source" }
+    steps:
+      # View Generated C Source shows the C of the caret's line, as on every
+      # front-end: the caret goes to the stop's line first
+      - click: { at: 'editor[file="main.nim"]/line[number="37"]', anchor: text-start }
+      - wait: { until: { at: 'editor[file="main.nim"]', assert: "caret-at(37)" }, timeout: 10s }
+      - chord: { bound: view.generated-c-source }
+        settle: false
+      - wait: { until: { at: low-level-code, count: { gt: 10 } }, timeout: 180s }
+      - wait: { until: { at: low-level-code, assert: 'active-row-shows("nimln_\\(37")' }, timeout: 60s }
+        dwell: 1500ms
+      # back in the editor, a step goes by Nim line (in the listing it would
+      # go by instruction, where the engine offers it)
+      - click: { at: 'editor[file="main.nim"]/line[number="37"]', anchor: text-start }
+      - chord: { bound: debugger.step-over }
+        settle: false
+      - wait: { until: { at: 'editor[file="main.nim"]', assert: "stopped-at(38)" }, timeout: 60s }
+      - wait: { until: { at: low-level-code, assert: 'active-row-shows("nimln_\\(38")' }, timeout: 60s }
+        dwell: 1500ms
+
+  - beat: machine-code
+    narration: { text: "Another level down: the machine code. With the listing focused, a step moves one instruction at a time, and the Nim line stays where it is.", voice: narrator }
+    caption: { text: "The machine code, stepped by instruction" }
+    steps:
+      - chord: { bound: view.disassembly }
+        settle: false
+      - wait: { until: { at: low-level-code, address: { matches: "^Originating address: 0x[0-9A-Fa-f]+$" } }, timeout: 180s }
+      - wait: { until: { at: low-level-code, stepping: "steps by instruction" }, timeout: 60s }
+      # a press on the header focuses the listing and moves nothing, so the
+      # step keys go by instruction
+      - click: { at: low-level-code, anchor: header }
+      - key: F10
+        settle: false
+      - wait: { until: replay-idle, timeout: 60s }
+      - wait: { until: { at: 'editor[file="main.nim"]', assert: "stopped-at(38)" }, timeout: 60s }
+        dwell: 1000ms
+      - key: F10
+        settle: false
+      - wait: { until: replay-idle, timeout: 60s }
+      - wait: { until: { at: 'editor[file="main.nim"]', assert: "stopped-at(38)" }, timeout: 60s }
+        dwell: 1000ms
+
+  - beat: back-to-nim
+    narration: { text: "And back up to the Nim source, where a step goes by a whole Nim line again.", voice: narrator }
+    caption: { text: "Back to stepping by Nim lines" }
+    steps:
+      - click: { at: 'editor[file="main.nim"]/line[number="38"]', anchor: text-start }
+      - chord: { bound: debugger.step-over }
+        settle: false
+      - wait: { until: { at: 'editor[file="main.nim"]', assert: "stopped-at(39)" }, timeout: 60s }
+        dwell: 700ms
+      - chord: { bound: debugger.step-over }
+        settle: false
+      - wait: { until: { at: 'editor[file="main.nim"]', assert: "stopped-at(40)" }, timeout: 60s }
+        dwell: 1500ms
+

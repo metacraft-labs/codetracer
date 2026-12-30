@@ -16,13 +16,14 @@
 
 import std/[json, strutils, tables, unittest]
 
-import isonim/core/signals
+import isonim/core/[signals, owner]
 import isonim/testing/mock_dom
 
 import backend/[backend_service, mock_backend]
 import store/[replay_data_store, types]
 import viewmodels/[debug_controls_vm, edit_mode_toolbar]
 import views/[isonim_debug_controls_view, isonim_edit_mode_toolbar_view]
+import session_vm
 
 proc byId(node: MockNode; id: string): MockNode =
   if node.isNil: return nil
@@ -182,3 +183,54 @@ suite "the topbar host":
     check surfaces.len == 1
     vm.toolbarMode.val = DebugMode
     check not host.byId("next-image").isNil
+
+  # CTRL+F5 FROM AN EDIT SESSION. The desktop fills the topbar host from
+  # whichever call first finds it, and some of those may run inside an
+  # isonim owner (a pane's root, an effect). A mode switch's layout swap
+  # disposes the edit layout's panes. A topbar, or its ViewModel, made in a
+  # plain root there would end with that owner, and the host would keep the
+  # edit-mode bar while the mode reads Debug.
+
+  test "the topbar follows the mode after the owner it was drawn under ends":
+    let (_, vm, _) = setup()
+    vm.setEditToolbar(EditToolbarModel(mode: EditMode), proc(id: string) = discard)
+    vm.toolbarMode.val = EditMode
+    let r = MockRenderer()
+    let host = r.createElement("div")
+    var disposeTopbar: proc()
+    var disposePane: proc()
+    createRoot proc(dispose: proc()) =
+      disposePane = dispose
+      disposeTopbar = mountTopbar[MockRenderer, MockNode](r, host, vm)
+    var editBars: seq[MockNode] = @[]
+    byClass(host, "edit-mode-toolbar", editBars)
+    check editBars.len == 1
+    disposePane()
+    vm.toolbarMode.val = DebugMode
+    var controls: seq[MockNode] = @[]
+    byClass(host, "isonim-debug-controls", controls)
+    check controls.len == 1  # the topbar switched to the debugger controls
+    check not host.byId("stop-image").isNil
+    # Its own dispose is its only end: after it, a mode change no longer
+    # reaches the host.
+    disposeTopbar()
+    vm.toolbarMode.val = EditMode
+    var after: seq[MockNode] = @[]
+    byClass(host, "edit-mode-toolbar", after)
+    check after.len == 0
+
+  test "the session's toolbar ViewModel outlives the owner it was built under":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = createSessionVM(mock.toBackendService())
+    var disposePane: proc()
+    createRoot proc(dispose: proc()) =
+      disposePane = dispose
+      session.initializePanelViewModels()
+    let vm = session.debugControlsVM
+    vm.setEditToolbar(EditToolbarModel(mode: EditMode), proc(id: string) = discard)
+    vm.toolbarMode.val = EditMode
+    check vm.topbarSurface.val == tsEditCommands
+    disposePane()
+    vm.toolbarMode.val = DebugMode
+    check vm.topbarSurface.val == tsDebuggerControls  # its memo still runs
+    session.dispose()

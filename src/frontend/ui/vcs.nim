@@ -25,7 +25,9 @@ import
   ui_imports, session_viewmodels
 
 import git_cli
+import ../viewmodel/page_lifetime
 import agent_activity
+from agent_trace_sync import resolveEditorForPath
 from unified_diff import requestDocumentScroll
 from ../viewmodel/viewmodels/diff_target import isWholeCommitTarget
 import ../viewmodel/viewmodels/vcs_vm
@@ -35,6 +37,10 @@ from ../viewmodel/viewmodels/review_session import
   ReviewSession, reviewSessionFrom
 
 from isonim/web/dom_api as isonim_dom_api import nil
+import ../viewmodel/input/dom_pointer
+from ../viewmodel/input/dom_pane_presses import readerOf
+from ../viewmodel/input/pane_presses import pressVcs
+from std/jsffi import JsObject
 import isonim/web/web_renderer
 import ./panel_host
 from ../viewmodel/session_vm import SessionViewModel
@@ -77,6 +83,8 @@ type GraphRow = object
   cells: seq[VCSGraphCell]
   dotLane: int                       ## column of the commit dot (-1 = none)
   connectors: seq[VCSGraphConnector] ## bezier connectors for this row
+  dotStartsLane: bool ## no lane led into the dot (branch tip): no line above it
+  dotEndsLane: bool   ## the commit has no parent (root): no line below it
 
 proc computeGraphRows(commits: seq[VCSCommit]): seq[GraphRow] =
   ## Assign branch-graph columns to each commit, computing merge/fork connectors.
@@ -117,7 +125,8 @@ proc computeGraphRows(commits: seq[VCSCommit]): seq[GraphRow] =
         else:
           convergeLanes.add(j) ## branch that merges back here
 
-    # No lane claimed us → new branch tip.
+    # No lane claimed us → new branch tip: its line starts at the dot.
+    let startsLane = myLane < 0
     # Reuse the first freed (empty) slot before appending a new column so
     # that lane positions stay stable and the graph doesn't grow unboundedly.
     if myLane < 0:
@@ -204,7 +213,9 @@ proc computeGraphRows(commits: seq[VCSCommit]): seq[GraphRow] =
         colorIdx: extraColor,
       ))
 
-    result[i] = GraphRow(cells: row, dotLane: myLane, connectors: connectors)
+    result[i] = GraphRow(cells: row, dotLane: myLane, connectors: connectors,
+                         dotStartsLane: startsLane,
+                         dotEndsLane: commit.parents.len == 0)
 
     # Trailing compaction: trim empty slots from the END of the lane array
     # only.  Interior empty slots are kept in place so that active lanes to
@@ -496,7 +507,7 @@ proc ensureVCSVM(self: VCSComponent): VCSVM =
     return nil
   if vcsVMInstances.hasKey(data.tabScopedId(self)):
     return vcsVMInstances[data.tabScopedId(self)]
-  result = createVCSVM()
+  result = createPageLived(proc(): VCSVM = createVCSVM())
   vcsVMInstances[data.tabScopedId(self)] = result
 
 proc isDeepReviewMode(self: VCSComponent): bool =
@@ -574,6 +585,8 @@ proc commitRows(self: VCSComponent): seq[VCSCommitRow] =
       graphCells: gr.cells,
       dotLane: gr.dotLane,
       connectors: gr.connectors,
+      dotStartsLane: gr.dotStartsLane,
+      dotEndsLane: gr.dotEndsLane,
     ))
 
 proc syncLegacyVCSIntoVM*(self: VCSComponent) =
@@ -949,6 +962,54 @@ proc startReviewForTraceDiff*(data: Data; diff: Diff; title: string;
   data.startOptions.deepReview = data.deepReviewData
   startDeepReviewNavigation(data)
 
+proc setRestoredEditorValue(editor: MonacoEditor; text: cstring) {.importjs: """
+(function(ed, txt) {
+  try {
+    var model = ed && ed.getModel ? ed.getModel() : null;
+    if (model) {
+      if (model.getAllDecorations && model.deltaDecorations) {
+        var ids = model.getAllDecorations().map(function(d) { return d.id; });
+        if (ids.length > 0) model.deltaDecorations(ids, []);
+      }
+      model.setValue(txt);
+    } else if (ed && ed.setValue) {
+      ed.setValue(txt);
+    }
+  } catch (e) {}
+})(#, #)""".}
+
+proc reloadEditorsAfterDiscard(self: VCSComponent; paths: seq[string]) =
+  ## After `git restore -- <paths>` completes, sync any open Monaco editor tab
+  ## displaying one of those paths so the editor reflects the restored disk text
+  ## immediately instead of showing stale pre-discard edits.
+  let root = $self.repositoryRoot()
+  for rel in paths:
+    if rel.len == 0:
+      continue
+    let full =
+      if utils.isAbsolutePath(rel) or root.len == 0: rel
+      else: root & "/" & rel
+    let ed = resolveEditorForPath(full)
+    if not ed.isNil and not ed.monacoEditor.isNil:
+      let diskText = fsReadTextFile(cstring(full))
+      if not diskText.isNil:
+        if not ed.flow.isNil:
+          try: ed.flow.clear()
+          except: discard
+        setRestoredEditorValue(ed.monacoEditor, diskText)
+
+proc discardWorkingFiles(self: VCSComponent; paths: seq[string]) =
+  ## Revert tracked working-tree edits via the VCS facade and refresh open
+  ## editors + VCS working-tree state immediately.
+  if self.isNil or paths.len == 0:
+    return
+  let cwd = self.getWorkingDirectory()
+  discardChangesInWorkingTree(paths, cwd, onDone = proc() =
+    self.reloadEditorsAfterDiscard(paths)
+    self.lastStatusSnapshot = nil
+    self.refreshVCSData()
+    self.syncLegacyVCSIntoVM())
+
 proc vcsCallbacks(component: VCSComponent): VCSCallbacks =
   ## What the pane's controls do, on `component`'s git data.
   VCSCallbacks(
@@ -962,8 +1023,8 @@ proc vcsCallbacks(component: VCSComponent): VCSCallbacks =
       component.selectedCommitIndices = @[]
       component.lastClickedCommitIndex = -1
       component.commitFilesCache = JsAssoc[int, seq[VCSChangedFile]]{}
-      discard gitExec(@[cstring"checkout", cstring(branch)],
-                      component.getWorkingDirectory())
+      discard gitUserExec(@[cstring"checkout", cstring(branch)],
+                          component.getWorkingDirectory())
       component.refreshVCSData()
       component.syncLegacyVCSIntoVM(),
     onSelectCommit: proc(index: int) =
@@ -984,6 +1045,14 @@ proc vcsCallbacks(component: VCSComponent): VCSCallbacks =
       component.syncLegacyVCSIntoVM(),
     onOpenFileDiff: proc(target: string) =
       component.openUnifiedDiffTab(target),
+    onDiscardFile: proc(path: string) =
+      component.discardWorkingFiles(@[path]),
+    onDiscardAll: proc() =
+      let vm = ensureVCSVM(component)
+      if not vm.isNil:
+        let paths = vm.discardableWorkingTreePaths()
+        if paths.len > 0:
+          component.discardWorkingFiles(paths),
     onOpenCommit: proc(index: int; target: string) =
       ## A plain click on a commit: expand it (exclusively, as a plain click
       ## always has) and open its whole-commit diff — VCS-Panel.md, "Commit
@@ -1058,3 +1127,42 @@ setPanelRenderer(Content.VCS,
     component.syncLegacyVCSIntoVM()
     renderVCSPanel[WebRenderer, isonim_dom_api.Element](
       r, vm, component.vcsCallbacks()))
+
+# ---------------------------------------------------------------------------
+# A press on a changed file or a commit's expander (K34, K53)
+# ---------------------------------------------------------------------------
+#
+# The pointer rows `vcs.open-file-diff` and `vcs.toggle-commit`, performed on
+# the element the key router's hit test found (`input/dom_pointer`), with the
+# callbacks of the pane the element is in: its host's VCS component, as the
+# panel renderer above finds it.
+
+proc closestVcsHost(element: JsObject): isonim_dom_api.Element {.importjs:
+  "((e) => (e && e.closest && e.closest('[id^=\"vCSComponent-\"]')) || null)(#)".}
+
+proc vcsOfPress(p: ElementPress): tuple[component: VCSComponent, vm: VCSVM] =
+  let host = closestVcsHost(p.element)
+  if cast[JsObject](host).isNil:
+    return
+  let component = VCSComponent(
+    data.hostTabComponent(host, Content.VCS, panelHostComponentId(host)))
+  if component.isNil:
+    return
+  (component, ensureVCSVM(component))
+
+for operation in ["vcs.open-file-diff", "vcs.toggle-commit"]:
+  closureScope:
+    let op = operation
+    registerElementOperation(op, proc(p: ElementPress): bool =
+      let (component, vm) = vcsOfPress(p)
+      if vm.isNil:
+        return false
+      result = pressVcs(vm, component.vcsCallbacks(), op, readerOf(p.element))
+      if result:
+        # Both elements sit inside one with a press of its own — a file's
+        # View Diff button in the file's row, a commit's expander in its
+        # header — and their press is not also that row's (the file
+        # opened, the commit's diff shown). The press is performed on the
+        # element as it bubbles (`dom_pointer`), so stopping it here keeps
+        # it from the row.
+        discard p.event.stopPropagation())

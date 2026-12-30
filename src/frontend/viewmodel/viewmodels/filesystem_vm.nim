@@ -47,6 +47,9 @@
 ## - ``showNoProjectFolder``  — the session has no project folder (New
 ##                             File): an empty project, not a load to
 ##                             wait for.
+## - ``applyRootAnswer``     — a host's whole knowledge of the root load
+##                             (``FileTreeRootAnswer``); picks one of the
+##                             four transitions above.
 ## - ``toggleExpanded``      — toggle a path's expansion state.  No-op
 ##                             when the path is not present in the
 ##                             tree.
@@ -151,6 +154,22 @@ type
       ## The name the field opened with, or the name last refused.
     error*: string
       ## Why the last name was refused; ``""`` when none was.
+
+  FileTreeRootAnswer* = object
+    ## What a host knows about the root load when it (re-)syncs the tree.
+    ## The host only reports these facts; ``applyRootAnswer`` decides which
+    ## state the pane ends in. The default value means "no answer yet".
+    noProjectFolder*: bool
+      ## The session has no project folder (New File), so nothing will ever
+      ## answer a root load.
+    hasTree*: bool
+      ## A root tree arrived; it is in ``tree``.
+    tree*: FilesystemEntryNode
+    openedPaths*: HashSet[string]
+      ## Folders the tree marks as open, expanded alongside the ones the
+      ## user already expanded.
+    loadError*: string
+      ## Why the root load failed; ``""`` when no failure was reported.
 
 type
   FilesystemVM* = ref object of ViewModel
@@ -324,20 +343,81 @@ proc collectActiveFileAncestors*(node: FilesystemEntryNode;
 # Actions
 # ---------------------------------------------------------------------------
 
+proc isLoadingPlaceholder(node: FilesystemEntryNode): bool =
+  ## Synthetic "Loading..." placeholder emitted for lazily-loaded folders.
+  node.path.len == 0 and node.text == "Loading..."
+
+proc isLoadingStubNode(node: FilesystemEntryNode): bool =
+  ## True when ``node`` is a folder whose children consist solely of the lazy
+  ## "Loading..." placeholder.
+  if not node.isFolder or node.children.len == 0:
+    return false
+  for child in node.children:
+    if not isLoadingPlaceholder(child):
+      return false
+  true
+
+proc sanitizeFilesystemTree(node: FilesystemEntryNode): FilesystemEntryNode =
+  ## Strip any stale "Loading..." placeholder children from folders that
+  ## already have real entries, while preserving pure lazy-load stubs so their
+  ## expansion still triggers on-demand loading.
+  result = node
+  if node.children.len == 0:
+    return
+  var cleaned: seq[FilesystemEntryNode] = @[]
+  var hasRealChild = false
+  for child in node.children:
+    let c = sanitizeFilesystemTree(child)
+    if not isLoadingPlaceholder(c):
+      hasRealChild = true
+    cleaned.add(c)
+  if hasRealChild:
+    result.children = @[]
+    for c in cleaned:
+      if not isLoadingPlaceholder(c):
+        result.children.add(c)
+  else:
+    result.children = cleaned
+
+proc isStubAtPath(node: FilesystemEntryNode; path: string): bool =
+  if path.len == 0:
+    return false
+  if node.path == path:
+    return isLoadingStubNode(node)
+  for child in node.children:
+    if isStubAtPath(child, path):
+      return true
+  false
+
+proc triggerExpandedStubs(vm: FilesystemVM; node: FilesystemEntryNode;
+                          expanded: HashSet[string]) =
+  ## Fire ``onFolderExpanded`` for any folder that is already in ``expanded``
+  ## yet still carries only a "Loading..." stub, so it never stays pinned on
+  ## "Loading..." forever.
+  if vm.onFolderExpanded.isNil:
+    return
+  if node.path.len > 0 and node.path in expanded and isLoadingStubNode(node):
+    vm.onFolderExpanded(node.path)
+    return
+  for child in node.children:
+    triggerExpandedStubs(vm, child, expanded)
+
 proc setRoot*(vm: FilesystemVM; root: FilesystemEntryNode) =
   ## Replace the root entry with ``root``.  Mirrors the legacy
   ## ``filesystem-loaded`` event handler in ``ui_js`` which assigns
   ## ``data.services.editor.filesystem``.  The view re-renders the
   ## tree as a side effect.
-  vm.rootEntry.val = root
+  let sanitized = sanitizeFilesystemTree(root)
+  vm.rootEntry.val = sanitized
   vm.loadingState.val = lsIdle
   vm.loadError.val = ""
   vm.noProjectFolder.val = false
 
   # Perform smart auto-expansion for single-child folders on load
   var paths = vm.expandedPaths.val
-  collectSmartExpansionPaths(root, paths)
+  collectSmartExpansionPaths(sanitized, paths)
   vm.expandedPaths.val = paths
+  triggerExpandedStubs(vm, sanitized, paths)
 
 proc clearRoot*(vm: FilesystemVM) =
   ## Drop the entire tree — used during session resets.  After this
@@ -405,11 +485,15 @@ proc toggleExpanded*(vm: FilesystemVM; path: string) =
   vm.expandedPaths.val = current
 
 proc expandPath*(vm: FilesystemVM; path: string) =
-  ## Mark ``path`` as expanded.  Idempotent.
+  ## Mark ``path`` as expanded.  Idempotent on expansion state, while still
+  ## triggering lazy load if the folder at ``path`` is still a "Loading..."
+  ## stub.
   if vm.actionSink.forwards("fileTree", "expandPath", %*{"path": path}):
     return
   var current = vm.expandedPaths.val
   if path in current:
+    if not vm.onFolderExpanded.isNil and isStubAtPath(vm.rootEntry.val, path):
+      vm.onFolderExpanded(path)
     return
   current.incl(path)
   if not vm.onFolderExpanded.isNil:
@@ -435,6 +519,27 @@ proc setExpandedPaths*(vm: FilesystemVM; paths: HashSet[string]) =
   for p in paths:
     current.incl(p)
   vm.expandedPaths.val = current
+  triggerExpandedStubs(vm, vm.rootEntry.val, current)
+
+proc applyRootAnswer*(vm: FilesystemVM; answer: FileTreeRootAnswer) =
+  ## Bring the pane to the state ``answer`` calls for. One entry point, so
+  ## a host never chooses among the root transitions itself.
+  ##
+  ## The order matters. A folderless session comes first: its tree is the
+  ## empty "source folders" container, which would otherwise be a perfectly
+  ## good tree to show, and the pane would then read as a load still to
+  ## come. A tree beats a failure: a host that holds both shows what it
+  ## has. An empty failure message is no answer at all, so the pane keeps
+  ## waiting.
+  if answer.noProjectFolder:
+    vm.showNoProjectFolder()
+  elif answer.hasTree:
+    vm.setRoot(answer.tree)
+    vm.setExpandedPaths(answer.openedPaths)
+  elif answer.loadError.len > 0:
+    vm.failLoad(answer.loadError)
+  else:
+    vm.clearRoot()
 
 proc isExpanded*(vm: FilesystemVM; path: string): bool =
   ## Predicate the view uses to decide whether to render a folder's

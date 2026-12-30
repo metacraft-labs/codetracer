@@ -21,6 +21,7 @@
 ## (`applyTracepointResults`), never constructed here.
 
 import std/[strutils, unittest]
+import ../../../../common/assertion_tally
 
 import isonim/core/signals
 
@@ -216,7 +217,6 @@ suite "M76: the tracepoint items over the store":
     ck not store.deleteTracepoint(Main, 31)
     ck mock.receivedCommands.len == 0
 
-suite "M76 point menu ops: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

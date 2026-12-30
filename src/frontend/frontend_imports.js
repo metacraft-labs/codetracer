@@ -62,6 +62,10 @@ window.AnsiUp = ansi_up.AnsiUp;
 let tippy_library = require('tippy.js');
 window.tippy = tippy_library.default;
 
+// Source Map V3 decoding for Nim-to-C line sync (`nim_sourcemap.nim`). A
+// browser renderer has no `require`, so it reads the decoder from here.
+window.sourceMapJs = require('source-map-js');
+
 let nouislider_library = require('nouislider');
 window.noUiSlider = nouislider_library.default;
 // TODO popper?

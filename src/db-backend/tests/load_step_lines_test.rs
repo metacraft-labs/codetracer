@@ -189,7 +189,7 @@ const RETURN: i64 = 2;
 fn the_window_around_a_step_is_its_lines_with_call_and_return_rows() {
     let dir = tempfile::tempdir().expect("tempdir");
     let (reader, path) = build_trace(dir.path());
-    let mut handler = Handler::construct_with_reader(
+    let mut handler = Handler::construct_with_reader_reading_host(
         TraceKind::Materialized,
         RecreatorArgs::default(),
         Arc::clone(&reader),
@@ -228,7 +228,7 @@ fn the_window_around_a_step_is_its_lines_with_call_and_return_rows() {
 fn the_window_is_clipped_at_both_ends_of_the_trace() {
     let dir = tempfile::tempdir().expect("tempdir");
     let (reader, path) = build_trace(dir.path());
-    let mut handler = Handler::construct_with_reader(
+    let mut handler = Handler::construct_with_reader_reading_host(
         TraceKind::Materialized,
         RecreatorArgs::default(),
         Arc::clone(&reader),
@@ -266,7 +266,7 @@ fn the_window_is_clipped_at_both_ends_of_the_trace() {
 fn a_trace_that_is_not_materialized_is_refused_by_name() {
     let dir = tempfile::tempdir().expect("tempdir");
     let (reader, path) = build_trace(dir.path());
-    let mut handler = Handler::construct_with_reader(
+    let mut handler = Handler::construct_with_reader_reading_host(
         TraceKind::Recreator,
         RecreatorArgs::default(),
         Arc::clone(&reader),

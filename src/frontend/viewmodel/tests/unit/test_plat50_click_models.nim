@@ -28,10 +28,14 @@
 ## vm-unit-js). No mocks.
 
 import std/[sets, strutils, unittest]
+import ../../../../common/assertion_tally
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import headless_app/pane_clicks
 import viewmodels/event_log_vm
+import store/types as store_types   # D-117: a call row's menu
+from viewmodels/calltrace_vm import callRowOf, ReturnArgName
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
@@ -39,7 +43,15 @@ import viewmodels/event_log_vm
 # retired-rows checks (+2) when the Timeline rows were retired.
 # 247 -> 254 (PLAT-58): K58-K60, the Requests rows (+7).
 # 254 -> 257 (PLAT-60): K61-K63, the Low Level Code rows (+3).
-const ExpectedAssertions = 257
+# 257 -> 260 (PLAT-63): K64-K66, the Verification rows (+3).
+# 260 -> 262 (PLAT-62): K67-K68, the Constraints rows (+2).
+# 262 -> 268 (PLAT-59): K69-K74, the Visual Replay panes' rows (+6).
+# 268 -> 273: K75, the line numbers; the inline menu entry's action and hints.
+# 273 -> 283: K76, a Pixel History entry's menu (+10).
+# 283 -> 284 (CTF-M3): K77, the top bar's Agent Harbor item (+1, its row).
+# 284 -> 285 (CTF-M7): K78, the top bar's inbox group (+1, its row).
+# 285 -> 307 (D-117): K22, the call row's menu is the spec's six entries (+22).
+const ExpectedAssertions = 307
 
 var countedAssertions = 0
 
@@ -53,15 +65,27 @@ func rowsWith(state: NativeState; gpui = false): seq[string] =
     if (if gpui: b.gpui else: b.terminal) == state:
       result.add b.id
 
+
+const AllDisabled = ContextMenuModel(entries: @[
+  ContextMenuEntry(label: "x", action: caCopy, enabled: false)])
+  ## A menu with nothing to choose.
+
+func callLine(index: int64; depth = 1; children = false; expanded = false;
+              file = "/src/calc.py"): CallLine =
+  ## A call-trace row's call: `apply_op` at `file`:12.
+  CallLine(index: index, depth: depth, name: "apply_op",
+           hasChildren: children, isExpanded: expanded,
+           location: Location(file: file, line: 12))
+
 suite "PLAT-50: the click inventory":
 
-  test "every row K1..K63, once, complete":
+  test "every row K1..K78, once, complete":
     var ids = initHashSet[string]()
     for i, b in ClickInventory:
       ck b.id == "K" & $(i + 1)
       ids.incl b.id
     ck ids.len == ClickInventory.len
-    ck ClickInventory.len == 63
+    ck ClickInventory.len == 78
     for b in ClickInventory:
       if b.target.len == 0 or b.gestures.card == 0 or b.desktop.len == 0:
         checkpoint("incomplete row " & b.id)
@@ -155,25 +179,28 @@ suite "PLAT-50: the context menus are the desktop's":
     ck m.labels == @["Copy", "Find", "Jump to line", "Run to Cursor",
                      "Jump backward to line", "Jump to call",
                      "Jump forward to call", "Jump backward to call",
-                     "Add breakpoint", "Add tracepoint"]
+                     "Add breakpoint", "Add Inline Breakpoint", "Add tracepoint"]
     ck m.target.line == 31 and m.target.path == "/a/main.py"
     ck m.target.token == "left" and m.target.column == 12
     ck m.target.text == "    return left + right"
     for e in m.entries:
       ck e.enabled
-    ck m.entries[3].hint == "CTRL+F10"
+    ck m.entries[3].hint == "Ctrl+F10"
     ck m.entries[3].action == caRunToCursor
     ck m.entries[4].action == caJumpBackwardToLine
     ck m.entries[5].action == caJumpToCall
     ck m.entries[8].action == caAddBreakpoint
-    ck m.entries[9].action == caAddTracepoint
+    ck m.entries[9].action == caToggleInlineBreakpoint
+    ck m.entries[9].hint == "Shift+F9"
+    ck m.entries[8].hint == "Click gutter"
+    ck m.entries[10].action == caAddTracepoint
 
   test "the editor's menu on a breakpoint's line":
     let on = editorTextContextMenu("p", 31, breakpoint = lbEnabled,
                                    fileHasBreakpoints = true,
                                    anyBreakpoints = true)
     ck on.labels[8 .. ^1] == @["Disable breakpoint", "Delete breakpoint",
-                               "Delete breakpoints in file",
+                               "Add Inline Breakpoint", "Delete breakpoints in file",
                                "Delete ALL breakpoints", "Add tracepoint"]
     let off = editorTextContextMenu("p", 31, breakpoint = lbDisabled,
                                     fileHasBreakpoints = true,
@@ -182,25 +209,56 @@ suite "PLAT-50: the context menus are the desktop's":
     ck off.entries[8].action == caEnableBreakpoint
     ck on.entries[8].action == caDisableBreakpoint
     ck on.entries[9].action == caDeleteBreakpoint
-    ck on.entries[10].action == caDeleteBreakpointsInFile
-    ck on.entries[11].action == caDeleteAllBreakpoints
+    ck on.entries[11].action == caDeleteBreakpointsInFile
+    ck on.entries[12].action == caDeleteAllBreakpoints
     let elsewhere = editorTextContextMenu("p", 31, breakpoint = lbNone,
                                           anyBreakpoints = true)
     ck elsewhere.labels[8 .. ^1] == @["Add breakpoint",
+                                      "Add Inline Breakpoint",
                                       "Delete ALL breakpoints",
                                       "Add tracepoint"]
 
-  test "a call's menu: its children":
-    let expanded = callTraceContextMenu(3, hasChildren = true,
-                                        expanded = true)
-    ck expanded.labels == @[CollapseCallChildrenLabel]
-    ck expanded.entries[0].enabled
-    ck expanded.entries[0].action == caToggleCallChildren
-    ck expanded.target.index == 3
-    ck callTraceContextMenu(3, true, false).labels == @[ExpandCallChildrenLabel]
-    let leaf = callTraceContextMenu(4, false, false)
-    ck not leaf.entries[0].enabled and leaf.entries[0].reason.len > 0
-    ck leaf.labels == @[ExpandCallChildrenLabel]
+  test "a call's menu: the spec's entries, the ones that apply":
+    # D-117: `CalltraceVM.callRowMenuOf`'s entries, as the desktop shows them.
+    let args = @[CallArg(name: "left", text: "2"),
+                 CallArg(name: "right", text: "3"),
+                 CallArg(name: ReturnArgName, text: "5")]
+    let openMenu = callTraceContextMenu(callLine(3, children = true,
+                                             expanded = true), args)
+    ck openMenu.labels == @["Jump to Definition", "Jump to Call Site",
+                        "Expand All Children", "Collapse",
+                        "Add Arguments to Scratchpad", "Copy Function Name"]
+    ck openMenu.entries[0].action == caCallJumpToDefinition
+    ck openMenu.entries[1].action == caCallJumpToCallSite
+    ck openMenu.entries[2].action == caCallExpandAllChildren
+    ck openMenu.entries[3].action == caCallCollapse
+    ck openMenu.entries[4].action == caCallAddArgumentsToScratchpad
+    ck openMenu.entries[5].action == caCallCopyFunctionName
+    for e in openMenu.entries: ck e.enabled
+    # What the entries act on travels with the menu.
+    ck openMenu.target.index == 3 and openMenu.target.pane == paneCalltrace
+    ck openMenu.target.path == "/src/calc.py" and openMenu.target.line == 12
+    ck openMenu.target.text == "apply_op"
+    ck openMenu.target.values == @[("left", "2"), ("right", "3")]
+    # Folded: Collapse is there, disabled, with its reason.
+    let folded = callTraceContextMenu(callLine(3, children = true), args)
+    ck folded.entries[3].action == caCallCollapse
+    ck not folded.entries[3].enabled
+    ck folded.entries[3].reason == "Its calls are already hidden"
+    # A top-level leaf with no file and no arguments: only the copy.
+    let bare = callTraceContextMenu(callLine(0, depth = 0, file = ""),
+                                    @[CallArg(name: ReturnArgName, text: "0")])
+    ck bare.labels == @["Copy Function Name"]
+    # The drawn row's menu is the same one.
+    ck callTraceContextMenu(callRowOf(callLine(3, children = true,
+                                               expanded = true), args)).labels ==
+       openMenu.labels
+    for a in [caCallJumpToDefinition, caCallJumpToCallSite,
+              caCallExpandAllChildren, caCallCollapse,
+              caCallAddArgumentsToScratchpad, caCallCopyFunctionName]:
+      let (ok, back) = callMenuActionOf(a)
+      ck ok and contextActionOf(back) == a
+    ck not callMenuActionOf(caToggleCallChildren).ok
 
   test "an argument's, a variable's and an inline value's menus":
     let a = callArgumentContextMenu(4, "left", "2")
@@ -224,6 +282,22 @@ suite "PLAT-50: the context menus are the desktop's":
     ck f.target.scratchpadSamplesOf(caAddValueToScratchpad) == @[("left", "2")]
     ck f.target.scratchpadSamplesOf(caCopy).len == 0
 
+  test "a Pixel History entry's menu: Show value origin (K76)":
+    let m = pixelHistoryEntryContextMenu(2)
+    ck m.kind == cmkPixelHistoryEntry
+    ck m.labels == @["Show value origin"]
+    # Enabled: a draw with no CPU-side origin answers with its refusal when
+    # chosen, rather than greying out the question.
+    ck m.entries[0].enabled
+    ck m.entries[0].action == caPixelShowValueOrigin
+    ck m.target.pane == panePixelHistory and m.target.index == 2
+    ck ContextActionOperations[caPixelShowValueOrigin] ==
+      "pixel-history.show-value-origin"
+    let b = behaviour("K76")
+    ck b.target == "Pixel History: row" and cgRightClick in b.gestures
+    ck b.terminal == nsDone and b.gpui == nsDone
+    ck clickOperationOf("K76") == "context-menu.open"
+
 suite "PLAT-50: an open menu":
 
   test "it opens on the first enabled entry; Up and Down skip disabled ones":
@@ -233,7 +307,7 @@ suite "PLAT-50: an open menu":
     ck s.open and s.anchorRow == 10 and s.anchorCol == 20
     ck s.selected == 0                        # Copy
     s.move(-1)
-    ck s.selected == 9                        # wraps to Add tracepoint
+    ck s.selected == 10                       # wraps to Add tracepoint
     # A menu with a disabled entry between enabled ones (built here: no
     # desktop menu has one now, but the open menu must skip it).
     var mixed: ContextMenuState
@@ -248,7 +322,7 @@ suite "PLAT-50: an open menu":
     mixed.move(1)
     ck mixed.selected == 1                    # wraps, skipping "a"
     var leaf: ContextMenuState
-    leaf.openAt(callTraceContextMenu(4, false, false), 0, 0)
+    leaf.openAt(AllDisabled, 0, 0)
     ck leaf.selected == -1                    # nothing enabled
 
   test "Home and End: the first and the last ENABLED entry, at every size":
@@ -281,7 +355,7 @@ suite "PLAT-50: an open menu":
     mixed.moveToEnd(last = false)
     ck mixed.selected == 1
     var leaf: ContextMenuState
-    leaf.openAt(callTraceContextMenu(4, false, false), 0, 0)
+    leaf.openAt(AllDisabled, 0, 0)
     leaf.moveToEnd(last = true)
     ck leaf.selected == -1
     var closed: ContextMenuState
@@ -290,17 +364,20 @@ suite "PLAT-50: an open menu":
 
   test "choosing: a disabled entry keeps the menu, an enabled one closes it":
     var s: ContextMenuState
-    s.openAt(callTraceContextMenu(7, false, false), 3, 4)
+    s.openAt(ContextMenuModel(target: ContextTarget(pane: paneCalltrace,
+                                                    index: 7),
+                              entries: AllDisabled.entries), 3, 4)
     s.hover(0)
     ck s.selected == 0
     let none = s.choose(-1)
     ck not none.chosen and s.open
     ck none.target.index == 7
-    ck not s.choose(0).chosen and s.open      # the disabled toggle
-    s.openAt(callTraceContextMenu(7, true, true), 3, 4)
-    let toggle = s.choose(0)
-    ck toggle.chosen and toggle.action == caToggleCallChildren
-    ck toggle.target.index == 7 and toggle.target.pane == paneCalltrace
+    ck not s.choose(0).chosen and s.open      # the disabled entry
+    s.openAt(callTraceContextMenu(callLine(7, children = true,
+                                           expanded = true), @[]), 3, 4)
+    let expand = s.choose(2)
+    ck expand.chosen and expand.action == caCallExpandAllChildren
+    ck expand.target.index == 7 and expand.target.pane == paneCalltrace
     ck not s.open and s.selected == -1
     ck not s.choose(0).chosen               # closed: nothing to choose
     s.openAt(tabContextMenu(paneState, false), 1, 1)
@@ -325,7 +402,6 @@ suite "PLAT-50: the event log's order (K26)":
       EventLogOrder(column: elcTick, ascending: false)
     ck byOutput.clickedHeader(elcIndex).ascending
 
-suite "PLAT-50 click models: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

@@ -29,11 +29,13 @@
 ## list of nodes, the stand-in `variables.nim` declares for every caller.
 
 import std/[options, sets, strutils, unicode, unittest]
+import ../../../common/assertion_tally
 
 import isonim_tui
 
-import headless_app/layout_interaction
-import headless_app/layout_model
+import ct_docking_layout/layout_interaction
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import codetracer_embed
 
 import ../app/input/mouse
@@ -316,7 +318,6 @@ suite "PLAT-49: the variables rows carry their category, not a separator":
     ck screen.nameColumn == nameFieldColumn()
     ck text[1].runeSubStr(screen.nameColumn).startsWith("a")
 
-suite "PLAT-49 shell: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

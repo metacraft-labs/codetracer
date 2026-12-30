@@ -1,5 +1,5 @@
 import
-  std/[ jsffi, jsconsole, strformat, asyncjs ],
+  std/[ jsffi, jsconsole, strformat, strutils, asyncjs ],
   ../common/ct_event,
   lib/jslib,
   types,
@@ -270,6 +270,7 @@ const EVENT_KIND_TO_DAP_MAPPING*: array[CtEventKind, cstring] = [
   CtLoadRequestSpans: "ct/load-request-spans",
   CtLoadSymbols: "ct/load-symbols",
   CtLoadValueElements: "ct/load-value-elements",
+  CtLoadFlowValueElements: "ct/load-flow-value-elements",
   CtLoadTerminalLines: "ct/load-terminal-lines",
   CtLoadStepLines: "ct/load-step-lines",
   # Multi-process sessions (M29 §5.2 / M42 §14.8). The same command
@@ -281,6 +282,12 @@ const EVENT_KIND_TO_DAP_MAPPING*: array[CtEventKind, cstring] = [
   # M25b §5.3 — Event Log boundary-chip counterpart lookup.
   CtPairIndexLookup: "ct/pairIndexLookup",
   CtPairIndexLookupResponse: "",
+  CtSequenceDiagramLoad: "ct/sequence-diagram-load",
+  CtSequenceDiagramLoadResponse: "",
+  CtSequenceDiagramStats: "ct/sequence-diagram-stats",
+  CtSequenceDiagramStatsResponse: "",
+  CtSequenceDiagramJumpMatch: "ct/sequence-diagram-jump-match",
+  CtSequenceDiagramJumpMatchResponse: "",
   CtGotoTicks: "ct/goto-ticks",
 ]
 
@@ -368,6 +375,9 @@ func toCtDapResponseEventKind*(kind: CtEventKind): CtEventKind =
   # Multi-process sessions (M42 §14.8)
   of CtListProcesses: CtListProcessesResponse
   of CtPairIndexLookup: CtPairIndexLookupResponse
+  of CtSequenceDiagramLoad: CtSequenceDiagramLoadResponse
+  of CtSequenceDiagramStats: CtSequenceDiagramStatsResponse
+  of CtSequenceDiagramJumpMatch: CtSequenceDiagramJumpMatchResponse
   else: raise newException(ValueError, fmt"no response ct event kind for {kind} defined")
 
 
@@ -419,7 +429,21 @@ proc on*[T](dap: DapApi, kind: CtEventKind, handler: proc(kind: CtEventKind, val
   dap.handlers[kind].add(proc(kind: CtEventKind, rawValue: JsObject) =
     handler(kind, rawValue.to(T)))
 
+var privateFlowInterceptor: proc(dap: DapApi; rawValue: JsObject): bool = nil
+
+proc setPrivateFlowInterceptor*(interceptor: proc(dap: DapApi; rawValue: JsObject): bool) =
+  ## Install or clear an exclusive interceptor for `CtUpdatedFlow` events
+  ## belonging to background LiveDiff multi-invocation probes so they never
+  ## clobber the active editor's `FlowVM` window.
+  privateFlowInterceptor = interceptor
+
 proc receive*(dap: DapApi, kind: CtEventKind, rawValue: JsObject) =
+  if kind == CtUpdatedFlow and not privateFlowInterceptor.isNil:
+    try:
+      if privateFlowInterceptor(dap, rawValue):
+        return
+    except:
+      echo "dap private flow interceptor error: ", getCurrentExceptionMsg()
   for handler in dap.handlers[kind]:
     try:
       handler(kind, rawValue)
@@ -445,6 +469,14 @@ type
     onAnswered: proc(requestId: cstring)
 
 var ctRequestTrackers: seq[CtRequestTracker] = @[]
+
+var privateCtRequests = JsAssoc[cstring, bool]{}
+  ## The requests (`ctRequestId`) whose answers are their sender's alone: a
+  ## WebAssembly core's, sent through its tab's connection
+  ## (`web_core/renderer_transport.nim`). The core keeps its own ViewModels;
+  ## fanning its answers out as well would hand them to the renderer's, which
+  ## did not ask — a value origin the core's row asked for would open the
+  ## renderer's side panel as if "Show value origin" had been chosen there.
 
 const CtRequestIdField* = cstring"ctRequestId"
   ## The key under which `deliverDapResponse` writes the answering request's
@@ -539,7 +571,7 @@ when not defined(ctInExtension):
     if dap.pendingResponses.isNil:
       dap.pendingResponses = JsAssoc[cstring, proc(outcome: DapRequestOutcome)]{}
 
-  const DAP_RESPONSE_TIMEOUT_MS* = 30_000
+  const DAP_RESPONSE_TIMEOUT_MS* = 60_000
     ## M49 — how long a request waits for its response before its
     ## continuation is released with an empty body.
     ##
@@ -550,6 +582,16 @@ when not defined(ctInExtension):
     ## every caller received before M49, so the worst case after this
     ## change is the pre-M49 behaviour arriving late rather than a new
     ## failure mode.
+
+  proc isMotionCommand*(command: cstring): bool =
+    ## A request that moves the replay (a step, a continue, either way). The
+    ## status bar shows it as the running operation until the move arrives
+    ## (`CtCompleteMove`); a refused one brings no move, so its refusal is
+    ## what ends it.
+    command in [cstring"next", cstring"stepIn", cstring"stepOut",
+                cstring"continue", cstring"stepBack", cstring"reverseContinue",
+                cstring"ct/reverseStepIn", cstring"ct/reverseStepOut",
+                cstring"ct/step"]
 
   proc requestFailureText*(outcome: DapRequestOutcome): cstring =
     ## The sentence a user reads when a request they triggered did not
@@ -582,6 +624,19 @@ when not defined(ctInExtension):
     if outcome.message.len == 0:
       return cstring(&"the debugger refused {named}, without saying why")
     cstring(&"the debugger refused {named}: {outcome.message}")
+
+  proc isSupersededFlowRefusal*(outcome: DapRequestOutcome): bool =
+    ## Whether `outcome` is the engine's answer to a `ct/load-flow` that a
+    ## newer one of the same `flowMode` superseded, before it started or
+    ## while it ran: `success: false`, a `message` that starts with
+    ## `superseded`.
+    ##
+    ## Nothing failed there: the engine skipped the flow of a stop the user
+    ## has already left and is computing the newer one. Painted as a failure,
+    ## every quick step on a slow recording would add a notification.
+    not outcome.succeeded and not outcome.timedOut and
+      outcome.command == cstring"ct/load-flow" and
+      ($outcome.message).startsWith("superseded")
 
   var ctRequestFailedObservers: seq[proc(outcome: DapRequestOutcome)] = @[]
 
@@ -680,7 +735,8 @@ when not defined(ctInExtension):
   proc dispatchCtRequest(dap: DapApi,
                          kind: CtEventKind,
                          rawValue: JsObject,
-                         onOutcome: proc(outcome: DapRequestOutcome)) =
+                         onOutcome: proc(outcome: DapRequestOutcome);
+                         private = false) =
     ## Write one `ct/...` request frame and hand its OUTCOME to `onOutcome`.
     ##
     ## The single send path. It exists so that the two ways of issuing a
@@ -757,12 +813,29 @@ when not defined(ctInExtension):
         sessionId: api.sessionId)), DAP_RESPONSE_TIMEOUT_MS)
     # THE REQUEST IS NAMED BEFORE IT IS WRITTEN, from this one send path, so
     # no caller can issue a tracked request its answer cannot be matched to.
-    if isTracked(kind):
+    # A PRIVATE request's answer is its sender's alone (`privateCtRequests`):
+    # nobody else tracks it either.
+    if private:
+      privateCtRequests[ctRequestId(api, requestSeq)] = true
+    elif isTracked(kind):
       let requestId = ctRequestId(api, requestSeq)
       for t in ctRequestTrackers:
         if t.kind == kind and not t.onSent.isNil:
           t.onSent(requestId)
     api.ipc.send("CODETRACER::dap-raw-message", packet)
+
+  proc sendCtRequestForOutcome*(dap: DapApi,
+                                kind: CtEventKind,
+                                rawValue: JsObject,
+                                onOutcome: proc(outcome: DapRequestOutcome);
+                                private = false) =
+    ## `dispatchCtRequest` for a caller that relays the whole outcome rather
+    ## than reading a body: the WebAssembly panes' transport
+    ## (`web_core/renderer_transport.nim`), which answers its core in DAP's
+    ## own shape and so has to tell a refusal and a timeout from an answer.
+    ## `private`: the answer goes to `onOutcome` only, not to the renderer's
+    ## subscribers (`privateCtRequests`).
+    dap.dispatchCtRequest(kind, rawValue, onOutcome, private)
 
   proc asyncSendCtRequest*(dap: DapApi,
                          kind: CtEventKind,
@@ -776,6 +849,20 @@ when not defined(ctInExtension):
     newPromise proc(resolve: proc(response: JsObject)) =
       dap.dispatchCtRequest(kind, rawValue, proc(outcome: DapRequestOutcome) =
         resolve(outcome.body))
+
+  proc asyncSendCtRequestMarkingTimeouts*(dap: DapApi,
+                                          kind: CtEventKind,
+                                          rawValue: JsObject): Future[JsObject] =
+    ## `asyncSendCtRequest`, except that a request nothing answered within
+    ## `DAP_RESPONSE_TIMEOUT_MS` resolves with `{"timedOut": true}` instead
+    ## of the empty body a refusal leaves: the backend may still be working
+    ## on it. The ViewModel store's transport (`dap_backend`) sends with it.
+    newPromise proc(resolve: proc(response: JsObject)) =
+      dap.dispatchCtRequest(kind, rawValue, proc(outcome: DapRequestOutcome) =
+        if outcome.timedOut:
+          resolve(js{timedOut: true})
+        else:
+          resolve(outcome.body))
 
 
 else:
@@ -810,12 +897,22 @@ else:
     console.log cstring"-> dap request: ", toDapCommandOrEvent(kind), rawValue
     return await dap.vscode.debug.activeDebugSession.customRequest(toDapCommandOrEvent(kind), rawValue)
 
+  proc asyncSendCtRequestMarkingTimeouts*(dap: DapApi, kind: CtEventKind,
+                                          rawValue: JsObject): Future[JsObject] =
+    ## VS Code's debug client has no response timeout of ours to mark.
+    dap.asyncSendCtRequest(kind, rawValue)
+
   proc newDapVsCodeApi*(vscode: VsCode, context: VsCodeContext): DapApi {.exportc.} =
     let dap = DapApi(vscode: vscode, context: context)
     proc onDidSendMessage(message: VsCodeDapMessage) =
       console.log cstring"<- dap message:", message.`type`, message.command, message.event, message
       if message.`type` == cstring"event":
-        dap.receiveEvent(message.event, message.body)
+        # An event this front-end has no kind for (an advisory one such as
+        # `ct/flow-progress`) is ignored, as the desktop does.
+        try:
+          dap.receiveEvent(message.event, message.body)
+        except ValueError as e:
+          console.warn cstring"  receive event error: ", cstring(e.msg)
       elif message.`type` == cstring"response":
         try:
           dap.receiveResponse(message.command, message.body)
@@ -875,6 +972,9 @@ proc sendCtRequest*(dap: DapApi, kind: CtEventKind, rawValue: JsObject) =
     dap.dispatchCtRequest(kind, rawValue, proc(outcome: DapRequestOutcome) =
       if outcome.succeeded:
         return
+      if isSupersededFlowRefusal(outcome):
+        console.log cstring"ct request superseded: ", outcome.message
+        return
       let text = requestFailureText(outcome)
       # LOGGED WHETHER OR NOT ANYBODY IS LISTENING. If no host installed the
       # hook the refusal must still leave a trace, or this proc reintroduces
@@ -911,9 +1011,21 @@ proc deliverDapResponse*(fanOut: DapApi; responseDap: DapApi; raw: JsObject) =
   resolvePendingDapResponse(responseDap, raw)
   if raw.isNil:
     return
+  when not defined(ctInExtension):
+    if jsHasOwn(raw, cstring"request_seq") and not responseDap.isNil:
+      let own = ctRequestId(responseDap, raw["request_seq"].to(int))
+      if privateCtRequests[own]:
+        privateCtRequests.jsDeleteKey(own)
+        return
   let command = raw["command"].to(cstring)
   var body = raw["body"]
   var requestId = cstring""
+  when not defined(ctInExtension):
+    if jsHasOwn(raw, cstring"success") and not raw["success"].to(bool):
+      # A refusal reaches its subscribers as an answer with nothing in it;
+      # the reason is only in the frame, so the log is where it can be read.
+      console.warn(cstring"dap: request refused: ", command, cstring" ",
+                   raw["message"])
   when not defined(ctInExtension):
     if isTrackedCommand(command) and jsHasOwn(raw, cstring"request_seq"):
       # A frame with no body (a bare refusal) still answers its request, and

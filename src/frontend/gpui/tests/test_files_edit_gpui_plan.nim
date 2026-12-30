@@ -18,6 +18,11 @@
 ##   * Find in Files, which Edit mode docks, searches the opened folder;
 ##   * a click on a file opens it in the editor, and the first file's unsaved
 ##     buffer is still there when it is opened again;
+##   * M102 (codetracer#877): opening a file SHOWS it (§ "Opening a file":
+##     *"its tab is the one on screen"*) — with the editor's tab Closed by
+##     its close icon, a press on a row and the menu's Edit put the editor back,
+##     in front, drawing the file and taking the keys; with the editor's tab
+##     behind another of its stack, a press brings it to the front;
 ##   * a file's menu: the four entries, all enabled; the folder's own row:
 ##     Rename and Delete disabled with the reason drawn;
 ##   * Create: the field under the folder, a taken name refused with the
@@ -29,6 +34,11 @@
 ##     with its info file, and on macOS, whose trash is `~/.Trash` and has no
 ##     info files, into that directory under a temporary `HOME`;
 ##   * a press elsewhere (the editor) cancels an open field;
+##   * the Edit window's transient surfaces close through the router
+##     (Input-Routing-And-Keymaps.md §6): `Escape`, or the key the user's
+##     `keybindings.json` binds to `context-menu.close`, closes the open
+##     right-click menu, and `Escape`, or the key bound to
+##     `layout.cancel-drag`, cancels a tab drag in flight;
 ##   * a folder tab opened from a replay window's Welcome screen lists the
 ##     same tree, and its menu acts on the disk too.
 ##
@@ -38,6 +48,7 @@
 ## user's.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import ../../tui/tests/fixtures/fixture_provider
 import std/[json, os, osproc, sequtils, streams, strtabs, strutils, tempfiles,
             unittest]
@@ -45,7 +56,7 @@ import ./gpui_child_env
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 64
+const ExpectedAssertions = 92
 
 var countedAssertions = 0
 
@@ -64,8 +75,11 @@ let bin = repo / "build/bin/codetracer-gpui"
 let shimDir = getEnv("ISONIM_GPUI_SHIM_DIR",
                    repo.parentDir / "isonim-gpui/rust/target/debug")
 
-proc run(args: seq[string]; dataHome: string; trace: var string): JsonNode =
-  ## The shipped binary's plan for `args`, its gesture trace in `trace`.
+proc run(args: seq[string]; dataHome: string; trace: var string;
+         keybindings: string; geometry: var JsonNode): JsonNode =
+  ## The shipped binary's plan for `args`, its gesture trace in `trace`, the
+  ## geometry the window drew in `geometry`. `keybindings` is the user's
+  ## `keybindings.json` for the run (none when empty).
   if not fileExists(bin):
     raise newException(IOError, "prerequisite missing: " & bin &
                        " (just build-gpui)")
@@ -85,19 +99,24 @@ proc run(args: seq[string]; dataHome: string; trace: var string): JsonNode =
     env["HOME"] = dataHome
   env["CODETRACER_HOME"] = state / "ct-home"
   env["CODETRACER_KEYBINDINGS"] = state / "keybindings.json"
+  if keybindings.len > 0:
+    writeFile(state / "keybindings.json", keybindings)
+  let geomFile = state / "geometry.json"
+  env["CODETRACER_GPUI_GEOMETRY_OUT"] = geomFile
   env["CODETRACER_GPUI_GESTURE_TRACE"] = "1"
   let errFile = genTempPath("files-edit-gpui-", ".err")
   let p = startProcess("/bin/sh",
-    args = @["-c", "exec timeout 120 \"$0\" \"$@\" 2>" & quoteShell(errFile),
+    args = @["-c", gpuiRunScript("2>" & quoteShell(errFile)),
              bin] & args, env = env, options = {})
   let output = p.outputStream.readAll()
   let rc = p.waitForExit()
   p.close()
   trace = if fileExists(errFile): readFile(errFile) else: ""
+  geometry = if fileExists(geomFile): parseFile(geomFile) else: newJNull()
   removeFile(errFile)
   removeDir(state)
   if rc != 0:
-    checkpoint("codetracer-gpui exited " & $rc & ": " & trace)
+    checkpoint("codetracer-gpui " & gpuiExitText(rc) & ": " & trace)
     raise newException(IOError, "the plan run failed: " & args.join(" "))
   result = parseJson(output)
   proc sweep(n: JsonNode) =
@@ -108,6 +127,21 @@ proc run(args: seq[string]; dataHome: string; trace: var string): JsonNode =
         except OSError: discard
     for c in n{"children"}.getElems: sweep(c)
   sweep(result)
+
+proc run(args: seq[string]; dataHome: string; trace: var string): JsonNode =
+  var g: JsonNode
+  run(args, dataHome, trace, "", g)
+
+proc editWindow(project, dataHome, ops: string; trace: var string;
+                keybindings: string; geometry: var JsonNode): JsonNode =
+  ## The Edit window over `project` after `ops`, under the user's
+  ## `keybindings`, with the geometry it drew.
+  var args = @["--edit", "--report-window-plan", "--width=" & $W,
+               "--height=" & $H]
+  if ops.len > 0:
+    args.add "--window-ops=" & ops
+  args.add project
+  run(args, dataHome, trace, keybindings, geometry)
 
 proc editWindow(project, dataHome, ops: string; trace: var string): JsonNode =
   ## The Edit window over `project` after `ops`.
@@ -248,6 +282,127 @@ suite "GPUI Edit mode: the opened folder's tree":
     ck back.tabsText.contains("README.md ●")
     # Nothing was written: the buffer is unsaved.
     ck readFile(project / "README.md") == "# readme\n"
+    removeDir(project)
+    removeDir(data)
+
+proc tabStrip(plan: JsonNode; pane: string): seq[(string, bool)] =
+  ## The tab strip that holds `pane`'s tab, as (pane, active) pairs in its
+  ## order; empty when no strip draws `pane` (the arrangement does not place
+  ## it).
+  proc walk(n: JsonNode; acc: var seq[(string, bool)]) =
+    if n.kind != JObject or acc.len > 0: return
+    var tabs: seq[(string, bool)] = @[]
+    for c in n{"children"}.getElems:
+      if c.has("data-ct-tab-pane"):
+        tabs.add (c.attr("data-ct-tab-pane"),
+                  c.attr("data-ct-tab-active") == "true")
+    for (p, _) in tabs:
+      if p == pane:
+        acc = tabs
+        return
+    for c in n{"children"}.getElems: walk(c, acc)
+  walk(plan, result)
+
+proc editorShown(plan: JsonNode): bool =
+  ## The editor's tab is in the arrangement and is the one its strip shows.
+  for (p, active) in plan.tabStrip("editor"):
+    if p == "editor": return active
+  false
+
+proc closeEditorOp(project, dataHome: string): string =
+  ## The `--window-ops` press on the editor tab's close icon
+  ## (`layout.close-pane`), aimed from the geometry the Edit window drew. An
+  ## Edit window has no tab menu (its panes' right-clicks are the Files
+  ## tree's and the editor's), so the icon is the Close it offers.
+  var t = ""
+  var g: JsonNode
+  discard editWindow(project, dataHome, "", t, "", g)
+  for n in g{"nodes"}.getElems:
+    if n{"kind"}.getStr != "tabs": continue
+    let at = n["panes"].to(seq[string]).find("editor")
+    if at >= 0:
+      let c = n["closes"][at]
+      return "press:" & $(c[0].getInt + c[2].getInt div 2) & ":" &
+             $(c[1].getInt + c[3].getInt div 2)
+  checkpoint("geometry: " & $g)
+  raise newException(ValueError, "the Edit window drew no editor tab")
+
+suite "GPUI Edit mode: opening a file brings the editor back (M102, #877)":
+  # Filesystem-Pane.md § "Opening a file": the opened file becomes the
+  # ACTIVE EDITOR — "its tab is the one on screen and the one the editor's
+  # commands act on". A tab's close icon removes the editor from the
+  # arrangement (`lcRemovePane` does not protect it), and before M102 a press on a Files
+  # row then loaded the file into an editor no pane drew. Each case first
+  # proves the condition (no editor in the window, or the editor's tab behind
+  # another), then that the open puts it back, drawing the file, focused: a
+  # typed key edits the opened document.
+
+  test "a press on a row, and the menu's Edit, re-add a closed editor":
+    let project = newProject()
+    let data = createTempDir("files-edit-gpui-data-", "")
+    let (o, plan0) = openSrc(project, data)
+    let util = plan0.rowId("util.py")
+    let main = plan0.rowId("main.py")
+    let readme = plan0.rowId("README.md")
+    let closeEditor = closeEditorOp(project, data)
+    # The condition: Close on the editor's tab leaves no editor drawn.
+    let closed = editWindow(project, data, o & closeEditor)
+    ck closed.tabStrip("editor").len == 0
+    ck not closed.textOf.contains("# readme")
+    # A press on a row: the editor is placed again, its tab in front,
+    # drawing the file, and the keys are its own.
+    var t = ""
+    let pressed = editWindow(project, data, o & closeEditor &
+                             ",click:file:" & util & ":left", t)
+    checkpoint("trace: " & t)
+    ck pressed.editorShown
+    ck pressed.textOf.contains("def util():")
+    # Re-added beside another pane, the editor's tab is not named after the
+    # file (a strip names the file only on a lone editor tab, `loneLabels`),
+    # so the keys are shown landing in the file's text instead.
+    let typed = editWindow(project, data, o & closeEditor &
+                           ",click:file:" & util & ":left,key:x")
+    ck typed.textOf.contains("xdef util():")
+    # The menu's Edit does the same.
+    let edited = editWindow(project, data, o & closeEditor &
+                            ",click:file:" & main & ":right,ctx:Edit")
+    ck edited.menuEntries.len == 0
+    ck edited.editorShown
+    ck edited.textOf.contains("print('main')")
+    # So does the file the closed editor was showing (the window opens on
+    # README.md): opening it again is still an open.
+    let same = editWindow(project, data, o & closeEditor &
+                          ",click:file:" & readme & ":left")
+    ck same.editorShown
+    ck same.textOf.contains("# readme")
+    removeDir(project)
+    removeDir(data)
+
+  test "a press on a row brings the editor's tab in front of another":
+    let project = newProject()
+    let data = createTempDir("files-edit-gpui-data-", "")
+    let (o, plan0) = openSrc(project, data)
+    let util = plan0.rowId("util.py")
+    let main = plan0.rowId("main.py")
+    let closeEditor = closeEditorOp(project, data)
+    # Re-added, the editor is a tab beside another pane; that pane's tab
+    # pressed puts the editor behind it.
+    let readded = o & closeEditor & ",click:file:" & util & ":left"
+    let strip = editWindow(project, data, readded).tabStrip("editor")
+    checkpoint("strip: " & $strip)
+    var other = ""
+    for (p, _) in strip:
+      if p != "editor" and other.len == 0: other = p
+    ck other.len > 0
+    if other.len > 0:
+      let behind = readded & ",click:tab:" & other & ":left"
+      let hidden = editWindow(project, data, behind)
+      ck hidden.tabStrip("editor").len > 0 and not hidden.editorShown
+      ck not hidden.textOf.contains("def util():")
+      let front = editWindow(project, data, behind & ",click:file:" & main &
+                             ":left")
+      ck front.editorShown
+      ck front.textOf.contains("print('main')")
     removeDir(project)
     removeDir(data)
 
@@ -437,6 +592,68 @@ suite "GPUI Edit mode: the Files menu acts on the disk":
     removeDir(project)
     removeDir(data)
 
+suite "GPUI Edit mode: transient surfaces close through the router":
+  # Input-Routing-And-Keymaps.md §6 and §9 IR-1: what closes the Edit
+  # window's right-click menu, and what cancels a layout gesture in flight,
+  # is the router's answer — the surface's pushed layer binds `Escape` to its
+  # dismissal operation — and not a key name compared in the window. The
+  # proof that it is the router's is a REBINDING: a key the user binds to the
+  # operation in `keybindings.json` does it too.
+
+  test "the right-click menu closes on Escape and on the key bound to context-menu.close":
+    let project = newProject()
+    let data = createTempDir("files-edit-gpui-data-", "")
+    let readme = editWindow(project, data, "").rowId("README.md")
+    let opened = "click:file:" & readme & ":right"
+    const Rebound = """[{"key":"f9","command":"context-menu.close"}]"""
+    var t = ""
+    var g: JsonNode
+    ck editWindow(project, data, opened, t, Rebound, g).menuEntries.len == 4
+    ck editWindow(project, data, opened & ",key:escape", t, Rebound,
+                  g).menuEntries.len == 0
+    let closed = editWindow(project, data, opened & ",key:f9", t, Rebound, g)
+    checkpoint("trace: " & t)
+    ck closed.menuEntries.len == 0
+    # The key the menu took did not reach the document under it.
+    ck not closed.tabsText.contains("●")
+    removeDir(project)
+    removeDir(data)
+
+  test "a tab drag is cancelled by Escape and by the key bound to layout.cancel-drag":
+    let project = newProject()
+    let data = createTempDir("files-edit-gpui-data-", "")
+    const Rebound = """[{"key":"f9","command":"layout.cancel-drag"}]"""
+    var t = ""
+    var g: JsonNode
+    discard editWindow(project, data, "", t, Rebound, g)
+    # A tab of a pane other than the editor, aimed from the geometry the
+    # Edit window drew; held and moved across the window, it is a drag.
+    var tab = newJNull()
+    for n in g{"nodes"}.getElems:
+      if n{"kind"}.getStr == "tabs" and
+         "editor" notin n["panes"].to(seq[string]) and n["tabs"].len > 0:
+        tab = n["tabs"][0]
+        break
+    checkpoint("geometry: " & $g)
+    ck tab.kind == JArray
+    let (x, y) = (tab[0].getInt + tab[2].getInt div 2,
+                  tab[1].getInt + tab[3].getInt div 2)
+    let drag = "press:" & $x & ":" & $y & ",move:" & $(x + 60) & ":" &
+               $(y + 200) & ",move:900:500"
+    let held = editWindow(project, data, drag, t, Rebound, g)
+    ck held.nodesWith("data-ct-drag-ghost").len == 1
+    ck "gesture gesture cancelled" notin t
+    for cancel in ["key:escape", "key:f9"]:
+      let cancelled = editWindow(project, data, drag & "," & cancel, t,
+                                 Rebound, g)
+      checkpoint(cancel & " trace: " & t)
+      ck cancelled.nodesWith("data-ct-drag-ghost").len == 0
+      ck "gesture gesture cancelled" in t
+      # The key was the gesture's: the document was not typed into.
+      ck not cancelled.tabsText.contains("●")
+    removeDir(project)
+    removeDir(data)
+
 suite "GPUI Edit mode: a folder tab":
 
   test "a folder tab lists the folder, and its menu acts on the disk":
@@ -464,7 +681,6 @@ suite "GPUI Edit mode: a folder tab":
     removeDir(project)
     removeDir(data)
 
-suite "GPUI Edit mode Files: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

@@ -225,6 +225,31 @@ type
     ## module stays usable as a library — a caller embedding it decides
     ## whether, and where, these lines go.
 
+proc ownSessionMembers*(info: SessionManifestInfo): seq[string] =
+  ## A session folder is opened, not recorded: it is own only when every
+  ## member is a recording the record command registered on this machine,
+  ## in the folder the session names (`Trace.ownRecording`), so reading the
+  ## files they name is what the user chose by recording them. The members'
+  ## recording ids when it is; none when one member is not own or not
+  ## registered. The session stays own only while they all are
+  ## (`trace_index.markOwnSession`).
+  for entry in info.traces:
+    let entryFolder = if dirExists(entry.path): entry.path
+                      else: entry.path.parentDir
+    let resolved =
+      try: expandFilename(entryFolder)
+      except OSError: return @[]
+    var member = trace_index.findByPath(resolved, test = false)
+    if member.isNil and resolved != entryFolder:
+      member = trace_index.findByPath(entryFolder, test = false)
+    if member.isNil or not member.ownRecording:
+      return @[]
+    result.add member.recordingId
+
+proc sessionIsOwn*(info: SessionManifestInfo): bool =
+  ## Whether every member of the session is own (`ownSessionMembers`).
+  ownSessionMembers(info).len > 0
+
 proc importSessionManifest*(manifestPath: string,
                             report: SessionProgressReporter = nil): Trace =
   ## Register the session described by `manifestPath` in the recording
@@ -275,7 +300,7 @@ proc importSessionManifest*(manifestPath: string,
 
   let sourceFolders = processSourceFoldersList(sourcePathSet, sessionFolder)
 
-  trace_index.recordTrace(
+  result = trace_index.recordTrace(
     recordingId,
     program = describeSession(info),
     args = @[],
@@ -296,3 +321,7 @@ proc importSessionManifest*(manifestPath: string,
     exitCode = -1,
     calltrace = true,
     calltraceMode = CalltraceMode.FullRecord)
+  let members = ownSessionMembers(info)
+  if members.len > 0:
+    trace_index.markOwnSession(recordingId, sessionFolder, members, test = false)
+    result.ownRecording = true

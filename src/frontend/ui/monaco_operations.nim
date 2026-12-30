@@ -27,6 +27,11 @@ const
     "move-char-left": "cursorLeft", "move-char-right": "cursorRight",
     "move-line-up": "cursorUp", "move-line-down": "cursorDown",
     "move-group-left": "cursorWordLeft", "move-group-right": "cursorWordEndRight",
+    # CUA's Ctrl+Left / Ctrl+Right: `word-start-left` / `word-end-right` ARE
+    # VS Code's `cursorWordLeft` (WordStartFast) / `cursorWordEndRight`, the
+    # commands those chords ran here before the base bound the word forms.
+    "move-word-start-left": "cursorWordLeft",
+    "move-word-end-right": "cursorWordEndRight",
     "move-line-start-smart": "cursorHome", "move-line-end": "cursorEnd",
     "move-doc-start": "cursorTop", "move-doc-end": "cursorBottom",
     "move-page-up": "cursorPageUp", "move-page-down": "cursorPageDown",
@@ -34,6 +39,8 @@ const
     "extend-line-up": "cursorUpSelect", "extend-line-down": "cursorDownSelect",
     "extend-group-left": "cursorWordLeftSelect",
     "extend-group-right": "cursorWordEndRightSelect",
+    "extend-word-start-left": "cursorWordLeftSelect",
+    "extend-word-end-right": "cursorWordEndRightSelect",
     "extend-line-start-smart": "cursorHomeSelect", "extend-line-end": "cursorEndSelect",
     "extend-doc-start": "cursorTopSelect", "extend-doc-end": "cursorBottomSelect",
     "extend-page-up": "cursorPageUpSelect", "extend-page-down": "cursorPageDownSelect",

@@ -30,6 +30,17 @@ suite, run by `$PLAT58_CARGO_TEST` when set, else `cargo test --test
 seek_to_geid_materialized_test` in `src/db-backend`. The Nim suites run a real
 `replay-server` (`REPLAY_SERVER_BIN`) on the RS-M4 demo container.
 
+`cargo test` builds the crate's `replay-server` binary into
+`src/db-backend/target/debug/` from the MUTATED engine, and the restore
+moves the backup back with its OLD mtime, so cargo would call that binary
+fresh. Every suite after the engine's arm then ran against a mutated server
+when it found one there (the GPUI suites search that path first, and the
+lanes point `REPLAY_SERVER_BIN` at it): at 579be101bd the arms after E1 died
+at the double press's tick check, or refused the stale server, rather than
+for their own defects. So after an engine arm the restored source is
+touched and the binary rebuilt (`$PLAT58_BUILD_ENGINE`, else `cargo build
+--bin replay-server`) before the next arm runs.
+
 Usage:
     run-plat58-requests-mutations.py [--only V1,T1] [--derive]
     run-plat58-requests-mutations.py --needle-scan
@@ -178,16 +189,20 @@ ARMS = [
              "      return RequestsTarget(kind: rqStatus, position: -1)")],
      [(TBL, None)],
      "N.4: a press on the Method picker opens the Status options"),
-    ("T5", [(RUNTIME, "        rt.openContextMenu(r.menu, event.row, event.col, outcome)",
+    ("T5", [(RUNTIME, "position: t.position), outcome)\n      if r.menu.entries.len > 0:\n"
+                      "        rt.openContextMenu(r.menu, event.row, event.col, outcome)",
+             "position: t.position), outcome)\n      if r.menu.entries.len > 0:\n"
              "        discard r.menu")],
      [(TBL, None)],
      "N.5: a right press on a row opens no menu"),
-    ("T6", [(RUNTIME, "          position: t.position, nowMs: rt.scrollbars.clockMs), outcome)",
-             "          position: t.position, nowMs: 0), outcome)")],
+    # T6 RE-AIMED 2026-11-13: `106bc7e3e0` moved the press into the pointer
+    # keymap's `requests.select` operation; same defect.
+    ("T6", [(RUNTIME, "      position: int(c.target.index), nowMs: rt.scrollbars.clockMs), outcome)",
+             "      position: int(c.target.index), nowMs: 0), outcome)")],
      [(TBL, None)],
      "N.4: every press is judged at time 0 (a late press goes to the handler)"),
-    ("T7", [(RUNTIME, "       rt.runRequestsKeyOperation(res.operation, outcome):",
-             "       false:")],
+    ("T7", [(RUNTIME, "                  ask(rt.runRequestsKeyOperation(c.name, outcome)))",
+             "                  ask(false))")],
      [(TBL, None)],
      "N.4: the keys do not move the selection; Enter is not the handler"),
     ("T8", [(RUNTIME, "  if at >= 0 and b.layout.docked[at].open:",
@@ -210,11 +225,13 @@ ARMS = [
               "    revealed = false")],
      [(TBL, None), (PTY, None)],
      "N.2: a recording that serves requests does not bring the pane up"),
-    ("T13", [(TUI_MAIN, "      let requestsChanged = session.pumpRequests(rt, nowMs())",
-              "      let requestsChanged = false")],
+    # T13 RE-AIMED 2026-12-01: the poll now waits out a move in flight
+    # (`not session.moving and …`); the call is its own line.
+    ("T13", [(TUI_MAIN, "                            session.pumpRequests(rt, nowMs())",
+              "                            false")],
      [(PTY, None)],
      "N.2: the shipped terminal never polls (no reveal, no tail)"),
-    ("T14", [(PROFILE, "     paneRequests},", "     },"),
+    ("T14", [(PROFILE, "     paneRequests,", "     "),
              (SHELL, "  elif region.pane == paneRequests and model.requests.loaded:",
               "  elif false:")],
      [(PTY, None)],
@@ -370,7 +387,7 @@ def build_with(env_var, recipe):
     cmd = os.environ.get(env_var)
     argv = ["bash", "-c", cmd] if cmd else ["just", recipe]
     p = subprocess.run(argv, cwd=REPO, capture_output=True, text=True,
-                       timeout=TIMEOUT)
+                       timeout=build_timeout(TIMEOUT))
     if p.returncode != 0:
         print((p.stdout + p.stderr)[-2000:])
     return p.returncode == 0
@@ -378,6 +395,30 @@ def build_with(env_var, recipe):
 
 def build_binary():
     return build_with("PLAT58_BUILD_TUI", "build-tui")
+
+
+ENGINE_SOURCES = {ENGINE}
+  # Subjects compiled into the `replay-server` binary.
+
+
+def rebuild_engine(restored):
+    """Rebuild `replay-server` from the restored tree after an engine arm.
+
+    The restored file keeps the mtime it had before the arm, which is older
+    than the binary `cargo test` just built from the mutation, so it is
+    touched first: cargo's fingerprint is mtime based
+    (https://doc.rust-lang.org/cargo/guide/build-cache.html)."""
+    for rel in restored:
+        os.utime(path_of(rel))
+    cmd = os.environ.get("PLAT58_BUILD_ENGINE")
+    argv = ["bash", "-c", cmd] if cmd else \
+        ["cargo", "build", "--bin", "replay-server"]
+    cwd = REPO if cmd else REPO / "src/db-backend"
+    p = subprocess.run(argv, cwd=cwd, capture_output=True, text=True,
+                       timeout=TIMEOUT)
+    if p.returncode != 0:
+        print((p.stdout + p.stderr)[-2000:])
+    return p.returncode == 0
 
 
 def build_gpui():
@@ -416,6 +457,10 @@ def run_rust(suite):
     first = [ln.strip() for ln in out.splitlines()
              if "panicked at" in ln or ln.strip().startswith("ct/seek")][:1]
     first = [re.sub(r":\d+:\d+:", "", f) for f in first]
+    # Rust's panic line names the OS thread id (`thread 'name' (1234)
+    # panicked`), which differs on every run; drop it as plat70f's does.
+    first = [re.sub(r"^thread '([^']*)' \(\d+\) ", r"thread '\1' ", f)
+             for f in first]
     return "RED", first
 
 
@@ -479,7 +524,8 @@ def run_suite(suite, test_filter):
         ran = out.count("[OK]")
         return ("GREEN", failures) if ran > 0 else ("RAN-NOTHING", [])
     if not failures and "Error:" in out and "[FAILED]" not in out:
-        return "DID-NOT-COMPILE", failures
+        # A run that could not start is not one that did not compile (ci/lib/harness_guard.py).
+        return classify_unfinished_run(out), failures
     if not failures:
         failures = [portable_cause(ln.strip()) for ln in out.splitlines()
                     if "[FAILED]" in ln or "Unhandled exception" in ln][:1]
@@ -490,7 +536,7 @@ def grade(suites):
     first, verdict = "", "GREEN"
     for s, flt in suites:
         v, f = run_suite(s, flt)
-        if v in ("HUNG", "DID-NOT-COMPILE", "RAN-NOTHING"):
+        if v in ("HUNG", *UNFINISHED_RUN, "RAN-NOTHING"):
             return v, ""
         if v == "RED":
             verdict = "RED"
@@ -500,7 +546,9 @@ def grade(suites):
 
 
 sys.path.insert(0, str(REPO / "ci" / "lib"))
-from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import build_timeout, refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
+from harness_guard import classify_unfinished_run, UNFINISHED_RUN  # noqa: E402
 
 
 def main():
@@ -509,6 +557,9 @@ def main():
     refused = refuse_undeclared_arms(sys.argv[1:], globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", default="")
     ap.add_argument("--needle-scan", action="store_true")
@@ -554,6 +605,7 @@ def main():
     digests = {rel: sha(rel) for rel in SUBJECTS}
     derived, bad = {}, []
     for arm_id, edits, suites, what in selected:
+        run_log_tag(arm_id)
         files = sorted({rel for rel, _, _ in edits})
         backups = {}
         for rel in files:
@@ -581,6 +633,11 @@ def main():
                 if sha(rel) != digests[rel]:
                     print(f"ABORT: restore of {rel} failed after {arm_id}.")
                     return 1
+            engine = [rel for rel in files if rel in ENGINE_SOURCES]
+            if engine and not rebuild_engine(engine):
+                print(f"ABORT: replay-server does not rebuild from the "
+                      f"restored tree after {arm_id}.")
+                return 1
         derived[arm_id] = first
         if arm_id in DECLARED_SURVIVORS:
             ok = verdict == "GREEN"

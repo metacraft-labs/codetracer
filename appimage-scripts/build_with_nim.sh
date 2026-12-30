@@ -17,8 +17,13 @@ echo "${APP_DIR}"
 
 # --passL:"${APP_DIR}/lib/libsqlite3.so.0" \
 
+# What plain `ct login` signs in with, from the release step's settings.
+source "${ROOT_PATH}/appimage-scripts/licensing_values.sh"
+licensing_values
+
 # codetracer
 nim -d:release \
+	"${LICENSING_VALUES[@]}" \
 	--d:asyncBackend=asyncdispatch \
 	--dynlibOverride:std -d:staticStd \
 	--mm:refc --hints:on --warnings:off \
@@ -97,8 +102,8 @@ nim \
 # code captures cstring iterator values into async closures (see
 # src/frontend/index/files.nim:541), which Nim 2.2's default lent-cstring
 # iterators refuse with "cannot be captured as it would violate memory
-# safety".  The tup build already passes this flag via
-# src/Tuprules.tup:NIM_COMMON_FLAGS; the AppImage path needs it too.
+# safety".  The product build already passes this flag (`CommonNimDefines`
+# in repro.nim); the AppImage path needs it too.
 
 # index.js
 nim \
@@ -114,6 +119,17 @@ nim \
 	-d:ctIndex -d:server -d:chronicles_sinks=json \
 	-d:nodejs --out:"${APP_DIR}/server_index.js" js src/frontend/index.nim
 cp "${APP_DIR}/server_index.js" "${APP_DIR}/src/server_index.js"
+
+# content_id_worker.js: the main process's content-id worker thread
+# (`src/frontend/index/content_id_worker.nim`), found beside index.js.
+nim \
+	--hints:on --warnings:off \
+	-d:nimNoLentIterators \
+	-d:ctIndex -d:chronicles_sinks=json \
+	-d:nodejs --out:"${APP_DIR}/content_id_worker.js" js src/frontend/index/content_id_worker.nim
+cp "${APP_DIR}/content_id_worker.js" "${APP_DIR}/src/content_id_worker.js"
+cp src/frontend/index/codetracer_ui_mcp_server.mjs "${APP_DIR}/codetracer_ui_mcp_server.mjs"
+cp src/frontend/index/codetracer_ui_mcp_server.mjs "${APP_DIR}/src/codetracer_ui_mcp_server.mjs"
 
 # ui.js
 nim \

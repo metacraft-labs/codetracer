@@ -33,6 +33,15 @@ type
     ekGutter = "gutter"
     ekMenu = "menu"
     ekOverlay = "overlay"
+    ekToggle = "toggle"
+      ## A row's expander: what a press on it means is not the row's.
+    ekHeader = "header"
+      ## A table's column header.
+    ekValue = "value"
+      ## A value shown inline, in the editor or a row.
+    ekDivider = "divider"
+      ## A divider between two layout regions, outside every pane
+      ## (Layout-Gestures §5.5: its double-click is the pointer keymap's).
 
   ScopeElement* = object
     kind*: ElementKind
@@ -75,7 +84,8 @@ const
                 "flow", "search", "pointList", "scratchpad", "shell",
                 "fileTree", "buildOutput", "vcs", "agentActivity",
                 "terminalOutput", "testResults", "constraints", "problems",
-                "requests", "lowLevelCode"]
+                "requests", "lowLevelCode", "verification", "videoPlayer",
+                "pixelHistory", "shaderDebug", "macroExpansion"]
     ## `headless_app/layout_model.PaneKind`'s names, in its order — the
     ## values `paneKind` holds and a `when` may compare against. Spelled
     ## here so this package stays free of the layout model's imports;
@@ -85,7 +95,8 @@ const
   ListPaneKinds = ["calltrace", "state", "eventLog", "search", "pointList",
                     "fileTree", "buildOutput", "problems", "testResults",
                     "requests", "agentActivity", "vcs", "constraints",
-                    "lowLevelCode"]
+                    "lowLevelCode", "verification", "pixelHistory",
+                    "shaderDebug"]
     ## The list-like panes (CUA-Keymap.md §3.6): a focused one is
     ## `listFocus` and takes the shared `list` table.
 
@@ -107,6 +118,65 @@ const
     ## — its `ElementKind` and identity (§5.2) — so each front-end's producer
     ## reads the scope path off its OWN focus chain: the terminal's
     ## `isonim-tui` nodes, GPUI's elements and the desktop's DOM.
+  TopBarScope* = "topBar"
+    ## The scope a press on the native top bar and its session-tab strip is
+    ## routed in (`paneKind == topBar` to a pointer row's `when`): the bar is
+    ## no pane, but its elements are pressed like a pane's.
+  BreakpointConditionScope* = "breakpointCondition"
+    ## The scope a press on the desktop's "Edit breakpoint condition"
+    ## dialog is routed in (`ui/breakpoint_condition_dialog`): no pane, but
+    ## its OK and Cancel are buttons carrying their operations.
+  StoryPlaybackScope* = "storyPlayback"
+    ## The scope a press on a story host's playback chrome is routed in (the
+    ## bar under an Agent Harbor playback story, `stories/agent_harbor_playback`):
+    ## no pane, but its controls are buttons carrying their operations.
+  SessionActivityScope* = "sessionActivity"
+    ## The scope the session activity timeline's keys and presses are routed
+    ## in (the cardless timeline of one Agent Harbor session,
+    ## `agent_harbor_activity_words`). It is a prototype drawn in story hosts,
+    ## framed as the Agent Activity panel, and no pane of the layout: the
+    ## production `agentActivity` pane keeps its own keys until the timeline
+    ## replaces its rendering.
+  ComposerScope* = "composer"
+    ## The scope the omnibox composer's keys and presses are routed in (the
+    ## caption bar's omnibox in agent mode and its sheet,
+    ## `agent_harbor_composer_words`). It is a prototype drawn in story
+    ## hosts and no pane of the layout: the production omnibox keeps its own
+    ## keys until the composer replaces its agent mode.
+  ResultsScope* = "results"
+    ## The scope the omnibox's result commands' keys and presses are routed
+    ## in (`/s`, `/ah…` and an instruction's sigil completions, and their
+    ## sheet, `agent_harbor_results_words`). A prototype drawn in story hosts
+    ## and no pane of the layout, as the composer.
+  ControlCenterScope* = "controlCenter"
+    ## The scope the control center's keys and presses are routed in (the
+    ## full-window tab that launches tasks and initiatives and shows every
+    ## initiative, `agent_harbor_control_center_words`). A prototype drawn in
+    ## story hosts and no pane of the layout, as the composer; its launch
+    ## form is the composer's, in the `composer` scope inside it.
+  ChangesPanelScope* = "changes"
+    ## The scope the Agent Harbor Changes panel's keys are routed in (a
+    ## session's change in four tabs, `agent_harbor_changes_inbox_words`). A
+    ## prototype drawn in story hosts, no pane of the layout yet.
+  InboxPanelScope* = "inbox"
+    ## The scope the Agent Harbor Inbox's keys are routed in (the Inbox panel
+    ## and an inbox item's page, `agent_harbor_changes_inbox_words`). A
+    ## prototype drawn in story hosts, no pane of the layout yet.
+  ProcessSwitcherScope* = "processSwitcher"
+    ## The scope a multi-process recording's process switcher routes its
+    ## number keys and presses in (the recording switcher's buttons inside
+    ## the session tab, `agent_harbor_process_switcher_words`). A prototype
+    ## drawn in story hosts and no pane of the layout, as the composer.
+  SessionComposerScope* = "sessionComposer"
+    ## The scope a press on an Agent Harbor session tab's composer is routed
+    ## in (the follow-up field, Send and Stop at the foot of the tab,
+    ## `agent_harbor_session_composer_words`, CTF-M13): no pane of the
+    ## layout, but its buttons carry their operations.
+  NonPaneScopes* = [TopBarScope, BreakpointConditionScope, StoryPlaybackScope,
+                    SessionActivityScope, ComposerScope, ResultsScope,
+                    ControlCenterScope, ChangesPanelScope, InboxPanelScope,
+                    ProcessSwitcherScope, SessionComposerScope]
+    ## The scopes a press names in `paneKind` that are not panes.
 
 func element*(kind: ElementKind; id: string; paneKind = ""): ScopeElement =
   ScopeElement(kind: kind, id: id, paneKind: paneKind)
@@ -264,7 +334,8 @@ func tablesOf*(e: ScopeElement): seq[string] =
   of ekPane:
     if isListPane(e.paneKind): @[PaneTablePrefix & e.paneKind, ListTable]
     else: @[PaneTablePrefix & e.paneKind]
-  of ekTab, ekRow, ekButton, ekGutter, ekMenu, ekOverlay: @[]
+  of ekTab, ekRow, ekButton, ekGutter, ekMenu, ekOverlay, ekToggle, ekHeader,
+     ekValue, ekDivider: @[]
 
 func `$`*(e: ScopeElement): string =
   if e.kind == ekPane: "pane:" & e.paneKind

@@ -1,12 +1,23 @@
 import
-  async, strutils, strformat, sequtils, algorithm, jsffi, jsconsole,
+  async, strutils, strformat, sequtils, algorithm, tables, jsffi, jsconsole,
   kdom, dom,
   types, lang,
-  lib / [ logging, monaco_lib, jslib ],
+  lib / [ logging, monaco_lib, monaco_appearance, jslib ],
   ui / [auto_hide, editor_focus]
 
 import viewmodel / viewmodels / editor_gutter_lanes
 from viewmodel / viewmodels / menu_vm import newMenuVM
+from viewmodel / viewmodels / c_formatter import FormattedCResult,
+  formatGeneratedC, primaryFormattedRow, rawLine1OfFormattedRow
+from viewmodel / viewmodels / nim_c_producer import isGeneratedNimC
+from ui / editor_chrome import demangleNimIdentifiersOfConfig
+from ui / code_font import currentCodeFontEditorFamily
+from ui / native_dock import NativeDock, nativeDockOf, openPane, activatePane,
+  findPane, findPaneByLabel
+from headless_app / desktop_panes import paneOfContent
+from std / options import get
+from headless_app / codetracer_panes import paneEditor
+from .. / common / source_paths import canonicalSourcePath, sameSourceFile
 
 proc jsHasKey(obj: JsObject; key: cstring): bool {.importjs: "#.hasOwnProperty(#)".}
 
@@ -14,7 +25,7 @@ const
   VALUE_COMPONENT_NAME_WIDTH*: float = 40.0
   VALUE_COMPONENT_VALUE_WIDTH*: float = 55.0
 
-const CODE_FONT_FAMILY* = cstring"SpaceMono, monospace"
+const CODE_FONT_FAMILY* = cstring(monaco_appearance.CodeFontFamily)
   ## The face for every code surface in the app: the editors, the trace and
   ## agent editors, and the unified diff.
   ##
@@ -32,8 +43,11 @@ proc codeFontFamily*(ui: Components): cstring =
   ## Every editor goes through here rather than naming a face itself, so a font
   ## chosen from the menus only has to be written to `ui.codeFontFamily` to take
   ## effect everywhere.
+  ##
+  ## The default is View > Fonts' choice in force (`ui/code_font`, D-81),
+  ## which is Space Mono until the user picks another.
   if ui.isNil or ui.codeFontFamily.isNil or ui.codeFontFamily == cstring"":
-    CODE_FONT_FAMILY
+    cstring(currentCodeFontEditorFamily())
   else:
     ui.codeFontFamily
 
@@ -44,7 +58,7 @@ proc monacoLineNumbersMinChars*(lineCount: int): int =
   max(4, ($max(1, lineCount)).len + 2)
 
 proc monacoLineDecorationsWidth*(fontSize: int): int =
-  ## Reserve the custom marker lane, the VCS lane and the folding chevron lane.
+  ## Reserve the VCS lane and the folding chevron lane.
   ## The line-number column width is controlled separately via
   ## `lineNumbersMinChars`.
   ##
@@ -152,7 +166,7 @@ proc makeEditorViewDetailed*(
   ## `openNewEditorView`, which exists to ASK a host for the source and would
   ## send a `tab-load` for a path no filesystem has.
 
-const WindowUniqueIdContents* = {Content.EditorView, Content.UnifiedDiff}
+const WindowUniqueIdContents* = {Content.EditorView, Content.UnifiedDiff, Content.CiLog}
   ## The panes whose ids must be unique across EVERY tab of the window, not
   ## only within the tab that opens them (issue #835).
   ##
@@ -343,12 +357,38 @@ proc makeErrorsComponent*(data: Data): ErrorsComponent =
     data.registerComponent(result, Content.BuildErrors)
 
 
+proc carriedNotifications*(notifications: seq[Notification]): seq[Notification] =
+  ## The notifications a rebuilt status bar keeps from the one it replaces.
+  ##
+  ## Loading a trace rebuilds the layout, and with it the status bar. A notice
+  ## raised just before (a Ctrl+R refused because a recording is under way,
+  ## while that recording finishes and its trace loads) vanished with the old
+  ## bar a fraction of a second after it appeared, instead of staying its
+  ## dismiss time. Each keeps its place in the history; a shown one loses the
+  ## old bar's dismiss timer, whose redraw would reach a bar no longer on
+  ## screen, and the new bar arms its own when it draws it.
+  for notification in notifications:
+    if notification.hasTimeout:
+      windowClearTimeout(notification.timeoutId)
+      notification.hasTimeout = false
+    result.add(notification)
+
+var notificationsAcrossLayoutReset: seq[Notification] = @[]
+  ## What `renderer.resetLayoutState` kept of the status bar it threw away,
+  ## for the bar `createUIComponents` builds next.
+
+proc keepStatusNotificationsAcrossReset*(status: StatusComponent) =
+  ## Called by `renderer.resetLayoutState` before it replaces `data.ui`.
+  notificationsAcrossLayoutReset =
+    if status.isNil: @[] else: carriedNotifications(status.notifications)
+
 proc makeStatusComponent*(
   data: Data,
   build: BuildComponent,
   errors: ErrorsComponent,
   searchResults: SearchResultsComponent): StatusComponent =
 
+  let previous = data.ui.status
   result = StatusComponent(
     build: build,
     errors: errors,
@@ -371,6 +411,11 @@ proc makeStatusComponent*(
       lastAction: cstring"",
       operationCount: 0,
     ))
+  if not previous.isNil:
+    result.notifications = carriedNotifications(previous.notifications)
+  elif notificationsAcrossLayoutReset.len > 0:
+    result.notifications = notificationsAcrossLayoutReset
+  notificationsAcrossLayoutReset = @[]
   data.ui.status = result
   when defined(ctRenderer):
     data.registerComponent(result, Content.Status)
@@ -388,6 +433,16 @@ proc makeTestResultsComponent*(data: Data, id: int): TestResultsComponent =
   when defined(ctRenderer):
     data.registerComponent(result, Content.TestResults)
 
+proc makeCIComponent*(data: Data, id: int): CIComponent =
+  result = CIComponent(id: id)
+  when defined(ctRenderer):
+    data.registerComponent(result, Content.CI)
+
+proc makeCiLogTabComponent*(data: Data, id: int): CiLogTabComponent =
+  result = CiLogTabComponent(id: id)
+  when defined(ctRenderer):
+    data.registerComponent(result, Content.CiLog)
+
 proc makePointListComponent*(data: Data, id: int): PointListComponent =
   result = PointListComponent(id: id)
   when defined(ctRenderer):
@@ -397,6 +452,20 @@ proc makeConstraintsComponent*(data: Data, id: int): ConstraintsComponent =
   result = ConstraintsComponent(id: id)
   when defined(ctRenderer):
     data.registerComponent(result, Content.Constraints)
+
+proc makeSequenceDiagramComponent*(data: Data, id: int): SequenceDiagramComponent =
+  result = SequenceDiagramComponent(id: id)
+  when defined(ctRenderer):
+    data.registerComponent(result, Content.SequenceDiagram)
+
+proc makeExtensionsPageComponent*(data: Data, id: int): ExtensionsPageComponent =
+  result = ExtensionsPageComponent(id: id)
+  when defined(ctRenderer):
+    data.registerComponent(result, Content.ExtensionsPage)
+proc makeNotificationsComponent*(data: Data, id: int): NotificationsComponent =
+  result = NotificationsComponent(id: id)
+  when defined(ctRenderer):
+    data.registerComponent(result, Content.Notifications)
 
 proc makeTraceLogComponent*(data: Data, id: int): TraceLogComponent =
   result = TraceLogComponent(
@@ -413,16 +482,11 @@ proc makeTraceLogComponent*(data: Data, id: int): TraceLogComponent =
 proc canonicalSourceRevisionPath*(path: cstring): cstring =
   if path.isNil or path.len == 0:
     return cstring""
-  let pathText = $path
-  if pathText.startsWith("/private/var/"):
-    return cstring(pathText.substr("/private".len))
-  path
+  cstring(canonicalSourcePath($path))
 
 proc sameSourceRevisionPath*(left, right: cstring): bool =
-  let canonicalLeft = canonicalSourceRevisionPath(left)
-  let canonicalRight = canonicalSourceRevisionPath(right)
-  canonicalLeft.len > 0 and canonicalRight.len > 0 and
-    canonicalLeft == canonicalRight
+  sameSourceFile($canonicalSourceRevisionPath(left),
+                 $canonicalSourceRevisionPath(right))
 
 proc sourceRevisionHasIdentity*(location: types.Location): bool =
   location.sourceGeneration != 0 or
@@ -488,6 +552,93 @@ proc sourceRevisionSource*(self: EditorService; location: types.Location): cstri
   else:
     cstring""
 
+var formattedTargetSources* = initTable[string, FormattedCResult]()
+
+proc targetSourceFormattedLine*(cPath: cstring; rawCLine1: int): int =
+  ## Map a 1-based raw `.nim.c` line to its 1-based line in a formatted
+  ## `ViewTargetSource` editor tab.
+  if cPath.isNil or rawCLine1 <= 0:
+    return rawCLine1
+  let key = $cPath
+  if formattedTargetSources.hasKey(key):
+    let fRow = formattedTargetSources[key].primaryFormattedRow(rawCLine1)
+    if fRow >= 0:
+      return fRow + 1
+  rawCLine1
+
+proc targetSourceRawLine*(cPath: cstring; formattedLine1: int): int =
+  ## Map a 1-based line in a formatted `ViewTargetSource` editor tab back to
+  ## its 1-based raw `.nim.c` line.
+  if cPath.isNil or formattedLine1 <= 0:
+    return formattedLine1
+  let key = $cPath
+  if formattedTargetSources.hasKey(key):
+    let rLine = formattedTargetSources[key].rawLine1OfFormattedRow(formattedLine1 - 1)
+    if rLine > 0:
+      return rLine
+  formattedLine1
+
+proc forgetSourceRevisions*(self: EditorService; previous, loaded: cstring) =
+  ## A different recording was loaded into this tab: drop the source
+  ## revisions kept for the one it replaces.
+  ##
+  ## The cache is keyed by path, generation and digest, and a fresh
+  ## recording's stops carry generation 0 and no digest, so the key of a stop
+  ## in `main.py` is the same in every recording of `main.py`. A save made
+  ## while the old recording was open stores the old text under that key
+  ## (`renderer.reloadOpenFileFromDisk` keeps it so the old recording keeps
+  ## showing what it ran), and a Ctrl+R recording of the saved file then
+  ## showed that old text at its first stop, over the new source it had just
+  ## loaded. `previous` and `loaded` are the recordings' output folders; a
+  ## reload of the same recording keeps its revisions.
+  if previous == loaded:
+    return
+  self.sourceRevisionCache = JsAssoc[cstring, cstring]{}
+  self.pendingDiskSourceByPath = JsAssoc[cstring, cstring]{}
+  formattedTargetSources.clear()
+
+proc noteEditorContentChange*(tab: TabInfo): bool =
+  ## What one change of a mounted editor's buffer means for `tab`; Monaco's
+  ## `onDidChangeContent` (`ui/editor`) calls this for every change. A change
+  ## the reload guard (`reloadChange`) announced is CodeTracer replacing the
+  ## buffer, and consumes the guard; any other change is the user's edit and
+  ## makes the tab dirty. Answers whether it was the user's edit.
+  if tab.reloadChange:
+    tab.reloadChange = false
+    false
+  else:
+    tab.changed = true
+    true
+
+proc keepLiveTab*(self: EditorService; name: cstring; tab: TabInfo) =
+  ## Put the mounted editor's `tab` back under `name` after
+  ## `tabLoad(forceReload = true)` stored a fresh TabInfo there.
+  ##
+  ## The mounted Monaco editor's `onDidChangeContent` closes over `tab`, and
+  ## only `tab` carries `monacoEditor`. With the fresh object left in `open`,
+  ## every later edit dirtied a TabInfo nothing reads: the save path
+  ## (`renderer.saveTargets`) saw a clean tab with no editor and Ctrl+S saved
+  ## nothing.
+  self.open[name] = tab
+
+proc applyDiskSource*(tab: TabInfo; diskSource, editorBuffer: cstring): bool =
+  ## Take `diskSource` as `tab`'s clean text after a reload from disk.
+  ## `editorBuffer` is the mounted editor's current text (nil without an
+  ## editor). Answers whether the caller must `setValue(diskSource)` on the
+  ## editor; only then is the reload guard armed, for exactly that `setValue`.
+  ##
+  ## One atomic write (temp file + rename) reaches the watcher as two events.
+  ## The second finds the buffer already equal to the disk and replaces
+  ## nothing; a guard armed for it anyway swallowed the user's next keystroke,
+  ## the tab never went dirty, and Ctrl+S saved nothing.
+  tab.source = diskSource
+  tab.lastSyncedSource = diskSource
+  tab.sourceLines = diskSource.split(jsNl)
+  tab.changed = false
+  result = not editorBuffer.isNil and editorBuffer != diskSource
+  if result:
+    tab.reloadChange = true
+
 # lowLevel: enum TODO
 proc tabLoad*(self: EditorService, location: types.Location, editorView: EditorView, lang: Lang, forceReload: bool = false): Future[TabInfo] {.async.} =
   var name = cstring""
@@ -545,6 +696,15 @@ proc tabLoad*(self: EditorService, location: types.Location, editorView: EditorV
     tabInfo.source = self.sourceRevisionSource(location)
     tabInfo.sourceLines = tabInfo.source.split(jsNl)
   else:
+    if editorView == ViewTargetSource and not tabInfo.source.isNil and
+       isGeneratedNimC($name):
+      let demangle = demangleNimIdentifiersOfConfig(
+        if self.data.isNil: nil else: self.data.config)
+      let formatted = formatGeneratedC($tabInfo.source, demangleNim = demangle)
+      if formatted.rows.len > 0:
+        formattedTargetSources[$name] = formatted
+        tabInfo.sourceLines = formatted.rows.mapIt(cstring(it.text))
+        tabInfo.source = tabInfo.sourceLines.join(jsNl) & jsNl
     self.cacheSourceRevision(location, tabInfo.source)
   if tabInfo.lastSyncedSource.isNil:
     tabInfo.lastSyncedSource = tabInfo.source
@@ -557,6 +717,21 @@ proc tabLoad*(self: EditorService, location: types.Location, editorView: EditorV
 
     self.data.redraw()
   return tabInfo
+
+proc expansionParentField(raw: JsObject; i: int): JsObject {.importjs:
+  "((r, i) => Array.isArray(r) ? r[i] : r['Field' + i])(#, #)".}
+
+proc expansionParent*(location: types.Location; index: int): (cstring, int, int) =
+  ## `location.expansionParents[index]`: (path, line, first line of the
+  ## expansion). The field is a Nim tuple, but the DAP answer
+  ## (`ct/update-expansion`) carries each parent as a JSON array
+  ## (`["main.nim", 17, 80]`) and is cast, not converted, so reading the tuple's
+  ## fields gave `undefined` and Toggle Macro Expansion found no parent editor.
+  ## Either shape is read here.
+  let raw = cast[JsObject](location.expansionParents)[index]
+  (expansionParentField(raw, 0).to(cstring),
+   expansionParentField(raw, 1).to(int),
+   expansionParentField(raw, 2).to(int))
 
 proc makeEditorViewComponent*(
   data: Data,
@@ -580,7 +755,7 @@ proc makeEditorViewComponent*(
   if data.ui.editors.hasKey(editorName):
     cerror "tabs: " & $editorName & " already exists"
     raise newException(ValueError, &"editor {editorName} exists")
-  let parentLine = if not isExpansion: -1 else: expandedLocation.expansionParents[0][1]
+  let parentLine = if not isExpansion: -1 else: expandedLocation.expansionParent(0)[1]
 
   result = EditorViewComponent(
     id: id,
@@ -884,15 +1059,6 @@ proc makeReplComponent*(data: Data, id: int): ReplComponent =
   when defined(ctRenderer):
     data.registerComponent(result, Content.Repl)
 
-proc makeCalltraceEditorComponent*(data: Data, id: int): CalltraceEditorComponent =
-  result = CalltraceEditorComponent(
-    id: id,
-    loading: JsAssoc[cstring, bool]{},
-    service: data.services.editor,
-    calltrace: data.services.calltrace)
-  when defined(ctRenderer):
-    data.registerComponent(result, Content.CalltraceEditor)
-
 proc makeTerminalOutputComponent*(data: Data, id: int): TerminalOutputComponent =
   result = TerminalOutputComponent(
     id: id,
@@ -1029,6 +1195,16 @@ proc makePixelHistoryComponent*(data: Data, id: int): PixelHistoryComponent =
   when defined(ctRenderer):
     data.registerComponent(result, Content.PixelHistory)
 
+proc makeCellHistoryComponent*(data: Data, id: int): CellHistoryComponent =
+  result = CellHistoryComponent(id: id)
+  when defined(ctRenderer):
+    data.registerComponent(result, Content.CellHistory)
+
+proc makeValueOriginComponent*(data: Data, id: int): ValueOriginComponent =
+  result = ValueOriginComponent(id: id)
+  when defined(ctRenderer):
+    data.registerComponent(result, Content.ValueOrigin)
+
 proc makeShaderDebugComponent*(data: Data, id: int): ShaderDebugComponent =
   result = ShaderDebugComponent(id: id)
   when defined(ctRenderer):
@@ -1058,7 +1234,7 @@ when defined(ctRenderer):
     layoutSizes: LayoutSizes(startSize: true),
     monacoEditors: @[],
     traceMonacoEditors: @[],
-    fontSize: 16,
+    fontSize: DefaultEditorFontSize,
     editModeHiddenPanels: @[],
     editModeLayout: nil,
     activeAgentSessionId: cstring"")
@@ -1094,8 +1270,12 @@ proc makeComponent*(data: Data, content: Content, id: int, path: cstring = "", n
   of Content.Repl:            data.makeReplComponent(id)
   of Content.TraceLog:        data.makeTraceLogComponent(id)
   of Content.TestResults:     data.makeTestResultsComponent(id)
+  of Content.CI:              data.makeCIComponent(id)
+  of Content.CiLog:           data.makeCiLogTabComponent(id)
   of Content.Constraints:     data.makeConstraintsComponent(id)
-  of Content.CalltraceEditor: data.makeCalltraceEditorComponent(id)
+  of Content.SequenceDiagram: data.makeSequenceDiagramComponent(id)
+  of Content.ExtensionsPage:  data.makeExtensionsPageComponent(id)
+  of Content.Notifications:   data.makeNotificationsComponent(id)
   of Content.TerminalOutput:  data.makeTerminalOutputComponent(id)
   of Content.Shell:           data.makeShellComponent(id)
   of Content.StepList:        data.makeStepListComponent(id)
@@ -1109,6 +1289,8 @@ proc makeComponent*(data: Data, content: Content, id: int, path: cstring = "", n
   # ``raise`` branch below; the additive walker ensures fresh sessions never
   # emit one.
   of Content.PixelHistory:    data.makePixelHistoryComponent(id)
+  of Content.CellHistory:     data.makeCellHistoryComponent(id)
+  of Content.ValueOrigin:     data.makeValueOriginComponent(id)
   of Content.ShaderDebug:     data.makeShaderDebugComponent(id)
   of Content.VideoPlayer:     data.makeVideoPlayerComponent(id)
   of Content.AgentActivityDeepReview: data.makeAgentActivityDeepReviewComponent(id)
@@ -1364,6 +1546,64 @@ proc hasActiveOpenEditors*(data: Data): bool =
   return false
 
 
+proc openNativeLayoutTab(
+  data: Data,
+  dock: NativeDock,
+  content: Content,
+  id: int,
+  isEditor: bool,
+  layoutPath: cstring,
+  editorView: EditorView,
+  noInfoMessage: cstring
+) =
+  ## `openLayoutTab` on the native layout renderer (`ui/native_dock`): the
+  ## same reuse rules and the same component, placed where GoldenLayout's API
+  ## would put it (`NativeDock.openPane`).
+  if content == Content.EditorView:
+    let open = dock.findPaneByLabel(content, layoutPath)
+    if not open.isNil:
+      dock.activatePane(open)
+      return
+  elif opensAsIndependentTab(content, isEditor):
+    for _, comp in data.ui.componentMapping[content]:
+      if not comp.isNil and comp.independentTabPath == layoutPath:
+        let open = dock.findPane(content, comp.id)
+        if not open.isNil:
+          dock.activatePane(open)
+          return
+  elif content != Content.AgentActivity:
+    for compId, comp in data.ui.componentMapping[content]:
+      let open = dock.findPane(content, compId)
+      if not open.isNil:
+        dock.activatePane(open)
+        return
+
+  let comp =
+    if isEditor and data.ui.editors.hasKey(layoutPath):
+      data.ui.editors[layoutPath]
+    else:
+      let c = data.makeComponent(content,
+        if id != -1: id else: data.generateId(content), layoutPath)
+      if content == Content.UnifiedDiff:
+        cast[UnifiedDiffComponent](c).diffTarget = layoutPath
+      elif content == Content.CiLog:
+        cast[CiLogTabComponent](c).logUri = layoutPath
+      c
+  if content == Content.NoInfo:
+    cast[NoSourceComponent](comp).message = noInfoMessage
+  let label =
+    if content == Content.EditorView: layoutPath
+    else: convertComponentLabel(content, comp.id)
+  let state = GoldenItemState(
+    id: comp.id, label: label, content: content, fullPath: label, name: label,
+    editorView: editorView,
+    isEditor: isEditor and content == Content.EditorView,
+    noInfoMessage: noInfoMessage)
+  let inEditorArea = content in {Content.EditorView, Content.NoInfo} or
+    opensAsIndependentTab(content, isEditor)
+  discard dock.openPane(state, paneOfContent(ord(content)).get(paneEditor),
+                        inEditorArea, float(data.ui.editorAreaPercent))
+
 proc openLayoutTab*(
   data: Data,
   content: Content,
@@ -1395,6 +1635,13 @@ proc openLayoutTab*(
       # re-opens the current source file).
       revealOverlay(autoHidePanel)
       return
+
+  # The native layout renderer places the pane itself.
+  let dock = data.nativeDockOf()
+  if not dock.isNil:
+    data.openNativeLayoutTab(dock, content, id, isEditor, layoutPath,
+                             editorView, noInfoMessage)
+    return
 
   var parent: GoldenContentItem
   let similarComponents = data.ui.componentMapping[content]
@@ -1471,6 +1718,49 @@ proc openLayoutTab*(
           parent = data.openNewLayoutContainer(cstring"stack", isEditor)
           if content == Content.EditorView:
             data.ui.editorPanels[EditorView.ViewSource] = parent
+      elif content == Content.CellHistory:
+        # Terminal-Output-Pane.md §5.1: additive Cell History tab opens in
+        # GoldenLayout's state stack beside Variables / Watch.
+        var stateParent: GoldenContentItem = nil
+        if data.ui.componentMapping[Content.State].len() > 0:
+          for _, stateComp in data.ui.componentMapping[Content.State]:
+            if not stateComp.isNil and not stateComp.layoutItem.isNil and
+               isAttachedToLayout(stateComp.layoutItem, data.ui.layout):
+              stateParent = cast[GoldenContentItem](stateComp.layoutItem.parent)
+              break
+        if not stateParent.isNil:
+          parent = stateParent
+        else:
+          parent = data.openNewLayoutContainer(cstring"stack", isEditor)
+      elif content == Content.ValueOrigin:
+        # D-119 (Nikolay, 2026-12-25): Value origin opens as a pane of its
+        # own, in a new stack right after the stack that holds Variables —
+        # beside it, not as a tab over it, so the variables stay in view while
+        # a hop is followed (a click on a hop seeks, and Variables shows the
+        # values there). Its room comes from the panes of that row (or column)
+        # alone, the way GoldenLayout sizes any added child; the rest of the
+        # window keeps its widths. Once open it is an ordinary pane: dragged,
+        # docked, resized and closed like the others, and reopened where the
+        # user last left it while it is still open (`similarParent` above).
+        var stateStack: GoldenContentItem = nil
+        if data.ui.componentMapping[Content.State].len() > 0:
+          for _, stateComp in data.ui.componentMapping[Content.State]:
+            if not stateComp.isNil and not stateComp.layoutItem.isNil and
+               isAttachedToLayout(stateComp.layoutItem, data.ui.layout):
+              stateStack = cast[GoldenContentItem](stateComp.layoutItem.parent)
+              break
+        let line =
+          if stateStack.isNil: nil
+          else: stateStack.parent
+        if not line.isNil and not line.isStack and not line.parent.isNil:
+          let at = line.contentItems.find(stateStack) + 1
+          let stackConfig = GoldenLayoutConfig(`type`: cstring"stack",
+                                               content: @[])
+          parent = data.ui.layout.createAndInitContentItem(
+            data.ui.contentItemConfig.resolve(stackConfig), line)
+          discard line.addChild(parent, at)
+        else:
+          parent = data.openNewLayoutContainer(cstring"stack", isEditor)
       else:
         parent = data.openNewLayoutContainer(cstring"stack", isEditor)
         if content == Content.EditorView:
@@ -1493,6 +1783,8 @@ proc openLayoutTab*(
         # The tab's identity: `independentTabPath` reads it back so a second
         # request for the same diff focuses this tab (#611).
         cast[UnifiedDiffComponent](comp).diffTarget = layoutPath
+      elif content == Content.CiLog:
+        cast[CiLogTabComponent](comp).logUri = layoutPath
       comp
     else:
       data.ui.editors[layoutPath]
@@ -1674,7 +1966,18 @@ proc waitForLayoutGround*(data: Data): Future[bool] {.async.} =
   ##
   ## Timing out is now a REPORTED failure rather than a silent fall-through;
   ## see the call site.
+  ##
+  ## ## On the native layout renderer
+  ##
+  ## There is no GoldenLayout there: the layout is ready once the native
+  ## renderer has drawn it (`nativeDockOf`), and `openLayoutTab` places the
+  ## pane through it. Waiting for a ground item there only held every first
+  ## editor tab back by the whole budget — a window opened by "Send to New
+  ## Window" showed its pane for five seconds without the editor GoldenLayout's
+  ## window opens with.
   for _ in 0 ..< 250:
+    if not data.nativeDockOf().isNil:
+      return true
     if not data.ui.layout.isNil and not data.ui.layout.groundItem.isNil and
         data.ui.layout.groundItem.contentItems.len > 0:
       return true
@@ -2003,6 +2306,22 @@ proc showTab*(data: Data, tab: cstring, noInfoMessage: cstring = cstring"", line
 #    eventually others
 #   the `editorView` is about the editor-specific content: source/target source/instructions/ast or others
 #   lang is .. not used for now actually
+var recentSourcePaths*: seq[cstring]
+  ## The source files opened in this window, most recent first, as `openTab`
+  ## was given them: the ⌘P box's "Recent files" (D-113). Kept while the window
+  ## is open; a restart starts it afresh.
+
+const RecentSourcePathsKept = 20
+
+proc noteRecentSource(name: cstring) =
+  if name.isNil or name.len == 0:
+    return
+  var kept = @[name]
+  for p in recentSourcePaths:
+    if p != name and kept.len < RecentSourcePathsKept:
+      kept.add p
+  recentSourcePaths = kept
+
 proc openTab*(
     data: Data,
     name: cstring,
@@ -2026,6 +2345,8 @@ proc openTab*(
           break
 
   cdebug "editor: openTab: " & $tabName & " " & $editorView
+  if editorView == EditorView.ViewSource:
+    noteRecentSource(tabName)
   # let tabName = if name != "unknown": name else: "NO SOURCE"
   # singleton no info page?
   if not data.services.editor.open.hasKey(tabName):

@@ -26,15 +26,16 @@ import {
   type Page,
   type ElectronApplication,
 } from "@playwright/test";
-import { _electron } from "playwright";
+import { launchElectronApp } from "../../lib/electron-launch";
 
 import { retry } from "../../lib/retry-helpers";
-// Side-effect import: lib/fixtures.ts performs language-recorder
+// Imported for the readiness selector and for a side effect:
+// lib/fixtures.ts performs language-recorder
 // discovery at module load (Python interpreter / recorder, Ruby, etc.)
 // and records the results on process.env.  This spec defines its own
 // `test` fixture and `recordTestProgram`, so without importing fixtures
 // that discovery never runs and `ct record` cannot find the recorders.
-import "../../lib/fixtures";
+import { READY_ON_ENTRY_SELECTOR } from "../../lib/fixtures";
 
 // ---------------------------------------------------------------------------
 // Path constants (duplicated from fixtures.ts -- these are not exported)
@@ -43,7 +44,7 @@ import "../../lib/fixtures";
 // root is three levels up. The earlier `path.dirname(currentDir)` form
 // only walked up one level (after a refactor that moved the GUI tests
 // from `tsc-ui-tests/` to `src/tests/gui/`), which built paths like
-// `.../src/tests/src/build-debug/bin/ct` that resolve to ENOENT.
+// `.../src/tests/src/build-debug-repro/bin/ct` that resolve to ENOENT.
 // ---------------------------------------------------------------------------
 
 const isWindows = process.platform === "win32";
@@ -51,7 +52,7 @@ const isWindows = process.platform === "win32";
 const currentDir = path.resolve();
 const codetracerInstallDir = path.resolve(currentDir, "..", "..", "..");
 const testProgramsPath = path.join(codetracerInstallDir, "test-programs");
-const codetracerPrefix = path.join(codetracerInstallDir, "src", "build-debug");
+const codetracerPrefix = path.join(codetracerInstallDir, "src", "build-debug-repro");
 const ctBinaryName = isWindows ? "ct.exe" : "ct";
 const codetracerPath = process.env.CODETRACER_E2E_CT_PATH ??
   path.join(codetracerPrefix, "bin", ctBinaryName);
@@ -139,7 +140,7 @@ function makeCleanEnv(extra?: Record<string, string>): Record<string, string> {
   delete env.CODETRACER_RECORDING_ID;
   delete env.CODETRACER_CALLER_PID;
   // On Windows the Electron binary is launched directly (its exe is not
-  // inside build-debug/), so the Nim code cannot derive the prefix from
+  // inside build-debug-repro/), so the Nim code cannot derive the prefix from
   // getAppDir() — CODETRACER_PREFIX must be set explicitly.  Elsewhere
   // ct derives it from its own location, so the var is removed.
   if (isWindows && electronExePath) {
@@ -294,7 +295,7 @@ const test = base.extend<{
     const launchExe = (isWindows && electronExePath) ? electronExePath : codetracerPath;
     const launchArgs = (isWindows && electronExePath) ? [codetracerPrefix] : [];
 
-    const app = await _electron.launch({
+    const app = await launchElectronApp({
       executablePath: launchExe,
       cwd: codetracerInstallDir,
       args: launchArgs,
@@ -333,9 +334,13 @@ const { expect } = base;
 // ---------------------------------------------------------------------------
 
 async function waitForTraceLoaded(page: Page): Promise<void> {
-  // Wait for the trace-loaded indicator (location path becomes visible).
+  // Wait for the trace-loaded indicator: the editor's execution line, the
+  // signal `readyOnEntryTest` uses (the status bar's location path is hidden
+  // by design).
   await page
-    .locator(".location-path")
+    .locator(READY_ON_ENTRY_SELECTOR)
+    .filter({ visible: true })
+    .first()
     .waitFor({ state: "visible", timeout: 30_000 })
     .catch(() => {
       // Fallback: wait for any content to appear.
@@ -954,11 +959,14 @@ test.describe("Cross-window interaction", () => {
       return;
     }
 
+    // The reply lists the OTHER open windows (the asking one is never a
+    // target for its own panes): with one window open, none.
     expect(Array.isArray(result.windows)).toBe(true);
-    expect(result.windows.length).toBeGreaterThanOrEqual(1);
+    expect(result.windows.length).toBe(0);
     for (const entry of result.windows) {
       expect(entry).toHaveProperty("id");
       expect(typeof entry.id).toBe("number");
+      expect(Array.isArray(entry.replayIds)).toBe(true);
     }
   });
 

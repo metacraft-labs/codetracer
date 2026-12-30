@@ -51,9 +51,11 @@
 ## see `testStatusIMPL`. Helpers here return values and call `check` nowhere.
 
 import std/[json, os, strutils, tempfiles, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 import ../app/runtime
 import ../app/theme/capabilities
@@ -284,6 +286,6 @@ suite "Mode-Transitions §4/§6: a bound runtime swaps the binding's arrangement
     s.close()
     removeDir(dir)
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: ", countedAssertions
     check countedAssertions == ExpectedAssertions

@@ -47,7 +47,7 @@ cp -r src/frontend/headless_app "$scratch_src/"
 ln -s "$repo/src/frontend/index" "$scratch_src/index"
 ln -s "$repo/src/common" "$work/scratch-src/src/common"
 ln -s "$repo/src/config" "$work/scratch-src/src/config"
-python3 - "$scratch_src/headless_app/layout_model.nim" <<'PY'
+python3 - "$scratch_src/headless_app/codetracer_panes.nim" <<'PY'
 import sys
 p = sys.argv[1]
 s = open(p).read()

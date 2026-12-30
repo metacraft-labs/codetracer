@@ -2,9 +2,16 @@ import repro_dsl_stdlib/foreign_env
 import std/[os, strutils]
 
 import repro_dsl_stdlib
+# The shell actions' tools the stdlib does not define (see the `uses:` block).
+when not defined(windows):
+  import ./repro_support/shell_tools
+when defined(linux):
+  import ./repro_support/linux_shell_tools
+when defined(macosx):
+  import ./repro_support/darwin_shell_tools
 
 when defined(windows):
-  import "../reprobuild-packages/packages/contributions/tree-sitter/repro"
+  import "../reprobuild-packages/packages/contributions/tree-sitter-generation/repro"
   import "../reprobuild-packages/packages/contributions/rustup/repro"
 
 
@@ -13,15 +20,14 @@ when defined(windows):
 const
   PublicResourceRoot = "src/public"
 
-# Reprobuild's output root — codetracer's tup-friendly override of
-# reprobuild's cargo-like default (see codetracer-specs
-# Architecture/Build-Outputs-And-Path-Resolution.md and reprobuild-specs
-# Standard-Configurations.md).
+# Reprobuild's output root — codetracer's override of reprobuild's cargo-like
+# default (see codetracer-specs Architecture/Build-Outputs-And-Path-Resolution.md
+# and reprobuild-specs Standard-Configurations.md).
 #
-# ``src/build-<buildType>-repro`` on ALL platforms: reprobuild's output must
-# never share a directory with tup's ``src/build-debug`` variant dir (tup
-# refuses to build when its variant dir contains files it did not create), so
-# the reprobuild outputs sit beside the tup dirs with a ``-repro`` suffix.
+# ``src/build-<buildType>-repro`` on ALL platforms, Linux included. Reprobuild
+# is the only build system; the ``-repro`` suffix dates from the retired tup
+# build, whose ``src/build-debug`` variant dir the outputs had to stay out of,
+# and is kept so every recorded path stays valid.
 #
 # ``buildType`` is a reprobuild VARIANT — a tracked solver input that is part
 # of the graph cache key, unlike a runtime ``getEnv`` (which is silently
@@ -40,17 +46,41 @@ let buildType = block:
     explicitId = "", descriptionFile = info.filename,
     descriptionLine = info.line, descriptionColumn = 0, site = s)
 
+# Hot reload in the renderer: "on" only for `just build` (`scripts/build.sh`),
+# which starts the LiveReload server the page then connects to. It is a variant
+# of its own and not `buildType`, because the packages are built in the debug
+# configuration too. `scripts/check-shipped-renderer.py` refuses to package a
+# renderer that has it.
+let hotReload = block:
+  let info = instantiationInfo(fullPaths = true)
+  let s = newSourceSite(info.filename, info.line, info.column, ckDefault)
+  declareVariant[string](
+    defaultValue = "off", scopeName = "hotReload",
+    description = "Hot reload in the renderer: on or off.",
+    explicitId = "", descriptionFile = info.filename,
+    descriptionLine = info.line, descriptionColumn = 0, site = s)
+
+proc hotReloadOn(): bool =
+  try: hotReload.value == "on"
+  except EVariantNotResolved: false
+
+proc resolvedBuildType(): string =
+  ## The resolved ``buildType`` variant; ``debug`` if read before finalisation.
+  try: buildType.value
+  except EVariantNotResolved: "debug"
+
 proc buildDebugRoot(): string =
   ## ``src/build-<buildType>-repro``. Reads the resolved ``buildType``
   ## variant; falls back to ``debug`` if read before finalisation.
-  let bt =
-    try: buildType.value
-    except EVariantNotResolved: "debug"
-  "src/build-" & bt & "-repro"
+  "src/build-" & resolvedBuildType() & "-repro"
+
+proc activeBuildRoot(): string =
+  ## The build output dir the dev shells name as ``CODETRACER_BUILD_DIR``, as
+  ## ``nix/shells/ci-base.nix`` does: ``buildDebugRoot()`` on every platform.
+  buildDebugRoot()
 
 # Windows: extra C/linker flags so the bundled libzip C sources compile under
-# MinGW UCRT (mirror of src/Tuprules.tup's NIM_WINDOWS_CFLAGS / DYNLIB_OVERRIDE_FLAGS
-# windows branch). zlib lives at the vendored DIY path because env.ps1 does not
+# MinGW UCRT (the Windows branch of the Nim C and linker flags). zlib lives at the vendored DIY path because env.ps1 does not
 # yet install a system zlib; -Wno-implicit-function-declaration demotes the
 # getpid/unlink/mkstemp implicit-decl errors to warnings so MinGW's import
 # library can wire the names at link time.
@@ -73,8 +103,7 @@ const
     "scripts/detect-siblings.sh",
     "scripts/developer-setup.sh",
     "non-nix-build/env.sh",
-    "non-nix-build/windows/setup-codetracer-runtime-env.sh",
-    "src/Tuprules.tup"
+    "non-nix-build/windows/setup-codetracer-runtime-env.sh"
   ]
   CodeTracerKnownSiblingDirs = [
     "codetracer-native-backend",
@@ -159,7 +188,7 @@ const
 # input — see the buildType note at the top of this file. That is acceptable
 # for this one value because it names a per-MACHINE toolchain location rather
 # than anything that changes what is built, and because no CI lane exercises
-# it (the Windows jobs do not run tup or this Nim build; `just build-once`
+# it (the Windows jobs do not run this Nim build; `just build-once`
 # runs only on the Linux and macOS legs).
 let
   WindowsInstallRoot = block:
@@ -213,7 +242,7 @@ const
     "debug",
     "testing",
     "ctEntrypoint",
-    "withTup",
+    "ctDevTree",
     "useOpenssl3",
     "ssl"
   ]
@@ -247,6 +276,8 @@ const
     projectRootPath / "libs/parsetoml/src",
     projectRootPath / "libs/nim-result",
     projectRootPath / "libs/nim-confutils",
+    projectRootPath / "libs/nim-cli-spec/src",
+    projectRootPath / "libs/ct-docking-layout/src",
     projectRootPath / "libs/nimcrypto",
     projectRootPath / "libs/zip",
     projectRootPath / "libs/jsony/src",
@@ -270,17 +301,34 @@ const
     "default_dark_theme_electron",
     "default_dark_theme_extension",
     "loader",
-    "subwindow"
+    "subwindow",
+    # The editor pane's rules alone (`editor_pane.styl`), for the zgui window,
+    # whose own chrome would be restyled by the whole bundle. Removed when the
+    # zgui window's chrome becomes the desktop's.
+    "editor_pane_dark_theme",
+    "editor_pane_white_theme"
   ]
 
 when defined(windows):
-  const
-    ExeSuffix = ".exe"
-    CargoTargetBase = "C:/tmp/codetracer"
+  const ExeSuffix = ".exe"
 else:
-  const
-    ExeSuffix = ""
-    CargoTargetBase = "/tmp/codetracer"
+  const ExeSuffix = ""
+
+# The Cargo target directory of this checkout's repro build, relative to the
+# checkout. It used to be the host-global `/tmp/codetracer` (`C:/tmp/...`),
+# and two measured failures came from that alone: another account owned the directory, so `.cargo-lock` could not be opened
+# (2026-10-27), and macOS's /tmp cleanup emptied an `out/` a built
+# `replay-server` still loaded `libmcr_emulator.dylib` from (2026-10-12).
+#
+# It is a CONSTANT, not a per-compiler path, because the graph is: reprobuild reuses the provider snapshot and the lowered-graph
+# cache across invocations that differ only in the ambient environment
+# (reprobuild docs/user-guide/idiomatic-reprobuild.md §4.4), so a compiler
+# probed here would be frozen at the first build. The compiler binding happens
+# when the build RUNS instead: `repro-cargo-target-slot` below, an uncacheable
+# action ordered before both Cargo actions, runs
+# `ci/lib/repro-cargo-slot.sh`, which checks the slot's owner marker and swaps
+# in a directory for the compiler about to run when it names another one.
+const ReproCargoSlot = "build/repro-cargo-targets/active"
 
 when defined(linux) or defined(macosx):
   const NativeDynlibOverrides = @[
@@ -323,6 +371,20 @@ else:
     "-lpcre",
     "-lzip"
   ]
+
+# The nix-wrapped GCC injects `/usr/include` via `NIX_CFLAGS_COMPILE` as
+# `-idirafter /usr/include`.  The reprobuild daemon inherits env from its
+# start-up shell: when it was started before the nix dev shell entered,
+# NIX_CFLAGS_COMPILE is absent and headers like `<bpf/libbpf.h>` — which
+# live at `/usr/include/bpf/libbpf.h` on NixOS via the compat layer — are
+# not found by the C compile step.  Add the path unconditionally for Linux
+# native edges so the build is independent of the daemon's start-up env.
+# `-idirafter` has lower priority than any `-I` path, so it cannot shadow
+# a header that reprobuild supplies through a tool-identity realisation.
+when defined(linux):
+  const NativePassC = @["-idirafter /usr/include"]
+else:
+  const NativePassC = @[]
 
 proc codeTracerWorkspaceRoot(projectRoot: string): string =
   for candidate in [projectRoot.parentDir, projectRoot.parentDir.parentDir]:
@@ -532,6 +594,14 @@ package codeTracer:
     "nim-everywhere >=0"
     "nim-agent-harbor >=0"
     "nim-agents >=0"
+    # The Agent Harbor viewmodels and their fixture data source, which the
+    # StoryBook components bundle (src/frontend/storybook_components.nim) and
+    # the IsoNim Editor instance compile against through `config.nims`. Until
+    # it was declared here no lane could provision it, and no lock recorded
+    # which revision StoryBook was built against (codetracer-pm
+    # issues/2026-11-05-codetracer-imports-nim-agents-isonim-viewmodels-
+    # without-declaring-it.md).
+    "nim-agents-isonim-viewmodels >=0"
     "nim-acp >=0"
     # The test-certificate standard's reference library (test-certificates-tools,
     # `library test_certificates`, stdlib only). `ct` links it in
@@ -560,6 +630,87 @@ package codeTracer:
     # (`isonim-tui`, whose package is `isonim_tui`): the repro.lock dep is
     # `codetracer-image-diff`, and its package `image_diff` resolves from it.
     "codetracer-image-diff >=0"
+
+    # EVERY ENTRY BELOW IS A PUBLIC SIBLING THIS REPOSITORY'S BUILD, TESTS OR
+    # CI READ FROM A CHECKOUT BESIDE IT. `uses:` is the only place a dependency
+    # is declared and `repro.lock` is derived from it (reprobuild 5a1326957), so
+    # a sibling a job checks out by bare name -- `provision-repro-lock-siblings`,
+    # `setup-db-backend-siblings`' `extra-siblings`, a `siblings:` block -- but
+    # that this list omits is a sibling the lock cannot pin. Each names its
+    # consumer. Siblings that build nothing carry a minimal `repro.nim` so they
+    # can be named here.
+    #
+    # Only repositories that can be read without credentials are named: this
+    # file is public, and so is `repro.lock`, so a private sibling can be
+    # neither declared nor pinned here. The lanes that need one provision it
+    # themselves (`extra-siblings`, a `siblings:` block with an explicit
+    # revision).
+    #
+    # NOT DECLARED, though a lane reads them:
+    #   * the test lanes' scenario runner, its backends and the terminal harness
+    #     (DemoVideoScript*, GuiAssert, TermAssert, TermAssertClient,
+    #     nim-libvterm) -- ci/test/siblings/repro.nim declares them for the
+    #     test lock that provision-repro-lock-siblings clones `test-siblings`
+    #     from. TermAssert and TermAssertClient also stay out of this lock
+    #     because they depend on nim-libvterm, and nim-libvterm cannot be
+    #     solved here: its libvterm_sdk_contribution.nim contributes the
+    #     `gcc` package, which this recipe's own tool resolution also
+    #     provisions, and the solver stops with "ambiguous nix provisioning
+    #     for package gcc";
+    #   * codetracer-circom-recorder and codetracer-evm-recorder: their
+    #     tools/source_inputs.nim are compiled into the same provider nimcache
+    #     as another declared recorder's, and the provider link then fails
+    #     ("undefined reference", "hidden symbol eqdestroy"). The test lock
+    #     (ci/test/siblings/repro.nim) pins both, with noir, for the lanes
+    #     that build them through scripts/build-siblings.sh.
+    #
+    # Read from source by config.nims (`../<name>/src` on the Nim path), so
+    # every `ct` build reaches them; also named in the deploy-web-codetracer
+    # and launcher-recorder-e2e `siblings:` blocks.
+    "isonim-gpui >=0"
+    "isonim-render-serve >=0"
+    "nim-termctl >=0"
+    "nim-pty >=0"
+    # `ct` imports `runquota_process` (config.nims; the "Clone runquota
+    # sibling" steps in codetracer.yml).
+    "runquota >=0"
+    # io-mon's capture half, put on the Nim path by config.nims and cloned by
+    # the codetracer.yml jobs that compile it. io-mon no longer uses
+    # nim-shm-queue (io-mon 34306f1), so nothing here declares it.
+    "nim-shm-gset >=0"
+    # The db-backend and backend-manager Cargo path dependencies
+    # (src/db-backend/Cargo.toml, src/backend-manager/Cargo.toml,
+    # .github/actions/setup-db-backend-siblings, scripts/build-siblings.sh,
+    # scripts/detect-siblings.sh); scripts/test-sibling-cargo-locks.sh
+    # requires this pin in `repro.lock`.
+    "codetracer-trace-format >=0"
+    # The recorders the GUI / launcher / cross-process lanes record with, built
+    # from `../<name>` by `just build-recorder-siblings`
+    # (.github/sibling-repos, scripts/detect-siblings.sh,
+    # scripts/build-siblings.sh, ci/test/build-recorder-siblings.sh,
+    # launcher-recorder-e2e*.yml, beam-flow.yml,
+    # request-panel-sidecar-retirement.yml, cross-repo-tests.yml).
+    "codetracer-python-recorder >=0"
+    "codetracer-ruby-recorder >=0"
+    "codetracer-js-recorder >=0"
+    "codetracer-beam-recorder >=0"
+    "codetracer-wasm-recorder >=0"
+    "codetracer-wasm-instrumenter >=0"
+    "codetracer-cairo-recorder >=0"
+    "codetracer-cardano-recorder >=0"
+    "codetracer-flow-recorder >=0"
+    "codetracer-leo-recorder >=0"
+    "codetracer-miden-recorder >=0"
+    "codetracer-move-recorder >=0"
+    # The `isonim-review` daemon: IsoNim's `isonim-review-build` compiles it
+    # with `--path:../nim-faststreams` and `--path:../nim-stew` (codetracer.yml
+    # `extra-siblings`); also the book-isonim nim.cfg (ci/lib/book-isonim-nimcfg.sh).
+    "nim-faststreams >=0"
+    "nim-stew >=0"
+    # The HCR flame scenarios' coordinator driver, patchable-profile emitter
+    # and in-target agent (codetracer.yml's desktop scenario `siblings:`), and
+    # ci/reprobuild/macos-daemon-build.sh.
+    "reprobuild >=0"
 
     # Windows-only build tools. ``nsis`` (the Nullsoft Scriptable
     # Install System compiler) is what the ``windows-installer``
@@ -590,6 +741,10 @@ package codeTracer:
       # binaries and `dsymutil` is not among them. It comes from
       # `nixpkgs#llvm` (reprobuild `repro_dsl_stdlib/packages/dsymutil.nim`).
       "dsymutil >=0"
+      # cctools' `lipo`: clang runs it by bare name to merge the arm64 and
+      # arm64e slices of io-mon's shim in `ct-io-mon` (see
+      # repro_support/darwin_shell_tools.nim).
+      "lipo"
 
     # POSIX-only / Nix-only tools — guarded off the Windows branch.
     when not defined(windows):
@@ -619,13 +774,71 @@ package codeTracer:
       "wget >=0"
       "yarn >=1"
       "zstd >=0"
-    # Tup is the legacy build driver on Linux. macOS now uses reprobuild
-    # exclusively, and the Windows build (reprobuild via env.ps1) has no
-    # Tup story (the env.ps1 Ensure-Tup is preserved for the old non-
-    # reprobuild fallback only).
-    when not defined(macosx) and not defined(windows):
-      "tup >=0"
+
+    # The programs this package's `shell(...)` actions run. Since reprobuild
+    # 6f749bbd3 a shell action's PATH is made only of the directories of the
+    # tools declared here, so a command its script runs by bare name and
+    # that is not on this list is `command not found` inside the action
+    # (at 49d27ae8cc8 `frontend-wasm-panes` died on `dirname` and
+    # `repro-cargo-target-slot` on `sed`). The list was taken by running every
+    # Linux shell action (`frontend-wasm-panes`, `repro-cargo-target-slot`,
+    # each `codetracer.gate.*`, `docs-book-build`) under `strace -f -e execve`
+    # and keeping the programs found through PATH, plus a reading of the
+    # paths those runs did not take (`ci/lib/repro-cargo-slot.sh`,
+    # `ci/lib/nim-cache-root.sh`, `ci/lib/web-core-build.sh`) and of
+    # the book's capture script. The Windows branch is left out, as
+    # in reprobuild's own recipe: there `bash` resolves into Git's `usr/bin`,
+    # which carries these utilities beside it. The names the reprobuild stdlib
+    # does not define are defined in repro_support/shell_tools.nim and
+    # repro_support/linux_shell_tools.nim.
+    when not defined(windows):
+      "awk"
+      "basename"
+      "cat"
+      "chmod"
+      "cksum"
+      "cmp"
+      "comm"
+      "cp"
+      "cut"
+      "dirname"
+      "env"
+      "find"
+      "grep"
+      "gzip"
+      "head"
+      "id"
+      "jq"
+      "ln"
+      "ls"
+      "mkdir"
+      "mktemp"
+      "mv"
+      "paste"
+      "readlink"
+      "realpath"
+      "rm"
+      "rmdir"
+      "sed"
+      "seq"
+      "sha256sum"
+      "sleep"
+      "sort"
+      "tail"
+      "timeout"
+      "touch"
+      "tr"
+      "wc"
+      # Not this package's scripts but emcc's: nixpkgs' emscripten wrapper
+      # sources `share/emscripten/locate_cache.sh`, which derives EM_CACHE
+      # from `$(dirname $(which emcc))` (with `basename` and `realpath`).
+      "which"
     when defined(linux):
+      # util-linux's and procps': `ci/lib/repro-cargo-slot.sh` and the
+      # build-alignment gate (see repro_support/linux_shell_tools.nim).
+      "flock"
+      "pgrep"
+      "setsid"
       "bpftrace >=0"
       "bpftool >=0"
       "dpkg >=0"
@@ -659,7 +872,10 @@ package codeTracer:
         discard readDevEnvFile(inputFile)
 
     setEnv "CODETRACER_REPO_ROOT_PATH", projectRoot
-    setEnv "CODETRACER_PREFIX", projectRoot / buildDebugRoot()
+    # CODETRACER_PREFIX stays unset: `ct` resolves its prefix from its own
+    # location, so an export here would point every `ct` in the env at one
+    # tree (Build-Outputs-And-Path-Resolution.md §4.1).
+    setEnv "CODETRACER_BUILD_DIR", projectRoot / activeBuildRoot()
     setEnv "CODETRACER_DEV_TOOLS", "0"
     setEnv "CODETRACER_LOG_LEVEL", "INFO"
     setEnv "RUST_LOG", "info"
@@ -667,7 +883,7 @@ package codeTracer:
     setEnv "REPROBUILD_USE_SYSTEM_HASH_LIBS", "1"
     appendPath "NODE_PATH", projectRoot / "node_modules"
     prependPath "PATH", projectRoot / "node_modules" / ".bin"
-    prependPath "PATH", projectRoot / buildDebugRoot() / "bin"
+    prependPath "PATH", projectRoot / activeBuildRoot() / "bin"
 
     let metacraftScripts = metacraftScriptsPath(projectRoot, workspaceRoot)
     if metacraftScripts.len > 0:
@@ -812,7 +1028,7 @@ package codeTracer:
       description = "Run the continuous development build",
       activities = ["frontend"]
     task "nix-develop",
-      command = "nix develop '.?submodules=1' ${CODETRACER_NIX_OVERRIDE_FLAGS:-} -c bash",
+      command = "nix develop '.?submodules=1#full' ${CODETRACER_NIX_OVERRIDE_FLAGS:-} -c bash",
       description = "Enter the Nix shell with the detected sibling overrides"
     task "test", command = "just test",
       description = "Run the non-GUI test suite",
@@ -879,9 +1095,9 @@ package codeTracer:
       # isonim-specs/Hot-Module-Reload.md — so nothing
       # here needs it.  The same flag had to be removed from the three other
       # build definitions that compile these sources (`justfile`,
-      # `src/Tuprules.tup`, `build_for_extension.sh`);
+      # `build_for_extension.sh`);
       # `src/frontend/tests/renderer_js_symbol_uniqueness_test.nim` guards all
-      # four.
+      # of them.
       nim.js(
         defines = definesValue,
         mm = "refc",
@@ -973,6 +1189,7 @@ package codeTracer:
               warningsOn = true,
               hintsOn = true,
               dynlibOverrides = NativeDynlibOverrides,
+              passC = NativePassC,
               passL = NativePassL,
               nimcache = nimcachePath,
               paths = CodeTracerNimPaths,
@@ -1055,13 +1272,38 @@ package codeTracer:
       # the fs-snoop shim.
       let inputStyl = "src/frontend/styles/" & name & ".styl"
       let outputCss = buildDebugPath("frontend/styles/" & name & ".css")
-      node(
-        args = @["node_modules/stylus/bin/stylus",
-                 "-o", outputCss,
-                 inputStyl],
-        actionId = "stylus-" & name,
-        extraInputs = @[inputStyl],
-        extraOutputs = @[outputCss])
+      #
+      # CACHEABLE ONLY THIS WAY. Through the typed `node(...)` call every
+      # stylus edge re-ran on every build: repro refused to publish its record
+      # for two reasons ("cache-publish-skipped: reasons=unblessed-entropy,
+      # monitor-loss"), measured with `repro internal io monitor run` on node
+      # 20.20.2:
+      #   * monitor-loss: V8's JIT maps writable executable pages, and the
+      #     monitor cannot scan code written into them for inline syscalls, so
+      #     it reports an unknown-scope loss. `--jitless` runs the interpreter
+      #     only; the loss is gone and the CSS is byte-identical.
+      #   * entropy: node draws `getentropy` at start-up on every run (even
+      #     `node -e 1`; `--random-seed` / `--hash-seed` do not remove it).
+      #     Stylus compiles a .styl file to CSS deterministically and never
+      #     puts a random value into its output, so the draw is blessed for
+      #     these edges only. The typed `node` wrapper cannot carry a per-edge
+      #     blessing by design, hence `buildAction` with the call written out.
+      buildAction(
+        id = "stylus-" & name,
+        call = inlineExecCall(@["node", "--jitless",
+          "node_modules/stylus/bin/stylus",
+          "-o", outputCss,
+          inputStyl]),
+        inputs = @[inputStyl],
+        outputs = @[outputCss],
+        nonDeterminism = ndpEntropyBlessed,
+        nonDeterminismJustification =
+          "node draws getentropy at start-up on every run (V8 and OpenSSL " &
+          "seeding); stylus compiles one .styl file to CSS and writes no " &
+          "random value into it, so the CSS depends only on the monitored " &
+          "inputs. Measured: --jitless output is byte-identical to the JIT " &
+          "build's, and two builds produce the same bytes.",
+        toolIdentityRefs = @["node"])
 
     template ctShell(actionIdValue, commandValue: string;
                      extraInputsValue: openArray[string] = [];
@@ -1130,12 +1372,40 @@ package codeTracer:
     #
     # Without HCR, `mangleProcNameExt` names every routine
     # `__<module>_u<itemId>`, which is unique across modules.
+    # The renderer's variables pane, Call Trace, event log and the rest of
+    # the panel host's panes are drawn by the WebAssembly ViewModel core
+    # (`-d:ctWasmPanes`, `web_core/renderer_transport.nim`), which loads
+    # from `wasm-panes/` beside `ui.js`; `frontend-wasm-panes` builds it.
     let frontendUiJs = ctNimJs(
-      definesValue = CommonNimDefines & HmrRendererDefines,
+      definesValue = CommonNimDefines &
+        (if hotReloadOn(): HmrRendererDefines else: RendererDefines) &
+        @["ctWasmPanes"],
       outputPath = buildDebugPath("ui.js"),
       sourcePath = "src/frontend/ui_js.nim",
       debugInfoOnValue = true)
     target("frontend-ui-js", frontendUiJs)
+
+    # The core (`core_wasm.js` and its `.wasm`) and its host files.
+    # Not cacheable: its inputs are the whole ViewModel tree and IsoNim's
+    # web renderer; the wasm object cache (`ci/lib/wasm-dev-profile.sh`
+    # keys each object on its preprocessed source) makes a rebuild with
+    # nothing changed a link.
+    let frontendWasmPanes = ctShell(
+      actionIdValue = "frontend-wasm-panes",
+      commandValue = "CT_WEB_CORE_RELEASE=1 bash ci/lib/web-core-build.sh " & buildDebugPath("wasm-panes"),
+      extraInputsValue = ["ci/lib/web-core-build.sh", "ci/lib/nim-cache-root.sh",
+                          "ci/lib/em-cache.sh"],
+      extraOutputsValue = [buildDebugPath("wasm-panes/core_wasm.js"),
+                           buildDebugPath("wasm-panes/core_wasm.wasm")],
+      cacheableValue = false,
+      # Emscripten's cache, declared: under this checkout's `.repro/build`,
+      # not emcc's default under /tmp, whose symlink on macOS breaks the
+      # system-library builds (`ci/lib/em-cache.sh` says how, and resolves
+      # the path and keys it by Emscripten when the action runs). Relative,
+      # so the value is the recipe's and not the host's; declaring it also
+      # keeps an EM_CACHE the caller exported from reaching the action.
+      extraEnvValue = [("CT_EM_CACHE_ROOT", ".repro/build/emscripten-cache")])
+    target("frontend-wasm-panes", frontendWasmPanes)
 
     let frontendPublicUiJs = fs.copyFile(
       source = buildDebugPath("ui.js"),
@@ -1162,6 +1432,34 @@ package codeTracer:
       sourcePath = "src/frontend/index.nim",
       sourcemapOnValue = true)
     target("frontend-server-index-js", frontendServerIndexJs)
+
+    # The main process's content-id worker (`index/content_id_worker.nim`): a
+    # `worker_thread` that computes the certificate indicator's content ids
+    # so neither the renderer nor main's event loop waits for git. Built with
+    # the main process's defines into its own bundle, beside `index.js` and
+    # `server_index.js` — `content_id_service.defaultWorkerScript` looks for
+    # it beside whichever of them is running, in `<prefix>/` or
+    # `<prefix>/src/`, so it is shipped in both.
+    let frontendContentIdWorkerJs = ctNimJs(
+      definesValue = CommonNimDefines & @["ctIndex", "nodejs"],
+      outputPath = buildDebugPath("content_id_worker.js"),
+      sourcePath = "src/frontend/index/content_id_worker.nim")
+    target("frontend-content-id-worker-js", frontendContentIdWorkerJs)
+
+    let frontendSrcContentIdWorkerJs = fs.copyFile(
+      source = buildDebugPath("content_id_worker.js"),
+      output = buildDebugPath("src/content_id_worker.js"))
+    target("frontend-src-content-id-worker-js", frontendSrcContentIdWorkerJs)
+
+    let frontendUiMcpServerMjs = fs.copyFile(
+      source = "src/frontend/index/codetracer_ui_mcp_server.mjs",
+      output = buildDebugPath("codetracer_ui_mcp_server.mjs"))
+    target("frontend-ui-mcp-server-mjs", frontendUiMcpServerMjs)
+
+    let frontendSrcUiMcpServerMjs = fs.copyFile(
+      source = buildDebugPath("codetracer_ui_mcp_server.mjs"),
+      output = buildDebugPath("src/codetracer_ui_mcp_server.mjs"))
+    target("frontend-src-ui-mcp-server-mjs", frontendSrcUiMcpServerMjs)
 
     let frontendSubwindowJs = ctNimJs(
       definesValue = CommonNimDefines & RendererDefines,
@@ -1241,9 +1539,10 @@ package codeTracer:
       # ``frontend-public-dist`` action already consumes ``src/public/dist``
       # directly, so the stamp was redundant as well as absent.
       let webpackDist = node(
-        args = @["node_modules/webpack/bin/webpack.js"],
+        args = @["scripts/webpack-build.cjs"],
         actionId = "frontend-webpack-dist",
         extraInputs = @[
+          "scripts/webpack-build.cjs",
           "webpack.config.js",
           "package.json",
           "src/frontend/frontend_imports.js"
@@ -1279,10 +1578,15 @@ package codeTracer:
 
     var frontendActions = @[
       frontendUiJs,
+      frontendWasmPanes,
       frontendPublicUiJs,
       frontendIndexJs,
       frontendSrcIndexJs,
       frontendServerIndexJs,
+      frontendContentIdWorkerJs,
+      frontendSrcContentIdWorkerJs,
+      frontendUiMcpServerMjs,
+      frontendSrcUiMcpServerMjs,
       frontendSubwindowJs,
       frontendSrcSubwindowJs,
       frontendIndexHtml,
@@ -1335,16 +1639,56 @@ package codeTracer:
     let hasDbBackendRecordInput = fileExists("src/ct/db_backend_record.nim")
     let hasCtInput = fileExists("src/ct/codetracer.nim")
 
+    # See ReproCargoSlot. Two steps, because the compiler the Cargo actions
+    # run is not on a shell action's PATH: the engine provisions it onto the
+    # Cargo edge alone, as a sub-tool.
+    #
+    # 1. The PROBE, built by the same `cargo.build` machinery as the real
+    #    crates, so it gets the same provisioned toolchain. Its build script
+    #    records the absolute path of the rustc Cargo resolved
+    #    (ci/lib/repro-cargo-probe/build.rs). Cacheable: the engine keys it on
+    #    the cargo tool's identity, so it rebuilds when the toolchain changes,
+    #    which is exactly when its answer changes. Its target is inside the
+    #    slot root but is not a slot, so nothing rotates or reaps it.
+    # 2. The SLOT, uncacheable so it runs on every build before either real
+    #    Cargo action can write into the slot: the refusals (a link, another
+    #    user's directory, an object the build did not put there, another
+    #    checkout's marker) must hold every time, and a compiler change must
+    #    be seen before Cargo mixes two compilers' artefacts in one target.
+    const reproCargoProbeBinary =
+      "build/repro-cargo-targets/probe/debug/ct-repro-cargo-probe" & ExeSuffix
+    let reproCargoProbe = cargo.build(
+      locked = true,
+      manifestPath = "ci/lib/repro-cargo-probe/Cargo.toml",
+      targetDir = "build/repro-cargo-targets/probe",
+      actionId = "repro-cargo-compiler-probe",
+      extraInputs = @[
+        "ci/lib/repro-cargo-probe/Cargo.toml",
+        "ci/lib/repro-cargo-probe/Cargo.lock",
+        "ci/lib/repro-cargo-probe/build.rs",
+        "ci/lib/repro-cargo-probe/src/main.rs"
+      ],
+      extraOutputs = @[reproCargoProbeBinary])
+    let reproCargoTargetSlot = ctShell(
+      actionIdValue = "repro-cargo-target-slot",
+      commandValue = "bash ci/lib/repro-cargo-slot.sh --rustc-probe " &
+        reproCargoProbeBinary & " .",
+      extraInputsValue = ["ci/lib/repro-cargo-slot.sh", "ci/lib/nim-cache-root.sh",
+        reproCargoProbeBinary],
+      afterValue = [reproCargoProbe],
+      cacheableValue = false)
+
     if fileExists("src/backend-manager/Cargo.toml"):
       let sessionManagerBinary =
-        CargoTargetBase & "/backend_manager_target/release/session-manager" &
+        ReproCargoSlot & "/backend_manager_target/release/session-manager" &
           ExeSuffix
       let sessionManagerBuild = cargo.build(
         locked = true,
         release = true,
         manifestPath = "src/backend-manager/Cargo.toml",
-        targetDir = CargoTargetBase & "/backend_manager_target",
+        targetDir = ReproCargoSlot & "/backend_manager_target",
         actionId = "backend-session-manager-cargo",
+        after = @[reproCargoTargetSlot],
         extraInputs = @[
           "src/backend-manager/Cargo.toml",
           "src/backend-manager/Cargo.lock"
@@ -1360,12 +1704,26 @@ package codeTracer:
 
     if fileExists("src/db-backend/Cargo.toml"):
       let replayServerBinary =
-        CargoTargetBase & "/db_backend_target/debug/replay-server" & ExeSuffix
+        ReproCargoSlot & "/db_backend_target/debug/replay-server" & ExeSuffix
+      # The emulator library `replay-server` links. Its only run-time search
+      # path is its own directory (`$ORIGIN` / `@loader_path`, set in
+      # src/db-backend/build.rs, which deploys the library beside the binary
+      # in the profile directory), so the installed copy below needs the
+      # library installed beside it too. It used to find it through an
+      # rpath into the Cargo target's `out/` (`/tmp/codetracer/...` here),
+      # which macOS's /tmp cleanup emptied (2026-10-12).
+      const emulatorLibraryName =
+        when defined(windows): "mcr_emulator.dll"
+        elif defined(macosx): "libmcr_emulator.dylib"
+        else: "libmcr_emulator.so"
+      let emulatorLibrary =
+        ReproCargoSlot & "/db_backend_target/debug/" & emulatorLibraryName
       let replayServerBuild = cargo.build(
         locked = true,
         manifestPath = "src/db-backend/Cargo.toml",
-        targetDir = CargoTargetBase & "/db_backend_target",
+        targetDir = ReproCargoSlot & "/db_backend_target",
         actionId = "db-replay-server-cargo",
+        after = @[reproCargoTargetSlot],
         extraInputs = @[
           "src/db-backend/Cargo.toml",
           "src/db-backend/Cargo.lock",
@@ -1374,14 +1732,22 @@ package codeTracer:
           "libs/tree-sitter-nim/src/parser.c",
           "libs/tree-sitter-nim/src/scanner.c"
         ],
-        extraOutputs = @[replayServerBinary])
+        extraOutputs = @[replayServerBinary, emulatorLibrary])
       let replayServer = fs.copyFile(
         source = replayServerBinary,
         output = buildDebugPath("bin/replay-server" & ExeSuffix),
         actionId = "db-replay-server",
         after = @[replayServerBuild])
-      target("replay-server", replayServer)
+      let replayServerEmulator = fs.copyFile(
+        source = emulatorLibrary,
+        output = buildDebugPath("bin/" & emulatorLibraryName),
+        actionId = "db-replay-server-emulator-library",
+        after = @[replayServerBuild])
+      # `replay-server` names a replay-server THAT STARTS: the binary and the
+      # library it loads from beside itself.
+      target("replay-server", [replayServer, replayServerEmulator])
       codetracerActions.add(replayServer)
+      codetracerActions.add(replayServerEmulator)
 
     # Nim cache dirs. Both platforms derive the root from the ambient
     # temporary directory (``%TEMP%`` on Windows, ``$TMPDIR`` on POSIX,
@@ -1522,7 +1888,7 @@ package codeTracer:
       #
       #   * no `NativeDefines`, no `NativePassL`, no `NativeDynlibOverrides`.
       #     Those carry `-lssl -lcrypto -lsqlite3 -lpcre -lzip` and the
-      #     chronicles/tup/ssl define set that the CodeTracer product needs;
+      #     chronicles/ctDevTree/ssl define set that the CodeTracer product needs;
       #     `ct-test` links none of them (its whole non-stdlib dependency set
       #     is `src/ct_test/**` plus runquota's process/host libraries). Pulling
       #     them in only made this target unbuildable anywhere CodeTracer's full
@@ -1572,6 +1938,135 @@ package codeTracer:
       codetracerActions.add(ctTest)
       auxiliaryActionIds.add(ctTest.id)
 
+    # The io-mon file monitor `ct test run` captures the files its tests read
+    # with: the `io-mon` CLI and its interpose shim, built into this build
+    # tree's `bin/` and `lib/`, where `ct-test` and io-mon look for them
+    # (scripts/build-io-mon.sh names both lookups). It joins
+    # `codetracerActions`, so `macos-app` and `windows-app`, which copy this
+    # whole tree, put both in the `.app` and the installer beside `ct-test`,
+    # and a development `ct test run` finds them too. Without them a packaged
+    # `ct test run` cannot tell which files its tests read: it issues every
+    # certificate with `read_set = not-captured` and `untracked = true`, and can
+    # never withhold one for an untracked file a test read.
+    #
+    # scripts/build-io-mon.sh builds them by io-mon's own recipe from the
+    # io-mon checkout beside this one, which is the revision `repro.lock` pins
+    # (the lanes provision siblings from it). The Nix package and the AppImage
+    # build the same pair with the same recipe (`ct-io-mon`,
+    # nix/packages/default.nix).
+    #
+    # Left out when io-mon or a library it builds on is not checked out beside
+    # this repository, so a checkout without them still builds `ct`.
+    # `macos-app` and `windows-app` then refuse to stage a bundle without the
+    # monitor, naming what is missing, rather than ship one whose
+    # `ct test run` silently captures nothing.
+    var ioMonMissingSiblings: seq[string]
+    for sibling in ["io-mon", "nim-stackable-hooks", "nim-shm-gset"]:
+      if siblingPath(workspaceRootPath, sibling).len == 0:
+        ioMonMissingSiblings.add(sibling)
+    # What `macos-app` and `windows-app` say when the tree has no monitor:
+    # the siblings this checkout lacks, by name, or (when none is missing) the
+    # action that builds it.
+    let ioMonRefusalReason =
+      if ioMonMissingSiblings.len > 0:
+        "not checked out beside this repository: " &
+          ioMonMissingSiblings.join(", ") &
+          "; the ct-io-mon action builds the monitor from them"
+      else:
+        "the ct-io-mon action did not build it"
+    block ctIoMonMonitor:
+      if ioMonMissingSiblings.len > 0:
+        break ctIoMonMonitor
+      const
+        ioMonShimFile =
+          when defined(windows): "librepro_monitor_shim.dll"
+          elif defined(macosx): "librepro_monitor_shim.dylib"
+          else: "librepro_monitor_shim.so"
+        ioMonBackendCompiler = (when defined(macosx): "clang" else: "gcc")
+      # The shim's C backend and its compiler and linker executables bound to
+      # the declared tool, as io-mon's own repro.nim binds them.
+      const ioMonShimArgs = "--cc:" & ioMonBackendCompiler &
+        " --" & ioMonBackendCompiler & ".exe:" & ioMonBackendCompiler &
+        " --" & ioMonBackendCompiler & ".linkerexe:" & ioMonBackendCompiler
+      let ioMonBuild = ctShell(
+        "ct-io-mon",
+        "bash scripts/build-io-mon.sh " & buildDebugRoot() &
+          " build/io-mon-nimcache",
+        extraInputsValue = @["scripts/build-io-mon.sh"],
+        extraOutputsValue = @[
+          buildDebugPath("bin/io-mon" & ExeSuffix),
+          buildDebugPath("lib/" & ioMonShimFile)
+        ],
+        extraEnvValue = @[("IO_MON_SHIM_ARGS", ioMonShimArgs)])
+      # The tools io-mon's own repro.nim declares for these two builds: the
+      # scripts run bash, Nim and its C backend inside the action's isolated
+      # PATH. Each name must also be a package this recipe defines: a
+      # reference to a name no package defines resolves to nothing, and the
+      # action runs without it.
+      appendRegisteredActionToolIdentityRefs(ioMonBuild.id,
+        ["bash", "nim", ioMonBackendCompiler, "mkdir"])
+      when defined(windows):
+        appendRegisteredActionToolIdentityRefs(ioMonBuild.id, ["install-file"])
+      else:
+        appendRegisteredActionToolIdentityRefs(ioMonBuild.id,
+          ["dirname", "uname"])
+      when defined(linux):
+        appendRegisteredActionToolIdentityRefs(ioMonBuild.id,
+          ["mv", "rmdir", "sed", "readelf"])
+      when defined(macosx):
+        # The shim is built for arm64 and arm64e; clang merges the two
+        # slices with `lipo` (repro_support/darwin_shell_tools.nim).
+        appendRegisteredActionToolIdentityRefs(ioMonBuild.id, ["lipo"])
+      target("ct-io-mon", ioMonBuild)
+      codetracerActions.add(ioMonBuild)
+
+    if fileExists("src/plugin-host/engine/Cargo.toml"):
+      # The WebAssembly plugin host (Extensibility-Model.md §11.9): its engine
+      # layer, wasmi only, as a static library, then `ct-plugin-host` linked
+      # against it, into the build output's `bin/` beside the front-ends that
+      # find it there (src/common/plugin_host_path.nim). The macOS app and the
+      # product parity check (ci/build/linux-products-baseline.txt) take it
+      # from there.
+      let pluginEngineLib =
+        ReproCargoSlot & "/plugin_host_engine_target/release/" &
+          (when defined(windows): "ct_plugin_engine.lib"
+           else: "libct_plugin_engine.a")
+      let pluginEngineBuild = cargo.build(
+        locked = true,
+        release = true,
+        noDefaultFeatures = true,
+        features = "wasmi",
+        manifestPath = "src/plugin-host/engine/Cargo.toml",
+        targetDir = ReproCargoSlot & "/plugin_host_engine_target",
+        actionId = "plugin-host-engine-cargo",
+        after = @[reproCargoTargetSlot],
+        extraInputs = @[
+          "src/plugin-host/engine/Cargo.toml",
+          "src/plugin-host/engine/Cargo.lock",
+          "src/plugin-host/engine/src/lib.rs"
+        ],
+        extraOutputs = @[pluginEngineLib])
+      let pluginHost = nim.c(
+        mm = "orc",
+        threadsOn = true,
+        hintsOff = true,
+        warningsOff = true,
+        defines = @["release", "ctPluginEngineLib=" & pluginEngineLib],
+        nimcache = ctNimCacheRoot & "/ct_plugin_host",
+        paths = CodeTracerNimPaths & @["src/frontend/viewmodel"],
+        output = buildDebugPath("bin/ct-plugin-host" & ExeSuffix),
+        extraInputs = @[pluginEngineLib],
+        after = @[pluginEngineBuild],
+        source = "src/plugin-host/ct_plugin_host.nim")
+      block:
+        const PluginHostBackendCompiler =
+          when defined(macosx): "clang"
+          else: "gcc"
+        appendRegisteredActionToolIdentityRefs(pluginHost.id,
+          [PluginHostBackendCompiler])
+      target("ct-plugin-host", pluginHost)
+      codetracerActions.add(pluginHost)
+
     if hasFrontendInputs and hasDbBackendRecordInput and hasCtInput:
       let codetracer = aggregate("codetracer",
         actions = codetracerActions,
@@ -1588,7 +2083,19 @@ package codeTracer:
           "RESOURCES=\"$CONTENTS/Resources\"\n" &
           "rm -rf \"$APP_ROOT\"\n" &
           "mkdir -p \"$MACOS\" \"$RESOURCES\"\n" &
+          "python3 scripts/check-shipped-renderer.py " & buildDebugPath("ui.js") & "\n" &
           "cp -a " & buildDebugPath(".") & "/. \"$MACOS\"/\n" &
+          # The io-mon monitor `ct test run` captures its tests' reads with
+          # (`ct-io-mon` above): `bin/io-mon` beside `ct-test`, the shim in
+          # `lib/`. A bundle without it would install cleanly and never
+          # capture a read, so it is refused here, before it is staged.
+          "if [ ! -x \"$MACOS/bin/io-mon\" ] || " &
+            "[ ! -f \"$MACOS/lib/librepro_monitor_shim.dylib\" ]; then\n" &
+          "  echo 'macos-app: the build tree has no io-mon monitor " &
+            "(bin/io-mon, lib/librepro_monitor_shim.dylib): " &
+            ioMonRefusalReason & ".' >&2\n" &
+          "  exit 1\n" &
+          "fi\n" &
           "mkdir -p \"$MACOS/bin\" \"$MACOS/src\"\n" &
           "cp resources/electron \"$MACOS/bin/electron\"\n" &
           "cp src/helpers.js \"$MACOS/src/helpers.js\"\n" &
@@ -1694,7 +2201,12 @@ package codeTracer:
           "  otool -L \"$1\" 2>/dev/null | awk '/^[[:space:]]*\\/(nix\\/store|tmp)\\// { print $1 }'\n" &
           "}\n" &
           ": >\"$FRAMEWORKS/.deps.queue\"\n" &
-          "find \"$MACOS/bin\" -type f -print | while IFS= read -r binary; do\n" &
+          # `lib/` as well as `bin/`: io-mon's shim lives there (its own
+          # discovery reads `<bin>/../lib`), and it is a Mach-O like the
+          # programs beside it, so its load commands are rewritten and it is
+          # re-signed with them. `lib/` is the same depth below `Contents`
+          # as `bin/`, so the same `../../Frameworks` prefix reaches it.
+          "find \"$MACOS/bin\" \"$MACOS/lib\" -type f -print | while IFS= read -r binary; do\n" &
           "  [ -x \"$binary\" ] || continue\n" &
           "  bundle_deps_for \"$binary\" | while IFS= read -r dep; do copy_bundle_dep \"$dep\"; done\n" &
           "done\n" &
@@ -1739,7 +2251,7 @@ package codeTracer:
           # the exec bit, and if a dylib ever lands there @executable_path would
           # silently mean some other program's directory. @loader_path is the
           # file's own directory in every case.
-          "find \"$MACOS/bin\" -type f -print | while IFS= read -r binary; do\n" &
+          "find \"$MACOS/bin\" \"$MACOS/lib\" -type f -print | while IFS= read -r binary; do\n" &
           "  [ -x \"$binary\" ] || continue\n" &
           # Copied from the Nix store, which is 0555/0444, and install_name_tool
           # writes in place -- the same read-only trap that stopped patchelf in
@@ -1766,10 +2278,34 @@ package codeTracer:
           "find \"$FRAMEWORKS\" -type f -print | while IFS= read -r dylib; do\n" &
           "  codesign -s - --force \"$dylib\" 2>/dev/null || true\n" &
           "done\n" &
-          "find \"$MACOS/bin\" -type f -print | while IFS= read -r binary; do\n" &
+          "find \"$MACOS/bin\" \"$MACOS/lib\" -type f -print | while IFS= read -r binary; do\n" &
           "  [ -x \"$binary\" ] || continue\n" &
           "  codesign -s - --force \"$binary\" 2>/dev/null || true\n" &
           "done\n" &
+          # The design system's font files, into the bundle beside its
+          # stylesheets, and the stylesheets and pages pointed at them.  The
+          # stylesheets name the fonts by the development tree's path
+          # (`../../../../libs/...`), which from `Contents/MacOS/frontend/styles`
+          # lands on `CodeTracer.app/libs` — not part of the bundle — so the
+          # published app drew every text in a stand-in face.  One script for
+          # every package (see its header); it fails the build if a font is
+          # missing rather than ship a bundle without them.
+          "pages=\"\"\n" &
+          "for page in index.html subwindow.html src/index.html src/subwindow.html; do\n" &
+          "  if [ -f \"$MACOS/$page\" ]; then pages=\"$pages $MACOS/$page\"; fi\n" &
+          "done\n" &
+          "python3 scripts/package-design-system-fonts.py \"$MACOS/frontend/styles\" $pages\n" &
+          # Shell completion: the scripts the bundle's own `ct completion
+          # <shell>` prints, under the prefix's share/ (`Contents/MacOS` is
+          # CODETRACER_PREFIX): share/bash-completion/completions/ct,
+          # share/zsh/site-functions/_ct and
+          # share/fish/vendor_completions.d/ct.fish, as the AppImage carries
+          # them under its usr/share. A drag-installed .app has no install
+          # step, so no shell reads them there; they are in the bundle for
+          # whatever installs it to copy out. After the re-signing above:
+          # an arm64 binary whose signature an edit invalidated is killed,
+          # and the `ct` that prints them must be the one that ships.
+          "sh scripts/release/ct-stage-completion.sh \"$MACOS/share\" \"$MACOS/bin/ct\"\n" &
           # LAST, because it has to see the finished tree.
           #
           # Six of the .app's eight symlinks come from `src/public/third_party/`
@@ -1790,6 +2326,7 @@ package codeTracer:
             "src/helpers.js",
             "node_modules",
             "scripts/build-once.sh",
+            "scripts/release/ct-stage-completion.sh",
             # The stager and everything it reads: it computes the production
             # closure from the workspace manifest + lockfile through the same
             # module `ci/test/electron-supply-chain.sh` checks the artefact
@@ -1797,7 +2334,10 @@ package codeTracer:
             "scripts/stage-desktop-node-modules.py",
             "ci/test/electron-supply-chain-closure.py",
             "node-packages/package.json",
-            "node-packages/yarn.lock"
+            "node-packages/yarn.lock",
+            # The fonts packaged into the bundle, and the script that does it.
+            "scripts/package-design-system-fonts.py",
+            "libs/codetracer-design-system"
           ],
           extraOutputsValue = @["non-nix-build/CodeTracer.app"],
           afterValue = codetracerActions & frontendActions & styleActions)
@@ -1889,6 +2429,13 @@ package codeTracer:
           "fs.mkdirSync(path.join(APP_ROOT,'bin'),{recursive:true});" &
           "fs.mkdirSync(path.join(APP_ROOT,'src'),{recursive:true});" &
           "fs.cpSync(" & escape(buildDebugRootPath) & ",APP_ROOT,{recursive:true});" &
+          # The io-mon monitor `ct test run` captures its tests' reads with
+          # (`ct-io-mon` above), refused here when absent, as `macos-app` does.
+          "for(const p of ['bin/io-mon.exe','lib/librepro_monitor_shim.dll']){" &
+            "if(!fs.existsSync(path.join(APP_ROOT,p)))" &
+              "throw new Error('windows-app: the build tree has no io-mon " &
+                "monitor ('+p+'): " & ioMonRefusalReason & ".');" &
+          "}" &
           "fs.copyFileSync('src/helpers.js',path.join(APP_ROOT,'src/helpers.js'));" &
           "fs.copyFileSync('src/helpers.js',path.join(APP_ROOT,'helpers.js'));" &
           # node_modules is NOT copied here any more. `dereference:false` had
@@ -1909,6 +2456,31 @@ package codeTracer:
           "fs.copyFileSync('resources/CodeTracer.ico',path.join(APP_ROOT,'CodeTracer.ico'));" &
           "const ctExe=path.join(APP_ROOT,'bin','ct.exe');" &
           "if(fs.existsSync(ctExe)){" &
+            # PowerShell completion: the script the staged `ct.exe` prints
+            # for `ct completion powershell`, at
+            # `share\ct\completions\ct.ps1` under the install root (the
+            # installer's `File /r` puts it at
+            # `$INSTDIR\share\ct\completions\ct.ps1`), the place a Windows
+            # installer keeps a program's PowerShell completion. Run with the
+            # environment `ct.bat` gives it (CODETRACER_PREFIX, and `bin\`
+            # first on PATH for its DLLs), before the rename below, so the
+            # program that prints it is the one that ships. This action only
+            # runs on a Windows build host (`when defined(windows)`), so the
+            # binary always runs here. A script that does not call
+            # `__complete` fails the action rather than shipping. Bash, Zsh
+            # and Fish files are not staged: no shell on Windows reads a
+            # directory an installer writes.
+            "const ctEnv=Object.assign({},process.env);" &
+            "const ctPathKey=Object.keys(ctEnv).find(k=>k.toUpperCase()==='PATH')||'PATH';" &
+            "ctEnv[ctPathKey]=path.resolve(APP_ROOT,'bin')+path.delimiter+(ctEnv[ctPathKey]||'');" &
+            "ctEnv.CODETRACER_PREFIX=path.resolve(APP_ROOT);" &
+            "const ctPs1=require('node:child_process').execFileSync(ctExe," &
+              "['completion','powershell'],{env:ctEnv,encoding:'utf8'});" &
+            "if(!ctPs1.includes('__complete'))" &
+              "throw new Error('windows-app: ct completion powershell printed " &
+                "no script that calls ct __complete');" &
+            "fs.mkdirSync(path.join(APP_ROOT,'share','ct','completions'),{recursive:true});" &
+            "fs.writeFileSync(path.join(APP_ROOT,'share','ct','completions','ct.ps1'),ctPs1);" &
             "fs.renameSync(ctExe,path.join(APP_ROOT,'bin','ct_unwrapped.exe'));" &
             "fs.writeFileSync(path.join(APP_ROOT,'bin','ct.bat')," &
               escape(ctBatContents) & ");" &
@@ -1931,7 +2503,15 @@ package codeTracer:
           "const NM=path.join(APP_ROOT,'node_modules');" &
           "if(fs.existsSync('node_modules'))" &
             "py(['scripts/stage-desktop-node-modules.py','stage','node_modules',NM]);" &
-          "py(['scripts/stage-desktop-node-modules.py','relink',APP_ROOT,NM]);"
+          "py(['scripts/stage-desktop-node-modules.py','relink',APP_ROOT,NM]);" &
+          # The design system's font files beside the stylesheets, as in the
+          # macOS bundle (see `macos-app` and the script's header): the
+          # stylesheets' development-tree paths reach above the app folder.
+          "const PAGES=['index.html','subwindow.html','src/index.html','src/subwindow.html']" &
+            ".map(p=>path.join(APP_ROOT,p)).filter(p=>fs.existsSync(p));" &
+          "py(['scripts/check-shipped-renderer.py',path.join(APP_ROOT,'ui.js')]);" &
+          "py(['scripts/package-design-system-fonts.py'," &
+            "path.join(APP_ROOT,'frontend','styles'),...PAGES]);"
         let windowsApp = node(
           args = @["-e", windowsAppScript],
           actionId = "windows-app",
@@ -1943,7 +2523,10 @@ package codeTracer:
             "scripts/stage-desktop-node-modules.py",
             "ci/test/electron-supply-chain-closure.py",
             "node-packages/package.json",
-            "node-packages/yarn.lock"
+            "node-packages/yarn.lock",
+            # The fonts packaged into the app, and the script that does it.
+            "scripts/package-design-system-fonts.py",
+            "libs/codetracer-design-system"
           ],
           extraOutputs = @[appRoot],
           after = codetracerActions & frontendActions & styleActions)
@@ -2140,6 +2723,20 @@ package codeTracer:
       extraEnvValue = GateEnv)
     target("gate-flake-pin-alignment", gateFlakePinAlignment)
 
+    # Its sibling contract suite: this repo's repro.lock pins of reprobuild's
+    # own dependencies may not be behind the pinned reprobuild's. Same input
+    # reasoning: the suite builds its own throwaway repos and fixture locks and
+    # never reads this repo's flake.lock / repro.lock.
+    let gateReprobuildDependencyPins = ctShell(
+      actionIdValue = "codetracer.gate.reprobuild-dependency-pins",
+      commandValue = "bash ci/test/reprobuild-dependency-pins-test.sh",
+      extraInputsValue = @[
+        "ci/test/reprobuild-dependency-pins-test.sh",
+        "scripts/test-reprobuild-dependency-pins.sh"],
+      cacheableValue = true,
+      extraEnvValue = GateEnv)
+    target("gate-reprobuild-dependency-pins", gateReprobuildDependencyPins)
+
     # The real tree's two locks agree on every sibling both pin. A GATE over
     # the real files, so they are its inputs: a lock bump re-runs it.
     let gateReproLockAgreement = ctShell(
@@ -2257,9 +2854,9 @@ package codeTracer:
       actionIdValue = "codetracer.gate.build-platform-lock",
       commandValue = "bash scripts/test-build-once-platform-lock.sh",
       extraInputsValue = @["scripts/test-build-once-platform-lock.sh",
-        "scripts/build-once.sh", "ci/lib/build-freshness.sh",
-        "ci/lib/sha256.sh", "repro.lock", "locks/arm64-macosx.lock",
-        "flake.lock"],
+        "scripts/build-once.sh", "scripts/check-platform-lock-pins.sh",
+        "ci/lib/build-freshness.sh", "ci/lib/sha256.sh", "repro.lock",
+        "locks/arm64-macosx.lock", "flake.lock"],
       cacheableValue = true,
       extraEnvValue = GateEnv)
     target("gate-build-platform-lock", gateBuildPlatformLock)
@@ -2304,7 +2901,6 @@ package codeTracer:
     # the declaration only orders the edge before its first monitored run.
     const SiblingProvisioningWorkflowInputs = [
       ".github/workflows/beam-flow.yml",
-      ".github/workflows/cla.yml",
       ".github/workflows/codetracer.yml",
       ".github/workflows/cross-repo-tests.yml",
       ".github/workflows/deploy-get.yml",
@@ -2317,6 +2913,9 @@ package codeTracer:
       ".github/workflows/mcr-dap-flow.yml",
       ".github/workflows/release.yml",
       ".github/workflows/request-panel-sidecar-retirement.yml",
+      ".github/workflows/scenario-lanes.yml",
+      ".github/workflows/test-ui-tests.yml",
+      ".github/workflows/windows-headless-test.yml",
       ".github/workflows/windows-msys2-provision-check.yml",
       ".github/actions/dump-git-fetch-env/action.yml",
       ".github/actions/provision-repro-lock-siblings/action.yml",
@@ -2346,6 +2945,7 @@ package codeTracer:
 
     let ctGateTestActions = @[
       gateFlakePinAlignment,
+      gateReprobuildDependencyPins,
       gatePythonVersionAlignment,
       gateRequireRuntimeAssets,
       gateTestLaneReport,
@@ -2461,26 +3061,11 @@ package codeTracer:
         afterValue = @[bookNimCfg])
       target("docs-book", bookSite)
 
-      # Regenerating the book's screenshots is a SEPARATE target, deliberately
-      # not a dependency of `docs-book`.  The capture drives a real GL trace
-      # through the real visual-replay player, so it needs a GPU-capable
-      # player and two recorder siblings; making the doc build depend on that
-      # would make the docs unpublishable whenever the capture environment is
-      # unavailable.  The images are therefore checked in, and this is the
-      # documented way to refresh them.
-      #
-      # The images cannot silently rot: the book's own suite resolves every
-      # `/assets/...` link against the static tree, so a page may only
-      # reference an image that exists.
-      let bookAssets = ctShell(
-        actionIdValue = "docs-book-assets",
-        commandValue = "CODETRACER_BOOK_SCREENSHOT_DIR=$PWD/" & bookDir &
-          "/static/img/visual_recordings " &
-          "bash scripts/docs/capture-visual-recording-screenshots.sh",
-        extraInputsValue =
-          @["scripts/docs/capture-visual-recording-screenshots.sh"],
-        cacheableValue = false)
-      target("docs-book-assets", bookAssets)
+      # `just capture-book-assets` refreshes the book's screenshots. It is no
+      # target here: `repro build .` runs every target, and the capture needs a
+      # built recorder and a built visual-replay player, and rewrites images
+      # that are checked in. The book's own suite resolves every `/assets/...`
+      # link against the static tree, so a page names only images that exist.
 
     if not (hasFrontendInputs and hasDbBackendRecordInput and hasCtInput):
       # A source-subset checkout intentionally exposes every action whose

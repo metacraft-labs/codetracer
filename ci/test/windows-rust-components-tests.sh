@@ -22,7 +22,19 @@ export CODETRACER_ALLOW_GRACEFUL_TEST_SKIPPING=false
 # (libs/ct-home): nothing lands in the runner's or a developer's profile.
 # shellcheck source=ci/lib/codetracer-home.sh
 source "$REPO_ROOT/ci/lib/codetracer-home.sh"
+# On Linux the run happens again inside a sandbox over the user's state, so
+# only its own writes can fail it (ci/lib/codetracer-home.sh). Elsewhere the
+# call returns and the comparison in the EXIT trap is the guard.
+ct_user_state_stage_sandbox windows-rust-components bash "$0" "$@" || :
 ct_export_scratch_codetracer_home windows-rust-components
+# Remove the home this run made (ct_remove_scratch_codetracer_home: it
+# retries while a Windows process that is still exiting holds a file in it,
+# and never fails the run for that; CT_KEEP_SCRATCH_HOME=1 keeps it), then
+# fail the run if anything it ran wrote the developer's real CodeTracer state
+# (ci/lib/codetracer-home.sh, the guard). Until 2026-11-11 the home was left
+# in place, and every run left one in the runner's temp directory for good.
+# shellcheck disable=SC2154 # _ct_rc is assigned by the trap itself, first
+trap '_ct_rc=$?; ct_remove_scratch_codetracer_home windows-rust-components; ct_user_state_guard_exit windows-rust-components "$_ct_rc"' EXIT
 if [ -z "${CT_NATIVE_REPLAY_PATH:-}" ]; then
 	replay="$WORKSPACE_ROOT/codetracer-native-backend/target/debug/ct-native-replay.exe"
 	if [ -f "$replay" ]; then

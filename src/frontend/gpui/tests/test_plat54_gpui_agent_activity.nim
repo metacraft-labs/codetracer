@@ -43,10 +43,13 @@
 ## code.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import std/[json, os, osproc, streams, strtabs, strutils, tempfiles, unittest]
 
 import ../../tui/tests/fixtures/fixture_provider
+import ./gpui_child_env
 import ../../../ct/review_session
+from gpui/window_top_bar import sessionTabGround
 
 var CHECKS = 0
 template ck(cond: untyped) =
@@ -54,7 +57,7 @@ template ck(cond: untyped) =
   check(cond)
 
 const
-  ExpectedAssertions = 47
+  ExpectedAssertions = 49
   StateDirEnvVar = "CODETRACER_TUI_LAYOUT_DIR"
   W = 1600
   H = 1000
@@ -103,8 +106,9 @@ proc windowPlan(ops: string; extra: seq[string] = @[];
   var env = newStringTable()
   for k, v in envPairs():
     env[k] = v
-  env["LD_LIBRARY_PATH"] = shimDir &
-    (if existsEnv("LD_LIBRARY_PATH"): ":" & getEnv("LD_LIBRARY_PATH") else: "")
+  # The shim's own libraries too (`gpui_child_env`): the shim's directory
+  # alone left the child unable to load it outside a shell that exports them.
+  env["LD_LIBRARY_PATH"] = gpuiLibraryPath(shimDir)
   env[StateDirEnvVar] = state
   env["XDG_STATE_HOME"] = state
   env["CODETRACER_HOME"] = state / "ct-home"
@@ -115,7 +119,8 @@ proc windowPlan(ops: string; extra: seq[string] = @[];
   let args = @["--report-window-plan", "--width=" & $W, "--height=" & $H,
                "--window-ops=" & ops] & extra & @[trace]
   let p = startProcess("/bin/sh",
-    args = @["-c", "exec \"$0\" \"$@\" 2>" & quoteShell(errFile), bin] & args,
+    # the shared hang ceiling: a run that never finishes fails, not waits
+    args = @["-c", gpuiRunScript("2>" & quoteShell(errFile)), bin] & args,
     env = env, options = {})
   let output = p.outputStream.readAll()
   let rc = p.waitForExit()
@@ -124,7 +129,7 @@ proc windowPlan(ops: string; extra: seq[string] = @[];
   removeFile(errFile)
   removeDir(state)
   if rc != 0:
-    checkpoint("codetracer-gpui exited " & $rc & ": " & result.trace)
+    checkpoint("codetracer-gpui " & gpuiExitText(rc) & ": " & result.trace)
     raise newException(IOError, "the window plan run failed (" & ops & ")")
   result.plan = parseJson(output)
 
@@ -290,6 +295,15 @@ suite "PLAT-54: Agent Activity in the GPUI window":
     let tabs = plan.nodesWith("data-ct-tab-agent")
     ck tabs.len == 1
     ck tabs[0].attr("data-ct-tab-agent") == "aslCompleted"
+    # Its indicator is the progress pie: one, in the ended role, on the
+    # tab's own fill, its words the state and the milestones; the tab's
+    # words carry no `n/m`.
+    let pies = tabs[0].nodesWith("data-ah-pie")
+    ck pies.len == 1 and pies[0].attr("data-ah-pie") == "ended" and
+       pies[0].attr("data-ah-pie-ground") ==
+         sessionTabGround(tabs[0].attr("data-ct-tab-active") == "true") and
+       pies[0].attr("aria-label").startsWith("completed, ")
+    ck not tabs[0].attr("data-ct-tab-label").contains("/")
     let control = plan.nodesWith("data-ct-agent-control")
     ck control.len == 1 and control[0].attr("data-ct-agent-control") == "Send"
     let pane = plan.nodesWith("data-ct-agent")
@@ -349,7 +363,7 @@ suite "PLAT-54: Agent Activity in the GPUI window":
        received.endsWith("\n- " & evidenceDir & "\n\nsummarize the change")
     ck sent.attachments.len == 0
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $CHECKS
     check CHECKS == ExpectedAssertions
 

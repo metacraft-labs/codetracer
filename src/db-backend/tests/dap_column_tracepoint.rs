@@ -234,7 +234,8 @@ fn column_tracepoint_emits_log_and_does_not_stop() {
         std::fs::create_dir_all(&trace_dir).expect("create trace dir");
     }
     let (reader, recorded_path) = build_trace(&trace_dir);
-    let mut handler = Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
+    let mut handler =
+        Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
     handler.step_id = StepId(0);
 
     let body = invoke_set_breakpoints(
@@ -303,7 +304,8 @@ fn column_tracepoint_skips_same_line_other_columns() {
         std::fs::create_dir_all(&trace_dir).expect("create trace dir");
     }
     let (reader, recorded_path) = build_trace(&trace_dir);
-    let mut handler = Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
+    let mut handler =
+        Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
     handler.step_id = StepId(0);
 
     // Tracepoint at the THIRD statement on line 1 (column 28).  A
@@ -349,7 +351,8 @@ fn line_only_tracepoint_fires_on_every_column_on_that_line() {
         std::fs::create_dir_all(&trace_dir).expect("create trace dir");
     }
     let (reader, recorded_path) = build_trace(&trace_dir);
-    let mut handler = Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
+    let mut handler =
+        Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
     handler.step_id = StepId(0);
 
     let body = invoke_set_breakpoints(

@@ -92,8 +92,10 @@
 import std/[json, math, options, strutils]
 from std/unicode import runeLen
 
-import headless_app/layout_interaction
-import headless_app/layout_model
+import ct_docking_layout/layout_interaction
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
+import headless_app/layout_gesture_ops   # the gesture verbs (Layout-Gestures §5.2)
 
 # PLAT-45: `ProductMode`, for the mode whose default `resize` and
 # `resetToProfile` return to.
@@ -107,15 +109,20 @@ import ./profile
 import ./project
 import ./tab_strip
 import ./cells
+import ./drop_overlay_leaf
 
-export layout_interaction, layout_model
-export profile, project, tab_strip
+export layout_interaction, layout_model, codetracer_panes
+export profile, project, tab_strip, drop_overlay_leaf
 export mouse, motions
 
 type
   DockStripSlot* = object
     ## One auto-hidden pane's tab within its edge strip.
     pane*: PaneKind
+      ## Meaningful only when `contributed` is empty.
+    contributed*: string
+      ## A docked CONTRIBUTED pane's id, or `""`. Its label is drawn like any
+      ## other; a press on it is not a built-in pane's (`onMouse` skips it).
     title*: string
     order*: int
     area*: CellArea
@@ -152,15 +159,22 @@ type
       ## Every VISIBLE pane and its node path, resolved once. A pane that is
       ## docked or on the hidden side of a stack is absent, exactly as it is
       ## absent from `projection.regions`.
+    contributedPaths*: seq[(string, string)]
+      ## The same for every visible CONTRIBUTED pane (`projection.contributed`).
     openDock*: CellArea
       ## PLAT-49 part B (finding 9): where the docked pane shown OPEN
       ## (`DockedPane.open`, the desktop's clicked strip tab) is painted — a
       ## band against its edge that the TREE GIVES UP (`inner` excludes it),
       ## so it is part of the tiled screen, not an overlay. Zero when none.
     openDockPane*: PaneKind
+    openDockContributed*: string
+      ## The docked pane shown open is an extension's (`openDockPane` is then
+      ## meaningless): the shell paints it from its plugin's pushed tree.
     openDockTitle*: string
     revealing*: bool
     revealPane*: PaneKind
+    revealContributed*: string
+      ## The revealed docked pane is an extension's.
     reveal*: CellArea
       ## Where a revealed dock overlay is painted, or a zero rectangle. An
       ## OVERLAY: it is deliberately not one of the projection's rectangles,
@@ -226,6 +240,9 @@ type
       ## "asserted on the resulting layout, not on the screen alone".
     problem*: Option[LayoutProblem]
       ## Set for `lasRefused`, so a caller can say WHY by kind.
+    labelPress*: Option[PaneKind]
+      ## A click on this docked pane's label, left to the caller to route
+      ## (`LayoutBinding.routeLabelClicks`): nothing was dispatched.
 
   LayoutBinding* = ref object
     ## The terminal's layout state: the committed layout with its undo log, the
@@ -236,6 +253,10 @@ type
     ## every gesture mutates it; everything it ANSWERS is a value.
     history*: LayoutHistory
     interaction*: Interaction
+    routeLabelClicks*: bool
+      ## Whether a click on a docked pane's label is answered as a
+      ## `labelPress` for the front-end to route through its keymap (the
+      ## terminal does) rather than docked open or closed here.
     profile*: LayoutProfile
     product*: ProductMode
       ## WHICH MODE'S DEFAULT this binding re-flows to on a resize and resets
@@ -248,6 +269,16 @@ type
       ## (`adoptModeArrangement`), so the binding always holds the CURRENT
       ## mode's arrangement — the one drawn and the one hit-tested.
     focus*: PaneKind
+    closedContributed*: seq[string]
+      ## The contributed panes the user closed (`:close-pane`): not placed
+      ## again for the rest of the session (`placeContributedPane`).
+    focusContributed*: string
+      ## The CONTRIBUTED pane that has the focus, or `""` when `focus` (a
+      ## built-in pane) has it. A second field rather than a widened `focus`
+      ## for every reader that knows only `PaneKind`: they keep reading the
+      ## last built-in pane, and the verbs and gestures below read
+      ## `focusRef`, which names whichever pane is really focused. Every
+      ## gesture here that focuses a built-in pane clears it.
     userModified*: bool
       ## Set by the first command that applies. See the module header on the
       ## responsive-profile decision this implements.
@@ -266,10 +297,16 @@ type
       ## by the application with every frame it builds, so the bottom
       ## labels' hit-test is where the frame drew them.
     pendingPick*: Option[PaneKind]
+    pendingPickRef*: Option[PaneRef]
+      ## The pane a press marked, in EITHER namespace — what the drag starts
+      ## from. `pendingPick` stays the built-in half, for its readers.
       ## PLAT-49: the pane a press on its tab (a lone pane's strip, a dock
       ## label) WOULD pick up. A press alone picks nothing up: the drag
       ## begins only when the pointer has moved `DragThresholdCells` from the
       ## press (`dragThresholdPassed`); a release before that is a click.
+    tabStripWheel*: bool
+      ## `tab-strip-wheel` (Layout-Gestures §5.5, D10): the wheel over a tab
+      ## strip steps its tabs. Off by default, as VS Code's setting is.
     liveResize*: bool
       ## PLAT-51 deliverable 11 (Layout-ViewModel §4.3a): a divider drag
       ## REFLOWS the panes at every pointer position (`presentedLayout`), the
@@ -427,18 +464,22 @@ proc revealAreaFor(inner: CellArea; edge: LayoutEdge): CellArea =
              width: inner.width, height: h)
 
 const
-  DockedOpenSharePercent* = 21
+  DockedOpenSharePercent* = DefaultDockOpenSharePercent
+    ## The DEFAULT share only: a docked pane's own size is the model's
+    ## (`DockedPane.openSharePercent`), and the band is cut from that.
     ## PLAT-49 part B: how much of the arrangement's extent a docked pane
     ## shown OPEN takes on its axis — the desktop's, measured: its docked
     ## bottom panel is 280 px of a 1334 px layout (21%,
     ## `plat49-panes-capture.spec.ts`; `auto_hide.styl`'s default height).
 
-proc openDockAreaFor(inner: CellArea; edge: LayoutEdge): CellArea =
-  ## The band a docked pane shown open takes against its edge.
+proc openDockAreaFor(inner: CellArea; edge: LayoutEdge;
+                     sharePercent: int): CellArea =
+  ## The band a docked pane shown open takes against its edge: the model's
+  ## share of that axis (`DockedPane.openSharePercent`).
   if inner.isEmptyArea:
     return CellArea()
-  let h = max(2, inner.height * DockedOpenSharePercent div 100)
-  let w = max(2, inner.width * DockedOpenSharePercent div 100)
+  let h = max(2, inner.height * sharePercent div 100)
+  let w = max(2, inner.width * sharePercent div 100)
   case edge
   of leLeft: CellArea(col: inner.col, row: inner.row, width: w,
                       height: inner.height)
@@ -491,11 +532,13 @@ proc geometryOf*(layout: Layout; body: CellArea;
     var strip = DockStrip(edge: edge, area: area, slots: @[])
     var titles: seq[string] = @[]
     for d in docked:
-      titles.add(if d.title.len > 0: d.title else: terminalPaneName(d.pane))
+      titles.add(if d.title.len > 0: d.title
+                 elif d.isContributed: contributedTabName(d.contributedPane)
+                 else: terminalPaneName(d.pane))
     let areas = slotAreas(area, edge, titles)
     for i, d in docked:
       strip.slots.add DockStripSlot(
-        pane: d.pane, title: titles[i],
+        pane: d.pane, contributed: d.contributedPane, title: titles[i],
         order: d.order,
         area: (if i < areas.len: areas[i] else: CellArea()))
     if edge == leBottom:
@@ -516,14 +559,18 @@ proc geometryOf*(layout: Layout; body: CellArea;
   # projected into what is left — tiled, never over it.
   let opened = layout.openDocked
   if opened.isSome:
-    let band = openDockAreaFor(result.inner, opened.get.edge)
+    let band = openDockAreaFor(result.inner, opened.get.edge,
+                               opened.get.openSharePercent)
     if not band.isEmptyArea and
        (if opened.get.edge in {leTop, leBottom}: band.height < result.inner.height
         else: band.width < result.inner.width):
       result.openDock = band
       result.openDockPane = opened.get.pane
+      result.openDockContributed = opened.get.contributedPane
       result.openDockTitle =
         if opened.get.title.len > 0: opened.get.title
+        elif opened.get.isContributed:
+          contributedTabName(opened.get.contributedPane)
         else: terminalPaneName(opened.get.pane)
       case opened.get.edge
       of leLeft:
@@ -541,9 +588,14 @@ proc geometryOf*(layout: Layout; body: CellArea;
     let p = panePath(layout, region.pane)
     if p.isSome:
       result.paths.add (region.pane, p.get)
+  for region in result.projection.contributed:
+    let p = panePath(layout, contributedRef(region.id))
+    if p.isSome:
+      result.contributedPaths.add (region.id, p.get)
   if interaction.kind == ikRevealingDock:
     result.revealing = true
-    result.revealPane = interaction.pane
+    result.revealPane = builtinOf(interaction.pane)
+    result.revealContributed = contributedOf(interaction.pane)
     result.reveal = revealAreaFor(result.inner, interaction.edge)
 
 proc pathOfPane*(geom: LayoutGeometry; pane: PaneKind): Option[string] =
@@ -557,11 +609,24 @@ proc regionOfPane*(geom: LayoutGeometry; pane: PaneKind): CellArea =
   geom.projection.regionFor(pane)
 
 proc regionIndexAt*(geom: LayoutGeometry; row, col: int): int =
-  ## Which projected region owns the cell, or -1.
+  ## Which projected BUILT-IN region owns the cell, or -1.
   for i, r in geom.projection.regions:
     if r.area.contains(row, col):
       return i
   -1
+
+proc contributedIndexAt*(geom: LayoutGeometry; row, col: int): int =
+  ## Which projected CONTRIBUTED region owns the cell, or -1.
+  for i, r in geom.projection.contributed:
+    if r.area.contains(row, col):
+      return i
+  -1
+
+proc pathOfContributed*(geom: LayoutGeometry; id: string): Option[string] =
+  for entry in geom.contributedPaths:
+    if entry[0] == id:
+      return some(entry[1])
+  none(string)
 
 proc stripIndexAt*(geom: LayoutGeometry; row, col: int): int =
   for i, s in geom.strips:
@@ -589,11 +654,16 @@ proc boundsOfPath*(geom: LayoutGeometry; path: string): CellArea =
   ## trusting this paragraph.
   var found = false
   var top, leftC, bottomC, rightC: int
+  var all: seq[(string, CellArea)] = @[]
   for i, entry in geom.paths:
-    let p = entry[1]
+    all.add (entry[1], geom.projection.regions[i].area)
+  for entry in geom.contributedPaths:
+    all.add (entry[1], geom.projection.regionForContributed(entry[0]))
+  for entry in all:
+    let p = entry[0]
     if not (path.len == 0 or p == path or p.startsWith(path & "/")):
       continue
-    let a = geom.projection.regions[i].area
+    let a = entry[1]
     if a.isEmptyArea:
       continue
     if not found:
@@ -648,8 +718,9 @@ proc tabStripOf*(geom: LayoutGeometry; stackPath: string): TabStripGeometry =
     if entry[1] == stackPath:
       let r = geom.projection.regions[i]
       if r.activeTab < 0 and r.area.row == bounds.row:
+        let loneTitle = if r.title.len > 0: r.title else: terminalPaneName(r.pane)
         return TabStripGeometry(
-          found: true, tabs: @[terminalPaneName(r.pane)], active: 0,
+          found: true, tabs: @[loneTitle], active: 0,
           area: CellArea(col: bounds.col, row: bounds.row,
                          width: bounds.width, height: 1))
 
@@ -715,7 +786,8 @@ type
     paths*: seq[string]
       ## Per stack, its path in the layout the frame drew.
     regions*: seq[int]
-      ## Per stack, its projection region.
+      ## Per stack, its projection region: an index into `regions`, or —
+      ## past their end — into `contributed` (offset by `regions.len`).
     cellW*, cellH*: float
     placeholderCells*: int
       ## The tab-drop placeholder's width in cells (`placeholderCellsFor`).
@@ -772,19 +844,41 @@ proc goldenHitOf*(layout: Layout; geom: LayoutGeometry;
     rootIsStack: not layout.tree.isNil and
                  layout.tree.kind in {lnStack, lnPane},
     placeholderPx: float(result.placeholderCells + TabGapCells) * cw)
+  proc under(p, path: string): bool =
+    let child =
+      if path.len == 0: p.len > 0 and '/' notin p
+      else: p.startsWith(path & "/") and p.count('/') == path.count('/') + 1
+    p == path or child
   for path in goldenStackPaths(layout):
+    # THE STACK'S VISIBLE PANE, IN EITHER NAMESPACE: an extension's pane is a
+    # GoldenLayout stack like any other — something can be dropped beside it
+    # and into its strip — so its region is measured from `contributed`.
     var idx = -1
+    var region: PaneRegion
+    var loneLabel = 0
     for entry in geom.paths:
-      let child =
-        if path.len == 0: entry[1].len > 0 and '/' notin entry[1]
-        else: entry[1].startsWith(path & "/") and
-              entry[1].count('/') == path.count('/') + 1
-      if entry[1] == path or child:
+      if under(entry[1], path):
         idx = geom.regionIndexOfPane(entry[0])
+        if idx >= 0:
+          region = geom.projection.regions[idx]
+          loneLabel =
+            if region.title.len > 0: textCells(" " & region.title & " ")
+            else: loneLabelCells(region.pane)
         break
     if idx < 0:
+      for entry in geom.contributedPaths:
+        if under(entry[1], path):
+          for i, c in geom.projection.contributed:
+            if c.id == entry[0]:
+              idx = geom.projection.regions.len + i
+              region = PaneRegion(title: c.title, area: c.area, tabs: c.tabs,
+                                  activeTab: c.activeTab)
+              loneLabel = textCells(" " & (if c.title.len > 0: c.title
+                                           else: contributedTabName(c.id)) &
+                                    " ")
+          break
+    if idx < 0:
       continue
-    let region = geom.projection.regions[idx]
     let box = geom.boxOfRegion(region.area)
     if box.isEmptyArea:
       continue
@@ -802,8 +896,7 @@ proc goldenHitOf*(layout: Layout; geom: LayoutGeometry;
                                   width: span.width, height: 1), cw, ch)
     else:
       st.tabs.add pxOf(CellArea(col: box.col, row: box.row,
-                                width: min(box.width,
-                                           loneLabelCells(region.pane)),
+                                width: min(box.width, loneLabel),
                                 height: 1), cw, ch)
     result.geom.stacks.add st
     result.paths.add path
@@ -965,23 +1058,8 @@ proc halfOf(area: CellArea; side: LayoutEdge): CellArea =
   ## The half of `area` on `side` — what a split's new pane would take. The
   ## odd cell of an odd extent goes to the side named (a 9-column pane's left
   ## half is 5 wide), so a one-cell pane still shows a one-cell half.
-  if area.isEmptyArea:
-    return CellArea()
-  case side
-  of leLeft:
-    CellArea(col: area.col, row: area.row, width: (area.width + 1) div 2,
-             height: area.height)
-  of leRight:
-    let w = (area.width + 1) div 2
-    CellArea(col: area.col + area.width - w, row: area.row, width: w,
-             height: area.height)
-  of leTop:
-    CellArea(col: area.col, row: area.row, width: area.width,
-             height: (area.height + 1) div 2)
-  of leBottom:
-    let h = (area.height + 1) div 2
-    CellArea(col: area.col, row: area.row + area.height - h,
-             width: area.width, height: h)
+  ## Delegated to the pure relocation-free HCR leaf `computeDropOverlayRect`.
+  computeDropOverlayRect(area, side)
 
 proc dropIndicationCells*(geom: LayoutGeometry; ind: DropIndication;
                           placeholderCells = 0):
@@ -1015,25 +1093,33 @@ proc dropIndicationCells*(geom: LayoutGeometry; ind: DropIndication;
     if not strip.found:
       (tint: CellArea(), caret: CellArea())
     else:
-      # PLAT-51: with GoldenLayout's placeholder open in the strip, the caret
-      # IS the placeholder — the gap the tabs moved apart for, where the tab
-      # would land.
+      # Render the tab-bar drop indicator directly at the exact insertion slot
+      # where the dragged tab will land (inside the opened placeholder gap or
+      # immediately after the last tab) instead of tinting the whole strip.
       let spans = tabSpans(strip.tabs, strip.active)
       let at =
-        if placeholderCells > 0 and spans.len > 0 and ind.slot >= spans.len:
+        if spans.len == 0: 0
+        elif ind.slot >= spans.len:
           spans[^1].startCol + spans[^1].width + TabGapCells
-        else: tabSlotCaret(strip.tabs, strip.active, ind.slot)
+        else:
+          tabSlotCaret(strip.tabs, strip.active, ind.slot)
       let col = strip.area.col + min(at, max(0, strip.area.width - 1))
-      (tint: strip.area,
-       caret: CellArea(col: col, row: strip.area.row,
-                       width: max(1, min(placeholderCells,
-                                         strip.area.col + strip.area.width -
-                                           col)),
-                       height: 1))
+      let avail = max(1, strip.area.col + strip.area.width - col)
+      let slotW =
+        if placeholderCells > 0: max(1, min(placeholderCells, avail))
+        else: max(1, min(3, avail))
+      let slotArea = CellArea(col: col, row: strip.area.row,
+                              width: slotW, height: 1)
+      (tint: slotArea, caret: slotArea)
 
 proc ghostLabelFor*(source: PaneKind): string =
   ## The dragged pane's name as the ghost shows it, padded like a tab.
   " " & terminalPaneName(source) & " "
+
+proc ghostLabelFor*(source: PaneRef): string =
+  ## The same for a pane in either namespace: an extension's by its surface.
+  if source.isContributed: " " & contributedTabName(source.id) & " "
+  else: ghostLabelFor(source.builtin)
 
 # ---------------------------------------------------------------------------
 # §5 obligation 3: drawing the transient state
@@ -1045,7 +1131,7 @@ proc stripLabel(strip: DockStrip): string =
     parts.add s.title
   parts.join(" ")
 
-proc ghostAreaFor(geom: LayoutGeometry; source: PaneKind;
+proc ghostAreaFor(geom: LayoutGeometry; source: PaneRef;
                   origin: DragOrigin): CellArea =
   ## Where the dragged pane currently is — its own rectangle, its tab's cells,
   ## or its collapsed slot in a dock strip.
@@ -1055,7 +1141,9 @@ proc ghostAreaFor(geom: LayoutGeometry; source: PaneKind;
       if s.edge != origin.dockEdge:
         continue
       for slot in s.slots:
-        if slot.pane == source:
+        let r = if slot.contributed.len > 0: contributedRef(slot.contributed)
+                else: builtinRef(slot.pane)
+        if sameSlot(r, source):
           return slot.area
     CellArea()
   of doStack:
@@ -1149,7 +1237,7 @@ proc decorationsFor*(layout: Layout; geom: LayoutGeometry;
     if not cells.caret.isEmptyArea:
       result.add LayoutDecoration(kind: ldDropCaret, area: cells.caret,
                                   label: "slot " & $indication.slot)
-    let label = ghostLabelFor(interaction.source)
+    let label = ghostLabelFor(interaction.sourceRef)
     if pointerRow >= 0 and pointerCol >= 0:
       # GoldenLayout's drag proxy: beside the pointer, not under it, so the
       # cell being pointed at stays visible.
@@ -1160,10 +1248,10 @@ proc decorationsFor*(layout: Layout; geom: LayoutGeometry;
                                                  width: w, height: 1),
                                   label: label)
     else:
-      let ghost = ghostAreaFor(geom, interaction.source, interaction.origin)
+      let ghost = ghostAreaFor(geom, interaction.sourceRef, interaction.origin)
       if not ghost.isEmptyArea:
         result.add LayoutDecoration(kind: ldDragGhost, area: ghost,
-                                    label: $interaction.source)
+                                    label: $interaction.sourceRef)
   of ikResizingSplit:
     let guide = resizeGuideFor(layout, geom, interaction, policy)
     if not guide.isEmptyArea:
@@ -1172,7 +1260,7 @@ proc decorationsFor*(layout: Layout; geom: LayoutGeometry;
   of ikRevealingDock:
     if not geom.reveal.isEmptyArea:
       result.add LayoutDecoration(kind: ldRevealOverlay, area: geom.reveal,
-                                  label: $interaction.pane)
+                                  label: $interaction.revealRef)
 
 proc glyphFor*(kind: LayoutDecorationKind): string =
   case kind
@@ -1259,6 +1347,19 @@ proc layout*(b: LayoutBinding): Layout =
   ## that could disagree with the undo log.
   b.history.value
 
+proc focusRef*(b: LayoutBinding): PaneRef =
+  ## The pane that really has the focus, in its own namespace.
+  if b.focusContributed.len > 0: contributedRef(b.focusContributed)
+  else: builtinRef(b.focus)
+
+proc focusOn*(b: LayoutBinding; r: PaneRef) =
+  ## Give the focus to the pane `r` names.
+  if r.isContributed:
+    b.focusContributed = r.id
+  else:
+    b.focus = r.builtin
+    b.focusContributed = ""
+
 proc newLayoutBinding*(layout: Layout; profile: LayoutProfile;
                        focus = paneEditor;
                        product = pmDebug): LayoutBinding =
@@ -1344,9 +1445,34 @@ proc redoLayout*(b: LayoutBinding): LayoutAction =
     action(lasApplied, "layout redone")
   else: action(lasNoOp, "nothing to redo")
 
-proc beginDrag*(b: LayoutBinding; pane: PaneKind): LayoutAction =
-  ## Pick a pane up. Refused — reported, not silent — when it is in neither the
-  ## tree nor `docked`.
+proc describeDropTarget(target: DropTarget): string =
+  ## Clean user-facing statusbar copy during drag-and-drop (zero internal AST
+  ## strings like `would splitAfter(...) @strip(...)`).
+  case target.kind
+  of dtSplitBefore:
+    if target.axis == saRow:
+      "Docking: drop to split left · Esc to cancel"
+    else:
+      "Docking: drop to split top · Esc to cancel"
+  of dtSplitAfter:
+    if target.axis == saRow:
+      "Docking: drop to split right · Esc to cancel"
+    else:
+      "Docking: drop to split bottom · Esc to cancel"
+  of dtIntoStack:
+    if target.region.kind == drTabSlot:
+      "Docking: drop to insert into tab bar · Esc to cancel"
+    else:
+      "Docking: drop on center to stack · Esc to cancel"
+  of dtSplitRoot:
+    "Docking: drop on window edge to split · Esc to cancel"
+  of dtDockEdge:
+    "Docking: drop on edge to auto-hide · Esc to cancel"
+
+proc beginDrag*(b: LayoutBinding; pane: PaneRef): LayoutAction =
+  ## Pick a pane up — a built-in pane or an extension's, through the same
+  ## machine. Refused — reported, not silent — when it is in neither the tree
+  ## nor `docked`.
   let started = beginDragTab(b.layout, pane)
   if started.isNone:
     return action(lasNoGesture, $pane & " is neither placed nor docked")
@@ -1357,7 +1483,10 @@ proc beginDrag*(b: LayoutBinding; pane: PaneKind): LayoutAction =
   b.glState = GlDragState(placeholderStack: -1, placeholderIndex: -1,
                           lastValid: -1)
   b.glPaths = @[]
-  action(lasPending, "dragging " & $pane)
+  action(lasPending, "Docking: drop on edge to split, or center to stack · Esc to cancel")
+
+proc beginDrag*(b: LayoutBinding; pane: PaneKind): LayoutAction =
+  b.beginDrag(builtinRef(pane))
 
 proc hoverAtPx*(b: LayoutBinding; geom: LayoutGeometry;
                 px, py: float): LayoutAction =
@@ -1386,10 +1515,10 @@ proc hoverAtPx*(b: LayoutBinding; geom: LayoutGeometry;
   b.interaction = b.interaction.hoverGolden(b.layout, shown,
                                             goldenDropOf(d, hit.paths))
   if not d.found:
-    return action(lasPending, "over nothing droppable")
+    return action(lasPending, "Docking: drop on edge to split, or center to stack · Esc to cancel")
   if b.interaction.hover.isNone:
-    return action(lasPending, "no drop target here")
-  action(lasPending, "would " & $b.interaction.hover.get)
+    return action(lasPending, "Docking: move over a pane edge or tab bar · Esc to cancel")
+  action(lasPending, describeDropTarget(b.interaction.hover.get))
 
 proc pixelOf*(event: MouseEvent): (float, float) =
   ## Where a report points, in pixels: its own pixel under SGR-pixel mode
@@ -1422,8 +1551,12 @@ proc dropDrag*(b: LayoutBinding): LayoutAction =
   b.dragLayout = Layout()
   b.glPaths = @[]
   if cmd.isNone:
-    return action(lasNoOp, "the drop changed nothing")
-  b.dispatch(cmd.get)
+    return action(lasNoOp, "Docking unchanged")
+  result = b.dispatch(cmd.get)
+  if result.status == lasApplied:
+    result.message = "Pane docked"
+  elif result.status == lasNoOp:
+    result.message = "Docking unchanged"
 
 proc cancelGesture*(b: LayoutBinding): LayoutAction =
   ## Abandon whatever is in flight. `cancel` takes no layout, so this cannot
@@ -1437,14 +1570,17 @@ proc cancelGesture*(b: LayoutBinding): LayoutAction =
   b.glPaths = @[]
   action(lasCancelled, "gesture cancelled")
 
-proc beginRevealDock*(b: LayoutBinding; pane: PaneKind): LayoutAction =
+proc beginRevealDock*(b: LayoutBinding; pane: PaneRef): LayoutAction =
   let revealed = beginReveal(b.layout, pane)
   if revealed.isNone:
     return action(lasNoGesture, $pane & " is not docked")
   b.interaction = revealed.get
   action(lasPending, "revealing " & $pane)
 
-proc toggleDockOpen*(b: LayoutBinding; pane: PaneKind): LayoutAction =
+proc beginRevealDock*(b: LayoutBinding; pane: PaneKind): LayoutAction =
+  b.beginRevealDock(builtinRef(pane))
+
+proc toggleDockOpen*(b: LayoutBinding; pane: PaneRef): LayoutAction =
   ## PLAT-49 part B (finding 9, the user's direction): A CLICK ON A DOCKED
   ## PANE'S LABEL DOCKS IT OPEN — inline at its edge, taking space from the
   ## arrangement, no longer an overlay (`cmdOpenDocked`, the desktop's
@@ -1461,11 +1597,53 @@ proc toggleDockOpen*(b: LayoutBinding; pane: PaneKind): LayoutAction =
   else:
     b.dispatch(cmdOpenDocked(pane))
 
+proc toggleDockOpen*(b: LayoutBinding; pane: PaneKind): LayoutAction =
+  b.toggleDockOpen(builtinRef(pane))
+
+proc labelClicked(b: LayoutBinding; pane: PaneRef): LayoutAction =
+  ## A click on a docked pane's label: docked open or closed here, or — when
+  ## the front-end routes the press (`routeLabelClicks`) — handed back to it.
+  ## An extension's label is docked open or closed HERE in either case: the
+  ## front-end's route is keyed by `PaneKind` (`labelPress`), and the gesture
+  ## is the same one.
+  if pane.isContributed:
+    return b.toggleDockOpen(pane)
+  let pane = pane.builtin
+  if b.routeLabelClicks:
+    if b.interaction.kind == ikRevealingDock:
+      b.interaction = b.interaction.cancel()
+    result = action(lasNoGesture, "pressed the " & $pane & " label")
+    result.labelPress = some(pane)
+  else:
+    result = b.toggleDockOpen(pane)
+
 proc focusedIndexIn(geom: LayoutGeometry; pane: PaneKind): int =
   for i, r in geom.projection.regions:
     if r.pane == pane:
       return i
   -1
+
+proc visibleRefs(geom: LayoutGeometry): seq[(PaneRef, CellArea)] =
+  ## Every visible pane of both namespaces with its cells, built-in ones
+  ## first (projection order), so directional choices see the whole screen.
+  for r in geom.projection.regions:
+    result.add (builtinRef(r.pane), r.area)
+  for r in geom.projection.contributed:
+    result.add (contributedRef(r.id), r.area)
+
+proc refInDirection*(geom: LayoutGeometry; fromRef: PaneRef;
+                     dir: FocusDirection): (bool, PaneRef) =
+  ## `motions.paneInDirection` over both namespaces: the same geometric rule,
+  ## applied to the built-in AND the contributed regions, so `:focus right`
+  ## and `:move-pane right` reach an extension's pane and leave one.
+  let all = geom.visibleRefs
+  var areas: seq[CellArea] = @[]
+  var at = -1
+  for i, e in all:
+    areas.add e[1]
+    if sameSlot(e[0], fromRef): at = i
+  let found = areaInDirection(areas, at, dir)
+  if found < 0: (false, fromRef) else: (true, all[found][0])
 
 proc moveFocus*(b: LayoutBinding; geom: LayoutGeometry;
                 dir: FocusDirection): LayoutAction =
@@ -1474,11 +1652,10 @@ proc moveFocus*(b: LayoutBinding; geom: LayoutGeometry;
   ## Through `motions.paneInDirection` — the SAME geometric rule the focus
   ## chain uses — so the pane `Ctrl+w l` focuses and the pane `:move-pane
   ## right` splits against are the same pane on the same screen.
-  let (found, pane) = paneInDirection(
-    geom.projection.regions, focusedIndexIn(geom, b.focus), dir)
+  let (found, pane) = geom.refInDirection(b.focusRef, dir)
   if not found:
     return action(lasNoGesture, "no pane to the " & $dir)
-  b.focus = pane
+  b.focusOn(pane)
   action(lasPending, "focus " & $pane)
 
 # ---------------------------------------------------------------------------
@@ -1508,9 +1685,59 @@ proc tabAtCell(b: LayoutBinding; geom: LayoutGeometry;
   if stackPath.isNone:
     return none(PaneKind)
   let info = nodeInfoAtPath(b.layout.tree, childPathOf(stackPath.get, at))
-  if info.isNone or info.get.kind != lnPane:
+  if info.isNone or info.get.kind != lnPane or
+     info.get.contributedPane.len > 0:
+    # A CONTRIBUTED tab is not a `PaneKind`: `contributedTabAtCell` answers
+    # for it, and reading `info.pane` here would name `paneEditor`.
     return none(PaneKind)
   some(info.get.pane)
+
+proc stackTabAt(b: LayoutBinding; area: CellArea; tabs: seq[string];
+                activeTab: int; path: Option[string]; row, col: int):
+    Option[PaneRef] =
+  if activeTab < 0 or tabs.len == 0 or row != area.row or path.isNone:
+    return none(PaneRef)
+  let at = tabSpanAt(tabs, activeTab, col - area.col)
+  let stackPath = parentPath(path.get)
+  if at < 0 or stackPath.isNone:
+    return none(PaneRef)
+  let info = nodeInfoAtPath(b.layout.tree, childPathOf(stackPath.get, at))
+  if info.isNone or info.get.kind != lnPane:
+    return none(PaneRef)
+  some(info.get.paneRef)
+
+proc contributedTabAtCell*(b: LayoutBinding; geom: LayoutGeometry;
+                           row, col: int): Option[string] =
+  ## The CONTRIBUTED pane whose tab is under the cell — a tab of a stack
+  ## shown by a built-in or by a contributed region — or `none`.
+  let idx = geom.regionIndexAt(row, col)
+  if idx >= 0:
+    let r = geom.projection.regions[idx]
+    let hit = b.stackTabAt(r.area, r.tabs, r.activeTab, geom.pathOfPane(r.pane),
+                           row, col)
+    if hit.isSome and hit.get.isContributed: return some(hit.get.id)
+    return none(string)
+  let c = geom.contributedIndexAt(row, col)
+  if c < 0:
+    return none(string)
+  let r = geom.projection.contributed[c]
+  let hit = b.stackTabAt(r.area, r.tabs, r.activeTab,
+                         geom.pathOfContributed(r.id), row, col)
+  if hit.isSome and hit.get.isContributed: return some(hit.get.id)
+  none(string)
+
+proc builtinTabInContributedAt(b: LayoutBinding; geom: LayoutGeometry;
+                               row, col: int): Option[PaneKind] =
+  ## A BUILT-IN tab drawn on a contributed region's strip (the stack's
+  ## active tab is an extension's pane).
+  let c = geom.contributedIndexAt(row, col)
+  if c < 0:
+    return none(PaneKind)
+  let r = geom.projection.contributed[c]
+  let hit = b.stackTabAt(r.area, r.tabs, r.activeTab,
+                         geom.pathOfContributed(r.id), row, col)
+  if hit.isSome and not hit.get.isContributed: return some(hit.get.builtin)
+  none(PaneKind)
 
 proc onStripLabel(b: LayoutBinding; geom: LayoutGeometry; idx, col: int): bool =
   ## PLAT-50: whether `col` of a LONE pane's strip row (region `idx`) is on
@@ -1627,6 +1854,48 @@ proc dividerFraction(b: LayoutBinding; geom: LayoutGeometry; node: string;
        else:
          float(row - bounds.row + 1) / float(bounds.height))
 
+type
+  DividerAxis* = enum
+    ## Which way the divider under a cell is dragged.
+    daNone, daAcrossColumns, daAcrossRows
+
+proc dividerAxisAt*(b: LayoutBinding; geom: LayoutGeometry;
+                    row, col: int): DividerAxis =
+  ## Pointer-Affordances §3.2: the divider a press here would hold, if any.
+  let divider = b.dividerAt(geom, row, col)
+  if divider.isNone:
+    return daNone
+  let container = nodeInfoAtPath(b.layout.tree, divider.get[0])
+  if container.isSome and container.get.kind == lnColumn: daAcrossRows
+  else: daAcrossColumns
+
+proc equalizeAtDivider*(b: LayoutBinding; geom: LayoutGeometry;
+                        row, col: int): LayoutAction =
+  ## Layout-Gestures §5.5: a double-click on a divider equalizes THAT
+  ## container, one level (the core's `equalizeContainerCommand`, which the
+  ## GPUI window's double-click uses too).
+  let divider = b.dividerAt(geom, row, col)
+  if divider.isNone:
+    return action(lasNoGesture, "no divider here")
+  let c = equalizeContainerCommand(b.layout, divider.get[0])
+  if c.isNone:
+    return action(lasNoGesture, "no pane under the divider")
+  b.dispatch(c.get)
+
+proc tabUnder*(b: LayoutBinding; geom: LayoutGeometry; row, col: int): bool =
+  ## Whether a press here lands on a tab of a strip.
+  b.tabAtCell(geom, row, col).isSome
+
+proc resizingAcrossRows*(b: LayoutBinding): bool =
+  ## The divider held in flight is dragged up and down.
+  if b.interaction.kind != ikResizingSplit:
+    return false
+  let parent = parentPath(b.interaction.node)
+  if parent.isNone:
+    return false
+  let container = nodeInfoAtPath(b.layout.tree, parent.get)
+  container.isSome and container.get.kind == lnColumn
+
 proc previewDivider(b: LayoutBinding; geom: LayoutGeometry;
                     row, col: int): LayoutAction =
   ## PLAT-47: a divider drag's LIVE preview — the pointer moved with the
@@ -1660,12 +1929,20 @@ proc dragThresholdPassed*(b: LayoutBinding; row, col: int): bool =
     (abs(col - b.pressCol) >= DragThresholdCols or
      abs(row - b.pressRow) >= DragThresholdRows)
 
-proc activateClickedTab(b: LayoutBinding; pane: PaneKind): LayoutAction =
+proc activateClickedTab(b: LayoutBinding; pane: PaneRef): LayoutAction =
   ## A completed pointer click focuses its tab even when already active.
   ## Programmatic activation and wheel navigation keep their own focus rules.
   result = b.dispatch(cmdActivateTab(pane))
   if result.status in {lasApplied, lasNoOp}:
-    b.focus = pane
+    b.focusOn(pane)
+
+proc activateClickedTab(b: LayoutBinding; pane: PaneKind): LayoutAction =
+  b.activateClickedTab(builtinRef(pane))
+
+proc markPick(b: LayoutBinding; r: PaneRef) =
+  ## A press MARKS a pane (PLAT-49): the drag starts past the threshold.
+  b.pendingPickRef = some(r)
+  b.pendingPick = if r.isContributed: none(PaneKind) else: some(r.builtin)
 
 proc onMouse*(b: LayoutBinding; geom: LayoutGeometry;
               event: MouseEvent): LayoutAction =
@@ -1728,6 +2005,8 @@ proc onMouse*(b: LayoutBinding; geom: LayoutGeometry;
   of mbWheelUp, mbWheelDown:
     if event.kind != mekPress:
       return action(lasNoGesture, "wheel release ignored")
+    if not b.tabStripWheel:
+      return action(lasNoGesture, "the wheel over a tab strip is off (tab-strip-wheel)")
     let idx = geom.regionIndexAt(event.row, event.col)
     if idx < 0:
       return action(lasNoGesture, "wheel outside the layout")
@@ -1749,7 +2028,7 @@ proc onMouse*(b: LayoutBinding; geom: LayoutGeometry;
                               childPathOf(stackPath.get, next))
     if info.isNone or info.get.kind != lnPane:
       return action(lasNoGesture, "no tab there")
-    b.dispatch(cmdActivateTab(info.get.pane))
+    b.dispatch(cmdActivateTab(info.get.paneRef))
   of mbLeft:
     if event.kind == mekMotion:
       # PLAT-47: THE POINTER MOVED WITH THE BUTTON DOWN (`?1002` motion). A
@@ -1757,11 +2036,12 @@ proc onMouse*(b: LayoutBinding; geom: LayoutGeometry;
       # previews where it would land; nothing else listens to motion.
       # PLAT-49: a marked tab becomes a drag only once the pointer is past
       # the threshold; a held divider previews only from then on.
-      if b.pendingPick.isSome:
+      if b.pendingPickRef.isSome:
         if not b.dragThresholdPassed(event.row, event.col):
           return action(lasNoGesture, "within the drag threshold")
-        let pane = b.pendingPick.get
+        let pane = b.pendingPickRef.get
         b.pendingPick = none(PaneKind)
+        b.pendingPickRef = none(PaneRef)
         let started = b.beginDrag(pane)
         if b.interaction.kind != ikDraggingTab:
           return started
@@ -1785,9 +2065,10 @@ proc onMouse*(b: LayoutBinding; geom: LayoutGeometry;
       b.pointerRow = event.row
       b.pointerCol = event.col
       b.pendingPick = none(PaneKind)
+      b.pendingPickRef = none(PaneRef)
       b.pressWasRevealing = b.interaction.kind == ikRevealingDock
       if b.pressWasRevealing:
-        b.pressRevealedPane = b.interaction.pane
+        b.pressRevealedPane = builtinOf(b.interaction.pane)
       if b.pressWasRevealing:
         # PLAT-48: A REVEALED PANE IS AN OVERLAY. A press inside it belongs to
         # it and moves nothing behind it; a press outside it — anywhere but
@@ -1805,15 +2086,52 @@ proc onMouse*(b: LayoutBinding; geom: LayoutGeometry;
           let hidden = b.interaction.pane
           b.interaction = b.interaction.cancel()
           return action(lasCancelled, "hid " & $hidden)
+      # A CONTRIBUTED PANE'S TAB, OR A PRESS IN ONE'S REGION. Before the
+      # built-in tests below, every one of which reads a `PaneKind` and would
+      # name `paneEditor` for it. A tab — an extension's, or a built-in one on
+      # an extension's strip — is MARKED exactly as a built-in tab is: a
+      # release within the threshold is a click (activate and focus), and
+      # past it the pane is picked up and dragged through the same machine.
+      let ctab = b.contributedTabAtCell(geom, event.row, event.col)
+      if ctab.isSome:
+        b.markPick(contributedRef(ctab.get))
+        return action(lasNoGesture, "pressed the " & ctab.get & " tab")
+      let btab = b.builtinTabInContributedAt(geom, event.row, event.col)
+      if btab.isSome:
+        b.markPick(builtinRef(btab.get))
+        return action(lasNoGesture, "pressed the " & $btab.get & " tab")
+      let cidx = geom.contributedIndexAt(event.row, event.col)
+      if cidx >= 0:
+        let c = geom.projection.contributed[cidx]
+        b.focusOn(contributedRef(c.id))
+        if c.activeTab < 0 and event.row == c.area.row:
+          # A lone extension pane's one tab: its label marks the pane.
+          let name = if c.title.len > 0: c.title else: contributedTabName(c.id)
+          if event.col - c.area.col < textCells(" " & name & " "):
+            b.markPick(contributedRef(c.id))
+            return action(lasNoGesture, "pressed the " & c.id & " tab")
+        return action(lasNoGesture, "focus " & b.focusContributed)
+      if not geom.openDock.isEmptyArea and
+         geom.openDock.contains(event.row, event.col) and
+         geom.openDockContributed.len > 0:
+        # A docked extension pane shown OPEN: a press in it focuses it.
+        b.focusOn(contributedRef(geom.openDockContributed))
+        return action(lasNoGesture, "focus " & b.focusContributed)
       let tab = b.tabAtCell(geom, event.row, event.col)
       if tab.isSome:
-        b.pendingPick = tab
+        b.markPick(builtinRef(tab.get))
         return action(lasNoGesture, "pressed the " & $tab.get & " tab")
       let strip = geom.stripIndexAt(event.row, event.col)
       if strip >= 0:
         let slot = geom.strips[strip].slotAt(event.row, event.col)
+        if slot >= 0 and geom.strips[strip].slots[slot].contributed.len > 0:
+          # A docked extension pane's label, marked as a built-in one's is:
+          # a click docks it open or closed, a drag takes it off the strip.
+          let id = geom.strips[strip].slots[slot].contributed
+          b.markPick(contributedRef(id))
+          return action(lasNoGesture, "pressed the " & id & " label")
         if slot >= 0:
-          b.pendingPick = some(geom.strips[strip].slots[slot].pane)
+          b.markPick(builtinRef(geom.strips[strip].slots[slot].pane))
           return action(lasNoGesture, "pressed the " &
                                       $geom.strips[strip].slots[slot].pane &
                                       " label")
@@ -1822,12 +2140,12 @@ proc onMouse*(b: LayoutBinding; geom: LayoutGeometry;
       if idx < 0:
         return action(lasNoGesture, "press outside the layout")
       let region = geom.projection.regions[idx]
-      b.focus = region.pane
+      b.focusOn(builtinRef(region.pane))
       if region.activeTab < 0 and event.row == region.area.row and
          b.onStripLabel(geom, idx, event.col):
         # A pane not in a stack is marked by its one tab. PLAT-50: on its
         # LABEL — the rest of the strip is the divider above (`dividerAt`).
-        b.pendingPick = some(region.pane)
+        b.markPick(builtinRef(region.pane))
         return action(lasNoGesture, "pressed the " & $region.pane & " tab")
       let divider = b.dividerAt(geom, event.row, event.col)
       if divider.isSome:
@@ -1840,8 +2158,9 @@ proc onMouse*(b: LayoutBinding; geom: LayoutGeometry;
       return action(lasNoGesture, "focus " & $b.focus)
     # Release.
     let past = b.dragThresholdPassed(event.row, event.col)
-    let pending = b.pendingPick
+    let pending = b.pendingPickRef
     b.pendingPick = none(PaneKind)
+    b.pendingPickRef = none(PaneRef)
     b.pressRow = -1
     b.pressCol = -1
     if b.interaction.kind == ikResizingSplit and b.interaction.divider.isSome:
@@ -1859,20 +2178,20 @@ proc onMouse*(b: LayoutBinding; geom: LayoutGeometry;
       else:
         let source = pending.get
         if b.layout.dockedIndex(source) >= 0:
-          return b.toggleDockOpen(source)
+          return b.labelClicked(source)
         return b.activateClickedTab(source)
     if b.interaction.kind != ikDraggingTab:
       # A plain click, or the release of a press that marked nothing: not a
       # drag, and nothing to say about one.
       return action(lasNoGesture, "click")
-    let source = b.interaction.source
+    let source = b.interaction.sourceRef
     if not past:
       # A CLICK. Cancel the drag first, so the click's own command is the only
       # thing that reaches `dispatch` — a drag that also committed would push
       # two entries onto one undo log for one gesture.
       discard b.cancelGesture()
       if b.layout.dockedIndex(source) >= 0:
-        return b.toggleDockOpen(source)
+        return b.labelClicked(source)
       return b.activateClickedTab(source)
     let (px, py) = pixelOf(event)
     discard b.hoverAtPx(geom, px, py)
@@ -1917,12 +2236,31 @@ type
     lvUnpin = "unpin"
       ## PLAT-48. The desktop's UNPIN: a docked pane goes back into the
       ## layout (`lcRestoreDocked`) — the revealed one, or the one named.
+    lvSwap = "swap"
+      ## Layout-Gestures §7.2: `:swap left|right|up|down|next`.
+    lvEqualize = "equalize"
+      ## `:equalize` (one level) or `:equalize all`.
+    lvZoom = "zoom"
+      ## `:zoom` (the region) or `:zoom window`; again to leave.
+    lvToggleAxis = "toggle-axis"
+    lvToggleTabbed = "toggle-tabbed"
+    lvRotate = "rotate"
+      ## `:rotate` or `:rotate back`.
+    lvArrange = "arrange"
+      ## Opens the arrange mode — the front end's, so the runtime answers it
+      ## before the binding is asked.
+    lvClosePane = "close-pane"
+      ## The tab menu's CLOSE, typed: the focused pane — or the one named, a
+      ## built-in pane or an extension's — leaves the layout
+      ## (`lcRemovePane` / `lcRemoveContributedPane`). An extension's pane
+      ## closed this way is not placed again when its plugin re-activates.
 
 const
   LayoutVerbNames*: array[LayoutVerb, string] = [
     "move-tab", "move-pane", "merge-pane", "dock", "undock", "reveal",
     "hide", "resize", "focus", "undo-layout", "redo-layout", "reset-layout",
-    "pin", "unpin"]
+    "pin", "unpin", "swap", "equalize", "zoom", "toggle-axis",
+    "toggle-tabbed", "rotate", "arrange", "close-pane"]
     ## Spelled out rather than read from `$verb`, so the published names and
     ## the enum can be compared as two things in the suite instead of one
     ## thing compared with itself.
@@ -1955,7 +2293,17 @@ proc parsePaneWord(word: string): (bool, PaneKind) =
       return (true, p)
   (false, paneEditor)
 
-proc tabPositionOf(b: LayoutBinding; pane: PaneKind):
+proc parsePaneRefWord*(word: string): (bool, PaneRef) =
+  ## A pane named on the command line, in either namespace: a built-in pane's
+  ## spelling (`state`) or a contributed pane's qualified id
+  ## (`acme-tools.flame/flame`). The two cannot collide (`layout_model`'s
+  ## disjointness block).
+  let (ok, kind) = parsePaneWord(word)
+  if ok: return (true, builtinRef(kind))
+  if isContributedPaneId(word): return (true, contributedRef(word))
+  (false, builtinRef(paneEditor))
+
+proc tabPositionOf(b: LayoutBinding; pane: PaneRef):
     (bool, string, int, int) =
   ## `(found, stackPath, index, tabCount)` for a pane that is a tab of a stack.
   let path = panePath(b.layout, pane)
@@ -1978,9 +2326,10 @@ proc tabPositionOf(b: LayoutBinding; pane: PaneKind):
 
 proc moveTabBy(b: LayoutBinding; delta: int; toEnd: bool): LayoutAction =
   ## `:move-tab left|right|first|last` — reorder the focused tab in its stack.
-  let (ok, stackPath, index, count) = b.tabPositionOf(b.focus)
+  let focused = b.focusRef
+  let (ok, stackPath, index, count) = b.tabPositionOf(focused)
   if not ok:
-    return action(lasRefused, $b.focus & " is not a tab of a stack")
+    return action(lasRefused, $focused & " is not a tab of a stack")
   # WITHIN ITS OWN STACK the slot range is `0 .. count - 1`, not `0 .. count`:
   # `lcMoveTab` computes its bound from the stack's length AFTER the move, and
   # a same-stack move does not lengthen it. Getting this wrong is an
@@ -1994,46 +2343,102 @@ proc moveTabBy(b: LayoutBinding; delta: int; toEnd: bool): LayoutAction =
   # The anchor must be a DIFFERENT tab: `lcMoveTab` names the destination by a
   # pane IN it, and naming the moved pane itself would ask the model to place
   # something beside where it no longer is.
-  var anchor = none(PaneKind)
+  var anchor = none(PaneRef)
   for i in 0 ..< count:
     if i == index:
       continue
     let info = nodeInfoAtPath(b.layout.tree, childPathOf(stackPath, i))
     if info.isSome and info.get.kind == lnPane:
-      anchor = some(info.get.pane)
+      anchor = some(info.get.paneRef)
       break
   if anchor.isNone:
     return action(lasNoOp,
-                  $b.focus & " is the only tab of its stack; there is nothing " &
+                  $focused & " is the only tab of its stack; there is nothing " &
                   "to reorder it against")
-  b.dispatch(cmdMoveTab(b.focus, anchor.get, slot))
+  b.dispatch(cmdMoveTab(focused, anchor.get, slot))
 
 proc movePaneTo(b: LayoutBinding; geom: LayoutGeometry;
                 dir: FocusDirection): LayoutAction =
   ## `:move-pane <dir>` — split the neighbour in that direction and land the
   ## focused pane on the near side of it. One `lcSplit` with `splitMovesPane`,
   ## which is exactly the command the mouse's edge-drop produces.
-  let (found, target) = paneInDirection(
-    geom.projection.regions, focusedIndexIn(geom, b.focus), dir)
+  let focused = b.focusRef
+  let (found, target) = geom.refInDirection(focused, dir)
   if not found:
-    return action(lasRefused, "no pane to the " & $dir & " of " & $b.focus)
+    return action(lasRefused, "no pane to the " & $dir & " of " & $focused)
   let axis = if dir in {fdLeft, fdRight}: saRow else: saColumn
   let side = if dir in {fdLeft, fdUp}: ssBefore else: ssAfter
-  b.dispatch(cmdSplitMove(target, b.focus, axis, side))
+  b.dispatch(cmdSplitMove(target, focused, axis, side))
 
 proc resizeFocusTo(b: LayoutBinding; percent: int): LayoutAction =
   ## `:resize <percent>` — the keyboard's divider drag, through exactly the
   ## machine the mouse would use: `beginResize`, `proposeShare`, `commit`.
-  let started = beginResize(b.layout, b.focus)
+  ##
+  ## A DOCKED pane has no divider: `:resize` sets how much of its axis it
+  ## takes when shown open (`cmdSetDockShare`), the size every front-end
+  ## draws it at.
+  if b.layout.dockedIndex(b.focusRef) >= 0:
+    return b.dispatch(cmdSetDockShare(b.focusRef, percent))
+  let started = beginResize(b.layout, b.focusRef)
   if started.isNone:
     return action(lasRefused,
-                  $b.focus & " has no divider to move (it is the root, or a " &
+                  $b.focusRef & " has no divider to move (it is the root, or a " &
                   "tab of a stack)")
   let proposed = started.get.proposeShare(b.layout, float(percent) / 100.0)
   let cmd = commit(b.layout, proposed)
   if cmd.isNone:
     return action(lasNoOp, "the resize changed nothing")
   b.dispatch(cmd.get)
+
+const ContributedPaneAnchors* = [paneState, paneCalltrace, paneEventLog,
+                                  paneEditor]
+  ## Where an extension's pane is placed when its plugin first activates and
+  ## the layout does not hold it: a TAB beside the first of these that is
+  ## placed — the Variables stack in the shared default — so it docks beside
+  ## a core pane without reshaping the arrangement.
+
+proc placeContributedPane*(b: LayoutBinding; id, title: string): LayoutAction =
+  ## Put contributed pane `id` into the layout when it holds it nowhere
+  ## (neither placed nor docked) — a plugin's pane on its plugin's first
+  ## activation. Through `apply` like every other change.
+  ##
+  ##   * **The tab beside it stays selected**: a pane that appears is not a
+  ##     pane the user chose to look at, so the anchor's tab is re-activated
+  ##     when it was showing.
+  ##   * **It does not freeze the responsive profile.** An untouched
+  ##     arrangement stays untouched (`userModified` is kept), its history
+  ##     starts at the arrangement with the pane in it, and a re-flow that
+  ##     rebuilds the default is followed by the next placement. A user's
+  ##     arrangement takes it as an undoable command.
+  let r = contributedRef(id)
+  let current = b.layout
+  if current.tree.contains(r) or current.dockedIndex(r) >= 0:
+    return action(lasNoOp, id & " is already in the layout")
+  if id in b.closedContributed:
+    return action(lasNoOp, id & " was closed in this session")
+  var anchor = none(PaneKind)
+  for a in ContributedPaneAnchors:
+    if current.tree.contains(a):
+      anchor = some(a)
+      break
+  let cmd =
+    if anchor.isSome: cmdAddContributedPane(id, title,
+                                            after = some(builtinRef(anchor.get)))
+    else: cmdAddContributedPane(id, title)
+  let reselect = anchor.isSome and current.tree.isVisible(anchor.get)
+  if not b.userModified:
+    let o = current.apply(cmd)
+    if o.kind != loApplied:
+      return action(lasRefused, $cmd & " refused: " & $o.problem.kind,
+                    some(cmd), some(o.problem))
+    var placed = o.layout
+    if reselect:
+      discard placed.tree.activate(anchor.get)
+    b.history = newLayoutHistory(placed)
+    return action(lasApplied, "placed " & id, some(cmd))
+  result = b.dispatch(cmd)
+  if result.status == lasApplied and reselect:
+    discard b.dispatch(cmdActivateTab(anchor.get))
 
 proc resetToProfile*(b: LayoutBinding): LayoutAction =
   ## Throw the user's arrangement away and go back to the profile's default.
@@ -2050,6 +2455,44 @@ proc resetToProfile*(b: LayoutBinding): LayoutAction =
   b.interaction = noInteraction()
   b.userModified = false
   action(lasApplied, "layout reset to the shared default")
+
+proc closePane(b: LayoutBinding; arg: string): LayoutAction =
+  ## `:close-pane [pane]`.
+  var pane = b.focusRef
+  if arg.len > 0:
+    let (ok, named) = parsePaneRefWord(arg)
+    if not ok:
+      return action(lasBadArgument,
+                    ":close-pane needs the name of a pane, not '" & arg & "'")
+    pane = named
+  let cmd = if pane.isContributed: cmdRemoveContributedPane(pane.id)
+            else: cmdRemovePane(pane.builtin)
+  result = b.dispatch(cmd)
+  if result.status == lasApplied and pane.isContributed:
+    if pane.id notin b.closedContributed:
+      b.closedContributed.add pane.id
+    if b.focusContributed == pane.id:
+      b.focusContributed = ""
+
+proc gestureVerb(b: LayoutBinding; operation: string): LayoutAction =
+  ## A gesture verb: what `layout_gesture_ops.gestureFor` answers for the
+  ## focused pane, applied through the undo log (a zoom never enters it).
+  let focused = toPaneId(b.focusRef)
+  let a = gestureFor(operation, b.layout, initGestureContext(focused))
+  case a.kind
+  of gaCommand:
+    b.dispatch(a.command.get)
+  of gaZoom:
+    let z = b.layout.zoom
+    let leave = z.mode == a.zoomMode and z.pane == focused
+    b.dispatch(cmdSetZoom(focused, if leave: zmOff else: a.zoomMode))
+  of gaFocus:
+    b.focusOn(paneRefOf(a.focus.get))
+    action(lasNoOp, "focus " & $a.focus.get)
+  of gaNote:
+    action(lasNoOp, a.note)
+  of gaNotGesture:
+    action(lasUnknownCommand, operation & " is not a layout gesture")
 
 proc runLayoutCommand*(b: LayoutBinding; geom: LayoutGeometry;
                        line: string): LayoutAction =
@@ -2083,28 +2526,28 @@ proc runLayoutCommand*(b: LayoutBinding; geom: LayoutGeometry;
       return action(lasBadArgument, ":move-pane needs left|right|up|down")
     b.movePaneTo(geom, dir)
   of lvMergePane:
-    let (ok, pane) = parsePaneWord(arg)
+    let (ok, pane) = parsePaneRefWord(arg)
     if not ok:
       return action(lasBadArgument,
                     ":merge-pane needs the name of a pane, not '" & arg & "'")
-    b.dispatch(cmdMergeIntoStack(b.focus, pane))
+    b.dispatch(cmdMergeIntoStack(b.focusRef, pane))
   of lvDock:
     let (ok, edge) = parseEdgeWord(arg)
     if not ok:
       return action(lasBadArgument, ":dock needs left|right|top|bottom")
-    b.dispatch(cmdDock(b.focus, edge))
+    b.dispatch(cmdDock(b.focusRef, edge))
   of lvUndock:
     if arg.len == 0:
-      return b.dispatch(cmdRestoreDocked(b.focus))
-    let (ok, pane) = parsePaneWord(arg)
+      return b.dispatch(cmdRestoreDocked(b.focusRef))
+    let (ok, pane) = parsePaneRefWord(arg)
     if not ok:
       return action(lasBadArgument,
                     ":undock's anchor must be a pane, not '" & arg & "'")
-    b.dispatch(cmdRestoreDocked(b.focus, some(pane)))
+    b.dispatch(cmdRestoreDocked(b.focusRef, some(pane)))
   of lvReveal:
     if arg.len == 0:
-      return b.beginRevealDock(b.focus)
-    let (ok, pane) = parsePaneWord(arg)
+      return b.beginRevealDock(b.focusRef)
+    let (ok, pane) = parsePaneRefWord(arg)
     if not ok:
       return action(lasBadArgument,
                     ":reveal needs the name of a pane, not '" & arg & "'")
@@ -2138,24 +2581,49 @@ proc runLayoutCommand*(b: LayoutBinding; geom: LayoutGeometry;
       return action(lasBadArgument, ":pin needs left|right|top|bottom")
     if b.interaction.kind == ikRevealingDock:
       return action(lasNoOp, $b.interaction.pane & " is already pinned")
-    b.dispatch(cmdDock(b.focus, edge))
+    b.dispatch(cmdDock(b.focusRef, edge))
   of lvUnpin:
-    var pane = b.focus
+    var pane = b.focusRef
     if arg.len > 0:
-      let (ok, named) = parsePaneWord(arg)
+      let (ok, named) = parsePaneRefWord(arg)
       if not ok:
         return action(lasBadArgument,
                       ":unpin needs the name of a docked pane, not '" & arg &
                       "'")
       pane = named
     elif b.interaction.kind == ikRevealingDock:
-      pane = b.interaction.pane
+      pane = paneRefOf(b.interaction.pane)
     if b.layout.dockedIndex(pane) < 0:
       return action(lasRefused, $pane & " is not pinned to a strip")
     b.interaction = noInteraction()
     # Back beside the pane it was pinned from, while that pane is placed:
     # the docked entry remembers it (`DockedPane.beside`).
     b.dispatch(cmdRestoreDocked(pane))
+  of lvSwap:
+    if arg notin ["left", "right", "up", "down", "next"]:
+      action(lasBadArgument, ":swap needs left|right|up|down|next")
+    else: b.gestureVerb("layout.swap-" & arg)
+  of lvEqualize:
+    case arg
+    of "": b.gestureVerb("layout.equalize")
+    of "all": b.gestureVerb("layout.equalize-all")
+    else: action(lasBadArgument, "'" & arg & "' is not all")
+  of lvZoom:
+    case arg
+    of "": b.gestureVerb("layout.zoom")
+    of "window": b.gestureVerb("layout.zoom-window")
+    else: action(lasBadArgument, "'" & arg & "' is not window")
+  of lvToggleAxis: b.gestureVerb("layout.toggle-axis")
+  of lvToggleTabbed: b.gestureVerb("layout.toggle-tabbed")
+  of lvRotate:
+    case arg
+    of "": b.gestureVerb("layout.rotate")
+    of "back": b.gestureVerb("layout.rotate-back")
+    else: action(lasBadArgument, "'" & arg & "' is not back")
+  of lvArrange:
+    action(lasNoGesture, "the arrange mode is opened by the front end")
+  of lvClosePane:
+    b.closePane(arg)
 
 # ---------------------------------------------------------------------------
 # The responsive-profile decision, and persistence
@@ -2223,6 +2691,7 @@ proc adoptModeArrangement*(b: LayoutBinding; layout: Layout;
   b.interaction = noInteraction()
   b.dragLayout = Layout()
   b.pendingPick = none(PaneKind)
+  b.pendingPickRef = none(PaneRef)
   b.pressRow = -1
   b.pressCol = -1
   b.pointerRow = -1

@@ -61,6 +61,7 @@
 ## Every helper that calls `check` is a `template`. The `proc`s return values.
 
 import std/[json, os, sets, strutils, unittest]
+import ../../../common/assertion_tally
 
 const
   PinsRel = "src/tests/visual/corpus-pins.json"
@@ -290,9 +291,19 @@ suite "PLAT-35 — corpus-pins prose agrees with scenarios.json":
   test "the parser found the claims the file carries":
     # Against the floor, so a parser — or a rewording — that reads nothing
     # cannot pass the case above vacuously.
+    if claimsFound == 0:
+      # The case above did not run in this process (`ct test` runs each case
+      # alone), or read nothing: collect the (scenario, kind) pairs it reads,
+      # asserting nothing about them, so this case judges the parser by
+      # itself. In a run of every case the case above has filled them.
+      for s in corpusEntries():
+        let sid = s{"id"}.getStr
+        if not pinned.hasKey(sid): continue
+        for (_, c) in proseClaims(pinned{sid}):
+          claimedPairs.incl sid & "/" & c.kind
     ck claimedPairs.len >= MinClaimedPairs
 
-  test "every case ran":
+  whenEveryTestRan "every case ran":
     # 22 fixed in the parser case, 3 + scenarios in the readability case,
     # 1 in the control, 1 per claim, 1 in the floor case, and this one (`ck`
     # increments before it compares).

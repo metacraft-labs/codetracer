@@ -327,6 +327,11 @@ proc buildKakouneFiled(): seq[FiledDeclaration] =
       "delimited), a different concept this vocabulary does not publish"),
     FiledDeclaration(decl: "subword-backward", forms: {}, reason:
       "as `subword-forward`"),
+    FiledDeclaration(decl: "word-start-left", forms: {}, reason:
+      "VS Code's `Ctrl+Left` (`cursorWordLeft`), for the CUA base; Kakoune's " &
+      "word motions are `w`/`b`, the `group-` pair"),
+    FiledDeclaration(decl: "word-end-right", forms: {}, reason:
+      "as `word-start-left`: VS Code's `Ctrl+Right` (`cursorWordEndRight`)"),
     FiledDeclaration(decl: "insert-blank-line-below", forms: {}, reason:
       "`<a-o>` upstream — add an empty line below and stay in normal mode. " &
       "`keyName` produces no `Alt+<letter>` (see `group-backward`), so there " &
@@ -403,6 +408,13 @@ proc buildKakouneFiled(): seq[FiledDeclaration] =
       "VS Code's `Ctrl+K Ctrl+D`, a multi-cursor refinement Kakoune does not have"),
     FiledDeclaration(decl: "add-cursor-at-point", forms: {}, reason:
       "a POINTER gesture (Alt+click, Input-Routing §5.1), not a key in any base"),
+    FiledDeclaration(decl: "select-word-at", forms: {}, reason:
+      "a POINTER gesture (a double click, Input-Routing §5.1), not a key in any base"),
+    FiledDeclaration(decl: "select-line-at", forms: {}, reason: "as `select-word-at`"),
+    FiledDeclaration(decl: "extend-by-unit-to", forms: {}, reason: "as `select-word-at`"),
+    FiledDeclaration(decl: "column-select-to", forms: {}, reason: "as `select-word-at`"),
+    FiledDeclaration(decl: "toggle-inline-breakpoint", forms: {}, reason:
+      "bound in the navigation table, as `toggle-breakpoint`"),
     FiledDeclaration(decl: "clipboard-cut", forms: {}, reason:
       "Kakoune reaches the system clipboard through the `+` REGISTER and its " &
       "own operators (`\"+d`), not through VS Code's empty-selection operation"),
@@ -424,9 +436,12 @@ proc buildKakouneFiled(): seq[FiledDeclaration] =
     FiledDeclaration(decl: "yank-pop", forms: {}, reason: "as `kill-line`, Emacs's kill ring"),
   ]
 
-let
-  KakouneKeymapTable = buildKakouneKeymap()
-  KakouneFiledTable = buildKakouneFiled()
+var
+  kakouneKeymapBuilt = false
+  builtKakouneKeymap: EditingKeymap
+  builtKakouneFiled: seq[FiledDeclaration]
+    ## Built on the first `kakouneKeymap()`, for the reason
+    ## `editor/operations` gives for its tables.
 
 # `kakouneFiled()` WAS HERE AND IS DELETED, for `editing_keymap.anyScope`'s
 # reason: `ci/test/frontend-reachability.sh` put it in the `nothing` bucket and
@@ -438,5 +453,9 @@ let
 proc kakouneKeymap*(): KeymapDefinition =
   ## **THE KAKOUNE MODEL.** Called by name — see `vimKeymap`'s note on why the
   ## two constructors are two names rather than one with a parameter.
-  KeymapDefinition(model: bkKakoune, keymap: KakouneKeymapTable,
-                   filed: KakouneFiledTable)
+  if not kakouneKeymapBuilt:
+    builtKakouneKeymap = buildKakouneKeymap()
+    builtKakouneFiled = buildKakouneFiled()
+    kakouneKeymapBuilt = true
+  KeymapDefinition(model: bkKakoune, keymap: builtKakouneKeymap,
+                   filed: builtKakouneFiled)

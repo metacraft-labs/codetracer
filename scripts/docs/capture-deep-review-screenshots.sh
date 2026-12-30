@@ -48,7 +48,7 @@ CTDR_LABEL="capture-deep-review-screenshots"
 # shellcheck disable=SC1091
 source "${SCRIPT_DIR}/deep-review-capture-lib.sh"
 
-OUTPUT_DIR="${CODETRACER_BOOK_SCREENSHOT_DIR:-${REPO_ROOT}/docs/book-isonim/static/img/deep_review}"
+OUTPUT_DIR="${CODETRACER_BOOK_SCREENSHOT_DIR:-${REPO_ROOT}/docs/book-isonim/static/img/live_diff}"
 DISPLAY_NUM="${CODETRACER_BOOK_SCREENSHOT_DISPLAY:-:96}"
 SCREEN_SIZE="${CODETRACER_BOOK_SCREENSHOT_SCREEN:-2560x1200x24}"
 WINDOW_TIMEOUT="${CODETRACER_BOOK_SCREENSHOT_WINDOW_TIMEOUT:-120}"

@@ -62,6 +62,7 @@
 
 import std/sets
 import std/json
+import std/algorithm
 import ./action_sink
 import std/strutils
 import std/tables
@@ -136,6 +137,65 @@ proc repeatsLastSample(existingText, incomingText: string): bool =
     (incomingText.len > 0 and
      existingText.endsWith(scratchpadSampleSeparator & incomingText))
 
+proc momentNow(vm: ScratchpadVM): ScratchpadReading =
+  ## Where and when the recording is now: the moment ``addFromExpression``
+  ## reads a local at (the locals are the stop's).  Unknown when no debugger
+  ## state is wired (headless tests) or the session has not stopped
+  ## anywhere yet.
+  result = ScratchpadReading(iteration: -1)
+  if vm.isNil or vm.store.isNil:
+    return
+  let dbg = vm.store.debugger.val
+  let path = dbg.location.file
+  if dbg.rrTicks == 0'u64 and path.len == 0:
+    return
+  result.known = true
+  result.path = path
+  result.line = dbg.location.line
+  result.ticks = int64(dbg.rrTicks)
+
+proc readingsOf(entry: ScratchpadValueEntry): seq[ScratchpadReading] =
+  ## The entry's readings, made from its ``valueText`` when its caller gave
+  ## none: one reading of unknown moment.  Not the recording's current
+  ## moment: values reach the Scratchpad from the Call Trace, the Trace Log
+  ## and Value History too (Scratchpad-Pane.md, "Adding Values"), read at
+  ## other moments than the stop, and a wrong place is worse than none.
+  ## Callers that know the moment say so (``addFromExpression``, the code's
+  ## menu in ``editor_points``, a flow value's step).
+  if entry.readings.len > 0:
+    return entry.readings
+  @[ScratchpadReading(valueText: entry.valueText, iteration: -1)]
+
+proc readingOrder(a, b: ScratchpadReading): int =
+  ## Time order (D-115): readings with a known moment by tick; a reading
+  ## with none keeps its place after them, in the order it was pinned
+  ## (the sort is stable).
+  if a.known and b.known: cmp(a.ticks, b.ticks)
+  elif a.known: -1
+  elif b.known: 1
+  else: 0
+
+proc joinedReadings*(readings: openArray[ScratchpadReading]): string =
+  ## The row's one-line text: every reading's text, in time order, joined
+  ## as the spec's multi-iteration list (``1005, 1007, 1009``).
+  var parts: seq[string] = @[]
+  for r in readings:
+    parts.add r.valueText
+  parts.join(scratchpadSampleSeparator)
+
+proc holdsReading(readings: openArray[ScratchpadReading];
+                  incoming: ScratchpadReading): bool =
+  ## The same capture again: a reading of the same text at the same moment.
+  ## Without a moment, the old rule: it repeats the latest text.
+  if incoming.known:
+    for r in readings:
+      if r.known and r.ticks == incoming.ticks and
+          r.valueText == incoming.valueText:
+        return true
+    false
+  else:
+    readings.len > 0 and readings[^1].valueText == incoming.valueText
+
 proc addValue*(vm: ScratchpadVM; entry: ScratchpadValueEntry) =
   ## Record a captured value entry in the scratchpad list.  Mirrors the
   ## legacy ``ScratchpadComponent.registerValue`` flow triggered by
@@ -143,33 +203,99 @@ proc addValue*(vm: ScratchpadVM; entry: ScratchpadValueEntry) =
   ##
   ## Per `GUI/Core-Panes/Scratchpad-Pane.md` §"Adding Values" /
   ## §"Multi-iteration Values" an expression occupies exactly one row: adding
-  ## a value for an expression that is already pinned appends the new sample
-  ## to that row's comma-separated list instead of creating a duplicate row,
-  ## which is what makes it possible to compare how a value changes across
-  ## loop iterations.  A value identical to the row's most recent sample is
-  ## dropped, so the operation is idempotent.
+  ## a value for an expression that is already pinned adds the new reading
+  ## to that row instead of creating a duplicate row, which is what makes it
+  ## possible to compare how a value changes across loop iterations.  The
+  ## readings are kept in the order they happened in the recording, not the
+  ## order they were pinned (D-115), and each keeps the place and moment it
+  ## was taken at.  Pinning the same reading again is dropped, so the
+  ## operation is idempotent.
   ##
   ## Rows that cannot be merged (a different expression, a composite value,
   ## an error) are appended, preserving insertion order.
   if vm.actionSink.forwards("scratchpad", "addValue",
       %*{"entry": sinkArg(entry)}):
     return
+  var incoming = entry
+  incoming.readings = readingsOf(entry)
   var existing = vm.entries.val
   for i in 0 ..< existing.len:
-    if not canMergeSamples(existing[i], entry):
+    if not canMergeSamples(existing[i], incoming):
       continue
-    if repeatsLastSample(existing[i].valueText, entry.valueText):
-      return
     var merged = existing[i]
-    merged.valueText =
-      if merged.valueText.len == 0:
-        entry.valueText
-      else:
-        merged.valueText & scratchpadSampleSeparator & entry.valueText
+    if merged.readings.len == 0:
+      # Pinned before readings were kept (a replayed legacy record):
+      # its text is one reading of unknown moment.
+      if repeatsLastSample(merged.valueText, incoming.valueText):
+        return
+      merged.readings = @[ScratchpadReading(valueText: merged.valueText,
+                                            iteration: -1)]
+    var added = false
+    for reading in incoming.readings:
+      if not holdsReading(merged.readings, reading):
+        merged.readings.add reading
+        added = true
+    if not added:
+      return
+    merged.readings.sort(readingOrder)
+    merged.valueText = joinedReadings(merged.readings)
     existing[i] = merged
     vm.entries.val = existing
     return
-  existing.add(entry)
+  incoming.readings.sort(readingOrder)
+  if incoming.readings.len > 1:
+    incoming.valueText = joinedReadings(incoming.readings)
+  existing.add(incoming)
+  vm.entries.val = existing
+
+proc readingAt*(vm: ScratchpadVM; index, reading: int): ScratchpadReading =
+  ## Reading ``reading`` of the row at ``index``; an unknown reading when
+  ## either is out of range.
+  result = ScratchpadReading(iteration: -1)
+  if vm.isNil:
+    return
+  let entries = vm.entries.val
+  if index < 0 or index >= entries.len:
+    return
+  let readings = entries[index].readings
+  if reading < 0 or reading >= readings.len:
+    return
+  result = readings[reading]
+
+proc goToReading*(vm: ScratchpadVM; index, reading: int) =
+  ## Go back to the moment reading ``reading`` of the row at ``index`` was
+  ## taken (``ct/goto-ticks``, the seek a value-history row sends).  A
+  ## reading with no known moment, or an index out of range, does nothing.
+  if vm.actionSink.forwards("scratchpad", "goToReading",
+      %*{"index": index, "reading": reading}):
+    return
+  if vm.isNil or vm.store.isNil:
+    return
+  let r = vm.readingAt(index, reading)
+  if not r.known:
+    return
+  vm.store.requestHistoricalNavigation("ct/goto-ticks", %*{"ticks": r.ticks})
+
+proc removeValue*(vm: ScratchpadVM; index: int)
+
+proc removeReading*(vm: ScratchpadVM; index, reading: int) =
+  ## Drop one reading of the row at ``index``; the row goes when its last
+  ## reading does.  Out-of-range indices are silent no-ops.
+  if vm.actionSink.forwards("scratchpad", "removeReading",
+      %*{"index": index, "reading": reading}):
+    return
+  var existing = vm.entries.val
+  if index < 0 or index >= existing.len:
+    return
+  var entry = existing[index]
+  if reading < 0 or reading >= entry.readings.len:
+    return
+  if entry.readings.len == 1:
+    vm.removeValue(index)
+    return
+  entry.readings.delete(reading)
+  entry.valueText = joinedReadings(entry.readings)
+  existing[index] = entry
   vm.entries.val = existing
 
 proc removeValue*(vm: ScratchpadVM; index: int) =
@@ -238,6 +364,113 @@ proc clearChains*(vm: ScratchpadVM) =
     return
   vm.chainEntries.val = @[]
 
+# ---------------------------------------------------------------------------
+# A row's right-click menu (D-115) — the same entries on every front-end.
+# ---------------------------------------------------------------------------
+
+type
+  ScratchpadMenuAction* = enum
+    smCopyValue, smCopyNameAndValue, smGoToMoment, smRemove, smRemoveAll
+
+  ScratchpadMenuEntry* = object
+    label*: string
+    hint*: string
+      ## Shown at the entry's right: where "Go to" goes.
+    action*: ScratchpadMenuAction
+    enabled*: bool
+    reason*: string
+      ## Why a disabled entry cannot be chosen.
+
+  ScratchpadMenuOutcome* = object
+    copied*: string
+      ## Text the front-end puts on the clipboard; empty for none.
+
+proc placeLabel*(reading: ScratchpadReading): string =
+  ## ``main.rb:109`` — the file's name and line a reading was taken at;
+  ## empty when its moment is unknown.
+  if not reading.known or reading.path.len == 0:
+    return ""
+  var name = reading.path
+  let slash = max(name.rfind('/'), name.rfind('\\'))
+  if slash >= 0:
+    name = name[slash + 1 .. ^1]
+  if reading.line > 0: name & ":" & $reading.line else: name
+
+proc menuReading(vm: ScratchpadVM; index, reading: int): ScratchpadReading =
+  ## The reading a menu opened on: the one pressed, or for the row itself
+  ## its latest.
+  if reading >= 0:
+    return vm.readingAt(index, reading)
+  let entries = vm.entries.val
+  if index < 0 or index >= entries.len or entries[index].readings.len == 0:
+    return ScratchpadReading(iteration: -1)
+  result = entries[index].readings[^1]
+
+proc rowMenu*(vm: ScratchpadVM; index: int; reading = -1):
+    seq[ScratchpadMenuEntry] =
+  ## The right-click menu of the row at ``index`` (``reading`` -1), or of
+  ## one of its readings (an opened row's lines, D-115).  Empty when
+  ## ``index`` names no row.
+  if vm.isNil:
+    return
+  let entries = vm.entries.val
+  if index < 0 or index >= entries.len:
+    return
+  let entry = entries[index]
+  let r = vm.menuReading(index, reading)
+  let several = reading < 0 and entry.readings.len > 1
+  result.add ScratchpadMenuEntry(label: "Copy value", action: smCopyValue,
+                                 enabled: true)
+  result.add ScratchpadMenuEntry(label: "Copy name and value",
+                                 action: smCopyNameAndValue, enabled: true)
+  result.add ScratchpadMenuEntry(
+    label: (if several: "Go to the last reading" else: "Go to where it was taken"),
+    hint: placeLabel(r),
+    action: smGoToMoment,
+    enabled: r.known and not vm.store.isNil,
+    reason: (if r.known: "" else: "The moment this value was taken is not known"))
+  result.add ScratchpadMenuEntry(
+    label: (if reading >= 0 and entry.readings.len > 1: "Remove this reading"
+            else: "Remove"),
+    action: smRemove, enabled: true)
+  result.add ScratchpadMenuEntry(label: "Remove all", action: smRemoveAll,
+                                 enabled: true)
+
+proc clearAll*(vm: ScratchpadVM) =
+  ## Remove every pinned value and chain: the panel's "Clear" and the
+  ## menu's "Remove all".
+  vm.clearValues()
+  vm.clearChains()
+
+proc runRowMenu*(vm: ScratchpadVM; index, reading: int;
+                 action: ScratchpadMenuAction): ScratchpadMenuOutcome =
+  ## Do one entry of ``rowMenu``; copied text comes back for the
+  ## front-end's clipboard.
+  if vm.isNil:
+    return
+  let entries = vm.entries.val
+  if index < 0 or index >= entries.len:
+    return
+  let entry = entries[index]
+  let text =
+    if reading >= 0: vm.readingAt(index, reading).valueText
+    else: entry.valueText
+  case action
+  of smCopyValue:
+    result.copied = text
+  of smCopyNameAndValue:
+    result.copied = entry.expression & " = " & text
+  of smGoToMoment:
+    let r = if reading >= 0: reading else: entry.readings.len - 1
+    vm.goToReading(index, r)
+  of smRemove:
+    if reading >= 0 and entry.readings.len > 1:
+      vm.removeReading(index, reading)
+    else:
+      vm.removeValue(index)
+  of smRemoveAll:
+    vm.clearAll()
+
 proc toggleExpand*(vm: ScratchpadVM; path: string) =
   if vm.actionSink.forwards("scratchpad", "toggleExpand",
       %*{"path": path}):
@@ -262,7 +495,13 @@ proc addFromExpression*(vm: ScratchpadVM; expression: string) =
   let lookup = vm.localsByExpression.val
   if not lookup.hasKey(expression):
     return
-  vm.addValue(lookup[expression])
+  # The locals are the stop's: the reading is taken there (D-115).
+  var entry = lookup[expression]
+  if entry.readings.len == 0:
+    var reading = momentNow(vm)
+    reading.valueText = entry.valueText
+    entry.readings = @[reading]
+  vm.addValue(entry)
 
 # ---------------------------------------------------------------------------
 # Factory

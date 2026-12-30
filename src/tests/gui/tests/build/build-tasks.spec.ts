@@ -95,11 +95,14 @@ async function runTask(ctPage: any, name: string) {
 }
 
 /** The BUILD panel's verdict, as any of the window's panels draws it. */
-async function expectVerdict(ctPage: any, text: string, timeout = 120_000) {
+/** D-71: the verdict bar says every word in `words` — its title ("Build
+ *  failed") and its counts ("3 errors · 1 warning · 0.7 s · exit code 1"). */
+async function expectVerdict(ctPage: any, words: string[], timeout = 120_000) {
   await expect
-    .poll(async () => await ctPage.locator(".build-command-label").allInnerTexts(),
+    .poll(async () => (await ctPage.locator(".build-panel .build-verdict").allInnerTexts())
+            .some((t: string) => words.every((w) => t.includes(w))),
           { timeout })
-    .toContain(text);
+    .toBe(true);
 }
 
 async function dismissOverlay(ctPage: any) {
@@ -141,16 +144,18 @@ test.describe("Build tasks on the desktop", () => {
     await expect(rows.first()).toContainText("fail", { timeout: 15_000 });
     const labels = (await rows.allInnerTexts()).map((t: string) => t.split(/\s+/)[0]);
     expect(labels).toEqual(["fail", "pass", "slow", "clean", "stop", "clear", "history"]);
-    await expect(rows.first()).toContainText(failCommand);
+    await expect(ctPage.locator(".command-result-detail").first()).toContainText(failCommand);
 
     // ENTER: the main process runs the real failing build.
     await ctPage.keyboard.press("Enter");
     await expect(ctPage.locator("#status .build-status-text")).toHaveText(
       "Build failed: 2 errors, 1 warning", { timeout: 120_000 });
-    // §3.8: the failure revealed the panels from their strip (Problems last).
-    await expect(ctPage.locator("#auto-hide-overlay.visible")).toHaveCount(1, { timeout: 15_000 });
+    // §3.8, D-71: the failure revealed the BUILD panel from its strip, and
+    // only it — Problems is not put over it.
+    await expect(ctPage.locator("#auto-hide-overlay.visible .build-panel")).toHaveCount(1, { timeout: 15_000 });
+    await expect(ctPage.locator("#auto-hide-overlay.visible .problems-panel")).toHaveCount(0);
     await ensureBuildShown(ctPage);
-    await expectVerdict(ctPage, "build failed (exit code 1)", 15_000);
+    await expectVerdict(ctPage, ["Build failed", "exit code 1"], 15_000);
     await expect(ctPage.locator("#build > div")).toHaveCount(15, { timeout: 15_000 });
 
     // THE EDITOR'S MARKS in src/main.c, opened from the first error's line.
@@ -183,36 +188,39 @@ test.describe("Build tasks on the desktop", () => {
     // `:build: pass` — a task by name; the marks are the passing build's
     // (none in src/main.c).
     await runTask(ctPage, "pass");
-    await expectVerdict(ctPage, "build succeeded", 120_000);
+    await expectVerdict(ctPage, ["Build succeeded"], 120_000);
     await expect.poll(async () => (await markers(ctPage)).length, { timeout: 15_000 }).toBe(0);
 
     // STOP: a running task, cancelled.
     await runTask(ctPage, "slow");
     await ensureBuildShown(ctPage);
-    await expectVerdict(ctPage, "running sleep 30", 30_000);
+    await expectVerdict(ctPage, ["Building…"], 30_000);
     const started = Date.now();
     await ctPage.locator(".build-stop-btn:visible").first().click();
-    await expectVerdict(ctPage, "build cancelled", 15_000);
+    await expectVerdict(ctPage, ["Build cancelled"], 15_000);
     expect(Date.now() - started).toBeLessThan(15_000);
     await expect(ctPage.locator("#status .build-status-text")).toHaveText("Build cancelled");
   });
 
-  test("the BUILD panel revealed by a build, put away after a clean success", async ({ ctPage }) => {
+  test("the BUILD panel revealed by a build, and kept on screen after it (D-71)", async ({ ctPage }) => {
     await expect(ctPage.locator(".lm_goldenlayout")).toBeVisible({ timeout: 60_000 });
     await waitForDefaultBottomTabs(ctPage);
     const revealed = ctPage.locator("#auto-hide-overlay.visible .build-panel");
     await expect(revealed).toHaveCount(0);
 
-    // A CLEAN SUCCESS: revealed, then put away two seconds on.
+    // A CLEAN SUCCESS: revealed, and it stays, so "Build succeeded" can be
+    // read (D-71; it was put away two seconds on).
     await runTask(ctPage, "clean");
     await expect(revealed).toHaveCount(1, { timeout: 60_000 });
-    await expectVerdict(ctPage, "build succeeded", 120_000);
-    await expect(revealed).toHaveCount(0, { timeout: 10_000 });
+    await expectVerdict(ctPage, ["Build succeeded"], 120_000);
+    await ctPage.waitForTimeout(3_500);
+    await expect(revealed).toHaveCount(1);
+    await dismissOverlay(ctPage);
 
     // A SUCCESS WITH A WARNING stays.
     await runTask(ctPage, "pass");
     await expect(revealed).toHaveCount(1, { timeout: 60_000 });
-    await expectVerdict(ctPage, "build succeeded", 120_000);
+    await expectVerdict(ctPage, ["Build succeeded"], 120_000);
     await ctPage.waitForTimeout(3_500);
     await expect(revealed).toHaveCount(1);
   });
@@ -246,21 +254,24 @@ fs.writeFileSync(path.join(noirProject, "src", "util.nr"), noirText("Plat55UtilN
 test.describe("The desktop toolbar's Build", () => {
   test.use({ launchMode: "edit", editFolderPath: noirProject });
   test.setTimeout(300_000);
+  // `nargo` is only available when $NARGO points to the pinned binary
+  // (set by the nix dev shell or CI). Skip on dev machines without it.
+  test.skip(!process.env.NARGO, "requires $NARGO to point to the pinned nargo binary");
 
   test("runs the project's build command through the main process", async ({ ctPage }) => {
     await expect(ctPage.locator(".lm_goldenlayout")).toBeVisible({ timeout: 60_000 });
     const button = ctPage.locator("#build-image");
     await expect(button).toBeVisible({ timeout: 60_000 });
     await expect(button).toBeEnabled({ timeout: 30_000 });
-    // Run stays refused, and says why (EMT-D30).
-    await expect(ctPage.locator("#run-image")).toBeDisabled();
-    await expect(ctPage.locator("#run-image")).toHaveAttribute("title", /record, then debug/);
+    // Run has its own route beside it (EMT-D33): enabled, naming the recorder.
+    await expect(ctPage.locator("#run-image")).toBeEnabled();
+    await expect(ctPage.locator("#run-image")).toHaveAttribute("title", /nargo trace/);
     await button.click();
-    // The status bar first: it is always on screen, while the failure moves the
-    // strip's overlay from the BUILD panel to Problems (§3.8).
+    // The status bar first: it is always on screen. The failure keeps the
+    // strip's overlay on the BUILD panel (§3.8, D-71).
     await expect(ctPage.locator("#status .build-status-text")).toHaveText(
       /^Build failed: 2 errors?, 1 warning/, { timeout: 120_000 });
     await ensureBuildShown(ctPage);
-    await expectVerdict(ctPage, "build failed (exit code 1)", 15_000);
+    await expectVerdict(ctPage, ["Build failed", "exit code 1"], 15_000);
   });
 });

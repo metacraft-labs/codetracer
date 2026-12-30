@@ -25,6 +25,7 @@
 ## No mocks: a real window, a real compositor, a real pointer, real OCR.
 
 import std/[algorithm, json, os, sequtils, strutils, unittest]
+import ../../../common/assertion_tally
 
 import gpui/window_top_bar   # `GpuiTopBandPx`: the band above the layout (PLAT-48)
 import gpui/chrome          # `crFocusOutline` (PLAT-51), the window's edges
@@ -35,7 +36,7 @@ from gpui/window_geometry import TabStripPx, FooterPx,
   EditorHScrollBandPx
   # the pane's tab strip, the window's footer (PLAT-49 part B), the editor's
   # row pitch and its horizontal scrollbar's band
-from headless_app/golden_layout_hit import GlSideAreaPx
+from ct_docking_layout/golden_layout_hit import GlSideAreaPx
   # GoldenLayout's ground band, where a drop splits the whole layout
 from gpui/app/leaves import EditorScrollbarThumbColour, EditorVScrollbarPx
   # the editor's scrollbar thumb (Monaco's `scrollbarSlider.background`, a
@@ -302,7 +303,11 @@ suite "PLAT-47 part B: the GPUI window, read from its pixels":
                   box[0] + box[2] <= editorRight and
                   box[2] <= EditorVScrollbarPx and
                   box[1] >= ring[1] and box[1] + box[3] <= editorBottom
-      if not (caret or hBand or vBand):
+      # The press is held and moved 80 px (the divider drag's gesture), so in
+      # the editor's text it SELECTS what it moved over: one row, no wider
+      # than the motion and a glyph's rounding at each end.
+      let selection = box[3] <= rowPx + 2 and box[2] <= 80 + 2 * 12
+      if not (caret or hBand or vBand or selection):
         unexplained.add $box
     checkpoint("press-body regions not a caret or a scrollbar band: " &
                $unexplained)
@@ -512,7 +517,6 @@ suite "PLAT-47 part B: the GPUI window, read from its pixels":
     ck "leaf #602" notin c["baseText"].getStr
     ck c["sectionLoads"].getInt > 1
 
-suite "assertion tally":
-  test "count":
-    echo "CHECKS: ", CHECKS
-    check CHECKS == ExpectedAssertions
+whenEveryTestRan "count":
+  echo "CHECKS: ", CHECKS
+  check CHECKS == ExpectedAssertions

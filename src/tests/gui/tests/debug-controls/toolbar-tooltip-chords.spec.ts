@@ -1,4 +1,6 @@
 /**
+ * Ported to the scenario src/tests/scenarios/debug-controls/tooltip-rest-raises-exactly-one.yaml (and the other debug-controls/*tooltip* scenarios); kept as history_cursor.nim and test_history_cursor.nim cite it, and it holds the chord-oracle self-check and the sub-delay "absent before the delay" reading, which the scenario binding cannot time.
+ *
  * RUN IT with
  *   just test-gui tests/debug-controls/toolbar-tooltip-chords.spec.ts
  * from a checkout that sits beside its sibling repos: `just test-gui`
@@ -58,6 +60,7 @@ import type { Page } from "@playwright/test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { ctUserConfigDir } from "../../lib/ct-home";
+import { withSharedSession } from "../../lib/shared-ct-session";
 
 /**
  * The toolbar's controls, by the ids the view emits (`page-objects/
@@ -355,20 +358,21 @@ test("CHORD ORACLE accepts router spelling and rejects malformed, stale and wron
   expect(chordToPlaywrightKeys("g G")).toEqual(["g", "G"]);
 });
 
-test.describe("Debug toolbar tooltips name the bound chord, and wait for a rest", () => {
+withSharedSession(
+  "Debug toolbar tooltips name the bound chord, and wait for a rest",
+  { sourcePath: "py_console_logs/main.py", launchMode: "trace" },
+  (getPage) => {
   test.describe.configure({ mode: "serial" });
   test.setTimeout(120_000);
-  test.use({
-    sourcePath: "py_console_logs/main.py",
-    launchMode: "trace",
-  });
 
-  test.beforeEach(async ({ ctPage }) => {
+  test.beforeEach(async () => {
+    const ctPage = getPage();
     await expect(ctPage.locator("#next-image")).toBeVisible({ timeout: 60_000 });
     await restOffToolbar(ctPage as unknown as Page);
   });
 
-  test("PROVE THE INSTRUMENT: the hover lands, and only where it was aimed", async ({ ctPage }) => {
+  test("PROVE THE INSTRUMENT: the hover lands, and only where it was aimed", async () => {
+    const ctPage = getPage();
     const page = ctPage as unknown as Page;
     // Rule 5. Everything below this test is a statement about what hovering
     // does; if hovering does nothing, all of it passes without meaning. This
@@ -386,7 +390,8 @@ test.describe("Debug toolbar tooltips name the bound chord, and wait for a rest"
     expect(await visibleTooltipCount(page)).toBe(1);
   });
 
-  test("a tooltip is ABSENT immediately on hover and PRESENT after the delay", async ({ ctPage }) => {
+  test("a tooltip is ABSENT immediately on hover and PRESENT after the delay", async () => {
+    const ctPage = getPage();
     const page = ctPage as unknown as Page;
     // The reading that distinguishes a tooltip from a label. An always-visible
     // tooltip satisfies any check that only looks after the delay.
@@ -410,7 +415,8 @@ test.describe("Debug toolbar tooltips name the bound chord, and wait for a rest"
     expect(checkedControls).toBeGreaterThan(0);
   });
 
-  test("a pointer CROSSING the strip leaves no wake of tooltips", async ({ ctPage }) => {
+  test("a pointer CROSSING the strip leaves no wake of tooltips", async () => {
+    const ctPage = getPage();
     const page = ctPage as unknown as Page;
     // §10.5's second reading, and the reason the delay exists. Traverse every
     // control in paint order without resting on any, then look at the whole
@@ -433,7 +439,8 @@ test.describe("Debug toolbar tooltips name the bound chord, and wait for a rest"
     expect(maxSeen).toBe(0);
   });
 
-  test("a pointer RESTING on a control raises exactly one tooltip", async ({ ctPage }) => {
+  test("a pointer RESTING on a control raises exactly one tooltip", async () => {
+    const ctPage = getPage();
     const page = ctPage as unknown as Page;
     // Counted over every control, not existentially (rule 3): one control that
     // never raises its tooltip is the defect.
@@ -454,7 +461,8 @@ test.describe("Debug toolbar tooltips name the bound chord, and wait for a rest"
     expect(controlsThatRaised).toBe(13);
   });
 
-  test("a DISABLED control still raises its tooltip on a rest, and stays inert", async ({ ctPage }) => {
+  test("a DISABLED control still raises its tooltip on a rest, and stays inert", async () => {
+    const ctPage = getPage();
     const page = ctPage as unknown as Page;
     // `Debugger-Controls.md` requires a tooltip on EVERY debug-control button:
     // a control that cannot act yet still says what it does and which chord
@@ -507,7 +515,8 @@ test.describe("Debug toolbar tooltips name the bound chord, and wait for a rest"
     }
   });
 
-  test("EVERY control's tooltip names a chord, and none is a bare label", async ({ ctPage }) => {
+  test("EVERY control's tooltip names a chord, and none is a bare label", async () => {
+    const ctPage = getPage();
     const page = ctPage as unknown as Page;
     // The subject is selected by a property read off the page (the control has
     // a tooltip); the expectation relates two things the page reports (the
@@ -543,7 +552,8 @@ test.describe("Debug toolbar tooltips name the bound chord, and wait for a rest"
     expect(chords.size).toBe(13);
   });
 
-  test("EVERY control's tooltip names a chord the page actually has bound", async ({ ctPage }) => {
+  test("EVERY control's tooltip names a chord the page actually has bound", async () => {
+    const ctPage = getPage();
     const page = ctPage as unknown as Page;
     // §10.5, counted over every control on screen (rule 3): "one control with a
     // stale tooltip is the defect". This is the half of the strongest reading
@@ -566,7 +576,8 @@ test.describe("Debug toolbar tooltips name the bound chord, and wait for a rest"
     expect(controlsBound).toBe(13);
   });
 
-  test("the tooltip oracle follows a user's live keybindings.json rebind", async ({ ctPage }) => {
+  test("the tooltip oracle follows a user's live keybindings.json rebind", async () => {
+    const ctPage = getPage();
     const page = ctPage as unknown as Page;
     const file = path.join(ctUserConfigDir(), "keybindings.json");
     const previous = fs.existsSync(file) ? fs.readFileSync(file) : null;
@@ -601,7 +612,8 @@ test.describe("Debug toolbar tooltips name the bound chord, and wait for a rest"
     }
   });
 
-  test("PRESSING the key a tooltip names does what that control does", async ({ ctPage }) => {
+  test("PRESSING the key a tooltip names does what that control does", async () => {
+    const ctPage = getPage();
     const page = ctPage as unknown as Page;
     // §10.5's strongest reading: "read the key its own tooltip names, press
     // that key, and assert the session moves the way that control moves it."
@@ -696,4 +708,5 @@ test.describe("Debug toolbar tooltips name the bound chord, and wait for a rest"
     expect(comparedControls).toBe(STEPPING_CONTROLS.length);
     expect(comparedControls).toBeGreaterThan(0);
   });
-});
+  },
+);

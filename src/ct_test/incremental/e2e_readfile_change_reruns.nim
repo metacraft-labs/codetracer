@@ -20,7 +20,7 @@
 ## the FAIL-SAFE: a read file that becomes UNREADABLE / MISSING ⇒ re-run.
 ##
 ## The recording side is the documented MCR/RR accessed-file PROJECTION (a live
-## rr replay is Linux/rr-specific, gated the same way the campaign gates
+## rr replay is Linux/rr-specific, gated the same way the suite gates
 ## rr-dependent tests); the store + invalidation + root-hash fold are the REAL
 ## production code paths, exercised in full. Following the M4b test convention,
 ## the per-file change signals are NAMED procs over the fixture's literal paths

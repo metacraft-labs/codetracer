@@ -4,7 +4,7 @@
 Every case in PLAT-6's four suites claims to detect something. This script
 proves it, one case at a time: it patches a single line of the SUBJECT
 (`app/layout/binding.nim`, `app/layout/tab_strip.nim`, `app/input/mouse.nim`,
-`app/runtime.nim`, or `headless_app/layout_model.nim` where the property is one
+`app/runtime.nim`, or `ct_docking_layout/layout_model.nim` where the property is one
 PLAT-4 owns and this binding depends on) and requires that the **named** case
 fails. A mutation killed only by some other case is MISDIRECTED and is a
 failure of this harness, not a pass.
@@ -101,7 +101,7 @@ which is trap §4a exactly. M58 and M59 are the two `except` arms of
 `persistLayoutForSession`, previously declared unreachable in three headers and
 reached here on an ordinary `createTempDir()`.
 
-`test_layout_binding.nim`'s last case asserts a RUNTIME ASSERTION COUNT, so an
+`test_layout_binding.nim`'s whole-run check asserts a RUNTIME ASSERTION COUNT, so an
 arm that changes how many `ck`s run reddens that case as well as its own. That
 is expected and is reported as `(+N more)`; what is not tolerated is an arm
 whose named case stays green.
@@ -142,9 +142,9 @@ DOC = "src/frontend/tui/app/layout/persistence.nim"
 MOUSE = "src/frontend/tui/app/input/mouse.nim"
 RUNTIME = "src/frontend/tui/app/runtime.nim"
 STORE = "src/frontend/tui/host/layout_store.nim"
-INTER = "src/frontend/headless_app/layout_interaction.nim"
-GLHIT = "src/frontend/headless_app/golden_layout_hit.nim"
-MODEL = "src/frontend/headless_app/layout_model.nim"
+INTER = "libs/ct-docking-layout/src/ct_docking_layout/layout_interaction.nim"
+GLHIT = "libs/ct-docking-layout/src/ct_docking_layout/golden_layout_hit.nim"
+MODEL = "libs/ct-docking-layout/src/ct_docking_layout/layout_model.nim"
 SHELL = "src/frontend/tui/app/views/shell.nim"
 
 # THE HARNESS'S OWN INSTRUMENTS, held to the same restoration check as the
@@ -153,14 +153,16 @@ SHELL = "src/frontend/tui/app/views/shell.nim"
 #
 # `dual_snap.nim` is the one that made this necessary and it is not a
 # hypothetical. It decides whether a Tier-2 arm is graded against a FRESHLY
-# BUILT child: `newestSourceTime` stamps the app source, `test_app_runtime.nim`,
-# `app/` and `host/`, and `compileChildApp` rebuilds only when the binary is
-# older than that stamp. PLAT-6's verification reverted the stamp to its
-# `app/`-only form and re-ran M38B — a real defect in `host/layout_store.nim`,
-# graded at Tier 2 — and it **SURVIVED**, because the child was never rebuilt
-# and a stale binary graded as a passing one. That is a false GREEN produced by
-# an edit to a file the per-arm SHA-256 check did not cover, so the file that
-# decides whether a grade is real is now covered by it.
+# BUILT child: `newestSourceTime` stamps every directory the child's last
+# compile read (the app source, `test_app_runtime.nim`, `app/`, `host/` and the
+# rest of its imports), and `compileChildApp` rebuilds when anything in that
+# stamp changed after the compile that built the binary started. PLAT-6's
+# verification reverted the stamp to its `app/`-only form and re-ran M38B — a
+# real defect in `host/layout_store.nim`, graded at Tier 2 — and it
+# **SURVIVED**, because the child was never rebuilt and a stale binary graded as
+# a passing one. That is a false GREEN produced by an edit to a file the per-arm
+# SHA-256 check did not cover, so the file that decides whether a grade is real
+# is now covered by it.
 #
 # The same argument reaches three more files, and they are here for it rather
 # than for tidiness — each is compiled INTO the child binary a Tier-2 arm is
@@ -930,8 +932,8 @@ MUTATIONS = [
     ),
     Mutation(
         "M40", STORE,
-        "  layoutStateRoot() / LayoutDocumentFileName",
-        "  layoutStateRoot() / \"tui-layouts\" / LayoutDocumentFileName",
+        "  layoutStateRoot() / layoutDocumentFileName(mode)",
+        "  layoutStateRoot() / \"tui-layouts\" / layoutDocumentFileName(mode)",
         P_KEY,
         "PLAT-45 re-pointed this arm when the per-recording key it guarded was "
         "deleted: the document leaves the state root for PLAT-6's old "
@@ -1026,7 +1028,7 @@ MUTATIONS = [
     Mutation(
         "M45", RUNTIME,
         "  ## out.\n"
-        "  rt.layoutDocumentQuarantined = true",
+        "  rt.layoutQuarantined[rt.layoutHome] = true",
         "  ## out.\n"
         "  discard rt",
         P_EACCES,
@@ -1110,8 +1112,10 @@ MUTATIONS = [
     ),
     Mutation(
         "M51", RUNTIME,
-        "  rt.layoutDocumentQuarantined = result.status == lrsUnreadable",
-        "  rt.layoutDocumentQuarantined = false",
+        "  rt.layoutQuarantined[rt.app.layoutBinding.product] =\n"
+        "    result.status == lrsUnreadable",
+        "  rt.layoutQuarantined[rt.app.layoutBinding.product] =\n"
+        "    false",
         X_PRECMOD,
         "M45's twin on the OTHER path into the quarantine. `M45` covers the "
         "flag `host/layout_store.nim` sets by hand; this is the flag "
@@ -1123,7 +1127,7 @@ MUTATIONS = [
     ),
     Mutation(
         "M52", RUNTIME,
-        "  if not rt.layoutPersistenceEnabled():\n"
+        "  if not rt.layoutPersistenceEnabled(mode):\n"
         '    return LayoutPersistPlan(intent: lpiQuarantine, text: "")',
         "  if false:\n"
         '    return LayoutPersistPlan(intent: lpiQuarantine, text: "")',
@@ -1136,7 +1140,7 @@ MUTATIONS = [
     ),
     Mutation(
         "M55", STORE,
-        "      outcome: (if rt.layoutPersistenceEnabled(): lpoQuarantined\n"
+        "      outcome: (if rt.layoutPersistenceEnabled(mode): lpoQuarantined\n"
         "                else: lpoDisabled),",
         "      outcome: lpoQuarantined,",
         X_OFF,
@@ -1379,8 +1383,8 @@ DECLARED_SURVIVORS = [
     ),
     Mutation(
         "S13", STORE,
-        "  layoutStateRoot() / LayoutDocumentFileName",
-        "  joinPath(layoutStateRoot(), LayoutDocumentFileName)",
+        "  layoutStateRoot() / layoutDocumentFileName(mode)",
+        "  joinPath(layoutStateRoot(), layoutDocumentFileName(mode))",
         "",
         "`/` spelled as the `joinPath` it is. IT MUST SURVIVE, and it is THE "
         "CONTROL FOR M40, which rewrites the same expression (re-pointed with "
@@ -1436,10 +1440,10 @@ DECLARED_SURVIVORS = [
     Mutation(
         "S18", RUNTIME,
         "  ## out.\n"
-        "  rt.layoutDocumentQuarantined = true",
+        "  rt.layoutQuarantined[rt.layoutHome] = true",
         "  ## out.\n"
         "  let unreadable = true\n"
-        "  rt.layoutDocumentQuarantined = unreadable",
+        "  rt.layoutQuarantined[rt.layoutHome] = unreadable",
         "",
         "The quarantine named before it is assigned — the same field, the same "
         "value, the same one-statement body. IT MUST SURVIVE, and it is THE "
@@ -1502,8 +1506,8 @@ DECLARED_SURVIVORS = [
     ),
     Mutation(
         "S22", RUNTIME,
-        "  if not rt.layoutPersistenceEnabled():",
-        "  if not layoutPersistenceEnabled(rt):",
+        "  if not rt.layoutPersistenceEnabled(mode):",
+        "  if not layoutPersistenceEnabled(rt, mode):",
         "",
         "The persistence guard spelled as a plain call. IT MUST SURVIVE, and "
         "it is THE CONTROL FOR M52, which removes that guard.",
@@ -1511,9 +1515,9 @@ DECLARED_SURVIVORS = [
     ),
     Mutation(
         "S23", STORE,
-        "      outcome: (if rt.layoutPersistenceEnabled(): lpoQuarantined\n"
+        "      outcome: (if rt.layoutPersistenceEnabled(mode): lpoQuarantined\n"
         "                else: lpoDisabled),",
-        "      outcome: (if not rt.layoutPersistenceEnabled(): lpoDisabled\n"
+        "      outcome: (if not rt.layoutPersistenceEnabled(mode): lpoDisabled\n"
         "                else: lpoQuarantined),",
         "",
         "The same two-armed choice with the condition negated and the arms "
@@ -1523,8 +1527,10 @@ DECLARED_SURVIVORS = [
     ),
     Mutation(
         "S24", RUNTIME,
-        "  rt.layoutDocumentQuarantined = result.status == lrsUnreadable",
-        "  rt.layoutDocumentQuarantined = (result.status == lrsUnreadable)",
+        "  rt.layoutQuarantined[rt.app.layoutBinding.product] =\n"
+        "    result.status == lrsUnreadable",
+        "  rt.layoutQuarantined[rt.app.layoutBinding.product] =\n"
+        "    (result.status == lrsUnreadable)",
         "",
         "The quarantine predicate parenthesised — the same comparison, the "
         "same assignment. IT MUST SURVIVE, and it is THE CONTROL FOR M51, "
@@ -1591,6 +1597,10 @@ DECLARED_SURVIVORS = [
 ]
 
 RESULT_LINE = re.compile(r"^\s*\[(OK|FAILED)\]\s+(.*?)\s*$")
+
+# The named checks that are whole-run tallies rather than cases: they run after
+# every case, only in a run of the whole suite, and report only a failure.
+WHOLE_RUN_CHECKS = {C_COUNT, X_CELLS}
 
 
 @dataclass
@@ -1659,6 +1669,7 @@ def run_suite(suite: str = SUITE) -> RunResult:
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5] / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
 
 
 def main() -> int:
@@ -1667,6 +1678,9 @@ def main() -> int:
     refused = refuse_undeclared_arms(sys.argv[1:], globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     # AN UNKNOWN FLAG IS REFUSED BEFORE ANYTHING IS TOUCHED. It used to be
     # dropped, and the run became a full, file-mutating grade: `--only=A,B`
     # or `--derive` here graded every arm; `ci/test/harness-argument-refusal.sh`
@@ -1705,7 +1719,13 @@ def main() -> int:
                   f"failed={control.failed}")
             return 1
         named = SUITE_CASES[suite]
-        missing = [c for c in named if c not in control.passed]
+        # A WHOLE-RUN CHECK IS NOT A CASE. The tallies (`C_COUNT`, `X_CELLS`)
+        # are `whenEveryTestRan` checks (src/common/assertion_tally.nim): they
+        # print `[FAILED] <name>` and exit 1 when they fail and print no result
+        # line when they pass, so a control that exited 0 with no `[FAILED]`
+        # line for one is that check passing.
+        missing = [c for c in named if c not in control.passed and
+                   not (c in WHOLE_RUN_CHECKS and control.rc == 0)]
         if missing:
             print(f"CONTROL DID NOT RUN {len(missing)} NAMED CASES in "
                   f"{suite}: {missing}")
@@ -1716,6 +1736,7 @@ def main() -> int:
 
     problems = 0
     for mut in arms:
+        run_log_tag(mut)
         path = ROOT / mut.path
         original = path.read_text()
         occurrences = original.count(mut.find)

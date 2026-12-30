@@ -1,3 +1,9 @@
+## Ported to the scenarios src/tests/scenarios/gpui/edit-mode-*.yaml (the
+## operation sequences typed as OS keys into the shipped Edit window and
+## saved: insert, delete backward, split, undo, redo, delete / indent /
+## upper-case a selection); kept for the corpus-wide sequence check against
+## the in-process core, which no scenario ports.
+##
 ## PLAT-44 — PLAT-34's thirty pinned operation sequences, driven through the
 ## SHIPPED GPUI binary as WRITES, from keys.
 ##
@@ -34,6 +40,7 @@
 
 import std/[json, os, osproc, sets, streams, strutils, tables,
             tempfiles, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 import ./gpui_child_env
@@ -75,13 +82,15 @@ let shimDir = getEnv("ISONIM_GPUI_SHIM_DIR",
                    repo.parentDir / "isonim-gpui/rust/target/debug")
 
 proc runBinary(project, state: string; specs: seq[string]): (int, string) =
-  let p = startProcess(bin,
-    args = @["--edit", "--report-plan", "--width=1600", "--height=1200",
+  let p = startProcess("/bin/sh",
+    args = @["-c", gpuiRunScript("2>&1"), bin,
+             "--edit", "--report-plan", "--width=1600", "--height=1200",
              "--edit-keys=" & specs.join(","), project],
     env = gpuiChildEnv(shimDir, state),
-    options = {poStdErrToStdOut})
+    options = {})
   let output = p.outputStream.readAll()
   let rc = p.waitForExit()
+  if rc == TimeoutKilledExit: checkpoint("codetracer-gpui " & gpuiExitText(rc))
   p.close()
   (rc, output)
 
@@ -176,7 +185,6 @@ suite "PLAT-44: the thirty, as keys":
       finally:
         removeDir(dir)
 
-suite "PLAT-44 sequences — assertion tally":
-  test "CHECKS":
-    echo "CHECKS: ", CHECKS
-    check CHECKS > 0
+whenEveryTestRan "CHECKS":
+  echo "CHECKS: ", CHECKS
+  check CHECKS > 0

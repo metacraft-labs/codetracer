@@ -86,10 +86,12 @@
 ## Every helper that calls `check` is a `template`. The `proc`s return values.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import ../../tui/tests/fixtures/fixture_provider
 import std/[json, options, os, osproc, streams, strtabs, strutils, tables,
             tempfiles, unittest]
 import ./gpui_child_env
+import ../../../common/content_file_cache # the icons' stored names
 
 import codetracer_embed
 import styles/generated/design_tokens
@@ -224,7 +226,7 @@ proc windowPlan(width, height: int; ops: string; windowOps = "";
   args.add subject
   let errFile = genTempPath("plat40-calltrace-", ".err")
   let p = startProcess("/bin/sh",
-    args = @["-c", "exec \"$0\" \"$@\" 2>" & quoteShell(errFile), bin] & args,
+    args = @["-c", gpuiRunScript("2>" & quoteShell(errFile)), bin] & args,
     env = env, options = {})
   let output = p.outputStream.readAll()
   let rc = p.waitForExit()
@@ -233,7 +235,7 @@ proc windowPlan(width, height: int; ops: string; windowOps = "";
   removeFile(errFile)
   removeDir(state)
   if rc != 0:
-    checkpoint("codetracer-gpui exited " & $rc & ": " & err)
+    checkpoint("codetracer-gpui " & gpuiExitText(rc) & ": " & err)
     raise newException(IOError, "the window plan run failed (" & ops & " | " &
                        windowOps & ")")
   result = parseJson(output)
@@ -277,13 +279,14 @@ proc partText(row: JsonNode; kind: string): string =
   ""
 
 proc toggleIcon(row: JsonNode): string =
-  ## The file name of the icon a row's toggle part draws, "" when the row
-  ## has no toggle image.
+  ## The name of the icon a row's toggle part draws, "" when the row has no
+  ## toggle image: the file's name with the content cache's digest removed
+  ## (`content_file_cache.nameOfContentFile`), so it names the icon.
   for c in row{"children"}.getElems:
     if c.attr(CallPartAttr) == "toggle":
       for img in c{"children"}.getElems:
         let src = img.attr("src")
-        if src.len > 0: return src.extractFilename
+        if src.len > 0: return src.extractFilename.nameOfContentFile
   ""
 
 proc executionLine(plan: JsonNode): int =
@@ -530,11 +533,9 @@ suite "PLAT-40: the mark follows the pane's window, not the open's":
     ck again.len == 1 and mark.len == 1 and
        again[0].attr(CallIndexAttr) == mark[0].attr(CallIndexAttr)
 
-suite "PLAT-40 / PLAT35-F2: every case in this file ran":
-
-  test "the assertion count is the one this file declares":
-    checkpoint("counted " & $CHECKS & ", expected " & $ExpectedAssertions)
-    doAssert CHECKS == ExpectedAssertions,
-      "this suite's assertion count moved: counted " & $CHECKS &
-      ", declared " & $ExpectedAssertions &
-      ". A case that stopped running is not a case that passed."
+whenEveryTestRan "the assertion count is the one this file declares":
+  checkpoint("counted " & $CHECKS & ", expected " & $ExpectedAssertions)
+  doAssert CHECKS == ExpectedAssertions,
+    "this suite's assertion count moved: counted " & $CHECKS &
+    ", declared " & $ExpectedAssertions &
+    ". A case that stopped running is not a case that passed."

@@ -25,7 +25,7 @@
 ## no clock, and that is a defect a terminal front-end cannot survive.  CTUI-11
 ## measured the first half of it and closed it: ``replay-server`` exits 2 and
 ## writes no DAP at all for a folder it cannot open, so
-## ``src/frontend/tui/host/native_host.traceFolderProblem`` now ``stat``s for
+## ``src/frontend/host/native_host.traceFolderProblem`` now ``stat``s for
 ## the three trace shapes BEFORE the tty is claimed.  CTUI-14 measured the other
 ## half, on a folder that passes every one of those ``stat``s:
 ##
@@ -113,12 +113,16 @@
 when defined(js):
   {.error: "stdio_backend.nim is native-only (requires std/osproc)".}
 
-import std/[json, monotimes, osproc, streams, strutils, os, times,
+import std/[json, monotimes, osproc, streams, strutils, os, tables, times,
             asyncdispatch]
 when defined(posix):
   import std/posix
 import backend_service
+import dap_errors
 import stderr_capture
+import engine_stall_dump
+
+export dap_errors
 
 type
   DapReadBound* = object
@@ -150,6 +154,26 @@ type
       ## know what an input token is, and a front-end that had its keystroke
       ## eaten by its debug adapter would be a worse defect than the one this
       ## exists to fix.
+    progressCapMs*: int
+      ## A read whose ``timeoutMs`` ran out while the engine kept WRITING
+      ## TO STDERR is not a stall: the replay server's workers log as they
+      ## go (an rr replay's spawn, its socket, its run to the entry), and a
+      ## recording that takes longer than the budget to open on a loaded
+      ## host is still opening. With this set (``> 0``) the budget measures
+      ## silence on stdout AND stderr together, and a read gives up only
+      ## after ``timeoutMs`` with neither, or after ``progressCapMs`` in all.
+      ## ``0`` (the default) keeps the plain per-message budget.
+      ##
+      ## Measured 2026-11-26: opening a native rr recording through the pane
+      ## server took 32.6 s once on a loaded host, its worker logging all the
+      ## while, and was refused at the 30 s budget; the same open took 5.9 s
+      ## and 9.9 s on the next runs.
+    onWait*: proc() {.closure.}
+      ## Called while a bounded read waits with nothing arriving, about every
+      ## ``InterruptPollMs``: the waiting host's chance to keep its screen
+      ## alive — a resize, an elapsed-time note — while the engine works. It
+      ## must not read the engine's channel (this read owns it) and must not
+      ## consume the interrupt fd (``onInterrupt`` does). Nil: none.
     untimedOperations*: bool
       ## Whether a read that waits for an engine OPERATION is exempt from
       ## ``timeoutMs``.  ``false`` (the default, and every caller before the
@@ -173,15 +197,28 @@ type
       ##
       ## Contract: codetracer-pm ``spec/CLI/ct/ui-selection.md`` §8b.
 
-  DapStalledError* = object of CatchableError
-    ## The peer stopped answering and the clock ran out.
+  DapRequestRefusedError* = object of CatchableError
+    ## The peer ANSWERED a request whose answer the caller was synchronising
+    ## on through an event, and the answer was ``success: false``.  ``msg`` is
+    ## the engine's ``message``, verbatim (``requestRefusalText``).
     ##
-    ## A DISTINCT TYPE rather than an ``IOError``, because "the adapter died",
-    ## "the adapter refused" and "the adapter went quiet" are three different
-    ## reports and only the last of them is this one.
-
-  DapInterruptedError* = object of CatchableError
-    ## The user asked for the read to stop.  Not a failure of the peer.
+    ## A DISTINCT TYPE, for the reason ``DapStalledError`` is one: "the engine
+    ## refused this", "the engine went quiet" and "the engine refused the whole
+    ## recording" (``DapLaunchRefusedError``) are different reports, and a
+    ## refusal is the one after which the session is still good — the engine
+    ## stopped working on THIS request and is serving the next one.
+    ##
+    ## It exists because a refusal can be the ONLY answer.  A request sent
+    ## with ``sendDapRequestNoResponse`` whose result is an event —
+    ## ``ct/run-tracepoints``, answered by ``ct/tracepoint-results`` — is
+    ## refused by a response and no event: ``Handler::run_tracepoints``
+    ## (``src/db-backend/src/dap_handler.rs``) returns at the first ``?`` in
+    ## ``handle_trace_steps`` before the event is sent, and ``dap_server.rs``'s
+    ## ``send_failed_response`` answers the request ``success: false`` with the
+    ## error's text.  A wait for the event alone then has nothing to end it,
+    ## and in an attended terminal — no clock on an operation, no interrupt —
+    ## that froze the screen for good (codetracer#880).  ``waitForEvent``'s
+    ## ``answerOf`` ends the wait on that response and raises this.
 
   DapLaunchRefusedError* = object of CatchableError
     ## The peer ANSWERED, and what it answered was that the trace it had
@@ -204,6 +241,14 @@ type
     ## refusal is neither — it will say the same thing every time, and what it
     ## says is what the user needs.
 
+  PendingAnswer = object
+    ## A deferred request in flight: its future (nil for a synchronous
+    ## caller that was answered `prefetched` at once), and, when it was sent
+    ## while prefetching, the key its answer is kept under.
+    future: Future[JsonNode]
+    key: string
+    forStop: bool
+
   DapStdioBackend* = ref object
     ## Manages a replay-server child process and provides synchronous
     ## DAP request/response communication over pipes.
@@ -217,6 +262,10 @@ type
     closed: bool
       ## `close` has run: a second call (a host that closes the session it
       ## also handed to an SDK that disconnects it) does nothing.
+    refusal*: string
+      ## The engine's own sentence when this channel stands for a recording it
+      ## refused (`newRefusedBackend`): there was never a child to talk to.
+      ## Empty on every channel that has one.
     eventQueue*: seq[JsonNode]
       ## Buffer of DAP events received while waiting for a response.
       ## Tests can inspect or drain this queue after each action.
@@ -290,6 +339,53 @@ type
       ## is declared dead instead, and every later read fails at once.  Only a
       ## run with the clock on these reads (``untimedOperations`` false: one
       ## nobody watches) can reach it, and such a run ends on the stall.
+    deferMoves*: bool
+      ## Whether a MOVE sent through the `BackendService` adapter
+      ## (`DeferredMoveCommands`) is sent and LEFT IN FLIGHT instead of read to
+      ## its answer: `send` returns a pending future at once and the host
+      ## completes it when the answer arrives (`pollMove`, `takeLandedMove`).
+      ## False (the default, and every host but the terminal's input loop)
+      ## keeps every send synchronous.
+      ##
+      ## A move is silent until it lands — over a long recording for seconds —
+      ## and a host whose input loop is single-threaded is frozen for all of
+      ## it when the read blocks: no key, no repaint, no plugin. The terminal
+      ## sets this only around the calls that start a move from its loop
+      ## (`TuiSession.startingMoves`), and processes the landing as an event.
+    deferredRequests*: seq[string]
+      ## Requests that are ALWAYS left in flight on this channel (not only
+      ## while `deferMoves` is set): sent, their future returned pending and
+      ## completed when their answer is read — by `pollMove`, or by any
+      ## synchronous read that meets it first. For answers a ViewModel already
+      ## takes asynchronously and that the engine may take seconds to compute
+      ## — the terminal defers `ct/load-flow` (`FlowVM.requestWindow` reads an
+      ## acknowledgement-then-event answer, and a newer request supersedes an
+      ## older one in the engine). Empty: none (every host but the terminal).
+    pendingAnswers: Table[int, PendingAnswer]
+      ## The deferred requests in flight, by `seq`.
+    prefetching*: bool
+      ## While set, EVERY request but a move is left in flight — sent through
+      ## the `BackendService` adapter or through `sendDapRequest` alike — and
+      ## its answer is kept for the stop (`stopAnswers`). A host sets it while
+      ## it asks for a landed stop's panes, then builds the panes once the
+      ## answers are in, from the kept answers (`stopAnswersOwed`), so the
+      ## loop never waits for them. A synchronous caller gets a failed
+      ## response with `prefetched: true` at once; a ViewModel's future is
+      ## completed with the real answer when it arrives.
+    stopAnswers: Table[string, JsonNode]
+      ## The answers kept for the current stop, by command and arguments
+      ## (`answerKey`): a request whose answer is kept is answered from here,
+      ## with no round trip, until the host drops them (`dropStopAnswers`).
+    answeredDeferred: int
+      ## How many deferred requests have been answered — the host's cue to
+      ## draw what their answers changed (`takeAnsweredDeferred`).
+    moveSeq: int
+      ## The `seq` of the move in flight; 0 for none.
+    moveCmd: string
+    moveFuture: Future[JsonNode]
+    moveResponse: JsonNode
+      ## The move's answer once read (by `pollMove` or by any synchronous read
+      ## that met it first); nil while it is still in flight.
     readBuf: string
     readPos: int
       ## THE ONLY PLACE A BYTE FROM THE CHILD CAN BE HIDING.  See this module's
@@ -333,6 +429,8 @@ type
     ## clock.
     budgetMs: int
     at: MonoTime
+    start: MonoTime
+      ## When this read began: ``progressCapMs`` counts from here.
 
 proc readDeadline(backend: DapStdioBackend; operation: bool): ReadDeadline =
   ## The clock for the message about to be read, starting now.
@@ -340,8 +438,9 @@ proc readDeadline(backend: DapStdioBackend; operation: bool): ReadDeadline =
     if operation and backend.bound.untimedOperations: 0
     else: backend.bound.timeoutMs
   if budget > 0:
+    let now = getMonoTime()
     ReadDeadline(budgetMs: budget,
-                 at: getMonoTime() + initDuration(milliseconds = budget))
+                 at: now + initDuration(milliseconds = budget), start: now)
   else:
     ReadDeadline()
 
@@ -358,7 +457,8 @@ proc awaitReadable(backend: DapStdioBackend; deadline: ReadDeadline) =
   ## stream read it always did. The same holds for an untimed operation read
   ## with no interrupt fd: there is nothing for `select` to wait on but the
   ## pipe itself.
-  if deadline.budgetMs <= 0 and not backend.bound.watchesInterrupt:
+  if deadline.budgetMs <= 0 and not backend.bound.watchesInterrupt and
+     backend.bound.onWait.isNil:
     return
   when not defined(posix):
     # No `select` here. The bound is accepted and not honoured rather than
@@ -368,6 +468,8 @@ proc awaitReadable(backend: DapStdioBackend; deadline: ReadDeadline) =
     return
   else:
     let fd = backend.process.outputHandle
+    var deadline = deadline
+    var heard = backend.stderrCapture.bytesReceived()
     while true:
       var rs: TFdSet
       FD_ZERO(rs)
@@ -379,7 +481,22 @@ proc awaitReadable(backend: DapStdioBackend; deadline: ReadDeadline) =
           maxFd = backend.bound.interruptFd
       var sliceMs = InterruptPollMs
       if deadline.budgetMs > 0:
-        let left = (deadline.at - getMonoTime()).inMilliseconds
+        var left = (deadline.at - getMonoTime()).inMilliseconds
+        let cap = backend.bound.progressCapMs
+        if cap > 0:
+          # the engine's stderr is progress: the silence starts again
+          let now = getMonoTime()
+          let total = (now - deadline.start).inMilliseconds
+          let said = backend.stderrCapture.bytesReceived()
+          if said != heard:
+            heard = said
+            deadline.at = now + initDuration(milliseconds = deadline.budgetMs)
+            left = deadline.budgetMs
+          if total >= cap:
+            raise newException(DapStalledError,
+              "DapStdioBackend: the debug adapter sent no message in " &
+              $cap & " ms, though it kept logging")
+          left = min(left, cap - total)
         if left <= 0:
           raise newException(DapStalledError,
             "DapStdioBackend: the debug adapter sent nothing for " &
@@ -407,6 +524,8 @@ proc awaitReadable(backend: DapStdioBackend; deadline: ReadDeadline) =
         if backend.bound.onInterrupt():
           raise newException(DapInterruptedError,
             "DapStdioBackend: the read was interrupted by the user")
+      if ready == 0 and not backend.bound.onWait.isNil:
+        backend.bound.onWait()
       # Nothing to read yet. The next turn re-examines the deadline, and an
       # unbounded-but-watched read simply goes round again.
 
@@ -553,6 +672,8 @@ proc readDapMessage*(backend: DapStdioBackend;
   ## design until it finishes (see ``DapReadBound.untimedOperations``). It is
   ## untimed when the bound says so; when it is timed and runs out, the channel
   ## is declared dead (``abandonedOperation``).
+  if backend.refusal.len > 0:
+    raise newException(IOError, backend.refusal)
   if backend.broken:
     raise newException(DapStalledError,
       "DapStdioBackend: this channel was abandoned part way through a" &
@@ -578,6 +699,13 @@ proc readDapMessage*(backend: DapStdioBackend;
       let diagnostic = backend.diagnosticTail()
       if diagnostic.len > 0:
         error.msg.add("\nreplay-server stderr:\n" & diagnostic)
+      # WHAT THE ENGINE WAS DOING, captured now, before anything tears it
+      # down — when `engine_stall_dump.StallDiagnosticsEnvVar` asks for it
+      # (the test lanes do), so a stall on a CI runner says whether the
+      # engine was hung or starved.
+      let dump = dumpEngineState(backend.process.processID, error.msg)
+      if dump.len > 0:
+        error.msg.add("\nengine state: " & dump)
     raise
   except CatchableError as error:
     # ABANDONED PART WAY THROUGH: the stream is no longer at a message
@@ -590,6 +718,27 @@ proc readDapMessage*(backend: DapStdioBackend;
       error.msg.add("\nreplay-server stderr:\n" & diagnostic)
     raise
 
+proc stderrBytes*(backend: DapStdioBackend): int =
+  ## How many bytes the engine has written to stderr so far: its workers log
+  ## as they go, so a count that moves is an engine that is working
+  ## (`DapReadBound.progressCapMs`).
+  if backend.closed: 0 else: backend.stderrCapture.bytesReceived()
+
+proc stalledError*(backend: DapStdioBackend; budgetMs: int): ref DapStalledError =
+  ## The stall a caller that watches the clock itself declares (a host that
+  ## reads only what is readable, and so never blocks in `readDapMessage`):
+  ## the same message, the same engine diagnostics and the same `stalled`
+  ## mark (the teardown kills rather than waits) as a timed-out read.
+  result = newException(DapStalledError,
+    "DapStdioBackend: the debug adapter sent nothing for " & $budgetMs & " ms")
+  backend.stalled = true
+  let diagnostic = backend.diagnosticTail()
+  if diagnostic.len > 0:
+    result.msg.add("\nreplay-server stderr:\n" & diagnostic)
+  let dump = dumpEngineState(backend.process.processID, result.msg)
+  if dump.len > 0:
+    result.msg.add("\nengine state: " & dump)
+
 proc writeDapMessage*(backend: DapStdioBackend; msg: JsonNode) =
   ## Write a DAP message to the child's stdin using the wire format.
   ##
@@ -597,6 +746,8 @@ proc writeDapMessage*(backend: DapStdioBackend; msg: JsonNode) =
   ## session while a host may still hold it): the child's stdin is released
   ## then, and writing to it would be a write through a freed stream, not an
   ## error a caller can handle.
+  if backend.refusal.len > 0:
+    raise newException(IOError, backend.refusal)
   if backend.closed:
     raise newException(IOError,
       "DapStdioBackend: the replay channel is closed (the session ended)")
@@ -634,6 +785,58 @@ const SilentOperationCommands* = [
   ## takes silence there for "no step reaches that line", under its own
   ## ``LineJumpQuietMs``.
 
+const DeferredMoveCommands* = @SilentOperationCommands & @[
+    "ct/timeline-seek", "ct/goto-ticks"]
+  ## The requests `deferMoves` leaves in flight: the steps, and the seeks the
+  ## timeline sends. Every one is answered in the same shape — the move, then
+  ## ``stopped`` and ``ct/complete-move``, then the response
+  ## (``Handler::goto_ticks`` in ``src/db-backend/src/dap_handler.rs`` calls
+  ## ``complete_move`` before ``respond_dap``) — so the response is the
+  ## moment the move has landed and its events are already read.
+
+proc noteMoveAnswer(backend: DapStdioBackend; msg: JsonNode): bool
+
+proc noteAnswer(backend: DapStdioBackend; msg: JsonNode): bool =
+  ## Keep `msg` when it answers the move in flight or a deferred request.
+  if msg.getOrDefault("type").getStr("") != "response":
+    return false
+  let requestSeq = msg.getOrDefault("request_seq").getInt(-1)
+  if backend.pendingAnswers.hasKey(requestSeq):
+    let pending = backend.pendingAnswers[requestSeq]
+    backend.pendingAnswers.del(requestSeq)
+    inc backend.answeredDeferred
+    if pending.forStop:
+      backend.stopAnswers[pending.key] = msg
+    if not pending.future.isNil and not pending.future.finished:
+      pending.future.complete(msg)
+    return true
+  backend.noteMoveAnswer(msg)
+
+proc noteMoveAnswer(backend: DapStdioBackend; msg: JsonNode): bool =
+  ## Keep `msg` when it answers the move in flight. Any read may meet it — a
+  ## synchronous request sent while the move was in flight reads past it to
+  ## its own answer — so every read loop offers responses here first.
+  if backend.moveSeq > 0 and backend.moveResponse.isNil and
+     msg.getOrDefault("type").getStr("") == "response" and
+     msg.getOrDefault("request_seq").getInt(-1) == backend.moveSeq:
+    backend.moveResponse = msg
+    return true
+  false
+
+const LateAnswers* = ["ct/load-flow"]
+  ## Answers a stop is drawn without: asked for with the stop's panes, but
+  ## not waited for by them (`stopAnswersOwed`) — the flow window can take
+  ## seconds, and the editor draws it when it arrives.
+
+func answerKey(command: string; args: JsonNode): string =
+  ## What a kept answer is found by: the command and its arguments, exactly.
+  command & "\x00" & (if args.isNil: "" else: $args)
+
+proc keptAnswer*(backend: DapStdioBackend; command: string;
+                 args: JsonNode): JsonNode =
+  ## The answer kept for this stop for exactly this request, or nil.
+  backend.stopAnswers.getOrDefault(answerKey(command, args), nil)
+
 proc sendDapRequest*(backend: DapStdioBackend; command: string;
                      args: JsonNode = newJObject()): JsonNode =
   ## Send a DAP request and block until the matching response arrives.
@@ -647,6 +850,10 @@ proc sendDapRequest*(backend: DapStdioBackend; command: string;
   ## The wait for a ``SilentOperationCommands`` request's response is an
   ## operation read: untimed when ``bound.untimedOperations`` says so.
   let operation = command in SilentOperationCommands
+  # A KEPT ANSWER is this stop's answer to this very request.
+  let kept = backend.keptAnswer(command, args)
+  if not kept.isNil:
+    return kept
   inc backend.seqCounter
   let seqId = backend.seqCounter
 
@@ -657,6 +864,14 @@ proc sendDapRequest*(backend: DapStdioBackend; command: string;
     "arguments": args,
   }
   backend.writeDapMessage(request)
+  if backend.prefetching and command notin DeferredMoveCommands:
+    # Asked while the host prefetches a stop: left in flight, its answer
+    # kept, and this caller told so at once (what it builds is not drawn).
+    backend.pendingAnswers[seqId] =
+      PendingAnswer(key: answerKey(command, args), forStop: true)
+    return %*{"type": "response", "command": command, "request_seq": seqId,
+              "success": false, "prefetched": true,
+              "message": "asked ahead; answered when it arrives"}
 
   # Read messages until we find the response matching our sequence number.
   while true:
@@ -668,11 +883,15 @@ proc sendDapRequest*(backend: DapStdioBackend; command: string;
     elif msgType == "event":
       backend.eventQueue.add(msg)
       backend.undelivered.add(msg)
+    else:
+      discard backend.noteAnswer(msg)
     # Ignore other messages (e.g. reverse requests from the server).
 
 proc sendDapRequestNoResponse*(backend: DapStdioBackend; command: string;
-                                args: JsonNode = newJObject()) =
-  ## Send a DAP request and return without reading its reply.
+                                args: JsonNode = newJObject()): int
+                                {.discardable.} =
+  ## Send a DAP request and return without reading its reply.  Returns the
+  ## request's ``seq``.
   ##
   ## This does NOT mean the command is unanswered.  ``ct/calltrace-jump``,
   ## ``ct/event-jump`` and ``ct/trace-jump`` each end in ``respond_dap`` and
@@ -688,8 +907,15 @@ proc sendDapRequestNoResponse*(backend: DapStdioBackend; command: string;
   ##
   ## The caller should follow up with ``waitForEvent`` to consume the
   ## events emitted by the handler.
+  ##
+  ## The ``seq`` is returned for the caller whose event may never come: a
+  ## request the engine can REFUSE, which it does with a response and no
+  ## event, passes it to ``waitForEvent`` as ``answerOf`` so that the refusal
+  ## ends the wait.  DISCARDABLE because every other caller synchronises on
+  ## events its request always produces and has no use for it.
   inc backend.seqCounter
   let seqId = backend.seqCounter
+  result = seqId
 
   let request = %*{
     "seq": seqId,
@@ -699,9 +925,23 @@ proc sendDapRequestNoResponse*(backend: DapStdioBackend; command: string;
   }
   backend.writeDapMessage(request)
 
+proc requestRefusalText*(response: JsonNode): string =
+  ## The sentence a refused DAP response carries: its ``message`` (the
+  ## engine's own words — ``send_failed_response`` puts the handler's error
+  ## there), stripped; or, when it carries none, a sentence naming the
+  ## command, so a refusal is never reported as an empty string.
+  if response.isNil or response.kind != JObject:
+    return "the engine refused the request without saying why"
+  result = response.getOrDefault("message").getStr("").strip()
+  if result.len == 0:
+    result = "the engine refused '" &
+      response.getOrDefault("command").getStr("the request") &
+      "' without saying why"
+
 proc waitForEvent*(backend: DapStdioBackend; eventName: string;
                    maxMessages: int = 50; operation = false;
-                   accept: proc(event: JsonNode): bool = nil): JsonNode =
+                   accept: proc(event: JsonNode): bool = nil;
+                   answerOf = -1): JsonNode =
   ## Wait for a specific DAP event by name.
   ##
   ## First checks the buffered ``eventQueue``; if not found, reads new
@@ -728,6 +968,26 @@ proc waitForEvent*(backend: DapStdioBackend; eventName: string;
   ## to the subscribers like every event (``undelivered``) and neither queued
   ## nor returned. A queued one would otherwise be returned to the next
   ## caller that waits for the same name.
+  ##
+  ## ``answerOf``: the ``seq`` of the request (``sendDapRequestNoResponse``)
+  ## whose answer the event is. When given, that request's RESPONSE also ends
+  ## the wait, because the engine may answer with the response alone:
+  ##
+  ##   * ``success: false`` — the engine refused the request and will send no
+  ##     event for it: raises ``DapRequestRefusedError`` with its sentence
+  ##     (``requestRefusalText``). Without this a refused request was waited
+  ##     on for ever wherever the read has no clock (an attended terminal),
+  ##     and declared a dead channel wherever it has one.
+  ##   * ``success: true`` with no accepted event before it — a protocol
+  ##     violation, since the handlers this serves send their event BEFORE
+  ##     their response (``Handler::run_tracepoints``): raises ``ValueError``
+  ##     naming it, rather than waiting for an event that cannot follow.
+  ##
+  ## Only a response whose ``request_seq`` IS ``answerOf`` counts: an earlier
+  ## request's late response — a sweep whose wait ran out of its message
+  ## budget and whose answer is still in the stream — is skipped as every
+  ## response here always was. Events read before the response are queued
+  ## and delivered exactly as without it.
   proc wanted(event: JsonNode): bool =
     accept.isNil or accept(event)
 
@@ -753,8 +1013,19 @@ proc waitForEvent*(backend: DapStdioBackend; eventName: string;
           return msg
       else:
         backend.eventQueue.add(msg)
-    # Responses without a pending request are ignored (shouldn't happen
-    # in a well-behaved session but we tolerate it).
+    elif msgType == "response" and answerOf >= 0 and
+         msg.getOrDefault("request_seq").getInt(-1) == answerOf:
+      let success = msg.getOrDefault("success")
+      if success.isNil or success.kind != JBool or success.getBool():
+        raise newException(ValueError,
+          "DapStdioBackend: the engine answered '" &
+          msg.getOrDefault("command").getStr("") & "' without the '" &
+          eventName & "' event it sends before that answer")
+      raise newException(DapRequestRefusedError, requestRefusalText(msg))
+    else:
+      discard backend.noteAnswer(msg)
+    # Every other response is ignored: another request's, left in the stream
+    # by a caller that synchronised on events (`sendDapRequestNoResponse`).
 
   raise newException(ValueError,
     "DapStdioBackend: did not receive '" & eventName &
@@ -876,6 +1147,158 @@ proc deliverPendingEvents*(backend: DapStdioBackend) =
       raise
 
 # ---------------------------------------------------------------------------
+# A move left in flight (`deferMoves`)
+# ---------------------------------------------------------------------------
+
+proc deferredInFlight*(backend: DapStdioBackend): int =
+  ## How many deferred requests (`deferredRequests`) await their answer.
+  backend.pendingAnswers.len
+
+proc stopAnswersOwed*(backend: DapStdioBackend): int =
+  ## How many of the requests sent while prefetching are still unanswered.
+  for pending in backend.pendingAnswers.values:
+    if pending.forStop: inc result
+
+proc dropStopAnswers*(backend: DapStdioBackend) =
+  ## Forget the kept answers: the stop they answered has been drawn (or the
+  ## debugger has left it).
+  backend.stopAnswers.clear()
+
+proc takeAnsweredDeferred*(backend: DapStdioBackend): int =
+  ## How many deferred requests were answered since the last call; their
+  ## events are delivered to the subscribers first.
+  backend.deliverPendingEvents()
+  result = backend.answeredDeferred
+  backend.answeredDeferred = 0
+
+proc awaitDeferred*(backend: DapStdioBackend) =
+  ## Block until every deferred request is answered (a replayed journal at
+  ## its end, which owes the final frame every answer).
+  while backend.pendingAnswers.len > 0 and not backend.closed:
+    let msg = backend.readDapMessage(operation = true)
+    if msg.getOrDefault("type").getStr("") == "event":
+      backend.eventQueue.add(msg)
+      backend.undelivered.add(msg)
+    else:
+      discard backend.noteAnswer(msg)
+
+proc moveInFlight*(backend: DapStdioBackend): bool =
+  ## A deferred move was sent and its answer has not been taken yet
+  ## (`takeLandedMove`) — whether or not it has arrived.
+  backend.moveSeq > 0
+
+proc moveLanded*(backend: DapStdioBackend): bool =
+  ## The move in flight has been answered: its events are queued and its
+  ## response is waiting for `takeLandedMove`.
+  backend.moveSeq > 0 and not backend.moveResponse.isNil
+
+proc moveCommand*(backend: DapStdioBackend): string =
+  ## The command of the move in flight; "" for none.
+  if backend.moveSeq > 0: backend.moveCmd else: ""
+
+proc outputFd*(backend: DapStdioBackend): cint =
+  ## The child's stdout, for a host that selects on it beside its own input
+  ## (readable: `pollMove` has something to read). -1 once closed.
+  if backend.closed or backend.refusal.len > 0: -1
+  else: cint(backend.process.outputHandle)
+
+proc readable*(backend: DapStdioBackend): bool =
+  ## Whether a read would not wait: a byte is in `readBuf`, or on the pipe.
+  if backend.readPos < backend.readBuf.len:
+    return true
+  when defined(posix):
+    let fd = backend.process.outputHandle
+    var rs: TFdSet
+    FD_ZERO(rs)
+    FD_SET(fd, rs)
+    var tv: Timeval
+    posix.select(fd + 1, addr rs, nil, nil, addr tv) > 0
+  else:
+    false
+
+proc pollMove*(backend: DapStdioBackend): bool =
+  ## Read whatever the engine has already sent, WITHOUT WAITING for more, and
+  ## say whether the move in flight has landed.
+  ##
+  ## Never waits for a message to START: it reads only while the pipe (or the
+  ## buffer) has bytes. A message that has started is read to its end, as
+  ## every read here is — the engine writes each message whole, so that wait
+  ## is the length of one write, and `bound.timeoutMs` still ends it if the
+  ## engine dies half way. Events are queued and owed to the subscribers
+  ## exactly as a synchronous read queues them.
+  ##
+  ## Raises what `readDapMessage` raises: the engine exited (`IOError`) or the
+  ## channel was declared dead.
+  if backend.moveSeq == 0 and backend.pendingAnswers.len == 0:
+    return false
+  while (backend.moveSeq > 0 and backend.moveResponse.isNil or
+         backend.pendingAnswers.len > 0) and not backend.closed and
+        backend.readable():
+    let msg = backend.readDapMessage(operation = true)
+    if msg.getOrDefault("type").getStr("") == "event":
+      backend.eventQueue.add(msg)
+      backend.undelivered.add(msg)
+    else:
+      discard backend.noteAnswer(msg)
+  backend.moveSeq > 0 and not backend.moveResponse.isNil
+
+proc awaitMove*(backend: DapStdioBackend): JsonNode =
+  ## Block until the move in flight lands, and return its response (not yet
+  ## taken). The synchronous fallback: a teardown, or a second move asked for
+  ## while one is in flight by a caller that cannot wait for the loop.
+  while backend.moveSeq > 0 and backend.moveResponse.isNil:
+    let msg = backend.readDapMessage(operation = true)
+    if msg.getOrDefault("type").getStr("") == "event":
+      backend.eventQueue.add(msg)
+      backend.undelivered.add(msg)
+    else:
+      discard backend.noteAnswer(msg)
+  backend.moveResponse
+
+proc takeLandedMove*(backend: DapStdioBackend): JsonNode =
+  ## The landed move's response, its future completed with it and its events
+  ## delivered to the subscribers; the backend has no move in flight after
+  ## this. Nil when nothing has landed.
+  if backend.moveSeq == 0 or backend.moveResponse.isNil:
+    return nil
+  result = backend.moveResponse
+  let fut = backend.moveFuture
+  backend.moveSeq = 0
+  backend.moveCmd = ""
+  backend.moveResponse = nil
+  backend.moveFuture = nil
+  backend.deliverPendingEvents()
+  if not fut.isNil and not fut.finished:
+    fut.complete(result)
+
+proc abandonMove*(backend: DapStdioBackend) =
+  ## Give up on the move in flight (the channel failed under it). Its answer
+  ## may still arrive, and would be taken for a later operation's, so the
+  ## channel is declared dead (`abandonedOperation`); the future is completed
+  ## with a failed response so nothing waits on it.
+  if backend.moveSeq == 0:
+    return
+  let fut = backend.moveFuture
+  let command = backend.moveCmd
+  backend.moveSeq = 0
+  backend.moveCmd = ""
+  backend.moveResponse = nil
+  backend.moveFuture = nil
+  backend.abandonedOperation = true
+  if not fut.isNil and not fut.finished:
+    fut.complete(%*{"type": "response", "command": command,
+                    "success": false,
+                    "message": "the move was abandoned: the channel failed"})
+
+proc hasQueuedEvent*(backend: DapStdioBackend; eventName: string): bool =
+  ## Whether `eventName` is waiting in `eventQueue` (a `waitForEvent` for it
+  ## would return without reading).
+  for event in backend.eventQueue:
+    if event.getOrDefault("event").getStr("") == eventName:
+      return true
+  false
+
+# ---------------------------------------------------------------------------
 # Lifecycle
 # ---------------------------------------------------------------------------
 
@@ -902,7 +1325,7 @@ proc startReplayServer*(replayServerBin: string;
   let process = startProcess(
     replayServerBin,
     args = args,
-    options = {poUsePath},
+    options = {},
   )
 
   try:
@@ -919,6 +1342,17 @@ proc startReplayServer*(replayServerBin: string;
       discard process.waitForExit()
     process.close()
     raise
+
+proc newRefusedBackend*(refusal: string): DapStdioBackend =
+  ## The channel of a recording the engine refused: already closed, with no
+  ## child behind it, so a session built over it is a session whose replay has
+  ## ended (`TuiSession.ended`) and no entry point writes to it. Whatever still
+  ## asks is told the engine's own sentence, not that "the session ended".
+  ##
+  ## The native front-ends open a recording that carries graphics over one of
+  ## these when the engine refuses it, as the desktop shows that recording's
+  ## Visual Replay panes (Visual-Replay.md § The terminal and the GPUI window).
+  DapStdioBackend(closed: true, refusal: refusal)
 
 proc isClosed*(backend: DapStdioBackend): bool =
   ## Whether `close` has run: the child was ended and its handles released.
@@ -973,6 +1407,46 @@ proc toBackendService*(backend: DapStdioBackend): BackendService =
 
   let sendProc = proc(command: string;
                       args: JsonNode): BackendFuture[JsonNode] =
+    # A refused recording answers what the session's own construction asks
+    # with a failed response carrying the engine's sentence: the ViewModels
+    # already read a failed response, and building them is what shows the
+    # recording's graphics.
+    if b.refusal.len > 0:
+      var refused = newFuture[JsonNode]("DapStdioBackend.send")
+      refused.complete(%*{"type": "response", "command": command,
+                          "success": false, "message": b.refusal})
+      return refused
+    # A MOVE WHILE ANOTHER IS IN FLIGHT waits for the first to land: the
+    # engine answers in order, and two moves in flight would leave two sets
+    # of `stopped`/`ct/complete-move` for one landing to consume. The loop
+    # that defers moves holds its input while one is in flight, so this is
+    # the fallback for a caller that cannot wait for the loop.
+    if b.moveSeq > 0 and command in DeferredMoveCommands:
+      discard b.awaitMove()
+      discard b.takeLandedMove()
+    let kept = b.keptAnswer(command, args)
+    if not kept.isNil and command notin DeferredMoveCommands:
+      # This stop's answer to this very request, kept from the prefetch.
+      var answered = newFuture[JsonNode]("DapStdioBackend.send(" & command & ")")
+      answered.complete(kept)
+      return answered
+    if command in b.deferredRequests or
+       (b.prefetching and command notin DeferredMoveCommands):
+      # LEFT IN FLIGHT: answered later (`noteAnswer`), and, while
+      # prefetching, its answer kept for the stop.
+      let fut = newFuture[JsonNode]("DapStdioBackend.send(" & command & ")")
+      b.pendingAnswers[b.sendDapRequestNoResponse(command, args)] =
+        PendingAnswer(future: fut, key: answerKey(command, args),
+                      forStop: b.prefetching and command notin LateAnswers)
+      return fut
+    if b.deferMoves and command in DeferredMoveCommands:
+      # LEFT IN FLIGHT: sent, and answered later by `takeLandedMove`.
+      let fut = newFuture[JsonNode]("DapStdioBackend.send(" & command & ")")
+      b.moveSeq = b.sendDapRequestNoResponse(command, args)
+      b.moveCmd = command
+      b.moveFuture = fut
+      b.moveResponse = nil
+      return fut
     # The BackendService interface uses CT-prefixed command names.
     # We forward them as-is; replay-server recognises both DAP standard
     # commands and ct/* custom commands.
@@ -994,10 +1468,16 @@ proc toBackendService*(backend: DapStdioBackend): BackendService =
       b.eventHandlers.add(handler)
 
   let disconnectProc = proc() =
-    try:
-      discard b.sendDapRequest("disconnect")
-    except:
-      discard
+    # A MOVE IN FLIGHT IS NOT WAITED FOR: the engine answers in order, so a
+    # `disconnect` sent behind a long `continue` would hold the teardown until
+    # the move landed. The child is ended instead (`close`, `stalled`).
+    if b.moveSeq > 0 and b.moveResponse.isNil or b.pendingAnswers.len > 0:
+      b.stalled = true
+    else:
+      try:
+        discard b.sendDapRequest("disconnect")
+      except:
+        discard
     b.close()
 
   BackendService(

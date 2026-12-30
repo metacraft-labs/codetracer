@@ -1,5 +1,4 @@
-## io-mon live read-file capture for MATERIALIZED-trace recorders — the M6b
-## deliverable of the Incremental-Test-Runner campaign.
+## io-mon live read-file capture for MATERIALIZED-trace recorders.
 ##
 ## # Why a second read-file source
 ##
@@ -44,7 +43,7 @@
 ##
 ## # Launched binaries are part of the dependency set (spec §16.7.8)
 ##
-## Per `Nim-Parallel-Test-Framework.md` §16.7.8, a test's invalidation set is
+## A test's invalidation set is
 ##   code deps ∪ read-file deps ∪ LAUNCHED-BINARY deps,
 ## transitive over the whole process tree. A launched binary (e.g. the compiler a
 ## test shells out to) loads via mmap/dyld, so it NEVER shows up as an
@@ -78,6 +77,7 @@
 ## (`buildArtifactMaterialized`) turns that into a re-run, never a silent skip.
 
 import std/[algorithm, os, osproc, sets, strtabs, tables, times]
+import ../../common/tool_lookup
 import results
 
 import io_mon/depfile  # the format-only surface (readMonitorDepFile /
@@ -135,22 +135,25 @@ proc findSnoopCli*(): string =
   ## rather than in-process. Lookup order:
   ##   1. `$IO_MON` (operator / dev-shell / test pin) — used as-is if it
   ##      names an existing file.
-  ##   2. `io-mon` beside the running executable — the packaged layout: the
-  ##      Nix package installs it in the `bin/` that holds `ct` and `ct-test`,
-  ##      with the shim in the `lib/` io-mon's own discovery reads
-  ##      (`<bin>/../lib`), so the CLI and the shim found are the pair that
-  ##      shipped together.
+  ##   2. `io-mon` beside the running executable, for an install that puts
+  ##      the CLI next to `ct-test` with the shim in the `lib/` io-mon's own
+  ##      discovery reads (`<bin>/../lib`). The Nix package does not: it keeps
+  ##      the pair private under `libexec/codetracer/{bin,lib}` and its
+  ##      `ct-test` wrapper pins `$IO_MON` (step 1) and
+  ##      `$REPRO_MONITOR_SHIM_LIB` to them, so the CLI and the shim found are
+  ##      still the pair that shipped together.
   ##   3. `io-mon` on `$PATH` (the dev shell prepends io-mon's build/bin
   ##      when the sibling is present).
   ## Returns the absolute path of the first existing candidate, or "" when no
   ## snoop CLI is locatable (⇒ the live arm gates / fails safe — never faked).
   let pinned = getEnv(IoMonSnoopEnvVar)
-  if pinned.len > 0 and fileExists(pinned):
-    return absolutePath(pinned)
+  if pinned.len > 0:
+    let named = configuredTool(IoMonSnoopEnvVar, pinned)
+    if named.len > 0 or not pinned.isBareName: return named
   let beside = getAppDir() / addFileExt(IoMonSnoopBinaryName, ExeExt)
   if fileExists(beside):
     return beside
-  let onPath = findExe(IoMonSnoopBinaryName)
+  let onPath = findTool(IoMonSnoopBinaryName)
   if onPath.len > 0:
     return onPath
   ""

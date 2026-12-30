@@ -110,6 +110,23 @@ function Assert-NonInteractiveDebugger {
 
   Set-PSDebug -Off
 
+  # The breaks above are not the only way in. The Windows runner cancels a
+  # step with Ctrl+C, and about 8 s later Ctrl+Break, and the pwsh host
+  # answers Ctrl+Break, or Wait-Debugger, by entering its debugger whatever the
+  # preferences say. That is what origin-DAP Windows job 136956922171 did at its
+  # 75-minute timeout in run 44940608244: "[DBG]" at 20:55:28, 8 s after the
+  # bound, then blocked until the runner killed it. With the runspace's
+  # debug mode at None, nothing can enter the debugger, so the step ends
+  # instead of waiting on a prompt nothing answers
+  # (ci/test/windows-debugger-guard-test.sh).
+  # This one is applied on every host, so it is not reported as an
+  # intervention: the return value names only what the runner arrived with.
+  try {
+    $Host.Runspace.Debugger.SetDebugMode([System.Management.Automation.DebugModes]::None)
+  } catch {
+    $applied += "could not set the debug mode to None: $($_.Exception.Message)"
+  }
+
   return $applied
 }
 
@@ -473,6 +490,55 @@ function Download-String {
 
 $script:NativeCommandTimeoutSecondsDefault = 1800
 
+function ConvertTo-NativeCommandLine {
+  <#
+    .SYNOPSIS
+      Join arguments into one command line the child splits back exactly.
+
+    .DESCRIPTION
+      Start-Process joins an -ArgumentList array with spaces and quotes
+      nothing, so an argument containing a space reaches the child as several.
+      `bash -lc "set -euo pipefail; pacman -Sy ..."` ran a bare `set` (which
+      prints the variables and exits 0) and never ran pacman, and the MSYS2
+      Tup prerequisites were then reported missing (codetracer run
+      44384977215, win-ci-bare-001). This quotes each argument by the rules
+      CommandLineToArgvW and the MSVC/MinGW runtimes split by: an argument
+      with whitespace or a quote, or an empty one, is wrapped in quotes; a
+      quote inside it is escaped, and the backslashes before a quote or before
+      the closing quote are doubled.
+  #>
+  param([Parameter(Mandatory = $true)][AllowEmptyString()][string[]]$ArgumentList)
+
+  $parts = foreach ($arg in $ArgumentList) {
+    if ($arg.Length -gt 0 -and $arg -notmatch '[\s"]') {
+      $arg
+      continue
+    }
+    $sb = [System.Text.StringBuilder]::new()
+    [void]$sb.Append('"')
+    $backslashes = 0
+    foreach ($ch in $arg.ToCharArray()) {
+      if ($ch -eq '\') {
+        $backslashes++
+        continue
+      }
+      if ($ch -eq '"') {
+        [void]$sb.Append([char]'\', 2 * $backslashes + 1)
+      } elseif ($backslashes -gt 0) {
+        [void]$sb.Append([char]'\', $backslashes)
+      }
+      $backslashes = 0
+      [void]$sb.Append($ch)
+    }
+    if ($backslashes -gt 0) {
+      [void]$sb.Append([char]'\', 2 * $backslashes)
+    }
+    [void]$sb.Append('"')
+    $sb.ToString()
+  }
+  $parts -join ' '
+}
+
 function Invoke-BoundedNativeCommand {
   <#
     .SYNOPSIS
@@ -498,7 +564,7 @@ function Invoke-BoundedNativeCommand {
   #>
   param(
     [Parameter(Mandatory = $true)][string]$FilePath,
-    [Parameter(Mandatory = $true)][string[]]$ArgumentList,
+    [Parameter(Mandatory = $true)][AllowEmptyString()][string[]]$ArgumentList,
     [Parameter(Mandatory = $true)][string]$Activity,
     [int]$TimeoutSeconds = 0
   )
@@ -513,7 +579,7 @@ function Invoke-BoundedNativeCommand {
   $process = $null
   try {
     $process = Start-Process -FilePath $FilePath `
-      -ArgumentList $ArgumentList `
+      -ArgumentList (ConvertTo-NativeCommandLine -ArgumentList $ArgumentList) `
       -NoNewWindow `
       -PassThru `
       -RedirectStandardInput $emptyStdin

@@ -16,6 +16,7 @@
 ## Lane: `main-process` (`nim js -d:nodejs -d:ctIndex -d:server`).
 
 import std/[unittest, jsffi, strutils]
+import ../../common/assertion_tally
 
 import ../index/host_session_guard
 
@@ -135,7 +136,6 @@ suite "ct host origins":
       ck guard.refusal(fakeRequest(cstring("/?ct_session=" & Supplied),
         headers({"origin": foreign}))) == "origin not allowed"
 
-suite "assertion count":
-  test "assertion count":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

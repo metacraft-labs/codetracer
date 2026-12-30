@@ -3,7 +3,7 @@
 the GPUI window (codetracer-pm `spec/Planned-Features/Build-Output-Pane.md`
 §3.3, `Edit-Mode-Toolbar.md` §11): the words and the list every front-end
 draws (moved into `errors_vm`), the one rule from a build's lines to its rows
-(`build_diagnostics`), the native reader of a build (`tui/host/build_problems`),
+(`build_diagnostics`), the native reader of a build (`host/build_problems`),
 the terminal's painter, runtime, host source, layout and loop, the GPUI leaf
 and window, the shared Edit-mode footer, the vocabulary view, and the
 desktop's Build component.
@@ -42,6 +42,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[4]
@@ -58,13 +59,14 @@ TIMEOUT = 3600
 # Subjects.
 VM = "src/frontend/viewmodel/viewmodels/errors_vm.nim"
 RULE = "src/frontend/viewmodel/viewmodels/build_diagnostics.nim"
-READER = "src/frontend/tui/host/build_problems.nim"
+READER = "src/frontend/host/build_problems.nim"
 SOURCE = "src/frontend/tui/host/problems_source.nim"
 TUI_PANE = "src/frontend/tui/app/views/problems_pane.nim"
 RUNTIME = "src/frontend/tui/app/runtime.nim"
 SHELL = "src/frontend/tui/app/views/shell.nim"
 PROFILE = "src/frontend/tui/app/layout/profile.nim"
-LAYOUT = "src/frontend/headless_app/layout_model.nim"
+LAYOUT = "libs/ct-docking-layout/src/ct_docking_layout/layout_model.nim"
+CTPANES = "src/frontend/headless_app/codetracer_panes.nim"
 TUI_MAIN = "src/frontend/tui/main.nim"
 GPUI_LEAF = "src/frontend/gpui/problems_leaf.nim"
 GPUI_MAIN = "src/frontend/gpui/main.nim"
@@ -81,6 +83,7 @@ SPEC = "src/tests/gui/tests/problems-pane/plat55-problems-capture.spec.ts"
 SUBJECTS = [VM, RULE, READER, SOURCE, TUI_PANE, RUNTIME, SHELL, PROFILE,
             LAYOUT, TUI_MAIN, GPUI_LEAF, GPUI_MAIN, VOCAB, DESKTOP_BUILD]
 SUITES = [VMU, TBL, PTY, PLAN, SPEC]
+DESKTOP_ANSWERS = {SPEC: "src/tests/visual/answers/plat55-problems.electron.json"}
 
 TBL_BUILD = "*::a real failing build: rows, highlight, F8, a press, buttons, keys"
 PLAN_ROWS = "*::a real failing build: the desktop's rows, counts and buttons"
@@ -161,7 +164,9 @@ ARMS = [
     ("R4", [(RUNTIME, "    buf.moveCaretTo(max(1, line) - 1, max(1, col) - 1)", "    discard")],
      [(TBL, TBL_BUILD)],
      "K35: the file opens with the caret not at the diagnostic"),
-    ("L1", [(LAYOUT, "    if find(tree, d.pane).isNil:", "    if false:")],
+    (# L1 re-aimed 2026-12-07: the Edit-mode footer is CodeTracer's catalogue
+     # (codetracer_panes.nim) and finds the docked pane by id.
+     "L1", [(CTPANES, "    if find(tree, d.id).isNil:", "    if false:")],
      [(TBL, TBL_BUILD), (PTY, None), (PLAN, PLAN_ROWS)],
      "Edit mode docks no footer (the desktop's PROBLEMS is missing)"),
     ("L2", [(PROFILE, "     paneProblems,", ""),
@@ -268,13 +273,13 @@ def record_controls():
         print("REFUSED: re-recording now would certify an unaimed arm (§39a).")
         return 1
     with open(CONTROL, "w") as f:
-        f.write("# Control digests for run-plat55-test-results-mutations.py —\n"
+        f.write("# Control digests for run-plat55-problems-mutations.py —\n"
                 "# the subjects AND the suites the arms are graded by (§16c).\n"
                 "# Refreshed with --record-control-hashes, gated by the\n"
                 "# needle scan (§39a).\n")
-        for rel in SUBJECTS + SUITES:
+        for rel in SUBJECTS + SUITES + list(DESKTOP_ANSWERS.values()):
             f.write(f"{sha(rel)}  {rel}\n")
-    print(f"recorded {len(SUBJECTS) + len(SUITES)} control digests")
+    print(f"recorded {len(SUBJECTS) + len(SUITES) + len(DESKTOP_ANSWERS)} control digests")
     return 0
 
 
@@ -283,13 +288,18 @@ def controls_match():
         print("NO CONTROL DIGESTS — run --record-control-hashes first.")
         return False
     ok = True
+    recorded = set()
     for line in CONTROL.read_text().splitlines():
         if not line or line.startswith("#"):
             continue
         digest, rel = line.split("  ", 1)
+        recorded.add(rel)
         if sha(rel) != digest:
             print(f"CONTROL DIGEST MOVED: {rel}")
             ok = False
+    for rel in set(SUBJECTS + SUITES + list(DESKTOP_ANSWERS.values())) - recorded:
+        print(f"CONTROL DIGEST ABSENT: {rel}")
+        ok = False
     return ok
 
 
@@ -297,7 +307,7 @@ def build_with(env_var, recipe):
     cmd = os.environ.get(env_var)
     argv = ["bash", "-c", cmd] if cmd else ["just", recipe]
     p = subprocess.run(argv, cwd=REPO, capture_output=True, text=True,
-                       timeout=TIMEOUT)
+                       timeout=build_timeout(TIMEOUT))
     if p.returncode != 0:
         print((p.stdout + p.stderr)[-2000:])
     return p.returncode == 0
@@ -328,7 +338,60 @@ def portable_cause(line):
     return head + (tail.group(0) if tail else "")
 
 
+FAILURE_MARKERS = ("Check failed: ", "Unhandled exception: ")
+
+
+def output_order_failures(out):
+    """Every failure the suite printed, in the order it printed them.
+
+    A failed `check` prints `Check failed: <expr>`; a `waitFor` that never
+    sees its needle raises, and unittest prints `Unhandled exception: <msg>`.
+    Both are failures, so both are collected, and the FIRST in output order
+    is the cause. Collecting `Check failed:` lines before exceptions would
+    let the end-of-test `countedAssertions == ExpectedAssertions` check (which
+    fails as a consequence of any earlier raise) mask the behavioural wait
+    that actually failed first."""
+    failures = []
+    for ln in out.splitlines():
+        hits = [(ln.find(m), m) for m in FAILURE_MARKERS if m in ln]
+        if not hits:
+            continue
+        at, marker = min(hits)
+        failures.append(portable_cause(ln[at + len(marker):].strip()))
+    return failures
+
+
 def run_spec(suite):
+    """Read the live Electron verdict, retaining its output outside the inputs."""
+    saved = {rel: path_of(rel).read_bytes() if path_of(rel).exists() else None
+             for rel in DESKTOP_ANSWERS.values()}
+    try:
+        return run_spec_capture(suite)
+    finally:
+        try:
+            for rel in saved:
+                path = path_of(rel)
+                if path.exists():
+                    live = path.read_bytes()
+                    NIMCACHE.mkdir(parents=True, exist_ok=True)
+                    archive = Path(tempfile.mkdtemp(prefix="desktop-answer-", dir=NIMCACHE))
+                    (archive / "answer.json").write_bytes(live)
+                    (archive / "manifest.json").write_text(json.dumps({
+                        "suite": suite, "path": rel,
+                        "sha256": hashlib.sha256(live).hexdigest(),
+                    }, indent=2) + "\n")
+        finally:
+            for rel, entry in saved.items():
+                path = path_of(rel)
+                if entry is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    path.write_bytes(entry)
+                if (path.read_bytes() if path.exists() else None) != entry:
+                    raise RuntimeError(f"desktop capture did not restore {rel}")
+
+
+def run_spec_capture(suite):
     """The Electron spec: GREEN on rc 0, else RED on its first expectation."""
     cmd = os.environ.get("PLAT55_DESKTOP_TEST")
     argv = ["bash", "-c", cmd] if cmd else \
@@ -341,6 +404,7 @@ def run_spec(suite):
     except subprocess.TimeoutExpired:
         return "HUNG", []
     out = (p.stdout or "") + (p.stderr or "")
+    keep_run_output(suite, out)
     if p.returncode == 0:
         return ("GREEN", []) if " passed" in out else ("RAN-NOTHING", [])
     plain = re.sub(r"\x1b\[[0-9;]*m", "", out)
@@ -362,20 +426,24 @@ def run_suite(suite, test_filter):
     if test_filter:
         cmd.append(test_filter)
     try:
-        p = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True,
+        p = subprocess.run(cmd, cwd=REPO, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, text=True,
                            timeout=TIMEOUT, env=env)
     except subprocess.TimeoutExpired:
         return "HUNG", []
-    out = (p.stdout or "") + (p.stderr or "")
+    # Merge at the pipe so a stderr exception cannot be reordered behind a
+    # later stdout count check when selecting the first behavioural cause.
+    out = p.stdout or ""
+    keep_run_output(suite, out)
     if p.returncode == 124:
         return "HUNG", []
-    failures = [portable_cause(ln.strip().split("Check failed: ", 1)[1])
-                for ln in out.splitlines() if "Check failed: " in ln]
+    failures = output_order_failures(out)
     if p.returncode == 0:
         ran = out.count("[OK]")
         return ("GREEN", failures) if ran > 0 else ("RAN-NOTHING", [])
     if not failures and "Error:" in out and "[FAILED]" not in out:
-        return "DID-NOT-COMPILE", failures
+        # A run that could not start is not one that did not compile (ci/lib/harness_guard.py).
+        return classify_unfinished_run(out), failures
     if not failures:
         failures = [portable_cause(ln.strip()) for ln in out.splitlines()
                     if "[FAILED]" in ln or "Unhandled exception" in ln][:1]
@@ -386,7 +454,7 @@ def grade(suites):
     first, verdict = "", "GREEN"
     for s, flt in suites:
         v, f = run_suite(s, flt)
-        if v in ("HUNG", "DID-NOT-COMPILE", "RAN-NOTHING"):
+        if v in ("HUNG", *UNFINISHED_RUN, "RAN-NOTHING"):
             return v, ""
         if v == "RED":
             verdict = "RED"
@@ -396,7 +464,9 @@ def grade(suites):
 
 
 sys.path.insert(0, str(REPO / "ci" / "lib"))
-from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import build_timeout, refuse_undeclared_arms  # noqa: E402
+from harness_guard import classify_unfinished_run, UNFINISHED_RUN  # noqa: E402
+from harness_guard import keep_run_output, run_log_start, run_log_tag  # noqa: E402
 
 
 def main():
@@ -439,17 +509,22 @@ def main():
     if needs_desktop and not build_desktop():
         print("ABORT: the unmutated desktop does not build.")
         return 1
+    run_log_start(Path(__file__).stem.removeprefix("run-"), REPO)
     graded = sorted({(s, flt or "") for arm in selected for s, flt in arm[2]})
     for s, flt in graded:
         v, f = run_suite(s, flt or None)
         if v != "GREEN":
             print(f"ABORT: the baseline of {s} is {v}: {f[:1]}")
             return 1
+        if not controls_match():
+            print("ABORT: baseline changed controlled inputs; nothing was mutated.")
+            return 1
     print(f"baseline GREEN ({len(graded)} suite run(s))")
     because = json.loads(BECAUSE.read_text()) if BECAUSE.exists() else {}
     digests = {rel: sha(rel) for rel in SUBJECTS}
     derived, bad = {}, []
     for arm_id, edits, suites, what in selected:
+        run_log_tag(arm_id)
         files = sorted({rel for rel, _, _ in edits})
         backups = {}
         for rel in files:

@@ -31,8 +31,14 @@
 ## disabled one gives, the welcome tab and form a choice opens, the buffer a
 ## choice makes active — is the runtime's and the shared models' own; the
 ## host performing the intent end to end is `real_terminal/test_plat51b_pty`.
+##
+## Where `calc` cannot be produced (no `ct`, no Python recorder, a cold
+## fixture cache), every case that needs it is the counted
+## `MISSING-PREREQ SKIP:` line `just test-tui` documents — see
+## `requireCalcRecorded` — and the engine-free cases still run and count.
 
 import std/[base64, os, osproc, posix, strutils, tables, unicode, unittest]
+import ../../../common/assertion_tally
 
 import ../app/runtime
 import ../app/tui_app
@@ -43,19 +49,29 @@ import ../app/layout/profile
 import ../app/theme/capabilities
 import ../app/theme/roles
 import ../host/control_icons
-import ../host/edit_host
+import ../../host/edit_host
 import ../host/tui_session
 from backend/stdio_backend import toBackendService
 import ../../../common/terminal_graphics/[raster, path_raster]
 import headless_app/session_tabs
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import headless_app/welcome_tabs
 import codetracer_embed
 import ./fixtures/fixture_provider
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 515
+const ExpectedAssertions = 537
+  ## 528 -> 537: CTF-M3 4e checks each session tab against the caption
+  ## strip: its width and where its label starts.
+  ## 527 -> 528 (2026-12-10): the omnibar frame case checks the ranked first
+  ## result on row 2 and that the debugger's step commands are still listed.
+  ## 515 -> 527 (2026-11-29): the session header left the row. The narrow
+  ## case moved from 80 to 30 columns (at 80 every control now fits, and its
+  ## priority-prefix loop counts the controls shown), a new 80-column case
+  ## asserts that everything fits there (+3), and the wide and narrow cases
+  ## assert the header's absence.
   ## 514 -> 515 (2026-10-28): the footer case also checks that
   ## `profileLayoutValue`'s docked panes are the ones the runtime shows.
   ## 379 (M74, codetracer#841) -> 514 (M76, codetracer#843): +135 — the
@@ -69,6 +85,43 @@ var countedAssertions = 0
 template ck(condition: untyped) =
   inc countedAssertions
   check condition
+
+# ---------------------------------------------------------------------------
+# The real `calc` recording, and what its absence is reported as
+# ---------------------------------------------------------------------------
+
+let calcFixture = resolveFixture("calc")
+  ## Resolved once, for every case below that opens a real session (the M74
+  ## File menu and the M76 Debug menu, Stop and top-bar Stop cases).
+
+const SessionCases = 12
+  ## The cases that open `calcFixture`, each starting `requireCalcRecorded()`.
+const SessionCaseAssertions = 171
+  ## How many of `ExpectedAssertions` those cases make when `calc` resolves:
+  ## 515 less the 344 the engine-free cases make. Measured 2026-11-09 with no
+  ## `ct` (356 counted, 12 of them the skip lines' own assertions).
+
+var skippedSessionCases = 0
+
+template requireCalcRecorded() =
+  ## The first statement of every case over the real `calc` recording.
+  ##
+  ## An absent prerequisite — no `ct`, no Python recorder, nothing cached —
+  ## is the counted `MISSING-PREREQ SKIP:` line `just test-tui` documents,
+  ## reported as `test_fixture_corpus.nim` reports it, and never a failure:
+  ## it says what to install, not that the menu is broken. The skip still
+  ## asserts that the line carries the prefix and names the fixture, and the
+  ## count guard at the end of the file checks that every session case
+  ## skipped together. A prerequisite that IS present and misbehaves does
+  ## not land here: a recording that fails raises out of `resolveFixture`,
+  ## and a session that misbehaves fails the case's own assertions.
+  if calcFixture.outcome == foMissingPrereq:
+    inc skippedSessionCases
+    let message = missingPrereqMessage(calcFixture.spec, calcFixture.detail)
+    echo "  ", message
+    ck message.startsWith(MissingPrereqSkipPrefix) and "calc" in message
+    skip()
+    return
 
 const
   F12 = "\x1b[24~"
@@ -109,7 +162,7 @@ proc typeLine(rt: TuiRuntime; line: string): RuntimeOutcome =
 
 suite "PLAT-48: the top bar row":
 
-  test "at 200 columns: the menu's root button, every control, the omnibar field, the header":
+  test "at 200 columns: the menu's root button, every control, the omnibar field":
     # PLAT-49: the menu is ONE root button, as the desktop's is; its folders
     # are a dropdown inside it, never titles across the row.
     let rt = newRuntime(200, 50)
@@ -122,14 +175,27 @@ suite "PLAT-48: the top bar row":
     for c in TransportControls:
       ck r.contains(c.unicode)
     ck r.contains("⌕ " & OmnibarPlaceholder[0 ..< 12])
-    ck r.contains("tick: ")
-    ck r.strip.endsWith("[PAUSED]")
+    # No session header at the row's end (the user, 2026-11-29): no other
+    # front-end has one.
+    ck not r.contains("tick: ")
+    ck not r.contains("[PAUSED]") and not r.contains("[ct]")
     # Colour, not glyphs: no bracket and no rule through the row.
     ck not r.contains("[File]") and not r.contains("─")
 
-  test "at 80 columns: the menu collapses to ≡, the omnibar to ⌕, controls by priority":
+  test "at 80 columns every control and the omnibar field fit":
+    # Since the session header went (2026-11-29) nothing on the row competes
+    # with the toolbar: an 80-column terminal draws what the desktop's
+    # caption bar does — every control, Stop and the omnibar's field.
     let rt = newRuntime(80, 24)
-    # The header a real recording puts beside them (`calc`'s own).
+    let lay = rt.shellScreenOf().topBarLayout
+    ck lay.shownControls.len == TransportControls.len
+    ck lay.omnibarField
+    ck lay.segmentOf(tpStop).col >= 0
+
+  test "at 30 columns: the menu collapses to ≡, the omnibar to ⌕, controls by priority":
+    let rt = newRuntime(30, 24)
+    # What a real recording sets (`calc`'s own): none of it is drawn on the
+    # row since the session header went (2026-11-29).
     rt.app.traceName = "calc-2f0db4f45192"
     rt.app.tick = 1420
     rt.app.totalTicks = 8950
@@ -144,7 +210,8 @@ suite "PLAT-48: the top bar row":
       if prefix.len < ids.len: prefix.add id
     for id in prefix: ck id in ids
     ck ids.len < TransportControls.len
-    ck rt.row0().contains("tick: ")
+    ck not rt.row0().contains("tick: ")
+    ck not rt.row0().contains("calc-2f0db4f45192")
 
   test "each icons mode draws its own glyph set":
     for mode in [imNerd, imUnicode, imText]:
@@ -316,10 +383,21 @@ suite "PLAT-48: the omnibar":
     for ch in ":step":
       discard rt.handleToken($ch, 0)
     let rows = rt.visible()
+    let labels = rt.app.omnibar.resultLabels()
+    checkpoint("results: " & $labels)
     # PLAT-50: the results are framed (the dropdown surface's border on row
-    # 1), the first result on row 2.
+    # 1), the ranked first result on row 2. Which command ranks first is the
+    # shared fuzzy score's (`omnibar_vm.fuzzyScore`), not this suite's: since
+    # the `resize-step` setting's entries (`Resize step: 5`, …) joined the
+    # index, `step` starts a word nearer the start of their label than of
+    # `Debug › Step …`'s, and they rank first.
     ck rows[1].contains("┌")
-    ck rows[2].contains("Debug › Step")
+    ck labels.len >= 1 and rows[2].contains(labels[0])
+    # The debugger's step commands are still listed.
+    var debugStep = false
+    for r in rows[2 .. ^1]:
+      if r.contains("Debug › Step"): debugStep = true
+    ck debugStep
     discard rt.handleToken(Esc, 0)
     ck not rt.app.omnibar.isOpen
 
@@ -463,9 +541,13 @@ suite "PLAT-48: session tabs":
     ck tabs.len == 3
     for (s, t) in [(tabs[0], "alpha"), (tabs[1], "beta"), (tabs[2], "gamma")]:
       # PLAT-49 part B: each tab ends with its close control while there are
-      # several sessions, as the desktop's does.
-      ck screen.rows[0].runeSubStr(s.col, s.width) ==
-         " " & t & " " & SessionTabCloseGlyph & " "
+      # several sessions, as the desktop's does; CTF-M3 4e: every tab is the
+      # strip's width, its label at its start.
+      let cells = screen.rows[0].runeSubStr(s.col, s.width)
+      ck s.width == CaptionStripCells.tabMax
+      ck cells.startsWith(" " & t & " ")
+      ck cells.endsWith(SessionTabCloseGlyph & " ")
+      ck cells.count(SessionTabCloseGlyph) == 1
     ck rt.app.shell.activeTabIndex() == 2
     discard rt.handleToken("\x1b[<0;" & $(tabs[0].col + 2) & ";1M", 0)
     ck rt.app.shell.activeTabIndex() == 0
@@ -507,8 +589,9 @@ suite "PLAT-48: session tabs":
     for sg in screen.topBarLayout.segments:
       if sg.part == tpTab and sg.index == rt.app.shell.activeTabIndex():
         active = screen.rows[0].runeSubStr(sg.col, sg.width)
-    # The tab carries its close control (PLAT-49 part B, finding 7).
-    ck active == " gamma × "
+    # The tab carries its close control (PLAT-49 part B, finding 7), at the
+    # end of the strip's width (CTF-M3 4e).
+    ck active.startsWith(" gamma ") and active.endsWith("× ")
     # A bare `t` is still seek-to-tick's prefix, not a tab step: the `g`
     # prefix is what makes `t` a tab key.
     discard rt.handleToken("t", 0)
@@ -601,8 +684,6 @@ suite "M74 (#841): the File menu follows what the terminal can do":
     discard rt.handleToken(Esc, 0)
     discard rt.handleToken(Esc, 0)
 
-  let calc = resolveFixture("calc")
-
   proc open(path: string): (TuiRuntime, TuiSession) =
     let rt = newRuntime(200, 50)
     let s = openTuiSession(path, viewportHeight = 42)
@@ -612,8 +693,8 @@ suite "M74 (#841): the File menu follows what the terminal can do":
     (rt, s)
 
   test "the trace and tab items are enabled where a host performs them; New Trace Tab adds a welcome tab":
-    require calc.outcome == foRecorded
-    let (rt, s) = open(calc.tracePath)
+    requireCalcRecorded()
+    let (rt, s) = open(calcFixture.tracePath)
     defer: s.close()
     # No host to open a recording with: the four trace and tab items are
     # disabled, and choosing one SAYS why (EMT-D14) rather than nothing.
@@ -647,8 +728,8 @@ suite "M74 (#841): the File menu follows what the terminal can do":
     ck asked.len == 0
 
   test "Open Trace…, Open Trace in New Tab… and Record New Trace… reach the welcome flow":
-    require calc.outcome == foRecorded
-    let (rt, s) = open(calc.tracePath)
+    requireCalcRecorded()
+    let (rt, s) = open(calcFixture.tracePath)
     defer: s.close()
     var asked: seq[NativeWelcomeIntent] = @[]
     rt.app.welcomeHost = proc(tab: int; intent: NativeWelcomeIntent): string =
@@ -663,11 +744,11 @@ suite "M74 (#841): the File menu follows what the terminal can do":
     # The form is the real one: the recording typed and Enter reach the host
     # as the intent to open it.
     if not w.isNil:
-      for ch in calc.tracePath:
+      for ch in calcFixture.tracePath:
         discard rt.handleToken($ch, 0)
       discard rt.handleToken(Enter, 0)
     ck asked.len == 1 and asked[0].kind == niOpenTrace and
-       asked[0].path == calc.tracePath
+       asked[0].path == calcFixture.tracePath
     # With a welcome tab shown, Open Trace… opens the form IN that tab (it
     # becomes the session it starts, rule 3); Open Trace in New Tab… does not.
     discard rt.chooseFileItem("Open Trace...")
@@ -697,8 +778,8 @@ suite "M74 (#841): the File menu follows what the terminal can do":
     ck asked.len == 1
 
   test "the file items act on the edit session's buffers, and say why when they cannot":
-    require calc.outcome == foRecorded
-    let (rt, s) = open(calc.tracePath)
+    requireCalcRecorded()
+    let (rt, s) = open(calcFixture.tracePath)
     defer: s.close()
     # A real project on disk, read through the host's own reader
     # (`edit_host`), as `main.nim` wires it.
@@ -785,8 +866,6 @@ suite "M74 (#841): the File menu follows what the terminal can do":
 # table, not off a flag. The real `calc` recording and a real
 # `replay-server`; the tokens go through `handleToken` and `applyOutcome`,
 # the shipped loop's two halves. Nothing is mocked.
-
-let calcFixture = resolveFixture("calc")
 
 const
   ShiftF5 = "\x1b[15;2~"
@@ -890,7 +969,7 @@ proc processAlive(pid: int): bool =
 suite "M76 (#843): the Debug menu's breakpoint items, over a real session":
 
   test "Delete All Breakpoints is enabled, and removes every breakpoint the user set":
-    require calcFixture.outcome == foRecorded
+    requireCalcRecorded()
     let (rt, s) = openCalc()
     defer: s.close()
     let path = s.session.getCurrentFile()
@@ -909,7 +988,7 @@ suite "M76 (#843): the Debug menu's breakpoint items, over a real session":
     ck rt.app.points == pointListPaneModelFor(s.points)
 
   test "Delete / Enable / Disable Breakpoint act on the caret's line; the All items on every one":
-    require calcFixture.outcome == foRecorded
+    requireCalcRecorded()
     let (rt, s) = openCalc()
     defer: s.close()
     let path = s.session.getCurrentFile()
@@ -939,7 +1018,7 @@ suite "M76 (#843): the Debug menu's breakpoint items, over a real session":
 suite "M76 (#843): the Debug menu's tracepoint items, over a real session":
 
   test "Add opens the tracepoint editor at the caret; enable, disable, run all and delete act on the rows":
-    require calcFixture.outcome == foRecorded
+    requireCalcRecorded()
     let (rt, s) = openCalc()
     defer: s.close()
     let path = s.session.getCurrentFile()
@@ -1003,7 +1082,7 @@ suite "M76 (#843): the Debug menu's tracepoint items, over a real session":
 suite "M76 (#843): Stop ends the debugging session":
 
   test "the menu's Stop is enabled; after it the tab is in Edit mode and its replay-server is gone":
-    require calcFixture.outcome == foRecorded
+    requireCalcRecorded()
     let (rt, s) = openCalc()
     defer: s.close()
     let pid = int(s.session.backend.process.processID)
@@ -1034,7 +1113,7 @@ suite "M76 (#843): Stop ends the debugging session":
     # `main.nim`'s `recordingOpener` for a stopped tab: a session opened as
     # every session is, the runtime pointed at it, Debug mode. Written with
     # the fix — before it there was no Stop to come back from.
-    require calcFixture.outcome == foRecorded
+    requireCalcRecorded()
     let (rt, s) = openCalc()
     defer: s.close()
     let first = s.session.replayPid()
@@ -1067,7 +1146,7 @@ suite "M76 (#843): Stop ends the debugging session":
     # Trace…) starts its session in that tab — `main.nim`'s `recordingOpener`
     # replaces the stopped slot only for the welcome tab `stoppedTabWelcome`
     # names. A request for a new tab gets one, and the stopped tab stays.
-    require calcFixture.outcome == foRecorded
+    requireCalcRecorded()
     let (rt, s) = openCalc()
     defer: s.close()
     rt.app.welcomeHost = proc(tab: int; intent: NativeWelcomeIntent): string =
@@ -1094,7 +1173,7 @@ suite "M76 (#843): Stop ends the debugging session":
     ck rt.app.shell.tabsOf().len == 1     # the stopped tab is still there
 
   test "Shift+F5 (CUA's debugger.stop) reaches the same Stop":
-    require calcFixture.outcome == foRecorded
+    requireCalcRecorded()
     let (rt, s) = openCalc()
     defer: s.close()
     rt.selectBase(bkCua, ksFlag)
@@ -1169,7 +1248,7 @@ suite "M76 (#843): the top bar's Stop control":
     ck col >= 0 and rt.roleAt(col) == srChromeMuted
 
   test "a click on Stop ends the session as the menu does; afterwards it is disabled and inert":
-    require calcFixture.outcome == foRecorded
+    requireCalcRecorded()
     let (rt, s) = openCalc()
     defer: s.close()
     rt.selectBase(bkCua, ksFlag)
@@ -1192,20 +1271,22 @@ suite "M76 (#843): the top bar's Stop control":
     ck rt.app.modes.product == pmEdit
     ck not processAlive(pid)
     ck s.ended
-    # Disabled now, and a second click does nothing but say so.
+    # Edit mode's bar has no Stop at all — its own toolbar replaces the
+    # debugger controls, as the desktop's does (Edit-Mode-Toolbar.md §7.3) —
+    # and Stop's chord now does nothing but say so.
     let after = rt.row0().cellOfText("■")
-    ck after >= 0 and rt.roleAt(after) == srChromeMuted
-    s.send(rt, "\x1b[<0;" & $(after + 1) & ";1M")
-    s.send(rt, "\x1b[<0;" & $(after + 1) & ";1m")
+    ck after < 0
+    s.send(rt, "\x1b[15;2~")
+    checkpoint("Shift+F5 in Edit mode: " & rt.app.notification)
     ck rt.app.modes.product == pmEdit
-    ck rt.app.notification.contains("no debugging session")
+    ck rt.app.notification.toLowerAscii.contains("stop")
 
   test "the session's DebugControlsVM Stop is the host's: invokeToolbarAction(\"stop\") ends the replay":
     # `DebugControlsVM.invokeToolbarAction` is "the one route a button, a key
     # chord and a menu item take": on the native front ends its `stop` must
     # not be the nil entry `defaultDebugCommands` leaves (`native_host`
     # installs it), so a caller that reaches it ends the engine.
-    require calcFixture.outcome == foRecorded
+    requireCalcRecorded()
     let (rt, s) = openCalc()
     defer: s.close()
     let pid = s.session.replayPid()
@@ -1222,7 +1303,16 @@ suite "M76 (#843): the top bar's Stop control":
     s.send(rt, "n")
     ck not processAlive(pid)
 
-suite "PLAT-48 top bar: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  # `calc` is one resolution, so its session cases run together or skip
+  # together; a count between the two is a case that neither ran nor
+  # reported its skip. Skipped, each made its one skip-line assertion in
+  # place of its own.
+  checkpoint("session cases skipped: " & $skippedSessionCases)
+  check skippedSessionCases in [0, SessionCases]
+  if skippedSessionCases == 0:
     check countedAssertions == ExpectedAssertions
+  else:
+    check countedAssertions ==
+      ExpectedAssertions - SessionCaseAssertions + SessionCases

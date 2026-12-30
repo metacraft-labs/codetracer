@@ -162,6 +162,7 @@ Types live in `src/db-backend/src/task.rs` unless noted.
 | `request` | `Option<String>` | DAP request name. |
 | `type` | `Option<String>` | DAP adapter type. |
 | `__sessionId` | `Option<String>` | VS Code session id. |
+| `hostSourceReads` | `Option<bool>` | Whether the session may read a recorded source where its path points on the machine that replays it. Only `true` allows it; `false` or no value limits every source the session shows (the `source` request, line text, flow, function locations) to the recording's own copies: the sources the container bundles and the trace folder's `files/`, read inside that folder, where a `files` that is a link, or a link inside it, is not followed. Send `true` only for a recording made on this machine, or for a `program` this server records live. A `source` request it refuses fails with `sourceOrigin: "unavailable"` and a message that says host source reads are off. The CodeTracer daemon always sends the field. A replay server running in a browser reads only the recording's copies, whatever the field says. |
 
 ### CtLoadLocalsArguments
 

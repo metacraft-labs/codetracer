@@ -1,4 +1,5 @@
-import nim_sourcemap_paths
+import nim_sourcemap_paths, nim_c_listing, source_reads
+from ../recording_runs import readsBesideProgram
 import
   std / [ async, jsffi, strutils, sequtils, strformat, os, json, jsconsole ],
   electron_vars, files, config, debugger,
@@ -7,7 +8,7 @@ import
   ../lib/[ jslib, electron_lib ],
   ../[ trace_metadata, config, types, file_conflicts ],
   ../viewmodel/viewmodels/visual_replay_layout,
-  visual_replay_player,
+  visual_replay_player, page_policy,
   ../../common/[ ct_logging, paths, trace_source_paths ],
   ../../ct/trace/recorder_output,
   # ../../common/common_types/codetracer_features/notifications,
@@ -117,7 +118,10 @@ proc nimSourceCandidate(program: string): cstring =
   return cstring""
 
 proc normalizeTraceProgramForUi(trace: Trace) =
-  if trace.isNil:
+  ## Names the Nim source of an own recording's program, found beside the
+  ## program or in its build-sources list. A recording that is not own keeps
+  ## the program it names: nothing beside that path is read.
+  if not readsBesideProgram(readsNamedFiles(trace)):
     return
   if trace.lang != LangNim and trace.lang != LangUnknown:
     return
@@ -146,8 +150,6 @@ proc assignTrace(recordingId: cstring): Future[bool] {.async.} =
   prefetchedTrace = trace
   data.trace = trace
   data.pluginClient.trace = trace
-  if data.trace.compileCommand.len == 0:
-    data.trace.compileCommand = data.config.defaultBuild
   infoPrint "index: assignTrace resolved trace ", $trace.recordingId, " folder ", $trace.outputFolder
   return true
 
@@ -257,12 +259,12 @@ proc sendFilesystemFailure(main: js, paths: seq[cstring], reason: string,
     withTab(js{ error: message }, tab)
 
 proc sendFilesystem*(main: js, paths: seq[cstring], traceFilesPath: cstring, selfContained: bool,
-                     tab: JsObject = jsUndefined) {.async.} =
+                     tab: JsObject = jsUndefined; liveFallback = false) {.async.} =
   ## `tab`: the renderer tab whose load this answers (`tab_answers`).
   var folders: CodetracerFile = nil
   var failure = ""
   try:
-    folders = await loadFilesystem(paths, traceFilesPath, selfContained)
+    folders = await loadFilesystem(paths, traceFilesPath, selfContained, liveFallback)
   except:
     failure = getCurrentExceptionMsg()
   if folders.isNil:
@@ -272,11 +274,12 @@ proc sendFilesystem*(main: js, paths: seq[cstring], traceFilesPath: cstring, sel
       withTab(js{ folders: folders }, tab)
 
 proc sendFilesystemWithCategory(main: js, categoryName: cstring, paths: seq[cstring], traceFilesPath: cstring, selfContained: bool,
-                                tab: JsObject) {.async.} =
+                                tab: JsObject; liveFallback = false) {.async.} =
   var folders: CodetracerFile = nil
   var failure = ""
   try:
-    folders = await loadFilesystemWithCategory(categoryName, paths, traceFilesPath, selfContained)
+    folders = await loadFilesystemWithCategory(categoryName, paths, traceFilesPath, selfContained,
+                                               liveFallback)
   except:
     failure = getCurrentExceptionMsg()
   if folders.isNil:
@@ -450,10 +453,26 @@ proc sourceFoldersFromTracePaths*(trace: Trace): Future[seq[cstring]] {.async.} 
   ## file; pre-M-REC-1.5 the sidecar was named ``trace_paths.json``), so
   ## its roots are chosen by the pure rule
   ## ``trace_source_paths.importedTraceTreeRoots``.
-  if not trace.imported:
+  # The live folders of a recording that is not imported (a session) are
+  # read only for one the record command registered here (`readsNamedFiles`;
+  # never under `ct host`).
+  if not trace.imported and readsNamedFiles(trace):
     var sourceFolders: seq[cstring] = trace.sourceFolders
     if sourceFolders.len == 0:
       sourceFolders = fallbackLiveSourceFolders(trace)
+    # When all recorded source folders are subdirectories of the workdir,
+    # use the workdir as the single root so that project-level files
+    # (Nargo.toml, Cargo.toml, …) appear in the Files pane and the
+    # edit-mode toolbar can derive the project kind from them (EMT-A28).
+    if not trace.workdir.isNil and trace.workdir.len > 0 and pathExists(trace.workdir):
+      let workdir = $trace.workdir
+      var allUnderWorkdir = sourceFolders.len > 0
+      for f in sourceFolders:
+        if not ($f).startsWith(workdir):
+          allUnderWorkdir = false
+          break
+      if allUnderWorkdir:
+        return @[trace.workdir]
     return sourceFolders
 
   var input = ImportedTraceTreeInputs(
@@ -461,8 +480,12 @@ proc sourceFoldersFromTracePaths*(trace: Trace): Future[seq[cstring]] {.async.} 
     payloadTopLevel: payloadTopLevelNames(trace))
   for folder in trace.sourceFolders:
     input.recordedSourceFolders.add $folder
-  for folder in fallbackLiveSourceFolders(trace):
-    input.liveFallback.add $folder
+  # The program's and workdir's folders as a last resort: on the desktop
+  # only for an own recording; under `ct host` they are decided with the
+  # host's rights, not here.
+  if (when defined(server): true else: readsNamedFiles(trace)):
+    for folder in fallbackLiveSourceFolders(trace):
+      input.liveFallback.add $folder
 
   let (rawTracePaths, err) = await fsReadFileWithErr(
     nodePath.join(trace.outputFolder, cstring"paths.json"))
@@ -537,6 +560,9 @@ proc startVisualReplayForTrace(trace: Trace): Future[VisualReplayPlayerResult] {
     let result = await lifecycle.start()
     if result.ok and selectedReplayId >= 0:
       registerVisualReplayPlayer(selectedReplayId, lifecycle)
+      # The page plays from it, as long as this player runs.
+      allowLoopbackPort(lifecycle.port, proc(): bool =
+        lifecycle.state == vrpReady and lifecycle.process.isRunning())
     else:
       lifecycle.shutdown()
     return result
@@ -546,7 +572,8 @@ proc startVisualReplayForTrace(trace: Trace): Future[VisualReplayPlayerResult] {
       url: "",
       error: "Visual replay player is only available in the main process.")
 
-proc loadTrace*(main: js, trace: Trace, config: Config, helpers: Helpers): Future[void] {.async.} =
+proc loadTrace*(main: js, trace: Trace, config: Config, helpers: Helpers;
+                calmLoad = false): Future[void] {.async.} =
   ## Send the renderer what it needs to show `trace`, and record its save on
   ## the index process's own state (`config.data`). It used to take a
   ## `var ServerData` and work on a local copy of it, which on the JS backend
@@ -555,12 +582,15 @@ proc loadTrace*(main: js, trace: Trace, config: Config, helpers: Helpers): Futur
   # The tab this load answers, taken now: the sends below run after awaits,
   # and every one of them is for this load's tab (`tab_answers`).
   let tab = loadTab
-  # set title
+  # set title (skipped for calm background sub-tab loads so the visible
+  # workspace's title stays steady until the sub-tab activates)
   when not defined(server):
-    main.setTitle(trace.program)
+    if not calmLoad:
+      main.setTitle(trace.program)
 
   let traceFilesPath = cstring($trace.outputFolder / "files")
-  discard sendFilenames(main, trace.sourceFolders, trace.outputFolder, trace.imported, tab)
+  let selfContained = trace.imported or not readsNamedFiles(trace)
+  discard sendFilenames(main, trace.sourceFolders, trace.outputFolder, selfContained, tab)
   # Choosing the roots reads the trace folder, so it can fail too; the
   # pane must still get its answer (see `sendFilesystem`).
   var filesystemSourceFolders: seq[cstring] = @[]
@@ -586,13 +616,16 @@ proc loadTrace*(main: js, trace: Trace, config: Config, helpers: Helpers): Futur
 
     if not allInside and outsideFolders.len > 0:
       # Send trace files as a separate category
-      discard sendFilesystemWithCategory(main, cstring"Trace Files", outsideFolders, traceFilesPath, trace.imported, tab)
+      discard sendFilesystemWithCategory(main, cstring"Trace Files", outsideFolders, traceFilesPath, selfContained, tab,
+                                         liveFallback = readsNamedFiles(trace))
     else:
       # All trace files are inside workspace, just update the existing tree
-      discard sendFilesystem(main, filesystemSourceFolders, traceFilesPath, trace.imported, tab)
+      discard sendFilesystem(main, filesystemSourceFolders, traceFilesPath, selfContained, tab,
+                             liveFallback = readsNamedFiles(trace))
   else:
     # No workspace folder set, use normal loading
-    discard sendFilesystem(main, filesystemSourceFolders, traceFilesPath, trace.imported, tab)
+    discard sendFilesystem(main, filesystemSourceFolders, traceFilesPath, selfContained, tab,
+                           liveFallback = readsNamedFiles(trace))
 
   discard sendSymbols(main, trace.outputFolder, tab)
 
@@ -610,11 +643,14 @@ proc loadTrace*(main: js, trace: Trace, config: Config, helpers: Helpers): Futur
   # For Nim traces, locate every module sourcemap so the renderer can load them
   # for ViewTargetSource line synchronization between Nim and C code.
   var sourcemapPaths: seq[cstring] = @[]
+  var generatedCPaths: seq[cstring] = @[]
   var macroSourcemapPath = cstring""
   if trace.lang == LangNim:
     sourcemapPaths = findSourcemapPaths(trace.outputFolder)
     if sourcemapPaths.len > 0:
       infoPrint "index: found sourcemaps at ", $sourcemapPaths
+    # And the C files they map, for View Generated C Source (§13.4).
+    generatedCPaths = findNimcacheCPaths(trace.outputFolder)
     macroSourcemapPath = findMacroSourcemapPath(trace.outputFolder)
     if macroSourcemapPath.len > 0:
       infoPrint "index: found macro sourcemap at ", $macroSourcemapPath
@@ -639,6 +675,7 @@ proc loadTrace*(main: js, trace: Trace, config: Config, helpers: Helpers): Futur
     rawDiffIndex: startOptions.rawDiffIndex,
     dontAskAgain: dontAskAgain,
     sourcemapPaths: sourcemapPaths,
+    generatedCPaths: generatedCPaths,
     macroSourcemapPath: macroSourcemapPath,
     visualReplayAvailable: visualReplayAvailable,
     visualReplayPlayerUrl: visualReplayPlayerUrl,
@@ -826,7 +863,7 @@ proc newLiveTrace(program: cstring;
     output: cstring"",
     sourceFolders: sourceFolders,
     lowLevelFolder: cstring"",
-    compileCommand: data.config.defaultBuild,
+    compileCommand: cstring"",
     outputFolder: traceFolder,
     date: cstring"",
     duration: cstring"",
@@ -849,8 +886,6 @@ proc newLiveTrace(program: cstring;
 proc sendInitAndLoadTrace(trace: Trace) {.async.} =
   data.trace = trace
   data.pluginClient.trace = trace
-  if data.trace.compileCommand.len == 0:
-    data.trace.compileCommand = data.config.defaultBuild
 
   mainWindow.webContents.send(
     "CODETRACER::init",
@@ -909,7 +944,7 @@ proc prepareForLiveTrace*(trace: Trace,
 
   await sendInitAndLoadTrace(trace)
 
-proc loadExistingRecord*(recordingId: cstring) {.async.} =
+proc loadExistingRecord*(recordingId: cstring; calmLoad = false) {.async.} =
   ## M-REC-3: UUIDv7 recording-id (cstring in JS/Electron context).
   infoPrint "[info]: load existing record with ID: ", $recordingId
   if prefetchedTrace.isNil or prefetchedTrace.recordingId != recordingId:
@@ -920,8 +955,6 @@ proc loadExistingRecord*(recordingId: cstring) {.async.} =
   prefetchedTrace = nil
   data.trace = trace
   data.pluginClient.trace = trace
-  if data.trace.compileCommand.len == 0:
-    data.trace.compileCommand = data.config.defaultBuild
 
   infoPrint "index: init frontend"
   mainWindow.webContents.send(
@@ -936,7 +969,7 @@ proc loadExistingRecord*(recordingId: cstring) {.async.} =
 
   if not data.trace.isNil:
     infoPrint "index: loading trace in mainWindow"
-    await loadTrace(mainWindow, data.trace, data.config, data.helpers)
+    await loadTrace(mainWindow, data.trace, data.config, data.helpers, calmLoad = calmLoad)
 
   # (alexander: i think this is not really used anymore: as it's expected to really work only
   #    for ct shell, but that's not currently maintained a lot)
@@ -988,8 +1021,6 @@ proc startReplayForTrace*(recordingId: cstring, pid: int;
     infoPrint "index: reuse prefetched trace ", $prefetchedTrace.recordingId, " folder ", $prefetchedTrace.outputFolder
     data.trace = prefetchedTrace
     data.pluginClient.trace = prefetchedTrace
-    if data.trace.compileCommand.len == 0:
-      data.trace.compileCommand = data.config.defaultBuild
 
   infoPrint "index: requesting new replay for trace ", $recordingId
   if not data.trace.isNil:
@@ -1049,8 +1080,9 @@ var
   replayStopAllowed*: proc(replayId: int): bool = nil
     ## Whether the client asking may stop `replayId`. `ct host` allows a
     ## client its own replays only (`host_clients`): its clients are separate
-    ## sessions, and one must not end another's. Nil, the desktop, allows
-    ## every one: its windows are one user's.
+    ## sessions, and one must not end another's. The desktop allows it once
+    ## no other window shows the replay (`window_routing.releaseReplay`): a
+    ## tab closed in one window must not end what another window shows.
   replayStopped*: proc(replayId: int) = nil
     ## Told after a client's request stopped `replayId`.
 
@@ -1081,8 +1113,8 @@ proc onCloseReplaySession*(sender: js, response: JsObject) {.async.} =
   if replayId < 0:
     return
   if not replayStopAllowed.isNil and not replayStopAllowed(replayId):
-    warnPrint "index: refused to stop replay ", $replayId,
-      ": it is not the asking client's"
+    warnPrint "index: kept replay ", $replayId,
+      " running: it is another client's, or another window shows it"
     return
   stopReplayProcess(replayId)
   if not replayStopped.isNil:
@@ -1114,13 +1146,17 @@ proc replayTx(txHash: cstring, pid: int): Future[(cstring, cstring)] {.async.} =
     output = JSON.stringify(outputResult.error)
   return (output, cstring"")
 
+proc jsIsTruthyField(obj: JsObject; key: cstring): bool {.
+  importjs: "((o, k) => o != null && Boolean(o[k]))(#, #)".}
+
 proc onLoadRecentTrace*(sender: js, response: jsobject(traceId=cstring)) {.async.} =
   ## IPC field name ``traceId`` preserved (M-REC-5 wire format).  The
   ## payload value is our local recording id.
   # Every message of the load this starts answers the tab that asked.
   startLoadFor(response.toJs)
+  let calmLoad = jsIsTruthyField(response.toJs, cstring"calmLoad")
   if await prepareForLoadingTrace(response.traceId, nodeProcess.pid.to(int)):
-    await loadExistingRecord(response.traceId)
+    await loadExistingRecord(response.traceId, calmLoad = calmLoad)
 
 proc onOpenTraceInTab*(sender: js, response: jsobject(traceId=cstring)) {.async.} =
   ## Open a trace as a new tab in the current window, rather than
@@ -1162,6 +1198,32 @@ proc onLoadRecentTransaction*(sender: js, response: jsobject(txHash=cstring)) {.
     echo "(end of raw output or error)"
     echo "==========="
     quit(1)
+
+proc nowMs(): float {.importjs: "Date.now()".}
+
+proc recordingKeptBy(pid: int; startedAtMs: float): Future[bool] {.async.} =
+  ## Whether the `ct record` with process id `pid`, started at `startedAtMs`,
+  ## stored a recording although it exited non-zero. It exits with the recorded
+  ## program's code, so a failed program still has a recording to open.
+  ##
+  ## These callers give `ct` the desktop's own streams, so there is no
+  ## `recordingId:` line to read here. A recording is stored under the process
+  ## id of its `ct record`, which no other running process has; the start time
+  ## rules out an earlier process that had the same number. A lookup that fails
+  ## counts as no recording.
+  let found = await readProcessOutcome(
+    codetracerExe.cstring,
+    @[cstring"trace-metadata", cstring("--record-pid=" & $pid)])
+  if found.spawnError.len > 0 or found.exitCode != 0:
+    return false
+  try:
+    let trace = cast[Trace](Json.parse(found.stdout))
+    return not trace.isNil and
+      recordingMadeSince($trace.recordingId, startedAtMs)
+  except:
+    errorPrint "index: could not read the answer about the recording: ",
+      getCurrentExceptionMsg()
+    return false
 
 proc onLoadTraceByRecordProcessId*(sender: js, pid: int) {.async.} =
   # A direct recorder IPC has no asking tab (the admission wrapper set that
@@ -1209,6 +1271,55 @@ proc onOpenLocalTrace*(sender: js, response: js) {.async.} =
     else:
       errorPrint "There is no record at given path."
 
+proc loadFoundTrace(trace: Trace; calmLoad = false) {.async.} =
+  ## Opens a trace the trace store has registered: the window's session takes
+  ## it and its replay starts. For a calm same-workspace sub-tab load, skip
+  ## the full-screen `loading-trace` overlay notice so the workspace stays calm.
+  if not calmLoad:
+    mainWindow.webContents.send "CODETRACER::loading-trace",
+      forLoadTab(js{trace: trace})
+  prefetchedTrace = trace
+  data.trace = trace
+  data.pluginClient.trace = trace
+  if await prepareForLoadingTrace(trace.recordingId, nodeProcess.pid.to(int)):
+    await loadExistingRecord(trace.recordingId, calmLoad = calmLoad)
+
+proc jsIsNullish(value: cstring): bool {.importjs: "(# == null)".}
+  ## True for both `null` and `undefined`: a field the sender left out.
+
+proc onLoadNimTraceFile*(sender: js,
+    response: jsobject(tracePath=cstring, sourcePath=cstring)) {.async.} =
+  ## Opens a Nim compile-time trace the Trace Macro / Static Block / Constant
+  ## actions asked for (`ui/trace_macro`). The language server names the `.ct`
+  ## nimsuggest wrote under its nimcache, and nothing has registered it, so it
+  ## is imported first: laid out in a folder of its own with the sources beside
+  ## it, as the terminal and GPUI lay it out (`host/native_nim_tracer`). An
+  ## import that fails is answered with a message naming the path it was asked
+  ## for.
+  # Every message of the load this starts answers the tab that asked.
+  startLoadFor(response.toJs)
+  let calmLoad = jsIsTruthyField(response.toJs, cstring"calmLoad")
+  let tracePath = response.tracePath
+  if tracePath.len == 0:
+    errorPrint "onLoadNimTraceFile: empty trace path"
+    return
+  let sourcePath =
+    if jsIsNullish(response.sourcePath): cstring""
+    else: response.sourcePath
+
+  infoPrint "index: loading Nim trace at ", tracePath
+
+  var trace = await electron_vars.app.findByPath(tracePath)
+  if trace.isNil:
+    trace = await electron_vars.app.importNimTraceFile(tracePath, sourcePath)
+  if not trace.isNil:
+    await loadFoundTrace(trace, calmLoad = calmLoad)
+  else:
+    errorPrint "onLoadNimTraceFile: could not import the Nim trace at ", tracePath
+    mainWindow.webContents.send "CODETRACER::trace-load-error",
+      forLoadTab(js{error: cstring("Could not open the Nim trace at " &
+         $tracePath & ". It could not be imported as a trace.")})
+
 proc onLoadTraceFile*(sender: js, response: jsobject(tracePath=cstring)) {.async.} =
   ## Load a .ct trace file by path.  Used by the "Trace Macro Execution"
   ## action (M11) to open a trace produced by the Nim langserver's
@@ -1247,13 +1358,7 @@ proc onLoadTraceFile*(sender: js, response: jsobject(tracePath=cstring)) {.async
   if trace.isNil:
     trace = await electron_vars.app.findByPath(traceDir)
   if not trace.isNil:
-    mainWindow.webContents.send "CODETRACER::loading-trace",
-      forLoadTab(js{trace: trace})
-    prefetchedTrace = trace
-    data.trace = trace
-    data.pluginClient.trace = trace
-    if await prepareForLoadingTrace(trace.recordingId, nodeProcess.pid.to(int)):
-      await loadExistingRecord(trace.recordingId)
+    await loadFoundTrace(trace)
   else:
     # Name the path the caller actually asked for, not the dirname.  While
     # `dirname` was the only lookup this handler did, naming it was the same
@@ -1439,6 +1544,7 @@ proc onRecordWithLaunchConfig*(sender: js,
   if not checkRecordLaunch(codetracerExe, config.program, processOptions):
     return
 
+  let startedAtMs = nowMs()
   let processResult = await startProcess(
     codetracerExe,
     @[cstring"record"].concat(recordArgs),
@@ -1457,7 +1563,10 @@ proc onRecordWithLaunchConfig*(sender: js,
     if ownsSlot:
       data.recordProcess = nil
 
-    if error.isNil:
+    var recorded = error.isNil
+    if not recorded and ownsSlot:
+      recorded = await recordingKeptBy(processResult.value.pid, startedAtMs)
+    if recorded:
       infoPrint "index: recorded successfully from launch config, now loading trace..."
       mainWindow.webContents.send "CODETRACER::successful-record", forLoadTab(js{})
       infoPrint "index: calling onLoadTraceByRecordProcessId with pid " & $processResult.value.pid
@@ -1641,25 +1750,10 @@ proc onNewRecord*(sender: js,
       toLangFromFilename(selectedRecordTarget).usesMaterializedTraces
   if not selectedUsesMaterialized and
       not isExecutableFile(selectedRecordTarget):
-    var buildArg = if selectedRecordTarget.len > 0:
-        selectedRecordTarget
-      elif data.trace.isNil:
-        cstring""
-      else:
-        let (rawTracePaths, err) = await fsReadFileWithErr(nodePath.join(data.trace.outputFolder, cstring"paths.json"))
-        if not err.isNil:
-          cstring""
-        else:
-          let tracePaths = cast[seq[cstring]](JSON.parse(rawTracePaths))
-          if tracePaths.len > 0:
-            # TODO: add either entry/special source file, or current file as argument
-            # and do that via the CTFS meta.dat / sqlite trace index, or by
-            # giving the first entry in `paths` (the runtime-materialized
-            # mirror of CTFS `paths.json`) a special status.
-            # For now just assume the first path is useful for this goal.
-            tracePaths[0]
-          else:
-            cstring""
+    # The target is the request's: a recording's path list names files below
+    # its `files/` folder, not the project's sources, so it names nothing to
+    # build.
+    var buildArg = selectedRecordTarget
 
     if buildArg.len == 0:
       errorPrint "index: build: can't find a filename or project to build: stopping"
@@ -1732,6 +1826,7 @@ proc onNewRecord*(sender: js,
   if not checkRecordLaunch(
       codetracerExe, recordTargetOf(recordArgs), response.options):
     return
+  let startedAtMs = nowMs()
   let processResult = await startProcess(
     codetracerExe,
     @[cstring"record"].concat(finalRecordArgs),
@@ -1753,7 +1848,10 @@ proc onNewRecord*(sender: js,
     if ownsSlot:
       data.recordProcess = nil
 
-    if error.isNil:
+    var recorded = error.isNil
+    if not recorded and ownsSlot:
+      recorded = await recordingKeptBy(processResult.value.pid, startedAtMs)
+    if recorded:
       infoPrint "index: recorded successfully"
       mainWindow.webContents.send "CODETRACER::successful-record", forLoadTab(js{})
       await onLoadTraceByRecordProcessId(nil, processResult.value.pid)
@@ -1959,6 +2057,75 @@ proc onRunTest*(sender: JsObject, response: RunTestOptions) {.async.} =
   await settleGuarded(once, handle, settleFailure, loadFailedAfterSettle)
 
 # ---------------------------------------------------------------------------
+# THE PROJECT'S RUN — the edit-mode toolbar's Run and the palette's **Project:
+# Run** / **Project: Run in Current Tab** (Edit-Mode-Toolbar.md §9.4).
+#
+# `ct record <project folder>`: the project's program recorded into the trace
+# store, which names it by the `recordingId:` line it prints. Loads NOTHING
+# into the asking window — the renderer's host opens the recording where
+# Test-Results-Pane.md §9.1 places it (a new tab by default; never over the
+# edit session). Answered with `CODETRACER::program-run-settled` on EVERY
+# exit, `onRunTest`'s rule.
+# ---------------------------------------------------------------------------
+
+proc sendProgramRunSettled(recordingId: cstring; errorMessage: cstring;
+                           tab: JsObject) =
+  mainWindow.webContents.send "CODETRACER::program-run-settled", withTab(js{
+    recordingId: recordingId,
+    errorMessage: errorMessage
+  }, tab)
+
+proc onRunProgram*(sender: JsObject,
+                   response: jsobject(workspaceRoot=cstring)) {.async.} =
+  let once = newSettleOnce()
+  let tab = askingTab(response.toJs)
+  proc settle(recordingId: cstring; errorMessage: cstring) =
+    if once.claim():
+      sendProgramRunSettled(recordingId, errorMessage, tab)
+
+  proc handle(once: SettleOnce): Future[void] {.async.} =
+    let root = if response.workspaceRoot.isNil: "" else: $response.workspaceRoot
+    if root.len == 0:
+      settle(cstring"", cstring"ct record was asked to run with no project folder.")
+      return
+    # EMT-D17: the renderer wrote the modified editors before it asked; the
+    # writes are asynchronous here, and the recording must see them.
+    var waited = 0
+    while files.savesInFlight > 0 and waited < 10_000:
+      await asyncSleep(20)
+      waited += 20
+    infoPrint "index: run-program: ct record ", root
+    let outcome = await readProcessOutcome(
+      codetracerExe, @[cstring"record", cstring(root)],
+      js{cwd: cstring(root)})
+    # `ct record` exits with the recorded program's code, so the
+    # `recordingId:` line says whether there is a recording, not the code.
+    let recordingId = cstring(recordingIdFromOutput($outcome.stdout))
+    if outcome.spawnError.len == 0 and (recordingId.len > 0 or
+       (outcome.signal.len == 0 and outcome.exitCode == 0)):
+      if recordingId.len == 0:
+        # EMT-D16: exit 0 and no recording is its own verdict.
+        settle(cstring"", cstring(
+          "ct record finished without reporting a recording, so there is " &
+          "nothing to replay. Its output is in the CodeTracer log."))
+        echo outcome.stdout
+        return
+      infoPrint "index: run-program: recorded ", recordingId
+      settle(recordingId, cstring"")
+    else:
+      let errorText = cstring(recordProgramFailureSentence(
+        outcome.exitCode, $outcome.signal, $outcome.stdout, $outcome.stderr,
+        $outcome.spawnError))
+      errorPrint "index: ", errorText
+      settle(cstring"", errorText)
+
+  let settleFailure = proc(detail: string) =
+    errorPrint "index: run-program: ", detail
+    sendProgramRunSettled(cstring"", cstring(
+      "CodeTracer could not run ct record: " & detail), tab)
+  await settleGuarded(once, handle, settleFailure)
+
+# ---------------------------------------------------------------------------
 # THE WHOLE-SUITE RUN — the desktop Test Results pane's header ▶
 #
 # `GUI/Core-Panes/Test-Results-Pane.md` §4.3. The renderer's desktop host
@@ -1978,8 +2145,6 @@ proc onRunTest*(sender: JsObject, response: RunTestOptions) {.async.} =
 var testSuiteRunCounter = 0
   ## Names each run's events file, together with this process's pid, so two
   ## windows (or two quick runs) can never read each other's file.
-
-proc nowMs(): float {.importjs: "Date.now()".}
 
 proc removeFileQuietly(path: cstring) {.importjs:
   "(function(p){ try { require('fs').unlinkSync(p); } catch (e) {} })(#)".}
@@ -2078,3 +2243,38 @@ proc onRunTestSuite*(sender: JsObject,
   finally:
     if eventsPath.len > 0:
       removeFileQuietly(eventsPath)
+
+proc onNimCListingCompile*(sender: JsObject; request: JsObject) {.async.} =
+  ## `CODETRACER::nim-c-listing-compile` {source, requestId}: compile, then
+  ## answer the asking tab with `CODETRACER::nim-c-listing-compiled`
+  ## {requestId, source, compiled, cFiles, message} — on every exit. (Not
+  ## `ok`: a `js{}` key of that name, with `results` imported here, reached
+  ## the renderer as `invalid` — measured.)
+  let source =
+    if request.isNil or request.source.isNil or request.source.isUndefined: ""
+    else: $request.source.to(cstring)
+  let requestId =
+    if request.isNil or request.requestId.isNil or request.requestId.isUndefined: 0
+    else: request.requestId.to(int)
+  var outcome: NimCListingOutcome
+  if source.len == 0:
+    outcome = NimCListingOutcome(message: "no Nim file was named to compile")
+  else:
+    # A save the renderer started just before asking is on its way to disk,
+    # and the compile must read it (Run waits the same way).
+    var waited = 0
+    while files.savesInFlight > 0 and waited < 10_000:
+      await asyncSleep(20)
+      waited += 20
+    let nim = nimCListingCompiler()
+    infoPrint "index: nim-c-listing: ", nim, " c --compileOnly ", source
+    outcome = await compileNimCListing(nim, source, nimCListingCacheOf(source))
+    if not outcome.ok:
+      warnPrint "index: nim-c-listing: ", outcome.message
+  var cFiles: seq[cstring] = @[]
+  for f in outcome.cFiles:
+    cFiles.add cstring(f)
+  mainWindow.webContents.send "CODETRACER::nim-c-listing-compiled",
+    answerFor(request, js{requestId: requestId, source: cstring(source),
+                          compiled: outcome.ok, cFiles: cFiles,
+                          message: cstring(outcome.message)})

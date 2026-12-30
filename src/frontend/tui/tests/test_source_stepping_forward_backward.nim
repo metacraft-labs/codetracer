@@ -76,12 +76,14 @@
 ## this campaign.
 
 import std/[json, monotimes, os, strutils, times, unicode, unittest]
+import ../../../common/assertion_tally
 
 import isonim/core/[signals, computation]
 import isonim/viewmodel
 import isonim_tui
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import headless_session
 import store/replay_data_store
 import viewmodels/[debug_controls_vm, source_vm]
@@ -739,7 +741,7 @@ suite "CTUI-5: the source pane follows a real debugger, forward and back":
       # than claimed: forty frames added no parse.
       ck parsesAfterLatency == h.cache.parseCount
 
-  test "every fixture was examined, and the assertion tally proves it":
+  whenEveryTestRan "every fixture was examined, and the assertion tally proves it":
     ck examinedFixtures == 1
     ck verifiedFixtures + skippedFixtures == examinedFixtures
     ck verifiedFixtures >= 1
@@ -757,7 +759,7 @@ suite "CTUI-5: the source pane follows a real debugger, forward and back":
     checkpoint("counted " & $countedAssertions & ", derived " & $expected)
     ck countedAssertions == expected
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

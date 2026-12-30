@@ -330,7 +330,8 @@ impl MacroSourceMap {
     }
 }
 
-/// A collection of loaded macro sourcemaps.
+/// A collection of loaded macro sourcemaps and optional Nimony `--pluginManifest`
+/// entries for native macro/plugin/CTFE tracing.
 #[derive(Debug, Clone, Default)]
 pub struct MacroSourceMapCollection {
     pub maps: Vec<MacroSourceMap>,
@@ -338,6 +339,10 @@ pub struct MacroSourceMapCollection {
     pub levels: HashMap<String, HashMap<i64, MacroExpansionLevel>>,
     /// Cached expansion roots: path -> line -> (root_path, root_line).
     pub expansion_roots: HashMap<String, HashMap<i64, (String, i64)>>,
+    /// Optional Nimony `--pluginManifest` entries discovered alongside the trace
+    /// so "Trace Macro Execution" can record the child macro/plugin/CTFE binary
+    /// natively via `rr`/`MCR` before falling back to `nimsuggest traceExpand`.
+    pub nimony_plugin_manifest: Option<crate::nimony_plugin_manifest::NimonyPluginManifest>,
 }
 
 impl MacroSourceMapCollection {
@@ -406,6 +411,70 @@ impl MacroSourceMapCollection {
         }
 
         Location::default()
+    }
+
+    /// Where a stop in a macro-expanded file is shown, at the expansion level
+    /// the user chose for its call (Editor-Hosted-Front-Ends §E15, "Stepping
+    /// follows the expansion level"); `None` when `path` is no loaded map's
+    /// expanded file, or the line belongs to no expansion.
+    ///
+    /// The engine steps by Nim line, and a statement a macro or template
+    /// produced is a line of the compiler's `expanded.nim`, so a step lands
+    /// there (`expanded.nim:3` for `addTwice(counter, 3)` in
+    /// `test-programs/nim_macro_steps`). Like the legacy backend
+    /// (`load_expanded_level_location`, codetracer-native-backend
+    /// `legacy/src/gdb/native_backend.py`):
+    ///
+    /// - while the call is COLLAPSED (level 0, the default) the stop is the
+    ///   call site, `main.nim:17`, and nothing marks it expanded: the macro
+    ///   call is one source line, as it reads;
+    /// - once the user EXPANDED it (`ct/update-expansion`), the stop is the
+    ///   expanded line, with the call site as its parent and the expansion's
+    ///   range, which is what every front-end draws its execution row from.
+    ///
+    /// Read-only: the levels are the ones `update_expansion` keeps, under the
+    /// same root (the call site in the user's file), and a move never
+    /// changes them.
+    pub fn stop_location(&self, path: &str, line: i64) -> Option<Location> {
+        let map = self.maps.iter().find(|m| m.expanded_filename == path)?;
+        let chain = map.build_expansion_chain(path, line);
+        // The stop itself and at least its call site.
+        let root = chain.last().filter(|_| chain.len() >= 2)?;
+        let level = self
+            .levels
+            .get(&root.path)
+            .and_then(|lines| lines.get(&root.line))
+            .cloned()
+            .unwrap_or_default();
+        let resolved = map.resolve_expansion_to_location(path, line, &level);
+        if resolved.high_level_path.is_empty() || resolved.high_level_line <= 0 {
+            return None;
+        }
+        Some(resolved)
+    }
+
+    /// Dispatch a "Trace Macro Execution" request at `(file, line, col)`:
+    /// checks the loaded Nimony `--pluginManifest` (plus any extra search dirs)
+    /// first to produce a native `rr`/`MCR` recording spec, falling back cleanly
+    /// to Nim 2's `nimsuggest traceExpand` / `tracestatic` when no Nimony
+    /// invocation matches.
+    #[allow(dead_code)]
+    pub fn resolve_macro_trace_dispatch(
+        &self,
+        file: &Path,
+        line: u32,
+        col: Option<u32>,
+        extra_search_dirs: &[&Path],
+        temp_dir: &Path,
+    ) -> crate::nimony_plugin_manifest::MacroTraceDispatch {
+        crate::nimony_plugin_manifest::resolve_macro_trace_dispatch(
+            self.nimony_plugin_manifest.as_ref(),
+            extra_search_dirs,
+            file,
+            line,
+            col,
+            temp_dir,
+        )
     }
 }
 
@@ -615,11 +684,20 @@ pub fn load_macro_sourcemaps(trace_dir: &Path) -> MacroSourceMapCollection {
         }
     }
 
+    collection.nimony_plugin_manifest = crate::nimony_plugin_manifest::NimonyPluginManifest::discover_in_dir(trace_dir);
+    if let Some(ref manifest) = collection.nimony_plugin_manifest {
+        info!(
+            "macro_sourcemap: loaded Nimony plugin manifest ({} entries) from {}",
+            manifest.entries.len(),
+            trace_dir.display()
+        );
+    }
+
     collection
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
 
@@ -805,5 +883,113 @@ mod tests {
         let (path, line) = map.follow_top_level_lines("/tmp/expanded.nim", 15);
         assert_eq!(path, "original.nim");
         assert_eq!(line, 5);
+    }
+
+    // -- A stop inside an expansion (Editor-Hosted-Front-Ends §E15) --------
+    //
+    // `tests/data/nim_macro_steps.macro-sourcemap.json` is the patched
+    // compiler's own `macro_sourcemap_main.json` for
+    // `test-programs/nim_macro_steps/main.nim` (`ct record` of it,
+    // 2026-11-17), with its two absolute paths renamed to `/work/…` so the
+    // file names no machine. `addTwice(counter, 3)` on line 17 expands to
+    // `expanded.nim` lines 1–4; an rr/MCR step stops at `expanded.nim:3`.
+
+    const STEPS_MAIN: &str = "/work/nim_macro_steps/main.nim";
+    const STEPS_EXPANDED: &str = "/work/nimcache/expanded.nim";
+
+    fn nim_macro_steps() -> MacroSourceMapCollection {
+        let map = parse_macro_sourcemap(include_str!("../tests/data/nim_macro_steps.macro-sourcemap.json"))
+            .expect("the compiler's sourcemap parses");
+        MacroSourceMapCollection {
+            maps: vec![map],
+            ..MacroSourceMapCollection::default()
+        }
+    }
+
+    fn update(kind: MacroExpansionUpdateKind) -> MacroExpansionLevelUpdate {
+        MacroExpansionLevelUpdate { kind, times: 1 }
+    }
+
+    #[test]
+    fn a_stop_in_a_collapsed_expansion_is_the_call_site() {
+        let maps = nim_macro_steps();
+        let at = maps
+            .stop_location(STEPS_EXPANDED, 3)
+            .expect("expanded.nim:3 is addTwice's expansion");
+        assert_eq!((at.high_level_path.as_str(), at.high_level_line), (STEPS_MAIN, 17));
+        assert!(!at.is_expanded);
+        assert!(at.expansion_parents.is_empty());
+    }
+
+    #[test]
+    fn a_stop_in_an_expanded_call_is_inside_its_expansion() {
+        let mut maps = nim_macro_steps();
+        // What Toggle Macro Expansion sends for the call's line.
+        let opened = maps.update_expansion(STEPS_MAIN, 17, &update(MacroExpansionUpdateKind::MacroUpdateExpand));
+        assert!(opened.is_expanded);
+        let at = maps.stop_location(STEPS_EXPANDED, 3).expect("inside the expansion");
+        assert!(at.is_expanded);
+        assert_eq!((at.high_level_path.as_str(), at.high_level_line), (STEPS_EXPANDED, 3));
+        assert_eq!(at.expansion_parents, vec![(STEPS_MAIN.to_string(), 17, 1)]);
+        assert_eq!((at.expansion_first_line, at.expansion_last_line), (1, 4));
+        assert_eq!(at.expansion_depth, 1);
+        // A move reads the level and leaves it: the same stop again.
+        let again = maps.stop_location(STEPS_EXPANDED, 3).expect("still inside");
+        assert!(again.is_expanded);
+        // Collapsing the call puts its stops back at the call site.
+        maps.update_expansion(STEPS_MAIN, 17, &update(MacroExpansionUpdateKind::MacroUpdateCollapse));
+        let back = maps.stop_location(STEPS_EXPANDED, 3).expect("the call site");
+        assert!(!back.is_expanded);
+        assert_eq!(back.high_level_line, 17);
+    }
+
+    #[test]
+    fn a_stop_outside_any_expanded_file_is_left_alone() {
+        let maps = nim_macro_steps();
+        assert!(maps.stop_location(STEPS_MAIN, 17).is_none());
+        // A line of the expanded file no expansion owns (a blank separator).
+        assert!(maps.stop_location(STEPS_EXPANDED, 6).is_none());
+    }
+
+    #[test]
+    fn load_macro_sourcemaps_discovers_nimony_plugin_manifest_and_dispatches() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("plugin_manifest.json"),
+            r#"[{
+                "kind": "macro",
+                "name": "hello",
+                "exePath": "/cache/macro_hello_0_thez23uu71",
+                "inputNif": "/cache/macro_hello_0_thez23uu71_AAA.in.nif",
+                "outputNif": "/cache/macro_hello_0_thez23uu71_AAA.out.nif",
+                "siteFile": "/proj/thello.nim",
+                "siteLine": 9,
+                "siteCol": 6,
+                "defFile": "/proj/thello.nim",
+                "defLine": 6
+            }]"#,
+        )
+        .unwrap();
+
+        let collection = load_macro_sourcemaps(dir.path());
+        assert!(collection.nimony_plugin_manifest.is_some());
+
+        let temp_out = Path::new("/tmp/ct-macro-dispatch");
+        let dispatch =
+            collection.resolve_macro_trace_dispatch(Path::new("/proj/thello.nim"), 9, Some(6), &[], temp_out);
+        match dispatch {
+            crate::nimony_plugin_manifest::MacroTraceDispatch::NimonyNativeRecord(spec) => {
+                assert_eq!(spec.display_name, "macro hello (thello.nim:9)");
+                assert_eq!(spec.args[0], "/cache/macro_hello_0_thez23uu71_AAA.in.nif");
+            }
+            other => panic!("expected NimonyNativeRecord, got {other:?}"),
+        }
+
+        let fallback =
+            collection.resolve_macro_trace_dispatch(Path::new("/proj/other.nim"), 42, Some(3), &[], temp_out);
+        assert!(matches!(
+            fallback,
+            crate::nimony_plugin_manifest::MacroTraceDispatch::NimsuggestFallback { line: 42, col: 3, .. }
+        ));
     }
 }

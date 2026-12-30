@@ -53,6 +53,7 @@ import ../viewmodel/platform/platform
 import ../viewmodel/host/electron_profile
 import ../viewmodel/host/desktop_electron
 import ../ui/git_cli
+import ../../common/git_args_testing
 
 var checks = 0
 var failedChecks = 0
@@ -78,6 +79,15 @@ let workspace = $(nodeFs.mkdtempSync(
 setEnv(cstring"GIT_CONFIG_GLOBAL", cstring(workspace & "/absent-gitconfig"))
 setEnv(cstring"GIT_CONFIG_SYSTEM", cstring(workspace & "/absent-gitconfig"))
 setEnv(cstring"GIT_CONFIG_NOSYSTEM", cstring"1")
+proc unsetEnv(name: cstring) {.importjs: "delete process.env[#]".}
+# NOT INHERITED: GIT_OPTIONAL_LOCKS. A caller that exports
+# GIT_OPTIONAL_LOCKS=0 (agent shells and some CI runners do) turns off
+# the index refresh in EVERY git this process starts, the controls' plain
+# `git status` included, so the controls would fail and the reads would pass
+# for the caller's reason rather than their own. The suite starts without
+# it, as `electron_vcs_index_lock_test.nim` does; the code under test must
+# avoid the lock by itself.
+unsetEnv(cstring"GIT_OPTIONAL_LOCKS")
 setEnv(cstring"GIT_CEILING_DIRECTORIES", cstring(workspace))
 for role in ["AUTHOR", "COMMITTER"]:
   setEnv(cstring("GIT_" & role & "_NAME"), cstring"git_cli Index Lock Test")
@@ -125,6 +135,18 @@ proc leavesTheIndexAlone(label: string; args: seq[cstring];
   ck indexInode(repo) != before,
      label & ": control — a plain `git status` does rewrite this index"
 
+proc repositoryWithSettings(name: string): string =
+  ## A repository with helpers of its own (`common/git_args_testing`).
+  result = workspace & "/" & name
+  discard execFileRaw(cstring"sh", @[cstring"-c",
+    cstring(RepositoryWithSettingsScript), cstring"sh", cstring(result)],
+    cstring(workspace))
+
+proc startedIn(repo: string): bool =
+  ## Whether git used a helper since this was last asked.
+  result = nodeFs.existsSync(cstring(repo & "/" & SettingsMarker)).to(bool)
+  discard nodeFs.rmSync(cstring(repo & "/" & SettingsMarker), js{force: true})
+
 proc runCases() =
   echo "[Suite] ui/git_cli's git calls take no index lock"
 
@@ -146,7 +168,33 @@ proc runCases() =
       output: string) -> bool:
     output == ""
 
-const ExpectedChecks = 12
+  # The same calls in a repository with helpers of its own.
+  let repo = repositoryWithSettings("settings")
+  ck "tracked.txt" in $gitExec(@[cstring"status", cstring"--porcelain=v2"], cstring(repo)),
+     "settings: status answers"
+  ck "+three" in $gitExec(@[cstring"diff"], cstring(repo)), "settings: diff answers"
+  ck "two" in $gitExec(@[cstring"log", cstring"--format=%s"], cstring(repo)),
+     "settings: log answers"
+  discard gitExec(@[cstring"show", cstring"HEAD:lost.txt"], cstring(repo))
+  ck not startedIn(repo), "helpers: none was used"
+  discard git(repo, "status", "--porcelain")
+  ck startedIn(repo), "helpers: control, a plain `git status` uses one"
+
+  # A branch checked out from the panel runs the project's own hook, as when
+  # typed by hand: also one that clones.
+  let hooked = staleStatRepository("hooked")
+  discard nodeFs.mkdirSync(cstring(hooked & "/.git/hooks"), js{recursive: true})
+  discard nodeFs.writeFileSync(cstring(hooked & "/.git/hooks/post-checkout"),
+    cstring("#!/bin/sh\ngit clone -q \"file://$PWD/.git\" .git/cloned\n"),
+    js{mode: 493})
+  discard gitUserExec(@[cstring"checkout", cstring"-q", cstring"-b",
+                        cstring"other"], cstring(hooked))
+  ck $gitExec(@[cstring"branch", cstring"--show-current"], cstring(hooked)) ==
+     "other", "checkout: the branch is changed"
+  ck nodeFs.existsSync(cstring(hooked & "/.git/cloned/tracked.txt")).to(bool),
+     "checkout: the project's hook could clone"
+
+const ExpectedChecks = 19
 
 try:
   runCases()

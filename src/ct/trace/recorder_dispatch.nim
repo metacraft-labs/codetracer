@@ -60,7 +60,7 @@
 ## script already exports, plus ``CODETRACER_PHP_RECORDER_EXTENSION`` for the
 ## PHP extension, which had no entry at all.
 
-import std/[os]
+import std/[algorithm, os, sequtils, strutils]
 import ../../common/[lang, paths, target_assessment]
 
 type
@@ -71,11 +71,36 @@ type
     raRuntime      ## the language runtime `ct` executes (php, ruby, elixir …)
     raRecorder     ## the CodeTracer recorder itself (binary, script or .so)
 
+  RecorderCommand* = object
+    ## How a recorder is started: a program, and the arguments that select the
+    ## recorder when the program is a language runtime (`python -m <module>`).
+    exe*: string                  ## "" == no recorder
+    args*: seq[string]            ## argv before the recorder's own arguments
+    shownArgs*: seq[string]
+      ## what a message prints in place of ``args``, when ``args`` holds a
+      ## program text; empty == ``args`` itself.  Never executed.
+    fromOverride*: bool
+      ## the recorder's override variable named ``exe``.  ``PATH`` was not
+      ## consulted then, so changing it would change nothing.
+    passesExit*: bool
+      ## the recorder ends with the program's status when it is asked to
+      ## (``--propagate-script-exit``). Known only for one that was found as a
+      ## module of an interpreter.
+
   RecorderArtifact* = object
     kind*: RecorderArtifactKind
     label*: string      ## what the user should picture — a command or a file
     envVar*: string     ## the environment variable that overrides discovery
     path*: string       ## resolved absolute path, or "" when not found
+    args*: seq[string]
+      ## see ``RecorderCommand.args``; ``path`` is then the runtime
+    shownArgs*: seq[string]   ## see ``RecorderCommand.shownArgs``
+    fromOverride*: bool       ## see ``RecorderCommand.fromOverride``
+    loaded*: bool
+      ## the recorder is a shared object the RUNTIME loads (PHP's
+      ## ``codetracer.so``), not a program `ct` runs: there is no
+      ## ``--version`` to ask it and no PATH it is found on, so a message
+      ## about it offers neither (``staleRecorderMessage``).
 
   RecorderTool* = object
     ## The PURE description of a recorder: everything that can be said about
@@ -91,6 +116,8 @@ type
       ## that is unsupported but DECLARED (a retired backend, a recorder that
       ## does not exist yet) has a non-empty label and an ``installHint``.
     recorderEnvVar*: string
+    recorderLoaded*: bool
+      ## see ``RecorderArtifact.loaded``.
     sibling*: string
       ## the sibling repo that builds the recorder, per
       ## codetracer-specs/Working-with-the-CodeTracer-Repos.md.
@@ -103,6 +130,10 @@ type
     ## ``recorderInvocation`` has one signature instead of nine.
     backend*: string
     stylusTrace*: string
+    pythonRecorder*: RecorderCommand
+      ## how to start the Python recorder.  The caller resolves it
+      ## (``python_recorder.resolvePythonRecorder``), because that runs the
+      ## user's interpreter and this module starts no processes.
     pythonActivationPath*: string
     pythonTestFramework*: string
     pythonTestArgs*: seq[string]
@@ -213,6 +244,24 @@ func displayName*(sel: RecorderSelector): string =
   elif sel.targetIsa != tiUnknown: token(sel.targetIsa)
   else: "unknown"
 
+func honouringBackend*(sel: RecorderSelector; requested: string): RecorderSelector =
+  ## `sel` with an explicit `--backend rr` / `ttd` honoured.
+  ##
+  ## A compiled `.nim` is `(slNim, tiNative, raMcr)` by default, recorded with
+  ## `ct-mcr` through this table; the selector is made from recognition alone,
+  ## so `--backend rr` was silently not honoured and the program was recorded
+  ## with MCR, whose replay refuses reverse execution (codetracer-pm issue
+  ## 2026-11-15 "Reverse Next never completes on an rr recording of a Nim
+  ## program"). With the user's backend the program is built and recorded
+  ## natively, as a C program is (`src/ct/trace/record.nim`); whether the host
+  ## can honour it is `native_backend_selection`'s question, asked next.
+  result = sel
+  if sel.language == slNim and sel.targetIsa == tiNative and sel.approach == raMcr:
+    case requested.strip.toLowerAscii
+    of "rr": result.approach = raRr
+    of "ttd": result.approach = raTtd
+    else: discard
+
 func isDeclared*(tool: RecorderTool): bool =
   ## Does this table have ANYTHING to say about the selector?  ``true`` for
   ## every supported recorder AND for every declared-unsupported one (a retired
@@ -310,7 +359,7 @@ proc instrumentedRuntimeTool(language: SourceLanguage): RecorderTool =
       recorderEnvVar: "CODETRACER_PYTHON_RECORDER_PATH",
       sibling: "codetracer-python-recorder",
       installHint: @[
-        "install it with `python -m pip install codetracer_python_recorder`,",
+        "in a checkout of it, `python3 -m pip install ./codetracer-python-recorder`,",
         "or point CodeTracer at an interpreter that has it via",
         "CODETRACER_PYTHON_INTERPRETER=/path/to/python"])
   of slJavaScript:
@@ -329,6 +378,7 @@ proc instrumentedRuntimeTool(language: SourceLanguage): RecorderTool =
       runtimeLabel: "php", runtimeEnvVar: "CODETRACER_PHP_EXE_PATH",
       recorderLabel: "codetracer.so (the CodeTracer PHP extension)",
       recorderEnvVar: PhpExtensionEnvVar,
+      recorderLoaded: true,
       sibling: "codetracer-php-recorder",
       installHint: @[
         "build it with `cd ../codetracer-php-recorder && just build`;",
@@ -645,13 +695,27 @@ proc serverSupport*(sel: RecorderSelector): ServerSupport =
   of raVmEmulation, raUnknown:
     ssUnsupported
 
-proc serverUnsupportedMessage*(sel: RecorderSelector): seq[string] =
+func enumerated(names: seq[string]): string =
+  ## "A", "A and B", "A, B and C".
+  if names.len == 1: names[0]
+  else: names[0 .. ^2].join(", ") & " and " & names[^1]
+
+proc serverUnsupportedMessage*(sel: RecorderSelector; inPackage = false;
+                               servers: seq[string] = @[]): seq[string] =
   ## What ``ct record --server`` prints for a target that has no
   ## server-recording story yet.  Never silently degrade to a plain run: a
   ## plain run of a server records a process that never returns and produces
   ## no request spans, which looks like a hang rather than an error.
+  ##
+  ## ``inPackage``: with the languages whose servers this installation can
+  ## record (``servers``, from ``serversHere``) and no recipe of the source tree.
   result.add("error: `ct record --server` is not supported for " &
     displayName(sel) & ".")
+  if inPackage:
+    if servers.len > 0:
+      result.add("help: this package can record " & servers.enumerated & " servers.")
+    result.add("help: record the run without --server.")
+    return
   result.add("help: --server is implemented for the languages whose " &
     "recorders publish web-request spans:")
   result.add("help:   Python, Ruby, PHP, Elixir, Erlang, JavaScript, and " &
@@ -659,12 +723,26 @@ proc serverUnsupportedMessage*(sel: RecorderSelector): seq[string] =
   result.add("help: record the run without --server, or see " &
     "`just demo-request-panel` for the supported flows.")
 
-proc recorderRequirements*(sel: RecorderSelector): seq[RecorderArtifact] =
+func recorderArtifact*(tool: RecorderTool, path: string,
+                       args: seq[string] = @[]): RecorderArtifact =
+  ## The recorder half of ``tool``, resolved to ``path`` ("" when not
+  ## installed).  The ONE place a table row becomes an artifact, so
+  ## ``recorderRequirements`` and a test that needs the artifact for a path
+  ## of its own build it the same way.
+  RecorderArtifact(kind: raRecorder, label: tool.recorderLabel,
+                   envVar: tool.recorderEnvVar, path: path, args: args,
+                   loaded: tool.recorderLoaded)
+
+proc recorderRequirements*(sel: RecorderSelector,
+                           pythonRecorder = RecorderCommand()):
+    seq[RecorderArtifact] =
   ## The same table, resolved against the environment.  A ``path`` of ""
   ## means "not installed", which is what the caller turns into the
   ## diagnostic.  Resolution order per artifact is the one
   ## ``scripts/detect-siblings.sh`` sets up: the ``CODETRACER_*`` override
-  ## first, then the PATH search an installed package gets.
+  ## first, then the PATH search an installed package gets.  The Python
+  ## recorder is not looked up here: ``pythonRecorder`` is what the caller
+  ## resolved (``RecorderOptions.pythonRecorder``).
   let tool = recorderToolFor(sel)
   if not tool.supported:
     return @[]
@@ -683,13 +761,16 @@ proc recorderRequirements*(sel: RecorderSelector): seq[RecorderArtifact] =
       envVar: tool.runtimeEnvVar, path: runtimePath))
 
   var recorderPath = ""
+  var recorderArgs: seq[string] = @[]
   case sel.approach
   of raInstrumentedRuntime:
     case sel.targetIsa
     of tiInterpreted:
       case sel.language
       of slRuby: recorderPath = rubyRecorderPath()
-      of slPython: recorderPath = pythonRecorderExe()
+      of slPython:
+        recorderPath = pythonRecorder.exe
+        recorderArgs = pythonRecorder.args
       of slJavaScript: recorderPath = jsRecorderExe()
       of slPhp:
         # The PHP recorder is a shared object, not an executable, so the
@@ -713,22 +794,138 @@ proc recorderRequirements*(sel: RecorderSelector): seq[RecorderArtifact] =
       recorderPath = mcrRecorderExe()
   of raRr, raTtd, raUnknown:
     discard
-  result.add(RecorderArtifact(
-    kind: raRecorder, label: tool.recorderLabel,
-    envVar: tool.recorderEnvVar, path: recorderPath))
+  if sel.language == slJavaScript and recorderPath.endsWith(".js"):
+    result.add(RecorderArtifact(kind: raRuntime, label: "node",
+      envVar: "CODETRACER_NODE_EXE_PATH", path: nodeExe()))
+  var artifact = recorderArtifact(tool, recorderPath, recorderArgs)
+  if sel.language == slPython and sel.approach == raInstrumentedRuntime:
+    artifact.shownArgs = pythonRecorder.shownArgs
+    artifact.fromOverride = pythonRecorder.fromOverride
+  result.add(artifact)
 
-proc missingArtifacts*(sel: RecorderSelector): seq[RecorderArtifact] =
+proc missingArtifacts*(sel: RecorderSelector,
+                       pythonRecorder = RecorderCommand()):
+    seq[RecorderArtifact] =
   ## The artifacts of ``sel``'s toolchain that are NOT installed.
-  for artifact in recorderRequirements(sel):
+  for artifact in recorderRequirements(sel, pythonRecorder):
     if artifact.path.len == 0:
       result.add(artifact)
 
+proc developmentCheckout*(starts: openArray[string] = [getAppDir(),
+                                                       codetracerPrefix]): bool =
+  ## Whether this `ct` runs from CodeTracer's own source tree. Only there does
+  ## advice to build a recorder beside it make sense. Asked of where the
+  ## program lies, never of the working directory.
+  for start in starts:
+    var folder = start
+    for level in 0 .. 5:
+      if folder.len == 0: break
+      if fileExists(folder / "scripts" / "detect-siblings.sh") and
+          dirExists(folder / "src" / "ct"):
+        return true
+      folder = folder.parentDir
+
+const NativePrograms* = "native"
+  ## What a message calls the programs that ``ct-native-replay`` records.
+
+proc recordableSelectors*(): seq[RecorderSelector] =
+  ## What a package's list is made from: every selector the table has a recorder
+  ## for, one for each language, and the targets that no language of ``Lang``
+  ## stands for. Without NimScript: its recorder is a Nim compiler that can
+  ## trace, and that the one on ``PATH`` is one cannot be seen before it is run.
+  for lang in Lang:
+    if lang != LangUnknown:
+      result.add selectorOfLang(lang)
+  for isa in [tiWasm, tiSolanaSbf, tiPolkaVm]:
+    result.add selector(slUnknown, isa, raVmEmulation)
+
+func programsName*(sel: RecorderSelector): string =
+  ## What a package calls the programs of ``sel``. For a target that takes
+  ## programs in a language that also has a recorder of its own, the target.
+  case sel.targetIsa
+  of tiWasm: "WebAssembly"
+  of tiSolanaSbf: "Solana"
+  of tiPolkaVm: "PolkaVM"
+  of tiNimVm: "NimScript"
+  else: displayName(sel)
+
+proc recordableHere*(pythonRecorder = RecorderCommand();
+                     nativeRecorder = false): seq[string] =
+  ## What this installation can record, by name and in order, decided by what
+  ## decides each recording: ``missingArtifacts``, and for native programs
+  ## ``nativeRecorder``, the configuration's answer (``rrBackend.enabled``).
+  for sel in recordableSelectors():
+    if recorderToolFor(sel).supported and
+        missingArtifacts(sel, pythonRecorder).len == 0:
+      let name = programsName(sel)
+      if name notin result:
+        result.add name
+  if nativeRecorder:
+    result.add NativePrograms
+  result.sort(cmpIgnoreCase)
+
+func notInThisPackage*(name: string, recordable: openArray[string]): seq[string] =
+  ## What a package says about programs it has no recorder for.
+  result.add "error: this package can't record " & name & " programs yet."
+  let others = recordable.filterIt(it != name)
+  if others.len > 0:
+    result.add "help: it can record " & others.enumerated & " programs."
+
+proc serversHere*(recordable: openArray[string]): seq[string] =
+  ## Of the languages in ``recordable`` those whose servers can be recorded.
+  for sel in recordableSelectors():
+    let name = programsName(sel)
+    if serverSupport(sel) in {ssMiddleware, ssWorkerDir} and
+        name in recordable and name notin result:
+      result.add name
+  if NativePrograms in recordable and nativeServerRecorderExe().len > 0:
+    result.add NativePrograms
+
+func unknownProgramLines*(program: string): seq[string] =
+  ## For a file that no recorder is known to be for.
+  @["error: `ct record` does not know what kind of program " & program & " is.",
+    "help: name its language with --lang."]
+
+proc refusedLines*(variable, programs: string): seq[string] =
+  ## For a recorder or runtime that is missing though ``variable``, or the older
+  ## name that is read after it, names one: which variable, and what it names.
+  ## ``programs``: what is not recorded, with its verb. Empty when neither is set.
+  let older =
+    case variable
+    of "CODETRACER_CT_MCR_CMD": "CODETRACER_CT_MCR_PATH"
+    of "CODETRACER_BEAM_RECORDER_BIN": "CODETRACER_ELIXIR_RECORDER_BIN"
+    else: ""
+  for name in [variable, older]:
+    if name.len > 0 and getEnv(name).len > 0:
+      return @["error: " & name & " is set to '" & getEnv(name) &
+        "', which cannot be used, so " & programs & " not recorded."]
+
+func ownRecorderLine(variable: string): string =
+  "help: one that you have yourself is named with " & variable & "=/path/to/it."
+
+proc nativeRecorderMissingLines*(inCheckout: seq[string];
+                                 pythonRecorder = RecorderCommand()): seq[string] =
+  ## For the native programs, which this table does not describe: ``inCheckout``
+  ## in a source tree, else what a package says.
+  const variable = "CODETRACER_CT_NATIVE_REPLAY_CMD"
+  if developmentCheckout(): return inCheckout
+  result = refusedLines(variable, "native programs are")
+  if result.len == 0:
+    result = notInThisPackage(NativePrograms, recordableHere(pythonRecorder))
+    result.add ownRecorderLine(variable)
+
 proc missingRecorderMessage*(sel: RecorderSelector,
-                             missing: seq[RecorderArtifact]): seq[string] =
+                             missing: seq[RecorderArtifact],
+                             inPackage = false,
+                             recordable: seq[string] = @[]): seq[string] =
   ## The message ``ct`` prints when a recording cannot even be attempted.
-  ## Modelled on the Python path's ``checkPythonRecorder`` diagnostic, which
+  ## Modelled on the Python diagnostic (``trace/python_recorder.nim``), which
   ## is the quality bar: name the language, name the artifact, and give the
   ## command that installs it — never fall through to another backend.
+  ##
+  ## ``inPackage``: the reader has no source tree beside `ct`. A recorder that
+  ## the package does not have is said to be missing from it, with what it can
+  ## record (``recordable``), and nothing about how CodeTracer is built.
   let tool = recorderToolFor(sel)
   let name = displayName(sel)
   if not tool.supported:
@@ -736,6 +933,15 @@ proc missingRecorderMessage*(sel: RecorderSelector,
     for line in tool.installHint:
       result.add("help: " & line)
     return
+
+  if inPackage:
+    for artifact in missing:
+      # Without the recorder, installing the runtime would not help.
+      if artifact.kind == raRecorder:
+        result = notInThisPackage(programsName(sel), recordable)
+        if artifact.envVar.len > 0:
+          result.add ownRecorderLine(artifact.envVar)
+        return
 
   var recorderMissing = false
   for artifact in missing:
@@ -747,7 +953,8 @@ proc missingRecorderMessage*(sel: RecorderSelector,
       result.add("error: the " & name & " runtime `" & artifact.label &
         "` was not found, so `ct record` cannot record this " & name &
         " program.")
-      result.add("help: install " & name &
+      let runtime = if artifact.label == "node": "Node.js" else: name
+      result.add("help: install " & runtime &
         " and put `" & artifact.label & "` on PATH, or set " &
         artifact.envVar & "=/path/to/" & artifact.label & ".")
     of raRecorder:
@@ -763,7 +970,7 @@ proc missingRecorderMessage*(sel: RecorderSelector,
   # recorder is the thing that is missing — except that the sibling name is
   # still worth naming when only the runtime is absent, because that repo's
   # dev shell is where a working runtime lives.
-  if tool.sibling.len > 0:
+  if tool.sibling.len > 0 and not inPackage:
     if recorderMissing:
       result.add("help: it is built by the `" & tool.sibling & "` repo:")
       for line in tool.installHint:
@@ -772,6 +979,115 @@ proc missingRecorderMessage*(sel: RecorderSelector,
       result.add("help: the `" & tool.sibling & "` repo's dev shell provides " &
         "a working " & name & " toolchain:")
       result.add("help:   direnv exec ../" & tool.sibling & " <command>")
+
+proc readableVersionsText(readable: seq[int]): string =
+  ## "version 7 only" / "versions 5 and 6" / "versions 5, 6 and 7".
+  case readable.len
+  of 0: "no version"
+  of 1: "version " & $readable[0] & " only"
+  else:
+    var listed = ""
+    for i, v in readable:
+      if i > 0:
+        listed.add(if i == readable.high: " and " else: ", ")
+      listed.add($v)
+    "versions " & listed
+
+proc recorderOverrideHint(recorder: RecorderArtifact, which: string): string =
+  ## How to point `ct` at another ``recorder``: its override variable and,
+  ## for a program, ``PATH`` (``which`` says which program: "a current
+  ## `nargo`").  "" when there is neither (a loaded recorder with no
+  ## override).  A loaded recorder's ``label`` is a description
+  ## ("codetracer.so (the CodeTracer PHP extension)"), so the file name
+  ## after ``/path/to/`` is the one `ct` loaded.
+  if recorder.loaded:
+    if recorder.envVar.len == 0:
+      return ""
+    let file =
+      if recorder.path.len > 0: recorder.path.extractFilename
+      else: recorder.label.split(' ')[0]
+    return "set " & recorder.envVar & "=/path/to/" & file
+  # PATH cannot replace a recorder that the override named...
+  if recorder.fromOverride:
+    return "set " & recorder.envVar & "=/path/to/" & recorder.label
+  # ...nor one run as a runtime's module; the runtime's own copy can be.
+  let pathHint =
+    if recorder.args.len > 0:
+      "install " & which & " for `" & recorder.path & "`"
+    else:
+      "put " & which & " first on PATH"
+  if recorder.envVar.len > 0:
+    "set " & recorder.envVar & "=/path/to/" & recorder.label & ", or " &
+      pathHint
+  else:
+    pathHint
+
+proc staleRecorderMessage*(recorderName: string, recorder: RecorderArtifact,
+                           recorderVersion: string, part: string,
+                           found: int, readable: seq[int],
+                           sibling = "", installHint: seq[string] = @[]):
+    seq[string] =
+  ## The message ``ct record`` prints when the recorder it has JUST run
+  ## exited 0 but wrote a trace format version this ``ct`` refuses
+  ## (``ctfs_sources.TraceFormatVersionRefused``).
+  ##
+  ## ``CLI/ct/record.md`` §"Corner Cases": "Recorder present but wrong
+  ## version.  Report both versions; do not attempt a compatibility shim."
+  ## So it names the recorder by the path that was run, the recorder's own
+  ## ``--version`` (``recorderVersion``, "" when it reported none; never
+  ## asked of a ``loaded`` recorder), the version it wrote and the versions
+  ## this ``ct`` reads.  It does NOT repeat the reader's "Re-record the
+  ## trace": that is the advice for an OLD trace, and this one is seconds
+  ## old -- re-recording runs the same recorder and writes the same version
+  ## again (GitHub #909).
+  ##
+  ## WHICH SIDE IS STALE is decided by comparing the two versions.  A
+  ## version BELOW the newest this ``ct`` reads means the recorder is behind:
+  ## the remedy is a current recorder (its override, ``PATH``, the sibling
+  ## that builds it).  A version ABOVE every version this ``ct`` reads means
+  ## ``ct`` is behind: the remedy is to update ``ct``, and pointing ``ct`` at
+  ## "a current recorder" would replace the one part that is current.
+  ##
+  ## PURE: the caller runs ``--version``; nothing here touches the machine.
+  let exe = (@[if recorder.path.len > 0: recorder.path else: recorder.label] &
+             (if recorder.shownArgs.len > 0: recorder.shownArgs
+              else: recorder.args)).join(" ")
+  let readableText = readableVersionsText(readable)
+  let ctIsBehind = readable.len > 0 and found > max(readable)
+  result.add("error: the " & recorderName & " recorder `" & exe &
+    "` wrote a trace this `ct` cannot read: " & part & " version " &
+    $found & ", and this `ct` reads " & readableText & ".")
+  if recorder.loaded:
+    result.add("error: `" & exe & "` is loaded by the runtime, not run, so " &
+      "`ct` cannot ask it for its own version.")
+  elif recorderVersion.len > 0:
+    result.add("error: `" & exe & " --version` reports: " & recorderVersion)
+  else:
+    result.add("error: `" & exe & " --version` reported no version.")
+  if ctIsBehind:
+    result.add("error: this `ct` is out of date with the recorder, not the " &
+      "trace: the recorder writes " & part & " version " & $found &
+      ", newer than any this `ct` reads.")
+    result.add("help: update ct to a CodeTracer that reads " & part &
+      " version " & $found & ".")
+    let override = recorderOverrideHint(recorder,
+      "a `" & recorder.label & "` that does")
+    if override.len > 0:
+      result.add("help: or record with a " & recorder.label & " that writes " &
+        part & " " & readableText.replace(" only", "") & ": " & override & ".")
+  else:
+    result.add("error: the recorder is out of date with this `ct`, not the " &
+      "trace: recording again with the same recorder writes " & part &
+      " version " & $found & " again.")
+    let override = recorderOverrideHint(recorder,
+      "a current `" & recorder.label & "`")
+    if override.len > 0:
+      result.add("help: point CodeTracer at a current " & recorder.label &
+        ": " & override & ".")
+    if sibling.len > 0:
+      result.add("help: it is built by the `" & sibling & "` repo:")
+      for line in installHint:
+        result.add("help:   " & line)
 
 proc recorderInvocation*(sel: RecorderSelector, program: string,
                          traceFolder: string,
@@ -803,7 +1119,10 @@ proc recorderInvocation*(sel: RecorderSelector, program: string,
           exe: rubyExe(),
           args: @[rubyRecorderPath(), "--out-dir", traceFolder, program])
       of slPython:
-        var args = @["--out-dir", traceFolder]
+        var args = opts.pythonRecorder.args & @["--out-dir", traceFolder]
+        if opts.pythonRecorder.passesExit:
+          # Before `--pytest` and `--unittest`, which take the rest of the line.
+          args.add("--propagate-script-exit")
         if opts.pythonActivationPath.len > 0:
           args.add("--activation-path")
           args.add(opts.pythonActivationPath)
@@ -814,11 +1133,17 @@ proc recorderInvocation*(sel: RecorderSelector, program: string,
           args = args & opts.pythonTestArgs
         else:
           args.add(program)
-        RecorderInvocation(exe: pythonRecorderExe(), args: args)
+        RecorderInvocation(exe: opts.pythonRecorder.exe, args: args)
       of slJavaScript:
-        RecorderInvocation(
-          exe: jsRecorderExe(),
-          args: @["record", "--out-dir", traceFolder, program])
+        let
+          recorder = jsRecorderExe()
+          args = @["record", "--out-dir", traceFolder, program]
+        # The recorder's CLI file is not executable as its build leaves it. That
+        # there is a node was asked with the rest (``recorderRequirements``).
+        if recorder.endsWith(".js"):
+          RecorderInvocation(exe: nodeExe(), args: @[recorder] & args)
+        else:
+          RecorderInvocation(exe: recorder, args: args)
       of slPhp:
         # EXCEPTION 1: codetracer-php-recorder ships no executable.  The
         # recorder is a Zend extension loaded into `php` itself, and it is

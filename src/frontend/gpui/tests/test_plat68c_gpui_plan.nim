@@ -30,13 +30,16 @@
 ## user keymap is a real file the binary reads.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import ../../tui/tests/fixtures/fixture_provider
 import std/[json, os, osproc, streams, strtabs, strutils, tempfiles, unittest]
 import ./gpui_child_env
+import gpui/design_font_metrics
+import viewmodel/views/cut_text_rules
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 35
+const ExpectedAssertions = 40
 
 var countedAssertions = 0
 
@@ -85,7 +88,7 @@ proc windowPlan(ops: string; keybindings = ""; trace: var string;
                "--window-ops=" & ops, (if project.len > 0: project else: calc)]
   let errFile = genTempPath("plat68c-gpui-", ".err")
   let p = startProcess("/bin/sh",
-    args = @["-c", "exec timeout 120 \"$0\" \"$@\" 2>" & quoteShell(errFile),
+    args = @["-c", gpuiRunScript("2>" & quoteShell(errFile)),
              bin] & args, env = env, options = {})
   let output = p.outputStream.readAll()
   let rc = p.waitForExit()
@@ -94,7 +97,7 @@ proc windowPlan(ops: string; keybindings = ""; trace: var string;
   removeFile(errFile)
   removeDir(state)
   if rc != 0:
-    checkpoint("codetracer-gpui exited " & $rc & ": " & trace)
+    checkpoint("codetracer-gpui " & gpuiExitText(rc) & ": " & trace)
     raise newException(IOError, "the window plan run failed (" & ops & ")")
   parseJson(output)
 
@@ -179,6 +182,43 @@ suite "PLAT-68 GPUI: Debug mode's F-keys are the desktop's (CUA-Keymap.md §4)":
     if inert.len == 1:
       ck "`save`" in inert[0] and "editing session" in inert[0]
       ck plan.values("data-ct-footer-note") == @[inert[0]["inert ".len .. ^1]]
+    # ... and it is drawn where it can be read: inside the window, after the
+    # footer's docked labels, with room for its words (it was once placed
+    # past the window's right edge, one pixel wide)
+    let note = plan.nodesWith("data-ct-footer-note")
+    let labels = plan.nodesWith("data-ct-dock-slot")
+    ck note.len == 1 and labels.len > 0
+    if note.len == 1 and labels.len > 0:
+      proc px(n: JsonNode; key: string): int =
+        parseInt(n["styles"][key].getStr.replace("px", ""))
+      var labelsEnd = 0
+      for l in labels: labelsEnd = max(labelsEnd, l.px("left") + l.px("w"))
+      let x = note[0].px("left")
+      let w = note[0].px("w")
+      checkpoint "note at " & $x & " width " & $w & ", labels end at " & $labelsEnd
+      ck x > labelsEnd and x + w <= W and w >= 100
+      # ... and its box holds its words, measured in the face it is drawn
+      # in: the location beside it gives way, cut in its middle, but only
+      # down to its floor, the shortest cut the shared path rule draws (the
+      # file name with its line and ticks). Neither depends on how long the
+      # checkout's path is, so this holds on every host.
+      let words = groteskTextPx(plan.values("data-ct-footer-note")[0], 14.0)
+      checkpoint "the note's words need " & $words & " px"
+      ck w >= words
+      let position = plan.nodesWith("data-ct-footer-position")
+      ck position.len == 1
+      if position.len == 1:
+        let location = position[0].attr("data-ct-footer-position")
+        let cuts = pathCutCandidates(location)
+        let floor = if cuts.len == 0: groteskTextPx(location, 14.0)
+                    else: groteskTextPx(cuts[^1], 14.0)
+        let lw = position[0].px("w")
+        checkpoint "location " & location & " in " & $lw &
+                   " px, its floor " & $floor & " px"
+        ck lw >= floor and
+           position[0].nodesWith("data-ellipsis-at").len == 1 and
+           position[0].nodesWith("data-ellipsis-at")[0].attr(
+             "data-ellipsis-at") == "middle"
 
 suite "PLAT-68 GPUI: the letters under CUA (OQ-1)":
 
@@ -272,6 +312,5 @@ suite "PLAT-68 GPUI: the shortcut reference (Base-Keymaps §5.4, §5.6)":
     ck shown.len == 1 and shown[0].startsWith("Keyboard shortcuts — CUA at ")
     ck plan.nodesWith("data-ct-content-line").len > 0
 
-suite "PLAT-68 GPUI: assertion count":
-  test "the declared count was reached":
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "the declared count was reached":
+  check countedAssertions == ExpectedAssertions

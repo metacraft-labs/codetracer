@@ -1,3 +1,7 @@
+@import "../generated/index"
+@import "widget_constants"
+@import "font_stacks"
+
 // Assembly inspection and editing
 .low-level-editor-0
   flex-basis: 75%
@@ -10,7 +14,7 @@
   flex-direction: column
   background-color: colors-ui-surface-base-panel
   color: colors-ui-text-primary-body
-  overflow: scroll
+  overflow: auto
   flex-basis: 25%
   height: 100vh
   white-space: pre
@@ -101,8 +105,6 @@
         z-index: 4
         left: calc(50% - 0.625rem)
 
-      &:hover
-        cursor: row-resize
 
   .editor-textarea
     // flex-basis: 40%
@@ -110,7 +112,7 @@
     // height: 40%
     width: 100%
     background-color: colors-ui-surface-input-default
-    border-radius: 0.375rem
+    border-radius: 0.25rem
     // border-right: 3px solid #5a595c
 
     // .line-numbers
@@ -141,7 +143,7 @@
     width: calc(100% - 3.5625rem)
     height: 0.5rem
     background-color: colors-ui-surface-input-default
-    border-radius: 0.375rem
+    border-radius: 0.25rem
 
   .editor-traces
     margin-top: 0.24em
@@ -152,7 +154,7 @@
     position: relative
     display: flex
     flex-direction: column
-    border-radius: 0.325em
+    border-radius: calc(max(0rem, 0.325em - 0.125rem))
     min-height: 0
 
     .dt-scroll-body::-webkit-scrollbar-thumb
@@ -216,120 +218,8 @@
 .low-level-editor
   height: 100%
 
-.low-level-code
-  background-color: colors-ui-surface-base-panel
-  color: colors-ui-text-primary-body
-  display: flex
-  flex-direction: column
-  overflow: auto
-  font-family: "SpaceGrotesk"
-  font-size: 0.8125rem
-  line-height: 1.25rem
+// The Low Level Code panel itself lives in low_level_code.styl (part 59).
 
-.low-level-code-header
-  flex: 0 0 auto
-  padding: 0.35em 0.5em
-  border-bottom: 0.0625rem solid colors-ui-surface-primary-tertiary
-  opacity: 0.85
-
-.low-level-code-instructions
-  min-width: max-content
-  padding: 0.25em 0
-
-.low-level-code-instruction
-  display: grid
-  // Seven columns, not five: the fidelity badge and the executed count are
-  // per-row facts (Generated-Code-Listing.md §4, §2) and a listing whose rows
-  // all look alike cannot show that its middle is exact and its tail unmapped.
-  grid-template-columns: 5em 6em 18em 14em 7em auto 1fr
-  min-height: 1.55em
-  line-height: 1.55em
-  padding: 0 0.5em
-  white-space: nowrap
-  border-bottom: 0.0625rem solid colors-ui-border-secondary
-
-  &:hover
-    background-color: colors-ui-surface-primary-secondary-hover
-
-  &.active-instruction
-    background-color: colors-ui-surface-primary-secondary-hover
-    color: colors-ui-text-primary-body
-
-.low-level-code-instruction-offset
-  opacity: 0.65
-
-.low-level-code-instruction-name
-  color: colors-ui-text-primary-body
-
-.low-level-code-instruction-source
-  opacity: 0.65
-
-// The fidelity ladder, coloured by CLAIM STRENGTH rather than by good/bad.
-// `unmapped` is not an error state — it is an honest "nothing is known here" —
-// so it is muted rather than red, which would tell a developer to go and fix
-// something that is not broken.
-.low-level-code-instruction-fidelity
-  font-size: 0.85em
-  opacity: 0.8
-  text-align: right
-  padding-right: 0.75em
-
-  &.fidelity-exact
-    color: colors-ui-text-primary-body
-    opacity: 0.55
-  &.fidelity-coarse
-    color: colors-ui-text-primary-body
-    opacity: 0.7
-  &.fidelity-merged
-    color: colors-ui-text-primary-body
-    opacity: 0.7
-  &.fidelity-compiler-generated
-    opacity: 0.45
-    font-style: italic
-  &.fidelity-unmapped
-    opacity: 0.4
-    font-style: italic
-
-// `×1024` vs `≈×1024`. The two must not be confusable at a glance, because the
-// pane's whole argument is that its numbers are facts about the run — so the
-// approximate form is not merely prefixed, it is dimmed and italic as well.
-.low-level-code-instruction-count
-  padding-right: 0.75em
-  text-align: right
-  font-variant-numeric: tabular-nums
-
-// §3's toggle, and §9.4's requirement that its state be visible BEFORE it is
-// surprising. It is drawn on both settings, not only when off.
-.low-level-code-sync
-  display: inline-block
-  cursor: pointer
-  user-select: none
-  font-size: 0.85em
-  padding: 0.1em 0.55em
-  margin-right: 0.6em
-  border: 0.0625rem solid colors-ui-border-secondary
-  border-radius: 0.1875rem
-
-  &.sync-on
-    opacity: 0.9
-  &.sync-off
-    opacity: 0.55
-    font-style: italic
-
-// Three causes, three appearances. §4: a suspension the user cannot see is
-// indistinguishable from drift — and "you turned it off", "the mapping ran
-// out" and "the producer's mapping was refused" are three different things.
-.low-level-code-notice
-  display: inline-block
-  font-size: 0.85em
-
-  &.hidden
-    display: none
-  &.notice-disabled
-    opacity: 0.55
-  &.notice-suspended
-    opacity: 0.75
-  &.notice-refused
-    color: colors-ui-text-primary-body
-    opacity: 0.9
-    font-weight: 600
+// Cross-referenced line highlight inside Generated C SharedEditor.
+.ct-shared-editor .low-level-cross-ref-line
+  background-color: by-mode(alpha-tint(colors-brand-500, 14%), alpha-tint(colors-brand-600, 10%))

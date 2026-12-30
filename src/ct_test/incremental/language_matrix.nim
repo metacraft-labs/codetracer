@@ -1,14 +1,12 @@
-## Language → strategy matrix — the M10 deliverable of the
-## Trace-Based-Incremental-Testing prototype campaign (the final milestone of
-## Phase 2).
+## Language → strategy matrix.
 ##
 ## This module makes "all CodeTracer languages" concrete: a single dispatch
 ## table, `languageStrategy(lang)`, mapping every language CodeTracer supports
 ## to the incremental-testing strategy it implies — its expected
 ## `TraceBackend`, its dependency-discovery mechanism, and its shallow-hash
-## mechanism. The authoritative language list is the CodeTracer
-## **Language-Support-Matrix** (`codetracer-specs/Language-Support-Matrix.md`,
-## "Last updated: March 2026"); every entry here cites it (see `matrixCitation`).
+## mechanism. The language list is CodeTracer's table of supported languages
+## and their recording backends (as of March 2026); every entry here says which
+## row of it the classification follows (see `matrixCitation`).
 ##
 ## # The two MECHANISM groups (spec §16.7 + the Phase-2 overview)
 ##
@@ -17,11 +15,11 @@
 ##
 ##   * SOURCE / interpreted (`tbSourceInterpreted`): the recorder's `.ct` carries
 ##     `function`/`call` records; a function's identity is its SOURCE TEXT. The
-##     Language-Support-Matrix's *interpreted* languages take this path:
+##     language table's *interpreted* languages take this path:
 ##     Python, Ruby, JavaScript, TypeScript, Lua, and WASM.
 ##   * NATIVE / MCR (`tbNativeDwarf`): the trace is an RR/MCR + DWARF capture with
 ##     NO `Function`/`Call` records; a function's identity is its COMPILED
-##     INSTRUCTION BYTES. The Language-Support-Matrix's *system / DWARF-based*
+##     INSTRUCTION BYTES. The language table's *system / DWARF-based*
 ##     languages take this path: C, C++, Rust, Go, Pascal, D, Fortran, Ada,
 ##     Crystal, Odin, V (plus Lean and Julia, which the matrix records as native
 ##     DWARF/rr captures with partial value extraction).
@@ -101,7 +99,7 @@ type
     ## `mechanism` is the coarse group; `backends` lists the expected
     ## `TraceBackend`(s) (one for the single-mechanism languages, BOTH for Nim);
     ## `discovery` / `shallowHash` name the implied mechanisms; `matrixCitation`
-    ## records WHERE in the Language-Support-Matrix this classification comes from
+    ## records WHERE in the language table this classification comes from
     ## (so a reviewer can audit it and a test can assert every entry is cited).
     language*: string
     mechanism*: LanguageMechanism
@@ -109,12 +107,12 @@ type
     discovery*: DependencyDiscoveryKind
     shallowHash*: ShallowHashKind
     matrixCitation*: string
-      ## A human-readable citation into `codetracer-specs/`
-      ## `Language-Support-Matrix.md` justifying the mechanism classification.
+      ## A human-readable reference to the row of the language table that
+      ## justifies the mechanism classification.
 
 const
-  MatrixDoc* = "codetracer-specs/Language-Support-Matrix.md"
-    ## The authoritative source for the supported-language list + recorders.
+  MatrixDoc* = "CodeTracer's supported-language and recording-backend tables"
+    ## Where the supported-language list and its recorders come from.
 
 func sourceStrategy(language, citation: string): LanguageStrategy =
   ## Build a SOURCE/interpreted strategy entry.
@@ -151,8 +149,8 @@ func dualStrategy(language, citation: string): LanguageStrategy =
 # The dispatch table
 # ---------------------------------------------------------------------------
 #
-# Every language in `codetracer-specs/Language-Support-Matrix.md` (the "Platform
-# Support Overview" + "Recording Backends by Language" tables) is classified
+# Every language in CodeTracer's language tables (the "Platform Support
+# Overview" and "Recording Backends by Language" tables) is classified
 # here into one of the two mechanisms (or DUAL, for Nim). Citations point at the
 # specific matrix evidence for each classification so the table can be audited
 # against the spec and re-validated when the matrix changes.
@@ -165,7 +163,7 @@ let languageTable: Table[string, LanguageStrategy] = block:
     t[s.language.toLowerAscii()] = s
 
   # --- SOURCE / interpreted group ---------------------------------------------
-  # The Language-Support-Matrix lists these under interpreted-language support;
+  # The language table lists these under interpreted-language support;
   # their recorders emit canonical Function/Call trace records (Phase-1 path).
   add sourceStrategy("Python",
     MatrixDoc & " — Python: Supported on Linux, recorded by the Python recorder " &
@@ -186,11 +184,11 @@ let languageTable: Table[string, LanguageStrategy] = block:
   add sourceStrategy("WASM",
     MatrixDoc & " — WASM: recorded by the Wasm recorder (managed-runtime; " &
     "canonical Function/Call records, NOT native machine code). Classified with " &
-    "the interpreted/managed group (the Wasm recorder, listed in the CodeTracer " &
-    "Language-Support recorder set).")
+    "the interpreted/managed group (the Wasm recorder, one of CodeTracer's " &
+    "supported recorders).")
 
   # --- NATIVE / MCR group (DWARF-based system languages) -----------------------
-  # The Language-Support-Matrix's "Recording Backends by Language → Linux: RR +
+  # The language table's "Recording Backends by Language → Linux: RR +
   # LLDB/GDB" table shows these are recorded via rr + DWARF (native machine code).
   add nativeStrategy("C",
     MatrixDoc & " — C: LLDB + DWARF, rr-recorded native (Recording Backends by " &
@@ -298,7 +296,7 @@ proc languageStrategy*(lang: string): Result[LanguageStrategy, string] =
     ok(languageTable[key])
   else:
     err("unsupported/unknown language '" & lang & "': no incremental-testing " &
-      "strategy in the CodeTracer Language-Support-Matrix (" & MatrixDoc & "). " &
+      "strategy in " & MatrixDoc & ". " &
       "Conservatively re-run rather than guess a hash.")
 
 func expectedBackends*(s: LanguageStrategy): seq[TraceBackend] =

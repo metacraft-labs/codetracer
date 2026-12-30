@@ -6,6 +6,12 @@ import
   origin_chain_runtime
 
 import ./presented_value
+# A press on a value's controls is routed (Input-Routing-And-Keymaps.md §5.1):
+# each control carries its operation and the procedure that performs it on
+# that control; the window's pointer listener runs it when a press resolves to
+# it (`bindElementOperation`).
+import ../viewmodel/input/element_operations
+import ../viewmodel/input/dom_pointer
 
 let ATOM_KINDS = {
   Int, Float, String, CString, Char, Bool, Enum, Enum16, Enum32,
@@ -486,22 +492,20 @@ proc renderHistoryTableDom*(self: ValueComponent, expression: cstring, chart: Ch
       closureScope: # Each history row owns its listeners and origin-badge callbacks.
         let historyEvent = self.state.valueHistory[key].results[eventIndex]
         let locationNode = newElement(cstring"div", cstring"history-location")
-        locationNode.addEventListener(cstring"contextmenu", proc(ev: Event) =
-          ev.preventDefault()
-          self.historyContextAction(historyEvent, ev)
-        )
+        # A right press is the pointer row `context-menu.open`, which opens
+        # the menu the entry carries (`dom_pointer.setPressMenu`).
+        setPressMenu(cast[JsObject](locationNode), proc(ev: JsObject): bool =
+          self.historyContextAction(historyEvent, cast[Event](ev))
+          true)
         locationNode.appendText(cstring($historyEvent.location.rrTicks))
         locationElement.appendChild(locationNode)
 
         let valueNode = newElement(cstring"div", cstring"history-value")
-        valueNode.addEventListener(cstring"mousedown", proc(ev: Event) =
-          if cast[MouseEvent](ev).button == 0:
-            self.historyClick(historyEvent.location)
-        )
-        valueNode.addEventListener(cstring"contextmenu", proc(ev: Event) =
-          ev.preventDefault()
-          self.historyContextAction(historyEvent, ev)
-        )
+        bindPressOperation(valueNode.toJs, "history.seek-to-tick",
+          proc(p: PressInfo) = self.historyClick(historyEvent.location))
+        setPressMenu(cast[JsObject](valueNode), proc(ev: JsObject): bool =
+          self.historyContextAction(historyEvent, cast[Event](ev))
+          true)
         valueNode.appendText(statePanelValue(historyEvent.value).root.text)
 
         # Value Origin Tracking (M4 deliverable §3.2.3 + Gap 1) —
@@ -725,7 +729,7 @@ proc atomValueTextAndClass(value: Value): (string, string, string) =
   ## principle disagree.
   let presentation = statePanelValue(value)
   (presentation.root.text, presentationClassName(presentation.root.class),
-   valueProvenance(presentation))
+   valueTooltip(value, presentation))
 
 proc collapsedValueTextAndClass(value: Value): (string, string, string) =
   ## The collapsed rendering of a compound value. Identical to the atom case
@@ -746,7 +750,15 @@ proc newElement(tag: cstring, className: cstring): Node =
   if className.len > 0:
     result.setAttribute(cstring"class", className)
 
+proc isNimAstValue(value: Value): bool =
+  not value.isNil and value.kind == Variant and value.activeVariant.len > 0 and
+    $value.typ.langType in ["NimNode", "PNimrodNode", "ref NimNodeObj", "NimNodeObj"]
+
 proc compoundOrPointsToCompound(value: Value): bool =
+  if isNimAstValue(value):
+    return not value.activeVariantValue.isNil and
+      value.activeVariantValue.kind == Seq and
+      value.activeVariantValue.elements.len > 0
   return value.kind notin ATOM_KINDS and
     (value.kind != Pointer or
     (not value.refValue.isNil and value.refValue.kind notin ATOM_KINDS))
@@ -760,14 +772,11 @@ proc valueLanguage(self: ValueComponent): Lang =
 proc renderValueHistoryButtonDom(self: ValueComponent, expression: cstring, active: string): Node =
   result = newElement(cstring"button")
   result.setAttribute(cstring"class", cstring(&"value-history-button {active} ct-button-image-xs-secondary ct-ml-2"))
-  result.addEventListener(cstring"mousedown", proc(ev: Event) =
-    if cast[MouseEvent](ev).button == 0:
-      discard self.showHistory(expression)
-  )
+  bindPressOperation(result.toJs, "variables.value-history",
+    proc(p: PressInfo) = discard self.showHistory(expression))
 
-  let tooltip = newElement(cstring"div", cstring"custom-tooltip")
-  tooltip.appendText(cstring"Toggle history value")
-  result.appendChild(tooltip)
+  # The shared tooltip (D-31), as in the IsoNim state view.
+  result.setAttribute(cstring"title", cstring"Show or hide value history")
 
 proc renderDirectAtomValueDom(
   self: ValueComponent,
@@ -805,8 +814,13 @@ proc renderDirectAtomValueDom(
   # carries the degradation sentence too when a §5.2 declaration was not
   # honoured — so the value a reader is looking at and the explanation of it
   # are the same element.
-  if provenance.len > 0:
-    textSpan.setAttribute(cstring"title", cstring(provenance))
+  let fieldTip = valueHoverTooltip(value)
+  let titleText =
+    if fieldTip.len > 0 and provenance.len > 0: fieldTip & "\n" & provenance
+    elif fieldTip.len > 0: fieldTip
+    else: provenance
+  if titleText.len > 0:
+    textSpan.setAttribute(cstring"title", cstring(titleText))
   textSpan.appendText(cstring(valueText))
   result.appendChild(textSpan)
 
@@ -823,13 +837,16 @@ proc renderExpandButtonDom(
 ): Node =
   result = newElement(cstring"span", cstring("value-expand-button " & fresh))
   result.setAttribute(cstring"title", cstring"Show or hide the value's parts")
-  result.addEventListener(cstring"mousedown", proc(ev: Event) =
-    self.data.focusComponent(self)
-    ev.stopPropagation()
-    capture expression, value, path:
-      discard self.expandNewValues(value, path)
-      discard self.toggleExpanded(value, expression)
-  )
+  # The press must not reach what is under the value (a row's own press).
+  result.addEventListener(cstring"mousedown", proc(ev: Event) =  # ir1-gate: propagation
+    ev.stopPropagation())
+  let expandEl = result.toJs
+  capture expression, value, path:
+    bindPressOperation(expandEl, "variables.toggle-expand",
+      proc(p: PressInfo) =
+        self.data.focusComponent(self)
+        discard self.expandNewValues(value, path)
+        discard self.toggleExpanded(value, expression))
 
   let caretClass =
     if self.uiExpanded(value, expression):
@@ -856,13 +873,101 @@ proc renderLoadMoreButtonDom(self: ValueComponent, value: Value, path: seq[SubPa
   let cPath = path
 
   result = newElement(cstring"button", cstring"value-load-more-button")
-  result.addEventListener(cstring"mousedown", proc(ev: Event) =
-    capture value, cPath:
-      if not self.isOperationRunning:
-        self.isOperationRunning = true
-        discard self.loadMoreValues(value, cPath)
-  )
+  let loadMoreEl = result.toJs
+  capture value, cPath:
+    bindPressOperation(loadMoreEl, "variables.load-more",
+      proc(p: PressInfo) =
+        if not self.isOperationRunning:
+          self.isOperationRunning = true
+          discard self.loadMoreValues(value, cPath))
   result.appendText(cstring"Load More")
+
+proc elementIndexPath(root: Value, path: seq[SubPath]): Option[seq[int]] =
+  ## The element indices from `root` to the value `path` names, the form
+  ## `ct/load-flow-value-elements` takes. A field is found by its label; a
+  ## pointer is followed without an index (the backend does the same).
+  var current = root
+  var indices: seq[int] = @[]
+  for sub in path:
+    if current.isNil:
+      return none(seq[int])
+    case sub.kind
+    of Expression:
+      discard
+    of Index:
+      if sub.index < 0 or sub.index >= current.elements.len:
+        return none(seq[int])
+      indices.add sub.index
+      current = current.elements[sub.index]
+    of Field:
+      var at = -1
+      if not current.typ.isNil:
+        for i, label in current.typ.labels:
+          if label == sub.name:
+            at = i
+            break
+      if at < 0 or at >= current.elements.len:
+        return none(seq[int])
+      indices.add at
+      current = current.elements[at]
+    of Dereference:
+      current = current.refValue
+    of VariantKind:
+      return none(seq[int])
+  some(indices)
+
+proc hasHeldBack*(value: Value): bool =
+  ## Whether a collection anywhere in `value` carries fewer elements than it
+  ## has (`elementsTotal`): a flow value's preview cut it.
+  if value.isNil:
+    return false
+  if value.elementsTotal > value.elements.len:
+    return true
+  for element in value.elements:
+    if hasHeldBack(element):
+      return true
+  if not value.refValue.isNil and hasHeldBack(value.refValue):
+    return true
+  false
+
+proc loadWholeValue*(self: ValueComponent) =
+  ## A flow value's popup shows the WHOLE value (`Omniscience-Flow.md`, "A
+  ## flow value is a preview"): when the preview cut anything, the root's
+  ## elements are fetched uncut (`ct/load-flow-value-elements`) as the popup
+  ## opens, and replace the preview's. If the fetch fails, each cut
+  ## collection keeps its own "Load more".
+  if self.heldBackLoader.isNil or not hasHeldBack(self.baseValue) or
+     self.isOperationRunning:
+    return
+  self.isOperationRunning = true
+  let base = self.baseValue
+  self.heldBackLoader(@[], 0, proc(elements: seq[Value], more: bool) =
+    self.isOperationRunning = false
+    if elements.len > 0 and not more:
+      base.elements = elements
+      base.elementsTotal = 0
+      self.redrawAfterValueMutation())
+
+proc renderHeldBackButtonDom(self: ValueComponent, value: Value, indices: seq[int]): Node =
+  ## "Load more (k of N)" under a collection a flow value's preview cut
+  ## short: the next elements, from the uncut value the flow kept.
+  result = newElement(cstring"button", cstring"value-load-more-button value-held-back-load-more")
+  result.appendText(cstring(fmt"Load more ({value.elements.len} of {value.elementsTotal})"))
+  let button = result.toJs
+  let loader = self.heldBackLoader
+  capture value, indices:
+    bindPressOperation(button, "variables.load-more",
+      proc(p: PressInfo) =
+        if self.isOperationRunning:
+          return
+        self.isOperationRunning = true
+        loader(indices, value.elements.len, proc(elements: seq[Value], more: bool) =
+          self.isOperationRunning = false
+          for element in elements:
+            value.elements.add(element)
+          if not more:
+            value.elementsTotal = 0
+          self.redrawAfterValueMutation()))
 
 proc childPathForExpandedValue(parent: Value, childName: cstring, element: Value, path: seq[SubPath]): seq[SubPath] =
   result = path
@@ -900,12 +1005,20 @@ proc expandedChildrenAndDelimiters(
       children.add((cstring("[" & $i & "]"), element))
 
   of Variant:
-    if not value.activeVariantValue.isNil:
-      for label, fieldValue in unionChildren(value):
-        children.add((label, fieldValue))
+    if isNimAstValue(value):
+      if not value.activeVariantValue.isNil and
+         value.activeVariantValue.kind == Seq:
+        for i, element in value.activeVariantValue.elements:
+          children.add((cstring("[" & $i & "]"), element))
+      left = $value.activeVariant & "("
+      right = ")"
+    else:
+      if not value.activeVariantValue.isNil:
+        for label, fieldValue in unionChildren(value):
+          children.add((label, fieldValue))
 
-    left = $value.typ.langType & TOKEN_TEXTS[lang][InstanceOpen]
-    right = TOKEN_TEXTS[lang][InstanceClose]
+      left = $value.typ.langType & TOKEN_TEXTS[lang][InstanceOpen]
+      right = TOKEN_TEXTS[lang][InstanceClose]
 
   of TableKind:
     for items in value.items:
@@ -1071,28 +1184,31 @@ proc renderValueRowDom(
   )
 
   let atomParent = newElement(cstring"div", atomClass)
-  atomParent.addEventListener(cstring"contextmenu", proc(ev: Event) =
+  # A right press is the pointer row `context-menu.open`, which opens the
+  # menu the value carries (`dom_pointer.setPressMenu`).
+  setPressMenu(cast[JsObject](atomParent), proc(jev: JsObject): bool =
+    let ev = cast[Event](jev)
     # `preventDefault` used to be conditional on the extension, so everywhere
     # else — the State pane, the value tooltips drawn over the editor — the
     # browser menu opened on top of ours.  The third sibling of the leak fixed
     # in `ui/editor.nim`; see the comment there, including why Shift stands
     # down rather than being suppressed.
     if cast[bool](ev.toJs.shiftKey):
-      return
-    ev.preventDefault()
+      return false
     let contextMenu = self.createContextMenuItems(value, ev)
     let e = ev.toJs
     if contextMenu != []:
       showContextMenu(contextMenu, cast[int](e.x), cast[int](e.y))
+    true
   )
 
   let nameContainer = newElement(cstring"div", cstring"value-name-container")
   if self.isTooltipValue and expression == self.baseExpression:
     let scratchpadButton = newElement(cstring"div", cstring"add-to-scratchpad-button")
-    scratchpadButton.addEventListener(cstring"mousedown", proc(ev: Event) =
-      self.api.openValueInScratchpad(ValueWithExpression(expression: expression, value: value))
-      self.redraw()
-    )
+    bindPressOperation(scratchpadButton.toJs, "scratchpad.add-value",
+      proc(p: PressInfo) =
+        self.api.openValueInScratchpad(ValueWithExpression(expression: expression, value: value))
+        self.redraw())
     # A plain `title`, not a `.custom-tooltip` child. This button only exists
     # inside the Flow value popup, whose content box scrolls, so a styled
     # tooltip positioned outside it is cropped (see the note on
@@ -1148,6 +1264,20 @@ proc renderValueRowDom(
 
   if value.partiallyExpanded and self.uiExpanded(value, expression):
     atomParent.appendChild(self.renderLoadMoreButtonDom(value, path))
+
+  # A collection the ANSWER cut short (`elementsTotal`): a flow value is a
+  # preview of each collection's first elements (`Omniscience-Flow.md`, "A
+  # flow value is a preview"). Its popup continues it; anywhere else the
+  # count is stated.
+  if value.kind != TableKind and value.elementsTotal > value.elements.len and
+     self.uiExpanded(value, expression):
+    let indices = elementIndexPath(self.baseValue, path)
+    if not self.heldBackLoader.isNil and indices.isSome:
+      atomParent.appendChild(self.renderHeldBackButtonDom(value, indices.get))
+    else:
+      let note = newElement(cstring"span", cstring"value-held-back")
+      note.appendText(cstring(fmt"… {value.elements.len} of {value.elementsTotal} shown"))
+      atomParent.appendChild(note)
 
   result.appendChild(atomParent)
 

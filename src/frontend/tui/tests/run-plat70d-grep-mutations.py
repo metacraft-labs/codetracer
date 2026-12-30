@@ -162,14 +162,17 @@ ARMS = [
              "        f.reset()\n        return (true, $Esc)")],
      [(ESC, None)],
      "`ESC ESC O P` loses F1's ESC: `O`, `P` are typed (the DIFF-12 flake)"),
-    ("F2", [(DRIVER, "    if not paired:\n      return DriverEvent(kind: dekToken, token: $Esc)\n    if next >= 0:\n      return DriverEvent(kind: dekIdle)\n  var wait = timeoutMs",
-             "    if true:\n      return DriverEvent(kind: dekToken, token: $Esc)\n    if next >= 0:\n      return DriverEvent(kind: dekIdle)\n  var wait = timeoutMs"),
-            (DRIVER, "      let paired = d.framer.paired\n      d.framer.reset()\n      if not paired:\n        return DriverEvent(kind: dekToken, token: $Esc)\n    return DriverEvent(kind: dekIdle)",
-             "      let paired = d.framer.paired\n      d.framer.reset()\n      return DriverEvent(kind: dekToken, token: $Esc)\n    return DriverEvent(kind: dekIdle)")],
+    # F2 and F3 RE-AIMED 2026-12-01: a pair's second ESC continued by
+    # nothing is now a dropped press (`dekEscapePress`, the recovery chord
+    # counts it), and the framer reads a control byte after the pair first.
+    ("F2", [(DRIVER, "    if not paired:\n      return DriverEvent(kind: dekToken, token: $Esc)\n    if next >= 0:\n      return DriverEvent(kind: dekIdle)",
+             "    if true:\n      return DriverEvent(kind: dekToken, token: $Esc)\n    if next >= 0:\n      return DriverEvent(kind: dekIdle)"),
+            (DRIVER, "      if not paired:\n        return DriverEvent(kind: dekToken, token: $Esc)\n      return DriverEvent(kind: dekEscapePress)",
+             "      return DriverEvent(kind: dekToken, token: $Esc)")],
      [(ESC, None)],
      "`ESC ESC` alone is two Escs"),
-    ("F3", [(DRIVER, "      if f.paired:\n        # The pair's second `ESC`, continued by no escape sequence: the byte",
-             "      if false:\n        # The pair's second `ESC`, continued by no escape sequence: the byte")],
+    ("F3", [(DRIVER, "      if f.paired:\n        if b < ' ' or b == '\\x7f':",
+             "      if false:\n        if b < ' ' or b == '\\x7f':")],
      [(ESC, None)],
      "`ESC ESC j` is Esc and Alt+j: the pair's second ESC made a modifier"),
     # ---- GPUI ------------------------------------------------------------------------
@@ -300,7 +303,7 @@ def build_with(env_var, recipe):
     cmd = os.environ.get(env_var)
     argv = ["bash", "-c", cmd] if cmd else ["just", recipe]
     p = subprocess.run(argv, cwd=REPO, capture_output=True, text=True,
-                       timeout=TIMEOUT)
+                       timeout=build_timeout(TIMEOUT))
     if p.returncode != 0:
         print((p.stdout + p.stderr)[-2000:])
     return p.returncode == 0
@@ -341,6 +344,7 @@ def run_spec(suite):
     except subprocess.TimeoutExpired:
         return "HUNG", []
     out = (p.stdout or "") + (p.stderr or "")
+    keep_run_output(suite, out)
     if p.returncode == 0:
         return ("GREEN", []) if " passed" in out else ("RAN-NOTHING", [])
     plain = re.sub(r"\x1b\[[0-9;]*m", "", out)
@@ -366,6 +370,7 @@ def run_suite(suite, test_filter):
     except subprocess.TimeoutExpired:
         return "HUNG", []
     out = (p.stdout or "") + (p.stderr or "")
+    keep_run_output(suite, out)
     if p.returncode == 124:
         return "HUNG", []
     failures = [portable_cause(ln.strip().split("Check failed: ", 1)[1])
@@ -381,7 +386,8 @@ def run_suite(suite, test_filter):
     if refused:
         return "RED", refused[:1]
     if not failures and "Error:" in out and "[FAILED]" not in out:
-        return "DID-NOT-COMPILE", failures
+        # A run that could not start is not one that did not compile (ci/lib/harness_guard.py).
+        return classify_unfinished_run(out), failures
     if not failures:
         failures = [portable_cause(ln.strip()) for ln in out.splitlines()
                     if "[FAILED]" in ln or "Unhandled exception" in ln][:1]
@@ -392,7 +398,7 @@ def grade(suites):
     first, verdict = "", "GREEN"
     for s, flt in suites:
         v, f = run_suite(s, flt)
-        if v in ("HUNG", "DID-NOT-COMPILE", "RAN-NOTHING"):
+        if v in ("HUNG", *UNFINISHED_RUN, "RAN-NOTHING"):
             return v, ""
         if v == "RED":
             verdict = "RED"
@@ -402,7 +408,9 @@ def grade(suites):
 
 
 sys.path.insert(0, str(REPO / "ci" / "lib"))
-from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import build_timeout, refuse_undeclared_arms  # noqa: E402
+from harness_guard import classify_unfinished_run, UNFINISHED_RUN  # noqa: E402
+from harness_guard import keep_run_output, run_log_start, run_log_tag  # noqa: E402
 
 
 def main():
@@ -445,6 +453,7 @@ def main():
     if needs_desktop and not build_desktop():
         print("ABORT: the unmutated desktop does not build.")
         return 1
+    run_log_start(Path(__file__).stem.removeprefix("run-"), REPO)
     graded = sorted({(s, flt) for arm in selected for s, flt in arm[2]})
     for s, flt in graded:
         v, f = run_suite(s, flt)
@@ -456,6 +465,7 @@ def main():
     digests = {rel: sha(rel) for rel in SUBJECTS}
     derived, bad = {}, []
     for arm_id, edits, suites, what in selected:
+        run_log_tag(arm_id)
         files = sorted({rel for rel, _, _ in edits})
         backups = {}
         for rel in files:

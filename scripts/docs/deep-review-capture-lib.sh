@@ -82,7 +82,7 @@ ctdr_require_cmd() {
 # `CTDR_CT` / `CTDR_BUILD_ROOT` for everything downstream.
 ctdr_resolve_ct() {
 	local repo_root="$1"
-	CTDR_CT="${CODETRACER_CT_CMD:-${repo_root}/src/build-debug/bin/ct}"
+	CTDR_CT="${CODETRACER_CT_CMD:-${repo_root}/src/build-debug-repro/bin/ct}"
 	[[ -x ${CTDR_CT} ]] || ctdr_die \
 		"no ct binary at '${CTDR_CT}'. Build it with 'just build-once', or set CODETRACER_CT_CMD."
 	CTDR_BUILD_ROOT="$(cd -- "$(dirname -- "${CTDR_CT}")/.." && pwd)"
@@ -225,6 +225,13 @@ ctdr_require_artefact_not_stale() {
 #     statement of what its sources are.
 ctdr_require_sibling_binary_not_stale() {
 	local label="$1" binary="$2" repo_root="$3" remedy="$4"
+	shift 4
+	# Remaining args are optional git pathspecs forwarded to
+	# ctdr_require_tracked_sources_not_newer — typically ':(exclude)...' entries
+	# for files that are tracked in the sibling repo but are genuinely not
+	# compiled into the binary (e.g. agent-instruction files such as AGENTS.md
+	# and .agents/, or CLAUDE.md).  Callers that need no exclusions omit them;
+	# the behaviour is identical to before.
 	[[ -x ${binary} ]] || ctdr_die \
 		"missing executable ${label}: '${binary}'. ${remedy}"
 
@@ -237,7 +244,7 @@ ctdr_require_sibling_binary_not_stale() {
 
 	ctdr_require_tracked_sources_not_newer "sibling build" "${label}" "${binary}" \
 		"This capture publishes what these binaries produce, so the book would get images made by an out-of-date binary. Rebuild it in '${repo_abs}', then run this again." \
-		"${repo_root}"
+		"${repo_root}" "$@"
 }
 
 # ctdr_require_tracked_sources_not_newer <kind> <label> <artefact> <consequence> <repo-root> [pathspec...]
@@ -252,7 +259,7 @@ ctdr_require_sibling_binary_not_stale() {
 # checkout's own statement of what its sources are, in whatever layout it uses,
 # and a build output is never in it. That is what makes the comparison correct
 # for a sibling repository this one has never seen the inside of, and it is
-# equally what keeps it from tripping over `src/build-debug/` here: the build
+# equally what keeps it from tripping over `src/build-debug-repro/` here: the build
 # tree is ignored, so it is not in the list, so a `find` that would have walked
 # into it never happens.
 #
@@ -359,7 +366,7 @@ ctdr_git_init() {
 ctdr_git_commit() {
 	local repo="$1" message="$2"
 	git -C "${repo}" add -A
-	git -C "${repo}" commit -qm "${message}"
+	git -C "${repo}" -c commit.gpgsign=false commit -qm "${message}"
 }
 
 # ctdr_record <repo-dir> <output-dir> <log-file>

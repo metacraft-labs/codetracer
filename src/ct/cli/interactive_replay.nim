@@ -1,3 +1,4 @@
+import ../utilities/ct_output
 import
   std/[strutils, strformat, sequtils, algorithm, rdstdin],
   ../../common/[ trace_index, types, lang, recording_id ],
@@ -74,23 +75,23 @@ proc interactiveTraceSelectMenu*(command: StartupCommand): Trace =
     else:
       traces
 
-  echo &"Select a trace to {action}, entering its UUIDv7 id (full or 8+ char short prefix):"
-  echo ""
+  outputLine &"Select a trace to {action}, entering its UUIDv7 id (full or 8+ char short prefix):"
+  outputLine ""
 
   for trace in limitedTraces:
-    echo traceInText(trace)
+    outputLine traceInText(trace)
 
   if traces.len > 10:
-    echo "..(older traces not shown)"
+    outputLine "..(older traces not shown)"
 
-  echo ""
+  outputLine ""
 
   while true:
     var raw: string = ""
     try:
       raw = readLineFromStdin(&"{action}: ")
     except:
-      echo "Interrupt detected. Exiting!"
+      outputLine "Interrupt detected. Exiting!"
       cleanup()
       quit(0)
 
@@ -104,23 +105,23 @@ proc interactiveTraceSelectMenu*(command: StartupCommand): Trace =
         let trace = trace_index.find(recordingIdInput, test = false)
         if not trace.isNil:
           return trace
-        echo fmt"trace with id {recordingIdInput} not found, please try again"
+        outputLine fmt"trace with id {recordingIdInput} not found, please try again"
         continue
       let res = trace_index.findByRecordingIdPrefix(recordingIdInput, test = false)
       if res.isOk:
         return res.trace
       case res.error
       of trace_index.rieTooShort:
-        echo fmt"recording-id prefix '{recordingIdInput}' is too short; need at least " &
+        outputLine fmt"recording-id prefix '{recordingIdInput}' is too short; need at least " &
           $trace_index.MIN_RECORDING_ID_PREFIX_LEN & " hex chars; please try again"
       of trace_index.rieNotFound:
-        echo fmt"no recording matches prefix '{recordingIdInput}', please try again"
+        outputLine fmt"no recording matches prefix '{recordingIdInput}', please try again"
       of trace_index.rieAmbiguous:
-        echo fmt"ambiguous prefix '{recordingIdInput}' matches " &
+        outputLine fmt"ambiguous prefix '{recordingIdInput}' matches " &
           $res.matches.len & " recordings:"
         for m in res.matches:
-          echo "  " & m
-        echo "please try again with a longer prefix"
+          outputLine "  " & m
+        outputLine "please try again with a longer prefix"
     except CatchableError:
-      echo "error: ", getCurrentExceptionMsg()
-      echo "please try again"
+      outputLine "error: ", getCurrentExceptionMsg()
+      outputLine "please try again"

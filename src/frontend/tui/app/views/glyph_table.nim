@@ -52,6 +52,7 @@ type
     grBreakpoint = "breakpoint"
     grBreakpointDisabled = "breakpoint disabled"
     grTracepoint = "tracepoint"
+    grBreakpointTracepoint = "breakpoint-tracepoint"
     grNeedle = "timeline needle"
     grSpan = "timeline span"
     grDotFill = "dotted fill"
@@ -76,13 +77,10 @@ type
     grHistoryEntry = "history entry"
     grOmnibar = "omnibar"
     grStatusOk = "status ok"
-    grStatusError = "status error"
-    grStatusStopped = "status stopped"
     grPaletteFunction = "palette function"
     grPaletteFile = "palette file"
     grOpenMarker = "open file marker"
     grMenuButton = "menu button"
-    grStatusRunning = "status running"
     grTabClose = "tab close"
     grCallExpanded = "call trace expanded"
     grCallCollapsed = "call trace collapsed"
@@ -93,6 +91,23 @@ type
       ## A control that opens a list (Build Output's "History ▾").
     grCurrentEntry = "current entry mark"
       ## The entry a list shows now (Build Output's history picker).
+    grShellWorking = "shell action working"
+      ## The Shell pane's gutter (CodeTracer-Shell.md §7.5): a command still
+      ## being recorded. The extended spelling is the model's
+      ## (`shell_vm.actionGlyph`), which the desktop and GPUI draw.
+    grShellOk = "shell action done"
+      ## A recorded command whose recording a press opens.
+    grShellError = "shell action failed"
+    grShellRange = "shell action range"
+    grPluginMarker = "plugin marker"
+      ## A plugin's source marker that names no glyph of its own (the
+      ## extension's `markers` contribution), drawn in the gutter.
+      ## An action's later lines.
+    grWhitespaceSpace = "whitespace space"
+      ## A rendered space (`editor.renderWhitespace`): Monaco's `·`. Under
+      ## ambiguous-wide the middle dot is two cells, so the ASCII `.`.
+    grWhitespaceTab = "whitespace tab"
+      ## A rendered tab, on its first cell: Monaco's `→`.
 
   GlyphColumn* = enum
     gcolExtended = "extended"
@@ -107,6 +122,10 @@ type
     tier*: ChromeTier
     ambiguousWide*: bool
     modernUnicode*: bool
+    quiet*: bool
+      ## The screen-reader mode (§9.4 SR-D3): the decorative roles draw a
+      ## space, one cell for one cell, so a screen reader reading the line
+      ## says nothing for them. Set with the ASCII tier, never alone.
 
 const
   RvSpace* = "\x1b[rv]"
@@ -131,6 +150,7 @@ const
     grBreakpoint:          ["●",      "●",    "*",   "*"],
     grBreakpointDisabled:  ["○",      "○",    "o",   "o"],
     grTracepoint:          ["◆",      "♦",    "+",   "+"],
+    grBreakpointTracepoint: ["◉",     "●",    "@",   "@"],
     grNeedle:              ["▲",      "▲",    "^",   "^"],
     grSpan:                ["█",      "█",    "#",   RvSpace],
     grDotFill:             ["·",      "·",    ".",   "."],
@@ -155,23 +175,36 @@ const
     grHistoryEntry:        ["↳",      "-",    "-",   "↳"],
     grOmnibar:             ["⌕",      "/",    "/",   "⌕"],
     grStatusOk:            ["✓",      "+",    "+",   "✓"],
-    grStatusError:         ["✗",      "x",    "x",   "✗"],
-    grStatusStopped:       ["■",      "■",    "#",   "#"],
     grPaletteFunction:     ["ƒ",      "ƒ",    "f",   "ƒ"],
     grPaletteFile:         ["▤",      "□",    "#",   "#"],
     grOpenMarker:          ["•",      "•",    "*",   "*"],
     grMenuButton:          ["≡",      "≡",    "=",   "="],
-    grStatusRunning:       ["⟳",      "*",    "*",   "⟳"],
     grTabClose:            ["×",      "×",    "x",   "x"],
     grCallExpanded:        ["▾",      "▼",    "v",   "▾"],
     grCallCollapsed:       ["▸",      "►",    ">",   "▸"],
     grCallLeaf:            ["·",      "·",    ".",   "."],
     grRunControl:          ["▶",      "►",    ">",   "▸"],
     grDropdown:            ["▾",      "▼",    "v",   "▾"],
-    grCurrentEntry:        ["●",      "●",    "*",   "*"]]
+    grCurrentEntry:        ["●",      "●",    "*",   "*"],
+    grShellWorking:        ["◌",      "○",    "~",   "~"],
+    grShellOk:             ["●",      "●",    "*",   "*"],
+    grShellError:          ["✕",      "x",    "x",   "✕"],
+    grShellRange:          ["│",      "│",    "|",   "|"],
+    grPluginMarker:        ["▶",      "►",    ">",   "▸"],
+    grWhitespaceSpace:     ["·",      "·",    ".",   "."],
+    grWhitespaceTab:       ["→",      "→",    ">",   ">"]]
 
   DefaultGlyphs* = GlyphProfile()
     ## Extended, narrow, classic: the screen before profiles.
+
+  DecorativeRoles* = {grDividerV, grDividerH, grSpan, grDotFill, grDashFill,
+                      grFieldEdgeLeft, grFieldEdgeRight, grBoxTopLeft,
+                      grBoxTopRight, grBoxBottomLeft, grBoxBottomRight,
+                      grBoxVertical, grBoxHorizontal, grBoxCross, grSeparator,
+                      grShellRange}
+    ## §9.4 SR-D3: the roles that only draw — frames, dividers, rules, fills,
+    ## the separator dot. Every other role carries a meaning (a marker, a
+    ## toggle, a state) and keeps its ASCII glyph in the screen-reader mode.
 
 func columnOf*(p: GlyphProfile): GlyphColumn =
   ## The column a profile draws from: ASCII wins (it is narrow everywhere),
@@ -182,8 +215,10 @@ func columnOf*(p: GlyphProfile): GlyphColumn =
   else: gcolExtended
 
 func glyph*(p: GlyphProfile; role: GlyphRole): string =
-  ## The glyph `role` is drawn with on this profile.
-  ChromeGlyphs[role][p.columnOf]
+  ## The glyph `role` is drawn with on this profile: a space for a
+  ## decorative role in the screen-reader mode (SR-D3).
+  if p.quiet and role in DecorativeRoles: " "
+  else: ChromeGlyphs[role][p.columnOf]
 
 func canonical*(role: GlyphRole): string =
   ## The extended glyph — the spelling a view's published constant keeps.

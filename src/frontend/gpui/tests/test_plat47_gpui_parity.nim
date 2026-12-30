@@ -36,8 +36,9 @@ import ../../tui/tests/fixtures/fixture_provider
 import std/[json, os, osproc, streams, strtabs, strutils, tempfiles, unittest]
 import ./gpui_child_env
 
-import headless_app/layout_model
-import headless_app/arrangement_relation
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
+import ct_docking_layout/arrangement_relation
 import gpui/chrome
 import styles/generated/design_tokens
 
@@ -81,10 +82,11 @@ proc runPlan(cwd = ""): (int, JsonNode, JsonNode, string) =
   let args = @["--report-plan", "--width=1440", "--height=" & $PlanHeight,
                "--dock-out=" & dockFile, calc]
   let p = startProcess("/bin/sh",
-    args = @["-c", "exec \"$0\" \"$@\" 2>" & quoteShell(errFile), bin] & args,
+    args = @["-c", gpuiRunScript("2>" & quoteShell(errFile)), bin] & args,
     workingDir = cwd, env = env, options = {})
   let output = p.outputStream.readAll()
   let rc = p.waitForExit()
+  if rc == TimeoutKilledExit: checkpoint("codetracer-gpui " & gpuiExitText(rc))
   p.close()
   let err = if fileExists(errFile): readFile(errFile) else: ""
   removeFile(errFile)
@@ -198,7 +200,7 @@ suite "PLAT-47: the GPUI window at desktop parity":
     var at = 0
     var matched = 0
     for c in calls[0 ..< min(10, calls.len)]:
-      # A row reads "<toggle> callee #index(args) => return"; the desktop's
+      # A row reads "<toggle> callee #index(args) → return"; the desktop's
       # `.call-text` is the callee and index, right before the arguments.
       while at < trace.len and not trace[at].contains(c & "("):
         inc at

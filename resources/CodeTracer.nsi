@@ -107,7 +107,13 @@ Section "${APP_NAME} (required)" SecMain
   SetOutPath "$INSTDIR"
   ; Recursively copy the staged tree the recipe assembled. The
   ; `/r` flag makes NSIS walk subdirectories; the trailing `\*.*`
-  ; copies all files at every depth.
+  ; copies all files at every depth. That includes ct's PowerShell
+  ; completion script, share\ct\completions\ct.ps1, which the recipe's
+  ; `windows-app` action stages from the staged ct's own
+  ; `ct completion powershell`. No profile block loads it yet:
+  ; PowerShell loads no completion file by itself, so a user adds
+  ;   Get-Content -Raw "<install dir>\share\ct\completions\ct.ps1" | Invoke-Expression
+  ; to their $PROFILE.
   File /r "${STAGING_DIR}\*.*"
 
   ; Persist the install root so subsequent installs default to the

@@ -61,14 +61,14 @@
 ## - ``mode``            — currently active welcome surface
 ##                         (``wsmWelcome`` / ``wsmNewRecord`` /
 ##                         ``wsmOnlineTrace`` / ``wsmEdit``).
-## - ``loading``         — overlay flag while a trace is loading after
-##                         a recent-trace click (mirrors
-##                         ``self.loading`` on the legacy component).
+## - ``loading``         — overlay flag while a trace, folder or shell
+##                         started from the welcome screen is loading.
+##                         Owned here: hosts report what happened through
+##                         ``applyLoadEvent`` and never keep a copy.
 ## - ``loadingRecordingId`` — UUIDv7 recording-id of the trace currently
-##                         being loaded (matches the legacy
-##                         ``loadingTrace`` pointer; empty string ==
+##                         being loaded; empty string ==
 ##                         ``NO_LOADING_RECORDING`` means "no recording
-##                         being loaded").
+##                         being loaded".
 ## - ``launchConfig``    — reactive ``LaunchConfigState`` carrying the
 ##                         configs list, the currently selected slug,
 ##                         and the ``editFolderPath`` fixture
@@ -121,6 +121,31 @@ const
     ## ``NO_HOVERED_RECORDING``.
 
 type
+  WelcomeLoadEventKind* = enum
+    ## What happened to a load started from the welcome screen.
+    wleStarted  ## a load began: a click here, or the host announcing one
+    wleRefused  ## the main process refused or failed the load
+    wleEnded    ## the load finished, or the welcome surface went away
+
+  WelcomeLoadEvent* = object
+    ## One fact a host reports about a load. A load is fired over IPC and its
+    ## outcome only comes back as pushes, so there is no future to await: the
+    ## host turns each push into one of these and `applyLoadEvent` decides.
+    case kind*: WelcomeLoadEventKind
+    of wleStarted:
+      recordingId*: string
+        ## `NO_LOADING_RECORDING` for a load that is not a recording.
+    of wleRefused:
+      message*: string
+      preserveLoading*: bool
+        ## The refused request was a second one in the tab whose own load is
+        ## still running: explain, but leave that load's overlay alone.
+      surfaceShown*: bool
+        ## The host shows a welcome surface (welcome, new-record or online
+        ## trace view) in the active tab.
+    of wleEnded:
+      discard
+
   NewRecordFormState* = object
     ## Reactive state for the new-record form surface.
     ##
@@ -793,15 +818,15 @@ proc setOnlineTraceInput*(vm: WelcomeScreenVM; value: string) =
 
 proc beginLoadingTrace*(vm: WelcomeScreenVM; recordingId: string) =
   ## Flip the loading overlay on and remember which recording is being
-  ## loaded.  Mirrors the Karax ``handleClick`` proc that flips
-  ## ``self.loading = true`` and ``self.loadingTrace = trace``.
+  ## loaded, clearing any earlier refusal.  Hosts reach it through
+  ## ``applyLoadEvent(loadStarted(...))``.
   vm.loading.val = true
   vm.loadError.val = ""
   vm.loadingRecordingId.val = recordingId
 
 proc endLoading*(vm: WelcomeScreenVM) =
-  ## Tear the loading overlay down — mirrors ``resetView`` on the
-  ## legacy component.  Used after the trace has finished loading
+  ## Tear the loading overlay down (``applyLoadEvent(loadEnded())`` for
+  ## hosts).  Used after the trace has finished loading
   ## (or after the load failed) so the welcome surface becomes
   ## interactive again.
   vm.loading.val = false
@@ -812,14 +837,44 @@ proc setLoadError*(vm: WelcomeScreenVM; message: string) =
   ## same tab must explain itself without ending the original operation.
   vm.loadError.val = message
 
-proc syncLoadingState*(vm: WelcomeScreenVM; loading: bool; recordingId: string) =
-  ## Bridge helper for the legacy renderer path: mirror the current
-  ## loading overlay state without implying a new user action.  This
-  ## lets the startup wiring replay ``self.loading`` /
-  ## ``self.loadingTrace`` into the VM after IPC handlers mutate the
-  ## legacy component directly.
-  vm.loading.val = loading
-  vm.loadingRecordingId.val = if loading: recordingId else: NO_LOADING_RECORDING
+proc loadStarted*(recordingId = NO_LOADING_RECORDING): WelcomeLoadEvent =
+  WelcomeLoadEvent(kind: wleStarted, recordingId: recordingId)
+
+proc loadRefused*(message: string; preserveLoading, surfaceShown: bool):
+    WelcomeLoadEvent =
+  WelcomeLoadEvent(kind: wleRefused, message: message,
+                   preserveLoading: preserveLoading,
+                   surfaceShown: surfaceShown)
+
+proc loadEnded*(): WelcomeLoadEvent =
+  WelcomeLoadEvent(kind: wleEnded)
+
+proc applyLoadEvent*(vm: WelcomeScreenVM; ev: WelcomeLoadEvent): bool
+    {.discardable.} =
+  ## The one place the loading overlay and the refused-load message change
+  ## in response to the host. Returns whether the event concerns the welcome
+  ## surface, i.e. whether the host should redraw it.
+  ##
+  ## A refusal applies only when something of the welcome surface is shown:
+  ## a welcome view, or this overlay (a load the host pushed into a replay
+  ## tab shows the overlay alone). A welcome component that stays behind a
+  ## replay must not be redrawn over it. When it applies, the message is
+  ## shown and, unless the refused request was a second one while this load
+  ## keeps running, the overlay ends so the user can retry.
+  case ev.kind
+  of wleStarted:
+    vm.beginLoadingTrace(ev.recordingId)
+    true
+  of wleEnded:
+    vm.endLoading()
+    true
+  of wleRefused:
+    if not (ev.surfaceShown or vm.loading.val):
+      return false
+    vm.setLoadError(ev.message)
+    if not ev.preserveLoading:
+      vm.endLoading()
+    true
 
 # ---------------------------------------------------------------------------
 # Actions — launch config

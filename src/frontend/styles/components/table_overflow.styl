@@ -1,3 +1,5 @@
+@import "../generated/index"
+@import "widget_constants"
 // PLAT-70 Part B (Horizontal-Overflow.md §5): THE TABLE PANES TRUNCATE. A
 // cell whose text does not fit its column is drawn cut with `…` by the
 // browser (`text-overflow: ellipsis`); which cells are cut is the shared
@@ -11,11 +13,11 @@
   white-space: nowrap
   min-width: 0
 
-// PLAT-70 Part I (Horizontal-Overflow.md §5.5.5 — OQ-H5, proposed, awaiting
-// the user's confirmation): THE CALL TRACE FITS OR SCROLLS. Each row's call
-// box is a table cell ending at the row column's edge (`views/
-// table_fit_dom.fitCallTrace` sets its `max-width`); the list scrolls
-// sideways only when a row's indent and callee name do not fit. The box is a
+// PLAT-70 Part I (Horizontal-Overflow.md §5.5.5) with D-123: THE CALL TRACE
+// CUTS AND SCROLLS. Each row's call box is a table cell ending at the pane's
+// right edge (`views/table_fit_dom.fitCallTrace` sets its `max-width`, and
+// moves it with the list's sideways scroll); a cut row makes the list scroll
+// sideways, so scrolling right reveals the rest of the row. The box is a
 // flex row of the call's parts, which `text-overflow` cannot cut, so a cut
 // box draws its `…` over its last character: a last flex item stuck to the
 // box's right edge (`sticky`, so the box is not made a positioned ancestor —
@@ -29,17 +31,20 @@
   content: "…"
   position: sticky
   right: 0
+  // Paint above `.call-text` (`z-index: 2` in `calltrace.styl`) so long
+  // callee names truncated before any arguments still show a clean ellipsis.
+  z-index: 3
   flex-shrink: 0
   margin-left: auto
   align-self: stretch
   display: flex
   align-items: center
-  padding-left: 0.125em
-  background-color: colors-ui-surface-base-panel
+  padding: 0 0.25em 0 1.25em
+  background: linear-gradient(to right, transparent 0%, colors-ui-surface-base-panel 50%, colors-ui-surface-base-panel 100%)
   color: colors-ui-text-primary-body
 
 .isonim-calltrace .event-selected .call-child-box[data-ct-cut]::after
-  background-color: colors-editor-surface-select
+  background: linear-gradient(to right, transparent 0%, colors-editor-surface-select 50%, colors-editor-surface-select 100%)
 
 // The Variables pane's value takes what the row has left, and is cut there:
 // every box from the row down to the value gives up its content width
@@ -51,11 +56,41 @@
   min-width: 0
   max-width: 100%
 
-.isonim-state .value-expanded-atom-parent > div,
-.isonim-state .value-expanded-compound-parent > div
-  min-width: 0
-  flex: 1 1 auto
+// D-120 (as Scratchpad, D-118): on a narrow pane the value gives up width
+// first, then the name, each down to its floor (`--st-value-floor`,
+// `--st-name-floor`, set per row by the view: the whole text when short,
+// else about three characters and "…"), the rule of the code's value chips
+// (D-59).  The value never disappears.
+//
+// The value's box: basis 0, so it takes only the room the name leaves and a
+// narrow row shortens it first.  Its floor is the value's floor and the two
+// buttons after it (history and origin, D-97: 20px each, 6px before each),
+// which do not shrink; the value inside shrinks to what is left.
+.isonim-state .value-expanded-atom-parent > div:not(.value-name-container),
+.isonim-state .value-expanded-compound-parent > div:not(.value-name-container)
+  min-width: "calc(var(--st-value-floor, 0ch) + %s)" % (2 * (CONTROL_HEIGHT_XS + CONTROL_GAP))
+  flex: 1 1 0
   overflow: hidden
+
+// The name gives way only once the value is at its floor.  It used to be a
+// fixed part of the row, so a long name pushed the value out of a narrow
+// pane and was itself clipped with no "…".  (Before that, the two shrank in
+// proportion to their widths, so a long value took the name with it --
+// "masses" drawn as "mas" beside a value that still had room to give; the
+// floors keep that from coming back.)  Its floor is stated: its own
+// `min-width: auto` would be the whole name, which does not wrap.  The
+// chevron's column is in it (its padding, state.styl; boxes are sized with
+// their padding).
+.isonim-state .value-expanded-atom-parent > .value-name-container,
+.isonim-state .value-expanded-compound-parent > .value-name-container
+  flex: 0 1 auto
+  min-width: "calc(%s + var(--st-name-floor, 0ch))" % VALUE_CHEVRON_COLUMN
+
+.isonim-state .value-name-container > .value-name
+  flex: 0 1 auto
+  min-width: var(--st-name-floor, 0ch)
+  overflow: hidden
+  text-overflow: ellipsis
 
 .isonim-state .value-view
   min-width: 0
@@ -70,8 +105,6 @@
 
 // A cut cell's `…` is its last character: the pointer says it can be pressed
 // (Pointer-Affordances: a truncated cell's `…` is `pointer`).
-[data-ct-cut]
-  cursor: pointer
 
 // PLAT-70 Part I (§5.5): in SCROLL the Event Log's body scrolls sideways and
 // its header strip follows it by a translation (`views/table_fit_dom`); the
@@ -89,7 +122,6 @@
   right: 0
   width: 0.375rem
   height: 100%
-  cursor: col-resize
 
 // A row's full text, open under it.
 .ct-table-detail
@@ -109,8 +141,13 @@ td > .ct-table-detail-line,
   background-color: colors-ui-surface-base-canvas
   color: colors-ui-text-primary-body
   padding: 0.25em 0.5em
-  border-radius: 0.25em
   box-shadow: 0 0.25em 0.5em rgba(0, 0, 0, 0.2)
+  hover-raised-border()
   font-family: inherit
   white-space: pre
   pointer-events: none
+
+.ct-table-tooltip-type
+  color: colors-ui-text-primary-caption
+  font-size: 0.75rem
+  margin-bottom: 0.125rem

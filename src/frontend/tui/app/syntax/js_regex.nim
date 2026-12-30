@@ -129,8 +129,11 @@ func negate(ranges: seq[(int32, int32)]): seq[(int32, int32)] =
     result.add (next, 0x10FFFF'i32)
 
 func inRanges(ranges: seq[(int32, int32)]; c: int32): bool =
-  for (lo, hi) in ranges:
-    if c >= lo and c <= hi:
+  # Indexed rather than `for (lo, hi) in ranges`: on the JS backend that
+  # form copies every range it visits, and this runs for each character a
+  # class is tested against (the editor tokenizes visible lines with it).
+  for i in 0 ..< ranges.len:
+    if c >= ranges[i][0] and c <= ranges[i][1]:
       return true
   false
 

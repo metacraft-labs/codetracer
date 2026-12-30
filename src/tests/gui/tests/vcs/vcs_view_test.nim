@@ -21,6 +21,8 @@ import isonim/testing/mock_dom
 import viewmodels/vcs_vm
 import views/isonim_vcs_view
 import views/isonim_unified_diff_view
+from input/pane_presses import pressVcs
+import input/element_operations
 
 proc findByClass(node: MockNode; className: string): MockNode =
   if node.kind == mnkElement and
@@ -43,6 +45,18 @@ proc findAllByClass(node: MockNode; className: string;
 proc findAllByClass(node: MockNode; className: string): seq[MockNode] =
   result = @[]
   findAllByClass(node, className, result)
+
+proc chooseTraceContext(panel: MockNode; id: string): bool =
+  ## Picks context `id` the way a user does: opens the header's Dropdown
+  ## (D-88) and chooses its row.  False when either is missing.
+  let triggers = findAllByClass(panel, "ah-dropdown-trigger")
+  if triggers.len != 1 or
+     not runBoundOperation(triggers[0], "dropdown.toggle", PressInfo()):
+    return false
+  for row in findAllByClass(panel, "ah-dropdown-item"):
+    if row.attributes.getOrDefault("data-ah-dropdown-item", "") == id:
+      return runBoundOperation(row, "dropdown.choose", PressInfo())
+  false
 
 proc findAllByTag(node: MockNode; tag: string; acc: var seq[MockNode]) =
   if node.kind == mnkElement and node.tag == tag:
@@ -193,20 +207,26 @@ suite "VCS panel — trace-context selector in the header (DR-R2)":
 
       let selector = findByClass(panel, "vcs-review-trace-selector")
       check selector != nil
-      let selects = findAllByTag(panel, "select")
-      check selects.len == 1
-      if selects.len == 1:
-        let options = findAllByTag(selects[0], "option")
-        check options.len == 2
-        check options[0].textContent == "latest passing run"
-        check options[1].textContent == "previous run"
-        check options[0].attributes.getOrDefault("value", "") == "0"
-        check options[1].attributes.getOrDefault("value", "") == "1"
-        # The selected context is the one marked, and only that one: an
-        # attribute that is merely present marks an option selected in a real
-        # browser, so an empty `selected=""` on the others would select all.
-        check not options[0].attributes.hasKey("selected")
-        check options[1].attributes.getOrDefault("selected", "") == "selected"
+      # The design system's Dropdown, never a native <select> (D-88): its
+      # trigger shows the selected context; open, its rows are the contexts,
+      # the selected one marked chosen, and only that one.
+      check findAllByTag(panel, "select").len == 0
+      let triggers = findAllByClass(panel, "ah-dropdown-trigger")
+      check triggers.len == 1
+      if triggers.len == 1:
+        check "vcs-review-trace-select" in triggers[0].attributes.getOrDefault("class", "")
+      if triggers.len == 1:
+        check "previous run" in triggers[0].textContent
+        check runBoundOperation(triggers[0], "dropdown.toggle", PressInfo())
+        let rows = findAllByClass(panel, "ah-dropdown-item")
+        check rows.len == 2
+        if rows.len == 2:
+          check rows[0].textContent == "latest passing run"
+          check rows[1].textContent == "previous run"
+          check rows[0].attributes.getOrDefault("data-ah-dropdown-item", "") == "0"
+          check rows[1].attributes.getOrDefault("data-ah-dropdown-item", "") == "1"
+          check "ct-menu-item--chosen" notin rows[0].attributes.getOrDefault("class", "")
+          check "ct-menu-item--chosen" in rows[1].attributes.getOrDefault("class", "")
 
       # It sits in the header, alongside the session title, not in the file
       # list (§2's "The VCS panel header").
@@ -249,18 +269,20 @@ suite "VCS panel — trace-context selector in the header (DR-R2)":
       populateReviewPanelWithContexts(vm)
       check vm.selectedTraceContextId.val == 1
 
-      let selects = findAllByTag(panel, "select")
-      check selects.len == 1
-      if selects.len == 1:
-        r.setInputValue(selects[0], "0")
-        selects[0].fireEvent("change")
-        check vm.selectedTraceContextId.val == 0
+      check chooseTraceContext(panel, "0")
+      check vm.selectedTraceContextId.val == 0
 
-        # ...and the re-render marks the newly chosen option.
-        let options = findAllByTag(panel, "option")
-        check options.len == 2
-        check options[0].attributes.getOrDefault("selected", "") == "selected"
-        check not options[1].attributes.hasKey("selected")
+      # ...and the re-render shows the newly chosen context, marked chosen.
+      let triggers = findAllByClass(panel, "ah-dropdown-trigger")
+      check triggers.len == 1
+      if triggers.len == 1:
+        check "latest passing run" in triggers[0].textContent
+        check runBoundOperation(triggers[0], "dropdown.toggle", PressInfo())
+        let rows = findAllByClass(panel, "ah-dropdown-item")
+        check rows.len == 2
+        if rows.len == 2:
+          check "ct-menu-item--chosen" in rows[0].attributes.getOrDefault("class", "")
+          check "ct-menu-item--chosen" notin rows[1].attributes.getOrDefault("class", "")
 
       dispose()
 
@@ -278,12 +300,7 @@ suite "VCS panel — trace-context selector in the header (DR-R2)":
 
       populateReviewPanelWithContexts(vm)
 
-      let selects = findAllByTag(panel, "select")
-      check selects.len == 1
-      if selects.len == 1:
-        r.setInputValue(selects[0], "0")
-        selects[0].fireEvent("change")
-
+      check chooseTraceContext(panel, "0")
       check reported == 0
       # The host owns the write-back; the view must not have guessed it.
       check vm.selectedTraceContextId.val == 1
@@ -510,8 +527,15 @@ suite "VCS panel — diff targets name one file (#753)":
       var buttons: seq[MockNode] = @[]
       findAllByClass(panel, "diff-btn", buttons)
       check buttons.len == 2
+      # A press on these is the pointer row `vcs.open-file-diff`, which the
+      # front-end performs on the element's `data-ct-vcs-file-diff` (since
+      # 702190afb the view marks the element rather than binding a click),
+      # so the press goes through `pressVcs`, as the desktop's does.
+      proc attrsOf(node: MockNode): proc(name: string): string =
+        result = proc(name: string): string =
+          node.attributes.getOrDefault(name)
       for button in buttons:
-        button.fireEvent("click")
+        check pressVcs(vm, callbacks, "vcs.open-file-diff", attrsOf(button))
       check targets == @["commit:abc123:src/main.nim",
                          "commit:abc123:scripts/build.sh"]
       for target in targets:
@@ -527,7 +551,8 @@ suite "VCS panel — diff targets name one file (#753)":
       check toggled.len == 0
 
       # The expand control only toggles the expansion, as a Ctrl-click would.
-      findByClass(panel, "vcs-commit-toggle").fireEvent("click")
+      check pressVcs(vm, callbacks, "vcs.toggle-commit",
+                     attrsOf(findByClass(panel, "vcs-commit-toggle")))
       check toggled == @[(0, true, false)]
       check opened.len == 1
 
@@ -638,4 +663,89 @@ suite "unified diff — headings and the whole-commit document (#753)":
       check root.attributes["data-scrolled-to"] == ""
       document.requestDocumentScroll("b.nim")
       check root.attributes["data-scrolled-to"] == "b.nim"
+      dispose()
+
+suite "VCS panel — the commit line always ends at a dot":
+
+  proc commitOnLine(hash: string; startsLane = false;
+                    endsLane = false): VCSCommitRow =
+    VCSCommitRow(hash: hash, message: hash, relativeTime: "1h",
+                 graphCells: @[VCSGraphCell(kind: gckDot, colorIdx: 0)],
+                 dotLane: 0, dotStartsLane: startsLane, dotEndsLane: endsLane)
+
+  proc dotLines(panel: MockNode): seq[string] =
+    ## The line drawn in each commit header's dot slot: "both", "below",
+    ## "above" or "none".
+    for header in findAllByClass(panel, "vcs-commit-graph"):
+      let dot = findByClass(header, "vcs-gc-dot")
+      if dot == nil:
+        continue  # a lane spacer inside an open commit, not a header
+      var slot: MockNode = nil
+      for s in header.children:
+        if findByClass(s, "vcs-gc-dot") != nil:
+          slot = s
+      var kinds: seq[string] = @[]
+      for child in slot.children:
+        kinds.add child.attributes.getOrDefault("class", "")
+      if "vcs-gc-line" in kinds: result.add "both"
+      elif "vcs-gc-line-bot" in kinds: result.add "below"
+      elif "vcs-gc-line-top" in kinds: result.add "above"
+      else: result.add "none"
+
+  test "no line runs past the first or the last commit":
+    createRoot proc(dispose: proc()) =
+      let vm = createVCSVM()
+      let r = MockRenderer()
+      let panel = renderVCSPanel[MockRenderer, MockNode](r, vm, VCSCallbacks())
+      vm.setGitRepoState(true)
+      vm.setCommits(@[commitOnLine("c3"), commitOnLine("c2"),
+                      commitOnLine("c1")], selectedIndices = @[])
+      check dotLines(panel) == @["below", "both", "above"]
+      dispose()
+
+  test "a branch tip has no line above, a root commit none below":
+    createRoot proc(dispose: proc()) =
+      let vm = createVCSVM()
+      let r = MockRenderer()
+      let panel = renderVCSPanel[MockRenderer, MockNode](r, vm, VCSCallbacks())
+      vm.setGitRepoState(true)
+      vm.setCommits(@[commitOnLine("top"),
+                      commitOnLine("root", endsLane = true),
+                      commitOnLine("tip", startsLane = true),
+                      commitOnLine("last")], selectedIndices = @[])
+      check dotLines(panel) == @["below", "above", "below", "above"]
+      dispose()
+
+  test "a single commit is a dot with no line":
+    createRoot proc(dispose: proc()) =
+      let vm = createVCSVM()
+      let r = MockRenderer()
+      let panel = renderVCSPanel[MockRenderer, MockNode](r, vm, VCSCallbacks())
+      vm.setGitRepoState(true)
+      vm.setCommits(@[commitOnLine("only")], selectedIndices = @[])
+      check dotLines(panel) == @["none"]
+      dispose()
+
+  test "an open last commit draws no line beside its files":
+    createRoot proc(dispose: proc()) =
+      let vm = createVCSVM()
+      let r = MockRenderer()
+      let panel = renderVCSPanel[MockRenderer, MockNode](r, vm, VCSCallbacks())
+      vm.setGitRepoState(true)
+      vm.setCommits(@[commitOnLine("c2"), commitOnLine("c1")],
+                    selectedIndices = @[1])
+      vm.setCommitFiles(1, @[])
+      check dotLines(panel) == @["below", "above"]
+      # The open commit's "No changed files" row: an empty lane, no line.
+      let entries = findAllByClass(panel, "vcs-commit-entry")
+      let openRow = findByClass(entries[1], "vcs-accordion-file")
+      check openRow != nil
+      check findAllByClass(openRow, "vcs-gc-line").len == 0
+      # An open commit with a commit after it keeps its line going down.
+      vm.setCommits(@[commitOnLine("c2"), commitOnLine("c1")],
+                    selectedIndices = @[0])
+      vm.setCommitFiles(0, @[])
+      let first = findAllByClass(panel, "vcs-commit-entry")[0]
+      check findAllByClass(findByClass(first, "vcs-accordion-file"),
+                           "vcs-gc-line").len == 1
       dispose()

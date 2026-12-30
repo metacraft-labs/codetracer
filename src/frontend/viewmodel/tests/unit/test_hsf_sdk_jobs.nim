@@ -42,7 +42,7 @@ import isonim/core/[signals, async_compat]
 import backend/[backend_service, mock_backend]
 import session_vm
 import store/[replay_data_store, locals_answer, types]
-import viewmodels/[state_vm, flow_vm, value_changes, calltrace_vm, event_log_vm]
+import viewmodels/[state_vm, flow_vm, flow_layout, value_changes, calltrace_vm, event_log_vm]
 import sdk/stop_loader
 import ../../../../common/value_presentation/json_adapter
 
@@ -142,7 +142,7 @@ suite "HSF SDK jobs: the values recorded on a line":
     check windows[0].steps.len == 1
     check windows[0].steps[0].beforeValues.len == 1
     check windows[0].steps[0].beforeValues[0].expression == "name"
-    check windows[0].steps[0].beforeValues[0].text == "\"ship\""
+    check textOf(windows[0].steps[0].beforeValues[0]) == "\"ship\""
 
 suite "HSF SDK jobs: the stop a session lands on":
 

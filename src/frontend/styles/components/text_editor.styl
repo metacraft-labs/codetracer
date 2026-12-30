@@ -1,12 +1,13 @@
+@import "../generated/index"
+@import "widget_constants"
+@import "font_stacks"
 // Styles named monaco override the original editor's styles
 
 // THE GUTTER IS A ROW OF LANES, AND EACH ONE HAS EXACTLY ONE OWNER.
 //
-// Written down because a third control is being added to this strip and it
-// already carries six things: the current-line highlight, the line number, a
-// VCS slot, a tracepoint marker, a breakpoint marker, and — immediately to the
-// right of all of them, owned by Monaco rather than by us — the folding
-// chevron.  Reading from the left edge of `.gutter`:
+// Left of `.gutter` is Monaco's glyph margin, one lane, holding the breakpoint and
+// tracepoint marks and the hover hint (`.gutter-glyph-*`, VS Code's layout,
+// Editor-Pane.md MC.5). Reading from the left edge of `.gutter`:
 //
 //   pointer lane   --ct-gutter-pointer-lane   the current-line highlight, and
 //                                             — ON HOVER ONLY — the run-test
@@ -15,9 +16,7 @@
 //   VCS lane       --ct-gutter-vcs-lane       the per-line change indicator
 //                                             (.diff-line)
 //   (split)        --ct-gutter-vcs-split      nothing; keeps the VCS band off
-//                                             the breakpoint's hit area
-//   marker lane    --ct-gutter-marker-lane    breakpoint, then tracepoint
-//   (gap)          --ct-gutter-marker-gap     nothing; keeps us off the chevron
+//                                             the chevron's hit area
 //   folding lane   --ct-gutter-folding-lane   MONACO'S.  `.gutter` subtracts
 //                                             this from its own width so the
 //                                             chevron is never under us.
@@ -107,45 +106,78 @@
 .monaco-editor
   --ct-gutter-breakpoint-size: 1.1ch
   --ct-gutter-trace-size: 1.2ch
-  --ct-gutter-highlight-left: 0.15em
+  --ct-gutter-highlight-left: 0.3125rem
   --ct-gutter-pointer-lane: 0.75em
-  // 1.9em before the markers were separated; the extra 0.15em is the room the
-  // breakpoint dot moved left into, and the gate asserts the line number still
-  // fits what is left.
-  --ct-gutter-marker-lane: 2.05em
   // The VCS change indicator's own band.  Narrow, because what goes here is a
   // BAR and not a glyph — the same shape every editor draws for "this line
   // differs from the index" — but not narrower than a pointer can hit.
   --ct-gutter-vcs-lane: 0.35em
-  // The clear space between the VCS band and the marker lane, and it is the
-  // same sentence as `--ct-gutter-marker-split` one band over: two hit areas
-  // that merely touch are one hit area to a rounding error.  Measured with
-  // this at zero, the VCS band resolved to [337,342] against a breakpoint at
-  // [341,350] and `elementFromPoint` at the VCS band's own centre returned the
-  // BREAKPOINT.  The marker lane's left edge and the breakpoint's left edge
-  // coincide, so anything flush against the lane is flush against the marker.
+  // The clear space after the VCS band: two hit areas that merely touch are one
+  // hit area to a rounding error.
   --ct-gutter-vcs-split: 0.25em
   --ct-gutter-folding-lane: 0.85em
-  --ct-gutter-marker-gap: 0.45em
   --ct-gutter-line-gap: 0.15em
   --ct-gutter-highlight-size: 0.8em
-  --ct-gutter-trace-right: 0.6em
-  // The clear space between the two markers.  Small, but it must not be zero:
-  // two hit areas that merely touch are one hit area to a rounding error.
-  --ct-gutter-marker-split: 0.15em
-  // DERIVED, never a literal.  This is what makes the two lanes disjoint by
-  // construction rather than by two numbers that happened to agree.
-  --ct-gutter-breakpoint-right: calc(var(--ct-gutter-trace-right) + var(--ct-gutter-trace-size) + var(--ct-gutter-marker-split))
+  --ct-gutter-glyph-size: 0.7em
   margin-left: 0
-  border-bottom-left-radius: 0.375em
+  border-bottom-left-radius: calc(max(0rem, 0.375em - 0.125rem))
 
+.monaco-editor .margin
+  background-color: var(--vscode-editorGutter-background, colors-ui-surface-base-panel)
+
+.monaco-editor .margin .ct-gutter-separator
+  position: absolute
+  top: 0
+  bottom: 0
+  width: 0.0625rem
+  pointer-events: none
+  z-index: 4
+  background-color: by-mode(alpha-tint(colors-base-white, 8%), alpha-tint(colors-base-black, 13%))
+
+.monaco-editor.vs-dark .margin .ct-gutter-separator
+  background-color: alpha-tint(colors-base-white, 8%)
+
+.monaco-editor.vs .margin .ct-gutter-separator
+  background-color: alpha-tint(colors-base-black, 13%)
+
+.monaco-editor .margin.margin-scrolled .ct-gutter-separator
+  background-color: var(--vscode-editorGroup-border, rgba(128, 128, 128, 0.28))
 .margin-view-overlays
   height: 100%
 
   div
-    background-color: colors-ui-surface-base-panel
+    background-color: transparent
 
-.monaco-editor .margin .margin-view-overlays .folding
+// Continuous full-gutter execution-line highlight across line numbers, VCS,
+// and folding chevron columns in BOTH Monaco (`.cmdr.ct-gutter-exec-row`) and
+// SharedEditor (`> .ct-gutter-exec-row`).
+.monaco-editor .margin-view-overlays .cmdr.ct-gutter-exec-row,
+.monaco-editor .margin-view-overlays > .ct-gutter-exec-row
+  background-color: editor-theme-execution-line !important
+
+// D-124 — Value origin hop marks. While the Value origin pane shows a chain,
+// every line a hop of it sits on is marked: its NUMBER in the editor's accent
+// and a faint tint of that accent across the row, gutter included. No lane of
+// its own (see THE GUTTER IS A ROW OF LANES above): breakpoints, the ▶ arrow,
+// the change bar and the fold chevron stay where they are. The tint is see-
+// through, so on the current line the execution strip still shows beneath it.
+// Same tint strength as the Low Level Code panel's linked rows (12 % / 9 %).
+ORIGIN_HOP_TINT = alpha(colors-editor-action-primary, by-mode(0.12, 0.09))
+
+.monaco-editor .view-overlays .ct-origin-hop-gutter,
+.monaco-editor .margin-view-overlays .ct-origin-hop-margin
+  background-color: ORIGIN_HOP_TINT !important
+
+// Monaco gives the number its own class; the shared editor draws the number
+// inside the gutter row that carries the row's class.
+// One class more than the shared editor's dimmed resting number
+// (`.ct-shared-editor .line-numbers:not(…):not(…)`, further down), so the hop
+// line's number is not dimmed back to grey.
+.monaco-editor .margin .margin-view-overlays .line-numbers.ct-origin-hop-number,
+.monaco-editor .margin .margin-view-overlays .ct-origin-hop-margin > .line-numbers
+  color: colors-editor-action-primary !important
+
+.monaco-editor:not(.ct-shared-editor) .margin .margin-view-overlays .folding
   padding-left: 0 !important
   width: var(--ct-gutter-folding-lane) !important
   display: flex !important
@@ -154,23 +186,23 @@
   overflow: visible !important
   position: relative
   z-index: 5
-  color: LINE_NUMBERS_TEXT_COLOR !important
+  color: var(--vscode-editorGutter-foldingControlForeground, editor-theme-line-number) !important
 
-.monaco-editor .margin .margin-view-overlays .folding .codicon,
-.monaco-editor .margin .margin-view-overlays .folding:before,
-.monaco-editor .margin .margin-view-overlays .folding [class*="codicon"]
-  color: LINE_NUMBERS_TEXT_COLOR !important
+.monaco-editor:not(.ct-shared-editor) .margin .margin-view-overlays .folding .codicon,
+.monaco-editor:not(.ct-shared-editor) .margin .margin-view-overlays .folding:before,
+.monaco-editor:not(.ct-shared-editor) .margin .margin-view-overlays .folding [class*="codicon"]
+  color: var(--vscode-editorGutter-foldingControlForeground, editor-theme-line-number) !important
   opacity: 1 !important
   position: relative
   z-index: 6
 
-.monaco-editor .margin-view-overlays .codicon.codicon-folding-expanded,
-.monaco-editor .margin-view-overlays .codicon.codicon-folding-collapsed,
-.monaco-editor .margin-view-overlays .codicon.codicon-folding-manual-expanded,
-.monaco-editor .margin-view-overlays .codicon.codicon-folding-manual-collapsed,
-.monaco-editor .margin-view-overlays .codicon.alwaysShowFoldIcons
+.monaco-editor:not(.ct-shared-editor) .margin-view-overlays .codicon.codicon-folding-expanded,
+.monaco-editor:not(.ct-shared-editor) .margin-view-overlays .codicon.codicon-folding-collapsed,
+.monaco-editor:not(.ct-shared-editor) .margin-view-overlays .codicon.codicon-folding-manual-expanded,
+.monaco-editor:not(.ct-shared-editor) .margin-view-overlays .codicon.codicon-folding-manual-collapsed,
+.monaco-editor:not(.ct-shared-editor) .margin-view-overlays .codicon.alwaysShowFoldIcons
   font-size: 0.8em !important
-  color: LINE_NUMBERS_TEXT_COLOR !important
+  color: var(--vscode-editorGutter-foldingControlForeground, editor-theme-line-number) !important
   opacity: 1 !important
   display: inline-flex !important
   align-items: center
@@ -180,6 +212,10 @@
   position: relative
   z-index: 7
   background-color: transparent
+
+.ct-shared-editor .ct-fold-toggle
+  font-size: 0.8rem !important
+  transform: none !important
 
 .monaco-editor .lines-content .core-guide.core-guide-indent.vertical,
 .monaco-editor .lines-content .core-guide.bracket-indent-guide.vertical
@@ -270,6 +306,8 @@
 
 // TODO: Keep this in!
 .monaco-editor
+  .scrollbar
+    z-index: 10
   .decorationsOverviewRuler
     width: 0.875rem !important
   .monaco-scrollable-element > .scrollbar.vertical
@@ -287,10 +325,178 @@
     contain: unset !important
 
   .sticky-line-content
-    font-family "SpaceMono" !important
+    font-family FONT_CODE !important
     font-weight: 400
     color: colors-ui-text-primary-body !important
     background-color: colors-ui-surface-base-panel !important
+
+// The code editor's scrollbars look like every panel's (D-62).
+//
+// The editor draws its own scrollbars (shared_editor.nim's injected
+// `ct-shared-editor-styles`): a 4px pill in the text colour at 20% opacity,
+// 3px in from the edge, growing to 6px on hover.  The panels use the browser's
+// bar from shared_widgets.styl: PANEL_SCROLLBAR_SIZE (8px), square, flush
+// with the edge, `surface/primary/tertiary`, stepping to `tertiary-hover`
+// under the pointer and while dragged.  These rules give the editor's handle
+// those values.  `.monaco-editor.ct-shared-editor … > .slider` outranks the
+// injected rules (which are added to the page after this sheet), so no
+// !important is needed and the editor component's own defaults stay as they
+// are for other hosts.
+//
+// The bar itself stays as wide as the editor reserves for it (12px vertical,
+// 14px horizontal: ScrollbarPx / HScrollbarPx in shared_editor.nim); only the
+// handle inside changes.  The handle is now solid,
+// so the overview marks (current line, cursor, breakpoints, search hits),
+// which share the vertical bar, are lifted above it or the handle would hide
+// them.
+// The panels' thickness, for sheets that import this file without
+// shared_widgets.styl (editor_pane.styl).
+PANEL_SCROLLBAR_SIZE ?= 0.5rem
+
+// Near the edge, twice as thick (Nikolay, 2026-12-18): while the pointer is
+// within 32px of the editor's right or bottom edge (ScrollbarNearPx,
+// shared_editor.nim, which puts `ct-near-vbar` / `ct-near-hbar` on the root),
+// and while the handle is dragged, the handle on that edge grows from 8px to
+// 16px, from the edge inwards, over the text's edge.  A transform, so it costs
+// no layout and the drawn width and the width that can be grabbed stay one.
+// While enlarged it is drawn at 40% opacity (Nikolay, 2026-12-18), so the
+// text it reaches over shows through, and in its hover colour
+// (`tertiary-hover`), as under the pointer: the pointer near the edge counts
+// as over the handle (Nikolay, 2026-12-18).
+// Defined in shared_widgets.styl; here too for sheets that import this file
+// without it (editor_pane.styl).
+SCROLLBAR_NEAR_SCALE ?= 2
+SCROLLBAR_NEAR_OPACITY ?= 0.4
+SCROLLBAR_NEAR_DURATION ?= 0.15s
+SCROLLBAR_THUMB_BRIGHT ?= by-mode(colors-neutral-cold-300, colors-neutral-stone-550)
+
+.monaco-editor.ct-shared-editor .overflow-guard
+  > .scrollbar.vertical > .slider
+    right: 0
+    width: PANEL_SCROLLBAR_SIZE
+    transform-origin: right center
+  > .scrollbar.horizontal > .slider
+    bottom: 0
+    height: PANEL_SCROLLBAR_SIZE
+    transform-origin: center bottom
+  // Both orientations named: the injected theme colour,
+  // `.ct-shared-editor.vs .scrollbar.vertical .slider`, is as specific as a
+  // bare `.scrollbar` here and comes later, so it would win.
+  > .scrollbar.vertical > .slider,
+  > .scrollbar.horizontal > .slider
+    border-radius: 0
+    opacity: 1
+    // The growth, its fade and its colour ease together.
+    transition: transform SCROLLBAR_NEAR_DURATION ease-out, opacity SCROLLBAR_NEAR_DURATION ease-out, background-color SCROLLBAR_NEAR_DURATION ease-out
+    background: colors-ui-surface-primary-tertiary
+  > .scrollbar.vertical.dragging > .slider
+    transform: scaleX(SCROLLBAR_NEAR_SCALE)
+    opacity: SCROLLBAR_NEAR_OPACITY
+  > .scrollbar.horizontal.dragging > .slider
+    transform: scaleY(SCROLLBAR_NEAR_SCALE)
+    opacity: SCROLLBAR_NEAR_OPACITY
+
+.monaco-editor.ct-shared-editor.ct-near-vbar .overflow-guard > .scrollbar.vertical > .slider
+  transform: scaleX(SCROLLBAR_NEAR_SCALE)
+  opacity: SCROLLBAR_NEAR_OPACITY
+  background: SCROLLBAR_THUMB_BRIGHT
+.monaco-editor.ct-shared-editor.ct-near-hbar .overflow-guard > .scrollbar.horizontal > .slider
+  transform: scaleY(SCROLLBAR_NEAR_SCALE)
+  opacity: SCROLLBAR_NEAR_OPACITY
+  background: SCROLLBAR_THUMB_BRIGHT
+
+// Every pane's scrollbar, drawn as the editor's (ui/panel_scrollbars.nim):
+// the area's own bar is hidden and the track is drawn over its edge, inside
+// the pane, so a selected row runs on under it to the pane's edge.
+.ct-panel-scrolled
+  &::-webkit-scrollbar
+    width: 0
+    height: 0
+
+.ct-panel-scrollbar
+  position: absolute
+  // Above the pane's content and its stuck headers, as a list scrubber.
+  z-index: 30
+  background: transparent
+  cursor: default
+
+  // Hidden while its area slides in or out (panel_scrollbars.nim, `setMoving`).
+  &.ct-moving
+    visibility: hidden
+
+.ct-panel-scrollbar-thumb
+  position: absolute
+  background: colors-ui-surface-primary-tertiary
+  transition: transform SCROLLBAR_NEAR_DURATION ease-out, opacity SCROLLBAR_NEAR_DURATION ease-out, background-color SCROLLBAR_NEAR_DURATION ease-out
+  .ct-panel-scrollbar.vertical > &
+    right: 0
+    width: PANEL_SCROLLBAR_SIZE
+    transform-origin: right center
+  .ct-panel-scrollbar.horizontal > &
+    bottom: 0
+    height: PANEL_SCROLLBAR_SIZE
+    transform-origin: center bottom
+  .ct-panel-scrollbar.ct-scrolling > &
+    background: colors-ui-surface-primary-tertiary-hover
+  .ct-panel-scrollbar.vertical.ct-near > &,
+  .ct-panel-scrollbar.vertical.dragging > &
+    transform: scaleX(SCROLLBAR_NEAR_SCALE)
+    opacity: SCROLLBAR_NEAR_OPACITY
+    background: SCROLLBAR_THUMB_BRIGHT
+  .ct-panel-scrollbar.horizontal.ct-near > &,
+  .ct-panel-scrollbar.horizontal.dragging > &
+    transform: scaleY(SCROLLBAR_NEAR_SCALE)
+    opacity: SCROLLBAR_NEAR_OPACITY
+    background: SCROLLBAR_THUMB_BRIGHT
+  // Under the pointer or held: bright and solid (SCROLLBAR_THUMB_BRIGHT).
+  .ct-panel-scrollbar.vertical > &:hover,
+  .ct-panel-scrollbar.horizontal > &:hover,
+  .ct-panel-scrollbar.vertical.dragging > &,
+  .ct-panel-scrollbar.horizontal.dragging > &
+    opacity: 1
+    background: SCROLLBAR_THUMB_BRIGHT
+
+@media (prefers-reduced-motion: reduce)
+  .monaco-editor.ct-shared-editor .overflow-guard
+    > .scrollbar.vertical > .slider,
+    > .scrollbar.horizontal > .slider
+      transition: none
+  .ct-panel-scrollbar-thumb,
+  .ct-list-scrubber-thumb,
+  .ct-hscrubber-thumb
+    transition: none
+
+// Lit too while the wheel or trackpad scrolls it (`ct-scrolling`, set by
+// ui_js.nim's scroll listener), as every scrollbar is.
+.monaco-editor.ct-shared-editor.ct-scrolling .overflow-guard
+  > .scrollbar.vertical > .slider,
+  > .scrollbar.horizontal > .slider
+    background: colors-ui-surface-primary-tertiary-hover
+  > .scrollbar.vertical > .ct-overview-ruler
+    z-index: 3
+
+// Under the pointer or held: bright and solid (SCROLLBAR_THUMB_BRIGHT,
+// Nikolay, 2026-12-21). After the near-edge and lit-while-scrolling rules,
+// which are as specific, so this wins over both.
+.monaco-editor.ct-shared-editor .overflow-guard
+  > .scrollbar.vertical > .slider:hover,
+  > .scrollbar.horizontal > .slider:hover,
+  > .scrollbar.vertical > .slider:active,
+  > .scrollbar.horizontal > .slider:active,
+  > .scrollbar.vertical.dragging > .slider,
+  > .scrollbar.horizontal.dragging > .slider
+    opacity: 1
+    background: SCROLLBAR_THUMB_BRIGHT
+
+// Monaco's own bars (a Monaco editor or list, when the shared editor is off).
+.monaco-scrollable-element > .scrollbar > .slider:hover,
+.monaco-scrollable-element > .scrollbar > .slider.active
+  background: SCROLLBAR_THUMB_BRIGHT !important
+
+// The "show on hover" setting still hides the handle until the pointer is over
+// the editor.
+.monaco-editor.ct-shared-editor[data-ct-scrollbar-visibility="hover"]:not(:hover) .overflow-guard > .scrollbar > .slider
+  opacity: 0
 
 .view-zones
   .value-expanded
@@ -308,9 +514,23 @@
   width: 31.25em
   overflow: hidden !important
 
+// A macro expansion's inline editor, one surface step above the editor per
+// nesting level. Theme tokens, not fixed greys: the fixed light greys left
+// the dark theme's near-white code unreadable (codetracer-pm issue
+// 2026-11-17 "a macro expansion draws its rows white on a light background").
 .expansion // unspecified or >= 4
-  .monaco-editor, .marginm
-    background-color: #bbb
+  .monaco-editor, .margin, .monaco-editor-background
+    background-color: colors-ui-surface-primary-secondary-hover !important
+
+// The menus' inset, for the sheets that import this file without
+// shared_widgets.styl, where it is defined (editor_pane.styl: the standalone
+// editor pane).  `?=` only sets it when it has no value yet, so the app's
+// sheets keep the one definition; this is the same 4px for the rest.  Without
+// it the rules below (and tracepoint.styl's, imported after this file) would
+// reach the CSS as the bare name and be dropped by the browser.
+DROPDOWN_INSET ?= 0.25rem
+// The menu corners (shared_widgets.styl, D-61), for the same sheets.
+DROPDOWN_RADIUS ?= 0.375rem
 
 // Right click context menu in the code editor
 #context-menu-container
@@ -320,28 +540,21 @@
   // border: 0.0625em solid grey
   position: fixed
   dropdown-surface()
-  font-family: "SpaceGrotesk"
+  // The rows stand 4px inside the frame, as in every menu (DROPDOWN_INSET,
+  // shared_widgets.styl; D-51).  They ran edge to edge, with the first and last
+  // row rounded into the corners.
+  padding: DROPDOWN_INSET
+  font-family: FONT_UI
   font-size: 0.875em
   z-index: 1000
 
 .context-menu-item-container
-  &:first-child .context-menu-item
-    border-radius: DROPDOWN_RADIUS DROPDOWN_RADIUS 0 0
-
   &:last-child .context-menu-item
     border-bottom: none
-    border-radius: 0 0 DROPDOWN_RADIUS DROPDOWN_RADIUS
-
-  // When the non-interactive hint row follows, THAT row is the last thing in
-  // the surface, so the bottom rounding belongs to it and the command above it
-  // must go square again.  Without this the menu paints a rounded row with a
-  // square strip below it.
-  &:has(+ .context-menu-hint) .context-menu-item
-    border-bottom: none
-    border-radius: 0
 
 .context-menu-item
-  // No per-item border-radius or margins — items flow flush like the main menu
+  // No per-item border-radius or margins: every row is square, the first and
+  // last too, as in the main menu (D-51).
 
 // A LABEL, NOT A COMMAND — the row naming the browser's own context-menu
 // gesture (`viewmodel/views/context_menu_hint.nim`).
@@ -356,7 +569,6 @@
 // and this row exists to fix a menu, not to add a fourth.
 .context-menu-hint
   pointer-events: none
-  cursor: default
   user-select: none
   padding: 0.375rem 0.75rem
   font-size: 0.875rem
@@ -370,29 +582,32 @@
   color: colors-ui-text-primary-body-subtle
   opacity: 0.72
   border-top: 0.0625rem solid colors-ui-border-tertiary
-  border-radius: 0 0 DROPDOWN_RADIUS DROPDOWN_RADIUS
+  // A footer, not a row: it runs to the menu's sides and foot through the
+  // surface's inset (DROPDOWN_INSET, D-51), 4px below the last row, so its
+  // line spans the menu.  The surface clips its corners.
+  margin: DROPDOWN_INSET (-1 * DROPDOWN_INSET) (-1 * DROPDOWN_INSET)
 
 .expansion-1
-  .monaco-editor, .margin
-    background-color: #eee !important
+  .monaco-editor, .margin, .monaco-editor-background
+    background-color: colors-ui-surface-base-raised !important
 
 .expansion-2
-  .monaco-editor, .margin
-    background-color: #ddd !important
+  .monaco-editor, .margin, .monaco-editor-background
+    background-color: colors-ui-surface-primary-secondary !important
 
 .expansion-3
-  .monaco-editor, .margin
-    background-color: #ccc !important
+  .monaco-editor, .margin, .monaco-editor-background
+    background-color: colors-ui-surface-primary-tertiary !important
 
 .monaco-inputbox
-  border-radius: 1.5625em
+  border-radius: calc(max(0rem, 1.5625em - 0.125rem))
 
 .code-editor
   // background-color: colors-ui-surface-base-panel
   height: 100% //100vh
-  overflow: scroll
+  overflow: auto
   flex-basis: 100%
-  border-radius: 0.375em
+  border-radius: calc(max(0rem, 0.375em - 0.125rem))
 
   &:focus
     outline: 0em
@@ -521,7 +736,7 @@
 
   .flow-parallel-value-name
     // font-size: 0.8125em
-    font-family: "SpaceMono"
+    font-family: FONT_CODE
     background: colors-ui-surface-primary-secondary-hover
     // box-shadow: 0.0625em 0.0625em 0.0625em colors-ui-surface-input-default
     color: colors-ui-text-primary-body
@@ -532,25 +747,30 @@
     // height: 1.0625em
     // line-height: 1.0625em
     display: flex
-    border-radius: 0.125em
+    border-radius: calc(max(0rem, 0.125em - 0.125rem))
     box-sizing: border-box
     white-space: nowrap
 
   .ct-omniscience-loop
-    display: flex
-    padding: 0em 0.25em
-    margin-left: 0.5em
-    margin-right: 0.5em
+    display: inline-flex
+    padding: 0 0.45em
+    margin-left: 0.35em
+    margin-right: 0.35em
+    gap: 0.25em
+    height: 1.35em !important
+    line-height: 1.25em !important
     justify-content: center
     align-items: center
     border-radius: 0.25rem
-    border: 0.12em solid colors-editor-surface-tertiary
-    background: colors-editor-surface-primary
+    border: 0.0625rem solid colors-ui-border-secondary
+    background: colors-ui-surface-primary-default
+    color: colors-ui-text-primary-body
     white-space: nowrap
+    box-sizing: border-box
 
   .flow-loop-value-name
     // font-size: 0.8125em
-    font-family: "SpaceMono"
+    font-family: FONT_CODE
     background: colors-ui-surface-primary-tertiary
     box-shadow: 0.0625em 0.0625em 0.0625em colors-ui-surface-input-default
     color: colors-ui-text-primary-body
@@ -562,37 +782,40 @@
     // height: 1.0625em
     // line-height: 1.0625em
     display: flex
-    border-radius: 0.125em
+    border-radius: calc(max(0rem, 0.125em - 0.125rem))
     box-sizing: border-box
     white-space: nowrap
 
   .flow-loop-textarea
-    height: 100%
-    background-color: colors-ui-surface-primary-secondary-hover
-    font-family: "SpaceGrotesk"
-    border: 0
-    padding: 0
-    padding-right: 0.1875em
+    height: 1.15em
+    line-height: 1.15em
+    background-color: colors-ui-surface-input-default
+    font-family: FONT_CODE
+    font-variant-numeric: tabular-nums
+    border: 0.0625rem solid colors-ui-border-secondary
+    border-radius: 0.1875rem
+    padding: 0 0.25em
     overflow: hidden
+    white-space: nowrap
     resize: none
     color: colors-ui-text-primary-body
     outline: none
-    cursor: text
-    opacity: 0.7
+    opacity: 0.92
+    text-align: center !important
+    box-sizing: content-box
 
     &:focus
       opacity: 1
+      border-color: FIELD_ACTIVE_BORDER
 
     &::placeholder
       color: colors-ui-text-primary-body
 
   .flow-parallel-loop-iteration-end
-    padding-left: 0.1875em
-    // border-left: 0.0625em solid colors-ui-surface-base-panel
+    padding-left: 0.2em
 
   .flow-parallel-loop-iteration-start
-    padding-right: 0.3125em
-    // border-right: 0.0625em solid colors-ui-surface-base-panel
+    padding-right: 0.2em
 
   .flow-multiline-value-pointer
     width: 0.0625em
@@ -615,7 +838,7 @@
     // max-width: 6.25em // 1.9375em // it seems we need a ~12.5em max or no max? (old: all width should be ~4.375em for two int values)
     overflow: hidden
     text-align: center
-    border-radius: 0.125em
+    border-radius: calc(max(0rem, 0.125em - 0.125rem))
     text-overflow: ellipsis
     font-family: monospace
     // margin-top: 0.09375em
@@ -693,7 +916,7 @@
 
     &.shrinked
       background-color: colors-ui-surface-base-panel
-      border-radius: 0.15625em
+      border-radius: calc(max(0rem, 0.15625em - 0.125rem))
 
       &.active
         .flow-loop-shrinked-iteration
@@ -716,12 +939,6 @@
     .flow-multiline-value
       position:absolute
       width: 100%
-
-  .zfuture-expression::after
-    background-color: #0ff
-
-  .previous-expression::after
-    background-color: #00f
 
   .future
     background-color: FUTURE_COLOR_BG
@@ -747,7 +964,6 @@
         color: TRACE_COLOR_FG
 
   .instantiations-menu
-    cursor: pointer
     background-color: INSTANTIATIONS_MENU_COLOR_BG
     color: INSTANTIATIONS_MENU_COLOR_FG
 
@@ -757,7 +973,6 @@
     .instantiation-location
       height: 1.25em
       font-size: 0.9375em
-      cursor: pointer
       background-color: INSTANTIATIONS_MENU_COLOR_BG
       color: INSTANTIATIONS_MENU_COLOR_FG
       opacity: 0.7
@@ -765,43 +980,19 @@
 .high-level-line
   color: colors-ui-text-primary-body
 
-.jump-back-button
-  white-space: nowrap
-
-.unknown-location
-  padding: 3ex
-  display: flex
-  flex-direction: column
-
-  .unknown-border
-    border-bottom: solid 0.0625em
-    border-color: CALLGRAP_TOOLTIP_BORDER_COLOR
-    padding-top: 0.625em
-
-  .unknown-location-header
-    font-weight: 700
-
-  .unknown-location-buttons
-    margin: 2ex;
-    display: flex
-    justify-content: space-between
-    height: 2.5em
-
-  .unknown-location-asm
-    white-space: pre
-    font-family: monospace
-    overflow-y: scroll
-    overflow-x: auto
-
-    .asm-code .asm-highlight
-      color: red
+// The "no source" pane moved to its own stylesheet, no_source.styl (part 51).
 
 .context-menu
   position: fixed
   z-index: 10000
   width: fit-content
   background-color: colors-ui-surface-base-panel
-  border-radius: 0.3125em
+  // Every menu's frame: 0.5px `border/primary`, 6px corners (D-61).  It had
+  // no border and a 3px curve that followed the text size.
+  border: 0.03125rem solid colors-ui-border-primary
+  border-radius: DROPDOWN_RADIUS
+  // The menus' inset on every side (DROPDOWN_INSET, shared_widgets.styl; D-51).
+  padding: DROPDOWN_INSET
   display: none
 
   &:focus
@@ -813,171 +1004,101 @@
 
 .context-menu-option
   // Layout overrides on top of .ct-menu-item base styles
-  border-radius: 0.3125em
+  border-radius: calc(max(0rem, 0.3125em - 0.125rem))
   font-size: 0.875em
 
 .context-menu-option-text
   width: 100%
 
+// How strongly a resting line number is drawn, in the editor and the unified
+// diff alike (Nikolay, 2026-12-10: "40% less opacity", so 0.6).  One value so
+// the two gutters cannot drift apart; the cursor's line is always 1.
+//
+// Light is 0.8 (Nikolay, 2026-12-15): at 0.6 the light number (#666055 on the
+// #efeeec ground) came out at 2.45:1, well under the dark theme's 3.4:1; 0.8
+// gives 3.6:1, so the numbers sit back by about the same amount in both modes.
+LINE_NUMBER_OPACITY = by-mode(0.6, 0.8)
+
 .gutter
-  width: calc(100% - var(--ct-gutter-folding-lane) - var(--ct-gutter-marker-gap))
+  width: calc(100% - var(--ct-gutter-folding-lane))
   height: 100%
   position: relative
   box-sizing: border-box
   display: block
-  overflow: hidden
-  cursor: pointer
-  // &:hover
-  // TODO relative to font size margin top/width/height
-  .gutter-trace
-    width: var(--ct-gutter-trace-size)
-    background: colors-ui-border-action
-    height: var(--ct-gutter-trace-size)
-    border-radius: 50%
-    top: 0
-    margin-top: 0.57ch
-    position: absolute
-    right: var(--ct-gutter-trace-right)
-    z-index: 9
-    outline: 0.125em solid colors-ui-surface-base-panel
-
-  .gutter-disabled-trace
-    width: var(--ct-gutter-trace-size) !important
-    background: colors-ui-surface-primary-tertiary
-    height: var(--ct-gutter-trace-size)
-    border-radius: 50%
-    top: 0
-    margin-top: 0.57ch
-    position: absolute
-    right: var(--ct-gutter-trace-right)
-    z-index: 9
-    outline: 0.125em solid colors-ui-surface-base-panel
-
-  .gutter-breakpoint-enabled
-    width: var(--ct-gutter-breakpoint-size)
-    background: colors-ui-text-error-primary
-    height: var(--ct-gutter-breakpoint-size)
-    border-radius: 50%
-    top: 0
-    margin-top: 0.63ch
-    position: absolute
-    right: var(--ct-gutter-breakpoint-right)
-    z-index: 8
-
-  .gutter-breakpoint-error
-    width: var(--ct-gutter-breakpoint-size)
-    background: red
-    height: var(--ct-gutter-breakpoint-size)
-    border-radius: 50%
-    top: 0
-    margin-top: 0.25em
-    position: absolute
-    right: var(--ct-gutter-breakpoint-right)
-
-  .gutter-breakpoint-disabled
-    width: var(--ct-gutter-breakpoint-size)
-    background: colors-ui-surface-primary-tertiary
-    height: var(--ct-gutter-breakpoint-size)
-    border-radius: 50%
-    top: 0
-    margin-top: 0.63ch
-    position: absolute
-    right: var(--ct-gutter-breakpoint-right)
-    z-index: 8
-
-  .gutter-no-breakpoint
-    width: var(--ct-gutter-breakpoint-size)
-    height: var(--ct-gutter-breakpoint-size)
-    background: transparent
-    top: 0
-    position: absolute
-    margin-top: 0.63ch
-    right: var(--ct-gutter-breakpoint-right)
-    z-index: 8
-
-  .gutter-no-trace
-    width: var(--ct-gutter-trace-size)
-    height: var(--ct-gutter-trace-size)
-    background: transparent
-    top: 0
-    position: absolute
-    margin-top: 0.57ch
-    right: var(--ct-gutter-trace-right)
-    z-index: 9
-
-  &:hover > .gutter-no-breakpoint
-    background: colors-ui-text-error-primary
-    border-radius: 50%
-    margin-top: 0.63ch
-    opacity: 0.3
-
+  overflow: visible
   .gutter-no-highlight
     display: none
 
+  .ct-gutter-diag-slot
+    position: absolute
+    top: 0
+    left: 0
+    width: var(--ct-gutter-diag-lane, 0em)
+    height: 100%
+    display: flex
+    align-items: center
+    justify-content: center
+    z-index: 4
 
-  // THE VCS CHANGE INDICATOR'S BAND.
-  //
-  // Between the line number and the markers, so it is disjoint from all three
-  // of the other concerns this strip carries: the run control is at the far
-  // left, the markers at the far right, and the number is what this band is
-  // subtracted from.
-  //
-  // ALWAYS LAID OUT, NEVER ALWAYS PAINTED.  The box exists on every line —
-  // `.diff-line` is emitted by `ui/trace.editorLineNumber` unconditionally —
-  // and the colour is what a container class turns on (`.diff-added-gutter` /
-  // `.diff-deleted-gutter`).  A band that appeared only on changed lines would
-  // shift the line numbers sideways the moment a file was edited, which is the
-  // one thing every band in this strip is reserved to prevent.
+    .ct-gutter-diag-svg
+      display: block
+      pointer-events: none
+
   .diff-line
     position: absolute
     top: 0
     height: 100%
     width: var(--ct-gutter-vcs-lane)
-    right: calc(var(--ct-gutter-marker-lane) + var(--ct-gutter-vcs-split))
+    right: var(--ct-gutter-vcs-split)
     box-sizing: border-box
-    // Under the markers and over nothing.  It cannot reach them — the bands do
-    // not touch — but a stacking order stated here is one that survives the
-    // next band someone adds.
     z-index: 4
 
   .diff-line:before
     content: ""
     display: block
     height: 100%
-    // The bar itself is narrower than its band, so the band's hit area is
-    // comfortable while the mark stays the thin rule a reader expects.
-    width: 0.15em
     margin: 0 auto
+    width: 0.1875rem
+    border-radius: 0
     background: transparent
 
-  // AND THE BAND IS NOW AN INDICATOR, which is the half a reserved width does
-  // not give you.  `.diff-added-gutter` and `.diff-deleted-gutter` are set on
-  // `.gutter` itself by `ui/trace.editorLineNumber`; until now the only thing
-  // either did was recolour the line NUMBER, which is a signal that competes
-  // with the number's own meaning and disappears entirely on the active line
-  // (`.active-line-number` overrides the colour).  The bar does not.
   &.diff-added-gutter .diff-line:before
-    background: colors-ui-text-success-primary
+    background: by-mode(colors-green-400, colors-green-600)
+
+  &.diff-modified-gutter .diff-line:before
+    background: by-mode(colors-blue-400, colors-blue-600)
 
   &.diff-deleted-gutter .diff-line:before
-    background: colors-ui-text-error-primary
+    background: by-mode(#F85149, #DC2626)
+
+  .diff-line.ct-diff-deleted-tri
+    display: flex
+    align-items: flex-end
+    justify-content: center
+    overflow: visible
+    z-index: 6
+
+    &:before
+      display: none
+
+    .ct-vcs-del-tri
+      display: block
+      pointer-events: none
+      margin-bottom: -0.1875rem
 
   .gutter-line
-    width: calc(100% - var(--ct-gutter-pointer-lane) - var(--ct-gutter-vcs-lane) - var(--ct-gutter-vcs-split) - var(--ct-gutter-marker-lane) - (var(--ct-gutter-line-gap) * 2))
+    width: calc(100% - var(--ct-gutter-diag-lane, 0em) - var(--ct-gutter-pointer-lane) - var(--ct-gutter-vcs-lane) - var(--ct-gutter-vcs-split) - calc(2 * var(--ct-gutter-line-gap)))
     height: 100%
     display: block
     box-sizing: border-box
-    margin-left: calc(var(--ct-gutter-pointer-lane) + var(--ct-gutter-line-gap))
+    margin-left: calc(var(--ct-gutter-diag-lane, 0em) + var(--ct-gutter-pointer-lane) + var(--ct-gutter-line-gap))
     margin-right: calc(var(--ct-gutter-line-gap) + var(--ct-gutter-vcs-lane) + var(--ct-gutter-vcs-split))
     padding-left: 0
     padding-right: 0.15em
     text-align: right
     white-space: nowrap
-    // Keep the measured resting line-number colour at full strength.
-    opacity: 1
-    // overflow: hidden
-    cursor: default
-//font-weight: bold
+    font-variant-numeric: tabular-nums
+    opacity: LINE_NUMBER_OPACITY
 
 // The type treatment of a Monaco line number: face, size, weight, and the
 // sub-pixel nudge that settles it on the line box.
@@ -989,7 +1110,7 @@
 // and it was exactly a layout property leaking across that stretched the
 // diff's labels over its `+`/`-` markers.
 line-number-type()
-  font-family: "SpaceMono"
+  font-family: FONT_CODE
   font-weight: 300
   line-height: inherit
   font-size: 0.875rem !important
@@ -1019,22 +1140,15 @@ line-number-type()
     color: colors-ui-text-primary-label !important
     opacity: 1
 
-// Scoped away from the unified diff on purpose.
+// Scoped away from the unified diff AND from `.ct-shared-editor` on purpose.
 //
 // `width: 100% !important` beats the `width` Monaco writes inline, which is how
-// every other editor here gets its line numbers pushed right, up against the
-// code.  That works where the gutter holds nothing else.
-//
-// The unified diff's gutter does hold something else: Monaco splits it into a
-// line-number lane and a decorations lane (the `+` / `-` markers in
-// components/unified_diff.styl), and `100%` is the width of BOTH.  Stretching
-// the label across the pair right-aligned it to the code edge, which left the
-// slack on the left of the gutter and covered the markers completely — they
-// were rendering, with `.line-numbers` painted over them.
-//
-// There is no way to give Monaco's inline width back from another rule, so the
-// fix is for this one not to match.
-.line-numbers:not(.unified-diff-editor *)
+// Monaco source editors push their injected `.gutter` right, up against the
+// code. `.ct-shared-editor` already lays out `.line-numbers` at `left: glyphPx`
+// with exact width `gutterPx - glyphPx - decoPx - foldPx`; forcing `width: 100%`
+// there pushed `.gutter` across the VCS and fold lanes and clipped its right
+// edge under `.margin { overflow: hidden }`.
+.line-numbers:not(.unified-diff-editor *):not(.ct-shared-editor *)
   // border-right: 0.0625em solid colors-ui-border-primary
   line-number-type()
   width: 100% !important
@@ -1046,8 +1160,74 @@ line-number-type()
   padding-right: 0 !important
   // color: LINE_NUMBERS_TEXT_COLOR !important
 
+.ct-shared-editor
+  --ct-gutter-pointer-lane: 0.55em
+  --ct-gutter-line-gap: 0.05em
+  --ct-gutter-highlight-left: 0.3125rem
+  --ct-gutter-highlight-size: 0.8em
+  --ct-gutter-glyph-size: 0.62em
+
+  // Override legacy `.margin-view-overlays div { background-color: panel }`
+  // across ALL gutter descendants (including `.gutter` and `.gutter-line`)
+  // without `!important`, so `.ct-gutter-exec-row`, `.current-line-margin-both`,
+  // and `.ct-gutter-vcs-bar` paint as ONE unified horizontal strip across the
+  // entire gutter instead of splitting into 3 mismatched blocks.
+  .margin-view-overlays div
+    background-color: transparent
+
+  .line-numbers
+    line-number-type()
+    padding-top: 0 !important
+    display: block
+    box-sizing: border-box
+    margin-left: 0
+    margin-top: 0
+    padding-left: 0
+    padding-right: 0.15em
+    text-align: right
+    font-variant-numeric: tabular-nums
+
+  .gutter
+    width: 100%
+    overflow: visible
+
+  .gutter .gutter-line
+    width: calc(100% - var(--ct-gutter-pointer-lane) - var(--ct-gutter-line-gap))
+    margin-left: calc(var(--ct-gutter-pointer-lane) + var(--ct-gutter-line-gap))
+    margin-right: 0
+    padding-right: 0.1em
+    font-variant-numeric: tabular-nums
+
+  .gutter-highlight-active:before
+    left: var(--ct-gutter-highlight-left)
+    transform: translate(-40%, -50%)
+
+  .gutter .diff-line
+    right: 0
+
+  &[data-ct-gutter-git-changes="false"] .gutter .diff-line:before
+    background: transparent !important
+
 .line-numbers:not(.active-line-number):not(.unified-diff-editor *)
   color: editor-theme-line-number !important
+
+// The shared editor's resting numbers, dimmed like the unified diff's
+// (Nikolay, 2026-12-15: "same style as the numbers in the diff").
+//
+// The 2026-12-10 dimming sat on `.gutter-line`, but the shared editor writes
+// its number straight into `.line-numbers` — there is no `.gutter-line` — so
+// its numbers had gone back to full strength while the diff's stayed at
+// LINE_NUMBER_OPACITY.  Same token, same strength, so the two read alike.
+//
+// Dimmed through the COLOUR, not `opacity`: the execution-pointer triangle
+// (`.gutter-highlight-active`) lives inside this same cell, and `opacity` would
+// fade it too on the execution line whenever the cursor is elsewhere.  For a
+// one-colour number the result is the same pixels as the diff's `opacity`.
+// The unified diff is left out — it dims with `opacity` already
+// (components/unified_diff.styl), and both would stack.
+.ct-shared-editor .line-numbers:not(.active-line-number):not(.unified-diff-editor *)
+  // Stylus's alpha(colour, value) sets the colour's alpha: the token, dimmed.
+  color: alpha(editor-theme-line-number, LINE_NUMBER_OPACITY) !important
 
 .on
   background-color: editor-theme-execution-line
@@ -1069,7 +1249,6 @@ line-number-type()
   display: flex
   align-items: center
   justify-content: center
-  cursor: pointer
   // INVISIBLE, NOT ABSENT. `visibility` rather than `display: none` so the
   // element keeps its box and its hit area is stable the instant it appears —
   // a control that is laid out only on hover moves under the pointer that
@@ -1078,22 +1257,27 @@ line-number-type()
   z-index: 2
   transition: opacity 90ms ease
 
+  // The Design System's play icon (`icons-lg=play`), a mask painted in the
+  // text colour, so it follows the theme like the glyph it replaced.
   &:before
-    content: "\25b6"
-    font-size: 0.6em
-    line-height: 1
-    color: colors-ui-text-primary-label-subtle
+    content: ""
+    width: 1em
+    height: 1em
+    background-color: colors-ui-text-primary-label-subtle
+    mask: ICON_PLAY center / contain no-repeat
 
   &:hover:before
-    color: colors-ui-text-primary-active
+    background-color: colors-ui-text-primary-active
 
 .gutter:hover .gutter-runtest
   opacity: 1
 
-// AND THE ARROW YIELDS, but only while the row is hovered. Outside that the
-// current line keeps its marker exactly as before, so this control changes
-// nothing about how a reader finds where execution is.
-.gutter:hover .gutter-highlight-active:before
+// AND THE ARROW YIELDS, but only while the row is hovered and only where the
+// row HAS a run-test control (a test's first line).  Outside that the current
+// line keeps its marker exactly as before, so this control changes nothing
+// about how a reader finds where execution is.  It was every hovered row, so
+// the arrow vanished on hover with nothing taking its place.
+.gutter:hover:has(.gutter-runtest) .gutter-highlight-active:before
   opacity: 0
 
 // RUNNING is visible without a hover, because at this point the slot is a
@@ -1101,20 +1285,10 @@ line-number-type()
 // is not one. This is also what the settle path clears: the class comes from
 // `trace.gutterRunningTest`, so a repaint is what removes it, and
 // `restoreEditorTestButton` is what causes the repaint.
+// The status is the one loading indicator (D-87), the play icon's size.
 .gutter-runtest.running
   opacity: 1
-  cursor: default
-
-  &:before
-    content: "\25cf"
-    color: colors-ui-text-primary-active
-    animation: ct-gutter-runtest-pulse 1s ease-in-out infinite
-
-@keyframes ct-gutter-runtest-pulse
-  0%, 100%
-    opacity: 0.35
-  50%
-    opacity: 1
+  ct-loading(1em, false)
 
 // The desktop and native execution marks share the theme block's colour.
 // Mask the existing SVG so Light can use legible ink without a second asset.
@@ -1140,7 +1314,7 @@ editor-execution-pointer()
   editor-execution-pointer()
   -webkit-mask-size: 0.47em
   mask-size: 0.47em
-  transform: translate(-40%, -40%)
+  transform: translate(-40%, -50%)
   z-index: 0
 
 .inline-expanded-value-view
@@ -1149,7 +1323,6 @@ editor-execution-pointer()
 
 .trace-button
   margin-left: 40%
-  cursor: pointer
 
 // M6 — Column-Aware Replay Navigation: column-anchored breakpoint
 // marker emitted by ``EditorViewComponent.applyColumnBreakpointDecorations``
@@ -1160,8 +1333,48 @@ editor-execution-pointer()
 .ct-column-breakpoint-marker
   border-bottom: 0.125em solid colors-ui-text-error-primary
   background-color: rgba(255, 0, 0, 0.18)
-  border-radius: 0.1em
-  cursor: pointer
+  border-radius: calc(max(0rem, 0.1em - 0.125rem))
+
+.ct-column-breakpoint-marker.ct-breakpoint-conditional
+  border-bottom-style: dashed
+
+.breakpoint-condition-dialog-backdrop
+  position: fixed
+  inset: 0
+  z-index: 1000
+  display: flex
+  align-items: flex-start
+  justify-content: center
+  padding-top: 15vh
+  background: alpha-tint(colors-base-black, 25%)
+
+.breakpoint-condition-dialog
+  min-width: 28em
+  padding: 1em 1.25em
+  border-radius: DIALOG_RADIUS
+  background: colors-ui-surface-base-panel
+  color: colors-ui-text-primary-body
+  box-shadow: 0 0.5em 2em alpha-tint(colors-base-black, 40%)
+
+  h2
+    margin: 0 0 0.25em 0
+    font-size: 1.05em
+
+  .breakpoint-condition-location
+    margin: 0 0 0.75em 0
+    opacity: 0.75
+
+  .breakpoint-condition-input
+    width: 100%
+    box-sizing: border-box
+    padding: 0.35em 0.5em
+    font-family: monospace
+
+  .breakpoint-condition-actions
+    display: flex
+    justify-content: flex-end
+    gap: 0.5em
+    margin-top: 0.75em
 
 .breakpoint-program-select
   width: 2em
@@ -1173,7 +1386,7 @@ editor-execution-pointer()
 
 .limited-expanded
   font-size: 1em
-  overflow-y: scroll
+  overflow-y: auto
   height: 50vh
 
 .breakpoint-menu
@@ -1190,18 +1403,11 @@ editor-execution-pointer()
   font-size: 1.125em
 
 .editor-menu-trace
-  cursor: pointer
   margin-right: 1.25em
   color: EDITOR_MENU_TRACE_COLOR
 
 .editor-menu-close
-  cursor: pointer
   color: red
-
-.expand-inline
-  // A link: cyan on the dark ground, the information text token on the light
-  // one (`by-mode`, defaults.styl).
-  color: by-mode(#0ff, colors-ui-text-information-primary)
 
 .expand-trace:hover
   opacity: 1
@@ -1231,12 +1437,12 @@ if IS_EXTENSION
     width: 100%
 else
   #values
-    overflow-x: scroll
+    overflow-x: auto
 #right
   width: 24%
   float: left
   height: 62.5em
-  overflow-y: scroll
+  overflow-y: auto
 
 .invisible
   display: none
@@ -1245,14 +1451,13 @@ else
   color: JUMP_COLOR
   width: 100%
   font-size: 1.125em
-  cursor: pointer
 
 .expansion
   left: -4.375em !important
   z-index: 1
   width: 100% !important
-  height: 12.5em
-  overflow: scroll
+  height: 100%
+  overflow: auto
   position: absolute
 
 .active-tab
@@ -1269,14 +1474,14 @@ else
 
 .flow-multiline-value-container
   position: absolute
-  // background-color: FLOW_PARALLEL_BACKGROUND_COLOR
-  height: 1.25em
+  height: 100%
+  min-height: 1.5em
   width: fit-content
-  // min-width: 1.25em
-  // max-width: 15.625em
-  z-index:1
+  z-index: 2
   display: flex
   align-items: center
+  padding: 0.125rem 0
+  box-sizing: border-box
 
 // button
 //   background-color: colors-ui-surface-primary-tertiary
@@ -1323,7 +1528,7 @@ else
 
 .flow-parallel-value-name
   // font-size: 0.8125em
-  font-family: "SpaceMono"
+  font-family: FONT_CODE
   background: colors-ui-surface-primary-secondary-hover
   // box-shadow: 0.0625em 0.0625em 0.0625em colors-ui-surface-input-default
   color: colors-ui-text-primary-body
@@ -1334,7 +1539,7 @@ else
   // height: 1.0625em
   // line-height: 1.0625em
   display: flex
-  border-radius: 0.125em
+  border-radius: calc(max(0rem, 0.125em - 0.125rem))
   box-sizing: border-box
   white-space: nowrap
 
@@ -1346,7 +1551,7 @@ else
 
 .flow-loop-value-name
   // font-size: 0.8125em
-  font-family: "SpaceMono"
+  font-family: FONT_CODE
   background: colors-ui-surface-primary-tertiary
   box-shadow: 0.0625em 0.0625em 0.0625em colors-ui-surface-input-default
   color: colors-ui-text-primary-body
@@ -1358,26 +1563,31 @@ else
   // height: 1.0625em
   // line-height: 1.0625em
   display: flex
-  border-radius: 0.125em
+  border-radius: calc(max(0rem, 0.125em - 0.125rem))
   box-sizing: border-box
   white-space: nowrap
 
 .flow-loop-textarea
-  height: 100%
-  background-color: colors-ui-surface-primary-secondary-hover
-  font-family: "SpaceGrotesk"
-  border: 0
-  padding: 0
-  padding-right: 0.1875em
+  height: 1.15em
+  line-height: 1.15em
+  background-color: colors-ui-surface-input-default
+  font-family: FONT_CODE
+  font-variant-numeric: tabular-nums
+  border: 0.0625rem solid colors-ui-border-secondary
+  border-radius: 0.1875rem
+  padding: 0 0.25em
   overflow: hidden
+  white-space: nowrap
   resize: none
   color: colors-ui-text-primary-body
   outline: none
-  cursor: text
-  opacity: 0.7
+  opacity: 0.92
+  text-align: center !important
+  box-sizing: content-box
 
   &:focus
     opacity: 1
+    border-color: FIELD_ACTIVE_BORDER
 
   &::placeholder
     color: colors-ui-text-primary-body
@@ -1409,6 +1619,451 @@ else
   background-color: rgba(210, 153, 34, 0.18)
   border-left: 0.1875em solid by-mode(#d29922, colors-ui-icon-warning-primary)
 
-.line-diff-removed
-  background-color: rgba(248, 81, 73, 0.18)
-  border-left: 0.1875em solid #f85149
+// THE GLYPH COLUMN (Editor-Pane.md MC.5): Monaco's glyph margin, one lane, one
+// mark per line, centred. The hint is `gutter.breakpoint.hint`, a colour of its
+// own, distinct from the enabled breakpoint's red and the disabled one's ground.
+// Monaco draws these `cgmr` nodes in `.glyph-margin-widgets`, not in
+// `.margin-view-overlays`: a rule scoped to the latter matched nothing, and the
+// breakpoint disc was never painted.
+.monaco-editor .cgmr
+  &.gutter-glyph-breakpoint,
+  &.gutter-glyph-breakpoint-disabled,
+  &.gutter-glyph-breakpoint-tracepoint,
+  &.gutter-glyph-hint,
+  &.gutter-glyph-tracepoint
+    display: flex
+    align-items: center
+    justify-content: center
+    background-color: transparent
+
+  &.gutter-glyph-breakpoint:before,
+  &.gutter-glyph-breakpoint-disabled:before,
+  &.gutter-glyph-breakpoint-tracepoint:before,
+  &.gutter-glyph-tracepoint:before,
+  &.gutter-glyph-hint:before
+    content: ""
+    display: block
+    width: var(--ct-gutter-glyph-size)
+    height: var(--ct-gutter-glyph-size)
+    border-radius: 50%
+
+  &.gutter-glyph-breakpoint:before
+    background: colors-ui-text-error-primary
+
+  &.gutter-glyph-breakpoint-disabled:before
+    background: colors-ui-surface-primary-tertiary
+
+  &.gutter-glyph-breakpoint-tracepoint:before
+    background: colors-ui-text-error-primary
+    box-shadow: 0 0 0 0.12em colors-ui-border-action
+
+  // A conditional breakpoint: the dot with a hollow centre
+  // (Breakpoints-And-Tracepoints.md § Conditional breakpoints).
+  &.gutter-glyph-conditional:before
+    box-shadow: inset 0 0 0 0.2em alpha-tint(colors-base-black, 45%)
+
+  &.gutter-glyph-tracepoint:before
+    background: colors-ui-border-action
+    border-radius: 0
+    transform: rotate(45deg)
+
+  &.gutter-glyph-hint:before
+    background: colors-ui-surface-alert-error
+
+// D-55: the find bar's buttons (Match Case, Whole Word, Regular Expression,
+// Find in Selection, previous, next, close) are icon buttons inside the editor,
+// so they take the editor's icon-button look (`editor-icon-button`,
+// button.styl), the same as the Flow chip's eye and origin badge.  Their icon
+// is a glyph, so the colour goes on the text.  They had no style of their own
+// and showed the browser's light-grey button with black text in both themes
+// (Nikolay, 2026-12-11).  A toggle that is on (`aria-pressed`) keeps the hover
+// look with the action hairline.  "Replace" and "All" are word buttons, not
+// icon buttons, and are not part of this rule.
+// ---------------------------------------------------------------------------
+// Configurable Gutter Styles (Monaco + SharedEditor parity)
+// `rail` (default) | `nested` | `ide-full` | `compact`
+// ---------------------------------------------------------------------------
+
+// Safe inline diagnostic underlines (NEVER `position: absolute` like Monaco's
+// `.squiggly-error` overlay decoration class, so inline spans stay in flow).
+.ct-diag-inline-error
+  text-decoration-line: underline
+  text-decoration-style: wavy
+  text-decoration-color: by-mode(#F85149, #DC2626)
+  text-underline-offset: 0.125rem
+
+.ct-diag-inline-warning
+  text-decoration-line: underline
+  text-decoration-style: wavy
+  text-decoration-color: by-mode(#E5B567, #D97706)
+  text-underline-offset: 0.125rem
+
+// Exact Monaco gutter lane alignment for all 4 configurable styles:
+// `--ct-monaco-gutter-w`, `--ct-monaco-fold-w`, and `--ct-monaco-fold-left`
+// are stamped live by `installMonacoGutterSeparator` from `getLayoutInfo()`.
+.monaco-editor[data-ct-gutter-style]:not(.ct-shared-editor)
+  .line-numbers:not(.unified-diff-editor *)
+    width: var(--ct-monaco-gutter-w, 100%) !important
+    padding-top: 0 !important
+    border-right: none !important
+
+    &:has(.diff-added-gutter)
+      border-right: none !important
+
+  .gutter
+    width: calc(100% - var(--ct-monaco-fold-w, 1.1875rem)) !important
+    overflow: visible !important
+
+    &.diff-added-gutter,
+    &.diff-modified-gutter,
+    &.diff-deleted-gutter
+      color: inherit !important
+
+      .gutter-line
+        color: inherit !important
+
+    .diff-line
+      right: 0.125rem
+      width: 0.375rem
+
+    .diff-line:before
+      width: 0.1875rem
+      height: 100%
+      margin: 0 auto
+
+    .diff-line.ct-diff-deleted-tri
+      right: 0.0625rem
+      width: 0.375rem
+      justify-content: flex-start
+
+    .gutter-line
+      width: calc(100% - var(--ct-gutter-diag-lane, 0rem) - var(--ct-gutter-pointer-lane) - 0.625rem)
+      margin-left: calc(var(--ct-gutter-diag-lane, 0rem) + var(--ct-gutter-pointer-lane))
+      margin-right: 0.625rem
+      padding-right: 0.25rem
+
+  .margin .margin-view-overlays .folding,
+  .margin .margin-view-overlays .cldr[class*="codicon-folding"]
+    position: absolute !important
+    top: 0 !important
+    left: var(--ct-monaco-fold-left, auto) !important
+    width: calc(var(--ct-monaco-fold-w, 1.1875rem) - 0.1875rem) !important
+    padding-right: 0.125rem !important
+    display: flex !important
+    align-items: center
+    justify-content: center
+    box-sizing: border-box
+
+  .margin .margin-view-overlays .codicon.codicon-folding-expanded,
+  .margin .margin-view-overlays .codicon.codicon-folding-collapsed
+    transform: none !important
+
+.monaco-editor[data-ct-gutter-style="rail"]
+  --ct-gutter-pointer-lane: 0.875rem
+  --ct-gutter-diag-lane: 0rem
+
+.monaco-editor[data-ct-gutter-style="nested"]
+  --ct-gutter-pointer-lane: 0rem
+  --ct-gutter-diag-lane: 0rem
+
+  .gutter-highlight-active
+    display: none !important
+
+.monaco-editor[data-ct-gutter-style="ide-full"]
+  --ct-gutter-pointer-lane: 0rem
+  --ct-gutter-diag-lane: 1.25rem
+
+  .gutter-highlight-active
+    display: none !important
+
+  .gutter .ct-gutter-diag-slot
+    width: 1.125rem
+    left: 0.125rem
+
+  &[data-ct-gutter-diagnostics="false"]
+    --ct-gutter-diag-lane: 0rem
+
+    .ct-gutter-diag-slot
+      display: none !important
+
+.monaco-editor[data-ct-gutter-style="compact"]
+  --ct-gutter-pointer-lane: 0rem
+  --ct-gutter-diag-lane: 0rem
+  --ct-gutter-vcs-lane: 0.25rem
+  --ct-gutter-vcs-split: 0.0625rem
+  --ct-gutter-folding-lane: 0.9375rem
+  --ct-gutter-line-gap: 0rem
+
+  .gutter-highlight-active
+    display: none !important
+
+  .gutter .diff-line
+    width: 0.3125rem
+    right: 0.0625rem
+
+  .gutter .diff-line:before
+    width: 0.125rem !important
+
+  .gutter .gutter-line
+    width: calc(100% - 0.5rem)
+    margin-left: 0
+    margin-right: 0.5rem
+    padding-right: 0.125rem
+
+  .line-numbers:not(.unified-diff-editor *)
+    font-size: 0.78rem !important
+
+  &:not(.ct-shared-editor) .margin .margin-view-overlays .codicon.codicon-folding-expanded,
+  &:not(.ct-shared-editor) .margin .margin-view-overlays .codicon.codicon-folding-collapsed
+    font-size: 0.68em !important
+
+.monaco-editor[data-ct-gutter-git-changes="false"]
+  .gutter .diff-line:before
+    background: transparent !important
+
+  .gutter .diff-line .ct-vcs-del-tri
+    display: none !important
+
+.monaco-editor[data-ct-fold-controls="never"]
+  --ct-gutter-folding-lane: 0rem
+  --ct-monaco-fold-w: 0rem
+
+.monaco-editor:not(.ct-shared-editor)[data-ct-fold-controls="mouseover"]
+  .margin .margin-view-overlays .folding:not(.collapsed)
+    opacity: 0 !important
+    transition: opacity 120ms ease
+
+  .margin:hover .margin-view-overlays .folding
+    opacity: 1 !important
+
+// ---------------------------------------------------------------------------
+// Gutter Exploration & All States Gallery Story Surfaces
+// ---------------------------------------------------------------------------
+
+.ct-gutter-story-shell
+  display: flex
+  flex-direction: column
+  width: 100%
+  height: 100%
+  min-height: 0
+  background: colors-ui-surface-base-panel
+  color: colors-ui-text-primary-body
+  font-family: FONT_UI
+  overflow: hidden
+
+.ct-gutter-story-bar
+  display: flex
+  align-items: center
+  justify-content: space-between
+  gap: 0.6rem
+  padding: 0.42rem 0.75rem
+  border-bottom: 0.0625rem solid by-mode(alpha-tint(colors-base-white, 8%), alpha-tint(colors-base-black, 11%))
+  background: by-mode(alpha-tint(colors-base-white, 2%), alpha-tint(colors-base-black, 2.5%))
+  flex: 0 0 auto
+  flex-wrap: wrap
+
+.ct-gutter-story-bar-left
+  display: flex
+  align-items: center
+  gap: 0.45rem
+  flex-wrap: wrap
+
+.ct-gutter-story-label
+  font-size: 0.7rem
+  font-weight: 600
+  letter-spacing: 0.03em
+  text-transform: uppercase
+  color: colors-ui-text-primary-body-subtle
+  white-space: nowrap
+
+.ct-gutter-preset-row
+  display: flex
+  align-items: center
+  gap: 0.28rem
+  flex-wrap: wrap
+
+.ct-gutter-preset-btn
+  appearance: none
+  border: 0.0625rem solid by-mode(rgba(255, 255, 255, 0.12), rgba(0, 0, 0, 0.14))
+  background: by-mode(rgba(255, 255, 255, 0.04), rgba(0, 0, 0, 0.035))
+  color: colors-ui-text-primary-body
+  font-family: FONT_UI
+  font-size: 0.73rem
+  line-height: 1.25
+  padding: 0.2rem 0.48rem
+  border-radius: 0.3rem
+  cursor: pointer
+  display: inline-flex
+  align-items: center
+  gap: 0.3rem
+  transition: background 100ms ease, border-color 100ms ease
+
+  &:hover
+    background: by-mode(rgba(255, 255, 255, 0.09), rgba(0, 0, 0, 0.07))
+
+  &.is-active
+    background: by-mode(rgba(250, 204, 21, 0.16), rgba(180, 83, 9, 0.14))
+    border-color: by-mode(rgba(250, 204, 21, 0.55), rgba(180, 83, 9, 0.55))
+    color: by-mode(colors-yellow-200, colors-amber-900)
+    font-weight: 600
+
+.ct-gutter-story-meta
+  font-size: 0.72rem
+  font-family: FONT_CODE
+  color: colors-ui-text-primary-body-subtle
+  white-space: nowrap
+
+.ct-gutter-story-editor-host
+  position: relative
+  flex: 1 1 auto
+  min-height: 0
+  width: 100%
+
+.ct-gutter-gallery
+  display: flex
+  flex-direction: column
+  width: 100%
+  height: 100%
+  min-height: 0
+  background: by-mode(#1F1F1F, #E5E3DF)
+  color: colors-ui-text-primary-body
+  font-family: FONT_UI
+  overflow: hidden
+  box-sizing: border-box
+  padding: 0.55rem 0.7rem 0.6rem
+  gap: 0.5rem
+
+.ct-gutter-gallery-head
+  display: flex
+  align-items: center
+  justify-content: space-between
+  gap: 0.6rem
+  flex: 0 0 auto
+  flex-wrap: wrap
+
+.ct-gutter-gallery-title
+  font-size: 0.84rem
+  font-weight: 600
+  letter-spacing: -0.01em
+  color: colors-ui-text-primary-label
+
+.ct-gutter-gallery-grid
+  display: grid
+  grid-template-columns: repeat(2, minmax(0, 1fr))
+  grid-template-rows: repeat(2, minmax(0, 1fr))
+  gap: 0.55rem
+  flex: 1 1 auto
+  min-height: 0
+
+.ct-gutter-card
+  display: flex
+  flex-direction: column
+  min-width: 0
+  min-height: 0
+  border-radius: 0.45rem
+  border: 0.0625rem solid by-mode(alpha-tint(colors-base-white, 9%), alpha-tint(colors-base-black, 12%))
+  background: colors-ui-surface-base-panel
+  overflow: hidden
+
+.ct-gutter-card-header
+  display: flex
+  align-items: center
+  justify-content: space-between
+  gap: 0.5rem
+  padding: 0.4rem 0.65rem
+  border-bottom: 0.0625rem solid by-mode(alpha-tint(colors-base-white, 8%), alpha-tint(colors-base-black, 10%))
+  background: by-mode(alpha-tint(colors-base-white, 2.5%), alpha-tint(colors-base-black, 2.5%))
+  flex: 0 0 auto
+
+.ct-gutter-card-title-group
+  display: flex
+  align-items: baseline
+  gap: 0.45rem
+  min-width: 0
+  overflow: hidden
+
+.ct-gutter-card-title
+  font-size: 0.77rem
+  font-weight: 600
+  color: colors-ui-text-primary-label
+  white-space: nowrap
+
+.ct-gutter-card-desc
+  font-size: 0.69rem
+  color: colors-ui-text-primary-body-subtle
+  white-space: nowrap
+  overflow: hidden
+  text-overflow: ellipsis
+
+.ct-gutter-card-badge
+  font-family: FONT_CODE
+  font-size: 0.75rem // D-141: pill text is 12px
+  padding: 0.1rem 0.38rem
+  border-radius: 999rem // D-90: a pill is fully round
+  background: by-mode(alpha-tint(colors-base-white, 7%), alpha-tint(colors-base-black, 6%))
+  color: colors-ui-text-primary-body-subtle
+  flex: 0 0 auto
+
+.ct-gutter-card-editor
+  position: relative
+  flex: 1 1 auto
+  min-height: 0
+  width: 100%
+
+.ct-gutter-nested-strip
+  display: flex
+  align-items: center
+  justify-content: space-between
+  gap: 0.45rem
+  padding: 0.34rem 0.65rem
+  border-top: 0.0625rem solid by-mode(alpha-tint(colors-base-white, 8%), alpha-tint(colors-base-black, 10%))
+  background: by-mode(alpha-tint(colors-base-white, 2%), alpha-tint(colors-base-black, 2%))
+  flex: 0 0 auto
+  white-space: nowrap
+  overflow: hidden
+
+.ct-gutter-matrix-bar
+  display: flex
+  align-items: center
+  justify-content: space-between
+  gap: 0.45rem
+  padding: 0.4rem 0.65rem
+  border: 0.0625rem solid by-mode(alpha-tint(colors-base-white, 9%), alpha-tint(colors-base-black, 12%))
+  border-radius: 0.4rem
+  background: colors-ui-surface-base-panel
+  flex: 0 0 auto
+  overflow: hidden
+
+.ct-gutter-matrix-items
+  display: flex
+  align-items: center
+  gap: 0.55rem
+  flex-wrap: nowrap
+  overflow: hidden
+
+.ct-gutter-matrix-divider
+  width: 0.0625rem
+  height: 1rem
+  background: by-mode(alpha-tint(colors-base-white, 14%), alpha-tint(colors-base-black, 15%))
+  flex: 0 0 auto
+
+.ct-gutter-legend-chip
+  display: inline-flex
+  align-items: center
+  gap: 0.26rem
+  font-size: 0.67rem
+  color: colors-ui-text-primary-body-subtle
+  white-space: nowrap
+
+  .ct-gutter-legend-icon
+    width: 1.25rem
+    height: 1.25rem
+    border-radius: 0.1875rem
+    background: editor-theme-execution-line
+    display: inline-flex
+    align-items: center
+    justify-content: center
+    flex: 0 0 auto
+
+.ct-shared-editor .ct-find-part button
+  editor-icon-button()

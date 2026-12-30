@@ -38,8 +38,8 @@ resolution and would be wrong in exactly the cases that matter.  The runner
 (``css-token-resolution.sh``) compiles each shipped entry point with the same
 ``stylus`` the build uses and hands the emitted CSS to this script.
 
-The list of stylesheets is READ FROM ``src/frontend/styles/Tupfile`` rather
-than copied here, so a theme added to the build is covered the day it is
+The list of stylesheets is READ FROM ``StylusCssEntryPoints`` in ``repro.nim``
+rather than copied here, so a theme added to the build is covered the day it is
 added and cannot drift out of this guard's sight.
 
 THE RULE (token arm — enforcing)
@@ -82,12 +82,19 @@ ceilings file is gone and there is nothing left to tolerate.  When a palette
 loses a variable ``codetracer.styl`` reads, define it in BOTH palettes; do not
 bring the ceilings back.
 
+The same arm catches a variable written inside ``calc(…)``: Stylus does not
+substitute there, so ``calc(PANEL_INSET + 2.375rem)`` reaches the output as
+``calc((PANEL_INSET + 2.375rem))`` although ``PANEL_INSET`` is defined, and
+the browser drops the declaration.  The repair is to format the value with
+``%`` (``"calc(%s + %s)" % (A B)``), which Stylus does substitute.
+
 INSTRUMENT CHECKS
 -----------------
 A guard that scans an empty file passes.  ``default_white_theme.styl`` is a
-palette-only entry point that the Tupfile nonetheless ships as a stylesheet,
-and it compiles to ZERO BYTES today — so this is not hypothetical, it is the
-state of the tree.  Two checks stop that reading as a pass:
+palette-only entry point that the retired tup build shipped as a stylesheet,
+and it compiles to ZERO BYTES — so this is not hypothetical.  The reprobuild
+recipe does not ship it, which is why ``PALETTE_ONLY`` is empty today, but a
+palette added to the list would read as a pass without these two checks:
 
   * every shipped stylesheet must emit at least one declaration, unless it is
     listed in ``PALETTE_ONLY`` below with a reason;
@@ -139,17 +146,20 @@ import sys
 from collections import Counter
 from typing import Dict, Iterable, List, NamedTuple, Set, Tuple
 
-# Entry points the Tupfile ships that compile to nothing because they hold
+# Entry points the build ships that compile to nothing because they hold
 # variables and no rules.  An entry here must say why, and is itself checked:
 # if the named stylesheet ever emits declarations, this guard fails until the
 # entry is removed.
+# The build ships no palette-only entry point (the retired tup build shipped
+# default_white_theme.css, which compiled to zero bytes and which nothing
+# read). The one entry is a stylesheet kept empty on purpose. An entry here
+# needs the reason it emits nothing.
 PALETTE_ONLY: Dict[str, str] = {
-    "default_white_theme.css": (
-        "default_white_theme.styl is a palette: it assigns variables and "
-        "declares no rules, so it compiles to zero bytes. The Tupfile ships "
-        "it as a stylesheet anyway. The rules for the light build come from "
-        "default_white_theme_electron.styl, which imports this palette and "
-        "then codetracer.styl."
+    "loader.css": (
+        "Empty on purpose (D-100, docs/UI-Design-Decisions.md): its unused "
+        "Newton's-cradle loader was deleted, but the file is still built on "
+        "its own, linked first by src/frontend/index.html, and is the probe "
+        "file the hot-reload test (hmr_views_and_styles.spec.ts) writes into."
     ),
 }
 
@@ -166,7 +176,8 @@ LEGACY_RE = re.compile(r"(?<![\w\-])([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)(?![\w\-])")
 DECL_RE = re.compile(r"^(-{0,2}[a-zA-Z][-a-zA-Z0-9]*)\s*:\s*(.+?);?$")
 
 VAR_DEF_RE = re.compile(r"^\s*([a-zA-Z][\w-]*)\s*=")
-TUP_SHIP_RE = re.compile(r"^:\s*(\S+\.styl)\s*\|>\s*!stylus\s*\|>\s*(\S+\.css)\s*$")
+ENTRY_POINTS_RE = re.compile(r"StylusCssEntryPoints\s*=\s*@\[(.*?)\]", re.S)
+ENTRY_NAME_RE = re.compile(r'^\s*"([A-Za-z0-9_\-]+)"\s*,?\s*$')
 
 
 class Finding(NamedTuple):
@@ -176,18 +187,26 @@ class Finding(NamedTuple):
     identifier: str
 
 
-def read_shipped_stylesheets(tupfile: str) -> List[Tuple[str, str]]:
-    """The (source, output) pairs the build compiles with !stylus.
+def read_shipped_stylesheets(recipe: str) -> List[Tuple[str, str]]:
+    """The (source, output) pairs the build compiles with Stylus.
 
-    Read rather than hardcoded: a theme added to the build is covered the day
-    it is added.
+    Read from ``StylusCssEntryPoints`` in ``repro.nim``, the list the build's
+    ``ctStylus`` actions are made from, rather than hardcoded: a theme added to
+    the build is covered the day it is added. Comment lines inside the list are
+    skipped; an entry is ``"<name>"``, compiled from ``<name>.styl`` to
+    ``<name>.css``.
     """
+    with open(recipe, encoding="utf-8") as handle:
+        # Comments inside the list may hold brackets and quotes of their own.
+        text = re.sub(r"#[^\n]*", "", handle.read())
+    match = ENTRY_POINTS_RE.search(text)
+    if not match:
+        return []
     pairs: List[Tuple[str, str]] = []
-    with open(tupfile, encoding="utf-8") as handle:
-        for raw in handle:
-            match = TUP_SHIP_RE.match(raw.strip())
-            if match:
-                pairs.append((match.group(1), match.group(2)))
+    for raw in match.group(1).split("\n"):
+        name = ENTRY_NAME_RE.match(raw)
+        if name:
+            pairs.append((name.group(1) + ".styl", name.group(1) + ".css"))
     return pairs
 
 
@@ -250,20 +269,25 @@ def declarations(text: str) -> Iterable[Tuple[int, str, str]]:
 
 def scan(
     stylesheet: str, text: str, names: Set[str], namespaces: Set[str]
-) -> Tuple[List[Finding], List[Finding], int]:
+) -> Tuple[List[Finding], List[Finding], List[Finding], int]:
     token_findings: List[Finding] = []
     legacy_findings: List[Finding] = []
+    unscoped_findings: List[Finding] = []
     count = 0
     for lineno, prop, value in declarations(text):
         count += 1
         for ident in IDENT_RE.findall(value):
             if ident in names:
+                # Defined somewhere in the tree, and still in the output by
+                # name: Stylus substitutes every variable in scope, so this
+                # bundle never imported the file that defines it.
+                unscoped_findings.append(Finding(stylesheet, lineno, prop, ident))
                 continue
             if ident.count("-") >= 2 and "-".join(ident.split("-")[:2]) in namespaces:
                 token_findings.append(Finding(stylesheet, lineno, prop, ident))
         for ident in LEGACY_RE.findall(value):
             legacy_findings.append(Finding(stylesheet, lineno, prop, ident))
-    return token_findings, legacy_findings, count
+    return token_findings, legacy_findings, unscoped_findings, count
 
 
 def main() -> int:
@@ -272,26 +296,40 @@ def main() -> int:
     parser.add_argument(
         "--css-dir",
         required=True,
-        help="directory holding the COMPILED stylesheets, one per Tupfile output",
+        help="directory holding the COMPILED stylesheets, one per shipped entry point",
     )
     parser.add_argument("--json", default=None)
+    parser.add_argument(
+        "--print-shipped",
+        action="store_true",
+        help="print the '<source> <output>' pairs the build ships, one per line, and exit",
+    )
     args = parser.parse_args()
 
     styles_dir = os.path.join(args.repo_root, "src", "frontend", "styles")
     generated_dir = os.path.join(styles_dir, "generated")
-    tupfile = os.path.join(styles_dir, "Tupfile")
+    recipe = os.path.join(args.repo_root, "repro.nim")
+
+    if args.print_shipped:
+        # The runner compiles exactly this list before it calls this script
+        # again, so the two cannot disagree about what is shipped. An empty
+        # list prints nothing and exits 0; the runner's own check then reports
+        # it, as the full run does.
+        for source, output in read_shipped_stylesheets(recipe):
+            print(f"{source} {output}")
+        return 0
 
     names, namespaces = read_defined_variables(styles_dir)
     generated_names, _ = read_defined_variables(generated_dir)
-    shipped = read_shipped_stylesheets(tupfile)
+    shipped = read_shipped_stylesheets(recipe)
 
     failures: List[str] = []
 
     if not shipped:
         failures.append(
-            f"{tupfile}: no !stylus outputs found. The guard reads its file "
-            "list from the build; if the Tupfile's rule syntax changed, this "
-            "guard has been scanning nothing."
+            f"{recipe}: no StylusCssEntryPoints found. The guard reads its "
+            "file list from the build; if the recipe's list changed shape, "
+            "this guard has been scanning nothing."
         )
 
     # ---- instrument check: the token set must be theme-independent ---------
@@ -306,6 +344,7 @@ def main() -> int:
 
     all_token: List[Finding] = []
     all_legacy: List[Finding] = []
+    all_unscoped: List[Finding] = []
     decl_counts: Dict[str, int] = {}
     legacy_counts: Dict[str, int] = {}
 
@@ -313,18 +352,20 @@ def main() -> int:
         path = os.path.join(args.css_dir, output)
         if not os.path.exists(path):
             failures.append(
-                f"{output}: the Tupfile ships this stylesheet and it was not "
+                f"{output}: the build ships this stylesheet and it was not "
                 f"compiled into {args.css_dir}. The guard cannot report on a "
                 "file it never read."
             )
             continue
         with open(path, encoding="utf-8") as handle:
             text = handle.read()
-        token_findings, legacy_findings, count = scan(output, text, names, namespaces)
+        token_findings, legacy_findings, unscoped_findings, count = scan(
+            output, text, names, namespaces)
         decl_counts[output] = count
         legacy_counts[output] = len(legacy_findings)
         all_token.extend(token_findings)
         all_legacy.extend(legacy_findings)
+        all_unscoped.extend(unscoped_findings)
 
         # ---- instrument check: an empty stylesheet is not a pass -----------
         if count == 0 and output not in PALETTE_ONLY:
@@ -355,6 +396,27 @@ def main() -> int:
             "it.\n" + "\n".join(lines) + "\n  distinct: " + ", ".join(distinct)
         )
 
+    # ---- scope arm: enforcing --------------------------------------------
+    # A name the tree defines, emitted verbatim: the bundle reads a variable
+    # whose file it never imports, and was relying on another component having
+    # imported it first. editor_pane.styl imports a subset of codetracer.styl's
+    # components, and text_editor.styl's execution band compiled to
+    # `background-color: editor-theme-execution-line` there for that reason.
+    if all_unscoped:
+        lines = [
+            f"  {f.stylesheet}:{f.line}  {f.prop}: {f.identifier}" for f in all_unscoped
+        ]
+        distinct = sorted({f.identifier for f in all_unscoped})
+        failures.append(
+            f"{len(all_unscoped)} declaration(s) name a style variable that is "
+            f"defined but not in scope, across {len(distinct)} distinct "
+            "identifier(s). Stylus emitted each verbatim because no file the "
+            "bundle imports before the use defines it. Import what defines it "
+            "in the component that uses it (`@import \"../generated/index\"`, "
+            "`@import \"widget_constants\"`), not in the entry point.\n"
+            + "\n".join(lines) + "\n  distinct: " + ", ".join(distinct)
+        )
+
     # ---- token arm: the count is one number, not one per theme ------------
     per_theme = Counter(f.stylesheet for f in all_token)
     scanned = [out for out in decl_counts if decl_counts[out] > 0]
@@ -374,7 +436,10 @@ def main() -> int:
             f"{len(distinct)} distinct identifier(s). A palette is missing a "
             "variable codetracer.styl reads: define it in BOTH "
             "default_dark_theme.styl and default_white_theme.styl, or delete "
-            "the rule if no view emits its selector.\n"
+            "the rule if no view emits its selector. A variable that IS "
+            "defined still leaks when it is written inside calc(…), which "
+            "Stylus does not substitute: format that value with % instead, "
+            "'\"calc(%s + %s)\" % (A B)', as auto_hide.styl does.\n"
             + "\n".join(lines)
             + "\n  distinct: "
             + ", ".join(distinct)

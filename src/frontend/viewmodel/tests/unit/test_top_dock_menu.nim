@@ -2,7 +2,8 @@
 ## GoldenLayout's split semantics. These are the actual menu models consumed
 ## by the TUI and GPUI, with no mocks or copied menu implementation.
 import std/unittest
-import headless_app/[layout_model, pane_clicks]
+import headless_app/[pane_clicks, codetracer_panes]
+import ct_docking_layout/[layout_model]
 
 suite "native top docking remains reachable from context menus":
   test "a placed pane offers Pin to Top":

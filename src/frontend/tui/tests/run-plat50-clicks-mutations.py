@@ -116,7 +116,7 @@ RUNTIME = "src/frontend/tui/app/runtime.nim"
 TUISESSION = "src/frontend/tui/host/tui_session.nim"
 HSESSION = "src/frontend/viewmodel/headless_session.nim"
 STORE = "src/frontend/viewmodel/store/replay_data_store.nim"
-NATIVEHOST = "src/frontend/tui/host/native_host.nim"
+NATIVEHOST = "src/frontend/host/native_host.nim"
 PANEVIEWS = "src/frontend/view_vocabulary/pane_views.nim"
 MOUSE = "src/frontend/tui/app/input/mouse.nim"
 BINDING = "src/frontend/tui/app/layout/binding.nim"
@@ -137,7 +137,10 @@ WINCLICKS = "src/frontend/gpui/window_clicks.nim"
 GPUIMAIN = "src/frontend/gpui/main.nim"
 GPUILEAVES = "src/frontend/gpui/app/leaves.nim"
 DESKEDITOR = "src/frontend/ui/editor.nim"
-DESKEVLOGVIEW = "src/frontend/viewmodel/views/isonim_event_log_view.nim"
+# The desktop's pane presses: since `702190afba` the procedures the pointer
+# keymap runs on a DOM front-end. They replace the Event Log view's own
+# header handler, which DL1 used to mutate in `isonim_event_log_view.nim`.
+PANEPRESSES = "src/frontend/viewmodel/input/pane_presses.nim"
 EVENTLOGVM = "src/frontend/viewmodel/viewmodels/event_log_vm.nim"
 CALLTRACEVM = "src/frontend/viewmodel/viewmodels/calltrace_vm.nim"
 VCSDETAILS = "src/frontend/viewmodel/host/native_vcs_details.nim"
@@ -151,7 +154,7 @@ DAPHANDLER = "src/db-backend/src/dap_handler.rs"
 # the origin wait from `tui_session` / GPUI's main into the host both share
 # (`session_driver`).
 SDKBP = "src/frontend/viewmodel/sdk/breakpoints.nim"
-SESSDRIVER = "src/frontend/tui/host/session_driver.nim"
+SESSDRIVER = "src/frontend/host/session_driver.nim"
 # ADDED 2026-10-24: GPUI's Edit mode draws the opened folder's Files tree and
 # its menu acts on the disk; the name field's keys are read beside the model.
 FILETREEMENU = "src/frontend/headless_app/file_tree_menu.nim"
@@ -196,9 +199,9 @@ SUBJECTS = [PANECLICKS, RUNTIME, TUISESSION, HSESSION, STORE, NATIVEHOST,
             MOUSE, BINDING, SHELL, ROLES, TOPBAR, CTXMENU,
             FILETREE, POINTLIST, GLYPHS, CLI, TUIAPP, TUIMAIN, CHROME,
             WINTOP, WINCLICKS, GPUIMAIN, GPUILEAVES, DESKEDITOR, GRENDERER,
-            DESKEVLOGVIEW, EVENTLOGVM, CALLTRACEVM, VCSDETAILS, VCSSOURCE,
+            EVENTLOGVM, CALLTRACEVM, VCSDETAILS, VCSSOURCE,
             EVENTLOGVIEW, SCRATCHPANE, EVENTDB, DAPHANDLER, SHIMAPP, SHIMCLIP,
-            SDKBP, SESSDRIVER, FILETREEMENU]
+            SDKBP, SESSDRIVER, FILETREEMENU, PANEPRESSES]
 SUITES = [VMU, COLVM, REF, T1, PTYK, PTYC, GPLAN, G69, GEDIT, VFILES, IGT,
           ENGT, SHIMT, CLIPT, DESKTOP_GATE]
 
@@ -256,12 +259,13 @@ RESULT_LINE = re.compile(r"^\s*(?:\x1b\[[0-9;]*m)*\[(OK|FAILED)\]\s*"
 V_TAB = "a tab's menu, and a docked pane's label's"
 V_PLAIN = "the editor's menu on a plain line: every entry enabled"
 V_BPLINE = "the editor's menu on a breakpoint's line"
-V_CALL = "a call's menu: its children"
+V_CALL = "a call's menu: the spec's entries, the ones that apply"
 V_VALUES = "an argument's, a variable's and an inline value's menus"
 V_ROWS = "the rows this milestone implements, by front-end"
 V_WORD = "the word a column is in, or ends; none on a separator"
 V_RUST = "Rust widens over `::` and refuses an ambiguous path"
 V_HEADER = "a header click orders by its column; again reverses it"
+V_PIXEL = "a Pixel History entry's menu: Show value origin (K76)"
 COL_STOP = "it stops at the column; it replaces the line's; edits keep it"
 COL_OFF = "a disabled column breakpoint does not stop the replay"
 V_MOVE = "it opens on the first enabled entry; Up and Down skip disabled ones"
@@ -290,14 +294,15 @@ K_TEXTMENU = ("a right click in the text: the desktop's menu, and Run to "
               "Cursor runs there")
 K_BPMENU = "the menu on a breakpoint's line: disable, delete, and delete them all"
 K_EVENT = "a click on an event goes to it; a right click shows its whole content"
-K_CALL = ("right-click a call: Collapse Call Children, and choosing it "
-          "collapses")
+K_CALL = ("right-click a call: the spec's entries, and Collapse collapses "
+          "it")
 K_TAB = "right-click a tab: pin, close, maximise; Close removes it"
 K_VALUE = ("a click on a value expands it; a right click offers history and "
            "origin")
 K_WHERE = ("after a click moves the debugger the status line says where it "
            "landed")
-K_COLUMN = "Alt+click anchors a breakpoint at the column; the replay honours it"
+# RENAMED 2026-11-09 with the test (`ffec0f79a`: Shift+F9 replaced Alt+click).
+K_COLUMN = "Shift+F9 at the caret anchors a breakpoint at the column; the replay honours it"
 K_CALLJUMP = "Ctrl+Alt+click on a call goes into it; the menu's call jumps too"
 K_COPY = "Copy puts the line on the clipboard (OSC 52)"
 K_TRACEPOINT = "Add tracepoint: the prompt, then the sweep's hits on that line"
@@ -320,7 +325,7 @@ G_EVENT = "an event row goes to the event; a right click shows its content"
 G_GUTTER = "the gutter sets a breakpoint; a right click disables it"
 G_CTRL = "Ctrl+click and a middle click go to the line"
 G_TEXTMENU = "the editor's menu is the desktop's, and Run to Cursor runs there"
-G_CALL = "a call's menu: Collapse Call Children collapses it"
+G_CALL = "a call's menu: the spec's entries, and Collapse collapses it"
 G_TAB = "a tab's menu: Close removes the tab"
 G_VALUE = "a value expands; a variable's menu"
 G_FILES = "a file opens in the editor; a folder collapses; a node's menu"
@@ -349,8 +354,9 @@ I_POINTER = ("a pointer event decodes its window position, and a wheel its "
              "delta")
 G_SCRATCH = "an argument pinned to the scratchpad; its close button removes it"
 G_ORDER = "an event-log header orders the log; again reverses it"
-G_COLUMN = ("Alt+click anchors a column breakpoint; Ctrl+Alt+click goes into "
-            "a call")
+# RENAMED 2026-11-09 with the test (`ffec0f79a`).
+G_COLUMN = ("Shift+F9 anchors a column breakpoint at the caret; Ctrl+Alt+click "
+            "goes into a call")
 G_FLOW = "an inline value's menu; Ctrl+click pins it"
 G_SWEEP = "the Variables list, a point, the footer's location, a dock label"
 G_VCS = "the VCS pane: a file's diff, a commit's files"
@@ -363,7 +369,7 @@ D_DESKTOP = "gate:" + DESKTOP_GATE
 CASE_SUITE = {
     V_TAB: VMU, V_PLAIN: VMU, V_BPLINE: VMU, V_CALL: VMU, V_VALUES: VMU,
     V_MOVE: VMU, V_CHOOSE: VMU, V_ROWS: VMU, V_WORD: VMU, V_RUST: VMU,
-    V_HEADER: VMU, COL_STOP: COLVM, COL_OFF: COLVM,
+    V_HEADER: VMU, V_PIXEL: VMU, COL_STOP: COLVM, COL_OFF: COLVM,
     R_BAR: REF, R_STRIP: REF, R_MENU: REF, R_OMNI: REF,
     S_TABMENU: T1, S_ESC: T1, S_RESIZE: T1, S_PRESS: T1, S_LONE: T1, S_POINT: T1, S_ASCII: T1,
     S_FLAG: T1,
@@ -410,16 +416,20 @@ ARMS = [
         '      entry(DesktopTabMenuLabels[1], caPinBottom),\n      entry(DesktopTabMenuLabels[0], caPinLeft),\n',
         V_TAB, "the tab menu's pins out of the desktop's order"),
     Arm("PC2", PANECLICKS,
-        'entry("Run to Cursor", caRunToCursor, hint = "CTRL+F10"),',
+        'entry("Run to Cursor", caRunToCursor, hint = "Ctrl+F10"),',
         'entry("Run to Cursor", caRunToCursor),',
         V_PLAIN, "Run to Cursor loses the desktop's key hint"),
     Arm("PC3", PANECLICKS,
         'result.entries.add entry("Enable breakpoint", caEnableBreakpoint)',
         'result.entries.add entry("Disable breakpoint", caEnableBreakpoint)',
         V_BPLINE, "a disabled breakpoint's line offers Disable"),
-    Arm("PC4", PANECLICKS,
-        "            enabled = hasChildren,\n",
-        "            enabled = true,\n",
+    # PC4 RE-AIMED 2026-12-28: d7c373c91 (D-117) moved the call menu to
+    # calltrace_vm.callRowMenuOf, which leaves out an entry that does not
+    # apply instead of disabling it; the defect still offers Expand on a call
+    # with no children.
+    Arm("PC4", CALLTRACEVM,
+        "  if line.hasChildren:\n    result.add entry(cmExpandAllChildren)\n",
+        "  if true:\n    result.add entry(cmExpandAllChildren)\n",
         V_CALL, "a call with no children offers to expand them"),
     Arm("PC5", PANECLICKS,
         '      entry("Toggle value history", caToggleValueHistory),\n',
@@ -447,37 +457,51 @@ ARMS = [
         "  let i = screen.top + (row - screen.area.row - 1)\n",
         "  let i = screen.top + (row - screen.area.row - 2)\n",
         K_FILES, "a Files click lands on the row above"),
+    # RT4 RE-AIMED 2026-11-09: `ffec0f79a` decides the gutter press in the
+    # shared pointer model (`pfToggleBreakpoint`); Debug mode's request is dropped.
     Arm("RT4", RUNTIME,
-        "    if event.button == mbLeft:\n      outcome.requestClick(PaneClickRequest(kind: pcToggleBreakpoint,\n                                            path: src.path, line: line))",
-        "    if event.button == mbOther:\n      outcome.requestClick(PaneClickRequest(kind: pcToggleBreakpoint,\n                                            path: src.path, line: line))",
+        "    else:\n      outcome.requestClick(PaneClickRequest(kind: pcToggleBreakpoint,\n                                            path: path, line: line))\n",
+        "    else:\n      discard (path, line)\n",
         K_GUTTER, "a gutter click sets no breakpoint"),
+    # RT5 RE-AIMED 2026-11-09: `ffec0f79a` moved the code; same defect.
     Arm("RT5", RUNTIME,
-        "          enabled: mark == gmBreakpointDisabled))",
-        "          enabled: mark == gmBreakpoint))",
+        "        kind: pcSetBreakpointEnabled, path: path, line: line,\n        enabled: mark == gmBreakpointDisabled))\n",
+        "        kind: pcSetBreakpointEnabled, path: path, line: line,\n        enabled: mark == gmBreakpoint))\n",
         K_GUTTER, "the gutter right-click enables an enabled breakpoint"),
+    # RT6 RE-AIMED 2026-11-09: `ffec0f79a`: Ctrl+click and a middle click are
+    # both `pfLineJump`; the Ctrl one is refused, the middle one still goes.
     Arm("RT6", RUNTIME,
-        "    elif event.ctrl:\n      outcome.requestClick(PaneClickRequest(kind: pcLineJump, path: src.path,",
-        "    elif false:\n      outcome.requestClick(PaneClickRequest(kind: pcLineJump, path: src.path,",
+        "  of pfLineJump:\n    if editing:\n      return false\n",
+        "  of pfLineJump:\n    if editing or event.ctrl:\n      return false\n",
         K_CTRL, "Ctrl+click on a line goes nowhere"),
     Arm("RT7", RUNTIME,
         "    of gmBreakpoint: lbEnabled\n",
         "    of gmBreakpoint: lbNone\n",
         K_BPMENU, "a breakpoint's line gets the plain line's menu"),
-    Arm("RT8", RUNTIME,
-        "rt.openContextMenu(callTraceContextMenu(hit.index, call.toggle != crtLeaf,",
-        "rt.openContextMenu(callTraceContextMenu(hit.index, call.toggle == crtLeaf,",
+    # RT8 RE-AIMED 2026-11-09: `e91f95ce8` moved the code; same defect.
+    # RE-AIMED 2026-12-25 (D-117): the drawn row's menu is built in
+    # `pane_clicks.callTraceContextMenu(row)`.
+    Arm("RT8", PANECLICKS,
+        "                      hasChildren: row.toggle != crtLeaf,\n",
+        "                      hasChildren: row.toggle == crtLeaf,\n",
         K_CALL, "a leaf call's menu offers expanding, a parent's does not"),
+    # RT9 RE-AIMED 2026-11-09: `e91f95ce8` runs the right press as the named
+    # operation `event-log.show-content`; it now jumps instead of showing.
     Arm("RT9", RUNTIME,
-        "  if event.button == mbRight:\n    rt.showContent(\"event #\"",
-        "  if false:\n    rt.showContent(\"event #\"",
+        '  onTarget("event-log.show-content"):\n    rt.showContent("event #"',
+        '  onTarget("event-log.show-content"):\n    outcome.requestClick(PaneClickRequest(kind: pcEventJump, index: c.target.index,\n                                          tick: c.target.tick, path: c.target.path,\n                                          line: c.target.line, text: c.target.text))\n    if false: rt.showContent("event #"',
         K_EVENT, "a right-click on an event jumps instead of showing it"),
+    # RT11 RE-AIMED 2026-11-09: `e91f95ce8` moved the code; same defect.
     Arm("RT11", RUNTIME,
-        "      discard rt.app.variables.toggleNode(path)\n",
-        "      discard path\n",
+        '  onTarget("variables.toggle-expand"):\n    discard rt.app.variables.toggleNode(c.target.path)\n',
+        '  onTarget("variables.toggle-expand"):\n    discard c.target.path\n',
         K_VALUE, "a value click expands nothing"),
+    # RT12, RT32, RT34 RE-AIMED 2026-11-13: `106bc7e3e0` moved a press on a
+    # pane's element into the pointer keymap's operations (`onTarget`); same
+    # defects, in the code that now carries them.
     Arm("RT12", RUNTIME,
-        "    rt.app.points.selected = i\n",
-        "    rt.app.points.selected = i - 1\n",
+        "    rt.app.points.selected = int(c.target.index)\n",
+        "    rt.app.points.selected = int(c.target.index) - 1\n",
         S_POINT, "the point above the click is selected"),
     Arm("RT13", RUNTIME,
         "  of caClosePane: rt.layout(cmdRemovePane(target.pane))\n",
@@ -499,13 +523,17 @@ ARMS = [
         "        if index >= 0 and event.button == mbLeft:\n",
         "        if index >= 0 and event.button == mbRight:\n",
         K_TAB, "a menu entry is chosen only by the right button"),
+    # RT18 RE-AIMED 2026-11-09: `e91f95ce8` binds Esc (and Enter, q) to
+    # `content-view.close` in `overlay_rows`; the close keeps the overlay open,
+    # so this defect is wider than Esc alone.
     Arm("RT18", RUNTIME,
-        '    of "Escape", "Esc", "Enter", "q":\n      rt.app.content = ContentOverlay()\n',
-        '    of "Enter", "q":\n      rt.app.content = ContentOverlay()\n',
+        '  contentView.bindOp("content-view.close", act do:\n    rt.app.content = ContentOverlay())\n',
+        '  contentView.bindOp("content-view.close", act do:\n    discard)\n',
         S_ESC, "Esc leaves the event's content open"),
+    # RT19 RE-AIMED 2026-11-09: `e91f95ce8` moved the code; same defect.
     Arm("RT19", RUNTIME,
-        '    of "context-menu.focus-next": rt.app.contextMenu.move(1)\n',
-        '    of "context-menu.focus-next": rt.app.contextMenu.move(-1)\n',
+        '  menu.bindOp("context-menu.focus-next", act(rt.app.contextMenu.move(1)))\n',
+        '  menu.bindOp("context-menu.focus-next", act(rt.app.contextMenu.move(-1)))\n',
         S_TABMENU, "Down in a context menu moves up"),
     Arm("RT20", RUNTIME,
         "  if acted.status == lasNoGesture and not inGesture and\n     rt.routePaneClick(geometry, event, outcome):\n",
@@ -617,24 +645,27 @@ ARMS = [
         G_TEXTMENU, "GPUI reads the right button as the left"),
     # GW2 RETIRED 2026-10-17 — see the module docstring.
     Arm("GW3", WINCLICKS,
-        "                       gcpCode else: gcpGutter),\n",
-        "                       gcpGutter else: gcpCode),\n",
+        '                     gcpCode else: gcpGutter),\n',
+        '                     gcpGutter else: gcpCode),\n',
         G_GUTTER, "GPUI's gutter and code column swapped"),
     Arm("GW4", WINCLICKS,
         "    if rr.contains(x, y):\n      return (true, i)\n",
         "    if rr.contains(x, y):\n      return (true, min(i + 1, s.menu.entries.len - 1))\n",
         G_TEXTMENU, "GPUI's menu hit is one entry low"),
+    # GM1 RE-AIMED 2026-11-09: `e91f95ce8` moved the code; same defect.
     Arm("GM1", GPUIMAIN,
-        "    if c.button == gbRight:\n      showContent(r, \"event #\"",
-        "    if false:\n      showContent(r, \"event #\"",
+        '    showContent(r, "event #" & $row.eventIndex & " at tick " & $row.rrTicks,\n                row.value)\n',
+        "    discard row\n",
         G_EVENT, "GPUI's event right-click shows nothing"),
     Arm("GM2", GPUIMAIN,
         "                                              mark == emBreakpointDisabled)\n",
         "                                              mark == emBreakpoint)\n",
         G_GUTTER, "GPUI's gutter right-click enables an enabled breakpoint"),
+    # GM3 RE-AIMED 2026-11-09: `ffec0f79a`: Ctrl+click and a middle click are
+    # both `pfLineJump`; the Ctrl one goes nowhere, the middle one still goes.
     Arm("GM3", GPUIMAIN,
-        "    elif c.button == gbMiddle or (c.button == gbLeft and c.ctrl):\n",
-        "    elif c.button == gbMiddle:\n",
+        '    of pfLineJump:\n      try:\n        gSession.sourceLineJump(path, c.line, "smart")\n',
+        '    of pfLineJump:\n      if c.ctrl: return\n      try:\n        gSession.sourceLineJump(path, c.line, "smart")\n',
         G_CTRL, "GPUI's Ctrl+click goes nowhere"),
     Arm("GM4", GPUIMAIN,
         '         of caRunToCursor: "forward"\n',
@@ -645,16 +676,17 @@ ARMS = [
     # GRADED: `test_plat50_gpui_plan.nim` is red unmutated at `e353dcb7b`
     # (GPUI's call trace draws only its toplevel row; codetracer-pm `issues/`).
     Arm("GM5", SESSDRIVER,
-        '  let command = if collapse: "ct/collapse-calls" else: "ct/expand-calls"\n',
-        '  let command = if collapse: "ct/expand-calls" else: "ct/collapse-calls"\n',
-        G_CALL, "GPUI's Collapse Call Children sends expand"),
+        '  let command = if show: "ct/expand-calls" else: "ct/collapse-calls"\n',
+        '  let command = if show: "ct/collapse-calls" else: "ct/expand-calls"\n',
+        G_CALL, "GPUI's Collapse sends expand"),
     Arm("GM6", GPUIMAIN,
         "  of caClosePane:\n    applyGestureCommand(r, cmdRemovePane(target.pane))\n",
         "  of caClosePane:\n    discard target\n",
         G_TAB, "GPUI's tab menu Close closes nothing"),
+    # GM8 RE-AIMED 2026-11-09: `e91f95ce8` moved the code; same defect.
     Arm("GM8", GPUIMAIN,
-        "      session.stateVM.toggleExpand(c.key)\n",
-        "      discard c.key\n",
+        "    gSession.session.stateVM.toggleExpand(c.target.path)\n",
+        "    discard c.target.path\n",
         G_VALUE, "GPUI's value press expands nothing"),
     # RE-AIMED 2026-10-24 (K19): a file press, and the menu's Edit, open
     # through `openTreeFile`.
@@ -664,9 +696,10 @@ ARMS = [
         G_FILES, "GPUI's file press opens nothing"),
     # K19, 2026-10-24: a Files node opens the Files pane's menu (Filesystem-
     # Pane.md § "Context menu"), from the shared Files model.
+    # GF1 RE-AIMED 2026-11-09: `e91f95ce8` moved the code; same defect.
     Arm("GF1", GPUIMAIN,
-        "    if c.button == gbRight:\n      openContextMenuAt(r, vm.fileTreeContextMenuOf(e.path), c.x, c.y)\n      return\n",
-        "    if c.button == gbRight:\n      return\n",
+        "                      menu = vm.fileTreeContextMenuOf(e.path), x = c.x, y = c.y)\n",
+        "                      menu = ContextMenuModel(), x = c.x, y = c.y)\n",
         G_FILES, "GPUI's Files node opens no menu again"),
     Arm("GF2", GPUIMAIN,
         "      else:\n        openTreeFile(r, target.path)\n      return\n",
@@ -690,8 +723,8 @@ ARMS = [
         "      discard folder\n",
         E_TREE, "GPUI's Edit mode Files leaf gets no model (the issue's state)"),
     Arm("GE2", GPUIMAIN,
-        "    elif not openArm.isNil:\n      discard openEditFile(e.path)\n",
-        "    elif not openArm.isNil:\n      discard e.path\n",
+        "    elif not openArm.isNil:\n      if openEditFile(e.path):\n",
+        "    elif not openArm.isNil:\n      if e.path.len < 0:\n",
         E_OPEN, "a file press in an Edit window opens nothing"),
     Arm("GE3", GPUIMAIN,
         "  if not gEditArms.hasKey(shown):\n    gEditArms[shown] = openArm\n",
@@ -706,8 +739,8 @@ ARMS = [
         "  if res.error.len == 0 and not vm.isNil:\n    discard vm\n",
         E_CREATE, "the pane does not follow the disk after an operation"),
     Arm("GE6", GPUIMAIN,
-        "    discard openEditFile(res.path)\n",
-        "    discard res.path\n",
+        "    if openEditFile(res.path):\n",
+        "    if res.path.len < 0:\n",
         E_CREATE, "a created file is not opened in the editor"),
     Arm("GE7", GPUIMAIN,
         "  if filesFieldKey(key, mods):\n    return true\n",
@@ -727,15 +760,16 @@ ARMS = [
         "  attachEditFiles(leafSet, tab.folder)   # K19: the folder's Files tree\n",
         "  discard tab.folder\n",
         E_TAB, "a folder tab's Files leaf gets no model"),
+    # GE11 RE-AIMED 2026-11-09: `f9b44c8e7` grew the Edit window's exemption
+    # (Verification, Constraints); the Files entries leave it, so an Edit
+    # window refuses them.
     Arm("GE11", GPUIMAIN,
-        "     action notin {caFileCreate, caFileRename, caFileDelete, caFileEdit,\n"
-        "                   caAgentAttachUpload, caAgentAttachFilesFolders,\n"
-        "                   caAgentAttachEditorSelection, caAgentAttachRecording}:\n",
-        "     true:\n",
+        "     action notin {caFileCreate, caFileRename, caFileDelete, caFileEdit,\n                   caAgentAttachUpload,",
+        "     action notin {\n                   caAgentAttachUpload,",
         E_CREATE, "an Edit window runs no Files entry (no session)"),
     Arm("GE12", GPUIMAIN,
-        "  if gCtxMenu.open and key.toLowerAscii in [\"escape\", \"esc\"]:\n",
-        "  if false:\n",
+        "  editDismissalRoutes(key, mods, \"context-menu.close\")\n",
+        "  false\n",
         E_MENU, "Esc does not close an Edit window's menu"),
     Arm("GL3", GPUILEAVES,
         "      result.add (ftlField, i, row.depth + 1)\n",
@@ -746,8 +780,8 @@ ARMS = [
         "      discard i\n",
         E_DELETE, "Delete's question is not drawn"),
     Arm("GL5", GPUILEAVES,
-        "    if edit.kind == fneRename and row.node.path.len > 0 and\n",
-        "    if false and edit.kind == fneRename and row.node.path.len > 0 and\n",
+        "    let renaming = edit.kind == fneRename and row.node.path.len > 0 and\n",
+        "    let renaming = false and edit.kind == fneRename and row.node.path.len > 0 and\n",
         E_RENAME, "Rename's field is not drawn in place of the label"),
     Arm("FM1", FILETREEMENU,
         "    of \"Enter\":\n      discard vm.confirmDelete()\n",
@@ -766,6 +800,11 @@ ARMS = [
         "  of \"Esc\":\n    ffsCancelled\n",
         U_RENAME, "Escape leaves the name field open"),
     # --- 1. the sweep's other rows: the shared models ------------------------
+    Arm("PC15", PANECLICKS,
+        '    entries: @[entry("Show value origin", caPixelShowValueOrigin)])\n',
+        '    entries: @[entry("Show value origin", caShowValueOrigin)])\n',
+        V_PIXEL, "a Pixel History entry's Show value origin runs the "
+                 "Variables pane's action, on no variable"),
     Arm("PC8", PANECLICKS,
         "  result.entries.add entry(UnpinLabel, caUnpin)\n",
         "  discard\n",
@@ -798,9 +837,12 @@ ARMS = [
     # ViewModel (`1c18341dd`); the DataTables header handler DL1 mutated is
     # gone, and the desktop's header click is the view's `onHeaderClick`.
     # The shared reversal rule itself is EV1's.
-    Arm("DL1", DESKEVLOGVIEW,
-        "  result = proc() = vm.sortBy(vm.order().clickedHeader(col))\n",
-        "  result = proc() = vm.sortBy(EventLogOrder(column: col, ascending: true))\n",
+    # DL1 RE-AIMED 2026-11-14: `702190afba` moved the header's click out of
+    # the view into the pointer keymap's `event-log.sort` procedure
+    # (`input/pane_presses`); same defect.
+    Arm("DL1", PANEPRESSES,
+        "    vm.sortBy(vm.order().clickedHeader(column))\n",
+        "    vm.sortBy(EventLogOrder(column: column, ascending: true))\n",
         D_DESKTOP, "the desktop's second header click does not reverse the order"),
     Arm("HS5", SDKBP,
         "  result.add BreakpointSpec(line: line, column: max(0, column),\n",
@@ -841,13 +883,19 @@ ARMS = [
         "  discard vm\n",
         K_SCRATCH, "nothing reaches the scratchpad"),
     # --- 1. the sweep's other rows: the terminal ------------------------------
+    # RT21 RE-AIMED 2026-11-09: `ffec0f79a` removed Alt+click's column
+    # breakpoint; Shift+F9 at the caret sets it (`toggleInlineAt`). Same defect:
+    # the column breakpoint is anchored at column 1.
     Arm("RT21", RUNTIME,
-        "        column: max(1, min(target.column, width))))\n",
-        "        column: 1))\n",
+        "                                          column: max(1, column),\n",
+        "                                          column: 1,\n",
         K_COLUMN, "Alt+click anchors at the line's first column"),
+    # RT22 RE-AIMED 2026-11-09: `ffec0f79a`: Ctrl+Alt+click is `pfCallJump`
+    # in the shared pointer model (Alt+click now adds a cursor); refused here,
+    # it goes into no call. The menu's call jumps are untouched.
     Arm("RT22", RUNTIME,
-        "    if event.ctrl and event.alt:\n      # K15",
-        "    if false:\n      # K15",
+        "  of pfCallJump:\n    if editing:\n      return false\n",
+        "  of pfCallJump:\n    if editing or (event.ctrl and event.alt):\n      return false\n",
         K_CALLJUMP, "Ctrl+Alt+click is read as Alt+click"),
     Arm("RT23", RUNTIME,
         '    rt.copyToClipboard(target.text & "\\n", "line " & $target.line)\n',
@@ -861,9 +909,10 @@ ARMS = [
         "    if hit.row < 0 or not hit.close:\n",
         "    if hit.row < 0 or hit.close:\n",
         K_SCRATCH, "the close button does nothing, the value's text removes it"),
+    # RT26 RE-AIMED 2026-11-09: `e91f95ce8` moved the code; same defect.
     Arm("RT26", RUNTIME,
-        "    if onHeader and event.button == mbLeft:\n",
-        "    if false:\n",
+        "    if onHeader:\n      return rt.runPointer(event, paneEventLog, ekHeader,\n",
+        "    if false:\n      return rt.runPointer(event, paneEventLog, ekHeader,\n",
         K_ORDER, "a header click is ignored"),
     Arm("RT27", RUNTIME,
         "  if event.row == rt.height - 1 and event.button == mbLeft:\n",
@@ -882,8 +931,8 @@ ARMS = [
         "    let added = b.dispatch(cmdActivateTab(pane))\n",
         K_POINTS, "the View menu cannot open a pane the arrangement lacks"),
     Arm("RT32", RUNTIME,
-        "      outcome.requestClick(PaneClickRequest(kind: pcVcsCommit,\n                                            index: t.index))\n",
-        "      outcome.requestClick(PaneClickRequest(kind: pcVcsCommit,\n                                            index: t.index + 1))\n",
+        "    outcome.requestClick(PaneClickRequest(kind: pcVcsCommit,\n                                          index: int(c.target.index)))\n",
+        "    outcome.requestClick(PaneClickRequest(kind: pcVcsCommit,\n                                          index: int(c.target.index) + 1))\n",
         K_VCS, "a commit click opens the commit below it"),
     Arm("RT33", RUNTIME,
         "      outcome.awaitsOrigin = true\n    else:\n      outcome.awaitsMove = true\n",
@@ -898,8 +947,8 @@ ARMS = [
         "      outcome.originRetry = line\n",
         K_VALUE, "`:origin` waits for a move again (the freeze)"),
     Arm("RT34", RUNTIME,
-        "        outcome.requestClick(PaneClickRequest(kind: pcScratchpadAdd,\n                                              values: @[(v.name, v.value)]))\n",
-        "        outcome.requestClick(PaneClickRequest(kind: pcScratchpadAdd,\n                                              values: @[]))\n",
+        "    outcome.requestClick(PaneClickRequest(kind: pcScratchpadAdd,\n                                          values: @[(c.target.expression,\n                                                     c.target.text)]))\n",
+        "    outcome.requestClick(PaneClickRequest(kind: pcScratchpadAdd,\n                                          values: @[]))\n",
         K_SCRATCH, "Ctrl+click on an inline value pins nothing"),
     Arm("RT35", RUNTIME,
         "    if hit.arg >= 0 and hit.arg < call.args.len:\n",
@@ -921,9 +970,11 @@ ARMS = [
         "    result.entries.add entry(d.label, action,\n"
         "                             hint = \"\",\n",
         K_FILEMENU, "a disabled Files entry's reason is not drawn"),
+    # TS7 RE-AIMED 2026-11-09: `ffec0f79a`: the column breakpoint is
+    # `pcToggleInlineBreakpoint` (Shift+F9); the host drops its column.
     Arm("TS7", TUISESSION,
-        "    if session.setColumnBreakpoint(c.path, c.line, c.column):\n",
-        "    if session.setColumnBreakpoint(c.path, c.line, 1):\n",
+        "    if session.toggleInlineBreakpoint(c.path, c.line, c.column, c.lastColumn):\n",
+        "    if session.toggleInlineBreakpoint(c.path, c.line, 1, c.lastColumn):\n",
         K_COLUMN, "the terminal's column breakpoint drops the column"),
     Arm("TS8", TUISESSION,
         "    rt.app.eventLog.reorder(c.order)\n",
@@ -964,37 +1015,45 @@ ARMS = [
         "  result = ScratchpadHit(row: i, close: col == area.col + 1)\n",
         K_SCRATCH, "the close button's hit a cell off"),
     # --- 1. the sweep's other rows: GPUI --------------------------------------
+    # GM14 RE-AIMED 2026-11-09: `ffec0f79a`: GPUI's column breakpoint is
+    # Shift+F9's `toggleInlineAt`; it anchors at column 1.
     Arm("GM14", GPUIMAIN,
-        "      if gSession.setColumnBreakpoint(path, c.line, col):\n",
-        "      if gSession.setColumnBreakpoint(path, c.line, 1):\n",
+        "  if gSession.toggleInlineBreakpoint(path, line, column, last):\n",
+        "  if gSession.toggleInlineBreakpoint(path, line, 1, last):\n",
         G_COLUMN, "GPUI's Alt+click anchors at the first column"),
+    # GM15 RE-AIMED 2026-11-09: `ffec0f79a`: Ctrl+Alt+click is `pfCallJump`
+    # (Alt+click no longer sets a breakpoint); GPUI's goes into no call.
     Arm("GM15", GPUIMAIN,
-        "    elif c.button == gbLeft and c.ctrl and c.alt:\n",
-        "    elif false:\n",
+        "    of pfCallJump:\n      let (token, err) = callTokenAt(lineTextOf(path, c.line), column,\n",
+        "    of pfCallJump:\n      if c.ctrl and c.alt: return\n      let (token, err) = callTokenAt(lineTextOf(path, c.line), column,\n",
         G_COLUMN, "GPUI's Ctrl+Alt+click read as Alt+click"),
+    # GM16 RE-AIMED 2026-11-09: `e91f95ce8` moved the code; same defect.
     Arm("GM16", GPUIMAIN,
-        "    orderEventLog(r, session.eventLogVM.order.clickedHeader(shown[c.index]))\n",
+        "    orderEventLog(r, vm.order.clickedHeader(shown[c.target.index]))\n",
         "    orderEventLog(r, RecordedEventOrder)\n",
         G_ORDER, "GPUI's header click keeps the recorded order"),
+    # GM17 - GM19 RE-AIMED 2026-11-13: `106bc7e3e0` moved the presses into
+    # the pointer keymap's operations; same defects.
     Arm("GM17", GPUIMAIN,
-        "    session.scratchpadVM.removeValue(int(c.index))\n",
+        "    vm.removeValue(int(c.target.index))\n",
         "    discard\n",
         G_SCRATCH, "GPUI's close button removes nothing"),
     Arm("GM18", GPUIMAIN,
-        "    elif c.button == gbLeft and c.ctrl:\n      gSession.addToScratchpad(v.name, v.value)\n",
-        "    elif c.button == gbLeft and c.ctrl:\n      discard\n",
+        "  onTarget(\"scratchpad.add-value\"):\n    gSession.addToScratchpad(c.target.expression, c.target.text)\n",
+        "  onTarget(\"scratchpad.add-value\"):\n    discard\n",
         G_FLOW, "GPUI's Ctrl+click on a value pins nothing"),
     Arm("GM19", GPUIMAIN,
-        '      copyToClipboard(gSession.getCurrentFile(), "the path")\n',
-        '      copyToClipboard("", "the path")\n',
+        '    copyToClipboard(gSession.getCurrentFile(), "the path"))\n',
+        '    copyToClipboard("", "the path"))\n',
         G_SWEEP, "GPUI's footer copies nothing"),
     Arm("GM20", GPUIMAIN,
         "          openContextMenuAt(r, dockLabelContextMenu(k, strip.edge), x, y)\n",
         "          openContextMenuAt(r, tabContextMenu(k, false), x, y)\n",
         G_SWEEP, "GPUI's dock label opens the tab's menu"),
+    # GM21 RE-AIMED 2026-11-09: `f9b44c8e7` moved the code; same defect.
     Arm("GM21", GPUIMAIN,
-        "    applyGestureCommand(r, cmdAddPane(pane,\n",
-        "    applyGestureCommand(r, cmdActivateTab(pane))\n    discard (cmdAddPane(pane,\n",
+        "    applyGestureCommand(r, cmdAddPane(pane, after = anchor))\n",
+        "    applyGestureCommand(r, cmdActivateTab(pane))\n    discard (cmdAddPane(pane, after = anchor))\n",
         G_SWEEP, "GPUI's View menu cannot open a pane the arrangement lacks"),
     Arm("GM22", GPUIMAIN,
         "    gPanes[leaf.paneId] = node\n    markPaneScope(r, node, leaf.paneId)\n"
@@ -1080,9 +1139,11 @@ ARMS = [
         "    srBorderMenu: fgOnly(dgBorder, dtColorsUiBorderPrimary),\n",
         "    srBorderMenu: fgOnly(dgBorder, dtColorsUiBorderSecondary),\n",
         R_MENU, "the dropdown frame in the subtle border"),
+    # SH4 RE-AIMED 2026-12-07 (CTF-M3 slice 4e): the top bar's ground covers
+    # the rows of tabs above it as well (`barRow`).
     Arm("SH4", SHELL,
-        "  g.fillSurface(0, 0, width, HeaderRows, srSurfaceTopBar)\n",
-        "  g.fillSurface(0, 0, width, HeaderRows, srSurfaceCard)\n",
+        "  g.fillSurface(0, 0, width, HeaderRows + barLayout.barRow, srSurfaceTopBar)\n",
+        "  g.fillSurface(0, 0, width, HeaderRows + barLayout.barRow, srSurfaceCard)\n",
         C_BAR, "row 0's empty cells on the card"),
     Arm("TB3", TOPBAR,
         "                    if hovered: srTabActive else: srSurfaceTopBar)\n",
@@ -1149,8 +1210,13 @@ ARMS = [
         "  at >= 0 and at < label\n",
         "  at >= 0\n",
         S_LONE, "a lone pane's whole strip is its label, never the divider"),
+    # SH1 RE-AIMED 2026-12-01: the focused ring's own cell is now painted on
+    # the strip ground too; the arm names the strip row's divider beside a
+    # strip, as it always did.
     Arm("SH1", SHELL,
+        "    if stripBeside and not focusSide:\n      g.paint(row, col, g.glyphText(grDividerV),\n"
         "              CellStyle(role: srDividerStrip, surface: srTabBar))\n",
+        "    if stripBeside and not focusSide:\n      g.paint(row, col, g.glyphText(grDividerV),\n"
         "              CellStyle(role: srDividerStrip, surface: srSurfacePanel))\n",
         C_STRIPS, "a strip row's divider on the panel, breaking the bar"),
     Arm("SH2", SHELL,
@@ -1188,9 +1254,11 @@ ARMS = [
         "  if false:\n    for d in gGeom.dividers:\n",
         G_DIVIDERS, "GPUI never draws the subtle lines"),
     # --- the desktop's own defect ------------------------------------------
+    # DE1 RE-AIMED 2026-11-09: `ffec0f79a` replaced the DOM gutter with
+    # Monaco's glyph margin; its right click enables or disables nothing.
     Arm("DE1", DESKEDITOR,
-        "    element = element.parentNode\n    dataset = element.dataset\n  if not dataset.line.isNil:\n",
-        "    element = element.parentNode\n  if not dataset.line.isNil:\n",
+        "        self.toggleGlyphEnabled(self.name, cast[int](ev.target.position.lineNumber))\n",
+        "        discard ev.target.position.lineNumber\n",
         D_DESKTOP, "the desktop's gutter right-click reads the marker's dataset"),
     Arm("DE2", DESKEDITOR,
         "    elif e.target.position.isNil or e.target.element.isNil:\n",
@@ -1198,9 +1266,12 @@ ARMS = [
         D_DESKTOP, "the desktop's press with no text position throws again"),
     # RE-AIMED 2026-10-22: `5c52d631f` made the class test one helper that
     # also matches the empty slot. Killed by the Electron gate at `e353dcb7b`.
+    # DE3 RE-AIMED 2026-11-09: `ffec0f79a`: the marker's right click is
+    # recognised by Monaco's target type, not a class; tested against the
+    # wrong type it falls through to the menu and toggles nothing.
     Arm("DE3", DESKEDITOR,
-        '    if cstrutils.startsWith(element, cstring"gutter-breakpoint") or\n',
-        '    if element == cstring"gutter-breakpoint" or\n',
+        '    if cast[int](ev.target.toJs["type"]) == MouseTargetGutterGlyphMargin:\n',
+        '    if cast[int](ev.target.toJs["type"]) == MouseTargetGutterLineDecorations:\n',
         D_DESKTOP, "the desktop's marker right-click matched by a class it lacks"),
 ]
 
@@ -1311,9 +1382,12 @@ def run_electron(path: str, grep: str) -> RunResult:
     try:
         proc = subprocess.run(["bash", suite_file(path), "-g", grep], cwd=ROOT,
                               capture_output=True, text=True,
-                              timeout=SUITE_TIMEOUT, encoding="utf-8",
+                              timeout=build_timeout(SUITE_TIMEOUT), encoding="utf-8",
                               errors="replace", env=env)
     except subprocess.TimeoutExpired:
+        print(f"      ---- {path}: NO RESULT AFTER "
+              f"{build_timeout(SUITE_TIMEOUT)}s (the capture builds the "
+              "desktop prefix first; CT_MUTATION_BUILD_TIMEOUT widens it) ----")
         return RunResult(rc=1, ran=False, hung=True)
     finally:
         for a in ANSWER_FILES:
@@ -1393,6 +1467,32 @@ def engine_target_dir() -> Path:
     """The cargo target directory `REPLAY_SERVER_BIN` was built into
     (`<target>/<profile>/replay-server`)."""
     return Path(os.environ["REPLAY_SERVER_BIN"]).resolve().parents[1]
+
+
+def engine_binary() -> Path:
+    """The replay-server `build_engine` writes: cargo's `dev` profile output
+    in `engine_target_dir()`."""
+    return engine_target_dir() / "debug" / (
+        "replay-server" + (".exe" if os.name == "nt" else ""))
+
+
+def engine_binary_problem() -> str:
+    """Why an engine arm could not be graded with this `REPLAY_SERVER_BIN`,
+    or "" when it can.
+
+    The suites run the replay-server `REPLAY_SERVER_BIN` names and
+    `build_engine` writes `engine_binary()`. When those are two files the
+    mutated engine is built and never run, and the arm reads as a gap in the
+    suites: graded at 71d92eb52 with `REPLAY_SERVER_BIN=src/build-debug/bin/
+    replay-server` (tup's copy), EN4 SURVIVED, "no case noticed", while its
+    engine was rebuilt into `src/build-debug/debug/`. plat51's harness
+    refuses the same mismatch (its `engine_binary_problem`)."""
+    named = Path(os.environ["REPLAY_SERVER_BIN"]).resolve()
+    built = engine_binary().resolve()
+    if named != built:
+        return (f"REPLAY_SERVER_BIN is {named}, but an engine arm rebuilds "
+                f"{built}; export REPLAY_SERVER_BIN={built}")
+    return ""
 
 
 def run_cargo_engine(path: str, filt: str, case: str | None) -> RunResult:
@@ -1720,7 +1820,8 @@ def check_control_hashes() -> bool:
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "ci" / "lib"))
-from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import build_timeout, refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
 
 
 def main() -> int:
@@ -1729,6 +1830,9 @@ def main() -> int:
     refused = refuse_undeclared_arms(sys.argv[1:], globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     only = None
     for arg in sys.argv[1:]:
         if arg == "--needle-scan":
@@ -1759,6 +1863,12 @@ def main() -> int:
     install_restore_on_signal()
 
     wanted = [a for a in ARMS if not only or a.id in only]
+    # An engine arm is graded only if the suites run the engine it rebuilds.
+    if any(path in ENGINE_SUBJECTS for a in wanted for path, _f, _r in a.edits()):
+        problem = engine_binary_problem()
+        if problem:
+            print(f"REFUSING TO RUN: {problem}")
+            return 1
     print("\n== control ==")
     if any(CASE_SUITE[a.killer] in BINARY_SUITES for a in wanted) and \
        not build_tui():
@@ -1788,6 +1898,7 @@ def main() -> int:
     killed = 0
     global _ACTIVE
     for arm in wanted:
+        run_log_tag(arm)
         originals = {path: read_source(path) for path, _f, _r in arm.edits()}
         if any(originals[path].count(find) != 1
                for path, find, _r in arm.edits()):

@@ -1,8 +1,10 @@
+@import "../generated/index"
+@import "font_stacks"
 // Code surface: keep a monospace face.  This used to be inherited from the
 // app-wide `body` rule, which is now Space Grotesk (the interface face), so
 // it has to be stated here — flow values are code.
 .async-flow
-  font-family: "SpaceMono", monospace
+  font-family: FONT_CODE
 
 .calltrace-async-toggle
   display flex
@@ -25,11 +27,10 @@
   border 0.0625rem solid colors-ui-border-secondary
   background transparent
   color colors-ui-text-primary-body
-  cursor pointer
-  border-radius 0.1875rem
+  border-radius 0.0625rem
+  // On: the brand tint of every button that is on (D-103).
   &.active
-    background colors-ui-surface-base-card
-    color colors-ui-text-primary-headings
+    control-button-active()
 
 .continuation-jump-link
   display inline-block
@@ -37,7 +38,6 @@
   // A link and its hover: GitHub-dark blues, 2.3:1 and 1.8:1 on the light
   // ground, which takes the information text tokens (`by-mode`, defaults.styl).
   color by-mode(#58a6ff, colors-ui-text-information-primary)
-  cursor pointer
   font-size 0.875rem
   &:hover
     color by-mode(#79c0ff, colors-ui-text-information-primary-hover)

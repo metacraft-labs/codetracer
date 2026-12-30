@@ -162,9 +162,14 @@ function Invoke-Test {
 }
 
 $helper = Join-Path $PSScriptRoot "..\ensure-origin-dap-windows-toolchain.ps1"
-$toolchainFile = Join-Path $PSScriptRoot `
-  "..\..\non-nix-build\windows\toolchain-versions.env"
 . $helper
+# After the dot-source, and not named $toolchainFile: dot-sourcing runs the
+# helper's param block in this scope, and its $ToolchainFile (variable names
+# are case-insensitive) would overwrite ours with its default. Under Windows
+# PowerShell 5.1 that default resolves against THIS script's $PSScriptRoot,
+# ci\test\..\non-nix-build, which does not exist (run 45471393785).
+$pinFile = Join-Path $PSScriptRoot `
+  "..\..\non-nix-build\windows\toolchain-versions.env"
 
 $script:TestRoot = Join-Path ([IO.Path]::GetTempPath()) `
   "codetracer-origin-toolchain-$([Guid]::NewGuid().ToString('N'))"
@@ -172,7 +177,7 @@ New-Item -ItemType Directory -Path $script:TestRoot | Out-Null
 $script:Passed = 0
 $script:AssetBytes = @{}
 $script:ProductionSpecifications = @(
-  Get-CodeTracerOriginToolSpecifications -Path $toolchainFile
+  Get-CodeTracerOriginToolSpecifications -Path $pinFile
 )
 $savedPath = $env:PATH
 
@@ -198,7 +203,7 @@ try {
         "1.3.0`01.3.0") `
       "The Cap'n Proto compiler plugins are not pinned to 1.3.0."
     Assert-True `
-      ($nim.Url -ceq "https://nim-lang.org/download/nim-2.2.8_x64.zip") `
+      ($nim.Url -ceq "https://github.com/nim-lang/website/releases/download/downloads/nim-2.2.8_x64.zip") `
       "The Nim artifact URL is not the reviewed official pin."
     Assert-True `
       ($nim.Sha256 -ceq "11fe2415a64a791b899cc78e2eeacdde93b5f122f2fabc447db36d38002bfb8c") `

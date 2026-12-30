@@ -24,6 +24,7 @@ import std/sha1
 import ./screen_reading
 import ./domain_models
 import ./vision_producer
+import ./blank_control
 
 const
   GpuiFrames* = ["panes", "default", "blank"]
@@ -90,6 +91,14 @@ proc buildRecord*(repoRoot, scratch: string): JsonNode =
   var digests = newJObject()
   for f in GpuiFrames:
     let path = repoRoot / "build/plat41" / (f & ".ppm")
+    # macOS: the blank control is the capture path's refusal record, not a
+    # frame (`blank_control.nim`); recorded as such, never read as pixels.
+    if f == "blank":
+      let control = blankControl(repoRoot / "build/plat41")
+      if control.kind == bcRefusal:
+        gpui[f] = refusalJson(control)
+        digests["gpui/" & f] = %($secureHashFile(control.path))
+        continue
     gpui[f] = newPanesJson(readNewPanes(path, scratch))
     digests["gpui/" & f] = %($secureHashFile(path))
   var manifest = newJArray()
@@ -119,6 +128,14 @@ when isMainModule:
   let repoRoot = getEnv("CODETRACER_REPO_ROOT", getCurrentDir())
   var missing: seq[string] = @[]
   for f in GpuiFrames:
+    if f == "blank":
+      let control = blankControl(repoRoot / "build/plat41")
+      case control.kind
+      of bcFrame, bcRefusal: discard
+      of bcMissing: missing.add "build/plat41/" & f & ".ppm"
+      of bcInvalid: missing.add "build/plat41/" & BlankRefusal & " (" &
+                                control.detail & ")"
+      continue
     if not fileExists(repoRoot / "build/plat41" / (f & ".ppm")):
       missing.add "build/plat41/" & f & ".ppm"
   for p in [PlanPath, ElectronCensus]:

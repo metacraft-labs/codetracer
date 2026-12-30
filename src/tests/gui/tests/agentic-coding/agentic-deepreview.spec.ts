@@ -719,7 +719,7 @@ test.describe("test_caption_bar_progress", () => {
 
     test.use({ launchMode: "edit", editFolderPath: path.join(__dirname, "fixtures") });
 
-    test("progress bar width matches milestone completion", async ({ ctPage }) => {
+    test("progress pie's wedge matches milestone completion", async ({ ctPage }) => {
       const fixture = loadFixture();
       expect(fixture).not.toBeNull();
       if (!fixture) return;
@@ -737,14 +737,10 @@ test.describe("test_caption_bar_progress", () => {
         return;
       }
 
-      // The progress bar fill width should be approximately 42.9%.
-      const fillStyle = await captionBar
-        .progressBarFill()
-        .getAttribute("style");
-      expect(fillStyle).toBeTruthy();
-      // The Nim component sets style = "width: 42.9%" via
-      // ``style(StyleAttr.width, cstring(fmt"{pct:.1f}%"))``.
-      expect(fillStyle).toContain("42.9%");
+      // The pie's wedge runs to 3 of 7 of the turn: the view writes the
+      // share as `data-ah-pie-p` (`pieStopPercent`, three decimals).
+      expect(await captionBar.pie().count()).toBe(1);
+      expect(await captionBar.pieShare()).toBe("42.857%");
     });
 
     test("state label shows 'Working' for AgentWorking state", async ({ ctPage }) => {
@@ -771,7 +767,7 @@ test.describe("test_caption_bar_progress", () => {
       expect(cssClass).toBe("caption-progress-working");
     });
 
-    test("milestone count displays completed/total format", async ({ ctPage }) => {
+    test("the pie's accessible name carries the milestones", async ({ ctPage }) => {
       const fixture = loadFixture();
       expect(fixture).not.toBeNull();
       if (!fixture) return;
@@ -788,8 +784,8 @@ test.describe("test_caption_bar_progress", () => {
         return;
       }
 
-      const countText = await captionBar.milestoneCount().textContent();
-      expect(countText).toContain("3/7");
+      // The indicator no longer prints `3/7`: the pie's words carry it.
+      expect(await captionBar.pieLabel()).toMatch(/^working, 3 of 7 milestones, \d+%$/);
     });
 
     test("hover expands milestone list with correct items", async ({ ctPage }) => {
@@ -1201,11 +1197,9 @@ test.describe("test_realtime_collection", () => {
       const stateText = await captionBar.stateLabel().textContent();
       expect(stateText).toContain("Completed");
 
-      // The progress bar should show 100%.
-      const fillStyle = await captionBar
-        .progressBarFill()
-        .getAttribute("style");
-      expect(fillStyle).toContain("100.0%");
+      // The pie is whole, in the ended role.
+      expect(await captionBar.pieShare()).toBe("100%");
+      expect(await captionBar.pie().getAttribute("data-ah-pie-role")).toBe("ended");
     });
   });
 });

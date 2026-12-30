@@ -1,9 +1,12 @@
 @import "../generated/index"
+@import "font_stacks"
 
 .ct-omni-value
-    font-family: "SpaceMono"
-    border-radius: 0.25em
-    padding: 0.25em 0.5em
+    font-family: FONT_CODE
+    border-radius: calc(max(0rem, 0.25em - 0.125rem))
+    // 4px each side (Nikolay, 2026-12-14; was 0.5em = 7px at the chip's 14px).
+    // rem, so it stays 4px whatever the chip's font size.
+    padding: 0.25em 0.25rem
     background: colors-editor-surface-primary
     display: flex
     align-items: center
@@ -24,3 +27,121 @@
 
 [class*="ct-omni-name"]
     margin-right: 0.5em
+
+// Subtle inline-value change pulse on loop iteration change / code motion.
+// Uses CodeTracer's design-system changed-value information accent (`state.styl`
+// `.value-changed` / `colors-ui-text-information-primary-hover` in Dark,
+// `colors-ui-border-information` in Light) mixed into the chip's resting ground.
+// Two-leg silky curve (`0% -> 12%` brisk ease-out attack, then one uninterrupted
+// `12% -> 100%` ease decay with `forwards` and no boxy outline) so the highlight
+// dissolves seamlessly into the resting surface with 0.0 RGB jump on class removal.
+OMNI_VALUE_FLASH_DURATION = 950ms
+OMNI_VALUE_FLASH_ACCENT = by-mode(colors-ui-text-information-primary-hover, colors-ui-border-information)
+OMNI_VALUE_FLASH_PEAK_BG = mix-ink(colors-editor-surface-primary, OMNI_VALUE_FLASH_ACCENT, by-mode(26, 16))
+OMNI_VALUE_NAME_FLASH_PEAK_BG = mix-ink(colors-ui-surface-primary-secondary-hover, OMNI_VALUE_FLASH_ACCENT, by-mode(22, 14))
+
+@keyframes ct-omni-value-flash
+    0%
+        background-color: colors-editor-surface-primary
+        animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1)
+    12%
+        background-color: OMNI_VALUE_FLASH_PEAK_BG
+        animation-timing-function: cubic-bezier(0.25, 0.1, 0.25, 1)
+    100%
+        background-color: colors-editor-surface-primary
+
+@keyframes ct-omni-value-name-flash
+    0%
+        background-color: colors-ui-surface-primary-secondary-hover
+        animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1)
+    12%
+        background-color: OMNI_VALUE_NAME_FLASH_PEAK_BG
+        animation-timing-function: cubic-bezier(0.25, 0.1, 0.25, 1)
+    100%
+        background-color: colors-ui-surface-primary-secondary-hover
+
+.ct-omni-value.ct-omni-value-changed
+    animation: ct-omni-value-flash OMNI_VALUE_FLASH_DURATION 1 forwards
+
+    .flow-parallel-value-name,
+    .flow-parallel-value-box,
+    .flow-parallel-value-before,
+    .flow-parallel-value-after
+        background: transparent
+        background-color: transparent
+
+    .flow-dual-arrow
+        background: transparent !important
+        background-color: transparent !important
+
+    @media (prefers-reduced-motion: reduce)
+        animation: none
+
+// Inside `.code-editor`, `.flow-parallel-value-name` rests on
+// `colors-ui-surface-primary-secondary-hover` (`text_editor.styl`). Animate it
+// from and back to that exact ground (inheriting any negative `animation-delay`
+// from mid-flight DOM redraws) so removing `.ct-omni-value-changed` at 100%
+// has 0.0 RGB jump while keeping the name/value tone step intact.
+.code-editor .ct-omni-value.ct-omni-value-changed .flow-parallel-value-name
+    background: colors-ui-surface-primary-secondary-hover
+    background-color: colors-ui-surface-primary-secondary-hover
+    animation: ct-omni-value-name-flash OMNI_VALUE_FLASH_DURATION 1 forwards
+    animation-delay: inherit
+
+    @media (prefers-reduced-motion: reduce)
+        animation: none
+
+// Harmonious forest-tinted surface for Omniscience chips placed over green
+// added lines in LiveDiff (blends cleanly with Monaco's insertedLineBackground
+// instead of punching stark neutral-charcoal rectangles out of the green wash).
+@keyframes ct-omni-value-flash-added
+    0%
+        background-color: by-mode(rgba(16, 36, 23, 0.78), rgba(188, 232, 202, 0.88))
+        animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1)
+    12%
+        background-color: by-mode(rgba(36, 86, 56, 0.88), rgba(148, 218, 174, 0.94))
+        animation-timing-function: cubic-bezier(0.25, 0.1, 0.25, 1)
+    100%
+        background-color: by-mode(rgba(16, 36, 23, 0.78), rgba(188, 232, 202, 0.88))
+
+.ct-omni-on-added .ct-omni-value,
+.ct-omni-value.ct-omni-on-added
+    background: by-mode(rgba(16, 36, 23, 0.78), rgba(188, 232, 202, 0.88))
+    box-shadow: inset 0 0 0 0.0625rem by-mode(alpha-tint(colors-green-300, 14%), alpha-tint(colors-green-800, 16%))
+
+    .ct-omni-name,
+    .flow-parallel-value-name
+        color: by-mode(alpha-tint(colors-green-200, 68%), alpha-tint(colors-green-900, 74%))
+
+    .flow-parallel-value-box
+        color: by-mode(#F0FDF4, #0F2918)
+
+    &.ct-omni-value-changed
+        animation: ct-omni-value-flash-added OMNI_VALUE_FLASH_DURATION 1 forwards
+
+        .flow-parallel-value-name,
+        .flow-parallel-value-box,
+        .flow-parallel-value-before,
+        .flow-parallel-value-after
+            background: transparent
+            background-color: transparent
+            animation: none
+
+        .flow-dual-arrow
+            background: transparent !important
+            background-color: transparent !important
+
+        @media (prefers-reduced-motion: reduce)
+            animation: none
+
+.ct-omni-on-removed .ct-omni-value,
+.ct-omni-value.ct-omni-on-removed
+    background: by-mode(rgba(48, 20, 24, 0.78), rgba(247, 206, 210, 0.88))
+    box-shadow: inset 0 0 0 0.0625rem by-mode(alpha-tint(colors-red-300, 16%), alpha-tint(colors-red-800, 16%))
+
+    .ct-omni-name,
+    .flow-parallel-value-name
+        color: by-mode(alpha-tint(colors-red-200, 70%), alpha-tint(colors-red-900, 72%))
+
+    .flow-parallel-value-box
+        color: by-mode(#FEF2F2, #3B0D11)

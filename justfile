@@ -1,3 +1,32 @@
+# Heavy cargo and Playwright commands take a lease from the host's shared
+# RunQuota budget, and run at the width they are granted instead of assuming
+# every core is theirs. The prefixes are plain strings that name
+# scripts/runquota-bridge.sh, which probes for RunQuota when it runs, so
+# loading this file costs nothing.
+#
+#   rqt   two leases, for `cargo nextest run` and `cargo test`: the compile
+#         under `runquota jobserver` (cargo and rustc follow its tokens;
+#         nextest's own -j is only the number of tests at once), then the
+#         tests under a fixed-width `runquota run` that sets
+#         NEXTEST_TEST_THREADS / RUST_TEST_THREADS from the grant and caps an
+#         explicit -j
+#   rq1   `runquota run --width 1 --`  a command pinned to one worker
+#                                  (playwright --workers=$CODETRACER_TEST_WORKERS, default 1)
+#   rqj   `runquota jobserver --`  tools that follow a make jobserver
+#                                  (cargo build)
+#
+# Where RunQuota is not installed (or lacks the verb), or no daemon answers,
+# the command runs exactly as it did without a prefix. The person running a
+# recipe controls it through RQ: unset is automatic, `RQ=` turns the bridge
+# off, and any other value replaces the prefix, for example
+# `RQ="runquota run --width 2 --" just test-rust`. Put the prefix after any
+# VAR=value words and in front of the program. Its exit status and standard
+# output are the command's own. `just test-runquota-bridge` checks that the
+# recipes below still carry it.
+rqt := '"' + justfile_directory() + '/scripts/runquota-bridge.sh" test --'
+rq1 := '"' + justfile_directory() + '/scripts/runquota-bridge.sh" run --width 1 --'
+rqj := '"' + justfile_directory() + '/scripts/runquota-bridge.sh" jobserver --'
+
 build:
   bash scripts/build.sh
 
@@ -9,14 +38,33 @@ build-once:
 capture-dev-env output *nix_args:
   bash scripts/capture-dev-env.sh "$@"
 
+# The cargo and Playwright commands of `test-rust`, `test-e2e` and
+# `dev-tools-test-e2e` run under a RunQuota lease. Runs the real recipes with
+# stand-in cargo/npx tools against a private `runquotad` and checks the peak
+# concurrency stays within its budget; `--mutate` deletes the prefixes and
+# `--mutate-plain-run` puts the test recipes back on one plain `runquota run`
+# lease, and each expects the check to fail. Needs `runquota` and `runquotad`
+# on PATH.
+[positional-arguments]
+test-runquota-bridge *args:
+  bash ci/test/runquota-bridge-test.sh "$@"
+
 # Real Nix installer, linked worktrees, local checker and publication gate.
 test-nix-git-hooks:
   bash ci/test/nix-git-hooks-test.sh
+
+# Real Nix installer: concurrent shell entries into one repository all succeed.
+test-nix-git-hooks-concurrent:
+  bash ci/test/nix-git-hooks-concurrent-entry-test.sh
 
 # Host integration: real Nix capture, clean Bash/zsh consumers, atomic failure.
 [positional-arguments]
 test-captured-dev-env *args:
   bash scripts/test-captured-dev-env.sh "$@"
+
+# Host integration: the reprobuild dev env exports CODETRACER_BUILD_DIR, not CODETRACER_PREFIX.
+test-repro-dev-env:
+  bash scripts/test-repro-dev-env.sh
 
 # Install the commit/push checks nix/pre-commit.nix declares on a host WITHOUT
 # the Nix dev shell -- native Windows is the case it exists for. The Nix shell
@@ -32,11 +80,11 @@ portable-pre-commit-doctor:
   python3 ci/dev/portable-pre-commit.py doctor
 
 # Assert that `just build` is `just build-once` plus watchers, and nothing
-# else. Executes BOTH scripts under a PATH of recording stubs (tup, webpack,
+# else. Executes BOTH scripts under a PATH of recording stubs (webpack,
 # livereload, repro, runquotad, nix, uname) and compares the resulting command
-# traces: same host branch, same tup variant, same steps in the same order,
+# traces: same host branch, same steps in the same order,
 # and — the assertion that catches issue #599 — no webpack invocation ordered
-# before the first tup/repro invocation. Builds nothing, needs no toolchain,
+# before the first repro invocation. Builds nothing, needs no toolchain,
 # runs in seconds. See the header of scripts/test-build-alignment.sh.
 test-build-alignment:
   bash scripts/test-build-alignment.sh
@@ -78,12 +126,38 @@ test-dev-shell-rust-unwinds:
 test-dev-shell-pythonpath:
   bash ci/test/dev-shell-pythonpath-test.sh
 
+# Assert that the default dev shell builds with the Python recorder flake's own
+# trace-format-nim pinned before the writer FFI the root pair's Rust calls, so
+# the recorder links a writer from the same pair as its Rust. Runs `nix build`
+# of the shell, so it is slow and not part of the in-shell suites. See the
+# header of ci/test/dev-shell-python-recorder-ffi-pair-test.sh.
+test-dev-shell-python-recorder-ffi-pair:
+  bash ci/test/dev-shell-python-recorder-ffi-pair-test.sh
+
+# Assert that the `codex-acp` the default dev shell puts on PATH starts and
+# answers an ACP `initialize`, i.e. that it finds its libssl/libcrypto. Runs
+# `nix develop`, so it is slow and not part of the in-shell suites. See the
+# header of ci/test/dev-shell-codex-acp-test.sh.
+test-dev-shell-codex-acp:
+  bash ci/test/dev-shell-codex-acp-test.sh
+
 # Assert that build-once.sh sources the cached dev-shell profile (and so runs
 # its shellHook) inside this repository, not in the directory it is invoked
 # from. Runs the real script against a stub profile; no toolchain, a second.
 # See the header of scripts/test-build-once-profile-cwd.sh.
 test-build-once-profile-cwd:
   bash scripts/test-build-once-profile-cwd.sh
+
+# no_tup_left: nothing in the repository builds with, installs or
+# invokes tup. Pure bash and git; also runs in the `lint-bash` job.
+test-no-tup-left:
+  bash ci/test/no-tup-left.sh
+
+# products_parity: the output tree of a clean build (the dev shell's
+# CODETRACER_BUILD_DIR, or --out-root DIR) holds every product the last tup build
+# produced (ci/build/linux-products-baseline.txt). Run `just build-once` first.
+test-products-parity *args:
+  bash ci/test/products-parity.sh {{args}}
 
 # Failed builds must not leave stale or partial renderer bundles runnable.
 test-build-once-failed-bundle:
@@ -93,10 +167,30 @@ test-build-once-failed-bundle:
 test-build-once-platform-lock:
   bash scripts/test-build-once-platform-lock.sh
 
+# A local build clones the private siblings at flake.lock's revisions.
+test-provision-flake-only-siblings:
+  bash ci/test/provision-flake-only-siblings-test.sh
+
+# Do the two committed solve files name the same source? A `packages` set may
+# differ between platforms; a dependency revision may not. Answers in a second
+# and builds nothing.
+check-platform-lock-pins:
+  bash scripts/check-platform-lock-pins.sh
+
+# The arms of that check, the refusals included -- and the two cases that must
+# NOT refuse, a foreign `platform`/`packages` and a differing `self` pin.
+test-check-platform-lock-pins:
+  bash scripts/test-check-platform-lock-pins.sh
+
 # build-once uses the sibling reprobuild build only while it is fresh and
 # carries the flake's pinned revision, and names the repro it runs.
 test-build-once-repro-selection:
   bash scripts/test-build-once-repro-selection.sh
+
+# Two concurrent build-once runs share the host's one RunQuota daemon: the
+# script starts no private daemon. Needs `runquota` and `runquotad`.
+test-build-once-shared-runquota-daemon:
+  bash scripts/test-build-once-shared-runquota-daemon.sh
 
 # Assert this repo's `runquota` flake pin equals the `runquota-src` revision
 # its pinned `reprobuild` locks. `runquota.follows = "reprobuild/runquota-src"`
@@ -109,6 +203,49 @@ test-build-once-repro-selection:
 # See the header of scripts/test-flake-pin-alignment.sh.
 test-flake-pin-alignment:
   bash scripts/test-flake-pin-alignment.sh
+
+# Assert flake.lock's `reprobuild` node is the organisation's pin (rev and
+# narHash of `pins/reprobuild.json` at the metacraft-github-actions revision
+# flake.lock records) and that repro.lock and locks/*.lock name the same rev.
+# `--print-rev` prints the pin's rev for a relock (see flake.nix). Also runs in
+# ci/lint/bash.sh and in the pre-commit and pre-push hooks.
+check-reprobuild-matches-org-pin *args:
+  bash scripts/check-reprobuild-matches-org-pin.sh {{args}}
+
+# Assert the `repro` the dev shells (`default`, `ci`) ship is the organisation
+# pin's own build: the drvPath and outPath of `packages.<system>.<attrs.repro>`
+# of the Reprobuild `pins/reprobuild.json` names, with no `follows` from this
+# flake into Reprobuild's inputs. Evaluates, builds nothing. Also runs in
+# ci/lint/bash.sh.
+check-reprobuild-shell-is-pin-build *args:
+  bash scripts/check-reprobuild-shell-is-pin-build.sh {{args}}
+
+# Assert every sibling `repro.lock` shares with the pinned `reprobuild` (same
+# repository as a root input of that reprobuild's flake.lock or an entry of its
+# repro.lock) is pinned here at reprobuild's revision or a descendant of it.
+# The pre-push gate compiles reprobuild against THIS repo's pins in develop
+# mode, so a reprobuild bump that leaves one behind (nim-shm-gset at the 0.2.31
+# bump: `undeclared routine: 'insertShardIndex'`) blocks every push. Reads both
+# repos' locks and asks the sibling checkouts about ancestry; no toolchain,
+# under a second.
+# Skips LOUDLY when a checkout or revision is missing;
+# CT_REPROBUILD_DEPENDENCY_PINS_STRICT=1 makes that a failure.
+# See the header of scripts/test-reprobuild-dependency-pins.sh.
+test-reprobuild-dependency-pins:
+  bash scripts/test-reprobuild-dependency-pins.sh
+
+# Assert the `repro` this repo's PINNED `reprobuild` flake input builds can
+# compile the `repro.nim` of each sibling codetracer's build enters through
+# `repro exec` (today the native recorder, via src/db-backend/build.rs). The
+# pin is a floor for those recipes: a sibling that adopts newer DSL breaks the
+# db-backend build inside cargo (`undeclared identifier: 'pinned'` at the
+# 0.2.31 pin). Resolves and builds the pinned repro through nix, never the one
+# on PATH (a workspace `.envrc` swaps in `../reprobuild`). Skips LOUDLY when
+# nix or the sibling is missing; CT_PINNED_REPRO_SIBLING_RECIPES_STRICT=1
+# makes that a failure.
+# See the header of scripts/test-pinned-repro-sibling-recipes.sh.
+test-pinned-repro-sibling-recipes:
+  bash scripts/test-pinned-repro-sibling-recipes.sh
 
 # Assert every package name `repro.nim`'s `uses:` list declares (every `when`
 # branch; also `buildDeps:` / `nativeBuildDeps:` / `runtimeDeps:`) resolves
@@ -128,6 +265,13 @@ test-reprobuild-catalog-coverage:
 # Run inside the dev-env to exercise its provisioned Nix, including 2.28.
 test-dev-env-flake-metadata:
   bash ci/test/dev-env-flake-metadata-test.sh
+
+# Run inside the dev-env: its Nix (2.28) locks this flake with every sibling
+# checkout substituted, as a nested `repro exec` does, and no input override is
+# two or more inputs deep. Skips the sibling case LOUDLY without siblings;
+# CT_SIBLING_OVERRIDES_LOCK_STRICT=1 makes that a failure.
+test-dev-env-sibling-overrides-lock:
+  bash ci/test/dev-env-sibling-overrides-lock-test.sh
 
 # Assert that every `flake.lock` node whose repository is checked out beside
 # this one records the `lastModified` that its own `rev` actually carries. A
@@ -151,7 +295,7 @@ test-flake-lock-node-dates:
 # parsing the manifests) is EXACTLY the lock cargo writes for the trace-format
 # tree at that pin AND for the sibling checkout on disk. A path dependency
 # writes the sibling crate's own edges into the lock, so a trace-format commit
-# that adds a dependency breaks `cargo build --locked` (src/Tuprules.tup) and
+# that adds a dependency breaks `cargo build --locked` (the build's cargo actions) and
 # the cargo-check pre-commit hook here unless the pins and the locks move
 # together. Needs python3 and cargo, offline; a few seconds. Skips LOUDLY
 # (never silently passes) when the sibling checkout or the pinned revision is
@@ -206,6 +350,17 @@ test-python-version-alignment:
 test-sibling-backend-path:
   bash ci/test/sibling-backend-path-test.sh
 
+# Assert that a sandboxed entry point (ci/lib/codetracer-home.sh, the
+# user-state sandbox) reaches the host's RunQuota endpoint the way it does
+# unsandboxed: `repro exec` and a lease succeed inside, through a private relay
+# RunQuota verified outside, and an endpoint RunQuota refuses keeps its
+# refusal. Runs a real runquotad, runquota and repro, so it needs this dev
+# shell rather than the lint shell ci/test/lane-user-state-guard-test.sh runs
+# in. Linux only (the sandbox is); about a minute, most of it the fixture
+# project's first `repro exec`.
+test-user-state-sandbox-runquota:
+  bash ci/test/user-state-sandbox-runquota-test.sh
+
 # Assert that the ct-native-replay `build-siblings` reports as built actually
 # starts (`--help` with an empty environment). It once linked the machine's
 # unpinned registry LLDB against codetracer's pinned glibc, reported PASS, and
@@ -226,15 +381,51 @@ test-build-siblings-native-backend:
 test-build-siblings-noir:
   bash ci/test/build-siblings-noir-fresh-checkout-test.sh
 
+# Assert that `build-siblings` names its toolchain lookup and gives up on it
+# after a bound when that lookup stalls, instead of printing nothing until its
+# caller's job limit cancels it (launcher-recorder-e2e's Build ct-print step).
+# Replaces only `repro` with a stub that stalls; the script is the real one.
+# Needs the sibling at ../codetracer-trace-format-nim; takes about 10 seconds.
+test-build-siblings-toolchain-stage:
+  bash ci/test/build-siblings-toolchain-stage-bounded-test.sh
+
+# Assert that one sibling that fails to build fails `build-siblings` by
+# default, and under `--keep-going` / BUILD_SIBLINGS_KEEP_GOING=1 is named
+# (summary row, log tail, closing line) without failing the run, its earlier
+# artifact removed. Callers that run part of `test-gui` rely on the second
+# form; the whole suite relies on the first. Two scratch siblings with real
+# justfiles, `repro` replaced by a pass-through; a few seconds, no network.
+test-build-siblings-keep-going:
+  bash ci/test/build-siblings-keep-going-test.sh
+
+# Assert that every public repository `build-siblings` builds is pinned by
+# `repro.lock` or `ci/test/siblings/repro.lock` (the two locks the
+# provisioning action clones from), and that a sibling that is not checked out
+# is named, with that lock, before the first build, and refuses the run under
+# `--require-all` / BUILD_SIBLINGS_REQUIRE_ALL=1. Reads the real tree's
+# `--list`, then a scratch workspace with its own two locks; `repro` replaced
+# by a stub; a few seconds, no network.
+test-build-siblings-lane-locks:
+  bash ci/test/build-siblings-lane-locks-test.sh
+
+# Assert that, at the revision `repro.lock` pins, each recorder
+# `build-siblings` builds through `repro exec <recorder>` gets the tools its
+# build command runs (the python recorder: `just`, `uv`, `maturin`). Checks
+# the pin out into a temporary worktree beside the siblings and probes it with
+# the real `repro exec`. Needs ../codetracer-python-recorder with the pinned
+# commit; a minute or so per recorder once its dev shell is realised.
+test-build-siblings-recorder-tools:
+  bash ci/test/build-siblings-recorder-tools-test.sh
+
 # Assert that the built output tree carries the assets `ct` reads on startup
-# (`<prefix>/config/default_config.yaml` and `default_layout.json`). A tup
-# build exits 0 when a runtime asset is simply never published -- there is no
-# rule to fail -- which is how `src/build-debug/config/` stayed empty across
-# every clean build while `ct` died on first run with an uncaught OSError.
-# `scripts/build-once.sh` runs this at the end of both build branches; the
+# (`<prefix>/config/default_config.yaml` and `default_layout.json`). A build
+# exits 0 when a runtime asset is simply never published -- there is no
+# action to fail -- which is how `config/` stayed empty across every clean
+# build of the retired tup build while `ct` died on first run with an uncaught
+# OSError. `scripts/build-once.sh` runs this at the end of the build; the
 # recipe exists so it can be run against an existing tree on its own.
-# Defaults to the debug tup variant; pass another output root to override.
-require-runtime-assets OUT_ROOT="src/build-debug":
+# Defaults to the debug output tree; pass another output root to override.
+require-runtime-assets OUT_ROOT="src/build-debug-repro":
   bash scripts/require-runtime-assets.sh {{OUT_ROOT}}
 
 # The contract suite for that guard -- synthetic trees, no toolchain, ~1s.
@@ -246,6 +437,11 @@ test-runtime-assets-guard:
 # Idempotent — already-built artefacts short-circuit, so this is cheap on
 # warm checkouts.  Pass `--force` to rebuild everything; `--check` to just
 # report status without building.  See scripts/build-siblings.sh.
+# Any sibling that fails to build fails this recipe, and with it `test-gui`.
+# A caller running only some specs, whose specs fail by name on an absent
+# sibling, sets BUILD_SIBLINGS_KEEP_GOING=1 (or passes `--keep-going`): the
+# failures are still named, but a recorder those specs never use cannot fail
+# them.
 build-siblings *args:
   bash scripts/build-siblings.sh {{args}}
 
@@ -318,15 +514,15 @@ capture-book-assets:
   CODETRACER_BOOK_SCREENSHOT_DIR="$(pwd)/docs/book-isonim/static/img/visual_recordings" \
     bash scripts/docs/capture-visual-recording-screenshots.sh
 
-# Regenerate the DeepReview screenshots the book serves from
-# `/assets/img/deep_review/`. Same discipline as `capture-book-assets`: it
+# Regenerate the LiveDiff screenshots the book serves from
+# `/assets/img/live_diff/`. Same discipline as `capture-book-assets`: it
 # records a real Noir program, collects a real review dataset and photographs
 # the real `ct review` window, and fails with a named remedy rather than
 # leaving stale images in place. Needs nargo, Xvfb, xdotool and ImageMagick.
 capture-deep-review-assets:
   #!/usr/bin/env bash
   set -euo pipefail
-  CODETRACER_BOOK_SCREENSHOT_DIR="$(pwd)/docs/book-isonim/static/img/deep_review" \
+  CODETRACER_BOOK_SCREENSHOT_DIR="$(pwd)/docs/book-isonim/static/img/live_diff" \
     bash scripts/docs/capture-deep-review-screenshots.sh
 
 # Capture the DeepReview design-review matrix (UD-0): every named view, at
@@ -428,7 +624,7 @@ build-vscode-middleware output:
 # the env var CT_HMR=1 — without it the transport stays uninstalled
 # even in this binary, so this output can be the everyday dev binary.
 # CT_HMR_BUNDLE optionally overrides the bundle file the FS watcher
-# observes; the default is `src/build-debug/public/ui.js`.
+# observes; the default is `src/build-debug-repro/public/ui.js`.
 #
 # `--hotCodeReloading:on` is absent here for the reason spelled out over
 # `build-ui-js` above, and the two flags are unrelated despite both being about
@@ -604,9 +800,6 @@ test-reprobuild-hcr-mcr-dap:
       export REPRO_MONITOR_SHIM_LIB="$reprobuild_root/build/lib/librepro_monitor_shim.dylib"
     fi
   fi
-  if [ -z "${REPRO_PUBLIC_CLI_PATH:-}" ] && [ -n "$repro_bin" ]; then
-    export REPRO_PUBLIC_CLI_PATH="$repro_bin"
-  fi
 
 
   # --- ct-native-replay (codetracer-native-backend sibling) ---
@@ -665,6 +858,8 @@ test-reprobuild-hcr-mcr-dap:
   cd src/db-backend
   lock_backup="$(mktemp "${TMPDIR:-/tmp}/codetracer-m3-cargo-lock.XXXXXX")"
   cp Cargo.lock "$lock_backup"
+  # The test builds offline; download first what this machine lacks.
+  cargo fetch --quiet --offline 2>/dev/null || cargo fetch
   cargo test --offline --no-default-features --features io-transport,syntax-highlight \
     --test reprobuild_hcr_mcr_dap_test -- --nocapture
 
@@ -742,7 +937,7 @@ test-reprobuild-hcr-in-codetracer:
     exit 0
   fi
   if [ "$(uname -s)" = "Darwin" ] && [ -z "${CT_NATIVE_REPLAY_PATH:-}" ] && [ -z "${CT_NATIVE_REPLAY_BIN:-}" ] && [ -z "${CODETRACER_CT_NATIVE_REPLAY_CMD:-}" ] && [ -x "$native_backend/target/debug/ct-native-replay" ]; then
-    (cd "$native_backend" && just sign-macos-binary)
+    (cd "$native_backend" && "$repo_root/ci/lib/build-quietly.sh" "ct-native-replay's signature" just sign-macos-binary)
   fi
   if [ -z "${CT_NATIVE_REPLAY_PATH:-}" ] && [ -z "${CT_NATIVE_REPLAY_BIN:-}" ] && [ -z "${CODETRACER_CT_NATIVE_REPLAY_CMD:-}" ] && [ -x "$native_backend/target/debug/ct-native-replay" ]; then
     export CT_NATIVE_REPLAY_PATH="$native_backend/target/debug/ct-native-replay"
@@ -778,20 +973,22 @@ test-reprobuild-hcr-in-codetracer:
   # so a platform/sibling SKIP above exits cleanly without an expensive build.
   just build-once
 
-  ct_bin="${CODETRACER_BUILD_DIR:-$repo_root/src/build-debug}/bin/ct"
+  ct_bin="${CODETRACER_BUILD_DIR:-$repo_root/src/build-debug-repro}/bin/ct"
   if [ ! -x "$ct_bin" ]; then
     echo "Error: CodeTracer build did not produce executable ct at $ct_bin" >&2
     exit 1
   fi
-  export PATH="$repo_root/src/build-debug/bin:$PATH"
+  export PATH="$repo_root/src/build-debug-repro/bin:$PATH"
 
   cd src/db-backend
+  # The test builds offline; download first what this machine lacks.
+  cargo fetch --quiet --offline 2>/dev/null || cargo fetch
   cargo test --offline --no-default-features --features io-transport,syntax-highlight \
     --test reprobuild_hcr_in_codetracer_test -- --nocapture
 
 # End-to-end HMR test against the actual ct binary. Requires
 # `just build` (or `just build-once`) to have produced the
-# HMR-enabled renderer at src/build-debug/bin/ct. Tests:
+# HMR-enabled renderer at src/build-debug-repro/bin/ct. Tests:
 #   - JS-bundle hot reload by directly mutating ui.js
 #   - CSS LiveReload by directly mutating loader.css
 #   - No full-page navigation across a JS reload
@@ -817,15 +1014,64 @@ test-hmr-e2e:
       ;;
   esac
 
-build-storybook-components:
-  mkdir -p storybook/dist
-  nim \
-    -d:chronicles_enabled=off \
-    -d:ctRenderer \
-    --path:../nim-everywhere/src \
-    --hints:off \
-    --out:storybook/dist/components.js \
-    js src/frontend/storybook_components.nim
+# Refresh the Agent Harbor fixtures the front-end prototypes are built over.
+# The captured set is private and is written beside this checkout, never into
+# a public repository: a READ-ONLY snapshot of the Agent Harbor server `ah` is
+# configured with, campaign plans, branch diffs, `ct test` runs with a trace,
+# and agents driven by scenario files on Agent Harbor's mock server and mock
+# agent. The synthetic set public builds use
+# (../nim-agents-isonim-viewmodels/fixtures/agent-harbor) is regenerated too.
+# Then the scrub check (no credential, prompt or infrastructure identifier in a
+# fixture; no private fixture in a public repository) and its self-test, which
+# plants a credential, a prompt and private fixtures and must see the check
+# fail on each. See scripts/capture-agent-harbor-fixtures.sh for the
+# prerequisites.
+[positional-arguments]
+capture-agent-harbor-fixtures *args:
+  bash scripts/capture-agent-harbor-fixtures.sh capture "$@"
+
+# The scrub check and its self-test alone, over the fixture sets as they are.
+[positional-arguments]
+check-agent-harbor-fixtures *args:
+  bash scripts/capture-agent-harbor-fixtures.sh check "$@"
+
+# Write StoryBook's story files from the one story declaration,
+# `src/frontend/stories/codetracer_stories.nim`, into the git-ignored
+# `storybook/stories/generated/` (one CSF file per section, plus
+# `stories.json`, the StoryBook id of every story). The IsoNim Editor instance
+# (`just isonim-editor-codetracer`) reads the same declaration, so the two
+# review surfaces cannot show different stories.
+storybook-stories:
+  nim r --hints:off tools/stories/emit_storybook_stories.nim
+
+# The IsoNim Editor instance over CodeTracer's stories (the same declaration
+# StoryBook's are generated from), with design review and agent sessions in
+# this checkout. Serves on 127.0.0.1:6106 until stopped (`--port N`, `--bind
+# ADDR`, a loopback address); from another computer, forward the port with
+# `ssh -L 6106:127.0.0.1:6106 <host>`. `--smoke` builds it, serves it on a free loopback port with a
+# deterministic test agent, checks it in a headless browser and exits 0/1.
+# See scripts/isonim-editor-codetracer.sh.
+[positional-arguments]
+isonim-editor-codetracer *args:
+  bash scripts/isonim-editor-codetracer.sh "$@"
+
+# e2e_codetracer_instance_layouts_fit_and_100: builds the IsoNim Editor
+# instance into its own tree, serves it on a free loopback port and checks, in
+# headless Chromium at 1920x1080 and in both themes, that every full-window
+# layout story (Layouts L1 to L14) opened at the Wide screen type fits the
+# preview area and shows at 100% with scrollbars, by measurement. Screenshots,
+# measurements.json and results.json land in
+# build/isonim-editor-codetracer-layouts/layouts/.
+# See tools/isonim-editor/layouts-fit-and-100.mjs.
+test-isonim-editor-layouts-fit-and-100:
+  bash scripts/isonim-editor-codetracer.sh --layouts-fit-and-100
+
+# The compile is a script, not a recipe body, so `ci/test/stale-artefact-guards-test.sh`
+# can run the stamp against a stub `nim`. The stamp is what lets the bundle read as
+# fresh when nim wrote the same bytes and left its mtime alone; see the header of
+# scripts/build-storybook-components.sh.
+build-storybook-components: storybook-stories
+  bash scripts/build-storybook-components.sh
 
 # Install `storybook/node_modules` from the committed lockfile.
 #
@@ -848,19 +1094,109 @@ build-storybook-components:
 storybook-deps:
   bash scripts/storybook-deps.sh
 
-storybook: build-storybook-components storybook-deps
+# Compile the stylesheets StoryBook draws (`src/build-debug-repro/frontend/styles/`,
+# mounted by storybook/.storybook/main.ts) through repro.nim's `frontend-styles`
+# target. Without it a StoryBook built after a `.styl` edit drew the CSS of the
+# last `just build-once`. See scripts/build-storybook-styles.sh.
+storybook-styles:
+  bash scripts/build-storybook-styles.sh
+
+# Build the public resources StoryBook mounts (`src/build-debug-repro/public`,
+# a `staticDirs` entry in storybook/.storybook/main.ts) through repro.nim's
+# `frontend-public-resources` target. `storybook build` refuses a missing static
+# directory (exit 7), and nothing but `just build-once` built this one. Its own
+# recipe, not a step of `storybook-styles`: the two build different targets
+# for different mounts, and `storybook-styles` stamps the stylesheets it
+# compiles, a stamp the public tree has no part in. See
+# scripts/build-storybook-public.sh.
+storybook-public:
+  bash scripts/build-storybook-public.sh
+
+# Both of the above in ONE `repro build`: what `storybook` and
+# `storybook-build` need. A `repro build` spends about 45 s on a warm tree
+# loading the recipe and every sibling recipe it reaches, whatever the target,
+# and the two targets' own cache checks take a fraction of a second, so two
+# recipes paid that twice per StoryBook build. Same targets, same stamp. See
+# scripts/build-storybook-recipe-outputs.sh.
+storybook-recipe-outputs:
+  bash scripts/build-storybook-recipe-outputs.sh styles public
+
+# THE STYLES AND THE PUBLIC RESOURCES COME FIRST because the components compile
+# reads one of their outputs. Their build runs `scripts/build-once.sh`, which
+# regenerates isonim's Tailwind map (`scripts/build-tailwind.sh` -> isonim's
+# `build/tailwind-styles.json`) on every run, and
+# `src/frontend/storybook_components.nim` embeds that map at compile time
+# through isonim's `dsl/tailwind.nim` (`staticRead`, or `{}` when the file is
+# missing). Compiled first, the bundle embedded the map from before this
+# build, or none at all on a tree that never had one, and the freshness check
+# then refused it, rightly, for a map written after its compile. Nothing flows
+# the other way: the extract scans isonim's `src` and this repo's
+# `src/frontend`, which the compile does not write (it writes
+# `storybook/dist`). See tools/visual-review/storybook-freshness.mjs
+# (`RECIPE_OUTPUTS`) for a styles run after the compile.
+storybook: storybook-recipe-outputs build-storybook-components storybook-deps
   cd storybook && npm run storybook
 
-storybook-build: build-storybook-components storybook-deps
+storybook-build: storybook-recipe-outputs build-storybook-components storybook-deps
   chmod -R u+w storybook/storybook-static 2>/dev/null || true
   rm -rf storybook/storybook-static
   cd storybook && npm run build-storybook
-  # tup/webpack/storybook all exit 0 on an empty output tree; assert the
+  # webpack/storybook exit 0 on an empty output tree; assert the
   # artefact `ensure-storybook-static` promises its callers.
   test -f storybook/storybook-static/index.html
 
 storybook-check-styles: storybook-deps
   cd storybook && npm run check-styles
+
+# `just storybook-build` serves the stylesheets as they are in the tree: makes
+# the build tree's CSS stale, runs the recipe, and compares every served sheet
+# byte for byte with what stylus compiles from src/frontend/styles now. Needs
+# the dev shell. See ci/test/storybook-styles-test.sh.
+test-storybook-styles:
+  bash ci/test/storybook-styles-test.sh
+
+# Render EVERY story (both themes) from a fresh `storybook-static` and fail on
+# a placeholder ("No structure story registered", or an empty / loading /
+# error state, or nothing but lines worded as an empty, loading or error
+# message, in a story that declares data), an empty panel (nothing visible beyond chrome, the panel's own name
+# and Monaco's gutter), a panel at another type size than the window's (one
+# mounted outside the app's `#ROOT > .session-container`), a console error, a
+# page error, a failed or aborted request (only the theme stylesheet a theme
+# switch supersedes is excused) or a play check that threw; a story that
+# declares a state must show it. Each story's declared state is in
+# `src/frontend/stories/codetracer_stories.nim`. The self-test plants each
+# failure into a story that passes and fails unless the check catches every
+# one. Options after `--` go to the script
+# (`--filter <id-part>`, `--theme dark`, `--jobs N`, `--shots <dir>`,
+# `--url <running storybook>`); see storybook/scripts/check-story-render.mjs.
+[positional-arguments]
+storybook-check-render *args: storybook-build
+  node storybook/scripts/check-story-render.mjs --self-test
+  node storybook/scripts/check-story-render.mjs "$@"
+
+# Count the whole-document restyles the Changes panel's path cuts cost
+# (`ChangesCodeLongKeyboard` at 360px, 300 cuts) from Chromium's
+# `UpdateLayoutTree` element counts, and fail when the cuts, an inline-style
+# write or an inserted element restyle the whole document; also checks that
+# the caption bar's welcome-screen switch still switches. Counts, not time, so
+# a loaded host cannot flip the verdict. The self-test plants the old
+# `:root:has([style...])` caption rule, a `:root:has()` naming a class, a
+# forced caption height and an uncut 1440px mount, and fails unless each is
+# caught. See storybook/scripts/check-style-invalidation.mjs; its static
+# sibling is `just test-css-has-invalidation`.
+storybook-check-style-invalidation *args: storybook-build
+  node storybook/scripts/check-style-invalidation.mjs --self-test {{args}}
+
+# Check directories of captures written by tools/visual-review/capture-storybook.mjs
+# (which shoots only stories the render check's judge passes, and records each
+# image's verdict in the directory's capture-verdicts.json): every PNG must be
+# the one a judged capture wrote, and must draw something inside each box where
+# its story drew content. Runs the check's self-test first. `--pixels-only`
+# judges the images on their pixels alone.
+[positional-arguments]
+check-storybook-captures *args:
+  node tools/visual-review/check-storybook-captures.mjs --self-test
+  node tools/visual-review/check-storybook-captures.mjs "$@"
 
 [positional-arguments]
 ensure-storybook-static *args:
@@ -892,7 +1228,18 @@ ensure-storybook-static *args:
   done
 
   if [ "$needs_storybook" -eq 1 ]; then
-    just storybook-build
+    # When CODETRACER_SKIP_INFRA_TESTS=1 and the static tree already exists,
+    # skip the storybook rebuild.  storybook-build runs `repro build` as a
+    # recipe-outputs step; that compilation can fail on a workspace whose
+    # sibling repro.nim files use a newer reprobuild API than the installed
+    # binary.  The static tree is sufficient for the storybook spec files that
+    # remain in the testIgnore-exempt suite under CODETRACER_SKIP_INFRA_TESTS.
+    if [ "${CODETRACER_SKIP_INFRA_TESTS:-0}" = "1" ] && \
+       [ -f storybook/storybook-static/index.html ]; then
+      : # already built; skip for infra-skipped run
+    else
+      just storybook-build
+    fi
   fi
 
 serve-docs hostname="localhost" port="3000":
@@ -986,15 +1333,21 @@ test-rust:
   # developer's profile. Not a `.cargo/config.toml` [env]: that would move a
   # developer's own `cargo run` too.
   source ci/lib/codetracer-home.sh
+  # On Linux the recipe runs again inside a sandbox over the user's state, so
+  # only its own writes can fail it (ci/lib/codetracer-home.sh).
+  ct_user_state_stage_sandbox rust-tests bash "$0" || :
   ct_export_scratch_codetracer_home rust-tests
-  trap 'report_skips; rm -rf ${ct_scratch_home_created:+"$ct_scratch_home_created"}' EXIT
+  trap '_ct_rc=$?; report_skips; ct_remove_scratch_codetracer_home rust-tests; ct_user_state_guard_exit rust-tests "$_ct_rc"' EXIT
+  # Every nextest run below goes to its end (`--no-fail-fast`): one failing
+  # test would otherwise leave the rest of its crate without a verdict. The
+  # recipe still stops after the first run that had a failure.
   # The resolver itself (both sides of the CODETRACER_HOME contract).
-  ( cd libs/ct-home && cargo test )
+  ( cd libs/ct-home && {{rqt}} cargo test )
   # `libs/ct-dap-client` is a plain path dev-dependency of src/db-backend, so
   # db-backend's run never builds its test targets. Its own tests cover the
   # DAP runners' ct-native-replay finder, which must resolve the worker the
   # db-backend harness recorded with.
-  ( cd libs/ct-dap-client && cargo test )
+  ( cd libs/ct-dap-client && {{rqt}} cargo test )
   # `libs/ct-data-breakpoints` holds the admission rules for DAP data
   # breakpoints (watchpoints) and is a plain path dependency of BOTH
   # src/db-backend and src/backend-manager -- neither of which builds a
@@ -1002,16 +1355,21 @@ test-rust:
   # its `conformance_cases()` table is exactly what the mock/real parity
   # tests in those two crates are anchored to. A dark anchor is not an
   # anchor. (ci/test/rust-test-crate-coverage.sh is the gate that says so.)
-  ( cd libs/ct-data-breakpoints && cargo nextest run --release )
+  ( cd libs/ct-data-breakpoints && {{rqt}} cargo nextest run --release --no-fail-fast )
   # `libs/ct-open-beneath` is the one rule both read sides (backend-manager's
   # MCP `read_source_file`, db-backend's reads of a recording's source copies)
   # open recorded paths through, without following a symlink below the base.
   # It is a path dependency of both, so for the reason above its tests --
   # the checks on that confinement -- run only here.
-  ( cd libs/ct-open-beneath && cargo test )
+  ( cd libs/ct-open-beneath && {{rqt}} cargo test )
+  # `libs/ct-flow-wire` elides and restores the default fields of a flow
+  # update's step values (`valueEncoding: "elided-defaults-1"`), a path
+  # dependency of src/db-backend, libs/ct-dap-client and
+  # src/backend-manager; its round-trip tests run only here.
+  ( cd libs/ct-flow-wire && {{rqt}} cargo test )
   pushd src/db-backend
   # Unit tests (inside the binary)
-  cargo nextest run --release --bin replay-server
+  {{rqt}} cargo nextest run --release --no-fail-fast --bin replay-server
   # Run ignored unit tests separately.  When the binary happens to
   # have no #[ignore]'d tests at all, nextest exits with code 4
   # ("no tests to run") which we don't want to surface as a failure
@@ -1022,7 +1380,7 @@ test-rust:
   # input nothing in the suite produces (e.g. `just test-valid-trace <dir>`);
   # they are ignored so they never count as passed, and fail if run without
   # their input, so they are left out of this sweep by name.
-  cargo nextest run --release --bin replay-server --run-ignored ignored-only -E 'not test(/::manual_/)' || \
+  {{rqt}} cargo nextest run --release --no-fail-fast --bin replay-server --run-ignored ignored-only -E 'not test(/::manual_/)' || \
     if [ "$?" = "4" ]; then \
       echo "  (no ignored tests in replay-server; treating as no-op)"; \
     else \
@@ -1036,7 +1394,7 @@ test-rust:
   # not necessarily under src/backend-manager/target where the script looks,
   # so the path cargo reports is handed to the script explicitly.
   pushd ../backend-manager
-  session_manager="$(cargo build --release --bin session-manager --message-format=json-render-diagnostics \
+  session_manager="$({{rqj}} cargo build --release --bin session-manager --message-format=json-render-diagnostics \
     | jq -r 'select(.reason == "compiler-artifact" and .executable != null) | .executable' | tail -n 1)"
   popd
   if [ ! -x "$session_manager" ]; then
@@ -1072,10 +1430,10 @@ test-rust:
     not_provided="$(cd ../.. && realpath "$CODETRACER_TEST_LANE_NOT_PROVIDED")"
     filter="$filter and ($(bash ../../ci/lib/not-provided-filter.sh "$not_provided" "$PWD/tests"))"
   fi
-  cargo nextest run --release --test '*' -E "$filter"
+  {{rqt}} cargo nextest run --release --no-fail-fast --test '*' -E "$filter"
   # The replay-server path, reported by cargo for the same reason as the
   # session-manager's above: libs/jsbound's e2e test drives it.
-  replay_server="$(cargo build --release --bin replay-server --message-format=json-render-diagnostics \
+  replay_server="$({{rqj}} cargo build --release --bin replay-server --message-format=json-render-diagnostics \
     | jq -r 'select(.reason == "compiler-artifact" and .executable != null) | .executable' | tail -n 1)"
   popd
   if [ ! -x "$replay_server" ]; then
@@ -1088,7 +1446,7 @@ test-rust:
   # recording with `ct trace info`, i.e. the session-manager and
   # replay-server built above; it fails rather than skips without them.
   ( cd libs/jsbound && JSBOUND_E2E_SESSION_MANAGER="$session_manager" \
-      CODETRACER_REPLAY_SERVER_CMD="$replay_server" cargo nextest run --release )
+      CODETRACER_REPLAY_SERVER_CMD="$replay_server" {{rqt}} cargo nextest run --release --no-fail-fast )
   pushd src/backend-manager
   # The same list, for backend-manager's tests: real_recording_integration's
   # rr tests and the tests that record with ct-mcr fail without tools the
@@ -1101,7 +1459,7 @@ test-rust:
   if [ -n "$not_provided" ]; then
     bm_filter="$(bash ../../ci/lib/not-provided-filter.sh "$not_provided" "$PWD/tests")"
   fi
-  cargo nextest run --release -E "$bm_filter"
+  {{rqt}} cargo nextest run --release --no-fail-fast -E "$bm_filter"
   # mcp_dive_in_fetch_gateway_test needs a running codetracer-ci as its
   # gateway; it is excluded here, by name, and runs through
   # `just t_mcp_dive_in_fetch_sends_token_only_to_gateway` in the sibling
@@ -1122,7 +1480,7 @@ test-rust:
     echo "  t_mcp_daemon_answers_no_peer_of_another_user (needs \`sudo -n -u nobody\`; runs in"
     echo "  codetracer.yml test-non-gui, Linux leg, where ci/test/non-gui.sh declares it)"
   fi
-  cargo nextest run --release --run-ignored ignored-only -E "not binary(mcp_dive_in_fetch_gateway_test) and ($peer_filter) and ($bm_filter)" || \
+  {{rqt}} cargo nextest run --release --no-fail-fast --run-ignored ignored-only -E "not binary(mcp_dive_in_fetch_gateway_test) and ($peer_filter) and ($bm_filter)" || \
     if [ "$?" = "4" ]; then \
       echo "  (no ignored tests in backend-manager; treating as no-op)"; \
     else \
@@ -1137,7 +1495,7 @@ test-rust:
 # `spans.dat` and only falls back to a `session_manifest.jsonl` /
 # `codetracer_spans.jsonl` sidecar when the container has no stream.
 #
-# The script FAILS when `src/build-debug/bin/ct` has not been built, so run
+# The script FAILS when `src/build-debug-repro/bin/ct` has not been built, so run
 # `just build-once` first.  It is deliberately not safe to run in a bare dev
 # shell: exiting 0 on a missing binary made "ct print is untested" and
 # "ct print works" indistinguishable.  Set CT_PRINT_ALLOW_MISSING=1 to skip it
@@ -1152,8 +1510,11 @@ test-python-api:
   #!/usr/bin/env bash
   set -euo pipefail
   source ci/lib/codetracer-home.sh
+  # On Linux the recipe runs again inside a sandbox over the user's state, so
+  # only its own writes can fail it (ci/lib/codetracer-home.sh).
+  ct_user_state_stage_sandbox python-api bash "$0" || :
   ct_export_scratch_codetracer_home python-api
-  trap 'rm -rf ${ct_scratch_home_created:+"$ct_scratch_home_created"}' EXIT
+  trap '_ct_rc=$?; ct_remove_scratch_codetracer_home python-api; ct_user_state_guard_exit python-api "$_ct_rc"' EXIT
   cd python-api
   python3 -m pytest -q tests
 
@@ -1161,7 +1522,7 @@ test-python-api-gate:
   bash ci/test/python-api-gate-test.sh
 
 # Run all non-GUI tests.
-# test-frontend-js needs npm-installed jsdom (available after tup build, not in bare nix shell).
+# test-frontend-js needs npm-installed jsdom (available after the build, not in bare nix shell).
 # test-python-recorder needs a built ct binary.
 # Both are skipped here; they run in their own CI steps or via dev builds.
 #
@@ -1211,22 +1572,30 @@ test:
   bash ci/lib/run-just-lanes.sh test \
     test-build-alignment \
     test-build-once-platform-lock \
+    test-provision-flake-only-siblings \
+    test-check-platform-lock-pins \
     test-build-once-repro-selection \
+    test-build-once-shared-runquota-daemon \
     test-build-freshness \
     test-plat37-shim-gate \
     test-gpui-shim-staging \
     test-flake-pin-alignment \
+    test-reprobuild-dependency-pins \
+    test-pinned-repro-sibling-recipes \
     test-reprobuild-catalog-coverage \
     test-dev-env-flake-metadata \
+    test-dev-env-sibling-overrides-lock \
     test-flake-lock-node-dates \
     test-npm-install-yarn-lock \
     test-python-version-alignment \
     test-python-api-gate \
     test-python-api \
     test-sibling-backend-path \
+    test-user-state-sandbox-runquota \
     test-agent-api-contract \
     test-rust \
     test-sibling-cargo-locks \
+    test-config-schema \
     test-nimsuggest \
     "$@"
 
@@ -1265,7 +1634,7 @@ test-gui-prebuilt *args:
 # For visible windows on your desktop, use `just test-gui-visible` instead.
 #
 # `build-once` runs as a prereq so the rebuilt frontend + replay-server are
-# fresh before tests launch — without this, db-backend / Nim frontend / Tup
+# fresh before tests launch — without this, db-backend / Nim frontend
 # changes that haven't been compiled silently produce stale-binary test
 # failures (see task #317 + the May 19→20 staleness incident that produced
 # the "ct-mcr binary not found" Cluster B failure).
@@ -1321,6 +1690,49 @@ test-hcr-launch-under-hcr *args:
 test-hcr-launch-arms *args:
   bash scripts/hcr6-launch-arms.sh {{args}}
 
+# Open the Playwright UI mode against the current desktop session.
+# On Linux, requires a running display server ($DISPLAY must be set).
+# Accepts optional spec-file arguments to pre-filter the test list.
+# `build-once` runs as a prereq so frontend changes are compiled first (task #317).
+# Siblings are NOT rebuilt here — run `just build-siblings` first if needed.
+[positional-arguments]
+test-gui-ui *args: build-once
+  #!/usr/bin/env bash
+  set -e
+  case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*|*_NT*)
+      ;;
+    *)
+      if [ -z "${DISPLAY:-}" ]; then
+        echo "Error: \$DISPLAY is not set. Run this from a desktop session." >&2
+        exit 1
+      fi
+      ;;
+  esac
+  bash "${CODETRACER_REPO_ROOT_PATH}/ci/lib/npm-install.sh" "${CODETRACER_REPO_ROOT_PATH}/src/tests/gui"
+  cd "${CODETRACER_REPO_ROOT_PATH}/src/tests/gui"
+  npx tsc --noEmit
+  # Playwright's --ui mode opens its own browser window using an internal
+  # registry lookup that ignores PLAYWRIGHT_BROWSERS_PATH's layout when the
+  # revision number embedded in playwright-core doesn't match what the nix
+  # package provides.  Build a thin overlay directory with a symlink at the
+  # exact revision path playwright-core expects, pointing at the real binary.
+  _PW_UI_OVERLAY="$(mktemp -d)"
+  _PW_SRC="${PLAYWRIGHT_BROWSERS_PATH:-}"
+  if [ -n "$_PW_SRC" ]; then
+    # Ask playwright-core which revision it wants.
+    _EXPECTED_PATH="$(node -e "process.stdout.write(require('./node_modules/playwright-core').chromium.executablePath())" 2>/dev/null || true)"
+    # Glob for the actual nix chrome wrapper (avoids find which may not traverse
+    # nix-store directories with --maxdepth reliably).
+    _ACTUAL_BIN="$(ls "${_PW_SRC}"/chromium-[0-9]*/*/chrome 2>/dev/null | grep -v headless | head -1 || true)"
+    if [ -n "$_EXPECTED_PATH" ] && [ -n "$_ACTUAL_BIN" ]; then
+      mkdir -p "$(dirname "$_EXPECTED_PATH" | sed "s|^$_PW_SRC|$_PW_UI_OVERLAY|")"
+      ln -sf "$_ACTUAL_BIN" "$(echo "$_EXPECTED_PATH" | sed "s|^$_PW_SRC|$_PW_UI_OVERLAY|")"
+      export PLAYWRIGHT_BROWSERS_PATH="$_PW_UI_OVERLAY"
+    fi
+  fi
+  CODETRACER_DEV_TOOLS=0 PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=true npx playwright test --ui "$@"
+
 # Run GUI tests with windows visible on the current desktop session.
 # On Linux, requires a running display server ($DISPLAY must be set).
 # On Windows, always works (no $DISPLAY needed).
@@ -1372,7 +1784,7 @@ test-gui-visible *args: build-once build-siblings
 # Linux, starts Xvfb via `test-gui-prebuilt`, and builds storybook, none of
 # which these need. It is also not given `build-once` as a prereq, so it
 # stays usable as a fast local loop — the cost is that it reads whatever
-# `src/build-debug/frontend/styles` currently holds, so RUN `just build-once`
+# `src/build-debug-repro/frontend/styles` currently holds, so RUN `just build-once`
 # FIRST after editing any `.styl` or you are grading the previous build. CI
 # gets this right by construction: it runs after the package is built.
 #
@@ -1391,7 +1803,8 @@ test-css-contrast-guards *args:
   cd src/tests/gui && \
     npx playwright test tests/status-bar/footer-visibility-css-guard.spec.ts \
                         tests/status-bar/footer-contrast-guard.spec.ts \
-                        tests/build/build-panel-contrast-guard.spec.ts {{args}}
+                        tests/build/build-panel-contrast-guard.spec.ts \
+                        tests/empty-states/empty-state-centring-guard.spec.ts {{args}}
 
 # Run the MCR visual replay regression gate used by CI.
 test-visual-replay-gate:
@@ -1480,6 +1893,25 @@ test-launcher-recorder-e2e recorder="codetracer-python-recorder" lang="python":
 # See ci/test/launcher-recorder-e2e-workflow-test.sh.
 test-launcher-recorder-e2e-wiring:
   bash ci/test/launcher-recorder-e2e-workflow-test.sh
+
+# The PHP recorder's downstream lane: RUNS php-recorder-downstream.yml's plan
+# step under good and bad callers and revisions and its "predates this lane"
+# refusal against fixture checkouts, checks the caller's `with:` against the
+# declared inputs (when ../codetracer-php-recorder is present), and rejects a
+# set of mutations of the workflow, with a positive control. Stock bash.
+# See ci/test/php-recorder-downstream-workflow-test.sh.
+test-php-recorder-downstream-wiring:
+  bash ci/test/php-recorder-downstream-workflow-test.sh
+
+# codetracer-image-diff's downstream lane: RUNS image-diff-downstream.yml's
+# plan step under good and bad callers and revisions and its "predates this
+# lane" refusal against fixture checkouts, checks the caller's `with:` against
+# the declared input (when ../codetracer-image-diff is present), runs the
+# driver's refusals that need no dev shell, and rejects a set of mutations of
+# the workflow, with a positive control. Stock bash.
+# See ci/test/image-diff-downstream-workflow-test.sh.
+test-image-diff-downstream-wiring:
+  bash ci/test/image-diff-downstream-workflow-test.sh
 
 # Verify that a FAILED sibling build prints the tail of its own build log, both
 # in scripts/build-siblings.sh's summary and in the launcher<->recorder
@@ -1619,7 +2051,7 @@ tail pid_or_current_or_last kind process="default" instance_index="0":
   tail -f ${log_file_path}
 
 build-nix:
-  nix build --print-build-logs '.?submodules=1#codetracer' --show-trace --keep-failed
+  ci/lib/build-quietly.sh "the codetracer package" nix build --print-build-logs '.?submodules=1#codetracer' --show-trace --keep-failed
 
 attic-push-nix-package:
   attic push ${ATTIC_CACHE:?} $(nix build --print-out-paths ".?submodules=1#codetracer")
@@ -1637,7 +2069,7 @@ pid pid_or_current_or_last:
   #!/usr/bin/env bash
   # argument can be either `current`, `last` or a pid number
   if [[ "{{pid_or_current_or_last}}" == "current" ]]; then \
-    echo $(ps aux | grep src/build-debug/codetracer | head -n 1 | awk '{print $2}') ; \
+    echo $(ps aux | grep src/build-debug-repro/bin/ct | head -n 1 | awk '{print $2}') ; \
   elif [[ "{{pid_or_current_or_last}}" == "last" ]]; then \
     TTMP=$(just findtmp) ; \
     echo $(cat $TTMP/last-start-pid) ; \
@@ -1768,7 +2200,7 @@ setcap-bpf:
   if [ "$(uname)" != "Linux" ]; then
     exit 0
   fi
-  CT_BIN="${CODETRACER_BUILD_DIR:-$(pwd)/src/build-debug}/bin/ct"
+  CT_BIN="${CODETRACER_BUILD_DIR:-$(pwd)/src/build-debug-repro}/bin/ct"
   if [ ! -f "$CT_BIN" ]; then
     exit 0
   fi
@@ -1794,13 +2226,13 @@ build-bpf-programs:
   #!/usr/bin/env bash
   set -euo pipefail
   LIBBPF_PATH=$(nix build nixpkgs#libbpf --no-link --print-out-paths 2>/dev/null)
-  mkdir -p src/build-debug/share
+  mkdir -p src/build-debug-repro/share
   clang -target bpf -D__TARGET_ARCH_x86 \
     -I src/bpf-monitor -I "$LIBBPF_PATH/include" \
     -O2 -g \
     -c src/bpf-monitor/monitor.bpf.c \
-    -o src/build-debug/share/monitor.bpf.o
-  echo "Built src/build-debug/share/monitor.bpf.o"
+    -o src/build-debug-repro/share/monitor.bpf.o
+  echo "Built src/build-debug-repro/share/monitor.bpf.o"
 
 # Native BPF monitor unit tests — exercises ring buffer event processing,
 # struct layout verification, and environment deduplication without BPF.
@@ -1819,7 +2251,7 @@ test-bpf-native:
 # process events, and reports them to a mock CI backend.
 # Requires: build-once + build-bpf-programs + developer-setup.
 # The test binary does NOT need BPF caps — it spawns the ct binary which
-# already has them from the tup build rule or `just setcap-bpf`.
+# already has them from the post-build setcap step or `just setcap-bpf`.
 test-bpf-native-integration:
   #!/usr/bin/env bash
   set -euo pipefail
@@ -1884,11 +2316,14 @@ test-acp-notifications:
   #!/usr/bin/env bash
   set -euo pipefail
   source ci/lib/codetracer-home.sh
+  # On Linux the recipe runs again inside a sandbox over the user's state, so
+  # only its own writes can fail it (ci/lib/codetracer-home.sh).
+  ct_user_state_stage_sandbox acp-notifications bash "$0" || :
   ct_export_scratch_codetracer_home acp-notifications
   notification_test="$(mktemp "${TMPDIR:-/tmp}/codetracer-acp-notifications.XXXXXX.js")"
   sessions_test="$(mktemp "${TMPDIR:-/tmp}/codetracer-acp-sessions.XXXXXX.js")"
   git_changes_test="$(mktemp "${TMPDIR:-/tmp}/codetracer-acp-git-changes.XXXXXX.js")"
-  trap 'rm -f "$notification_test" "$sessions_test" "$git_changes_test"; rm -rf ${ct_scratch_home_created:+"$ct_scratch_home_created"}' EXIT
+  trap '_ct_rc=$?; rm -f "$notification_test" "$sessions_test" "$git_changes_test"; ct_remove_scratch_codetracer_home acp-notifications; ct_user_state_guard_exit acp-notifications "$_ct_rc"' EXIT
   nim js -d:nodejs -d:server -d:chronicles_enabled=off \
     --out:"$notification_test" src/frontend/tests/acp_notification_test.nim
   node "$notification_test"
@@ -1911,28 +2346,46 @@ test-frontend-js:
   # trace index or recordings. The JS backend has no force-imported isolation
   # module, so this recipe is where the variable comes from.
   source ci/lib/codetracer-home.sh
+  # On Linux the recipe runs again inside a sandbox over the user's state, so
+  # only its own writes can fail it (ci/lib/codetracer-home.sh).
+  ct_user_state_stage_sandbox frontend-js bash "$0" || :
   ct_export_scratch_codetracer_home frontend-js
   nim_sourcemap_test="$(mktemp "${TMPDIR:-/tmp}/codetracer-nim-sourcemap-test.XXXXXX.js")"
+  nim_c_listing_test="$(mktemp "${TMPDIR:-/tmp}/codetracer-nim-c-listing-test.XXXXXX.js")"
   frontend_lang_test="$(mktemp "${TMPDIR:-/tmp}/codetracer-frontend-lang-test.XXXXXX.js")"
   scratchpad_dispatch_test="$(mktemp "${TMPDIR:-/tmp}/codetracer-scratchpad-add-dispatch-test.XXXXXX.js")"
   target_axes_js_test="$(mktemp "${TMPDIR:-/tmp}/codetracer-target-axes-js-test.XXXXXX.js")"
   ipc_registry_test="$(mktemp "${TMPDIR:-/tmp}/codetracer-ipc-registry-test.XXXXXX.js")"
   monaco_operations_test="$(mktemp "${TMPDIR:-/tmp}/codetracer-monaco-operations-test.XXXXXX.js")"
   desktop_list_operations_test="$(mktemp "${TMPDIR:-/tmp}/codetracer-desktop-list-operations-test.XXXXXX.js")"
+  formatted_source_view_test="$(mktemp "${TMPDIR:-/tmp}/codetracer-formatted-source-view-test.XXXXXX.js")"
   shortcut_presets_test="$(mktemp "${TMPDIR:-/tmp}/codetracer-shortcut-presets-test.XXXXXX.js")"
   shortcut_dialog_test="$(mktemp "${TMPDIR:-/tmp}/codetracer-shortcut-dialog-test.XXXXXX.js")"
+  about_dialog_test="$(mktemp "${TMPDIR:-/tmp}/codetracer-about-dialog-test.XXXXXX.js")"
   debug_toolbar_tooltips_test="$(mktemp "${TMPDIR:-/tmp}/codetracer-debug-toolbar-tooltips-test.XXXXXX.js")"
   component_registry_binding_test="$(mktemp "${TMPDIR:-/tmp}/codetracer-component-registry-binding-test.XXXXXX.js")"
   component_ids_across_sessions_test="$(mktemp "${TMPDIR:-/tmp}/codetracer-component-ids-across-sessions-test.XXXXXX.js")"
   stop_command_test="$(mktemp "${TMPDIR:-/tmp}/codetracer-stop-command-test.XXXXXX.js")"
+  caption_pie_test="$(mktemp "${TMPDIR:-/tmp}/codetracer-caption-pie-test.XXXXXX.js")"
   run_to_cursor_test="$(mktemp "${TMPDIR:-/tmp}/codetracer-run-to-cursor-test.XXXXXX.js")"
   html_sinks_probe="$(mktemp "${TMPDIR:-/tmp}/codetracer-html-sinks-probe.XXXXXX.js")"
+  # htmlSinks.test.mjs writes this file when it has run to its end. The exit
+  # trap fails the lane and names the suite while the file is still empty, so
+  # neither a suite that stops the recipe before it (`set -e`) nor a stop
+  # part-way through it can let the lane end without its result.
+  html_sinks_done="$(mktemp "${TMPDIR:-/tmp}/codetracer-html-sinks-done.XXXXXX")"
   dap_refusal_test="$(mktemp "${TMPDIR:-/tmp}/codetracer-dap-refusal-test.XXXXXX.js")"
-  trap 'rm -f "$nim_sourcemap_test" "$frontend_lang_test" "$scratchpad_dispatch_test" "$target_axes_js_test" "$ipc_registry_test" "$monaco_operations_test" "$desktop_list_operations_test" "$shortcut_presets_test" "$shortcut_dialog_test" "$debug_toolbar_tooltips_test" "$component_registry_binding_test" "$component_ids_across_sessions_test" "$stop_command_test" "$run_to_cursor_test" "$html_sinks_probe" "$dap_refusal_test"; rm -rf ${ct_scratch_home_created:+"$ct_scratch_home_created"}' EXIT
+  trap '_ct_rc=$?; rm -f "$nim_sourcemap_test" "$nim_c_listing_test" "$frontend_lang_test" "$scratchpad_dispatch_test" "$target_axes_js_test" "$ipc_registry_test" "$monaco_operations_test" "$desktop_list_operations_test" "$formatted_source_view_test" "$shortcut_presets_test" "$shortcut_dialog_test" "$about_dialog_test" "$debug_toolbar_tooltips_test" "$component_registry_binding_test" "$component_ids_across_sessions_test" "$stop_command_test" "$caption_pie_test" "$run_to_cursor_test" "$html_sinks_probe" "$dap_refusal_test"; if [ ! -s "$html_sinks_done" ]; then echo "test-frontend-js: htmlSinks.test.mjs did not finish with its assertion count right (a suite before it stopped the lane, it stopped part-way, or its count was off), so this lane fails" >&2; _ct_rc=1; fi; rm -f "$html_sinks_done"; ct_remove_scratch_codetracer_home frontend-js; ct_user_state_guard_exit frontend-js "$_ct_rc"' EXIT
   echo "Running Nim Source Map V3 frontend tests..."
   nim -d:nodejs -d:chronicles_enabled=off -d:ctIndex -d:server \
     --out:"$nim_sourcemap_test" js src/frontend/tests/nim_sourcemap_test.nim
   node "$nim_sourcemap_test"
+  # Edit mode's View Generated C Source: the main process compiles a Nim file
+  # to C with the `nim` on PATH (Generated-Code-Listing.md §13.4).
+  echo "Running the desktop's Nim-to-C listing compile tests..."
+  nim -d:nodejs -d:chronicles_enabled=off -d:ctIndex -d:server \
+    --out:"$nim_c_listing_test" js src/frontend/tests/nim_c_listing_test.nim
+  node "$nim_c_listing_test"
   echo "Running frontend language mapping tests..."
   nim -d:nodejs -d:chronicles_enabled=off -d:ctRenderer -d:ctInExtension \
     --out:"$frontend_lang_test" js src/frontend/tests/frontend_lang_test.nim
@@ -1981,6 +2434,13 @@ test-frontend-js:
     --out:"$desktop_list_operations_test" js src/frontend/tests/desktop_list_operations_test.nim
   node -e 'globalThis.window = globalThis; require(process.argv[1])' "$desktop_list_operations_test"
 
+  # The palette's toggle into a minified source's formatted view.
+  echo "Running the formatted source view's toggle tests..."
+  nim -d:nodejs -d:chronicles_enabled=off -d:ctRenderer -d:ctInExtension \
+    --path:src/frontend/viewmodel \
+    --out:"$formatted_source_view_test" js src/frontend/tests/formatted_source_view_test.nim
+  node -e 'globalThis.window = globalThis; require(process.argv[1])' "$formatted_source_view_test"
+
   # The preset tables, and the dialog that lists what they resolved to. Same
   # lane and same invocation as the suite above: all three read the SHIPPED
   # `default_config.yaml` through `defaultRendererConfig`, which is a `nim js`
@@ -1992,6 +2452,11 @@ test-frontend-js:
   nim -d:nodejs -d:chronicles_enabled=off -d:ctRenderer -d:ctInExtension \
     --out:"$shortcut_dialog_test" js src/frontend/tests/shortcut_dialog_test.nim
   node -e 'globalThis.window = globalThis; require(process.argv[1])' "$shortcut_dialog_test"
+  # The About CodeTracer dialog (`ui/about_dialog`) over the shared About
+  # model and the notices the bundle carries (codetracer-pm GUI/About-Dialog.md).
+  nim -d:nodejs -d:chronicles_enabled=off -d:ctRenderer -d:ctInExtension \
+    --out:"$about_dialog_test" js src/frontend/tests/about_dialog_test.nim
+  node -e 'globalThis.window = globalThis; require(process.argv[1])' "$about_dialog_test"
   echo ""
   # The same property one level up, for the debug toolbar: its tooltips must
   # NAME the bound chord rather than restate it.  They used to carry it as a
@@ -2004,6 +2469,14 @@ test-frontend-js:
   nim -d:nodejs -d:chronicles_enabled=off -d:ctRenderer -d:ctInExtension \
     --out:"$debug_toolbar_tooltips_test" js src/frontend/tests/debug_toolbar_tooltips_test.nim
   node -e 'globalThis.window = globalThis; require(process.argv[1])' "$debug_toolbar_tooltips_test"
+  echo ""
+  # CodeTracer's own agent indicator draws the progress pie: every agent
+  # state's role and words (`ui/caption_bar_progress.captionPieOf`), no pie
+  # while the agent is idle. Same `window` alias, same `types.nim` reason.
+  echo "Running caption progress pie tests..."
+  nim -d:nodejs -d:chronicles_enabled=off -d:ctRenderer -d:ctInExtension \
+    --out:"$caption_pie_test" js src/frontend/tests/caption_pie_test.nim
+  node -e 'globalThis.window = globalThis; require(process.argv[1])' "$caption_pie_test"
   echo ""
   # Every component `registerComponent` is handed must come out bound to its
   # `Data`, including one whose (content, id) slot is already taken -- the
@@ -2110,7 +2583,8 @@ test-frontend-js:
   echo "Running renderer HTML sink tests..."
   nim -d:chronicles_enabled=off -d:ctRenderer \
     --out:"$html_sinks_probe" js src/frontend/tests/html_sinks_probe.nim
-  node --no-warnings src/frontend/tests/htmlSinks.test.mjs "$html_sinks_probe"
+  CT_HTML_SINKS_DONE="$html_sinks_done" node --no-warnings src/frontend/tests/htmlSinks.test.mjs "$html_sinks_probe"
+  node --no-warnings src/frontend/tests/pagePolicy.test.mjs
   echo ""
   # Renderer modules RUN over jsdom (the `renderer-dom` lane): the web
   # renderer's `ct/load-locals` answers matched to the requests that produced
@@ -2155,11 +2629,11 @@ test-e2e *args:
   # this recipe, so the whole suite is type-checked once per run, whatever
   # subset of it the arguments select.
   npx tsc --noEmit
-  env CODETRACER_DEV_TOOLS=0 npx playwright test --workers=1 "$@"
+  CODETRACER_DEV_TOOLS=0 {{rq1}} npx playwright test --workers="${CODETRACER_TEST_WORKERS:-1}" "$@"
 
 dev-tools-test-e2e *args:
   cd ${CODETRACER_REPO_ROOT_PATH}/src/tests/gui && \
-    env CODETRACER_DEV_TOOLS=1 npx playwright test --workers=1 \
+    CODETRACER_DEV_TOOLS=1 {{rq1}} npx playwright test --workers="${CODETRACER_TEST_WORKERS:-1}" \
       {{args}}
 
 # Show accumulated test timing statistics.
@@ -2208,6 +2682,24 @@ test-cli-record: vm-test-prereqs
   # hand-copied loops did.
   source scripts/detect-siblings.sh
   bash ci/lib/run-nim-test-lane.sh cli-record
+
+# The `ct record` CLI suites that need the native backend (the
+# `cli-record-native` lane; `ci/lib/test-lane-files.sh` says which and why):
+# the `../codetracer-native-backend` checkout, `ct-native-replay` on PATH
+# (`just ensure-ct-native-replay`, `just test-gui`, or `ci/setup-rr-backend.sh`
+# in CI), rr, and `ct` and `db-backend-record` from `just build-once`. A
+# missing one fails the suite by name; none of them skips.
+#
+# rr works only on some hosts, and the WASM ViewModel job that runs
+# `test-cli-record` provisions none of these, so CI runs this in
+# `test-ui-tests-rr` after its rr setup, `just test-gui` and `just build-once`.
+test-cli-record-native: vm-test-prereqs
+  #!/usr/bin/env bash
+  set -euo pipefail
+  mkdir -p test-logs
+  exec > >(tee test-logs/test-cli-record-native.log) 2>&1
+  source scripts/detect-siblings.sh
+  bash ci/lib/run-nim-test-lane.sh cli-record-native
 
 # Run CLI record smoke tests for all supported languages.
 # Exercises the full `ct record` code path (language detection → recorder
@@ -2421,6 +2913,31 @@ test-recorder-siblings:
     --test polkavm_flow_dap_test --test solana_flow_dap_test --test solidity_flow_dap_test \
     --test solidity_flow_integration --test sway_flow_dap_test --test tolk_flow_dap_test \
     -- --nocapture
+
+# CodeTracer's PHP consumers against a FRESH recording made with the
+# ../codetracer-php-recorder checkout: builds its extension in its own dev
+# shell, records one `php -S` request session with it, then runs the
+# db-backend's php_flow_dap_test (which records its own PHP program) and the
+# Request Panel ViewModel suite php_request_panel_vm_test.nim on that session
+# (CODETRACER_PHP_REQUEST_PANEL_FIXTURE; the checked-in fixture is untouched).
+# Ends with a `TEST-COUNTS:` line and fails on any failed or skipped test, or
+# none. This is the body of the PHP recorder's downstream lane
+# (.github/workflows/php-recorder-downstream.yml). See
+# ci/test/php-recorder-consumers.sh.
+test-php-recorder-consumers:
+  bash ci/test/php-recorder-consumers.sh
+
+# CodeTracer's consumers of the ../codetracer-image-diff checkout: the PLAT-37
+# parity suite through its C ABI shim and real FLIP, a `nim c` and a `nim cpp`
+# compile of every module that imports image_diff, and the flake's
+# codetracer-image-diff input locked to that checkout. Ends with a
+# `TEST-COUNTS:` line and fails on any failed or skipped test, or none. Pass
+# `--expect-image-diff-rev <sha>` to pin the checkout, `--list` for the
+# selection. The body of the library's downstream lane
+# (.github/workflows/image-diff-downstream.yml); run it inside the `ci` dev
+# shell. See ci/test/image-diff-consumers.sh.
+test-image-diff-consumers *args:
+  bash ci/test/image-diff-consumers.sh {{args}}
 
 # The WebAssembly boundary-recording checks: record each demo from this
 # tree and replay it.
@@ -3520,8 +4037,7 @@ test-vm: test-vm-native test-vm-js
 #                                points CODETRACER_PREFIX at the tree build-once
 #                                reports building.  Before that, the dev env's
 #                                src/build-<type>-repro prefix overrode the
-#                                recipe's default, tup never writes that tree,
-#                                and the suite reported DID NOT RUN.  With
+#                                recipe's default, and the suite reported DID NOT RUN.  With
 #                                both fixes, and the suite waiting for the
 #                                host to bind instead of sleeping, the lane
 #                                was measured green under `repro exec` on one
@@ -3668,6 +4184,24 @@ test-lanes:
     test_lane_files "$lane" | sed 's/^/    /'
   done < <(test_lane_ids)
 
+# The configuration schema's own suite, in `just test` (the `test-non-gui` CI
+# job). `config_test.nim` parses the UNMODIFIED shipped `default_config.yaml`
+# against `ConfigObject`: when the two drift, a fresh install's first run
+# takes `loadConfig`'s schema-error path. It is one of `common-units`' files,
+# but that lane is not in any CI job, so the drift that added
+# `editor.gutter.style` to the default and not to the schema (c1dbc860) went
+# unseen. `config_no_replace_test.nim` holds `loadConfig` to never moving,
+# writing or replacing a user's file that does not load. Each file runs
+# through the lane runner with the lane's own flags.
+test-config-schema:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  mkdir -p test-logs
+  exec > >(tee test-logs/test-config-schema.log) 2>&1
+  for f in src/common/config_test.nim src/common/config_no_replace_test.nim; do
+    bash ci/lib/run-nim-test-lane.sh common-units --file "$f"
+  done
+
 # src/common unit suites.  ALL FIVE ran in no lane until this recipe existed,
 # `trace_index_test.nim` — the M-REC-8 recording-id identity suite — among them.
 test-common-units:
@@ -3706,17 +4240,13 @@ test-frontend-units:
   #
   # WHICH build tree is the one scripts/build-once.sh builds, and the recipe
   # asks it rather than guessing.  It used to export
-  # `${CODETRACER_PREFIX:-$PWD/src/build-debug}`, but the repro dev env already
-  # sets CODETRACER_PREFIX to src/build-<type>-repro (repro.nim `devEnv:`), so
-  # the default never applied under `repro exec`.  On Linux build-once builds
-  # with tup into src/build-<config>, so after a successful build the suite
-  # still found no server_index.js, reported DID NOT RUN, and the lane exited 1.
-  # build-once publishes the output root it resolved (tup or reprobuild, per
-  # host) through CODETRACER_BUILD_ENV_FILE, the contract scripts/build.sh
-  # reads, so the prefix follows the build on every host.  It is not free on a
-  # built tree: tup skips its commands, but build-once invalidates and rebuilds
-  # the webpack renderer bundle every time (208 s on a loaded Linux CI host,
-  # 2026-10-23).
+  # `${CODETRACER_PREFIX:-$PWD/src/build-debug}`, a tree nothing builds any
+  # more (the repro dev env set CODETRACER_PREFIX to src/build-<type>-repro, so
+  # the default never applied under `repro exec`, and a tree built elsewhere
+  # left the suite with no server_index.js: DID NOT RUN, and the lane exited 1).
+  # build-once publishes the output root it resolved through
+  # CODETRACER_BUILD_ENV_FILE, the contract scripts/build.sh reads, so the
+  # prefix follows the build on every host.
   ct_build_env_file="$(mktemp "${TMPDIR:-/tmp}/codetracer-build-env.XXXXXX")"
   # Removed on every exit, including a failed build that stops the recipe.
   trap 'rm -f "$ct_build_env_file"' EXIT
@@ -3749,6 +4279,25 @@ test-vm-unit: vm-test-prereqs
   mkdir -p test-logs
   exec > >(tee test-logs/test-vm-unit.log) 2>&1
   bash ci/lib/run-nim-test-lane.sh vm-unit
+
+# The docking-layout package's own suites (libs/ct-docking-layout/tests), with
+# nothing of CodeTracer's on the path, and the proof that a package module
+# reaching into CodeTracer would not compile.
+test-docking-layout:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  mkdir -p test-logs
+  exec > >(tee test-logs/test-docking-layout.log) 2>&1
+  bash ci/lib/run-nim-test-lane.sh docking-layout
+  bash ci/test/docking-layout-standalone.sh
+
+# `vm-unit-js` runs the ViewModel suites whose subject ships under `nim js`,
+# and only those: the script builds every bundle that ships under `nim js`
+# (the renderer shell, the main process and `ct host`, the subwindow, the
+# VS Code host and panel, BlockTracer's Embed SDK) with `--genDeps:on` and
+# holds `_TLF_VM_UNIT_JS_NOT_SHIPPED` against their module graphs both ways.
+test-vm-unit-js-scope:
+  bash ci/test/vm-unit-js-ships-under-nim-js.sh
 
 # The same Tier-1 ViewModel suites under `nim js` + node.
 #
@@ -3901,6 +4450,87 @@ test-plat18-slice:
   exec > >(tee test-logs/test-plat18-slice.log) 2>&1
   bash ci/test/plat18-electron-slice.sh
 
+# The same slice over a SECOND pane, Call Trace: 600 calls with their
+# arguments, a selection that moves on every step. The driver holds the three
+# arms to the same document (`checkParity`) as well as the same row counts.
+test-plat18-slice-calltrace:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  mkdir -p test-logs
+  exec > >(tee test-logs/test-plat18-slice-calltrace.log) 2>&1
+  CT_P18_PANE=calltrace CT_P18_OUT=test-logs/plat18-slice-calltrace bash ci/test/plat18-electron-slice.sh
+
+# The slice in a BROWSER, not Electron: the built page served over HTTP and
+# opened in Playwright's Chromium and Firefox, both panes. The browser
+# front-end loads the WebAssembly core this way; Electron only resembles it.
+test-plat18-slice-browser:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  mkdir -p test-logs
+  exec > >(tee test-logs/test-plat18-slice-browser.log) 2>&1
+  for host in chromium firefox; do
+    for pane in variables calltrace; do
+      CT_P18_HOST="${host}" CT_P18_PANE="${pane}" \
+        CT_P18_OUT="test-logs/plat18-slice-${pane}-${host}" \
+        bash ci/test/plat18-electron-slice.sh
+    done
+  done
+
+# IsoNim's frame renderer — the boundary a WebAssembly ViewModel core draws
+# through — on C, nim js and wasm32 (same cases on each), and its applier in
+# Chromium and Firefox with real input for every event the panes listen for.
+test-frame-renderer-suite:
+  bash ci/test/frame-renderer-suite.sh
+
+test-frame-applier-browser:
+  bash ci/test/frame-applier-browser.sh
+
+# The browser front-end's WebAssembly ViewModel core (src/frontend/web_core)
+# on a real recording served by a real replay-server, in Chromium and
+# Firefox, document for document against the same core built with nim js.
+# Needs REPLAY_SERVER_BIN and CT_WEB_CORE_RECORDING (a recording folder).
+test-web-core-browser:
+  bash ci/test/web-core-browser.sh
+
+# The WebAssembly core the desktop build ships (wasm-panes/ beside ui.js)
+# boots in a browser page and in Electron's renderer, which has Node
+# integration (ci/test/wasm-core-renderer-env.mjs). Needs a desktop build
+# (`just build-once`); CODETRACER_BUILD_DIR names another.
+test-wasm-core-renderer-env:
+  node ci/test/wasm-core-renderer-env.mjs "${CODETRACER_BUILD_DIR:-src/build-debug-repro}/wasm-panes"
+
+# build-once linked the WebAssembly core with this dev shell's Emscripten
+# (ci/test/emscripten-agreement-test.sh). Needs a desktop build.
+test-emscripten-agreement:
+  bash ci/test/emscripten-agreement-test.sh "${CODETRACER_BUILD_DIR:-src/build-debug-repro}/wasm-panes"
+
+# The renderer with the WebAssembly panes (-d:ctWasmPanes): ui.js, and the
+# core and its host files in wasm-panes/ beside it. The variables pane, Call
+# Trace and the event log are then the wasm core's.
+build-wasm-panes output_dir:
+  bash ci/lib/web-core-build.sh "{{output_dir}}/wasm-panes"
+
+build-ui-js-wasm-panes output:
+  nim \
+    -d:chronicles_enabled=off \
+    -d:ctRenderer \
+    -d:ctWasmPanes \
+    --debugInfo:on \
+    --lineDir:on \
+    --out:{{output}} \
+    js src/frontend/ui_js.nim
+
+# The wasm32 developer profile builds the same program as `emcc`: every object
+# and the linked module byte-identical, the object cache used and never stale
+# after a header change. `ci/lib/wasm-cc.sh` is the wasm lanes' C compiler.
+test-wasm-dev-profile:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  mkdir -p test-logs
+  exec > >(tee test-logs/test-wasm-dev-profile.log) 2>&1
+  bash ci/test/wasm-dev-profile-test.sh
+  bash ci/test/wasm-dev-profile-sysroot-test.sh
+
 # PLAT-18's fifth §5 criterion: the developer loop. One suite, compiled and run
 # on all three backends, interleaved, with the cache cleared per arm — which is
 # what a developer's edit does.
@@ -3951,7 +4581,8 @@ test-hostfree:
 # three were found by a person looking at the screen. This is the check that
 # was missing, and `components/ns9_panes.styl` already asks for it in prose.
 #
-# It compiles the stylesheets the Tupfile ships and reads the OUTPUT: the
+# It compiles the stylesheets the build ships (`StylusCssEntryPoints` in
+# repro.nim) and reads the OUTPUT: the
 # failure mode IS source and output disagreeing silently, so a source-level
 # check could only re-implement Stylus and would be wrong exactly where it
 # matters. Needs `stylus`, so it runs in the dev shell; ~30s.
@@ -3962,11 +4593,31 @@ test-css-token-resolution:
   exec > >(tee test-logs/test-css-token-resolution.log) 2>&1
   bash ci/test/css-token-resolution.sh
 
+# A `:has()` that names the `style` attribute is re-evaluated on every
+# inline-style write, and one anchored at `:root`/`html` on every inserted
+# element; Chromium restyles the whole document each time. The caption bar's
+# switch had both shapes and made the Changes panel's 300-file Code tab take
+# 45-100 s to mount at 360px. Runs the guard's planted fixtures, compiles the
+# shipped stylesheets and reads the OUTPUT (Stylus nesting decides what a
+# `&:has()` is anchored at). Needs `stylus`, so it runs in the dev shell.
+# See ci/test/css-has-invalidation-guard.py.
+test-css-has-invalidation:
+  bash ci/test/css-has-invalidation.sh
+
+# Every url() in every shipped stylesheet names a file that exists. A missing
+# file compiles clean and paints nothing: two toolbar icons and a FontAwesome
+# fallback shipped that way. Runs the guard's planted fixtures, compiles the
+# shipped stylesheets and resolves each url() against where the sheet ships
+# (`src/build-<type>-repro/frontend/styles`). Needs `stylus` and the
+# design-system submodule. See ci/test/css-url-resolution-guard.py.
+test-css-url-resolution:
+  bash ci/test/css-url-resolution.sh
+
 # The guard above, shown failing. Ten arms: four defects it must report (an
 # unresolved token, a theme redefining a token, and a legacy palette leak —
 # alone, and beside the retired ceilings file), three legal constructs it must
 # not, the two instrument checks that stop an empty stylesheet or an
-# unreadable Tupfile scoring as a pass, and the real tree. Hermetic
+# unreadable entry-point list scoring as a pass, and the real tree. Hermetic
 # and sub-second — synthetic fixtures in a scratch directory, nothing in the
 # worktree is touched — except the last arm, which runs the real pipeline
 # over the real tree and needs `stylus` (it skips without it).
@@ -4043,7 +4694,20 @@ test-ct-test-certificates:
   mkdir -p test-logs
   exec > >(tee test-logs/test-ct-test-certificates.log) 2>&1
   echo "conformance vectors pin: $(cat src/ct_test/certificate_vectors.pin) (src/ct_test/certificate_vectors.pin)"
+  # The Nix package's monitor (`ct-io-mon`) is handed every source directory
+  # the io-mon this lane builds its monitor from reads. Here because this lane
+  # already requires the io-mon sibling (certificate_untracked_reads_test.nim).
+  bash ci/test/ct-io-mon-source-inputs.sh
+  # Nothing ct or the io-mon monitor build compiles reaches nim-shm-queue.
+  # Here for the same reason: this lane already has the io-mon siblings.
+  bash ci/test/no-nim-shm-queue-test.sh
   bash ci/lib/run-nim-test-lane.sh ct-test-certificates
+
+# Nothing `ct`, `ct-test` or the io-mon monitor build compiles reaches
+# nim-shm-queue: no Nim search path names it, and scripts/build-io-mon.sh builds
+# io-mon without it. Needs nim, a C compiler and the io-mon siblings.
+test-no-nim-shm-queue:
+  bash ci/test/no-nim-shm-queue-test.sh
 
 # CTC-3i: `ct test run` from the Nix package's own `bin/` — the package's
 # buildPhase compiles `ct` (refc) and `ct-test` (ORC) side by side, and the
@@ -4052,6 +4716,55 @@ test-ct-test-certificates:
 # ci/test/nix-package-bin-slice.nix for why. Needs nix, git, go and python3.
 test-nix-package-ct-test-run:
   bash ci/test/nix-package-ct-test-run.sh
+
+# Every release recipe that ships `ct-test` also ships the io-mon monitor it
+# captures its tests' reads with, where `ct-test` and io-mon look for it:
+# `bin/io-mon` and the shim in `lib/`. Reads the recipes and the two lookups'
+# source; needs python3 and the io-mon sibling (or IO_MON_REPO).
+test-release-recipes-ship-io-mon:
+  bash ci/test/release-recipes-ship-io-mon.sh
+
+# `ct test run` from an AppImage-shaped tree and from a build tree laid out by
+# scripts/build-io-mon.sh (the tree the macOS app and the Windows installer
+# copy) captures its tests' reads with the monitor that tree ships, and
+# withholds for an untracked file a test read. Linux; needs nix, nim, git,
+# python3, patchelf, lddtree and readelf, dub and ldc (from PATH or nixpkgs),
+# and the io-mon siblings.
+test-packaged-io-mon-capture:
+  bash ci/test/packaged-io-mon-capture.sh --all
+
+# A Linux package is not made without a recorder that records: the check
+# build_appimage.sh runs on its finished tree, seen to pass and to fail on a
+# small one (no recorder, no native extension, a wazero built without cgo).
+# Needs nix, go, rustc, nargo, wazero, ruby and the Ruby and wasm recorder
+# siblings.
+test-appimage-recorders-check:
+  bash ci/test/appimage-recorders-check-test.sh
+
+# `ct` installed through its Nix package into a scratch profile completes in a
+# fresh bash, zsh and fish: the package installs `ct completion <shell>`'s
+# scripts under its `share/`, and the shells find them through the profile
+# alone. Builds the same slice as above unless `CT_NIX_PACKAGE` names the
+# package to test (e.g. `.#codetracer`). Needs nix, nim, bash, zsh, fish and
+# bash-completion (the CI dev shell has them).
+test-nix-installed-ct-completes:
+  bash ci/test/e2e-cs-m8d-nix-installed-tool-completes.sh
+
+# Each CodeTracer package carries ct's shell completion where the platform's
+# shells look, and `ct` from the .deb and .rpm completes in fresh bash, zsh and
+# fish that read only the package's directories. Without arguments the script
+# builds a stand-in AppImage around CT_BIN (or the Nix package's ct) and the
+# .deb and .rpm from it; the release workflow passes the packages it built.
+test-packages-carry-completion-files *args:
+  bash ci/test/cs-m8d-packages-carry-completion-files.sh {{args}}
+
+# Nim tracing from a packaged CodeTracer: the Nix package's `ct` wrapper and the
+# AppImage's AppRun each name the trace-enabled nimsuggest and the Nim language
+# server they ship, and that server traces a static block with nothing else on
+# PATH. Needs nix, patchelf, lddtree and python3 (all in the default dev shell).
+test-packaged-nim-tracing:
+  bash ci/test/packaged-nim-tracing.sh --nix
+  bash ci/test/packaged-nim-tracing.sh --appimage
 
 # CTC-3a's negative control: the conformance-vector walker the
 # `ct-test-certificates` lane built (or `walker`) passes at the committed pin
@@ -4129,7 +4842,7 @@ test-host-instantiations:
 # selects std/dom's dummy document instead of the page's DOM. It used to also
 # fail compilation through an obsolete SVG helper; that helper's removal did
 # not make the node configuration a shipped renderer. The only thing compiling
-# the renderer was the tup product build, at package time.
+# the renderer was the product build, at package time.
 #
 # THAT GAP COST A WORKING RENDERER ON `dev`. Commit 333ec709 removed
 # `ui/ui_imports.nim`'s blanket re-export of `electron_lib` after auditing its
@@ -4549,6 +5262,18 @@ test-menu-and-context-menu:
   exec > >(tee test-logs/test-menu-and-context-menu.log) 2>&1
   bash ci/test/menu-and-context-menu-in-browser.sh
 
+# Soft word wrap in the browser build (codetracer-pm GUI/Editor-Word-Wrap.md):
+# the configured default, Alt+Z, View > Word Wrap and its checkmark, the
+# palette's View: Toggle Word Wrap, and a reload that forgets the toggle, in a
+# real tab. Builds its own `ui.js` (`-d:ctWeb`) into a copy of the bundle, like
+# the menu gate above; reuses CT_WEB_BUNDLE_DIR when it is set.
+test-word-wrap-in-browser:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  mkdir -p test-logs
+  exec > >(tee test-logs/test-word-wrap-in-browser.log) 2>&1
+  bash ci/test/word-wrap-in-browser.sh
+
 # THE EDITOR'S CONTEXT MENU IS THE MODE'S — the CONTENT, entry by entry.
 #
 # Beside the recipe above deliberately, and reading the same assembled bundle.
@@ -4850,6 +5575,21 @@ test-calltrace-row-box-in-browser *args:
   exec > >(tee test-logs/test-calltrace-row-box-in-browser.log) 2>&1
   bash ci/test/calltrace-row-box-in-browser.sh {{args}}
 
+# The desktop's shared editor opens 100,000 lines within 1 s, timed in a real
+# page in Chromium. This is the perf lane for that budget. A page has no CPU
+# clock, so the check is wall-clock, and the lane waits for a quiet CPU: it
+# measures only while the 1-minute load average is at or below the core
+# count. It reports NOT MEASURED, which fails, only at its deadline
+# (CT_OPEN_PERF_DEADLINE_S, default 3600 s). The gating Chromium suite
+# asserts the same open's work, counted. Needs nim, node and Chromium from the
+# dev shell; it EXITS 2 rather than passing when one is absent.
+test-shared-editor-open-perf:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  mkdir -p test-logs
+  exec > >(tee test-logs/test-shared-editor-open-perf.log) 2>&1
+  bash ci/test/shared-editor-open-perf.sh
+
 test-noir-replay-in-browser:
   #!/usr/bin/env bash
   set -euo pipefail
@@ -5066,12 +5806,59 @@ test-identity-live-device-grant:
 # — which is precisely how `online_sharing_test.nim` came to be found rotted
 # against three signatures at once.  It is also not test-shaped, so
 # `test-lane-coverage.sh` would never have asked for a lane for it.
+# Plugins' TLS connections (PLAT-8): a real TLS server, certificates minted per
+# run, a plugin connecting through `connectTcp(tls = true)`; the chain AND the
+# name are checked. The Agent Harbor source likewise, against a server whose
+# certificate names another host. Needs `openssl`, `python3` and `unshare`.
+test-plugin-tls:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  mkdir -p test-logs
+  exec > >(tee test-logs/test-plugin-tls.log) 2>&1
+  bash ci/lib/run-nim-test-lane.sh plugin-tls
+
+# The WebAssembly plugin host (Extensibility-Model §11.9): the engine layer
+# (src/plugin-host/engine, Rust) as a static library and `ct-plugin-host`
+# linked against it, into build/bin. `engine` is wasmi (what ships; see
+# Extensibility-Model §11.9.1) or wasmtime.
+build-plugin-host engine="wasmi":
+  bash src/plugin-host/build.sh --engine {{engine}} --out build/bin
+
+# The WASM host's real-stack suite and ct-lens.watch run from its .wasm
+# (both build their modules with src/plugin_sdk/build-wasm-plugin.sh).
+test-plugin-host-wasm: build-plugin-host
+  #!/usr/bin/env bash
+  set -euo pipefail
+  mkdir -p test-logs
+  exec > >(tee test-logs/test-plugin-host-wasm.log) 2>&1
+  export CT_PLUGIN_HOST_BIN="$PWD/build/bin/ct-plugin-host"
+  nim c -r --hints:off --warnings:off --mm:orc --path:src/frontend/viewmodel \
+    --nimcache:build/nimcache/test_plugin_host_wasm -o:build/bin/test_plugin_host_wasm \
+    src/frontend/viewmodel/tests/unit/test_plugin_host_wasm.nim
+  nim c -r --hints:off --warnings:off --mm:orc -d:ctLensWasm --path:src/frontend/viewmodel \
+    --nimcache:build/nimcache/test_ct_lens_wasm -o:build/bin/test_ct_lens_wasm \
+    src/frontend/viewmodel/tests/unit/test_ct_lens_plugins.nim
+
 test-identity-device-grant-compile:
   #!/usr/bin/env bash
   set -euo pipefail
   mkdir -p test-logs
   exec > >(tee test-logs/test-identity-device-grant-compile.log) 2>&1
   bash ci/lib/run-nim-test-lane.sh identity-device-grant-live --compile-only
+
+# The live Extensions Marketplace E2E suite, COMPILE-CHECKED ONLY, as
+# test-online-sharing-compile and test-identity-device-grant-compile do for the
+# other two live lanes. Run, it spawns a local IsoNim marketplace binary;
+# compiled, it is the only test suite that uses the native extensions client,
+# SessionPlugins and ExtensionsPageVM together. Its lane is runner-owned, and
+# this is the recipe that runs it (ci/test/recipe-owned-lanes-test.sh refuses a
+# lane nothing runs).
+test-extensions-marketplace-compile:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  mkdir -p test-logs
+  exec > >(tee test-logs/test-extensions-marketplace-compile.log) 2>&1
+  bash ci/lib/run-nim-test-lane.sh extensions-marketplace-live --compile-only
 
 # NS7a's first verification: the development loop has no network surface, so
 # there is no request for a token to ride on. Runs the gate through its own
@@ -5154,11 +5941,10 @@ test-book-isonim:
   # SOMETHING invokes it.
   #
   # The codetracer dev shell already provides a `nim` that compiles the book,
-  # so the plain invocation is tried first. The `nix develop` fallback is for
-  # a bare shell; it is second, not first, because the framework flake resolves
-  # sibling inputs by hash and a workspace whose siblings are ahead of that pin
-  # fails to evaluate at all — which would turn a green suite into an
-  # infrastructure error.
+  # so the plain invocation is tried first. The `nix develop` fallback, into
+  # the book's own small shell, is for a bare shell. CI is already in that
+  # shell (it sets CT_BOOK_SHELL), where a second run could only repeat the
+  # first one's failure.
   # The book compiles against its siblings through a generated nim.cfg, the
   # one the publish uses (ci/lib/book-isonim-nimcfg.sh says why); removed on
   # exit so the tree stays clean.
@@ -5168,8 +5954,11 @@ test-book-isonim:
        --working-directory docs/book-isonim test; then
     exit 0
   fi
-  echo "ambient toolchain could not run the book suites; retrying in the framework dev shell" >&2
-  nix develop path:../isonim-docs -c just \
+  if [ -n "${CT_BOOK_SHELL:-}" ]; then
+    exit 1
+  fi
+  echo "ambient toolchain could not run the book suites; retrying in the book's own shell" >&2
+  nix develop path:docs/book-isonim/shell -c just \
     --justfile docs/book-isonim/Justfile \
     --working-directory docs/book-isonim test
 
@@ -5297,16 +6086,54 @@ build-tui: tui-prereqs
 # this lane needs a built `replay-server` (anywhere
 # src/common/replay_server_path.nim searches, or $REPLAY_SERVER_BIN) and,
 # until `test-logs/tui-fixtures/` is warm, `ct` (beside that engine, or
-# `src/build-debug/bin/ct`) plus the recorders the fixtures name. Missing ones
+# `src/build-debug-repro/bin/ct`) plus the recorders the fixtures name. Missing ones
 # are reported as counted `MISSING-PREREQ SKIP:` lines and an all-skipped run
 # FAILS — see that file's header. The first run on a workspace therefore costs
 # a few recordings; every run after it hits the content-addressed cache.
+#
+# The Tier-1 suites that open an rr recording of a native program (every one
+# importing `fixtures/native_recording`, PLAT-60's Low Level Code suite among
+# them) are NOT here: they are the `tui-native` lane, `test-tui-native` below,
+# because they need rr and `ct-native-replay`, which the hosts this lane runs
+# on cannot provide.
 test-tui: tui-prereqs
   #!/usr/bin/env bash
   set -euo pipefail
   mkdir -p test-logs
   exec > >(tee test-logs/test-tui.log) 2>&1
+  # A stalled engine's state goes to test-logs/ (uploaded with every CI run):
+  # `viewmodel/backend/engine_stall_dump.nim`, written before anything tears
+  # the engine down, says whether a `DapStalledError` was a hang or starvation.
+  export CODETRACER_STALL_DIAGNOSTICS_DIR="${CODETRACER_STALL_DIAGNOSTICS_DIR:-$PWD/test-logs/engine-stalls}"
+  # The CTF-M13 suites' Agent Harbor inputs, pinned (nix/ah-test-kit.nix);
+  # a variable already set is left alone.
+  source scripts/ah-test-inputs.sh
   bash ci/lib/run-nim-test-lane.sh tui
+
+# Tier 1, the rr half: the TUI suites that open an rr recording of a native
+# program (`ci/lib/test-lane-files.sh`'s `tui-native` lane — every Tier-1 suite
+# importing `fixtures/native_recording`).
+#
+# PREREQUISITES, none of which this recipe builds: a built `replay-server`
+# (`just build-once`), a working `rr` on the PATH, `ct-native-replay` at
+# `../codetracer-native-backend/target/debug/` or `$CT_NATIVE_REPLAY_PATH`
+# (`just ensure-ct-native-replay`, or `just test-gui`, which builds it through
+# `scripts/build-siblings.sh`), and the `../codetracer-native-test-programs`
+# sibling whose `c/sudoku_solver` the fixture records. A missing one is a
+# counted `MISSING-PREREQ SKIP:`, and an all-skipped file fails the lane.
+#
+# rr works only on some hosts, so CI runs this in `test-ui-tests-rr` — the job
+# the workflow routes rr work to — after its `ci/setup-rr-backend.sh` and
+# `just test-gui` steps, and not in `tui-tests`, where these suites skipped
+# every case (codetracer-pm
+# `issues/2026-11-09-tui-job-runs-plat60-and-plat65-without-their-prerequisites.md`).
+# `ci/test/native-recording-suites-run-where-rr-is-test.py` holds that order.
+test-tui-native: tui-prereqs
+  #!/usr/bin/env bash
+  set -euo pipefail
+  mkdir -p test-logs
+  exec > >(tee test-logs/test-tui-native.log) 2>&1
+  bash ci/lib/run-nim-test-lane.sh tui-native
 
 # Tier 2: the TUI suites that spawn the real binary in a real pty.
 #
@@ -5319,13 +6146,109 @@ test-tui-real-terminal: build-tui
   set -euo pipefail
   mkdir -p test-logs
   exec > >(tee test-logs/test-tui-real-terminal.log) 2>&1
+  # A stalled engine's state goes to test-logs/ (uploaded with every CI run):
+  # `viewmodel/backend/engine_stall_dump.nim`, written before anything tears
+  # the engine down, says whether a `DapStalledError` was a hang or starvation.
+  export CODETRACER_STALL_DIAGNOSTICS_DIR="${CODETRACER_STALL_DIAGNOSTICS_DIR:-$PWD/test-logs/engine-stalls}"
   bash ci/lib/run-nim-test-lane.sh tui-real-terminal
+
+# ─── Scenarios: CodeTracer's DemoVideoScript pack ────────────────────────────
+#
+# The user-level tests as scenarios (src/tests/scenarios/README.md): one
+# scenario file runs on the desktop (Playwright), the terminal (TermAssert)
+# and the GPUI window (GuiAssert). The runner and the backends are siblings
+# at repro.lock's pins (ci/test/scenarios.sh names them). A failed run's
+# recording is under build/scenario-runs/; `.agents/codebase-insights.txt`,
+# "Scenario run recordings", says how to read one.
+
+# The runner, the stage tool and the three flavours' programs.
+scenario-build *parts:
+  bash ci/test/scenarios.sh build {{parts}}
+
+# The scenario linter over every scenario: no step may reach application code.
+scenario-lint:
+  bash ci/test/scenarios.sh lint
+
+# The scenario stage tool's own suites (src/tests/scenarios/stages/*_test.nim):
+# the `scenario-stages` test lane.
+scenario-stage-test:
+  bash ci/test/scenarios.sh stage-test
+
+# The GPUI scenario binding's own suites (src/tests/scenarios/bindings/
+# guiassert/*_test.nim, over committed window frames, through tesseract): the
+# `scenario-bindings` test lane.
+scenario-gui-binding-test:
+  bash ci/test/scenarios.sh gui-binding-test
+
+# The editor scenario bindings' own suites (src/tests/scenarios/bindings/
+# termassert/*_test.nim, over screens Neovim and Emacs draw): the
+# `scenario-term-bindings` test lane.
+scenario-term-binding-test:
+  bash ci/test/scenarios.sh term-binding-test
+
+# One flavour's lane: `terminal`, `gpui` or `electron` (the last two need a
+# display: run them under Xvfb, as `scenario-lane-xvfb` does).
+scenario-lane flavour: build-tui
+  #!/usr/bin/env bash
+  set -euo pipefail
+  # A stalled engine's state goes to test-logs/ (uploaded with every CI run):
+  # `viewmodel/backend/engine_stall_dump.nim`, written before anything tears
+  # the engine down, says whether a `DapStalledError` was a hang or starvation.
+  export CODETRACER_STALL_DIAGNOSTICS_DIR="${CODETRACER_STALL_DIAGNOSTICS_DIR:-$PWD/test-logs/engine-stalls}"
+  bash ci/test/scenarios.sh lane {{flavour}}
+
+# A lane on a private Xvfb at 2560x1440, 96 dpi (the desktop's and GPUI's).
+scenario-lane-xvfb flavour:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  . "{{justfile_directory()}}/scripts/lib/own-xvfb.sh"
+  trap "own_xvfb_stop" EXIT
+  own_xvfb_start -screen 0 2560x1440x24 -dpi 96 -nolisten tcp || exit 1
+  bash ci/test/scenarios.sh lane {{flavour}}
+
+# The inventory of the UI tests and their port, checked against the tree.
+scenario-inventory:
+  python3 ci/test/scenario-inventory.py
+
+# The documentation's captures, made deterministically by the scenarios the
+# pages cite (`<!-- capture scenario=… capture=… -->`); `--check` fails when a
+# page's capture is not what its scenario produces now.
+docs-captures *args: build-tui
+  bash ci/test/docs-captures.sh {{args}}
+
+# The persona capture tool (CodeTracer-TUI-Terminal-Adaptation.md §13.1): run
+# the binary's start-up round in the terminal it runs in and save the answers
+# as a persona fixture. Linked like `build-tui`, since it writes the round
+# with the same `host/terminal_probe.queriesFor`.
+build-capture-terminal-persona: tui-prereqs
+  #!/usr/bin/env bash
+  set -euo pipefail
+  read -r -a ts_flags < <(sed 's/^/--passL:/; s/ / --passL:/g' \
+    build/grammars/tui-link-flags.txt)
+  nim c --hints:off --mm:orc -d:release \
+    --path:src/frontend/viewmodel \
+    "-d:isonimTuiGrammarArchive=${PWD}/build/grammars/libcodetracer_tui_grammars.a" \
+    "${ts_flags[@]}" \
+    --nimcache:build/nimcache/capture-terminal-persona \
+    -o:build/bin/capture-terminal-persona \
+    tools/capture-terminal-persona/capture_terminal_persona.nim
+
+# Tier 3 (§13.4): the shipped binary in REAL terminal emulators — kitty,
+# xterm, Ghostty and Alacritty on a private Xvfb, foot on GuiAssert's headless
+# sway, tmux inside kitty — each from this checkout's pinned nixpkgs. Per
+# terminal: the persona captured and compared with the committed one, the
+# profile (`--capabilities=json`), the glyph test card screenshotted and read
+# by OCR and pixel checks, OSC 52 accepted or refused against the profile's
+# clipboard axis. An emulator this host cannot run is a counted
+# `MISSING-PREREQ SKIP:`. Needs ../GuiAssert (its dev shell runs the suite).
+test-tui-real-emulators: build-tui build-capture-terminal-persona
+  bash ci/test/tui-real-emulators.sh
 
 # PLAT-1: `--ui` front-end selection, end to end
 # (codetracer-specs/CLI/ct/ui-selection.md).
 #
 # FOUR REAL ARTEFACTS, and the recipe names the two it can build. The lane
-# drives `codetracer-launcher/out/launcher` -> `src/build-debug/bin/ct` ->
+# drives `codetracer-launcher/out/launcher` -> `src/build-debug-repro/bin/ct` ->
 # `build/bin/codetracer-tui` on a real recording, and separately starts a real
 # `ct host` server (which spawns `node server_index.js`) twice, once by each
 # spelling, and compares the served bytes.
@@ -5396,12 +6319,136 @@ build-gpui:
 # two projections needs both and only that lane links `isonim_tui`. This is
 # noted here rather than only in `ci/lib/test-lane-files.sh` so somebody
 # running `just test-gpui-shell` to check PLAT-20 knows it is half the story.
+# Pin the Agent Harbor test kit published for one agent-harbor commit
+# (nix/ah-test-kit.nix): reads its published .sha256 and rewrites the pin.
+# Re-run `just test-tui` and `just test-gpui-shell` before committing it.
+bump-ah-test-kit commit:
+  bash scripts/bump-ah-test-kit.sh {{commit}}
+
 test-gpui-shell:
   #!/usr/bin/env bash
   set -euo pipefail
   mkdir -p test-logs
   exec > >(tee test-logs/test-gpui-shell.log) 2>&1
+  # The CTF-M13 suites' Agent Harbor inputs, pinned (nix/ah-test-kit.nix);
+  # a variable already set is left alone.
+  source scripts/ah-test-inputs.sh
   bash ci/lib/run-nim-test-lane.sh gpui-shell
+
+# The story-parity harness: every story in tools/story-parity/stories.txt drawn
+# by each renderer arm (the DOM arm is CodeTracer's Electron) at the desktop
+# default, small, large and HiDPI sizes, compared pixel by pixel with the DOM
+# arm; `--check` holds the result to src/tests/visual/story-parity-floors.json.
+# See scripts/story-parity.sh.
+[positional-arguments]
+story-parity *args:
+  bash scripts/story-parity.sh "$@"
+
+# The floor gate behind it (tools/story-parity/report.mjs), shown working:
+# floors only fall, and --rebaseline-reference raises one only when the arm's
+# capture is byte-identical to the one that set it. Needs node; no captures.
+test-story-parity-report:
+  bash ci/test/story-parity-report-test.sh
+
+# The harness's DOM arm draws the same bytes every time: one story, three
+# times under one ambient fontconfig and once under an opposite one, at 1x and
+# 2x, every capture of a size identical. Builds the stylesheets and the
+# component bundle once (or reuses STORY_PARITY_BUILD_TREE).
+test-story-parity-dom-determinism:
+  bash ci/test/story-parity-dom-determinism-test.sh
+
+# When the DOM arm takes its capture (tools/story-parity/capture-dom.mjs),
+# shown working in a real Electron: a page whose `load` never fires is
+# captured, a story pending for a while is captured once it cleared, and one
+# that never clears fails within its deadline, naming what it waited for.
+# Needs the dev shell (node, Playwright, Electron, Xvfb).
+test-story-parity-capture:
+  bash ci/test/story-parity-capture-ready-test.sh
+
+# The zgui front-end (`codetracer-zgui`, src/frontend/zgui/): a proof of
+# concept of the debugger on zgui's retained document, through isonim-zgui.
+#
+# The shim is built here, from the sibling `isonim-zgui` checkout, with this
+# shell's Rust and C library, so the binary and the shim it loads agree on the
+# C library (a shim built in isonim-zgui's own flake links a newer glibc than
+# this shell's and cannot be loaded into a binary built here). On Linux the
+# libraries zgui loads at run time (Vulkan, Wayland, X11, fonts) are put on
+# the shim's run path from the shell's GPUI runtime set. The binary records
+# the shim's absolute path, so it runs from anywhere.
+build-zgui:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  mkdir -p build/bin
+  zgui_rust="$(cd .. && pwd)/isonim-zgui/rust"
+  if [ ! -f "${zgui_rust}/Cargo.toml" ]; then
+    echo "isonim-zgui is not checked out beside this repository" >&2
+    echo "  (expected ${zgui_rust}); it is in the codetracer project's workspace." >&2
+    exit 1
+  fi
+  if [ -n "${CODETRACER_GPUI_RUNTIME_LIB_PATH:-}" ]; then
+    export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-rpath,${CODETRACER_GPUI_RUNTIME_LIB_PATH}"
+  fi
+  quietly="$PWD/ci/lib/build-quietly.sh"
+  (cd "${zgui_rust}" && "$quietly" "the zgui shim" cargo build --release --locked)
+  shim="${zgui_rust}/target/release/libzgui_nim_shim.so"
+  [ -e "${shim}" ] || shim="${zgui_rust}/target/release/libzgui_nim_shim.dylib"
+  "$quietly" codetracer-zgui nim c --hints:off --mm:orc -d:release --path:src/frontend/viewmodel \
+    -d:zguiShimPath="${shim}" \
+    --nimcache:build/nimcache/codetracer-zgui \
+    -o:build/bin/codetracer-zgui \
+    src/frontend/zgui/main.nim
+  echo "built build/bin/codetracer-zgui ($(wc -c <build/bin/codetracer-zgui) bytes) against ${shim}"
+
+# The sheets the zgui window installs from the build root (`--build-root`,
+# `installEditorSheets`): the editor pane's (`frontend-styles`) and Monaco's
+# (`frontend-public-resources`). Built by repro.nim's targets, as StoryBook's
+# are (scripts/build-storybook-recipe-outputs.sh): a build root that is missing
+# them, or holds a sheet compiled before its source was fixed, draws the
+# editor without its decorations.
+zgui-sheets:
+  bash scripts/build-storybook-recipe-outputs.sh styles public
+
+# The zgui front-end's suites (the `zgui` lane), headless on zgui's own
+# platform: the binding against the web binding with no recording, and the
+# built `codetracer-zgui` on the `calc` recording. On Linux zgui draws with
+# Mesa's software Vulkan driver, taken from the shell's GPUI runtime set.
+test-zgui: build-zgui zgui-sheets
+  #!/usr/bin/env bash
+  set -euo pipefail
+  mkdir -p test-logs
+  exec > >(tee test-logs/test-zgui.log) 2>&1
+  shim_dir="$(cd .. && pwd)/isonim-zgui/rust/target/release"
+  export LD_LIBRARY_PATH="${shim_dir}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
+  export DYLD_LIBRARY_PATH="${shim_dir}${DYLD_LIBRARY_PATH:+:${DYLD_LIBRARY_PATH}}"
+  if [ -n "${CODETRACER_GPUI_RUNTIME_LIB_PATH:-}" ] && [ -z "${VK_ICD_FILENAMES:-}" ]; then
+    IFS=: read -r -a dirs <<<"${CODETRACER_GPUI_RUNTIME_LIB_PATH}"
+    for d in "${dirs[@]}"; do
+      icd="${d%/lib}/share/vulkan/icd.d/lvp_icd.$(uname -m).json"
+      if [ -f "${icd}" ]; then export VK_ICD_FILENAMES="${icd}"; break; fi
+    done
+    export ZGUI_BACKENDS=vulkan
+  fi
+  bash ci/lib/run-nim-test-lane.sh zgui
+
+# The GPUI suites that open an rr recording of a native program
+# (`ci/lib/test-lane-files.sh`'s `gpui-native` lane — every suite under
+# `src/frontend/gpui/tests/` importing `fixtures/native_recording`, PLAT-60's
+# Low Level Code pane over a C program among them). In `gpui-shell` they
+# skipped every case: nothing there provides `ct-native-replay`.
+#
+# Builds what the lane runs: `build/bin/codetracer-gpui` (`build-gpui`, which
+# needs isonim-gpui's shim built in that sibling's own shell) and
+# `ct-native-replay` (`ensure-ct-native-replay`, from
+# `../codetracer-native-backend`). Also needs a built `replay-server`, a
+# working `rr` and the `../codetracer-native-test-programs` sibling; a missing
+# one is a counted `MISSING-PREREQ SKIP:`, and an all-skipped file fails the
+# lane. CI runs this in `test-ui-tests-rr` beside `test-tui-native`.
+test-gpui-native: build-gpui ensure-ct-native-replay
+  #!/usr/bin/env bash
+  set -euo pipefail
+  mkdir -p test-logs
+  exec > >(tee test-logs/test-gpui-native.log) 2>&1
+  bash ci/lib/run-nim-test-lane.sh gpui-native
 
 # ─── PLAT-35: cross-renderer visual alignment ───────────────────────────────
 #
@@ -5473,6 +6520,14 @@ plat35-capture-electron *args:
   # (`lib/performance-limits.ts`, `CODETRACER_PERF_LIMIT_SCALE`).
   export CODETRACER_PERF_LIMIT_SCALE="${CODETRACER_PERF_LIMIT_SCALE:-4}"
   export CODETRACER_ELECTRON_ARGS="${CODETRACER_ELECTRON_ARGS:---no-sandbox --no-zygote --disable-gpu --disable-gpu-compositing --disable-dev-shm-usage}"
+  # The editor the oracle's readings (LAW-R5, the tier-4 readings) were taken
+  # on: Monaco, behind the `sharedEditor` setting since the shared editor
+  # became the default. Re-measure on the shared editor before dropping this
+  # (codetracer-pm issues/2026-11-23-electron-captures-pinned-to-monaco-…).
+  export CODETRACER_SHARED_EDITOR="${CODETRACER_SHARED_EDITOR:-0}"
+  # THE `calc` RECORDING, recorded when this host has none (a CI job that runs
+  # no terminal lane first) — the spec refuses without it.
+  bash scripts/record-calc-fixture.sh
   case "$(uname -s)" in
     MINGW*|MSYS*|CYGWIN*|*_NT*|Darwin)
       just test-e2e tests/visual/visual-alignment-capture.spec.ts "$@"
@@ -5601,6 +6656,108 @@ gpui-window-captures *which:
 plat35-capture-gpui-window *view: tui-prereqs
   bash ci/test/plat35-gpui-window-capture.sh {{view}}
 
+# CTF-P1b: every Agent Harbor story as a REAL GPUI window — the story host
+# `codetracer-gpui-story` on GuiAssert's headless sway, both themes, laptop and
+# sidebar sizes, frames and laid-out regions in `build/ctf-p1b/gpui/` — then
+# the `agent-harbor-gpui-captures` lane, whose
+# `test_ctf_p1b_gpui_capture_matches_web_layout` compares each capture's
+# regions with the committed web record (PLAT-35's pane-rectangle tolerance)
+# and fails on a missing or blank capture. Needs no recording. The report is
+# `build/ctf-p1b/parity/report.md`; `tools/visual-review/parity-pairs.sh
+# --agent-harbor` adds the side-by-side images. The lane also holds CTF-P1c's
+# layout test at the playback stories' named moments, so the moment captures
+# (`build/ctf-p1c/gpui/`, `CTF_P1B_MOMENTS=1`) are taken here too: a lane run
+# over a stale or missing half would fail or pass on captures this run did
+# not take.
+ctf-p1b-gpui-captures:
+  bash ci/test/ctf-p1b-gpui-story-capture.sh
+  CTF_P1B_MOMENTS=1 bash ci/test/ctf-p1b-gpui-story-capture.sh
+  bash ci/lib/run-nim-test-lane.sh agent-harbor-gpui-captures
+
+# The captures of `ctf-p1b-gpui-captures`, both halves, for one round-robin
+# share `<i>/<n>` of them and without the lane: the whole set is about three
+# hours of windows, so CI takes it over the GPUI shards and runs the lane once
+# over the union of their frames (`gpui-window-captures.yml`).
+ctf-p1b-gpui-captures-shard shard:
+  CTF_P1B_SHARD={{shard}} bash ci/test/ctf-p1b-gpui-story-capture.sh
+  CTF_P1B_SHARD={{shard}} CTF_P1B_MOMENTS=1 bash ci/test/ctf-p1b-gpui-story-capture.sh
+
+# CTF-P1b: every Agent Harbor story on a REAL TERMINAL — the terminal story
+# host (`src/frontend/tui/agent_harbor/ah_tui_story_host.nim`) in a pty per
+# story, theme and size (laptop 180x56 and sidebar 45x56 cells: 1440x900 and
+# 360x900 at 8x16 px a cell), read back through TermAssert by the
+# `tui-real-terminal` suite `test_ctf_p1b_tui_views_cover_web_states.nim`
+# (viewmodel, cell styles and committed snapshots), each screen written as an
+# SVG in its colours and rasterised to `build/ctf-p1b/tui/<id>.png`, then
+# paired with the web capture of the same story in `build/ctf-p1b/parity-tui/`
+# when `just ctf-p1b-web-captures` has taken it. Over the synthetic set.
+ctf-p1b-tui-captures: tui-prereqs
+  bash ci/test/ctf-p1b-tui-capture.sh
+
+# CTF-P1b: one Agent Harbor story in this terminal, by its StoryBook id
+# (`--list` among the ids lists them): clicks fold, filter and switch, the
+# pointer opens the initiative popup; `q` ends it (it ends by itself after
+# 30 s, as every snapshot app does). Needs a truecolor terminal.
+ctf-p1b-tui-story story="--list" theme="dark": tui-prereqs
+  #!/usr/bin/env bash
+  set -euo pipefail
+  flags=()
+  for f in $(cat build/grammars/tui-link-flags.txt 2>/dev/null); do flags+=("--passL:${f}"); done
+  AGENT_HARBOR_FIXTURES=synthetic nim c --hints:off --warnings:off --mm:orc -d:release \
+    --path:src/frontend/viewmodel \
+    "-d:isonimTuiGrammarArchive=${PWD}/build/grammars/libcodetracer_tui_grammars.a" \
+    "${flags[@]}" --path:../TermAssertClient/src \
+    --nimcache:build/nimcache/codetracer-tui-story -o:build/bin/codetracer-tui-story \
+    src/frontend/tui/agent_harbor/ah_tui_story_host.nim
+  if [ "{{story}}" = "--list" ]; then exec build/bin/codetracer-tui-story --list; fi
+  exec build/bin/codetracer-tui-story "--story={{story}}" "--theme={{theme}}" \
+    "--cols=$(tput cols)" "--rows=$(tput lines)"
+
+# CTF-P1b's web arm: the same stories in StoryBook (`capture-storybook.mjs
+# --regions`) into `build/ctf-p1b/web/`, and the browser's regions into the
+# committed `src/tests/visual/agent-harbor-web-regions.json`. Re-take and
+# commit it after changing a web view, a story or the region declaration.
+# `--no-build` reuses a fresh StoryBook. `--known-refusals` lets the re-take
+# past the stories `src/tests/visual/agent-harbor-web-known-refusals.txt`
+# lists as refused today, and no others (see the script's header).
+ctf-p1b-web-captures *args:
+  bash ci/test/ctf-p1b-web-capture.sh {{args}}
+
+# CTF-P1c: the web arm at the playback stories' named moments — each playback
+# story of the Agent Harbor section in StoryBook, opened at each named moment
+# of its scenario (the `moment` global), both themes, laptop and sidebar, into
+# `build/ctf-p1c/web/`, and the browser's regions into the committed
+# `src/tests/visual/agent-harbor-web-regions-at-moments.json`. Re-take and
+# commit it after changing a web view, a playback story, a scenario or the
+# region declaration. `--no-build` reuses a fresh StoryBook.
+ctf-p1c-web-captures *args:
+  bash ci/test/ctf-p1b-web-capture.sh --moments {{args}}
+
+# CTF-P1c: the GPUI arm at the same moments — each playback story as a REAL
+# GPUI window opened at each named moment (`codetracer-gpui-story --moment`),
+# both themes, laptop and sidebar, into `build/ctf-p1c/gpui/` — then the
+# `agent-harbor-gpui-captures` lane, whose
+# `test_ctf_p1c_gpui_capture_matches_web_layout_at_moments` runs CTF-P1b's
+# layout check over each moment's capture against that moment's web record.
+# The lane holds CTF-P1b's test too, so this is `ctf-p1b-gpui-captures`,
+# which takes both halves. The report is `build/ctf-p1c/parity/report.md`;
+# `tools/visual-review/parity-pairs.sh --agent-harbor-moments` adds the
+# side-by-side images.
+ctf-p1c-gpui-captures: ctf-p1b-gpui-captures
+
+# CTF-P1c: the terminal arm at the same moments — each playback story in the
+# terminal story host opened at each named moment (`--moment`), both themes,
+# laptop and sidebar, read back in a pty by `tui-real-terminal`'s
+# `test_ctf_p1c_playback_stories_agree_at_each_moment.nim` (each screen held
+# to the in-process drawing at that moment), written as an SVG in its colours
+# and rasterised to `build/ctf-p1c/tui/<id>.png`, then paired with the web
+# capture of the same story and moment in `build/ctf-p1c/parity-tui/`. Needs
+# `just ctf-p1c-web-captures`; fails when a capture the story host lists
+# (`--captures --moments`) was not written or has no web partner. Over the
+# synthetic set.
+ctf-p1c-tui-captures: tui-prereqs
+  bash ci/test/ctf-p1b-tui-capture.sh --moments
+
 # PLAT-69: the GPUI window as a normal desktop window — its top bar is the
 # title bar — as GuiAssert scenarios on a headless sway (`PLAT69_TARGET=gnome`
 # for GuiAssert's headless GNOME): the window moved, resized, maximized and
@@ -5645,7 +6802,9 @@ plat46-capture-electron *args:
 # JavaScript in a prefix of its own (scripts/plat45-desktop-prefix.sh).
 [positional-arguments]
 plat47-capture-electron *args:
-  bash scripts/plat47-capture-electron.sh "$@"
+  # Measured on Monaco: pinned to it until re-measured on the shared editor
+  # (codetracer-pm issues/2026-11-23-electron-captures-pinned-to-monaco-…).
+  CODETRACER_SHARED_EDITOR="${CODETRACER_SHARED_EDITOR:-0}" bash scripts/plat47-capture-electron.sh "$@"
 
 # PLAT-48: the desktop's menu drawn from the shared Menu ViewModel (the
 # verification gate: a ViewModel-only highlight change moves the DOM's), its
@@ -5677,6 +6836,13 @@ plat54-capture-electron *args:
 [positional-arguments]
 plat58-capture-electron *args:
   bash scripts/plat58-capture-electron.sh "$@"
+
+# PLAT-61: the desktop's Shell pane running a recorded build, as the
+# terminal's and GPUI's Shell panes are measured against it — written to
+# `src/tests/visual/answers/plat61-shell.electron.json`.
+[positional-arguments]
+plat61-capture-electron *args:
+  bash scripts/plat61-capture-electron.sh "$@"
 
 # The desktop's caption bar, strips, menu surface, right-click menus and click
 # behaviours, as the terminal's and GPUI's are measured against them —
@@ -5736,11 +6902,30 @@ plat56-capture-electron *args:
 build-tasks-electron *args:
   bash scripts/build-tasks-electron.sh "$@"
 
+# PLAT-59: the desktop's Visual Replay panes on the `gl_scene` visual
+# recording — the reference the terminal's and GPUI's Video Player, Pixel
+# History and Shader Debug panes are measured against
+# (`src/tests/visual/answers/plat59-visual-replay.electron.json`).
+plat59-capture-electron *args:
+  bash scripts/plat59-capture-electron.sh "$@"
+
+# PLAT-59: re-record the `gl_scene` visual recording the Visual Replay suites
+# open. They open the one committed in the `examples/recordings` submodule
+# (`mcr/linux-x86_64/visual-gl-scene`); this writes a new one there, to
+# commit in codetracer-example-recordings.
+record-visual-replay-fixture *args:
+  bash scripts/record-visual-replay-fixture.sh "$@"
+
 # PLAT-60: the desktop's Low Level Code view on the `noir_space_ship`
 # recording — the reference the terminal's and GPUI's panes are measured
 # against (`src/tests/visual/answers/plat60-low-level-code.electron.json`).
 plat60-capture-electron *args:
   bash scripts/plat60-capture-electron.sh "$@"
+
+# The desktop's Low Level Code view on the native (rr) recording, captured
+# (`src/tests/visual/answers/plat60-native-low-level-code.electron.json`).
+plat60-native-capture-electron *args:
+  bash scripts/plat60-native-capture-electron.sh "$@"
 
 # The §30a arm: the two answer producers are independent readers.
 plat35-answer-independence:
@@ -6486,6 +7671,61 @@ bench-text-store *args:
     src/frontend/viewmodel/benchmarks/text_store_bench.nim
   ./build/bin/text-store-bench {{args}} 2>&1 | tee test-logs/plat24/bench.log
 
+# The shared editing core's speed on the documents an editor has to stay
+# interactive on: 100,000 lines, 1,000,000 lines (`--sizes=100k,1M`, ~8 GB
+# of memory today), very long lines and 1,000 cursors. Per-operation CPU-time
+# medians over interleaved rounds; `--check` fails on any scenario over its
+# ceiling. The budgets, the ceilings and why each is what it is are in
+# `src/frontend/viewmodel/benchmarks/editor_core_bench.nim`; recorded runs are
+# in `bench-results/editor-core/`.
+#
+#   just bench-editor-core                          # native, 100k, 7 rounds
+#   just bench-editor-core --check --rounds=5       # what CI runs
+#   just bench-editor-core --sizes=100k,1M --rounds=3
+#   just bench-editor-core-js --rounds=3            # the desktop's build
+#   just bench-editor-core-wasm --rounds=3          # wasm32 under node
+bench-editor-core *args:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  mkdir -p build/bin build/nimcache test-logs/editor-core-bench
+  nim c -d:release --hints:off --warnings:off \
+    --nimcache:build/nimcache/editor-core-bench \
+    -o:build/bin/editor-core-bench \
+    src/frontend/viewmodel/benchmarks/editor_core_bench.nim
+  ./build/bin/editor-core-bench {{args}} 2>&1 | tee test-logs/editor-core-bench/native.log
+
+# The same suite on the JavaScript backend, which is what the desktop's
+# shared editor runs, under node.
+bench-editor-core-js *args:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  mkdir -p build/bin build/nimcache test-logs/editor-core-bench
+  nim js -d:nodejs -d:release --hints:off --warnings:off \
+    --nimcache:build/nimcache/editor-core-bench-js \
+    -o:build/bin/editor-core-bench.js \
+    src/frontend/viewmodel/benchmarks/editor_core_bench.nim
+  node --expose-gc --max-old-space-size=8192 build/bin/editor-core-bench.js {{args}} 2>&1 \
+    | tee test-logs/editor-core-bench/js.log
+
+# The same suite compiled to wasm32 with Emscripten (the flags the
+# `vm-unit-wasm` lane uses, optimised, with room for a 4 GB heap), under node.
+bench-editor-core-wasm *args:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  mkdir -p build/bin build/nimcache test-logs/editor-core-bench
+  nim c -d:release --hints:off --warnings:off \
+    --cpu:wasm32 --os:linux -d:emscripten \
+    --cc:clang --clang.exe:emcc --clang.linkerexe:emcc \
+    --mm:orc --threads:off --passC:-O2 --passL:-O2 \
+    --passL:-sSTACK_SIZE=8388608 --passL:-sNODERAWFS=1 \
+    --passL:-sALLOW_MEMORY_GROWTH=1 --passL:-sMAXIMUM_MEMORY=4GB \
+    --passL:-sEXIT_RUNTIME=1 \
+    --nimcache:build/nimcache/editor-core-bench-wasm \
+    -o:build/bin/editor-core-bench-wasm.js \
+    src/frontend/viewmodel/benchmarks/editor_core_bench.nim
+  node build/bin/editor-core-bench-wasm.js {{args}} 2>&1 \
+    | tee test-logs/editor-core-bench/wasm.log
+
 # PLAT-24's COUNTED TARGET, gated.
 #
 # Editor-Model-Conformance-Suite.md §10.1 puts two numbers in two units in two
@@ -6755,6 +7995,12 @@ ensure-ct-mcr:
         exit 0
     fi
     sibling="$CT_CODETRACER_NATIVE_RECORDER_SIBLING"
+    # The recorder's build compiles a crate of codetracer-native-backend, and one
+    # of that repository's crates comes from a private git repository: see
+    # ensure-ct-native-replay for why cargo has to ask the git program.
+    export CARGO_NET_GIT_FETCH_WITH_CLI="${CARGO_NET_GIT_FETCH_WITH_CLI:-true}"
+    # One line in the output, whatever the build prints.
+    quietly="$PWD/ci/lib/build-quietly.sh"
     # The recorder's own ``just build-ct-mcr`` is the build, on every
     # platform. There is no reprobuild target called ``ct-mcr``: ``repro
     # build ct-mcr`` fails with ``unknown_target``, so it cannot be the
@@ -6766,12 +8012,12 @@ ensure-ct-mcr:
         # nimble/MSBuild calls can run in-place. Check this branch
         # BEFORE direnv: direnv on Windows DIY would try to enter the
         # sibling's Nix dev shell, which isn't viable.
-        cd "$sibling" && just build-ct-mcr-windows
+        cd "$sibling" && "$quietly" ct-mcr just build-ct-mcr-windows
     elif command -v direnv >/dev/null 2>&1 && [ -f "$sibling/.envrc" ]; then
         direnv allow "$sibling"
-        repro exec "$sibling" -- just -f "$sibling/Justfile" build-ct-mcr
+        "$quietly" ct-mcr repro exec "$sibling" -- just -f "$sibling/Justfile" build-ct-mcr
     else
-        cd "$sibling" && just build-ct-mcr
+        cd "$sibling" && "$quietly" ct-mcr just build-ct-mcr
     fi
 
 # Build ct-native-replay from the sibling codetracer-native-backend
@@ -6813,6 +8059,12 @@ ensure-ct-native-replay:
         exit 0
     fi
     sibling="$CT_CODETRACER_NATIVE_BACKEND_SIBLING"
+    # One of the backend's crates comes from a private git repository. A CI
+    # job's login is a credential helper in git's environment settings, which
+    # only the git program reads; cargo's own client doesn't.
+    export CARGO_NET_GIT_FETCH_WITH_CLI="${CARGO_NET_GIT_FETCH_WITH_CLI:-true}"
+    # One line in the output, whatever the build prints.
+    quietly="$PWD/ci/lib/build-quietly.sh"
     # Pick the backend just target that produces a working
     # ct-native-replay on this platform (see recipe header).
     case "$(uname -s)" in
@@ -6848,7 +8100,7 @@ ensure-ct-native-replay:
         # for this branch to succeed; env.ps1 does NOT provision rust
         # today. The recipe still wires correctly; a missing cargo
         # surfaces a clear "command not found" rather than a silent skip.
-        cd "$sibling" && just build
+        cd "$sibling" && "$quietly" ct-native-replay just build
     elif command -v nix >/dev/null 2>&1 && [ -f "$sibling/flake.nix" ] && \
          ( ( cd "$sibling" && nix develop '.?submodules=1' --command true >/dev/null 2>&1 ) || \
            ( cd "$sibling" && nix develop '.' --command true >/dev/null 2>&1 ) ); then
@@ -6894,8 +8146,18 @@ ensure-ct-native-replay:
         if ! ( cd "$sibling" && nix develop "$backend_flake_ref" --command true >/dev/null 2>&1 ); then
             backend_flake_ref='.'
         fi
-        ( cd "$sibling" && nix develop "$backend_flake_ref" --command bash -lc \
-            "unset CXXFLAGS CC CXX; just $backend_target" )
+        # ``bash -c``, not ``bash -lc``: a login shell rebuilds PATH from the
+        # login profile and drops the dev shell's entries, so on a CI runner
+        # neither ``just`` nor the shell's ``cargo`` was found ("command not
+        # found", exit 127). The ``just`` running this recipe is passed by
+        # absolute path, since the backend's shell ships none of its own.
+        just_bin="$(command -v just)"
+        # A GC root for the backend's shell while it builds (CI sets
+        # CT_GCROOT_DIR; see provision-repro-lock-siblings).
+        gcroot=()
+        [ -n "${CT_GCROOT_DIR:-}" ] && gcroot=(--profile "${CT_GCROOT_DIR}/codetracer-native-backend-shell")
+        ( cd "$sibling" && "$quietly" ct-native-replay nix develop "$backend_flake_ref" ${gcroot[@]+"${gcroot[@]}"} --command bash -c \
+            "unset CXXFLAGS CC CXX; '$just_bin' $backend_target" )
     elif command -v just >/dev/null 2>&1; then
         # Fallback: the sibling dev shell could not be evaluated, but we are
         # already inside the codetracer Nix dev shell which provides cargo +
@@ -6904,9 +8166,9 @@ ensure-ct-native-replay:
         # set CT_NATIVE_REPLAY_RPATH + the liblldb symlink so the resulting
         # binary is runtime-loadable. (On Linux ``build`` links liblldb
         # directly; no extra wiring needed.)
-        ( cd "$sibling" && just "$backend_target" )
+        ( cd "$sibling" && "$quietly" ct-native-replay just "$backend_target" )
     else
-        cd "$sibling" && cargo build --bin ct-native-replay
+        cd "$sibling" && "$quietly" ct-native-replay cargo build --bin ct-native-replay
     fi
 
 # Run the DAP-flow integration tests (Ada / C / C++ / D / Fortran / Go /
@@ -7049,11 +8311,21 @@ plat68-desktop-keys *args:
 test-own-xvfb:
   bash scripts/test-own-xvfb.sh
 
+# The desktop's page rules (`src/frontend/index/page_policy.nim`), compiled, in
+# real Electron windows: where a window can go and which requests reach a
+# server, each case also without the rules; seconds. Starts its own Xvfb.
+test-page-policy-window:
+  bash ci/test/page-policy-window.sh
+
 # One keybindings.json read by the terminal (a real pty), GPUI (the window
 # plan) and the desktop (the real Electron app) in one run: a rebound pane
 # operation and a `-command` removal behave identically on all three.
 plat68-one-keymap:
   bash ci/test/plat68-one-keymap-three-front-ends.sh
+
+# Input-Routing-And-Keymaps.md IR-3, IR-5 and §5.1 on all three front-ends.
+plat64-input-routing:
+  bash ci/test/plat64-input-routing-three-front-ends.sh
 
 # Published parity figures require two independent captures of each renderer.
 # Raw capture recipes above produce diagnostics, not stable parity scalars.

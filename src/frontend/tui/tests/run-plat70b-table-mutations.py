@@ -61,6 +61,7 @@ GLYPHS = "src/frontend/tui/app/views/glyph_table.nim"
 TUI_EVENTS = "src/frontend/tui/app/views/event_log.nim"
 TUI_CALLS = "src/frontend/tui/app/views/call_trace.nim"
 TUI_SHELL = "src/frontend/tui/app/views/shell.nim"
+TUI_TOOLTIP = "src/frontend/tui/app/views/tooltip.nim"
 RUNTIME = "src/frontend/tui/app/runtime.nim"
 GPUI_MAIN = "src/frontend/gpui/main.nim"
 GPUI_LEAVES = "src/frontend/gpui/app/leaves.nim"
@@ -74,8 +75,8 @@ PLAN = "src/frontend/gpui/tests/test_plat70b_gpui_plan.nim"
 SPEC = "src/tests/gui/tests/layout/plat70b-table-overflow.spec.ts"
 
 SUBJECTS = [MODEL, EVENT_VM, SURFACES, CUA, EMACS, NAVIGATION, GLYPHS,
-            TUI_EVENTS, TUI_CALLS, TUI_SHELL, RUNTIME, GPUI_MAIN, GPUI_LEAVES,
-            DOM]
+            TUI_EVENTS, TUI_CALLS, TUI_SHELL, TUI_TOOLTIP, RUNTIME, GPUI_MAIN,
+            GPUI_LEAVES, DOM]
 SUITES = [VMU, TBL, PTY, PLAN, SPEC]
 
 PTY_MAIN = "*::HO-8, hover, the `…` press and the detail, list.copy"
@@ -166,8 +167,8 @@ ARMS = [
              "    let fitted = fitCell(full, stop - textAt + 2, measureOf(g))")],
      [(TBL, None)],
      "HO-8: the Call Trace's row is fitted at a width other than its own"),
-    ("T5", [(TUI_SHELL, "  let row = if below + h <= height - 1: below else: max(0, t.row - h)",
-             "  let row = below")],
+    ("T5", [(TUI_TOOLTIP, "    let row = if below + h <= height - 1: below else: max(0, t.row - h)",
+             "    let row = below")],
      [(TBL, None)],
      "§5.3: the tooltip runs off the screen's foot"),
     ("T6", [(RUNTIME, "  discard rt.openDetail(hit.pane, hit.cut.key, hit.cut.column)\n  outcome.repaint = true\n  true",
@@ -194,12 +195,14 @@ ARMS = [
     ("G4", [(GPUI_MAIN, "  if x != gColumnDrag.startX:", "  if true:")],
      [(PLAN, None)],
      "§5.2: a press and release in place on a separator resizes the column"),
-    ("G5", [(GPUI_MAIN, "          return (fullValueText(row.presented, row.whole),",
+    # G5 and G6 RE-AIMED 2026-12-01: the value's presenters are passed now,
+    # and the Event Log's cells are fitted per column (`fits[ci]`).
+    ("G5", [(GPUI_MAIN, "          return (fullValueText(row.presented, row.whole, statePresenters()),",
              "          return (row.whole,")],
      [(PLAN, None)],
      "§5.3: list.copy copies the drawn value, not the whole one"),
-    ("G6", [(GPUI_LEAVES, "        if fitted.truncated:\n          r.setAttribute(c, TableCutAttribute, $col)",
-             "        if true:\n          r.setAttribute(c, TableCutAttribute, $col)")],
+    ("G6", [(GPUI_LEAVES, "          if fits[ci].truncated:\n            r.setAttribute(c, TableCutAttribute, $col)",
+             "          if true:\n            r.setAttribute(c, TableCutAttribute, $col)")],
      [(PLAN, None)],
      "HO-8: the window marks every Event Log cell cut"),
     # ---- the desktop -----------------------------------------------------------------
@@ -223,7 +226,7 @@ ARMS = [
 DECLARED_SURVIVORS = {"N1"}
 
 IN_BINARY = {MODEL, EVENT_VM, SURFACES, CUA, EMACS, NAVIGATION, GLYPHS,
-             TUI_EVENTS, TUI_CALLS, TUI_SHELL, RUNTIME}
+             TUI_EVENTS, TUI_CALLS, TUI_SHELL, TUI_TOOLTIP, RUNTIME}
   # Subjects compiled into `codetracer-tui`.
 IN_GPUI = {MODEL, EVENT_VM, SURFACES, CUA, EMACS, NAVIGATION, GPUI_MAIN,
            GPUI_LEAVES}
@@ -317,7 +320,7 @@ def build_with(env_var, recipe):
     cmd = os.environ.get(env_var)
     argv = ["bash", "-c", cmd] if cmd else ["just", recipe]
     p = subprocess.run(argv, cwd=REPO, capture_output=True, text=True,
-                       timeout=TIMEOUT)
+                       timeout=build_timeout(TIMEOUT))
     if p.returncode != 0:
         print((p.stdout + p.stderr)[-2000:])
     return p.returncode == 0
@@ -398,7 +401,8 @@ def run_suite(suite, test_filter):
     if refused:
         return "RED", refused[:1]
     if not failures and "Error:" in out and "[FAILED]" not in out:
-        return "DID-NOT-COMPILE", failures
+        # A run that could not start is not one that did not compile (ci/lib/harness_guard.py).
+        return classify_unfinished_run(out), failures
     if not failures:
         failures = [portable_cause(ln.strip()) for ln in out.splitlines()
                     if "[FAILED]" in ln or "Unhandled exception" in ln][:1]
@@ -409,7 +413,7 @@ def grade(suites):
     first, verdict = "", "GREEN"
     for s, flt in suites:
         v, f = run_suite(s, flt)
-        if v in ("HUNG", "DID-NOT-COMPILE", "RAN-NOTHING"):
+        if v in ("HUNG", *UNFINISHED_RUN, "RAN-NOTHING"):
             return v, ""
         if v == "RED":
             verdict = "RED"
@@ -419,7 +423,9 @@ def grade(suites):
 
 
 sys.path.insert(0, str(REPO / "ci" / "lib"))
-from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import build_timeout, refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
+from harness_guard import classify_unfinished_run, UNFINISHED_RUN  # noqa: E402
 
 
 def main():
@@ -428,6 +434,9 @@ def main():
     refused = refuse_undeclared_arms(sys.argv[1:], globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", default="")
     ap.add_argument("--needle-scan", action="store_true")
@@ -473,6 +482,7 @@ def main():
     digests = {rel: sha(rel) for rel in SUBJECTS}
     derived, bad = {}, []
     for arm_id, edits, suites, what in selected:
+        run_log_tag(arm_id)
         files = sorted({rel for rel, _, _ in edits})
         backups = {}
         for rel in files:

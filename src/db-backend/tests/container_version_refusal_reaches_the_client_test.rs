@@ -222,10 +222,11 @@ fn drive_launch(trace_folder: &Path, budget: Duration) -> Exchange {
         }
     });
 
+    let launch = json!({ "traceFolder": trace_folder, "hostSourceReads": true });
     for request in [
         client.request("initialize", json!({})),
         client.request("configurationDone", json!({})),
-        client.request("launch", json!({ "traceFolder": trace_folder })),
+        client.request("launch", launch),
     ] {
         writer
             .send(&request)

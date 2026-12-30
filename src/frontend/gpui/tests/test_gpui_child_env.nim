@@ -25,6 +25,7 @@
 
 import std/[os, osproc, streams, strtabs, strutils, tables, tempfiles,
             unittest]
+import ../../../common/assertion_tally
 
 import ./gpui_child_env
 
@@ -34,16 +35,21 @@ template ck(cond: untyped) =
   check(cond)
 
 const
-  ExpectedAssertions = 27
-    ## Measured. 25 -> 27 (2026-10-26): the library-path rule became its own
+  ExpectedAssertions = 37
+    ## Measured. 33 -> 37 (2026-11-21): a directory without the shim is
+    ## refused, by name (+4). 25 -> 27 (2026-10-26): the library-path rule became its own
     ## `gpuiLibraryPath`, and a case asserts `gpuiChildEnv` uses it (+2, one
     ## per environment shape). A case that stops asserting, or a child whose
     ## output is not the five lines it is asked for, moves it.
   Sentinel = "CT_GPUI_CHILD_ENV_SENTINEL"
   SentinelValue = "inherited value: with spaces, ':' and '='"
-  ShimDir = "/nonexistent/isonim-gpui/rust/target/debug"
   InheritedLibs = "/nix/store/inherited-a/lib:/nix/store/inherited-b/lib"
   RuntimeLibs = "/nix/store/libxcb/lib:/nix/store/libxkbcommon/lib"
+
+let ShimDir = createTempDir("gpui-child-env-shim-", "")
+  ## A shim directory that holds a (stand-in) shim library: gpuiLibraryPath
+  ## refuses one that does not.
+writeFile(ShimDir / GpuiShimLibrary, "")
 
 proc withEnv(vars: openArray[(string, string)]; unset: openArray[string];
              body: proc ()) =
@@ -187,7 +193,48 @@ suite "gpuiChildEnv: what a real child sees":
       finally:
         removeDir(state)
 
+suite "gpuiRunScript: the hang ceiling every window run has":
+
+  test "the script runs the binary under timeout at the ceiling":
+    ck gpuiRunScript("2>e") == "exec timeout " & $WindowRunCeilingS &
+                               " \"$0\" \"$@\" 2>e"
+    ck gpuiRunScript() == "exec timeout " & $WindowRunCeilingS & " \"$0\" \"$@\""
+
+  test "a run past the ceiling is killed and named a hang; a finished one is not":
+    # A deterministic hang: `sleep 30` under a 1 s ceiling.
+    let hung = startProcess("/bin/sh", args = @["-c", gpuiRunScript("", 1), "sleep", "30"],
+                            options = {})
+    let rc = hung.waitForExit()
+    hung.close()
+    ck rc == TimeoutKilledExit
+    ck gpuiExitText(rc, 1).startsWith("hung past WindowRunCeilingS (1 s)")
+    # The control: a run that ends inside its ceiling keeps its own status.
+    let quick = startProcess("/bin/sh", args = @["-c", gpuiRunScript("", 5), "sh", "-c", "exit 3"],
+                             options = {})
+    let qrc = quick.waitForExit()
+    quick.close()
+    ck qrc == 3
+    ck gpuiExitText(qrc) == "exited 3"
+
 suite "gpuiChildEnv — assertion tally":
-  test "CHECKS":
+  test "a shim directory without the shim library is refused, by name":
+    let empty = createTempDir("gpui-child-env-noshim-", "")
+    var message = ""
+    try:
+      discard gpuiLibraryPath(empty)
+    except IOError as e:
+      message = e.msg
+    checkpoint(message)
+    ck message.startsWith("prerequisite missing: ")
+    ck (empty / GpuiShimLibrary) in message
+    ck "just rust-build" in message
+    removeDir(empty)
+
+  test "the shim library looked for is the platform's":
+    ck GpuiShimLibrary == (when defined(windows): "gpui_nim_shim.dll"
+                           elif defined(macosx): "libgpui_nim_shim.dylib"
+                           else: "libgpui_nim_shim.so")
+
+  whenEveryTestRan "CHECKS":
     echo "CHECKS: ", CHECKS
     check CHECKS == ExpectedAssertions

@@ -6,7 +6,7 @@
 # ct-leaks: ROOT_DIR NON_NIX_BUILD_DIR
 #
 # Both are the CONTRACT, not an accident: eleven scripts in this directory read
-# `$ROOT_DIR`, and `non-nix-build/windows/ensure-tup.ps1` reads it from the
+# `$ROOT_DIR`, and the PowerShell bootstraps read it from the
 # PowerShell side. Declared here rather than renamed because there is no defect
 # behind them — only names that have to be said out loud.
 #
@@ -67,19 +67,15 @@ export DIST_DIR
 export RUSTUP_HOME=$DEPS_DIR/rustup
 export CARGO_HOME=$DEPS_DIR/cargo
 
-# Active build output dir. The non-Nix path defaults to the reprobuild build
-# (src/build-<config>-repro) except on Linux, where the legacy tup build
-# (src/build-<config>) is the default. CODETRACER_CONFIG (debug|release)
+# Active build output dir: the reprobuild build (src/build-<config>-repro) on
+# every platform. CODETRACER_CONFIG (debug|release)
 # selects the configuration. CODETRACER_PREFIX is intentionally not set: ct
 # self-resolves its prefix from its own location (paths.nim getAppDir
 # fallback), so a binary run from any build dir uses that dir's assets; the
 # GUI test fixtures set CODETRACER_PREFIX explicitly where a renderer needs it.
 # See codetracer-specs Architecture/Build-Outputs-And-Path-Resolution.md.
 _ct_config="${CODETRACER_CONFIG:-debug}"
-case "$(uname -s)" in
-Linux) _ct_build_dir="$ROOT_DIR/src/build-${_ct_config}" ;;
-*) _ct_build_dir="$ROOT_DIR/src/build-${_ct_config}-repro" ;;
-esac
+_ct_build_dir="$ROOT_DIR/src/build-${_ct_config}-repro"
 export CODETRACER_BUILD_DIR="${CODETRACER_BUILD_DIR:-$_ct_build_dir}"
 export CODETRACER_LD_LIBRARY_PATH="${CODETRACER_LD_LIBRARY_PATH:-}"
 

@@ -83,7 +83,9 @@ when not defined(js):
 import std/[asyncjs, jsffi, strutils, tables]
 
 import base_handlers, bootstrap_cache, served_client, electron_vars,
-  hosted_session
+  hosted_session, plugin_sessions
+import ../viewmodel/sync/hosted_primary
+import ../viewmodel/sdk/debugger_session
 import ipc_subsystems/dap
 import ../../common/ct_logging
 
@@ -115,6 +117,14 @@ type
       ## Its current replay; -1 while it has none.
     primary: HostedPrimary
       ## The server's session over `replayId`, which the tab mirrors.
+    traceFolder: string
+      ## The folder of the recording `replayId` replays, from the server's
+      ## selection; `""` while the tab has none. A page's `launch` replays
+      ## it (`dap.hostedFrame`).
+    plugins: PluginSession
+      ## The installed plugins beside `primary` (Extensibility-Model.md
+      ## §11.2.1: one plugin-host process per primary session), their state
+      ## sent to this client alone.
 
   HostClient* = ref object
     id: string
@@ -239,6 +249,14 @@ proc current(hc: HostClients): HostClient =
   let store = currentClient()
   if store.isNil: nil else: cast[HostClient](store)
 
+proc currentTabPlugins*(hc: HostClients; tab: int): PluginSession =
+  ## The plugins of the CURRENT client's tab `tab`; nil outside every
+  ## client's context, so no client reaches another client's plugins.
+  let c = hc.current()
+  if c.isNil: return nil
+  let t = c.tabOf(tab)
+  if t.isNil: nil else: t.plugins
+
 proc attachedCount*(hc: HostClients): int =
   ## How many clients have a socket now.
   for c in hc.clients.values:
@@ -285,6 +303,9 @@ proc primaryIdFor(replayId: int): string =
   "ct-host/replay-" & $replayId
 
 proc closePrimary(t: HostTab) =
+  if not t.plugins.isNil:
+    t.plugins.closePluginSession()
+    t.plugins = nil
   if not t.primary.isNil:
     t.primary.close()
     t.primary = nil
@@ -320,9 +341,33 @@ proc bindReplay(hc: HostClients; c: HostClient; tab: int; replayId: int;
       if trace.isNil or trace.isUndefined or trace["outputFolder"].isUndefined or
          trace["outputFolder"].isNil: ""
       else: $trace["outputFolder"].to(cstring)
+    t.traceFolder = folder
     if folder.len > 0:
       t.primary = openHostedSession(hc.sessions, primaryIdFor(replayId),
                                     replayId, folder)
+      # The plugins beside it: keyed by the client and its tab, delivered to
+      # this client only, whatever context a later pump runs in.
+      #
+      # OPENED ONCE THE SESSION ATTACHES (its replay's first stop), not here:
+      # the plugins mirror the session through a publisher of the signals it
+      # has when they attach, and before the first stop it has only its
+      # store. Opened here, the mirror followed the stop and never received
+      # the state pane's locals-derived change set (`StateVM.valueChanges`):
+      # ct-lens.watch read "changed: …" at every stop.
+      let owner = c
+      let primary = t.primary
+      let pluginKey = "ct-host/" & c.id & "/tab-" & $tab
+      primary.whenAttached proc() =
+        # The tab may have moved to another replay, or closed, meanwhile;
+        # `close` drops a pending callback, and this guards the rest.
+        if t.primary != primary or not t.plugins.isNil:
+          return
+        t.plugins = openPluginSession(
+          pluginKey, tab, primary.debugger.session, primaryIdFor(replayId),
+          proc(channel: cstring; payload: JsObject) =
+            runAsClient(owner.toJs, proc() =
+              mainWindow.webContents.send(channel, payload)),
+          "web")
       if not c.socket.isNil:
         t.primary.connectPage(c.socket.toJs, tab)
   infoPrint "ct host: client ", c.id, " tab ", $tab, " replays ", $replayId
@@ -451,6 +496,15 @@ proc requestSession(hc: HostClients; pageSessionId: int): int =
   let t = c.tabOf(pageSessionId)
   if t.isNil: -1 else: t.replayId
 
+proc hostedTraceFolder(hc: HostClients; pageSessionId: int): cstring =
+  ## The folder of the recording the requesting client's tab replays; `""`
+  ## when it has none, and outside a client's request.
+  let c = hc.current()
+  if c.isNil:
+    return cstring""
+  let t = c.tabOf(pageSessionId)
+  if t.isNil or t.replayId < 0: cstring"" else: cstring(t.traceFolder)
+
 proc mayStopReplay*(hc: HostClients; replayId: int): bool =
   ## A client may stop its own replays only; the server itself, any.
   let c = hc.current()
@@ -490,7 +544,9 @@ proc installRouting*(hc: HostClients) =
     requestSession: proc(pageSessionId: int): int =
       h.requestSession(pageSessionId),
     deliver: proc(sessionId: int; channel: cstring; body: JsObject) =
-      h.deliverDap(sessionId, channel, body)))
+      h.deliverDap(sessionId, channel, body),
+    hostedTraceFolder: proc(pageSessionId: int): cstring =
+      h.hostedTraceFolder(pageSessionId)))
 
 proc dropSocket(hc: HostClients; c: HostClient; socket: WebSocket) =
   hc.ipc.removeClientSocket(socket)

@@ -3,7 +3,8 @@
 ## session (`calc`, `call_pages`), driven with the tokens a terminal sends.
 ##
 ##   * 9, THE FOCUS HIGHLIGHT (Native-Front-End-Parity.md §2): the focused
-##     pane's tab strip on the ring's colour, the ring and the strip on the
+##     pane shown by its ACTIVE TAB'S ground alone (the user, 2026-11-30; its
+##     strip's ground and other tabs are an unfocused strip's), the ring on the
 ##     SUBTLER token (ui/border/secondary) with the contrasts the spec records,
 ##     distinguishable on every rung; the flag on the command line, `:set
 ##     focus-highlight`, the omnibox's command, and the remembered preference
@@ -33,10 +34,12 @@
 ## state root. Everything else is the real runtime over a real session.
 
 import std/[algorithm, cpuinfo, json, monotimes, options, os, strutils, times, unicode, unittest]
+import ../../../common/assertion_tally
 
 import headless_session
-import headless_app/layout_model
-import headless_app/layout_interaction
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
+import ct_docking_layout/layout_interaction
 import headless_app/welcome_tabs
 
 import ../app/cli
@@ -60,7 +63,7 @@ import styles/generated/design_tokens
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 122
+const ExpectedAssertions = 123
 
 var countedAssertions = 0
 
@@ -132,10 +135,11 @@ proc stripRoles(screen: ShellScreen; kind: PaneKind): seq[SemanticRole] =
     result.add screen.styleAt(a.row, c).surface
 
 proc focusedStripCells(screen: ShellScreen): int =
-  ## Cells anywhere on screen painted on the focused strip's surfaces.
+  ## Cells anywhere on screen painted on the focused pane's active tab — the
+  ## only part of a strip that shows the focus (2026-11-30).
   for r in 0 ..< screen.styledRows.len:
     for span in screen.styledRows[r]:
-      if span.style.surface in {srTabBarFocused, srTabActiveFocused}:
+      if span.style.surface == srTabActiveFocused:
         result += span.text.runeLen
 
 proc ringCells(screen: ShellScreen): int =
@@ -159,7 +163,7 @@ let pages = resolveFixture(pythonSpec("call_pages"))
 
 suite "PLAT-51 part B: the focus highlight":
 
-  test "the focused pane's strip takes the ring's colour; F6 moves strip and ring":
+  test "the focused pane's active tab takes the focus tint; F6 moves tab and ring":
     require calc.outcome == foRecorded
     let (rt, s) = open(calc.tracePath)
     defer: s.close()
@@ -169,8 +173,11 @@ suite "PLAT-51 part B: the focus highlight":
     let roles = screen.stripRoles(first)
     checkpoint("focused " & $first & " strip " & $roles)
     ck roles.len > 0
+    # Only the active tab marks the focus: the rest of the strip is an
+    # unfocused strip's ground and inactive tabs.
+    ck srTabActiveFocused in roles
     for r in roles:
-      check r in {srTabBarFocused, srTabActiveFocused}
+      check r in {srTabBar, srTabInactive, srTabActiveFocused}
     ck screen.ringCells() > 0
     s.send(rt, F6)
     let (_, second) = rt.focus.focusedPane()
@@ -178,17 +185,20 @@ suite "PLAT-51 part B: the focus highlight":
     screen = rt.shellScreenOf()
     checkpoint("second " & $second & " region " & $screen.regionOf(second) &
                " strip " & $screen.stripRoles(second))
+    check srTabActiveFocused in screen.stripRoles(second)
     for r in screen.stripRoles(second):
-      check r in {srTabBarFocused, srTabActiveFocused}
+      check r in {srTabBar, srTabInactive, srTabActiveFocused}
     for r in screen.stripRoles(first):
-      check r notin {srTabBarFocused, srTabActiveFocused}
+      check r in {srTabBar, srTabInactive, srTabActive}
 
-  test "the subtler token, its contrasts, and a strip told apart on every rung":
+  test "the subtler ring token, its contrasts, and a strip told apart on every rung":
     ck spec(srBorderFocused).fg == dtColorsUiBorderSecondary
-    ck spec(srTabBarFocused).bg == dtColorsUiBorderSecondary
-    # PLAT-68: the focused strip's ACTIVE tab is off the focus colour, on
-    # the window's ground — the selected tab told apart from the others.
-    ck spec(srTabActiveFocused).bg == dtColorsUiSurfacePrimaryDefault
+    # Only the focused pane's ACTIVE TAB changes (the user, 2026-11-30), to
+    # a TINT one step beyond the unfocused selected tab's ground (2026-11-29:
+    # not its inverse); the strip's ground is the unfocused strip's —
+    # `test_tab_strip_tints` measures the family.
+    ck spec(srTabActiveFocused).bg != spec(srTabActive).bg
+    ck spec(srTabActiveFocused).bg == dtColorsUiSurfacePrimaryTertiaryHover
     ck spec(srTabActiveFocused).fg == spec(srTabActive).fg
     for mode in DesignMode:
       let focus = parseHexColour(tokenHex(dtColorsUiBorderSecondary, mode))
@@ -218,11 +228,12 @@ suite "PLAT-51 part B: the focus highlight":
       parseHexColour(tokenHex(dtColorsUiSurfacePrimaryDefault, dmLight))),
       ffDecimal, 2) == "1.83"
     # PLAT-68: on the focused strip the active tab's ground and the others'
-    # are apart by at least the tab-contrast floor, in both modes…
+    # (the strip's own) are apart by at least the tab-contrast floor, in
+    # both modes…
     for mode in DesignMode:
       let c = contrastRatio(
         parseHexColour(tokenHex(spec(srTabActiveFocused).bg, mode)),
-        parseHexColour(tokenHex(spec(srTabBarFocused).bg, mode)))
+        parseHexColour(tokenHex(spec(srTabBar).bg, mode)))
       checkpoint($mode & ": active vs other tabs " & formatFloat(c, ffDecimal, 2))
       ck c >= TabGroundContrastFloor
     # …and every rung draws them differently.
@@ -230,16 +241,16 @@ suite "PLAT-51 part B: the focus highlight":
       let a = degradeStyle(CellStyle(role: srTabActiveFocused,
                                      surface: srTabActiveFocused),
                            TerminalCapabilities(colors: depth))
-      let b = degradeStyle(CellStyle(role: srTabBarFocused,
-                                     surface: srTabBarFocused),
+      let b = degradeStyle(CellStyle(role: srTabBar, surface: srTabBar),
                            TerminalCapabilities(colors: depth))
       ck a != b
-    # Every rung keeps a focused strip apart from an unfocused one.
+    # Every rung keeps the focused pane's active tab apart from an unfocused
+    # pane's.
     for depth in [cdTrueColor, cdAnsi256, cdAnsi16, cdMonochrome]:
-      let a = degradeStyle(CellStyle(role: srTabBarFocused,
-                                     surface: srTabBarFocused),
+      let a = degradeStyle(CellStyle(role: srTabActiveFocused,
+                                     surface: srTabActiveFocused),
                            TerminalCapabilities(colors: depth))
-      let b = degradeStyle(CellStyle(role: srTabBar, surface: srTabBar),
+      let b = degradeStyle(CellStyle(role: srTabActive, surface: srTabActive),
                            TerminalCapabilities(colors: depth))
       checkpoint($depth & ": " & describe(a) & " | " & describe(b))
       ck a != b
@@ -708,7 +719,6 @@ suite "PLAT-51 part B: a new tab opens the Welcome Screen":
     ck rt.app.welcomeTabs.tabs.len == 0 and rt.app.welcomes.len == 0
     ck not rt.app.welcomeTabs.welcomeShown
 
-suite "PLAT-51 part B: assertion count":
-  test "assertion count":
-    checkpoint("counted assertions: " & $countedAssertions)
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  checkpoint("counted assertions: " & $countedAssertions)
+  check countedAssertions == ExpectedAssertions

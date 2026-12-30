@@ -197,8 +197,12 @@ fn p5_rename_list_applies_via_cache_resolver() {
     // poison is safe.
     let _guard = env_mutex().lock().unwrap_or_else(|p| p.into_inner());
     let (reader, fixture, _fixture_copy) = build_trace_into_fixture();
-    let mut handler =
-        Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader.clone(), false);
+    let mut handler = Handler::construct_with_reader_reading_host(
+        TraceKind::Materialized,
+        RecreatorArgs::default(),
+        reader.clone(),
+        false,
+    );
     handler.load_sourcemaps(&fixture);
 
     // Drop a renames.toml that maps `e -> array, t -> result` next
@@ -270,7 +274,8 @@ fn p5_rename_list_composes_with_sourcemap_names() {
     // poison is safe.
     let _guard = env_mutex().lock().unwrap_or_else(|p| p.into_inner());
     let (reader, fixture, _fixture_copy) = build_trace_into_fixture();
-    let mut handler = Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
+    let mut handler =
+        Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
     handler.load_sourcemaps(&fixture);
     let _renames = RenamesGuard::new(
         &fixture,
@@ -322,7 +327,8 @@ fn p5_rename_list_kill_switch_disables_loader() {
     assert!(!rename_list_enabled(), "sanity: kill switch parsed");
 
     let (reader, fixture, _fixture_copy) = build_trace_into_fixture();
-    let mut handler = Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
+    let mut handler =
+        Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
     handler.load_sourcemaps(&fixture);
     let _renames = RenamesGuard::new(
         &fixture,
@@ -369,7 +375,8 @@ fn p5_explicit_path_overrides_sibling_lookup() {
     // poison is safe.
     let _guard = env_mutex().lock().unwrap_or_else(|p| p.into_inner());
     let (reader, fixture, _fixture_copy) = build_trace_into_fixture();
-    let mut handler = Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
+    let mut handler =
+        Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
     handler.load_sourcemaps(&fixture);
 
     // Put a sibling renames.toml that says e -> sibling_array.
@@ -427,7 +434,7 @@ fn p5_sourcemap_cache_resolves_without_handler() {
     // that only have a `SourcemapCache` can use it directly.  This
     // documents the cache-only API surface for downstream consumers.
 
-    let mut cache = SourcemapCache::new();
+    let mut cache = SourcemapCache::reading_host();
     let list = RenameList::parse_toml(
         r#"
             [[rename]]

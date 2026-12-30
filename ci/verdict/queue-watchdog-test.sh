@@ -195,6 +195,32 @@ run_gate "${DATA}/jobs-stalled-real.json" --deadline-minutes not-a-number
 expect_rc 3 "bad deadline"
 ok "a non-numeric --deadline-minutes is exit 3"
 
+# The polling form, against a `gh` that answers with one fixture's jobs.
+mkdir "${tmp_dir}/bin"
+# shellcheck disable=SC2016
+printf '%s\n' '#!/usr/bin/env bash' 'jq ".jobs? // ." "${FAKE_JOBS}"' >"${tmp_dir}/bin/gh"
+chmod +x "${tmp_dir}/bin/gh"
+poll() { # FIXTURE ARGS...
+	set +e
+	OUT="$(FAKE_JOBS="$1" PATH="${tmp_dir}/bin:${PATH}" GH_TOKEN=none \
+		GITHUB_REPOSITORY=o/r GITHUB_RUN_ID=1 "${GATE}" --poll --interval-seconds 1 "${@:2}" 2>&1)"
+	RC=$?
+	set -e
+}
+
+poll "${DATA}/jobs-serviced-real.json" --stop-after-minutes 0
+expect_rc 0 "watching time over, run advancing"
+grep -q 'no longer watching' <<<"${OUT}" || fail "the end of the watch is not reported: ${OUT}"
+ok "a healthy run outlasting the watch ends it with exit 0"
+
+poll "${DATA}/jobs-stalled-real.json" --stop-after-minutes 0 --deadline-minutes 0
+expect_rc 4 "watching time over, run stalled"
+ok "the end of the watch does not hide a stall"
+
+poll "${DATA}/jobs-stalled-real.json" --stop-after-minutes soon
+expect_rc 3 "bad stop-after"
+ok "a non-numeric --stop-after-minutes is exit 3"
+
 set +e
 OUT="$("${GATE}" --nonsense 2>&1)"
 RC=$?

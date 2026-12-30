@@ -22,7 +22,7 @@
 ##
 ## ## What runs
 ##
-## The real `ct host --manifest` (default: `src/build-debug/bin/ct`, or
+## The real `ct host --manifest` (default: `src/build-debug-repro/bin/ct`, or
 ## `CODETRACER_CT_BIN`), which starts the real `node server_index.js`. The two
 ## slices are two different recordings checked into this repository, each
 ## recorded in a directory named after it:
@@ -73,6 +73,7 @@
 
 import std/[httpclient, json, net, os, osproc, posix, streams, strtabs, strutils,
             times, unittest]
+import ../../common/assertion_tally
 
 # The scratch directory under `/tmp`, and the check that its `CODETRACER_HOME`
 # leaves room for the session manager's Unix sockets (`sun_path`): shared with
@@ -118,7 +119,7 @@ proc repoRoot(): string =
 
 let
   root = repoRoot()
-  ctBinary = getEnv("CODETRACER_CT_BIN", root / "src" / "build-debug" / "bin" / "ct")
+  ctBinary = getEnv("CODETRACER_CT_BIN", root / "src" / "build-debug-repro" / "bin" / "ct")
   prefixModules = ctBinary.parentDir.parentDir / "node_modules"
   nodeModules =
     if dirExists(prefixModules / "socket.io-client"): prefixModules
@@ -426,7 +427,6 @@ suite "ct host --manifest opens the slice the replay start names":
     checkRefused(refusedHost(%*{"geid": "120045"}, startSliceKeyEnv = UnknownSliceKey),
                  "CODETRACER_START_SLICE_KEY")
 
-suite "assertion count":
-  test "assertion count":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

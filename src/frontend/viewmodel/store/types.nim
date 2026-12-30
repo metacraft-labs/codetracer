@@ -13,8 +13,17 @@
 ## `std/unicode` and on nothing in this repository. It is here because
 ## `Variable.presented` carries a `PValue` — see that field.
 
+import ../json_ints
 import ../../../common/value_presentation
 export value_presentation
+
+# The agent activity and workspace data types (CTF-M1: they live in nim-agents).
+import nim_agents/activity_model
+export activity_model
+
+# CodeTracer's agent-tab data (CTF-M1 slice 7).
+import nim_agents/agent_tabs
+export agent_tabs
 
 const
   CodeStateLineSeparator* = " | "
@@ -194,6 +203,14 @@ type
     isExpanded*: bool
     expansionFirstLine*: int
       ## A macro expansion's first line, when the stop is inside one.
+    expansionLastLine*: int
+      ## …and its last line: `path` (the compiler's `expanded.nim`) lines
+      ## `expansionFirstLine .. expansionLastLine` are the expansion.
+    expansionCallPath*: string
+    expansionCallLine*: int
+      ## The macro call the expansion is of (`expansionParents[0]`), when the
+      ## stop is inside one: what a source shows while the stop is in the
+      ## expansion (Editor-Hosted-Front-Ends §E15).
     rrTicks*: uint64
     cPath*: string
     cLine*: int
@@ -254,6 +271,7 @@ type
     ## Karax calltrace argument renderer used.
     name*: string
     text*: string
+    tooltip*: string
 
   Variable* = object
     ## A local / global variable entry (recursive for compound types).
@@ -264,6 +282,9 @@ type
       ## string because a great deal of this layer compares rows by their
       ## rendering — diff highlighting, inline annotations — and because a row
       ## that has been paged out of the store still has to say what it said.
+    tooltip*: string
+      ## Optional hover tooltip text (e.g. full 64-digit BN254 hex for Noir
+      ## `Field` witnesses). Empty when no companion tooltip applies.
     presented*: PValue
       ## PLAT-2: THE VALUE ITSELF, normalised.
       ##
@@ -298,6 +319,23 @@ type
       ## (`StateVM.loadMore`, `ct/load-value-elements`).
     elementsTotal*: int
       ## With `moreElements`: the collection's full length; 0 otherwise.
+
+  EventImportance* = enum
+    ## Semantic importance tier for unified chronology entries.
+    ## Ordinal 0 (`eiDetail`) keeps legacy EventLogRow defaults unchanged.
+    eiDetail = "detail"
+    eiHighLevel = "high_level"
+
+  ChronologyCategory* = enum
+    ## High-level category chip / filter bucket for unified chronology entries.
+    ccIo = "io"
+    ccHttp = "http"
+    ccTx = "tx"
+    ccP2p = "p2p"
+    ccError = "error"
+    ccTrace = "trace"
+    ccProcess = "process"
+    ccCustom = "custom"
 
   EventLogRow* = object
     ## One row in the event-log panel.
@@ -360,6 +398,39 @@ type
       ## was on the wire all along (`ProgramEvent.stdout`,
       ## `src/db-backend/src/task.rs`) and every consumer that needed it had to
       ## go back to the wire because this row did not carry it.
+    # -- Unified Chronology / Typed Presets fields (all zero-defaulted) --
+    importance*: EventImportance
+      ## `eiHighLevel` for semantic milestones (HTTP requests, on-chain txs,
+      ## P2P/gossipsub messages, runtime errors, custom blessed-HTML events);
+      ## `eiDetail` for low-level I/O and raw trace lines.
+    category*: ChronologyCategory
+      ## High-level category bucket (`ccHttp`, `ccTx`, `ccP2p`, `ccError`,
+      ## `ccTrace`, `ccProcess`, `ccCustom`, `ccIo`).
+    schemaId*: string
+      ## Typed schema identifier (`"http"`, `"tx"`, `"p2p"`, `"custom"`, or `""`).
+    processName*: string
+      ## Process / tier label for cross-process chronology streams.
+    spanId*: uint64
+      ## Originating span id when projected from a span stream (0 if none).
+    durationMs*: int
+      ## Optional span wall-clock duration in milliseconds.
+    responseSize*: int
+      ## Optional payload size in bytes (e.g. HTTP response body size).
+    statusLabel*: string
+      ## Compact status text (e.g. `"200"`, `"REVERTED"`, `"OK"`, `"ERROR"`).
+    statusTone*: string
+      ## Semantic tone (`"success"`, `"redirect"`, `"warning"`, `"error"`,
+      ## `"info"`, `"neutral"`).
+    fields*: seq[(string, string)]
+      ## Ordered structured fields for typed columns and expandable drawers.
+    customHtml*: string
+      ## Optional bounded blessed-HTML snippet for custom/user-defined events.
+    startGeid*: int64
+      ## Global Event ID to seek to when activating span-backed rows.
+    externalTracePath*: string
+      ## Optional sibling container path for external spans.
+    isOpen*: bool
+      ## True while a live span row is still in flight.
 
   PointListEntry* = object
     ## One row in the point list (tracepoints / breakpoints).
@@ -421,6 +492,19 @@ type
       ## the enabled rows AGAIN and must send what the user typed, not what
       ## the pane shows (`enabledTracepointSpecs`). "" for a breakpoint, and
       ## for a row no producer gave one.
+    id*: string
+      ## THE ROW'S STABLE IDENTITY, which a selection, an edit and a
+      ## collaborator's operation name instead of a position in the list.
+      ## Derived from what the point IS — its collection and anchor, or its
+      ## kind and place — by `replay_data_store.pointRowId`, and written by the
+      ## store on every write of the list, so no producer has to remember it.
+      ## Two peers that hold the same points hold the same ids; a list
+      ## re-sorted, or grown by a sweep, keeps every surviving row's id.
+    anchor*: string
+      ## PLAT-11: the anchor text a collection point was declared with — what
+      ## its id is derived from, because a definition's point has no line until
+      ## it is resolved and keeps its identity when an edit moves that line.
+      ## "" for every other producer.
 
   TracepointSweepSpec* = object
     ## One tracepoint to run over the whole recording.
@@ -590,6 +674,9 @@ type
     locationPath*: string
     locationLine*: int
     locationCol*: int
+    atMs*: float
+      ## When the line arrived (ms since the epoch; 0 = not known). The BUILD
+      ## pane's steps (D-71) time themselves from their header lines' times.
 
   BuildErrorLine* = object
     ## One row in the Problems / Errors view.  ``rawLocation`` is the
@@ -776,7 +863,8 @@ type
     path*: string
     line*: int
     functionName*: string
-    rrTicks*: int
+    rrTicks*: Tick
+      ## Whole past 2^31 on every backend (`json_ints.Tick`).
 
   StepLine* = object
     ## One row in the Step List panel.
@@ -1152,6 +1240,15 @@ type
     ##                  string (the legacy view rendered such values as
     ##                  bare text without the ``name=`` prefix); reserved
     ##                  for the rich-rendering follow-up.
+    ## ``readings``   — every capture of the value, in the order they
+    ##                  happened in the recording (D-115).  One reading
+    ##                  per pin; a repeat pin of a plain value adds a
+    ##                  reading to the same row.  ``valueText`` is their
+    ##                  texts joined with ``", "`` in that order, so a
+    ##                  reader that only knows ``valueText`` (the terminal,
+    ##                  GPUI, the tests) still sees the whole list.  Empty
+    ##                  on an entry a caller builds by hand:
+    ##                  ``ScratchpadVM.addValue`` fills it.
     expression*: string
     valueText*: string
     isError*: bool
@@ -1159,6 +1256,26 @@ type
     typeName*: string
     hasChildren*: bool
     children*: seq[Variable]
+    readings*: seq[ScratchpadReading]
+
+  ScratchpadReading* = object
+    ## One capture of a pinned value: its text and where and when in the
+    ## recording it was taken (D-115), so the Scratchpad can say so under
+    ## the row and go back to that moment.
+    ##
+    ## ``known``     — false when nothing told the capture its moment (a
+    ##                 headless test, a host with no debugger state); the
+    ##                 other place fields are then unset.
+    ## ``ticks``     — the recording's tick the value was read at
+    ##                 (``ct/goto-ticks`` goes back to it).
+    ## ``iteration`` — the loop pass it was read on, counted from 0 as the
+    ##                 flow's loop counter counts them; -1 outside a loop.
+    valueText*: string
+    known*: bool
+    path*: string
+    line*: int
+    ticks*: int64
+    iteration*: int
 
   LaunchConfigState* = object
     ## Reactive launch-config state.
@@ -1387,6 +1504,27 @@ type
     line*: int
     symbolKind*: string
     snippetSource*: string
+    label*: string
+      ## What the row shows when it differs from ``value`` (a file's name,
+      ## where ``value`` is its path); empty → ``value``.
+    marks*: seq[int]
+      ## Positions in the shown text of the letters the query matched (D-112).
+    detail*: string
+      ## The row's dim second part (a file's folder, a task's command).
+    note*: bool
+      ## A message row: not run by Enter or a click, skipped by the arrows.
+    opensMenu*: bool
+      ## A menu folder: the row ends in the submenu chevron.
+    keys*: string
+      ## A command's keyboard shortcut, at the row's right.
+    tag*: string
+      ## A pill at the row's right (a mode's prefix, "default").
+    tagIsCode*: bool
+      ## The tag is typed text, drawn in the code font.
+    section*: string
+      ## The heading this row is listed under; drawn once per run of rows.
+    detailIsCode*: bool
+      ## The detail is program text (a build command), in the code font.
 
   CommandPaletteMode* = enum
     ## Top-level mode the palette is operating in.  Mirrors the
@@ -1427,208 +1565,14 @@ proc `==`*(a, b: CommandPaletteResultEntry): bool {.noSideEffect.} =
 # stores the renderable, platform-neutral snapshot; the legacy
 # component remains the ACP/IPC state carrier and mirrors into these
 # values after each state mutation.
+#
+# The message, segment, tool-call, diff, terminal and Agent Workspace row
+# types moved to nim-agents (`nim_agents/activity_model`, re-exported above).
 # -------------------------------------------------------------------
 
 type
-  AgentActivityMessageRole* = enum
-    aamrAgent
-    aamrUser
-
-  AgentActivityDiffEntry* = object
-    id*: int
-    path*: string
-    original*: string
-    modified*: string
-
-  AgentActivityToolCallEntry* = object
-    toolCallId*: string
-    name*: string
-    status*: string  # "in_progress", "completed", "failed"
-
-  AgentActivitySegment* = object
-    ## VM mirror of AgentSegment: one ordered unit (text block or tool call).
-    isToolCall*: bool
-    content*: string
-    toolCallId*: string
-    toolName*: string
-    toolStatus*: string
-
-  AgentActivityMessageEntry* = object
-    id*: string
-    content*: string
-    role*: AgentActivityMessageRole
-    canceled*: bool
-    isLoading*: bool
-    images*: seq[string]
-      ## Base64 data URLs of images the user attached to this message.
-    diffs*: seq[AgentActivityDiffEntry]
-    toolCalls*: seq[AgentActivityToolCallEntry]
-    segments*: seq[AgentActivitySegment]
-    thinkingEndedAt*: float
-    toolName*: string
-    createdAt*: float
-    failed*: bool
-      ## #862: the agent refused or aborted this turn — its `session/prompt`
-      ## was answered with an error rather than a stop reason.  This is
-      ## `AgentFailed` ("Task failed with error") in
-      ## `DeepReview/Agentic-Coding-Integration.md` §3.2, painted with §3.3's
-      ## red X.  Only ever set on an agent message.
-    errorMessage*: string
-      ## The agent's reason when `failed`, shown verbatim.  May be empty when
-      ## the agent gave none; the view then says so rather than showing
-      ## nothing.
-    duration*: float
-      ## Seconds the agent spent generating this response. Set when stopReason
-      ## arrives; 0.0 while streaming or for user messages.
-      ## AA-3 — the tool this row *is*, when it is a tool call rather than
-      ## prose.  Empty for everything else, which is what makes it usable as
-      ## the "is this a tool call at all" test.
-      ##
-      ## The agent protocols put the invocation here: ACP's `tool_call`
-      ## carries it as `title` (`nim-agents`' `acpUpdateToAgentEvent` maps
-      ## `update.title` → `AgentEvent.toolName`), and for a shell tool the
-      ## title *is* the command line.  Both projections into this type
-      ## previously collapsed it into `content` and dropped the fact that it
-      ## came from a tool at all (`review_session.eventContent`,
-      ## `agentic_session_vm.eventToActivityMessage`), which left the panel
-      ## unable to tell an agent *saying* "ct review collect …" from an agent
-      ## *running* it.  AA-3 needs that distinction: recognising an evidence
-      ## handoff in prose would invent a review that was never collected.
-    toolCallId*: string
-      ## AA-3 — the identity that ties a tool call to the update reporting its
-      ## outcome.  Empty when the producer has none.
-      ##
-      ## An outcome arrives as a *separate* row (ACP's `tool_call_update`), so
-      ## without this the only way to pair the two is positional adjacency,
-      ## which any interleaved row breaks.
-    status*: string
-      ## AA-3 — the backend's own word for how the call ended
-      ## (`"completed"` / `"failed"` / `"in_progress"` / …), never one
-      ## invented here.  Empty when the producer reported none, which is a
-      ## distinct fact from "it failed" and is rendered as such.
-
-  AgentActivityTerminalEntry* = object
-    id*: string
-    shellId*: int
-
-  AgentWorkspaceViewKind* = enum
-    ## Mirrors the legacy ``WorkspaceViewKind`` without importing the
-    ## common/frontend agentic-coding types into the ViewModel store.
-    awvkUserWorkspace
-    awvkAgentWorkspace
-
-  AgentWorkspaceFileEntry* = object
-    ## One file row in the Agent Workspace sidebar.
-    path*: string
-    coveredLines*: int
-    totalLines*: int
-    hasFlow*: bool
-
-  AgentWorkspaceSummary* = object
-    ## Aggregate counters shown in the Agent Workspace summary bar.
-    totalLinesCovered*: int
-    totalLinesUncovered*: int
-    coveragePercent*: float
-    testsRun*: int
-    testsPassed*: int
-    testsFailed*: int
-    functionsTraced*: int
-
-  AgentServiceBackend* = enum
-    ## Backend used by a CodeTracer agentic session.  Kept independent from
-    ## nim-agents so the store remains a renderer-neutral data model.
-    asbAcp
-    asbHarbor
-
-  AgentServiceLifecycle* = enum
-    ## Normalized lifecycle shown by tabs, caption progress, and activity.
-    aslDisconnected
-    aslConnecting
-    aslRunning
-    aslCompleted
-    aslCancelled
-    aslError
-
-  AgentServiceEventKind* = enum
-    aseConnection
-    aseMessage
-    aseThought
-    asePlan
-    aseTool
-    aseFileEdit
-    aseDiff
-    aseWorkspace
-    aseProgress
-    aseCompleted
-    aseCancelled
-    aseError
-    aseStatus
-
-  AgentServiceEvidenceState* = enum
-    asesNone
-    asesReady
-    asesNoRecording
-    asesFailedTests
-    asesMalformedMetadata
-    asesDiffTraceMismatch
-
-  AgentServiceEventEntry* = object
-    id*: string
-    kind*: AgentServiceEventKind
-    text*: string
-    status*: string
-    toolName*: string
-    toolCallId*: string
-      ## AA-3 — `AgentEvent.toolCallId`, kept so a *live* session can pair a
-      ## tool call with the update that reports its outcome exactly as a
-      ## replayed one can (`ReviewSessionEvent.toolCallId`).  Without it the
-      ## two paths would answer "did this command succeed?" differently.
-    filePath*: string
-    diff*: string
-    milestoneCompleted*: int
-    milestoneTotal*: int
-
-  AgentServiceEvidenceFileEntry* = object
-    path*: string
-    status*: string
-    linesAdded*: int
-    linesRemoved*: int
-    diff*: string
-
-  AgentServiceEvidenceEntry* = object
-    traceId*: string
-    tracePath*: string
-    testName*: string
-    testCommand*: string
-    workspacePath*: string
-    datasetPath*: string
-      ## RV-7 — the `review.json` this evidence handed over, as resolved by
-      ## `ct agent evidence <PATH>`.  Kept so a session can be re-opened on
-      ## the dataset itself rather than on the summary projected out of it.
-    state*: AgentServiceEvidenceState
-    statusMessage*: string
-    files*: seq[AgentServiceEvidenceFileEntry]
-
-  AgentServiceSessionEntry* = object
-    ## One agentic-coding tab/session tracked by the shared ViewModel store.
-    tabId*: string
-    sessionId*: string
-    taskId*: string
-    backend*: AgentServiceBackend
-    lifecycle*: AgentServiceLifecycle
-    title*: string
-    prompt*: string
-    evidenceCommand*: string
-    workspacePath*: string
-    workingCopyMode*: string
-    milestonesCompleted*: int
-    milestonesTotal*: int
-    events*: seq[AgentServiceEventEntry]
-    evidence*: AgentServiceEvidenceEntry
-
-  AgentSessionsState* = object
-    activeTabId*: string
-    sessions*: seq[AgentServiceSessionEntry]
+  # The agent-tab types (`AgentServiceBackend` .. `AgentSessionsState`) live in
+  # nim-agents (`nim_agents/agent_tabs`, re-exported above; CTF-M1 slice 7).
 
   DeepReviewPanelViewMode* = enum
     drpvmFullFiles
@@ -1637,6 +1581,9 @@ type
   DeepReviewTraceContextEntry* = object
     id*: int
     label*: string
+    recordingId*: string
+      ## Mirrors ``DeepReviewTraceContext.recordingId``.  ``""`` when the
+      ## source did not carry an id (native exporter or synthesised fallback).
 
   DeepReviewFileEntry* = object
     path*: string
@@ -1799,7 +1746,7 @@ proc `==`*(a, b: AgentSessionsState): bool {.noSideEffect.} =
   true
 
 proc `==`*(a, b: DeepReviewTraceContextEntry): bool {.noSideEffect.} =
-  a.id == b.id and a.label == b.label
+  a.id == b.id and a.label == b.label and a.recordingId == b.recordingId
 
 proc `==`*(a, b: DeepReviewFileEntry): bool {.noSideEffect.} =
   a.path == b.path and

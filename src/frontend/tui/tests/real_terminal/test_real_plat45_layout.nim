@@ -33,10 +33,12 @@
 ## directory.
 
 import std/[json, monotimes, options, os, strutils, tempfiles, times, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 import ../fixtures/fixture_provider
 import ./lifecycle_support
@@ -194,7 +196,10 @@ suite "PLAT-45 Tier 2: the shared default on a real terminal":
     first.send(press & "M")
     first.send(press & "m")
     first.send(":dock bottom\r")
-    discard waitForScreen(first, "applied")
+    # The note's START: since the status line ends in the location
+    # (`<file>:<line>#<tick>`), a 120-column row cuts the note's tail, so its
+    # last word, "applied", is not on the screen.
+    discard waitForScreen(first, "dock(fileTree, bottom")
     # WRITTEN THROUGH: the file is there BEFORE the process exits.
     let deadline = getMonoTime() + initDuration(seconds = 10)
     while not fileExists(dir / TuiDocument) and getMonoTime() < deadline:
@@ -263,6 +268,6 @@ suite "PLAT-45 Tier 2: the shared default on a real terminal":
     ck readFile(dir / TuiDocument) == garbage
     removeDir(dir)
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: ", countedAssertions
     check countedAssertions == ExpectedAssertions

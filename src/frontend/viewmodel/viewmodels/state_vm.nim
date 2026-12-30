@@ -37,10 +37,15 @@ import ../backend/backend_service
 import ../collab/[reducer, runtime_role, session_core, types]
 import ../store/[replay_data_store, types as store_types]
 from ../store/stop_timeline import stopIdentityOf
-from ../store/locals_answer import variableFromValue, presentedValueText
+from ../store/locals_answer import variableFromValue, presentedValueText,
+  LocalsAnswer
 import ../viewport
 export viewport
 import origin_chain_types
+import state_pane_keys
+import ./nim_display
+
+export state_pane_keys
 import value_changes
 # NOTE: deliberately does NOT import `common/types`. That module *includes*
 # `common_types`, which is also included by `frontend/types.nim` under
@@ -166,12 +171,21 @@ type
       ## Variable-State-Pane.md, "Changed-value styling"; no `[MOD]` badge).
     changeTimeline*: ValueTimeline
       ## The locals observed at each stop this session saw, the diff's input.
-    originLines*: Signal[Table[string, seq[string]]]
+    originHops*: Signal[Table[string, seq[OriginHopRow]]]
       ## PLAT-51: the value-origin chains OPEN IN THE PANE, by the row's path,
-      ## one line per hop — listed under the row as the desktop's in-row
+      ## one row per hop — listed under the row as the desktop's in-row
       ## chain (`div.ct-origin-inline-chain`) is. A native host fills it
-      ## (`loadValueOrigin`) when a row's origin badge or "Show value origin"
-      ## opens it, and re-reads it at each stop.
+      ## (`loadValueOrigin` → `state_pane_keys.originHopRows`) when a row's
+      ## origin badge or "Show value origin" opens it, and re-reads it at each
+      ## stop. PLAT-70 Part E: each hop carries the tick `Enter` seeks to and
+      ## its operands.
+    selectedHop*: Signal[int]
+      ## PLAT-70 Part E: the hop of `selectedPath`'s open chain that has the
+      ## keyboard cursor, or -1 when the cursor is on the variable itself
+      ## (`state_pane_keys.StateCursor`).
+    openOperands*: Signal[HashSet[string]]
+      ## PLAT-70 Part E: the hops whose operand snapshots are shown under
+      ## them, keyed `operandKey(path, hop)`.
 
     # -- Derived state --
     currentVariables*: Memo[seq[store_types.Variable]]
@@ -251,6 +265,13 @@ type
       ## WITHOUT opening the side panel, which is the context menu's
       ## target (§3.1). Installed by
       ## `origin_chain_bridges.wireOriginChainBridges`.
+    onContinueOriginChainProc*: proc(expression: string)
+      ## Optional bridge for the in-row chain's "Continue tracing" (spec
+      ## §5.3.1): walk the row's cut-off chain further, in place. Installed
+      ## by `origin_chain_bridges.wireOriginChainBridges`.
+    originChainContinuing*: proc(expression: string): bool
+      ## Whether the row's chain is being continued now (reactive), so its
+      ## button says so. Installed with `onContinueOriginChainProc`.
     onWatchesChangedProc*: proc(expressions: seq[string])
       ## Optional bridge invoked whenever the watch list changes, so the
       ## host can re-issue the locals request that carries them.
@@ -672,6 +693,16 @@ proc loadMore*(vm: StateVM; path: string) =
     onError = proc(message: string) =
       done())
 
+proc continueOriginChain*(vm: StateVM; expression: string) =
+  ## "Continue tracing" under the row `expression`'s cut-off chain (spec
+  ## §5.3.1): walk it further, in place. A mirror's (a VS Code panel) is the
+  ## primary's to run, over its connection to the replay.
+  if vm.actionSink.forwards("state", "continueOriginChain",
+      %*{"expression": expression}):
+    return
+  if not vm.onContinueOriginChainProc.isNil:
+    vm.onContinueOriginChainProc(expression)
+
 proc toggleHistory*(vm: StateVM; expression: string) =
   if vm.actionSink.forwards("state", "toggleHistory",
       %*{"expression": expression}):
@@ -819,12 +850,16 @@ proc upsertOriginSummary*(vm: StateVM; name: string; summary: OriginSummary) =
 proc originSummaryFor*(vm: StateVM; name: string): Option[OriginSummary] =
   ## Look up the per-row origin summary for ``name``. Returns
   ## ``none`` when no summary has arrived yet — the State-Pane row
-  ## renderer skips the badge in that case.
+  ## renderer skips the badge in that case. Also checks Nim-demangled keys
+  ## so demangled runtime rows (e.g. ``peakDelta`` for ``peakDelta_1``) still
+  ## find their origin summary.
   let t = vm.originSummaries.val
   if t.hasKey(name):
-    some(t[name])
-  else:
-    none(OriginSummary)
+    return some(t[name])
+  for k, v in t:
+    if demangleNimVarName(k) == name:
+      return some(v)
+  none(OriginSummary)
 
 proc updateOriginMetadataMode*(vm: StateVM; modeLabel: string) =
   ## M21 — update the origin-metadata mode indicator the State Pane
@@ -887,7 +922,9 @@ proc createStateVM*(store: ReplayDataStore;
     let originMetadataMode = createSignal("unavailable")
     let lastContextMenu = createSignal(newSeq[OriginContextMenuEntry]())
     let valueChanges = createSignal(VariableDiff())
-    let originLines = createSignal(initTable[string, seq[string]]())
+    let originHops = createSignal(initTable[string, seq[OriginHopRow]]())
+    let selectedHop = createSignal(-1)
+    let openOperands = createSignal(initHashSet[string]())
 
     # Derived: THE PANE'S ONE LIST (Variable-State-Pane.md § Decisions,
     # 2026-10-24): the locals, the globals when the backend reports any, then
@@ -900,10 +937,56 @@ proc createStateVM*(store: ReplayDataStore;
     # because a watch is never dropped for not evaluating. With "Hide watches
     # from other processes" on, a watch added in another recording is left out.
     let currentVariables = createMemo[seq[store_types.Variable]] proc(): seq[store_types.Variable] =
-      result = store.locals.locals.val
+      let locFile = store.debugger.val.location.file
+      let rawLocals = store.locals.locals.val
+      var hasNimMarker = false
+      if locFile.len == 0:
+        for row in rawLocals:
+          if row.name in ["nimErr_", "FR_", "nimErrorFlag"] or
+             row.name.startsWith("oldNimErrFin") or
+             row.name.startsWith("colontmpD_") or
+             isUnmistakableNimCType(row.typeName):
+            hasNimMarker = true
+            break
+      let isNimFocused =
+        (store.localsLanguage() == "nim" or isNimSourcePath(locFile) or hasNimMarker) and
+        not isGeneratedCPath(locFile)
+
+      # Native replay backends (ct-native-replay) prepend resolved watch
+      # expressions to `locals` without setting `isWatch = true`. Split any
+      # leading exact-matching watch rows out so they render cleanly as watch
+      # rows instead of duplicating as locals + bogus "not available" errors.
+      var answered = store.locals.watches.val
+      var localStartIdx = 0
+      if answered.len == 0 and watchExpressions.val.len > 0:
+        var leadingWatches: seq[store_types.Variable] = @[]
+        for expr in watchExpressions.val:
+          if localStartIdx < rawLocals.len and rawLocals[localStartIdx].name == expr:
+            var w = rawLocals[localStartIdx]
+            w.isWatch = true
+            leadingWatches.add w
+            inc localStartIdx
+          else:
+            break
+        if leadingWatches.len > 0:
+          answered = leadingWatches
+
+      result = @[]
+      for idx in localStartIdx ..< rawLocals.len:
+        let row = rawLocals[idx]
+        if isNimFocused:
+          if isNimCompilerTemp(row.name):
+            continue
+          result.add normalizeNimVariable(row)
+        else:
+          result.add row
       for g in store.locals.globals.val:
-        result.add g
-      let answered = store.locals.watches.val
+        if isNimFocused:
+          if isNimCompilerTemp(g.name):
+            continue
+          result.add normalizeNimVariable(g)
+        else:
+          result.add g
       let hide = hideOtherProcessWatches.val
       let origins = watchOrigins.val
       let loading = store.locals.loadingState.val == lsLoading
@@ -917,7 +1000,8 @@ proc createStateVM*(store: ReplayDataStore;
           if row.name == expression:
             # A row is a watch because the user typed it, whatever flag the
             # answer carried.
-            var watchRow = row
+            var watchRow = if isNimFocused: normalizeNimVariable(row) else: row
+            watchRow.name = expression
             watchRow.isWatch = true
             result.add watchRow
             found = true
@@ -975,7 +1059,9 @@ proc createStateVM*(store: ReplayDataStore;
       originMetadataMode: originMetadataMode,
       lastContextMenu: lastContextMenu,
       valueChanges: valueChanges,
-      originLines: originLines,
+      originHops: originHops,
+      selectedHop: selectedHop,
+      openOperands: openOperands,
       changeTimeline: initValueTimeline(),
       disposeProc: dispose,
     )
@@ -1068,9 +1154,13 @@ proc createStateVM*(store: ReplayDataStore;
       # Untracked: the request reads the position (its tick, its file's
       # language, the stop it is sent at), and those reads must not subscribe
       # this effect to the whole `DebuggerState` again.
+      # The store decodes and applies the answer; the rows' origin summaries
+      # (the origin badges) are this ViewModel's, so they are taken here.
       untrack(proc() =
         store.requestLocals(store.debugger.val.rrTicks,
-                            watchExpressions = watches))
+                            watchExpressions = watches,
+                            onApplied = proc(answer: LocalsAnswer) =
+                              vm.updateOriginSummaries(answer.origins)))
 
     # A VALUE HISTORY IS ABOUT THE STOP IT WAS ASKED AT: the engine answers
     # with the history of the variable in the CALL the debugger is in. A

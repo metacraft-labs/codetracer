@@ -31,11 +31,19 @@
 ## developer's own state directory would be a suite that changes the machine it
 ## runs on.
 ##
-## ## WRITING IS A RENAME
+## ## WRITING IS JOURNALED, AND IN PLACE
 ##
-## The document is written to `<path>.new` and moved onto `<path>`, so a
-## process killed mid-write leaves the previous arrangement intact rather than
-## a half-written document that the next launch reports as `NotJson`. The
+## The document is written through `common/config_file_write`: the new text
+## goes first to a journal beside it (`layoutDocumentTempPath`, fsynced and
+## renamed to `.<name>.ct-journal`), and only then is `<path>` rewritten in
+## place, so a process killed mid-write leaves either arrangement whole (the
+## next read completes an interrupted write from the journal) rather than a
+## half-written document that the next launch reports as `NotJson`. In place
+## rather than a rename onto `<path>`, because the user may keep the document
+## in dotfiles: a rename replaced a symlink with a private copy and split a
+## hardlink. (Until 2026-12 this paragraph described `<path>.new` renamed onto
+## `<path>`; what follows is that era's history, with `<path>.new` now the
+## journal.) The
 ## failure this prevents is the one the user would blame the feature for: they
 ## rearranged the panes, the machine went down, and the arrangement came back
 ## corrupt.
@@ -103,6 +111,13 @@ const
     ## Overrides the whole state root. See the module header.
 
   LayoutDocumentTempSuffix* = ".new"
+    ## The suffix the old rename-based write staged under. Nothing is written
+    ## there any more; suites still assert no such file is left behind.
+
+proc layoutDocumentTempPath*(path: string): string =
+  ## Where a write of `path` stages its journal before writing `path` in
+  ## place (`common/config_file_write`).
+  journalTempPath(path)
 
 type
   LayoutPersistOutcome* = enum
@@ -135,11 +150,12 @@ proc layoutStateRoot*(): string =
   ## keymap preference (PLAT-43) so the two cannot drift apart.
   nativeStateRoot()
 
-proc layoutDocumentPath*(): string =
-  ## THE terminal product's document, under this host's state root. One file
-  ## for the product — PLAT-45 deliverable 8 — not one per recording; see
-  ## `app/layout/persistence.nim`'s header, decision 3.
-  layoutStateRoot() / LayoutDocumentFileName
+proc layoutDocumentPath*(mode = pmDebug): string =
+  ## THE terminal product's document for `mode`, under this host's state
+  ## root. One file per product mode — PLAT-45 deliverable 8 and
+  ## Mode-Transitions.md §4b — not one per recording; see
+  ## `app/layout/persistence.nim`'s header, decisions 3 and 4.
+  layoutStateRoot() / layoutDocumentFileName(mode)
 
 proc restoreLayoutForSession*(rt: TuiRuntime): LayoutRestoreReport =
   ## Bind this session to the terminal's document and adopt it if there is
@@ -154,7 +170,10 @@ proc restoreLayoutForSession*(rt: TuiRuntime): LayoutRestoreReport =
     # always has one since PLAT-45; a Tier-1 host that built a runtime without
     # one is a session with nothing to restore into.
     return LayoutRestoreReport(status: lrsNoDocument, path: "", message: "")
-  let path = layoutDocumentPath()
+  # The document of the mode the session starts in: Debug for a replay,
+  # Edit for `ct edit`. The other mode's is read on the first switch into it
+  # (`stageLayoutForMode`, through `rt.modeDocumentWanted`).
+  let path = layoutDocumentPath(rt.app.layoutBinding.product)
   rt.bindLayoutDocument(path)
   if not fileExists(path):
     return LayoutRestoreReport(status: lrsNoDocument, path: path, message: "")
@@ -169,46 +188,91 @@ proc restoreLayoutForSession*(rt: TuiRuntime): LayoutRestoreReport =
     rt.markLayoutDocumentUnreadable()
     return unreadableLayoutDocument(path, UnreadableFileKind,
                                     e.msg.splitLines()[0])
+  if text.len == 0 and isLinked(path):
+    # A reset of a LINKED document empties it rather than deleting the link
+    # (`persistLayoutForMode`'s remove): none, not `EmptyDocument`.
+    return LayoutRestoreReport(status: lrsNoDocument, path: path, message: "")
   rt.adoptLayoutDocument(path, text)
 
-proc persistLayoutForSession*(rt: TuiRuntime): LayoutPersistReport =
-  ## Carry out this session's persist plan. Called after every committed
-  ## layout change (the write-through, PLAT-45) and once more on the way out.
+proc stageLayoutForMode*(rt: TuiRuntime; mode: ProductMode):
+    LayoutRestoreReport =
+  ## Bind `mode`'s document and stage it into the mode register, for a mode
+  ## the session is about to enter for the first time
+  ## (`runtime.modeDocumentWanted`). The same three answers as
+  ## `restoreLayoutForSession`, and the same rule for a file that will not
+  ## open: it is reported and left alone.
+  if not rt.layoutBindingEnabled():
+    return LayoutRestoreReport(status: lrsNoDocument, path: "", message: "")
+  let path = layoutDocumentPath(mode)
+  rt.bindLayoutDocument(mode, path)
+  if not fileExists(path):
+    return LayoutRestoreReport(status: lrsNoDocument, path: path, message: "")
+  var text = ""
+  try:
+    text = readFile(path)
+  except CatchableError as e:
+    rt.markLayoutDocumentUnreadable(mode)
+    return unreadableLayoutDocument(path, UnreadableFileKind,
+                                    e.msg.splitLines()[0])
+  if text.len == 0 and isLinked(path):   # a reset linked document; see above
+    return LayoutRestoreReport(status: lrsNoDocument, path: path, message: "")
+  rt.stageLayoutDocument(mode, path, text)
+
+proc persistLayoutForMode*(rt: TuiRuntime; mode: ProductMode):
+    LayoutPersistReport =
+  ## Carry out the persist plan for one mode's document.
   ##
   ## Nothing here decides anything: the plan is
   ## `runtime.layoutPersistPlanOf`'s, so "write it", "delete the stale one" and
   ## "leave it alone" are one function of the session's own state rather than
   ## three conditions spread across the callers.
-  let path = rt.layoutDocument
-  let plan = rt.layoutPersistPlanOf()
+  let path = rt.layoutDocuments[mode]
+  let plan = rt.layoutPersistPlanOf(mode)
   case plan.intent
   of lpiQuarantine:
     LayoutPersistReport(
-      outcome: (if rt.layoutPersistenceEnabled(): lpoQuarantined
+      outcome: (if rt.layoutPersistenceEnabled(mode): lpoQuarantined
                 else: lpoDisabled),
       path: path, message: "")
   of lpiRemove:
-    try:
-      if path.len > 0 and fileExists(path):
-        removeFile(path)
+    # `removeConfigFile`: a plain document is deleted; one the user LINKED
+    # (a symlink into dotfiles, a hardlink) is emptied in place instead, and
+    # `restoreLayoutForSession` reads an empty linked document as none.
+    if path.len == 0:
+      return LayoutPersistReport(outcome: lpoRemoved, path: path, message: "")
+    let removed = removeConfigFile(path)
+    if removed.ok:
       LayoutPersistReport(outcome: lpoRemoved, path: path, message: "")
-    except CatchableError as e:
+    else:
       LayoutPersistReport(
         outcome: lpoFailed, path: path,
-        message: "the saved layout could not be removed: " & path & ": " & e.msg)
+        message: "the saved layout could not be removed: " & path & ": " &
+                 removed.message)
   of lpiWrite:
-    let temp = path & LayoutDocumentTempSuffix
-    try:
-      createDir(path.parentDir)
-      writeFile(temp, plan.text)
-      moveFile(temp, path)
+    # `writeConfigFile`: journaled at `layoutDocumentTempPath(path)`, then
+    # written IN PLACE, so a symlink or hardlink to the document survives and
+    # a crash leaves either arrangement whole (see the header).
+    let written = writeConfigFile(path, plan.text)
+    if written.ok:
       LayoutPersistReport(outcome: lpoWritten, path: path, message: "")
-    except CatchableError as e:
-      try:
-        if fileExists(temp):
-          removeFile(temp)
-      except CatchableError:
-        discard
+    else:
       LayoutPersistReport(
         outcome: lpoFailed, path: path,
-        message: "the layout could not be saved: " & path & ": " & e.msg)
+        message: "the layout could not be saved: " & path & ": " &
+                 written.message)
+
+proc persistLayoutForSession*(rt: TuiRuntime): LayoutPersistReport =
+  ## Carry out this session's persist plans: the session's own mode's
+  ## document, then each other mode's that this session bound. Called after
+  ## every committed layout change (the write-through, PLAT-45) and once more
+  ## on the way out.
+  ##
+  ## The answer is the session's own mode's report, unless another mode's
+  ## save FAILED, which the user is told about the same way.
+  result = rt.persistLayoutForMode(rt.layoutHome)
+  for mode in ProductMode:
+    if mode == rt.layoutHome or rt.layoutDocuments[mode].len == 0:
+      continue
+    let other = rt.persistLayoutForMode(mode)
+    if other.outcome == lpoFailed and result.outcome != lpoFailed:
+      result = other

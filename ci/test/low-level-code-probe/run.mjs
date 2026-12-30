@@ -38,6 +38,8 @@ const result = await page.evaluate(() => {
     firstRowText: rows.length ? rows[0].innerText.replace(/\s+/g,' ').trim().slice(0,120) : '',
     lastRowText: rows.length ? rows[rows.length-1].innerText.replace(/\s+/g,' ').trim().slice(0,120) : '',
     syncText: sync ? sync.textContent : null,
+    // D-137: a checkbox with its words ("Sync"); its state is aria-checked.
+    syncChecked: sync ? sync.getAttribute('aria-checked') : null,
     syncClass: sync ? sync.className : null,
     noticeText: notice ? notice.textContent : null,
     noticeClass: notice ? notice.className : null,
@@ -54,6 +56,7 @@ await page.click('.low-level-code-sync');
 await page.waitForTimeout(300);
 const after = await page.evaluate(() => ({
   syncText: document.querySelector('.low-level-code-sync').textContent,
+  syncChecked: document.querySelector('.low-level-code-sync').getAttribute('aria-checked'),
   syncClass: document.querySelector('.low-level-code-sync').className,
   noticeText: (document.querySelector('.low-level-code-notice')||{}).textContent,
   noticeClass: (document.querySelector('.low-level-code-notice')||{}).className,

@@ -1,0 +1,321 @@
+{
+  "v1": {
+    "version": 12,
+    "layout": {
+      "kind": "row",
+      "children": [
+        {
+          "kind": "pane",
+          "pane": "editor",
+          "title": "Editor",
+          "weight": 3.0
+        },
+        {
+          "kind": "pane",
+          "pane": "calltrace",
+          "weight": 1.0
+        }
+      ]
+    },
+    "docked": []
+  },
+  "v2": {
+    "version": 12,
+    "layout": {
+      "kind": "column",
+      "children": [
+        {
+          "kind": "pane",
+          "pane": "debugControls"
+        },
+        {
+          "kind": "pane",
+          "pane": "editor",
+          "weight": 4.0
+        }
+      ]
+    },
+    "docked": [
+      {
+        "pane": "state",
+        "edge": "left",
+        "order": 0,
+        "title": "Variables"
+      }
+    ]
+  },
+  "v3": {
+    "version": 12,
+    "layout": {
+      "kind": "row",
+      "children": [
+        {
+          "kind": "pane",
+          "pane": "fileTree"
+        },
+        {
+          "kind": "column",
+          "children": [
+            {
+              "kind": "pane",
+              "pane": "editor"
+            },
+            {
+              "kind": "pane",
+              "pane": "buildOutput"
+            }
+          ]
+        }
+      ]
+    },
+    "docked": []
+  },
+  "v4": {
+    "version": 12,
+    "layout": {
+      "kind": "row",
+      "children": [
+        {
+          "kind": "stack",
+          "activeIndex": 1,
+          "children": [
+            {
+              "kind": "pane",
+              "pane": "fileTree"
+            },
+            {
+              "kind": "pane",
+              "pane": "vcs"
+            }
+          ]
+        },
+        {
+          "kind": "pane",
+          "pane": "editor",
+          "weight": 25.0
+        },
+        {
+          "kind": "stack",
+          "activeIndex": 0,
+          "children": [
+            {
+              "kind": "pane",
+              "pane": "agentActivity"
+            },
+            {
+              "kind": "pane",
+              "pane": "terminalOutput"
+            }
+          ]
+        },
+        {
+          "kind": "column",
+          "children": [
+            {
+              "kind": "pane",
+              "pane": "testResults"
+            },
+            {
+              "kind": "pane",
+              "pane": "constraints"
+            }
+          ]
+        }
+      ]
+    },
+    "docked": []
+  },
+  "v5": {
+    "version": 12,
+    "layout": {
+      "kind": "row",
+      "children": [
+        {
+          "kind": "pane",
+          "pane": "editor",
+          "weight": 2.0
+        },
+        {
+          "kind": "stack",
+          "activeIndex": 1,
+          "children": [
+            {
+              "kind": "pane",
+              "pane": "state"
+            },
+            {
+              "kind": "pane",
+              "pane": "eventLog"
+            }
+          ]
+        }
+      ]
+    },
+    "docked": [
+      {
+        "pane": "problems",
+        "edge": "bottom",
+        "order": 0,
+        "title": "PROBLEMS"
+      },
+      {
+        "pane": "requests",
+        "edge": "bottom",
+        "order": 1,
+        "title": "REQUESTS"
+      }
+    ]
+  },
+  "v6": {
+    "version": 12,
+    "layout": {
+      "kind": "row",
+      "children": [
+        {
+          "kind": "pane",
+          "pane": "editor"
+        },
+        {
+          "kind": "pane",
+          "pane": "calltrace",
+          "weight": 0.5
+        }
+      ]
+    },
+    "docked": [
+      {
+        "pane": "search",
+        "edge": "bottom",
+        "order": 0,
+        "title": "FIND IN FILES",
+        "beside": "editor",
+        "weight": 1.5
+      }
+    ]
+  },
+  "v7": {
+    "version": 12,
+    "layout": {
+      "kind": "row",
+      "children": [
+        {
+          "kind": "pane",
+          "pane": "editor"
+        },
+        {
+          "kind": "pane",
+          "pane": "lowLevelCode"
+        }
+      ]
+    },
+    "docked": []
+  },
+  "v8": {
+    "version": 12,
+    "layout": {
+      "kind": "row",
+      "children": [
+        {
+          "kind": "pane",
+          "pane": "editor"
+        },
+        {
+          "kind": "pane",
+          "pane": "verification"
+        }
+      ]
+    },
+    "docked": []
+  },
+  "v9": {
+    "version": 12,
+    "layout": {
+      "kind": "row",
+      "children": [
+        {
+          "kind": "pane",
+          "pane": "videoPlayer"
+        },
+        {
+          "kind": "column",
+          "children": [
+            {
+              "kind": "pane",
+              "pane": "pixelHistory"
+            },
+            {
+              "kind": "pane",
+              "pane": "shaderDebug"
+            }
+          ]
+        }
+      ]
+    },
+    "docked": []
+  },
+  "v10": {
+    "version": 12,
+    "layout": {
+      "kind": "row",
+      "children": [
+        {
+          "kind": "pane",
+          "pane": "editor"
+        },
+        {
+          "kind": "pane",
+          "pane": "macroExpansion"
+        }
+      ]
+    },
+    "docked": []
+  },
+  "v11": {
+    "version": 12,
+    "layout": {
+      "kind": "row",
+      "children": [
+        {
+          "kind": "pane",
+          "pane": "editor"
+        },
+        {
+          "kind": "pane",
+          "contributedPane": "acme-tools.flame/graph"
+        }
+      ]
+    },
+    "docked": [
+      {
+        "contributedPane": "acme-tools.flame/notes",
+        "edge": "right",
+        "order": 0,
+        "besideContributedPane": "acme-tools.flame/graph"
+      }
+    ]
+  },
+  "v12": {
+    "version": 12,
+    "layout": {
+      "kind": "row",
+      "children": [
+        {
+          "kind": "pane",
+          "pane": "editor"
+        },
+        {
+          "kind": "pane",
+          "pane": "state"
+        }
+      ]
+    },
+    "docked": [
+      {
+        "pane": "eventLog",
+        "edge": "bottom",
+        "order": 0,
+        "openShare": 35
+      }
+    ]
+  }
+}

@@ -1,4 +1,5 @@
 import std/os
+from ../process_exec import nixToolWord, toolWord
 
 import ../discovery
 import m12_fallback_common
@@ -13,10 +14,11 @@ proc adaFileCommand(projectRoot, filePath: string): string {.gcsafe.} =
     exe = tempExecutable("ct-m12-ada", filePath)
     buildDir = exe & "-build"
     buildFile = buildDir / (parsed.name & parsed.ext)
-  "rm -rf " & shellQuote(buildDir) & " && mkdir -p " &
-    shellQuote(buildDir) & " && cp " & shellQuote(filePath) & " " &
+  toolWord("rm") & " -rf " & shellQuote(buildDir) & " && " &
+    toolWord("mkdir") & " -p " &
+    shellQuote(buildDir) & " && " & toolWord("cp") & " " & shellQuote(filePath) & " " &
     shellQuote(buildFile) & " && cd " & shellQuote(buildDir) &
-    " && gnatmake -g -o " & shellQuote(exe) & " " &
+    " && " & nixToolWord("gnatmake") & " -g -o " & shellQuote(exe) & " " &
     shellQuote(buildFile) & " && " & shellQuote(exe)
 
 proc adaProjectCommand(projectRoot: string): string {.gcsafe.} =

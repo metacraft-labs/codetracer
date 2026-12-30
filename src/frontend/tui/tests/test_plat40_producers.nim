@@ -52,6 +52,7 @@
 ## gitignored, PLAT-35's reason).
 
 import std/[json, os, osproc, sequtils, sets, strutils, tables, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 import headless_session
@@ -60,14 +61,16 @@ import store/replay_data_store
 import backend/stdio_backend
 import viewmodels/[calltrace_vm, event_log_vm, point_list_vm]
 import viewport
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import ../../view_vocabulary/pane_views
 import ../../../common/value_presentation
+import ../../../tests/visual/screen_oracle/blank_control
 import ../app/runtime
 import ../app/tui_app
 import ../app/theme/capabilities
 import ../app/layout/persistence
-import ../host/native_host
+import ../../host/native_host
 import ../host/tui_session
 import ../host/terminal_driver
 import ../../../tests/visual/screen_oracle/[domain_models, pane_grammar,
@@ -416,6 +419,11 @@ suite "PLAT-40 3 — the producer partition":
        "setTracepointsEnabled"),
       ("src/frontend/viewmodel/store/replay_data_store.nim",
        "deleteTracepoint"),
+      # codetracer#886: the desktop's tracepoint editor holds a tracepoint as
+      # a row from the moment it opens, before any sweep has answered for it
+      # (`ui/trace` -> `sdk/tracepoints.declareTracepoint`). A sweep then
+      # annotates that row through `applyTracepointResults` above.
+      ("src/frontend/viewmodel/sdk/tracepoints.nim", "declareTracepoint"),
       ("src/frontend/viewmodel/viewmodels/point_list_vm.nim", "setPoints")]}.toTable
   const Sinks = {
     "calltrace": ("updateCalltraceSection", @["updateCalltraceSection(",
@@ -424,9 +432,11 @@ suite "PLAT-40 3 — the producer partition":
                                         "eventLog.rows.val ="]),
     "pointList": ("applyPointRows", @["applyPointRows(",
                                       "pointList.rows.val ="])}.toTable
-  const Fixture = "src/frontend/storybook_components.nim"
+  const Fixture = "src/frontend/stories/story_fixtures.nim"
     ## The storybook builds demonstration stores and is neither shipped nor a
-    ## test; its writers are REPORTED, never counted as producers.
+    ## test; its writers are REPORTED, never counted as producers. The stand-in
+    ## store (`makeStore`) moved here from `storybook_components.nim` unchanged
+    ## (1f00ec8e9) so a native renderer can draw a story from the same state.
 
   for pane in ["calltrace", "eventLog", "pointList"]:
     test "the writers of the " & pane & " rows are exactly the declared producers":
@@ -524,8 +534,13 @@ suite "PLAT-40 4 — DIFF-9: the surfaces that draw each pane, compared as domai
   test "the controls say no: no breakpoint list under the default layout, nothing on a blank screen":
     ck rec["gpui"]["default"]["pointList"]["kind"].getStr == "unreadable"
     ck rec["gpui"]["default"]["pointList"]["reason"].getStr == "region-not-located"
-    for pane in ["calltrace", "eventLog", "pointList"]:
-      ck rec["gpui"]["blank"][pane]["kind"].getStr == "unreadable"
+    # On macOS the blank control is the capture path's refusal of an absent
+    # owner, recorded in the frame's place (`blank_control.nim`).
+    if isRefusalEntry(rec["gpui"]["blank"]):
+      ck refusalEntryHolds(rec["gpui"]["blank"])
+    else:
+      for pane in ["calltrace", "eventLog", "pointList"]:
+        ck rec["gpui"]["blank"][pane]["kind"].getStr == "unreadable"
 
   # THE SURFACES, PER PANE — a measured population (see the header): the
   # call trace on the two that draw one, the event log and the breakpoint list
@@ -620,7 +635,6 @@ suite "PLAT-40 4 — DIFF-9: the surfaces that draw each pane, compared as domai
             "item(\"Breakpoints & Tracepoints\", \"aPointList\")")
     ck live("src/frontend/ui_js.nim", "menuNodeOf(productMenuTree(")
 
-suite "PLAT-40 — assertion tally":
-  test "CHECKS":
-    echo "CHECKS: ", CHECKS
-    check CHECKS > 0
+whenEveryTestRan "CHECKS":
+  echo "CHECKS: ", CHECKS
+  check CHECKS > 0

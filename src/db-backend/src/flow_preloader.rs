@@ -3,7 +3,7 @@ use std::error::Error;
 use std::path::{Path, PathBuf};
 
 use codetracer_trace_types::{CallKey, Line, NO_KEY, StepId, TypeKind, TypeRecord, TypeSpecificInfo};
-use log::{debug, error, info, warn};
+use log::{error, info, trace, warn};
 
 use crate::{
     db::DbRecordEvent,
@@ -17,11 +17,40 @@ use crate::{
         LoopIterationSteps, Position, RRTicks, StepCount, TraceKind,
     },
     value::{Value, ValueRecordWithType, to_ct_value},
+    value_budget,
 };
 
 const STEP_COUNT_LIMIT: usize = 10000;
 const RETURN_VALUE_RR_DEPTH_LIMIT: usize = 7;
 const LOAD_FLOW_VALUE_RR_DEPTH_LIMIT: usize = 2;
+
+/// How many collection elements one flow value carries, over all its levels,
+/// and how many each collection keeps at least.
+///
+/// A flow sends a value for every step whose line mentions it, so a large
+/// array in a loop body went out whole on every pass: the Pascal sudoku's
+/// `boards` (10 x 9 x 9) was about 40 KB a step and 76 MB over the 900 steps
+/// of its initialisation loop, and the window stopped answering while it took
+/// that in. A chip shows 30 characters, so a flow value carries the first
+/// elements of each collection and its full length (`elementsTotal`), the
+/// cut the locals budget makes (`value_budget`), and the renderer ends the
+/// text in `…`; the eye's popup loads the whole value
+/// (`ct/load-flow-value-elements`). Small, because every node carries its
+/// full type: about 400 bytes of JSON each.
+/// `Omniscience-Flow.md`, "A flow value is a preview".
+const FLOW_VALUE_COUNT_BUDGET: i64 = 4;
+const FLOW_VALUE_MIN_COUNT: i64 = 1;
+
+/// A recorded value as the flow sends it: converted and cut to the flow's
+/// per-value budget, with the uncut value beside it when the budget cut
+/// anything (kept in `FlowViewUpdate::held_back` for
+/// `ct/load-flow-value-elements`).
+fn flow_ct_value(record: &ValueRecordWithType) -> (Value, Option<Value>) {
+    let whole = to_ct_value(record);
+    let mut value = whole.clone();
+    let dropped = value_budget::apply_count_budget(&mut [&mut value], FLOW_VALUE_COUNT_BUDGET, FLOW_VALUE_MIN_COUNT);
+    (value, (dropped > 0).then_some(whole))
+}
 
 fn should_seek_materialized_call_body_from_line_only_location(location: &Location) -> bool {
     location.rr_ticks.0 == 0 && location.event == 0 && location.line > 0
@@ -124,6 +153,72 @@ fn step_belongs_to_window_file(window_path: &str, step_path: &str) -> bool {
 #[derive(Debug)]
 pub struct FlowPreloader {
     pub expr_loader: ExprLoader,
+    /// Who hears how a walk is going while it runs, if anyone (see
+    /// [`FlowPreloader::report_progress`]).
+    progress: Option<FlowProgressReporter>,
+    /// The cancellation token of the `ct/load-flow` being loaded, if it can
+    /// be superseded (`flow_supersession`): the walk stops at the next step
+    /// once a newer request has superseded it, since its result will be
+    /// dropped. Set by `Handler::load_flow` for each request.
+    pub cancel: Option<crate::flow_supersession::FlowCancel>,
+}
+
+/// How far a flow walk has got: sent while it runs, so a front-end waiting
+/// on `ct/load-flow` sees a working engine rather than silence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlowProgress {
+    /// The steps the walk has visited so far, rendered or not.
+    pub steps_walked: i64,
+    /// Milliseconds since the walk began.
+    pub elapsed_ms: u64,
+}
+
+/// A walk's progress listener and how often it is told.
+struct FlowProgressReporter {
+    every_ms: u64,
+    report: Box<dyn Fn(FlowProgress) + Send>,
+}
+
+impl std::fmt::Debug for FlowProgressReporter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FlowProgressReporter")
+            .field("every_ms", &self.every_ms)
+            .finish()
+    }
+}
+
+/// The walk's progress clock: when it began and when it last reported.
+struct ProgressClock {
+    started_ms: u64,
+    last_report_ms: u64,
+}
+
+impl ProgressClock {
+    fn start() -> Self {
+        let now = crate::wall_clock::monotonic_ms();
+        ProgressClock {
+            started_ms: now,
+            last_report_ms: now,
+        }
+    }
+
+    /// Tell the reporter, if there is one and `every_ms` has passed since the
+    /// last time it was told.
+    fn tick(&mut self, reporter: Option<&FlowProgressReporter>, steps_walked: i64) {
+        let Some(reporter) = reporter else {
+            return;
+        };
+        let now = crate::wall_clock::monotonic_ms();
+        if now.saturating_sub(self.last_report_ms) < reporter.every_ms {
+            return;
+        }
+        self.last_report_ms = now;
+        (reporter.report)(FlowProgress {
+            steps_walked,
+            elapsed_ms: now.saturating_sub(self.started_ms),
+        });
+    }
 }
 
 #[allow(clippy::new_without_default)]
@@ -131,7 +226,32 @@ impl FlowPreloader {
     pub fn new() -> Self {
         FlowPreloader {
             expr_loader: ExprLoader::new(CoreTrace::default()),
+            progress: None,
+            cancel: None,
         }
+    }
+
+    /// Report the progress of every walk this preloader runs, at most once
+    /// per `every` while it walks, until [`Self::stop_reporting_progress`].
+    pub fn report_progress(&mut self, every: std::time::Duration, report: impl Fn(FlowProgress) + Send + 'static) {
+        self.progress = Some(FlowProgressReporter {
+            every_ms: u64::try_from(every.as_millis()).unwrap_or(u64::MAX),
+            report: Box::new(report),
+        });
+    }
+
+    pub fn stop_reporting_progress(&mut self) {
+        self.progress = None;
+    }
+
+    /// A preloader that may read recorded paths on this host
+    /// ([`crate::source_access::SourceAccess::reading_host`]); [`Self::new`]
+    /// reads only the recording's own copies.
+    pub fn reading_host() -> Self {
+        let access = crate::source_access::SourceAccess::reading_host();
+        let mut preloader = Self::new();
+        preloader.set_source_access(crate::source_access::SourceAccessHandle::new(access));
+        preloader
     }
 
     /// Puts this preloader, and every walk it starts, under a session's
@@ -228,6 +348,7 @@ impl FlowPreloader {
                         Position(location.function_first),
                         Position(location.function_last),
                         &PathBuf::from(path_str),
+                        None,
                     );
                 }
             }
@@ -326,6 +447,27 @@ pub struct CallFlowPreloader<'a> {
     /// `n_p0`, a mangled global), tried right after the plain name so a name
     /// looked up again later in the walk costs one probe, not the whole search.
     nim_spellings: HashMap<String, String>,
+    /// The location `move_to_next_step` loaded after its step, handed to the
+    /// top of the walk loop so the walk does not load it a second time. On an
+    /// rr replay each location load is a worker round trip (about 70 ms on the
+    /// Pascal sudoku solver's `main`), and the walk loaded every step's
+    /// location twice. Taken once; `None` makes the walk load it.
+    next_step_location: Option<Location>,
+    /// Whether this walk loads its values cut to the flow's preview and
+    /// leaves the rest in the recording: the replay names its stops exactly
+    /// (`ReplaySession::load_stop_position`), so `ct/load-flow-value-elements`
+    /// can go back to a step and load the value there whole. Otherwise every
+    /// value is loaded whole and the part the preview cuts is kept in memory
+    /// (`FlowViewUpdate::held_back`).
+    ///
+    /// Loading a large value whole at every step was most of a flow's time:
+    /// the Pascal sudoku solver's `main` mentions a 10 x 9 x 9 array on each
+    /// of about 1,900 steps, and showed 4 of its elements.
+    cut_at_the_source: bool,
+    /// The current stop, once a cut value at it asked for its position: the
+    /// step count it was read at, and the stop's location with its
+    /// `replay_position`.
+    stop_position: Option<(i64, Option<Location>)>,
     diff_lines: HashSet<(PathBuf, i64)>,
     diff_call_keys: HashSet<i64>, //  TODO: if we add Eq, Hash it seems we can do CallKey
     mode: FlowMode,
@@ -355,6 +497,46 @@ pub struct CallFlowPreloader<'a> {
     /// `&'a FlowPreloader`. It is per walk, not per session, so a source
     /// rewritten on disk between two flow loads is read again by the next one.
     walk_expr_loader: ExprLoader,
+    /// Per loop of this window (its place in `FlowViewUpdate::loops`), what
+    /// the recording has shown about where its passes begin; see
+    /// `process_loops`.
+    loop_pass_marks: HashMap<usize, LoopPassMarks>,
+    /// Steps of another file were walked past (and not drawn) since the last
+    /// step this window drew.
+    foreign_steps_since_last_step: bool,
+}
+
+/// What the walk has seen of one loop's passes.
+///
+/// Recorders differ in when they step on a loop's header, and only the steps
+/// after a header visit from the body tell them apart. A recorder that steps
+/// on the header at every pass gives, within one entry of the loop, a visit
+/// followed by more of the body (the next pass) and, at the end, a visit
+/// followed by a line outside the loop (the exit). One that steps on it only
+/// on the way in and out never gives the first. One that steps on it only on
+/// the way in can still seem to come back to it, when the loop is the first
+/// statement of an enclosing loop's body and that loop's next pass begins on
+/// this header, but then never gives the second.
+#[derive(Debug, Default, Clone)]
+struct LoopPassMarks {
+    /// Both were seen within one entry: the header marks every pass, and
+    /// from here on it alone does.
+    header_comes_back: bool,
+    /// The pass the visit that entered the loop opened (the loop's first
+    /// visit, or a later entry from outside it).
+    entry_pass: usize,
+    /// The passes the visits of the header from the body opened since that
+    /// entry, in order.
+    return_passes: Vec<usize>,
+    /// Since that entry, a visit of the header from the body was followed by
+    /// a line of the body.
+    return_then_body: bool,
+    /// The last step drawn was a visit of the header from the body; the next
+    /// step says which kind it was.
+    return_pending: bool,
+    /// The check that ended the loop since that entry was taken out of the
+    /// loop; the loop's last pass is now a round, never taken out too.
+    exit_taken_out: bool,
 }
 
 impl<'a> CallFlowPreloader<'a> {
@@ -373,6 +555,9 @@ impl<'a> CallFlowPreloader<'a> {
             last_step_id: StepId(-1),
             last_expr_order: vec![],
             nim_spellings: HashMap::new(),
+            next_step_location: None,
+            cut_at_the_source: false,
+            stop_position: None,
             diff_lines,
             diff_call_keys,
             mode,
@@ -385,6 +570,8 @@ impl<'a> CallFlowPreloader<'a> {
                 CoreTrace::default(),
                 flow_preloader.expr_loader.source_access().clone(),
             ),
+            loop_pass_marks: HashMap::new(),
+            foreign_steps_since_last_step: false,
         }
     }
 
@@ -520,6 +707,10 @@ impl<'a> CallFlowPreloader<'a> {
                     kind: FlowUpdateStateKind::FlowFinished,
                     steps: 0,
                 };
+                // The walk is complete, and `finished` says so. It used to stay
+                // `false` here (only `FlowUpdate::error` set it), so no client
+                // could tell a finished window from one still loading.
+                flow_update.finished = true;
                 flow_update
             }
             Err(e) => {
@@ -552,7 +743,7 @@ impl<'a> CallFlowPreloader<'a> {
                         specific_info: TypeSpecificInfo::None,
                     },
                 });
-            let return_value = to_ct_value(&return_value_record);
+            let (return_value, return_whole) = flow_ct_value(&return_value_record);
             info!("  return value: {:?}", return_value);
 
             #[allow(clippy::unwrap_used)]
@@ -585,7 +776,21 @@ impl<'a> CallFlowPreloader<'a> {
                 .first_mut()
                 .unwrap()
                 .expr_order
-                .push(return_string);
+                .push(return_string.clone());
+
+            if let Some(whole) = &return_whole {
+                for step_count in [
+                    flow_view_update.steps.first().map(|s| s.step_count.0),
+                    flow_view_update.steps.last().map(|s| s.step_count.0),
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    flow_view_update
+                        .held_back
+                        .keep(step_count, false, &return_string, whole);
+                }
+            }
         }
         flow_view_update
     }
@@ -663,9 +868,18 @@ impl<'a> CallFlowPreloader<'a> {
             // INSTANCE, so widening never moves us into a different call.
             if step_id.0 == 0 && self.mode == FlowMode::Call && self.location.line > 0 {
                 replay.jump_to(StepId(0))?;
-                let bp = replay.add_breakpoint(&self.location.path, self.location.line, None, None)?;
-                let hit = replay.step(Action::Continue, true)?;
-                let _ = replay.delete_breakpoint(&bp);
+                // A continue looks only at the steps after the one it starts
+                // on, so the opening step is asked first: a stop there names
+                // the line of a step the recording may never come back to.
+                let opening = replay.load_location(&mut self.walk_expr_loader)?;
+                let hit = if opening.path == self.location.path && opening.line == self.location.line {
+                    true
+                } else {
+                    let bp = replay.add_breakpoint(&self.location.path, self.location.line, None, None)?;
+                    let hit = replay.step(Action::Continue, true)?;
+                    let _ = replay.delete_breakpoint(&bp);
+                    hit
+                };
                 if hit {
                     let at_line_loc = replay.load_location(&mut self.walk_expr_loader)?;
                     match replay.jump_to_call(&at_line_loc) {
@@ -739,40 +953,21 @@ impl<'a> CallFlowPreloader<'a> {
                     "  move_to_first_step: jumping to location at line {} rr_ticks={} event={}",
                     self.location.line, self.location.rr_ticks.0, self.location.event
                 );
-                if let Err(e) = replay.location_jump(&self.location) {
-                    warn!("  location_jump error: {e:?}, falling back to jump_to_call");
-                    if let Ok(location) = replay.jump_to_call(&self.location) {
-                        step_id = StepId(location.rr_ticks.0);
-                        progressing = true;
-                    } else {
-                        move_error = true;
-                    }
-                } else {
-                    match replay.load_location(&mut self.walk_expr_loader) {
-                        Ok(current_location) => {
-                            match replay.jump_to_call(&self.native_call_entry_request(current_location)) {
-                                Ok(call_start_loc) => {
-                                    step_id = StepId(call_start_loc.rr_ticks.0);
-                                    progressing = true;
-                                    info!(
-                                        "  flow: navigated to function call entry at step {} (line {})",
-                                        step_id.0, call_start_loc.line
-                                    );
-                                }
-                                Err(e) => {
-                                    warn!("  flow: jump_to_call failed, keeping current flow start: {e:?}");
-                                    step_id = replay.current_step_id();
-                                    progressing = true;
-                                }
-                            }
-                        }
-                        Err(e) => {
-                            warn!("  flow: load_location after location_jump failed: {e:?}");
-                            step_id = replay.current_step_id();
-                            progressing = true;
-                        }
-                    }
-                }
+                // The seeks that bring the walk to its stop wait while the
+                // worker is still working (`WorkerProgress`, up to
+                // `CODETRACER_REPLAY_QUERY_MAX_SECS`), not only the read
+                // timeout: a side replay's worker starts fresh for every flow
+                // and must replay from the start of the recording to the
+                // stop, which on a loaded host takes longer than the timeout.
+                // Under the plain timeout both seeks of `main`'s flow in the
+                // Pascal sudoku solver (load 72-160) were cut off, the second
+                // on a replacement worker, and the flow came back empty. The
+                // walk's per-step queries keep the plain timeout, which is
+                // what replaces a worker that stalls mid-walk.
+                replay.set_waits_on_busy_motions(true);
+                let positioned = self.seek_to_first_step((step_id, progressing, move_error), replay);
+                replay.set_waits_on_busy_motions(false);
+                (step_id, progressing, move_error) = positioned;
             } else if let Ok(location) = replay.jump_to_call(&self.location) {
                 step_id = StepId(location.rr_ticks.0);
                 progressing = true;
@@ -793,15 +988,76 @@ impl<'a> CallFlowPreloader<'a> {
         Ok((step_id, progressing, move_error))
     }
 
+    /// A replayed (rr) walk's first move: seek to the requested stop, then
+    /// widen to the entry of the call it is in. Returns the step to start
+    /// from, whether stepping can go on, and whether the stop was not reached.
+    fn seek_to_first_step(
+        &mut self,
+        from: (StepId, bool, bool),
+        replay: &mut dyn ReplaySession,
+    ) -> (StepId, bool, bool) {
+        let (mut step_id, mut progressing, mut move_error) = from;
+        if let Err(e) = replay.location_jump(&self.location) {
+            warn!("  location_jump error: {e:?}, falling back to jump_to_call");
+            let jumped = replay.jump_to_call(&self.location);
+            match jumped {
+                Ok(location) => {
+                    step_id = StepId(location.rr_ticks.0);
+                    progressing = true;
+                }
+                Err(e) => {
+                    warn!("  flow: jump_to_call fallback failed too: {e:?}");
+                    move_error = true;
+                }
+            }
+        } else {
+            match replay.load_location(&mut self.walk_expr_loader) {
+                Ok(current_location) => match replay.jump_to_call(&self.native_call_entry_request(current_location)) {
+                    Ok(call_start_loc) => {
+                        step_id = StepId(call_start_loc.rr_ticks.0);
+                        progressing = true;
+                        info!(
+                            "  flow: navigated to function call entry at step {} (line {})",
+                            step_id.0, call_start_loc.line
+                        );
+                    }
+                    Err(e) => {
+                        warn!("  flow: jump_to_call failed, keeping current flow start: {e:?}");
+                        step_id = replay.current_step_id();
+                        progressing = true;
+                    }
+                },
+                Err(e) => {
+                    warn!("  flow: load_location after location_jump failed: {e:?}");
+                    step_id = replay.current_step_id();
+                    progressing = true;
+                }
+            }
+        }
+        (step_id, progressing, move_error)
+    }
+
     // returns new step_id/rr ticks(?) and `progressing`(if false, the flow loop should stop)
     //   for RR: rr ticks might stay the same, but we still return progressing `true` unless we have an error for
     //      stepping/location
     fn move_to_next_step(&mut self, from_step_id: StepId, replay: &mut dyn ReplaySession) -> (StepId, bool, bool) {
-        info!("  move_to_next_step:");
+        trace!("  move_to_next_step:");
         match self.mode {
             FlowMode::Call => {
                 // let step_to_different_line = true; // for flow for now makes sense to try to always reach a new line
-                if let Err(e) = replay.step(Action::Next, true) {
+                //
+                // A `next` over a call that computes for a while (the Pascal
+                // sudoku solver's `SolveSudoku`) outlives the read timeout on
+                // any host, and cut off there, every walk of that call ended
+                // at the same step: its flow was always truncated. The step
+                // is waited for while the worker is still working
+                // (`WorkerProgress`, up to `CODETRACER_REPLAY_QUERY_MAX_SECS`);
+                // a worker that stalls (uses no CPU) is still replaced at the
+                // timeout.
+                replay.set_waits_on_busy_motions(true);
+                let stepped = replay.step(Action::Next, true);
+                replay.set_waits_on_busy_motions(false);
+                if let Err(e) = stepped {
                     // this might not really be a problem: we just need to stop the flow after this:
                     warn!("    `next` error: {e:}");
                     return (from_step_id, false, true); // assume we will break the flow loop if `progressing` is false
@@ -813,6 +1069,7 @@ impl<'a> CallFlowPreloader<'a> {
                 match replay.load_location(&mut self.walk_expr_loader) {
                     Ok(location) => {
                         let new_step_id = StepId(location.rr_ticks.0);
+                        self.next_step_location = Some(location.clone());
                         let progressing = if self.trace_kind == TraceKind::Materialized {
                             new_step_id != from_step_id
                         } else {
@@ -839,7 +1096,92 @@ impl<'a> CallFlowPreloader<'a> {
         Ok(CallKey(location.key.parse::<i64>()?)) // for now still assume it's an integer
     }
 
+    fn reset_per_call_state(&mut self) {
+        self.active_loops.clear();
+        self.last_step_id = StepId(-1);
+        self.last_expr_order.clear();
+        self.next_step_location = None;
+        self.stop_position = None;
+        self.pending_branches.clear();
+        self.loop_pass_marks.clear();
+        self.foreign_steps_since_last_step = false;
+    }
+
     fn load_view_update(&mut self, replay: &mut dyn ReplaySession) -> Result<FlowViewUpdate, Box<dyn Error>> {
+        let target_ticks = self.location.rr_ticks.0;
+        let (mut best_update, mut max_seen_ticks, entry_path, entry_line) = self.walk_single_call(replay, false)?;
+
+        // Forward-only native replay workers (MCR) position a fresh flow worker
+        // by replaying from the start to a source breakpoint, which lands on the
+        // FIRST call to the function rather than the call active at `target_ticks`
+        // (e.g. a helper called in an earlier test with different arguments).
+        // When a walked call completely finishes before `target_ticks`, advance
+        // to subsequent entries of that function until the walked call reaches
+        // `target_ticks` so inline Flow values match `VARIABLES` at the stop.
+        const MAX_EARLIER_CALL_SKIPS: usize = 256;
+        if self.trace_kind != TraceKind::Materialized
+            && self.mode == FlowMode::Call
+            && target_ticks > 0
+            && max_seen_ticks > 0
+            && max_seen_ticks < target_ticks
+            && !entry_path.is_empty()
+            && entry_line > 0
+        {
+            for skipped in 0..MAX_EARLIER_CALL_SKIPS {
+                if self
+                    .flow_preloader
+                    .cancel
+                    .as_ref()
+                    .and_then(|c| c.superseded_by())
+                    .is_some()
+                {
+                    break;
+                }
+                let Ok(bp) = replay.add_breakpoint(&entry_path, entry_line, None, None) else {
+                    break;
+                };
+                replay.set_waits_on_busy_motions(true);
+                let hit = replay.step(Action::Continue, true);
+                replay.set_waits_on_busy_motions(false);
+                let _ = replay.delete_breakpoint(&bp);
+                if !matches!(hit, Ok(true)) {
+                    break;
+                }
+                self.reset_per_call_state();
+                match self.walk_single_call(replay, true) {
+                    Ok((next_update, next_max_ticks, _, _)) => {
+                        if next_update.steps.is_empty() {
+                            break;
+                        }
+                        info!(
+                            "  flow: advanced past earlier call #{} (max_ticks={} < target={}) -> next call max_ticks={}",
+                            skipped + 1,
+                            max_seen_ticks,
+                            target_ticks,
+                            next_max_ticks
+                        );
+                        best_update = next_update;
+                        max_seen_ticks = next_max_ticks;
+                        if max_seen_ticks >= target_ticks {
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        warn!("  flow: advance to later call failed ({e:?}); keeping last completed call");
+                        break;
+                    }
+                }
+            }
+        }
+
+        Ok(best_update)
+    }
+
+    fn walk_single_call(
+        &mut self,
+        replay: &mut dyn ReplaySession,
+        already_at_entry: bool,
+    ) -> Result<(FlowViewUpdate, i64, String, i64), Box<dyn Error>> {
         // let start_step_id = StepId(self.location.rr_ticks.0);
         // db.calls[call_key].step_id;
         // let mut path_buf = &PathBuf::from(&self.location.path);
@@ -852,6 +1194,9 @@ impl<'a> CallFlowPreloader<'a> {
         let mut before_first_move = true;
         // let tracked_call_key_result = self.call_key_from(&self.location);
         let mut tracked_call_key = NO_KEY;
+        let mut max_seen_ticks: i64 = 0;
+        let mut call_entry_path = String::new();
+        let mut call_entry_line: i64 = 0;
 
         // Stall detection for forward-only (non-materialized / MCR streaming)
         // replay. Materialized traces delimit the active call via `call_key`
@@ -873,6 +1218,7 @@ impl<'a> CallFlowPreloader<'a> {
         // counts only RENDERED steps, so it cannot bound a walk that is skipping
         // foreign-file steps (see `step_belongs_to_window_file`).
         let mut walked_steps: i64 = 0;
+        let mut progress_clock = ProgressClock::start();
         // How many steps this window declined because they came from another
         // file. Reported once at the end so the skipping is visible rather than
         // a silent difference in the step count.
@@ -887,8 +1233,14 @@ impl<'a> CallFlowPreloader<'a> {
         //     }
         // }
 
-        info!("flow loop:");
+        self.cut_at_the_source = self.trace_kind == TraceKind::Recreator && replay.load_stop_position().is_some();
+        self.stop_position = None;
+        info!("flow loop: values cut at the source: {}", self.cut_at_the_source);
         loop {
+            if let Some(newer_seq) = self.flow_preloader.cancel.as_ref().and_then(|c| c.superseded_by()) {
+                info!("  break flow: superseded by ct/load-flow {newer_seq}");
+                break;
+            }
             // let (step_id, progressing) = if first {
             //     first = false;
             //     self.find_first_step(iter_step_id, replay)
@@ -897,12 +1249,27 @@ impl<'a> CallFlowPreloader<'a> {
             // };
             let (step_id, progressing, move_error) = if before_first_move {
                 before_first_move = false;
-                self.move_to_first_step(iter_step_id, replay)?
+                if already_at_entry {
+                    (replay.current_step_id(), true, false)
+                } else {
+                    self.move_to_first_step(iter_step_id, replay)?
+                }
             } else {
                 self.move_to_next_step(iter_step_id, replay)
             };
 
             if move_error {
+                // A walk that could not reach its first step has walked
+                // nothing, and an empty window is not "this call ran no
+                // lines": the client would draw nothing at the stop and never
+                // ask again. It is the flow's failure, so a client can retry.
+                if self.mode == FlowMode::Call && step_count == 0 && flow_view_update.steps.is_empty() {
+                    return Err(format!(
+                        "the flow could not reach its first step: the replay did not get to {}:{} (rr ticks {})",
+                        self.location.path, self.location.line, self.location.rr_ticks.0
+                    )
+                    .into());
+                }
                 info!("move error: break flow");
                 break;
             }
@@ -925,7 +1292,10 @@ impl<'a> CallFlowPreloader<'a> {
             // trace-record heuristic (`use_trace_function_boundaries`,
             // `trace_reader.rs`). The window's extent is therefore taken from
             // the preloader's loader instead, below.
-            let new_location = replay.load_location(&mut self.walk_expr_loader)?;
+            let new_location = match self.next_step_location.take() {
+                Some(location) => location,
+                None => replay.load_location(&mut self.walk_expr_loader)?,
+            };
             if step_count == 0 {
                 self.location = new_location.clone();
 
@@ -999,10 +1369,16 @@ impl<'a> CallFlowPreloader<'a> {
                 }
 
                 tracked_call_key = self.call_key_from(&new_location)?;
+                call_entry_path = new_location.path.clone();
+                call_entry_line = new_location.line;
                 flow_view_update.location = self.location.clone();
             }
 
-            info!(
+            // Per-step diagnostics in this walk are `trace!`, below the
+            // browser's log level: there every log line is a worker console
+            // message, and a call flow walks up to `STEP_COUNT_LIMIT` steps
+            // on every move — at `info!` they were ~90,000 messages per flow.
+            trace!(
                 "  location for step count {}: {}:{}",
                 step_count, new_location.path, new_location.line
             );
@@ -1058,6 +1434,11 @@ impl<'a> CallFlowPreloader<'a> {
                         "  a different call key now: tracked is: {:?} new is: {:?}",
                         tracked_call_key, new_call_key
                     );
+                    // The call is over, so every loop of it was left: a loop
+                    // that is the call's last statement settles here.
+                    let path_buf = PathBuf::from(&self.location.path);
+                    flow_view_update = self.settle_header_returns(flow_view_update, None, &path_buf);
+                    flow_view_update = self.fold_exit_checks(flow_view_update, None, &path_buf);
                 }
                 if !progressing {
                     info!("  not progressing in stepping anymore");
@@ -1065,6 +1446,8 @@ impl<'a> CallFlowPreloader<'a> {
                 info!("  break flow!");
                 break;
             }
+
+            max_seen_ticks = max_seen_ticks.max(new_location.rr_ticks.0).max(step_id.0);
 
             if step_count >= STEP_COUNT_LIMIT as i64 {
                 info!("  break flow because of step count limit");
@@ -1087,6 +1470,7 @@ impl<'a> CallFlowPreloader<'a> {
             // guard's subject.
             if self.mode == FlowMode::Call && !step_belongs_to_window_file(&self.location.path, &new_location.path) {
                 foreign_file_steps += 1;
+                self.foreign_steps_since_last_step = true;
                 if foreign_file_steps == 1 {
                     info!(
                         "  flow: skipping step from {}:{} — the window is a view of {}; \
@@ -1099,6 +1483,7 @@ impl<'a> CallFlowPreloader<'a> {
                 // itself as well, or a trace that spends its whole call in
                 // other files would walk without limit.
                 walked_steps += 1;
+                progress_clock.tick(self.flow_preloader.progress.as_ref(), walked_steps);
                 if walked_steps >= STEP_COUNT_LIMIT as i64 {
                     info!("  break flow because of walked step limit while skipping foreign-file steps");
                     break;
@@ -1106,6 +1491,7 @@ impl<'a> CallFlowPreloader<'a> {
                 continue;
             }
             walked_steps += 1;
+            progress_clock.tick(self.flow_preloader.progress.as_ref(), walked_steps);
 
             let events = self.load_step_flow_events(replay, step_id);
             // for now not sending last step id for line visit
@@ -1113,17 +1499,26 @@ impl<'a> CallFlowPreloader<'a> {
             // e.g. events from some of the next steps on the same line visit
             // one can analyze the step id of the next step, or we can add this info to the object
             let line = new_location.line;
+            // An rr replay's step id is the location's rr ticks, which the
+            // location just loaded already carries; asking the replay again
+            // is one more worker round trip per step (twice, with the one
+            // `process_loops` gets below).
+            let step_id_here = if self.trace_kind == TraceKind::Recreator {
+                StepId(new_location.rr_ticks.0)
+            } else {
+                replay.current_step_id()
+            };
             flow_view_update.steps.push(FlowStep::new(
                 line,
                 step_count,
-                replay.current_step_id(),
+                step_id_here,
                 Iteration(0),
                 LoopId(0),
                 events,
             ));
             flow_view_update.relevant_step_count.push(line as usize);
             flow_view_update.add_step_count(line, step_count);
-            info!("  process loops");
+            trace!("  process loops");
             let path_buf = &PathBuf::from(&new_location.path);
             // Both helpers take the update by value and hand it back, so it is
             // MOVED through them. Cloning it here copied every step walked so
@@ -1132,10 +1527,11 @@ impl<'a> CallFlowPreloader<'a> {
             flow_view_update = self.process_loops(
                 flow_view_update,
                 Position(new_location.line),
-                replay.current_step_id(),
+                step_id_here,
                 path_buf,
                 step_count,
             );
+            self.foreign_steps_since_last_step = false;
             flow_view_update = self.log_expressions(
                 flow_view_update,
                 Position(new_location.line),
@@ -1155,6 +1551,11 @@ impl<'a> CallFlowPreloader<'a> {
         let path_buf = &PathBuf::from(&self.location.path);
         // TODO: maybe not true for diff flow, we can have multiple files/paths there
         flow_view_update.comment_lines = self.flow_preloader.expr_loader.get_comment_positions(path_buf);
+        // Detect lone `if` branches skipped inside loop iterations when the
+        // debugger stepped on surrounding lines of the iteration without
+        // landing on the `if` header line itself (e.g. Noir stepping 22 -> 26
+        // past `if note.is_active { ... }` on lines 23..=25).
+        self.record_skipped_loop_lone_ifs(&mut flow_view_update, path_buf);
         // THE FILE-WIDE SWEEP, over the branches the walk NEVER OBSERVED TO RUN.
         //
         // The check list used to be `branches_taken[0][0]` alone — the table of
@@ -1169,6 +1570,23 @@ impl<'a> CallFlowPreloader<'a> {
             0,
             self.flow_preloader.expr_loader.final_branch_load(path_buf, &observed),
         );
+        // If a conditional inside a loop was recorded `NotTaken` on loop passes
+        // and NEVER observed `Taken` anywhere in the window, promote that
+        // `NotTaken` to `branches_taken[0][0]` as well so window-level views
+        // still dim it even before a loop iteration is selected.
+        let mut always_declined_in_loops: HashMap<usize, BranchState> = HashMap::default();
+        for iterations in flow_view_update.branches_taken.iter().skip(1) {
+            for taken in iterations {
+                for (&header, &state) in &taken.table {
+                    if state == BranchState::NotTaken && !observed.contains_key(&header) {
+                        always_declined_in_loops.insert(header, BranchState::NotTaken);
+                    }
+                }
+            }
+        }
+        if !always_declined_in_loops.is_empty() {
+            flow_view_update.add_branches(0, always_declined_in_loops);
+        }
         // WHERE EACH ARM IS, alongside whether it ran.
         //
         // Shipped so the renderer can dim the interior of an arm the run
@@ -1183,7 +1601,274 @@ impl<'a> CallFlowPreloader<'a> {
         // to one. Independent of them in fact — an arm occupies the same lines
         // whatever ran — so the order is for the reader, not for correctness.
         flow_view_update.add_branch_extents(self.flow_preloader.expr_loader.branch_extents(path_buf));
-        Ok(flow_view_update)
+        Ok((flow_view_update, max_seen_ticks, call_entry_path, call_entry_line))
+    }
+
+    /// Read what follows a visit of a loop's header from its body (see
+    /// [`LoopPassMarks`]), for every loop whose last drawn step was one.
+    /// When the walk leaves the loop after such a visit, and within the same
+    /// entry another one was followed by the body, the header marks every
+    /// pass: each run of passes between two header visits since the entry
+    /// was one pass, split by the backward-jump rule at a statement written
+    /// over several lines, and is folded back into its first pass.
+    ///
+    /// `line` is the step after such a visit; `None` when the walk left the
+    /// call, which leaves every loop of it. Only a call flow settles: a diff
+    /// flow's steps come from several files, whose line numbers do not say
+    /// whether a step is in this loop, so its passes stay as the
+    /// backward-jump rule cuts them.
+    fn settle_header_returns(
+        &mut self,
+        mut flow_view_update: FlowViewUpdate,
+        line: Option<Position>,
+        path_buf: &PathBuf,
+    ) -> FlowViewUpdate {
+        if self.mode != FlowMode::Call {
+            return flow_view_update;
+        }
+        let pending: Vec<usize> = self
+            .loop_pass_marks
+            .iter()
+            .filter(|(_, marks)| marks.return_pending)
+            .map(|(idx, _)| *idx)
+            .collect();
+        for idx in pending {
+            let first = flow_view_update.loops[idx].first;
+            let last = flow_view_update.loops[idx].last.0;
+            let body_first = self
+                .flow_preloader
+                .expr_loader
+                .loop_body_first(first, path_buf)
+                .map_or(first.0 + 1, |body_first| body_first.0);
+            if line.is_some_and(|line| first.0 <= line.0 && line.0 < body_first) {
+                // Still the header's own lines: the same visit.
+                continue;
+            }
+            let Some(marks) = self.loop_pass_marks.get_mut(&idx) else {
+                continue;
+            };
+            marks.return_pending = false;
+            if line.is_some_and(|line| body_first <= line.0 && line.0 <= last) {
+                marks.return_then_body = true;
+                continue;
+            }
+            if !marks.return_then_body || marks.header_comes_back {
+                continue;
+            }
+            // The walk left the loop: the header marks every pass.
+            marks.header_comes_back = true;
+            let mut bounds = vec![marks.entry_pass];
+            bounds.append(&mut marks.return_passes);
+            let end = flow_view_update.loop_iteration_steps[idx].len();
+            // The later runs first, so the earlier ones' indices still hold.
+            for k in (0..bounds.len()).rev() {
+                let run_last = bounds.get(k + 1).map_or(end - 1, |next| next - 1);
+                Self::merge_pass_range(
+                    &mut flow_view_update,
+                    &mut self.pending_branches,
+                    idx,
+                    bounds[k],
+                    run_last,
+                );
+            }
+        }
+        flow_view_update
+    }
+
+    /// Fold the check that ended a loop into the round before it.
+    ///
+    /// A loop with a header (`loop_header_lines`) steps on it once
+    /// more when the loop ends: CPython's `for` asks for the next item, a
+    /// `while` tests its condition. That visit opens a pass holding nothing
+    /// but the header's lines, and stopped after the loop the window selects
+    /// it: the body lines, which it did not run, showed nothing where the
+    /// last round's values belong. Once the walk leaves the loop (`line`
+    /// outside it, or `None` when it left the call), such a last pass goes
+    /// back into the round before it. Not when the visit that opened it
+    /// entered the loop: a loop that ran zero rounds keeps its one pass, and
+    /// an entry never joins an earlier entry's round. A loop without a header
+    /// (a Ruby block or loop, registered at its first statement) has no such
+    /// check: a pass that ran only its first line is a round. Only a call
+    /// flow folds, for the reason `settle_header_returns` gives.
+    fn fold_exit_checks(
+        &mut self,
+        mut flow_view_update: FlowViewUpdate,
+        line: Option<Position>,
+        path_buf: &PathBuf,
+    ) -> FlowViewUpdate {
+        if self.mode != FlowMode::Call {
+            return flow_view_update;
+        }
+        for idx in 1..flow_view_update.loops.len() {
+            let first = flow_view_update.loops[idx].first.0;
+            let last = flow_view_update.loops[idx].last.0;
+            if line.is_some_and(|line| first <= line.0 && line.0 <= last) {
+                continue;
+            }
+            let Some(header) = self
+                .flow_preloader
+                .expr_loader
+                .loop_header_lines(Position(first), path_buf)
+            else {
+                continue;
+            };
+            let Some(exit) = flow_view_update.loop_iteration_steps[idx].len().checked_sub(1) else {
+                continue;
+            };
+            let entry = self.loop_pass_marks.get(&idx).map_or(0, |marks| marks.entry_pass);
+            if self.loop_pass_marks.get(&idx).is_some_and(|marks| marks.exit_taken_out) {
+                continue;
+            }
+            let only_header = flow_view_update.loop_iteration_steps[idx][exit]
+                .table
+                .keys()
+                .all(|&l| header.contains(&(l as i64)));
+            if exit > entry && only_header {
+                info!("    take the exit check of loop {idx} out of the loop");
+                Self::move_exit_check_out(&mut flow_view_update, &mut self.pending_branches, idx, exit);
+                self.loop_pass_marks.entry(idx).or_default().exit_taken_out = true;
+            }
+        }
+        flow_view_update
+    }
+
+    /// Take the check that ended loop `idx`, its last pass `exit`, out of the
+    /// loop: it is no round of the loop, so the loop keeps a pass per round
+    /// that ran. Its steps and branch states go to where the walk was when
+    /// the loop ended: the round of the innermost loop around `idx` that is
+    /// running, or outside every loop. A branch state already seen `Taken`
+    /// there is not overridden. Its lines enter no table: a pass's table
+    /// holds only the lines whose innermost loop is the pass's own, so no
+    /// round of the loop around shows the check as one of its values
+    /// (`flow_layout.beforeItsLoopEnded` holds it back until the debugger has
+    /// passed it).
+    fn move_exit_check_out(
+        flow_view_update: &mut FlowViewUpdate,
+        pending_branches: &mut [PendingBranch],
+        idx: usize,
+        exit: usize,
+    ) {
+        if exit == 0 || exit + 1 != flow_view_update.loop_iteration_steps[idx].len() {
+            return;
+        }
+        let (first, last) = (flow_view_update.loops[idx].first.0, flow_view_update.loops[idx].last.0);
+        let outer = flow_view_update
+            .loops
+            .iter()
+            .enumerate()
+            .skip(1)
+            .filter(|(k, lp)| {
+                *k != idx && lp.first.0 <= first && last <= lp.last.0 && lp.last.0 - lp.first.0 > last - first
+            })
+            .min_by_key(|(_, lp)| lp.last.0 - lp.first.0)
+            .map(|(k, _)| k);
+        let (outer_idx, outer_base) = outer.map_or((0, LoopId(0)), |k| (k, flow_view_update.loops[k].base.clone()));
+        let outer_pass = flow_view_update.loop_iteration_steps[outer_idx].len() - 1;
+        flow_view_update.loop_iteration_steps[idx].remove(exit);
+        let branches = flow_view_update.branches_taken[idx].remove(exit);
+        flow_view_update.loops[idx].rr_ticks_for_iterations.truncate(exit);
+        flow_view_update.loops[idx].iteration = Iteration(exit as i64 - 1);
+        let base = flow_view_update.loops[idx].base.clone();
+        let mut moved = vec![];
+        for step in flow_view_update.steps.iter_mut() {
+            if step.r#loop == base && step.iteration.0 == exit as i64 {
+                step.r#loop = outer_base.clone();
+                step.iteration = Iteration(outer_pass as i64);
+                moved.push(step.step_count.clone());
+            }
+        }
+        flow_view_update.loops[idx].step_counts.retain(|c| !moved.contains(c));
+        if outer_idx > 0 {
+            flow_view_update.loops[outer_idx].step_counts.extend(moved);
+        }
+        let target = &mut flow_view_update.branches_taken[outer_idx][outer_pass];
+        for (line, state) in branches.table {
+            if target.table.get(&line) != Some(&BranchState::Taken) {
+                target.table.insert(line, state);
+            }
+        }
+        for pending in pending_branches.iter_mut() {
+            if pending.cell == (idx, exit) {
+                pending.cell = (outer_idx, outer_pass);
+            }
+        }
+    }
+
+    /// Fold passes `into + 1 ..= last` of loop `idx` back into pass `into`,
+    /// and renumber the passes after them.
+    ///
+    /// Used when the recording has shown that the loop's header marks its
+    /// passes: a pass the backward-jump rule opened between two header
+    /// visits was one statement over several lines. Its lines go back into
+    /// `into` (a line met in both keeps the later step, as within one pass);
+    /// so do its branch states, except that a state inferred later never
+    /// overrides a branch seen `Taken`. Every step, pass tick and pending
+    /// branch verdict that named a folded pass names `into`, and those that
+    /// named a later pass name it by its new number.
+    fn merge_pass_range(
+        flow_view_update: &mut FlowViewUpdate,
+        pending_branches: &mut [PendingBranch],
+        idx: usize,
+        into: usize,
+        last: usize,
+    ) {
+        if last <= into || last >= flow_view_update.loop_iteration_steps[idx].len() {
+            return;
+        }
+        info!("    merge passes {}..={last} of loop {idx} into {into}", into + 1);
+        let removed = last - into;
+        let folded: Vec<LoopIterationSteps> = flow_view_update.loop_iteration_steps[idx]
+            .drain(into + 1..=last)
+            .collect();
+        for pass in folded {
+            flow_view_update.loop_iteration_steps[idx][into]
+                .table
+                .extend(pass.table);
+        }
+        let folded: Vec<BranchesTaken> = flow_view_update.branches_taken[idx].drain(into + 1..=last).collect();
+        for pass in folded {
+            let target = &mut flow_view_update.branches_taken[idx][into];
+            for (line, state) in pass.table {
+                if target.table.get(&line) != Some(&BranchState::Taken) {
+                    target.table.insert(line, state);
+                }
+            }
+            target.extents.extend(pass.extents);
+        }
+        flow_view_update.loops[idx]
+            .rr_ticks_for_iterations
+            .drain(into + 1..=last);
+        flow_view_update.loops[idx].iteration = Iteration(flow_view_update.loops[idx].iteration.0 - removed as i64);
+        let renumber = |pass: usize| -> usize {
+            if pass <= into {
+                pass
+            } else if pass <= last {
+                into
+            } else {
+                pass - removed
+            }
+        };
+        let loop_base = flow_view_update.loops[idx].base.clone();
+        for step in flow_view_update.steps.iter_mut() {
+            if step.r#loop == loop_base && step.iteration.0 > into as i64 {
+                step.iteration = Iteration(renumber(step.iteration.0 as usize) as i64);
+            }
+        }
+        for pending in pending_branches.iter_mut() {
+            if pending.cell.0 == idx {
+                pending.cell.1 = renumber(pending.cell.1);
+            }
+        }
+    }
+
+    fn innermost_loop_index(loops: &[Loop], line: Position) -> Option<usize> {
+        loops
+            .iter()
+            .enumerate()
+            .skip(1)
+            .filter(|(_, lp)| lp.first.0 <= line.0 && line.0 <= lp.last.0)
+            .min_by_key(|(_, lp)| lp.last.0 - lp.first.0)
+            .map(|(idx, _)| idx)
     }
 
     #[allow(clippy::unwrap_used)]
@@ -1195,72 +1880,139 @@ impl<'a> CallFlowPreloader<'a> {
         path_buf: &PathBuf,
         step_count: i64,
     ) -> FlowViewUpdate {
+        flow_view_update = self.settle_header_returns(flow_view_update, Some(line), path_buf);
+        flow_view_update = self.fold_exit_checks(flow_view_update, Some(line), path_buf);
         if let Some(loop_shape) = self.flow_preloader.expr_loader.get_loop_shape(line, path_buf) {
             info!("  loop shape {:?}", loop_shape);
-            if loop_shape.first.0 == line.0 && !self.active_loops.contains(&loop_shape.first) {
-                flow_view_update.loops.push(Loop {
-                    base: LoopId(loop_shape.loop_id.0),
-                    base_iteration: Iteration(0),
-                    internal: vec![],
-                    first: loop_shape.first,
-                    last: loop_shape.last,
-                    registered_line: loop_shape.first,
-                    iteration: Iteration(0),
-                    step_counts: vec![StepCount(step_count)],
-                    rr_ticks_for_iterations: vec![RRTicks(step_id.0)],
-                });
-                self.active_loops.push(loop_shape.first);
-                flow_view_update
-                    .loop_iteration_steps
-                    .push(vec![LoopIterationSteps::default()]);
-                flow_view_update.branches_taken.push(vec![BranchesTaken::default()]);
-                info!("    add an active loop");
-            } else if (flow_view_update.loops.last().unwrap().first.0) == line.0 {
-                flow_view_update.loops.last_mut().unwrap().iteration.inc();
-                flow_view_update
-                    .loop_iteration_steps
-                    .last_mut()
-                    .unwrap()
-                    .push(LoopIterationSteps::default());
-                flow_view_update
-                    .branches_taken
-                    .last_mut()
-                    .unwrap()
-                    .push(BranchesTaken::default());
-                flow_view_update
+            if loop_shape.first.0 == line.0 {
+                let existing_idx = flow_view_update
                     .loops
-                    .last_mut()
-                    .unwrap()
-                    .rr_ticks_for_iterations
-                    .push(RRTicks(step_id.0));
-                info!("    add iteration");
+                    .iter()
+                    .enumerate()
+                    .skip(1)
+                    .find(|(_, lp)| lp.first.0 == line.0)
+                    .map(|(idx, _)| idx);
+                let prev_step_line = flow_view_update.steps.iter().rev().nth(1).map(|s| s.position.0);
+                let body_first = self
+                    .flow_preloader
+                    .expr_loader
+                    .loop_body_first(loop_shape.first, path_buf)
+                    .map_or(loop_shape.first.0 + 1, |body_first| body_first.0);
+                // A header written over several lines can be met again before
+                // the body runs (`10, 11, 10` for `for k in range(\n n):`),
+                // and a recorder can report the header line twice in a row.
+                // Coming back from the header's own lines, it is still the
+                // pass the first visit opened. Not so when steps of another
+                // file came between (a body that is a macro's or template's
+                // expansion): each such visit is a pass.
+                let still_on_header = !self.foreign_steps_since_last_step
+                    && prev_step_line.is_some_and(|prev| loop_shape.first.0 <= prev && prev < body_first);
+                if let Some(idx) = existing_idx.filter(|_| !still_on_header) {
+                    // From the body, or from outside the loop (an entry).
+                    let from_body = prev_step_line
+                        .is_some_and(|prev| body_first <= prev && prev <= flow_view_update.loops[idx].last.0);
+                    let mut marks = self.loop_pass_marks.remove(&idx).unwrap_or_default();
+                    flow_view_update.loops[idx].iteration.inc();
+                    flow_view_update.loop_iteration_steps[idx].push(LoopIterationSteps::default());
+                    flow_view_update.branches_taken[idx].push(BranchesTaken::default());
+                    flow_view_update.loops[idx]
+                        .rr_ticks_for_iterations
+                        .push(RRTicks(step_id.0));
+                    let opened = flow_view_update.loop_iteration_steps[idx].len() - 1;
+                    if !from_body {
+                        marks.entry_pass = opened;
+                        marks.return_passes.clear();
+                        marks.return_then_body = false;
+                        marks.return_pending = false;
+                        marks.exit_taken_out = false;
+                    } else if !marks.header_comes_back {
+                        marks.return_passes.push(opened);
+                        marks.return_pending = true;
+                    }
+                    self.loop_pass_marks.insert(idx, marks);
+                    info!("    add iteration");
+                } else if existing_idx.is_some() {
+                    info!("    header again before the body: same pass");
+                } else {
+                    // A loop is named by its POSITION in this update's `loops`,
+                    // which is what a step's `loop`, `loop_iteration_steps` and
+                    // `branches_taken` are indexed by, here and in the renderer.
+                    // The shape's own id numbers the loops of the whole function
+                    // as the parser met them. The two agree only while every loop
+                    // before this one ran in this window, and the shape ids
+                    // restart only at a function node. A Pascal program's main
+                    // block is not one, so its loops continued the procedures'
+                    // count (10..13 against five loops), and a loop in an untaken
+                    // branch shifts every later id.
+                    let position = flow_view_update.loops.len() as i64;
+                    flow_view_update.loops.push(Loop {
+                        base: LoopId(position),
+                        base_iteration: Iteration(0),
+                        internal: vec![],
+                        first: loop_shape.first,
+                        last: loop_shape.last,
+                        registered_line: loop_shape.first,
+                        iteration: Iteration(0),
+                        step_counts: vec![StepCount(step_count)],
+                        rr_ticks_for_iterations: vec![RRTicks(step_id.0)],
+                    });
+                    self.active_loops.push(loop_shape.first);
+                    flow_view_update
+                        .loop_iteration_steps
+                        .push(vec![LoopIterationSteps::default()]);
+                    flow_view_update.branches_taken.push(vec![BranchesTaken::default()]);
+                    info!("    add an active loop");
+                }
             }
         }
 
-        if flow_view_update.loops.last().unwrap().first.0 <= line.0
-            && flow_view_update.loops.last().unwrap().last.0 >= line.0
-        {
-            flow_view_update.steps.last_mut().unwrap().iteration =
-                Iteration(flow_view_update.loops.last().unwrap().iteration.0);
-            flow_view_update.steps.last_mut().unwrap().r#loop = flow_view_update.loops.last().unwrap().base.clone();
-            let index = (flow_view_update.loops.last().unwrap().base.0) as usize;
-            if index < flow_view_update.loop_iteration_steps.len() {
-                flow_view_update
-                    .loops
-                    .last_mut()
-                    .unwrap()
-                    .step_counts
-                    .push(StepCount(step_count));
-                flow_view_update.loop_iteration_steps[index]
+        if let Some(idx) = Self::innermost_loop_index(&flow_view_update.loops, line) {
+            // A loop whose header the recorder does not step on again (PHP
+            // 8.x `foreach` jumps from the end of its body straight back to
+            // its first body line; a `do` loop tests at its end) has no other
+            // mark of a new pass than a backward jump onto a line the pass
+            // has already run, and without it the passes paint over each
+            // other. A statement over several lines makes the same jump
+            // (CPython reports a call over lines 5..7 as `5, 6, 7, 5`), so
+            // the rule holds only until the recording shows that the header
+            // marks every pass (`settle_header_returns`), which folds back
+            // the passes the rule opened since the loop's entry; from there
+            // on the header alone marks a pass.
+            let is_header = flow_view_update.loops[idx].first.0 == line.0;
+            let header_comes_back = self.loop_pass_marks.get(&idx).is_some_and(|m| m.header_comes_back);
+            if !is_header && !header_comes_back && idx < flow_view_update.loop_iteration_steps.len() {
+                let already_visited_in_iter = flow_view_update.loop_iteration_steps[idx]
+                    .last()
+                    .map(|st| st.table.contains_key(&(line.0 as usize)))
+                    .unwrap_or(false);
+                let prev_step_line = flow_view_update.steps.iter().rev().nth(1).map(|s| s.position.0);
+                let jumped_back = prev_step_line.is_some_and(|prev| prev > line.0);
+                if already_visited_in_iter && jumped_back {
+                    flow_view_update.loops[idx].iteration.inc();
+                    flow_view_update.loop_iteration_steps[idx].push(LoopIterationSteps::default());
+                    flow_view_update.branches_taken[idx].push(BranchesTaken::default());
+                    flow_view_update.loops[idx]
+                        .rr_ticks_for_iterations
+                        .push(RRTicks(step_id.0));
+                    info!("    add iteration (body wrap-around)");
+                }
+            }
+            let iter_num = flow_view_update.loops[idx].iteration.0;
+            let loop_base = flow_view_update.loops[idx].base.clone();
+            flow_view_update.steps.last_mut().unwrap().iteration = Iteration(iter_num);
+            flow_view_update.steps.last_mut().unwrap().r#loop = loop_base.clone();
+            if idx < flow_view_update.loop_iteration_steps.len() {
+                flow_view_update.loops[idx].step_counts.push(StepCount(step_count));
+                flow_view_update.loop_iteration_steps[idx]
                     .last_mut()
                     .unwrap()
                     .table
                     .insert(line.0 as usize, step_count as usize);
                 flow_view_update.add_branches(
-                    flow_view_update.loops.clone().last_mut().unwrap().base.0,
+                    loop_base.0,
                     self.flow_preloader.expr_loader.load_branch_for_position(line, path_buf),
                 );
-                info!("    add branch for position {:?} {:?}", path_buf.display(), line);
+                trace!("    add branch for position {:?} {:?}", path_buf.display(), line);
             }
         } else {
             flow_view_update.loop_iteration_steps[0][0]
@@ -1270,7 +2022,7 @@ impl<'a> CallFlowPreloader<'a> {
                 0,
                 self.flow_preloader.expr_loader.load_branch_for_position(line, path_buf),
             );
-            info!("    add branch for position {:?} {:?}", path_buf.display(), line);
+            trace!("    add branch for position {:?} {:?}", path_buf.display(), line);
         }
         // AFTER the loop bookkeeping above, because both halves of this need
         // the cell indices it has just settled: the verdicts being resolved are
@@ -1281,7 +2033,7 @@ impl<'a> CallFlowPreloader<'a> {
         // `debug!`, not `info!`: the table grows with the walk, so formatting
         // all of it on every step is quadratic, and the replay server logs
         // `info!` unconditionally.
-        debug!("    branches taken {:?}", flow_view_update.branches_taken);
+        trace!("    branches taken {:?}", flow_view_update.branches_taken);
         flow_view_update
     }
 
@@ -1378,16 +2130,9 @@ impl<'a> CallFlowPreloader<'a> {
         {
             return;
         }
-        let loop_id = if flow_view_update
-            .loops
-            .last()
-            .map(|l| l.first.0 <= line.0 && l.last.0 >= line.0)
-            == Some(true)
-        {
-            flow_view_update.loops.last().map(|l| l.base.0).unwrap_or(0)
-        } else {
-            0
-        };
+        let loop_id = Self::innermost_loop_index(&flow_view_update.loops, line)
+            .map(|idx| flow_view_update.loops[idx].base.0)
+            .unwrap_or(0);
         self.pending_branches.push(PendingBranch {
             path: path_buf.clone(),
             header_line: line.0,
@@ -1395,6 +2140,115 @@ impl<'a> CallFlowPreloader<'a> {
             last_line: extent.last_line as i64,
             cell: flow_view_update.branch_cell(loop_id),
         });
+    }
+
+    /// Record `(header_line, NotTaken)` in `branches_taken[loop][iter]` for a
+    /// lone `if` inside a loop iteration whose body did not execute while
+    /// surrounding lines of that iteration DID execute, even if the debugger
+    /// never emitted a source step on the `if` header line itself.
+    ///
+    /// `register_pending_branch` only fires when a step lands on the `if`
+    /// header line; recorders such as Noir routinely step directly across
+    /// surrounding lines (`22 -> 26`) when skipping `if note.is_active { ... }`
+    /// on lines `23..=25`, leaving `branches_taken[loop][iter]` silent.
+    fn record_skipped_loop_lone_ifs(&self, flow_view_update: &mut FlowViewUpdate, path_buf: &PathBuf) {
+        if flow_view_update.loops.len() <= 1 {
+            return;
+        }
+        let branches = self.flow_preloader.expr_loader.locatable_branches(path_buf);
+        if branches.is_empty() {
+            return;
+        }
+
+        let loop_spans: Vec<(i64, i64)> = flow_view_update.loops.iter().map(|l| (l.first.0, l.last.0)).collect();
+
+        for (loop_idx, &(loop_first_i64, loop_last_i64)) in loop_spans.iter().enumerate().skip(1) {
+            if loop_idx >= flow_view_update.loop_iteration_steps.len()
+                || loop_idx >= flow_view_update.branches_taken.len()
+            {
+                continue;
+            }
+            let Ok(loop_first) = usize::try_from(loop_first_i64) else {
+                continue;
+            };
+            let Ok(loop_last) = usize::try_from(loop_last_i64) else {
+                continue;
+            };
+            let loop_span = loop_last_i64 - loop_first_i64;
+
+            // Branches whose innermost enclosing loop is `loop_idx`.
+            let mut in_loop: Vec<(usize, crate::task::BranchExtent, bool)> = branches
+                .iter()
+                .copied()
+                .filter(|&(header, extent, _)| {
+                    if header <= loop_first || extent.last_line > loop_last {
+                        return false;
+                    }
+                    let h_i64 = header as i64;
+                    let last_i64 = extent.last_line as i64;
+                    !loop_spans.iter().enumerate().skip(1).any(|(other_idx, &(of, ol))| {
+                        other_idx != loop_idx && of < h_i64 && last_i64 <= ol && (ol - of) < loop_span
+                    })
+                })
+                .collect();
+            in_loop.sort_by_key(|&(header, _, _)| header);
+
+            let iter_count = flow_view_update.loop_iteration_steps[loop_idx]
+                .len()
+                .min(flow_view_update.branches_taken[loop_idx].len());
+
+            for &(header, extent, is_lone_if) in &in_loop {
+                if !is_lone_if {
+                    continue;
+                }
+                // Any enclosing branch within the same loop: if one exists,
+                // this inner lone `if` was only evaluated on passes where the
+                // enclosing arm actually ran.
+                let enclosing_headers: Vec<usize> = in_loop
+                    .iter()
+                    .filter(|&&(other_header, other_ext, _)| {
+                        other_header != header && other_ext.first_line <= header && header <= other_ext.last_line
+                    })
+                    .map(|&(other_header, _, _)| other_header)
+                    .collect();
+
+                let ever_has_step_after = flow_view_update.loop_iteration_steps[loop_idx]
+                    .iter()
+                    .take(iter_count)
+                    .any(|it| it.table.keys().any(|&l| l > extent.last_line));
+                let ever_taken_in_loop = flow_view_update.branches_taken[loop_idx]
+                    .iter()
+                    .take(iter_count)
+                    .any(|bt| bt.table.get(&header) == Some(&BranchState::Taken));
+
+                for iter_idx in 0..iter_count {
+                    if flow_view_update.branches_taken[loop_idx][iter_idx]
+                        .table
+                        .contains_key(&header)
+                    {
+                        continue;
+                    }
+                    if !enclosing_headers.iter().all(|eh| {
+                        flow_view_update.branches_taken[loop_idx][iter_idx].table.get(eh) == Some(&BranchState::Taken)
+                    }) {
+                        continue;
+                    }
+                    let iter_lines = &flow_view_update.loop_iteration_steps[loop_idx][iter_idx].table;
+                    let body_ran = iter_lines
+                        .keys()
+                        .any(|&l| l >= extent.first_line && l <= extent.last_line);
+                    if body_ran {
+                        continue;
+                    }
+                    let has_before = iter_lines.keys().any(|&l| l < header);
+                    let has_after = iter_lines.keys().any(|&l| l > extent.last_line);
+                    let has_body_before = iter_lines.keys().any(|&l| l > loop_first && l < header);
+                    if (has_before && has_after) || (!ever_has_step_after && has_body_before && ever_taken_in_loop) {
+                        flow_view_update.set_branch_state((loop_idx, iter_idx), header, BranchState::NotTaken);
+                    }
+                }
+            }
+        }
     }
 
     fn to_flow_event(&self, event: &DbRecordEvent) -> FlowEvent {
@@ -1421,14 +2275,107 @@ impl<'a> CallFlowPreloader<'a> {
     /// Load the value `value_name` has at the replay's CURRENT step, the way
     /// the flow shows a variable a line mentions. For Nim it also tries the
     /// compiler's disambiguated spellings (`_pN`, `_N`, mangled globals).
+    /// One name's value for the flow: cut to the preview at the worker when
+    /// the walk cuts at the source (`cut_at_the_source`), whole otherwise.
+    fn load_one_flow_value(
+        &self,
+        replay: &mut dyn ReplaySession,
+        name: &str,
+    ) -> Result<ValueRecordWithType, Box<dyn Error>> {
+        if self
+            .flow_preloader
+            .cancel
+            .as_ref()
+            .and_then(|c| c.superseded_by())
+            .is_some()
+        {
+            return Err("superseded".into());
+        }
+        if self.cut_at_the_source {
+            replay.load_value_limited(
+                name,
+                Some(LOAD_FLOW_VALUE_RR_DEPTH_LIMIT),
+                Some(FLOW_VALUE_COUNT_BUDGET as usize),
+                self.lang,
+            )
+        } else {
+            replay.load_value(name, Some(LOAD_FLOW_VALUE_RR_DEPTH_LIMIT), self.lang)
+        }
+    }
+
+    /// Keep what `ct/load-flow-value-elements` needs to serve the rest of
+    /// `preview`, `name`'s value on step `key_step` (`after`: its value after
+    /// that step's line), loaded at step `at_step`'s stop. A walk that cuts at
+    /// the source keeps the stop's position, to load the value there whole on
+    /// demand; otherwise it keeps the uncut value it loaded (`whole`).
+    #[allow(clippy::too_many_arguments)]
+    fn keep_the_rest(
+        &mut self,
+        replay: &mut dyn ReplaySession,
+        held_back: &mut crate::value_budget::HeldBackValues,
+        at_step: i64,
+        key_step: i64,
+        after: bool,
+        name: &str,
+        preview: &Value,
+        whole: Option<&Value>,
+        location: &Location,
+    ) {
+        if self.cut_at_the_source {
+            if !value_budget::is_cut(preview) {
+                return;
+            }
+            let stop = match &self.stop_position {
+                Some((step, stop)) if *step == at_step => stop.clone(),
+                _ => {
+                    let stop = replay.load_stop_position().map(|position| {
+                        let mut stop = location.clone();
+                        stop.replay_position = position;
+                        stop
+                    });
+                    self.stop_position = Some((at_step, stop.clone()));
+                    stop
+                }
+            };
+            // Without a position nothing is kept: what was loaded is the
+            // preview, not the value, and the popup says it cannot load more.
+            if let Some(stop) = stop {
+                held_back.keep_position(key_step, after, name, &stop);
+            }
+            return;
+        }
+        if let Some(whole) = whole {
+            held_back.keep(key_step, after, name, whole);
+        }
+    }
+
     fn load_flow_value(
         &mut self,
         replay: &mut dyn ReplaySession,
         value_name: &str,
         location: &Location,
     ) -> Result<ValueRecordWithType, Box<dyn Error>> {
+        if self
+            .flow_preloader
+            .cancel
+            .as_ref()
+            .and_then(|c| c.superseded_by())
+            .is_some()
+        {
+            return Err("superseded".into());
+        }
         // Try loading the value with the original name first
-        let value_result = replay.load_value(value_name, Some(LOAD_FLOW_VALUE_RR_DEPTH_LIMIT), self.lang);
+        let value_result = self.load_one_flow_value(replay, value_name);
+
+        if self
+            .flow_preloader
+            .cancel
+            .as_ref()
+            .and_then(|c| c.superseded_by())
+            .is_some()
+        {
+            return Err("superseded".into());
+        }
 
         // Check if we need to try alternate names (either error or "not found" value)
         let needs_alternate_names = self.lang == Lang::Nim
@@ -1444,7 +2391,7 @@ impl<'a> CallFlowPreloader<'a> {
 
             // The spelling this name was found under earlier in the walk.
             if let Some(spelling) = self.nim_spellings.get(value_name).cloned()
-                && let Ok(value) = replay.load_value(&spelling, Some(LOAD_FLOW_VALUE_RR_DEPTH_LIMIT), self.lang)
+                && let Ok(value) = self.load_one_flow_value(replay, &spelling)
                 && !value.is_not_found()
             {
                 found_value = Some(value);
@@ -1453,7 +2400,7 @@ impl<'a> CallFlowPreloader<'a> {
             // Strategy 1: Try _pN suffixes for parameters (Nim 2.x uses _p0, _p1, etc.)
             for suffix in (0..=5).take_while(|_| found_value.is_none()) {
                 let param_name = format!("{}_p{}", value_name, suffix);
-                if let Ok(value) = replay.load_value(&param_name, Some(LOAD_FLOW_VALUE_RR_DEPTH_LIMIT), self.lang)
+                if let Ok(value) = self.load_one_flow_value(replay, &param_name)
                     && !value.is_not_found()
                 {
                     info!(
@@ -1466,12 +2413,30 @@ impl<'a> CallFlowPreloader<'a> {
                 }
             }
 
-            // Strategy 2: Try _N suffixes for local variables (Nim 2.2+ uses _1, _2, etc.)
+            // Strategy 2: Try _N suffixes for local variables (Nim 2.2+ uses _1.._5;
+            // Nimony uses `<mangledBase>_0`..`_5`, e.g. `myQ_var_0`, `x_0`).
             if found_value.is_none() {
+                for suffixed_name in nim_mangling::nimony_local_candidates(value_name, 5) {
+                    if let Ok(value) = self.load_one_flow_value(replay, &suffixed_name)
+                        && !value.is_not_found()
+                    {
+                        info!(
+                            "    found Nim/Nimony local via suffixed name: {} -> {}",
+                            value_name, suffixed_name
+                        );
+                        found_value = Some(value);
+                        found_spelling = Some(suffixed_name);
+                        break;
+                    }
+                }
+            }
+
+            if found_value.is_none() && nim_mangling::mangle_nimony_ident(value_name) != value_name {
+                // Classic Nim 2.2+ preserves underscores in locals (`my_var_1`),
+                // whereas Nimony mangled them to `myQ_var_0` above.
                 for suffix in 1..=5 {
                     let suffixed_name = format!("{}_{}", value_name, suffix);
-                    if let Ok(value) =
-                        replay.load_value(&suffixed_name, Some(LOAD_FLOW_VALUE_RR_DEPTH_LIMIT), self.lang)
+                    if let Ok(value) = self.load_one_flow_value(replay, &suffixed_name)
                         && !value.is_not_found()
                     {
                         info!(
@@ -1485,14 +2450,13 @@ impl<'a> CallFlowPreloader<'a> {
                 }
             }
 
-            // Strategy 3: Try mangled names for global variables (module-level)
-            // Uses both Nim 1.6 (ROT13) and Nim 2.x (direct) styles
+            // Strategy 3: Try mangled names across Nim 1.6 (ROT13), Nim 2.x (direct),
+            // and Nimony (V3_Nimony) styles.
             if found_value.is_none() {
                 let path = Path::new(&location.path);
                 if let Some(mut iter) = nim_mangling::MangledNameDualIterator::new(value_name, path, 20) {
                     while let Some(mangled_name) = iter.next_candidate() {
-                        if let Ok(value) =
-                            replay.load_value(mangled_name, Some(LOAD_FLOW_VALUE_RR_DEPTH_LIMIT), self.lang)
+                        if let Ok(value) = self.load_one_flow_value(replay, mangled_name)
                             && !value.is_not_found()
                         {
                             // Copy name only on success (to release borrow before calling iter methods)
@@ -1533,6 +2497,10 @@ impl<'a> CallFlowPreloader<'a> {
     ) -> FlowViewUpdate {
         let mut expr_order: Vec<String> = vec![];
         let mut variable_map: HashMap<String, Value> = HashMap::default();
+        // The uncut values behind the previews in `variable_map`.
+        let mut whole_map: HashMap<String, Value> = HashMap::default();
+        #[allow(clippy::unwrap_used)]
+        let this_step = flow_view_update.steps.last().unwrap().step_count.0;
 
         // for value_record in &db.variables[step_id] {
         //     variable_map.insert(
@@ -1558,13 +2526,27 @@ impl<'a> CallFlowPreloader<'a> {
 
                 if let Ok(value) = final_value {
                     // if variable_map.contains_key(value_name) {
-                    let ct_value = to_ct_value(&value);
+                    let (ct_value, whole) = flow_ct_value(&value);
                     flow_view_update
                         .steps
                         .last_mut()
                         .unwrap()
                         .before_values
                         .insert(value_name.clone(), ct_value.clone());
+                    self.keep_the_rest(
+                        replay,
+                        &mut flow_view_update.held_back,
+                        this_step,
+                        this_step,
+                        false,
+                        value_name,
+                        &ct_value,
+                        whole.as_ref(),
+                        location,
+                    );
+                    if let Some(whole) = whole {
+                        whole_map.insert(value_name.clone(), whole);
+                    }
                     info!("    insert in variables_map {}", value_name);
                     variable_map.insert(value_name.clone(), ct_value);
                 }
@@ -1577,7 +2559,7 @@ impl<'a> CallFlowPreloader<'a> {
             // Circom, Leo, Tolk, MASM), load variable names directly from the trace data.
             // DB-based traces embed variable names at each step, so we can use load_locals()
             // instead of the static source analysis.
-            info!(
+            trace!(
                 " no tree-sitter var list for line {:?} at step {:?} — trying trace-embedded variables",
                 line, step_id
             );
@@ -1601,23 +2583,32 @@ impl<'a> CallFlowPreloader<'a> {
                     // languages whose locals are not suffixed (C/C++/…), so this
                     // is a no-op everywhere except genuine Nim source variables.
                     let value_name = if self.lang == Lang::Nim {
-                        nim_mangling::nim_local_source_name(&local.expression)
-                            .unwrap_or_else(|| local.expression.clone())
+                        // Drop Nim/Nimony compiler temporaries (`X60*`, `LENGC_ERR_*`,
+                        // `LENGC_OVF_*`, `colontmp*`, `nimErr_`, …) so Flow pills stay clean,
+                        // while demangling locals/params/globals and passing LLVM `was` names through.
+                        let Some(recovered) = nim_mangling::recover_nim_local_name(&local.expression) else {
+                            continue;
+                        };
+                        recovered
                     } else {
                         local.expression.clone()
                     };
-                    let ct_value = to_ct_value(&local.value);
+                    let (ct_value, whole) = flow_ct_value(&local.value);
                     flow_view_update
                         .steps
                         .last_mut()
                         .unwrap()
                         .before_values
                         .insert(value_name.clone(), ct_value.clone());
+                    if let Some(whole) = whole {
+                        flow_view_update.held_back.keep(this_step, false, &value_name, &whole);
+                        whole_map.insert(value_name.clone(), whole);
+                    }
                     variable_map.insert(value_name.clone(), ct_value);
                     expr_order.push(value_name);
                 }
                 flow_view_update.steps.last_mut().unwrap().expr_order = expr_order.clone();
-                info!(
+                trace!(
                     " loaded {} variables from trace data at step {:?}",
                     locals.len(),
                     step_id
@@ -1641,15 +2632,27 @@ impl<'a> CallFlowPreloader<'a> {
         if self.last_step_id.0 >= 0 && flow_view_update.steps.len() >= 2 {
             let index = flow_view_update.steps.len() - 2;
             let previous_names = self.last_expr_order.clone();
+            let previous_step = flow_view_update.steps[index].step_count.0;
             for variable in &previous_names {
                 let value = match variable_map.get(variable) {
-                    Some(value) => Some(value.clone()),
+                    Some(value) => Some((value.clone(), whole_map.get(variable).cloned())),
                     None => match self.load_flow_value(replay, variable, location) {
-                        Ok(value) if !value.is_not_found() => Some(to_ct_value(&value)),
+                        Ok(value) if !value.is_not_found() => Some(flow_ct_value(&value)),
                         _ => None,
                     },
                 };
-                if let Some(value) = value {
+                if let Some((value, whole)) = value {
+                    self.keep_the_rest(
+                        replay,
+                        &mut flow_view_update.held_back,
+                        this_step,
+                        previous_step,
+                        true,
+                        variable,
+                        &value,
+                        whole.as_ref(),
+                        location,
+                    );
                     flow_view_update.steps[index]
                         .after_values
                         .insert(variable.clone(), value);
@@ -1666,6 +2669,71 @@ impl<'a> CallFlowPreloader<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A 10 x 9 x 9 integer array: the Pascal sudoku's `boards`.
+    fn boards_record() -> ValueRecordWithType {
+        let typ = |kind: TypeKind, name: &str| TypeRecord {
+            kind,
+            lang_type: name.to_string(),
+            specific_info: TypeSpecificInfo::None,
+        };
+        let row = |b: i64, r: i64| ValueRecordWithType::Sequence {
+            len: None,
+            elements: (0..9)
+                .map(|c| ValueRecordWithType::Int {
+                    i: b * 100 + r * 10 + c,
+                    typ: typ(TypeKind::Int, "Integer"),
+                })
+                .collect(),
+            is_slice: false,
+            typ: typ(TypeKind::Array, "TRow"),
+        };
+        let board = |b: i64| ValueRecordWithType::Sequence {
+            len: None,
+            elements: (0..9).map(|r| row(b, r)).collect(),
+            is_slice: false,
+            typ: typ(TypeKind::Array, "TBoard"),
+        };
+        ValueRecordWithType::Sequence {
+            len: None,
+            elements: (0..10).map(board).collect(),
+            is_slice: false,
+            typ: typ(TypeKind::Array, "array[0..9] of TBoard"),
+        }
+    }
+
+    /// A flow sends a value on every step that mentions it, so a large array
+    /// in a loop body must go out as a preview: its first elements, its full
+    /// length, and a bounded payload, not the whole value on every pass.
+    #[test]
+    #[allow(clippy::expect_used)]
+    fn a_large_array_in_the_flow_is_a_bounded_preview() {
+        let record = boards_record();
+        let whole = serde_json::to_string(&to_ct_value(&record)).expect("serialise").len();
+        let (value, kept) = flow_ct_value(&record);
+        let preview = serde_json::to_string(&value).expect("serialise").len();
+        assert_eq!(
+            kept,
+            Some(to_ct_value(&record)),
+            "the uncut value is kept beside the preview"
+        );
+        assert!(whole > 20_000, "the whole value is the large one: {whole} bytes");
+        assert!(
+            preview <= 6_144,
+            "a flow value is capped: {preview} bytes (the whole value is {whole})"
+        );
+        // The first boards, rows and cells, each cut collection saying how
+        // long it really is.
+        assert_eq!((value.elements.len(), value.elements_total), (4, 10));
+        let first_board = &value.elements[0];
+        assert_eq!((first_board.elements.len(), first_board.elements_total), (1, 9));
+        let row = &first_board.elements[0];
+        assert_eq!((row.elements.len(), row.elements_total), (1, 9));
+        assert_eq!(row.elements[0].i, "0", "the elements kept are the first ones");
+        // 900 passes of a loop that mentions it, before and after: the old
+        // flow sent `whole` bytes on each, now at most `preview`.
+        assert!(2 * 900 * preview < 12_000_000, "900 passes stay under 12 MB");
+    }
     use crate::task::{
         Breakpoint, CallLine, CtLoadLocalsArguments, Events, HistoryResultWithRecord, LoadHistoryArg, ProgramEvent,
         VariableWithRecord,
@@ -1682,6 +2750,30 @@ mod tests {
         /// every seek fails and `worker_death` reports this text, as
         /// `RecreatorReplaySession::without_respawn_after_worker_death` does.
         death: Option<String>,
+        /// When non-empty, the positions a forward `next` walks through, in
+        /// order: `step(Next, true)` moves to the next one and
+        /// `load_location` reports the current one (see `scripted`). Empty
+        /// for the doubles that only seek.
+        script: Vec<Location>,
+        script_index: usize,
+        /// How often the walk asked for the current step id, which on a
+        /// replayed trace is a location query to the worker.
+        step_id_reads: usize,
+        /// A worker slower than the read timeout: a seek fails as a timed-out
+        /// query does, unless the session waits on a busy worker
+        /// (`set_waits_on_busy_motions`).
+        slow_seeks: bool,
+        /// A worker that never gets there: every seek fails, waited on or not.
+        unreachable: bool,
+        /// Whether the session currently waits on a busy worker.
+        waits_on_busy: bool,
+        /// The seeks made while the session waited on a busy worker.
+        waited_seeks: Vec<String>,
+        /// A `next` slower than the read timeout: it fails as a timed-out
+        /// query does, unless the session waits on a busy worker.
+        slow_steps: bool,
+        /// Optional temporary breakpoint for `Action::Continue` in scripted tests.
+        active_bp: Option<(String, i64)>,
     }
 
     impl MockReplay {
@@ -1692,13 +2784,49 @@ mod tests {
                 call_entry_location,
                 calls: vec![],
                 death: None,
+                script: vec![],
+                script_index: 0,
+                step_id_reads: 0,
+                slow_seeks: false,
+                unreachable: false,
+                waits_on_busy: false,
+                waited_seeks: vec![],
+                slow_steps: false,
+                active_bp: None,
             }
+        }
+
+        /// The error a seek gets from a worker that has not answered in time
+        /// (`RecreatorReplaySession::dispatch_replay_query`), if this one does.
+        fn seek_failure(&self, query: &str) -> Option<Box<dyn Error>> {
+            if self.unreachable || (self.slow_seeks && !self.waits_on_busy) {
+                return Some(
+                    format!(
+                        "dispatch_replay_query timed out (configured timeout Some(10s); elapsed 10.2s) \
+                         waiting for worker flow[1] pid Some(4242) response to: {query}"
+                    )
+                    .into(),
+                );
+            }
+            None
+        }
+
+        /// A replay that starts at `script[0]`, which is also the entry of
+        /// the call, and walks the rest of `script` one `next` at a time. Its
+        /// lines name no variable it knows and record no events.
+        fn scripted(script: Vec<Location>) -> Self {
+            let mut replay = Self::new(script[0].clone(), script[0].clone());
+            replay.script = script;
+            replay
         }
     }
 
     impl ReplaySession for MockReplay {
         fn load_location(&mut self, _expr_loader: &mut ExprLoader) -> Result<Location, Box<dyn Error>> {
             self.calls.push("load_location".to_string());
+            if !self.script.is_empty() {
+                return Ok(self.script[self.script_index].clone());
+            }
             Ok(self.current_location.clone())
         }
 
@@ -1710,21 +2838,55 @@ mod tests {
             unimplemented!()
         }
 
-        fn step(&mut self, _action: Action, _forward: bool) -> Result<bool, Box<dyn Error>> {
-            unimplemented!()
+        fn step(&mut self, action: Action, forward: bool) -> Result<bool, Box<dyn Error>> {
+            assert!(
+                !self.script.is_empty() && forward && matches!(action, Action::Next | Action::Continue),
+                "only a scripted double walks, and only forward with `next`/`continue`: {action:?} forward={forward}"
+            );
+            if action == Action::Continue {
+                self.calls.push("continue".to_string());
+                if let Some((ref bp_path, bp_line)) = self.active_bp {
+                    for idx in (self.script_index + 1)..self.script.len() {
+                        if self.script[idx].path == *bp_path && self.script[idx].line == bp_line {
+                            self.script_index = idx;
+                            self.current_step_id = StepId(self.script[idx].rr_ticks.0);
+                            return Ok(true);
+                        }
+                    }
+                }
+                return Ok(false);
+            }
+            self.calls.push("next".to_string());
+            if self.slow_steps && !self.waits_on_busy {
+                return Err(
+                    "dispatch_replay_query timed out (configured timeout Some(10s); elapsed 10.1s) \
+                            waiting for worker flow[1] pid Some(4242) response to: Step"
+                        .into(),
+                );
+            }
+            if self.script_index + 1 >= self.script.len() {
+                return Err("the scripted walk has no further position".into());
+            }
+            self.script_index += 1;
+            self.current_step_id = StepId(self.script[self.script_index].rr_ticks.0);
+            Ok(true)
         }
 
         fn load_locals(&mut self, _arg: CtLoadLocalsArguments) -> Result<Vec<VariableWithRecord>, Box<dyn Error>> {
-            unimplemented!()
+            assert!(!self.script.is_empty(), "only a scripted double's walk reads locals");
+            Ok(vec![])
         }
 
         fn load_value(
             &mut self,
-            _expression: &str,
+            expression: &str,
             _depth_limit: Option<usize>,
             _lang: Lang,
         ) -> Result<ValueRecordWithType, Box<dyn Error>> {
-            unimplemented!()
+            // A scripted walk's lines name no variable it knows: the flow
+            // shows no value for them, as for a name a replay cannot load.
+            assert!(!self.script.is_empty(), "only a scripted double's walk loads values");
+            Err(format!("the scripted walk knows no variable `{expression}`").into())
         }
 
         fn load_return_value(
@@ -1736,7 +2898,10 @@ mod tests {
         }
 
         fn load_step_events(&mut self, _step_id: StepId, _exact: bool) -> Vec<DbRecordEvent> {
-            unimplemented!()
+            // As `RecreatorReplaySession` answers: a replayed trace records no
+            // per-step events for the flow.
+            assert!(!self.script.is_empty(), "only a scripted double's walk reads events");
+            vec![]
         }
 
         fn load_callstack(&mut self) -> Result<Vec<CallLine>, Box<dyn Error>> {
@@ -1752,16 +2917,23 @@ mod tests {
 
         fn add_breakpoint(
             &mut self,
-            _path: &str,
-            _line: i64,
+            path: &str,
+            line: i64,
             _column: Option<i64>,
             _condition: Option<String>,
         ) -> Result<Breakpoint, Box<dyn Error>> {
-            unimplemented!()
+            self.active_bp = Some((path.to_string(), line));
+            Ok(Breakpoint {
+                id: 1,
+                enabled: true,
+                column: None,
+                condition: None,
+            })
         }
 
         fn delete_breakpoint(&mut self, _breakpoint: &Breakpoint) -> Result<bool, Box<dyn Error>> {
-            unimplemented!()
+            self.active_bp = None;
+            Ok(true)
         }
 
         fn delete_breakpoints(&mut self) -> Result<bool, Box<dyn Error>> {
@@ -1788,8 +2960,14 @@ mod tests {
 
         fn jump_to_call(&mut self, location: &Location) -> Result<Location, Box<dyn Error>> {
             self.calls.push(format!("jump_to_call:{}", location.rr_ticks.0));
+            if self.waits_on_busy {
+                self.waited_seeks.push(format!("jump_to_call:{}", location.rr_ticks.0));
+            }
             if let Some(death) = &self.death {
                 return Err(death.clone().into());
+            }
+            if let Some(failure) = self.seek_failure("JumpToCall") {
+                return Err(failure);
             }
             self.current_step_id = StepId(self.call_entry_location.rr_ticks.0);
             Ok(self.call_entry_location.clone())
@@ -1805,8 +2983,14 @@ mod tests {
 
         fn location_jump(&mut self, location: &Location) -> Result<(), Box<dyn Error>> {
             self.calls.push(format!("location_jump:{}", location.rr_ticks.0));
+            if self.waits_on_busy {
+                self.waited_seeks.push(format!("location_jump:{}", location.rr_ticks.0));
+            }
             if let Some(death) = &self.death {
                 return Err(death.clone().into());
+            }
+            if let Some(failure) = self.seek_failure("LocationJump") {
+                return Err(failure);
             }
             self.current_step_id = StepId(location.rr_ticks.0);
             Ok(())
@@ -1825,11 +3009,19 @@ mod tests {
         }
 
         fn current_step_id(&mut self) -> StepId {
+            self.step_id_reads += 1;
+            if !self.script.is_empty() {
+                return StepId(self.script[self.script_index].rr_ticks.0);
+            }
             self.current_step_id
         }
 
         fn worker_death(&self) -> Option<String> {
             self.death.clone()
+        }
+
+        fn set_waits_on_busy_motions(&mut self, on: bool) {
+            self.waits_on_busy = on;
         }
 
         fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
@@ -1957,7 +3149,7 @@ mod tests {
         // loop iteration before the cursor would fall outside it, and the
         // frontend's iteration counter/slider would silently re-base on each
         // move ("0 from 10" -> "0 from 8" -> "0 from 6").
-        let flow_preloader = FlowPreloader::new();
+        let flow_preloader = FlowPreloader::reading_host();
         let request_location = make_location(15, 42, 0);
         let current_location = request_location.clone();
         let call_entry_location = make_location(10, 17, 0);
@@ -1985,7 +3177,7 @@ mod tests {
 
     #[test]
     fn rr_call_flow_starts_from_enclosing_call_entry_after_location_seek() {
-        let flow_preloader = FlowPreloader::new();
+        let flow_preloader = FlowPreloader::reading_host();
         let request_location = make_location(21, 84, 7);
         let current_location = request_location.clone();
         let call_entry_location = make_location(19, 64, 7);
@@ -2043,7 +3235,7 @@ mod tests {
     /// the native backend used to `stepi` LLDB into a crash regardless.
     #[test]
     fn a_replayed_call_flow_at_the_end_of_the_trace_is_refused_before_any_query() {
-        let flow_preloader = FlowPreloader::new();
+        let flow_preloader = FlowPreloader::reading_host();
         let mut end_of_trace = make_location(-1, 50140, 0);
         end_of_trace.path = "<unknown>".to_string();
         let mut replay = MockReplay::new(end_of_trace.clone(), make_location(19, 64, 7));
@@ -2081,7 +3273,7 @@ mod tests {
     /// variables".
     #[test]
     fn a_flow_whose_worker_died_is_an_error_naming_the_worker() {
-        let flow_preloader = FlowPreloader::new();
+        let flow_preloader = FlowPreloader::reading_host();
         let request_location = make_location(21, 84, 7);
         let mut replay = MockReplay::new(request_location.clone(), make_location(19, 64, 7));
         let death = "the `flow` replay worker (index 1, pid 4242) died while answering LocationJump: \
@@ -2109,5 +3301,681 @@ mod tests {
             update.error_message
         );
         assert!(update.view_updates.is_empty());
+    }
+
+    /// The positions of a call in `sudoku.pas`'s `main`, for the walks below:
+    /// the stop at line 97 (rr ticks 481) is the call's entry, then two more
+    /// lines, then a position in another call, which ends the walk.
+    fn pascal_main_walk() -> Vec<Location> {
+        let at = |line: i64, ticks: i64, key: &str| Location {
+            path: "/src/sudoku.pas".to_string(),
+            line,
+            rr_ticks: RRTicks(ticks),
+            key: key.to_string(),
+            ..Location::default()
+        };
+        vec![at(97, 481, "0"), at(98, 482, "0"), at(99, 483, "0"), at(30, 490, "1")]
+    }
+
+    /// A call flow whose replay never reaches the stop is an error, not an
+    /// empty window.
+    ///
+    /// Both seeks of the walk's first move fail here as timed-out queries do
+    /// (no worker died, so `worker_death` has nothing to report). The walk
+    /// used to break before its first step and deliver an empty window with
+    /// `error: false`: the desktop took it as the stop's flow, drew nothing,
+    /// and never asked again, so `main`'s flow in the Pascal sudoku solver
+    /// never appeared.
+    #[test]
+    fn a_call_flow_that_cannot_reach_its_stop_is_an_error_not_an_empty_window() {
+        let walk = pascal_main_walk();
+        let request = walk[0].clone();
+        let flow_preloader = FlowPreloader::reading_host();
+        let mut replay = MockReplay::scripted(walk);
+        replay.unreachable = true;
+        let mut preloader = CallFlowPreloader::new(
+            &flow_preloader,
+            request.clone(),
+            HashSet::new(),
+            HashSet::new(),
+            FlowMode::Call,
+            TraceKind::Recreator,
+        );
+
+        let update = preloader.load_flow(request, &mut replay);
+
+        assert!(
+            update.error,
+            "an unreachable stop must be an error update, got {update:?}"
+        );
+        assert!(
+            update.error_message.contains("could not reach its first step")
+                && update.error_message.contains("/src/sudoku.pas:97"),
+            "the error must say where the walk could not get: {}",
+            update.error_message
+        );
+        assert!(update.view_updates.is_empty(), "no window: {:?}", update.view_updates);
+    }
+
+    /// The seeks of the walk's first move wait for a worker that is slow
+    /// but working, and the walk then draws the call.
+    ///
+    /// A side replay's worker starts fresh for each flow and replays from the
+    /// start of the recording to the stop, which on a loaded host takes
+    /// longer than the read timeout. Cut off at the timeout, both seeks
+    /// failed and the flow came back empty. The walk's per-step queries keep
+    /// the plain timeout.
+    #[test]
+    fn the_first_moves_seeks_wait_for_a_slow_worker() {
+        let walk = pascal_main_walk();
+        let request = walk[0].clone();
+        let flow_preloader = FlowPreloader::reading_host();
+        let mut replay = MockReplay::scripted(walk);
+        replay.slow_seeks = true;
+        let mut preloader = CallFlowPreloader::new(
+            &flow_preloader,
+            request.clone(),
+            HashSet::new(),
+            HashSet::new(),
+            FlowMode::Call,
+            TraceKind::Recreator,
+        );
+
+        let update = preloader.load_flow(request, &mut replay);
+
+        assert!(!update.error, "the walk must succeed: {}", update.error_message);
+        assert_eq!(
+            replay.waited_seeks,
+            vec!["location_jump:481", "jump_to_call:481"],
+            "the seek to the stop and the widening to its call wait on the worker: {:?}",
+            replay.calls
+        );
+        assert!(!replay.waits_on_busy, "the wait must end with the first move");
+        assert_eq!(
+            update.view_updates[0]
+                .steps
+                .iter()
+                .map(|step| step.position.0)
+                .collect::<Vec<_>>(),
+            vec![97, 98, 99],
+            "the walk draws the call's lines"
+        );
+    }
+
+    /// A `next` that computes for longer than the read timeout (a step over
+    /// a long call) is waited for, and the walk goes on past it.
+    ///
+    /// Cut off at the timeout, the walk of `main` in the Pascal sudoku solver
+    /// ended at the step over `SolveSudoku` on every run, so its flow was
+    /// always truncated. (That a stalled worker is still replaced at the
+    /// timeout is `replay_worker_busy_query_test`'s.)
+    #[test]
+    fn a_walk_waits_for_a_long_step_and_goes_on_past_it() {
+        let walk = pascal_main_walk();
+        let request = walk[0].clone();
+        let flow_preloader = FlowPreloader::reading_host();
+        let mut replay = MockReplay::scripted(walk);
+        replay.slow_steps = true;
+        let mut preloader = CallFlowPreloader::new(
+            &flow_preloader,
+            request.clone(),
+            HashSet::new(),
+            HashSet::new(),
+            FlowMode::Call,
+            TraceKind::Recreator,
+        );
+
+        let update = preloader.load_flow(request, &mut replay);
+
+        assert!(!update.error, "the walk must succeed: {}", update.error_message);
+        assert_eq!(
+            update.view_updates[0]
+                .steps
+                .iter()
+                .map(|step| step.position.0)
+                .collect::<Vec<_>>(),
+            vec![97, 98, 99],
+            "every line of the call is walked, past the slow steps: {:?}",
+            replay.calls
+        );
+        assert!(!replay.waits_on_busy, "the wait must end with each step");
+    }
+
+    /// A replayed call flow reads each walked position from the worker once.
+    ///
+    /// Every read is a round trip to the debugger driving the recording. The
+    /// walk used to read the location after each `next` and again at the top
+    /// of the loop, and the step id twice more for the same position: on the
+    /// flow of `print_board` in the Rust sudoku solver that was 1414 of 2930
+    /// worker queries (codetracer-pm issue
+    /// `2026-11-15-mcr-rust-sudoku-load-flow-takes-19-to-48-seconds`).
+    #[test]
+    fn a_replayed_call_flow_reads_each_walked_position_once() {
+        let at = |line: i64, ticks: i64, key: &str| Location {
+            path: "/src/main.rs".to_string(),
+            line,
+            rr_ticks: RRTicks(ticks),
+            key: key.to_string(),
+            ..Location::default()
+        };
+        // The call's entry, three more lines of it, then a position in
+        // another call, which ends the walk.
+        let script = vec![
+            at(1, 10, "0"),
+            at(2, 11, "0"),
+            at(3, 12, "0"),
+            at(4, 13, "0"),
+            at(9, 14, "1"),
+        ];
+        let request = script[2].clone();
+        let flow_preloader = FlowPreloader::reading_host();
+        let mut replay = MockReplay::scripted(script);
+        let mut preloader = CallFlowPreloader::new(
+            &flow_preloader,
+            request.clone(),
+            HashSet::new(),
+            HashSet::new(),
+            FlowMode::Call,
+            TraceKind::Recreator,
+        );
+
+        let update = preloader.load_flow(request, &mut replay);
+
+        assert!(!update.error, "the walk must succeed: {}", update.error_message);
+        let steps = &update.view_updates[0].steps;
+        assert_eq!(
+            steps.iter().map(|step| step.position.0).collect::<Vec<_>>(),
+            vec![1, 2, 3, 4],
+            "the walk renders the call's four lines and stops at the other call"
+        );
+        let location_reads = replay.calls.iter().filter(|call| *call == "load_location").count();
+        let nexts = replay.calls.iter().filter(|call| *call == "next").count();
+        assert_eq!(nexts, 4, "one `next` per step after the entry: {:?}", replay.calls);
+        // One read to resolve the stop the seek landed on, then one per
+        // position the walk reached: the entry and each `next`.
+        assert_eq!(
+            location_reads,
+            1 + 1 + nexts,
+            "each walked position is read once: {:?}",
+            replay.calls
+        );
+        // On a replayed (rr) trace a step's id is the rr ticks of the
+        // location just read, so the walk asks the replay for no step id at
+        // all, and each step still carries its own position's ticks.
+        assert_eq!(replay.step_id_reads, 0, "no step-id read on a replayed trace");
+        assert_eq!(
+            steps.iter().map(|step| step.rr_ticks.0).collect::<Vec<_>>(),
+            vec![10, 11, 12, 13],
+            "each step's id is its own position's rr ticks"
+        );
+    }
+
+    /// Bug #6: Forward-only MCR flow workers start at the FIRST call to a
+    /// function (`zigzagDecode` at tick 5554 in test 1) even when the debugger
+    /// is stopped inside a LATER call (tick 5570 in test 2). The preloader
+    /// must advance past calls whose max observed tick stays below the target
+    /// stop's tick so inline Flow matches `VARIABLES` at the stop.
+    #[test]
+    fn forward_only_native_flow_advances_past_earlier_calls_to_target_ticks() {
+        let at = |line: i64, ticks: i64, key: &str| Location {
+            path: "/proj/src/codec_runtime.nim".to_string(),
+            line,
+            rr_ticks: RRTicks(ticks),
+            key: key.to_string(),
+            ..Location::default()
+        };
+        // Call #1 (tick 5554), return to caller, Call #2 (tick 5554), return to caller,
+        // Call #3 (tick 5570 — the active stop!), return to caller.
+        let script = vec![
+            at(27, 5554, "6"),
+            at(34, 5554, "6"),
+            at(85, 5554, "5"), // caller between Call #1 and Call #2
+            at(27, 5554, "6"),
+            at(34, 5554, "6"),
+            at(86, 5561, "5"), // caller between Call #2 and Call #3
+            at(27, 5570, "6"),
+            at(28, 5570, "6"),
+            at(34, 5570, "6"),
+            at(85, 5570, "5"), // caller after Call #3
+        ];
+        let request = at(34, 5570, "6");
+        let flow_preloader = FlowPreloader::reading_host();
+        let mut replay = MockReplay::scripted(script);
+        let mut preloader = CallFlowPreloader::new(
+            &flow_preloader,
+            request.clone(),
+            HashSet::new(),
+            HashSet::new(),
+            FlowMode::Call,
+            TraceKind::Recreator,
+        );
+
+        let update = preloader.load_flow(request, &mut replay);
+
+        assert!(!update.error, "the walk must succeed: {}", update.error_message);
+        let steps = &update.view_updates[0].steps;
+        assert_eq!(
+            steps.iter().map(|step| step.position.0).collect::<Vec<_>>(),
+            vec![27, 28, 34],
+            "walked Call #3 (not Call #1 or #2): {:?}",
+            replay.calls
+        );
+        assert_eq!(
+            steps.iter().map(|step| step.rr_ticks.0).collect::<Vec<_>>(),
+            vec![5570, 5570, 5570],
+            "all rendered steps belong to the call at target tick 5570"
+        );
+    }
+
+    /// A loop with a call over lines 4..6 in its body, for the walks below.
+    const PASS_LOOP_SOURCE: &str = "def f(n):\n    t = 0\n    for i in range(n):\n        t = max(\n            t,\n            i)\n        t += 1\n    return t\n";
+
+    /// Walk `lines` (a line of `f.py`, or `None` for a step in another file)
+    /// as one call of `f`, and return the passes of its loop: per pass, the
+    /// lines it holds.
+    fn loop_passes_of_walk(lines: &[Option<i64>]) -> Vec<Vec<usize>> {
+        loop_passes_of_walk_in(PASS_LOOP_SOURCE, 3, lines)
+    }
+
+    /// `loop_passes_of_walk` over `source`, for the loop whose header is at
+    /// line `header`. Every step drawn in that loop must name a pass that
+    /// holds its line, and the loop's pass counter its last pass.
+    fn loop_passes_of_walk_in(source_text: &str, header: i64, lines: &[Option<i64>]) -> Vec<Vec<usize>> {
+        loop_passes_of_walk_in_file("f.py", source_text, header, lines)
+    }
+
+    /// `loop_passes_of_walk_in` with the source saved as `file_name`, whose
+    /// extension names its language.
+    fn loop_passes_of_walk_in_file(
+        file_name: &str,
+        source_text: &str,
+        header: i64,
+        lines: &[Option<i64>],
+    ) -> Vec<Vec<usize>> {
+        loop_tables_of_walk_in_file(file_name, source_text, header, lines)
+            .into_iter()
+            .map(|table| table.into_keys().collect())
+            .collect()
+    }
+
+    /// Each pass's table of the loop at line `header`: line, and the place in
+    /// `lines` of the step the table names for it.
+    fn loop_tables_of_walk_in_file(
+        file_name: &str,
+        source_text: &str,
+        header: i64,
+        lines: &[Option<i64>],
+    ) -> Vec<std::collections::BTreeMap<usize, i64>> {
+        loop_tables_and_steps_of_walk_in_file(file_name, source_text, header, lines).0
+    }
+
+    /// Per pass of the loop whose header is `header`, the walk steps that
+    /// belong to it, in order.
+    fn loop_steps_of_walk_in_file(
+        file_name: &str,
+        source_text: &str,
+        header: i64,
+        lines: &[Option<i64>],
+    ) -> Vec<Vec<i64>> {
+        loop_tables_and_steps_of_walk_in_file(file_name, source_text, header, lines).1
+    }
+
+    #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::type_complexity)]
+    fn loop_tables_and_steps_of_walk_in_file(
+        file_name: &str,
+        source_text: &str,
+        header: i64,
+        lines: &[Option<i64>],
+    ) -> (Vec<std::collections::BTreeMap<usize, i64>>, Vec<Vec<i64>>) {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join(file_name);
+        let other = dir.path().join("g.py");
+        std::fs::write(&source, source_text).unwrap();
+        std::fs::write(&other, "def g():\n    pass\n").unwrap();
+        let at = |path: &Path, line: i64, ticks: i64, key: &str| Location {
+            path: path.to_string_lossy().into_owned(),
+            line,
+            rr_ticks: RRTicks(ticks),
+            key: key.to_string(),
+            ..Location::default()
+        };
+        let mut walk: Vec<Location> = lines
+            .iter()
+            .enumerate()
+            .map(|(i, line)| match line {
+                Some(line) => at(&source, *line, 100 + i as i64, "0"),
+                None => at(&other, 2, 100 + i as i64, "0"),
+            })
+            .collect();
+        walk.push(at(&source, 1, 100 + lines.len() as i64, "1"));
+        let request = walk[0].clone();
+        let mut flow_preloader = FlowPreloader::reading_host();
+        flow_preloader
+            .expr_loader
+            .load_file(&source)
+            .expect("the source parses");
+        let mut replay = MockReplay::scripted(walk);
+        let mut preloader = CallFlowPreloader::new(
+            &flow_preloader,
+            request.clone(),
+            HashSet::new(),
+            HashSet::new(),
+            FlowMode::Call,
+            TraceKind::Recreator,
+        );
+        let update = preloader.load_flow(request, &mut replay);
+        assert!(!update.error, "{}", update.error_message);
+        let view = &update.view_updates[0];
+        let idx = view
+            .loops
+            .iter()
+            .position(|l| l.first.0 == header)
+            .unwrap_or_else(|| panic!("the loop at line {header} is registered: {:?}", view.loops));
+        assert_eq!(
+            view.loop_iteration_steps[idx].len(),
+            view.loops[idx].rr_ticks_for_iterations.len(),
+            "one pass tick per pass"
+        );
+        assert_eq!(
+            view.loop_iteration_steps[idx].len(),
+            view.branches_taken[idx].len(),
+            "one branch table per pass"
+        );
+        assert_eq!(
+            view.loops[idx].iteration.0 as usize,
+            view.loop_iteration_steps[idx].len() - 1,
+            "the pass counter names the last pass"
+        );
+        // Every step, of any loop or of none, names a pass that holds its
+        // line, except the check that ended a loop: it lies on that loop's
+        // lines, belongs to the round of the loop around it or to none, and
+        // is in no table.
+        for step in &view.steps {
+            let innermost = CallFlowPreloader::innermost_loop_index(&view.loops, step.position).unwrap_or(0);
+            if view.loops[innermost].base != step.r#loop {
+                assert!(
+                    view.loop_iteration_steps
+                        .iter()
+                        .flatten()
+                        .all(|pass| pass.table.get(&(step.position.0 as usize)) != Some(&(step.step_count.0 as usize))),
+                    "the check that ended a loop, step {}, is in no table",
+                    step.step_count.0
+                );
+                continue;
+            }
+            let k = view
+                .loops
+                .iter()
+                .position(|l| l.base == step.r#loop)
+                .unwrap_or_else(|| panic!("step {} names a loop the flow has", step.step_count.0));
+            let pass = step.iteration.0 as usize;
+            assert!(
+                view.loop_iteration_steps[k]
+                    .get(pass)
+                    .is_some_and(|table| table.table.contains_key(&(step.position.0 as usize))),
+                "step {} on line {} names pass {pass} of loop {k}, which does not hold its line: {:?}",
+                step.step_count.0,
+                step.position.0,
+                view.loop_iteration_steps[k]
+            );
+        }
+        let tables = view.loop_iteration_steps[idx]
+            .iter()
+            .map(|pass| {
+                pass.table
+                    .iter()
+                    .map(|(&line, &step_count)| {
+                        let step = view
+                            .steps
+                            .iter()
+                            .find(|step| step.step_count.0 == step_count as i64)
+                            .unwrap_or_else(|| panic!("the table names step {step_count}, which the flow has"));
+                        (line, step.rr_ticks.0 - 100)
+                    })
+                    .collect()
+            })
+            .collect();
+        let steps = (0..view.loop_iteration_steps[idx].len())
+            .map(|pass| {
+                view.steps
+                    .iter()
+                    .filter(|step| step.r#loop == view.loops[idx].base && step.iteration.0 == pass as i64)
+                    .map(|step| step.rr_ticks.0 - 100)
+                    .collect()
+            })
+            .collect();
+        (tables, steps)
+    }
+
+    /// A header the recorder steps on at every pass marks the passes, and a
+    /// call over several lines (`4, 5, 6, 4`, as CPython reports it) stays
+    /// in its pass.
+    #[test]
+    fn a_statement_over_several_lines_stays_in_its_pass_when_the_header_marks_passes() {
+        let pass = [Some(3), Some(4), Some(5), Some(6), Some(4), Some(7)];
+        let walk: Vec<Option<i64>> = [&pass[..], &pass[..], &[Some(3), Some(8)][..]].concat();
+        assert_eq!(
+            loop_passes_of_walk(&walk),
+            vec![vec![3, 4, 5, 6, 7], vec![3, 4, 5, 6, 7]],
+            "two passes; the exit visit is no pass"
+        );
+    }
+
+    /// A header the recorder steps on only on the way in and on the way out
+    /// does not mark passes: the backward jump does, and the exit visit, the
+    /// one time the walk comes back to the header from the body, must not
+    /// fold the passes together.
+    #[test]
+    fn a_header_stepped_only_on_entry_and_exit_leaves_the_passes_apart() {
+        let walk = [3, 4, 7, 4, 7, 4, 7, 3, 8].map(Some);
+        assert_eq!(
+            loop_passes_of_walk(&walk),
+            vec![vec![3, 4, 7], vec![4, 7], vec![4, 7]],
+            "three passes; the exit visit is no pass"
+        );
+    }
+
+    /// A header met again after steps of another file (a body that is a
+    /// macro's or template's expansion) opens a pass at each visit; a header
+    /// reported twice in a row with nothing between is one visit.
+    #[test]
+    fn a_header_met_again_after_another_files_steps_is_a_new_pass() {
+        let walk = [Some(3), None, Some(3), None, Some(3), Some(8)];
+        // Each visit after another file's steps enters the loop again, so the
+        // last one is not folded into the round before: the body ran in the
+        // other file, and this file has no body line to show.
+        assert_eq!(
+            loop_passes_of_walk(&walk),
+            vec![vec![3], vec![3], vec![3]],
+            "every visit after another file's steps is its own pass"
+        );
+        let walk = [3, 3, 4, 7, 3, 3, 4, 7, 3, 8].map(Some);
+        assert_eq!(
+            loop_passes_of_walk(&walk),
+            vec![vec![3, 4, 7], vec![3, 4, 7]],
+            "a doubled header is one visit"
+        );
+    }
+
+    /// A loop that is the first statement of an enclosing loop's body, under
+    /// a recorder that steps on a header only on the way in: the enclosing
+    /// loop's next pass begins on the inner header, which looks like a visit
+    /// from the inner body. The walk never leaves the inner loop right after
+    /// one, so nothing marks the header as marking passes, and the inner
+    /// loop's real passes (opened by the backward jump) stay apart.
+    #[test]
+    fn an_enclosing_loops_next_pass_on_an_inner_header_leaves_the_inner_passes_apart() {
+        let source = "def f(n):\n    t = 0\n    for i in range(n):\n        for j in range(n):\n            t = max(\n                t,\n                j)\n            t += 1\n    return t\n";
+        let inner_pass = [5, 6, 7, 8];
+        let mut walk = vec![3, 4];
+        for outer in 0..3 {
+            if outer > 0 {
+                walk.push(4);
+            }
+            walk.extend(inner_pass);
+            walk.extend(inner_pass);
+        }
+        walk.push(9);
+        let walk: Vec<Option<i64>> = walk.into_iter().map(Some).collect();
+        let passes = loop_passes_of_walk_in(source, 4, &walk);
+        assert_eq!(
+            passes,
+            vec![
+                vec![4, 5, 6, 7, 8],
+                vec![5, 6, 7, 8],
+                vec![4, 5, 6, 7, 8],
+                vec![5, 6, 7, 8],
+                vec![4, 5, 6, 7, 8],
+                vec![5, 6, 7, 8],
+            ],
+            "two inner passes for each of three outer passes"
+        );
+    }
+
+    /// A loop that is its call's last statement: the walk leaves the call
+    /// right after the header's exit visit, which is as good as a line after
+    /// the loop.
+    #[test]
+    fn a_loop_that_ends_its_call_still_keeps_a_statement_in_its_pass() {
+        let pass = [Some(3), Some(4), Some(5), Some(6), Some(4), Some(7)];
+        let walk: Vec<Option<i64>> = [&pass[..], &pass[..], &[Some(3)][..]].concat();
+        assert_eq!(
+            loop_passes_of_walk(&walk),
+            vec![vec![3, 4, 5, 6, 7], vec![3, 4, 5, 6, 7]],
+            "two passes; the exit visit is no pass"
+        );
+    }
+
+    /// An inner loop under a recorder that steps on every header at every
+    /// pass: its exit visit is followed by the enclosing loop's header, and
+    /// a call over several lines stays in its pass in both entries.
+    #[test]
+    fn an_inner_loop_keeps_a_statement_in_its_pass_when_its_header_marks_passes() {
+        let source = "def f(n):\n    t = 0\n    for i in range(n):\n        for j in range(n):\n            t = max(\n                t,\n                j)\n            t += 1\n    return t\n";
+        let inner_pass = [5, 6, 7, 5, 8];
+        let mut walk = vec![3];
+        for _outer in 0..2 {
+            walk.push(4);
+            walk.extend(inner_pass);
+            walk.push(4);
+            walk.extend(inner_pass);
+            walk.extend([4, 3]);
+        }
+        walk.push(9);
+        let walk: Vec<Option<i64>> = walk.into_iter().map(Some).collect();
+        assert_eq!(
+            loop_passes_of_walk_in(source, 4, &walk),
+            vec![
+                vec![4, 5, 6, 7, 8],
+                vec![4, 5, 6, 7, 8],
+                vec![4, 5, 6, 7, 8],
+                vec![4, 5, 6, 7, 8],
+            ],
+            "per entry: two passes; the exit visits are no passes"
+        );
+    }
+
+    /// The check that ends a loop is no round of it, and a loop that ran zero
+    /// rounds keeps its one pass.
+    #[test]
+    fn the_check_that_ends_a_loop_is_no_round() {
+        let source = "def f(n):\n    t = 0\n    while t < n:\n        t += 1\n    return t\n";
+        assert_eq!(
+            loop_passes_of_walk_in(source, 3, &[3, 4, 3, 4, 3, 5].map(Some)),
+            vec![vec![3, 4], vec![3, 4]],
+            "two rounds; the last check is no round"
+        );
+        assert_eq!(
+            loop_passes_of_walk_in(source, 3, &[3, 5].map(Some)),
+            vec![vec![3]],
+            "zero rounds: the one check stays a pass"
+        );
+    }
+
+    /// The round's table keeps the check it began with: stopped there, the
+    /// header shows that check, not the later one that ended the loop.
+    #[test]
+    fn the_last_round_keeps_its_own_check_in_its_table() {
+        let source = "def f(n):\n    t = 0\n    while t < n:\n        t += 1\n    return t\n";
+        let tables = loop_tables_of_walk_in_file("f.py", source, 3, &[3, 4, 3, 4, 3, 5].map(Some));
+        assert_eq!(tables.len(), 2, "two rounds");
+        assert_eq!(
+            tables[1].get(&3),
+            Some(&2),
+            "line 3 in the last round: its own check, walk step 2, not 4"
+        );
+        assert_eq!(tables[1].get(&4), Some(&3));
+        let source = "def f(n):\n    t = 0\n    while (t < 9 and\n           t < n):\n        t += 1\n    return t\n";
+        let tables = loop_tables_of_walk_in_file("f.py", source, 3, &[3, 4, 5, 3, 4, 5, 3, 4, 6].map(Some));
+        assert_eq!(tables.len(), 2, "two rounds, over a header of two lines");
+        assert_eq!(tables[1].get(&3), Some(&3));
+        assert_eq!(tables[1].get(&4), Some(&4), "the second header line too");
+    }
+
+    /// A header line only the check that ended the loop reached (`or`
+    /// short-circuits in every round): that check is no round either, so the
+    /// loop counts the rounds that ran and no round holds that line.
+    #[test]
+    fn a_header_line_only_the_exit_check_reached_stays_out_of_the_round() {
+        let source = "def f(n):\n    t = 0\n    while (t < n or\n           t < 0):\n        t += 1\n    return t\n";
+        assert_eq!(
+            loop_passes_of_walk_in(source, 3, &[3, 5, 3, 5, 3, 4, 6].map(Some)),
+            vec![vec![3, 5], vec![3, 5]],
+            "two rounds; line 4, which only the check that ended the loop ran, in neither table"
+        );
+    }
+
+    /// An inner loop entered again in the next pass of its enclosing loop:
+    /// the check that ends each entry is no round of it, and an entry that
+    /// runs zero rounds never joins an earlier entry's round.
+    #[test]
+    fn an_entry_that_runs_zero_rounds_keeps_its_own_pass() {
+        let source = "def f(a):\n    for i in a:\n        for j in range(i):\n            t = j\n    return 0\n";
+        assert_eq!(
+            loop_passes_of_walk_in(source, 3, &[2, 3, 4, 3, 4, 3, 2, 3, 2, 5].map(Some)),
+            vec![vec![3, 4], vec![3, 4], vec![3]],
+            "the first entry's two rounds, then the second entry's zero"
+        );
+    }
+
+    /// The check that ends an inner loop belongs to the round of the loop
+    /// around it in which it ran, not to the outer loop's last round.
+    #[test]
+    fn an_inner_loops_ending_check_is_in_the_outer_round_it_ran_in() {
+        let source = "def f(a):\n    for i in a:\n        for j in range(i):\n            t = j\n    return 0\n";
+        let walk = [2, 3, 4, 3, 4, 3, 2, 3, 4, 3, 2, 5].map(Some);
+        assert_eq!(
+            loop_passes_of_walk_in(source, 3, &walk),
+            vec![vec![3, 4], vec![3, 4], vec![3, 4]],
+            "the inner loop: two rounds, then one"
+        );
+        let outer = loop_steps_of_walk_in_file("f.py", source, 2, &walk);
+        assert_eq!(outer.len(), 2, "two outer rounds");
+        assert!(
+            outer[0].contains(&5),
+            "the first entry's ending check, in the first outer round: {outer:?}"
+        );
+        assert!(
+            outer[1].contains(&9),
+            "the second entry's ending check, in the second outer round: {outer:?}"
+        );
+        let tables = loop_tables_of_walk_in_file("f.py", source, 2, &walk);
+        assert!(
+            tables.iter().all(|table| !table.contains_key(&3)),
+            "no outer round's table holds the inner loop's line: {tables:?}"
+        );
+    }
+
+    /// A Ruby loop is registered at its first statement and has no header:
+    /// a round that ran only that statement (`next if`) is a round, not the
+    /// check that ended the loop.
+    #[test]
+    fn a_ruby_round_that_ran_only_its_first_statement_stays_a_round() {
+        let source = "def f(n)\n  t = 0\n  n.times do |i|\n    next if i.even?\n    t = i\n  end\n  t\nend\n";
+        assert_eq!(
+            loop_passes_of_walk_in_file("f.rb", source, 4, &[3, 4, 5, 4, 5, 4, 7].map(Some)),
+            vec![vec![4, 5], vec![4, 5], vec![4]],
+            "three rounds; the last ran only its first statement"
+        );
     }
 }

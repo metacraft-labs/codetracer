@@ -87,7 +87,10 @@
 #      checkout just as readily.
 #   5. A caller that is none of the four repos is refused.
 #   6. `workflow_call` contract: every `with:` key a caller passes is a
-#      declared input; every REQUIRED input is passed; secrets are inherited.
+#      declared input; every REQUIRED input is passed; and every secret the
+#      reusable workflow reads reaches it -- by name, each declared under
+#      `workflow_call.secrets` and mapped from a `secrets.` expression, or
+#      through `secrets: inherit`.
 #   7. The reusable workflow declares no `*-ref` input and no caller passes
 #      one (the LRC-6 migration invariant).
 #   8. `.github/sibling-repos` exists, carries names only (no `=`, no
@@ -98,6 +101,10 @@
 #      job.  The day one stops, this fails and the change is deliberate.  A call
 #      site that forces `sibling-strategy: repro-lock` must also name every
 #      sibling source `repro.nim` imports by relative path.
+#   9d. The reusable workflow's `setup-dev-env` step passes `app-id` and
+#      `app-private-key`, so the job credential broker re-mints the Nix
+#      GitHub credential for a job that outlives the token's hour.  A copy
+#      missing either input is rejected.
 #  10. THE CHECKER'S OWN MUTATION TEST: fourteen mutations of real files, each of
 #      which must be REJECTED, plus a positive control on the unmutated copies
 #      so a checker that always fails cannot pass this section.
@@ -197,6 +204,52 @@ caller_with() {
 # caller_secrets_inherit FILE -> exit 0 when the caller passes `secrets: inherit`.
 caller_secrets_inherit() {
 	grep -qE '^[[:space:]]*secrets:[[:space:]]*inherit[[:space:]]*$' <<<"$(strip_cr "$1")"
+}
+
+# wf_secrets FILE -> one name per line declared under the reusable workflow's
+# `on:` -> `workflow_call:` -> `secrets:`.  A caller can pass a secret by name
+# only when it is declared there.
+wf_secrets() {
+	strip_cr "$1" | awk '
+		/^on:[[:space:]]*$/                        { in_on=1; next }
+		in_on && /^  workflow_call:/               { in_wc=1; next }
+		in_wc && /^    secrets:[[:space:]]*$/      { in_sec=1; next }
+		in_sec && /^[[:space:]]*#/                 { next }
+		in_sec && /^[[:space:]]*$/                 { next }
+		in_sec && !/^      /                       { exit }
+		in_sec && /^      [A-Za-z0-9_-]+:[[:space:]]*$/ {
+			n=$1; sub(/:$/, "", n); print n
+		}
+	'
+}
+
+# wf_read_secrets FILE -> one name per line for every `secrets.<NAME>` the
+# reusable workflow reads inside an expression, comments left out.
+# GITHUB_TOKEN is not listed: GitHub provides it to every job and a caller
+# cannot pass it.
+wf_read_secrets() {
+	strip_cr "$1" | grep -v '^[[:space:]]*#' |
+		grep -oE '\$\{\{[^}]*\}\}' |
+		grep -oE 'secrets\.[A-Za-z_][A-Za-z0-9_]*' |
+		sed 's/^secrets\.//' | grep -vx 'GITHUB_TOKEN' | sort -u
+}
+
+# caller_secrets FILE -> one `name<TAB>value` line per entry of the `secrets:`
+# mapping of the job that `uses:` the launcher-recorder-e2e reusable workflow.
+# Empty for a caller that passes `secrets: inherit` or no secrets at all.
+caller_secrets() {
+	strip_cr "$1" | awk '
+		/^[[:space:]]*uses:[[:space:]]*.*launcher-recorder-e2e\.yml/ { seen_uses=1; next }
+		seen_uses && /^    secrets:[[:space:]]*$/ { in_sec=1; next }
+		in_sec && /^      [A-Za-z0-9_-]+:/ {
+			k=$1; sub(/:$/, "", k)
+			v=$0; sub(/^      [A-Za-z0-9_-]+:[[:space:]]*/, "", v); sub(/[[:space:]]+$/, "", v)
+			print k "\t" v; next
+		}
+		in_sec && /^[[:space:]]*#/ { next }
+		in_sec && /^[[:space:]]*$/ { next }
+		in_sec { exit }
+	'
 }
 
 # caller_recorders FILE -> every recorder repo this caller can ask for, one per
@@ -697,9 +750,52 @@ check_contract() {
 		fi
 	done <<<"$required"
 
+	# Secrets: a reusable workflow sees only the secrets its caller passes.  It
+	# mints a token from CI_TOKEN_PROVIDER_* and reads ATTIC_TOKEN, so every
+	# secret it reads must reach it, either through `secrets: inherit` or
+	# by name.  A name it does not declare cannot be passed, and an entry whose
+	# value is not a `secrets.` expression passes no secret.
+	local read_secrets declared_secrets passed_secrets key value
+	read_secrets="$(wf_read_secrets "$reusable")"
+	declared_secrets="$(wf_secrets "$reusable")"
+	if [ -z "$read_secrets" ]; then
+		echo "$label: the reusable workflow reads NO secret -- the parse failed, so the secrets check proves nothing"
+		return 1
+	fi
+	while IFS= read -r name; do
+		[ -z "$name" ] && continue
+		if ! grep -qx -- "$name" <<<"$declared_secrets"; then
+			echo "$label: the reusable workflow reads secrets.$name but does not declare it under workflow_call.secrets, so no caller can pass it by name"
+			bad=1
+		fi
+	done <<<"$read_secrets"
 	if ! caller_secrets_inherit "$caller"; then
-		echo "$label: does not pass 'secrets: inherit'; the reusable workflow mints a token from CI_TOKEN_PROVIDER_* and cannot see the caller's secrets otherwise"
-		bad=1
+		passed_secrets="$(caller_secrets "$caller")"
+		while IFS= read -r name; do
+			[ -z "$name" ] && continue
+			if ! grep -qx -- "$name" <<<"$(cut -f1 <<<"$passed_secrets")"; then
+				echo "$label: does not pass secret '$name', which the reusable workflow reads; it cannot see the caller's secrets otherwise"
+				bad=1
+			fi
+		done <<<"$read_secrets"
+		while IFS=$'\t' read -r key value; do
+			[ -z "$key" ] && continue
+			if ! grep -qx -- "$key" <<<"$declared_secrets"; then
+				echo "$label: passes secret '$key', which the reusable workflow does not declare"
+				bad=1
+			fi
+			# Two spellings pass a secret: the plain `${{ secrets.NAME }}`, and
+			# the pull-request-gated form of the SAME secret, which passes it on
+			# every event but a pull request and the empty string on those:
+			#   ${{ github.event_name != 'pull_request' && secrets.KEY || '' }}
+			# Anything else -- a literal, `vars.`, or a gated form naming
+			# another secret -- passes no secret, or the wrong one.
+			if ! grep -qE '^\$\{\{[[:space:]]*secrets\.[A-Za-z_][A-Za-z0-9_]*[[:space:]]*\}\}$' <<<"$value" &&
+				[ "$value" != "\${{ github.event_name != 'pull_request' && secrets.$key || '' }}" ]; then
+				echo "$label: passes secret '$key' as '$value', which is not a secrets. expression"
+				bad=1
+			fi
+		done <<<"$passed_secrets"
 	fi
 	return "$bad"
 }
@@ -717,9 +813,9 @@ for i in "${!CALLER_FILES[@]}"; do
 done
 
 if [ "${#contract_bad[@]}" -eq 0 ]; then
-	ok "all ${#CALLER_FILES[@]} caller(s) pass only declared inputs, pass every required one, and inherit secrets"
+	ok "all ${#CALLER_FILES[@]} caller(s) pass only declared inputs, pass every required one, and pass every secret the workflow reads"
 else
-	fail "all callers pass only declared inputs, pass every required one, and inherit secrets" \
+	fail "all callers pass only declared inputs, pass every required one, and pass every secret the workflow reads" \
 		"${contract_bad[@]}"
 fi
 
@@ -796,20 +892,10 @@ else
 	fail "all clone-list entries are bare repo names" "$clone_out"
 fi
 
-# Every name the planner can emit must be declared, so a recorder added to a
-# fan-out matrix without being added here is a failure rather than a surprise.
-# The cases above are derived from the matrices, so this now tracks them.
-uncovered=()
-for sib in $(printf '%s' "$EMITTED_SIBLINGS" | tr ' ' '\n' | sort -u); do
-	[ "$sib" = "codetracer" ] && continue
-	grep -qx -- "$sib" <<<"$clone_entries" || uncovered+=("$sib")
-done
-if [ "${#uncovered[@]}" -eq 0 ] && [ -n "$EMITTED_SIBLINGS" ]; then
-	ok "every sibling the workflow can emit is declared in the clone-list"
-else
-	fail "every sibling the workflow can emit is declared in the clone-list" \
-		"${uncovered[@]:-the planner emitted nothing, so this proves nothing}"
-fi
+# The gate no longer clones from the clone-list: its siblings come from
+# codetracer's locks and private homes at the codetracer revision under test
+# (ci/test/launcher-recorder-e2e-provisioning-test.sh). The clone-list stays a
+# repo-wide artifact, held to the two checks above.
 
 # The clone-list is read only when a call site passes no `siblings:`.  Every
 # call site passes one today, which is why adding the file changed no job; that
@@ -1240,15 +1326,15 @@ for s in $SHAPE_LISTED; do
 	sh_out="$(run_shape_step)"
 	if ! { [ "${sh_out%%|*}" != 0 ] &&
 		grep -qF "predates ${s}" <<<"$sh_out" &&
-		grep -q "repro workspace lock --trigger-repo=codetracer-ruby-recorder" <<<"$sh_out"; }; then
+		grep -q "Test against a codetracer revision that carries" <<<"$sh_out"; }; then
 		miss_out="${miss_out}without ${s}: ${sh_out}"$'\n'
 	fi
 done
 if [ -z "$SHAPE_LISTED" ] || [ -n "$miss_out" ]; then
-	fail "a lock-pinned codetracer lacking any listed script fails the shape step, naming the script and the lock" \
+	fail "a codetracer under test lacking any listed script fails the shape step, naming the script and the remedy" \
 		"got: ${miss_out:-the shape step lists no scripts}"
 else
-	ok "a lock-pinned codetracer lacking any listed script fails the shape step, naming the script and the lock"
+	ok "a codetracer under test lacking any listed script fails the shape step, naming the script and the remedy"
 fi
 
 place_all_but ""
@@ -1421,9 +1507,136 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 9b''. The owning action prepares the selected SDK/project environments.
-# Its real SDK/HTTP tests qualify activation and expiry; these assertions hold
-# this consumer's shell, project list and ordering, without copying SDK pins.
+# 9b''. REPRO'S OWN TOOL-PROVISIONING NIXPKGS IS FETCHED FIRST, AT THE PIN.
+#
+# `repro exec` realizes catalog tools from `github:NixOS/nixpkgs/<rev>?narHash=`
+# with <rev> = reprobuild's CanonicalNixpkgsRev, and no dev shell evaluation
+# reaches that ref: launcher run 40412127662's beam arm got `401 Bad
+# credentials` on it ~2 h after the mint. 242b1d028 left this fetch to the
+# shared preparation (9b''' below), which makes it only after realizing the
+# `ci` shell, and ruby-recorder run 42982584550 got the same 401 there, 2 h 6
+# min after the mint. The prefetch step reads the pin out of codetracer's
+# `reprobuild` flake input and fetches it, and nothing more. Pinned here,
+# EXECUTED with a stub nix against a planted flake.lock and pin file whose
+# revision is NOT the real one, so a step that restated the revision fails:
+#   a. it fetches exactly the planted ref, through the locked reprobuild input;
+#   b. it does so BEFORE the first dev-shell evaluation;
+#   c. a pin file that no longer reads is an error, and nothing is evaluated;
+#   d. a flake with no direct `reprobuild` input is skipped, not an error;
+#   e. a nixpkgs fetch that fails stops the step, naming the ref.
+# ---------------------------------------------------------------------------
+echo
+echo "repro's tool-provisioning nixpkgs is fetched first, at the revision reprobuild pins"
+
+RP="$TMP/repro-nixpkgs"
+mkdir -p "$RP/bin" "$RP/ws/codetracer" "$RP/ws/codetracer-trace-format-nim" \
+	"$RP/ws/codetracer-ruby-recorder" "$RP/rbsrc/libs/repro_dsl_stdlib/src/repro_dsl_stdlib"
+: >"$RP/ws/codetracer/flake.nix"
+readonly RP_RB_REV="1111111111111111111111111111111111111111"
+readonly RP_NP_REV="2222222222222222222222222222222222222222"
+printf '%s\n' \
+	'{"nodes": {"root": {"inputs": {"reprobuild": "reprobuild"}},' \
+	'  "reprobuild": {"locked": {"type": "github", "owner": "metacraft-labs",' \
+	"    \"repo\": \"reprobuild\", \"rev\": \"$RP_RB_REV\", \"narHash\": \"sha256-rb+rb/rb=\"}}}," \
+	' "root": "root", "version": 7}' >"$RP/with-reprobuild.lock"
+cp "$RP/with-reprobuild.lock" "$RP/ws/codetracer/flake.lock"
+readonly RP_PIN="$RP/rbsrc/libs/repro_dsl_stdlib/src/repro_dsl_stdlib/nixpkgs_pin.nim"
+printf '%s\n' \
+	'const' \
+	"  CanonicalNixpkgsRev* = \"$RP_NP_REV\"" \
+	'    ## The nixpkgs commit every nixpkgs# catalog entry resolves against.' \
+	'' \
+	'  CanonicalNixpkgsNarHash* = "sha256-np+np/np="' \
+	'    ## The NAR hash of the tree at CanonicalNixpkgsRev.' >"$RP/pin.good"
+cp "$RP/pin.good" "$RP_PIN"
+cat >"$RP/bin/nix" <<'STUB'
+#!/usr/bin/env bash
+printf '%s|%s\n' "$(pwd -P)" "$*" >>"$NIX_LOG"
+case "$*" in
+	*"--expr builtins.currentSystem"*) printf 'x86_64-linux'; exit 0 ;;
+	"flake prefetch --json "*) printf '{"storePath": "%s", "hash": "sha256-x"}\n' "$RB_SRC"; exit 0 ;;
+	"flake prefetch "*)
+		if [ -n "${NIX_FAIL_PREFETCH:-}" ]; then
+			echo "error: unable to download 'https://api.github.com/repos/NixOS/nixpkgs/tarball/0': HTTP error 401" >&2
+			exit 1
+		fi
+		exit 0 ;;
+esac
+printf '/nix/store/00000000000000000000000000000000-stub.drv'
+STUB
+chmod +x "$RP/bin/nix"
+RP_STEP="$RP/step.sh"
+extract_step_script "$PREFETCH_STEP" "$REUSABLE" >"$RP_STEP"
+
+# run_rp_step [FAIL] -> "<exit>|<combined output>"
+run_rp_step() {
+	local out rc
+	: >"$RP/nix.log"
+	out="$(PATH="$RP/bin:$PATH" NIX_LOG="$RP/nix.log" RB_SRC="$RP/rbsrc" \
+		NIX_FAIL_PREFETCH="${1:-}" CT_DIR="$RP/ws/codetracer" \
+		RECORDER_REPO=codetracer-ruby-recorder bash "$RP_STEP" 2>&1)"
+	rc=$?
+	printf '%s|%s' "$rc" "$out"
+}
+
+readonly RP_RB_REF="github:metacraft-labs/reprobuild/$RP_RB_REV?narHash=sha256-rb%2Brb%2Frb%3D"
+readonly RP_NP_REF="github:NixOS/nixpkgs/$RP_NP_REV?narHash=sha256-np%2Bnp%2Fnp%3D"
+rp_out="$(run_rp_step)"
+# A github ref names no checkout, so the directory these two run in is not
+# part of the contract; only the argv is compared.
+rp_argv="$(cut -d'|' -f2- "$RP/nix.log")"
+if [ "${rp_out%%|*}" = 0 ] &&
+	grep -qxF "flake prefetch --json $RP_RB_REF" <<<"$rp_argv" &&
+	grep -qxF "flake prefetch $RP_NP_REF" <<<"$rp_argv"; then
+	ok "the prefetch fetches the nixpkgs ref read from codetracer's locked reprobuild input"
+else
+	fail "the prefetch fetches the nixpkgs ref read from codetracer's locked reprobuild input" \
+		"exit ${rp_out%%|*}; want '$RP_RB_REF' then '$RP_NP_REF'" "nix calls: $(tr '\n' ';' <"$RP/nix.log")" \
+		"output: ${rp_out#*|}"
+fi
+rp_np_line="$(grep -nF "flake prefetch $RP_NP_REF" "$RP/nix.log" | head -n1 | cut -d: -f1)"
+rp_eval_line="$(grep -nF "eval --raw --no-write-lock-file" "$RP/nix.log" | head -n1 | cut -d: -f1)"
+if [ -n "$rp_np_line" ] && [ -n "$rp_eval_line" ] && [ "$rp_np_line" -lt "$rp_eval_line" ]; then
+	ok "the provisioning nixpkgs is fetched before the first dev-shell evaluation"
+else
+	fail "the provisioning nixpkgs is fetched before the first dev-shell evaluation" \
+		"nixpkgs fetch at call ${rp_np_line:-none}, first eval at call ${rp_eval_line:-none}"
+fi
+
+printf 'const\n  SomethingElse* = "x"\n' >"$RP_PIN"
+rp_out="$(run_rp_step)"
+if [ "${rp_out%%|*}" != 0 ] && grep -q "::error::could not read CanonicalNixpkgsRev" <<<"$rp_out" &&
+	! grep -q "eval --raw" "$RP/nix.log"; then
+	ok "a pin file that no longer reads is an error naming it, before anything is evaluated"
+else
+	fail "a pin file that no longer reads is an error naming it, before anything is evaluated" "got: ${rp_out}"
+fi
+cp "$RP/pin.good" "$RP_PIN"
+
+printf '{"nodes": {"root": {"inputs": {}}}, "root": "root", "version": 7}\n' >"$RP/ws/codetracer/flake.lock"
+rp_out="$(run_rp_step)"
+if [ "${rp_out%%|*}" = 0 ] && grep -q "no direct reprobuild input" <<<"$rp_out" &&
+	! grep -q "flake prefetch" "$RP/nix.log"; then
+	ok "a codetracer flake with no direct reprobuild input is skipped, not an error"
+else
+	fail "a codetracer flake with no direct reprobuild input is skipped, not an error" "got: ${rp_out}"
+fi
+cp "$RP/with-reprobuild.lock" "$RP/ws/codetracer/flake.lock"
+
+rp_out="$(run_rp_step fail)"
+if [ "${rp_out%%|*}" != 0 ] && grep -qF "::error::could not fetch $RP_NP_REF" <<<"$rp_out" &&
+	grep -q "HTTP error 401" <<<"$rp_out"; then
+	ok "a failed provisioning-nixpkgs fetch stops the step, naming the ref"
+else
+	fail "a failed provisioning-nixpkgs fetch stops the step, naming the ref" "got: ${rp_out}"
+fi
+
+# ---------------------------------------------------------------------------
+# 9b'''. The owning action prepares the selected SDK/project environments.
+# Its real SDK/HTTP tests qualify activation; these assertions hold this
+# consumer's shell, project list and ordering. The preparation copies no SDK
+# pin: the one place that reads one is the token-window fetch (9b'' above),
+# which selects and realizes nothing.
 echo
 echo "selected Repro environments use shared preparation before the core build"
 prepare_block="$(step_block 'Prepare selected Repro toolchains before long running gates' "$REUSABLE")"
@@ -1451,11 +1664,18 @@ else
 fi
 prepare_line="$(grep -nF -- '- name: Prepare selected Repro toolchains before long running gates' "$REUSABLE" | cut -d: -f1)"
 core_line="$(grep -nF -- '- name: Build the codetracer-desktop core' "$REUSABLE" | cut -d: -f1)"
+# Every line of the workflow outside the prefetch step that names the SDK's
+# nixpkgs pin (comments included: a step that explains it is about to use it).
+pin_outside_prefetch="$(strip_cr "$REUSABLE" | awk -v want="      - name: $PREFETCH_STEP" '
+	$0 == want { p=1; next }
+	p && /^      - name: / { p=0 }
+	!p { print NR ": " $0 }' | grep -E 'CanonicalNixpkgs|nixpkgs_pin[.]nim')"
 if [ -n "$prepare_line" ] && [ -n "$core_line" ] && [ "$prepare_line" -lt "$core_line" ] &&
-	! grep -qE 'CanonicalNixpkgs|nixpkgs_pin[.]nim' "$REUSABLE"; then
-	ok "shared tool preparation precedes the core build without parsing SDK pins"
+	[ -z "$pin_outside_prefetch" ]; then
+	ok "shared tool preparation precedes the core build; only the token-window fetch reads the SDK's nixpkgs pin"
 else
-	fail "shared tool preparation precedes the core build without parsing SDK pins" "prepare=$prepare_line core=$core_line"
+	fail "shared tool preparation precedes the core build; only the token-window fetch reads the SDK's nixpkgs pin" \
+		"prepare=$prepare_line core=$core_line" "pin named outside the prefetch: ${pin_outside_prefetch:-(none)}"
 fi
 
 # ---------------------------------------------------------------------------
@@ -1490,340 +1710,120 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 9c. THE CORE BUILD'S WORKSPACE: complete, pinned, and on flake.lock's revs.
+# 9c. THE CORE BUILD'S WORKSPACE comes from codetracer's locks, not from here.
 #
-# `Build the codetracer-desktop core` runs `just build-once`, whose tup build
-# reads every build sibling by RELATIVE PATH. The planner's repos are the
-# corners of the edge under test, not that workspace; the rest comes from the
-# literal block of `Setup dev env + clone the remaining siblings`. That block
-# went incomplete once already: the 2026-09-18 editor work made ui.js import
-# `isonim_tui/text/width`, nothing provisioned ../isonim-tui, and every arm of
-# every edge died in the core build (desktop run 35974652142; recorder runs
-# 35985937174 native, 35985941156 js). Its SHA pins had also drifted from
-# flake.lock -- isonim by 82 commits -- although the block says in so many
-# words that they are one pin spelled in two places.
+# `Build the codetracer-desktop core` runs `just build-once`, which reads every
+# build sibling by relative path. Those siblings are provisioned by
+# codetracer's own `provision-repro-lock-siblings`, taken from the codetracer
+# checkout under test, which clones every solved build input of that commit's
+# repro.lock (and the test lock's named members). So this workflow restates no
+# sibling and no revision. Held here:
 #
-#   a. PINNED: the block's names are exactly CORE_SIBLINGS_EXPECTED, so any
-#      change to the set is a deliberate edit of this file too.
-#   b. COMPLETE: every row of scripts/require-siblings.sh's REQUIRED table (the
-#      preflight `just build-once` runs first) is provisioned on every derived
-#      edge -- by the trigger's own checkout, the planner, or the block -- and a
-#      copy of the workflow with any one block-only required entry removed is
-#      REJECTED. The required set is read from the preflight, not restated.
-#   c. NO REF DRIFT: every `<name>=<value>` in the block is a 40-hex commit SHA
-#      (never a branch: not reproducible), and every one whose name is a
-#      flake.lock root input equals that input's `locked.rev`. The flake inputs
-#      compared must include CORE_FLAKE_PINNED_FLOOR, so a parser that finds
-#      nothing cannot pass. Mutants: a drifted SHA, and a `=dev` entry.
-#
-# ci/test/build-once-workspace-test.sh covers (b) for every build-once job in
-# the repo; it is repeated here per derived EDGE, next to (a) and (c), because
-# this is the file that owns this workflow's sibling wiring.
+#   a. the action is staged from the codetracer checkout and used, with
+#      `codetracer-dir` naming that checkout and `exclude` naming the caller;
+#   b. every row of scripts/require-siblings.sh's REQUIRED table is either a
+#      repro.lock build input (so provisioning clones it) or one of the gate's
+#      planned corners, so the preflight cannot meet a missing sibling;
+#   c. the build step names the caller as its ONE off-lock sibling and
+#      requires every other build input at its locked revision.
 # ---------------------------------------------------------------------------
 echo
-echo "the core build's sibling block is complete, pinned, and on flake.lock's revs"
+echo "the core build's siblings come from codetracer's locks"
 
-readonly CORE_STEP="Setup dev env + clone the remaining siblings"
-readonly PREFLIGHT="$REPO_ROOT/scripts/require-siblings.sh"
-readonly FLAKE_LOCK="$REPO_ROOT/flake.lock"
+wf_text="$(strip_cr "$REUSABLE")"
+core_bad=()
+grep -q 'uses: ./.lrc-actions/provision-repro-lock-siblings' <<<"$wf_text" ||
+	core_bad+=("no step uses the staged ./.lrc-actions/provision-repro-lock-siblings")
+# shellcheck disable=SC2016 # literal workflow text
+grep -q 'cp "${src}" "${GITHUB_WORKSPACE}/.lrc-actions/provision-repro-lock-siblings/action.yml"' <<<"$wf_text" ||
+	core_bad+=("the provisioning action is not staged from the codetracer checkout")
+# shellcheck disable=SC2016 # literal workflow expressions
+grep -q 'codetracer-dir: ${{ steps.plan.outputs.ct-dir }}' <<<"$wf_text" ||
+	core_bad+=("provisioning does not name the codetracer checkout as codetracer-dir")
+# shellcheck disable=SC2016 # literal workflow expressions
+grep -q 'exclude: ${{ steps.plan.outputs.self }}' <<<"$wf_text" ||
+	core_bad+=("provisioning does not exclude the calling repo")
+grep -q 'CODETRACER_REQUIRE_LOCKED_SIBLINGS: "1"' <<<"$wf_text" ||
+	core_bad+=("the core build does not require locked build inputs")
+if [ "${#core_bad[@]}" -eq 0 ]; then
+	ok "the core build's siblings are provisioned from codetracer's locks at the revision under test, the caller excluded"
+else
+	fail "the core build's siblings are provisioned from codetracer's locks" "${core_bad[@]}"
+fi
 
-# (a) The block, by name. Revisions are deliberately NOT restated here: the
-# flake-input ones are compared with flake.lock in (c), so bumping flake.lock
-# and the block together needs no edit of this file.
-readonly CORE_SIBLINGS_EXPECTED="codetracer-native-recorder
-codetracer-trace-format
-codetracer-trace-format-nim
-io-mon
-isonim
-isonim-tui
-nim-acp
-nim-agent-harbor
-nim-agents
-nim-everywhere
-nim-pty
-nim-shm-gset
-nim-shm-queue
-nim-stackable-hooks
-runquota
-test-certificates-tools"
-
-# The flake inputs (c) must have compared, at least.
-readonly CORE_FLAKE_PINNED_FLOOR="isonim isonim-tui runquota"
-
-# core_sibling_entries FILE -> the literal entries (`name` or `name=ref`) of the
-# core step's `siblings:` block, one per line; the planner's `${{ }}` line and
-# `#` comments are dropped, the way clone-siblings drops them.
-core_sibling_entries() {
-	strip_cr "$1" | awk -v want="      - name: $CORE_STEP" '
-		$0 == want { in_step = 1; next }
-		in_step && /^      - name: / { exit }
-		in_step && /^          siblings: \|[[:space:]]*$/ { in_blk = 1; next }
-		in_blk && /^            / {
-			line = $0
-			sub(/#.*/, "", line)
-			n = split(line, t, /[ \t]+/)
-			for (i = 1; i <= n; i++) {
-				if (t[i] == "" || index(t[i], "{{") || index(t[i], "}}") || t[i] ~ /^steps\./) continue
-				print t[i]
-			}
-			next
-		}
-		in_blk && /^[[:space:]]*$/ { next }
-		in_blk { exit }
-	'
-}
-
-# drop_core_entry FILE NAME -> FILE with NAME's line removed from the block.
-drop_core_entry() {
-	strip_cr "$1" | awk -v want="      - name: $CORE_STEP" -v drop="$2" '
-		$0 == want { in_step = 1 }
-		in_step && /^          siblings: \|[[:space:]]*$/ { in_blk = 1; print; next }
-		in_blk && /^            / {
-			tok = $0; sub(/^[ \t]+/, "", tok); sub(/[ \t].*$/, "", tok)
-			if (tok == drop || index(tok, drop "=") == 1) next
-			print; next
-		}
-		in_blk && !/^[[:space:]]*$/ { in_blk = 0; in_step = 0 }
-		{ print }
-	'
-}
-
-# set_core_ref FILE NAME REF -> FILE with the block's NAME entry set to NAME=REF.
-set_core_ref() {
-	strip_cr "$1" | awk -v want="      - name: $CORE_STEP" -v name="$2" -v ref="$3" '
-		$0 == want { in_step = 1 }
-		in_step && /^          siblings: \|[[:space:]]*$/ { in_blk = 1; print; next }
-		in_blk && /^            / {
-			tok = $0; sub(/^[ \t]+/, "", tok); sub(/[ \t].*$/, "", tok)
-			if (tok == name || index(tok, name "=") == 1) { print "            " name "=" ref; next }
-			print; next
-		}
-		in_blk && !/^[[:space:]]*$/ { in_blk = 0; in_step = 0 }
-		{ print }
-	'
-}
-
-# The required table, parsed out of the preflight exactly as
-# ci/test/build-once-workspace-test.sh parses it: `name|probe|overrides|reason`
-# rows inside `required_siblings=( ... )`, the name up to the first `|`.
-REQUIRED_NAMES="$(awk '
-	/^required_siblings=\(/ { inblock = 1; next }
-	inblock && /^\)/        { inblock = 0 }
-	inblock {
-		line = $0
-		sub(/^[ \t]*/, "", line)
-		if (line ~ /^#/ || line == "") next
-		sub(/^["'\'']/, "", line)
-		split(line, parts, "|")
-		if (parts[1] != "") print parts[1]
-	}
-' "$PREFLIGHT" 2>/dev/null)"
-readonly REQUIRED_NAMES
-
-# What every derived edge has WITHOUT the block: its own checkout (the trigger),
-# the planner's three, and any extra-siblings its caller passes. Computed once
-# by running the real planner, so the mutation loop below is cheap.
-declare -a CORE_EDGE_LABELS=()
-declare -a CORE_EDGE_HAVE=()
-for case_spec in ${CALLER_CASES[@]+"${CALLER_CASES[@]}"}; do
-	repo_full="${case_spec%%|*}"
-	case_rest="${case_spec#*|}"
-	recorder="${case_rest%%|*}"
-	extras="${case_rest#*|}"
-	[ "$extras" = "$recorder" ] && extras=""
-	run_plan "$repo_full" "$recorder" "$extras"
-	CORE_EDGE_LABELS+=("${repo_full##*/} + $recorder")
-	CORE_EDGE_HAVE+=("${repo_full##*/}"$'\n'"$_plan_siblings")
-done
-
-# core_workspace_violations FILE -> one line per (edge, required sibling) the
-# edge would not have; exit 0 iff there are none AND something was checked.
-core_workspace_violations() {
-	local file="$1" names i req rc=0
-	names="$(core_sibling_entries "$file" | sed 's/=.*//')"
-	if [ -z "$REQUIRED_NAMES" ] || [ "${#CORE_EDGE_HAVE[@]}" -eq 0 ]; then
-		echo "nothing to check: $(printf '%s' "$REQUIRED_NAMES" | grep -c .) required sibling(s), ${#CORE_EDGE_HAVE[@]} edge(s)"
-		return 1
+# (b) every REQUIRED row of the preflight, and every planned corner, resolves
+# from this commit's locks and homes -- driven through the resolver the
+# workflow runs, on the desktop edge (codetracer calls itself) and a recorder
+# edge.
+resolve_bad=()
+for self in codetracer codetracer-python-recorder codetracer-native-recorder; do
+	planned="$(printf '%s\n' codetracer codetracer-launcher codetracer-python-recorder codetracer-trace-format-nim codetracer-native-backend)"
+	if ! r_out="$(bash "$REPO_ROOT/ci/launcher-recorder-e2e-resolve-siblings.sh" --ct-dir "$REPO_ROOT" --self "$self" --planned "$planned" 2>&1)"; then
+		resolve_bad+=("self=$self: $(grep '::error::' <<<"$r_out" | head -3)")
 	fi
-	# Membership by pattern match, not grep: this runs once per edge x required
-	# name x mutation, and a fork per test costs minutes on a Windows runner.
-	for i in "${!CORE_EDGE_HAVE[@]}"; do
-		for req in $REQUIRED_NAMES; do
-			if [[ $'\n'"${CORE_EDGE_HAVE[$i]}"$'\n'"$names"$'\n' != *$'\n'"$req"$'\n'* ]]; then
-				echo "${CORE_EDGE_LABELS[$i]}: '$req' is REQUIRED by scripts/require-siblings.sh but neither the planner nor the '$CORE_STEP' block provisions it -- just build-once refuses to start"
-				rc=1
-			fi
-		done
-	done
-	return "$rc"
-}
+done
+if [ "${#resolve_bad[@]}" -eq 0 ]; then
+	ok "every gate corner and every REQUIRED preflight sibling resolves from this commit's locks and private homes"
+else
+	fail "every gate sibling resolves from this commit's locks and private homes" "${resolve_bad[@]}"
+fi
 
-# flake_lock_revs NAME... -> `name rev` per NAME that is a flake.lock ROOT
-# input, looked up root.inputs[name] -> node (node keys can carry a `_N`
-# suffix, so reading nodes[name] can land on another repo's node). A parse or
-# tooling failure is reported as that, never as a statement about a pin.
+# ---------------------------------------------------------------------------
+# 9d. THE NIX CREDENTIAL IS RE-MINTED FOR THE WHOLE JOB.
 #
-# An input declared with `follows` is locked as a PATH, not a node key:
-# `"runquota": ["reprobuild", "runquota-src"]` means "root's `reprobuild`
-# input, then THAT node's `runquota-src` input". This used to read the first
-# element as the node, so once `runquota` started following reprobuild's copy
-# it was compared against reprobuild's own rev -- a different repository --
-# and reported every correct runquota pin as wrong. The path is walked from the
-# root, one input at a time, as Nix resolves it.
-# https://nix.dev/manual/nix/latest/command-ref/new-cli/nix3-flake.html#lock-files
-flake_lock_revs() {
-	python3 - "$FLAKE_LOCK" "$@" <<'PY'
-import json, sys
-try:
-    with open(sys.argv[1]) as fh:
-        data = json.load(fh)
-    nodes = data["nodes"]
-    root = nodes[data["root"]]["inputs"]
-except Exception as exc:  # noqa: BLE001 - reported verbatim
-    print("PARSE-ERROR %s" % exc)
-    raise SystemExit(0)
-for name in sys.argv[2:]:
-    key = root.get(name)
-    if key is None:
-        continue
-    if isinstance(key, list):
-        node = data["root"]
-        for step in key:
-            node = nodes.get(node, {}).get("inputs", {}).get(step)
-            if isinstance(node, list):
-                # A follows path inside a follows path: resolve it from the root.
-                inner = data["root"]
-                for s in node:
-                    inner = nodes.get(inner, {}).get("inputs", {}).get(s)
-                node = inner
-            if node is None:
-                break
-        key = node
-    print("%s %s" % (name, nodes.get(key, {}).get("locked", {}).get("rev", "")))
-PY
+# This job outlives the hour an App installation token lasts.  setup-dev-env
+# starts its job credential broker, which re-mints the Nix GitHub credential,
+# only when it is passed both `app-id` and `app-private-key` (its broker step
+# is `if: inputs.app-id != '' && inputs.app-private-key != '' && ...`).
+# Without them ruby-recorder PR #146's job 131497234823 got `401 Bad
+# credentials` from a `builtins.fetchTree` 93 minutes after its mint.  The
+# values must name the same App as the `ci_token` mint, in the same spelling.
+# A copy of the step with either input removed must be REJECTED.
+# ---------------------------------------------------------------------------
+echo
+echo "setup-dev-env starts the job credential broker"
+
+readonly BROKER_STEP="Setup dev env + clone the private gate siblings"
+# shellcheck disable=SC2016 # Match GitHub expressions as literal workflow data.
+readonly BROKER_APP_ID='          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID || vars.CI_TOKEN_PROVIDER_APP_ID }}'
+# shellcheck disable=SC2016 # Match GitHub expressions as literal workflow data.
+readonly BROKER_APP_KEY='          app-private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}'
+
+# broker_violations FILE -> one line per missing broker input; empty when the
+# setup-dev-env step passes both.  The step must exist and call setup-dev-env,
+# so a renamed step cannot pass vacuously.
+broker_violations() {
+	local block
+	block="$(step_block "$BROKER_STEP" "$1")"
+	if ! grep -qE '^        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@' <<<"$block"; then
+		echo "no step '$BROKER_STEP' calling setup-dev-env"
+		return
+	fi
+	grep -qxF "$BROKER_APP_ID" <<<"$block" || echo "missing: ${BROKER_APP_ID#"${BROKER_APP_ID%%[! ]*}"}"
+	grep -qxF "$BROKER_APP_KEY" <<<"$block" || echo "missing: ${BROKER_APP_KEY#"${BROKER_APP_KEY%%[! ]*}"}"
 }
 
-# core_ref_violations FILE -> one line per `=<ref>` entry that is not a 40-hex
-# SHA, or that is a flake input whose SHA differs from flake.lock; exit 0 iff
-# none AND every name in CORE_FLAKE_PINNED_FLOOR was compared.
-core_ref_violations() {
-	local file="$1" entries e name ref revs compared="" want rc=0 lock_rev
-	local -a pinned_names=()
-	entries="$(core_sibling_entries "$file")"
-	mapfile -t pinned_names < <(printf '%s\n' "$entries" | grep '=' | sed 's/=.*//')
-	revs="$(flake_lock_revs ${pinned_names[@]+"${pinned_names[@]}"})" || {
-		echo "could not run python3 over $FLAKE_LOCK -- a tooling failure, not a statement about any pin"
-		return 1
-	}
-	if grep -q '^PARSE-ERROR' <<<"$revs"; then
-		echo "flake.lock did not parse ($revs) -- a tooling failure, not a statement about any pin"
-		return 1
-	fi
-	while IFS= read -r e; do
-		case "$e" in *=*) ;; *) continue ;; esac
-		name="${e%%=*}"
-		ref="${e#*=}"
-		if ! [[ $ref =~ ^[0-9a-f]{40}$ ]]; then
-			echo "'$e' does not pin a 40-hex commit SHA; a branch or tag is a different tree on every re-run"
-			rc=1
-			continue
-		fi
-		lock_rev="$(awk -v n="$name" '$1 == n { print $2 }' <<<"$revs")"
-		[ -n "$lock_rev" ] || continue # not a flake input (the io-mon family)
-		compared="$compared $name"
-		if [ "$ref" != "$lock_rev" ]; then
-			echo "'$name' is pinned to $ref here but flake.lock pins $lock_rev; the tup driver reads this checkout and the nix driver reads flake.lock, so they would compile different trees"
-			rc=1
-		fi
-	done <<<"$entries"
-	for want in $CORE_FLAKE_PINNED_FLOOR; do
-		case " $compared " in
-		*" $want "*) ;;
-		*)
-			echo "'$want' was not compared with flake.lock (compared:${compared:- nothing}); it is missing from the block, lost its SHA, or is no longer a flake input"
-			rc=1
-			;;
-		esac
-	done
-	return "$rc"
-}
-
-# (a)
-core_names="$(core_sibling_entries "$REUSABLE" | sed 's/=.*//' | sort)"
-if [ "$core_names" = "$CORE_SIBLINGS_EXPECTED" ]; then
-	ok "the core step's sibling block is exactly the pinned set ($(printf '%s' "$core_names" | grep -c .) names)"
+broker_out="$(broker_violations "$REUSABLE")"
+if [ -z "$broker_out" ]; then
+	ok "the setup-dev-env step passes app-id and app-private-key from the ci_token App"
 else
-	fail "the core step's sibling block is exactly the pinned set" \
-		"expected: $(printf '%s' "$CORE_SIBLINGS_EXPECTED" | tr '\n' ' ')" \
-		"got:      $(printf '%s' "$core_names" | tr '\n' ' ')" \
-		"If the change is intended, update CORE_SIBLINGS_EXPECTED in this file with it."
+	mapfile -t broker_lines <<<"$broker_out"
+	fail "the setup-dev-env step passes app-id and app-private-key from the ci_token App" "${broker_lines[@]}"
 fi
 
-# (b)
-if cw_out="$(core_workspace_violations "$REUSABLE")"; then
-	ok "every required sibling ($(printf '%s' "$REQUIRED_NAMES" | grep -c .) in scripts/require-siblings.sh) is provisioned on all ${#CORE_EDGE_HAVE[@]} derived edge(s)"
-else
-	mapfile -t cw_lines <<<"$cw_out"
-	fail "every required sibling in scripts/require-siblings.sh is provisioned on every derived edge" "${cw_lines[@]}"
-fi
-
-CORE_MUT="$TMP/core-mutant.yml"
-cw_mut=""
-cw_tried=0
-core_block_names=$'\n'"$(core_sibling_entries "$REUSABLE" | sed 's/=.*//')"$'\n'
-for req in $REQUIRED_NAMES; do
-	# Only entries the BLOCK alone provides: one the planner also emits on every
-	# edge (codetracer-trace-format-nim) can be dropped from the block safely.
-	[[ $core_block_names == *$'\n'"$req"$'\n'* ]] || continue
-	drop_core_entry "$REUSABLE" "$req" >"$CORE_MUT"
-	if cmp -s <(strip_cr "$REUSABLE") "$CORE_MUT"; then
-		cw_mut="${cw_mut}the mutation dropping $req changed nothing; "
-		continue
-	fi
-	all_have=1
-	for i in "${!CORE_EDGE_HAVE[@]}"; do
-		[[ $'\n'"${CORE_EDGE_HAVE[$i]}"$'\n' == *$'\n'"$req"$'\n'* ]] || all_have=0
-	done
-	[ "$all_have" -eq 1 ] && continue
-	cw_tried=$((cw_tried + 1))
-	if m_out="$(core_workspace_violations "$CORE_MUT")"; then
-		cw_mut="${cw_mut}SURVIVED: '$req' was dropped from the block and the check still passed; "
-	elif ! grep -qF "'$req' is REQUIRED" <<<"$m_out"; then
-		cw_mut="${cw_mut}dropping '$req' failed the check without naming it: $m_out; "
+BRK="$TMP/broker"
+mkdir -p "$BRK"
+broker_bad=()
+for key in app-id app-private-key; do
+	strip_cr "$REUSABLE" | grep -vE "^          ${key}: " >"$BRK/no-${key}.yml"
+	if ! grep -qF "missing: ${key}:" <<<"$(broker_violations "$BRK/no-${key}.yml")"; then
+		broker_bad+=("a step without '${key}' was accepted")
 	fi
 done
-if [ "$cw_tried" -ge 2 ] && [ -z "$cw_mut" ]; then
-	ok "a block missing any one of the $cw_tried required siblings only it provides is rejected, by name"
+if [ "${#broker_bad[@]}" -eq 0 ]; then
+	ok "a setup-dev-env step missing either broker input is rejected, by name"
 else
-	fail "a block missing any one of the required siblings only it provides is rejected, by name" \
-		"${cw_mut:-only $cw_tried mutation(s) could be built -- the block or the required table did not parse}"
-fi
-
-# (c)
-if cr_out="$(core_ref_violations "$REUSABLE")"; then
-	ok "every pinned entry is a 40-hex SHA, and $CORE_FLAKE_PINNED_FLOOR equal flake.lock's revs"
-else
-	mapfile -t cr_lines <<<"$cr_out"
-	fail "every pinned entry is a 40-hex SHA, and the flake inputs equal flake.lock's revs" "${cr_lines[@]}"
-fi
-
-cr_mut=""
-set_core_ref "$REUSABLE" isonim-tui 0000000000000000000000000000000000000001 >"$CORE_MUT"
-if ! grep -q 'isonim-tui=0000000000000000000000000000000000000001' "$CORE_MUT"; then
-	cr_mut="${cr_mut}the drifted-SHA mutation was not applied; "
-elif m_out="$(core_ref_violations "$CORE_MUT")" || ! grep -qF "'isonim-tui' is pinned to" <<<"$m_out"; then
-	cr_mut="${cr_mut}SURVIVED: isonim-tui pinned away from flake.lock (got: ${m_out:-<nothing>}); "
-fi
-set_core_ref "$REUSABLE" io-mon dev >"$CORE_MUT"
-if ! grep -q '^            io-mon=dev$' "$CORE_MUT"; then
-	cr_mut="${cr_mut}the branch-ref mutation was not applied; "
-elif m_out="$(core_ref_violations "$CORE_MUT")" || ! grep -qF "'io-mon=dev' does not pin a 40-hex" <<<"$m_out"; then
-	cr_mut="${cr_mut}SURVIVED: io-mon=dev (got: ${m_out:-<nothing>}); "
-fi
-if [ -z "$cr_mut" ]; then
-	ok "a block pinning a flake input away from flake.lock, or any entry to a branch, is rejected"
-else
-	fail "a block pinning a flake input away from flake.lock, or any entry to a branch, is rejected" "$cr_mut"
+	fail "a setup-dev-env step missing either broker input is rejected, by name" "${broker_bad[@]}"
 fi
 
 # ---------------------------------------------------------------------------
@@ -1903,12 +1903,59 @@ grep -q '^      recorder-repos:' "$MUT/m3.yml" || mut_bad+=("M3 was not applied"
 check_contract "$MUT/reusable.yml" "$MUT/m3.yml" "M3" >/dev/null 2>&1 &&
 	mut_bad+=("M3 SURVIVED: a misspelled input key was accepted")
 
-# M4 -- `secrets: inherit` dropped.
+# M4 -- a secret the reusable workflow reads is not passed.  The caller names
+# its secrets, so the mutation drops one of them; the other arms pass an
+# undeclared name and a value that is no secret.  The last arm is a control:
+# the same caller passing `secrets: inherit` instead is accepted.
 cp "$DESKTOP_EDGE" "$MUT/m4.yml"
-sed_in_place "$MUT/m4.yml" '/^    secrets: inherit$/d'
-grep -q '^    secrets: inherit$' "$MUT/m4.yml" && mut_bad+=("M4 was not applied")
-check_contract "$MUT/reusable.yml" "$MUT/m4.yml" "M4" >/dev/null 2>&1 &&
-	mut_bad+=("M4 SURVIVED: a caller that inherits no secrets was accepted")
+sed_in_place "$MUT/m4.yml" '/^      CI_TOKEN_PROVIDER_PRIVATE_KEY: /d'
+if cmp -s "$DESKTOP_EDGE" "$MUT/m4.yml"; then
+	mut_bad+=("M4 was not applied (the caller passes no CI_TOKEN_PROVIDER_PRIVATE_KEY entry)")
+else
+	check_contract "$MUT/reusable.yml" "$MUT/m4.yml" "M4" >/dev/null 2>&1 &&
+		mut_bad+=("M4 SURVIVED: a caller that does not pass a secret the workflow reads was accepted")
+fi
+cp "$DESKTOP_EDGE" "$MUT/m4-undeclared.yml"
+sed_in_place "$MUT/m4-undeclared.yml" "s/^      ATTIC_TOKEN: /      BOGUS_SECRET: x${SED_NL}      ATTIC_TOKEN: /"
+grep -q '^      BOGUS_SECRET: x$' "$MUT/m4-undeclared.yml" || mut_bad+=("M4 was not applied (no undeclared secret added)")
+check_contract "$MUT/reusable.yml" "$MUT/m4-undeclared.yml" "M4" >/dev/null 2>&1 &&
+	mut_bad+=("M4 SURVIVED: a caller passing an undeclared secret was accepted")
+cp "$DESKTOP_EDGE" "$MUT/m4-value.yml"
+sed_in_place "$MUT/m4-value.yml" "s/^      ATTIC_TOKEN: .*/      ATTIC_TOKEN: ''/"
+grep -q "^      ATTIC_TOKEN: ''$" "$MUT/m4-value.yml" || mut_bad+=("M4 was not applied (the ATTIC_TOKEN value was not replaced)")
+check_contract "$MUT/reusable.yml" "$MUT/m4-value.yml" "M4" >/dev/null 2>&1 &&
+	mut_bad+=("M4 SURVIVED: a caller passing a secret as a literal was accepted")
+# The pull-request-gated value is accepted only in its exact form, for the
+# secret of the same name: gating another secret, or inverting the condition,
+# is rejected.  And the pull-only token the workflow reads must be passed too.
+cp "$DESKTOP_EDGE" "$MUT/m4-gated-other.yml"
+sed_in_place "$MUT/m4-gated-other.yml" "s/secrets\.ATTIC_TOKEN || ''/secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY || ''/"
+grep -q "^      ATTIC_TOKEN: .*secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY || ''" "$MUT/m4-gated-other.yml" || mut_bad+=("M4 was not applied (the gated ATTIC_TOKEN value was not redirected)")
+check_contract "$MUT/reusable.yml" "$MUT/m4-gated-other.yml" "M4" >/dev/null 2>&1 &&
+	mut_bad+=("M4 SURVIVED: a caller passing ATTIC_TOKEN as another secret's gated value was accepted")
+cp "$DESKTOP_EDGE" "$MUT/m4-gated-inverted.yml"
+sed_in_place "$MUT/m4-gated-inverted.yml" '/^      ATTIC_TOKEN: /s/ != / == /'
+grep -q "^      ATTIC_TOKEN: .*github.event_name == 'pull_request'" "$MUT/m4-gated-inverted.yml" || mut_bad+=("M4 was not applied (the gated ATTIC_TOKEN condition was not inverted)")
+check_contract "$MUT/reusable.yml" "$MUT/m4-gated-inverted.yml" "M4" >/dev/null 2>&1 &&
+	mut_bad+=("M4 SURVIVED: a caller passing ATTIC_TOKEN only on pull requests was accepted")
+cp "$DESKTOP_EDGE" "$MUT/m4-no-pull.yml"
+sed_in_place "$MUT/m4-no-pull.yml" '/^      ATTIC_PULL_TOKEN: /d'
+if cmp -s "$DESKTOP_EDGE" "$MUT/m4-no-pull.yml"; then
+	mut_bad+=("M4 was not applied (the caller passes no ATTIC_PULL_TOKEN entry)")
+else
+	check_contract "$MUT/reusable.yml" "$MUT/m4-no-pull.yml" "M4" >/dev/null 2>&1 &&
+		mut_bad+=("M4 SURVIVED: a caller that does not pass ATTIC_PULL_TOKEN was accepted")
+fi
+awk '
+	/^    secrets:[[:space:]]*$/ { print "    secrets: inherit"; skip=1; next }
+	skip && /^      / { next }
+	{ skip=0; print }
+' "$DESKTOP_EDGE" >"$MUT/m4-inherit.yml"
+if ! caller_secrets_inherit "$MUT/m4-inherit.yml" || [ -n "$(caller_secrets "$MUT/m4-inherit.yml")" ]; then
+	mut_bad+=("M4 control was not built (the caller's secrets mapping was not replaced by 'secrets: inherit')")
+elif ! check_contract "$MUT/reusable.yml" "$MUT/m4-inherit.yml" "M4" >/dev/null 2>&1; then
+	mut_bad+=("M4 control failed: a caller passing 'secrets: inherit' was rejected")
+fi
 
 # M5 -- a re-introduced `*-ref` input, declared AND passed, so it is legal by
 # every other measure and only the migration invariant catches it.
@@ -2096,7 +2143,9 @@ fi
 # three arms prove the rule is not vacuous: a recipe with no such import and a
 # file with no such call site are refused, and a further import in the recipe
 # is demanded, so the required set really is derived.
-cp "$REPO_ROOT/.github/workflows/codetracer.yml" "$MUT/m14.yml" 2>/dev/null || true
+# codetracer.yml with its called workflows inlined: the repro-lock call sites
+# live in jobs it keeps in reusable workflows of their own.
+python3 "$REPO_ROOT/ci/lib/inline-codetracer-workflow.py" >"$MUT/m14.yml" 2>/dev/null || rm -f "$MUT/m14.yml"
 m14_victim="$(repro_nim_sibling_sources "$REPRO_RECIPE" | head -n 1)"
 if [ ! -f "$MUT/m14.yml" ] || [ -z "$m14_victim" ]; then
 	mut_bad+=("M14 could not be built: no codetracer.yml copy, or repro.nim imports no sibling source")
@@ -2140,7 +2189,7 @@ fi
 # reporting success on fewer checks than it claims.
 # ---------------------------------------------------------------------------
 echo
-readonly EXPECTED_ASSERTIONS=41
+readonly EXPECTED_ASSERTIONS=44
 if [ "$assertions" -ne "$EXPECTED_ASSERTIONS" ]; then
 	printf 'FAIL: ran %d assertions, expected %d\n' "$assertions" "$EXPECTED_ASSERTIONS"
 	failures=$((failures + 1))

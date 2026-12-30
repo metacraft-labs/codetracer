@@ -36,12 +36,45 @@
 #      1000), which is the MECHANISM threshold: a chain that reached a host
 #      timer scores about 1 and one that did not scores four or five orders of
 #      magnitude more, with nothing in between;
-#   3. the wasm/native wall ratio is printed for each build and compared
-#      against `CT_P18_MAX_SLOWDOWN` (default 3.0). The threshold is the
+#   3. the wasm/native CPU-time ratio is taken over `CT_P18_PAIRS` (default 9)
+#      back-to-back native/wasm pairs per build, and the MEDIAN per-pair
+#      ratio is compared against `CT_P18_MAX_SLOWDOWN` (default 3.0). The threshold is the
 #      "materially slower" in §5 made a number, and it is deliberately loose:
 #      the criterion is about losing a testing PROPERTY, not about a constant
 #      factor, and a tight bound here would be the coin flip §12a describes on
 #      a host this campaign has measured at load 60 on 24 CPUs.
+#
+# ## CONTRACT 3 IS DECIDED ON CPU TIME
+#
+# Each side's run is timed with bash's `time` on its subshell: user+sys of the
+# native process, and of node with its GC and compiler threads. Wall time is
+# still printed beside it. Pairing and medians were not enough on a shared
+# host: on 2026-11-19 ten wall-time pairs of one unchanged build, at load
+# 115-134, read release ratios from 0.37 to 8.67, and on 2026-11-28 a
+# behaviour-preserving edit of this script read 5.49x release at load ~100 and
+# failed the 3.0 limit. The scheduler decided those numbers.
+#
+# A run's CPU time also counts its fixed costs — node's boot, the wasm
+# module's compile, the JIT's warm-up — so each side is timed at N and at 2N
+# iterations in the same pair and the chain's cost is cpu(2N) - cpu(N); the
+# first version of this contract timed one run, and its release ratio read
+# 1.87x at the default 300,000 iterations and 3.28x at the 100,000 the
+# mutation harness uses, on one build. Two-point CPU ratios on one tree
+# (bd2bfbdc7b0 plus this change), 2026-11-28, median of 9 pairs:
+#
+#   | condition                           | N       | load | debug  | release |
+#   |-------------------------------------+---------+------+--------+---------|
+#   | 6 cores                             | 300,000 |   79 | 1.61x  | 1.35x   |
+#   | 6 cores                             | 100,000 |   67 | 1.57x  | 1.50x   |
+#   | 2 cores, nice 19                    | 100,000 |   64 | 1.42x  | 1.55x   |
+#   | REGRESSION: SAFE_HEAP=1 and         | 100,000 |   46 | 17.11x | 8.73x   |
+#   |   ASSERTIONS=2 on the wasm link     |         |      |        |         |
+#
+# The limit stays 3.0x: nearly twice the highest healthy reading and far
+# below the regression, which also reddens contract 2 (debug/wasm scored 618
+# against the floor of 1000). The healthy figures agree with the wall-time
+# ones published for this criterion (1.42x-1.96x), so the decision they
+# support is unchanged.
 #
 # Exit 0 if every contract holds, 1 if any fails, 2 if a tool is missing —
 # a failure and never a skip.
@@ -74,6 +107,7 @@ ITERATIONS="${CT_FAKE_TIMER_ITERATIONS:-300000}"
 MIN_WALL_MS="${CT_P18_MIN_WALL_MS:-50}"
 MIN_RATIO="${CT_P18_MIN_RATIO:-1000}"
 MAX_SLOWDOWN="${CT_P18_MAX_SLOWDOWN:-3.0}"
+PAIRS="${CT_P18_PAIRS:-9}"
 out_dir="${CT_P18_FT_OUT:-${repo_root}/test-logs/plat18-fake-timer}"
 
 failures=0
@@ -94,7 +128,7 @@ rm -rf "${out_dir}"
 mkdir -p "${out_dir}"
 
 echo "=== PLAT-18: the fake-timer signal, DEBUG and RELEASE, --mm:orc ==="
-echo "    probe=${PROBE} iterations=${ITERATIONS}"
+echo "    probe=${PROBE} iterations=${ITERATIONS} pairs=${PAIRS}"
 echo "    host: cpus=$(nproc 2>/dev/null || echo '?') load=$(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null || echo '?')"
 echo
 
@@ -121,7 +155,7 @@ row() { printf '%s\n' "$1" | awk -F'\t' -v k="$2" '$1 == k {print $2}'; }
 # measurement. Hoisting the key makes `shfmt -s` a no-op on this file, which
 # is the only form of the fix that survives the hook.
 # See Verification-Harness-Traps.md §16e.
-declare -A wall_of done_of ratio_of
+declare -A wall_of done_of ratio_of slowdown_of
 
 run_build() {
 	local label="$1"
@@ -155,18 +189,87 @@ run_build() {
 		return
 	fi
 
-	local n_out w_out
-	n_out="$("${out_dir}/ft-native-${label}" "${ITERATIONS}" 2>&1)"
-	w_out="$(node "${out_dir}/ft-wasm-${label}.js" "${ITERATIONS}" 2>&1)"
-	printf '%s\n' "${n_out}" >"${out_dir}/native-${label}.out"
-	printf '%s\n' "${w_out}" >"${out_dir}/wasm-${label}.out"
+	# PAIRS, INTERLEAVED, AND THE VERDICT IS THE MEDIAN OF THE PER-PAIR RATIOS.
+	#
+	# One native run followed by one wasm run is a ratio of two samples of
+	# whatever else the host was doing at the time. Measured 2026-11-19 on the
+	# 24-CPU workstation at load 115-134, ten such pairs of this very build
+	# read release ratios from 0.37 to 8.67 — the slower side was decided by the
+	# scheduler, not by the target, and an unchanged tree failed the 3.0 limit
+	# in four rounds out of ten. Each pair runs its two sides back to back, so
+	# the load they see is close to the same; the median over the pairs then
+	# discards the pairs where it was not. Contracts 0 and 1 read the WORST run
+	# of each side, so a single short or unfinished run still reddens them;
+	# contract 2 reads each side's median simulated/wall ratio, because a load
+	# spike can stretch one run's wall time past the threshold while the chain
+	# never left the runtime (measured 2026-11-19 at load ~130: with the worst
+	# run kept, an unchanged chain failed this contract on debug/native).
+	local n_out w_out pair nw ww pr
+	local -a pair_ratios=() n_ratios=() w_ratios=()
+	local nkey="${label}-native" wkey="${label}-wasm"
+	for ((pair = 1; pair <= PAIRS; pair++)); do
+		# EACH SIDE'S CPU TIME, BESIDE ITS OWN WALL CLOCK: bash's `time` on
+		# the run's subshell reports user+sys of the process and its threads
+		# (node's GC and compiler threads included), which a busy scheduler
+		# does not stretch the way it stretches wall time. Contract 3 is
+		# decided on these; see "CONTRACT 3 IS DECIDED ON CPU TIME" below.
+		TIMEFORMAT='%3U %3S'
+		{ time ("${out_dir}/ft-native-${label}" "${ITERATIONS}" >"${out_dir}/native-${label}-${pair}.out" 2>&1); } 2>"${out_dir}/native-${label}-${pair}.cpu"
+		{ time (node "${out_dir}/ft-wasm-${label}.js" "${ITERATIONS}" >"${out_dir}/wasm-${label}-${pair}.out" 2>&1); } 2>"${out_dir}/wasm-${label}-${pair}.cpu"
+		n_out="$(cat "${out_dir}/native-${label}-${pair}.out")"
+		w_out="$(cat "${out_dir}/wasm-${label}-${pair}.out")"
+		nw="$(row "${n_out}" FAKETIMER-WALL-MS)"
+		ww="$(row "${w_out}" FAKETIMER-WALL-MS)"
+		# TWO POINTS, AND THE RATIO IS OF THEIR DIFFERENCE. CPU time counts
+		# every fixed cost of a run — node's boot, the wasm module's compile,
+		# the JIT's warm-up, the native binary's load — which the wall time
+		# read inside the probe never did. Subtracting a one-iteration run took
+		# out the start but not the warm-up, and the release ratio still moved
+		# with the iteration count (2.49x at 100,000 against 1.94x at 300,000 on
+		# one build). So each side also runs 2N iterations in the same pair and
+		# the chain's cost is cpu(2N) - cpu(N): N more iterations and nothing
+		# else, which cancels every fixed cost whatever N the caller chose.
+		{ time ("${out_dir}/ft-native-${label}" "$((2 * ITERATIONS))" >/dev/null 2>&1); } 2>"${out_dir}/native-${label}-${pair}.cpu2"
+		{ time (node "${out_dir}/ft-wasm-${label}.js" "$((2 * ITERATIONS))" >/dev/null 2>&1); } 2>"${out_dir}/wasm-${label}-${pair}.cpu2"
+		nc="$(awk 'FNR == 1 && NR == 1 {t = -($1 + $2) * 1000} FNR == 1 && NR > 1 {t += ($1 + $2) * 1000} END {printf "%d", t}' \
+			"${out_dir}/native-${label}-${pair}.cpu" "${out_dir}/native-${label}-${pair}.cpu2")"
+		wc="$(awk 'FNR == 1 && NR == 1 {t = -($1 + $2) * 1000} FNR == 1 && NR > 1 {t += ($1 + $2) * 1000} END {printf "%d", t}' \
+			"${out_dir}/wasm-${label}-${pair}.cpu" "${out_dir}/wasm-${label}-${pair}.cpu2")"
+		min_into wall_of "${nkey}" "${nw:-0}"
+		min_into wall_of "${wkey}" "${ww:-0}"
+		n_ratios+=("$(row "${n_out}" FAKETIMER-RATIO)")
+		w_ratios+=("$(row "${w_out}" FAKETIMER-RATIO)")
+		min_into done_of "${nkey}" "$(row "${n_out}" FAKETIMER-COMPLETED | awk '{print $1}')"
+		min_into done_of "${wkey}" "$(row "${w_out}" FAKETIMER-COMPLETED | awk '{print $1}')"
+		pr="$(awk -v n="${nc:-0}" -v w="${wc:-0}" 'BEGIN{ if (n + 0 > 0) printf "%.4f", (w + 0) / (n + 0) }')"
+		[ -n "${pr}" ] && pair_ratios+=("${pr}")
+		echo "    ${label} pair ${pair}/${PAIRS}: cpu native=${nc:-?} ms wasm=${wc:-?} ms ratio=${pr:-?}; wall native=${nw:-?} ms wasm=${ww:-?} ms"
+	done
+	ratio_of["${nkey}"]="$(median "${n_ratios[@]}")"
+	ratio_of["${wkey}"]="$(median "${w_ratios[@]}")"
+	if [ "${#pair_ratios[@]}" -eq "${PAIRS}" ]; then
+		slowdown_of["${label}"]="$(median "${pair_ratios[@]}")"
+	fi
+}
 
-	wall_of["${label}-native"]="$(row "${n_out}" FAKETIMER-WALL-MS)"
-	wall_of["${label}-wasm"]="$(row "${w_out}" FAKETIMER-WALL-MS)"
-	ratio_of["${label}-native"]="$(row "${n_out}" FAKETIMER-RATIO)"
-	ratio_of["${label}-wasm"]="$(row "${w_out}" FAKETIMER-RATIO)"
-	done_of["${label}-native"]="$(row "${n_out}" FAKETIMER-COMPLETED | awk '{print $1}')"
-	done_of["${label}-wasm"]="$(row "${w_out}" FAKETIMER-COMPLETED | awk '{print $1}')"
+# The median of the numbers given, or nothing when none is; an empty
+# argument counts as 0, so a run that printed no figure pulls it down.
+median() {
+	[ "$#" -gt 0 ] || return 0
+	printf '%s\n' "$@" | awk '{print ($1 == "" ? 0 : $1)}' | sort -g |
+		awk '{v[NR] = $1} END{ if (NR) printf "%.2f", (NR % 2 ? v[(NR + 1) / 2] : (v[NR / 2] + v[NR / 2 + 1]) / 2) }'
+}
+
+# Keeps the SMALLER of the stored and the offered value under `key`, and
+# treats an empty offer as 0 so a run that printed nothing wins. Contracts 0
+# and 1 are lower bounds, so the worst run is the one to keep.
+min_into() {
+	local -n arr="$1"
+	local key="$2" v="${3:-0}" cur
+	cur="${arr[$key]-}"
+	if [ -z "${cur}" ] || awk -v a="${v}" -v b="${cur}" 'BEGIN{exit !(a+0 < b+0)}'; then
+		arr["${key}"]="${v}"
+	fi
 }
 
 run_build debug
@@ -229,7 +332,7 @@ for label in debug release; do
 	done
 done
 if [ "${work_done}" -eq 1 ]; then
-	ok "all four runs completed ${ITERATIONS} continuations"
+	ok "every run completed ${ITERATIONS} continuations"
 fi
 
 # --- contract 2: the MECHANISM, per run -------------------------------------
@@ -257,20 +360,16 @@ if [ "${work_done}" -eq 0 ] || [ "${resolution_ok}" -eq 0 ]; then
 		"not complete, or contract 0 says the clock cannot resolve it"
 else
 	for label in debug release; do
-		nkey="${label}-native"
-		wkey="${label}-wasm"
-		nw="${wall_of[$nkey]:-0}"
-		ww="${wall_of[$wkey]:-0}"
-		verdict="$(awk -v n="${nw}" -v w="${ww}" -v lim="${MAX_SLOWDOWN}" 'BEGIN{
-			if (n + 0 <= 0) { print "NOWALL 0"; exit }
-			r = (w + 0) / (n + 0);
-			printf "%s %.2f\n", (r <= lim + 0 ? "OK" : "SLOW"), r
+		med="${slowdown_of[$label]:-}"
+		verdict="$(awk -v r="${med}" -v lim="${MAX_SLOWDOWN}" 'BEGIN{
+			if (r == "") { print "NOWALL 0"; exit }
+			printf "%s %.2f\n", (r + 0 <= lim + 0 ? "OK" : "SLOW"), r
 		}')"
 		read -r kind ratio <<<"${verdict}"
 		case "${kind}" in
-		OK) ok "${label}: wasm is ${ratio}x native's wall time (limit ${MAX_SLOWDOWN}x)" ;;
-		SLOW) fail "${label}: wasm is ${ratio}x native's wall time, above ${MAX_SLOWDOWN}x — §5's rejection criterion" ;;
-		*) fail "${label}: native wall time was ${nw} ms — too short to divide by; raise CT_FAKE_TIMER_ITERATIONS" ;;
+		OK) ok "${label}: wasm is ${ratio}x native's CPU time, median of ${PAIRS} pairs (limit ${MAX_SLOWDOWN}x)" ;;
+		SLOW) fail "${label}: wasm is ${ratio}x native's CPU time, above ${MAX_SLOWDOWN}x — §5's rejection criterion" ;;
+		*) fail "${label}: no pair produced a native CPU time to divide by; raise CT_FAKE_TIMER_ITERATIONS" ;;
 		esac
 	done
 fi

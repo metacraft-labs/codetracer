@@ -29,8 +29,10 @@
 ## Electron app's answers.
 
 import std/[json, os, osproc, streams, strtabs, strutils, tempfiles, unittest]
+import ../../../common/assertion_tally
 
 import ../../tui/tests/fixtures/plat55_noir_build
+import ./gpui_child_env
 
 var CHECKS = 0
 template ck(cond: untyped) =
@@ -73,7 +75,7 @@ proc windowPlan(project, ops: string): tuple[plan: JsonNode, trace: string] =
   let args = @["--report-window-plan", "--width=" & $W, "--height=" & $H,
                "--window-ops=" & ops, "--edit", project]
   let p = startProcess("/bin/sh",
-    args = @["-c", "exec \"$0\" \"$@\" 2>" & quoteShell(errFile), bin] & args,
+    args = @["-c", gpuiRunScript("2>" & quoteShell(errFile)), bin] & args,
     workingDir = project, env = env, options = {})
   let output = p.outputStream.readAll()
   let rc = p.waitForExit()
@@ -82,7 +84,7 @@ proc windowPlan(project, ops: string): tuple[plan: JsonNode, trace: string] =
   removeFile(errFile)
   removeDir(state)
   if rc != 0:
-    checkpoint("codetracer-gpui exited " & $rc & ": " & result.trace)
+    checkpoint("codetracer-gpui " & gpuiExitText(rc) & ": " & result.trace)
     raise newException(IOError, "the window plan run failed (" & ops & ")")
   result.plan = parseJson(output)
 
@@ -233,5 +235,5 @@ suite "PLAT-55: the Problems pane in the GPUI window":
     ck kplan.selectedOf() == @["1"]
     removeDir(project)
 
-  test "the assertion count":
+  whenEveryTestRan "the assertion count":
     check CHECKS == ExpectedAssertions

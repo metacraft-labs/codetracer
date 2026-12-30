@@ -47,8 +47,11 @@
 ## and the two zone types into Monaco view zones.
 
 import ./diff_document
+import ./flow_condition_highlight
 import ../../ui/flow_line_styles
 import ../../ui/review_flow_adapter
+import ../../ui/review_flow_selection
+import std/tables
 
 type
   ReviewFlowDecoration* = object
@@ -60,9 +63,16 @@ type
     ## `MonacoLineStyle.inlineClass` into `inlineClassName`), and
     ## `styles/components/flow.styl` styles them as text weight and opacity.
     ## A whole-line background would not look like the debugger's overlay.
+    ##
+    ## When `startColumn > 0` and `endColumn > startColumn`, the decoration is
+    ## scoped to those exact 1-based columns (e.g. per-condition inline
+    ## `.flow-cond-true` / `.flow-cond-false` / `.flow-cond-skipped` spans);
+    ## otherwise it covers the whole line text (`1 .. 100000`).
     modelLine*: int
     sourceLine*: int
     inlineClassName*: string
+    startColumn*: int
+    endColumn*: int
 
   ReviewInvocationZone* = object
     ## The in-editor invocation selector for one function, and where it goes.
@@ -178,6 +188,31 @@ proc reviewFlowDecorations*(doc: DiffDocument; fileIndex: int;
         sourceLine: line.newNumber,
         inlineClassName: flowLineStyleClass(entry.kind)))
       break
+
+proc reviewConditionDecorations*(
+    doc: DiffDocument;
+    fileIndex: int;
+    conditionSpansByLine: Table[int, seq[ConditionHighlightSpan]]):
+    seq[ReviewFlowDecoration] =
+  ## Map per-line condition highlight spans (`ConditionHighlightSpan`) onto
+  ## `doc`'s modified model lines for `fileIndex`.
+  result = @[]
+  if conditionSpansByLine.len == 0:
+    return
+  for i, line in doc.lines:
+    if line.fileIndex != fileIndex:
+      continue
+    if line.kind notin {dlkAdded, dlkContext}:
+      continue
+    if line.newNumber <= 0 or not conditionSpansByLine.hasKey(line.newNumber):
+      continue
+    for span in conditionSpansByLine[line.newNumber]:
+      result.add(ReviewFlowDecoration(
+        modelLine: i + 1,
+        sourceLine: line.newNumber,
+        inlineClassName: conditionHighlightClass(span.kind),
+        startColumn: span.startCol,
+        endColumn: span.endCol))
 
 proc functionSpanInDocument(doc: DiffDocument; fileIndex, startLine,
                             endLine: int): int =
@@ -552,6 +587,29 @@ func reviewChipsThatFit*(chips: openArray[ReviewValueChip];
     used += width
     result += 1
 
+const MonacoScrollBeyondLastColumn* = 5
+  ## Monaco's own `scrollBeyondLastColumn`: how many characters the
+  ## horizontal scroll goes past the longest line
+  ## (https://microsoft.github.io/monaco-editor/typedoc/interfaces/editor.IEditorOptions.html#scrollBeyondLastColumn).
+
+func reviewValueBandScrollColumns*(bandRightPx, maxLineWidthPx,
+                                   charWidthPx: float): int =
+  ## The `scrollBeyondLastColumn` a review diff needs so that its horizontal
+  ## scroll reaches the right end of the value band, in characters.
+  ##
+  ## The values always sit beside the code and the pane scrolls to them when
+  ## they start past its edge (Nikolay, 2026-12-14), but Monaco scrolls only as
+  ## far as its longest line plus this many characters: the band, a content
+  ## widget, adds nothing to that width. Counted from the longest ANNOTATED
+  ## line, which the band is placed after, so a longer line elsewhere in the
+  ## file can only add room, never take it away. One character more than the
+  ## band needs, so its last chip does not sit on the edge; never less than
+  ## Monaco's own default.
+  if charWidthPx <= 0.0 or bandRightPx <= maxLineWidthPx:
+    return MonacoScrollBeyondLastColumn
+  let needed = int((bandRightPx - maxLineWidthPx) / charWidthPx + 0.999) + 1
+  max(MonacoScrollBeyondLastColumn, needed)
+
 func reviewColumnWidthChars*(annotation: ReviewValueAnnotation): int =
   ## How wide one column of this line's band is, in characters.
   ##
@@ -758,3 +816,98 @@ proc nextIteration*(zone: ReviewLoopZone; delta: int): int =
     result = 0
   if result > zone.total - 1:
     result = zone.total - 1
+
+# ---------------------------------------------------------------------------
+# What the review recorded, per displayed invocation
+# ---------------------------------------------------------------------------
+
+proc reviewInvocationZonesOf*[F](file: F; fileIndex: int; doc: DiffDocument):
+    seq[ReviewInvocationZone] =
+  ## The invocation selector of every function `doc` shows of `file` (the
+  ## review's `fileIndex`-th file), each on the call the reader chose
+  ## (`review_flow_selection.reviewInvocationOrdinal`).
+  if file.isNil:
+    return @[]
+  let path =
+    when typeof(file.path) is cstring:
+      (if file.path.isNil: "" else: $file.path)
+    else:
+      file.path
+  var ordinals: seq[(string, int)] = @[]
+  let functions = reviewFunctionInvocations(file)
+  for fn in functions:
+    ordinals.add((fn.functionKey, reviewInvocationOrdinal(path, fn.functionKey)))
+  reviewInvocationZones(doc, fileIndex, functions, ordinals)
+
+proc reviewLoopIterationsOf*(plan: ReviewFlowPlan): seq[(int, int)] =
+  ## The reader's chosen pass through every loop of `plan`, as
+  ## `review_flow_overlay` wants it.
+  ##
+  ## Read for every loop the plan carries rather than only the ones with a
+  ## control, so a loop that ran once (no control) still resolves to iteration
+  ## 0 by the same path as one that ran six times.
+  result = @[]
+  for loopIndex in 1 ..< plan.loops.len:
+    result.add((loopIndex,
+                reviewLoopIteration(plan.path, plan.functionKey, loopIndex)))
+
+proc reviewDisplayedPlansOf*[F](file: F; fileIndex: int; doc: DiffDocument):
+    seq[ReviewFlowPlan] =
+  ## The invocation each on-screen function is currently showing.
+  ##
+  ## One invocation *per function*, chosen by the invocation zones, so the
+  ## annotations a reader sees always describe the calls the controls above them
+  ## name.
+  result = @[]
+  if file.isNil:
+    return
+  for zone in reviewInvocationZonesOf(file, fileIndex, doc):
+    if zone.invocationIndex == NoInvocation:
+      continue
+    let plan = reviewFlowPlan(file, zone.invocationIndex)
+    if plan.found:
+      result.add(plan)
+
+proc reviewFlowDecorationsOf*[F, U, V](file: F; fileIndex: int;
+                                     doc: DiffDocument; updateType: typedesc[U];
+                                     view: V): seq[ReviewFlowDecoration] =
+  ## Every displayed invocation's per-line flow, mapped onto this document.
+  ## `updateType` is the `FlowUpdate` of the caller's type world and `view`
+  ## its `ViewSource` (the application's and the native one differ only in
+  ## their string type).
+  result = @[]
+  if fileIndex < 0:
+    return
+  for plan in reviewDisplayedPlansOf(file, fileIndex, doc):
+    var update = U()
+    # The overload that takes the file: it fills the structured values the
+    # materialized collector now writes (UD-3) on top of everything the plan
+    # decides, so a review's `FlowStep.beforeValues` hold the recorder's own
+    # `Value`s wherever the dataset has them.
+    fillFlowUpdate(file, plan, update, view)
+    result.add(reviewFlowDecorations(
+      doc, fileIndex,
+      flowStyledLines(update.viewUpdates[view], update.finished)))
+
+proc reviewValueAnnotationsOf*[F](file: F; fileIndex: int; doc: DiffDocument;
+                                  maxColumns: int = 1):
+    seq[ReviewValueAnnotation] =
+  ## Every displayed invocation's inline values (§4.4), mapped onto this
+  ## document — the values the *selected* call recorded, and (UD-3) a column
+  ## per recorded pass through any loop containing the line, starting at the
+  ## pass the loop control names.
+  result = @[]
+  if fileIndex < 0:
+    return
+  for plan in reviewDisplayedPlansOf(file, fileIndex, doc):
+    result.add(reviewValueAnnotations(
+      doc, fileIndex, plan, reviewLoopIterationsOf(plan), maxColumns))
+
+proc reviewLoopZonesOf*[F](file: F; fileIndex: int; doc: DiffDocument):
+    seq[ReviewLoopZone] =
+  result = @[]
+  if fileIndex < 0:
+    return
+  for plan in reviewDisplayedPlansOf(file, fileIndex, doc):
+    result.add(reviewLoopZones(
+      doc, fileIndex, plan, reviewLoopIterationsOf(plan)))

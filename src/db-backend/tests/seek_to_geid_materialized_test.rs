@@ -43,7 +43,8 @@ fn build_handler(ct: &Path) -> Handler {
     );
     let reader: Arc<dyn TraceReader> =
         Arc::new(CTFSTraceReader::open(ct).unwrap_or_else(|e| panic!("CTFS open failed for {}: {e}", ct.display())));
-    let mut handler = Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
+    let mut handler =
+        Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
     handler.set_trace_folder(ct);
     handler.load_source_views(ct);
     handler.load_bundled_sources(ct);

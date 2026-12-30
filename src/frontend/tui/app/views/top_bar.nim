@@ -5,8 +5,10 @@
 ##
 ## app/views/top_bar.nim — PLAT-48 deliverables 1–5, the terminal's
 ## rendering. THE DESKTOP'S TOP BAR IN ONE ROW: the program menu, the
-## debugger controls, the omnibar and the session tabs, then the header's own
-## trace and tick fields and the status badge.
+## debugger controls, the omnibar and the session tabs — and nothing else.
+## The row once ended in a session header (`[ct] | trace: … | tick: …
+## [PAUSED]`) that no other front-end has; the user removed it on
+## 2026-11-29 (`views/header`'s note says where its facts went).
 ##
 ## ## Logical state in, cells out
 ##
@@ -22,19 +24,15 @@
 ## `topBarLayout` hands out the row in this order (each part takes what it
 ## needs if it still fits):
 ##
-##   1. the status badge, right-aligned — it is what says the program's
-##      state, and it was the header's last field to go before PLAT-48;
-##   2. the menu's ONE root button `≡`, and the omnibar as one `⌕` button
+##   1. the menu's ONE root button `≡`, and the omnibar as one `⌕` button
 ##      (the omnibar collapses to an icon, deliverable 5) — or, while it is
 ##      OPEN, as a field wide enough to type in;
-##   3. the header's trace and tick, at its narrowest detail;
-##   4. the debugger controls: every control that fits, dropping from the
+##   2. the debugger controls: every control that fits, dropping from the
 ##      end of `transport_icons.TextPriority` first (text mode keeps exactly
 ##      a priority prefix; the icon modes use the same rule when even glyphs
 ##      do not fit);
-##   5. the omnibar's field, replacing `⌕`;
-##   6. the session tabs, scrolled so the active tab shows;
-##   7. the header's fuller detail.
+##   3. the omnibar's field, replacing `⌕`;
+##   4. the session tabs, scrolled so the active tab shows.
 ##
 ## ## The menu is the desktop's: one root button, cascading submenus
 ##
@@ -48,10 +46,9 @@
 ## ## Shaped by colour, not glyphs (PLAT-47's rule)
 ##
 ## No brackets around the active tab or the open menu, no rules through the
-## row: a part is a run of cells on its role's surface. The one exception is
-## the status badge, which has always been `[PAUSED]` and is not a tab.
+## row: a part is a run of cells on its role's surface.
 
-import std/[strutils, unicode]
+import std/[options, strutils, unicode]
 
 import isonim_tui
 
@@ -60,34 +57,101 @@ import headless_app/session_tabs
 
 import ../layout/cells
 import ../layout/project
+import ../theme/roles
 import ./header
 import ./styled_row
+from ./pie_glyph import pieText
+import ../../../../common/view_vocabulary/sessions_bar_fit
+export sessions_bar_fit
+from ../../../styles/agent_harbor_palette import ahPalette, pieInks
 
 export session_tabs
 
 type
   TopBarPart* = enum
     tpMenuButton = "menu"
+    tpHistoryBack = "history-back"
+      ## Desktop parity: navigation history back (`#history-back-image`).
+    tpHistoryForward = "history-forward"
+      ## Desktop parity: navigation history forward (`#history-forward-image`).
     tpControl = "control"
+    tpResetOperation = "reset-operation"
+      ## Desktop parity: reset current operation (`#reset-operation-image`).
+    tpRunTests = "run-tests"
+      ## Desktop parity: record and replay tests (`#run-tests-image`).
     tpStop = "stop"
       ## M76: the toolbar's Stop, at its tail (`StopControl`).
+    tpEditCommand = "edit-command"
+      ## Edit mode's toolbar: the project's Build and Run, in place of the
+      ## debugger controls (`TopBarModel.editSurface`).
     tpOmnibar = "omnibar"
     tpTab = "tab"
     tpTabMore = "tab-more"
     tpTabAdd = "tab-add"
       ## PLAT-49 part B: the strip's "+" (`NewSessionTabGlyph`).
-    tpHeader = "header"
-    tpBadge = "badge"
+    tpAgentHarbor = "agent-harbor"
+      ## CTF-M3: `[N Agent Harbor sessions]`, which opens the session list.
+    tpInboxBell = "inbox-bell"
+      ## CTF-M7 4b: the inbox group's bell and the inbox's count; it opens
+      ## the inbox popover.
+    tpInboxPrev = "inbox-prev"
+      ## Previous (`inbox.previous`, the window's `Alt+[`).
+    tpInboxNext = "inbox-next"
+      ## Next (`inbox.next`, the window's `Alt+]`).
+    tpInboxAuto = "inbox-auto"
+      ## The mark shown while auto-switch is on.
+
+  TopBarInboxGroup* = object
+    ## CTF-M7 4b: the inbox group as the terminal's top bar draws it (CTF-P1d
+    ## step 8, D32), read from the inbox viewmodel through
+    ## `agent_harbor_sessions_bar_words.inboxGroupStateOf` by the host.
+    shown*: bool
+      ## An Agent Harbor source is followed; false draws no group.
+    bell*: string
+      ## The bell's glyph for this terminal's tier (`BellGlyph`, `!` on the
+      ## basic and ASCII tiers).
+    badge*: string
+      ## The inbox's count, "" when nothing waits (the bell stays, muted).
+    prevEnabled*, nextEnabled*: bool
+    autoOn*: bool
+    bellTitle*, prevTitle*, nextTitle*: string
+      ## The tooltips (D32, D35): the bell's names how much waits, where the
+      ## reader is (`2 of 5`) and the keys; Previous's and Next's name their
+      ## key, or say the terminal cannot send it.
 
   TopBarSegment* = object
     part*: TopBarPart
+    row*: int
+      ## CTF-M3 4e: the screen row it is on: the bar's (`barRow`), or one of
+      ## the rows of session tabs above it.
     col*, width*: int
     index*: int
       ## The `TransportControls` index for a control; the tab's index for a
       ## tab (`tpTabMore`: -1 = scroll left, +1 = scroll right).
 
+  EditCommandView* = object
+    ## One of Edit mode's toolbar buttons, as the shared Edit-mode toolbar
+    ## model (`edit_mode_toolbar.editModeToolbar`) composed it: the desktop's
+    ## `build-image` / `run-image`.
+    id*: string
+    label*: string
+    enabled*: bool
+    title*: string
+      ## What it does or why it is off (`buttonTitle`'s rule): its tooltip,
+      ## and what a press on a disabled one says.
+    commandLine*: string
+      ## What Build runs, in the project folder ("" when nothing is known).
+
   TopBarModel* = object
     ## Everything the row shows, as values and the shared ViewModels.
+    editSurface*: bool
+      ## EDIT MODE'S TOOLBAR. As on the desktop (Edit-Mode-Toolbar.md §7.3,
+      ## `topbarSurface`), the bar carries the project's commands —
+      ## `editCommands` — and none of the debugger controls or Stop: there
+      ## is no replay session for them to control.
+    editCommands*: seq[EditCommandView]
+      ## The Edit-mode buttons shown (`visibleButtons`), in order. Empty on a
+      ## project nothing recognises: then the bar has no buttons at all.
     menu*: MenuVM
     omnibar*: OmnibarVM
     icons*: IconsMode
@@ -101,12 +165,27 @@ type
     controlsEnabled*: seq[bool]
       ## Per `TransportControls`, from the ViewModel's `transportAvailable`.
       ## Empty means "no session": every control is drawn disabled.
+    hideControls*: bool
+      ## When true the transport controls and Stop are omitted from the layout
+      ## entirely — used while the Welcome screen is shown so the bar does not
+      ## carry controls that belong to a previously opened trace (issue #833).
     hoveredControl*: int
       ## The control under the pointer (or keyboard-focused), -1 for none.
     stopEnabled*: bool
       ## M76: a debugging session is open, so the Stop control can end it.
     hoveredStop*: bool
       ## M76: the pointer is on Stop; `hoverTooltip` is its tooltip.
+    historyBackEnabled*: bool
+      ## Desktop parity: jump-history back button availability.
+    historyForwardEnabled*: bool
+      ## Desktop parity: jump-history forward button availability.
+    resetOperationEnabled*: bool
+      ## Desktop parity: reset-operation button availability.
+    runTestsEnabled*: bool
+      ## Desktop parity: run-tests button availability.
+    hoveredExtra*: TopBarHitKind
+      ## Desktop parity: hovered extra toolbar button (`thHistoryBack`,
+      ## `thHistoryForward`, `thResetOperation`, `thRunTests`), or `thNone`.
     hoverTooltip*: string
       ## PLAT-49: its tooltip (`debug_controls_vm.transportTooltip`), drawn
       ## as a one-row label under it (`paintControlTooltip`).
@@ -121,13 +200,34 @@ type
       ## The pointer is on the "+": its tooltip (`NewSessionTabTitle`).
     tabs*: seq[SessionTabView]
     tabScroll*: int
-    header*: HeaderModel
+    stripOverflow*: SessionsBarOverflow
+      ## CTF-M3 4e: `sessionsBarOverflow` (ACI-AREQ6): the tabs that do not
+      ## fit the bar's line wrap onto rows above it (`rows`, the default) or
+      ## go behind the `+N` chip (`popup`).
+    agentHarborItem*: string
+      ## CTF-M3: the Agent Harbor item's text, drawn after the strip's "+";
+      ## "" draws nothing.
+    agentHarborItemShort*: string
+      ## Its short form, drawn when the full text has no room; the item is
+      ## the way to the session list, so it gives up words, not its place.
+    inboxGroup*: TopBarInboxGroup
+      ## CTF-M7 4b: the inbox group, right-aligned at the end of the strip's
+      ## area; its width is taken before the tabs are fitted, so it is drawn
+      ## whole or not at all.
+    hoveredInbox*: int
+      ## The group's part under the pointer: 0 none, 1 the bell, 2 Previous,
+      ## 3 Next; its tooltip is drawn under it.
     caretDrawn*: bool
       ## PLAT-49: the terminal is not known to honour DECSCUSR
       ## (`isonim_tui.caretSupportFor`), so the open omnibar's caret is
       ## DRAWN into its cell (`isonim_tui.drawCaret`'s rule: reverse for the
       ## overwrite block, underline for the insert bar) instead of being the
       ## terminal's own cursor.
+    mode*: DesignMode
+      ## The design-system mode the screen's roles resolve in
+      ## (`TerminalCapabilities.mode`, set by the shell). A session tab's
+      ## progress pie resolves its ink against its tab's ground in this mode
+      ## (`sessionTabPieInk`), so the ink and the ground are one theme's.
 
   TopBarLayout* = object
     width*: int
@@ -136,6 +236,21 @@ type
     effectiveIcons*: IconsMode
     shownControls*: seq[int]
     tabFirst*: int
+    barRow*: int
+      ## CTF-M3 4e (ACI-AREQ6, ACI-AREQ9): how many rows of session tabs are
+      ## above the bar (at most two), so the bar's own row; 0 when every tab
+      ## is on the bar's line.
+    hiddenTabs*: seq[int]
+      ## The tabs behind the `+N` chip (`tpTabMore`, the fit's `popup`), in
+      ## order; the `+N` menu lists them (`session_tabs.overflowMenuOf`).
+    menuFromActive*: bool
+      ## The chip gave way to the active tab (the fit's `popupFromActive`,
+      ## rule 6): a press on the active tab opens the `+N` menu.
+    activeTab*: int
+      ## The active tab's index among the strip's tabs; -1 for none drawn.
+    agentHarborText*: string
+      ## CTF-M3: the Agent Harbor item's text this layout draws (its full or
+      ## short form), "" when it has none.
 
   DropdownRow* = object
     ## One row of a dropdown: an item (its index in the level's folder), or a
@@ -147,10 +262,16 @@ type
     area*: CellArea
     level*: MenuLevelView
     rows*: seq[DropdownRow]
+    checks*: seq[int]
+      ## Per item of `level`: -1 for an ordinary item, 0 / 1 for a toggle
+      ## item (`menu_vm.toggleItem`, View > Word Wrap) unticked / ticked.
+      ## A level with a toggle draws a check column before every label.
 
   TopBarHitKind* = enum
-    thNone, thMenuButton, thControl, thOmnibar, thTab, thTabMore, thTabClose,
-    thTabAdd, thStop
+    thNone, thMenuButton, thHistoryBack, thHistoryForward, thControl,
+    thResetOperation, thRunTests, thOmnibar, thTab, thTabMore, thTabClose,
+    thTabAdd, thStop, thEditCommand, thAgentHarbor, thInboxBell, thInboxPrev,
+    thInboxNext
 
   TopBarHit* = object
     kind*: TopBarHitKind
@@ -160,6 +281,9 @@ const
   MenuButtonGlyph* = canonical(grMenuButton)
   OmnibarGlyph = canonical(grOmnibar)
   FolderMarker = canonical(grOverflowRight)
+  AutoSwitchMarkText* = "auto"
+    ## The inbox group's auto-switch mark: the words module's
+    ## `AutoSwitchIndicatorText`, which a test holds equal.
   OmnibarOpenMinCells* = 16
   OmnibarFieldMinCells* = 14
   OmnibarResultRows* = 10
@@ -215,34 +339,69 @@ const
 const
   NewSessionTabCells* = 3
     ## The "+" with a cell each side.
-  SessionTabGapCells* = 1
+  StripMarginCells* = 1
+    ## CTF-M3 4e (ACI-AREQ10): the cell always kept clear between the
+    ## omnibox and the right-aligned session strip.
+  TabMoreChipCells* = 4
+    ## The `+N` chip ending the last row when the tabs pass the rows' cap.
+  MinCutTabCells* = 12
+    ## CTF-M3: the narrowest a cut tab is drawn (a few cells of its label and
+    ## its close control).
+  SessionTabGapCells* = CaptionStripCells.gap
     ## PLAT-49 part B (finding 7): one cell of the bar between two session
     ## tabs, so each is a separate item on its own ground (the desktop's
-    ## `.session-tab` `margin-right 0.25em`).
+    ## `.session-tab` `margin-right CONTROL_GAP`), the caption strip's gap in
+    ## cells (`sessions_bar_fit.CaptionStripCells`).
 
 func agentGlyph*(a: SessionTabAgent; glyphs = DefaultGlyphs): string =
-  ## The agent indicator a tab draws before its label (DeepReview
-  ## Agentic-Coding-Integration.md §3.3's icon per state): working ⟳,
-  ## completed ✓, failed ✗, cancelled ■; nothing without an agent.
-  if not a.present: ""
-  else:
-    case a.lifecycle
-    of aslConnecting, aslRunning: glyphs.glyph(grStatusRunning)
-    of aslCompleted: glyphs.glyph(grStatusOk)
-    of aslError: glyphs.glyph(grStatusError)
-    of aslCancelled, aslDisconnected: glyphs.glyph(grStatusStopped)
+  ## The agent indicator a tab draws before its label: its progress pie
+  ## (`session_tabs.pieOf`, drawn by the terminal's pie rule
+  ## `pie_glyph.pieText`), the agent's state by its ink and its milestones by
+  ## the glyph's wedge: one cell in every glyph tier. In the screen-reader
+  ## mode (`glyphs.quiet`) it is the pie's words instead, several cells.
+  ## Nothing without an agent.
+  let pie = pieOf(a)
+  if pie.isNone: "" else: pieText(pie.get, glyphs)
+
+func sessionTabRole*(active: bool): SemanticRole =
+  ## The role a session tab's cells are drawn on: the active tab the
+  ## strips' selected tab (`srTabActive`), every other one a subtle step
+  ## off the bar (`srSessionTab`).
+  if active: srTabActive else: srSessionTab
+
+func sessionTabGround*(active: bool; mode: DesignMode): string =
+  ## The colour of a session tab's ground (`#rrggbb`) in `mode`: its role's
+  ## background token (`sessionTabRole`).
+  tokenHex(spec(sessionTabRole(active)).bg, mode)
+
+proc sessionTabPieInk*(t: SessionTabView; mode: DesignMode): string =
+  ## The ink of a session tab's pie glyph: its role's ink for the tab's own
+  ## ground in `mode` (`agent_harbor_palette.pieInks`: 3.3:1 on it, the
+  ## roles 20 CIEDE2000 apart), the inks every Agent Harbor pie takes on its
+  ## ground. "" for a tab with no agent, which draws no pie. It inks the
+  ## glyph only: the pie's words in the screen-reader mode are text, and
+  ## keep the tab's text ink (`paintTopBar`).
+  let pie = pieOf(t.agent)
+  if pie.isNone: ""
+  else: ahPalette(mode).pieInks(pie.get.role,
+                                sessionTabGround(t.active, mode)).wedge
 
 func tabText*(t: SessionTabView; glyphs = DefaultGlyphs): string =
-  ## A session tab's cells: ` [agent ]label [× ]`. Every glyph in it is one
-  ## cell in every column of the glyph table, so its width is the same on
-  ## every profile.
+  ## A session tab's cells: ` [pie ]label [× ]`. The pie is one cell in every
+  ## glyph tier, so its width is the same on every profile that draws
+  ## glyphs; in the screen-reader mode it is the pie's words (`agentGlyph`),
+  ## and the tab is that much wider. The label is the title
+  ## (`SessionTabView.label`), its agent's milestones in the tooltip.
   let glyph = agentGlyph(t.agent, glyphs)
   result = " " & (if glyph.len > 0: glyph & " " else: "") &
            (if t.label.len > 0: t.label else: t.title) & " "
   if t.closable:
     result.add glyphs.glyph(grTabClose) & " "
 
-proc tabCells*(t: SessionTabView): int = textCells(tabText(t))
+proc tabCells*(t: SessionTabView; glyphs = DefaultGlyphs): int =
+  ## A session tab's width in cells, in the glyph profile it is drawn in: in
+  ## the screen-reader mode the agent's pie is its words, several cells.
+  textCells(tabText(t, glyphs))
 
 proc effectiveIconsOf*(m: TopBarModel): IconsMode =
   ## The icons the bar actually draws. PLAT-71 (Terminal-Adaptation §6.1):
@@ -267,14 +426,45 @@ proc controlCells*(mode: IconsMode; i: int): int =
   of imText: textButtonCells(TransportControls[i])
   else: textCells(TransportControls[i].glyphFor(mode)) + 2
 
-proc stopCells*(mode: IconsMode): int =
-  ## The Stop control's cells, its padding included. `graphics` draws its
-  ## square as text: the desktop's Stop is an image (`stop_16_dark.svg`),
-  ## not one of the marks this terminal rasterises (`debug_control_marks`).
+const
+  HistoryBackControl* = TransportControl(
+    id: "history-back", label: "History back", clientAction: "historyBack",
+    nerd: "\u{EA9B}", unicode: "‹", text: "Back")
+  HistoryForwardControl* = TransportControl(
+    id: "history-forward", label: "History forward",
+    clientAction: "historyForward",
+    nerd: "\u{EA9C}", unicode: "›", text: "Fwd")
+  ResetOperationControl* = TransportControl(
+    id: "reset-operation", label: "Reset operation",
+    clientAction: "resetOperation",
+    nerd: "\u{EB37}", unicode: "↺", text: "Reset")
+  RunTestsControl* = TransportControl(
+    id: "run-tests", label: "Record and replay tests in a new window",
+    clientAction: "runTests",
+    nerd: "\u{EBE5}", unicode: "⎇", text: "Tests")
+
+proc extraControlOf*(part: TopBarPart): TransportControl =
+  case part
+  of tpHistoryBack: HistoryBackControl
+  of tpHistoryForward: HistoryForwardControl
+  of tpResetOperation: ResetOperationControl
+  of tpRunTests: RunTestsControl
+  of tpStop: StopControl
+  else: StopControl
+
+proc extraControlCells*(mode: IconsMode; part: TopBarPart): int =
+  ## One Desktop-parity extra toolbar control's cells, padding included.
+  let c = extraControlOf(part)
   case mode
-  of imText: textButtonCells(StopControl)
-  of imNerd: textCells(StopControl.nerd) + 2
-  else: textCells(StopControl.unicode) + 2
+  of imGraphics: GraphicsControlCells + 1
+  of imText: textButtonCells(c)
+  of imNerd: textCells(c.nerd) + 2
+  else: textCells(c.unicode) + 2
+
+proc stopCells*(mode: IconsMode): int =
+  ## The Stop control's cells, its padding included. In `graphics` mode Stop
+  ## is rasterised from `build_stop.svg` just like the other Desktop marks.
+  extraControlCells(mode, tpStop)
 
 proc controlsSubset*(mode: IconsMode; budget: int): seq[int] =
   ## The controls that fit `budget` cells: every one when they all do, else
@@ -301,6 +491,33 @@ proc controlsSubset*(mode: IconsMode; budget: int): seq[int] =
     if i in chosen:
       result.add i
 
+const
+  EditCommandGlyphs* = [
+    # (id, nerd, unicode): the desktop's marks (`edit_toolbar_marks` — a
+    # hammer, a play triangle) as one-cell glyphs; text mode writes the label.
+    ("build-image", "\u{EB6D}", "⚒"),
+    ("run-image", "\u{EB2C}", "⏵")]
+
+func editCommandGlyph*(c: EditCommandView; mode: IconsMode): string =
+  ## The button's face in `mode`: its glyph, or (text mode, or an id with no
+  ## glyph) its label. Graphics mode draws the glyph: the desktop's marks are
+  ## not among the pictures this terminal rasterises.
+  if mode != imText:
+    for (id, nerd, unicode) in EditCommandGlyphs:
+      if id == c.id:
+        return if mode == imNerd: nerd else: unicode
+  c.label
+
+proc editCommandCells*(mode: IconsMode; c: EditCommandView): int =
+  ## One Edit-mode button's cells, its padding included.
+  textCells(editCommandGlyph(c, mode)) + 2
+
+proc editCommandsWidth(mode: IconsMode; cmds: seq[EditCommandView]): int =
+  for k, c in cmds:
+    result += editCommandCells(mode, c)
+    if k > 0:
+      inc result
+
 proc controlsWidth(mode: IconsMode; shown: seq[int]): int =
   for k, i in shown:
     result += controlCells(mode, i)
@@ -318,19 +535,93 @@ func omnibarDesktopCells*(width: int): int =
   clamp(int(float(width) * OmnibarDesktopShare + 0.5),
         OmnibarDesktopFloorCells, OmnibarDesktopCeilingCells)
 
-proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
+proc inboxGroupCells*(ig: TopBarInboxGroup): int =
+  ## The cells the inbox group takes on a row: the bell with its count, a
+  ## gap, Previous, a gap, Next, and while auto-switch is on a gap and the
+  ## `auto` mark; 0 when the group is not shown. The top bar holds this
+  ## much before any tab is fitted, and a story frame's fit reserves it the
+  ## same way (`sessions_bar_fit`'s `groupWidth`).
+  if not ig.shown: return 0
+  let bellW = textCells(ig.bell & ig.badge)
+  let autoW = if ig.autoOn: textCells(AutoSwitchMarkText) else: 0
+  bellW + 1 + 1 + 1 + 1 + (if autoW > 0: autoW + 1 else: 0)
+
+proc inboxGroupSegments*(ig: TopBarInboxGroup; col: int): seq[TopBarSegment] =
+  ## Where each part of the inbox group goes when the group starts at
+  ## `col`: the bell, Previous, Next, and the `auto` mark while auto-switch
+  ## is on, each one cell apart. Empty when the group is not shown.
+  if not ig.shown: return
+  var at = col
+  let bellW = textCells(ig.bell & ig.badge)
+  result.add TopBarSegment(part: tpInboxBell, col: at, width: bellW)
+  at += bellW + 1
+  result.add TopBarSegment(part: tpInboxPrev, col: at, width: 1)
+  at += 2
+  result.add TopBarSegment(part: tpInboxNext, col: at, width: 1)
+  at += 2
+  if ig.autoOn:
+    result.add TopBarSegment(part: tpInboxAuto, col: at,
+                             width: textCells(AutoSwitchMarkText))
+
+type
+  InboxGroupColours* = object
+    ## The roles the inbox group is painted in: the ground its parts sit on
+    ## and each part's ink. A frame that places the group on another row (the
+    ## status line, a story frame) hands its own; the top bar's are
+    ## `TopBarInboxColours`.
+    surface*: SemanticRole   ## the parts' ground
+    waiting*: SemanticRole   ## the bell with a count
+    quiet*: SemanticRole     ## the bell with nothing waiting; a step with nowhere to go
+    enabled*: SemanticRole   ## a step that can step
+    mark*: SemanticRole      ## the `auto` mark
+
+const TopBarInboxColours* = InboxGroupColours(surface: srSurfaceTopBar,
+  waiting: srChromeInfo, quiet: srChromeMuted, enabled: srChromeText,
+  mark: srChromeInfo)
+  ## The top bar's colours for its group.
+
+proc paintInboxPart(g: var StyledGrid; row: int; s: TopBarSegment;
+                    ig: TopBarInboxGroup; colours = TopBarInboxColours) =
+  ## One part of the inbox group, in `colours`.
+  case s.part
+  of tpInboxBell:
+    # The bell muted, with no count, when nothing waits (D32, default 1).
+    g.paint(row, s.col, fitCells(ig.bell & ig.badge, s.width),
+            CellStyle(role: (if ig.badge.len > 0: colours.waiting else: colours.quiet),
+                      surface: colours.surface))
+  of tpInboxPrev, tpInboxNext:
+    let enabled = if s.part == tpInboxPrev: ig.prevEnabled else: ig.nextEnabled
+    g.paint(row, s.col, (if s.part == tpInboxPrev: g.glyphText(grOverflowLeft)
+                         else: g.glyphText(grOverflowRight)),
+            CellStyle(role: (if enabled: colours.enabled else: colours.quiet),
+                      surface: colours.surface))
+  of tpInboxAuto:
+    g.paint(row, s.col, fitCells(AutoSwitchMarkText, s.width),
+            CellStyle(role: colours.mark, surface: colours.surface))
+  else: discard
+
+proc drawInboxGroup*(g: var StyledGrid; row, col: int;
+                     ig: TopBarInboxGroup;
+                     colours = TopBarInboxColours): int =
+  ## Paints the inbox group at (`row`, `col`), exactly as the top bar draws
+  ## it, and answers the cells it took (`inboxGroupCells`). Only the parts
+  ## are painted: the row's ground is the frame's, as the shell fills the
+  ## top bar's. `colours` are the top bar's unless the frame hands its own
+  ## row's. A story frame places the group with this; the top bar uses the
+  ## same painter for its own segments.
+  for s in inboxGroupSegments(ig, col):
+    g.paintInboxPart(row, s, ig, colours)
+  inboxGroupCells(ig)
+
+proc topBarLayout*(m: TopBarModel; width: int;
+                   screenRows = SessionsBarRowsMinScreenRows): TopBarLayout =
   ## Which cells each part of the row gets. See the module header for the
   ## priority order.
   result = TopBarLayout(width: width, effectiveIcons: m.effectiveIconsOf,
-                        tabFirst: 0)
+                        tabFirst: 0, activeTab: -1)
   if width <= 0:
     return
-  let badge = "[" & $m.header.status & "]"
-  let badgeW = textCells(badge)
-  if badgeW >= width:
-    result.segments.add TopBarSegment(part: tpBadge, col: 0, width: width)
-    return
-  let avail = width - badgeW - 1
+  let avail = width
   var used = 0
   proc take(n: int): bool =
     if used + n <= avail:
@@ -339,7 +630,7 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
     else: false
 
   let omnibarOpen = not m.omnibar.isNil and m.omnibar.isOpen
-  # 2. The menu's root button and the omnibar's button (or its open field).
+  # 1. The menu's root button and the omnibar's button (or its open field).
   let menuW = if take(3): 3 else: 0
   var omniW = 0
   if omnibarOpen:
@@ -352,30 +643,72 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
     result.omnibarField = omniW > 0
   elif take(4):
     omniW = 3
-  # 3. The header at its narrowest detail, leaving room for three controls.
-  let firstThree = controlsWidth(result.effectiveIcons,
-                                 controlsSubset(result.effectiveIcons, 1000)[0 ..< 3])
-  var headerText = headerFields(m.header, hdTickOnly).join(" | ")
-  var headerBudget = avail - used - firstThree - 2
-  var headerW = 0
-  if headerBudget >= 10:
-    headerW = min(textCells(headerText), headerBudget)
-    discard take(headerW + 1)
-  # 4. The controls.
+  # 1b. CTF-M7 4b: the inbox group, whole or not at all, before the controls
+  # and the tabs take the row (D32: the tabs give way first).
+  let ig = m.inboxGroup
+  var groupW = 0
+  if ig.shown:
+    let want = inboxGroupCells(ig)
+    if take(want + 1): groupW = want
+  # 2. The controls — in Edit mode, its buttons instead, each whole or not
+  # at all, in order. Outside Edit mode, omitted while the Welcome screen
+  # is shown (issue #833).
   let controlBudget = avail - used - 1
-  result.shownControls = controlsSubset(result.effectiveIcons,
-                                        max(0, controlBudget))
+  var editShown: seq[int] = @[]
+  var editW = 0
+  if m.editSurface:
+    for i, c in m.editCommands:
+      let w = editCommandCells(result.effectiveIcons, c) +
+              (if editShown.len > 0: 1 else: 0)
+      if editW + w > controlBudget:
+        break
+      editW += w
+      editShown.add i
+    if editW > 0:
+      discard take(editW + 1)
+  elif not m.hideControls:
+    result.shownControls = controlsSubset(result.effectiveIcons,
+                                          max(0, controlBudget))
   let controlsW = controlsWidth(result.effectiveIcons, result.shownControls)
   if controlsW > 0:
     discard take(controlsW + 1)
-  # 4b. M76: Stop, at the toolbar's tail, with the room the transports
+  # 2b. M76: Stop, at the toolbar's tail, with the room the transports
   # left — never in place of one of them, so the priority subset above is
   # exactly what it was; on a row too narrow for it, Stop stays the menu's
   # and the chord's.
   var stopW = 0
-  if controlsW > 0 and take(stopCells(result.effectiveIcons) + 1):
+  if not m.hideControls and controlsW > 0 and
+     take(stopCells(result.effectiveIcons) + 1):
     stopW = stopCells(result.effectiveIcons)
-  # 5. The omnibar field.
+  # 2c. Desktop-parity extra debugger toolbar buttons (matching
+  # `isonim_debug_controls_view.nim`):
+  #   [history-back] [history-forward] ... [reset-operation] [run-tests] [stop]
+  # Added only when all 9 transport controls already fit and room remains
+  # (preserving narrow-row priority subset and keeping room for omnibar field).
+  var histBackW, histFwdW, resetOpW, runTestsW = 0
+  if not m.hideControls and not m.editSurface and
+     result.shownControls.len == TransportControls.len:
+    let extraReserve =
+      if not omnibarOpen and omniW > 0: max(0, OmnibarFieldMinCells - omniW)
+      else: 0
+    proc takeDesktopExtra(n: int): bool =
+      if used + n + extraReserve <= avail:
+        used += n
+        true
+      else: false
+    let hbW = extraControlCells(result.effectiveIcons, tpHistoryBack)
+    let hfW = extraControlCells(result.effectiveIcons, tpHistoryForward)
+    if takeDesktopExtra(hbW + hfW + 1):
+      histBackW = hbW
+      histFwdW = hfW
+    let roW = extraControlCells(result.effectiveIcons, tpResetOperation)
+    if takeDesktopExtra(roW):
+      resetOpW = roW
+    let rtW = extraControlCells(result.effectiveIcons, tpRunTests)
+    if takeDesktopExtra(rtW):
+      runTestsW = rtW
+  # 3. The omnibar field. CTF-M3 4e (ACI-AREQ9): the omnibox keeps the line
+  # whatever the tabs; they give way to it, to rows above the bar.
   if not omnibarOpen and omniW > 0:
     let room = avail - used
     if room >= OmnibarFieldMinCells - omniW:
@@ -384,58 +717,35 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
         used += grown - omniW
         omniW = grown
         result.omnibarField = true
-  # 6. The session tabs, only when there are several.
-  var tabSegs: seq[TopBarSegment] = @[]
-  var tabsW = 0
-  if m.tabs.len >= 2:
-    var widths: seq[int] = @[]
-    var active = 0
-    for i, t in m.tabs:
-      widths.add tabCells(t) + SessionTabGapCells
-      if t.active: active = i
-    let room = avail - used - 1
-    var total = 0
-    for w in widths: total += w
-    if total <= room:
-      result.tabFirst = 0
-      for i, w in widths:
-        tabSegs.add TopBarSegment(part: tpTab, width: w - SessionTabGapCells,
-                                  index: i)
-        tabsW += w
-    elif room >= 4 + widths[active]:
-      # Scrolled: `‹` and `›` take a cell each.
-      let first = scrollToShow(widths, active, room - 2, m.tabScroll)
-      result.tabFirst = first
-      tabSegs.add TopBarSegment(part: tpTabMore, width: 1, index: -1)
-      tabsW = 2
-      for i in first ..< widths.len:
-        if tabsW + widths[i] > room:
-          break
-        tabSegs.add TopBarSegment(part: tpTab,
-                                  width: widths[i] - SessionTabGapCells,
-                                  index: i)
-        tabsW += widths[i]
-      tabSegs.add TopBarSegment(part: tpTabMore, width: 1, index: 1)
-    if tabsW > 0:
-      discard take(tabsW + 1)
-  # 6b. The strip's "+", after its tabs (with none shown, on its own): the
-  # desktop's add control is there with one session or several.
+  # 4. The strip's "+" (the desktop's add control is there with one session
+  # or several), then CTF-M3's Agent Harbor item when there is room for all
+  # of it (a clipped count would misstate it).
   var addW = 0
   if m.canAddTab and take(NewSessionTabCells + 1):
     addW = NewSessionTabCells
-  # 7. The header's fuller detail, with what is left.
-  if headerW > 0:
-    let room = headerW + (avail - used)
-    for detail in [hdFull, hdNoKind, hdNoArch]:
-      let candidate = headerFields(m.header, detail).join(" | ")
-      if textCells(candidate) <= room:
-        used += textCells(candidate) - headerW
-        headerText = candidate
-        headerW = textCells(candidate)
-        break
-
-  # Place, left to right: menu, controls; the omnibar CENTRED; the session
-  # tabs and their "+" right after it; header and badge on the right.
+  var ahW = 0
+  var ahText = ""
+  for text in [m.agentHarborItem, m.agentHarborItemShort]:
+    let cells = textCells(text)
+    if cells > 0 and take(cells + 1):
+      ahW = cells
+      ahText = text
+      break
+  result.agentHarborText = ahText
+  # The session tabs, only when there are several. CTF-M3: an opened Agent
+  # Harbor session's tab is drawn even alone, so its title and its close
+  # control are on screen.
+  var holdsAgentTab = false
+  for t in m.tabs:
+    if t.agentSession: holdsAgentTab = true
+  # The caption strip's tabs, alike in every host
+  # (`sessions_bar_fit.captionStripFitInput`): an opened Agent Harbor
+  # session's tab is drawn even alone (CTF-M3).
+  let tabCount = if m.tabs.len >= 2 or holdsAgentTab: m.tabs.len else: 0
+  var active = -1
+  for i in 0 ..< tabCount:
+    if m.tabs[i].active: active = i
+  # Place, left to right: menu, controls; the omnibar CENTRED.
   #
   # PLAT-50 (the user, 2026-10-02: "the omnibox is centred in the top bar in
   # Electron"): measured, the desktop's caption bar is one flex row — the
@@ -443,13 +753,29 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
   # omnibox — so the field sits in the MIDDLE of the bar and moves right only
   # when the toolbar (`min-width: max-content`) needs the room. Here the field
   # is centred on the row, never left of the controls, and never so far
-  # right that the tabs, the "+" and the header after it lose their cells.
+  # right that the strip's fixed parts after it lose their cells.
   var col = 0
   if menuW > 0:
     result.segments.add TopBarSegment(part: tpMenuButton, col: col,
                                       width: menuW)
     col += menuW
     inc col
+  if editW > 0:
+    for k, i in editShown:
+      if k > 0:
+        inc col
+      let w = editCommandCells(result.effectiveIcons, m.editCommands[i])
+      result.segments.add TopBarSegment(part: tpEditCommand, col: col,
+                                        width: w, index: i)
+      col += w
+    inc col
+  if histBackW > 0 and histFwdW > 0:
+    result.segments.add TopBarSegment(part: tpHistoryBack, col: col,
+                                      width: histBackW)
+    col += histBackW
+    result.segments.add TopBarSegment(part: tpHistoryForward, col: col,
+                                      width: histFwdW)
+    col += histFwdW + 1
   if controlsW > 0:
     for k, i in result.shownControls:
       if result.effectiveIcons == imText and k > 0:
@@ -459,55 +785,87 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
                                         index: i)
       col += w
     inc col
+  if resetOpW > 0:
+    result.segments.add TopBarSegment(part: tpResetOperation, col: col,
+                                      width: resetOpW)
+    col += resetOpW
+  if runTestsW > 0:
+    result.segments.add TopBarSegment(part: tpRunTests, col: col,
+                                      width: runTestsW)
+    col += runTestsW
   if stopW > 0:
-    # One cell after the last transport, as the controls are spaced.
+    # At the toolbar's tail, matching Desktop GUI (`isonim_debug_controls_view`).
     result.segments.add TopBarSegment(part: tpStop, col: col, width: stopW)
     col += stopW + 1
+  let addBlockW = addW + (if ahW > 0: (if addW > 0: 1 else: 0) + ahW else: 0)
   if omniW > 0:
-    var after = 0
-    if tabSegs.len > 0:
-      after += tabsW + 1
-    if addW > 0:
-      after += addW + 1
-    let rightLimit =
-      (if headerW > 0: width - badgeW - 1 - headerW else: width - badgeW) - 1
+    var after = StripMarginCells
+    if addBlockW > 0: after += addBlockW + 1
+    if groupW > 0: after += groupW + 1
+    let rightLimit = width - 1
     let latest = rightLimit - after - omniW
     let centred = (width - omniW) div 2
     let at = max(col, min(centred, latest))
     result.segments.add TopBarSegment(part: tpOmnibar, col: at, width: omniW)
-    col = at + omniW + 1
-  if tabSegs.len > 0:
-    for s in tabSegs.mitems:
-      s.col = col
-      col += s.width
-      if s.part == tpTab:
-        col += SessionTabGapCells
-      result.segments.add s
-    inc col
-  if addW > 0:
-    result.segments.add TopBarSegment(part: tpTabAdd, col: col, width: addW)
-    col += addW + 1
-  if headerW > 0:
-    let hcol = width - badgeW - 1 - headerW
-    result.segments.add TopBarSegment(part: tpHeader, col: max(col, hcol),
-                                      width: headerW)
-  result.segments.add TopBarSegment(part: tpBadge, col: width - badgeW,
-                                    width: badgeW)
-
-proc headerTextOf*(m: TopBarModel; lay: TopBarLayout): string =
-  ## The header text a layout's `tpHeader` segment shows.
-  for s in lay.segments:
-    if s.part == tpHeader:
-      for detail in [hdFull, hdNoKind, hdNoArch, hdTickOnly]:
-        let candidate = headerFields(m.header, detail).join(" | ")
-        if textCells(candidate) <= s.width:
-          return candidate
-      return fitCells(headerFields(m.header, hdTickOnly).join(" | "), s.width)
-  ""
+    col = at + omniW
+  # CTF-M3 4e (ACI-AREQ10): the strip, through the shared fit, over the line
+  # from the omnibox's end to one cell before the row's end; right-aligned,
+  # the tabs on rows above the bar where the line has no room for them.
+  # The screen-reader mode draws a tab's pie as its words (`agentGlyph`),
+  # several cells: a tab is then as wide as its words need, so a reader
+  # hears them whole, and the strip is otherwise the caption strip's.
+  var metrics = CaptionStripCells
+  if m.glyphs.quiet:
+    for i in 0 ..< tabCount:
+      metrics.tabMax = max(metrics.tabMax, tabCells(m.tabs[i], m.glyphs))
+  let fit = captionStripFitOf(metrics, tabCount, active,
+    area = max(0, width - 1 - col), rowWidth = max(0, width - 1),
+    addWidth = addBlockW, groupWidth = groupW, chipWidth = TabMoreChipCells,
+    margin = StripMarginCells, overflow = m.stripOverflow,
+    rowCap = rowCapOf(terminal = true),
+    rowsAllowed = rowsAllowedOf(terminal = true, screenRows))
+  result.hiddenTabs = fit.popup
+  result.menuFromActive = fit.popupFromActive and fit.popup.len > 0
+  result.activeTab = active
+  result.barRow = fit.rows.len
+  if active >= 0 and fit.activeRegime != sarDrawn:
+    result.tabFirst = active
+  for k, slot in fit.inlineOrder:
+    let at = col + fit.inlineX[k]
+    case slot.kind
+    of sskTab:
+      result.segments.add TopBarSegment(part: tpTab, col: at,
+                                        width: fit.inlineW[k], index: slot.index)
+    of sskChip:
+      result.segments.add TopBarSegment(part: tpTabMore, col: at,
+                                        width: fit.inlineW[k], index: fit.popup.len)
+    of sskAdd:
+      var ax = at
+      if addW > 0:
+        result.segments.add TopBarSegment(part: tpTabAdd, col: ax, width: addW)
+        ax += addW + 1
+      if ahW > 0:
+        result.segments.add TopBarSegment(part: tpAgentHarbor, col: ax, width: ahW)
+    of sskGroup:
+      result.segments.add inboxGroupSegments(ig, at)
+  # The bar's own row is below the rows; the rows above it, each
+  # right-aligned one cell before the row's end (ACI-AREQ6).
+  for seg in result.segments.mitems: seg.row = result.barRow
+  for r, row in fit.rows:
+    var tc = fit.rowStarts[r]
+    for i in row:
+      let w = if i == active: fit.activeWidth else: metrics.tabMax
+      result.segments.add TopBarSegment(part: tpTab, row: r, col: tc, width: w,
+                                        index: i)
+      tc += w + SessionTabGapCells
+    if fit.chip and fit.chipRow == r:
+      result.segments.add TopBarSegment(part: tpTabMore, row: r, col: tc,
+                                        width: TabMoreChipCells,
+                                        index: fit.popup.len)
 
 proc segmentOf*(lay: TopBarLayout; part: TopBarPart; index = 0): TopBarSegment =
   for s in lay.segments:
-    if s.part == part and (part notin {tpControl, tpTab} or
+    if s.part == part and (part notin {tpControl, tpTab, tpEditCommand} or
                            s.index == index):
       return s
   TopBarSegment(part: part, col: -1, width: 0, index: index)
@@ -585,36 +943,55 @@ proc omnibarSelectedCells*(m: TopBarModel; lay: TopBarLayout):
 
 proc paintTopBar*(g: var StyledGrid; m: TopBarModel; lay: TopBarLayout) =
   ## Row 0: every segment on its role's surface. The row's own surface (the
-  ## header's card) is filled by the shell first.
+  ## top bar's card) is filled by the shell first.
   for s in lay.segments:
     case s.part
     of tpMenuButton:
       let open = not m.menu.isNil and m.menu.isOpen
-      # Closed, the button sits on the bar's own ground inside a border, as
-      # the desktop's `#menu-root` does (#1b1b1b, 1px ui/border/secondary —
-      # PLAT-50); open, it takes the active tab's surface.
-      if open:
-        g.fillSurface(0, s.col, s.width, 1, srTabActive)
-        g.paint(0, s.col, fitCells(" " & g.glyphText(grMenuButton) & " ", s.width),
+      if lay.effectiveIcons == imGraphics:
+        # Graphical mode draws the canonical CodeTracer logo (`ct_logo_dark.svg`)
+        # via Kitty/Sixel over these reserved blank cells, matching Desktop's
+        # `#menu-root #menu-logo-img` without the fallback hamburger glyph.
+        let surf = if open: srTabActive else: srSurfaceTopBar
+        g.fillSurface(s.row, s.col, s.width, 1, surf)
+        g.paint(s.row, s.col, spaces(s.width),
+                CellStyle(role: (if open: srTabActive else: srChromeText),
+                          surface: surf))
+      elif open:
+        g.fillSurface(s.row, s.col, s.width, 1, srTabActive)
+        g.paint(s.row, s.col, fitCells(" " & g.glyphText(grMenuButton) & " ", s.width),
                 CellStyle(role: srTabActive, bold: true))
       else:
-        g.paint(0, s.col, fitCells(" " & g.glyphText(grMenuButton) & " ", s.width),
+        g.paint(s.row, s.col, fitCells(" " & g.glyphText(grMenuButton) & " ", s.width),
                 CellStyle(role: srChromeText, surface: srSurfaceTopBar))
         if s.width >= 3:
-          g.paint(0, s.col, g.glyphText(grFieldEdgeLeft),
+          g.paint(s.row, s.col, g.glyphText(grFieldEdgeLeft),
                   CellStyle(role: srBorderPane, surface: srSurfaceTopBar))
-          g.paint(0, s.col + s.width - 1, g.glyphText(grFieldEdgeRight),
+          g.paint(s.row, s.col + s.width - 1, g.glyphText(grFieldEdgeRight),
                   CellStyle(role: srBorderPane, surface: srSurfaceTopBar))
-    of tpControl, tpStop:
-      # M76: Stop (`tpStop`) is drawn exactly as a transport is — the same
-      # ground and roles — with its own enabled state (a session to stop),
-      # its own hover and its square in every mode (`StopControl`).
-      let isStop = s.part == tpStop
+    of tpControl, tpStop, tpHistoryBack, tpHistoryForward, tpResetOperation,
+       tpRunTests:
+      # M76 + Desktop parity: every debugger toolbar button shares the bar's
+      # ground, lifting only on hover; in `graphics` mode every mark (including
+      # history, reset, run-tests and stop) is rasterised via Kitty/Sixel.
       let enabled =
-        if isStop: m.stopEnabled
-        else: s.index < m.controlsEnabled.len and m.controlsEnabled[s.index]
-      let hovered = if isStop: m.hoveredStop
-                    else: m.hoveredControl == s.index
+        case s.part
+        of tpControl: s.index < m.controlsEnabled.len and m.controlsEnabled[s.index]
+        of tpStop: m.stopEnabled
+        of tpHistoryBack: m.historyBackEnabled
+        of tpHistoryForward: m.historyForwardEnabled
+        of tpResetOperation: m.resetOperationEnabled
+        of tpRunTests: m.runTestsEnabled
+        else: false
+      let hovered =
+        case s.part
+        of tpControl: m.hoveredControl == s.index
+        of tpStop: m.hoveredStop
+        of tpHistoryBack: m.hoveredExtra == thHistoryBack
+        of tpHistoryForward: m.hoveredExtra == thHistoryForward
+        of tpResetOperation: m.hoveredExtra == thResetOperation
+        of tpRunTests: m.hoveredExtra == thRunTests
+        else: false
       let role = if hovered: srTabActive
                  elif enabled: srChromeText
                  else: srChromeMuted
@@ -622,21 +999,29 @@ proc paintTopBar*(g: var StyledGrid; m: TopBarModel; lay: TopBarLayout) =
       # separate (black) background"): a control is the BAR'S ground, as the
       # desktop's `.ct-button-image-md-secondary` buttons are (measured
       # #1b1b1b on the #1b1b1b `#menu`); only the hovered one is lifted.
-      g.fillSurface(0, s.col, s.width, 1,
+      g.fillSurface(s.row, s.col, s.width, 1,
                     if hovered: srTabActive else: srSurfaceTopBar)
-      let c = if isStop: StopControl else: TransportControls[s.index]
+      let c = if s.part == tpControl: TransportControls[s.index]
+              else: extraControlOf(s.part)
       let text =
         case lay.effectiveIcons
-        of imGraphics:
-          # The picture is drawn over these; Stop has no rasterised mark (the
-          # desktop's is an image), so it keeps its square.
-          if isStop: " " & c.unicode & " " else: spaces(s.width)
+        of imGraphics: spaces(s.width)
         of imText: " " & c.text & " "
         else: " " & c.glyphFor(lay.effectiveIcons) & " "
-      g.paint(0, s.col, fitCells(text, s.width),
+      g.paint(s.row, s.col, fitCells(text, s.width),
               CellStyle(role: role, bold: hovered,
                         surface: (if hovered: srTabActive
                                   else: srSurfaceTopBar)))
+    of tpEditCommand:
+      # Drawn as a debugger control is — the bar's ground, muted when off —
+      # with the desktop's mark as its glyph (`editCommandGlyph`).
+      let c = m.editCommands[s.index]
+      let role = if c.enabled: srChromeText else: srChromeMuted
+      g.fillSurface(s.row, s.col, s.width, 1, srSurfaceTopBar)
+      g.paint(s.row, s.col,
+              fitCells(" " & editCommandGlyph(c, lay.effectiveIcons) & " ",
+                       s.width),
+              CellStyle(role: role, surface: srSurfaceTopBar))
     of tpOmnibar:
       if lay.omnibarField:
         # PLAT-49: AN INPUT BOX, open or closed. PLAT-50: on the design
@@ -655,19 +1040,19 @@ proc paintTopBar*(g: var StyledGrid; m: TopBarModel; lay: TopBarLayout) =
         # bounds stay the `ui/border/secondary` edge lines below. This
         # supersedes PLAT-50's input surface (`srSurfaceField`), which the
         # user still read as "white".
-        g.fillSurface(0, s.col, s.width, 1, OmnibarGround)
-        g.paint(0, s.col, spaces(s.width), OmnibarTextStyle)
+        g.fillSurface(s.row, s.col, s.width, 1, OmnibarGround)
+        g.paint(s.row, s.col, spaces(s.width), OmnibarTextStyle)
         let (text, _) = omnibarFieldText(m, s.width, g.glyphs)
         let showsPlaceholder = m.omnibar.isNil or m.omnibar.query.len == 0
-        g.paint(0, s.col + OmnibarPad, text,
+        g.paint(s.row, s.col + OmnibarPad, text,
                 if showsPlaceholder: OmnibarPlaceholderStyle
                 else: OmnibarTextStyle)
         if s.width > 2 * OmnibarPad:
-          g.fillSurface(0, s.col, 1, 1, srSurfaceTopBar)
-          g.paint(0, s.col, g.glyphText(grFieldEdgeLeft),
+          g.fillSurface(s.row, s.col, 1, 1, srSurfaceTopBar)
+          g.paint(s.row, s.col, g.glyphText(grFieldEdgeLeft),
                   CellStyle(role: srBorderPane, surface: srSurfaceTopBar))
-          g.fillSurface(0, s.col + s.width - 1, 1, 1, srSurfaceTopBar)
-          g.paint(0, s.col + s.width - 1, g.glyphText(grFieldEdgeRight),
+          g.fillSurface(s.row, s.col + s.width - 1, 1, 1, srSurfaceTopBar)
+          g.paint(s.row, s.col + s.width - 1, g.glyphText(grFieldEdgeRight),
                   CellStyle(role: srBorderPane, surface: srSurfaceTopBar))
         # PLAT-70 Part D: THE SELECTED SEED on the selection ground the
         # editor draws its selection on, so it reads as text the next key
@@ -686,55 +1071,72 @@ proc paintTopBar*(g: var StyledGrid; m: TopBarModel; lay: TopBarLayout) =
                       else: r.underline = true
                       r)
       else:
-        g.paint(0, s.col, fitCells(" " & g.glyphText(grOmnibar) & " ", s.width),
+        g.paint(s.row, s.col, fitCells(" " & g.glyphText(grOmnibar) & " ", s.width),
                 CellStyle(role: srChromeText, surface: srSurfaceTopBar))
     of tpTab:
       # PLAT-49 part B (finding 7): EACH SESSION TAB ON ITS OWN GROUND, a
       # cell of the bar between it and the next (`SessionTabGapCells`): the
       # active one the strips' selected tab (`srTabActive`), every other one
-      # a subtle step off the bar (`srSessionTab`). The agent's indicator
-      # before the label, its progress after it (`SessionTabView.label`),
-      # and the close control at the end while there are several sessions.
+      # a subtle step off the bar (`srSessionTab`). The agent's progress pie
+      # before the label, in its role's ink for the tab's own ground
+      # (`sessionTabPieInk`), its milestones in the tooltip; the close
+      # control at the end while there are several sessions.
       let t = m.tabs[s.index]
-      let role = if t.active: srTabActive else: srSessionTab
-      g.fillSurface(0, s.col, s.width, 1, role)
-      g.paint(0, s.col, fitCells(tabText(t, g.glyphs), s.width),
+      let role = sessionTabRole(t.active)
+      g.fillSurface(s.row, s.col, s.width, 1, role)
+      # CTF-M3 4e: every tab is the strip's width (the caption strip's,
+      # `CaptionStripCells`), so its label is cut to, or ends short of, the
+      # cells before its close control, which is painted once, at the tab's
+      # end (below).
+      var bare = t
+      bare.closable = false
+      let room = if t.closable and s.width >= 3: s.width - 2 else: s.width
+      g.paint(s.row, s.col, fitCells(tabText(bare, g.glyphs), room),
               CellStyle(role: role, bold: t.active))
-      if t.agent.present:
-        let glyph = agentGlyph(t.agent, g.glyphs)
-        g.paint(0, s.col + 1, glyph,
-                CellStyle(role: (case t.agent.lifecycle
-                                 of aslError: srChromeError
-                                 of aslCompleted: srChromeSuccess
-                                 else: srChromeInfo),
-                          surface: role, bold: t.agent.running))
+      let glyph = agentGlyph(t.agent, g.glyphs)
+      # The glyph takes the pie's ink; in the screen-reader mode the pie is
+      # words, which keep the tab's text ink painted above (text holds 4.5:1,
+      # the pie's ink only 3.3:1).
+      if glyph.len > 0 and not g.glyphs.quiet:
+        g.paint(s.row, s.col + 1, glyph,
+                CellStyle(fg: sessionTabPieInk(t, m.mode), surface: role,
+                          bold: t.agent.running))
       if t.closable and s.width >= 3:
-        g.paint(0, s.col + s.width - 2, g.glyphText(grTabClose),
+        g.paint(s.row, s.col + s.width - 2, g.glyphText(grTabClose),
                 CellStyle(role: srChromeMuted, surface: role))
     of tpTabMore:
-      g.paint(0, s.col, (if s.index < 0: g.glyphText(grOverflowLeft)
-                         else: g.glyphText(grOverflowRight)),
-              CellStyle(role: srChromeMuted, surface: srSurfaceTopBar))
+      # CTF-M3 4e: the `+N` chip: how many tabs it holds.
+      g.fillSurface(s.row, s.col, s.width, 1, srTabInactive)
+      g.paint(s.row, s.col, fitCells("+" & $s.index, s.width),
+              CellStyle(role: srChromeMuted, surface: srTabInactive))
     of tpTabAdd:
       # The desktop's `.session-tab-add`: a borderless button on the bar,
       # lit while the pointer is on it (its tooltip says "New tab").
       let role = if m.hoveredTabAdd: srTabActive else: srSurfaceTopBar
-      g.fillSurface(0, s.col, s.width, 1, role)
-      g.paint(0, s.col, fitCells(" " & NewSessionTabGlyph & " ", s.width),
+      g.fillSurface(s.row, s.col, s.width, 1, role)
+      g.paint(s.row, s.col, fitCells(" " & NewSessionTabGlyph & " ", s.width),
               CellStyle(role: (if m.hoveredTabAdd: srTabActive
                                else: srChromeText),
                         bold: m.hoveredTabAdd))
-    of tpHeader:
-      g.paint(0, s.col, fitCells(m.headerTextOf(lay), s.width))
-    of tpBadge:
-      g.paint(0, s.col, fitCells("[" & $m.header.status & "]", s.width))
+    of tpAgentHarbor:
+      g.paint(s.row, s.col, fitCells(lay.agentHarborText, s.width),
+              CellStyle(role: srChromeInfo, surface: srSurfaceTopBar))
+    of tpInboxBell, tpInboxPrev, tpInboxNext, tpInboxAuto:
+      g.paintInboxPart(s.row, s, m.inboxGroup)
 
 proc tooltipText*(m: TopBarModel): string =
   ## The tooltip under the pointer: a control's, else a session tab's
   ## (PLAT-49 part B — `SessionTabView.tooltip`, with the agent's task and
   ## progress while one works in that session).
-  if (m.hoveredControl >= 0 or m.hoveredStop) and m.hoverTooltip.len > 0:
+  if (m.hoveredControl >= 0 or m.hoveredStop or
+      m.hoveredExtra in {thHistoryBack, thHistoryForward, thResetOperation,
+                         thRunTests}) and m.hoverTooltip.len > 0:
     m.hoverTooltip
+  elif m.hoveredInbox in 1 .. 3 and m.inboxGroup.shown:
+    case m.hoveredInbox
+    of 1: m.inboxGroup.bellTitle
+    of 2: m.inboxGroup.prevTitle
+    else: m.inboxGroup.nextTitle
   elif m.hoveredTab >= 0 and m.hoveredTab < m.tabs.len:
     m.tabs[m.hoveredTab].tooltip
   elif m.hoveredTabAdd and m.canAddTab:
@@ -751,14 +1153,25 @@ proc controlTooltipArea*(m: TopBarModel; lay: TopBarLayout;
     return CellArea()
   let s = if m.hoveredStop and m.hoverTooltip.len > 0:
             lay.segmentOf(tpStop)
+          elif m.hoveredExtra == thHistoryBack and m.hoverTooltip.len > 0:
+            lay.segmentOf(tpHistoryBack)
+          elif m.hoveredExtra == thHistoryForward and m.hoverTooltip.len > 0:
+            lay.segmentOf(tpHistoryForward)
+          elif m.hoveredExtra == thResetOperation and m.hoverTooltip.len > 0:
+            lay.segmentOf(tpResetOperation)
+          elif m.hoveredExtra == thRunTests and m.hoverTooltip.len > 0:
+            lay.segmentOf(tpRunTests)
           elif m.hoveredControl >= 0 and m.hoverTooltip.len > 0:
             lay.segmentOf(tpControl, m.hoveredControl)
+          elif m.hoveredInbox in 1 .. 3:
+            lay.segmentOf([tpInboxBell, tpInboxPrev, tpInboxNext][m.hoveredInbox - 1])
           elif m.hoveredTab >= 0: lay.segmentOf(tpTab, m.hoveredTab)
           else: lay.segmentOf(tpTabAdd)
   if s.col < 0:
     return CellArea()
   let w = min(width, textCells(text) + 2)
-  CellArea(col: max(0, min(s.col, width - w)), row: 1, width: w, height: 1)
+  CellArea(col: max(0, min(s.col, width - w)), row: lay.barRow + 1, width: w,
+           height: 1)
 
 proc paintControlTooltip*(g: var StyledGrid; m: TopBarModel;
                           lay: TopBarLayout; width: int) =
@@ -776,14 +1189,19 @@ proc paintControlTooltip*(g: var StyledGrid; m: TopBarModel;
 # The menu's dropdowns
 # ---------------------------------------------------------------------------
 
-proc dropdownWidth(level: MenuLevelView): int =
+proc dropdownWidth(level: MenuLevelView; checkColumn = false): int =
   var label = 0
   var chord = 0
   for it in level.items:
     label = max(label, textCells(it.label))
     chord = max(chord, textCells(it.shortcut))
-  # " label   chord › "
-  1 + label + (if chord > 0: 3 + chord else: 0) + 3
+  # " label   chord › ", with "✓ " before the label in a level that has a
+  # toggle item.
+  1 + (if checkColumn: 2 else: 0) + label + (if chord > 0: 3 + chord else: 0) + 3
+
+func hasCheckColumn*(d: MenuDropdown): bool =
+  for c in d.checks:
+    if c >= 0: return true
 
 const
   DropdownFrameCells* = 1
@@ -828,13 +1246,20 @@ proc menuDropdowns*(m: TopBarModel; lay: TopBarLayout;
     return
   let levels = m.menu.openLevels()
   var col = max(0, lay.segmentOf(tpMenuButton).col)
-  var row = 1
+  var row = lay.barRow + 1
   const f = DropdownFrameCells
   for depth in 0 ..< levels.len:
     let lv = levels[depth]
     if lv.items.len == 0:
       continue
-    let w = min(width, dropdownWidth(lv) + 2 * f)
+    var checks: seq[int] = @[]
+    for it in lv.items:
+      let item = m.menu.itemAt(lv.folderPath & @[it.index])
+      checks.add (if not item.checkable: -1 elif item.checked: 1 else: 0)
+    var checkColumn = false
+    for c in checks:
+      if c >= 0: checkColumn = true
+    let w = min(width, dropdownWidth(lv, checkColumn) + 2 * f)
     var rows: seq[DropdownRow] = @[]
     var r = 0
     for k, it in lv.items:
@@ -851,7 +1276,7 @@ proc menuDropdowns*(m: TopBarModel; lay: TopBarLayout;
         kept.add DropdownRow(row: row + f + dr.row, item: dr.item)
     result.add MenuDropdown(area: CellArea(col: c, row: row, width: w,
                                            height: h + 2 * f),
-                            level: lv, rows: kept)
+                            level: lv, rows: kept, checks: checks)
     # The next level opens beside the entered item, its first item on the
     # entered item's row (its frame one row above).
     if depth < m.menu.path.len:
@@ -884,12 +1309,20 @@ proc paintMenuDropdowns*(g: var StyledGrid; dropdowns: seq[MenuDropdown]) =
                  elif it.active: srTabActive
                  else: srChromeText
       g.fillSurface(dr.row, ic, iw, 1, surface)
-      g.paint(dr.row, ic, fitCells(" " & it.label, iw),
+      # A toggle item's check (View > Word Wrap), in a column the whole
+      # level keeps so the labels stay aligned.
+      let checkCells = if d.hasCheckColumn: 2 else: 0
+      if checkCells > 0:
+        let ticked = dr.item < d.checks.len and d.checks[dr.item] == 1
+        g.paint(dr.row, ic, fitCells(" " & (if ticked: g.glyphText(grStatusOk)
+                                            else: " "), iw),
+                CellStyle(role: role, bold: it.active))
+      g.paint(dr.row, ic + checkCells, fitCells(" " & it.label, max(0, iw - checkCells)),
               CellStyle(role: role, bold: it.active))
       # The folder's access key underlined (CUA-Keymap.md §3.8:
       # `Alt+<letter>`). Labels are ASCII, so its index is its cell.
-      if it.mnemonic >= 0 and 1 + it.mnemonic < iw:
-        g.paint(dr.row, ic + 1 + it.mnemonic, $it.label[it.mnemonic],
+      if it.mnemonic >= 0 and 1 + checkCells + it.mnemonic < iw:
+        g.paint(dr.row, ic + checkCells + 1 + it.mnemonic, $it.label[it.mnemonic],
                 CellStyle(role: role, bold: it.active, underline: true))
       var tail = ""
       if it.shortcut.len > 0: tail.add it.shortcut
@@ -942,7 +1375,7 @@ proc omnibarDropdown*(m: TopBarModel; lay: TopBarLayout;
   var first = 0
   if m.omnibar.selected >= h:
     first = m.omnibar.selected - h + 1
-  (CellArea(col: col, row: 1, width: w, height: h + 2 * f), first)
+  (CellArea(col: col, row: lay.barRow + 1, width: w, height: h + 2 * f), first)
 
 proc paintOmnibarDropdown*(g: var StyledGrid; m: TopBarModel;
                            lay: TopBarLayout; width, height: int) =
@@ -998,16 +1431,24 @@ proc omnibarHitAt*(m: TopBarModel; lay: TopBarLayout; width, height,
 # ---------------------------------------------------------------------------
 
 proc topBarHitAt*(lay: TopBarLayout; col: int;
-                  tabs: seq[SessionTabView] = @[]): TopBarHit =
-  ## What a column of row 0 is on. `tabs` (the model's) tells a session tab's
-  ## close control from the tab; without them every tab cell is the tab.
+                  tabs: seq[SessionTabView] = @[]; row = -1): TopBarHit =
+  ## What a column of a top row is on: the bar's own row (`barRow`) unless
+  ## `row` names one of the rows of tabs above it. `tabs` (the model's)
+  ## tells a session tab's close control from the tab; without them every
+  ## tab cell is the tab.
   proc closable(i: int): bool = i >= 0 and i < tabs.len and tabs[i].closable
+  let onRow = if row < 0: lay.barRow else: row
   for s in lay.segments:
-    if col >= s.col and col < s.col + s.width:
+    if s.row == onRow and col >= s.col and col < s.col + s.width:
       case s.part
       of tpMenuButton: return TopBarHit(kind: thMenuButton)
+      of tpHistoryBack: return TopBarHit(kind: thHistoryBack)
+      of tpHistoryForward: return TopBarHit(kind: thHistoryForward)
       of tpControl: return TopBarHit(kind: thControl, index: s.index)
+      of tpResetOperation: return TopBarHit(kind: thResetOperation)
+      of tpRunTests: return TopBarHit(kind: thRunTests)
       of tpStop: return TopBarHit(kind: thStop)
+      of tpEditCommand: return TopBarHit(kind: thEditCommand, index: s.index)
       of tpOmnibar: return TopBarHit(kind: thOmnibar)
       of tpTab:
         # The close control: the `×` two cells from the tab's end, drawn
@@ -1017,11 +1458,29 @@ proc topBarHitAt*(lay: TopBarLayout; col: int;
         return TopBarHit(kind: thTab, index: s.index)
       of tpTabMore: return TopBarHit(kind: thTabMore, index: s.index)
       of tpTabAdd: return TopBarHit(kind: thTabAdd)
-      else: return TopBarHit(kind: thNone)
+      of tpAgentHarbor: return TopBarHit(kind: thAgentHarbor)
+      of tpInboxBell: return TopBarHit(kind: thInboxBell)
+      of tpInboxPrev: return TopBarHit(kind: thInboxPrev)
+      of tpInboxNext: return TopBarHit(kind: thInboxNext)
+      of tpInboxAuto: return TopBarHit(kind: thNone)
   TopBarHit(kind: thNone)
 
 proc rowText*(m: TopBarModel; width: int): string =
-  ## The row as text, for a test that asserts what the terminal shows.
-  var g = newStyledGrid(width, 1)
-  paintTopBar(g, m, topBarLayout(m, width))
-  g.rowText(0)
+  ## The bar's own row as text, for a test that asserts what the terminal
+  ## shows (below the rows of tabs above it, when there are any).
+  let lay = topBarLayout(m, width)
+  var g = newStyledGrid(width, lay.barRow + 1)
+  paintTopBar(g, m, lay)
+  g.rowText(lay.barRow)
+
+proc overflowMenuAnchor*(lay: TopBarLayout): tuple[row, right: int] =
+  ## CTF-M3 4e: where the `+N` menu hangs from, as in the window hosts: the
+  ## row under the chip and the cell after its last, or under the active tab
+  ## when the chip gave way to it (`menuFromActive`); (-1, -1) for neither.
+  var s = TopBarSegment(col: -1)
+  for seg in lay.segments:
+    if lay.menuFromActive:
+      if seg.part == tpTab and seg.index == lay.activeTab: s = seg
+    elif seg.part == tpTabMore: s = seg
+  if s.col < 0 or s.width <= 0: return (-1, -1)
+  (s.row + 1, s.col + s.width)

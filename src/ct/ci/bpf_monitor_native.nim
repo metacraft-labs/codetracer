@@ -507,11 +507,15 @@ proc clearPendingEvents*(monitor: var NativeBPFMonitor) =
   monitor.pendingEnvs.setLen(0)
 
 proc flushEvents*(monitor: var NativeBPFMonitor, client: ApiClient,
-                  token: string, runId: string) =
+                  token: string, runId: string,
+                  limitMs = 0): bool {.discardable.} =
   ## POSTs all pending process events to the backend in a single batch,
   ## then clears the buffers.
   ##
   ## Silently ignores API errors to avoid disrupting the main exec loop.
+  ## The result is false when there was no answer within `limitMs` (0:
+  ## `AnswerLimitMs`).
+  result = true
   if not hasPendingEvents(monitor):
     return
 
@@ -520,8 +524,9 @@ proc flushEvents*(monitor: var NativeBPFMonitor, client: ApiClient,
                         monitor.pendingStarts,
                         monitor.pendingExits,
                         monitor.pendingMetrics,
-                        monitor.pendingEnvs)
+                        monitor.pendingEnvs, limitMs)
   except CIApiError as e:
+    result = e.errorCode != AnswerTimedOut
     echo fmt"Warning: failed to report process events: {e.msg}"
   except CatchableError as e:
     echo fmt"Warning: failed to report process events: {e.msg}"
@@ -561,7 +566,7 @@ proc defaultBpfObjectPath*(): string =
   ##   1. CODETRACER_BPF_OBJECT environment variable
   ##   2. $CODETRACER_PREFIX/share/monitor.bpf.o
   ##   3. <exe-dir>/../share/monitor.bpf.o (relative to the ct binary)
-  ##   4. <repo-root>/src/build-debug/share/monitor.bpf.o
+  ##   4. <repo-root>/src/build-debug-repro/share/monitor.bpf.o
   ##   5. /usr/local/lib/codetracer/monitor.bpf.o
   ##      (installed by ct install --bpf)
   result = getEnv("CODETRACER_BPF_OBJECT")
@@ -584,7 +589,7 @@ proc defaultBpfObjectPath*(): string =
   # Fallback: relative to repo root (dev builds).
   let repoRoot = getEnv("CODETRACER_REPO_ROOT_PATH")
   if repoRoot.len > 0:
-    result = repoRoot / "src" / "build-debug" / "share" / "monitor.bpf.o"
+    result = repoRoot / "src" / "build-debug-repro" / "share" / "monitor.bpf.o"
     if fileExists(result):
       return result
 

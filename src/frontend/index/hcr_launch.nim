@@ -135,6 +135,11 @@ type
     ## would be a second coordinator, and the product would have no way to say
     ## which of them owns a given edit.
     phase: HcrSessionPhase
+    number: int
+      ## Counts the sessions of this process. Two sessions may have the same
+      ## folder and the same session directory.
+    folder: string
+      ## The project folder that the session was launched from.
     configName: string
     configSource: string
     program: string
@@ -146,6 +151,7 @@ type
     startupOrder: string
     applyEditCommand: string
     applyEditInterpreter: string
+    applyOnSave: bool
     coordinator: JsObject
     target: JsObject
     coordinatorPid: int
@@ -165,6 +171,7 @@ type
       ## Path of `hcr-launch.json`, the product's own account of this launch.
 
 var activeSession: HcrSession = nil
+var sessionsLaunched = 0
 
 const
   LaunchRecordName = "hcr-launch.json"
@@ -191,6 +198,19 @@ proc activeHcrSessionDir*(): cstring =
   else:
     cstring(activeSession.sessionDir)
 
+proc activeHcrSessionNumber*(): int =
+  ## Which READY session is open, or 0. No two sessions have the same number.
+  if activeSession.isNil or activeSession.phase != hcrReady: 0
+  else: activeSession.number
+
+proc activeHcrFolder*(): cstring =
+  ## The project folder of a READY session opened by this process, or `""`. The
+  ## opened folder may be another one by now.
+  if activeSession.isNil or activeSession.phase != hcrReady:
+    cstring""
+  else:
+    cstring(activeSession.folder)
+
 proc activeHcrApplyEditCommand*(): cstring =
   ## The apply-edit command the LAUNCH CONFIGURATION named, or `""`.
   if activeSession.isNil or activeSession.phase != hcrReady:
@@ -203,6 +223,11 @@ proc activeHcrApplyEditInterpreter*(): cstring =
     cstring""
   else:
     cstring(activeSession.applyEditInterpreter)
+
+proc activeHcrApplyOnSave*(): bool =
+  ## Whether a READY session opened by this process applies saved files.
+  not activeSession.isNil and activeSession.phase == hcrReady and
+    activeSession.applyOnSave
 
 proc sendSessionStatus(phase: HcrSessionPhase, status: cstring, message: cstring,
                        remedy: cstring = cstring"") =
@@ -481,9 +506,12 @@ proc launchUnderHcr(configName: string) {.async.} =
     if platform == "linux": "coordinator-first"
     else: "target-first"
 
+  inc sessionsLaunched
   let session = HcrSession(
     phase: (if platform == "linux": hcrCoordinatorStarting
             else: hcrTargetLaunching),
+    number: sessionsLaunched,
+    folder: workspaceFolder,
     configName: $config.name,
     configSource: configSource,
     program: $config.program,
@@ -495,6 +523,7 @@ proc launchUnderHcr(configName: string) {.async.} =
     startupOrder: startupOrder,
     applyEditCommand: $settings.applyEditCommand,
     applyEditInterpreter: $settings.applyEditInterpreter,
+    applyOnSave: settings.applyOnSave,
     coordinatorPid: 0,
     targetPid: 0,
     targetExitCode: -1,

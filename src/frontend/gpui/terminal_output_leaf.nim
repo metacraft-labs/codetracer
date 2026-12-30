@@ -118,7 +118,8 @@ const
   TerminalMarkColours*: array[ScreenMarkKind, string] = [
     DesignTokenHex[dtColorsUiTextWarningPrimary][dmDark],
     DesignTokenHex[dtColorsUiTextInformationPrimary][dmDark],
-    DesignTokenHex[dtColorsUiTextSuccessPrimary][dmDark]]
+    DesignTokenHex[dtColorsUiTextSuccessPrimary][dmDark],
+    DesignTokenHex[dtColorsUiTextPrimaryCaption][dmDark]]
 
 proc initGTerminalPane*(): GTerminalPane =
   GTerminalPane(follow: true, scrubSent: -1)
@@ -187,12 +188,19 @@ proc terminalLayout*(body: PxRect; vm: TerminalOutputVM;
 
 proc visibleTop*(vm: TerminalOutputVM; st: GTerminalPane; rows: int): int =
   ## The first line shown: the reader's position, or — following — the
-  ## current line at the bottom (the top before the first write).
+  ## current line at the bottom.
+  ##
+  ## When following but the execution position precedes any terminal write
+  ## (currentLine() == -1), the scroll is preserved rather than jumping to 0:
+  ## the terminal stays put until the first write becomes visible.
   let total = vm.lineCount
   let maxTop = max(0, total - rows)
   if st.follow:
     let current = vm.currentLine()
-    if current < 0: 0 else: max(0, min(maxTop, current - rows + 1))
+    if current < 0:
+      max(0, min(maxTop, st.scrollTop))
+    else:
+      max(0, min(maxTop, current - rows + 1))
   else:
     max(0, min(maxTop, st.scrollTop))
 

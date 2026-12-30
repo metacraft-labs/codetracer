@@ -33,7 +33,7 @@
 ## those identifiers in prose and in prose only, and this paragraph is it.
 ##
 ## =========================================================================
-## THE SHAPE: ONE FUNCTION, FOUR PRODUCERS, THREE OUTCOMES
+## THE SHAPE: ONE FUNCTION, FIVE PRODUCERS, THREE OUTCOMES
 ## =========================================================================
 ##
 ## A producer computes **outside** the model, against a version. When its
@@ -70,7 +70,7 @@
 ## | `srTextDerived` | any edit INSIDE the evidence region | the answer was computed FROM those bytes. Move the bytes and the answer is a guess, however well its coordinates map |
 ## | `srAnchorLive` | only a DELETION of the evidence region | the answer is about something other than the text — a program state, a file on disk — and an edit elsewhere only moves where it is shown |
 ##
-## And the four producers, each with the region it declares:
+## And the five producers, each with the region it declares:
 ##
 ## | producer | evidence region | rule | what a drop means |
 ## |---|---|---|---|
@@ -78,6 +78,7 @@
 ## | `pkInlineValues` | the anchored point the badge hangs from | `srAnchorLive` | the line holding the value was deleted; there is nowhere to draw it |
 ## | `pkFileRead` | the byte range the read would fill | `srTextDerived` | applying it would clobber what the user typed while it was in flight |
 ## | `pkFileWrite` | the byte range the write persisted | `srAnchorLive` | the buffer that was saved is gone (reloaded, truncated), so the ack describes a document that no longer exists |
+## | `pkPluginDecorations` | the range a plugin decorated, in the text it read | `srTextDerived` | the user typed inside the decorated range after the plugin read it, so the mark is about text that is gone |
 ##
 ## **A `pkFileWrite` result is not nothing**, which is worth stating because
 ## the obvious reading is that a write produces no value to reconcile. It
@@ -111,13 +112,17 @@ export document_version
 
 type
   ProducerKind* = enum
-    ## The four asynchronous producers §11 names. Closed, and its cardinality
-    ## is the multiplier in PLAT-29's floor, so it cannot drift from the
-    ## reconciliation table without a gate noticing.
+    ## The asynchronous producers §11 names, LSP semantic tokens, and the
+    ## plugin decorations Extensibility-Model.md §11.4.5 adds. Closed, and its
+    ## cardinality is the multiplier in PLAT-29's floor, so it cannot drift
+    ## from the reconciliation table without a gate noticing.
     pkTreeSitter      ## re-parse and re-highlight
     pkInlineValues    ## the DAP data that feeds inline values and provenance
     pkFileRead        ## a file load
     pkFileWrite       ## a file save's acknowledgement
+    pkSemanticTokens  ## LSP semantic tokens overlay (`textDocument/semanticTokens/range`)
+    pkPluginDecorations ## a plugin's decorations for a range of a document
+                        ## (Extensibility-Model.md §11.4.5)
 
   StaleRule* = enum
     ## What makes a moved result WRONG, as opposed to merely misplaced.
@@ -225,6 +230,16 @@ const
      "'differs from saved' decoration is drawn from. An edit elsewhere only " &
      "moves that boundary; a deletion of the range means the buffer that was " &
      "saved is gone and the ack describes a document that no longer exists"),
+    (srTextDerived,
+     "LSP semantic token classifications are derived from the bytes and " &
+     "resolved symbols in the requested range, so an edit inside the " &
+     "evidence makes the semantic classification a guess while untouched " &
+     "regions map cleanly to their new coordinates"),
+    (srTextDerived,
+     "a plugin computes a decoration from the text of its range (a lint " &
+     "mark, a blame line): an edit inside the range makes it a claim about " &
+     "text that is no longer there, while an edit elsewhere only moves it. " &
+     "Extensibility-Model.md §11.4.5 names it an `srTextDerived` producer"),
   ]
 
 func staleRule*(p: ProducerKind): StaleRule =
@@ -337,9 +352,12 @@ func dropPermille*(rep: StalenessReport; p: ProducerKind): int =
 
 proc record*(rep: var StalenessReport; producer: ProducerKind;
              outcome: ReconcileOutcome; reason: DropReason) =
-  ## The single mutation point. `reconcile` is its only in-tree caller; it is
+  ## The single mutation point. `reconcile` is its main caller; it is
   ## exported so a harness can build a report for a control without going
-  ## through a document.
+  ## through a document, and for `host/plugin_panes`, which counts the
+  ## verdict on a plugin decoration that names only a line: such an item
+  ## has no range to hand `reconcile`, so it is applied while its version is
+  ## current and dropped once the text moved (Extensibility-Model.md §11.4.5).
   if (outcome == roDropped) != (reason != drNotDropped):
     raise newException(ReconcileError,
       "record: outcome " & $outcome & " does not agree with reason " &
@@ -440,8 +458,19 @@ proc reconcile*(vd: VersionedDocument; r: ProducerResult;
   # text inserted at either edge is not swallowed into the region. A highlight
   # that grew to cover text the parser never saw is exactly the failure a
   # single side would produce at one of the two ends.
+  #
+  # A POINT region has one position, so it takes one side: the start's. Its
+  # two edges are the same place, and text inserted exactly there is the one
+  # shape where the two sides answer differently — mapped separately, the
+  # start went after the new text and the end stayed before it, and the
+  # result came out inverted (`[1, 0)`), which the next reconcile of it then
+  # refused. An empty line's highlight is such a region: Vim's `O` opens one,
+  # and the first character typed into it while a parse was in flight ended
+  # the terminal UI.
   let movedFrom = delta.mapPos(r.evidenceFrom, sideAfter)
-  let movedTo = delta.mapPos(r.evidenceTo, sideBefore)
+  let movedTo =
+    if r.evidenceTo == r.evidenceFrom: movedFrom
+    else: delta.mapPos(r.evidenceTo, sideBefore)
   if movedFrom.kind != mapSurvived or movedTo.kind != mapSurvived:
     rep.record(r.producer, roDropped, drEvidenceDeleted)
     return Reconciled(producer: r.producer, outcome: roDropped,

@@ -182,6 +182,27 @@ suite "self-contained source path candidates":
       "src/main.nr"
     ]
 
+  test "a .. part never names a file above files/":
+    check selfContainedSourcePayloadCandidates("../secret.txt", "") == newSeq[string]()
+    check selfContainedSourcePayloadCandidates("src/../../secret.txt", "") ==
+      newSeq[string]()
+    check selfContainedSourcePayloadCandidates("/../etc/passwd", "") ==
+      newSeq[string]()
+    check selfContainedSourcePayloadCandidates("src/../lib/a.py", "") == @["lib/a.py"]
+    check selfContainedSourcePayloadCandidates("/p/app/../lib/a.py", "/p") ==
+      @["p/lib/a.py", "lib/a.py"]
+    for candidate in selfContainedSourcePayloadCandidates(
+        "/w/a/../../../x.c", "/w", ["/w/a"]):
+      check ".." notin candidate.split('/')
+
+  test "a NUL byte or a drive inside the name is no candidate":
+    check selfContainedSourcePayloadCandidates("src/a\0b.c", "") == newSeq[string]()
+    check selfContainedSourcePayloadCandidates("/C:/a.c", "") == newSeq[string]()
+
+  test "an absolute path below a folder named files keeps that part":
+    # It names the source kept at files/files/x.c, as the recording wrote it.
+    check selfContainedSourcePayloadCandidates("/files/x.c", "")[0] == "files/x.c"
+
 suite "lazy file-tree content roots (#574)":
   ## Regression cover for "Open Folder leaves the file tree on
   ## Loading...".  The index-process handler used to build the payload
@@ -1207,6 +1228,55 @@ suite "the roots of an imported trace's file tree (#785)":
       payloadWith(["src", "lib"]))
     check roots == @["src", "lib"]
 
+  test "sources that leave the workdir root the tree at their outermost folders":
+    # `multi_root`: the runner in `app/` imports `app/../shared/helpers.py`
+    # and `app/../shared/pkg/extra.py`. The workdir is `app`, mirrored in the
+    # payload, and used to be the only root, so `helpers.py` was not listed.
+    # The roots are what the terminal shows: `app` and `shared` (its `pkg`
+    # inside it), the `..` resolved.
+    const mr = "home/dev/repo/test-programs/multi_root"
+    let roots = importedTraceTreeRoots(
+      ImportedTraceTreeInputs(
+        recordedSourceFolders: @[gitRoot],
+        workdir: "/" & mr & "/app",
+        tracePathsRead: true,
+        tracePaths: @[mr & "/app/main.py", mr & "/app/../shared/helpers.py",
+                      mr & "/app/../shared/pkg/extra.py"],
+        payloadTopLevel: @["home"]),
+      payloadWith(["/" & mr & "/app", mr & "/app", mr & "/shared"]))
+    check roots == @[mr & "/app", mr & "/shared"]
+
+  test "Bug #3: local MCR trace without paths.json does not root Files at tmp/ or double workdir":
+    const proj = "/tmp/ct-scenario-123/netpulse"
+    let roots = importedTraceTreeRoots(
+      ImportedTraceTreeInputs(
+        recordedSourceFolders: @[],
+        workdir: proj,
+        tracePathsRead: false,
+        payloadTopLevel: @["tmp"],
+        liveFallback: @[proj]),
+      payloadWith(["tmp"]))
+    check roots == @[proj]
+
+    # When fallback directory walk strips leading `/`, normalizeMirroredPayloadFilename
+    # restores the leading `/` so clicking never doubles `<workdir>/tmp/<workdir>/...`.
+    let rel = "tmp/ct-scenario-123/netpulse/src/codec_runtime.nim"
+    check normalizeMirroredPayloadFilename(rel, @[proj]) == "/" & rel
+    check normalizeMirroredPayloadFilename("src/main.nr", @[proj]) == "src/main.nr"
+
+  test "Bug #3: absolute paths.json entries derive mirrored absolute roots without rooting at tmp/":
+    const proj = "/tmp/ct-scenario-123/netpulse"
+    let roots = importedTraceTreeRoots(
+      ImportedTraceTreeInputs(
+        recordedSourceFolders: @[],
+        workdir: "/tmp/ct-home/data/rec-1",
+        tracePathsRead: true,
+        tracePaths: @[proj & "/src/codec_runtime.nim", proj & "/tests/test_codec_runtime.nim"],
+        payloadTopLevel: @["tmp"],
+        liveFallback: @[proj]),
+      payloadWith([proj & "/src", proj & "/tests", "tmp"]))
+    check roots == @[proj & "/src", proj & "/tests"]
+
 # ---------------------------------------------------------------------------
 # Files context menu (codetracer-pm `spec/GUI/Core-Panes/Filesystem-Pane.md`
 # § "Context menu"; issue 2026-10-21-isonim-files-pane-has-no-context-menu)
@@ -1323,9 +1393,11 @@ proc childrenListOf(row: MockNode): MockNode =
       return child
   nil
 
-proc rightClick(row: MockNode): MockEvent =
-  result = MockEvent(`type`: "contextmenu", target: row, currentTarget: row)
-  row.fireEventWith("contextmenu", result)
+proc rightClick(vm: FilesystemVM; row: MockNode) =
+  ## A right press on the row is the pointer row `context-menu.open`; the
+  ## front-end opens the menu of the row's `data-ct-path`
+  ## (`input/dom_pane_presses` with `fileTreeMenuItems`), which is this.
+  discard vm.openFileTreeMenu(row.attributes.getOrDefault("data-ct-path", ""))
 
 proc press(node: MockNode; key: string) =
   node.fireEventWith("keydown", MockEvent(`type`: "keydown", key: key,
@@ -1519,15 +1591,13 @@ suite "Files context menu":
       let panel = renderFilesystemPanel[MockRenderer, MockNode](MockRenderer(), vm)
       let row = findRow(panel, "main.nr")
       check not row.isNil
-      let ev = rightClick(row)
-      check ev.defaultPrevented
-      check ev.propagationStopped
+      rightClick(vm, row)
       check vm.lastContextMenu.labels == MenuOrder
       check vm.lastContextMenu.entry("Create").disabledReason ==
         ReadOnlySourcesReason
       check not vm.lastContextMenu.entry("Edit").disabled
       # A folder row's menu is the folder's.
-      discard rightClick(findRow(panel, "src"))
+      rightClick(vm, findRow(panel, "src"))
       check vm.lastContextMenu.entry("Edit").disabled
       dispose()
 
@@ -1549,7 +1619,7 @@ suite "Files context menu":
       let (vm, calls) = filesVM(store, editMode = true)
       vm.expandPath("/proj")
       let panel = renderFilesystemPanel[MockRenderer, MockNode](MockRenderer(), vm)
-      discard rightClick(findRow(panel, "src"))
+      rightClick(vm, findRow(panel, "src"))
       vm.lastContextMenu.entry("Create").run()
       let srcRow = findRow(panel, "src")
       let list = childrenListOf(srcRow)
@@ -1595,7 +1665,7 @@ suite "Files context menu":
       vm.expandPath("/proj")
       vm.expandPath("/proj/src")
       let panel = renderFilesystemPanel[MockRenderer, MockNode](MockRenderer(), vm)
-      discard rightClick(findRow(panel, "lib.nr"))
+      rightClick(vm, findRow(panel, "lib.nr"))
       vm.lastContextMenu.entry("Rename").run()
       check findRow(panel, "lib.nr").isNil
       let input = findOverlay(panel, "filesystem-name-input")

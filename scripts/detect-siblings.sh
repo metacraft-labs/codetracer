@@ -168,7 +168,7 @@ if [ -n "$_CT_WORKSPACE_ROOT" ] && [ -x "$_CT_WORKSPACE_ROOT/codetracer-native-b
 				# be a newer nixpkgs than the glibc this binary was linked against:
 				# on 2026-10-21 that gave an LLDB needing GLIBC_2.42 to a binary
 				# whose interpreter is glibc 2.40, and it could not start.
-				_ct_lldb_dir="$(nix build --no-link --print-out-paths --inputs-from "$_CT_ROOT_DIR" nixpkgs#lldb 2>/dev/null)/lib"
+				_ct_lldb_dir="$(nix build --no-link --print-out-paths --inputs-from "$_CT_ROOT_DIR" nixpkgs#lldb 2>/dev/null || true)/lib"
 			fi
 			_ct_stdcpp_dir=""
 			if command -v g++ >/dev/null 2>&1; then
@@ -181,6 +181,33 @@ if [ -n "$_CT_WORKSPACE_ROOT" ] && [ -x "$_CT_WORKSPACE_ROOT/codetracer-native-b
 		fi
 	fi
 	_ct_detect_summary "codetracer-native-backend (ct-native-replay available)"
+	# The rr that records. ct-native-replay records with `$CT_RR_EXE`, else
+	# the `rr` beside it, else whatever `rr` is on PATH. Only CodeTracer's rr
+	# (codetracer-rr, the native backend's `rr-soft` input) writes the
+	# recording's output to `rr/write_events.txt`, which is where the Event
+	# Log and the terminal read it from; a stock rr records a program that
+	# replays but whose output is gone. The `rr` beside the binary is put
+	# there by the native backend's own dev shell, so a checkout built
+	# without entering it has none, and recording fell back to the host's
+	# rr. Put the backend's own rr there, at the revision its flake.lock pins,
+	# as its dev shell does (once: the next shell finds it); where the folder
+	# cannot be written, name it in CT_RR_EXE instead. rr exists on Linux only.
+	# `|| true`: a caller that sources this file under `set -e` must get the
+	# warning below, not stop here without a word.
+	if [ "$(uname -s)" = Linux ] && [ -z "${CT_RR_EXE:-}" ] && [ ! -e "$_CT_WORKSPACE_ROOT/codetracer-native-backend/target/debug/rr" ] &&
+		command -v nix >/dev/null 2>&1; then
+		_ct_rr="$(nix build --no-link --print-out-paths \
+			--inputs-from "$_CT_WORKSPACE_ROOT/codetracer-native-backend" 'rr-soft#rr' 2>/dev/null | head -n 1 || true)"
+		if [ -n "$_ct_rr" ] && [ -x "$_ct_rr/bin/rr" ]; then
+			ln -sfn "$_ct_rr/bin/rr" "$_CT_WORKSPACE_ROOT/codetracer-native-backend/target/debug/rr" 2>/dev/null ||
+				export CT_RR_EXE="$_ct_rr/bin/rr"
+		else
+			echo "  WARNING: ct-native-replay has no CodeTracer rr beside it, and the native backend's rr-soft" >&2
+			echo "    input did not build: rr recordings will be made with the rr on PATH and carry no output" >&2
+			echo "    (an empty Event Log). Set CT_RR_EXE to codetracer-rr's rr." >&2
+		fi
+		unset _ct_rr
+	fi
 fi
 
 # --- codetracer-native-recorder (ct-mcr / Multi-Core Recorder) ---
@@ -576,13 +603,33 @@ fi
 # CODETRACER_NIM_BIN.
 if [ -n "$_CT_WORKSPACE_ROOT" ] && [ -x "$_CT_WORKSPACE_ROOT/codetracer-nim/bin/nim" ]; then
 	export CODETRACER_NIM_BIN="$_CT_WORKSPACE_ROOT/codetracer-nim/bin/nim"
-	_ct_pcre_dir=""
-	if command -v nix >/dev/null 2>&1; then
-		_ct_pcre_dir="$(nix build --no-link --print-out-paths "nixpkgs#pcre.out" 2>/dev/null)/lib"
+	# libpcre comes from the dev shell's pinned nixpkgs: ci-base.nix and
+	# armShell.nix export CT_PCRE_LIB_DIR. Outside those shells, ask for it
+	# with `--inputs-from`, which resolves `nixpkgs` from codetracer's
+	# flake.lock. Never a bare `nixpkgs#pcre`: that is the machine's flake
+	# REGISTRY, and nixpkgs-unstable has removed `pcre` (end of life). The
+	# failed build printed nothing, the old `$(…)/lib` became `/lib`, and that
+	# put the HOST glibc on LD_LIBRARY_PATH, so every Nix binary in the shell
+	# died with "/lib/libc.so.6: undefined symbol: __pointer_chk_guard".
+	# pcre2 is not a substitute: it is a different API and soname.
+	_ct_pcre_dir="${CT_PCRE_LIB_DIR:-}"
+	if [ -z "$_ct_pcre_dir" ] && command -v nix >/dev/null 2>&1; then
+		_ct_pcre_out="$(nix build --no-link --print-out-paths --inputs-from "$_CT_ROOT_DIR" "nixpkgs#pcre.out" 2>/dev/null | head -n 1)" || true
+		# Only a store path is a usable answer; empty output means the build
+		# failed, and appending /lib to it would name the host's /lib.
+		case "$_ct_pcre_out" in
+		/nix/store/*) _ct_pcre_dir="$_ct_pcre_out/lib" ;;
+		esac
+		unset _ct_pcre_out
 	fi
-	if [ -n "$_ct_pcre_dir" ] && [ -d "$_ct_pcre_dir" ]; then
-		export LD_LIBRARY_PATH="$_ct_pcre_dir:${LD_LIBRARY_PATH:-}"
+	if [ -n "$_ct_pcre_dir" ] && [ -d "$_ct_pcre_dir" ] && [ "$_ct_pcre_dir" != "/lib" ]; then
+		export LD_LIBRARY_PATH="$_ct_pcre_dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 		export CODETRACER_RECORDER_LD_LIBRARY_PATH="$_ct_pcre_dir${CODETRACER_RECORDER_LD_LIBRARY_PATH:+:$CODETRACER_RECORDER_LD_LIBRARY_PATH}"
+	else
+		echo "  WARNING: codetracer-nim's bin/nim needs libpcre, which could not be resolved." >&2
+		echo "    CT_PCRE_LIB_DIR is unset and 'nix build --inputs-from $_CT_ROOT_DIR nixpkgs#pcre.out' failed." >&2
+		echo "    'nim --trace' (CODETRACER_NIM_BIN) will fail with \"could not load: libpcre.so\"." >&2
+		echo "    Enter the codetracer dev shell (nix develop), which provides it." >&2
 	fi
 	unset _ct_pcre_dir
 	_ct_detect_summary "codetracer-nim (bin/nim --trace available)"
@@ -773,10 +820,12 @@ unset _ct_flow_repo _ct_cadence_helper
 command -v ct-native-replay &>/dev/null && export CODETRACER_RR_BACKEND_PRESENT=1
 command -v wazero &>/dev/null && export CODETRACER_WASM_RECORDER_PRESENT=1
 
-# Note: Python interpreter detection was removed. The Python recorder is now
-# invoked as a standalone binary (codetracer-python-recorder) found via PATH,
-# just like every other recorder. The venv setup in the nix shell hook handles
-# installing the module and placing the binary on PATH.
+# Note: `ct` runs the Python recorder as a module of
+# CODETRACER_PYTHON_INTERPRETER (exported above only when the recorder's
+# checkout and its venv are both there), and falls back to a
+# codetracer-python-recorder on PATH only when no interpreter is named
+# (src/ct/trace/python_recorder.nim). The venv setup in the nix shell hook
+# handles installing the module.
 
 # ---------------------------------------------------------------------------
 # Print summary to stderr (unless DETECT_SIBLINGS_QUIET=1)

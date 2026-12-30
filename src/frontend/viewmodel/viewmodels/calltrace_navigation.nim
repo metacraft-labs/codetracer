@@ -74,10 +74,15 @@ proc selectLast*(vm: CalltraceVM) =
   vm.selectIndex(vm.store.calltrace.totalCallsCount.val.int64 - 1)
 
 proc selectParent*(vm: CalltraceVM) =
-  ## Left: the call that called the selected one — the nearest held line
-  ## before it with a smaller depth.
+  ## Left: an expanded call is collapsed first (the mirror of Right, which
+  ## expands a collapsed one before going in — D-117); otherwise the call
+  ## that called the selected one — the nearest held line before it with a
+  ## smaller depth.
   let here = vm.heldAt(vm.anchor)
   if here.isNone:
+    return
+  if here.get.hasChildren and here.get.isExpanded:
+    vm.collapseCall(here.get.index)
     return
   var i = here.get.index - 1
   let start = vm.store.calltrace.startLineIndex.val

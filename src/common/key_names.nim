@@ -81,7 +81,9 @@ const
     "Esc", "Enter", "Tab", "Backspace", "Delete", "Insert", "Space",
     "Home", "End", "PageUp", "PageDown", "Up", "Down", "Left", "Right",
     "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11",
-    "F12", "Alt"]
+    "F12", "Alt", "Menu",
+    "Click", "DoubleClick", "TripleClick", "QuadrupleClick", "MiddleClick",
+    "RightClick", "BackClick", "ForwardClick"]
     ## Every canonical non-character key name. Closed: `normalizeChord`
     ## refuses anything that is neither one of these nor one printable
     ## character.
@@ -90,6 +92,18 @@ const
     ## "Alt focuses the menu bar" gesture (CUA-Keymap.md §3.8). A front-end
     ## that can see a modifier on its own (the desktop's keydown / keyup, GPUI's
     ## modifier changes) delivers it; a terminal cannot, and never does.
+    ##
+    ## `Menu` is the application (context-menu) key — VS Code's and
+    ## Windows's context-menu key, `KeyboardEvent.key` `ContextMenu`; xterm
+    ## sends `CSI 29 ~` and the Kitty protocol `CSI 57363 u` (PLAT-70 Part E,
+    ## Variable-State-Pane.md § Value origin from the keyboard).
+    ##
+    ## `Click` and its siblings are POINTER GESTURES: a binding's "key" can be
+    ## one (`Ctrl+Click`), so a modifier click is data, resolved by the one
+    ## resolver and rebound like any chord (Input-Routing-And-Keymaps.md §5.1).
+    ## No keyboard decoder produces them. `BackClick` and `ForwardClick` are
+    ## the mouse's side buttons (`MouseEvent.button` 3 and 4, the platform's
+    ## Back and Forward).
 
   KeyAliases = {
     "escape": "Esc", "esc": "Esc", "return": "Enter", "enter": "Enter",
@@ -100,7 +114,11 @@ const
     "pgdn": "PageDown", "up": "Up", "uparrow": "Up", "down": "Down",
     "downarrow": "Down", "left": "Left", "leftarrow": "Left",
     "right": "Right", "rightarrow": "Right", "backquote": "`",
-    "alt": "Alt"}.toTable
+    "alt": "Alt", "menu": "Menu", "contextmenu": "Menu", "apps": "Menu",
+    "application": "Menu", "click": "Click", "doubleclick": "DoubleClick",
+    "tripleclick": "TripleClick", "quadrupleclick": "QuadrupleClick",
+    "middleclick": "MiddleClick", "rightclick": "RightClick",
+    "backclick": "BackClick", "forwardclick": "ForwardClick"}.toTable
     ## Spellings `normalizeChord` accepts for a key, lower-cased: this
     ## product's own, VS Code's (`escape`, `pageup`), and GPUI's.
 
@@ -204,6 +222,34 @@ func normalizeChord*(text: string): string =
       discard
   ""
 
+func bindingKeyName*(text: string): string =
+  ## A key as a PLUGIN'S binding writes it (Extensibility-Model.md §11.7.2),
+  ## in its canonical name — what `keyName` produces for the key pressed, so
+  ## the two compare by equality.
+  ##
+  ## THE MODIFIERS' SPELLING IS FOLDED, THE KEY'S CASE IS NOT. `ctrl+alt+m`,
+  ## `Ctrl+Alt+M` and `control+option+m` are one chord (`Ctrl+Alt+m`: with a
+  ## command modifier held a letter is its key, `normalizeChord`'s reading),
+  ## and `escape` is `Esc`. But a bare letter is the character it names: `J`
+  ## is Shift+j, which a terminal sends as `J`, and is NOT `j` — folding it
+  ## made a plugin binding `J` take `j` (`editor.scroll-line-down`) as well.
+  ## `shift+j` is the same `J`.
+  ##
+  ## A sequence (`escape escape escape`) is each of its chords, so `Esc Esc
+  ## Esc`. A spelling that names no key is returned as written, so it
+  ## matches nothing rather than something else.
+  let t = text.strip()
+  if ' ' in t:
+    var parts: seq[string] = @[]
+    for c in t.splitWhitespace(): parts.add bindingKeyName(c)
+    return parts.join(" ")
+  if t.len == 1:
+    let c = t[0]
+    if c >= '!' and c <= '~':
+      return $c
+  let n = normalizeChord(t)
+  if n.len > 0: n else: t
+
 func normalizeChordSequence*(text: string): string =
   ## A space-separated chord sequence (`Ctrl+K Ctrl+C`), each chord through
   ## `normalizeChord`; "" when any chord names no key.
@@ -213,6 +259,46 @@ func normalizeChordSequence*(text: string): string =
     if n.len == 0: return ""
     parts.add n
   parts.join(" ")
+
+type
+  PressButton* = enum
+    ## The button of a press, as the pointer keymap names its gesture.
+    prPrimary, prMiddle, prSecondary
+
+func pointerGesture*(button: PressButton; ctrl, shift, alt: bool;
+                     meta = false): string =
+  ## A press as the pointer keymap names it (`Ctrl+Click`, `RightClick`):
+  ## every front-end's hit test hands its press here, so the spelling is this
+  ## module's, in the one modifier order.
+  var mods: KeyModifiers = {}
+  if ctrl: mods.incl kmodCtrl
+  if shift: mods.incl kmodShift
+  if alt: mods.incl kmodAlt
+  if meta: mods.incl kmodMeta
+  chordName(mods, case button
+                  of prPrimary: "Click"
+                  of prMiddle: "MiddleClick"
+                  of prSecondary: "RightClick")
+
+const PointerGestures* = ["Click", "DoubleClick", "TripleClick",
+    "QuadrupleClick", "MiddleClick", "RightClick", "BackClick", "ForwardClick"]
+  ## Every gesture the pointer keymap names, without its modifiers.
+
+func pointerChord*(mods: KeyModifiers; gesture: string): string =
+  ## A press as the pointer keymap names it, given its gesture
+  ## (`PointerGestures`) and modifiers: `Ctrl+DoubleClick`, `BackClick`. The
+  ## DOM front-ends' pointer routing hands its presses here, so the spelling
+  ## is this module's, in the one modifier order; "" for a gesture the
+  ## keymap does not name.
+  if gesture notin PointerGestures:
+    return ""
+  chordName(mods, gesture)
+
+func isPointerChord*(name: string): bool =
+  ## Whether a canonical name is a pointer gesture, modifiers or not.
+  let at = name.rfind('+')
+  let key = if at < 0: name else: name[at + 1 .. ^1]
+  key in PointerGestures
 
 func isPrintableKey*(name: string): bool =
   ## Whether a canonical key name is a single printable character.
@@ -297,6 +383,7 @@ func codepointKey(code: int): string =
   of 27: "Esc"
   of 8, 127: "Backspace"
   of 32: "Space"
+  of 57363: "Menu"          # the Kitty protocol's application key
   of 33 .. 126: $chr(code)
   else: ""
 
@@ -403,6 +490,7 @@ func csiKey(params: string; final: char): DecodedKey =
               of 21: "F10"
               of 23: "F11"
               of 24: "F12"
+              of 29: "Menu"     # xterm's application (context-menu) key
               else: ""
     if key.len == 0: return NoKey
     if parts.len == 1: return decoded({}, key)
@@ -481,7 +569,7 @@ func legacyTokens(): seq[string] =
   for f in "ABCDHFPQRSZ":
     for m in mods: result.add "\x1b[" & m & $f
   for code in [1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 13, 14, 15, 17, 18, 19, 20,
-               21, 23, 24]:
+               21, 23, 24, 29]:
     result.add "\x1b[" & $code & "~"
     for m in 2 .. 16: result.add "\x1b[" & $code & ";" & $m & "~"
 

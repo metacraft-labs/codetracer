@@ -968,6 +968,93 @@ mod tests {
         assert!(matches!(chain.terminator.kind, TerminatorKind::Computational));
     }
 
+    /// 1-to-many gossipsub broadcast across 5 traces (1 proposer + 4 peer
+    /// receivers): EVERY receiver resolves backward Cross-Process Value Origin
+    /// cleanly back to the single originating proposer (never Ambiguous).
+    #[test]
+    fn cross_process_multicast_every_receiver_resolves_to_single_proposer() {
+        let block_root = "0x42beefcafe012345";
+        let proposer_send = marker_view(
+            "rec-nimbus",
+            100,
+            "nimbus/beacon_node.nim",
+            42,
+            MarkerDirection::Send,
+            "block-gossip",
+            block_root,
+            Some("signed_block"),
+        );
+        let peer_specs = [
+            ("rec-lighthouse", "lighthouse-cl", "lighthouse/gossip.rs", 88, 210),
+            ("rec-prysm", "prysm-cl", "prysm/sync/sub_block.go", 115, 225),
+            ("rec-lodestar", "lodestar-cl", "lodestar/gossip.ts", 64, 240),
+            ("rec-geth", "geth-el", "geth/beacon/engine.go", 312, 260),
+        ];
+
+        let mut all_events = vec![proposer_send.clone()];
+        for (rec_id, _, path, line, step) in peer_specs {
+            all_events.push(marker_view(
+                rec_id,
+                step,
+                path,
+                line,
+                MarkerDirection::Recv,
+                "block-gossip",
+                block_root,
+                Some("signed_block"),
+            ));
+        }
+        let pair_index = PairIndex::build(&all_events);
+
+        // Sender -> N receivers exposes all 4 peer receivers cleanly.
+        let recv_targets = pair_index.counterparts_of(&proposer_send);
+        assert_eq!(recv_targets.len(), 4);
+
+        // Every receiver resolves backward Value Origin straight to the proposer.
+        let proposer_hop = make_hop(
+            "signed_block",
+            100,
+            "nimbus/beacon_node.nim",
+            42,
+            OriginKind::FieldAccess,
+            "signed_block = proposeBlock(slot)",
+        );
+        for (rec_id, role, path, line, step) in peer_specs {
+            let tail_hop = make_hop(
+                "block_root",
+                step,
+                path,
+                line as i64,
+                OriginKind::TrivialCopy,
+                "onBlockGossip(msg)",
+            );
+            let chain = make_chain(vec![tail_hop]);
+            let mut resolver =
+                |sibling_id: &str, sibling_step: i64, _display: Option<&str>| -> Option<SiblingContinuation> {
+                    assert_eq!(sibling_id, "rec-nimbus");
+                    assert_eq!(sibling_step, 100);
+                    Some(SiblingContinuation {
+                        sibling_identity: TraceIdentity::new("rec-nimbus", "nimbus-cl"),
+                        sibling_hops: vec![proposer_hop.clone()],
+                        sibling_terminator: Terminator::new(TerminatorKind::Computational),
+                        sibling_truncated: false,
+                    })
+                };
+            let identity = TraceIdentity::new(rec_id, role);
+            let (resolved, outcome) =
+                apply_cross_process_clause(chain, &identity, &pair_index, &mut resolver as SiblingChainResolver);
+            assert!(
+                matches!(outcome, CrossProcessOutcome::Extended),
+                "receiver {role} must resolve cleanly back to proposer"
+            );
+            assert_eq!(resolved.hops.len(), 2);
+            assert_eq!(resolved.cross_process_spans.len(), 2);
+            assert_eq!(resolved.cross_process_spans[0].role, role);
+            assert_eq!(resolved.cross_process_spans[1].role, "nimbus-cl");
+            assert_recv_hop_carries_transition(&resolved, "rec-nimbus", 100);
+        }
+    }
+
     /// §14.3 ambiguous: multiple Send markers carry the same
     /// (boundary, key) — chain terminates with UnknownSource. No
     /// hops are appended beyond the receive side.

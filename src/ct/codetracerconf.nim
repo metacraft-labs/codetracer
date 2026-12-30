@@ -1,7 +1,10 @@
 import
-  std/options,
+  std/[options, os, parseopt, strutils, tables],
   confutils/defs,
+  confutils/clispec_config,
   cli/logging,
+  cli/ct_completion,
+  cli/ct_cli_texts,
   globals
 
 # TODO check if the values with special characters
@@ -26,7 +29,19 @@ type
     run,        ## All-in-one: start + exec + finish
     log,        ## Append a manual log line
     status,     ## Print run status
-    cancel      ## Cancel a run
+    cancel,     ## Cancel a run
+    whoami,     ## Show authenticated CodeTracer CI identity (mcl login)
+    orgs,       ## List organizations
+    projects,   ## List, inspect, create, update projects or view project insights
+    runs,       ## List CI runs with filters
+    list,       ## Alias for runs: list CI runs
+    logs,       ## Read or stream CI run logs
+    processes,  ## Inspect process tree, metrics, or environment for a run
+    traces,     ## List recorded traces for a run
+    download,   ## Download a recorded CI trace
+    retry,      ## Retry / re-run a CI run
+    insights,   ## Show organization or project CI insights
+    token       ## Manage CI API tokens (list, create, revoke)
 
   OmniscientDbMode* {.pure.} = enum
     ## M31 — client-controlled omniscient-DB upload mode for
@@ -138,6 +153,8 @@ type
     trace,         ## ct trace <sub> — graphics extraction / portable export
     `gfx-replay`,  ## ct gfx-replay — forwards to ``ct_gfx_player``
     doctor,        ## ct doctor [<lang>] — recorder readiness probe
+    plugins,       ## ct plugins [status] — installed plugins and their faults
+    extensions,    ## ct extensions <cmd> — Extensions Marketplace client
 
     # M7 (CodeTracer Launcher campaign): help delegate subcommands.
     # These power the `help-delegate` protocol from the launcher
@@ -146,84 +163,35 @@ type
     # subcommands to assemble and surface help.
     `ct-describe-commands`,
     `ct-help`,
-    `ct-complete`,
 
-    # M8 (CodeTracer Launcher campaign): shell completion script
-    # generator. Emits the per-shell completion script that the user
-    # sources or installs into their shell. The generated script calls
-    # back into ``codetracer ct-complete`` at runtime (see spec §2.7).
-    `ct-completions`,
+    # ``ct completion <shell>``: clispec's thin completion script for the
+    # shell, which calls back into ``ct __complete`` (answered by clispec's
+    # engine over ct's description; see ``ctAnswerCompletionRequest``).
+    # The launcher passes both words to this component unchanged.
+    completion,
 
 type
   # the following TODOs are for changes in confutils
   # TODO handle descriptions of commands
   CodetracerConf* = object
-    cwd* {.
-      name: "cwd"
-      desc: "Working directory for CodeTracer " &
-        "(useful when launched via macOS " &
-        "'open' which starts with cwd=/)"
-    .} : Option[string]
+    cwd*: Option[string]
 
-    envFiles* {.
-      name: "env-file"
-      desc: "Environment file(s) to load " &
-        "(newline-separated KEY=VALUE " &
-        "format). Can be specified multiple " &
-        "times; later files override " &
-        "earlier ones."
-      defaultValue: @[]
-    .} : seq[string]
+    envFiles*: seq[string]
 
-    env0Files* {.
-      name: "env0-file"
-      desc: "Environment file(s) to load " &
-        "(null-separated KEY=VALUE format " &
-        "from 'env -0'). Can be specified " &
-        "multiple times; later files " &
-        "override earlier ones."
-      defaultValue: @[]
-    .} : seq[string]
+    env0Files*: seq[string]
 
-    tmpEnvFiles* {.
-      name: "tmp-env-file"
-      desc: "Temporary environment file(s) " &
-        "to load (newline-separated " &
-        "KEY=VALUE format). Files are " &
-        "deleted after loading."
-      defaultValue: @[]
-    .} : seq[string]
+    tmpEnvFiles*: seq[string]
 
-    tmpEnv0Files* {.
-      name: "tmp-env0-file"
-      desc: "Temporary environment file(s) " &
-        "to load (null-separated KEY=VALUE " &
-        "format from 'env -0'). Files are " &
-        "deleted after loading."
-      defaultValue: @[]
-    .} : seq[string]
+    tmpEnv0Files*: seq[string]
 
     # These options are recognized directly because
     # Playwright injects them when launching Electron
     # apps for testing. They get forwarded to Electron.
-    inspect* {.
-      name: "inspect"
-      desc: "Node.js inspector port " &
-        "(injected by Playwright)"
-    .} : Option[string]
+    inspect*: Option[string]
 
-    remoteDebuggingPort* {.
-      name: "remote-debugging-port"
-      desc: "Chrome remote debugging port " &
-        "(injected by Playwright)"
-    .} : Option[string]
+    remoteDebuggingPort*: Option[string]
 
-    remoteDebuggingPipe* {.
-      name: "remote-debugging-pipe"
-      desc: "Chrome remote debugging pipe " &
-        "(injected by Playwright for testing)"
-      defaultValue: false
-    .} : bool
+    remoteDebuggingPipe*: bool
 
     # RV-1: the global `--deepreview <PATH>` option that used to live here is
     # RETIRED, not renamed.  DeepReview's whole command-line surface is the
@@ -239,112 +207,46 @@ type
 
     # Tab-vs-window policy overrides.
     # These apply to replay, run, and any command that opens a trace.
-    newTab* {.
-      name: "new-tab",
-      desc: "Open trace as a new tab " &
-        "in the existing window " &
-        "(overrides config)"
-      defaultValue: false
-    .}: bool
-    newWindow* {.
-      name: "new-window",
-      desc: "Open trace in a new " &
-        "Electron window " &
-        "(overrides config)"
-      defaultValue: false
-    .}: bool
+    newTab*: bool
+    newWindow*: bool
 
-    case cmd* {.
-      command,
-      defaultValue: StartUpCommand.noCommand
-    .}: StartUpCommand
+    case cmd*: StartUpCommand
     of StartUpCommand.noCommand:
-      noCmdArgs* {.
-        ignore
-      .}: string
+      noCmdArgs*: string
     # of `g++`:
     #   # forward the arguments to g++ compiler
-    #   gppArgs* {.
-    #     restOfArgs
-    #     defaultValue: @[]
-    #     desc: "Arguments to forward to g++"
-    #   .}: seq[string]
+    #   gppArgs*: seq[string]
     # of gcc:
     #   # forward the arguments to gcc compiler
-    #   gccArgs* {.
-    #     restOfArgs
-    #     defaultValue: @[]
-    #     desc: "Arguments to forward to gcc"
-    #   .} : seq[string]
+    #   gccArgs*: seq[string]
     # of rustc:
     #   # forward the arguments to rustc
-    #   rustcArgs* {.
-    #     restOfArgs
-    #     defaultValue: @[]
-    #     desc: "Arguments to forward to rustc"
-    #   .} : seq[string]
+    #   rustcArgs*: seq[string]
     # of `cargo`:
     #   # forward the arguments to cargo,
     #   # which will forward them to rustc
-    #   cargoArgs* {.
-    #     restOfArgs
-    #     defaultValue: @[]
-    #     desc: "Arguments to forward to cargo"
-    #   .} : seq[string]
+    #   cargoArgs*: seq[string]
     # of clang:
     #   # forward the arguments to clang
-    #   clangArgs* {.
-    #     restOfArgs
-    #     defaultValue: @[]
-    #     desc: "Arguments to forward to clang"
-    #   .} : seq[string]
+    #   clangArgs*: seq[string]
     # of ruby:
     #   # forward the arguments to ruby
-    #   rubyArgs* {.
-    #     restOfArgs
-    #     defaultValue: @[]
-    #     desc: "Arguments to forward to ruby"
-    #   .} : seq[string]
+    #   rubyArgs*: seq[string]
     # of python:
     #   # forward the arguments to python
-    #   pythonArgs* {.
-    #     restOfArgs
-    #     defaultValue: @[]
-    #     desc: "Arguments to forward to python"
-    #   .} : seq[string]
+    #   pythonArgs*: seq[string]
     # of lua:
     #   # forward the arguments to lua
-    #   luaArgs* {.
-    #     restOfArgs
-    #     defaultValue: @[]
-    #     desc: "Arguments to forward to lua"
-    #   .} : seq[string]
+    #   luaArgs*: seq[string]
     # of nim:
     #   # forward the arguments to nim compiler
-    #   nimArgs* {.
-    #     restOfArgs
-    #     defaultValue: @[]
-    #     desc: "Arguments to forward to nim"
-    #   .} : seq[string]
-    of install:
-      installCtOnPath* {.
-        name: "path",
-        abbr: "p",
-        desc: "Add ct to PATH " &
-          "(pass --no-path to skip)"
-        defaultValue: true
-      .}: bool
+    #   nimArgs*: seq[string]
+    of StartUpCommand.install:
+      installCtOnPath*: bool
       # TODO: This should be put behind a
       #       when defined(linux) condition,
       #       but Confutils doesn't support this.
-      installCtDesktopFile* {.
-        name: "desktop",
-        abbr: "d",
-        desc: "Install .desktop file " &
-          "(pass --no-desktop to skip, " &
-          "Linux only)"
-        defaultValue: true
-      .}: bool
+      installCtDesktopFile*: bool
       # BPF process monitoring setup. Enabled by
       # default -- all features are installed by
       # `ct install` unless explicitly opted out.
@@ -352,78 +254,31 @@ type
       # setcap. On NixOS, BPF is managed via
       # security.wrappers and setup is skipped
       # automatically.
-      installBpf* {.
-        name: "bpf",
-        desc: "Set up BPF monitoring " &
-          "(--no-bpf to skip)"
-        defaultValue: true
-      .}: bool
+      installBpf*: bool
       # Agent Harbor installation. Enabled by
       # default -- `ct install` downloads and runs
       # the official AH installer if `ah` is not
       # already on PATH.
       # Pass --no-agent-harbor to skip.
-      installAgentHarbor* {.
-        name: "agent-harbor",
-        desc: "Install Agent Harbor " &
-          "(pass --no-agent-harbor to skip)"
-        defaultValue: true
-      .}: bool
+      installAgentHarbor*: bool
       # Machine-readable JSON output for GUI
       # progress reporting. When enabled, emits
       # newline-delimited JSON events instead of
       # human-readable text.
-      installJson* {.
-        name: "json",
-        desc: "Output newline-delimited " &
-          "JSON progress events"
-        defaultValue: false
-      .}: bool
-    of list:
-      listFormat* {.
-        name: "format",
-        desc: "text or json",
-        defaultValue: "text"
-      .} : string
-      listTarget* {.
-        argument,
-        name: "target",
-        defaultValue: "local",
-        desc: "target for list: local or remote"
-      .}: string
-    of print:
-      printPath* {.
-        argument,
-        desc: "Path to trace directory, " &
-          ".ct file, or JSONL manifest"
-      .}: string
+      installJson*: bool
+    of StartUpCommand.list:
+      listFormat*: string
+      listTarget*: string
+    of StartUpCommand.print:
+      printPath*: string
 
-      printFilter* {.
-        name: "filter",
-        abbr: "f",
-        desc: "Filter events " &
-          "(e.g. 'calls', 'steps', " &
-          "'http', 'errors')"
-      .}: Option[string]
+      printFilter*: Option[string]
 
-      printFunction* {.
-        name: "function",
-        desc: "Show only events for " &
-          "this function name"
-      .}: Option[string]
+      printFunction*: Option[string]
 
-      printLimit* {.
-        name: "limit",
-        abbr: "n",
-        desc: "Maximum number of events " &
-          "to print"
-      .}: Option[int]
+      printLimit*: Option[int]
 
-      printFormat* {.
-        name: "format",
-        desc: "Output format: " &
-          "text (default), json, csv"
-      .}: Option[string]
+      printFormat*: Option[string]
 
       # `--verify` and `--follow` are flags, declared as plain `bool` with a
       # default like every other ct flag (`install --json`, `upload
@@ -432,53 +287,18 @@ type
       # so `ct print --verify <path>` spent the path on it and
       # `ct print <path> --verify` dropped it. See
       # src/ct/cli/print_options_test.nim.
-      printVerify* {.
-        name: "verify",
-        desc: "Verify recording quality " &
-          "(exit 0 if valid, 1 if not). " &
-          "Checks: trace files exist, " &
-          "events present, " &
-          "HTTP requests found."
-        defaultValue: false
-      .}: bool
+      printVerify*: bool
 
-      printFollow* {.
-        name: "follow",
-        abbr: "F",
-        desc: "Follow mode: watch for " &
-          "new events (like tail -f)"
-        defaultValue: false
-      .}: bool
+      printFollow*: bool
 
-    of help:
-      helpArgs* {.
-        ignore
-      .} : seq[string]
-    of console:
-      consoleRecordingId* {.
-        name: "id",
-        # M-REC-6: UUIDv7 recording-id.  See replayRecordingId above.
-        # ``--id=<uuid>`` accepts the canonical 36-char form or an 8+
-        # hex-char short prefix (see ``trace_index.findByRecordingIdPrefix``).
-        desc: "a recording id (UUIDv7) — accepts 8+ char short prefix"
-      .}: Option[string]
-      consoleTraceFolder* {.
-        name: "trace-folder",
-        abbr: "t",
-        desc: "the trace output folder"
-      .}: Option[string]
-      consoleLastTraceMatchingPattern* {.
-        argument,
-        desc: "a string matching the " &
-          "name of the traced program"
-      .}: Option[string]
-      consoleInteractive* {.
-        name: "interactive",
-        abbr: "i",
-        desc: "explicit flag for " &
-          "interactively choosing a trace"
-      .}: Option[bool]
-    of host:
+    of StartUpCommand.help:
+      helpArgs*: seq[string]
+    of StartUpCommand.console:
+      consoleRecordingId*: Option[string]
+      consoleTraceFolder*: Option[string]
+      consoleLastTraceMatchingPattern*: Option[string]
+      consoleInteractive*: Option[bool]
+    of StartUpCommand.host:
       # codetracer host --port <port>
       #        [--bind <addr>]
       #        [--backend-socket-port <port>]
@@ -497,245 +317,66 @@ type
       # required it), while `CLI/ct/host.md` §Options had always said
       # `auto-assign` — WD2's hosted path is exactly the case where the port is
       # the substrate's to allocate rather than the operator's to choose.
-      hostPort* {.
-        name: "port"
-        defaultValue: -1
-        desc: "Port to listen on " &
-          "(default: auto-assign; " &
-          "CODETRACER_HOST_PORT)"
-      .} : int
+      hostPort*: int
 
       # EMPTY MEANS "THE OPERATOR SAID NOTHING", which is the only way
       # `CODETRACER_HOST_BIND` can be consulted without also overriding an
       # explicit `--bind 127.0.0.1`. `resolveHostBind` in `trace/host.nim`
       # turns absence into loopback and carries the reasoning.
-      hostBind* {.
-        name: "bind"
-        defaultValue: ""
-        desc: "Interface to bind " &
-          "(default: 127.0.0.1; " &
-          "CODETRACER_HOST_BIND)"
-      .} : string
+      hostBind*: string
 
-      hostBackendSocketPort* {.
-        name: "backend-socket-port"
-        desc: "Port to listen on " &
-          "for backend socket"
-      .} : Option[int]
+      hostBackendSocketPort*: Option[int]
 
-      hostFrontendSocketPort* {.
-        name: "frontend-socket"
-        desc: "Port to listen on " &
-          "for frontend socket"
-      .} : Option[int]
+      hostFrontendSocketPort*: Option[int]
 
-      hostFrontendSocketParameters* {.
-        name: "frontend-socket-parameters"
-        defaultValue: ""
-        desc: "Parameters to forward " &
-          "to frontend socket"
-      .} : string
+      hostFrontendSocketParameters*: string
 
-      hostIdleTimeout* {.
-        name: "idle-timeout"
-        defaultValue: ""
-        desc: "Host idle timeout " &
-          "(e.g., 30s, 5m, 1h). " &
-          "Default 10m. " &
-          "Use 0/never to disable."
-      .} : string
+      hostIdleTimeout*: string
 
-      hostTracePath* {.
-        name: "trace-path"
-        defaultValue: ""
-        desc: "Path to a .ct file, trace " &
-          "folder, or local trace-storage " &
-          "manifest to auto-import and " &
-          "host. Skips the need for a " &
-          "separate ct import."
-      .} : string
+      hostTracePath*: string
 
-      hostManifestPath* {.
-        name: "manifest"
-        defaultValue: ""
-        desc: "Path to a local shared " &
-          "trace-storage or recording " &
-          "manifest to host."
-      .} : string
+      hostManifestPath*: string
 
-      hostStorageBaseUrl* {.
-        name: "storage-base-url"
-        defaultValue: ""
-        desc: "Base URL for storage-server " &
-          "manifest object reads. Also " &
-          "honors CODETRACER_STORAGE_BASE_URL."
-      .} : string
+      hostStorageBaseUrl*: string
 
-      hostStorageTenantId* {.
-        name: "storage-tenant-id"
-        defaultValue: ""
-        desc: "Tenant id for storage-server " &
-          "object reads. Also honors " &
-          "CODETRACER_STORAGE_TENANT_ID."
-      .} : string
+      hostStorageTenantId*: string
 
-      hostStorageToken* {.
-        name: "storage-token"
-        defaultValue: ""
-        desc: "Replay credential bearer token " &
-          "for storage-server object reads. " &
-          "Also honors " &
-          "CODETRACER_STORAGE_REPLAY_TOKEN."
-      .} : string
+      hostStorageToken*: string
 
-      hostStorageProtocol* {.
-        name: "storage-protocol"
-        defaultValue: ""
-        desc: "Storage protocol selector " &
-          "(default local-storage). Also " &
-          "honors CODETRACER_STORAGE_PROTOCOL."
-      .} : string
+      hostStorageProtocol*: string
 
-      hostTraceArg* {.
-        argument
-        defaultValue: ""
-        desc: "Trace id to run. If not a " &
-          "valid trace id, treats it " &
-          "as a trace folder"
-      .} : string
-    of `import`:
-      importTraceZipPath* {.
-        argument
-        desc: "Trace zip file to import"
-      .} : string
-      importOutputPath* {.
-        argument
-        defaultValue: ""
-        desc: "Output folder for " &
-          "the import command"
-      .} : string
-    of build:
-      buildProgramPath* {.
-        argument
-        desc: "path to program source code"
-      .} : string
-      buildOutputPath* {.
-        argument
-        defaultValue: ""
-        desc: "Output path"
-      .} : string
+      hostTraceArg*: string
+    of StartUpCommand.`import`:
+      importTraceZipPath*: string
+      importOutputPath*: string
+    of StartUpCommand.build:
+      buildProgramPath*: string
+      buildOutputPath*: string
     of StartupCommand.record:
-      recordLang* {.
-        name: "lang"
-        defaultValue: ""
-        desc: "Language of the recording " &
-          "(auto-detected from the " &
-          "program path)."
-        longDesc:
-          "Leave blank to auto-detect. " &
-          "Python scripts use the db " &
-          "backend and run with the same " &
-          "interpreter you would get " &
-          "from `python`, honoring " &
-          "CODETRACER_PYTHON_INTERPRETER" &
-          ", PYTHON_EXECUTABLE, " &
-          "PYTHONEXECUTABLE, PYTHON, " &
-          "or PATH. Ensure that " &
-          "interpreter has the " &
-          "codetracer_python_recorder " &
-          "package installed."
-      .} : string
+      recordLang*: string
 
-      recordOutputFolder* {.
-        name: "output-folder"
-        abbr: "o"
-        defaultValue: "."
-        desc: "Output folder for " &
-          "the recording"
-      .} : string
+      recordOutputFolder*: string
 
       # The MCR default and the per-host value set are stated HERE, not only
       # in codetracer-specs: `ct record --help` is where a user looks, and
       # "Record backend" told them nothing about either.  A value this host
       # cannot honour is refused with a message naming the host and the valid
       # values (see src/ct/trace/native_backend_selection.nim).
-      recordBackend* {.
-        name: "backend"
-        defaultValue: ""
-        desc: "Native recording backend. " &
-          "MCR is the default on every " &
-          "host, and `mcr` also pins it. " &
-          "Linux additionally accepts " &
-          "`rr`; Windows accepts `ttd`. " &
-          "A value this host cannot " &
-          "honour is refused, never " &
-          "silently downgraded. Not a " &
-          "language selector: see --lang."
-      .} : string
+      recordBackend*: string
 
-      recordExportFile* {.
-        name: "export"
-        abbr: "e"
-        defaultValue: "",
-        desc: "Export zip file for " &
-          "the recording"
-      .} : string
+      recordExportFile*: string
 
-      recordStylusTrace* {.
-        name: "stylus-trace"
-        abbr: "t"
-        defaultValue: ""
-        desc: "Path to a stylus emv " &
-          "trace json file"
-      .} : string
+      recordStylusTrace*: string
 
-      recordAddress* {.
-        name: "address"
-        abbr: "a"
-        defaultValue: ""
-        desc: "Address when we are " &
-          "recording in ci " &
-          "mode/environment"
-      .}: string
+      recordAddress*: string
 
-      recordSocket* {.
-        name: "socket"
-        defaultValue: ""
-        desc: "Path to socket for sending " &
-          "the trace events metadata " &
-          "when in ci mode/environment"
-      .}: string
+      recordSocket*: string
 
-      recordWithDiff* {.
-        name: "with-diff"
-        defaultValue: ""
-        desc: "Record a diff related to " &
-          "this trace and produce a " &
-          "multitrace. Arg can be " &
-          "`last-commit`, path to a " &
-          "diff file (must be from the " &
-          "current repo!) or a valid " &
-          "`git diff <arg>` arg"
-      .}: string
+      recordWithDiff*: string
 
-      recordStoreTraceFolderForPid* {.
-        name: "store-trace-folder-for-pid",
-        defaultValue: 0,
-        desc: "sets a pid, if we should " &
-          "store the resulting trace " &
-          "folder in a special tmp " &
-          "file, grouping info for a " &
-          "certain originating " &
-          "codetracer pid. 0 means " &
-          "'do not store in such a file'"
-      .}: int
+      recordStoreTraceFolderForPid*: int
 
-      recordUpload* {.
-        name: "upload",
-        desc: "upload the trace directly " &
-          "after recording and " &
-          "processing it"
-      .}: bool
+      recordUpload*: bool
 
       # P7.1: visual recording flag. When set, the recorder
       # captures graphics API activity in addition to the native
@@ -744,12 +385,7 @@ type
       # backends with a precise error message. The book references
       # ``ct record --use-interpose`` so users never have to call
       # ``ct-mcr record --use-interpose`` directly.
-      recordUseInterpose* {.
-        name: "use-interpose",
-        defaultValue: false,
-        desc: "Record graphics API calls for " &
-          "visual replay (MCR backend only)."
-      .}: bool
+      recordUseInterpose*: bool
 
       # The recorded program is a long-lived server rather than a run that
       # ends on its own.  This is a FLAG on `record` rather than a new
@@ -764,34 +400,15 @@ type
       #
       # See src/ct/trace/recorder_dispatch.nim's ServerSupport for what the
       # flag changes per language.
-      recordServer* {.
-        name: "server",
-        defaultValue: false,
-        desc: "Record a long-lived server. The recording stays readable " &
-          "while it runs, so `ct replay -t <folder>` in another terminal " &
-          "shows requests arriving live; stop it with Ctrl-C."
-      .}: bool
+      recordServer*: bool
 
       # `--portable` (codetracer-specs CLI/ct/record.md, "Portable traces"):
       # a dispatcher-owned option, forwarded to the backend the dispatcher
       # selects; a backend that cannot honour it refuses it by name (see
       # src/ct/trace/portable_route.nim).
-      recordPortable* {.
-        name: "portable",
-        defaultValue: false,
-        desc: "Make the trace replayable on another machine, or later " &
-          "after its files change: the MCR backend bundles every file " &
-          "the program mapped, their debug symbols and the platform " &
-          "description into the trace, and the rr backend packs the " &
-          "files the trace mapped into it. A backend that cannot do this " &
-          "yet refuses the flag. Also honors CODETRACER_PORTABLE=on|off; " &
-          "--upload implies it, and warns where it is not implemented."
-      .}: bool
+      recordPortable*: bool
 
-      recordProgram* {.
-        argument
-        desc: "Program to record"
-      .} : string
+      recordProgram*: string
 
       # NOTE: this cannot be `{.restOfArgs.}` even though that is exactly what
       # it is.  confutils rejects `restOfArgs` in any command that also has
@@ -802,181 +419,46 @@ type
       #
       # So the child's argv is split off from ct's own BEFORE confutils sees
       # it, in `codetracer.nim` -- see `splitRecordChildArgv` there.
-      recordArgs* {.
-        argument
-        defaultValue: @[]
-        desc: "Arguments for the recorded program",
-        longDesc: "Everything after `--` is passed to the recorded " &
-          "program unchanged, including flags."
-      .} : seq[string]
+      recordArgs*: seq[string]
 
     of StartupCommand.`record-test`:
-      recordTestTestName* {.
-        argument,
-        desc: "Test name",
-      .}: string
-      recordTestPath* {.
-        argument,
-        desc: "path to the test section"
-      .}: string
-      recordTestLine* {.
-        argument,
-        desc: "line number for " &
-          "the test section"
-      .}: int
-      recordTestColumn* {.
-        argument,
-        desc: "column number " &
-          "(can be 1 if nothing " &
-          "applicable) for test section"
-      .}: int
-      recordTestWithDiff* {.
-        name: "with-diff",
-        defaultValue: "",
-        desc: "Record a diff related to " &
-          "this trace and produce a " &
-          "multitrace. Arg can be " &
-          "`last-commit`, path to a " &
-          "diff file (must be from the " &
-          "current repo!) or a valid " &
-          "`git diff <arg>` arg"
-      .}: string
-      recordTestStoreTraceFolderForPid* {.
-        name: "store-trace-folder-for-pid",
-        defaultValue: 0,
-        desc: "sets a pid, if we should " &
-          "store the resulting trace " &
-          "folder in a special tmp " &
-          "file, grouping info for a " &
-          "certain originating " &
-          "codetracer pid. 0 means " &
-          "'do not store in such a file'"
-      .}: int
+      recordTestTestName*: string
+      recordTestPath*: string
+      recordTestLine*: int
+      recordTestColumn*: int
+      recordTestWithDiff*: string
+      recordTestStoreTraceFolderForPid*: int
     of StartupCommand.replay:
-      replayRecordingId* {.
-        name: "id",
-        # M-REC-6: ``--id`` is a UUIDv7 recording-id (lowercase
-        # hyphenated 36-char form).  Accepts an 8+ hex-char short prefix
-        # too; ambiguous prefixes error out with the list of matches
-        # (see ``trace_index.findByRecordingIdPrefix``).
-        desc: "a recording id (UUIDv7) — accepts 8+ char short prefix"
-      .}: Option[string]
-      replayTraceFolder* {.
-        name: "trace-folder",
-        abbr: "t",
-        desc: "the trace output folder " &
-          "or a multitrace archive"
-      .}: Option[string]
-      lastTraceMatchingPattern* {.
-        argument,
-        desc: "a string matching the " &
-          "name of the traced program"
-      .}: Option[string]
-      replayInteractive* {.
-        name: "interactive",
-        abbr: "i",
-        desc: "explicit flag for " &
-          "interactively choosing " &
-          "a trace"
-      .}: Option[bool]
+      replayRecordingId*: Option[string]
+      replayTraceFolder*: Option[string]
+      lastTraceMatchingPattern*: Option[string]
+      replayInteractive*: Option[bool]
       # Replay-engine options for native (MCR) recordings.  They reach the
       # engine as their Rule 3 environment twins, which every process between
       # `ct` and the engine passes on unchanged; see
       # `trace/replay_backend_env.nim`.  Values are checked before anything is
       # launched.  When neither the flag nor its variable is given, nothing is
       # published and the engine's own default applies.
-      replayThreadSyncOrder* {.
-        name: "thread-sync-order",
-        desc: "Thread synchronization order the replay enforces on a " &
-          "Windows native recording: 'total' or 'per-object' " &
-          "(env CT_THREAD_SYNC_ORDER; the flag wins). " &
-          "Unset: the replay backend's default"
-      .}: Option[string]
-      replayOsSimulation* {.
-        name: "os-simulation",
-        desc: "Replay mode for a native recording: 'weak-userspace', " &
-          "'strong-userspace' or 'strong-kernel' " &
-          "(env CT_OS_SIMULATION; the flag wins). " &
-          "Unset: the replay backend's default"
-      .}: Option[string]
-      replayFollowRequestSpans* {.
-        name: "follow-request-spans",
-        desc: "Follow requests in a growing container: '1' or '0' " &
-          "(env CT_FOLLOW_REQUEST_SPANS; the flag wins). Default off"
-      .}: Option[string]
+      replayThreadSyncOrder*: Option[string]
+      replayOsSimulation*: Option[string]
+      replayFollowRequestSpans*: Option[string]
     of StartupCommand.run:
-      runTracePathOrId* {.
-        argument
-        desc: "If not a valid trace ID, " &
-          "interpreted as a path to a " &
-          "trace, if not a valid path, " &
-          "interpreted as a program " &
-          "to run"
-      .} : string
+      runTracePathOrId*: string
 
-      runArgs* {.
-        restOfArgs
-        defaultValue: @[]
-        desc: "Arguments to forward " &
-          "to trace run command"
-      .} : seq[string]
-    of remote:
-      remoteArgs* {.
-        restOfArgs
-        defaultValue: @[]
-        desc: "Trace sharing utilities"
-      .}: seq[string]
-    of upload:
+      runArgs*: seq[string]
+    of StartUpCommand.remote:
+      remoteArgs*: seq[string]
+    of StartUpCommand.upload:
       # same args as replay
-      uploadRecordingId* {.
-        name: "id",
-        # M-REC-6: UUIDv7 recording-id.  See replayRecordingId above.
-        # Short-prefix matching applies.
-        desc: "a recording id (UUIDv7) — accepts 8+ char short prefix"
-      .}: Option[string]
-      uploadTraceFolder* {.
-        name: "trace-folder",
-        abbr: "t",
-        desc: "the trace output folder"
-      .}: Option[string]
-      uploadLastTraceMatchingPattern* {.
-        argument,
-        desc: "a string matching the " &
-          "name of the traced program"
-      .}: Option[string]
-      uploadInteractive* {.
-        name: "interactive",
-        abbr: "i",
-        desc: "explicit flag for " &
-          "interactively choosing " &
-          "a trace"
-      .}: Option[bool]
-      uploadOrg* {.
-        name: "org",
-        desc: "organization to upload to"
-      .}: Option[string]
-      uploadToken* {.
-        name: "token",
-        desc: "bearer token " &
-          "(uses stored token if omitted)"
-      .}: Option[string]
-      uploadBaseUrl* {.
-        name: "base-url",
-        desc: "override the " &
-          "remote server URL"
-      .}: Option[string]
-      uploadNoPortable* {.
-        name: "no-portable",
-        desc: "skip adding portable " &
-          "binaries/symbols to MCR traces " &
-          "before upload"
-      .}: bool
-      uploadNoSplitUpload* {.
-        name: "no-split-upload",
-        desc: "skip pre-split slice detection " &
-          "and force full trace upload " &
-          "even when slices are present"
-      .}: bool
+      uploadRecordingId*: Option[string]
+      uploadTraceFolder*: Option[string]
+      uploadLastTraceMatchingPattern*: Option[string]
+      uploadInteractive*: Option[bool]
+      uploadOrg*: Option[string]
+      uploadToken*: Option[string]
+      uploadBaseUrl*: Option[string]
+      uploadNoPortable*: bool
+      uploadNoSplitUpload*: bool
       # M31 — client-controlled omniscient-DB upload mode.
       # The recorder client picks how the cluster prepares the
       # M18 / M19 omniscient artefacts for the uploaded slice
@@ -985,49 +467,21 @@ type
       # ``omniscientDbMode`` field.  Default ``off`` matches
       # CS-M7 legacy behaviour so the server treats unsigned
       # uploads identically to pre-M31 clients.
-      uploadOmniscientDbMode* {.
-        name: "omniscient-db",
-        defaultValue: OmniscientDbMode.off,
-        desc: "how the server prepares the omniscient-DB " &
-          "artefacts for the uploaded slice " &
-          "(off | on | lazy | pre-prepared). " &
-          "See spec §6.8.6 / M31."
-      .}: OmniscientDbMode
+      uploadOmniscientDbMode*: OmniscientDbMode
       # AS-2 — the kind-neutral half of `ct upload`.  `--artifact` names a
       # local path to share whatever kind it holds; the kind is recognised
       # from what is in it, and `--kind` is how you say so when it cannot be
       # recognised unambiguously (or when you want to be explicit).
-      uploadArtifactPath* {.
-        name: "artifact",
-        desc: "path of a local artifact to share " &
-          "(a recording folder, or a review dataset " &
-          "directory produced by `ct review collect`)"
-      .}: Option[string]
-      uploadArtifactKind* {.
-        name: "kind",
-        desc: "what --artifact holds " &
-          "(recording | review-dataset); " &
-          "only needed when it cannot be " &
-          "recognised from the path itself"
-      .}: Option[string]
+      uploadArtifactPath*: Option[string]
+      uploadArtifactKind*: Option[string]
       # AS-3 — client-side encryption.  One flag, for every kind, because the
       # encryption is a property of the *store* and not of what is being
       # stored: `ct upload --encrypt` means the same thing whether the artifact
       # is a recording or a review dataset, and there is one code path behind
       # it.  The password itself is never a command-line argument — see
       # `--password-file` and `readUploadPassword` in `upload.nim` for why.
-      uploadEncrypt* {.
-        name: "encrypt",
-        desc: "encrypt the payload on this computer before uploading. " &
-          "The password is never sent to the service, and a lost password " &
-          "cannot be recovered — not by you and not by CodeTracer"
-      .}: bool
-      uploadPasswordFile* {.
-        name: "password-file",
-        desc: "read the encryption password from this file instead of " &
-          "prompting. Passing a password as a command-line argument is not " &
-          "supported: it would be visible to every process on the machine"
-      .}: Option[string]
+      uploadEncrypt*: bool
+      uploadPasswordFile*: Option[string]
       # A BOOLEAN flag rather than `--password-file -`, and that is a
       # correction rather than a preference.  With a value-taking option, a
       # bare `-` is parsed as the start of another option, so
@@ -1035,11 +489,7 @@ type
       # `--encrypt` it then reported "there is no terminal to ask on", and
       # without it the "you gave a password but not --encrypt" refusal never
       # fired.  A flag that takes no value cannot be swallowed that way.
-      uploadPasswordStdin* {.
-        name: "password-stdin",
-        desc: "read the encryption password from standard input " &
-          "(for scripts and CI). Mutually exclusive with --password-file"
-      .}: bool
+      uploadPasswordStdin*: bool
       # AS-4 — access control, on the same one surface and by the same rule as
       # `--encrypt`: who may read is a property of the *store* and not of what
       # is being stored, so this flag means the same thing for every kind.  An
@@ -1050,545 +500,1140 @@ type
       # typed as the enum here, because `confutils`' enum parsing is a
       # different door from `parseClosedEnumArgument` and the point of the
       # closed-set rule is that there is only one door.
-      uploadVisibility* {.
-        name: "visibility",
-        desc: "who may read the stored artifact: 'tenant' (members of the " &
-          "owning organisation, the default) or 'tenant-or-invite' (those, " &
-          "plus anyone holding an invite link)"
-      .}: Option[string]
-    of download:
-      traceDownloadUrl* {.
-        argument,
-        desc: "an url for an uploaded trace"
-      .}: string
-      downloadToken* {.
-        name: "token",
-        desc: "bearer token " &
-          "(uses stored token if omitted)"
-      .}: Option[string]
-      downloadBaseUrl* {.
-        name: "base-url",
-        desc: "override the " &
-          "remote server URL"
-      .}: Option[string]
+      uploadVisibility*: Option[string]
+    of StartUpCommand.download:
+      traceDownloadUrl*: string
+      downloadToken*: Option[string]
+      downloadBaseUrl*: Option[string]
       # AS-3 — the reading half.  A download does not have to be told whether
       # the artifact is encrypted: the payload says so itself, and `ct download`
       # only needs to be told the password when it is.
-      downloadPasswordFile* {.
-        name: "password-file",
-        desc: "read the decryption password from this file, " &
-          "when the artifact turns out to be encrypted"
-      .}: Option[string]
-      downloadPasswordStdin* {.
-        name: "password-stdin",
-        desc: "read the decryption password from standard input " &
-          "(for scripts and CI). Mutually exclusive with --password-file"
-      .}: bool
+      downloadPasswordFile*: Option[string]
+      downloadPasswordStdin*: bool
       # for now not needed: we directly import it
       # and delete the zip as a temp artifact
-      # traceDownloadOutput* {.
-      #   name: "output",
-      #   desc: "output path for the " &
-      #     "archive. if not passed: " &
-      #     "storing to an " &
-      #     "autogenerated path"
-      # .}: Option[string]
-    of login:
-      loginDefaultOrg* {.
-        name: "default-org",
-        desc: "set a default organization " &
-          "for uploads",
-      .}: Option[string]
-      loginBaseUrl* {.
-        name: "base-url",
-        desc: "override the " &
-          "remote server URL"
-      .}: Option[string]
-    of `set-default-org`:
-      setDefaultOrgName* {.
-        argument,
-        desc: "the name of an " &
-          "organization to be " &
-          "updated as default"
-      .}: string
-    of `get-default-org`:
+      # traceDownloadOutput*: Option[string]
+    of StartUpCommand.login:
+      loginDefaultOrg*: Option[string]
+      loginBaseUrl*: Option[string]
+      loginLicensingIssuer*: Option[string]
+      loginLicensingClientId*: Option[string]
+      loginLicensingAudience*: Option[string]
+      loginLicensingCaFile*: Option[string]
+      loginLicensingServer*: Option[string]
+    of StartUpCommand.`set-default-org`:
+      setDefaultOrgName*: string
+    of StartUpCommand.`get-default-org`:
       discard
-    of activate:
-      activateToken* {.
-        name: "token",
-        desc: "bearer token " &
-          "(uses stored token if omitted)"
-      .}: Option[string]
-      activateBaseUrl* {.
-        name: "base-url",
-        desc: "override the " &
-          "remote server URL"
-      .}: Option[string]
-    of `check-license`:
-      checkLicenseToken* {.
-        name: "token",
-        desc: "bearer token " &
-          "(uses stored token if omitted)"
-      .}: Option[string]
-      checkLicenseBaseUrl* {.
-        name: "base-url",
-        desc: "override the " &
-          "remote server URL"
-      .}: Option[string]
+    of StartUpCommand.activate:
+      activateToken*: Option[string]
+      activateBaseUrl*: Option[string]
+    of StartUpCommand.`check-license`:
+      checkLicenseToken*: Option[string]
+      checkLicenseBaseUrl*: Option[string]
     # of cmdDelete:
-    #   traceId* {.
-    #     name: "trace-id"
-    #     desc: "trace trace unique id"
-    #   .}: int
-    #   controlId* {.
-    #     name: "control-id",
-    #     desc: "the trace control id " &
-    #       "to delete the online trace"
-    #   .}: string
-    of arb:
-      arbitrumRpcUrl* {.
-        name: "arbitrum-rpc-url"
-        desc: "Arbitrum Node JSON-RPC URL"
-        defaultValue: "localhost"
-      .}: string
-      case arbCommand* {.
-        command,
-        defaultValue: ArbCommand.noCommand
-      .}: ArbCommand
+    #   traceId*: int
+    #   controlId*: string
+    of StartUpCommand.arb:
+      arbitrumRpcUrl*: string
+      case arbCommand*: ArbCommand
       of ArbCommand.noCommand:
         discard
-      of explorer:
+      of ArbCommand.explorer:
         discard
       of ArbCommand.record:
-        arbRecordTransaction* {.
-          argument
-          desc: "Hex-encoded transaction hash"
-        .}: string
+        arbRecordTransaction*: string
       of ArbCommand.replay:
-        arbReplayTransaction* {.
-          argument
-          desc: "Hex-encoded transaction hash"
-        .}: string
-      of deploy:
+        arbReplayTransaction*: string
+      of ArbCommand.deploy:
         discard
-      of listRecentTx:
+      of ArbCommand.listRecentTx:
         discard
-    of ci:
-      ciToken* {.
-        name: "token",
-        desc: "CI API token " &
-          "(uses CODETRACER_TOKEN " &
-          "env var if omitted)"
-      .}: Option[string]
-      ciBaseUrl* {.
-        name: "base-url",
-        desc: "Override the " &
-          "remote server URL"
-      .}: Option[string]
-      case ciCommand* {.
-        command,
-        defaultValue: CICommand.noCommand
-      .}: CICommand
+    of StartUpCommand.ci:
+      ciToken*: Option[string]
+      ciBaseUrl*: Option[string]
+      ciOrg*: Option[string]
+      ciJson*: bool
+      case ciCommand*: CICommand
       of CICommand.noCommand:
         discard
       of CICommand.start:
-        ciStartRepo* {.
-          name: "repo",
-          desc: "Repository URL " &
-            "(auto-detected from " &
-            "git remote if omitted)"
-        .}: Option[string]
-        ciStartCommit* {.
-          name: "commit",
-          desc: "Git commit SHA " &
-            "(auto-detected from " &
-            "HEAD if omitted)"
-        .}: Option[string]
-        ciStartBranch* {.
-          name: "branch",
-          desc: "Git branch name " &
-            "(auto-detected if omitted)"
-        .}: Option[string]
-        ciStartBaseCommit* {.
-          name: "base-commit",
-          desc: "Base commit SHA " &
-            "for diffing"
-        .}: Option[string]
-        ciStartLabel* {.
-          name: "label",
-          desc: "Human-readable label " &
-            "for the run"
-        .}: Option[string]
-        ciStartMonitorProcesses* {.
-          name: "monitor-processes",
-          desc: "Enable BPF process " &
-            "tree monitoring",
-          defaultValue: false
-        .}: bool
+        ciStartRepo*: Option[string]
+        ciStartCommit*: Option[string]
+        ciStartBranch*: Option[string]
+        ciStartBaseCommit*: Option[string]
+        ciStartLabel*: Option[string]
+        ciStartMonitorProcesses*: bool
       of CICommand.attach:
-        ciAttachRunId* {.
-          argument,
-          desc: "Run ID to attach to"
-        .}: string
+        ciAttachRunId*: string
       of CICommand.exec:
-        ciExecMonitorProcesses* {.
-          name: "monitor-processes",
-          desc: "Enable BPF-based " &
-            "process tree monitoring",
-          defaultValue: false
-        .}: bool
-        ciExecRecord* {.
-          name: "record",
-          desc: "Wrap command in " &
-            "ct record and " &
-            "auto-upload trace",
-          defaultValue: false
-        .}: bool
-        ciExecProgram* {.
-          argument,
-          desc: "Command to execute"
-        .}: string
-        ciExecArgs* {.
-          argument,
-          defaultValue: @[],
-          desc: "Arguments for " &
-            "the command"
-        .}: seq[string]
+        ciExecMonitorProcesses*: bool
+        ciExecRecord*: bool
+        ciExecProgram*: string
+        ciExecArgs*: seq[string]
       of CICommand.finish:
-        ciFinishStatus* {.
-          name: "status",
-          desc: "Override run status " &
-            "(passed/failed/error)"
-        .}: Option[string]
+        ciFinishStatus*: Option[string]
       of CICommand.run:
-        ciRunRepo* {.
-          name: "repo",
-          desc: "Repository URL " &
-            "(auto-detected from " &
-            "git remote if omitted)"
-        .}: Option[string]
-        ciRunCommit* {.
-          name: "commit",
-          desc: "Git commit SHA " &
-            "(auto-detected from " &
-            "HEAD if omitted)"
-        .}: Option[string]
-        ciRunBranch* {.
-          name: "branch",
-          desc: "Git branch name " &
-            "(auto-detected if omitted)"
-        .}: Option[string]
-        ciRunBaseCommit* {.
-          name: "base-commit",
-          desc: "Base commit SHA " &
-            "for diffing"
-        .}: Option[string]
-        ciRunLabel* {.
-          name: "label",
-          desc: "Human-readable label " &
-            "for the run"
-        .}: Option[string]
-        ciRunMonitorProcesses* {.
-          name: "monitor-processes",
-          desc: "Enable BPF process " &
-            "tree monitoring",
-          defaultValue: false
-        .}: bool
-        ciRunRecord* {.
-          name: "record",
-          desc: "Wrap command in " &
-            "ct record and " &
-            "auto-upload trace",
-          defaultValue: false
-        .}: bool
-        ciRunProgram* {.
-          argument,
-          desc: "Command to execute"
-        .}: string
-        ciRunArgs* {.
-          argument,
-          defaultValue: @[],
-          desc: "Arguments for " &
-            "the command"
-        .}: seq[string]
+        ciRunRepo*: Option[string]
+        ciRunCommit*: Option[string]
+        ciRunBranch*: Option[string]
+        ciRunBaseCommit*: Option[string]
+        ciRunLabel*: Option[string]
+        ciRunMonitorProcesses*: bool
+        ciRunRecord*: bool
+        ciRunProgram*: string
+        ciRunArgs*: seq[string]
       of CICommand.log:
-        ciLogMessage* {.
-          argument,
-          desc: "Log message to append"
-        .}: string
+        ciLogMessage*: string
       of CICommand.status:
-        discard
+        ciStatusRunId*: Option[string]
       of CICommand.cancel:
+        ciCancelRunId*: Option[string]
+      of CICommand.whoami:
         discard
-    of `index-diff`:
-      indexDiffTracePath* {.
-        argument
-        desc: "Path to a trace with " &
-          "diffs: for now indexing " &
-          "only a single trace"
-      .}: string
-    of edit:
-      editPath* {.
-        argument
-        desc: "Path to a directory or " &
-          "file to open for editing"
-      .}: string
+      of CICommand.orgs:
+        discard
+      of CICommand.projects:
+        ciProjectsAction*: string
+        ciProjectsTarget*: Option[string]
+        ciProjectsRepo*: Option[string]
+        ciProjectsName*: Option[string]
+        ciProjectsDefaultBranch*: Option[string]
+        ciProjectsCreateToken*: bool
+      of CICommand.runs:
+        ciRunsStatus*: Option[string]
+        ciRunsBranch*: Option[string]
+        ciRunsRepo*: Option[string]
+        ciRunsProject*: Option[string]
+        ciRunsSearch*: Option[string]
+        ciRunsPage*: int
+        ciRunsPageSize*: int
+      of CICommand.list:
+        ciListStatus*: Option[string]
+        ciListBranch*: Option[string]
+        ciListRepo*: Option[string]
+        ciListProject*: Option[string]
+        ciListSearch*: Option[string]
+        ciListPage*: int
+        ciListPageSize*: int
+      of CICommand.logs:
+        ciLogsRunId*: Option[string]
+        ciLogsPid*: Option[int]
+        ciLogsStream*: Option[string]
+        ciLogsAfterSequence*: int
+        ciLogsLimit*: int
+        ciLogsFollow*: bool
+        ciLogsRaw*: bool
+        ciLogsStripAnsi*: bool
+      of CICommand.processes:
+        ciProcessesRunId*: Option[string]
+        ciProcessesPid*: Option[int]
+        ciProcessesMetrics*: bool
+        ciProcessesEnv*: bool
+      of CICommand.traces:
+        ciTracesRunId*: Option[string]
+      of CICommand.download:
+        ciDownloadRunId*: string
+        ciDownloadTraceId*: string
+        ciDownloadOutput*: Option[string]
+        ciDownloadUrlOnly*: bool
+        ciDownloadForce*: bool
+      of CICommand.retry:
+        ciRetryRunId*: string
+      of CICommand.insights:
+        ciInsightsProject*: Option[string]
+      of CICommand.token:
+        ciTokenAction*: string
+        ciTokenId*: Option[string]
+        ciTokenName*: Option[string]
+        ciTokenScopes*: Option[string]
+        ciTokenProject*: Option[string]
+    of StartUpCommand.`index-diff`:
+      indexDiffTracePath*: string
+    of StartUpCommand.edit:
+      editPath*: string
 
-    of review:
-      reviewPath* {.
-        argument
-        defaultValue: ""
-        desc: "Path to a review dataset: " &
-          "a review.json file, or a " &
-          "directory produced by " &
-          "`ct review collect`"
-      .}: string
+    of StartUpCommand.review:
+      reviewPath*: string
 
     # of `import`:
-    #   importTraceZipPath* {.
-    #     argument
-    #     desc: "Trace zip file to import"
-    #   .} : string
-    #   importOutputPath* {.
-    #     argument
-    #     defaultValue: ""
-    #     desc: "Output folder for " &
-    #       "the import command"
-    #   .} : string
+    #   importTraceZipPath*: string
+    #   importOutputPath*: string
     # of `import-db-trace`:
-    #   importDbTracePath* {.
-    #     argument
-    #     desc: "Trace path to import"
-    #   .}: string
+    #   importDbTracePath*: string
     # of summary:
-    #   summaryTraceId* {.
-    #     argument
-    #     desc: "Trace id to summarize"
-    #   .} : int
+    #   summaryTraceId*: int
 
-    #   summaryOutputFolder* {.
-    #     argument
-    #     desc: "Output folder for " &
-    #       "the summary command."
-    #   .} : string
+    #   summaryOutputFolder*: string
     # of `report-bug`:
-    #   title* {.
-    #     name: "title",
-    #     defaultValue: "",
-    #     desc: "Title for the bug " &
-    #       "report message"
-    #   .} : string
-    #   description* {.
-    #     name: "description",
-    #     defaultValue: "",
-    #     desc: "Description for the " &
-    #       "bug report message"
-    #   .} : string
-    #   pid* {.
-    #     argument,
-    #     defaultValue: "last",
-    #     desc: "PID number for " &
-    #       "the process"
-    #   .} : string
-    #   confirmSend* {.
-    #     name: "confirm-send",
-    #     defaultValue: true,
-    #     desc: "Warning message for " &
-    #       "sensative data"
-    #   .} : bool
-    of electron:
-      electronAppArgs* {.
-        restOfArgs
-        defaultValue: @[]
-        desc: "Arguments for electron",
-        longDesc: "a wrapper to be able " &
-          "to call directly the " &
-          "electron in our distribution"
-      .} : seq[string]
-    of `trace-metadata`:
-      recordingMetadataIdArg* {.
-        name: "id",
-        # M-REC-6: UUIDv7 recording-id string.  Accepts an 8+ char
-        # short prefix; the lookup goes through
-        # ``trace_index.findByRecordingIdPrefix``.
-        desc: "a recording id (UUIDv7) — accepts 8+ char short prefix"
-      .} : Option[string]
-      traceMetadataPathArg* {.
-        name: "path",
-        desc: "path for a trace"
-      .}: Option[string]
-      traceMetadataRecordPidArg* {.
-        name: "record-pid",
-        abbr: "r",
-        desc: "record pid for a trace"
-      .}: Option[int]
-      traceMetadataProgramArg* {.
-        name: "program",
-        desc: "program pattern to " &
-          "find a trace with"
-      .}: Option[string]
-      traceMetadataRecent* {.
-        name: "recent",
-        desc: "return recent traces",
-        defaultValue: false,
-      .}: bool
-      traceMetadataRecentFolders* {.
-        name: "recent-folders",
-        desc: "return recent folders",
-        defaultValue: false,
-      .}: bool
-      traceMetadataAddRecentFolder* {.
-        name: "add-recent-folder",
-        desc: "add a folder to " &
-          "recent folders"
-      .}: Option[string]
-      traceMetadataRecentLimit* {.
-        name: "limit",
-        desc: "recent traces/folders " &
-          "limit",
-        defaultValue: 4,
-      .}: int
-      traceMetadataTest* {.
-        name: "test",
-        defaultValue: false,
-      .}: bool
-    of start_backend:
-      backendKind* {.
-        argument
-        desc: "This is the backend kind" &
-          " - either 'db' or 'rr'"
-      .}: string
-      isStdio* {.
-        name: "stdio",
-        defaultValue: false,
-      .}: bool
-      socketPath* {.
-        name: "socket-path",
-      .}: Option[string]
+    #   title*: string
+    #   description*: string
+    #   pid*: string
+    #   confirmSend*: bool
+    of StartUpCommand.electron:
+      electronAppArgs*: seq[string]
+    of StartUpCommand.`trace-metadata`:
+      recordingMetadataIdArg*: Option[string]
+      traceMetadataPathArg*: Option[string]
+      traceMetadataRecordPidArg*: Option[int]
+      traceMetadataProgramArg*: Option[string]
+      traceMetadataRecent*: bool
+      traceMetadataRecentFolders*: bool
+      traceMetadataAddRecentFolder*: Option[string]
+      traceMetadataRecentLimit*: int
+      traceMetadataImportCt*: Option[string]
+      traceMetadataImportSource*: Option[string]
+      traceMetadataTest*: bool
+    of StartUpCommand.start_backend:
+      backendKind*: string
+      isStdio*: bool
+      socketPath*: Option[string]
 
     # P7.1 ``ct trace`` subcommand parent. Mirrors the ``ct ci``
     # multi-level pattern so each post-processing operation gets
     # its own help block and argument schema.
     of StartupCommand.trace:
-      case traceCommand* {.
-        command,
-        defaultValue: TraceCommand.noCommand
-      .}: TraceCommand
+      case traceCommand*: TraceCommand
       of TraceCommand.noCommand:
         discard
       of TraceCommand.`extract-gfx`:
-        traceExtractGfxOutputDir* {.
-          name: "output-dir",
-          abbr: "o",
-          desc: "Directory to extract the " &
-            "graphics stream into. Required."
-        .}: string
-        traceExtractGfxPath* {.
-          argument,
-          desc: "Path to the .ct trace " &
-            "container to extract."
-        .}: string
+        traceExtractGfxOutputDir*: string
+        traceExtractGfxPath*: string
       of TraceCommand.`export`:
-        traceExportPortable* {.
-          name: "portable",
-          defaultValue: false,
-          desc: "Produce a portable export " &
-            "with embedded binaries and " &
-            "debug symbols."
-        .}: bool
-        traceExportOutput* {.
-          name: "output",
-          abbr: "o",
-          desc: "Output path for the exported " &
-            "trace (required)."
-        .}: string
-        traceExportPath* {.
-          argument,
-          desc: "Path to the source trace to " &
-            "export."
-        .}: string
+        traceExportPortable*: bool
+        traceExportOutput*: string
+        traceExportPath*: string
       of TraceCommand.`omniscient-prep`:
-        traceOmniscientPrepMode* {.
-          name: "mode",
-          defaultValue: "on",
-          desc: "OmniscientDB preparation mode."
-        .}: string
-        traceOmniscientPrepPath* {.
-          argument,
-          desc: "Path to the trace or trace folder."
-        .}: string
+        traceOmniscientPrepMode*: string
+        traceOmniscientPrepPath*: string
 
     # P7.1 ``ct gfx-replay`` forwards to ``ct_gfx_player``.  The
     # binary is resolved via ``CODETRACER_CT_GFX_PLAYER_CMD`` and
     # falls back to a sibling-of-ct lookup + PATH.
-    of `gfx-replay`:
-      gfxReplayGfxStream* {.
-        name: "gfx-stream",
-        desc: "Path to the extracted " &
-          "graphics-stream directory " &
-          "(required)."
-      .}: string
-      gfxReplayHttp* {.
-        name: "http",
-        defaultValue: false,
-        desc: "Start the player as an HTTP " &
-          "server (used by the GUI)."
-      .}: bool
-      gfxReplayPort* {.
-        name: "port",
-        desc: "Port for the HTTP player " &
-          "(only meaningful with --http)."
-      .}: Option[int]
-      gfxReplayBackend* {.
-        name: "backend",
-        defaultValue: "",
-        desc: "Rendering backend selector " &
-          "(e.g. 'software' or 'hardware')."
-      .}: string
+    of StartUpCommand.`gfx-replay`:
+      gfxReplayGfxStream*: string
+      gfxReplayHttp*: bool
+      gfxReplayPort*: Option[int]
+      gfxReplayBackend*: string
 
     # P7.1 ``ct doctor`` probes recorder readiness. When a
     # language argument is supplied (``ct doctor python``) the
     # probe is targeted; without an argument, every known
     # recorder is probed.
-    of doctor:
-      doctorLanguage* {.
-        argument,
-        defaultValue: "",
-        desc: "Recorder to probe " &
-          "(python, ruby, javascript, ...), or `terminal` for this " &
-          "terminal's capability report and glyph test card. " &
-          "Omit to probe every known recorder."
-      .}: string
+    of StartUpCommand.doctor:
+      doctorLanguage*: string
+
+    # Extensibility-Model.md §11.6.5: `ct plugins status` prints what the
+    # Plugins pane shows, from what is on disk.
+    of StartUpCommand.plugins:
+      pluginsAction*: string
+    of StartUpCommand.extensions:
+      extensionsAction*: string
 
     # M7: Help delegate subcommands. The full machinery lives in
     # ``src/ct/launch/help_delegate.nim``; here we just declare the
     # subcommand surfaces so confutils accepts them on the command
     # line. See spec §2.6 (Help Screen Assembly) for the protocol
     # the launcher uses to drive these subcommands.
-    of `ct-describe-commands`:
-      ctDescribeCommandsArgs* {.
-        ignore
-      .}: seq[string]
-    of `ct-help`:
-      ctHelpArgs* {.
-        ignore
-      .}: seq[string]
-    of `ct-complete`:
-      ctCompleteArgs* {.
-        argument
-        defaultValue: @[]
-        desc: "Partial command line to complete"
-      .}: seq[string]
+    of StartUpCommand.`ct-describe-commands`:
+      ctDescribeCommandsArgs*: seq[string]
+    of StartUpCommand.`ct-help`:
+      ctHelpArgs*: seq[string]
 
-    # M8: ``ct-completions <shell>`` emits the per-shell completion
-    # script. The script content is hardcoded per-shell in
-    # ``src/ct/launch/help_delegate.nim`` and printed to stdout.
-    of `ct-completions`:
-      ctCompletionsShell* {.
-        argument
-        defaultValue: ""
-        desc: "Target shell (bash, zsh, fish)"
-      .}: string
+    # ``completion <shell>``: one of ``CtCompletionShells``.
+    of StartUpCommand.completion:
+      completionShell*: string
+
+
+# ─── ct's command line as a clispec description (CS-M10) ────────────────────
+#
+# `CodetracerConf` above is a plain case object.  ct's command line is the
+# clispec description in `cli/ct_cli_description.nim`, instantiated through
+# confutils' `cliConfiguration`; `toCodetracerConf` fills the object from what
+# it parses, so `runInitial`, `customValidateConfig` and the launch code read
+# the same fields as before.  `CodetracerConf.load` keeps the signature of
+# confutils' loader and the parsing of nim-confutils' `codetracer` branch
+# (172981d; CS-M10's decision of 2026-11-16, option (a)): its error texts on
+# stderr and exit 1, its version text, and the `<app path>_<NAME>`
+# environment variables.  Help is clispec's: the help screens are what
+# clispec's printer prints for the description (`ctHelpScreen`: its default
+# design, at the terminal's width and coloured on a terminal, without the
+# environment suffixes and the `--<letter>` aliases the description declares
+# only for parsing), not confutils' classic layout.
+
+proc parseCliValue*(text: string; value: var int) {.raises: [CliValueError].} =
+  ## confutils' `parseCmdArg(int)`, with its message.
+  try:
+    value = int(parseBiggestInt(text))
+  except ValueError as e:
+    raise (ref CliValueError)(msg: e.msg, expected: e.msg)
+
+proc parseCliValue*(text: string; value: var bool) {.raises: [CliValueError].} =
+  ## confutils' `parseCmdArg(bool)` (an empty value is true), with its
+  ## message.
+  try:
+    value = text.len == 0 or parseBool(text)
+  except ValueError:
+    let msg = "'" & text & "' is not a valid boolean value. Supported " &
+      "values are on/off, yes/no, true/false or 1/0"
+    raise (ref CliValueError)(msg: msg, expected: msg)
+
+proc parseCliValue*(text: string; value: var OmniscientDbMode) {.
+    raises: [CliValueError].} =
+  ## confutils' enum setter (`parseEnumNormalized`: case and `_` ignored in
+  ## every letter), with its message.
+  for v in OmniscientDbMode:
+    if normalize($v) == normalize(text):
+      value = v
+      return
+  let msg = "Invalid enum value: " & text
+  raise (ref CliValueError)(msg: msg, expected: msg)
+
+include cli/ct_cli_description
+
+proc toCodetracerConf*(c: CtCli): CodetracerConf =
+  ## The one place that knows the shape clispec generates: a plain
+  ## `CodetracerConf`, field by field.
+  case c.command
+  of CtCliCommand.call, CtCliCommand.`noCommand`:
+    result = CodetracerConf(cmd: StartUpCommand.`noCommand`)
+  of CtCliCommand.`replay`:
+    result = CodetracerConf(cmd: StartUpCommand.`replay`)
+    result.replayRecordingId = c.`replay`.replayRecordingId
+    result.replayTraceFolder = c.`replay`.replayTraceFolder
+    result.lastTraceMatchingPattern = c.`replay`.lastTraceMatchingPattern
+    result.replayInteractive = c.`replay`.replayInteractive
+    result.replayThreadSyncOrder = c.`replay`.replayThreadSyncOrder
+    result.replayOsSimulation = c.`replay`.replayOsSimulation
+    result.replayFollowRequestSpans = c.`replay`.replayFollowRequestSpans
+  of CtCliCommand.`run`:
+    result = CodetracerConf(cmd: StartUpCommand.`run`)
+    result.runTracePathOrId = c.`run`.runTracePathOrId
+    result.runArgs = c.`run`.runArgs
+  of CtCliCommand.`remote`:
+    result = CodetracerConf(cmd: StartUpCommand.`remote`)
+    result.remoteArgs = c.`remote`.remoteArgs
+  of CtCliCommand.`install`:
+    result = CodetracerConf(cmd: StartUpCommand.`install`)
+    result.installCtOnPath = c.`install`.installCtOnPath
+    result.installCtDesktopFile = c.`install`.installCtDesktopFile
+    result.installBpf = c.`install`.installBpf
+    result.installAgentHarbor = c.`install`.installAgentHarbor
+    result.installJson = c.`install`.installJson
+  of CtCliCommand.`upload`:
+    result = CodetracerConf(cmd: StartUpCommand.`upload`)
+    result.uploadRecordingId = c.`upload`.uploadRecordingId
+    result.uploadTraceFolder = c.`upload`.uploadTraceFolder
+    result.uploadLastTraceMatchingPattern = c.`upload`.uploadLastTraceMatchingPattern
+    result.uploadInteractive = c.`upload`.uploadInteractive
+    result.uploadOrg = c.`upload`.uploadOrg
+    result.uploadToken = c.`upload`.uploadToken
+    result.uploadBaseUrl = c.`upload`.uploadBaseUrl
+    result.uploadNoPortable = c.`upload`.uploadNoPortable
+    result.uploadNoSplitUpload = c.`upload`.uploadNoSplitUpload
+    result.uploadOmniscientDbMode = c.`upload`.uploadOmniscientDbMode
+    result.uploadArtifactPath = c.`upload`.uploadArtifactPath
+    result.uploadArtifactKind = c.`upload`.uploadArtifactKind
+    result.uploadEncrypt = c.`upload`.uploadEncrypt
+    result.uploadPasswordFile = c.`upload`.uploadPasswordFile
+    result.uploadPasswordStdin = c.`upload`.uploadPasswordStdin
+    result.uploadVisibility = c.`upload`.uploadVisibility
+  of CtCliCommand.`download`:
+    result = CodetracerConf(cmd: StartUpCommand.`download`)
+    result.traceDownloadUrl = c.`download`.traceDownloadUrl
+    result.downloadToken = c.`download`.downloadToken
+    result.downloadBaseUrl = c.`download`.downloadBaseUrl
+    result.downloadPasswordFile = c.`download`.downloadPasswordFile
+    result.downloadPasswordStdin = c.`download`.downloadPasswordStdin
+  of CtCliCommand.`login`:
+    result = CodetracerConf(cmd: StartUpCommand.`login`)
+    result.loginDefaultOrg = c.`login`.loginDefaultOrg
+    result.loginBaseUrl = c.`login`.loginBaseUrl
+    result.loginLicensingIssuer = c.`login`.loginLicensingIssuer
+    result.loginLicensingClientId = c.`login`.loginLicensingClientId
+    result.loginLicensingAudience = c.`login`.loginLicensingAudience
+    result.loginLicensingCaFile = c.`login`.loginLicensingCaFile
+    result.loginLicensingServer = c.`login`.loginLicensingServer
+  of CtCliCommand.`setDefaultOrg`:
+    result = CodetracerConf(cmd: StartUpCommand.`set-default-org`)
+    result.setDefaultOrgName = c.`setDefaultOrg`.setDefaultOrgName
+  of CtCliCommand.`getDefaultOrg`:
+    result = CodetracerConf(cmd: StartUpCommand.`get-default-org`)
+  of CtCliCommand.`activate`:
+    result = CodetracerConf(cmd: StartUpCommand.`activate`)
+    result.activateToken = c.`activate`.activateToken
+    result.activateBaseUrl = c.`activate`.activateBaseUrl
+  of CtCliCommand.`checkLicense`:
+    result = CodetracerConf(cmd: StartUpCommand.`check-license`)
+    result.checkLicenseToken = c.`checkLicense`.checkLicenseToken
+    result.checkLicenseBaseUrl = c.`checkLicense`.checkLicenseBaseUrl
+  of CtCliCommand.`build`:
+    result = CodetracerConf(cmd: StartUpCommand.`build`)
+    result.buildProgramPath = c.`build`.buildProgramPath
+    result.buildOutputPath = c.`build`.buildOutputPath
+  of CtCliCommand.`record`:
+    result = CodetracerConf(cmd: StartUpCommand.`record`)
+    result.recordLang = c.`record`.recordLang
+    result.recordOutputFolder = c.`record`.recordOutputFolder
+    result.recordBackend = c.`record`.recordBackend
+    result.recordExportFile = c.`record`.recordExportFile
+    result.recordStylusTrace = c.`record`.recordStylusTrace
+    result.recordAddress = c.`record`.recordAddress
+    result.recordSocket = c.`record`.recordSocket
+    result.recordWithDiff = c.`record`.recordWithDiff
+    result.recordStoreTraceFolderForPid = c.`record`.recordStoreTraceFolderForPid
+    result.recordUpload = c.`record`.recordUpload
+    result.recordUseInterpose = c.`record`.recordUseInterpose
+    result.recordServer = c.`record`.recordServer
+    result.recordPortable = c.`record`.recordPortable
+    result.recordProgram = c.`record`.recordProgram
+    result.recordArgs = c.`record`.recordArgs
+  of CtCliCommand.`recordTest`:
+    result = CodetracerConf(cmd: StartUpCommand.`record-test`)
+    result.recordTestTestName = c.`recordTest`.recordTestTestName
+    result.recordTestPath = c.`recordTest`.recordTestPath
+    result.recordTestLine = c.`recordTest`.recordTestLine
+    result.recordTestColumn = c.`recordTest`.recordTestColumn
+    result.recordTestWithDiff = c.`recordTest`.recordTestWithDiff
+    result.recordTestStoreTraceFolderForPid = c.`recordTest`.recordTestStoreTraceFolderForPid
+  of CtCliCommand.`console`:
+    result = CodetracerConf(cmd: StartUpCommand.`console`)
+    result.consoleRecordingId = c.`console`.consoleRecordingId
+    result.consoleTraceFolder = c.`console`.consoleTraceFolder
+    result.consoleLastTraceMatchingPattern = c.`console`.consoleLastTraceMatchingPattern
+    result.consoleInteractive = c.`console`.consoleInteractive
+  of CtCliCommand.`host`:
+    result = CodetracerConf(cmd: StartUpCommand.`host`)
+    # -1: no `--port` (auto-assign); the description leaves it unset rather
+    # than showing a `-1` default in help.
+    result.hostPort = c.`host`.hostPort.get(-1)
+    result.hostBind = c.`host`.hostBind
+    result.hostBackendSocketPort = c.`host`.hostBackendSocketPort
+    result.hostFrontendSocketPort = c.`host`.hostFrontendSocketPort
+    result.hostFrontendSocketParameters = c.`host`.hostFrontendSocketParameters
+    result.hostIdleTimeout = c.`host`.hostIdleTimeout
+    result.hostTracePath = c.`host`.hostTracePath
+    result.hostManifestPath = c.`host`.hostManifestPath
+    result.hostStorageBaseUrl = c.`host`.hostStorageBaseUrl
+    result.hostStorageTenantId = c.`host`.hostStorageTenantId
+    result.hostStorageToken = c.`host`.hostStorageToken
+    result.hostStorageProtocol = c.`host`.hostStorageProtocol
+    result.hostTraceArg = c.`host`.hostTraceArg
+  of CtCliCommand.`import`:
+    result = CodetracerConf(cmd: StartUpCommand.`import`)
+    result.importTraceZipPath = c.`import`.importTraceZipPath
+    result.importOutputPath = c.`import`.importOutputPath
+  of CtCliCommand.`arb`:
+    case c.`arb`.command
+    of CtCliArbCommand.call, CtCliArbCommand.`noCommand`:
+      result = CodetracerConf(cmd: StartUpCommand.`arb`, arbCommand: ArbCommand.`noCommand`)
+    of CtCliArbCommand.`explorer`:
+      result = CodetracerConf(cmd: StartUpCommand.`arb`, arbCommand: ArbCommand.`explorer`)
+    of CtCliArbCommand.`record`:
+      result = CodetracerConf(cmd: StartUpCommand.`arb`, arbCommand: ArbCommand.`record`)
+      result.arbRecordTransaction = c.`arb`.`record`.arbRecordTransaction
+    of CtCliArbCommand.`replay`:
+      result = CodetracerConf(cmd: StartUpCommand.`arb`, arbCommand: ArbCommand.`replay`)
+      result.arbReplayTransaction = c.`arb`.`replay`.arbReplayTransaction
+    of CtCliArbCommand.`deploy`:
+      result = CodetracerConf(cmd: StartUpCommand.`arb`, arbCommand: ArbCommand.`deploy`)
+    of CtCliArbCommand.`listRecentTx`:
+      result = CodetracerConf(cmd: StartUpCommand.`arb`, arbCommand: ArbCommand.`listRecentTx`)
+    result.arbitrumRpcUrl = c.`arb`.arbitrumRpcUrl
+  of CtCliCommand.`ci`:
+    case c.`ci`.command
+    of CtCliCiCommand.call, CtCliCiCommand.`noCommand`:
+      result = CodetracerConf(cmd: StartUpCommand.`ci`, ciCommand: CICommand.`noCommand`)
+    of CtCliCiCommand.`start`:
+      result = CodetracerConf(cmd: StartUpCommand.`ci`, ciCommand: CICommand.`start`)
+      result.ciStartRepo = c.`ci`.`start`.ciStartRepo
+      result.ciStartCommit = c.`ci`.`start`.ciStartCommit
+      result.ciStartBranch = c.`ci`.`start`.ciStartBranch
+      result.ciStartBaseCommit = c.`ci`.`start`.ciStartBaseCommit
+      result.ciStartLabel = c.`ci`.`start`.ciStartLabel
+      result.ciStartMonitorProcesses = c.`ci`.`start`.ciStartMonitorProcesses
+    of CtCliCiCommand.`attach`:
+      result = CodetracerConf(cmd: StartUpCommand.`ci`, ciCommand: CICommand.`attach`)
+      result.ciAttachRunId = c.`ci`.`attach`.ciAttachRunId
+    of CtCliCiCommand.`exec`:
+      result = CodetracerConf(cmd: StartUpCommand.`ci`, ciCommand: CICommand.`exec`)
+      result.ciExecMonitorProcesses = c.`ci`.`exec`.ciExecMonitorProcesses
+      result.ciExecRecord = c.`ci`.`exec`.ciExecRecord
+      result.ciExecProgram = c.`ci`.`exec`.ciExecProgram
+      result.ciExecArgs = c.`ci`.`exec`.ciExecArgs
+    of CtCliCiCommand.`finish`:
+      result = CodetracerConf(cmd: StartUpCommand.`ci`, ciCommand: CICommand.`finish`)
+      result.ciFinishStatus = c.`ci`.`finish`.ciFinishStatus
+    of CtCliCiCommand.`run`:
+      result = CodetracerConf(cmd: StartUpCommand.`ci`, ciCommand: CICommand.`run`)
+      result.ciRunRepo = c.`ci`.`run`.ciRunRepo
+      result.ciRunCommit = c.`ci`.`run`.ciRunCommit
+      result.ciRunBranch = c.`ci`.`run`.ciRunBranch
+      result.ciRunBaseCommit = c.`ci`.`run`.ciRunBaseCommit
+      result.ciRunLabel = c.`ci`.`run`.ciRunLabel
+      result.ciRunMonitorProcesses = c.`ci`.`run`.ciRunMonitorProcesses
+      result.ciRunRecord = c.`ci`.`run`.ciRunRecord
+      result.ciRunProgram = c.`ci`.`run`.ciRunProgram
+      result.ciRunArgs = c.`ci`.`run`.ciRunArgs
+    of CtCliCiCommand.`log`:
+      result = CodetracerConf(cmd: StartUpCommand.`ci`, ciCommand: CICommand.`log`)
+      result.ciLogMessage = c.`ci`.`log`.ciLogMessage
+    of CtCliCiCommand.`status`:
+      result = CodetracerConf(cmd: StartUpCommand.`ci`, ciCommand: CICommand.`status`)
+      result.ciStatusRunId = c.`ci`.`status`.ciStatusRunId
+    of CtCliCiCommand.`cancel`:
+      result = CodetracerConf(cmd: StartUpCommand.`ci`, ciCommand: CICommand.`cancel`)
+      result.ciCancelRunId = c.`ci`.`cancel`.ciCancelRunId
+    of CtCliCiCommand.`whoami`:
+      result = CodetracerConf(cmd: StartUpCommand.`ci`, ciCommand: CICommand.`whoami`)
+    of CtCliCiCommand.`orgs`:
+      result = CodetracerConf(cmd: StartUpCommand.`ci`, ciCommand: CICommand.`orgs`)
+    of CtCliCiCommand.`projects`:
+      result = CodetracerConf(cmd: StartUpCommand.`ci`, ciCommand: CICommand.`projects`)
+      result.ciProjectsAction = c.`ci`.`projects`.ciProjectsAction
+      result.ciProjectsTarget = c.`ci`.`projects`.ciProjectsTarget
+      result.ciProjectsRepo = c.`ci`.`projects`.ciProjectsRepo
+      result.ciProjectsName = c.`ci`.`projects`.ciProjectsName
+      result.ciProjectsDefaultBranch = c.`ci`.`projects`.ciProjectsDefaultBranch
+      result.ciProjectsCreateToken = c.`ci`.`projects`.ciProjectsCreateToken
+    of CtCliCiCommand.`runs`:
+      result = CodetracerConf(cmd: StartUpCommand.`ci`, ciCommand: CICommand.`runs`)
+      result.ciRunsStatus = c.`ci`.`runs`.ciRunsStatus
+      result.ciRunsBranch = c.`ci`.`runs`.ciRunsBranch
+      result.ciRunsRepo = c.`ci`.`runs`.ciRunsRepo
+      result.ciRunsProject = c.`ci`.`runs`.ciRunsProject
+      result.ciRunsSearch = c.`ci`.`runs`.ciRunsSearch
+      result.ciRunsPage = c.`ci`.`runs`.ciRunsPage
+      result.ciRunsPageSize = c.`ci`.`runs`.ciRunsPageSize
+    of CtCliCiCommand.`list`:
+      result = CodetracerConf(cmd: StartUpCommand.`ci`, ciCommand: CICommand.`list`)
+      result.ciListStatus = c.`ci`.`list`.ciListStatus
+      result.ciListBranch = c.`ci`.`list`.ciListBranch
+      result.ciListRepo = c.`ci`.`list`.ciListRepo
+      result.ciListProject = c.`ci`.`list`.ciListProject
+      result.ciListSearch = c.`ci`.`list`.ciListSearch
+      result.ciListPage = c.`ci`.`list`.ciListPage
+      result.ciListPageSize = c.`ci`.`list`.ciListPageSize
+    of CtCliCiCommand.`logs`:
+      result = CodetracerConf(cmd: StartUpCommand.`ci`, ciCommand: CICommand.`logs`)
+      result.ciLogsRunId = c.`ci`.`logs`.ciLogsRunId
+      result.ciLogsPid = c.`ci`.`logs`.ciLogsPid
+      result.ciLogsStream = c.`ci`.`logs`.ciLogsStream
+      result.ciLogsAfterSequence = c.`ci`.`logs`.ciLogsAfterSequence
+      result.ciLogsLimit = c.`ci`.`logs`.ciLogsLimit
+      result.ciLogsFollow = c.`ci`.`logs`.ciLogsFollow
+      result.ciLogsRaw = c.`ci`.`logs`.ciLogsRaw
+      result.ciLogsStripAnsi = c.`ci`.`logs`.ciLogsStripAnsi
+    of CtCliCiCommand.`processes`:
+      result = CodetracerConf(cmd: StartUpCommand.`ci`, ciCommand: CICommand.`processes`)
+      result.ciProcessesRunId = c.`ci`.`processes`.ciProcessesRunId
+      result.ciProcessesPid = c.`ci`.`processes`.ciProcessesPid
+      result.ciProcessesMetrics = c.`ci`.`processes`.ciProcessesMetrics
+      result.ciProcessesEnv = c.`ci`.`processes`.ciProcessesEnv
+    of CtCliCiCommand.`traces`:
+      result = CodetracerConf(cmd: StartUpCommand.`ci`, ciCommand: CICommand.`traces`)
+      result.ciTracesRunId = c.`ci`.`traces`.ciTracesRunId
+    of CtCliCiCommand.`download`:
+      result = CodetracerConf(cmd: StartUpCommand.`ci`, ciCommand: CICommand.`download`)
+      result.ciDownloadRunId = c.`ci`.`download`.ciDownloadRunId
+      result.ciDownloadTraceId = c.`ci`.`download`.ciDownloadTraceId
+      result.ciDownloadOutput = c.`ci`.`download`.ciDownloadOutput
+      result.ciDownloadUrlOnly = c.`ci`.`download`.ciDownloadUrlOnly
+      result.ciDownloadForce = c.`ci`.`download`.ciDownloadForce
+    of CtCliCiCommand.`retry`:
+      result = CodetracerConf(cmd: StartUpCommand.`ci`, ciCommand: CICommand.`retry`)
+      result.ciRetryRunId = c.`ci`.`retry`.ciRetryRunId
+    of CtCliCiCommand.`insights`:
+      result = CodetracerConf(cmd: StartUpCommand.`ci`, ciCommand: CICommand.`insights`)
+      result.ciInsightsProject = c.`ci`.`insights`.ciInsightsProject
+    of CtCliCiCommand.`token`:
+      result = CodetracerConf(cmd: StartUpCommand.`ci`, ciCommand: CICommand.`token`)
+      result.ciTokenAction = c.`ci`.`token`.ciTokenAction
+      result.ciTokenId = c.`ci`.`token`.ciTokenId
+      result.ciTokenName = c.`ci`.`token`.ciTokenName
+      result.ciTokenScopes = c.`ci`.`token`.ciTokenScopes
+      result.ciTokenProject = c.`ci`.`token`.ciTokenProject
+    result.ciToken = c.`ci`.ciToken
+    result.ciBaseUrl = c.`ci`.ciBaseUrl
+    result.ciOrg = c.`ci`.ciOrg
+    result.ciJson = c.`ci`.ciJson
+  of CtCliCommand.`indexDiff`:
+    result = CodetracerConf(cmd: StartUpCommand.`index-diff`)
+    result.indexDiffTracePath = c.`indexDiff`.indexDiffTracePath
+  of CtCliCommand.`edit`:
+    result = CodetracerConf(cmd: StartUpCommand.`edit`)
+    result.editPath = c.`edit`.editPath
+  of CtCliCommand.`review`:
+    result = CodetracerConf(cmd: StartUpCommand.`review`)
+    result.reviewPath = c.`review`.reviewPath
+  of CtCliCommand.`list`:
+    result = CodetracerConf(cmd: StartUpCommand.`list`)
+    result.listFormat = c.`list`.listFormat
+    result.listTarget = c.`list`.target
+  of CtCliCommand.`print`:
+    result = CodetracerConf(cmd: StartUpCommand.`print`)
+    result.printPath = c.`print`.printPath
+    result.printFilter = c.`print`.printFilter
+    result.printFunction = c.`print`.printFunction
+    result.printLimit = c.`print`.printLimit
+    result.printFormat = c.`print`.printFormat
+    result.printVerify = c.`print`.printVerify
+    result.printFollow = c.`print`.printFollow
+  of CtCliCommand.`help`:
+    result = CodetracerConf(cmd: StartUpCommand.`help`)
+  of CtCliCommand.`electron`:
+    result = CodetracerConf(cmd: StartUpCommand.`electron`)
+    result.electronAppArgs = c.`electron`.electronAppArgs
+  of CtCliCommand.`traceMetadata`:
+    result = CodetracerConf(cmd: StartUpCommand.`trace-metadata`)
+    result.recordingMetadataIdArg = c.`traceMetadata`.recordingMetadataIdArg
+    result.traceMetadataPathArg = c.`traceMetadata`.traceMetadataPathArg
+    result.traceMetadataRecordPidArg = c.`traceMetadata`.traceMetadataRecordPidArg
+    result.traceMetadataProgramArg = c.`traceMetadata`.traceMetadataProgramArg
+    result.traceMetadataRecent = c.`traceMetadata`.traceMetadataRecent
+    result.traceMetadataRecentFolders = c.`traceMetadata`.traceMetadataRecentFolders
+    result.traceMetadataAddRecentFolder = c.`traceMetadata`.traceMetadataAddRecentFolder
+    result.traceMetadataRecentLimit = c.`traceMetadata`.traceMetadataRecentLimit
+    result.traceMetadataImportCt = c.`traceMetadata`.traceMetadataImportCt
+    result.traceMetadataImportSource = c.`traceMetadata`.traceMetadataImportSource
+    result.traceMetadataTest = c.`traceMetadata`.traceMetadataTest
+  of CtCliCommand.`startBackend`:
+    result = CodetracerConf(cmd: StartUpCommand.`start_backend`)
+    result.backendKind = c.`startBackend`.backendKind
+    result.isStdio = c.`startBackend`.isStdio
+    result.socketPath = c.`startBackend`.socketPath
+  of CtCliCommand.`trace`:
+    case c.`trace`.command
+    of CtCliTraceCommand.call, CtCliTraceCommand.`noCommand`:
+      result = CodetracerConf(cmd: StartUpCommand.`trace`, traceCommand: TraceCommand.`noCommand`)
+    of CtCliTraceCommand.`extractGfx`:
+      result = CodetracerConf(cmd: StartUpCommand.`trace`, traceCommand: TraceCommand.`extract-gfx`)
+      result.traceExtractGfxOutputDir = c.`trace`.`extractGfx`.traceExtractGfxOutputDir
+      result.traceExtractGfxPath = c.`trace`.`extractGfx`.traceExtractGfxPath
+    of CtCliTraceCommand.`export`:
+      result = CodetracerConf(cmd: StartUpCommand.`trace`, traceCommand: TraceCommand.`export`)
+      result.traceExportPortable = c.`trace`.`export`.traceExportPortable
+      result.traceExportOutput = c.`trace`.`export`.traceExportOutput
+      result.traceExportPath = c.`trace`.`export`.traceExportPath
+    of CtCliTraceCommand.`omniscientPrep`:
+      result = CodetracerConf(cmd: StartUpCommand.`trace`, traceCommand: TraceCommand.`omniscient-prep`)
+      result.traceOmniscientPrepMode = c.`trace`.`omniscientPrep`.traceOmniscientPrepMode
+      result.traceOmniscientPrepPath = c.`trace`.`omniscientPrep`.traceOmniscientPrepPath
+  of CtCliCommand.`gfxReplay`:
+    result = CodetracerConf(cmd: StartUpCommand.`gfx-replay`)
+    result.gfxReplayGfxStream = c.`gfxReplay`.gfxReplayGfxStream
+    result.gfxReplayHttp = c.`gfxReplay`.gfxReplayHttp
+    result.gfxReplayPort = c.`gfxReplay`.gfxReplayPort
+    result.gfxReplayBackend = c.`gfxReplay`.gfxReplayBackend
+  of CtCliCommand.`doctor`:
+    result = CodetracerConf(cmd: StartUpCommand.`doctor`)
+    result.doctorLanguage = c.`doctor`.doctorLanguage
+  of CtCliCommand.`plugins`:
+    result = CodetracerConf(cmd: StartUpCommand.`plugins`)
+    result.pluginsAction = c.`plugins`.pluginsAction
+  of CtCliCommand.`extensions`:
+    result = CodetracerConf(cmd: StartUpCommand.`extensions`)
+    result.extensionsAction = c.`extensions`.extensionsAction
+  of CtCliCommand.`ctDescribeCommands`:
+    result = CodetracerConf(cmd: StartUpCommand.`ct-describe-commands`)
+  of CtCliCommand.`ctHelp`:
+    result = CodetracerConf(cmd: StartUpCommand.`ct-help`)
+  of CtCliCommand.`completion`:
+    result = CodetracerConf(cmd: StartUpCommand.completion)
+    result.completionShell = c.`completion`.completionShell
+  result.cwd = c.cwd
+  result.envFiles = c.envFiles
+  result.env0Files = c.env0Files
+  result.tmpEnvFiles = c.tmpEnvFiles
+  result.tmpEnv0Files = c.tmpEnv0Files
+  result.inspect = c.inspect
+  result.remoteDebuggingPort = c.remoteDebuggingPort
+  result.remoteDebuggingPipe = c.remoteDebuggingPipe
+  result.newTab = c.newTab
+  result.newWindow = c.newWindow
+
+const
+  CtProgram = "ct"
+  CtReset = "\e[0m"
+  CtOption = "\e[34m"
+  CtCommand = "\e[36m"
+
+func ctEnvKey(prefix, name: string): string =
+  ## confutils' `constructEnvKey`: the whole name upper-cased, `-` and ` `
+  ## as `_` (the application path included).
+  (prefix & "_" & name).toUpperAscii.multiReplace(("-", "_"), (" ", "_"))
+
+proc ctEnvSources(): CliSources =
+  ## confutils' default environment: a parameter that the command line does
+  ## not give is read from `<getAppFilename()>_<NAME>`.  The description
+  ## declares `<NAME>` as each parameter's `env`; here it gets the prefix.
+  let prefix = getAppFilename()
+  var env = initTable[string, string]()
+  for p in CtCli.cliGrammar.params:
+    for name in p.env:
+      let key = ctEnvKey(prefix, name)
+      if existsEnv(key):
+        env[name] = getEnv(key)
+  CliSources(env: env)
+
+func ctCommandOf(g: CliGrammar; path: openArray[string]): int =
+  ## The command reached by the canonical subcommand words `path`.
+  result = 0
+  for word in path:
+    var found = -1
+    for k in g.commands[result].children:
+      if g.commands[k].name == word:
+        found = k
+        break
+    if found < 0: return
+    result = found
+
+func ctHasPositionals(g: CliGrammar; command: int): bool =
+  ## confutils' `hasAnyArgs`: the command declares an argument.
+  var ids = g.commands[command].ownParams
+  let call = g.commands[command].callChild
+  if call >= 0:
+    ids.add g.commands[call].ownParams
+  for id in ids:
+    if g.params[id].kind == cpkPositional:
+      return true
+
+func ctParamOf(g: CliGrammar; command: int; spelling: string): int =
+  ## The parameter `spelling` (`--LIMIT`, `-n`, `<printPath>`) names in
+  ## `command`, compared as `flagMatching ignoreStyle` compares, or -1.
+  var ids = g.commands[command].params
+  let call = g.commands[command].callChild
+  if call >= 0:
+    ids.add g.commands[call].params
+  if spelling.startsWith("<") and spelling.endsWith(">"):
+    let name = spelling[1 ..< ^1]
+    for id in ids:
+      if g.params[id].name == name: return id
+    return -1
+  for id in ids:
+    let p = g.params[id]
+    if p.longName.len > 0 and cmpIgnoreStyle(spelling, "--" & p.longName) == 0:
+      return id
+  for id in ids:
+    let p = g.params[id]
+    if p.short != '\0' and spelling.len == 2 and spelling[0] == '-' and
+        spelling[1] == p.short:
+      return id
+  for id in ids:
+    let p = g.params[id]
+    if p.short != '\0' and spelling.len == 2 and spelling[0] == '-' and
+        spelling[1].toLowerAscii == p.short.toLowerAscii:
+      return id
+  -1
+
+func ctOptName(g: CliGrammar; id: int): string =
+  ## The name confutils printed for a field: its `{.name.}` (the long
+  ## flag), else the field's name.
+  if g.params[id].longName.len > 0: g.params[id].longName
+  else: g.params[id].name
+
+func ctErrorText(e: ref CliUsageError): string =
+  ## A clispec usage error in the words confutils printed, colours
+  ## included (without the "Try ..." line).
+  let g = CtCli.cliGrammar
+  let command = ctCommandOf(g, e.commandPath)
+  case e.kind
+  of cekUnknownFlag:
+    var key = e.spelling
+    if key.startsWith("--"):
+      key = key[2 .. ^1]
+    elif key.startsWith("-") and key.len > 1:
+      # confutils read a cluster letter by letter and named the first
+      # letter no option of the command claims.
+      key = $key[1]
+      for ch in e.spelling[1 .. ^1]:
+        if ctParamOf(g, command, "-" & ch) < 0:
+          key = $ch
+          break
+    "Unrecognized option '" & key & "'" & CtReset
+  of cekUnknownSubcommand, cekUnexpectedPositional, cekMissingSubcommand:
+    if e.commandPath.len == 0 and not ctHasPositionals(g, command):
+      CtProgram & " has no such subcommand" & CtReset
+    else:
+      let who =
+        if e.commandPath.len == 0: CtProgram
+        else: "The subcommand '" & e.commandPath[^1] & "'"
+      who & " does not accept" &
+        (if ctHasPositionals(g, command): " additional" else: "") &
+        " arguments" & CtReset
+  of cekMissingRequired:
+    let id = ctParamOf(g, command, e.spelling)
+    let name = if id >= 0: ctOptName(g, id) else: e.spelling.strip(chars = {'-', '<', '>'})
+    "The required option '" & name & "' was not specified" & CtReset
+  of cekMissingValue:
+    "The option '" & CtOption & e.spelling & CtReset & "' requires a value" &
+      CtReset
+  of cekInvalidValue, cekSwitchFalseValue:
+    let id = ctParamOf(g, command, e.spelling)
+    let name = if id >= 0: ctOptName(g, id) else: e.spelling.strip(chars = {'-', '<', '>'})
+    let msg =
+      if id >= 0 and g.params[id].isSwitch:
+        "'" & e.value & "' is not a valid boolean value. Supported values " &
+          "are on/off, yes/no, true/false or 1/0"
+      else: e.expected
+    "Error while processing the " & CtOption & name & "=" & e.value & CtReset &
+      " parameter: " & msg & CtReset
+  of cekConflictingSources:
+    e.msg & CtReset
+
+func ctConfutilsSwitch(g: CliGrammar; key, word: string;
+                       active: bool): bool =
+  ## Whether the option `key` (a long name, or a letter) takes no value in
+  ## confutils' split (`ctConfutilsRest`): a switch the root declares, or,
+  ## once the command's `word` has been read, one that command declares.
+  ## Names compare as confutils compared them (`cmpIgnoreStyle`).  Only the
+  ## root's `--remote-debugging-pipe`, `--new-tab` and `--new-window` are
+  ## such switches today: `run`, `remote` and `electron` declare none.
+  for p in g.params:
+    if not p.isSwitch:
+      continue
+    let owner = p.declaredBy
+    if owner != 0 and not (active and g.commands[owner].parent == 0 and
+                           g.commands[owner].name == word):
+      continue
+    if (p.longName.len > 0 and cmpIgnoreStyle(p.longName, key) == 0) or
+        (p.short != '\0' and cmpIgnoreStyle($p.short, key) == 0):
+      return true
+  false
+
+proc ctConfutilsRest(cmdLine: openArray[string]; word: string;
+                     fieldCount: int): tuple[found: bool, rest,
+                                             positionals: seq[string]] =
+  ## Where confutils' `{.restOfArgs.}` started: once as many parser tokens
+  ## as the command has fields have been read (the subcommand word, flags
+  ## and the words before it included), every remaining word is the rest.
+  ## It counted tokens, so a flag before the command's positional shifts
+  ## it (`ct run --new-tab prog a` gives no positional at all).  Read from
+  ## `cmdLine` here, where confutils read the process's own arguments.
+  let g = CtCli.cliGrammar
+  var index = 0
+  var active = false
+  var pending = false
+  for kind, key, val in getopt(@cmdLine, shortNoVal = {}, longNoVal = @[]):
+    if active and index >= fieldCount:
+      result.rest = @cmdLine[min(index, cmdLine.len) .. ^1]
+      return
+    inc index
+    case kind
+    of cmdLongOption, cmdShortOption:
+      pending = val.len == 0 and not ctConfutilsSwitch(g, key, word, active)
+    of cmdArgument:
+      if pending:
+        pending = false
+      elif not active:
+        if cmpIgnoreStyle(key, word) == 0:
+          active = true
+          result.found = true
+      else:
+        result.positionals.add key
+    of cmdEnd:
+      discard
+
+proc ctApplyConfutilsRest(conf: var CodetracerConf;
+                          cmdLine: openArray[string]): string =
+  ## `run`, `remote` and `electron` as confutils split them (see
+  ## `ctConfutilsRest`); the error text when the split leaves a required
+  ## positional without a word.
+  case conf.cmd
+  of StartUpCommand.run:
+    let r = ctConfutilsRest(cmdLine, "run", 2)
+    if r.found:
+      conf.runArgs = r.rest
+      if r.positionals.len > 0:
+        conf.runTracePathOrId = r.positionals[0]
+      else:
+        return "The required option 'runTracePathOrId' was not specified"
+  of StartUpCommand.remote:
+    let r = ctConfutilsRest(cmdLine, "remote", 1)
+    if r.found: conf.remoteArgs = r.rest
+  of StartUpCommand.electron:
+    let r = ctConfutilsRest(cmdLine, "electron", 1)
+    if r.found: conf.electronAppArgs = r.rest
+  else:
+    discard
+
+func ctConfutilsKind(k: CliErrorKind): ConfigurationErrorKind =
+  ## The kind confutils' `ConfigurationError` gives the same refusal.
+  case k
+  of cekUnknownFlag: ConfigurationErrorKind.cekUnknownOption
+  of CliErrorKind.cekMissingValue: ConfigurationErrorKind.cekMissingValue
+  of CliErrorKind.cekInvalidValue, cekSwitchFalseValue:
+    ConfigurationErrorKind.cekInvalidValue
+  of cekUnexpectedPositional, cekUnknownSubcommand, cekMissingSubcommand:
+    ConfigurationErrorKind.cekUnexpectedArgument
+  of CliErrorKind.cekMissingRequired: ConfigurationErrorKind.cekMissingRequired
+  of cekConflictingSources: ConfigurationErrorKind.cekOther
+
+proc ctFirstValueError(argv: openArray[string]; options: CliOptions): string =
+  ## The first value in `argv` (argv order) that its parameter rejects, in
+  ## confutils' words, or "": confutils rejected a value at the option that
+  ## took it, before it read any later word.  Clispec converts values only
+  ## once the whole line is read.
+  let g = CtCli.cliGrammar
+  var tokens: CliTokens
+  try:
+    tokens = cliTokenize(g, argv, cliWithValueCheck(options, cliValueCheckOfCtCli))
+  except CatchableError:
+    return ""
+  var first = -1
+  var firstId = -1
+  var firstText, firstProblem = ""
+  for id, cands in tokens.candidates:
+    for c in cands:
+      if c.form == ccfValue and (first < 0 or c.argvIndex < first):
+        let problem = cliValueCheckOfCtCli(id, c.text)
+        if problem.len > 0:
+          first = c.argvIndex
+          firstId = id
+          firstText = c.text
+          firstProblem = problem
+  if firstId < 0:
+    return ""
+  let msg =
+    if g.params[firstId].isSwitch:
+      "'" & firstText & "' is not a valid boolean value. Supported " &
+        "values are on/off, yes/no, true/false or 1/0"
+    else: firstProblem
+  "Error while processing the " & CtOption & ctOptName(g, firstId) &
+    "=" & firstText & CtReset & " parameter: " & msg & CtReset
+
+proc ctConfutilsErrorOrder(e: ref CliUsageError; argv: openArray[string];
+                           options: CliOptions; sources: CliSources): string =
+  ## Which refusal confutils printed for a line clispec refuses with `e`,
+  ## when the order differs.  confutils read the line word by word and
+  ## rejected a value at the option that took it, so the first refusal in
+  ## argv order is the one printed; clispec converts values only once the
+  ## whole line is read.  So: a rejected value before the word clispec
+  ## refuses (`ct print --limit --new-tab 5 t.jsonl`, `ct print --limit abc
+  ## --bogus x`, `ct print --limit abc x --filter`); of several rejected
+  ## values, the first (`ct install --json=maybe --bpf=nah`); and, for a
+  ## missing required parameter, any rejected value, then the first missing
+  ## one with the outermost command first and each command's in declaration
+  ## order (clispec decides the missing ones before it converts a value,
+  ## innermost first).  Empty: clispec's own error stands.
+  case e.kind
+  of cekUnexpectedPositional, cekUnknownSubcommand, cekUnknownFlag,
+     CliErrorKind.cekMissingValue:
+    if e.argvIndex > 0 and e.argvIndex <= argv.len:
+      return ctFirstValueError(argv[0 ..< e.argvIndex], options)
+    return ""
+  of CliErrorKind.cekInvalidValue, cekSwitchFalseValue:
+    return ctFirstValueError(argv, options)
+  of CliErrorKind.cekMissingRequired:
+    result = ctFirstValueError(argv, options)
+    if result.len > 0:
+      return
+  else:
+    return ""
+  let g = CtCli.cliGrammar
+  var tokens: CliTokens
+  try:
+    tokens = cliTokenize(g, argv, cliWithValueCheck(options, cliValueCheckOfCtCli))
+  except CatchableError:
+    return ""
+  for command in tokens.selected:
+    for id in g.commands[command].ownParams:
+      let p = g.params[id]
+      var fromEnv = false
+      for name in p.env:
+        if name in sources.env: fromEnv = true
+      if p.required and not p.hasDefault and tokens.candidates[id].len == 0 and
+          not fromEnv:
+        return "The required option '" & ctOptName(g, id) &
+          "' was not specified" & CtReset
+
+func ctCliOptions*(version: string): CliOptions =
+  ## The options ct parses its command line with (`version` is the text
+  ## `--version` prints).  Exported for the CS-M10 surface test, which asks
+  ## the description in-process which help a line requests.
+  ##
+  ## clispec's completion entry is on: `ct __complete <shell> <words...>`,
+  ## the request every script `ct completion <shell>` prints makes, is
+  ## answered by clispec's engine from this description (see
+  ## `ctAnswerCompletionRequest`, which `codetracer.nim` calls before any of
+  ## its own dispatch).
+  CliOptions(program: CtProgram, versionText: version, usageExitCode: 1)
+
+proc ctAnswerCompletionRequest*(argv: openArray[string]): bool {.
+    raises: [].} =
+  ## Answers a shell completion script's request, `ct __complete <shell>
+  ## <words...>` (`argv` without the program name; clispec's protocol, see
+  ## its `clispec/completion` module): writes clispec's answer for ct's
+  ## description to stdout and returns true.  False, with nothing written,
+  ## when `argv` is not such a request.
+  ##
+  ## The answer is the one `CtCli.load` gives through `CliCompletionRequest`
+  ## before it reads anything else, so the request reads no environment
+  ## variable, no configuration and no other word of the line.  The caller
+  ## exits 0 after a true return and must run nothing else: the request
+  ## asks only what could come next, never for a command to run.  An
+  ## unknown shell or a malformed request gets an empty answer, as
+  ## clispec's engine gives it.
+  let options = ctCliOptions("")
+  if not cliIsCompletionRequest(argv, options):
+    return false
+  try:
+    discard CtCli.load(argv, CliSources(), options)
+  except CliCompletionRequest as e:
+    try:
+      stdout.write e.text
+      stdout.flushFile()
+    except IOError:
+      discard
+  except CatchableError:
+    # `load` answers a completion request before anything else and raises
+    # nothing but the request then; anything else is still no command run.
+    discard
+  true
+
+func ctHelpGrammar(): CliGrammar =
+  ## The grammar ct's help screens are rendered from: the description's,
+  ## less two things the description declares for parsing that help must
+  ## not advertise.
+  ##
+  ## * `env`: each name there is only the suffix of the variable confutils
+  ##   read, `<getAppFilename()>_<NAME>` upper-cased (`ctEnvSources`), so
+  ##   `[env: FILTER]` would name a variable ct never reads.  The real name
+  ##   embeds the absolute path of the binary (a store path on a Nix
+  ##   install), which no shell can `export` and which changes with every
+  ##   install, so help names no variable at all, as confutils' help did not.
+  ## * the `--<letter>` alias of a one-letter option (`-o` is also `--o`):
+  ##   confutils accepted the letter as a long option, and ct keeps parsing
+  ##   it, but it is not a spelling to teach; `-o, --output-folder` is listed.
+  result = CtCli.cliGrammar
+  for p in result.params.mitems:
+    p.env = @[]
+    if p.short != '\0' and p.alias == "--" & $p.short:
+      p.alias = ""
+
+proc ctHelpScreen*(e: ref CliHelpRequest; options: CliOptions;
+                   width = CliDefaultWidth; styled = false): string {.
+    raises: [].} =
+  ## The help screen ct prints for the help request `e`: the page clispec's
+  ## printer (`cliPrintHelp`, `e.render`) prints for it, rendered from
+  ## `ctHelpGrammar` instead of the description's grammar.  It is the page
+  ## `options` asks for (clispec's default design unless
+  ## `options.helpLayout` says otherwise, with the `--version` row when
+  ## `options.versionText` is set, as clispec adds it), short for `-h` and
+  ## long for `--help` and the `help` word (`e.long`), `width` columns wide
+  ## (at most `CliMaxWidth`) when the layout leaves the width to the
+  ## printer, and styled when `styled` (a classic layout only under
+  ## `ccmAlways`).  ct's loader passes the width and colour clispec's
+  ## printer would choose for stdout (`cliOutputWidth`, `cliUseColor`).
+  ## Exported for the CS-M10 surface test, which compares the screens ct
+  ## prints with it.
+  if e.json:
+    return e.text
+  var layout = options.helpLayout
+  if layout.style == chsStandard and layout.versionFlag.len == 0 and
+      options.versionText.len > 0:
+    layout.versionFlag = "Print version"
+  if layout.style == chsStandard and layout.width == 0:
+    # As clispec's page sizes itself: at most `CliMaxWidth`, and
+    # `CliDefaultWidth` for a width that is not positive.
+    layout.width = if width > 0: min(width, CliMaxWidth) else: CliDefaultWidth
+  let paint = styled and (layout.style == chsStandard or
+    options.color == ccmAlways)
+  let g = ctHelpGrammar()
+  try:
+    cliHelpText(g, cliHelpCommand(g, e.commandPath, options.program),
+      options.program, layout, e.long, paint)
+  except CliUsageError:
+    e.text
+
+proc load*(T: typedesc[CodetracerConf]; cmdLine = commandLineParams();
+           version = ""; copyrightBanner = ""; printUsage = true;
+           quitOnFailure = true): CodetracerConf {.
+    raises: [ConfigurationError].} =
+  ## ct's command line, parsed by the clispec description: confutils'
+  ## `load` as ct called it.  Help (clispec's) and the version are printed to stdout
+  ## and end the process with 0; a usage error is printed to stderr in
+  ## confutils' words and ends it with 1 (`quitOnFailure`), or raises
+  ## `ConfigurationError`.
+  let options = ctCliOptions(version)
+  var restError = ""
+  let sources = ctEnvSources()
+  try:
+    result = toCodetracerConf(CtCli.load(cmdLine, sources, options))
+    restError = ctApplyConfutilsRest(result, cmdLine)
+  except CliCompletionRequest as e:
+    # `ct __complete ...` reaching the loader (`codetracer.nim` answers it
+    # first, through `ctAnswerCompletionRequest`; this keeps the loader's
+    # own answer the same for any other caller): the answer as clispec
+    # wrote it, and nothing else runs.
+    try:
+      stdout.write e.text
+      stdout.flushFile()
+    except IOError:
+      discard
+    quit QuitSuccess
+  except CliVersionRequest as e:
+    try:
+      stdout.write e.text & "\n" & CtReset
+      stdout.flushFile()
+    except IOError:
+      discard
+    quit QuitSuccess
+  except CliHelpRequest as e:
+    # The help clispec prints for the request (its default design, not
+    # confutils' classic screen: CS-M10's decision of 2026-11-16), at the
+    # width and in the colours clispec's printer chooses for stdout
+    # (`COLUMNS`, else the terminal's width, else 80, at most 100; styled
+    # only on a terminal, without `NO_COLOR`, with `TERM` not `dumb`), ended
+    # by a newline.  `copyrightBanner` is no longer printed with it.
+    try:
+      let text = ctHelpScreen(e, options, cliOutputWidth(stdout),
+        cliUseColor(stdout, options.color))
+      stdout.write text
+      if not text.endsWith("\n"):
+        stdout.write "\n"
+      stdout.flushFile()
+    except IOError:
+      discard
+    quit QuitSuccess
+  except CliUsageError as e:
+    var kind = ctConfutilsKind(e.kind)
+    var text = ctConfutilsErrorOrder(e, cmdLine, options, sources)
+    if text.len == 0:
+      text = ctErrorText(e)
+    elif text.startsWith("Error while processing"):
+      # confutils' refusal is an earlier rejected value: its kind goes with
+      # the text (the `record ... --` probe reads it).
+      kind = ConfigurationErrorKind.cekInvalidValue
+    else:
+      kind = ConfigurationErrorKind.cekMissingRequired
+    if not quitOnFailure:
+      let err = newException(ConfigurationError,
+        text.multiReplace((CtReset, ""), (CtOption, "")))
+      err.kind = kind
+      err.option = e.spelling
+      err.value = e.value
+      err.detail = e.expected
+      raise err
+    try:
+      stderr.write text & "\n" & "Try " & CtCommand & CtProgram &
+        " --help" & CtReset & " for more information.\n"
+      stderr.flushFile()
+    except IOError:
+      discard
+    quit QuitFailure
+  except CliConfigError as e:
+    raise newException(ConfigurationError, e.msg)
+  if restError.len > 0:
+    if not quitOnFailure:
+      raise newException(ConfigurationError, restError)
+    try:
+      stderr.write restError & CtReset & "\n" & "Try " & CtCommand & CtProgram &
+        " --help" & CtReset & " for more information.\n"
+      stderr.flushFile()
+    except IOError:
+      discard
+    quit QuitFailure
 
 proc omniscientDbModeToWireString*(mode: OmniscientDbMode): string =
   ## M31 — converts the ``ct trace upload --omniscient-db=`` enum value

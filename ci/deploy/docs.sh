@@ -41,6 +41,21 @@ set -euo pipefail
 # fails the job instead; see the `die` at the SSG build below for why that is
 # now the SAFER behaviour rather than the riskier one.
 #
+# TWO PHASES. Building runs the code of the book's siblings, publishing holds
+# a token that can write to this repository, and CI keeps the two apart, in
+# two jobs on two machines:
+#
+#   docs.sh build     builds, and refuses to start while DEPLOY_TOKEN is set
+#   docs.sh publish   publishes that build and runs nothing of it. It reads
+#                     docs/book-isonim/public, docs/book/book-old (released
+#                     channel only) and the note `build` left about what it
+#                     built, and refuses a tree that could lead it elsewhere
+#                     (see `check_build_tree`). DOCS_DEPLOY_BUILT names the
+#                     folder that holds the build in place of docs/: where the
+#                     publishing job downloaded it, outside its checkout
+#
+# Without a phase the script does both, for a rehearsal or a cleanup.
+#
 # Local verification: `DOCS_DEPLOY_DRY_RUN=1` (or `--dry-run`) runs the whole
 # build + assembly and prints the staged tree, but pushes nothing. The three
 # knobs marked LOCAL below change WHAT gets published rather than merely where,
@@ -69,17 +84,23 @@ set -euo pipefail
 #                                         staged tree can be diffed against the baseline
 #                                         instead of only counted
 
-DRY_RUN=0
-if [ "${DOCS_DEPLOY_DRY_RUN:-0}" = "1" ] || [ "${1:-}" = "--dry-run" ]; then
-	DRY_RUN=1
-fi
-
 REPO_ROOT="$(pwd)"
 
 die() {
 	echo "docs.sh: ERROR -- $*" >&2
 	exit 1
 }
+
+DRY_RUN=0
+[ "${DOCS_DEPLOY_DRY_RUN:-0}" != "1" ] || DRY_RUN=1
+PHASE=all
+for arg in "$@"; do
+	case "$arg" in
+	--dry-run) DRY_RUN=1 ;;
+	build | publish) PHASE="$arg" ;;
+	*) die "unknown argument '$arg' (expected 'build', 'publish' or '--dry-run')" ;;
+	esac
+done
 
 # --- Which channel does this run publish? -----------------------------------
 # docs.codetracer.com/ is the RELEASED book (`stable`); docs.codetracer.com/
@@ -238,6 +259,25 @@ if [ "$REMOVE_ONLY" = "1" ]; then
 elif [ "${DOCS_DEPLOY_SKIP_BUILD:-0}" = "1" ]; then
 	SKIP_BUILD=1
 	echo "docs.sh: DOCS_DEPLOY_SKIP_BUILD=1, reusing the already-built book output."
+elif [ "$PHASE" = "publish" ]; then
+	SKIP_BUILD=1
+fi
+
+# What `build` built, for `publish` to compare: a build for another channel or
+# another commit must not be published as this one.
+BUILT="$REPO_ROOT/docs"
+if [ "$PHASE" = "publish" ] && [ -n "${DOCS_DEPLOY_BUILT:-}" ]; then
+	BUILT="$DOCS_DEPLOY_BUILT"
+fi
+BUILD_NOTE="$BUILT/book-isonim/build/docs-build-note"
+BUILD_ID="channel=$CHANNEL base=${BASE_PATH:-/} commit=${GITHUB_SHA:-local}"
+if [ "$SKIP_BUILD" = "0" ]; then
+	[ -z "${DEPLOY_TOKEN:-}" ] ||
+		die "refusing to build while DEPLOY_TOKEN is set: the build runs the siblings' code. Run 'docs.sh build' without it, then 'docs.sh publish'."
+	rm -f "$BUILD_NOTE"
+elif [ "$PHASE" = "publish" ] && [ "$REMOVE_ONLY" = "0" ]; then
+	[ "$(cat "$BUILD_NOTE" 2>/dev/null || true)" = "$BUILD_ID" ] ||
+		die "no build of '$BUILD_ID' to publish; run 'docs.sh build' first"
 fi
 
 # --- OLD mdBook (released channel only) -------------------------------------
@@ -285,8 +325,11 @@ if [ "$SKIP_BUILD" = "0" ]; then
 	# link, asset, stylesheet `url(...)`, search-index route and redirect stub with
 	# it. Without it a /nightly build would ask the browser for /assets/... and
 	# every asset would 404.
+	# Built with the tools on PATH. CI enters the book's own shell
+	# (docs/book-isonim/shell) around this script; entering a sibling's shell
+	# here would fetch that repository's whole toolchain once more.
 	NEW_OK=1
-	(cd docs/book-isonim && CT_DOCS_BASE_PATH="$BASE_PATH" nix develop ../../../isonim -c just build) || NEW_OK=0
+	(cd docs/book-isonim && CT_DOCS_BASE_PATH="$BASE_PATH" just build) || NEW_OK=0
 	rm -f docs/book-isonim/nim.cfg
 
 	if [ "$NEW_OK" != "1" ]; then
@@ -309,13 +352,55 @@ if [ "$SKIP_BUILD" = "0" ]; then
 	echo "docs.sh: new isonim book built OK."
 fi
 
-BOOK_DIR="$REPO_ROOT/docs/book-isonim/public"
-OLD_BOOK_DIR="$REPO_ROOT/docs/book/book-old"
+BOOK_DIR="$BUILT/book-isonim/public"
+OLD_BOOK_DIR="$BUILT/book/book-old"
 if [ "$REMOVE_ONLY" = "0" ]; then
 	[ -d "$BOOK_DIR" ] || die "$BOOK_DIR does not exist (the SSG build produced no output)"
 	if [ "$CHANNEL" = "released" ]; then
 		[ -d "$OLD_BOOK_DIR" ] || die "$OLD_BOOK_DIR does not exist (the mdBook build produced no output)"
 	fi
+fi
+
+check_build_tree() {
+	# $1 = a tree the build wrote, $2 = its place below $BUILT;
+	# the rest = names its top level must not hold. The tree is copied into the
+	# staging repository, so:
+	#   * it has to be where it is expected, not behind a link;
+	#   * it holds only files and directories: a link would be published, and a
+	#     later write to its name would go where it points;
+	#   * nothing in it is called .git: over the staging repository's own .git
+	#     that would bring settings and hooks for the git that pushes;
+	#   * it holds no other channel's directory, which it would be merged into.
+	local dir="$1" place="$2" bad name
+	shift 2
+	[ "$(cd -P "$dir" && pwd)" = "$(cd -P "$BUILT" && pwd)/$place" ] ||
+		die "'$place' is reached through a link; refusing to publish it"
+	bad="$(find "$dir" \( ! -type f ! -type d -o -iname .git \) -print)"
+	[ -z "$bad" ] || die "the build holds links, special files or a .git; refusing to publish it: $bad"
+	for name in "$@"; do
+		[ ! -e "$dir/$name" ] || die "the build holds '$name', which it does not own; refusing to publish it"
+	done
+}
+if [ "$REMOVE_ONLY" = "0" ]; then
+	if [ "$CHANNEL" = "released" ]; then
+		check_build_tree "$BOOK_DIR" book-isonim/public old "${PRESERVE[@]}"
+		check_build_tree "$OLD_BOOK_DIR" book/book-old
+	else
+		check_build_tree "$BOOK_DIR" book-isonim/public
+	fi
+fi
+if [ "$PHASE" = "build" ]; then
+	# Checked above already here: the upload between CI's two jobs replaces a
+	# link by what it points at.
+	mkdir -p "$(dirname "$BUILD_NOTE")"
+	printf '%s\n' "$BUILD_ID" >"$BUILD_NOTE"
+	echo "docs.sh: built, nothing published ($BUILD_ID)."
+	exit 0
+fi
+if [ "$PHASE" = "publish" ]; then
+	# The user's git settings may have been written by the build; none is
+	# needed here, and a rewritten address would send the token elsewhere.
+	export GIT_CONFIG_GLOBAL=/dev/null
 fi
 
 # --- Publish ----------------------------------------------------------------
@@ -405,6 +490,15 @@ seed_baseline() {
 	else
 		die "could not reach '$REMOTE' to read gh-pages (git ls-remote exit $rc)."
 	fi
+}
+
+check_baseline() {
+	# The fetched tree is written to by name (robots.txt, CNAME, .nojekyll) and
+	# its subtrees are removed and refilled, so a link in it would take those
+	# writes elsewhere. No channel publishes one.
+	local bad
+	bad="$(find "$PUBLISH" -path "$PUBLISH/.git" -prune -o ! -type f ! -type d -print)"
+	[ -z "$bad" ] || die "gh-pages holds links or special files; refusing to write to it, remove them there first: $bad"
 }
 
 ensure_root_robots_disallow() {
@@ -518,6 +612,7 @@ assemble() {
 	rm -rf "$PUBLISH"
 	mkdir -p "$PUBLISH"
 	seed_baseline
+	check_baseline
 	swap_owned_subtree
 	git -C "$PUBLISH" add -A
 	if git -C "$PUBLISH" diff --cached --quiet; then

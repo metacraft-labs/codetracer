@@ -98,10 +98,13 @@ ARMS = [
      "    srBorderPane: fgOnly(dgBorder, dtColorsUiBorderSecondary),",
      "    srBorderPane: fgOnly(dgBorder, dtColorsUiBorderPrimary),",
      TABLES, "the pane border points at another border tier"),
-    ("T3", ROLES,
-     "                      dtColorsUiSurfacePrimaryTertiary, attrs = {raBold},",
-     "                      dtColorsUiSurfacePrimaryDefault, attrs = {raBold},",
-     TABLES, "the active tab is no longer on a background of its own"),
+    # T3 RETIRED 2026-12-02 ("the active tab is no longer on a background of
+    # its own"): since 2026-11-30 `roles.nim`'s `static:` block (PLAT-68,
+    # ENFORCED AT BUILD) asserts that the unfocused active tab steps off its
+    # strip's ground (`direction != 0.0`), so any token that puts the tab on
+    # that ground fails the BUILD and can never reach a running binary. The
+    # arm came back DID-NOT-COMPILE on every run; the defect it planted is now
+    # refused by a stronger check than the table it was graded against.
     ("H1", GUTTER,
      "  BreakpointStyle* = CellStyle(role: srGutterBreakpoint)",
      "  BreakpointStyle* = CellStyle(fg: \"#ff5555\")",
@@ -110,12 +113,29 @@ ARMS = [
      "    tcKeyword: CellStyle(role: srSyntaxKeyword),",
      "    tcKeyword: CellStyle(fg: \"magenta\", bold: true),",
      SOURCE_GATE, "a view paints an ANSI name again"),
+    # Re-aimed 2026-11-24: a contributed-pane painter now carries the same
+    # fillSurface line (its own pane fill), so the find takes the following
+    # editor-fill guard line to pick the standard pane's occurrence.
     ("S1", SHELL,
-     "  g.fillSurface(full.row, full.col, full.width, full.height, srSurfacePanel)",
-     "  discard", TABLES, "panes are no longer filled with the panel surface"),
+     "  g.fillSurface(full.row, full.col, full.width, full.height, srSurfacePanel)\n"
+     "  if region.pane == paneEditor and a.height > 1:",
+     "  discard\n  if region.pane == paneEditor and a.height > 1:", TABLES, "panes are no longer filled with the panel surface"),
+    # Re-aimed 2026-12-12: 310a88492 (scroll the tab bar to keep the active
+    # tab visible) gave the strip a second, scrolled path, and the sample
+    # screen's strips are painted by it. In that path every tab takes the
+    # bar's own role instead of the active or inactive one; its cells stay
+    # filled, so only the roles change. The needle runs to the overflow
+    # marks' comment, which only that path has.
     ("S3", SHELL,
-     "    g.restyleRole(row, start, w, barRole, tabRole)",
-     "    discard", TABLES, "tabs lose their active/inactive roles"),
+     "      let tabRole = if span.index == active: activeRole else: inactiveRole\n"
+     "      g.fillSurface(row, start, w, 1, tabRole)\n"
+     "      g.restyleRole(row, start, w, barRole, tabRole)\n"
+     "    # Style the overflow indicators with the muted chrome role.",
+     "      let tabRole = barRole\n"
+     "      g.fillSurface(row, start, w, 1, tabRole)\n"
+     "      g.restyleRole(row, start, w, barRole, tabRole)\n"
+     "    # Style the overflow indicators with the muted chrome role.",
+     TABLES, "tabs lose their active/inactive roles"),
     ("S4", SHELL,
      "    g.fillSurface(a.row + 1, a.col, inner, a.height - 1, srSurfaceEditor)",
      "    discard", TIER2,
@@ -297,6 +317,7 @@ def restore(rel, backup, digest):
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
 
 
 def main():
@@ -305,6 +326,9 @@ def main():
     refused = refuse_undeclared_arms(sys.argv[1:], globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", default="")
     ap.add_argument("--needle-scan", action="store_true")
@@ -339,6 +363,7 @@ def main():
     digests = {rel: sha(rel) for rel in SUBJECTS}
     derived, bad = {}, []
     for arm_id, rel, find, replace, suite, what in arms:
+        run_log_tag(arm_id)
         backup = apply(rel, find, replace)
         try:
             if suite in BINARY_SUITES:

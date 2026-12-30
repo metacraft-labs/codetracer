@@ -65,12 +65,12 @@ window:
 vcs:
   fileClickOpensFullFile: false
 
-# the Build Output pane (Build-Output-Pane.md §3.8, §5.1), on every
-# front-end:
-#   autoReveal: a build brings the pane on screen from its edge (a failed
-#     one Problems too)
+# the Build Output pane (Build-Output-Pane.md §3.8, §5.1):
+#   autoReveal: a build brings the pane on screen from its edge (on the
+#     terminal and GPUI, a failed one Problems too)
 #   autoDismissOnSuccess: a revealed pane is put away two seconds after a
-#     build that succeeded with no warning
+#     build that succeeded with no warning (terminal and GPUI; the desktop's
+#     pane stays after a task's build, UI-Design-Decisions.md D-71)
 build:
   autoReveal: true
   autoDismissOnSuccess: true
@@ -83,6 +83,67 @@ defaultBuild: ""
 
 # === editor/shortcut settings
 showMinimap: true
+
+# soft word wrap, on every front-end (View > Word Wrap, the palette's
+# "View: Toggle Word Wrap", Alt+Z):
+#   wordWrap: off | on | wordWrapColumn | bounded
+#     on wraps at the editor's width, wordWrapColumn at wordWrapColumn,
+#     bounded at whichever is narrower (VS Code's editor.wordWrap)
+#   wordWrapPersistence: ephemeral | persistent
+#     whether a file's toggle is remembered across restarts (in the state
+#     directory, beside the remembered layouts) or lasts for the session
+#   tabSize: columns per tab stop, and the indent size with insertSpaces
+#   insertSpaces: Tab and indentation insert spaces
+#   detectIndentation: a file's own indentation decides the two above
+#   cursorSurroundingLines: lines kept between the caret and the window's edge
+#   lineNumbers: on | off | relative
+#   renderWhitespace: none | boundary | selection | trailing | all
+#   matchBrackets: always | near | never
+#   occurrencesHighlight: off | singleFile
+editor:
+  wordWrap: "off"
+  wordWrapColumn: 80
+  wordWrapPersistence: ephemeral
+  scrollbar:
+    visibility: "auto"
+    overviewRuler:
+      enabled: true
+      lanes: 3
+      showDiagnostics: true
+      showGitChanges: true
+      showExecutionLine: true
+      showBreakpoints: true
+      showSearchMatches: true
+      showCursor: true
+  gutter:
+    style: "rail"
+    showGitChanges: true
+    showDiagnostics: true
+    showFoldControls: "mouseover"
+    highlightActiveLineNumber: true
+  statusBar:
+    visible: true
+    compact: false
+    showDiagnostics: true
+    showCursorPosition: true
+    showDebugPosition: true
+    showGitBranch: true
+    showLanguage: true
+    showEncoding: true
+    showIndentation: true
+    showLineEndings: true
+    showWordWrap: true
+    showKeymapMode: true
+  lowLevel:
+    demangleNimIdentifiers: true
+  tabSize: 4
+  insertSpaces: true
+  detectIndentation: true
+  cursorSurroundingLines: 0
+  lineNumbers: "on"
+  renderWhitespace: "selection"
+  matchBrackets: "always"
+  occurrencesHighlight: "singleFile"
 
 # # you can use KEY+OTHER
 # # use PageUp, PageDown, CTRL, ALT, SHIFT
@@ -281,6 +342,39 @@ skipInstall: true
 # "tab"    — open as a new tab in the existing window (default)
 # "window" — spawn a new Electron window
 newTracePolicy: "tab"
+
+# Draw the editor pane with the shared editing core (the editor the terminal
+# and the GPUI window use). On by default; false draws Monaco instead.
+# CODETRACER_SHARED_EDITOR=0 (or 1) overrides it for one launch; the command
+# palette's "Developer: Toggle Shared Editor" switches an open window.
+sharedEditor: true
+
+# What the desktop draws its docking layout with: goldenlayout (the default),
+# or native, the shared docking core's own renderer, which is being built
+# beside GoldenLayout and does not yet do everything GoldenLayout does.
+# CODETRACER_LAYOUT_RENDERER=native (or goldenlayout) overrides it for one
+# launch.
+layoutRenderer: goldenlayout
+
+# The Agent Harbor server a worktree agent session starts on (codetracer-pm
+# DeepReview/Agentic-Coding-Integration.md §6.8). Empty baseUrl: none, and the
+# Agent Activity prompt goes to the ACP agent. CODETRACER_AGENT_HARBOR_URL and
+# CODETRACER_AGENT_HARBOR_API_KEY override the first two for one launch.
+agentHarbor:
+  baseUrl: ""
+  apiKey: ""
+  agent: ""
+  agentArgs: []
+  model: ""
+
+# Auto-hide sidebar strip mode.  Set `leftMinimal: true` or
+# `rightMinimal: true` to start the corresponding sidebar collapsed to a
+# thin line instead of a full tab strip.  The user's last manual choice
+# (the «/» toggle or the collapse button) overrides these once a choice
+# has been saved.
+autoHide:
+  leftMinimal: false
+  rightMinimal: false
 
 # TODO: Use this somehow
 version: "0.1alpha"

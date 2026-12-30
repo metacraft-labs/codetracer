@@ -2,9 +2,8 @@
 ## and the refusal of test-oracle output.
 ##
 ## An executed function is a `Function` record referenced by at least one
-## `Call` record of a recorded run: the "runtime dependency" set §16.7.2 of
-## `codetracer-specs/Planned-Features/Nim-Parallel-Test-Framework.md`
-## describes. Each backend discovers that set from its own trace form — CTFS
+## `Call` record of a recorded run: the test's runtime dependency set. Each
+## backend discovers that set from its own trace form — CTFS
 ## `.ct` containers (`ctfs_trace.nim`, `ctfs_seekable.nim`) and the native
 ## capture forms (`native_trace.nim`, `native_instrument.nim`).
 ##

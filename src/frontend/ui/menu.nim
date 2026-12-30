@@ -4,6 +4,11 @@ import
   ui_imports, debug_toolbar, command, chord_display, menu_keys
 # PLAT-48: the menu's logical state is the shared Menu ViewModel's.
 import ../viewmodel/viewmodels/menu_vm
+import ./word_wrap
+from ./code_font import isCodeFontAction, isCodeFontChecked
+from ./theme_menu import isThemeAction, isThemeChecked
+from ./panel_menu import isPanelAction, isPanelChecked
+import ./editor_options
 
 # NS1 / Noir-Studio.md §1a.2. Three decisions below used to be build checks
 # (`defined(ctmacos)`, `electron_lib.inElectron`); they are now capability
@@ -100,13 +105,30 @@ when defined(js):
     false
   proc eventTarget(ev: dom_api.Event): dom_api.Element {.importjs: "#.target".}
   proc closestElement(node: dom_api.Element; selector: cstring): dom_api.Element {.importjs: "#.closest(#)".}
-  proc addDocumentMouseDownListener(handler: proc(ev: dom_api.Event) {.closure.}) {.importjs: "document.addEventListener('mousedown', #, true)".}
+  proc addDocumentMouseDownListener(handler: proc(ev: dom_api.Event) {.closure.}) {.importjs: "document.addEventListener('mousedown', #, true)".}  # ir1-gate: outside press
   proc eventKeyCode(ev: dom_api.Event): int {.importjs: "(#.keyCode || 0)".}
   proc stopPropagation(ev: dom_api.Event) {.importcpp: "#.stopPropagation()".}
   proc focusElement(node: dom_api.Element) {.importcpp: "#.focus()".}
   proc requestSessionTabsRenderSoon() {.importjs: "if (window.__ctRequestSessionTabsRender) { window.setTimeout(window.__ctRequestSessionTabsRender, 0); }".}
+  proc requestSessionTabsRenderNow() {.importjs: "if (window.__ctRequestSessionTabsRender) { window.__ctRequestSessionTabsRender(); }".}
+    ## Fill the session strip in the same task as the shell rebuild. The
+    ## rebuilt shell's `#session-tab-bar` starts EMPTY, and the deferred
+    ## `...Soon` variant let the browser paint one frame with no session tabs —
+    ## the top row visibly jumped on every Edit/Debug switch.
 
   var documentMenuDismissWired = false
+  var pointerOverMoved = true
+    ## Whether the latest `mouseover` came at a different point from the last
+    ## one the pointer was seen at (by a `mousemove` or a `mouseover`).
+  proc trackPointerOver(moved: proc(changed: bool) {.closure.})
+    {.importjs: """((moved) => {
+      let x = NaN, y = NaN;
+      window.addEventListener('mousemove', (ev) => { x = ev.clientX; y = ev.clientY; }, true);
+      window.addEventListener('mouseover', (ev) => {
+        moved(ev.clientX !== x || ev.clientY !== y);
+        x = ev.clientX; y = ev.clientY;
+      }, true);
+    })(#)""".}
   var activeMenuComponentForDismiss: MenuComponent
 
   proc eventTargetInsideMenu(ev: dom_api.Event): bool =
@@ -356,6 +378,18 @@ when defined(js):
       return ""
     if self.vm.isOnPath(path): "menu-active-node" else: ""
 
+  proc isCheckedNow(data: Data; node: MenuNode): bool =
+    ## A toggle item's state NOW, from what it toggles: View > Word Wrap is
+    ## the active editor's file (`ui/word_wrap`); a View panel row is the
+    ## panel's being open (`ui/panel_menu`).
+    if node.action == aToggleWordWrap: activeWraps(data)
+    elif isCodeFontAction(node): isCodeFontChecked(node)
+    elif isThemeAction(node): isThemeChecked(node, data.config.theme)
+    # View's panel rows: ticked while the panel is open (D-107).
+    elif isPanelAction(node): isPanelChecked(data, node)
+    elif isEditorMenuAction($node.action): isEditorItemChecked(node.action)
+    else: node.checked
+
   proc menuItemOf(node: MenuNode): MenuItem =
     ## The Menu ViewModel's item for one desktop `MenuNode`, children
     ## included, with the platform's `hidden` decided by
@@ -371,7 +405,9 @@ when defined(js):
       separatorAfter: node.isBeforeNextSubGroup,
       os: node.menuOs,
       role: (if node.role.isNil: "" else: $node.role),
-      mnemonic: node.mnemonic)
+      mnemonic: node.mnemonic,
+      checkable: node.checkable,
+      checked: node.checkable and isCheckedNow(data, node))
     for child in menuNodeChildren(node):
       result.children.add menuItemOf(child)
 
@@ -427,11 +463,15 @@ when defined(js):
       nameWidth: folderItemWidth,
       beforeNextSubGroup: node.isBeforeNextSubGroup,
       mnemonic: (if node.mnemonic == '\0': "" else: $node.mnemonic),
+      checkable: node.checkable,
+      checked: node.checkable and isCheckedNow(self.data, node),
       children: @[])
     if node.kind == MenuFolder:
+      # The widths are the folder's: once for all its children, not once per
+      # child (which looked up every sibling's chord again for each).
+      let childWidths = self.calculateMaxMenuElementWidth(node)
       for childIndex, child in menuNodeChildren(node):
         if child.shouldRenderMenuNode():
-          let childWidths = self.calculateMaxMenuElementWidth(node)
           result.children.add(self.menuRecord(
             child,
             path & @[childIndex],
@@ -453,7 +493,7 @@ when defined(js):
           widths.shortcut))
 
   proc nestedStyleString(self: MenuComponent; value: int; depth: int;
-                         separators: int; width: int): string =
+                         width: int): string =
     # A level not in the DOM yet (a folder opened from the keyboard in the
     # render that also draws its parent) measures 0; the next render
     # places it.
@@ -473,9 +513,25 @@ when defined(js):
       let h = cast[int](jq(cstring"#menu-elements .ct-menu-item").toJs.offsetHeight)
       if h > 0: h else: 28
 
-    fmt"top: {value * itemH + separators * itemH - 2 * itemH}px; left: calc({left}px + {2 * depth}px)"
+    # `value` is the accumulated visible-index sum across all ancestor levels,
+    # so `value * itemH` places the submenu's first row at exactly the same y as
+    # the folder that opened it.  No depth adjustment: the `-depth` term in the
+    # previous formula was overcorrecting by one item-height per nesting level.
+    # `.menu-sub-group-separator` elements are `display: none` and contribute
+    # zero height to the layout, so separator counts must not offset `top`.
+    fmt"top: {value * itemH}px; left: calc({left}px + {2 * depth}px)"
 
-  proc buildMenuShellModel(self: MenuComponent): MenuShellModel =
+  proc buildMenuShellModelOnce(self: MenuComponent): MenuShellModel
+
+  proc buildMenuShellModel*(self: MenuComponent): MenuShellModel =
+    ## Every chord the model shows is looked up once (`holdingChords`).
+    ##
+    ## Exported for `tests/launch_welcome_caption_model_test.nim`, which reads
+    ## the model the launch welcome screen's menu shell is drawn from.
+    holdingChords:
+      result = self.buildMenuShellModelOnce()
+
+  proc buildMenuShellModelOnce(self: MenuComponent): MenuShellModel =
     result.rootNodes = @[]
     result.searchResults = @[]
     result.nestedMenus = @[]
@@ -521,7 +577,15 @@ when defined(js):
         break
       var separators = countSeparators(current, index)
       current = currentElements[index]
-      sum += index
+      # Count only visible (rendered) items before `index` to get the visual
+      # row position: hidden platform-specific items (e.g. macOS-only entries)
+      # occupy no space on screen, so using the raw array index skews the
+      # submenu top offset by one item height per hidden predecessor.
+      var visibleIndex = 0
+      for i in 0 ..< index:
+        if currentElements[i].shouldRenderMenuNode():
+          visibleIndex += 1
+      sum += visibleIndex
       separators += 1
 
       let widths = self.calculateMaxMenuElementWidth(current)
@@ -533,15 +597,20 @@ when defined(js):
       result.nestedMenus.add(MenuNestedRecord(
         id: fmt"menu-nested-elements-{depth + 1}",
         className: fmt"menu-nested-elements menu-top-{sum} {separators}",
-        style: self.nestedStyleString(sum, depth + 1, separators, submenuWidth),
+        style: self.nestedStyleString(sum, depth + 1, submenuWidth),
         nodes: self.menuRecordsForNode(current, self.vm.path[0 .. depth])))
 
   proc handleNodeMouseOver(self: MenuComponent; path: seq[int]) =
     ## The pointer is over an item: the ViewModel's `hoverPath` (a folder
     ## opens, an item is highlighted, not a keyboard highlight). Rendered
     ## only when that changed something.
+    ##
+    ## A `mouseover` is not always motion: the browser also fires one when
+    ## the shell is rebuilt under a pointer that stays still. The window's
+    ## listener (`ensureMenuDismissWiring`) has already compared this one's
+    ## point with the last one the pointer was seen at: `hoverPath`'s `moved`.
     let before = self.vm.revision
-    self.vm.hoverPath(path)
+    self.vm.hoverPath(path, moved = pointerOverMoved)
     if self.vm.revision != before:
       self.requestMenuRender()
 
@@ -577,6 +646,9 @@ when defined(js):
       documentMenuDismissWired = true
       addDocumentMouseDownListener(proc(ev: dom_api.Event) =
         handleDocumentMenuMouseDown(ev))
+      # In the capture phase, so it has run before the item's own handler
+      # reads the answer.
+      trackPointerOver(proc(changed: bool) = pointerOverMoved = changed)
 
   proc wireMenuKeyboard(container: dom_api.Element; self: MenuComponent) =
     ensureMenuDismissWiring(self)
@@ -584,15 +656,9 @@ when defined(js):
     let nav = dom_api.getElementById(dom_api.document, cstring NavigationMenuId)
     if dom_api.isNodeNil(dom_api.Node(nav)):
       return
-    dom_api.addEventListener(dom_api.Node(nav), cstring"keydown",
-      proc(ev: dom_api.Event) =
-        if ev.eventKeyCode() == ESC_KEY_CODE:
-          self.closeMenu()
-          self.data.redraw())
-
     let main = dom_api.getElementById(dom_api.document, cstring"menu-main")
     if not dom_api.isNodeNil(dom_api.Node(main)):
-      dom_api.addEventListener(dom_api.Node(main), cstring"mousedown",
+      dom_api.addEventListener(dom_api.Node(main), cstring"mousedown",  # ir1-gate: propagation
         proc(ev: dom_api.Event) =
           ev.stopPropagation())
       dom_api.addEventListener(dom_api.Node(main), cstring"mouseover",
@@ -627,36 +693,41 @@ when defined(js):
     self.requestMenuRender()
     self.data.redraw()
 
-  proc menuKey(self: MenuComponent; name: string): bool =
-    ## The open menu's own keys (the terminal's and GPUI's alike): `Up` /
-    ## `Down` within the level, `Right` / `Enter` into a folder or run an
-    ## item, `Left` out, `Esc` out and closed at the top, a letter
-    ## type-to-select. A field in the menu (its search) keeps its letters and
-    ## its `Left` / `Right`.
+  proc menuOwnOperation(self: MenuComponent; operation: string): bool =
+    ## The open menu's own operations (the terminal's and GPUI's alike): up and
+    ## down within the level, into a folder or run an item, out, out and closed
+    ## at the top. A field in the menu (its search) keeps its `Left` / `Right`.
     let field = focusInTextField()
-    case name
-    of "Up":
+    case operation
+    of "menu.focus-previous":
       if self.vm.searchResults.len > 0: self.vm.moveSearch(-1)
       else: self.vm.moveHighlight(-1)
-    of "Down":
+    of "menu.focus-next":
       if self.vm.searchResults.len > 0: self.vm.moveSearch(1)
       else: self.vm.moveHighlight(1)
-    of "Right":
+    of "menu.enter-folder":
       if field: return false
       discard self.vm.enterFolder()
-    of "Left":
+    of "menu.leave-folder":
       if field: return false
       discard self.vm.leaveFolder()
-    of "Enter":
+    of "menu.accept":
       self.enterElement()
-    of "Esc":
+    of "menu.close":
       self.vm.escape()
       if not self.vm.isOpen:
         self.closeMenu()
     else:
-      if field or name.len != 1:
-        return false
-      self.vm.typeToSelect(name, int64(epochTime() * 1000))
+      return false
+    self.requestMenuRender()
+    self.data.redraw()
+    true
+
+  proc menuTypeToSelect(self: MenuComponent; name: string): bool =
+    ## A letter of the open menu's type-to-select; a field keeps its own.
+    if focusInTextField() or name.len != 1:
+      return false
+    self.vm.typeToSelect(name, int64(epochTime() * 1000))
     self.requestMenuRender()
     self.data.redraw()
     true
@@ -671,7 +742,8 @@ when defined(js):
     let component = self
     menuAccess = MenuAccess(
       isOpen: proc(): bool = component.vm.isOpen,
-      key: proc(name: string): bool = component.menuKey(name),
+      ownOperation: proc(operation: string): bool = component.menuOwnOperation(operation),
+      typeToSelect: proc(name: string): bool = component.menuTypeToSelect(name),
       operation: proc(operation, argument: string) =
         component.menuOperation(operation, argument))
     setWindowProperty(cstring"__ctMenuVM", js{
@@ -780,7 +852,9 @@ when defined(js):
     let r = WebRenderer()
     renderMenuShellInto[WebRenderer, dom_api.Element](r, container, model, callbacks)
     menuShellGate.noteRendered(signature)
-    requestSessionTabsRenderSoon()
+    # NOW, not soon: the shell just rebuilt has an empty session strip, and a
+    # deferred fill shows that empty strip for one frame (D-49).
+    requestSessionTabsRenderNow()
     if not self.data.startOptions.shellUi:
       debug_toolbar.requestDebugShellRender()
       if not self.data.ui.commandPalette.isNil:

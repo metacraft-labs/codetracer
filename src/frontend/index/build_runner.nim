@@ -6,7 +6,7 @@
 ## was refused, and ■ Stop stopped nothing. Now the renderer asks for a build
 ## (`CODETRACER::build-start` — a task's or a typed command, and the directory
 ## it runs in) and the main process runs it as the terminal's runner does
-## (`tui/host/build_runner`): through the shell, stdout and stderr on two
+## (`host/build_runner`): through the shell, stdout and stderr on two
 ## pipes, each delivered LINE BY LINE (a write that ends mid-line waits for
 ## the rest, so the renderer's reader never sees half a line as a line), and
 ## the exit code with whether the user stopped it.
@@ -22,6 +22,8 @@
 import std / [ jsffi ]
 
 import electron_vars
+from files import savesInFlight
+from ../lib/jslib import windowSetTimeout
 
 proc buildRunnerStart(command, cwd: cstring;
                       send: proc(message: cstring; payload: JsObject))
@@ -109,7 +111,18 @@ proc onBuildStart*(sender: JsObject; response: JsObject) =
   let command = response["command"].to(cstring)
   let cwd = if response["cwd"].isUndefined or response["cwd"].isNull: cstring""
             else: response["cwd"].to(cstring)
-  buildRunnerStart(command, cwd, sendToRenderer)
+  # EMT-D17: the renderer wrote the modified editors just before it asked
+  # (the toolbar's Build and Run, the BUILD panel's Run build); the writes are
+  # asynchronous here and the build must see them. Bounded: a write that
+  # never finishes delays the build by 10 s, it does not block it.
+  var waited = 0
+  proc startWhenSaved() =
+    if savesInFlight > 0 and waited < 10_000:
+      waited += 20
+      discard windowSetTimeout(startWhenSaved, 20)
+    else:
+      buildRunnerStart(command, cwd, sendToRenderer)
+  startWhenSaved()
 
 proc onBuildCancel*(sender: JsObject; response: JsObject) =
   ## `CODETRACER::build-cancel`: stop the running build, if there is one.

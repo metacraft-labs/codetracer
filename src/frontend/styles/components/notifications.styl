@@ -1,4 +1,5 @@
 @import "../generated/index"
+@import "font_stacks"
 
 .status-notification.ct-notification
   display: flex
@@ -9,7 +10,7 @@
   position: relative
   box-sizing: border-box
   border: 0.0625rem solid transparent
-  border-radius: 0.5rem
+  border-radius: 0.375rem
   padding: 0.75rem 0.875rem
   gap: 0.75rem
   background-color: colors-ui-surface-primary-default
@@ -31,39 +32,51 @@
     width: 100%
     gap: 0.625rem
 
+  // D-38: the Design System's `alert-icons` (size=lg, 20px), painted through a
+  // mask in the status icon token, which the light theme re-maps.  They were
+  // pictures named by variables that only the dark theme defined, so in the
+  // light theme every notification had no icon.
   .notification-icon
-    width: 1.125rem
-    min-width: 1.125rem
-    height: 1.125rem
-    min-height: 1.125rem
-    background-repeat: no-repeat
-    background-size: 1.125rem
-    background-position: center
+    mask-icon(ICON_ALERT_INFO, 1.25rem)
+    // A status icon: its kind's colour, not the icon colour (D-86).
+    --ct-icon-color: currentColor
+    min-width: 1.25rem
+    min-height: 1.25rem
     margin-top: 0.125rem
 
     &.info
-      background-image: ct-images-notification-info
+      color: colors-ui-icon-information-primary
 
     &.warning
-      background-image: ct-images-notification-warning
+      color: colors-ui-icon-warning-primary
+      -webkit-mask-image: ICON_ALERT_WARNING
+      mask-image: ICON_ALERT_WARNING
 
     &.error
-      background-image: ct-images-notification-error
+      color: colors-ui-icon-error-primary
+      -webkit-mask-image: ICON_ALERT_ERROR
+      mask-image: ICON_ALERT_ERROR
 
     &.success
-      background-image: ct-images-notification-success
+      color: colors-ui-icon-success-primary
+      -webkit-mask-image: ICON_ALERT_SUCCESS
+      mask-image: ICON_ALERT_SUCCESS
 
   .notification-message
     flex: 1
     min-width: 0
     color: inherit
-    font-family: "SpaceGrotesk"
+    font-family: FONT_UI
     font-size: 0.875rem
     font-weight: 400
     letter-spacing: -0.01em
     line-height: 1.5
     white-space: pre-wrap
     overflow-wrap: anywhere
+    // A message can carry a tool's whole stderr: it scrolls within the toast, so
+    // the toast cannot grow over the panes' tabs and take their clicks.
+    max-height: 30vh
+    overflow-y: auto
 
   .notification-button
     flex: 0 0 auto
@@ -71,14 +84,15 @@
     min-width: 1.125rem
     height: 1.125rem
     min-height: 1.125rem
-    cursor: pointer
     user-select: none
-    opacity: 0.72
-    background-image: ct-images-close-button
-    background-repeat: no-repeat
-    background-position: center
-    background-size: 0.875rem
-    border-radius: 0.25rem
+    // Dark: full strength, the icon colour is the rest state (D-86).
+    opacity: by-mode(1, 0.72)
+    // D-38: the Design System × (icons-lg=close-sm), the same as the strip
+    // tabs' and the tab list's (D-01), in the text colour.
+    background-color: var(--ct-icon-color, var(--ct-ui-icon, currentColor))
+    -webkit-mask: ICON_CLOSE_SM center / 1rem no-repeat
+    mask: ICON_CLOSE_SM center / 1rem no-repeat
+    border-radius: 0.125rem
 
     &:hover
       opacity: 1
@@ -101,9 +115,8 @@
     border-radius: 62.4375rem
     background-color: transparent
     color: inherit
-    cursor: pointer
     user-select: none
-    font-family: "SpaceGrotesk"
+    font-family: FONT_UI
     font-size: 0.8125rem
     line-height: 1.2
 
@@ -133,22 +146,22 @@
 .status-notification.ct-notification.ct-notification-info-secondary
   border-color: colors-ui-surface-alert-information
   background-color: colors-ui-surface-alert-information
-  color: colors-ui-text-primary-body
+  color: on-status-text('information')
 
 .status-notification.ct-notification.ct-notification-warning-secondary
   border-color: colors-ui-surface-alert-warning
   background-color: colors-ui-surface-alert-warning
-  color: colors-ui-text-primary-body
+  color: on-status-text('warning')
 
 .status-notification.ct-notification.ct-notification-error-secondary
   border-color: colors-ui-surface-alert-error
   background-color: colors-ui-surface-alert-error
-  color: colors-ui-text-primary-body
+  color: on-status-text('error')
 
 .status-notification.ct-notification.ct-notification-success-secondary
   border-color: colors-ui-surface-alert-success
   background-color: colors-ui-surface-alert-success
-  color: colors-ui-text-primary-body
+  color: on-status-text('success')
 
 .status-notification.ct-notification.ct-notification-info-tertiary
   color: colors-ui-text-information-primary
@@ -161,3 +174,87 @@
 
 .status-notification.ct-notification.ct-notification-success-tertiary
   color: colors-ui-text-success-primary
+
+
+// The Notifications panel: the notification history, a right-sidebar panel
+// (`Content.Notifications`; slide-out, pin, dock like the other side panels),
+// laid out as the PROBLEMS pane (Nikolay, 2026-12-17). It reuses the Problems
+// classes for the header band, counts, filter buttons, rows and empty message
+// (`problems.styl`, rendered by `isonim_status_view.renderNotificationHistory`),
+// so the two cannot drift apart; only what Problems has no counterpart for
+// lives here. The panel's tab gives the title and the ×.
+#notifications-container.notification-history
+  box-sizing: border-box
+  width: 100%
+  height: 100%
+  display: flex
+  flex-direction: column
+  overflow: hidden
+  background-color: colors-ui-surface-base-panel
+  color: colors-ui-text-primary-body
+  font-family: FONT_UI
+  font-size: 0.8125rem
+  text-align: left
+
+  // No lighter band behind the counts and filters: the header sits on the
+  // panel's own background (Nikolay, 2026-12-18). Problems keeps its band.
+  // Without the band the row is an ordinary control row, so it gets the
+  // usual 8px above it (PANEL_INSET, button.styl) instead of Problems' 6px.
+  .notification-history-header
+    background: transparent
+    padding-top: PANEL_INSET
+
+  .notification-history-list
+    flex: 1 1 auto
+    min-height: 0
+
+  // A count: the kind's alert icon (D-38) and its number, 4px apart.
+  .notification-history-count
+    display: inline-flex
+    align-items: center
+    gap: 0.25rem
+
+  // The Design System's alert icons (the toasts' ones, above), 14px, in each
+  // kind's icon token.
+  .notification-history-icon
+    mask-icon(ICON_ALERT_INFO, 0.875rem)
+    // A status icon: its kind's colour, not the icon colour (D-86).
+    --ct-icon-color: currentColor
+    flex: 0 0 auto
+    align-self: center
+    color: colors-ui-icon-information-primary
+
+    &.warning
+      color: colors-ui-icon-warning-primary
+      -webkit-mask-image: ICON_ALERT_WARNING
+      mask-image: ICON_ALERT_WARNING
+
+    &.error
+      color: colors-ui-icon-error-primary
+      -webkit-mask-image: ICON_ALERT_ERROR
+      mask-image: ICON_ALERT_ERROR
+
+    &.success
+      color: colors-ui-icon-success-primary
+      -webkit-mask-image: ICON_ALERT_SUCCESS
+      mask-image: ICON_ALERT_SUCCESS
+
+  // A row centres its pieces (Problems' rows align on the text baseline,
+  // which an icon has none of).
+  .notification-history-row
+    align-items: center
+
+  // Success has no Problems counterpart: its own edge colour.
+  .problems-severity-success
+    border-left: 0.1875rem solid colors-ui-icon-success-primary
+
+  // The time: Problems' location column, at the right end of the row.
+  .notification-history-time
+    margin-left: auto
+    font-variant-numeric: tabular-nums
+
+  // An action ("Open log", "Retry"…) is a small button on the row, the
+  // filter buttons' look.
+  .notification-action-button
+    flex: 0 0 auto
+    cursor: pointer

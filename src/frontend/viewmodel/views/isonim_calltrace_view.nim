@@ -32,7 +32,8 @@
 ## scrollbar scrubber and the tab's busy mark — is attached afterwards on the
 ## web renderer, as leaves over elements captured with `ref = …`.
 
-import std/[json, options, tables]
+import std/[json, options, strutils, tables]
+import ./field_keys
 
 import isonim/core/[signals, computation]
 import isonim/dsl/ui
@@ -52,15 +53,31 @@ when defined(js):
   import ./list_scrubber_dom
   # PLAT-70 Part I (Horizontal-Overflow.md §5.5.5): the rows fit or scroll,
   # and fitted rows are table cells (Part B's cut, hover, detail and copy).
-  from ./table_fit_dom import attachCallTraceFit, CalleeAttribute
-  from ./table_overflow_dom import attachTableOverflow
+  from ./table_fit_dom import attachCallTraceFit
+  from ./table_fit_plan import CalleeAttribute
+  from ./table_overflow_dom import attachTableOverflow, refreshTablePanes,
+    refreshTablePane
   from ../viewmodels/table_overflow import CallTraceTablePane
 
 import ../store/types
 import ./row_links
+when not defined(js):
+  # A native renderer's fit and table cells (`attachNativeLayoutPass` below).
+  import ./table_fit_native
+  import ./table_overflow_native
 import ../backend/backend_service
 import ../viewmodels/calltrace_vm
 import ../viewport   # `withRows` / `withCols`
+
+when defined(ctWasmCore):
+  # The command-frame renderer a WebAssembly core draws through: the panes'
+  # core (`src/frontend/web_core/web_core.nim`) and the evaluation slice
+  # (`tests/manual/plat18_calltrace_slice.nim`), both built `-d:ctWasmCore`.
+  # It has to be imported HERE, before the generic procs
+  # below: a generic binds a renderer call such as `r.insertBefore` at its
+  # definition when only one overload is in scope, so a renderer imported
+  # only by the caller is never considered.
+  import isonim/web/frame_renderer
 
 # A generic view is instantiated where it is called, and the `ui` macro's
 # expansion names `createRenderEffect` and the control-flow components there:
@@ -68,48 +85,15 @@ import ../viewport   # `withRows` / `withCols`
 export signals, computation, components
 
 # ---------------------------------------------------------------------------
-# Per-row click handlers
+# Presses
 # ---------------------------------------------------------------------------
 #
-# The DSL attaches handlers via `onclick = expr` which expects `proc()`.
-# Each row's handler must read the *current* line value so that updates
-# to a row's underlying CallLine (via `indexEach`) are reflected in the
-# action the click triggers. We achieve this by closing over the
-# `item()` accessor: the handler reads the live signal value when fired,
-# rather than capturing a stale snapshot.
-
-type
-  RowHandlers = object
-    onSelect:    proc()
-    onDblClick:  proc()
-    onToggle:    proc()
-
-proc rowHandlers(vm: CalltraceVM; item: proc(): CallLine): RowHandlers =
-  ## Build the trio of click handlers used by both Mock and Web row
-  ## bodies. Each handler reads the latest CallLine via `item()` so it
-  ## stays correct under indexEach signal updates.
-  let getLine = item
-  RowHandlers(
-    onSelect: proc() =
-      let line = getLine()
-      # Single click in the legacy Karax calltrace selects the row AND
-      # navigates to the source location (calltraceJump). Without the
-      # navigation, Playwright `activate()` selects the row but the
-      # editor never opens the target file.
-      # Select the row's CALL, so the mark stays on it when a collapse or
-      # a filter change moves it to another row (#811). `ForMove`, because
-      # the jump below lands where several frames can share the step, and
-      # following the debugger's call there would mark a deeper one.
-      if line.callKey.len > 0:
-        vm.selectCallForMove(line.callKey)
-      else:
-        vm.selectEntry(some(line.index))
-      vm.doubleClickEntry(line.index),
-    onDblClick: proc() =
-      vm.doubleClickEntry(getLine().index),
-    onToggle: proc() =
-      vm.toggleExpandCallChildren(getLine().index),
-  )
+# A row's presses are not this view's: the call's text and its toggle are the
+# elements a pointer row names (`pointer_rows`: Click / DoubleClick on the row
+# go to the call, Click on the toggle expands it), and the front-end's
+# procedure performs the operation — on a DOM front-end `input/pane_presses`', on
+# the element `input/dom_pointer` hit-tests. The row carries what that
+# procedure needs: `data-call-index` and `data-call-key`.
 
 # ---------------------------------------------------------------------------
 # Reactive helpers used inside DSL expressions
@@ -159,8 +143,20 @@ proc returnValueForRow(vm: CalltraceVM; item: proc(): CallLine): string =
       return arg.text
   ""
 
+proc returnTooltipForRow(vm: CalltraceVM; item: proc(): CallLine): string =
+  let line = item()
+  let argsTable = vm.store.calltrace.args.val
+  if line.callKey.len == 0 or line.callKey notin argsTable:
+    return ""
+  for arg in argsTable[line.callKey]:
+    if arg.name == "__return":
+      return arg.tooltip
+  ""
+
 proc returnArrowForRow(vm: CalltraceVM; item: proc(): CallLine): string =
-  if returnValueForRow(vm, item).len > 0: " => " else: ""
+  ## The spec's `→` before a return value (codetracer-specs
+  ## GUI/Core-Panes/Call-Trace-Pane.md, "Node Display"; D-117).
+  if returnValueForRow(vm, item).len > 0: " → " else: ""
 
 # ---------------------------------------------------------------------------
 # Guide-line geometry
@@ -222,10 +218,82 @@ func callGuideSegments*(depths: openArray[int]; pitch: float;
     if i < depths.high:
       result.add (x, bottomY, xOf(depths[i + 1]), bottomY)
 
+func callGuideExtent*(depths: openArray[int]; pitch: float;
+                      anchor: CallGuideAnchor): tuple[width, height: float] =
+  ## The guide layer's size: as wide as the deepest row's guide needs (a
+  ## hard-coded wide value inflates the scroll container horizontally) and as
+  ## tall as the rows.
+  var maxDepth = 0
+  for d in depths: maxDepth = max(maxDepth, d)
+  (anchor.originX + float(maxDepth) * CallDepthIndentPx + 16.0,
+   max(float(depths.len) * pitch, 1.0))
+
+proc currentCallTracker*(vm: CalltraceVM): proc(): int =
+  ## The scrubber's "now" mark: the call the debugger is in, as a row of the
+  ## whole trace, or -1 when the held section cannot say. Every front-end's
+  ## scrubber asks it (the browser's `list_scrubber_dom`, a native
+  ## renderer's `list_scrubber_native`).
+  ##
+  ## Only a section that reaches PAST "now" can say which call "now" is in:
+  ## one that ends before it would name its own last call. A section that
+  ## cannot say keeps the last answer while the debugger has not moved.
+  var lastCurrent = -1
+  var lastTicks = high(uint64)
+  result = proc(): int =
+    let ticks = vm.store.debugger.val.rrTicks
+    let held = vm.store.calltrace.lines.val
+    let at = currentCallOf(held, ticks, @[])
+    var coversAfter = false
+    for l in held:
+      if l.rrTicks > ticks:
+        coversAfter = true
+        break
+    if at.isSome and coversAfter:
+      lastCurrent = int(at.get)
+      lastTicks = ticks
+    elif ticks != lastTicks:
+      lastCurrent = -1
+    lastCurrent
+
+proc attachNativeCallGuides[R, N](r: R; linesContainer: N; vm: CalltraceVM) =
+  ## The guide layer for a native renderer whose host draws an inline `<svg>`
+  ## built element by element (it says so with `drawsInlineSvg`, e.g.
+  ## `zgui_view_support`): the same `svg#svg-content-0.calltrace-svg-line` of
+  ## `<line>`s the browser's `decorateCalltracePanel` appends to
+  ## `.calltrace-lines`, from the same geometry, redrawn from the rows and the
+  ## row advance. The toggle anchor is the stylesheet's default: a native view
+  ## has no browser measurement of it.
+  mixin createElement, setAttribute, appendChild, clearChildren
+  let svg = r.createElement("svg")
+  r.setAttribute(svg, "id", "svg-content-0")
+  r.setAttribute(svg, "class", "calltrace-svg-line")
+  r.appendChild(linesContainer, svg)
+  createRenderEffect proc() =
+    let lines = vm.store.calltrace.lines.val
+    let pitch = vm.rowHeightPx.val
+    let a = defaultCallGuideAnchor(pitch)
+    var depths = newSeq[int](lines.len)
+    for i, line in lines: depths[i] = line.depth
+    let (width, height) = callGuideExtent(depths, pitch, a)
+    r.clearChildren(svg)
+    r.setAttribute(svg, "width", $width)
+    r.setAttribute(svg, "height", $height)
+    r.setAttribute(svg, "viewBox", "0 0 " & $width & " " & $height)
+    for seg in callGuideSegments(depths, pitch, a):
+      let line = r.createElement("line")
+      r.setAttribute(line, "x1", $seg.x1)
+      r.setAttribute(line, "y1", $seg.y1)
+      r.setAttribute(line, "x2", $seg.x2)
+      r.setAttribute(line, "y2", $seg.y2)
+      r.setAttribute(line, "stroke-width", "1")
+      r.appendChild(svg, line)
+
 when defined(js):
   proc createSvgElement(tag: cstring): isonim_dom.Element {.importjs: "document.createElementNS('http://www.w3.org/2000/svg', #)".}
-  proc preventDefault(ev: isonim_dom.Event) {.importcpp: "#.preventDefault()".}
-  proc stopPropagation(ev: isonim_dom.Event) {.importcpp: "#.stopPropagation()".}
+  when not declared(isonim_dom.preventDefault):
+    proc preventDefault(ev: isonim_dom.Event) {.importcpp: "#.preventDefault()".}
+  when not declared(isonim_dom.stopPropagation):
+    proc stopPropagation(ev: isonim_dom.Event) {.importcpp: "#.stopPropagation()".}
   proc eventClientX(ev: isonim_dom.Event): int {.importcpp: "(#.clientX || 0)".}
   proc eventClientY(ev: isonim_dom.Event): int {.importcpp: "(#.clientY || 0)".}
   proc inputValue(node: isonim_dom.Node): cstring {.importjs: "(#.value || '')".}
@@ -279,7 +347,7 @@ when defined(js):
   proc calltraceObserveResize(el: isonim_dom.Element; onResize: proc())
     {.importjs: "((el, cb) => { if (typeof ResizeObserver !== 'undefined') { new ResizeObserver(() => cb()).observe(el); } })(#, #)".}
 
-  proc measureCallRowPitch(linesContainer: isonim_dom.Element): float =
+  proc measureCallRowPitch*(linesContainer: isonim_dom.Element): float =
     ## The rows' ADVANCE in CSS px — the distance from one row's top to the
     ## next — which is what positions every row. The shipped stylesheet makes
     ## it equal to the row box (`calltrace.styl` keeps every part of a row
@@ -302,7 +370,7 @@ when defined(js):
       (rows[^1].calltraceElementTop() - rows[0].calltraceElementTop()) /
         float(rows.len - 1)
 
-  proc measureCallGuideAnchor(linesContainer, svgContainer: isonim_dom.Element):
+  proc measureCallGuideAnchor*(linesContainer, svgContainer: isonim_dom.Element):
       Option[CallGuideAnchor] =
     ## Where the first rendered row's toggle sits relative to the guide layer
     ## (`svgContainer`, whose user units are its CSS px), with that row's depth
@@ -353,11 +421,12 @@ when defined(js):
     isonim_dom.setAttribute(line, cstring"y1", cstring($y1))
     isonim_dom.setAttribute(line, cstring"x2", cstring($x2))
     isonim_dom.setAttribute(line, cstring"y2", cstring($y2))
-    isonim_dom.setAttribute(line, cstring"stroke-width", cstring"0.5")
+    isonim_dom.setAttribute(line, cstring"stroke-width", cstring"1")
     isonim_dom.appendChild(isonim_dom.Node(svg), isonim_dom.Node(line))
 
   var addToScratchpadHook*: proc(name, text: string)
-    ## Where "Add value to scratchpad" on a call argument goes. The host that
+    ## Where "Add value to scratchpad" on a call argument, and "Add Arguments
+    ## to Scratchpad" on a call, go. The host that
     ## mounts the view installs it: the desktop sends the value over its event
     ## bus (`ui/panel_host`), a VS Code webview to its mirror's
     ## `ScratchpadVM.addValue` (`entries/vscode_panel`). A page with no
@@ -369,32 +438,43 @@ when defined(js):
     if not addToScratchpadHook.isNil:
       addToScratchpadHook(name, text)
 
-  proc showMenu(ev: isonim_dom.Event; items: seq[ContextMenuItem]) =
-    ev.preventDefault()
-    ev.stopPropagation()
-    showContextMenu(items, ev.eventClientX(), ev.eventClientY())
+  var openCallSourceHook*: proc(path: string; line: int)
+    ## Where "Jump to Definition" opens a call's source: installed by the host
+    ## that mounts the view (the desktop's `ui/calltrace` opens an editor tab
+    ## at the line, without moving the debugger). Unset, the entry is not
+    ## offered: a page with no editor has nowhere to open it.
 
-  proc calltraceRowContextItems(vm: CalltraceVM; item: proc(): CallLine):
+  proc writeCalltraceClipboard(text: cstring)
+    {.importjs: "(navigator.clipboard ? navigator.clipboard.writeText(#).catch(function(){}) : null)".}
+
+  proc callMenuHandler(vm: CalltraceVM; lineIndex: int64;
+                       action: CallMenuAction): proc(ev: kdom.Event) =
+    ## One entry of a call row's menu: the ViewModel does its part
+    ## (`runCallRowMenu`) and this does the host's — the clipboard, the
+    ## Scratchpad, the editor. A factory, so each entry keeps its own action
+    ## (closures made in a loop share its variables).
+    result = proc(ev: kdom.Event) =
+      let outcome = vm.runCallRowMenu(lineIndex, action)
+      if outcome.copied.len > 0:
+        writeCalltraceClipboard(cstring(outcome.copied))
+      for value in outcome.scratchpad:
+        addCallArgToScratchpad(value.name, value.text)
+      if outcome.openPath.len > 0 and not openCallSourceHook.isNil:
+        openCallSourceHook(outcome.openPath, outcome.openLine)
+
+  proc calltraceRowContextItems*(vm: CalltraceVM; item: proc(): CallLine):
       seq[ContextMenuItem] =
-    let line = item()
-    let toggleName =
-      if line.hasChildren and line.isExpanded:
-        cstring"Collapse Call Children"
-      else:
-        cstring"Expand Call Children"
-    let lineIndex = line.index
-    result.add(ContextMenuItem(
-      name: toggleName,
-      hint: cstring"",
-      handler: proc(ev: kdom.Event) =
-        vm.toggleExpandCallChildren(lineIndex)))
-    # PLAT-50: no "Expand Full Callstack". Its handler was empty here; what
-    # the original sent (`ct/expand-calls` with `CallstackInternal`) unfolds
-    # the calls the engine AUTO-collapses, and no view asks the engine to
-    # auto-collapse (`autoCollapsing` is false on every load), so the entry
-    # could change nothing — measured on this desktop, deep in a recording.
+    ## A call row's right-click menu: the spec's entries, as the ViewModel
+    ## decides them for this row (`CalltraceVM.callRowMenu`, D-117).
+    let lineIndex = item().index
+    for e in vm.callRowMenu(lineIndex):
+      if e.action == cmJumpToDefinition and openCallSourceHook.isNil:
+        continue
+      result.add ContextMenuItem(name: cstring(e.label), hint: cstring"",
+        disabled: not e.enabled, disabledReason: cstring(e.reason),
+        handler: callMenuHandler(vm, lineIndex, e.action))
 
-  proc callArgContextItems(argName, argText: string):
+  proc callArgContextItems*(argName, argText: string):
       seq[ContextMenuItem] =
     result.add(ContextMenuItem(
       name: cstring"Add value to scratchpad",
@@ -409,7 +489,7 @@ when defined(js):
     ## A search result jumps on `mousedown`, not on a click, so the
     ## document's Enter/Space-is-click (`isonim_activation`) would reach
     ## nothing: its keys run the jump here.
-    isonim_dom.addEventListener(isonim_dom.Node(el), cstring"keydown",
+    isonim_dom.addEventListener(isonim_dom.Node(el), cstring KeyDownEvent,
       proc(ev: isonim_dom.Event) =
         if ev.eventRepeats() or not isActivationKey($ev.eventKeyName()):
           return
@@ -429,9 +509,9 @@ when defined(js):
         ev.stopPropagation()
         let query = inputNode.inputValue()
         vm.setSearchQuery($query))
-    isonim_dom.addEventListener(inputNode, cstring"keydown",
+    isonim_dom.addEventListener(inputNode, cstring KeyDownEvent,
       proc(ev: isonim_dom.Event) =
-        if ev.eventKeyCode() == 13:
+        if fieldKeyOfCode(ev.eventKeyCode()) == fkCommit:
           ev.preventDefault()
           ev.stopPropagation()
           let query = inputNode.inputValue()
@@ -506,14 +586,17 @@ when defined(js):
       setCalltraceTabBusy(vm.isLoading.val)
 
     wireSearchForm(formEl, inputEl, vm)
-    # PLAT-70 Part I (Horizontal-Overflow.md §5.5.5 — OQ-H5, proposed,
-    # awaiting the user's confirmation): the rows are cut at the pane while
-    # every row's indent and callee name fit, and scroll sideways only when
-    # they do not; a cut row's whole text is on hover, under it, and copied.
+    # PLAT-70 Part I (Horizontal-Overflow.md §5.5.5) with D-123 (Nikolay,
+    # 2026-12-26): CUT ROWS AND A SIDEWAYS SCROLL. A row too long for the
+    # pane is cut with `…` at its right edge, and its whole text is on hover,
+    # under it, and copied; the list then also scrolls sideways, and the cut
+    # follows the pane's right edge, so scrolling right reveals the rest.
+    let callPane = attachTableOverflow(cast[JsObject](panel), CallTraceTablePane,
+                                       cstring".calltrace-call-line")
     attachCallTraceFit(cast[JsObject](scrollContainer),
-                       cast[JsObject](linesContainer))
-    discard attachTableOverflow(cast[JsObject](panel), CallTraceTablePane,
-                                cstring".calltrace-call-line")
+                       cast[JsObject](linesContainer),
+                       onFitted = proc() = refreshTablePanes(),
+                       onRevealed = proc() = refreshTablePane(callPane))
     # What the pane shows — its rows, the row it is scrolled to, the depth
     # levels across it — is reported by the panel host that mounted it
     # (`ui/panel_host`, HSF-V2), not measured here.
@@ -534,28 +617,10 @@ when defined(js):
     # PLAT-51: THE SCROLLBAR IS A SCRUBBER over the WHOLE trace
     # (Scrollbar-Scrubbers.md): a click on its track jumps the view there, the
     # thumb drags it, a tick marks the debugger's call.
-    var lastCurrent = -1
-    var lastTicks = high(uint64)
     discard attachListScrubber(
       cast[JsObject](scrollContainer), cast[JsObject](panel),
       total = proc(): int = int(vm.store.calltrace.totalCallsCount.val),
-      current = proc(): int =
-        let ticks = vm.store.debugger.val.rrTicks
-        let held = vm.store.calltrace.lines.val
-        let at = currentCallOf(held, ticks, @[])
-        var coversAfter = false
-        for l in held:
-          if l.rrTicks > ticks:
-            coversAfter = true
-            break
-        # Only a section that reaches PAST "now" can say which call "now" is
-        # in: one that ends before it would name its own last call.
-        if at.isSome and coversAfter:
-          lastCurrent = int(at.get)
-          lastTicks = ticks
-        elif ticks != lastTicks:
-          lastCurrent = -1
-        lastCurrent,
+      current = currentCallTracker(vm),
       rowHeight = proc(): float =
         let h = measureCallRowPitch(linesContainer)
         if h > 0.0: h else: vm.rowHeightPx.val,
@@ -579,12 +644,34 @@ when defined(js):
 # `indexEach` reuses a row's element as the section shifts, so everything
 # derived from the line — ids included — reads `item()` reactively.
 
+proc rowArgsWithReturn(vm: CalltraceVM; item: proc(): CallLine): seq[CallArg] =
+  ## The call's arguments AND its `__return`: what `callRowOf` needs to make
+  ## the whole row. (`argsForRow` leaves the return out, because the row
+  ## draws it in its own span; given to `callRowOf` that way the cut row's
+  ## full text lost its `→ value`.)
+  let line = item()
+  let argsTable = vm.store.calltrace.args.val
+  if line.callKey.len > 0 and line.callKey in argsTable:
+    result = argsTable[line.callKey]
+
+proc callRowFor(vm: CalltraceVM; item: proc(): CallLine): CallRow =
+  callRowOf(item(), rowArgsWithReturn(vm, item))
+
 proc rowClass(vm: CalltraceVM; item: proc(): CallLine): string =
+  ## The row's classes. While the pane holds a search query, a row that
+  ## matches it (`callRowMatches`: name, an argument value or the return
+  ## value) is `search-match` and every other row `search-dim` — the spec's
+  ## "matching entries are highlighted while non-matching entries are
+  ## dimmed" (codetracer-specs GUI/Core-Panes/Call-Trace-Pane.md § Search;
+  ## D-117).
+  result = "calltrace-call-line calltrace-row"
   let sel = vm.selectedEntry.val
   if sel.isSome and sel.get == item().index:
-    "calltrace-call-line calltrace-row event-selected"
-  else:
-    "calltrace-call-line calltrace-row"
+    result.add " event-selected"
+  let query = vm.searchQuery.val
+  if query.strip.len > 0:
+    result.add(if callRowMatches(callRowFor(vm, item), query): " search-match"
+               else: " search-dim")
 
 proc callCellKey(item: proc(): CallLine): string =
   ## PLAT-70 Part I: the row's call box is a TABLE CELL of the Call Trace —
@@ -596,7 +683,7 @@ proc callFullText(vm: CalltraceVM; item: proc(): CallLine): string =
   ## The row's whole text — the shared `callRowText` over the ViewModel's
   ## row (name, `#index`, arguments, return), the text the terminal and GPUI
   ## fit and show in full.
-  callRowText(callRowOf(item(), argsForRow(vm, item)))
+  callRowText(callRowFor(vm, item))
 
 proc childBoxClass(vm: CalltraceVM; item: proc(): CallLine): string =
   let sel = vm.selectedEntry.val
@@ -619,14 +706,15 @@ proc renderCallArg[R, N](r: R; line: proc(): CallLine;
         text (if index > 0: ", " else: "")
       tdiv(class = "call-arg",
            id = "call-arg-" & $line().index & "-" & arg().name,
-           `data-arg-name` = arg().name):
+           `data-arg-name` = arg().name, `data-arg-text` = arg().text):
         tdiv(class = "call-arg-header",
              id = "call-arg-header-" & $line().index & "-" & arg().name):
           tdiv(class = "call-arg-name",
                id = "call-arg-name-" & $line().index & "-" & arg().name):
-            text arg().name & "="
+            text arg().name & ": "
           tdiv(class = "call-arg-text",
-               id = "call-arg-text-" & $line().index & "-" & arg().name):
+               id = "call-arg-text-" & $line().index & "-" & arg().name,
+               title = arg().tooltip):
             text arg().text
 
 proc toggleRole(item: proc(): CallLine): string =
@@ -652,7 +740,7 @@ proc callTextLink(vm: CalltraceVM; links: RowLinks; row: int): string =
   links.linkOf(vm.rowAddress(row))
 
 proc renderCallText[R, N](r: R; vm: CalltraceVM; item: proc(): CallLine;
-                          h: RowHandlers; links: RowLinks; row: int;
+                          links: RowLinks; row: int;
                           callTextEl: var N): N =
   ## The call's text: the row's main control. Without a link builder it is a
   ## `role="button"` with a tab stop. With one (a host that can address a row,
@@ -666,20 +754,55 @@ proc renderCallText[R, N](r: R; vm: CalltraceVM; item: proc(): CallLine;
     result = ui(r):
       tdiv(ref = callTextEl,
            id = "local-call-text-" & $item().index, class = "call-text",
-           role = "button", tabindex = "0",
-           onclick = h.onSelect, ondblclick = h.onDblClick):
+           role = "button", tabindex = "0"):
         text callDisplayName(item()) & " #" & $item().index
   else:
     result = ui(r):
       a(ref = callTextEl,
-        id = "local-call-text-" & $item().index, class = "call-text",
-        onclick = h.onSelect, ondblclick = h.onDblClick):
+        id = "local-call-text-" & $item().index, class = "call-text"):
         text callDisplayName(item()) & " #" & $item().index
     # A row the builder made no URL for has no `href` at all (an empty one
     # would link to the page itself) and stays a button with a tab stop.
     let el = result
     bindLinkAttributes[R, N](r, el, proc(): string =
       callTextLink(vm, links, row), asButtonWhenUnlinked = true)
+
+func shortCallPath*(file: string): string =
+  ## The last two parts of `file` — its folder and its name — or the whole of
+  ## a path with fewer. Either separator: a Windows recording's paths use
+  ## `\\`.
+  var cut = 0
+  var seen = 0
+  for i in countdown(file.high, 0):
+    if file[i] in {'/', '\\'}:
+      inc seen
+      if seen == 2:
+        cut = i + 1
+        break
+  file[cut .. ^1]
+
+proc rowTitle*(item: proc(): CallLine): string =
+  ## The row's hover text: the call's name and WHERE it is — its path, and
+  ## its line when the trace records one — or nothing for a call with no
+  ## recorded location (an empty value removes the attribute).
+  ##
+  ## On the ROW, not only on a control inside it. The toggle's own title
+  ## ("Show or hide the calls it makes") was the only hover text a row had,
+  ## so a reader looking at two rows of the same name — `hash`, say, in two
+  ## libraries — could not tell them apart without opening one. The path was
+  ## already on the row as `data-path`, where only scripts can see it.
+  ## A control inside the row keeps its own title, which the browser shows
+  ## over the control in preference to the row's.
+  ##
+  ## The path is SHORT — its folder and file, `lib/inventory.rb:9` — not the
+  ## whole path from the disk's root, which filled the tooltip with the same
+  ## `/Users/…` on every row (D-117, review G11).
+  let line = item()
+  let file = line.location.file
+  if file.len == 0: return ""
+  let short = shortCallPath(file)
+  let at = if line.location.line > 0: short & ":" & $line.location.line else: short
+  callDisplayName(line) & " — " & at
 
 proc renderCallLineRow*[R, N](r: R; vm: CalltraceVM;
                               item: proc(): CallLine;
@@ -692,7 +815,9 @@ proc renderCallLineRow*[R, N](r: R; vm: CalltraceVM;
   ## toggle expands or collapses its children. A leaf's dot is neither. With a
   ## host's link builder the call text is a link instead (`renderCallText`) to
   ## the address of the held row at `slot`, the position this row is drawn at.
-  let h = rowHandlers(vm, item)
+  # Open, so the caller's renderer is found: with only MockRenderer's
+  # `insertBefore` in scope here a native instantiation bound to it.
+  mixin insertBefore
   var argsHost, callTextEl, childBoxEl, callArgsEl: N
   let row = ui(r):
     tdiv(class = rowClass(vm, item),
@@ -703,7 +828,9 @@ proc renderCallLineRow*[R, N](r: R; vm: CalltraceVM;
          `data-source-digest` = item().location.sourceDigest,
          `data-code-generation` = $item().codeGeneration,
          `data-rr-ticks` = $item().rrTicks,
-         `data-call-key` = item().callKey):
+         `data-call-key` = item().callKey,
+         `data-call-index` = $item().index,
+         title = rowTitle(item)):
       span(min_width = $(item().depth * int(CallDepthIndentPx)) & "px"):
         discard
       tdiv(class = "calltrace-child call-depth"):
@@ -716,8 +843,7 @@ proc renderCallLineRow*[R, N](r: R; vm: CalltraceVM;
                role = toggleRole(item), tabindex = toggleTabIndex(item),
                `aria-expanded` = toggleExpanded(item),
                `aria-label` = "Show or hide the calls it makes",
-               title = "Show or hide the calls it makes",
-               onclick = h.onToggle):
+               title = "Show or hide the calls it makes"):
             tdiv(class = toggleClass(vm, item)):
               discard
           # The call text goes here, between the toggle and the arguments
@@ -733,29 +859,18 @@ proc renderCallLineRow*[R, N](r: R; vm: CalltraceVM;
           span(class = "return"):
             span(class = "return-arrow"):
               text returnArrowForRow(vm, item)
-            span(class = "return-text"):
+            span(class = "return-text", title = returnTooltipForRow(vm, item)):
               text returnValueForRow(vm, item)
   r.insertBefore(childBoxEl,
-                 renderCallText[R, N](r, vm, item, h, links, slot,
+                 renderCallText[R, N](r, vm, item, links, slot,
                                       callTextEl),
                  callArgsEl)
   indexEach[CallArg, R, N](r, argsHost,
     proc(): seq[CallArg] = argsForRow(vm, item),
     proc(arg: proc(): CallArg, index: int): N =
-      let slot = renderCallArg[R, N](r, item, arg, index)
-      when defined(js):
-        when N is isonim_dom.Element:
-          isonim_dom.addEventListener(isonim_dom.Node(slot),
-            cstring"contextmenu",
-            proc(ev: isonim_dom.Event) =
-              showMenu(ev, callArgContextItems(arg().name, arg().text)))
-      slot)
+      renderCallArg[R, N](r, item, arg, index))
   when defined(js):
     when N is isonim_dom.Element:
-      isonim_dom.addEventListener(isonim_dom.Node(callTextEl),
-        cstring"contextmenu",
-        proc(ev: isonim_dom.Event) =
-          showMenu(ev, calltraceRowContextItems(vm, item)))
       if not links.isNil:
         attachRowLinkClicks(row)
   row
@@ -764,16 +879,53 @@ proc searchResultsClass(vm: CalltraceVM): string =
   if vm.backendSearchResults.val.len == 0: "call-search-results hidden"
   else: "call-search-results"
 
+proc searchAnswered(vm: CalltraceVM): bool =
+  ## Whether the held results answer the query the pane holds now: only then
+  ## may the pane say how many calls matched, or that none did (an answer
+  ## still in flight says neither).
+  let q = vm.searchQuery.val
+  q.strip.len > 0 and vm.backendSearchQuery.val == q
+
 proc searchSummaryDisplay(vm: CalltraceVM): string =
-  if vm.backendSearchTotal.val > vm.backendSearchResults.val.len: "block"
-  else: "none"
+  if vm.searchAnswered: "block" else: "none"
 
 proc searchSummaryText(vm: CalltraceVM): string =
-  "Showing " & $vm.backendSearchResults.val.len & " of " &
-    $vm.backendSearchTotal.val & " matching calls"
+  ## The count under the search field (D-117, review G9 / B4): how many calls
+  ## matched, "Showing N of M" when the window held fewer than the trace has
+  ## (HSF-V1), and a message when none did — the results list used to stay
+  ## empty and say nothing. The engine's search looks at call names (its
+  ## `ct/search-calltrace`), so the message says so.
+  let shown = vm.backendSearchResults.val.len
+  let total = vm.backendSearchTotal.val
+  if shown == 0:
+    # The tree also matches argument and return values (`callRowMatches`),
+    # which the engine's search does not: say how many of the rows held do,
+    # so "no match" never sits over highlighted rows.
+    let q = vm.searchQuery.val.strip
+    let argsTable = vm.store.calltrace.args.val
+    var inValues = 0
+    for line in vm.store.calltrace.lines.val:
+      let args = if line.callKey in argsTable: argsTable[line.callKey]
+                 else: @[]
+      if callRowMatches(callRowOf(line, args), q):
+        inc inValues
+    if inValues == 0:
+      "No calls match “" & q & "”"
+    elif inValues == 1:
+      "No call names match “" & q & "” · 1 call here has it in a value"
+    else:
+      "No call names match “" & q & "” · " & $inValues &
+        " calls here have it in a value"
+  elif total > shown:
+    "Showing " & $shown & " of " & $total & " matching calls"
+  elif shown == 1:
+    "1 matching call"
+  else:
+    $shown & " matching calls"
 
 proc searchResultJumpHandler(vm: CalltraceVM; index: int): proc() =
-  ## A search result row's `mousedown`: jump to THIS result's frame
+  ## A search result row's Enter (`wireResultKeys`; its press is routed, see
+  ## `renderCalltracePanel`): jump to THIS result's frame
   ## (`CalltraceVM.jumpToSearchResult`). A factory, so each row's closure owns
   ## its index (Nim closures capture variables by reference:
   ## https://nim-lang.org/docs/manual.html#procedures-closures).
@@ -788,6 +940,147 @@ proc searchResultLabel(res: CalltraceSearchResult): string =
 # The panel
 # ---------------------------------------------------------------------------
 
+when defined(ctWasmCore):
+  # THE CORE'S HALF OF THE DECORATION, for a core that holds no node
+  # (`src/frontend/web_core`). What `decorateCalltracePanel` does against the
+  # DOM it does here through the frame renderer, and what needs layout is
+  # measured by the host (`web_core_decorations.nim`) and reported back.
+  var frameGuideAnchor*: Signal[Option[CallGuideAnchor]]
+    ## The measured toggle anchor, set by `setFrameGuideMeasure`.
+  var frameCalltraceVM: CalltraceVM
+
+  proc setFrameGuideMeasure*(pitch, originX, centerY: float) =
+    ## The host measured the rows: the advance goes to the ViewModel (the
+    ## virtual scroll and the guides), the anchor to the guides.
+    if frameCalltraceVM.isNil or frameGuideAnchor.isNil: return
+    if pitch > 0.0:
+      frameCalltraceVM.setRowHeightPx(pitch)
+    if originX > 0.0 or centerY > 0.0:
+      let prev = frameGuideAnchor.val
+      if prev.isNone or abs(prev.get.originX - originX) > RowHeightEpsilonPx or
+          abs(prev.get.centerY - centerY) > RowHeightEpsilonPx:
+        frameGuideAnchor.val = some(CallGuideAnchor(originX: originX, centerY: centerY))
+
+  proc guideSvg(lines: seq[CallLine]; pitch: float; a: CallGuideAnchor): string =
+    ## The guide layer as markup, the same element `decorateCalltracePanel`
+    ## builds node by node: an `<svg>` parsed by the host's `innerHTML`
+    ## lands in the SVG namespace, which `createElement` cannot reach.
+    var depths = newSeq[int](lines.len)
+    var maxDepth = 0
+    for i, line in lines:
+      depths[i] = line.depth
+      maxDepth = max(maxDepth, line.depth)
+    let width = a.originX + float(maxDepth) * CallDepthIndentPx + 16.0
+    let height = max(float(lines.len) * pitch, 1.0)
+    result = "<svg xmlns=\"http://www.w3.org/2000/svg\" id=\"svg-content-0\" class=\"calltrace-svg-line\" width=\"" &
+      $width & "\" height=\"" & $height & "\" viewBox=\"0 0 " & $width & " " & $height & "\">"
+    for seg in callGuideSegments(depths, pitch, a):
+      result.add "<line x1=\"" & $seg.x1 & "\" y1=\"" & $seg.y1 & "\" x2=\"" & $seg.x2 &
+        "\" y2=\"" & $seg.y2 & "\" stroke-width=\"1\"></line>"
+    result.add "</svg>"
+
+  proc decorateCalltraceFrame[R, N](r: R; formEl, inputEl, scrollContainer,
+                                    linesContainer: N; vm: CalltraceVM) =
+    frameCalltraceVM = vm
+    frameGuideAnchor = createSignal(none(CallGuideAnchor))
+    # The search: a submit, or Enter in the field. The field reports its
+    # value on every input, so `inputValue` is answered in the core.
+    r.addEventListener(inputEl, "input", proc() = discard)
+    r.addEventListener(formEl, "submit", proc(ev: FrameEvent) =
+      ev.preventDefault()
+      ev.stopPropagation()
+      vm.setSearchQuery(ev.value))
+    let field = inputEl
+    r.addEventListener(inputEl, KeyDownEvent, proc(ev: FrameEvent) =
+      if fieldKeyOf(ev.key) == fkCommit:
+        ev.preventDefault()
+        ev.stopPropagation()
+        vm.setSearchQuery(r.inputValue(field)))
+    # The guide layer, redrawn from the rows, the advance and the anchor.
+    let guideHost = r.createElement("div")
+    r.setAttribute(guideHost, "class", "calltrace-svg-host")
+    r.appendChild(linesContainer, guideHost)
+    createRenderEffect proc() =
+      let lines = vm.store.calltrace.lines.val
+      let pitch = vm.rowHeightPx.val
+      let a = frameGuideAnchor.val.get(defaultCallGuideAnchor(pitch))
+      r.setInnerHtml(guideHost, guideSvg(lines, pitch, a))
+    # A search result's reveal: the host scrolls the container to the row
+    # (it knows the row advance; the core only names the row).
+    createRenderEffect proc() =
+      let req = vm.revealScroll.val
+      if req.serial != 0:
+        r.setAttribute(scrollContainer, "data-ctw-reveal",
+                       $req.serial & ":" & $req.firstRow)
+
+proc placeholderHeight(vm: CalltraceVM; span: int): string =
+  ## The `span`-th loading placeholder's height: as tall as its rows.
+  $(int(float(vm.loadingRows()[span].count) * vm.rowHeightPx.val)) & "px"
+
+proc placeholderTransform(vm: CalltraceVM; span: int): string =
+  ## The `span`-th loading placeholder's place: at its first row, in the
+  ## scroll area as tall as the whole trace.
+  "translateY(" & $(int(float(vm.loadingRows()[span].first) *
+                        vm.rowHeightPx.val)) & "px)"
+
+# ---------------------------------------------------------------------------
+# Call Trace Header Process Picker (multi-process sessions)
+# ---------------------------------------------------------------------------
+
+proc processPickerDisplay(vm: CalltraceVM): string =
+  if not vm.processEntries.isNil and vm.processEntries.val.len > 1: "flex"
+  else: "none"
+
+proc processPickerOpenAttr(vm: CalltraceVM): string =
+  if not vm.processPickerOpen.isNil and vm.processPickerOpen.val and
+     not vm.processEntries.isNil and vm.processEntries.val.len > 1:
+    "true"
+  else:
+    "false"
+
+proc processPickerMenuDisplay(vm: CalltraceVM): string =
+  displayIf(not vm.processEntries.isNil and vm.processEntries.val.len > 1 and
+            not vm.processPickerOpen.isNil and vm.processPickerOpen.val)
+
+proc activeProcessLabel(vm: CalltraceVM): string =
+  let cur = vm.activeProcessEntry()
+  if cur.isSome: processDisplayLabel(cur.get) else: ""
+
+proc activeProcessPill(vm: CalltraceVM): string =
+  let cur = vm.activeProcessEntry()
+  if cur.isSome: processPillLabel(cur.get) else: ""
+
+proc activeProcessPillDisplay(vm: CalltraceVM): string =
+  if activeProcessPill(vm).len > 0: "inline-flex" else: "none"
+
+proc activeProcessPillClass(vm: CalltraceVM): string =
+  let pill = activeProcessPill(vm)
+  "calltrace-process-picker-pill " & processLanguageToneClass(pill)
+
+proc activeProcessCountBadge(vm: CalltraceVM): string =
+  if vm.processEntries.isNil: ""
+  else: "(" & $vm.processEntries.val.len & ")"
+
+proc processOptionIsActive(vm: CalltraceVM; item: proc(): CalltraceProcessEntry): bool =
+  let cur = vm.activeProcessEntry()
+  cur.isSome and cur.get.recordingId == item().recordingId
+
+proc processOptionClass(vm: CalltraceVM; item: proc(): CalltraceProcessEntry): string =
+  if processOptionIsActive(vm, item): "calltrace-process-picker-option active"
+  else: "calltrace-process-picker-option"
+
+proc processOptionPillClass(item: proc(): CalltraceProcessEntry): string =
+  "calltrace-process-picker-pill " & processLanguageToneClass(processPillLabel(item()))
+
+proc processOptionPillDisplay(item: proc(): CalltraceProcessEntry): string =
+  if processPillLabel(item()).len > 0: "inline-flex" else: "none"
+
+proc processOptionSelectHandler(vm: CalltraceVM;
+                                item: proc(): CalltraceProcessEntry): proc() =
+  let capturedItem = item
+  result = proc() =
+    vm.selectProcess(capturedItem().recordingId)
+
 proc renderCalltracePanel*[R, N](r: R; vm: CalltraceVM;
                                  links: RowLinks = nil): N =
   ## The Call Trace panel — the markup of the legacy Karax calltrace, which
@@ -800,8 +1093,15 @@ proc renderCalltracePanel*[R, N](r: R; vm: CalltraceVM;
   ## The rows are the section the store holds, positioned by `translateY`
   ## inside a scroll area as tall as the whole trace (`totalCallsCount` rows),
   ## so a scrolled-to section sits where it belongs.
+  ##
+  ## THE VISIBLE ROWS THE STORE DOES NOT HOLD ARE DRAWN AS LOADING
+  ## (Viewport-Driven-Loading V4): `calltrace-placeholder`
+  ## stands at those rows (`CalltraceVM.loadingRows`), as tall as they are,
+  ## until the answer for them lands. Before, a scroll past the held section
+  ## showed an empty pane for as long as the engine took to answer — about
+  ## 10 s on a busy single-threaded worker.
   var
-    formEl, inputEl, resultsHost: N
+    formEl, inputEl, resultsHost, processMenuHost: N
     scrollContainer, linesContainer: N
   let panel = ui(r):
     # No id: the host the panel is mounted into carries the pane's id
@@ -809,6 +1109,31 @@ proc renderCalltracePanel*[R, N](r: R; vm: CalltraceVM;
     tdiv(class = "calltrace-view isonim-calltrace",
          `data-label` = "calltrace-data-label-0", tabindex = "-1"):
       tdiv:
+        tdiv(class = "calltrace-process-picker",
+             `data-open` = processPickerOpenAttr(vm),
+             display = processPickerDisplay(vm)):
+          button(class = "calltrace-process-picker-trigger",
+                 `type` = "button",
+                 role = "combobox",
+                 `aria-haspopup` = "listbox",
+                 `aria-expanded` = processPickerOpenAttr(vm),
+                 `aria-label` = "Active process",
+                 onclick = proc() = vm.toggleProcessPicker()):
+            span(class = "calltrace-process-picker-name"):
+              text activeProcessLabel(vm)
+            span(class = activeProcessPillClass(vm),
+                 display = activeProcessPillDisplay(vm)):
+              text activeProcessPill(vm)
+            span(class = "calltrace-process-picker-count"):
+              text activeProcessCountBadge(vm)
+            span(class = "calltrace-process-picker-caret", `aria-hidden` = "true"):
+              text "▾"
+          tdiv(ref = processMenuHost,
+               class = "calltrace-process-picker-menu",
+               role = "listbox",
+               `aria-label` = "Session processes",
+               display = processPickerMenuDisplay(vm)):
+            discard
         tdiv(class = "calltrace-search"):
           form(ref = formEl, class = "calltrace-search-form-0"):
             input(ref = inputEl,
@@ -834,6 +1159,25 @@ proc renderCalltracePanel*[R, N](r: R; vm: CalltraceVM;
                  $(int(vm.store.calltrace.startLineIndex.val.float *
                        vm.rowHeightPx.val)) & "px)"):
             discard
+          # Positioned absolutely (`calltrace.styl`), so they never displace
+          # the held rows. Two, because the held rows can sit inside the
+          # visible ones and leave a gap on each side.
+          tdiv(class = "calltrace-placeholder",
+               id = "calltrace-placeholder-0",
+               `data-first-row` = $vm.loadingRows()[0].first,
+               `data-rows` = $vm.loadingRows()[0].count,
+               display = displayIf(vm.loadingRows()[0].count > 0),
+               height = placeholderHeight(vm, 0),
+               transform = placeholderTransform(vm, 0)):
+            text "Loading calls…"
+          tdiv(class = "calltrace-placeholder",
+               id = "calltrace-placeholder-1",
+               `data-first-row` = $vm.loadingRows()[1].first,
+               `data-rows` = $vm.loadingRows()[1].count,
+               display = displayIf(vm.loadingRows()[1].count > 0),
+               height = placeholderHeight(vm, 1),
+               transform = placeholderTransform(vm, 1)):
+            text "Loading calls…"
       # The calltrace's loading state, drawn by `calltrace.styl` as a
       # hairline along the pane's top edge (the user asked for a discreet
       # indicator; the tab's busy mark is the other half).
@@ -841,6 +1185,27 @@ proc renderCalltracePanel*[R, N](r: R; vm: CalltraceVM;
            id = "calltrace-toggle-loading-0",
            display = displayIf(vm.isLoading.val)):
         discard
+
+  indexEach[CalltraceProcessEntry, R, N](r, processMenuHost,
+    proc(): seq[CalltraceProcessEntry] =
+      if vm.processEntries.isNil: @[] else: vm.processEntries.val,
+    proc(item: proc(): CalltraceProcessEntry; index: int): N =
+      ui(r):
+        button(class = processOptionClass(vm, item),
+               `type` = "button",
+               role = "option",
+               `data-process-role` = item().role,
+               `data-recording-id` = item().recordingId,
+               `aria-selected` = (if processOptionIsActive(vm, item): "true" else: "false"),
+               title = item().displayName & " (" & item().recordingId & ")",
+               onclick = processOptionSelectHandler(vm, item)):
+          span(class = "calltrace-process-picker-option-name"):
+            text processDisplayLabel(item())
+          span(class = processOptionPillClass(item),
+               display = processOptionPillDisplay(item)):
+            text processPillLabel(item())
+          span(class = "calltrace-process-picker-option-meta"):
+            text processThreadCountLabel(item().threadCount))
 
   indexEach[CallLine, R, N](r, linesContainer,
     proc(): seq[CallLine] = vm.store.calltrace.lines.val,
@@ -852,9 +1217,16 @@ proc renderCalltracePanel*[R, N](r: R; vm: CalltraceVM;
     proc(res: proc(): CalltraceSearchResult; index: int): N =
       var resultEl: N
       result = ui(r):
+        # A press on a result is routed (Input-Routing-And-Keymaps.md §5.1):
+        # it carries `calltrace.jump-to-search-result`, performed on the
+        # result its index names (`pane_presses.pressCalltrace`). Pressed on
+        # the press (`data-ct-press`): the search field's blur closes the
+        # results before a click would land.
         tdiv(ref = resultEl, class = "search-result",
              role = "button", tabindex = "0",
-             onmousedown = searchResultJumpHandler(vm, index)):
+             `data-ct-operation` = "calltrace.jump-to-search-result",
+             `data-ct-press` = "down",
+             `data-calltrace-search-result` = $index):
           text searchResultLabel(res())
       when defined(js):
         when N is isonim_dom.Element:
@@ -864,4 +1236,45 @@ proc renderCalltracePanel*[R, N](r: R; vm: CalltraceVM;
     when N is isonim_dom.Element:
       decorateCalltracePanel(panel, formEl, inputEl, scrollContainer,
                              linesContainer, vm)
+  when defined(ctWasmCore):
+    when N is FrameNode:
+      decorateCalltraceFrame(r, formEl, inputEl, scrollContainer,
+                             linesContainer, vm)
+  when not defined(js):
+    # A native renderer whose host draws an inline SVG built element by element
+    # gets the browser's guide layer (`attachNativeCallGuides`).
+    mixin drawsInlineSvg
+    when compiles(drawsInlineSvg(r)):
+      attachNativeCallGuides(r, linesContainer, vm)
+    # A native renderer whose host draws the scrubber the browser draws
+    # (`views/list_scrubber_native`, e.g. `zgui_view_support`), with the
+    # browser's "now" mark (`currentCallTracker`).
+    mixin attachNativeListScrubber
+    when compiles(attachNativeListScrubber(r, scrollContainer, panel,
+        proc(): int = 0, proc(): int = 0, proc(): float = 1.0, "")):
+      attachNativeListScrubber(r, scrollContainer, panel,
+        proc(): int = int(vm.store.calltrace.totalCallsCount.val),
+        currentCallTracker(vm),
+        proc(): float = vm.rowHeightPx.val, "calltrace")
+    # A native renderer whose host runs a pass after each layout and answers
+    # for its layout and its pointer (`views/table_fit_native`,
+    # `views/table_overflow_native`, e.g. `zgui_view_support`): the
+    # browser's fit (`table_fit_dom.attachCallTraceFit`), its row advance
+    # (`remeasureCallRows`) and its table cells
+    # (`table_overflow_dom.attachTableOverflow`).
+    mixin attachNativeLayoutPass
+    when compiles(attachNativeLayoutPass(r, panel, proc() = discard)) and
+        compiles(fitNativeCallTrace(r, scrollContainer, linesContainer)) and
+        compiles(attachNativeTableOverflow(r, panel, CallTraceTablePane)):
+      let scroller = scrollContainer
+      let lines = linesContainer
+      attachNativeLayoutPass(r, panel, proc() =
+        discard fitNativeCallTrace(r, scroller, lines)
+        let pitch = measureNativeRowAdvance(r, lines)
+        if pitch > 0.0:
+          vm.setRowHeightPx(pitch))
+      # The call boxes are table cells (`table_overflow_dom` in the
+      # browser): cut, hovered, their `…` pressed, a detail under the row.
+      discard attachNativeTableOverflow(r, panel, CallTraceTablePane,
+                                        rowClass = "calltrace-call-line")
   panel

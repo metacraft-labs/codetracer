@@ -1,0 +1,456 @@
+name: test-ui-tests-rr
+# Called from codetracer.yml (job `test-ui-tests-rr`), which keeps the triggers, the
+# concurrency group, the job's `needs:` and ci-verdict's view of it. Split
+# out to keep codetracer.yml well under GitHub's 512,000-byte workflow limit
+# (ci/test/workflow-file-size-test.sh).
+on:
+  workflow_call:
+    secrets:
+      ATTIC_TOKEN:
+        required: false
+      ATTIC_PULL_TOKEN:
+        required: false
+      CI_TOKEN_PROVIDER_APP_ID:
+        required: false
+      CI_TOKEN_PROVIDER_PRIVATE_KEY:
+        required: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  test-ui-tests-rr:
+    # ROUTED to the GPU hosts (H4). The earlier hold on this job -- "the GPU
+    # hosts are hybrid i9-12900Ks, so unpinned rr is a core-type lottery" --
+    # was wrong, and rr's own source says so: rr already confines itself to
+    # the P-cores without being asked.
+    #
+    #   * RecordCommand.cc:214 -- RecordFlags' default is
+    #     `bind_cpu(BindCPU::PREFER_PERF_CORE)`. Not ANY, not UNBOUND.
+    #   * util.cc:2166 -- choose_cpu() calls filter_for_perf_cores(cpus) for
+    #     that mode, and util.cc:2075-2081 keeps only CPUs whose CPUGroup kind
+    #     is P_CORE (CPUs.cc:106-112 maps /sys/devices/cpu_core -> P_CORE and
+    #     cpu_atom -> E_CORE).
+    #   * The chosen P-core is then recorded as the bound CPU
+    #     (RecordSession.cc:2579) and Session::do_bind_cpu (Session.cc:768)
+    #     sets affinity to it, so PerfCounters only ever sees a P-core PMU.
+    #   * PerfCounters.cc:216 -- "For hybrid products the data in this table is
+    #     for the P-cores of that product", i.e. the P-core PMU is the one rr's
+    #     counter table is written against.
+    #
+    # There is no "unpinned" path here to lose the lottery on: rr's UNBOUND
+    # mode is a hard CLEAN_FATAL on multi-PMU systems (PerfCounters.cc:325,
+    # "Multiple PMU types detected. Unbinding CPU is not supported."), and
+    # nothing on this job's path asks for it -- codetracer-native-backend's
+    # record_program_with_rr (src/record.rs:153-167) spawns
+    # `rr record [-W] -n -o <dir> ...` with no --bind-to-cpu and no -u, and
+    # codetracer's own E-core workaround (src/common/intel_fix.nim,
+    # workaroundIntelECoreProblem) is `discard` -- dead since rr fixed this
+    # upstream. The E-core abort the probe saw was manufactured by the probe
+    # explicitly binding to an E-core; that is not what CI does.
+    #
+    # The one host-side precondition is that the guest exposes
+    # /sys/devices/cpu_core and cpu_atom, or cpu_groups() comes back empty and
+    # the filter no-ops. Both GPU guests do expose them -- that was measured
+    # when the hold was written.
+    #
+    # `bare-metal`: not in a container. rr replays on the processor it recorded
+    # on, Incus moves a container's processors when others start or stop, and rr
+    # has no other processor to offer: unbound replay is the same CLEAN_FATAL.
+    runs-on: [self-hosted, linux, x64, bare-metal, rr-hw-counters]
+    # Not for a pull request from a fork: this is our own machine.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    # Not beside rr-backend-tests, which builds as much on the same disk:
+    # docs/ci-server.md, "Large jobs in pairs".
+    concurrency:
+      group: rr-bare-metal-${{ github.sha }}
+    # 120, plus 240 for a shell compiled on an empty store (docs/ci-server.md).
+    # Cut to 355: the check allows less than GitHub's own 360.
+    timeout-minutes: 355
+    steps:
+      - name: Record when the job started
+        # For the cache push, whose budget is capped at what the job's time
+        # limit leaves.
+        run: echo "CT_JOB_STARTED_AT=$(date +%s)" >>"$GITHUB_ENV"
+
+      - name: Mint installation token for cross-repo sibling access
+        # GitHub free plan restricts org-level secrets with visibility
+        # ALL from being readable inside private repos, so we mint
+        # per-run installation tokens from the repo-local
+        # CI_TOKEN_PROVIDER_APP_ID + CI_TOKEN_PROVIDER_PRIVATE_KEY
+        # secrets via the CI Token Provider GitHub App.
+        id: ci_token
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          owner: metacraft-labs
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-native-test-programs
+            codetracer-rr
+            codetracer-visual-replay
+            lldb-sys.rs
+          permission-contents: read
+
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          submodules: recursive
+          token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
+
+      - name: Clear the build folders an earlier job left
+        run: bash ci/lib/clear-build-folders.sh
+
+      # The build writes more than 20 GB, and other jobs share this disk.
+      - name: Check that the machine has room for the build
+        run: |
+          free="$(df -BG --output=avail . | tail -1 | tr -dc 0-9)"
+          echo "free: ${free} GB"
+          [ "$free" -ge 45 ] || { echo "::error::this job needs 45 GB of free disk, the runner has ${free}"; exit 1; }
+
+      - name: Setup dev env and the db-backend siblings
+        # Installs Nix (with the Attic substituter/keys) and clones the
+        # db-backend siblings -- codetracer-trace-format{,-nim} and
+        # codetracer-native-recorder -- adjacent to this checkout, at the
+        # revisions the shared action pins (its comments give the refresh
+        # rule), so this job carries no copy of those pins. The flake build
+        # below reads the in-repo paths libs/codetracer-trace-format{,-nim},
+        # so the clones are mirrored there by the staging steps.
+        #
+        # `just test-gui` depends on `build-once`, whose preflight
+        # (scripts/require-siblings.sh) refuses a workspace missing any
+        # REQUIRED sibling. This job used to clone only trace-format,
+        # trace-format-nim and the fixture below, so it could never get past
+        # that preflight; the rest come from this action and the two steps
+        # after it.
+        uses: ./.github/actions/setup-db-backend-siblings
+        with:
+          env-flavor: nix
+          gh-token: ${{ steps.ci_token.outputs.token }}
+          substituters: ${{ vars.ATTIC_SUBSTITUTER }}
+          trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
+          attic-cache: ${{ vars.ATTIC_CACHE }}
+          extra-siblings: |
+            # The native fixture the desktop's native Low Level Code capture
+            # records (`c/sudoku_solver`), at the revision repro.lock pins.
+            codetracer-native-test-programs=0d0d64e2ebe2cb261284778fa7959bb7cf761604
+
+      # A runner's `nix` can be a script that starts the host's Nix. Reprobuild
+      # runs its Nix evaluations only with a Nix from the store, so name the
+      # program behind the script.
+      - name: Name the runner's Nix by its store path
+        run: |
+          set -euo pipefail
+          nix="$(command -v nix)"
+          if [ "$(head -c 2 "$nix")" = '#!' ]; then
+            store="$(sed -n 's,.*\(/nix/store/[^ "]*/bin/nix\).*,\1,p' "$nix" | tail -n 1)"
+            store="$(readlink -f "$store" || true)"
+            case "$store" in
+              /nix/store/*/bin/nix) [ -x "$store" ] ;;
+              *) false ;;
+            esac || { echo "::error::$nix is a script that names no Nix from the store"; exit 1; }
+            echo "REPRO_FOREIGN_ENV_NIX=$store" >>"$GITHUB_ENV"
+            echo "NIX_REMOTE=daemon" >>"$GITHUB_ENV"
+          fi
+
+      - name: Clone runquota sibling
+        # `just test-gui` -> `build-once` compiles `ct`, which imports
+        # `runquota_process`. Not a repro.lock build input; cloned the way
+        # `tui-tests` and `cross-process-linux` clone it.
+        uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
+        with:
+          repo: metacraft-labs/runquota
+          ref: dev
+          path: ${{ github.workspace }}/../runquota
+          gh-token: ${{ steps.ci_token.outputs.token }}
+          submodules: 'false'
+
+      - name: Provision dependency siblings from repro.lock
+        # isonim, isonim-tui, nim-agents, nim-agent-harbor, nim-acp,
+        # nim-everywhere, test-certificates-tools, io-mon, nim-stackable-hooks
+        # and nim-pty: the rest of build-once's required siblings. After
+        # `Setup dev env`, which installed Nix: this action reaches `repro`
+        # through the dev shell.
+        uses: ./.github/actions/provision-repro-lock-siblings
+        with:
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-native-test-programs
+            codetracer-rr
+            codetracer-visual-replay
+            lldb-sys.rs
+
+      - name: Stage codetracer-trace-format into libs/
+        # The flake override below points at ./libs/codetracer-trace-format;
+        # mirror the sibling clone there.
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC="${{ github.workspace }}/../codetracer-trace-format"
+          DEST="${{ github.workspace }}/libs/codetracer-trace-format"
+          rm -rf "$DEST"
+          cp -a "$SRC" "$DEST"
+
+
+      - name: Stage codetracer-trace-format-nim into libs/
+        # codetracer-trace-format and codetracer-trace-format-nim are a MATCHED
+        # PAIR across an FFI boundary, and must move together or not at all.
+        # `codetracer-trace-format/codetracer_trace_writer_nim/src/lib.rs` is the
+        # Rust caller; `codetracer-trace-format-nim/src/codetracer_trace_writer_ffi.nim`
+        # is the Nim provider. Overriding only the first one links the newer
+        # caller against the older provider:
+        #
+        #   libcodetracer_trace_writer_nim...rcgu.o: in function
+        #     `codetracer_trace_writer_nim::NimTraceReaderHandle::event_metadata':
+        #     undefined reference to `ct_reader_event_metadata'
+        #   error: could not compile `replay-server` (bin "replay-server")
+        #
+        # `ct_reader_event_metadata` was added to the Nim side on 2026-08-07;
+        # flake.lock pins that repo at 839ed880 (2026-06-24), which does not
+        # define it.
+        #
+        # This is what the per-commit workspace lock was actually buying: not a
+        # pinned SHA, but COORDINATION across repos -- it moved both halves to
+        # one consistent revision. Pinning each sibling independently to `dev`
+        # keeps them current and loses that coordination, so the pair has to be
+        # overridden together, explicitly.
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC="${{ github.workspace }}/../codetracer-trace-format-nim"
+          DEST="${{ github.workspace }}/libs/codetracer-trace-format-nim"
+          rm -rf "$DEST"
+          cp -a "$SRC" "$DEST"
+
+      - name: Build CodeTracer
+        id: ct_build
+        # No --override-input: the staged libs/ copies are the revisions flake.lock
+        # pins (sibling-provisioning-test holds the spellings to it), and
+        # overriding them changed Noir's derivation, which then built from
+        # source for 1h36m on a cold runner (run 43935388749, cancelled).
+        run: bash ci/lib/build-quietly.sh "the codetracer package" nix build --print-build-logs '.?submodules=1#codetracer'
+
+      - name: Push the build to the cache
+        # #codetracer and the realised paths it was built from, so the next run
+        # substitutes them: run 44048043714's nixos leg built Noir, db-backend,
+        # backend-manager and codetracer from source here (122 minutes) because
+        # no cache push had finished on the moved lock. Best effort: a budget
+        # (CT_CACHE_PUSH_BUDGET, 15 minutes), exit 0 on any failure, and only
+        # dev and agents write the shared cache
+        # (ci/test/push-built-closure-test.sh).
+        # Right after the build, so a job that then runs out of time has
+        # still pushed; a warm cache leaves little to upload. The budget is
+        # capped at what the job's 355 minutes leave (CT_JOB_TIMEOUT_MINUTES,
+        # held equal to timeout-minutes by push-built-closure-test.sh).
+        if: ${{ !cancelled() && steps.ct_build.outcome == 'success' && (github.ref_name == 'dev' || github.ref_name == 'agents') }}
+        continue-on-error: true
+        timeout-minutes: 20
+        env:
+          ATTIC_ENDPOINT: ${{ vars.ATTIC_ENDPOINT }}
+          ATTIC_CACHE: ${{ vars.ATTIC_CACHE }}
+          ATTIC_TOKEN: ${{ secrets.ATTIC_TOKEN }}
+          CT_JOB_TIMEOUT_MINUTES: 355
+        run: bash ci/deploy/push-built-closure.sh --codetracer --flake-inputs
+
+      # The build above can outlast the job's first token on a cold runner.
+      - name: Refresh the GitHub token
+        id: fresh_token
+        uses: ./.github/actions/refresh-github-token
+        with:
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-native-test-programs
+            codetracer-rr
+            codetracer-visual-replay
+            lldb-sys.rs
+          keep-refreshing: "true"
+
+      - name: Setup rr-backend
+        id: rr
+        # `ci/setup-rr-backend.sh` resolves codetracer-native-backend's revision
+        # from `$RR_BACKEND_REF` first and otherwise from the workspace lock via
+        # `scripts/resolve-sibling-rev.sh`. That second route cannot work on a
+        # runner: the resolver locates the locks/ tree by walking up for a
+        # `.repro/manifests` or `.repo/manifests` directory, and a CI checkout
+        # has neither (nothing sets `$CT_MANIFEST_DIR` here either), so it exits
+        # 3 with "cannot locate the manifest repo locks/ tree" -- the same
+        # lock dependency the `siblings:` entries above were pinned to avoid,
+        # reached one step later. Take the documented explicit override, which
+        # keeps the script's lock path intact for workspace use. The override
+        # names the commit flake.lock and repro.lock lock, not `dev`:
+        # native-backend is an `/agents` input in flake.nix, and a commit is
+        # what the script's stale-checkout check can hold a checkout to.
+        env:
+          GH_TOKEN: ${{ steps.fresh_token.outputs.token }}
+          RR_BACKEND_REF: 599b25facf20c1d811ac08a840c69f6219ac248c
+        run: ./ci/setup-rr-backend.sh
+
+      - name: Assert the ct-native-replay build-siblings builds can start
+        # `just test-gui` below builds the siblings through
+        # `scripts/build-siblings.sh`, codetracer-native-backend among them,
+        # and the RR specs then record and replay through the
+        # `ct-native-replay` it reports as built. That script once printed
+        # PASS for a binary linked against the machine's registry LLDB, which
+        # died before `main` on a glibc mismatch, and every native-trace spec
+        # failed inside `ct record` naming the recording rather than the
+        # build. `ci/test/build-siblings-native-backend-runs-test.sh` holds
+        # the built binary to starting with an empty environment, against the
+        # same sibling checkout `Setup rr-backend` just provided at
+        # `../codetracer-native-backend` -- this is the job whose result
+        # depends on it.
+        run: "nix develop .#devShells.x86_64-linux.default --command just test-build-siblings-native-backend"
+
+      - name: Assert build-siblings bounds and names a stalled toolchain lookup
+        # `scripts/build-siblings.sh` resolves its toolchain through
+        # `repro exec`, and that call once stalled with nothing printed until
+        # the job's own limit cancelled it two hours later. The suite runs the
+        # real script with a `repro` that never returns and requires it to
+        # announce the stage and give up after its bound. It needs the
+        # `../codetracer-trace-format-nim` sibling this job already checks out;
+        # about ten seconds, no network.
+        run: "nix develop .#devShells.x86_64-linux.default --command just test-build-siblings-toolchain-stage"
+
+      - name: Assert build-siblings names a failed sibling, and fails only when asked to
+        # `just test-gui` below fails when any sibling fails to build, which is
+        # what the whole suite needs; callers that run one spec through
+        # `test-gui` set BUILD_SIBLINGS_KEEP_GOING=1 so that a recorder their
+        # spec never uses cannot fail them (a flow-recorder lock drift once
+        # failed every codetracer-observability-e2e recipe this way). The suite
+        # holds both behaviours with two scratch siblings and a pass-through
+        # `repro`; a few seconds, no network.
+        run: "nix develop .#devShells.x86_64-linux.default --command just test-build-siblings-keep-going"
+
+      - name: Assert every sibling build-siblings builds is pinned by a lane lock
+        # A workspace provisioned from repro.lock and ci/test/siblings/repro.lock
+        # must hold every public repository `just test-gui` builds, and a
+        # missing one is named, with the lock that pins it, before the first
+        # build. Reads the real tree's `build-siblings.sh --list`, then a
+        # scratch workspace and a stub `repro`; a few seconds, no network.
+        run: "nix develop .#devShells.x86_64-linux.default --command just test-build-siblings-lane-locks"
+
+      - name: Assert the pinned python recorder's environment has the tools its build runs
+        # `just test-gui` builds the python recorder through `repro exec` in
+        # the recorder's own environment, and its `just dev` runs `uv` and
+        # `maturin`. A pin whose recipe does not put them on PATH fails that
+        # build with "uv: command not found". The recorder was provisioned
+        # above at the revision repro.lock pins; this enters its environment
+        # in a temporary worktree and probes the tools by name.
+        run: "nix develop .#devShells.x86_64-linux.default --command just test-build-siblings-recorder-tools"
+
+      - name: Run TypeScript Playwright UI tests (RR-based only)
+        env:
+          CODETRACER_E2E_CT_PATH: ${{ github.workspace }}/result/bin/ct
+          CODETRACER_RR_BACKEND_PATH: ${{ github.workspace }}/../codetracer-native-backend
+          CODETRACER_RR_BACKEND_PRESENT: "1"
+          CODETRACER_RR_TESTS_ONLY: "1"
+          PLAYWRIGHT_GLOBAL_TIMEOUT: "10800000"
+        run: "nix develop .#devShells.x86_64-linux.default --command just test-gui"
+
+      # `just test-gui` builds the dev ct these three read (src/build-debug), but
+      # when an earlier step fails it is skipped and they still run; then they
+      # failed with "no built ct at src/build-debug/bin/ct". A no-op after it.
+      - name: Build ct for the native capture and lanes
+        id: ct
+        # Not without rr: the lanes below then skip the suites they are for,
+        # and two of them end green without having opened one rr recording.
+        if: ${{ !cancelled() && steps.rr.outcome == 'success' }}
+        run: |
+          nix develop .#devShells.x86_64-linux.default --command just build-once
+          nix develop .#devShells.x86_64-linux.default --command just ensure-ct-native-replay
+
+      - name: The desktop's Low Level Code view on a native recording is the reference
+        if: ${{ !cancelled() && steps.ct.outcome == 'success' }}
+        # The desktop column of the Low Level Code pane on an rr recording of
+        # `codetracer-native-test-programs/c/sudoku_solver`: the machine-code
+        # listing, the execution pointer, the header, and a step by
+        # instruction and back -- read from the REAL Electron app with this
+        # checkout's desktop JavaScript. Its non-native sibling
+        # (`plat60-capture-electron`) runs in `viewmodel-tests`; this one runs
+        # here because it needs rr and `ct-native-replay`, and `just test-gui`
+        # above builds both, along with the `build-once` tree the desktop prefix
+        # borrows from. The recipe starts its own Xvfb.
+        run: nix develop .#devShells.x86_64-linux.default --command just plat60-native-capture-electron
+
+      - name: TUI Tier 1 over a native rr recording (the `tui-native` lane)
+        if: ${{ !cancelled() && steps.ct.outcome == 'success' }}
+        # The terminal's suites that open an rr recording of a native program
+        # -- every Tier-1 suite importing `fixtures/native_recording`, PLAT-60's
+        # Low Level Code suite among them -- over the same
+        # `codetracer-native-test-programs/c/sudoku_solver` fixture the step
+        # above records. They were in the `tui` lane, which `tui-tests` runs on
+        # the generic Linux hosts, where rr does not work and nothing builds
+        # `ct-native-replay`, so they skipped every case and failed that lane
+        # (codetracer-pm issues/2026-11-09-tui-job-runs-plat60-and-plat65-
+        # without-their-prerequisites.md). Here they get what they need, all
+        # from earlier steps: rr from `Setup rr-backend`, `ct-native-replay` at
+        # `../codetracer-native-backend/target/debug/` and `replay-server` from
+        # `just test-gui` (`build-siblings` and `build-once`), the fixture from
+        # `extra-siblings`, and isonim-tui et al. from the lock-provisioned
+        # siblings. The recipe builds the grammar archive the TUI links
+        # (`tui-prereqs`) from the recursive checkout's `libs/tree-sitter-*`.
+        # COST, against this job's 240m bound: one suite today, so the grammar
+        # archive, one Nim compile and one rr recording. Measured 2026-11-09 on
+        # nixos-ci-bare-002 at codetracer a17bbdf7a plus this change, with the
+        # archive already built and no recording (rr unusable there): 69 s. The
+        # cold archive and the recording come on top; the bound is left as it
+        # is until a run of this job says otherwise.
+        # `ci/test/native-recording-suites-run-where-rr-is-test.py` fails when a
+        # job runs such a suite without rr set up and `ct-native-replay` built
+        # in an earlier step.
+        run: nix develop .#devShells.x86_64-linux.default --command just test-tui-native
+
+      - name: ct record's CLI suites that need the native backend (the `cli-record-native` lane)
+        if: ${{ !cancelled() && steps.ct.outcome == 'success' }}
+        # The `src/tests/cli` suites that need the native backend: the
+        # `../codetracer-native-backend` checkout `Setup rr-backend` made,
+        # `ct-native-replay` on PATH, rr, and `ct` and `db-backend-record`
+        # from `build-once`. They were in the `cli-record` lane, which the
+        # WASM ViewModel job runs without any of these, and failed there on
+        # the missing prerequisites in every run that reached the step
+        # (46036475105; codetracer-pm issues/2026-11-28-cli-record-lane-runs-
+        # native-backend-suites-in-a-job-without-the-native-backend.md).
+        # Four Nim compiles and one small rr recording.
+        run: nix develop .#devShells.x86_64-linux.default --command just test-cli-record-native
+
+      - name: The GPUI window over a native rr recording (the `gpui-native` lane)
+        if: ${{ !cancelled() && steps.ct.outcome == 'success' }}
+        # The GPUI suites that open an rr recording of a native program --
+        # PLAT-60's Low Level Code pane in the GPUI window -- over the same
+        # sudoku fixture as the step above. In the `gpui-shell` lane they
+        # skipped every case: nothing there builds `ct-native-replay` or
+        # provides rr. rr, `replay-server`, `ct-native-replay` and the fixture
+        # come from the earlier steps, as for `tui-native`. isonim-gpui is the
+        # lock-provisioned sibling; its featureless shim is built in its own
+        # dev shell, as `tui-tests` builds it, and `just test-gpui-native`
+        # builds `codetracer-gpui` over it (and re-checks `ct-native-replay`,
+        # which `test-gui` already built).
+        run: |
+          (cd ../isonim-gpui && nix develop --profile "${CT_GCROOT_DIR:-$RUNNER_TEMP}/isonim-gpui-shell" --command bash -c 'cd rust && cargo build')
+          nix develop .#devShells.x86_64-linux.default --command just test-gpui-native
+
+      - name: Upload test artifacts
+        if: failure()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: ui-tests-rr-artifacts
+          path: |
+            src/tests/gui/test-results/
+            src/tests/gui/playwright-report/
+            test-logs/test-tui-native.log
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Clear this job's build folders
+        if: always()
+        run: bash ci/lib/clear-build-folders.sh

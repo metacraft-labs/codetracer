@@ -100,6 +100,7 @@ ROUTER = "src/frontend/viewmodel/keymap/keymap_router.nim"
 STACK = "src/frontend/viewmodel/keymap/layer_stack.nim"
 IMPORTERS = "src/frontend/viewmodel/keymap/keymap_importers.nim"
 CORE = "src/frontend/viewmodel/editing_core.nim"
+EDITOR_POINTER = "src/frontend/viewmodel/input/editor_pointer.nim"
 ROLES = "src/frontend/tui/app/theme/roles.nim"
 CHROME = "src/frontend/gpui/chrome.nim"
 TUI_MAIN = "src/frontend/tui/main.nim"
@@ -150,7 +151,7 @@ PTYC = "src/frontend/tui/tests/real_terminal/test_plat68c_pty.nim"
 GPUIC = "src/frontend/gpui/tests/test_plat68c_gpui_plan.nim"
 
 SUBJECTS = [NAMES, KEYMAP, SELECTION, WHEN, CUA, CUA_SPEC, RESTORE,
-            ROUTER, STACK, IMPORTERS, CORE, ROLES, CHROME, TUI_MAIN, DRIVER,
+            ROUTER, STACK, IMPORTERS, CORE, EDITOR_POINTER, ROLES, CHROME, TUI_MAIN, DRIVER,
             MOTIONS, GPUI_MAIN, MONACO, DISPATCH, RUNTIME, ALT_TAP,
             PRODUCT_MENU, TOP_BAR, OPERATIONS, NAVIGATION, EMACS, CAPS, USER_KEYMAP, GPUI_KEYS, DOM_KEYS, MENU_ACCEL, INDEX_MENU, DIALOG]
 SUITES = [DECODING, BASES, ORACLE, PTY, EXTRACTOR, "tools/cua-keymap-extractor.py",
@@ -207,8 +208,8 @@ ARMS = [
      "behaviour-preserving: the DECLARED SURVIVOR"),
 
     # ---- Phase B: the router, the layer stack, the front ends ------------
-    ("B1", [(ROUTER, "  for source in [lsUser, lsBase]:",
-             "  for source in [lsBase, lsUser]:")],
+    ("B1", [(ROUTER, "  result = @[]\n  for source in [lsUser, lsBase]:",
+             "  result = @[]\n  for source in [lsBase, lsUser]:")],
      [(LAYERS, None)],
      "KL-11: the base answers before the user's rows"),
     ("B2", [(STACK, "  if s.layers.len > 0 and s.layers[^1].token == token:",
@@ -224,8 +225,13 @@ ARMS = [
      [(PTYB, "*::Enter opens the tracepoint editor*"),
       (GPUIK, "*::Enter opens the tracepoint editor*")],
      "Enter in the read-only editor no longer opens the tracepoint editor"),
-    ("B5", [(ROLES, "                             dtColorsUiSurfacePrimaryDefault, attrs = {raBold},",
-             "                             dtColorsUiBorderSecondary, attrs = {raBold},")],
+    # B5 RE-AIMED 2026-12-01: 2d29c2f8a dropped the focused strip's role; the
+    # focus is the focused strip's ACTIVE TAB's ground alone. The defect is
+    # that ground put back on the strip's own (`srTabBar`'s).
+    ("B5", [(ROLES, "    srTabActiveFocused: fgbg(dgTab, dtColorsUiTextPrimaryHeadings,\n"
+                    "                             dtColorsUiSurfacePrimaryTertiaryHover,",
+             "    srTabActiveFocused: fgbg(dgTab, dtColorsUiTextPrimaryHeadings,\n"
+                    "                             dtColorsUiSurfacePrimaryDefault,")],
      [(PTYB, "*::the selected tab's ground*")],
      "the focused strip's selected tab back on the strip's own ground"),
     # RE-AIMED 2026-10-19: since the window's redesign its strips draw the
@@ -245,8 +251,10 @@ ARMS = [
              "    BaseRow(chords: \"Shift+Down\", operation: \"editor.extend-line-down\", whenText: Writable),")],
      [(GPUIK, "*::Shift+Down selects*")],
      "selection refused in the read-only editor"),
-    ("B9", [(CORE, "  d.state.selection = singleSelection(d.state.selection.mainRange.anchor,",
-             "  d.state.selection = singleSelection(d.offsetAt(line, column),")],
+    # Both front-ends drag through `dragEditor` (Editor-Pane.md MC.4); the
+    # selection only moves with the extend there.
+    ("B9", [(EDITOR_POINTER, "  else:\n    d.runPointerOp(\"extend-by-unit-to\", args, nowMs)",
+             "  else:\n    discard")],
      [(PTYB, "*::a pointer drag*"), (GPUIK, "*::a pointer drag*")],
      "a pointer drag moves the caret and selects nothing"),
     ("B10", [(TUI_MAIN, "    epilogue.add osc52Copy(rt.app.clipboard)",
@@ -349,8 +357,26 @@ ARMS = [
      [(LAYERS, "*::Enter opens the tracepoint editor under every base*")],
      "Emacs: Enter in the read-only editor does nothing"),
     # --- parent: the OSC 52 read on real terminals (measured 2026-10-24) ---
+    # H1 RE-AIMED at 32824656f1 ("a terminal's answer is never typed"). That
+    # commit added a SECOND mechanism that keeps a late answer out of the
+    # document: outside the reply window an `ESC ]` is held, and a next byte
+    # that begins an answer's shape (`replyStart`) frames the string whole so
+    # the loop drops it. The Kitty-protocol window (`altChordsAsCsiU`) alone
+    # no longer decides it, and the single edit survived (graded 2026-11-15:
+    # the late OSC 52 answer stayed out of the document). The defect the arm
+    # names is a late answer TYPED, so it now removes both mechanisms.
+    # Re-aimed 2026-11-27: a THIRD protection holds the case. The case sends
+    # its late answer 900 ms after the paste, INSIDE the 3000 ms reply window
+    # (`ReplyWindowMs`), where `expectReplies` keeps `framer.expectStrings`
+    # set and `ESC ]` frames as a string whatever the Kitty flag or
+    # `replyStart` say. Graded by hand at 363f55872: the two edits above
+    # leave the case green; all three turn it red (`typed was true`).
     ("H1", [(DRIVER, "  d.framer.altChordsAsCsiU = want == 1",
-             "  d.framer.altChordsAsCsiU = false")],
+             "  d.framer.altChordsAsCsiU = false"),
+            (DRIVER, "  of ']': b in {'0' .. '9'}",
+             "  of ']': false"),
+            (DRIVER, "  d.framer.expectStrings = on",
+             "  d.framer.expectStrings = false")],
      [(PTYB, "*::a LATE clipboard answer is not typed into the document*")],
      "a late OSC 52 answer is typed into the document as text"),
     ("H2", [(CAPS, "  if env.term in ClipboardReadPromptTerms or",
@@ -474,8 +500,8 @@ ARMS = [
              "  if false:")],
      [(PTYC, "*::Vim's g ends at 1000 ms*")],
      "a timed-out prefix stays on the status line until the next key"),
-    ("C6", [(RUNTIME, "  of \"help.keyboard-shortcuts\":\n    rt.showShortcutReference(outcome)",
-             "  of \"help.keyboard-shortcuts\":\n    discard")],
+    ("C6", [(RUNTIME, "  session.bindOp(\"help.keyboard-shortcuts\", act(rt.showShortcutReference(outcome)))",
+             "  session.bindOp(\"help.keyboard-shortcuts\", act((block: discard outcome)))")],
      [(PTYC, "*::a user row with no `when` takes Enter*")],
      "the terminal's Ctrl+K Ctrl+S shows no reference"),
     ("C7", [(ROUTER, "  for l in activeLayers(router.stack, path):\n    result.add (l.table, true)",
@@ -496,10 +522,11 @@ ARMS = [
 ]
 DECLARED_SURVIVORS = {"N1", "C1", "C2"}
 IN_BINARY = {NAMES, KEYMAP, SELECTION, WHEN, CUA, RESTORE, ROUTER, STACK,
-             CORE, ROLES, TUI_MAIN, DRIVER, MOTIONS, RUNTIME, PRODUCT_MENU,
+             CORE, EDITOR_POINTER, ROLES, TUI_MAIN, DRIVER, MOTIONS, RUNTIME, PRODUCT_MENU,
              TOP_BAR, OPERATIONS, CAPS}
   # Subjects compiled into `codetracer-tui`.
-IN_GPUI = {NAMES, KEYMAP, SELECTION, WHEN, CUA, ROUTER, STACK, CORE, CHROME,
+IN_GPUI = {NAMES, KEYMAP, SELECTION, WHEN, CUA, ROUTER, STACK, CORE,
+           EDITOR_POINTER, CHROME,
            GPUI_MAIN, ALT_TAP, PRODUCT_MENU, OPERATIONS, GPUI_KEYS}
   # Subjects compiled into `codetracer-gpui`.
 GPUI_SUITES = {GPUIK, DIFF13, GPUIC}
@@ -602,7 +629,7 @@ def build_with(env_var, recipe):
     cmd = os.environ.get(env_var)
     argv = ["bash", "-c", cmd] if cmd else ["just", recipe]
     p = subprocess.run(argv, cwd=REPO, capture_output=True, text=True,
-                       timeout=TIMEOUT)
+                       timeout=build_timeout(TIMEOUT))
     out = p.stdout + p.stderr
     if p.returncode != 0:
         print(out[-2000:])
@@ -713,7 +740,8 @@ def run_suite(suite, test_filter):
     if refused:
         return "RED", refused[:1]
     if not failures and "Error:" in out and "[FAILED]" not in out:
-        return "DID-NOT-COMPILE", failures
+        # A run that could not start is not one that did not compile (ci/lib/harness_guard.py).
+        return classify_unfinished_run(out), failures
     if not failures:
         failures = [portable_cause(ln.strip()) for ln in out.splitlines()
                     if "[FAILED]" in ln or "Unhandled exception" in ln][:1]
@@ -739,7 +767,7 @@ def grade(suites):
     first, verdict = "", "GREEN"
     for s, flt in suites:
         v, f = run_suite(s, flt)
-        if v in ("HUNG", "DID-NOT-COMPILE", "DID-NOT-RUN", "RAN-NOTHING"):
+        if v in ("HUNG", *UNFINISHED_RUN, "DID-NOT-RUN", "RAN-NOTHING"):
             return v, ""
         if flt == "GREEN":
             if v != "GREEN":
@@ -754,7 +782,9 @@ def grade(suites):
 
 
 sys.path.insert(0, str(REPO / "ci" / "lib"))
-from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import build_timeout, refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
+from harness_guard import classify_unfinished_run, UNFINISHED_RUN  # noqa: E402
 
 
 def main():
@@ -763,6 +793,9 @@ def main():
     refused = refuse_undeclared_arms(sys.argv[1:], globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", default="")
     ap.add_argument("--needle-scan", action="store_true")
@@ -804,6 +837,7 @@ def main():
     digests = {rel: sha(rel) for rel in SUBJECTS}
     derived, bad = {}, []
     for arm_id, edits, suites, what in selected:
+        run_log_tag(arm_id)
         files = sorted({rel for rel, _, _ in edits})
         backups = {}
         for rel in files:

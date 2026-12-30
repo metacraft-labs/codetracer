@@ -38,6 +38,7 @@
 ## arrives as a refusal to renew, and the replacement case asserts that.
 
 import std/[base64, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../platform/outcome
 import ../../identity/session
@@ -52,7 +53,7 @@ template counted(condition: untyped) =
   check condition
 
 const ExpectedAssertions = 259
-  ## Asserted by the last case. Update it deliberately, in the same commit as
+  ## Asserted after the last test (`whenEveryTestRan`). Update it deliberately, in the same commit as
   ## the checks that moved it.
 
 # ---------------------------------------------------------------------------
@@ -454,7 +455,7 @@ suite "identity session (ID1)":
     counted forged.band() == ibNotYetValid
 
   # -------------------------------------------------------------------------
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     ## The fingerprint. A count that moves without a matching change to the
     ## cases above means a case stopped running — trap 4b's silent skip, which
     ## a pass/fail tally cannot show.

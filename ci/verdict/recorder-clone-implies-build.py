@@ -250,7 +250,17 @@ def step_builds(step, repo, recipes, repo_root):
 
 
 def main(argv):
-    paths = argv[1:] or [".github/workflows/codetracer.yml"]
+    # codetracer.yml and the reusable workflows it calls (its stubs have no
+    # steps), read from its `uses: ./.github/workflows/X` lines so a job split
+    # out later is not missed.
+    paths = argv[1:]
+    if not paths:
+        top = ".github/workflows/codetracer.yml"
+        paths = [top] + [
+            ".github/workflows/" + name
+            for name in re.findall(r"^    uses: \./\.github/workflows/(\S+)$",
+                                   pathlib.Path(top).read_text(), re.M)]
+        paths = list(dict.fromkeys(paths))
     violations = []
     clones_seen = 0
     # ci/verdict/<this file> -> ci/verdict -> ci -> repo root: three levels.

@@ -39,12 +39,14 @@
 ## both backends (vm-unit and vm-unit-js).
 
 import std/unittest
+import ../../../../common/assertion_tally
 
 import isonim/core/[signals, computation, owner]
 import headless_app/file_tree_menu
 import viewmodels/filesystem_vm
 import store/types
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
@@ -301,7 +303,6 @@ suite "Files node menu: the click inventory":
     ck b.terminal == nsDone and b.gpui == nsDone
     ck cgRightClick in b.gestures
 
-suite "Files node menu: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

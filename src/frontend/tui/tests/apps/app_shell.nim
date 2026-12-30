@@ -32,13 +32,13 @@ import isonim_tui
 import ../../app/views/shell
 
 proc shellModel*(cols, rows: int): ShellModel =
-  ## The one model both tiers paint. `esStepping` rather than the default
-  ## `esPaused` so the status badge is not the enum's first value — a badge
-  ## that rendered the low member of its enum whatever the state would look
-  ## right in a golden recorded from a paused session.
-  newShellModel(cols, rows, initHeaderModel(
-    traceName = "demo.ct", targetArch = "x86_64", recordingKind = "native",
-    status = esStepping, tick = 1420, totalTicks = 8950))
+  ## The one model both tiers paint. A move in flight rather than an idle
+  ## replay, so the status line's busy state (`stable: next`) is painted — an
+  ## idle row draws none, and a golden recorded from one would not notice the
+  ## busy state going missing — and the location at the row's end.
+  result = newShellModel(cols, rows)
+  result.status.busy = "next"
+  result.status.location = "/work/demo/src/main.c:42#1420"
 
 proc buildTree*(r: TerminalRenderer; cols, rows: int): TerminalNode =
   renderShellTree(shellModel(cols, rows), r, cols, rows)

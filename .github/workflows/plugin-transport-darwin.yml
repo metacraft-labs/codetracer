@@ -1,0 +1,97 @@
+name: Plugin transport on aarch64-darwin
+
+# Extensibility-Model.md §11.11: the plugin protocol's one-hop costs measured
+# on macOS, beside the x86_64-linux figures. It runs the transport case of
+# `test_plugin_process_host.nim` (a real plugin process over real pipes:
+# 200 invoke/ack round trips and 50 pushes of a 1,000-node view tree), built
+# `-d:release`, and the whole suite after it so the figure comes from a build
+# that is otherwise green on this platform.
+#
+# Triggered by hand, or by a push to `ci/plugin-transport-darwin`, so a
+# measurement can be taken without touching the main pipeline.
+on:
+  workflow_dispatch:
+  push:
+    branches: [ci/plugin-transport-darwin]
+
+permissions:
+  contents: read
+
+jobs:
+  plugin-transport-darwin:
+    runs-on: aarch64-darwin  # CIP-5: nix macOS job -> self-hosted m3 (aarch64-darwin)
+    # The first run (44851939713) spent 55 minutes realising the dev shell and
+    # its siblings before the suite started, and was cancelled at 60.
+    timeout-minutes: 180
+    steps:
+      - name: Evict stale git credentials from this runner's persistent home
+        # Before any git operation: a stale owner-scoped extraHeader in this
+        # reused runner's ~/.gitconfig outranks checkout's fresh one. A remote
+        # action, so it needs no checkout; the rationale is in its action.yml.
+        uses: metacraft-labs/metacraft-github-actions/evict-stale-git-credentials@2c12f82a56d5000bd47c42ad8c25a3596820057c
+
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          submodules: recursive
+          token: ${{ github.token }}
+
+      - name: Install Nix
+        uses: ./.github/actions/setup-nix
+        with:
+          trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
+          substituters: ${{ vars.ATTIC_SUBSTITUTER }}
+          gh-token: ${{ github.token }}
+
+      - name: Provision dependency siblings from repro.lock
+        uses: ./.github/actions/provision-repro-lock-siblings
+        with:
+          gh-token: ${{ github.token }}
+
+      - name: Measure the plugin transport (release build)
+        run: |
+          nix develop . --command bash -c '
+            set -euo pipefail
+            mkdir -p test-logs
+            uname -a
+            sysctl -n machdep.cpu.brand_string || true
+            git rev-parse HEAD
+            nim c -r --hints:off --warnings:off -d:release \
+              --path:src/frontend/viewmodel \
+              --nimcache:"$RUNNER_TEMP/nc-plugin-transport" \
+              -o:"$RUNNER_TEMP/test_plugin_process_host" \
+              src/frontend/viewmodel/tests/unit/test_plugin_process_host.nim \
+              "*::invoke/ack round trip and a 1,000-node view over the pipe" \
+              | tee test-logs/plugin-transport-darwin.log'
+
+      - name: Measure the acknowledgement latency of a real plugin's keys (release build)
+        run: |
+          # PLAT-82's thresholds, taken on ct-lens.jump (a layered plugin
+          # written apart from the host): 2 x CT_LENS_ACK_ROUNDS routed keys,
+          # each routed-to-`ack` time recorded by the supervisor.
+          nix develop . --command bash -c '
+            set -euo pipefail
+            uptime
+            CT_LENS_ACK_ROUNDS=200 nim c -r --hints:off --warnings:off -d:release \
+              --path:src/frontend/viewmodel \
+              --nimcache:"$RUNNER_TEMP/nc-ct-lens-ack" \
+              -o:"$RUNNER_TEMP/test_ct_lens_plugins" \
+              src/frontend/viewmodel/tests/unit/test_ct_lens_plugins.nim \
+              "*::measured: the acknowledgement latency*" \
+              | tee -a test-logs/plugin-transport-darwin.log
+            uptime'
+
+      - name: The whole plugin-process suite on this platform
+        run: |
+          nix develop . --command bash -c '
+            set -euo pipefail
+            "$RUNNER_TEMP/test_plugin_process_host" | tee -a test-logs/plugin-transport-darwin.log'
+
+      - name: Keep the log
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: plugin-transport-darwin
+          path: test-logs/plugin-transport-darwin.log

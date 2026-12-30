@@ -57,8 +57,12 @@
 ## the running product, which is what makes such an upgrade fail loudly.
 
 import ui_imports
+import ../viewmodel/views/field_keys
+import ../viewmodel/input/dom_pointer
+import ../viewmodel/views/dismissals
 
 import ../viewmodel/viewmodels/diff_expansion_menu
+import ./review_omniscience_overlay
 
 export DiffExpandDirection
 
@@ -190,8 +194,45 @@ proc dxObserve(hostId: cstring, onChange: proc()) {.importjs: """
     host.__ctExpandObserver = observer;
   })(#, #)""".}
 
+proc dxShapeUnfold(hostId: cstring) {.importjs: """
+  (function(id) {
+    var host = document.getElementById(id);
+    if (!host) { return; }
+    // Monaco's band has its unfold link — the "unfold" codicon, which draws
+    // nothing here (the codicon font is not loaded) — in a gutter-wide first
+    // cell. It becomes the band's one control, the design-system icon alone,
+    // BEFORE the count, the two centred in the band (`.ct-diff-unfold`,
+    // unified_diff.styl), as the shared editor draws it. Moved out to sit
+    // between that cell and Monaco's `others` cell rather than into `others`,
+    // which Monaco re-renders and would drop it from; the link keeps Monaco's
+    // own `onclick` (reveal the whole region) wherever it sits. Idempotent.
+    var centers = host.querySelectorAll('.diff-hidden-lines > .center');
+    for (var i = 0; i < centers.length; i++) {
+      var center = centers[i];
+      if (center.querySelector(':scope > .ct-diff-unfold')) { continue; }
+      var link = center.querySelector(':scope > div > a[role="button"]');
+      if (!link) { continue; }
+      var cell = link.parentNode;
+      link.classList.add('ct-diff-unfold');
+      link.textContent = '';
+      link.setAttribute('title', 'Show Unchanged Region');
+      link.setAttribute('aria-label', 'Show Unchanged Region');
+      var icon = document.createElement('span');
+      icon.className = 'ct-diff-unfold-icon';
+      icon.setAttribute('aria-hidden', 'true');
+      link.appendChild(icon);
+      center.insertBefore(link, cell.nextSibling);
+    }
+  })(#)""".}
+
 proc dxHasOpenMenu(): bool
   {.importjs: "!!document.querySelector('.ct-diff-expand-menu')".}
+
+var menuDismissalRegistered = false
+  ## `Escape` closes an open boundary menu; registered with the first one.
+
+proc dxAnyMenuOpen(): bool {.importjs: """
+  (document.querySelector('.ct-diff-expand-menu') !== null)""".}
 
 proc dxCloseMenus() {.importjs: """
   (function() {
@@ -299,9 +340,13 @@ proc openBoundaryMenu(regions: js; regionIndex: int;
   # The first item takes focus so the menu is operable by the same keyboard
   # that opened it; Escape and any click elsewhere close it.
   dxFocus(dxFirstChild(menu))
-  dxAddListener(menu, cstring"keydown", proc(e: js) =
-    if $dxEventKey(e) == "Escape":
-      dxCloseMenus())
+  if not menuDismissalRegistered:
+    menuDismissalRegistered = true
+    registerDismissal(proc(): bool =
+      if dxAnyMenuOpen():
+        dxCloseMenus()
+        return true
+      false)
 
 proc bindBoundaryHandlers(element: Node; diffEditor: js; hostId: string) =
   ## Attach one handle's keyboard, menu and press handlers.
@@ -335,13 +380,12 @@ proc bindBoundaryHandlers(element: Node; diffEditor: js; hostId: string) =
        directionWord(dedAbove): dedAbove
     else: dedBelow
 
-  element.dxAddListener(cstring"keydown", proc(e: js) =
+  element.dxAddListener(cstring KeyDownEvent, proc(e: js) =
     let key = $dxEventKey(e)
     let (regions, index) = regionOf()
     if index < 0:
       return
-    case key
-    of "Enter", " ", "Spacebar":
+    if isActivationKey(key):
       dxPreventDefault(e)
       dxStopPropagation(e)
       # Shift takes everything left in that direction, which is the same offer
@@ -352,33 +396,34 @@ proc bindBoundaryHandlers(element: Node; diffEditor: js; hostId: string) =
         else: DiffExpandStep
       dxShowMore(regions, index, directionOfElement() == dedAbove, lines)
       refreshExpansionAffordances(diffEditor, hostId)
-    of "ContextMenu", "F10":
-      if key == "F10" and not dxEventShift(e):
-        return
+      return
+    case fieldKeyOf(key, shift = dxEventShift(e))
+    of fkContextMenu:
       dxPreventDefault(e)
       dxStopPropagation(e)
       openBoundaryMenu(regions, index, directionOfElement(),
                        dxElementRectLeft(element), dxElementRectBottom(element))
-    of "Escape":
+    of fkCancel:
       dxCloseMenus()
     else:
       discard)
 
-  element.dxAddListener(cstring"contextmenu", proc(e: js) =
-    # Monaco's editor context menu would otherwise open over the boundary and
-    # offer nothing about it.
-    dxPreventDefault(e)
-    dxStopPropagation(e)
+  # A right press is the pointer row `context-menu.open`, which opens the
+  # menu the boundary carries (`dom_pointer.setPressMenu`) — before Monaco's
+  # editor context menu, which would open over the boundary and offer
+  # nothing about it.
+  setPressMenu(cast[JsObject](element), proc(e: JsObject): bool =
     let (regions, index) = regionOf()
     if index < 0:
-      return
+      return false
     openBoundaryMenu(regions, index, directionOfElement(),
-                     dxEventX(e), dxEventY(e)))
+                     dxEventX(cast[js](e)), dxEventY(cast[js](e)))
+    true)
 
   # A press on the handle is Monaco's own click-to-expand; the only thing to do
   # here is dismiss a menu that is still open, and give the handle focus so the
   # keyboard path continues from where the mouse left off.
-  element.dxAddListener(cstring"mousedown", proc(e: js) =
+  element.dxAddListener(cstring"mousedown", proc(e: js) =  # ir1-gate: outside press (closes an open menu, focuses the handle)
     if dxHasOpenMenu():
       dxCloseMenus()
     dxFocus(element))
@@ -392,6 +437,7 @@ proc refreshExpansionAffordances*(diffEditor: js; hostId: string) =
   ## guarded by a flag on the element.
   if diffEditor.isNil:
     return
+  dxShapeUnfold(cstring(hostId))
   let regions = dxRegions(diffEditor)
   let handleList = dxBoundaries(cstring(hostId))
   let regionCount = dxRegionCount(regions)
@@ -428,6 +474,7 @@ proc installExpansionGestures*(diffEditor: js; hostId: string) =
   ## scoped to this tab's host rather than attempted once at mount.
   if diffEditor.isNil:
     return
+  installReviewHunkExpansionAffordances(diffEditor, hostId)
   refreshExpansionAffordances(diffEditor, hostId)
   dxObserve(cstring(hostId), proc() =
     refreshExpansionAffordances(diffEditor, hostId))

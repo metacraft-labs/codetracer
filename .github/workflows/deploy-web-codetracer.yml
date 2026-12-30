@@ -337,17 +337,22 @@ jobs:
         # CI_TOKEN_PROVIDER_PRIVATE_KEY secrets so the private sibling
         # codetracer-native-recorder can be cloned.
         id: ci_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
+          permission-contents: read
 
       - name: Checkout codetracer
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Resolve the sibling pins this commit specifies
         # The three siblings below are BUILD INPUTS of the bundle this job
@@ -365,6 +370,20 @@ jobs:
         # lanes cannot drift apart, because there is one number for each.
         id: pins
         run: bash scripts/sibling-pins.sh --github-output
+
+      - name: Resolve the IsoNim family's pins from flake.lock
+        # One name=<rev> line each, for the setup step's siblings list.
+        id: isonim_pins
+        run: |
+          set -euo pipefail
+          {
+            echo "isonim_family<<ISONIM_FAMILY_EOF"
+            for name in isonim isonim-tui isonim-gpui nim-everywhere nim-termctl nim-pty nim-acp nim-agent-harbor nim-agents; do
+              rev="$(jq -er --arg n "$name" '.nodes[.nodes[.root].inputs[$n] | if type == "array" then .[0] else . end].locked.rev' flake.lock)"
+              echo "${name}=${rev}"
+            done
+            echo "ISONIM_FAMILY_EOF"
+          } | tee -a "$GITHUB_OUTPUT"
 
       - name: Setup dev env
         # Installs Nix (with the Attic substituter/keys) and clones the
@@ -398,64 +417,21 @@ jobs:
           attic-cache: ${{ vars.ATTIC_CACHE }}
           siblings: |
             ${{ steps.pins.outputs.pins }}
-            # THE ISONIM FAMILY, pinned to explicit commits.
-            #
-            # Needed because this is the first workflow that compiles the
-            # RENDERER: `src/frontend/ui_js.nim` reaches `isonim/dsl/tailwind`,
-            # and codetracer's `config.nims` puts each of these on the Nim
-            # search path.
-            #
-            # PINNED BY SHA RATHER THAN `=dev`, for two independent reasons and
-            # both were measured rather than assumed:
-            #
-            #  1. `.github/actions/setup-isonim-siblings` is the normal way in,
-            #     and it cannot be used here. Four of its nine entries are BARE,
-            #     which resolves them from the per-commit workspace lock — and
-            #     `cloud` is a merge branch whose commits carry no lock, so the
-            #     action fails outright: "No workspace lock for codetracer
-            #     (candidates: ...)". That is not a thing this workflow can fix;
-            #     it is a property of deploying from a branch the lock tooling
-            #     does not publish for.
-            #
-            #  2. `=dev` would work and would make things worse.
-            #     `ci/test/sibling-provisioning-test.sh` counts branch-tip pins
-            #     against a ceiling that "is lowered as blocks are converted and
-            #     is never raised"; `dev` already sits at 70 against a ceiling of
-            #     59, and nine more would take it to 79. An explicit 40-hex SHA
-            #     is what that gate asks for instead, and it is the better answer
-            #     on its own terms: a re-run of this deploy builds against the
-            #     same siblings it built against the first time, which `=dev`
-            #     cannot promise.
-            #
-            # TO REFRESH: copy each input's `locked.rev` from this commit's
-            # flake.lock (which `repro.lock` agrees with), so the renderer is
-            # compiled against the same siblings the Nix lane uses. Refreshed
-            # 2026-10-09: the 2026-08-31 pins predated APIs the renderer now
-            # calls (`selection.nim` no longer compiled against them). Refreshed
-            # again 2026-10-27: deploy run 40431335005 failed at "renderer: did
-            # not build" -- `isonim_menu_shell_view.nim` calls
-            # `firstElementChild`, which isonim 45673bba does not define.
-            # isonim and isonim-tui refreshed again 2026-11-01.
-            isonim=196dfe18a3a3480c80a54f8bd60f371f601940e0
-            isonim-tui=ff295f7be6d7efc095ef4d249b1df0577d969c89
-            isonim-gpui=65e7c654802f1641ef64aa1eb759c7f46f70f1bc
-            nim-everywhere=2a41b67a6c0d41cbb55359c702f300eb2696682f
-            nim-termctl=16a81f4d2fc90598a4c61b72aaf93b51162bed3e
-            nim-pty=2845abd58dd2073475177301590c8b51aa5c9094
-            nim-acp=478b45609289a1db28a7cbf6a2380cfffd02d6d5
-            nim-agent-harbor=7953355d91edebdac055a4b5623f4454b4b760ff
-            nim-agents=d49813aaeadfe0c64615316414e171012d7e0d6e
-            # THE REPROBUILD-PACKAGES CATALOG, pinned to the revision the
-            # locked reprobuild (flake.lock `reprobuild`, 9ceb532d) is tested
-            # against: its own `.github/sibling-repos` pins
-            # `reprobuild-packages=eed38ecc…`. `repro.nim`'s `uses:` names
-            # `shellcheck`, which that reprobuild no longer bundles; the
-            # catalog defines it from eed38ec on. The flake input
-            # `reprobuild-packages` tracks the catalog's `dev`, which does not
-            # define it yet, so the `.#ci` shell's REPROBUILD_PACKAGES_ROOT
-            # cannot evaluate `repro.nim` ("no reachable catalog defines it").
-            # The bundle build points REPROBUILD_PACKAGES_ROOT here instead.
-            reprobuild-packages=eed38eccb797876e43517ac62c40fd1ea0b5b5c7
+            # THE ISONIM FAMILY, at flake.lock's revisions, which the "Resolve the
+            # IsoNim family's pins" step reads. The renderer this job
+            # compiles reaches isonim/dsl/tailwind, and config.nims puts each of
+            # these on the Nim search path. They used to be hand-copied 40-hex
+            # literals that had to be refreshed whenever flake.lock moved one;
+            # isonim-gpui drifted twice on 2026-11-21 (sibling-provisioning-test
+            # named it in runs 44864106832 and 44900586259).
+            ${{ steps.isonim_pins.outputs.isonim_family }}
+            # THE REPROBUILD-PACKAGES CATALOG, at the revision this commit's
+            # repro.lock pins. `repro.nim`'s `uses:` names `shellcheck`, which
+            # reprobuild no longer bundles; the catalog defines it from eed38ec
+            # on. The bundle build points REPROBUILD_PACKAGES_ROOT here. That
+            # lock must pin the catalog the locked reprobuild's own repro.lock
+            # pins; ci/repro-lock-catalog-agreement.sh checks it.
+            reprobuild-packages
 
       - name: Remove sibling checkouts this job did not clone
         # Persistent runners keep earlier jobs' sibling clones beside the
@@ -673,6 +649,9 @@ jobs:
 
           echo "the runner's own PATH carries every tool this job asks it for"
 
+      - name: Fetch the Nim source
+        run: bash ci/fetch-nim-source.sh
+
       - name: Realise the .#ci shell — direnv, the tool contract, repro's compiler
         # THIS IS THE STEP THAT PAYS FOR `.#ci`, AND EVERYTHING THAT NEEDS
         # THAT SHELL REALISED IS DONE HERE SO IT IS PAID FOR ONCE.
@@ -784,7 +763,8 @@ jobs:
         # build.rs panics. Mirrors the equivalent step in cross-repo-tests.yml.
         run: |
           RECORDER_DIR="$(pwd)/../codetracer-native-recorder"
-          nix develop .#ci --command \
+          ci/lib/build-quietly.sh "the emulator's dependencies" \
+            nix develop .#ci --command \
             direnv exec "$RECORDER_DIR" \
               bash -c "cd '$RECORDER_DIR/ct_emulator' && nimble install --depsOnly -y"
 
@@ -851,7 +831,7 @@ jobs:
         # Keyed on the PINNED revision, so the ~100s is paid once per bump and
         # not once per deploy. A cache miss is not a failure — the build step
         # below simply runs cold.
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         continue-on-error: true
         with:
           path: |
@@ -1306,7 +1286,7 @@ jobs:
         # wrote its report per arm; it was landing in a temp dir and being
         # thrown away before anyone could read it.
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: pre-publish-mount-observations
           path: mount-shots/
@@ -2573,7 +2553,7 @@ jobs:
 
       - name: Upload what the browser saw on the deployed page
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: deployed-page-evidence
           path: deployed-shots/

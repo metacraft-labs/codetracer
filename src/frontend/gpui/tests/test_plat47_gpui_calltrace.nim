@@ -19,6 +19,7 @@
 ## No mocks: a real recording, a real replay-server, the real ViewModel.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import ../../tui/tests/fixtures/fixture_provider
 import std/[os, strutils, unittest]
 
@@ -84,7 +85,7 @@ suite "PLAT-47 B3: GPUI's call trace scrolls and pages":
     let atEnd = labels(session)
     checkpoint($atEnd)
     ck atEnd.len == Rows
-    # The row is "callee #index(args) => return"; its head names the call.
+    # The row is "callee #index(args) → return"; its head names the call.
     ck atEnd[^1].split('(')[0] == "leaf #602"
     # Back to the top: the head is read again.
     for _ in 0 ..< 100:
@@ -94,6 +95,6 @@ suite "PLAT-47 B3: GPUI's call trace scrolls and pages":
     ck atTop.len == Rows
     ck atTop[0].split('(')[0].endsWith("#0")
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: ", CHECKS
     check CHECKS == ExpectedAssertions

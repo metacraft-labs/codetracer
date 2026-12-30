@@ -51,10 +51,18 @@ import ./chord_display
 from ./shortcut_dialog import ReferenceLine
 from ./status import onNotification
 import ./monaco_operations
+# The developer setting `sharedEditor`: the source editor may be the shared
+# editing core (`shared_editor`), whose keys the core runs.
+import ./shared_editor, ./shared_editor_facade
+from ../viewmodel/editing_core import EditingOutcome, eoIgnored
 import ./native_key_operations
 import ./editor_scope
+import ../viewmodel/input/dom_pointer
 import ./video_player   # `videoPlayerHasFocus`, `currentVideoPlayerVM`
 import ./menu_keys
+import ../viewmodel/input/[dom_pointer, dom_pane_presses]
+import ./panel_host
+from ../viewmodel/session_vm import SessionViewModel
 import ../viewmodel/keymap/alt_tap
 from ../viewmodel/keymap/keymap_selection import selectKeymap
 from ../viewmodel/viewmodels/omnibar_vm import paletteFieldOf
@@ -69,6 +77,19 @@ from ../viewmodel/views/context_menu_bridge import contextMenuIsOpen,
 # PLAT-70 Part B (Horizontal-Overflow.md §5): the table panes' detail, copy
 # and column widths.
 import ../viewmodel/views/table_overflow_dom
+# Extensibility-Model.md §11.7: installed plugins' keys (`ui/plugin_panes`),
+# decided in this listener from what they pushed.
+import ./plugin_hooks
+import ./layout_gestures_gl   # Layout-Gestures §7.1: the gestures on GoldenLayout
+import ./layout_structure_gl   # …and the structural ones, by re-parenting
+import ./nested_tiling_desktop   # PLAT-98: a window manager's gestures
+from ../headless_app/desktop_structure import directionalFocusOf, edgeOfStructural
+from ct_docking_layout/nested_tiling_wire import NtOp, NtDirection
+from ct_docking_layout/layout_gestures import Direction, dirLeft, dirRight, dirUp, dirDown
+import ./layout_preference   # the resize step (Layout-Gestures §5.5)
+import ../viewmodel/keymap/wincmd   # the Vim base's `:wincmd {key}`
+import ../headless_app/layout_arrange_mode
+import ./word_wrap
 
 type
   NativeKind = enum
@@ -133,6 +154,7 @@ var
     ## Set by the host (`ui_js`): the menus and tooltips re-read their
     ## chords.
   toggleSidePanelsHook*: proc(data: Data) = nil
+  testResultsKeyHook*: proc(operation: string): bool = nil
     ## `ui/layout.toggleSidePanels`, installed by `ui_js` (the layout reaches
     ## the editor, which reaches this module, so it cannot be imported here).
   toggleMacroExpansionHook*: proc(editor: EditorViewComponent) = nil
@@ -148,6 +170,8 @@ var
     ## `ui_js` likewise.
 
 proc activeElementJs(): JsObject {.importjs: "(document.activeElement)@".}
+proc newMouseEventJs(kind: cstring; x, y: float): JsObject {.importjs:
+  "new MouseEvent(#, {bubbles: true, cancelable: true, view: window, button: 2, clientX: #, clientY: #})".}
 
 proc focusedEditorView(): EditorViewComponent =
   ## The editor view that holds the focus — its `.code-editor` element (the
@@ -170,22 +194,6 @@ proc focusedMonaco(): MonacoEditor =
   ## The Monaco instance the caret is in, or nil.
   let editor = focusedEditorView()
   if editor.isNil: nil else: editor.monacoEditor
-
-proc scopeChainOf(start: JsObject): seq[ScopeElement] =
-  ## The scope elements from the document down to `start`.
-  var node = start
-  var reversed: seq[ScopeElement] = @[]
-  while not node.isNil and not node.isUndefined:
-    let getAttr = node[cstring"getAttribute"]
-    if not getAttr.isNil and not getAttr.isUndefined:
-      let kind = node.getAttribute(cstring"data-scope-kind")
-      if not kind.isNil and not kind.isUndefined:
-        let id = node.getAttribute(cstring"data-scope-id")
-        reversed.add elementOfAttributes($kind.to(cstring),
-          (if id.isNil or id.isUndefined: "" else: $id.to(cstring)))
-    node = node[cstring"parentNode"]
-  for i in countdown(reversed.high, 0):
-    result.add reversed[i]
 
 proc focusInWritableMonaco(): bool {.importjs: """
   (function(){
@@ -258,6 +266,14 @@ proc desktopScopePath*(): ScopePath =
   # was the focus, and a list pane's `Enter` / arrows / letters were run here
   # and the key stopped (`scope_path.withNativeTextField`).
   result = withNativeTextField(result, focusedFieldFactsOf(active))
+  # Visual-Replay.md § Keyboard Shortcuts: the Video Player's keys hold while
+  # it has the focus OR the pointer is over its frame (`videoPlayerHasFocus`,
+  # the pane's tracker) — its pane is then where the keys go, unless a text
+  # field has them.
+  if videoPlayerHasFocus() and result.focused.kind != ekInput and
+     (result.innermostPane < 0 or
+      result[result.innermostPane].paneKind != "videoPlayer"):
+    result = @[window, pane("videoPlayer")]
 
 proc desktopFacts(): SessionFacts =
   ## The ViewModels' facts, from this renderer's state.
@@ -267,16 +283,67 @@ proc desktopFacts(): SessionFacts =
   var editor = if readOnly: sourceViewFacts()
                else: EditorFacts(readOnly: false, mode: emInsert)
   let monaco = focusedMonaco()
-  if not monaco.isNil:
+  let shared = textFocusedSharedEditor()
+  if not shared.isNil and not shared.embeddedField:
+    # The shared editor's modal state is the core's (Editor-ViewModel §10.3):
+    # the router reads the editor's mode and selection from the document.
+    # A read-only CUA / Emacs document is the source view the Monaco path
+    # describes (`sourceViewFacts`); a writable one, or a modal base's,
+    # carries the document's own mode.
+    if not shared.readOnly or isModal(shared.doc.model):
+      editor.mode = shared.doc.state.mode
+    editor.readOnly = shared.readOnly
+    for r in shared.doc.state.selection.ranges:
+      if not r.isEmpty: editor.hasSelection = true
+  elif not monaco.isNil:
     let sel = monaco.toJs.getSelection()
     if not sel.isNil:
       editor.hasSelection = not sel.isEmpty().to(bool)
+  let finding = focusedSharedEditor()
   SessionFacts(product: (if editMode: pmEdit else: pmDebug),
                replayLoaded: not data.isNil and not data.trace.isNil,
                editor: editor,
+               findWidgetVisible: not finding.isNil and finding.find.open,
                paletteVisible: not data.isNil and not data.ui.isNil and
                                not data.ui.commandPalette.isNil and
                                data.ui.commandPalette.active)
+
+var deskArrange = initArrangeMode()
+  ## The arrange mode (Layout-Gestures §5.3), the same state machine the
+  ## terminal runs; its layers follow it (`syncArrangeLayers`).
+
+proc syncArrangeLayers() =
+  ## The arrange mode's layer, and its resize sub-mode's above it, are on the
+  ## stack exactly while the mode is in that state.
+  proc want(table, label: string; open: bool) =
+    let at = deskRouter.stack.indexOfLayer(table, "window")
+    if open and at < 0:
+      discard deskRouter.pushLayer(table, "window", label)
+    elif not open and at >= 0:
+      discard deskRouter.popLayer(deskRouter.stack.layers[at].token)
+  if deskArrange.state != asResizing: want(ArrangeResizeTable, "RESIZE", false)
+  if not deskArrange.isOpen: want(ArrangeTable, "ARRANGE", false)
+  want(ArrangeTable, "ARRANGE", deskArrange.isOpen)
+  want(ArrangeResizeTable, "RESIZE", deskArrange.state == asResizing)
+
+proc arrangeEvent(ev: ArrangeEvent) =
+  ## One arrange-mode event. On GoldenLayout the resize session is the
+  ## sizes at its start (`layout_gestures_gl`): kept on `Enter`, put back on
+  ## `Escape`.
+  let wasResizing = deskArrange.state == asResizing
+  let s = deskArrange.step(ev, 0)
+  for e in s.effects:
+    case e
+    of efSquashSession: resizeSessionKeep()
+    of efRevertSession: resizeSessionRevert()
+    of efPushResize:
+      if not wasResizing and not data.isNil and not data.ui.isNil:
+        resizeSessionBegin(data.ui.layout)
+    of efPushArrange, efPopArrange, efPopResize: discard
+  syncArrangeLayers()
+
+proc isArrangeLayer(layer: string): bool =
+  layer.endsWith(":" & ArrangeTable) or layer.endsWith(":" & ArrangeResizeTable)
 
 proc syncPaletteLayer() =
   ## The palette's table is pushed exactly while the palette is open.
@@ -285,6 +352,33 @@ proc syncPaletteLayer() =
   if open and at < 0:
     discard deskRouter.pushLayer(PaletteTable, "window", "PALETTE")
   elif not open and at >= 0:
+    discard deskRouter.popLayer(deskRouter.stack.layers[at].token)
+
+proc syncFindLayer() =
+  ## The find widget's table (CUA-Keymap.md §3.5) is pushed exactly while
+  ## the focused shared editor's find session is open, owned by that editor
+  ## element, as the terminal and GPUI push theirs: `Alt+C` / `Alt+W` /
+  ## `Alt+R` / `Alt+L` / `Alt+P`, `Ctrl+Shift+1`, `Ctrl+Alt+Enter`,
+  ## `Alt+Enter` reach the session rather than the menus.
+  let ed = focusedSharedEditor()
+  var owner = ""
+  if not ed.isNil and ed.find.open:
+    for e in desktopScopePath():
+      if e.kind == ekEditor: owner = e.id
+  for i in countdown(deskRouter.stack.layers.high, 0):
+    let l = deskRouter.stack.layers[i]
+    if l.table == FindTable and l.owner != owner:
+      discard deskRouter.popLayer(l.token)
+  if owner.len > 0 and deskRouter.stack.indexOfLayer(FindTable, owner) < 0:
+    discard deskRouter.pushLayer(FindTable, owner, "FIND")
+
+proc syncMenuLayer() =
+  ## The program menu's rows (`overlay_rows`) are a pushed layer, on the stack
+  ## exactly while it is open.
+  let at = deskRouter.stack.indexOfLayer(MenuTable, "window")
+  if menuIsOpen() and at < 0:
+    discard deskRouter.pushLayer(MenuTable, "window", "")
+  elif not menuIsOpen() and at >= 0:
     discard deskRouter.popLayer(deskRouter.stack.layers[at].token)
 
 proc syncContextMenuLayer() =
@@ -300,6 +394,17 @@ proc syncContextMenuLayer() =
     discard deskRouter.pushLayer(ContextMenuTable, "window", "MENU")
   elif not open and at >= 0:
     discard deskRouter.popLayer(deskRouter.stack.layers[at].token)
+
+proc tracepointEditorHasFocus(editor: EditorViewComponent): bool =
+  ## Whether the caret is in one of `editor`'s tracepoint editors (the
+  ## Monaco instance `ui/trace` opens under a line).
+  if editor.traces.isNil:
+    return false
+  for _, trace in editor.traces:
+    if not trace.isNil and not trace.monacoEditor.isNil and
+       trace.monacoEditor.hasTextFocus():
+      return true
+  false
 
 proc runAction(action: string): bool =
   ## A `ClientAction` by name, through the table every desktop surface
@@ -326,6 +431,8 @@ proc runMonaco(operation: string): bool =
   monaco.toJs.trigger(cstring"keyboard", cstring(MonacoOperations[operation]),
                       js{})
   true
+
+proc sendValueOrigin(expression: cstring)
 
 proc dispatchShowValueOrigin*() =
   ## `editor.jump-to-value-origin` on the desktop — `Ctrl+Shift+O`, and `o`
@@ -356,6 +463,13 @@ proc dispatchShowValueOrigin*() =
     cwarn "shortcuts: Show Value Origin — no editor selection or word under " &
           "the cursor; ignoring"
     return
+  sendValueOrigin(expression)
+
+proc sendValueOrigin(expression: cstring) =
+  ## `ct/originChain` for `expression` at the current step — the row menu's
+  ## "Show value origin" (`ui/value.nim`), which the side panel answers.
+  if data.isNil or data.activeSessionIndex < 0:
+    return
   let args = js{
     variableName: expression,
     variablePath: [],
@@ -369,39 +483,14 @@ proc dispatchShowValueOrigin*() =
   }
   data.dapApi.sendCtRequest(CtOriginChain, args)
 
-# The Video Player pane's OWN keys while it has the focus (Visual-Replay.md
-# §Keyboard Shortcuts) — a pane's keys, like the terminal's Terminal Output
-# pane's, asked before the router; a key it does not take goes on to it.
-const VideoPlayerKeys = {
-  "Space": ClientAction.videoPlayerTogglePlay,
-  "k": ClientAction.videoPlayerTogglePlay,
-  "j": ClientAction.videoPlayerRewind,
-  "l": ClientAction.videoPlayerFastForward,
-  "Left": ClientAction.videoPlayerStepFrameBack,
-  "Right": ClientAction.videoPlayerStepFrameForward,
-  "Shift+Left": ClientAction.videoPlayerStepDrawBack,
-  "Shift+Right": ClientAction.videoPlayerStepDrawForward,
-  "Home": ClientAction.videoPlayerJumpStart,
-  "End": ClientAction.videoPlayerJumpEnd,
-  "p": ClientAction.videoPlayerTogglePicker}.toTable
-
-proc videoPlayerKey(name: string): bool =
-  ## Whether the focused Video Player took `name`. `Esc` is its only while
-  ## the pixel picker is active.
-  if not videoPlayerHasFocus():
-    return false
-  if name == "Esc":
-    let vm = currentVideoPlayerVM()
-    if vm.isNil or vm.pickerState.val != PickerActive:
-      return false
-    data.actions[ClientAction.videoPlayerCancelPicker](nil)
-    return true
-  if not VideoPlayerKeys.hasKey(name):
-    return false
-  let handler = data.actions[VideoPlayerKeys[name]]
-  if not handler.isNil:
-    handler(nil)
-  true
+proc syncVideoPickerLayer() =
+  ## The Video Player's picker layer (`overlay_rows`: its `Escape`) is pushed,
+  ## owned by the pane, exactly while the picker is on.
+  let vm = currentVideoPlayerVM()
+  var wanted: seq[tuple[table, label: string]] = @[]
+  if not vm.isNil and vm.pickerState.val == PickerActive:
+    wanted.add (VideoPickerTable, "PICKER")
+  deskRouter.syncOwnedLayers("videoPlayer", wanted)
 
 proc traceOperation(op: string) =
   ## Every operation the router resolved, in order, on
@@ -511,18 +600,29 @@ proc spaceFoldsSelectedCall(): bool =
       return true
   false
 
+proc coreTableShowDetail(pane, selected: cstring): bool {.importjs:
+  "(globalThis.ctwTableShowDetail ? globalThis.ctwTableShowDetail(#, #) : false)".}
+  ## The same operation on a table pane the WebAssembly core draws: its
+  ## cells are fitted and its details drawn by the core host's decoration
+  ## bundle (`web_core/web_core_decorations.nim`), whose own copy of
+  ## `table_overflow_dom` holds that pane. False where there is none.
+proc coreTableCopyRow(pane, selected: cstring): bool {.importjs:
+  "(globalThis.ctwTableCopyRow ? globalThis.ctwTableCopyRow(#, #) : false)".}
+
 proc runTableOperation(res: EditingResolution): bool =
   ## PLAT-70 Part B: `list.show-detail` and `list.copy` on the focused table
   ## pane's row (its WHOLE text), `table.resize-column` on the Event Log.
   let (pane, selected) = focusedTablePane()
   case res.operation
   of "list.show-detail":
-    if pane.len == 0 or not showDetailOf(pane, selected):
+    if pane.len == 0 or not (showDetailOf(pane, selected) or
+                             coreTableShowDetail(cstring(pane), selected)):
       cwarn "keys: Show Detail works in the Variables, Event Log and Call " &
             "Trace panes, on a row"
     true
   of "list.copy":
-    pane.len > 0 and copyRowOf(pane, selected)
+    pane.len > 0 and (copyRowOf(pane, selected) or
+                      coreTableCopyRow(cstring(pane), selected))
   of "list.toggle-expand":
     # Space on the call trace; another tree pane's key keeps its own path.
     if spaceFoldsSelectedCall() and not toggleCallTraceRowHook.isNil:
@@ -553,6 +653,80 @@ proc runTableOperation(res: EditingResolution): bool =
     true
   else: false
 
+const SharedEditorNativeOperations = ["clipboard-copy", "clipboard-cut",
+                                     "clipboard-paste"]
+  ## The shared editor's operations its text area performs natively: the
+  ## browser's `copy` / `cut` / `paste` events carry the system clipboard,
+  ## and the editor's listeners run the core's operation with its text
+  ## (`shared_editor`'s `copy` / `cut` / `paste` handlers).
+
+proc runSharedEditor(res: EditingResolution): NativeKind =
+  ## An operation for the focused SHARED editor: the core runs an editing
+  ## operation (`applyResolved`, the router's resolution — the user's rows
+  ## included), the editor scrolls, and find opens the editor's find
+  ## widget. `nkLeaveToElement` when no shared editor has the focus or the
+  ## operation is not the editor's.
+  let ed = focusedSharedEditor()
+  if ed.isNil:
+    return nkLeaveToElement
+  ed.syncModel(deskRouter.base)
+  if res.operation in SharedEditorNativeOperations:
+    return nkLeaveToElement
+  if '.' notin res.operation:
+    # The document's operations only from its own text area; in its find
+    # field (or a tracepoint's) the field's keys are the field's.
+    if textFocusedSharedEditor() != ed:
+      return nkLeaveToElement
+    discard ed.applyResolved(res)
+    return nkHandled
+  if res.operation.startsWith("find."):
+    return (if ed.findCommand(res.operation): nkHandled else: nkLeaveToElement)
+  if res.operation.startsWith("editor.scroll-"):
+    let command = MonacoOperations.getOrDefault(res.operation, "")
+    if command.len > 0 and ed.runCommand(command, nil):
+      return nkHandled
+  nkLeaveToElement
+
+proc routeSharedEditorKey(name: string; ev: JsObject): bool =
+  ## A key for a WRITABLE shared editor, as GPUI's edit window takes one
+  ## (`gpui/main.editKey`): the router is asked first, without effect, and
+  ## keeps the keys that resolve to an operation outside the document
+  ## (stepping, the palette, panes, find); every other key — a character, an
+  ## editing chord, a modal key of Vim or Kakoune — is the document's own
+  ## keymap's (`EditingDocument.applyKey`). Answers whether the key was taken.
+  let ed = textFocusedSharedEditor()
+  if ed.isNil or ed.readOnly:
+    return false
+  ed.syncModel(deskRouter.base)
+  var probe = deskRouter
+  let routed = probe.route(desktopFacts(), desktopScopePath(), nmNormal, name,
+                           int64(now()))
+  if routed.kind == erOperation and
+     ('.' in routed.operation or routed.operation in HostIntents) and
+     not (ed.embeddedField and routed.isNativeBaseOperation):
+    # Save is the host's (`HostIntents`), as GPUI's edit arm saves.
+    # A field's own operation (the input table's: `Enter` is
+    # `input.commit`) is left to the element, and in an embedded field (a
+    # tracepoint editor) the element IS this document: its keymap answers,
+    # as Monaco answers in Monaco's tracepoint editor. Leaving it to the DOM
+    # instead dropped the key, and `Enter` there added no line.
+    return false
+  let own = ed.probeKey(name)
+  if own.kind == erOperation and own.operation in SharedEditorNativeOperations:
+    # The text area's `copy` / `cut` / `paste` event carries the clipboard.
+    return true
+  let applied = ed.applyKeyName(name)
+  if applied.outcome == eoIgnored and applied.resolution == erNothing:
+    return false
+  # A typed character is text, not an operation the desktop traces (Monaco's
+  # typing leaves `__ctKeyTrace` empty too); every other key the document
+  # ran is traced as the document's.
+  if applied.resolution != erCharacter:
+    traceOperation("shared-editor:" & name & " -> " & applied.operations.join(","))
+  discard ev.preventDefault()
+  discard ev.stopImmediatePropagation()
+  true
+
 proc runDesktopOperation(res: EditingResolution): NativeKind
 
 proc runPaletteOperation*(operation, argument: string) =
@@ -563,6 +737,89 @@ proc runPaletteOperation*(operation, argument: string) =
   discard runTableOperation(EditingResolution(kind: erOperation,
                                               operation: operation,
                                               argument: argument))
+
+proc coreTableFocusedCell(pane, selected: cstring): JsObject {.importjs:
+  "(globalThis.ctwTableFocusedCell ? globalThis.ctwTableFocusedCell(#, #) : null)".}
+  ## The focused row's cell on a table pane the WebAssembly core draws, held
+  ## by the decoration bundle's copy of `table_overflow_dom`; null where
+  ## there is none.
+
+proc focusedStateRow(): JsObject =
+  ## PLAT-70 Part E: the Variables row the keys act on — the row of the
+  ## state pane's focused (last pressed) cell, as `list.show-detail` reads it.
+  ## The desktop's Variables pane is drawn by the WebAssembly core, and its
+  ## cells are held by the decoration bundle's copy of `table_overflow_dom`,
+  ## not this one: asked of this copy only, the row was never found, and
+  ## Ctrl+Shift+O and the menu key did nothing in that pane.
+  var cell = focusedRowCell(StateDetailPane, cstring"")
+  if cell.isNil or cell.isUndefined:
+    cell = coreTableFocusedCell(cstring(StateDetailPane), cstring"")
+  if cell.isNil or cell.isUndefined: return nil
+  let row = cell.closest(cstring"[data-variable-name]")
+  if row.isNil or row.isUndefined: nil else: row
+
+proc showValueOriginOfFocusedRow(): bool =
+  ## PLAT-70 Part E: `variables.show-value-origin` (`Ctrl+Shift+O` in the
+  ## Variables pane) on the focused row — what the row's menu entry "Show
+  ## value origin" (K28) and its origin badge (K41) both do: the chain
+  ## expands IN PLACE under the row, loaded when needed; the side panel is
+  ## one press away, the chain's own "Show in side panel". The badge's own
+  ## handler runs it (`isonim_state_view.onToggleOriginBadge`), drawn or not.
+  let row = focusedStateRow()
+  if row.isNil: return false
+  let badge = row.querySelector(cstring"button.ct-origin-badge")
+  if badge.isNil or badge.isUndefined: return false
+  discard badge.click()
+  true
+
+proc openContextMenuOfFocus(): bool =
+  ## PLAT-70 Part E: `context-menu.open` (`Menu`, CUA's `Shift+F10` in Edit
+  ## mode and `Ctrl+K Shift+F10` in Debug mode) — the focused element's own
+  ## menu: a `contextmenu` event on it, at its top left, as the platform's
+  ## context-menu key raises one. In the Variables pane the element is the
+  ## focused row.
+  var target = activeElementJs()
+  var paneKind = ""
+  let path = desktopScopePath()
+  if path.innermostPane >= 0:
+    paneKind = path[path.innermostPane].paneKind
+  if paneKind == "state":
+    let row = focusedStateRow()
+    if not row.isNil: target = row
+  if target.isNil or target.isUndefined: return false
+  let rect = target.getBoundingClientRect()
+  let x = rect.left.to(float) + 8.0
+  let y = rect.top.to(float) + 8.0
+  let ev = newMouseEventJs(cstring"contextmenu", x, y)
+  # A pane's element menu is opened as a right press opens it: the pointer
+  # row `context-menu.open`, performed by the pane's procedure on the element
+  # the press would hit (`dom_pointer`, `dom_pane_presses`). The views stopped
+  # listening for `contextmenu` when right presses moved to the pointer
+  # keymap, and a `contextmenu` event alone opened nothing in them.
+  if paneKind.len > 0 and hasElementOperation("context-menu.open", paneKind):
+    let hit = domElementAt(target, paneKind)
+    if hit.kind.len > 0 and runElementOperation("context-menu.open",
+        ElementPress(element: hit.element, event: ev, pane: paneKind)):
+      return true
+  # Anything else that answers the event itself (an editor's own menu).
+  discard target.dispatchEvent(ev)
+  true
+
+proc nestedOfOperation(operation: string): (NtOp, NtDirection) =
+  ## A directional structural gesture as the protocol's op and direction.
+  let dash = operation.rfind('-')
+  let dir = case operation[dash + 1 .. ^1]
+    of "left": NtDirection.ntdLeft
+    of "right": NtDirection.ntdRight
+    of "up": NtDirection.ntdUp
+    of "down": NtDirection.ntdDown
+    else: NtDirection.ntdNone
+  let op =
+    if operation.startsWith("layout.move-"): NtOp.ntoMove
+    elif operation.startsWith("layout.swap-"): NtOp.ntoSwap
+    elif operation.startsWith("layout.grow-"): NtOp.ntoResize
+    else: NtOp.ntoShrink
+  (op, dir)
 
 proc runDesktopOperation(res: EditingResolution): NativeKind =
   ## **THE DESKTOP'S DISPATCH** of a resolved operation.
@@ -577,6 +834,11 @@ proc runDesktopOperation(res: EditingResolution): NativeKind =
   # element under the focus would move its highlight, choose or close it.
   if contextMenuIsOpen() and contextMenuOperation(res.operation):
     return nkHandled
+  # Up / Down in an open find widget's field walk its remembered queries.
+  if res.operation in ["input.history-previous", "input.history-next"]:
+    let ed = focusedSharedEditor()
+    if not ed.isNil and ed.findCommand(res.operation):
+      return nkHandled
   # The DOM element's own operations stay its own.
   if res.isNativeBaseOperation:
     return nkLeaveToElement
@@ -590,8 +852,19 @@ proc runDesktopOperation(res: EditingResolution): NativeKind =
   if res.operation in HostIntents:
     if not data.functions.update.isNil: data.functions.update(data, false)
     return nkHandled
+  if res.operation == "variables.show-value-origin":
+    if not showValueOriginOfFocusedRow():
+      cwarn "keys: Show Value Origin works on a variable of the Variables pane"
+    return nkHandled
+  if res.operation == "context-menu.open" and openContextMenuOfFocus():
+    return nkHandled
   if runTableOperation(res):
     return nkHandled
+  case runSharedEditor(res)
+  of nkHandled: return nkHandled
+  of nkLeaveToElement:
+    if not focusedSharedEditor().isNil and
+       (res.operation in SharedEditorNativeOperations): return nkLeaveToElement
   if runMonaco(res.operation):
     return nkHandled
   if '.' notin res.operation:
@@ -602,10 +875,24 @@ proc runDesktopOperation(res: EditingResolution): NativeKind =
     # The desktop's `Enter` on a line of the read-only editor
     # (`EditorViewComponent.onEnter`): the tracepoint editor on that line.
     let editor = focusedEditorView()
+    if not editor.isNil and tracepointEditorHasFocus(editor):
+      # `Ctrl+Enter` / `Alt+T` typed INTO a tracepoint editor (`Enter` there
+      # is the field's): its Run, as the editor says ("Press Ctrl+Enter to
+      # run the trace", the Run button's tooltip; CUA-Keymap.md §5, "run
+      # tracepoints"). Toggling here moved the caret to the editor's line and
+      # closed the tracepoint editor the user had just typed into.
+      discard runAction("aCollectEnabledTracepointResults")
+      return nkHandled
     if not editor.isNil:
       if not editor.monacoEditor.hasTextFocus():
         editor.monacoEditor.toJs.focus()
       discard editor.onEnter()
+    return nkHandled
+  of "editor.toggle-word-wrap":
+    # The active editor's file (`ui/word_wrap`), Monaco or the shared editor
+    # alike: View > Word Wrap, the palette's View: Toggle Word Wrap, `Alt+Z`.
+    if not toggleActiveWordWrap(data):
+      cwarn "keys: Toggle Word Wrap needs an open editor"
     return nkHandled
   of "editor.toggle-macro-expansion":
     # No default chord (CUA-Keymap §5 gave `Alt+E` to the event log); a
@@ -616,6 +903,78 @@ proc runDesktopOperation(res: EditingResolution): NativeKind =
     return nkHandled
   of "layout.toggle-side-panels":
     if not toggleSidePanelsHook.isNil: toggleSidePanelsHook(data)
+    return nkHandled
+  of "layout.arrange-mode", "layout.arrange-resize",
+     "layout.arrange-resize-keep", "layout.arrange-resize-cancel",
+     "layout.arrange-leave":
+    let (_, ev) = operationEvent(res.operation)
+    arrangeEvent(ev)
+    return nkHandled
+  of "layout.zoom", "layout.zoom-window", "layout.next-tab",
+     "layout.previous-tab", "layout.equalize", "layout.equalize-all",
+     "layout.grow-left", "layout.grow-right", "layout.grow-up",
+     "layout.grow-down", "layout.shrink-left", "layout.shrink-right",
+     "layout.shrink-up", "layout.shrink-down":
+    # Layout-Gestures §7.1: applied to GoldenLayout through its API.
+    if data.isNil or data.ui.isNil:
+      return nkLeaveToElement
+    let op = if res.argument.len > 0: res.operation & "(" & res.argument & ")"
+             else: res.operation
+    let note = $glGesture(data.ui.layout, op.cstring,
+                          desktopLayoutSettings().resizeStepPercent)
+    # Nested-Tiling-Protocol §6.2: a resize step at the layout's outer edge
+    # goes on in a connected window manager (`pass`).
+    if note == "there is no divider on that side" and nestedConnected and
+       (res.operation.startsWith("layout.grow-") or
+        res.operation.startsWith("layout.shrink-")):
+      let (nop, ndir) = nestedOfOperation(res.operation)
+      nestedPass(data.ipc, nop, ndir)
+      return nkHandled
+    if note.len > 0 and note != "unavailable":
+      showInertNote(note)
+    return nkHandled
+  of "layout.move-left", "layout.move-right", "layout.move-up",
+     "layout.move-down", "layout.move-to-edge-left",
+     "layout.move-to-edge-right", "layout.move-to-edge-up",
+     "layout.move-to-edge-down", "layout.swap-left", "layout.swap-right",
+     "layout.swap-up", "layout.swap-down", "layout.swap-next",
+     "layout.split-out-right", "layout.split-out-down", "layout.toggle-axis",
+     "layout.toggle-tabbed", "layout.rotate", "layout.rotate-back",
+     "layout.reverse":
+    # Layout-Gestures §7.1: the core decides, the live components are
+    # re-parented to its answer (`ui/layout_structure_gl`).
+    if data.isNil or data.ui.isNil:
+      return nkLeaveToElement
+    let gl = cast[JsObject](data.ui.layout)
+    # Nested-Tiling-Protocol §6.2: at the layout's edge, a window manager
+    # that is connected goes on with it (`pass`).
+    if nestedConnected and edgeOfStructural($glDescribe(gl, false), res.operation):
+      let (op, dir) = nestedOfOperation(res.operation)
+      nestedPass(data.ipc, op, dir)
+      return nkHandled
+    let note = glStructuralGesture(gl, res.operation)
+    if note.len > 0 and note != "unavailable":
+      showInertNote(note)
+    return nkHandled
+  of "layout.focus-left", "layout.focus-right", "layout.focus-up",
+     "layout.focus-down":
+    # Layout-Gestures N2 on the desktop: the core's neighbour over the live
+    # tree; at the edge, a connected window manager goes on (`pass`).
+    if data.isNil or data.ui.isNil:
+      return nkLeaveToElement
+    let side = res.operation["layout.focus-".len .. ^1]
+    let (dir, wire) = case side
+      of "left": (dirLeft, NtDirection.ntdLeft)
+      of "right": (dirRight, NtDirection.ntdRight)
+      of "up": (dirUp, NtDirection.ntdUp)
+      else: (dirDown, NtDirection.ntdDown)
+    let step = directionalFocusOf($glDescribe(cast[JsObject](data.ui.layout), false), dir)
+    if step.key >= 0:
+      glFocusComponent(step.key)
+    elif step.atEdge and nestedConnected:
+      nestedPass(data.ipc, NtOp.ntoFocus, wire)
+    elif step.atEdge:
+      showInertNote("no pane " & side & " of the focused one")
     return nkHandled
   of "debugger.smart-jump", "debugger.run-to-cursor",
      "debugger.source-call-jump":
@@ -672,6 +1031,12 @@ proc runDesktopOperation(res: EditingResolution): NativeKind =
       return nkLeaveToElement
     discard viewOperation(scroller, res.operation)
     return nkHandled
+  of "tests.smart-open-or-record", "tests.rerecord-test",
+     "tests.enter-last-recording", "tests.run-without-recording",
+     "tests.open-test-in-current-tab", "tests.go-to-source",
+     "tests.delete-recording":
+    if not testResultsKeyHook.isNil and testResultsKeyHook(res.operation):
+      return nkHandled
   else: discard
   let action = clientActionOf(op)
   if action.len > 0 and runAction(action):
@@ -698,11 +1063,88 @@ proc stop(ev: JsObject) =
   discard ev.preventDefault()
   discard ev.stopImmediatePropagation()
 
+proc focusInsideEditorZone(): bool {.importjs:
+  "(() => { const a = document.activeElement; return !!(a && a.closest && a.closest('[data-ct-target=\"zone\"]')); })()".}
+  ## The focus is in something an editor hosts in a view zone (a tracepoint
+  ## editor): its keys are its own.
+
+proc focusOnButton(): bool {.importjs: """
+  (function () {
+    var el = document.activeElement;
+    return !!(el && el.matches &&
+      el.matches('button:not(:disabled), a[href]:not(.jstree-anchor), [role="button"]'));
+  })()""".}
+  ## A button, link or `role="button"` row holds the focus.  The file tree's
+  ## anchors are left out: the tree answers `Enter` through the keymap.
+
+proc monacoWouldAnswer(name: string; ev: JsObject): bool =
+  ## Whether `name` is a shortcut — a chord with Ctrl, Alt or Meta, or a
+  ## function key — pressed with the caret in a Monaco editor. Plain and
+  ## Shift'ed keys are the text's (typing, the caret's moves) and stay
+  ## Monaco's; so does a key an input method is composing.
+  if focusedMonaco().isNil:
+    return false
+  if ev.isComposing.to(bool):
+    return false
+  let parts = name.split('+')
+  let key = parts[^1]
+  if key in ModifierKeys:
+    return false
+  for m in parts[0 ..< parts.high]:
+    if m in ["Ctrl", "Alt", "Meta", "Cmd", "Super"]:
+      return true
+  key.len >= 2 and key[0] == 'F' and key[1 .. ^1].allCharsInSet({'0' .. '9'})
+
+proc userBindsKey*(name: string): bool =
+  ## Whether a user row binds `name` as a one-chord key: such a key is the
+  ## user's, and a plugin's static binding for it is not consulted (the
+  ## terminal's rule, `tui/app/runtime`).
+  let k = name.toLowerAscii
+  for b in deskRouter.user.rows:
+    if b.chords.len == 1 and b.chords[0].toLowerAscii == k:
+      return true
+  false
+
 proc routeKey(name: string; ev: JsObject) =
   ## One canonical key through the router, run once, the event stopped when
   ## it was run.
   syncPaletteLayer()
   syncContextMenuLayer()
+  syncMenuLayer()
+  syncVideoPickerLayer()
+  syncFindLayer()
+  syncArrangeLayers()
+  # EXTENSIBILITY-MODEL §11.7: THE PLUGINS, DECIDED IN THIS TURN from what
+  # they pushed (`plugin_panes.decideKey`). Every `Esc` is observed for the
+  # recovery chord; host modal layers — the palette, the program menu, a
+  # context menu — rank above every plugin layer. A key a plugin takes is
+  # stopped here and answered by the plugin later.
+  if not pluginKeyHook.isNil and
+     pluginKeyHook(name, ev, desktopFacts().paletteVisible or menuIsOpen() or
+                             contextMenuIsOpen()):
+    stop(ev)
+    return
+  # A widget of the shared editor that owns keys while it is open (the
+  # suggestion list) answers first.
+  let sharedText = textFocusedSharedEditor()
+  if not sharedText.isNil and not sharedText.keyInterceptor.isNil and
+     sharedText.keyInterceptor(name):
+    stop(ev)
+    return
+  # Monaco's `closeFindWidget` (Escape while the find widget is open and the
+  # editor has the keys): the shared editor's open find closes, its match
+  # kept selected.
+  let sharedFocus = focusedSharedEditor()
+  if not sharedFocus.isNil and name == "Esc" and sharedFocus.find.open and
+     not focusInsideEditorZone() and
+     not menuIsOpen() and not contextMenuIsOpen():
+    traceOperation("find.close")
+    sharedFocus.closeFindWidget(restore = false)
+    stop(ev)
+    return
+  if not menuIsOpen() and not contextMenuIsOpen() and
+     routeSharedEditorKey(name, ev):
+    return
   let path = desktopScopePath()
   let facts = desktopFacts()
   # An open program menu owns its keys, as on the terminal and GPUI; the
@@ -717,15 +1159,32 @@ proc routeKey(name: string; ev: JsObject) =
       menuAccess.operation(res.operation, res.argument)
       stop(ev)
       return
-    if menuAccess.key(name):
+    if res.kind == erOperation and tableOfOperation(res.operation) == MenuTable and
+       menuAccess.ownOperation(res.operation):
+      traceOperation(res.operation)
+      stop(ev)
+      return
+    if menuAccess.typeToSelect(name):
       stop(ev)
       return
   let res = deskRouter.route(facts, path, nmNormal, name, int64(now()))
+  # Layout-Gestures §5.3: a key the arrange mode's layers do not bind ends
+  # the mode, and is the resolution it already is.
+  if deskArrange.isOpen and res.kind != erPending and
+     not isArrangeLayer(res.layer):
+    arrangeEvent(aeUnboundKey)
   var handled = false
   case res.kind
   of erPending:
     handled = true
   of erOperation:
+    if res.operation.startsWith("debugger.") and not facts.replayLoaded and
+       focusOnButton():
+      # No recording is loaded (a dataset review): a debugger key has no
+      # debugger to reach, and a focused control that answers the key itself
+      # keeps it — a collapsed region's boundary opens its menu on Shift+F10,
+      # which is reverse step over where there is something to step.
+      return
     handled = runDesktopOperation(res) == nkHandled
   of erNothing:
     # Mode-Transitions.md §8.1: a key whose operation has no meaning in this
@@ -735,6 +1194,16 @@ proc routeKey(name: string; ev: JsObject) =
     let note = deskRouter.inertNote(res, facts, path, nmNormal)
     if note.len > 0:
       showInertNote(note)
+      handled = true
+    elif monacoWouldAnswer(name, ev):
+      # A shortcut no keymap binds is not Monaco's either (Input-Routing
+      # §11a): Monaco's stock keybinding service would answer it in the
+      # editor (F7 / Shift+F7 moving to the next / previous occurrence of
+      # the word under the caret, which the CUA base gives to the diff
+      # editor only), a behaviour no keymap lists and no user row can
+      # rebind.
+      # Stopped here, before Monaco's own listener; a chord a keymap binds
+      # reaches Monaco through `runMonaco`, by operation name.
       handled = true
   of erCharacter:
     discard
@@ -749,15 +1218,14 @@ proc canonicalKeyOfEvent(ev: JsObject): string =
                     ev.ctrlKey.to(bool), ev.shiftKey.to(bool),
                     ev.altKey.to(bool), ev.metaKey.to(bool))
 
-proc focusOnButton(): bool {.importjs: """
-  (function () {
-    var el = document.activeElement;
-    return !!(el && el.matches &&
-      el.matches('button:not(:disabled), a[href]:not(.jstree-anchor), [role="button"]'));
-  })()""".}
-  ## A button, link or `role="button"` row holds the focus.  The file tree's
-  ## anchors are left out: the tree answers `Enter` through the keymap.
 
+
+var paneKeyOwner*: proc(ev: JsObject): bool
+  ## PLAT-61 (CodeTracer-Shell.md §7.5): a pane whose element takes EVERY key
+  ## while it has the focus — the Shell pane, whose keys are its shell's. True
+  ## when the focused pane owns this key: the router then leaves it to the
+  ## pane's own listener. The pane answers false after its prefix, so the next
+  ## key is CodeTracer's, routed here as anywhere else. Set by `ui/shell`.
 
 proc onKeyDown(ev: JsObject) =
   ## The ONE key listener (capture phase, on the window).
@@ -767,13 +1235,12 @@ proc onKeyDown(ev: JsObject) =
   if key in ModifierKeys:
     discard deskAltTap.modifiersChanged(heldModifiers(ev))
     return
+  if not paneKeyOwner.isNil and paneKeyOwner(ev):
+    return
   # Any other key while Alt is held makes it a chord, not a tap.
   deskAltTap.interrupted()
   let name = canonicalKeyOfEvent(ev)
   if name.len == 0:
-    return
-  if videoPlayerKey(name):
-    stop(ev)
     return
   # `Enter` on a focused button is that button's: the browser clicks a native
   # one, and `isonim_activation` a `role="button"`.  Routed, it ran the pane's
@@ -798,6 +1265,14 @@ proc onKeyDown(ev: JsObject) =
   if key in ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"] and
      focusIsIn(cstring CompositeItemSelector):
     return
+  # A native `<select>` (the review's trace context) changes its choice on
+  # the arrows and opens or takes it on Enter and Space, closed or open.
+  # Routed, the pane's list operations ran instead and the choice stayed.
+  if key in ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End",
+             "PageUp", "PageDown", "Enter", " "] and
+     not menuIsOpen() and not contextMenuIsOpen() and
+     focusIsIn(cstring"select"):
+    return
   routeKey(name, ev)
 
 proc onKeyUp(ev: JsObject) =
@@ -811,6 +1286,10 @@ proc onKeyUp(ev: JsObject) =
 
 proc onPointerDown(ev: JsObject) =
   deskAltTap.interrupted()       # Alt+click is not Alt tapped
+  # Layout-Gestures §5.3: a click ends the arrange mode (a resize session's
+  # sizes stay).
+  if deskArrange.isOpen:
+    arrangeEvent(aeLeave)
 
 proc onWindowBlur(ev: JsObject) =
   deskAltTap.reset()             # a release may never be reported
@@ -827,6 +1306,19 @@ proc applyKeybindingsText*(text: string; notes: seq[string] = @[]) =
     keybindingsNotes.add deskRouter.loadSummary
   for note in keybindingsNotes:
     cwarn "keybindings: " & note
+  if not onKeymapChanged.isNil:
+    onKeymapChanged()
+
+proc selectDesktopKeymap*(model: BaseKeymap) =
+  ## This window's base keymap — the terminal's `:keymap <name>` — through
+  ## the router's own switch; the shared editors take it at their next key
+  ## (`SharedEditor.syncModel`). Said on the status bar.
+  deskRouter.switchBase(model, ksCommand)
+  inc keymapGeneration
+  for ed in sharedEditors:
+    ed.syncModel(model)
+    ed.requestRender()
+  showInertNote("keymap: " & $model)
   if not onKeymapChanged.isNil:
     onKeymapChanged()
 
@@ -879,11 +1371,35 @@ proc testChordForAction(actionName: cstring): cstring =
   except ValueError:
     cstring""
 
+proc testChordForOperation(operation: cstring): cstring =
+  ## Read-only browser-test seam for the scenario pack's binding resolver
+  ## (DemoVideoScript-Format §4.3.4): the chord the live router would run
+  ## `operation` (`name` or `name(argument)`) with where the focus is now,
+  ## user rows included — the lookup the menus and tooltips display. "" when
+  ## no key reaches it.
+  var name = $operation
+  var arg = ""
+  let paren = name.find('(')
+  if paren > 0 and name.endsWith(")"):
+    arg = name[paren + 1 .. ^2]
+    name = name[0 ..< paren]
+  syncPaletteLayer()
+  syncContextMenuLayer()
+  cstring(deskRouter.chordFor(name, desktopFacts(), desktopScopePath(),
+                              nmNormal, arg))
+
 # PLAT-70 Part B: the copy hint under a table row names the chord that
 # copies it where the focus is (KL-8).
 copyChordOf = proc(): string =
   deskRouter.chordFor("list.copy", desktopFacts(), desktopScopePath(),
                       nmNormal, "")
+
+proc chordForTestResultsOp*(operation: string): string =
+  ## Live router-resolved keyboard shortcut for a Test Results pane operation
+  ## (`Test-Results-Pane.md` TR-AREQ3, matching DM-AREQ5). Consults the active
+  ## base keymap plus user `keybindings.json` in `pane:testResults` scope.
+  let path = @[element(ekWindow, "window"), pane("testResults")]
+  deskRouter.chordFor(operation, desktopFacts(), path, nmNormal, "")
 
 proc importStoredPreset() =
   ## The ONE-TIME IMPORT of the old shortcuts dialog's stepping preset, which
@@ -940,14 +1456,55 @@ proc installKeyRouter*() =
   if installed:
     return
   installed = true
+  # A press on a pane's element: the same router, its pointer rows, and the
+  # procedures for the session's panes (`dom_pane_presses`, over the tab on
+  # screen) and the desktop's own panes (registered by their `ui/` modules).
+  installSessionPanePresses(proc(): SessionViewModel = panelSession())
+  installDomPointerRouting(
+    proc(path: ScopePath; gesture: string): EditingResolution =
+      deskRouter.routePointer(desktopFacts(), path, nmNormal, gesture),
+    proc(res: EditingResolution; press: ElementPress): bool =
+      # A user's row naming an operation no element performs (`Ctrl+click`
+      # on a call runs Continue): the desktop's dispatch, as a key's would
+      # be. A base row with no procedure here is left to the element.
+      (res.layer.startsWith("user:") and runDesktopOperation(res) == nkHandled) or
+        # A right click on an element whose menu is its pane's, not the
+        # element's own (the session tabs: `ui/session_tabs`).
+        (res.operation == "context-menu.open" and openPaneMenu(press)),
+    proc(operation: string) = traceOperation(operation))
   {.emit: ["window.__ctKeymapProbe = ", probeKeys, ";"].}
   {.emit: ["window.__CODETRACER_TEST__ = window.__CODETRACER_TEST__ || {};",
-           "window.__CODETRACER_TEST__.chordForAction = ", testChordForAction, ";"].}
+           "window.__CODETRACER_TEST__.chordForAction = ", testChordForAction, ";",
+           "window.__CODETRACER_TEST__.chordForOperation = ", testChordForOperation, ";"].}
+  wincmdRoute = proc(line: string): string =
+    # Layout-Gestures §5.4: Vim's own spelling of its `Ctrl+W` commands,
+    # where the browser keeps `Ctrl+W` for itself. The Vim base's only.
+    if deskRouter.base != bkVim:
+      return "`:wincmd` is the Vim base's"
+    let answer = wincmdOperation(line)
+    if not answer.ok:
+      return answer.message
+    let res = EditingResolution(kind: erOperation, operation: answer.operation,
+                                argument: answer.argument)
+    if runDesktopOperation(res) == nkHandled: ""
+    else: "`:" & line.strip & "` has nothing to act on here"
+  installZoomFollowsFocus(proc(): JsObject =
+    if data.isNil or data.ui.isNil: nil else: cast[JsObject](data.ui.layout))
+  # Layout-Gestures §5.5: a double-click on a divider is the pointer
+  # keymap's row (`layout.equalize` on a `divider`), performed here on the
+  # splitter pressed: no listener of its own.
+  registerPaneOperation("layout.equalize", ChromePane,
+    proc(press: ElementPress): bool =
+      if data.isNil or data.ui.isNil: return false
+      equalizeAtSplitter(cast[JsObject](data.ui.layout), press.element))
   {.emit: ["window.addEventListener('keydown', ", onKeyDown, ", true);",
            "window.addEventListener('keyup', ", onKeyUp, ", true);",
            "window.addEventListener('mousedown', ", onPointerDown, ", true);",
            "window.addEventListener('blur', ", onWindowBlur, ");"].}
   if not data.isNil and not data.ipc.isNil:
+    # PLAT-98: answer a window manager's nested-tiling gestures.
+    installNestedTilingDesktop(cast[JsObject](data.ipc), proc(): JsObject =
+      if data.isNil or data.ui.isNil: nil else: cast[JsObject](data.ui.layout))
     data.ipc.on(KeybindingsMessage, proc(event: JsObject; payload: JsObject) =
       var notes: seq[string] = @[]
       let raw = payload[cstring"notes"]

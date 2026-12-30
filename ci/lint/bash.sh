@@ -84,10 +84,22 @@ export GIT_CONFIG_KEY_1=tag.gpgsign GIT_CONFIG_VALUE_1=false
 # while `command -v python3` said yes throughout. Requirements are declared here
 # in the form `require-tools.sh` can actually check.
 lint_step "tools this stage invokes are present" \
-	bash ci/lib/require-tools.sh shellcheck bash just git python3 python3:yaml node awk diff sort comm timeout openssl sha256sum curl pre-commit prek
+	bash ci/lib/require-tools.sh shellcheck bash just git python3 python3:yaml node awk diff sort comm timeout openssl sha256sum curl pre-commit prek direnv jq yq
+
+# In parallel, a few files per shellcheck: with `external-sources=true` every
+# script re-analyses what it sources, so single files take 10-30 s, and one
+# serial invocation over all ~350 was the slowest step of the lane (349 s of
+# a 26-minute run, 44444132651; 194 s serial and 62 s across 24 jobs on a
+# workstation). xargs exits 123 when any invocation fails, so a finding still
+# fails the step.
+shellcheck_in_parallel() {
+	printf '%s\0' "$@" | xargs -0 -P "$(nproc)" -n 4 shellcheck
+}
+lint_step "workflows: no 'secrets: inherit' (SEC-787)" \
+	bash ci/test/no-secrets-inherit.sh
 
 lint_step "shellcheck: CI scripts" \
-	shellcheck ci/**/*.sh
+	shellcheck_in_parallel ci/**/*.sh
 
 # THE ONE DEFECT SHELLCHECK DOES NOT HAVE A CODE FOR, and this repository has
 # now paid for it in both directions. `producer | grep -q PAT` under `pipefail`
@@ -166,21 +178,27 @@ lint_step "shellcheck: sibling-revision resolver" \
 lint_step "contract suite: sibling-revision resolver" \
 	bash scripts/resolve-sibling-rev-test.sh
 
-# scripts/require-fuse-mount-helper.sh stands between `just build-once` and a
-# tup FUSE mount that cannot succeed. If it is broken, the build either dies
-# for the wrong reason or stops reporting the right one, so lint it here --
-# the glob above only reaches ci/.
-# scripts/require-siblings.sh and scripts/require-tup-globs.sh sit in the same
-# position: they are the only place a missing sibling repo, or a `: foreach`
-# rule pointing at a directory that is not there, is reported by name instead
-# of surfacing minutes later as `cannot open file: <module>`, undefined `mcr*`
-# symbols, or a missing asset in the variant tree.
-lint_step "shellcheck: build prerequisites checked before tup runs" \
+# scripts/require-siblings.sh and scripts/require-runtime-assets.sh stand between
+# `just build-once` and a build that cannot succeed. If they are broken, the
+# build either dies for the wrong reason or stops reporting the right one, so
+# lint them here -- the glob above only reaches ci/. They are the only place a
+# missing sibling repo, or an asset missing from the output tree, is reported by
+# name instead of surfacing minutes later as `cannot open file: <module>`,
+# undefined `mcr*` symbols, or a `ct` that cannot start.
+lint_step "shellcheck: build prerequisites checked before the build runs" \
 	shellcheck \
-	scripts/require-fuse-mount-helper.sh \
 	scripts/require-siblings.sh \
-	scripts/require-tup-globs.sh \
 	scripts/require-runtime-assets.sh
+
+# CodeTracer builds with Reprobuild only. This fails when a tup file, a
+# tup helper script or a tup invocation is committed again, and its scratch
+# repositories show it can find each of those. The products-parity test is the
+# other half: its self-test (no build needed) runs here, and the check against a
+# real build runs in the `dev-build` job, after the build.
+lint_step "contract suite: no tup left (no_tup_left)" \
+	bash ci/test/no-tup-left.sh
+lint_step "contract suite: the products-parity check can fail (products_parity self-test)" \
+	bash ci/test/products-parity.sh --self-test
 
 # scripts/test-build-alignment.sh asserts that `just build` is `just build-once`
 # plus watchers. It executes both scripts under recording stubs, so a break in
@@ -231,6 +249,14 @@ lint_step "shellcheck: DeepReview design-review harness" \
 lint_step "contract suite: DeepReview design-review harness" \
 	bash tools/visual-review/deepreview-harness-test.sh
 
+# The web re-take's known-refusals list (`just ctf-p1b-web-captures
+# --known-refusals`): an unlisted refusal still stops the re-take, a listed
+# one does not, and a stale entry fails it. `tools/` is not under ci/, so the
+# decision module is named here; the suite runs in seconds and needs only
+# node.
+lint_step "contract suite: the web re-take's known refusals" \
+	bash ci/test/web-capture-known-refusals-test.sh
+
 # THE STALE-CAPTURE SWEEP (GOAL #100). Scripts that decide whether an artefact
 # may be reused, published or trusted by asking only whether a path EXISTS, when
 # what they need is that it is CURRENT. `scripts/docs/` and `browser-replay/` are
@@ -269,11 +295,66 @@ lint_step "shellcheck: cross-process recording provisioning" \
 lint_step "contract suite: existence is not freshness" \
 	bash ci/test/stale-artefact-guards-test.sh
 
+# The WebAssembly core's build hands emcc an EM_CACHE with no symlink in its
+# path (ci/lib/em-cache.sh: emcc's /tmp default broke the system-library
+# builds on macOS, where /tmp is a symlink). Bash and coreutils over stub
+# emcc and nim, under a second, so it belongs on this stock runner.
+lint_step "contract suite: the wasm core's EM_CACHE is a physical path" \
+	bash ci/test/em-cache-physical-test.sh
+
 # scripts/test-flake-pin-alignment.sh is the static guard on the `runquota` /
 # `reprobuild` lockstep. It is not under ci/, so the glob at the top does not
 # reach it.
 lint_step "shellcheck: flake pin alignment guard" \
 	shellcheck scripts/test-flake-pin-alignment.sh
+
+# scripts/test-reprobuild-dependency-pins.sh is the static guard that this
+# repo's repro.lock pins of reprobuild's own dependencies are not behind the
+# pinned reprobuild's. Same reason: under scripts/, out of the glob's reach.
+lint_step "shellcheck: reprobuild dependency pins guard" \
+	shellcheck scripts/test-reprobuild-dependency-pins.sh
+
+# scripts/check-reprobuild-matches-org-pin.sh holds flake.lock's `reprobuild`
+# node, repro.lock and locks/*.lock at the organisation's pin
+# (`pins/reprobuild.json` of metacraft-github-actions, at the revision
+# flake.lock records). Its contract suite is bash, git and python3 over a
+# local fixture repository, under a few seconds. The real-tree run reads the
+# pin from the Nix store when the input is already there (nix is on PATH in
+# this stage), and otherwise fetches that one revision with git.
+#
+# --require-on-dev is CI-only: it also requires the locked
+# metacraft-github-actions revision to be on that repository's `dev` (it
+# fetches dev's commit history with git), so a lock that points at a pin bump
+# still under review fails here until the bump is promoted. The pre-commit /
+# pre-push hook omits it and stays offline-capable.
+lint_step "shellcheck: reprobuild org pin check" \
+	shellcheck scripts/check-reprobuild-matches-org-pin.sh
+lint_step "contract suite: reprobuild org pin check" \
+	bash ci/test/reprobuild-org-pin-test.sh
+lint_step "reprobuild is the organisation's pin, on metacraft-github-actions dev (flake.lock, repro.lock, locks/*.lock)" \
+	bash scripts/check-reprobuild-matches-org-pin.sh --require-on-dev
+
+# scripts/check-reprobuild-shell-is-pin-build.sh holds the `repro` the dev
+# shells ship to the pin's own build: the `reprobuild` in devShells.default
+# and devShells.ci must have the drvPath and outPath of the pin's
+# `packages.<system>.<attrs.repro>`, and flake.lock may carry no `follows`
+# from this flake into Reprobuild's inputs. The check above compares revs and
+# narHashes, which a `follows` leaves untouched while it changes the binary.
+# Its contract suite evaluates `path:` fixture flakes of plain derivations,
+# about a second. The real-tree run evaluates both shells and the pin's
+# Reprobuild, builds nothing, and needs the inputs those evaluations read.
+lint_step "shellcheck: reprobuild shell is the pin's build check" \
+	shellcheck scripts/check-reprobuild-shell-is-pin-build.sh
+lint_step "contract suite: reprobuild shell is the pin's build check" \
+	bash ci/test/reprobuild-shell-is-pin-build-test.sh
+lint_step "the dev shells' repro is the organisation pin's own build (drvPath and outPath; no follows into reprobuild)" \
+	bash scripts/check-reprobuild-shell-is-pin-build.sh
+
+# scripts/test-pinned-repro-sibling-recipes.sh runs the pinned reprobuild's
+# `repro` over the sibling recipes codetracer's build enters with `repro exec`.
+# Same reason: under scripts/, out of the glob's reach.
+lint_step "shellcheck: pinned repro sibling recipes guard" \
+	shellcheck scripts/test-pinned-repro-sibling-recipes.sh
 
 # scripts/test-reprobuild-catalog-coverage.sh is the static guard on the pair
 # `repro.nim` `uses:` list / pinned `reprobuild-packages` catalog. Same reason:
@@ -315,6 +396,197 @@ lint_step "shellcheck: sibling cargo locks guard" \
 lint_step "contract suite: the sibling Cargo.lock guard runs on agents" \
 	bash ci/test/sibling-cargo-locks-workflow-test.sh
 
+# GitHub refuses a workflow file of 512,000 bytes or more, and the refusal shows
+# only on the run page: every push starts a run that fails at once and runs no
+# job (codetracer.yml at 513,291 bytes, 2026-11-14).
+lint_step "workflow files stay under GitHub's size limit" \
+	bash ci/test/workflow-file-size-test.sh
+
+lint_step "third-party actions are named by their full commits" \
+	bash ci/test/action-pins-test.sh
+
+lint_step "every App token names its repositories and only reads" \
+	bash ci/test/app-token-scope-test.sh
+
+lint_step "the shared build products hold no path into a quiet checkout" \
+	bash ci/test/public-products-test.sh
+
+lint_step "a prefetch of the flake inputs is not repeated for 404s alone" \
+	bash ci/test/prefetch-flake-inputs-test.sh
+
+lint_step "the Nim source is fetched from GitHub before the first build" \
+	bash ci/test/fetch-nim-source-test.sh
+
+# A CI job runs a scenario lane in shards (SCENARIO_LANE_SHARD); the shards
+# must cover the lane exactly, or a scenario silently stops running.
+lint_step "scenario lane shards cover their lane exactly" \
+	bash ci/test/scenario-lane-shard-test.sh
+
+# The scenario runner and backends are built only from the sibling revisions
+# the test lock pins: an off-pin DemoVideoScript killed rr's replays at random.
+lint_step "scenario programs are built only from pinned siblings" \
+	bash ci/test/scenarios-sibling-pin-test.sh
+
+# The TUI job runs the Nim test lanes in shards (NIM_TEST_LANE_SHARD); the
+# shards must cover each lane exactly, or a suite silently stops running.
+lint_step "Nim test lane shards cover their lane exactly" \
+	bash ci/test/nim-test-lane-shard-test.sh
+
+# The TUI shard whose scenario slice uses the visual-recording stage builds the
+# visual replay player; the slice decides it, not a shard number.
+lint_step "a visual-recording scenario lands on a shard that builds the player" \
+	bash ci/test/scenario-slice-uses-stage-test.sh
+
+# So does the shard whose Nim slice holds a Visual Replay suite (one importing
+# fixtures/visual_fixture), and before its Nim lanes run: without the player
+# those suites skipped every case in CI (shards 2/8 and 8/8, run 45471393785).
+lint_step "a Visual Replay Nim suite runs on a shard that has the player first" \
+	bash ci/test/nim-shard-uses-visual-fixture-test.sh
+
+# A scenario-lanes leg builds the HCR demo and the blockchain recorders only
+# when its shard needs them; every scenario that needs one must be on such a shard.
+lint_step "an HCR or blockchain scenario lands on a shard that builds what it needs" \
+	bash ci/test/scenario-lane-needs-test.sh
+
+# A git fetch late in a job gets a recently minted token: the refresher renews
+# by age and on request, and the credential helper asks before handing out an
+# old one.
+lint_step "a late git fetch gets a freshly minted GitHub token" \
+	bash ci/test/github-token-freshness-test.sh
+
+# In a job that registers the credential helper, a github.com extraHeader is
+# blanked so the helper answers; the control reproduces the stale-header
+# failure against a local git server.
+lint_step "a stale extraHeader cannot outlive its token" \
+	bash ci/test/git-credential-header-test.sh
+
+# A refresh rewrites the token inside the NIX_CONFIG that later steps get.
+lint_step "a token refresh reaches NIX_CONFIG" \
+	bash ci/test/refresh-token-nix-config-test.sh
+
+# A job pushes what it built to the cache, from dev and agents only, and never
+# fails for it.
+lint_step "a build job pushes its closure, best effort, from dev and agents" \
+	bash ci/test/push-built-closure-test.sh
+
+# Without an upload login the cache-push job ends before it sets anything up,
+# or on dev builds and uploads nothing.
+lint_step "cache-push without an upload login skips its work, or only builds on dev" \
+	bash ci/test/cache-push-login-test.sh
+
+# The TUI and GPUI shards sample their top processes by RSS and upload the log
+# when they fail, so an OOM kill at the runner's cap names its culprit.
+lint_step "a shard that fails uploads what held its memory" \
+	bash ci/test/memory-sampler-test.sh
+
+# A container with little memory builds the dev shell one package at a time.
+lint_step "a dev shell is built within the container's memory" \
+	bash ci/test/realise-within-memory-test.sh
+
+# On a CI runner the dev shell re-anchors Repro hooks an older pinned build
+# wrote into a persistent runner's checkout; on a workstation it does not.
+lint_step "a CI dev shell re-anchors hooks another Repro build wrote" \
+	bash ci/test/ci-hooks-re-anchor-test.sh
+
+# A linked worktree's dev shell checks the hooks it shares with its main
+# checkout and never rewrites them; only the main checkout (or an explicit
+# CT_REPRO_HOOKS_WRITE=1) does.
+lint_step "a linked worktree's dev shell never rewrites the shared Repro hooks" \
+	bash ci/test/repro-hooks-worktree-check-test.sh
+
+# When the pinned `repro hooks ensure` refuses hooks another Repro build wrote,
+# the dev shell's error names both builds and the commands that reconcile them.
+lint_step "a refused foreign Repro hook names both builds and the remedy" \
+	bash ci/test/repro-hooks-foreign-refusal-test.sh
+
+# codetracer-native-backend's submodules are checked out, with the job's
+# credentials, before the visual replay Git policy applies to a Nix fetch of it.
+lint_step "native-backend's submodules are checked out before the visual replay policy" \
+	bash ci/test/native-backend-submodules-test.sh
+
+# A build of the replay and recording tools is reported in one line; what the
+# compiler prints goes to a file.
+lint_step "the replay and recording tools' builds are reported in one line" \
+	bash ci/test/build-quietly-test.sh
+
+# A command that hangs is ended, and the log says what it was waiting for.
+lint_step "a command that has gone quiet is ended and its processes are named" \
+	bash ci/test/stop-when-quiet-test.sh
+
+# A job that builds this repository's Rust crates clears their target folders
+# after its checkout and as its last step.
+lint_step "the jobs clear the build folders they fill" \
+	bash ci/test/clear-build-folders-test.sh
+
+# A short ct-build products download is caught before extraction and
+# downloaded again, rather than failing the shard in tar.
+lint_step "a short ct-build products download is retried" \
+	bash ci/test/unpack-ct-build-products-test.sh
+
+lint_step "the Windows bootstrap cannot open the PowerShell debugger" \
+	bash ci/test/windows-debugger-guard-test.sh
+
+lint_step "a filtered dispatch runs the jobs and legs it names" \
+	bash ci/test/ci-job-select-test.sh
+
+# Every job that hands trace-format-nim codetracer's libraries lists
+# libs/nim-result last, so `import results` is not stew's legacy copy.
+lint_step "trace-format-nim builds see nim-results, not stew's legacy results" \
+	bash ci/test/trace-format-nim-extra-paths-test.sh
+
+# ct-build's build-once is bounded; a stall leaves its evidence and is
+# retried once without the repro daemon.
+lint_step "a stalled build-once is bounded, dumped and retried without the daemon" \
+	bash ci/test/bounded-build-once-test.sh
+
+# build-once takes CLI_SPEC_SRC from the checkout it builds, so a worktree
+# never compiles io-mon's CLI against another checkout's clispec.
+lint_step "build-once takes CLI_SPEC_SRC from the checkout it builds" \
+	bash ci/test/build-once-cli-spec-src-test.sh
+
+# repro's build actions have no network: build-once fetches every crate of the
+# recipe's cargo builds before it starts repro.
+lint_step "build-once fetches the recipe's crates before the build" \
+	bash ci/test/build-once-crates-test.sh
+
+# The IsoNim Editor instance is built from the sibling checkout; one older than
+# repro.lock's revision is named instead of failing to compile.
+lint_step "the IsoNim Editor instance says when the IsoNim checkout is too old" \
+	bash ci/test/isonim-editor-sibling-check-test.sh
+
+# The dev shell and .envrc export io-mon's source and the three libraries it
+# builds on as one set or not at all, so reprobuild never compiles io-mon
+# against libraries from another revision set. Measured 0.13 s at
+# codetracer 063857c57 plus this change.
+lint_step "the dev shell and .envrc export io-mon's sources as one set" \
+	bash ci/test/dev-shell-io-mon-src-set-test.sh
+
+# The jobs' background helpers (memory sampler, token refresher) end with the
+# job that started them, on a persistent runner too.
+lint_step "the CI's background helpers end with their job" \
+	bash ci/test/job-lifetime-test.sh
+
+# A GPUI shard gives a bare host the Vulkan driver, cursor theme and D-Bus
+# session configuration the window and its compositor need.
+lint_step "a GPUI shard provisions what a bare host lacks" \
+	bash ci/test/gpui-host-provisioning-test.sh
+
+# CTF-P1b's GPUI story captures are ~1,400 windows; shard 1 alone ran out of
+# its job's bound inside them. The shards take round-robin shares, each
+# within its step's bound, and one job judges the union.
+lint_step "CTF-P1b's GPUI captures are shared over the shards and judged whole" \
+	bash ci/test/ctf-p1b-gpui-capture-shards-test.sh
+
+# A step that runs past an earlier failure and needs ct waits on the ct build,
+# or the earlier failure resurfaces as a second, misleading `ct ENOENT`.
+# The VCS fixture builds a git repository; run under a caller's GIT_DIR it
+# once wrote its identity into codetracer's own .git/config.
+lint_step "the VCS fixture touches no repository but its own" \
+	bash ci/test/plat47-vcs-fixture-test.sh
+
+lint_step "steps that need ct wait on the ct build" \
+	bash ci/test/ct-build-gate-test.sh
+
 # Not covered by the `ci/**/*.sh` glob above, and it runs in the deploy lane on
 # every push to `cloud`, where a shell defect would surface as a deploy failure
 # rather than as a lint one.
@@ -336,6 +608,13 @@ lint_step "shellcheck: toolchain resolver" \
 # that defect is invisible to shellcheck and to every happy-path run.
 lint_step "contract suite: flake pin alignment guard" \
 	bash ci/test/flake-pin-alignment-test.sh
+
+# Same reasoning for its sibling guard: pure bash, git and python3 over
+# throwaway repos, and what it asserts is that a BEHIND pin is named with its
+# remedy while a missing python3, an unparseable lock or a missing checkout is
+# never reported as one.
+lint_step "contract suite: reprobuild dependency pins guard" \
+	bash ci/test/reprobuild-dependency-pins-test.sh
 
 # The real tree's two locks: every sibling both pin, pinned at one revision.
 # `repro.lock` once lagged `flake.lock` by an `isonim-tui` the code needed
@@ -371,6 +650,13 @@ lint_step "contract suite: reprobuild catalog coverage guard" \
 # 2026-09-30 gap again. `just test` runs it too, non-strict.
 lint_step "reprobuild catalog covers every repro.nim uses: name (real pins)" \
 	env CT_CATALOG_COVERAGE_STRICT=1 bash scripts/test-reprobuild-catalog-coverage.sh
+
+# The Windows tree-sitter contribution repro.nim imports must target the
+# interface the pinned reprobuild's stdlib declares. Only Windows extracts it,
+# so a stale import failed every Windows dev env and no Linux job saw it. Reads
+# the same two pinned trees as the step above; STRICT for the same reason.
+lint_step "repro.nim's tree-sitter contribution targets the pinned stdlib interface" \
+	env CT_TS_CONTRIBUTION_STRICT=1 bash ci/test/repro-tree-sitter-contribution-matches-stdlib.sh
 
 # The same argument for the lock-node-dates guard, and it needed making twice
 # over: that guard has SEVEN failure paths that could accuse the wrong thing,
@@ -417,11 +703,27 @@ lint_step "contract suite: submodule unfold for path: flake inputs" \
 lint_step "contract suite: direnv comes from a dev shell we define" \
 	bash ci/test/direnv-provenance-test.sh
 
+# .envrc fetched the direnv flake-overrides plugin from a redirect to a moving
+# branch; when its bytes changed, direnv logged a hash mismatch and the dev
+# shell loaded with NO sibling overrides and exit 0, so `direnv exec` builds
+# silently used the flake-locked inputs. The suite runs the committed .envrc
+# under the real direnv with a fetch that fails, with a plugin that defines
+# nothing, and with a sibling plugin as a positive control. Bash + direnv + git, no nix, no network.
+lint_step "contract suite: .envrc stops without the flake-overrides plugin" \
+	bash ci/test/envrc-flake-overrides-plugin-test.sh
+
 # push-gpg-public-key and push-install-script have failed in every completed
 # `dev` run for weeks with "experimental Nix feature 'nix-command' is disabled",
 # because they run `nix develop` without ever installing Nix. Static, pure bash.
 lint_step "contract suite: a job that runs nix installs Nix first" \
 	bash ci/test/nix-provisioning-test.sh
+
+# push-install-script publishes install-on-distributions.sh as the public
+# install script, and waits for this job. The suite runs the installer for
+# real, in dry-run, against a local folder of release files served by a stub
+# curl: nothing is downloaded or installed. Bash + coreutils, no gpg.
+lint_step "contract suite: the public installer checks what it downloads" \
+	bash ci/test/install-on-distributions-test.sh
 
 # Naming a private substituter and supplying a credential for it are two edits
 # in two files, and doing only the first costs a 401 from `nix-cache-info`, a
@@ -540,6 +842,12 @@ lint_step "contract suite: sibling flake inputs track the branch CI clones" \
 lint_step "contract suite: build siblings are pinned to commits, not branches" \
 	bash ci/test/sibling-pins-test.sh
 
+# A sibling reprobuild compiles against must prove it is at or ahead of the
+# pinned reprobuild's own pin for it; a persistent runner's shallow checkouts
+# could not (zgui.yml run 46139386810). Pure bash + git over mktemp fixtures.
+lint_step "contract suite: siblings reach the pinned reprobuild's pins" \
+	bash ci/test/reprobuild-pinned-siblings-reachable-test.sh
+
 # The suite above covers three REPOSITORIES; this one covers the COMPILERS that
 # read them, which the suite above explicitly does not and says so. Registered
 # here rather than left to be discovered for the same reason: an unrun check is
@@ -565,6 +873,12 @@ lint_step "Electron pin + dev-dependency prune (static half)" \
 # A guard whose red path has never executed is a guard nobody has tested.
 lint_step "contract suite: Electron pin + dev-dependency prune" \
 	bash ci/test/electron-supply-chain-test.sh
+
+# The versions of Node.js, Electron and brotli in a finished package. The check
+# itself runs on the staged AppDir and on the macOS app; its failure paths run
+# here, on small planted files.
+lint_step "contract suite: shipped runtime versions" \
+	python3 ci/test/shipped-runtimes-test.py
 
 # Whether every path inside a shipped desktop bundle resolves inside it. Run
 # WITHOUT a bundle here, which exercises the half that needs no build: the
@@ -660,6 +974,17 @@ lint_step "contract suite: macOS reprobuild drivers stop the repro daemon" \
 lint_step "contract suite: recorder probes track the built artefact" \
 	bash ci/test/detect-siblings-recorder-artifacts-test.sh
 
+# `scenario-lane-provision.sh rr` appends only tool directories to
+# $GITHUB_PATH, not the backend dev shell's hook output (a stand-in `nix`).
+lint_step "contract suite: the rr provisioning writes only tool directories to PATH" \
+	bash ci/test/scenario-lane-provision-rr-test.sh
+
+# The check that a Windows portable recording's START boundary is accepted by
+# the ct-mcr this commit builds, held to its verdicts with a stand-in ct-mcr
+# (ci/test/portable-start-boundary-check.sh). No recorder, no recording.
+lint_step "contract suite: a refused portable START boundary fails by name" \
+	bash ci/test/portable-start-boundary-check-test.sh
+
 # The same detector decides which `nargo` the dev shell runs. A noir sibling's
 # build, from whatever that checkout was on when last built, must not shadow
 # the flake's pinned nargo unless asked for by name: when it did, one machine's
@@ -682,11 +1007,52 @@ lint_step "contract suite: lane not-provided lists name real tests and the lane 
 	bash ci/test/lane-not-provided-test.sh
 
 # A Nim test lane gives every file its own CODETRACER_HOME and XDG roots and
-# fails, naming the file, when one touched the user's own CodeTracer state.
-# The suite runs the real runner over fixture files that leak the way a child
-# ignoring the overrides would, in a scratch HOME. Pure bash, a `nim` stub.
+# fails, naming the file, when one touched the user's own CodeTracer state
+# (its cache included); every other entry point that exports a scratch
+# CODETRACER_HOME fails the same way from its EXIT trap. The suite runs the
+# real runner over fixture files that leak the way a child ignoring the
+# overrides would, in a scratch HOME. Pure bash, a `nim` stub.
 lint_step "contract suite: a test lane's user-state guard names the file that touched real state" \
 	bash ci/test/lane-user-state-guard-test.sh
+
+# A Nim test lane ends when its files do: the runner waits for its file
+# subshells only, not for the user-state sandbox's RunQuota relay, which
+# exits only with the runner's shell. A bare `wait` there hung every lane
+# once a host had an endpoint to relay. The suite runs the real runner with a
+# relay-shaped job in its shell and a `nim` stub; python3 for the stand-in.
+lint_step "contract suite: a test lane does not wait for its own RunQuota relay" \
+	bash ci/test/lane-runner-relay-wait-test.sh
+
+# No committed lock file names a path on the machine that wrote it (a
+# /home/ checkout or a /tmp/ worktree instead of a sibling's remote): one
+# landed on agents and was fixed in 44f2a89ac1e. Pure grep, with a planted
+# control.
+lint_step "contract suite: no lock file names a local path" \
+	bash ci/test/lock-local-paths-test.sh
+
+# A lane may run its files several at a time (ci/lib/job-pool.sh). The suite
+# runs the real runner over fixture files, a slow one first and a failing one
+# among them, and holds the pool to the serial run's report: lane order, the
+# same totals, a failing file's whole output, a time per file. Pure bash, a
+# `nim` stub.
+lint_step "contract suite: a test lane's file pool reports as the serial run does" \
+	bash ci/test/lane-pool-test.sh
+
+# The VS Code sources ci/test/cua-keymap-extractor.sh caches go under
+# $CODETRACER_HOME/cache when that is set, and exactly where they always went
+# when it is not; on 2026-11-02 the lint-nim stage left them in a developer's
+# real ~/.cache/codetracer. Runs the real script with a failing `curl` stub,
+# in a scratch HOME. Pure bash.
+lint_step "contract suite: the CUA keymap extractor caches under CODETRACER_HOME" \
+	bash ci/test/cua-keymap-extractor-cache-test.sh
+
+# ci/test/editor-model-case-floor.sh reads each milestone's FLOOR line from
+# CodeTracer-Platform.milestones.org or from the CodeTracer-Platform.archive-*.org
+# files its completed milestones move into, and fails on a milestone found in
+# none of them or in two. Runs the real script over fixture trees with
+# EDITOR_FLOOR_READ_ONLY=1, which stops before any suite is built. Pure bash.
+lint_step "contract suite: the editor case floors are read from the milestone file or its archives" \
+	bash ci/test/editor-model-case-floor-test.sh
 
 # The same lists name two crates' tests, and nextest refuses a filterset that
 # names a binary its crate does not have; the lane that runs an entry selects
@@ -756,5 +1122,15 @@ lint_step "contract suite: Playwright recipe arguments stay intact" \
 # and no spec may sit where no Playwright config collects it. Pure bash + git.
 lint_step "contract suite: AGENTS.md names the Playwright suite the recipes run" \
 	bash ci/test/agents-md-playwright-dir-test.sh
+
+# The About dialog's license notices (codetracer-pm GUI/About-Dialog.md §4):
+# every component CodeTracer ships — each lock file's packages, each declared
+# Nim library, vendored file and font — has a disclosure entry in
+# resources/third-party-notices.json, or the check names it; and the check's
+# own red/green shows it does. Pure python3 + git over the committed tree.
+lint_step "the third-party notices cover every shipped component" \
+	python3 scripts/third-party-notices.py check
+lint_step "contract suite: the third-party notices check fails by name" \
+	bash ci/test/third-party-notices-check-test.sh
 
 lint_summary

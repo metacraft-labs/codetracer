@@ -33,6 +33,7 @@
 ## No mocks: the shipped painter, the shipped pane model, the real Rust shim.
 
 import std/[compilesettings, os, osproc, strutils, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 
@@ -313,7 +314,6 @@ suite "PLAT-44: DIFF-1 with both arms writing, from real keys":
       removeFile(outBin)
       removeDir(outBin & "-cache")
 
-suite "PLAT-44 both arms — assertion tally":
-  test "CHECKS":
-    echo "CHECKS: ", CHECKS
-    check CHECKS > 0
+whenEveryTestRan "CHECKS":
+  echo "CHECKS: ", CHECKS
+  check CHECKS > 0

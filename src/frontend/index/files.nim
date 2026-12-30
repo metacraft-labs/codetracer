@@ -1,8 +1,9 @@
 import
   std / [ async, jsffi, json, strutils, strformat, sequtils, jsconsole, os ],
-  electron_vars, config, tab_answers,
+  electron_vars, config, tab_answers, window_routing, source_reads,
   ../[ types, lang ],
   ../lib/[ jslib, electron_lib ],
+  ../../common/git_args,
   ../../common/[ ct_logging, trace_source_paths ]
 
 type FileFilter = ref object
@@ -25,6 +26,19 @@ proc showSaveDialog(dialog: JsObject, browserWindow: JsObject, options: JsObject
   ## `showOpenDialog` and in the same shape, because both are host dialogs this
   ## module awaits and neither has a Nim wrapper anywhere else.
 proc getClass(icons: js, name: cstring, options: js): Future[cstring] {.importjs: "#.getClass(#,#)".}
+
+proc customIconForExt(name: string): string =
+  ## Return the icon class for file extensions that ``@exuanbo/file-icons-js``
+  ## does not cover.  Mirrors the ``ICON_MAP`` entries in
+  ## ``ui/filesystem.nim`` for the same extensions (kept in sync by hand).
+  ## Returns "" when the extension has no custom mapping.
+  let dotIdx = name.rfind('.')
+  if dotIdx < 0:
+    return ""
+  let ext = name[dotIdx + 1 .. ^1].toLowerAscii()
+  case ext
+  of "nr": "custom-noir-icon"
+  else: ""
 
 when defined(ctIndex) or defined(ctTest) or defined(ctInCentralExtensionContext):
   proc pathExists*(path: cstring): Future[bool] {.async.} =
@@ -72,6 +86,7 @@ proc shouldSkipIndexedDirectory(path: cstring): bool =
   let name = $nodePath.basename(path)
   name in [".git", ".hg", ".svn", "node_modules", ".direnv", ".devenv",
            "result", "dist", "build", "build-debug", "src/build-debug",
+           "build-debug-repro", "build-release-repro",
            "test-results", "test-diagnostics", ".next", ".cache", "nimcache"]
 
 const FilesystemLoadDepth = 1
@@ -102,7 +117,8 @@ proc loadFile(
     traceFilesPath: cstring,
     selfContained: bool,
     readPathOverride: cstring = cstring"",
-    overlayPayloadTopLevel: bool = false): Future[CodetracerFile] {.async.} =
+    overlayPayloadTopLevel: bool = false,
+    liveFallback: bool = false): Future[CodetracerFile] {.async.} =
   ## Load the Files-pane node for ``path`` (its display path) and, when it
   ## is a folder at a depth below ``FilesystemLoadDepth``, its entries.
   ##
@@ -112,7 +128,9 @@ proc loadFile(
   ##   that knows its node's payload location (``payloadPath``);
   ## - otherwise ``path`` itself on the live disk (``selfContained`` false),
   ##   or ``files/<path without its root>`` in the trace payload, falling
-  ##   back to ``path`` on the live disk when the payload lacks it.
+  ##   back to ``path`` on the live disk when the payload lacks it only with
+  ##   ``liveFallback`` (a recording whose named files may be read where they
+  ##   are, `source_reads.readsNamedFiles`).
   ##
   ## ``index`` is the node's POSITION among its parent's children and
   ## ``parentIndices`` the positions leading to that parent:
@@ -155,7 +173,8 @@ proc loadFile(
   try:
     data = await cast[Future[js]](fsAsync.lstat(realPath))
   except:
-    if selfContained and readPathOverride.len == 0 and path != realPath:
+    if selfContained and liveFallback and readPathOverride.len == 0 and
+        path != realPath:
       try:
         data = await cast[Future[js]](fsAsync.lstat(path))
         realPath = path
@@ -232,7 +251,8 @@ proc loadFile(
           if readPathOverride.len > 0:
             nodePath.join(readPathOverride, file)
           else:
-            cstring"")
+            cstring"",
+          liveFallback = liveFallback)
         if not child.isNil:
           res.children.add(child)
 
@@ -259,7 +279,8 @@ proc loadFile(
             childParentIndices,
             traceFilesPath,
             selfContained,
-            nodePath.join(traceFilesPath, file))
+            nodePath.join(traceFilesPath, file),
+            liveFallback = liveFallback)
           if not child.isNil:
             res.children.add(child)
     except:
@@ -274,11 +295,17 @@ proc loadFile(
                                      payloadPath: payloadPath))
 
   elif cast[bool](data.isFile()) or cast[bool](data.isSymbolicLink()):
-    let icon = await fileIcons.getClass(name, js{})
+    # ``getClass`` resolves to a CSS class string, or ``false`` (the boolean)
+    # when the library does not recognise the file type.  Stringify so the
+    # Nim ``len`` check works, then reject the ``"false"`` sentinel so the
+    # custom map below gets a clean "no match" signal.
+    let fileIconsClass = $(await fileIcons.getClass(name, js{}))
+    let icon = if fileIconsClass.len > 0 and fileIconsClass != "false": fileIconsClass
+               else: customIconForExt($name)
     res = CodetracerFile(
       text: name,
       children: @[],
-      icon: $icon,
+      icon: icon,
       index: index,
       parentIndices: parentIndices,
       original: CodetracerFileData(text: name, path: path,
@@ -305,7 +332,8 @@ proc loadPathContentPartially*(
     parentIndices: seq[int],
     traceFilesPath: cstring,
     selfContained: bool,
-    payloadPath: cstring = cstring""): Future[CodetracerFile] {.async.} =
+    payloadPath: cstring = cstring"",
+    liveFallback = false): Future[CodetracerFile] {.async.} =
   ## **A lazy load**: the entries of the folder at ``path``, one level deep
   ## (``FilesystemLoadDepth``), for the "Loading..." stub the renderer
   ## asked about (``onLoadPathContent``).  ``index`` / ``parentIndices``
@@ -319,7 +347,7 @@ proc loadPathContentPartially*(
   ## ``path``.  It is followed only inside ``traceFilesPath``
   ## (``payloadReadPathFor`` refuses an absolute value or one that leaves
   ## ``files/``); a refused or empty value falls back to resolving ``path``
-  ## as before, payload first, then the live disk.
+  ## itself, payload first, then (with ``liveFallback``) the live disk.
   ##
   ## A lazy load never overlays the payload's top level: only a root load
   ## does (``loadRoot``).
@@ -335,18 +363,22 @@ proc loadPathContentPartially*(
         "' for ", path, ": it is not inside ", traceFilesPath
   return await loadFile(path, 0, index, parentIndices, traceFilesPath,
                         selfContained, readPathOverride,
-                        overlayPayloadTopLevel = false)
+                        overlayPayloadTopLevel = false,
+                        liveFallback = liveFallback)
 
 proc loadRoot(path: cstring, index: int, traceFilesPath: cstring,
-              selfContained: bool): Future[CodetracerFile] {.async.} =
+              selfContained: bool;
+              liveFallback = false): Future[CodetracerFile] {.async.} =
   ## **A root load**: one source folder of the Files pane, one level deep,
   ## with the payload's top level overlaid into it when it is an absolute
   ## recorded folder read from a portable payload (see ``loadFile``).
   ## The only caller that asks for the overlay.
   return await loadFile(path, 0, index, @[], traceFilesPath, selfContained,
-                        overlayPayloadTopLevel = true)
+                        overlayPayloadTopLevel = true,
+                        liveFallback = liveFallback)
 
-proc loadFilesystem*(paths: seq[cstring], traceFilesPath: cstring, selfContained: bool): Future[CodetracerFile] {.async.}=
+proc loadFilesystem*(paths: seq[cstring], traceFilesPath: cstring, selfContained: bool;
+                     liveFallback = false): Future[CodetracerFile] {.async.}=
   # not a real file, but artificial(root):
   #   a group of the source folders,
   #   which might not be siblings
@@ -363,13 +395,15 @@ proc loadFilesystem*(paths: seq[cstring], traceFilesPath: cstring, selfContained
   for path in paths:
     # Indexed by position, as in ``loadFile``: a root that yields nothing
     # does not shift the ones after it.
-    let file = await loadRoot(path, folderGroup.children.len, traceFilesPath, selfContained)
+    let file = await loadRoot(path, folderGroup.children.len, traceFilesPath, selfContained,
+                              liveFallback)
     if not file.isNil:
       folderGroup.children.add(file)
 
   return folderGroup
 
-proc loadFilesystemWithCategory*(categoryName: cstring, paths: seq[cstring], traceFilesPath: cstring, selfContained: bool): Future[CodetracerFile] {.async.}=
+proc loadFilesystemWithCategory*(categoryName: cstring, paths: seq[cstring], traceFilesPath: cstring, selfContained: bool;
+                                 liveFallback = false): Future[CodetracerFile] {.async.}=
   # Load filesystem with a custom category name
   var folderGroup = CodetracerFile(
     text: categoryName,
@@ -382,7 +416,8 @@ proc loadFilesystemWithCategory*(categoryName: cstring, paths: seq[cstring], tra
       path: cstring""))
 
   for path in paths:
-    let file = await loadRoot(path, folderGroup.children.len, traceFilesPath, selfContained)
+    let file = await loadRoot(path, folderGroup.children.len, traceFilesPath, selfContained,
+                              liveFallback)
     if not file.isNil:
       folderGroup.children.add(file)
 
@@ -405,7 +440,30 @@ proc getSave*(folders: seq[cstring], test: bool): Future[Save] {.async.} =
   var save = Save(project: Project(), files: @[], id: -1)
   return save
 
-proc onSaveFile*(sender: js, response: jsobject(name=cstring, raw=cstring, saveAs=bool)) {.async.} =
+var savesInFlight* = 0
+  ## Saves `onSaveFile` has started and not finished. The project's Run waits
+  ## for none to be left (`savesSettled`): the renderer writes the modified
+  ## editors before it asks for the run (Edit-Mode-Toolbar.md EMT-D17), the
+  ## messages arrive in that order, and the recording must see the writes.
+
+var afterFileWritten*: proc(path: cstring, request: JsObject) = nil
+  ## Called after a save has written a file and answered the renderer, with the
+  ## save request.
+
+proc notifyFileWritten(path: cstring, request: JsObject) =
+  ## The save has succeeded: nothing that follows may turn it into a failure.
+  if afterFileWritten.isNil:
+    return
+  try:
+    afterFileWritten(path, request)
+  except:
+    errorPrint "after saving ", path, ": ", getCurrentExceptionMsg()
+
+proc onSaveFile*(sender: js, response: jsobject(name=cstring, raw=cstring, saveAs=bool, tab=JsObject)) {.async.} =
+  # `tab` is declared although only `answerFor` reads it: Nim copies the
+  # request field by field, and an undeclared field would be lost.
+  inc savesInFlight
+  defer: dec savesInFlight
   try:
     # Arm the self-write window before the write (events can be raised while
     # it is still in progress) and re-arm it after, anchored to the moment the
@@ -420,6 +478,8 @@ proc onSaveFile*(sender: js, response: jsobject(name=cstring, raw=cstring, saveA
     errorPrint "save-file error: ", getCurrentExceptionMsg()
     mainWindow.webContents.send "CODETRACER::save-file-error",
       answerFor(response.toJs, js{name: response.name, error: cstring(getCurrentExceptionMsg())})
+    return
+  notifyFileWritten(response.name, response.toJs)
 
 proc untitledSaveSuggestion*(bufferName: string): string =
   ## The name to pre-fill the save dialog with, for a buffer that has no path.
@@ -449,7 +509,7 @@ proc isUntitledBufferName*(name: string): bool =
   ## Whether a save target is a placeholder rather than a path on disk.
   name.len > 0 and name[0] == '#'
 
-proc onSaveUntitled*(sender: js, response: jsobject(name=cstring, raw=cstring, saveAs=bool)) {.async.} =
+proc onSaveUntitled*(sender: js, response: jsobject(name=cstring, raw=cstring, saveAs=bool, tab=JsObject)) {.async.} =
   ## Write an untitled buffer, ASKING WHERE FIRST.
   ##
   ## It used to write to `response.name` directly, and `response.name` is the
@@ -459,17 +519,13 @@ proc onSaveUntitled*(sender: js, response: jsobject(name=cstring, raw=cstring, s
   ## user did not choose and cannot find; the `saveAs: true` the renderer has
   ## always sent on this message said what should happen and nothing read it.
   ##
-  ## The reply still carries the BUFFER's name rather than the chosen path,
-  ## because `ui_js.onSavedFile` looks the tab up by it and a reply naming the
-  ## destination would clear nothing. The consequence is that the tab keeps its
-  ## `#untitled{N}` title and a second save asks again; renaming the tab to its
-  ## destination is a renderer-side change this did not make. Documented in
-  ## `GUI/Welcome-And-Sessions/Welcome-Screen.md` §"New file, and what it
-  ## creates" rather than left to be rediscovered.
+  ## The reply sends `CODETRACER::saved-as` with both the original placeholder
+  ## name and the chosen destination so `ui_js.onSavedAs` can rename the tab,
+  ## clear the `untitled` flag, and update the Monaco language mode (issue #836).
+  var destination = response.name
   try:
-    var destination = response.name
     if isUntitledBufferName($response.name):
-      let selection = await showSaveDialog(electron.dialog, mainWindow, js{
+      let selection = await showSaveDialog(electron.dialog, requestingBrowserWindow(), js{
         title: cstring"Save file",
         defaultPath: cstring(untitledSaveSuggestion($response.name))
       })
@@ -486,19 +542,25 @@ proc onSaveUntitled*(sender: js, response: jsobject(name=cstring, raw=cstring, s
     suppressSelfWrite(destination)
     discard await writeFileAsync(fsAsync, destination, response.raw)
     suppressSelfWrite(destination)
-    mainWindow.webContents.send "CODETRACER::saved-file",
-      answerFor(response.toJs, js{name: response.name})
+    # Send `saved-as` so the renderer can rename the tab from the untitled
+    # placeholder to the chosen path, update the language mode, and clear the
+    # untitled flag.  Sending only `saved-file` with the original placeholder
+    # name left the tab stuck as `#untitled{N}` after the first save (issue #836).
+    mainWindow.webContents.send "CODETRACER::saved-as",
+      answerFor(response.toJs, js{name: response.name, path: destination})
   except:
     errorPrint "save-untitled error: ", getCurrentExceptionMsg()
     mainWindow.webContents.send "CODETRACER::save-file-error",
       answerFor(response.toJs, js{name: response.name, error: cstring(getCurrentExceptionMsg())})
+    return
+  notifyFileWritten(destination, response.toJs)
 
 proc onNoReloadFile*(sender: js, response: jsobject(path=cstring)) =
   if data.tabs.hasKey(response.path):
     data.tabs[response.path].waitsPrompt = false
 
 proc selectFileOrFolder*(options: JsObject): Future[cstring] {.async.} =
-  let selection = await electron.dialog.showOpenDialog(mainWindow, options)
+  let selection = await electron.dialog.showOpenDialog(requestingBrowserWindow(), options)
   let filePaths = cast[seq[cstring]](selection.filePaths)
 
   if filePaths.len > 0:
@@ -509,7 +571,7 @@ proc selectFileOrFolder*(options: JsObject): Future[cstring] {.async.} =
 # tried to return a folder *with* a trailing slash, if it finds one
 proc selectDir*(dialogTitle: cstring, defaultPath: cstring = cstring""): Future[cstring] {.async.} =
   let selection = await electron.dialog.showOpenDialog(
-    mainWindow,
+    requestingBrowserWindow(),
     js{
       properties: @[cstring"openDirectory", cstring"showHiddenFiles"],
       title: dialogTitle,
@@ -608,7 +670,7 @@ proc onAcpPickFiles*(sender: js,
           title: cstring"Select files to attach",
           buttonLabel: cstring"Attach"
         }
-    let dialogResult = await electron.dialog.showOpenDialog(mainWindow, options)
+    let dialogResult = await electron.dialog.showOpenDialog(requestingBrowserWindow(), options)
     let wasCanceled =
       jsHasKey(dialogResult, cstring"canceled") and
       dialogResult[cstring"canceled"].to(bool)
@@ -654,9 +716,24 @@ proc onLoadPathContent*(
     let traceOutputFolder =
       if data.trace.isNil or data.trace.outputFolder.isNil: ""
       else: $data.trace.outputFolder
-    let traceImported = not data.trace.isNil and data.trace.imported
+    # Read from the payload like the tree's root (traces.nim):
+    # an imported recording, and on the desktop one the record command did
+    # not register here (`readsNamedFiles`).
+    # Under `ct host` a page's path is read only inside the hosted
+    # recording's own copies: with no recording hosted nothing is read.
+    when defined(server):
+      if data.trace.isNil:
+        raise newException(ValueError, "no recording is hosted")
+    let traceImported = not data.trace.isNil and
+      (when defined(server): true
+       else: data.trace.imported or not readsNamedFiles(data.trace))
+    # The live disk is read for a payload's missing entry only for such a
+    # recording, never under `ct host`.
+    let liveFallback = not data.trace.isNil and readsNamedFiles(data.trace)
     let workspaceFolder =
-      if data.workspaceFolder.isNil: "" else: $data.workspaceFolder
+      when defined(server): ""
+      else:
+        if data.workspaceFolder.isNil: "" else: $data.workspaceFolder
     let contentRoot = pathContentRootFor(
       traceOutputFolder,
       traceImported,
@@ -674,7 +751,8 @@ proc onLoadPathContent*(
       response.nodeParentIndices,
       cstring(contentRoot.filesRoot),
       selfContained = contentRoot.selfContained,
-      payloadPath = payloadPath)
+      payloadPath = payloadPath,
+      liveFallback = liveFallback)
   except:
     errorPrint "load-path-content error for ", response.path, ": ",
       getCurrentExceptionMsg()
@@ -710,7 +788,11 @@ proc onTabLoad*(sender: js, response: jsobject(location=types.Location, name=cst
   console.log response
   case response.lang:
   of LangC, LangCpp, LangRust, LangNim, LangGo, LangRubyDb:
-    if response.editorView in {ViewSource, ViewTargetSource, ViewCalltrace}:
+    # A macro expansion is a source too (`expanded.nim`, at the location's
+    # `highLevelPath`): it was left out, so Toggle Macro Expansion's tab never
+    # loaded and nothing was drawn.
+    if response.editorView in {ViewSource, ViewTargetSource, ViewCalltrace,
+                               ViewMacroExpansion}:
       discard mainWindow.openTab(response.location, response.lang, response.editorView,
                                  tab = askingTab(response.toJs))
     else:
@@ -825,6 +907,31 @@ proc collectDirectoryFilenamesRelative(
       return
     await collectDirectoryFilenamesRelative(root, nodePath.join(path, entry), res, limit)
 
+proc execFileText(program: cstring, args: seq[cstring], cwd: cstring,
+                  env: seq[seq[cstring]]): Future[JsObject] {.importjs: """
+(new Promise(resolve => {
+  require('child_process').execFile(#, #, { cwd: #, maxBuffer: 5000000,
+      env: Object.assign({}, process.env, Object.fromEntries(#)) },
+    (err, stdout) => resolve(err ? null : stdout));
+}))""".}
+
+proc gitText(path: cstring, args: seq[string]): Future[JsObject] {.async.} =
+  ## What git prints for a read in the folder `path`; null when it failed or was
+  ## not made.
+  if needsGitVersion(gckRead, args):
+    let version = await gitText(path, @GitVersionArgs)
+    if not version.isNull:
+      rememberGitVersion((code: 0, output: $version.to(cstring)))
+  let line = gitCommandLineFor(gckRead, args)
+  if not line.ok:
+    return jsNull
+  var argv: seq[cstring] = @[]
+  for arg in line.args: argv.add cstring(arg)
+  var env: seq[seq[cstring]] = @[]
+  for (name, value) in gitCallEnv(gckRead, args):
+    env.add @[cstring(name), cstring(value)]
+  return await execFileText(cstring"git", argv, path, env)
+
 proc loadFilenames*(paths: seq[cstring], traceFolder: cstring, selfContained: bool): Future[seq[string]] {.async.} =
   var res: seq[string] = @[]
 
@@ -835,15 +942,12 @@ proc loadFilenames*(paths: seq[cstring], traceFolder: cstring, selfContained: bo
       # to a local owned cstring before passing into the closures.
       let path = pathLent
       try:
-        let repoCheck =
-          await childProcessExec(cstring(&"git rev-parse --show-toplevel"), js{cwd: path})
-        let errRoot = repoCheck[2]
-        if errRoot.isNil:
+        let repoCheck = await gitText(path, @["rev-parse", "--show-toplevel"])
+        if not repoCheck.isNull:
           let pathPrefix = path.stripLastChar(cstring"/")
-          let (stdout, stderr, err) =
-            await childProcessExec(cstring(&"git ls-files -- ."), js{cwd: path})
-          if err.isNil:
-            res = res.concat(($stdout).splitLines().filterIt(it.len > 0).mapIt($pathPrefix & "/" & it))
+          let listed = await gitText(path, @["ls-files", "--", "."])
+          if not listed.isNull:
+            res = res.concat(($listed.to(cstring)).splitLines().filterIt(it.len > 0).mapIt($pathPrefix & "/" & it))
       except:
         discard
     if res.len == 0:
@@ -861,7 +965,9 @@ proc loadFilenames*(paths: seq[cstring], traceFolder: cstring, selfContained: bo
       if err.isNil:
         let tracePaths = cast[seq[cstring]](JSON.parse(rawTracePaths))
         for path in tracePaths:
-          pathSet[path] = true
+          # An empty entry is a path the recording has no file for.
+          if path.len > 0:
+            pathSet[path] = true
       else:
         # leave pathSet empty
         warnPrint "loadFilenames for self contained trace trying to read ", runtimePathsPath, ":", err
@@ -870,7 +976,19 @@ proc loadFilenames*(paths: seq[cstring], traceFolder: cstring, selfContained: bo
         res.add($path)
       if res.len == 0:
         let filesRoot = nodePath.join(traceFolder, cstring"files")
-        await collectDirectoryFilenamesRelative(filesRoot, filesRoot, res)
+        var rawRel: seq[string] = @[]
+        await collectDirectoryFilenamesRelative(filesRoot, filesRoot, rawRel)
+        var rootStrings: seq[string] = @[]
+        for p in paths:
+          rootStrings.add($p)
+        for rel in rawRel:
+          var resolved = normalizeMirroredPayloadFilename(rel, rootStrings)
+          if resolved == rel and not isAbsoluteTraceSourcePath(resolved):
+            let slash = resolved.find('/')
+            if slash > 0 and isMirroredOsRootName(resolved[0 ..< slash]) and
+               cast[bool](fs.existsSync(cstring("/" & resolved))):
+              resolved = "/" & resolved
+          res.add(resolved)
     else:
       # leave res empty
       discard

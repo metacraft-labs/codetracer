@@ -87,6 +87,23 @@ proc closingRun(s: string; start: int; marker: char; need: int): int =
       inc i
   -1
 
+func linkTargetAllowed*(url: string): bool =
+  ## Whether a link's address may become a link: an http, https or mailto
+  ## address, and no other. It is read the way a browser reads an address,
+  ## so the same text cannot say one scheme here and another there: blanks
+  ## and control characters before it are dropped, a tab or line break
+  ## anywhere is removed, and the scheme is matched in any case. An address
+  ## with any other scheme, or with none (a relative one), is not a link:
+  ## the parser leaves its brackets and address in the text, and
+  ## `web_binding` draws no `href` for it either.
+  var i = 0
+  while i < url.len and url[i] <= ' ': inc i
+  var scheme = ""
+  while i < url.len and url[i] != ':':
+    if url[i] notin {'\t', '\n', '\r'}: scheme.add toLowerAscii(url[i])
+    inc i
+  i < url.len and scheme in ["http", "https", "mailto"]
+
 proc parseSpans*(s: string): seq[MdSpan] =
   ## The inline structure of one block's text. Newlines inside `s` are soft
   ## breaks (one space) unless the line ended in two spaces (a hard break).
@@ -168,7 +185,7 @@ proc parseSpans*(s: string): seq[MdSpan] =
           url.add s[k]
           inc k
         while k < s.len and s[k] != ')': inc k
-        if k < s.len:
+        if k < s.len and linkTargetAllowed(url):
           flush()
           result.add MdSpan(kind: mskLink, url: url,
                             children: parseSpans(inner))

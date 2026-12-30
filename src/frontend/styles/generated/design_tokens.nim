@@ -6,6 +6,8 @@
 ## Every colour token of the `mapped` layer, resolved through `alias` and
 ## `brand` to a `#rrggbb` hex, in each colour mode the design system
 ## publishes. `$value` (what the desktop's stylus uses) equals the Dark mode.
+## `DesignPrimitive` adds the few `alias` primitive steps a view names
+## directly, resolved the same way.
 
 type
   DesignMode* = enum
@@ -18,6 +20,8 @@ type
     dtColorsEditorActionPrimary = "colors/editor/action/primary"
     dtColorsEditorActionSecondary = "colors/editor/action/secondary"
     dtColorsEditorActionTertiary = "colors/editor/action/tertiary"
+    dtColorsEditorSurfaceFindMatch = "colors/editor/surface/find-match"
+    dtColorsEditorSurfaceFindMatchHighlight = "colors/editor/surface/find-match-highlight"
     dtColorsEditorSurfacePrimary = "colors/editor/surface/primary"
     dtColorsEditorSurfaceSecondary = "colors/editor/surface/secondary"
     dtColorsEditorSurfaceSelect = "colors/editor/surface/select"
@@ -66,10 +70,12 @@ type
     dtColorsUiIconErrorOnColorHover = "colors/ui/icon/error/on-color-hover"
     dtColorsUiIconErrorPrimary = "colors/ui/icon/error/primary"
     dtColorsUiIconErrorPrimaryHover = "colors/ui/icon/error/primary-hover"
+    dtColorsUiIconHighlightPrimary = "colors/ui/icon/highlight/primary"
     dtColorsUiIconInformationOnColor = "colors/ui/icon/information/on-color"
     dtColorsUiIconInformationOnColorHover = "colors/ui/icon/information/on-color-hover"
     dtColorsUiIconInformationPrimary = "colors/ui/icon/information/primary"
     dtColorsUiIconInformationPrimaryHover = "colors/ui/icon/information/primary-hover"
+    dtColorsUiIconOnActionPrimary = "colors/ui/icon/on-action/primary"
     dtColorsUiIconPrimaryDefault = "colors/ui/icon/primary/default"
     dtColorsUiIconPrimaryDefaultHover = "colors/ui/icon/primary/default-hover"
     dtColorsUiIconPrimaryDisabled = "colors/ui/icon/primary/disabled"
@@ -160,6 +166,8 @@ type
     dtEditorThemeExecutionLine = "editor-theme/executionLine"
     dtEditorThemeExecutionPointer = "editor-theme/executionPointer"
     dtEditorThemeSelection = "editor-theme/selection"
+    dtEditorThemeFindMatch = "editor-theme/findMatch"
+    dtEditorThemeFindMatchHighlight = "editor-theme/findMatchHighlight"
     dtEditorThemeRuleDefault = "editor-theme/rule/"
     dtEditorThemeRuleAttributeName = "editor-theme/rule/attribute.name"
     dtEditorThemeRuleAttributeValue = "editor-theme/rule/attribute.value"
@@ -205,80 +213,84 @@ type
     dtEditorThemeRuleVariableReadonly = "editor-theme/rule/variable.readOnly"
 
 const
-  DesignTokenCount* = 137
+  DesignTokenCount* = 141
     ## The design system's own `mapped` colour tokens; the editor-theme
     ## members follow them in the enum.
   DesignTokenHex*: array[DesignToken, array[DesignMode, string]] = [
-    dtColorsEditorActionPrimary: ["#818cf8", "#818cf8"],
-    dtColorsEditorActionSecondary: ["#facc15", "#facc15"],
-    dtColorsEditorActionTertiary: ["#f3f3f3", "#f8f6f2"],
-    dtColorsEditorSurfacePrimary: ["#1b1b1b", "#7a756a"],
-    dtColorsEditorSurfaceSecondary: ["#282828", "#aca494"],
-    dtColorsEditorSurfaceSelect: ["#3e3e3b", "#f1efeb"],
-    dtColorsEditorSurfaceTertiary: ["#565656", "#e6e2db"],
+    dtColorsEditorActionPrimary: ["#818cf8", "#4f46e5"],
+    dtColorsEditorActionSecondary: ["#facc15", "#a16207"],
+    dtColorsEditorActionTertiary: ["#f3f3f3", "#1d1c1a"],
+    dtColorsEditorSurfaceFindMatch: ["#1e3a8a", "#93c5fd"],
+    dtColorsEditorSurfaceFindMatchHighlight: ["#c2410c", "#fdba74"],
+    dtColorsEditorSurfacePrimary: ["#1b1b1b", "#f7f6f4"],
+    dtColorsEditorSurfaceSecondary: ["#282828", "#efeeec"],
+    dtColorsEditorSurfaceSelect: ["#3e3e3b", "#e4e2df"],
+    dtColorsEditorSurfaceTertiary: ["#565656", "#d9d6d1"],
     dtColorsEditorSyntaxComment: ["#6272a4", "#6c664b"],
     dtColorsEditorSyntaxCurrentLine: ["#6272a4", "#6c664b"],
-    dtColorsEditorSyntaxDisabled: ["#484848", "#7a756a"],
+    dtColorsEditorSyntaxDisabled: ["#484848", "#787570"],
     dtColorsEditorSyntaxError: ["#ff5555", "#b4231a"],
     dtColorsEditorSyntaxFunction: ["#50fa7b", "#0d6d05"],
     dtColorsEditorSyntaxKeyword: ["#ff79c6", "#a3144d"],
     dtColorsEditorSyntaxNumber: ["#bd93f9", "#6047c6"],
-    dtColorsEditorSyntaxOnColor: ["#1b1b1b", "#dbd6cc"],
+    dtColorsEditorSyntaxOnColor: ["#1b1b1b", "#f7f6f4"],
     dtColorsEditorSyntaxParameter: ["#ffb86c", "#99450b"],
     dtColorsEditorSyntaxPlain: ["#f3f3f3", "#1d1c1a"],
     dtColorsEditorSyntaxPrimary: ["#f3f3f3", "#1d1c1a"],
-    dtColorsEditorSyntaxPunctuation: ["#c8c8c8", "#353430"],
-    dtColorsEditorSyntaxSecondary: ["#c8c8c8", "#353430"],
+    dtColorsEditorSyntaxPunctuation: ["#c8c8c8", "#353432"],
+    dtColorsEditorSyntaxSecondary: ["#c8c8c8", "#353432"],
     dtColorsEditorSyntaxSelection: ["#44475a", "#cfcfde"],
     dtColorsEditorSyntaxString: ["#f1fa8c", "#705c00"],
-    dtColorsEditorSyntaxSubtle: ["#484848", "#7a756a"],
-    dtColorsEditorSyntaxTertiary: ["#727272", "#5d5951"],
+    dtColorsEditorSyntaxSubtle: ["#484848", "#787570"],
+    dtColorsEditorSyntaxTertiary: ["#727272", "#5b5955"],
     dtColorsEditorSyntaxType: ["#8be9fd", "#00648f"],
     dtColorsUiBorderAction: ["#6366f1", "#6366f1"],
-    dtColorsUiBorderContrast: ["#ffffff", "#ffffff"],
-    dtColorsUiBorderDisabled: ["#333333", "#847e71"],
-    dtColorsUiBorderError: ["#fca5a5", "#fca5a5"],
-    dtColorsUiBorderFocus: ["#3b82f6", "#3b82f6"],
-    dtColorsUiBorderInformation: ["#93c5fd", "#93c5fd"],
-    dtColorsUiBorderOnColor: ["#b4b4b4", "#dbd6cc"],
-    dtColorsUiBorderOnColorHover: ["#dddddd", "#f0eeea"],
-    dtColorsUiBorderPrimary: ["#565656", "#aca494"],
-    dtColorsUiBorderPrimaryHover: ["#818181", "#999180"],
-    dtColorsUiBorderSecondary: ["#3a3a3a", "#bfb8aa"],
-    dtColorsUiBorderSuccess: ["#4ade80", "#4ade80"],
-    dtColorsUiBorderTertiary: ["#282828", "#e6e2db"],
-    dtColorsUiBorderTertiaryHover: ["#242424", "#bfb8aa"],
-    dtColorsUiBorderWarning: ["#fdba74", "#fdba74"],
+    dtColorsUiBorderContrast: ["#ffffff", "#1d1c1a"],
+    dtColorsUiBorderDisabled: ["#333333", "#cfccc7"],
+    dtColorsUiBorderError: ["#fca5a5", "#dc2626"],
+    dtColorsUiBorderFocus: ["#3b82f6", "#2563eb"],
+    dtColorsUiBorderInformation: ["#93c5fd", "#2563eb"],
+    dtColorsUiBorderOnColor: ["#b4b4b4", "#787570"],
+    dtColorsUiBorderOnColorHover: ["#dddddd", "#817e78"],
+    dtColorsUiBorderPrimary: ["#565656", "#a8a49c"],
+    dtColorsUiBorderPrimaryHover: ["#818181", "#959189"],
+    dtColorsUiBorderSecondary: ["#3a3a3a", "#cfccc7"],
+    dtColorsUiBorderSuccess: ["#4ade80", "#16a34a"],
+    dtColorsUiBorderTertiary: ["#282828", "#efeeec"],
+    dtColorsUiBorderTertiaryHover: ["#242424", "#c5c2bc"],
+    dtColorsUiBorderWarning: ["#fdba74", "#ea580c"],
     dtColorsUiChartSeries1: ["#22d3ee", "#0891b2"],
     dtColorsUiChartSeries2: ["#a78bfa", "#7c3aed"],
     dtColorsUiChartSeries3: ["#4ade80", "#16a34a"],
     dtColorsUiChartSeries4: ["#fb923c", "#ea580c"],
-    dtColorsUiDividerPrimary: ["#3a3a3a", "#bfb8aa"],
-    dtColorsUiDividerSecondary: ["#565656", "#aca494"],
-    dtColorsUiDividerSubtle: ["#282828", "#c8c2b5"],
-    dtColorsUiIconErrorOnColor: ["#fecaca", "#fca5a5"],
-    dtColorsUiIconErrorOnColorHover: ["#fca5a5", "#f87171"],
-    dtColorsUiIconErrorPrimary: ["#fca5a5", "#dc2626"],
-    dtColorsUiIconErrorPrimaryHover: ["#f87171", "#b91c1c"],
-    dtColorsUiIconInformationOnColor: ["#bfdbfe", "#93c5fd"],
-    dtColorsUiIconInformationOnColorHover: ["#93c5fd", "#60a5fa"],
-    dtColorsUiIconInformationPrimary: ["#93c5fd", "#2563eb"],
-    dtColorsUiIconInformationPrimaryHover: ["#60a5fa", "#1d4ed8"],
-    dtColorsUiIconPrimaryDefault: ["#dddddd", "#353430"],
-    dtColorsUiIconPrimaryDefaultHover: ["#f3f3f3", "#4e4b45"],
-    dtColorsUiIconPrimaryDisabled: ["#818181", "#d2ccc1"],
-    dtColorsUiIconPrimaryOnColor: ["#1b1b1b", "#f0eeea"],
-    dtColorsUiIconPrimaryOnColorHover: ["#282828", "#dbd6cc"],
-    dtColorsUiIconPrimarySubtle: ["#919191", "#999180"],
-    dtColorsUiIconPrimarySubtleHover: ["#c8c8c8", "#aca494"],
-    dtColorsUiIconSuccessOnColor: ["#bbf7d0", "#4ade80"],
-    dtColorsUiIconSuccessOnColorHover: ["#4ade80", "#4ade80"],
-    dtColorsUiIconSuccessPrimary: ["#4ade80", "#16a34a"],
-    dtColorsUiIconSuccessPrimaryHover: ["#4ade80", "#15803d"],
-    dtColorsUiIconWarningOnColor: ["#fed7aa", "#fdba74"],
-    dtColorsUiIconWarningOnColorHover: ["#fdba74", "#fb923c"],
-    dtColorsUiIconWarningPrimary: ["#fdba74", "#ea580c"],
-    dtColorsUiIconWarningPrimaryHover: ["#fb923c", "#c2410c"],
+    dtColorsUiDividerPrimary: ["#3a3a3a", "#cfccc7"],
+    dtColorsUiDividerSecondary: ["#565656", "#b2aea7"],
+    dtColorsUiDividerSubtle: ["#282828", "#d9d6d1"],
+    dtColorsUiIconErrorOnColor: ["#fecaca", "#fee2e2"],
+    dtColorsUiIconErrorOnColorHover: ["#fca5a5", "#f7f6f4"],
+    dtColorsUiIconErrorPrimary: ["#fca5a5", "#b91c1c"],
+    dtColorsUiIconErrorPrimaryHover: ["#f87171", "#991b1b"],
+    dtColorsUiIconHighlightPrimary: ["#facc15", "#a16207"],
+    dtColorsUiIconInformationOnColor: ["#bfdbfe", "#dbeafe"],
+    dtColorsUiIconInformationOnColorHover: ["#93c5fd", "#f7f6f4"],
+    dtColorsUiIconInformationPrimary: ["#93c5fd", "#1d4ed8"],
+    dtColorsUiIconInformationPrimaryHover: ["#60a5fa", "#1e40af"],
+    dtColorsUiIconOnActionPrimary: ["#f3f3f3", "#f7f6f4"],
+    dtColorsUiIconPrimaryDefault: ["#c8c8c8", "#353432"],
+    dtColorsUiIconPrimaryDefaultHover: ["#f3f3f3", "#1d1c1a"],
+    dtColorsUiIconPrimaryDisabled: ["#818181", "#787570"],
+    dtColorsUiIconPrimaryOnColor: ["#1b1b1b", "#efeeec"],
+    dtColorsUiIconPrimaryOnColorHover: ["#282828", "#f7f6f4"],
+    dtColorsUiIconPrimarySubtle: ["#c8c8c8", "#6a6864"],
+    dtColorsUiIconPrimarySubtleHover: ["#f3f3f3", "#353432"],
+    dtColorsUiIconSuccessOnColor: ["#bbf7d0", "#dcfce7"],
+    dtColorsUiIconSuccessOnColorHover: ["#4ade80", "#f7f6f4"],
+    dtColorsUiIconSuccessPrimary: ["#4ade80", "#166534"],
+    dtColorsUiIconSuccessPrimaryHover: ["#4ade80", "#14532d"],
+    dtColorsUiIconWarningOnColor: ["#fed7aa", "#ffedd5"],
+    dtColorsUiIconWarningOnColorHover: ["#fdba74", "#f7f6f4"],
+    dtColorsUiIconWarningPrimary: ["#fdba74", "#9a3412"],
+    dtColorsUiIconWarningPrimaryHover: ["#fb923c", "#7c2d12"],
     dtColorsUiRoleCoordinator: ["#fb923c", "#ea580c"],
     dtColorsUiRoleImplementation: ["#22d3ee", "#0891b2"],
     dtColorsUiRoleManager: ["#a78bfa", "#7c3aed"],
@@ -287,8 +299,8 @@ const
     dtColorsUiRoleReviewer: ["#4ade80", "#16a34a"],
     dtColorsUiRoleStartup: ["#60a5fa", "#2563eb"],
     dtColorsUiRoleSupervisor: ["#facc15", "#ca8a04"],
-    dtColorsUiSurfaceActionPrimary: ["#6366f1", "#a5b4fc"],
-    dtColorsUiSurfaceActionPrimaryHover: ["#4338ca", "#818cf8"],
+    dtColorsUiSurfaceActionPrimary: ["#4f46e5", "#4f46e5"],
+    dtColorsUiSurfaceActionPrimaryHover: ["#4338ca", "#4338ca"],
     dtColorsUiSurfaceAlertError: ["#b91c1c", "#b91c1c"],
     dtColorsUiSurfaceAlertErrorSubtle: ["#dc2626", "#dc2626"],
     dtColorsUiSurfaceAlertInformation: ["#1e3a8a", "#1e3a8a"],
@@ -297,61 +309,63 @@ const
     dtColorsUiSurfaceAlertSuccessSubtle: ["#16a34a", "#16a34a"],
     dtColorsUiSurfaceAlertWarning: ["#c2410c", "#c2410c"],
     dtColorsUiSurfaceAlertWarningSubtle: ["#ea580c", "#ea580c"],
-    dtColorsUiSurfaceBaseCanvas: ["#1b1b1b", "#d2ccc1"],
-    dtColorsUiSurfaceBaseCard: ["#262626", "#dbd6cc"],
-    dtColorsUiSurfaceBasePanel: ["#282828", "#e6e2db"],
-    dtColorsUiSurfaceBaseRaised: ["#161616", "#f3f3f3"],
-    dtColorsUiSurfaceInputDefault: ["#242424", "#f8f6f2"],
-    dtColorsUiSurfaceInputSecondary: ["#282828", "#dbd6cc"],
-    dtColorsUiSurfaceOnColorDefault: ["#b4b4b4", "#dbd6cc"],
-    dtColorsUiSurfaceOnColorDefaultHover: ["#dddddd", "#f0eeea"],
-    dtColorsUiSurfaceOnColorDisabled: ["#727272", "#b5ae9f"],
-    dtColorsUiSurfaceOnColorSecondary: ["#f3f3f3", "#f8f6f2"],
-    dtColorsUiSurfaceOnColorSecondaryHover: ["#b4b4b4", "#dbd6cc"],
-    dtColorsUiSurfacePrimaryDefault: ["#1b1b1b", "#f8f6f2"],
-    dtColorsUiSurfacePrimaryDefaultHover: ["#262626", "#dbd6cc"],
-    dtColorsUiSurfacePrimaryDisabled: ["#282828", "#7a756a"],
-    dtColorsUiSurfacePrimarySecondary: ["#282828", "#e6e2db"],
-    dtColorsUiSurfacePrimarySecondaryHover: ["#333333", "#c8c2b5"],
-    dtColorsUiSurfacePrimaryTertiary: ["#333333", "#b5ae9f"],
-    dtColorsUiSurfacePrimaryTertiaryHover: ["#414141", "#999180"],
-    dtColorsUiTextErrorOnColor: ["#fecaca", "#fca5a5"],
-    dtColorsUiTextErrorOnColorHover: ["#fca5a5", "#f87171"],
-    dtColorsUiTextErrorPrimary: ["#fca5a5", "#dc2626"],
-    dtColorsUiTextErrorPrimaryHover: ["#f87171", "#b91c1c"],
-    dtColorsUiTextInformationOnColor: ["#bfdbfe", "#93c5fd"],
-    dtColorsUiTextInformationOnColorHover: ["#93c5fd", "#60a5fa"],
-    dtColorsUiTextInformationPrimary: ["#93c5fd", "#2563eb"],
-    dtColorsUiTextInformationPrimaryHover: ["#60a5fa", "#1d4ed8"],
-    dtColorsUiTextOnActionPrimary: ["#f3f3f3", "#f3f3f3"],
-    dtColorsUiTextOnActionPrimaryHover: ["#c8c8c8", "#f3f3f3"],
-    dtColorsUiTextOnColorBody: ["#1b1b1b", "#d2ccc1"],
-    dtColorsUiTextOnColorCaption: ["#333333", "#b5ae9f"],
-    dtColorsUiTextOnColorHeadings: ["#242424", "#e6e2db"],
-    dtColorsUiTextOnColorPlaceholder: ["#3a3a3a", "#999180"],
-    dtColorsUiTextPrimaryActive: ["#6366f1", "#c7d2fe"],
-    dtColorsUiTextPrimaryBody: ["#f3f3f3", "#272522"],
-    dtColorsUiTextPrimaryBodySubtle: ["#b4b4b4", "#353430"],
-    dtColorsUiTextPrimaryCaption: ["#b4b4b4", "#7a756a"],
-    dtColorsUiTextPrimaryCaptionSubtle: ["#727272", "#999180"],
-    dtColorsUiTextPrimaryDisabled: ["#727272", "#727272"],
+    dtColorsUiSurfaceBaseCanvas: ["#1b1b1b", "#e4e2df"],
+    dtColorsUiSurfaceBaseCard: ["#262626", "#f3f2f0"],
+    dtColorsUiSurfaceBasePanel: ["#282828", "#efeeec"],
+    dtColorsUiSurfaceBaseRaised: ["#161616", "#fbfaf9"],
+    dtColorsUiSurfaceInputDefault: ["#242424", "#f7f6f4"],
+    dtColorsUiSurfaceInputSecondary: ["#282828", "#efeeec"],
+    dtColorsUiSurfaceOnColorDefault: ["#b4b4b4", "#f7f6f4"],
+    dtColorsUiSurfaceOnColorDefaultHover: ["#dddddd", "#efeeec"],
+    dtColorsUiSurfaceOnColorDisabled: ["#727272", "#c5c2bc"],
+    dtColorsUiSurfaceOnColorSecondary: ["#f3f3f3", "#353432"],
+    dtColorsUiSurfaceOnColorSecondaryHover: ["#b4b4b4", "#4d4b48"],
+    dtColorsUiSurfacePrimaryDefault: ["#1b1b1b", "#f7f6f4"],
+    dtColorsUiSurfacePrimaryDefaultHover: ["#262626", "#e4e2df"],
+    dtColorsUiSurfacePrimaryDisabled: ["#282828", "#e4e2df"],
+    dtColorsUiSurfacePrimarySecondary: ["#282828", "#e4e2df"],
+    dtColorsUiSurfacePrimarySecondaryHover: ["#333333", "#d9d6d1"],
+    dtColorsUiSurfacePrimaryTertiary: ["#333333", "#cfccc7"],
+    dtColorsUiSurfacePrimaryTertiaryHover: ["#414141", "#c5c2bc"],
+    dtColorsUiTextErrorOnColor: ["#fecaca", "#fee2e2"],
+    dtColorsUiTextErrorOnColorHover: ["#fca5a5", "#f7f6f4"],
+    dtColorsUiTextErrorPrimary: ["#fca5a5", "#b91c1c"],
+    dtColorsUiTextErrorPrimaryHover: ["#f87171", "#991b1b"],
+    dtColorsUiTextInformationOnColor: ["#bfdbfe", "#dbeafe"],
+    dtColorsUiTextInformationOnColorHover: ["#93c5fd", "#f7f6f4"],
+    dtColorsUiTextInformationPrimary: ["#93c5fd", "#1d4ed8"],
+    dtColorsUiTextInformationPrimaryHover: ["#60a5fa", "#1e40af"],
+    dtColorsUiTextOnActionPrimary: ["#f3f3f3", "#f7f6f4"],
+    dtColorsUiTextOnActionPrimaryHover: ["#c8c8c8", "#f7f6f4"],
+    dtColorsUiTextOnColorBody: ["#1b1b1b", "#efeeec"],
+    dtColorsUiTextOnColorCaption: ["#333333", "#c5c2bc"],
+    dtColorsUiTextOnColorHeadings: ["#242424", "#f7f6f4"],
+    dtColorsUiTextOnColorPlaceholder: ["#3a3a3a", "#9e9a92"],
+    dtColorsUiTextPrimaryActive: ["#6366f1", "#4f46e5"],
+    dtColorsUiTextPrimaryBody: ["#f3f3f3", "#262523"],
+    dtColorsUiTextPrimaryBodySubtle: ["#b4b4b4", "#4d4b48"],
+    dtColorsUiTextPrimaryCaption: ["#b4b4b4", "#5b5955"],
+    dtColorsUiTextPrimaryCaptionSubtle: ["#727272", "#787570"],
+    dtColorsUiTextPrimaryDisabled: ["#727272", "#8b8780"],
     dtColorsUiTextPrimaryHeadings: ["#f3f3f3", "#1d1c1a"],
-    dtColorsUiTextPrimaryLabel: ["#c8c8c8", "#353430"],
-    dtColorsUiTextPrimaryLabelSubtle: ["#919191", "#8e8778"],
-    dtColorsUiTextSuccessOnColor: ["#bbf7d0", "#4ade80"],
-    dtColorsUiTextSuccessOnColorHover: ["#4ade80", "#4ade80"],
-    dtColorsUiTextSuccessPrimary: ["#bbf7d0", "#16a34a"],
-    dtColorsUiTextSuccessPrimaryHover: ["#4ade80", "#15803d"],
-    dtColorsUiTextWarningOnColor: ["#fed7aa", "#fdba74"],
-    dtColorsUiTextWarningOnColorHover: ["#fdba74", "#fb923c"],
-    dtColorsUiTextWarningPrimary: ["#fdba74", "#ea580c"],
-    dtColorsUiTextWarningPrimaryHover: ["#fb923c", "#c2410c"],
-    dtEditorThemeGround: ["#282828", "#e6e2db"],
+    dtColorsUiTextPrimaryLabel: ["#c8c8c8", "#353432"],
+    dtColorsUiTextPrimaryLabelSubtle: ["#919191", "#6a6864"],
+    dtColorsUiTextSuccessOnColor: ["#bbf7d0", "#dcfce7"],
+    dtColorsUiTextSuccessOnColorHover: ["#4ade80", "#f7f6f4"],
+    dtColorsUiTextSuccessPrimary: ["#bbf7d0", "#166534"],
+    dtColorsUiTextSuccessPrimaryHover: ["#4ade80", "#14532d"],
+    dtColorsUiTextWarningOnColor: ["#fed7aa", "#ffedd5"],
+    dtColorsUiTextWarningOnColorHover: ["#fdba74", "#f7f6f4"],
+    dtColorsUiTextWarningPrimary: ["#fdba74", "#9a3412"],
+    dtColorsUiTextWarningPrimaryHover: ["#fb923c", "#7c2d12"],
+    dtEditorThemeGround: ["#282828", "#efeeec"],
     dtEditorThemeLineNumber: ["#b0b0b0", "#666055"],
-    dtEditorThemeActiveLineNumber: ["#c8c8c8", "#353430"],
-    dtEditorThemeExecutionLine: ["#404040", "#e2e0bc"],
-    dtEditorThemeExecutionPointer: ["#facc15", "#353430"],
-    dtEditorThemeSelection: ["#353535", "#4f5b66"],
+    dtEditorThemeActiveLineNumber: ["#c8c8c8", "#353432"],
+    dtEditorThemeExecutionLine: ["#404040", "#d9d6d1"],
+    dtEditorThemeExecutionPointer: ["#facc15", "#a16207"],
+    dtEditorThemeSelection: ["#3730a3", "#c7d2fe"],
+    dtEditorThemeFindMatch: ["#1e3a8a", "#93c5fd"],
+    dtEditorThemeFindMatchHighlight: ["#c2410c", "#fdba74"],
     dtEditorThemeRuleDefault: ["#f3f3f3", "#464646"],
     dtEditorThemeRuleAttributeName: ["#8fcbee", "#0060a6"],
     dtEditorThemeRuleAttributeValue: ["#d7a690", "#464646"],
@@ -443,3 +457,28 @@ const
     (scope: "variable.name", token: dtEditorThemeRuleVariableName),
     (scope: "variable.parameter", token: dtEditorThemeRuleVariableParameter),
     (scope: "variable.readOnly", token: dtEditorThemeRuleVariableReadonly)]
+
+type
+  DesignPrimitive* = enum
+    ## The `alias` and `brand` layers' primitive colour steps a native view names
+    ## directly (the generator's `NIM_PRIMITIVES`); the `mapped` layer has
+    ## no semantic token for them.
+    dpColorsSuccess800 = "colors/success/800"
+    dpColorsWarning800 = "colors/warning/800"
+    dpColorsError800 = "colors/error/800"
+    dpColorsAmber800 = "colors/amber/800"
+    dpColorsAmber900 = "colors/amber/900"
+    dpColorsGrey400 = "colors/grey/400"
+    dpColorsIndigo400 = "colors/indigo/400"
+    dpColorsIndigo700 = "colors/indigo/700"
+
+const
+  DesignPrimitiveHex*: array[DesignPrimitive, array[DesignMode, string]] = [
+    dpColorsSuccess800: ["#166534", "#166534"],
+    dpColorsWarning800: ["#9a3412", "#9a3412"],
+    dpColorsError800: ["#991b1b", "#991b1b"],
+    dpColorsAmber800: ["#92400e", "#92400e"],
+    dpColorsAmber900: ["#78350f", "#78350f"],
+    dpColorsGrey400: ["#727272", "#727272"],
+    dpColorsIndigo400: ["#818cf8", "#818cf8"],
+    dpColorsIndigo700: ["#4338ca", "#4338ca"]]

@@ -24,6 +24,17 @@ import store/[replay_data_store, types]
 import viewmodels/[low_level_code_vm, source_vm]
 import sdk/[stop_loader, source_provider]
 import views/isonim_low_level_code_view
+import input/pane_presses
+
+proc pressReaderOf(node: MockNode): AttributeReader =
+  ## What a DOM front-end's reader does (`input/dom_pane_presses.readerOf`):
+  ## the attribute on the node pressed or its nearest ancestor carrying it.
+  result = proc(name: string): string =
+    var n = node
+    while not n.isNil:
+      if name in n.attributes: return n.attributes[name]
+      n = n.parent
+    ""
 
 proc setSourceProvider(vm: LowLevelCodeVM; provider: SourceProvider) =
   ## Use `provider` for the groups' source text instead of the DAP default:
@@ -41,6 +52,23 @@ proc lastArgs(mock: MockBackendService; command: string): JsonNode =
   for i in countdown(mock.receivedCommands.high, 0):
     if mock.receivedCommands[i].command == command:
       return mock.receivedCommands[i].args
+
+proc asmInFlight(mock: MockBackendService): int =
+  ## How many `ct/load-asm-function` requests wait for their (held) answer.
+  privateAccess(MockBackendService)
+  for d in mock.deferred:
+    if d.command == "ct/load-asm-function":
+      inc result
+
+proc settleAsm(mock: MockBackendService; response: JsonNode) =
+  ## Answer the oldest held `ct/load-asm-function`; the session's other held
+  ## requests stay unanswered.
+  privateAccess(MockBackendService)
+  for i, d in mock.deferred:
+    if d.command == "ct/load-asm-function":
+      mock.settleDeferredAt(i, response)
+      return
+  doAssert false, "no ct/load-asm-function is waiting for an answer"
 
 proc newSession(mock: MockBackendService): (SessionViewModel, StopLoader) =
   let session = createSessionVM(mock.toBackendService())
@@ -192,6 +220,81 @@ suite "HSF-D3: the stop loader loads the low-level code while it is shown":
       check offsets.len == 1 and offsets[0].textContent == "StepId(12)"
       dispose()
 
+  test "a listing on its way says it is loading, never that there is no code":
+    # An MCR replay takes a second or two to disassemble a function; for that
+    # time the pane said "No low-level code at this position" (codetracer-pm
+    # issue 2026-12-01). The answer is held back here, as a slow engine's is.
+    let mock = newMockBackendService()
+    mock.deferResponses = true
+    let (session, loader) = newSession(mock)
+    let vm = session.lowLevelCodeVM
+    vm.setShown(true)
+    session.store.move(10, "/src/main.py", "main", "4", 4)
+    drainPlatformCallbacks()
+    check mock.sent("ct/load-asm-function") == 1
+    check mock.asmInFlight == 1
+    check vm.listingPending.val
+    check vm.emptyText == LowLevelLoadingText
+    createRoot proc(dispose: proc()) =
+      let panel = renderLowLevelCodePanel[MockRenderer, MockNode](
+        MockRenderer(), vm)
+      let empty = panel.allByClass("low-level-code-empty")
+      check empty.len == 1 and empty[0].textContent == LowLevelLoadingText
+      dispose()
+    mock.settleAsm(asmAnswer(instr("push", 1, "/src/main.py", 4)))
+    drainPlatformCallbacks()
+    check loader.status[spLowLevelCode].val == plsApplied
+    check not vm.listingPending.val
+    check vm.instructions.val.len == 1
+    check vm.emptyText == ""
+    # An answer with no instruction is the one that says there is none.
+    session.store.move(20, "/src/main.py", "helper", "7", 9)
+    drainPlatformCallbacks()
+    check vm.emptyText == LowLevelLoadingText
+    mock.settleAsm(asmAnswer())
+    drainPlatformCallbacks()
+    check not vm.listingPending.val
+    check vm.emptyText == LowLevelEmptyText
+    # A refusal ends the wait too, and shows itself instead.
+    session.store.move(30, "/src/main.py", "main", "4", 5)
+    drainPlatformCallbacks()
+    check vm.listingPending.val
+    mock.settleAsm(%*{"success": false, "message": "no instructions recorded"})
+    drainPlatformCallbacks()
+    check not vm.listingPending.val
+    check vm.errorMessage.val.contains("no instructions recorded")
+    check vm.emptyText == ""
+
+  test "a return to a function before its first listing lands keeps the return's load":
+    # main, then helper, then main again at the same tick, before any answer:
+    # the two visits to main ask the same question, and only the return's
+    # load is current. The first visit's refusal arriving late must not show
+    # an error over the return's load or end it.
+    let mock = newMockBackendService()
+    mock.deferResponses = true
+    let (session, loader) = newSession(mock)
+    let vm = session.lowLevelCodeVM
+    vm.setShown(true)
+    session.store.move(10, "/src/main.py", "main", "4", 4)
+    drainPlatformCallbacks()
+    session.store.move(20, "/src/main.py", "helper", "7", 9)
+    drainPlatformCallbacks()
+    session.store.move(10, "/src/main.py", "main", "4", 4)
+    drainPlatformCallbacks()
+    check mock.asmInFlight == 3
+    mock.settleAsm(%*{"success": false, "message": "no instructions recorded"})
+    drainPlatformCallbacks()
+    check loader.status[spLowLevelCode].val == plsInFlight
+    check vm.errorMessage.val == ""
+    check vm.listingPending.val
+    mock.settleAsm(asmAnswer(instr("ret", 1, "/src/main.py", 9)))   # helper's
+    drainPlatformCallbacks()
+    check vm.instructions.val.len == 0
+    mock.settleAsm(asmAnswer(instr("push", 1, "/src/main.py", 4)))  # the return's
+    drainPlatformCallbacks()
+    check loader.status[spLowLevelCode].val == plsApplied
+    check vm.instructions.val.len == 1 and vm.instructions.val[0].name == "push"
+
   test "a refusal is shown in the pane, not as an empty listing":
     let mock = newMockBackendService()
     let (session, loader) = newSession(mock)
@@ -212,7 +315,7 @@ suite "HSF-D3: the stop loader loads the low-level code while it is shown":
             errors[0].textContent.contains("no instructions recorded")
       dispose()
 
-  test "a generated listing painted at this stop is not replaced":
+  test "a generated listing is not replaced, at this stop or the next":
     let mock = newMockBackendService(autoRespond = true)
     let (session, _) = newSession(mock)
     let vm = session.lowLevelCodeVM
@@ -225,8 +328,15 @@ suite "HSF-D3: the stop loader loads the low-level code while it is shown":
     check mock.sent("ct/load-asm-function") == 0
     check vm.instructions.val.len == 1 and
           vm.instructions.val[0].name == "acir op"
-    # The next move shows the recording's code again.
+    # GCL-D28: the listing follows the stop (the host shows it again for the
+    # new line); the machine code does not replace it at the next move.
     session.store.move(20, "/src/main.nr", "main", "2", 6)
+    drainPlatformCallbacks()
+    check mock.sent("ct/load-asm-function") == 0
+    check vm.instructions.val.len == 1 and
+          vm.instructions.val[0].name == "acir op"
+    # View Disassembly clears the listing, and the machine code is asked for.
+    vm.clearInstructions()
     drainPlatformCallbacks()
     check mock.sent("ct/load-asm-function") == 1
 
@@ -307,7 +417,10 @@ suite "HSF-D3: the view groups the listing under its source lines":
       let rows = panel.allByClass("low-level-code-instruction")
       check rows.len == 2
       if rows.len == 2:
-        rows[1].fireEvent("click")
+        # The press is the pointer row `low-level.go-to-source-line`,
+        # performed by `pane_presses` on the row's own identity.
+        check pressLowLevel(vm, "low-level.go-to-source-line",
+                            pressReaderOf(rows[1]))
         let jump = mock.lastArgs("ct/source-line-jump")
         check not jump.isNil and jump["line"].getInt == 8
       dispose()

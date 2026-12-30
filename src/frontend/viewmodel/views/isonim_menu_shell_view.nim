@@ -9,6 +9,7 @@ import isonim/dsl/ui
 import isonim/core/[signals, computation]
 import isonim/dsl/components
 import isonim/testing/mock_dom
+import ./isonim_debug_shell_view
 
 # The generic procs expand the DSL at their caller.
 export signals, computation, components
@@ -36,6 +37,10 @@ type
     mnemonic*: string
       ## A folder's access key, one letter (`Alt+<letter>` opens it,
       ## CUA-Keymap.md §3.8), drawn underlined; "" for none.
+    checkable*: bool
+      ## A toggle item: drawn with a check before its label, `role` and
+      ## `aria-checked` set (View > Word Wrap).
+    checked*: bool
     children*: seq[MenuNodeRecord]
 
   MenuSearchResultRecord* = object
@@ -102,6 +107,11 @@ const
     ## this view emits it, `ui/debug.nim` mounts the toolbar into it, and
     ## `ui/menu.nim` asks whether it is still on screen before trusting the
     ## render gate.
+  MenuShellMountedHostIds* = [DebugControlsHostId, DebugShellId]
+    ## The shell's children that other modules mount into, in the shell's
+    ## order: the debugger toolbar's host, and `#debug`, which holds the
+    ## command palette's host (`ui/debug_toolbar.requestDebugShellRender`).
+    ## A rebuild keeps every one of them in the document (`renderMenuShellInto`).
   MenuShellSessionTabBarId* = "session-tab-bar"
   MenuRootId* = "menu-root"
   MenuMainId* = "menu-main"
@@ -257,7 +267,7 @@ proc renderMenuShell*[R, N](
             id = NavigationMenuId,
             tabindex = "0",
             onblur = proc() = callbacks.invokeNavBlur(),
-            onmousedown = proc() = callbacks.invokeNavMouseDown()):
+            onmousedown = proc() = callbacks.invokeNavMouseDown()):  # ir1-gate: focus (records the focused element)
           button(
               class = "ct-button-image-md-secondary ct-button-no-border",
               id = MenuRootId,
@@ -304,8 +314,21 @@ proc renderMenuShell*[R, N](
                         tdiv(
                             id = "menu-element-" & $node.path.len & " " & $node.path[^1],
                             class = menuItemClass(node),
-                            onmouseover = nodeMouseOverHandler(callbacks, node.path),
-                            onclick = nodeClickHandler(callbacks, node.path)):
+                            onmouseover = nodeMouseOverHandler(callbacks, node.path)):
+                          # No `onclick` here: the row container around this
+                          # item has it, and a click on the item bubbles to
+                          # the row. A handler on both activated the entry
+                          # twice per click, so a toggle (View > Notifications)
+                          # opened and closed again
+                          # (menu_item_click_runs_once_test.nim).
+                          if node.checkable:
+                            span(class = (if node.checked:
+                                            "ct-menu-item-check ct-menu-item-checked"
+                                          else: "ct-menu-item-check"),
+                                 role = "menuitemcheckbox",
+                                 `aria-checked` = (if node.checked: "true"
+                                                   else: "false")):
+                              text (if node.checked: "\u2713" else: "")
                           span(class = "ct-menu-item-label"):
                             text node.name
                           if node.shortcut.len > 0:
@@ -348,8 +371,21 @@ proc renderMenuShell*[R, N](
                         tdiv(
                             id = "menu-element-" & $node.path.len & " " & $node.path[^1],
                             class = menuItemClass(node),
-                            onmouseover = nodeMouseOverHandler(callbacks, node.path),
-                            onclick = nodeClickHandler(callbacks, node.path)):
+                            onmouseover = nodeMouseOverHandler(callbacks, node.path)):
+                          # No `onclick` here: the row container around this
+                          # item has it, and a click on the item bubbles to
+                          # the row. A handler on both activated the entry
+                          # twice per click, so a toggle (View > Notifications)
+                          # opened and closed again
+                          # (menu_item_click_runs_once_test.nim).
+                          if node.checkable:
+                            span(class = (if node.checked:
+                                            "ct-menu-item-check ct-menu-item-checked"
+                                          else: "ct-menu-item-check"),
+                                 role = "menuitemcheckbox",
+                                 `aria-checked` = (if node.checked: "true"
+                                                   else: "false")):
+                              text (if node.checked: "\u2713" else: "")
                           span(class = "ct-menu-item-label"):
                             text node.name
                           if node.shortcut.len > 0:
@@ -375,7 +411,7 @@ proc renderMenuShell*[R, N](
 
       tdiv(id = DebugControlsHostId):
         discard
-      tdiv(id = "debug", class = "ct-header"):
+      tdiv(id = DebugShellId, class = DebugShellClass):
         discard
 
       tdiv(id = MenuShellSessionTabBarId, class = "session-tab-bar"):
@@ -455,6 +491,19 @@ proc renderMenuShell*[R, N](
 # nothing the render would have set on it.  If it ever gains one, this swap is
 # the place that has to start reconciling it.
 #
+# THE SAME HOLDS FOR EVERY HOST ANOTHER MODULE MOUNTS INTO, not only the
+# toolbar's. `#debug` is the command palette's (`ui/debug_toolbar` renders
+# the palette's host into it, and the panel host mounts the palette there):
+# kept out of the preserved set, a rebuild took the palette's rows with it.
+# A press on a row whose `mousedown` closed the menu — the menu ViewModel
+# still open, so `ui/menu`'s outside-press listener closed it and redrew —
+# rebuilt the shell before the press reached the row, `mouseup` landed on
+# the re-mounted palette's row, and no `click` ran the command
+# (`word-wrap-toggles-for-the-session`). So the rule is a list,
+# `MenuShellMountedHostIds`, and a host added to the shell for something to
+# mount into belongs in it. `#debug` carries its `class` besides its `id`;
+# the render sets the same one, so keeping the old node loses nothing.
+#
 # The helpers below are generic over the renderer, so ONE implementation
 # serves both backends: the mock renderer is what lets the identity property
 # be asserted headlessly
@@ -465,6 +514,8 @@ proc renderMenuShell*[R, N](
 # previous render moved into it.
 
 proc menuShellFindChild[R, N](r: R; parent: N; id: string): N =
+  mixin firstElementChild, nextElementSibling, isNilNode, getAttribute,
+    removeChild, appendChild, insertBefore, clearChildren
   ## The host is a DIRECT child of the shell root, so this deliberately does
   ## not recurse: a nested element that happened to share the id must not be
   ## mistaken for it. Nil when there is none.
@@ -472,15 +523,19 @@ proc menuShellFindChild[R, N](r: R; parent: N; id: string): N =
   while not r.isNilNode(result) and r.getAttribute(result, "id") != id:
     result = r.nextElementSibling(result)
 
-proc menuShellClearExcept[R, N](r: R; container, keep: N) =
+proc menuShellClearExcept[R, N](r: R; container: N; keep: openArray[N]) =
+  mixin firstElementChild, nextElementSibling, isNilNode, getAttribute,
+    removeChild, appendChild, insertBefore, clearChildren
   var child = r.firstElementChild(container)
   while not r.isNilNode(child):
     let next = r.nextElementSibling(child)
-    if child != keep:
+    if child notin keep:
       r.removeChild(container, child)
     child = next
 
 proc menuShellMoveChildren[R, N](r: R; destination, source: N) =
+  mixin firstElementChild, nextElementSibling, isNilNode, getAttribute,
+    removeChild, appendChild, insertBefore, clearChildren
   ## The next sibling is read before the move: `appendChild` detaches the
   ## node from `source` first.
   var child = r.firstElementChild(source)
@@ -489,40 +544,52 @@ proc menuShellMoveChildren[R, N](r: R; destination, source: N) =
     r.appendChild(destination, child)
     child = next
 
-proc menuShellMoveChildrenAround[R, N](r: R; destination, source, anchor: N) =
-  ## Move `source`'s children into `destination` around `anchor`: those
-  ## before the new render's own (empty) host placeholder go before `anchor`,
-  ## those after it after, and the placeholder itself is dropped.
-  var seenPlaceholder = false
+proc menuShellMoveChildrenAround[R, N](r: R; destination, source: N;
+                                       kept: openArray[N]) =
+  mixin firstElementChild, nextElementSibling, isNilNode, getAttribute,
+    removeChild, appendChild, insertBefore, clearChildren
+  ## Move `source`'s children into `destination` around the `kept` hosts
+  ## (in the shell's order): each new child goes before the next kept host
+  ## still ahead of it, or after the last one; the new render's own (empty)
+  ## placeholder for a kept host is dropped.
+  var next = 0
   var child = r.firstElementChild(source)
   while not r.isNilNode(child):
-    let next = r.nextElementSibling(child)
-    if r.getAttribute(child, "id") == DebugControlsHostId:
-      seenPlaceholder = true
+    let following = r.nextElementSibling(child)
+    if next < kept.len and
+        r.getAttribute(child, "id") == r.getAttribute(kept[next], "id"):
       r.removeChild(source, child)
-    elif seenPlaceholder:
-      r.appendChild(destination, child)
+      inc next
+    elif next < kept.len:
+      r.insertBefore(destination, child, kept[next])
     else:
-      r.insertBefore(destination, child, anchor)
-    child = next
+      r.appendChild(destination, child)
+    child = following
 
 proc renderMenuShellInto*[R, N](
     r: R;
     container: N;
     model: MenuShellModel;
     callbacks: MenuShellCallbacks = MenuShellCallbacks()) =
-  ## Render the menu shell into `container`, keeping the debugger toolbar's
-  ## host (`DebugControlsHostId`) in the document if it is already there.
-  let preservedHost = menuShellFindChild(r, container, DebugControlsHostId)
-  let hasPreserved = not r.isNilNode(preservedHost)
-  if hasPreserved:
-    # THE HOST NEVER LEAVES THE DOCUMENT. Everything around it is removed and
-    # the new siblings are inserted before and after it, rather than the host
-    # being detached and put back — see the header for why a detach that is
-    # immediately undone is still enough to lose a press.
-    menuShellClearExcept(r, container, preservedHost)
+  ## Render the menu shell into `container`, keeping every host other modules
+  ## mount into (`MenuShellMountedHostIds`: the debugger toolbar's, and
+  ## `#debug` with the command palette's) in the document if it is already
+  ## there.
+  mixin firstElementChild, nextElementSibling, isNilNode, getAttribute,
+    removeChild, appendChild, insertBefore, clearChildren
+  var preserved: seq[N] = @[]
+  for id in MenuShellMountedHostIds:
+    let host = menuShellFindChild(r, container, id)
+    if not r.isNilNode(host):
+      preserved.add host
+  if preserved.len > 0:
+    # THE HOSTS NEVER LEAVE THE DOCUMENT. Everything around them is removed
+    # and the new siblings are inserted before, between and after them,
+    # rather than a host being detached and put back — see the header for
+    # why a detach that is immediately undone is still enough to lose a press.
+    menuShellClearExcept(r, container, preserved)
     let shell = renderMenuShell[R, N](r, model, callbacks)
-    menuShellMoveChildrenAround(r, container, shell, preservedHost)
+    menuShellMoveChildrenAround(r, container, shell, preserved)
   else:
     r.clearChildren(container)
     let shell = renderMenuShell[R, N](r, model, callbacks)

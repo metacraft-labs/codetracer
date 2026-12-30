@@ -285,7 +285,8 @@ fn dap_next(handler: &mut Handler) -> StepId {
 /// production request path keeps them in sync. Walking from the entry
 /// exercises exactly what the GUI does — run to entry, then F10.
 fn step_over_trail(reader: Arc<dyn TraceReader>, presses: usize) -> Vec<StepId> {
-    let mut handler = Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
+    let mut handler =
+        Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
     handler.step_id = StepId(0);
     (0..presses).map(|_| dap_next(&mut handler)).collect()
 }

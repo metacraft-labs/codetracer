@@ -32,6 +32,7 @@
 ## `real_terminal/test_real_keymap_selector.nim`.
 
 import std/[os, sequtils, strutils, tempfiles, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 import ../app/edit_binding
@@ -321,7 +322,6 @@ suite "PLAT-43: DIFF-12 — a selected model is the model, not a fourth keymap":
     checkpoint("tasks whose Vim keys edit differently under Kakoune: " & $differing)
     ck differing > 0
 
-suite "PLAT-43 — assertion tally":
-  test "CHECKS":
-    echo "CHECKS: ", CHECKS
-    check CHECKS > 0
+whenEveryTestRan "CHECKS":
+  echo "CHECKS: ", CHECKS
+  check CHECKS > 0

@@ -74,6 +74,8 @@ import ./editor/change_set
 import ./editor/document_version
 import ./editor/reconcile
 import ./editor/transaction
+import ./editor/folding
+import ./editor/brackets
 import ./viewmodels/horizontal_scroll
 
 import ./keymap/editing_keymap
@@ -85,15 +87,18 @@ import ./keymap/vim_keymap
 import ./keymap/kakoune_keymap
 import ./keymap/keymap_selection
 from ./keymap/vim_import import VimImport, ImportReportEntry, ImportReason,
-  importVimConfig, coverageFraction, describeReport
+  importVimConfig, coverageFraction, describeReport, ignoredOptionLines,
+  ignoredOptions, appliedOptions
 
 export editor_state, selection, wrap, horizontal_scroll
 export editing_keymap, base_rows, base_keymaps, cua_keymap, emacs_keymap,
   vim_keymap, kakoune_keymap
 export keymap_selection
 export document_version, reconcile
+export folding, brackets
 export VimImport, ImportReportEntry, ImportReason, importVimConfig,
-  coverageFraction, describeReport
+  coverageFraction, describeReport, ignoredOptionLines, ignoredOptions,
+  appliedOptions
 
 # `Annotation` IS WITHHELD, and the reason is a name collision rather than a
 # boundary. `operations` re-exports `editor/transaction`, whose `Annotation` is
@@ -209,6 +214,15 @@ type
       ## kind of thing.
     resolution*: EditingResolutionKind
     timedOut*: bool
+    productOperation*: string
+      ## The key resolved, through the document's own keymap, to an operation
+      ## of the PRODUCT rather than of the editing vocabulary: a namespaced
+      ## name from `operation_catalogue` (`editor.scroll-line-up` on Ctrl+Up,
+      ## `editor.toggle-breakpoint` on F9, `find.open` on Ctrl+F), with its
+      ## argument when it has one (`layout.focus-pane(editor)`). The document
+      ## does not perform it: `outcome` is `eoIgnored`, the state is
+      ## untouched, and the caller runs it the way it runs a router's answer.
+      ## Empty for every other key.
 
 const
   DefaultViewportRows* = 20
@@ -255,10 +269,14 @@ func searchCaseSensitiveFor*(model: BaseKeymap): bool =
 
 proc installBaseDefaults(d: var EditingDocument) =
   ## What a document takes from its base when it opens under one (or is
-  ## re-keyed to one): the search's Match Case default, and the base's
+  ## re-keyed to one): the search's Match Case default, the motion
+  ## conventions (`EditorState.monacoMotions`), and the base's
   ## macro rows' bodies (`KeymapDefinition.macros`), which the rows replay
   ## from `EditorState.macros` as PLAT-36's imported macros are replayed.
   d.state.search.options.caseSensitive = searchCaseSensitiveFor(d.model)
+  # The CUA base is the desktop editor's keymap, so its collapsing moves
+  # follow the desktop editor's conventions too (`EditorState.monacoMotions`).
+  d.state.monacoMotions = d.model == bkCua
   for m in keymapOf(d.model).macros:
     d.state.macros[m.id] = m.steps
 
@@ -310,24 +328,30 @@ proc initEditingDocument*(path, text: string;
   result.state.mode = initialModeFor(model)
   result.installBaseDefaults()
 
-const ViewColumnPolicy* = ColumnPolicy(tabSize: 1, ambiguous: awNarrow)
+const ViewColumnPolicy* = DefaultColumnPolicy
   ## THE COLUMNS OF THE HORIZONTAL VIEW (Horizontal-Overflow.md §4): the
-  ## columns the native front-ends DRAW a line in. A tab is ONE column —
-  ## neither the terminal's grid (`styled_row.cellWidthOf`) nor GPUI's rows
-  ## (`leaves.dropColumns`, by rune) expand it — and a wide glyph two. The
-  ## editing settings' `policy` (tabs to the next multiple of 4) decides goal
-  ## columns; measuring the view with it would make a tabbed line's bar
-  ## promise columns the pane never draws, and put the caret-follow's caret
-  ## where the caret is not.
+  ## columns every front end DRAWS a line in, which are the columns the
+  ## editing core measures by — a tab to the next tab stop, a wide glyph two.
+  ## They used to differ: the terminal and GPUI drew a tab as one column
+  ## while motions, wrap rows and selection cells counted four, so on a
+  ## tab-indented line the caret jumped sideways on Down and a selection was
+  ## painted over the wrong characters (codetracer-pm issue 2026-12-01,
+  ## Editor-Configuration-Options.md G1). Renderers now draw
+  ## `wrap.expandTabs` of a line, so the two are one policy.
 
-func lineViewWidth*(line: string): int =
-  ## A line's width in view columns (`ViewColumnPolicy`): `selection.columnAt`
-  ## at its end. A line of printable ASCII is its length, without segmenting
-  ## it.
+func lineViewWidth*(line: string; policy = ViewColumnPolicy): int =
+  ## A line's width in view columns at `policy`: `selection.columnAt` at its
+  ## end. A line of printable ASCII is its length, without segmenting it.
   for c in line:
     if ord(c) >= 0x80 or ord(c) < 0x20:
-      return columnAt(line, line.len, ViewColumnPolicy)
+      return columnAt(line, line.len, policy)
   line.len
+
+func viewPolicy*(d: EditingDocument): ColumnPolicy =
+  ## The columns `d` is measured and DRAWN in: its own column policy, which
+  ## `editor_settings.configureDocument` sets from the tab size (detected or
+  ## configured). Every view column this module answers is at it.
+  if d.settings.policy.tabSize > 0: d.settings.policy else: ViewColumnPolicy
 
 proc recountWidest(w: var LineWidths) =
   w.widest = 0
@@ -339,14 +363,15 @@ proc recountWidest(w: var LineWidths) =
     elif x == w.widest:
       inc w.atWidest
 
-proc measureLines(text: string; first, count: int): seq[int] =
+proc measureLines(text: string; first, count: int;
+                  policy = ViewColumnPolicy): seq[int] =
   ## The widths of `count` lines of `text` from the line starting at byte
   ## `first`.
   var at = first
   for i in 0 ..< count:
     var stop = text.find('\n', at)
     if stop < 0: stop = text.len
-    result.add lineViewWidth(text[at ..< stop])
+    result.add lineViewWidth(text[at ..< stop], policy)
     at = stop + 1
 
 proc measureAll(d: var EditingDocument) =
@@ -354,7 +379,7 @@ proc measureAll(d: var EditingDocument) =
   var lines = 1
   for c in text:
     if c == '\n': inc lines
-  d.widths = LineWidths(widths: measureLines(text, 0, lines),
+  d.widths = LineWidths(widths: measureLines(text, 0, lines, d.viewPolicy),
                         valid: true, version: d.timeline.version,
                         docLen: text.len)
   d.widths.recountWidest()
@@ -379,7 +404,8 @@ proc remeasure(d: var EditingDocument; before, after: string; cs: ChangeSet) =
   var newLast = firstLine
   for i in aFrom ..< ranges[^1].toB:
     if after[i] == '\n': inc newLast
-  let fresh = measureLines(after, lineStart, newLast - firstLine + 1)
+  let fresh = measureLines(after, lineStart, newLast - firstLine + 1,
+                           d.viewPolicy)
   var w = d.widths
   if oldLast >= w.widths.len:
     d.widths.valid = false
@@ -407,16 +433,24 @@ proc drainJournal*(d: var EditingDocument) =
   ##
   ## Each change set also re-measures the lines it touched (`widths`), once
   ## they have been measured at all.
-  for cs in d.state.journal:
-    let before = d.timeline.text
-    discard d.timeline.applyChanges(cs)
+  let last = d.state.journal.len - 1
+  for i, cs in d.state.journal:
     if d.widths.valid:
+      let before = d.timeline.text
+      if i == last: discard d.timeline.applyChanges(cs, d.state.docText)
+      else: discard d.timeline.applyChanges(cs)
       d.remeasure(before, d.timeline.text, cs)
+    elif i == last:
+      # The last change set's result is the model's document: the timeline
+      # shares it rather than building it again.
+      discard d.timeline.applyChanges(cs, d.state.docText)
+    else:
+      discard d.timeline.applyChanges(cs)
   d.state.journal.setLen(0)
   d.timeline.keepRecent(TimelineDepth)
   if d.widths.valid:
     d.widths.version = d.timeline.version
-    d.widths.docLen = d.state.doc.len
+    d.widths.docLen = d.state.docText.textLen
 
 func version*(d: EditingDocument): DocumentVersion =
   ## The version an asynchronous producer names when it is handed this
@@ -459,6 +493,13 @@ type
       ## Every mapping line — the partition law's denominator.
     report*: seq[ImportReportEntry]
       ## Every line that could not be translated, with its reason.
+    ignoredOptions*: seq[ImportReportEntry]
+      ## Every `set` line naming an option the import recognises and nothing
+      ## applies (`vim_import.ignoredOptions`): counted as ignored, never as
+      ## handled.
+    settingItems*: seq[tuple[word, value: string]]
+      ## The applied options as `:set` items, for the front end to run on
+      ## its editor settings (`editor_settings.applySetWord`).
 
 proc sourceVimConfig*(source, text: string): SourcedConfig =
   ## Import `text` (a `.vimrc` / `init.vim`) ON TOP OF the shipped Vim
@@ -471,7 +512,9 @@ proc sourceVimConfig*(source, text: string): SourcedConfig =
   SourcedConfig(
     imported: ImportedKeymap(source: source, keymap: imp.keymap,
                              macros: imp.macros),
-    translated: translated, mappings: mappings, report: imp.report)
+    translated: translated, mappings: mappings, report: imp.report,
+    ignoredOptions: ignoredOptions(imp),
+    settingItems: appliedOptions(imp))
 
 func sourcedSummary*(c: SourcedConfig): string =
   ## One status line: §6.3's *"a count, not a list"* — N of M — and, when
@@ -485,6 +528,71 @@ func sourcedSummary*(c: SourcedConfig): string =
     let first = c.report[0]
     result.add "; " & $c.report.len & " not translated, first at line " &
                $first.line & ": " & $first.reason
+  if c.settingItems.len > 0:
+    result.add "; " & $c.settingItems.len & " option setting(s) applied"
+  if c.ignoredOptions.len > 0:
+    result.add "; " & $c.ignoredOptions.len & " option setting(s) ignored " &
+               "(no CodeTracer setting for them yet), first at line " &
+               $c.ignoredOptions[0].line
+
+func keySettings(d: EditingDocument): WrapSettings =
+  ## The settings a KEY runs at: the document's, with Up and Down moving by
+  ## display row while it wraps under a base that moves by what is drawn
+  ## (CUA, Emacs — `WrapSettings.displayVertical`). Under Vim and Kakoune `j`
+  ## and `k` stay logical; their `gj` / `gk` are the display motions.
+  result = d.settings
+  result.displayVertical = result.wrapColumn > 0 and not isModal(d.model)
+
+proc prepareDerivation*(d: EditingDocument) =
+  ## Derive the document now — its line index and its view's wrap cache —
+  ## as the first key would, so that key finds the core's memo warm and
+  ## costs its edit instead of the whole document. A host calls it right
+  ## after opening a file, or when the input is idle; nothing else changes.
+  ## Cheap to repeat: a document already derived at these settings is a
+  ## memo hit.
+  discard initOpEnv(d.state.docText, d.keySettings, d.viewportRows)
+
+proc releaseDocument*(d: EditingDocument) =
+  ## The document is closed: the core forgets what it derived from it
+  ## (`operations.forgetDerivations`), which it otherwise keeps for a
+  ## possible switch back. The document itself is untouched.
+  forgetDerivations(d.state.docText)
+
+proc derivationsHeld*(d: EditingDocument): bool =
+  ## Whether the core still keeps something derived from `d`'s document:
+  ## what `releaseDocument` lets go of.
+  memoHolds(d.state.docText)
+
+var prepareSteps* = 0
+  ## How many `prepareDerivationStep` calls ran: a host's slices.
+
+proc prepareDerivationStep*(d: EditingDocument; budgetBytes: int): bool =
+  ## `prepareDerivation` in slices, for a host that prepares in idle time
+  ## under a deadline: each call reads about `budgetBytes` of the text
+  ## (`operations.prepareStepBytes` says how much it did) and returns
+  ## whether the document is prepared. The line index is built first, then
+  ## the view's line lengths; a wrapping view's wrap cache is built whole by
+  ## the last call.
+  ##
+  ## The progress belongs to the document's text: a key typed between two
+  ## slices finishes the line index from where they stopped (correct; the
+  ## rest of the work is paid by that key), and its edit carries the index
+  ## on, so the next call returns true at once. Text replaced wholesale is a
+  ## new document, prepared from the start. Repeating a call that returned
+  ## true is a memo hit.
+  inc prepareSteps
+  prepareDerivedStep(d.state.docText, d.keySettings, budgetBytes)
+
+func docChangedFrom(st: EditorState; before: SharedText): bool =
+  ## Whether the document is no longer the one `before` names. A handle is
+  ## never written, so the same handle is the same document and the check
+  ## is a pointer comparison. Only when an operation installed a new handle
+  ## are the bytes compared. Holding the text itself here cost every key a
+  ## copy and a comparison of the whole document: about 15 ms a key at
+  ## 1,000,000 lines, motions included.
+  let now = st.docText
+  if now == before: false
+  else: now.textLen != before.textLen or now.text != before.text
 
 proc applyKey*(d: var EditingDocument; scope: EditingScope; key: string;
                nowMs: int64): KeyApplication =
@@ -510,14 +618,27 @@ proc applyKey*(d: var EditingDocument; scope: EditingScope; key: string;
   if key.len == 0:
     return KeyApplication(outcome: eoIgnored, operations: @[],
                           resolution: erNothing, timedOut: false)
-  let docBefore = d.state.doc
-  let step =
-    if d.imported.isNil:
-      editing_keymap.applyKey(d.state, keymapOf(d.model).keymap, scope,
-                              key, d.settings, nowMs, d.viewportRows)
-    else:
-      editing_keymap.applyKey(d.state, d.imported.keymap, scope,
-                              key, d.settings, nowMs, d.viewportRows)
+  let docBefore = d.state.docText
+  let km = if d.imported.isNil: keymapOf(d.model).keymap
+           else: d.imported.keymap
+  # A base's editor table carries the PRODUCT's editor rows too (Ctrl+Up
+  # scrolls the pane, F9 toggles a breakpoint, Ctrl+F opens find). Those
+  # name catalogued operations the vocabulary does not have; executing one
+  # here raised `OperationError` out of the key handler of every front end
+  # that sends a key straight to the document. They are handed back.
+  let res = resolveKey(d.state, km, scope, key, nowMs)
+  if res.kind == erOperation and '.' in res.operation:
+    d.state.pending = res.pending
+    let full = if res.argument.len > 0:
+                 res.operation & "(" & res.argument & ")"
+               else: res.operation
+    return KeyApplication(outcome: eoIgnored, operations: @[],
+                          resolution: erNothing, timedOut: res.timedOut,
+                          productOperation: full)
+  let (next, ops) = applyResolution(d.state, res, d.keySettings, nowMs,
+                                    d.viewportRows)
+  let step = KeyStep(state: next, operations: ops, kind: res.kind,
+                     timedOut: res.timedOut)
   d.state = step.state
   d.drainJournal()
   let outcome =
@@ -525,7 +646,7 @@ proc applyKey*(d: var EditingDocument; scope: EditingScope; key: string;
     of erNothing: eoIgnored
     of erPending: eoMoved
     of erOperation, erCharacter:
-      if d.state.doc != docBefore: eoChanged else: eoMoved
+      if d.state.docChangedFrom(docBefore): eoChanged else: eoMoved
   KeyApplication(outcome: outcome, operations: step.operations,
                  resolution: step.kind, timedOut: step.timedOut)
 
@@ -568,8 +689,8 @@ proc applyResolved*(d: var EditingDocument; res: EditingResolution;
   ## empty; everything else is `applyKey`'s reading of the answer.
   var local = res
   local.pending = PendingChords()
-  let docBefore = d.state.doc
-  let (next, ops) = applyResolution(d.state, local, d.settings, nowMs,
+  let docBefore = d.state.docText
+  let (next, ops) = applyResolution(d.state, local, d.keySettings, nowMs,
                                     d.viewportRows)
   d.state = next
   d.drainJournal()
@@ -578,26 +699,57 @@ proc applyResolved*(d: var EditingDocument; res: EditingResolution;
     of erNothing: eoIgnored
     of erPending: eoMoved
     of erOperation, erCharacter:
-      if d.state.doc != docBefore: eoChanged else: eoMoved
+      if d.state.docChangedFrom(docBefore): eoChanged else: eoMoved
   KeyApplication(outcome: outcome, operations: ops, resolution: res.kind,
                  timedOut: res.timedOut)
 
-func followedViewportTop*(top, caretLine, rows: int): int =
+func followedViewportTop*(top, caretLine, rows: int; margin = 0): int =
   ## The first visible line after the minimal scroll that brings `caretLine`
   ## into a `rows`-high window starting at `top` — ONE rule for every
   ## front-end (the terminal's `edit_binding.followCaret` and GPUI's edit arm
   ## both call it). MINIMAL: the caret entering from the bottom moves the
   ## window by one line, not to the middle, because a jump on every keystroke
   ## near an edge is what makes an editor feel broken. 1-based lines.
+  ##
+  ## `margin` is the scroll margin (Vim's `scrolloff`, VS Code's
+  ## `cursorSurroundingLines`, Emacs's `scroll-margin`): how many lines the
+  ## window keeps between the caret and its top and bottom edges. It is
+  ## capped at `(rows - 1) div 2` — Vim's rule, the largest margin a window
+  ## can keep on both sides at once — and at the document's first line the
+  ## window cannot scroll further up, so the caret may sit inside the top
+  ## margin there. `0` is the minimal follow above.
   result = top
   if rows <= 0 or caretLine <= 0:
     return
-  if caretLine < result:
-    result = caretLine
-  elif caretLine > result + rows - 1:
-    result = caretLine - rows + 1
+  let m = max(0, min(margin, (rows - 1) div 2))
+  if caretLine < result + m:
+    result = caretLine - m
+  elif caretLine > result + rows - 1 - m:
+    result = caretLine - rows + 1 + m
   if result < 1:
     result = 1
+
+const PageOperations* = ["move-page-up", "move-page-down", "extend-page-up",
+                          "extend-page-down", "select-page-up",
+                          "select-page-down"]
+  ## The page motions' generated forms: the operations after which a
+  ## front-end scrolls its view by the caret's move (`pagedViewportTop`).
+
+func pagedViewportTop*(top, caretBefore, caretAfter, rows,
+                       lineCount: int): int =
+  ## The first visible line after a PAGE move took the caret from line
+  ## `caretBefore` to `caretAfter` in a `rows`-high window starting at `top`:
+  ## the view scrolls by the lines the caret moved, so the caret keeps its row
+  ## on the screen, as a desktop editor's PageUp / PageDown scroll the page
+  ## under the caret. Clamped so the window neither starts above the first
+  ## line nor leaves rows empty below the last one; near either end of the
+  ## document the caret moves inside a view that cannot scroll further.
+  ## 1-based lines. A front-end still applies `followedViewportTop` after it,
+  ## for a caret that was off-screen before the move.
+  if rows <= 0:
+    return top
+  let last = max(1, lineCount - rows + 1)
+  clamp(top + caretAfter - caretBefore, 1, max(last, 1))
 
 func editScopeOf*(d: EditingDocument): EditingScope =
   ## **THE SCOPE A FRONT-END'S EDITOR PANE RESOLVES KEYS IN**, for a focused
@@ -625,11 +777,11 @@ proc applyNamed*(d: var EditingDocument; name: string; args: OpArgs;
   ## collaboration and scripting layers cannot reach either"*. An unknown name
   ## RAISES, which is `applyOperation`'s published contract and is not
   ## softened here.
-  let docBefore = d.state.doc
+  let docBefore = d.state.docText
   let r = applyOperation(d.state, name, args, d.settings, d.viewportRows, nowMs)
   d.state = r.state
   d.drainJournal()
-  if d.state.doc != docBefore: eoChanged
+  if d.state.docChangedFrom(docBefore): eoChanged
   elif r.outcome == ooRefused: eoIgnored
   else: eoMoved
 
@@ -642,8 +794,12 @@ proc applyNamed*(d: var EditingDocument; name: string; args: OpArgs;
 # against.
 # ---------------------------------------------------------------------------
 
-func text*(d: EditingDocument): string =
-  d.state.doc
+when defined(js):
+  template text*(d: EditingDocument): string = d.state.doc
+    ## The document (`EditorState.doc`): read in place, copied when bound.
+else:
+  func text*(d: EditingDocument): string =
+    d.state.doc
 
 func lines*(d: EditingDocument): seq[string] =
   ## **THE BUFFER'S LINES — every position the caret can be on, including the
@@ -685,9 +841,13 @@ func lines*(d: EditingDocument): seq[string] =
   ## moved instead is which ENTRY POINT asks which question.
   wrap.documentLines(d.state.doc)
 
-func lineCount*(d: EditingDocument): int =
-  ## Buffer rows — the same number `lines.len` is, taken without building them.
-  toTextStore(d.state.doc).lineCount
+proc lineCount*(d: EditingDocument): int =
+  ## Buffer rows — the same number `lines.len` is, taken without building
+  ## them: from the core's derived line index when it is of this document
+  ## (O(1)), and otherwise by counting the newlines (PLAT-94: it built a
+  ## rope of the whole document on every call).
+  if derivedLineCount(d.state.docText, result): return
+  d.state.doc.count('\n') + 1
 
 # **THE "NUMBER A USER COUNTS" RULE IS NOT A FUNCTION HERE, AND THAT IS A
 # DECISION RATHER THAN AN OMISSION.** `editorSurfaceForProject` carried a
@@ -720,8 +880,34 @@ func caretPosOf*(doc: string; head: int): TextPos =
       lineStart = i + 1
   TextPos(line: line, column: off - lineStart)
 
+proc posOfOffset*(d: EditingDocument; offset: int): TextPos =
+  ## The line and byte column of a byte offset: O(log n) from the core's
+  ## derived line index when it is of this document, a scan otherwise.
+  let o = clamp(offset, 0, d.state.docText.textLen)
+  if derivedPosOf(d.state.docText, o, result): return
+  caretPosOf(d.state.doc, o)
+
+proc lineStartOffset*(d: EditingDocument; line: int): int =
+  ## The byte offset where 0-based `line` starts (clamped to the document):
+  ## O(log n) from the derived line index when it is of this document.
+  if derivedLineStart(d.state.docText, max(0, line), result): return
+  var l = 0
+  result = 0
+  let doc = d.state.doc
+  while l < line:
+    let i = doc.find('\n', result)
+    if i < 0: return doc.len
+    result = i + 1
+    inc l
+
 proc caretPos(d: EditingDocument): TextPos =
-  caretPosOf(d.state.doc, d.state.primaryHead)
+  ## Every front end reads the caret's line and column several times a
+  ## frame. Scanning the document from its start for each read cost 20 ms a
+  ## frame at 100,000 lines; the core's derived line index answers in
+  ## O(log n) whenever it is of this document.
+  let head = clamp(d.state.primaryHead, 0, d.state.docText.textLen)
+  if derivedPosOf(d.state.docText, head, result): return
+  caretPosOf(d.state.doc, head)
 
 proc caretLine*(d: EditingDocument): int =
   ## **1-BASED**, because the gutter, the pane and every message a user reads
@@ -734,11 +920,16 @@ proc caretLineText(d: EditingDocument): tuple[text: string; byteCol: int] =
   ## its end the next newline — rather than every line of the document; and
   ## the caret's byte offset in it.
   let pos = d.caretPos
-  let head = clamp(d.state.primaryHead, 0, d.state.doc.len)
+  let n = d.state.docText.textLen
+  let head = clamp(d.state.primaryHead, 0, n)
   let lineStart = head - pos.column
-  var lineEnd = d.state.doc.find('\n', lineStart)
-  if lineEnd < 0: lineEnd = d.state.doc.len
-  (d.state.doc[lineStart ..< lineEnd], pos.column)
+  # The line's end from the line index (the next line's start, less its
+  # newline), and its bytes from whichever form the document is held in:
+  # reading the caret's line must not build the flat text (PLAT-94).
+  let lineEnd = if pos.line + 1 < d.lineCount:
+                  d.lineStartOffset(pos.line + 1) - 1
+                else: n
+  (d.state.docText.sliceText(lineStart, lineEnd), pos.column)
 
 proc caretColumn*(d: EditingDocument): int =
   ## **0-based GRAPHEME-CLUSTER column within the caret's line.**
@@ -766,30 +957,35 @@ proc caretViewColumn*(d: EditingDocument): int =
   ## The caret's 0-based column in the horizontal view (`ViewColumnPolicy`):
   ## the column the view follows and the bar's mark.
   let (text, byteCol) = d.caretLineText
-  columnAt(text, byteCol, ViewColumnPolicy)
+  columnAt(text, byteCol, d.viewPolicy)
 
 proc contentCols*(d: var EditingDocument): int =
   ## Horizontal-Overflow.md §4.1: the editor's content width — its widest
   ## line in view columns, exact, from the per-line widths `drainJournal`
   ## maintains (measured once, the first time it is asked).
   if not d.widths.valid or d.widths.version != d.timeline.version or
-     d.widths.docLen != d.state.doc.len:
+     d.widths.docLen != d.state.docText.textLen:
     d.measureAll()
   d.widths.widest
 
 proc followView*(d: var EditingDocument; v: var HorizontalView;
-                 f: var CaretFollow; viewportCols: int): bool =
+                 f: var CaretFollow; viewportCols: int;
+                 minContentCols = 0): bool =
   ## THE EDITOR'S HORIZONTAL VIEW before a frame, one rule for every
   ## front-end: the content width and the view's width brought up to date,
   ## then §4.5's caret-follow when the caret moved since it was last
   ## followed (`horizontal_scroll.followCaret`). Answers whether the view
   ## moved.
+  ##
+  ## `minContentCols`: floor for content width; callers that know the content
+  ## extends beyond the document (e.g. inline annotations, #879) pass the
+  ## true minimum so the scrollbar covers the full range.
   let before = v.leftCol
-  v.setContent(d.contentCols)
+  v.setContent(max(d.contentCols, minContentCols))
   v.setViewport(viewportCols)
   let (text, byteCol) = d.caretLineText
-  discard v.followCaret(f, d.caretLine, columnAt(text, byteCol, ViewColumnPolicy),
-                        lineViewWidth(text))
+  discard v.followCaret(f, d.caretLine, columnAt(text, byteCol, d.viewPolicy),
+                        lineViewWidth(text, d.viewPolicy))
   v.leftCol != before
 
 proc caretFollowOf*(d: EditingDocument): CaretFollow =
@@ -799,7 +995,7 @@ proc caretFollowOf*(d: EditingDocument): CaretFollow =
   ## next frame's caret-follow does not move the view off it again.
   let (text, byteCol) = d.caretLineText
   CaretFollow(line: d.caretLine,
-              column: columnAt(text, byteCol, ViewColumnPolicy), armed: true)
+              column: columnAt(text, byteCol, d.viewPolicy), armed: true)
 
 func offsetAt*(d: EditingDocument; line, column: int): int =
   ## The byte offset of the 0-based (line, cluster column), clamped into the
@@ -826,6 +1022,29 @@ proc moveCaretTo*(d: var EditingDocument; line, column: int) =
   ## normalisation invariant `FUZZ-3` asserts holds by construction.
   d.state.selection = caretSelection(d.offsetAt(line, column))
 
+func offsetAtView*(d: EditingDocument; line, viewColumn: int): int =
+  ## The byte offset of the 0-based (line, view column), the terminal's and
+  ## GPUI's hit test, clamped into the document. A column past the end of the
+  ## line is the end of the line; tabs and wide glyphs are counted as painted.
+  let ls = d.lines
+  if ls.len == 0:
+    return 0
+  let l = clamp(line, 0, ls.len - 1)
+  toTextStore(d.state.doc).offsetOf(TextPos(
+    line: l, column: offsetAtColumn(ls[l], viewColumn, d.viewPolicy)))
+
+func secondaryCarets*(d: EditingDocument): seq[tuple[line, column: int]] =
+  ## The cursors other than the primary, as 1-based lines and view columns: an
+  ## added cursor is painted where it is (Alt+click, Editor-Pane.md MC.4).
+  let text = d.text
+  let ls = d.lines
+  for i, r in d.state.selection.ranges:
+    if i == d.state.selection.primaryIndex:
+      continue
+    let p = caretPosOf(text, r.head)
+    if p.line < ls.len:
+      result.add (p.line + 1, columnAt(ls[p.line], p.column, d.viewPolicy) + 1)
+
 proc extendSelectionTo*(d: var EditingDocument; line, column: int) =
   ## Keep the main selection's anchor and move its head to the 0-based
   ## (line, cluster column) — a pointer DRAG over the text, every
@@ -839,7 +1058,7 @@ proc selectSpan*(d: var EditingDocument; anchor, head: int) =
   ## non-key writer, for a find match and a pointer drag. Through
   ## `selection.singleSelection`, so the selection is normalised by
   ## construction, as `moveCaretTo`'s is.
-  let n = d.state.doc.len
+  let n = d.state.docText.textLen
   d.state.selection = singleSelection(clamp(anchor, 0, n), clamp(head, 0, n))
 
 type
@@ -848,7 +1067,7 @@ type
     ## display columns `[from, to)`.
 
 proc spanCellsIn(text: string; ls: openArray[string]; a, b: int;
-                 into: var SelectionCells) =
+                 into: var SelectionCells; policy = ViewColumnPolicy) =
   ## The bytes `[a, b)` of `text` as painted cells, per line — one rule for
   ## a selection and a find match (PLAT-70 Part C), so the two cannot be
   ## drawn over different columns.
@@ -856,9 +1075,10 @@ proc spanCellsIn(text: string; ls: openArray[string]; a, b: int;
   let pb = caretPosOf(text, b)
   for line in pa.line .. min(pb.line, ls.len - 1):
     let lineText = ls[line]
-    let fromCol = if line == pa.line: columnAt(lineText, pa.column) else: 0
-    let toCol = if line == pb.line: columnAt(lineText, pb.column)
-                else: columnAt(lineText, lineText.len) + 1
+    let fromCol = if line == pa.line: columnAt(lineText, pa.column, policy)
+                  else: 0
+    let toCol = if line == pb.line: columnAt(lineText, pb.column, policy)
+                else: columnAt(lineText, lineText.len, policy) + 1
     if toCol > fromCol:
       into.add (line + 1, fromCol + 1, toCol + 1)
 
@@ -869,11 +1089,17 @@ proc selectionCells*(d: EditingDocument): SelectionCells =
   ## range that continues past a line's end covers one cell for the line
   ## break, as Monaco's selection does.
   result = @[]
+  var any = false
+  for r in d.state.selection.ranges:
+    if not r.isEmpty: any = true
+  if not any: return
+    # Nothing selected: no cells, and no split of the whole document into
+    # lines, which every front end paid for on every frame.
   let text = d.text
   let ls = d.lines
   for r in d.state.selection.ranges:
     if r.isEmpty: continue
-    spanCellsIn(text, ls, r.rangeFrom, r.rangeTo, result)
+    spanCellsIn(text, ls, r.rangeFrom, r.rangeTo, result, d.viewPolicy)
 
 proc selectedLines*(d: EditingDocument): tuple[first, last: int] =
   ## The 1-based lines the selection covers (every range's), or the caret's

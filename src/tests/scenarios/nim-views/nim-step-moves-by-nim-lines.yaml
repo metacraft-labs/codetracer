@@ -1,0 +1,24 @@
+scenario: 1
+name: nim-views/nim-step-moves-by-nim-lines
+pack: codetracer
+summary: >-
+  On an MCR recording of the Nim sudoku solver, the Nim source view steps by
+  Nim lines: from line 60 (the board literal spanning lines 60-70) Next stops
+  at line 72, the next statement, in main.nim. (Reverse Next back to 60 is
+  not here: MCR's stage0 replay answers reverse execution with E0C, codetracer-pm
+  milestones/MCR-Debug-Server.status.org, Linux row; on rr it is
+  nim-views/reverse-next-returns-to-the-nim-line.yaml.)
+
+stage:
+  - use: record-program
+    with: { program: nim_sudoku_solver/main.nim, backend: mcr }
+  - use: open-recording
+
+steps:
+  - wait: { until: replay-idle, timeout: 300s }
+  - wait: { until: { at: 'editor[file="main.nim"]', current-line: 60 }, timeout: 120s }
+  - click: 'toolbar/toolbar-button[label="next-image"]'
+    settle: false
+  - wait: { until: { at: 'editor[file="main.nim"]', current-line: 72 }, timeout: 60s }
+  - wait: { until: replay-idle, timeout: 60s }
+  - expect: { at: status-line, location: { matches: "main.nim:72#" } }

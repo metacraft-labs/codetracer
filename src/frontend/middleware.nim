@@ -1,10 +1,11 @@
 import
   std/[jsffi, jsconsole],
-  ../common/[ct_event, ct_logging],
+  ../common/[ct_event, ct_logging, flow_wire],
   lib/[jslib, logging],
   types,
   communication, dap,
   event_helpers
+from errors import NotImplementedError
 from isonim/core/batch as isoBatch import batch
 
 # The status bar is the renderer's. The VS Code extension host's middleware
@@ -109,7 +110,10 @@ when not defined(ctInExtension):
       traceFolder: session.trace.outputFolder,
       rawDiffIndex: session.startOptions.rawDiffIndex,
       ctRRWorkerExe: rrWorkerPath,
-      restoreLocation: restoreLocation
+      restoreLocation: restoreLocation,
+      # A recording's sources are read from its own copies only, unless the
+      # record command registered it here (`Trace.ownRecording`).
+      hostSourceReads: session.trace.ownRecording == true
     })
 
   proc newOperationHandler*(viewsApi: MediatorWithSubscribers, operation: NewOperation) =
@@ -138,6 +142,29 @@ when not defined(ctInExtension):
 when not defined(ctInExtension):
   var requestFailureNoticesInstalled = false
     ## Whether the one `onCtRequestFailed` observer below is installed.
+
+proc testStopDelayMs(): int =
+  ## TEST-ONLY: how long to hold a replay's `ct/complete-move` before the
+  ## window takes it — `CODETRACER_TEST_DELAY_STOP_MS`, read only in the
+  ## Electron renderer and only when `CODETRACER_IN_UI_TEST` is set, so no
+  ## user's session ever waits on it. The scenario pack sets it (stage
+  ## `delay-stop-drawing`) to widen the window between "the replay answered"
+  ## and "the window shows the stop" from one frame to a measurable one: a
+  ## sync condition that fires early (`replay-idle` before the stop is drawn)
+  ## is then observable. The status stays busy meanwhile, as it is while any
+  ## move is in flight.
+  when defined(ctInExtension) or defined(ctInCentralExtensionContext):
+    0
+  else:
+    var ms = 0
+    {.emit: """
+    if (typeof process !== "undefined" && process.env &&
+        process.env.CODETRACER_IN_UI_TEST) {
+      const n = parseInt(process.env.CODETRACER_TEST_DELAY_STOP_MS || "0", 10);
+      if (n > 0) `ms` = n;
+    }
+    """.}
+    ms
 
 proc setupMiddlewareApis*(dapApi: DapApi, viewsApi: MediatorWithSubscribers) {.exportc.}=
   ## Connect one replay session's DAP API to its views mediator, both ways.
@@ -173,6 +200,17 @@ proc setupMiddlewareApis*(dapApi: DapApi, viewsApi: MediatorWithSubscribers) {.e
     if not requestFailureNoticesInstalled:
       requestFailureNoticesInstalled = true
       onCtRequestFailed(proc(outcome: DapRequestOutcome) =
+        # A refused step or continue brings no move, so nothing else ends
+        # the operation the status bar shows ("stable: reverse-next" stayed
+        # up for as long as the window did): the refusal ends it.
+        if isMotionCommand(outcome.command):
+          for session in data.sessions:
+            if not session.isNil and not session.dapApi.isNil and
+               session.dapApi.sessionId == outcome.sessionId:
+              session.status.stableBusy = false
+              if not session.ui.isNil and not session.ui.status.isNil:
+                session.ui.status.state.stableBusy = false
+                session.ui.status.redraw()
         let text = requestFailureText(outcome)
         if text.len == 0:
           return
@@ -222,7 +260,7 @@ proc setupMiddlewareApis*(dapApi: DapApi, viewsApi: MediatorWithSubscribers) {.e
   # in sync with the backend's serde shape.
   dapApi.on(CtUpdatedHttpRequests, proc(kind: CtEventKind, value: JsObject) =
     viewsApi.emit(CtUpdatedHttpRequests, value))
-  dapApi.on(CtCompleteMove, proc(kind: CtEventKind, value: MoveState) =
+  proc applyCompleteMove(value: MoveState) =
     cdebug "[PIPELINE] middleware.CtCompleteMove: received from dapApi, rrTicks=" &
       $value.location.rrTicks &
       ", emitting to viewsApi"
@@ -282,6 +320,15 @@ proc setupMiddlewareApis*(dapApi: DapApi, viewsApi: MediatorWithSubscribers) {.e
       # The same session's run state as its status bar above (`owner`).
       owner.status.stableBusy = false
       owner.status.hasStarted = true
+      if not owner.isNil and owner.calmSubTabLoad and not owner.onCalmSubTabMove.isNil:
+        owner.onCalmSubTabMove(owner)
+  dapApi.on(CtCompleteMove, proc(kind: CtEventKind, value: MoveState) =
+    # TEST-ONLY (`testStopDelayMs`): the answer held before it is drawn.
+    let held = testStopDelayMs()
+    if held > 0:
+      discard windowSetTimeout(proc() = applyCompleteMove(value), held)
+    else:
+      applyCompleteMove(value)
   )
 
   dapApi.on(CtLoadedTerminal, proc(kind: CtEventKind, value: seq[ProgramEvent]) = viewsApi.emit(CtLoadedTerminal, value))
@@ -289,13 +336,40 @@ proc setupMiddlewareApis*(dapApi: DapApi, viewsApi: MediatorWithSubscribers) {.e
   dapApi.on(CtCalltraceSearchResponse, proc(kind: CtEventKind, value: seq[Call]) = viewsApi.emit(CtCalltraceSearchResponse, value))
   dapApi.on(CtUpdatedTrace, proc(kind: CtEventKind, value: TraceUpdate) = viewsApi.emit(CtUpdatedTrace, value))
   dapApi.on(CtTracepointResults, proc(kind: CtEventKind, value: TracepointResultsAggregate) = viewsApi.emit(CtTracepointResults, value))
-  dapApi.on(CtUpdatedFlow, proc(kind: CtEventKind, value: FlowUpdate) = viewsApi.emit(CtUpdatedFlow, value))
+  dapApi.on(CtUpdatedFlow, proc(kind: CtEventKind, value: FlowUpdate) =
+    # Every step value whole before a view reads one (`common/flow_wire`);
+    # an encoding this front end does not know is the flow's error.
+    let unreadable = restoreElidedFlowValuesJs(value.toJs)
+    if unreadable.len > 0:
+      value.error = true
+      value.errorMessage = unreadable
+    viewsApi.emit(CtUpdatedFlow, value))
   # `ct/notification` and `ct/launch-failed`: wired by the one proc every
   # session's wiring goes through, so the first session and each later tab
   # forward them identically.
   wireSessionNotifications(dapApi, viewsApi)
   dapApi.on(CtLoadAsmFunctionResponse, proc(kind: CtEventKind, value: Instructions) = viewsApi.emit(CtLoadAsmFunctionResponse, value.toJs))
-  dapApi.on(CtUpdateExpansionResponse, proc(kind: CtEventKind, value: Location) = viewsApi.emit(CtUpdateExpansionResponse, value))
+  dapApi.on(CtUpdateExpansionResponse, proc(kind: CtEventKind, value: Location) =
+    viewsApi.emit(CtUpdateExpansionResponse, value)
+    when not defined(ctInExtension):
+      # The editor service opens the expansion (S6). Route through the owning
+      # session's editor service (falling back to the active session), and
+      # ensure module-level callbacks from `sessions[0]` are inherited so
+      # workspace sub-tabs never drop `CtUpdateExpansionResponse`.
+      let owner = data.sessionOwning(dapApi)
+      if not owner.isNil and data.sessions.len > 0 and
+         not data.sessions[0].isNil and data.sessions[0] != owner:
+        inheritSessionServiceCallbacks(owner.services, data.sessions[0].services)
+      let editor =
+        if not owner.isNil and not owner.services.isNil and
+           not owner.services.editor.isNil:
+          owner.services.editor
+        elif not data.services.isNil:
+          data.services.editor
+        else:
+          nil
+      if not editor.isNil and not editor.onExpansionResponse.isNil:
+        discard editor.onExpansionResponse(editor, value))
 
     #when defined(ctInExtension):
     # TODO: For now not using in the extension
@@ -405,9 +479,28 @@ proc setupMiddlewareApis*(dapApi: DapApi, viewsApi: MediatorWithSubscribers) {.e
       # redundant round-trips and re-renders per replay. The live path got
       # its `isoBatch.batch` wrapper and this one, which is the same event
       # by another door, did not.
-      let cached = lastCompleteMove
+      #
+      # Only the pane that asked is answered. Every other pane already had
+      # this move when it happened; handing it to them again made each of
+      # them repeat its per-move work — an editor showing the stop reloaded
+      # its flow, so a jump that opened a new file built that file's flow
+      # three times. `sub` is the asker's own subscriber (a component's
+      # mediator sends with its `asSubscriber`); with no asker, or one that
+      # cannot be written to, the cached move is fanned out as before.
+      let cached = MoveState()
+      cached[] = lastCompleteMove[]
+      cached.redelivered = true
       isoBatch.batch proc() =
-        viewsApi.emit(CtCompleteMove, cached.toJs)
+        var answered = false
+        if not sub.isNil:
+          try:
+            sub.emitRaw(CtCompleteMove, cached.toJs, viewsApi.asSubscriber)
+            answered = true
+          except NotImplementedError:
+            # A bare `Subscriber` (an asker that cannot be written to).
+            discard
+        if not answered:
+          viewsApi.emit(CtCompleteMove, cached.toJs)
   )
   viewsApi.subscribe(InternalTraceMapUpdate, proc(kind: CtEventKind, value: Tracepoint, sub: Subscriber) =
     updateTraceMap(value)

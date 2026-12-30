@@ -16,9 +16,9 @@
 ##     div.low-level-code-header
 ##       div.low-level-code-error-slot > div.low-level-code-error     (only when errorMessage != "")
 ##       div.low-level-code-address-slot > div.low-level-code-address (only when address > 0)
-##       div.low-level-code-sync.sync-{on|off}                        click = toggle sync
 ##       div.low-level-code-stepping                                  text "steps by line" / "steps by instruction"
 ##       div.low-level-code-notice[.notice-…|.hidden]
+##       button.low-level-code-sync.sync-{on|off}                     click = toggle sync (right end)
 ##     div.low-level-code-empty-slot > div.low-level-code-empty       (only when nothing is listed)
 ##     div.low-level-code-instructions                                one keyed row per item:
 ##       div.low-level-code-source-line[.active-source-line][.cross-referenced]
@@ -53,6 +53,11 @@
 ## for the same line set `textContent` for the same reason.
 
 import std/[strutils, tables]
+when defined(ctWasmCore):
+  # The command-frame renderer the WebAssembly core draws through
+  # (`src/frontend/web_core`), imported before the generic procs below.
+  import isonim/web/frame_renderer
+  import ./frame_mock_events
 when defined(js):
   # Enter and Space on a `role="button"` row are its click.
   import ./isonim_activation
@@ -75,6 +80,7 @@ import ../viewmodels/low_level_code_vm
 # every reader of this view keeps finding them here.
 export low_level_code_vm.LowLevelRowKind, low_level_code_vm.LowLevelRowView,
   low_level_code_vm.addressText, low_level_code_vm.sourceCrossRef,
+  low_level_code_vm.crossRefLabel,
   low_level_code_vm.syncToggleLabel, low_level_code_vm.mappingNotice
 
 # A generic view is instantiated where it is called, and the `ui` macro's
@@ -96,11 +102,19 @@ proc rowClass*(active: bool): string =
 
 proc rowClass*(row: LowLevelRowView): string =
   ## An instruction row's classes: the debugger's line, the execution
-  ## pointer, the cross-reference, the listing's cursor.
+  ## pointer, the cross-reference, the listing's cursor, and generated-source
+  ## layout mode.
   result = rowClass(row.active)
   if row.executing: result.add " execution-pointer"
   if row.linked: result.add " cross-referenced"
   if row.selected: result.add " selected-instruction"
+  if row.listingKind == llkGeneratedC: result.add " generated-source-row"
+
+proc containerClass*(vm: LowLevelCodeVM): string =
+  if vm.listingKind.val == llkGeneratedC:
+    LowLevelCodeContainerClass & " low-level-code--generated-source"
+  else:
+    LowLevelCodeContainerClass
 
 proc sourceRowClass*(active: bool): string =
   if active:
@@ -121,7 +135,15 @@ proc fidelityClass*(f: MappingFidelity): string =
   "low-level-code-instruction-fidelity fidelity-" & label(f).replace(" ", "-")
 
 proc syncToggleClass*(enabled: bool): string =
-  "low-level-code-sync " & (if enabled: "sync-on" else: "sync-off")
+  ## D-137: the shared checkbox with its words, box first
+  ## (`.ct-check-button`, checkmark.styl; a switch under D-127);
+  ## `sync-on` / `sync-off` stay as the state hooks.
+  "low-level-code-sync ct-check-button " & (if enabled: "sync-on" else: "sync-off")
+
+const SyncSwitchWords* = "Sync"
+  ## D-127/D-137: the words after the checkbox. They name the setting and
+  ## never change; the box shows whether it is on. (The terminal and native
+  ## renderers still say `sync on` / `sync off`: `syncToggleLabel`.)
 
 proc noticeClass*(vm: LowLevelCodeVM): string =
   case vm.noticeKind
@@ -138,16 +160,11 @@ proc lowLevelRows*(vm: LowLevelCodeVM): seq[LowLevelRowView] =
   ## The listing as rows — the ViewModel's (`displayRows`).
   vm.displayRows()
 
-proc onRowClick(vm: LowLevelCodeVM; index: int): proc() =
-  ## A row's click: go to the source line its instruction was generated
-  ## from. A factory, so each row's closure owns its index.
-  result = proc() =
-    let rows = vm.instructions.val
-    if index >= 0 and index < rows.len:
-      vm.jumpToInstruction(rows[index])
-
-proc onSyncToggle(vm: LowLevelCodeVM): proc() =
-  result = proc() = vm.setSyncEnabled(not vm.syncSettings.val.enabled)
+# An instruction's press and the sync toggle's are the pointer rows
+# `low-level.go-to-source-line` and `low-level.toggle-sync`, performed by the
+# front-end on the row's `data-low-level-row` and the toggle's
+# `data-ct-low-level-sync` (on the desktop by the procedures in
+# `input/pane_presses`).
 
 when defined(js):
   proc preventMenuDefault(ev: isonim_dom.Event) {.importjs: "#.preventDefault()".}
@@ -166,7 +183,7 @@ when defined(js):
       if outcome.copied.len > 0:
         writeClipboard(cstring(outcome.copied))
 
-  proc rowMenuItems(vm: LowLevelCodeVM; index: int): seq[ContextMenuItem] =
+  proc rowMenuItems*(vm: LowLevelCodeVM; index: int): seq[ContextMenuItem] =
     ## PLAT-60: an instruction's context menu, the ViewModel's entries
     ## (`LowLevelCodeVM.rowMenu`) — the same the terminal's and GPUI's panes
     ## open.
@@ -175,19 +192,49 @@ when defined(js):
         disabled: not e.enabled, disabledReason: cstring(e.reason),
         handler: rowMenuHandler(vm, index, e.action))
 
-  proc wireRowMenu(row: isonim_dom.Element; vm: LowLevelCodeVM; index: int) =
-    ## A right press selects the instruction and opens its menu.
-    isonim_dom.addEventListener(isonim_dom.Node(row), cstring"contextmenu",
-      proc(ev: isonim_dom.Event) =
-        ev.preventMenuDefault()
-        ev.stopMenuPropagation()
-        vm.selectInstruction(index)
-        showContextMenu(rowMenuItems(vm, index), ev.eventClientX(),
-                        ev.eventClientY()))
+  # A right press is the pointer row `context-menu.open`, performed by the
+  # front-end (`input/dom_pane_presses`) with the items below.
+
+proc renderTokenSpans[R, N](r: R; host: N;
+                            spans: openArray[LowLevelTokenSpan];
+                            fallback: string) =
+  mixin createElement, createTextNode, setAttribute, appendChild
+  if spans.len == 0:
+    if fallback.len > 0:
+      r.appendChild(host, r.createTextNode(fallback))
+    return
+  for sp in spans:
+    if sp.text.len == 0:
+      continue
+    if sp.cls == tcPlain and not sp.muted:
+      r.appendChild(host, r.createTextNode(sp.text))
+    else:
+      let tok = r.createElement("span")
+      r.setAttribute(tok, "class", tokenCssClass(sp))
+      r.appendChild(tok, r.createTextNode(sp.text))
+      r.appendChild(host, tok)
+
+proc displayAddressText*(row: LowLevelRowView; nativeAddress: int64): string =
+  ## Format native runtime addresses in hex (`0x...`) to match the
+  ## `Originating address: 0x...` header and hex jump targets, while leaving
+  ## step-id (`StepId(n)`), line-number, and `<no step id>` offsets untouched.
+  if nativeAddress > 0 and row.listingKind == llkDisassembly and
+     row.offsetText.len > 0 and row.offsetText[0] in {'0'..'9'}:
+    try:
+      let val = parseBiggestInt(row.offsetText)
+      if val > 0:
+        var hex = toHex(val).strip(leading = true, trailing = false, chars = {'0'}).toLowerAscii
+        if hex.len == 0:
+          hex = "0"
+        return "0x" & hex
+    except ValueError:
+      discard
+  row.offsetText
 
 proc renderLowLevelRow*[R, N](r: R; vm: LowLevelCodeVM;
                               row: LowLevelRowView): N =
   ## One row of the listing (see the structure above).
+  mixin createElement, createTextNode, setAttribute, appendChild
   case row.kind
   of lrkSource:
     result = ui(r):
@@ -197,33 +244,36 @@ proc renderLowLevelRow*[R, N](r: R; vm: LowLevelCodeVM;
         span(class = "low-level-code-source-line-text"):
           text row.text
   of lrkInstruction:
-    var item: N
+    var item, nameEl, argsEl, otherEl: N
     result = ui(r):
       tdiv(role = "button", tabindex = "0", ref = item, class = rowClass(row),
-           onclick = onRowClick(vm, row.index)):
+           `data-low-level-row` = $row.index):
         span(class = "low-level-code-instruction-offset"):
-          text row.offsetText
-        span(class = "low-level-code-instruction-name"):
-          text row.name
-        span(class = "low-level-code-instruction-args"):
-          text row.args
-        span(class = "low-level-code-instruction-other"):
-          text row.other
+          text displayAddressText(row, if vm.isNil: 0'i64 else: vm.address.val)
+        span(ref = nameEl, class = "low-level-code-instruction-name"):
+          discard
+        span(ref = argsEl, class = "low-level-code-instruction-args",
+             title = row.args):
+          discard
+        span(ref = otherEl, class = "low-level-code-instruction-other",
+             title = row.other):
+          discard
         span(class = fidelityClass(row.fidelity)):
           text row.fidelityText
+    renderTokenSpans[R, N](r, nameEl, row.nameTokens, row.name)
+    renderTokenSpans[R, N](r, argsEl, row.argsTokens, row.args)
+    renderTokenSpans[R, N](r, otherEl, row.otherTokens, row.other)
     if row.crossRef.len > 0:
       let crossSpan = ui(r):
-        span(class = "low-level-code-instruction-source"):
-          text row.crossRef
+        span(class = "low-level-code-instruction-source",
+             title = row.crossRef):
+          text crossRefLabel(row.crossRef)
       r.appendChild(item, crossSpan)
     if row.countText.len > 0:
       let countSpan = ui(r):
         span(class = "low-level-code-instruction-count"):
           text row.countText
       r.appendChild(item, countSpan)
-    when defined(js):
-      when N is isonim_dom.Element:
-        wireRowMenu(item, vm, row.index)
 
 # ---------------------------------------------------------------------------
 # The panel
@@ -233,19 +283,32 @@ proc renderLowLevelCodePanel*[R, N](r: R; vm: LowLevelCodeVM): N =
   ## The Low Level Code panel (see the structure above).
   var errorSlot, addressSlot, emptySlot, listContainer: N
   let panel = ui(r):
-    tdiv(class = LowLevelCodeContainerClass):
+    tdiv(class = containerClass(vm)):
       tdiv(class = "low-level-code-header"):
         tdiv(ref = errorSlot, class = "low-level-code-error-slot"):
           discard
         tdiv(ref = addressSlot, class = "low-level-code-address-slot"):
           discard
-        tdiv(class = syncToggleClass(vm.syncSettings.val.enabled),
-             onclick = onSyncToggle(vm)):
-          text syncToggleLabel(vm.syncSettings.val.enabled)
         tdiv(class = "low-level-code-stepping"):
           text steppingText(vm)
         tdiv(class = noticeClass(vm)):
           text mappingNotice(vm)
+        # The Sync switch: the header row's last item, at its right end. It
+        # used to be added to the GoldenLayout tab beside the pin; Nikolay
+        # moved it here (part 59, D-101). D-137: a checkbox with its words (D-127: a switch), not
+        # a button whose words say "sync on" / "sync off" (Nikolay,
+        # 2026-12-27). Still a <button>, so the pointer router's
+        # `data-ct-low-level-sync` and the keyboard reach it as before.
+        button(class = syncToggleClass(vm.syncSettings.val.enabled),
+               `type` = "button", role = "checkbox",
+               `data-ct-low-level-sync` = "true",
+               `aria-checked` = (if vm.syncSettings.val.enabled: "true" else: "false"),
+               title = "Keep this listing in step with the editor"):
+          span(class = "ct-checkmark", `aria-hidden` = "true",
+               `data-state` = (if vm.syncSettings.val.enabled: "checked" else: "unchecked")):
+            discard
+          span(class = "ct-check-button-label"):
+            text SyncSwitchWords
       tdiv(ref = emptySlot, class = "low-level-code-empty-slot"):
         discard
       tdiv(ref = listContainer, class = "low-level-code-instructions"):

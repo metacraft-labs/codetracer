@@ -181,6 +181,10 @@ kind_of() {
 	src/frontend/ui/agent_activity.nim) printf 'debuggee' ;;
 	src/frontend/viewmodel/viewmodels/agent_activity_vm.nim) printf 'debuggee' ;;
 	src/frontend/viewmodel/identity/*) printf 'identitybearer' ;;
+	# The licensing sign-in: it stores the bearer tokens the issuer hands out,
+	# and a person's password is typed at the issuer, never here.
+	src/ct/identity/licensing_session.nim | src/ct/identity/licensing_defaults.nim) printf 'identitybearer' ;;
+	src/ct/identity/licensing_session_test.nim) printf 'identitytest' ;;
 	# The identity suites. Their hits are comments explaining the forgeries the
 	# modules refuse — where a user types a password, why an RSA public key
 	# must not be read as an HMAC secret. Step 4 scans these files for CODE
@@ -204,7 +208,7 @@ kind_of() {
 	# the canonical hostile paths, so a file that tests traversal defences is
 	# guaranteed to contain the word — the presence is evidence the defence is
 	# tested, not that a credential is handled.
-	src/frontend/gpui/host/gpui_host.nim | src/frontend/tui/host/edit_host.nim) printf 'traversalfixture' ;;
+	src/frontend/gpui/host/gpui_host.nim | src/frontend/host/edit_host.nim) printf 'traversalfixture' ;;
 	src/common/plugin_surfaces_test.nim | src/common/project_definitions_test.nim) printf 'traversalfixture' ;;
 	# The plugin permission model's own WARNING TEXT: a capability that can
 	# reach "credentials, keys and customer data" says so to the person

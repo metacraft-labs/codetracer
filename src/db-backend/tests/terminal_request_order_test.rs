@@ -149,7 +149,7 @@ fn trace_with_a_stderr_write() -> Db {
 }
 
 fn materialized_handler() -> Handler {
-    Handler::new(
+    Handler::new_reading_host(
         TraceKind::Materialized,
         RecreatorArgs::default(),
         Box::new(trace_with_a_stderr_write()),
@@ -345,7 +345,7 @@ fn live_handler(events: Arc<Mutex<Vec<ProgramEvent>>>) -> Handler {
         live_program: Some(PathBuf::from("/test/workdir/main")),
         ..RecreatorArgs::default()
     };
-    Handler::construct_with_replay(
+    Handler::construct_with_replay_reading_host(
         TraceKind::Recreator,
         args,
         Arc::new(InMemoryTraceReader::new(Db::new(&PathBuf::from("/test/workdir")))),

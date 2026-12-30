@@ -56,13 +56,15 @@
 ## under test. Nothing else is stood in for.
 
 import std/[json, os, strutils, tables, unittest]
+import ../../../common/assertion_tally
 from std/unicode import runes, `$`
 
 import results
 import isonim/testing/mock_dom
 import headless_session
 import headless_app/pane_clicks
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import codetracer_embed
 import views/isonim_request_panel_view
 import view_vocabulary/pane_views
@@ -510,7 +512,7 @@ suite "PLAT-58 Tier 1: the Requests pane over a real engine":
     s3.close()
     removeDir(live)
 
-  test "the assertion count":
-    s.close()
-    removeDir(folder)
+  s.close()
+  removeDir(folder)
+  whenEveryTestRan "the assertion count":
     check countedAssertions == ExpectedAssertions

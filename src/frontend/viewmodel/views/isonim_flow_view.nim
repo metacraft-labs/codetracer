@@ -25,6 +25,7 @@ when defined(js):
   import isonim/web/dom_api as isonim_dom
 
 import ../viewmodels/flow_vm
+import ./tab_list_a11y
 
 # The generic procs expand the DSL (`val=`, `createRenderEffect`, `indexEach`)
 # at their instantiation site, in the caller's module.
@@ -78,12 +79,12 @@ proc flowStepRowClass(vm: FlowVM; index: int): string =
     "flow-step-row"
 
 proc flowStepTransition(step: FlowStepEntry): string =
-  if step.beforeValue.len > 0 and step.afterValue.len > 0:
-    step.beforeValue & " -> " & step.afterValue
-  elif step.afterValue.len > 0:
-    step.afterValue
+  if step.hasBefore and step.hasAfter:
+    step.beforeText & " -> " & step.afterText
+  elif step.hasAfter:
+    step.afterText
   else:
-    step.beforeValue
+    step.beforeText
 
 proc onStepClick(vm: FlowVM; step: proc(): FlowStepEntry): proc() =
   ## Reads the row's step when clicked, so a reused row clicks the step it
@@ -146,14 +147,19 @@ proc renderFlowPanel*[R, N](r: R; vm: FlowVM): N =
   var stepsHost: N
   let panel = ui(r):
     tdiv(class = "flow-component isonim-flow"):
-      tdiv(class = "flow-mode-selector"):
-        button(class = modeButtonClass(vm, fmCall),
+      # D-134: a tab list for screen readers; keyboard_focus moves in it.
+      tdiv(class = "flow-mode-selector", role = "tablist",
+           `aria-label` = "Flow mode"):
+        button(class = modeButtonClass(vm, fmCall), role = "tab",
+               `aria-selected` = ariaSelected(vm.flowMode.val == fmCall),
                onclick = onSetMode(vm, fmCall)):
           text modeLabel(fmCall)
-        button(class = modeButtonClass(vm, fmLine),
+        button(class = modeButtonClass(vm, fmLine), role = "tab",
+               `aria-selected` = ariaSelected(vm.flowMode.val == fmLine),
                onclick = onSetMode(vm, fmLine)):
           text modeLabel(fmLine)
-        button(class = modeButtonClass(vm, fmFunction),
+        button(class = modeButtonClass(vm, fmFunction), role = "tab",
+               `aria-selected` = ariaSelected(vm.flowMode.val == fmFunction),
                onclick = onSetMode(vm, fmFunction)):
           text modeLabel(fmFunction)
       tdiv(class = "flow-loading",

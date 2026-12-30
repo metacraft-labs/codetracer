@@ -11,9 +11,12 @@
  *     the header and the rows are as wide as the laid-out table, and the
  *     header follows the body's sideways scroll;
  *   * the Call Trace of `wide_lines` — every row's indent and callee name fit
- *     the pane, so it does not scroll sideways (OQ-H5, proposed, awaiting the
- *     user): its rows are table cells, the wide call is cut, and its cut is
- *     the browser's (HO-8: marked iff its box overflows);
+ *     the pane: its rows are table cells, the wide call is cut at the pane's
+ *     right edge, and its cut is the browser's (HO-8: marked iff its box
+ *     overflows). D-123 (Nikolay, 2026-12-26; amends OQ-H5): a cut row ALSO
+ *     makes the list scroll sideways, and the cut follows the pane's right
+ *     edge, so scrolled to the far right the wide call shows more of itself
+ *     and fewer rows are cut;
  *   * the Call Trace of `test-programs/deep_calls` — a call nested 40 deep:
  *     once the deep calls are on screen the list SCROLLS sideways (HO-15);
  *   * the palette's **View: Scroll Right** / **View: Scroll Left** move the
@@ -94,6 +97,13 @@ function callTraceFit(page: any) {
       ox: getComputedStyle(box).overflowX,
       sw: box.scrollWidth,
       cw: box.clientWidth,
+      sl: box.scrollLeft,
+      // D-123: every cut box ends at the pane's visible right edge.
+      cutEdges: (Array.from(document.querySelectorAll(
+        ".isonim-calltrace [data-ct-cut]")) as HTMLElement[])
+        .filter((c) => c.offsetParent !== null && c.clientWidth > 0)
+        .map((c) => box.getBoundingClientRect().left + box.clientWidth -
+                    c.getBoundingClientRect().right),
       cells,
     };
   });
@@ -122,18 +132,40 @@ test.describe("PLAT-70 Part I: wide_lines — the columns fit", () => {
     expect(fits!.mode).not.toBe("scroll");
     expect(fits!.ox).not.toBe("auto");
 
-    // ---- The Call Trace fits: its rows are cut cells, not scrolled ----------
+    // ---- The Call Trace: its rows are cut cells AND it scrolls (D-123) -----
     await expect.poll(async () => (await callTraceFit(page))?.cells.length ?? 0,
                       { timeout: 30_000 }).toBeGreaterThan(0);
     const calls = await callTraceFit(page);
     expect(calls!.mode).not.toBe("scroll");
-    expect(calls!.ox).not.toBe("auto");
-    expect(calls!.sw, "the list is not wider than the pane").toBeLessThanOrEqual(calls!.cw + 1);
     const wide = calls!.cells.find((c: any) => c.full.includes("<<LEFT-EDGE>>"));
     expect(wide, "the wide call is a table cell").toBeTruthy();
     expect(wide!.cut, "the wide call is cut").toBe(true);
     for (const c of calls!.cells) {
       expect(c.cut, `${c.cell}: cut iff drawn cut`).toBe(c.drawnCut);
+    }
+    for (const gap of calls!.cutEdges) {
+      expect(Math.abs(gap), "a cut ends at the pane's right edge").toBeLessThanOrEqual(12);
+    }
+    expect(calls!.ox, "a cut row: the list scrolls sideways").toBe("auto");
+    expect(calls!.sw, "the list is wider than the pane").toBeGreaterThan(calls!.cw);
+
+    // Scrolled to the far right: the cut follows the edge, so the rows reveal
+    // the rest of their text and fewer of them are cut.
+    const cutAtLeft = calls!.cells.filter((c: any) => c.cut).length;
+    await page.evaluate(() => {
+      const box = document.querySelector(".local-calltrace-view") as HTMLElement;
+      box.scrollLeft = box.scrollWidth;
+    });
+    await expect.poll(async () => (await callTraceFit(page))?.cells
+                        .filter((c: any) => c.cut).length ?? cutAtLeft,
+                      { timeout: 10_000 }).toBeLessThan(cutAtLeft);
+    const right = await callTraceFit(page);
+    expect(right!.sl, "the list is scrolled").toBeGreaterThan(0);
+    for (const c of right!.cells) {
+      expect(c.cut, `${c.cell}: cut iff drawn cut, scrolled`).toBe(c.drawnCut);
+    }
+    for (const gap of right!.cutEdges) {
+      expect(Math.abs(gap), "scrolled, a cut still ends at the pane's right edge").toBeLessThanOrEqual(12);
     }
 
   });

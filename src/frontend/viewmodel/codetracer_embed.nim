@@ -131,6 +131,12 @@ export dap_commands
 # ---------------------------------------------------------------------------
 # ReplayDataStore and the trace data models (§3.1, rows 1 and 8)
 # ---------------------------------------------------------------------------
+import input/editor_pointer
+export editor_pointer
+
+import viewmodels/editor_gutter_lanes
+export editor_gutter_lanes
+
 import store/types
 export types
 
@@ -165,6 +171,9 @@ export calltrace_vm
 import viewmodels/event_log_vm
 export event_log_vm
 
+import viewmodels/sequence_diagram_vm
+export sequence_diagram_vm
+
 # The Timeline panel's ViewModel (CTUI-8).
 #
 # Exported for the same reason `origin_chain_vm` was, and it adds NOTHING to
@@ -191,6 +200,9 @@ export value_changes
 
 import viewmodels/flow_vm
 export flow_vm
+
+import viewmodels/flow_condition_highlight
+export flow_condition_highlight
 
 # Omniscience's renderer-neutral layout: where each inline value goes, which
 # expression heads which column, how deep a line is nested, which steps belong
@@ -242,8 +254,14 @@ export origin_chain_types
 import viewmodels/origin_chain_vm
 export origin_chain_vm
 
+# PLAT-70 Part E: `o` / `O` as a value, shared by the terminal and GPUI.
+import viewmodels/origin_walk
+export origin_walk
+
 import viewmodels/editor_vm
 export editor_vm
+import viewmodels/extensions_page_vm
+export extensions_page_vm
 
 import viewmodels/debug_controls_vm
 export debug_controls_vm
@@ -270,6 +288,17 @@ export constraints_vm
 # `isonim/viewmodel`, `backend_service` and `store/*`, all already here.
 import viewmodels/terminal_output_vm
 export terminal_output_vm
+
+import viewmodels/cell_history_vm
+export cell_history_vm
+
+# PLAT-61: the Shell pane's model (CodeTracer-Shell.md §7) — its rows, its
+# actions' words and glyphs, its keys. The terminal and GPUI front-ends draw
+# from it, so it is behind this one door. Adds nothing to the import graph:
+# `session_vm` already imports it, and it imports only `std/*`,
+# `isonim/core/*`, `isonim/viewmodel`, `store/*` and `terminal_output_model`.
+import viewmodels/shell_vm
+export shell_vm
 
 import viewmodels/scrollbar_scrubber
 export scrollbar_scrubber
@@ -306,12 +335,45 @@ export problemsFit, ProblemColumnNames
 import viewmodels/low_level_code_vm
 export low_level_code_vm
 
+# PLAT-63: the Verification pane — a Verno run's findings by kind, the
+# counterexample a failed obligation opens, the pane's cursor, a press and
+# its row menu, which the terminal's and GPUI's panes draw as the desktop's
+# view does. Pure: `std/*`, `isonim/*`, `ct_test/contracts`,
+# `ui/flow_loop_math` and the verification modules; no process, no file.
+import viewmodels/verification_vm
+export verification_vm
+import viewmodels/verification_report
+export verification_report
+import viewmodels/verification_payload
+export verification_payload
+import viewmodels/counterexample_session_vm
+export counterexample_session_vm
+
+# CTFEAT-M3 (`Test-Results-Pane.md` TR-AREQ1..3): the Test Results pane's
+# smart single-button freshness model and right-click context menu descriptor
+# with live router-resolved shortcuts, shared by Desktop/Web, GPUI, and TUI.
+from viewmodels/test_results_vm import
+  TestResultsVM, TestResultsRow, TestFreshness, TestStalenessVerdict,
+  TestRowMenuAction, TestRowMenuItem, TestShortcutResolver,
+  rowContextMenu, rowContextMenuFor, runRowMenuAction,
+  operationOf, testRowMenuActionOfOperation, testResultsScopePath, labelOf
+export
+  TestResultsVM, TestResultsRow, TestFreshness, TestStalenessVerdict,
+  TestRowMenuAction, TestRowMenuItem, TestShortcutResolver,
+  rowContextMenu, rowContextMenuFor, runRowMenuAction,
+  operationOf, testRowMenuActionOfOperation, testResultsScopePath, labelOf
+
 # PLAT-70 Part C: the editor's find session — highlight as you type, the
 # walk, accept and cancel, the seeds and the word-under-the-caret launchers
 # (Find-And-Incremental-Search.md §3, §4). Imports only `editing_core` (here
 # already) and `std/*`.
 import viewmodels/find_vm
 export find_vm
+# Its operations as the native front-ends run them (`runFind`, the field's
+# keys, the per-frame bounded scan `findScanFrame`), shared by GPUI, zgui and
+# the terminal. Imports `find_vm` and the keymap router's types (here already).
+import viewmodels/find_dispatch
+export find_dispatch
 
 # ---------------------------------------------------------------------------
 # Visual replay (PLAT-15)
@@ -343,6 +405,20 @@ export frame_viewer_vm
 
 import viewmodels/pixel_history_vm
 export pixel_history_vm
+
+# PLAT-59: the Visual Replay panes as one model — the transport and its two
+# scrubbers (`video_player_vm`), the shader debugger, and the four joined over
+# one player (`visual_replay_panes_vm`) — which the terminal's and GPUI's
+# Video Player, Pixel History and Shader Debug panes draw. Like the three
+# above, they import only `std/*`, `isonim/*` and `store/replay_data_store`.
+import viewmodels/video_player_vm
+export video_player_vm
+
+import viewmodels/shader_debug_vm
+export shader_debug_vm
+
+import viewmodels/visual_replay_panes_vm
+export visual_replay_panes_vm
 
 # ---------------------------------------------------------------------------
 # Source access (CTUI-4)
@@ -486,7 +562,9 @@ import keymap/keymap_router
 import keymap/keymap_importers
 import keymap/client_actions
 import keymap/navigation_keymap
-export keymap_router, keymap_importers, client_actions, navigation_keymap
+import input/operation_table
+export keymap_router, keymap_importers, client_actions, navigation_keymap,
+  operation_table
 
 # PLAT-8's I/O primitives are DELIBERATELY NOT HERE, and the reason is the
 # whole of §8's argument.
@@ -528,8 +606,8 @@ export menu_vm, product_menu, omnibar_vm, omnibar_sources, transport_icons,
 # answers nothing) and the layout settings both native products read from
 # their command lines and the omnibox (`layout_settings`, also re-exported by
 # `omnibar_sources`). Plain Nim over the ViewModels above: no renderer, no I/O.
-import viewmodels/[native_welcome, layout_settings]
-export native_welcome, layout_settings
+import viewmodels/[native_welcome, layout_settings, editor_settings, editor_menu, editor_display]
+export native_welcome, layout_settings, editor_settings, editor_menu, editor_display
 
 # PLAT-54: the Agent Activity pane's words and rows (`agent_activity_feed`,
 # re-exporting `agent_activity_text`) — the one projection of the desktop's
@@ -542,6 +620,42 @@ export native_welcome, layout_settings
 import viewmodels/agent_activity_feed
 export agent_activity_feed
 
+# Nim's compile-time tracing from the editor: the offer at the caret, the
+# request each route sends, its progress and failure, and where the
+# recording opens — the shared half of every front-end's four
+# `editor.trace-*` operations (the native process half is
+# `host/native_nim_tracer`, outside the facade with the other hosts).
+import viewmodels/nim_tracing_vm
+export nim_tracing_vm
+
+# Soft word wrap (codetracer-pm GUI/Editor-Word-Wrap.md): the configuration's
+# `editor:` block, the per-file toggle, the remembered document's text and the
+# rows a wrapped line is drawn on — one value every front end reads (the
+# native file is `host/word_wrap_preference`, outside the facade with the
+# other hosts).
+import viewmodels/word_wrap_setting
+export word_wrap_setting
+
+# The About CodeTracer dialog (About-Dialog.md): the version, the build and the
+# license notices, which every front end draws from this one model.
+import viewmodels/about_vm
+export about_vm
+
+# Unified Syntax Highlighting Core (Architecture/Unified-Syntax-Highlighting.md):
+# the single headless-exercisable syntax highlighting ViewModel, 4-layer
+# precedence model (`hlLexical < hlTreeSitter < hlInjection < hlSemantic`),
+# LSP semantic token decoder/cache (`pkSemanticTokens`), nested injection
+# scanner, and TUI / GPUI / ZGUI / WebUI projections. Pure Nim (zero C FFI,
+# zero I/O, compiles under C, JS, and WASM); native targets attach the
+# incremental Tree-sitter engine (`syntax/ts_incremental.newTreeSitterBackend`).
+import syntax/syntax_highlight_vm
+export syntax_highlight_vm except normalizeLanguageId
+
+# CodeTracer CI panel and read-only virtual-file log tabs (CTFEAT-M4, CIP-AREQ2..4):
+# front-end-agnostic headless ViewModels over `std/*` and `isonim/core/*`,
+# re-exported through the SDK facade so GPUI, TUI, and embedders consume one model.
+import viewmodels/[virtual_file_model, ci_panel_vm]
+export virtual_file_model, ci_panel_vm
 const
   CodeTracerEmbedFacadeModule* = "codetracer_embed"
     ## The one module name a consumer may import from this SDK. The import

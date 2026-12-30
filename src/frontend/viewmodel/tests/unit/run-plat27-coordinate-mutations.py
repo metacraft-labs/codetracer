@@ -262,9 +262,17 @@ ARMS = [
     Arm(
         "M3", WRAP,
         "  result.add DisplayRow(line: line, startByte: startByte, endByte: m.byteLen,\n"
-        "                        startColumn: startColumn, width: cells)\n",
+        "                        startColumn: startColumn,\n"
+        "                        width: (if wrapColumn > 0:\n"
+        "                                  rowIndent + m.width - startColumn\n"
+        "                                else: cells),\n"
+        "                        indent: rowIndent)\n",
         "  result.add DisplayRow(line: line, startByte: startByte, endByte: m.byteLen,\n"
-        "                        startColumn: startColumn, width: cells)\n"
+        "                        startColumn: startColumn,\n"
+        "                        width: (if wrapColumn > 0:\n"
+        "                                  rowIndent + m.width - startColumn\n"
+        "                                else: cells),\n"
+        "                        indent: rowIndent)\n"
         "  if result.len > 1:\n"
         "    var rev: seq[DisplayRow] = @[]\n"
         "    for k in countdown(result.len - 1, 0): rev.add result[k]\n"
@@ -310,8 +318,8 @@ ARMS = [
     ),
     Arm(
         "M6", WRAP,
-        "  let firstLine = lineOfOffset(oldDoc, loA)\n",
-        "  let firstLine = lineOfOffset(oldDoc, loA) + 1\n",
+        "  let firstLine = max(0, c.lineAtOffset(loA))\n",
+        "  let firstLine = max(0, c.lineAtOffset(loA)) + 1\n",
         C6_TABS,
         "INVALIDATION SKIPS THE REGION ABOVE THE EDIT. The recomputed span now "
         "starts at the edit's LAST line rather than its first, so an edit "
@@ -377,8 +385,8 @@ ARMS = [
     ),
     Arm(
         "M11", WRAP,
-        "    if col < rs[k].startColumn + rs[k].width:\n",
-        "    if col <= rs[k].startColumn + rs[k].width:\n",
+        "    if col < rs[k].startColumn + rs[k].width - rs[k].indent:\n",
+        "    if col <= rs[k].startColumn + rs[k].width - rs[k].indent:\n",
         X_BOUNDARY,
         "A POSITION AT A WRAP BOUNDARY RESOLVES TO THE END OF THE PRECEDING "
         "ROW instead of the start of the following one. Both answers name the "
@@ -387,16 +395,24 @@ ARMS = [
         "of a continuing row is the one the coordinate model declares "
         "non-canonical",
     ),
+    # RE-AIMED 2026-12-01: since `bc5d962a6` (soft word wrap) the loop cuts a
+    # row and RE-EXAMINES the same cluster (`i = cut; continue`), so deleting
+    # the `cells > 0` guard outright never terminates: `initWrapCache` appended
+    # empty rows until it held 30 GB on home-pc (the suite cannot fail a check
+    # on a call that never returns). The arm now weakens the guard to admit the
+    # line's FIRST cluster only — one empty row before an over-wide cluster
+    # that starts the line, the finite form of the same defect, which
+    # `X_WIDE`'s `c2.rowCount == 3` reads.
     Arm(
         "M12", WRAP,
-        "      if cells > 0 and cells + c.cells > wrapColumn:\n",
-        "      if cells + c.cells > wrapColumn:\n",
+        "      if cells > 0 and cells + c.cells > wrapColumn - rowIndent:\n",
+        "      if (cells > 0 or result.len == 0) and cells + c.cells > wrapColumn - rowIndent:\n",
         X_WIDE,
-        "A CLUSTER WIDER THAN THE WRAP COLUMN IS PUSHED ONTO AN EMPTY ROW AND "
-        "THEN ONTO ANOTHER ONE, forever — the loop emits a zero-width row "
-        "before every over-wide cluster. It is the failure mode the `cells > "
-        "0` guard exists for, and it is the closest a greedy wrapper gets to "
-        "'split the cluster' without doing it",
+        "A CLUSTER WIDER THAN THE WRAP COLUMN THAT STARTS A LINE IS PUSHED "
+        "ONTO AN EMPTY ROW FIRST — the loop emits a zero-width row before it. "
+        "It is the failure mode the `cells > 0` guard exists for, and it is "
+        "the closest a greedy wrapper gets to 'split the cluster' without "
+        "doing it",
     ),
 
     # =======================================================================
@@ -846,6 +862,7 @@ def check_control_hashes() -> bool:
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5] / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
 
 
 def main() -> int:
@@ -854,6 +871,9 @@ def main() -> int:
     refused = refuse_undeclared_arms(sys.argv[1:], globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     only = None
     for arg in sys.argv[1:]:
         if arg == "--needle-scan":
@@ -893,7 +913,13 @@ def main() -> int:
     if control.failed or not control.ran:
         print(f"CONTROL IS NOT GREEN: rc={control.rc} failed={control.failed}")
         return 1
-    missing = [c for c in NAMED_CASES if c not in control.passed]
+    # THE SIX LAW CHECKS ARE WHOLE-RUN CHECKS, NOT CASES. Each aggregates what
+    # the cell cases counted, so it is a `whenEveryTestRan` check
+    # (src/common/assertion_tally.nim): `[FAILED] LAW-Cn` and exit 1 when it
+    # fails, no result line when it passes. A control that exited 0 has them.
+    whole_run = {L_C1, L_C2, L_C3, L_C4, L_C5, L_C6}
+    missing = [c for c in NAMED_CASES if c not in control.passed and
+               not (c in whole_run and control.rc == 0)]
     if missing:
         print(f"CONTROL DID NOT RUN {len(missing)} NAMED CASES: {missing}")
         return 1
@@ -902,6 +928,7 @@ def main() -> int:
 
     problems = 0
     for arm in ARMS + DECLARED_SURVIVORS:
+        run_log_tag(arm)
         if only and arm.id not in only:
             continue
         original = read_source(arm.path)
@@ -937,6 +964,17 @@ def main() -> int:
             problems += 1
         elif declared:
             verdict, note = "survived (declared)", arm.why[:70] + "..."
+        elif not res.failed and res.rc != 0:
+            # A suite that exits non-zero without naming a failed case DIED
+            # (a signal, a crash, an OOM kill under a memory cap): a failing
+            # case prints its result line before the binary exits 1, and the
+            # suites run under `nim c -r`, so the signal itself is not
+            # visible as a negative status. That is not a survivor — reading
+            # it as one recorded M12's 30 GB runaway, killed by hand, as "no
+            # case noticed". Like a hang, the arm is what needs repair.
+            verdict = "DIED"
+            note = f"exit {res.rc} with no failed case — repair the arm"
+            problems += 1
         elif not res.failed:
             verdict, note = "SURVIVED", "no case noticed"
             problems += 1

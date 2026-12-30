@@ -107,9 +107,6 @@ if (fixturesExist) {
     backend: "acp",
     workspacePath: fixtureDir,
     taskId: "",
-    agentCommand: replayAgentPath,
-    agentArgs: [],
-    endpoint: "",
   };
   fs.writeFileSync(datasetPath, JSON.stringify(dataset, null, 2));
 }
@@ -124,6 +121,9 @@ test.describe("Agent Activity - the prompt sync dispatches no input event", () =
     launchMode: "deepreview",
     deepreviewJsonPath: datasetPath,
     rendererInitScript: promptInputCounterScript,
+    // The agent that resolves the review's session is the reviewer's
+    // setting, never the dataset's (SEC-850).
+    launchEnv: { CODETRACER_AGENT_ACP_COMMAND: replayAgentPath, CODETRACER_AGENT_ACP_ARGS: "" },
   });
 
   test("a review's session replays, and typing syncs, without a synthetic input event", async ({

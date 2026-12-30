@@ -31,6 +31,9 @@ const
     ## reader (and the Test Results pane's failure block) can tell the
     ## recorder's sentence from the host's own.
 
+  RecordErrorStem* = "ct record error: "
+    ## The same for the project's Run (`ct record <project folder>`).
+
   RecorderDetailMaxChars* = 400
     ## How much of the recorder's own output a failure sentence may carry. A
     ## sentence, not a log: the full output is in the CodeTracer log.
@@ -52,9 +55,10 @@ proc recorderDetail*(output: string): string =
   if result.len > RecorderDetailMaxChars:
     result = "…" & result[result.len - RecorderDetailMaxChars .. ^1]
 
-proc recordTestFailureSentence*(exitCode: int; signal, stdoutText,
-                                stderrText, spawnError: string): string =
-  ## Why a `ct record-test` run made no recording, in the recorder's OWN words.
+proc recordFailureSentence*(stem: string; exitCode: int; signal, stdoutText,
+                            stderrText, spawnError: string): string =
+  ## Why a recorder run made no recording, in the recorder's OWN words,
+  ## under `stem` (`RecordTestErrorStem`, `RecordErrorStem`).
   ##
   ## `ct record-test` states its reason and exits 1 — for a language it has
   ## no test route for, "Assuming recording language <lang>: currently
@@ -70,12 +74,59 @@ proc recordTestFailureSentence*(exitCode: int; signal, stdoutText,
   ##
   ## PURE: asserted by `src/tests/cli/recorder_output_test.nim`.
   if spawnError.len > 0:
-    return RecordTestErrorStem & "could not be started: " & spawnError
+    return stem & "could not be started: " & spawnError
   let fromStderr = recorderDetail(stderrText)
   let detail = if fromStderr.len > 0: fromStderr else: recorderDetail(stdoutText)
   let status =
     if signal.len > 0: "ended by signal " & signal
     else: "exit code " & $exitCode
   if detail.len == 0:
-    return RecordTestErrorStem & "the recorder gave no reason (" & status & ")"
-  RecordTestErrorStem & detail & " (" & status & ")"
+    return stem & "the recorder gave no reason (" & status & ")"
+  stem & detail & " (" & status & ")"
+
+proc recordTestFailureSentence*(exitCode: int; signal, stdoutText,
+                                stderrText, spawnError: string): string =
+  ## Why a `ct record-test` run made no recording (`recordFailureSentence`
+  ## under `RecordTestErrorStem`).
+  recordFailureSentence(RecordTestErrorStem, exitCode, signal, stdoutText,
+                        stderrText, spawnError)
+
+proc recordProgramFailureSentence*(exitCode: int; signal, stdoutText,
+                                   stderrText, spawnError: string): string =
+  ## Why the project's Run — `ct record <project folder>` — made no recording
+  ## (Edit-Mode-Toolbar.md §9.4), under `RecordErrorStem`.
+  recordFailureSentence(RecordErrorStem, exitCode, signal, stdoutText,
+                        stderrText, spawnError)
+
+proc exitCodeToQuitWith*(code: int): int =
+  ## What to give `quit` so that this process exits with `code`, the exit code
+  ## of another process. On POSIX an exit code is 0 to 255, but `quit` makes
+  ## 127 of everything above 127; it takes -128 to 127, and the system keeps
+  ## the low 8 bits of that.
+  when defined(posix):
+    ((code and 0xff) xor 0x80) - 0x80
+  else:
+    code
+
+proc recordingMadeSince*(recordingId: string; sinceMs: float): bool =
+  ## Whether `recordingId` was made at `sinceMs` (Unix time in milliseconds) or
+  ## later. The id is a UUIDv7: its first 48 bits are the time it was made. A
+  ## float, because an `int` of the JS backend cannot hold that number.
+  ##
+  ## For a caller that finds a recording by the process id of the `ct record`
+  ## it ran: the system uses process ids again, so the one found can be older.
+  var madeMs = 0.0
+  var digits = 0
+  for c in recordingId:
+    if digits == 12: break
+    if c == '-': continue
+    if c notin HexDigits: return false
+    madeMs = madeMs * 16.0 + float(parseHexInt($c))
+    inc digits
+  digits == 12 and madeMs >= sinceMs
+
+proc shouldAcceptRecordedTrace*(exitCode: int; recordingId: string): bool =
+  ## True when `recordInternal` should accept and register a recording produced
+  ## by the recorder subprocess: either the recorder exited 0, or it emitted a
+  ## valid `recordingId:` after importing a failing target's complete trace.
+  exitCode == 0 or recordingId.strip().len > 0

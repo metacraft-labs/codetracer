@@ -3,14 +3,13 @@
 ## `test_executed_functions_seekable_matches_ctprint` anchors correctness by
 ## comparing the in-process seekable read against the ACTUAL `ct-print
 ## --json-events` output.  That comparison is only meaningful if `ct-print` is
-## present — but in CI it is NOT pre-built, and the impl prototype historically
-## relied on a stray `/tmp/ctprint_build/ct-print` artifact that does not exist
-## on a clean checkout.  Depending on that artifact would make the parity anchor
-## either hard-fail (binary missing) or — worse — silently not run.
+## present — but in CI it is NOT pre-built.  Depending on a stray artifact would
+## make the parity anchor either hard-fail (binary missing) or — worse —
+## silently not run.
 ##
 ## This module removes that dependency: `ensureCtPrint` resolves `ct-print` via
-## the documented precedence (`$CT_PRINT` / `PATH` / the known build path) and,
-## when none of those resolve, BUILDS it deterministically from the
+## the documented precedence (`$CT_PRINT` / `PATH`) and,
+## when neither resolves, BUILDS it deterministically from the
 ## `codetracer-trace-format-nim` source that the ct_test build already links
 ## (`incremental/ctfs_seekable.nim` imports the same package).  The build uses
 ## the SAME `results` pin and zstd include the `ct_test` `config.nims` derives,
@@ -21,6 +20,7 @@
 ## clear reason rather than fail confusingly or pass vacuously.
 
 import std/[os, osproc, strutils, streams]
+import ../../common/tool_lookup
 import results
 
 const
@@ -86,27 +86,23 @@ proc zstdIncludeFlags(): seq[string] =
       i += 1
 
 proc resolveCtPrintPrecedence(): string =
-  ## `$CT_PRINT` (if it points at an existing file) -> `ct-print` on `PATH` ->
-  ## the known `/tmp` build path (if it happens to exist).  Returns "" when none
-  ## resolve.  Kept independent of `ctfs_trace.resolveCtPrint` so this module has
+  ## `$CT_PRINT` (if it points at an existing file) -> `ct-print` on `PATH`; returns
+  ## "" when neither resolves.  Kept independent of `ctfs_trace.resolveCtPrint` so this module has
   ## no dependency cycle with the production reader.
   let envPath = getEnv("CT_PRINT")
   if envPath.len > 0 and fileExists(envPath):
     return envPath
-  let onPath = findExe("ct-print")
+  let onPath = findTool("ct-print")
   if onPath.len > 0:
     return onPath
-  const known = "/tmp/ctprint_build/ct-print"
-  if fileExists(known):
-    return known
   ""
 
 proc execCmd2(args: seq[string]; output: var string): int =
   ## Run `nim <args...>` WITHOUT a shell (args passed directly to the process),
   ## capturing combined stdout+stderr into `output`.  Avoids any shell-quoting
   ## of the `-p:`/`--passC:` flags or paths containing spaces.
-  let p = startProcess("nim", args = args,
-    options = {poStdErrToStdOut, poUsePath})
+  let p = startProcess(resolvedTool("nim"), args = args,
+    options = {poStdErrToStdOut})
   output = p.outputStream.readAll()  # blocks until the pipe closes (process exit)
   result = p.waitForExit()
   p.close()
@@ -147,8 +143,7 @@ proc ensureCtPrint*(): Result[string, string] =
   ## trace-format-nim source when it is not already available.  Returns the path
   ## to a runnable `ct-print`, or an `Err` ONLY when neither a pre-built binary
   ## nor the source to build one can be found — in which case the caller SKIPS
-  ## the parity check with that reason (it never silently passes, and never
-  ## hard-fails on a missing `/tmp` artifact alone).
+  ## the parity check with that reason (it never silently passes).
   let pre = resolveCtPrintPrecedence()
   if pre.len > 0:
     return ok(pre)
@@ -157,8 +152,9 @@ proc ensureCtPrint*(): Result[string, string] =
     return err("ct-print is not available and its source " &
       "(codetracer-trace-format-nim) could not be located; set $CT_PRINT or " &
       "$CODETRACER_TRACE_FORMAT_NIM_SRC")
-  # Build into a stable per-user temp dir so repeat test runs reuse it.
-  let outBin = getTempDir() / "m1_ctprint_build" / "ct-print"
+  # Build beside the running test, a folder only its user writes to, so repeat
+  # runs of the same build reuse it.
+  let outBin = getAppDir() / "m1_ctprint_build" / "ct-print"
   if fileExists(outBin):
     return ok(outBin)
   let buildRes = buildCtPrint(srcDir, outBin)

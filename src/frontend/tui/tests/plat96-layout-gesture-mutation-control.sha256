@@ -1,0 +1,8 @@
+# Control digests for run-plat96-layout-gesture-mutations.py — the
+# subjects AND the suites the arms are graded by.
+# Refreshed with --record-control-hashes, gated by the
+# needle scan.
+adcbc199e2b6016fbaf56e389b2234aebeef7cdaa403496ae83e37baaca61d11  libs/ct-docking-layout/src/ct_docking_layout/layout_gestures.nim
+408739324260a2a2d66217eaa1dd0ed72ada7e415f8f962da05df1fcc9e838d1  libs/ct-docking-layout/src/ct_docking_layout/layout_model.nim
+4f4c1c3baab96345e6ba7ff895bc4cd12c04327169620b0b0d8b840c046226d9  libs/ct-docking-layout/tests/test_layout_gesture_laws.nim
+96c4edebeb8646765f627d8408c70e965557f8af2899461baed34a4921fa9fda  src/frontend/tui/app/tests/test_neighbour_differential.nim

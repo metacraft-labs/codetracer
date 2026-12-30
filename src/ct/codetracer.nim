@@ -1,13 +1,14 @@
 # Thank you, Lord and GOD Jesus!
 
 import
-  launch/[launch, help_delegate, ui_dispatch],
+  launch/[launch, ui_dispatch],
   agent_cli,
+  extensions_cli,
   cli/e2e_tests,
   ../ct_test/incremental_cli,
   ../ct_test/ct_test,
   ../ct_test/ct_test_delegate,
-  codetracerconf, confutils,
+  codetracerconf, confutils/defs,
   review_cli,
   trace/[record_child_argv, replay_backend_env],
   version
@@ -17,6 +18,10 @@ import
 # Nix store libraries (SQLite, PCRE, etc.) are found at runtime.
 when not defined(js):
   import std / os
+  import ../common/tool_lookup
+  import shell_session_command   # `ct shell-session` (CodeTracer-Shell.md §7.2)
+  import utilities/ct_log
+  import report/report_cli
 
 when not defined(js) and not defined(windows):
   block:
@@ -83,7 +88,25 @@ try:
   var uiSelectionValue = ""
 
   when not defined(js):
-    let args = commandLineParams()
+    let rawArgs = commandLineParams()
+
+    # A shell completion script's request, `ct __complete <shell> <words...>`
+    # (the scripts `ct completion <shell>` prints run it on every Tab), is
+    # answered by clispec's engine from ct's command-line description and
+    # ends here, BEFORE the `--ui` prologue and every hand-written dispatch
+    # below.  Those read the words of the line as a command to run: the
+    # prologue would refuse `--ui=bogus` (exit 2) or hand the line to
+    # another front-end, `review`/`agent`/`test`/`shell-session` would run
+    # their own CLIs, and the `record ... --` split would probe the line.
+    # The words of a completion request are a half-typed command line and
+    # must never run anything, so nothing may look at them first.
+    if ctAnswerCompletionRequest(rawArgs):
+      quit(QuitSuccess)
+
+    # `ct`'s global logging flags (`--log-level <level>`, `--debug`) come
+    # off the front of the line next, so that every dispatch below sees the
+    # line without them, and records written from here on follow the level.
+    let args = initCtLogging(rawArgs)
 
     # THE `--ui` PROLOGUE, AND IT IS FIRST ON PURPOSE.
     #
@@ -122,8 +145,17 @@ try:
         # belongs beside the search order rather than here.
         let binary = resolveHandoffBinary(plan)
         if binary.len == 0:
-          let envVar = if plan.frontEnd == uiGpui: gpuiBinaryEnvVar
+          let envVar = case plan.frontEnd
+                       of uiGpui: gpuiBinaryEnvVar
+                       of uiZgui: zguiBinaryEnvVar
                        else: tuiBinaryEnvVar
+          let named = getEnv(envVar, "")
+          if named.len > 0:
+            # The variable decided. A path in it was refused with a message.
+            if named.isBareName:
+              stderr.writeLine("ct: " & envVar & " is set to '" & named &
+                               "', which was not found on PATH")
+            quit(2)
           stderr.writeLine(
             "ct: '--ui=" & $plan.frontEnd & "' needs the '" &
             plan.componentName & "' component and it is not installed; " &
@@ -185,14 +217,6 @@ try:
         quit(runCtTestCli(args))
       quit(runE2eTestCli(testArgs))
 
-    # M7 / M8: the help-delegate ``ct-complete`` / ``ct-completions``
-    # subcommands take *raw* arguments that may legitimately start
-    # with a single or double dash (e.g. ``ct-complete shell --b`` --
-    # the user is mid-typing a flag for the ``shell`` subcommand).
-    # confutils would otherwise try to parse those tokens as flags
-    # for ``ct`` itself and reject them with "Unrecognized option".
-    # We intercept the dispatch *before* confutils sees argv so the
-    # raw argument list reaches the help-delegate intact.
     # RV-1: `ct --deepreview <PATH>` is RETIRED, not renamed.  The option is
     # gone from `CodetracerConf`, so confutils would reject it with a bare
     # "Unrecognized option 'deepreview'" that names no replacement; the
@@ -210,8 +234,8 @@ try:
       of "review":
         # `ct review collect …` / `ct review inspect …` carry flags that are
         # not ct's own (--repo, --diff-file, --preset, …), so they are
-        # dispatched before confutils sees argv, exactly as `ct-complete` and
-        # `ct record --` are.  The plain `ct review <PATH>` launch form is
+        # dispatched before confutils sees argv, exactly as `shell-session`
+        # and `ct record --` are.  The plain `ct review <PATH>` launch form is
         # left to confutils on purpose — see `review_cli`'s module header.
         if reviewNeedsRawDispatch(args):
           quit(runReviewCli(args))
@@ -229,13 +253,19 @@ try:
           if dispatch.output.len > 0:
             echo dispatch.output
           quit(dispatch.exitCode)
-      of "ct-complete":
-        runCtComplete(args[1 .. ^1])
-        quit(QuitSuccess)
-      of "ct-completions":
-        let shell = if args.len >= 2: args[1] else: ""
-        runCtCompletions(shell)
-        quit(QuitSuccess)
+      of "shell-session":
+        # CodeTracer-Shell.md §7.2: the desktop's Shell pane's session on
+        # stdio. Internal, and before confutils: its `--` arguments are the
+        # shell's, not ct's, and confutils would read them as ct's options.
+        quit(runShellSessionCommand(args[1 .. ^1]))
+      of "extensions":
+        # Extensions Marketplace client (`ct extensions search|info|install|update|uninstall|list|enable|disable|publish`).
+        quit(extensionsCommand(args[1 .. ^1]))
+      of "report":
+        # The local diagnostic report (`report/report_cli.nim`). Before
+        # confutils, as `shell-session` is: its subcommands carry options ct
+        # does not declare.
+        quit(runReportCli(args[1 .. ^1]))
       else:
         discard
 
@@ -250,8 +280,8 @@ try:
   # `{.restOfArgs.}` is the natural fix and cannot be used: confutils rejects
   # it in any command that also declares flags (see the note on `recordArgs`
   # in codetracerconf.nim).  So POSIX `--` is honoured here instead, before
-  # confutils sees argv -- the same interception `ct-complete` above uses for
-  # the same reason.  Everything right of the first `--` is the child's,
+  # confutils sees argv -- the same interception `review` and `shell-session`
+  # above use for the same reason.  Everything right of the first `--` is the child's,
   # verbatim.  Left of it is ct's -- and possibly the program itself:
   #
   #   ct record -- prog a b     the program is the first word after `--`;
@@ -260,10 +290,9 @@ try:
   #
   # Until 2026-10-01 the second form took `a` as the program and dropped
   # `prog`.  Which form a line is cannot be told from the tokens alone (a ct
-  # flag may take a value), so confutils decides: the placeholder is
-  # appended as the next positional, and lands in `recordProgram` exactly
-  # when no program was named before `--`.
-  const RecordChildProgramPlaceholder = "\0ct-record-child-program"
+  # flag may take a value), so confutils decides: `record_child_argv.nim`
+  # says how, and why its program slot goes right after `record` rather than
+  # at the end of the line.
   var childArgs: seq[string] = @[]
   var childAfterSeparator = false
   # `ctArgv` is what confutils parses.  It defaults to the real argv so the
@@ -271,6 +300,11 @@ try:
   # trims it.  (`cmdLine` defaults to `commandLineParams()`, so it must never
   # be passed an empty seq -- that would parse nothing at all.)
   var ctArgv: seq[string] = @[]
+  let ctVersion = "CodeTracer version: " & version.CodeTracerVersionStr & (
+      when defined(debug): "(debug)" else: "")
+  # TODO: When confutils gets updated with nim 2 make sure to improve on the copyright banner, as newer versions
+  # support having prefix and postfix banners. The banner here is only a prefix banner
+  const ctBanner = "CodeTracer - the user-friendly time-travelling debugger"
   when not defined(js):
     # `uiCleanArgs` rather than `commandLineParams()`: the `--ui` prologue has
     # already taken `--ui` (and `--headless`) out, and for `--ui=webui` it has
@@ -280,28 +314,38 @@ try:
     ctArgv = uiCleanArgs
     let sep = ctArgv.find("--")
     if sep >= 0 and ctArgv.len > 0 and ctArgv[0] == "record":
-      let rest = ctArgv[sep + 1 .. ^1]
-      ctArgv = ctArgv[0 ..< sep]
+      let ownHalf = ctArgv[0 ..< sep]
       childAfterSeparator = true
-      childArgs = rest
-      # `recordProgram` is a required argument, and it may live to the RIGHT
-      # of `--` where confutils can no longer see it.  Stand in a placeholder
-      # so the parse succeeds; below it says which form the line was.  A
-      # placeholder rather than the program's name: a name beginning with `-`
-      # would be read back as a flag.
-      ctArgv.add(RecordChildProgramPlaceholder)
+      childArgs = ctArgv[sep + 1 .. ^1]
+      # An option that ends ct's half (`ct record --lang -- prog`) has no
+      # value; say so by name instead of letting the parse drop it.
+      let missing = recordOptionMissingValue(ownHalf,
+        proc (line: seq[string]): RecordProbe =
+          try:
+            let probed = CodetracerConf.load(
+              version = ctVersion, copyrightBanner = ctBanner,
+              cmdLine = line, printUsage = false, quitOnFailure = false)
+            RecordProbe(parsed: true, args: probed.recordArgs)
+          except ConfigurationError as e:
+            # A refusal for the missing value of the option the line ends
+            # with answers the probe's question as a parse would: that
+            # option is waiting for its value.  (confutils 3bf016c dropped
+            # the option and parsed the line; the parser ct keeps since
+            # CS-M10 refuses it.)
+            RecordProbe(parsed: e.kind == cekMissingValue))
+      if missing.len > 0:
+        stderr.writeLine(recordMissingValueError(missing))
+        quit(1)
+      ctArgv = recordParserLine(ownHalf)
 
-  # TODO: When confutils gets updated with nim 2 make sure to improve on the copyright banner, as newer versions
-  # support having prefix and postfix banners. The banner here is only a prefix banner
   var conf = CodetracerConf.load(
-    version = "CodeTracer version: " & version.CodeTracerVersionStr & (
-        when defined(debug): "(debug)" else: ""),
-    copyrightBanner = "CodeTracer - the user-friendly time-travelling debugger",
+    version = ctVersion,
+    copyrightBanner = ctBanner,
     cmdLine = ctArgv
   )
   if childAfterSeparator:
     let split = resolveRecordChild(conf.recordProgram, conf.recordArgs,
-                                   childArgs, RecordChildProgramPlaceholder)
+                                   childArgs)
     if split.error.len > 0:
       stderr.writeLine(split.error)
       quit(1)

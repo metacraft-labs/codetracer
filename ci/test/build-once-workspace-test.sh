@@ -48,13 +48,15 @@
 #      through a `siblings:` block, through one of this repo's
 #      `.github/actions/setup-*-siblings` composites, or through a `clone-repo`
 #      step -- except for pairs recorded in KNOWN_GAPS below.
-#      SCOPE, stated rather than implied: the scanner matches the literal
-#      command in a non-comment line, so a job that reaches build-once through
-#      a wrapper script is out of its reach. `visual-replay-regression-gate` is
+#      A job counts when a non-comment line runs `scripts/build-once.sh` or
+#      `just <recipe>` for `build-once` or any justfile recipe whose
+#      prerequisites reach it (`test-gui`, ...), read from the justfile.
+#      SCOPE, stated rather than implied: a job that reaches build-once through
+#      a wrapper SCRIPT is out of its reach. `visual-replay-regression-gate` is
 #      the one such job today -- it names `just build-once` only in prose and
 #      drives it from ci/, and it happens to provision all nine anyway. A
-#      wrapper is therefore a way to escape this check; adding the wrapper's
-#      name to the pattern is how to close that.
+#      wrapper script is therefore a way to escape this check; adding the
+#      wrapper's name to the pattern is how to close that.
 #   3. KNOWN_GAPS is shrink-only: a recorded gap that has been fixed must be
 #      deleted from the list rather than left to rot, so the exception list
 #      cannot quietly become the specification.
@@ -67,10 +69,12 @@
 #      launcher-recorder-e2e logs for d05e45f9 contain the recipe failure and
 #      not one word of the report above.
 #   5. Every sibling the `ct` compile imports (io-mon, nim-stackable-hooks, via
-#      src/ct_test/incremental/io_mon_capture.nim) is in the REQUIRED tier:
-#      the preflight accepts a workspace of exactly the required siblings and
-#      refuses one missing either repo, by name, even when only the repo's
-#      `*_SRC` variable (which tup strips) points at a copy.
+#      src/ct_test/incremental/io_mon_capture.nim; nim-pty, via
+#      src/common/shell_session.nim) is in the REQUIRED tier: the import chain
+#      from src/ct/codetracer.nim to the importing module still holds, and the
+#      preflight accepts a workspace of exactly the required siblings and
+#      refuses one missing any of those repos, by name, even when only the
+#      repo's `*_SRC` variable (which a build's environment may not carry) points at a copy.
 #
 # # No mocks
 #
@@ -115,8 +119,8 @@ readonly PREFLIGHT="$REPO_ROOT/scripts/require-siblings.sh"
 # not -- that suite's own classify_ref calls it `sha` and accepts it. So
 # launcher-recorder-e2e.yml now pins both to the revisions this repo's
 # flake.lock already pins them to, which is also the only value that keeps the
-# tup driver (which reads ../isonim and ../runquota) and the nix driver (which
-# reads flake.lock) on one tree. The remedy below is still the right end state
+# relative-path resolver (which reads ../isonim and ../runquota) and the nix
+# driver (which reads flake.lock) on one tree. The remedy below is still the right end state
 # and is still owed; the SHAs are a bridge, and deleting them once the manifest
 # declares the two repos is a one-line change.
 #
@@ -127,28 +131,20 @@ readonly PREFLIGHT="$REPO_ROOT/scripts/require-siblings.sh"
 # the lock is generated and then silently dropped), then drop the `=<sha>` from
 # the two entries in launcher-recorder-e2e.yml's `siblings:` block.
 #
-# THE REMAINING FOUR ARE A DIFFERENT CASE and are recorded as FOUND, not as
-# accepted. This suite's first run reported them, they are static facts about
-# the workflow file, and no CI run has yet corroborated them because neither
-# job has reached `build-once` recently -- `viewmodel-tests` died in `Setup dev
-# env` on a branch with no lock and then on an unrelated nixpkgs fetch, and
+# THE WINDOWS-INSTALLER ENTRIES ARE A DIFFERENT CASE and are recorded as
+# FOUND, not as accepted. This suite's first run reported them, they are static
+# facts about the workflow file, and no CI run has yet corroborated them because
 # `windows-installer-build` is release-gated and reports `skipped`. They are
-# listed rather than fixed because fixing them means editing jobs this change
+# listed rather than fixed because fixing them means editing a job this change
 # cannot exercise; each line says what is missing and what would close it.
+# (Two viewmodel-tests entries stood here too; they closed once that job
+# provisioned the lock-pinned siblings, and the suite asked for their removal.)
 KNOWN_GAPS=(
-	# viewmodel-tests provisions the IsoNim family through
-	# .github/actions/setup-isonim-siblings and adds codetracer-trace-format-nim,
-	# codetracer-js-recorder and runquota as clone-repo steps -- but not
-	# codetracer-trace-format (whose column in the required table is
-	# deliberately override-free) nor codetracer-native-recorder. Both ARE in
-	# the published lock, so both close with a bare entry.
-	"codetracer.yml|viewmodel-tests|codetracer-trace-format"
-	"codetracer.yml|viewmodel-tests|codetracer-native-recorder"
 
 	# windows-installer-build runs `bash scripts/build-once.sh` directly with an
 	# `env-flavor: windows-diy` setup-dev-env whose siblings: block carries only
 	# the three db-backend repos. The preflight is driver-agnostic -- it runs
-	# before the reprobuild/tup branch is even selected -- so the Windows leg
+	# before the build driver is even selected -- so the Windows leg
 	# needs the same workspace as the Linux one. Four of these six close with a
 	# bare entry; isonim and runquota need the manifest change above.
 	"codetracer.yml|windows-installer-build|isonim"
@@ -320,6 +316,60 @@ unset _repro_provides
 # -----------------------------------------------------------------------------
 echo "every job that runs 'just build-once' provisions the required siblings"
 
+# The `just` recipes that run build-once: `build-once` itself and every recipe
+# whose prerequisites reach it, transitively, read from the justfile. A job
+# running `just test-gui` (`test-gui *args: build-once build-siblings`) starts
+# the same preflight as one running `just build-once`, and matching only the
+# literal let `test-ui-tests-rr` clone three repos and pass this check
+# (codetracer-pm issue 2026-11-08-ct-core-imports-nim-pty-which-the-sibling-
+# check-calls-optional).
+build_once_recipes() { # <justfile> ; echoes one recipe name per line
+	awk '
+		# A recipe header: `[@]name [params...]: [deps...]` at column 0. Skip
+		# assignments (`x := ...`), settings, attributes and comments. Quoted
+		# strings are blanked first: a parameter default (`port="3000"`) or a
+		# dependency argument may hold `=`, `:` or `#`, and an earlier pattern
+		# that refused any `=` before the colon silently skipped every recipe
+		# with a defaulted parameter.
+		{
+			line = $0
+			gsub(/"[^"]*"/, "\"\"", line); gsub(/\047[^\047]*\047/, "\"\"", line)
+		}
+		line ~ /^[@A-Za-z0-9_-]+([ \t][^:]*)?:([ \t]|$)/ && line !~ /:=/ {
+			name = line; sub(/[ \t:].*/, "", name); sub(/^@/, "", name)
+			deps = line; sub(/^[^:]*:/, "", deps); sub(/#.*/, "", deps)
+			n = split(deps, toks, /[ \t]+/)
+			for (i = 1; i <= n; i++) {
+				t = toks[i]; gsub(/[()]/, "", t)
+				if (t != "" && t !~ /^&&$/) edges[name] = edges[name] " " t
+			}
+			names[name] = 1
+		}
+		END {
+			reach["build-once"] = 1
+			do {
+				changed = 0
+				for (r in names) {
+					if (r in reach) continue
+					n = split(edges[r], toks, " ")
+					for (i = 1; i <= n; i++) if (toks[i] in reach) { reach[r] = 1; changed = 1; break }
+				}
+			} while (changed)
+			for (r in reach) print r
+		}
+	' "$1"
+}
+
+BUILD_ONCE_RECIPES="$(build_once_recipes "$REPO_ROOT/justfile" | sort)"
+if ! grep -qx 'test-gui' <<<"$BUILD_ONCE_RECIPES"; then
+	fail "the justfile recipes that run build-once are readable" \
+		"recipe test-gui (whose prerequisites name build-once) is not among them:" \
+		"$(tr '\n' ' ' <<<"$BUILD_ONCE_RECIPES")" \
+		"the recipe parser regressed, so jobs that reach build-once through a" \
+		"recipe would silently drop out of this scan."
+fi
+build_once_pattern="scripts/build-once\\.sh|just[[:space:]]+(-[^[:space:]]+[[:space:]]+)*($(tr '\n' '|' <<<"$BUILD_ONCE_RECIPES" | sed 's/|$//'))([[:space:]\"'\'']|$)"
+
 gaps_seen=()
 missing_reports=()
 build_once_jobs=0
@@ -377,7 +427,7 @@ for wf in "$WORKFLOW_DIR"/*.yml; do
 		#
 		# A herestring feeds `grep` from a temporary file: no pipe, no writer,
 		# no EPIPE, and the exit status is `grep`'s own in every case.
-		grep -qE 'just build-once|scripts/build-once\.sh' <<<"$job_code" || continue
+		grep -qE "$build_once_pattern" <<<"$job_code" || continue
 		build_once_jobs=$((build_once_jobs + 1))
 
 		# What this job provisions: its own inline blocks, plus the blocks of
@@ -386,8 +436,12 @@ for wf in "$WORKFLOW_DIR"/*.yml; do
 		printf '%s\n' "$job_body" >"$job_tmp"
 		provided=" $(sibling_names_in_block "$job_tmp" | tr '\n' ' ') "
 		rm -f "$job_tmp"
+		# A composite counts only when a `uses:` line of the job's code names
+		# it. Matching anywhere in the body credited `test-ui-tests-rr` with
+		# setup-db-backend-siblings' siblings because a comment in its
+		# `siblings:` block cites that action's file for the refresh rule.
 		for comp in "${!COMPOSITE_PROVIDES[@]}"; do
-			if grep -q "actions/$comp" <<<"$job_body"; then
+			if grep -qE "^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*[^#[:space:]]*actions/$comp([@/[:space:]]|\$)" <<<"$job_code"; then
 				provided="${provided}${COMPOSITE_PROVIDES[$comp]} "
 			fi
 		done
@@ -395,7 +449,7 @@ for wf in "$WORKFLOW_DIR"/*.yml; do
 		while IFS= read -r repo_line; do
 			leaf="${repo_line##*/}"
 			[ -n "$leaf" ] && provided="${provided}${leaf} "
-		done < <(printf '%s\n' "$job_body" | sed -n 's/^[ \t]*repo:[ \t]*\([A-Za-z0-9_.-]*\/[A-Za-z0-9_.-]*\).*$/\1/p')
+		done < <(printf '%s\n' "$job_code" | sed -n 's/^[ \t]*repo:[ \t]*\([A-Za-z0-9_.-]*\/[A-Za-z0-9_.-]*\).*$/\1/p')
 
 		while IFS= read -r name; do
 			[ -n "$name" ] || continue
@@ -483,6 +537,9 @@ else
 	mkdir -p "$repo/scripts"
 	cp "$PREFLIGHT" "$repo/scripts/require-siblings.sh"
 	cp "$REPO_ROOT/scripts/toolchain-pins.sh" "$repo/scripts/toolchain-pins.sh" 2>/dev/null || true
+	# Both preflights source the shared submodule count.
+	mkdir -p "$repo/scripts/lib"
+	cp "$REPO_ROOT/scripts/lib/uninit-submodules.sh" "$repo/scripts/lib/uninit-submodules.sh"
 	# `.envrc` is what makes the dev-shell delegate FAIL: `toolchain-pins.sh
 	# --devshell-init` only looks for the generated `.pre-commit-config.yaml`
 	# when a `.envrc` is present, and without a failing delegate the branch
@@ -491,7 +548,7 @@ else
 	# against a mutant with the fix removed.
 	printf 'use flake\n' >"$repo/.envrc"
 	git -C "$repo" init -q 2>/dev/null
-	git -C "$repo" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init 2>/dev/null
+	git -C "$repo" -c user.email=t@t -c user.name=t -c commit.gpgsign=false commit -q --allow-empty -m init 2>/dev/null
 
 	# The condition that mattered: no submodules at all, so `grep -c '^-'`
 	# counts zero and exits 1.
@@ -533,34 +590,100 @@ fi
 # -----------------------------------------------------------------------------
 # 6. Every sibling the `ct` compile imports is in the REQUIRED tier.
 #
-# The defect being pinned (codetracer-pm issue 2026-10-30-require-siblings-
-# calls-io-mon-advisory-but-build-once-cannot-compile-ct-without-it): io-mon
-# and nim-stackable-hooks sat in the ADVISORY tier, so a workspace without them
-# passed the preflight ("optional sibling repo(s) are missing ... The build
-# continues") and then failed in tup on `cannot open file: io_mon/depfile`.
-# `src/ct_test/incremental/io_mon_capture.nim` imports both unconditionally and
-# is reached from every `ct` build (src/ct/codetracer.nim ->
-# ../ct_test/incremental_cli -> incremental/io_mon_capture).
+# The defects being pinned:
 #
-# Executed, not grepped: the real preflight runs against a throwaway workspace
-# holding the probe file of every REQUIRED row and nothing else. It must
+#   * codetracer-pm issue 2026-10-30-require-siblings-calls-io-mon-advisory-
+#     but-build-once-cannot-compile-ct-without-it: io-mon and
+#     nim-stackable-hooks sat in the ADVISORY tier, so a workspace without them
+#     passed the preflight ("optional sibling repo(s) are missing ... The build
+#     continues") and then failed in the compile on `cannot open file: io_mon/depfile`.
+#     `src/ct_test/incremental/io_mon_capture.nim` imports both
+#     unconditionally and is reached from every `ct` build.
+#   * codetracer-pm issue 2026-11-08-ct-core-imports-nim-pty-which-the-
+#     sibling-check-calls-optional: the same mistake for nim-pty. Since
+#     4e856d570 `src/common/shell_session.nim` imports `nim_pty`, and `ct`
+#     compiles it for `ct shell-session` (src/ct/codetracer.nim ->
+#     shell_session_command -> ../common/shell_session). The preflight still
+#     called nim-pty a TUI-only advisory sibling, the launcher-recorder-e2e
+#     workflow did not clone it, and its `Build the codetracer-desktop core`
+#     step died on `shell_session.nim(40, 8) Error: cannot open file: nim_pty`.
+#
+# Statically checked first: each row carries the chain of imports from
+# src/ct/codetracer.nim to the module that imports the sibling, and every link
+# is verified against the source -- the importing file names the next module,
+# and that module resolves to the next file in the chain. So a row cannot
+# outlive the imports it stands for, and a reader can see WHY `ct` needs it.
+#
+# Then executed, not grepped: the real preflight runs against a throwaway
+# workspace holding the probe file of every REQUIRED row and nothing else. It
+# must
 #   a. accept that workspace (the control -- otherwise b proves nothing, and it
-#      also pins that nim-shm-queue / nim-shm-gset, which `ct`'s
-#      `io_mon/depfile` closure does not reach, are NOT required);
+#      also pins that nim-shm-gset, which `ct`'s `io_mon/depfile` closure does
+#      not reach, is NOT required), without naming nim-shm-queue, which
+#      nothing here uses, even in strict mode;
 #   b. refuse it, naming the repo, once one of CT_IMPORT_SIBLINGS is removed;
 #   c. still refuse when only the repo's *_SRC variable points at a copy,
-#      because tup strips those variables before `config.nims` reads them.
-# The module list is checked against io_mon_capture.nim's imports first, so
-# the list below cannot outlive the imports it stands for.
+#      because the preflight requires the checkout the relative-path resolvers
+#      read; a variable that only some builds carry does not stand in for it.
+#      nim-pty has no such variable (config.nims reaches it only as
+#      ../nim-pty/src), so its row leaves the column empty and c does
+#      not apply to it.
 # -----------------------------------------------------------------------------
 echo "every sibling the ct compile imports is a REQUIRED sibling"
 
-readonly CT_IMPORT_MODULE="$REPO_ROOT/src/ct_test/incremental/io_mon_capture.nim"
-# repo | module imported by CT_IMPORT_MODULE | env var tup does not export
+# repo | module the chain's last file imports | env var the preflight does not honour
+#   (empty: none exists) | import chain
+#
+# The chain is space-separated `<file>:<import spelling>` links, starting at
+# src/ct/codetracer.nim. Each spelling, resolved against its file's directory,
+# must name the next link's file; the last link's spelling is the sibling's
+# module.
 CT_IMPORT_SIBLINGS=(
-	"io-mon|io_mon/depfile|IO_MON_SRC"
-	"nim-stackable-hooks|stackable_hooks/propagation|NIM_STACKABLE_HOOKS_SRC"
+	"io-mon|io_mon/depfile|IO_MON_SRC|src/ct/codetracer.nim:../ct_test/incremental_cli src/ct_test/incremental_cli.nim:incremental/io_mon_capture src/ct_test/incremental/io_mon_capture.nim:io_mon/depfile"
+	"nim-stackable-hooks|stackable_hooks/propagation|NIM_STACKABLE_HOOKS_SRC|src/ct/codetracer.nim:../ct_test/incremental_cli src/ct_test/incremental_cli.nim:incremental/io_mon_capture src/ct_test/incremental/io_mon_capture.nim:stackable_hooks/propagation"
+	"nim-pty|nim_pty||src/ct/codetracer.nim:shell_session_command src/ct/shell_session_command.nim:../common/shell_session src/common/shell_session.nim:nim_pty"
 )
+
+# True when <file> imports <spelling>: on a non-comment line, as a whole token
+# of an `import` statement, a bracketed `std/[...]` list, or a line of a
+# multi-line `import` block (src/ct/codetracer.nim uses one). Indentation is
+# allowed, because `ct shell-session` is imported under `when not defined(js)`.
+file_imports() { # <file> <spelling>
+	local pattern
+	pattern="$(printf '%s' "$2" | sed 's/[.]/\\./g')"
+	# Herestring, not a pipe: `grep -q` stops at its first match, and under
+	# `pipefail` the SIGPIPE that kills a still-writing `sed` would turn a
+	# match into a failure (see the note on job scanning in assertion 3).
+	grep -qE "(^|[[:space:],\[])${pattern}([[:space:],]|\]|$)" <<<"$(sed 's/#.*//' "$1")"
+}
+
+# Echoes "" when the chain holds, else the first broken link, described.
+check_import_chain() { # <module> <chain>
+	local module="$1" link file spelling expected="" prev_dir=""
+	local -a links
+	read -r -a links <<<"$2"
+	for link in "${links[@]}"; do
+		file="${link%%:*}"
+		spelling="${link#*:}"
+		if [ -n "$expected" ] && [ "$file" != "$expected" ]; then
+			printf '%s' "the chain jumps: the previous link resolves to $expected, not $file"
+			return
+		fi
+		if [ ! -f "$REPO_ROOT/$file" ]; then
+			printf '%s' "$file does not exist"
+			return
+		fi
+		if ! file_imports "$REPO_ROOT/$file" "$spelling"; then
+			printf '%s' "$file no longer imports $spelling"
+			return
+		fi
+		prev_dir="$(dirname "$file")"
+		expected="$(realpath -m --relative-to="$REPO_ROOT" "$REPO_ROOT/$prev_dir/$spelling.nim")"
+	done
+	if [ "$spelling" != "$module" ]; then
+		printf '%s' "the chain ends at $spelling, not at the sibling module $module"
+	fi
+}
 
 # Build a workspace with every REQUIRED row's probe present, minus $2 (a repo
 # name, or empty). Echoes the workspace root.
@@ -581,8 +704,9 @@ tier_fixture_root="$(mktemp -d)"
 trap 'rm -rf "${fixture:-}" "$tier_fixture_root"' EXIT
 make_tier_workspace() { # <label> <omit-name> ; echoes the workspace root
 	local ws_dir="$tier_fixture_root/$1" row name probe
-	mkdir -p "$ws_dir/codetracer/scripts"
+	mkdir -p "$ws_dir/codetracer/scripts/lib"
 	cp "$PREFLIGHT" "$ws_dir/codetracer/scripts/require-siblings.sh"
+	cp "$REPO_ROOT/scripts/lib/uninit-submodules.sh" "$ws_dir/codetracer/scripts/lib/uninit-submodules.sh"
 	while IFS= read -r row; do
 		[ -n "$row" ] || continue
 		IFS='|' read -r name probe <<<"$row"
@@ -606,13 +730,16 @@ run_tier_preflight() { # <workspace root> [VAR=value...]
 }
 
 for entry in "${CT_IMPORT_SIBLINGS[@]}"; do
-	IFS='|' read -r name module _ <<<"$entry"
-	if grep -qE "^import[[:space:]]+${module}([[:space:]]|$)" "$CT_IMPORT_MODULE"; then
-		ok "io_mon_capture.nim still imports $module (from $name)"
+	IFS='|' read -r name module _ chain <<<"$entry"
+	broken="$(check_import_chain "$module" "$chain")"
+	if [ -z "$broken" ]; then
+		ok "src/ct/codetracer.nim still reaches \`import $module\` (from $name): ${chain// / -> }"
 	else
-		fail "io_mon_capture.nim still imports $module (from $name)" \
-			"the import is gone, so this entry of CT_IMPORT_SIBLINGS no longer stands" \
-			"for anything -- drop it here, and reconsider $name's tier in the preflight."
+		fail "src/ct/codetracer.nim still reaches \`import $module\` (from $name)" \
+			"$broken." \
+			"This entry of CT_IMPORT_SIBLINGS no longer stands for what it says: re-trace" \
+			"the chain, or, if \`ct\` really stopped importing $module, drop the entry and" \
+			"reconsider $name's tier in the preflight."
 	fi
 done
 
@@ -620,15 +747,35 @@ control_ws="$(make_tier_workspace control "")"
 control_out="$(run_tier_preflight "$control_ws")"
 control_rc=$?
 if [ "$control_rc" -eq 0 ]; then
-	ok "the preflight accepts a workspace holding exactly the required siblings (no nim-shm-queue / nim-shm-gset)"
+	ok "the preflight accepts a workspace holding exactly the required siblings (no nim-shm-gset)"
 else
 	fail "the preflight accepts a workspace holding exactly the required siblings" \
 		"it exited $control_rc, so the refusals below would prove nothing. First line:" \
 		"$(printf '%s' "$control_out" | head -1)"
 fi
 
+# nim-shm-queue is not even advisory: io-mon dropped it (io-mon 34306f1, which
+# the io-mon revision repro.lock pins carries) and nothing in this repository
+# imports `shm_queue`, so the preflight neither requires it nor warns that it
+# is missing -- not even in the strict mode that promotes every advisory row.
+if grep -q 'nim-shm-queue' <<<"$control_out"; then
+	fail "the preflight does not ask for nim-shm-queue" \
+		"its output names it:" \
+		"$(grep 'nim-shm-queue' <<<"$control_out" | head -3)"
+else
+	ok "the preflight does not ask for nim-shm-queue"
+fi
+strict_out="$(run_tier_preflight "$control_ws" CODETRACER_STRICT_SIBLING_CHECK=1)"
+if grep -q 'nim-shm-queue' <<<"$strict_out"; then
+	fail "the strict preflight does not require nim-shm-queue" \
+		"its output names it:" \
+		"$(grep 'nim-shm-queue' <<<"$strict_out" | head -3)"
+else
+	ok "the strict preflight does not require nim-shm-queue"
+fi
+
 for entry in "${CT_IMPORT_SIBLINGS[@]}"; do
-	IFS='|' read -r name module var <<<"$entry"
+	IFS='|' read -r name module var _ <<<"$entry"
 	omit_ws="$(make_tier_workspace "without-$name" "$name")"
 	omit_out="$(run_tier_preflight "$omit_ws")"
 	omit_rc=$?
@@ -639,25 +786,121 @@ for entry in "${CT_IMPORT_SIBLINGS[@]}"; do
 	else
 		fail "the preflight refuses a workspace without $name and names it" \
 			"exit $omit_rc. \`ct\` cannot compile without \`$module\`, so a zero exit here is" \
-			"the defect: the build proceeds and dies in tup on \`cannot open file: $module\`." \
+			"the defect: the build proceeds and dies in the compile on \`cannot open file: $module\`." \
 			"First line: $(printf '%s' "$omit_out" | head -1)"
 	fi
 
-	# A copy of the repo reachable ONLY through the variable tup strips.
+	# A copy of the repo reachable ONLY through the *_SRC variable.
+	if [ -z "$var" ]; then
+		echo "  skip $name has no *_SRC override variable to test (the build reaches it only as ../$name/src)"
+		continue
+	fi
 	alias_dir="$tier_fixture_root/alias-$name/src"
 	mkdir -p "$alias_dir/$(dirname "$module")"
 	: >"$alias_dir/$module.nim"
 	alias_out="$(run_tier_preflight "$omit_ws" "$var=$alias_dir")"
 	alias_rc=$?
 	if [ "$alias_rc" -ne 0 ] && grep -qE "^[[:space:]]*\*[[:space:]]+$name([[:space:]]|$)" <<<"$alias_out"; then
-		ok "$var alone does not satisfy the $name requirement (tup strips it)"
+		ok "$var alone does not satisfy the $name requirement (the checkout is required)"
 	else
 		fail "$var alone does not satisfy the $name requirement" \
-			"exit $alias_rc with $var=$alias_dir and no ../$name checkout. src/Tuprules.tup" \
-			"does not export $var, so under tup config.nims never sees it and the" \
-			"compile still fails on \`$module\`."
+			"exit $alias_rc with $var=$alias_dir and no ../$name checkout. The" \
+			"preflight requires the checkout, because a build whose environment" \
+			"does not carry $var still fails on \`$module\`."
 	fi
 done
+
+# -----------------------------------------------------------------------------
+# 7. The submodule count leaves out exactly `examples/recordings`.
+#
+# Both preflights (`toolchain-pins.sh --devshell-init`, `require-siblings.sh`)
+# refuse a checkout with uninitialised submodules, through one shared count
+# (scripts/lib/uninit-submodules.sh). `examples/recordings` holds committed
+# recordings, not build input, so it alone is left out, by its full path; every
+# other uninitialised submodule still stops the build -- including one whose
+# path merely starts with the same words.
+#
+# The fixture is a real parent repo with three real submodules (local file
+# remotes), cloned without them, so `git submodule status` marks all three `-`.
+# -----------------------------------------------------------------------------
+echo
+echo "the submodule count leaves out exactly examples/recordings"
+
+if ! command -v git >/dev/null 2>&1; then
+	fail "exercise the submodule count" "git is unavailable, so this assertion cannot run"
+else
+	sm_root="$(mktemp -d)"
+	trap 'rm -rf "${fixture:-}" "$tier_fixture_root" "$sm_root"' EXIT
+	g() { git -c user.email=t@t -c user.name=t -c commit.gpgsign=false \
+		-c protocol.file.allow=always -c init.defaultBranch=main "$@"; }
+	g init -q "$sm_root/sub" && g -C "$sm_root/sub" commit -q --allow-empty -m s
+	g init -q "$sm_root/parent"
+	for p in libs/needed examples/recordings examples/recordings-more; do
+		g -C "$sm_root/parent" submodule add -q "$sm_root/sub" "$p" >/dev/null 2>&1
+	done
+	g -C "$sm_root/parent" commit -q -m p
+	g clone -q "$sm_root/parent" "$sm_root/checkout"
+	checkout="$sm_root/checkout"
+	mkdir -p "$checkout/scripts/lib"
+	cp "$REPO_ROOT/scripts/toolchain-pins.sh" "$checkout/scripts/toolchain-pins.sh"
+	cp "$REPO_ROOT/scripts/lib/uninit-submodules.sh" "$checkout/scripts/lib/uninit-submodules.sh"
+	# shellcheck source=scripts/lib/uninit-submodules.sh
+	. "$REPO_ROOT/scripts/lib/uninit-submodules.sh"
+
+	all_dash="$(git -C "$checkout" submodule status 2>/dev/null | grep -c '^-')" || all_dash=0
+	if [ "$all_dash" -ne 3 ]; then
+		fail "the fixture has three uninitialised submodules" \
+			"git submodule status marks $all_dash with '-'; every case below would be vacuous"
+	else
+		ok "the fixture has three uninitialised submodules"
+	fi
+
+	# Case 1: the needed one and the near-miss count; examples/recordings does not.
+	n="$(ct_uninit_build_submodules "$checkout")"
+	if [ "$n" = 2 ]; then
+		ok "all three uninitialised: the count is 2 (examples/recordings left out)"
+	else
+		fail "all three uninitialised: the count is 2" "it is '$n'"
+	fi
+	report="$(cd "$checkout" && bash scripts/toolchain-pins.sh --devshell-init 2>&1)"
+	if grep -qF 'MISSING  2 uninitialised submodule(s)' <<<"$report"; then
+		ok "toolchain-pins --devshell-init reports the 2"
+	else
+		fail "toolchain-pins --devshell-init reports the 2" "$(grep -F 'submodule' <<<"$report" | head -3)"
+	fi
+
+	# Case 2: only examples/recordings left uninitialised: nothing is missing.
+	g -C "$checkout" submodule update -q --init libs/needed examples/recordings-more >/dev/null 2>&1
+	left="$(git -C "$checkout" submodule status 2>/dev/null | awk '/^-/{print $2}')"
+	if [ "$left" != "examples/recordings" ]; then
+		fail "only examples/recordings is left uninitialised" "still uninitialised: '$left'"
+	else
+		ok "only examples/recordings is left uninitialised"
+	fi
+	n="$(ct_uninit_build_submodules "$checkout")"
+	if [ "$n" = 0 ]; then
+		ok "examples/recordings alone: the count is 0"
+	else
+		fail "examples/recordings alone: the count is 0" "it is '$n'"
+	fi
+	report="$(cd "$checkout" && bash scripts/toolchain-pins.sh --devshell-init 2>&1)"
+	if grep -qF 'all submodules are initialised' <<<"$report" &&
+		! grep -qF 'uninitialised submodule(s)' <<<"$report"; then
+		ok "toolchain-pins --devshell-init reports no missing submodule"
+	else
+		fail "toolchain-pins --devshell-init reports no missing submodule" \
+			"$(grep -F 'submodule' <<<"$report" | head -3)"
+	fi
+
+	# Case 3: any OTHER submodule uninitialised still counts.
+	g -C "$checkout" submodule deinit -q -f examples/recordings-more >/dev/null 2>&1
+	n="$(ct_uninit_build_submodules "$checkout")"
+	if [ "$n" = 1 ]; then
+		ok "examples/recordings-more uninitialised again: the count is 1"
+	else
+		fail "examples/recordings-more uninitialised again: the count is 1" "it is '$n'"
+	fi
+fi
 
 echo
 if [ "$failures" -eq 0 ]; then

@@ -5,13 +5,23 @@ import
   ../viewmodel/session_vm,
   shortcut_labels,
   trace_macro, trace_static,
-  column_click_resolver, editor_scope,
+  editor_scope,
   editor_decoration_layers, trace_redraw_policy,
-  flow_line_styles, review_flow_adapter, review_flow_selection,
+  flow_line_styles, flow_condition_highlight, review_flow_adapter, review_flow_selection,
+  editor_omniscience_modes,
   ../[ renderer, communication, event_helpers, lsp_router ],
   ../../common/[ ct_event, review_source_paths ]
 
 from welcome_screen import resetView
+from breakpoint_condition_dialog import showBreakpointConditionDialog
+from std/os import extractFilename
+from ./plugin_hooks import pluginMarksChanged
+from ../lib/electron_presence import inElectron
+from ../view_vocabulary/markdown_text import markdownText
+from ./flow_chip_fit import installChipFit
+import ./editor_chrome
+import ./editor_tab_title
+from ./origin_chain_runtime import originHopMarksVisible, setOriginHopMarksRestyle
 
 proc findTRNode(node: js): js =
   ## The table row `node` is in (or is).
@@ -40,13 +50,30 @@ from ../viewmodel/viewmodels/run_control_ownership import rollbackRunSpinner
 # is still drawn by `ui/flow.nim`'s FlowComponent (D7.4 (b) is open).
 # ---------------------------------------------------------------------------
 import std/[json, tables]
+import ../viewmodel/page_lifetime
+from ../viewmodel/input/editor_pointer import PointerElement, PointerButton,
+  PointerOperation, pointerOperation, pointerModsOf
+from ./chord_display import displayedChord
+from ../viewmodel/editor/word_classifier import UsualWordSeparators
 from ../viewmodel/backend/backend_service import BackendService, BackendFuture
 import ../viewmodel/store/replay_data_store
 from ../viewmodel/viewmodels/editor_vm import
   EditorVM, createEditorVM
 import ./editor_points
+import ../view_vocabulary/editor_replay_classes
+from ../lib/monaco_appearance import installMonacoGutterSeparator
+import ./word_wrap
+import ./editor_options
 # The shared flow line-styling rule over the flow model's window.
 from ../viewmodel/viewmodels/flow_vm import flowStyledLinesOf
+from ../viewmodel/viewmodels/flow_layout import textOf, FlowValueDisplayFilter,
+  FlowStopPlace, sameCallAsWindow
+import ../viewmodel/viewmodels/omniscience_options
+# The developer setting `sharedEditor`: the source editor is the shared
+# editing core behind Monaco's API (`shared_editor_facade`) instead of Monaco.
+import ./shared_editor, ./shared_editor_facade, ./shared_editor_flag,
+  ./editor_surface,
+       ./shared_editor_lsp
 from isonim/core/owner import createRoot
 from isonim/core/computation import createEffect
 from isonim/core/batch import untrack
@@ -117,6 +144,7 @@ proc watchEditorPoints(store: ReplayDataStore) =
             editor.refreshEditorLine(line)
         drawnMarks[path] = now
         editor.applyColumnBreakpointDecorations()
+        editor.updateGlyphMarks()
 
     # MONACO FOLLOWS THE EDITOR SURFACE (Shared-DOM-Front-Ends D7.4 (a)): the
     # execution line, the flow's line styles and the marks are re-applied
@@ -130,6 +158,16 @@ proc watchEditorPoints(store: ReplayDataStore) =
       for path, editor in data.ui.editors:
         if not editor.isNil and not editor.monacoEditor.isNil:
           editor.applyEventualStylesLines()
+
+# §11.4.4: the plugins' marks are drawn again in every open editor when the
+# plugins push new ones (`plugin_panes` calls this; the marks are drawn by
+# `updateGlyphMarks`).
+pluginMarksChanged = proc() =
+  if data.isNil or data.ui.isNil or data.ui.editors.isNil:
+    return
+  for path, editor in data.ui.editors:
+    if not editor.isNil and not editor.monacoEditor.isNil:
+      editor.updateGlyphMarks()
 
 proc initEditorVMFromSession*(vm: EditorVM) =
   ## Hand the pane the session's `EditorVM` — the one
@@ -171,8 +209,9 @@ proc initEditorVM() =
     disconnectProc: proc() = discard,
   )
 
-  editorVMStore = createReplayDataStore(stubBackend)
-  editorVMInstance = createEditorVM(editorVMStore)
+  editorVMStore = createPageLived(proc(): ReplayDataStore =
+    createReplayDataStore(stubBackend))
+  editorVMInstance = createPageLived(proc(): EditorVM = createEditorVM(editorVMStore))
   clog "EditorVM: parallel ViewModel instance created (stub backend)"
 
 proc ownPaneStore(self: EditorViewComponent): ReplayDataStore =
@@ -250,11 +289,21 @@ proc clearViewZones*(self: EditorViewComponent) =
 # through `key_router.toggleMacroExpansionHook`, installed by `ui_js`. It used
 # to be the Monaco `commands` table's `ALT+KeyE`, which ran it instead of
 # focusing the Event Log whenever the caret was in the editor.
+var pointerEditor*: EditorViewComponent = nil
+  ## The editor view the pointer last moved over (its `onMouseMove`). The
+  ## expansion toggle acts on the line under the pointer, so it belongs to
+  ## this editor, not to the one with the keyboard or the active one: opening
+  ## an expansion makes ITS editor the active one, and the toggle sent there
+  ## found no expansion and left the open one open (codetracer-pm issue
+  ## 2026-11-17).
+
 proc toggleMacroExpansion*(self: EditorViewComponent) =
   if self.lastMouseMoveLine != -1:
     if self.expanded.hasKey(self.lastMouseMoveLine):
       self.expanded[self.lastMouseMoveLine].isExpanded = not self.expanded[self.lastMouseMoveLine].isExpanded
       self.data.redraw()
+      if not expansionsChangedHook.isNil:
+        expansionsChangedHook(self)
     else:
       expand(self.path, self.lastMouseMoveLine)
 
@@ -443,17 +492,32 @@ proc toDeltaDecorations(
             inlineClassName: line.afterClass,
             inlineClassNameAffectsLetterSpacing: true}}))
       continue
+    let hasExplicitCols = line.startColumn > 0 and line.endColumn > line.startColumn
+    let rangeStart =
+      if hasExplicitCols: min(line.startColumn, endIndex)
+      else: startIndex
+    let rangeEnd =
+      if hasExplicitCols: min(line.endColumn, endIndex)
+      else: endIndex
+    if hasExplicitCols and rangeEnd <= rangeStart:
+      continue
+    let clsStr = if line.class.isNil: "" else: $line.class
+    let isExecLine = "on" in clsStr.splitWhitespace()
+    let opts = js{
+      isWholeLine: (if hasExplicitCols: false
+                    else: isWholeLineStyle(clsStr, classSet = not line.class.isNil)),
+      stickiness: 1,
+      className: line.class,
+      inlineClassName: line.inlineClass}
+    if isExecLine:
+      opts["marginClassName"] = cstring"ct-gutter-exec-row"
+    elif not line.marginClass.isNil:
+      opts["marginClassName"] = line.marginClass
+    if not line.lineNumberClass.isNil:
+      opts["lineNumberClassName"] = line.lineNumberClass
     result.add(DeltaDecoration(
-      `range`: newMonacoRange(line.line, startIndex, line.line, endIndex),
-      options: js{
-        isWholeLine: line.class.isNil or
-                     ui_imports.jslib.startsWith(line.class, "on") or
-                     line.class == "diff-added" or
-                     ui_imports.jslib.startsWith(line.class, "line-diff-") or
-                     line.class == "flow-taken" or
-                     line.class == "flow-not-taken",
-        className: line.class,
-        inlineClassName: line.inlineClass}))
+      `range`: newMonacoRange(line.line, rangeStart, line.line, rangeEnd),
+      options: opts))
 
 proc styleLines(
     self: EditorViewComponent,
@@ -545,12 +609,24 @@ proc applyColumnBreakpointDecorations*(self: EditorViewComponent) =
             endColumn = maxColumn
           if endColumn <= column:
             endColumn = column + 1
-      let hoverText = cstring("Column breakpoint at line " & $line &
-                              ", column " & $b.column)
+      # Plain text in Monaco's markdown hover (`markdownText`): the condition
+      # is the user's own text, and must show as written.
+      let hoverText = cstring(markdownText("Column breakpoint at line " & $line &
+                              ", column " & $b.column &
+                              (if b.condition.len > 0: ", when " & b.condition
+                               else: "")))
+      # Computed here, not inside `js{…}`: the literal builds a closure, and `b`
+      # is a `lent` loop variable, which a closure cannot capture (the Nix
+      # build's compiler refuses it: "cannot be captured as it would violate
+      # memory safety").
+      let markerClass =
+        if b.condition.len > 0:
+          cstring"ct-column-breakpoint-marker ct-breakpoint-conditional"
+        else: cstring"ct-column-breakpoint-marker"
       newDecorations.add(DeltaDecoration(
         `range`: newMonacoRange(line, column, line, endColumn),
         options: js{
-          inlineClassName: cstring"ct-column-breakpoint-marker",
+          inlineClassName: markerClass,
           stickiness: 1,
           hoverMessage: js{value: hoverText}}))
   self.columnBreakpointDecorations = self.monacoEditor.deltaDecorations(
@@ -569,119 +645,72 @@ proc setColumnBreakpoint*(
   setAnchoredBreakpoint(editorPointStore(), $tabInfo.name, line, column)
 
 
-proc lineActionClickAt*(
-    self: EditorViewComponent;
-    tabInfo: TabInfo;
-    line: int;
-    monacoColumn: Option[int];
-    onGutterElement: bool;
-    lineMaxColumn: Option[int] = none(int)) =
-  ## M6 — dispatch a gutter / editor click to either the legacy
-  ## line-only ``toggleBreakpoint`` or the column-aware
-  ## ``addColumnBreakpoint`` path, based on the resolver in
-  ## ``column_click_resolver``.
+const
+  # Monaco's `MouseTargetType`.
+  MouseTargetGutterGlyphMargin = 2
+  MouseTargetGutterLineNumbers = 3
+  MouseTargetGutterLineDecorations = 4
+
+proc toggleInlineBreakpointAt*(self: EditorViewComponent; path: cstring;
+                               line, column: int) =
+  ## Shift+F9 and the context menu's inline entry, at the caret. The column
+  ## rule is the shared one (`sdk/breakpoints.inlineBreakpointPlan`).
+  var lastColumn = 0
+  let textModel = self.monacoEditor.getModel()
+  if not textModel.isNil:
+    lastColumn = textModel.getLineMaxColumn(line)
+  toggleInlineBreakpoint(editorPointStore(), $path, line, column, lastColumn)
+
+
+proc toggleGlyphEnabled(self: EditorViewComponent; path: cstring; line: int) =
+  ## Gesture 8: enable or disable the line's breakpoint; nothing on a line with
+  ## none (`DebuggerService.enable` acts only on one the line has).
+  let held = breakpointOn($path, line)
+  if held.isSome:
+    discard setBreakpointEnabled(editorPointStore(), $path, line,
+                                 not held.get.enabled)
+
+proc isEditorInEditState*(self: EditorViewComponent): bool =
+  ## True whenever the editor is actively in an editing state — either Edit mode
+  ## (`switchToEdit`) or editable mode toggled via `Ctrl+E` (`toggleReadOnly`).
+  ## While editing, replay overlays (omniscience pills, loop sliders, execution
+  ## pointer/highlight, and tracepoint view zones) are hidden so the user edits
+  ## a clean code surface.
+  not self.isNil and not self.data.isNil and not self.data.ui.isNil and
+    (isEditingMode(self.data.ui.mode) or not self.data.ui.readOnly)
+
+proc clearFlowOverlayForSourceReload*(self: EditorViewComponent) =
+  ## Clear stale flow widgets, view zones, loop sliders, and Monaco flow/exec
+  ## decorations BEFORE replacing the editor buffer (`setValue`) on an external
+  ## file reload.
   ##
-  ## The pixel→column mapping is provided by Monaco
-  ## (``e.target.position.column``) when available; this proc just
-  ## consumes the resolver's verdict.  Pulling the dispatch out of
-  ## the raw DOM event handler keeps the legacy
-  ## ``lineActionClick(element)`` path untouched for the
-  ## ``gutter-line`` / ``gutter-breakpoint`` HTML elements that the
-  ## CodeTracer custom gutter emits.
-  if line <= 0:
+  ## Without this, Monaco's `setValue` replaces `(1,1)..(EOF,EOL)` while old
+  ## decorations are still attached, stretching stale branch/skip decorations
+  ## across the entire file (the all-green editor flash during agent edits) and
+  ## leaving old inline value pills colliding with the updated source lines.
+  if self.isNil:
     return
-  let resolution = resolveColumnClick(
-    line = line,
-    monacoColumn = monacoColumn,
-    onGutterElement = onGutterElement,
-    lineMaxColumn = lineMaxColumn)
-  case resolution.kind
-  of ColumnAwareClick:
-    self.setColumnBreakpoint(tabInfo, resolution.line, resolution.column)
-  of GutterClick:
-    toggleBreakpoint(editorPointStore(), $tabInfo.name, resolution.line)
+  if not self.path.isNil and self.path.len > 0:
+    resetFlowValueChangeTrackerForFile($self.path)
+  if not self.flow.isNil:
+    try:
+      self.flow.clear()
+    except:
+      discard
+  if not self.monacoEditor.isNil:
+    self.styleLines(self.monacoEditor, @[], @[], flowDataAvailable = true)
 
-
-proc lineActionClick(self: EditorViewComponent, tabInfo: TabInfo, line: js) =
-  var element = line
-  var dataset = element.dataset
-
-  if dataset.line.isNil:
-    element = element.parentNode
-    dataset = element.dataset
-
-  if not dataset.line.isNil:
-    let lineNumber = cast[cstring](dataset.line).parseJSInt()
-    toggleBreakpoint(editorPointStore(), $tabInfo.name, lineNumber)
-
-proc lineActionContextMenu(self: EditorViewComponent, tabInfo: TabInfo, line: js) =
-  # PLAT-50: THE PARENT'S DATASET IS READ AFTER MOVING TO IT, as
-  # `lineActionClick` does. It read the clicked element's `dataset` once and
-  # kept it, so a right-click on a gutter marker (whose `data-line` is on the
-  # `.gutter` row around it) moved to the row and then tested the marker's
-  # empty dataset again — measured on the real desktop: a right-click on a
-  # breakpoint enabled nothing and disabled nothing
-  # (`plat50-desktop-capture.spec.ts`).
-  var element = line
-  var dataset = element.dataset
-
-  if dataset.line.isNil:
-    element = element.parentNode
-    dataset = element.dataset
-  if not dataset.line.isNil:
-    let lineNumber = cast[cstring](dataset.line).parseJSInt()
-    let path = $tabInfo.name
-    let held = breakpointOn(path, lineNumber)
-    # An empty slot does nothing (`isGutterToggleTarget`): no row, no request.
-    if held.isSome:
-      discard setBreakpointEnabled(editorPointStore(), path, lineNumber,
-                                   not held.get.enabled)
-
-proc isGutterToggleTarget(target: js): bool =
-  ## Whether a right click on `target` is the gutter's enable / disable toggle
-  ## (`Editor-Pane.md`, "On the gutter", gesture 8, the glyph column's right
-  ## click): an element with a class starting with `gutter-breakpoint`, which
-  ## is the breakpoint's marker (`gutter-breakpoint-enabled` / `-disabled` /
-  ## `-error`, drawn by `trace.editorLineNumber`). An exact
-  ## `gutter-breakpoint` matched no element the gutter draws (PLAT-50).
-  ##
-  ## AND THE EMPTY SLOT, `gutter-no-breakpoint`. On a line with no breakpoint
-  ## `trace.editorLineNumber` draws this placeholder where the marker would
-  ## be (it is what shows the faint dot on hover), so it IS that line's glyph
-  ## column, and gesture 8 governs it too: "On a line without a breakpoint it
-  ## does nothing." Before it was matched here, a right click on it reached
-  ## Monaco's `onContextMenu` as an ordinary margin press and opened the
-  ## editor's menu (`gutter_right_click_menu.spec.ts`, step 6).
-  ##
-  ## Matching it gives "does nothing" from the two listeners as they are:
-  ## Monaco's menu stands down, and the container listener's
-  ## `lineActionContextMenu` changes nothing: with no breakpoint on the line
-  ## the store holds no row for it, so nothing is planned and nothing is sent.
-  ## The class is drawn only by `trace.editorLineNumber`, in the gutter, so no
-  ## surface where the menu should open carries it.
-  ##
-  ## NOT THE LINE NUMBER. `gutter-line` is the element holding the line's
-  ## number, and a right click on the line numbers opens the editor's menu for
-  ## that line (the same section, after its table). It used to toggle here as
-  ## well, so one press both toggled and opened a menu built before the
-  ## toggle: the defect this predicate exists to stop. The menu carries the
-  ## breakpoint entries, so nothing the toggle offered is lost there.
-  ##
-  ## ONE TEST FOR BOTH LISTENERS. The container's `contextmenu` listener
-  ## toggles on exactly these targets, and Monaco's `onContextMenu` must stand
-  ## down on exactly the same ones (see there). Two copies of the class test
-  ## could drift apart, and a target one of them matched and the other did
-  ## not would bring the stale menu back, or a press with no answer at all.
-  if target.isNil or target.classList.isNil:
-    return false
-  for element in cast[seq[cstring]](target.classList):
-    if cstrutils.startsWith(element, cstring"gutter-breakpoint") or
-        element == cstring"gutter-no-breakpoint":
-      return true
-  false
+clearEditorFlowOnReloadHook = clearFlowOverlayForSourceReload
 
 method clear*(self: EditorViewComponent) =
-  self.flow.clear()
+  if not self.flow.isNil:
+    self.flow.clear()
+  if self.isEditorInEditState():
+    for _, trace in self.traces:
+      if not trace.isNil:
+        trace.hideTraceViewZoneForEditMode()
+    self.applyEventualStylesLines()
+    self.updateLineNumbersOnly()
 
 func has(tab: TabInfo, instruction: Instruction, i: int, offset: int64): bool =
   if i + 1 < tab.instructions.instructions.len:
@@ -704,6 +733,14 @@ proc colorLines(self: EditorViewComponent): seq[MonacoLineStyle] =
   var lines: seq[MonacoLineStyle] = @[]
   var tabInfo = self.tabInfo
 
+  # In Edit state, suppress the replay execution-line highlight so the editor
+  # presents a clean editing surface.
+  if self.isEditorInEditState():
+    if not tabInfo.isNil and tabInfo.highlightLine != NO_LINE:
+      lines.add(MonacoLineStyle(line: tabInfo.highlightLine, class: cstring"highlight"))
+      self.monacoEditor.revealLineInCenterIfOutsideViewport(tabInfo.highlightLine)
+    return lines
+
   # THE EXECUTION LINE IS THE SESSION'S (Shared-DOM-Front-Ends D7.4 (a)):
   # the source view's is the editor surface's — the line the terminal and
   # GPUI mark for the same position — and the C source, instruction and
@@ -712,31 +749,32 @@ proc colorLines(self: EditorViewComponent): seq[MonacoLineStyle] =
   case self.editorView:
   of ViewSource:
     if stop.isExpanded:
-      if stop.line > 0 and cstring(stop.path) == tabInfo.name:
+      if stop.line > 0 and sameSourceRevisionPath(cstring(stop.path), tabInfo.name):
         # e.g. 2 - 1 + 1 -> 2. 2 - 2 + 1 -> 1
         let line = stop.line - stop.expansionFirstLine + 1
-        lines.add(MonacoLineStyle(line: line, class: cstring(fmt"on on-{line}")))
+        lines.add(MonacoLineStyle(line: line, class: cstring(executionLineClass(line))))
     else:
       let line = webEditorSurface($tabInfo.name, 1, 0, nil).executionLine
       if line > 0:
-        lines.add(MonacoLineStyle(line: line, class: cstring(fmt"on on-{line}")))
+        lines.add(MonacoLineStyle(line: line, class: cstring(executionLineClass(line))))
 
   of ViewTargetSource:
-    if stop.cLine > 0 and cstring(stop.cPath) == tabInfo.name:
-      lines.add(MonacoLineStyle(line: stop.cLine, class: cstring(fmt"on on-{stop.cLine}")))
+    if stop.cLine > 0 and sameSourceRevisionPath(cstring(stop.cPath), tabInfo.name):
+      let mappedLine = targetSourceFormattedLine(tabInfo.name, stop.cLine)
+      lines.add(MonacoLineStyle(line: mappedLine, class: cstring(executionLineClass(mappedLine))))
 
   of ViewInstructions:
     if self.data.trace.lang in {LangC, LangCpp, LangRust, LangGo} and cstring(stop.asmName) == self.name or
        self.data.trace.lang == LangNim and cstring(stop.cAsmName) == self.name:
       var position = self.position()
       if position != NO_POSITION:
-        lines.add(MonacoLineStyle(line: position, class: cstring(fmt"on on-{position}")))
+        lines.add(MonacoLineStyle(line: position, class: cstring(executionLineClass(position))))
 
   of ViewCalltrace:
       let currentLocationName = cstring(stop.path & ":" & stop.functionName & "-" & stop.key)
       if currentLocationName == self.name:
         if stop.line > 0 and stop.line in stop.functionFirst .. stop.functionLast:
-          lines.add(MonacoLineStyle(line: stop.line - stop.functionFirst + 1, class: cstring"on"))
+          lines.add(MonacoLineStyle(line: stop.line - stop.functionFirst + 1, class: cstring(ExecutionLineCallClass)))
 
   else:
     discard
@@ -750,21 +788,59 @@ proc colorLines(self: EditorViewComponent): seq[MonacoLineStyle] =
 proc isLineStyleSet(conditionFlowLines: seq[MonacoLineStyle], position: int): bool =
   MonacoLineStyle(line: position, inlineClass: cstring"line-flow-hit") notin conditionFlowLines
 
+proc activeLoopIterations(flow: FlowComponent): seq[(int, int)] =
+  ## Currently displayed `(loopIndex, iteration)` for every loop in `flow`,
+  ## reading `loopStates` (the live source of truth updated on moves and slider
+  ## scrubs) and falling back to `flowLoops` if a loop's state has not been
+  ## created yet.
+  result = @[]
+  if flow.isNil or flow.flow.isNil:
+    return
+  for loopIdx in 1 ..< flow.flow.loops.len:
+    if flow.loopStates.hasKey(loopIdx):
+      result.add((loopIdx, flow.loopStates[loopIdx].activeIteration))
+    else:
+      let regLine = flow.flow.loops[loopIdx].registeredLine
+      if flow.flowLoops.hasKey(regLine):
+        let ls = flow.flowLoops[regLine].loopStep
+        if ls.loopIndex == loopIdx:
+          result.add((loopIdx, ls.iteration))
+
 proc flowStyleLines(self: EditorViewComponent, conditionFlowLines: seq[MonacoLineStyle]): seq[MonacoLineStyle] =
   var lines: seq[MonacoLineStyle] = @[]
   var flow = self.flow
 
   if not flow.isNil and not flow.flow.isNil:
+    # Track per-iteration active loop lines so loop-body lines skipped on the
+    # currently selected iteration dim with `line-flow-skip` instead of staying
+    # lit from earlier iterations.
+    var activeLoopSpecs: seq[tuple[loopIndex, iteration, registeredLine: int]] = @[]
+    for flowLoop in flow.flowLoops:
+      let curLoopStep = flowLoop.loopStep
+      if curLoopStep.loopIndex >= 0 and curLoopStep.loopIndex < flow.flow.loops.len:
+        activeLoopSpecs.add((
+          loopIndex: curLoopStep.loopIndex,
+          iteration: curLoopStep.iteration,
+          registeredLine: flow.flow.loops[curLoopStep.loopIndex].registeredLine,
+        ))
+    var stepSpecs: seq[tuple[loopIndex, iteration, line: int]] = @[]
+    if activeLoopSpecs.len > 0:
+      for st in flow.flow.steps:
+        stepSpecs.add((loopIndex: st.loopIndex, iteration: st.iteration, line: st.line))
+    let skippedLoopBodyLines = skippedActiveLoopBodyLines(activeLoopSpecs, stepSpecs)
+
     # The per-line decision lives in `ui/flow_line_styles.nim` so it can be
     # unit-tested headlessly, and so the guard it carries is shared with every
     # other reader of `branchesTaken`. Before RV-5 this loop indexed
     # `branchesTaken[0][0]` with no bounds check — a latent `IndexDefect` that
     # aborted the whole of `applyEventualStylesLines`.
-    for styled in flowStyledLinesOf(flow.flow[], flow.flow.finished):
+    let activeIters = activeLoopIterations(flow)
+    for styled in flowStyledLinesOf(flow.flow[], flow.flow.finished, activeIters):
       if isLineStyleSet(conditionFlowLines, styled.position):
         lines.add(MonacoLineStyle(
           line: styled.position,
-          inlineClass: cstring(flowLineStyleClass(styled.kind))))
+          inlineClass: cstring(flowLineStyleClassForIteration(
+            styled.kind, styled.position, skippedLoopBodyLines))))
 
   lines
 
@@ -872,6 +948,99 @@ proc reviewFlowStyleLines(self: EditorViewComponent): seq[MonacoLineStyle] =
             afterContent: cstring(chip.text),
             afterClass: cstring(ReviewInlineValueBoxClass)))
 
+proc lineTextAt(self: EditorViewComponent; position: int): string =
+  if position < 1:
+    return ""
+  if not self.monacoEditor.isNil:
+    try:
+      let model = self.monacoEditor.getModel()
+      if not model.isNil and position <= model.getLineCount():
+        return $cast[cstring](model.getLineContent(position))
+    except:
+      discard
+  if not self.tabInfo.isNil and position <= self.tabInfo.sourceLines.len:
+    return $self.tabInfo.sourceLines[position - 1]
+  ""
+
+proc allSourceLines(self: EditorViewComponent): seq[string] =
+  result = @[]
+  if not self.monacoEditor.isNil:
+    try:
+      let model = self.monacoEditor.getModel()
+      if not model.isNil:
+        let lineCount = model.getLineCount()
+        result = newSeq[string](lineCount)
+        for ln in 1 .. lineCount:
+          result[ln - 1] = $cast[cstring](model.getLineContent(ln))
+        return
+    except:
+      discard
+  if not self.tabInfo.isNil and self.tabInfo.sourceLines.len > 0:
+    result = newSeq[string](self.tabInfo.sourceLines.len)
+    for i, ln in self.tabInfo.sourceLines:
+      result[i] = $ln
+
+proc collectConditionVarValues(self: EditorViewComponent; flow: FlowComponent;
+                               loopId, loopIteration, position: int): Table[string, string] =
+  ## Gather recorded Flow variable values available at `position` within
+  ## `(loopId, loopIteration)` so compound conditions (`a && b`, `a || b`) can
+  ## highlight each evaluated sub-condition independently.
+  result = initTable[string, string]()
+  if flow.isNil or flow.flow.isNil:
+    return
+  # Pass 1: outer (non-loop) steps at or before `position`.
+  for step in flow.flow.steps:
+    if step.loopIndex == 0 and step.line > 0 and step.line <= position:
+      for v in step.beforeValues:
+        if v.expression.len > 0 and not v.value.isNil:
+          result[v.expression] = textOf(v)
+      for v in step.afterValues:
+        if v.expression.len > 0 and not v.value.isNil:
+          result[v.expression] = textOf(v)
+  # Pass 2: steps inside the active `(loopId, loopIteration)` up to `position`.
+  if loopId != 0:
+    for step in flow.flow.steps:
+      if step.loopIndex == loopId and step.iteration == loopIteration and
+         step.line > 0 and step.line <= position:
+        for v in step.beforeValues:
+          if v.expression.len > 0 and not v.value.isNil:
+            result[v.expression] = textOf(v)
+        for v in step.afterValues:
+          if v.expression.len > 0 and not v.value.isNil:
+            result[v.expression] = textOf(v)
+  # Pass 3: earlier branch outcomes in the same `(loopId, loopIteration)` whose
+  # condition expression was already proven true/false and whose base variable
+  # was not mutated between that branch and `position`.
+  if loopId >= 0 and loopId < flow.flow.branchesTaken.len and
+     loopIteration >= 0 and loopIteration < flow.flow.branchesTaken[loopId].len:
+    let bt = flow.flow.branchesTaken[loopId][loopIteration].table
+    for bLine, bStateOrd in bt:
+      if bLine < position and
+         bStateOrd >= ord(low(BranchState)) and bStateOrd <= ord(high(BranchState)):
+        let bState = BranchState(bStateOrd)
+        if bState in {Taken, NotTaken}:
+          let bText = self.lineTextAt(bLine)
+          let langPath = if self.path.isNil: "" else: $self.path
+          let cr = extractConditionRange(bText, langPath)
+          if cr.found:
+            let condExpr = bText[cr.startIdx ..< cr.endIdx].strip()
+            if condExpr.len > 0 and not result.hasKey(condExpr):
+              let dotPos = condExpr.find('.')
+              let baseIdent = if dotPos > 0: condExpr[0 ..< dotPos].strip() else: condExpr
+              var mutated = false
+              for step in flow.flow.steps:
+                if step.loopIndex == loopId and
+                   (loopId == 0 or step.iteration == loopIteration) and
+                   step.line > bLine and step.line <= position:
+                  for v in step.afterValues:
+                    if v.expression == condExpr or v.expression == baseIdent:
+                      mutated = true
+                      break
+                if mutated:
+                  break
+              if not mutated:
+                result[condExpr] = if bState == Taken: "true" else: "false"
+
 proc conditionToLine(self: EditorViewComponent, loopId: int, loopIteration: int): seq[MonacoLineStyle] =
   var lines: seq[MonacoLineStyle] = @[]
   var flow = self.flow
@@ -882,6 +1051,8 @@ proc conditionToLine(self: EditorViewComponent, loopId: int, loopIteration: int)
     # The flow model keeps a branch's state as `BranchState`'s ordinal.
     let branchTable = flow.flow.branchesTaken[loopId][loopIteration].table
     if branchTable.len > 0:
+      var branchOutcomes = initTable[int, bool]()
+      var varValuesByLine = initTable[int, Table[string, string]]()
       for position, state in branchTable:
         let typ =
           if state >= ord(low(BranchState)) and state <= ord(high(BranchState)):
@@ -890,44 +1061,31 @@ proc conditionToLine(self: EditorViewComponent, loopId: int, loopIteration: int)
         if (position >= flow.flow.location.functionFirst and position <= flow.flow.location.functionLast) or
           (flow.flow.location.functionFirst == -1 and flow.flow.location.functionLast == -1):
           case typ:
-          of Taken:
-            lines.add(MonacoLineStyle(line: position, class: cstring"flow-taken"))
+          of Taken, NotTaken:
+            branchOutcomes[position] = (typ == Taken)
+            varValuesByLine[position] =
+              self.collectConditionVarValues(flow, loopId, loopIteration, position)
             if position in flow.flow.relevantStepCount:
               lines.add(MonacoLineStyle(line: position, inlineClass: cstring"line-flow-hit"))
             else:
               lines.add(MonacoLineStyle(line: position, inlineClass: cstring"line-flow-skip"))
 
-          of NotTaken:
-            lines.add(MonacoLineStyle(line: position, class: cstring"flow-not-taken"))
-            if position notin flow.flow.relevantStepCount:
-              lines.add(MonacoLineStyle(line: position, inlineClass: cstring"line-flow-skip"))
-            else:
-              lines.add(MonacoLineStyle(line: position, inlineClass: cstring"line-flow-hit"))
-
           of Unknown:
-            # NOTHING IS PAINTED, and the deleted line here used to paint
-            # `flow-not-taken` — the same red, the same dimming, as a branch the
-            # run was PROVED not to enter.
-            #
-            # `Omniscience-Flow.md` § *Dimming means "the run did not take this
-            # branch"*: "A line with no branch information is left alone.
-            # Undimmed is the correct rendering of 'nothing is claimed about
-            # this line' — it is the absence of a statement, not a statement of
-            # absence. Two states the reader can see, not three." `Unknown` IS
-            # that absence, and rendering it as a decision made the debugger
-            # assert something it does not know.
-            #
-            # This costs nothing today and is therefore the cheap moment to fix
-            # it: nothing writes `Unknown` into `BranchesTaken.table` at all.
-            # The three producers in `expr_loader.rs` / `flow_preloader.rs` emit
-            # only `Taken` and `NotTaken`, and an absent key is absent rather
-            # than `Unknown` — `BranchState::default()` never reaches the wire.
-            # Measured over all three fixtures of
-            # `src/db-backend/tests/flow_branch_state_test.rs`: no `Unknown` in
-            # any cell of any payload. So this arm changes no pixel of any
-            # recording that exists, and stops the NEXT producer of `Unknown`
-            # from silently inheriting "not taken".
+            # NOTHING IS PAINTED — see `Omniscience-Flow.md`.
             discard
+
+      if branchOutcomes.len > 0:
+        let langPath = if self.path.isNil: "" else: $self.path
+        let sourceLines = self.allSourceLines()
+        let condSpansByLine = computeFileConditionHighlights(
+          sourceLines, langPath, branchOutcomes, varValuesByLine)
+        for lineNo, condSpans in condSpansByLine:
+          for span in condSpans:
+            lines.add(MonacoLineStyle(
+              line: lineNo,
+              startColumn: span.startCol,
+              endColumn: span.endCol,
+              inlineClass: cstring(conditionHighlightClass(span.kind))))
 
   lines
 
@@ -960,18 +1118,9 @@ proc conditionStyleLines(self: EditorViewComponent): seq[MonacoLineStyle] =
   if not flow.isNil and not flow.flow.isNil:
     # conditions outside of loops:
     lines.add(self.conditionToLine(0, 0))
-    var currentStepCount = self.flow.getCurrentStepCount(currentPosition)
-
-    # conditions inside of loops:
-    if currentStepCount != NO_STEP_COUNT:
-      for flowLoop in flow.flowLoops:
-        var currentLoopStep = flowLoop.loopStep
-        if currentLoopStep.loopIndex >= 0 and currentLoopStep.loopIndex < flow.flow.loops.len:
-          var loop = flow.flow.loops[currentLoopStep.loopIndex]
-          var closestStep = self.flow.getClosestIterationStepCount(loop, currentLoopStep.stepCount)
-          if closestStep >= 0 and closestStep < flow.flow.steps.len:
-            var step = flow.flow.steps[closestStep]
-            lines.add(self.conditionToLine(step.loopIndex, step.iteration))
+    # conditions inside of loops (for each loop's currently active iteration):
+    for (loopIdx, iterIdx) in activeLoopIterations(flow):
+      lines.add(self.conditionToLine(loopIdx, iterIdx))
 
   lines
 
@@ -1045,12 +1194,20 @@ proc originHopStyleLines(self: EditorViewComponent): seq[MonacoLineStyle] =
   result = @[]
   if self.activeOriginHopLines.len == 0:
     return
+  # Only while the Value origin pane shows the chain: closing it (× or Esc)
+  # takes the marks away (§8.1, #1030); showing it again brings them back.
+  if not originHopMarksVisible():
+    return
   let tabPath = self.tabInfo.location.path
   for hopLine in self.activeOriginHopLines:
     if hopLine.path == tabPath and hopLine.line > 0:
+      # D-124: the hop line's number in the editor's accent, and a faint
+      # tint of it across the row, gutter included.
       result.add(MonacoLineStyle(line: hopLine.line,
                                  class: cstring"ct-origin-hop-gutter",
-                                 inlineClass: cstring"ct-origin-hop-line"))
+                                 inlineClass: cstring"ct-origin-hop-line",
+                                 marginClass: cstring"ct-origin-hop-margin",
+                                 lineNumberClass: cstring"ct-origin-hop-number"))
 
 proc applyEventualStylesLines*(self: EditorViewComponent) =
   ## Recompute and re-apply every Monaco line decoration this editor owns.
@@ -1063,11 +1220,19 @@ proc applyEventualStylesLines*(self: EditorViewComponent) =
     return
 
   let colorLineList = self.colorLines()
+  let deepReviewDiffLines = self.deepReviewDiffStyleLines()
+  let originHopLines = self.originHopStyleLines()
+  if self.isEditorInEditState():
+    # Authoritatively clear all flow/branch decorations (pass `flowDataAvailable
+    # = true` with an empty list so `nextFlowDecorationLayer` wipes any prior
+    # flow layer instead of retaining it).
+    let baseLines = concat(colorLineList, deepReviewDiffLines)
+    self.styleLines(self.monacoEditor, baseLines, @[], flowDataAvailable = true)
+    return
+
   let conditionFlowLines = self.conditionStyleLines()
   # var diffLineList = self.diffStyleLines()
   let flowLineList = self.flowStyleLines(conditionFlowLines)
-  let deepReviewDiffLines = self.deepReviewDiffStyleLines()
-  let originHopLines = self.originHopStyleLines()
 
   # Layer split, see `styleLines` / `ui/editor_decoration_layers.nim`:
   # everything derived from `self.flow.flow` goes into the flow layer, which is
@@ -1133,6 +1298,10 @@ proc redrawFlowInfo(self: FlowComponent, centerLine: int, loadingLine: int) =
   self.statusWidget.domNode.childNodes[0].innerText = cstring(text)
 
 proc redrawFlow(self: EditorViewComponent) =
+  if self.isEditorInEditState():
+    if not self.flow.isNil:
+      self.flow.clear()
+    return
   var tabInfo = self.tabInfo
 
   if self.flow.tab.isNil:
@@ -1196,6 +1365,15 @@ proc applyOriginChainHopLines*(self: EditorViewComponent, chain: JsObject) =
   if not self.monacoEditor.isNil:
     self.applyEventualStylesLines()
 
+# The Value origin pane started or stopped showing a chain: every open editor
+# redraws its line marks, so the chain's hop marks appear or go (§8.1, #1030).
+setOriginHopMarksRestyle(proc() =
+  if data.isNil or data.ui.isNil or data.ui.editors.isNil:
+    return
+  for _, editor in data.ui.editors:
+    if not editor.isNil and not editor.monacoEditor.isNil:
+      editor.applyEventualStylesLines())
+
 method register*(self: EditorViewComponent, api: MediatorWithSubscribers) =
   self.api = api
   api.subscribe(CtCompleteMove, proc(kind: CtEventKind, response: MoveState, sub: Subscriber) =
@@ -1248,13 +1426,14 @@ proc sourceCallJump(self: EditorViewComponent, path: cstring, line: int, targetT
 
 proc editorLineJump(self: EditorViewComponent, line: int, behaviour: JumpBehaviour) =
   if self.editorView == ViewTargetSource and self.data.trace.lang == LangNim:
-    # For ViewTargetSource (C code view), use the sourcemap to find the
-    # corresponding Nim line and highlight it in the Nim source editor.
+    # For ViewTargetSource (C code view), resolve formatted editor line -> raw C
+    # line first, then use the sourcemap to find the corresponding Nim line.
+    let rawCLine = targetSourceRawLine(self.name, line)
     let sm = self.data.sourcemap
     if not sm.isNil and sm.loaded and sm.cToNim.hasKey(self.name):
       let cLineMap = sm.cToNim[self.name]
-      if cLineMap.hasKey(line):
-        let nimMapping = cLineMap[line]
+      if cLineMap.hasKey(rawCLine):
+        let nimMapping = cLineMap[rawCLine]
         let nimPathID = nimMapping[0]
         let nimLine = nimMapping[1]
         if sm.nimSources.hasKey(nimPathID):
@@ -1263,7 +1442,7 @@ proc editorLineJump(self: EditorViewComponent, line: int, behaviour: JumpBehavio
           highlightLine(nimPath, nimLine)
           return
     # Fall through to normal line jump if no mapping found
-    self.sourceLineJump(self.name, line, behaviour)
+    self.sourceLineJump(self.name, rawCLine, behaviour)
   elif self.tabInfo.lang != LangAsm:
     self.sourceLineJump(self.name, line, behaviour)
   elif 0 <= line - 1 and line - 1 <= self.tabInfo.instructions.instructions.len():
@@ -1311,7 +1490,9 @@ proc startEditorTestAt*(self: EditorViewComponent; line: int;
                         isPythonTest = false)
   ## The editor's Run-test for the test at `line`; defined with the widget.
 
-proc runTest(self: EditorViewComponent, testName: cstring, path: cstring, line: int, column: int) =
+proc runTest(self: EditorViewComponent, testName: cstring, path: cstring,
+             line: int, column: int): string =
+  ## "" when the run was sent, otherwise why it was not (`renderer.runTests`).
   let options = RunTestOptions(
     testName: testName,
     path: path,
@@ -1425,13 +1606,28 @@ proc monacoClipboardCut(editor: js) {.importjs:
   ## failed to put it on the clipboard would be a delete, and the user asked
   ## for a move.
 
-proc monacoClipboardPaste(editor: js) {.importjs:
+proc monacoInsertClipboardText(editor: js; text: cstring) {.importjs:
+  "(function(e, t){ try { e.focus(); var s = e.getSelection(); if (!s) return; " &
+  "e.executeEdits('ct-context-menu', [{ range: s, text: t, " &
+  "forceMoveMarkers: true }]); } " &
+  "catch (x) { console.error('ct: paste failed', x); } })(#, #)".}
+
+proc monacoPasteFromBrowser(editor: js) {.importjs:
   "(function(e){ try { e.focus(); navigator.clipboard.readText().then(function(t){ " &
   "var s = e.getSelection(); if (!s) return; " &
   "e.executeEdits('ct-context-menu', [{ range: s, text: t, " &
   "forceMoveMarkers: true }]); }).catch(function(x){ " &
   "console.error('ct: the clipboard refused to be read', x); }); } " &
   "catch (x) { console.error('ct: paste failed', x); } })(#)".}
+
+proc monacoClipboardPaste(editor: js) =
+  ## A browser asks its user whether the page may read the clipboard. The
+  ## desktop's page may not (`index/navigation_guard`) and has the application's
+  ## own access to it instead.
+  if inElectron:
+    readClipboard(proc(text: cstring) = editor.monacoInsertClipboardText(text))
+  else:
+    editor.monacoPasteFromBrowser()
 
 type
   EditMenuEntry = object
@@ -1610,6 +1806,62 @@ proc generatedCodeMenuItems*(commands: seq[TargetCommand]; path: cstring; line: 
 
 
 # Fill contextMenu with ContextMenuItem variables and return it to be used in the context menu
+proc nimTraceLines*(self: EditorViewComponent): seq[string] =
+  ## The Monaco model's lines, for the Nim trace offer.
+  if self.monacoEditor.isNil:
+    return @[]
+  let model = self.monacoEditor.toJs.getModel()
+  if model.isNil:
+    return @[]
+  let count = cast[int](model.getLineCount())
+  for ln in 1 .. count:
+    result.add $cast[cstring](model.getLineContent(ln))
+
+proc caretLine*(self: EditorViewComponent): int =
+  ## The 1-based line of the editor's caret (Monaco's position), 1 when the
+  ## editor has none yet.
+  if self.monacoEditor.isNil:
+    return 1
+  let pos = self.monacoEditor.toJs.getPosition()
+  if pos.isNil: 1 else: max(1, cast[int](pos.lineNumber))
+
+proc runNimTraceAtCaret*(self: EditorViewComponent; action: NimTraceAction) =
+  ## An `editor.trace-*` operation (its chord, the palette): the caret's
+  ## position, traced through the shared ViewModel.
+  if self.monacoEditor.isNil:
+    return
+  let pos = self.monacoEditor.toJs.getPosition()
+  if pos.isNil:
+    return
+  startNimTrace(self.data, action, self.path,
+                cast[int](pos.lineNumber), cast[int](pos.column),
+                self.nimTraceLines())
+
+var editorLocalOmniscienceJustSaved = initTable[string, bool]()
+
+proc createContextMenuItems(self: EditorViewComponent, ev: js): seq[ContextMenuItem]
+
+proc omniscienceMenuHandler(self: EditorViewComponent; spec: OmniscienceMenuItemSpec;
+                            ev: js; menuX, menuY: int): proc(e: Event) =
+  ## The click handler of one "Omniscience · This Editor" row.
+  ##
+  ## Built here, one call per row, and not inline in the loop that lists the
+  ## rows: a Nim closure made inside a loop shares that loop's variables, so
+  ## every row ended up running the LAST row's action ("Set as Default") and
+  ## Inline / Timeline never took effect.
+  result = proc(e: Event) =
+    let edKey = editorInstanceOmniKey(self)
+    var opts = self.editorOmniscienceOptions()
+    if spec.kind == omaSetAsDefault:
+      saveDefaultOmniscienceOptions(opts)
+      editorLocalOmniscienceJustSaved[edKey] = true
+    else:
+      editorLocalOmniscienceJustSaved[edKey] = false
+      if applyMenuAction(opts, globalOmniscienceRegistry, spec):
+        self.setEditorOmniscienceOptions(opts)
+    # Refresh menu checkmarks & hints in place without closing!
+    showContextMenu(createContextMenuItems(self, ev), menuX, menuY)
+
 proc createContextMenuItems(self: EditorViewComponent, ev: js): seq[ContextMenuItem] =
   # Editor context menu items
   var callLine:                   ContextMenuItem
@@ -1682,7 +1934,7 @@ proc createContextMenuItems(self: EditorViewComponent, ev: js): seq[ContextMenuI
       # Source Line Jump Menu Item
       let sourceLine = ContextMenuItem(
         name: "Jump to line",
-        hint: "<Middle click on line>, CTRL+<click on line>",
+        hint: "Ctrl+Click",
         handler: proc(e: Event) =
           self.editorLineJump(line, SmartJump)
       )
@@ -1697,7 +1949,7 @@ proc createContextMenuItems(self: EditorViewComponent, ev: js): seq[ContextMenuI
       # did, which is how the capability came to look present and be absent.
       let sourceLineForward = ContextMenuItem(
         name: "Run to Cursor",
-        hint: "CTRL+F10",
+        hint: "Ctrl+F10",
         handler: proc(e: Event) =
           self.editorLineJump(line, ForwardJump)
       )
@@ -1763,7 +2015,7 @@ proc createContextMenuItems(self: EditorViewComponent, ev: js): seq[ContextMenuI
       if targetToken != "":
         callLine = ContextMenuItem(
           name: "Jump to call",
-          hint: "CTRL+ALT+<click function name>",
+          hint: "Ctrl+Alt+Click",
           handler: proc(e: Event) =
             self.sourceCallJump(self.name, line, targetToken, SmartJump)
         )
@@ -1784,7 +2036,7 @@ proc createContextMenuItems(self: EditorViewComponent, ev: js): seq[ContextMenuI
 
         callLine = ContextMenuItem(
           name: "Jump to call",
-          hint: "CTRL+ALT+<click function name>",
+          hint: "Ctrl+Alt+Click",
           handler: handler
         )
         callLineForward = ContextMenuItem(
@@ -1801,7 +2053,7 @@ proc createContextMenuItems(self: EditorViewComponent, ev: js): seq[ContextMenuI
 
       callLine = ContextMenuItem(
         name: "Jump to call",
-        hint: "CTRL+ALT+<click function name>",
+        hint: "Ctrl+Alt+Click",
         handler: handler
       )
       callLineForward = ContextMenuItem(
@@ -1839,7 +2091,7 @@ proc createContextMenuItems(self: EditorViewComponent, ev: js): seq[ContextMenuI
     if held.isSome:
       toggleBreakpoint = ContextMenuItem(
         name: "Delete breakpoint",
-        hint: "<click on the red dot>",
+        hint: "Click dot",
         handler: proc(e: Event) =
           discard deleteBreakpoint(editorPointStore(), $path, line)
       )
@@ -1865,12 +2117,44 @@ proc createContextMenuItems(self: EditorViewComponent, ev: js): seq[ContextMenuI
     else:
       toggleBreakpoint = ContextMenuItem(
         name: "Add breakpoint",
-        hint: "<click line number gutter>",
+        hint: "Click gutter",
         handler: proc(e: Event) =
           toggleBreakpoint(editorPointStore(), $path, line)
       )
 
     contextMenu &= toggleBreakpoint
+
+    # Editor-Pane.md § Inline breakpoints: at the press, whose column the right
+    # click resolved, and with the active base's chord as its hint.
+    let inlineColumn =
+      if ev.target.position.isNil: 1
+      else: cast[int](ev.target.position.column)
+    contextMenu &= ContextMenuItem(
+      name: (if columnBreakpointAt(breakpointsInFile($path), line, inlineColumn):
+               "Remove Inline Breakpoint"
+             else: "Add Inline Breakpoint"),
+      hint: displayedChord(aInlineBreakpoint),
+      handler: proc(e: Event) =
+        self.toggleInlineBreakpointAt(path, line, inlineColumn))
+
+    # Breakpoints-And-Tracepoints.md § Conditional breakpoints: on a line
+    # with a breakpoint, its condition — the column breakpoint at the press
+    # when there is one, else the line's (`sdk/breakpoints.conditionTarget`).
+    let conditioned = conditionTarget(breakpointsInFile($path), line, inlineColumn)
+    if conditioned.isSome:
+      let target = conditioned.get
+      let location =
+        if target.column >= 2:
+          ($path).extractFilename & ":" & $line & ", column " & $target.column
+        else: ($path).extractFilename & ":" & $line
+      contextMenu &= ContextMenuItem(
+        name: "Edit breakpoint condition",
+        hint: "",
+        handler: proc(e: Event) =
+          showBreakpointConditionDialog(cstring(location),
+            cstring(target.condition), proc(condition: cstring) =
+              discard setBreakpointCondition(editorPointStore(), $path, line,
+                                             target.column, $condition)))
 
     # Delete Breakpoints in file: offered when THIS file holds one, and it
     # deletes this file's breakpoints only.
@@ -1938,7 +2222,7 @@ proc createContextMenuItems(self: EditorViewComponent, ev: js): seq[ContextMenuI
       else:
         addDeleteTracepoint = ContextMenuItem(
           name: "Add tracepoint",
-          hint: "Enter<on line>",
+          hint: "Enter",
           handler: proc(e: Event) =
             self.toggleTrace(self.name, line)
         )
@@ -1956,6 +2240,39 @@ proc createContextMenuItems(self: EditorViewComponent, ev: js): seq[ContextMenuI
           discard editor_points.addToScratchpad(name, valueText)
           self.data.redraw())
         contextMenu &= addToScratchpad
+
+      # Per-editor multi-modification Omniscience options (Replay/Debug mode only):
+      # every toggle modifies ONLY this editor instance and stays open (`keepOpen = true`)
+      # so multiple adjustments can be made before dismissing the menu.
+      let edKey = editorInstanceOmniKey(self)
+      let curOpts = self.editorOmniscienceOptions()
+      let justSaved = editorLocalOmniscienceJustSaved.getOrDefault(edKey, false)
+      let menuSpecs = buildOmniscienceContextMenuSpec(
+        curOpts, globalOmniscienceRegistry,
+        includeModeSelector = true,
+        justSavedDefault = justSaved)
+      let menuX =
+        if not ev.event.isNil and not ev.event.posx.isNil: cast[int](ev.event.posx)
+        else: 160
+      let menuY =
+        if not ev.event.isNil and not ev.event.posy.isNil: cast[int](ev.event.posy)
+        else: 120
+      contextMenu &= ContextMenuItem(isSeparator: true)
+      for sp in menuSpecs:
+        case sp.kind
+        of omaHeader:
+          contextMenu &= ContextMenuItem(name: cstring(sp.label), isSectionHeader: true)
+        of omaSeparator:
+          contextMenu &= ContextMenuItem(isSeparator: true)
+        of omaSetDisplayMode, omaSetValueFilter, omaToggleLabelAlignment, omaSetAsDefault:
+          contextMenu &= ContextMenuItem(
+            name: cstring(sp.label),
+            hint: cstring(sp.hint),
+            disabled: sp.disabled,
+            keepOpen: true,
+            checked: sp.checked,
+            isRadio: sp.isRadio,
+            handler: omniscienceMenuHandler(self, sp, ev, menuX, menuY))
   else:
     # NO MODE GATE HERE, and it is not an oversight.  This arm is reached only
     # when the right-click landed inside a tracepoint's results table
@@ -2056,100 +2373,31 @@ proc createContextMenuItems(self: EditorViewComponent, ev: js): seq[ContextMenuI
   # which `Mode-Transitions.md` §8.3 keeps working in both modes for the same
   # reason: "a developer who hits Build reflexively means it".
   #
-  # "Trace Macro Execution" action for Nim files (M11).
-  # Available when the current file is a Nim source file and the cursor
-  # is on a line that could contain a macro call.  Sends the LSP request
-  # and opens the resulting .ct trace in a new session tab.
+  # Nim's compile-time tracing (M11, CTFS-M-StaticBlockTrace): which of the
+  # entries the caret offers is the shared ViewModel's answer
+  # (`nim_tracing_vm.availableNimTraceActions`, the terminal's and GPUI's
+  # too) over the document's lines — a macro call on any line of code, a
+  # static block inside a `static:` block or on a `static(expr)`, a constant
+  # inside a `const` declaration, never a routine's own line.
   if tabInfo.lang == LangNim:
     let traceLine = line
     let traceCol = cast[int](ev.target.position.column)
     let tracePath = self.path
     let traceData = self.data
-    let traceMacroItem = ContextMenuItem(
-      name: "Trace Macro Execution",
-      hint: "",
-      handler: proc(e: Event) =
-        # Monaco positions are 1-based; LSP uses 0-based coordinates.
-        discard traceExpandMacro(traceData, tracePath,
-                                 traceLine - 1, traceCol - 1)
-    )
-    contextMenu &= traceMacroItem
-
-    # "Trace Static Block Execution" action (CTFS-M-StaticBlockTrace).
-    # Heuristic offer: surface the action when the right-clicked line —
-    # or any of the few lines above it inside the current Nim view —
-    # contains a ``static:`` / ``const`` / ``{.compileTime.}`` token.
-    # The langserver itself does the authoritative check via nimsuggest's
-    # ``tracestatic`` query (which matches at evalConstExprAux entry
-    # points), so a false positive here just yields a user-visible
-    # "not a static block" warning.
-    #
-    # TODO: replace the textual heuristic with a real AST / sym check
-    # once nimsuggest exposes a position-classification query that
-    # mirrors what `tracestatic` accepts.
-    let model = self.monacoEditor.toJs.getModel()
-    var showStaticAction = false
-    if not model.isNil:
-      # Walk upward from the cursor for a bounded number of lines.  The
-      # langserver's `tracestatic` query is authoritative — a false
-      # positive here just yields a user-visible "not a static block"
-      # warning, so we err on the side of being permissive within the
-      # scan window.
-      let scanFrom = max(1, traceLine - 20)
-      var scanned = 0
-      for ln in countdown(traceLine, scanFrom):
-        try:
-          let raw = $cast[cstring](model.getLineContent(ln))
-          let trimmed = raw.strip()
-          # `static:` block opener (allow trailing comment).
-          if trimmed.startsWith("static:"):
-            showStaticAction = true
-            break
-          # `const` section / single-line const declaration.
-          if trimmed == "const" or trimmed.startsWith("const ") or
-             trimmed.startsWith("const\t") or trimmed.startsWith("const:"):
-            showStaticAction = true
-            break
-          # `{.compileTime.}` pragma — usually on a proc/func signature.
-          if "{.compileTime" in trimmed or "{. compileTime" in trimmed:
-            showStaticAction = true
-            break
-          # `static(expr)` — single-token form, anywhere on the line.
-          if "static(" in trimmed:
-            showStaticAction = true
-            break
-          # Bail out once the scan crosses a clearly unrelated top-level
-          # construct: an `import`/`type`/`proc`/etc. above us means we
-          # are no longer inside a static: / const section.  Skip the
-          # very first iteration (the right-clicked line itself) so the
-          # action still appears when the user right-clicks directly on
-          # a `proc {.compileTime.}` signature line.
-          if scanned > 0 and trimmed.len > 0 and
-             (trimmed.startsWith("proc ") or trimmed.startsWith("func ") or
-              trimmed.startsWith("template ") or trimmed.startsWith("macro ") or
-              trimmed.startsWith("method ") or trimmed.startsWith("iterator ") or
-              trimmed.startsWith("converter ") or trimmed.startsWith("type ") or
-              trimmed.startsWith("import ") or trimmed.startsWith("from ") or
-              trimmed.startsWith("include ")):
-            break
-          inc scanned
-        except:
-          break
-
-    if showStaticAction:
-      let staticLine = traceLine
-      let staticCol = traceCol
-      let staticPath = tracePath
-      let staticData = traceData
-      let traceStaticItem = ContextMenuItem(
-        name: "Trace Static Block Execution",
+    let lines = self.nimTraceLines()
+    let offered = availableNimTraceActions($tracePath, lines, traceLine,
+                                           traceCol)
+    for action in [ntaMacro, ntaStaticBlock, ntaConstant]:
+      if action notin offered:
+        continue
+      let chosen = action
+      contextMenu &= ContextMenuItem(
+        name: cstring(nimTraceLabelOf(chosen)),
         hint: "",
         handler: proc(e: Event) =
-          # Monaco positions are 1-based; LSP uses 0-based coordinates.
-          discard traceStaticBlock(staticData, staticPath,
-                                   staticLine - 1, staticCol - 1)
-      )
-      contextMenu &= traceStaticItem
+          # The editor's 1-based position; the ViewModel decides the wire's.
+          startNimTrace(traceData, chosen, tracePath, traceLine, traceCol,
+                        lines))
 
   return contextMenu
 
@@ -2171,7 +2419,8 @@ proc getSourceLineDomIndex(self:EditorViewComponent, position: int): int =
 
 proc valueTooltipDom(name, valueText: string; column: int): Node =
   ## The value of a clicked name, as a row under its line: `name = value`,
-  ## indented to the name's column.
+  ## indented to the name's column. Multi-line structured previews (such as
+  ## Nim AST `treeRepr`) preserve indentation with `white-space: pre`.
   let row = document.createElement(cstring"div")
   row.class = cstring"ct-editor-value-tooltip"
   row.style.paddingLeft = cstring(&"{max(0, column - 1) * 9}px")
@@ -2180,6 +2429,9 @@ proc valueTooltipDom(name, valueText: string; column: int): Node =
   nameSpan.textContent = cstring(name & " = ")
   let valueSpan = document.createElement(cstring"span")
   valueSpan.class = cstring"value-expanded-text"
+  if '\n' in valueText:
+    valueSpan.style.whiteSpace = cstring"pre"
+    valueSpan.style.display = cstring"block"
   valueSpan.textContent = cstring(valueText)
   row.appendChild(nameSpan)
   row.appendChild(valueSpan)
@@ -2188,24 +2440,31 @@ proc valueTooltipDom(name, valueText: string; column: int): Node =
 proc renderValueTooltip(self: EditorViewComponent) =
   ## Editor-Pane.md gesture 5: a plain click on a name shows its value at
   ## the stop, in a row under the clicked line. The name is the word Monaco
-  ## finds at the click; its value is the session's (`valueInScope`), the
-  ## values every front-end shows. A click on anything with no value in
-  ## scope shows nothing.
+  ## finds at the click; its value is the session's (`valueTooltipInScope`),
+  ## using the `treeRepr`-style representation for Nim AST nodes and the
+  ## shared inline value for everything else. A click on anything with no
+  ## value in scope shows nothing.
   if self.monacoEditor.isNil:
     return
   self.currentTooltip = (0, 0, 0)
   if not self.viewZones.isNil:
     self.clearViewZones()
   let name = self.nameAt(self.lastMouseClickLine, self.lastMouseClickCol)
-  let value = valueInScope(name)
+  let value = valueTooltipInScope(name)
   if value.isNone:
     return
   let line = self.lastMouseClickLine
+  let text = value.get
+  let heightLines =
+    if '\n' in text:
+      min(18, text.splitLines().len + 1)
+    else:
+      1
   self.currentTooltip = (self.lastMouseClickCol, self.lastMouseClickCol, line)
   let viewZone = js{
     afterLineNumber: line,
-    heightInLines: 1,
-    domNode: valueTooltipDom(name, value.get, self.lastMouseClickCol)
+    heightInLines: heightLines,
+    domNode: valueTooltipDom(name, text, self.lastMouseClickCol)
   }
   self.monacoEditor.changeViewZones do (view: js):
     var zoneId = cast[int](view.addZone(viewZone))
@@ -2236,6 +2495,15 @@ proc sourceOrCallJump(self: EditorViewComponent, position: js) =
 
 proc adoptFlowWindows*(self: EditorViewComponent,
                        windows: seq[FlowLayoutWindow])
+
+proc flowStopPlace(location: types.Location): FlowStopPlace =
+  FlowStopPlace(
+    key: if location.key.isNil: "" else: $location.key,
+    path: if location.path.isNil: "" else: $location.path,
+    functionFirst: location.functionFirst,
+    functionLast: location.functionLast,
+    rrTicks: location.rrTicks,
+    line: location.line)
 
 proc loadFlow*(self: EditorViewComponent, location: types.Location) =
   ## Give this editor a fresh inline-flow component for the stop at
@@ -2337,11 +2605,51 @@ var onMonacoEditorReady*: proc()
 
 proc createMonacoEditor*(selector: cstring, options: MonacoEditorOptions): MonacoEditor =
   result = monaco.editor.create(jq(selector), options)
+  installMonacoGutterSeparator(cast[JsObject](result))
 
 proc createMonacoEditorIn(host: JsObject; options: MonacoEditorOptions): MonacoEditor
   {.importjs: "monaco.editor.create(#, #)".}
   ## Monaco on `host` itself: the element need not be in the document yet —
   ## with `automaticLayout` the editor sizes itself once it is laid out.
+
+proc setPageMonacoTheme(name: cstring) {.importjs:
+  "(globalThis.monaco && globalThis.monaco.editor && globalThis.monaco.editor.setTheme && globalThis.monaco.editor.setTheme(#))".}
+
+proc createSourceEditorIn(self: EditorViewComponent; host: JsObject;
+                          options: MonacoEditorOptions;
+                          withLsp = true): MonacoEditor =
+  ## The source editor of this pane: Monaco, or — under the developer
+  ## setting `sharedEditor` (`shared_editor_flag`) — the shared editing core
+  ## drawn as DOM (`shared_editor`), answering Monaco's API
+  ## (`shared_editor_facade`), so every caller below works on either: the
+  ## source view, a macro expansion and the low-level views alike
+  ## (`editor_surface`).
+  if sharedEditorEnabled(self.data.config):
+    let ed = sharedSurfaceIn(host, cast[JsObject](options), $self.name,
+      self.data.ui.fontSize, $codeFontFamily(self.data.ui),
+      darkTheme = monacoThemeName(self.data.config.theme) != cstring"codetracerWhite")
+    if withLsp and self.editorView == ViewSource and not self.isExpansion:
+      # The language server's features, through the document the LSP
+      # router syncs for this editor (`lsp_router.lspDocumentOf`).
+      let editorId = self.id
+      let data = self.data
+      installSharedEditorLsp(ed,
+        proc(): tuple[kind, uri: string] = lspDocumentOf(editorId),
+        proc(path: string; line, column: int) =
+          discard data.openLocation(cstring(path), line, column))
+    result = cast[MonacoEditor](facadeOf(ed))
+  else:
+    result = createMonacoEditorIn(host, options)
+    installMonacoGutterSeparator(cast[JsObject](result))
+  if self.editorView == ViewSource and not self.isExpansion:
+    # Soft wrap at the file's mode (`ui/word_wrap`: the configured default,
+    # or the file's toggle).
+    applyWordWrapToEditor(self.data, result.toJs, $self.path)
+    # The editor settings (`ui/editor_options`): tab size, indentation,
+    # rendered whitespace, the bracket and occurrence highlights, the scroll
+    # margin.
+    applyEditorOptionsTo(self.data, result.toJs)
+  applyEditorChromeToEditor(self.data, result.toJs)
 
 proc updateMonacoGutterWidth(editor: MonacoEditor, fontSize: int) =
   let options = cast[MonacoEditorOptions](editor.getOptions())
@@ -2372,8 +2680,10 @@ proc drawDiffViewZones(self: EditorViewComponent, source: cstring, id: int, line
   let theme = monacoThemeName(self.data.config.theme)
   if not self.diffEditors.hasKey(lineNumber):
     discard setTimeout(proc () =
-      self.diffEditors[lineNumber] = createMonacoEditor(
-        "#" & editorDom.id.cstring,
+      # The read-only editor of a recording-with-diff's removed lines: Monaco,
+      # or the shared editor under the setting (`editor_surface`).
+      self.diffEditors[lineNumber] = self.createSourceEditorIn(
+        cast[JsObject](jq("#" & editorDom.id.cstring)),
         MonacoEditorOptions(
           value: source,
           language: cstring(editorLanguageForPath(
@@ -2389,6 +2699,8 @@ proc drawDiffViewZones(self: EditorViewComponent, source: cstring, id: int, line
           renderIndentGuides: true,
           find: js{ addExtraSpaceOnTop: false },
           renderLineHighlight: if self.editorView == ViewLowLevelCode: "none".cstring else: "".cstring,
+          glyphMargin: true,
+          selectOnLineNumbers: false,
           lineNumbers: proc(line: int): cstring = self.editorLineNumber(self.path, line, true, lineNumber),
           lineNumbersMinChars: monacoLineNumbersMinChars(lineCountForGutter(source)),
           lineDecorationsWidth: monacoLineDecorationsWidth(self.data.ui.fontSize),
@@ -2403,7 +2715,8 @@ proc drawDiffViewZones(self: EditorViewComponent, source: cstring, id: int, line
             "horizontal": "hidden",
             "useShadows": false
           }
-        )
+        ),
+        withLsp = false
       ),
       0
     )
@@ -2936,12 +3249,17 @@ proc startEditorTestAt*(self: EditorViewComponent; line: int;
     self.api.infoMessage(&"\"{selector}\" started")
     return
 
+  # Refused before anything spins: nothing is sent, so nothing would settle it.
+  let refusal = self.data.runTestsRefusal()
+  if refusal.len > 0:
+    self.api.errorMessage(refusal)
+    return
   capture testId:
     self.activeTestId = testId
     self.redrawActiveTestButton()
   if spinningTestEditors.find(self) < 0:
     spinningTestEditors.add(self)
-  self.runTest(scannedName, self.name, line, 1)
+  discard self.runTest(scannedName, self.name, line, 1)
   self.api.infoMessage(&"\"{scannedName}\" started")
 
 proc makeTestAction(self: EditorViewComponent, line: int, isPythonTest: bool = false): Node =
@@ -3101,6 +3419,8 @@ proc clearTest(self: EditorViewComponent) =
   self.testDom = JsAssoc[int, Node]{}
 
 proc loadPendingFlowIfReady(self: EditorViewComponent): bool =
+  if self.isEditorInEditState():
+    return false
   if self.api.isNil:
     return false
   if self.tabInfo.isNil or self.tabInfo.monacoEditor.isNil:
@@ -3312,6 +3632,8 @@ proc initialFlowLocation(self: EditorViewComponent): tuple[found: bool, location
     return calltraceLocation
 
 proc loadInitialFlowIfReady(self: EditorViewComponent): bool =
+  if self.isEditorInEditState():
+    return false
   if self.api.isNil:
     return false
   if self.tabInfo.isNil or self.tabInfo.monacoEditor.isNil:
@@ -3421,7 +3743,7 @@ proc initMonacoForEditor(self: EditorViewComponent, host: JsObject) =
 
     cdebug lang
 
-    tabInfo.monacoEditor = createMonacoEditorIn(
+    tabInfo.monacoEditor = self.createSourceEditorIn(
       host,
       MonacoEditorOptions(
         value: tabInfo.source,
@@ -3437,10 +3759,13 @@ proc initMonacoForEditor(self: EditorViewComponent, host: JsObject) =
         renderIndentGuides: true,
         find: js{ addExtraSpaceOnTop: false },
         renderLineHighlight: if self.editorView == ViewLowLevelCode: "none".cstring else: "".cstring,
+        glyphMargin: true,
+        selectOnLineNumbers: true,
+        wordSeparators: cstring(desktopEditorSettings(self.data).wordSeparators),
         lineNumbers: proc(line: int): cstring = self.editorLineNumber(path, line),
         lineNumbersMinChars: monacoLineNumbersMinChars(lineCountForGutter(tabInfo.source)),
         lineDecorationsWidth: monacoLineDecorationsWidth(self.data.ui.fontSize),
-        showFoldingControls: cstring"always",
+        showFoldingControls: cstring($chromeSettingsOfConfig(self.data.config).settings.gutter.showFoldControls),
         scrollBeyondLastColumn: 0,
         contextmenu: false,
         overflowWidgetsDomNode: overflowHost,
@@ -3479,10 +3804,20 @@ proc initMonacoForEditor(self: EditorViewComponent, host: JsObject) =
       self.flow.resizeFlowSlider()
   )
 
+  # Keep every line's value chips inside the editor, so the origin button at
+  # each chip's end is never drawn past the edge (flow_chip_fit.nim).
+  installChipFit(cast[JsObject](tabInfo.monacoEditor))
+
   tabInfo.monacoEditor.onDidScrollChange(proc(e: js) =
     let leftPos = fmt"{e.scrollLeft}px".cstring
     for trace in self.traces:
-      trace.viewZone.domNode.style.toJs.left = leftPos
+      # A tracepoint's zone is created after the reveal that brings its line
+      # on screen (`trace.nim`), and the shared editor reports that reveal's
+      # scroll synchronously, before the zone exists: reading its node then
+      # threw and the tracepoint never opened.
+      if not trace.viewZone.isNil and not trace.viewZone.isUndefined and
+         not trace.viewZone.domNode.isNil:
+        trace.viewZone.domNode.style.toJs.left = leftPos
     if not self.flow.isNil and not self.flow.flowLoops.isNil:
       for flowLoop in self.flow.flowLoops:
         if not flowLoop.flowZones.isNil:
@@ -3494,66 +3829,62 @@ proc initMonacoForEditor(self: EditorViewComponent, host: JsObject) =
     cdebug "M6 onMouseDown fired ctrl=" & $cast[bool](e.event.ctrlKey) &
       " alt=" & $cast[bool](e.event.altKey) &
       " shift=" & $cast[bool](e.event.shiftKey)
-    if cast[bool](e.event.ctrlKey) and cast[bool](e.event.altKey):
-      try:
-        let targetToken = self.getTokenFromPosition(e.target.position)
-        if targetToken != "":
-          self.sourceCallJump(
-            self.name,
-            self.lastMouseMoveLine,
-            targetToken,
-            SmartJump)
-      except AmbiguousFunctionCallException:
-        self.api.errorMessage getCurrentExceptionMsg()
-    elif cast[bool](e.event.altKey) and
-        not cast[bool](e.event.ctrlKey) and
-        not cast[bool](e.event.shiftKey) and
-        not cast[bool](e.event.middleButton):
-      # M6 — Column-Aware Replay Navigation: Alt+click on the line
-      # text places a column-anchored breakpoint at the exact column
-      # Monaco resolves under the click.  The gutter HTML click
-      # handler below still drives the legacy line-only path so
-      # M1's back-compat invariant holds — Alt+click is opt-in.
-      cdebug "M6 alt+click fired"
-      let position = e.target.position
-      if not position.isNil:
-        let lineNumber = cast[int](position.lineNumber)
-        let column = cast[int](e.target.toJs.position.column)
-        cdebug "M6 alt+click line=" & $lineNumber & " column=" & $column
-        var maxColumn = none(int)
-        let textModel = self.monacoEditor.getModel()
-        if not textModel.isNil:
-          let lm = textModel.getLineMaxColumn(lineNumber)
-          if lm >= 1:
-            maxColumn = some(lm)
-        # The target element class tells us whether Monaco hit the
-        # gutter region (margin / overlay / decorations) — those
-        # should fall through to the legacy line-only path even
-        # under Alt+click.
-        var onGutter = false
-        let targetClass =
-          cast[cstring](e.target.element.classList.value)
-        cdebug "M6 alt+click targetClass=" & $targetClass
-        if ($targetClass).contains("margin") or
-           ($targetClass).contains("glyph") or
-           ($targetClass).contains("line-numbers"):
-          onGutter = true
-        self.lineActionClickAt(
-          tabInfo,
-          lineNumber,
-          monacoColumn = some(column),
-          onGutterElement = onGutter,
-          lineMaxColumn = maxColumn)
-        e.event.preventDefault()
-        e.event.stopPropagation()
-      else:
-        cdebug "M6 alt+click position nil"
-    elif cast[bool](e.event.ctrlKey) or cast[bool](e.event.middleButton):
+    let targetType = cast[int](e.target.toJs["type"])
+    # Input-Routing §5.1: WHAT A PRESS MEANS is the editor's pointer table
+    # (`input/editor_pointer.EditorPointerRows`, Editor-Pane.md § Mouse
+    # Gestures), the one every front-end reads; this handler hit-tests the
+    # element Monaco reports and performs the debugger's half of the answer.
+    # Selections (the caret, words, lines, cursors) are Monaco's own on its
+    # text surface and need nothing here.
+    let element =
+      if targetType == MouseTargetGutterGlyphMargin: peGutterGlyph
+      elif targetType in [MouseTargetGutterLineNumbers,
+                          MouseTargetGutterLineDecorations]: peGutterLineNumber
+      else: peText
+    let pressButton =
+      if cast[bool](e.event.middleButton): pbMiddle
+      elif cast[bool](e.event.rightButton): pbRight
+      else: pbLeft
+    let pressCount = max(1, cast[int](e.event.browserEvent.detail))
+    let pressed = pointerOperation(element,
+      pointerModsOf(cast[bool](e.event.ctrlKey), cast[bool](e.event.altKey),
+                    cast[bool](e.event.shiftKey)),
+      pressButton, pressCount)
+    if element == peGutterGlyph:
+      # Gestures 7 and 8, on the press and by this event's own line. The right
+      # button's row is the menu's (`onContextMenu`).
+      if pressButton == pbLeft and not e.target.position.isNil:
+        let line = cast[int](e.target.position.lineNumber)
+        case pressed
+        of poToggleBreakpoint:
+          toggleBreakpoint(editorPointStore(), $self.name, line)
+        of poSetEnabled:
+          self.toggleGlyphEnabled(self.name, line)
+        else: discard
+    elif element == peGutterLineNumber:
+      # Monaco's own: every row there is a selection (gestures 9 - 12).
+      discard
+    elif pressed in {poLineJump, poCallJump} and not e.target.position.isNil:
       self.lastMouseClickLine = self.lastMouseMoveLine
       self.lastMouseClickCol = cast[int](e.target.toJs.position.column)
-      if cast[bool](e.event.middleButton) :
-        self.sourceOrCallJump(e.target.position)
-      else:
+      var token = ""
+      if pressed == poCallJump:
+        try:
+          token = $self.getTokenFromPosition(e.target.position)
+        except AmbiguousFunctionCallException:
+          self.api.errorMessage getCurrentExceptionMsg()
+          token = "\0"
+      if token == "\0":
+        discard
+      elif token.len > 0:
+        try:
+          self.sourceCallJump(self.name, self.lastMouseMoveLine, cstring(token),
+                              SmartJump)
+        except AmbiguousFunctionCallException:
+          self.api.errorMessage getCurrentExceptionMsg()
+      elif pressed == poLineJump or pressButton == pbMiddle:
+        # A middle press with no call under it goes to the line, as the first
+        # one did.
         self.editorLineJump(self.lastMouseMoveLine, SmartJump)
     elif e.target.position.isNil or e.target.element.isNil:
       # A press Monaco resolves to no text position (the margin's padding, an
@@ -3632,7 +3963,12 @@ proc initMonacoForEditor(self: EditorViewComponent, host: JsObject) =
     # `ev.event` is Monaco's `StandardMouseEvent`, whose `target` is the DOM
     # element under the press — the same element the container listener's
     # `ev.target` names.
-    if isGutterToggleTarget(ev.event.target):
+    if cast[int](ev.target.toJs["type"]) == MouseTargetGutterGlyphMargin:
+      # Gesture 8: the glyph column's right click is the toggle alone, and its
+      # empty slot does nothing.
+      ev.event.preventDefault()
+      if not ev.target.position.isNil:
+        self.toggleGlyphEnabled(self.name, cast[int](ev.target.position.lineNumber))
       return
     ev.event.preventDefault()
     let contextMenu = createContextMenuItems(self, ev)
@@ -3646,13 +3982,35 @@ proc initMonacoForEditor(self: EditorViewComponent, host: JsObject) =
         cast[int](position.lineNumber)
       else:
         (cast[int](event.target.element.parentElement.offsetTop) div 20) + tabInfo.location.expansionFirstLine
-    self.lastMouseMoveLine = line)
+    self.lastMouseMoveLine = line
+    pointerEditor = self
+    # Gesture 7a: the faint dot on the hovered line of the glyph column.
+    let hint = if cast[int](event.target.toJs["type"]) == MouseTargetGutterGlyphMargin and
+                  not position.isNil: line
+               else: 0
+    if hint != self.glyphHintLine:
+      self.glyphHintLine = hint
+      self.updateGlyphMarks())
+
+  tabInfo.monacoEditor.toJs.onMouseLeave(proc(event: js) =
+    if self.glyphHintLine != 0:
+      self.glyphHintLine = 0
+      self.updateGlyphMarks())
 
   tabInfo.monacoEditor.toJs.getModel().onDidChangeContent(proc =
-    if tabInfo.reloadChange:
-      tabInfo.reloadChange = false
-    else:
-      tabInfo.changed = true
+    # First real edit after a save: `utils.noteEditorContentChange` consumes
+    # the reload guard, or marks the tab dirty and answers true; a tab that was
+    # clean also gets a `*` in its title so the user can see the file has
+    # unsaved changes. Subsequent keystrokes skip the title update.
+    let wasClean = not tabInfo.changed
+    if noteEditorContentChange(tabInfo):
+      if wasClean:
+        # self.contentItem (GoldenTab) is never assigned; the real tab lives at
+        # self.layoutItem.tab (GoldenContentItem → GoldenTab).  Its title is
+        # written through `setEditorTabTitle`, as text, in the same form the
+        # layout gives it (a Windows path included).
+        if not self.layoutItem.isNil and not self.layoutItem.tab.isNil:
+          setEditorTabTitle(self.layoutItem.tab.titleElement, self.name, dirty = true)
       # THE SOURCES MOVED ON, and this is the event that says so. It is placed
       # beside `changed = true` because it is the same fact: everything that
       # makes this tab dirty makes a constraint count taken before it obsolete,
@@ -3682,19 +4040,19 @@ proc initMonacoForEditor(self: EditorViewComponent, host: JsObject) =
     if not editorCursorMovedHook.isNil:
       editorCursorMovedHook(self.name, line)
     if not editorStatusCursorHook.isNil:
-      editorStatusCursorHook(self.name, line, col))
+      editorStatusCursorHook(self.name, line, col)
+    # `editor.lineNumbers: relative` numbers every line from the caret's, so
+    # a caret move redraws the gutter (`ui/editor_options`).
+    if windowEditorSettings.lineNumbers == lnRelative:
+      self.updateLineNumbersOnly())
 
   # PLAT-68: the instance is a scope element of the one router's path.
   self.markEditorScope(self.monacoEditor)
 
   cast[Element](host).addEventListener(cstring"click", proc(ev: Event) =
     ev.stopPropagation()
-    # THE RUN SLOT IS ROUTED FIRST, and the order is the whole of the guard.
-    # `gutter-runtest` contains "gutter", so the sweep at the bottom of this
-    # loop would toggle a breakpoint on it — one point answering two controls,
-    # which is exactly what the marker lanes were given disjoint hit areas to
-    # stop. Read from the attribute rather than from the class, because the line
-    # is what the handler needs and the class does not carry it.
+    # The run-test control (K16): the line is in its attribute. The glyph column
+    # and the numbers are read from Monaco's mouse events, above.
     let runAttr =
       cast[Element](ev.target).getAttribute(cstring"data-runtest-line")
     if not runAttr.isNil and runAttr.len > 0:
@@ -3703,27 +4061,9 @@ proc initMonacoForEditor(self: EditorViewComponent, host: JsObject) =
       except CatchableError:
         self.api.errorMessage("This line's run control names no line.")
       return
-    for element in cast[seq[cstring]](ev.toJs.target.classList):
-      if element == cstring"gutter-line" or element == cstring"gutter-breakpoint":
-        self.lineActionClick(tabInfo, ev.target.toJs)
-        return
-      if ($element).contains("gutter"):
-        self.lineActionClick(tabInfo, ev.target.toJs)
   )
 
-  cast[Element](host).addEventListener(cstring"contextmenu", proc(ev: Event) =
-    # The gutter's right-click toggle. Monaco's `onContextMenu` above has
-    # already seen this press and, for these same targets, stood down without
-    # a menu (`isGutterToggleTarget`), so the toggle here is the whole answer.
-    # On the empty slot of a line with no breakpoint that answer is nothing
-    # at all: `lineActionContextMenu` finds no breakpoint to enable (see
-    # `isGutterToggleTarget`), and the `preventDefault` keeps the browser's
-    # menu away too.
-    if isGutterToggleTarget(ev.target.toJs):
-      ev.preventDefault()
-      ev.stopPropagation()
-      self.lineActionContextMenu(tabInfo, ev.target.toJs)
-  )
+  self.updateGlyphMarks()
 
   discard self.loadInitialFlowIfReady()
 
@@ -3933,20 +4273,22 @@ proc editorAfterRedraw(self: EditorViewComponent) =
   if tabInfo.isNil:
     return
 
+  let inEditState = self.isEditorInEditState()
   try:
     if self.isExpansion:
       var zoneNode = cast[Node](self.viewZone.domNode)
 
-    if not self.flow.isNil and self.data.config.flow.enabled and self.data.ui.mode == DebugMode:
+    if not inEditState and not self.flow.isNil and self.data.config.flow.enabled and self.data.ui.mode == DebugMode:
       self.redrawFlow()
       if not self.flow.flow.isNil:
         self.flow.scheduleActiveLoopIterationValueRender()
     else:
-      if not self.flow.isNil and not self.flow.flow.isNil:
+      if not self.flow.isNil:
         self.flow.clear()
 
-    if not self.loadPendingFlowIfReady():
-      discard self.loadInitialFlowIfReady()
+    if not inEditState:
+      if not self.loadPendingFlowIfReady():
+        discard self.loadInitialFlowIfReady()
 
     # The diff's view zones are this editor's; the diff FLOW is the session's
     # (`FlowVM.diffSession`, loaded once by the stop loader), and its answer
@@ -3967,7 +4309,7 @@ proc editorAfterRedraw(self: EditorViewComponent) =
   except Exception as e:
     cerror "afterRedraw redrawFlow" & getCurrentExceptionMsg()
 
-  if self.data.ui.activeFocus == self:
+  if not inEditState and self.data.ui.activeFocus == self:
     self.renderValueTooltip()
 
   # Tracepoint results (#566): this used to unconditionally call
@@ -3981,7 +4323,18 @@ proc editorAfterRedraw(self: EditorViewComponent) =
   # nothing mounted; otherwise refresh the live subtree in place.
   # The decision lives in `ui/trace_redraw_policy.nim` so it is unit-testable
   # (this panel has no ViewModel).
+  #
+  # In Edit state, hide all mounted tracepoint view zones while preserving their
+  # metadata (`expanded`, `source`, etc.) so returning to Debug mode restores them.
   for line, trace in self.traces:
+    if trace.isNil:
+      continue
+    if inEditState:
+      trace.hideTraceViewZoneForEditMode()
+      continue
+    if trace.expanded and trace.viewZone.isNil:
+      trace.restoreTraceViewZoneAfterEditMode()
+      continue
     case traceRedrawAction(
         expanded = trace.expanded,
         hasViewZone = not trace.viewZone.isNil,
@@ -3999,11 +4352,33 @@ proc editorAfterRedraw(self: EditorViewComponent) =
     if expandedInstance.isExpanded:
       expandedInstance.renderExpandedEditorDirect()
 
+proc syncDebugOverlaysForEditState*(self: EditorViewComponent) =
+  ## Reconcile replay overlays (omniscience pills, loop sliders, execution
+  ## pointer/highlight, and tracepoint view zones) immediately when toggling
+  ## between Edit and Debug states.
+  if self.isNil or self.tabInfo.isNil or self.tabInfo.monacoEditor.isNil:
+    return
+  if self.isEditorInEditState():
+    if not self.flow.isNil:
+      self.flow.clear()
+    for _, trace in self.traces:
+      if not trace.isNil:
+        trace.hideTraceViewZoneForEditMode()
+    self.applyEventualStylesLines()
+    self.updateLineNumbersOnly()
+  else:
+    self.editorAfterRedraw()
+    self.updateLineNumbersOnly()
+
 proc reloadFlowAfterActivation(self: EditorViewComponent) =
   ## Flow-data half of ``refreshFlowAfterActivation``: get the flow either
   ## redrawn or (re)requested, whichever the component's state calls for.
   ## Split out so the decoration repaint below runs on EVERY one of these
   ## branches instead of being skipped by the first early ``return``.
+  if self.isEditorInEditState():
+    if not self.flow.isNil:
+      self.flow.clear()
+    return
   if not self.api.isNil and self.flow.isNil:
     self.api.emit(InternalLastCompleteMove, EmptyArg())
   if not self.flow.isNil:
@@ -4025,6 +4400,9 @@ proc refreshFlowAfterActivation*(self: EditorViewComponent) =
   if self.isNil:
     return
   if self.tabInfo.isNil or self.tabInfo.monacoEditor.isNil:
+    return
+  if self.isEditorInEditState():
+    self.syncDebugOverlaysForEditState()
     return
 
   self.reloadFlowAfterActivation()
@@ -4207,6 +4585,12 @@ proc renderExpandedEditorDirect(self: EditorViewComponent) =
 
   self.editorAfterRedraw()
 
+expansionsChangedHook = proc(parent: EditorViewComponent) =
+  # An expansion opened (`editor_service.openExpanded`) or toggled
+  # (`toggleMacroExpansion`) is only recorded on its parent; this adds or
+  # removes its view zone now rather than at the next move.
+  parent.editorAfterRedraw()
+
 proc ensureExpanded*(self: EditorViewComponent, expanded: EditorViewComponent, line: int) =
   if expanded.viewZone.isNil:
     let id = cstring(&"expanded-{line}")
@@ -4224,7 +4608,7 @@ proc ensureExpanded*(self: EditorViewComponent, expanded: EditorViewComponent, l
     }
 
     self.monacoEditor.changeViewZones do (view: js):
-      expanded.zoneId = cast[int](view.addZone(expanded.viewZone))
+      expanded.zoneId = view.addZone(expanded.viewZone).to(cstring)
 
     domwindow.toJs.parent = expanded.viewZone.domNode.parentNode
     expanded.isExpanded = true
@@ -4232,17 +4616,17 @@ proc ensureExpanded*(self: EditorViewComponent, expanded: EditorViewComponent, l
     return
   else:
     if not expanded.isExpanded:
-      if expanded.zoneId >= 0:
+      if not expanded.zoneId.isNil and expanded.zoneId.len > 0:
         self.monacoEditor.changeViewZones do (view: js):
           try:
             view.removeZone(expanded.zoneId)
-            expanded.zoneId = -1
+            expanded.zoneId = cstring""
           except:
             cerror "editor: non expanded: " & getCurrentExceptionMsg()
     else:
-      if expanded.zoneId == -1:
+      if expanded.zoneId.isNil or expanded.zoneId.len == 0:
         self.monacoEditor.changeViewZones do (view: js):
-          expanded.zoneId = cast[int](view.addZone(expanded.viewZone))
+          expanded.zoneId = view.addZone(expanded.viewZone).to(cstring)
 
     discard
 
@@ -4314,6 +4698,14 @@ proc cancelEditorFind*(): bool =
   ## `find.cancel` on the desktop: Monaco's find widget closed and the
   ## selections and both scroll offsets put back exactly as they were when
   ## `find.open` ran. Answers whether there was a find to cancel.
+  # The shared editor keeps its own origin (its find session's): its
+  # widget closes restoring the selection and the scroll it opened over.
+  for ed in sharedEditors:
+    if ed.find.open:
+      ed.closeFindWidget(restore = true)
+      ed.focusEditor()
+      desktopFindOrigin = DesktopFindOrigin()
+      return true
   let o = desktopFindOrigin
   desktopFindOrigin = DesktopFindOrigin()
   if o.editor.isNil or o.editor.monacoEditor.isNil:
@@ -4384,7 +4776,33 @@ proc applySourceRevisionForLocation(self: EditorViewComponent;
     self.tabInfo.changed = false
     self.tabInfo.reloadChange = false
     if not self.monacoEditor.isNil:
+      self.clearFlowOverlayForSourceReload()
       self.monacoEditor.setValue(desiredSource)
+
+proc syncCodeStateLine(self: EditorViewComponent; location: types.Location) =
+  ## The Variables pane's code line ("<line> | <source>", `#code-state-line`)
+  ## from the editor that shows the stop's file, when that editor has the
+  ## line.
+  ##
+  ## The State pane fills it on the move itself (`state.
+  ## syncStoreCodeStateLineInto`), from the tab's editors, retrying for 3 s
+  ## while the file's editor is not open yet. On an entry stop the editor can
+  ## open later than that — the first `ct/complete-move` comes before the
+  ## layout opens the file, and a loaded host measured 3.8 s on a Wasm
+  ## recording — and the line stayed empty until the next move. The editor
+  ## is given the move again once it is built (`InternalLastCompleteMove`
+  ## from `register` and `initMonacoForEditor`), with its source loaded, so
+  ## filling the line here does not depend on how long the open took.
+  if self.editorView != ViewSource or self.tabInfo.isNil or
+      not sameSourceRevisionPath(location.path, self.name):
+    return
+  let line = location.line
+  let lines = self.tabInfo.sourceLines
+  if line < 1 or line > lines.len:
+    return
+  let store = self.ownPaneStore()
+  if not store.isNil:
+    store.updateCodeStateLine(line, $lines[line - 1])
 
 method onCompleteMove*(self: EditorViewComponent, response: MoveState) {.async.} =
   # ``[NSS-1.64]`` Diagnostic for the noir-space-ship loop-iteration GUI
@@ -4425,14 +4843,23 @@ method onCompleteMove*(self: EditorViewComponent, response: MoveState) {.async.}
     stopStore.applyStopLocation(parseJson($stringifyMove(response.toJs)))
 
   duration("complete move")
+  # The move handed again to a pane built after it (`InternalLastCompleteMove`)
+  # reaches every editor. One that already shows this stop has nothing to
+  # catch up on, and must not take the active editor back from a file the user
+  # opened since (Filesystem-Pane.md, "Opening a file").
+  let alreadyAtThisStop = response.redelivered and
+    self.location.rrTicks == response.location.rrTicks and
+    sameSourceRevisionPath(self.location.path, response.location.path)
   self.location = response.location
   await self.applySourceRevisionForLocation(response.location)
+  self.syncCodeStateLine(response.location)
   # cdebug fmt"reset Flow {response.resetFlow}"
 
   if self.editorView == ViewTargetSource and self.data.trace.lang == LangNim and
-     response.cLocation.path == self.name:
+     sameSourceRevisionPath(response.cLocation.path, self.name):
     if not self.monacoEditor.isNil:
-      self.monacoEditor.revealLineInCenterIfOutsideViewport(response.cLocation.line, Immediate)
+      let mappedLine = targetSourceFormattedLine(self.name, response.cLocation.line)
+      self.monacoEditor.revealLineInCenterIfOutsideViewport(mappedLine, Immediate)
 
   discard setTimeout(proc() = self.updateLineNumbersOnly(), 100)
 
@@ -4464,7 +4891,9 @@ method onCompleteMove*(self: EditorViewComponent, response: MoveState) {.async.}
      sameSourceRevisionPath(response.location.highLevelPath, sourceFilePath))
 
   if moveTargetsEditor:
-    if not response.location.isExpanded:
+    if alreadyAtThisStop:
+      discard
+    elif not response.location.isExpanded:
       self.service.active = canonicalSourceRevisionPath(response.location.path)
     else:
       self.service.active = cstring(&"expanded-{response.location.expansionFirstLine}")
@@ -4485,8 +4914,21 @@ method onCompleteMove*(self: EditorViewComponent, response: MoveState) {.async.}
     # (``loop iteration slider tracks remaining shield`` and
     # ``simple loop iteration jump``) depend on after a calltrace jump
     # to ``iterate_asteroids``.  See /tmp/isonim-migration.txt §1.54.
+    #
+    # A move handed again (`redelivered`: the `InternalLastCompleteMove` an
+    # editor asks for when it registers and again once its Monaco is up) to
+    # an editor whose flow is already for this stop, loaded or still loading,
+    # asks for nothing new. It carries `resetFlow`, so without this check the
+    # second ask rebuilt the flow the first had built for the same stop
+    # (`tests/complete_move_redelivery_test.nim`).
+    let flowAlreadyForThisStop =
+      not self.flow.isNil and not self.flow.superseded and
+      self.flow.location.rrTicks == response.location.rrTicks and
+      self.flow.location.line == response.location.line and
+      sameSourceRevisionPath(self.flow.location.path, response.location.path)
     let needsFlowReload =
-      self.supportsFlow() and (
+      self.supportsFlow() and
+      not (response.redelivered and flowAlreadyForThisStop) and (
         response.resetFlow or
         self.flow.isNil or
         self.flow.location.rrTicks != response.location.rrTicks
@@ -4500,7 +4942,7 @@ method onCompleteMove*(self: EditorViewComponent, response: MoveState) {.async.}
       if response.location.line <= 0:
         self.shouldLoadFlow = false
         self.hasPendingFlowLocation = false
-      elif self.tabInfo.monacoEditor.isNil:
+      elif self.tabInfo.isNil or self.tabInfo.monacoEditor.isNil:
         self.shouldLoadFlow = true
         # NSS-1.68 FRONTEND fix: capture the move's true location so the deferred
         # loadFlow in ``editorAfterRedraw`` does not fall back to the stale
@@ -4521,47 +4963,13 @@ method onCompleteMove*(self: EditorViewComponent, response: MoveState) {.async.}
         # the slider DOM alive during rapid slider drags (no focus loss) and
         # avoids accumulating handoffFlow chains that cause view-zone duplication.
         #
-        # "Same function" detection:
-        #   Primary: compare functionFirst+functionLast+path from the move
-        #     response. The backend (dap_handler.rs) enriches every ct/complete-move
-        #     Location with the enclosing function's first/last source lines.
-        #     When they match the stored values from the last onCompleteMove call,
-        #     we're still inside the same function body.
-        #   Fallback (functionFirst==0, i.e. backend didn't enrich): use the
-        #     rrTicks range of the current flow window's steps (rr traces) or
-        #     the source-line range (DB traces with all rrTicks==0).
-        let canReuseFlow = block:
-          if self.flow.isNil or self.flow.flow.isNil:
-            false
-          else:
-            let prevFunctionFirst = self.flow.location.functionFirst
-            let newFunctionFirst = response.location.functionFirst
-            if prevFunctionFirst > 0 and newFunctionFirst > 0:
-              # Backend enriched both locations: direct function-bounds comparison.
-              self.flow.location.path == response.location.path and
-              prevFunctionFirst == newFunctionFirst and
-              self.flow.location.functionLast == response.location.functionLast
-            elif self.flow.flow.steps.len == 0:
-              false
-            else:
-              # Fallback: infer from execution range
-              let newTicks = response.location.rrTicks
-              if newTicks != 0:
-                # rr trace: same function call = rrTicks within step range
-                var minTicks = self.flow.flow.steps[0].rrTicks
-                var maxTicks = minTicks
-                for step in self.flow.flow.steps:
-                  if step.rrTicks < minTicks: minTicks = step.rrTicks
-                  if step.rrTicks > maxTicks: maxTicks = step.rrTicks
-                newTicks >= minTicks and newTicks <= maxTicks
-              else:
-                # DB trace (rrTicks=0): use source-line range
-                var minPos = self.flow.flow.steps[0].line
-                var maxPos = minPos
-                for step in self.flow.flow.steps:
-                  if step.line < minPos: minPos = step.line
-                  if step.line > maxPos: maxPos = step.line
-                response.location.line >= minPos and response.location.line <= maxPos
+        # `sameCallAsWindow` decides: by the call's key, then by the function's
+        # lines (the backend fills them in on every ct/complete-move it can),
+        # then by what the window covers.
+        let canReuseFlow =
+          not self.flow.isNil and not self.flow.flow.isNil and
+          self.flow.flow[].sameCallAsWindow(
+            flowStopPlace(self.flow.location), flowStopPlace(response.location))
         if canReuseFlow:
           discard  # FlowComponent.onCompleteMove (below) handles in-place update
         else:
@@ -4633,6 +5041,10 @@ proc adoptFlowWindows*(self: EditorViewComponent,
                        windows: seq[FlowLayoutWindow]) =
   ## Hand the session's flow window to this editor's inline flow, if it has
   ## one and the window is its file's (`FlowComponent.adoptWindows`).
+  if self.isEditorInEditState():
+    if not self.flow.isNil:
+      self.flow.clear()
+    return
   if not self.flow.isNil and self.flow.adoptWindows(windows):
     self.adjustEditorWidth()
     # #594: this is the moment the conditional-branch data actually becomes
@@ -4662,3 +5074,52 @@ proc watchSessionFlowWindows*(data: Data) =
       untrack proc() =
         for _, editor in data.ui.editors:
           editor.adoptFlowWindows(windows)
+
+proc remountSourceEditor*(self: EditorViewComponent) =
+  ## Rebuild this editor's instance with the editor `shared_editor_flag`
+  ## chooses now — the palette's **Developer: Toggle Shared Editor** in a
+  ## running window. The text (edits included), the caret and the scroll go
+  ## across; the decorations, the flow and the tracepoint zones belong to the
+  ## old instance and are put on the new one by the same calls that put them
+  ## on the first (`editorAfterRedraw`, the flow's reload).
+  if self.isNil or self.tabInfo.isNil or self.tabInfo.monacoEditor.isNil or
+     self.isExpansion or self.editorView != ViewSource:
+    return
+  let old = self.tabInfo.monacoEditor
+  let host = old.toJs.getContainerDomNode()
+  if host.isNil or jsUndefined == host:
+    return
+  let text = old.getValue()
+  let position = old.getPosition()
+  let scrollTop = old.toJs.getScrollTop()
+  unregisterLspEditor(self)
+  self.data.ui.monacoEditors = self.data.ui.monacoEditors.filterIt(it != old)
+  if not self.flow.isNil:
+    self.flow.clear()
+    self.flow = nil
+  self.viewZones = JsAssoc[int, int]{}
+  self.decorations = @[]
+  try:
+    old.dispose()
+  except:
+    cwarn "editor: disposing the old editor: " & getCurrentExceptionMsg()
+  # The pane's own container (its id, classes, scope stamp and test
+  # controls) stays: `dispose` takes away what the old editor drew in it.
+  self.tabInfo.monacoEditor = nil
+  self.monacoEditor = nil
+  self.tabInfo.source = text
+  self.initMonacoForEditor(host)
+  if self.tabInfo.monacoEditor.isNil:
+    return
+  if not position.isNil:
+    self.tabInfo.monacoEditor.setPosition(position)
+  discard self.tabInfo.monacoEditor.toJs.setScrollTop(scrollTop)
+  self.editorAfterRedraw()
+  discard self.loadInitialFlowIfReady()
+
+proc remountSourceEditors*(data: Data) =
+  ## Every open source editor, re-mounted (`remountSourceEditor`).
+  if data.isNil or data.ui.isNil or data.ui.editors.isNil:
+    return
+  for _, editor in data.ui.editors:
+    editor.remountSourceEditor()

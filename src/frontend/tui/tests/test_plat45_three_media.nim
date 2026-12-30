@@ -42,10 +42,12 @@ import std/[json, options, os, osproc, sets, streams, strtabs, strutils, tempfil
             unicode, unittest]
 import ../../gpui/tests/gpui_child_env
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import headless_app/desktop_panes
-import headless_app/arrangement_relation
+import ct_docking_layout/arrangement_relation
 import ../../../common/types
+import ../../../tests/visual/screen_oracle/blank_control
 
 import ../app/runtime
 import ../app/tui_app
@@ -53,7 +55,7 @@ import ../app/theme/capabilities
 import ../app/layout/profile
 import ../app/layout/project
 import ../app/views/shell
-import ../host/native_host
+import ../../host/native_host
 import ../host/tui_session
 import ./fixtures/fixture_provider
 import ../../gpui/app/pane_names
@@ -241,8 +243,7 @@ proc desktopPaneName(content: int): string =
   ## A desktop tab's `Content` ordinal, through THE table. Every document the
   ## editor opens — source, the "NO SOURCE" placeholder, the CALLS view — is
   ## the editor pane.
-  if content in [ord(Content.EditorView), ord(Content.NoInfo),
-                 ord(Content.CalltraceEditor)]:
+  if content in [ord(Content.EditorView), ord(Content.NoInfo)]:
     return $paneEditor
   let p = paneOfContent(content)
   if p.isSome: $p.get else: "content#" & $content
@@ -320,7 +321,12 @@ suite "PLAT-45: same panes, same places, three media":
     ck got.canonical == PinnedArrangement
     # THE NEGATIVE CONTROL: the same reader on a compositor with no window
     # finds no arrangement at all, so the reading above is of the window.
-    ck not record["frames"]["blank"]["located"].getBool
+    # On macOS that control is the capture path's refusal of an absent
+    # owner, recorded in the frame's place (`blank_control.nim`).
+    if isRefusalEntry(record["frames"]["blank"]):
+      ck refusalEntryHolds(record["frames"]["blank"])
+    else:
+      ck not record["frames"]["blank"]["located"].getBool
 
   test "the GPUI binary's dock document is the shared default too":
     let (rc, plan, dock, err) = gpuiRun()

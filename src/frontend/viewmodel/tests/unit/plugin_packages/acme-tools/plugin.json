@@ -1,0 +1,188 @@
+{
+  "package": "acme-tools",
+  "host": {
+    "kind": "native",
+    "executable": "bin/acme-tools-plugins"
+  },
+  "plugins": [
+    {
+      "id": "acme-tools.metrics",
+      "displayName": "Metrics",
+      "version": "1.0.0",
+      "requires": {
+        "core": ">=1.0.0 <2.0.0"
+      },
+      "capabilities": [
+        "process"
+      ],
+      "traceEgress": {
+        "acknowledged": true,
+        "statement": "a native plugin process runs with your authority; this one keeps what it reads on this machine"
+      },
+      "activation": [
+        {
+          "event": "trace-opened"
+        }
+      ],
+      "contributes": {
+        "pane": [
+          {
+            "id": "overview",
+            "title": "Metrics",
+            "views": [
+              "Tree",
+              "Text"
+            ]
+          }
+        ],
+        "command": [
+          {
+            "id": "metrics.step",
+            "title": "Metrics: Step forward"
+          },
+          {
+            "id": "metrics.echo",
+            "title": "Metrics: Echo"
+          },
+          {
+            "id": "metrics.jump",
+            "title": "Metrics: Jump to the mul call"
+          },
+          {
+            "id": "metrics.watch",
+            "title": "Metrics: Watch left*9"
+          },
+          {
+            "id": "metrics.stepout",
+            "title": "Metrics: Step out"
+          },
+          {
+            "id": "metrics.count",
+            "title": "Metrics: Count"
+          },
+          {
+            "id": "metrics.tally",
+            "title": "Metrics: Tally"
+          }
+        ],
+        "marker": [
+          {
+            "id": "hotspot",
+            "title": "Hotspot",
+            "views": [
+              "Table"
+            ]
+          }
+        ],
+        "statusItem": [
+          {
+            "id": "metrics.status",
+            "title": "Metrics status",
+            "views": [
+              "Text"
+            ]
+          }
+        ],
+        "viewModel": [
+          {
+            "id": "visualisers",
+            "version": "1.0.0"
+          }
+        ]
+      },
+      "keybindings": [
+        {
+          "key": "ctrl+alt+m",
+          "command": "metrics.step",
+          "scope": "window",
+          "when": "plugin.acme-tools.metrics.ready"
+        },
+        {
+          "key": "ctrl+alt+k",
+          "command": "metrics.step",
+          "scope": "window",
+          "when": "plugin.acme-tools.metrics.ready"
+        },
+        {
+          "key": "J",
+          "command": "metrics.count",
+          "scope": "window"
+        }
+      ],
+      "settings": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "default": "metrics"
+          },
+          "computeVisualiser": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      }
+    },
+    {
+      "id": "acme-tools.flame",
+      "displayName": "Flame",
+      "version": "1.0.0",
+      "requires": {
+        "core": ">=1.0.0 <2.0.0"
+      },
+      "capabilities": [
+        "process"
+      ],
+      "executables": [
+        "sh"
+      ],
+      "traceEgress": {
+        "acknowledged": true,
+        "statement": "a native plugin process runs with your authority; this one keeps what it reads on this machine"
+      },
+      "activation": [
+        {
+          "event": "trace-opened"
+        }
+      ],
+      "contributes": {
+        "pane": [
+          {
+            "id": "flame",
+            "title": "Flame",
+            "views": [
+              "List"
+            ]
+          }
+        ],
+        "command": [
+          {
+            "id": "flame.refresh",
+            "title": "Flame: Refresh"
+          },
+          {
+            "id": "flame.key",
+            "title": "Flame: Key"
+          }
+        ]
+      },
+      "settings": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "default": "normal"
+          },
+          "ackDelayMs": {
+            "type": "integer",
+            "default": 300
+          },
+          "floodMs": {
+            "type": "integer",
+            "default": 3000
+          }
+        }
+      }
+    }
+  ]
+}

@@ -29,7 +29,7 @@
 //!
 //! `allowed_mocks: none`, and none are used. The container is the real
 //! engine-recorded `.ct`; the reader is `CTFSTraceReader::open`; the handler is
-//! `Handler::construct_with_reader(TraceKind::Materialized, …)` built exactly
+//! `Handler::construct_with_reader_reading_host(TraceKind::Materialized, …)` built exactly
 //! the way `dap_server::setup` builds one for a `.ct` launch, including
 //! `load_source_views` and `load_bundled_sources`; and every stop position is
 //! produced by driving the production `next_dap` / `step_back_dap` runners and
@@ -369,7 +369,8 @@ fn open_reader(ct: &Path) -> Arc<dyn TraceReader> {
 }
 
 fn build_handler(ct: &Path, reader: Arc<dyn TraceReader>) -> Handler {
-    let mut handler = Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
+    let mut handler =
+        Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
     handler.set_trace_folder(ct);
     handler.load_source_views(ct);
 

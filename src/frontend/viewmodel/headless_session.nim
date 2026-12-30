@@ -28,15 +28,20 @@ when defined(js):
 # `strutils` went out with the parsing that moved to
 # `store/replay_data_store.eventLogRowFromJson`: the inline wire decode this
 # module used to carry was its last user here.
-import std/[json, options, asyncdispatch, osproc, os, streams, strutils, tables]
+import std/[json, monotimes, options, asyncdispatch, osproc, os, streams, strutils, tables, times]
 
 import isonim/core/[signals, computation, async_compat]
 
 import backend/[backend_service, stdio_backend]
 export stdio_backend.DapReadBound, stdio_backend.DapStalledError,
-       stdio_backend.DapInterruptedError, stdio_backend.DapLaunchRefusedError
+       stdio_backend.DapInterruptedError, stdio_backend.DapLaunchRefusedError,
+       stdio_backend.DapRequestRefusedError
 import store/[replay_data_store, types, locals_answer]
 export locals_answer
+# The one wording of a refused sweep, for every host that runs one through
+# `runTracepoints` (the terminal, GPUI, the menus' "Run All Tracepoints").
+export replay_data_store.TracepointRunRefused,
+       replay_data_store.tracepointRefusalText
 # PLAT-2's value-presentation pipeline. `json_adapter` is qualified at its call
 # sites because `toPValue` also exists on the `Value` side of the bridge, and a
 # reader of `headless_session` has to be able to tell which one is meant — this
@@ -44,11 +49,14 @@ export locals_answer
 import ../../common/value_presentation
 from ../../common/lang import toLangFromFilename, langWireName
 import ../../common/value_presentation/json_adapter
+from ../../common/value_visualisers import inProgramVisualiser,
+  InProgramVisualiserFunction
 import session_vm
+import ../../common/tool_lookup
 import app/app_vm
 import sdk/[debugger_session, trace_source, breakpoints]
 import viewmodels/[state_vm, calltrace_vm, scratchpad_vm, event_log_vm,
-                  origin_chain_types]
+                  flow_vm, origin_chain_types]
 
 type
   EngineStalledAfterOpenError* = object of DapStalledError
@@ -170,10 +178,73 @@ proc consumeNextCompleteMove*(session: HeadlessDebugSession) =
 # Construction
 # ---------------------------------------------------------------------------
 
+proc adoptHandshake(backend: DapStdioBackend; tracePath, replayServerBin: string;
+                    initResp, completeMoveEvent: JsonNode): HeadlessDebugSession =
+  ## Steps 6 and on of the open, once the handshake reached the first stop:
+  ## the ViewModel layer over the channel, the position pushed from the first
+  ## `ct/complete-move`. Shared by the blocking open
+  ## (`newHeadlessDebugSession`) and the one a host drives from its own loop
+  ## (`OpeningDebugSession`), so the two cannot build different sessions.
+  # 6. Create the ViewModel layer through the Embed SDK session, with the
+  #    stdio backend injected as the BackendService (spec §3.1 — the
+  #    transport is injectable, so the same lifecycle code serves the mock,
+  #    a worker and this spawned process).
+  #
+  #    `attach` rather than `launch`: steps 2-5 above already performed the
+  #    DAP handshake on the raw channel, because they need the blocking
+  #    `waitForEvent` that `BackendService.onEvent` does not provide.
+  let backendService = backend.toBackendService()
+  # HOST-DRIVEN STOP LOADING: the terminal's and GPUI's loops decide when a
+  # stop has settled and then call `native_host.loadStopPanes`, which runs
+  # the SDK's stop loader (`sdk/stop_loader`) — the same sender and decoder
+  # the web uses, driven by this host's clock instead of by an effect. The
+  # loader claims the locals, so `StateVM`'s own request stands down.
+  let sdkSession = newDebuggerSession(backendService,
+                                      stopLoading = slmHostDriven)
+  # The locals are asked for in the language of the file the debugger is
+  # stopped in.
+  let store = sdkSession.session.store
+  store.sourceLanguageOf = proc(file: string): string =
+    langWireName(toLangFromFilename(file))
+  # The engine's capabilities the panes read (the reverse steps; PLAT-60,
+  # whether a step can go by instruction), from the `initialize` answer.
+  store.applyDapCapabilities(initResp{"body"})
+  sdkSession.attach(localFolderTrace(tracePath))
+
+  result = HeadlessDebugSession(
+    backend: backend,
+    sdk: sdkSession,
+    app: sdkSession.app,
+    session: sdkSession.session,
+    tracePath: tracePath,
+    replayServerBin: replayServerBin,
+  )
+
+  # PLAT-47: the native front-ends show the call STACK when a recording has
+  # no call trace; the GUI has no such pane, so only this host opens it.
+  sdkSession.stops.setPaneOpen(spCallStackFallback, true)
+
+  # Push initial position into the store from the ct/complete-move event.
+  # The raw startup handshake preceded subscriber registration. Apply its
+  # events after initialize defaults/attach, before publishing the session.
+  backend.deliverPendingEvents()
+  result.updatePositionFromCompleteMove(completeMoveEvent)
+
+proc launchArguments*(tracePath: string; hostSourceReads: bool): JsonNode =
+  ## The DAP `launch` arguments of a headless session, with `hostSourceReads`
+  ## always stated. True only when the caller knows the recording is the
+  ## user's own (the trace index's mark): the replay may then read a source
+  ## the recording carries no copy of where the recording names it. False
+  ## reads only the recording's own copies.
+  # The Rust backend deserializes ``traceFolder`` (camelCase) via serde
+  # rename.
+  %*{"traceFolder": tracePath, "hostSourceReads": hostSourceReads}
+
 proc newHeadlessDebugSession*(
     tracePath: string;
     replayServerBin: string;
-    handshake: DapReadBound = DapReadBound(interruptFd: -1)
+    handshake: DapReadBound = DapReadBound(interruptFd: -1);
+    hostSourceReads = false
   ): HeadlessDebugSession =
   ## Create a headless debug session.
   ##
@@ -190,7 +261,7 @@ proc newHeadlessDebugSession*(
   ## and then STAYS ON the backend for the rest of the session.  The default is
   ## the zero value — unbounded, exactly what every caller had before — and
   ## both native front-ends pass one through
-  ## `src/frontend/tui/host/native_host.openLocalTrace`: the terminal because
+  ## `src/frontend/host/native_host.openLocalTrace`: the terminal because
   ## it holds a terminal it would otherwise never give back, and the GPUI
   ## window (`gpui/host/gpui_host.openGpuiTrace`) because without it a silent
   ## engine left the process blocked for ever with nothing on stdout or
@@ -232,11 +303,8 @@ proc newHeadlessDebugSession*(
     discard configResp
 
     # 4. Launch with the trace folder
-    # The Rust backend deserializes ``traceFolder`` (camelCase) via serde
-    # rename.
-    let launchResp = backend.sendDapRequest("launch", %*{
-      "traceFolder": tracePath,
-    })
+    let launchResp = backend.sendDapRequest("launch",
+      launchArguments(tracePath, hostSourceReads))
     if not launchResp.getOrDefault("success").getBool(false):
       backend.close()
       raise newException(IOError,
@@ -262,51 +330,9 @@ proc newHeadlessDebugSession*(
     # are answered by an engine that opened the recording.
     reachedFirstStop = true
 
-    # 6. Create the ViewModel layer through the Embed SDK session, with the
-    #    stdio backend injected as the BackendService (spec §3.1 — the
-    #    transport is injectable, so the same lifecycle code serves the mock,
-    #    a worker and this spawned process).
-    #
-    #    `attach` rather than `launch`: steps 2-5 above already performed the
-    #    DAP handshake on the raw channel, because they need the blocking
-    #    `waitForEvent` that `BackendService.onEvent` does not provide.
-    let backendService = backend.toBackendService()
-    # HOST-DRIVEN STOP LOADING: the terminal's and GPUI's loops decide when a
-    # stop has settled and then call `native_host.loadStopPanes`, which runs
-    # the SDK's stop loader (`sdk/stop_loader`) — the same sender and decoder
-    # the web uses, driven by this host's clock instead of by an effect. The
-    # loader claims the locals, so `StateVM`'s own request stands down.
-    let sdkSession = newDebuggerSession(backendService,
-                                        stopLoading = slmHostDriven)
-    # The locals are asked for in the language of the file the debugger is
-    # stopped in.
-    let store = sdkSession.session.store
-    store.sourceLanguageOf = proc(file: string): string =
-      langWireName(toLangFromFilename(file))
-    # The engine's capabilities the panes read (the reverse steps; PLAT-60,
-    # whether a step can go by instruction), from the `initialize` answer.
-    store.applyDapCapabilities(initResp{"body"})
-    sdkSession.attach(localFolderTrace(tracePath))
-
-    result = HeadlessDebugSession(
-      backend: backend,
-      sdk: sdkSession,
-      app: sdkSession.app,
-      session: sdkSession.session,
-      tracePath: tracePath,
-      replayServerBin: replayServerBin,
-    )
-
-    # PLAT-47: the native front-ends show the call STACK when a recording has
-    # no call trace; the GUI has no such pane, so only this host opens it.
-    sdkSession.stops.setPaneOpen(spCallStackFallback, true)
-
-    # Push initial position into the store from the ct/complete-move event.
-    let completeMoveEvent = backend.waitForEvent("ct/complete-move")
-    # The raw startup handshake preceded subscriber registration. Apply its
-    # events after initialize defaults/attach, before publishing the session.
-    backend.deliverPendingEvents()
-    result.updatePositionFromCompleteMove(completeMoveEvent)
+    # 6. The ViewModel layer, over the channel the handshake opened.
+    result = adoptHandshake(backend, tracePath, replayServerBin, initResp,
+                            backend.waitForEvent("ct/complete-move"))
   except CatchableError as e:
     try:
       backend.close()
@@ -318,6 +344,212 @@ proc newHeadlessDebugSession*(
        not (e of EngineStalledAfterOpenError):
       raise newException(EngineStalledAfterOpenError, e.msg, e)
     raise
+
+# ---------------------------------------------------------------------------
+# The same open, driven from a host's own loop
+# ---------------------------------------------------------------------------
+
+type
+  OpenStep = enum
+    osInitialize         ## `initialize` sent; its answer and `initialized` owed
+    osConfigurationDone  ## `configurationDone` sent
+    osLaunch             ## `launch` sent
+    osFirstStop          ## launched; the first `stopped` owed
+    osFirstMove          ## stopped; the first `ct/complete-move` owed
+    osOpened             ## the first stop's position is known
+
+  OpeningDebugSession* = ref object
+    ## `newHeadlessDebugSession`'s handshake, one step at a time, for a host
+    ## whose loop must keep answering while the engine reads a recording
+    ## (seconds on a large one, more on a loaded host): `beginOpening` sends
+    ## the first request and returns, `advanceOpening` reads only what the
+    ## engine has already written and sends the next request when the last is
+    ## answered, and `finishOpening` builds the session once the first stop
+    ## is known. The same requests, in the same order, with the same refusals
+    ## and the same clock: the stall budget is `bound.timeoutMs` of silence
+    ## (stdout and, with `progressCapMs`, stderr), as a blocking read's is.
+    backend*: DapStdioBackend
+    tracePath: string
+    replayServerBin: string
+    hostSourceReads: bool
+    step: OpenStep
+    awaiting: int
+      ## The `seq` of the request whose answer the step waits for.
+    initResp: JsonNode
+    initialized: bool
+    firstStop: bool
+    completeMove: JsonNode
+    heardAt: MonoTime
+    startedAt: MonoTime
+    heard: int
+
+proc reachedFirstStop*(o: OpeningDebugSession): bool =
+  ## The engine has read the recording: a stall from here on is a stall
+  ## after the open (`EngineStalledAfterOpenError`).
+  o.step >= osFirstMove
+
+proc opened*(o: OpeningDebugSession): bool = o.step == osOpened
+
+proc sendStep(o: OpeningDebugSession; command: string; args: JsonNode) =
+  o.awaiting = o.backend.sendDapRequestNoResponse(command, args)
+
+proc beginOpening*(tracePath, replayServerBin: string;
+                   bound: DapReadBound = DapReadBound(interruptFd: -1);
+                   hostSourceReads = false): OpeningDebugSession =
+  ## Spawn `replay-server` and send `initialize`, without waiting for it.
+  let backend = startReplayServer(replayServerBin, bound = bound)
+  result = OpeningDebugSession(backend: backend, tracePath: tracePath,
+                               replayServerBin: replayServerBin,
+                               hostSourceReads: hostSourceReads,
+                               heardAt: getMonoTime(),
+                               startedAt: getMonoTime(),
+                               heard: backend.stderrBytes())
+  try:
+    result.sendStep("initialize", %*{
+      "clientID": "headless-test",
+      "adapterID": "codetracer",
+      "supportsProgressReporting": false,
+    })
+  except CatchableError:
+    backend.close()
+    raise
+
+proc abortOpening*(o: OpeningDebugSession) =
+  ## Give the open up (the user cancelled it): the child is ended.
+  if o.isNil or o.backend.isNil:
+    return
+  try:
+    o.backend.close()
+  except CatchableError:
+    discard
+
+proc take(o: OpeningDebugSession; msg: JsonNode) =
+  ## One message of the handshake: the answer the step waits for moves it on
+  ## (sending the next request); every event is queued and owed to the
+  ## subscribers, as the blocking open queues it.
+  let kind = msg.getOrDefault("type").getStr("")
+  if kind == "event":
+    let name = msg.getOrDefault("event").getStr("")
+    o.backend.undelivered.add(msg)
+    if name == "initialized" and not o.initialized:
+      o.initialized = true
+    elif name == "stopped" and o.step == osFirstStop:
+      o.firstStop = true
+    elif name == "ct/complete-move" and o.step == osFirstMove and
+         o.completeMove.isNil:
+      o.completeMove = msg
+    else:
+      o.backend.eventQueue.add(msg)
+      if o.step in {osLaunch, osFirstStop}:
+        let refusal = launchRefusalText(msg)
+        if refusal.len > 0:
+          raise newException(DapLaunchRefusedError, refusal)
+  elif kind == "response" and
+       msg.getOrDefault("request_seq").getInt(-1) == o.awaiting:
+    let ok = msg.getOrDefault("success").getBool(false)
+    case o.step
+    of osInitialize:
+      if not ok:
+        raise newException(IOError, "DAP initialize failed: " & $msg)
+      o.initResp = msg
+    of osConfigurationDone:
+      o.sendStep("launch", launchArguments(o.tracePath, o.hostSourceReads))
+      o.step = osLaunch
+    of osLaunch:
+      if not ok:
+        raise newException(IOError, "DAP launch failed: " & $msg)
+      o.step = osFirstStop
+    else: discard
+  # The steps that wait for more than one message.
+  if o.step == osInitialize and not o.initResp.isNil and o.initialized:
+    o.sendStep("configurationDone", newJObject())
+    o.step = osConfigurationDone
+  if o.step == osFirstStop and o.firstStop:
+    o.step = osFirstMove
+  if o.step == osFirstMove and not o.completeMove.isNil:
+    o.step = osOpened
+
+proc advanceOpening*(o: OpeningDebugSession): bool =
+  ## Read whatever the engine has already written — never waiting for a
+  ## message to start — and move the handshake on. True once the first stop
+  ## is known (`finishOpening`). Raises what the blocking open raises:
+  ## `DapLaunchRefusedError` for a recording the engine refused,
+  ## `DapStalledError` after `bound.timeoutMs` of silence
+  ## (`EngineStalledAfterOpenError` once the first stop was reached),
+  ## `IOError` for an engine that exited or refused the handshake — with
+  ## the child closed.
+  if o.step == osOpened:
+    return true
+  let backend = o.backend
+  try:
+    while backend.readable():
+      let msg = backend.readDapMessage()
+      o.heardAt = getMonoTime()
+      o.take(msg)
+      if o.step == osOpened:
+        return true
+    let budget = backend.bound.timeoutMs
+    if budget > 0:
+      let now = getMonoTime()
+      let cap = backend.bound.progressCapMs
+      if cap > 0:
+        # the engine's stderr is progress: the silence starts again
+        let said = backend.stderrBytes()
+        if said != o.heard:
+          o.heard = said
+          o.heardAt = now
+      let silent = (now - o.heardAt).inMilliseconds
+      if silent >= budget or
+         (cap > 0 and (now - o.startedAt).inMilliseconds >= cap):
+        raise backend.stalledError(budget)
+    false
+  except CatchableError as e:
+    o.abortOpening()
+    if o.reachedFirstStop and e of DapStalledError and
+       not (e of EngineStalledAfterOpenError):
+      raise newException(EngineStalledAfterOpenError, e.msg, e)
+    raise
+
+proc finishOpening*(o: OpeningDebugSession): HeadlessDebugSession =
+  ## The session, once `advanceOpening` said the first stop is known.
+  doAssert o.opened, "finishOpening before the first stop"
+  try:
+    adoptHandshake(o.backend, o.tracePath, o.replayServerBin, o.initResp,
+                   o.completeMove)
+  except CatchableError as e:
+    o.abortOpening()
+    if e of DapStalledError and not (e of EngineStalledAfterOpenError):
+      raise newException(EngineStalledAfterOpenError, e.msg, e)
+    raise
+
+proc newRefusedDebugSession*(tracePath, replayServerBin,
+                             refusal: string): HeadlessDebugSession =
+  ## The session of a recording the engine refused to replay: the ViewModel
+  ## graph, built as `newHeadlessDebugSession` builds it, over a channel that
+  ## is closed from the start (`newRefusedBackend`) — no child, no stop, no
+  ## position. What the session can still show is what does not need an
+  ## engine, and `engineRefusal` says why the rest is empty.
+  let backend = newRefusedBackend(refusal)
+  let sdkSession = newDebuggerSession(backend.toBackendService(),
+                                      stopLoading = slmHostDriven)
+  let store = sdkSession.session.store
+  store.sourceLanguageOf = proc(file: string): string =
+    langWireName(toLangFromFilename(file))
+  sdkSession.attach(localFolderTrace(tracePath))
+  backend.close()
+  result = HeadlessDebugSession(
+    backend: backend,
+    sdk: sdkSession,
+    app: sdkSession.app,
+    session: sdkSession.session,
+    tracePath: tracePath,
+    replayServerBin: replayServerBin,
+  )
+
+proc engineRefusal*(s: HeadlessDebugSession): string =
+  ## The engine's sentence when it refused this session's recording; "" for a
+  ## session it opened.
+  if s.isNil or s.backend.isNil: "" else: s.backend.refusal
 
 # ---------------------------------------------------------------------------
 # Stepping actions
@@ -333,6 +565,26 @@ proc stepForward*(s: HeadlessDebugSession) =
   discard s.backend.sendDapRequest("next", %*{"threadId": 1})
   # The server sends "stopped" + "ct/complete-move" after navigation.
   # We consume both; position comes from ct/complete-move.
+  discard s.backend.waitForEvent("stopped")
+  s.consumeCompleteMoveEvent()
+
+proc stepByInstruction*(s: HeadlessDebugSession; command: string;
+                        args: JsonNode) =
+  ## A step by one machine instruction — `command` (`next`, `stepIn`,
+  ## `stepBack`, `ct/reverseStepIn`) with DAP's `granularity:
+  ## "instruction"` in `args`, as `LowLevelCodeVM.instructionStepRequest`
+  ## builds it for an engine that offers it. Blocks until the move is
+  ## reported and applies it, as the line steps do: the stop's instruction
+  ## (`StopLocation.frameOffset`, the pc) is what the Low Level Code
+  ## listing's execution pointer follows. `sendDapRequest` alone leaves the
+  ## move unapplied.
+  var dbg = s.session.store.debugger.val
+  dbg.status = dsStepping
+  s.session.store.debugger.val = dbg
+  let response = s.backend.sendDapRequest(command, args)
+  if not response.getOrDefault("success").getBool(false):
+    raise newException(IOError, "the engine refused " & command & " by " &
+      "instruction: " & response{"message"}.getStr("no reason given"))
   discard s.backend.waitForEvent("stopped")
   s.consumeCompleteMoveEvent()
 
@@ -799,7 +1051,14 @@ proc sendBreakpoints(s: HeadlessDebugSession; path: string;
     answeredBreakpoints(plan, resp.getOrDefault("body")))
   true
 
-proc heldBreakpoints(s: HeadlessDebugSession; path: string): seq[BreakpointSpec] =
+proc armHeldBreakpoints*(s: HeadlessDebugSession; path: string): bool =
+  ## Send `path`'s held breakpoints to the engine as they are — the set a
+  ## project's point collection put on the list (`point_collection_source
+  ## .mergeCollections`) included — so the ones that are enabled STOP the
+  ## replay. False when the engine refused.
+  s.sendBreakpoints(path, heldBreakpoints(s.session.store, path))
+
+proc heldBreakpoints*(s: HeadlessDebugSession; path: string): seq[BreakpointSpec] =
   ## `path`'s breakpoints as the store holds them, armed and disabled.
   heldBreakpoints(s.session.store, path)
 
@@ -835,14 +1094,20 @@ proc toggleBreakpoint*(s: HeadlessDebugSession; path: string;
 
 proc setColumnBreakpoint*(s: HeadlessDebugSession; path: string; line,
                           column: int): bool =
-  ## PLAT-50: a breakpoint at `path:line` ANCHORED AT `column` — the
-  ## desktop's Alt+click (`ui/editor.lineActionClickAt`), which REPLACES
-  ## whatever breakpoint the line had and is never a toggle
+  ## PLAT-50: a breakpoint at `path:line` ANCHORED AT `column`, which replaces
+  ## what that column held and is never a toggle
   ## (`plannedAnchored`). The engine stops on it only at a step recorded at
   ## that column. False when the engine refused, or `column` is not a column.
   if column < 1:
     return false
   s.sendBreakpoints(path, plannedAnchored(s.heldBreakpoints(path), line, column))
+
+proc toggleInlineBreakpoint*(s: HeadlessDebugSession; path: string; line, column,
+                             lineMaxColumn: int): bool =
+  ## Shift+F9 and the context menu's inline entry, at the caret
+  ## (Editor-Pane.md § Inline breakpoints).
+  s.sendBreakpoints(path, inlineBreakpointPlan(s.heldBreakpoints(path), line,
+                                               column, lineMaxColumn))
 
 proc clearBreakpoints*(s: HeadlessDebugSession; path: string): bool =
   ## PLAT-50: delete every breakpoint of `path` — the editor menu's "Delete
@@ -1024,6 +1289,40 @@ proc sourceCallJump*(s: HeadlessDebugSession; path: string; line: int;
               "no step reaches a call of " & token & " on " & path & ":" &
                 $line,
               settle = true)
+
+proc loadFlow*(s: HeadlessDebugSession) =
+  ## Ask the real replay-server for the enclosing call's Omniscience flow window
+  ## through `FlowVM.requestWindow()` and deliver the resulting `ct/updated-flow`
+  ## event into `s.session.flowVM`.
+  let beforeApplied = s.session.flowVM.appliedWindows
+  s.session.flowVM.requestWindow()
+  s.backend.deliverPendingEvents()
+  drain()
+  if s.session.flowVM.appliedWindows == beforeApplied:
+    # Some servers deliver `ct/updated-flow` asynchronously right after the ack.
+    let ev = s.backend.waitForEvent("ct/updated-flow")
+    let body = ev.getOrDefault("body")
+    if not body.isNil and body.kind == JObject:
+      s.session.flowVM.applyFlowUpdate(body)
+    s.backend.deliverPendingEvents()
+    drain()
+
+proc selectLoopIteration*(s: HeadlessDebugSession; loopIndex, iteration: int) =
+  ## Drive the production `FlowVM.selectLoopIteration` against the real
+  ## `replay-server`, consuming the resulting `stopped` + `ct/complete-move`
+  ## into `ReplayDataStore.debugger` so the debugger cursor lands at the
+  ## beginning of the selected loop iteration's block.
+  let dispatched = s.session.flowVM.selectLoopIteration(loopIndex, iteration)
+  if not dispatched:
+    raise newException(CatchableError,
+      "FlowVM.selectLoopIteration did not dispatch a move for loop=" &
+      $loopIndex & " iteration=" & $iteration)
+  s.consumeNextCompleteMove()
+
+proc selectIteration*(s: HeadlessDebugSession; iteration: int) =
+  ## Drive `FlowVM.selectIteration` for the currently focused loop against the
+  ## real `replay-server` and consume the resulting debugger move.
+  s.selectLoopIteration(s.session.flowVM.focusedLoop.val, iteration)
 
 proc lastSetBreakpointsResponse*(s: HeadlessDebugSession;
                                  file: string; line: int;
@@ -1230,20 +1529,26 @@ proc eventJump*(s: HeadlessDebugSession; event: EventLogEntry) =
   ## sent for it.
   if event.noPosition:
     return
+  let rrTicks = if event.rrTicks != 0'u64: event.rrTicks else: event.eventIndex.uint64
+  let maxRRTicks = event.maxRRTicks
   let args = %*{
-    "kind": 0,
+    "kind": event.kind,
     "content": event.content,
-    "rrEventId": 0,
+    "rrEventId": event.eventIndex,
+    "eventId": event.eventIndex,
     "highLevelPath": event.file,
     "highLevelLine": event.line,
+    "line": event.line,
     "metadata": "",
-    "bytes": 0,
-    "stdout": true,
-    "directLocationRRTicks": event.rrTicks.int64,
+    "bytes": event.content.len,
+    "stdout": event.stdout,
+    "directLocationRRTicks": rrTicks.int64,
     "tracepointResultIndex": -1,
-    "eventIndex": 0,
+    "eventIndex": event.eventIndex,
     "base64Encoded": false,
-    "maxRRTicks": 0,
+    "maxRRTicks": maxRRTicks,
+    "sourceGeneration": event.sourceGeneration,
+    "sourceDigest": event.sourceDigest,
   }
   s.backend.sendDapRequestNoResponse("ct/event-jump", args)
   discard s.backend.waitForEvent("stopped")
@@ -1324,6 +1629,19 @@ proc runTracepoints*(s: HeadlessDebugSession;
   ## "the sweep found nothing" and "the sweep never answered" are different
   ## facts and only one of them is a result.
   ##
+  ## ## A REFUSED SWEEP ENDS THE WAIT
+  ##
+  ## The engine can refuse a sweep: any error in ``handle_trace_steps`` (and
+  ## a panic) returns before ``ct/tracepoint-results`` is sent, and the
+  ## request is answered ``success: false`` with the engine's sentence and no
+  ## event. So the wait ends on EITHER this sweep's event OR the response to
+  ## this sweep's request (``waitForEvent``'s ``answerOf``, the request's own
+  ## ``seq``); a refusal raises ``DapRequestRefusedError`` carrying the
+  ## engine's sentence, and the session is left as usable as the engine left
+  ## it. Until then an attended terminal — no clock on a sweep, no interrupt
+  ## — waited for that event for ever (codetracer#880). A slow sweep is still
+  ## waited out: the response is what ends the wait, not a clock.
+  ##
   ## ## THE SWEEP IS SILENT UNTIL IT IS DONE, AND ITS ANSWER IS ITS OWN
   ##
   ## Nothing at all arrives while the engine sweeps, so the wait is an
@@ -1347,14 +1665,14 @@ proc runTracepoints*(s: HeadlessDebugSession;
   # sides and is gone from both).
   inc s.lastSweepId
   let sweepId = s.lastSweepId
-  s.backend.sendDapRequestNoResponse("ct/run-tracepoints",
-                                     tracepointSweepRequest(specs,
-                                                            sweepId = sweepId))
+  let requestSeq = s.backend.sendDapRequestNoResponse(
+    "ct/run-tracepoints", tracepointSweepRequest(specs, sweepId = sweepId))
   let event = s.backend.waitForEvent("ct/tracepoint-results",
                                      maxMessages = maxMessages,
                                      operation = true,
                                      accept = proc(e: JsonNode): bool =
-    e{"body", "sessionId"}.getInt(-1) == sweepId)
+    e{"body", "sessionId"}.getInt(-1) == sweepId,
+                                     answerOf = requestSeq)
   let body = event.getOrDefault("body")
   if body.isNil or body.kind != JObject:
     return
@@ -1465,13 +1783,18 @@ proc findCtBinary*(): string =
   ## Locate the ``ct`` binary for recording traces.
   ## Falls back to the CT_BIN environment variable.
   let envBin = getEnv("CT_BIN", "")
-  if envBin.len > 0 and fileExists(envBin):
-    return envBin
+  if envBin.len > 0:
+    let named = configuredTool("CT_BIN", envBin)
+    if named.len > 0:
+      return named
+    let refused = relativePathProblem("CT_BIN", envBin)
+    if refused.len > 0:
+      raise newException(IOError, refused)
   # headless_session.nim is at src/frontend/viewmodel/headless_session.nim
   # so 4 parentDir calls reach the repo root.
   let thisFile = currentSourcePath()
   let repoRoot = thisFile.parentDir.parentDir.parentDir.parentDir
-  let candidate = repoRoot / "src" / "build-debug" / "bin" / "ct"
+  let candidate = repoRoot / "src" / "build-debug-repro" / "bin" / "ct"
   if fileExists(candidate):
     return candidate
   raise newException(IOError,
@@ -1499,7 +1822,7 @@ proc recordTrace*(programPath: string; outputDir: string = "";
   args.add(programPath)
 
   let process = startProcess(ctBin, args = args,
-                             options = {poStdErrToStdOut, poUsePath})
+                             options = {poStdErrToStdOut})
   let exitCode = process.waitForExit()
   let output = process.outputStream.readAll()
   process.close()
@@ -1550,6 +1873,44 @@ proc loadValueHistory*(s: HeadlessDebugSession; expression: string;
   if not s.session.stateVM.isNil:
     s.session.stateVM.updateHistory(expression, result)
 
+proc loadInProgramVisualiser*(s: HeadlessDebugSession;
+                              function = InProgramVisualiserFunction;
+                              limit = 256): Visualiser =
+  ## §5.1 mechanism 1 — the recorded program's OWN visualiser function, as
+  ## the recording remembers it: every call the program made to `function`
+  ## (`ct/search-calltrace`), its first argument and what it returned. See
+  ## `value_visualisers.inProgramVisualiser` for how a value on screen meets
+  ## one of those answers.
+  ##
+  ## A recording whose program defines no such function answers no calls,
+  ## and the visualiser carries no answers — it then claims nothing, and the
+  ## tiers below it render as before. An engine that refuses the search is
+  ## treated the same way: this is an enrichment, never a reason to fail.
+  let pattern = "(^|[.:])" & function & "$"
+  var resp: JsonNode
+  try:
+    resp = s.backend.sendDapRequest("ct/search-calltrace",
+                                    %*{"value": pattern, "limit": limit})
+    discard s.backend.drainEvents()
+  except CatchableError:
+    return inProgramVisualiser(function, [])
+  if resp.isNil or not resp.getOrDefault("success").getBool(false):
+    return inProgramVisualiser(function, [])
+  var answers: seq[ComputedSummary] = @[]
+  for call in resp{"body", "calls"}.getElems:
+    let args = call{"args"}.getElems
+    if args.len == 0: continue
+    let arg = json_adapter.toPValue(args[0]{"value"})
+    let ret = json_adapter.toPValue(call{"returnValue"})
+    # A call whose return the engine did not answer (`None`) is not an
+    # answer: rendering it would put `nil` where the program said something.
+    if arg.isNil or ret.isNil or ret.kind in {pvkNil, pvkNotExpanded}: continue
+    let text =
+      if ret.kind in {pvkString, pvkCString}: ret.text
+      else: presentText(ret, ExecutableInputBudget)
+    answers.add ComputedSummary(input: executableInputOf(arg), text: text)
+  inProgramVisualiser(function, answers)
+
 proc loadValueOrigin*(s: HeadlessDebugSession; expression: string;
                       maxHops = 16): OriginChain =
   ## PLAT-50: where `expression`'s value came from — the Variables row
@@ -1564,20 +1925,6 @@ proc loadValueOrigin*(s: HeadlessDebugSession; expression: string;
       resp.getOrDefault("message").getStr("the engine has no origin for " &
                                           expression))
   parseOriginChain(resp.getOrDefault("body"))
-
-func originHopLines*(chain: OriginChain): seq[string] =
-  ## The chain's hops, one line each — `tick N  kind  target <- source
-  ## file:line`, the desktop's origin panel's row — skipping a hop that names
-  ## no recorded step.
-  for hop in chain.hops:
-    if hop.location.path.len == 0 and hop.location.rrTicks == 0'u64:
-      continue
-    var file = hop.location.path
-    let slash = file.rfind('/')
-    if slash >= 0: file = file[slash + 1 .. ^1]
-    result.add "tick " & $hop.location.rrTicks & "  " & $hop.kind & "  " &
-               hop.targetExpr & " <- " & hop.sourceExpr.strip() & "  " &
-               file & ":" & $hop.location.line
 
 proc addToScratchpad*(s: HeadlessDebugSession; expression, value: string) =
   ## PLAT-50: pin `expression = value` to the scratchpad — the desktop's

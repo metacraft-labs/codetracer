@@ -15,6 +15,8 @@ export FlowLayoutStep, FlowLayoutLoop, FlowLayoutWindow, FlowValueText,
   FlowLayoutEvent
 import context_menu_item
 export context_menu_item
+from ui/flow_reload_gate import FlowReloadGate
+export FlowReloadGate
 
 type
   defaultstring = cstring
@@ -101,10 +103,6 @@ type
     actions*: JsAssoc[int, proc()]
     dom*: dom.Node
 
-  EventTag* = enum EventStd, EventReads, EventWrites, EventNetwork, EventTrace, EventFiles, EventErrorEvents, EventEvm, EventProcess
-
-  EventDropDownBox* = enum Filter, OnlyTrace, OnlyRecordedEvent, EnableDisable
-
   ExpireTraceState* = enum ThreeDaysLeft, Expired, NotExpiringSoon, NoExpireState
 
   # works great yes
@@ -133,6 +131,11 @@ type
     stopSignal*: RRGDBStopSignal
     frameInfo*: FrameInfo
     eventLogIndex*: int
+    redelivered*: bool
+      ## The last move handed again to a pane built after it
+      ## (`InternalLastCompleteMove`), not a new one. It brings that pane up
+      ## to the stop; it does not take the active editor back to the stop's
+      ## file from one the user opened since. Never set by the backend.
 
   RunTestOptions* = ref object
     testName*: cstring
@@ -148,6 +151,17 @@ type
   ValueWithExpression* = ref object
     expression*: cstring
     value*: Value
+    # Where and when the value was read, for a sender that knows (a flow
+    # value box: its step).  The Scratchpad shows it under the pinned value
+    # and can go back to it (D-115); without it the Scratchpad takes the
+    # debugger's current stop.
+    hasMoment*: bool
+    path*: cstring
+    line*: int
+    rrTicks*: int
+    iteration*: int
+      ## The loop pass the value was read on, counted from 0; -1 outside a
+      ## loop.
 
   SourceLine* = object
     path*:                  cstring
@@ -224,6 +238,10 @@ type
 
   DebuggerService* = ref object of Service
     location*: Location
+    formattedSourceView*: bool
+      ## The replay steps by a minified source's formatted view (its source
+      ## map's lines) and the editor follows it
+      ## (`ui/formatted_source_view`).
     locals*:  seq[Variable] # the locals while stepping
     registerState*: JsAssoc[cstring, cstring]
     watchExpressions*:    seq[cstring]
@@ -366,12 +384,18 @@ type
 
   Command* = ref object
     name*: cstring
+    menu*: cstring
+      ## The menu it is listed in (View, Debug…), which the palette shows as
+      ## the row's dim detail (D-113). Empty at the top level.
     case kind*: CommandKind:
     of ParentCommand:
       subcommands*: seq[cstring]
     of ActionCommand:
       action*: ClientAction
       shortcut*: cstring
+      run*: proc()
+        ## Run in place of `action` when set: an entry no `ClientAction`
+        ## names (an installed plugin's command, `ui/plugin_panes`).
 
   CommandInterpreter* = ref object
     data*: Data
@@ -414,6 +438,36 @@ type
     # if warn/error, only value used for now
     # as an warn/error message
     level*: NotificationKind
+    label*: cstring
+      ## What the row shows when it differs from `value` (a file's name, where
+      ## `value` is its path). Empty: the row shows `value`.
+    marks*: seq[int]
+      ## The positions in the shown text of the letters the query matched,
+      ## which the row draws in the brand text colour (D-112).
+    detail*: cstring
+      ## The row's dim second part: a file's folder, a build task's command.
+    note*: bool
+      ## A message, not a choice: Enter and a click pass it by, the arrow keys
+      ## skip it (D-112).
+    opensMenu*: bool
+      ## A menu folder: choosing it lists its items (`:View: `).
+    keys*: cstring
+      ## The command's keyboard shortcut, at the row's right (D-113).
+    tag*: cstring
+      ## A pill at the row's right: a mode's prefix (`:sym`) or a build
+      ## task's "default" (D-113).
+    tagIsCode*: bool
+      ## The tag is typed text (a prefix), drawn in the code font.
+    section*: cstring
+      ## The heading the row is listed under ("Recent files", "Commands"…);
+      ## the list draws it once above the first row of each run (D-113).
+    fill*: cstring
+      ## Choosing the row types this into the field instead of running
+      ## anything: a mode's prefix, or another search for the same text.
+    fillRuns*: bool
+      ## After typing `fill`, run it at once (`:grep …` searches).
+    detailIsCode*: bool
+      ## The detail is program text (a build task's command): code font.
     case kind*: QueryKind:
     of FileQuery:
       fullPath*: cstring
@@ -642,6 +696,12 @@ type
     isScratchpadValue*:  bool
     isOperationRunning*: bool
     historyScrollTop*:   int
+    heldBackLoader*:     proc(path: seq[int], start: int,
+                              apply: proc(elements: seq[Value], more: bool))
+      ## Set on a flow value's popup: loads the next elements of a collection
+      ## the flow's preview cut short (`ct/load-flow-value-elements`) and
+      ## hands them to `apply`. `path` is the element indices from the base
+      ## value to the collection.
 
   ScratchpadComponent* = ref object of Component
     i*:             int
@@ -1163,6 +1223,13 @@ type
 
   PixelHistoryComponent* = ref object of Component
 
+  CellHistoryComponent* = ref object of Component
+
+  ValueOriginComponent* = ref object of Component
+    ## The Value origin pane (`Content.ValueOrigin`, D-119). Its view and the
+    ## chain it shows are the window's `OriginChainVM`'s (`ui/state`); the
+    ## component is the pane's place in the layout.
+
   ShaderDebugComponent* = ref object of Component
 
   VideoPlayerComponent* = ref object of Component
@@ -1232,6 +1299,10 @@ type
     ## ``MonacoEditor.deltaDecorations``; passing them back lets
     ## Monaco diff the column-marker layer cleanly on each refresh.
     columnBreakpointDecorations*: seq[cstring]
+    glyphDecorations*: seq[cstring]
+      ## The glyph column's marks and hover hint (`trace.updateGlyphMarks`).
+    glyphHintLine*: int
+      ## The line the pointer is over in the glyph column, 0 for none.
     whitespace*:     Whitespace
     encoding*:       cstring
     # monacoJsonSchemes*: JsAssoc[cstring, js]
@@ -1243,7 +1314,12 @@ type
     lastTraceToggleTime*: int64
     viewZone*:       JsObject
     topLevelEditor*: EditorViewComponent
-    zoneId*:        int
+    zoneId*:        cstring
+      ## The expansion's Monaco view zone (`addZone` answers a string id,
+      ## such as "b2"), or "" while it has none. It was an `int` cast from
+      ## that string, so `zoneId >= 0` compared "b2" with 0, was false, and
+      ## toggling an expansion closed never removed its zone (codetracer-pm
+      ## issue 2026-11-17).
     isExpanded*:    bool # zone expanded
     isExpansion*:   bool # is an expansion editor
     parentLine*:    int
@@ -1536,6 +1612,9 @@ type
     lineWidgets*: JsAssoc[int, js]
     loopColumnMinWidth*: int
     loopLineSteps*: JsAssoc[int, int]
+    severalLoopLines*: seq[int]
+      ## `flow_layout.linesOfSeveralLoops` of `severalLoopLinesOf`.
+    severalLoopLinesOf*: FlowWindowRef
     loopStates*: JsAssoc[int, LoopState]
     maxLoopActiveIterationOffset*: float
     maxFlowLineWidth*: int
@@ -1543,6 +1622,11 @@ type
     multilineWidgets*: JsAssoc[int, JsAssoc[cstring, js]]
     multilineZones*: JsAssoc[int, MultilineZone]
     mutationObserver*: MutationObserver
+    reloadGate*: FlowReloadGate
+      ## Bounds the `.view-lines` watcher's re-renders (`ui/flow_reload_gate`).
+    renderTargets*: seq[int]
+      ## The step counts the last `renderFlowLines` tried to give a node: the
+      ## watcher counts only these as missing.
     pixelsPerSymbol*: int
     recalculate*: bool
     selected*: bool
@@ -1554,6 +1638,8 @@ type
     service*: FlowService
     shrinkedLoopColumnMinWidth*: int
     status*: FlowUpdateState
+      ## The last adopted window's state: `FlowFinished` once the engine has
+      ## finished computing it (`adoptWindows`).
     statusDom*: kdom.Node
     statusWidget*: js
     stepNodes*: JsAssoc[int, kdom.Node]
@@ -1567,7 +1653,11 @@ type
     modalValueComponent*: JsAssoc[cstring, ValueComponent]
     tippyElement*: JsObject
     leftPos*: cstring
-    lastScrollFireTime*: int64
+    lastScrollFireTime*: float
+      ## When the last value jump was asked for, in milliseconds since the
+      ## epoch (`jslib.dateNowMs`, a JS Number). Not an `int64`: that is a
+      ## BigInt on the JS backend, and adding the JS Number a clock returns to
+      ## one throws (`flow.afterJump`).
     position*: int
     # codeID*: int64
 
@@ -1694,7 +1784,9 @@ type
     newRecord*: NewTraceRecord
     newDownload*: NewDownloadRecord
     loading*: bool
-    loadingTrace*: Trace
+      ## Copy of the welcome ViewModel's ``loading`` after each load event,
+      ## for scripted observers. The ViewModel owns the overlay; nothing in
+      ## the renderer decides from this field.
     loadError*: cstring
     recentTracesScroll*: int
     recentFoldersScroll*: int
@@ -1814,6 +1906,17 @@ type
     ## a div someone mounted into a GoldenLayout container.
     discard
 
+  CIComponent* = ref object of Component
+    ## CodeTracer CI narrow-sidebar pane (`Content.CI`). Stateless: all state
+    ## lives in `viewmodel/viewmodels/ci_panel_vm.CiPanelVM`.
+    discard
+
+  CiLogTabComponent* = ref object of Component
+    ## Read-only virtual-file CI log tab (`Content.CiLog`) opened in the main
+    ## editor area (`ct-ci://run/<id>/log`, `ct-ci://run/<id>/process/<pid>/log`).
+    logUri*: cstring
+    logTitle*: cstring
+
   PointListComponent* = ref object of Component
     ## PLAT-40's Point List pane. Stateless: it draws
     ## `viewmodel/viewmodels/point_list_vm.PointListVM`, the ViewModel
@@ -1823,6 +1926,20 @@ type
   ConstraintsComponent* = ref object of Component
     ## NS9's Constraints pane. Stateless for the same reason; see
     ## `viewmodel/viewmodels/constraints_vm.ConstraintsVM`.
+    discard
+
+  SequenceDiagramComponent* = ref object of Component
+    ## Strictly backend-windowed multi-process Sequence Diagram pane; see
+    ## `viewmodel/viewmodels/sequence_diagram_vm.SequenceDiagramVM`.
+    discard
+
+  ExtensionsPageComponent* = ref object of Component
+    ## Extensions Marketplace virtual page tab (`ct-virtual://extensions`);
+    ## see `viewmodel/viewmodels/extensions_page_vm.ExtensionsPageVM`.
+  NotificationsComponent* = ref object of Component
+    ## The notification history sidebar pane (`Content.Notifications`). It
+    ## holds no state: the notices are the status component's, which draws
+    ## them into the pane's container (`ui/status.renderNotificationPanes`).
     discard
 
   TraceLogComponent* = ref object of Component
@@ -1860,6 +1977,11 @@ type
     mnemonic*:              char
       ## A top-level folder's access key (`menu_vm.MenuItem.mnemonic`),
       ## `'\0'` for none.
+    checkable*:             bool
+      ## A toggle item (`menu_vm.toggleItem`): drawn with a check column.
+    checked*:               bool
+      ## Its state, kept current by the state it toggles (View > Word Wrap:
+      ## `ui/word_wrap.activeWraps`).
 
   StatusComponent* = ref object of Component
     build*: BuildComponent
@@ -1880,11 +2002,6 @@ type
     state*: StatusState
     editorCursorLine*: int  ## 1-indexed cursor line in the active Monaco editor; 0 = unknown
     editorCursorCol*: int   ## 1-indexed cursor column; 0 = unknown
-
-  CalltraceEditorComponent* = ref object of Component
-    loading*:   JsAssoc[cstring, bool]
-    service*:   EditorService
-    calltrace*: CalltraceService
 
   TerminalEvent* = ref object
     text*: cstring
@@ -1994,6 +2111,10 @@ type
       ## why it is named for it.
     editModeLayout*: GoldenLayoutResolvedConfig         # NEW - persistent edit layout
     layout*:         GoldenLayout
+    nativeDock*:     RootRef
+      ## The native layout renderer's state (`ui/native_dock.NativeDock`)
+      ## when `layoutRenderer: native` drew this window's layout; nil under
+      ## GoldenLayout. A `RootRef` because `native_dock` imports this module.
     mode*:           LayoutMode
     readOnly*:       bool
     # not the same: we might want DebugMode layout with readonly off soon
@@ -2039,7 +2160,8 @@ type
   RestartKind* = enum
     NoRestart,
     RestartNewTrace,
-    RestartSubsystem
+    RestartSubsystem,
+    RestartRerecord
 
   # Multi-replay-window architecture (M0): a distinct integer identifying a
   # replay session so that callers cannot accidentally mix up plain ints with
@@ -2084,6 +2206,11 @@ type
     savedLayoutConfig*: GoldenLayoutResolvedConfig
     # Nim-to-C sourcemap for ViewTargetSource (S3).
     sourcemap*: FrontendSourcemap
+    # The generated C of a `ct record` Nim recording and its Source Map v3
+    # files, on disk in `<trace>/nimcache/` (`index/nim_sourcemap_paths`):
+    # where View Generated C Source reads what the replay does not serve
+    # (`ui/generated_code`, Generated-Code-Listing §13.4).
+    nimcacheFiles*: seq[cstring]
     # S6: Whether a macro sourcemap was found for this trace.
     # The actual macro expansion resolution happens in the backend;
     # this flag lets the frontend know that ALT+E expansion is available.
@@ -2113,6 +2240,20 @@ type
     # the tab is next shown (`ui/tab_answer_routing.deliverTabAnswer`,
     # `switchSession`). Dropped with the tab when it closes.
     pendingTabAnswers*: seq[PendingTabAnswer]
+    # Same-workspace trace sub-tab metadata (Multi-Window-Tab-Management.md
+    # §"Same-workspace trace sub-tabs and calm in-place loading").
+    # `parentSessionId < 0` marks a top-level workspace tab; `>= 0` attaches
+    # this session as a numbered sub-tab of that workspace root session.
+    parentSessionId*: int
+    subTabKind*: cstring
+    subTabLabel*: cstring
+    subTabState*: cstring
+    subTabError*: cstring
+    calmSubTabLoad*: bool
+    calmSubTabReadyScheduled*: bool
+    onCalmSubTabMove*: proc(target: ReplaySession)
+    pendingCalmReplaySelection*: JsObject
+    pendingCalmMoveState*: MoveState
 
   Data* = ref object
     redraw*:                proc: void
@@ -2140,6 +2281,11 @@ type
     lastRestartKind*:       RestartKind
     workspaceFolder*:       cstring  # The folder opened in edit mode (persists across mode switches)
     pendingReRecord*:       JsObject
+
+    # True while `deliverTabAnswer` / `onTraceLoaded` temporarily binds
+    # `activeSessionIndex` to a background-loading same-workspace sub-tab
+    # so global window chrome (title, toolbar, welcome overlay) stays calm.
+    backgroundPreparingSession*: bool
 
     # DeepReview data: populated when DeepReview mode is active.
     # Stored at the Data level because a review has no panel of its own —
@@ -2194,7 +2340,9 @@ type
     init*: bool
     tracepointTable*: js
     lastTracepoint*: int
-    tracepoints*: JsAssoc[int, Tracepoint]
+    # The desktop's tracepoints are rows of the tab's store
+    # (`store.pointList.rows`, written by `ui/trace` through
+    # `sdk/tracepoints`); this record keeps no copy of them (codetracer#886).
     redrawTracepoints*: bool
 
   ProblemSeverity* = enum
@@ -2307,12 +2455,47 @@ type
     vcs*:                     VcsConfig
       ## The `vcs:` entry, or nil in a config file written before it existed.
       ## Read through `vcsFileClickOpensFullFile`.
+    sharedEditor*:            bool
+    layoutRenderer*:          cstring
+      ## `layoutRenderer:` (see `common/config.nim`), read only through
+      ## `ui/layout_renderer_flag`; undefined in a config written before it
+      ## existed, which reads as GoldenLayout.
+    agentHarbor*:             AgentHarborConfig
+      ## `agentHarbor:` (Agentic-Coding-Integration.md §6.8); nil when the
+      ## file has none. `index/config` applies `CODETRACER_AGENT_HARBOR_URL`
+      ## and `CODETRACER_AGENT_HARBOR_API_KEY` over it.
+      ## `sharedEditor:` (see `common/config.nim`): the editor pane draws the
+      ## shared editing core, or Monaco when it is `false`. js-yaml leaves it
+      ## undefined in a config written before it existed, which
+      ## `shared_editor_flag` reads as the default (on); `index/config`
+      ## applies `CODETRACER_SHARED_EDITOR` over it.
     window*:                  WindowConfig
       ## PLAT-69: the `window:` entry, as js-yaml read it. nil (undefined)
       ## in a config file written before the entry existed; its fields are
       ## whatever the user typed, so they are read defensively
       ## (`index/window.windowLaunchOf`) and validated by
       ## `common/window_policy`, never trusted as typed here.
+    autoHide*:                AutoHideConfig
+      ## Default sidebar strip mode. nil in a config written before this
+      ## entry existed; read through layout.nim's `applyAutoHideConfigDefaults`.
+
+  AgentHarborConfig* = ref object
+    ## `agentHarbor:` (see `common/config.nim`), as js-yaml read it; nil in a
+    ## config written before it existed. Read through `agentHarborSettings`.
+    baseUrl*:   cstring
+    apiKey*:    cstring
+    agent*:     cstring
+    agentArgs*: seq[cstring]
+    model*:     cstring
+
+  AutoHideConfig* = ref object
+    ## `autoHide:` (see `common/config.nim`), as js-yaml read it. nil when
+    ## the config file was written before this entry existed. Read through
+    ## `autoHideConfigLeftMinimal` / `autoHideConfigRightMinimal`.
+    leftMinimal*: bool
+      ## Start the left sidebar collapsed to a thin line.
+    rightMinimal*: bool
+      ## Start the right sidebar collapsed to a thin line.
 
   VcsConfig* = ref object
     fileClickOpensFullFile*: bool
@@ -2421,7 +2604,7 @@ proc newReplaySession*(id: ReplaySessionId): ReplaySession =
   ## Create a new, minimally-initialized ReplaySession.
   ## The caller is responsible for populating the heavyweight fields
   ## (dapApi, services, etc.) after construction.
-  ReplaySession(id: id, replayId: -1)
+  ReplaySession(id: id, replayId: -1, parentSessionId: -1)
 
 proc allocateSessionId*(data: Data): int =
   ## The id of a new tab of this window: its `ReplaySession.id` and its
@@ -2490,6 +2673,23 @@ when defined(ctRenderer):
     let x = Transport()
     newMediatorWithSubscribers(name, isRemote=true, singleSubscriber=false, transport=x)
 
+  proc inheritSessionServiceCallbacks*(target, source: Services) =
+    ## Copy module-level service callbacks (installed on `sessions[0]` when
+    ## `services/*_service.nim` load) onto a newly created or switched session's
+    ## services whenever its own callback slots are nil.
+    if target.isNil or source.isNil:
+      return
+    if not target.debugger.isNil and not source.debugger.isNil and
+       target.debugger.onCompleteMove.isNil:
+      target.debugger.onCompleteMove = source.debugger.onCompleteMove
+    if not target.editor.isNil and not source.editor.isNil:
+      if target.editor.onCompleteMove.isNil:
+        target.editor.onCompleteMove = source.editor.onCompleteMove
+      if target.editor.onOpenedTab.isNil:
+        target.editor.onOpenedTab = source.editor.onOpenedTab
+      if target.editor.onExpansionResponse.isNil:
+        target.editor.onExpansionResponse = source.editor.onExpansionResponse
+
   proc wireSessionServiceMoves*(data: Data; session: ReplaySession;
                                 source: Services = nil) =
     ## Make `session`'s own legacy services follow `session`'s moves: its
@@ -2504,25 +2704,21 @@ when defined(ctRenderer):
     ## `services/*_service.nim` on the first session's services when those
     ## modules load; a tab opened later gets copies of them from `source` (the
     ## services of a session that has them, `session_switch.createNewSession`
-    ## passes the tab it was opened from). They act on `self` — the service
-    ## object they are called on — so a copy updates this tab's services.
-    ## Before this, a later tab's debugger service never took a move, and the
-    ## status bar refresh in `ui_js.onTraceLoaded` copied its empty location
-    ## over the tab's real one.
+    ## passes the tab it was opened from) with fallback to `sessions[0]`. They
+    ## act on `self` — the service object they are called on — so a copy updates
+    ## this tab's services.
     ##
     ## A move is routed to the `DapApi` of the session it was tagged for
     ## (`event_helpers.deliverDapEvent`), so this handler runs for `session`'s
     ## moves whichever tab is on screen.
     if session.isNil or session.dapApi.isNil:
       return
-    if not source.isNil and not session.services.isNil:
-      let target = session.services
-      if not target.debugger.isNil and not source.debugger.isNil and
-         target.debugger.onCompleteMove.isNil:
-        target.debugger.onCompleteMove = source.debugger.onCompleteMove
-      if not target.editor.isNil and not source.editor.isNil and
-         target.editor.onCompleteMove.isNil:
-        target.editor.onCompleteMove = source.editor.onCompleteMove
+    if not session.services.isNil:
+      if not source.isNil:
+        inheritSessionServiceCallbacks(session.services, source)
+      if data.sessions.len > 0 and not data.sessions[0].isNil and
+         data.sessions[0] != session:
+        inheritSessionServiceCallbacks(session.services, data.sessions[0].services)
     let sessionDapApi = session.dapApi
     sessionDapApi.on(CtCompleteMove, proc(kind: CtEventKind, value: MoveState) =
       # Guard against -1 sentinel: activeSessionIndex is -1 when no session
@@ -2541,8 +2737,13 @@ when defined(ctRenderer):
           discard debugger.onCompleteMove(debugger, value)
         let editor = owner.services.editor
         if owner == data.sessions[data.activeSessionIndex] and
+            not data.backgroundPreparingSession and
             not editor.isNil and not editor.onCompleteMove.isNil:
-          discard editor.onCompleteMove(editor, value))
+          discard editor.onCompleteMove(editor, value)
+        elif owner.calmSubTabLoad:
+          # Remember the initial stop so the editor opens/scrolls cleanly the
+          # moment this background-prepared sub-tab becomes active.
+          owner.pendingCalmMoveState = value)
 
   var data* = Data(
     lastAgentPrompt: "",
@@ -2618,8 +2819,7 @@ when defined(ctRenderer):
     )
     session.network = Network(
       futures: JsAssoc[cstring, JsAssoc[cstring, JsObject]]{})
-    session.pointList = PointListData(
-      tracepoints: JsAssoc[int, Tracepoint]{})
+    session.pointList = PointListData()
     session.status = StatusState(
       lastDirection: DebForward,
       currentOperation: cstring"",
@@ -2654,13 +2854,9 @@ when defined(ctRenderer):
 
   wireSessionServiceMoves(data, data.sessions[0])
 
-  data.dapApi.on(CtUpdateExpansionResponse, proc(kind: CtEventKind, value: Location) =
-    ## Handle the macro expansion response from the backend (S6).
-    ## Delegates to the editor service callback which handles both the
-    ## expanded case (open inline) and the non-expanded case (navigate to
-    ## the resolved high-level location).
-    if data.activeSessionIndex >= 0:
-      discard data.services.editor.onExpansionResponse(data.services.editor, value))
+  # The macro expansion response (S6) is handed to the editor service by each
+  # session's middleware (`middleware.setupMiddlewareApis`), on the `DapApi`
+  # the answer arrives on.
 
   # Expose the global `data` object on `window` as a debugging aid in the
   # renderer / webview.  The VS Code central extension context
@@ -2951,6 +3147,11 @@ method independentTabPath*(self: UnifiedDiffComponent): cstring =
   ## A diff tab is identified by the target it shows, so a second `View Diff`
   ## on the same file focuses the tab that already shows it (#611).
   if self.diffTarget.isNil: cstring"" else: self.diffTarget
+
+method independentTabPath*(self: CiLogTabComponent): cstring =
+  ## A virtual CI log tab is keyed by its `ct-ci://` URI so clicking the same
+  ## run or process log focuses the already-open editor-area tab.
+  if self.logUri.isNil: cstring"" else: self.logUri
 
 method restart*(self: Component) {.base.} =
   discard

@@ -12,7 +12,8 @@
 ## suite (`test_plat45_fold.nim`) reads them to put the old and the new answers
 ## side by side at the three sizes the old §3.2 named.
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 type
   OldProfile* = enum

@@ -1,3 +1,11 @@
+## Ported in part to the scenarios
+## src/tests/scenarios/terminal/keymap-selector-select-by-command.yaml,
+## src/tests/scenarios/terminal/keymap-selector-unknown-model-refused.yaml,
+## src/tests/scenarios/terminal/keymap-selector-sourced-mappings.yaml; kept as
+## named by ci/test/editor-model-case-floor.sh,
+## src/frontend/tui/tests/test_plat43_keymap_selector.nim; and for its cases no
+## scenario ports yet.
+##
 ## test_real_keymap_selector.nim — PLAT-43, Tier 2.
 ##
 ## Run (needs `just build-tui`):
@@ -32,6 +40,7 @@
 ## real state directory (`CODETRACER_TUI_LAYOUT_DIR`, PLAT-6's hook).
 
 import std/[monotimes, os, sequtils, strutils, times, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 
@@ -49,7 +58,12 @@ template ck(cond: untyped) =
 const
   Cols = 140
   Rows = 40
-  FrameTimeoutMs = 20000
+  FrameTimeoutMs = 60000
+    ## How long a wait for a STATE may take: every wait here is for what the
+    ## screen shows (a frame, a status, the editor's tab), so the ceiling
+    ## costs nothing when the state comes at once. 20 s failed on loaded CI
+    ## runners with the binary doing what was asserted, only later — a save
+    ## still "writing doc.txt…" at 20 s, the editor's tab not yet named.
   ProjectFile = "doc.txt"
   F1 = "\eOP"
     ## F1 (`SS3 P`): the command palette under CUA, Vim and Kakoune alike
@@ -164,7 +178,7 @@ proc editorTabShows(screen, file: string): bool =
       return true
 
 proc waitForEditorTab(sess: var TuiTestSession; file: string;
-                      timeoutMs = 20000): string =
+                      timeoutMs = FrameTimeoutMs): string =
   let deadline = getMonoTime() + initDuration(milliseconds = timeoutMs)
   var last = ""
   while getMonoTime() < deadline:
@@ -422,7 +436,6 @@ suite "PLAT-36 Tier 2: a `:source`d mapping, typed on a real pty":
       ck onDisk == expected
       ck onDisk != original
 
-suite "PLAT-43 Tier 2 — assertion tally":
-  test "CHECKS":
-    echo "CHECKS: ", CHECKS
-    check CHECKS > 0
+whenEveryTestRan "CHECKS":
+  echo "CHECKS: ", CHECKS
+  check CHECKS > 0

@@ -64,7 +64,7 @@
 ##   * **Resolution.** `spawnProcess` takes a NAME. It refuses anything with a
 ##     path separator (`capabilities.isBareExecutableName`), requires the name
 ##     to be in the manifest's declared set, and resolves it itself with
-##     `findExe` against the host's own PATH. A plugin never hands over a path.
+##     `findTool` against the host's own PATH. A plugin never hands over a path.
 ##   * **No command line.** `args` is a `seq[string]` and reaches `execve` as
 ##     `argv`. `startProcess` is called WITHOUT `poEvalCommand`, so there is no
 ##     command line anywhere in the path from the plugin to the kernel and the
@@ -149,7 +149,7 @@
 ## Nothing here stands in for anything. `startProcess` is `std/osproc`'s,
 ## the pipes are the kernel's, `AsyncFile` and `AsyncSocket` are
 ## `std/asyncfile` and `std/asyncnet` over `std/asyncdispatch`'s real
-## dispatcher, and `findExe` searches the real PATH. The suites drive `cat`,
+## dispatcher, and `findTool` searches the real PATH. The suites drive `cat`,
 ## `printf` and a real `python3` peer over a real Unix socket.
 ##
 ## ## THE STATED LIMITS
@@ -167,7 +167,11 @@
 ##      built with an SSL backend. Without it the call completes with
 ##      `ioUnsupported` naming the define. The capability decision is taken
 ##      identically in both builds, so a TLS connection is never MORE permitted
-##      than a plaintext one to the same host.
+##      than a plaintext one to the same host. The peer's certificate must
+##      chain to a trusted CA (the system store, or `SSL_CERT_FILE` /
+##      `SSL_CERT_DIR`) AND name the host connected to — the second is this
+##      module's, because `std/asyncnet` checks only the first
+##      (`test_plugin_tls.nim` opens real TLS connections to prove both).
 ##   3. **`trace` has no reader of its own**, because PLAT-7's `PluginContext`
 ##      deliberately carries no CodeTracer state and PLAT-9 owns the surfaces
 ##      that would hand a plugin recorded data. What `trace` gates HERE is
@@ -190,9 +194,11 @@
 ##      does not offer, so it needs `process` — which is now disclosed and
 ##      gated. `openVerified` states the seam and fails closed.
 
+import ../../../common/tool_lookup
 import std/[strutils]
 
 import ./plugin_api
+import ./byte_append
 
 const
   PluginDeniedSyncIo*: array[41,
@@ -525,7 +531,7 @@ func encodeFrame*(payload: string; framing: Framing; delim = '\n'): string =
     result.add chr((n shr 16) and 0xff)
     result.add chr((n shr 8) and 0xff)
     result.add chr(n and 0xff)
-    result.add payload
+    result.appendBytes payload   # any size, on every backend (`byte_append`)
   of frDelimited:
     if delim in payload: return ""
     result = payload & delim
@@ -581,7 +587,36 @@ func pathIsRecorded*(io: PluginIoContext; path: string): bool =
     if pathIsUnder(path, root): return true
   false
 
-when defined(js):
+when not defined(js):
+  proc resolveExecutable*(name: string): string =
+    ## §8.1.1's "the host resolves it against a declared set and its own PATH
+    ## policy". `findTool` over the process environment CodeTracer itself was
+    ## started with, not one the plugin supplied.
+    ##
+    ## `findTool` KEEPS A LINK, AND THAT WAS MEASURED RATHER THAN CHOSEN.
+    ## Resolving it, as `findExe` does by default, changes which program runs
+    ## when it is a multi-call binary: on this workspace's nixpkgs coreutils,
+    ## `findExe("printf")` returns `…/bin/coreutils`, whose `argv[0]` is then
+    ## `coreutils` and which exits 1 having printed nothing, because a
+    ## multi-call binary dispatches on its own name. The plugin declared
+    ## `printf`; resolving the declaration to a different program is the
+    ## opposite of what §8.1.1 hands the host resolution for.
+    ##
+    ## Outside the process primitives below, because it needs a filesystem
+    ## and an environment, not a process. So the wasm32 build of the ViewModel
+    ## core resolves exactly as native: the `vm-unit-wasm` lane's Emscripten
+    ## module (`-sNODERAWFS=1`) has node's real filesystem and its own `PATH`.
+    ## A browser-hosted module has neither and answers "not on the PATH". The
+    ## WASM plugins' SDK does not import this module
+    ## (`codetracer_plugin_sdk`), so no plugin reaches it.
+    if not isBareExecutableName(name): return ""
+    findTool(name)
+
+when defined(js) or defined(wasm32):
+  # A WebAssembly plugin (wasm32) reaches these primitives only through
+  # `ct-plugin-host`'s imports (`plugin_sdk/wasm_io.nim`): the types and the
+  # decision above are what it shares with this module.
+  #
   # The facade compiles on the JS backend, and a browser has no child
   # processes and no Unix sockets. The codec helpers, the outcome types and
   # the capability decision above are all pure and are present on both arms;
@@ -593,12 +628,39 @@ when defined(js):
   discard
 
 else:
-  import std/[asyncdispatch, asyncfile, asyncnet, nativesockets, os, osproc,
-              strtabs]
+  import std/[asyncdispatch, asyncfile, asyncnet, monotimes, nativesockets,
+              os, osproc, times]
   when defined(posix):
     import std/posix
   when defined(ssl):
     import std/net as std_net
+    import std/openssl as std_openssl
+
+    # NAME CHECKING, WHICH `std/asyncnet` DOES NOT DO. Its `connect` sets SNI and
+    # runs the handshake with the context's verify mode, so the CHAIN is
+    # checked — and the certificate's NAME never is: a certificate any trusted
+    # CA issued for any host completed the handshake to every other host
+    # (measured 2026-11-21 by `test_plugin_tls`, the wrong-name case). OpenSSL
+    # checks the name during verification once the expected one is set on the
+    # connection, before the handshake: a DNS name with `SSL_set1_host`, an
+    # address literal with the verify parameters' IP.
+    type X509VerifyParamPtr = pointer
+    proc SSL_set1_host(ssl: SslPtr; hostname: cstring): cint
+      {.cdecl, dynlib: DLLSSLName, importc.}
+    proc SSL_get0_param(ssl: SslPtr): X509VerifyParamPtr
+      {.cdecl, dynlib: DLLSSLName, importc.}
+    proc X509_VERIFY_PARAM_set1_ip_asc(param: X509VerifyParamPtr;
+                                       ipasc: cstring): cint
+      {.cdecl, dynlib: DLLUtilName, importc.}
+
+    proc expectPeerName(sock: AsyncSocket; host: string): bool =
+      ## Bind the name the peer's certificate must carry. False when OpenSSL
+      ## refused it, which the caller reports rather than connecting unchecked.
+      if std_net.isIpAddress(host):
+        X509_VERIFY_PARAM_set1_ip_asc(SSL_get0_param(sock.sslHandle),
+                                      host.cstring) == 1
+      else:
+        SSL_set1_host(sock.sslHandle, host.cstring) == 1
 
   # THE ASYNC VOCABULARY REACHES A PLUGIN, MINUS THE FOUR THAT BLOCK.
   #
@@ -829,6 +891,114 @@ else:
   # Process
   # -------------------------------------------------------------------------
 
+  const
+    KillReapDeadlineMs = 5_000
+      ## How long `rawKill` waits for a SIGKILLed child to become reapable.
+      ## Normally it takes well under a millisecond; on a heavily loaded host
+      ## tens of milliseconds. Only a child stuck in uninterruptible sleep gets
+      ## near this, and that case is reported rather than waited out forever.
+    KillReapPollNs = 200_000
+      ## 0.2 ms between `waitpid(WNOHANG)` polls: long enough to give the dying
+      ## child the CPU, short enough that the common case costs one pause.
+
+  when defined(posix):
+    proc posix_spawn_file_actions_addchdir_np(fa: var Tposix_spawn_file_actions;
+                                              path: cstring): cint {.
+      importc, header: "<spawn.h>".}
+      ## glibc >= 2.29 and macOS >= 10.15. `std/posix` does not declare it.
+
+    type GroupedChild = object
+      pid: Pid
+      stdinFd, stdoutFd, stderrFd: cint
+
+    proc spawnGrouped(exe: string; args: seq[string];
+                      env: seq[(string, string)];
+                      workingDir: string): GroupedChild =
+      ## The child in a process group of ITS OWN, set by the kernel at spawn
+      ## (`POSIX_SPAWN_SETPGROUP`, pgroup 0), so `rawKill`'s one `killpg`
+      ## reaches every descendant.
+      ##
+      ## ## WHY NOT `startProcess(…, {poDaemon})` (changed 2026-11-23)
+      ##
+      ## That was this proc's body, and it is only as good as the stdlib that
+      ## compiles the plugin. Stock Nim 2.2.4's `osproc` never takes its
+      ## `posix_spawn` path on Linux (`useProcessAuxSpawn` excludes
+      ## `defined(linux)`), and its fork path ignores `poDaemon`: the child
+      ## stayed in the plugin process's group, `rawKill` fell back to the one
+      ## pid, and a tool past its deadline left its grandchildren running
+      ## (codetracer-pm issue 2026-11-23-stock-nim-2-2-4-osproc-ignores-
+      ## podaemon-on-linux…). A plugin's author picks the compiler, so the
+      ## group cannot depend on which one it was.
+      ##
+      ## The working directory is a spawn file action, not the stdlib's
+      ## `setCurrentDir` around the spawn, which changes the cwd of the whole
+      ## plugin process while it lasts.
+      var pin, pout, perr: array[0..1, cint]
+      if pipe(pin) != 0: raiseOSError(osLastError(), "pipe")
+      if pipe(pout) != 0:
+        discard close(pin[0]); discard close(pin[1])
+        raiseOSError(osLastError(), "pipe")
+      if pipe(perr) != 0:
+        for fd in [pin[0], pin[1], pout[0], pout[1]]: discard close(fd)
+        raiseOSError(osLastError(), "pipe")
+      # The parent's ends must not leak into this child (or a later one).
+      for fd in [pin[1], pout[0], perr[0]]:
+        discard fcntl(fd, F_SETFD, FD_CLOEXEC)
+      var argv = @[exe] & args
+      var envs: seq[string]
+      for (k, v) in env: envs.add k & "=" & v
+      let cargv = allocCStringArray(argv)
+      let cenv = allocCStringArray(envs)
+      var attr: Tposix_spawnattr
+      var fops: Tposix_spawn_file_actions
+      var failed = ""
+      template chk(what: string; e: cint) =
+        if failed.len == 0 and e != 0'i32: failed = what
+      chk("posix_spawn_file_actions_init", posix_spawn_file_actions_init(fops))
+      chk("posix_spawnattr_init", posix_spawnattr_init(attr))
+      var mask: Sigset
+      chk("sigemptyset", sigemptyset(mask))
+      chk("posix_spawnattr_setsigmask", posix_spawnattr_setsigmask(attr, mask))
+      chk("posix_spawnattr_setpgroup", posix_spawnattr_setpgroup(attr, 0'i32))
+      chk("posix_spawnattr_setflags", posix_spawnattr_setflags(attr,
+        POSIX_SPAWN_SETPGROUP or POSIX_SPAWN_SETSIGMASK))
+      chk("adddup2 stdin", posix_spawn_file_actions_adddup2(fops, pin[0], 0))
+      chk("adddup2 stdout", posix_spawn_file_actions_adddup2(fops, pout[1], 1))
+      chk("adddup2 stderr", posix_spawn_file_actions_adddup2(fops, perr[1], 2))
+      for fd in [pin[0], pin[1], pout[0], pout[1], perr[0], perr[1]]:
+        if fd > 2:
+          chk("addclose", posix_spawn_file_actions_addclose(fops, fd))
+      if workingDir.len > 0:
+        chk("addchdir", posix_spawn_file_actions_addchdir_np(fops,
+                                                             workingDir.cstring))
+      var pid: Pid
+      var res = 0'i32
+      if failed.len == 0:
+        res = posix_spawn(pid, exe.cstring, fops, attr, cargv, cenv)
+      discard posix_spawn_file_actions_destroy(fops)
+      discard posix_spawnattr_destroy(attr)
+      deallocCStringArray(cargv)
+      deallocCStringArray(cenv)
+      # The child's ends belong to the child now.
+      for fd in [pin[0], pout[1], perr[1]]: discard close(fd)
+      if failed.len > 0 or res != 0'i32:
+        for fd in [pin[1], pout[0], perr[0]]: discard close(fd)
+        if failed.len > 0: raiseOSError(osLastError(), failed)
+        raiseOSError(OSErrorCode(res), exe)
+      GroupedChild(pid: pid, stdinFd: pin[1], stdoutFd: pout[0],
+                   stderrFd: perr[0])
+
+    proc peekCode(pid: int): int =
+      ## `waitpid(WNOHANG)`, reported as `osproc.peekExitCode` reports it:
+      ## -1 while running (or when somebody else reaped it), the exit status,
+      ## or 128 + the signal that killed it, the shell's convention.
+      var status: cint
+      let r = waitpid(Pid(pid), status, WNOHANG)
+      if r != Pid(pid): return -1
+      if WIFEXITED(status): int(WEXITSTATUS(status))
+      elif WIFSIGNALED(status): 128 + int(WTERMSIG(status))
+      else: -1
+
   proc rawKill(p: PluginProcess) =
     ## The closer registered for the process handle, and the whole of
     ## §8.1.1's "Deactivation closes them — the reason a plugin cannot leak a
@@ -879,37 +1049,70 @@ else:
     else:
       try: p.proc0.kill()
       except CatchableError, Defect: discard
-    # Reap. `peekExitCode` is `waitpid(WNOHANG)`; the child was just SIGKILLed
-    # so it is at most microseconds away, and the bounded spin is what keeps
-    # this synchronous closer from becoming a blocking wait.
-    var spins = 0
-    while spins < 20000:
+    # Reap. `peekExitCode` is `waitpid(WNOHANG)`.
+    #
+    # ## THE BOUND IS WALL-CLOCK TIME, NOT A NUMBER OF POLLS (fixed 2026-11-10)
+    #
+    # This was `while spins < 20000`, on the reasoning that a SIGKILLed child
+    # is "at most microseconds away". It is not, on a loaded host: SIGKILL is
+    # delivered when the kernel next schedules the target, and the exit path
+    # (closing its descriptors, tearing down its mm) runs on the target's own
+    # time slice. 20000 non-blocking `waitpid`s finish in a few milliseconds of
+    # this process's CPU, so whenever the child had not been scheduled in that
+    # window the loop gave up, set `reaped` anyway, and left a ZOMBIE that
+    # nothing would ever collect — `/proc/<pid>` present, `kill(pid, 0)` = 0,
+    # for the rest of CodeTracer's life. Measured on a 32-core CI host under
+    # 48 parallel copies of `test_plugin_io_sdk`: 16 of 600 runs failed the
+    # "no surviving child" assertions on exactly that zombie.
+    #
+    # So the loop now polls until the child IS reaped, yielding the CPU between
+    # polls so the dying child can run, up to `KillReapDeadlineMs`. That bound
+    # is still what keeps this synchronous closer from becoming an unbounded
+    # blocking wait: the only process SIGKILL cannot finish promptly is one in
+    # uninterruptible sleep (`D`, e.g. on a hung network mount), and the editor
+    # must not freeze behind it. A child still unreaped at the deadline is NOT
+    # marked reaped — `awaitExit` can still collect it — and the closer raises
+    # instead of the teardown claiming a success it did not have. The handle
+    # stays live, so a later sweep can retry it; the host's reclaim path
+    # (`closeAll` with a failures list) records the failure in
+    # `reclaimFailures`, which `report()` names.
+    let deadline = getMonoTime() + initDuration(milliseconds = KillReapDeadlineMs)
+    while true:
       var code = -1
       try:
-        code = p.proc0.peekExitCode()
+        code = (when defined(posix): peekCode(p.pid) else: p.proc0.peekExitCode())
       except CatchableError, Defect:
-        break
+        # The POSIX `peekExitCode` does not raise; another platform's might,
+        # and a closer that cannot ask has nothing more it can do.
+        p.reaped = true
+        return
       if code >= 0:
         p.exitCode = code
+        p.reaped = true
+        return
+      # `peekExitCode` answers -1 both for "still dying" and for a failed
+      # `waitpid` (`ECHILD`: somebody else already collected it). A pid the
+      # kernel no longer knows at all is the second, and there is nothing left
+      # to reap — so do not wait out the deadline for it. A zombie still
+      # answers `kill(pid, 0)`, so this cannot mistake the first for it.
+      when defined(posix):
+        if posix.kill(Pid(p.pid), cint(0)) != 0 and errno == ESRCH:
+          p.reaped = true
+          return
+      if getMonoTime() >= deadline:
         break
-      inc spins
-    p.reaped = true
+      # The pause is `nanosleep`, not `os.sleep`: `sleep` is on the blocking
+      # list `plugin-reactive-boundary-test.sh` holds this module to. Off
+      # POSIX there is no pause and no child either — `spawnInner` refuses
+      # there — so the loop is unreachable rather than a busy wait.
+      when defined(posix):
+        var pause = Timespec(tv_sec: posix.Time(0), tv_nsec: KillReapPollNs)
+        var rest: Timespec
+        discard posix.nanosleep(pause, rest)
+    raise newException(OSError,
+      "'" & p.name & "' (pid " & $p.pid & ") was sent SIGKILL and had not " &
+      "exited after " & $KillReapDeadlineMs & " ms; it is left unreaped")
 
-  proc resolveExecutable*(name: string): string =
-    ## §8.1.1's "the host resolves it against a declared set and its own PATH
-    ## policy". `findExe` is the host's PATH policy: the process environment
-    ## CodeTracer itself was started with, not one the plugin supplied.
-    ##
-    ## `followSymlinks = false`, AND THAT WAS MEASURED RATHER THAN CHOSEN.
-    ## `findExe`'s default resolves the link, and on a multi-call binary that
-    ## changes which program runs: on this workspace's nixpkgs coreutils,
-    ## `findExe("printf")` returns `…/bin/coreutils`, whose `argv[0]` is then
-    ## `coreutils` and which exits 1 having printed nothing, because a
-    ## multi-call binary dispatches on its own name. The plugin declared
-    ## `printf`; resolving the declaration to a different program is the
-    ## opposite of what §8.1.1 hands the host resolution for.
-    if not isBareExecutableName(name): return ""
-    findExe(name, followSymlinks = false)
 
   proc setNonBlocking(fd: int) =
     when defined(posix):
@@ -938,38 +1141,26 @@ else:
       # the host's environment when `env` is nil, and the host's environment
       # holds whatever CodeTracer was started with — tokens included. A plugin
       # gets what it named and nothing else.
-      var envTable = newStringTable(modeCaseSensitive)
-      for (k, v) in env:
-        envTable[k] = v
-
-      var p: Process
+      var child: GroupedChild
       try:
-        # NO `poEvalCommand` and NO `poUsePath`: `exe` is already absolute and
-        # `args` reaches `execve` as argv. There is no command line, so there
-        # is no shell and nothing to quote.
-        #
-        # `poDaemon` IS THE TEARDOWN, not a detachment. On nim's POSIX
-        # `posix_spawn` path it is exactly `POSIX_SPAWN_SETPGROUP` with a
-        # pgroup of `0` and nothing else — no `setsid`, no change to the three
-        # pipes below, no controlling-terminal work — so the child becomes its
-        # own process-group leader and `rawKill` can reach its descendants with
-        # one `killpg`. See `rawKill` for what that is worth and for the guard
-        # that keeps it from ever reaching CodeTracer's own group.
-        p = startProcess(exe, workingDir = workingDir, args = args,
-                         env = envTable, options = {poDaemon})
+        # NO shell and NO PATH search: `exe` is already absolute and `args`
+        # reaches `execve` as argv. There is no command line, so there is
+        # nothing to quote. The child is its own process-group leader, which
+        # is the teardown (`spawnGrouped`, `rawKill`).
+        child = spawnGrouped(exe, args, env, workingDir)
       except CatchableError as e:
         return SpawnOutcome(status: ioFailed,
           message: "spawning '" & name & "' failed: " & e.msg)
 
-      let inH = int(p.inputHandle)
-      let outH = int(p.outputHandle)
-      let errH = int(p.errorHandle)
+      let inH = int(child.stdinFd)
+      let outH = int(child.stdoutFd)
+      let errH = int(child.stderrFd)
       setNonBlocking(inH)
       setNonBlocking(outH)
       setNonBlocking(errH)
 
       var res = PluginProcess(ctx: ctx, name: name, argv: args,
-                              pid: p.processID, proc0: p, exitCode: -1)
+                              pid: int(child.pid), exitCode: -1)
       let rp = res
       res.handle = ctx.state.handles.registerHandle(hkProcess,
         name & " (pid " & $res.pid & ")", proc() = rawKill(rp))
@@ -1045,7 +1236,7 @@ else:
     while true:
       var code = -1
       try:
-        code = p.proc0.peekExitCode()
+        code = (when defined(posix): peekCode(p.pid) else: p.proc0.peekExitCode())
       except CatchableError as e:
         return ExitOutcome(status: ioFailed, message: e.msg)
       if code >= 0:
@@ -1152,8 +1343,16 @@ else:
       sock = newAsyncSocket(buffered = false)
       when defined(ssl):
         if tls:
-          let sslCtx = std_net.newContext(verifyMode = std_net.CVerifyPeer)
+          # `CVerifyPeerUseEnvVars`: the system's CA store, and also
+          # `SSL_CERT_FILE` / `SSL_CERT_DIR` when they are set — how a user
+          # behind a corporate CA (or a suite with its own CA) says whom to
+          # trust. Verification is never off.
+          let sslCtx = std_net.newContext(
+            verifyMode = std_net.CVerifyPeerUseEnvVars)
           sslCtx.wrapSocket(sock)
+          if not sock.expectPeerName(host):
+            raise newException(IOError, "could not bind the expected " &
+              "certificate name '" & host & "' to the TLS connection")
       await sock.connect(host, Port(port))
     except CatchableError as e:
       if not sock.isNil:

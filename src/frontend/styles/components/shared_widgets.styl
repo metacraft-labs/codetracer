@@ -1,3 +1,6 @@
+@import "../generated/index"
+@import "widget_constants"
+@import "font_stacks"
 // File containing style for widgets that are shared across all other widgets
 
 // The app-wide scrollbar — every panel that scrolls.  8px at the 16px root, and
@@ -7,6 +10,29 @@
 // 7px at 14px, 12px at 24px.  A 12px panel landed on 6px, the same as a menu,
 // collapsing the distinction DROPDOWN_SCROLLBAR_SIZE exists to draw.
 PANEL_SCROLLBAR_SIZE = 0.5rem
+PANEL_SCROLLBAR_THUMB = by-mode(rgba(140, 140, 140, 0.08), rgba(29, 28, 26, 0.11))
+PANEL_SCROLLBAR_THUMB_HOVER = by-mode(alpha-tint(colors-grey-200, 18%), alpha-tint(colors-neutral-stone-1000, 22%))
+// While dragged the thumb keeps its hover colour (Nikolay, 2026-12-15): one
+// lighter step for both, so grabbing the bar does not jump to a third tone.
+PANEL_SCROLLBAR_THUMB_ACTIVE = PANEL_SCROLLBAR_THUMB_HOVER
+
+// EVERY scrollbar's thumb under the pointer and while pressed or dragged:
+// much brighter than at rest, and solid (Nikolay, 2026-12-21: "make
+// absolutely all scroll bars much brighter on hover and active mode"). The
+// browser's bar here, the drawn bars (text_editor.styl: the code editor's and
+// every pane's; list_scrubber.styl: the list scrubbers) and Monaco's. Lit
+// while the wheel scrolls (`ct-scrolling`) keeps the quieter hover colour;
+// near the edge (`ct-near`) the drawn bars show this colour at 40%.
+// One value to tune: grey 300 #919191 on dark, stone 550 #959189 on light.
+SCROLLBAR_THUMB_BRIGHT = by-mode(colors-neutral-cold-300, colors-neutral-stone-550)
+
+// The code editor's scrollbar, which every pane's takes too (D-59;
+// text_editor.styl, list_scrubber.styl, ui/panel_scrollbars.nim): within
+// 32px of its edge, or while dragged, the 8px thumb doubles, fades to 40% and
+// takes its hover colour, over 0.15s.
+SCROLLBAR_NEAR_SCALE = 2
+SCROLLBAR_NEAR_OPACITY = 0.4
+SCROLLBAR_NEAR_DURATION = 0.15s
 
 if !IS_EXTENSION
   ::-webkit-scrollbar
@@ -22,18 +48,19 @@ if !IS_EXTENSION
 
   ::-webkit-scrollbar-thumb:vertical,
   ::-webkit-scrollbar-thumb:horizontal
-    background-color: colors-ui-surface-primary-tertiary
+    background-color: PANEL_SCROLLBAR_THUMB
 
-  // Under the pointer and while dragged, the thumb steps LIGHTER — the same
-  // step a tertiary button takes on hover (`surface/primary/tertiary` #333333
-  // → `tertiary-hover` #414141, button.styl).  The dragged thumb used to be
-  // `surface/primary/secondary`, #282828: exactly the panel background
-  // (`surface/base/panel`), so the thumb vanished the moment you grabbed it.
+  // Also while the pane is scrolled by the wheel, trackpad or keyboard
+  // (`ct-scrolling`, set by ui_js.nim's scroll listener).
+  .ct-scrolling::-webkit-scrollbar-thumb:vertical,
+  .ct-scrolling::-webkit-scrollbar-thumb:horizontal
+    background-color: PANEL_SCROLLBAR_THUMB_HOVER
+
   ::-webkit-scrollbar-thumb:vertical:hover,
   ::-webkit-scrollbar-thumb:horizontal:hover,
   ::-webkit-scrollbar-thumb:vertical:active,
   ::-webkit-scrollbar-thumb:horizontal:active
-    background-color: colors-ui-surface-primary-tertiary-hover
+    background-color: SCROLLBAR_THUMB_BRIGHT
 
 if IS_EXTENSION
   .component-container-html
@@ -60,7 +87,6 @@ if IS_EXTENSION
   .sidebar-menu-items
     font-weight: 400 !important
     margin-top: 0.5rem !important
-    cursor: pointer
 
     div
       &:hover
@@ -73,16 +99,12 @@ if IS_EXTENSION
       padding-bottom: 0.5rem
       border-bottom: 0.0625rem solid var(--vscode-editorWidget-border)
 
-input::-webkit-input-placeholder
-  color: colors-ui-text-primary-label;
-
-input:-moz-placeholder
-  color: colors-ui-text-primary-label
-
-input::-moz-placeholder
-  color: colors-ui-text-primary-label
-
-TRACE_LOG_EDITOR_Z_INDEX = 50
+// No placeholder colour here.  A vendor block (`::-webkit-input-placeholder`,
+// `colors-ui-text-primary-label`) used to sit here; Chromium treats it as the
+// same pseudo-element as `::placeholder`, and this file loads after input.styl,
+// so it overrode input.styl's `label-subtle` and every resting placeholder
+// painted in the typed-text colour (#C8C8C8 on #C8C8C8 text).  The one
+// placeholder rule is in input.styl (D-39).
 
 // Icons inside a tab — the close and pin affordances on GoldenLayout tabs, and
 // any icon added to a tab later.  One rule so they cannot drift apart: close had
@@ -94,12 +116,10 @@ TRACE_LOG_EDITOR_Z_INDEX = 50
 // with the colour supplied by `background-color` — so the state lives in CSS,
 // on tokens, rather than in the asset.
 TAB_ICON_COLOR = colors-ui-icon-primary-subtle
-// OFF-TOKEN: the design system has `icon/primary/subtle` but no
-// `icon/primary/subtle-hover`.  #C8C8C8 exists in the palette (colors-grey-150)
-// and is mapped for text roles only — binding a text role to an icon would be
-// the drift DESIGN_SYSTEM.md warns about.  Raised 2026-08-21; replace with the
-// role once it exists.
-TAB_ICON_COLOR_HOVER = #C8C8C8
+// Hover adds contrast in both themes (D-65): lighter on dark (#C8C8C8, the value
+// this used to hard-code), DARKER on light (stone/900).  The fixed #C8C8C8 made
+// light-theme icons fade to pale grey under the pointer (Nikolay, 2026-12-14).
+TAB_ICON_COLOR_HOVER = colors-ui-icon-primary-subtle-hover
 
 tab-icon(icon, size)
   background-image: none !important
@@ -137,8 +157,51 @@ DROPDOWN_TRIGGER_OFFSET = "calc(100% + %s)" % DROPDOWN_TRIGGER_GAP
 // the rounding of a menu is a property of "menu", not of the panel it happens
 // to open from.  rem for the same reason as the gap — these menus sit in
 // containers from 12px to 16px, and an em radius drew a different curve in
-// each.
+// each.  6px, the same corners as every raised hover box (D-61, Nikolay
+// 2026-12-14; was 4px).
 DROPDOWN_RADIUS = 0.375rem
+
+// Space between a menu's edge and its rows.
+//
+// 4px on every side, in every menu, so a row's hover never touches the menu's
+// frame and the space beside it equals the space above and below it (Nikolay,
+// 2026-12-10; docs/UI-Design-Decisions.md, D-51).  One constant because the
+// menus had drifted: the add-context and "show more lines" menus padded only
+// the top and bottom, the pickers' `0.25em` came to 3px in a 12px panel, and
+// the command results, the tab list and the right-click menu had no inset.
+// rem for the same reason as the radius.  A menu sets `padding: DROPDOWN_INSET`
+// on the element that holds its rows; rows stay square (`dropdown-surface-row()`).
+DROPDOWN_INSET = 0.25rem
+
+// A menu that is as wide as its longest row (Nikolay, 2026-12-10: "when the
+// content of the row is larger, enlarge the dropdown itself").
+//
+// Without this a menu is exactly as wide as the button it hangs from, and a row
+// longer than the button is cut with "…" while the panel beside it stands empty
+// (the Agent branch menu showed "(HEAD detached a…" under a 26px icon button).
+//
+//   * `width: max-content` is the longest row.  `calc-size()` stops it at
+//     DROPDOWN_FIT_MAX_WIDTH, past which a row is cut with "…" as before and
+//     its `title` shows the whole name.  Chromium 129+; a browser without it
+//     keeps the plain `max-content` line above it.
+//   * `max-width: stretch` is the room between the menu's own start and the far
+//     side of its containing block, so the menu never runs out of the panel
+//     that clips it.  It only means that when the caller leaves `left` and
+//     `right` at `auto` and makes the CLIPPING box (not the trigger) the
+//     containing block — see `agent-toolbar-menu()` in agent_activity.styl,
+//     the first caller.  `-webkit-fill-available` is the same thing before
+//     Chromium 138.
+//
+// The caller sets `min-width`, so the menu is never narrower than its trigger.
+// The Requests Status filter has the same rule in its own words (D-19).
+DROPDOWN_FIT_MAX_WIDTH = 24rem
+
+dropdown-fit-content()
+  width: max-content
+  // Quoted, or Stylus evaluates the inner `min()` itself.
+  width: unquote("calc-size(max-content, min(size, %s))" % DROPDOWN_FIT_MAX_WIDTH)
+  max-width: -webkit-fill-available
+  max-width: stretch
 
 // Scrollbars inside a menu.
 //
@@ -159,17 +222,88 @@ dropdown-scrollbar()
     width: DROPDOWN_SCROLLBAR_SIZE
     height: DROPDOWN_SCROLLBAR_SIZE
 
+// The scrollbar of a menu that scrolls fills the whole strip beside its rows
+// (D-114, Nikolay 2026-12-24: "make the scrollbar same width as the line for
+// the scroll").  The strip is the menu's 4px inset (DROPDOWN_INSET) plus the
+// 6px bar; the bar alone looked thinner than its own track, with an empty
+// 4px gap between it and the rows.  So while the menu scrolls its right inset
+// is dropped and its own bar is the strip's full 10px.  A menu that does not
+// scroll keeps its 4px on every side and shows no bar.
+//
+// "While it scrolls" needs no script: `ct-dropdown-lane` runs on the menu's
+// own scroll timeline, and a scroll timeline is only active while its box has
+// something to scroll (Chromium 115+; every build ships Electron 40 or newer).
+// The cost is one small style pass per frame while a menu is being scrolled,
+// no layout (measured on the command palette: 59 passes, 16ms in all, over 60
+// scroll steps).
+//
+// `reveal` puts the open animation in the same list: `animation` takes one
+// list per element, so the lane and the reveal must be declared together.
+DROPDOWN_LANE_WIDTH = DROPDOWN_INSET + DROPDOWN_SCROLLBAR_SIZE
+
+@keyframes ct-dropdown-lane
+  from
+    padding-right: 0
+  to
+    padding-right: 0
+
+dropdown-scroll-lane(reveal = false)
+  if reveal
+    animation: ct-dropdown-reveal 120ms ease-out, ct-dropdown-lane linear both
+    animation-timeline: auto, unquote("scroll(self block)")
+
+    // The reveal is motion and goes for anyone who asked for less; the lane is
+    // not motion and stays.
+    @media (prefers-reduced-motion: reduce)
+      animation: ct-dropdown-lane linear both
+      animation-timeline: unquote("scroll(self block)")
+  else
+    animation: ct-dropdown-lane linear both
+    animation-timeline: unquote("scroll(self block)")
+
+  &::-webkit-scrollbar
+    width: DROPDOWN_LANE_WIDTH
+
 // Segmented tabs — the design system's mode-switcher ("I2 · Mode switcher",
-// CodeTracer Design System node 4342:744): one outlined track, the selected tab
-// raised inside it.  For any control that switches a panel between modes or
+// CodeTracer Design System node 4342:744): one outlined track with no fill
+// (D-132), the selected tab tinted inside it.  For any control that switches a panel between modes or
 // views: State (Locals / Globals / Watches), Search (Command / File / …), Flow
 // (Call / Line / Function).  The event-log filter menu draws the same track
 // with `::before` (event_log.styl) and uses `segmented-tab()` for its tabs.
 //
-// Sizes, on the control scale (CONTROL_HEIGHT_*, button.styl): the track is
-// the MEDIUM size, 26px, and each tab EXTRA SMALL, 20px, with 2px of track
-// around it: 1px border + 2px padding + 20 + 2px padding + 1px border = 26px.
+// Sizes, on the control scale (CONTROL_HEIGHT_*, button.styl): each tab is
+// EXTRA SMALL, 20px, with 2px of track around it: 1px border + 2px padding +
+// 20 + 2px padding + 1px border = 26px (SEGMENTED_TRACK_HEIGHT).
 // No hover on the tabs: selection is the only state they show.
+//
+// D-105: the selected tab shows the brand tint of a button that is on (D-103,
+// `ON_TINT_*` in button.styl) instead of the raised `surface/base/card`: the
+// see-through brand fill, the brand outline (drawn inside the tab, so it stays
+// 20px), and brand text.  Every tab track keeps 2px between its outline and
+// each tab, on all four sides and between tabs.
+SEGMENTED_INSET = 0.125rem
+// The track around one row of tabs: 1px + 2px + a 20px tab + 2px + 1px = 26px.
+SEGMENTED_TRACK_HEIGHT = CONTROL_HEIGHT_XS + SEGMENTED_INSET * 2 + CONTROL_BORDER_WIDTH * 2
+// SEGMENTED_TRACK_BORDER, the track's outline (D-105), lives in
+// widget_constants.styl.
+
+segmented-tab-on()
+  background-color: ON_TINT_FILL
+  // `!important` on the line, as on a button that is on (D-110): a tab
+  // clicked keeps the focus, and the mouse-focus rule (below, "no ring on
+  // a mouse click") takes every box-shadow away, so the selected tab lost
+  // its line until focus moved on (Nikolay, 2026-12-28).  Keyboard focus
+  // still swaps it for the focus ring: `key-focus()` is more specific.
+  box-shadow: inset 0 0 0 CONTROL_BORDER_WIDTH ON_TINT_LINE !important
+  color: ON_TINT_TEXT
+  // Its icon too, as a button that is on (D-103: "brand text and icon"):
+  // in the dark theme D-86's one grey left the selected tab's icon #C8C8C8
+  // beside its brand-200 name (Extensions categories, Nikolay, 2026-12-27).
+  // `--ct-icon-color`, not `--ct-ui-icon`: every icon reads it first and the
+  // hover rule (button.styl) does not touch it, so the icon stays with the
+  // name under the pointer.  Light: the same brand-800 the icon had already.
+  --ct-icon-color: ON_TINT_TEXT
+
 segmented-tab()
   display: flex
   align-items: center
@@ -185,31 +319,37 @@ segmented-tab()
   border: none
   // `!important` only to beat the app-wide `button` radius (0.5em, itself
   // `!important`); the tabs are 5px.
-  border-radius: 0.3125rem !important
+  border-radius: 0.1875rem !important
   background-color: transparent
-  font-family: "SpaceGrotesk"
-  font-weight: 400
+  font-family: FONT_UI
+  // The dark theme's 300, light's 400 (typography.md; Nikolay, 2026-12-21 —
+  // it was 400 in both, thicker than the words around every tab switcher).
+  font-weight: by-mode(300, 400)
   font-size: 0.75rem
   // 16px, so the 20px tab splits evenly around it: 2px above, 2px below.
   line-height: 1rem
   white-space: nowrap
   color: colors-ui-text-primary-body-subtle
-  cursor: pointer
 
   &.active,
   &[data-selected="true"]
-    background-color: colors-ui-surface-base-card
-    color: colors-ui-text-primary-headings
+    segmented-tab-on()
 
 segmented-tabs()
   display: flex
-  gap: 0.125rem
+  gap: SEGMENTED_INSET
   // The outline wraps the tabs instead of running the panel's width.
   width: fit-content
-  padding: 0.125rem
-  background-color: colors-ui-surface-base-raised
-  // The shared control outline (button.styl) — this is where it started.
-  border: CONTROL_BORDER_WIDTH solid CONTROL_BORDER_COLOR
+  padding: SEGMENTED_INSET
+  // D-132: no fill — the outline alone holds the tabs, on the panel's own
+  // colour, and the selected tab's brand tint (D-105) is what shows.  The
+  // track was recessed (D-44: `surface/base/raised` in dark, `surface/primary/
+  // tertiary` in light), a dark slab that read heavier than the buttons
+  // around it (Nikolay, 2026-12-28, after the Extensions trial of 2026-12-27).
+  background-color: transparent
+  // The shared control outline (button.styl) — this is where it started —
+  // with a darker grey in light, where that one is the track's own colour.
+  border: CONTROL_BORDER_WIDTH solid SEGMENTED_TRACK_BORDER
   border-radius: CONTROL_RADIUS
 
   > button
@@ -254,6 +394,7 @@ dropdown-surface-chrome()
   box-shadow: none
 
   dropdown-scrollbar()
+  dropdown-scroll-lane()
 
 // The full dropdown behaviour: the chrome, plus a clip to the radius and a
 // reveal animation.
@@ -289,30 +430,30 @@ dropdown-surface-chrome()
 dropdown-surface()
   dropdown-surface-chrome()
   overflow: hidden
-  animation: ct-dropdown-reveal 120ms ease-out
-
-  // Motion is decoration here; the menu must still open instantly for anyone
-  // who has asked the system to reduce it.
-  @media (prefers-reduced-motion: reduce)
-    animation: none
+  // The reveal, with the scrollbar lane above (D-114).  Motion is decoration
+  // here; the menu must still open instantly for anyone who has asked the
+  // system to reduce it, so the mixin drops the reveal for them.
+  dropdown-scroll-lane(true)
 
 // One row inside that surface.  The row's colour, height and hover come from
-// the `ct-menu-item` component; this is only the corner rounding that lets the
-// ends sit inside the container's radius.  No line between rows, on any dropdown
+// the `ct-menu-item` component; this is only its text size and side padding.
+// No line between rows, on any dropdown
 // (Nikolay, 2026-11-02; docs/UI-Design-Decisions.md, D-29).
+//
+// Every row is square, the first and last included: the surface keeps its rows
+// DROPDOWN_INSET (4px) from its frame on every side (D-51), so no row reaches a
+// corner.  This mixin used to round the end rows into the menu's corners, for
+// the menus whose rows ran edge to edge.
 dropdown-surface-row()
   // Row height comes from the `ct-menu-item` component itself (2.25rem), which
   // every dropdown row carries — see components/menu_item.styl.
   font-size: 0.875rem
   padding-left: 0.5em
   padding-right: 0.5em
-
-  &:first-child
-    border-radius: DROPDOWN_RADIUS DROPDOWN_RADIUS 0 0
+  border-radius: 0
 
   &:last-child
     border-bottom: none
-    border-radius: 0 0 DROPDOWN_RADIUS DROPDOWN_RADIUS
 
 
 // Minimum breathing room between an empty panel's message and the panel sides.
@@ -366,7 +507,9 @@ EMPTY_OVERLAY_SIDE_GAP = 2.5rem
 // commas and `:where`: Stylus splits those, and `*` then matches every element.
 // A strip tab traced by its panel's outline shows it on that outline (D-22).
 // A Columns menu checkbox shows it on its whole row (D-23, event_log.styl).
-html:not([data-focus-mode="mouse"]) *:focus-visible:not(input):not(textarea):not(select):not([contenteditable="true"]):not(body):not([data-scope-kind]):not(.monaco-editor *):not(.xterm *):not(.filesystem):not(.component-container):not(.constraints):not(.code-editor):not(#navigation-menu):not(.context-menu):not(.ct-key-focus-traced):not(.eventLog-column-check)
+// A design-system button (`ct-button-*`) takes the Figma ring instead (D-90,
+// button.styl `button-focus-ring`).
+html:not([data-focus-mode="mouse"]) *:focus-visible:not(input):not(textarea):not(select):not([contenteditable="true"]):not(body):not([data-scope-kind]):not(.monaco-editor *):not(.xterm *):not(.filesystem):not(.component-container):not(.constraints):not(.code-editor):not(#navigation-menu):not(.context-menu):not(.ct-key-focus-traced):not(.eventLog-column-check):not([class*="ct-button-"])
   key-focus()
 
 // A text field always matches :focus-visible, so it takes key-focus only when
@@ -392,16 +535,17 @@ body
   // chrome — everything that is not code.  Surfaces that render code (the
   // editor, terminal, values, diffs) set a monospace face explicitly; see the
   // note at the top of each of those component stylesheets.
-  font-family: "SpaceGrotesk", sans-serif !important
+  font-family: FONT_UI !important
   -webkit-font-smoothing: antialiased
   -moz-osx-font-smoothing: grayscale
-  background-color: colors-ui-surface-primary-default !important
+  // D-46: the frame is `surface/base/canvas` in light.
+  background-color: by-mode(colors-ui-surface-primary-default, colors-ui-surface-base-canvas) !important
 
 [data-tippy-root]
   max-width: calc(100vw - 0.625em)
 
 .tippy-box
-  border-radius: 0.25em
+  border-radius: calc(max(0rem, 0.25em - 0.125rem))
   font-size: inherit
 
   &[data-placement^="top"] > .tippy-arrow::before
@@ -427,10 +571,14 @@ body
 .tippy-content
   padding: 0.3125em 0.5625em
 
+// A hairline divider.  The line is half a pixel, but the box is one whole
+// pixel, so what follows it stays on the pixel grid: a 0.5px-wide box put every
+// debug toolbar button after the first on a half pixel.  The line is the box's
+// left half, painted as a background, which costs nothing to draw.
 .separate-bar
-  width: 0
+  width: 0.0625rem
   height: 1em
-  border-left: 0.031em solid colors-ui-divider-primary
+  background: linear-gradient(to right, colors-ui-divider-primary 50%, transparent 50%)
 
 // .wrapper
 //   input
@@ -486,20 +634,57 @@ body
 // 6px below it (Nikolay, 2026-09-14).
 //
 // One switch drives both: the two custom properties below change when
-// `#welcomeScreen` is displayed with content in it — it is hidden with an
-// inline `display: none` and emptied otherwise — and everything that sits flush
-// under the bar reads CAPTION_BAR_HEIGHT: #root-container here, the auto-hide
-// overlays, the welcome screen's top, the command-results and tab-overflow
-// menus.  Defined in this file because it is imported before all of them.
+// `#welcomeScreen` is displayed with content in it, and everything that sits
+// flush under the bar reads CAPTION_BAR_HEIGHT: #root-container here, the
+// auto-hide overlays, the welcome screen's top, the command-results and
+// tab-overflow menus.  Defined in this file because it is imported before all
+// of them.
+//
+// "Displayed with content" is the `data-welcome-shown` attribute, which
+// ui/welcome_screen.nim sets on `#welcomeScreen` once the welcome view is in it
+// (`mountWelcomeScreen`) and removes when it hides and empties the host
+// (`clearIsoNimWelcomeScreen`).  It used to be read from the host's inline
+// style, `:not([style*="display: none"]) > *`, and that must not come back.
+// A `:has()` (https://drafts.csswg.org/selectors-4/#relational) is matched
+// against its anchor's subtree, so the engine must re-check it whenever
+// anything its argument names changes there; Chromium does that by the
+// features (ids, classes, attributes) the argument names.  An argument naming
+// `style` is therefore re-evaluated on EVERY inline-style write anywhere under
+// the anchor, and anchored at `:root` each re-evaluation restyled the whole
+// document (measured with Chromium's UpdateLayoutTree element counts).  The
+// Changes panel's middle path cut (ah_cut_text.nim) writes inline style for
+// every row it cuts, so the 300-file Code tab paid ~2500 whole-document
+// restyles — 86 s of style recalculation — to mount at 360px, against 0.8 s
+// without them (StoryBook `ChangesCodeLongKeyboard`, 2026-11-24).  The same
+// tax fell on every inline-style write in the app: layout drags, positioned
+// popups, tooltips.  An attribute nothing else writes is invalidated only when
+// it changes.
+//
+// The switch is anchored at `body`, not `:root`, for a second measured reason:
+// Chromium re-evaluates a `:root`-anchored `:has()` on every element inserted
+// anywhere in the document, whatever its argument names, and each time
+// restyles the whole document (3094 of 3493 elements per inserted `<span>`,
+// against 8 for the same rule on `body`).  Every element that reads the two
+// properties is in `body`, so they are set there.
+//
+// `just test-css-has-invalidation` refuses a `:has()` that names `style` or is
+// anchored at `:root`/`html`; `just storybook-check-style-invalidation`
+// measures the restyles a path cut costs in the browser.
 CAPTION_BAR_HEIGHT_WORKSPACE = 2.125rem
 CAPTION_BAR_HEIGHT_WELCOME = 2.375rem
 
+// CTF-M3 4e (ACI-AREQ6, ACI-AREQ9): when the session tabs spill onto rows
+// above the caption bar's line, the bar grows by the rows band, which
+// `ui/session_tabs.nim` measures into `--session-tab-rows-height` (0 while
+// every tab is on the line), so everything placed under the bar moves down
+// by it.
 :root
-  --caption-bar-height: CAPTION_BAR_HEIGHT_WORKSPACE
+  --session-tab-rows-height: 0rem
+  --caption-bar-height: unquote("calc(%s + var(--session-tab-rows-height))" % CAPTION_BAR_HEIGHT_WORKSPACE)
   --caption-bar-padding-bottom: 0.125rem
 
-:root:has(> body > #welcomeScreen:not([style*="display: none"]):not([style*="display:none"]) > *)
-  --caption-bar-height: CAPTION_BAR_HEIGHT_WELCOME
+body:has(> #welcomeScreen[data-welcome-shown])
+  --caption-bar-height: unquote("calc(%s + var(--session-tab-rows-height))" % CAPTION_BAR_HEIGHT_WELCOME)
   --caption-bar-padding-bottom: 0.375rem
 
 CAPTION_BAR_HEIGHT = unquote("var(--caption-bar-height)")
@@ -522,7 +707,7 @@ CAPTION_BAR_HEIGHT = unquote("var(--caption-bar-height)")
   // The auto-hide row and GoldenLayout both rely on #ROOT staying flexible.
   // A fixed viewport width here collapses the height chain and only tab
   // headers remain visible after layout restore.
-  background-color: colors-ui-surface-primary-default !important
+  background-color: by-mode(colors-ui-surface-primary-default, colors-ui-surface-base-canvas) !important  // D-46
   color: colors-ui-text-primary-body
   height: 100%
   flex: 1
@@ -549,7 +734,7 @@ CAPTION_BAR_HEIGHT = unquote("var(--caption-bar-height)")
 // Monaco decoration lifetime set by highlightLine() in renderer.nim.
 @keyframes ct-line-flash
   0%
-    background-color: rgba(251, 146, 60, 0.55)
+    background-color: alpha-tint(colors-orange-400, 55%)
   40%
     background-color: rgba(251, 146, 60, 0.20)
   100%
@@ -573,11 +758,25 @@ CAPTION_BAR_HEIGHT = unquote("var(--caption-bar-height)")
   width: 100%
 
 // TODO: Fix it?
+// The weight is the design system's running-text weight, 300 in dark and 400
+// in light (typography rule, Figma `type/ui/fontWeight/body`), which every panel's
+// text inherits unless it sets its own. It was `400 !important` from the first
+// release, so in dark any panel text without a weight of its own (the Files
+// tree, VCS, column titles, toolbar labels…) was 400 against the typography
+// rule's 300 (`docs/foundations/typography.md`). Space Mono has no 300 cut and
+// draws at 400 either way. The `!important` stays: it is what keeps
+// third-party sheets (Bootstrap, jstree) from setting a weight of their own.
+//
+// NOT the token `type-ui-fontweight-body`: the generated sheets resolve it to
+// the NAME of the weight, `"Light"` / `"Regular"`, which is not a CSS weight —
+// the browser drops the declaration and the text keeps whatever it inherits.
+// `ci/test/css-token-resolution.sh` passes it, because the token does resolve;
+// to a string.
 .component-container
-  font-family: "SpaceGrotesk" !important
+  font-family: FONT_UI !important
   font-size: inherit !important
   line-height: 1.5em !important
-  font-weight: 400 !important
+  font-weight: by-mode(300, 400) !important
   width: 100%
   height: 100%
   // if !IS_EXTENSION
@@ -633,7 +832,7 @@ CAPTION_BAR_HEIGHT = unquote("var(--caption-bar-height)")
 
 .indeterminate-checkmark
   border: 0.0625rem solid colors-ui-border-secondary
-  border-radius: 0.15625rem
+  border-radius: 0.03125rem
   display: flex
   position: absolute
   top: 0.3125rem
@@ -680,8 +879,9 @@ input:checked ~ .checkmark:after
   max-width: calc(100% - 0.5rem)
   position: absolute
   background-color: colors-ui-surface-primary-tertiary
+  hover-raised-border()
   z-index: 3
-  font-family: "SpaceMono"
+  font-family: FONT_CODE
   margin-bottom: 0
   list-style-type: none
   opacity: 0
@@ -689,13 +889,12 @@ input:checked ~ .checkmark:after
   transition: opacity 0.3s ease-in-out
   white-space: normal
   pointer-events: none
-  border-radius: 0.375rem
 
   .active-line
     .excerpt-code
       color: colors-ui-text-primary-body !important
     background: colors-ui-surface-base-canvas
-    border-radius: 0.25rem
+    border-radius: 0.125rem
     width: fit-content
     padding-right: 0.25rem
 
@@ -704,7 +903,7 @@ input:checked ~ .checkmark:after
 
 .checkmark
   border: 0.03125rem solid colors-ui-border-primary
-  border-radius: 0.15625rem
+  border-radius: 0.03125rem
   display:block
   position: absolute
   top: 0.375rem
@@ -723,7 +922,7 @@ input:checked ~ .checkmark:after
     height: 0.5rem;
     border: solid colors-ui-text-success-primary;
     border-width: 0 0.125rem 0.125rem 0;
-    border-radius: 0.125rem
+    border-radius: 0
     -webkit-transform: rotate(45deg);
     -ms-transform: rotate(45deg);
     transform: rotate(45deg);
@@ -763,7 +962,6 @@ input:checked ~ .checkmark:after
     width: 100%
     // height: 24px
     // margin-bottom: 5px
-    cursor: pointer
     overflow: hidden
     text-overflow: ellipsis
     white-space: nowrap
@@ -774,10 +972,6 @@ input:checked ~ .checkmark:after
 
 .hamburger-dropdown + .dropdown-list.active
   width: fit-content
-
-.run-trace-button
-  .custom-tooltip
-    right: 0
 
 .eventLog-medium-control-button
   .custom-tooltip
@@ -798,12 +992,13 @@ input:checked ~ .checkmark:after
   height: inherit
   justify-content: center
   align-items: center
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   // An empty panel's message is guidance, not content: one step down from the
   // body size and dimmed, so it sits behind the panels that do have something
   // to show rather than competing with them.
   font-size: 0.875rem
-  opacity: 0.6
+  // 70% in light, for contrast (empty_states.styl, D-78).
+  opacity: by-mode(0.6, 0.7)
   // Slightly tighter leading than the panel default.  `.component-container`
   // sets `line-height: 1.5em`, which resolves against the panel's 16px and is
   // inherited here as a fixed 24px regardless of this smaller font size — so it
@@ -855,14 +1050,13 @@ input:checked ~ .checkmark:after
   height: CONTROL_HEIGHT_MD
   max-height: CONTROL_HEIGHT_MD
   padding: 0 0.625em
-  cursor: pointer
   gap: 0.375em
   user-select: none
-  border-radius: 0.5em
+  border-radius: calc(max(0rem, 0.5em - 0.125rem))
   // The button look (button.styl) — these pickers are where it was taken from,
   // and every other button now follows them.
   control-button()
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   font-size: 0.75rem
   white-space: nowrap
   min-width: 7.5em
@@ -870,20 +1064,38 @@ input:checked ~ .checkmark:after
   &:hover
     control-button-hover()
 
+  // Open: the brand tint of every button that is on (D-103).
   &.ct-picker-trigger--open
     control-button-active()
+
+  // The trigger is a `div`: its chevron brightens under the pointer (D-86).
+  icon-hover()
 
 .ct-picker-chevron
   display: flex
   align-items: center
   flex-shrink: 0
-  opacity: 0.6
+  // Dark: the icon colour at full strength (D-86).
+  opacity: by-mode(1, 0.6)
+  color: var(--ct-icon-color, var(--ct-ui-icon, currentColor))
 
 .ct-picker-label
   flex: 1
   overflow: hidden
   text-overflow: ellipsis
   white-space: nowrap
+
+// The most a picker's list grows before it scrolls: five and a half 36px rows,
+// plus the list's 4px inset top and bottom (DROPDOWN_INSET) and its border.
+// 207px, in rem (205px while the inset was 3px).
+//
+// It was 12.5em, and the list's text is 12px, so 150px — exactly four rows plus
+// the padding.  The border counts inside that cap, so a list of four rows (the
+// Requests panel's Status filter) came out 1px too tall and showed a scrollbar
+// with nothing to scroll (Nikolay, 2026-11-21).  At five and a half rows a list
+// that fits never touches the cap, and one that does not shows half a row at
+// the bottom, which says "there is more".
+DROPDOWN_LIST_MAX_HEIGHT = 12.9375rem
 
 .ct-picker-dropdown
   // The look this defines is now shared — see `dropdown-surface()` above, which
@@ -894,8 +1106,9 @@ input:checked ~ .checkmark:after
   left: 0
   right: 0
   z-index: 100
-  padding: 0.25em
-  max-height: 12.5em
+  // Not `0.25em`: that was 3px in the Requests panel's 12px text (D-51).
+  padding: DROPDOWN_INSET
+  max-height: DROPDOWN_LIST_MAX_HEIGHT
   overflow-y: auto
 
 // .ct-picker--chevron-left: chevron DOM node is first → naturally appears on
@@ -907,3 +1120,223 @@ input:checked ~ .checkmark:after
 // visual order so it ends up on the right side of the label.
 .ct-picker--chevron-right .ct-picker-trigger
   flex-direction: row-reverse
+
+// A fold-out's arrow is the Design System chevron (D-57): right while folded,
+// down while open — the pair the State panel and the Files tree draw.  Never
+// the browser's own filled triangle, and never a typed "▶" / "▾".  This is the
+// one rule for every native fold-out (`<details>` / `<summary>`) in the app,
+// so a new one gets the chevron without a rule of its own.
+//
+// The chevron is a mask painted in the row's text colour, so it follows the
+// theme and the row's hover.  The 16px artwork is centred in an 8px box, as in
+// the State panel: its chevron is 4x8 (8x4 open), so nothing is cut off, and
+// the row's text starts 4px after it.  `display: flex` also drops the
+// browser's marker; the two lines after it say so for older engines.
+//
+// `details > summary`, not a bare `summary`: Bootstrap loads after the theme
+// and sets `summary { display: list-item }`, which won against a bare
+// `summary` here and left the row with no arrow at all.
+details > summary
+  display: flex
+  align-items: center
+  gap: 0.25rem
+  list-style: none
+
+details > summary::-webkit-details-marker
+  display: none
+
+details > summary::before
+  content: ''
+  flex: 0 0 auto
+  width: 0.5rem
+  height: 0.5rem
+  background-color: var(--ct-icon-color, var(--ct-ui-icon, currentColor))
+  -webkit-mask: ICON_CHEVRON_RIGHT center / 1rem no-repeat
+  mask: ICON_CHEVRON_RIGHT center / 1rem no-repeat
+
+details[open] > summary::before
+  -webkit-mask-image: ICON_CHEVRON_DOWN
+  mask-image: ICON_CHEVRON_DOWN
+
+// D-90: THE PILL — the one label shape (Nikolay, 2026-12-21: "a button is a
+// box, a pill is a capsule, nothing is both"; Figma page "Buttons & Pills").
+// It SAYS something and is never clicked, so it shares nothing with a button:
+//
+//   shape   fully round (a button has 4px corners)
+//   height  18px, shorter than the smallest button (20px)
+//   edge    no outline, ever (a secondary button is an outline)
+//   fill    `surface/primary/tertiary`; the type colours the dot and the label
+//           only — never the brand fill of a primary button
+//   text    12px (`label/md`; D-141, was 10px `label/sm`), sentence case;
+//           a pill written in CAPITALS sets 10px itself (D-141);
+//           4px between dot and label
+//
+// One pill for every panel: Cell History, the Frame Viewer's connection state,
+// Pixel History, the Video Player's speed, Extensions, the Sequence Diagram.
+// It replaced D-73's badge (a 20px box, 4px corners, 1px outline), which was
+// the same box as the 20px button.  `dot` is the element that draws the dot;
+// without one a `::before` draws it.  A control that only LOOKED like a badge
+// (the Video Player's live mode, a Sequence milestone) is a button: it takes
+// `ds-badge-button()` below.  `ds-badge(false)` draws no dot: the Figma
+// `badge` with `dot` off, for a label that names a thing rather than a state
+// (the Call Trace process picker's language, D-98).
+BADGE_HEIGHT = 1.125rem
+
+ds-badge(dot = '&::before')
+  display: inline-flex
+  align-items: center
+  // The Figma `badge`: 6px sides, 6px between the dot and the word (D-90).
+  gap: 0.375rem
+  flex: 0 0 auto
+  height: BADGE_HEIGHT
+  padding: 0 0.375rem
+  box-sizing: border-box
+  border: none
+  border-radius: 999rem
+  background: colors-ui-surface-primary-tertiary
+  color: colors-ui-text-primary-body-subtle
+  font-family: FONT_UI
+  // D-141: 12px, the interface's smallest text (D-117); 10px was too small
+  // beside 14px code (Nikolay, 2026-12-29).  The capsule stays 18px.
+  font-size: unit(type-ui-size-label-md / 16, 'rem')
+  font-weight: by-mode(300, 400)
+  line-height: 1
+  white-space: nowrap
+  text-transform: none
+  letter-spacing: normal
+
+  if dot
+    {dot}
+      if dot == '&::before'
+        content: ""
+      display: block
+      flex: 0 0 auto
+      width: 0.375rem
+      height: 0.375rem
+      border-radius: 50%
+      background: currentColor
+      box-shadow: none
+
+// The pill's type: neutral (the default above), info, success, warning, error.
+// It colours the label and the dot; the fill stays neutral.
+ds-badge-type(type)
+  if type == 'neutral'
+    color: colors-ui-text-primary-body-subtle
+  else if type == 'info'
+    color: colors-ui-text-information-primary
+  else if type == 'success'
+    color: colors-ui-text-success-primary
+  else if type == 'warning'
+    color: colors-ui-text-warning-primary
+  else if type == 'error'
+    color: colors-ui-text-error-primary
+
+// D-139: a pill on a row that changes colour (under the pointer, chosen, the
+// debugger's line) steps DARKER, in both themes, so it keeps its edge.  The
+// rows' hover and chosen greys sit right next to the pill's own grey (dark:
+// hover #2F2F2F, chosen #333333, pill #333333), so the pill melted into the
+// row: Low Level Code's "unmapped" was 4 shades off a hovered row and the same
+// grey as a chosen one (Nikolay, 2026-12-29).  Dark: the recessed fill (D-130,
+// #222222), 13–17 shades under the row.  Light: the pill grey's hover shade
+// (#C5C2BC), 20–35 under the row; the recessed fill would be the row's own
+// grey there.  The Command Palette did this first (its own dark grey); the
+// Call Trace process picker went lighter instead; both now use this.
+//
+//   .my-row:hover, .my-row.selected
+//     .my-pill
+//       ds-badge-on-row()
+ds-badge-on-row-fill()
+  by-mode(recessed-fill(), colors-ui-surface-primary-tertiary-hover)
+
+ds-badge-on-row()
+  background: ds-badge-on-row-fill()
+
+// D-90: a BUTTON that carries a status dot and word (the Video Player's live
+// mode, a Sequence milestone): after `ds-badge(dot)`, it turns the capsule back
+// into a button — the row-control height (20px), 4px corners, the shared
+// button look (0.5px outline, no fill, dark fill under the pointer).  The dot
+// and the type's text colour stay.
+ds-badge-button()
+  height: CONTROL_HEIGHT_XS
+  padding: 0 0.375rem
+  border-radius: CONTROL_RADIUS !important
+  control-button()
+  font-size: 0.75rem
+
+// D-73: one look for every timeline slider drawn from divs (the Video Player's
+// three scrubbers): the review loop slider's (flow.styl), which the Frame
+// Viewer's native slider copies. A 3px `border/primary` rail, the part already
+// played in `editor/action/primary`, a 10x16 handle with 3px corners in
+// `icon/primary/default`, one step stronger under the pointer.
+SLIDER_RAIL_HEIGHT = 0.1875rem
+SLIDER_RAIL_COLOR = colors-ui-border-primary
+SLIDER_FILL_COLOR = colors-editor-action-primary
+SLIDER_HANDLE_COLOR = colors-ui-icon-primary-default
+SLIDER_HANDLE_COLOR_HOVER = colors-ui-icon-primary-subtle-hover
+
+slider-rail()
+  height: SLIDER_RAIL_HEIGHT
+  border-radius: 0.125rem
+  background: SLIDER_RAIL_COLOR
+
+slider-fill()
+  border-radius: 0.125rem
+  background: SLIDER_FILL_COLOR
+
+slider-handle(w = 0.625rem, h = 1rem)
+  width: w
+  height: h
+  border-radius: 0.1875rem
+  background: SLIDER_HANDLE_COLOR
+  box-shadow: none
+  transition: background-color BUTTON_TRANSITION_TIMING
+
+// D-73 / D-76: the timeline docks' buttons (the Video Player's and the Terminal
+// Output's scrubbers). A 24px button with the shared look (control-button,
+// D-41), 12px Space Grotesk at the body weight, the shared active line (D-66)
+// while pressed or on. `flex !important` and the radius undo the app-wide
+// `button` rule (button.styl), which sizes every button 1.75em.
+dock-button()
+  control-button()
+  display: inline-flex
+  align-items: center
+  justify-content: center
+  gap: 0.25rem
+  height: CONTROL_HEIGHT_SM
+  min-width: CONTROL_HEIGHT_SM
+  padding: 0 0.5rem
+  box-sizing: border-box
+  flex: 0 0 auto !important
+  border-radius: CONTROL_RADIUS !important
+  font-family: FONT_UI
+  font-size: 0.75rem
+  font-weight: by-mode(300, 400)
+  line-height: 1
+  white-space: nowrap
+  cursor: pointer
+  user-select: none
+
+  &:hover:not(:disabled)
+    control-button-hover()
+
+  &:active:not(:disabled),
+  &.pressed,
+  &.is-active
+    control-button-active()
+
+// The same, square, with only a Design System icon.
+dock-icon-button(img)
+  dock-button()
+  width: CONTROL_HEIGHT_SM
+  padding: 0
+  flex: 0 0 CONTROL_HEIGHT_SM !important
+  button-icon(img)
+
+// A 16px line between groups of controls.
+dock-divider()
+  display: block
+  flex: 0 0 auto
+  width: 0.0625rem
+  height: 1rem
+  margin: 0 0.25rem
+  background: colors-ui-border-secondary

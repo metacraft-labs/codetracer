@@ -1,0 +1,56 @@
+                                         /s shield
+                                                                                                                                                                                    
+                                                                                                                                                                                    
+                                          60 results from 4 providers · Enter opens
+                                                                                                                                                                                    
+                                                                                                                                                                                    
+                                          FILES                                                                                          1
+                                         ▎src/shield.nr
+                                                                                                                                                                                    
+                                          SYMBOLS                                                                                       13
+                                          initial_shield  parameter                                                         src/main.nr:12
+                                          shield_regen_percentage  parameter                                                src/main.nr:12
+                                          initial_shield  parameter                                                        src/shield.nr:1
+                                          shield_regen_percentage  parameter                                               src/shield.nr:1
+                                          remaining_shield  variable                                                       src/shield.nr:2
+                                          shield_pct  variable                                                            src/shield.nr:26
+                                          calculate_shield_regeneration  function                                         src/shield.nr:37
+                                          calculate_remaining_shield_pct  function                                        src/shield.nr:45
+                                          +5 more
+                                                                                                                                                                                    
+                                          PROGRAM TEXT                                                                                  42
+                                          mod shield;                                                                        src/main.nr:1
+                                          // We need to have at least 1 unit of shields left in order to survive the cosmi…  src/main.nr:7
+                                          // We can not reveal how much shields we have will have in the end so that the s…  src/main.nr:9
+                                          // The space pirates can track our course but our shield technology remains a w…  src/main.nr:10
+                                          fn main(initial_shield: Field, shield_regen_percentage: Field, asteroid_masses_…  src/main.nr:12
+                                          let did_survive_positive = shield::iterate_asteroids(initial_shield, shield_reg…  src/main.nr:15
+                                          println("shields will hold as expected")                                          src/main.nr:17
+                                          println("shields will not hold but where expected to hold")                       src/main.nr:20
+                                          +34 more
+                                                                                                                                                                                    
+                                          AGENT HARBOR SESSIONS                                                                          4
+                                          Clamp the shield at zero after a hit  Shield model hardening · Claude · running
+                                          Add a test for an asteroid field that drains the sh…  Shield model hardening · Codex · completed
+                                          Cap shield regeneration at the initial shield  Shield model hardening · Claude · running
+                                          Print the shield percentage after every hit  Shield model hardening · Opencode · completed
+                                                                                                                                                                                    
+                                                                                                                                                                                    
+                                                                                                                                                                                    
+                                                                                                                                                                                    
+                                                                                                                                                                                    
+                                                                                                                                                                                    
+                                                                                                                                                                                    
+                                                                                                                                                                                    
+                                                                                                                                                                                    
+                                                                                                                                                                                    
+                                                                                                                                                                                    
+                                                                                                                                                                                    
+                                                                                                                                                                                    
+                                                                                                                                                                                    
+                                                                                                                                                                                    
+                                                                                                                                                                                    
+                                                                                                                                                                                    
+                                                                                                                                                                                    
+                                                                                                                                                                                    
+                                                                                                                                                                                    

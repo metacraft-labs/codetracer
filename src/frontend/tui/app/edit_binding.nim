@@ -98,6 +98,8 @@ type
       ## `isDirty` is a comparison against this rather than a flag set by a
       ## mutator, so an edit-then-undo leaves the buffer CLEAN — a flag would
       ## leave it dirty forever and the `[+]` marker would stop meaning
+    readOnly*: bool
+      ## True for read-only virtual files such as `ct-ci://` CI log tabs.
       ## anything.
     recordedText*: string
       ## What was on disk when this session FIRST opened the file, and never
@@ -207,6 +209,13 @@ type
       ## re-walk the filesystem on every single `Ctrl+F5`. It also keeps the
       ## §6 property the register has by construction — the *n*th transition
       ## behaves as the first — from being bought back with a filesystem walk.
+    editorSettings*: EditorSettings
+      ## The editor settings (`viewmodels/editor_settings`) every buffer of
+      ## this session is configured from (`configureDocument`): its tab size
+      ## and indentation (detected or configured), its word separators and
+      ## its undo grouping window. Set by the runtime; a file opened after a
+      ## change is opened under it, and `reconfigure` re-applies it to the
+      ## buffers already open.
     shown*: seq[string]
       ## The paths of the buffers made active, oldest first, each once (a path
       ## shown again moves to the end) — what *File › Switch File* reads, the
@@ -215,6 +224,11 @@ type
     closed*: seq[string]
       ## The paths of the buffers closed, oldest first — what *File › Reopen
       ## File* reopens, the desktop's `closedTabs` (`reopenLastTab`).
+    overwrite*: bool
+      ## The Insert key's overwrite mode: a typed character replaces the one
+      ## under the caret instead of being inserted before it, and the caret
+      ## is a block rather than a bar (`overwriteSpan`). One flag for the
+      ## session, as an editor window has one: it survives a file switch.
 
 const
   NoBuffer* = -1
@@ -329,6 +343,27 @@ proc moveCaretTo*(buf: EditBuffer; line, column: int) =
     return
   buf.doc.moveCaretTo(line, column)
 
+proc overwriteSpan*(buf: EditBuffer): bool =
+  ## OVERWRITE MODE'S ONE STEP: select the character under the caret, so the
+  ## character about to be typed replaces it (`insert-text` replaces a
+  ## selection) — one edit, so one undo step, as in any editor's overtype.
+  ##
+  ## Nothing is selected — the character is then inserted — at the end of a
+  ## line (overtype never joins lines), with a selection already made (it is
+  ## what the character replaces), with several cursors, or on a read-only
+  ## document. Answers whether a character was selected.
+  if buf.isNil or buf.doc.isReadOnly or buf.doc.hasSelection or
+     buf.doc.secondaryCarets.len > 0:
+    return false
+  let line = buf.caretLine - 1
+  let column = buf.caretColumn
+  let here = buf.doc.offsetAt(line, column)
+  let next = buf.doc.offsetAt(line, column + 1)
+  if next <= here:
+    return false
+  buf.doc.selectSpan(here, next)
+  true
+
 proc folded*(buf: EditBuffer): seq[int] =
   ## Folded logical lines. Held on the MODEL (`EditorState.folded`) rather
   ## than on this object, because a fold is editor state that the collaboration
@@ -339,8 +374,9 @@ proc `folded=`*(buf: EditBuffer; lines: seq[int]) =
   if not buf.isNil:
     buf.doc.folded = lines
 
-proc followCaret*(buf: EditBuffer; rows: int) =
-  ## Scroll the pane so the caret is visible, and no further.
+proc followCaret*(buf: EditBuffer; rows: int; margin = 0) =
+  ## Scroll the pane so the caret is visible, and no further: `margin` lines
+  ## from the window's edges (`EditorSettings.scrollMargin`).
   ##
   ## The pane's own scroll rather than the widget's: see `viewportTop`. A
   ## MINIMAL scroll — the caret entering from the bottom moves the window by
@@ -350,7 +386,8 @@ proc followCaret*(buf: EditBuffer; rows: int) =
   ## The rule is `editing_core.followedViewportTop`, shared with GPUI.
   if buf.isNil:
     return
-  buf.viewportTop = followedViewportTop(buf.viewportTop, buf.caretLine, rows)
+  buf.viewportTop = followedViewportTop(buf.viewportTop, buf.caretLine, rows,
+                                       margin)
 
 # ---------------------------------------------------------------------------
 # Keys
@@ -463,7 +500,8 @@ proc newEditSession*(model = bkCua;
                      delivery = TerminalLegacyDelivery): EditSession =
   EditSession(buffers: @[], active: NoBuffer, points: @[], editedPaths: @[],
               staleNoticeShown: false, furnished: false, model: model,
-              delivery: delivery)
+              delivery: delivery,
+              editorSettings: defaultEditorSettings())
 
 proc selectModel*(s: EditSession; model: BaseKeymap) =
   ## PLAT-43. Make `model` this session's keymap: every OPEN buffer is re-keyed
@@ -551,6 +589,31 @@ proc togglePointAt*(s: EditSession; path: string; line: int;
   s.points.add SourcePoint(path: path, line: line, kind: kind, enabled: true)
   true
 
+proc setPointEnabled*(s: EditSession; path: string; line: int; enabled: bool): bool =
+  ## Gesture 8 in Edit mode: the line breakpoint on `path:line` armed or
+  ## disarmed; false when the line has none.
+  if s.isNil:
+    return false
+  for p in s.points.mitems:
+    if p.path == path and p.line == line and p.kind == sptBreakpoint:
+      p.enabled = enabled
+      return true
+
+proc toggleInlinePointAt*(s: EditSession; path: string; line, column: int): bool =
+  ## `toggle-inline-breakpoint` in Edit mode, where no engine answers yet. The
+  ## next session sends the point with its column.
+  if s.isNil or path.len == 0 or line <= 0 or column < 2:
+    return false
+  for i, p in s.points:
+    if p.path == path and p.line == line and p.kind == sptBreakpoint:
+      s.points.delete(i)
+      if p.column == column:
+        return false
+      break
+  s.points.add SourcePoint(path: path, line: line, column: column,
+                           kind: sptBreakpoint, enabled: true)
+  true
+
 proc activeBuffer*(s: EditSession): EditBuffer =
   if s.isNil or s.active < 0 or s.active >= s.buffers.len: nil
   else: s.buffers[s.active]
@@ -622,6 +685,9 @@ proc closeActiveBuffer*(s: EditSession): string =
     return ""
   let at = s.active
   result = buf.path
+  # The core keeps the last documents' derivations for a switch back; a
+  # closed buffer's would stay alive until others pushed it out.
+  buf.doc.releaseDocument()
   s.buffers.delete(at)
   let gone = s.shown.find(result)
   if gone >= 0:
@@ -645,6 +711,13 @@ proc reopenCandidate*(s: EditSession): string =
       return s.closed[i]
   ""
 
+proc reconfigure*(s: EditSession) =
+  ## `editorSettings` changed: every open buffer takes it again (a new tab
+  ## size re-measures each document).
+  if s.isNil: return
+  for b in s.buffers:
+    s.editorSettings.configureDocument(b.doc)
+
 proc openFile*(s: EditSession; path, text: string; viewportHeight = 20): int =
   ## Open `path`, or activate it if it is already open.
   ##
@@ -659,12 +732,32 @@ proc openFile*(s: EditSession; path, text: string; viewportHeight = 20): int =
     s.activateBuffer(existing)
     return existing
   s.buffers.add newEditBuffer(path, text, viewportHeight, s.model, s.delivery)
+  s.editorSettings.configureDocument(s.buffers[^1].doc)
   inc s.nextSerial
   s.buffers[^1].serial = s.nextSerial
   if not s.imported.isNil:
     s.buffers[^1].doc.installImported(s.imported)
   s.activateBuffer(s.buffers.high)
   s.active
+
+proc openVirtualReadOnly*(s: EditSession; uri, text: string;
+                          viewportHeight = 20): int =
+  ## Open or update a read-only virtual file (e.g. `ct-ci://run/<id>/log`) in
+  ## the TUI main editor pane. Never marked dirty and never written to disk.
+  if s.isNil:
+    return NoBuffer
+  let existing = s.indexOfPath(uri)
+  if existing >= 0:
+    s.buffers[existing].doc = initEditingDocument(uri, text, s.model,
+                                                  delivery = s.delivery)
+    s.buffers[existing].loadedText = text
+    s.buffers[existing].readOnly = true
+    s.activateBuffer(existing)
+    return existing
+  let idx = s.openFile(uri, text, viewportHeight)
+  if idx >= 0 and idx < s.buffers.len:
+    s.buffers[idx].readOnly = true
+  idx
 
 proc recordEdit*(s: EditSession; path: string) =
   ## Note that `path`'s text changed. Idempotent, and ORDER-PRESERVING so the
@@ -803,9 +896,9 @@ proc marksForFile*(points: openArray[SourcePoint];
                    path: string): seq[(int, GutterMark)] =
   ## The gutter marks on `path`.
   ##
-  ## THE SAME ORDER RULE `source_binding.marksForFile` STATES — tracepoints
-  ## first, breakpoints second, so a line carrying both shows `●`. It is a
-  ## second call site of one rule rather than a second rule: this overload
+  ## `source_binding.marksForFile`'s answer — one mark per line, by the
+  ## shared ranking `editor_rows.markFor`. It is a second call site of one
+  ## rule rather than a second rule: this overload
   ## exists only because `source_binding`'s is not visible through this
   ## module's re-exports under the same name without ambiguity, and it
   ## delegates.
@@ -863,3 +956,20 @@ proc editPaneModelFor*(s: EditSession; buf: EditBuffer): EditPaneModel =
   result.spansProvided = true
   result.hview = buf.hview
   result.caretViewColumn = buf.doc.caretViewColumn
+  # The document's column policy: the tab stops the pane draws the text at,
+  # which are the columns `caretViewColumn` and the selection cells use.
+  result.wrapPolicy = buf.doc.settings.policy
+  # The editor's display options (`editor_display`), from the session's
+  # settings: line numbers, rendered whitespace, the matching brackets and
+  # the occurrences of the word at the caret.
+  let es = if s.isNil: defaultEditorSettings() else: s.editorSettings
+  result.lineNumbers = es.lineNumbers
+  result.renderWhitespace = es.renderWhitespace
+  result.bracketCells = buf.doc.bracketCellsOf(es.matchBrackets)
+  result.occurrences = buf.doc.occurrenceCellsOf(es.occurrencesHighlight,
+                                                 max(1, buf.viewportTop), rows)
+  # The caret's shape, as vim draws it: a block while typing would replace
+  # (overwrite mode) or while keys are commands (a modal keymap's normal
+  # mode), a bar while typing inserts.
+  result.caretBlock = (not s.isNil and s.overwrite) or
+                      not buf.editingScope.textEntry

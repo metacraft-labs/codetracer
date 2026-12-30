@@ -266,7 +266,102 @@ done
 # list differs from the previous one by exactly this entry. It provisions Nix
 # through setup-db-backend-siblings, env-flavor nix, before its first `nix`, as
 # `gpui-window-captures` does.
-readonly EXPECTED_NIX_JOBS=41
+#
+# 41 -> 42: codetracer.yml's `isonim-editor-smoke`, the job that runs
+# `scripts/isonim-editor-codetracer.sh --smoke` (codetracer-pm issues/2026-11-04-
+# shell-gate-coverage-red-on-two-new-scripts.md). A new job, provisioning Nix
+# through setup-db-backend-siblings, env-flavor nix, as `tui-tests` does.
+#
+# 42 -> 43: cache-push.yml's `push-to-attic`, the build-only job that pushes the
+# CI dev shell's closure on every push to dev/agents (replacing codetracer.yml's
+# never-run push-to-attic). It installs Nix through setup-nix before `nix`.
+# tui-tests and gpui-window-captures moved to tui-tests.yml and
+# gpui-window-captures.yml the same day; the count does not change for that.
+#
+# 43 -> 44: ct-build.yml's `ct-build`, which runs build-once and isonim-gpui's
+# windowed shim once per run for the TUI and GPUI shards. It provisions Nix
+# through setup-db-backend-siblings, env-flavor nix, as those jobs do.
+#
+# 44 -> 45: visual-replay-tools.yml's `visual-replay-tools`, which builds
+# ct-native-replay, ct_gfx_player and ct-mcr once per run for GPUI shard 1 and
+# the TUI player shard. It provisions Nix the same way as ct-build.
+#
+# 45 -> 48: zgui.yml's `linux` and `macos` (67d4140e2a2, the zgui front-end's
+# lane) and plugin-transport-darwin.yml's `plugin-transport-darwin`
+# (d959a95c0a5). Each installs Nix through ./.github/actions/setup-nix before
+# its first `nix`.
+#
+# 48 -> 49: screen-oracle.yml's `screen-oracle` (e2a37617f76), the PLAT-39
+# screen oracle moved out of viewmodel-tests into a job of its own.
+#
+# 49 -> 50: scenario-inventory.yml's `scenario-inventory`, the scenario
+# inventory and linter on pushes to dev/stable and pull requests. It
+# installs Nix through ./.github/actions/setup-nix before its `nix shell` for
+# Nim and Node.
+#
+# 50 -> 52: plugin-host-wasm.yml's `linux` and `darwin` (d11479e6b85), which
+# build ct-plugin-host and run the WASM plugin packages under it. Each
+# installs Nix through ./.github/actions/setup-nix before its first `nix`.
+#
+# 52 -> 53: codetracer.yml's `viewmodel-tests-wasm`, the second half of
+# `viewmodel-tests` split off so each fits its time limit. It installs Nix
+# with the same step as the job it came from.
+#
+# 53 -> 54: darwin-lock-resolve.yml's `resolve` (eafa5b227), which re-solves
+# the Apple Silicon lock on a macOS runner. It installs Nix through
+# ./.github/actions/setup-nix before its first `nix`.
+#
+# 54 -> 55: codetracer.yml's `viewmodel-tests-wasm-parity`, PLAT-17's parity
+# gate split off `viewmodel-tests-wasm`, which it ran out of time in. It
+# installs Nix with the same step as the job it came from.
+#
+# 55 -> 56: gpui-window-captures.yml's `ctf-p1b-gpui-layout`, which judges
+# the GPUI shards' shares of CTF-P1b's story captures together (codetracer-
+# specs issues/2026-11-24-gpui-window-captures-shard-1-runs-out-of-its-150-
+# minute-bound-in-the-ctf-p1b-step.md). It provisions Nix through
+# setup-db-backend-siblings, env-flavor nix, as screen-oracle does.
+#
+# 56 -> 57: wasm-panes.yml's `wasm-panes`, which builds the renderer's
+# WebAssembly panes on Linux on every `agents` and `dev` push and on pull
+# requests. It installs Nix through ./.github/actions/setup-nix.
+#
+# 57 -> 58: zgui.yml's `story-parity` (74cdfab01cf), the story-parity harness
+# moved out of the zgui lane so it fits a budget of its own. It runs the
+# harness in this repository's dev shell and installs Nix through
+# ./.github/actions/setup-nix first.
+#
+# 58 -> 59: php-recorder-downstream.yml's `php-recorder-downstream`, the
+# reusable workflow codetracer-php-recorder calls to run CodeTracer's PHP
+# consumers against a recorder change. It installs Nix through
+# metacraft-github-actions/setup-dev-env (env-flavor nix) before its first
+# `nix`, as launcher-recorder-e2e does.
+#
+# 59 -> 60: image-diff-downstream.yml's `image-diff-downstream`, the reusable
+# workflow codetracer-image-diff calls to run CodeTracer's consumers of the
+# FLIP library against a library change. It installs Nix through
+# metacraft-github-actions/setup-dev-env (env-flavor nix) before its first
+# `nix`, as php-recorder-downstream does.
+#
+# 60 -> 61: tui-build.yml's `tui-build`, which builds the terminal front-end
+# and runs the plugin host's vm-unit suites on every `agents` and `dev` push
+# and on pull requests. It installs Nix through ./.github/actions/setup-nix,
+# as wasm-panes does.
+#
+# 61 -> 62: scenario-lanes.yml's `scenario-lanes`, the scenario lanes in a job
+# of their own (42fc5a9450a). It landed beside 60 -> 61 without its own bump,
+# so the scanner had found 62 against 61 since.
+#
+# 62 -> 61: codetracer.yml's `windows-installer-publish` now only signs and
+# uploads the installer the build job handed over, on a GitHub-hosted runner
+# with the runner's own gpg and aws, and runs no nix.
+#
+# 61 -> 58: `appimage-lib-check`, `dmg-lib-check` and `appimage-cross-distro`
+# take the build job's workflow artifact instead of fetching with
+# `nix shell nixpkgs#awscli2`, and run no nix any more.
+#
+# 58 -> 57: the visual-replay-tools job is gone; the shards that use those
+# tools build them.
+readonly EXPECTED_NIX_JOBS=57
 
 if [ "${#nix_jobs[@]}" -eq "$EXPECTED_NIX_JOBS" ]; then
 	ok "the scanner still classifies the nix-using jobs (${#nix_jobs[@]})"
@@ -288,8 +383,68 @@ else
 		"${unprovisioned[@]}"
 fi
 
+# Both ways to install Nix take one version: the one of the setup-dev-env that
+# .github/actions/setup-db-backend-siblings runs. .github/actions/setup-nix
+# gets it from a file that names the same commit, handed over in its first step.
+nix_pin=.github/actions/setup-nix/nix-pin.lock.json
+direct="$(sed -n 's/^ *uses: metacraft-labs\/metacraft-github-actions\/setup-dev-env@\([0-9a-f]\{40\}\)$/\1/p' .github/actions/setup-db-backend-siblings/action.yml)"
+expected_pin="$(
+	cat <<EOF
+{
+  "nodes": {
+    "metacraft-github-actions": {
+      "locked": {
+        "owner": "metacraft-labs",
+        "repo": "metacraft-github-actions",
+        "rev": "$direct",
+        "type": "github"
+      }
+    },
+    "root": {
+      "inputs": {
+        "metacraft-github-actions": "metacraft-github-actions"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}
+EOF
+)"
+first_step="$(sed -n '/^  steps:$/,/^    - uses: /p' .github/actions/setup-nix/action.yml | sed -e '1d' -e '/^ *#/d' -e '/^$/d')"
+# shellcheck disable=SC2016
+expected_step='    - name: Name the Nix version to install
+      shell: bash
+      run: echo "SETUP_NIX_FLAKE_LOCK=$GITHUB_ACTION_PATH/nix-pin.lock.json" >>"$GITHUB_ENV"
+    - uses: metacraft-labs/devops-modules/.github/setup-nix@dev'
+if [ "${#direct}" -eq 40 ] && [ "$(cat "$nix_pin")" = "$expected_pin" ] && [ "$first_step" = "$expected_step" ]; then
+	ok "both ways to install Nix take the version of one commit"
+else
+	fail "both ways to install Nix take the version of one commit" \
+		"setup-db-backend-siblings runs setup-dev-env at '${direct:-no full commit}'." \
+		"$nix_pin must name that commit and nothing else, and the first step of" \
+		".github/actions/setup-nix must hand the file over before devops-modules' action."
+fi
+
+# Every other job that runs setup-dev-env runs that commit too. The rest is
+# listed: three Windows jobs, which install no Nix, and two jobs that follow
+# another commit.
+others="$(grep -rnoE '^ *(- )?uses: metacraft-labs/metacraft-github-actions/setup-dev-env@[^ ]+' .github --include='*.yml' |
+	sed -E 's/:[0-9]+: *(- )?uses: .*@/ /' | grep -v " $direct\$" | LC_ALL=C sort)"
+expected_others='.github/workflows/codetracer.yml 54d0470e71c6e0c63e0c15adb454633fff5d53aa
+.github/workflows/deploy-web-codetracer.yml dev
+.github/workflows/php-recorder-downstream.yml 24155c68b2084a6fc60767c203e3d1d8505198ca
+.github/workflows/windows-headless-test.yml 54d0470e71c6e0c63e0c15adb454633fff5d53aa
+.github/workflows/windows-rust-components.yml 54d0470e71c6e0c63e0c15adb454633fff5d53aa'
+if [ "$others" = "$expected_others" ]; then
+	ok "the jobs run one setup-dev-env, except the listed ones"
+else
+	fail "the jobs run one setup-dev-env, except the listed ones" \
+		"These don't run $direct:" "$others" "Listed are:" "$expected_others"
+fi
+
 echo
-readonly EXPECTED_ASSERTIONS=2
+readonly EXPECTED_ASSERTIONS=4
 if [ "$assertions" -ne "$EXPECTED_ASSERTIONS" ]; then
 	printf 'FAIL: ran %d assertions, expected %d\n' "$assertions" "$EXPECTED_ASSERTIONS"
 	failures=$((failures + 1))

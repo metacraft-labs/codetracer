@@ -64,6 +64,17 @@ import views/isonim_pixel_history_view
 import views/isonim_shader_debug_view
 import views/isonim_toggle_view
 import views/isonim_video_player_view
+import input/pane_presses
+
+proc pressReaderOf(node: MockNode): AttributeReader =
+  ## What a DOM front-end's reader does (`input/dom_pane_presses.readerOf`):
+  ## the attribute on the node pressed or its nearest ancestor carrying it.
+  result = proc(name: string): string =
+    var n = node
+    while not n.isNil:
+      if name in n.attributes: return n.attributes[name]
+      n = n.parent
+    ""
 
 # ---------------------------------------------------------------------------
 # Lookup helpers
@@ -279,7 +290,7 @@ suite "IsoNim Event Log Filter Dropdown — structure":
     let panel = renderFilterDropdownPanel[MockRenderer, MockNode](r, @[
       FilterTabRecord(label: "Trace events", isSelected: false),
       FilterTabRecord(label: "Recorded events", isSelected: true)], @[])
-    let tabs = panel.findByClass("toggle-buttons")
+    let tabs = panel.findByClass("ct-filter-tabs")
     check tabs.children[0].textContent == "Trace events"
     check tabs.children[0].attributes["data-selected"] == ""
     check tabs.children[1].textContent == "Recorded events"
@@ -329,7 +340,7 @@ suite "IsoNim Event Log Filter Dropdown — events":
       FilterTabRecord(label: "Recorded events")], @[],
       cb = FilterDropdownCallbacks(
         onTabClick: proc(i: int) = clicked = i))
-    panel.findByClass("toggle-buttons").children[1].fireEvent("click")
+    panel.findByClass("ct-filter-tabs").children[1].fireEvent("click")
     check clicked == 1
 
   test "toggling a tag reports the row index":
@@ -377,7 +388,7 @@ suite "IsoNim Event Log Filter Dropdown — events":
     let panel = renderFilterDropdownPanel[MockRenderer, MockNode](r, @[
       FilterTabRecord(label: "Trace events")], @[
       tagRow("A", "checked", [("a0", "checked")])])
-    panel.findByClass("toggle-buttons").children[0].fireEvent("click")
+    panel.findByClass("ct-filter-tabs").children[0].fireEvent("click")
     panel.findByClass("ct-toggle").fireEvent("click")
     let row = panel.findByClass("dropdown-list-row")
     row.findByClass("ct-checkmark-input").fireEvent("change")
@@ -511,7 +522,8 @@ suite "IsoNim Frame Viewer — structure":
       check panel.countByClass("frame-viewer-draw-call") == 2
       check panel.countByClass("selected") == 1
       let list = panel.findByClass("frame-viewer-draw-calls")
-      check allText(list).contains("#1 ship GEID 11")
+      check allText(list).contains("ship")
+      check allText(list).contains("#1 · GEID 11")
       check allText(list).contains("pbr")
       dispose()
 
@@ -688,7 +700,10 @@ suite "IsoNim Pixel History — events":
       vm.entries.val = @[
         historyEntry(0, 1'u64, true), historyEntry(1, 2'u64, true)]
       let panel = renderPixelHistoryPanel[MockRenderer, MockNode](MockRenderer(), vm)
-      panel.findByClass("pixel-history-list").children[1].fireEvent("click")
+      # The press is the pointer row `pixel-history.activate`, performed by
+      # `pane_presses` on the entry's own identity.
+      check pressPixelHistory(vm, "pixel-history.activate", pressReaderOf(
+        panel.findByClass("pixel-history-list").children[1]))
       check vm.selectedEntry.val == some(1)
       dispose()
 
@@ -907,14 +922,28 @@ suite "IsoNim Video Player — structure":
       check LoupeGridPixels == LoupeGridSize * LoupePixelScale
       dispose()
 
-  test "the play button's glyph follows the play state":
+  test "the History / Live badge shows only while a live program is attached":
     createRoot proc(dispose: proc()) =
       let vm = makePlayer()
       var panel = renderVideoPlayerPanel[MockRenderer, MockNode](MockRenderer(), vm)
-      check panel.findByClass("video-player-play").allText == "▶"
+      check panel.findByClass("ct-vp-mode-badge").displayOf == "none"
+      vm.setLiveSessionAvailable(true, enterLive = true)
+      panel = renderVideoPlayerPanel[MockRenderer, MockNode](MockRenderer(), vm)
+      check panel.findByClass("ct-vp-mode-badge").displayOf == "inline-flex"
+      dispose()
+
+  test "the play button's icon follows the play state":
+    # The icon is a Design System mask (video_player.styl, D-73): play, or
+    # pause while `is-playing`.
+    createRoot proc(dispose: proc()) =
+      let vm = makePlayer()
+      var panel = renderVideoPlayerPanel[MockRenderer, MockNode](MockRenderer(), vm)
+      check panel.findByClass("video-player-play").attributes["class"] ==
+        "video-player-button video-player-play"
       vm.playState.val = Playing
       panel = renderVideoPlayerPanel[MockRenderer, MockNode](MockRenderer(), vm)
-      check panel.findByClass("video-player-play").allText == "⏸"
+      check panel.findByClass("video-player-play").attributes["class"] ==
+        "video-player-button video-player-play is-playing"
       dispose()
 
   test "the rate badge shows Paused, then a direction arrow and a multiplier":
@@ -969,6 +998,18 @@ suite "IsoNim Video Player — structure":
         "player exited (2)"
       check panel.findByClass("video-player-scrub-range")
         .attributes["disabled"] == "disabled"
+      dispose()
+
+  test "the scrub is enabled while the player has no error, and again once it clears":
+    createRoot proc(dispose: proc()) =
+      let vm = makePlayer()
+      let panel = renderVideoPlayerPanel[MockRenderer, MockNode](MockRenderer(), vm)
+      # `disabled` is boolean: present, even empty, it disables the slider
+      check "disabled" notin panel.findByClass("video-player-scrub-range").attributes
+      vm.frameVm.error.val = "player exited (2)"
+      check panel.findByClass("video-player-scrub-range").attributes["disabled"] == "disabled"
+      vm.frameVm.error.val = ""
+      check "disabled" notin panel.findByClass("video-player-scrub-range").attributes
       dispose()
 
   test "the buffering dot only shows while playing":

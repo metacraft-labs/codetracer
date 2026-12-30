@@ -31,6 +31,8 @@ type
     lineDecorationsWidth*:   int
     renderLineHighlight*:    cstring
     glyphMargin*:            bool
+    selectOnLineNumbers*:    bool
+    wordSeparators*:         cstring
     folding*:                bool
     showFoldingControls*:    cstring
     scrollBeyondLastColumn*: int
@@ -178,8 +180,21 @@ type
 
   MonacoLineStyle* = object
     line*: int
+    startColumn*: int
+      ## Optional 1-based inclusive start column for exact-span inline
+      ## decorations (e.g. per-condition Flow highlights). When `<= 0`,
+      ## `toDeltaDecorations` spans from the line's first non-whitespace col.
+    endColumn*: int
+      ## Optional 1-based exclusive end column paired with `startColumn`.
     class*: cstring
     inlineClass*: cstring
+    marginClass*: cstring
+      ## Optional class for the line's strip in the gutter (Monaco's
+      ## `marginClassName`), so a whole-line tint can run on across the
+      ## gutter. Nil for none.
+    lineNumberClass*: cstring
+      ## Optional class for the line's number (Monaco's `lineNumberClassName`).
+      ## Nil for none.
     afterContent*: cstring
       ## Text to inject after the line's own text, as a real inline span inside
       ## the line's DOM (Monaco's `IModelDecorationOptions.after`).  Nil for the

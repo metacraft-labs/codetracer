@@ -43,6 +43,7 @@ when defined(js):
   import isonim/web/dom_api as isonim_dom
 
 import ../viewmodels/vcs_vm
+import ./agent_harbor_dropdown_view
 
 export signals, computation, components
 
@@ -99,6 +100,10 @@ type
     onSetTraceContext*: proc(id: int)
     onRefresh*: proc()
     onOpenFileDiff*: proc(target: string)
+    ## Discard working-tree edits for a single tracked path (`git restore --`).
+    onDiscardFile*: proc(path: string)
+    ## Discard working-tree edits for all tracked working-tree paths.
+    onDiscardAll*: proc()
 
 # ---------------------------------------------------------------------------
 # CSS class helpers
@@ -110,6 +115,8 @@ proc statusClass*(status: string): string =
   of "A", "added": "vcs-status-added"
   of "D", "deleted": "vcs-status-deleted"
   of "M", "modified": "vcs-status-modified"
+  of "R", "renamed": "vcs-status-renamed"
+  of "C", "copied": "vcs-status-copied"
   else: "vcs-status-other"
 
 proc statusLabel*(status: string): string = vcsStatusLabel(status)
@@ -149,6 +156,10 @@ proc abbreviateRelTime*(t: string): string =
   if sp < 0:
     return s   # "yesterday", "today", etc. — return as-is
   let numStr = s[0 ..< sp]
+  if numStr.len == 0 or not numStr.allCharsInSet({'0'..'9'}):
+    # No count in front: git's "in the future" (a commit dated after the
+    # clock) — shown as git wrote it, not glued into "inthe future".
+    return s
   let unit   = s[sp + 1 .. ^1]
   let abbr =
     if unit.startsWith("second"):   "s"
@@ -184,7 +195,7 @@ proc invokeSelectCommit(vm: VCSVM; callbacks: VCSCallbacks; index: int) =
   else:
     vm.selectedCommitIndices.val = @[index]
 
-proc invokeToggleCommitExpand(vm: VCSVM; callbacks: VCSCallbacks;
+proc invokeToggleCommitExpand*(vm: VCSVM; callbacks: VCSCallbacks;
                                index: int; ctrl: bool; shift: bool) =
   ## Toggle accordion for the given commit index.
   ## Falls back to simple exclusive-select logic when no callback is registered
@@ -238,17 +249,27 @@ proc invokeRefresh(callbacks: VCSCallbacks) =
   if callbacks.onRefresh != nil:
     callbacks.onRefresh()
 
-proc invokeOpenFileDiff(callbacks: VCSCallbacks; target: string) =
+proc invokeOpenFileDiff*(callbacks: VCSCallbacks; target: string) =
   if callbacks.onOpenFileDiff != nil:
     callbacks.onOpenFileDiff(target)
+
+proc invokeDiscardFile*(callbacks: VCSCallbacks; path: string) =
+  if callbacks.onDiscardFile != nil and path.len > 0:
+    callbacks.onDiscardFile(path)
+
+proc invokeDiscardAll*(callbacks: VCSCallbacks) =
+  if callbacks.onDiscardAll != nil:
+    callbacks.onDiscardAll()
 
 # ---------------------------------------------------------------------------
 # IntersectionObserver sentinel (JS only)
 # ---------------------------------------------------------------------------
 
 when defined(js):
-  proc preventDefault(ev: isonim_dom.Event) {.importcpp: "#.preventDefault()".}
-  proc stopPropagation(ev: isonim_dom.Event) {.importcpp: "#.stopPropagation()".}
+  when not declared(isonim_dom.preventDefault):
+    proc preventDefault(ev: isonim_dom.Event) {.importcpp: "#.preventDefault()".}
+  when not declared(isonim_dom.stopPropagation):
+    proc stopPropagation(ev: isonim_dom.Event) {.importcpp: "#.stopPropagation()".}
   proc shiftKey(ev: isonim_dom.Event): bool {.importjs: "!!#.shiftKey".}
   proc ctrlOrMetaKey(ev: isonim_dom.Event): bool {.importjs: "(function(ev) { return !!(ev.ctrlKey || ev.metaKey); })(#)".}
 
@@ -291,30 +312,14 @@ proc setInnerHtml[R, N](r: R; node: N; html: string) =
     when N is isonim_dom.Element:
       setInnerHtmlJS(node, cstring(html))
 
-proc attachDiffClick[R, N](r: R; btn: N; callbacks: VCSCallbacks;
-                           target: string) =
-  ## Open `target`'s diff on a click on `btn`. In a browser the click does not
-  ## also reach the row underneath, which would select it.
-  # Bound where instantiated: on JS this module also sees WebRenderer's.
-  mixin addEventListener
-  let t = target
-  template plainClick() =
-    r.addEventListener(btn, "click", proc() = callbacks.invokeOpenFileDiff(t))
-  when defined(js):
-    when N is isonim_dom.Element:
-      isonim_dom.addEventListener(isonim_dom.Node(btn), cstring"click",
-        proc(ev: isonim_dom.Event) =
-          callbacks.invokeOpenFileDiff(t)
-          ev.stopPropagation()
-          ev.preventDefault())
-    else:
-      plainClick()
-  else:
-    plainClick()
-
 proc attachFileDiffClick[R, N](r: R; btn: N; callbacks: VCSCallbacks;
                                target: string) =
-  r.attachDiffClick(btn, callbacks, target)
+  ## Marks `btn` as the element whose press opens `target`'s diff: the pointer
+  ## row `vcs.open-file-diff`, performed by the front-end on the element's
+  ## `data-ct-vcs-file-diff` (on the desktop `ui/vcs.nim`'s procedure, which
+  ## also keeps the press from reaching the row underneath).
+  mixin setAttribute
+  r.setAttribute(btn, "data-ct-vcs-file-diff", target)
 
 proc renderBranchOption[R](r: R; vm: VCSVM; callbacks: VCSCallbacks;
                            branch: string): auto =
@@ -366,24 +371,13 @@ proc attachCommitClick[R, N](r: R; header: N; vm: VCSVM;
 
 proc attachCommitToggle[R, N](r: R; toggle: N; vm: VCSVM;
                               callbacks: VCSCallbacks; index: int) =
-  ## The commit's expand control: expand or collapse it in the tree, and
-  ## nothing else — the click does not reach the header, which would open the
-  ## commit's diff.
-  # Bound where instantiated: on JS this module also sees WebRenderer's.
-  mixin addEventListener
-  template plainClick() =
-    r.addEventListener(toggle, "click", proc() =
-      vm.invokeToggleCommitExpand(callbacks, index, true, false))
-  when defined(js):
-    when N is isonim_dom.Element:
-      isonim_dom.addEventListener(isonim_dom.Node(toggle), cstring"click",
-        proc(ev: isonim_dom.Event) =
-          ev.stopPropagation()
-          vm.invokeToggleCommitExpand(callbacks, index, true, false))
-    else:
-      plainClick()
-  else:
-    plainClick()
+  ## Marks the commit's expand control: the pointer row `vcs.toggle-commit`,
+  ## performed by the front-end on its `data-ct-vcs-commit-toggle` (on the
+  ## desktop `ui/vcs.nim`'s procedure: it expands or collapses the commit in
+  ## the tree, and the press does not reach the header, which would open the
+  ## commit's diff).
+  mixin setAttribute
+  r.setAttribute(toggle, "data-ct-vcs-commit-toggle", $index)
 
 # ---------------------------------------------------------------------------
 # Commit-detail tooltip
@@ -402,9 +396,6 @@ when defined(js):
       if (!tip) return;
       if (window.__vcsTooltipTimer) { clearTimeout(window.__vcsTooltipTimer); window.__vcsTooltipTimer = null; }
       if (window.__vcsTooltipHideTimer) { clearTimeout(window.__vcsTooltipHideTimer); window.__vcsTooltipHideTimer = null; }
-      var rect = el.getBoundingClientRect();
-      tip.style.top  = rect.top + 'px';
-      tip.style.left = (rect.right + 8) + 'px';
       var dot = tip.querySelector('.vcs-tip-dot');
       if (dot) {
         var parts = a.trim().split(/\s+/);
@@ -420,6 +411,25 @@ when defined(js):
       if (cm) cm.textContent = fh;
       var au = tip.querySelector('.vcs-tip-author');
       if (au) au.textContent = a;
+      // Beside the row when the window has room there (the side panel in the
+      // app), otherwise under it, or over it near the bottom, always inside
+      // the window: a row as wide as the window put it off-screen (D-63).
+      var EDGE = 8, GAP = 4;
+      var rect = el.getBoundingClientRect();
+      tip.style.left = '0px';
+      tip.style.top = '0px';
+      var w = tip.offsetWidth, ht = tip.offsetHeight;
+      var left, top;
+      if (rect.right + 8 + w <= innerWidth - EDGE) {
+        left = rect.right + 8;
+        top = Math.min(rect.top, innerHeight - ht - EDGE);
+      } else {
+        left = Math.min(rect.left + 24, innerWidth - w - EDGE);
+        top = rect.bottom + GAP + ht <= innerHeight - EDGE || rect.top - GAP - ht < EDGE
+          ? rect.bottom + GAP : rect.top - GAP - ht;
+      }
+      tip.style.left = Math.max(EDGE, left) + 'px';
+      tip.style.top = Math.max(EDGE, top) + 'px';
       window.__vcsTooltipTimer = setTimeout(function() {
         tip.style.opacity = '1';
         tip.style.visibility = 'visible';
@@ -512,8 +522,8 @@ proc attachCommitTooltip[R, N](r: R; header: N;
 # Branch picker
 # ---------------------------------------------------------------------------
 
-const chevronDownSvg = """<svg width="9" height="5" viewBox="0 0 9 5" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0.353516 0.353577L4.35352 4.35358L8.35352 0.353576" stroke="#DDDDDD" stroke-linejoin="round"/></svg>"""
-const chevronUpSvg  = """<svg width="9" height="5" viewBox="0 0 9 5" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M8.35352 4.35358L4.35352 0.353577L0.353516 4.35358" stroke="#DDDDDD" stroke-linejoin="round"/></svg>"""
+const chevronDownSvg = """<svg width="9" height="5" viewBox="0 0 9 5" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0.353516 0.353577L4.35352 4.35358L8.35352 0.353576" stroke="currentColor" stroke-linejoin="round"/></svg>"""
+const chevronUpSvg  = """<svg width="9" height="5" viewBox="0 0 9 5" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M8.35352 4.35358L4.35352 0.353577L0.353516 4.35358" stroke="currentColor" stroke-linejoin="round"/></svg>"""
 
 proc renderBranchPicker[R](r: R; vm: VCSVM; callbacks: VCSCallbacks): auto =
   var chevronHost: typeof(r.createElement("span"))
@@ -543,42 +553,15 @@ proc parseControlInt(value: string; fallback: int): int =
   except ValueError:
     fallback
 
-when defined(js):
-  proc selectValue(node: isonim_dom.Node): cstring {.importjs: "(#.value || '')".}
-
-proc readSelectedInt[R, N](r: R; node: N; fallback: int): int =
-  ## The integer value of the `<select>` `node`, or `fallback`.
-  # Bound where instantiated: on JS this module also sees WebRenderer's.
-  mixin inputValue
-  when defined(js):
-    when N is isonim_dom.Element:
-      parseControlInt($isonim_dom.Node(node).selectValue(), fallback)
-    else:
-      parseControlInt(r.inputValue(node), fallback)
-  else:
-    parseControlInt(r.inputValue(node), fallback)
-
-proc renderTraceContextOption[R](r: R; ctx: VCSTraceContextRow;
-                                 isSelected: bool): auto =
-  ## One entry of the trace-context dropdown.
-  ##
-  ## ``selected`` is applied imperatively rather than through the DSL because
-  ## an attribute is either present or absent: rendering ``selected=""`` for
-  ## the unselected options would mark every one of them selected in a real
-  ## browser.
-  let node = ui(r):
-    option(value = $ctx.id):
-      text ctx.label
-  if isSelected:
-    r.setAttribute(node, "selected", "selected")
-  node
-
 proc renderTraceContextSelector[R](r: R; vm: VCSVM;
                                    callbacks: VCSCallbacks): auto =
   ## The review's trace-context selector — DeepReview-GUI.md §2, "Trace
   ## context selector → The VCS panel header, populated only in DeepReview
   ## mode", and §6: "The selected trace context can be changed without leaving
   ## the review, from the selector in the VCS panel header".
+  ##
+  ## The design system's Dropdown (`agent_harbor_dropdown_view`), never a
+  ## native <select>, whose open list the OS draws in its own style (D-88).
   ##
   ## The ``deepreview-trace-selector`` / ``deepreview-trace-select`` classes
   ## carry the control's panel-agnostic appearance and the ``vcs-review-*``
@@ -589,18 +572,24 @@ proc renderTraceContextSelector[R](r: R; vm: VCSVM;
   ## The two-class split is kept because it is a real one: "what the dropdown
   ## looks like" and "how wide it may grow inside a narrow sidebar" are
   ## separate concerns.
-  var traceSelect: typeof(r.createElement("select"))
+  type N = typeof(r.createElement("div"))
   let selectedId = vm.selectedTraceContextId.val
-  let node = ui(r):
-    tdiv(class = "deepreview-trace-selector vcs-review-trace-selector"):
-      select(ref = traceSelect,
-             class = "deepreview-trace-select vcs-review-trace-select",
-             onchange = proc() =
-               vm.invokeSetTraceContext(
-                 callbacks, readSelectedInt(r, traceSelect, selectedId)))
+  var choices: seq[DropdownChoice]
+  var shown = ""
   for ctx in vm.traceContexts.val:
-    r.appendRenderedChild(
-      traceSelect, renderTraceContextOption(r, ctx, ctx.id == selectedId))
+    choices.add DropdownChoice(id: $ctx.id, label: ctx.label)
+    if ctx.id == selectedId:
+      shown = ctx.label
+  let pick = proc(id: string) =
+    vm.invokeSetTraceContext(callbacks, parseControlInt(id, selectedId))
+  var host: N
+  let node = ui(r):
+    tdiv(ref = host, class = "deepreview-trace-selector vcs-review-trace-selector"):
+      discard
+  r.appendRenderedChild(host, renderAgentHarborDropdown[R, N](
+    r, shown, choices, $selectedId, pick,
+    cls = "deepreview-trace-select vcs-review-trace-select",
+    title = "Trace context"))
   node
 
 proc renderHeader[R](r: R; vm: VCSVM; callbacks: VCSCallbacks): auto =
@@ -629,8 +618,8 @@ proc renderHeader[R](r: R; vm: VCSVM; callbacks: VCSCallbacks): auto =
 proc renderNoRepo[R](r: R; vm: VCSVM): auto =
   ui(r):
     tdiv(class = VCSNoRepoClass):
-      tdiv(class = "vcs-no-repo-icon"):
-        text vm.headerIcon.val
+      # Painted by CSS: extended-icon-set `type=folder-block`.
+      tdiv(class = "vcs-no-repo-icon"): discard
       tdiv(class = "vcs-no-repo-message"):
         text vm.errorMessage.val
 
@@ -641,13 +630,18 @@ proc renderNoRepo[R](r: R; vm: VCSVM): auto =
 proc renderGraphLanes[R](r: R; cells: seq[VCSGraphCell];
                           dotLane: int;
                           connectors: seq[VCSGraphConnector];
-                          isFirst: bool): auto =
+                          lineAbove, lineBelow: bool): auto =
   ## Render the branch-lane graph column for one commit row.
   ##
   ## Lane slots (``div.vcs-gc-slot``, 0.5em wide):
-  ##   • ``div.vcs-gc-line``          — full-height bar (gckLine and gckDot).
-  ##   • ``div.vcs-gc-line-bot``      — bottom-half bar only; used on the first
-  ##                                   (newest) commit so no line appears above it.
+  ##   • ``div.vcs-gc-line``          — full-height bar (gckLine, and a gckDot
+  ##                                   with a commit above and below it).
+  ##   • ``div.vcs-gc-line-bot``      — bottom-half bar only: nothing above the
+  ##                                   dot (the newest commit, a branch tip).
+  ##   • ``div.vcs-gc-line-top``      — top-half bar only: nothing below the dot
+  ##                                   (the last commit in the list, a root
+  ##                                   commit), so the line ends at the dot.
+  ##   • no bar                      — a lone commit: nothing above or below.
   ##   • ``div.vcs-gc-dot``           — filled circle centred on the row (gckDot).
   ##   • ``div.vcs-gc-dot-hollow``    — ring-only circle; used when the commit has
   ##                                   at least one connector (branch-out or merge-in).
@@ -660,22 +654,20 @@ proc renderGraphLanes[R](r: R; cells: seq[VCSGraphCell];
   ## but may silently mishandle ``case`` inside DSL blocks.
   # Lane slots are 0.5em wide (CSS: flex: 0 0 0.5em).
   # The vertical lane line inside each slot is positioned by CSS as:
-  #   left: calc(50% - 0.05em);  width: 0.1em
-  # So within a 0.5em slot:
-  #   line left edge  = 0.20em  (= 0.25em - 0.05em)
-  #   line right edge = 0.30em  (= 0.25em + 0.05em)
-  #
-  # For lane N (counting from 0), measured from the graph left edge:
-  #   line left edge  = N * 0.5em + 0.20em
-  #   line right edge = N * 0.5em + 0.30em
+  #   left: calc(50% - var(--vcs-gc-stroke) / 2);  width: var(--vcs-gc-stroke)
+  # (--vcs-gc-stroke is set on .vcs-commit-graph in vcs.styl: 1px.)
+  # So for lane N (counting from 0), measured from the graph left edge:
+  #   line left edge  = N * 0.5em + 0.25em - stroke / 2
+  #   line right edge = N * 0.5em + 0.25em + stroke / 2
   #
   # A connector spanning leftLane→rightLane must start at the left edge of
   # the leftmost line and end at the right edge of the rightmost line:
-  #   left  = calc(leftLane  * 0.5em + 0.2em)
-  #   width = calc(diffLanes * 0.5em + 0.1em)
+  #   left  = calc(leftLane  * 0.5em + 0.25em - stroke / 2)
+  #   width = calc(diffLanes * 0.5em + stroke)
   #
-  # The 0.1em width absorbs the connector border (box-sizing: border-box)
-  # so the border-right / border-left lands exactly on the target lane line.
+  # The extra stroke in the width absorbs the connector border (box-sizing:
+  # border-box) so the border-right / border-left lands exactly on the target
+  # lane line.
   # Commits with branch-outs or merge-ins get a hollow ring dot; regular
   # commits with no connectors get the solid filled dot.
   let isHollowDot = connectors.len > 0
@@ -684,28 +676,22 @@ proc renderGraphLanes[R](r: R; cells: seq[VCSGraphCell];
       for cell in cells:
         let color = branchColors[cell.colorIdx mod branchColors.len]
         if cell.kind == gckDot:
-          if isHollowDot:
-            # Hollow ring: border carries the branch colour; background (centre)
-            # is left transparent so the dark panel background shows through.
-            # The inline style sets border-color; the CSS class sets border-width/bg.
-            if isFirst:
-              tdiv(class = "vcs-gc-slot"):
-                tdiv(class = "vcs-gc-line-bot",       style = "background:" & color): discard
-                tdiv(class = "vcs-gc-dot vcs-gc-dot-hollow", style = "border-color:" & color): discard
-            else:
-              tdiv(class = "vcs-gc-slot"):
-                tdiv(class = "vcs-gc-line",           style = "background:" & color): discard
-                tdiv(class = "vcs-gc-dot vcs-gc-dot-hollow", style = "border-color:" & color): discard
-          else:
-            # Solid filled dot for regular commits (no branch-outs or merge-ins).
-            if isFirst:
-              tdiv(class = "vcs-gc-slot"):
-                tdiv(class = "vcs-gc-line-bot", style = "background:" & color): discard
-                tdiv(class = "vcs-gc-dot",      style = "background:" & color): discard
-            else:
-              tdiv(class = "vcs-gc-slot"):
-                tdiv(class = "vcs-gc-line", style = "background:" & color): discard
-                tdiv(class = "vcs-gc-dot",  style = "background:" & color): discard
+          # Hollow ring (branch-out / merge-in): the border carries the branch
+          # colour and the centre stays transparent. Solid dot otherwise.
+          let dotClass = (if isHollowDot: "vcs-gc-dot vcs-gc-dot-hollow"
+                          else: "vcs-gc-dot")
+          let dotStyle = (if isHollowDot: "border-color:" & color
+                          else: "background:" & color)
+          tdiv(class = "vcs-gc-slot"):
+            # The line always ends at a dot: no stub above a dot with nothing
+            # before it, none below a dot with nothing after it.
+            if lineAbove and lineBelow:
+              tdiv(class = "vcs-gc-line",     style = "background:" & color): discard
+            elif lineBelow:
+              tdiv(class = "vcs-gc-line-bot", style = "background:" & color): discard
+            elif lineAbove:
+              tdiv(class = "vcs-gc-line-top", style = "background:" & color): discard
+            tdiv(class = dotClass, style = dotStyle): discard
         elif cell.kind == gckLine:
           tdiv(class = "vcs-gc-slot"):
             tdiv(class = "vcs-gc-line", style = "background:" & color): discard
@@ -716,8 +702,8 @@ proc renderGraphLanes[R](r: R; cells: seq[VCSGraphCell];
         let leftLane  = min(conn.fromLane, conn.toLane)
         let diffLanes = max(conn.fromLane, conn.toLane) - leftLane
         # em-based position/size — tracks the CSS 0.5em slot width at any font size.
-        let leftStr  = "calc(" & $leftLane & " * 0.5em + 0.2em)"
-        let widthStr = "calc(" & $diffLanes & " * 0.5em + 0.1em)"
+        let leftStr  = "calc(" & $leftLane & " * 0.5em + 0.25em - var(--vcs-gc-stroke) / 2)"
+        let widthStr = "calc(" & $diffLanes & " * 0.5em + var(--vcs-gc-stroke))"
         let geom = "left:" & leftStr & ";width:" & widthStr & ";border-color:" & color
         if conn.isTop:
           # Top-half connector: side lane at row top curves into dot lane at centre.
@@ -737,19 +723,24 @@ proc renderGraphLanes[R](r: R; cells: seq[VCSGraphCell];
             tdiv(class = "vcs-gc-conn-l", style = geom): discard
 
 proc computeContinuationCells(cells: seq[VCSGraphCell];
-                               connectors: seq[VCSGraphConnector]): seq[VCSGraphCell] =
+                               connectors: seq[VCSGraphConnector];
+                               dotLineBelow: bool): seq[VCSGraphCell] =
   ## Derive the lane cells that continue below this commit row.
   ## Used to render lane lines through the accordion expanded area so the
   ## graph looks continuous when a commit is expanded.
   ##
   ## Rules per slot:
   ##   gckDot / gckLine → gckLine   (lane continues past this commit)
+  ##   gckDot with no line below (last commit, root) → gckEmpty: the line
+  ##     ended at the dot, so none runs past it through the open commit
   ##   gckEmpty + branch-out connector → gckLine (new branch just opened)
   ##   gckEmpty otherwise → gckEmpty (converging lane ended, or unused slot)
   result = newSeq[VCSGraphCell](cells.len)
   for i, cell in cells:
-    if cell.kind == gckDot or cell.kind == gckLine:
+    if cell.kind == gckLine or (cell.kind == gckDot and dotLineBelow):
       result[i] = VCSGraphCell(kind: gckLine, colorIdx: cell.colorIdx)
+    elif cell.kind == gckDot:
+      discard  # stays gckEmpty: the dot's line ended at the dot
     else:
       for conn in connectors:
         if not conn.isTop and conn.toLane == i:
@@ -811,9 +802,8 @@ proc renderAccordionFileRow[R](r: R; callbacks: VCSCallbacks;
       if file.deletions > 0:
         span(class = "vcs-accordion-file-dels"):
           text "-" & $file.deletions
-      span(ref = diffBtn, class = "vcs-file-diff-btn"):
-        tdiv(class = "custom-tooltip"):
-          text "View Diff"
+      span(ref = diffBtn, class = "vcs-file-diff-btn", title = "View diff"):
+        discard
   r.appendRenderedChild(rowNode, content)
   r.attachFileDiffClick(diffBtn, callbacks, rowTarget)
 
@@ -850,9 +840,13 @@ proc renderCommitRow[R](r: R; vm: VCSVM; callbacks: VCSCallbacks;
   r.attachCommitClick(headerNode, vm, callbacks, index, commitTarget)
 
   # Graph lanes column — must be appended outside the ui block (see note above).
+  # The dot's line runs up only when a commit above leads into it, and down
+  # only when a commit below follows on it — so it always ends at a dot.
+  let lineAbove = index > 0 and not commit.dotStartsLane
+  let lineBelow = index < vm.commits.val.len - 1 and not commit.dotEndsLane
   r.appendRenderedChild(headerNode,
     renderGraphLanes(r, commit.graphCells, commit.dotLane,
-                     commit.connectors, index == 0))
+                     commit.connectors, lineAbove, lineBelow))
 
   # The expand control, the commit message and the relative timestamp. The
   # header itself opens the commit's diff (`attachCommitClick`), so there is
@@ -864,8 +858,10 @@ proc renderCommitRow[R](r: R; vm: VCSVM; callbacks: VCSCallbacks;
            class = (if isSelected: "vcs-commit-toggle vcs-commit-toggle-open"
                     else: "vcs-commit-toggle"),
            title = (if isSelected: "Collapse" else: "Expand"),
-           `aria-expanded` = (if isSelected: "true" else: "false")):
-        text (if isSelected: "▾" else: "▸")
+           `aria-expanded` = (if isSelected: "true" else: "false"))
+        # No text: the stylesheet paints the Design System chevron (D-57,
+        # vcs.styl `.vcs-commit-toggle`), right while folded, down while open.
+        # It was a typed "▸" / "▾" triangle.
       span(class = "vcs-commit-msg"):
         text commit.message
       span(class = "vcs-commit-time-col"):
@@ -882,7 +878,8 @@ proc renderCommitRow[R](r: R; vm: VCSVM; callbacks: VCSCallbacks;
   # Files are looked up from commitFilesMap keyed by index so multiple commits
   # can be expanded simultaneously without overwriting each other's file list.
   if isSelected:
-    let continuationCells = computeContinuationCells(commit.graphCells, commit.connectors)
+    let continuationCells = computeContinuationCells(commit.graphCells,
+                                                     commit.connectors, lineBelow)
 
     # Find this commit's file list in the map.
     var commitFiles: seq[VCSFileRow] = @[]
@@ -978,11 +975,15 @@ proc renderCommitGraph[R](r: R; vm: VCSVM; callbacks: VCSCallbacks): auto =
 # Changed-files panel (DeepReview mode and unified-diff view)
 # ---------------------------------------------------------------------------
 
-proc renderChangedFileRow[R](r: R; callbacks: VCSCallbacks;
-                             index: int; file: VCSFileRow): auto =
+proc renderChangedFileRow*[R](r: R; callbacks: VCSCallbacks;
+                              index: int; file: VCSFileRow): auto =
   ## Render a single changed-file row.  Extracted into its own proc so the
   ## ``onclick`` closure captures the per-row ``index``/``path`` through
   ## proc parameters — a guaranteed-fresh binding per call.
+  ##
+  ## Exported because the Agent Harbor Changes panel draws its Code tab's
+  ## files with this row (``isonim_agent_harbor_changes_view.nim``, through
+  ## ``agent_harbor_changes_code.nim``), so both panels show one row.
   let rowIndex = index
   let rowPath = file.path
   let rowStatus = file.status
@@ -1007,18 +1008,21 @@ proc renderChangedFileRow[R](r: R; callbacks: VCSCallbacks;
       if file.coverageText.len > 0:
         span(class = "vcs-file-coverage"):
           text file.coverageText
-      span(ref = diffBtn, class = "vcs-file-diff-btn"):
-        tdiv(class = "custom-tooltip"):
-          text "View Diff"
+      span(ref = diffBtn, class = "vcs-file-diff-btn", title = "View diff"):
+        discard
   r.attachFileDiffClick(diffBtn, callbacks, rowTarget)
   row
 
 proc renderWorkingTreeRow[R](r: R; callbacks: VCSCallbacks;
                              file: VCSFileRow): auto =
-  ## One working-tree file: its state letter and its repository path. A click
-  ## opens the file's working-tree diff (`file:<path>`), the target the
-  ## changed-file rows already use.
-  let rowTarget = "file:" & file.path
+  ## One working-tree file: its state letter, its repository path, and (for
+  ## tracked files) a Discard button that reverts working-tree edits via
+  ## `vcs.discardChanges`. Clicking the row itself opens the file's
+  ## working-tree diff (`file:<path>`), the target changed-file rows already
+  ## use.
+  let rowPath = file.path
+  let rowTarget = "file:" & rowPath
+  let canDiscard = isDiscardableWorkingFile(file.status)
   var row: typeof(r.createElement("div"))
   let node = ui(r):
     tdiv(ref = row, class = "vcs-file-item vcs-working-file"):
@@ -1026,7 +1030,16 @@ proc renderWorkingTreeRow[R](r: R; callbacks: VCSCallbacks;
                    statusClass(file.status)):
         text statusLabel(file.status)
       span(class = "vcs-file-name vcs-working-path"):
-        text file.path
+        text rowPath
+      if canDiscard:
+        button(class = "vcs-working-discard-btn",
+               `type` = "button",
+               title = "Discard Changes",
+               `aria-label` = "Discard Changes",
+               `data-ct-vcs-discard-path` = rowPath,
+               onclick = proc() =
+                 callbacks.invokeDiscardFile(rowPath)):
+          discard
   r.attachFileDiffClick(row, callbacks, rowTarget)
   node
 
@@ -1036,12 +1049,23 @@ proc renderWorkingTree[R](r: R; vm: VCSVM; callbacks: VCSCallbacks): auto =
   ## every changed file with its state, above the commit history.
   var list: typeof(r.createElement("div"))
   let files = vm.workingTreeFiles.val
+  let hasDiscardable = vm.discardableWorkingTreePaths().len > 0
   let panel = ui(r):
     tdiv(class = "vcs-working-tree"):
-      tdiv(class = "vcs-section-header"):
-        text VCSWorkingTreeTitle
-        span(class = "vcs-working-count"):
-          text " (" & $files.len & ")"
+      tdiv(class = "vcs-section-header vcs-working-header"):
+        span(class = "vcs-working-title"):
+          text VCSWorkingTreeTitle
+          span(class = "vcs-working-count"):
+            text " (" & $files.len & ")"
+        if hasDiscardable:
+          button(class = "vcs-working-discard-all-btn",
+                 `type` = "button",
+                 title = "Discard All Changes",
+                 `aria-label` = "Discard All Changes",
+                 `data-ct-vcs-discard-all` = "1",
+                 onclick = proc() =
+                   callbacks.invokeDiscardAll()):
+            discard
       tdiv(ref = list, class = "vcs-file-list vcs-working-list")
   if files.len == 0:
     let empty = ui(r):
@@ -1122,6 +1146,13 @@ when defined(js):
   ## Also dispatches a synthetic mousemove at the last known cursor position so
   ## the browser re-evaluates hover state without requiring the user to move the
   ## mouse — important after load-more triggers a full DOM rebuild.
+  ##
+  ## A synthetic event does not move CSS `:hover`, and the browser does not
+  ## give it to a row that replaced the one under a resting pointer until the
+  ## pointer moves: the file row under it lost its View Diff button at every
+  ## refresh (every 5 s, or when a commit's files arrived). The row under the
+  ## pointer is marked `vcs-pointer-rests` (styled as `:hover`) until the
+  ## pointer leaves it.
   proc restoreCommitListScroll(body: isonim_dom.Element)
     {.importjs: """(function(body) {
       var list = body.querySelector('.vcs-commit-list');
@@ -1129,6 +1160,13 @@ when defined(js):
       if (body._vcsLastMouseX != null) {
         var el = document.elementFromPoint(body._vcsLastMouseX, body._vcsLastMouseY);
         if (el) {
+          var row = el.closest && el.closest('.vcs-accordion-file, .vcs-file-item');
+          if (row && body.contains(row)) {
+            row.classList.add('vcs-pointer-rests');
+            row.addEventListener('mouseleave', function() {
+              row.classList.remove('vcs-pointer-rests');
+            }, { once: true });
+          }
           el.dispatchEvent(new MouseEvent('mousemove', {
             bubbles: true, cancelable: true,
             clientX: body._vcsLastMouseX, clientY: body._vcsLastMouseY

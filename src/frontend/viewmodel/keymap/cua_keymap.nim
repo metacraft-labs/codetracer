@@ -49,10 +49,10 @@ const
     BaseRow(chords: "Down", operation: "editor.move-line-down", whenText: "editorTextFocus"),
     BaseRow(chords: "Shift+Up", operation: "editor.extend-line-up", whenText: "editorTextFocus"),
     BaseRow(chords: "Shift+Down", operation: "editor.extend-line-down", whenText: "editorTextFocus"),
-    BaseRow(chords: "Ctrl+Left", operation: "editor.move-group-left", whenText: "editorTextFocus"),
-    BaseRow(chords: "Ctrl+Right", operation: "editor.move-group-right", whenText: "editorTextFocus"),
-    BaseRow(chords: "Ctrl+Shift+Left", operation: "editor.extend-group-left", whenText: "editorTextFocus"),
-    BaseRow(chords: "Ctrl+Shift+Right", operation: "editor.extend-group-right", whenText: "editorTextFocus"),
+    BaseRow(chords: "Ctrl+Left", operation: "editor.move-word-start-left", whenText: "editorTextFocus"),
+    BaseRow(chords: "Ctrl+Right", operation: "editor.move-word-end-right", whenText: "editorTextFocus"),
+    BaseRow(chords: "Ctrl+Shift+Left", operation: "editor.extend-word-start-left", whenText: "editorTextFocus"),
+    BaseRow(chords: "Ctrl+Shift+Right", operation: "editor.extend-word-end-right", whenText: "editorTextFocus"),
     BaseRow(chords: "Home", operation: "editor.move-line-start-smart", whenText: "editorTextFocus"),
     BaseRow(chords: "Shift+Home", operation: "editor.extend-line-start-smart", whenText: "editorTextFocus"),
     BaseRow(chords: "End", operation: "editor.move-line-end", whenText: "editorTextFocus"),
@@ -319,6 +319,10 @@ const
     BaseRow(chords: "Tab", operation: "input.complete", whenText: InputWhen, table: InputTable),
     BaseRow(chords: "Insert", operation: "input.toggle-overwrite", whenText: InputWhen,
             table: InputTable),
+    # The editor's own overtype toggle (VS Code's
+    # `editor.action.toggleOvertypeInsertMode`, `Insert` when
+    # `editorTextFocus`): the same operation, in the editor's table.
+    BaseRow(chords: "Insert", operation: "input.toggle-overwrite", whenText: Writable),
     BaseRow(chords: "Enter", operation: "input.commit", whenText: InputWhen, table: InputTable),
     BaseRow(chords: "Escape", operation: "input.cancel", whenText: InputWhen, table: InputTable),
 
@@ -365,6 +369,19 @@ const
     BaseRow(chords: "Ctrl+K Ctrl+Right", operation: "layout.focus-right", table: G),
     BaseRow(chords: "Ctrl+K Ctrl+Up", operation: "layout.focus-up", table: G),
     BaseRow(chords: "Ctrl+K Ctrl+Down", operation: "layout.focus-down", table: G),
+    # Layout-Gestures §5.4 (D1): not in VS Code's default table.
+    BaseRow(chords: "Ctrl+K A", operation: "layout.arrange-mode", table: G),
+    # Layout-Gestures §5.4: VS Code's editor-group chords for the gestures
+    # (`moveActiveEditorGroup*`, `toggleMaximizeEditorGroup`,
+    # `evenEditorWidths`, `splitEditor` / `splitEditorOrthogonal`).
+    BaseRow(chords: "Ctrl+K Left", operation: "layout.move-left", table: G),
+    BaseRow(chords: "Ctrl+K Right", operation: "layout.move-right", table: G),
+    BaseRow(chords: "Ctrl+K Up", operation: "layout.move-up", table: G),
+    BaseRow(chords: "Ctrl+K Down", operation: "layout.move-down", table: G),
+    BaseRow(chords: "Ctrl+K Ctrl+M", operation: "layout.zoom", table: G),
+    BaseRow(chords: "Ctrl+K =", operation: "layout.equalize", table: G),
+    BaseRow(chords: "Ctrl+\\", operation: "layout.split-out-right", table: G),
+    BaseRow(chords: "Ctrl+K Ctrl+\\", operation: "layout.split-out-down", table: G),
     BaseRow(chords: "Ctrl+1", operation: "layout.focus-pane-by-index(1)", table: G),
     BaseRow(chords: "Ctrl+2", operation: "layout.focus-pane-by-index(2)", table: G),
     BaseRow(chords: "Ctrl+3", operation: "layout.focus-pane-by-index(3)", table: G),
@@ -390,6 +407,11 @@ const
     # the chord is its only key path. PLAT-60: the terminal and GPUI draw the
     # view too (beside the source), so the chord is every front-end's.
     BaseRow(chords: "Alt+1", operation: "view.low-level-code", table: G),
+    # The two lower altitudes of a native recording's stop, in the same pane:
+    # the C the compiler generated, and the machine code. The View menu has
+    # them; the chords reach them from every front-end, menu or not.
+    BaseRow(chords: "Ctrl+K G C", operation: "view.generated-c-source", table: G),
+    BaseRow(chords: "Ctrl+K G D", operation: "view.disassembly", table: G),
     BaseRow(chords: "Ctrl+Shift+U", operation: "layout.focus-pane(build-output)",
             platforms: {pkWindows, pkMac}, table: G),
     BaseRow(chords: "Ctrl+K Ctrl+H", operation: "layout.focus-pane(build-output)",
@@ -435,6 +457,14 @@ const
     BaseRow(chords: "Escape", operation: "context-menu.close", table: ContextMenuTable),
     BaseRow(chords: "Shift+F10", operation: "context-menu.open", whenText: "productMode == edit",
             table: G),
+    # PLAT-70 Part E (Variable-State-Pane.md § Value origin from the
+    # keyboard): the application key opens the focused element's menu in
+    # every mode, and `Ctrl+K Shift+F10` is the Debug-mode chord for a
+    # terminal that does not deliver it (`Shift+F10` is reverse step over
+    # there, §4).
+    BaseRow(chords: "Menu", operation: "context-menu.open", table: G),
+    BaseRow(chords: "Ctrl+K Shift+F10", operation: "context-menu.open", whenText: Debug,
+            table: G),
     # The program menu (CUA-Keymap.md §3.8): VS Code's Alt alone, its Alt +
     # mnemonic, and F10 where stepping does not hold it. A terminal never
     # sees Alt alone, so `` Alt+` `` (Emacs's own menu-bar chord) is the
@@ -456,6 +486,8 @@ const
 
     # --- §3.9 Debugger surfaces in the editor --------------------------------
     BaseRow(chords: "F9", operation: "editor.toggle-breakpoint", whenText: "editorFocus"),
+    BaseRow(chords: "Shift+F9", operation: "editor.toggle-inline-breakpoint",
+            whenText: "editorFocus"),
     BaseRow(chords: "Enter", operation: "editor.toggle-tracepoint",
             whenText: "editorTextFocus && editorReadOnly && " & Debug),
     BaseRow(chords: "Ctrl+Enter", operation: "editor.toggle-tracepoint",
@@ -464,6 +496,20 @@ const
             whenText: "editorFocus && editorReadOnly && " & Debug),
     BaseRow(chords: "Ctrl+Shift+O", operation: "editor.jump-to-value-origin",
             whenText: "editorFocus && " & Debug),
+    # Nim's compile-time tracing: `Ctrl+K T` and the construct's letter, in
+    # both modes (a trace MAKES a recording, as Build and Run do).
+    BaseRow(chords: "Ctrl+K T M", operation: "editor.trace-macro-at-cursor",
+            whenText: "editorFocus"),
+    BaseRow(chords: "Ctrl+K T S", operation: "editor.trace-static-block-at-cursor",
+            whenText: "editorFocus"),
+    BaseRow(chords: "Ctrl+K T C", operation: "editor.trace-constant-at-cursor",
+            whenText: "editorFocus"),
+    BaseRow(chords: "Ctrl+K T E", operation: "editor.trace-eval",
+            whenText: "editorFocus"),
+    # PLAT-70 Part E: the desktop's chord, widened from the editor to the
+    # variable focused in the Variables pane — its chain opens under the row.
+    BaseRow(chords: "Ctrl+Shift+O", operation: "variables.show-value-origin",
+            whenText: Dl & " && paneKind == state", table: G),
     BaseRow(chords: "Ctrl+F8", operation: "debugger.smart-jump", whenText: "editorFocus && " & Debug),
     BaseRow(chords: "Ctrl+F10", operation: "debugger.run-to-cursor",
             whenText: "editorFocus && " & Debug),

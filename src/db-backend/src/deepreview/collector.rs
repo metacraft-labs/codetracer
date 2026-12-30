@@ -94,7 +94,7 @@ use crate::expr_loader::ExprLoader;
 use crate::flow_preloader::FlowPreloader;
 use crate::in_memory_trace_reader::InMemoryTraceReader;
 use crate::materialized_source::open_materialized_trace;
-use crate::task::{CoreTrace, FlowMode, FlowViewUpdate, RRTicks, TraceKind};
+use crate::task::{CoreTrace, FlowMode, FlowViewUpdate, Loop, LoopIterationSteps, Position, RRTicks, TraceKind};
 use crate::trace_reader::TraceReader;
 
 use super::json::{
@@ -156,6 +156,11 @@ pub struct CollectOptions {
     /// collector emits (`deepreview/progress.rs`), so a CI consumer does not
     /// have to know which collector ran.
     pub progress: bool,
+    /// The recordings among `recordings` whose sources may also be read at
+    /// their recorded paths on this host (those `ct record` made on this
+    /// machine, as ct names them). Every other recording is read only from
+    /// its own copies.
+    pub host_reads_for: Vec<PathBuf>,
 }
 
 impl Default for CollectOptions {
@@ -171,6 +176,7 @@ impl Default for CollectOptions {
             max_call_nodes: 20_000,
             max_value_chars: 256,
             progress: true,
+            host_reads_for: vec![],
         }
     }
 }
@@ -268,15 +274,13 @@ fn match_review_file(absolute: &Path, review_paths: &[String]) -> Option<usize> 
 /// from the recording's own `files/` copy, which is what the program actually
 /// executed.  When neither is readable both fields stay empty rather than
 /// being filled with a placeholder.
-fn read_source(repo_root: Option<&Path>, review_path: &str, recorded: Option<&Path>) -> (String, String) {
+fn read_source(repo_root: Option<&Path>, review_path: &str, recorded: Option<&str>) -> (String, String) {
     let mut text: Option<String> = None;
     if let Some(root) = repo_root {
         text = std::fs::read_to_string(root.join(review_path)).ok();
     }
-    if text.is_none()
-        && let Some(path) = recorded
-    {
-        text = std::fs::read_to_string(path).ok();
+    if text.is_none() {
+        text = recorded.map(str::to_string);
     }
     match text {
         Some(source) => {
@@ -288,12 +292,14 @@ fn read_source(repo_root: Option<&Path>, review_path: &str, recorded: Option<&Pa
     }
 }
 
-/// Where a recording keeps its copy of `absolute`, if it kept one.
-fn recorded_source_path(recording: &Path, absolute: &Path) -> Option<PathBuf> {
+/// The text of the recording's own copy of `absolute`, if it kept one: a
+/// file inside its `files/`, opened without following a link there or
+/// below (`source_access::read_contained`).
+fn recorded_source_text(recording: &Path, absolute: &Path) -> Option<String> {
+    let files = recording.join("files");
     let text = absolute.to_string_lossy().replace('\\', "/");
-    let relative = text.trim_start_matches('/');
-    let candidate = recording.join("files").join(relative);
-    candidate.is_file().then_some(candidate)
+    let candidate = files.join(text.trim_start_matches('/'));
+    crate::source_access::read_contained(&files, &candidate)
 }
 
 /// A recording directory's name doubles as its recording id in CodeTracer's
@@ -440,7 +446,14 @@ fn convert_flow(
 /// `first`/`last` at `NO_POSITION` that every view update carries whether or
 /// not the function has a loop — so it is skipped rather than exported as a
 /// loop spanning line -1.
-fn record_loops(acc: &mut FileAcc, view: &FlowViewUpdate) {
+///
+/// `header_lines` gives the lines of the header of the loop registered at a
+/// line (`ExprLoader::loop_header_lines`).
+fn record_loops(
+    acc: &mut FileAcc,
+    view: &FlowViewUpdate,
+    header_lines: impl Fn(Position) -> Option<std::ops::Range<i64>>,
+) {
     for (index, entry) in view.loops.iter().enumerate() {
         if entry.first.0 < 0 || entry.last.0 < 0 {
             continue;
@@ -460,8 +473,21 @@ fn record_loops(acc: &mut FileAcc, view: &FlowViewUpdate) {
         });
         // Several executions of the same function share one loop; the review
         // reports the total across them.
-        record.total_iterations += entry.iteration.0.max(0) as u32;
+        let passes = view.loop_iteration_steps.get(index).map_or(&[][..], Vec::as_slice);
+        record.total_iterations += rounds_run(entry, passes, header_lines(entry.first));
     }
+}
+
+/// How many rounds of the loop `entry` ran; `Loop.iteration` is the index of
+/// its last pass, not a count. A pass that visited only the loop's header is
+/// a check that let no round run. That can't be told for a loop on one line,
+/// nor for one without a header the recorder steps on: there every pass counts.
+fn rounds_run(entry: &Loop, passes: &[LoopIterationSteps], header: Option<std::ops::Range<i64>>) -> u32 {
+    let ran = |pass: &&LoopIterationSteps| match &header {
+        Some(header) if entry.first < entry.last => pass.table.keys().any(|&line| !header.contains(&(line as i64))),
+        _ => true,
+    };
+    passes.iter().filter(ran).count() as u32
 }
 
 /// Build the call tree of one recording, breadth-first, up to `budget` nodes.
@@ -564,7 +590,7 @@ pub fn collect(options: &CollectOptions) -> Result<(DeepReviewData, CollectRepor
     let mut accumulators: Vec<FileAcc> = (0..review_paths.len()).map(|_| FileAcc::default()).collect();
     // Where each file's source was found in a recording, so the source text can
     // fall back to the recorded copy when the working tree has moved on.
-    let mut recorded_sources: Vec<Option<PathBuf>> = vec![None; review_paths.len()];
+    let mut recorded_sources: Vec<Option<String>> = vec![None; review_paths.len()];
     let mut trace_contexts: Vec<TraceContextData> = vec![];
     let mut call_nodes: Vec<CallNodeData> = vec![];
 
@@ -744,6 +770,10 @@ pub fn collect(options: &CollectOptions) -> Result<(DeepReviewData, CollectRepor
         } else {
             Some(CallTraceData { nodes: call_nodes })
         },
+        // The materialized collector does not yet wire in ct-test result
+        // data; `test_results` is declared so the shape is settled and future
+        // work can populate it without a schema change.
+        test_results: vec![],
         // RV-6: the collector knows nothing about agent sessions, and should
         // not.  The reference is a fact about the *environment the collection
         // ran in*, which only `ct review collect` sees; it stamps the field
@@ -754,17 +784,44 @@ pub fn collect(options: &CollectOptions) -> Result<(DeepReviewData, CollectRepor
     Ok((data, report))
 }
 
-/// Collect one recording into the shared accumulators.
+/// How `recording`'s sources are read: its own copies (`files/`, read as
+/// `source_access` reads a copies folder), and its recorded paths on this
+/// host too when it is one of `options.host_reads_for`, links resolved. A
+/// folder that cannot be resolved reads neither.
+pub fn source_access_for(options: &CollectOptions, recording: &Path) -> crate::source_access::SourceAccess {
+    let Ok(real) = std::fs::canonicalize(recording) else {
+        return crate::source_access::SourceAccess::default();
+    };
+    let named = options
+        .host_reads_for
+        .iter()
+        .any(|p| std::fs::canonicalize(p).is_ok_and(|q| q == real));
+    let host_reads = if named {
+        crate::source_access::HostSourceReads::Allowed
+    } else {
+        crate::source_access::HostSourceReads::Refused
+    };
+    crate::source_access::SourceAccess {
+        host_reads,
+        files_root: Some(real.join("files")),
+        ..crate::source_access::SourceAccess::default()
+    }
+}
+
+/// Collect one recording into the shared accumulators. The recording is
+/// read through its folder with every link resolved, once: what is opened,
+/// its copies and whether it reads the host are all of that one folder.
 fn collect_one(
     recording: &Path,
     options: &CollectOptions,
     review_paths: &[String],
     accumulators: &mut [FileAcc],
-    recorded_sources: &mut [Option<PathBuf>],
+    recorded_sources: &mut [Option<String>],
     call_nodes: &mut Vec<CallNodeData>,
     report: &mut CollectReport,
 ) -> Result<(), Box<dyn Error>> {
-    let ctfs = open_materialized_trace(recording)?;
+    let real = std::fs::canonicalize(recording)?;
+    let ctfs = open_materialized_trace(&real)?;
     let db = ctfs.materialized_db();
     let workdir = ctfs.workdir().to_path_buf();
     let reader: Arc<dyn TraceReader> = Arc::new(InMemoryTraceReader::new(db));
@@ -831,7 +888,7 @@ fn collect_one(
                 .iter()
                 .find(|(_, matched)| **matched == Some(file_index))
                 .and_then(|(path_id, _)| path_absolute.get(path_id))
-            && let Some(copy) = recorded_source_path(recording, absolute)
+            && let Some(copy) = recorded_source_text(&real, absolute)
         {
             recorded_sources[file_index] = Some(copy);
         }
@@ -845,16 +902,19 @@ fn collect_one(
 
     // --- flow, one execution per anchored call ---------------------------
     let mut flow_preloader = FlowPreloader::new();
-    // Resolve source files through the recording's own `files/` copy first: a
+    // Resolve source files through the recording's own `files/` copy: a
     // review is read after the fact, and the working tree may no longer hold
-    // the file the program ran (a /tmp script, a container path).  The loader
-    // falls back to the original path when the copy is absent, so this is
-    // strictly more likely to find the source than the default.
-    flow_preloader.expr_loader = ExprLoader::new(CoreTrace {
+    // the file the program ran (a /tmp script, a container path).  The
+    // original path on this host is read only for a recording ct names as
+    // its own (`host_reads_for`).
+    let access = source_access_for(options, &real);
+    let trace = CoreTrace {
         imported: true,
-        trace_output_folder: recording.display().to_string(),
+        trace_output_folder: real.display().to_string(),
         ..CoreTrace::default()
-    });
+    };
+    flow_preloader.expr_loader =
+        ExprLoader::with_source_access(trace, crate::source_access::SourceAccessHandle::new(access));
 
     // --- per-function call counts ---------------------------------------
     for index in 0..reader.call_count() {
@@ -960,7 +1020,10 @@ fn collect_one(
             continue;
         }
         let acc = &mut accumulators[file_index];
-        record_loops(acc, view);
+        let path = PathBuf::from(&view.location.path);
+        record_loops(acc, view, |first| {
+            flow_preloader.expr_loader.loop_header_lines(first, &path)
+        });
         acc.flow.push(convert_flow(
             view,
             &function_key,
@@ -1096,5 +1159,48 @@ mod structure_cap_tests {
         // one produces a degenerate budget.
         assert_eq!(structure_caps(0), (2, 8));
         assert_eq!(structure_caps(usize::MAX), (8, 256));
+    }
+}
+
+#[cfg(test)]
+mod loop_count_tests {
+    use super::{FileAcc, record_loops};
+    use crate::task::{FlowViewUpdate, Iteration, Loop, LoopIterationSteps, Position};
+
+    /// The rounds reported for one execution of a loop on lines 3 to `last`,
+    /// given the lines each of its passes visited.
+    fn rounds(last: i64, header: Option<std::ops::Range<i64>>, passes: &[&[usize]]) -> u32 {
+        let mut view = FlowViewUpdate::new(Default::default());
+        view.loops.push(Loop {
+            first: Position(3),
+            last: Position(last),
+            registered_line: Position(3),
+            iteration: Iteration(passes.len() as i64 - 1),
+            ..Default::default()
+        });
+        let table = |lines: &&[usize]| lines.iter().map(|&line| (line, 0)).collect();
+        view.loop_iteration_steps
+            .push(passes.iter().map(|p| LoopIterationSteps { table: table(p) }).collect());
+        let mut acc = FileAcc::default();
+        record_loops(&mut acc, &view, |_| header.clone());
+        let once = acc.loops[&(3, last as u32)].total_iterations;
+        record_loops(&mut acc, &view, |_| header.clone());
+        assert_eq!(acc.loops[&(3, last as u32)].total_iterations, 2 * once);
+        once
+    }
+
+    #[test]
+    fn a_loop_counts_the_rounds_that_ran() {
+        assert_eq!(rounds(6, Some(3..4), &[&[3, 4]]), 1);
+        assert_eq!(rounds(6, Some(3..4), &[&[3, 4], &[3, 4], &[3]]), 2, "the last check");
+        assert_eq!(rounds(6, Some(3..4), &[&[3]]), 0, "never entered");
+        assert_eq!(rounds(6, Some(3..4), &[&[3], &[3]]), 0, "reached twice, never entered");
+        assert_eq!(rounds(6, Some(3..5), &[&[3, 4]]), 0, "a header on two lines");
+    }
+
+    #[test]
+    fn a_loop_without_lines_beside_its_header_counts_its_passes() {
+        assert_eq!(rounds(6, None, &[&[3], &[3, 4]]), 2, "a Ruby block");
+        assert_eq!(rounds(3, Some(3..4), &[&[3], &[3]]), 2, "a loop on one line");
     }
 }

@@ -3,7 +3,7 @@ import
   ../../lsp/bridge_reduced,
   ../lib/electron_lib,
   ../../common/ct_logging,
-  electron_vars
+  electron_vars, page_policy
 
 const
   rustLspKind* = "rust"
@@ -200,6 +200,8 @@ proc parsePort(value: string; defaultValue: int): int =
 
 proc getField(target: JsObject; name: cstring): JsObject {.importjs: "#[#]".}
 proc getIntField(target: JsObject; name: cstring): int {.importjs: "parseInt(#[#], 10)".}
+proc serverListens(handle: JsObject): bool {.importjs:
+  "((h) => !!(h && h.server && h.server.listening))(#)".}
 proc serverClose(server: JsObject) {.importjs: "#.close()".}
 proc wssClose(wss: JsObject) {.importjs: "#.close()".}
 
@@ -243,6 +245,8 @@ proc startLspBridge*(kind: string = rustLspKind; lsCommand: string = ""; lsCwd: 
     setEnv(cfg.envPort, $actualPort)
     setEnv(cfg.envPath, path)
     setEnv(cfg.envUrl, lspBridgeUrl(kind))
+    # The page connects to it, as long as this server listens.
+    allowLoopbackPort(actualPort, proc(): bool = serverListens(handle))
     infoPrint fmt"index:lsp bridge ({kind}) listening on {lspBridgeUrl(kind)}"
     sendLspStatusToRenderer(kind)
   except CatchableError:

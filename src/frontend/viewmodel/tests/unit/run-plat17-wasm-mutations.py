@@ -256,6 +256,11 @@ def wasm_flags() -> list[str]:
     for tok in shlex.split(raw):
         if tok.startswith(("--nimcache", "-o:", "${", '"${')):
             continue
+        # The C compiler is the runner's `${wasm_cc}`: `emcc`, or under the
+        # developer profile `ci/lib/wasm-cc.sh`, whose objects are the same
+        # bytes (ci/test/wasm-dev-profile-test.sh). This harness compiles
+        # through `emcc`, the path every arm here was written against.
+        tok = tok.replace("${wasm_cc}", "emcc")
         out.append(tok)
     return out
 
@@ -538,14 +543,17 @@ ARMS = [
         id="G1",
         path=LANE_FILES,
         # The last two entries of the wasm lane's list, not the last one
-        # alone: since K19 both `vm-unit-js` and `vm-unit-wasm` end with
-        # `test_native_file_tree_operations`, so the one-line spelling has two
-        # targets (§16). Re-aimed 2026-10-26; it was the single line
-        # `test_project_action_runner` while that ended the list.
-        find=("\t\t\t\t'/test_project_action_runner\\.nim$' \\\n"
-              "\t\t\t\t'/test_native_file_tree_operations\\.nim$'\n"),
-        replace=("\t\t\t\t'/test_project_action_runner\\.nim$' \\\n"
-                 "\t\t\t\t'/test_native_file_tree_operations\\.nim$' \\\n"
+        # alone: `test_ct_lens_plugins` is rejected from `vm-unit-js` too, so
+        # the one-line spelling has two targets (§16). Re-aimed 2026-11-23,
+        # when the `ct-lens` plugin package appended its suite; before that
+        # the pair ended at `test_plugin_process_host` (2026-11-21), then at
+        # `test_native_file_tree_operations` (2026-10-26), and before K19 at
+        # `test_project_action_runner`. Re-aimed 2026-12-03, when the Agent
+        # Harbor task link's native suite was appended after `test_ct_lens_plugins`.
+        find=("\t\t\t\t'/test_ct_lens_plugins\\.nim$' \\\n"
+              "\t\t\t\t'/test_agent_harbor_task_link_native\\.nim$'\n"),
+        replace=("\t\t\t\t'/test_ct_lens_plugins\\.nim$' \\\n"
+                 "\t\t\t\t'/test_agent_harbor_task_link_native\\.nim$' \\\n"
                  "\t\t\t\t'/test_sync\\.nim$'\n"),
         grader=G_PARITY_ONE,
         killer="(contract 1 — the documented exclusion set)",
@@ -729,7 +737,7 @@ BECAUSE = {
     #
     # G3 is the milestone's own sentence, mechanically produced: `contract 2
     # reports 12/23/0 against 10/23/1`.
-    'G3': 'FAIL: src/frontend/viewmodel/tests/unit/test_async_compat_wasm_arm.nim: native 12 case(s)/23 assertion(s)/0 failed, wasm 10/23/1',
+    'G3': 'FAIL: src/frontend/viewmodel/tests/unit/test_async_compat_wasm_arm.nim: native 11 case(s)/23 assertion(s)/0 failed, wasm 10/23/1',
     #
     # THE FOUR PROBE ARMS quote the probe's own `*-VERDICT FAILED` statement of
     # the EFFECT, with the MEASUREMENT that led to it dropped: the full lines
@@ -985,13 +993,19 @@ def _env(extra: dict) -> dict:
     return e
 
 
+def keep_text(g, text: str) -> str:
+    """`text`, after keeping it in the run log under the grader's label."""
+    keep_run_output(g.label, text)
+    return text
+
+
 def run_grader(g: Grader) -> RunResult:
     CACHE_ROOT.mkdir(parents=True, exist_ok=True)
     if g.kind == "script":
         proc = subprocess.run(["bash", g.target, *g.argv], cwd=ROOT,
                               capture_output=True, text=True,
                               errors="replace", env=_env(g.env), timeout=5400)
-        return parse_script(proc.stdout + proc.stderr, proc.returncode)
+        return parse_script(keep_text(g, proc.stdout + proc.stderr), proc.returncode)
 
     stem = Path(g.target).stem
     cache = CACHE_ROOT / f"{g.kind}-{stem}"
@@ -1011,14 +1025,14 @@ def run_grader(g: Grader) -> RunResult:
     build = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True,
                            errors="replace", env=_env(g.env), timeout=5400)
     if build.returncode != 0:
-        return parse_nim(build.stdout + build.stderr, build.returncode, built=False)
+        return parse_nim(keep_text(g, build.stdout + build.stderr), build.returncode, built=False)
     # `2>&1` matters here more than usual: emscripten writes its
     # `warning: unsupported syscall` diagnostics to stderr, and a trap prints
     # its `RuntimeError: memory access out of bounds` there too — which is the
     # ONLY evidence arm P1 produces.
     proc = subprocess.run(run_cmd, cwd=ROOT, capture_output=True, text=True,
                           errors="replace", env=_env(g.env), timeout=5400)
-    return parse_nim(proc.stdout + proc.stderr, proc.returncode, built=True)
+    return parse_nim(keep_text(g, proc.stdout + proc.stderr), proc.returncode, built=True)
 
 
 # ---------------------------------------------------------------------------
@@ -1149,6 +1163,7 @@ def enumerate_touched() -> int:
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5] / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import keep_run_output, run_log_start, run_log_tag  # noqa: E402
 
 
 def main(argv: list[str]) -> int:
@@ -1232,6 +1247,8 @@ def main(argv: list[str]) -> int:
             if a.spare_grader is not None and a.spare_grader not in graders:
                 graders.append(a.spare_grader)
         control_runs = {}
+        run_log_start("plat17-wasm", ROOT)
+        run_log_tag("control")
         print("\n--- control pre-flight (the unmutated tree) ---", flush=True)
         for g in graders:
             res = run_grader(g)
@@ -1271,6 +1288,7 @@ def main(argv: list[str]) -> int:
                       f"resolving mid-run in {a.path}")
                 return 2
             path.write_text(original.replace(a.find, a.replace))
+            run_log_tag(a.id)
             try:
                 res = run_grader(a.grader)
                 spare = (run_grader(a.spare_grader)

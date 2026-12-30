@@ -137,12 +137,12 @@ STATUS = "src/frontend/tui/app/views/status_bar.nim"
 SHELL = "src/frontend/tui/app/views/shell.nim"
 EDITPANE = "src/frontend/tui/app/views/edit_pane.nim"
 EDITBIND = "src/frontend/tui/app/edit_binding.nim"
-BUILDSESS = "src/frontend/tui/app/build_session.nim"
+BUILDSESS = "src/frontend/headless_app/build_session.nim"
 BUILDPANE = "src/frontend/tui/app/views/build_output.nim"
 RUNTIME = "src/frontend/tui/app/runtime.nim"
 PROFILE = "src/frontend/tui/app/layout/profile.nim"
 CLI = "src/frontend/tui/app/cli.nim"
-BUILDRUNNER = "src/frontend/tui/host/build_runner.nim"
+BUILDRUNNER = "src/frontend/host/build_runner.nim"
 MAIN = "src/frontend/tui/main.nim"
 
 # WHAT THE PER-ARM DIGEST CHECK COVERS: every source file of this repository
@@ -1023,6 +1023,7 @@ def run_suite(suite: str) -> RunResult:
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5] / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
 
 
 def main() -> int:
@@ -1031,6 +1032,9 @@ def main() -> int:
     refused = refuse_undeclared_arms(sys.argv[1:], globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     # AN UNKNOWN FLAG IS REFUSED BEFORE ANYTHING IS TOUCHED. It used to be
     # dropped, and the run became a full, file-mutating grade: `--only=A,B`
     # or `--derive` here graded every arm; `ci/test/harness-argument-refusal.sh`
@@ -1125,6 +1129,7 @@ def main() -> int:
     problems = 0
     collected = {}
     for mut in arms:
+        run_log_tag(mut)
         path = ROOT / mut.path
         original = path.read_text()
         if original.count(mut.find) != 1:

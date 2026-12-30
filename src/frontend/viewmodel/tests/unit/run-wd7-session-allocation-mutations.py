@@ -489,6 +489,7 @@ def report_needle_scan() -> int:
 
 sys.path.insert(0, str(ROOT / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
 
 
 def selected(argv: list) -> list:
@@ -515,6 +516,9 @@ def main() -> int:
     refused = refuse_undeclared_arms(argv, globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     for arg in argv:
         if arg.startswith("-") and arg.split("=")[0] not in KNOWN_FLAGS:
             # "unknown argument", which is the wording
@@ -597,6 +601,7 @@ def main() -> int:
     print(f"Grading {len(arms)} arm(s)")
     killed = survived = harness = 0
     for mut in arms:
+        run_log_tag(mut)
         original, err = apply_once(mut.path, mut.find, mut.replace)
         if err:
             print(f"{mut.id:<4} HARNESS-FAILURE   {err}")
@@ -633,6 +638,7 @@ def main() -> int:
     controls_ok = 0
     seen = set()
     for mut in arms:
+        run_log_tag(mut)
         key = (mut.path, mut.control_find)
         if key in seen:
             continue

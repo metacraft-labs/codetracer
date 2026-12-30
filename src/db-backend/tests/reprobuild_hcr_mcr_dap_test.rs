@@ -250,27 +250,11 @@ fn require_ct_native_replay() -> Result<PathBuf, TestError> {
     require_command("ct-native-replay")
 }
 
+/// `ct-mcr`, found or the sibling provisioned by the harness's shared rule
+/// ([`test_harness::find_ct_mcr`]), which panics naming the remedy when
+/// neither an override nor a build answers.
 fn require_ct_mcr() -> Result<PathBuf, TestError> {
-    if let Ok(value) = std::env::var("CODETRACER_CT_MCR_CMD") {
-        let path = PathBuf::from(value);
-        if path.is_file() {
-            return Ok(path);
-        }
-        return Err(format!("CODETRACER_CT_MCR_CMD is set but is not a file: {}", path.display()).into());
-    }
-
-    let sibling = codetracer_repo_root()?
-        .join("../codetracer-native-recorder/ct_cli/ct_cli")
-        .canonicalize();
-    if let Ok(path) = sibling
-        && path.is_file()
-    {
-        return Ok(path);
-    }
-
-    find_on_path("ct-mcr")
-        .or_else(|| find_on_path("ct_cli"))
-        .ok_or_else(|| "ct-mcr must be available through CODETRACER_CT_MCR_CMD or PATH".into())
+    test_harness::find_ct_mcr().ok_or_else(|| "ct-mcr not found".into())
 }
 
 fn copy_dir_filtered(src: &Path, dst: &Path) -> Result<(), TestError> {
@@ -313,6 +297,27 @@ fn require_success(output: Output, context: &str) -> Result<(), TestError> {
         String::from_utf8_lossy(&output.stderr)
     )
     .into())
+}
+
+/// Sign `binary` so that macOS lets the recorder attach to it: Reprobuild links
+/// the program without `com.apple.security.get-task-allow`, and `ct-mcr` refuses
+/// such a program and names this remedy. By full path, since a Nix dev shell can
+/// put a `codesign` that knows no entitlements first on PATH.
+fn sign_for_recording(binary: &Path, scratch: &Path) -> Result<(), TestError> {
+    let entitlements = scratch.join("get-task-allow.plist");
+    fs::write(
+        &entitlements,
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>com.apple.security.get-task-allow</key><true/></dict></plist>
+"#,
+    )?;
+    let output = Command::new("/usr/bin/codesign")
+        .args(["--sign", "-", "--force", "--entitlements"])
+        .arg(&entitlements)
+        .arg(binary)
+        .output()?;
+    require_success(output, "codesign")
 }
 
 fn command_output_text(program: &Path, args: &[&str], cwd: &Path) -> String {
@@ -540,6 +545,7 @@ fn reprobuild_hcr_binary_records_with_mcr_and_exposes_dap_flow_values() -> Resul
         "HCR output must include patch plan and transaction evidence: {hcr_output}"
     );
 
+    sign_for_recording(&binary_path, temp_dir.path())?;
     let trace_base = temp_dir.path().join("trace");
     let record_output = Command::new(&ct_native_replay)
         .args([

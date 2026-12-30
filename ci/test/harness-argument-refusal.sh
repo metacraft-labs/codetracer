@@ -47,10 +47,53 @@ python3 ci/lib/harness_guard.py || {
 	exit 1
 }
 
+# The guard also keeps a grade killed mid-arm from leaving its mutant behind,
+# and refuses a tree an earlier kill left mutated.
+bash ci/test/harness-interrupt-restore-test.sh || {
+	echo "FAIL: a mutation grade killed mid-arm does not leave the tree at its sources" >&2
+	exit 1
+}
+
+# The same for a mutant-schemata build (`ci/lib/mutant_schemata.py`), which
+# writes every arm's switch into the subjects for one long compile.
+bash ci/test/mutant-schemata-interrupt-test.sh || {
+	echo "FAIL: a mutant-schemata build killed mid-compile can leave the tree planted" >&2
+	exit 1
+}
+python3 ci/lib/mutant_schemata.py || {
+	echo "FAIL: ci/lib/mutant_schemata.py does not switch what it must" >&2
+	exit 1
+}
+
 # Attribution is the other mutation-harness contract: compiler-generated
 # counters must not change which assertion killed an arm.
 python3 ci/test/plat3-vocabulary-because-test.py || {
 	echo "FAIL: PLAT-3 failure attribution is unstable or over-normalized" >&2
+	exit 1
+}
+
+# Live window evidence must not replace the controlled entry record.
+python3 ci/test/plat54-window-transaction-test.py || {
+	echo "FAIL: PLAT-54 window capture does not restore its controlled input" >&2
+	exit 1
+}
+
+# A terminal wait failure must retain priority over its consequential count
+# mismatch, in the same order the suite printed both failures.
+python3 ci/test/plat55-problems-because-test.py || {
+	echo "FAIL: PLAT-55 failure attribution loses the first behavioural cause" >&2
+	exit 1
+}
+
+# A fresh default grade may not silently accept an unrecorded failure cause.
+python3 ci/test/plat56-required-causes-test.py || {
+	echo "FAIL: PLAT-56 accepts missing or invalid measured causes" >&2
+	exit 1
+}
+
+# The real Shell launcher must retain command failures and sealed inputs.
+python3 ci/test/plat61-shell-harness-test.py || {
+	echo "FAIL: PLAT-61 launch status or mutation input guards are unsound" >&2
 	exit 1
 }
 

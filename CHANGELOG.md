@@ -4,6 +4,29 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### Pictures
+
+- **A picture's size is judged before it is decoded.** A PNG frame or value
+  may take at most 128 MiB, as pixels or as image data, and its image data has
+  exactly the length its size needs. Anything else is shown as a picture that
+  cannot be decoded.
+
+### Reviews
+
+- **A review dataset names its agent session; your settings decide how to
+  load it.** Opening a review starts only the ACP agent named by your own
+  `CODETRACER_AGENT_ACP_COMMAND` (with `CODETRACER_AGENT_ACP_ARGS`), and
+  contacts only the Agent Harbor named by your own
+  `CODETRACER_AGENT_HARBOR_URL`. A dataset's `session` block holds
+  identifiers only: an agent command, arguments or endpoint written in it is
+  ignored, and `ct review collect` no longer writes them. With none of those
+  settings, the review opens and the Agent Activity panel says which setting
+  loads the session.
+- **Update before opening reviews from other people.** A review dataset can
+  come from someone else (`ct download`, a repository, a CI artifact). Until
+  you run a release that carries this change, open only review datasets you
+  collected yourself.
+
 ### Online sharing
 
 - **`ct upload`, `ct download` and `ct login` talk to `api.codetracer.com`
@@ -16,6 +39,26 @@ All notable changes to this project will be documented in this file.
   `traceSharing`.** Only `traceSharing.enabled` remains; an existing
   configuration that still has `baseUrl`, `downloadApi`, `deleteApi` or
   `getUploadUrlApi` still loads.
+
+### Elixir and Erlang recordings
+
+- **The terminal shows what the program printed.** It used to show the
+  messages the program's processes exchanged, including the io requests that
+  carried the output, and not the output itself. Those messages now appear in
+  the event log as trace log events.
+
+### Linux packages
+
+- **The desktop window opens again from the AppImage, the `.deb` and the
+  `.rpm`.** In 26.10.1 it ended at start on systems whose C library is not the
+  bundled one, because the launcher pointed Electron at the bundled one.
+- **The `.deb` and the `.rpm` depend on the libraries the desktop window
+  links.** They only recommended them, so the window did not start on a system
+  installed without recommended packages. A headless install brings them too
+  now. The AppImage, which cannot declare anything, lists the libraries that
+  are missing, and the installation page names their packages.
+- **`require "fiddle"` works in the bundled Ruby.** The packages lacked its
+  library.
 
 ## 26.10.1 - 2026-10-01
 

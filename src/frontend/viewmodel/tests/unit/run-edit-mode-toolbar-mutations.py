@@ -449,6 +449,7 @@ def apply(mut: Mutation) -> str:
 
 sys.path.insert(0, str(ROOT / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
 
 
 def main() -> int:
@@ -480,6 +481,9 @@ def main() -> int:
     refused = refuse_undeclared_arms(argv, globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     # argparse owns the FLAGS, as in `ci/test/run-plat70i-fit-mutations.py`:
     # this harness declares none, so every flag but `-h` is answered with
     # argparse's own `unrecognized arguments: …` and its own exit code 2.
@@ -510,6 +514,7 @@ def main() -> int:
     verdicts: dict[str, int] = {}
 
     for mut in MUTATIONS:
+        run_log_tag(mut)
         if backend not in mut.backends:
             print(f"{mut.id:<4} {'n/a on ' + backend:<20} "
                   f"meaningful only on: {', '.join(mut.backends)}")

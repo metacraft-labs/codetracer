@@ -2,11 +2,13 @@
 ## "run git for the content-id recipe" and "where is the local certificate
 ## store".
 ##
-## Shared by the two JS hosts that have node underneath them — the Electron
-## renderer (`desktop_electron.nim`) and the container endpoint
-## (`index/facade_endpoint.nim`, which runs in `ct host` and in the Electron
-## main process) — so both drive `ct_test/certificate_content_id` and
-## `ct_test/certificate_store_roots` with one binding to node rather than two.
+## Shared by the JS hosts that have node underneath them — the Electron
+## renderer (`desktop_electron.nim`, for the store roots and its own git
+## reads), the main process's content-id worker (`index/content_id_worker.nim`)
+## and the container endpoint (`index/facade_endpoint.nim`, which runs in
+## `ct host` and in the Electron main process) — so they drive
+## `ct_test/certificate_content_id` and
+## `ct_test/certificate_store_roots` with one binding to node.
 ## The native equivalents are `ct_test/certificate_content_id_native` and
 ## `ct_test/certificate_store_roots_native`.
 ##
@@ -16,15 +18,23 @@
 ## ## Two git runners, one outcome mapping
 ##
 ## `nodeContentIdHost` runs git through `spawnSync`, which blocks the calling
-## thread for the whole round trip. That is right for the container endpoint,
-## whose verbs are answered one at a time, and wrong for the Electron
-## renderer, whose thread is the UI: each certificate-indicator refresh froze
-## input and redraw for up to 1.2 s (Status-Bar.md, "A refresh never stalls
-## the window"). `nodeAsyncContentIdHost` runs the same commands through
-## `child_process.spawn` and answers when the child closes, and
-## `certificate_content_id.runResumable` drives the one recipe over it. Both
-## runners fold node's outcomes into a `GitReply` through `replyOf`, so a
-## launch error, a signal and an over-long output mean the same thing on both.
+## thread for the whole round trip. No UI or server thread can afford that:
+## the Electron renderer's thread is the UI (each certificate-indicator refresh
+## froze input and redraw for up to 1.2 s; Status-Bar.md, "A refresh never
+## stalls the window"), and the container endpoint's thread is `ct host`'s one
+## event loop, which carries every client's IPC (a content-id cycle held it
+## 3.5 s at a time; `CLI/ct/host.md`, "A facade verb never holds the server's
+## event loop").
+##
+## Both therefore run the synchronous host on a thread of its own: the
+## content-id worker (`index/content_id_worker.nim`, started by
+## `index/content_id_service.nim` in the Electron main process and in `ct
+## host`), where blocking is the point and the recipe runs once, start to
+## finish. The other runner, `nodeAsyncGitRunner`, runs a command through
+## `child_process.spawn` for the renderer's own short git reads
+## (`desktop_electron`'s `vcs.repositoryRoot`). Both runners fold node's
+## outcomes into a `GitReply` through `replyOf`, so a launch error, a signal
+## and an over-long output mean the same thing on both.
 ##
 ## FAILURES ARE VALUES. Every node call that can throw is caught here — with a
 ## bare `except:` where Nim code calls node, because on the JS backend a typed
@@ -38,11 +48,11 @@ when not defined(js):
 
 import std/[jsffi, strutils]
 
+import ../../../common/[git_args, git_own_directory_node, git_own_settings]
 import ../../../ct_test/certificate_content_id
 import ../../../ct_test/certificate_store_roots
 
 export certificate_content_id.ContentIdHost,
-       certificate_content_id.AsyncContentIdHost,
        certificate_content_id.AsyncContentGitRunner,
        certificate_content_id.GitCall, certificate_content_id.GitReply
 export certificate_store_roots.CertificateStoreRoots,
@@ -234,6 +244,8 @@ proc spawnArguments(call: GitCall): tuple[argv: seq[cstring];
                                           env: seq[seq[cstring]]] =
   for a in call.argv:
     result.argv.add cstring(a)
+  for (key, value) in gitCallEnv(gckRead, call.argv[1 .. ^1]):
+    result.env.add @[cstring(key), cstring(value)]
   for (key, value) in call.env:
     result.env.add @[cstring(key), cstring(value)]
 
@@ -251,8 +263,8 @@ proc nodeAsyncGitRunner*(captureLimit = NodeContentIdCaptureLimit):
   ## blocks the renderer.
   ##
   ## `done` is called exactly once. It is called INLINE only when node
-  ## throws synchronously inside `spawn` (an invalid argument), which
-  ## `runResumable` accepts; every launched child answers later.
+  ## throws synchronously inside `spawn` (an invalid argument); every
+  ## launched child answers later.
   result = proc(call: GitCall; done: proc(reply: GitReply) {.closure, gcsafe.})
                {.closure, gcsafe.} =
     let (argv, env) = spawnArguments(call)
@@ -276,11 +288,7 @@ proc nodeFileOperations(tempRoot: string): ContentIdHost =
   ## The recipe's file operations through node's synchronous `fs`, with
   ## temporary indexes in fresh directories under `tempRoot` (default:
   ## `os.tmpdir()`, read when each is made), outside every repository.
-  ## Shared by both hosts below; `git` is left for each to fill in.
-  ##
-  ## Synchronous on purpose, also in the asynchronous host: one `mkdtemp`,
-  ## one copy of the index and one `utimes` per computation are not the cost
-  ## the renderer was paying, and `runResumable` needs them answered inline.
+  ## `git` is left for the host to fill in.
   let root = tempRoot
   ContentIdHost(
     makeTempDir: proc(): HostFileResult {.closure, gcsafe.} =
@@ -315,6 +323,9 @@ proc nodeFileOperations(tempRoot: string): ContentIdHost =
         true
       except:
         false,
+    makeOwnDirectory: proc(own: var OwnSettings): tuple[directory, problem: string]
+                           {.closure, gcsafe.} =
+      git_own_directory_node.makeOwnDirectory(own),
     removeDir: proc(path: string) {.closure, gcsafe.} =
       if path.len > 0:
         try:
@@ -328,18 +339,11 @@ proc nodeContentIdHost*(tempRoot = "";
   ## A host running git through node's `spawnSync`, with its temporary
   ## indexes in fresh directories under `tempRoot` (default: `os.tmpdir()`),
   ## outside every repository. It BLOCKS the calling thread for every git
-  ## call: right for the container endpoint, wrong for a UI thread — which
-  ## uses `nodeAsyncContentIdHost`.
+  ## call, so only a thread that exists to wait for git runs it: the main
+  ## process's content-id worker (`index/content_id_worker.nim`). It is also
+  ## the synchronous reference the suites compare other answers with.
   result = nodeFileOperations(tempRoot)
   result.git = nodeGitRunner(captureLimit)
-
-proc nodeAsyncContentIdHost*(tempRoot = "";
-                             captureLimit = NodeContentIdCaptureLimit):
-    AsyncContentIdHost =
-  ## The same host with git through `child_process.spawn`, for
-  ## `certificate_content_id.runResumable` (via `vcs.contentIdOverAsync`):
-  ## the Electron renderer's, whose main thread must not wait for git.
-  asyncContentIdHost(nodeFileOperations(tempRoot), nodeAsyncGitRunner(captureLimit))
 
 # ---------------------------------------------------------------------------
 # The account the system root is partitioned by (Transport §2.1)

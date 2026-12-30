@@ -439,8 +439,8 @@ ARMS = [
 
     Arm(
         "M15", STATE,
-        "  a.doc == b.doc and a.selection == b.selection and a.mode == b.mode and\n",
-        "  a.doc == b.doc and a.selection == b.selection and\n",
+        "  sameDocument(a, b) and a.selection == b.selection and a.mode == b.mode and\n",
+        "  sameDocument(a, b) and a.selection == b.selection and\n",
         OP_ENTER_VISUAL,
         "THE STATE COMPARISON STOPS READING THE MODE. `settle` decides `acted` "
         "from `noOp` by comparing the whole state, so a comparison that reads "
@@ -814,6 +814,7 @@ def check_control_hashes() -> bool:
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5] / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
 
 
 def main() -> int:
@@ -822,6 +823,9 @@ def main() -> int:
     refused = refuse_undeclared_arms(sys.argv[1:], globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     only = None
     for arg in sys.argv[1:]:
         if arg == "--needle-scan":
@@ -873,6 +877,7 @@ def main() -> int:
     problems = 0
     global _ACTIVE
     for arm in ARMS + DECLARED_SURVIVORS:
+        run_log_tag(arm)
         if only and arm.id not in only:
             continue
         original = read_source(arm.path)

@@ -218,7 +218,8 @@ fn statement_step_over_advances_one_statement_per_invocation() {
         std::fs::create_dir_all(&trace_dir).expect("create trace dir");
     }
     let (reader, _recorded_path) = build_trace(&trace_dir);
-    let mut handler = Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
+    let mut handler =
+        Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
     handler.step_id = StepId(0);
 
     // Sanity — we MUST start at step 0 (line 1, col 1).  Without this
@@ -297,7 +298,8 @@ fn legacy_line_granularity_next_skips_intra_line_columns() {
         std::fs::create_dir_all(&trace_dir).expect("create trace dir");
     }
     let (reader, _recorded_path) = build_trace(&trace_dir);
-    let mut handler = Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
+    let mut handler =
+        Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
     handler.step_id = StepId(0);
 
     // Legacy DAP `next` — no `granularity` field on the wire.  This
@@ -365,7 +367,8 @@ fn statement_step_over_on_single_statement_line_advances_by_line() {
         std::fs::create_dir_all(&trace_dir).expect("create trace dir");
     }
     let (reader, _recorded_path) = build_trace(&trace_dir);
-    let mut handler = Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
+    let mut handler =
+        Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
     // Park on the single-statement line (step 3 = line 2, col 1).
     // `handler.step_id` is the dap-layer cursor; the underlying
     // replay session also tracks its own step id, so we MUST drive

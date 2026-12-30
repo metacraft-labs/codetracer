@@ -272,19 +272,24 @@ suite "the Constraints pane marks a count stale when the sources move":
 
       let r = MockRenderer()
       let panel = renderConstraintsPanel[MockRenderer, MockNode](r, vm)
+      # With no function to list, the centred absence is the pane's one
+      # message, so the headline row is not drawn (D-78, part89); the
+      # ViewModel still says "unavailable" for the other panes.
       let before = paneText(panel, "constraints-headline")
-      ck before == "unavailable"
+      ck before == ""
+      ck vm.headline.val == "unavailable"
 
       vm.noteSourceEdited("src/main.nr")
 
       ck paneText(panel, "constraints-headline") == before
+      ck vm.headline.val == "unavailable"
       ck not paneText(panel, "constraints-headline").contains("stale")
       # The absence itself is untouched and still the pane's whole content.
       ck paneText(panel, "constraints-absence").contains(
         "does not report a constraint listing")
 
       dispose()
-    expectCount(4)
+    expectCount(6)
 
   test "the dimming and the label agree about which state the pane is in":
     ## The class exists so CSS can dim the rows; the label is what a reader

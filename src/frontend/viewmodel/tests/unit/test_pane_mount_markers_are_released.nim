@@ -76,6 +76,7 @@
 ##     src/frontend/viewmodel/tests/unit/test_pane_mount_markers_are_released.nim
 
 import std/[algorithm, os, sequtils, strutils, unittest]
+import ../../../../common/assertion_tally
 
 var countedAssertions = 0
 
@@ -83,9 +84,9 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 35
+const ExpectedAssertions = 33
   ## The directory guard, the empty-scan assertion, three predicate controls,
-  ## and two per panel-host pane (15 x 2).
+  ## and two per panel-host pane (14 x 2).
 
 const UiDir = "src/frontend/ui"
 
@@ -94,7 +95,6 @@ const PanelHostPanes = [
   ## one before; a marker reappearing in one is the defect coming back.
   "agent_activity",
   "agent_workspace",
-  "calltrace_editor",
   "command",
   "constraints",
   "filesystem",
@@ -186,7 +186,5 @@ suite "no pane keeps a mount marker":
       counted fileExists(UiDir / (pane & ".nim"))
       counted pane notin panes
 
-suite "mount-marker suite self-check":
-
-  test "pane_mount_marker_assertion_count_is_measured":
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "pane_mount_marker_assertion_count_is_measured":
+  check countedAssertions == ExpectedAssertions

@@ -29,6 +29,7 @@
 
 import std/[json, os, osproc, sequtils, streams, strtabs, strutils,
             tempfiles, unittest]
+import ../../../common/assertion_tally
 import ./gpui_child_env
 
 import codetracer_embed
@@ -95,7 +96,7 @@ proc windowPlan(subject, ops: string; state = ""): Run =
   args.add subject
   let errFile = genTempPath("plat70i-gpui-plan-", ".err")
   let p = startProcess("/bin/sh",
-    args = @["-c", "exec timeout 180 \"$0\" \"$@\" 2>" & quoteShell(errFile),
+    args = @["-c", gpuiRunScript("2>" & quoteShell(errFile)),
              bin] & args, env = env, options = {})
   let output = p.outputStream.readAll()
   let rc = p.waitForExit()
@@ -103,7 +104,7 @@ proc windowPlan(subject, ops: string; state = ""): Run =
   result.trace = if fileExists(errFile): readFile(errFile) else: ""
   removeFile(errFile)
   if rc != 0:
-    checkpoint("codetracer-gpui exited " & $rc & ": " & result.trace)
+    checkpoint("codetracer-gpui " & gpuiExitText(rc) & ": " & result.trace)
     raise newException(IOError, "the window plan run failed (" & ops & ")")
   result.plan = parseJson(output)
   result.geometry = if fileExists(geometry): parseFile(geometry) else: newJNull()
@@ -256,6 +257,6 @@ suite "PLAT-70 Part I in the GPUI window: fit or scroll":
     let bar = run.bars($paneEventLog)
     ck bar.len == 1 and bar[0].leftOf > 0
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     check countedAssertions == ExpectedAssertions

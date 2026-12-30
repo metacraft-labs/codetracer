@@ -271,6 +271,7 @@ solana
 stabilises
 stabilising
 steppable
+styl
 stylus
 subgoal
 subgoals
@@ -393,3 +394,11 @@ vimrc
 vlang
 xdist
 xfail
+codetracerconf
+LLDB
+agentic
+omnibox
+runquota
+relock
+cardano
+livediff

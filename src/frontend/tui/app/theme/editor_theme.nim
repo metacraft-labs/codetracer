@@ -73,7 +73,8 @@ const
     tcVariable: "variable",
     tcNamespace: "namespace",
     tcAttributeName: "attribute.name",
-    tcMetatag: "metatag"]
+    tcMetatag: "metatag",
+    tcFunction: "support.function"]
     ## **THE TABLE.** Indexed by `TokenClass`, so a class added without a row
     ## does not compile.
 
@@ -117,7 +118,8 @@ const MonacoScopeClass*: seq[(string, TokenClass)] = @[
   ("delimiter", tcPunctuation), ("delimiter.bracket", tcBracket),
   ("tag", tcTag), ("regexp", tcRegexp), ("variable", tcVariable),
   ("namespace", tcNamespace), ("attribute.name", tcAttributeName),
-  ("metatag", tcMetatag)]
+  ("metatag", tcMetatag), ("support.function", tcFunction),
+  ("entity.name.function", tcFunction), ("identifier.function", tcFunction)]
   ## Every theme rule a token of the exported tokenizers can resolve to, and
   ## the class painted for it. A rule the tokenizers cannot reach has no row;
   ## `tests/test_plat47_monaco_lexers.nim` walks every token the definitions
@@ -133,8 +135,10 @@ func themeRuleOf*(tokenType: string): string =
   ## the same rule.
   var s = tokenType
   while s.len > 0:
-    for r in EditorThemeRules:
-      if r.scope == s:
+    # By index: on the JS backend `for r in` a constant table copies each
+    # row, and this runs for every token drawn.
+    for i in 0 ..< EditorThemeRules.len:
+      if EditorThemeRules[i].scope == s:
         return s
     var cut = -1
     for i in countdown(s.high, 0):

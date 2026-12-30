@@ -45,11 +45,10 @@
 ##   * `fdgPlayerAbsent` -> **`pdsAbsent`**. `ct-gfx-player` reconstructs the
 ##     frame in a separate process against a real GPU; starting it is a thing a
 ##     user can do, and the remedy says so.
-##   * `fdgNoDecoder`, `fdgTierNotDrawable`, `fdgProtocolNotPainted`,
-##     `fdgNoRoomForPicture` -> **`pdsUnsupported`**. No PNG decoder in this
-##     build, no verified octant table in this build, no tier-0 transmitter
-##     behind this pane in this build, no rows in this rectangle. Nothing a user
-##     installs changes any of the four.
+##   * `fdgNoDecoder`, `fdgProtocolNotPainted`, `fdgNoRoomForPicture` ->
+##     **`pdsUnsupported`**. No PNG decoder in this build, no tier-0
+##     transmitter behind this pane in this build, no rows in this rectangle.
+##     Nothing a user installs changes any of the three.
 ##
 ##     `fdgProtocolNotPainted` is the one that reads oddest and is still right:
 ##     the terminal is the BEST one for the job and the pane still cannot paint
@@ -68,16 +67,14 @@
 ##     `frameHeight`, `drawCalls`, `selectedDrawCall`, `visualReplayAvailable`
 ##     and `frameImageSrc`.
 ##
-##     **`frameImageSrc` IS A STRING AND NOT PIXELS, and that is a finding
-##     rather than a shortcut.** `VisualReplayFrame` carries `imageSrc` — a URL
-##     or a `data:` URL — and `src/frontend/viewmodel/` has no raster type at
-##     all. A cell tier consumes a RASTER (`terminal_graphics/raster.nim`), and
-##     this build has no PNG or JPEG decoder, so on a terminal with no graphics
-##     protocol the honest answer is PLAT-14's bound 3 arriving at a user:
-##     `fdgNoDecoder`, through `pdDependencyMissing`, with the rest of the pane
-##     still drawn. `rasterFrame` is the door a raster arrives through when one
-##     does; nothing in this repository walks through it today and the
-##     milestone says so rather than shipping a decoder nobody wrote.
+##     **`frameImageSrc` IS A STRING AND NOT PIXELS.** `VisualReplayFrame`
+##     carries `imageSrc` — a URL or a `data:` URL — and
+##     `src/frontend/viewmodel/` has no raster type at all. A cell tier
+##     consumes a RASTER (`terminal_graphics/raster.nim`), so a
+##     `data:image/png;base64,` frame is DECODED here (`common/png.decodePng`,
+##     since 2026-11-20) and drawn. A frame this build cannot decode — a
+##     JPEG, or a damaged PNG — is still `fdgNoDecoder`, through
+##     `pdDependencyMissing`, with the rest of the pane drawn.
 ##   * `PixelHistoryVM` — `entries`, `selectedEntry`, `selectedPixel`. §6.1's
 ##     list, with pass/fail for depth, stencil, blend and cull.
 ##   * an `ImageCapability` — resolved by the HOST, because the probe is a
@@ -95,13 +92,16 @@
 ## HTTP-backed client; tests and StoryBook pass a fake client at this same
 ## boundary"), not a substitute for one.
 
-import std/options
+import std/[base64, options, strutils]
 
 import codetracer_embed
 
-import ./views/frame_viewer
+import ../../../common/png
 
-export frame_viewer
+import ./views/frame_viewer
+import ./views/visual_replay_panes
+
+export frame_viewer, visual_replay_panes
 
 const
   FrameViewerPaneDegradations*: set[PaneDegradation] = {
@@ -127,12 +127,12 @@ const
 
 func frameDependencyState*(gap: FrameDrawGap): PluginDependencyState =
   ## The fifth axis, for one frame viewer. See this module's header on why
-  ## exactly one of the four gaps is `pdsAbsent`.
+  ## exactly one of the gaps is `pdsAbsent`.
   case gap
   of fdgNone: pdsSatisfied
   of fdgPlayerAbsent: pdsAbsent
-  of fdgNoDecoder, fdgTierNotDrawable, fdgProtocolNotPainted,
-     fdgNoRoomForPicture: pdsUnsupported
+  of fdgNoDecoder, fdgProtocolNotPainted, fdgNoRoomForPicture:
+    pdsUnsupported
 
 func frameViewerSnapshot*(core: DegradedStateSnapshot;
                           gap: FrameDrawGap): DegradedStateSnapshot =
@@ -169,8 +169,6 @@ func describeFrameGap*(gap: FrameDrawGap): string =
   of fdgNoDecoder:
     "This frame arrived as an encoded image and this terminal draws cells — " &
     remedyFor(gap) & "."
-  of fdgTierNotDrawable:
-    "The pinned image tier cannot draw — " & remedyFor(gap) & "."
   of fdgProtocolNotPainted:
     "This terminal draws true pixels and this pane paints cells — " &
     remedyFor(gap) & "."
@@ -228,6 +226,28 @@ proc nameDrawCalls*(rows: var seq[PixelHistoryRow];
         row.name = call.name
         break
 
+const PngDataUrlPrefix = "data:image/png;base64,"
+
+var lastSrc {.threadvar.}: string
+var lastDecoded {.threadvar.}: tuple[ok: bool, raster: RgbaImage]
+
+proc decodedFrame*(src: string): tuple[ok: bool, raster: RgbaImage] =
+  ## A `data:image/png;base64,` frame's pixels; `ok` false for any other
+  ## `src` (a JPEG, a URL) or a PNG that does not decode. The last answer is
+  ## kept, because the model is rebuilt on every refresh and a frame is
+  ## decoded once.
+  if src == lastSrc:
+    return lastDecoded
+  lastSrc = src
+  lastDecoded = (false, RgbaImage())
+  if src.startsWith(PngDataUrlPrefix):
+    try:
+      let png = decodePng(base64.decode(src[PngDataUrlPrefix.len .. ^1]))
+      lastDecoded = (true, initRgbaImage(png.width, png.height, png.rgba))
+    except CatchableError:
+      discard
+  lastDecoded
+
 proc frameViewerModelFor*(frames: FrameViewerVM;
                           history: PixelHistoryVM;
                           capability: ImageCapability;
@@ -273,6 +293,11 @@ proc frameViewerModelFor*(frames: FrameViewerVM;
       else: -1
     if not hasRaster and encodedBytes == 0 and
        frames.frameImageSrc.val.len > 0:
+      # A PNG frame is decoded and drawn (PLAT-14 bound 3, closed).
+      let (decoded, raster) = decodedFrame(frames.frameImageSrc.val)
+      if decoded:
+        result.raster = raster
+        result.hasRaster = true
       # THE ENCODED FRAME'S LENGTH, IN BYTES, from the only thing the ViewModel
       # layer has: a `src` string. It is a LENGTH and not the bytes, and the
       # distinction is the one `emit.nim`'s header insists on — a tier-0
@@ -308,7 +333,7 @@ proc openMagnifierAt*(model: FrameViewerModel; col, row: int;
     raise newException(MagnifierError,
       "there is no decoded frame to magnify: " & remedyFor(fdgNoDecoder))
   let fit = fitToCells(model.sourceWidth, model.sourceHeight,
-                       DefaultCellAspect, viewCols, viewRows)
+                       model.capability.cellAspectOf, viewCols, viewRows)
   result = model
   result.magnified = true
   result.magnifier = openMagnifier(model.sourceWidth, model.sourceHeight, fit,
@@ -369,3 +394,135 @@ proc applyFrameSeek*(frames: FrameViewerVM; model: var FrameViewerModel;
   model.frameIndex = f
   if not frames.isNil:
     frames.loadFrameByIndex(f)
+
+# ---------------------------------------------------------------------------
+# PLAT-59: the Visual Replay PANES, from their shared model
+# ---------------------------------------------------------------------------
+#
+# The three panes the desktop adds for a recording that carries graphics —
+# Video Player, Pixel History, Shader Debug — read ONE model
+# (`VisualReplayPanesVM`, the desktop's and GPUI's too). What is the
+# terminal's own and stays in the pane's value between frames: the
+# magnifier (§5's second stage), the scrubbers' hold, the history's scroll.
+
+proc rasterKeyOf(p: FramePicture): string =
+  $p.frame & ":" & $p.width & "x" & $p.height & ":" & $p.pixels.len & ":" &
+    (if p.pixels.len >= 16: p.pixels[0 ..< 16] else: p.pixels) &
+    (if p.pixels.len >= 32: p.pixels[^16 .. ^1] else: "")
+
+proc videoPlayerModelFor*(panes: VisualReplayPanesVM;
+                          prev: FrameViewerModel;
+                          capability: ImageCapability;
+                          core: DegradedStateSnapshot;
+                          pictureCols, pictureRows: int): FrameViewerModel =
+  ## The Video Player pane's value: the frame (its PIXELS, which a cell tier
+  ## renders), the transport, both scrubbers — and, from `prev`, what the
+  ## pane itself holds (the magnifier, a scrubber held, the raster already
+  ## decoded for this frame).
+  result = frameViewerModelFor(panes.frame, nil, capability, core,
+                               open = true, magnified = prev.magnified,
+                               magnifier = prev.magnifier)
+  result.pane = true
+  result.open = false   # a pane, not PLAT-15's overlay
+  let pic = panes.frame.picture.val
+  if pic.pixels.len > 0 and pic.pixels.len == pic.width * pic.height * 4 and
+     pic.width > 0 and pic.height > 0:
+    let key = rasterKeyOf(pic)
+    if prev.hasRaster and prev.rasterKey == key:
+      result.raster = prev.raster
+    else:
+      var bytes = newSeq[byte](pic.pixels.len)
+      copyMem(addr bytes[0], unsafeAddr pic.pixels[0], pic.pixels.len)
+      result.raster = initRgbaImage(pic.width, pic.height, bytes)
+    result.rasterKey = key
+    result.hasRaster = true
+    result.encodedBytes = 0
+    # The picture's own size: the terminal asks for frames unscaled, so it
+    # is the framebuffer's and §5's coordinates are source pixels.
+    result.sourceWidth = pic.width
+    result.sourceHeight = pic.height
+  let player = panes.player
+  result.transport = VideoTransport(
+    playing: player.playState.val == Playing,
+    reverse: player.direction.val == Reverse,
+    rate: player.rate.val.rateNumber,
+    buffering: player.bufferingDegraded.val,
+    picker: player.pickerState.val == PickerActive,
+    loading: panes.frame.loading.val,
+    error: panes.playerError.val)
+  result.frameIndex = player.scrubPosition(scrubFrame)
+  result.scrubbing = player.frameScrub.held
+  result.drawCount = panes.frame.frameDrawCount.val
+  result.drawInFrame = player.scrubPosition(scrubDraw)
+  result.drawScrubbing = player.drawScrub.held
+  result.frameWords = player.frameLabel()
+  result.drawWords = player.drawLabel()
+  # Preserve the 3-Scrubber Precision Deck's terminal-local state across
+  # ViewModel refreshes so dragging Precision/Zoom stays smooth.
+  result.precisionZoom = prev.precisionZoom
+  result.precisionZoomSet = prev.precisionZoomSet
+  result.precisionScrubbing = prev.precisionScrubbing
+  result.zoomScrubbing = prev.zoomScrubbing
+  result.precisionCenterFrame =
+    if prev.precisionScrubbing: prev.precisionCenterFrame
+    else: result.frameIndex
+  result.gap = result.resolveGap(pictureCols, pictureRows)
+  result.degradedMessage =
+    if panes.playerError.val.len > 0 and result.gap == fdgPlayerAbsent:
+      panes.playerError.val
+    else:
+      degradedMessageFor(frameViewerDegradation(core, result.gap), result.gap)
+
+proc rgbOf(c: VisualReplayPixelColor): Rgb =
+  rgb(colorByte(c.r), colorByte(c.g), colorByte(c.b))
+
+proc pixelHistoryPaneModelFor*(panes: VisualReplayPanesVM;
+                               prev: PixelHistoryPaneModel):
+    PixelHistoryPaneModel =
+  ## The Pixel History pane's value, in the desktop's words.
+  result.loaded = not panes.isNil
+  result.scrollTop = prev.scrollTop
+  result.selected = -1
+  if panes.isNil:
+    return
+  let h = panes.history
+  result.header = h.pixelText()
+  result.loading = h.loading.val
+  result.error = h.error.val
+  result.empty = PixelHistoryEmptyText
+  for i, e in h.entries.val:
+    result.rows.add HistoryPaneRow(
+      index: i, draw: drawText(e), geid: geidText(e), pass: passText(e),
+      tests: testsText(e), passed: e.passed,
+      pre: rgbOf(e.preColor), shader: rgbOf(e.shaderOutput),
+      post: rgbOf(e.postColor),
+      preText: colorText(e.preColor), shaderText: colorText(e.shaderOutput),
+      postText: colorText(e.postColor))
+  if h.selectedEntry.val.isSome:
+    result.selected = h.selectedEntry.val.get
+
+proc shaderDebugPaneModelFor*(panes: VisualReplayPanesVM):
+    ShaderDebugPaneModel =
+  ## The Shader Debug pane's value, in the desktop's words.
+  result.loaded = not panes.isNil
+  if panes.isNil:
+    return
+  let sd = panes.shader
+  result.context = sd.contextText()
+  result.loading = sd.loading.val
+  result.error = sd.error.val
+  result.empty = ShaderDebugEmptyText
+  result.hasInfo = sd.debugInfo.val.isSome
+  result.stage = sd.stageText()
+  result.step = sd.stepText()
+  result.stepIndex = sd.currentStepIndex.val
+  result.stepCount = sd.stepCount()
+  result.sourceLines = sd.sourceLinesOf()
+  result.currentLine = sd.currentSourceLine()
+  result.instruction = sd.instructionText()
+  for v in sd.variablesOf():
+    result.variables.add ShaderValueRow(name: v.name, valueType: v.valueType,
+                                        value: v.value)
+  for v in sd.registersOf():
+    result.registers.add ShaderValueRow(name: v.name, valueType: v.valueType,
+                                        value: v.value)

@@ -64,9 +64,21 @@ function normalised(p: string): string {
     e.startsWith("editor:editor:") ? "editor:editor:<source>" : e).join(" / ");
 }
 
+async function dismissPluginDialogs(page: any) {
+  // The agent-activity plugin opens a modal <dialog> that intercepts pointer
+  // events, preventing clicks from reaching Monaco.  Close any such dialog
+  // before attempting a pointer action.
+  await page.evaluate(() => {
+    document.querySelectorAll<HTMLDialogElement>(
+      "dialog[open][data-ct-plugin-dialog]",
+    ).forEach((d) => d.close());
+  });
+}
+
 async function caretInEditor(page: any) {
   // A real click inside a line's visible content (see
   // plat68b-desktop-keys.spec.ts for why the centre of a `.view-line` is not).
+  await dismissPluginDialogs(page);
   const target = await page.waitForFunction(() => {
     const lines = Array.from(
       document.querySelectorAll(".monaco-editor .view-lines > .view-line"),
@@ -99,27 +111,108 @@ async function caretInEditor(page: any) {
   }, undefined, { timeout: 20_000 });
 }
 
+// Focus a pane's non-button child and dispatch a Space keydown in a single
+// synchronous evaluate.  Retries (like focusPane) until focus is confirmed
+// inside the pane BEFORE dispatching, so Monaco's setTimeout(0) cannot steal
+// focus between the .focus() call and the keydown event.
+async function pressSpaceOnPane(page: any, kind: string) {
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline) {
+    const dispatched: boolean = await page.evaluate((k: string) => {
+      const pane = document.querySelector(
+        `[data-scope-kind='pane'][data-scope-id='${k}']`,
+      ) as HTMLElement | null;
+      if (!pane) return false;
+      const body = pane.querySelector(
+        "[tabindex]:not([role='button'])",
+      ) as HTMLElement | null;
+      const target = body ?? pane;
+      target.focus();
+      // Verify focus landed in the pane and not on a button before dispatching.
+      // If focus did not land (pane not yet rendered / focus stolen), return
+      // false so the caller retries.
+      const a = document.activeElement as Element | null;
+      const inPane = !!a && !!a.closest(`[data-scope-kind='pane'][data-scope-id='${k}']`);
+      const notButton = !a || a.getAttribute("role") !== "button";
+      if (!inPane || !notButton) return false;
+      // Dispatch synchronously while document.activeElement is still in the
+      // pane — no timer can fire until this evaluate block returns.
+      // Check selected row's aria-expanded before and after
+      const beforeAriaExpanded = document.querySelector('.calltrace-call-line.event-selected [role="button"].toggle-call')?.getAttribute('aria-expanded');
+      const before = (globalThis as any).__ctKeyTrace?.slice?.() ?? null;
+      const ev = new KeyboardEvent("keydown", {
+        key: " ",
+        code: "Space",
+        keyCode: 32,
+        which: 32,
+        bubbles: true,
+        cancelable: true,
+      });
+      let onKeyDownCalled = false;
+      const spy = (e: Event) => { onKeyDownCalled = true; };
+      window.addEventListener("keydown", spy, true);
+      target.dispatchEvent(ev);
+      window.removeEventListener("keydown", spy, true);
+      const after = (globalThis as any).__ctKeyTrace?.slice?.() ?? null;
+      const activeAfter = document.activeElement;
+      const afterAriaExpanded = document.querySelector('.calltrace-call-line.event-selected [role="button"].toggle-call')?.getAttribute('aria-expanded');
+      console.error(`[pressSpaceOnPane] kind=${k} target=${target.tagName}.${target.className} activeEl_at_dispatch=${activeAfter?.tagName}.${activeAfter?.className} windowListenerFired=${onKeyDownCalled} beforeTrace=${JSON.stringify(before)} afterTrace=${JSON.stringify(after)} beforeAria=${beforeAriaExpanded} afterAria=${afterAriaExpanded}`);
+      return true;
+    }, kind);
+    if (dispatched) return;
+    await page.waitForTimeout(50);
+  }
+  throw new Error(`pressSpaceOnPane("${kind}"): could not confirm pane focus within 5 s`);
+}
+
 async function focusPane(page: any, kind: string) {
-  await page.evaluate((k: string) => {
-    const el = document.querySelector(
-      `[data-scope-kind='pane'][data-scope-id='${k}']`) as HTMLElement | null;
-    if (!el) throw new Error(`no pane '${k}' in the layout`);
-    el.focus();
-  }, kind);
+  // Programmatic `.focus()` works correctly when called via `page.evaluate`,
+  // but not inside `waitForFunction` (a Playwright/CDP quirk where focus
+  // events do not resolve within the polling callback).  Use an explicit
+  // evaluate + poll loop instead.  On each tick we (re)apply focus to the
+  // first focusable non-button descendant of the pane scope element — the
+  // `.calltrace-view` or similar container — which avoids landing on a
+  // `role="button"` toggle that would prevent `list.toggle-expand` routing.
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline) {
+    const ok: boolean = await page.evaluate((k: string) => {
+      const pane = document.querySelector(
+        `[data-scope-kind='pane'][data-scope-id='${k}']`) as HTMLElement | null;
+      if (!pane) return false;
+      const a = document.activeElement as Element | null;
+      const isInsidePane = !!a && !!a.closest(`[data-scope-kind='pane'][data-scope-id='${k}']`);
+      const isNotButton = !a || a.getAttribute('role') !== 'button';
+      if (!isInsidePane || !isNotButton) {
+        const body = pane.querySelector('[tabindex]:not([role="button"])') as HTMLElement | null;
+        (body ?? pane).focus();
+      }
+      const a2 = document.activeElement as Element | null;
+      return !!a2 && !!a2.closest(`[data-scope-kind='pane'][data-scope-id='${k}']`) &&
+        a2.getAttribute('role') !== 'button';
+    }, kind);
+    if (ok) return;
+    await page.waitForTimeout(50);
+  }
+  throw new Error(`focusPane("${kind}"): focus did not land inside the pane within 5 s`);
 }
 
 async function reach(page: any, recipe: string) {
-  await page.keyboard.press("Escape");
   switch (recipe) {
-    case "editor":
-      await caretInEditor(page);
-      break;
     case "calltrace":
     case "state":
     case "eventLog":
+      // Pressing Escape while a GoldenLayout pane scope element holds focus
+      // moves focus to a tab-header button that then blocks programmatic focus
+      // on the next pane.  leave() already cleaned up palette/writable states,
+      // so Escape is not needed here.
       await focusPane(page, recipe);
       break;
+    case "editor":
+      await page.keyboard.press("Escape");
+      await caretInEditor(page);
+      break;
     case "palette":
+      await page.keyboard.press("Escape");
       await caretInEditor(page);
       await page.keyboard.press("Control+Shift+KeyP");   // CUA: palette.open-commands
       await page.waitForFunction(
@@ -127,6 +220,7 @@ async function reach(page: any, recipe: string) {
         undefined, { timeout: 20_000 });
       break;
     case "writable":
+      await page.keyboard.press("Escape");
       await caretInEditor(page);
       await page.keyboard.press("Control+KeyE");
       await page.waitForFunction(
@@ -221,10 +315,79 @@ test.describe("PLAT-68 DIFF-13: the desktop answers every key as the rule does",
     const opposite = (v: string | null) => (v === "true" ? "false" : "true");
     const start = await selected.getAttribute("aria-expanded");
 
-    await focusPane(ctPage, "calltrace");
-    await ctPage.keyboard.press("Space");
+    // Press Space on the calltrace pane to fold/unfold the selected call.
+    // CDP keyboard.press cannot be used here because Monaco steals focus via
+    // setTimeout(0) between focusPane() and the press — the window capture
+    // listener then reads document.activeElement as Monaco's textarea and
+    // routes to Monaco instead of the calltrace.  Dispatch inside a single
+    // evaluate so the focus and the event are synchronous, before any timer.
+    // Extra diagnostic: hook into ipcRenderer to monitor if collapse command is sent
+    await ctPage.evaluate(() => {
+      (window as any).__ctIpcSent = [];
+      const ipc = (window as any).require?.('electron')?.ipcRenderer;
+      if (ipc) {
+        const origSend = ipc.send.bind(ipc);
+        ipc.send = function(channel: string, ...args: any[]) {
+          const str = JSON.stringify(args).substring(0, 150);
+          if (str.includes('collapse') || str.includes('ct/') || channel.includes('ct')) {
+            (window as any).__ctIpcSent.push(`${channel}: ${str}`);
+          }
+          return origSend(channel, ...args);
+        };
+      } else {
+        (window as any).__ctIpcSent = ['no-ipc'];
+      }
+    });
+
+    // Extra diagnostic: check DOM structure of the calltrace view
+    const domCheck = await ctPage.evaluate(() => {
+      const pane = document.querySelector("[data-scope-kind='pane'][data-scope-id='calltrace']");
+      const view = document.querySelector('.calltrace-view.isonim-calltrace');
+      const selectedRow = document.querySelector('.calltrace-call-line.event-selected');
+      return {
+        hasPane: !!pane,
+        hasView: !!view,
+        viewParentClasses: (view?.parentElement as HTMLElement)?.className?.substring(0, 80) ?? 'none',
+        viewParentScope: (view?.parentElement as HTMLElement)?.getAttribute('data-scope-kind') ?? 'none',
+        viewParentScopeId: (view?.parentElement as HTMLElement)?.getAttribute('data-scope-id') ?? 'none',
+        viewInsidePane: !!view?.closest("[data-scope-kind='pane'][data-scope-id='calltrace']"),
+        rowInsidePane: !!selectedRow?.closest("[data-scope-kind='pane'][data-scope-id='calltrace']"),
+        rowInsidePaneAny: !!selectedRow?.closest("[data-scope-kind='pane']"),
+      };
+    });
+    console.error(`[domCheck] ${JSON.stringify(domCheck)}`);
+
+    // Check selectedEntry state before Space
+    const selState = await ctPage.evaluate(() => {
+      const selectedRow = document.querySelector('.calltrace-call-line.event-selected') as HTMLElement | null;
+      return {
+        hasSelectedRow: !!selectedRow,
+        selectedRowIndex: selectedRow?.getAttribute('data-index') ?? 'no-attr',
+        toggleAriaExpanded: selectedRow?.querySelector('[role="button"].toggle-call')?.getAttribute('aria-expanded') ?? 'no-toggle',
+      };
+    });
+    console.error(`[selState] ${JSON.stringify(selState)}`);
+
+    await pressSpaceOnPane(ctPage, "calltrace");
+    await ctPage.waitForTimeout(500);
+    const wsSent = await ctPage.evaluate(() => (window as any).__ctIpcSent ?? []);
+    console.error(`[ws-sent] ${JSON.stringify(wsSent)}`);
+    const diagCheck = await ctPage.evaluate(() => ({
+      toggleDiag: (window as any).__ctToggleDiag ?? "not-set",
+      toggleSelectedDiag: (window as any).__ctToggleSelectedDiag ?? "not-set",
+      toggleExpandDiag: (window as any).__ctToggleExpandDiag ?? "not-set",
+      requestWindowDiag: (window as any).__ctRequestWindowDiag ?? "not-set",
+    }));
+    console.error(`[diag] ${JSON.stringify(diagCheck)}`);
+    // Log aria-expanded every 200ms for 3 seconds to see if it ever changes
+    for (let i = 0; i < 15; i++) {
+      await ctPage.waitForTimeout(200);
+      const v = await selected.getAttribute("aria-expanded");
+      console.error(`[aria-check] ${i*200}ms: aria-expanded=${v}`);
+      if (v !== start) break;
+    }
     await expect(selected).toHaveAttribute("aria-expanded", opposite(start), { timeout: 20_000 });
-    await ctPage.keyboard.press("Space");
+    await pressSpaceOnPane(ctPage, "calltrace");
     await expect(selected).toHaveAttribute("aria-expanded", start ?? "", { timeout: 20_000 });
 
     // Another row's own toggle: Space is ITS click, not the selected call's.
@@ -233,16 +396,29 @@ test.describe("PLAT-68 DIFF-13: the desktop answers every key as the rule does",
     const otherStart = await other.getAttribute("aria-expanded");
     const otherKey = await other.evaluate((el: Element) =>
       el.closest(".calltrace-call-line")!.getAttribute("data-call-key"));
-    await other.focus();
-    await ctPage.keyboard.press("Space");
+    // Same reasoning: focus the button and dispatch Space in one evaluate so
+    // the window capture listener reads role="button" on document.activeElement
+    // and skips list.toggle-expand; isonim_activation then fires button.click().
+    await other.evaluate((el: Element) => {
+      (el as HTMLElement).focus();
+      el.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: " ",
+          code: "Space",
+          keyCode: 32,
+          which: 32,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
     await expect(ctPage.locator(`.calltrace-call-line[data-call-key='${otherKey}'] ${toggle}`))
       .toHaveAttribute("aria-expanded", opposite(otherStart), { timeout: 20_000 });
     await expect(selected).toHaveAttribute("aria-expanded", start ?? "");
 
     // The Files tree is a tree pane too; the call trace was pressed last.
     await held.first().dispatchEvent("mousedown");
-    await focusPane(ctPage, "fileTree");
-    await ctPage.keyboard.press("Space");
+    await pressSpaceOnPane(ctPage, "fileTree");
     await ctPage.waitForTimeout(1_000);
     await expect(selected).toHaveAttribute("aria-expanded", start ?? "");
   });

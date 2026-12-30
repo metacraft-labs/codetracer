@@ -82,6 +82,7 @@ const VALID_DAP_COMMANDS_SEQ*: seq[string] = @[
   "ct/search-calltrace",
   "ct/load-symbols",
   "ct/load-value-elements",
+  "ct/load-flow-value-elements",
   "ct/calltrace-search-res",
   "ct/source-line-jump",
   "ct/source-call-jump",
@@ -133,6 +134,9 @@ const VALID_DAP_COMMANDS_SEQ*: seq[string] = @[
   # keep in sync had already drifted.
   "ct/listProcesses",
   "ct/pairIndexLookup",
+  "ct/sequence-diagram-load",
+  "ct/sequence-diagram-stats",
+  "ct/sequence-diagram-jump-match",
   "ct/goto-ticks",
 
   # ---------------------------------------------------------------------
@@ -161,6 +165,10 @@ const VALID_DAP_COMMANDS_SEQ*: seq[string] = @[
   "variables",
   "restart",
   "disconnect",
+  # `pause` — stops the move running on the engine's `stable` thread at its
+  # next cancellation point. Answered by the dispatcher in `handle_client`'s
+  # message loop, never queued behind the move it stops.
+  "pause",
 
   # `source` — the standard DAP request for a file's text
   # (https://microsoft.github.io/debug-adapter-protocol/specification#Requests_Source).

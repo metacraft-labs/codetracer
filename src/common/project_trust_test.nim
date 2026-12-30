@@ -39,12 +39,16 @@
 ##   nim c -r src/common/project_trust_test.nim
 
 import std/[monotimes, strutils, times, unittest]
+import assertion_tally
 
 import ./project_executables
 import ./project_wasm_fixtures
 import ./plugin_model/capabilities
 
-const ExpectedAssertions = 615
+const ExpectedAssertions = 613
+  ## 615 -> 613 on 2026-11-20: ABI version 2 implements the data and
+  ## data-count sections, so two refusals left the by-id sweep (four checks)
+  ## and two decodes joined it.
   ## Written from a run, and asserted against the tally at the end of the file.
   ## `ci/lib/run-nim-test-lane.sh` reads this name.
 
@@ -407,14 +411,19 @@ suite "PLAT-13: the sandbox is an ALLOW-LIST of nothing, enforced at decode":
 
   test "every section this build does not implement is refused BY ID":
     var checkedSections = 0
-    for id in [4, 6, 8, 9, 11, 12, 13, 200]:
+    # 11 (data) and 12 (data count) are IMPLEMENTED since ABI version 2
+    # (Project-Definitions §7.1, 2026-11-20) and are asserted in
+    # `executable_abi_v2_test`; an empty one of each decodes here.
+    for id in [4, 6, 8, 9, 13, 200]:
       inc checkedSections
       checkpoint("section id " & $id)
       let m = WasmMagic & "\1\0\0\0" & section(id, "\0")
       let decoded = decodeModule(m)
       ck not decoded.ok
       ck decoded.problem.code == wpcUnsupportedSection
-    ckEq checkedSections, 8
+    ckEq checkedSections, 6
+    ck decodeModule(WasmMagic & "\1\0\0\0" & section(11, "\0")).ok
+    ck decodeModule(WasmMagic & "\1\0\0\0" & section(12, "\0")).ok
     # There is no "unsupported, ignored" arm anywhere: a CUSTOM section is the
     # one thing skipped, and it is skipped by LENGTH and never parsed.
     let withCustom = WasmMagic & "\1\0\0\0" &
@@ -424,10 +433,11 @@ suite "PLAT-13: the sandbox is an ALLOW-LIST of nothing, enforced at decode":
     ckEq decoded.module.exports.len, 1
 
   test "a value type, a block type and an opcode outside the subset are refused":
-    # i64 (0x7E) as a parameter.
-    let i64Param = WasmMagic & "\1\0\0\0" &
-      section(1, vec([op(0x60) & uleb(1) & op(0x7E) & uleb(0)]))
-    ckRefusedModule i64Param, wpcUnsupportedType
+    # f32 (0x7D) as a parameter. (i64, 0x7E, is in the subset since ABI
+    # version 2; floats are not.)
+    let f32Param = WasmMagic & "\1\0\0\0" &
+      section(1, vec([op(0x60) & uleb(1) & op(0x7D) & uleb(0)]))
+    ckRefusedModule f32Param, wpcUnsupportedType
     # A block whose type is i32 rather than empty.
     ckRefusedModule buildWasm([FixtureFunc(params: 0, results: 0, locals: 0,
         body: op(0x02) & op(0x7F) & opEndB())]), wpcUnsupportedBlockType
@@ -824,9 +834,25 @@ const
     ## that compiled this file `--mm:refc` would carry two green cases that
     ## grade nothing. `common-units` uses Nim 2.x's default ORC today;
     ## `ct-cli-units` uses `--mm:refc`, and every SHIPPED binary is refc
-    ## (`repro.nim`'s `ctNative` and `ctNimJs`, and `src/Tuprules.tup`), which
+    ## (`repro.nim`'s `ctNative` and `ctNimJs`), which
     ## is the plain statement of which builds were ever affected: this one's
     ## lane, and no shipped `ct`.
+
+const
+  CallSlowdownTolerance = 3
+  CallSlowdownFloorUs = 40_000
+    ## THE CALL CASE'S BUDGET IS TIGHTER THAN THE LOOP CASE'S, AND THE REASON IS
+    ## MEASURED (2026-11-23, Nim 2.3.1 ORC, this host, best of three, same
+    ## process). A body is capped at `MaxWasmBodyInstr` (8,192), so a callee
+    ## cannot be made longer than `LongBody`, and the interpreter's own cost
+    ## per call is the same order as the copy it would add. Removing the
+    ## `{.cursor.}` from `opCall`'s `callee` therefore moved this case only
+    ## from 34.1 ms to 202.7 ms (6x), which the 10x + 200 ms budget above
+    ## (541 ms) passed: the arm graded as SURVIVED twice. The aliased subject
+    ## measures 29.5 ms -> 31.1 ms (1.05x), so 3x + 40 ms (142 ms for that
+    ## short) sits 4.6x above the correct build and 1.4x below the broken one.
+    ## (The 3,390.8 ms row of the table above was a 2.2.x number; the copy is
+    ## much cheaper per element on 2.3.1.)
 
 type Probe = object
   spent: int
@@ -858,7 +884,8 @@ proc probeRun(bytes: string): Probe =
     result.spent = r.spent
     doAssert r.trap == wtWorkExhausted, $r.trap
 
-template ckFlatIn(short, long: Probe; what: string) =
+template ckFlatIn(short, long: Probe; what: string;
+                  tolerance = SlowdownTolerance; floorUs = SlowdownFloorUs) =
   ## The comparison, written once so the two cases below cannot come to
   ## disagree about what "flat" means (§14).
   ##
@@ -874,7 +901,7 @@ template ckFlatIn(short, long: Probe; what: string) =
                "makes a copy. Under refc it cannot fail and is not evidence")
   check defined(gcOrc) or defined(gcArc)
   inc countedAssertions
-  let budget = short.micros * SlowdownTolerance + SlowdownFloorUs
+  let budget = short.micros * tolerance + floorUs
   if long.micros > budget:
     checkpoint(what & ": " & $short.instrCount & " instruction(s) took " &
                $short.micros & " us and " & $long.instrCount & " took " &
@@ -912,7 +939,8 @@ suite "PLAT-13: one RETIRED INSTRUCTION is one unit, whatever the body's length"
     ckEq long.instrCount - short.instrCount, LongBody
     ckEq short.spent, long.spent
     ckEq long.spent, ProbeWork + 1
-    ckFlatIn short, long, "the call cost"
+    ckFlatIn short, long, "the call cost", CallSlowdownTolerance,
+             CallSlowdownFloorUs
 
 # ---------------------------------------------------------------------------
 # 10. The ledger's GRAMMAR is closed, because one of its fields is a path
@@ -1351,10 +1379,8 @@ suite "PLAT-13: the guards between a granted module and a Defect in the HOST":
 
 # ---------------------------------------------------------------------------
 
-suite "PLAT-13: the counted-assertion tally":
-
-  test "the tally":
-    # Verification-Harness-Traps §4c: a per-check assertion count is a
-    # fingerprint, and a check that asserts its own count turns a silent skip
-    # into a red run with no second run and no human noticing.
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "the tally":
+  # Verification-Harness-Traps §4c: a per-check assertion count is a
+  # fingerprint, and a check that asserts its own count turns a silent skip
+  # into a red run with no second run and no human noticing.
+  check countedAssertions == ExpectedAssertions

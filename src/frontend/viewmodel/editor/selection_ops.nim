@@ -93,14 +93,19 @@ type
 
   OpCtx* = object
     ## Everything an operation needs that is not the range: the document, its
-    ## line index, its cluster boundaries and the column policy.
+    ## line index and the column policy.
     ##
-    ## The boundaries are computed ONCE per context rather than per range,
-    ## because a K-range operation would otherwise segment the document K
-    ## times — and `LAW-S3`'s K = 7 rows would be paying for it on every draw.
-    doc*: string
+    ## The cluster boundaries are not stored: a position's neighbouring
+    ## boundaries are answered from the bytes around it (`prevBoundary`,
+    ## `nextBoundary`, `boundaryAtOrBefore`) — at once between two ASCII
+    ## bytes, and by segmenting the one line around it otherwise. A table of
+    ## every boundary of the document cost a pass over the whole document per
+    ## keystroke to keep (millions of entries at 200,000 lines); `boundaries`
+    ## still answers the whole table, for a law that quantifies over it.
+    text*: SharedText
+      ## The document, by reference (`text_store.SharedText`); read it as
+      ## `doc`.
     store*: TextStore
-    boundaries*: seq[int]
     policy*: ColumnPolicy
     inserted*: string     ## what `opInsertText` puts in
 
@@ -137,30 +142,122 @@ proc clusterBoundariesOf*(s: string): seq[int] =
     if c.stop > result[^1]: result.add c.stop
   if result[^1] != s.len: result.add s.len
 
+when defined(js):
+  template doc*(c: OpCtx): string = text(c.text)
+    ## The document: the handle's bytes (`text_store.text`). Read in place,
+    ## copied when bound to a name.
+else:
+  func doc*(c: OpCtx): lent string = c.text.text
+    ## The document: the handle's bytes, not a copy.
+
 proc initOpCtx*(doc: string; policy = DefaultColumnPolicy;
                 inserted = "X"): OpCtx =
-  OpCtx(doc: doc, store: toTextStore(doc), boundaries: clusterBoundariesOf(doc),
-        policy: policy, inserted: inserted)
+  OpCtx(text: sharedText(doc), store: toTextStore(doc), policy: policy,
+        inserted: inserted)
 
-func prevBoundary*(ctx: OpCtx; pos: int): int =
+# ---------------------------------------------------------------------------
+# Cluster boundaries, answered locally
+# ---------------------------------------------------------------------------
+#
+# UAX #29 always breaks after LF (GB4), so every line — its terminator
+# included — segments on its own, and the boundaries around a position are
+# those of the line around it. Between two ASCII bytes there is a boundary
+# unless they are CR LF (GB3): no ASCII byte is Extend, SpacingMark, Prepend,
+# ZWJ or a regional indicator (`clusterBoundariesOf`'s own fast path).
+# These three are `clusterBoundariesOf(doc)` searched, without the table;
+# `test_editor_selection_laws.nim` holds them to it at every position.
+
+func isAsciiAt(doc: string; i: int): bool {.inline.} =
+  ord(doc[i]) < 0x80
+
+proc lineAround(doc: string; pos: int): tuple[first, stop: int] =
+  ## The line holding `pos` (`0 <= pos < doc.len`): its first byte, and the
+  ## byte after its terminating `\n` (or the document's end).
+  var a = pos
+  while a > 0 and doc[a - 1] != '\n': dec a
+  var b = pos
+  while b < doc.len and doc[b] != '\n': inc b
+  (a, min(doc.len, b + 1))
+
+proc boundaryAtOrBeforeIn*(doc: string; pos: int): int =
+  ## The largest cluster boundary of `doc` not above `pos`.
+  if pos <= 0: return 0
+  if pos >= doc.len: return doc.len
+  if isAsciiAt(doc, pos - 1) and isAsciiAt(doc, pos):
+    return (if doc[pos - 1] == '\r' and doc[pos] == '\n': pos - 1 else: pos)
+  let (a, b) = lineAround(doc, pos)
+  result = a
+  for x in clusterBoundariesOf(doc[a ..< b]):
+    if a + x <= pos: result = a + x
+    else: break
+
+proc nextBoundaryIn*(doc: string; pos: int): int =
+  ## The smallest cluster boundary of `doc` above `pos`, or the document end.
+  if pos < 0: return 0
+  if pos >= doc.len: return doc.len
+  if isAsciiAt(doc, pos) and (pos + 1 == doc.len or isAsciiAt(doc, pos + 1)):
+    if doc[pos] == '\r' and pos + 1 < doc.len and doc[pos + 1] == '\n':
+      return pos + 2
+    return pos + 1
+  let (a, b) = lineAround(doc, pos)
+  for x in clusterBoundariesOf(doc[a ..< b]):
+    if a + x > pos: return a + x
+  b
+
+proc prevBoundaryIn*(doc: string; pos: int): int =
+  ## The largest cluster boundary of `doc` strictly below `pos`, or 0.
+  if pos <= 0: 0 else: boundaryAtOrBeforeIn(doc, min(pos, doc.len + 1) - 1)
+
+when true:
+  proc lineBytesAround(ctx: OpCtx; pos: int): tuple[first: int; bytes: string] =
+    ## The line holding `pos` (`0 <= pos < len`) and its terminator, read from
+    ## the line index (a rope) instead of the flat document: PLAT-94, a handle
+    ## made by an edit has no flat bytes, and a motion must not build them.
+    let line = ctx.store.posOf(pos).line
+    let first = ctx.store.offsetOf(textPos(line, 0))
+    var bytes = ctx.store.lineText(line)
+    if line < ctx.store.lineCount - 1: bytes.add '\n'
+    (first, bytes)
+
+  proc localBoundary(ctx: OpCtx; pos: int; forward: bool): int =
+    ## `boundaryAtOrBeforeIn` (or `nextBoundaryIn`) over the one line around
+    ## `pos`. Every line segments on its own (GB4), so the answer is the
+    ## whole document's.
+    let n = ctx.store.len
+    if forward:
+      if pos < 0: return 0
+      if pos >= n: return n
+    else:
+      if pos <= 0: return 0
+      if pos >= n: return n
+    let (a, bytes) = lineBytesAround(ctx, pos)
+    if forward: a + nextBoundaryIn(bytes, pos - a)
+    else: a + boundaryAtOrBeforeIn(bytes, pos - a)
+
+  template flatOrLocal(ctx: OpCtx; flatCall, localCall: untyped): untyped =
+    if ctx.text.hasFlatText: flatCall else: localCall
+
+proc boundaries*(ctx: OpCtx): seq[int] =
+  ## Every cluster boundary of the document — the whole table, built on each
+  ## call; for a law that quantifies over it, not for an operation.
+  clusterBoundariesOf(ctx.doc)
+
+proc prevBoundary*(ctx: OpCtx; pos: int): int =
   ## The largest cluster boundary strictly below `pos`, or 0.
-  ##
-  ## `lowerBound` rather than a scan: `LAW-S3` at K = 7 over eighteen corpus
-  ## documents calls this often enough for a linear walk to show up in the JS
-  ## lane, which is the lane PLAT-25 measured at 5 m 55 s before its own
-  ## hoisting.
-  let i = ctx.boundaries.lowerBound(pos)
-  if i <= 0: 0 else: ctx.boundaries[i - 1]
+  when true:
+    flatOrLocal(ctx, prevBoundaryIn(ctx.doc, pos),
+                (if pos <= 0: 0
+                 else: localBoundary(ctx, min(pos, ctx.store.len + 1) - 1, false)))
 
-func nextBoundary*(ctx: OpCtx; pos: int): int =
+proc nextBoundary*(ctx: OpCtx; pos: int): int =
   ## The smallest cluster boundary strictly above `pos`, or the document end.
-  let i = ctx.boundaries.upperBound(pos)
-  if i >= ctx.boundaries.len: ctx.doc.len else: ctx.boundaries[i]
+  when true: flatOrLocal(ctx, nextBoundaryIn(ctx.doc, pos), localBoundary(ctx, pos, true))
 
-func boundaryAtOrBefore*(ctx: OpCtx; pos: int): int =
+proc boundaryAtOrBefore*(ctx: OpCtx; pos: int): int =
   ## The largest cluster boundary not above `pos`. `pos` itself when it is one.
-  let i = ctx.boundaries.upperBound(pos)
-  if i <= 0: 0 else: ctx.boundaries[i - 1]
+  when true:
+    flatOrLocal(ctx, boundaryAtOrBeforeIn(ctx.doc, pos),
+                localBoundary(ctx, pos, false))
 
 proc lineOf(ctx: OpCtx; offset: int): int =
   ctx.store.posOf(offset).line
@@ -280,7 +377,104 @@ proc applyRangeOp*(ctx: OpCtx; op: SelectionOp; r: SelectionRange): RangeOutcome
 # THE APPLY-ACROSS-RANGES HELPER — §7's fifth deliverable
 # ===========================================================================
 
-proc changeByRange*(doc: string; sel: EditorSelection;
+var changeByRangeFastEnabled* = true
+  ## Off, every call takes the general loop: how the differential test
+  ## compares the two paths on the same input.
+
+var changeByRangeFastPaths* = 0
+  ## How many `changeByRange` calls were reconciled by `fastReconcile`
+  ## rather than by the per-range rebase loop: what a test reads to know
+  ## which path a case took.
+
+func spanOf(r: SelectionRange): tuple[lo, hi: int] =
+  case r.kind
+  of srEmpty: (r.pos, r.pos)
+  of srNonEmpty: (r.lo, r.hi)
+
+func shifted(r: SelectionRange; d: int): SelectionRange =
+  result = r
+  case result.kind
+  of srEmpty: result.pos += d
+  of srNonEmpty:
+    result.lo += d
+    result.hi += d
+
+func effectSpan(e: Effect): tuple[has: bool; lo, hi: int] =
+  case e.kind
+  of efRevealRange: (true, e.rangeFrom, e.rangeTo)
+  of efMoveCaretTo: (true, e.caret, e.caret)
+  else: (false, 0, 0)
+
+func shiftedEffect(e: Effect; d: int): Effect =
+  case e.kind
+  of efRevealRange:
+    Effect(kind: efRevealRange, rangeFrom: e.rangeFrom + d, rangeTo: e.rangeTo + d)
+  of efMoveCaretTo: Effect(kind: efMoveCaretTo, caret: e.caret + d)
+  else: e
+
+type Reconciled = tuple[changes: ChangeSet; ranges: seq[SelectionRange];
+                         effects: seq[Effect]]
+
+proc fastReconcile(docLen: int; results: seq[RangeOutcome]): Option[Reconciled] =
+  ## The per-range results reconciled in ONE pass, when no result's edits
+  ## or positions come near another's: then rebasing each new result over
+  ## the accumulated ones is a shift by the length change of the edits
+  ## before it, and the change set is the edits taken together.
+  ##
+  ## The preconditions, checked here per call, in start-document
+  ## coordinates, for every result k after the first:
+  ##   * its edits begin strictly after every earlier result's last edit
+  ##     ends: no two touch, so no tie has an order to decide;
+  ##   * its range and positioned effects lie strictly after every earlier
+  ##     result's last edit, so the shift moves them whole;
+  ##   * every earlier result's range and positioned effects lie strictly
+  ##     before its edits, so its edits do not move them.
+  ## Anything else is `none`, and `changeByRange` takes its general loop.
+  ## Empty edits (nothing deleted, nothing inserted) change nothing and are
+  ## left out of both the checks and the change set.
+  var allEdits: seq[Edit] = @[]
+  var ranges = newSeqOfCap[SelectionRange](results.len)
+  var effects: seq[Effect] = @[]
+  var lastEditEnd = -1      # the end of the latest earlier edit (old coords)
+  var earlierReach = -1     # the furthest earlier position, as old coords
+  var shift = 0             # the earlier edits' total length change
+  for k in 0 ..< results.len:
+    template res: untyped = results[k]
+    var first = high(int)
+    var delta = 0
+    var anyEdit = false
+    for e in res.edits:
+      if e.toPos == e.fromPos and e.insert.len == 0: continue
+      if e.fromPos <= lastEditEnd: return none(Reconciled)
+      first = min(first, e.fromPos)
+      delta += e.insert.len - (e.toPos - e.fromPos)
+      anyEdit = true
+    if anyEdit and first <= earlierReach: return none(Reconciled)
+    let span = spanOf(res.range)
+    var lo = span.lo
+    var hi = span.hi
+    for e in res.effects:
+      let s = effectSpan(e)
+      if s.has:
+        lo = min(lo, s.lo)
+        hi = max(hi, s.hi)
+    if lo <= lastEditEnd: return none(Reconciled)
+    for e in res.edits:
+      if not (e.toPos == e.fromPos and e.insert.len == 0):
+        allEdits.add e
+        lastEditEnd = max(lastEditEnd, e.toPos)
+    # This result's furthest position, in old coordinates. A position past
+    # its own edits stands `delta` further on than in the old text, one
+    # before them does not; whichever is further is the bound kept.
+    earlierReach = max(earlierReach, max(hi, hi - delta))
+    if anyEdit: earlierReach = max(earlierReach, lastEditEnd)
+    ranges.add res.range.shifted(shift)
+    for e in res.effects: effects.add e.shiftedEffect(shift)
+    shift += delta
+  inc changeByRangeFastPaths
+  some((changeSet(docLen, allEdits), ranges, effects))
+
+proc changeByRange*(docLen: int; sel: EditorSelection;
                     f: proc (r: SelectionRange): RangeOutcome): Transaction =
   ## Run `f` over every range of `sel` and reconcile the results into ONE
   ## transaction: one change set, one normalised selection, one effect list.
@@ -297,31 +491,49 @@ proc changeByRange*(doc: string; sel: EditorSelection;
   ## `change_set.nim`.
   if sel.rangeCount == 0:
     raise newException(SelectionError, "changeByRange: an empty selection")
-  let first = f(sel[0])
-  var changes = changeSet(doc.len, first.edits)
-  var ranges = @[first.range]
-  var effects = first.effects
-  for i in 1 ..< sel.rangeCount:
-    let res = f(sel[i])
-    let newChanges = changeSet(doc.len, res.edits)
-    let rb = rebase(changes, newChanges)
-    # `bOverA` is the new change re-expressed to apply after everything
-    # accumulated so far; `aOverB` is everything accumulated re-expressed to
-    # apply after the new change. The reference spells those two as
-    # `newChanges.map(changes)` and `changes.mapDesc(newChanges, true)`.
-    let newMapped = rb.bOverA
-    let mapBy = rb.aOverB
-    for j in 0 ..< ranges.len:
-      ranges[j] = mapRange(ranges[j], newMapped)
-    ranges.add mapRange(res.range, mapBy)
-    effects = mapEffects(effects, newMapped) & mapEffects(res.effects, mapBy)
-    changes = compose(changes, newMapped)
+  # Each range's result, computed once, against the start document.
+  var results = newSeqOfCap[RangeOutcome](sel.rangeCount)
+  for i in 0 ..< sel.rangeCount: results.add f(sel[i])
+  var changes: ChangeSet
+  var ranges: seq[SelectionRange]
+  var effects: seq[Effect]
+  let fast = if results.len > 1 and changeByRangeFastEnabled:
+               fastReconcile(docLen, results)
+             else: none(Reconciled)
+  if fast.isSome:
+    (changes, ranges, effects) = fast.get
+  else:
+    let first = results[0]
+    changes = changeSet(docLen, first.edits)
+    ranges = @[first.range]
+    effects = first.effects
+    for i in 1 ..< sel.rangeCount:
+      template res: untyped = results[i]
+      let newChanges = changeSet(docLen, res.edits)
+      let rb = rebase(changes, newChanges)
+      # `bOverA` is the new change re-expressed to apply after everything
+      # accumulated so far; `aOverB` is everything accumulated re-expressed to
+      # apply after the new change. The reference spells those two as
+      # `newChanges.map(changes)` and `changes.mapDesc(newChanges, true)`.
+      let newMapped = rb.bOverA
+      let mapBy = rb.aOverB
+      for j in 0 ..< ranges.len:
+        ranges[j] = mapRange(ranges[j], newMapped)
+      ranges.add mapRange(res.range, mapBy)
+      effects = mapEffects(effects, newMapped) & mapEffects(res.effects, mapBy)
+      changes = compose(changes, newMapped)
   transaction(changes, some(editorSelection(ranges, sel.primaryIndex)), effects)
+
+proc changeByRange*(doc: string; sel: EditorSelection;
+                    f: proc (r: SelectionRange): RangeOutcome): Transaction =
+  ## `changeByRange` over a document of `doc.len` bytes; it reads nothing
+  ## else of the document.
+  changeByRange(doc.len, sel, f)
 
 proc runOp*(ctx: OpCtx; op: SelectionOp; sel: EditorSelection): Transaction =
   ## One named operation over a whole selection set. The closure is the only
   ## thing that knows which operation it is; `changeByRange` does not.
-  changeByRange(ctx.doc, sel, proc (r: SelectionRange): RangeOutcome =
+  changeByRange(ctx.text.textLen, sel, proc (r: SelectionRange): RangeOutcome =
     applyRangeOp(ctx, op, r))
 
 proc applyOp*(ctx: OpCtx; op: SelectionOp;

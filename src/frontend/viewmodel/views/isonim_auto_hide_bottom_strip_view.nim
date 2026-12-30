@@ -107,8 +107,10 @@ proc invokeContextMenu(cb: AutoHideBottomStripCallbacks; i: int; x: int; y: int)
   if not cb.onContextMenu.isNil: cb.onContextMenu(i, x, y)
 
 when defined(js):
-  proc stopPropagation(ev: isonim_dom.Event) {.importcpp: "#.stopPropagation()".}
-  proc preventDefault(ev: isonim_dom.Event) {.importcpp: "#.preventDefault()".}
+  when not declared(isonim_dom.stopPropagation):
+    proc stopPropagation(ev: isonim_dom.Event) {.importcpp: "#.stopPropagation()".}
+  when not declared(isonim_dom.preventDefault):
+    proc preventDefault(ev: isonim_dom.Event) {.importcpp: "#.preventDefault()".}
   proc eventClientX(ev: isonim_dom.Event): int {.importcpp: "(#.clientX || 0)".}
   proc eventClientY(ev: isonim_dom.Event): int {.importcpp: "(#.clientY || 0)".}
 
@@ -128,6 +130,7 @@ proc renderBottomStripTab[R, N](
     tdiv(ref = tabEl,
          class = cls,
          `data-ct-panel-key` = tab.key,
+         `data-ct-strip-index` = $index,
          role = "button", tabindex = "0",
          onclick = proc() = cb.invokeSelect(index)):
       span(class = AutoHideBottomStripTabLabelClass):
@@ -156,11 +159,6 @@ proc renderBottomStripTab[R, N](
       isonim_dom.addEventListener(isonim_dom.Node(tabEl), cstring"mouseleave",
         proc(ev: isonim_dom.Event) =
           cb.invokeHoverLeave(index))
-      isonim_dom.addEventListener(isonim_dom.Node(tabEl), cstring"contextmenu",
-        proc(ev: isonim_dom.Event) =
-          ev.preventDefault()
-          ev.stopPropagation()
-          cb.invokeContextMenu(index, ev.eventClientX(), ev.eventClientY()))
 
 proc renderAutoHideBottomStripPanel*[R, N](
     r: R;

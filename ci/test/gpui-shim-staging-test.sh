@@ -42,7 +42,7 @@
 #       kill's own result is the positive control: exit 137, the arm at the live
 #       path, and cargo's inode in a backup. No state is fabricated.
 #   (h) the same with a DIFFERENT lane as the re-run, which is why the backup's
-#       name belongs to no lane. One pair, plat38 then plat42: their `.so` paths
+#       name belongs to no lane. One pair, plat38 then plat42: their shim paths
 #       are the same file on every host. It runs when both are selected.
 #   (i) with no live shim at the start, the arm was seen while staged, and neither
 #       it nor the marker remains after exit.
@@ -79,6 +79,9 @@
 #   (q) every selected lane parses with the host's system Bash. On Darwin this
 #       deliberately means `/bin/bash`, the 3.2 interpreter macOS supplies, and
 #       not the newer Bash from the development shell that runs this test.
+#   (r) an ABI symbol found early in a streamed `nm` listing is accepted even
+#       while the producer still has output to write. Missing symbols and an
+#       `nm` error after printing the symbol must both stop before staging.
 #
 # REAL: bash, python3, the lane scripts themselves, run end to end from a copy
 # in a sandbox workspace against `src/tests/visual/scenarios.json`, and a real
@@ -94,6 +97,8 @@
 #   - `nm` and `ldd` on PATH, on both platforms, because a text shim has no
 #     symbol table and because `nm -D` and `ldd` are ELF tools that do not behave
 #     the same on Mach-O. `nm` answers with the two ABI symbols the lanes grep.
+#     Case (r) adds more than a pipe buffer of symbols after the match, forcing
+#     the producer/early-reader ordering without sleeps or host-load guesses.
 #   - `sway`, `grim`, `wayland-info`, `wtype` and `cargo` on PATH, as no-ops. The
 #     lanes only ask whether they exist; macOS has no compositor to provide them.
 #   - `xvfb-run` on PATH, as a no-op, because the real one holds the plat37 lane
@@ -103,6 +108,12 @@
 #     `mv-to-live` the restore (k), `cp` the staging (f), and `rm` every unlink of
 #     the live path (k, l). A read-only directory would make the same failure
 #     with no stand-in, but root ignores it, and a CI container may run as root.
+#   - On macOS the plat38, plat42 and plat44 lanes open their window without a
+#     compositor. The sandbox's `ci/lib/gpui-window-capture.sh` answers yes to
+#     the capture and key prerequisites, which need a GUI session and two grants
+#     and come before staging in plat38 and plat44; and `bash` on PATH runs the
+#     observer in place of a lane's own `--inside` pass, as the compositor
+#     harness does on Linux. Every other `bash` is the real one.
 #   - A wrapper that records the lane's pid and `exec`s it, so that the observer
 #     can signal the lane process itself and nothing else. The signals are real.
 #   - The fixture's `scripts/wayland-run-test.sh`, the app at `build/bin`, and
@@ -176,11 +187,10 @@ verdict() {
 	fi
 }
 
-# The only lane that derives its extension is plat35's. The others spell `.so`,
-# on every host, so that is the path their fixture has to hold.
+# The extension each lane derives from its host.
 lane_ext() {
-	case "$1:$(uname -s)" in
-	plat35-gpui-capture:Darwin) echo dylib ;;
+	case "$(uname -s)" in
+	Darwin) echo dylib ;;
 	*) echo so ;;
 	esac
 }
@@ -245,10 +255,26 @@ for tool in sway grim wayland-info wtype cargo xvfb-run; do
 	printf '#!/bin/sh\nexit 0\n' >"${stand_ins}/${tool}"
 done
 cat >"${stand_ins}/nm" <<'SH'
-#!/bin/sh
-# Stand-in: see the test's header. One write, because the lanes pipe this into
-# `grep -q` under pipefail.
-printf '0 T gpui_dispatch_key_to_focus\n0 T gpui_frame_count\n'
+#!/usr/bin/env python3
+# Stand-in: see the test's header. Use real pipe writes and SIGPIPE, so an
+# early-exiting consumer cannot be hidden by Python's buffered stdout.
+import os
+import signal
+
+signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+# Mach-O spells a C symbol with a leading underscore.
+prefix = b"_" if os.uname().sysname == "Darwin" else b""
+mode = os.environ.get("STAGING_NM_MODE", "ordinary")
+if mode != "missing":
+    os.write(1, b"0 T %sgpui_dispatch_key_to_focus\n0 T %sgpui_frame_count\n" % (prefix, prefix))
+if mode != "ordinary":
+    # Many writes exceed the pipe capacity even if the reader starts late.
+    for _ in range(1024):
+        os.write(1, b"0 T unrelated_symbol\n" * 256)
+    with open(os.environ["STAGING_NM_DONE"], "w") as done:
+        done.write(mode)
+if mode == "error":
+    raise SystemExit(23)
 SH
 printf '#!/bin/sh\necho "stand-in => none"\n' >"${stand_ins}/ldd"
 # The steps are spelled `mv -f <from> <to>`, `cp -f <from> <to>` and `rm -f
@@ -313,6 +339,19 @@ for arg in "$@"; do
 done
 SH
 cp "${observer}" "${stand_ins}/nim"
+if [ "$(uname -s)" = Darwin ]; then
+	# Stand-in: see the test's header. The observer runs under this one too, so
+	# only a lane's own path is matched.
+	{
+		printf '#!%s\n' "$(command -v bash)"
+		cat <<SH
+case "\${1:-} \${2:-}" in
+*/codetracer/ci/test/plat*.sh\ --inside) exec "${observer}" ;;
+esac
+exec "$(command -v bash)" "\$@"
+SH
+	} >"${stand_ins}/bash"
+fi
 chmod +x "${observer}" "${stand_ins}"/*
 
 # One case's sandbox ----------------------------------------------------------
@@ -320,7 +359,7 @@ chmod +x "${observer}" "${stand_ins}"/*
 # `ledger` and `held` for the caller, which declares them local.
 build_fixture() {
 	local name="$1" lane="$2" ws="$3" ext arm
-	ext="$(lane_ext "${name}")"
+	ext="$(lane_ext)"
 	sandbox="${ws}/codetracer"
 	isonim="${ws}/isonim-gpui"
 	target="${isonim}/rust/target"
@@ -336,9 +375,15 @@ build_fixture() {
 	# Named through a variable for the reason given at `lane_names`.
 	sandbox_lane="${sandbox}/ci/test/${name}.sh"
 	cp "${lane}" "${sandbox_lane}"
-	# Always, so that `--lane` can run a lane from before this library existed.
+	# Always, so that `--lane` can run a lane from before this library existed
+	# (on macOS only one that already looks for a `.dylib`).
 	mkdir -p "${sandbox}/ci/lib"
 	cp "${root}/ci/lib/gpui-shim-stage.sh" "${sandbox}/ci/lib/"
+	# Stand-in: see the test's header. Only the macOS lanes load it here.
+	cat >"${sandbox}/ci/lib/gpui-window-capture.sh" <<'SH'
+gpui_capture_darwin_prereqs() { :; }
+gpui_keys_darwin_prereqs() { :; }
+SH
 	cp "${root}/src/tests/visual/scenarios.json" "${sandbox}/src/tests/visual/"
 	cp "${observer}" "${sandbox}/build/bin/codetracer-gpui"
 	cp "${observer}" "${isonim}/scripts/wayland-run-test.sh"
@@ -359,7 +404,8 @@ build_fixture() {
 
 # Runs the fixture's lane, and sets `rc`. `$1` is the step to refuse, if any, `$2`
 # the signal the observer sends the lane at its first observation, if any, and
-# `$3` is 1 for a run whose binary pins its own shim.
+# `$3` is 1 for a run whose binary pins its own shim, and `$4` selects the nm
+# listing used by the ABI probe in (r).
 #
 # The variables below select another binary, shim or trace, or a pinned binary
 # that leaves the shared shim alone, and any of them would bypass staging. So the
@@ -377,6 +423,7 @@ run_lane() {
 			STAGING_LEDGER="${ledger}" STAGING_HELD="${held}" STAGING_LIVE="${live}" \
 			STAGING_DEPS="${deps}" STAGING_PLAT37_OUT="${sandbox}/build/plat37" \
 			STAGING_REFUSE="${1:-}" STAGING_SIGNAL="${2:-}" STAGING_PID_FILE="${ledger}.pid" \
+			STAGING_NM_MODE="${4:-ordinary}" STAGING_NM_DONE="${ledger}.nm-done" \
 			bash "${lane_wrapper}" "${sandbox_lane}" >"${output}" 2>&1 || rc=$?
 	} 2>/dev/null
 }
@@ -741,6 +788,39 @@ check_pinned() {
 	verdict "${name}: (o) a run after the pinned run recovers" "${before}"
 }
 
+# ABI checks must consume the producer without ignoring a real producer error.
+# These lanes share the key-ABI prerequisite; the other lanes probe differently.
+check_symbol_stream() {
+	local name="$1" lane="$2" before rc mode
+	local sandbox sandbox_lane isonim target live deps trace ledger held
+	case "${name}" in
+	plat38-keystroke | plat44-edit-window) ;;
+	*) return 0 ;;
+	esac
+	build_fixture "${name}" "${lane}" "${work}/${name}.symbol-stream" || return 0
+	for mode in stream missing error; do
+		before="${failures}"
+		: >"${ledger}"
+		rm -f "${ledger}.nm-done"
+		run_lane "" "" 0 "${mode}"
+		[ "$(read_bytes "${ledger}.nm-done")" = "${mode}" ] ||
+			report "${name}: (r) ${mode}: nm did not finish its listing (an early reader can cause SIGPIPE)"
+		if [ "${mode}" = stream ]; then
+			[ "${rc}" -eq 0 ] || report "${name}: (r) a present ABI symbol was refused: rc ${rc}"
+			assert_recovered "${name}" r "$(lane_arms "${name}")"
+		else
+			[ "${rc}" -ne 0 ] || report "${name}: (r) ${mode}: the ABI check accepted invalid nm output"
+			grep "libgpui_nim_shim.windowed.$(lane_ext)" "${output}" >/dev/null ||
+				report "${name}: (r) ${mode}: refusal did not name the windowed shim"
+			[ ! -s "${ledger}" ] || report "${name}: (r) ${mode}: the lane ran the app"
+			[ "${live}" -ef "${deps}" ] && [ "$(cat "${deps}")" = "${cargo_bytes}" ] ||
+				report "${name}: (r) ${mode}: the ABI refusal changed cargo's shim"
+			[ -z "$(leftovers)" ] || report "${name}: (r) ${mode}: the ABI refusal staged a shim"
+		fi
+		verdict "${name}: (r) streamed ABI listing: ${mode}" "${before}"
+	done
+}
+
 # The library on its own: (n) --------------------------------------------------
 # In subshells, because its state and its traps belong to one run. What a subshell
 # exports is meant to stay in it.
@@ -874,6 +954,7 @@ check_library
 i=0
 while [ "${i}" -lt "${#chosen_names[@]}" ]; do
 	check_system_bash_parse "${chosen_names[${i}]}" "${chosen_paths[${i}]}"
+	check_symbol_stream "${chosen_names[${i}]}" "${chosen_paths[${i}]}"
 	check_lane "${chosen_names[${i}]}" "${chosen_paths[${i}]}"
 	check_refusal "${chosen_names[${i}]}" "${chosen_paths[${i}]}" mv e "the move aside"
 	check_refusal "${chosen_names[${i}]}" "${chosen_paths[${i}]}" cp f "staging"

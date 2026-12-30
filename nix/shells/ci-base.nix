@@ -26,6 +26,26 @@ let
   runquotaPkgs = inputs'.runquota.packages;
   reprobuildPkgs = inputs'.reprobuild.packages;
 
+  # ONE EMSCRIPTEN FOR BOTH BUILD PATHS (codetracer-pm 944e1823). build-once's
+  # `frontend-wasm-panes` action links the WebAssembly core with the `emcc`
+  # codetracer's `uses: "emcc >=0"` provisions: reprobuild's stdlib package,
+  # `nixpkgs#emscripten` at reprobuild's CanonicalNixpkgsRev. This shell's
+  # `emcc` (`just build-wasm-panes`, every hand-run `ci/lib/web-core-build.sh`)
+  # came from this flake's nixpkgs, a different Emscripten (4.0.12 against
+  # 4.0.21), so a core that passed every dev-shell check failed in Electron.
+  # The shell now takes Emscripten from the very nixpkgs revision the pinned
+  # reprobuild names, read from its source, so the two cannot drift apart;
+  # `ci/test/emscripten-agreement-test.sh` checks the built core against it.
+  canonicalNixpkgs =
+    let
+      pinFile = builtins.readFile "${inputs.reprobuild}/libs/repro_dsl_stdlib/src/repro_dsl_stdlib/nixpkgs_pin.nim";
+      field = name: builtins.head (builtins.match ".*${name}\\* = \"([^\"]+)\".*" pinFile);
+    in
+    import (builtins.fetchTarball {
+      url = "https://github.com/NixOS/nixpkgs/archive/${field "CanonicalNixpkgsRev"}.tar.gz";
+      sha256 = field "CanonicalNixpkgsNarHash";
+    }) { inherit (pkgs.stdenv.hostPlatform) system; };
+
   # The recorder's Cargo.toml uses ../../codetracer-trace-format path
   # dependencies. Materialise all three locked repositories in that exact
   # relative layout; using the recorder's inner source directory by itself
@@ -61,6 +81,23 @@ let
     # upstream Nim 2.2 (see `nim-results` in `flake.nix`).
     CODETRACER_TRACE_FORMAT_NIM_SKIP_NIMBLE_INSTALL = "1";
     CODETRACER_TRACE_FORMAT_NIM_EXTRA_PATHS = "${inputs.nim-results}:${inputs.nim-stew}";
+
+    # The recorder's own package links a PREBUILT Nim writer archive
+    # (`CODETRACER_TRACE_WRITER_NIM_PREBUILT`), built from the recorder flake's
+    # OWN `codetracer-trace-format-nim` input. This override compiles the Rust
+    # from OUR trace-format pair (`pythonRecorderSource`), so that archive is
+    # the other half of a different pair: when our lock moved past it, the
+    # Rust called `trace_writer_mark_current_call_as_entry` and the archive did
+    # not define it, and the dev shell did not build (codetracer-pm
+    # issues/2026-11-05-codetracer-dev-shell-links-the-python-recorder-
+    # against-an-older-trace-writer-ffi.md). Unset, `build.rs` compiles the
+    # writer from the layout's `codetracer-trace-format-nim` with the Nim and
+    # paths supplied above, so both halves come from our lock. It is unset in
+    # the build rather than set to null here: a null attribute is exported as
+    # an empty string, which `build.rs` reads as set.
+    postPatch = (old.postPatch or "") + ''
+      unset CODETRACER_TRACE_WRITER_NIM_PREBUILT
+    '';
   });
   pythonWithRecorder = pythonEnv.package.withPackages (ps: [
     ps.black
@@ -143,6 +180,10 @@ with pkgs;
   packages = [
     # Source control + scripting basics every step touches.
     git
+    # examples/recordings (codetracer-example-recordings) stores its rr
+    # traces in Git LFS: without git-lfs on PATH, a checkout of the submodule
+    # and every `git status` over it fail ("git-lfs: command not found").
+    git-lfs
     coreutils
     gnugrep
     gawk
@@ -152,6 +193,16 @@ with pkgs;
     bashInteractive
     which
     procps
+
+    # The shells `ct completion <shell>` writes scripts for, and
+    # bash-completion's loader: src/tests/cli/cs_m8d_ct_completion_test.nim
+    # (lane `cli-record`) completes `ct` in each of them on a
+    # pseudo-terminal, and fails when one is missing rather than skipping.
+    # The loader is found through XDG_DATA_DIRS, which this shell fills
+    # from its packages' `share/`.
+    zsh
+    fish
+    bash-completion
 
     # direnv is a hard build dependency, not a developer convenience:
     # src/db-backend/build.rs shells out to `direnv exec <recorder-root>
@@ -187,7 +238,7 @@ with pkgs;
     # exercise that added direnv above.
     jq
 
-    # C/C++ + linkers used by tup, nim's gcc backend, and Rust crates
+    # C/C++ + linkers used by nim's gcc backend, and Rust crates
     # with native dependencies. CMake/Ninja/GTest/Catch2 are exercised by
     # `just test-ct-providers`' real C/C++ provider fixtures.
     gcc
@@ -204,8 +255,9 @@ with pkgs;
     cargo-nextest
 
     # Wasm toolchain: emscripten for wasm32-unknown-emscripten, llvm /
-    # binaryen / wasm-pack for the browser-replay bundle.
-    emscripten
+    # binaryen / wasm-pack for the browser-replay bundle. Emscripten is
+    # build-once's (see `canonicalNixpkgs` above).
+    canonicalNixpkgs.emscripten
     binaryen
     wasm-pack
     llvm
@@ -231,7 +283,7 @@ with pkgs;
     # wins. `nim-fork` therefore supplies `nim`, `nimpretty` and `nim-gdb`
     # (its `bin/` holds exactly those three), and
     # `nim-codetracer` — kept immediately below — supplies everything the
-    # fork derivation does not build: `nimsuggest` (ci/lint/nim.sh,
+    # fork derivation does not put on PATH: `nimsuggest` (ci/lint/nim.sh,
     # ci/test/nimsuggest-check.sh, and the editor LSP path), `nim2`,
     # `nimgrep`, `testament` and `nim_dbg`.
     #
@@ -245,16 +297,14 @@ with pkgs;
     # lexer/parser/layouter sources as its `nim`, so there is no skew to
     # notice.
     #
-    # NOTE the skew this INTRODUCES, and be honest that it is new: before the
-    # fork, `nim` and `nimsuggest` both came from nixpkgs 2.2.8 and agreed.
-    # Now `nim` is 2.3.1 while `nimsuggest`, `nim2`, `nimgrep`, `testament`
-    # and `nim_dbg` are still 2.2.8, so nimsuggest analyses against a 2.2.8
-    # stdlib the compiler no longer uses and can report a diagnostic the build
-    # does not. That is an IDE/lint surface only — none of those five compile
-    # anything that ships — and `nimsuggest` is already quarantined here
-    # against an upstream crash (see the header of ci/test/nimsuggest-check.sh).
-    # Building nimsuggest from the fork is the right follow-up, not a
-    # precondition.
+    # The fork also builds a trace-enabled `nimsuggest`, but it is installed
+    # under `libexec/`, off PATH: it crashes under this repo's root
+    # `config.nims` (the failure ci/test/nimsuggest-check.sh documents), so it
+    # must not replace the stock nimsuggest that lint and the editors use. The
+    # shellHook below points `CODETRACER_NIMSUGGEST` at it for the PLAT-65
+    # real-stack suites, the only consumers of its `traceExpand` /
+    # `tracestatic` queries. `nimsuggest`, `nim2`, `nimgrep`, `testament` and
+    # `nim_dbg` still come from nixpkgs 2.2.8.
     ourPkgs.nim-fork
     ourPkgs.nim-codetracer
     nimble
@@ -281,7 +331,7 @@ with pkgs;
     electron
 
     # Runtime libraries that get -l'd by Nim / Rust crates at link
-    # time inside the tup sandbox.
+    # time inside the build's hermetic action environment.
     sqlite
     pcre
     glib
@@ -362,10 +412,11 @@ with pkgs;
     # CI lanes that ship in this repo. Add new ones here as they
     # come online; keep the dev-only lang compilers in main.nix.
     ourPkgs.noir # codetracer-noir-recorder runtime
-    ourPkgs.circom # codetracer-circom-recorder runtime
-    ourPkgs.cargo-stylus # M28 (Stylus three-way parity)
+    # circom and cargo-stylus are in devShells.full: `contractCompilers` in
+    # ./main.nix.
     ourPkgs.wazero # wasm + Stylus replay recorder (origin and flow tests)
     foundry # M28: cast / forge / anvil
+    solc # codetracer-evm-recorder compiles Solidity (the Solidity scenarios record with it)
 
     # Reprobuild MVP CLI — `just build-once`'s scripts/build-once.sh
     # invokes `repro` on Linux as a hard requirement. Sibling/public
@@ -376,58 +427,31 @@ with pkgs;
     toolchainsPkgs.go-default # Go programs in record/replay tests
   ]
   ++ pkgs.lib.optionals (!stdenv.isDarwin) [
-    # Tup is Linux-only (FUSE-based sandboxing). On Darwin we fall
-    # back to a different build path that doesn't need tup.
-    #
-    # `fuse` (FUSE 2) is deliberately NOT here: it ships `fusermount`, and
-    # nothing in this repo spawns it. tup links `libfuse3.so.4`.
-    #
-    # `fuse3` IS here, and the reason is worth stating precisely, because a
-    # plausible-sounding argument for dropping it is wrong. nixpkgs patches
-    # libfuse to try the absolute path `/run/wrappers/bin/fusermount3` — a
-    # NixOS `security.wrappers` setuid binary that a devShell cannot
-    # provide — and that much is true. But that is only the FIRST of two
-    # attempts. `fusermount_posix_spawn` in libfuse 3.17.4 then falls back
-    # to `posix_spawnp("fusermount3", …)`: a BARE name, no slash, so PATH
-    # *is* searched and the store copy below *is* consulted (verified by
-    # disassembly — the two call sites load `.rodata` 0x2bde1
-    # "/run/wrappers/bin/fusermount3" and 0x2bdf3 "fusermount3" — and under
-    # strace, which shows the PATH copy being execve'd). tup's own literal
-    # has the same shape: nixpkgs' `fusermount-setuid.patch` is headed
-    # "Tup needs a setuid fusermount which may be outside $PATH" and does
-    # `access("/run/wrappers/bin/fusermount3", X_OK) == 0 ? absolute : bare`.
-    #
-    # So this entry is not inert. What it cannot do is make the helper
-    # setuid, which is what unprivileged FUSE mounting ultimately needs:
-    # on a host without the setuid wrapper it upgrades
-    #
-    #   posix_spawn(p)() for fusermount3 failed: No such file or directory
-    #   tup error: Timed out waiting for the FUSE file-system to be ready.
-    #   tup error: Unable to mount FUSE on .tup/mnt
-    #
-    # (run 30726348404, `cross-process-linux`) into a permission error that
-    # names the real requirement — the honest failure, and a strictly better
-    # one. It does not by itself grant the mount.
-    #
-    # The remaining gap is a host capability, not a package: the system must
-    # provide the setuid wrapper (`programs.fuse` /
-    # `security.wrappers.fusermount3` on NixOS, the distribution's `fuse3`
-    # elsewhere) and a container must be given /dev/fuse. Neither is
-    # expressible here; both belong to whoever owns the `eph-linux-x64`
-    # runner image. `scripts/require-fuse-mount-helper.sh`, called by
-    # `scripts/build-once.sh`, checks for them and reports what is missing
-    # by name instead of letting it surface three layers down.
-    tup
-    fuse3
-
     # ctRemote is the codetracer remote replay helper used by some
     # CI lanes' integration tests. Not currently packaged for
     # Darwin shells.
     ourPkgs.ctRemote
 
+    # gdb, for the backtrace in an engine stall's dump
+    # (src/frontend/viewmodel/backend/engine_stall_dump.nim: a
+    # `replay-server` that stops answering is attached with
+    # `gdb -batch -ex "thread apply all bt"` before it is torn down). It
+    # adds nothing to the closure: this gdb is already in it, as the
+    # debugger the nixpkgs Nim wrapper (`nim-wrapper-2.2.4`) references for
+    # its `nim-gdb`. It was only off PATH, so
+    # CI's dumps read "(eu-stack is not on PATH)" where the backtrace goes.
+    gdb
+
     # glibc_multi resolves -m32 builds that Nim's csources still
     # produces in some configurations.
     glibc_multi
+
+    # The zgui front-end's shim (`just build-zgui` builds isonim-zgui's
+    # `zgui-nim-shim` from the sibling checkout, with this shell's compiler
+    # and C library): zgui's Wayland platform links libxkbcommon and
+    # libwayland-client, found through pkg-config.
+    libxkbcommon
+    wayland
 
     # Headless display stack for Playwright / WDIO / Xephyr-based
     # multi-window e2e tests.
@@ -564,6 +588,19 @@ with pkgs;
     # checkout, which still has them.
     export CT_DEV_SHELL=1
 
+    # The trace-enabled nimsuggest the PLAT-65 real-stack suites
+    # (tui/tests/real_terminal/test_plat65_nim_tracing_pty.nim,
+    # gpui/tests/test_plat65_gpui_nim_tracing.nim) drive. They skip with
+    # `MISSING-PREREQ SKIP` when this is unset. The PATH nimsuggest is the
+    # stock one, which has no trace queries.
+    export CODETRACER_NIMSUGGEST="${ourPkgs.nim-fork}/libexec/nimsuggest"
+
+    # A STOCK Nim compiler, nixpkgs' at this flake's pin: the scenarios that
+    # record a Nim program the way a user without CodeTracer's fork would
+    # (`record-program { nim: stock }`; its C carries `#line` directives and
+    # no source map) record with it. The fork on PATH is not one.
+    export GENC_STOCK_NIM="${pkgs.nim}/bin/nim"
+
     # PLAT-37 — THE GPUI RUNTIME LIBRARY PATH, exported under its OWN name
     # rather than prepended to `LD_LIBRARY_PATH`.
     #
@@ -696,8 +733,17 @@ with pkgs;
     # point: three hand-rolled `tree-sitter generate` copies already exist
     # (three powershell jobs in codetracer.yml, and nix/packages/default.nix),
     # and a fourth is how the next path gets missed.
+    #
+    # CT_TREE_SITTER_NIM_PARSER is the parser generated ONCE by the
+    # tree-sitter-nim-parser package and substituted from the cache: the gate
+    # copies it when the checkout's grammar.js is the one it was generated
+    # from, rather than running `tree-sitter generate` (about 6 minutes at a
+    # 7.6 GB peak on a fresh CI runner), and generates as before otherwise.
+    # The package fetches its grammar at the submodule's gitlink, so it is
+    # the same whether or not the flake was evaluated with submodules.
     if [ -n "$ROOT_PATH" ] && [ -f "$ROOT_PATH/libs/tree-sitter-nim/grammar.js" ]; then
-      ROOT_DIR="$ROOT_PATH" bash "$ROOT_PATH/non-nix-build/ensure_tree_sitter_nim_parser.sh"
+      CT_TREE_SITTER_NIM_PARSER="${ourPkgs.tree-sitter-nim-parser}" \
+        ROOT_DIR="$ROOT_PATH" bash "$ROOT_PATH/non-nix-build/ensure_tree_sitter_nim_parser.sh"
     fi
 
     # CT_LD_LIBRARY_PATH is consumed at runtime by `ct` itself
@@ -707,16 +753,39 @@ with pkgs;
     export CT_LD_LIBRARY_PATH="${sqlite.out}/lib/:${pcre.out}/lib:${glib.out}/lib:${openssl.out}/lib:${gcc.cc.lib}/lib:${libzip.out}/lib:${zstd.out}/lib";
     export CODETRACER_LD_LIBRARY_PATH="$CT_LD_LIBRARY_PATH"
 
-    # LIBRARY_PATH = compile-time -L search path. Set so tup-sandboxed
-    # linker steps resolve -lssl / -lcrypto / -lsqlite3 / -lpcre /
-    # -lzip / -lzstd when Nim uses --dynlibOverride + --passL (tup
-    # strips NIX_LDFLAGS).
+    # libpcre's directory, from this shell's pinned nixpkgs, for
+    # scripts/detect-siblings.sh: the codetracer-nim sibling's bin/nim
+    # dlopen()s libpcre (pcre1; Nim's std/re does not bind pcre2) and the
+    # floating `nixpkgs` registry no longer carries it.
+    export CT_PCRE_LIB_DIR="${pcre.out}/lib";
+
+    # LIBRARY_PATH = compile-time -L search path. Set so the build's
+    # hermetic linker steps resolve -lssl / -lcrypto / -lsqlite3 / -lpcre /
+    # -lzip / -lzstd when Nim uses --dynlibOverride + --passL (the build's
+    # action environment strips NIX_LDFLAGS).
     export LIBRARY_PATH="${openssl.out}/lib:${sqlite.out}/lib:${pcre.out}/lib:${libzip.out}/lib:${zlib.out}/lib:${zstd.out}/lib${
       pkgs.lib.optionalString (!stdenv.isDarwin) ":${libbpf.out}/lib:${elfutils.out}/lib"
     }''${LIBRARY_PATH:+:$LIBRARY_PATH}";
 
+    # NO SELF-RPATH. stdenv's setup appends `-rpath $out/lib` to NIX_LDFLAGS,
+    # which is right for a package build, whose libraries land in $out/lib. In
+    # a dev shell $out is `<checkout>/outputs/out`, which nothing populates, so
+    # every binary linked here carried a run-time search path into the
+    # checkout that never exists. Measured on replay-server: RUNPATH
+    # `$ORIGIN:<checkout>/outputs/out/lib` from `cargo build` in this shell,
+    # against `$ORIGIN` alone from a build that does not export NIX_LDFLAGS.
+    # src/db-backend/build.rs gives replay-server exactly one search path, its
+    # own directory (codetracer-pm issue 2026-10-05, the 2026-10-12 addendum:
+    # a produced binary carries no load path into a build directory); this is
+    # the one entry the shell added behind its back. Only that flag is
+    # removed; anything else in NIX_LDFLAGS stays.
+    if [ -n "''${out:-}" ]; then
+      NIX_LDFLAGS="''${NIX_LDFLAGS//-rpath $out\/lib/}"
+      export NIX_LDFLAGS
+    fi
+
     # C_INCLUDE_PATH so Nim's direct gcc invocations see
-    # #include <bpf/libbpf.h> when tup sandboxes the build.
+    # #include <bpf/libbpf.h> when the build runs its actions hermetically.
     ${pkgs.lib.optionalString (!stdenv.isDarwin) ''
       export C_INCLUDE_PATH="${libbpf}/include''${C_INCLUDE_PATH:+:$C_INCLUDE_PATH}";
     ''}
@@ -729,7 +798,7 @@ with pkgs;
     export CT_TEST_CXX="${clang}/bin/clang++"
     export CMAKE_PREFIX_PATH="${gtest.dev}:${catch2_3}''${CMAKE_PREFIX_PATH:+:$CMAKE_PREFIX_PATH}"
 
-    # Frontend node_modules: bundled via Nix so tup picks them up
+    # Frontend node_modules: bundled via Nix so the build picks them up
     # deterministically. The symlink is recreated every shell entry
     # so a stale local one never wins.
     export NIX_NODE_PATH="${ourPkgs.node-modules-derivation}/bin/node_modules"
@@ -741,6 +810,19 @@ with pkgs;
 
     # Playwright (M5 + codetracer's own TS e2e).
     export PLAYWRIGHT_BROWSERS_PATH=${pkgs.playwright-driver.browsers}
+    ${pkgs.lib.optionalString stdenv.isDarwin ''
+      # A Playwright from npm looks for its own browser revision, not this one,
+      # so name the headless shell that is here; the folder names changed over
+      # time.
+      for ct_headless_shell in \
+        "$PLAYWRIGHT_BROWSERS_PATH"/chromium_headless_shell-*/chrome-mac/headless_shell \
+        "$PLAYWRIGHT_BROWSERS_PATH"/chromium_headless_shell-*/chrome-headless-shell-mac-*/chrome-headless-shell; do
+        if [ -z "''${PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH:-}" ] && [ -x "$ct_headless_shell" ]; then
+          export PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH="$ct_headless_shell"
+        fi
+      done
+      unset ct_headless_shell
+    ''}
     export PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=true
 
     # The font path for that browser. Only Linux reads it — macOS Chromium
@@ -750,8 +832,7 @@ with pkgs;
     # overriding a host configuration that already works.
     export FONTCONFIG_FILE="''${FONTCONFIG_FILE:-${fontsConf}}"
 
-    # Active build output directory. Linux defaults to the tup build
-    # (src/build-<config>); macOS/Windows default to the reprobuild build
+    # Active build output directory: the reprobuild build on every platform
     # (src/build-<config>-repro). CODETRACER_CONFIG (debug|release) selects
     # the configuration. We deliberately do NOT export CODETRACER_PREFIX: ct
     # and its sibling/test binaries resolve their prefix self-relatively from
@@ -762,10 +843,7 @@ with pkgs;
     # Build-Outputs-And-Path-Resolution.md.
     if [ -n "$ROOT_PATH" ]; then
       _ct_config="''${CODETRACER_CONFIG:-debug}"
-      case "$(uname -s)" in
-        Darwin) _ct_build_dir="$ROOT_PATH/src/build-''${_ct_config}-repro" ;;
-        *)      _ct_build_dir="$ROOT_PATH/src/build-''${_ct_config}" ;;
-      esac
+      _ct_build_dir="$ROOT_PATH/src/build-''${_ct_config}-repro"
       export CODETRACER_BUILD_DIR="''${CODETRACER_BUILD_DIR:-$_ct_build_dir}"
       export CODETRACER_REPO_ROOT_PATH=$ROOT_PATH
     fi
@@ -802,6 +880,27 @@ with pkgs;
     fi
     export CODETRACER_DEV_TOOLS=0
     export CODETRACER_LOG_LEVEL=INFO
+    # The cargo shim (reprobuild `repro-cargo-shim`, installed as
+    # libexec/repro-cargo-shim/cargo beside the `repro` that ships it) records which
+    # units of the target directory a build keeps live, so the daily `repro cargo gc`
+    # can free the rest; without a recorded live set gc never touches a target
+    # directory. reprobuild docs/cargo-gc.md.
+    # Only where the shim exists (a `repro` older than the one that ships it leaves
+    # the shell unchanged) and only on Linux until the shim is verified on macOS;
+    # REPRO_CARGO_SHIM_DIR names the directory explicitly and opts in on any host.
+    # REPRO_CARGO_RECORD=0 switches recording off at run time.
+    _cargo_shim_dir="''${REPRO_CARGO_SHIM_DIR:-}"
+    if [ -z "$_cargo_shim_dir" ] && [ "$(uname -s)" = Linux ]; then
+      if _cargo_shim_repro="$(command -v repro 2>/dev/null)" \
+         && _cargo_shim_repro="$(readlink -f "$_cargo_shim_repro" 2>/dev/null)"; then
+        _cargo_shim_dir="$(dirname "$(dirname "$_cargo_shim_repro")")/libexec/repro-cargo-shim"
+      fi
+    fi
+    if [ -x "$_cargo_shim_dir/cargo" ]; then
+      export PATH="$_cargo_shim_dir:$PATH"
+    fi
+    unset _cargo_shim_dir _cargo_shim_repro
+
 
     # Reprobuild expects to compile the project provider + interface
     # extractor against the SAME source the `repro` binary itself was
@@ -822,6 +921,11 @@ with pkgs;
     export BLAKE3_PREFIX=${pkgs.libblake3}
     export RUNQUOTA_SRC=${inputs.runquota}
     export XXHASH_PREFIX=${pkgs.xxHash}
+    # codetracer-trace-format-nim's recipe reads its tool paths from the
+    # schema-1 manifest its `toolPathsFile` variant selects, and that repo's
+    # flake publishes it. scripts/build-once.sh passes it to the reprobuild
+    # build; without it the recipe's provider refuses to start.
+    export CODETRACER_TRACE_FORMAT_NIM_TOOL_PATHS=${inputs'.codetracer-trace-format-nim.packages.repro-tool-paths}
 
     # repro's ASP solver dlopen()s libclingo by leaf name; ensure
     # the platform loader can find it. Match the flake-pinned clingo

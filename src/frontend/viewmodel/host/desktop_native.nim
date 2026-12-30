@@ -30,6 +30,8 @@ when defined(js):
   {.error: "desktop_native.nim is the C-backend desktop instantiation; " &
            "the JS/Electron renderer uses desktop_electron.nim".}
 
+import ../../../common/tool_lookup
+import ../../../common/command_start
 import std/[os, osproc, streams, strutils, tables, times, tempfiles, strtabs]
 
 import ../platform/outcome
@@ -43,7 +45,11 @@ import ../platform/download
 import ../platform/shell
 import ../platform/platform
 import ./native_vcs
+import ./native_agent_harbor_link
+
+export NativeSurface, LinkEnv, processEnv
 import ../../../ct_test/certificate_store_roots_native
+import ../../../common/config_file_write
 
 # ---------------------------------------------------------------------------
 # Filesystem
@@ -242,10 +248,10 @@ proc desktopProcess(profile: PlatformProfile): ProcessFacade =
   result = unavailableProcess(profile)
 
   result.run = proc(spec: ProcessSpec): PlatformFuture[PlatformOutcome[ProcessRunResult]] =
-    let options = {poUsePath}
+    let options = CommandStartOptions
     try:
       let child = startProcess(
-        spec.command, workingDir = spec.workingDir, args = spec.args,
+        commandToStart(spec.command), workingDir = spec.workingDir, args = spec.args,
         env = toStringTable(spec.env, spec.clearEnv), options = options)
       if spec.stdinText.len > 0:
         child.inputStream.write(spec.stdinText)
@@ -284,8 +290,9 @@ proc desktopProcess(profile: PlatformProfile): ProcessFacade =
                      ): PlatformFuture[PlatformOutcome[ProcessHandle]] =
     try:
       let child = startProcess(
-        spec.command, workingDir = spec.workingDir, args = spec.args,
-        env = toStringTable(spec.env, spec.clearEnv), options = {poUsePath})
+        commandToStart(spec.command), workingDir = spec.workingDir, args = spec.args,
+        env = toStringTable(spec.env, spec.clearEnv),
+        options = CommandStartOptions)
       if spec.stdinText.len > 0:
         child.inputStream.write(spec.stdinText)
         child.inputStream.flush()
@@ -340,7 +347,7 @@ proc desktopProcess(profile: PlatformProfile): ProcessFacade =
     resolvedOk(children[id].child.running())
 
   result.which = proc(program: string): PlatformFuture[PlatformOutcome[string]] =
-    let found = findExe(program)
+    let found = findTool(program)
     if found.len == 0:
       resolvedErr[string](pkNotFound, program & " is not on the search path")
     else:
@@ -379,19 +386,33 @@ proc pumpDesktopProcesses*() =
 proc desktopSettings(profile: PlatformProfile): SettingsFacade =
   result = unavailableSettings(profile)
 
+  proc ctHome(): string =
+    # An ABSOLUTE `$CODETRACER_HOME`, else "": a relative value is ignored
+    # (`common/ct_home`'s rule, SEC-895).
+    let v = getEnv("CODETRACER_HOME").strip()
+    if v.len > 0 and v.isAbsolute: v else: ""
+
+  proc userConfigDir(): string =
+    if ctHome().len > 0: ctHome() / "config"
+    else:
+      # An ABSOLUTE `$XDG_CONFIG_HOME`, else `~/.config`: an empty or
+      # relative value is ignored (the XDG spec; `common/ct_home`'s rule),
+      # so the user scope never resolves against the cwd.
+      let xdg = getEnv("XDG_CONFIG_HOME").strip()
+      if xdg.len > 0 and xdg.isAbsolute: xdg / "codetracer"
+      else: getHomeDir() / ".config" / "codetracer"
+
   proc scopeDir(scope: SettingsScope): string =
     case scope
     # `$CODETRACER_HOME/{config,tmp}` relocate the user and session scopes
     # with every other per-user location (`common/ct_home`'s rule, spelt
     # here because nothing under `viewmodel/host` imports `common/`).
-    of ssUser:
-      let ctHome = getEnv("CODETRACER_HOME").strip()
-      if ctHome.len > 0: absolutePath(ctHome) / "config"
-      else: getConfigDir() / "codetracer"
-    of ssWorkspace: getCurrentDir() / ".codetracer"
+    of ssUser: userConfigDir()
+    # Settings come only from the user's own configuration (SEC-895): the
+    # workspace scope is kept under it, never in the working directory.
+    of ssWorkspace: userConfigDir() / "workspace"
     of ssSession:
-      let ctHome = getEnv("CODETRACER_HOME").strip()
-      if ctHome.len > 0: absolutePath(ctHome) / "tmp" / "codetracer-session"
+      if ctHome().len > 0: ctHome() / "tmp" / "codetracer-session"
       else: getTempDir() / "codetracer-session"
 
   proc keyPath(scope: SettingsScope; key: string): string =
@@ -414,23 +435,23 @@ proc desktopSettings(profile: PlatformProfile): SettingsFacade =
 
   result.set = proc(scope: SettingsScope; key,
                     value: string): PlatformFuture[PlatformOutcome[Nothing]] =
-    try:
-      createDir(scopeDir(scope))
-      writeFile(keyPath(scope, key), value)
+    # Through `config_file_write`: a setting under the user's configuration
+    # directory may be a link into their dotfiles, and stays one.
+    let written = writeConfigFile(keyPath(scope, key), value)
+    if written.ok:
       resolvedOk()
-    except CatchableError as err:
-      resolvedErr[Nothing](pkFailed, "writing setting " & key & " failed", err.msg)
+    else:
+      resolvedErr[Nothing](pkFailed, "writing setting " & key & " failed",
+                           written.message)
 
   result.delete = proc(scope: SettingsScope;
                        key: string): PlatformFuture[PlatformOutcome[Nothing]] =
-    let path = keyPath(scope, key)
-    if not fileExists(path):
-      return resolvedOk()
-    try:
-      removeFile(path)
+    let removed = removeConfigFile(keyPath(scope, key))
+    if removed.ok:
       resolvedOk()
-    except CatchableError as err:
-      resolvedErr[Nothing](pkFailed, "deleting setting " & key & " failed", err.msg)
+    else:
+      resolvedErr[Nothing](pkFailed, "deleting setting " & key & " failed",
+                           removed.message)
 
   result.keys = proc(scope: SettingsScope;
                      prefix: string): PlatformFuture[PlatformOutcome[seq[string]]] =
@@ -465,7 +486,8 @@ proc desktopSettings(profile: PlatformProfile): SettingsFacade =
 # The instantiation
 # ---------------------------------------------------------------------------
 
-proc newDesktopNativePlatform*(): Platform =
+proc newDesktopNativePlatform*(surface = nsWindowless;
+                              env = processEnv()): Platform =
   ## The desktop instantiation for the C backend: the ViewModel suites, the
   ## headless session, `ct host`'s own process, and anything else that runs the
   ## front-end logic natively.
@@ -477,7 +499,15 @@ proc newDesktopNativePlatform*(): Platform =
   ## capabilities being data — a native desktop process genuinely has no
   ## clipboard, and saying so is more useful than a facade that fails at run
   ## time.
-  let profile = PlatformProfile(
+  ##
+  ## `surface` is what the process shows itself on. Opening Agent Harbor's
+  ## link (`capOpenAgentHarborTask`) depends on it: never without a window or
+  ## a terminal, and in the GPUI window (`nsWindow`) or a terminal in a local
+  ## graphical session (`nsTerminal`) where the operating system has a
+  ## handler for the scheme (`native_agent_harbor_link`). `env` is the
+  ## environment that decides the latter, injected for tests.
+  let linkOpener = newAgentHarborLinkOpener(surface, env)
+  var profile = PlatformProfile(
     kind: pkDesktop,
     displayName: "desktop (native)",
     capabilities: desktopCapabilities - {
@@ -485,7 +515,7 @@ proc newDesktopNativePlatform*(): Platform =
       capDownloadFile, capOpenFileDialog, capSaveFileDialog, capDirectoryPicker,
       capOpenExternalUrl, capRevealInFileManager,
       capWindowControls, capWindowFullscreen, capNativeMenuBar, capMultiWindow,
-      capSecretStore, capFilesystemWatch},
+      capSecretStore, capFilesystemWatch, capOpenAgentHarborTask},
     degradations: @[
       DegradationRule(capability: capClipboardRead, behaviour:
         "a native desktop process has no clipboard; the Electron renderer has"),
@@ -522,6 +552,25 @@ proc newDesktopNativePlatform*(): Platform =
         "second native watcher would be a second implementation of one " &
         "capability"),
     ])
+  if linkOpener.offered:
+    profile.capabilities.incl capOpenAgentHarborTask
+  else:
+    # Why it is not offered here, in the words the profile is read in.
+    profile.degradations.add DegradationRule(capability: capOpenAgentHarborTask,
+                                             behaviour: linkOpener.why)
+
+  var shellFacade = unavailableShell(profile)
+  if linkOpener.offered:
+    shellFacade.openAgentHarborTask = proc(sessionId: string
+        ): PlatformFuture[PlatformOutcome[Nothing]] =
+      # Only `agentHarborTaskUrl(sessionId)` is ever opened; the opener
+      # builds it, and an id outside the grammar is refused here first.
+      if agentHarborTaskUrl(sessionId).len == 0:
+        return refuseAgentHarborTask(sessionId)
+      let why = linkOpener.open(sessionId)
+      if why.len > 0:
+        return resolvedErr[Nothing](pkFailed, "cannot open Agent Harbor", why)
+      resolvedOk()
 
   let procFacade = desktopProcess(profile)
   Platform(
@@ -532,4 +581,4 @@ proc newDesktopNativePlatform*(): Platform =
     settings: desktopSettings(profile),
     clipboard: unavailableClipboard(profile),
     download: unavailableDownload(profile),
-    shell: unavailableShell(profile))
+    shell: shellFacade)

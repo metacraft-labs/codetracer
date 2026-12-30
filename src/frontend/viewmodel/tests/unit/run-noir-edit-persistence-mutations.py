@@ -237,6 +237,7 @@ def apply(mut: Mutation) -> str:
 
 sys.path.insert(0, str(ROOT / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
 
 
 def main() -> int:
@@ -258,6 +259,9 @@ def main() -> int:
     refused = refuse_undeclared_arms(sys.argv[1:], globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     argparse.ArgumentParser(
         prog=Path(__file__).name,
         description=__doc__.splitlines()[0]).parse_args(sys.argv[1:])
@@ -267,7 +271,12 @@ def main() -> int:
     if control.failed or not control.compiled:
         print(f"CONTROL IS NOT GREEN: rc={control.rc} failed={control.failed}")
         return 1
-    missing = [c for c in CHECKS if c not in control.passed]
+    # `COUNT` is a whole-run tally (`whenEveryTestRan`,
+    # src/common/assertion_tally.nim), not a case: it prints `[FAILED] COUNT`
+    # and exits 1 when it fails, and no result line when it passes, so a
+    # control that exited 0 has it passing.
+    missing = [c for c in CHECKS if c not in control.passed and
+               not (c == COUNT and control.rc == 0)]
     if missing:
         print(f"CONTROL DID NOT RUN {len(missing)} CHECKS: {missing}")
         return 1
@@ -275,6 +284,7 @@ def main() -> int:
 
     problems = 0
     for mut in MUTATIONS + DECLARED_SURVIVORS:
+        run_log_tag(mut)
         original = apply(mut)
         try:
             res = run_suite()

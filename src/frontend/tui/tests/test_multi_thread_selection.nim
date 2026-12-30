@@ -55,6 +55,7 @@
 ## ## No mocks
 
 import std/[json, strutils, unittest]
+import ../../../common/assertion_tally
 
 import isonim/core/[signals, computation]
 import isonim/viewmodel
@@ -192,7 +193,7 @@ suite "CTUI-6: the thread selector is blocked on the recorder":
       ck callStackScreen(model, 60, 8).visible.len ==
          min(frames.len, 8 - 1)
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     ## Both arms ran, and the tally is derived from that rather than
     ## hand-totalled.
     ck skipArmRan

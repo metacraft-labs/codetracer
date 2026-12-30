@@ -23,7 +23,11 @@
 # arrangement PLAT-40/41/44 use, because a compositor is not a CI dependency.
 #
 # PREREQUISITES are refused BY NAME, never skipped: sway, wayland-info, grim,
-# the `calc` recording and a binary that pins the WINDOWED shim.
+# the `calc` recording and a binary that pins the WINDOWED shim. On macOS the
+# window opens on the session's window server, each grab is the window's own
+# surface at its point extent, and the blank control is the capture path's
+# refusal of an absent owner; its prerequisites are in
+# `ci/lib/gpui-window-capture.sh`'s `gpui_capture_darwin_prereqs`.
 set -uo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -52,7 +56,7 @@ inside() {
 	# THE PRODUCT'S OWN MEMORY IS EMPTY: the window must open the shared
 	# default, and a remembered `gpui-layout.json` would open something else.
 	export CODETRACER_TUI_LAYOUT_DIR="${OUT}/state"
-	capture_blank
+	capture_blank || return 1
 	capture_window shared "--dock-out=${OUT}/shared.dock.json"
 	# Nothing was remembered by merely opening a window.
 	if [ -n "$(ls -A "${OUT}/state")" ]; then
@@ -68,14 +72,26 @@ fi
 
 [ -x "${BIN}" ] || fail "${BIN} is not built"
 [ -d "${TRACE}" ] || fail "the calc recording is not at ${TRACE} — run 'just test-tui' once"
-for tool in sway wayland-info grim; do
-	command -v "${tool}" >/dev/null 2>&1 || fail "'${tool}' is not on PATH"
-done
+DARWIN=0
+[ "$(uname -s)" = "Darwin" ] && DARWIN=1
+if [ "${DARWIN}" = "0" ]; then
+	for tool in sway wayland-info grim; do
+		command -v "${tool}" >/dev/null 2>&1 || fail "'${tool}' is not on PATH"
+	done
+fi
 [ "${CODETRACER_WINDOW_BIN_PINS_SHIM:-0}" = "1" ] ||
 	fail "this lane needs a binary built with -d:gpuiShimPath=<windowed shim>
       (CODETRACER_WINDOW_BIN_PINS_SHIM=1); it does not swap the shared shim."
-bash "${ISONIM_GPUI}/scripts/wayland-run-test.sh" -- \
+if [ "${DARWIN}" = "1" ]; then
+	# No compositor: the window opens on the window server of the session
+	# this runs in, which must be a live, unlocked GUI session.
+	gpui_capture_darwin_prereqs "${root}" || fail "the macOS capture prerequisites (above)"
 	bash "${root}/ci/test/plat45-arrangement-window.sh" --inside
-rc=$?
+	rc=$?
+else
+	bash "${ISONIM_GPUI}/scripts/wayland-run-test.sh" -- \
+		bash "${root}/ci/test/plat45-arrangement-window.sh" --inside
+	rc=$?
+fi
 echo "plat45-arrangement-window: rc=${rc}"
 exit "${rc}"

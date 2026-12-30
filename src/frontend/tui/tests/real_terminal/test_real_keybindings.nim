@@ -71,6 +71,7 @@
 ## ## Templates, not procs, for anything that calls `check`
 
 import std/[options, strutils, times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 
@@ -371,7 +372,7 @@ suite "CTUI-9 Tier 2: the keymap on a real terminal":
     ck modeStyle(umNormal).role == srModeNormal
     ck modeStyle(umCommand).role == srModeCommand
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

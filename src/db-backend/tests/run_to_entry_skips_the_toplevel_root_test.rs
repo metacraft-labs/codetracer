@@ -425,3 +425,108 @@ fn a_root_whose_body_starts_on_the_entry_line_is_the_entry() {
     let (name, depth, _) = at(&mut session);
     assert_eq!((name.as_str(), depth), ("<toplevel>", 0));
 }
+
+/// The recording's beginning is where it opens. On the root's entry step, one
+/// record earlier, the next Step Over would pass the whole program.
+#[test]
+fn reverse_continue_ends_where_the_recording_opens() {
+    let dir = tempfile::tempdir().unwrap();
+    let python = write_bundle(dir.path(), Shape::Wrapped);
+    let javascript = write_js_module_bundle(dir.path());
+    let merged = write_bundle(dir.path(), Shape::MergedEntry);
+    for (recording, next_line) in [(python, 3), (javascript, 2), (merged, 2)] {
+        let mut session = open(&recording);
+        session.run_to_entry().expect("run to entry");
+        let entry = session.current_step_id();
+
+        session.step(Action::Continue, true).expect("continue");
+        assert!(session.current_step_id() > entry, "{recording:?}: Continue moved");
+        for press in 1..=2 {
+            let hit = session.step(Action::Continue, false).expect("reverse continue");
+            assert!(!hit, "no breakpoint is set");
+            assert_eq!(session.current_step_id(), entry, "{recording:?}: press {press}");
+        }
+
+        session.step(Action::Next, true).expect("step over");
+        assert_eq!(
+            at(&mut session).2,
+            next_line,
+            "{recording:?}: one line, not the program"
+        );
+    }
+}
+
+/// A program of three lines whose recording ends with two thread exits,
+/// records without a source position.
+fn write_bundle_with_closing_records(dir: &Path) -> PathBuf {
+    let name = "closing_records";
+    let trace_path = dir.join(name);
+    let mut writer = NimTraceWriter::new(name, &[], TraceEventsFileFormat::Ctfs);
+    writer.set_workdir(dir);
+    writer.begin_writing_trace_metadata(&trace_path).unwrap();
+    writer.finish_writing_trace_metadata().unwrap();
+    writer.begin_writing_trace_events(&trace_path).unwrap();
+    writer.begin_writing_trace_paths(&trace_path).unwrap();
+    writer.finish_writing_trace_paths().unwrap();
+    let path = Path::new(SRC);
+    writer.start(path, Line(1));
+    writer.register_step(path, Line(2));
+    writer.register_step(path, Line(3));
+    writer.register_thread_exit(1);
+    writer.register_thread_exit(2);
+    writer.finish_writing_trace_events().unwrap();
+    writer.close().unwrap();
+    dir.join(format!("{name}.ct"))
+}
+
+#[test]
+fn continue_ends_on_the_last_step_that_has_a_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = open(&write_bundle_with_closing_records(dir.path()));
+
+    // The control: the recording's last record really has no line.
+    let reader = session.reader.clone();
+    let last = reader.step(reader.last_step_id().unwrap()).unwrap();
+    assert!(last.line.0 < 1, "the closing record has no source position");
+
+    session.run_to_entry().expect("run to entry");
+    session.step(Action::Continue, true).expect("continue");
+    assert_eq!(at(&mut session).2, 3);
+    session.step(Action::Continue, true).expect("continue");
+    assert_eq!(at(&mut session).2, 3, "a second press stays");
+
+    // From a record behind the last source step, a press stays too.
+    session.step_id_jump(last.step_id);
+    session.step(Action::Continue, true).expect("continue");
+    assert_eq!(session.current_step_id(), last.step_id);
+}
+
+/// A recording published without its sources has no line on any step.
+#[test]
+fn continue_reaches_the_last_record_of_a_recording_without_lines() {
+    let dir = tempfile::tempdir().unwrap();
+    let name = "no_lines";
+    let trace_path = dir.path().join(name);
+    let mut writer = NimTraceWriter::new(name, &[], TraceEventsFileFormat::Ctfs);
+    writer.set_workdir(dir.path());
+    writer.begin_writing_trace_metadata(&trace_path).unwrap();
+    writer.finish_writing_trace_metadata().unwrap();
+    writer.begin_writing_trace_events(&trace_path).unwrap();
+    writer.begin_writing_trace_paths(&trace_path).unwrap();
+    writer.finish_writing_trace_paths().unwrap();
+    for thread in 1..=3 {
+        writer.register_thread_start(thread);
+    }
+    writer.finish_writing_trace_events().unwrap();
+    writer.close().unwrap();
+
+    let mut session = open(&dir.path().join(format!("{name}.ct")));
+    let reader = session.reader.clone();
+    let last = reader.last_step_id().expect("the thread records are steps");
+    assert!(last > reader.first_step_id().unwrap(), "more than one record");
+    assert!((0..=last.0).all(|id| reader.step(StepId(id)).unwrap().line.0 < 1));
+
+    session.run_to_entry().expect("run to entry");
+    session.step(Action::Continue, true).expect("continue");
+    assert_eq!(session.current_step_id(), last);
+}

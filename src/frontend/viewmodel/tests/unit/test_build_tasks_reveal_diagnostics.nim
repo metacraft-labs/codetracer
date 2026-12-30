@@ -21,6 +21,9 @@
 ##     native backend the host RUNS THE COMMAND with the real `gcc` on the
 ##     PLAT-56 project (`build_fixtures/plat56_c_build`), in the task's
 ##     working directory, into a real `BuildVM`;
+##   * a session with no project folder (the New File session) starts no
+##     build, whatever the verb, and says why — the picker too
+##     (Edit-Mode-Toolbar.md EMT-D34);
 ##   * `problemMatcher: none` makes no Problems row;
 ##   * THE REVEAL RULE (`build_auto_reveal`) over a real `BuildVM` fed a real
 ##     failing, warning and clean build: reveal on start, reveal Problems on
@@ -40,9 +43,14 @@
 ## the module's output, not replacing a collaborator. The JavaScript backend
 ## cannot start a process, so there it reads the same build's recorded
 ## transcript (`Plat56FailTranscript`), which the native run asserts the
-## compiler still writes.
+## compiler still writes. The wasm32 module cannot start one either
+## (`std/osproc` links `posix_spawnp`, which emscripten declares and does not
+## define), but its Node test host can: there `start` hands the same shell
+## command to the host's `child_process.spawnSync`, so the real `gcc` still
+## runs, on the host filesystem the lane exposes with `-sNODERAWFS`.
 
 import std/[strutils, unittest]
+import ../../../../common/assertion_tally
 
 import isonim/core/[owner, signals, computation]
 
@@ -55,7 +63,9 @@ import ../../viewmodels/build_auto_reveal
 import ../../viewmodels/editor_diagnostics
 import ./build_fixtures/plat56_c_build
 
-when not defined(js):
+when defined(wasm32):
+  import std/[json, os]
+elif not defined(js):
   import std/[os, osproc]
 
 var asserted = 0
@@ -64,7 +74,7 @@ template ck(condition: untyped) =
   inc asserted
   check condition
 
-const ExpectedAssertions = when defined(js): 140 else: 142
+const ExpectedAssertions = when defined(js): 153 else: 155
 
 const SpecExample = """# In project config or .codetracer/build.yaml
 tasks:
@@ -95,6 +105,25 @@ proc transcriptOf(command: string): tuple[lines: seq[string]; code: int] =
     else: (newSeq[string](), 0)
   else:
     discard
+
+when defined(wasm32):
+  proc evaluateScript(script: cstring): cstring {.importc: "emscripten_run_script_string",
+    header: "<emscripten.h>".}
+
+  proc execCmdEx(command: string): tuple[output: string; exitCode: int] =
+    ## `osproc.execCmdEx` through the Node host: the same `/bin/sh -c`
+    ## command line, its output with stderr joined to stdout (the
+    ## `poStdErrToStdOut` execCmdEx defaults to) and its exit status. JSON
+    ## carries the command and the result across the boundary, so nothing
+    ## is quoted twice.
+    let script = "JSON.stringify((function() {" &
+      "const r = require('child_process').spawnSync('/bin/sh', ['-c', " &
+      $(%("exec 2>&1\n" & command)) & "], {encoding:'utf8', maxBuffer:64*1024*1024});" &
+      "if (r.error) throw r.error;" &
+      "if (r.status === null) throw new Error('sh terminated: ' + r.signal);" &
+      "return {code:r.status, output:r.stdout};})())"
+    let response = parseJson($evaluateScript(cstring(script)))
+    (response["output"].getStr, response["code"].getInt)
 
 when not defined(js):
   var projectDir = writePlat56Project("ct-build-tasks-")
@@ -358,6 +387,37 @@ suite "acting":
         NoBuildTasksText
       dispose()
 
+  test "EMT-D34: a session with no project folder builds nothing, and says so":
+    # The desktop's New File session: no folder for a task file to be read
+    # from, none for a command to run in. Every verb that would start a
+    # build is refused before the host is asked to start anything; the
+    # pane's own words still act.
+    createRoot proc(dispose: proc()) =
+      let vm = createBuildVM(nil)
+      let errs = createErrorsVM(nil)
+      let log = new seq[string]
+      var host = newHostFor(vm, errs, log)
+      host.projectDir = ""
+      ck not host.hasProjectFolder
+      let c = inferredBuildTasks(Plat56PassCommand)
+      for line in [":build", ":build " & Plat56PassCommand, ":build: default"]:
+        ck runBuildVerb(host, c, parseBuildVerb(line)) == NoProjectFolderBuildText
+      ck runBuildChoice(host, c, buildTaskEntries(c)[0]) ==
+        NoProjectFolderBuildText
+      ck log[].len == 0
+      ck vm.status.val == bsIdle
+      ck NoProjectFolderBuildText.startsWith("No project folder is open.")
+      ck runBuildVerb(host, c, parseBuildVerb(":build: history")) == ""
+      ck log[] == @["history"]
+      # The picker says it too, ahead of "add a task file".
+      ck pickerNote(BuildTaskConfig(), hasProjectFolder = false) ==
+        NoProjectFolderBuildText
+      ck pickerNote(BuildTaskConfig()) == NoBuildTasksText
+      # A folder of whitespace is no folder.
+      host.projectDir = "  "
+      ck runBuildVerb(host, c, parseBuildVerb(":build")) == NoProjectFolderBuildText
+      dispose()
+
   when not defined(js):
     test "the project's file, read from disk":
       createDir(projectDir / ".codetracer")
@@ -517,7 +577,6 @@ suite "the editor's marks":
 when not defined(js):
   removeDir(projectDir)
 
-suite "the count":
-  test "every assertion ran":
-    checkpoint("asserted: " & $asserted)
-    check asserted == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  checkpoint("asserted: " & $asserted)
+  check asserted == ExpectedAssertions

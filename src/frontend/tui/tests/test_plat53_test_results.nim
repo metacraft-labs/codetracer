@@ -27,6 +27,12 @@
 ##     Current Tab** record the selected test with the real `ct record-test`
 ##     and open the recording where the command says, whatever the setting;
 ##     with nothing selected the command says so and runs nothing;
+##   * Edit-Mode-Toolbar.md §9.4 — the palette's **Project: Run** / **Project:
+##     Run in Current Tab** write a modified buffer first, record the
+##     project's program with the real `ct record` (one run per window: the
+##     test pair waits), and hand the recording to the window under the
+##     project's key at the command's destination; a re-run says it reuses the
+##     run's tab; a folder with no project runs nothing and says why;
 ##   * §5 — A RUN KILLED MID-WAY SETTLES: `ct test run` killed with SIGKILL
 ##     (its whole process group) leaves no "running…", says it was ended by a
 ##     signal, and the ▶ is live again; a host with no `ct` refuses with a
@@ -41,9 +47,11 @@
 ## real recording (`traceFolderProblem`): it captures, it does not pretend.
 
 import std/[os, posix, strutils, monotimes, tempfiles, times, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 
+import ../app/edit_binding   # the project's Run writes a dirty buffer first
 import ../app/runtime
 import ../app/tui_app
 import ../app/theme/capabilities
@@ -51,7 +59,7 @@ import ../app/views/shell
 import ../app/views/test_results_pane
 import ../host/test_results_source
 import ../../viewmodel/host/native_test_host   # `running`, the job's pid
-from ../host/native_host import recordingFolderOf, traceFolderProblem
+from ../../host/native_host import recordingFolderOf, traceFolderProblem
 import ./fixtures/fixture_provider
 import ./fixtures/plat53_noir_project
 import ../../../common/view_vocabulary
@@ -60,7 +68,7 @@ from ../../view_vocabulary/pane_views import testResultsPaneView,
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count.
-const ExpectedAssertions = 166
+const ExpectedAssertions = 190
 
 var countedAssertions = 0
 
@@ -138,12 +146,11 @@ suite "PLAT-53: the terminal's Test Results painter":
       if not (row0.contains("test_passes_with_a_rather_long_name") or
               row0.contains("…")):
         inc bad; checkpoint("cut at " & $width & ": " & row0)
-      # Every control hit-tests as drawn.
+      # Every control hit-tests as drawn (single smart action button + row + run).
       let a = area.col + f.starts[4]
-      if f.mode != fmScroll and a + 3 < area.col + area.width:
+      if f.mode != fmScroll and a + 1 < area.col + area.width:
         let r1 = s.listTop + 1
-        if m.testsTargetAt(s, area, r1, a).kind != tpRefresh or
-           m.testsTargetAt(s, area, r1, a + 2).kind != tpOpen or
+        if m.testsTargetAt(s, area, r1, a).kind != tpOpen or
            m.testsTargetAt(s, area, r1, area.col + 3).kind != tpRow or
            m.testsTargetAt(s, area, s.listTop + 2, area.col + 4).kind != tpRow:
           inc bad; checkpoint("hits at " & $width)
@@ -167,7 +174,7 @@ suite "PLAT-53: the terminal's Test Results painter":
     ck g.styleAt(s.listTop + 4, 0).role == srChromeMuted
     ck s.trackCol == -1                     # five lines fit in eleven
     ck s.painted.len == 5
-    ck s.painted[1].contains("⟳ ⏺⏵")
+    ck s.painted[1].endsWith(" 12ms ⏺⏵")    # one control, after the duration
 
   test "a long message wraps; the list overflows into a scrollbar":
     var m = sampleModel()
@@ -302,12 +309,13 @@ suite "PLAT-53: the terminal's Test Results pane over the real host":
     ck src.host.running
     ck rt.app.tests.headline == "running…"
     ck not rt.app.tests.run.enabled
-    # A DISABLED CONTROL SAYS WHY and runs nothing: ⟳ while the suite runs.
+    # A DISABLED CONTROL SAYS WHY and runs nothing: smart button while the suite runs (unrecorded).
     let (_, s1) = rt.testsPaneScreen()
-    let refreshCol = area.col + s1.fit.starts[4]
-    let busy = rt.press(s1.listTop, refreshCol)
+    let openCol = area.col + s1.fit.starts[4]
+    let busy = rt.press(s1.listTop, openCol)
     ck busy.paneClick.kind == pcNone
-    ck rt.app.notification == "A test run is already in progress"
+    ck rt.app.notification ==
+      "A test run is already in progress — and this test has no recording yet"
     ck rt.settle(src)
     # THE RUNNER'S VERDICTS.
     ck rt.app.tests.headline.startsWith("1 passed, 1 failed")   # "· 1.2s"
@@ -358,8 +366,8 @@ suite "PLAT-53: the terminal's Test Results pane over the real host":
     # THE FAILING TEST'S ⏵ — record-and-open: the real `ct record-test`.
     let (_, s3) = rt.testsPaneScreen()
     let failRow = s3.listTop + s3.listRowOf(1)
-    let openCol = area.col + s3.fit.starts[4] + 2
-    let o = rt.press(failRow, openCol)
+    let failOpenCol = area.col + s3.fit.starts[4]
+    let o = rt.press(failRow, failOpenCol)
     ck o.paneClick.kind == pcTestsOpen and o.paneClick.text == rt.app.tests.rows[1].testId
     ck src.applyClick(rt, o.paneClick)
     ck src.host.running
@@ -372,7 +380,7 @@ suite "PLAT-53: the terminal's Test Results pane over the real host":
     ck rt.app.tests.rows[1].open.label == "⏵"
     ck rt.app.tests.rows[1].open.mode == "open-existing"
     ck rt.app.tests.rows[1].open.title.endsWith(
-      "Press ⟳ to record it again first. " & OpensInNewTabText)
+      "Right-click to re-record it. " & OpensInNewTabText)
     # §4.2: a recording is not a verdict — the record run began a run (the
     # last verdicts cleared, as on the desktop) and reported none.
     ck rt.app.tests.headline == "2 tests, not run yet"
@@ -381,15 +389,17 @@ suite "PLAT-53: the terminal's Test Results pane over the real host":
     # no longer overflows, so the columns took back the scrollbar's cell.)
     let (_, s5) = rt.testsPaneScreen()
     let o2 = rt.press(s5.listTop + s5.listRowOf(1),
-                      area.col + s5.fit.starts[4] + 2)
+                      area.col + s5.fit.starts[4])
     ck src.applyClick(rt, o2.paneClick)
     ck not src.host.running
     ck opened.len == 2 and opened[1] == opened[0]
     ck rt.app.tests.rows[1].recordingId == recording
-    # Enter on the selected row is its ⏵.
+    # Enter on the selected row is its ⏵: the pane runs it (no click is
+    # handed on), and it opens the same recording, running nothing.
     discard rt.press(failRow, area.col + 4)
     let enter = rt.handleToken("\r", 0)
-    ck enter.paneClick.kind == pcTestsOpen
+    ck enter.paneClick.kind == pcNone and not src.host.running and
+       opened.len == 3 and opened[2] == opened[0]
     # §5: A RUN KILLED MID-WAY SETTLES.
     let (_, s4) = rt.testsPaneScreen()
     let again = rt.press(area.row, s4.runCol)
@@ -518,7 +528,7 @@ suite "Test-Results-Pane.md §9: the destination, the hover, a maximized pane":
       "Opens in a new tab; Ctrl+click opens it in this tab.")
     let (area, s) = rt.testsPaneScreen()
     let row = s.listTop + s.listRowOf(1)
-    let col = area.col + s.fit.starts[4] + 2
+    let col = area.col + s.fit.starts[4]
     # Plain: the setting (a new tab). Ctrl (SGR bit 16): inverted.
     let plain = rt.press(row, col)
     ck plain.paneClick.kind == pcTestsOpen and plain.paneClick.behaviour == ""
@@ -539,10 +549,11 @@ suite "Test-Results-Pane.md §9: the destination, the hover, a maximized pane":
        topCurrentTab
     ck rt.app.tests.rows[1].open.title.endsWith(
       "Opens in this tab, ending its session; Ctrl+click opens a new tab.")
-    # … which Enter on the selected row then uses, and Ctrl inverts back.
+    # … which Enter on the selected row then uses (the pane runs it; no click
+    # is handed on), and Ctrl inverts back.
     discard rt.press(row, area.col + 4)
     let enter = rt.handleToken("\r", 0)
-    ck src.applyClick(rt, enter.paneClick)
+    ck enter.paneClick.kind == pcNone
     let back = rt.press(row, col, button = 16)
     ck src.applyClick(rt, back.paneClick)
     ck asked == @[topNewTab, topCurrentTab, topCurrentTab, topNewTab]
@@ -579,17 +590,19 @@ suite "Test-Results-Pane.md §9: the destination, the hover, a maximized pane":
     rt.app.notification = "what the line said"
     let (area, s) = rt.testsPaneScreen()
     let row = s.listTop + s.listRowOf(1)
-    let openCol = area.col + s.fit.starts[4] + 2
+    let openCol = area.col + s.fit.starts[4]
     proc statusLine(): string = rt.shellScreenOf().rows[^1]
-    # `?1003` motion with no button (SGR 35) over the failing test's `⏵`.
+    # `?1003` motion with no button (SGR 35) over the failing test's smart button `⏵`.
     let moved = rt.handleToken(sgr(35, row, openCol, true), 0)
     ck moved.repaint
     let title = rt.app.tests.rows[1].open.title
     ck rt.app.testsHover == title
     ck statusLine().contains(title[0 ..< 30])
-    # Over `⟳`, then the ▶: their titles.
-    discard rt.handleToken(sgr(35, row, openCol - 2, true), 0)
-    ck rt.app.testsHover == rt.app.tests.rows[1].refresh.title
+    # Right-clicking a row opens the full 7-item context menu with live shortcuts and disabled states.
+    discard rt.press(row, area.col + 4, button = 2)
+    ck rt.app.contextMenu.open and rt.app.contextMenu.menu.entries.len == 7
+    rt.app.contextMenu.close()
+    # Over the ▶: its title.
     discard rt.handleToken(sgr(35, area.row, s.runCol, true), 0)
     ck rt.app.testsHover == rt.app.tests.run.title
     ck statusLine().contains(rt.app.tests.run.title[0 ..< 20])
@@ -625,7 +638,7 @@ suite "Test-Results-Pane.md §9: the destination, the hover, a maximized pane":
     ck at >= 0
     let menuArea = rt.shellScreenOf().contextMenuArea
     discard rt.press(menuArea.row + 1 + at, menuArea.col + 3)
-    ck rt.maximize.active and rt.maximize.pane == paneTestResults
+    ck rt.shownZoom.active and rt.shownZoom.zoomedPane == paneTestResults
     # The pane is drawn over the whole body now; its ▶ is at the right edge.
     let (area, s) = rt.testsPaneScreen()
     ck area.width > Cols div 2
@@ -638,7 +651,7 @@ suite "Test-Results-Pane.md §9: the destination, the hover, a maximized pane":
     ck rt.app.tests.selected == 1
     # And its `⏵` is a press on that test.
     let open = rt.press(s.listTop + s.listRowOf(1),
-                        area.col + s.fit.starts[4] + 2)
+                        area.col + s.fit.starts[4])
     ck open.paneClick.kind == pcTestsOpen and
        open.paneClick.text == rt.app.tests.rows[1].testId
     src.close()
@@ -682,10 +695,10 @@ suite "Test-Results-Pane.md §9: the destination, the hover, a maximized pane":
     # Select the failing test (a press on its name focuses the pane).
     discard rt.press(row, area.col + 4)
     ck rt.app.tests.selected == 1
-    # Enter: the setting (a new tab). Ctrl+Enter (`CSI 13;5u`): inverted.
+    # Enter: the setting (a new tab); the pane runs it, no click is handed on.
+    # Ctrl+Enter (`CSI 13;5u`): inverted.
     let enter = rt.handleToken("\r", 0)
-    ck enter.paneClick.kind == pcTestsOpen and enter.paneClick.behaviour == ""
-    ck src.applyClick(rt, enter.paneClick)
+    ck enter.paneClick.kind == pcNone
     let ctrlEnter = rt.handleToken("\x1b[13;5u", 0)
     ck ctrlEnter.paneClick.kind == pcTestsOpen and
        ctrlEnter.paneClick.text == rt.app.tests.rows[1].testId and
@@ -735,7 +748,114 @@ suite "Test-Results-Pane.md §9: the destination, the hover, a maximized pane":
     removeDir(state)
     removeDir(project)
 
-  test "the assertion count":
+  test "the palette's Project: Run and Run in Current Tab record the project":
+    # Edit-Mode-Toolbar.md §9.4: the project's Run from the terminal's
+    # palette — a modified buffer WRITTEN first (EMT-D17), then the project's
+    # program recorded with the real `ct record` (which is `nargo trace` in
+    # the crate) and opened where the COMMAND says, by the placement a
+    # test's recording takes; a re-run reuses the run's tab (rule 4). The
+    # opener is the capturing seam: it records the destination and the
+    # folder it was handed, a real trace the trace store resolved.
+    doAssert ctBin.len > 0, "prerequisite missing: ct (build it, or set CT_BIN)"
+    let state = createTempDir("ct-plat53-state-", "")
+    let lanesState = getEnv("CODETRACER_TUI_LAYOUT_DIR")
+    putEnv("CODETRACER_TUI_LAYOUT_DIR", state)
+    let project = writePlat53RunProject()
+    let app = newTuiApp()
+    app.projectRoot = project
+    let rt = newTuiRuntime(app, caps(), Cols, Rows)
+    discard rt.enableLayoutBinding()
+    rt.editServices.writeFile = proc(relative, text: string): EditWriteResult =
+      writeFile(project / relative, text)
+      EditWriteResult(ok: true)
+    var asked: seq[TraceOpenPolicy] = @[]
+    var keys: seq[string] = @[]
+    var folders: seq[string] = @[]
+    var placedVM: TestResultsVM = nil
+    let src = newTestsSource(
+      projectRoot = proc(): string = app.projectRoot,
+      ctBinary = proc(): string = ctBin,
+      resolveFolder = proc(id: string): string = recordingFolderOf(id),
+      openFolder = proc(testId, recordingId, folder: string;
+                        policy: TraceOpenPolicy): string =
+        asked.add policy
+        keys.add testId
+        folders.add folder
+        # As the terminal's placement does (`main.placeTestRecording`).
+        placedVM.noteTestTab(testId, 9, recordingId)
+        "")
+    placedVM = src.vm
+    src.refresh(rt)
+    # A replay tab is current; the setting says the current tab.
+    ck src.setTabs(1, replaceable = true, shown = true)
+    ck src.host.setReplayOpen(topCurrentTab).len > 0
+    # A buffer with an unsaved change.
+    app.editSession = newEditSession()
+    discard app.editSession.openFile("src/main.nr", Plat53MainNr)
+    let buf = app.editSession.activeBuffer()
+    buf.moveCaretTo(0, 0)
+    discard buf.applyEditKey("Enter", 1)
+    ck buf.isDirty
+    # **Project: Run** — a new tab, whatever the setting.
+    var outcome = RuntimeOutcome()
+    rt.runMenuAction(runProgramCommandTarget(topNewTab), outcome)
+    ck not buf.isDirty
+    ck readFile(project / "src" / "main.nr") == "\n" & Plat53MainNr
+    ck outcome.paneClick.kind == pcRunProgramIn
+    ck src.applyClick(rt, outcome.paneClick)
+    ck src.host.running
+    # The status line says what was written, then where the run opens.
+    ck rt.app.notification == "wrote src/main.nr before the run; recording " &
+      project & "; it opens in a new tab"
+    # One run per window: the palette's test pair waits for it.
+    rt.app.tests.selected = 0
+    var busy = RuntimeOutcome()
+    rt.runMenuAction(runTestCommandTarget(topNewTab), busy)
+    ck src.applyClick(rt, busy.paneClick)
+    ck rt.app.notification == DesktopRunAlreadyGoingText
+    ck rt.settle(src)
+    ck asked == @[topNewTab]
+    ck keys == @[programRunKey(project)]
+    ck folders.len == 1 and traceFolderProblem(folders[0]) == ""
+    ck rt.app.notification.startsWith("opened the recording ")
+    # The pane ran no test.
+    ck rt.app.tests.rows.len == 2 and rt.app.tests.rows[0].recordingId == ""
+    # **Project: Run in Current Tab** again: the run has a tab now, so the
+    # re-run goes there (rule 4) — and it is a NEW recording.
+    var again = RuntimeOutcome()
+    rt.runMenuAction(runProgramCommandTarget(topCurrentTab), again)
+    ck src.applyClick(rt, again.paneClick)
+    ck rt.app.notification == "recording " & project &
+      "; it opens in the tab it already has"
+    ck rt.settle(src)
+    ck asked == @[topNewTab, topCurrentTab]
+    ck folders.len == 2 and folders[1] != folders[0] and
+       traceFolderProblem(folders[1]) == ""
+    src.close()
+    # A folder with no project: the toolbar's own reason, and nothing runs.
+    let empty = createTempDir("ct-plat53-empty-", "")
+    let bare = newTestsSource(
+      projectRoot = proc(): string = empty,
+      ctBinary = proc(): string = ctBin,
+      resolveFolder = proc(id: string): string = "",
+      openFolder = proc(testId, recordingId, folder: string;
+                        policy: TraceOpenPolicy): string = "")
+    bare.refresh(rt)
+    var nothing = RuntimeOutcome()
+    rt.app.editSession = nil
+    rt.runMenuAction(runProgramCommandTarget(topNewTab), nothing)
+    ck bare.applyClick(rt, nothing.paneClick)
+    ck not bare.host.running
+    ck rt.app.notification.startsWith(
+      "CodeTracer does not recognise this folder as a project")
+    bare.close()
+    removeDir(empty)
+    if lanesState.len > 0: putEnv("CODETRACER_TUI_LAYOUT_DIR", lanesState)
+    else: delEnv("CODETRACER_TUI_LAYOUT_DIR")
+    removeDir(state)
+    removeDir(project)
+
+  whenEveryTestRan "the assertion count":
     check countedAssertions == ExpectedAssertions
 
 removeDir(certificates)

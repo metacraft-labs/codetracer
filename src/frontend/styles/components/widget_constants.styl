@@ -1,0 +1,143 @@
+// Values the components share without their rules: a sheet that uses one
+// imports this, not the component that used to define it (button.styl,
+// shared_widgets.styl), whose rules would come with it. Variables only: it
+// emits nothing.
+@import "../generated/index"
+
+// Control gap — ONE space between neighbouring controls: button and button,
+// field and button, in a row or stacked (Nikolay, 2026-11-03).  It is the
+// Figma design system's `space / gap/control` variable, Compact density —
+// 6px — read from the generated token so Figma stays the source of truth.
+// Not for tabs: strip tabs and sub-tabs keep their own spacing.
+// button.styl defines this again, identically, because D-32's guard reads it
+// there; keep the two definitions identical.
+CONTROL_GAP = unit(gap-control / 16, 'rem')
+
+// The chevron column of a value tree (D-116): 20px, the dense-row floor for a
+// click target (D-70), on every row — empty when there is nothing to open —
+// so every name in Variables and Scratchpad starts at the same place.
+VALUE_CHEVRON_COLUMN = 1.25rem
+
+// Control heights (D-90): the four button heights, 32 / 28 / 24 / 20, with `md`
+// kept as a name for 24.  button.styl defines them again, identically, because
+// D-90's guard reads them there; keep the two definitions identical.  Here for
+// the sheets the editor pane builds without button.styl (flow, tracepoint, the
+// low-level editor), which otherwise left the names unresolved in its CSS.
+CONTROL_HEIGHT_XL = 2rem
+CONTROL_HEIGHT_LG = 1.75rem
+CONTROL_HEIGHT_MD = 1.5rem
+CONTROL_HEIGHT_SM = 1.5rem
+CONTROL_HEIGHT_XS = 1.25rem
+
+// List hover — ONE hover for every row of a list, table or tree in a panel: the
+// row's background becomes LIST_HOVER_BG (below), across the whole row, with
+// square corners, and nothing else changes — not the text colour, not a border.
+// It is the VCS panel's row hover (`.vcs-commit-header`, vcs.styl), made the
+// default everywhere.
+//
+// Not for the code editor, its gutters or code lines: those keep their own.
+//
+// A step quieter than the selected row (Nikolay, 2026-12-14, D-64): the panel's
+// own ground taken part of the way to `secondary-hover` — 60 % in dark (#2F2F2F
+// on the #282828 panel), 40 % in light (#E6E4E1 on #EFEEEC) — so the hover shows
+// equally in both themes (about 1.10:1 on the panel) and stays under the
+// selected row's fill (`secondary-hover` 1.17 / 1.25:1, `editor/surface/select`
+// 1.37 / 1.12:1).  A selected row keeps its own fill, not this.  Menus and
+// dropdowns don't use it (D-30).
+LIST_HOVER_BG = mix-ink(colors-ui-surface-base-panel, colors-ui-surface-primary-secondary-hover, by-mode(60, 40))
+
+// The hover on a dropdown's rows: a step quieter, so it reads apart from the
+// chosen row's fill (Nikolay, 2026-11-02; docs/UI-Design-Decisions.md, D-30).
+// It only shows on the dark surfaces dropdowns normally have (#161616, #1b1b1b):
+// a dropdown painted #242424 or lighter stays on LIST_HOVER_BG.
+// The same token in both themes.  Light was pure white (`colors/base/white`)
+// from 2026-11-18 to 2026-11-21, which did not look well on the light menus,
+// so it is back to `primary/default-hover` (Nikolay, 2026-11-21, D-30).
+// button.styl defines this again, identically, because D-30's guard reads it
+// there; keep the two definitions identical.
+DROPDOWN_HOVER_BG = colors-ui-surface-primary-default-hover
+
+TRACE_LOG_EDITOR_Z_INDEX = 50
+
+// Corner radius of a menu.
+//
+// One constant for every dropdown in the app, container and end rows alike:
+// the rounding of a menu is a property of "menu", not of the panel it happens
+// to open from.  rem for the same reason as the gap — these menus sit in
+// containers from 12px to 16px, and an em radius drew a different curve in
+// each.  6px (D-61).  Must equal shared_widgets.styl: a sheet that imports
+// this file after that one takes this value, and the command palette's list
+// kept 4px corners after every other menu had 6px (Nikolay, 2026-12-24).
+DROPDOWN_RADIUS = 0.375rem
+
+// Colours the editor pane's sheets need too (flow, text editor): it builds
+// them without button.styl, input.styl or shared_widgets.styl, whose rules
+// would restyle its window, so values defined there reached its CSS as bare
+// names.  Defined here once; those sheets import this file.
+
+// Control outline — ONE border for fields, icon buttons and the segmented
+// tabs' track (see button.styl).
+CONTROL_BORDER_WIDTH = 0.0625rem
+CONTROL_BORDER_COLOR = colors-ui-border-secondary
+CONTROL_RADIUS = 0.25rem
+
+// D-103: the brand tint of a button that is on (see button.styl):
+//   dark   brand-500 18 % fill, brand-400 65 % line, brand-200 text and icon
+//   light  brand-600 12 % fill, brand-600 50 % line, brand-800 text and icon
+// Under the pointer the fill grows to 26 % dark, 18 % light.
+ON_TINT_FILL = by-mode(alpha(colors-brand-500, 0.18), alpha(colors-brand-600, 0.12))
+ON_TINT_FILL_HOVER = by-mode(alpha(colors-brand-500, 0.26), alpha(colors-brand-600, 0.18))
+ON_TINT_LINE = by-mode(alpha(colors-brand-400, 0.65), alpha(colors-brand-600, 0.5))
+ON_TINT_TEXT = by-mode(colors-brand-200, colors-brand-800)
+
+// D-105: an active field's border — while it has the caret, or holds text — is
+// the outline of a button that is on (D-103, ON_TINT_LINE above):
+// brand-400 at 65 % dark, brand-600 at 50 % light.  Only the outline: a field
+// takes none of the button's tint fill or brand text.  It was the solid
+// `border/action` indigo.  Every field that draws its own active border uses
+// this, never `border/action`.
+FIELD_ACTIVE_BORDER = ON_TINT_LINE
+
+// D-105: a field's border under the pointer: `border/primary` (#565656 dark,
+// #a8a49c light), one step above its resting `border/secondary` and the same
+// grey as a button's outline at rest.  It was the brighter `border/primary-
+// hover` (#818181 dark).  Every field's own hover uses this.
+FIELD_HOVER_BORDER = colors-ui-border-primary
+
+// D-105: the segmented tabs' track outline (shared_widgets.styl).
+// The track's outline.  Dark keeps the shared control outline (`border/
+// secondary`).  In light that is #cfccc7, the track's own colour (`surface/
+// primary/tertiary`), so the outline vanished; light takes `border/primary`,
+// the outline of a button that is off (D-105).
+SEGMENTED_TRACK_BORDER = by-mode(CONTROL_BORDER_COLOR, colors-ui-border-primary)
+
+// Every dialog window's corners: 16px (Nikolay, 2026-12-17, D-80). The
+// design system has no 16px radius token (its scale goes 14, 18), so the
+// value lives here once and every dialog's stylesheet names it. The two
+// dialogs styled inline in Nim (`ui/shortcuts.nim`, `ui/about_dialog.nim`)
+// write the same 16px. Here because the editor pane's sheets read it and
+// that bundle has no button.styl; button.styl defines it again, identically,
+// because D-80's guard reads it there. Keep the two definitions identical.
+DIALOG_RADIUS = 1rem
+
+// The Design System's play icon (icons-lg=play): every play button, the
+// Video Player's transport and the editor's run marks. Here, not in
+// button.styl, for the same reason. The path is relative to this directory,
+// as button.styl's icons are.
+ICON_PLAY = embedurl('../../../public/resources/shared/build_play.svg') // icons-lg=play
+
+// D-137: what the shared Checkbox (checkmark.styl) borrows from the buttons —
+// their hover fill, their timing and the keyboard focus line.  checkmark.styl
+// is also built into the dialog window's sheet (subwindow.styl), which does
+// not load button.styl, so these sit here too.  button.styl defines each
+// again, identically (its guards read them there); change both together.
+KEY_FOCUS_WIDTH = 0.09375rem
+KEY_FOCUS_COLOR = by-mode(colors-blue-500, colors-blue-600)
+
+key-focus()
+  outline: KEY_FOCUS_WIDTH solid KEY_FOCUS_COLOR !important
+  outline-offset: -(KEY_FOCUS_WIDTH) !important
+  box-shadow: none !important
+
+BUTTON_TRANSITION_TIMING = 100ms ease
+CONTROL_HOVER_FILL = by-mode(alpha(colors-base-white, 0.08), colors-ui-surface-primary-default-hover)

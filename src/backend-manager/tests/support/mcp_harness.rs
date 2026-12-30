@@ -85,7 +85,7 @@ impl std::fmt::Display for ReplayServerRefusal {
 ///
 /// The candidates, in order: `explicit` (`CODETRACER_REPLAY_SERVER_CMD`),
 /// which must be a file; the one beside `server`; `db_backend`'s
-/// `target/{release,debug}` build; `src/build-debug/bin`.  The first that
+/// `target/{release,debug}` build; `src/build-debug-repro/bin`.  The first that
 /// exists is the one, and none of the files it is built from may be newer
 /// than it ([`check_replay_server_fresh`]), or this says why, naming the
 /// binary, the newer file and the command that rebuilds it.  A binary that
@@ -112,13 +112,13 @@ pub fn locate_replay_server(
         for profile in ["release", "debug"] {
             candidates.push(db_backend.join(format!("target/{profile}/replay-server{exe}")));
         }
-        candidates.push(db_backend.join(format!("../build-debug/bin/replay-server{exe}")));
+        candidates.push(db_backend.join(format!("../build-debug-repro/bin/replay-server{exe}")));
         match candidates.into_iter().find(|candidate| candidate.is_file()) {
             Some(candidate) => candidate.canonicalize().unwrap_or(candidate),
             None => {
                 return Err(ReplayServerRefusal::NotBuilt(format!(
                     "replay-server was not found (CODETRACER_REPLAY_SERVER_CMD, beside {}, \
-                     {}/target/{{release,debug}} or src/build-debug/bin); build it first: \
+                     {}/target/{{release,debug}} or src/build-debug-repro/bin); build it first: \
                      cd {} && cargo build --bin replay-server",
                     server.display(),
                     db_backend.display(),
@@ -520,7 +520,14 @@ impl Mcp {
             .expect("flush the MCP server's stdin");
         loop {
             let mut buf = String::new();
-            let n = timeout(Duration::from_secs(90), self.stdout.read_line(&mut buf))
+            // A Failure Path on a native (rr) recording walks value origins
+            // through the replay; each hop is a reverse execution, capped at
+            // ~30 s (the rr per-hop wall-clock cap). Measured 2026-12-03 at a
+            // load of 80-110 on 24 cores: Nim 31.7 s and 28.5 s per call, C
+            // 24.4 s and 20.0 s, Rust 2.5-5.5 s, and one Nim call that ran
+            // past 90 s under a load spike. 240 s keeps such a call from
+            // failing the test; a flaky 90 s limit is worse than a slow pass.
+            let n = timeout(Duration::from_secs(240), self.stdout.read_line(&mut buf))
                 .await
                 .expect("the MCP server answered in time")
                 .expect("read from the MCP server");
@@ -578,10 +585,12 @@ impl Mcp {
         let result = resp
             .get("result")
             .unwrap_or_else(|| panic!("{name} gave no result: {resp}"));
-        let text = result["content"][0]["text"]
-            .as_str()
-            .unwrap_or_else(|| panic!("{name} result has no text: {resp}"))
-            .to_owned();
+        let text = answer_body(
+            result["content"][0]["text"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{name} result has no text: {resp}")),
+        )
+        .to_owned();
         if result.get("isError") == Some(&Value::Bool(true)) {
             Err(text)
         } else {
@@ -608,9 +617,10 @@ impl Mcp {
         let result = resp
             .get("result")
             .unwrap_or_else(|| panic!("read_source_file({file_path}) gave no result: {resp}"));
-        let text = result["content"][0]["text"]
-            .as_str()
-            .unwrap_or_else(|| panic!("read_source_file({file_path}) result has no text: {resp}"))
+        let text =
+            answer_body(result["content"][0]["text"].as_str().unwrap_or_else(|| {
+                panic!("read_source_file({file_path}) result has no text: {resp}")
+            }))
             .to_owned();
         if result.get("isError") == Some(&Value::Bool(true)) {
             Err(text)
@@ -619,6 +629,9 @@ impl Mcp {
         }
     }
 }
+
+// `answer_body`: the text after an answer's call reference (CodeTracer-MCP-Server.md §5.6).
+include!("call_ref.rs");
 
 /// A fresh test directory with a short canonical path, so the daemon's
 /// socket path fits in `sun_path`.

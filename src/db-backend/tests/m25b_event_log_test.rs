@@ -56,7 +56,7 @@ fn make_handler() -> Handler {
     let workdir = tmp.path().to_path_buf();
     let db = Db::new(&workdir);
     let reader: Arc<dyn db_backend::trace_reader::TraceReader> = Arc::new(InMemoryTraceReader::new(db));
-    Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false)
+    Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false)
 }
 
 /// Synthesise a marker `ProgramEvent` whose metadata is the

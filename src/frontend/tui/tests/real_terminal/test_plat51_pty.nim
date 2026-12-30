@@ -25,6 +25,7 @@
 ## scratch directory.
 
 import std/[monotimes, os, strutils, times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 import nim_libvterm
@@ -34,10 +35,11 @@ import ./lifecycle_support
 from ../../testing/dual_snap import waitForCompleteFrame
 import ../../app/theme/colour_math
 import styles/generated/design_tokens
+import ./screen_tick
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 30
+const ExpectedAssertions = 31
   ## +5: M71 (#838), the State pane's track read back with a long history open.
 
 var countedAssertions = 0
@@ -145,16 +147,9 @@ proc bgHex(c: Cell): string =
   if c.bg.kind == ckRgb: hexOf((c.bg.r.int, c.bg.g.int, c.bg.b.int)) else: ""
 
 proc tick(sess: var TuiTestSession): int =
-  let line = sess.snap().text(0)
-  let at = line.find("tick: ")
-  if at < 0:
-    return -1
-  var digits = ""
-  for c in line[at + "tick: ".len .. ^1]:
-    if c in {'0' .. '9'}: digits.add c
-    elif c == ',': discard
-    else: break
-  if digits.len == 0: -1 else: parseInt(digits)
+  ## The debugger's tick, as the status line says it: its location
+  ## (`…:<line>#<ticks>`), else a note's (`screen_tick.statusTick`).
+  statusTick(sess.snap().text(Rows - 1))
 
 const TrackGlyphs = ["│", "┃", "╹", "╻", "╿", "╽"]
   ## PLAT-70 Part H: a `thin` bar on its track (`open`'s flags).
@@ -222,7 +217,24 @@ suite "PLAT-51 on a real terminal: no Timeline; the Event Log's scrubber":
   test "no Timeline; a press at the track's end shows the last of 70 events":
     var sess = open("noir_space_ship")
     defer: sess.quit()
+    # THE LOG IS LOADED BEFORE THE PRESS: the Event Log fills from the engine
+    # after the debugger's first frame, and a press on the track of a log
+    # with no rows yet scrolls nothing (the plat51 harness's control run on a
+    # loaded host pressed too early). Its first event, index 0, on screen is
+    # the state the press is about to change.
+    proc logLoaded(m: Snapshot): bool =
+      let pane = m.eventLogPane()
+      if pane.strip < 0 or pane.track <= pane.left: return false
+      for r in pane.strip + 1 ..< Rows:
+        if m.text(r).runeSubStr(pane.left, pane.track - pane.left)
+            .contains("    0 "):
+          return true
     var s = sess.snap()
+    let loadDeadline = getMonoTime() + initDuration(seconds = 30)
+    while not s.logLoaded() and getMonoTime() < loadDeadline:
+      sleep(40)
+      s = sess.snap()
+    ck s.logLoaded()
     var all = ""
     for r in 0 ..< Rows: all.add s.text(r) & "\n"
     ck not all.contains("Timeline")
@@ -240,12 +252,22 @@ suite "PLAT-51 on a real terminal: no Timeline; the Event Log's scrubber":
     let before = sess.tick()
     ck before >= 0
     sess.press(bottom, pane.track)
-    sleep(400)
-    let after = sess.snap()
-    var shown = ""
-    for r in pane.strip + 1 .. bottom:
-      shown.add after.text(r).runeSubStr(pane.left, pane.track - pane.left) &
-                "\n"
+    # WAITED FOR BY WHAT IS ASSERTED: the view showing the log's last event,
+    # up to a deadline. A fixed sleep before the read raced the scroll's frame
+    # on a loaded host (the plat51 harness's control run read the old view).
+    proc shownOf(m: Snapshot): string =
+      for r in pane.strip + 1 .. bottom:
+        result.add m.text(r).runeSubStr(pane.left, pane.track - pane.left) &
+                   "\n"
+    var shown = sess.snap().shownOf()
+    let deadline = getMonoTime() + initDuration(seconds = 15)
+    # The WHOLE new view, not its first rows: a frame read mid-draw showed
+    # 55..69 under rows 0..6 still left from the old view.
+    while not (shown.contains(" " & $(Events - 1) & " ") and
+               not shown.contains("    0 ")) and
+          getMonoTime() < deadline:
+      sleep(40)
+      shown = sess.snap().shownOf()
     checkpoint(shown)
     # Index 69 — the LAST of the whole log — is on screen, 0 is not.
     ck shown.contains(" " & $(Events - 1) & " ")
@@ -396,30 +418,42 @@ suite "M71 (#838) on a real terminal: the State pane's scrollbar":
     ck row > 0
     sess.press(row, ctl)
     discard sess.waitFor("↳ ")
-    # The history's rows and the track beside them are one frame: read it
-    # whole.
-    waitForCompleteFrame(sess, Cols, Rows)
-    var s = sess.snap()
-    # The pane's last column: the cell before the divider to the right of
-    # the control (or the screen's last column).
-    var right = Cols - 1
-    for x in ctl + 1 ..< Cols:
-      if $s[row][x].rune == "▏":
-        right = x - 1
-        break
-    # Its body rows: up from `total`'s row and down to the pane's end, as
-    # long as the column holds a track, thumb or mark glyph.
-    var top = row
-    while top - 1 > 0 and $s[top - 1][right].rune in TrackGlyphs:
-      dec top
-    var bottom = row
-    while bottom + 1 < Rows and $s[bottom + 1][right].rune in TrackGlyphs:
-      inc bottom
+    # The history's rows and the track beside them are one frame — read it
+    # whole, ONCE IT SHOWS A THUMB. The track is drawn as soon as the pane
+    # opens; the thumb only once the history's length has come back, and a
+    # loaded host can paint the first between the two (a read taken there
+    # found the track and no thumb). So the read waits for the state, under
+    # a ceiling generous for a loaded host.
+    var s: Snapshot
+    var right, top, bottom, track: int
     var thumb: seq[int] = @[]
-    var track = 0
-    for r in top .. bottom:
-      if $s[r][right].rune == "│": inc track
-      elif $s[r][right].rune in TrackGlyphs: thumb.add r
+    let thumbDeadline = getMonoTime() + initDuration(seconds = 60)
+    while true:
+      waitForCompleteFrame(sess, Cols, Rows)
+      s = sess.snap()
+      # The pane's last column: the cell before the divider to the right of
+      # the control (or the screen's last column).
+      right = Cols - 1
+      for x in ctl + 1 ..< Cols:
+        if $s[row][x].rune == "▏":
+          right = x - 1
+          break
+      # Its body rows: up from `total`'s row and down to the pane's end, as
+      # long as the column holds a track, thumb or mark glyph.
+      top = row
+      while top - 1 > 0 and $s[top - 1][right].rune in TrackGlyphs:
+        dec top
+      bottom = row
+      while bottom + 1 < Rows and $s[bottom + 1][right].rune in TrackGlyphs:
+        inc bottom
+      thumb = @[]
+      track = 0
+      for r in top .. bottom:
+        if $s[r][right].rune == "│": inc track
+        elif $s[r][right].rune in TrackGlyphs: thumb.add r
+      if thumb.len > 0 or getMonoTime() > thumbDeadline:
+        break
+      sleep(100)
     checkpoint("track col " & $right & " rows " & $top & ".." & $bottom &
                " thumb " & $thumb)
     # A track down the pane's body (more than the few rows `total` and its
@@ -447,7 +481,6 @@ suite "M71 (#838) on a real terminal: the State pane's scrollbar":
     checkpoint("thumb after the wheel " & $moved)
     ck moved.len > 0 and moved[0] > thumb[0]
 
-suite "PLAT-51 PTY: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

@@ -28,6 +28,7 @@
 ## the product's.
 
 import std/[os, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../keymap/[keymap_router, user_keymap, client_actions,
                      operation_catalogue, menu_accelerators, editing_keymap]
@@ -150,8 +151,7 @@ when not defined(js):
  """
      ck not readsRouter(Old)
 
-suite "PLAT-68 menu accelerators: assertion count":
-  test "the declared count was reached":
-    const Expected = when defined(js): ExpectedAssertions - 3
-                     else: ExpectedAssertions
-    check countedAssertions == Expected
+whenEveryTestRan "the declared count was reached":
+  const Expected = when defined(js): ExpectedAssertions - 3
+                   else: ExpectedAssertions
+  check countedAssertions == Expected

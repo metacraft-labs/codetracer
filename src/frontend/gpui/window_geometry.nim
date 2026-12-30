@@ -42,13 +42,18 @@
 
 import std/[json, math, options, strutils]
 
-import headless_app/layout_model
-import headless_app/layout_interaction
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
+import ct_docking_layout/layout_interaction
 import ./chrome
 import ./design_font_metrics
 import ./app/pane_names
+# The status line's note, location and certificate share its row by one rule
+# every front-end reads (the sessions bar takes only the room they leave), so
+# it lives in the viewmodel layer and is re-exported here for the window.
+import ../../common/view_vocabulary/footer_row_fit
 
-export layout_model, layout_interaction
+export layout_model, layout_interaction, footer_row_fit, codetracer_panes
 
 const
   TabStripPx* = 32
@@ -88,7 +93,9 @@ const
     ## How thick an AUTO-HIDE STRIP is: the band along a window edge that
     ## holds the panes docked there, one label each (Layout-ViewModel §3.1's
     ## collapsed tabs; the terminal draws the same strip one cell thick).
-  DockedOpenSharePercent* = 21
+  DockedOpenSharePercent* = DefaultDockOpenSharePercent
+    ## The DEFAULT share only: a docked pane's own size is the model's
+    ## (`DockedPane.openSharePercent`), and the band is cut from that.
     ## PLAT-49 part B: the desktop's docked panel, 280 px of a 1334 px layout
     ## (measured, `plat49-panes-capture.spec.ts`).
   FooterPx* = 32
@@ -290,9 +297,18 @@ proc addNode(g: var WindowGeometry; layout: Layout; n: JsonNode;
                         stacked: info.isSome and info.get.kind == lnStack,
                         active: active)
     for t in tabs:
-      let id = t{"info", "panel", "pane"}.getStr
+      # A plugin's pane (Extensibility-Model §11.4) is projected with its
+      # qualified id under `contributedPane` and its title, not under `pane`
+      # (`dock_projection.leafPanelState`): read both, or its tab had no id
+      # (a press on it focused no pane) and an empty label.
+      var id = t{"info", "panel", "pane"}.getStr
+      var label = ""
+      if id.len == 0:
+        id = t{"info", "panel", "contributedPane"}.getStr
+        label = t{"info", "panel", "title"}.getStr
       node.panes.add id
-      var label = labelOf(id)
+      if label.len == 0:
+        label = labelOf(id)
       if not node.stacked:
         for (pane, lone) in g.loneLabels:
           if pane == id and lone.len > 0:
@@ -397,7 +413,9 @@ proc stripsOf(layout: Layout; area, footer: PxRect; footerLead = 0):
     let horizontal = edge in {leTop, leBottom}
     var cursor = (if horizontal: rect.x + SlotGapPx else: rect.y + StripInsetPx)
     for d in layout.dockedAt(edge):
-      let label = if d.title.len > 0: d.title else: labelOf($d.pane)
+      # A docked CONTRIBUTED pane is named by its qualified id, never by the
+      # `PaneKind` zero value its `pane` field holds (`paneRefOf`).
+      let label = if d.title.len > 0: d.title else: labelOf($d.paneRefOf)
       let extent = slotExtentPx(edge, label)
       # A footer label is a 24 px chip on the bar's content row.
       let inset = if edge == leBottom: max(0, (rect.h - TabHeightPx) div 2)
@@ -407,7 +425,7 @@ proc stripsOf(layout: Layout; area, footer: PxRect; footerLead = 0):
           PxRect(x: cursor, y: rect.y + inset, w: extent, h: rect.h - 2 * inset)
         else:
           PxRect(x: rect.x, y: cursor, w: rect.w, h: extent)
-      strip.slots.add GeomSlot(pane: $d.pane, label: label, rect: slot)
+      strip.slots.add GeomSlot(pane: $d.paneRefOf, label: label, rect: slot)
       cursor += extent + (if horizontal: SlotGapPx else: 0)
     result.strips.add strip
 
@@ -447,11 +465,13 @@ proc windowGeometryOf*(layout: Layout; dock: JsonNode;
   # GoldenLayout.
   let opened = layout.openDocked
   if opened.isSome:
-    # The desktop's docked panel: 21% of the layout on its axis (280 px of
-    # 1334, measured — the terminal's `binding.DockedOpenSharePercent`).
+    # The model's share of the layout on its axis (`openSharePercent`; by
+    # default the desktop's docked panel, 21% — 280 px of 1334, measured),
+    # the same number the terminal's band is cut from.
     let r = result.inner
-    let w = max(1, r.w * DockedOpenSharePercent div 100)
-    let h = max(1, r.h * DockedOpenSharePercent div 100)
+    let share = opened.get.openSharePercent
+    let w = max(1, r.w * share div 100)
+    let h = max(1, r.h * share div 100)
     let band =
       case opened.get.edge
       of leLeft: PxRect(x: r.x, y: r.y, w: w, h: r.h)

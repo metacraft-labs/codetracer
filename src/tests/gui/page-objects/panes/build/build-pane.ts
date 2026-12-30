@@ -89,40 +89,62 @@ export class BuildPane {
     );
   }
 
-  // --- BP-M5: Header control locators ---
+  // --- Header (D-71): verdict on the left, actions on the right ---
 
   /**
-   * The container holding all header control buttons (stop, clear, auto-scroll).
+   * The verdict: the state icon, its label ("Build failed", "Build
+   * succeeded", "Building…", "Build cancelled") and the parts after it
+   * (exit code, counts, duration).
+   */
+  verdict(): Locator {
+    return this.page.locator(".build-panel .build-verdict");
+  }
+
+  /**
+   * The container holding the header's action buttons.
    */
   headerControls(): Locator {
     return this.page.locator(".build-header-controls");
   }
 
+  /** "History": opens the list of earlier builds under the header. */
+  historyButton(): Locator {
+    return this.page.locator(".build-history-btn");
+  }
+
+  /** "Jump to first error": shown after a failed build only. */
+  jumpButton(): Locator {
+    return this.page.locator(".build-jump-btn");
+  }
+
+  /** "Run build (no re-record)". */
+  runButton(): Locator {
+    return this.page.locator(".build-run-btn");
+  }
+
   /**
-   * The stop/cancel build button.
+   * The stop/cancel build button. Shown while a build runs only.
    */
   stopButton(): Locator {
     return this.page.locator(".build-stop-btn");
   }
 
   /**
-   * The clear build output button.
+   * The clear build output button. Shown once there is output only.
    */
   clearButton(): Locator {
     return this.page.locator(".build-clear-btn");
   }
 
-  /**
-   * The auto-scroll toggle button.
-   */
-  scrollToggle(): Locator {
-    return this.page.locator(".build-scroll-btn");
+  // --- Body (D-71): one row per build step, the log folded under it ---
+
+  /** Every step row ("Compile", "Link", …). */
+  steps(): Locator {
+    return this.root.locator(".build-step");
   }
 
-  /**
-   * The elapsed build duration display.
-   */
-  durationDisplay(): Locator {
-    return this.page.locator(".build-duration");
+  /** The output lines with a line number in the gutter. */
+  numberedLines(): Locator {
+    return this.root.locator("[data-line]");
   }
 }

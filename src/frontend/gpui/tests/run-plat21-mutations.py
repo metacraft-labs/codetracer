@@ -70,14 +70,20 @@ GAPS = "src/common/view_vocabulary/gpui_gaps.nim"
 MAP = "src/common/view_vocabulary/mappings.nim"
 SURF = "src/common/value_presentation/surfaces.nim"
 TB = "src/frontend/view_vocabulary/terminal_binding.nim"
+KPS = "src/frontend/view_vocabulary/keyboard_pane_scripts.nim"
+APG = "src/frontend/tests/apg_keyboard_oracle.nim"
+VOC = "src/common/view_vocabulary/vocabulary.nim"
 
 # --- the suites the arms are graded against (§16c) ---------------------------
 SUITE_GPUI = "src/frontend/gpui/tests/test_gpui_vocabulary_binding.nim"
 SUITE_CROSS = "src/frontend/tui/tests/test_cross_renderer_panes.nim"
 SUITE_VOCAB = "src/common/view_vocabulary_test.nim"
+SUITE_CHROME = "src/frontend/tests/keyboard_panes_chromium_test.nim"
+FIXTURE = "src/frontend/tests/fixtures/keyboard_panes_calc.json"
 
-TOUCHED = [GB, FR, PV, GAPS, MAP, SURF, TB,
-           SUITE_GPUI, SUITE_CROSS, SUITE_VOCAB]
+TOUCHED = [GB, FR, PV, GAPS, MAP, SURF, TB, VOC,
+           KPS, APG, FIXTURE,
+           SUITE_GPUI, SUITE_CROSS, SUITE_VOCAB, SUITE_CHROME]
 
 CONTROL_HASHES = HARNESS_DIR / "plat21-mutation-control.sha256"
 BECAUSE_FILE = HARNESS_DIR / "plat21-mutation-because.json"
@@ -107,6 +113,7 @@ SUITE_CMD = {
     SUITE_GPUI: ["--path:src/frontend/viewmodel"],
     SUITE_VOCAB: ["--path:src/frontend/viewmodel"],
     SUITE_CROSS: None,   # resolved at run time by `tui_flags()`
+    SUITE_CHROME: ["-d:chronicles_enabled=off", "-d:ctRenderer"],
 }
 
 
@@ -128,7 +135,7 @@ def emulator_dir() -> str | None:
 
 
 def suite_env(suite: str) -> dict:
-    env = dict(os.environ)
+    env = dict(SUITE_ENV.get(suite, os.environ))
     if suite == SUITE_CROSS:
         d = emulator_dir()
         if d:
@@ -170,19 +177,20 @@ ARMS = [
         "the mapping-table case is satisfied by the substring `div`."),
 
     Arm("G2", GB,
-        "    b.recordEscape(gekImageWithoutPayload, v,",
-        "    discard (gekImageWithoutPayload, v,",
+        '          if r.setImageRgba(el, pixels, decoded.width, decoded.height): ""',
+        '          if true: ""',
         SUITE_GPUI,
-        "every entry needing an escape is a filed gap, and every filed gap is taken",
+        "the picture is drawn as pixels, at the picture's own size",
         "  for f in nodeFacts(v):",
         "  for f in nodeFacts(v):  # ctl",
-        "RE-AIMED 2026-09-23 at the one escape the binding still takes: "
-        "`gekDisabledAttribute` (PLAT21-VG2) was closed and has no call site. "
-        "A SILENT ESCAPE — the exact state PLAT-21's gate exists against. The "
-        "binding still takes the escape; it just stops saying so. Note that "
-        "the ENTRY census does not move (the same twelve entries are named by "
-        "the key-transport gap), which is why the gate case asserts the set of "
-        "escape KINDS as well as the set of entries."),
+        "RE-AIMED 2026-11-21: the escape it used to silence (PLAT21-VG4, "
+        "`Image` had no payload) is retired, because the entry carries a "
+        "`picture` now. The arm is the retirement's own claim: the picture is "
+        "decoded and its pixels never reach the shim, so the `img` element "
+        "draws its alt text exactly as it did while the gap was filed — and "
+        "nothing reports an error, because the decode succeeded. Only the "
+        "shim's own `data-gpui-image` attribute, written on the Rust side when "
+        "it accepts pixels, can tell."),
 
     Arm("G3", GB,
         "    b.renderer.setAttribute(el, factAttributeName(f.field), f.value)",
@@ -319,13 +327,65 @@ ARMS = [
         '      entries: @[pkImage],\n      subject: gsVocabulary,',
         '      entries: @[],\n      subject: gsVocabulary,',
         SUITE_VOCAB,
-        "every filed gap names entries and carries its measurement",
-        "  FiledGpuiGaps*: seq[GpuiGap] = @[",
-        "  FiledGpuiGaps*: seq[GpuiGap] = @[  ## ctl",
+        "the retired gaps are a register too, and the shrink is an identity",
+        "  RetiredGpuiGaps*: seq[RetiredGpuiGap] = @[",
+        "  RetiredGpuiGaps*: seq[RetiredGpuiGap] = @[  ## ctl",
         "A GAP THAT NAMES NO ENTRY. The gate counts ENTRIES, so a register row "
         "with an empty `entries` list satisfies 'each is a named, filed "
         "defect' for free — §4's empty set, inside the instrument that "
-        "answers the milestone's verification gate."),
+        "answers the milestone's verification gate. RE-AIMED 2026-11-21: the "
+        "row moved to `RetiredGpuiGaps` when `Image` gained its picture, and "
+        "a retired row that forgot its entries is the same loss one register "
+        "over — the shrink identity could no longer say what was retired."),
+
+    Arm("G15", MAP,
+        '    "a", "code", "pre", "img", "svg"]',
+        '    "small", "code", "pre", "img", "svg"]',
+        SUITE_GPUI,
+        "the pass-through tags are exactly the ones the plan gives a kind of their own",
+        "func gpuiPassesThrough*(tag: string): bool = tag in GpuiPassThroughTags",
+        "func gpuiPassesThrough*(tag: string): bool = tag in GpuiPassThroughTags  # ctl",
+        "THE TWO WRONG ENTRIES PLAT-21 RECORDED AS ITS RESIDUE 1, put back: "
+        "`small` listed (the plan classifies it `Div`) and `a` missing (the "
+        "plan classifies it `TextContainer`). The count stays sixteen, so a "
+        "length assertion cannot see it; only reading every tag's kind off "
+        "the plan the Rust side builds can."),
+
+    Arm("G16", GB,
+        "        r.setAttribute(el, PictureErrorAttribute, drawn)",
+        "        discard drawn",
+        SUITE_GPUI,
+        "the picture is drawn as pixels, at the picture's own size",
+        "    if v.picture.len > 0:",
+        "    if v.picture.len > 0:  # ctl",
+        "A PICTURE THAT DOES NOT DECODE IS DRAWN AS ITS ALT TEXT IN SILENCE. "
+        "The element looks exactly like one with no picture, and the only "
+        "thing that says the value carried bytes nobody could draw is gone."),
+
+    Arm("G17", VOC,
+        "  v.picture.len == 0 or v.picture.startsWith(PngSignature)",
+        "  true",
+        SUITE_VOCAB,
+        "an Image's picture is PNG bytes, and anything else is refused",
+        "func pictureIsPng*(v: ViewNode): bool =",
+        "func pictureIsPng*(v: ViewNode): bool =  # ctl",
+        "THE PICTURE'S FORMAT STOPS BEING CHECKED. A JPEG's bytes under the "
+        "PNG field are then portable, and the first medium to find out is a "
+        "renderer's decoder, on the user's screen."),
+
+    Arm("G18", GB,
+        "  b.escapes.add GpuiEscape(gapId: gapId, entry: v.kind, nodeId: v.id,\n"
+        "                           detail: detail)",
+        "  discard (gapId, v, detail)",
+        SUITE_GPUI,
+        "every entry needing an escape is a filed gap, and every filed gap is taken",
+        "proc escapeGapIds*(b: GpuiBinding): seq[string] =",
+        "proc escapeGapIds*(b: GpuiBinding): seq[string] =  # ctl",
+        "THE CENSUS GOES DEAD. With every gap retired the census answers "
+        "EMPTY, which is also what a binding that never records anything "
+        "answers — so the gate case plants an escape through the one door and "
+        "requires it counted. This arm closes the door, and an escape taken "
+        "in future would then be invisible to the gate it exists for."),
 
     Arm("G13", MAP,
         '  of pkTable: m(msPartial, "table / tr / td — none is in tagMap, and each " &',
@@ -412,6 +472,94 @@ ARMS = [
         "variable's path into the signal and requires the cursor to be row 3 "
         "on all three media — the third rather than the first, so a cursor "
         "answering 0 or 1 for any reason is still wrong."),
+    # ------------------------------------------------------------------
+    # The browser's two oracles: the fixture the C suite exports, the web
+    # binding in Chromium, and the W3C reference widgets.
+    # ------------------------------------------------------------------
+    Arm("K1", KPS,
+        "    for o in v.options: opts.add %(o.disabled)",
+        "    for o in v.options: opts.add %false",
+        SUITE_CROSS,
+        "the panes and the terminal's answers equal the committed fixture",
+        "proc encodeView*(v: ViewNode): JsonNode =",
+        "proc encodeView*(v: ViewNode): JsonNode =  # ctl",
+        "THE EXPORT LOSES AN OPTION'S AVAILABILITY. The browser would then "
+        "render a tracepoint list with every point choosable and — because "
+        "the terminal's answers travel in the same file — compare it with "
+        "answers taken over a list that skipped one. The committed fixture is "
+        "what stands between the two, so the C case must see the export "
+        "differ from it."),
+
+    Arm("K2", KPS,
+        '    step("calltrace", kDown), step("calltrace", kEnd),',
+        '    step("calltrace", kDown), step("calltrace", kUp),',
+        SUITE_CROSS,
+        "the panes and the terminal's answers equal the committed fixture",
+        "  PaneScript(pane: \"calltrace\", steps: @[",
+        "  PaneScript(pane: \"calltrace\", steps: @[  # ctl",
+        "THE SCRIPT CHANGES UNDER A FIXTURE RECORDED WITH THE OLD ONE. The "
+        "browser suite reads the scripts from the same module, so it would "
+        "press the new keys against the old answers; the C case is the one "
+        "that notices the answers no longer belong to the keys."),
+
+    Arm("K3", KPS,
+        "                                  disabled: d.getBool)",
+        "                                  disabled: false)",
+        SUITE_CHROME,
+        "the pointList pane in Chromium answers every key as the terminal's widgets did",
+        "proc decodeView*(j: JsonNode): ViewNode =",
+        "proc decodeView*(j: JsonNode): ViewNode =  # ctl",
+        "THE BROWSER'S VIEW LOSES THE DISABLED POINT. The web binding then "
+        "lands on the point the terminal skipped, which is the comparison the "
+        "browser arm exists to make — against isonim-tui's answers, not "
+        "against the vocabulary's."),
+
+    Arm("K4", APG,
+        "    discard lb.widget.focusItem(el)",
+        "    discard el",
+        SUITE_CHROME,
+        "the reference widgets agree on every key but the pinned findings",
+        "proc syncListbox*(lb: ApgListbox; index: int) =",
+        "proc syncListbox*(lb: ApgListbox; index: int) =  # ctl",
+        "THE REFERENCE LISTBOX IS NOT PUT IN THE TERMINAL'S STATE before a "
+        "key, so every transition after the first starts from wherever the "
+        "last one left it — the per-key judgement becomes a whole-script one "
+        "and a divergence on one key leaks into the next."),
+
+    Arm("K5", APG,
+        '              if expanded($getAttr(dom, "data-node")): "true" else: "false")',
+        '              "false")',
+        SUITE_CHROME,
+        "the reference widgets agree on every key but the pinned findings",
+        "proc syncTree*(t: ApgTree; expanded: proc(id: string): bool; cursor: int) =",
+        "proc syncTree*(t: ApgTree; expanded: proc(id: string): bool; cursor: int) =  # ctl",
+        "THE REFERENCE TREE IS NEVER OPENED to the terminal's expansion, so "
+        "Left on an open `__builtins__` is judged on a closed one, where the "
+        "W3C tree moves to the parent instead of closing it."),
+
+    Arm("K6", SUITE_CHROME,
+        '                       "terminal_binding", "sendKey"]',
+        '                       ]',
+        SUITE_CHROME,
+        "the fixture and the independence scan",
+        "  OracleText = staticRead(\"apg_keyboard_oracle.nim\")",
+        "  OracleText = staticRead(\"apg_keyboard_oracle.nim\")  # ctl",
+        "THE INDEPENDENCE SCAN LOSES HALF ITS LIST (§30a). A glue that "
+        "reached for the binding's `sendKey` would agree with the vocabulary "
+        "for the vocabulary's reasons, and the scan would no longer say so; "
+        "the cardinality assertion is what sees the list shrink."),
+
+    Arm("K7", SUITE_CHROME,
+        "    await ctPress(selectorFor(st.target), playwrightKey(st.key))",
+        '    await ctPress("", playwrightKey(st.key))',
+        SUITE_CHROME,
+        "the state pane in Chromium answers every key as the terminal's widgets did",
+        "proc caseWebArm(entry: JsonNode) {.async.} =",
+        "proc caseWebArm(entry: JsonNode) {.async.} =  # ctl",
+        "THE BROWSER'S KEY IS NOT AIMED AT THE PANE. It goes to whatever holds "
+        "focus — the page body — and the pane does not move. The case is "
+        "meant to see a pane that did not answer a key the terminal answered, "
+        "which is the browser input pipeline's half of the claim."),
 ]
 
 
@@ -567,17 +715,47 @@ def write_control_hashes():
 
 
 def run_suite(suite: str) -> tuple[int, str]:
+    """One run of `suite`, its output kept in the run log."""
+    rc, out = _run_suite(suite)
+    keep_run_output(suite, out, f"rc {rc}")
+    return rc, out
+
+
+def _run_suite(suite: str) -> tuple[int, str]:
     NIMCACHE.mkdir(parents=True, exist_ok=True)
     stem = Path(suite).stem
     flags = SUITE_CMD[suite]
     if flags is None:
         flags = tui_flags()
+    if suite == SUITE_CHROME:
+        # The `renderer-chromium` lane's own two steps: `nim js` for the
+        # browser target (no `-d:nodejs`), then the page runner, which
+        # delivers the suite's keys through Chromium's input pipeline.
+        out_js = f"{NIMCACHE}/{stem}.js"
+        c = subprocess.run(["nim", "js", "--hints:off", "--warnings:off",
+                            f"--nimcache:{NIMCACHE}/{stem}", f"-o:{out_js}"]
+                           + flags + [suite], cwd=REPO, capture_output=True,
+                           text=True, timeout=3600)
+        if c.returncode != 0:
+            return c.returncode, c.stdout + c.stderr
+        p = subprocess.run(["node", "src/frontend/tests/chromium-run.mjs",
+                            out_js], cwd=REPO, capture_output=True,
+                           text=True, timeout=3600)
+        return p.returncode, p.stdout + p.stderr
     cmd = ["nim", "c", "-r", "--hints:off", "--warnings:off",
            f"--nimcache:{NIMCACHE}/{stem}",
            f"-o:{NIMCACHE}/{stem}.out"] + flags + [suite]
     p = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True,
                        timeout=3600, env=suite_env(suite))
     return p.returncode, p.stdout + p.stderr
+
+
+def artifact_digest(suite: str):
+    """The digest of what `_run_suite` built for `suite` (the binary, or the
+    page script for the Chromium suite), or `None` when nothing was built."""
+    stem = Path(suite).stem
+    built = NIMCACHE / (f"{stem}.js" if suite == SUITE_CHROME else f"{stem}.out")
+    return hashlib.sha256(built.read_bytes()).hexdigest() if built.is_file() else None
 
 
 def failure_lines_for(out: str, case: str) -> list[str]:
@@ -624,6 +802,7 @@ def load_because() -> dict:
 def derive(selected: list[Arm]) -> int:
     derived = {}
     for arm in selected:
+        run_log_tag(arm.name)
         original = (REPO / arm.path).read_text()
         try:
             apply_patch(arm.path, arm.find, arm.replace)
@@ -672,12 +851,14 @@ def grade(selected: list[Arm]) -> int:
 
     results = []
     for arm in selected:
+        run_log_tag(arm.name)
         original = (REPO / arm.path).read_text()
         before = hashlib.sha256(original.encode()).hexdigest()
 
         try:
             apply_patch(arm.path, arm.find, arm.replace)
             rc, out = run_suite(arm.suite)
+            mutant_digest = artifact_digest(arm.suite)
         finally:
             restore(arm.path, original)
         after = hashlib.sha256((REPO / arm.path).read_bytes()).hexdigest()
@@ -687,7 +868,7 @@ def grade(selected: list[Arm]) -> int:
             continue
 
         if "Error: " in out and "[OK]" not in out and "[FAILED]" not in out:
-            results.append((arm, "DID-NOT-COMPILE", ""))
+            results.append((arm, classify_unfinished_run(out), ""))
             continue
 
         v = verdict_for(out, arm.kills)
@@ -696,6 +877,17 @@ def grade(selected: list[Arm]) -> int:
                             "the run told you nothing"))
             continue
         if v == "OK":
+            # **A SURVIVOR IS FIRST CHECKED TO HAVE BEEN BUILT.** Eight arms of
+            # this harness once SURVIVED and were all KILLED, unchanged, on the
+            # next run: their killing cases are specific and fail on the mutant.
+            # A suite that ran a binary the mutant never reached reads exactly
+            # like a weak test, so the unmutated tree is built again and
+            # compared: the same bytes mean the grade measured nothing.
+            run_suite(arm.suite)
+            if mutant_digest is not None and artifact_digest(arm.suite) == mutant_digest:
+                results.append((arm, "MUTANT-NOT-BUILT",
+                                "the suite ran the unmutated build"))
+                continue
             results.append((arm, "SURVIVED", ""))
             continue
 
@@ -740,6 +932,25 @@ def grade(selected: list[Arm]) -> int:
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import keep_run_output, run_log_start, run_log_tag  # noqa: E402
+from harness_guard import classify_unfinished_run  # noqa: E402
+from harness_guard import shim_suite_envs  # noqa: E402
+
+# The suites that load isonim-gpui's shim IN THE TEST PROCESS, by the lane
+# that owns each. They run with that lane's run library path
+# (`test_lane_run_library_path`), and a shim that is not built is a refusal,
+# not a run that could not start (`ci/lib/harness_guard.py`).
+SHIM_SUITES = {SUITE_GPUI: "gpui-shell", SUITE_CROSS: "tui"}
+SUITE_ENV = {}
+
+
+def prepare_suite_env():
+    envs, why = shim_suite_envs(SHIM_SUITES, root=REPO)
+    if envs is None:
+        print(f"REFUSING TO RUN: {why}")
+        return False
+    SUITE_ENV.update(envs)
+    return True
 
 
 def main() -> int:
@@ -772,6 +983,9 @@ def main() -> int:
         return rc
     if not check_control_hashes():
         return 3
+    if not prepare_suite_env():
+        return 2
+    run_log_start("plat21", REPO)
 
     # REFUSE rather than grade a suite that cannot start. See the header: an
     # environment in which every case of `test_cross_renderer_panes.nim` fails

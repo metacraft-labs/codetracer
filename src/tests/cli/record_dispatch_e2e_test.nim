@@ -56,7 +56,7 @@ proc ctBinary(): string =
   result = getEnv("CODETRACER_E2E_CT_PATH", "")
   if result.len > 0:
     return
-  let buildDir = getEnv("CODETRACER_BUILD_DIR", repoRoot() / "src" / "build-debug")
+  let buildDir = getEnv("CODETRACER_BUILD_DIR", repoRoot() / "src" / "build-debug-repro")
   result = buildDir / "bin" / "ct"
 
 type
@@ -127,6 +127,10 @@ proc runRecord(ct, program, outDir: string; env: seq[(string, string)]):
           " 2>&1")
   execCmdEx(cmd)
 
+proc noRecorder(output: string): bool =
+  ## Both of `ct`'s texts for it: a source tree's build and a package's.
+  "was not found" in output or "this package can't record" in output
+
 suite "ct record end-to-end dispatch":
 
   let ct = ctBinary()
@@ -155,7 +159,7 @@ suite "ct record end-to-end dispatch":
       let (output, exitCode) = runRecord(ct, program, outDir, e2e.extraEnv)
       checkpoint("ct output:\n" & output)
 
-      if exitCode != 0 and "was not found" in output:
+      if exitCode != 0 and noRecorder(output):
         # The recorder sibling is not usable here. Report it the way the
         # rest of the repo does, and let the zero-test guard below decide
         # whether an all-skipped run is acceptable (it is not).
@@ -193,6 +197,59 @@ suite "ct record end-to-end dispatch":
       echo "  the CodeTracer dev shell — see scripts/detect-siblings.sh and"
       echo "  codetracer-specs/Testing/Cross-Repo-CI-Integration.md."
     check recorded > 0
+
+  test "a real Ruby program that raises keeps its recording, with its source":
+    require fileExists(ct)
+    let dir = scratch / "raises"
+    createDir(dir)
+    # Half of 4 is printed, then 3 raises: Ruby exits with 1.
+    writeFile(dir / "raises.rb", """
+def half(n)
+  raise ArgumentError, "odd: #{n}" if n.odd?
+  n / 2
+end
+puts half(4)
+puts half(3)
+""")
+    let outDir = dir / "out"
+    let (output, exitCode) = runRecord(ct, dir / "raises.rb", outDir, @[])
+    checkpoint(output)
+    if noRecorder(output):
+      echo "MISSING-RECORDER SKIP: Ruby, a program that raises"
+      skip()
+    else:
+      check exitCode == 1
+      check "odd: 3" in output
+      check "the program ended with status 1" in output
+      check "recordingId:" in output
+      var sources: seq[string]
+      for path in walkDirRec(outDir / "files"): sources.add path.extractFilename
+      check "raises.rb" in sources
+
+  test "a real Python program's status is ct's, and a bare sys.exit() is success":
+    require fileExists(ct)
+    let dir = scratch / "python-status"
+    createDir(dir)
+    for (name, ending, status) in [("exits42", "sys.exit(42)", 42),
+                                   ("exits", "sys.exit()", 0),
+                                   ("raises", "raise ValueError('on purpose')", 1)]:
+      writeFile(dir / (name & ".py"), "import sys\nprint('before')\n" & ending & "\n")
+      let (output, exitCode) = runRecord(ct, dir / (name & ".py"), dir / name, @[])
+      checkpoint(output)
+      if "is not installed for interpreter" in output or noRecorder(output) or
+          "no Python interpreter" in output:
+        echo "MISSING-RECORDER SKIP: Python, ", name
+        skip()
+        break
+      if "returning 0." in output:
+        # A recorder without `_system_exit_status`: `ct` does not ask it.
+        echo "OLD-RECORDER SKIP: Python, ", name
+        check exitCode == 0
+        skip()
+        break
+      check exitCode == status
+      check "recordingId:" in output
+      check ("the program ended with status" in output) == (status != 0)
 
   test "the recorded container is readable by ct print":
     # Producing bytes is not the same as producing a trace: `ct print` is the

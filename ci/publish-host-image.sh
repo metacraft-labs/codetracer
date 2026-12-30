@@ -197,6 +197,7 @@ else
 	# `?submodules=1` and both trace-format overrides are this flake's documented
 	# invocation; without them the build resolves a different pair of FFI inputs,
 	# and the two must move together or not at all.
+	ci/lib/build-quietly.sh "the host image" nix build --no-link '.?submodules=1#codetracer-host-image'
 	oci_tar="$(nix build --no-link --print-out-paths '.?submodules=1#codetracer-host-image')"
 fi
 echo "    ${oci_tar}"

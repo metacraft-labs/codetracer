@@ -205,7 +205,7 @@ suite "DeepReviewVM smoke pairing":
       let vm = createDeepReviewVM(store)
 
       vm.setHasData(true)
-      vm.setHeader("DeepReview: parser cleanup",
+      vm.setHeader("LiveDiff: parser cleanup",
                    "a1b2c3d4e5f6...",
                    "3 files | 2 recordings | 1542ms")
       vm.setTraceContexts(@[
@@ -231,7 +231,7 @@ suite "DeepReviewVM smoke pairing":
       vm.setSelectedHunks(@[(1, 0)])
 
       check vm.hasData.val
-      check vm.sessionTitle.val == "DeepReview: parser cleanup"
+      check vm.sessionTitle.val == "LiveDiff: parser cleanup"
       check vm.commitDisplay.val == "a1b2c3d4e5f6..."
       check vm.statsText.val == "3 files | 2 recordings | 1542ms"
       check vm.traceContexts.val.len == 2

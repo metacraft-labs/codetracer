@@ -24,7 +24,7 @@
 //! # No mocks
 //!
 //! No mocks. Both fixtures are committed `.ct` containers opened through the
-//! production `CTFSTraceReader::open` + `Handler::construct_with_reader(
+//! production `CTFSTraceReader::open` + `Handler::construct_with_reader_reading_host(
 //! TraceKind::Materialized, …)` path. A missing fixture fails loudly rather than
 //! silently skipping.
 
@@ -81,7 +81,7 @@ fn open_reader(ct: &Path) -> Arc<dyn TraceReader> {
 /// launch, plus the IS-M2 crossing-span cache (`load_crossing_spans`) that the
 /// production setup path installs after `load_bundled_sources`.
 fn build_handler(ct: &Path, reader: Arc<dyn TraceReader>) -> Handler {
-    let mut handler = Handler::construct_with_reader(
+    let mut handler = Handler::construct_with_reader_reading_host(
         TraceKind::Materialized,
         RecreatorArgs::default(),
         Arc::clone(&reader),

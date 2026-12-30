@@ -35,6 +35,11 @@ pub struct LaunchRequestArguments {
     pub typ: Option<String>,
     #[serde(rename = "__sessionId", skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
+    /// Whether the replay server may read the recording's sources where they
+    /// point on this host. Only `true` allows it; `false` or no value limits
+    /// the session to the recording's own copies.
+    #[serde(rename = "hostSourceReads", skip_serializing_if = "Option::is_none")]
+    pub host_source_reads: Option<bool>,
 }
 
 /// Capabilities returned by the initialize response.

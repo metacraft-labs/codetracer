@@ -29,14 +29,15 @@
 ## thread.
 
 import std/[os, posix, strutils, tempfiles, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 import ../app/edit_binding
 import ../app/runtime
 import ../app/theme/capabilities
-import ../host/edit_host
+import ../../host/edit_host
 import ../host/file_worker
-import ../host/native_host
+import ../../host/native_host
 
 var CHECKS = 0
 template ck(cond: untyped) =
@@ -192,7 +193,6 @@ suite "PLAT-29: the real file worker":
     w.stop()                                      # joins after the write
     ck readFile(root / Path) == "written by the worker\n"
 
-suite "PLAT-29 file producer — assertion tally":
-  test "CHECKS":
-    echo "CHECKS: ", CHECKS
-    check CHECKS > 0
+whenEveryTestRan "CHECKS":
+  echo "CHECKS: ", CHECKS
+  check CHECKS > 0

@@ -78,6 +78,7 @@
 ## nothing and returns a value the case asserts on.
 
 import std/[os, sets, strutils, tables]
+import ../../../../common/assertion_tally
 import unittest
 
 import ../../editing_core
@@ -91,7 +92,8 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 454
+const ExpectedAssertions = 460
+  ## 458 -> 460: the twenty-fifth scanned keymap module (`wincmd`).
   ## 452 -> 454: the twenty-second scanned keymap module
   ## (`menu_accelerators`).
   ## 450 -> 452: the twenty-first scanned keymap module (`alt_tap`).
@@ -99,7 +101,7 @@ const ExpectedAssertions = 454
   ## two assertions each.)
   ## (+9 on 2026-10-11, PLAT-68: four more keymap modules scanned, and the
   ## scope rule's `context` and base-dependent text entry asserted.)
-  ## Asserted by the last case against the runtime tally. Written LAST, from a
+  ## Asserted against the runtime tally after the last test (`whenEveryTestRan`). Written LAST, from a
   ## run. §10.1's *"a static one cannot see a case that returned early"* is why
   ## `CHECKS:` is printed as well.
 
@@ -260,9 +262,13 @@ const ScannedKeymapModules = [
   "base_keymaps.nim", "binding_sets.nim", "client_actions.nim",
   "keymap_importers.nim", "keymap_router.nim", "layer_stack.nim",
   "navigation_keymap.nim", "operation_catalogue.nim", "scope_path.nim",
-  "user_keymap.nim", "alt_tap.nim", "menu_accelerators.nim"]
+  "overlay_rows.nim", "pointer_rows.nim",
+  "user_keymap.nim", "alt_tap.nim", "menu_accelerators.nim", "wincmd.nim"]
 
-const ScannedKeymapModuleCount = 22
+const ScannedKeymapModuleCount = 25
+  ## **TWENTY-FIVE SINCE 2026-12-08** (the twenty-fifth is `wincmd`, the Vim
+  ## base's `:wincmd {key}` read off its own `Ctrl+W` rows, Layout-Gestures
+  ## §5.4): the plat34 re-grade's control went red by name on it.
   ## **TWENTY-TWO SINCE 2026-10-25** (the twenty-second is
   ## `menu_accelerators`, the macOS menu's chords from the router).
   ## **TWENTY-ONE SINCE 2026-10-12** (the twenty-first is `alt_tap`, the
@@ -721,7 +727,7 @@ suite "PLAT-34: DIFF-1 — one editing core, two front-ends":
   # a quoted figure from its stated decomposition before believing it). The
   # milestone says *"two references outside `edit_binding.nim`, one a comment
   # and one a test helper"*. Measured with comments stripped, on the tree this
-  # suite runs against: the comment is in `tui/host/edit_host.nim` and is
+  # suite runs against: the comment is in `host/edit_host.nim` and is
   # **not a reference in code at all**, and there are **two** test files that
   # name the type in code, not one. Two references stands; its composition
   # does not, and the cases below enumerate the files rather than restating
@@ -752,8 +758,11 @@ suite "PLAT-34: DIFF-1 — one editing core, two front-ends":
   test "EditSession module 3 of 3 — the runtime, which routes the keystroke":
     let src = codeOnly(RuntimeSource)
     # `newEditSession(rt.keymapModel)` since PLAT-43: a session opens under
-    # the keymap the user chose (the stored preference, or `:keymap`).
-    counted "newEditSession(rt.keymapModel, rt.keyDelivery)" in src
+    # the keymap the user chose (the stored preference, or `:keymap`). The
+    # runtime opens it through `newEditSessionHere`, which also hands it the
+    # editor settings; the key delivery is still the runtime's.
+    counted "newEditSession(model, rt.keyDelivery)" in src and
+            "rt.newEditSessionHere(rt.keymapModel)" in src
     # AND IT PASSES THE CLOCK. The last step of PLAT-32's residual: the
     # runtime has threaded `nowMs` through `handleToken` since CTUI-2 and the
     # editing path never asked for it.
@@ -798,7 +807,7 @@ suite "PLAT-34: DIFF-1 — one editing core, two front-ends":
         else:
           counted concern in reportedConcerns(s)
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

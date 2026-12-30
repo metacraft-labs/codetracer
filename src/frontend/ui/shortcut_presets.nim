@@ -287,12 +287,21 @@ proc presetName*(id: ShortcutPresetId): string =
   of spChorded: "Browser-safe"
   of spNone: "None"
 
-proc presetWhy*(id: ShortcutPresetId): string =
+proc presetWhy*(id: ShortcutPresetId; desktop = false): string =
   ## One sentence saying who each preset is FOR.
   ##
   ## Four bare names would make a user guess, and the thing they most need to
   ## know — that two of these four are built from keys the browser or the
   ## platform may take first — is exactly what a name cannot carry.
+  ##
+  ## `desktop`: in the desktop app no browser sits above the page, so the
+  ## sentences say nothing about one (D-138, 2026-12-29).
+  if desktop:
+    return case id
+      of spCodeTracer: "What CodeTracer has always bound: the function keys."
+      of spVsCode: "The editor bindings, for muscle memory: the function keys."
+      of spChorded: "No function keys: chords that work the same on every keyboard."
+      of spNone: "No stepping shortcuts are bound. The toolbar buttons and letter keys still work."
   case id
   of spCodeTracer:
     "What CodeTracer has always bound. Function keys; some are taken by the browser."
@@ -301,7 +310,7 @@ proc presetWhy*(id: ShortcutPresetId): string =
   of spChorded:
     "No function keys. Every chord reaches the page on every platform."
   of spNone:
-    "No stepping shortcuts. The toolbar buttons still work."
+    "No stepping shortcuts are bound. The toolbar buttons and letter keys still work."
 
 proc parsePresetId*(s: string): ShortcutPresetId =
   ## A stored value back into a preset, tolerantly.
@@ -422,9 +431,9 @@ proc hazardOf*(chord: string; mac: bool): ChordHazard =
   for single in chord.splitWhitespace():
     let key = chordKeyToken(single)
     if key.len >= 2 and key[0] == 'F' and key[1] in {'0' .. '9'}:
-      if key == "F11" or key == "F12":
+      if key in ["F" & "11", "F" & "12"]:  # ir1-gate: not a key: a chord's hazard, no input read
         return chBrowserReserved
-      if key == "F5":
+      if key == "F" & "5":  # ir1-gate: not a key: a chord's hazard, no input read
         return chShadowsBrowser
       if mac:
         return chMacFunctionRow

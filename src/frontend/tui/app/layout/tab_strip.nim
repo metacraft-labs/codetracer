@@ -194,3 +194,37 @@ proc tabRow*(tabs: seq[string]; active, width: int): string =
   # own surface, blank — the strip is a run of cells on the tab-bar surface,
   # not a line with labels on it. `fitCells` pads with spaces.
   fitCells(line, width)
+
+proc tabStripFirst*(tabs: seq[string]; active, budget: int): int =
+  ## The first tab index to render so that tab `active` is fully visible within
+  ## `budget` cells.  Returns 0 when all labels fit or `active` is out of range.
+  ## Call with `budget = width - 2` so both overflow indicators fit.
+  if tabs.len == 0 or active < 0 or active >= tabs.len:
+    return 0
+  let spans = tabSpans(tabs, active)
+  let rightEdge = spans[active].startCol + spans[active].width
+  if rightEdge <= budget:
+    return 0
+  let minFirstCol = rightEdge - budget
+  for i, s in spans:
+    if s.startCol >= minFirstCol:
+      return i
+  max(0, spans.len - 1)
+
+proc tabSpansFrom*(tabs: seq[string]; active, first, width: int): seq[TabSpan] =
+  ## The visible tab spans when the strip starts from tab `first`.
+  ## `startCol` values are relative to the strip's left edge — including a
+  ## 1-cell left-indicator column when `first > 0`.
+  ## Only spans fully or partially within `width` are included; a span that
+  ## starts at or beyond `width` is omitted.
+  let allSpans = tabSpans(tabs, active)
+  if first >= allSpans.len:
+    return @[]
+  let leftW = if first > 0: 1 else: 0
+  let offsetCol = allSpans[first].startCol
+  for span in allSpans[first .. ^1]:
+    let sc = span.startCol - offsetCol + leftW
+    if sc >= width:
+      break
+    result.add TabSpan(index: span.index, startCol: sc,
+                       width: min(span.width, width - sc))

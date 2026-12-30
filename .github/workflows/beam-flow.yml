@@ -37,11 +37,11 @@ on:
   workflow_dispatch:
     inputs:
       beam_recorder_ref:
-        description: 'codetracer-beam-recorder ref (default: dev)'
+        description: 'codetracer-beam-recorder ref (default: the revision repro.lock pins)'
         required: false
         default: ''
       trace_format_ref:
-        description: 'codetracer-trace-format ref (default: dev)'
+        description: 'codetracer-trace-format ref (default: the revision repro.lock pins)'
         required: false
         default: ''
 
@@ -63,6 +63,9 @@ permissions:
 jobs:
   beam-flow-dap:
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-001
+    env:
+      # The suites read no debug information of this repository's own binaries.
+      CARGO_PROFILE_DEV_DEBUG: "0"
 
     steps:
       - name: Generate CI token
@@ -81,36 +84,44 @@ jobs:
         # `cross-repo-tests.yml` already mints its token first and passes it —
         # this is that same shape.
         id: ci_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
+          permission-contents: read
 
       - name: Checkout codetracer
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
+
+      - name: Clear the build folders an earlier job left
+        run: bash ci/lib/clear-build-folders.sh
 
       - name: Setup dev env
         # setup-dev-env installs Nix (with the Attic substituter/keys) and
         # clones the cross-repo siblings adjacent to this checkout at the
-        # pinned `dev` refs, replacing the former
+        # revisions this commit's repro.lock pins, replacing the former
         # Checkout-manifests / Resolve-lock / Resolve-refs / clone-repo
         # machinery. The beam_recorder_ref / trace_format_ref
-        # workflow_dispatch inputs override the refs (empty => `dev`).
+        # workflow_dispatch inputs override the refs (empty => repro.lock).
         # codetracer-trace-format is also cloned as a sibling here so
         # its pinned SHA is available for the in-repo
         # libs/codetracer-trace-format swap below (the beam recorder reads
         # the in-repo path, not the sibling).
-        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
+        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@8dbeb85223c8802e127716d0a1a9a8bccf5e9acb
         with:
           env-flavor: nix
           gh-token: ${{ steps.ci_token.outputs.token }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ secrets.ATTIC_TOKEN }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           attic-cache: ${{ vars.ATTIC_CACHE }}
           # codetracer-trace-format-nim is the second half of a MATCHED FFI PAIR
           # and must be provisioned wherever codetracer-trace-format is built.
@@ -129,26 +140,29 @@ jobs:
           # path-dep from codetracer-shell-recorders (run 31719867246, job
           # 94513828226, step "Build shell trace writer").
           #
-          # Pinned `=dev` rather than reusing `trace_format_ref`: that input names
-          # a ref in the *Rust* repo and must not be applied to a different
+          # The -nim half does not reuse `trace_format_ref`: that input names a
+          # ref in the *Rust* repo and must not be applied to a different
           # repository. A dispatch overriding trace_format_ref therefore still
           # moves only one half of the pair -- a pre-existing gap in this
           # workflow's dispatch interface, recorded rather than silently widened.
+          #
+          # An empty dispatch input (every push and pull request) leaves
+          # `name=`, which clone-siblings resolves exactly like a bare `name`:
+          # from this commit's repro.lock, the single source of sibling
+          # revisions (ci/test/sibling-provisioning-test.sh rejects any other
+          # fallback for a sibling the lock pins).
           siblings: |
-            codetracer-beam-recorder=${{ github.event.inputs.beam_recorder_ref || 'dev' }}
-            codetracer-trace-format=${{ github.event.inputs.trace_format_ref || 'dev' }}
-            # codetracer-trace-format{,-nim} BY COMMIT, not `=dev`: the two halves of
-            # the FFI pair are `/agents` inputs in flake.nix, and trace-format's `dev`
-            # tip (051a298, 2026-09-30) predates the FileTable / PathTableKind API that
-            # src/db-backend's ctfs_trace_reader has called since 2026-10-03, so a
-            # sibling cloned at `dev` fails to compile. Full account and the refresh
-            # rule: .github/actions/setup-db-backend-siblings/action.yml.
-            codetracer-trace-format-nim=4c67a4507b1fe64752f71f287e62e8c4a3953b61
+            codetracer-beam-recorder=${{ github.event.inputs.beam_recorder_ref || '' }}
+            codetracer-trace-format=${{ github.event.inputs.trace_format_ref || '' }}
+            codetracer-trace-format-nim
+
+      - name: Fetch the Nim source
+        run: bash ci/fetch-nim-source.sh
 
       - name: Swap libs/codetracer-trace-format for the pinned sibling clone
         # The beam recorder's trace shim reuses the shared CTFS writer at
         # the in-repo path libs/codetracer-trace-format. setup-dev-env
-        # cloned codetracer-trace-format at the pinned `dev` (or
+        # cloned codetracer-trace-format at the repro.lock (or
         # dispatch-overridden) revision adjacent to this checkout; mirror
         # it into libs/ so the recorder build picks up the pinned source
         # instead of the submodule-pinned copy.
@@ -170,8 +184,13 @@ jobs:
           export TMPDIR="${{ github.workspace }}/../tmp"
           mkdir -p "$TMPDIR"
           export CODETRACER_BEAM_RECORDER_PATH="${{ github.workspace }}/../codetracer-beam-recorder"
+          # On an empty store this compiles the dev shell. With Nix's defaults
+          # that many cargo builds at once went past the runner's 24 GiB, and
+          # three at once past the 10 GiB of a smaller one.
+          export NIX_CONFIG="${NIX_CONFIG:-}"$'\n''max-jobs = 3'$'\n''cores = 4'
+          bash ci/realise-within-memory.sh nix develop '.?submodules=1' --command true
           nix develop '.?submodules=1' --command \
-            bash -lc './ci/test/beam-flow-cross-repo.sh verify_beam_flow_zero_test_guard'
+            bash -c './ci/test/beam-flow-cross-repo.sh verify_beam_flow_zero_test_guard'
 
       - name: Run BEAM (Elixir + Erlang) DAP flow integration
         # Graceful skipping OFF: this lane provisions the tools its tests need,
@@ -184,7 +203,7 @@ jobs:
           mkdir -p "$TMPDIR"
           export CODETRACER_BEAM_RECORDER_PATH="${{ github.workspace }}/../codetracer-beam-recorder"
           nix develop '.?submodules=1' --command \
-            bash -lc 'just test-beam-flow'
+            bash -c 'just test-beam-flow'
 
       - name: Verify recorder binary discovery (sanity)
         if: always()
@@ -205,9 +224,13 @@ jobs:
 
       - name: Upload full BEAM flow logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: beam-flow-dap-logs
           path: target/beam-flow-ci-logs/
           retention-days: 14
           if-no-files-found: ignore
+
+      - name: Clear this job's build folders
+        if: always()
+        run: bash ci/lib/clear-build-folders.sh

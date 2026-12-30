@@ -24,6 +24,7 @@
 ## No mocks: the binary, the real `nargo`, a real crate, a real pty.
 
 import std/[json, monotimes, os, strutils, times, unittest]
+import ../../../../common/assertion_tally
 from std/unicode import runeLen, Rune, `$`
 
 import term_assert
@@ -221,5 +222,5 @@ suite "PLAT-55: the Problems pane on a real terminal":
     removeDir(state)
     removeDir(project)
 
-  test "the assertion count":
+  whenEveryTestRan "the assertion count":
     check countedAssertions == ExpectedAssertions

@@ -57,6 +57,7 @@
 ## not pretend.
 
 import std/[json, os, osproc, strutils, monotimes, times, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 
@@ -67,7 +68,7 @@ import ../app/views/shell
 import ../app/views/agent_activity_pane
 import ../host/tui_session
 import ../host/vcs_source
-from ../host/native_host import traceFolderProblem
+from ../../host/native_host import traceFolderProblem
 import ../../viewmodel/host/native_agent_host
 import ../../viewmodel/viewmodels/trace_open
 import ../../headless_app/session_tabs
@@ -265,7 +266,7 @@ proc open(path: string): (TuiRuntime, TuiSession, VcsSource) =
   s.header(rt)
   s.learnExtent()
   s.refresh(rt)
-  let vcs = newVcsSource(scratch)
+  let vcs = newVcsSource(scratch, background = false)
   s.agent.vcs = vcs.vm
   rt.app.agentPress = proc(row, button: int): string =
     result = s.agentPress(rt, row, button)
@@ -578,7 +579,7 @@ suite "PLAT-54: the terminal's Agent Activity pane":
       if r.kind == frContextPath: inc chips
     ck chips == 0
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

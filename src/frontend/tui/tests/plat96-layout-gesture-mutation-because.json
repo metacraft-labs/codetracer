@@ -1,0 +1,19 @@
+{
+  "G1": "isNone(n) == not beyondExists(rs, r, d)",
+  "G10": "removed.layout.zoom.mode == zmOff",
+  "G11": "len(h.log) == 0 and not canUndo(h)",
+  "G12": "Unhandled exception: key not in object [KeyError]",
+  "G13": "equal and abs(t1 - t0) <= 0.000001 * max(1.0, t0)",
+  "G14": "equalTrees(cur.tree, l.tree)",
+  "G15": "equalTrees(layoutOr(r2, l).tree, l.tree)",
+  "G16": "a.kind == eaAtEdge == expected",
+  "G17": "a.kind == eaAtEdge == expected",
+  "G2": "disagreements == 0",
+  "G3": "beyond",
+  "G4": "m.kind == maAtEdge == spans(before, area, d)",
+  "G5": "abs(get(pa).x - get(nb).x) < 0.000001 and abs(get(pa).y - get(nb).y) < 0.000001",
+  "G6": "closeRects(regions(s.layout), regions(l))",
+  "G7": "isNone(grow) == touches(r0, area, d)",
+  "G8": "not nested",
+  "G9": "allPaneIds(o2.layout.tree) == allPaneIds(l.tree)"
+}

@@ -18,7 +18,7 @@
 ## The bundle is generated in-process by `m1_ctfs_fixture` via the production
 ## `MultiStreamTraceWriter`, so the test is self-contained and needs no
 ## committed binary fixture.  `ct-print` is resolved via the documented
-## precedence (`CT_PRINT` env / PATH / the known build path); when it cannot be
+## precedence (`CT_PRINT` env / PATH); when it cannot be
 ## found the test FAILS LOUDLY (the parity anchor is not optional) with a clear
 ## instruction, rather than silently skipping.
 

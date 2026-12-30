@@ -3,7 +3,7 @@
 
 import std / [ strutils, sequtils, streams, strformat, os ]
 import json_serialization/std/tables, yaml
-import .. / common / [paths, types]
+import .. / common / [paths, types, config_file_write, tool_lookup]
 
 type
   RRBackendConfig* = object
@@ -45,12 +45,156 @@ type
     autoReveal* {.defaultVal: true.}: bool
     autoDismissOnSuccess* {.defaultVal: true.}: bool
 
+  EditorOverviewRulerConfigObj* = object
+    ## Overview-ruler marker configuration inside the vertical scrollbar lane.
+    enabled* {.defaultVal: true.}: bool
+    lanes* {.defaultVal: 3.}: int
+    showDiagnostics* {.defaultVal: true.}: bool
+    showGitChanges* {.defaultVal: true.}: bool
+    showExecutionLine* {.defaultVal: true.}: bool
+    showBreakpoints* {.defaultVal: true.}: bool
+    showSearchMatches* {.defaultVal: true.}: bool
+    showCursor* {.defaultVal: true.}: bool
+
+  EditorScrollbarConfigObj* = object
+    ## Vertical scrollbar visibility and overview-ruler markers.
+    visibility* {.defaultVal: "auto".}: string
+      ## auto | always | hover | never
+    overviewRuler* {.defaultVal: EditorOverviewRulerConfigObj(
+      enabled: true,
+      lanes: 3,
+      showDiagnostics: true,
+      showGitChanges: true,
+      showExecutionLine: true,
+      showBreakpoints: true,
+      showSearchMatches: true,
+      showCursor: true
+    ).}: EditorOverviewRulerConfigObj
+
+  EditorGutterConfigObj* = object
+    ## Editor gutter indicators and controls.
+    style* {.defaultVal: "rail".}: string
+      ## rail | nested | ide-full | compact (`editor_chrome_settings.GutterStyle`;
+      ## the editor reads the word, this schema only has to accept it).
+    showGitChanges* {.defaultVal: true.}: bool
+    showDiagnostics* {.defaultVal: true.}: bool
+    showFoldControls* {.defaultVal: "mouseover".}: string
+      ## mouseover | always | never
+    highlightActiveLineNumber* {.defaultVal: true.}: bool
+
+  EditorStatusBarConfigObj* = object
+    ## Bottom status bar visibility, density, and segment toggles.
+    visible* {.defaultVal: true.}: bool
+    compact* {.defaultVal: false.}: bool
+    showDiagnostics* {.defaultVal: true.}: bool
+    showCursorPosition* {.defaultVal: true.}: bool
+    showDebugPosition* {.defaultVal: true.}: bool
+    showGitBranch* {.defaultVal: true.}: bool
+    showLanguage* {.defaultVal: true.}: bool
+    showEncoding* {.defaultVal: true.}: bool
+    showIndentation* {.defaultVal: true.}: bool
+    showLineEndings* {.defaultVal: true.}: bool
+    showWordWrap* {.defaultVal: true.}: bool
+    showKeymapMode* {.defaultVal: true.}: bool
+
+  EditorLowLevelConfigObj* = object
+    ## Low-level and generated-code listing display options.
+    demangleNimIdentifiers* {.defaultVal: true.}: bool
+      ## Strip Nim compiler C-codegen mangling during display-only formatting
+      ## of generated `.nim.c` listings without altering raw source mappings.
+
+  EditorConfigObj* = object
+    ## The `editor:` block: soft word wrap, scrollbar overview ruler, gutter,
+    ## and status bar preferences. Every field carries a default so older config
+    ## files still load strictly under NimYAML.
+    wordWrap* {.defaultVal: "off".}: string
+      ## off | on | wordWrapColumn | bounded
+    wordWrapColumn* {.defaultVal: 80.}: int
+    wordWrapPersistence* {.defaultVal: "ephemeral".}: string
+      ## ephemeral | persistent: whether View > Word Wrap is remembered
+      ## across restarts.
+    scrollbar* {.defaultVal: EditorScrollbarConfigObj(
+      visibility: "auto",
+      overviewRuler: EditorOverviewRulerConfigObj(
+        enabled: true,
+        lanes: 3,
+        showDiagnostics: true,
+        showGitChanges: true,
+        showExecutionLine: true,
+        showBreakpoints: true,
+        showSearchMatches: true,
+        showCursor: true
+      )
+    ).}: EditorScrollbarConfigObj
+    gutter* {.defaultVal: EditorGutterConfigObj(
+      showGitChanges: true,
+      showFoldControls: "mouseover",
+      highlightActiveLineNumber: true
+    ).}: EditorGutterConfigObj
+    statusBar* {.defaultVal: EditorStatusBarConfigObj(
+      visible: true,
+      compact: false,
+      showDiagnostics: true,
+      showCursorPosition: true,
+      showDebugPosition: true,
+      showGitBranch: true,
+      showLanguage: true,
+      showEncoding: true,
+      showIndentation: true,
+      showLineEndings: true,
+      showWordWrap: true,
+      showKeymapMode: true
+    ).}: EditorStatusBarConfigObj
+    lowLevel* {.defaultVal: EditorLowLevelConfigObj(
+      demangleNimIdentifiers: true
+    ).}: EditorLowLevelConfigObj
+    # The approved editor options (codetracer-pm
+    # GUI/Editor-Configuration-Options.md §8.1; every key is documented in
+    # Configuration/CodeTracer-Configuration.md §5.3). Parsed by
+    # `viewmodels/editor_settings.applyEditorEntry`; declared here so the
+    # strict NimYAML load accepts them.
+    tabSize* {.defaultVal: 4.}: int
+    insertSpaces* {.defaultVal: true.}: bool
+    detectIndentation* {.defaultVal: true.}: bool
+    cursorSurroundingLines* {.defaultVal: 0.}: int
+    lineNumbers* {.defaultVal: "on".}: string
+      ## on | off | relative
+    renderWhitespace* {.defaultVal: "selection".}: string
+      ## none | boundary | selection | trailing | all
+    matchBrackets* {.defaultVal: "always".}: string
+      ## always | near | never
+    occurrencesHighlight* {.defaultVal: "singleFile".}: string
+      ## off | singleFile
+
+  AgentHarborConfigObj* = object
+    ## The `agentHarbor:` block (codetracer-pm
+    ## DeepReview/Agentic-Coding-Integration.md §6.8): the Agent Harbor server
+    ## a worktree agent session is started on. An empty `baseUrl` means none
+    ## is configured.
+    baseUrl* {.defaultVal: "".}: string
+    apiKey* {.defaultVal: "".}: string
+    agent* {.defaultVal: "".}: string
+    agentArgs* {.defaultVal: @[].}: seq[string]
+    model* {.defaultVal: "".}: string
+
   VcsConfigObj* = object
     ## The `vcs:` block (codetracer-specs GUI/Core-Panes/VCS-Panel.md,
     ## "Configuration").
     fileClickOpensFullFile* {.defaultVal: false.}: bool
       ## A click on a file in the VCS panel opens the full file instead of
       ## the unified diff; the panel's View mode toggle starts from it.
+
+  AutoHideConfigObj* = object
+    ## The `autoHide:` block: default auto-hide strip presentation mode for
+    ## the left and right sidebars.
+    ##
+    ## `leftMinimal: true` starts the left sidebar as a thin collapsed line
+    ## instead of a full tab strip.  `rightMinimal: true` does the same for
+    ## the right sidebar.  The user's last manual choice (the «/» toggle or
+    ## the collapse button) persists across restarts and overrides these once
+    ## a choice has been saved to `auto_hide_state.json`.
+    leftMinimal* {.defaultVal: false.}:  bool
+    rightMinimal* {.defaultVal: false.}: bool
 
   ConfigObject* = object
     ## The config object is the schema for config yaml files
@@ -97,6 +241,38 @@ type
       autoReveal: true, autoDismissOnSuccess: true
     ).}:                                                  BuildPaneConfigObj
 
+    editor* {.defaultVal: EditorConfigObj(
+      wordWrap: "off", wordWrapColumn: 80, wordWrapPersistence: "ephemeral",
+      scrollbar: EditorScrollbarConfigObj(
+        visibility: "auto",
+        overviewRuler: EditorOverviewRulerConfigObj(
+          enabled: true, lanes: 3,
+          showDiagnostics: true, showGitChanges: true,
+          showExecutionLine: true, showBreakpoints: true,
+          showSearchMatches: true, showCursor: true
+        )
+      ),
+      gutter: EditorGutterConfigObj(
+        style: "rail", showGitChanges: true, showDiagnostics: true,
+        showFoldControls: "mouseover", highlightActiveLineNumber: true
+      ),
+      statusBar: EditorStatusBarConfigObj(
+        visible: true, compact: false,
+        showDiagnostics: true, showCursorPosition: true,
+        showDebugPosition: true, showGitBranch: true,
+        showLanguage: true, showEncoding: true,
+        showIndentation: true, showLineEndings: true,
+        showWordWrap: true, showKeymapMode: true
+      ),
+      lowLevel: EditorLowLevelConfigObj(
+        demangleNimIdentifiers: true
+      ),
+      tabSize: 4, insertSpaces: true, detectIndentation: true,
+      cursorSurroundingLines: 0, lineNumbers: "on",
+      renderWhitespace: "selection", matchBrackets: "always",
+      occurrencesHighlight: "singleFile"
+    ).}:                                                  EditorConfigObj
+
     ## PLAT-69: how the window opens (`window_policy`).
     window* {.defaultVal: WindowConfigObj(
       initial: "maximized", width: 1900, height: 1400
@@ -117,10 +293,35 @@ type
     ## (`ct/launch/ui_dispatch.configuredUiValue`) because it runs
     ## before any configuration is loaded; but NimYAML loads this schema
     ## strictly, so a user who writes `ui: tui` into their config would
-    ## otherwise make `loadConfig` throw -- and its recovery path COPIES
-    ## THE DEFAULT CONFIG OVER THEIR FILE.  A setting the product
-    ## publishes must not be able to delete the file it is written in.
+    ## otherwise fail to load, and `ct` would then run on the shipped
+    ## default, ignoring every other setting in their file.  A setting the
+    ## product publishes must be one its own schema accepts.
     ui* {.defaultVal: "".}:                               string
+
+    ## The desktop's editor pane draws the shared editing core (the editor the
+    ## terminal and the GPUI window use). On by default; `false` keeps Monaco.
+    ## `CODETRACER_SHARED_EDITOR=0` / `=1` overrides it for one launch, and the
+    ## command palette's "Developer: Toggle Shared Editor" switches an open
+    ## window without a restart (codetracer-pm Editor-ViewModel.md §3.2a; the
+    ## parity table is docs/shared-editor-parity.md).
+    sharedEditor* {.defaultVal: true.}:                   bool
+
+    ## What the desktop draws its docking layout with: `goldenlayout` (the
+    ## default) or `native`, the shared docking core's own DOM renderer
+    ## (`ui/native_dock`). Read once per window, when its layout is set up
+    ## (`ui/layout_renderer_flag`); `CODETRACER_LAYOUT_RENDERER=goldenlayout` /
+    ## `=native` overrides it for one launch. Any other value is GoldenLayout.
+    ## Not `layout.renderer`: `layout` is already the layout's name, a string.
+    layoutRenderer* {.defaultVal: "goldenlayout".}:      string
+
+    ## The Agent Harbor server worktree agent sessions start on
+    ## (Agentic-Coding-Integration.md §6.8).
+    agentHarbor* {.defaultVal: AgentHarborConfigObj().}:  AgentHarborConfigObj
+
+    ## Default auto-hide strip mode for the left and right sidebars.
+    autoHide* {.defaultVal: AutoHideConfigObj(
+      leftMinimal: false, rightMinimal: false
+    ).}:                                                   AutoHideConfigObj
 
   Config* = ref ConfigObject
 
@@ -191,20 +392,16 @@ func initShortcutMap*(map: InputShortcutMap): ShortcutMap =
     result.conflictList.add((key, value))
   return result
 
-proc findConfig*(folder: string, configPath: string): string =
-  var current = folder
-  var config = false
-  while true:
-    let path = current / configPath
-    if fileExists(path):
-      return path
-    else:
-      if config:
-        return ""
-      current = current.parentDir
-      if current == "":
-        current = userConfigDir
-        config = true
+proc findUserConfig*(fileName = configPath): string =
+  ## The user's own configuration file, `<user config dir>/<fileName>`
+  ## (`$CODETRACER_HOME/config`, else `$XDG_CONFIG_HOME/codetracer`, else
+  ## `~/.config/codetracer`), or "" when there is none.
+  ##
+  ## Settings come ONLY from there: no directory is ever searched
+  ## from the working or opened folder upwards, so a `.config.yaml` that
+  ## arrives with a checkout is neither read nor written.
+  let path = userConfigDir / fileName
+  if fileExists(path): path else: ""
 
 proc parseConfig*(raw: string): Config =
   ## Parse the text of a config file against the schema.  Raises on a file
@@ -219,15 +416,65 @@ proc parseConfig*(raw: string): Config =
   result[] = config
   result.shortcutMap = initShortcutMap(config.bindings)
 
+proc withDiscoveredReplay(c: Config): Config =
+  ## `c`, with `ct-native-replay` from `CODETRACER_CT_NATIVE_REPLAY_CMD`, or
+  ## else from PATH, when the configuration names no rr backend of its own.
+  ## A relative path in either is refused (`configuredTool`).
+  result = c
+  if result.rrBackend.path != "":
+    result.rrBackend.path = configuredTool("rrBackend.path", result.rrBackend.path)
+    if result.rrBackend.path == "":
+      result.rrBackend.enabled = false
+  else:
+    const variable = "CODETRACER_CT_NATIVE_REPLAY_CMD"
+    let named = getEnv(variable)
+    let nativeReplayPath =
+      if named.len > 0: configuredTool(variable, named)
+      else: findTool("ct-native-replay")
+    if nativeReplayPath != "" and fileExists(nativeReplayPath):
+      result.rrBackend.enabled = true
+      result.rrBackend.path = nativeReplayPath
+
+proc configProblem*(file: string; e: ref Exception): string =
+  ## Where and why `file` did not load: `<file>:<line>:<column>: <message>`
+  ## for a YAML or schema error (NimYAML's message names the unknown key:
+  ## `Unknown field: "style"`), `<file>: <message>` otherwise.
+  if e of YamlLoadingError:
+    let mark = (ref YamlLoadingError)(e).mark
+    file & ":" & $mark.line & ":" & $mark.column & ": " & e.msg
+  else:
+    file & ": " & e.msg
+
 proc loadConfig*(folder: string, inTest: bool): Config =
+  ## The user's configuration (`findUserConfig`), created from the shipped
+  ## default when absent. `folder` is NOT consulted: it is kept
+  ## for the callers' signature only. The only file this proc ever writes is
+  ## the default on a first run, when the user has no file yet.
+  ##
+  ## A user's file that does not load (broken YAML, or a key this schema
+  ## does not know) is NEVER moved, overwritten or replaced: it is the
+  ## user's, it may be a read-only link to a managed copy, and a key this
+  ## build does not know may be one a newer build wrote. The file, the line
+  ## and the reason are reported on stderr, and this run uses the shipped
+  ## default, in memory only. When even the shipped default does not load,
+  ## the run stops (exit 1) saying so; it never returns nil (e6753bb7).
   # ignore inTest from now: TODO eventually remove?
-  var file = findConfig(folder, configPath)
+  discard folder
+  var file = findUserConfig()
   if file.len == 0:
     file = userConfigDir / configPath
-    createDir(userConfigDir)
-    copyFile(configDir / defaultConfigPath, file)
+    # `config_file_write`: a `.config.yaml` the user links from dotfiles but
+    # has not created yet (a dangling link into an existing directory) gets
+    # the default THERE, and the link is kept.
+    let installed = copyIntoConfigFile(configDir / defaultConfigPath, file)
+    if not installed.ok:
+      echo "error: ", installed.message
+      quit(1)
   # if inTest:
   #   file = codetracerTestDir / testConfigPath
+  # The user's settings are private: a file other users can read is
+  # made 0600.
+  discard tightenConfigFileMode(file)
   var raw = ""
   try:
     raw = readFile(file)
@@ -235,27 +482,17 @@ proc loadConfig*(folder: string, inTest: bool): Config =
     echo "error: ", e.msg
     quit(1)
   try:
-    var c = parseConfig(raw)
-
-    # Auto-discover ct-native-replay from PATH if not configured.
-    if c.rrBackend.path == "":
-      let nativeReplayPath = findExe("ct-native-replay")
-      if nativeReplayPath != "":
-        c.rrBackend.enabled = true
-        c.rrBackend.path = nativeReplayPath
-
-    return c
-  except Exception as e:
-    echo "ERROR: loading config: ", e.msg
-    echo "  if the schema has changed, and you have an existing config file, you might get an error here"
-    # echo "  you can manually adapt your config file or"
-    # echo "  you can reset it by deleting $HOME/.config/codetracer/.config.yaml"
-    let backupFilePath = userConfigDir / "backup_config.yaml"
-    createDir(userConfigDir)
-    try:
-      copyFile(file, backupFilePath)
-      echo fmt"   for now we now have directly copied your existing config file to {backupFilePath}"
-    except Exception as copyError:
-      echo "ERROR: couldn't backup your existing config file; error: ", copyError.msg
-    copyFile(configDir / defaultConfigPath, file)
-    echo "  REPLACED with new up to date default config file"
+    return parseConfig(raw).withDiscoveredReplay
+  except CatchableError as e:
+    stderr.writeLine "error: your CodeTracer configuration did not load: ",
+                     configProblem(file, e)
+    stderr.writeLine "  CodeTracer uses its default settings for this run. ",
+                     file, " was not changed: correct or remove that entry ",
+                     "to use your settings again."
+  let defaultFile = configDir / defaultConfigPath
+  try:
+    return parseConfig(readFile(defaultFile)).withDiscoveredReplay
+  except CatchableError as e:
+    stderr.writeLine "error: the shipped default configuration did not load either: ",
+                     configProblem(defaultFile, e)
+    quit(1)

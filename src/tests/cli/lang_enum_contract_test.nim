@@ -963,6 +963,104 @@ proc declaresCargoDep(manifestPath, crateName: string): bool =
       return true
   false
 
+type BackendManagerStaging = object
+  ## What `nix/packages/default.nix` stages as the `backend-manager`
+  ## derivation's source: where `sourceRoot` puts the crate, and every
+  ## destination the `backend-manager-src` block copies, both relative to
+  ## that block's `$out`.  `problem` names what could not be read.
+  cratePath: string
+  dests: seq[string]
+  problem: string
+
+proc backendManagerStaging(nixFile: string): BackendManagerStaging =
+  const
+    BlockHeader = "backend-manager = pkgs.rustPlatform.buildRustPackage"
+    SrcName = "pkgs.runCommand \"backend-manager-src\""
+    RootKey = "sourceRoot = \"backend-manager-src/"
+  let blockAt = nixFile.find(BlockHeader)
+  if blockAt < 0:
+    result.problem = "no `" & BlockHeader & "`"
+    return
+  let srcAt = nixFile.find("src =", blockAt)
+  let runAt = nixFile.find(SrcName, blockAt)
+  let rootAt = nixFile.find(RootKey, blockAt)
+  if srcAt < 0 or runAt < srcAt or rootAt < runAt:
+    result.problem = "the backend-manager block has no `src = ... " & SrcName &
+      "` followed by `" & RootKey & "...\"`"
+    return
+  let rootEnd = nixFile.find('"', rootAt + RootKey.len)
+  if rootEnd < 0:
+    result.problem = "`sourceRoot` is not a closed string"
+    return
+  result.cratePath = nixFile[rootAt + RootKey.len ..< rootEnd]
+  let region = nixFile[srcAt ..< rootAt]
+  # The string lists the `let` binds (`dbBackendLibs = [ "ct-lang" ... ];`):
+  # a destination templated on `${lib}` stages each of their members.
+  var listed: seq[string] = @[]
+  var inList = false
+  for rawLine in region.splitLines():
+    let line = rawLine.strip()
+    if line.endsWith("= ["):
+      inList = true
+    elif inList and line.startsWith("];"):
+      inList = false
+    elif inList and line.len > 2 and line[0] == '"' and line[^1] == '"':
+      listed.add(line[1 ..< ^1])
+  for rawLine in region.splitLines():
+    let line = rawLine.strip()
+    if not line.startsWith("cp "):
+      continue
+    let outAt = line.rfind("$out/")
+    if outAt < 0:
+      continue
+    let dest = line[outAt + len("$out/") .. ^1].split(' ')[0]
+    let tmplAt = dest.find("${")
+    if tmplAt >= 0:
+      for name in listed:
+        result.dests.add(dest[0 ..< tmplAt] & name)
+    else:
+      result.dests.add(dest)
+  if result.dests.len == 0:
+    result.problem = "the `backend-manager-src` block copies nothing to `$out/`"
+
+proc unstagedPathDeps(manifestText: string,
+                      staging: BackendManagerStaging): seq[string] =
+  ## The manifest's `path = "..."` dependency lines that, resolved from the
+  ## crate's place in the staged tree, land outside everything it copies.
+  for rawLine in manifestText.splitLines():
+    let line = rawLine.strip()
+    if line.startsWith("#"):
+      continue
+    let keyAt = line.find("path")
+    if keyAt < 0 or not line.contains("="):
+      continue
+    let q = line.find('"', keyAt)
+    let qEnd = if q >= 0: line.find('"', q + 1) else: -1
+    if q < 0 or qEnd < 0:
+      continue
+    let dep = line[q + 1 ..< qEnd]
+    if not (dep.startsWith("../") or dep.startsWith("/")):
+      continue
+    var staged = false
+    if not dep.startsWith("/"):
+      # Lexical `..` resolution inside the staged tree; one that climbs out
+      # of `$out` keeps a leading `..` and matches no destination.
+      var parts = staging.cratePath.split('/')
+      var escaped = false
+      for part in dep.split('/'):
+        if part == "..":
+          if parts.len == 0: escaped = true
+          else: parts.setLen(parts.len - 1)
+        elif part.len > 0 and part != ".":
+          parts.add(part)
+      let resolved = parts.join("/")
+      if not escaped:
+        for dest in staging.dests:
+          if resolved == dest or resolved.startsWith(dest & "/"):
+            staged = true
+    if not staged:
+      result.add(line)
+
 suite "the deleted Lang copies stay deleted and their sites use ct-lang":
 
   test "src/tui/src/lang.rs does not exist":
@@ -1064,60 +1162,91 @@ suite "the deleted Lang copies stay deleted and their sites use ct-lang":
 
   test "src/backend-manager's path dependencies are all inside its nix sandbox":
     # The counterpart of the exclusion above.  The `backend-manager`
-    # derivation in `nix/packages/default.nix` has `src = ../../src/backend-manager`
-    # -- the crate, not the repository -- so ANY `path = ".."`-style
-    # dependency fails `nix build .#backend-manager`, and with it
-    # `.#codetracer` (the release build) at manifest load time.  LRS-1's first
-    # draft added `ct-lang = { path = "../../libs/ct-lang" }` here and the
-    # review caught it by copying the crate directory alone and running
+    # derivation in `nix/packages/default.nix` builds from a staged copy of
+    # the crate (`src = ... pkgs.runCommand "backend-manager-src"`), not from
+    # the repository, so ANY path dependency the staging does not copy fails
+    # `nix build .#backend-manager`, and with it `.#codetracer` (the release
+    # build) at manifest load time.  LRS-1's first draft added
+    # `ct-lang = { path = "../../libs/ct-lang" }` here and the review caught
+    # it by copying the crate directory alone and running
     # `cargo metadata --locked --offline` in it, which is what the sandbox
     # amounts to; this check is the cheap form of that experiment.
     #
-    # 2026-10-02 (`record-web` writes CTFS): the derivation's source was
-    # WIDENED, the remedy this case always offered — it is now the crate plus
-    # the `codetracer-trace-format` workspace, laid out so the crate's
-    # `../../../codetracer-trace-format/...` paths resolve. So the rule is the
-    # sandbox's, read from the derivation rather than restated: a path
-    # dependency must name a sibling the `backend-manager` source block
-    # stages (`cp -r ... $out/<sibling>`), and anything else still fails.
+    # The rule is the sandbox's, read from the derivation rather than
+    # restated: a path dependency, resolved from where `sourceRoot` puts the
+    # crate inside the staged tree, must land in something the staging copies
+    # (`cp -r ... $out/<dest>`).  The staging has grown twice -- the
+    # `codetracer-trace-format` workspace (2026-10-02), then the crate's own
+    # `codetracer/libs/*` neighbours and db-backend (7ab073a22, ac07c6e1b,
+    # where `src =` became a `let ... in` around the `runCommand`) -- so the
+    # resolution, not a fixed `../../../<sibling>` spelling, is what is read.
     let manifest = RepoRoot / "src" / "backend-manager" / "Cargo.toml"
     check fileExists(manifest)
     let nixFile = readFile(RepoRoot / "nix" / "packages" / "default.nix")
-    let blockAt = nixFile.find("backend-manager = pkgs.rustPlatform.buildRustPackage")
-    check blockAt >= 0
-    let srcAt = nixFile.find("src = pkgs.runCommand \"backend-manager-src\"", blockAt)
-    let srcEnd = nixFile.find("'';", srcAt)
-    check srcAt > blockAt and srcEnd > srcAt
-    let staged = (if srcAt > blockAt and srcEnd > srcAt: nixFile[srcAt ..< srcEnd]
-                  else: "")
-    var pathDeps: seq[string] = @[]
-    for rawLine in readFile(manifest).splitLines():
-      let line = rawLine.strip()
-      if line.startsWith("#"):
-        continue
-      if line.contains("path") and line.contains("=") and
-         (line.contains("\"../") or line.contains("\"/")):
-        # `../../../<sibling>/...` from `<workspace>/codetracer/src/backend-manager`
-        # is `<workspace>/<sibling>`: staged when the source block copies it
-        # to `$out/<sibling>`.
-        let q = line.find("\"../../../")
-        var sibling = ""
-        if q >= 0:
-          let rest = line[q + len("\"../../../") .. ^1]
-          let slash = rest.find('/')
-          sibling = (if slash > 0: rest[0 ..< slash] else: "")
-        if sibling.len == 0 or ("$out/" & sibling) notin staged:
-          pathDeps.add(line)
+    let staging = backendManagerStaging(nixFile)
+    if staging.problem.len > 0:
+      checkpoint("nix/packages/default.nix: " & staging.problem)
+    check staging.problem.len == 0
+    # Anti-vacuity: the staging this reads is the one that copies the crate.
+    check staging.cratePath == "codetracer/src/backend-manager"
+    check staging.cratePath in staging.dests
+    let pathDeps = unstagedPathDeps(readFile(manifest), staging)
     if pathDeps.len > 0:
       checkpoint(
         manifest & " declares path dependencies that leave the crate " &
-        "directory to a sibling the nix derivation does not stage:\n  " &
-        pathDeps.join("\n  ") & "\n  The derivation's source is the crate " &
-        "plus the siblings its `src` block copies; see " &
-        "`nix/packages/default.nix` (`backend-manager`, `src = ...`).  Spell " &
-        "the value locally (as `LOAD_LOCALS_DEFAULT_LANG` does) or widen the " &
-        "derivation's source in the same change.")
+        "directory to something the nix derivation does not stage:\n  " &
+        pathDeps.join("\n  ") & "\n  The derivation's source is what its " &
+        "`backend-manager-src` block copies; see `nix/packages/default.nix` " &
+        "(`backend-manager`, `src = ...`).  Spell the value locally (as " &
+        "`LOAD_LOCALS_DEFAULT_LANG` does) or widen the derivation's source " &
+        "in the same change.")
     check pathDeps.len == 0
+
+  test "the sandbox check refuses a path dependency the staging does not copy (positive control)":
+    # The reader above on a derivation and a manifest written here, so a
+    # check that has stopped seeing the staging (as it did when `src =` grew a
+    # `let`, and died on an index of -1) cannot pass on the real tree.
+    const nix = """
+        backend-manager = pkgs.rustPlatform.buildRustPackage {
+          src =
+            let
+              someLibs = [
+                "ct-lang"
+              ];
+            in
+            pkgs.runCommand "backend-manager-src" { }
+              ''
+                mkdir -p $out/codetracer/src $out/codetracer/libs
+                cp -r ${../../src/backend-manager} $out/codetracer/src/backend-manager
+                cp -r ${../../libs/ct-home} $out/codetracer/libs/ct-home
+                ${pkgs.lib.concatMapStrings (lib: ''
+                  cp -r ${../../libs + "/${lib}"} $out/codetracer/libs/${lib}
+                '') someLibs}
+                cp -r ${inputs.codetracer-trace-format} $out/codetracer-trace-format
+              '';
+          sourceRoot = "backend-manager-src/codetracer/src/backend-manager";
+        };
+"""
+    let staging = backendManagerStaging(nix)
+    check staging.problem == ""
+    check staging.cratePath == "codetracer/src/backend-manager"
+    let manifest = """
+ct-home = { path = "../../libs/ct-home" }
+ct-lang = { path = "../../libs/ct-lang" }
+# ct-gone = { path = "../../libs/ct-gone" }
+codetracer_ctfs = { path = "../../../codetracer-trace-format/codetracer_ctfs" }
+ct-unstaged = { path = "../../libs/ct-unstaged" }
+escapes = { path = "../../../../outside" }
+absolute = { path = "/nix/store/x" }
+"""
+    check unstagedPathDeps(manifest, staging) == @[
+      "ct-unstaged = { path = \"../../libs/ct-unstaged\" }",
+      "escapes = { path = \"../../../../outside\" }",
+      "absolute = { path = \"/nix/store/x\" }"]
+    # A derivation whose staging cannot be found is a failure, not an empty
+    # list of destinations that refuses everything -- or nothing.
+    check backendManagerStaging("backend-manager = pkgs.rustPlatform." &
+                                "buildRustPackage {\n};\n").problem.len > 0
 
 # ---------------------------------------------------------------------------
 # Property 6 — the four axes match between Nim and Rust, name for name
@@ -1579,7 +1708,10 @@ const
   # is the positive half of the property — the sweep cannot pass by failing
   # to see the files it was written for.
   NamedLangPayloadAnchors = [
-    "src/frontend/viewmodel/headless_session.nim",          # was `"lang": 0`
+    # was `"lang": 0` in `headless_session.nim`. The per-stop loader
+    # (d883db0e2, 2026-10-17) moved the one `ct/load-locals` body every
+    # front-end sends into the store, so the anchor follows the payload.
+    "src/frontend/viewmodel/store/replay_data_store.nim",
     "src/tests/gui/tests/integration/real_backend_test.nim", # was `"lang": 0`
     "src/frontend/tui/tests/test_variables_tree_expansion.nim", # was `"lang": 0`
     "src/db-backend/tests/leo_search_calltrace_test.rs",    # was `"lang": 33`

@@ -53,7 +53,7 @@ def auth_errors(job):
         errors.append("release setup enables cache uploads")
     for key, expected in {
         "trusted-public-keys": "${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}",
-        "attic-token": "${{ secrets.ATTIC_TOKEN }}",
+        "attic-token": "${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}",
         "substituters": "${{ vars.ATTIC_SUBSTITUTER }}",
     }.items():
         if inputs.get(key) != expected:
@@ -67,10 +67,20 @@ def auth_errors(job):
         checkout_inputs = checkout.get("with", {})
         if checkout_inputs.get("token") != TOKEN:
             errors.append("checkout lost its installation credential")
-        if str(checkout_inputs.get("persist-credentials", True)).lower() != "true":
-            errors.append("checkout no longer authenticates the tag push")
+        if str(checkout_inputs.get("persist-credentials", True)).lower() != "false":
+            errors.append("checkout does not say persist-credentials: false")
         if steps.index(checkout) >= steps.index(setup):
             errors.append("authentication setup precedes checkout")
+
+    for step in steps:
+        pushes = [line for line in step.get("run", "").splitlines()
+                  if re.search(r"\bgit\b.* push ", line) and not line.lstrip().startswith("#")]
+        if not pushes:
+            continue
+        if (step.get("env") or {}).get("TAG_PUSH_TOKEN") != TOKEN:
+            errors.append("the tag push has no token of its own")
+        if any('-c credential.helper= -c credential.helper="$helper"' not in line for line in pushes):
+            errors.append("the tag push does not ask its own helper")
     return errors
 
 
@@ -116,8 +126,21 @@ class ReleaseGitAuth(unittest.TestCase):
                 job = copy.deepcopy(self.jobs[name])
                 checkout = next(step for step in job["steps"]
                                 if step.get("uses", "").startswith("actions/checkout@"))
-                checkout["with"]["persist-credentials"] = False
-                self.assertIn("checkout no longer authenticates the tag push", auth_errors(job))
+                checkout["with"]["persist-credentials"] = True
+                self.assertIn("checkout does not say persist-credentials: false", auth_errors(job))
+
+    def test_tag_push_brings_its_own_token(self):
+        def tag_step(job):
+            return next(step for step in job["steps"] if step.get("id") == "tag")
+
+        job = copy.deepcopy(self.jobs["push-tag"])
+        self.assertIn(" push origin ", tag_step(job)["run"])
+        del tag_step(job)["env"]["TAG_PUSH_TOKEN"]
+        self.assertIn("the tag push has no token of its own", auth_errors(job))
+        job = copy.deepcopy(self.jobs["push-tag"])
+        step = tag_step(job)
+        step["run"] = step["run"].replace('-c credential.helper="$helper" ', "")
+        self.assertIn("the tag push does not ask its own helper", auth_errors(job))
 
 
 if __name__ == "__main__":

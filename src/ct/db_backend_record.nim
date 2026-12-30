@@ -1,3 +1,4 @@
+import ../common/tool_lookup
 import std/[ options, os, osproc, strutils, strformat, sequtils, json ],
   json_serialization,
   uuid4,
@@ -6,10 +7,137 @@ import std/[ options, os, osproc, strutils, strformat, sequtils, json ],
   cli/[ logging, help ],
   globals,
   trace/storage_and_import,
+  trace/ctfs_sources,
   trace/recorder_dispatch,
+  trace/recorder_output, trace/recorder_output_files,
+  trace/trace_container,
+  trace/nim_sources,
+  trace/python_recorder,
+  trace/recorder_version_probe,
   trace/record_assessment,
   trace/shell
+from ../common/config import loadConfig
 
+var recordedTargetExitCode = 0
+  ## Non-zero exit code of the recorded program when its recorder still left a
+  ## recording of it. Propagated only AFTER `importTrace` and `recordingId:`
+  ## emission so failing programs stay replayable.
+
+var heldBefore: RecordingFiles
+  ## What the recording's folder held of recordings before the recorder ran.
+
+proc requireRecordingOfThisRun(traceFolder: string) =
+  ## Stop with a message unless the recording in `traceFolder` is what this
+  ## run wrote. Every route comes here just before its import: a recorder can
+  ## exit with 0 and have written nothing, or write under another name.
+  let earlier = fileFromBefore(heldBefore, traceFolder)
+  if earlier.len > 0:
+    errorMessage "error: this recording is not stored: the recorder left " &
+      earlier & " as it was before the run"
+    errorMessage "help: name a folder that holds no other recording; anything this run wrote is in " &
+      traceFolder
+    quit(1)
+
+proc recordableInPackage(): seq[string] =
+  recordableHere(resolvePythonRecorder().command,
+    loadConfig(folder = getCurrentDir(), inTest = false).rrBackend.enabled)
+
+proc missingRecorderLines(sel: RecorderSelector;
+                          missing: seq[RecorderArtifact]): seq[string] =
+  for artifact in missing:
+    # The user named one: what else could be recorded, named or installed would
+    # only hide that it is not usable.
+    let refused = refusedLines(artifact.envVar,
+                               "this " & displayName(sel) & " program is")
+    if refused.len > 0: return refused
+  if developmentCheckout(): missingRecorderMessage(sel, missing)
+  else:
+    missingRecorderMessage(sel, missing, inPackage = true,
+      recordable = recordableInPackage())
+
+proc sayMissingRecorder(sel: RecorderSelector; missing: seq[RecorderArtifact]) =
+  for line in missingRecorderLines(sel, missing):
+    errorMessage line
+  quit(1)
+
+template importRecorderOutput(traceFolder: string,
+                              recorderName: string, recorder: RecorderArtifact,
+                              sibling: string, installHint: seq[string],
+                              importCall: untyped): untyped =
+  ## ``importCall`` imports what the recorder ``recorder`` has just written
+  ## into ``traceFolder`` (``requireRecordingOfThisRun``).
+  ##
+  ## A refusal on the trace's format VERSION is not the trace's fault but a
+  ## mismatch between that recorder and this `ct` (GitHub #909): report it
+  ## as such, with both versions and the side that is behind, and exit 1
+  ## before anything is registered -- the refusal is raised by
+  ## ``readCtfsMetaDat`` / ``openCtfs`` before ``importTrace`` copies or
+  ## records anything.
+  ##
+  ## Each argument is evaluated once, and only on the refusal path:
+  ## ``recorder`` may be a call (``recorderArtifactOf``, which resolves the
+  ## toolchain).  A ``loaded`` recorder (PHP's ``codetracer.so``) is never
+  ## run: it is not a program.  The ``--version`` probe is bounded
+  ## (``recorder_version_probe``), so it cannot hold the refusal up.
+  requireRecordingOfThisRun(traceFolder)
+  try:
+    importCall
+  except TraceFormatVersionRefused as refusal:
+    let artifact = recorder
+    let reported =
+      if artifact.loaded: ""
+      else: recorderVersionLine(artifact.path, args = artifact.args)
+    for line in staleRecorderMessage(recorderName, artifact, reported,
+                                     refusal.part, refusal.found,
+                                     refusal.readable,
+                                     (if developmentCheckout(): sibling else: ""),
+                                     installHint):
+      errorMessage line
+    quit(1)
+
+proc keepRecordingOfFailedProgram(traceFolder: string; exitCode: int;
+                                  failure: string; withSteps = true) =
+  ## A recorder exited with ``exitCode``, not 0. It passes the program's status
+  ## on, so that alone does not say whether the program or the recorder
+  ## failed. What this run wrote decides: with a recording that can be read
+  ## (``unusableContainer``) the import goes on, and `ct` exits with
+  ## ``exitCode`` after it. Otherwise ``failure`` is said with the reason, and
+  ## nothing is imported. A format version that cannot be read is such a reason
+  ## here: after a failure it says as little about the recorder's age as any
+  ## other damage.
+  ##
+  ## A recorder that crashes after it has written steps cannot be told from a
+  ## program that failed.
+  let shape = detectTraceFolderShape(traceFolder, allowSession = false)
+  let earlier = fileFromBefore(heldBefore, traceFolder)
+  let problem =
+    if shape.kind == TraceShapeMissing: describeMissingTraceContainer(traceFolder)
+    elif earlier.len > 0: earlier & " was there before this run"
+    elif shape.kind == TraceShapeCtfs: unusableContainer(shape.path, withSteps)
+    else: shape.path & " is not a container, and whether it is whole cannot be checked"
+  if problem.len > 0:
+    echo failure
+    echo "error: no recording is stored: " & problem
+    quit(1)
+  recordedTargetExitCode = exitCode
+
+proc failedProgramNote(exitCode: int; recordingId: string): string =
+  ## What `ct record` says when the recorded program failed. It does not say
+  ## that the recording reaches the program's end: nothing reports that yet.
+  let signal = if exitCode in 129 .. 192:
+      " (what a program ended by signal " & $(exitCode - 128) & " gives)"
+    else: ""
+  "note: the program ended with status " & $exitCode & signal &
+    ". Its recording is kept: " & recordingId
+
+proc recorderArtifactOf(sel: RecorderSelector, exe: string,
+                        pythonRecorder = RecorderCommand()): RecorderArtifact =
+  ## The recorder half of ``sel``'s toolchain (label, override, resolved
+  ## path), or -- for a selector the table has none for -- ``exe`` itself.
+  for artifact in recorderRequirements(sel, pythonRecorder):
+    if artifact.kind == raRecorder and artifact.path.len > 0:
+      return artifact
+  RecorderArtifact(kind: raRecorder, label: exe.extractFilename, path: exe)
 
 proc recordSymbols(sourceDir: string, outputFolder: string, lang: Lang) =
   var ctagsArgs = @[
@@ -36,7 +164,7 @@ proc recordSymbols(sourceDir: string, outputFolder: string, lang: Lang) =
 
     ctagsArgs.add(correctSourceDir)
 
-    let data = execProcess(ctagsExe(), workingDir=correctSourceDir, args=ctagsArgs, options={poUsePath})
+    let data = execProcess(resolvedTool(ctagsExe()), workingDir=correctSourceDir, args=ctagsArgs, options={})
     var symbols: seq[Symbol] = @[]
 
     for line in data.split('\n'):
@@ -53,6 +181,25 @@ proc recordSymbols(sourceDir: string, outputFolder: string, lang: Lang) =
     echo ""
     echo "WARNING: Can't extract symbols. Some functionality may not work correctly!"
     echo ""
+
+const ProgramExitCodeFile = "program-exit-code"
+  ## Where `ct-native-replay record` says what the program it recorded exited
+  ## with: a file with that number, in the recording's folder. Its own exit
+  ## status says whether there is a recording, so it cannot say this too. A
+  ## `ct-native-replay` that does not write the file reports nothing.
+
+proc takeProgramExitCode(traceFolder: string): int =
+  ## The number in `ProgramExitCodeFile`, or 0 without one. The file is not
+  ## part of the recording and is removed.
+  let path = traceFolder / ProgramExitCodeFile
+  if not fileExists(path):
+    return 0
+  try:
+    result = readFile(path).strip.parseInt
+  except ValueError, IOError:
+    echo "warning: could not read the recorded program's exit code: " &
+      getCurrentExceptionMsg()
+  removeFile(path)
 
 proc recordWithCtRrSupport(
     ctRRSupportExe: string,
@@ -73,6 +220,8 @@ proc recordWithCtRrSupport(
   if nativeBackend.len > 0:
     recordArgs = recordArgs.concat(@["--backend", nativeBackend])
   recordArgs = recordArgs.concat(@["-o", outputArg, program]).concat(args)
+  # The folder can be one the user named; what an earlier run left is not read.
+  removeFile(traceFolder / ProgramExitCodeFile)
   let process = startProcess(
     ctRRSupportExe,
     args = recordArgs,
@@ -81,10 +230,22 @@ proc recordWithCtRrSupport(
   let code = waitForExit(process)
   if code != 0:
     echo fmt"error: ct-native-replay returned exit code ", code
-    quit(code)
+    quit(exitCodeToQuitWith(code))
+  recordedTargetExitCode = takeProgramExitCode(traceFolder)
+  # A Nim program's own sources: the DWARF names only the generated C
+  # (`trace/nim_sources`). The program may be the `.nim` file or the binary
+  # built from it; the generated C kept in the recording's `nimcache/` is
+  # what says it is a Nim program.
+  if dirExists(traceFolder / "nimcache"):
+    addToTracePaths(traceFolder, bundleNimSources(traceFolder))
 
   # import replay trace metadata written by ct-native-replay.
-  result = importTrace(traceFolder, recordingId, NO_PID, LangUnknown, DB_SELF_CONTAINED_DEFAULT, traceKind=traceKind)
+  result = importRecorderOutput(traceFolder, "native",
+      RecorderArtifact(kind: raRecorder, label: "ct-native-replay",
+                       path: ctRRSupportExe),
+      "", @[]):
+    importTrace(traceFolder, recordingId, NO_PID, LangUnknown, DB_SELF_CONTAINED_DEFAULT, traceKind=traceKind,
+                ownRecording = true)
 
 
 proc copyMacroSourcemaps(nimcacheDir, traceFolder: string) =
@@ -174,17 +335,21 @@ proc recordNim(
     let recordPid = process.processId
     let exitCode = waitForExit(process)
     if exitCode != 0:
-      echo fmt"error: nim e tracer exited with {exitCode} for {program}"
-      quit(1)
-    return importTrace(traceFolder, recordingId, recordPid, LangNim,
-        DB_SELF_CONTAINED_DEFAULT, traceKind="db")
+      keepRecordingOfFailedProgram(traceFolder, exitCode,
+        fmt"error: nim e tracer exited with {exitCode} for {program}")
+    return importRecorderOutput(traceFolder, "Nim",
+        RecorderArtifact(kind: raRecorder, label: "nim",
+                         envVar: "CODETRACER_NIM_EXE_PATH",
+                         path: nimCompilerExe()),
+        "", @[]):
+      importTrace(traceFolder, recordingId, recordPid, LangNim,
+          DB_SELF_CONTAINED_DEFAULT, traceKind="db", ownRecording = true)
 
   # Default (``.nim`` and any other Nim-recognised extension we may add
   # later): compile to a native binary then hand off to MCR.
   if mcrRecorderExe().len == 0:
-    echo "error: MCR (ct-mcr) not found. Set CODETRACER_CT_MCR_PATH or build " &
-        "codetracer-native-recorder/ct_cli/ct_cli and add it to PATH."
-    quit(1)
+    let sel = selector(slNim, tiNative, raMcr)
+    sayMissingRecorder(sel, missingArtifacts(sel))
 
   let compiledName = program.splitFile.name
   let binaryPath = traceFolder / compiledName
@@ -198,6 +363,10 @@ proc recordNim(
     echo fmt"error: nim c exited with {compileExit} for {program}"
     quit(1)
   copyMacroSourcemaps(nimcacheDir, traceFolder)
+  # The Nim sources the generated C was made from, which the DWARF does not
+  # name (`trace/nim_sources`). Record them in `paths.json` as well so local
+  # MCR recordings never fall back to a root-stripped `files/` walk.
+  addToTracePaths(traceFolder, bundleNimSources(traceFolder))
 
   # MCR ``record -o <out.ct>`` produces a single CTFS container.  We point it
   # at ``<traceFolder>/trace.ct`` so importTrace's findCtFileInFolder picks
@@ -217,10 +386,17 @@ proc recordNim(
   let recordPid = process.processId
   let exitCode = waitForExit(process)
   if exitCode != 0:
-    echo fmt"error: ct-mcr record exited with {exitCode} for {binaryPath}"
-    quit(1)
-  result = importTrace(traceFolder, recordingId, recordPid, LangNim,
-      DB_SELF_CONTAINED_DEFAULT, traceKind="db")
+    keepRecordingOfFailedProgram(traceFolder, exitCode,
+      fmt"error: ct-mcr record exited with {exitCode} for {binaryPath}",
+      withSteps = false)
+  result = importRecorderOutput(traceFolder, "Nim",
+      RecorderArtifact(kind: raRecorder, label: "ct-mcr",
+                       envVar: "CODETRACER_CT_MCR_CMD",
+                       path: mcrRecorderExe()),
+      "codetracer-native-recorder",
+      @["build it with `cd ../codetracer-native-recorder && just build-ct-mcr`"]):
+    importTrace(traceFolder, recordingId, recordPid, LangNim,
+        DB_SELF_CONTAINED_DEFAULT, traceKind="db", ownRecording = true)
 
 
 # rr patches for ruby/other vm-s: not supported now, instead
@@ -239,6 +415,9 @@ proc recordNativeServer(
   ## request spans from the recording's own syscall payloads.  That is the
   ## flow `just demo-request-panel native` runs by hand; this is the same
   ## flow behind the flag.
+  if nativeServerRecorderExe().len == 0 and not developmentCheckout():
+    errorMessage "error: this package can't record native servers yet."
+    quit(1)
   if nativeServerRecorderExe().len == 0:
     errorMessage "error: the native server recorder `codetracer-native-recorder` " &
       "was not found, so `ct record --server` cannot record this program."
@@ -248,6 +427,14 @@ proc recordNativeServer(
     quit(1)
 
   createDir(traceFolder)
+  # This recorder adds the requests it finds to every container in its folder,
+  # so afterwards nothing says which one this run made.
+  let earlier = recordingAmong(heldBefore)
+  if earlier.len > 0:
+    errorMessage "error: `ct record --server` needs a folder that holds no " &
+      "recording, and there is " & earlier
+    errorMessage "help: name another folder with `-o`"
+    quit(1)
   # Any native language; the guidance text is the same for all of them and
   # `selectorOfLang(LangC)` is the native family's representative.
   for line in serverGuidance(selectorOfLang(LangC), traceFolder):
@@ -264,13 +451,21 @@ proc recordNativeServer(
   # 130/143 are the shell conventions for SIGINT / SIGTERM, which is how a
   # server recording is normally stopped.
   if exitCode notin [0, 130, 143]:
-    echo fmt"error: the native server recorder exited with {exitCode}"
-    quit(1)
+    keepRecordingOfFailedProgram(traceFolder, exitCode,
+      fmt"error: the native server recorder exited with {exitCode}",
+      withSteps = false)
 
-  importTrace(traceFolder, recordingId, recordPid, LangUnknown,
-              DB_SELF_CONTAINED_DEFAULT, traceKind = "rr")
+  importRecorderOutput(traceFolder, "native server",
+      RecorderArtifact(kind: raRecorder, label: "codetracer-native-recorder",
+                       envVar: "CODETRACER_NATIVE_SERVER_RECORDER_PATH",
+                       path: nativeServerRecorderExe()),
+      "codetracer-native-recorder",
+      @["build it with `cd ../codetracer-native-recorder && just build`"]):
+    importTrace(traceFolder, recordingId, recordPid, LangUnknown,
+                DB_SELF_CONTAINED_DEFAULT, traceKind = "rr", ownRecording = true)
 
-proc requireRecorder(sel: RecorderSelector) =
+proc requireRecorder(sel: RecorderSelector,
+                     pythonRecorder = RecorderCommand()) =
   ## Fail with a precise, actionable message when a target's recording
   ## toolchain is not installed — never fall through to a different backend
   ## and never spawn the empty string.
@@ -283,17 +478,27 @@ proc requireRecorder(sel: RecorderSelector) =
   ## and passed straight to ``startProcess``.  When the lookup failed the exe
   ## was ``""``, ``startProcess`` raised, ``record``'s ``except
   ## CatchableError`` swallowed it, and ``ct`` registered a trace for a
-  ## recording that never ran.  The Python arm in ``src/ct/trace/record.nim``
-  ## already modelled the right behaviour (``checkPythonRecorder`` → "install
-  ## it with …"); this brings every other language up to that bar, using the
-  ## per-language remedy table in ``trace/recorder_dispatch.nim``.
-  let missing = missingArtifacts(sel)
+  ## recording that never ran.  The remedies come from the per-language table
+  ## in ``trace/recorder_dispatch.nim``; Python's come from
+  ## ``trace/python_recorder.nim`` (``requirePythonRecorder``).
+  let missing = missingArtifacts(sel, pythonRecorder)
   let tool = recorderToolFor(sel)
   if tool.supported and missing.len == 0:
     return
-  for line in missingRecorderMessage(sel, missing):
-    errorMessage line
-  quit(1)
+  sayMissingRecorder(sel, missing)
+
+proc requirePythonRecorder(pythonInterpreter: string): RecorderCommand =
+  ## The command that records a Python program, or a message and exit 1.  The
+  ## same resolution `ct record` has already done when it started this process;
+  ## `db-backend-record` can also be run directly.
+  let recorder = resolvePythonRecorder(pythonInterpreter)
+  if not recorder.found:
+    for line in recorder.errorLines:
+      errorMessage line
+    quit(1)
+  if recorder.note.len > 0:
+    errorMessage recorder.note
+  recorder.command
 
 proc recordDb(
     sel: RecorderSelector,
@@ -301,7 +506,8 @@ proc recordDb(
     program: string, args: seq[string],
     backend: string, traceFolder: string, stylusTrace: string,
     # M-REC-3: UUIDv7 recording-id string; empty == NO_RECORDING_ID.
-    recordingId: string, pythonActivationPath: string = "",
+    recordingId: string, pythonInterpreter: string = "",
+    pythonActivationPath: string = "",
     pythonTestFramework: string = "", pythonTestArgs: seq[string] = @[],
     server: bool = false, noirTestName: string = ""): Trace =
   ## `sel` selects the recorder; `lang` is the summary the recording is
@@ -316,7 +522,12 @@ proc recordDb(
   ## here — `sel` does not carry it (no recorder is selected by a toolchain),
   ## and writing a guessed one is exactly what design Q1 forbids.
 
-  requireRecorder(sel)
+  let pythonRecorder =
+    if sel.language == slPython and sel.approach == raInstrumentedRuntime:
+      requirePythonRecorder(pythonInterpreter)
+    else:
+      RecorderCommand()
+  requireRecorder(sel, pythonRecorder)
   if sel.targetIsa == tiAcir and backend.len > 0 and backend != "plonky2":
     echo fmt"error: unsupported backend: {backend}"
     quit(1)
@@ -335,6 +546,7 @@ proc recordDb(
     RecorderOptions(
       backend: backend,
       stylusTrace: stylusTrace,
+      pythonRecorder: pythonRecorder,
       pythonActivationPath: pythonActivationPath,
       pythonTestFramework: pythonTestFramework,
       pythonTestArgs: pythonTestArgs,
@@ -374,14 +586,22 @@ proc recordDb(
     # failures would make the flag unusable.
     const SignalStopCodes = [130, 143]
     if not (server and exitCode in SignalStopCodes):
-      echo fmt"error: recorder exited with {exitCode} for {lang}"
-      quit(1)
+      # ct-mcr's recording holds threads, not the steps of a language recorder.
+      keepRecordingOfFailedProgram(traceFolder, exitCode,
+        fmt"error: recorder exited with {exitCode} for {lang}",
+        withSteps = sel.approach != raMcr)
 
-  result = importTrace(
-    traceFolder, recordingId, recordPid, lang, DB_SELF_CONTAINED_DEFAULT,
-    traceKind = "db",
-    axesArg = some(TargetAxes(language: sel.language, targetIsa: sel.targetIsa,
-                              toolchain: tcUnknown, approach: sel.approach)))
+  let tool = recorderToolFor(sel)
+  result = importRecorderOutput(traceFolder, displayName(sel),
+                                recorderArtifactOf(sel, invocation.exe,
+                                                   pythonRecorder),
+                                tool.sibling, tool.installHint):
+    importTrace(
+      traceFolder, recordingId, recordPid, lang, DB_SELF_CONTAINED_DEFAULT,
+      traceKind = "db",
+      axesArg = some(TargetAxes(language: sel.language, targetIsa: sel.targetIsa,
+                                toolchain: tcUnknown, approach: sel.approach)),
+      ownRecording = true)
 
 
 # record a program run
@@ -395,7 +615,8 @@ proc record(
     traceKind: string = "db", rrSupportPath: string = "",
     pythonInterpreter: string = "", pythonActivationPath: string = "", pythonWithDiff: bool = false,
     pythonTestFramework: string = "", pythonTestArgs: seq[string] = @[],
-    server: bool = false, noirTestName: string = ""): Trace =
+    server: bool = false, noirTestName: string = "",
+    recognizedLang: Option[Lang] = none(Lang)): Trace =
   var traceID: string
   if traceIDRecord == NO_RECORDING_ID:
     traceID = trace_index.newID(test)
@@ -430,15 +651,22 @@ proc record(
     try:
       executable = expandFilename(expandTilde(executable))
     except OsError:
-      let foundExe = findExe(executable)
+      let foundExe = findTool(executable)
       if foundExe == "":
         errorMessage fmt"Can't find {executable}"
         quit(1)
       else:
         executable = foundExe
 
-  # For test framework mode, use the explicitly set langArg
-  let lang = if pythonTestFramework.len > 0: langArg else: detectLang(executable, langArg)
+  # For test framework mode, use the explicitly set langArg.  `ct record`
+  # already recognized the target when it passes `--recognized-lang`
+  # (`trace/record_lang_forwarding.nim`): use that answer, `LangUnknown`
+  # included, instead of recognizing the same file again.  It is not an
+  # explicit language: `languageWasExplicit` below still reads `langArg` only.
+  let lang =
+    if pythonTestFramework.len > 0: langArg
+    elif langArg == LangUnknown and recognizedLang.isSome: recognizedLang.get
+    else: detectLang(executable, langArg)
   # echo "in db ", lang, " ", executable
   # LRS-5: an ISA the user stated is enough on its own.  A PolkaVM blob and a
   # Solana program have NO source language to detect -- no extension in
@@ -471,7 +699,15 @@ proc record(
     for line in assessment.diagnostics:
       errorMessage "error: " & line
     quit(1)
-  let sel = recorderSelectorFor(assessment, lang)
+  # `ct record --backend rr` of a compiled `.nim` arrives here as
+  # `--trace-kind rr` (with no `--backend`; `--backend mcr` when MCR was
+  # asked for): `ct record` honoured it (`honouringBackend`) and built the
+  # program natively, so the selector made here must honour it too.  Made
+  # from recognition alone it was `(Nim, native, MCR)` again, and the program
+  # was recorded with `ct-mcr` while the user had asked for rr (codetracer-pm
+  # issue 2026-11-17 "`ct record --backend rr` made an MCR recording").
+  let requestedBackend = if backend.len > 0: backend else: traceKind
+  let sel = recorderSelectorFor(assessment, lang).honouringBackend(requestedBackend)
   let tool = recorderToolFor(sel)
   if lang != LangUnknown and not tool.isDeclared:
     # The native family: nothing in the dispatch table describes it, so a
@@ -489,10 +725,14 @@ proc record(
   # sourceFolders / shellID / calltraceMode / traceDir / env) are dead too.
 
   if server and serverSupport(sel) == ssUnsupported:
-    for line in serverUnsupportedMessage(sel):
+    let inPackage = not developmentCheckout()
+    for line in serverUnsupportedMessage(sel, inPackage,
+        (if inPackage: serversHere(recordableInPackage()) else: @[])):
       errorMessage line
     quit(1)
 
+  # The folder can be one the user named, with an earlier recording in it.
+  heldBefore = recordingFilesIn(outputFolder)
   try:
     if sel.language == slNim and sel.targetIsa in {tiNative, tiNimVm} and
        tool.supported:
@@ -531,6 +771,7 @@ proc record(
         outputFolder,
         stylusTrace,
         traceId,
+        pythonInterpreter = pythonInterpreter,
         pythonActivationPath = activationPathResolved,
         pythonTestFramework = pythonTestFramework,
         pythonTestArgs = pythonTestArgs,
@@ -563,9 +804,7 @@ proc record(
       # do instead, rather than blaming the trace kind — "ERROR: unsupported
       # trace kind db" was the message `ct record app.php` used to print, and
       # it named neither the language nor a remedy.
-      for line in missingRecorderMessage(sel, missingArtifacts(sel)):
-        errorMessage line
-      quit(1)
+      sayMissingRecorder(sel, missingArtifacts(sel))
   except CatchableError as recordError:
     # Never fall through to ``recordTrace`` on an exception: that registered a
     # trace for a recording that never happened, and `ct record` then printed
@@ -640,6 +879,7 @@ proc main*(): Trace =
   # Empty means "to be assigned" (newID() is called below).
   var traceID: string = ""
   var lang: Lang = LangUnknown
+  var recognizedLang = none(Lang)
 
   var isExported = false
   var cleanupOutputFolder = false
@@ -660,8 +900,10 @@ proc main*(): Trace =
   var noirTestName = ""
     ## `--noir-test-name <name>`: trace that Noir test function instead of
     ## `main` (`ct record-test` on a `.nr` file; see `recordTest`).
-
-  echo args
+  var recordingIdFile = ""
+    ## Internal `--recording-id-file <path>`: `ct record` on a terminal gives
+    ## the recorded program its own streams and reads the id from this file
+    ## (`trace/recorder_spawn.nim`).
 
   # for i, arg in args:
   var i = 0
@@ -707,6 +949,26 @@ proc main*(): Trace =
         quit(1)
       lang = toLang(args[i + 1])
       isaOverride = targetIsaSpelling(args[i + 1])
+      i += 2
+    elif arg == "--recognized-lang":
+      # Internal: `ct record` ran recognition and passes its answer, a
+      # `--lang` spelling or `unknown` (`trace/record_lang_forwarding.nim`).
+      if args.len < i + 2:
+        displayHelp()
+        return
+      if args[i + 1] == "unknown":
+        recognizedLang = some(LangUnknown)
+      elif isKnownLangSpelling(args[i + 1]) and toLang(args[i + 1]) != LangUnknown:
+        recognizedLang = some(toLang(args[i + 1]))
+      else:
+        stderr.writeLine("db-backend-record: --recognized-lang names no language: " & args[i + 1])
+        quit(1)
+      i += 2
+    elif arg == "--recording-id-file":
+      if args.len() < i + 2:
+        displayHelp()
+        return
+      recordingIdFile = args[i + 1]
       i += 2
     elif arg == "--backend":
       if args.len() < i + 2:
@@ -799,7 +1061,9 @@ proc main*(): Trace =
   #       traceID=traceID, test=false)
 
 
-  let command = args.join(" ")
+  # What a shell session's events name the command by: the program and its
+  # arguments, not this recorder's own options (CodeTracer-Shell.md §7.3).
+  let command = (@[program] & recordArgs).join(" ")
   putEnv("CODETRACER_RECORDING", "1")
   let sessionId = loadSessionId()
   let sessionLogPath = scriptSessionLogPath(sessionId)
@@ -810,7 +1074,10 @@ proc main*(): Trace =
   let shellSocket = getEnv("CODETRACER_SHELL_SOCKET", "")
   let shellAddress = getEnv("CODETRACER_SHELL_ADDRESS", "")
 
-  let actionId = -1 # TODO? newActionId(sessionId, test=false)
+  # One recording is one action of a shell session (CodeTracer-Shell.md
+  # §2.3, §7.3): this process's id names it, so its working event and its
+  # settled one pair up on the session's report file.
+  let actionId = getCurrentProcessId()
   let firstLine = loadLine(sessionId, sessionLogPath)
 
   if shellCleanupOutputFolder:
@@ -845,20 +1112,24 @@ proc main*(): Trace =
   if address.len == 0:
     address = shellAddress
 
-  let shouldSendEvents = sessionId != -1 or socketPath.len > 0 and address.len > 0
+  let shouldSendEvents = sessionId != -1 or reportFile.len > 0 or
+    socketPath.len > 0 and address.len > 0
 
   # echo "socketPath ", socketPath
   # echo "address ", address
   # echo "shouldSendEvents ", shouldSendEvents
 
-  # enable, if we need before-record events
-  let sendAdditionalEvents = false
+  # A shell session's report file takes the recording's whole story — its
+  # working event before, its settled one after — so the Shell pane marks
+  # the command while it runs (CodeTracer-Shell.md §7.3).
+  let sendAdditionalEvents = reportFile.len > 0
   var traceZipFullPath = ""
 
   if shouldSendEvents:
     if sendAdditionalEvents:
+      markShellTerminal(actionId, "working")
       registerRecordingCommand(
-        reportFile, socketPath, address,
+        reportFile, "", "",
         sessionId, actionId, NO_PID, "",
         command, WorkingStatus,
         errorMessage="", firstLine=firstLine, lastLine=firstLine)
@@ -872,7 +1143,8 @@ proc main*(): Trace =
       pythonTestFramework=pythonTestFramework,
       pythonTestArgs=pythonTestArgs,
       server=server,
-      noirTestName=noirTestName)
+      noirTestName=noirTestName,
+      recognizedLang=recognizedLang)
     traceId = trace.recordingId
     outputFolder = trace.outputFolder
 
@@ -889,11 +1161,18 @@ proc main*(): Trace =
 
     if shouldSendEvents:
       let lastLine = loadLine(sessionId, sessionLogPath)
-      registerRecordingCommandForCI(
-        socketPath, address,
-        trace.rrPid, traceZipFullPath, toCLang(trace.lang))
-      # in the past it was `registerRecordingCommand().. with more args
-      #   for `ct shell` mode; if needed, this can be restored
+      if reportFile.len > 0:
+        markShellTerminal(actionId, "ok")
+        registerRecordingCommand(
+          reportFile, "", "",
+          sessionId, actionId, trace.rrPid, traceZipFullPath,
+          command, OkStatus,
+          errorMessage="", firstLine=firstLine, lastLine=lastLine,
+          trace=trace)
+      if socketPath.len > 0:
+        registerRecordingCommandForCI(
+          socketPath, address,
+          trace.rrPid, traceZipFullPath, toCLang(trace.lang))
 
     putEnv("CODETRACER_RECORDING", "")
 
@@ -903,6 +1182,16 @@ proc main*(): Trace =
     # Marker for caller — M-REC-6 renamed the prefix from ``traceId:`` to
     # ``recordingId:`` to remove the "trace_id" overload across our
     # subprocess plumbing.  The payload is still a UUIDv7 string.
+    if recordingIdFile.len > 0:
+      # Before the marker, so the two never disagree; a failure here must not
+      # fail a recording that is already made and indexed.
+      try:
+        writeFile(recordingIdFile, traceId & "\n")
+      except IOError, OSError:
+        stderr.writeLine("warning: could not write the recording id to " &
+          recordingIdFile & ": " & getCurrentExceptionMsg())
+    if recordedTargetExitCode != 0:
+      echo failedProgramNote(recordedTargetExitCode, traceId)
     echo fmt"recordingId:{traceId}"
     # The recorder runs the traced program as a child with
     # ``poParentStreams``, so the child writes directly to our inherited
@@ -914,12 +1203,15 @@ proc main*(): Trace =
     # never receives the ``recordingId:`` marker.  Flush explicitly so
     # the marker is durably on the pipe before we return/exit.
     flushFile(stdout)
+    if recordedTargetExitCode != 0:
+      quit(exitCodeToQuitWith(recordedTargetExitCode))
     return trace
   except CatchableError as e:
     if shouldSendEvents and sendAdditionalEvents:
       let lastLine = loadLine(sessionId, sessionLogPath)
+      markShellTerminal(actionId, "error")
       registerRecordingCommand(
-        reportFile, socketPath, address,
+        reportFile, "", "",
         sessionId, actionId, NO_PID, "",
         command, ErrorStatus,
         errorMessage=e.msg, firstLine=firstLine, lastLine=lastLine)

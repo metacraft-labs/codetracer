@@ -39,11 +39,13 @@
 ## runtime, host and painters.
 
 import std/[json, os, strutils, unicode, unittest]
+import ../../../common/assertion_tally
 
 import isonim/core/[signals]
 
 import headless_session
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import view_vocabulary/pane_views
 import ../../../common/view_vocabulary
 
@@ -372,7 +374,6 @@ suite "PLAT-60: the Low Level Code pane on the terminal, on a real session":
     let (_, after) = rt.lowLevelPaneScreen()
     ck after.top > screen.top
 
-suite "PLAT-60 suite self-check":
-  test "low_level_code_assertion_count_is_measured":
-    checkpoint("assertions: " & $countedAssertions)
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "low_level_code_assertion_count_is_measured":
+  checkpoint("assertions: " & $countedAssertions)
+  check countedAssertions == ExpectedAssertions

@@ -3,7 +3,7 @@
 ## `src/frontend/tui/tests/test_tui_facade_boundary.nim` for the walk that
 ## enforces it.
 ##
-## app/views/shell.nim — CTUI-3. The root view: header, multi-pane body,
+## app/views/shell.nim — CTUI-3. The root view: top bar, multi-pane body,
 ## status bar.
 ##
 ## ## The screen is composed ROW BY ROW, and that is a measured decision
@@ -35,11 +35,12 @@
 ## an ordinary single-pane layout would be indistinguishable from a deliberate
 ## one, which is the failure the rule is written against.
 
-import std/[options, sets, strutils, unicode, wordwrap]
+import std/[options, sets, strutils, tables, unicode, wordwrap]
 
 import isonim_tui
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 import ../layout/binding
 import ../layout/profile
@@ -67,16 +68,25 @@ import ./tracepoint_manager
 import ./vcs_pane
 import ./search_results_pane
 import ./test_results_pane
+import ./ci_panel_pane
 import ./agent_activity_pane
 import ./problems_pane
 import ./requests_pane
 import ./low_level_code_pane
+import ./macro_expansion_pane   # Editor-Hosted-Front-Ends §E15
+import ./verification_pane   # PLAT-63
+import ./constraints_pane
+import ./shell_session_pane   # PLAT-61
+import ./visual_replay_panes
 import ./frame_overlay
 import ./variables
 import ./context_menu
 import ./scratchpad_pane
 import ./terminal_output_pane
 import ./welcome_view
+import ./agent_session_view
+import ./extensions_view
+import ./tooltip   # PLAT-70 Part B: a truncated cell's tooltip
 
 export header, status_bar, profile, project, source_pane, styled_row
 # PLAT-48: the top bar is painted by this module from a `ShellModel` field.
@@ -89,6 +99,7 @@ export tab_strip
 export binding
 export call_stack, call_trace, variables
 export event_log, tracepoint_manager
+export ci_panel_pane
 # PLAT-15's frame viewer, on exactly the rule the four lines above follow: a
 # `ShellModel` field is painted by this module, so every consumer that builds
 # one needs the model type in scope from this one import.
@@ -102,14 +113,27 @@ export context_menu
 export scratchpad_pane
 # PLAT-52: the Terminal Output pane is a `ShellModel` field painted here.
 export terminal_output_pane
+# PLAT-70 Part B: the tooltip (`cellTooltip`) is a `ShellModel` field painted
+# here; its type and placement are `tooltip.nim`'s.
+export tooltip
 
 type
-  CellTooltip* = object
-    ## PLAT-70 Part B: the tooltip's lines (`table_overflow.tooltipView`) and
-    ## the cell it belongs to (its first screen cell): drawn under the cell,
-    ## above it when there is no room below.
+  ContributedPaneView* = object
+    ## What a plugin pane shows this frame: the rows of the tree its plugin
+    ## last pushed (`PluginsService.paneView`) — never plugin code.
     lines*: seq[string]
-    row*, col*: int
+    cursor*: int
+      ## The row the reader's attention is on (a list's highlighted option),
+      ## or -1.
+    stale*: bool
+      ## The tree was computed at an earlier stop (§11.4.5): kept, and marked.
+
+  SourceDecorationMark* = object
+    ## One plugin decoration on the source document (§11.4.4 `decorations`).
+    line*: int
+    glyph*: string
+    text*: string
+    plugin*: string
 
   ShellModel* = object
     ## Everything the screen shows, as a value. Constructed by
@@ -118,7 +142,6 @@ type
     cellTooltip*: CellTooltip
       ## PLAT-70 Part B: a truncated table cell's full text, shown after the
       ## pointer rested on it (Horizontal-Overflow.md §5.3); no lines, none.
-    header*: HeaderModel
     scrollbars*: ScrollbarFrame
       ## PLAT-70 Part H: how this frame's scrollbars are drawn — the
       ## options, the bar the pointer is on, each pane's fade (handed to the
@@ -128,14 +151,16 @@ type
       ## (Terminal-Adaptation §6), handed to the painters on the grid.
     ambiguous*: AmbiguousWidth
       ## PLAT-71: the width policy for East Asian Width `A` (§6.6).
+    extensionsVM*: ExtensionsPageVM
+      ## EXT-AREQ1: when non-nil and `isOpen.val`, renders the Extensions
+      ## Marketplace virtual page inside the main editor pane.
     fileInfo*: string
       ## The status bar's file info — the current file's language and
       ## encoding (`headless_app/footer_info`), drawn first on the status row
       ## as the desktop draws it; the bottom labels follow it.
     topBar*: TopBarModel
       ## PLAT-48. Row 0: the program menu, the debugger controls, the
-      ## omnibar, the session tabs, then `header`'s trace and tick and the
-      ## badge (`views/top_bar`). Its menu and omnibar are the shared
+      ## omnibar and the session tabs (`views/top_bar`). Its menu and omnibar are the shared
       ## ViewModels the runtime holds; a shell built with none (a Tier-1
       ## suite's) draws the row with a closed menu button and omnibar icon.
     status*: StatusBarModel
@@ -201,13 +226,35 @@ type
       ## PLAT-55. PROBLEMS, as a value: the window's `ErrorsVM`, read by
       ## `problems_source.paneModelOf`. Not loaded by default.
     requests*: RequestsPaneModel
+    shellPane*: ShellPaneModel
+      ## PLAT-61. SHELL, as a value: the session's `ShellVM` the desktop's
+      ## Shell pane draws too, read by `tui_session.shellModelOf`. Not loaded
+      ## by default.
       ## PLAT-58. REQUESTS, as a value: the session's `RequestPanelVM` the
       ## desktop's panel draws too, read by `tui_session.requestsModelOf`.
       ## Not loaded by default.
     lowLevel*: LowLevelPaneModel
       ## PLAT-60. LOW LEVEL CODE, as a value: the session's `LowLevelCodeVM`
       ## the desktop's view draws too, read by `tui_session.lowLevelModelOf`.
+    macroExpansion*: MacroExpansionPaneModel
+      ## Editor-Hosted-Front-Ends §E15. The open macro expansions, as a value
+      ## (`tui_session.refreshMacroExpansion`).
       ## Not loaded by default.
+    ci*: CiPaneModel
+      ## CTFEAT-M4 (CIP-AREQ3). Narrow-sidebar CodeTracer CI pane projected
+      ## from headless `CiPanelVM` via `host/ci_source.ciPaneModelOf`.
+    verification*: VerificationPaneModel
+      ## PLAT-63. VERIFICATION, as a value: the window's `VerificationVM`,
+      ## read by `verification_source.paneModelOf`. Not loaded by default.
+    constraints*: ConstraintsPaneModel
+      ## PLAT-62. CONSTRAINTS, as a value: the window's `ConstraintsVM` the
+      ## desktop's panel draws too, read by `constraints_source.paneModelOf`.
+      ## Not loaded by default.
+    pixelHistory*: PixelHistoryPaneModel
+    shaderDebug*: ShaderDebugPaneModel
+      ## PLAT-59. PIXEL HISTORY and SHADER DEBUG, as values: the session's
+      ## `VisualReplayPanesVM` the desktop's panes draw too. Not loaded by
+      ## default. The Video Player pane is `frameViewer` with `pane` set.
     vcs*: VcsPaneModel
       ## PLAT-47 deliverable 4. The VCS pane, as a value: the shared `VCSVM`
       ## the desktop's VCS panel draws, read by `host/vcs_source.nim`. Not
@@ -282,6 +329,18 @@ type
       ## PLAT-16. Edit mode's `paneBuildOutput`, as a value. Its zero verdict is
       ## `bvIdle`, which is what a project nobody has built is in.
     focused*: PaneKind
+    focusedContributed*: string
+      ## The CONTRIBUTED pane that has the focus, or `""` (then `focused`).
+    contributedViews*: Table[string, ContributedPaneView]
+      ## A view for every contributed pane whose extension IS loaded. A
+      ## contributed region with no entry here is a pane from an extension
+      ## that is not loaded, and says so (`UnloadedExtensionText`).
+    sourceDecorations*: seq[SourceDecorationMark]
+      ## The plugins' decorations for the file the source pane shows.
+    sourceMarkers*: seq[SourceDecorationMark]
+      ## The plugins' declared MARKERS for that file: a glyph in the
+      ## gutter's mark column (`paintSourceMarkers`), distinct from the
+      ## end-of-line decoration.
     hasFocus*: bool
     focusHighlightOff*: bool
       ## PLAT-51 (Native-Front-End-Parity.md §2): the focus highlight — the
@@ -291,6 +350,12 @@ type
     welcome*: WelcomeView
       ## PLAT-51 deliverable 8: a new tab's Welcome Screen, painted over the
       ## whole body in place of the panes when `shown`.
+    agentSession*: AgentSessionView
+      ## CTF-M3: an Agent Harbor session's tab, painted over the whole body
+      ## in place of the panes when `shown`, as a Welcome Screen is.
+    agentActivity*: proc(width, height: int): StyledGrid {.closure.}
+      ## CTF-M3: the shown session's activity, drawn below its facts (nil:
+      ## none).
     tabPlaceholder*: tuple[found: bool; stackPath: string; index: int;
                            cells: int]
       ## PLAT-51: during a drag, GoldenLayout's tab-drop placeholder
@@ -301,6 +366,10 @@ type
     contextMenu*: ContextMenuState
       ## PLAT-50: the open right-click menu (`headless_app/pane_clicks`),
       ## painted over everything at the cell it was opened at.
+    inboxPopoverArea*: CellArea
+      ## CTF-M7 4b: where the inbox popover is open (zero area: closed).
+    inboxPopoverGrid*: StyledGrid
+      ## Its drawing, the host's (CTF-P3's Inbox panel), `area`'s size.
     content*: ContentOverlay
       ## PLAT-50: an event's full content (a right-click on an event-log
       ## row), over the body.
@@ -326,6 +395,16 @@ type
       ## sources through different models, and a screen cannot hold both at
       ## once but a SESSION can — the Debug pane's window survives a trip
       ## through Edit mode because nothing overwrote it.
+
+  EditCaret* = object
+    ## Where the editable editor's caret is on a frame, and its shape — what
+    ## the host puts the terminal's own cursor on (`main.paint`). `shown` is
+    ## false unless the editor has the focus and nothing is painted over the
+    ## caret's cell.
+    shown*: bool
+    row*, col*: int
+    blockShape*: bool
+      ## A block (overwrite mode, a modal keymap's normal mode), else a bar.
 
   ShellScreen* = object
     ## One painted frame, plus the geometry it was painted from, so a test that
@@ -365,10 +444,14 @@ type
       ## PLAT-48. Where row 0's parts are, so a click is hit-tested against
       ## the cells the paint used (`top_bar.topBarHitAt`).
     topBar*: TopBarModel
-      ## PLAT-49: the top bar's model as painted (the header folded in), so
-      ## the host can place the omnibar's caret without rebuilding it.
+      ## PLAT-49: the top bar's model as painted, so the host can place the
+      ## omnibar's caret without rebuilding it.
     menuDropdowns*: seq[MenuDropdown]
     welcomeLayout*: WelcomeLayout
+    agentActivityArea*: CellArea
+      ## CTF-M13: where the shown Agent Harbor session's tab body (its
+      ## activity, held card and composer) was painted, when shown — what a
+      ## press on the tab is hit-tested against.
       ## PLAT-51: where the Welcome Screen's rows were painted, when shown —
       ## what a click on it is hit-tested against.
     contextMenuArea*: CellArea
@@ -377,6 +460,8 @@ type
       ## PLAT-50: where the event-content overlay was painted.
       ## PLAT-48. The open menu's dropdowns, over everything else.
     frameOverlays*: seq[FrameOverlay]
+    editCaret*: EditCaret
+      ## The focused editor's caret, for the terminal's cursor.
     bars*: seq[BarSpot]
       ## PLAT-70 Part H: every scrollbar painted, with its pane — what the
       ## runtime hit-tests the pointer against.
@@ -403,6 +488,11 @@ const
     ## at tier 1, which is enough for a magnifier at two cells per pixel to show
     ## a 36x16-pixel neighbourhood.
 
+func bodyTaken*(model: ShellModel): bool =
+  ## The whole body is a tab's own screen, not the panes: a new tab's
+  ## Welcome Screen, or an Agent Harbor session's tab (CTF-M3).
+  model.welcome.shown or model.agentSession.shown
+
 proc paneTitle*(kind: PaneKind; fallback: string): string =
   ## What a pane calls itself. The `LayoutNode`'s own title wins — it is what a
   ## saved layout carries — and `cells.terminalPaneName` is only the default
@@ -418,8 +508,7 @@ const TerminalCaps = terminalCapability()
   ## placed pane outside it is painted as a REPORT (`paintReport`), never as an
   ## empty rectangle.
 
-proc newShellModel*(width, height: int; hdr = initHeaderModel();
-                    mode = umNormal; notification = "";
+proc newShellModel*(width, height: int; mode = umNormal; notification = "";
                     product = pmDebug): ShellModel =
   ## A shell sized for this terminal, with a fresh layout for the profile that
   ## size selects and the product mode it was asked for.
@@ -428,7 +517,6 @@ proc newShellModel*(width, height: int; hdr = initHeaderModel();
   ## before PLAT-16 builds exactly the shell it built.
   let selected = selectProfile(width, height)
   result = ShellModel(
-    header: hdr,
     status: initStatusBarModel(mode = mode, profile = selected,
                                notification = notification,
                                product = product,
@@ -552,11 +640,10 @@ proc switchTo*(reg: var ModeRegister; leaving: LayoutNode;
   ##     all."* There is no path through this procedure that writes `product`
   ##     without also settling `layouts[product]`.
   ##
-  ## §4b's SECOND tier — the device-level store — is NOT implemented here, and
-  ## that is stated rather than implied: `app/layout/persistence.nim` +
-  ## `host/layout_store.nim` persist ONE arrangement per recording and are not
-  ## keyed by mode, so an Edit arrangement made in one session is a default
-  ## again in the next. See PLAT-16's status note.
+  ## §4b's SECOND tier — the device-level store — is not this unbound
+  ## register's: a bound runtime reads a mode's store before its first entry
+  ## (`runtime.modeDocumentWanted`, one document per mode under
+  ## `host/layout_store.nim`) and enters it through `switchBound`.
   if target == reg.product:
     return false
   reg.layouts[reg.product] = leaving
@@ -627,6 +714,10 @@ proc activeLayout*(reg: ModeRegister): LayoutNode =
 # with it.) This module re-exports it (see the `export` above), so `paintPane`'s
 # three call sites below are the same call they were.
 
+const
+  NoGraphicsText* = "this recording carries no graphics"
+    ## PLAT-59: a Visual Replay pane in a layout whose recording drew nothing.
+
 proc frameViewerOverlayArea*(body: CellArea): CellArea =
   ## The rectangle PLAT-15's frame viewer occupies: centred in the body, at
   ## most `FrameViewerOverlayWidth` x `FrameViewerOverlayHeight`, never larger
@@ -667,35 +758,91 @@ proc paintTabRow(g: var StyledGrid; row, col: int; tabs: seq[string];
   ## the desktop's GoldenLayout strip in cells. The TEXT is `tabRow`'s,
   ## unchanged, so every column the hit-test reads is where it was.
   ##
-  ## PLAT-51: `focused` — the FOCUSED pane's strip takes the ring's colour as
-  ## its ground, every cell of it, tabs included (Native-Front-End-Parity.md
-  ## §2); the active tab keeps its foreground and weight. `gapAt` — during a
+  ## PLAT-51: `focused` — the FOCUSED pane's strip shows the focus by its
+  ## active tab's ground alone (`srTabActiveFocused`; the user, 2026-11-30):
+  ## the strip's ground and its other tabs are an unfocused strip's, and the
+  ## active tab keeps its foreground and weight. `gapAt` — during a
   ## drag, GoldenLayout's tab-drop PLACEHOLDER is in this strip before tab
   ## `gapAt` (`tabs.len`: after the last): `gapCells` blank cells open there
   ## and the tabs after it move right, as GoldenLayout's do.
-  let barRole = if focused: srTabBarFocused else: srTabBar
+  ##
+  ## When all tabs exceed `width` the strip scrolls so the active tab is always
+  ## visible: `‹` appears at the left when earlier tabs are hidden, `›` at the
+  ## right when later ones are.
+  let barRole = srTabBar
   let activeRole = if focused: srTabActiveFocused else: srTabActive
-  let inactiveRole = if focused: srTabBarFocused else: srTabInactive
+  let inactiveRole = srTabInactive
   g.fillSurface(row, col, width, 1, barRole)
-  if gapAt < 0 or gapCells <= 0:
-    let text = tabRow(tabs, active, width)
-    g.paint(row, col, text, CellStyle(role: barRole))
+  # Overflow: show only the tabs that fit, keeping the active one visible.
+  # Drag-and-drop (gapAt >= 0) uses the original full layout unchanged.
+  let totalW = tabStripCells(tabs, active)
+  let overflow = gapAt < 0 and totalW > width and width >= 4
+  let first = if overflow: tabStripFirst(tabs, active, width - 2) else: 0
+  if not overflow:
+    if gapAt < 0 or gapCells <= 0:
+      let text = tabRow(tabs, active, width)
+      g.paint(row, col, text, CellStyle(role: barRole))
+    else:
+      g.paint(row, col, spaces(width), CellStyle(role: barRole))
+    let shift = if gapAt >= 0 and gapCells > 0: gapCells + TabGapCells else: 0
+    for span in tabSpans(tabs, active):
+      let start = col + span.startCol + (if span.index >= gapAt and shift > 0:
+                                           shift else: 0)
+      let w = min(span.width, col + width - start)
+      if w <= 0:
+        continue
+      let tabRole = if span.index == active: activeRole else: inactiveRole
+      if shift > 0:
+        g.paint(row, start,
+                fitCells(tabLabel(tabs[span.index], span.index == active), w),
+                CellStyle(role: barRole))
+      g.fillSurface(row, start, w, 1, tabRole)
+      g.restyleRole(row, start, w, barRole, tabRole)
   else:
-    g.paint(row, col, spaces(width), CellStyle(role: barRole))
-  let shift = if gapAt >= 0 and gapCells > 0: gapCells + TabGapCells else: 0
-  for span in tabSpans(tabs, active):
-    let start = col + span.startCol + (if span.index >= gapAt and shift > 0:
-                                         shift else: 0)
-    let w = min(span.width, col + width - start)
-    if w <= 0:
-      continue
-    let tabRole = if span.index == active: activeRole else: inactiveRole
-    if shift > 0:
-      g.paint(row, start,
-              fitCells(tabLabel(tabs[span.index], span.index == active), w),
+    # Overflow rendering: left indicator, visible tabs, right indicator.
+    let leftW = if first > 0: 1 else: 0
+    let visSpans = tabSpansFrom(tabs, active, first, width)
+    # Build the text row for this scrolled view.
+    var line = if first > 0: g.glyphText(grOverflowLeft) else: ""
+    var cursor = leftW
+    for span in visSpans:
+      while cursor < span.startCol:
+        line.add ' '
+        inc cursor
+      line.add tabLabel(tabs[span.index], span.index == active)
+      cursor = span.startCol + span.width
+    # Right indicator when any tab is clipped on the right.
+    let allSpans = tabSpans(tabs, active)
+    let lastEnd = if allSpans.len > first:
+      allSpans[^1].startCol - allSpans[first].startCol + leftW + allSpans[^1].width
+    else: 0
+    let hasRight = lastEnd > width
+    if hasRight:
+      g.paint(row, col, fitCells(line, width - 1), CellStyle(role: barRole))
+      # In the bar's role, as the left indicator is (part of `line`): the
+      # muted fill and restyle below give it its own surface and ink.
+      g.paint(row, col + width - 1, g.glyphText(grOverflowRight),
               CellStyle(role: barRole))
-    g.fillSurface(row, start, w, 1, tabRole)
-    g.restyleRole(row, start, w, barRole, tabRole)
+    else:
+      g.paint(row, col, fitCells(line, width), CellStyle(role: barRole))
+    # Style each visible tab span.
+    for span in visSpans:
+      let start = col + span.startCol
+      if start < col or start >= col + width:
+        continue
+      let w = min(span.width, col + width - start)
+      if w <= 0:
+        continue
+      let tabRole = if span.index == active: activeRole else: inactiveRole
+      g.fillSurface(row, start, w, 1, tabRole)
+      g.restyleRole(row, start, w, barRole, tabRole)
+    # Style the overflow indicators with the muted chrome role.
+    if first > 0:
+      g.fillSurface(row, col, 1, 1, srChromeMuted)
+      g.restyleRole(row, col, 1, barRole, srChromeMuted)
+    if hasRight:
+      g.fillSurface(row, col + width - 1, 1, 1, srChromeMuted)
+      g.restyleRole(row, col + width - 1, 1, barRole, srChromeMuted)
 
 type
   PaneFrame* = object
@@ -804,14 +951,15 @@ proc paintDividers(g: var StyledGrid; regions: seq[PaneRegion];
     # Only the focused pane's own strip row keeps the strip's ground.
     # PLAT-51: the focused strip's row. A divider cell's fill is what lies
     # RIGHT of its left-aligned line, so the cell belongs to the pane on its
-    # right: the cell LEFT of the focused pane is on the focused strip's
-    # ground, its line in the strip colour (the divider rule); the cell
-    # RIGHT of it is the next pane's, an ordinary strip-row divider below.
-    # (The user, 2026-10-09: the focus ground leaked one cell into the next
-    # pane, and the line was drawn in its own ground.)
+    # right: the cell LEFT of the focused pane is on the strip's ground — an
+    # unfocused strip's since 2026-11-30, when only the active tab shows the
+    # focus — its line in the strip colour (the divider rule); the cell RIGHT
+    # of it is the next pane's, an ordinary strip-row divider below. (The
+    # user, 2026-10-09: the focus ground leaked one cell into the next pane,
+    # and the line was drawn in its own ground.)
     if cell in ring and row == focused.row and col < focused.col:
       g.paint(row, col, g.glyphText(grDividerV),
-              CellStyle(role: srDividerStrip, surface: srTabBarFocused))
+              CellStyle(role: srDividerStrip, surface: srTabBar))
       continue
     let focusSide = cell in ring and row != focused.row
     let stripBeside = (row, col - 1) in strips or (row, col + 1) in strips
@@ -824,10 +972,124 @@ proc paintDividers(g: var StyledGrid; regions: seq[PaneRegion];
                  else: groundOf(regions, row, col + 1)
     g.paint(row, col, g.glyphText(grDividerV), CellStyle(role: role, surface: ground))
 
+const
+  UnloadedExtensionText* =
+    "This pane is provided by an extension that is not loaded: "
+    ## A saved contributed pane whose extension is not loaded keeps its slot
+    ## and says this, with the id (Extensibility-Model.md §10 decision 2's
+    ## typed "pane from an extension that is not loaded").
+  StalePaneText* = "(stale: computed at an earlier stop)"
+
+proc paintContributedPane*(g: var StyledGrid; region: ContributedRegion;
+                           model: ShellModel; body: CellArea;
+                           focusedStrip = false) =
+  ## One CONTRIBUTED pane, into its own rectangle: its tab strip (its stack's
+  ## tabs, or its own title) and the rows of the tree its plugin pushed —
+  ## or, for an extension that is not loaded, the sentence naming it.
+  let full = region.area
+  if full.width <= 0 or full.height <= 0:
+    return
+  let frame = paneFrame(full, body)
+  let inner = frame.box.width
+  g.fillSurface(full.row, full.col, full.width, full.height, srSurfacePanel)
+  let stacked = region.activeTab >= 0 and region.tabs.len > 0
+  let lone = if region.title.len > 0: region.title
+             else: contributedTabName(region.id)
+  let tabs = if stacked: region.tabs else: @[lone]
+  let active = if stacked: region.activeTab else: 0
+  var lines: seq[string] = @[]
+  var cursor = -1
+  if model.contributedViews.hasKey(region.id):
+    let v = model.contributedViews[region.id]
+    if v.stale:
+      lines.add StalePaneText
+    let offset = lines.len
+    lines.add v.lines
+    if v.cursor >= 0: cursor = v.cursor + offset
+  else:
+    for piece in wrapWords(UnloadedExtensionText & region.id,
+                           max(1, inner)).splitLines():
+      lines.add piece
+  for i, line in lines:
+    let row = full.row + 1 + i
+    if row >= full.row + full.height:
+      break
+    if i == cursor:
+      g.fillSurface(row, full.col, inner, 1, srTabActive)
+      g.paint(row, full.col, fitCells(line, inner),
+              CellStyle(role: srTabActive, surface: srTabActive))
+    else:
+      g.paint(row, full.col, fitCells(line, inner))
+  paintTabRow(g, full.row, full.col, tabs, active, inner,
+              focused = focusedStrip)
+
+proc dividerStandIns(projection: Projection): seq[PaneRegion] =
+  ## The regions the dividers are settled over: the built-in ones, and a
+  ## PANEL-GROUND stand-in for each contributed one. Used ONLY for the
+  ## divider geometry (`paintDividers` reads areas and whether a pane is the
+  ## editor, for its ground), never to paint, focus or hit-test a pane — a
+  ## contributed region is otherwise only ever read from `contributed`.
+  result = projection.regions
+  for c in projection.contributed:
+    result.add PaneRegion(pane: paneState, title: c.title, area: c.area,
+                          tabs: c.tabs, activeTab: c.activeTab)
+
+proc paintSourceDecorations*(g: var StyledGrid; under: CellArea;
+                             model: ShellModel; screen: SourcePaneScreen) =
+  ## The plugins' decorations on the source pane: on each decorated line in
+  ## view, the plugin's glyph and text drawn at the end of the code column —
+  ## a marker beside the line it is about — so the line and what the plugin
+  ## says of it are read together. The status line carries the text of the
+  ## one on the current line too (`runtime`).
+  if model.sourceDecorations.len == 0 or under.height <= 1:
+    return
+  let bodyRows =
+    if screen.barRow >= 0: screen.barRow - under.row - 1
+    else: under.height - 1
+  let width = screen.gutterWidth + screen.codeWidth
+  for d in model.sourceDecorations:
+    let i = d.line - model.source.viewportTop
+    if i < 0 or i >= bodyRows:
+      continue
+    let label = " " & d.glyph & " " & d.text & " "
+    let cells = min(textCells(label), max(0, width - screen.gutterWidth))
+    if cells <= 0:
+      continue
+    let col = under.col + width - cells
+    g.paint(under.row + 1 + i, col, fitCells(label, cells),
+            CellStyle(role: srSourceVerified, reverse: true))
+
+proc paintSourceMarkers*(g: var StyledGrid; under: CellArea;
+                         model: ShellModel; screen: SourcePaneScreen) =
+  ## The plugins' `marker` surfaces on the source pane: each marked line in
+  ## view gets the plugin's glyph in the gutter's MARK COLUMN — the pane's
+  ## first column, where a breakpoint's `●` goes (`gutter.GutterMark`). A
+  ## line that carries a breakpoint or tracepoint keeps it: the debugger's
+  ## own mark is not covered by an extension's.
+  if model.sourceMarkers.len == 0 or under.height <= 1 or
+     screen.gutterWidth <= 0:
+    return
+  let bodyRows =
+    if screen.barRow >= 0: screen.barRow - under.row - 1
+    else: under.height - 1
+  for m in model.sourceMarkers:
+    let i = m.line - model.source.viewportTop
+    if i < 0 or i >= bodyRows:
+      continue
+    var taken = false
+    for entry in model.source.marks:
+      if entry[0] == m.line: taken = true
+    if taken:
+      continue
+    let glyph = if m.glyph.len > 0: m.glyph else: g.glyphs.glyph(grPluginMarker)
+    g.paint(under.row + 1 + i, under.col, fitCells(glyph, 1),
+            CellStyle(role: srSourceVerified, bold: true))
+
 proc paintPane(g: var StyledGrid; region: PaneRegion; model: ShellModel;
                body: CellArea; focusedStrip = false;
-               gapAt = -1; gapCells = 0) =
-  ## One pane, into its own rectangle and no other.
+               gapAt = -1; gapCells = 0): EditCaret =
+  ## One pane, into its own rectangle and no other. Answers where the
+  ## editable editor put its caret (`EditCaret`), when this pane is it.
   ##
   ## THE RECTANGLE'S LAST COLUMN IS A DIVIDER when another pane is beyond it
   ## (`paneFrame`; PLAT-50: there is no divider row). `a` below is the pane's
@@ -871,12 +1133,15 @@ proc paintPane(g: var StyledGrid; region: PaneRegion; model: ShellModel;
   # the pane up, `binding.onMouse`), so the label's width moves nothing.
   var lone = paneTitle(region.pane, region.title)
   if region.pane == paneEditor:
-    let file =
-      if model.product == pmEdit: editorTabLabel(model.edit.path,
-                                                 model.edit.dirty)
-      else: editorTabLabel(model.source.path, false)
-    if file.len > 0:
-      lone = file
+    if not model.extensionsVM.isNil and model.extensionsVM.isOpen.val:
+      lone = ExtensionsVirtualTabTitle
+    else:
+      let file =
+        if model.product == pmEdit: editorTabLabel(model.edit.path,
+                                                   model.edit.dirty)
+        else: editorTabLabel(model.source.path, false)
+      if file.len > 0:
+        lone = file
   let stripTabs = if stacked: region.tabs else: @[lone]
   let stripActive = if stacked: region.activeTab else: 0
   let under = CellArea(col: a.col, row: a.row, width: inner, height: a.height)
@@ -893,10 +1158,17 @@ proc paintPane(g: var StyledGrid; region: PaneRegion; model: ShellModel;
   # Debug shows the recording's source through `SourceVM`'s window, Edit the
   # working tree through a whole mutable buffer — two models, two painters,
   # and the branch is on `model.product`, never on "is there an edit buffer".
-  if region.pane == paneEditor and
+  if region.pane == paneEditor and not model.extensionsVM.isNil and model.extensionsVM.isOpen.val:
+    belowStrip:
+      paintExtensionsPage(g, content, model.extensionsVM)
+  elif region.pane == paneEditor and
      (model.product == pmEdit or model.editorWritable):
     underStrip:
-      discard paintEditPane(g, under, model.edit, model.highlighting)
+      let painted = paintEditPane(g, under, model.edit, model.highlighting)
+      if painted.caretRow >= 0 and painted.caretCol >= 0:
+        result = EditCaret(shown: true, row: painted.caretRow,
+                           col: painted.caretCol,
+                           blockShape: model.edit.caretBlock)
   elif region.pane == paneFileTree and not model.fileTree.isEmpty:
     underStrip:
       discard paintFileTree(g, under, model.fileTree)
@@ -919,6 +1191,10 @@ proc paintPane(g: var StyledGrid; region: PaneRegion; model: ShellModel;
   elif region.pane == paneProblems and model.problems.loaded:
     belowStrip:
       discard paintProblems(g, content, model.problems)
+  # PLAT-61. SHELL — its header row is content, so below the strip.
+  elif region.pane == paneShell and model.shellPane.loaded:
+    belowStrip:
+      discard paintShellPane(g, content, model.shellPane)
   # PLAT-58. REQUESTS — its filter bar is content, so below the strip.
   elif region.pane == paneRequests and model.requests.loaded:
     belowStrip:
@@ -927,6 +1203,41 @@ proc paintPane(g: var StyledGrid; region: PaneRegion; model: ShellModel;
   elif region.pane == paneLowLevelCode and model.lowLevel.loaded:
     belowStrip:
       discard paintLowLevelCode(g, content, model.lowLevel)
+  # Editor-Hosted-Front-Ends §E15. MACRO EXPANSION — below the strip.
+  elif region.pane == paneMacroExpansion and model.macroExpansion.loaded:
+    belowStrip:
+      discard paintMacroExpansion(g, content, model.macroExpansion)
+  # CTFEAT-M4 (CIP-AREQ3). CI — narrow-sidebar CodeTracer CI pane.
+  elif region.pane == paneCi and model.ci.loaded:
+    belowStrip:
+      discard paintCiPane(g, content, model.ci)
+  # PLAT-63. VERIFICATION — its status and controls are content, so below
+  # the strip.
+  elif region.pane == paneVerification and model.verification.loaded:
+    belowStrip:
+      discard paintVerification(g, content, model.verification)
+  # PLAT-62. CONSTRAINTS — its headline is content, so below the strip.
+  elif region.pane == paneConstraints and model.constraints.loaded:
+    belowStrip:
+      discard paintConstraints(g, content, model.constraints)
+  # PLAT-59. THE VISUAL REPLAY PANES — the frame with its transport and its
+  # two scrubbers, the pixel history, the shader debugger; below the strip.
+  elif region.pane == paneVideoPlayer and model.frameViewer.pane:
+    belowStrip:
+      discard paintFrameViewer(g, content, model.frameViewer)
+  elif region.pane == panePixelHistory and model.pixelHistory.loaded:
+    belowStrip:
+      discard paintPixelHistory(g, content, model.pixelHistory)
+  elif region.pane == paneShaderDebug and model.shaderDebug.loaded:
+    belowStrip:
+      discard paintShaderDebug(g, content, model.shaderDebug)
+  elif region.pane in {paneVideoPlayer, panePixelHistory, paneShaderDebug}:
+    # A remembered layout can hold them for a recording that draws nothing:
+    # the slot says so (PLAT-41's data-or-report rule).
+    belowStrip:
+      g.paint(content.row, content.col,
+              fitCells(NoGraphicsText, content.width),
+              CellStyle(role: srChromeMuted))
   elif region.pane == paneBuildOutput:
     # NO EMPTINESS GUARD: an idle BUILD pane is a statement — `[idle] build:
     # not started` — and a user who has just pressed `:build` needs to see the
@@ -937,7 +1248,9 @@ proc paintPane(g: var StyledGrid; region: PaneRegion; model: ShellModel;
     # CTUI-5's provenance marker stays visible: the gutter carries it on
     # every line (`gutter.initGutterLineSpec`'s `provenance`).
     underStrip:
-      discard paintSourcePane(g, under, model.source, model.highlighting)
+      let screen = paintSourcePane(g, under, model.source, model.highlighting)
+      paintSourceDecorations(g, under, model, screen)
+      paintSourceMarkers(g, under, model, screen)
   elif region.pane == paneCalltrace and not model.callTrace.isEmpty:
     underStrip:
       discard paintCallTrace(g, under, model.callTrace)
@@ -1006,11 +1319,10 @@ proc paintPane(g: var StyledGrid; region: PaneRegion; model: ShellModel;
     let tabEnd = if spans.len > 0: spans[^1].startCol + spans[^1].width else: 0
     let w = textCells(statement) + 1
     if statement.len > 0 and tabEnd + 2 + w <= inner:
-      # PLAT-51: on the focused strip's ground when the editor has focus.
+      # On the strip's own ground, focused or not (the user, 2026-11-30:
+      # only the active tab shows the focus).
       g.paint(a.row, a.col + inner - w, statement & " ",
-              if focusedStrip:
-                CellStyle(role: srTabBarFocused, surface: srTabBarFocused)
-              else: CellStyle(role: srTabInactive, surface: srTabBar))
+              CellStyle(role: srTabInactive, surface: srTabBar))
 
   # THE DIVIDER is settled once every pane is painted (`paintDividers`):
   # its ground and line depend on the NEIGHBOURS — a strip beside it, the
@@ -1037,9 +1349,19 @@ proc paintDockStrips*(g: var StyledGrid; geometry: LayoutGeometry) =
       # PLAT-49 part B: a label is lit while its pane is PREVIEWED (the hover
       # overlay) or DOCKED OPEN (the click), as the desktop's strip tab is
       # `active` in both states.
-      let shown = (geometry.revealing and geometry.revealPane == slot.pane) or
-                  (not geometry.openDock.isEmptyArea and
-                   geometry.openDockPane == slot.pane)
+      # In each slot's OWN namespace: an extension's label is lit for the
+      # extension's pane, never because a built-in pane shares its zero value.
+      let shown =
+        if slot.contributed.len > 0:
+          (geometry.revealing and geometry.revealContributed == slot.contributed) or
+            (not geometry.openDock.isEmptyArea and
+             geometry.openDockContributed == slot.contributed)
+        else:
+          (geometry.revealing and geometry.revealContributed.len == 0 and
+           geometry.revealPane == slot.pane) or
+            (not geometry.openDock.isEmptyArea and
+             geometry.openDockContributed.len == 0 and
+             geometry.openDockPane == slot.pane)
       let role = if shown: srTabActive else: srTabInactive
       g.fillSurface(s.row, s.col, s.width, s.height, role)
       if strip.edge in {leTop, leBottom}:
@@ -1064,19 +1386,28 @@ proc paintRevealedPane*(g: var StyledGrid; geometry: LayoutGeometry;
   ## the focus ring's colour, so where the overlay ends is visible without a
   ## drawn border.
   let a = geometry.reveal
+  let contributed = geometry.revealContributed
   var title = ""
   for strip in geometry.strips:
     for slot in strip.slots:
-      if slot.pane == geometry.revealPane:
+      if (contributed.len > 0 and slot.contributed == contributed) or
+         (contributed.len == 0 and slot.contributed.len == 0 and
+          slot.pane == geometry.revealPane):
         title = slot.title
-  let region = PaneRegion(pane: geometry.revealPane, title: title, area: a,
-                          tabs: @[], activeTab: -1)
   # AN OVERLAY REPLACES WHAT IS UNDER IT: the cells are cleared first, so no
   # glyph of the panes behind shows through the rows the painter leaves
   # blank. The arrangement behind is not reflowed — it is simply covered.
   for row in a.row ..< a.row + a.height:
     g.paint(row, a.col, spaces(a.width), DefaultCellStyle)
-  paintPane(g, region, model, a)
+  if contributed.len > 0:
+    # An extension's docked pane, from its plugin's pushed tree.
+    paintContributedPane(g, ContributedRegion(id: contributed, title: title,
+                                              area: a, activeTab: -1),
+                         model, a)
+  else:
+    let region = PaneRegion(pane: geometry.revealPane, title: title, area: a,
+                            tabs: @[], activeTab: -1)
+    discard paintPane(g, region, model, a)
   g.restyle(a.row, a.col, a.width,
             proc(s: CellStyle): CellStyle =
               var r = s
@@ -1118,47 +1449,35 @@ proc frameOverlaysOf*(decorations: seq[LayoutDecoration]): seq[FrameOverlay] =
                                 text: d.label, style: DragGhostStyle)
 
 
-const CellTooltipStyle* = CellStyle(role: srChromeText, surface: srSurfaceMenu)
-  ## PLAT-70 Part B: the tooltip's text on the menu's card surface.
-
-proc cellTooltipArea*(t: CellTooltip; width, height: int): CellArea =
-  ## Where the tooltip goes: one cell of padding each side of its widest
-  ## line, under the cell (above it when the screen has no room below),
-  ## moved left to stay on the screen.
-  if t.lines.len == 0 or width <= 0 or height <= 0:
-    return CellArea()
-  var w = 0
-  for l in t.lines:
-    w = max(w, cellWidthOf(l))
-  w = min(width, w + 2)
-  let h = min(height, t.lines.len)
-  let below = t.row + 1
-  let row = if below + h <= height - 1: below else: max(0, t.row - h)
-  let col = max(0, min(t.col, width - w))
-  CellArea(row: row, col: col, width: w, height: h)
-
-proc paintCellTooltip*(g: var StyledGrid; t: CellTooltip; width, height: int) =
-  let a = cellTooltipArea(t, width, height)
-  if a.width <= 0 or a.height <= 0:
-    return
-  g.fillSurface(a.row, a.col, a.width, a.height, srSurfaceMenu)
-  for i in 0 ..< a.height:
-    g.paint(a.row + i, a.col + 1, truncateToCells(t.lines[i], a.width - 2),
-            CellTooltipStyle)
-
 proc shellScreen*(model: ShellModel; width, height: int;
                   policy = DefaultProjectionPolicy): ShellScreen =
   ## The whole frame: `height` rows of exactly `width` cells, plus the geometry
   ## they were painted from.
-  let body = bodyArea(width, height)
+  # CTF-M3 4e: the top bar is laid out first: where its session tabs are on
+  # rows above it, the body starts below them.
+  let bar = model.topBar
+  let barLayout = topBarLayout(bar, width, screenRows = height)
+  let body = bodyArea(width, height, barLayout.barRow)
   # PLAT-6: the dock strips come out of the body first and the tree is
   # projected into what is left. With nothing docked, `geometry.inner == body`
   # and `geometry.projection` is exactly `projectLayout(model.layout, body)` —
   # so this is the same call CTUI-3 made, and every golden written before
   # PLAT-6 is byte-identical.
   let composed = initLayout(model.layout, model.docked)
-  let geometry = geometryOf(composed, body, model.interaction, policy,
+  var geometry = geometryOf(composed, body, model.interaction, policy,
                             footerLeadCells(model.fileInfo))
+  # Align lone-editor tab title in `geometry` with the filename `paintPane`
+  # actually draws so `dropIndicationCells` places the tab-bar drop indicator
+  # right where the new tab will be inserted.
+  for i in 0 ..< geometry.projection.regions.len:
+    if geometry.projection.regions[i].pane == paneEditor and
+       geometry.projection.regions[i].activeTab < 0:
+      let file =
+        if model.product == pmEdit: editorTabLabel(model.edit.path,
+                                                   model.edit.dirty)
+        else: editorTabLabel(model.source.path, false)
+      if file.len > 0:
+        geometry.projection.regions[i].title = file
   let projection = geometry.projection
   let decorations = decorationsFor(
     composed, geometry, model.interaction, policy,
@@ -1184,17 +1503,13 @@ proc shellScreen*(model: ShellModel; width, height: int;
   g.glyphs = model.glyphs
   g.ambiguous = model.ambiguous
   # PLAT-46 deliverable 8: EVERY CELL HAS A SURFACE. The canvas under all of
-  # it, the header on a card; each pane fills its own rectangle in `paintPane`
+  # it, the top bar on a card; each pane fills its own rectangle in `paintPane`
   # and the status line its row below.
   g.fillSurface(0, 0, width, height, srSurfaceCanvas)
-  g.fillSurface(0, 0, width, HeaderRows, srSurfaceTopBar)
+  g.fillSurface(0, 0, width, HeaderRows + barLayout.barRow, srSurfaceTopBar)
   # PLAT-48: ROW 0 IS THE TOP BAR — the menu, the debugger controls, the
-  # omnibar and the session tabs, with the header's trace, tick and badge
-  # where the row leaves room (`views/top_bar`). The session tabs used to be
-  # the header's own strip; they are the top bar's now.
-  var bar = model.topBar
-  bar.header = model.header
-  let barLayout = topBarLayout(bar, width)
+  # omnibar and the session tabs (`views/top_bar`). It carries no session
+  # header (removed 2026-11-29: `views/header`'s note).
   result.topBarLayout = barLayout
   result.topBar = bar
   paintTopBar(g, bar, barLayout)
@@ -1205,6 +1520,8 @@ proc shellScreen*(model: ShellModel; width, height: int;
   # off`, the remembered preference) — focus is then shown by the cursor and
   # where the keys go, not by colour.
   let highlight = model.hasFocus and not model.focusHighlightOff
+  let contributedFocused = model.focusedContributed.len > 0 and
+    not projection.regionForContributed(model.focusedContributed).isEmptyArea
   for region in projection.regions:
     var gapAt = -1
     var gapCells = 0
@@ -1216,15 +1533,30 @@ proc shellScreen*(model: ShellModel; width, height: int;
         if stackPath == model.tabPlaceholder.stackPath:
           gapAt = model.tabPlaceholder.index
           gapCells = model.tabPlaceholder.cells
-    paintPane(g, region, model, geometry.inner,
-              focusedStrip = highlight and region.pane == model.focused,
-              gapAt = gapAt, gapCells = gapCells)
+    let caret = paintPane(g, region, model, geometry.inner,
+                          focusedStrip = highlight and
+                                         region.pane == model.focused and
+                                         not contributedFocused,
+                          gapAt = gapAt, gapCells = gapCells)
+    # THE CARET IS THE FOCUSED EDITOR'S: another pane with the focus, or a
+    # plugin's pane, and the editor shows none.
+    if caret.shown and model.hasFocus and model.focused == paneEditor and
+       region.pane == paneEditor and not contributedFocused:
+      result.editCaret = caret
+  # An extension's panes, from their own list (`project.ContributedRegion`).
+  for region in projection.contributed:
+    paintContributedPane(g, region, model, geometry.inner,
+                         focusedStrip = highlight and
+                                        region.id == model.focusedContributed)
   var focusedArea = CellArea()
   if highlight:
-    for region in projection.regions:
-      if region.pane == model.focused:
-        focusedArea = region.area
-  paintDividers(g, projection.regions, geometry.inner, focusedArea,
+    if contributedFocused:
+      focusedArea = projection.regionForContributed(model.focusedContributed)
+    else:
+      for region in projection.regions:
+        if region.pane == model.focused:
+          focusedArea = region.area
+  paintDividers(g, dividerStandIns(projection), geometry.inner, focusedArea,
                 highlight, model.dividers)
   if projection.status != prOk and body.height > 0:
     g.paint(body.row, body.col, degradedBanner(projection.status, width))
@@ -1232,6 +1564,9 @@ proc shellScreen*(model: ShellModel; width, height: int;
   # the panes belong to a session, and this tab has none yet.
   if model.welcome.shown:
     result.welcomeLayout = paintWelcome(g, model.welcome, body)
+  elif model.agentSession.shown:
+    result.agentActivityArea = paintAgentSessionView(g, model.agentSession, body,
+                                                     model.agentActivity)
 
   # THE TRACEPOINT DIALOG IS AN OVERLAY, painted AFTER every pane and over
   # whichever ones it covers. It is deliberately not one of `projectLayout`'s
@@ -1260,24 +1595,31 @@ proc shellScreen*(model: ShellModel; width, height: int;
   # than a share of it. `decorations` is empty when nothing is docked and no
   # gesture is in flight, so this call paints nothing on a screen CTUI-3 would
   # have painted and the goldens do not move.
-  if not model.welcome.shown:
+  if not model.bodyTaken:
     paintDecorations(g, decorations)
   # PLAT-49 part B: A DOCKED PANE SHOWN OPEN, in the band the tree gave up
   # (`geometry.openDock`) — a pane of the tiled screen, painted as a placed
   # pane is, with its one-tab strip.
-  if not geometry.openDock.isEmptyArea and not model.welcome.shown:
-    let open = PaneRegion(pane: geometry.openDockPane,
-                          title: geometry.openDockTitle,
-                          area: geometry.openDock, tabs: @[], activeTab: -1)
-    paintPane(g, open, model, geometry.openDock)
+  if not geometry.openDock.isEmptyArea and not model.bodyTaken:
+    if geometry.openDockContributed.len > 0:
+      # An extension's docked pane shown open, from its plugin's pushed tree.
+      paintContributedPane(g, ContributedRegion(
+        id: geometry.openDockContributed, title: geometry.openDockTitle,
+        area: geometry.openDock, activeTab: -1), model, geometry.openDock,
+        focusedStrip = model.focusedContributed == geometry.openDockContributed)
+    else:
+      let open = PaneRegion(pane: geometry.openDockPane,
+                            title: geometry.openDockTitle,
+                            area: geometry.openDock, tabs: @[], activeTab: -1)
+      discard paintPane(g, open, model, geometry.openDock)
   # PLAT-48: the dock strips as labels on the tab-strip surface, and a
   # revealed dock as the docked pane itself, over the body. (The bottom
   # strip is on the status row since PLAT-49 part B and is painted with it,
   # below.)
-  if not model.welcome.shown:
+  if not model.bodyTaken:
     paintDockStrips(g, geometry)
   if geometry.revealing and not geometry.reveal.isEmptyArea and
-     not model.welcome.shown:
+     not model.bodyTaken:
     paintRevealedPane(g, geometry, model)
 
   # PLAT-48: the menu's dropdowns and the omnibar's results are over
@@ -1286,6 +1628,11 @@ proc shellScreen*(model: ShellModel; width, height: int;
   result.menuDropdowns = menuDropdowns(bar, barLayout, width, height)
   paintMenuDropdowns(g, result.menuDropdowns)
   paintOmnibarDropdown(g, bar, barLayout, width, height)
+  # CTF-M7 4b: the inbox popover under the bell, over the panes and the
+  # menus, under the right-click menu.
+  if model.inboxPopoverArea.width > 0 and model.inboxPopoverArea.height > 0:
+    g.blit(model.inboxPopoverGrid, model.inboxPopoverArea.row,
+           model.inboxPopoverArea.col)
   # PLAT-50: the event-content overlay over the body, and the right-click
   # menu over everything.
   result.contentArea = contentOverlayArea(model.content, body)
@@ -1293,6 +1640,39 @@ proc shellScreen*(model: ShellModel; width, height: int;
   paintCellTooltip(g, model.cellTooltip, width, height)
   result.contextMenuArea = contextMenuArea(model.contextMenu, width, height)
   paintContextMenu(g, model.contextMenu, result.contextMenuArea)
+
+  # Anything painted over the caret's cell takes it away: a dialog, the
+  # Welcome screen, a revealed dock, an open dock, a menu, the omnibar's
+  # results, the content overlay, the right-click menu.
+  if result.editCaret.shown:
+    let at = result.editCaret
+    proc covers(a: CellArea): bool =
+      not a.isEmptyArea and at.row >= a.row and at.row < a.row + a.height and
+        at.col >= a.col and at.col < a.col + a.width
+    var covered = model.welcome.shown or model.contextMenu.open or
+                  (not model.topBar.omnibar.isNil and
+                   model.topBar.omnibar.isOpen) or
+                  covers(result.overlay) or
+                  covers(result.frameViewerOverlay) or
+                  covers(result.contentArea) or
+                  (not model.welcome.shown and
+                   ((geometry.revealing and covers(geometry.reveal)) or
+                    covers(geometry.openDock)))
+    for d in result.menuDropdowns:
+      if covers(d.area): covered = true
+    if covered:
+      result.editCaret = EditCaret()
+    elif model.topBar.caretDrawn:
+      # A terminal not known to shape or show its cursor (`caretDrawn`): the
+      # caret is DRAWN into its cell, on the omnibar's rule — reverse for a
+      # block, underline for a bar — and the cursor stays hidden.
+      let blockShape = at.blockShape
+      g.restyle(at.row, at.col, 1,
+                proc(c: CellStyle): CellStyle =
+                  var r = c
+                  if blockShape: r.reverse = true
+                  else: r.underline = true
+                  r)
 
   var status = model.status
   if projection.status != prOk and status.notification.len == 0:
@@ -1347,6 +1727,18 @@ proc shellScreen*(model: ShellModel; width, height: int;
                                           revealPane: geometry.revealPane,
                                           openDock: geometry.openDock,
                                           openDockPane: geometry.openDockPane))
+    # The screen-reader mode (Terminal-Adaptation §9.4 SR-D7): THE MESSAGE
+    # LEADS THE ROW. A screen reader reads the line from its start, and a
+    # focus announcement right-aligned behind the file info and the bottom
+    # labels was cut, or read last. The labels keep their cells for the
+    # pointer (the strips are hit-tested from the geometry, not the text).
+    if g.glyphs.quiet and status.notification.len > 0:
+      let said = asciiProse(status.notification)
+      g.fillSurface(height - 1, 0, width, 1, srSurfaceStatusLine)
+      g.paint(height - 1, 0, repeat(' ', width))
+      g.paint(height - 1, 1, fitCells(said & "   " & status.modeText & " " &
+                                      productIndicator(status.product),
+                                      max(0, width - 1)))
 
   for row in 0 ..< height:
     result.rows.add g.rowText(row)

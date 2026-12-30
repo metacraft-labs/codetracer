@@ -47,7 +47,7 @@
 ##   * THE DESKTOP'S CELL — a character of its editor's monospace and its
 ##     line height, which the terminal's `DesktopCellWidthPx` /
 ##     `DesktopCellHeightPx` carry its pixel measures into cells with;
-##   * the EVENT LOG'S COLUMN MENU — the desktop's "Columns +" lists the
+##   * the EVENT LOG'S COLUMN MENU — the desktop's "Columns" (+ icon) lists the
 ##     ViewModel's columns in its order, and showing location / moving
 ##     output left changes the header as `EventLogVM.showColumn` /
 ##     `moveColumn` say.
@@ -57,12 +57,14 @@
 ## ViewModels over a real recording and a real engine.
 
 import std/[json, options, os, strutils, tables, unittest]
+import ../../../common/assertion_tally
 
 import isonim/core/signals
 import codetracer_embed
 import headless_session
-import headless_app/layout_interaction
-import headless_app/auto_hide_hover
+import ct_docking_layout/layout_interaction
+import ct_docking_layout/auto_hide_hover
+import headless_app/codetracer_panes
 import headless_app/session_tabs
 import headless_app/footer_info
 
@@ -129,10 +131,10 @@ suite "PLAT-49 part B: the desktop is the reference":
           var argsText = "("
           for k, x in row.args:
             if k > 0: argsText.add ", "
-            argsText.add x.name & "=" & x.value
+            argsText.add x.name & ": " & x.value
           argsText.add ")"
           checkpoint("desktop '" & desk["text"].getStr & desk["args"].getStr &
-                     "' => '" & desk["returnText"].getStr & "'")
+                     "' → '" & desk["returnText"].getStr & "'")
           ck desk["text"].getStr == row.callee & " #" & $row.index
           ck desk["args"].getStr == argsText
           ck desk["returnText"].getStr == row.returnValue
@@ -266,8 +268,12 @@ suite "PLAT-49 part B: the desktop is the reference":
       ck actives == 1
       # Separate items: the second starts after the first and its gap.
       ck tabs[1]["x"].getInt >= tabs[0]["x"].getInt + tabs[0]["w"].getInt + 2
+      # The record predates the stylesheet's `CONTROL_GAP` (6px, D-32,
+      # 2026-11-03); it is retaken with CTF-M3 slice 4e's records. GPUI's
+      # gap is the stylesheet's, the caption strip's in every host
+      # (`CaptionStripPx.gap`).
       ck tabs[0]["marginRight"].getStr == "4px"
-      ck SessionTabGapPx == 4
+      ck SessionTabGapPx == 6
       ck tabs[0]["background"].getStr != tabs[1]["background"].getStr
       ck tabs[0]["radius"].getStr == "6px"
 
@@ -348,7 +354,6 @@ suite "PLAT-49 part B review: the desktop's footer order, ground bands, cell, co
       ck header("headerRestored") == titles(defaultEventLogColumns())
       ck not m["openAfterSecondClick"].getBool
 
-suite "PLAT-49 part B desktop reference: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

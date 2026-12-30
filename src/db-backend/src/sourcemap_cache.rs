@@ -164,6 +164,15 @@ impl SourcemapCache {
         Self::default()
     }
 
+    /// A cache that may resolve a map's sources to files on this host
+    /// ([`crate::source_access::SourceAccess::reading_host`]); [`Self::new`]
+    /// keeps to the recording's own copies.
+    pub fn reading_host() -> Self {
+        let mut cache = Self::default();
+        cache.set_host_reads(crate::source_access::HostSourceReads::Allowed);
+        cache
+    }
+
     /// `true` when the cache has no entries — useful as a fast-path
     /// guard in hot DAP handlers so they don't pay the
     /// (Path, line, col) string-formatting tax when no sourcemap was
@@ -839,7 +848,7 @@ mod tests {
 
     #[test]
     fn cache_empty_returns_none() {
-        let mut cache = SourcemapCache::new();
+        let mut cache = SourcemapCache::reading_host();
         assert!(cache.is_empty());
         assert_eq!(cache.len(), 0);
         let t = cache.translate(PathId(0), 1, 1, None);
@@ -853,7 +862,7 @@ mod tests {
         let map = dir.path().join("min.js.map");
         fs::write(&src, b"console.log('min');\n").unwrap();
         fs::write(&map, TINY_MAP).unwrap();
-        let mut cache = SourcemapCache::new();
+        let mut cache = SourcemapCache::reading_host();
         cache.try_load(PathId(7), &src);
         assert!(!cache.is_empty());
         assert_eq!(cache.len(), 1);
@@ -869,7 +878,7 @@ mod tests {
 
     #[test]
     fn translate_returns_none_when_no_map() {
-        let mut cache = SourcemapCache::new();
+        let mut cache = SourcemapCache::reading_host();
         let t = cache.translate(PathId(99), 1, 1, None);
         assert!(t.is_none());
     }
@@ -890,12 +899,12 @@ mod tests {
         let cache_dir = dir.path().join("cache");
         fs::create_dir_all(&cache_dir).unwrap();
 
-        let mut allowed = SourcemapCache::new();
+        let mut allowed = SourcemapCache::reading_host();
         allowed.try_load(PathId(7), &src);
         let t = allowed.translate(PathId(7), 1, 1, Some(&cache_dir)).expect("translate");
         assert_eq!(Path::new(&t.path), host_original.as_path());
 
-        let mut refused = SourcemapCache::new();
+        let mut refused = SourcemapCache::reading_host();
         refused.set_host_reads(crate::source_access::HostSourceReads::Refused);
         refused.try_load(PathId(7), &src);
         let t = refused.translate(PathId(7), 1, 1, Some(&cache_dir)).expect("translate");
@@ -917,7 +926,7 @@ mod tests {
         let cache_dir = dir.path().join("cache");
         fs::create_dir_all(&cache_dir).unwrap();
 
-        let mut cache = SourcemapCache::new();
+        let mut cache = SourcemapCache::reading_host();
         cache.try_load(PathId(7), &src);
 
         // First call materialises the inline content.
@@ -946,7 +955,7 @@ mod tests {
         let map = dir.path().join("min.js.map");
         fs::write(&src, b"console.log('min');\n").unwrap();
         fs::write(&map, TINY_MAP).unwrap();
-        let mut cache = SourcemapCache::new();
+        let mut cache = SourcemapCache::reading_host();
         cache.try_load(PathId(7), &src);
         let content = cache.source_content_for("orig.js").expect("inline content");
         assert!(content.contains("function alpha"));
@@ -966,7 +975,7 @@ mod tests {
 
     #[test]
     fn resolve_name_returns_user_list_first() {
-        let mut cache = SourcemapCache::new();
+        let mut cache = SourcemapCache::reading_host();
         let list = RenameList::parse_toml(
             r#"
                 [[rename]]
@@ -983,7 +992,7 @@ mod tests {
 
     #[test]
     fn resolve_name_function_scope_overrides_global() {
-        let mut cache = SourcemapCache::new();
+        let mut cache = SourcemapCache::reading_host();
         let list = RenameList::parse_toml(
             r#"
                 [[rename]]
@@ -1021,7 +1030,7 @@ mod tests {
         let map = dir.path().join("min.js.map");
         fs::write(&src, b"console.log('min');\n").unwrap();
         fs::write(&map, TINY_MAP).unwrap();
-        let mut cache = SourcemapCache::new();
+        let mut cache = SourcemapCache::reading_host();
         cache.try_load(PathId(7), &src);
         // Sourcemap has `alpha` in its names[] — resolve_name would
         // echo it back via the sourcemap branch.  Install a user
@@ -1050,7 +1059,7 @@ mod tests {
         let map = dir.path().join("min.js.map");
         fs::write(&src, b"console.log('min');\n").unwrap();
         fs::write(&map, TINY_MAP).unwrap();
-        let mut cache = SourcemapCache::new();
+        let mut cache = SourcemapCache::reading_host();
         cache.try_load(PathId(7), &src);
         // No user rename list installed — sourcemap's names[] confirms
         // `alpha` is a known binding and echoes it back.
@@ -1062,7 +1071,7 @@ mod tests {
 
     #[test]
     fn resolve_name_returns_none_without_any_data() {
-        let cache = SourcemapCache::new();
+        let cache = SourcemapCache::reading_host();
         assert!(cache.resolve_name("any.js", None, "a").is_none());
     }
 

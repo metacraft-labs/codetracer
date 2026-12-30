@@ -72,6 +72,18 @@ import subprocess
 import sys
 import time
 
+# Every lane types through ci/test/wtype-keys.sh, which primes each new
+# virtual keyboard and waits before the keys (its header has why).
+WTYPE_KEYS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "wtype-keys.sh")
+
+
+def wtype_keys(args, lead_ms=400, prime=True, popen=False):
+    env = dict(os.environ, WTYPE_LEAD_MS=str(lead_ms), WTYPE_PRIME="1" if prime else "0")
+    cmd = ["bash", WTYPE_KEYS] + list(args)
+    if popen:
+        return subprocess.Popen(cmd, env=env)
+    return subprocess.run(cmd, env=env, check=True)
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 WS = os.path.dirname(ROOT)
 ISONIM_GPUI = os.environ.get("ISONIM_GPUI_DIR", os.path.join(WS, "isonim-gpui"))
@@ -164,6 +176,108 @@ def settle(name):
 # The window and the input devices
 # ---------------------------------------------------------------------------
 
+def handled(win):
+    """How many pointer and key events the window has handled (its geometry
+    report's `input.handled`); -1 from a window that does not report it."""
+    try:
+        return win.geom().get("input", {}).get("handled", -1)
+    except (OSError, ValueError):
+        return -1
+
+
+def frames(win):
+    """(drawn, changedAt): how many frames the window has DRAWN (the shim's
+    monotonic count, `input.frames`, the report rewritten after each drawn
+    frame) and that count when its state last CHANGED (`input.changedAt`: an
+    input handled, a refresh applied, a redraw asked for). (-1, -1) from a
+    window that does not report them."""
+    try:
+        inp = win.geom().get("input", {})
+        return inp.get("frames", -1), inp.get("changedAt", -1)
+    except (OSError, ValueError):
+        return -1, -1
+
+
+def drawn_after_change(win, what, ceiling_s=60.0):
+    """Wait until the window has drawn a frame AFTER its last state change.
+    Under load a window that has handled an input but not drawn it shows the
+    old frame, and the old frame is STILL: `settle` alone grabbed pre-move and
+    pre-Esc frames that way (load loop #2 under generated load, 2026-11-21:
+    drop-split 0 changed pixels, the cancel still tinted). The report carries
+    both counts, so this holds however late it looks. A window that does not
+    report them is not waited for."""
+    deadline = time.time() + ceiling_s
+    while time.time() < deadline:
+        drawn, changed = frames(win)
+        if drawn < 0 or changed < 0 or drawn > changed:
+            return
+        time.sleep(0.05)
+    raise RuntimeError(f"PLAT-47: the window drew no frame after {what} "
+                       f"within {ceiling_s:.0f}s")
+
+
+def keys(win):
+    """How many KEY events the window has handled (`input.keys`), apart from
+    pointer events. `key_handled` decides by this whether its key arrived:
+    by `handled`, a pointer event the compositor delivered late read as the
+    key, and a lost Esc was never sent again (load-loop run #1 under
+    generated load, 2026-11-21: "the window never handled Esc during the
+    drag within 60s", the drag still active, no key in the window's trace).
+    -1 from a window that does not report it."""
+    try:
+        return win.geom().get("input", {}).get("keys", -1)
+    except (OSError, ValueError):
+        return -1
+
+
+def await_geom(win, what, pred, ceiling_s=60.0):
+    """Wait until the window's geometry report satisfies `pred`, with a
+    generous ceiling; a state that never comes is a failure, named."""
+    deadline = time.time() + ceiling_s
+    while time.time() < deadline:
+        try:
+            if pred(win.geom()):
+                return
+        except (OSError, ValueError):
+            pass
+        time.sleep(0.1)
+    raise RuntimeError(f"PLAT-47: the window never showed {what} within {ceiling_s:.0f}s")
+
+
+def await_input(win, before, what, pointer=None, gesture_active=None,
+                revealing=None, ceiling_s=60.0):
+    """Wait until the window has HANDLED the input just sent — its report
+    counts more events than `before`, at `pointer` (within 2 px) and with the
+    gesture state asked for — and drawn after it. A still screen is not that:
+    under load the grabs can agree on a frame the window has not redrawn yet
+    (an Esc's cancel measured as the drag it cancelled). A state that never
+    comes within the generous ceiling is a failure, named."""
+    if before < 0:
+        return
+    deadline = time.time() + ceiling_s
+    while time.time() < deadline:
+        try:
+            g = win.geom()
+        except (OSError, ValueError):
+            time.sleep(0.1)
+            continue
+        inp = g.get("input", {})
+        ok = inp.get("handled", -1) > before
+        if ok and pointer is not None:
+            px_, py_ = inp.get("pointer", [-9, -9])
+            ok = abs(px_ - pointer[0]) <= 2 and abs(py_ - pointer[1]) <= 2
+        if ok and gesture_active is not None:
+            ok = g.get("gesture", {}).get("active") == gesture_active
+        if ok and revealing is not None:
+            ok = g.get("gesture", {}).get("revealing") == revealing
+        if ok:
+            # Handled, in the state asked for: now a frame DRAWN after it.
+            drawn_after_change(win, what, max(1.0, deadline - time.time()))
+            return
+        time.sleep(0.1)
+    raise RuntimeError(f"PLAT-47: the window never handled {what} within {ceiling_s:.0f}s")
+
+
 class Window:
     def __init__(self, sid, trace, cwd, extra_env=None):
         self.sid = sid
@@ -227,12 +341,67 @@ class Pointer:
         self.proc.wait(timeout=20)
 
 
-def key(name):
+def key(name, lead_ms=400):
     # PRIME the virtual keyboard (a new one can lose its first key while the
     # client is still receiving its keymap — PLAT-38's measurement), then
-    # the key.
-    subprocess.run(["wtype", "-M", "shift", "-m", "shift", "-s", "400",
-                    "-k", name], check=True)
+    # the key, `lead_ms` after the priming.
+    wtype_keys(["-k", name], lead_ms=lead_ms)
+
+
+KEY_LEADS_MS = (400, 3000, 10000)
+    # The wait between a new virtual keyboard's priming and its key, per
+    # attempt. A retry with the SAME lead repeats the loss: under generated
+    # load (25 workers on the capture's 6 CPUs) the window took none of three
+    # Esc keys sent 400 ms after their keyboards (`input.keys` 0 throughout,
+    # no `window key` in its trace). Each attempt gives the client longer to
+    # take the keymap.
+
+
+def key_handled(win, name, what, retry_s=15.0, tries=len(KEY_LEADS_MS), **want):
+    """`key(name)`, then `await_input` for it. A key the window never COUNTS
+    (its `input.handled` unchanged) was lost on the way: a new virtual
+    keyboard under load can drop its key while the client is still taking
+    its keymap, and the prime does not always cover it. Such a key is sent
+    again, at most `tries` times. A key that WAS counted is never repeated,
+    so a second Esc cannot act on the state the first one produced
+    (codetracer-pm issue 2026-11-20, "The plat47 capture and the plat70f PTY
+    suite fail under load": "the window never handled Esc during the drag"
+    at load 106)."""
+    n = handled(win)
+    # By the window's KEY count: its `handled` also moves for a late pointer
+    # event. A window too old to report `keys` falls back to `handled`.
+    count = keys if keys(win) >= 0 else handled
+    k = count(win)
+    for attempt in range(tries):
+        lead = KEY_LEADS_MS[min(attempt, len(KEY_LEADS_MS) - 1)]
+        key(name, lead_ms=lead)
+        deadline = time.time() + retry_s + lead / 1000.0
+        while time.time() < deadline and count(win) <= k:
+            time.sleep(0.1)
+        if count(win) > k:
+            break
+        print(f"  {what}: the window did not count the key "
+              f"(sent {lead} ms after its keyboard); sent again", flush=True)
+    await_input(win, n, what, **want)
+
+
+def settle_until(name, holds, ceiling_s=60.0):
+    """`settle(name)` until `holds(frame)` is true of the settled frame, with
+    a generous ceiling. Two identical grabs are not the state a step asks
+    for: under load the window can show the same frame twice before it has
+    handled the input sent just before, and the settle then keeps the frame
+    from before that input. At load 105 the first press's frame was kept
+    without the focus outline the press draws (codetracer-pm issue
+    2026-11-20). The last settle stands either way, and the record reads it."""
+    deadline = time.time() + ceiling_s
+    while True:
+        result = settle(name)
+        path = os.path.join(OUT, name + ".ppm")
+        if result and os.path.exists(path) and holds(read_ppm(path)):
+            return result
+        if time.time() >= deadline:
+            return result
+        time.sleep(POLL_S)
 
 
 def centre(r):
@@ -250,14 +419,23 @@ def hover_reveal(win, ptr, rect):
     ptr.jump(lx - 2, ly)
     ptr.move(lx, ly, steps=2)
     rv = None
-    for _ in range(20):
+    # The reveal is waited for with a generous ceiling: the preview delay is
+    # 300 ms, but a loaded host answers late.
+    for _ in range(300):
         time.sleep(0.2)
         rv = win.geom().get("revealed")
         if rv:
             break
     if rv:
+        # The geometry says the pane is revealed as soon as the window decided
+        # it; the frame that DRAWS it may still be pending. Waiting only for the
+        # geometry, a capture under load grabbed the pre-reveal frame: "changed
+        # @[]" between dock-committed and dock-revealed (2026-11-23 and
+        # 2026-11-24, one run of five each, 50 stress-ng workers).
+        drawn_after_change(win, "the docked pane revealed by the hover")
         ptr.move(*centre(rv["rect"]), steps=3, pause_ms=20)
         time.sleep(0.4)
+        drawn_after_change(win, "the pointer moved into the revealed pane")
     return rv
 
 
@@ -308,9 +486,13 @@ def capture():
         # the editor is focused and its outline drawn — the first screen
         # every later frame is compared with.
         eb = node_of(g, "editor")["body"]
-        ptr.jump(eb[0] + eb[2] // 2, eb[1] + eb[3] - 40)
+        bx0, by0 = eb[0] + eb[2] // 2, eb[1] + eb[3] - 40
+        ptr.jump(bx0, by0)
+        n = handled(win)
         ptr.send("down", "sleep 120", "up", "sleep 300")
-        steps["base"] = settle("base")
+        await_input(win, n, "the first press on the editor's body", pointer=(bx0, by0))
+        steps["base"] = settle_until(
+            "base", lambda f: ring_box(f, FOCUS_RING) is not None)
         shutil.copy(win.geometry, os.path.join(OUT, "a-base.geometry.json"))
         g = win.geom()
         # --- deliverable 5: the divider between Files and the editor.
@@ -318,9 +500,13 @@ def capture():
         dx, dy = centre(div["rect"])
         ptr.jump(dx, dy)
         ptr.send("down", "sleep 150")
+        n = handled(win)
         ptr.move(dx + 80, dy)
+        await_input(win, n, "the divider dragged 80 px", pointer=(dx + 80, dy))
         steps["resize-live"] = settle("resize-live")
+        n = handled(win)
         ptr.send("up", "sleep 200")
+        await_input(win, n, "the divider released")
         steps["resize-done"] = settle("resize-done")
         g = win.geom()
         eb = node_of(g, "editor")["body"]
@@ -328,7 +514,10 @@ def capture():
         ptr.jump(bx, by)
         ptr.send("down", "sleep 150")
         ptr.move(bx + 80, by)
+        n = handled(win)
         ptr.send("up", "sleep 200")
+        await_input(win, n, "the press on the editor's body released",
+                    pointer=(bx + 80, by))
         steps["press-body"] = settle("press-body")
 
         # --- deliverable 6: the Variables tab over the four drop kinds.
@@ -345,11 +534,16 @@ def capture():
         # frame) — the frame each drop's tint is read against, and the
         # geometry its targets are aimed in.
         ptr.jump(sx, sy)
+        n = handled(win)
         ptr.send("down", "sleep 150")
+        await_input(win, n, "the press on the Variables tab", pointer=(sx, sy))
         # The press alone, before any motion: it focuses the Variables pane
         # (its outline and strip), and is the frame `Esc` must restore.
         steps["drop-pressed"] = settle("drop-pressed")
+        n = handled(win)
         ptr.jump(FRAME_W - 2, FRAME_H // 2)
+        await_input(win, n, "the tab lifted past the layout's edge",
+                    pointer=(FRAME_W - 2, FRAME_H // 2), gesture_active=True)
         steps["drop-lifted"] = settle("drop-lifted")
         shutil.copy(win.geometry, os.path.join(OUT, "a-lift.geometry.json"))
         g = win.geom()
@@ -363,52 +557,118 @@ def capture():
         }
         pointers = {}
         for name, (tx, ty) in targets.items():
+            n = handled(win)
             ptr.move(tx, ty)
+            await_input(win, n, f"the tab over {name}", pointer=(tx, ty),
+                        gesture_active=True)
             pointers[name] = [tx, ty]
             steps[name] = settle(name)
-        key("Escape")
+        key_handled(win, "Escape", "Esc during the drag", gesture_active=False)
         steps["drop-cancel"] = settle("drop-cancel")
+        n = handled(win)
         ptr.send("up", "sleep 200")
+        await_input(win, n, "the release after Esc")
         steps["drop-released"] = settle("drop-released")
         # A second drag, released: the split is committed. Lifted the same
         # way first, so the target is where it was aimed above.
         ptr.jump(sx, sy)
         ptr.send("down", "sleep 150")
+        n = handled(win)
         ptr.jump(FRAME_W - 2, FRAME_H // 2)
-        time.sleep(0.5)
+        await_input(win, n, "the second drag's lift", pointer=(FRAME_W - 2, FRAME_H // 2),
+                    gesture_active=True)
         tx, ty = targets["drop-split"]
+        n = handled(win)
         ptr.move(tx, ty)
+        await_input(win, n, "the second drag over its split", pointer=(tx, ty),
+                    gesture_active=True)
+        n = handled(win)
         ptr.send("sleep 300", "up", "sleep 300")
+        await_input(win, n, "the second drag released", gesture_active=False)
         steps["drop-commit"] = settle("drop-commit")
         # --- deliverable 4: a click on the VCS tab.
         g = win.geom()
         files = node_of(g, "vcs")
         vx, vy = centre(files["tabs"][files["panes"].index("vcs")])
+        # Each click is waited for as HANDLED (counted at its point), not for
+        # a fixed time: at load 106-120 the editor's click had not been
+        # handled when the frame was read, and the focus ring was still on
+        # the Files/VCS stack the tab click had focused.
         ptr.jump(vx, vy)
+        n = handled(win)
         ptr.send("down", "sleep 120", "up", "sleep 300")
+        await_input(win, n, "the click on the VCS tab", pointer=(vx, vy))
+        await_geom(win, "the VCS tab active",
+                   lambda g: node_of(g, "vcs")["panes"][node_of(g, "vcs")["active"]] == "vcs")
         # Compare active/inactive tabs with the same focus as `base`: the
         # editor owns the focus while the Files/VCS stack stays unfocused.
         g = win.geom()
         eb = node_of(g, "editor")["body"]
-        ptr.jump(eb[0] + eb[2] - 40, eb[1] + eb[3] - 40)
+        ex, ey = eb[0] + eb[2] - 40, eb[1] + eb[3] - 40
+        ptr.jump(ex, ey)
+        n = handled(win)
         ptr.send("down", "sleep 120", "up", "sleep 300")
-        steps["vcs"] = settle("vcs")
+        await_input(win, n, "the click on the editor's body", pointer=(ex, ey))
+        g = win.geom()
+        editor_rect = node_of(g, "editor")["rect"]
+        # The focus has no field in the geometry report, so it is read where
+        # the record reads it, off the frame: settled frames until the ring
+        # is the editor's, within the same generous ceiling.
+        deadline = time.time() + 60.0
+        while True:
+            steps["vcs"] = settle("vcs")
+            focus = ring_box(read_ppm(os.path.join(OUT, "vcs.ppm")), FOCUS_RING)
+            if focus == editor_rect or time.time() >= deadline:
+                break
+            time.sleep(POLL_S)
         shutil.copy(win.geometry, os.path.join(OUT, "a-final.geometry.json"))
         g = win.geom()
         vcs = node_of(g, "vcs")
         if vcs["panes"][vcs["active"]] != "vcs":
             raise RuntimeError("PLAT-47: the VCS sample needs its VCS tab active")
-        editor_rect = node_of(g, "editor")["rect"]
-        focus = ring_box(read_ppm(os.path.join(OUT, "vcs.ppm")), FOCUS_RING)
         if focus != editor_rect:
             raise RuntimeError(
                 f"PLAT-47: the VCS sample needs Editor focus: {focus} != {editor_rect}")
         # --- the VCS pane refreshes on its own, as the desktop's does: a file
         # written by ANOTHER program, no input to the window, one refresh
         # interval (5 s, `vcs_vm.VCSRefreshIntervalMs`) and a margin.
+        # Each refresh that redraws the pane traces `vcs refreshed working=N`,
+        # N the working tree's rows. The refresh this step is about is the one
+        # that shows one row MORE than before the write: a read that was already
+        # in flight when the file was written (the pane's first read, or the
+        # re-read its newly measured history list asks for when the VCS tab is
+        # activated) redraws the pane too, and under load such a read landed
+        # after the write and was taken for it -- the capture then showed
+        # "Working Tree (3)", no late.txt and no changed pixel (2026-11-23 two
+        # runs of five, 2026-11-24 run 1 of five, 50 stress-ng workers).
+        def vcs_counts():
+            with open(os.path.join(OUT, "a.run.log")) as f:
+                return [int(l.rsplit("=", 1)[1]) for l in f.read().splitlines()
+                        if l.startswith("gesture vcs refreshed working=")]
+        deadline = time.time() + 120.0
+        while not vcs_counts():
+            if time.time() > deadline:
+                raise RuntimeError("PLAT-47: the VCS pane's first read was never "
+                                   "applied (no 'gesture vcs refreshed' within 120s)")
+            time.sleep(0.25)
+        before = vcs_counts()
+        with open(os.path.join(OUT, "vcs-refresh.before"), "w") as f:
+            json.dump({"refreshes": len(before), "working": before[-1]}, f)
         with open(os.path.join(repo, "late.txt"), "w") as f:
             f.write("written while the window was open\n")
-        time.sleep(7.0)
+        # Not a fixed sleep: under load one refresh interval and a margin did
+        # not see the refresh applied. Wait for the window to trace the refresh
+        # that lists the new file, then for a frame drawn after it.
+        deadline = time.time() + 120.0
+        while time.time() < deadline:
+            if before[-1] + 1 in vcs_counts()[len(before):]:
+                break
+            time.sleep(0.25)
+        else:
+            raise RuntimeError("PLAT-47: the VCS pane traced no refresh listing "
+                               f"{before[-1] + 1} working-tree rows within 120s of a "
+                               "file written into its repository")
+        drawn_after_change(win, "the VCS refresh")
         steps["vcs-refresh"] = settle("vcs-refresh")
         # --- a docked pane stays reachable: dock the Variables pane with its
         # tab's pin icon (`.lm_pin_tab`, the desktop's way: GoldenLayout docks
@@ -421,7 +681,13 @@ def capture():
         # (`x + w - 36`, `y + 5`, `TabPinPx` square).
         ptr.jump(tab[0] + tab[2] - 36 + 7, tab[1] + 5 + 7)
         ptr.send("down", "sleep 120", "up", "sleep 300")
+        n = handled(win)
         ptr.jump(FRAME_W // 2, FRAME_H // 3)
+        await_geom(win, "the Variables pane docked to a strip by its pin",
+                   lambda g: any(sl.get("pane") == "state" for st in g.get("strips", [])
+                                 for sl in st.get("slots", [])))
+        await_input(win, n, "the pointer moved off the pin",
+                    pointer=(FRAME_W // 2, FRAME_H // 3))
         steps["dock-committed"] = settle("dock-committed")
         shutil.copy(win.geometry, os.path.join(OUT, "a-dock.geometry.json"))
         g = win.geom()
@@ -433,8 +699,11 @@ def capture():
             hover_reveal(win, ptr, slot)
             steps["dock-revealed"] = settle("dock-revealed")
             shutil.copy(win.geometry, os.path.join(OUT, "a-revealed.geometry.json"))
+            n = handled(win)
             key("Escape")
             ptr.jump(4, FRAME_H // 2)
+            await_input(win, n, "Esc over the revealed pane, then the pointer away",
+                        pointer=(4, FRAME_H // 2), revealing=False)
             steps["dock-dismissed"] = settle("dock-dismissed")
         else:
             steps["dock-revealed"] = False
@@ -454,19 +723,66 @@ def capture():
         body = node_of(g, "calltrace")["body"]
         bx, by = centre(body)
         ptr.jump(bx, by)
-        # Turn the wheel until the pane stops moving (its last row is then
-        # the trace's last call), a burst at a time.
+        # Turn the wheel until the pane shows the trace's last row, a burst at
+        # a time. The pane traces `calltrace top=T rows=R total=N`, so the end
+        # is T + R >= N, not a guess from the top standing still. Under load a
+        # burst moved the pane one section (9 rows), and 40 bursts stopped at
+        # top 288 of 603 (2026-11-24, run 4 of five, 50 stress-ng workers).
+        # The cap is a time bound now, and a pane that stops moving short of
+        # the end for five bursts in a row ends the turning too (the record
+        # then shows where it stopped).
         last = None
-        for _ in range(40):
+        unchanged = 0
+        wheel_deadline = time.time() + 1800.0
+        while time.time() < wheel_deadline:
+            # A one-pixel motion and back over the body before each burst.
+            # Under CPU load, sway delivered NONE of a burst's axis events to
+            # the window unless the pointer had just moved over it: the
+            # virtual pointer sent all 80 `wheel 3` of a probe and sway
+            # acknowledged every round trip in milliseconds, yet the window's
+            # client received 0, 38, 40 or 70 of them (50 stress-ng workers on
+            # its CPUs); with this motion before each burst it received 80 of
+            # 80, twice, and handled every one (codetracer-pm issue
+            # 2026-11-25-headless-sway-drops-wheel-events-without-a-fresh-
+            # pointer-motion-under-load.md).
+            ptr.send(f"abs {bx + 1} {by}", "sleep 30", f"abs {bx} {by}", "sleep 30")
             for _ in range(10):
                 ptr.send("wheel 3", "sleep 30")
             ptr.send("sleep 400")
             time.sleep(1.5)
+            # The burst HANDLED (the count stops moving) and a frame drawn
+            # after it, before the top is compared: a window still working
+            # through the burst under load showed the same top twice and
+            # ended the turning early (`endText` not the trace's last call).
+            # "Still" is two seconds without a handled event: under load the
+            # window can pause between a burst's queued events for longer
+            # than half a second (load loop run #2: the turning ended a
+            # page short).
+            settled_at = time.time() + 60.0
+            n = handled(win)
+            still_since = time.time()
+            while time.time() < settled_at:
+                time.sleep(0.25)
+                m = handled(win)
+                if m != n:
+                    n = m
+                    still_since = time.time()
+                elif time.time() - still_since >= 2.0:
+                    break
+            drawn_after_change(win, "the wheel burst")
             tops = [l for l in open(os.path.join(OUT, "b.run.log")).read().splitlines()
                     if l.startswith("gesture calltrace top=")]
             top = tops[-1] if tops else None
+            if top is not None:
+                f = dict(kv.split("=", 1) for kv in top.split()[2:])
+                if int(f["top"]) + int(f["rows"]) >= int(f["total"]):
+                    break
             if top is not None and top == last:
-                break
+                unchanged += 1
+                if unchanged >= 5:
+                    break
+            else:
+                unchanged = 0
             last = top
         steps["pages-end"] = settle("pages-end")
     finally:
@@ -993,7 +1309,12 @@ def record():
     log_a = open(os.path.join(OUT, "a.run.log")).read().splitlines()
     out["vcsRefresh"] = {
         "text": ocr(os.path.join(OUT, "vcs-refresh.ppm"), files["body"], "vcs-refresh"),
-        "refreshes": sum(1 for l in log_a if l == "gesture vcs refreshed"),
+        # The redraws the write caused: refreshes after it that list the new
+        # row count (a re-read in flight across the write is not one of them).
+        "refreshes": (lambda b: sum(
+            1 for l in log_a[:] if l.startswith("gesture vcs refreshed working=")
+            and int(l.rsplit("=", 1)[1]) == b["working"] + 1))(
+            json.load(open(os.path.join(OUT, "vcs-refresh.before")))),
         "changedPixels": changed_bbox(frames["vcs"], frames["vcs-refresh"])[1],
         "changedBBox": changed_bbox(frames["vcs"], frames["vcs-refresh"])[0],
         "paneBody": files["body"],

@@ -61,6 +61,7 @@
 ## ## Templates, not procs, for anything that calls `check`
 
 import std/[options, strutils, times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 
@@ -480,7 +481,7 @@ suite "CTUI-10 Tier 2: the `:` prompt on a real terminal":
       sess.terminate()
       sess.close()
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

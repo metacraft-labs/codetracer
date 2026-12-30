@@ -19,6 +19,7 @@
 ##   nim c -r src/ct/online_sharing/desktop_capability_test.nim
 
 import std/[net, strutils, unittest]
+import ../../common/assertion_tally
 
 import desktop_capability
 
@@ -138,5 +139,5 @@ suite "desktop capability probe (ID2)":
     counted not compiles(probeDesktopCapabilities(true))
     counted not compiles(probeLoopback(preferDeviceGrant = true))
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     check countedAssertions == ExpectedAssertions

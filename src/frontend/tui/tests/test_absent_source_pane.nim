@@ -17,6 +17,7 @@
 ## No mocks: the product's own pane painter, over a real styled grid.
 
 import std/[strutils, unittest]
+import ../../../common/assertion_tally
 
 import ../../view_vocabulary/editor_surface
 import ../app/views/source_pane
@@ -70,5 +71,5 @@ suite "an absent source file, in the terminal's editor":
     ck screen.loadingLines > 0
     ck g.allText.contains(SourceLoadingText)
 
-  test "the assertion count matches the declared constant":
+  whenEveryTestRan "the assertion count matches the declared constant":
     check countedAssertions == ExpectedAssertions

@@ -189,6 +189,34 @@ type
     variableName*: string
     stepId*: int64
 
+  PixelOriginQuery* = object
+    ## "Show value origin" asked of a Visual Replay pixel rather than of a
+    ## variable: the colour draw call `drawCallIndex` (event `geid`) wrote to
+    ## pixel (`x`, `y`) of frame `frame` (Visual-Replay.md § Pixel History
+    ## Tab). Answering it needs a bridge from the pixel back to the recorded
+    ## program's values; until one exists the side panel refuses it by name
+    ## (`OriginChainVM.onShowPixelOrigin`, `pixelOriginRefusalText`).
+    x*: int
+    y*: int
+    frame*: int
+    drawCallIndex*: int
+    geid*: uint64
+
+  CellOriginQuery* = object
+    ## "Show value origin" asked of a Terminal Output cell write rather than of
+    ## a variable: the bytes emitted at `eventIndex` (`fd`, `byteOffset`,
+    ## `byteLength`) that produced cell (`col`, `row`)
+    ## (Terminal-Output-Pane.md §5.3). Mirrors `PixelOriginQuery` 1-to-1: when
+    ## no CPU-side origin chain resolves beyond the emission syscall, the side
+    ## panel refuses it by name (`OriginChainVM.onShowCellOrigin`,
+    ## `cellOriginRefusalText`).
+    col*: int
+    row*: int
+    eventIndex*: int
+    fd*: int
+    byteOffset*: int
+    byteLength*: int
+
   ScratchpadChainEntry* = object
     ## Sibling variant of `ScratchpadValueEntry` for pinned origin
     ## chains (M4 deliverable §3.5 + spec §8.1 "Scratchpad data
@@ -343,6 +371,41 @@ const
   DEFAULT_COLLAPSE_TRIVIAL_THRESHOLD* = 5
     ## Spec §3.7 default for `originChain.collapseTrivialChainsThreshold`.
 
+const
+  ShowValueOriginLabel* = "Show value origin"
+    ## The menu entry that asks where a value came from — on a State-pane
+    ## row, a value-history entry, a Pixel History entry — in every
+    ## front-end's words.
+
+proc pixelOriginLabel*(q: PixelOriginQuery): string =
+  ## The breadcrumb of a pixel's origin question: `pixel 12, 34 frame 2`
+  ## (the Pixel History header's words, `PixelHistoryVM.pixelText`).
+  "pixel " & $q.x & ", " & $q.y & " frame " & $q.frame
+
+proc pixelOriginRefusalText*(q: PixelOriginQuery): string =
+  ## What the side panel says, in place of a chain, when a pixel's origin is
+  ## asked and the recording holds none on the CPU side to walk back to: it
+  ## names the pixel, its frame and the draw call, so the refusal says which
+  ## question it refuses. Every front-end shows these words.
+  "The recording has no CPU-side origin for pixel " & $q.x & ", " & $q.y &
+    " in frame " & $q.frame & " (draw " & $q.drawCallIndex & ", GEID " &
+    $q.geid & "): the colour this draw wrote cannot be traced back to the " &
+    "program's values."
+
+proc cellOriginLabel*(q: CellOriginQuery): string =
+  ## The breadcrumb of a terminal cell's origin question:
+  ## `cell <col>, <row> event <e>` (Terminal-Output-Pane.md §5.1 / §5.3).
+  "cell " & $q.col & ", " & $q.row & " event " & $q.eventIndex
+
+proc cellOriginRefusalText*(q: CellOriginQuery): string =
+  ## What the side panel (and TUI status line / GPUI footer) says in place of a
+  ## chain when a terminal cell write has no CPU-side provenance beyond the
+  ## emission syscall (Terminal-Output-Pane.md §5.3).
+  "The recording has no CPU-side origin for cell " & $q.col & ", " & $q.row &
+    " at event " & $q.eventIndex & " (write fd=" & $q.fd & ", offset " &
+    $q.byteOffset & "): the bytes that produced this cell cannot be traced " &
+    "back beyond the emission syscall."
+
 proc defaultOriginPreferences*(): OriginPreferences =
   ## Defaults per the spec §3.2.3 V1 table + §3.7 preference rows.
   var eagerMode = initTable[OriginPaneSurface, OriginEagerMode]()
@@ -458,22 +521,51 @@ proc parseOriginLocation*(j: JsonNode): OriginLocation =
     return OriginLocation()
   result.path = j{"path"}.getStr("")
   result.line = j{"line"}.getInt(0)
-  result.rrTicks = uint64(j{"rrTicks"}.getInt(0))
+  result.rrTicks = uint64(j{"rrTicks"}.getBiggestInt(0))
+
+proc operandValueText*(v: JsonNode): string =
+  ## The text of an operand's value as the replay sends it: a
+  ## `ValueRecordWithType` (`db-backend/src/value.rs`, tagged by `kind`).
+  ## A string is already the text. Before this, the record itself was shown —
+  ## `a = {"i":10,"kind":"Int","typ":{…}}` under a Computational hop.
+  if v.isNil or v.kind == JNull: return ""
+  if v.kind == JString: return v.getStr
+  if v.kind != JObject: return $v
+  proc items(key: string): string =
+    var parts: seq[string]
+    for e in v{key}.getElems: parts.add operandValueText(e)
+    parts.join(", ")
+  let typeName = v{"typ"}{"lang_type"}.getStr(v{"typ"}{"langType"}.getStr(""))
+  case v{"kind"}.getStr("")
+  of "Int": $v{"i"}
+  of "Float": $v{"f"}
+  of "Bool": (if v{"b"}.getBool: "true" else: "false")
+  of "String": "\"" & v{"text"}.getStr & "\""
+  of "Char": "'" & v{"c"}.getStr & "'"
+  of "Raw": v{"r"}.getStr
+  of "Error": "<error: " & v{"msg"}.getStr & ">"
+  of "None": "nil"
+  of "Sequence": "[" & items("elements") & "]"
+  of "Tuple": "(" & items("elements") & ")"
+  of "Struct": typeName & "(" & items("field_values") & ")"
+  of "Variant": v{"discriminator"}.getStr & "(" & operandValueText(v{"contents"}) & ")"
+  of "Reference": operandValueText(v{"dereferenced"})
+  else: $v
 
 proc parseOperandSnapshot*(j: JsonNode): OperandSnapshot =
   if j.isNil or j.kind != JObject:
     return OperandSnapshot()
   result.name = j{"name"}.getStr("")
-  let val = j{"value"}
-  if not val.isNil and val.kind != JNull:
-    if val.kind == JString:
-      result.value = val.getStr
-    else:
-      result.value = $val
-  let typeNode = j{"value"}{"typ"}{"langType"}
+  result.value = operandValueText(j{"value"})
+  # The record's type is `typ.lang_type` on the wire (`TypeRecord` is not
+  # renamed), `langType` in older payloads.
+  let typeNode = j{"value"}{"typ"}{"lang_type"}
+  let legacyType = j{"value"}{"typ"}{"langType"}
   if not typeNode.isNil and typeNode.kind == JString:
     result.typeName = typeNode.getStr
-  result.sourceStep = int64(j{"sourceStep"}.getInt(0))
+  elif not legacyType.isNil and legacyType.kind == JString:
+    result.typeName = legacyType.getStr
+  result.sourceStep = int64(j{"sourceStep"}.getBiggestInt(0))
 
 proc parseFrameTransition*(j: JsonNode): Option[FrameTransition] =
   if j.isNil or j.kind != JObject:
@@ -482,7 +574,7 @@ proc parseFrameTransition*(j: JsonNode): Option[FrameTransition] =
     kind: parseFrameTransitionKind(j{"kind"}.getStr("parameterPass")),
     fromFunction: j{"fromFunction"}.getStr(""),
     toFunction: j{"toFunction"}.getStr(""),
-    callKey: int64(j{"callKey"}.getInt(0)),
+    callKey: int64(j{"callKey"}.getBiggestInt(0)),
   ))
 
 proc parseCorrelationTransition*(j: JsonNode): Option[CorrelationTransition] =
@@ -494,7 +586,7 @@ proc parseCorrelationTransition*(j: JsonNode): Option[CorrelationTransition] =
   var t = CorrelationTransition()
   t.direction = j{"direction"}.getStr("")
   t.correlatedRecordingId = j{"correlatedRecordingId"}.getStr("")
-  t.correlatedStepId = int64(j{"correlatedStepId"}.getInt(0))
+  t.correlatedStepId = int64(j{"correlatedStepId"}.getBiggestInt(0))
   t.boundaryId = j{"boundaryId"}.getStr("")
   t.matchKeyValue = j{"matchKeyValue"}.getStr("")
   t.displayVariableValue = getOptStr(j{"displayVariableValue"})
@@ -519,7 +611,7 @@ proc parseOriginHop*(j: JsonNode): OriginHop =
   result.sourceVariable = getOptStr(j{"sourceVariable"})
   result.location = parseOriginLocation(j{"location"})
   result.sourceText = j{"sourceText"}.getStr("")
-  result.stepId = int64(j{"stepId"}.getInt(0))
+  result.stepId = int64(j{"stepId"}.getBiggestInt(0))
   let ft = j{"frameTransition"}
   if not ft.isNil and ft.kind == JObject:
     result.frameTransition = parseFrameTransition(ft)
@@ -544,7 +636,7 @@ proc parseTerminator*(j: JsonNode): Terminator =
 proc parseOriginMetrics*(j: JsonNode): OriginMetrics =
   if j.isNil or j.kind != JObject:
     return OriginMetrics()
-  result.stepsScanned = uint64(j{"stepsScanned"}.getInt(0))
+  result.stepsScanned = uint64(j{"stepsScanned"}.getBiggestInt(0))
   result.elapsedMs = uint64(j{"elapsedMs"}.getInt(0))
   result.classifierHits = uint32(j{"classifierHits"}.getInt(0))
 
@@ -552,7 +644,7 @@ proc parseOriginChain*(j: JsonNode): OriginChain =
   if j.isNil or j.kind != JObject:
     return OriginChain()
   result.queryVariable = j{"queryVariable"}.getStr("")
-  result.queryStepId = int64(j{"queryStepId"}.getInt(0))
+  result.queryStepId = int64(j{"queryStepId"}.getBiggestInt(0))
   let hops = j{"hops"}
   if not hops.isNil and hops.kind == JArray:
     for n in hops:
@@ -585,7 +677,7 @@ const
     ##
     ## It lives in this renderer-free module rather than in the terminal's
     ## `tui/app/origin_binding.nim`, where it was first written, because the
-    ## native hosts' shared `tui/host/session_driver.nim` waits for it too.
+    ## native hosts' shared `host/session_driver.nim` waits for it too.
     ## Importing it from `origin_binding` pulled that module's re-export of
     ## `views/styled_row`, and through it all of `isonim_tui` including the
     ## tree-sitter grammar archive, into every binary that links the session
@@ -598,6 +690,13 @@ const
 # fires a `ct/originChain` / `ct/originSummary` request emits the same
 # camelCase JSON the backend expects.
 # ---------------------------------------------------------------------------
+
+proc canContinue*(chain: OriginChain): bool =
+  ## A chain the engine cut off with a point to go on from (spec §5.3.1):
+  ## the request's time limit or its hop limit ended it, not its origin.
+  ## "Continue tracing" is offered for it.
+  chain.truncated and chain.continuationToken.isSome and
+    chain.continuationToken.get.len > 0
 
 proc originChainArgs*(expression: string;
                       stepId: int64 = -1;
@@ -775,10 +874,33 @@ proc ariaLabelForSummary*(summary: OriginSummary; prefs: OriginPreferences;
   ## self-contained (spec §13.0). Pure helper — kept here so the
   ## renderer-agnostic IsoNim views can call it without pulling
   ## ``ui/origin_badge`` (which imports ``std/dom`` on the JS target).
+  ##
+  ## It is also the badge's tooltip (D-31), which shows the full value: so
+  ## the expression is NOT abbreviated here, whatever
+  ## `originBadge.expressionStyle` the visible badge text uses, and the text
+  ## starts with what a click does (tooltip.md, "Writing the text").
   if summary.isPlaceholder:
-    return "Resolve origin summary"
-  let visible = badgeTextForSummary(summary, prefs, atSidePanel)
-  "Value origin: " & visible
+    return "Find where this value came from"
+  let expr = summary.terminatorExpr.strip()
+  if expr.len > 0:
+    result = "Show where this value came from: " & expr
+  else:
+    let kindDesc =
+      case summary.terminatorKind
+      of tkwComputational: "computation"
+      of tkwLiteral: "literal"
+      of tkwParameterAtRecordStart: "parameter at recording start"
+      of tkwReadFromExternal: "external input"
+      of tkwRecordingStart: "recording start"
+      of tkwUnknownSource, tkwUnknownVariable: "unknown source"
+      of tkwDepthLimit, tkwOutOfBudget: "trace depth limit"
+    result = "Show where this value came from (" & kindDesc & ")"
+  let wantFunction =
+    if atSidePanel: prefs.showContainingFunctionPanel
+    else: prefs.showContainingFunctionInline
+  if wantFunction and summary.terminatorFunction.isSome and
+     summary.terminatorFunction.get.len > 0:
+    result &= " @ " & summary.terminatorFunction.get
 
 proc badgeClassFor*(summary: OriginSummary;
                     iconOnly: bool = false): string =
@@ -795,6 +917,13 @@ proc badgeClassFor*(summary: OriginSummary;
     result &= BadgeIconOnlyClass
   result &= " "
   result &= iconClassForTerminator(summary.terminatorKind)
+
+proc shouldRenderInlineFlowOriginBadge*(summary: OriginSummary): bool =
+  ## Inline Omniscience-Flow variable chips (`.ct-omni-value`) only render an
+  ## icon-only origin badge once a concrete (non-placeholder) origin summary
+  ## is available. Rendering unresolved placeholder badges inside inline chips
+  ## draws empty dashed-border rectangles beside every inline value.
+  not summary.isPlaceholder
 
 proc tokenForSummary*(summary: OriginSummary): string =
   ## Return the placeholder token attached to a placeholder summary.

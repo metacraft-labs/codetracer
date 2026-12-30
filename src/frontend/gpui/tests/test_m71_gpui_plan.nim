@@ -30,6 +30,7 @@
 ## engine, the recordings and git are the product's.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import std/[json, os, osproc, streams, strtabs, strutils, tempfiles, unittest]
 import ./gpui_child_env
 
@@ -112,7 +113,7 @@ proc run(ops: string; subject: string; pre: seq[string] = @[];
   args.add subject
   let errFile = genTempPath("m71-gpui-plan-", ".err")
   let p = startProcess("/bin/sh",
-    args = @["-c", "exec timeout 120 \"$0\" \"$@\" 2>" & quoteShell(errFile),
+    args = @["-c", gpuiRunScript("2>" & quoteShell(errFile)),
              bin] & args,
     workingDir = workDir, env = env, options = {})
   let output = p.outputStream.readAll()
@@ -123,7 +124,7 @@ proc run(ops: string; subject: string; pre: seq[string] = @[];
   removeDir(state)
   result.plan = if result.rc == 0: parseJson(output) else: newJNull()
   if result.rc != 0:
-    checkpoint("codetracer-gpui exited " & $result.rc & " (" & ops & "): " &
+    checkpoint("codetracer-gpui " & gpuiExitText(result.rc) & " (" & ops & "): " &
                result.err)
 
 proc attr(n: JsonNode; name: string): string =
@@ -322,8 +323,7 @@ suite "M71 GPUI: the State pane's bar takes the §3 press and drag":
     ck dragged.rc == 0
     ck dragged.plan.stateTop == bottom
 
-suite "M71 GPUI plan: assertion count":
-  test "every assertion ran":
-    for d in scratchDirs: removeDir(d)
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+for d in scratchDirs: removeDir(d)
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

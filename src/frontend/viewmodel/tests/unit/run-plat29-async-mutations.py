@@ -265,6 +265,9 @@ W_NATIVE_WIRE = ("each stop is asked about once, in its file's language, over "
 R_SESSIONS = "two sessions' requests with the same seq, answered out of order"
 W_WEB_OVERTAKEN = ("an answer overtaken by a later one is still judged by its "
                    "own stop")
+# A move replaces a FOLLOWING loader's load, whose answer then ends before the
+# store sees it; the stop an answer names decides for a loader driven by hand.
+W_WEB_LEFT = "a hand-driven loader's answer for a stop left behind is dropped"
 W_WEB_SESSION = ("an answer is named by the session that sent it, not the one "
                  "on screen")
 W_MIRROR = ("one move mirrored twice is one version, so its own request "
@@ -273,7 +276,8 @@ W_MOVE = "a move — tick, line, file or HCR generation — drops it"
 
 NAMED_CASES = [
     W_STALE, W_REMAP, W_SHIFT, W_RELOAD, W_WRITE, W_VALUES,
-    W_INORDER, W_MIRROR, W_MOVE, W_WEB, W_WEB_OVERTAKEN, W_WEB_SESSION,
+    W_INORDER, W_MIRROR, W_MOVE, W_WEB, W_WEB_LEFT, W_WEB_OVERTAKEN,
+    W_WEB_SESSION,
     W_WEB_REPEAT, W_WEB_STATUS, W_NATIVE_WIRE, R_SESSIONS,
     V1_CLASS1, V2_INLINE_DROP, V2_TREE_MAP, V3, V4, V5_SIDES, V5_ORACLE,
     N_CLAMP, N_FORGOTTEN, N_LAWSET, N_ORACLE, N_RECON, N_DIR, N_NOTINT,
@@ -362,10 +366,16 @@ ARMS = [
             "being a property of the producer",
         law_id="LAW-V4",
     ),
+    # RE-AIMED at 8dc20127a1c ("typing into a line Vim's `O` just opened no
+    # longer ends the terminal UI"). That commit split `movedTo` into two
+    # branches: a POINT region now takes the start's mapping, and only a
+    # non-empty region maps its end with `sideBefore`. The two-sided mapping
+    # this arm breaks is that second branch, so the needle names it; the
+    # mutation is the same one — the end mapped with the start's side.
     Arm(
         "M5", RECONCILE,
-        "  let movedTo = delta.mapPos(r.evidenceTo, sideBefore)\n",
-        "  let movedTo = delta.mapPos(r.evidenceTo, sideAfter)\n",
+        "    else: delta.mapPos(r.evidenceTo, sideBefore)\n",
+        "    else: delta.mapPos(r.evidenceTo, sideAfter)\n",
         V5_SIDES,
         "BOTH ENDS OF THE REGION ARE MAPPED WITH THE SAME SIDE — §3.5's own "
         "wording for `LAW-V5`.\n\n"
@@ -396,11 +406,14 @@ ARMS = [
     # =======================================================================
     Arm(
         "M6", VERSION,
+        # Re-aimed 2026-12-10: the document's bytes are a shared `SharedText`
+        # now, so the clamp reads their length as `vd.docText.text.len`, as
+        # the rest of `document_version.nim` does. Same mutant.
         "  if since > vd.cur:\n"
         "    raise newException(VersionError,\n"
         '      "delta: " & $since & " is ahead of this document\'s " & $vd.cur &\n',
         "  if since > vd.cur:\n"
-        "    return identityChangeSet(vd.docText.len)\n"
+        "    return identityChangeSet(vd.docText.text.len)\n"
         "  if false:\n"
         "    raise newException(VersionError,\n"
         '      "delta: " & $since & " is ahead of this document\'s " & $vd.cur &\n',
@@ -775,7 +788,7 @@ ARMS = [
         "W2", STOPLOADER,
         "      answer.requestedAt = requestedAt\n",
         "      answer.requestedAt = store.stopStamp()\n",
-        W_WEB,
+        W_WEB_LEFT,
         "**THE ANSWER ARRIVES ANONYMOUS.** Every request is still recorded "
         "at its stop, but the body the subscribers receive no longer says "
         "which request it answers, so it is taken for an answer about the "
@@ -787,7 +800,7 @@ ARMS = [
         "W3", STORE,
         "  if not store.stops.admit(requestedAt):\n    return false\n",
         "  if false:\n    return false\n",
-        W_WEB,
+        W_WEB_LEFT,
         "**THE BRIDGE DROPS THE IDENTITY IT WAS HANDED.** The transport "
         "names the request and stamps the answer; the State pane's bridge "
         "reconciles against the present instead. The same stale apply as "
@@ -822,16 +835,20 @@ ARMS = [
     # THE RESIDUALS OF 2026-09-24, CLOSED — the main process's router, and
     # the one `ct/load-locals` per stop in the stopped-in file's language.
     # =======================================================================
+    # R1 RE-AIMED at f1788c93b4 ("a second window shows its session"), which
+    # added the owning `window` to each pending request. The mutation is
+    # unchanged: the table is keyed by the renderer's own `seq` and the frame
+    # goes out without a wire number of its own.
     Arm(
         "R1", MAIN_DAP,
         "    let wireSeq = nextWireSeq()\n"
         "    pendingRequests[wireSeq] = PendingDapRequest(\n"
-        "      sessionId: sessionId, seq: message[\"seq\"].to(int))\n"
+        "      sessionId: sessionId, seq: message[\"seq\"].to(int), window: window)\n"
         "    frame = jsAssign(newJsObject(), message)\n"
         "    frame[\"seq\"] = wireSeq\n",
         "    let wireSeq = message[\"seq\"].to(int)\n"
         "    pendingRequests[wireSeq] = PendingDapRequest(\n"
-        "      sessionId: sessionId, seq: message[\"seq\"].to(int))\n",
+        "      sessionId: sessionId, seq: message[\"seq\"].to(int), window: window)\n",
         R_SESSIONS,
         "**THE ROUTER KEYS ITS TABLE BY THE RENDERER'S `seq` ALONE** — the "
         "residual as it was. Every session numbers from zero, so the second "
@@ -839,10 +856,19 @@ ARMS = [
         "tagged with the wrong session and the other falls through to "
         "whichever session the Backend Manager is serving",
     ),
+    # R2 RE-AIMED at f1788c93b4 ("a second window shows its session"). Since
+    # then the desktop's answers no longer pass through `resolveSessionId`
+    # (the server's router): `deliverDesktop` takes the pending request and
+    # writes its `seq` back before handing the answer to the window and tab
+    # that asked. The old needle sat in the server-only branch, which the
+    # desktop routing suite does not reach, and SURVIVED there (graded
+    # 2026-11-15). The mutation is the same: the answer keeps the wire number.
     Arm(
         "R2", MAIN_DAP,
-        "      body[\"request_seq\"] = request.seq\n      return request.sessionId\n",
-        "      discard request.seq\n      return request.sessionId\n",
+        "        body[\"request_seq\"] = request.seq\n"
+        "        deliverToWindowTab(request.window, request.sessionId,\n",
+        "        discard request.seq\n"
+        "        deliverToWindowTab(request.window, request.sessionId,\n",
         R_SESSIONS,
         "**THE ANSWER KEEPS THE WIRE NUMBER.** Routed to the right session, "
         "but carrying the router's own `seq` rather than the one that session "
@@ -892,11 +918,15 @@ ARMS = [
     # host's own is the hook that names a file's language, installed in
     # `newHeadlessDebugSession`; answering `c` there is the old request.
     Arm(
+        # RE-AIMED 2026-12-01: the refused-recording session installs the same
+        # hook, so the needle names the live session's, by the comment above it.
         "L6", HEADLESS,
-        "    store.sourceLanguageOf = proc(file: string): string =\n"
-        "      langWireName(toLangFromFilename(file))\n",
-        "    store.sourceLanguageOf = proc(file: string): string =\n"
-        "      LoadLocalsDefaultLang\n",
+        "  # stopped in.\n  let store = sdkSession.session.store\n"
+        "  store.sourceLanguageOf = proc(file: string): string =\n"
+        "    langWireName(toLangFromFilename(file))\n",
+        "  # stopped in.\n  let store = sdkSession.session.store\n"
+        "  store.sourceLanguageOf = proc(file: string): string =\n"
+        "    LoadLocalsDefaultLang\n",
         W_NATIVE_WIRE,
         "**THE NATIVE HOST'S REQUEST SAYS `c`** about every file, as it did: "
         "its language hook answers the default whatever the file",
@@ -1216,6 +1246,7 @@ def check_control_hashes() -> bool:
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5] / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
 
 
 def main() -> int:
@@ -1224,6 +1255,9 @@ def main() -> int:
     refused = refuse_undeclared_arms(sys.argv[1:], globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     only = None
     for arg in sys.argv[1:]:
         if arg == "--needle-scan":
@@ -1269,6 +1303,7 @@ def main() -> int:
 
     problems = 0
     for arm in ARMS + DECLARED_SURVIVORS:
+        run_log_tag(arm)
         if only and arm.id not in only:
             continue
         original = read_source(arm.path)

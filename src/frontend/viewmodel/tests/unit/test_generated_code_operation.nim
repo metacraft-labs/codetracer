@@ -58,6 +58,7 @@
 ## why the count is read from it rather than from the focused anchor.
 
 import std/[strutils, unittest]
+import ../../../../common/assertion_tally
 
 import isonim/core/[signals, computation]
 
@@ -80,7 +81,7 @@ template counted(condition: untyped) =
   check condition
 
 const ExpectedAssertions = 263
-  ## Asserted by the last case. Update it deliberately, in the same commit as
+  ## Asserted after the last test (`whenEveryTestRan`). Update it deliberately, in the same commit as
   ## the checks that moved it — a count edited DOWN to match a short run is a
   ## failed assertion whose identity has been erased.
   ##
@@ -735,9 +736,7 @@ suite "GCL: availability follows the build proposal (GCL-D17)":
       counted c.reason.len > 0
 
 # ===========================================================================
-suite "GCL operation suite self-check":
-
-  test "generated_code_operation_assertion_count_is_measured":
-    # A suite that returned early — a moved fixture, a lane missing a module —
-    # would go red HERE rather than passing quietly with fewer checks.
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "generated_code_operation_assertion_count_is_measured":
+  # A suite that returned early — a moved fixture, a lane missing a module —
+  # would go red HERE rather than passing quietly with fewer checks.
+  check countedAssertions == ExpectedAssertions

@@ -22,6 +22,10 @@ import isonim/core/signals
 import ../store/[replay_data_store, types]
 import ./[filesystem_vm, layout_settings, menu_vm, omnibar_vm]
 import ./replay_open_setting
+from ./word_wrap_setting import ToggleWordWrapLabel, ToggleWordWrapOperation
+from ./editor_menu import ToggleRenderWhitespaceLabel,
+  ToggleRenderWhitespaceOperation
+import ./nim_tracing_vm
 import ../keymap/keymap_selection
 
 export layout_settings, replay_open_setting
@@ -169,6 +173,33 @@ proc findCommands*(): seq[OmnibarEntry] =
   result.add OmnibarEntry(kind: omCommand, label: FindCancelLabel,
                           target: OperationCommandPrefix & "find.cancel")
 
+proc wordWrapCommands*(): seq[OmnibarEntry] =
+  ## **View: Toggle Word Wrap** (`editor.toggle-word-wrap`): the active
+  ## file's soft wrap (`word_wrap_setting`), VS Code's title — the menu's
+  ## View > Word Wrap and `Alt+Z` under CUA reach the same operation.
+  result.add OmnibarEntry(kind: omCommand, label: ToggleWordWrapLabel,
+                          target: OperationCommandPrefix &
+                                  ToggleWordWrapOperation)
+
+proc renderWhitespaceCommands*(): seq[OmnibarEntry] =
+  ## **View: Toggle Render Whitespace** (`editor.toggle-render-whitespace`):
+  ## `editor.renderWhitespace` between `none` and `all` (`editor_menu`), VS
+  ## Code's title — the menu's View › Render Whitespace runs the same item.
+  result.add OmnibarEntry(kind: omCommand, label: ToggleRenderWhitespaceLabel,
+                          target: OperationCommandPrefix &
+                                  ToggleRenderWhitespaceOperation)
+
+proc nimTraceCommands*(): seq[OmnibarEntry] =
+  ## NIM'S COMPILE-TIME TRACING (`nim_tracing_vm`): **Nim: Trace Macro at
+  ## Cursor**, **… Static Block …**, **… Constant …** and **Nim: Trace
+  ## NimScript Evaluation** — the four `editor.trace-*` operations, run at
+  ## the editor's caret.
+  for a in NimTraceAction:
+    result.add OmnibarEntry(kind: omCommand,
+                            label: nimTracePaletteLabelOf(a),
+                            target: OperationCommandPrefix &
+                                    nimTraceOperationOf(a))
+
 proc parseOperationCommand*(target: string): tuple[ok: bool; operation: string] =
   ## `operation:<name>[(<arg>)]` -> the operation text; `ok` false otherwise.
   if not target.startsWith(OperationCommandPrefix):
@@ -208,6 +239,9 @@ proc omnibarIndexOf*(fs: FilesystemVM; store: ReplayDataStore;
   result.add tableCommands()
   result.add viewScrollCommands()
   result.add findCommands()
+  result.add wordWrapCommands()
+  result.add renderWhitespaceCommands()
+  result.add nimTraceCommands()
   result.add layoutSettingCommands(terminalSettings)
   result.add baseKeymapCommands()
   result.add replayOpenCommands()
@@ -216,7 +250,8 @@ proc replayOpenCommands*(): seq[OmnibarEntry] =
   ## Test-Results-Pane.md §9.3: **Tests: Open Recordings in a New Tab** and
   ## **… in the Current Tab**, the workspace's `replay-open-in` — the same two
   ## words the desktop's palette offers — then the palette pair **Tests: Run**
-  ## and **Tests: Run in Current Tab**.
+  ## and **Tests: Run in Current Tab**, and the project's **Project: Run** and
+  ## **Project: Run in Current Tab** (Edit-Mode-Toolbar.md §9.4).
   for policy in [topNewTab, topCurrentTab]:
     result.add OmnibarEntry(kind: OmnibarMode.omCommand,
                             label: replayOpenCommandLabel(policy),
@@ -229,6 +264,13 @@ proc replayOpenCommands*(): seq[OmnibarEntry] =
                             label: runTestCommandLabel(policy),
                             detail: runTestCommandDetail(policy),
                             target: runTestCommandTarget(policy))
+  # Edit-Mode-Toolbar.md §9.4: the project's Run, at the command's
+  # destination.
+  for policy in [topNewTab, topCurrentTab]:
+    result.add OmnibarEntry(kind: OmnibarMode.omCommand,
+                            label: runProgramCommandLabel(policy),
+                            detail: runProgramCommandDetail(policy),
+                            target: runProgramCommandTarget(policy))
 
 proc baseKeymapCommands*(): seq[OmnibarEntry] =
   ## PLAT-68: **Preferences: Select Base Keymap**, one entry per base, on every
@@ -261,3 +303,8 @@ proc layoutSettingCommands*(terminalSettings = true): seq[OmnibarEntry] =
                           label: ToggleOverflowMarkersLabel,
                           detail: ":set " & $lsOverflowMarkers & " on|off",
                           target: settingToggleTarget(lsOverflowMarkers))
+  if terminalSettings:
+    result.add OmnibarEntry(kind: OmnibarMode.omCommand,
+                            label: TogglePointerShapesLabel,
+                            detail: ":set " & $lsPointerShapes & " on|off",
+                            target: settingToggleTarget(lsPointerShapes))

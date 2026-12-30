@@ -35,7 +35,9 @@ type
       ## the web keeps in origin storage.
     ssWorkspace
       ## Follows the project. Travels with an export or a shared link, so it
-      ## must never hold anything user-identifying.
+      ## must never hold anything user-identifying. On a desktop host it is
+      ## kept under the user's configuration directory, never read from or
+      ## written to the working directory (SEC-895).
     ssSession
       ## Discarded when the session ends. The only scope guaranteed to exist
       ## on every platform, because it needs no durability.

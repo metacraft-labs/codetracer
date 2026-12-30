@@ -15,15 +15,23 @@ and the [branching policy](https://github.com/metacraft-labs/metacraft-dev-guide
    * `CHANGELOG.md`: the `## Unreleased` section becomes `## <version> - <date>`,
      with a fresh empty `## Unreleased` above it. Don't write release notes for
      unfinished or undocumented features.
-3. **Dry-run the release on that exact commit.** Until `release.yml` is on the
+3. **Dry-run the release on that exact commit.** First check that the four
+   repository variables `CT_LICENSING_ISSUER`, `CT_LICENSING_CLIENT_ID`,
+   `CT_LICENSING_AUDIENCE` and `CT_LICENSING_SERVER` are set (what plain
+   `ct login` signs in with; public identifiers). Set them together: a dry run
+   passes with all four or none, and a release is refused unless all four are
+   set. Until `release.yml` is on the
    default branch, push the commit to a dry-run branch:
 
        git push origin <sha>:refs/heads/release-dry-run/<version>
 
    (afterwards, `gh workflow run release.yml --ref dev` also works). Every leg
    must be green: the AppImage builds, the `.deb` and `.rpm` install the
-   AppImage's tree intact and a working `ct` in clean `debian:12` / `fedora:40`
-   containers, and every asset is signed. Only tag a commit whose dry run was
+   AppImage's tree intact, each of the three opens a recording in clean
+   containers (`debian:12`, `ubuntu:24.04`, `fedora:40`), through the shipped
+   `replay-server` and in the desktop window, and every asset is checked (signing and publishing jobs run
+   only for release events, so the assets are signed in the tagged release).
+   Only tag a commit whose dry run was
    green. (The macOS DMG is not part of the release yet; see the header of
    `release.yml`.)
 4. **Tag the commit and push the tag:**

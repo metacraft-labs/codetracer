@@ -9,6 +9,14 @@
 ##     whole-response (stdio, worker, mock) and the body-only (`DapApi`)
 ##     envelope;
 ##   * an answer that lands after the debugger moved is dropped (PLAT-29);
+##   * a refusal or a dropped answer to an older locals request, landing
+##     after a newer one with another key was sent, does not mark the locals
+##     idle or failed while the newer request is loading; an older answer
+##     asked at the stop still on screen is applied, and its rows mark the
+##     locals loaded, as before;
+##   * when a locals load whose key the loader holds at a stop is refused or
+##     fails, the rows loaded at another tick are cleared, and rows loaded at
+##     that stop kept;
 ##   * a failed load is retried at the same stop, a successful one is not;
 ##   * a `DebuggerSession` in `slmFollow` loads by itself, one in
 ##     `slmHostDriven` only when asked, and in both `StateVM`'s own
@@ -178,6 +186,21 @@ suite "HSF-D5: the stop loader loads the flow window":
     check windows[0].rrTicks == 40
     check windows[0].steps[0].beforeValues[0].expression == "x"
 
+  test "the flow pane is settled only once this stop's window is applied":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.store.moveTo(40, 3)
+    mock.expect("ct/load-flow", flowWindowAnswer(40, 3))
+    let loader = createStopLoader(session, {spFlow})
+    check not loader.paneSettled(spFlow)        # not issued for this stop
+    loader.loadStop()
+    check not loader.paneSettled(spFlow)        # issued, not answered
+    drainPlatformCallbacks()
+    check loader.paneSettled(spFlow)            # applied at this stop
+    session.store.moveTo(41, 4)
+    check not loader.paneSettled(spFlow)        # a new stop: not issued yet
+    check loader.paneSettled(spLocals)          # a closed pane never waits
+
   test "a new stop and a new view granularity ask again":
     let mock = newMockBackendService(autoRespond = true)
     let session = newLoaderSession(mock)
@@ -213,6 +236,277 @@ suite "HSF-D5: the stop loader loads the flow window":
   test "the flow window is a default pane":
     check spFlow in DefaultStopPanes
 
+proc flowEvent(update: JsonNode): JsonNode =
+  ## A `ct/updated-flow` event as the transports hand it to the handlers.
+  %*{"kind": UpdatedFlowCommandName, "data": update}
+
+proc flowAcknowledgement(): JsonNode =
+  ## The `ct/load-flow` reply: an acknowledgement, naming the event, sent
+  ## after the `ct/updated-flow` event that carries the flow
+  ## (CodeTracer-DAP-Extensions.md, `ct/load-flow`).
+  %*{"success": true, "body": {"event": UpdatedFlowCommandName}}
+
+proc answeringFlowOnTheEvent(mock: MockBackendService): BackendService =
+  ## The mock's transport, except that a `ct/load-flow` is answered the way
+  ## the engine answers it on a synchronous transport: the `ct/updated-flow`
+  ## event first, then the acknowledgement.
+  result = mock.toBackendService()
+  let inner = result.sendProc
+  result.sendProc = proc(command: string;
+                         args: JsonNode): BackendFuture[JsonNode] =
+    let viaMock = inner(command, args)
+    if command != "ct/load-flow":
+      return viaMock
+    let ticks = args{"location"}{"rrTicks"}.getInt(0)
+    let line = args{"location"}{"line"}.getInt(0)
+    mock.emitEvent(flowEvent(flowWindowAnswer(ticks, line)))
+    newCompletedFuture[JsonNode](flowAcknowledgement())
+
+suite "2026-11-04: the flow window is delivered once, on the event":
+  # codetracer-pm issue
+  # `2026-11-04-python-first-stop-load-flow-returns-14-mb-twice-and-stalls-the-vscode-extension-host`:
+  # the engine sent the flow on the event AND in the reply. It now sends it
+  # on the event only, and the reply is an acknowledgement — which, adopted
+  # as a window, flipped the pane to an error.
+
+  test "the acknowledgement first, then the event: the window is adopted":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.store.moveTo(40, 3)
+    mock.deferResponses = true                   # an asynchronous transport
+    let loader = createStopLoader(session, {spFlow})
+    loader.loadStop()
+    check mock.pendingDeferredCount == 1
+    mock.settleDeferred(flowAcknowledgement())
+    check session.flowVM.loadingState.val == lsLoading
+    check loader.status[spFlow].val == plsInFlight
+    mock.emitEvent(flowEvent(flowWindowAnswer(40, 3)))
+    check loader.status[spFlow].val == plsApplied
+    check session.flowVM.loadingState.val == lsIdle
+    let windows = session.flowVM.layoutWindows.val
+    check windows.len == 1
+    check windows[0].rrTicks == 40
+
+  test "the event first, then the acknowledgement: the window is kept":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = createSessionVM(mock.answeringFlowOnTheEvent())
+    session.store.claimLocalsLoading()
+    session.initializePanelViewModels()
+    session.store.moveTo(40, 3)
+    let loader = createStopLoader(session, {spFlow})
+    loader.loadStop()
+    drainPlatformCallbacks()
+    check loader.status[spFlow].val == plsApplied
+    check session.flowVM.loadingState.val == lsIdle
+    check session.flowVM.layoutWindows.val.len == 1
+
+  test "an error update on the event after the acknowledgement fails the pane":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.store.moveTo(40, 3)
+    mock.deferResponses = true
+    let loader = createStopLoader(session, {spFlow})
+    loader.loadStop()
+    mock.settleDeferred(flowAcknowledgement())
+    mock.emitEvent(flowEvent(%*{"viewUpdates": [], "error": true,
+                                "errorMessage": "no flow here",
+                                "finished": true}))
+    check loader.status[spFlow].val == plsFailed
+    check session.flowVM.loadingState.val == lsError
+
+  test "a flow that failed at a stop is asked again on a move to that stop":
+    # codetracer-pm issue
+    # `2026-11-26-pascal-sudoku-flow-of-main-makes-the-renderer-unresponsive-on-both-renderers`:
+    # the replay could not reach main's first step on a loaded host, and the
+    # flow failed. The scenario then clicked main in the call trace, a move to
+    # the stop the debugger was already at, which leaves `debugger` as it
+    # was: the failed flow was never asked for again, and its chips never
+    # appeared. A move reported at the same stop now retries what failed
+    # there (`ReplayDataStore.stopReported`), and nothing else.
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.store.moveTo(481, 97)
+    mock.clearReceivedCommands()
+    mock.deferResponses = true
+    let loader = createStopLoader(session, {spFlow})
+    loader.follow()
+    check mock.sent("ct/load-flow") == 1
+    mock.settleDeferred(flowAcknowledgement())
+    mock.emitEvent(flowEvent(%*{"viewUpdates": [], "error": true,
+                                "errorMessage": "the flow could not reach its first step",
+                                "finished": true}))
+    check loader.status[spFlow].val == plsFailed
+
+    session.store.moveTo(481, 97)              # the same stop, moved to again
+    check mock.sent("ct/load-flow") == 2
+    check loader.status[spFlow].val == plsInFlight
+    mock.settleDeferred(flowAcknowledgement())
+    mock.emitEvent(flowEvent(flowWindowAnswer(481, 97)))
+    check loader.status[spFlow].val == plsApplied
+    check session.flowVM.layoutWindows.val.len == 1
+
+    # A flow that loaded is not asked for again at the same stop.
+    session.store.moveTo(481, 97)
+    check mock.sent("ct/load-flow") == 2
+    check loader.status[spFlow].val == plsApplied
+
+  test "a flow that keeps failing at a stop is retried once there, not on every report":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.store.moveTo(481, 97)
+    mock.clearReceivedCommands()
+    mock.deferResponses = true
+    let loader = createStopLoader(session, {spFlow})
+    loader.follow()
+    let failure = %*{"viewUpdates": [], "error": true,
+                     "errorMessage": "the flow could not reach its first step",
+                     "finished": true}
+    mock.settleDeferred(flowAcknowledgement())
+    mock.emitEvent(flowEvent(failure))
+    session.store.moveTo(481, 97)              # retried once
+    check mock.sent("ct/load-flow") == 2
+    mock.settleDeferred(flowAcknowledgement())
+    mock.emitEvent(flowEvent(failure))
+    check loader.status[spFlow].val == plsFailed
+    for _ in 1 .. 5:                           # the same stop, reported again
+      session.store.moveTo(481, 97)
+    check mock.sent("ct/load-flow") == 2
+    # Somewhere else and back: an ordinary load of each stop.
+    session.store.moveTo(500, 99)
+    check mock.sent("ct/load-flow") == 3
+    session.store.moveTo(481, 97)
+    check mock.sent("ct/load-flow") == 4
+
+  test "a flow the transport timed out is not retried at the same stop":
+    # The desktop's DAP transport gives up on a reply after 30 s, but a flow
+    # walk on a loaded host takes minutes and is still running: a retry would
+    # supersede it and start the walk again. The window it delivers later, on
+    # the event, is adopted.
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.store.moveTo(481, 97)
+    mock.clearReceivedCommands()
+    mock.deferResponses = true
+    let loader = createStopLoader(session, {spFlow})
+    loader.follow()
+    mock.settleDeferred(%*{"timedOut": true})  # `dap_backend`'s timeout
+    check loader.status[spFlow].val == plsFailed
+    session.store.moveTo(481, 97)              # the same stop, moved to again
+    check mock.sent("ct/load-flow") == 1
+    mock.emitEvent(flowEvent(flowWindowAnswer(481, 97)))
+    check session.flowVM.layoutWindows.val.len == 1
+    # A new stop loads as ever.
+    session.store.moveTo(500, 99)
+    check mock.sent("ct/load-flow") == 2
+
+  test "the diff flow: the acknowledgement first, then the event":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.flowVM.diffSession.val = true
+    session.store.moveTo(1, 1)
+    mock.deferResponses = true
+    let loader = createStopLoader(session, {spDiffFlow})
+    loader.loadStop()
+    check mock.pendingDeferredCount == 1
+    mock.settleDeferred(flowAcknowledgement())
+    check session.flowVM.diffLoadingState.val == lsLoading
+    check loader.status[spDiffFlow].val == plsInFlight
+    let diff = flowWindowAnswer(1, 4)
+    diff["mode"] = %"diff"
+    mock.emitEvent(flowEvent(diff))
+    check loader.status[spDiffFlow].val == plsApplied
+    check session.flowVM.diffLoadingState.val == lsIdle
+    check session.flowVM.diffSteps.val.len == 1
+    check session.flowVM.layoutWindows.val.len == 0   # not the call window
+
+  test "the acknowledgement as a bare body (the VS Code host), then the event":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.store.moveTo(40, 3)
+    mock.deferResponses = true
+    let loader = createStopLoader(session, {spFlow})
+    loader.loadStop()
+    mock.settleDeferred(flowAcknowledgement()["body"])
+    check loader.status[spFlow].val == plsInFlight
+    mock.emitEvent(flowEvent(flowWindowAnswer(40, 3)))
+    check loader.status[spFlow].val == plsApplied
+    check session.flowVM.loadingState.val == lsIdle
+
+  test "a refusal on the body-only transport fails the pane":
+    # The desktop's `DapApi` resolves a refused or timed-out request with an
+    # empty body (`dap.asyncSendCtRequest`), so an empty body is not the
+    # acknowledgement: no event will follow it.
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.store.moveTo(40, 3)
+    mock.deferResponses = true
+    let loader = createStopLoader(session, {spFlow})
+    loader.loadStop()
+    mock.settleDeferred(newJObject())
+    check loader.status[spFlow].val == plsFailed
+    check session.flowVM.loadingState.val == lsError
+
+  test "a refusal of the diff flow on the body-only transport fails the pane":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.flowVM.diffSession.val = true
+    session.store.moveTo(1, 1)
+    mock.deferResponses = true
+    let loader = createStopLoader(session, {spDiffFlow})
+    loader.loadStop()
+    mock.settleDeferred(newJObject())
+    check loader.status[spDiffFlow].val == plsFailed
+    check session.flowVM.diffLoadingState.val == lsError
+
+suite "a flow request a newer one superseded":
+  # The engine answers a `ct/load-flow` that a newer one of the same mode
+  # overtook before it started with a refusal, and computes only the newer
+  # one (`success: false`, a `message` that starts with `superseded`). The
+  # panel shows the newer request's state, so that refusal
+  # must not flip it to an error while the flow of the stop on screen loads.
+
+  test "the older request's refusal leaves the panel loading the newer one":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.store.moveTo(40, 3)
+    mock.deferResponses = true
+    var outcomes: seq[bool] = @[]
+    session.flowVM.requestWindow(proc(applied: bool) = outcomes.add applied)
+    session.flowVM.requestWindow(proc(applied: bool) = outcomes.add applied)
+    check mock.pendingDeferredCount == 2
+    mock.settleDeferred(%*{"success": false, "message":
+      "superseded: a newer ct/load-flow (request 2) for the same flow mode " &
+      "arrived before this one started"})
+    check outcomes == @[false]
+    check session.flowVM.loadingState.val == lsLoading
+    mock.settleDeferred(flowAcknowledgement())
+    mock.emitEvent(flowEvent(flowWindowAnswer(40, 3)))
+    check outcomes == @[false, true]
+    check session.flowVM.loadingState.val == lsIdle
+    check session.flowVM.layoutWindows.val.len == 1
+
+  test "the newest request's own refusal still fails the panel":
+    # The control: the same refusal of the request the panel is waiting for.
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.store.moveTo(40, 3)
+    mock.deferResponses = true
+    session.flowVM.requestWindow()
+    mock.settleDeferred(%*{"success": false, "message": "no flow here"})
+    check session.flowVM.loadingState.val == lsError
+
+  test "the same for the diff flow":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.flowVM.diffSession.val = true
+    mock.deferResponses = true
+    session.flowVM.requestDiffFlow()
+    session.flowVM.requestDiffFlow()
+    mock.settleDeferred(newJObject())          # the older one, refused
+    check session.flowVM.diffLoadingState.val == lsLoading
+    mock.settleDeferred(newJObject())          # the newer one, refused
+    check session.flowVM.diffLoadingState.val == lsError
+
 suite "HSF-S1: an answer is applied to the stop it was asked at":
 
   test "an answer that lands after the debugger moved is dropped":
@@ -231,6 +525,288 @@ suite "HSF-S1: an answer is applied to the stop it was asked at":
     drainPlatformCallbacks()
     check loader.status[spLocals].val == plsDropped
     check session.store.locals.locals.val.len == 0
+
+suite "a locals request a newer one superseded":
+  # A newer request replaces the pane's load, and the answer, refusal or
+  # failure of the request it replaced is not applied at all: it must not
+  # mark the locals idle or failed while the newer one loads, nor write rows
+  # the newer request's question (a new stop, or a new watch list at the
+  # same stop) has made stale.
+
+  proc twoRequests(mock: MockBackendService; session: SessionViewModel;
+                   loader: StopLoader; moveFirst: bool) =
+    ## Send one locals request at the current stop, then a newer one: at a
+    ## new stop (`moveFirst`) or at the same stop with a new watch list.
+    ## Only the two locals requests are deferred; the other panels' effects
+    ## answer the move at once.
+    mock.deferResponses = true
+    loader.loadStop()
+    mock.deferResponses = false
+    if moveFirst:
+      session.store.moveTo(21, 2)
+    else:
+      session.stateVM.watchExpressions.val = @["n"]
+    mock.deferResponses = true
+    loader.loadStop()
+    doAssert mock.pendingDeferredCount == 2
+
+  test "an older answer about a stop since left leaves the newer request loading":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.store.moveTo(20, 1)
+    let loader = createStopLoader(session, {spLocals})
+    twoRequests(mock, session, loader, moveFirst = true)
+    check session.store.locals.loadingState.val == lsLoading
+    mock.settleDeferred(localsAnswer("stale"))
+    check session.store.locals.loadingState.val == lsLoading
+    check session.store.locals.locals.val.len == 0
+    check loader.status[spLocals].val == plsInFlight
+    mock.settleDeferred(localsAnswer("fresh"))
+    check session.store.locals.loadingState.val == lsIdle
+    check session.store.locals.loadedForRRTicks.val == 21
+    check loader.status[spLocals].val == plsApplied
+
+  test "an older answer at the same stop is not applied: the newer request replaced it":
+    # The older request asked without the watch expression the newer one
+    # names, so its rows would show the stop without it.
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.store.moveTo(20, 1)
+    let loader = createStopLoader(session, {spLocals})
+    twoRequests(mock, session, loader, moveFirst = false)
+    mock.settleDeferred(localsAnswer("older"))
+    check session.store.locals.loadingState.val == lsLoading
+    check session.store.locals.locals.val.len == 0
+    check loader.status[spLocals].val == plsInFlight
+    mock.settleDeferred(localsAnswer("x", "y"))
+    check session.store.locals.loadingState.val == lsIdle
+    check session.store.locals.locals.val.len == 2
+    check session.store.locals.loadedForRRTicks.val == 20
+    check loader.status[spLocals].val == plsApplied
+
+  test "an older refusal leaves the newer request loading; the newest one's fails it":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.store.moveTo(20, 1)
+    let loader = createStopLoader(session, {spLocals})
+    twoRequests(mock, session, loader, moveFirst = true)
+    mock.settleDeferred(%*{"success": false, "message": "busy"})
+    check session.store.locals.loadingState.val == lsLoading
+    check loader.status[spLocals].val == plsInFlight
+    mock.settleDeferred(%*{"success": false, "message": "busy"})
+    check session.store.locals.loadingState.val == lsError
+    check loader.status[spLocals].val == plsFailed
+
+  test "an older refusal keeps the rows on screen; the newest one's clears them":
+    # The rows on screen belong to no stop the loader has loaded, so the
+    # newest request's refusal clears them (the next suite). An older
+    # refusal is no answer about the stop on screen and leaves them.
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.store.moveTo(20, 1)
+    session.store.updateLocals(@[Variable(name: "kept", value: "1")])
+    let loader = createStopLoader(session, {spLocals})
+    twoRequests(mock, session, loader, moveFirst = true)
+    mock.settleDeferred(%*{"success": false, "message": "busy"})
+    check session.store.locals.locals.val.len == 1
+    check session.store.locals.loadingState.val == lsLoading
+    mock.settleDeferred(%*{"success": false, "message": "busy"})
+    check session.store.locals.locals.val.len == 0
+    check session.store.locals.loadingState.val == lsError
+
+proc failingLocalsSession(mock: MockBackendService;
+                          failLocals: ref bool): SessionViewModel =
+  ## `newLoaderSession`, over a transport whose `ct/load-locals` fails (the
+  ## future itself, not a refusal in the answer) while `failLocals[]` is set.
+  let svc = mock.toBackendService()
+  let mockSend = svc.sendProc
+  svc.sendProc = proc(command: string; args: JsonNode): BackendFuture[JsonNode] =
+    if failLocals[] and command == "ct/load-locals":
+      mock.receivedCommands.add((command, args))
+      return newFailedFuture[JsonNode]("backend down")
+    mockSend(command, args)
+  result = createSessionVM(svc)
+  result.store.claimLocalsLoading()
+  result.initializePanelViewModels()
+
+suite "a locals load that fails at a stop not yet loaded":
+  # When a request whose key the loader still holds at a stop is refused or
+  # fails, and the rows on screen were loaded at another tick, it clears them,
+  # so the pane does not show the last stop's values as this stop's. This is the
+  # stop loader's rule, not the store's: the answer rule the loader adopts
+  # through (`adoptLocalsAnswer`) and the store's own `requestLocals` both leave
+  # the rows as they are on a refusal (test_locals_store_decode).
+
+  test "a refused answer at a new stop clears the last stop's rows":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.store.moveTo(30, 1)
+    let loader = createStopLoader(session, {spLocals})
+    mock.expect("ct/load-locals", localsAnswer("x", "y"))
+    loader.loadStop()
+    drainPlatformCallbacks()
+    check session.store.locals.locals.val.len == 2
+    check session.store.locals.loadedForRRTicks.val == 30
+    session.store.moveTo(31, 2)
+    mock.expect("ct/load-locals", %*{"success": false, "message": "busy"})
+    loader.loadStop()
+    drainPlatformCallbacks()
+    check session.store.locals.locals.val.len == 0
+    check session.store.locals.loadingState.val == lsError
+    check loader.status[spLocals].val == plsFailed
+
+  test "a failed request at a new stop clears the last stop's rows":
+    let mock = newMockBackendService(autoRespond = true)
+    let failLocals = new bool
+    let session = failingLocalsSession(mock, failLocals)
+    session.store.moveTo(32, 1)
+    let loader = createStopLoader(session, {spLocals})
+    mock.expect("ct/load-locals", localsAnswer("x", "y"))
+    loader.loadStop()
+    drainPlatformCallbacks()
+    check session.store.locals.locals.val.len == 2
+    failLocals[] = true
+    session.store.moveTo(33, 2)
+    loader.loadStop()
+    drainPlatformCallbacks()
+    check session.store.locals.locals.val.len == 0
+    check session.store.locals.loadingState.val == lsError
+    check loader.status[spLocals].val == plsFailed
+
+  test "a refused reload at the stop already loaded keeps its rows":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.store.moveTo(34, 1)
+    let loader = createStopLoader(session, {spLocals})
+    mock.expect("ct/load-locals", localsAnswer("x", "y"))
+    loader.loadStop()
+    drainPlatformCallbacks()
+    mock.expect("ct/load-locals", %*{"success": false, "message": "busy"})
+    loader.reload(spLocals)
+    drainPlatformCallbacks()
+    check mock.sent("ct/load-locals") == 2
+    check session.store.locals.locals.val.len == 2
+    check session.store.locals.loadingState.val == lsError
+    check loader.status[spLocals].val == plsFailed
+
+proc stackAnswer(names: varargs[string]): JsonNode =
+  ## A whole `stackTrace` response naming one frame per name.
+  var frames = newJArray()
+  for n in names:
+    frames.add %*{"name": n}
+  %*{"success": true, "body": {"stackFrames": frames}}
+
+proc returnVisit(mock: MockBackendService; session: SessionViewModel;
+                 loader: StopLoader) =
+  ## Stop A (tick 20), then B (tick 21), then A again, each loaded before any
+  ## answer arrives: three loads of every open pane left unanswered, in that
+  ## order (0 = A's first visit, 1 = B, 2 = the return to A). The two visits
+  ## to A ask the same question; only the loader's own sends are held, the
+  ## other panels' effects answer each move at once.
+  mock.deferResponses = true
+  loader.loadStop()
+  mock.deferResponses = false
+  session.store.moveTo(21, 2)
+  mock.deferResponses = true
+  loader.loadStop()
+  mock.deferResponses = false
+  session.store.moveTo(20, 1)
+  mock.deferResponses = true
+  loader.loadStop()
+  doAssert mock.pendingDeferredCount == 3
+
+suite "a return to a stop before the first visit's answer lands":
+  # The first visit and the return ask the same question, but only the
+  # return's load is the pane's current one: the first visit's answer
+  # arrives for a load that was replaced (by B's) and must neither end the
+  # return's load nor replace what the return's own answer put on screen.
+
+  test "locals: the first visit's late answer leaves the return's load loading":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.store.moveTo(20, 1)
+    let loader = createStopLoader(session, {spLocals})
+    returnVisit(mock, session, loader)
+    mock.settleDeferredAt(0, localsAnswer("first-visit"))
+    check session.store.locals.loadingState.val == lsLoading
+    check loader.status[spLocals].val == plsInFlight
+    check not loader.paneSettled(spLocals)
+    mock.settleDeferredAt(1, localsAnswer("return"))     # the return's answer
+    check session.store.locals.loadingState.val == lsIdle
+    check loader.status[spLocals].val == plsApplied
+    check session.store.locals.locals.val.len == 1
+    check loader.paneSettled(spLocals)
+
+  test "locals: the first visit's late answer leaves the return's rows applied":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.store.moveTo(20, 1)
+    let loader = createStopLoader(session, {spLocals})
+    returnVisit(mock, session, loader)
+    mock.settleDeferredAt(2, localsAnswer("return"))
+    check loader.status[spLocals].val == plsApplied
+    mock.settleDeferredAt(0, localsAnswer("first", "visit"))
+    check loader.status[spLocals].val == plsApplied
+    check session.store.locals.locals.val.len == 1
+    check session.store.locals.loadingState.val == lsIdle
+
+  test "locals: the first visit's late refusal leaves the return's load and the rows":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.store.moveTo(20, 1)
+    session.store.updateLocals(@[Variable(name: "kept", value: "1")])
+    let loader = createStopLoader(session, {spLocals})
+    returnVisit(mock, session, loader)
+    mock.settleDeferredAt(0, %*{"success": false, "message": "busy"})
+    check session.store.locals.loadingState.val == lsLoading
+    check loader.status[spLocals].val == plsInFlight
+    check session.store.locals.locals.val.len == 1
+    # Not forgotten as failed: the next load at this stop sends nothing.
+    loader.loadStop()
+    check mock.sent("ct/load-locals") == 3
+
+  test "locals: the first visit's failed request leaves the return's load loading":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.store.moveTo(20, 1)
+    let loader = createStopLoader(session, {spLocals})
+    returnVisit(mock, session, loader)
+    mock.failDeferredAt(0, "connection lost")
+    check session.store.locals.loadingState.val == lsLoading
+    check loader.status[spLocals].val == plsInFlight
+    loader.loadStop()
+    check mock.sent("ct/load-locals") == 3
+
+  test "flow: the first visit's refusal leaves the return's window in flight":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.store.moveTo(20, 1)
+    let loader = createStopLoader(session, {spFlow})
+    returnVisit(mock, session, loader)
+    mock.settleDeferredAt(0, %*{"success": false, "message":
+      "superseded: a newer ct/load-flow for the same flow mode arrived " &
+      "before this one started"})
+    check loader.status[spFlow].val == plsInFlight
+    check not loader.paneSettled(spFlow)
+    # Not forgotten as failed: the next load at this stop sends nothing.
+    loader.loadStop()
+    check mock.sent("ct/load-flow") == 3
+
+  test "call stack: an answer about a stop since left is not shown at the return":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.store.moveTo(20, 1)
+    let loader = createStopLoader(session, {spCallStackFallback})
+    returnVisit(mock, session, loader)
+    mock.settleDeferredAt(1, stackAnswer("atB"))          # B's answer
+    check session.calltraceVM.fallbackStack.val.len == 0
+    check loader.status[spCallStackFallback].val == plsInFlight
+    mock.settleDeferredAt(0, stackAnswer("first"))        # A's first visit
+    check session.calltraceVM.fallbackStack.val.len == 0
+    check loader.status[spCallStackFallback].val == plsInFlight
+    mock.settleDeferredAt(0, stackAnswer("evaluate", "main"))  # the return
+    check session.calltraceVM.fallbackStack.val == @["evaluate", "main"]
+    check loader.status[spCallStackFallback].val == plsApplied
 
 proc watchRows(store: ReplayDataStore): seq[string] =
   ## The watch answers the Variables pane lists after the variables

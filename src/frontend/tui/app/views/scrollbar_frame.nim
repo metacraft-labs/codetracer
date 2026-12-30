@@ -17,7 +17,8 @@
 ##     the user saw rather than recomputed per pane.
 
 import codetracer_embed
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 type
   BarPointer* = object

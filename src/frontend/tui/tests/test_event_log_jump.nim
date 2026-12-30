@@ -70,6 +70,7 @@
 ## ## Templates, not procs, for anything that calls `check`
 
 import std/[json, options, os, strutils, unicode, unittest]
+import ../../../common/assertion_tally
 
 import isonim/core/[signals, computation]
 import isonim/viewmodel
@@ -840,7 +841,7 @@ suite "CTUI-8: selecting a recorded event moves every pane to its tick":
       ck h.session.getCurrentLine() == targetLine
       ck h.session.getCurrentFile() == programPath
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CTUI-8 EVENT JUMP: examined ", examinedFixtures, " fixture case(s), ",
          verifiedFixtures, " verified, ", skippedFixtures, " skipped"
     ck examinedFixtures == 4

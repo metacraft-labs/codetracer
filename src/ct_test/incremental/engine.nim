@@ -1,11 +1,9 @@
-## Deep-hash invalidation engine — the M1 deliverable of the
-## Trace-Based-Incremental-Testing prototype campaign.
+## Deep-hash invalidation engine.
 ##
 ## Given a test's executed functions (discovered from a CodeTracer trace by
 ## the backend the trace requires — see `backends`) and the *current* source tree, this module decides whether
 ## the test can be skipped ("skipped (unchanged)") or must be re-run. The
-## algorithm follows `codetracer-specs/Planned-Features/`
-## `Nim-Parallel-Test-Framework.md`:
+## algorithm:
 ##
 ## * §16.7.1 — *shallow hash*: a per-function hash of the function's body text.
 ## * §16.7.3 — *deep hash*: hash of the sorted-by-name concatenation of the

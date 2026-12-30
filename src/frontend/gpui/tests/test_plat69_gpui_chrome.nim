@@ -24,9 +24,11 @@
 ## real recording. A missing prerequisite fails by name.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import ../../tui/tests/fixtures/fixture_provider
 import std/[json, os, osproc, streams, strtabs, strutils, tempfiles, unittest]
 import ./gpui_child_env
+import ../../../common/content_file_cache # the icons' stored names
 
 import codetracer_embed
 import gpui/chrome
@@ -78,7 +80,7 @@ proc run(args: seq[string]; geometry = ""; state = ""): tuple[rc: int;
   if geometry.len > 0: env["CODETRACER_GPUI_GEOMETRY_OUT"] = geometry
   let errFile = genTempPath("plat69-gpui-", ".err")
   let p = startProcess("/bin/sh",
-    args = @["-c", "exec \"$0\" \"$@\" 2>" & quoteShell(errFile), bin] & args,
+    args = @["-c", gpuiRunScript("2>" & quoteShell(errFile)), bin] & args,
     env = env, options = {})
   result.output = p.outputStream.readAll()
   result.rc = p.waitForExit()
@@ -96,7 +98,7 @@ proc windowPlan(chrome: string; ops = ""; width = W; height = H;
   args.add calc
   let r = run(args, geometry, state)
   if r.rc != 0:
-    checkpoint("codetracer-gpui exited " & $r.rc & ": " & r.err)
+    checkpoint("codetracer-gpui " & gpuiExitText(r.rc) & ": " & r.err)
     raise newException(IOError, "the window plan run failed (" & chrome &
                        " " & ops & ")")
   result = parseJson(r.output)
@@ -235,7 +237,9 @@ suite "PLAT-69: the top bar's layout with window buttons":
     ck o.x != right.segOf(gtOmnibar).rect.x
     ck o.x != left.segOf(gtOmnibar).rect.x
     ck left.segOf(gtOmnibar).rect.x != both.segOf(gtOmnibar).rect.x
-    # At 1440 the controls would overlap a centred slot: it clears them.
+    # At 1440 the controls would overlap a centred slot: it clears them, past
+    # the control row's trailing gap (the desktop's 0.5em after Stop,
+    # `ControlRowTrailPx`; measured 2026-11-29).
     for lay in [gpuiTopBarLayout(nil, nil, tabs, W),
                 gpuiTopBarLayout(nil, nil, tabs, W,
                                  windowButtons = (@[gwbClose], @[gwbMinimize]))]:
@@ -245,7 +249,7 @@ suite "PLAT-69: the top bar's layout with window buttons":
           controlsEnd = max(controlsEnd, s.rect.x + s.rect.w)
       ck controlsEnd > 0
       ck lay.segOf(gtOmnibar).rect.x - OmnibarFieldInsetPx ==
-         controlsEnd + MenuPartGapPx
+         controlsEnd + ControlRowTrailPx + MenuPartGapPx
 
   test "a narrow window keeps its window buttons":
     let lay = gpuiTopBarLayout(nil, nil, tabs, 360, canAddTab = true,
@@ -330,8 +334,8 @@ suite "PLAT-69: the window plan, where the top bar is the title bar":
       var img = false
       for c in b{"children"}.getElems:
         if c{"tag"}.getStr == "img":
-          img = c.attr("src").endsWith("window-" &
-                                       b.attr("data-ct-window-button") & ".svg")
+          img = c.attr("src").extractFilename.nameOfContentFile ==
+            "window-" & b.attr("data-ct-window-button") & ".svg"
       ck img
     ck names == @["minimize", "maximize", "close"]
     # Reported in the geometry, as every segment is, where they are drawn.
@@ -378,7 +382,7 @@ suite "PLAT-69: the window plan, where the top bar is the title bar":
     var src = ""
     for c in maxi[0]{"children"}.getElems:
       if c{"tag"}.getStr == "img": src = c.attr("src")
-    ck src.endsWith("window-restore.svg")
+    ck src.extractFilename.nameOfContentFile == "window-restore.svg"
 
   test "a frame that changes while the window is open is drawn again":
     # Restored -> maximized -> restored, and the layout moved to the left:
@@ -465,6 +469,6 @@ suite "PLAT-69: the command line":
       ck r.rc != 0
       ck r.err.len > 0
 
-  test "the assertion count":
+  whenEveryTestRan "the assertion count":
     echo "CHECKS: ", CHECKS
     check CHECKS == ExpectedAssertions

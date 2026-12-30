@@ -32,7 +32,9 @@
 const
   FirstIteration = 0
 
-proc activeIterationForTicks*(rrTicksForIterations: openArray[int], locationTicks: int): int =
+proc activeIterationForTicks*[T: SomeInteger](rrTicksForIterations: openArray[T], locationTicks: SomeInteger): int =
+  ## (Any integer tick type: the ViewModel's `json_ints.Tick` is `int64` where
+  ## an `int` is narrower than a tick.)
   ## Index of the loop iteration that **contains** `locationTicks`.
   ##
   ## Iteration `i` spans `[rrTicksForIterations[i], rrTicksForIterations[i+1])`,
@@ -54,6 +56,7 @@ proc activeIterationForTicks*(rrTicksForIterations: openArray[int], locationTick
     # IndexDefect here aborted the rest of `onCompleteMove`.
     return FirstIteration
 
+  let locationTicks = T(locationTicks)
   if locationTicks <= rrTicksForIterations[0]:
     return FirstIteration
 

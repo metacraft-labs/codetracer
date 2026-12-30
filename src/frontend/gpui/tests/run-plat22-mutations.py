@@ -96,6 +96,7 @@ SURFACE = "src/frontend/view_vocabulary/editor_surface.nim"
 LEAVES = "src/frontend/gpui/app/leaves.nim"
 HAPP = "src/frontend/headless_app/headless_app.nim"
 UISEL = "src/ct/ui_selection.nim"
+SB = "src/frontend/tui/app/source_binding.nim"
 
 # --- the suites the arms are graded against ---------------------------------
 # §16c: these are NOT mutation subjects and they are in TOUCHED anyway, because
@@ -104,8 +105,10 @@ UISEL = "src/ct/ui_selection.nim"
 # subjects only.
 SUITE_EDIT = "src/frontend/gpui/tests/test_gpui_editing_surface.nim"
 SUITE_UISEL = "src/ct/ui_selection_test.nim"
+SUITE_MARK = "src/frontend/tui/tests/test_editor_mark_agreement.nim"
 
-TOUCHED = [ROWS, SURFACE, LEAVES, HAPP, UISEL, SUITE_EDIT, SUITE_UISEL]
+TOUCHED = [ROWS, SURFACE, LEAVES, HAPP, UISEL, SB, SUITE_EDIT, SUITE_UISEL,
+           SUITE_MARK]
 
 CONTROL_HASHES = HARNESS_DIR / "plat22-mutation-control.sha256"
 BECAUSE_FILE = HARNESS_DIR / "plat22-mutation-because.json"
@@ -117,10 +120,12 @@ def _tui_link_flags() -> list[str]:
     """The `--passL:` flags the lane gives a suite that links isonim-tui.
 
     Read from the file `scripts/build-tui-grammars.sh` writes and
-    `ci/lib/test-lane-files.sh` reads, never copied — §14. No suite of THIS
-    harness links isonim-tui today, and the function is here anyway so that the
-    day one does, the flags arrive from the same place rather than from a
-    literal somebody pastes. PLAT-20's harness learned that the expensive way.
+    `ci/lib/test-lane-files.sh` reads, never copied — §14. One suite of this
+    harness links isonim-tui (`test_editor_mark_agreement.nim`, the `tui`
+    lane's), and it also needs the lane's grammar archive define, which
+    `SUITE_CMD` adds beside these: without it the link names isonim-tui's own
+    archive, which nothing here builds. PLAT-20's harness learned the
+    flags-from-one-place lesson the expensive way.
     """
     path = REPO / "build" / "grammars" / "tui-link-flags.txt"
     if not path.exists():
@@ -134,6 +139,12 @@ SUITE_CMD = {
     # `test_gpui_shell_split.nim` asserts from inside.
     SUITE_EDIT: ["--path:src/frontend/viewmodel"],
     SUITE_UISEL: ["--mm:refc"],
+    # The `tui` lane's suite that renders the same points through both
+    # front-ends: isonim-tui's painter AND the GPUI shim.
+    SUITE_MARK: ["--path:src/frontend/viewmodel",
+                 "-d:isonimTuiGrammarArchive=" +
+                 str(REPO / "build" / "grammars" /
+                     "libcodetracer_tui_grammars.a")] + _tui_link_flags(),
 }
 
 
@@ -167,6 +178,8 @@ CTL = {
            "proc activatePane*(slot: HeadlessSessionSlot; kind: PaneKind): bool =  ## ctl"),
     UISEL: ("func gapMessage(command: string; frontEnd: UiFrontEnd; gap: string): string =",
             "func gapMessage(command: string; frontEnd: UiFrontEnd; gap: string): string =  ## ctl"),
+    SB: ("proc columnMarksForFile*(points: openArray[SourcePoint];",
+         "proc columnMarksForFile*(points: openArray[SourcePoint];  ## ctl"),
 }
 
 
@@ -175,7 +188,7 @@ ARMS = [
     # PER-LINE STATUS
     # ------------------------------------------------------------------
     Arm("E1", ROWS,
-        "      if p.enabled:\n        return emBreakpoint",
+        "      if p.enabled:\n        sawArmed = true",
         "      if p.enabled:\n        sawTracepoint = true",
         SUITE_EDIT,
         "PER-LINE STATUS comes from the points, and a breakpoint beats a tracepoint",
@@ -187,6 +200,41 @@ ARMS = [
         "writing both divs and letting CSS decide — and a third front-end was "
         "about to pick a third. The precedence is a ranking here so a medium "
         "cannot get it wrong by drawing in a different order."),
+
+    Arm("E15", ROWS,
+        "    elif sawTracepoint: emTracepoint\n    elif sawDisabled: emBreakpointDisabled",
+        "    elif sawDisabled: emBreakpointDisabled\n    elif sawTracepoint: emTracepoint",
+        SUITE_MARK,
+        "the GPUI window draws the ranking's mark on every line",
+        CTL[ROWS][0], CTL[ROWS][1],
+        "THE CASE THE TWO FRONT-ENDS DISAGREED ON, decided the other way: a "
+        "disabled breakpoint outranks a tracepoint. Both front-ends read this "
+        "function now, so they still AGREE with each other under the arm — "
+        "the agreement case stays green — and only the table written in the "
+        "suite, independent of `markFor`, can see the ranking move (§22)."),
+
+    Arm("E16", SB,
+        "  of emTracepoint: gmTracepoint",
+        "  of emTracepoint: gmBreakpointDisabled",
+        SUITE_MARK,
+        "the terminal draws the ranking's mark on every line",
+        CTL[SB][0], CTL[SB][1],
+        "THE TERMINAL'S GLYPH FOR THE SHARED MARK IS WRONG: a tracepoint is "
+        "painted `○`. The GPUI window is untouched, so this is the arm that "
+        "proves the terminal half is read off the PAINTED pane rather than off "
+        "the shared function."),
+
+    Arm("E17", SB,
+        "    if p.path == path and p.line > 0 and p.line notin lines:",
+        "    if p.path == path and p.line > 0:",
+        SUITE_MARK,
+        "the two front-ends agree on every line, including the one they disagreed on",
+        CTL[SB][0], CTL[SB][1],
+        "A LINE CARRYING THREE POINTS IS EMITTED THREE TIMES. Every mark is "
+        "the same mark, so the pane's last-wins read draws the right glyph "
+        "and both drawing cases stay green; only the one-mark-per-line "
+        "assertion sees the binding go back to emitting one entry per point, "
+        "which is the shape the old order rule needed."),
 
     Arm("E11", SURFACE,
         "  if points.len == 0:\n    result.support[ecLineStatus] = esDegraded\n\n  let values = inlineValuesOf(state, budget)",
@@ -500,10 +548,10 @@ def resolve_replay_server() -> Path | None:
     restated here only because Python cannot import Nim. Keep the two in step:
     `$REPLAY_SERVER_BIN` (when it names a file), `$CT_BUILD_OUT_ROOT/bin`, then
     `$CODETRACER_BUILD_DIR/bin` (both relative to the checkout or absolute),
-    then `src/build-<config>-repro/bin` and tup's `src/build-<config>/bin`
+    then `src/build-<config>-repro/bin`
     (`<config>` = `$CODETRACER_CONFIG`, default `debug`), then cargo's
     `target/debug` and `target/release`. Each is tested for the FILE: the
-    tracked `src/build-debug/` exists everywhere, holding only `tup.config`.
+    an output directory can exist, empty, on a checkout that was never built.
     """
     exe = "replay-server.exe" if os.name == "nt" else "replay-server"
     candidates: list[Path] = []
@@ -517,7 +565,6 @@ def resolve_replay_server() -> Path | None:
     config = os.environ.get("CODETRACER_CONFIG", "") or "debug"
     candidates += [
         REPO / "src" / f"build-{config}-repro" / "bin" / exe,
-        REPO / "src" / f"build-{config}" / "bin" / exe,
         REPO / "src" / "db-backend" / "target" / "debug" / exe,
         REPO / "src" / "db-backend" / "target" / "release" / exe,
     ]
@@ -533,8 +580,8 @@ def check_replay_server_runnable() -> bool:
     **PLAT-22 residue 13, closed by PLAT-23.** Every case in
     `test_gpui_editing_surface.nim` spawns a real `replay-server`, and the
     binary `native_host.findReplayServer` picks (`resolve_replay_server`
-    below; the tup tree `src/build-debug/bin/replay-server` when PLAT-23
-    measured it) resolves `libmcr_emulator.so` through
+    below; PLAT-23 measured the tup tree's
+    `src/build-debug/bin/replay-server`) resolves `libmcr_emulator.so` through
     neither an rpath nor `CT_LD_LIBRARY_PATH`. Without the emulator's build
     directory on `LD_LIBRARY_PATH` the suite is RED on an UNMUTATED tree, and
     the harness scored **5 of 15** with eight `MIS-ATTRIBUTED` and two
@@ -732,7 +779,7 @@ def run_suite(suite: str) -> tuple[int, str]:
            f"--nimcache:{NIMCACHE}/{stem}",
            f"-o:{NIMCACHE}/{stem}.out"] + SUITE_CMD[suite] + [suite]
     p = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True,
-                       timeout=2400)
+                       timeout=2400, env=SUITE_ENV.get(suite))
     return p.returncode, p.stdout + p.stderr
 
 
@@ -789,6 +836,7 @@ def load_because() -> dict:
 def derive(selected: list[Arm]) -> int:
     derived = {}
     for arm in selected:
+        run_log_tag(arm)
         original = (REPO / arm.path).read_text()
         try:
             apply_patch(arm.path, arm.find, arm.replace)
@@ -844,6 +892,7 @@ def grade(selected: list[Arm]) -> int:
 
     results = []
     for arm in selected:
+        run_log_tag(arm)
         original = (REPO / arm.path).read_text()
         before = hashlib.sha256(original.encode()).hexdigest()
 
@@ -860,7 +909,7 @@ def grade(selected: list[Arm]) -> int:
             continue
 
         if "Error: " in out and "[OK]" not in out and "[FAILED]" not in out:
-            results.append((arm, "DID-NOT-COMPILE", ""))
+            results.append((arm, classify_unfinished_run(out), ""))
             continue
 
         v = verdict_for(out, arm.kills)
@@ -916,6 +965,25 @@ def grade(selected: list[Arm]) -> int:
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
+from harness_guard import classify_unfinished_run  # noqa: E402
+from harness_guard import shim_suite_envs  # noqa: E402
+
+# The suites that load isonim-gpui's shim IN THE TEST PROCESS, by the lane
+# that owns each. They run with that lane's run library path
+# (`test_lane_run_library_path`), and a shim that is not built is a refusal,
+# not a run that could not start (`ci/lib/harness_guard.py`).
+SHIM_SUITES = {SUITE_EDIT: "gpui-shell"}
+SUITE_ENV = {}
+
+
+def prepare_suite_env():
+    envs, why = shim_suite_envs(SHIM_SUITES, root=REPO)
+    if envs is None:
+        print(f"REFUSING TO RUN: {why}")
+        return False
+    SUITE_ENV.update(envs)
+    return True
 
 
 def main() -> int:
@@ -924,6 +992,9 @@ def main() -> int:
     refused = refuse_undeclared_arms(sys.argv[1:], globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     ap = argparse.ArgumentParser()
     ap.add_argument("--needle-scan", action="store_true")
     ap.add_argument("--record-control-hashes", action="store_true")
@@ -950,6 +1021,8 @@ def main() -> int:
         return rc
     if not check_control_hashes():
         return 3
+    if not prepare_suite_env():
+        return 2
     # PLAT-22 residue 13. AFTER the digest gate and BEFORE any mutation, so a
     # refusal here leaves the tree exactly as it was found.
     if not check_replay_server_runnable():

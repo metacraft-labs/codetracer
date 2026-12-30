@@ -1,0 +1,24 @@
+# Control digests for run-plat70e-origin-mutations.py — the
+# subjects AND the suites the arms are graded by (§16c).
+# Refreshed with --record-control-hashes, gated by the
+# needle scan (§39a).
+e26402fe00220a7a4788bce65ff5d2d86675d98739b8fde0d6e7a9c16738da64  src/frontend/viewmodel/viewmodels/state_pane_keys.nim
+149d780b1cb50a4a54eb0c3034978c378163fc50f0bc17f661512333e51a490d  src/frontend/viewmodel/keymap/cua_keymap.nim
+76c2d13e04a140b1c6ff45b422aeeee2971d4518703b0c6b8f178002dff88f02  src/frontend/viewmodel/keymap/emacs_keymap.nim
+9797e1c62cdcdaf25922d94d65b17a372cd4f5c372ceaf05ee1d5a8fc1595c5f  src/frontend/viewmodel/keymap/navigation_keymap.nim
+f1a70bdb7cbc96c678dee9f08374a322033a7d0ca8d9ab7422d6cd1030c1b741  src/common/key_names.nim
+dedecfaeb3fb4f388c01f89eb9500e5ac04be99e77b3ac0687d0b183ff705dea  src/common/key_event_names.nim
+4da562d3c190869c25c3ed85de4512259a488e54654404a57d59d73daad3d705  src/frontend/tui/app/runtime.nim
+f95646b8a165bd7e42bfc45135f7bedd647c1b4b795ee4ddbfd14ed338c7eb10  src/frontend/tui/app/views/variables.nim
+a50d120fd983aa255ad7fceb714380150a658b1c9367b696b042f89ba87ca9cb  src/frontend/tui/host/tui_session.nim
+5b5b0c5049ad9e77e2536a0f3323dcb7e99b2daee382a9d0b78ab61b0ff21a6a  src/frontend/gpui/main.nim
+01339eefad5bd69ad25443a41990aab6bc74151f220032a9358ae83ddba9e91d  src/frontend/gpui/app/leaves.nim
+fd190d52513432a985518c9c1ba22ae87f8d445723e2a9104e51f216c11f6b48  src/frontend/ui/key_router.nim
+e1ffc5f0d70dea4028b10673c94c7ef721562e7aa8b25d8560f1672c690ab3c0  ci/lib/spec-checkout.sh
+8e5eb0f614bbe69899a3a704227243ea8629c0f1e221989889730fe0c7562213  ci/lib/run-nim-test-lane.sh
+80c6085f8790bb90e6b4070ff8fcfb9c80384b0f45fa1aed939cf07c667c3329  src/frontend/viewmodel/tests/unit/test_plat70e_origin_keys_vm.nim
+2738d4717c63dbc5354c577dbc2fc3c6b48523d6dffa005a65ed530af5aa5456  src/frontend/viewmodel/tests/unit/test_plat68_cua_oracle.nim
+3d13274a7522bbffb6093cf72f8f1674e16c6c015f29d644c7d60bf759cfd452  src/frontend/tui/tests/real_terminal/test_plat70e_origin_keys_pty.nim
+0fae596717c7e23922d1036b13720f7f062001775d3a96a8fd78b096577663ba  src/frontend/gpui/tests/test_plat70e_gpui_plan.nim
+c8ca5ef00c9169bf2aa5a4515118d2fb24c9c592d576ea3d50921272360a117c  src/tests/gui/tests/value-origin/plat70e-origin-keys.spec.ts
+caffd1675e4dbc261adcbdc44cc27591cbbbe904dbcb42bec42620a44e30b6a9  ci/test/spec-checkout-paths-test.py

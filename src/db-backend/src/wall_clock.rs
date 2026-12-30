@@ -32,12 +32,36 @@
 //! key should come from the trace (`step_id`, `rr_ticks`), never from the
 //! host's clock.
 
+#[cfg(not(target_arch = "wasm32"))]
+use std::{sync::LazyLock, time::Instant};
+
+/// The wall clock in milliseconds and the `Instant` it was read at, once per
+/// process.
+#[cfg(not(target_arch = "wasm32"))]
+static CLOCK_BASE: LazyLock<(u64, Instant)> = LazyLock::new(|| {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let unix_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    (unix_ms, Instant::now())
+});
+
+/// What [`monotonic_ms`] answers at `now`, for a clock that stood at `base_ms`
+/// at `base`.
+#[cfg(not(target_arch = "wasm32"))]
+fn reading_at(base_ms: u64, base: Instant, now: Instant) -> u64 {
+    base_ms + now.saturating_duration_since(base).as_millis() as u64
+}
+
 /// Milliseconds since an unspecified, target-defined epoch.
 ///
-/// Only *differences* between two readings are meaningful. On native this is
-/// the wall clock (matching the previous `SystemTime`-based behaviour of
-/// `WallClockDeadline`); in the browser it is `Date.now()`, which is the
-/// same shape and the same guarantee.
+/// Only *differences* between two readings are meaningful. On native the wall
+/// clock is read once per process and `Instant` counts on from there. The
+/// wall clock jumps when it is set and when the computer wakes from sleep;
+/// measured by it, a query that has run for less than a second can use up a
+/// timeout of 30 seconds. In the browser this is `Date.now()`, which has the
+/// same shape but does follow such a jump.
 ///
 /// On a wasm target built *without* `browser-transport` there is no clock at
 /// all, so this returns `0` — every duration measures as zero, which makes
@@ -47,11 +71,8 @@
 pub fn monotonic_ms() -> u64 {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        use std::time::{SystemTime, UNIX_EPOCH};
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0)
+        let (base_ms, base) = *CLOCK_BASE;
+        reading_at(base_ms, base, Instant::now())
     }
     #[cfg(all(target_arch = "wasm32", feature = "browser-transport"))]
     {
@@ -113,15 +134,34 @@ mod tests {
         assert!(second >= first, "{second} < {first}");
     }
 
+    /// A reading is the base plus the time `Instant` has counted since. That
+    /// `monotonic_ms` never reads the wall clock itself is checked in
+    /// `tests/wall_clock_sweep_test.rs`.
+    #[test]
+    fn a_reading_is_the_base_plus_the_time_since() {
+        use std::time::Duration;
+        let (base_ms, base) = *CLOCK_BASE;
+        assert_eq!(reading_at(base_ms, base, base), base_ms);
+        assert_eq!(
+            reading_at(base_ms, base, base + Duration::from_millis(1_500)),
+            base_ms + 1_500,
+        );
+        let before = monotonic_ms();
+        std::thread::sleep(Duration::from_millis(5));
+        let after = monotonic_ms();
+        assert!(before >= base_ms && after > before, "{base_ms}, {before}, {after}");
+    }
+
     /// The two functions must agree about which epoch they are on, so a
     /// `unix_seconds` stamp and a `monotonic_ms` reading cannot disagree by
-    /// a factor of 1000 depending on target.
+    /// a factor of 1000 depending on target. Up to a day apart is allowed: only
+    /// `unix_seconds` follows a wall clock that is set while the test runs.
     #[test]
     fn the_two_sources_share_an_epoch() {
         let seconds = unix_seconds();
         let millis = monotonic_ms();
         assert!(
-            millis / 1000 >= seconds.saturating_sub(1) && millis / 1000 <= seconds + 1,
+            (millis / 1000).abs_diff(seconds) < 86_400,
             "unix_seconds()={seconds} and monotonic_ms()={millis} disagree about the epoch",
         );
     }

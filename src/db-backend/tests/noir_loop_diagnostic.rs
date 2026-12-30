@@ -153,7 +153,7 @@ fn dump_noir_loop_flow_update() {
 
     // Build the call-flow location for that step.
     let reader: Arc<dyn TraceReader> = Arc::new(InMemoryTraceReader::new(db.clone()));
-    let mut tmp_expr_loader = db_backend::expr_loader::ExprLoader::new(CoreTrace::default());
+    let mut tmp_expr_loader = db_backend::expr_loader::ExprLoader::reading_host(CoreTrace::default());
     let step = *reader.step(target_step_id).expect("target step lookup");
     let mut location = reader.load_location(target_step_id, step.call_key, &mut tmp_expr_loader);
     location.rr_ticks = RRTicks(target_step_id.0);
@@ -163,7 +163,7 @@ fn dump_noir_loop_flow_update() {
     );
 
     // Drive FlowPreloader directly.
-    let mut flow_preloader = FlowPreloader::new();
+    let mut flow_preloader = FlowPreloader::reading_host();
     let mut replay = MaterializedReplaySession::new(Arc::clone(&reader));
     let _ = CtLoadFlowArguments {
         flow_mode: FlowMode::Call,
@@ -270,7 +270,7 @@ fn dump_noir_space_ship_flow_update() {
     println!("Target step inside iterate_asteroids: {}", target_step_id.0);
 
     // Build call-flow location and run FlowPreloader.
-    let mut tmp_expr_loader = db_backend::expr_loader::ExprLoader::new(CoreTrace::default());
+    let mut tmp_expr_loader = db_backend::expr_loader::ExprLoader::reading_host(CoreTrace::default());
     let step = *reader.step(target_step_id).unwrap();
     let mut location = reader.load_location(target_step_id, step.call_key, &mut tmp_expr_loader);
     location.rr_ticks = RRTicks(target_step_id.0);
@@ -279,7 +279,7 @@ fn dump_noir_space_ship_flow_update() {
         location.path, location.line, location.function_first, location.function_last, location.function_name
     );
 
-    let mut flow_preloader = FlowPreloader::new();
+    let mut flow_preloader = FlowPreloader::reading_host();
     let mut replay = MaterializedReplaySession::new(Arc::clone(&reader));
     let _ = CtLoadFlowArguments {
         flow_mode: FlowMode::Call,
@@ -362,7 +362,7 @@ fn dump_noir_space_ship_flow_from_call_entry() {
     };
     println!("Function-entry target step: {}", target_step_id.0);
 
-    let mut tmp_expr_loader = db_backend::expr_loader::ExprLoader::new(CoreTrace::default());
+    let mut tmp_expr_loader = db_backend::expr_loader::ExprLoader::reading_host(CoreTrace::default());
     let step = *reader.step(target_step_id).unwrap();
     let mut location = reader.load_location(target_step_id, step.call_key, &mut tmp_expr_loader);
     location.rr_ticks = RRTicks(target_step_id.0);
@@ -371,7 +371,7 @@ fn dump_noir_space_ship_flow_from_call_entry() {
         location.path, location.line, location.function_first, location.function_last, location.function_name
     );
 
-    let mut flow_preloader = FlowPreloader::new();
+    let mut flow_preloader = FlowPreloader::reading_host();
     let mut replay = MaterializedReplaySession::new(Arc::clone(&reader));
     let _ = CtLoadFlowArguments {
         flow_mode: FlowMode::Call,

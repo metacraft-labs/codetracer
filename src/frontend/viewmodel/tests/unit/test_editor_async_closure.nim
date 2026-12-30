@@ -75,6 +75,7 @@
 ##     src/frontend/viewmodel/tests/unit/test_editor_async_closure.nim
 
 import std/[os, osproc, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../../../common/editor_core_admission
 
@@ -84,7 +85,7 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 58
+const ExpectedAssertions = 67
   ## **+8 ON 2026-09-23: ROUTES 8 AND 9** — the symlinked root and the
   ## subdirectory module the gate's root set used to miss (four assertions
   ## each).
@@ -95,12 +96,16 @@ const repoRoot = currentSourcePath().parentDir.parentDir.parentDir.parentDir
 
 const Gate = "ci/test/editor-import-closure.sh"
 
-const GateTimeoutSeconds = 180
-  ## EVERY WAIT IS BOUNDED. *"A test that hangs on the defect it detects
-  ## reports the defect as its absence."* The gate walks a closure with a
-  ## `while` loop in it; a resolver that started returning a path it had
-  ## already visited would spin, and a spinning gate must fail the case rather
-  ## than the lane.
+# NO WALL-CLOCK DEADLINE ON THE GATE. It used to run under `timeout 180`, and
+# on a loaded host the gate itself took longer than that (2:26 measured at
+# load 150, every check passing), so the case failed with code 124 over a
+# clean closure. What the deadline guarded against — a resolver that spins
+# on a path it already visited — cannot happen in the gate's walk: every
+# resolved module is entered into `seen` before it is queued
+# (`editor-import-closure.sh`, the closure loop), so each module is walked
+# once and the walk ends. A gate that hung anyway is still caught, by the
+# lane's per-file bound (`CT_LANE_TIMEOUT`, `ci/lib/run-nim-test-lane.sh`),
+# which reports the file rather than a case.
 
 type GateRun = object
   code: int
@@ -118,7 +123,7 @@ proc runGate(editorDir, searchRoot: string): GateRun =
     # `*keymap*` — which would match `src/common/key_names.nim` and make the
     # rule about a name instead of about a package. The real run uses the
     # default, and this is the only caller that overrides it.
-    "KEYMAP_PACKAGE=keymap timeout " & $GateTimeoutSeconds & " bash " &
+    "KEYMAP_PACKAGE=keymap bash " &
     quoteShell(Gate) &
     " --editor-dir=" & quoteShell(editorDir) &
     " --search-root=" & quoteShell(searchRoot),
@@ -159,6 +164,14 @@ type Route = enum
     ## ROUTE 9 — a module in a SUBDIRECTORY of the editor directory, imported
     ## by no root. Measured green by the same pass: `-maxdepth 1` never saw
     ## it and nothing walked to it.
+  rtAdmittedLibrary
+    ## OQ-F5 (the user, 2026-11-20): the ADMITTED library, `regex`, imported
+    ## by a root — resolved as a reviewed leaf and not walked. The control for
+    ## the next route.
+  rtUnadmittedLibrary
+    ## OQ-F5's other side: a vendored library that is NOT admitted
+    ## (`jsony`, checked out beside nim-regex under `libs/`) does not resolve
+    ## in the closure, so importing it is a finding.
 
 const RouteCount = ord(high(Route)) - ord(low(Route)) + 1
 
@@ -212,6 +225,10 @@ proc coreBody(route: Route): string =
     # gate for a reason that has nothing to do with the rule being tested,
     # which is the misdirected verdict route 3 already cost this file once.
     result.add "import ../lib/helper\nimport ../keymap/editing_keymap\n"
+  of rtAdmittedLibrary:
+    result.add "import ../lib/helper\nimport regex\n"
+  of rtUnadmittedLibrary:
+    result.add "import ../lib/helper\nimport jsony\n"
   result.add "\nproc value*(): int = 41 + 1\n"
 
 proc helperBody(route: Route): string =
@@ -289,7 +306,7 @@ suite "PLAT-29 — the import-closure check, on the real tree":
 
   test "THE EDITOR MODEL'S CLOSURE IS CLEAN, AND IT IS NOT A CLOSURE OF ONE":
     let (output, code) = execCmdEx(
-      "timeout " & $GateTimeoutSeconds & " bash " & quoteShell(Gate),
+      "bash " & quoteShell(Gate),
       workingDir = repoRoot)
     echo output.strip()
     counted code == 0
@@ -448,6 +465,26 @@ suite "PLAT-29 — the seven routes past a text scan":
     counted not run.output.contains("VIOLATION editor-core-names-no-async-primitive")
     counted run.output.contains("1 failing")
 
+  test "OQ-F5 — THE ADMITTED LIBRARY RESOLVES, AS A LEAF AT ITS REVIEWED REVISION":
+    let run = withTree(rtAdmittedLibrary)
+    checkpoint(run.output.strip())
+    counted run.code == 0
+    counted not run.output.contains("VIOLATION")
+    # A LEAF: the walk did not descend into nim-regex, whose debug-only
+    # `dotgraph` module imports `std/os` — the closure is the control's two.
+    counted run.output.contains("2 in the closure")
+    counted run.output.contains("OK  admitted-libraries-at-reviewed-revision: " &
+                                $EditorCoreAdmittedLibraries.len)
+    counted isEditorCoreAdmittedLibrary("regex")
+
+  test "OQ-F5 — A LIBRARY THAT IS NOT ADMITTED MUST REDDEN IT":
+    let run = withTree(rtUnadmittedLibrary)
+    checkpoint(run.output.strip())
+    counted run.code != 0
+    counted run.output.contains("VIOLATION closure-is-readable")
+    counted run.output.contains("core.nim: jsony")
+    counted not isEditorCoreAdmittedLibrary("jsony")
+
   test "THE CONTROL — the same tree with nothing planted is GREEN":
     # §7b. Without this, every case above is satisfied by a gate that refuses
     # every tree, by a temp directory that was never created and by a typo in
@@ -462,11 +499,11 @@ suite "PLAT-29 — the seven routes past a text scan":
     # modules rather than about zero.
     counted run.output.contains("1 root module(s)")
     counted run.output.contains("2 in the closure")
-    counted RouteCount == 11
+    counted RouteCount == 13
 
 # ===========================================================================
-suite "PLAT-29 — the tally":
+# PLAT-29 — the tally: whole-run checks, after every test
 # ===========================================================================
-  test "assertion count":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

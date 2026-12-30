@@ -60,9 +60,11 @@ CHROME = "src/frontend/tests/view_vocabulary_chromium_test.nim"
 # The shared script is not mutated and is in TOUCHED anyway: a change to the
 # expectations invalidates every arm graded against them (§16c).
 SCRIPT = "src/frontend/view_vocabulary/cross_medium_script.nim"
+# Browser verdicts also depend on the process that runs the compiled suite.
+DRIVER = "src/frontend/tests/chromium-run.mjs"
 
 TOUCHED = [TERMINAL, WEB, MARKDOWN, BEHAVIOUR, MAPPINGS, CROSS, VOCAB, CHROME,
-           SCRIPT]
+           SCRIPT, DRIVER]
 
 CONTROL_HASHES = HARNESS_DIR / "plat3-vocabulary-mutation-control.sha256"
 BECAUSE_FILE = HARNESS_DIR / "plat3-vocabulary-mutation-because.json"
@@ -371,7 +373,8 @@ CONTROL_HEADER = """\
 #
 # The bytes every arm restores to and every verdict was taken against: the
 # five mutation subjects, the three suites the arms are graded by, and the
-# shared script whose expectations two of those suites replay (§16c).
+# shared script whose expectations two of those suites replay (§16c), and
+# the browser driver that executes the compiled Chromium suite.
 # Refreshed with --record-control-hashes, which the needle scan GATES (§16).
 """
 
@@ -395,7 +398,7 @@ def run_suite(suite: str) -> tuple[int, str]:
                            timeout=3600)
         if c.returncode != 0:
             return c.returncode, c.stdout + c.stderr
-        p = subprocess.run(["node", "src/frontend/tests/chromium-run.mjs", js],
+        p = subprocess.run(["node", DRIVER, js],
                            cwd=REPO, capture_output=True, text=True,
                            timeout=1800)
         return p.returncode, c.stdout + c.stderr + p.stdout + p.stderr
@@ -468,6 +471,7 @@ def first_check(lines: list[str]) -> str:
 def derive(selected: list[Arm]) -> int:
     derived = {}
     for arm in selected:
+        run_log_tag(arm)
         original = (REPO / arm.path).read_text()
         try:
             apply_patch(arm.path, arm.find, arm.replace)
@@ -505,6 +509,7 @@ def grade(selected: list[Arm]) -> int:
         return 2
     results = []
     for arm in selected:
+        run_log_tag(arm)
         original = (REPO / arm.path).read_text()
         before = hashlib.sha256(original.encode()).hexdigest()
         try:
@@ -558,6 +563,7 @@ def grade(selected: list[Arm]) -> int:
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
 
 
 def main() -> int:
@@ -566,6 +572,9 @@ def main() -> int:
     refused = refuse_undeclared_arms(sys.argv[1:], globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     ap = argparse.ArgumentParser()
     ap.add_argument("--needle-scan", action="store_true")
     ap.add_argument("--record-control-hashes", action="store_true")

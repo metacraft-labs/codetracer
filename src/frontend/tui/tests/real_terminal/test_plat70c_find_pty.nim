@@ -29,6 +29,7 @@
 ## mode project is a real directory with a real file the binary reads.
 
 import std/[algorithm, base64, monotimes, os, strutils, times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 import nim_libvterm
@@ -40,6 +41,7 @@ import ./lifecycle_support
 import ../../app/theme/colour_math
 import ../../app/theme/roles
 from ../../host/terminal_probe import ReplyWindowMs
+import ./screen_tick
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
@@ -189,15 +191,9 @@ let
   selectionHex = tokenHex(RoleSpecs[srSurfaceSelection].bg, dmDark)
 
 proc tick(s: Snapshot): int =
-  let line = s.text(0)
-  let at = line.find("tick: ")
-  if at < 0: return -1
-  var digits = ""
-  for c in line[at + "tick: ".len .. ^1]:
-    if c in {'0' .. '9'}: digits.add c
-    elif c == ',': discard
-    else: break
-  if digits.len == 0: -1 else: parseInt(digits)
+  ## The debugger's tick, as the status line's location says it
+  ## (`…:<line>#<ticks>`, `screen_tick`).
+  locationTick(s.text(Rows - 1))
 
 proc pointerRow(s: Snapshot): int =
   ## The screen row the execution pointer's band is on (`-->`).
@@ -325,10 +321,12 @@ suite "PLAT-70 Part C on a real terminal: CUA in the read-only Debug editor":
     for _ in 0 .. total:
       let before = sess.snap().status
       sess.key(F3)
-      # Each step's status is read once its frame is drawn.
+      # Each step's status is read once its frame is drawn. The bound is only
+      # for a step that never draws: at 2 s a late frame on a loaded host was
+      # read as this step's, and the walk ran out of steps before it wrapped.
       let after = block:
         var last = sess.snap().status
-        let until = getMonoTime() + initDuration(milliseconds = 2000)
+        let until = getMonoTime() + initDuration(seconds = 30)
         while last == before and getMonoTime() < until:
           sleep(50)
           last = sess.snap().status
@@ -539,7 +537,6 @@ suite "PLAT-70 Part C on a real terminal: Vim, Kakoune and Emacs in Edit mode":
     ck symbol.splitLines[1] != ProjectText.splitLines[1]   # the match on line 2
     ck symbol.splitLines[0] == ProjectText.splitLines[0]
 
-suite "PLAT-70 Part C: the tally":
-  test "assertion count":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

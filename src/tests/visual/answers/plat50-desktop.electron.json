@@ -87,10 +87,18 @@
    "Maximise container"
   ],
   "callTraceWithChildren": [
-   "Collapse Call Children"
+   "Jump to Definition",
+   "Jump to Call Site",
+   "Expand All Children",
+   "Collapse",
+   "Add Arguments to Scratchpad",
+   "Copy Function Name"
   ],
   "callTraceLeaf": [
-   "Expand Call Children"
+   "Jump to Definition",
+   "Jump to Call Site",
+   "Add Arguments to Scratchpad",
+   "Copy Function Name"
   ],
   "filesNode": [
    "Create",
@@ -108,6 +116,7 @@
    "Jump forward to call",
    "Jump backward to call",
    "Add breakpoint",
+   "Add Inline Breakpoint",
    "Add tracepoint"
   ],
   "callArgument": [
@@ -130,6 +139,7 @@
    "Jump backward to call",
    "Enable breakpoint",
    "Delete breakpoint",
+   "Add Inline Breakpoint",
    "Delete breakpoints in file",
    "Delete ALL breakpoints",
    "Add tracepoint"
@@ -145,6 +155,7 @@
    "Jump backward to call",
    "Enable breakpoint",
    "Delete breakpoint",
+   "Add Inline Breakpoint",
    "Delete breakpoints in file",
    "Delete ALL breakpoints",
    "Add tracepoint"

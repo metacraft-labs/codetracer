@@ -105,6 +105,27 @@ else
 	fi
 fi
 
+# `ct test` takes no recorder from a checkout in or beside the project, so the
+# native and the JavaScript one built above are named by their variables (the
+# Ruby suite names its own). The dev shell names the native one too, but only
+# if it was built before the shell was entered. A value from outside is kept.
+native_cli="$(dirname "$repo_root")/codetracer-native-recorder/ct_cli/ct_cli"
+if [ -z "${CODETRACER_CT_MCR_CMD:-}" ] && [ -x "$native_cli" ]; then
+	export CODETRACER_CT_MCR_CMD="$native_cli"
+fi
+echo "ct-providers: native recorder: ${CODETRACER_CT_MCR_CMD:-none; m11_native_languages_test will fail}"
+
+# The JavaScript one is a program that runs the sibling's CLI through node.
+js_cli="$(dirname "$repo_root")/codetracer-js-recorder/packages/cli/dist/index.js"
+if [ -z "${CODETRACER_JS_RECORDER_PATH:-}" ] && [ -f "$js_cli" ]; then
+	js_recorder="$cache_root/ct-providers-js-recorder/codetracer-js-recorder"
+	mkdir -p "$(dirname "$js_recorder")"
+	printf '#!/bin/sh\nexec node %q "$@"\n' "$js_cli" >"$js_recorder"
+	chmod 755 "$js_recorder"
+	export CODETRACER_JS_RECORDER_PATH="$js_recorder"
+fi
+echo "ct-providers: JavaScript recorder: ${CODETRACER_JS_RECORDER_PATH:-none; js_providers_test will fail}"
+
 # ---------------------------------------------------------------------------
 # Step 2 — compile + run each provider suite.
 #
@@ -135,6 +156,20 @@ run_nim_test src/ct_test/m12_fallback_languages_test.nim
 run_nim_test src/ct_test/noir_providers_test.nim
 run_nim_test src/ct_test/js_providers_test.nim
 run_nim_test src/ct_test/ruby_providers_test.nim
+# The Nim provider's build-and-ask path: `ct test` builds Nim test sources with
+# the dev shell's `nim` and runs them through their tests entry. Its fixtures
+# compile against two siblings, nim-entrypoints and reprobuild's
+# `libs/ct_test_unittest_parallel` (or $ENTRYPOINTS_SRC and
+# $CT_TEST_UNITTEST_PARALLEL_SRC); a missing or too old one fails the suite
+# with the remedy, it never skips.
+run_nim_test src/ct_test/cs_m14_ct_test_collects_through_entry_test.nim
+# The same path over one of this repository's own `std/unittest` test files,
+# which the dev shell's fork `std/unittest` makes answer the tests entry.
+run_nim_test src/ct_test/ct_test_collects_own_unittest_test.nim
+# Every test of this repository's own suites stands alone under that per-test
+# run: no test reads an assertion tally other tests filled (the tally is a
+# whole-run check, src/common/assertion_tally.nim).
+run_nim_test src/ct_test/ct_test_runs_each_own_test_alone_test.nim
 
 echo "ct-providers: running framework gate suites"
 run_nim_test src/ct_test/contracts_test.nim

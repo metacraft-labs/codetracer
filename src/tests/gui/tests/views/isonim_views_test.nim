@@ -28,6 +28,12 @@ import store/replay_data_store
 import viewmodels/build_output_model
 import viewmodels/state_vm
 import viewmodels/calltrace_vm
+import input/pane_presses
+import input/element_operations
+import keymap/[base_keymaps, context_keys, editing_keymap, keymap_router,
+               scope_path]
+import viewmodels/product_mode
+from ../../../../common/key_names import kpNative
 import viewmodels/debug_controls_vm
 import viewmodels/event_log_vm
 import viewmodels/flow_vm
@@ -41,7 +47,6 @@ import viewmodels/errors_vm
 import viewmodels/search_results_vm
 import viewmodels/no_source_vm
 import viewmodels/step_list_vm
-import viewmodels/calltrace_editor_vm
 import viewmodels/repl_vm
 import viewmodels/low_level_code_vm
 import viewmodels/request_panel_vm
@@ -70,7 +75,6 @@ import views/isonim_errors_view
 import views/isonim_search_results_view
 import views/isonim_no_source_view
 import views/isonim_step_list_view
-import views/isonim_calltrace_editor_view
 import views/isonim_repl_view
 import views/isonim_low_level_code_view
 import views/isonim_request_panel_view
@@ -180,6 +184,18 @@ proc findById*(node: MockNode; id: string): MockNode =
   ## matches.
   requireFound(findByIdOrNil(node, id), "element with id '" & id & "'")
 
+
+proc pressTab(node: MockNode; callbacks: SessionTabsCallbacks;
+           tabs: seq[SessionTabRecord] = @[]): bool =
+  ## A press on `node` as the desktop's one pointer listener performs it: the
+  ## operation the element carries (`runCarriedOperation`), with the bar's
+  ## `callbacks` and `tabs`. The element holds no handler of its own: a press
+  ## is routed (Input-Routing-And-Keymaps.md section 5.1).
+  doAssert node.eventListeners.len == 0 and node.eventHandlers.len == 0,
+    "an element of the bar handles its own press"
+  runCarriedOperation(callbacks, tabs, proc(name: string): string =
+    node.attributes.getOrDefault(name))
+
 suite "IsoNim Editor Panel - structure":
 
   test "top-level editor keeps legacy editorComponent host id":
@@ -268,6 +284,45 @@ proc findAllByClass*(node: MockNode; cls: string): seq[MockNode] =
         break
   for child in node.children:
     result.add(findAllByClass(child, cls))
+
+# ---------------------------------------------------------------------------
+# A press through the router (Input-Routing-And-Keymaps.md §5.1)
+# ---------------------------------------------------------------------------
+#
+# The panes' rows, toggles and headers hold no press handler: on a DOM
+# front-end the window's one pointer listener (`input/dom_pointer`) hit-tests
+# the element, resolves the gesture through the router's pointer rows
+# (`keymap/pointer_rows`) and runs the pane's procedure for that operation
+# on the element's own `data-*` identity (`input/pane_presses`). `press`
+# does the same under `MockRenderer`: the shipped router over the shipped CUA
+# base keymap answers the operation for the element kind the hit test names,
+# and the pane's procedure (`perform`) runs it on the node's attributes, read
+# off the node or its nearest ancestor carrying them, as the DOM reader does.
+
+let pressRouter = initKeymapRouter(bkCua, KeyDelivery(frontEnd: feDesktop,
+  platform: pkLinux, keyProtocol: kpNative))
+
+proc readerOf(node: MockNode): AttributeReader =
+  result = proc(name: string): string =
+    var n = node
+    while not n.isNil:
+      if n.kind == mnkElement and name in n.attributes: return n.attributes[name]
+      n = n.parent
+    ""
+
+proc press(node: MockNode; paneKind: string; kind: ElementKind;
+           perform: proc(operation: string; attr: AttributeReader): bool;
+           gesture = "Click"): bool =
+  ## A press on `node`, an element of `kind` in `paneKind`, routed and
+  ## performed; false when no row names an operation or the procedure
+  ## declined.
+  let res = pressRouter.routePointer(
+    SessionFacts(product: pmDebug, replayLoaded: true),
+    @[element(ekWindow, "window"), pane(paneKind), element(kind, "")],
+    nmNormal, gesture)
+  if res.kind != erOperation:
+    return false
+  perform(res.operation, readerOf(node))
 
 proc findByTagOrNil*(node: MockNode; tag: string): MockNode =
   ## Find the first descendant (or self) with the given tag name, or nil.
@@ -692,33 +747,87 @@ suite "IsoNim Status Shell — structure":
     check dismissed == 3
     check actionHit == (3, 0)
 
-  test "notification history renders newest-first records from model":
-    let r = MockRenderer()
-    let model = StatusShellModel(
-      showNotifications: true,
-      notificationHistory: @[
-        StatusNotificationRecord(
-          index: 2,
-          kindClass: "error",
-          variantClass: "secondary",
-          text: "second",
-          dismissible: false),
-        StatusNotificationRecord(
-          index: 1,
-          kindClass: "info",
-          variantClass: "secondary",
-          text: "first",
-          dismissible: false)
-      ],
-      base: StatusBaseModel())
-    let panel = renderStatusShell[MockRenderer, MockNode](r, model)
-    let messages = findAllByClass(panel, "notification-message")
+  # The history is the right sidebar's Notifications panel (Nikolay,
+  # 2026-12-17), laid out as the PROBLEMS pane: the Problems header band,
+  # counts and filter buttons, one Problems row per notice with its severity
+  # edge and time, and the shared empty message. The sidebar tab gives the
+  # title and the ×, so the panel draws neither.
+  proc renderHistory(model: NotificationHistoryModel;
+                     callbacks = NotificationHistoryCallbacks()): MockNode =
+    renderNotificationHistory[MockRenderer, MockNode](MockRenderer(), model,
+                                                      callbacks)
 
-    check findByClass(panel, "status-notification-header").textContent ==
-      "Notifications"
-    check messages.len == 2
-    check messages[0].textContent == "second"
-    check messages[1].textContent == "first"
+  proc historyModel(filter = nhfAll): NotificationHistoryModel =
+    NotificationHistoryModel(
+      filter: filter,
+      history: @[
+        StatusNotificationRecord(index: 3, kindClass: "error",
+          variantClass: "secondary", text: "engine stopped", timeText: "15:34:30",
+          actions: @[StatusNotificationActionRecord(label: "Retry")]),
+        StatusNotificationRecord(index: 2, kindClass: "warning",
+          variantClass: "secondary", text: "limit reached", timeText: "15:34:22"),
+        StatusNotificationRecord(index: 1, kindClass: "success",
+          variantClass: "secondary", text: "recorded", timeText: "15:34:20"),
+        StatusNotificationRecord(index: 0, kindClass: "info",
+          variantClass: "secondary", text: "start reached", timeText: "15:34:18")])
+
+  test "notification history renders newest-first records from model":
+    let panel = renderHistory(historyModel())
+    check panel.attributes.getOrDefault("id", "") == "notifications-container"
+    let messages = findAllByClass(panel, "notification-message")
+    check messages.len == 4
+    check messages[0].textContent == "engine stopped"
+    check messages[3].textContent == "start reached"
+
+  test "the status bar no longer holds the notification history":
+    let panel = renderStatusShell[MockRenderer, MockNode](MockRenderer(),
+      StatusShellModel(base: StatusBaseModel()))
+    check findAllByClass(panel, "notification-history").len == 0
+    check findAllByClass(panel, "notification-message").len == 0
+
+  test "notification history: Problems header, counts, rows with time":
+    let panel = renderHistory(historyModel())
+    check findByClass(panel, "problems-header") != nil
+    check findByClass(panel, "problems-count-error").textContent == "1"
+    check findByClass(panel, "problems-count-warning").textContent == "1"
+    let rows = findAllByClass(panel, "notification-history-row")
+    check rows.len == 4
+    check "problems-severity-error" in rows[0].attributes.getOrDefault("class", "")
+    check "problems-severity-success" in rows[2].attributes.getOrDefault("class", "")
+    let times = findAllByClass(panel, "notification-history-time")
+    check times[0].textContent == "15:34:30"
+    check findAllByClass(panel, "problems-filter-btn").len == 5  # 4 filters + Retry
+    check findAllByClass(panel, "notification-history-close").len == 0
+
+  test "notification history: a filter shows only its kind; Info holds success":
+    let errorRows = findAllByClass(renderHistory(historyModel(nhfErrors)),
+                                   "notification-message")
+    check errorRows.len == 1
+    check errorRows[0].textContent == "engine stopped"
+    let info = renderHistory(historyModel(nhfInfo))
+    check findAllByClass(info, "notification-message").len == 2
+    var activeLabels: seq[string]
+    for button in findAllByClass(info, "problems-filter-btn"):
+      if "active" in button.attributes.getOrDefault("class", "").split(' '):
+        activeLabels.add button.textContent
+    check activeLabels == @["Info"]
+
+  test "notification history: empty shows the shared empty message":
+    let panel = renderHistory(NotificationHistoryModel())
+    check findByClass(panel, "problems-empty").textContent == NotificationHistoryEmptyText
+    check findAllByClass(panel, "notification-history-row").len == 0
+
+  test "notification history: filter and action buttons call back":
+    var picked = nhfAll
+    var actionHit = (-1, -1)
+    let panel = renderHistory(historyModel(), NotificationHistoryCallbacks(
+      onFilter: proc(filter: NotificationHistoryFilter) = picked = filter,
+      onAction: proc(index: int; actionIndex: int) = actionHit = (index, actionIndex)))
+    let buttons = findAllByClass(panel, "problems-filter-btn")
+    buttons[2].fireEvent("click")
+    check picked == nhfWarnings
+    findByClass(panel, "notification-action-button").fireEvent("click")
+    check actionHit == (3, 0)
 
 suite "IsoNim Menu Shell — structure":
 
@@ -918,16 +1027,22 @@ suite "IsoNim Menu Shell — structure":
         onNodeClick: proc(path: seq[int]) = clickedPath = path,
         onSearchResultClick: proc(index: int) = searchIndex = index))
 
-    # `.menu-element` is the clickable leaf row; `launch_config.spec.ts`
-    # activates a launch configuration by clicking exactly this selector
+    # `.menu-element` is the entry's item; `launch_config.spec.ts` activates
+    # a launch configuration by clicking exactly this selector
     # (".menu-nested-elements .menu-element", catalogued in
-    # `codetracer-specs/Testing/UI-Test-Catalog.md`), so the class and the
-    # click handler have to sit on the same element.
+    # `codetracer-specs/Testing/UI-Test-Catalog.md`). The click handler is
+    # on the row around it, which the click reaches by bubbling — one
+    # handler, so one click runs the entry once
+    # (`session-chrome/menu_item_click_runs_once_test.nim`). The mock
+    # renderer does not bubble, so the click is delivered up the ancestors.
     let item = findByClass(menuPanel, "menu-element")
     check item != nil
     # Guarded — see the note above.
     if item != nil:
-      item.fireEvent("click")
+      var node = item
+      while node != nil:
+        node.fireEvent("click")
+        node = node.parent
       check clickedPath == @[1]
 
     let searchPanel = renderMenuShell[MockRenderer, MockNode](
@@ -1083,6 +1198,7 @@ suite "IsoNim Session Tabs — structure":
       @[SessionTabRecord(label: "main.py")],
       activeIndex = 0,
       callbacks = SessionTabsCallbacks(onAdd: proc() = addCount += 1))
+    let addCallbacks = SessionTabsCallbacks(onAdd: proc() = addCount += 1)
 
     check panel.attributes["id"] == SessionTabBarId
     check panel.attributes["class"] == SessionTabBarSingleClass
@@ -1094,7 +1210,7 @@ suite "IsoNim Session Tabs — structure":
     if addButton != nil:
       check addButton.tag == "button"
       check addButton.attributes["title"] == SessionTabAddTitle
-      addButton.fireEvent("click")
+      check addButton.pressTab(addCallbacks)
       check addCount == 1
     check panel.textContent.contains("main.py")
 
@@ -1138,9 +1254,9 @@ suite "IsoNim Session Tabs — structure":
     let closeButtons = findAllByClass(panel, SessionTabCloseClass)
     let addButton = findByClass(panel, SessionTabAddClass)
 
-    tabs[1].fireEvent("click")
-    closeButtons[0].fireEvent("click")
-    addButton.fireEvent("click")
+    check tabs[1].pressTab(callbacks)
+    check closeButtons[0].pressTab(callbacks)
+    check addButton.pressTab(callbacks)
 
     check selected == @[1]
     check closed == @[0]
@@ -1180,7 +1296,8 @@ suite "IsoNim Session Tabs — structure":
     check tabs.len == 3
     let overflow = findByClass(panel, "session-tab-overflow")
     check overflow != nil
-    check overflow.textContent in [">", "v", "⌄", "⋯"]
+    # The chevron is the Design System icon drawn by CSS (D-33), not a glyph.
+    check overflow.textContent == ""
     let overflowItems = findAllByClass(panel, SessionTabOverflowItemClass)
     check overflowItems.len == 8
     check overflowItems[6].attributes["class"].contains("active")
@@ -1205,7 +1322,7 @@ suite "IsoNim Session Tabs — structure":
     let visibleTabs = findAllByClass(panel, SessionTabClass)
     check visibleTabs.len == 2
     let overflowItems = findAllByClass(panel, SessionTabOverflowItemClass)
-    overflowItems[3].fireEvent("click")
+    check overflowItems[3].pressTab(callbacks)
     check selected == @[3]
 
 proc findAllByTag*(node: MockNode; tag: string): seq[MockNode] =
@@ -1408,18 +1525,65 @@ suite "IsoNim State Panel — watches in the list":
       let rows = findAllByClass(container, "value-expanded")
       check rows.len == 2
 
-      # Check first variable content
+      # Check first variable content (type is tooltip-only, no inline .value-type badge)
       let firstText = rows[0].textContent
       check "x" in firstText
       check "42" in firstText
-      check "int" in firstText
+      check findAllByClass(rows[0], "value-type").len == 0
       check rows[0].attributes["data-variable-name"] == "x"
+      check rows[0].attributes["data-variable-type"] == "int"
+      let firstName = findByClass(rows[0], "value-name")
+      let firstValue = findByClass(rows[0], "value-expanded-text")
+      check firstName != nil and firstName.attributes.getOrDefault("title") == "x\nType: int"
+      check firstValue != nil and firstValue.attributes.getOrDefault("title") == "Type: int"
+      check firstValue.attributes.getOrDefault("data-ct-type") == "int"
 
       # Check second variable content
       let secondText = rows[1].textContent
       check "y" in secondText
       check "hello" in secondText
+      check findAllByClass(rows[1], "value-type").len == 0
       check rows[1].attributes["data-variable-name"] == "y"
+      check rows[1].attributes["data-variable-type"] == "string"
+      let secondValue = findByClass(rows[1], "value-expanded-text")
+      check secondValue != nil and secondValue.attributes.getOrDefault("title") == "Type: string"
+
+      dispose()
+
+  test "variable type appears only in tooltip and combines cleanly with value tooltips":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createStateVM(store)
+      let r = MockRenderer()
+
+      store.updateLocals(@[
+        Variable(name: "shield", value: "10000", tooltip: "10000 (0x2710)",
+                 typeName: "Field", hasChildren: false, children: @[]),
+        makeVariable("cfg", "{...}", "Config", hasChildren = true, children = @[
+          makeVariable("port", "8080", "u16"),
+        ]),
+      ])
+      vm.toggleExpand("cfg")
+
+      let panel = renderStatePanel[MockRenderer, MockNode](r, vm)
+      # No inline .value-type spans anywhere in the Variables panel (collapsed or expanded)
+      check findAllByClass(panel, "value-type").len == 0
+
+      let rows = findAllByClass(panel, "value-expanded")
+      check rows.len == 3
+      let shieldVal = findByClass(rows[0], "value-expanded-text")
+      check shieldVal != nil
+      check shieldVal.attributes.getOrDefault("title") == "Type: Field\n10000 (0x2710)"
+      check shieldVal.attributes.getOrDefault("data-ct-type") == "Field"
+
+      let cfgName = findByClass(rows[1], "value-name")
+      check cfgName != nil
+      check cfgName.attributes.getOrDefault("title") == "cfg\nType: Config"
+      check rows[1].attributes.getOrDefault("data-variable-type") == "Config"
+
+      let portVal = findByClass(rows[2], "value-expanded-text")
+      check portVal != nil
+      check portVal.attributes.getOrDefault("title") == "Type: u16"
 
       dispose()
 
@@ -1452,8 +1616,8 @@ suite "IsoNim State Panel — watches in the list":
       check "value-history-button" in btnClasses
       check "ct-button-image-xs-secondary" in btnClasses
       check "ct-custom-button-size" notin btnClasses
-      check findByClass(button, "custom-tooltip").textContent ==
-        "Toggle history value"
+      check button.attributes.getOrDefault("title") ==
+        "Show or hide value history"
 
       button.fireEvent("click")
       check toggled == @["x"]
@@ -1554,10 +1718,11 @@ suite "IsoNim State Panel — watches in the list":
       dispose()
 
   test "origin badge public resources contain the complete icon set":
-    # The badge stylesheet and public-resource Tupfile both resolve these
-    # names from this directory. Keeping this assertion beside the badge DOM
-    # test makes a misplaced or partially added icon fail the regular native
-    # and JavaScript ViewModel lanes before the frontend build reaches Tup.
+    # The badge stylesheet and the build's public-resource publication both
+    # resolve these names from this directory. Keeping this assertion beside
+    # the badge DOM test makes a misplaced or partially added icon fail the
+    # regular native and JavaScript ViewModel lanes before the frontend build
+    # runs.
     const repoRoot = currentSourcePath()
       .parentDir.parentDir.parentDir.parentDir.parentDir.parentDir
     const iconDir = repoRoot & "/src/public/resources/origin-icons/"
@@ -1581,23 +1746,20 @@ suite "IsoNim State Panel — watches in the list":
       staticRead(iconDir & expectedIconFiles[6]),
       staticRead(iconDir & expectedIconFiles[7]),
     ]
-    const resourceTupfile =
-      staticRead(repoRoot & "/src/public/resources/Tupfile")
-    const expectedTupRule =
-      ": foreach origin-icons/*.svg |> !tup_preserve |> %f"
+    # The build publishes the whole of src/public (`fs.preserveTree` in
+    # repro.nim, which excludes only the webpack output `dist`), so a file in
+    # this directory reaches the output tree without a rule of its own.
+    const recipe = staticRead(repoRoot & "/repro.nim")
 
     for iconContent in iconContents:
       check iconContent.len > 0
 
-    var originIconRules: seq[string] = @[]
-    # Walked through a `let`, never the `const`: an inline iterator over a
+    # Checked through a `let`, never the `const`: an inline iterator over a
     # `const` rebuilds the whole literal at every character access on the JS
     # backend (`ci/test/js-const-iteration-test.sh` says why and refuses it).
-    let resourceTupfileText = resourceTupfile
-    for line in resourceTupfileText.splitLines:
-      if "origin-icons" in line:
-        originIconRules.add(line)
-    check originIconRules == @[expectedTupRule]
+    let recipeText = recipe
+    check "PublicResourceRoot = \"src/public\"" in recipeText
+    check "excludePrefixes = @[\"dist\"]" in recipeText
 
     when not defined(js):
       var actualIconFiles: seq[string] = @[]
@@ -1746,101 +1908,23 @@ suite "IsoNim State Panel — text content":
 # presence / text — the IsoNim view must emit the same DOM contract.
 # ---------------------------------------------------------------------------
 
-suite "IsoNim State Panel — code-state-line":
+suite "IsoNim State Panel — no code-state-line":
 
-  proc findCodeStateLine(panel: MockNode): MockNode =
-    ## Walk the rendered tree looking for the ``code-state-line``
-    ## div regardless of whether it carries the ``no-code`` modifier.
-    let populated = findByClassOrNil(panel, "code-state-line")
-    if populated != nil:
-      return populated
-    # Fall back: when the element only carries the ``no-code``
-    # modifier the whole-word class match still succeeds because both
-    # classes are present, but be defensive in case someone tweaks the
-    # markup.
-    #
-    # Both probes use the ``OrNil`` spelling because either one missing on its
-    # own is normal here.  It is only when BOTH miss that the callers'
-    # dereference would segfault, so that is where this raises.
-    requireFound(findByClassOrNil(panel, "no-code"),
-                 "element with class 'code-state-line' or 'no-code'")
-
-  test "renders #code-state-line-0 element regardless of trace state":
+  test "does not render #code-state-line-0 or .code-state-line in Variables pane":
     createRoot proc(dispose: proc()) =
       let (store, _) = makeStoreWithMock()
       let vm = createStateVM(store)
       let r = MockRenderer()
 
       let panel = renderStatePanel[MockRenderer, MockNode](r, vm)
+      check findByClassOrNil(panel, "code-state-line") == nil
+      check findByIdOrNil(panel, "code-state-line-0") == nil
 
-      let line = findCodeStateLine(panel)
-      check line != nil
-      check line.attributes["id"] == "code-state-line-0"
-
-      dispose()
-
-  test "starts in no-code state when source is empty":
-    createRoot proc(dispose: proc()) =
-      let (store, _) = makeStoreWithMock()
-      let vm = createStateVM(store)
-      let r = MockRenderer()
-
-      let panel = renderStatePanel[MockRenderer, MockNode](r, vm)
-      let line = findCodeStateLine(panel)
-
-      # Initial value: empty string → no-code class is present.
-      check "no-code" in line.attributes["class"]
-      # Inner span is empty so the legacy "no source loaded yet"
-      # behaviour is preserved — the element is in the DOM but its
-      # text content is empty.
-      check line.textContent == ""
-
-      dispose()
-
-  test "DB-trace move populates #code-state-line-0 with formatted text":
-    createRoot proc(dispose: proc()) =
-      let (store, _) = makeStoreWithMock()
-      let vm = createStateVM(store)
-      let r = MockRenderer()
-
-      let panel = renderStatePanel[MockRenderer, MockNode](r, vm)
-      let line = findCodeStateLine(panel)
-
-      # Simulate the DB-trace move handler in ``state.nim``: it pushes
-      # the resolved source-line into the store. The view must update
-      # reactively (matching the wasm_example "state panel loaded
-      # initially" GUI assertion which waits for the text).
+      # Even after updating codeStateLine in the store, the Variables pane
+      # omits the redundant current-position bar (Variable-State-Pane.md 2026-12-03).
       store.updateCodeStateLine(11, "let x = 3;")
-
-      # After the update the element no longer carries the ``no-code``
-      # modifier and its text matches the legacy ``excerpt`` markup.
-      check "no-code" notin line.attributes["class"]
-      check "code-state-line" in line.attributes["class"]
-      check line.textContent == "11 | let x = 3;"
-      # Mirrors the Playwright assertion shape: the test waits for
-      # ``${ENTRY_LINE} | `` to appear in the locator's text.
-      check "11 | " in line.textContent
-
-      dispose()
-
-  test "code-state-line text falls back to no-code when source clears":
-    createRoot proc(dispose: proc()) =
-      let (store, _) = makeStoreWithMock()
-      let vm = createStateVM(store)
-      let r = MockRenderer()
-
-      let panel = renderStatePanel[MockRenderer, MockNode](r, vm)
-      let line = findCodeStateLine(panel)
-
-      store.updateCodeStateLine(10, "fn main() {")
-      check "no-code" notin line.attributes["class"]
-      check line.textContent == "10 | fn main() {"
-
-      # Editor unloaded / source no longer available — fall back to
-      # the no-code state so the element is still present in the DOM.
-      store.updateCodeStateLine(10, "")
-      check "no-code" in line.attributes["class"]
-      check line.textContent == ""
+      check findByClassOrNil(panel, "code-state-line") == nil
+      check findByIdOrNil(panel, "code-state-line-0") == nil
 
       dispose()
 
@@ -2054,10 +2138,10 @@ suite "IsoNim Calltrace Panel — call lines":
       let rows = findAllByClass(container, "calltrace-call-line")
       check rows.len == 2
 
-      # The depth offset is the row's first child, 8px a level:
-      # depth 0 => "0px", depth 3 => "24px".
+      # The depth offset is the row's first child, 20px a level (D-117, the
+      # spec's indent): depth 0 => "0px", depth 3 => "60px".
       check rows[0].children[0].styles["min-width"] == "0px"
-      check rows[1].children[0].styles["min-width"] == "24px"
+      check rows[1].children[0].styles["min-width"] == "60px"
 
       dispose()
 
@@ -2086,7 +2170,8 @@ suite "IsoNim Calltrace Panel — call lines":
 
       # Click the second row's name — the row's click target.
       check rows.len == 2
-      findById(panel, "local-call-text-1").fireEvent("click")
+      check findById(panel, "local-call-text-1").press("calltrace", ekRow,
+        proc(op: string; attr: AttributeReader): bool = pressCalltrace(vm, op, attr))
 
       check vm.selectedEntry.val.isSome
       check vm.selectedEntry.val.get == 1'i64
@@ -2145,7 +2230,9 @@ suite "IsoNim Calltrace Panel — call lines":
       let beforeCount = mock.receivedCommands.len
 
       check rows.len == 1
-      findById(panel, "local-call-text-0").fireEvent("dblclick")
+      check findById(panel, "local-call-text-0").press("calltrace", ekRow,
+        proc(op: string; attr: AttributeReader): bool = pressCalltrace(vm, op, attr),
+        gesture = "DoubleClick")
 
       drain()
 
@@ -2261,6 +2348,13 @@ proc calltraceJumpsSince(mock: MockBackendService; first: int): seq[JsonNode] =
     if mock.receivedCommands[i].command == "ct/calltrace-jump":
       result.add mock.receivedCommands[i].args
 
+proc pressSearchResult(vm: CalltraceVM; row: MockNode): bool =
+  ## A press on a search result as the page's pointer listener performs it
+  ## (Input-Routing-And-Keymaps.md §5.1): the operation the row carries, run
+  ## by its procedure (`pane_presses`) on the row's own attributes.
+  pressCalltrace(vm, row.attributes.getOrDefault("data-ct-operation", ""),
+                 proc(name: string): string = row.attributes.getOrDefault(name, ""))
+
 suite "IsoNim Calltrace Panel — search results":
 
   test "a search result jumps to its own match, not the last one":
@@ -2298,7 +2392,7 @@ suite "IsoNim Calltrace Panel — search results":
 
         # The FIRST row: the case the reporter saw land on the last match.
         let beforeFirst = mock.receivedCommands.len
-        rows[0].fireEvent("mousedown")
+        discard pressSearchResult(vm, rows[0])
         drain()
         let firstJumps = mock.calltraceJumpsSince(beforeFirst)
         check firstJumps.len == 1
@@ -2315,7 +2409,7 @@ suite "IsoNim Calltrace Panel — search results":
         # The MIDDLE row, carrying a source revision, so a shared capture of
         # either neighbour cannot pass for it.
         let beforeMiddle = mock.receivedCommands.len
-        rows[1].fireEvent("mousedown")
+        discard pressSearchResult(vm, rows[1])
         drain()
         let middleJumps = mock.calltraceJumpsSince(beforeMiddle)
         check middleJumps.len == 1
@@ -2460,8 +2554,8 @@ suite "IsoNim Calltrace Panel — call arguments":
 
       let mainNames = findAllByClass(rows[0], "call-arg-name")
       check mainNames.len == 2
-      check mainNames[0].textContent == "argc="
-      check mainNames[1].textContent == "argv="
+      check mainNames[0].textContent == "argc: "
+      check mainNames[1].textContent == "argv: "
 
       let mainTexts = findAllByClass(rows[0], "call-arg-text")
       check mainTexts.len == 2
@@ -2476,7 +2570,7 @@ suite "IsoNim Calltrace Panel — call arguments":
 
       let solveNames = findAllByClass(rows[1], "call-arg-name")
       check solveNames.len == 1
-      check solveNames[0].textContent == "board="
+      check solveNames[0].textContent == "board: "
 
       let solveTexts = findAllByClass(rows[1], "call-arg-text")
       check solveTexts.len == 1
@@ -2544,7 +2638,7 @@ suite "IsoNim Calltrace Panel — call arguments":
       check argsAfter.len == 1
       let nameEl = findByClass(argsAfter[0], "call-arg-name")
       check nameEl != nil
-      check nameEl.textContent == "x="
+      check nameEl.textContent == "x: "
       let textEl = findByClass(argsAfter[0], "call-arg-text")
       check textEl != nil
       check textEl.textContent == "42"
@@ -2571,11 +2665,11 @@ suite "IsoNim Calltrace Panel — guide-line geometry":
     # Rows 1-2: top to bottom, then a connector. Row 3: top to centre.
     check segs == @[
       (x1: 13.0, y1: 15.0, x2: 13.0, y2: 30.0),
-      (x1: 13.0, y1: 30.0, x2: 21.0, y2: 30.0),
-      (x1: 21.0, y1: 30.0, x2: 21.0, y2: 60.0),
-      (x1: 21.0, y1: 60.0, x2: 21.0, y2: 60.0),
-      (x1: 21.0, y1: 60.0, x2: 21.0, y2: 90.0),
-      (x1: 21.0, y1: 90.0, x2: 13.0, y2: 90.0),
+      (x1: 13.0, y1: 30.0, x2: 33.0, y2: 30.0),
+      (x1: 33.0, y1: 30.0, x2: 33.0, y2: 60.0),
+      (x1: 33.0, y1: 60.0, x2: 33.0, y2: 60.0),
+      (x1: 33.0, y1: 60.0, x2: 33.0, y2: 90.0),
+      (x1: 33.0, y1: 90.0, x2: 13.0, y2: 90.0),
       (x1: 13.0, y1: 90.0, x2: 13.0, y2: 105.0),
     ]
 
@@ -3333,7 +3427,8 @@ suite "IsoNim Event Log Panel — rows":
       let rows = eventRowsOf(panel)
 
       check vm.selectedRow.val.isNone
-      rows[1].fireEvent("click")
+      check rows[1].press("eventLog", ekRow,
+        proc(op: string; attr: AttributeReader): bool = pressEventLog(vm, op, attr))
       check vm.selectedRow.val.isSome
       check vm.selectedRow.val.get == 1
       check "selected" in rows[1].attributes["class"]
@@ -3378,11 +3473,12 @@ suite "IsoNim Event Log Panel — sorting":
       let header = findByClass(panel, "eventLog-column-header")
       let index = findByClass(header, "eventLog-index")
       check index != nil
-      index.fireEvent("click")
+      proc sort(op: string; attr: AttributeReader): bool = pressEventLog(vm, op, attr)
+      check index.press("eventLog", ekHeader, sort)
       check vm.order().column == elcIndex
       check vm.order().ascending
       check "▲" in index.textContent
-      index.fireEvent("click")
+      check index.press("eventLog", ekHeader, sort)
       check vm.order().column == elcIndex
       check not vm.order().ascending
       check "▼" in index.textContent
@@ -3402,7 +3498,9 @@ suite "IsoNim Event Log Panel — footer":
       store.applyEventLogRows(@[makeTestEvent(1, "event", 1, "a")], 0,
                               recordsTotal = 150)
       let panel = renderEventLog(vm)
-      vm.viewport.val = Viewport(rows: 20, firstRow: 40)
+      # Through `setViewport`, the one way a view reports (#904: the footer
+      # reads the report as SHOWN, not the debounced request's viewport).
+      vm.setViewport(Viewport(rows: 20, firstRow: 40))
 
       let footer = findByClass(panel, "data-tables-footer")
       check "41to60" in footer.attributes["class"]
@@ -3871,7 +3969,7 @@ suite "IsoNim Point List Panel — structure":
 
       dispose()
 
-  test "renders header with title":
+  test "has no header: the pane's tab names it (D-82)":
     createRoot proc(dispose: proc()) =
       let (store, _) = makeStoreWithMock()
       let vm = createPointListVM(store)
@@ -3879,9 +3977,8 @@ suite "IsoNim Point List Panel — structure":
 
       let panel = renderPointListPanel[MockRenderer, MockNode](r, vm)
 
-      let title = findByClass(panel, "point-list-title")
-      check title != nil
-      check title.textContent == "Points"
+      check findByClassOrNil(panel, "point-list-header") == nil
+      check findByClassOrNil(panel, "point-list-title") == nil
 
       dispose()
 
@@ -3921,12 +4018,14 @@ suite "IsoNim Point List Panel — structure":
       let panel = renderPointListPanel[MockRenderer, MockNode](r, vm)
       let empty = findByClass(panel, "point-list-empty")
       check empty.styles.getOrDefault("display", "") == "block"
+      check panel.attributes.getOrDefault("data-empty", "") == "true"
 
       store.pointList.rows.val = @[PointListEntry(kind: PointKindBreakpoint,
         label: "breakpoint", path: "/src/main.py", line: 3, enabled: true)]
 
       check findAllByClass(panel, "point-list-row").len == 1
       check empty.styles.getOrDefault("display", "") == "none"
+      check panel.attributes.getOrDefault("data-empty", "") == "false"
       check findByClass(panel, "point-list-location").textContent ==
         "/src/main.py:3"
 
@@ -4059,13 +4158,14 @@ suite "IsoNim Scratchpad Panel — structure":
 
       dispose()
 
-  test "empty-overlay carries the legacy invitation copy verbatim":
-    # The exact wording is part of the user-facing contract — the
-    # tooltip / docs describe the same flow.  A regression here would
-    # be a UX change masquerading as a refactor.
-    check ScratchpadEmptyStateText.startsWith(
-      "You can add values from other components by right clicking")
-    check "Add value to scratchpad" in ScratchpadEmptyStateText
+  test "empty-overlay carries the spec's invitation copy verbatim":
+    # The exact wording is part of the user-facing contract: it is the
+    # spec's (codetracer-specs GUI/Core-Panes/Scratchpad-Pane.md, "Empty
+    # State").  A regression here would be a UX change masquerading as a
+    # refactor.
+    check ScratchpadEmptyStateText ==
+      "Right-click on values in the Call Trace, Flow, or State panes to " &
+      "add them here for comparison."
 
 # ---------------------------------------------------------------------------
 # Row rendering
@@ -4099,8 +4199,11 @@ suite "IsoNim Scratchpad Panel — row rendering":
       let panel = renderScratchpadPanel[MockRenderer, MockNode](r, vm)
       vm.addValue(makeScratchpadEntry("x", "99"))
 
+      # D-115: each pinned value is a group (its line, then its readings
+      # when it is open); the row is the group's first child.
       let list = findByClass(panel, "value-components-container")
-      let row = list.children[0]
+      check "scratchpad-value-group" in list.children[0].attributes["class"]
+      let row = list.children[0].children[0]
       check "scratchpad-value-view" in row.attributes["class"]
 
       let btn = findByClass(row, "ct-button-image-sm-secondary")
@@ -4126,7 +4229,8 @@ suite "IsoNim Scratchpad Panel — row rendering":
 
       let name = findByClass(panel, "value-name")
       check name != nil
-      check name.textContent == "board[1][2]: "
+      # D-115: no colon after the name, as in Variables.
+      check name.textContent == "board[1][2]"
 
       let textNode = findByClass(panel, "value-expanded-text")
       check textNode != nil
@@ -4177,7 +4281,7 @@ suite "IsoNim Scratchpad Panel — row rendering":
       vm.addValue(makeScratchpadEntry("crash", "<error: boom>", isError = true))
 
       let list = findByClass(panel, "value-components-container")
-      let row = list.children[0]
+      let row = list.children[0].children[0]
       check "scratchpad-value-error" in row.attributes["class"]
 
       let errorText = findByClass(panel, "value-error")
@@ -4201,18 +4305,146 @@ suite "IsoNim Scratchpad Panel — row rendering":
       let list = findByClass(panel, "value-components-container")
       check list.children.len == 3
       check findByClass(list.children[0],
-                        "value-name").textContent == "z: "
+                        "value-name").textContent == "z"
       check findByClass(list.children[0],
                         "value-expanded-text").textContent == "26"
       check findByClass(list.children[1],
-                        "value-name").textContent == "a: "
+                        "value-name").textContent == "a"
       check findByClass(list.children[1],
                         "value-expanded-text").textContent == "1"
       check findByClass(list.children[2],
-                        "value-name").textContent == "m: "
+                        "value-name").textContent == "m"
       check findByClass(list.children[2],
                         "value-expanded-text").textContent == "13"
 
+      dispose()
+
+# ---------------------------------------------------------------------------
+# D-115: where and when, readings, the panel bar
+# ---------------------------------------------------------------------------
+
+proc scratchpadReading(text: string; ticks: int64;
+                       iteration = -1): ScratchpadReading =
+  ScratchpadReading(valueText: text, known: true, path: "/src/main.rb",
+                    line: 128, ticks: ticks, iteration: iteration)
+
+proc pinnedAt(expression: string; r: ScratchpadReading): ScratchpadValueEntry =
+  result = makeScratchpadEntry(expression, r.valueText)
+  result.readings = @[r]
+
+suite "IsoNim Scratchpad Panel — where and when (D-115)":
+
+  test "a pinned value shows where and when it was taken under its line":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createScratchpadVM(store)
+      let r = MockRenderer()
+      let panel = renderScratchpadPanel[MockRenderer, MockNode](r, vm)
+      vm.addValue(pinnedAt("huge", scratchpadReading("12", 998)))
+      let note = findByClass(panel, "scratchpad-value-note")
+      check note.textContent == "main.rb:128 · tick 998"
+      check findAllByClass(panel, "value-type").len == 0
+      dispose()
+
+  test "a value read three times says so, and opens into its readings":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createScratchpadVM(store)
+      let r = MockRenderer()
+      let panel = renderScratchpadPanel[MockRenderer, MockNode](r, vm)
+      vm.addValue(pinnedAt("counter", scratchpadReading("1005", 689, 3)))
+      vm.addValue(pinnedAt("counter", scratchpadReading("1002", 433, 1)))
+      vm.addValue(pinnedAt("counter", scratchpadReading("1004", 587, 2)))
+      check findByClass(panel, "value-expanded-text").textContent ==
+        "1002, 1004, 1005"
+      check findByClass(panel, "scratchpad-value-note").textContent ==
+        "main.rb:128 · 3 readings"
+      check findAllByClass(panel, "scratchpad-value-reading").len == 0
+
+      vm.toggleExpand("0")
+      let readings = findAllByClass(panel, "scratchpad-value-reading")
+      check readings.len == 3
+      check findByClass(readings[0], "value-name").textContent == "pass 1"
+      check findByClass(readings[0], "scratchpad-reading-tick").textContent ==
+        "tick 433"
+      check findByClass(readings[2], "value-expanded-text").textContent == "1005"
+      # A reading carries the attributes the shared right-click menu reads.
+      check readings[1].attributes["data-scratchpad-entry"] == "0"
+      check readings[1].attributes["data-scratchpad-reading"] == "1"
+      dispose()
+
+  test "the bar counts the pinned values and hides when there are none":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createScratchpadVM(store)
+      let r = MockRenderer()
+      let panel = renderScratchpadPanel[MockRenderer, MockNode](r, vm)
+      let bar = findByClass(panel, "scratchpad-bar")
+      check "hidden" in bar.attributes["class"]
+      vm.addValue(makeScratchpadEntry("a", "1"))
+      check "hidden" notin bar.attributes["class"]
+      check pinnedCountText(vm) == "1 value"
+      vm.addValue(makeScratchpadEntry("b", "2"))
+      check pinnedCountText(vm) == "2 values"
+      let clear = findByClass(bar, "scratchpad-clear-all")
+      check clear.tag == "button"
+      check clear.textContent == "Clear"      # the spec's [Clear]
+      vm.clearAll()
+      check "hidden" in bar.attributes["class"]
+      dispose()
+
+suite "IsoNim Scratchpad Panel — narrow panel (D-118)":
+
+  test "cut floors: short names and values stay whole, long ones keep 3 characters and …":
+    check cutFloor("--sp-name-floor", "e", 4) == "--sp-name-floor: 1ch"
+    check cutFloor("--sp-name-floor", "huge", 4) == "--sp-name-floor: 4ch"
+    # A cut floor is a fifth of a character more (D-120: an exact 4ch box
+    # held only two characters and the "…").
+    check cutFloor("--sp-name-floor", "unique_tiers", 4) == "--sp-name-floor: 4.2ch"
+    check cutFloor("--sp-value-floor", "10000", 8) == "--sp-value-floor: 5ch"
+    check cutFloor("--sp-value-floor", "@[1, 2, 3, 4, …]", 8) ==
+      "--sp-value-floor: 4.2ch"
+    # Characters, not bytes: "Zürich" is 6 characters.
+    check cutFloor("--sp-value-floor", "Zürich", 8) == "--sp-value-floor: 6ch"
+
+  test "a row tells the stylesheet its name's and value's floors":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createScratchpadVM(store)
+      let r = MockRenderer()
+      let panel = renderScratchpadPanel[MockRenderer, MockNode](r, vm)
+      vm.addValue(makeScratchpadEntry("initial_shield", "10000"))
+      check findByClass(panel, "value-name-container").attributes["style"] ==
+        "--sp-name-floor: 4.2ch"
+      check findByClass(panel, "scratchpad-value-text").attributes["style"] ==
+        "--sp-value-floor: 5ch"
+      dispose()
+
+suite "IsoNim Variables Panel — narrow panel (D-120)":
+
+  test "a name's floor counts its colon; a value's floor is Scratchpad's":
+    let short = VariableViewState(name: "huge",
+                                  value: "1267650600228229401496703205376")
+    let long = VariableViewState(name: "unique_tiers", value: "5")
+    check nameFloor(short) == "--st-name-floor: 5ch"       # "huge:" whole
+    check nameFloor(long) == "--st-name-floor: 4.2ch"      # "uni…"
+    check valueFloor(short) == "--st-value-floor: 4.2ch"   # "126…"
+    check valueFloor(long) == "--st-value-floor: 1ch"      # "5" whole
+
+  test "a row tells the stylesheet its floors, and the name's tooltip names it":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createStateVM(store)
+      let r = MockRenderer()
+      store.updateLocals(@[makeVariable("initial_shield", "10000", "Integer")])
+      let panel = renderStatePanel[MockRenderer, MockNode](r, vm)
+      let row = findAllByClass(panel, "value-expanded")[0]
+      let nameBox = findByClass(row, "value-name-container")
+      check nameBox.attributes["style"] == "--st-name-floor: 4.2ch"
+      check findByClass(row, "value-view").parent.attributes["style"] ==
+        "--st-value-floor: 5ch"
+      check findByClass(row, "value-name").attributes.getOrDefault("title") ==
+        "initial_shield\nType: Integer"
       dispose()
 
 # ---------------------------------------------------------------------------
@@ -4448,128 +4680,95 @@ suite "IsoNim Scratchpad Panel — vm":
 # Shell structure tests
 # ---------------------------------------------------------------------------
 
+# CodeTracer-Shell.md §7.7: the desktop's Shell pane draws the shared model's
+# rows, gutter and words. The model is fed through its own entry points (the
+# bytes and the report line a pty and `ct record` carry); the real session is
+# the `test_plat61_shell*` suites'.
+
+proc fedShell(): ShellVM =
+  result = createShellVM()
+  result.screen = newShellScreen(30, 4)
+  result.receiveOutput("$ ./build.sh\r\n")
+  result.receiveEvent(%*{"kind": "RecordingCommand", "status": "WorkingStatus",
+                         "actionId": 5, "command": "prog.py"})
+  result.receiveOutput("\e[31mred\e[0m out\r\nmore\r\n")
+  result.receiveEvent(%*{"kind": "RecordingCommand", "status": "OkStatus",
+                         "actionId": 5, "command": "prog.py",
+                         "trace": {"recordingId": "0191abcd-0000-7000-8000-000000000005",
+                                   "outputFolder": "/tmp/rec5"}})
+  result.receiveOutput("$ ")
+
 suite "IsoNim Shell Panel — structure":
-
-  test "renders root with shell-component class":
+  test "renders the status, one row per line and the gutter":
     createRoot proc(dispose: proc()) =
-      let (store, _) = makeStoreWithMock()
-      let vm = createShellVM(store)
+      let vm = fedShell()
       let r = MockRenderer()
-
       let panel = renderShellPanel[MockRenderer, MockNode](r, vm)
-
-      check panel.kind == mnkElement
       check panel.tag == "div"
-      check panel.attributes["class"] == "shell-component isonim-shell"
-
+      check "isonim-shell" in panel.attributes["class"]
+      check panel.attributes["data-state"] == "idle"
+      check findByClass(panel, "shell-status").textContent == "Shell — not started"
+      let rows = findAllByClass(panel, "shell-row")
+      check rows.len == 4
+      check rows[0].attributes["data-line"] == "0"
+      check rows[1].attributes["data-mark"] == "start"
+      check rows[1].attributes["data-tone"] == "ok"
+      check rows[2].attributes["data-mark"] == "range"
+      check rows[3].attributes["data-mark"] == "none"
+      let gutters = findAllByClass(panel, "shell-gutter")
+      check gutters[1].textContent == "●"
+      check gutters[2].textContent == "│"
+      check gutters[1].attributes["title"] ==
+        "recorded command: prog.py — recording 0191abcd — open the recording"
+      check findAllByClass(rows[1], "shell-text")[0].textContent == "red out" & " ".repeat(23)
+      check vm.shellRowsText() == @["  $ ./build.sh", "● red out", "│ more", "  $"]
       dispose()
-
-  test "renders output area":
-    createRoot proc(dispose: proc()) =
-      let (store, _) = makeStoreWithMock()
-      let vm = createShellVM(store)
-      let r = MockRenderer()
-
-      let panel = renderShellPanel[MockRenderer, MockNode](r, vm)
-
-      let output = findByClass(panel, "shell-output")
-      check output != nil
-
-      dispose()
-
-  test "renders input with prompt":
-    createRoot proc(dispose: proc()) =
-      let (store, _) = makeStoreWithMock()
-      let vm = createShellVM(store)
-      let r = MockRenderer()
-
-      let panel = renderShellPanel[MockRenderer, MockNode](r, vm)
-
-      let prompt = findByClass(panel, "shell-prompt")
-      check prompt != nil
-      check prompt.textContent == "$ "
-
-      let input = findByClass(panel, "shell-input")
-      check input != nil
-      check input.attributes["placeholder"] == "Enter command..."
-
-      dispose()
-
-  test "history indicator hidden by default":
-    createRoot proc(dispose: proc()) =
-      let (store, _) = makeStoreWithMock()
-      let vm = createShellVM(store)
-      let r = MockRenderer()
-
-      let panel = renderShellPanel[MockRenderer, MockNode](r, vm)
-
-      let indicator = findByClass(panel, "shell-history-indicator")
-      check indicator != nil
-      check indicator.styles.getOrDefault("display", "none") == "none"
-
-      dispose()
-
-# ---------------------------------------------------------------------------
-# Shell interaction tests
-# ---------------------------------------------------------------------------
 
 suite "IsoNim Shell Panel — interactions":
-
-  test "input buffer reflects in input field":
+  test "a press on a recording's gutter opens it; the rows follow new output":
     createRoot proc(dispose: proc()) =
-      let (store, _) = makeStoreWithMock()
-      let vm = createShellVM(store)
+      let vm = fedShell()
+      var opened: seq[string]
+      vm.openRecording = proc(a: ShellAction): string =
+        opened.add a.traceFolder
+        ""
       let r = MockRenderer()
-
       let panel = renderShellPanel[MockRenderer, MockNode](r, vm)
-
-      let input = findByClass(panel, "shell-input")
-
-      vm.setInput("print(x)")
-
-      check input.attributes["value"] == "print(x)"
-
+      let gutters = findAllByClass(panel, "shell-gutter")
+      fireEvent(gutters[1], "click")
+      check opened == @["/tmp/rec5"]
+      check findByClass(panel, "shell-status").textContent ==
+        "Shell — not started · opened recording 0191abcd"
+      vm.receiveOutput("ls\r\nfile\r\n")
+      let rows = findAllByClass(panel, "shell-row")
+      check rows.len == 4
+      check rows[^1].attributes["data-line"] == "5"
       dispose()
 
-  test "history indicator shown when navigating":
+  test "keys go to the model: the shell's taken, the prefix's next one passed on":
     createRoot proc(dispose: proc()) =
-      let (store, _) = makeStoreWithMock()
-      let vm = createShellVM(store)
+      let vm = createShellVM()
+      var typed = ""
+      vm.host.start = proc(c, r: int): string = ""
+      vm.host.input = proc(d: string) = typed.add d
+      vm.startShell(20, 3)
       let r = MockRenderer()
-
-      # Submit some history entries
-      vm.setInput("cmd1")
-      vm.submitInput()
-      vm.setInput("cmd2")
-      vm.submitInput()
-
       let panel = renderShellPanel[MockRenderer, MockNode](r, vm)
-
-      let indicator = findByClass(panel, "shell-history-indicator")
-      check indicator.styles["display"] == "none"
-
-      vm.historyUp()
-
-      check indicator.styles["display"] == "inline"
-      check "2" in indicator.textContent
-
+      check panel.attributes["data-state"] == "running"
+      let enter = MockEvent(key: "Enter")
+      fireEventWith(panel, "keydown", enter)
+      check typed == "\r"
+      check enter.defaultPrevented
+      vm.prefixArmed = true
+      let passed = MockEvent(key: "Tab")
+      fireEventWith(panel, "keydown", passed)
+      check not passed.defaultPrevented        # CodeTracer's key now
+      check typed == "\r"
+      check shellKeyOfDom("ArrowUp", false, false, false).key == "Up"
+      check shellKeyOfDom("a", true, false, false) ==
+        ShellKey(key: "a", text: "a", ctrl: true)
+      check shellKeyOfDom(" ", false, false, false).key == "Space"
       dispose()
-
-  test "scroll indicator shown when scrolled":
-    createRoot proc(dispose: proc()) =
-      let (store, _) = makeStoreWithMock()
-      let vm = createShellVM(store)
-      let r = MockRenderer()
-
-      let panel = renderShellPanel[MockRenderer, MockNode](r, vm)
-
-      let scrollInd = findByClass(panel, "shell-scroll-indicator")
-      check scrollInd.styles["display"] == "none"
-
-      vm.scroll(10)
-
-      check scrollInd.styles["display"] == "inline"
-      check "10" in scrollInd.textContent
 
 # ===========================================================================
 # Terminal Output panel tests
@@ -4821,7 +5020,8 @@ suite "IsoNim Terminal Output Panel — interactions":
       let fragNode = lineNode.children[0]
 
       mock.clearReceivedCommands()
-      fragNode.fireEvent("click")
+      check fragNode.press("terminalOutput", ekRow,
+        proc(op: string; attr: AttributeReader): bool = pressTerminalOutput(vm, op, attr))
 
       let req = mock.findCommand("ct/event-jump")
       check req.isSome
@@ -4891,7 +5091,8 @@ suite "IsoNim Terminal Output Panel — PLAT-52":
       let lines = findAllByClass(panel, "terminal-line")
       check lines.len == 3
       mock.clearReceivedCommands()
-      lines[1].children[0].fireEvent("click")
+      check lines[1].children[0].press("terminalOutput", ekRow,
+        proc(op: string; attr: AttributeReader): bool = pressTerminalOutput(vm, op, attr))
       let jump = mock.findCommand("ct/event-jump")
       check jump.isSome
       check jump.get.args["directLocationRRTicks"].getInt == 20
@@ -5089,7 +5290,11 @@ suite "IsoNim Build Panel — structure":
       check findByClassOrNil(panel, "build-header-controls") != nil
       check findByClassOrNil(panel, "build-stop-btn") != nil
       check findByClassOrNil(panel, "build-clear-btn") != nil
-      check findByClassOrNil(panel, "build-scroll-btn") != nil
+      # D-71: the verdict bar's actions are labelled; the auto-scroll toggle
+      # is gone (a running build follows its output by itself).
+      check findByClassOrNil(panel, "build-run-btn") != nil
+      check findByClassOrNil(panel, "build-jump-btn") != nil
+      check findByClassOrNil(panel, "build-scroll-btn") == nil
 
       let outputContainer = findByClass(panel, "build-output-container")
       check outputContainer != nil
@@ -5130,7 +5335,7 @@ suite "IsoNim Build Panel — structure":
 
 suite "IsoNim Build Panel — header reactivity":
 
-  test "running build shows 'running <command>' header":
+  test "running build shows the 'Building…' verdict":
     createRoot proc(dispose: proc()) =
       let (store, _) = makeStoreWithMock()
       let vm = createBuildVM(store)
@@ -5142,7 +5347,7 @@ suite "IsoNim Build Panel — header reactivity":
       vm.setRunning(true)
 
       let label = findByClass(panel, "build-command-label")
-      check label.textContent == "running cargo build"
+      check label.textContent == "Building…"
 
       let header = findByClass(panel, "build-header")
       # No success / failure modifier while running.
@@ -5167,7 +5372,7 @@ suite "IsoNim Build Panel — header reactivity":
       vm.setCode(0)
 
       let label = findByClass(panel, "build-command-label")
-      check label.textContent == "build succeeded"
+      check label.textContent == "Build succeeded"
       let header = findByClass(panel, "build-header")
       check "build-succeeded" in header.attributes["class"]
 
@@ -5185,7 +5390,10 @@ suite "IsoNim Build Panel — header reactivity":
       vm.setCode(7)
 
       let label = findByClass(panel, "build-command-label")
-      check label.textContent == "build failed (exit code 7)"
+      check label.textContent == "Build failed"
+      # D-71: the exit code is one of the counts beside the verdict.
+      let counts = findByClass(panel, "build-verdict-counts")
+      check "exit code 7" in counts.textContent
       let header = findByClass(panel, "build-header")
       check "build-failed" in header.attributes["class"]
 
@@ -5363,25 +5571,28 @@ suite "IsoNim Build Panel — interactions":
 
       dispose()
 
-  test "auto-scroll button toggles the active modifier":
+  test "D-71: Stop shows only while running; Rerun and Clear only after":
     createRoot proc(dispose: proc()) =
       let (store, _) = makeStoreWithMock()
       let vm = createBuildVM(store)
       let r = MockRenderer()
 
       let panel = renderBuildPanel[MockRenderer, MockNode](r, vm)
-      let scrollBtn = findByClass(panel, "build-scroll-btn")
+      let stopBtn = findByClass(panel, "build-stop-btn")
+      let runBtn = findByClass(panel, "build-run-btn")
+      let clearBtn = findByClass(panel, "build-clear-btn")
 
-      # autoScroll defaults to true; the active class is present.
-      check "active" in scrollBtn.attributes["class"]
+      vm.setCommand("cargo build")
+      vm.setRunning(true)
+      check stopBtn.styles.getOrDefault("display", "") == "inline-flex"
+      check runBtn.styles.getOrDefault("display", "") == "none"
+      check clearBtn.styles.getOrDefault("display", "") == "none"
 
-      scrollBtn.fireEvent("click")
-      check vm.autoScroll.val == false
-      check "active" notin scrollBtn.attributes["class"]
-
-      scrollBtn.fireEvent("click")
-      check vm.autoScroll.val == true
-      check "active" in scrollBtn.attributes["class"]
+      vm.appendLine(makeBuildLine("Compiling foo"))
+      vm.setCode(0)
+      check stopBtn.styles.getOrDefault("display", "") == "none"
+      check runBtn.styles.getOrDefault("display", "") == "inline-flex"
+      check clearBtn.styles.getOrDefault("display", "") == "inline-flex"
 
       dispose()
 
@@ -6454,7 +6665,9 @@ suite "IsoNim Search Results Panel — interactions":
 
       let rows = findAllByClass(panel, "search-results-match-row")
       check rows.len == 1
-      rows[0].fireEvent("click")
+      if rows.len == 1:
+        check rows[0].press("search", ekRow,
+          proc(op: string; attr: AttributeReader): bool = pressSearchResults(vm, op, attr))
 
       check opened.len == 1
       check opened[0][0] == "src/main.nim"
@@ -6490,7 +6703,9 @@ suite "IsoNim Search Results Panel — interactions":
       check groups.len == 2
       let bGroupRows = findAllByClass(groups[1], "fif-match-row")
       check bGroupRows.len == 2
-      bGroupRows[1].fireEvent("click")
+      if bGroupRows.len == 2:
+        check bGroupRows[1].press("search", ekRow,
+          proc(op: string; attr: AttributeReader): bool = pressSearchResults(vm, op, attr))
 
       check opened.len == 1
       check opened[0][0] == "b.nim"
@@ -6534,7 +6749,7 @@ suite "IsoNim No-Source Panel — structure":
 
       dispose()
 
-  test "renders the Whoops! header and the content wrapper":
+  test "renders the title and the content wrapper":
     createRoot proc(dispose: proc()) =
       let (store, _) = makeStoreWithMock()
       let vm = createNoSourceVM(store)
@@ -6544,7 +6759,7 @@ suite "IsoNim No-Source Panel — structure":
 
       let header = findByClass(panel, "unknown-location-header")
       check header != nil
-      check "Whoops" in header.textContent
+      check "No source code" in header.textContent
 
       let content = findByClass(panel, "unknown-location-content")
       check content != nil
@@ -6559,9 +6774,9 @@ suite "IsoNim No-Source Panel — structure":
 
       let panel = renderNoSourcePanel[MockRenderer, MockNode](r, vm)
 
-      let borders = findAllByClass(panel, "unknown-border")
-      # Only the location border (no message border, no history blocks).
-      check borders.len == 1
+      # Only the (empty) details lists: no message, no history line.
+      check findAllByClass(panel, "unknown-location-details").len == 2
+      check findByClassOrNil(panel, "unknown-location-history") == nil
 
       let messageNode = findByClassOrNil(panel, "unknown-location-message")
       check messageNode == nil
@@ -6607,9 +6822,9 @@ suite "IsoNim No-Source Panel — content":
         line: 42,
       ))
 
-      check "Function: 'main'" in panel.textContent
-      check "Path: 'src/example.nim'" in panel.textContent
-      check "Line: '42'" in panel.textContent
+      check "Functionmain" in panel.textContent
+      check "Filesrc/example.nim" in panel.textContent
+      check "Line42" in panel.textContent
 
       dispose()
 
@@ -6627,9 +6842,9 @@ suite "IsoNim No-Source Panel — content":
         line: 42,
       ))
 
-      check "Function: 'main'" in panel.textContent
-      check "Path:" notin panel.textContent
-      check "Line: '42'" in panel.textContent
+      check "Functionmain" in panel.textContent
+      check "Filesrc" notin panel.textContent
+      check "Line42" in panel.textContent
 
       dispose()
 
@@ -6647,9 +6862,9 @@ suite "IsoNim No-Source Panel — content":
         line: -1,
       ))
 
-      check "Function: 'main'" in panel.textContent
-      check "Path: 'src/example.nim'" in panel.textContent
-      check "Line:" notin panel.textContent
+      check "Functionmain" in panel.textContent
+      check "Filesrc/example.nim" in panel.textContent
+      check "Line4" notin panel.textContent
 
       dispose()
 
@@ -6665,7 +6880,7 @@ suite "IsoNim No-Source Panel — content":
 
       let addressNode = findByClass(panel, "unknown-location-address")
       check addressNode != nil
-      check "Originating address: 0xdeadbeef" in addressNode.textContent
+      check "Address0xdeadbeef" in addressNode.textContent
 
       dispose()
 
@@ -6681,7 +6896,7 @@ suite "IsoNim No-Source Panel — content":
 
       let signalNode = findByClass(panel, "unknown-location-signal")
       check signalNode != nil
-      check "Signal received: SIGSEGV" in signalNode.textContent
+      check "SignalSIGSEGV" in signalNode.textContent
 
       dispose()
 
@@ -6705,8 +6920,8 @@ suite "IsoNim No-Source Panel — history":
         action: "step",
       ))
 
-      check "We were in 'src/main.nim'" in panel.textContent
-      check "operation: 'step'" in panel.textContent
+      check "from main.nim" in panel.textContent
+      check "with \"step\"" in panel.textContent
 
       let buttonNode = findByClass(panel, "jump-back-button")
       check buttonNode != nil
@@ -6733,7 +6948,7 @@ suite "IsoNim No-Source Panel — history":
       # Then clear.
       vm.setHistory(NoSourceHistoryInfo())
       check findByClassOrNil(panel, "jump-back-button") == nil
-      check "We were in" notin panel.textContent
+      check "You came here" notin panel.textContent
 
       dispose()
 
@@ -6754,7 +6969,7 @@ suite "IsoNim No-Source Panel — history":
       ))
 
       check findByClassOrNil(panel, "jump-back-button") == nil
-      check "We were in" notin panel.textContent
+      check "You came here" notin panel.textContent
 
       dispose()
 
@@ -7073,7 +7288,8 @@ suite "IsoNim Step List Panel — row rendering":
       check findByClassOrNil(panel, "step-line-location") != nil
       check findByClassOrNil(panel, "step-line-source-code") != nil
       check "-2" in panel.textContent
-      check "example.nim:42[main]" in panel.textContent
+      check "example.nim:42" in panel.textContent
+      check findByClassOrNil(panel, "step-line-function") != nil
       check "echo 1" in panel.textContent
 
       dispose()
@@ -7470,162 +7686,6 @@ suite "IsoNim Step List Panel — interactions":
 
       dispose()
 
-# ===========================================================================
-# Calltrace Editor panel tests
-# ===========================================================================
-#
-# Cover the IsoNim Calltrace Editor placeholder view introduced in
-# section 1.45 of the IsoNim migration handoff.  The legacy Karax
-# ``method render`` emitted only an empty
-# ``<div class="component-container calltrace-editor">`` and the
-# per-call helpers (``openNewCall`` / ``callView``) were not invoked
-# from anywhere — they were dead-or-rarely-used helpers preserved
-# across earlier refactors.  The IsoNim view keeps the same parity-
-# faithful empty container so any CSS rules and Playwright selectors
-# keyed on either class continue to work.
-#
-# Suites:
-# - structure         — root class + childlessness + container constant
-# - lifecycle         — markMounted / markUnmounted reactivity
-# - vm                — defaults + signal independence
-
-suite "IsoNim Calltrace Editor Panel — structure":
-
-  test "renders root with the component-container and calltrace-editor classes":
-    createRoot proc(dispose: proc()) =
-      let (store, _) = makeStoreWithMock()
-      let vm = createCalltraceEditorVM(store)
-      let r = MockRenderer()
-
-      let panel = renderCalltraceEditorPanel[MockRenderer, MockNode](r, vm)
-
-      check panel.kind == mnkElement
-      check panel.tag == "div"
-      let cls = panel.attributes["class"]
-      check "component-container" in cls
-      check "calltrace-editor" in cls
-
-      dispose()
-
-  test "container constant matches the legacy componentContainerClass output":
-    # ``CalltraceEditorContainerClass`` mirrors what
-    # ``componentContainerClass("calltrace-editor")`` produced in the
-    # legacy Karax render (``"component-container calltrace-editor"``).
-    # If the legacy template ever changes shape this regression test
-    # will tell us before the panel-mounted DOM diverges.
-    check CalltraceEditorContainerClass == "component-container calltrace-editor"
-
-  test "renders no children — placeholder shell only":
-    createRoot proc(dispose: proc()) =
-      let (store, _) = makeStoreWithMock()
-      let vm = createCalltraceEditorVM(store)
-      let r = MockRenderer()
-
-      let panel = renderCalltraceEditorPanel[MockRenderer, MockNode](r, vm)
-
-      # Match the legacy Karax ``method render`` which emitted an
-      # empty container.  No headers, no buttons, no nested editors.
-      check panel.children.len == 0
-
-      dispose()
-
-  test "renders nothing additional after re-evaluation (idempotent shell)":
-    createRoot proc(dispose: proc()) =
-      let (store, _) = makeStoreWithMock()
-      let vm = createCalltraceEditorVM(store)
-      let r = MockRenderer()
-
-      let panel = renderCalltraceEditorPanel[MockRenderer, MockNode](r, vm)
-      let initialChildCount = panel.children.len
-
-      # Touching the lifecycle signal must not introduce new DOM
-      # children — the placeholder is intentionally inert.
-      vm.markMounted()
-      vm.markUnmounted()
-
-      check panel.children.len == initialChildCount
-
-      dispose()
-
-# ---------------------------------------------------------------------------
-# Calltrace Editor lifecycle tests
-# ---------------------------------------------------------------------------
-
-suite "IsoNim Calltrace Editor Panel — lifecycle":
-
-  test "markMounted flips the mounted signal to true":
-    createRoot proc(dispose: proc()) =
-      let (store, _) = makeStoreWithMock()
-      let vm = createCalltraceEditorVM(store)
-
-      check vm.mounted.val == false
-      vm.markMounted()
-      check vm.mounted.val == true
-
-      dispose()
-
-  test "markUnmounted flips the mounted signal back to false":
-    createRoot proc(dispose: proc()) =
-      let (store, _) = makeStoreWithMock()
-      let vm = createCalltraceEditorVM(store)
-
-      vm.markMounted()
-      check vm.mounted.val == true
-      vm.markUnmounted()
-      check vm.mounted.val == false
-
-      dispose()
-
-  test "render-effect runs on mount transitions without errors":
-    # The placeholder view subscribes to ``mounted`` so future readers
-    # establish the dependency edge.  Toggling the signal exercises
-    # the reactive subscription and must not throw.
-    createRoot proc(dispose: proc()) =
-      let (store, _) = makeStoreWithMock()
-      let vm = createCalltraceEditorVM(store)
-      let r = MockRenderer()
-
-      discard renderCalltraceEditorPanel[MockRenderer, MockNode](r, vm)
-      vm.markMounted()
-      vm.markUnmounted()
-      vm.markMounted()
-
-      check vm.mounted.val == true
-
-      dispose()
-
-# ---------------------------------------------------------------------------
-# Calltrace Editor VM defaults
-# ---------------------------------------------------------------------------
-
-suite "IsoNim Calltrace Editor Panel — vm":
-
-  test "createCalltraceEditorVM defaults mounted to false":
-    createRoot proc(dispose: proc()) =
-      let (store, _) = makeStoreWithMock()
-      let vm = createCalltraceEditorVM(store)
-
-      check vm.mounted.val == false
-      check not vm.store.isNil
-
-      dispose()
-
-  test "two VM instances have independent mounted signals":
-    # Single-instance panels in production share one VM, but the
-    # constructor itself must produce isolated reactive state —
-    # otherwise headless tests would leak between cases.
-    createRoot proc(dispose: proc()) =
-      let (store, _) = makeStoreWithMock()
-      let vmA = createCalltraceEditorVM(store)
-      let vmB = createCalltraceEditorVM(store)
-
-      vmA.markMounted()
-
-      check vmA.mounted.val == true
-      check vmB.mounted.val == false
-
-      dispose()
-
 # ---------------------------------------------------------------------------
 # REPL Panel — display-mode dispatch
 # ---------------------------------------------------------------------------
@@ -7690,7 +7750,7 @@ suite "IsoNim REPL Panel — structure":
       let msg = findByClass(panel, "repl-disabled-msg")
       check msg != nil
       check msg.children[0].text ==
-        "The Repl Component is not supported for Db based traces 'noir'"
+        "The REPL isn't available for noir traces."
       # The form / history container belong to the enabled branch and
       # must not appear here.
       check findByTagOrNil(panel, "form") == nil
@@ -7776,7 +7836,7 @@ suite "IsoNim REPL Panel — display mode reactivity":
       let msg = findByClass(panel, "repl-disabled-msg")
       check msg != nil
       check msg.children[0].text ==
-        "The Repl Component is not supported for Db based traces 'ruby'"
+        "The REPL isn't available for ruby traces."
 
       dispose()
 
@@ -7792,12 +7852,16 @@ suite "IsoNim REPL Panel — display mode reactivity":
 
       var msg = findByClass(panel, "repl-disabled-msg")
       check msg.children[0].text ==
-        "The Repl Component is not supported for Db based traces 'noir'"
+        "The REPL isn't available for noir traces."
 
       vm.setLangName("cadence")
       msg = findByClass(panel, "repl-disabled-msg")
       check msg.children[0].text ==
-        "The Repl Component is not supported for Db based traces 'cadence'"
+        "The REPL isn't available for cadence traces."
+
+      vm.setLangName("")
+      msg = findByClass(panel, "repl-disabled-msg")
+      check msg.children[0].text == "The REPL isn't available for this trace."
 
       dispose()
 
@@ -8191,7 +8255,9 @@ suite "IsoNim Low Level Code Panel — structure":
       # And the toggle is present, and reads its default-on state.
       let toggle = findByClass(headerContainer, "low-level-code-sync")
       check toggle != nil
-      check toggle.textContent == "sync on"
+      # D-137: a checkbox with its words; the state is `aria-checked`.
+      check toggle.textContent == "Sync"
+      check toggle.attributes.getOrDefault("aria-checked", "") == "true"
 
       dispose()
 
@@ -8297,8 +8363,11 @@ suite "IsoNim Low Level Code Panel — instruction list":
       let rows = instructionRowsOf(listContainer)
       let firstRow = rows[0]
       let secondRow = rows[1]
-      check findByClass(firstRow, "low-level-code-instruction-source")
-        .textContent == "src/main.nim:12"
+      # Part 59 (D-101): the row shows the file's name and line; the full
+      # `path:line` is its tooltip.
+      let sourceCell = findByClass(firstRow, "low-level-code-instruction-source")
+      check sourceCell.textContent == "main.nim:12"
+      check r.getAttribute(sourceCell, "title") == "src/main.nim:12"
       check findByClassOrNil(secondRow, "low-level-code-instruction-source") == nil
 
       dispose()
@@ -8494,7 +8563,8 @@ suite "IsoNim Low Level Code Panel — interactions":
 
       mock.clearReceivedCommands()
       let listContainer = findByClass(panel, "low-level-code-instructions")
-      instructionRowsOf(listContainer)[1].fireEvent("click")
+      check instructionRowsOf(listContainer)[1].press("lowLevelCode", ekRow,
+        proc(op: string; attr: AttributeReader): bool = pressLowLevel(vm, op, attr))
 
       check mock.receivedCommands.len == 1
       let sent = mock.receivedCommands[0]
@@ -8650,6 +8720,27 @@ suite "IsoNim Request Panel — structure":
 
       dispose()
 
+  test "the list's message: none served, then filtered away, then hidden (D-78)":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createRequestPanelVM(store)
+      let r = MockRenderer()
+
+      let panel = renderRequestPanel[MockRenderer, MockNode](r, vm)
+      let empty = findByClass(panel, "request-panel-empty")
+      check empty.attributes["class"] == "request-panel-empty"
+      check empty.textContent == RequestsEmptyText
+
+      vm.addRequest("GET", "/api/users", 200, 25, 512, 100)
+      check "hidden" in empty.attributes["class"]
+      check empty.textContent == ""
+
+      vm.setFilterMethod("POST")
+      check empty.attributes["class"] == "request-panel-empty"
+      check empty.textContent == RequestsNoMatchText
+
+      dispose()
+
 # ---------------------------------------------------------------------------
 # Row rendering
 # ---------------------------------------------------------------------------
@@ -8792,7 +8883,8 @@ suite "IsoNim Request Panel — selection":
       vm.addRequest("GET", "/b", 200, 0, 0, 0)
 
       let body = findByClass(panel, "request-table-body")
-      body.children[1].fireEvent("click")
+      check body.children[1].press("requests", ekRow,
+        proc(op: string; attr: AttributeReader): bool = pressRequests(vm, op, attr))
 
       check vm.selectedIndex.val == 1
       check "selected" in body.children[1].attributes["class"]
@@ -9312,7 +9404,7 @@ suite "IsoNim Trace Log Panel — structure":
 
       dispose()
 
-  test "header columns label rr-ticks / Location / Function / Locals":
+  test "header columns label Tick / Location / Function / Locals (D-129)":
     createRoot proc(dispose: proc()) =
       let (store, _) = makeStoreWithMock()
       let vm = createTraceLogVM(store)
@@ -9328,7 +9420,9 @@ suite "IsoNim Trace Log Panel — structure":
       check locCols.len == 1
       check fnCols.len == 1
       check localsCols.len == 1
-      check cols[0].textContent == "rr-ticks"
+      # The Event Log's names: the time column is "Tick" in both logs; the
+      # upper case is the style's.
+      check cols[0].textContent == "Tick"
       check locCols[0].textContent == "Location"
       check fnCols[0].textContent == "Function"
       check localsCols[0].textContent == "Locals"
@@ -9424,8 +9518,8 @@ suite "IsoNim Trace Log Panel — row rendering":
       let row = body.children[0]
       let indicator = findByClass(row, "event-rr-ticks-line")
       check indicator != nil
-      # 500 in [0, 1000] -> 50%
-      check "50%" in indicator.attributes["style"]
+      # 500 in [0, 1000] -> half the bar filled
+      check indicator.attributes["style"] == "width: 50.0%"
 
       dispose()
 
@@ -9679,6 +9773,130 @@ suite "IsoNim Trace Log Panel — vm":
   test "rowClass adds the selected modifier when selected":
     check isonim_trace_log_view.rowClass(false) == "trace-log-row"
     check isonim_trace_log_view.rowClass(true) == "trace-log-row selected"
+
+# ---------------------------------------------------------------------------
+# D-129: the Event Log's table — Find, the footer, the tick bar's extent
+# ---------------------------------------------------------------------------
+
+suite "IsoNim Trace Log Panel — the Event Log's table (D-129)":
+
+  test "the toolbar holds the Event Log's Find field":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createTraceLogVM(store)
+      let r = MockRenderer()
+      let panel = renderTraceLogPanel[MockRenderer, MockNode](r, vm)
+      let toolbar = findByClass(panel, "ct-panel-toolbar")
+      check toolbar != nil
+      let field = findByClass(toolbar, "traceLog-search-field")
+      check field != nil
+      check field.attributes["placeholder"] == FindPlaceholder
+      dispose()
+
+  test "Find shows only the rows that contain the text, case ignored":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createTraceLogVM(store)
+      let r = MockRenderer()
+      let panel = renderTraceLogPanel[MockRenderer, MockNode](r, vm)
+      vm.addEntry(makeTraceEntry(100, locals = "counter=1002"))
+      vm.addEntry(makeTraceEntry(200, functionName = "Checkout",
+                                 locals = "counter=1004"))
+      vm.addEntry(makeTraceEntry(300, path = "src/pay.rb", line = 7))
+      let body = findByClass(panel, "trace-log-table-body")
+      check body.children.len == 3
+
+      vm.setSearchQuery("CHECKOUT")
+      check vm.shownRows.val == @[1]
+      check body.children.len == 1
+      check vm.matchCountLabel() == "1 / 3"
+
+      vm.setSearchQuery("pay.rb:7")
+      check vm.shownRows.val == @[2]
+
+      vm.clearSearchQuery()
+      check body.children.len == 3
+      check vm.matchCountLabel() == "3 matches"
+      dispose()
+
+  test "a row found by Find still goes to its own stop":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createTraceLogVM(store)
+      let r = MockRenderer()
+      let panel = renderTraceLogPanel[MockRenderer, MockNode](r, vm)
+      vm.addEntry(makeTraceEntry(100, locals = "a=1", eventId = 11))
+      vm.addEntry(makeTraceEntry(200, locals = "b=2", eventId = 22))
+      vm.setSearchQuery("b=2")
+      let body = findByClass(panel, "trace-log-table-body")
+      check body.children.len == 1
+      vm.selectEntry(1)
+      # The one row shown is entry 1, so it is the selected one.
+      check "selected" in body.children[0].attributes["class"]
+      dispose()
+
+  test "a search that hides every row says so":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createTraceLogVM(store)
+      let r = MockRenderer()
+      let panel = renderTraceLogPanel[MockRenderer, MockNode](r, vm)
+      vm.addEntry(makeTraceEntry(100))
+      let empty = findByClass(panel, "trace-log-empty")
+      check "hidden" in empty.attributes["class"]
+      vm.setSearchQuery("nothing like this")
+      check "hidden" notin empty.attributes["class"]
+      check empty.textContent == NoMatchText
+      vm.clearSearchQuery()
+      check "hidden" in empty.attributes["class"]
+      dispose()
+
+  test "the footer counts the rows shown":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createTraceLogVM(store)
+      let r = MockRenderer()
+      let panel = renderTraceLogPanel[MockRenderer, MockNode](r, vm)
+      vm.addEntry(makeTraceEntry(100, locals = "a=1"))
+      vm.addEntry(makeTraceEntry(200, locals = "b=2"))
+      let footer = findByClass(panel, "data-tables-footer")
+      check footer != nil
+      check findByClass(footer, "data-tables-footer-rows-count").textContent == "2"
+      vm.setSearchQuery("b=2")
+      check findByClass(footer, "data-tables-footer-rows-count").textContent == "1"
+      dispose()
+
+  test "the tick bar measures against the recording's end, not the placeholder":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createTraceLogVM(store)
+      # The desktop's legacy rows carry a 100 000 placeholder end.
+      let entry = makeTraceEntry(500, minRRTicks = 0, maxRRTicks = 100_000)
+      check vm.tickPercent(entry) == 0.5
+      # Once the recording's end is known (the Event Log learns it), the bar
+      # is measured as the Event Log's are.
+      var timeline = store.timeline.val
+      timeline.maxRRTicks = 2000'u64
+      store.timeline.val = timeline
+      check vm.tickPercent(entry) == 25.0
+      dispose()
+
+  test "the end a WebAssembly core sends measures the bars, raised never lowered (D-131)":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createTraceLogVM(store)
+      let entry = makeTraceEntry(500, minRRTicks = 0, maxRRTicks = 100_000)
+      # Under `-d:ctWasmPanes` the page's store loads no event rows; the core
+      # that does sends the end (`recordingEnd`), and the page raises it.
+      store.raiseRecordingEnd(2000'u64)
+      check store.eventLog.maxRRTicks.val == 2000'u64
+      check store.timeline.val.maxRRTicks == 2000'u64
+      check vm.tickPercent(entry) == 25.0
+      # A smaller end (an older message) does not shrink the recording.
+      store.raiseRecordingEnd(1000'u64)
+      check store.timeline.val.maxRRTicks == 2000'u64
+      check vm.tickPercent(entry) == 25.0
+      dispose()
 
 # ===========================================================================
 # Filesystem panel tests
@@ -9949,11 +10167,12 @@ suite "IsoNim Filesystem Panel — tree rendering":
       let row = findByClass(panel, "jstree-anchor")
       check not vm.isExpanded("src")
 
-      row.fireEvent("click")
+      proc activate(op: string; attr: AttributeReader): bool = pressFileTree(vm, op, attr)
+      check row.press("fileTree", ekRow, activate)
       check vm.isExpanded("src")
 
       # The tree is rebuilt on the change: click the new anchor.
-      findByClass(panel, "jstree-anchor").fireEvent("click")
+      check findByClass(panel, "jstree-anchor").press("fileTree", ekRow, activate)
       check not vm.isExpanded("src")
 
       dispose()
@@ -9971,7 +10190,8 @@ suite "IsoNim Filesystem Panel — tree rendering":
         makeFsEntry("foo.nim", path = "/trace/files/foo.nim"),
       ]))
 
-      findByClass(panel, "jstree-anchor").fireEvent("click")
+      check findByClass(panel, "jstree-anchor").press("fileTree", ekRow,
+        proc(op: string; attr: AttributeReader): bool = pressFileTree(vm, op, attr))
       check openedPath == "/trace/files/foo.nim"
 
       dispose()
@@ -10517,7 +10737,7 @@ suite "IsoNim Command Palette Panel — row rendering":
 
       dispose()
 
-  test "symbol rows append the ': <symbolKind>' suffix":
+  test "symbol rows show their kind as the dim detail (D-113)":
     createRoot proc(dispose: proc()) =
       let (store, _) = makeStoreWithMock()
       let vm = createCommandPaletteVM(store)
@@ -10531,7 +10751,7 @@ suite "IsoNim Command Palette Panel — row rendering":
 
       let suffixes = findAllByClass(panel, "command-result-suffix")
       check suffixes.len == 2
-      check suffixes[0].textContent == ": function"
+      check suffixes[0].textContent == "function"
       # Non-symbol rows render an empty suffix slot.
       check suffixes[1].textContent == ""
 
@@ -10763,13 +10983,142 @@ suite "IsoNim Command Palette Panel — vm":
     check rowZebraClass(2) == "command-even"
     check rowZebraClass(99) == "command-odd"
 
-  test "rowSuffixText emits ': <symbolKind>' only for symbol rows":
+  test "rowSuffixText gives a symbol's kind and where it is (D-113)":
     check rowSuffixText(makeCpEntry("Foo", kind = cprkSymbol,
                                     symbolKind = "function")) ==
-      ": function"
+      "function"
+    check rowSuffixText(makeCpEntry("Foo", kind = cprkSymbol,
+                                    file = "/p/lib/pricing.rb", line = 18,
+                                    symbolKind = "method")) ==
+      "method \u00B7 pricing.rb:18"
     # Symbol row without a populated symbolKind renders an empty suffix.
     check rowSuffixText(makeCpEntry("Foo", kind = cprkSymbol)) == ""
     check rowSuffixText(makeCpEntry("plain")) == ""
+
+  # D-112: the palette's quick fixes.
+  test "labelRuns cuts the shown name into matched and plain runs":
+    check labelRuns("main.rb", [0, 1, 2, 3]) == @[("main", true), (".rb", false)]
+    check labelRuns("Step In", [5]) == @[("Step ", false), ("I", true), ("n", false)]
+    check labelRuns("abc", []) == @[("abc", false)]
+    check labelRuns("abc", [-1, 9]) == @[("abc", false)]
+
+  test "emptyStateText says what found nothing":
+    check emptyStateText("") == CommandPaletteEmptyStateText
+    check emptyStateText("zzqx") == "No files match \u201Czzqx\u201D"
+    check emptyStateText(":zzqx") == "No commands match \u201Czzqx\u201D"
+    check emptyStateText(":") == "No commands found"
+
+  test "rowSuffixText shows a row's detail; a symbol keeps its kind":
+    var file = makeCpEntry("/p/lib/x.rb", kind = cprkFile)
+    file.detail = "lib"
+    check rowSuffixText(file) == "lib"
+    check rowSuffixText(makeCpEntry("Foo", kind = cprkSymbol,
+                                    symbolKind = "class")) == "class"
+
+  test "a message row is never chosen and runs nothing":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createCommandPaletteVM(store)
+      let r = MockRenderer()
+      var ran = -1
+      vm.onResultRun = proc(index: int) = ran = index
+      let panel = renderCommandPalettePanel[MockRenderer, MockNode](r, vm)
+      var note = makeCpEntry("This recording has no symbol index yet",
+                             kind = cprkSymbol)
+      note.note = true
+      vm.setResults([note])
+      let rows = findAllByClass(panel, "command-result")
+      check rows.len == 1
+      check "command-note" in rows[0].attributes["class"]
+      check "ct-menu-item--chosen" notin rows[0].attributes["class"]
+      check rows[0].attributes.getOrDefault("aria-disabled") == "true"
+      rows[0].fireEvent("click")
+      check ran == -1
+      dispose()
+
+  test "matched letters, the name for a file, the chevron for a folder":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createCommandPaletteVM(store)
+      let r = MockRenderer()
+      let panel = renderCommandPalettePanel[MockRenderer, MockNode](r, vm)
+      var file = makeCpEntry("/p/main.rb", kind = cprkFile)
+      file.label = "main.rb"
+      file.marks = @[0, 1, 2, 3]
+      var folder = makeCpEntry("View")
+      folder.opensMenu = true
+      vm.setResults([file, folder])
+      let labels = findAllByClass(panel, "command-result-value")
+      check labels[0].textContent == "main.rb"
+      let matches = findAllByClass(panel, "command-result-match")
+      check matches.len == 1
+      check matches[0].textContent == "main"
+      check findAllByClass(panel, "ct-menu-item-trailing").len == 1
+      dispose()
+
+  # D-113: the redesign.
+  test "sections: a heading above each run of rows, counting its choices":
+    var a1 = makeCpEntry("main.rb", kind = cprkFile)
+    a1.section = "Recent files"
+    var m1 = makeCpEntry("Commands")
+    m1.section = "Search for"
+    var m2 = makeCpEntry("Symbols")
+    m2.section = "Search for"
+    var n = makeCpEntry("a message")
+    n.note = true
+    n.section = "Search for"
+    let rows = @[a1, m1, m2, n]
+    check sectionCounts(rows) == @[1, 2, 2, 2]
+    check startsSection(rows, 0)
+    check startsSection(rows, 1)
+    check not startsSection(rows, 2)
+    check not startsSection(@[makeCpEntry("x")], 0)
+
+  test "start screen: headings without counts, no key hints, no icons":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createCommandPaletteVM(store)
+      let r = MockRenderer()
+      let panel = renderCommandPalettePanel[MockRenderer, MockNode](r, vm)
+      var recent = makeCpEntry("/p/main.rb", kind = cprkFile)
+      recent.label = "main.rb"
+      recent.section = "Recent files"
+      var mode = makeCpEntry("Symbols")
+      mode.tag = ":sym"
+      mode.tagIsCode = true
+      mode.section = "Search for"
+      vm.setResults([recent, mode])
+      let heads = findAllByClass(panel, "command-section-header")
+      check heads.len == 2
+      check findAllByClass(panel, "command-section-title")[0].textContent ==
+        "Recent files"
+      check findAllByClass(panel, "command-section-count").len == 0
+      check findAllByClass(panel, "command-hints").len == 0
+      check findAllByClass(panel, "command-icon").len == 0
+      check findAllByClass(panel, "ct-menu-item-icon").len == 0
+      let tags = findAllByClass(panel, "command-result-tag")
+      check tags.len == 1
+      check tags[0].textContent == ":sym"
+      check "command-result-tag-code" in tags[0].attributes["class"]
+      dispose()
+
+  test "search results: a heading with its count, and the shortcut":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createCommandPaletteVM(store)
+      let r = MockRenderer()
+      let panel = renderCommandPalettePanel[MockRenderer, MockNode](r, vm)
+      var step = makeCpEntry("Step Over")
+      step.detail = "Debug"
+      step.keys = "F10"
+      step.section = "Commands"
+      vm.setQuery(":step")
+      vm.setResults([step])
+      check findAllByClass(panel, "command-section-count")[0].textContent == "1"
+      check findAllByClass(panel, "command-hints").len == 0
+      check findAllByClass(panel, "command-result-keys")[0].textContent == "F10"
+      check findAllByClass(panel, "command-result-detail")[0].textContent == "Debug"
+      dispose()
 
   test "containerClass appends 'hidden' only when isActive is false":
     check isonim_command_palette_view.containerClass(true) ==
@@ -10911,6 +11260,42 @@ suite "IsoNim Welcome Screen — structure":
 
       let options = findAllByClass(panel, "start-option")
       check options.len == 2
+
+      dispose()
+
+  test "the record form's backend picker is the design system's Dropdown (D-88)":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createWelcomeScreenVM(store)
+      let r = MockRenderer()
+      vm.showNewRecord()
+      vm.setRecordExecutable("/tmp/main.c")
+      vm.setRecordBackendAvailability(RecordBackendAvailability(
+        nativeBackendInstalled: true, hostPlatform: rhpLinux))
+      check vm.showRecordBackendChoice.val
+
+      let panel = renderWelcomeScreenPanel[MockRenderer, MockNode](r, vm)
+      check findAllByTag(panel, "select").len == 0
+      let host = findByClass(panel, "record-backend-picker")
+      check host != nil
+      let triggers = findAllByClass(panel, "record-backend-select")
+      check triggers.len == 1
+      if host != nil and triggers.len == 1:
+        let chosen = host.attributes.getOrDefault("data-value", "")
+        check chosen.len > 0
+        check runBoundOperation(triggers[0], "dropdown.toggle", PressInfo())
+        let rows = findAllByClass(panel, "ah-dropdown-item")
+        check rows.len == vm.recordBackendOptions.val.len
+        var other = ""
+        for row in rows:
+          let id = row.attributes.getOrDefault("data-ah-dropdown-item", "")
+          let marked = "ct-menu-item--chosen" in row.attributes.getOrDefault("class", "")
+          check marked == (id == chosen)
+          if id != chosen and other.len == 0:
+            other = id
+            check runBoundOperation(row, "dropdown.choose", PressInfo())
+        check other.len > 0
+        check recordBackendWireName(vm.newRecord.val.backendChoice) == other
 
       dispose()
 
@@ -11426,8 +11811,7 @@ suite "IsoNim Agent Activity Panel — structure":
 
       check findByClass(panel, "agent-diff-file-path").textContent == "/repo/a.nim"
       findByClass(panel, "agent-diff-file-row").fireEvent("click")
-      findByClass(panel, "agent-diff-unified-btn").fireEvent("click")
-      check openedTargets == @["file:a1:9", "unified:a1"]
+      check openedTargets == @["file:a1:9"]
       let shell = findByClass(panel, "shell-container")
       check shell != nil
       check shell.attributes["id"] == shellContainerId(42)
@@ -11757,10 +12141,12 @@ suite "IsoNim VCS Panel — structure":
       # with its path (the host scrolls to it), and the file's own button
       # opens that one file. No separate commit-diff button is left.
       findByClass(panel, "vcs-commit-header").fireEvent("click")
-      findByClass(panel, "vcs-commit-toggle").fireEvent("click")
+      proc vcs(op: string; attr: AttributeReader): bool =
+        pressVcs(vm, callbacks, op, attr)
+      check findByClass(panel, "vcs-commit-toggle").press("vcs", ekToggle, vcs)
       findByClass(panel, "vcs-accordion-file").fireEvent("click")
       check findByClassOrNil(panel, "vcs-commit-diff-btn") == nil
-      findByClass(panel, "vcs-file-diff-btn").fireEvent("click")
+      check findByClass(panel, "vcs-file-diff-btn").press("vcs", ekRow, vcs)
 
       check openedCommit == (0, "commit:abc123")
       check toggled == (0, true, false)
@@ -11950,7 +12336,8 @@ suite "IsoNim VCS Panel — structure":
       let commitButtons = findAllByClass(panel, "vcs-file-diff-btn")
       check commitButtons.len == 2
       if commitButtons.len == 2:
-        commitButtons[1].fireEvent("click")
+        check commitButtons[1].press("vcs", ekRow,
+          proc(op: string; attr: AttributeReader): bool = pressVcs(vm, callbacks, op, attr))
         check openedDiff == "commit:abc123:src/other.nim"
         # The button must not double as a row click.
         check selectedFile == ""
@@ -11966,7 +12353,8 @@ suite "IsoNim VCS Panel — structure":
       let reviewButtons = findAllByClass(panel, "vcs-file-diff-btn")
       check reviewButtons.len == 1
       if reviewButtons.len == 1:
-        reviewButtons[0].fireEvent("click")
+        check reviewButtons[0].press("vcs", ekRow,
+          proc(op: string; attr: AttributeReader): bool = pressVcs(vm, callbacks, op, attr))
         check openedDiff == "file:src/main.nim"
         check selectedFile == ""
 

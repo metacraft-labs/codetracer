@@ -1,0 +1,55 @@
+scenario: 1
+name: editor/word-wrap-toggles-for-the-session
+pack: codetracer
+summary: >-
+  The configured default (`editor.wordWrap: wordWrapColumn` at 40) wraps a
+  long line onto four rows, the line number on its first row only. Alt+Z,
+  View > Word Wrap (a checkmark) and the palette's View: Toggle Word Wrap
+  each flip the file's wrap. The toggle is ephemeral by default: after a
+  restart the file is back at the configured default.
+
+stage:
+  - use: write-project
+    with:
+      files:
+        main.py: "x = 1\ns = \"alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa quebec romeo sierra tango\"\ny = 2\n"
+  - use: plant-config
+    with:
+      file: .config.yaml
+      content: "editor:\n  wordWrap: wordWrapColumn\n  wordWrapColumn: 40\n"
+  - use: open-project
+    with: { folder: $project, file: main.py }
+
+steps:
+  - wait: { until: { at: 'editor[file="main.py"]/line[number="3"]', present: true }, timeout: 120s }
+  # The default from the configuration: four rows of at most 40 columns.
+  - expect: { at: 'editor[file="main.py"]/line[number="2"]', rows: 4 }
+  - expect: { at: 'editor[file="main.py"]/line[number="1"]', rows: 1 }
+  - click: { at: 'editor[file="main.py"]/line[number="1"]', anchor: text-start }
+  # The keybinding.
+  - chord: { bound: editor.toggle-word-wrap }
+  - wait: { until: { at: 'editor[file="main.py"]/line[number="2"]', rows: 1 }, timeout: 10s }
+  # The menu item, unticked now, ticks and wraps again.
+  - click: { at: menu-bar }
+  - hover: { at: 'menu-bar/menu[label="View"]', for: 500ms }
+  - wait: { until: { at: 'menu-bar/menu-item[label="Word Wrap"]', present: true }, timeout: 10s }
+  - expect: { at: 'menu-bar/menu-item[label="Word Wrap"]', checked: false }
+  - hover: { at: 'menu-bar/menu-item[label="Filesystem"]', for: 300ms }
+  - click: { at: 'menu-bar/menu-item[label="Word Wrap"]' }
+  - wait: { until: { at: 'editor[file="main.py"]/line[number="2"]', rows: 4 }, timeout: 10s }
+  - click: { at: menu-bar }
+  - hover: { at: 'menu-bar/menu[label="View"]', for: 500ms }
+  - wait: { until: { at: 'menu-bar/menu-item[label="Word Wrap"]', checked: true }, timeout: 10s }
+  - chord: Esc
+  - chord: Esc
+  # The palette.
+  - chord: Ctrl+p
+  - wait: { until: { at: omnibox, focused: true }, timeout: 10s }
+  - type: ":Toggle Word Wrap"
+  - wait: { until: { at: 'omnibox/option[label="View: Toggle Word Wrap"]', kind: command }, timeout: 10s }
+  - click: 'omnibox/option[label="View: Toggle Word Wrap"]'
+  - wait: { until: { at: 'editor[file="main.py"]/line[number="2"]', rows: 1 }, timeout: 10s }
+  # Ephemeral: a later session opens the file at the configured default.
+  - act: { use: relaunch-front-end }
+  - wait: { until: { at: 'editor[file="main.py"]/line[number="3"]', present: true }, timeout: 120s }
+  - expect: { at: 'editor[file="main.py"]/line[number="2"]', rows: 4 }

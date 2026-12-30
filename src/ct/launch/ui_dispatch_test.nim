@@ -33,6 +33,7 @@
 ## publication.
 
 import std/[os, osproc, streams, strutils, unittest]
+import ../../common/assertion_tally
 
 import ui_dispatch
 import ../../common/config
@@ -40,7 +41,7 @@ import ../../common/config
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count, and inside a `const` block the
 # declaration is invisible to it.
-const ExpectedAssertions = 44
+const ExpectedAssertions = 54
 
 var countedAssertions = 0
 
@@ -65,18 +66,35 @@ let
   shippedDefaultConfig = root / "src" / "config" / "default_config.yaml"
   shippedCaps = root / "packaging" / "codetracer-tui.caps"
 
-var
-  scratch = ""
-  originalDir = ""
+# Made here, before any case, rather than by the first case: `ct test` runs
+# each case alone, in its own process, and a case that found `scratch` empty
+# would write its configuration files into the working directory. The first
+# case asserts the tree exists; the last removes it.
+let
+  originalDir = getCurrentDir()
+  scratch = getTempDir() / ("plat1-ui-dispatch-" & $getCurrentProcessId())
+removeDir(scratch)
+createDir(scratch)
+
+# The suite writes the user's configuration file. It must never be the
+# developer's own: refuse to run unless the config dir lies in a scratch
+# `CODETRACER_HOME` (the lane gives every file one; `state_isolation` too).
+doAssert getEnv("CODETRACER_HOME").len > 0 and
+  userConfigDir.startsWith(getEnv("CODETRACER_HOME")),
+  "ui_dispatch_test writes a user configuration; it runs only with a scratch " &
+  "CODETRACER_HOME, but the config dir is " & userConfigDir
 
 proc writeConfig(dir, body: string) =
+  ## The user's configuration is `body`, for a case run from working folder
+  ## `dir` (created). Only the user's file is ever read (SEC-895).
   createDir(dir)
-  writeFile(dir / configPath, body)
+  createDir(userConfigDir)
+  writeFile(userConfigDir / configPath, body)
 
 proc readUiFrom(dir: string): string =
-  ## `configuredUiValue` as seen from `dir`. The working directory is the input
-  ## to the subject — `findConfig` walks up from it — so it is set rather than
-  ## passed.
+  ## `configuredUiValue` as seen from working folder `dir`. The working folder
+  ## must NOT change the answer (SEC-895); it is set so that a reader that
+  ## searched it would be caught.
   let previous = getCurrentDir()
   setCurrentDir(dir)
   try:
@@ -91,10 +109,6 @@ suite "PLAT-1 §5 layer 3: reading `ui` out of a real configuration file":
     # than as a resolution failure several cases later. Not a skip.
     ck fileExists(shippedDefaultConfig)
     ck fileExists(shippedCaps)
-    originalDir = getCurrentDir()
-    scratch = getTempDir() / ("plat1-ui-dispatch-" & $getCurrentProcessId())
-    removeDir(scratch)
-    createDir(scratch)
     ck dirExists(scratch)
 
   test "a top-level `ui` key is read, in every spelling a user writes":
@@ -156,28 +170,25 @@ suite "PLAT-1 §5 layer 3: reading `ui` out of a real configuration file":
     writeConfig(emptyFile, "")
     ck readUiFrom(emptyFile) == ""
 
-  test "the NEAREST configuration wins, and stops the walk":
-    # `common/config.findConfig` walks up from the working directory and stops
-    # at the first file it finds. A reader that kept walking would let a config
-    # three directories up answer for a project that has one of its own — the
-    # setting would then depend on where the user stood.
+  test "a `.config.yaml` in the working folder or above it is never read (SEC-895)":
+    # Settings come only from the user's own configuration. A file that
+    # arrives with a checkout — in the working folder or any folder above it —
+    # must not choose the front-end `ct` hands off to.
     let outer = scratch / "walk"
     let inner = outer / "a" / "b"
-    writeConfig(outer, "ui: webui\n")
     createDir(inner)
-    # From `outer/a/b` with no file of its own, the walk finds `outer`'s.
-    ck readUiFrom(inner) == "webui"
-    # …and a file at `outer/a` shadows it.
-    writeConfig(outer / "a", "ui: tui\n")
-    ck readUiFrom(inner) == "tui"
-    # …and one at `inner` shadows that.
-    writeConfig(inner, "ui: electron\n")
-    ck readUiFrom(inner) == "electron"
-    # A nearer file with NO key answers "" rather than deferring outward. That
-    # is the same rule stated from the other side, and it is the one a reader
-    # that "kept looking for an answer" would get wrong.
+    writeFile(outer / configPath, "ui: webui\n")
+    writeFile(outer / "a" / configPath, "ui: tui\n")
+    writeFile(inner / configPath, "ui: electron\n")
+    removeFile(userConfigDir / configPath)
+    ck readUiFrom(inner) == ""                 # no user file: no answer
+    writeConfig(inner, "ui: gui\n")
+    ck readUiFrom(inner) == "gui"              # the user's, not the folders'
     writeConfig(inner, "theme: \"x\"\n")
-    ck readUiFrom(inner) == ""
+    ck readUiFrom(inner) == ""                 # the user's file has no `ui`
+    # The folders' files are untouched.
+    ck readFile(outer / configPath) == "ui: webui\n"
+    ck readFile(inner / configPath) == "ui: electron\n"
 
   test "reading the configuration creates nothing and rewrites nothing":
     # `common/config.loadConfig` — the ordinary loader — CREATES
@@ -186,27 +197,27 @@ suite "PLAT-1 §5 layer 3: reading `ui` out of a real configuration file":
     # that, so it must have no effect at all. Asserted on a directory holding a
     # file this reader cannot parse.
     let dir = scratch / "no-side-effects"
-    createDir(dir)
     let body = "this: is: not: yaml:\n\t- [\n"
-    writeFile(dir / configPath, body)
+    writeConfig(dir, body)
     var before: seq[string] = @[]
-    for kind, path in walkDir(dir):
+    for kind, path in walkDir(userConfigDir):
       before.add path.lastPathPart
     ck readUiFrom(dir) == ""
     var after: seq[string] = @[]
-    for kind, path in walkDir(dir):
+    for kind, path in walkDir(userConfigDir):
       after.add path.lastPathPart
     ck after == before
-    ck after.len == 1
+    ck configPath in after
     # Byte for byte: the file the reader could not use is the file that is
     # still there.
-    ck readFile(dir / configPath) == body
+    ck readFile(userConfigDir / configPath) == body
 
 suite "PLAT-1 §3: finding the component the handoff names":
 
   test "an explicit CODETRACER_TUI_BIN wins over everything":
     let pinned = scratch / "pinned-binary"
     writeFile(pinned, "#!/bin/sh\nexit 0\n")
+    setFilePermissions(pinned, {fpUserRead, fpUserWrite, fpUserExec})
     putEnv(tuiBinaryEnvVar, pinned)
     ck resolveTuiBinary("codetracer-tui") == pinned
     delEnv(tuiBinaryEnvVar)
@@ -218,7 +229,7 @@ suite "PLAT-1 §3: finding the component the handoff names":
     # field while this stayed green.
     delEnv(tuiBinaryEnvVar)
     let componentsRoot = scratch / "components"
-    let standIn = root / "src" / "build-debug" / "bin" / "ct"
+    let standIn = root / "src" / "build-debug-repro" / "bin" / "ct"
     if not fileExists(standIn):
       checkpoint("missing " & standIn & " — run `just build-once`")
     ck fileExists(standIn)
@@ -265,7 +276,7 @@ suite "PLAT-1 §3: finding the component the handoff names":
     # else. Two roots, each holding a bundle, and the one named by
     # `CODETRACER_COMPONENT_DIR` must win.
     delEnv(tuiBinaryEnvVar)
-    let standIn = root / "src" / "build-debug" / "bin" / "ct"
+    let standIn = root / "src" / "build-debug-repro" / "bin" / "ct"
     var roots: seq[string] = @[]
     for name in ["self-root", "other-root"]:
       let r = scratch / name
@@ -304,6 +315,55 @@ suite "PLAT-1 §3: finding the component the handoff names":
     ck answer == ""
     delEnv(componentsRootEnvVar)
 
+  test "a Nix profile's bin on PATH answers for every component front-end":
+    # THE INSTALL THE FLAKE'S PACKAGES MAKE. Home Manager (or `nix profile
+    # install`) puts `codetracer`, `codetracer-tui`, `codetracer-gpui` and
+    # `codetracer-zgui` side by side in one profile `bin/`, and `ct` reaches
+    # the other three through the last step of `resolveComponentBinary`'s
+    # order, `PATH`. Every step before it is emptied here, so the answer can
+    # only come from the profile; a resolver that stopped consulting `PATH`,
+    # or that consulted it for the terminal front-end only, fails by name.
+    #
+    # The profile's binaries are copies of THIS test executable: as above,
+    # only their existence and executability are the subject.
+    for v in [tuiBinaryEnvVar, gpuiBinaryEnvVar, zguiBinaryEnvVar,
+              componentDirEnvVar]:
+      delEnv(v)
+    let emptyRoot = scratch / "components-empty"
+    createDir(emptyRoot)
+    putEnv(componentsRootEnvVar, emptyRoot)
+    let profileBin = scratch / "profile" / "bin"
+    createDir(profileBin)
+    let originalPath = getEnv("PATH")
+    putEnv("PATH", profileBin & PathSep & originalPath)
+    let resolvers = [
+      ("codetracer-tui", resolveTuiBinary),
+      ("codetracer-gpui", resolveGpuiBinary),
+      ("codetracer-zgui", resolveZguiBinary)]
+    for (name, resolve) in resolvers:
+      # The two steps between the roots and PATH look beside this binary and
+      # in the checkout's `build/bin`. A developer who ran `just build-gpui`
+      # has one there, and it would answer first; say so rather than
+      # reporting a resolver defect that is not one.
+      let shadow = getAppDir() / name
+      let devShadow = getAppDir().parentDir.parentDir.parentDir / "build" /
+        "bin" / name
+      if fileExists(shadow) or fileExists(devShadow):
+        checkpoint(name & " is shadowed by " & shadow & " or " & devShadow &
+          "; this case needs neither to exist")
+      ck not (fileExists(shadow) or fileExists(devShadow))
+      let installed = profileBin / name
+      copyFile(getAppFilename(), installed)
+      setFilePermissions(installed, {fpUserRead, fpUserWrite, fpUserExec})
+      let answer = resolve(name)
+      checkpoint(name & " resolved to '" & answer & "'")
+      ck answer == installed
+    # THE CONTROL: the same calls with the profile off PATH must not name it.
+    putEnv("PATH", originalPath)
+    for (name, resolve) in resolvers:
+      ck resolve(name) != profileBin / name
+    delEnv(componentsRootEnvVar)
+
   test "the scratch tree is removed":
     # Not a convenience: this suite writes bundles, symlinks and config files
     # under $TMPDIR, and a run that left them behind would make the next run's
@@ -312,9 +372,11 @@ suite "PLAT-1 §3: finding the component the handoff names":
     removeDir(scratch)
     ck not dirExists(scratch)
 
-suite "assertion count":
+# A run of one case (`ct test`) leaves the tree the case above removes; this
+# removes it, and is a no-op after that case.
+removeDir(scratch)
 
-  test "assertion count":
-    echo "CHECKS: " & $countedAssertions
-    checkpoint("counted assertions: " & $countedAssertions)
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $countedAssertions
+  checkpoint("counted assertions: " & $countedAssertions)
+  check countedAssertions == ExpectedAssertions

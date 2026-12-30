@@ -1,14 +1,18 @@
+@import "../generated/index"
+@import "widget_constants"
+@import "font_stacks"
 // Caption bar progress indicator styles (M9).
 //
 // The progress indicator sits in the caption/title bar area and shows
-// agent milestone progress with an animated fill bar. It expands on
+// the agent's state and milestone progress as a progress pie
+// (agent_harbor_pie.styl; its inks per ground in the generated
+// agent_harbor_pie_inks.styl, the hovered row's among them). It expands on
 // hover to display the full milestone checklist.
 
 .caption-progress-container
   display flex
   flex-direction column
   position relative
-  cursor pointer
   user-select none
   transition opacity 0.2s ease
 
@@ -26,13 +30,13 @@
   gap 0.5rem
   padding 0.125rem 0.75rem
   font-size 0.75rem
-  font-family "SpaceGrotesk"
+  font-family FONT_UI
   min-height 1.5rem
-  border-radius 0.25rem
+  border-radius 0.125rem
   transition background-color 0.15s ease
 
   &:hover
-    background-color LIST_HOVER_BG
+    background-color colors-ui-surface-primary-secondary-hover
 
 // --- State-dependent colour coding ---
 //
@@ -51,60 +55,35 @@
   .caption-progress-state
     color by-mode(#A5F3FC, colors-ui-text-information-primary)
 
-  .caption-progress-bar-fill
-    animation caption-progress-pulse 1.5s ease-in-out infinite
-
 .caption-progress-working
   .caption-progress-state
     color by-mode(#A5F3FC, colors-ui-text-information-primary)
-
-  .caption-progress-bar-fill
-    background-color #0E7490
 
 .caption-progress-waiting
   .caption-progress-state
     color by-mode(#e09f3e, colors-ui-text-warning-primary)
 
-  .caption-progress-bar-fill
-    background-color #e09f3e
-    animation caption-progress-pulse 2s ease-in-out infinite
-
 .caption-progress-paused
   .caption-progress-state
     color by-mode(#8e8f92, colors-ui-text-primary-caption)
-
-  .caption-progress-bar-fill
-    background-color #6e6e6e
 
 .caption-progress-completed
   .caption-progress-state
     color by-mode(rgba(0, 200, 0, 0.8), colors-ui-text-success-primary)
 
-  .caption-progress-bar-fill
-    background-color rgba(0, 200, 0, 0.6)
-
 .caption-progress-failed
   .caption-progress-state
     color rgba(220, 0, 0, 0.8)
 
-  .caption-progress-bar-fill
-    background-color rgba(220, 0, 0, 0.6)
+// --- Progress pie ---
+//
+// The pie's box: the pie itself (`.ah-pie`, 16px, `PieCaptionPx`) sets its
+// size; this keeps it from shrinking and centres it on the row.
 
-// --- Progress bar ---
-
-.caption-progress-bar
-  flex 1
-  height 0.25rem
-  background-color colors-ui-surface-primary-tertiary
-  border-radius 0.125rem
-  overflow hidden
-  min-width 3.75rem
-
-.caption-progress-bar-fill
-  height 100%
-  background-color #0E7490
-  border-radius 0.125rem
-  transition width 0.3s ease
+.caption-progress-pie
+  display flex
+  align-items center
+  flex-shrink 0
 
 // --- Labels ---
 
@@ -119,12 +98,6 @@
   overflow hidden
   text-overflow ellipsis
   max-width 12.5rem
-
-.caption-progress-count
-  color colors-ui-text-primary-label-subtle
-  white-space nowrap
-  min-width 1.875rem
-  text-align right
 
 .caption-progress-current
   color colors-ui-text-primary-label-subtle
@@ -144,7 +117,7 @@
   z-index 1000
   background-color colors-ui-surface-primary-default
   border 0.0625rem solid colors-ui-border-secondary
-  border-radius 0.25rem
+  border-radius 0.125rem
   box-shadow 0 0.25rem 0.75rem rgba(0, 0, 0, 0.3)
   padding 0.25rem 0
   max-height 18.75rem
@@ -165,12 +138,12 @@
   color colors-ui-text-primary-body
 
   &:hover
-    background-color LIST_HOVER_BG
+    background-color colors-ui-surface-primary-secondary-hover
 
 .caption-progress-milestone-icon
   // Space Mono deliberately (font rule, font_family.styl): the "[x]" / "[>]" /
   // "[ ]" marks are ASCII boxes that only line up in a fixed-width face.
-  font-family "SpaceMono", monospace
+  font-family FONT_CODE
   flex-shrink 0
   min-width 1.5rem
 
@@ -186,7 +159,7 @@
   color by-mode(#e09f3e, colors-ui-text-warning-primary)
   background-color rgba(224, 159, 62, 0.1)
   padding 0.0625rem 0.25rem
-  border-radius 0.125rem
+  border-radius 0
 
 // --- Milestone status colours ---
 // In the light theme, the state colours' tokens, as above.
@@ -214,13 +187,3 @@
   .caption-progress-milestone-content
     text-decoration line-through
     opacity 0.6
-
-// --- Animation ---
-
-@keyframes caption-progress-pulse
-  0%
-    opacity 1.0
-  50%
-    opacity 0.5
-  100%
-    opacity 1.0

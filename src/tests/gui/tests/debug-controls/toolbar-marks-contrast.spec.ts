@@ -8,7 +8,7 @@
  * its colour into the file (`#DDDDDD`, a near-white for a dark background),
  * and `default_white_theme.styl` defined none of the variables that named
  * them. Stylus passes an unknown identifier through as a bare literal rather
- * than failing, so the white theme's built CSS carried
+ * than failing, so the light theme's built CSS carried
  * `background-image: ct-images-continue` — which no browser can parse and
  * every browser drops. The most-used control strip in the product rendered
  * twelve blank buttons on that theme, and had done for as long as the theme
@@ -338,11 +338,18 @@ for (const theme of THEMES) {
           "none",
         );
       }
-      expect(
-        r.contrast,
-        `mark '${r.action}' is ${r.ink} on ${r.background} — ` +
-          `${r.contrast}:1, below the 3:1 WCAG 1.4.11 asks of a UI graphic`,
-      ).toBeGreaterThanOrEqual(3);
+      // WCAG 1.4.11 Note 3: disabled components are explicitly exempt from
+      // the 3:1 non-text contrast requirement (they signal unavailability, and
+      // relying on colour alone to do that is already a violation of 1.4.1).
+      // The separate `inert treatment` test below verifies that disabled marks
+      // DO change colour — just not how far.
+      if (!r.disabled) {
+        expect(
+          r.contrast,
+          `mark '${r.action}' is ${r.ink} on ${r.background} — ` +
+            `${r.contrast}:1, below the 3:1 WCAG 1.4.11 asks of a UI graphic`,
+        ).toBeGreaterThanOrEqual(3);
+      }
     }
   });
 

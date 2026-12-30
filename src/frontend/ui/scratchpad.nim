@@ -30,7 +30,8 @@ import std/json
 from ../viewmodel/backend/backend_service import BackendService, BackendFuture
 import ./presented_value
 import ../viewmodel/store/replay_data_store
-from ../viewmodel/store/types as vmtypes import ScratchpadValueEntry
+from ../viewmodel/store/types as vmtypes import ScratchpadValueEntry,
+  ScratchpadReading
 from ../viewmodel/viewmodels/scratchpad_vm import
   ScratchpadVM, createScratchpadVM,
   addValue, removeValue, clearValues, setLocals, addFromExpression
@@ -138,6 +139,27 @@ proc legacyValueToVm(expression: cstring; value: Value): ScratchpadValueEntry =
     children: toVariableChildren(value),
   )
 
+proc withMomentOf(entry: ScratchpadValueEntry;
+                  variable: ValueWithExpression): ScratchpadValueEntry =
+  ## ``entry`` with its one reading at the moment ``variable``'s sender gave
+  ## (a flow value box: its step, D-115).  A sender that gives none keeps
+  ## the reading of unknown moment ``legacyValueToVm`` made: this bus also
+  ## carries Call Trace arguments, Trace Log rows and Value History entries
+  ## (Scratchpad-Pane.md, "Adding Values"), which were read at other moments
+  ## than the stop, so the stop's place and tick would be wrong for them.
+  ## The code's own menu and Ctrl+click read at the stop and say so
+  ## themselves (`editor_points.addToScratchpad`).
+  result = entry
+  if variable.isNil or not variable.hasMoment:
+    return
+  result.readings = @[ScratchpadReading(
+    valueText: entry.valueText,
+    known: true,
+    path: safeStr(variable.path),
+    line: variable.line,
+    ticks: int64(variable.rrTicks),
+    iteration: variable.iteration)]
+
 proc legacyVariableToVm(variable: Variable): ScratchpadValueEntry =
   ## Same mapping for a ``Variable`` ref-object (the locals lookup
   ## uses ``Variable`` records).  Delegates to ``legacyValueToVm``
@@ -198,7 +220,7 @@ proc registerValue*(self: ScratchpadComponent,
   )
   let vm = self.paneVM()
   if not vm.isNil and self.isLiveScratchpadComponent:
-    vm.addValue(legacyValueToVm(expression, value))
+    vm.addValue(legacyValueToVm(expression, value).withMomentOf(variable))
 
 # ---------------------------------------------------------------------------
 # IsoNim VM bridge
@@ -220,7 +242,12 @@ proc syncLegacyScratchpadIntoVM*(self: ScratchpadComponent) =
   var entries: seq[ScratchpadValueEntry] =
     newSeqOfCap[ScratchpadValueEntry](self.programValues.len)
   for (expression, value) in self.programValues:
-    entries.add(legacyValueToVm(expression, value))
+    # The legacy record keeps no moment: say it is unknown rather than let
+    # `addValue` stamp it with the stop the panel happens to open at.
+    var entry = legacyValueToVm(expression, value)
+    entry.readings = @[ScratchpadReading(valueText: entry.valueText,
+                                         iteration: -1)]
+    entries.add(entry)
   # Re-seed the entry list in one shot; using ``addValue`` would
   # trigger one signal write per row.
   vm.clearValues()

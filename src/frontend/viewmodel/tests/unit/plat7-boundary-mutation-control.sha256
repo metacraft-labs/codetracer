@@ -10,7 +10,7 @@
 # Rewrite with --record-control-hashes, deliberately, when a gate
 # or the API changes on purpose.
 
-836b57735f8a12fae37d7b6fe24a6e8dff76f8f90066d25d5ea12afe688bf2a9  src/frontend/viewmodel/plugin_host/plugin_api.nim
-0d8c5f494f33e2900362aa0077e633b9ccaac4c84d92fa9f3f5ef4ec6d1573ba  src/frontend/viewmodel/codetracer_plugin.nim
-6e9f1bda4d55463800d5d327bdc5a960c330d6c63a3f7205ebe6797b705dff86  ci/test/plugin-reactive-boundary.sh
+06f6971f954275d74f35121ce4284c3d95b14adad2a0c2d49ebd8f65564ce1a8  src/frontend/viewmodel/plugin_host/plugin_api.nim
+3ce9791b470286d6212b2677224b226fae3d5a41b44a00ebc7f45bb2935832db  src/frontend/viewmodel/codetracer_plugin.nim
+dd2f5901b1f2e7c01f41e1357a2e3e58d69000568723ee2d4f85444e77596bff  ci/test/plugin-reactive-boundary.sh
 05f39b61011e038710d1d84f6a14e2156c783813a74149458bc417033a603cbc  ci/lib/nim-imports.sh

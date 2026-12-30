@@ -77,38 +77,21 @@
 # never existed on any machine (the Nix node_modules derivation it went through
 # holds 880 packages and no `electron`).
 #
-# THAT CHANGES NOW THAT A REAL RUNTIME SHIPS. Both artefacts carry Electron
-# 44.1.1, from this one pin. Staying current stops being cosmetic because of
-# three properties that are in the tree and measurable: both BrowserWindows run
-# `nodeIntegration: true` and `contextIsolation: false`
-# (src/frontend/index/window.nim:67-71, src/frontend/index/install.nim:32-36),
-# and the Linux wrapper passes `--no-sandbox`. Together they mean a
-# renderer-reachable Chromium bug is a DIRECT Node RCE rather than a sandboxed
-# one. Those three are the argument; they are also the cheapest thing to fix if
-# anyone wants the version to matter less.
+# THAT CHANGED WHEN A REAL RUNTIME BEGAN TO SHIP. Both artefacts carry the
+# Electron that `appimage-scripts/electron/package.json` names. Staying current
+# is not cosmetic, because of three properties that are in the tree: both
+# BrowserWindows run `nodeIntegration: true` and `contextIsolation: false`
+# (src/frontend/index/window.nim, src/frontend/index/install.nim), and the
+# Linux wrapper passes `--no-sandbox`.
 #
-# 44.1.1 IS THE RIGHT TARGET, checked rather than assumed. From
-# releases.electronjs.org on 2026-09-03: 44.1.1 is the newest STABLE release
-# (2026-09-01), and Electron supports the latest three stable majors, so the
-# supported set is 44, 43, 42. Major 41 left the window on 2026-08-25.
+# Electron supports its latest three stable majors; look at
+# releases.electronjs.org for the newest release of the major the pin names.
 #
-# THE NIX PATH IS STILL OUTSIDE THAT WINDOW, and cannot be brought inside it by
-# a version bump alone. `nix/packages/default.nix` (runtimeDeps, which
-# `nix build .#codetracer` ships) and `nix/shells/ci-base.nix` (the dev shell)
-# both use the bare `pkgs.electron` alias. Measured by `nix eval` over
-# `attrNames`:
-#
-#   this flake's pinned nixpkgs (687f05a9):  electron = 41.3.0, max electron_41
-#   nixpkgs-unstable HEAD (f0e996ff, today): electron = 43.4.1, max electron_43
-#
-# So NIXPKGS DOES NOT PACKAGE ELECTRON 44 AT ALL. A nixpkgs bump gets the Nix
-# path to 43.4.1 — inside the support window, still not the version the
-# artefacts ship — and that pin is shared org-wide through
-# `nix-codetracer-toolchains`, so it is not this repository's to move. Reaching
-# 44 from Nix means an overlay carrying our own per-platform binary hashes,
-# i.e. a hand-maintained hash table of exactly the kind that already bites this
-# repo (node-packages/yarn-project.nix). Neither is free; both are decisions,
-# and they are recorded here so the next reader does not re-derive them.
+# THE NIX PACKAGE SHIPS THE SAME VERSION. `nix/packages/shipped-runtimes.nix`
+# reads it from the same file and holds the per-platform hashes, and an
+# evaluation fails when only one of the two was changed. The dev shell
+# (nix/shells/ci-base.nix) keeps nixpkgs' own Electron.
+# `ci/test/shipped-runtimes.py` reads the version of the Node.js inside.
 #
 # NO CVE IS ENUMERATED HERE, deliberately. A list of identifiers nobody has
 # shown to be reachable in this application's threat model reads as evidence

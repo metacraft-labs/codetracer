@@ -67,22 +67,36 @@
     # THIS INPUT WAS A FLAKE.  Dropping ``flake = true`` is what let the pin
     # move to a branch that produces a trace this product can open.
     noir = {
-      url = "git+https://github.com/metacraft-labs/noir.git?ref=codetracer&rev=a5e92b847ec95a7f20eadee36745b55d7c8f9659";
+      url = "git+https://github.com/metacraft-labs/noir.git?ref=codetracer&rev=3e8544256a971064c0f169d01a7f8ab7fbe45ba9";
       flake = false;
     };
 
     # The wasm recorder (`wazero`), including the Stylus replay host
     # (`wazero run -stylus`). Its package links the CTFS trace writer, so the
-    # binary in the dev shells records.
+    # binary in the dev shells records. The trace writer follows this repo's
+    # `codetracer-trace-format-nim`, as the python, ruby, js and shell recorders
+    # do. Its own lock pinned a trace-format whose flake overrides an input
+    # three deep, and the dev-env's Nix 2.28.5 cannot read that once develop
+    # mode substitutes the wasm-recorder checkout
+    # (ci/test/dev-env-sibling-overrides-lock-test.sh).
     wazero = {
       url = "github:metacraft-labs/codetracer-wasm-recorder/agents";
       inputs.nixpkgs.follows = "nixpkgs";
+      inputs.codetracer-trace-format-nim.follows = "codetracer-trace-format-nim";
       flake = true;
     };
 
     nix-blockchain-development = {
       url = "github:metacraft-labs/nix-blockchain-development";
       inputs.nixpkgs.follows = "nixpkgs";
+      # Its nixos-modules (devops-modules before e03e550) carries a reprobuild
+      # input of its own, so this lock holds a second reprobuild node for it.
+      # Nothing here builds that one. Do not follow the root `reprobuild` into
+      # it: `inputs.nixos-modules.inputs.reprobuild.follows` is two inputs
+      # deep, and the dev-env's Nix 2.28.5 cannot read it once develop mode
+      # substitutes this checkout. A nested `repro exec` then fails with
+      # "cannot find flake 'flake:nixos-modules'"
+      # (ci/test/dev-env-sibling-overrides-lock-test.sh).
       flake = true;
     };
 
@@ -123,13 +137,24 @@
       # `/agents` while the 2026-10 trace format is integrated there: the
       # recorder that writes it (filter provenance before the first record) is
       # on `agents` and reaches `dev` with the next promotion, like `wazero`.
+      #
+      # The trace-format pair follows this flake's root inputs, as the ruby and
+      # js recorder inputs do. Without it the recorder built here carries its
+      # own nested pins, which can predate the trace-writer FFI the root pair's
+      # Rust calls, so the recorder would link a Rust crate and a Nim archive
+      # from different revisions. ci/test/python-recorder-follows-trace-format-pair-test.sh
+      # keeps the follows in place.
       url = "github:metacraft-labs/codetracer-python-recorder/agents";
       inputs.nixpkgs.follows = "nixpkgs";
+      inputs.codetracer-trace-format.follows = "codetracer-trace-format";
+      inputs.codetracer-trace-format-nim.follows = "codetracer-trace-format-nim";
       flake = true;
     };
 
     codetracer-js-recorder = {
-      url = "github:metacraft-labs/codetracer-js-recorder";
+      # `/agents`, the recorder's agent mainline, like the other
+      # codetracer-family inputs.
+      url = "github:metacraft-labs/codetracer-js-recorder/agents";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.codetracer-trace-format-nim.follows = "codetracer-trace-format-nim";
       inputs.codetracer-trace-format.follows = "codetracer-trace-format";
@@ -144,59 +169,122 @@
     };
 
     codetracer-shell-recorders = {
-      url = "github:metacraft-labs/codetracer-shell-recorders";
+      # `/agents`, the recorder's agent mainline, like the other
+      # codetracer-family inputs. cross-repo-tests.yml's shell-recorders job
+      # clones the same branch when no dispatch ref is given.
+      url = "github:metacraft-labs/codetracer-shell-recorders/agents";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.codetracer-trace-format-nim.follows = "codetracer-trace-format-nim";
       inputs.codetracer-trace-format.follows = "codetracer-trace-format";
       flake = true;
     };
 
-    # runquota is DERIVED, not pinned: it is whatever the `reprobuild` input
-    # below locks as its own `runquota-src`. No revision for it appears in
-    # this file, and flake.lock grows no independent node for it — the
-    # `follows` edge means the closure holds exactly ONE runquota, and it is
-    # the one reprobuild was compiled against.
+    # runquota is this repo's OWN input, locked in flake.lock and in repro.lock
+    # at the same revision (the repro-lock/flake-lock agreement gate holds the
+    # two equal). It used to be `runquota.follows = "reprobuild/runquota-src"`.
     #
-    # ## Why derived rather than pinned
+    # ## Why the follows edge was dropped
     #
-    # reprobuild COMPILES AGAINST runquota's sources. This repo used to pin
-    # runquota to an exact revision here and, separately, override
-    # `inputs.runquota-src.follows = "runquota"` on the reprobuild input — so
-    # reprobuild was compiled against whatever THIS file said, rather than
-    # against what reprobuild itself had locked and been developed on. Drift
-    # in either direction is a compile error inside reprobuild's own sources,
-    # minutes into `nix develop`, naming an identifier nobody here has heard
-    # of:
+    # reprobuild compiles a solve against ONE reprobuild-packages catalog and
+    # refuses a closure that would resolve catalog interfaces from two. The
+    # runquota that reprobuild's flake pins as `runquota-src` (6ff97313 at
+    # reprobuild e2fe4eb9 and 33be1e9964, 98ea3e58 at the 0.2.26 release) has
+    # a lock on catalog 15ceea67, while this repo's repro.lock, and
+    # reprobuild's own, are on 56ffd673. Following reprobuild therefore put
+    # two catalogs in codetracer's lock closure, and every refresh and
+    # platform re-solve of repro.lock failed. runquota moved to 56ffd673
+    # itself in aad94ad; no reprobuild revision pinned a runquota that new before 37a109c4 (below). reprobuild-pm
+    # issues/2026-11-18-the-runquota-reprobuild-pins-as-runquota-src-carries-catalog-15ceea67-while-reprobuilds-own-lock-pins-29b7bb9b-or-56ffd67.md
     #
-    #   behind  -> repro_runquota.nim(932): undeclared identifier: 'ExtensionCellWire'
-    #   ahead   -> repro_runquota.nim(501): undeclared identifier: 'LeaseFinishOutcome'
+    # ## What still holds
     #
-    # Both were observed on this tree — commit c9cb186c bumped reprobuild
-    # while runquota stayed put — which is why
-    # `scripts/test-flake-pin-alignment.sh` exists. That check compares two
-    # revisions, so it can only report divergence AFTER someone has written
-    # it. The `follows` edge makes the divergence UNREPRESENTABLE instead:
-    # there is no second revision left to disagree with. The check now asserts
-    # that structure rather than comparing two numbers.
+    # reprobuild is still compiled against ITS OWN `runquota-src`: nothing
+    # below overrides that nested input, and
+    # `ci/test/dev-env-flake-metadata-test.sh` fails if anything does. That was
+    # the compile hazard the follows edge guarded against (an override of
+    # reprobuild's runquota-src surfaced as `undeclared identifier:
+    # 'ExtensionCellWire'` / `'LeaseFinishOutcome'` inside reprobuild).
     #
-    # ## Two overrides deliberately given up
+    # What this input feeds is codetracer's own use of runquota: `runquotad`
+    # in the CI shells (`inputs'.runquota.packages`, nix/shells/ci-base.nix)
+    # and `RUNQUOTA_SRC`, whose `runquota_process` libraries ct_test compiles.
+    # The `repro` client those shells ship is still built against reprobuild's
+    # runquota-src, so client and daemon can be on different runquota
+    # revisions. `scripts/test-flake-pin-alignment.sh` fails when this
+    # runquota and reprobuild's runquota-src are on different catalogs,
+    # unless the pair is recorded in ci/runquota-catalog-known-mismatch.txt.
     #
-    # `follows` replaces the whole input node, so the four overrides this
-    # block used to carry (`nixos-modules`, `nixpkgs`, `flake-parts`,
-    # `git-hooks`) are gone with it. runquota is now evaluated as reprobuild's
-    # own lock parameterises it — its nixpkgs resolves through
-    # `runquota-src/nixos-modules/nixpkgs-unstable` rather than through this
-    # repo's `nixpkgs`. That is the intended trade, not an oversight:
-    # `inputs'.runquota.packages.runquota` (nix/shells/ci-base.nix) and
-    # `RUNQUOTA_SRC` (ci-base.nix, nix/packages/default.nix) now resolve to
-    # the runquota the shipped `repro` was actually built against, instead of
-    # a separately-parameterised rebuild of it.
-    runquota.follows = "reprobuild/runquota-src";
+    # Return to the follows edge once a reprobuild pin carries a runquota on
+    # this repo's catalog. None does yet: this input is locked at b07b355d
+    # (catalog 7559a1c9), and the `runquota-src` of reprobuild 37a109c4
+    # (83d89e58) and of 0dfd6a0f (b9b280b1) are both on catalog 92100803, an
+    # ancestor of 7559a1c9. `scripts/test-flake-pin-alignment.sh` reports the
+    # pair until reprobuild's `runquota-src` reaches b07b355d or later, or
+    # the pair is recorded in the known-mismatch file.
+    #
+    # It may not be BEHIND the `runquota-src` the pinned reprobuild locks
+    # (`derived.runquota-src` in the org's pins/reprobuild.json): the push
+    # gate compiles reprobuild against this repo's pins in develop mode, and
+    # scripts/test-reprobuild-dependency-pins.sh fails a behind pin. A
+    # reprobuild pin bump therefore usually moves this input (and repro.lock's
+    # runquota) too. At reprobuild f1c24c41 that is runquota 8d9564b7. This
+    # input is ahead of it, at 8461a395: 8d9564b7's lock is on catalog
+    # ce609df3 and repro.lock here is on 841891bc, which
+    # ci/repro-lock-catalog-agreement.sh refuses. 7b29ef2c is the first
+    # runquota on 841891bc, and 8461a395 the first after it that ct_test
+    # compiles against (its `waitForCompletion` is GC-safe again).
+    runquota = {
+      url = "github:metacraft-labs/runquota/agents";
+      inputs.nixos-modules.follows = "nix-blockchain-development/nixos-modules";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.flake-parts.follows = "flake-parts";
+      inputs.git-hooks.follows = "git-hooks-nix";
+      # runquota's release shell reads Reprobuild from the org tool pins
+      # through its own `metacraft-github-actions` input. Following ours keeps
+      # one pin-set node in this lock, so runquota's release shell and the
+      # `reprobuild` input below are held to the same pin. (runquota no longer
+      # has the `release-packaging-src` input this used to point at
+      # `reprobuild`; Nix warned about the override for a non-existent input.)
+      inputs.metacraft-github-actions.follows = "metacraft-github-actions";
+      flake = true;
+    };
 
     reprobuild = {
       # NAMES A BRANCH, NOT A REVISION. The revision lives in flake.lock and
       # only there; this URL says WHICH LINE flake.lock is allowed to hold a
       # revision from. Moving the pin is a re-lock, never a transcribed SHA.
+      #
+      # ## Locked at exactly the organisation's pin
+      #
+      # flake.lock holds this input at the `rev` and `narHash` of
+      # `pins/reprobuild.json` in the `metacraft-github-actions` revision
+      # flake.lock records (the input below): the Reprobuild that CI's
+      # setup-reprobuild installs and the rest of the organisation runs.
+      # `scripts/check-reprobuild-matches-org-pin.sh` fails when they differ,
+      # or when repro.lock / locks/*.lock name another reprobuild revision.
+      # It runs in ci/lint/bash.sh and in the pre-commit and pre-push hooks.
+      # Moving the pin:
+      #
+      #   nix flake update metacraft-github-actions
+      #   rev=$(bash scripts/check-reprobuild-matches-org-pin.sh --print-rev)
+      #   nix flake lock --override-input reprobuild "github:metacraft-labs/reprobuild/$rev"
+      #   repro lock update reprobuild --to "$rev"
+      #   bash scripts/check-reprobuild-matches-org-pin.sh
+      #   just test-reprobuild-dependency-pins
+      #
+      # When the last step reports `runquota` BEHIND, move the `runquota`
+      # input and repro.lock's runquota to the pin's `derived.runquota-src`
+      # revision the same way (`--override-input runquota …`, `repro lock
+      # update runquota --to …`); see the comment on `runquota` above.
+      #
+      # (`--override-input` records the revision in `locked` and leaves
+      # `original` at `agents`, so the URL below need not change. A plain
+      # `nix flake update` moves this input to the `agents` tip instead, and
+      # the check then fails until the steps above are repeated.)
+      #
+      # It is still an input of this flake, not `builtins.getFlake` of the
+      # pin, so that develop mode's `../reprobuild` sibling override (`.envrc`,
+      # NIX_FLAKE_OVERRIDE_AUTO) keeps replacing it in a workspace checkout.
       #
       # ## Why `agents` and not `release/0.2.10`
       #
@@ -219,9 +307,10 @@
       # two purposes, with nothing keeping them equal. Tracking `agents` here
       # converges them.
       #
-      # What is given up: the `repro` this repo's shells ship is no longer the
-      # one `nixos-modules` pins for the rest of the org, so a reprobuild
-      # regression reaches this repo before it reaches a release. The ONE
+      # What was given up then: the `repro` this repo's shells shipped was not
+      # the one the rest of the org ran. Locking at the org pin (above) undoes
+      # that; the pin itself follows reprobuild `agents`, so a reprobuild
+      # regression reaches the org and this repo together. The ONE
       # thing that must not happen as a result is a lock naming a revision
       # nobody else can obtain; `repro flake refresh-lock` already refuses to
       # record an unpublished sibling HEAD (`flakeClassifyPublication`), and
@@ -235,13 +324,26 @@
       # halves are provably unsatisfiable together, so a commit-pinned URL
       # cannot satisfy both gates at once.
       # reprobuild's own flake takes this same shape for its `runquota-src`
-      # (`url = "github:metacraft-labs/runquota/dev"`).
+      # input, whose URL names runquota's `dev` branch.
       #
-      # This still does NOT `follows` nixos-modules' own reprobuild node,
-      # because a bare `follows` replaces the whole input node and would drop
-      # the overrides below: reprobuild would then be built against a different
-      # nixpkgs and against its own native-recorder pins, producing a different
-      # `repro` binary than the one this repo's shells are meant to ship.
+      # NO `follows` ON ITS INPUTS. Reprobuild's nixpkgs, nixos-modules,
+      # flake-parts and git-hooks come from reprobuild's own flake.lock, so the
+      # `repro` (and `nim-fork`) these shells ship is the same derivation as
+      # `nix build github:metacraft-labs/reprobuild/<pin rev>` gives. Until
+      # the move onto the org pin they followed this flake's, and at reprobuild
+      # 2075be95 that built /nix/store/g6bvh6jv…-reprobuild-0.2.38
+      # (llclkldx….drv) where the pin builds
+      # /nix/store/hxfrj6bb…-reprobuild-0.2.38 (cb85ms1q….drv): the same
+      # revision, another nixpkgs, another binary than the one CI and the rest
+      # of the org run. `scripts/check-reprobuild-shell-is-pin-build.sh`
+      # (ci/lint/bash.sh, `just check-reprobuild-shell-is-pin-build`) fails on
+      # any `follows` into this input and when the `default` or `ci` shell's
+      # `reprobuild` is not the pin's drvPath and outPath.
+      #
+      # When relocking, move this input with `--override-input` (below), not by
+      # deleting its node: a re-resolved node takes Reprobuild's nixos-modules
+      # from the devops-modules tip instead of Reprobuild's own lock, and the
+      # drvPath moves with it.
       #
       # This pin is also a FLOOR, not only a mirror: `repro.nim` is compiled by
       # the `repro` this resolves to, so a recipe here cannot use a DSL
@@ -252,6 +354,18 @@
       #
       #   repro.nim(1766, 40) Error: type mismatch
       #     [7] extraEnv = GateEnv: ...  unknown named parameter: extraEnv
+      #
+      # The floor covers SIBLING recipes too. The `repro` this pins compiles
+      # the `repro.nim` of every sibling codetracer's build enters with `repro
+      # exec`: src/db-backend/build.rs runs `repro exec
+      # ../codetracer-native-recorder -- bash ct_emulator/build_native_api.sh`.
+      # When codetracer-native-recorder adopted `pinned:` (reprobuild
+      # c1e518185, first in v0.2.36) while this pinned 2f7cb5db52 (0.2.31),
+      # the db-backend build died with `repro.nim(169, 3) Error: undeclared
+      # identifier: 'pinned'`, so the pin moved to 37a109c4 (0.2.36, the
+      # fleet pin). `just test-pinned-repro-sibling-recipes`
+      # (scripts/test-pinned-repro-sibling-recipes.sh) runs the PINNED repro
+      # over the sibling's recipe and fails naming both.
       #
       # Nothing in CI compiles `repro.nim` on a pull request, so a pin that is
       # merely old is indistinguishable from a pin that is too old until
@@ -271,21 +385,26 @@
       # test lane, `just build-storybook-components`, and the `repro.nim`
       # interface extraction that `just build-once` starts with. A reprobuild
       # bump therefore carries a compiler bump; re-run `just test-vm-native`,
-      # `just test-vm-js` and `just build-once` after one. (Deliberately a
+      # `just test-vm-js` and `just build-once` after one. It is a floor here
+      # too: reprobuild 0dfd6a0f is the first pin whose fork (4fda9ccd) makes
+      # a plain `std/unittest` binary answer the tests entry, which `ct test`
+      # needs to run this repo's own tests one by one
+      # (src/ct_test/frameworks/nim_tests_entry.nim). (Deliberately a
       # single pin: a second `nim-fork-src` pin here would be two pins for one
       # thing with nothing keeping them equal — the failure mode
       # `scripts/test-flake-pin-alignment.sh` exists to catch for `runquota`.)
       url = "github:metacraft-labs/reprobuild/agents";
-      inputs.nixos-modules.follows = "nix-blockchain-development/nixos-modules";
-      inputs.nixpkgs.follows = "nixpkgs";
-      inputs.flake-parts.follows = "flake-parts";
-      inputs.git-hooks.follows = "git-hooks-nix";
-      # Reprobuild owns RunQuota's source and its input parameterisation.
-      # Restating a nested URL overrides the producer's locked child when
-      # this parent is updated, even if both happen to match today. Keep
-      # the root `runquota` follows edge above and inherit the complete input.
+      # Reprobuild owns its own RunQuota source (`runquota-src`) and its input
+      # parameterisation. Restating a nested URL overrides the producer's
+      # locked child when this parent is updated, even if both happen to
+      # match today, so none is restated here.
       flake = true;
     };
+
+    # The organisation's tool pins (`pins/<tool>.json`), read only to say
+    # which Reprobuild this repository must be locked at. A public flake with
+    # no inputs, so it adds one node to the lock.
+    metacraft-github-actions.url = "github:metacraft-labs/metacraft-github-actions/dev";
 
     # Non-flake input: the trace-format Rust workspace.  At runtime in the
     # workspace dev shell, `.envrc` overrides this with `--override-input
@@ -326,7 +445,7 @@
       flake = false;
     };
 
-    # Non-flake inputs: needed by ``src/db-backend/build.rs`` and
+    # Needed by ``src/db-backend/build.rs`` and
     # ``codetracer_trace_writer_nim``'s build.rs to materialise
     # generated C / Nim FFI sources before the Rust crate links.  The
     # build script canonicalises ``../../../codetracer-native-recorder``
@@ -334,19 +453,37 @@
     # we have to seed those paths from these flake inputs.  ``.envrc``
     # overrides each with a local checkout when present.
     codetracer-native-recorder = {
-      # CodeTracer's dev build needs the recorder integration branch:
-      # db-backend's emulator FFI contract moves with native-recorder
-      # dev, while stable is only the last released recorder snapshot.
-      url = "github:metacraft-labs/codetracer-native-recorder/dev";
+      # `/agents`, the recorder's agent mainline, like the other
+      # codetracer-family inputs: db-backend's emulator FFI contract moves
+      # with the recorder's integration work, which lands on `agents` before
+      # it is promoted to `dev`, and stable is only the last released
+      # recorder snapshot.
+      url = "github:metacraft-labs/codetracer-native-recorder/agents";
       flake = false;
     };
     codetracer-trace-format-nim = {
       # `/agents` with `codetracer-trace-format` above, for the same reason.
       url = "github:metacraft-labs/codetracer-trace-format-nim/agents";
-      flake = false;
+      # A flake, not a bare source tree. The python recorder input follows
+      # this name, and the recorder's flake reads
+      # `codetracer-trace-format-nim.packages.<system>.trace-writer-ffi` from
+      # it, so a `flake = false` input here has no `packages` and every
+      # evaluation of the recorder fails with `attribute 'packages' missing`.
+      # The consumers in this repository interpolate the input as a path
+      # (`${inputs.codetracer-trace-format-nim}/src`), which a flake input's
+      # `outPath` still provides, and the ruby, js and shell recorders that
+      # follow it read it the same way. Its own inputs are left unfollowed:
+      # the writer archive is then built with the toolchain the trace-format
+      # repository pins and tests, as it was when the recorder locked the
+      # flake itself. ci/test/python-recorder-follows-trace-format-pair-test.sh
+      # keeps this a flake.
+      flake = true;
     };
-    # The native CLI used by backend-manager's recording tests imports the
-    # production CTFS visual-stream reader, even for a non-graphics recording.
+    # No derivation builds from these two. Their flake.lock revisions are the
+    # pins the CI sibling checkouts must name by SHA (`flake_rev` in
+    # ci/test/sibling-provisioning-test.sh, FLAKE_PINNED_SIBLINGS): the native
+    # CLI that ensure-ct-mcr builds imports visual-replay's CTFS visual-stream
+    # reader, and native-backend provides ct-native-replay.
     codetracer-visual-replay = {
       url = "github:metacraft-labs/codetracer-visual-replay/agents";
       flake = false;
@@ -355,38 +492,16 @@
       url = "github:metacraft-labs/codetracer-native-backend/agents";
       flake = false;
     };
-    # Match native-backend's Cargo.lock. Fetch this private source through
-    # Nix's authenticated flake fetcher, rather than fetchgit in the sandbox.
-    native-license-lldb-sys = {
-      url = "github:metacraft-labs/lldb-sys.rs/7db095133fc4a03b39822de33907f5d25efcbd7c";
-      flake = false;
-    };
 
     # codetracer_trace_writer_nim imports both `results` and `stew/*` while
     # building the locked Python recorder. The main source input does not
     # include Git submodules, so pin the exact nim-stew revision recorded by
     # this repository's libs/nim-stew gitlink for sandboxed recorder builds.
+    # It is the Metacraft fork's `codetracer` branch, the repository and
+    # revision repro.lock and the workspace checkout use; the fork carries the
+    # slim-system std/assertions guard the column-aware compiler needs.
     nim-stew = {
-      url = "github:status-im/nim-stew/9c3596d9de809a5933fd777cec1183c2cdf521ec";
-      flake = false;
-    };
-
-    # The sandboxed backend-manager test recorder (nix/packages/default.nix)
-    # compiles codetracer-native-recorder's ct_cli, whose record parser needs
-    # the metacraft-labs confutils fork at the exact commit its ct_cli.nimble
-    # pins (the `valueName` / `implicitValue` / `alsoSets` pragmas). The main
-    # source input carries no Git submodules, so these cannot come from
-    # libs/; serialization and faststreams match this repository's gitlinks.
-    nim-confutils = {
-      url = "github:metacraft-labs/nim-confutils/331c5fa2f741a6657c16404bfc9401b18d295f92";
-      flake = false;
-    };
-    nim-serialization = {
-      url = "github:status-im/nim-serialization/9eb88077063bf7e16357e1ed6aaa7c1391b4d7c4";
-      flake = false;
-    };
-    nim-faststreams = {
-      url = "github:status-im/nim-faststreams/37a183153c071539ab870f427c09a1376ba311b9";
+      url = "github:metacraft-labs/nim-stew/dc32244eb18e35c20145330a179de38d64867c49";
       flake = false;
     };
 
@@ -396,10 +511,12 @@
     # type as well (`[T, E: not void]`), so `unsafeError` on a
     # `Result[void, E]` does not compile under upstream Nim 2.2, and the
     # writer uses exactly that. Every sandboxed build that compiles
-    # trace-format-nim takes `results` from here. Tracks the same branch as
-    # trace-format-nim's own flake.
+    # trace-format-nim takes `results` from here. It is the Metacraft fork's
+    # `codetracer` branch, the same repository repro.lock and the workspace
+    # checkout use: the fork adds only a repro.nim, so the two locks name one
+    # repository at one revision. Move it with `repro lock update nim-results`.
     nim-results = {
-      url = "github:arnetheduck/nim-results";
+      url = "github:metacraft-labs/nim-results/codetracer";
       flake = false;
     };
 
@@ -408,27 +525,59 @@
     # compile time.  Workspace dev shells resolve these as sibling repos;
     # standalone Nix package builds need deterministic source fallbacks.
     io-mon = {
-      url = "github:metacraft-labs/io-mon/dev";
+      # `/agents`, io-mon's agent mainline: the capture model ct_test imports
+      # moves there before it is promoted to `dev`.
+      url = "github:metacraft-labs/io-mon/agents";
       flake = false;
     };
     nim-stackable-hooks = {
-      url = "github:metacraft-labs/nim-stackable-hooks/dev";
+      # `/agents`, the library's agent mainline, like io-mon above: the
+      # revision repro.lock pins is published there before it reaches `dev`.
+      url = "github:metacraft-labs/nim-stackable-hooks/agents";
       flake = false;
     };
 
-    # Non-flake inputs: the two shared-memory libraries io-mon's interpose shim
-    # and CLI are built on (io-mon `config.nims`, `scripts/build_shim.sh`).
-    # Pinned at the revisions repro.lock pins (the push gate requires the two
-    # locks to agree), which are what this project's siblings build against,
-    # for the monitor the Nix package ships (`ct-io-mon` in
-    # nix/packages/default.nix: `ct test run`'s read-set capture). Move them
+    # Non-flake input: the shared-memory set io-mon's interpose shim and CLI
+    # are built on (io-mon `config.nims`, `scripts/build_shim.sh`). io-mon no
+    # longer uses nim-shm-queue (io-mon 34306f1), so that library is not an
+    # input. Pinned at the revision repro.lock pins (the push gate requires
+    # the two locks to agree), which is what this project's siblings build
+    # against, for the monitor the Nix package ships (`ct-io-mon` in
+    # nix/packages/default.nix: `ct test run`'s read-set capture). Move it
     # with `repro lock update`.
-    nim-shm-queue = {
-      url = "github:metacraft-labs/nim-shm-queue/91451f2250beb89d1d221f0a77be0841c19b182e";
+    #
+    # It is ALSO a reprobuild dependency, and the push gate compiles the
+    # pinned reprobuild against THIS pin in develop mode, so it may not be
+    # behind the revision the pinned reprobuild's own flake.lock locks
+    # (`nim-shm-gset-src`). Moving reprobuild means checking it too:
+    # reprobuild 2f7cb5db52 calls `insertShardIndex`, which nim-shm-gset first
+    # has at fc0c74478d, and the bump that left this input at 0b2896a blocked
+    # every push. scripts/test-reprobuild-dependency-pins.sh
+    # (`just test-reprobuild-dependency-pins`) enforces it.
+    nim-shm-gset = {
+      url = "github:metacraft-labs/nim-shm-gset/d0bef92147533b0767246dc37f0340c358c91e0d";
       flake = false;
     };
-    nim-shm-gset = {
-      url = "github:metacraft-labs/nim-shm-gset/fb981c7f186a9507c974b7de8871fc74d6308eae";
+
+    # Non-flake input: the clispec library (nim-cli-spec, stdlib only), for
+    # the `io-mon` binary. From io-mon efe6dc5 on, its command line is declared
+    # with clispec (`src/io_mon/cli.nim`, and `cli_description.nim` from
+    # 8b8faa8; io-mon `config.nims` resolves the library through
+    # `CLI_SPEC_SRC`), so `ct-io-mon` in nix/packages/default.nix hands this to
+    # io-mon's build. `ct`'s own command line is built against the
+    # `libs/nim-cli-spec` submodule (config.nims), not this input; the two are
+    # kept at the same revision (5817baf; `libs/nim-confutils` 7ac80e9, written
+    # for 4b25b3f, passes its clispec tests against it), so io-mon and ct print
+    # help and errors with the same clispec.
+    # Pinned, like the two libraries above, at the revision repro.lock pins
+    # (the push gate requires the two locks to agree). It may not be behind the clispec the
+    # locked `io-mon` builds against (its own flake.nix pins
+    # `nim-cli-spec-src`: 5380e20c at io-mon 1c1aa678), nor behind the one
+    # the pinned reprobuild locks (5817bafe at reprobuild f1c24c41;
+    # scripts/test-reprobuild-dependency-pins.sh checks that). Move it with
+    # `repro lock update nim-cli-spec`, which moves this URL and both locks.
+    nim-cli-spec = {
+      url = "github:metacraft-labs/nim-cli-spec/5817bafe7289d7da947120ad818ba78c74cd2ca6";
       flake = false;
     };
 
@@ -441,10 +590,11 @@
     # framing. config.nims reads TEST_CERTIFICATES_TOOLS_SRC after the
     # `../test-certificates-tools` sibling; the sandboxed package build and
     # the dev shell have no sibling, so they seed it from here. Pinned at the
-    # same revision reprobuild links (reprobuild `agents` 1e70a388c) until the
-    # v0.1.0 tag carries it.
+    # `agents` head this workspace's repro.lock resolves the sibling to, moved
+    # forward from 4b395de (the revision reprobuild `agents` still pins in its
+    # own flake.nix). Until the v0.1.0 tag carries it.
     test-certificates-tools = {
-      url = "github:metacraft-labs/test-certificates-tools/9864082065c8acb1db315e65a6a4157a3ab77117";
+      url = "github:metacraft-labs/test-certificates-tools/a726655886808d1062390d05c50f4fce03150eb4";
       flake = false;
     };
 
@@ -482,21 +632,30 @@
     # workspace producer, and when this revision and repro.lock's
     # `reprobuild-packages` revision differ. Move both together.
     #
-    # PINNED BY REVISION, NOT BY BRANCH, and the revision is the one
-    # reprobuild's own lock declares (`runquota-package-catalog`). Tracking
-    # `dev` is what broke this shell: `shellcheck`, `shfmt` and `prek` left
+    # PINNED BY REVISION, NOT BY BRANCH, at the catalog's `agents` tip: the
+    # revision a full `repro lock refresh` records. The workspace shell points
+    # REPROBUILD_PACKAGES_ROOT at the `../reprobuild-packages` checkout, which
+    # sits on `agents`, and the refresh writes that checkout's HEAD into
+    # repro.lock; a flake pin at any other revision then differs from repro.lock
+    # and fails the check above. Move it with `repro lock update
+    # reprobuild-packages --to <rev>`, which moves both. When the catalog's
+    # `agents` moves, the next refresh moves repro.lock and this pin follows.
+    #
+    # reprobuild's own `repro.lock` records this catalog the same way, so it
+    # names the catalog tip of its own refresh, which can trail this pin; it is
+    # not a revision this repo inherits. The `runquota-package-catalog` node in
+    # flake.lock (4e2fd1dcabf8) is no statement about this pin either: it is
+    # runquota's input, and that revision lacks the `rustup` and `tree-sitter`
+    # contributions `repro.nim` imports.
+    #
+    # `dev` cannot supply this pin: `shellcheck`, `shfmt` and `prek` left
     # reprobuild's stdlib, so a recipe that `uses:` them needs their
-    # `packages/interfaces/<pkg>/repro.nim` from this catalog — and those
+    # `packages/interfaces/<pkg>/repro.nim` from this catalog, and those
     # interfaces were added on the catalog's `agents` branch (5cb3f71026c5,
     # 2026-09-30) and have never been promoted to `dev`, whose tip has not
-    # moved since 2026-09-29. So re-resolving `dev` cannot fix it: the content
-    # is not on that branch to be resolved to. Re-pinning the PARENT
-    # (reprobuild) forward while this child stayed on a branch that never
-    # received the matching recipes is the same stale-child class as
-    # `io-mon-src` (f79853ec2); the fix is the same single-node graft onto the
-    # revision reprobuild itself declares.
+    # moved since 2026-09-29.
     reprobuild-packages = {
-      url = "github:metacraft-labs/reprobuild-packages/7cbfee303fa2ae433b46c2a6151abd6f50ca7c29";
+      url = "github:metacraft-labs/reprobuild-packages/841891bc1a7aad621d02d7a294cd29a62d6fb1b8";
       flake = false;
     };
 
@@ -526,7 +685,7 @@
     # ``.envrc`` can override each with
     # ``--override-input isonim path:../isonim`` for local development.
     isonim = {
-      url = "github:metacraft-labs/isonim/dev";
+      url = "github:metacraft-labs/isonim/agents";
       flake = false;
     };
     # Facebook's Yoga, which ``isonim`` vendors as a GIT SUBMODULE at
@@ -569,27 +728,39 @@
       flake = false;
     };
     isonim-tui = {
-      url = "github:metacraft-labs/isonim-tui/dev";
+      url = "github:metacraft-labs/isonim-tui/agents";
       flake = false;
     };
     isonim-gpui = {
-      url = "github:metacraft-labs/isonim-gpui/dev";
+      url = "github:metacraft-labs/isonim-gpui/agents";
       flake = false;
     };
+    # The zgui front-end's renderer (`codetracer-zgui`, src/frontend/zgui/).
+    # A FLAKE input, unlike its renderer siblings, because isonim-zgui's own
+    # flake builds its Rust shim (`packages.<system>.shim`, cargo hashes and
+    # all), and `codetracer-zgui` links that package rather than a second
+    # copy of its recipe. Its nixpkgs follows ours so the shim and the Nim
+    # binary that loads it share one C library (the reason `just build-zgui`
+    # builds the shim in this repository's shell, not in isonim-zgui's). Pinned
+    # by revision: its `agents` branch moves, and the shim's ABI with it.
+    isonim-zgui = {
+      url = "github:metacraft-labs/isonim-zgui/62b2671c01c48bdd69291fdf198bfdbcbaa2bbfe";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     nim-everywhere = {
-      url = "github:metacraft-labs/nim-everywhere/dev";
+      url = "github:metacraft-labs/nim-everywhere/agents";
       flake = false;
     };
     nim-termctl = {
-      url = "github:metacraft-labs/nim-termctl/dev";
+      url = "github:metacraft-labs/nim-termctl/agents";
       flake = false;
     };
     nim-pty = {
-      url = "github:metacraft-labs/nim-pty/dev";
+      url = "github:metacraft-labs/nim-pty/agents";
       flake = false;
     };
     nim-acp = {
-      url = "github:metacraft-labs/nim-acp/dev";
+      url = "github:metacraft-labs/nim-acp/agents";
       flake = false;
     };
     nim-agent-harbor = {
@@ -597,7 +768,15 @@
       flake = false;
     };
     nim-agents = {
-      url = "github:metacraft-labs/nim-agents/dev";
+      url = "github:metacraft-labs/nim-agents/agents";
+      flake = false;
+    };
+    # The agent-harbor ViewModels the terminal front-end imports
+    # (`headless_app/session_tabs.nim` -> `agent_harbor/progress_pie`), staged
+    # beside the other siblings by `prepareIsonimSiblings`. Locked at the
+    # revision repro.lock pins.
+    nim-agents-isonim-viewmodels = {
+      url = "github:metacraft-labs/nim-agents-isonim-viewmodels/agents";
       flake = false;
     };
 
@@ -672,9 +851,9 @@
           _module.args.pkgs = import nixpkgs {
             inherit system;
             config = {
-              # tup is currently considered broken by Nix, but this is not true
-              # TODO: this is already fixed in nixpkgs/unstable, so it may become
-              #       unnecessary after a future `flake update`
+              # Added for tup, which nixpkgs marked broken although it was not.
+              # tup is gone from this repo; whether another package still needs
+              # the permit has not been measured, so it is left in place.
               allowBroken = true;
               # NOTE: `permittedInsecurePackages = [ "electron-24.8.6" ]` used to
               # sit here (and in the `nixpkgs-unstable` import below). It was

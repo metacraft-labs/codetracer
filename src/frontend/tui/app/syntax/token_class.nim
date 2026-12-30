@@ -53,4 +53,7 @@ type
     tcAttributeName
       ## An attribute name (`attribute.name`: shell's options).
     tcMetatag
-      ## A meta tag (`metatag`: shell's `#!`).
+      ## A meta tag (`metatag`: shell's `#!`, CSS class selectors, shader `#version`).
+    tcFunction
+      ## A function call or builtin (`support.function`: CSS `rgba()` / `blur()`,
+      ## shader `texture()` / `mix()` / `main()`).

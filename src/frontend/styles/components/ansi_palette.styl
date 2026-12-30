@@ -1,0 +1,54 @@
+// The sixteen terminal colours in the light theme (D-79).
+//
+// A recorded program's coloured output (Terminal Output, Shell, BUILD) is
+// drawn with inline `color:rgb(...)` from `terminal_output_model.cssOf`: the
+// desktop's long-standing dark-background palette (`AnsiPalette16`), which the
+// terminal and GPUI front-ends and their tests share. On the light theme's
+// pale panel its yellow, bright green, cyan and white all but vanish.
+//
+// The views also tag each run drawn in one of the sixteen named colours with
+// `ansi-fg-N` / `ansi-bg-N` (`ansiClassOf`). Only the light theme repaints
+// those classes, so the dark themes compile byte-identically and keep the
+// palette they always had. `!important` is what lets a stylesheet rule beat
+// the inline colour; it is scoped to these classes alone.
+//
+// Text: the editor's light code colours (Alucard), already tuned for a light
+// background — red = error, green = function, yellow = string, blue = number
+// (Alucard has no blue; Dracula's terminal blue is its purple too),
+// magenta = keyword, cyan = type. Black is the primary code colour, white the
+// darker grey (the lighter one fell under 4.5:1), bright black the comment
+// colour. Every text colour is 5:1 or better on the light panel. The bright eight
+// repeat the normal eight: there is nothing lighter that still reads.
+//
+// Backgrounds: a pale tint of the same colour, so text of any colour on top
+// of it stays readable (a full-strength dark red under the default dark text
+// would not be). 256-colour and 24-bit colours are the program's exact choice
+// and are left alone.
+
+if COLOR_MODE is defined and COLOR_MODE == "Light"
+  ANSI_LIGHT = colors-editor-syntax-primary colors-editor-syntax-error colors-editor-syntax-function colors-editor-syntax-string colors-editor-syntax-number colors-editor-syntax-keyword colors-editor-syntax-type colors-editor-syntax-tertiary colors-editor-syntax-comment colors-editor-syntax-error colors-editor-syntax-function colors-editor-syntax-string colors-editor-syntax-number colors-editor-syntax-keyword colors-editor-syntax-type colors-editor-syntax-tertiary
+
+  for c, i in ANSI_LIGHT
+    .ansi-fg-{i}
+      color: c !important
+    .ansi-bg-{i}
+      background-color: alpha(c, 0.16) !important
+
+// The dark themes' sixteen (part 43, Nikolay 2026-12-20: the old palette's
+// pure 187/255 primaries are not the Design System's). The same roles as the
+// light set, in the editor's dark code colours (Dracula): red = error,
+// green = function, yellow = string, blue = number, magenta = keyword,
+// cyan = type. Black and bright black are two design-system greys a step
+// below white (D-142: they were the tertiary code grey #727272 and Dracula's
+// comment blue-grey #6272a4, both 3.1:1 on the panel; now grey-300 4.7:1
+// and grey-250 5.8:1), so a program's dim output still reads; white the
+// secondary grey; bright white the primary code colour. Backgrounds are
+// tints, as in the light theme.
+else
+  ANSI_DARK = colors-neutral-cold-300 colors-editor-syntax-error colors-editor-syntax-function colors-editor-syntax-string colors-editor-syntax-number colors-editor-syntax-keyword colors-editor-syntax-type colors-editor-syntax-secondary colors-neutral-cold-250 colors-editor-syntax-error colors-editor-syntax-function colors-editor-syntax-string colors-editor-syntax-number colors-editor-syntax-keyword colors-editor-syntax-type colors-editor-syntax-primary
+
+  for c, i in ANSI_DARK
+    .ansi-fg-{i}
+      color: c !important
+    .ansi-bg-{i}
+      background-color: alpha(c, 0.16) !important

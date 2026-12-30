@@ -1,11 +1,9 @@
-## Native shallow hash — the M7 deliverable of the
-## Trace-Based-Incremental-Testing prototype campaign (Phase 2).
+## Native shallow hash.
 ##
 ## CodeTracer's *native / Multi-Core-Recorder (MCR)* path identifies a function
 ## not by its source text (the Phase-1 source/interpreted path) but by its
-## **compiled instruction bytes** (spec
-## `codetracer-specs/Planned-Features/Nim-Parallel-Test-Framework.md` §16.7.1
-## "System languages (DWARF-based)"; native-recorder `AUDIT-CTFS-2026-05.md`).
+## **compiled instruction bytes**: this is the path the system (DWARF-based)
+## languages take.
 ## Two builds of an unchanged function emit the same machine code, so hashing a
 ## function's instruction bytes is a stable, per-function change detector.
 ##
@@ -34,7 +32,7 @@
 ##     leaf beside it stayed byte-identical. See
 ##     `t_native_hash.nim`'s `relocated_call_containing_function_*` tests.)
 ##
-## SAFETY DIRECTION (why this is acceptable for the campaign): a changed hash
+## SAFETY DIRECTION (why this is acceptable): a changed hash
 ## drives the engine to `idRerunChanged` — a CONSERVATIVE RE-RUN. A
 ## relocation-sensitive function that re-hashes therefore causes a SAFE,
 ## possibly-unnecessary re-run; it can NEVER cause a false SKIP. So this is a
@@ -97,7 +95,7 @@
 ##     the `.text` section header parsed from `objdump --section-headers`.
 ##
 ## Detection is by `hostOS`: `"macosx"` ⇒ the Mach-O branch, anything else ⇒ the
-## ELF branch. The ELF branch is exercised when the campaign runs on Linux CI.
+## ELF branch. The ELF branch is exercised when the suite runs on Linux CI.
 ##
 ## # Fail-safe invariant (carried over from Phase 1 / M5)
 ##
@@ -107,6 +105,7 @@
 ## usable hash it is not certain about.
 
 import std/[os, osproc, strutils, tables, algorithm, hashes, sets, streams]
+import ../../common/tool_lookup
 import results
 
 export results
@@ -133,13 +132,13 @@ type
 proc runTool(cmd: string; args: openArray[string]):
     Result[string, string] =
   ## Run an external binary-inspection tool and capture stdout. A non-zero exit
-  ## or an exec failure is an `Err` (so the engine re-runs). `cmd` is resolved
-  ## via PATH (the dev shell puts `nm`/`otool`/`objdump` on PATH).
+  ## or an exec failure is an `Err` (so the engine re-runs). `cmd` is looked
+  ## up as every tool is (the dev shell puts `nm`/`otool`/`objdump` on PATH).
   var p: Process
   try:
     p = startProcess(
-      cmd, args = args,
-      options = {poUsePath, poStdErrToStdOut})
+      resolvedTool(cmd), args = args,
+      options = {poStdErrToStdOut})
   except CatchableError as e:
     return err("failed to start '" & cmd & "': " & e.msg)
   var captured = ""
@@ -286,7 +285,7 @@ proc definedTextSymbols(binary: string; text: TextSection):
       continue
     # Two symbols may alias one address (e.g. a local + global alias). Keep the
     # first; the name we expose is the alphabetically-first defined name there is
-    # not important for the campaign (each fixture function has a unique addr).
+    # not important here (each fixture function has a unique addr).
     if address in seen:
       continue
     seen.incl address

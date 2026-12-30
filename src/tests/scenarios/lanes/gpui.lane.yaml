@@ -1,0 +1,87 @@
+# The GPUI flavour: the shipped `codetracer-gpui` window on a private X
+# display, read by vision and driven by OS-level input (DemoVideoScript-
+# GuiAssert), with CodeTracer's GuiAssert binding — the screen oracle —
+# linked in process (`dvs-guiassert-codetracer`). Run from the repository
+# root: `ci/test/scenarios.sh lane gpui`.
+lane: 1
+name: gpui
+pack: ../pack/codetracer.pack.yaml
+backend: guiassert
+modes: [fast, realistic]
+retention: { runs: 5, failure-days: 7 }
+# a GPU window drawn by a software renderer takes longer to settle
+settle-timeout: 30000
+# A stage that records a program does so on a cold fixture cache in a fresh
+# worktree: a first `rr record` took 121 s at load 80, past the default 120 s
+# (the electron lane's own note has the Crystal case).
+stage-timeout: 300000
+applicable:
+  - ../tracing/trace-macro-at-caret.yaml
+  # a whole debugging session, the one every front-end renders into a video
+  - ../tour/calc-debugging-session.yaml
+  - ../gpui/keys-debug-function-keys.yaml
+  - ../gpui/editor-wheel-scrolls-rows.yaml
+  # a click after the pointer rests still places the caret (the window lost such presses)
+  - ../editor/click-after-the-pointer-rests.yaml
+  # --- the GPUI flavour's ports (passed fast and realistic) ---
+  - ../gpui/call-trace-stop-path-parent-component.yaml
+  - ../gpui/call-trace-stop-path-missing-source.yaml
+  - ../gpui/edit-mode-insert-character.yaml
+  - ../gpui/edit-mode-delete-backward.yaml
+  - ../gpui/edit-mode-split-line.yaml
+  - ../gpui/edit-mode-undo.yaml
+  - ../gpui/edit-mode-redo.yaml
+  - ../gpui/edit-mode-delete-selection.yaml
+  - ../gpui/edit-mode-indent-selection.yaml
+  - ../gpui/edit-mode-upper-case-selection.yaml
+  - ../gpui/layout-saved-arrangement-restored.yaml
+  - ../gpui/layout-edit-default.yaml
+  - ../gpui/layout-docked-event-log.yaml
+  - ../gpui/chrome-debug-editor-tab-names-the-file.yaml
+  - ../terminal/panes-call-trace-toggle.yaml
+  - ../gpui/clicks-ctrl-and-middle-click.yaml
+  - ../gpui/editor-scroll-keys.yaml
+  - ../gpui/keys-edit-mode-step-refused.yaml
+  - ../gpui/keys-save-in-replay-refused.yaml
+  - ../gpui/keys-user-rows-later-wins.yaml
+  - ../gpui/keys-user-rows-later-wins-reversed.yaml
+  - ../gpui/keys-letters-step.yaml
+  - ../gpui/editor-horizontal-wheel.yaml
+  - ../gpui/editor-end-shows-line-end.yaml
+  - ../gpui/pointer-shapes.yaml
+  - ../gpui/top-bar-shift-f5-stops.yaml
+  - ../gpui/find-in-files-grep-lists-and-opens.yaml
+  - ../gpui/build-output-failing-gcc-build.yaml
+  - ../gpui/input-routing-user-chords.yaml
+  - ../gpui/fit-event-log-wide-column-scrolls.yaml
+  - ../gpui/multiclick-double-selects-the-word.yaml
+  - ../gpui/tables-cut-cell-detail.yaml
+  - ../gpui/no-timeline-pane.yaml
+  - ../gpui/agent-activity-ai-prompt.yaml
+  - ../gpui/build-tasks-default-task-from-the-picker.yaml
+  - ../gpui/call-trace-current-frame.yaml
+  - ../gpui/chrome-editor-tab-marks-unsaved.yaml
+  - ../gpui/clicks-call-menu-collapse.yaml
+  - ../gpui/editor-caret-brings-rows.yaml
+  - ../gpui/files-pane-create-a-file.yaml
+  - ../gpui/find-in-files-grep-seeds-the-field.yaml
+  - ../gpui/layout-shared-default.yaml
+  - ../gpui/nim-tracing-constant-from-the-menu.yaml
+  - ../gpui/requests-pane-filters-and-goes-to-the-handler.yaml
+  - ../gpui/top-bar-ctrl-o-reveals-docked.yaml
+  - ../gpui/clicks-event-row-goes-to-event.yaml
+  - ../gpui/constraints-pane-in-edit-mode.yaml
+  - ../gpui/find-ctrl-f-seeds-and-walks.yaml
+  - ../gpui/list-scrubber-vcs-wheel-and-track.yaml
+  - ../gpui/low-level-code-beside-the-source.yaml
+  - ../gpui/parity-shift-right-click-opens-the-menu.yaml
+  - ../gpui/problems-after-a-failed-build.yaml
+  - ../gpui/shell-pane-recorded-build.yaml
+  - ../gpui/terminal-output-press-goes-to-the-write.yaml
+  - ../gpui/test-results-run-the-tests.yaml
+  - ../gpui/verification-run-lists-findings.yaml
+  - ../gpui/welcome-from-the-plus.yaml
+  - ../gpui/origin-chain-from-the-menu.yaml
+  - ../gpui/low-level-code-native-steps-by-instruction.yaml
+  - ../gpui/visual-replay-video-player.yaml
+unsupported: []

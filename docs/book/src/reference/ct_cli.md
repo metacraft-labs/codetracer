@@ -44,6 +44,29 @@ ct <command> [options] [<program>] [<args>]
 | `ct ci status` | Check CI session status               |
 | `ct ci cancel` | Cancel a CI session                   |
 
+With `--record`, `ct ci exec` and `ct ci run` record the command with
+`ct record`. `ct` uploads the recording to the CI run when the command ends.
+In the run it is named after the recorded program. A recording holds the
+program's source files and the values it computed; everyone who may read the
+traces of the CI run can read them. The recording also stays in the local
+trace store.
+
+The exit code is the one `ct record` returns. For a program that fails, it
+depends on the language's recorder whether a recording is made and whether
+`ct record` returns the program's own exit code. When no recording was made or
+found, or the upload fails, `ct` prints a warning and the exit code stays the
+same. An upload that takes longer than two minutes, plus one second for every
+256 KiB, is given up. `ct` also asks the CI service whether the run was
+cancelled, registers the recording and confirms the upload.
+
+`ct` waits at most one minute for each answer of the CI service that the command
+or its end depends on; the lookup of the service's address is not counted. When
+the service does not answer while the command runs, `ct` prints a warning and
+asks it again at the command's first output after five minutes, or when the
+command has ended. The output printed until then is not sent, and a cancellation
+is not noticed.
+Without `--record`, or when the run was cancelled, no recording is uploaded.
+
 #### Utility
 
 | Command               | Description                                                                       |
@@ -104,6 +127,8 @@ ct record [options] <program> [-- <program-args>]
 | `Cargo.toml`                    | Rust (native, via rr/TTD) |
 
 > **Note:** Blockchain-specific languages (Circom, Cairo, Aiken, Cadence, Move, Sway, Miden, PolkaVM, Leo, Tolk) use their own recorder binaries. See the [Getting Started](../getting_started/overview.md) guides for each language.
+
+> **Exit status:** `ct record` exits with the exit code of the program it recorded, after the recording is stored, when the recorder reports that code. Not every recorder does; then it exits with 0. That is so for Python when the program calls `sys.exit` and the recorder was started as a command (named by `CODETRACER_PYTHON_RECORDER_PATH`, or `codetracer-python-recorder` found on `PATH`) or is older than 0.4.0; the recorder then prints a line with the program's status. A Python program that ends with an uncaught exception always gives a code that is not zero. When there is a recording, also one of a program that failed, the output has a line `recordingId:<id>`. For a program that fails, `ct` also says the status it ended with and that its recording is kept; it does not say that the recording reaches the program's end: the last steps before a crash can be missing, and a recorder that crashed by itself after the first steps looks the same as a program that failed. When the exit code is not zero and the recorder left nothing that can be read, or no recorded step reached the file, the recording failed: then there is a message, no such line, and a non-zero exit code. That is also so when `-o` names a folder with another recording that the run leaves as it was. For a native program, `--server` needs a folder that holds no recording. `ct ci exec --record` exits the same way.
 
 > **Portable traces:** A native recording refers to the files the program used (its libraries, and any file it mapped) by content hash, so it replays only where those files still exist unchanged. `ct record --portable` makes the trace carry them instead, together with their debug symbols and a description of the recording machine, so it replays on another machine or after the files change. The MCR and rr backends implement it (rr by packing the files the trace mapped into it); a backend that does not yet refuses `--portable` rather than producing a trace that would fail elsewhere. `--upload` implies it for MCR and rr recordings; with a backend that cannot make a portable trace yet, `--upload` still uploads but warns that the trace replays only where the files it used still exist. `CODETRACER_PORTABLE=on|off` sets it from the environment.
 
@@ -218,7 +243,7 @@ ct trace export [--portable] -o <output> <trace>
 | Flag                  | Description                                                        |
 | --------------------- | ------------------------------------------------------------------ |
 | `<trace>`             | Path to the source trace to export (required positional).          |
-| `--portable`          | Produce a portable export with embedded binaries and debug symbols.|
+| `--portable`          | Produce a portable export with embedded binaries and debug symbols, for a recording made by `ct record` on this machine.|
 | `-o, --output <PATH>` | Output path for the exported trace (required).                     |
 
 ### ct gfx-replay
@@ -271,19 +296,24 @@ chains. See the
 [Python API reference](https://github.com/metacraft-labs/codetracer/tree/main/python-api)
 for the full surface.
 
+The `ct trace` commands read a source the recording carries no copy of from this machine only when
+given `--allow-host-source-reads`.
+
 ### Environment Variables
 
 | Variable                        | Description                                                             |
 | ------------------------------- | ----------------------------------------------------------------------- |
-| `CODETRACER_PYTHON_INTERPRETER` | Path to the Python interpreter for recording                            |
+| `CODETRACER_PYTHON_INTERPRETER` | Absolute path or name of the Python interpreter for recording          |
+| `CODETRACER_PYTHON_RECORDER_PATH` | Absolute path to a `codetracer-python-recorder` executable to use instead of the recorder installed for the interpreter |
 | `CODETRACER_NOIR_EXE_PATH`      | Path to the Noir tracer binary                                          |
 | `CODETRACER_WASM_VM_PATH`       | Path to the WASM VM binary (wazero)                                     |
 | `CODETRACER_RECORDING`          | Set to `1` during recording                                             |
 | `CODETRACER_CALLTRACE_MODE`     | Call trace mode: `FullRecord`, `RawRecordNoValues`, `NoInstrumentation` |
 | `CODETRACER_SHELL_ID`           | Shell session ID (for CodeTracer Shell)                                 |
-| `CODETRACER_CT_MCR_CMD`         | Override the internal MCR binary that `ct trace extract-gfx` invokes     |
+| `CODETRACER_CT_MCR_CMD`         | Absolute path or name of the recorder that `ct trace extract-gfx` uses   |
 | `CODETRACER_PORTABLE`           | `on`/`off`: default for `ct record --portable` (the flag wins)          |
-| `CODETRACER_CT_GFX_PLAYER_CMD`  | Override the internal player binary that `ct gfx-replay` launches        |
+| `CODETRACER_MAX_UNPACKED_BYTES` | Most bytes one archive may unpack to in `ct import` and `ct download`: a whole number of bytes, at least 1 (default 8 GiB) |
+| `CODETRACER_CT_GFX_PLAYER_CMD`  | Absolute path or name of the player that `ct gfx-replay` launches        |
 | `CODETRACER_CT_GFX_PLAYER_BACKEND` | Default backend for `ct gfx-replay` (equivalent to `--backend`), for example `software` |
 
 ### Output Format

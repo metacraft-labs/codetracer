@@ -30,7 +30,7 @@
 (dap-register-debug-provider
  "rust"
  (lambda (conf)
-   (plist-put conf :dap-server-path "/home/user/codetracer/src/build-debug/bin/db-backend")
+   (plist-put conf :dap-server-path "/home/user/codetracer/src/build-debug-repro/bin/db-backend")
    conf))
 
 (dap-register-debug-template "CodeTracer db-backend rust"
@@ -38,6 +38,10 @@
                                    :request "launch"
                                    :args "--stdio"
                                    :traceFolder "/home/user/.local/share/codetracer/trace-414/"
+                                   ;; Reads the recorded sources from this machine: for a
+                                   ;; recording made here. Leave it out for any other
+                                   ;; recording; the session then shows its own copies only.
+                                   :hostSourceReads t
                                    :name "CodeTracer db-backend rust"))
 
 (toggle-debug-on-error)

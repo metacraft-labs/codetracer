@@ -68,6 +68,7 @@
 ## every helper that asserts is a template.
 
 import std/[algorithm, os, osproc, streams, strtabs, strutils, unittest]
+import ../../common/assertion_tally
 
 import ../../frontend/tui/tests/fixtures/fixture_provider
 
@@ -209,6 +210,35 @@ var
   tracePath = ""
   ctSuffixTrace = ""
 
+proc prepareArtefacts() =
+  ## What the first two cases make and check -- the recorded trace, the
+  ## scratch tree, its working directory and the root of two component bundles
+  ## laid down by the real packaging scripts -- made here when those cases did
+  ## not run in this process. `ct test` runs each case alone, in its own
+  ## process, so a later case must not find `scratch` or the root empty.
+  ## Asserts nothing: those two cases do. In a run of every case it does
+  ## nothing.
+  if tracePath.len == 0:
+    let resolved = resolveFixture(FixtureName)
+    if resolved.outcome == foRecorded:
+      tracePath = resolved.tracePath
+  if scratch.len == 0:
+    scratch = getTempDir() / ("ctui12-launcher-" & $getCurrentProcessId())
+    removeDir(scratch)
+    createDir(scratch)
+    workDir = scratch / "cwd"
+    createDir(workDir)
+    bothRoot = scratch / "components-both"
+    let tuiStub = scratch / "stubs" / "codetracer-tui"
+    let desktopStub = scratch / "stubs" / "codetracer"
+    writeStub(tuiStub, TuiMarker)
+    writeStub(desktopStub, DesktopMarker)
+    discard runScript(root / "scripts" / "build-tui-component.sh",
+                      ["--out-root", bothRoot, "--tui-bin", tuiStub, "--copy"])
+    discard runScript(root / "scripts" / "build-desktop-component.sh",
+                      ["--out-root", bothRoot, "--core-bin", desktopStub,
+                       "--copy"])
+
 suite "CTUI-12: the real launcher routes `tui` to the TUI component":
 
   test "the launcher binary, the capability files and the fixture all exist":
@@ -281,6 +311,8 @@ suite "CTUI-12: the real launcher routes `tui` to the TUI component":
     ck fileExists(tuiBundle / "bin" / "codetracer-tui")
 
   test "`ct tui <trace>` selects the TUI component and execs it":
+    # Stands alone under `ct test`; see `prepareArtefacts`.
+    prepareArtefacts()
     # THE MILESTONE'S GATE, with a suffix-less recorded trace — the shape a
     # real fixture has, routed through the capability file's `noext` token.
     let res = runLauncher(bothRoot, workDir, ["tui", tracePath])
@@ -300,6 +332,7 @@ suite "CTUI-12: the real launcher routes `tui` to the TUI component":
     ck fileExists(compDir / "capabilities")
 
   test "`ct tui <trace.ct>` selects it too — the `.ct` extension arm":
+    prepareArtefacts()
     # The other half of the capability file's command line, and the spelling
     # §6.1 and the milestone's gate both use. A `.ct`-suffixed DIRECTORY is a
     # real trace container shape (`host/native_host.traceFolderProblem` accepts
@@ -314,6 +347,7 @@ suite "CTUI-12: the real launcher routes `tui` to the TUI component":
     ck res.field("ARG[1]") == ctSuffixTrace
 
   test "`ct ct-tui <trace>` selects it as well":
+    prepareArtefacts()
     # The second declared command word, asserted because the capability file
     # declares it and an unexercised declaration is an unverified one.
     let res = runLauncher(bothRoot, workDir, ["ct-tui", tracePath])
@@ -321,6 +355,7 @@ suite "CTUI-12: the real launcher routes `tui` to the TUI component":
     ck res.field("ARG[0]") == "ct-tui"
 
   test "the OTHER component in the same root is live and routes its own work":
+    prepareArtefacts()
     # THE POSITIVE CONTROL FOR THE WHOLE ROOT. Every "the TUI was selected"
     # above would also hold in a root where the desktop bundle was malformed
     # and silently ignored — and then the fall-through negative below would be
@@ -330,6 +365,7 @@ suite "CTUI-12: the real launcher routes `tui` to the TUI component":
     ck res.field("ARG[0]") == "record"
 
   test "`ct tui prog.py` refuses: the TUI does not answer for a foreign suffix":
+    prepareArtefacts()
     # `noext` is rule NTR-R1's "no informative suffix", NOT "any suffix". The
     # desktop component declares `.py`, so pass 1 classifies the suffix as
     # DECLARED, `noextFallback` is false, and the TUI's command lines — which
@@ -345,6 +381,7 @@ suite "CTUI-12: the real launcher routes `tui` to the TUI component":
 suite "CTUI-12: the NEGATIVE — no capability file, no handler, no fall-through":
 
   test "with the TUI component absent, `ct tui <trace>` reports no handler":
+    prepareArtefacts()
     # THE MILESTONE'S NEGATIVE, stated exactly: "with the capability file
     # absent, the launcher reports no handler rather than falling through to
     # something else". The root still holds a working `codetracer-desktop`, so
@@ -388,6 +425,7 @@ suite "CTUI-12: the NEGATIVE — no capability file, no handler, no fall-through
     ck compared == AbsentCommands.len
 
   test "a declared command whose binary is missing fails at execv, not silently":
+    prepareArtefacts()
     # The third state, distinct from both of the above: the capability file IS
     # found and the component IS selected, and only then does becoming it fail.
     # It is what proves the two cases above are reporting a ROUTING decision
@@ -413,13 +451,19 @@ suite "CTUI-12: the NEGATIVE — no capability file, no handler, no fall-through
     ck not res.output.contains(NoHandlerPrefix)
 
   test "the scratch tree is removed":
+    prepareArtefacts()
     # Not a cleanup convenience: `scratch` sits under $TMPDIR and the suite
     # writes stubs, bundles and a symlink into it. A run that left it behind
     # would make the next run's `bundles.len == 2` depend on the previous one.
     removeDir(scratch)
     ck not dirExists(scratch)
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions
+
+# A run of one case (`ct test`) leaves the tree the cleanup case removes;
+# this removes it, and is a no-op after that case.
+if scratch.len > 0:
+  removeDir(scratch)

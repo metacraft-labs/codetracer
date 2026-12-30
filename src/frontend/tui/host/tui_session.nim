@@ -42,12 +42,19 @@
 when defined(js):
   {.error: "src/frontend/tui/host is native-only: it spawns replay-server.".}
 
-import std/[json, os, strutils, tables]
+import std/[algorithm, json, os, sets, strutils, tables]
+when defined(posix):
+  from std/posix import TFdSet, FD_ZERO, FD_SET, Timeval, select, Time,
+    Suseconds
 
 import codetracer_embed
 import headless_session
 from backend/stdio_backend import sendDapRequestNoResponse, drainEvents,
-  waitForEvent, isClosed
+  waitForEvent, isClosed, moveInFlight, moveLanded, moveCommand, outputFd,
+  pollMove, takeLandedMove, awaitMove, hasQueuedEvent, requestRefusalText,
+  abandonMove, deferredInFlight, takeAnsweredDeferred, awaitDeferred,
+  stopAnswersOwed, dropStopAnswers, DapLaunchRefusedError
+import backend/backend_service as backend_service_module
 
 # QUALIFIED, and the qualification is load-bearing: `EventLogRow` is declared
 # TWICE in this module's scope — `viewmodel/store/types.EventLogRow` is the
@@ -58,8 +65,12 @@ from backend/stdio_backend import sendDapRequestNoResponse, drainEvents,
 # reader meets as a compile error several modules away from either declaration.
 import ../../viewmodel/store/types as store_types
 import ../../viewmodel/viewmodels/inline_value_timeline
+from ../../../common/value_visualisers import MaxComputedSummaries
 
 import viewmodels/filesystem_vm   # the replay file tree the Files pane lists
+import viewmodels/generated_code_presenter   # Generated-Code-Listing §13.4
+from viewmodels/nim_c_producer import isGeneratedNimC, NimCTargetId   # `<trace>/nimcache/`
+from ../../viewmodel/store/stop_timeline import stopIdentityOf
 import viewmodels/calltrace_vm    # CALLTRACE_BUFFER, the desktop's pre-fetch
 import ../../viewmodel/pane_viewport   # HSF-V2: the pane's cells as a Viewport
 import viewmodels/scratchpad_vm   # PLAT-50: the scratchpad pane
@@ -69,13 +80,19 @@ from std/unicode import runeLen
 import ../../viewmodel/host/terminal_output_source   # PLAT-52
 import ../app/call_stack_binding
 import ../app/frame_viewer_binding
+import ../app/syntax/condition_ast
 import ../app/runtime
 import ../app/views/search_results_pane   # PLAT-57
 import ../app/views/agent_activity_pane   # PLAT-54
 import ../app/views/requests_pane   # PLAT-58
+import ../app/views/shell_session_pane   # PLAT-61
+import ../../viewmodel/host/native_shell_host   # PLAT-61: the Shell pane's session
 import ../../viewmodel/host/native_requests_host   # PLAT-58: the Requests pane's host
+import ../../viewmodel/host/native_visual_replay_host   # PLAT-59: the Visual Replay producer
 from isonim/core/async_compat import drainPlatformCallbacks
 import ../app/views/low_level_code_pane   # PLAT-60
+import ../app/views/macro_expansion_pane   # Editor-Hosted-Front-Ends §E15
+import viewmodels/macro_expansion_vm   # §E15: the open macro expansions
 import headless_app/low_level_menu   # PLAT-60: the row menu (K62)
 import ../../viewmodel/host/native_agent_host   # PLAT-54: Agent Activity's host
 from ../app/edit_binding import EditBuffer, moveCaretTo, caretLine, caretColumn   # the read-only document a result opens in
@@ -83,10 +100,17 @@ import ../app/source_binding
 import ../app/timeline_binding
 import ../app/variables_binding
 import ../app/syntax/highlighter   # lexerContexts: the window's entry state
-import ./native_host
-import ./session_driver
+import ../../host/native_host
+from ../../viewmodel/sdk/stop_loader import reload, spLowLevelCode
+import ../../host/project_definitions_host   # the checkout's .codetracer/, per session
+import ../../host/session_driver
+from headless_app/context_menu_model import ContextAction, caNone,
+  caCallJumpToDefinition, caCallJumpToCallSite, caCallExpandAllChildren,
+  caCallCollapse   # D-117
+import ./collab_ws_client
+import ./trace_reads   # readInsideTrace: the Generated C window's reads
 
-export native_host
+export native_host, collab_ws_client, trace_reads
 
 const
   SourceOverscan* = 6
@@ -112,9 +136,14 @@ type
     controls*: DebugControlsVM
     origin*: OriginChainVM
     frames*: FrameViewerVM
-      ## PLAT-51: the frame viewer's ViewModel, when a producer opened one
-      ## (PLAT-59 wires the producer; nil until then). The pane's own
-      ## scrubber asks it for frames (`pcFrameSeek`).
+      ## PLAT-51: the frame viewer's ViewModel, when a producer opened one —
+      ## the Visual Replay panes' (`visual`), nil for a recording that
+      ## carries no graphics. The overlay's scrubber asks it for frames
+      ## (`pcFrameSeek`).
+    visual*: NativeVisualReplay
+      ## PLAT-59: the recording's player and the client the Visual Replay
+      ## panes ask through (`viewmodel/host/native_visual_replay_host`); nil
+      ## when the recording carries no graphics.
     provider*: SourceProvider
     valueTimeline*: ValueTimeline
       ## CTUI-7's step-to-step diff. Carried across stops, because a diff is by
@@ -169,11 +198,68 @@ type
       ## set; the tab it was shown in survives as an edit tab.
     closed: bool
       ## `close` has run; a second call is a no-op.
+    seekLanding: bool
+      ## The move in flight is a seek (a timeline click): its landing says
+      ## where it landed (`noteWhere`), as the synchronous click did.
+    landing: bool
+      ## A move has landed and its stop's panes were asked for
+      ## (`askForStop`); the stop is drawn once they are all answered
+      ## (`finishLanding`).
     agent*: NativeAgentHost
+    definitions*: SessionDefinitions
+      ## The open checkout's project definitions (Project-Definitions.md),
+      ## read once the session has a project root (`wireDefinitions`) and
+      ## re-read when the author saves one (`pumpDefinitions`). Nil until then.
+    projectService*: ProjectDefinitionsService
+      ## `:project`'s closures over THIS session's definitions, handed to the
+      ## runtime whenever this session's panes are rebuilt (so the tab on
+      ## screen is the one `:project` talks about).
+    pinned*: Table[string, seq[PValue]]
+      ## The VALUES behind the scratchpad's rows, by expression — the last two
+      ## samples of each, captured from the stop's locals when the value was
+      ## pinned — so a row re-renders through the checkout's visualisers (the
+      ## authoring loop) and two samples can be compared the way the project
+      ## says (`project_definitions_host.compare`).
+    pluginVisualisers*: proc(): seq[Visualiser] {.closure.}
+      ## The running plugins' per-type visualisers (PLAT-12's plugin tier),
+      ## installed by the host loop when it starts the session's plugins.
+    askPluginVisualisers*: proc(values: seq[PValue]) {.closure.}
+      ## Hand the values on screen to the running plugins' COMPUTED
+      ## visualisers (`supervisor.requestVisualisations`). Never waits: the
+      ## answers arrive later, and the host loop renders the values again
+      ## when they do (`renderValuesAgain`).
+    shell*: NativeShell
+      ## PLAT-61: the Shell pane's process side (`wireShell`): the session's
+      ## `ShellVM` with its shell on a pty, nil until wired.
       ## PLAT-54: Agent Activity's host — the desktop's `AgentActivityVM`
       ## over this session's store (so a live agent's session is the one
       ## this session's tab reports), a recorded session it was handed, and
       ## the files and recordings its cards open.
+    collab*: NativeCollabClient
+      ## Cross-surface live collaboration room client (TUI, Neovim, Emacs).
+    collabLastTick*: uint64
+    collabLastLine*: int
+    collabLastFile*: string
+    collabLastBps*: HashSet[string]
+    collabLastTps*: HashSet[string]
+    collabLastWatches*: HashSet[string]
+    collabPrimed*: bool
+
+proc refused*(s: TuiSession): bool =
+  ## The engine refused this session's recording, and it opened for its
+  ## graphics (`native_host.openLocalTrace`). Nothing can write to its replay,
+  ## so it is also `ended`; but no *Stop* ended it, and it stays a replay's tab:
+  ## Debug mode, the Visual Replay panes alive.
+  not s.isNil and not s.session.isNil and s.session.engineRefusal.len > 0
+
+proc endedNote*(s: TuiSession): string =
+  ## What an entry point answers once nothing may reach the engine (`ended`).
+  ## A session the engine refused was never *Stop*ped (`refused`): it keeps
+  ## saying why it has no debugger, in the words it opened with
+  ## (`sessionRefusedWords`), rather than M76's "the session has ended", which
+  ## would tell the user a Stop happened and to open the recording again.
+  if s.refused: sessionRefusedWords(s.session.engineRefusal)
+  else: EndedSessionNote
 
 proc ended*(s: TuiSession): bool =
   ## M76: whether the session's replay has ended — by this host's *Stop*
@@ -182,6 +268,13 @@ proc ended*(s: TuiSession): bool =
   ## closed channel is read here so no entry point writes to it afterwards.
   not s.isNil and (s.stopped or s.session.isNil or s.session.backend.isNil or
                    s.session.backend.isClosed)
+
+proc moving*(s: TuiSession): bool
+  ## A move this session's loop sent is in flight (defined below, with the
+  ## rest of the move's life cycle).
+
+proc tuiSessionOver(sess: HeadlessDebugSession; traceFolder: string;
+                    viewportHeight: int): TuiSession
 
 proc openTuiSession*(traceFolder: string; viewportHeight: int;
                      bound: DapReadBound = DapReadBound(interruptFd: -1)
@@ -203,7 +296,13 @@ proc openTuiSession*(traceFolder: string; viewportHeight: int;
   ## Raises `EngineStalledAfterOpenError` (a `DapStalledError`) when the engine
   ## completes the handshake and then goes quiet on the session's first
   ## request; a stall in the handshake itself is a plain `DapStalledError`.
-  let sess = openLocalTrace(traceFolder, bound)
+  tuiSessionOver(openLocalTrace(traceFolder, bound), traceFolder,
+                 viewportHeight)
+
+proc tuiSessionOver(sess: HeadlessDebugSession; traceFolder: string;
+                    viewportHeight: int): TuiSession =
+  ## The panes' ViewModels over an opened session (`openTuiSession`, and the
+  ## open a loop drives, `finishOpenTuiSession`).
   # A STALL FROM HERE ON IS A STALL AFTER THE OPEN. `openLocalTrace` reached
   # the first stop (and raises `EngineStalledAfterOpenError` itself for the
   # requests it sends after it), so the engine read the recording; an engine
@@ -251,6 +350,31 @@ proc openTuiSession*(traceFolder: string; viewportHeight: int;
     sess.close()
     raise newException(EngineStalledAfterOpenError, e.msg, e)
 
+proc beginOpenTuiSession*(traceFolder: string;
+                          bound: DapReadBound = DapReadBound(interruptFd: -1)
+                         ): OpeningLocalTrace =
+  ## `openTuiSession`'s handshake, driven by the caller's loop
+  ## (`native_host.advanceOpenLocalTrace`), so the terminal keeps answering
+  ## while the engine reads the recording.
+  beginOpenLocalTrace(traceFolder, bound)
+
+proc finishOpenTuiSession*(o: OpeningLocalTrace; traceFolder: string;
+                           viewportHeight: int;
+                           refusal = ""): TuiSession =
+  ## The session `openTuiSession` returns, once the handshake reached the
+  ## first stop — or, given the engine's `refusal`, the refused recording's
+  ## session for its graphics (raises `DapLaunchRefusedError` again when it
+  ## has none).
+  let sess =
+    if refusal.len > 0:
+      let refused = o.refusedLocalTrace(refusal)
+      if refused.isNil:
+        raise newException(DapLaunchRefusedError, refusal)
+      refused
+    else:
+      o.finishOpenLocalTrace()
+  tuiSessionOver(sess, traceFolder, viewportHeight)
+
 proc close*(s: TuiSession) =
   ## Tear the session down. The source window is this host's; the panel
   ## ViewModels are the session's, and `session.close` disposes them with it.
@@ -260,7 +384,15 @@ proc close*(s: TuiSession) =
   if s.isNil or s.closed:
     return
   s.closed = true
+  if not s.collab.isNil:
+    s.collab.close()
+    s.collab = nil
   s.agent.close()
+  s.shell.closeNativeShell()
+  # PLAT-59: the player and its worker.
+  if not s.visual.isNil:
+    s.visual.close()
+    s.visual = nil
   s.source.dispose()
   s.session.close()
 
@@ -647,8 +779,138 @@ proc scratchpadModelOf*(vm: ScratchpadVM): ScratchpadPaneModel =
     result.rows.add ScratchpadPaneRow(expression: e.expression,
                                       value: e.valueText)
 
+proc onScreenValues(s: TuiSession): seq[PValue] =
+  ## The values a surface is about to show: the stop's locals and their first
+  ## level of members, the scratchpad's pinned values, and the values the
+  ## flow recorded beside the lines of the shown file (the editor's inline
+  ## values) — what a project's executable visualiser is run over
+  ## (`project_definitions_host`), and what a plugin's computed visualiser
+  ## is asked about.
+  if not s.state.isNil:
+    result = valuesOnScreen(s.state.currentVariables.val)
+  for samples in s.pinned.values:
+    if samples.len > 0: result.add samples[^1]
+  let flow = s.session.session.flowVM
+  if not flow.isNil:
+    for st in flow.steps.val:
+      if result.len >= MaxComputedSummaries: break
+      let before = st.beforeRecordedOf
+      if not before.isNil: result.add before
+      let after = st.afterRecordedOf
+      if not after.isNil: result.add after
+
+proc visualisersOnScreen(s: TuiSession): seq[Visualiser] =
+  ## The checkout's visualiser tier for the values on screen now, and the
+  ## running plugins' (`ptPlugin`, Extensibility-Model.md §11): the presenter
+  ## orders the tiers (§5.4), so a plugin's rule never outranks the
+  ## project's.
+  result = if s.definitions.isNil: @[]
+           else: s.definitions.visualisersFor(s.onScreenValues())
+  if not s.pluginVisualisers.isNil:
+    result.add s.pluginVisualisers()
+
 proc refreshScratchpad(s: TuiSession; rt: TuiRuntime) =
   rt.app.scratchpad = scratchpadModelOf(s.session.session.scratchpadVM)
+  if s.pinned.len == 0:
+    return
+  # A PINNED VALUE IS RENDERED THROUGH THE CHECKOUT'S VISUALISERS, so editing
+  # `.codetracer/visualisers.toml` re-renders it (`pumpDefinitions`) — the
+  # authoring loop's live preview, against the recorded value itself. Two
+  # samples of one expression are compared the way the project says.
+  let vis = s.visualisersOnScreen()
+  for row in rt.app.scratchpad.rows.mitems:
+    if row.expression notin s.pinned: continue
+    let samples = s.pinned[row.expression]
+    if samples.len == 0: continue
+    row.value = renderedWith(samples[^1], scratchpadBudget(), vis)
+    if samples.len >= 2:
+      row.value.add "  " &
+        describeComparison(s.definitions.compare(samples[^2], samples[^1]))
+
+proc pinValues(s: TuiSession; values: openArray[(string, string)]) =
+  ## Keep the recorded VALUE behind each pinned expression that names one of
+  ## the stop's locals (the last two samples).
+  if s.state.isNil:
+    return
+  let locals = s.state.currentVariables.val
+  for (name, _) in values:
+    for v in locals:
+      if v.name == name and not v.presented.isNil:
+        var samples = s.pinned.getOrDefault(name)
+        samples.add v.presented
+        if samples.len > 2: samples.delete(0)
+        s.pinned[name] = samples
+        break
+
+proc armCollectionBreakpoints(s: TuiSession) =
+  ## A project collection's ENABLED breakpoints stop the replay, as the user's
+  ## own do: every file one of them names is sent to the engine with its whole
+  ## held set (DAP's `setBreakpoints` replaces a source's set), and the rows
+  ## keep their collection (`applyVerifiedBreakpoints`).
+  var paths: seq[string] = @[]
+  for r in s.session.session.store.pointList.rows.val:
+    if r.collection.len > 0 and r.kind == PointKindBreakpoint and r.enabled and
+       r.line > 0 and r.path notin paths:
+      paths.add r.path
+  for p in paths:
+    discard s.session.armHeldBreakpoints(p)
+
+proc wireDefinitions*(s: TuiSession; rt: TuiRuntime) =
+  ## Read the open checkout's project definitions, once per session, and give
+  ## them to the panes: its collections into the session's point list (the
+  ## Points pane, the gutter, and a collaborator's list), its visualisers to
+  ## every value surface, and `:project` to the user. The checkout is the
+  ## project root this front-end already edits (`rt.app.projectRoot`).
+  if s.ended:
+    return
+  if not s.definitions.isNil:
+    rt.projectDefinitions = s.projectService
+    return
+  s.definitions = openSessionDefinitions(rt.app.projectRoot, [s.entryFile])
+  # §5.1 mechanism 1: the recorded program's own visualiser function, as the
+  # recording remembers its calls — asked once, at the session's first stop,
+  # and only for a checkout that carries a `.codetracer/`: the search walks
+  # the recording's calls, which a session that declared nothing should not
+  # pay for on every open.
+  if s.definitions.defs.present:
+    s.definitions.inProgram = s.session.loadInProgramVisualiser()
+  s.definitions.applyPoints(s.session.session.pointListVM)
+  s.armCollectionBreakpoints()
+  let defs = s.definitions
+  let sess = s
+  s.projectService = ProjectDefinitionsService(
+    report: proc(): string = defs.report(),
+    review: proc(): tuple[ok: bool, text: string] = defs.review(),
+    grant: proc(): string =
+      result = defs.grant()
+      defs.applyPoints(sess.session.session.pointListVM),
+    revoke: proc(): string = defs.revoke(),
+    reload: proc(): string =
+      let changed = defs.reload()
+      defs.applyPoints(sess.session.session.pointListVM)
+      if changed: "re-read the project definitions"
+      else: "the project definitions are unchanged on disk")
+  rt.projectDefinitions = s.projectService
+  let note = s.definitions.openingNotice()
+  if note.len > 0:
+    rt.app.notification = note
+
+proc pumpDefinitions*(s: TuiSession; rt: TuiRuntime; nowMs: int64): bool =
+  ## The idle tick: re-read the definitions when the author saved one, and
+  ## re-render what reads them — the points, the variables, the scratchpad.
+  if s.isNil or s.ended or s.definitions.isNil:
+    return false
+  if not s.definitions.pollChanged(nowMs):
+    return false
+  s.definitions.applyPoints(s.session.session.pointListVM)
+  s.armCollectionBreakpoints()
+  rt.app.points = pointListPaneModelOf(
+    s.session.session.store.pointList.rows.val)
+  rt.app.variables.visualisers = s.visualisersOnScreen()
+  s.refreshScratchpad(rt)
+  rt.app.notification = "project definitions re-read — " &
+    s.definitions.openingNotice()
+  true
 
 proc terminalOutputModelOf*(vm: TerminalOutputVM; ticks: uint64;
                             prior: TerminalOutputPaneModel):
@@ -767,8 +1029,9 @@ proc wireFindInFiles*(s: TuiSession) =
   ## The session's Find in Files searches go to the shared runner, over this
   ## recording's scope (`native_host.recordingSearchScope`).
   let folder = s.session.tracePath
+  let own = ownRecordingAt(folder)
   wireFindInFiles(s.session.session.searchResultsVM,
-                  proc(): FindInFilesScope = recordingSearchScope(folder))
+                  proc(): FindInFilesScope = recordingSearchScope(folder, readsNamedFolders = own))
 
 proc openFindInFilesField*(s: TuiSession; rt: TuiRuntime;
                            selection: string): string =
@@ -783,7 +1046,7 @@ proc findInFiles*(s: TuiSession; rt: TuiRuntime; query: string): string =
   ## `:grep <query>`: the session's search (`SearchResultsVM.search`, which
   ## hands it to the runner). "" when it started, else why not.
   if s.ended:
-    return EndedSessionNote
+    return s.endedNote
   let vm = s.session.session.searchResultsVM
   if vm.isNil:
     return "this session has no Find in Files"
@@ -873,7 +1136,7 @@ proc requestsAct*(s: TuiSession; rt: TuiRuntime;
   ## The pane's act done through the session's `RequestPanelVM` (and, for a
   ## move, the engine), the panes refreshed.
   if s.ended:
-    return RequestsActResult(note: EndedSessionNote)
+    return RequestsActResult(note: s.endedNote)
   let vm = s.session.requestsVM
   if vm.isNil:
     return RequestsActResult(note: "this session has no requests")
@@ -924,6 +1187,198 @@ proc requestsAct*(s: TuiSession; rt: TuiRuntime;
 # PLAT-60: the Low Level Code pane
 # ---------------------------------------------------------------------------
 
+
+# ---------------------------------------------------------------------------
+# PLAT-59: the Visual Replay panes — the producer and the panes' acts
+# ---------------------------------------------------------------------------
+
+proc visualPanes*(s: TuiSession): VisualReplayPanesVM =
+  if s.isNil or s.session.isNil or s.session.session.isNil: nil
+  else: s.session.session.visualReplay
+
+proc refreshVisual*(s: TuiSession; rt: TuiRuntime) =
+  ## The three panes' values at this moment, from the session's
+  ## `VisualReplayPanesVM`; and whether the panes have work due soon.
+  let panes = s.visualPanes
+  if panes.isNil:
+    rt.visualBusy = false
+    return
+  let (cols, rows) = rt.videoPictureSize()
+  rt.app.frameViewer = videoPlayerModelFor(panes, rt.app.frameViewer,
+    rt.imageCapability, initDegradedStateSnapshot(), cols, rows)
+  rt.app.pixelHistory = pixelHistoryPaneModelFor(panes, rt.app.pixelHistory)
+  rt.app.shaderDebug = shaderDebugPaneModelFor(panes)
+  rt.visualBusy = panes.player.playState.val == Playing or
+                  panes.player.frameScrub.held or
+                  panes.player.drawScrub.held or s.visual.busy
+
+proc refreshVisualIfShown*(s: TuiSession; rt: TuiRuntime): bool =
+  ## Refresh the Visual Replay panes when the session has them. Whether it
+  ## did.
+  if s.isNil or s.visualPanes.isNil:
+    return false
+  s.refreshVisual(rt)
+  true
+
+proc attachVisualReplay*(s: TuiSession; rt: TuiRuntime; folder: string;
+                         wakeWrite: cint = -1) =
+  ## THE PRODUCER (Visual-Replay.md § Activation): a recording that carries
+  ## graphics gets its player, the Visual Replay panes over it — the
+  ## session's `VisualReplayPanesVM`, the one GPUI and the desktop draw too —
+  ## and the three panes added to the layout as the desktop adds them; one
+  ## that carries none has them removed. A player that cannot start still
+  ## gets the panes, which say why.
+  # A session the engine refused is `ended` from the start, and its graphics
+  # are exactly what it still has to show.
+  let refusal = s.session.engineRefusal
+  if s.ended and not s.refused:
+    return
+  if refusal.len > 0:
+    rt.noteEngineRefusal(sessionRefusedWords(refusal))
+  let h = startVisualReplay(folder, wakeWrite)
+  if h.isNil:
+    return
+  s.visual = h
+  let panes = h.panesFor(s.session.session.store)
+  # The terminal draws the framebuffer's own pixels: cells down-sample it
+  # and §5's magnifier addresses its pixels 1:1.
+  panes.frame.setFrameSize(0, 0)
+  s.session.session.visualReplay = panes
+  s.frames = panes.frame
+
+proc syncVisualLayout*(s: TuiSession; rt: TuiRuntime) =
+  ## The Visual Replay panes in the layout exactly when the shown session's
+  ## recording carries graphics (Visual-Replay.md § Activation, steps 3 and
+  ## 4), and their values read.
+  discard rt.setVisualReplayPanes(not s.visualPanes.isNil)
+  if s.visualPanes.isNil:
+    rt.app.frameViewer = initFrameViewerModel()
+    rt.app.pixelHistory = PixelHistoryPaneModel()
+    rt.app.shaderDebug = ShaderDebugPaneModel()
+    rt.visualBusy = false
+  else:
+    s.refreshVisual(rt)
+
+var
+  visualReloadLastPollMs: int64 = 0
+  visualReloadLastToken: string = ""
+
+proc pumpVisual*(s: TuiSession; rt: TuiRuntime; nowMs: int64): bool =
+  ## The idle tick: the player's answers applied, a held scrubber's
+  ## coalesced frame asked for, playback advanced. Whether a pane changed.
+  let panes = s.visualPanes
+  if panes.isNil or (s.ended and not s.refused):
+    return false
+  var changed = s.visual.pump()
+  # Live `reprobuild` visual hot-reload watcher: when `REPRO_VISUAL_RELOAD_FILE`
+  # updates its generation token, re-fetch the current frame (and active pixel
+  # history, if any) in-place with zero restart of the TUI process.
+  let reloadPath = getEnv("REPRO_VISUAL_RELOAD_FILE", "")
+  if reloadPath.len > 0 and (nowMs - visualReloadLastPollMs) >= 180:
+    visualReloadLastPollMs = nowMs
+    if fileExists(reloadPath):
+      try:
+        let tok = readFile(reloadPath).strip()
+        if tok.len > 0 and tok != visualReloadLastToken:
+          visualReloadLastToken = tok
+          panes.frame.reloadCurrentFrame()
+          if panes.history.selectedPixel.val.isSome:
+            let px = panes.history.selectedPixel.val.get
+            panes.history.loadPixelHistory(px.x, px.y, panes.frame.currentFrame.val)
+          # Refresh Source pane text from disk so live edits in the outer IDE
+          # reflect immediately inside the nested TUI Source view!
+          s.source.discardHeldText()
+          s.serveSourceRequests(s.source.requestMissing())
+          changed = true
+      except CatchableError:
+        discard
+  if panes.player.pumpScrub(float(nowMs)):
+    changed = true
+  if panes.player.playState.val == Playing:
+    panes.player.tickPlayback(float(nowMs))
+    changed = true
+  drainPlatformCallbacks()
+  if changed or rt.visualBusy:
+    s.refreshVisual(rt)
+  changed
+
+proc visualMoved(s: TuiSession; rt: TuiRuntime): bool =
+  ## A history row's navigation sent `ct/seek-to-geid`: when the engine
+  ## answered with a move, every pane reads the new position.
+  var stopped = false
+  for e in s.session.backend.eventQueue:
+    if e{"event"}.getStr("") == "stopped":
+      stopped = true
+  if not stopped:
+    return false
+  try:
+    s.session.settleAfterSeek()
+  except CatchableError:
+    return false
+  true
+
+proc visualAct*(s: TuiSession; rt: TuiRuntime;
+                act: VisualAct): VisualActResult =
+  ## A Visual Replay pane's act, done through the session's
+  ## `VisualReplayPanesVM`; the panes refreshed.
+  let panes = s.visualPanes
+  if panes.isNil:
+    return VisualActResult(note: "this recording carries no graphics")
+  result.changed = true
+  case act.kind
+  of vaPlayer:
+    discard panes.player.dispatchVideoPlayerAction(act.action)
+  of vaScrubBegin:
+    panes.player.beginScrub(act.axis, act.position, act.nowMs)
+  of vaScrubDrag:
+    discard panes.player.dragScrub(act.axis, act.position, act.nowMs)
+  of vaScrubRelease:
+    panes.player.releaseScrub(act.axis, act.position, act.nowMs)
+  of vaPickPixel:
+    panes.player.exitPickerMode()
+    panes.frame.selectPixel(act.x, act.y)
+    rt.showVisualPane(panePixelHistory)
+    result.note = "pixel " & $act.x & ", " & $act.y & " of frame " &
+      $panes.frame.currentFrame.val & ": its history and its shader"
+  of vaPickerState:
+    if act.on:
+      if panes.player.pickerState.val != PickerActive:
+        panes.player.enterPickerMode()
+    else:
+      panes.player.cancelPicker()
+  of vaHistorySelect:
+    panes.selectHistoryEntry(act.index)
+  of vaHistoryActivate:
+    if not panes.activateHistoryEntry(act.index):
+      result.note = "that draw call is no longer listed"
+    else:
+      let e = panes.history.entries.val[act.index]
+      result.note = drawText(e) & " (" & geidText(e) & ")"
+      if s.visualMoved(rt):
+        result.moved = true
+  of vaHistoryValueOrigin:
+    # K76: the pixel's origin question, asked of the session's Origin Chain
+    # model as the desktop asks it; the terminal draws no side panel, so its
+    # answer (today the refusal by name) goes to the status line.
+    let origin =
+      if s.session.isNil or s.session.session.isNil: nil
+      else: s.session.session.originChainVM
+    result.note = panes.history.valueOriginWordsForEntry(act.index, origin)
+  of vaShaderStep:
+    case act.button
+    of sbFirst: panes.shader.stepFirst()
+    of sbBack: panes.shader.stepBackward()
+    of sbStep: panes.shader.stepForward()
+    of sbLast: panes.shader.stepLast()
+  of vaTick:
+    discard
+  drainPlatformCallbacks()
+  if not s.visual.isNil:
+    discard s.visual.pump()
+  if result.moved:
+    s.moved(rt)
+  s.refreshVisual(rt)
+
 proc lowLevelModelOf*(vm: LowLevelCodeVM;
                       prior: LowLevelPaneModel): LowLevelPaneModel =
   ## The session's `LowLevelCodeVM` as the pane's value: the header's words
@@ -931,7 +1386,8 @@ proc lowLevelModelOf*(vm: LowLevelCodeVM;
   ## (`displayRows`). The reading position (`scrollTop`) is the pane's own,
   ## kept.
   result = LowLevelPaneModel(loaded: not vm.isNil, scrollTop: prior.scrollTop,
-                             executionRow: -1, selectedRow: -1, linkedRow: -1)
+                             executionRow: -1, selectedRow: -1, linkedRow: -1,
+                             activeRow: -1)
   if vm.isNil:
     return
   result.error = vm.errorMessage.val
@@ -955,15 +1411,48 @@ proc lowLevelModelOf*(vm: LowLevelCodeVM;
         linked: d.linked)
     of lrkInstruction:
       var instruction = d.name
-      if d.args.len > 0: instruction.add " " & d.args
-      if d.other.len > 0: instruction.add " " & d.other
+      var tokens = d.nameTokens
+      if d.args.len > 0:
+        instruction.add " " & d.args
+        tokens.add LowLevelTokenSpan(text: " ", cls: tcPlain)
+        tokens.add d.argsTokens
+      if d.other.len > 0:
+        instruction.add " " & d.other
+        tokens.add LowLevelTokenSpan(text: " ", cls: tcPlain)
+        tokens.add d.otherTokens
       result.rows.add LowLevelPaneRow(kind: lpInstruction, index: d.index,
-        offset: d.offsetText, instruction: instruction, crossRef: d.crossRef,
+        offset: d.offsetText, instruction: instruction, tokens: tokens,
+        crossRef: d.crossRef,
         fidelity: d.fidelityText, count: d.countText, active: d.active,
         linked: d.linked, executing: d.executing, selected: d.selected)
       if d.executing: result.executionRow = at
       if d.selected: result.selectedRow = at
       if d.linked and result.linkedRow < 0: result.linkedRow = at
+      if d.active and result.activeRow < 0: result.activeRow = at
+
+proc followStopWithGeneratedC(s: TuiSession; rt: TuiRuntime) =
+  ## Generated-Code-Listing GCL-D28: a generated C listing follows the stop.
+  ## At each new stop in a Nim source, the listing in the Low Level Code pane
+  ## is shown again for the stop's line, its row marked, as the desktop's is
+  ## (`ui/generated_code.followStopWithGeneratedC`). The stop loader asks for
+  ## no machine code while a listing is in the pane
+  ## (`LowLevelCodeVM.generatedAtStop`), so without this the listing kept the
+  ## row of the line it was opened on while the debugger stepped on. View
+  ## Disassembly clears the listing, and with it the reason to follow.
+  if s.ended or rt.editServices.showGeneratedCode.isNil:
+    return
+  let core = s.session.session
+  let vm = core.lowLevelCodeVM
+  if vm.isNil or core.store.isNil:
+    return
+  let shownAt = vm.generatedAtStop.val
+  if shownAt.len == 0 or shownAt == stopIdentityOf(core.store.debugger.val):
+    return
+  let stop = core.store.stop.val
+  if not generated_code_presenter.isNimSource(stop.path) or stop.line <= 0:
+    return
+  discard rt.editServices.showGeneratedCode(NimCTargetId, stop.path,
+                                            stop.line)
 
 proc refreshLowLevel*(s: TuiSession; rt: TuiRuntime) =
   ## The pane's value at this moment. Whether the pane is on screen is told
@@ -971,6 +1460,14 @@ proc refreshLowLevel*(s: TuiSession; rt: TuiRuntime) =
   ## engine for the listing only while it is, and asks at once when it
   ## becomes shown.
   if s.ended:
+    return
+  # EDIT MODE'S LISTING IS NOT THE REPLAY'S: it is the C the edited file
+  # compiles to (`edit_services`, HSF-E11), held by the host's own
+  # `LowLevelCodeVM`. A replay session toggled into Edit mode shows that
+  # one, and the stop's listing again once it is back in Debug mode.
+  if rt.app.modes.product == pmEdit and
+     not rt.editServices.editLowLevelModel.isNil:
+    rt.app.lowLevel = rt.editServices.editLowLevelModel(rt.app.lowLevel)
     return
   let vm = s.session.session.lowLevelCodeVM
   if vm.isNil:
@@ -983,32 +1480,110 @@ proc refreshLowLevel*(s: TuiSession; rt: TuiRuntime) =
       discard s.session.loadStopPanes()
   rt.app.lowLevel = lowLevelModelOf(vm, rt.app.lowLevel)
 
-proc lowLevelAct*(s: TuiSession; rt: TuiRuntime;
-                  act: LowLevelAct): LowLevelActResult =
-  ## The pane's act done through the session's `LowLevelCodeVM` (and, for a
-  ## move, the engine — `sourceLineJump`, the move the desktop's click asks
-  ## for), the panes refreshed.
-  if s.ended:
-    return LowLevelActResult(note: EndedSessionNote)
-  let vm = s.session.session.lowLevelCodeVM
+# ---------------------------------------------------------------------------
+# Editor-Hosted-Front-Ends §E15: the Macro Expansion pane
+# ---------------------------------------------------------------------------
+
+proc macroExpansionModelOf*(vm: MacroExpansionVM;
+                            prior: MacroExpansionPaneModel):
+    MacroExpansionPaneModel =
+  ## The pane's value: the ViewModel's rows (`displayRows`), every word its
+  ## own, with the pane's own scroll kept.
+  result = MacroExpansionPaneModel(loaded: true, empty: NoExpansionOpenText,
+                                   executionRow: -1,
+                                   scrollTop: prior.scrollTop)
   if vm.isNil:
-    return LowLevelActResult(note: "this session has no low-level code")
+    return
+  for r in vm.displayRows():
+    if r.executing:
+      result.executionRow = result.rows.len
+    result.rows.add MacroExpansionPaneRow(
+      kind: (case r.kind
+             of merHeading: mpHeading
+             of merLine: mpLine
+             of merNotice: mpNotice),
+      text: r.text, number: r.number, executing: r.executing,
+      callPath: r.callPath, callLine: r.callLine)
+
+proc refreshMacroExpansion*(s: TuiSession; rt: TuiRuntime) =
+  ## The pane's value at this moment, and the pane brought beside the source
+  ## when an expansion is open that the screen does not show: one a stop
+  ## inside it opened (`MacroExpansionVM.adoptStop`), as well as one a toggle
+  ## opened.
+  if s.ended:
+    return
+  let vm = s.session.session.macroExpansionVM
+  if vm.isNil:
+    rt.app.macroExpansion = MacroExpansionPaneModel()
+    return
+  # A stop inside an expansion opened it (`adoptStop`) and asked for its
+  # text, whose answer runs on a drain.
+  drainPlatformCallbacks()
+  let before = rt.app.macroExpansion.rows.len
+  rt.app.macroExpansion = macroExpansionModelOf(vm, rt.app.macroExpansion)
+  if before == 0 and rt.app.macroExpansion.rows.len > 0:
+    let why = rt.showMacroExpansionPane()
+    if why.len > 0:
+      rt.app.notification = why
+  if rt.app.macroExpansion.executionRow >= 0:
+    let (_, screen) = rt.macroExpansionPaneScreen()
+    let rows = if screen.listRows > 0: screen.listRows
+               else: max(1, rt.hostedRows.getOrDefault(paneMacroExpansion, 0) - 1)
+    rt.app.macroExpansion.scrollTop = rt.app.macroExpansion.revealMacroRow(
+      rows, rt.app.macroExpansion.executionRow)
+
+proc toggleMacroExpansion*(s: TuiSession; rt: TuiRuntime; path: string;
+                           line: int): tuple[ok, opened: bool; detail: string] =
+  ## Toggle Macro Expansion on the call at `path:line` through the session's
+  ## `MacroExpansionVM` — the replay's answer, and the expansion's text, are
+  ## delivered here: `stdio_backend`'s send reads the reply at once, and its
+  ## future's callbacks run on the next drain, which this does — and the pane
+  ## refreshed. The
+  ## replay's expansion level for the call moved: from the next move on, a
+  ## stop inside the expansion is shown in it (or back on the call). The stop
+  ## the debugger is at now keeps the place it was reported at.
+  if s.ended:
+    return (false, false, s.endedNote)
+  let vm = s.session.session.macroExpansionVM
+  if vm.isNil:
+    return (false, false, "this session has no macro expansions")
+  # Until the replay answers (synchronously on this host), what the status
+  # line says.
+  var answer = (ok: true, detail: "Toggle Macro Expansion: asking the replay")
+  vm.toggle(path, line, proc(ok: bool; detail: string) =
+    answer = (ok, detail))
+  # The answer's callback, then the text fetch it starts.
+  drainPlatformCallbacks()
+  drainPlatformCallbacks()
+  result = (answer.ok, vm.expansions.val.len > 0, answer.detail)
+  s.refreshMacroExpansion(rt)
+
+proc actOnListing*(vm: LowLevelCodeVM; act: LowLevelAct;
+                   answer: var LowLevelActResult): SourceLineRef =
+  ## The ViewModel half of the pane's `act` — select, menu, a key, the sync
+  ## toggle, the editor's caret — shared by a replay session (`lowLevelAct`)
+  ## and Edit mode's listing of the compiled C (`edit_services`, which has
+  ## no replay). Answers the source line a press, Enter or Go to Source Line
+  ## goes to (`line` 0 for none); what "go" means is the caller's (a replay
+  ## moves the debugger, Edit mode moves the editor's caret), and so is a
+  ## step (`llaStep`), which only a replay can take. Its words, menu and
+  ## copied text go to `answer`.
   var jump = SourceLineRef()
   case act.kind
   of llaPress:
     vm.selectInstruction(act.index)
     jump = vm.jumpTargetOf(act.index)
     if jump.line <= 0:
-      result.note = NoSourceLineReason
+      answer.note = NoSourceLineReason
   of llaActivate:
     jump = vm.jumpTargetOf(vm.selected.val)
     if vm.selected.val < 0:
-      result.note = "no instruction is selected"
+      answer.note = "no instruction is selected"
     elif jump.line <= 0:
-      result.note = NoSourceLineReason
+      answer.note = NoSourceLineReason
   of llaRowMenu:
     vm.selectInstruction(act.index)
-    result.menu = vm.lowLevelRowContextMenuOf(act.index)
+    answer.menu = vm.lowLevelRowContextMenuOf(act.index)
   of llaMenuChoice:
     let (isLowLevel, wanted) = lowLevelMenuActionOf(act.action)
     if isLowLevel:
@@ -1016,29 +1591,43 @@ proc lowLevelAct*(s: TuiSession; rt: TuiRuntime;
       let rows = vm.instructions.val
       if index < 0 or index >= rows.len or
          rows[index].offset != act.target.line:
-        result.note = "that instruction is no longer listed"
+        answer.note = "that instruction is no longer listed"
       else:
         let outcome = vm.runRowMenu(index, wanted, send = false)
-        result.note = outcome.note
-        result.copied = outcome.copied
+        answer.note = outcome.note
+        answer.copied = outcome.copied
         jump = outcome.jumpTo
   of llaKey:
     if vm.moveSelection(act.operation, act.page) < 0:
-      result.note = "the listing has no instruction"
+      answer.note = "the listing has no instruction"
   of llaToggleSync:
     vm.setSyncEnabled(not vm.syncSettings.val.enabled)
-    result.note = "source syncing is " &
+    answer.note = "source syncing is " &
       (if vm.syncSettings.val.enabled: "on" else: "off")
   of llaClearSelection:
     vm.selectInstruction(NoSelectedInstruction)
   of llaSourceCursor:
     vm.setSourceCursor(act.path, act.line)
   of llaStep:
+    discard
+  jump
+
+proc lowLevelAct*(s: TuiSession; rt: TuiRuntime;
+                  act: LowLevelAct): LowLevelActResult =
+  ## The pane's act done through the session's `LowLevelCodeVM` (and, for a
+  ## move, the engine — `sourceLineJump`, the move the desktop's click asks
+  ## for), the panes refreshed.
+  if s.ended:
+    return LowLevelActResult(note: s.endedNote)
+  let vm = s.session.session.lowLevelCodeVM
+  if vm.isNil:
+    return LowLevelActResult(note: "this session has no low-level code")
+  let jump = actOnListing(vm, act, result)
+  if act.kind == llaStep:
     let request = vm.instructionStepRequest(act.operation)
     if request.offered:
       try:
-        discard s.session.sendRawDapRequest(request.command, request.args)
-        discard s.session.drainEvents()
+        s.session.stepByInstruction(request.command, request.args)
         result.handled = true
         result.moved = true
       except CatchableError as e:
@@ -1058,6 +1647,103 @@ proc lowLevelAct*(s: TuiSession; rt: TuiRuntime;
     s.refreshLowLevel(rt)
   if result.moved and result.note.len > 0:
     rt.app.notification = result.note & " — " & rt.app.notification
+
+# ---------------------------------------------------------------------------
+# PLAT-61: the Shell pane (CodeTracer-Shell.md §7)
+# ---------------------------------------------------------------------------
+
+proc shellVM*(s: TuiSession): ShellVM =
+  if s.isNil or s.session.isNil or s.session.session.isNil: nil
+  else: s.session.session.shellVM
+
+proc wireShell*(s: TuiSession; openFolder: proc(path: string): string) =
+  ## Give the session's `ShellVM` its shell (`native_shell_host`): started the
+  ## first time the pane is on screen, at its size; a press on a recorded
+  ## command opens the recording through `openFolder` (a new session tab).
+  let vm = s.shellVM
+  if vm.isNil or not s.shell.isNil:
+    return
+  s.shell = wireNativeShell(vm, openFolder)
+
+proc shellModelOf*(vm: ShellVM; height: int): ShellPaneModel =
+  ## The session's `ShellVM` as the pane's value: its words, and the rows a
+  ## `height`-row view shows — every cell and mark the model's.
+  if vm.isNil:
+    return
+  result = ShellPaneModel(loaded: true, state: vm.state.val,
+                          words: vm.statusWords, note: vm.note.val,
+                          lineCount: vm.lineCount,
+                          top: vm.visibleTop(max(1, height)),
+                          cols: vm.screen.cols, height: vm.screen.rows)
+  for a in vm.actions:
+    result.summaries.add a.actionSummary
+  for r in vm.shellRows(max(1, height)):
+    result.rows.add ShellPaneRow(line: r.line, mark: r.mark, tone: r.tone,
+                                 action: (if r.mark == srmNone: -1
+                                          else: r.action),
+                                 runs: r.runs, cursorCol: r.cursorCol,
+                                 text: r.text)
+
+proc refreshShell*(s: TuiSession; rt: TuiRuntime) =
+  ## The pane's value now — and the shell started, or resized, to the pane's
+  ## text area when the pane is on screen (§7.2: it runs at the pane's size).
+  let vm = s.shellVM
+  if s.ended or vm.isNil:
+    rt.app.shellPane = ShellPaneModel()
+    return
+  let area = rt.shellPaneArea()
+  if area.width > 0 and area.height > 1:
+    let (cols, rows) = shellPaneSize(area)
+    if vm.state.val == sssIdle:
+      vm.startShell(cols, rows)
+    elif vm.state.val == sssRunning:
+      vm.resizeShell(cols, rows)
+  rt.app.shellPane = shellModelOf(vm, vm.screen.rows)
+
+proc pumpShell*(s: TuiSession; rt: TuiRuntime): bool =
+  ## The idle tick: what the shell wrote and the commands it reported since
+  ## the last tick, into the model; whether the pane changed.
+  if s.ended or s.shell.isNil:
+    return false
+  let before = s.shellVM.revision.val
+  discard s.shell.pumpShell(0)
+  if s.shellVM.revision.val != before:
+    s.refreshShell(rt)
+    return true
+  # The pane may have come on screen (or moved) since the last tick.
+  let area = rt.shellPaneArea()
+  if area.width > 0 and s.shellVM.state.val == sssIdle:
+    s.refreshShell(rt)
+    return true
+  false
+
+proc shellAct*(s: TuiSession; rt: TuiRuntime; act: ShellAct): ShellActResult =
+  ## The pane's act done through the session's `ShellVM`, the pane refreshed.
+  if s.ended:
+    return ShellActResult(note: s.endedNote)
+  let vm = s.shellVM
+  if vm.isNil:
+    return ShellActResult(note: "this session has no shell")
+  case act.kind
+  of shaKey:
+    let route = vm.pressKey(shellKeyOfChord(act.chord))
+    result.toApp = route.kind == skrApp
+    if route.kind == skrConsumed:
+      result.note = vm.note.val
+  of shaText:
+    vm.sendInput(act.text)
+  of shaPress:
+    result.note = vm.activateAction(act.action)
+  of shaScroll:
+    vm.scrollShell(act.delta, vm.screen.rows)
+  of shaScrollTo:
+    vm.scrollShellTo(act.top, vm.screen.rows)
+  of shaFit:
+    if vm.state.val == sssIdle: vm.startShell(act.cols, act.rows)
+    else: vm.resizeShell(act.cols, act.rows)
+  # The shell's echo of a key arrives a moment later; take what is there.
+  discard s.shell.pumpShell(0)
+  s.refreshShell(rt)
 
 # ---------------------------------------------------------------------------
 # PLAT-54: Agent Activity
@@ -1162,7 +1848,7 @@ proc showSearchResult*(s: TuiSession; rt: TuiRuntime; index: int): string =
   ## recording position does not move (Editor-Pane.md: a Find-in-Files row
   ## click deliberately does not). "" when it opened, else why not.
   if s.ended:
-    return EndedSessionNote
+    return s.endedNote
   let vm = s.session.session.searchResultsVM
   if vm.isNil:
     return "there are no search results"
@@ -1208,7 +1894,7 @@ proc showFileAt*(s: TuiSession; rt: TuiRuntime; path: string;
   ## Find in Files result is (`showSearchResult`); the recording position
   ## does not move. "" when it opened, else why not.
   if s.ended:
-    return EndedSessionNote
+    return s.endedNote
   rt.app.viewedFile = path
   s.showViewedFile(rt, force = true)
   if rt.app.viewedFile.len == 0:
@@ -1232,7 +1918,7 @@ proc toggleSearchOption*(s: TuiSession; rt: TuiRuntime;
   ## key in the field — and a search that ran runs again with it (the
   ## ViewModel's rule). The words the status line shows.
   if s.ended:
-    return EndedSessionNote
+    return s.endedNote
   let vm = s.session.session.searchResultsVM
   if vm.isNil:
     return "this session has no Find in Files"
@@ -1247,7 +1933,7 @@ proc stepSearchResult*(s: TuiSession; rt: TuiRuntime; delta: int): string =
   ## `search.next-result` / `search.previous-result`: the next / previous
   ## result, wrapping (`SearchResultsVM.stepResult`), shown.
   if s.ended:
-    return EndedSessionNote
+    return s.endedNote
   let vm = s.session.session.searchResultsVM
   if vm.isNil or vm.results.val.len == 0:
     return "there are no search results"
@@ -1256,16 +1942,24 @@ proc stepSearchResult*(s: TuiSession; rt: TuiRuntime; delta: int): string =
 proc refreshOrigins(s: TuiSession; rt: TuiRuntime) =
   ## PLAT-51: the origin chains open in the Variables pane, read at THIS stop
   ## (an origin is the current value's), one line per hop.
-  var origins = initTable[string, seq[string]]()
+  var origins = initTable[string, seq[OriginHopRow]]()
   for path in rt.app.openOrigins:
     let name = variablePathOf(path)
     try:
-      origins[path] = s.session.loadValueOrigin(name).originHopLines
+      origins[path] = s.session.loadValueOrigin(name).originHopRows
     except CatchableError:
       origins[path] = @[]
   rt.app.variables.origins = origins
+  # PLAT-70 Part E: a cursor on a hop the chain read at THIS stop no longer
+  # has (a closed chain, a shorter one) goes to the last hop, or to the
+  # variable.
+  let v = rt.app.variables
+  if v.selectedHop >= 0:
+    let hops = origins.getOrDefault(v.selected).len
+    rt.app.variables.selectedHop = min(v.selectedHop, hops - 1)
 
 proc refresh*(s: TuiSession; rt: TuiRuntime)
+proc emitCollabDelta*(s: TuiSession)
 
 proc showTracepointHits(s: TuiSession; rt: TuiRuntime;
                         hits: seq[TracepointSweepHit]; title: string) =
@@ -1289,16 +1983,93 @@ proc runTracepointSweep(s: TuiSession; rt: TuiRuntime;
   ## PLAT-50: one tracepoint swept over the recording; its hits shown, the
   ## panes refreshed (the point list and the gutter carry it). Answers how
   ## many hits.
+  ##
+  ## A sweep the engine REFUSED raises `TracepointRefusedError` with the
+  ## engine's sentence, which the interpreter reports as the command's
+  ## outcome on the notification line. The panes are refreshed first: the
+  ## session goes on, and the screen shows it at the stop it is at.
   inc s.tracepointsRun
-  var hits = s.session.runTracepoints(@[TracepointSweepSpec(
-    tracepointId: s.tracepointsRun - 1, path: request.path,
-    line: request.line, expression: request.expression)])
+  var hits: seq[TracepointSweepHit] = @[]
+  try:
+    hits = s.session.runTracepoints(@[TracepointSweepSpec(
+      tracepointId: s.tracepointsRun - 1, path: request.path,
+      line: request.line, expression: request.expression)])
+  except DapRequestRefusedError as e:
+    s.refresh(rt)
+    raise newException(TracepointRefusedError, tracepointRefusalText(e.msg))
   s.showTracepointHits(rt, hits,
     "tracepoint `" & request.expression & "` at " &
     request.path.extractFilename & ":" & $request.line & " — " &
     $hits.len & " hit(s)")
   s.refresh(rt)
   hits.len
+
+proc buildSourceModel(s: TuiSession; rt: TuiRuntime; tick: uint64) =
+  ## The source pane's model at the stop: its lines, the flow's dimming, and
+  ## the values beside the lines — rendered through the running plugins'
+  ## visualisers (their summaries and computed answers), so a value a plugin
+  ## renders reads alike here and in the Variables pane. The checkout's tier
+  ## is NOT applied beside the lines: GPUI's editor does not apply it either,
+  ## and the two native editors must draw the same values at a stop
+  ## (`test_plat42_inline_values_terminal`).
+  let vis = if s.pluginVisualisers.isNil: newSeq[Visualiser]()
+            else: s.pluginVisualisers()
+  let editorVM = s.session.session.editorVM
+  let flowVM = s.session.session.flowVM
+  # PLAT-29: the locals were requested at a stop, and are drawn beside the
+  # source only while the debugger is still at it — reconciled against the
+  # store's stop timeline on the way to the pane. `loadStopPanes` above is
+  # synchronous, so on this host the answer is always current by now; the
+  # withheld arm is observed by `test_plat29_inline_values.nim`.
+  let values = s.valueGate.installable(
+    s.session.session.store,
+    inlineValuesOf(s.state, tuiRowBudget(max(1, rt.width), false), vis))
+  let notTaken =
+    if editorVM.isNil or flowVM.isNil or not editorVM.showFlowOverlay.val: @[]
+    else: notTakenLinesOf(flowVM.styledLines.val)
+  # THE FLOW'S VALUES ON EVERY LINE IT REACHED — the one rule GPUI's editor
+  # draws too (`editor_surface.flowValuesByLine`), with the overlay.
+  # Only the band the pane draws, and one screen either side, is presented
+  # (Omniscience-Flow.md "A flow value is presented when it is drawn").
+  let screen = max(1, s.source.viewportHeight.val)
+  let top = max(1, s.source.viewportTop.val)
+  let flowVisible = not editorVM.isNil and editorVM.showFlowOverlay.val
+  let flowValues = flowValuesByLine(
+    flowVM, s.source.path.val, int(tick),
+    flowVisible, vis,
+    firstLine = top - screen, lastLine = top + 2 * screen)
+  # Install bundled tree-sitter AST condition extraction on the native TUI
+  # host and project per-condition highlights from the shared FlowVM window.
+  installTreeSitterConditionExtractor()
+  let condSpans = flowConditionHighlights(
+    flowVM, s.source.path.val, s.source.heldLines.val, int(tick),
+    visible = flowVisible, firstLine = s.source.heldFirstLine.val)
+  rt.app.source = sourcePaneModelFor(
+    s.source, s.session.session.store.degraded.sourceAvailability.val,
+    points = s.points,
+    notTakenLines = notTaken,
+    inlineValues = values,
+    lineValues = flowValues,
+    conditionSpans = condSpans)
+
+proc askPlugins(s: TuiSession) =
+  ## The values on screen, to the plugins' computed visualisers.
+  if not s.askPluginVisualisers.isNil:
+    s.askPluginVisualisers(s.onScreenValues())
+
+proc renderValuesAgain*(s: TuiSession; rt: TuiRuntime) =
+  ## A plugin's visualisers changed (new rows, or a computed visualiser's
+  ## answers for the values on screen arrived): every surface that renders
+  ## values through them is rendered again — the Variables pane, the
+  ## scratchpad and the editor's values — without asking the replay for
+  ## anything. A file opened from the Files pane keeps the editor.
+  if s.isNil or s.ended or s.pluginVisualisers.isNil:
+    return
+  rt.app.variables.visualisers = s.visualisersOnScreen()
+  s.refreshScratchpad(rt)
+  if rt.app.viewedFile.len == 0:
+    s.buildSourceModel(rt, s.session.getCurrentRRTicks())
+  s.askPlugins()
 
 proc refresh*(s: TuiSession; rt: TuiRuntime) =
   ## Rebuild every pane's model from the CURRENT stop, and re-point the
@@ -1310,6 +2081,8 @@ proc refresh*(s: TuiSession; rt: TuiRuntime) =
   ## the order.
   if s.ended:
     return
+  # The checkout's project definitions, read on the session's first refresh.
+  s.wireDefinitions(rt)
   let tick = s.session.getCurrentRRTicks()
 
   serveSourceWindow(s, tick)
@@ -1347,44 +2120,28 @@ proc refresh*(s: TuiSession; rt: TuiRuntime) =
   # `EditorVM.showFlowOverlay` toggle. The inline values come from the SAME
   # producer GPUI's editor uses — `editor_surface.inlineValuesOf` over
   # `StateVM`, presented at this medium's row budget — so the two native
-  # editors cannot show two different sets of values for one stop.
-  let editorVM = s.session.session.editorVM
-  let flowVM = s.session.session.flowVM
-  # PLAT-29: the locals were requested at a stop, and are drawn beside the
-  # source only while the debugger is still at it — reconciled against the
-  # store's stop timeline on the way to the pane. `loadStopPanes` above is
-  # synchronous, so on this host the answer is always current by now; the
-  # withheld arm is observed by `test_plat29_inline_values.nim`.
-  let values = s.valueGate.installable(
-    s.session.session.store,
-    inlineValuesOf(s.state, tuiRowBudget(max(1, rt.width), false)))
-  let notTaken =
-    if editorVM.isNil or flowVM.isNil or not editorVM.showFlowOverlay.val: @[]
-    else: notTakenLinesOf(flowVM.styledLines.val)
-  # THE FLOW'S VALUES ON EVERY LINE IT REACHED — the one rule GPUI's editor
-  # draws too (`editor_surface.flowValuesByLine`), with the overlay.
-  let flowValues = flowValuesByLine(
-    flowVM, s.source.path.val, int(tick),
-    not editorVM.isNil and editorVM.showFlowOverlay.val)
-  rt.app.source = sourcePaneModelFor(
-    s.source, s.session.session.store.degraded.sourceAvailability.val,
-    points = s.points,
-    notTakenLines = notTaken,
-    inlineValues = values,
-    lineValues = flowValues)
+  # editors cannot show two different sets of values for one stop. A running
+  # plugin's visualisers apply to them as they apply to the Variables pane.
+  s.buildSourceModel(rt, tick)
+  let vis = s.visualisersOnScreen()
   # PLAT-50: A FILE OPENED FROM THE FILES PANE stays in the editor until the
   # debugger moves (`applyOutcome` clears `viewedFile` on every move).
   if rt.app.viewedFile.len > 0:
     s.showViewedFile(rt)
 
   # PLAT-40. The Points pane reads the same points the gutter just drew.
-  rt.app.points = pointListPaneModelFor(s.points)
+  rt.app.points = pointListPaneModelOf(
+    s.session.session.store.pointList.rows.val)
   # PLAT-57: Find in Files, this session's.
   s.refreshSearch(rt)
   # PLAT-58: the Requests pane, this session's.
   s.refreshRequests(rt)
   # PLAT-60: the Low Level Code pane, this session's.
+  s.followStopWithGeneratedC(rt)
   s.refreshLowLevel(rt)
+  s.refreshMacroExpansion(rt)
+  # PLAT-61: the Shell pane, this session's.
+  s.refreshShell(rt)
 
   let locals = s.session.getLocals()
   s.valueTimeline.observeStop(tick, locals)
@@ -1398,9 +2155,26 @@ proc refresh*(s: TuiSession; rt: TuiRuntime) =
     s.state.setViewport(cellPaneViewport(
       rt.paneBodyRows(paneState), rt.paneBodyCols(paneState),
       rt.app.variables.scrollTop))
+  # PLAT-70 Part E: THE CURSOR IS THE READER'S TOO — a seek from a hop
+  # (`Enter`) is a stop, and the cursor must still be on that hop after it,
+  # so `Escape` closes the chain it is in. The pane's cursor and the shown
+  # operands go into the shared StateVM, which the model below is read from.
+  if not s.state.isNil:
+    publishSelection(s.state, rt.app.variables)
+    s.state.selectedHop.val = rt.app.variables.selectedHop
+    s.state.openOperands.val = rt.app.variables.openOperands.toHashSet
   rt.app.variables = variablesModelFor(s.state, s.valueTimeline, tick,
                                        tickLabel = "tick " & $tick,
                                        scrollTop = rt.app.variables.scrollTop)
+  # THE CHECKOUT'S VISUALISERS, on the pane every recorded value reaches.
+  rt.app.variables.visualisers = vis
+  # And the stop's values, to the plugins' computed visualisers: their
+  # answers arrive later and the values are rendered again then.
+  s.askPlugins()
+  if not s.state.isNil:
+    rt.app.variables.selectedHop =
+      if rt.app.variables.selected.len > 0: s.state.selectedHop.val else: -1
+    for key in s.state.openOperands.val: rt.app.variables.openOperands.add key
   # PLAT-51: the pane's open histories and origins, its watches and the
   # name column's width — the user's, carried across stops.
   rt.app.variables.histories = rt.app.openHistories
@@ -1409,10 +2183,9 @@ proc refresh*(s: TuiSession; rt: TuiRuntime) =
   rt.app.variables.nameCells = rt.app.variablesNameCells
   s.refreshOrigins(rt)
 
-  # §3.1's header counters. `int` rather than `uint64` because `HeaderModel`
-  # carries them as `int` for the width arithmetic that formats them; a
-  # recording long enough to overflow that would have overflowed the scrubber's
-  # column mapping first.
+  # The stop's tick (the status line's location, `path:line#tick`) and the
+  # recording's last one. `int` rather than `uint64`: a recording long enough
+  # to overflow it would have overflowed the scrubber's column mapping first.
   rt.app.tick = int(tick)
   rt.app.totalTicks = int(s.bounds.maxTick)
   let sess = s
@@ -1499,6 +2272,35 @@ proc refresh*(s: TuiSession; rt: TuiRuntime) =
     # a row sets this (`runtime.routePaneClick`).
     selectedVariable: "",
     functions: @[])
+  s.emitCollabDelta()
+
+proc followPaneViewport*(s: TuiSession; rt: TuiRuntime; pane: PaneKind) =
+  ## `pane`'s rectangle changed size at the SAME stop: the pane reports its
+  ## new viewport and holds what that viewport shows (Viewport-Driven-Loading
+  ## V1), without rebuilding every pane from the stop as `refresh` does. That
+  ## rebuild re-asks the engine for the stack, every variable's origin and
+  ## the event log's first page; repeated for every frame of a dragged split,
+  ## it is what the editor-hosted front-ends waited on.
+  ##
+  ## A pane not listed here draws what it holds at any size.
+  if s.ended:
+    return
+  case pane
+  of paneCalltrace:
+    s.pageCallTrace(rt)
+  of paneState:
+    # The stop loader sizes the NEXT stop's locals from it (HSF-V2).
+    if not s.state.isNil:
+      s.state.setViewport(cellPaneViewport(
+        rt.paneBodyRows(paneState), rt.paneBodyCols(paneState),
+        rt.app.variables.scrollTop))
+  of paneEventLog:
+    rt.app.eventLog.ensureWindow(rt.app.eventLog.scrollTop,
+                                 rt.eventLogBodyRows)
+  of paneTerminalOutput:
+    rt.app.terminalOutput.ensureShown(rt.terminalOutputRows())
+  else:
+    discard
 
 proc recordedSourceText*(s: TuiSession; path: string):
     tuple[ok: bool, text, message: string] =
@@ -1590,7 +2392,10 @@ proc noteWhere(s: TuiSession; rt: TuiRuntime) =
   ## PLAT-50: after a click moved the debugger, the status line says where it
   ## landed — as a step names what it did — instead of keeping the note of
   ## whatever happened before (it kept the startup's `main.py:1 tick 0`).
-  rt.app.notification = s.describe()
+  if not s.collab.isNil and s.collab.connected:
+    rt.app.notification = s.collab.statusText()
+  else:
+    rt.app.notification = s.describe()
 
 proc moved(s: TuiSession; rt: TuiRuntime) =
   ## A click moved the debugger: the panes follow it, and the status line
@@ -1607,7 +2412,8 @@ proc applyPaneClick(s: TuiSession; rt: TuiRuntime; c: PaneClickRequest) =
   of pcNone: discard
   of pcVcsDiff, pcVcsCommit:
     discard   # the VCS source's (`vcs_source.applyClick`)
-  of pcTestsRun, pcTestsRefresh, pcTestsOpen, pcTestsOpenIn, pcTestsRunIn:
+  of pcTestsRun, pcTestsRefresh, pcTestsOpen, pcTestsOpenIn, pcTestsRunIn,
+     pcRunProgramIn:
     discard   # the Test Results source's (`test_results_source.applyClick`)
   of pcFrameSeek:
     # PLAT-51: the frame viewer's own scrubber (CodeTracer-TUI-Graphics.md
@@ -1625,12 +2431,12 @@ proc applyPaneClick(s: TuiSession; rt: TuiRuntime; c: PaneClickRequest) =
       if vm.view.val == tvLines and c.text == $tvScreen:
         rt.app.notification = "this recording's output drives no screen"
     s.refreshTerminalOutput(rt)
-  of pcColumnBreakpoint:
-    # K14: the desktop's Alt+click (`lineActionClickAt` →
-    # `addColumnBreakpoint`).
-    if session.setColumnBreakpoint(c.path, c.line, c.column):
-      rt.app.notification = "a breakpoint at line " & $c.line & ", column " &
-                            $c.column
+  of pcToggleInlineBreakpoint:
+    # Shift+F9 and the menu's entry (Editor-Pane.md § Inline breakpoints). Clamped
+    # to the line's last column by the one rule; column 1 is a line breakpoint.
+    if session.toggleInlineBreakpoint(c.path, c.line, c.column, c.lastColumn):
+      rt.app.notification = "inline breakpoint toggled at line " & $c.line &
+                            ", column " & $c.column
     else:
       rt.app.notification = "the engine refused a breakpoint at " & c.path &
                             ":" & $c.line & ":" & $c.column
@@ -1661,6 +2467,7 @@ proc applyPaneClick(s: TuiSession; rt: TuiRuntime; c: PaneClickRequest) =
     # K23 / K36: "Add value to scratchpad" / Ctrl+click / "Add all values".
     for (name, value) in c.values:
       session.addToScratchpad(name, value)
+    s.pinValues(c.values)
     s.refreshScratchpad(rt)
     rt.app.notification =
       if c.values.len == 1: "added " & c.values[0].name & " to the scratchpad"
@@ -1696,6 +2503,9 @@ proc applyPaneClick(s: TuiSession; rt: TuiRuntime; c: PaneClickRequest) =
     let at = rt.app.openOrigins.find(c.path)
     if at >= 0:
       rt.app.openOrigins.delete(at)
+      # PLAT-70 Part E: a closed chain takes the cursor off its hops.
+      if rt.app.variables.selected == c.path:
+        rt.app.variables.selectedHop = -1
     else:
       rt.app.openOrigins.add c.path
     s.refreshOrigins(rt)
@@ -1726,7 +2536,14 @@ proc applyPaneClick(s: TuiSession; rt: TuiRuntime; c: PaneClickRequest) =
     rt.app.viewedFile = c.path
     s.showViewedFile(rt)
     if rt.app.viewedFile.len > 0:
+      # M102 (#877): file loaded from the recording — bring the editor forward.
+      rt.revealEditor()
       rt.app.notification = "opened " & c.path
+    elif c.path == s.source.path.val:
+      # M102 (#877): clicked the stop's own file — showViewedFile returned early
+      # because the source pane already shows it. Focus the editor without
+      # reloading the content.
+      rt.revealEditor()
   of pcToggleFolder:
     # K18: the desktop's `FilesystemVM.toggleExpanded`.
     let vm = session.session.fileTreeVM
@@ -1777,6 +2594,33 @@ proc applyPaneClick(s: TuiSession; rt: TuiRuntime; c: PaneClickRequest) =
     rt.app.notification = "deleted the breakpoints " &
       (if c.path.len == 0: "in every file" else: "in " & c.path)
     s.refresh(rt)
+  of pcCallMenu:
+    # D-117: a call-trace row menu's entry that needs the session — the
+    # performers GPUI's menu calls too (`session_driver`).
+    let action = parseEnum[ContextAction](c.text, caNone)
+    case action
+    of caCallJumpToDefinition:
+      # The function's source at its line; the recording does not move.
+      let why = s.showFileAt(rt, c.path, max(1, c.line), 1)
+      rt.app.notification =
+        if why.len > 0: why else: "opened " & c.path & ":" & $c.line
+    of caCallJumpToCallSite:
+      let why = session.jumpToCallSite(c.index)
+      if why.len > 0:
+        rt.app.notification = why
+      session.afterMove()
+      rt.app.viewedFile = ""
+      s.refresh(rt)
+      if why.len == 0:
+        s.noteWhere(rt)
+    of caCallExpandAllChildren, caCallCollapse:
+      let why = if action == caCallCollapse: session.collapseCall(c.index)
+                else: session.expandAllCallChildren(c.index)
+      if why.len > 0:
+        rt.app.notification = why
+      else:
+        rt.app.callTrace = s.callTraceModelOf(rt)
+    else: discard
   of pcPointMenu:
     # M76 (codetracer#843): the program menu's breakpoint and tracepoint
     # items, at the editor caret's line — the performer GPUI's menu calls
@@ -1794,6 +2638,12 @@ proc applyPaneClick(s: TuiSession; rt: TuiRuntime; c: PaneClickRequest) =
   of pcSeek:
     # K30: the timeline's click (`TimelineVM.seek` → `ct/timeline-seek`,
     # the handler `ct/goto-ticks` reaches).
+    if session.backend.deferMoves and not s.timeline.isNil:
+      # LEFT IN FLIGHT, as a step is: the loop lands it (`landMove`).
+      s.timeline.seek(c.tick)
+      if s.moving:
+        s.seekLanding = true
+        return
     try:
       session.gotoTick(c.tick)
     except CatchableError as e:
@@ -1802,6 +2652,20 @@ proc applyPaneClick(s: TuiSession; rt: TuiRuntime; c: PaneClickRequest) =
     rt.app.viewedFile = ""
     s.refresh(rt)
     s.noteWhere(rt)
+
+proc testStopDelayMs(): int =
+  ## TEST-ONLY: how long to hold a move's answer before drawing its stop —
+  ## `CODETRACER_TEST_DELAY_STOP_MS`, read only when `CODETRACER_IN_UI_TEST`
+  ## is set, so no user's session ever waits on it. The scenario pack sets
+  ## it (stage `delay-stop-drawing`) to widen the window between "the
+  ## replay answered" and "the window shows the stop" from one frame to a
+  ## measurable one: a sync condition that fires early (`replay-idle`
+  ## before the stop is drawn) is then observable instead of hidden in that
+  ## frame. The window keeps showing the move in flight meanwhile.
+  if getEnv("CODETRACER_IN_UI_TEST").len == 0:
+    return 0
+  try: max(0, parseInt(getEnv("CODETRACER_TEST_DELAY_STOP_MS", "0")))
+  except ValueError: 0
 
 proc applyOutcome*(s: TuiSession; rt: TuiRuntime; outcome: RuntimeOutcome) =
   ## What the host does with one token's outcome. The session-level half —
@@ -1827,7 +2691,7 @@ proc applyOutcome*(s: TuiSession; rt: TuiRuntime; outcome: RuntimeOutcome) =
     if outcome.paneClick.kind != pcNone or outcome.jumpsToCall or
        outcome.togglesCall or outcome.awaitsOrigin or outcome.awaitsMove or
        outcome.refreshesSession:
-      rt.app.notification = EndedSessionNote
+      rt.app.notification = s.endedNote
     return
   if outcome.paneClick.kind != pcNone:
     s.applyPaneClick(rt, outcome.paneClick)
@@ -1853,10 +2717,19 @@ proc applyOutcome*(s: TuiSession; rt: TuiRuntime; outcome: RuntimeOutcome) =
     let again = rt.retryOrigin(outcome.originRetry)
     if not again.awaitsOrigin:
       s.applyOutcome(rt, again)
+  elif outcome.awaitsMove and s.moving:
+    # THE MOVE IS IN FLIGHT (`startingMoves`): the loop draws its stop when
+    # it lands (`landMove`), and goes back to the keyboard meanwhile.
+    discard
   elif outcome.awaitsMove:
     s.pumpMove()
+    let held = testStopDelayMs()
+    if held > 0:
+      os.sleep(held)
     rt.app.viewedFile = ""
     s.refresh(rt)
+    if not s.collab.isNil and s.collab.connected:
+      rt.app.notification = s.collab.statusText()
   elif outcome.refreshesSession:
     s.refresh(rt)
   elif outcome.pagesCallTrace:
@@ -1865,6 +2738,231 @@ proc applyOutcome*(s: TuiSession; rt: TuiRuntime; outcome: RuntimeOutcome) =
   # the layout — a tab switch that reveals it, a resize, a maximise. A no-op
   # while the window it shows is held (Viewport-Driven-Loading Q3).
   rt.app.terminalOutput.ensureShown(rt.terminalOutputRows())
+
+# ---------------------------------------------------------------------------
+# A move in flight: sent from the loop, landed as an event
+# ---------------------------------------------------------------------------
+
+proc moving*(s: TuiSession): bool =
+  ## A move this session's loop sent is in flight, or has landed and its
+  ## stop's panes are still being answered (`landMove`): its stop has not
+  ## been drawn yet, and the loop holds keys until it is.
+  not s.isNil and not s.ended and
+    (s.session.backend.moveInFlight or s.landing)
+
+proc movingCommand*(s: TuiSession): string =
+  ## The DAP command of the move in flight ("" for none).
+  if s.moving: s.session.backend.moveCommand else: ""
+
+proc startingMoves*(s: TuiSession; on: bool) =
+  ## Whether a move sent from now on is LEFT IN FLIGHT (`on`) or read to its
+  ## answer before `send` returns. The loop turns it on only around the calls
+  ## that start a move from its input — a key, a plugin's relayed move, a
+  ## timeline click — so nothing that waits for a move's events itself (a
+  ## startup seek, a step by instruction) ever meets one in flight.
+  if s.isNil or s.ended:
+    return
+  s.session.backend.deferMoves = on
+
+proc answersOwed*(s: TuiSession): bool =
+  ## A move, a landed stop's panes or a deferred request is in flight.
+  not s.isNil and not s.ended and
+    (s.moving or s.session.backend.deferredInFlight > 0)
+
+proc moveWakeFds*(s: TuiSession): seq[cint] =
+  ## The engine's output while an answer is owed, for the loop's wait: its
+  ## answer wakes the loop at once. Empty otherwise, so an unsolicited event
+  ## between moves cannot make the wait spin on an fd nobody reads.
+  if s.answersOwed:
+    let fd = s.session.backend.outputFd
+    if fd >= 0:
+      result.add fd
+
+proc waitMove*(s: TuiSession; timeoutMs: int): bool =
+  ## Wait up to `timeoutMs` for the engine to say something about the move in
+  ## flight (true: its output is readable). For a loop that reads no keyboard
+  ## meanwhile — a replayed journal — so it does not spin.
+  let fds = s.moveWakeFds()
+  if fds.len == 0:
+    return false
+  when defined(posix):
+    var rs: TFdSet
+    FD_ZERO(rs)
+    FD_SET(fds[0], rs)
+    var tv: Timeval
+    tv.tv_sec = posix.Time(timeoutMs div 1000)
+    tv.tv_usec = Suseconds((timeoutMs mod 1000) * 1000)
+    posix.select(fds[0] + 1, addr rs, nil, nil, addr tv) > 0
+  else:
+    os.sleep(timeoutMs)
+    true
+
+proc moveLandedNow*(s: TuiSession; rt: TuiRuntime): bool =
+  ## Read what the engine has sent, without waiting, and say whether the move
+  ## in flight has landed. TOTAL: an engine that died or broke the channel
+  ## mid-move ends the move here, with the reason on the status line, rather
+  ## than leaving the loop waiting for an answer that cannot come.
+  if not s.answersOwed:
+    return false
+  try:
+    s.session.backend.pollMove()
+  except CatchableError as e:
+    s.session.backend.abandonMove()
+    s.landing = false
+    s.session.backend.dropStopAnswers()
+    rt.app.notification = "the replay engine stopped answering the " &
+      "move: " & e.msg.splitLines()[0]
+    false
+
+proc cancelMove*(s: TuiSession): bool =
+  ## Ask the engine to stop the move in flight where it has got to (DAP
+  ## `pause`, which the engine answers at once rather than queue behind the
+  ## move); the move then lands as moves do, at the position it reached.
+  ## False when no move is in flight (its stop's panes may still be loading:
+  ## those are answered quickly and are not cancelled).
+  if s.isNil or s.ended or not s.session.backend.moveInFlight or
+     s.session.backend.moveLanded:
+    return false
+  try:
+    discard s.session.backend.sendDapRequestNoResponse("pause")
+    true
+  except CatchableError:
+    false
+
+proc redrawCallTrace(s: TuiSession; rt: TuiRuntime) =
+  ## The call-trace pane over the section the store now holds, the reader's
+  ## position kept — `pageCallTrace`'s rule for a section that arrived.
+  let before = rt.app.callTrace
+  rt.app.callTrace = s.callTraceModelOf(rt)
+  if not rt.app.callTraceScrolled:
+    return
+  let body = rt.paneBodyRows(paneCalltrace)
+  rt.app.callTrace.scrollTop =
+    if rt.app.callTraceAtEnd: max(0, rt.app.callTrace.total - body)
+    else: before.scrollTop
+
+proc drawDeferredAnswers*(s: TuiSession; rt: TuiRuntime): bool =
+  ## Apply the deferred answers read since the last call (the stop's flow
+  ## window, a call-trace section the pane asked for) and rebuild what reads
+  ## them — the editor's flow overlay and values, the call-trace pane with the
+  ## reader's position kept — without asking the engine for anything. True
+  ## when something arrived, so the loop paints. Not while a move is in
+  ## flight or its stop is being answered: drawing that stop rebuilds
+  ## everything.
+  if s.isNil or s.ended or s.session.backend.takeAnsweredDeferred() == 0:
+    return false
+  pumpCallbacks()
+  if s.moving:
+    return false
+  if rt.app.viewedFile.len == 0:
+    s.buildSourceModel(rt, s.session.getCurrentRRTicks())
+  s.redrawCallTrace(rt)
+  true
+
+proc finishDeferred*(s: TuiSession; rt: TuiRuntime) =
+  ## Wait for every deferred answer and draw them: the synchronous fallback
+  ## for a replayed journal at its end.
+  if s.isNil or s.ended or s.session.backend.deferredInFlight == 0:
+    return
+  try:
+    s.session.backend.awaitDeferred()
+  except CatchableError:
+    return
+  discard s.drawDeferredAnswers(rt)
+
+proc deferSlowAnswers*(s: TuiSession) =
+  ## Leave the stop's flow window and the call-trace sections in flight
+  ## (`DapStdioBackend.deferredRequests`): the engine can take seconds to
+  ## compute either on a large recording — the section is asked for before
+  ## every step, too, as the store marks the debugger stepping — and the loop
+  ## draws each when it arrives (`drawDeferredAnswers`), as the desktop draws
+  ## a flow that arrives after its stop. Interactive sessions only.
+  if s.isNil or s.ended:
+    return
+  s.session.backend.deferredRequests = @["ct/load-flow",
+                                         "ct/load-calltrace-section"]
+
+proc askForStop(s: TuiSession; rt: TuiRuntime) =
+  ## Everything a landed stop's panes ask the engine for, ASKED AHEAD and
+  ## not waited for (`DapStdioBackend.prefetching`): the move's events
+  ## settled (their handlers ask for the call-trace section and the event-log
+  ## window), the stack, and the stop loader's locals (and flow). `refresh`
+  ## then finds every answer kept (`finishLanding`).
+  let backend = s.session.backend
+  backend.dropStopAnswers()
+  backend.prefetching = true
+  try:
+    if backend.hasQueuedEvent("ct/complete-move"):
+      s.pumpMove()
+    discard s.stackBody()
+    let lowLevel = s.session.session.lowLevelCodeVM
+    if not lowLevel.isNil:
+      lowLevel.setShown(rt.lowLevelPaneShown())
+    discard s.session.loadStopPanes()
+  finally:
+    backend.prefetching = false
+
+proc landMove*(s: TuiSession; rt: TuiRuntime) =
+  ## The move has landed: ask for its stop's panes (`askForStop`) and draw
+  ## them once every answer is in (`finishLanding`), with the loop free
+  ## meanwhile. Its events (already read, queued in order before its answer)
+  ## settle the position first.
+  ##
+  ## A REFUSED move (`success: false`) sends no `stopped`, so nothing is
+  ## waited for: the engine's sentence goes on the status line and the stop
+  ## is the one already drawn.
+  let backend = s.session.backend
+  if not backend.moveLanded:
+    return
+  let response = backend.takeLandedMove()
+  pumpCallbacks()
+  if not responseSucceeded(response):
+    s.seekLanding = false
+    rt.app.notification = requestRefusalText(response)
+    s.refresh(rt)
+    return
+  s.landing = true
+  s.askForStop(rt)
+
+proc finishLanding*(s: TuiSession; rt: TuiRuntime): bool =
+  ## Draw the landed stop once every answer its panes asked for is in: every
+  ## pane rebuilt by `refresh`, which finds those answers kept and asks the
+  ## engine for nothing it already answered. True when the stop was drawn.
+  if s.isNil or not s.landing or s.session.backend.stopAnswersOwed > 0:
+    return false
+  pumpCallbacks()
+  let held = testStopDelayMs()
+  if held > 0:
+    os.sleep(held)
+  rt.app.viewedFile = ""
+  s.refresh(rt)
+  s.session.backend.dropStopAnswers()
+  s.landing = false
+  if s.seekLanding:
+    s.seekLanding = false
+    s.noteWhere(rt)
+  elif not s.collab.isNil and s.collab.connected:
+    rt.app.notification = s.collab.statusText()
+  true
+
+proc finishMove*(s: TuiSession; rt: TuiRuntime) =
+  ## Wait for the move in flight and draw it: the synchronous fallback, for a
+  ## caller that cannot return to the loop (a teardown, a replayed journal at
+  ## its end).
+  if not s.moving:
+    return
+  try:
+    if s.session.backend.moveInFlight:
+      discard s.session.backend.awaitMove()
+      s.landMove(rt)
+    s.session.backend.awaitDeferred()
+  except CatchableError as e:
+    s.session.backend.abandonMove()
+    s.landing = false
+    rt.app.notification = "the replay engine stopped answering the " &
+      "move: " & e.msg.splitLines()[0]
+    return
+  discard s.finishLanding(rt)
 
 proc disarmHandshakeInterrupt*(s: TuiSession) =
   ## Take the ESCAPE HATCH off the DAP channel now that the session is open,
@@ -1931,16 +3029,32 @@ proc seekToStartupTick*(s: TuiSession; rt: TuiRuntime; tick: int64): string =
   ## status bar: a clamp against the recording's bounds is reported there
   ## ("goto to tick 900 (clamped from 99999)") rather than silently obeyed.
   if s.ended:
-    return EndedSessionNote
+    return s.endedNote
   let outcome = dispatchAction(rt.dispatcher, rt.context, kaSeekToTick, $tick)
   if outcome.status == drDone:
     s.pumpMove()
     s.refresh(rt)
   outcome.detail
 
+proc anyGeneratedNimC(files: openArray[string]): bool =
+  for f in files:
+    if isGeneratedNimC(f):
+      return true
+
+proc recordingNimcacheFiles*(tracePath: string): seq[string] =
+  ## The generated C files of a recording's `nimcache/` folder (absolute,
+  ## sorted): where `ct record` keeps a Nim program's C and source maps.
+  let dir = tracePath / "nimcache"
+  if not dirExists(dir):
+    return
+  for kind, f in walkDir(dir):
+    if kind in {pcFile, pcLinkToFile} and isGeneratedNimC(f):
+      result.add f
+  result.sort()
+
 proc header*(s: TuiSession; rt: TuiRuntime) =
   ## Point the runtime at this session — the one shown: the trace's NAME
-  ## where §3.1's header row reads it, and (PLAT-68) the reader the Debug-mode
+  ## (the window's title and what says a recording is open), and (PLAT-68) the reader the Debug-mode
   ## editor opens its read-only documents with, from THIS recording. Separate
   ## from `refresh` because neither changes and `refresh` runs on every step.
   if s.ended:
@@ -1951,6 +3065,52 @@ proc header*(s: TuiSession; rt: TuiRuntime) =
   rt.editServices.readSource = proc(path: string): EditReadResult =
     let read = s.recordedSourceText(path)
     EditReadResult(ok: read.ok, text: read.text, message: read.message)
+  # Generated-Code-Listing §13.4: "View Generated C Source" — the listing
+  # built by the shared presenter from THIS recording's files, read as the
+  # Debug-mode editor reads them, and shown in the Low Level Code pane.
+  let owner = s
+  rt.editServices.showDisassembly = proc() =
+    let vm = owner.session.session.lowLevelCodeVM
+    if not vm.isNil and vm.generatedAtStop.val.len > 0:
+      vm.clearInstructions()
+      # The stop loader had already loaded this stop's machine code before
+      # the C listing replaced it, so at the same stop it would ask nothing
+      # and the pane would say "No low-level code at this position": it is
+      # told to load the listing again.
+      owner.session.sdk.stops.reload(spLowLevelCode)
+      discard owner.session.loadStopPanes()
+      owner.refreshLowLevel(rt)
+  rt.editServices.showGeneratedCode = proc(targetId, path: string;
+                                           line: int): string =
+    let core = owner.session.session
+    var files: seq[string] = @[]
+    if not core.fileTreeVM.isNil:
+      recordedPathsOf(core.fileTreeVM.rootEntry.val, files)
+    # A recording `ct record` made of a Nim program keeps its generated C
+    # (and the `.c.map` beside each file) in `<trace>/nimcache/`
+    # (`recorder_dispatch.nimNativeCompileArgs`), which the recording's
+    # file tree does not list: offered from there when the tree has none.
+    let nimcache = recordingNimcacheFiles(owner.session.tracePath)
+    if not files.anyGeneratedNimC:
+      files.add nimcache
+    # The terminal's provider answers at once, so the listing is in the pane
+    # (and the pane's model rebuilt from it) before this returns.
+    var failure = ""
+    let refused = showGeneratedCode(core.generatedCodeVM, core.lowLevelCodeVM,
+      targetId, path, line, core.store.stop.val, files,
+      proc(p: string; done: proc(r: RecordedText)) =
+        # Through the source provider, as the Debug-mode editor reads; a
+        # file of the trace folder the provider does not serve (the
+        # nimcache's C and maps) from disk — and nothing outside the folder.
+        let read = owner.recordedSourceText(p)
+        if read.ok:
+          done(read)
+        else:
+          done(readInsideTrace(owner.session.tracePath, p, read)),
+      proc(why: string) =
+        failure = why
+        owner.refreshLowLevel(rt))
+    if refused.len > 0: refused else: failure
   # M76: the session's `DebugControlsVM` Stop (installed by `native_host`)
   # does this terminal's half too — Edit mode, the runtime forgetting the
   # session — whichever caller reaches it, so a Stop from anywhere leaves
@@ -1962,8 +3122,322 @@ proc header*(s: TuiSession; rt: TuiRuntime) =
 proc describe*(s: TuiSession): string =
   ## For a diagnostic: where the engine is and what the recording's extent is.
   if s.ended:
-    return EndedSessionNote
+    return s.endedNote
   s.session.getCurrentFile() & ":" & $s.session.getCurrentLine() &
     "  tick " & $s.session.getCurrentRRTicks() &
     "  extent " & (if s.bounds.known: $s.bounds.minTick & ".." & $s.bounds.maxTick
                    else: "unknown")
+
+# ---------------------------------------------------------------------------
+# Cross-surface collaborative debugging (`collab_ws_client`)
+# ---------------------------------------------------------------------------
+
+proc collabBaseName(p: string): string =
+  let norm = p.replace('\\', '/')
+  let idx = norm.rfind('/')
+  if idx >= 0 and idx + 1 < norm.len: norm[idx + 1 .. ^1]
+  else: norm
+
+proc collabPointKey(path: string; line: int): string =
+  path & ":" & $line
+
+proc splitCollabPointKey(k: string): tuple[path: string, line: int] =
+  let idx = k.rfind(':')
+  if idx > 0 and idx + 1 < k.len:
+    try:
+      return (k[0 ..< idx], parseInt(k[idx + 1 .. ^1]))
+    except ValueError:
+      discard
+  ("", 0)
+
+proc resolveCollabPath(s: TuiSession; remotePath: string): string =
+  if remotePath.len == 0 or s.isNil or s.session.isNil:
+    return remotePath
+  let targetBase = collabBaseName(remotePath)
+  let curFile = s.session.getCurrentFile()
+  if curFile.len > 0 and (curFile == remotePath or collabBaseName(curFile) == targetBase):
+    return curFile
+  if s.entryFile.len > 0 and (s.entryFile == remotePath or collabBaseName(s.entryFile) == targetBase):
+    return s.entryFile
+  if not s.session.session.isNil and not s.session.session.fileTreeVM.isNil:
+    var allFiles: seq[string] = @[]
+    recordedPathsOf(s.session.session.fileTreeVM.rootEntry.val, allFiles)
+    for f in allFiles:
+      if f == remotePath:
+        return f
+    for f in allFiles:
+      if collabBaseName(f) == targetBase:
+        return f
+  for p in s.points():
+    if p.path.len > 0 and (p.path == remotePath or collabBaseName(p.path) == targetBase):
+      return p.path
+  remotePath
+
+proc snapshotCollabSets(s: TuiSession): tuple[bps, tps, watches: HashSet[string]] =
+  result.bps = initHashSet[string]()
+  result.tps = initHashSet[string]()
+  result.watches = initHashSet[string]()
+  if s.isNil or s.ended:
+    return
+  for p in s.points():
+    if p.path.len == 0 or p.line <= 0:
+      continue
+    let k = collabPointKey(p.path, p.line)
+    if p.kind == sptBreakpoint:
+      result.bps.incl k
+    else:
+      result.tps.incl k
+  if not s.state.isNil:
+    for w in s.state.watchExpressions.val:
+      let trimmed = w.strip()
+      if trimmed.len > 0:
+        result.watches.incl trimmed
+
+proc primeCollabTracking(s: TuiSession) =
+  if s.isNil or s.ended:
+    return
+  s.collabLastTick = s.session.getCurrentRRTicks()
+  s.collabLastFile = s.session.getCurrentFile()
+  s.collabLastLine = s.session.getCurrentLine()
+  let sets = s.snapshotCollabSets()
+  s.collabLastBps = sets.bps
+  s.collabLastTps = sets.tps
+  s.collabLastWatches = sets.watches
+  s.collabPrimed = true
+
+proc emitCollabDelta*(s: TuiSession) =
+  if s.isNil or s.ended or s.collab.isNil or not s.collab.connected:
+    return
+  let tick = s.session.getCurrentRRTicks()
+  let file = s.session.getCurrentFile()
+  let line = s.session.getCurrentLine()
+  let sets = s.snapshotCollabSets()
+  if not s.collabPrimed or s.collab.applyingRemote:
+    s.collabLastTick = tick
+    s.collabLastFile = file
+    s.collabLastLine = line
+    s.collabLastBps = sets.bps
+    s.collabLastTps = sets.tps
+    s.collabLastWatches = sets.watches
+    s.collabPrimed = true
+    return
+
+  if tick != s.collabLastTick or line != s.collabLastLine or file != s.collabLastFile:
+    let fnName = if s.callTraceStack.len > 0: s.callTraceStack[0] else: ""
+    discard s.collab.emitPosition(tick, file, line, fnName)
+    s.collabLastTick = tick
+    s.collabLastFile = file
+    s.collabLastLine = line
+
+  for k in sets.bps:
+    if k notin s.collabLastBps:
+      let (p, l) = splitCollabPointKey(k)
+      discard s.collab.emitBreakpoint(p, l, true)
+  for k in s.collabLastBps:
+    if k notin sets.bps:
+      let (p, l) = splitCollabPointKey(k)
+      discard s.collab.emitBreakpoint(p, l, false)
+
+  for k in sets.tps:
+    if k notin s.collabLastTps:
+      let (p, l) = splitCollabPointKey(k)
+      discard s.collab.emitTracepoint(p, l, true)
+  for k in s.collabLastTps:
+    if k notin sets.tps:
+      let (p, l) = splitCollabPointKey(k)
+      discard s.collab.emitTracepoint(p, l, false)
+
+  for w in sets.watches:
+    if w notin s.collabLastWatches:
+      discard s.collab.emitWatch(w, true)
+  for w in s.collabLastWatches:
+    if w notin sets.watches:
+      discard s.collab.emitWatch(w, false)
+
+  s.collabLastBps = sets.bps
+  s.collabLastTps = sets.tps
+  s.collabLastWatches = sets.watches
+
+proc applyRemoteBreakpoint(s: TuiSession; file: string; line: int; present: bool): bool =
+  if s.isNil or s.ended or line <= 0 or file.len == 0:
+    return false
+  let resolved = s.resolveCollabPath(file)
+  if resolved.len == 0:
+    return false
+  var exists = false
+  for p in s.points():
+    if p.kind == sptBreakpoint and p.line == line and
+       (p.path == resolved or collabBaseName(p.path) == collabBaseName(resolved)):
+      exists = true
+      break
+  if present != exists:
+    discard s.toggleBreakpoint(resolved, line)
+    return true
+  false
+
+proc applyRemoteWatch(s: TuiSession; expr: string; present: bool): bool =
+  if s.isNil or s.state.isNil:
+    return false
+  let trimmed = expr.strip()
+  if trimmed.len == 0:
+    return false
+  let cur = s.state.watchExpressions.val
+  let hasIt = trimmed in cur
+  if present and not hasIt:
+    s.state.addWatch(trimmed)
+    return true
+  elif (not present) and hasIt:
+    s.state.removeWatch(trimmed)
+    return true
+  false
+
+proc applyRemotePosition(s: TuiSession; rt: TuiRuntime; pos: CollabPosition): bool =
+  if s.isNil or s.ended or s.collab.isNil:
+    return false
+  s.collab.latestSharedPosition = some(pos)
+  if not s.collab.following:
+    s.collab.statusDirty = true
+    return false
+  let curTick = s.session.getCurrentRRTicks()
+  if pos.rrTicks == curTick and pos.rrTicks > 0'u64:
+    return false
+  s.collab.lastRemoteTick = int64(pos.rrTicks)
+  s.collab.lastRemoteAtMs = collabNowMs()
+  discard s.seekToStartupTick(rt, int64(pos.rrTicks))
+  true
+
+proc pumpCollab*(s: TuiSession; rt: TuiRuntime): bool =
+  ## Poll the live collaboration room socket without blocking, applying any
+  ## incoming snapshot, remote step, breakpoint, tracepoint, watch, or
+  ## participant presence update. Returns true if the screen/panes changed.
+  if s.isNil or s.ended or s.collab.isNil:
+    return false
+  let msgs = s.collab.pollMessages()
+  var stateChanged = false
+  if msgs.len > 0:
+    s.collab.applyingRemote = true
+    defer:
+      s.collab.applyingRemote = false
+      s.primeCollabTracking()
+    for msg in msgs:
+      let msgType = msg{"type"}.getStr("")
+      if msgType == "presence":
+        stateChanged = true
+      elif msgType == "snapshot":
+        stateChanged = true
+        let st = msg{"state"}
+        if not st.isNil and st.kind == JObject:
+          var needRefresh = false
+          let bps = st{"breakpoints"}
+          if not bps.isNil and bps.kind == JArray:
+            for bp in bps:
+              if s.applyRemoteBreakpoint(bp{"file"}.getStr(""), bp{"line"}.getInt(0),
+                                         bp{"enabled"}.getBool(true)):
+                needRefresh = true
+          let watches = st{"watches"}
+          if not watches.isNil and watches.kind == JArray:
+            for w in watches:
+              if s.applyRemoteWatch(w.getStr(""), true):
+                needRefresh = true
+          if needRefresh:
+            s.refresh(rt)
+          let posOpt = parsePosition(st{"position"})
+          if posOpt.isSome:
+            if s.applyRemotePosition(rt, posOpt.get):
+              stateChanged = true
+          else:
+            # First peer in fresh room: announce initial stop after snapshot.
+            let tick = s.session.getCurrentRRTicks()
+            let file = s.session.getCurrentFile()
+            let line = s.session.getCurrentLine()
+            if line > 0 or tick > 0'u64:
+              s.collab.applyingRemote = false
+              let fnName = if s.callTraceStack.len > 0: s.callTraceStack[0] else: ""
+              discard s.collab.emitPosition(tick, file, line, fnName)
+              s.collab.applyingRemote = true
+      elif msgType == "op":
+        let actorId = msg{"actorId"}.getStr("")
+        if actorId.len > 0 and actorId == s.collab.clientId:
+          continue
+        let opId = msg{"opId"}.getStr("")
+        if opId.len > 0 and not s.collab.markSeenOp(opId):
+          continue
+        s.collab.revision = msg{"revision"}.getInt(s.collab.revision)
+        let kind = msg{"kind"}.getStr("")
+        let p = msg{"payload"}
+        if p.isNil or p.kind != JObject:
+          continue
+        case kind
+        of "position":
+          let posOpt = parsePosition(p)
+          if posOpt.isSome and s.applyRemotePosition(rt, posOpt.get):
+            stateChanged = true
+        of "breakpoint_set":
+          if s.applyRemoteBreakpoint(p{"file"}.getStr(""), p{"line"}.getInt(0), true):
+            s.refresh(rt)
+            stateChanged = true
+        of "breakpoint_remove":
+          if s.applyRemoteBreakpoint(p{"file"}.getStr(""), p{"line"}.getInt(0), false):
+            s.refresh(rt)
+            stateChanged = true
+        of "watch_add":
+          if s.applyRemoteWatch(p{"expression"}.getStr(""), true):
+            s.refresh(rt)
+            stateChanged = true
+        of "watch_remove":
+          if s.applyRemoteWatch(p{"expression"}.getStr(""), false):
+            s.refresh(rt)
+            stateChanged = true
+        else:
+          discard
+
+  if s.collab.statusDirty:
+    s.collab.statusDirty = false
+    if not rt.isNil and not rt.app.isNil:
+      let note = s.collab.statusText()
+      if note.len > 0:
+        rt.app.notification = note
+    stateChanged = true
+
+  stateChanged
+
+proc joinCollab*(s: TuiSession; rt: TuiRuntime; url: string;
+                 surface = "tui"; displayName = ""): string =
+  ## Connect `s` to a live cross-surface collaboration room and apply its
+  ## initial snapshot immediately.
+  if s.isNil or s.ended:
+    return EndedSessionNote
+  if not s.collab.isNil:
+    s.collab.close()
+  let tracePath = if not s.session.isNil: s.session.tracePath else: ""
+  s.collab = connectCollabRoom(url, surface = surface, displayName = displayName,
+                               tracePath = tracePath)
+  s.primeCollabTracking()
+  if not s.collab.connected:
+    result = s.collab.statusText()
+    if not rt.isNil and not rt.app.isNil:
+      rt.app.notification = result
+    return
+  # Wait briefly (up to 150ms) for the hub's immediate `snapshot` frame so
+  # late-joining TUI/Neovim/Emacs snaps before the first paint.
+  for _ in 0 ..< 15:
+    if s.pumpCollab(rt) and s.collab.participants.len > 0:
+      break
+    sleep(10)
+  result = s.collab.statusText()
+  if not rt.isNil and not rt.app.isNil and result.len > 0:
+    rt.app.notification = result
+
+proc setCollabFollow*(s: TuiSession; rt: TuiRuntime; follow: bool): string =
+  if s.isNil or s.collab.isNil:
+    return "Not connected to a collaboration room"
+  s.collab.setFollowing(follow)
+  if follow and s.collab.latestSharedPosition.isSome:
+    s.collab.applyingRemote = true
+    defer:
+      s.collab.applyingRemote = false
+      s.primeCollabTracking()
+    discard s.applyRemotePosition(rt, s.collab.latestSharedPosition.get)
+  result = s.collab.statusText()
+  if not rt.isNil and not rt.app.isNil and result.len > 0:
+    rt.app.notification = result

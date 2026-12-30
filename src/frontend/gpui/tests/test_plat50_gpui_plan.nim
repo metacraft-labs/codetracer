@@ -21,17 +21,19 @@
 ##   * K12 / K13 — the code: Ctrl+click and a middle click go to the line; a
 ##     right click opens the desktop's editor menu, and its Run to Cursor
 ##     runs there;
-##   * K22 — a call's menu, and Collapse Call Children collapses it;
+##   * K22 — a call's menu (the spec's entries), and Collapse collapses it;
 ##   * K7 — a tab's menu, and Close removes the tab;
 ##   * K27 / K28 — a value expands; a variable's menu;
 ##   * (K30, the timeline's track, went with the Timeline panel — PLAT-51;)
 ##   * K17 / K18 / K19 — Files (on `multi_root`): a file opens in the editor
 ##     (its tab names it), a folder collapses, a node opens the Files pane's
 ##     menu — Create, Rename, Delete read-only in a replay with their reason,
-##     Edit opening the file;
+##     Edit opening the file; M102 (#877): with the editor's tab Closed, or
+##     behind another tab of its stack, the open brings the editor back in
+##     front, drawing the file;
 ##   * K23 / K33 — an argument pinned to the scratchpad, its close button;
 ##   * K26 — an event-log header orders the log, again reverses it;
-##   * K14 / K15 — Alt+click anchors a column breakpoint, Ctrl+Alt+click and
+##   * K14 / K15 — Alt+click adds a cursor, Ctrl+Alt+click and
 ##     the menu's "Jump to call" go into the call;
 ##   * K36 — an inline value's menu, Ctrl+click pins it;
 ##   * K29 / K31 / K37 / K42 — the Variables tabs, a point selected in the
@@ -50,6 +52,7 @@
 ## No mocks: the shipped binary, real recordings, a real `replay-server`.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import ../../tui/tests/fixtures/fixture_provider
 import std/[json, os, osproc, streams, strtabs, strutils, tempfiles, unittest]
 import ./gpui_child_env
@@ -68,7 +71,12 @@ template ck(cond: untyped) =
   check(cond)
 
 const
-  ExpectedAssertions = 121
+  ExpectedAssertions = 144
+    ## 131 -> 144: M102 (#877) — a file opened from Files with the editor's
+    ## tab Closed, or behind another tab, brings the editor to the front.
+    ## 129 -> 131: the note keeps its words; the location is cut in its
+    ## middle down to its floor, then the certificate label is left out.
+    ## 124 -> 129: the status bar's note and location sharing their row.
     ## The native Top action adds two checks of the actual window plan.
     ## Four checks keep a file opened from Files through docking and resize.
     ## K19: 108 -> 115 — a Files node opens the Files pane's menu (its
@@ -118,8 +126,8 @@ proc windowPlan(ops: string; subject = ""; pre: seq[string] = @[];
   let errFile = genTempPath("plat50-gpui-plan-", ".err")
   let p = startProcess("/bin/sh",
     # A run that never finishes (a move the engine never answers) is a
-    # failure, not a wait: the window is given two minutes.
-    args = @["-c", "exec timeout 120 \"$0\" \"$@\" 2>" & quoteShell(errFile),
+    # failure, not a wait: the shared hang ceiling (`WindowRunCeilingS`).
+    args = @["-c", gpuiRunScript("2>" & quoteShell(errFile)),
              bin] & args,
     workingDir = workDir, env = env, options = {})
   let output = p.outputStream.readAll()
@@ -129,7 +137,7 @@ proc windowPlan(ops: string; subject = ""; pre: seq[string] = @[];
   removeFile(errFile)
   removeDir(state)
   if rc != 0:
-    checkpoint("codetracer-gpui exited " & $rc & ": " & trace)
+    checkpoint("codetracer-gpui " & gpuiExitText(rc) & ": " & trace)
     raise newException(IOError, "the window plan run failed (" & ops & ")")
   result = parseJson(output)
   proc sweep(n: JsonNode) =
@@ -241,6 +249,13 @@ suite "PLAT-50 GPUI: the event log, the editor and the timeline":
     ck content[0].style("bg") == dark(dtColorsUiSurfacePrimaryDefault)
     # The debugger did not move.
     ck shown.executionLine != 111
+    # A real right-click is a press AND a `contextmenu` event: the second
+    # does not close what the first opened (it once did, before a frame).
+    let kept = windowPlan("click:event:2:right,contextmenu:20:20")
+    ck kept.nodesWith("data-ct-event-content").len == 1
+    # ... and a later press does
+    let closed = windowPlan("click:event:2:right,contextmenu:20:20,press:20:20")
+    ck closed.nodesWith("data-ct-event-content").len == 0
 
   test "the gutter sets a breakpoint; a right click disables it":
     let plan = windowPlan("click:gutter:31:left")
@@ -283,7 +298,7 @@ suite "PLAT-50 GPUI: the event log, the editor and the timeline":
     ck labels == @["Copy", "Find", "Jump to line", "Run to Cursor",
                    "Jump backward to line", "Jump to call",
                    "Jump forward to call", "Jump backward to call",
-                   "Add breakpoint", "Add tracepoint"]
+                   "Add breakpoint", "Add Inline Breakpoint", "Add tracepoint"]
     # Every entry enabled, as on the desktop.
     for (_, enabled) in entries: ck enabled == "true"
     let menu = plan.nodesWith("data-ct-context-menu")
@@ -310,18 +325,21 @@ suite "PLAT-50 GPUI: the event log, the editor and the timeline":
 
 suite "PLAT-50 GPUI: the call trace, a tab and the variables":
 
-  test "a call's menu: Collapse Call Children collapses it":
-    let applyOp = callIndexOf("apply_op", "left=2")
+  test "a call's menu: the spec's entries, and Collapse collapses it":
+    let applyOp = callIndexOf("apply_op", "left: 2")
     ck applyOp.len > 0
     let plan = windowPlan("click:call:" & applyOp & ":right")
     var labels: seq[string] = @[]
     for (l, _) in plan.menuEntries: labels.add l
-    ck labels == @["Collapse Call Children"]
-    ck plan.menuEntries[0][1] == "true"
+    # D-117: the spec's six entries, all of which apply to `apply_op`.
+    ck labels == @["Jump to Definition", "Jump to Call Site",
+                   "Expand All Children", "Collapse",
+                   "Add Arguments to Scratchpad", "Copy Function Name"]
+    ck plan.menuEntries[3][1] == "true"
     var trace = ""
-    let done = windowPlan("click:call:" & applyOp & ":right,ctx:Collapse Call Children",
+    let done = windowPlan("click:call:" & applyOp & ":right,ctx:Collapse",
                           trace = trace)
-    ck trace.contains("context action toggle-call-children")
+    ck trace.contains("context action call-collapse")
     # The call (apply_op) is collapsed: its toggle says so, its child is gone
     # from the rows (the rows renumber, so the toggle is what is read).
     var toggle = ""
@@ -457,10 +475,84 @@ suite "PLAT-50 GPUI: Files":
       ck edited.menuEntries.len == 0
       ck edited.textOf.contains("def add(left, right):")
 
+proc tabStrip(plan: JsonNode; pane: string): seq[(string, bool)] =
+  ## The tab strip that holds `pane`'s tab, as (pane, active) pairs in its
+  ## order; empty when no strip draws `pane`.
+  proc walk(n: JsonNode; acc: var seq[(string, bool)]) =
+    if n.kind != JObject or acc.len > 0: return
+    var tabs: seq[(string, bool)] = @[]
+    for c in n{"children"}.getElems:
+      if c.has("data-ct-tab-pane"):
+        tabs.add (c.attr("data-ct-tab-pane"),
+                  c.attr("data-ct-tab-active") == "true")
+    for (p, _) in tabs:
+      if p == pane:
+        acc = tabs
+        return
+    for c in n{"children"}.getElems: walk(c, acc)
+  walk(plan, result)
+
+proc editorShown(plan: JsonNode): bool =
+  ## The editor's tab is in the arrangement and in front of its strip.
+  for (p, active) in plan.tabStrip("editor"):
+    if p == "editor": return active
+  false
+
+suite "PLAT-50 GPUI: Files brings a closed editor back (M102, #877)":
+  # Filesystem-Pane.md § "Opening a file": the opened file is the ACTIVE
+  # EDITOR, "its tab is the one on screen". A tab's Close removes the editor
+  # from the arrangement; before M102 a press on a Files row then drew the
+  # recording's file into an editor no pane showed. Each case proves the
+  # condition first (no editor drawn, or its tab behind another), then that
+  # the open shows the file in the editor, in front. (Edit mode's arm is in
+  # `test_files_edit_gpui_plan.nim`.)
+
+  test "a press on a row, and the menu's Edit, re-add a closed editor":
+    let mr = multiRoot()
+    ck mr.len > 0
+    if mr.len > 0:
+      var helpers = ""
+      for n in windowPlan("", mr).nodesWith("data-ct-clicks"):
+        if n.attr("data-ct-clicks") == "file" and
+           n.textOf.startsWith("helpers.py"):
+          helpers = n.attr("data-view-id")
+      ck helpers.startsWith("fileTree.")
+      const Close = "click:tab:editor:right,ctx:Close"
+      let closed = windowPlan(Close, mr)
+      ck closed.tabStrip("editor").len == 0
+      ck not closed.textOf.contains("def add(left, right):")
+      var trace = ""
+      let pressed = windowPlan(Close & ",click:file:" & helpers & ":left", mr,
+                               trace = trace)
+      checkpoint("trace: " & trace)
+      ck trace.contains("opened ")
+      ck pressed.editorShown
+      ck pressed.textOf.contains("def add(left, right):")
+      let edited = windowPlan(Close & ",click:file:" & helpers &
+                              ":right,ctx:Edit", mr)
+      ck edited.editorShown
+      ck edited.textOf.contains("def add(left, right):")
+      # Behind another tab of its stack: the re-added editor sits beside
+      # another pane; that pane's tab pressed hides it, and a press on the
+      # row brings it to the front again.
+      var other = ""
+      for (p, _) in pressed.tabStrip("editor"):
+        if p != "editor" and other.len == 0: other = p
+      checkpoint("strip: " & $pressed.tabStrip("editor"))
+      ck other.len > 0
+      if other.len > 0:
+        let behind = Close & ",click:file:" & helpers & ":left,click:tab:" &
+                     other & ":left"
+        let hidden = windowPlan(behind, mr)
+        ck hidden.tabStrip("editor").len > 0 and not hidden.editorShown
+        let front = windowPlan(behind & ",click:file:" & helpers & ":left", mr)
+        ck front.editorShown
+        ck front.textOf.contains("def add(left, right):")
+
 suite "PLAT-50 GPUI: the sweep's other rows":
 
   test "an argument pinned to the scratchpad; its close button removes it":
-    let add = callIndexOf("add", "left=2, right=3")
+    let add = callIndexOf("add", "left: 2, right: 3")
     let plan = windowPlan("click:arg:" & add & "/0:right,ctx:Add value to scratchpad," &
                           "click:tab:scratchpad:left")
     ck plan.viewText("scratchpad").contains("left2")
@@ -481,14 +573,14 @@ suite "PLAT-50 GPUI: the sweep's other rows":
     ck d.contains("output ▼")
     ck d.find("checksum = 73") < d.find("2 + 3 = 5")
 
-  test "Alt+click anchors a column breakpoint; Ctrl+Alt+click goes into a call":
+  test "Shift+F9 anchors a column breakpoint at the caret; Ctrl+Alt+click goes into a call":
     var trace = ""
-    let plan = windowPlan("click:code:31@12:left:alt", trace = trace)
+    let plan = windowPlan("click:code:31@12l:left,key:f9:shift", trace = trace)
     ck plan.markOf(31) == "emBreakpoint"
-    ck trace.contains("column breakpoint 31:12")
+    ck trace.contains("inline breakpoint 31:12")
     # The point list holds the breakpoint AT ITS COLUMN (the store's row is
     # the engine's verified anchor), as the Points pane lists it.
-    let listed = windowPlan("click:code:31@12:left:alt," &
+    let listed = windowPlan("click:code:31@12l:left,key:f9:shift," &
       "key:p:control,key:colon" & typed("Breakp") & ",key:enter")
     var rows: seq[string] = @[]
     for n in listed.nodesWith("data-ct-clicks"):
@@ -565,6 +657,33 @@ suite "PLAT-50 GPUI: the sweep's other rows":
     ck list.contains("A notes.txt") and list.contains("A unchanged.txt")
 
 suite "PLAT-50 GPUI: the chrome":
+  test "the status bar's note keeps its words; the location and the certificate give way":
+    # fitFooterRow(available, note, location, location floor, certificate)
+    # Room for all three: each keeps its width.
+    ck fitFooterRow(900, 300, 400, 100, 100) ==
+      (note: 300, location: 400, certificate: 100)
+    # A long path (a CI runner's work directory) beside a note: the location
+    # is cut, the note and the certificate are whole.
+    ck fitFooterRow(900, 300, 800, 100, 100) ==
+      (note: 300, location: 500, certificate: 100)
+    # The location at its floor and still no room: the certificate is left
+    # out, and the location takes what the note leaves.
+    ck fitFooterRow(500, 300, 800, 100, 150) ==
+      (note: 300, location: 200, certificate: 0)
+    # The note is cut only with the location at its floor and no
+    # certificate.
+    ck fitFooterRow(500, 450, 800, 100, 100) ==
+      (note: 400, location: 100, certificate: 0)
+    # A short location is never widened to the floor.
+    ck fitFooterRow(300, 400, 60, 100, 0) ==
+      (note: 240, location: 60, certificate: 0)
+    # Without a note's need, everything fits as it is.
+    ck fitFooterRow(900, 0, 400, 100, 100) ==
+      (note: 0, location: 400, certificate: 100)
+    # No room at all: nothing is negative.
+    ck fitFooterRow(-20, 400, 800, 100, 100) ==
+      (note: 0, location: 0, certificate: 0)
+
 
   test "the desktop's grounds, a bordered omnibox after the controls":
     let plan = windowPlan("")
@@ -585,12 +704,14 @@ suite "PLAT-50 GPUI: the chrome":
     ck o.px("w") == OmnibarDesktopFloorPx - OmnibarFieldInsetPx  # 24% of 1440 is below it
     # Centred between equal shares only where the controls leave room; at
     # 1440 px they do not, so the slot follows them (never over them): the
-    # caption bar's part gap after the last control or tool.
+    # control row's trailing gap after its last button (the desktop's 0.5em
+    # after Stop, `ControlRowTrailPx`), then the caption bar's part gap.
     var controlsEnd = 0
     for attribute in ["data-ct-control", "data-ct-tool"]:
       for n in plan.nodesWith(attribute):
         controlsEnd = max(controlsEnd, n.px("left") + n.px("w"))
-    ck o.px("left") == controlsEnd + MenuPartGapPx + OmnibarFieldInsetPx
+    ck o.px("left") == controlsEnd + ControlRowTrailPx + MenuPartGapPx +
+                       OmnibarFieldInsetPx
     # 2026-10-17: the bar's own ground, as the desktop's
     # `.command-input-row` is measured — the window's (it was the editor's).
     ck o.style("bg") == chromeOf(crWindowBackground)
@@ -612,7 +733,6 @@ suite "PLAT-50 GPUI: the chrome":
       ck l.px("w") == 1
       ck l.style("bg") == dark(dtColorsUiBorderSecondary)
 
-suite "PLAT-50 GPUI plan: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $CHECKS
-    check CHECKS == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $CHECKS
+  check CHECKS == ExpectedAssertions

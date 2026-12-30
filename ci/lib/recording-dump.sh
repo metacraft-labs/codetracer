@@ -27,7 +27,7 @@ resolve_ct_print() {
 		done
 	fi
 	if [ -z "$CT_PRINT" ]; then
-		missing+=("- ct-print is not built (just build in $WORKSPACE_ROOT/codetracer-trace-format-nim, or set CODETRACER_CT_PRINT)")
+		missing+=("- ct-print is not built (just build-ct-print in $WORKSPACE_ROOT/codetracer-trace-format-nim, or set CODETRACER_CT_PRINT)")
 	fi
 }
 

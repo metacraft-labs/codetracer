@@ -19,6 +19,7 @@
 ## `wide_lines` recording replayed by a real replay-server.
 
 import std/[json, os, strutils, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 
@@ -141,6 +142,6 @@ suite "PLAT-70 Part B: the GPUI window's table panes, read from its pixels":
     ck said["headerPress"].getStr.contains("left to the table gesture")
     ck said["orderedBy"].getStr.len == 0
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $CHECKS
     check CHECKS == ExpectedAssertions

@@ -423,15 +423,15 @@ proc run() =
          " note=whole-StateViewState-per-update-not-the-shipped-design"
     dispose()
 
-when defined(ctPlat18Slice):
-  import ./plat18_frame_renderer
+when defined(ctWasmCore):
+  import isonim/web/frame_renderer
 
   proc crossCheckWireAgainstMeter() =
     ## TWO IMPLEMENTATIONS OF ONE WIRE FORMAT, WITH A MECHANICAL EQUALITY
     ## BETWEEN THEM (Verification-Harness-Traps.md §14).
     ##
-    ## `boundary_meter` COUNTS what an operation would cost; `plat18_frame_
-    ## renderer` WRITES the bytes a host applies. There genuinely have to be
+    ## `boundary_meter` COUNTS what an operation would cost;
+    ## `isonim/web/frame_renderer` WRITES the bytes a host applies. There genuinely have to be
     ## two — one is an instrument on the current build, the other is the
     ## slice's actual boundary — and §14's remedy for the case where there
     ## have to be two is to make each have evidence the other cannot satisfy
@@ -457,6 +457,14 @@ when defined(ctPlat18Slice):
         meterCodec = false
         resetMeter()
         let panel = renderStatePanel[MockRenderer, MockNode](r, vm)
+        # The ONE operation the view issues to the frame renderer and not to
+        # this one: the WebAssembly core's half of the watch form's decoration
+        # (`isonim_state_view.nim`, `when N is FrameNode`), its submit
+        # listener — on a DOM build `wireWatchInputForm` adds it, and on the
+        # mock nothing does. Charged here, by the meter's own encoding, so the
+        # two totals compare the same stream; a further frame-only operation
+        # makes them disagree again, which is the point of the check.
+        noteOp(boAddEventListener, 2, "submit")
         if phase == "EXPAND":
           resetMeter()
           vm.toggleExpand(WideName)
@@ -479,7 +487,9 @@ when defined(ctPlat18Slice):
           vm.toggleExpand(WideName)
           drain()
         discard panel
-        wireBytesTotal = wireBytes()
+        # What the renderer WROTE plus what its same-value elision SKIPPED
+        # is what the view ISSUED, which is what the meter counts.
+        wireBytesTotal = wireBytes() + elidedBytes
         dispose()
 
       if meterBytes != int64(wireBytesTotal):
@@ -502,7 +512,7 @@ when isMainModule:
        " danger=", (when defined(danger): "yes" else: "no"),
        " fixture=wide_state-600"
   run()
-  when defined(ctPlat18Slice):
+  when defined(ctWasmCore):
     crossCheckWireAgainstMeter()
   if problems.len == 0:
     echo "PLAT18-MARSHAL-VERDICT ok"

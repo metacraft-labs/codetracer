@@ -41,12 +41,14 @@ import isonim/viewmodel  # for ViewModel.dispose
 import backend/backend_service
 import collab/[projection, runtime_role, session_core]
 import store/replay_data_store
+import viewmodels/visual_replay_panes_vm
 import viewmodels/[
   state_vm,
   calltrace_vm,
   event_log_vm,
   flow_vm,
   editor_vm,
+  extensions_page_vm,
   timeline_vm,
   debug_controls_vm,
   search_vm,
@@ -56,18 +58,21 @@ import viewmodels/[
   shell_vm,
   filesystem_vm,
   origin_chain_vm,
+  origin_chain_bridges,
   origin_chain_types,
   terminal_output_vm,
   build_vm,
   errors_vm,
   no_source_vm,
   step_list_vm,
-  calltrace_editor_vm,
   repl_vm,
   low_level_code_vm,
+  macro_expansion_vm,
+  generated_code_vm,
   request_panel_vm,
   trace_log_vm,
   command_palette_vm,
+  sequence_diagram_vm,
 ]
 
 type
@@ -111,8 +116,19 @@ type
       ## alias is rotated by `onSwitchProcess`.
     calltraceVM*: CalltraceVM
     eventLogVM*: EventLogVM
+    httpChronologyVM*: EventLogVM
+      ## Lean `HTTP Requests` preset (`cpHttpRequests`) over the shared Chronology VM.
+    typedChronologyVMs*: OrderedTable[string, EventLogVM]
+      ## One lean Chronology VM for each typed table this program registered
+      ## (`registerChronologyTable`), by the preset's name. Empty in a program
+      ## that registered none.
+    sequenceDiagramVM*: SequenceDiagramVM
+      ## Strictly backend-windowed multi-process Sequence Diagram VM.
     flowVM*: FlowVM
     editorVM*: EditorVM
+    extensionsPageVM*: ExtensionsPageVM
+      ## Headless VM for the Extensions virtual page tab opened inside the
+      ## main editor area (`ct-virtual://extensions`).
     timelineVM*: TimelineVM
     debugControlsVM*: DebugControlsVM
     debugCommands*: DebugCommands
@@ -143,9 +159,21 @@ type
     errorsVM*: ErrorsVM
     noSourceVM*: NoSourceVM
     stepListVM*: StepListVM
-    calltraceEditorVM*: CalltraceEditorVM
     replVM*: ReplVM
     lowLevelCodeVM*: LowLevelCodeVM
+    macroExpansionVM*: MacroExpansionVM
+      ## Toggle Macro Expansion's open expansions (Editor-Hosted-Front-Ends
+      ## §E15), which the Macro Expansion pane draws.
+    generatedCodeVM*: GeneratedCodeVM
+      ## The Generated Code Listing operation's state (Generated-Code-Listing
+      ## §7), for the listing the Low Level Code pane shows — the session's,
+      ## so every host reaches it (`generated_code_presenter`).
+    visualReplay*: VisualReplayPanesVM
+      ## PLAT-59: the Visual Replay panes (Video Player, Pixel History, Shader
+      ## Debug) over their player — nil until a native host's producer
+      ## (`host/native_visual_replay_host`) finds graphics in the recording
+      ## and attaches them. Not built by `initializePanelViewModels`: the
+      ## panes' client is the player's, not the session's store.
     requestPanelVM*: RequestPanelVM
     traceLogVM*: TraceLogVM
     commandPaletteVM*: CommandPaletteVM
@@ -183,6 +211,19 @@ type
       ## Optional host bridge. The renderer installs this to wire
       ## the `ct/goto-ticks` switch into the existing replay-session
       ## pipeline (mirrors `EventLogVM.jumpToCounterpart`).
+    skipRunToEntryOnSwitch*: bool
+      ## True while `onSwitchProcess(..., runToEntry = false)` is executing
+      ## so a correlation-chip jump can re-route DAP without firing a
+      ## redundant `ct/run-to-entry` ahead of its `ct/goto-ticks`.
+
+    # -- Bidirectional timeline synced scrolling (Sequence Diagram <-> Event Log)
+    syncScrollTimeline*: Signal[bool]
+      ## This person's own setting (not the session's) for synchronized
+      ## chronological scrolling between Sequence Diagram and Event Log panes.
+    syncScrollGuard: bool
+      ## Re-entrancy guard preventing bidirectional scroll feedback loops.
+    syncScrollWired: bool
+      ## Idempotency latch for `wireTimelineScrollSync`.
 
 proc createProcessTreeVM*(): ProcessTreeVM =
   ## Construct an empty ProcessTreeVM owned by its own reactive root
@@ -222,6 +263,7 @@ proc createSessionVM*(backend: BackendService;
   # disposal is centralised in `SessionViewModel.dispose`.
   let tree = createProcessTreeVM()
   let activeRecording = createSignal("")
+  let syncScrollTimeline = createSignal(true)
   let session = SessionViewModel(
     store: store,
     backend: backend,
@@ -230,6 +272,7 @@ proc createSessionVM*(backend: BackendService;
     processTree: tree,
     activeProcessRecordingId: activeRecording,
     stateVMs: initTable[string, StateVM](),
+    syncScrollTimeline: syncScrollTimeline,
   )
   # `crossProcessSpans` reads through `session.originChainVM` at
   # compute time. Wiring the OriginChainVM later is a one-line
@@ -243,6 +286,93 @@ proc createSessionVM*(backend: BackendService;
         return newSeq[CrossProcessSpan]()
       chain.get.crossProcessSpans
   session
+
+proc setSyncScrollTimeline*(session: SessionViewModel; enabled: bool) =
+  ## Enable or disable bidirectional chronological scroll synchronization
+  ## between Sequence Diagram and Event Log.
+  if session.isNil or session.syncScrollTimeline.isNil:
+    return
+  session.syncScrollTimeline.val = enabled
+
+proc toggleSyncScrollTimeline*(session: SessionViewModel) =
+  if session.isNil or session.syncScrollTimeline.isNil:
+    return
+  session.syncScrollTimeline.val = not session.syncScrollTimeline.val
+
+proc onSwitchProcess*(session: SessionViewModel; recordingId: string;
+                      runToEntry: bool = true)
+
+proc syncCalltraceProcessPicker*(session: SessionViewModel) =
+  ## Project `session.processTree` and `session.activeProcessRecordingId` into
+  ## `session.calltraceVM` so the Call Trace panel header's Process Picker stays
+  ## in lockstep across all surfaces.
+  if session.isNil or session.calltraceVM.isNil or session.processTree.isNil:
+    return
+  var pickerEntries = newSeq[CalltraceProcessEntry]()
+  for e in session.processTree.entries.val:
+    pickerEntries.add(CalltraceProcessEntry(
+      recordingId: e.recordingId,
+      role: e.role,
+      displayName: e.displayName,
+      language: inferProcessLanguage(e.role, e.displayName),
+      threadCount: int(e.threadCount),
+    ))
+  session.calltraceVM.setProcessList(
+    pickerEntries,
+    activeId = session.activeProcessRecordingId.val,
+  )
+  if session.calltraceVM.onSwitchProcessProc.isNil:
+    let s = session
+    session.calltraceVM.onSwitchProcessProc = proc(recordingId: string) =
+      s.onSwitchProcess(recordingId)
+
+proc wireTimelineScrollSync*(session: SessionViewModel) =
+  ## Connect `session.sequenceDiagramVM` <-> `session.eventLogVM` for
+  ## loop-guarded bidirectional chronological scroll synchronization.
+  if session.isNil or session.syncScrollWired:
+    return
+  if session.sequenceDiagramVM.isNil or session.eventLogVM.isNil:
+    return
+  session.syncScrollWired = true
+  let s = session
+  let seqVm = session.sequenceDiagramVM
+  let evVm = session.eventLogVM
+
+  # Share the session's `syncScrollTimeline` signal across both panes so
+  # toggling in either toolbar updates both immediately.
+  seqVm.syncScrollEnabled = session.syncScrollTimeline
+  evVm.syncScrollEnabled = session.syncScrollTimeline
+  seqVm.syncScrollAvailable.val = true
+  evVm.syncScrollAvailable.val = true
+
+  seqVm.onToggleSyncScrollProc = proc() =
+    s.toggleSyncScrollTimeline()
+  evVm.onToggleSyncScrollProc = proc() =
+    s.toggleSyncScrollTimeline()
+
+  # Sequence Diagram scrolled -> align Event Log without loop feedback.
+  seqVm.onVisibleAnchorChangedProc = proc(anchor: SequenceVisibleAnchor) =
+    if s.syncScrollGuard or not s.syncScrollTimeline.val:
+      return
+    s.syncScrollGuard = true
+    try:
+      if anchor.tick >= 0:
+        discard evVm.scrollToChronologicalAnchor(uint64(anchor.tick))
+    finally:
+      s.syncScrollGuard = false
+
+  # Event Log scrolled -> align Sequence Diagram without loop feedback.
+  evVm.onVisibleAnchorChangedProc = proc(anchor: EventLogVisibleAnchor) =
+    if s.syncScrollGuard or not s.syncScrollTimeline.val:
+      return
+    s.syncScrollGuard = true
+    try:
+      seqVm.scrollToChronologicalPoint(
+        tick = int64(anchor.tick),
+        processId = anchor.processName,
+      )
+    finally:
+      s.syncScrollGuard = false
 
 proc initializePanelViewModels*(session: SessionViewModel) =
   ## Create the standard panel ViewModels for a SessionViewModel.
@@ -265,6 +395,14 @@ proc initializePanelViewModels*(session: SessionViewModel) =
     installCalltraceProjection(session.collabCore, session.calltraceVM)
   if session.eventLogVM.isNil:
     session.eventLogVM = createEventLogVM(session.store)
+  if session.httpChronologyVM.isNil:
+    session.httpChronologyVM = createHttpRequestsChronologyVM(session.store)
+  for table in chronologyTables():
+    if $table.preset notin session.typedChronologyVMs:
+      session.typedChronologyVMs[$table.preset] = createChronologyVM(
+        session.store, preset = table.preset, initialImportance = ifAll)
+  if session.sequenceDiagramVM.isNil:
+    session.sequenceDiagramVM = createSequenceDiagramVM(session.store)
   if session.flowVM.isNil:
     session.flowVM = createFlowVM(session.store)
   if session.editorVM.isNil:
@@ -272,11 +410,19 @@ proc initializePanelViewModels*(session: SessionViewModel) =
   if session.timelineVM.isNil:
     session.timelineVM = createTimelineVM(session.store)
   if session.debugControlsVM.isNil:
-    session.debugControlsVM = createDebugControlsVM(session.store,
-      if session.debugCommands.step.isNil:
-        defaultDebugCommands(session.store)
-      else:
-        session.debugCommands)
+    # WITH NO OWNER: the toolbar's ViewModel lives as long as the session,
+    # not as long as whatever owner is current here. Created under an owner
+    # it does not outlive (a pane's root), its memos would end with that
+    # owner and `topbarSurface` would stop following `toolbarMode`
+    # (`mountTopbar`). So whoever ends the session ends it explicitly:
+    # `dispose` below, and `MirrorSession.dispose`, whose root ends the
+    # other panel ViewModels.
+    runWithOwner(nil, proc() =
+      session.debugControlsVM = createDebugControlsVM(session.store,
+        if session.debugCommands.step.isNil:
+          defaultDebugCommands(session.store)
+        else:
+          session.debugCommands))
   if session.searchVM.isNil:
     session.searchVM = createSearchVM(session.store)
   if session.searchResultsVM.isNil:
@@ -299,22 +445,48 @@ proc initializePanelViewModels*(session: SessionViewModel) =
     session.noSourceVM = createNoSourceVM(session.store)
   if session.stepListVM.isNil:
     session.stepListVM = createStepListVM(session.store)
-  if session.calltraceEditorVM.isNil:
-    session.calltraceEditorVM = createCalltraceEditorVM(session.store)
   if session.replVM.isNil:
     session.replVM = createReplVM(session.store)
   if session.lowLevelCodeVM.isNil:
     session.lowLevelCodeVM = createLowLevelCodeVM(session.store)
+  if session.macroExpansionVM.isNil:
+    session.macroExpansionVM = createMacroExpansionVM(session.store)
+  if session.generatedCodeVM.isNil:
+    session.generatedCodeVM = createGeneratedCodeVM()
   if session.requestPanelVM.isNil:
     session.requestPanelVM = createRequestPanelVM(session.store)
   if session.traceLogVM.isNil:
     session.traceLogVM = createTraceLogVM(session.store)
   if session.commandPaletteVM.isNil:
     session.commandPaletteVM = createCommandPaletteVM(session.store)
+  if session.extensionsPageVM.isNil:
+    session.extensionsPageVM = createExtensionsPageVM(session.editorVM)
+  session.syncCalltraceProcessPicker()
+  session.wireTimelineScrollSync()
 
 # ---------------------------------------------------------------------------
 # M29 §5.3 — multi-process session management
 # ---------------------------------------------------------------------------
+
+proc wireOriginBridgesOf(session: SessionViewModel; vm: StateVM) =
+  ## Give `vm`, one of the session's per-recording StateVMs, the session's
+  ## value-origin bridges (`origin_chain_bridges.wireOriginChainBridges`),
+  ## when the session has an OriginChainVM and `vm` has none yet.
+  ##
+  ## After a process switch (`onSwitchProcess`) `session.stateVM` is the
+  ## switched-to recording's VM, and the hosts reach the origin through it:
+  ## the WebAssembly core's "Show in side panel" arrives at the page as
+  ## `session.stateVM.onShowOriginProc` (`ui/panel_host`). A per-recording VM
+  ## built without the bridges left that proc nil, so after switching to a
+  ## second recording the side panel never opened. One OriginChainVM serves
+  ## them all: it asks through the session's store, which routes each
+  ## request to the active recording.
+  if session.originChainVM.isNil or vm.isNil or
+      not vm.onShowOriginProc.isNil:
+    return
+  let s = session
+  wireOriginChainBridges(vm, session.originChainVM,
+    proc(): ScratchpadVM = s.scratchpadVM)
 
 proc ensureStateVM*(session: SessionViewModel;
                     recordingId: string): StateVM =
@@ -358,6 +530,7 @@ proc ensureStateVM*(session: SessionViewModel;
   let vm = createStateVM(session.store, nil, session.runtimeRole,
                          watchOwner = owner, recordingId = recordingId)
   session.stateVMs[recordingId] = vm
+  session.wireOriginBridgesOf(vm)
   vm
 
 proc setProcessTree*(session: SessionViewModel;
@@ -400,6 +573,7 @@ proc setProcessTree*(session: SessionViewModel;
     session.activeProcessRecordingId.val = first
     if session.stateVMs.hasKey(first):
       session.stateVM = session.stateVMs[first]
+  session.syncCalltraceProcessPicker()
 
 proc applyListProcessesResponse*(session: SessionViewModel;
                                  body: JsonNode) =
@@ -456,7 +630,8 @@ proc routingThreadId*(entry: ProcessTreeEntry): int =
     return 0
   entry.threadIds[0]
 
-proc onSwitchProcess*(session: SessionViewModel; recordingId: string) =
+proc onSwitchProcess*(session: SessionViewModel; recordingId: string;
+                      runToEntry: bool = true) =
   ## Switch the active recording to `recordingId`. No-op when the
   ## recording is already active so a redundant click does not fire
   ## the host bridge twice.
@@ -467,8 +642,8 @@ proc onSwitchProcess*(session: SessionViewModel; recordingId: string) =
   ##   2. the `stateVM` alias rotates so legacy call sites that
   ##      read `session.stateVM.*` see the right per-step state,
   ##   3. the optional `onSwitchProcessProc` host bridge fires so
-  ##      the renderer can dispatch `ct/goto-ticks` to actually move
-  ##      the backend cursor into the new recording.
+  ##      the renderer can re-route DAP requests (and optionally
+  ##      dispatch `ct/run-to-entry` when `runToEntry` is true).
   if recordingId.len == 0:
     return
   if session.activeProcessRecordingId.val == recordingId:
@@ -476,8 +651,15 @@ proc onSwitchProcess*(session: SessionViewModel; recordingId: string) =
   let vm = session.ensureStateVM(recordingId)
   session.activeProcessRecordingId.val = recordingId
   session.stateVM = vm
-  if not session.onSwitchProcessProc.isNil:
-    session.onSwitchProcessProc(recordingId)
+  if not session.calltraceVM.isNil:
+    session.calltraceVM.setActiveProcess(recordingId)
+  let prevSkip = session.skipRunToEntryOnSwitch
+  session.skipRunToEntryOnSwitch = not runToEntry
+  try:
+    if not session.onSwitchProcessProc.isNil:
+      session.onSwitchProcessProc(recordingId)
+  finally:
+    session.skipRunToEntryOnSwitch = prevSkip
 
 proc activeStateVM*(session: SessionViewModel): StateVM =
   ## Convenience read accessor for the StateVM bound to the
@@ -498,6 +680,8 @@ proc attachOriginChainVM*(session: SessionViewModel;
   ## existed would have observed no signals and would not recompute
   ## when `activeChain` later changed).
   session.originChainVM = originVM
+  for vm in session.stateVMs.values:
+    session.wireOriginBridgesOf(vm)
   session.crossProcessSpans =
     createMemo[seq[CrossProcessSpan]] proc(): seq[CrossProcessSpan] =
       let chain = originVM.activeChain.val
@@ -548,6 +732,12 @@ proc dispose*(session: SessionViewModel; disconnectBackend: bool = true) =
     session.calltraceVM.dispose()
   if not session.eventLogVM.isNil:
     session.eventLogVM.dispose()
+  if not session.httpChronologyVM.isNil:
+    session.httpChronologyVM.dispose()
+  for typedVM in session.typedChronologyVMs.values:
+    typedVM.dispose()
+  if not session.sequenceDiagramVM.isNil:
+    session.sequenceDiagramVM.dispose()
   if not session.flowVM.isNil:
     session.flowVM.dispose()
   if not session.editorVM.isNil:
@@ -578,18 +768,22 @@ proc dispose*(session: SessionViewModel; disconnectBackend: bool = true) =
     session.noSourceVM.dispose()
   if not session.stepListVM.isNil:
     session.stepListVM.dispose()
-  if not session.calltraceEditorVM.isNil:
-    session.calltraceEditorVM.dispose()
   if not session.replVM.isNil:
     session.replVM.dispose()
   if not session.lowLevelCodeVM.isNil:
     session.lowLevelCodeVM.dispose()
+  if not session.macroExpansionVM.isNil:
+    session.macroExpansionVM.dispose()
+  if not session.generatedCodeVM.isNil:
+    session.generatedCodeVM.dispose()
   if not session.requestPanelVM.isNil:
     session.requestPanelVM.dispose()
   if not session.traceLogVM.isNil:
     session.traceLogVM.dispose()
   if not session.commandPaletteVM.isNil:
     session.commandPaletteVM.dispose()
+  if not session.extensionsPageVM.isNil:
+    session.extensionsPageVM.dispose()
   if not session.processTree.isNil:
     session.processTree.dispose()
   if not session.store.isNil:

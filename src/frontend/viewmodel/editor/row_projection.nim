@@ -53,6 +53,8 @@
 import std/strutils
 
 import ./decoration
+from ./selection import ColumnPolicy
+from ./wrap import expandTabs
 
 import ../../../common/view_vocabulary/editor_rows
 
@@ -62,6 +64,12 @@ type
   RowProjection* = object
     ## Everything a row needs that is not a decoration.
     doc*: string
+    policy*: ColumnPolicy
+      ## The columns the rows are DRAWN in: each row's `text` is its line with
+      ## the tabs expanded at `policy` (`wrap.expandTabs`), so a front end
+      ## that counts the text's cells counts the editing core's columns — the
+      ## caret's, the selection cells', the wrap rows'. The zero value
+      ## (`tabSize` 0) leaves the text as the document holds it.
     decorations*: DecorationSet
     viewportTop*: int
       ## 1-based, the same base `EditorRow.line` is in and the same base
@@ -114,6 +122,7 @@ const
   MarkClassBreakpoint* = "ct-mark-breakpoint"
   MarkClassBreakpointDisabled* = "ct-mark-breakpoint-disabled"
   MarkClassTracepoint* = "ct-mark-tracepoint"
+  MarkClassBreakpointTracepoint* = "ct-mark-breakpoint-tracepoint"
 
   PointerClassNone* = "ct-pointer-none"
   PointerClassInspection* = "ct-pointer-inspection"
@@ -134,12 +143,14 @@ func classOfMark*(m: EditorMark): string =
   of emBreakpoint: MarkClassBreakpoint
   of emBreakpointDisabled: MarkClassBreakpointDisabled
   of emTracepoint: MarkClassTracepoint
+  of emBreakpointTracepoint: MarkClassBreakpointTracepoint
 
 func markOfClass*(cls: string): EditorMark =
   if cls == MarkClassNone: emNone
   elif cls == MarkClassBreakpoint: emBreakpoint
   elif cls == MarkClassBreakpointDisabled: emBreakpointDisabled
   elif cls == MarkClassTracepoint: emTracepoint
+  elif cls == MarkClassBreakpointTracepoint: emBreakpointTracepoint
   else:
     raise newException(RowProjectionError,
       "markOfClass: '" & cls & "' is not a declared mark class. Refused " &
@@ -175,15 +186,27 @@ func flowOfClass*(cls: string): EditorFlowState =
     raise newException(RowProjectionError,
       "flowOfClass: '" & cls & "' is not a declared flow class.")
 
+# THE PREDICATES ARE DERIVED FROM THE ENUMS THROUGH THE ENCODERS, not kept as
+# lists beside them. A hand-kept list missed `emBreakpointTracepoint` when it
+# was added, and `editorRowsOf` then raised on every line carrying both kinds
+# of point. The `case` in each `classOf*` is exhaustive, so a new enum value
+# cannot compile without a class, and through these loops it is accepted here
+# too.
+
 func isMarkClass*(cls: string): bool =
-  cls in [MarkClassNone, MarkClassBreakpoint, MarkClassBreakpointDisabled,
-          MarkClassTracepoint]
+  for m in EditorMark:
+    if cls == classOfMark(m): return true
+  false
 
 func isPointerClass*(cls: string): bool =
-  cls in [PointerClassNone, PointerClassInspection, PointerClassExecution]
+  for p in EditorPointer:
+    if cls == classOfPointer(p): return true
+  false
 
 func isFlowClass*(cls: string): bool =
-  cls in [FlowClassUnknown, FlowClassTaken, FlowClassNotTaken]
+  for f in EditorFlowState:
+    if cls == classOfFlow(f): return true
+  false
 
 func inlineTextOf*(v: EditorValue): string =
   ## An `EditorValue` as the text an inline widget shows.
@@ -221,8 +244,9 @@ func valueWidth*(v: EditorValue): int =
 func decorationsForRow*(mark: EditorMark; pointer: EditorPointer;
                         flow: EditorFlowState;
                         values: openArray[EditorValue];
-                        lineStart, lineLen, baseId: int): seq[Decoration] =
-  ## **THE OTHER DIRECTION**: the decorations a row's four vocabulary values
+                        lineStart, lineLen, baseId: int;
+                        conditionSpans: openArray[ConditionHighlightSpan] = []): seq[Decoration] =
+  ## **THE OTHER DIRECTION**: the decorations a row's vocabulary values
   ## are. Exported because a producer builds them and because the round trip
   ## `decorationsForRow -> editorRowsOf` is what `LAW-D*`'s projection cases
   ## assert — a codec tested in one direction is a codec half tested.
@@ -240,6 +264,14 @@ func decorationsForRow*(mark: EditorMark; pointer: EditorPointer;
     result.add decoration(id, lineStart, lineStart,
                           linePayload(classOfFlow(flow)))
     inc id
+  for span in conditionSpans:
+    if span.startCol >= 1 and span.endCol > span.startCol:
+      let sOff = lineStart + min(lineLen, span.startCol - 1)
+      let eOff = lineStart + min(lineLen, span.endCol - 1)
+      if eOff > sOff:
+        result.add decoration(id, sOff, eOff,
+                              markPayload(conditionHighlightClass(span.kind)))
+        inc id
   for v in values:
     let text = inlineTextOf(v)
     result.add decoration(id, lineStart + lineLen, lineStart + lineLen,
@@ -308,7 +340,7 @@ proc editorRowsOf*(p: RowProjection): seq[EditorRow] =
                 (line >= p.heldFrom and line <= p.heldTo)) and
                line notin p.requested
     var row = EditorRow(line: line, held: held,
-                        text: if held: ls[idx] else: "",
+                        text: if held: expandTabs(ls[idx], p.policy) else: "",
                         pointer: eptNone, mark: emNone, flow: efsUnknown,
                         values: @[])
     let lo = starts[idx]
@@ -328,8 +360,26 @@ proc editorRowsOf*(p: RowProjection): seq[EditorRow] =
             "declared vocabulary. A row has four fields and this is none of " &
             "them; ignoring it would be a decoration nothing draws and " &
             "nothing reports.")
-      of dkMark, dkBlockWidget: discard
+      of dkMark:
+        let cls = d.payload.markClass
+        if isConditionHighlightClass(cls):
+          let sOff = max(lo, d.value.fromAnchor.pos)
+          let eOff = min(hi, d.value.toAnchor.pos)
+          if eOff > sOff:
+            row.conditionSpans.add ConditionHighlightSpan(
+              startCol: (sOff - lo) + 1,
+              endCol: (eOff - lo) + 1,
+              kind: conditionKindOfClass(cls),
+            )
+      of dkBlockWidget: discard
       of dkInlineWidget: discard
+    for k in 1 ..< row.conditionSpans.len:
+      let cur = row.conditionSpans[k]
+      var j = k - 1
+      while j >= 0 and row.conditionSpans[j].startCol > cur.startCol:
+        row.conditionSpans[j + 1] = row.conditionSpans[j]
+        dec j
+      row.conditionSpans[j + 1] = cur
     # THE INLINE VALUES COME SECOND AND THROUGH `sortedAtPosition`, so the
     # order is the declared one rather than the payload sequence's.
     var seenPositions: seq[int] = @[]

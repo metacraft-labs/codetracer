@@ -1,523 +1,318 @@
 ## viewmodels/agent_activity_text.nim
 ##
-## **Every word and every decision the Agent Activity panel shows, in one
-## place every front-end reads.**
-##
-## The desktop's panel (`views/isonim_agent_activity_view.nim`) used to make
-## these decisions inside its render procs: how a turn's header reads ("Thought
-## for 3s", "Thinking 2s", "Failed"), which of a finished turn's paragraphs is
-## promoted out of its collapsed block, how markdown-ish agent text splits into
-## code, bold and table spans, what a tool call's dot means, how many lines a
-## changed file gained and lost, what a test-run card calls itself and which of
-## three states it is in, which of five states an evidence card is in. A
-## terminal or GPUI view that wanted the same panel would have had to copy those
-## rules, and two copies drift. So they live here, pure and DOM-free, compiled
-## for both Nim backends, and the desktop view, the terminal pane and the GPUI
-## leaf all call them (`agent_activity_feed.nim` composes them into rows).
-##
-## Nothing here reads a signal: each proc is a function of the values it is
-## given, so the whole vocabulary is assertable without a ViewModel.
+## The Agent Activity panel's words and decisions live in
+## `nim_agents/activity_text` (CTF-M1: the signal-free logic of the agent
+## viewmodels moved into nim-agents), re-exported here under the old import
+## path. What stays is the `ct test` run card's vocabulary, because it reads
+## `TestRunSummary`, which is built from CodeTracer's own `ct test` event
+## contract (`ct_test/contracts`).
 
-import std/[strutils, tables]
+import std/[json, strutils]
+import nim_agents/activity_text
+import test_run_summary_vm
 
-import ../store/types
-import evidence_call_vm, test_run_summary_vm
-import agent_prompt_context
-
-export agent_prompt_context
-
-when defined(js):
-  proc dateNowMs(): float {.importjs: "Date.now()".}
-  proc wallClockTimeJs(ms: float): cstring
-    {.importjs: "new Date(#).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})".}
-  proc codePointToCStr(cp: int): cstring {.importjs: "String.fromCodePoint(#)".}
-  proc codePointToStr(cp: int): string = $codePointToCStr(cp)
-else:
-  import std/[times, unicode]
-  proc dateNowMs(): float = epochTime() * 1000.0
-  proc codePointToStr(cp: int): string = $Rune(cp)
+export activity_text
 
 const
-  AgentActivityPlaceholderText* = "Ask anything…"
-  AgentActivityFollowUpPlaceholderText* =
-    "Ask for a change, or type a follow-up…"
-  AgentActivityTurnNoReasonText* =
-    "The agent ended the turn with an error but gave no reason."
-  AgentIdleHeading* = "Start an agent task"
-  AgentIdleSubtitle* = "Describe a change, a bug to fix, or a feature to " &
-    "add. The agent works in a sandbox and shows its progress here."
-  AgentIdleChips* = ["Fix a bug in my code", "Explain this codebase",
-                     "Write tests for function"]
-  AgentWorkingText* = "Agent is working"
-  AgentCanceledText* = "(canceled)"
-  AgentRecordingFailedText* = "Recording failed before a trace was " &
-    "produced; there is no recording to open."
-  AgentOpenRecordingLabel* = "Open recording"
-  AgentOpenRecordingNewTabLabel* = "Open in new tab"
-  AgentOpenReviewLabel* = "Open review"
-  AgentUnifiedDiffLabel* = "Unified diff"
-  AgentPasswordPlaceholder* = "Password to continue"
-  AgentPasswordContinueLabel* = "Continue"
-  AgentPermissionHeading* = "Action needed"
-  AgentPermissionDefaultText* = "The agent wants to perform an action"
-  AgentPermissionSubtitle* =
-    "Runs in the sandbox · network off · can't touch your machine."
-  AgentPermissionChoices* = [("allow_once", "Allow once"),
-                             ("allow_always", "Allow always"),
-                             ("deny", "Deny")]
-    ## The three answers, in the desktop's order: the value the host is
-    ## handed, and the button's label.
-  AgentFailedLabel* = "Failed"
-  AgentFailedIcon* = "✕"
+  AgentAcceptChangesLabel* = "Accept Changes"
+  AgentDiscardChangesLabel* = "Discard"
+  AgentDiffAcceptedLabel* = "Changes accepted"
+  AgentDiffDiscardedLabel* = "Changes discarded"
+  AgentShowEvidenceLabel* = "Show in editor"
 
-# ---------------------------------------------------------------------------
-# Time
-# ---------------------------------------------------------------------------
+type
+  AgentToolPillParts* = object
+    name*: string
+    argsSummary*: string
+    isDebuggerTool*: bool
 
-proc wallClockTime*(createdAtMs: float): string =
-  ## A turn's clock time ("14:05"), or "" when the row carries no creation
-  ## time. A row replayed from a review has none (`review_session
-  ## .sessionMessages` sets no `createdAt`), and printing the epoch's clock
-  ## time for it would state a time nothing happened at.
-  if createdAtMs <= 0.0:
-    return ""
-  when defined(js):
-    $wallClockTimeJs(createdAtMs)
+proc isDebuggerSyncToolName*(toolName: string): bool {.noSideEffect.} =
+  let lower = toolName.toLowerAscii()
+  lower.contains("jump_to_value_origin") or
+    lower.contains("add_tracepoint") or
+    lower.contains("step_to_tracepoint_row") or
+    lower.contains("step_to_event") or
+    lower.contains("re_record_trace") or
+    lower.contains("show_evidence") or
+    lower.contains("present_finding")
+
+proc cleanToolDisplayName*(raw: string): string {.noSideEffect.} =
+  ## Turn verbose MCP/ACP tool names (`Tool: codetracer-ui/codetracer_jump_to_value_origin`
+  ## or temp-workspace shell commands) into concise, human-readable pill labels.
+  var s = raw.strip()
+  let lower = s.toLowerAscii()
+  if lower.contains("codetracer_get_state"): return "Get State"
+  if lower.contains("codetracer_jump_to_value_origin"): return "Value Origin"
+  if lower.contains("codetracer_add_tracepoint"): return "Tracepoint"
+  if lower.contains("codetracer_step_to_tracepoint_row"): return "Step to Tracepoint"
+  if lower.contains("codetracer_show_evidence"): return "Show Evidence"
+  if lower.contains("codetracer_re_record_trace"): return "Record Trace"
+  # Strip ephemeral scenario workspace prefixes if present.
+  let projIdx = s.find("/project/")
+  if s.contains("/tmp/ct-scenario-") and projIdx >= 0:
+    let prefixEnd = s.find("/tmp/ct-scenario-")
+    s = s[0 ..< prefixEnd] & s[projIdx + 9 .. ^1]
+  elif s.contains("/tmp/ct-scenario-"):
+    let prefixEnd = s.find("/tmp/ct-scenario-")
+    let projOnly = s.find("/project", prefixEnd)
+    if projOnly >= 0:
+      s = s[0 ..< prefixEnd] & "." & s[projOnly + 8 .. ^1]
+  s
+
+proc parseToolCallPill*(toolName: string): AgentToolPillParts {.noSideEffect.} =
+  ## Split a tool call label (e.g. `🔍 jump_to_value_origin("can_settle_insolvent")`)
+  ## into its readable tool name, concise arguments summary, and whether it is
+  ## one of CodeTracer's synchronized debugger tools.
+  let trimmed = toolName.strip()
+  result.isDebuggerTool = isDebuggerSyncToolName(trimmed)
+  let openIdx = trimmed.find('(')
+  let closeIdx = trimmed.rfind(')')
+  if openIdx > 0 and closeIdx > openIdx:
+    result.name = cleanToolDisplayName(trimmed[0 ..< openIdx].strip())
+    result.argsSummary = trimmed[openIdx + 1 ..< closeIdx].strip()
   else:
-    ""
+    result.name = cleanToolDisplayName(trimmed)
+    result.argsSummary = ""
 
-proc thoughtDuration*(durationSec: float): string =
-  if durationSec <= 0.0:
-    "Thinking"
-  elif durationSec < 60.0:
-    "Thought for " & $int(durationSec) & "s"
-  else:
-    let m = int(durationSec / 60.0)
-    let s = int(durationSec) mod 60
-    if s == 0:
-      "Thought for " & $m & "m"
+proc toolStatusLabel*(status: string): string {.noSideEffect.} =
+  case toolState(status)
+  of atsRunning: "Running"
+  of atsDone: "Completed"
+  of atsFailed: "Failed"
+
+const Bn254PrimeStr = "21888242871839275222246405745257275088548364400416034343698204186575808495617"
+
+proc decimalSubSmall(a, b: string): int =
+  ## Exact non-negative difference `a - b` for equal-length decimal strings,
+  ## returning -1 if `a < b` or `a - b > 1_000_000`.
+  if a.len != b.len: return -1
+  var borrow = 0
+  var place = 1
+  var diff = 0
+  for idx in countdown(a.len - 1, 0):
+    let da = ord(a[idx]) - ord('0')
+    let db = ord(b[idx]) - ord('0')
+    var d = da - db - borrow
+    if d < 0:
+      d += 10
+      borrow = 1
     else:
-      "Thought for " & $m & "m " & $s & "s"
+      borrow = 0
+    if place <= 1_000_000:
+      diff += d * place
+      place *= 10
+    elif d != 0:
+      return -1
+  if borrow != 0 or diff > 1_000_000: return -1
+  diff
 
-proc thinkingLabel*(createdAt, thinkingEndedAt: float): string =
-  ## Label for the "Thinking" header once the agent starts producing output.
-  ## Shows how many seconds the pure thinking phase lasted.
-  let sec = int((thinkingEndedAt - createdAt) / 1000.0)
-  "Thinking " & $sec & "s"
-
-proc relativeTimeAt*(createdAtMs, nowMs: float): string =
-  ## A user message's age, against `nowMs`, or "" when it has no creation
-  ## time (see `wallClockTime`).
-  if createdAtMs <= 0.0:
-    return ""
-  let diffSec = (nowMs - createdAtMs) / 1000.0
-  if diffSec < 60.0:
-    "just now"
-  elif diffSec < 3600.0:
-    $int(diffSec / 60.0) & "m ago"
-  else:
-    $int(diffSec / 3600.0) & "h ago"
-
-proc feedNowMs*(): float =
-  ## The wall clock, in milliseconds since the epoch, as message
-  ## `createdAt` values are.
-  dateNowMs()
-
-proc relativeTime*(createdAtMs: float): string =
-  relativeTimeAt(createdAtMs, dateNowMs())
-
-# ---------------------------------------------------------------------------
-# A turn's segments, and what its header says
-# ---------------------------------------------------------------------------
-
-type
-  ViewSegGroup* = object
-    ## A rendered group of consecutive segments: either a block of text or a
-    ## batch of consecutive tool calls shown with an expandable history.
-    isTools*: bool
-    content*: string
-    tools*: seq[AgentActivitySegment]
-
-  AgentToolState* = enum
-    atsRunning = "running"
-    atsDone = "done"
-    atsFailed = "failed"
-
-proc computeSegGroups*(segments: seq[AgentActivitySegment]): seq[ViewSegGroup] =
-  ## Merge consecutive tool-call segments into groups so they can be rendered
-  ## with an expandable history.  Text segments are kept separate.
-  for seg in segments:
-    if not seg.isToolCall:
-      result.add(ViewSegGroup(isTools: false, content: seg.content))
-    else:
-      if result.len > 0 and result[^1].isTools:
-        result[^1].tools.add(seg)
-      else:
-        result.add(ViewSegGroup(isTools: true, tools: @[seg]))
-
-proc toolState*(status: string): AgentToolState =
-  ## A tool call's dot: done, failed, or — for every other word the backend
-  ## sends, and for none — still running.
-  if status == "completed": atsDone
-  elif status == "failed": atsFailed
-  else: atsRunning
-
-proc toolsUsedText*(count: int): string =
-  $count & " tools used"
-
-proc stillThinking*(message: AgentActivityMessageEntry): bool =
-  message.thinkingEndedAt == 0.0 and message.isLoading
-
-proc thoughtHeaderLabel*(message: AgentActivityMessageEntry): string =
-  ## What an agent turn's header says.
-  ##
-  ## #862: a failed turn says so, rather than "Thought for Ns", which reads
-  ## as a turn that finished.  A finished turn with no timing to report
-  ## (every row of a session loaded into a review) says nothing: "Thinking"
-  ## there would be the in-progress placeholder on a turn that is over.
-  if message.failed:
-    AgentFailedLabel
-  elif message.duration > 0.0:
-    thoughtDuration(message.duration)
-  elif message.thinkingEndedAt > 0.0:
-    thinkingLabel(message.createdAt, message.thinkingEndedAt)
-  elif message.isLoading:
-    "Thinking"
-  else:
-    ""
-
-proc canceledSuffix*(label: string): string =
-  ## Separated from the label only when there is a label to separate from.
-  if label.len > 0: " " & AgentCanceledText else: AgentCanceledText
-
-proc turnFailureText*(message: AgentActivityMessageEntry): string =
-  if message.errorMessage.len > 0: message.errorMessage
-  else: AgentActivityTurnNoReasonText
-
-type
-  TurnFinal* = object
-    ## A finished turn's last text, promoted out of its collapsed block.
-    text*: string
-    groupIndex*: int
-      ## The segment group it came from (skipped inside the block), -1 none.
-
-proc finalTurnText*(message: AgentActivityMessageEntry;
-                    groups: seq[ViewSegGroup]): TurnFinal =
-  ## The text a finished turn shows outside its collapsed block.
-  ##
-  ## When the ACP completion summary contains `Last agent message:
-  ## Some("...")` the inner content (with `\n` unescaped) is the recap;
-  ## otherwise the last paragraph of the final text segment.
-  result = TurnFinal(groupIndex: -1)
-  if message.isLoading:
-    return
-  for grpIdx in 0 ..< groups.len:
-    let grp = groups[grpIdx]
-    if not grp.isTools and grp.content.len > 0:
-      result.text = grp.content
-      result.groupIndex = grpIdx
-  if result.text.len == 0:
-    return
-  const lastMsgMarker = "Last agent message: Some(\""
-  let markerIdx = result.text.find(lastMsgMarker)
-  if markerIdx >= 0:
-    let start = markerIdx + lastMsgMarker.len
-    let closingIdx = result.text.rfind("\")")
-    if closingIdx > start:
-      result.text = result.text[start ..< closingIdx].replace("\\n", "\n")
-  else:
-    let paragraphs = result.text.split("\n\n")
-    var lastParagraph = ""
-    for i in countdown(paragraphs.len - 1, 0):
-      let p = paragraphs[i].strip()
-      if p.len > 0:
-        lastParagraph = p
-        break
-    if lastParagraph.len > 0:
-      result.text = lastParagraph
-
-proc showsFlatContent*(message: AgentActivityMessageEntry;
-                       groups: seq[ViewSegGroup]): bool =
-  ## A message with no segments: its flat `content` IS the message.
-  groups.len == 0 and message.content.len > 0
-
-proc startsCollapsed*(message: AgentActivityMessageEntry;
-                      groups: seq[ViewSegGroup]): bool =
-  ## Completed turns start collapsed so the conversation stays readable; a
-  ## turn still in flight is open, and so is a message whose flat content is
-  ## all there is (collapsing it would hide all of it behind the header —
-  ## a replayed review session read as a column of bare headers).
-  not message.isLoading and not showsFlatContent(message, groups)
-
-proc showsWorking*(message: AgentActivityMessageEntry): bool =
-  ## "Agent is working": the agent still produces output after the thinking
-  ## phase ended.
-  message.isLoading and not message.stillThinking and not message.canceled
-
-# ---------------------------------------------------------------------------
-# Agent text: the markdown subset the panel renders
-# ---------------------------------------------------------------------------
-
-type
-  MsgSegKind* = enum
-    mskText, mskCode, mskCodeBlock,
-    mskBold, mskItalic, mskBoldItalic, mskStrike,
-    mskTable, mskImage
-
-  MsgSegment* = object
-    kind*: MsgSegKind
-    content*: string
-    lang*: string          ## code block language; image alt text
-    rows*: seq[seq[string]]
-
-proc isSeparatorLine(line: string): bool =
-  if line.len == 0 or line[0] != '|': return false
-  var hasDash = false
-  for ch in line:
-    if ch notin {'-', ':', ' ', '|'}: return false
-    if ch == '-': hasDash = true
-  hasDash
-
-proc parsePipeRow(line: string): seq[string] =
-  let parts = line.split('|')
-  for p in parts:
-    let cell = p.strip()
-    if cell.len > 0:
-      result.add(cell)
-
-proc parseInlineCode*(s: string): seq[MsgSegment] =
+proc annotateWrappedBn254Fields*(s: string): string =
+  ## Shorten huge near-modulus BN254 field elements in tool outputs while
+  ## mathematically annotating the signed offset (e.g. `21888242...95367 (-250 mod p)`).
+  result = ""
   var i = 0
-  var cur = ""
-
-  template flushText() =
-    if cur.len > 0:
-      result.add(MsgSegment(kind: mskText, content: cur))
-      cur = ""
-
   while i < s.len:
-    # Escape sequences: \* \_ \` \\ \~ and literal \n / \t from ACP streams
-    if s[i] == '\\' and i + 1 < s.len:
-      case s[i+1]
-      of '*', '_', '`', '\\', '~':
-        cur.add(s[i+1])
-        inc i, 2
-        continue
-      of 'n':
-        # Literal \n from ACP stream → real newline (renders via pre-wrap)
-        cur.add('\n')
-        inc i, 2
-        continue
-      of 't':
-        cur.add('\t')
-        inc i, 2
-        continue
-      of 'u':
-        # \uXXXX Unicode escape from un-decoded ACP JSON content
-        if i + 5 < s.len:
-          let h = s[i+2 ..< i+6]
-          var allHex = true
-          for c in h:
-            if c notin {'0'..'9', 'a'..'f', 'A'..'F'}:
-              allHex = false
-              break
-          if allHex:
-            cur.add(codePointToStr(parseHexInt(h)))
-            inc i, 6
-            continue
-      else: discard
-
-    # Markdown image: ![alt](src) — only for data: URIs to avoid false positives
-    if s[i] == '!' and i + 1 < s.len and s[i+1] == '[':
-      let altStart = i + 2
-      let altEnd = s.find(']', altStart)
-      if altEnd >= altStart and altEnd + 1 < s.len and s[altEnd + 1] == '(':
-        let srcStart = altEnd + 2
-        let srcEnd = s.find(')', srcStart)
-        if srcEnd > srcStart:
-          let src = s[srcStart ..< srcEnd]
-          if src.startsWith("data:image/") or src.startsWith("data:"):
-            flushText()
-            result.add(MsgSegment(kind: mskImage, content: src, lang: s[altStart ..< altEnd]))
-            i = srcEnd + 1
-            continue
-      cur.add(s[i])
-      inc i
-
-    # Triple backtick code block
-    elif i + 2 < s.len and s[i] == '`' and s[i+1] == '`' and s[i+2] == '`':
-      flushText()
-      inc i, 3
-      var lang = ""
-      while i < s.len and s[i] != '\n':
-        lang.add(s[i])
-        inc i
-      if i < s.len: inc i
-      var code = ""
-      while i < s.len:
-        if i + 2 < s.len and s[i] == '`' and s[i+1] == '`' and s[i+2] == '`':
-          inc i, 3
-          break
-        code.add(s[i])
-        inc i
-      if code.len > 0 and code[^1] == '\n':
-        code.setLen(code.len - 1)
-      result.add(MsgSegment(kind: mskCodeBlock, content: code, lang: lang))
-
-    # Double-backtick code span: `` content `` (can contain backtick characters)
-    elif i + 1 < s.len and s[i] == '`' and s[i+1] == '`' and
-         (i + 2 >= s.len or s[i+2] != '`'):
-      let j = s.find("``", i + 2)
-      if j >= 0:
-        flushText()
-        var code = s[i+2 ..< j]
-        # CommonMark: strip one leading/trailing space if both present
-        if code.len >= 2 and code[0] == ' ' and code[^1] == ' ':
-          code = code[1 ..< code.len - 1]
-        result.add(MsgSegment(kind: mskCode, content: code))
-        i = j + 2
-      else:
-        cur.add(s[i])
-        inc i
-
-    # Bold+italic ***
-    elif i + 2 < s.len and s[i] == '*' and s[i+1] == '*' and s[i+2] == '*':
-      let j = s.find("***", i + 3)
-      if j >= 0:
-        flushText()
-        result.add(MsgSegment(kind: mskBoldItalic, content: s[i+3 ..< j]))
-        i = j + 3
-      else:
-        cur.add(s[i])
-        inc i
-
-    # Bold **
-    elif i + 1 < s.len and s[i] == '*' and s[i+1] == '*':
-      let j = s.find("**", i + 2)
-      if j >= 0:
-        flushText()
-        result.add(MsgSegment(kind: mskBold, content: s[i+2 ..< j]))
-        i = j + 2
-      else:
-        cur.add(s[i])
-        inc i
-
-    # Italic *
-    elif s[i] == '*':
-      let j = s.find('*', i + 1)
-      if j > i:
-        flushText()
-        result.add(MsgSegment(kind: mskItalic, content: s[i+1 ..< j]))
-        i = j + 1
-      else:
-        cur.add(s[i])
-        inc i
-
-    # Strikethrough ~~
-    elif i + 1 < s.len and s[i] == '~' and s[i+1] == '~':
-      let j = s.find("~~", i + 2)
-      if j >= 0:
-        flushText()
-        result.add(MsgSegment(kind: mskStrike, content: s[i+2 ..< j]))
-        i = j + 2
-      else:
-        cur.add(s[i])
-        inc i
-
-    # Italic _ (only at word boundaries to avoid matching my_var_name)
-    elif s[i] == '_':
-      let prevOk = i == 0 or s[i-1] notin {'a'..'z', 'A'..'Z', '0'..'9', '_'}
-      let nextOk = i + 1 < s.len and s[i+1] notin {' ', '\n', '_'}
-      if prevOk and nextOk:
-        let j = s.find('_', i + 1)
-        let closeOk = j > i and (j + 1 >= s.len or
-          s[j+1] notin {'a'..'z', 'A'..'Z', '0'..'9', '_'})
-        if closeOk:
-          flushText()
-          result.add(MsgSegment(kind: mskItalic, content: s[i+1 ..< j]))
-          i = j + 1
-        else:
-          cur.add(s[i])
-          inc i
-      else:
-        cur.add(s[i])
-        inc i
-
-    # Inline code `
-    elif s[i] == '`':
-      inc i
-      var code = ""
-      while i < s.len and s[i] != '`':
-        code.add(s[i])
-        inc i
-      if i < s.len: inc i
-      if code.len == 0:
-        cur.add("``")
-      else:
-        flushText()
-        result.add(MsgSegment(kind: mskCode, content: code))
-
-    # GFM pipe table (must start at beginning of line)
-    elif s[i] == '|' and (i == 0 or s[i-1] == '\n'):
-      var lineEnd = i
-      while lineEnd < s.len and s[lineEnd] != '\n': inc lineEnd
-      let headerLine = s[i ..< lineEnd]
-      let sepStart = lineEnd + 1
-      if sepStart < s.len and s[sepStart] == '|':
-        var sepEnd = sepStart
-        while sepEnd < s.len and s[sepEnd] != '\n': inc sepEnd
-        let sepLine = s[sepStart ..< sepEnd]
-        if isSeparatorLine(sepLine):
-          flushText()
-          var tableRows: seq[seq[string]] = @[]
-          tableRows.add(parsePipeRow(headerLine))
-          var j = sepEnd + 1
-          while j < s.len and s[j] == '|':
-            var rowEnd = j
-            while rowEnd < s.len and s[rowEnd] != '\n': inc rowEnd
-            tableRows.add(parsePipeRow(s[j ..< rowEnd]))
-            j = if rowEnd < s.len: rowEnd + 1 else: rowEnd
-          result.add(MsgSegment(kind: mskTable, rows: tableRows))
+    if s[i] in {'0'..'9'}:
+      var j = i
+      while j < s.len and s[j] in {'0'..'9'}:
+        inc j
+      let num = s[i ..< j]
+      if num.len == Bn254PrimeStr.len and num.startsWith("2188824287183927522224640"):
+        let neg = decimalSubSmall(Bn254PrimeStr, num)
+        if neg > 0:
+          result.add(num[0..7] & "..." & num[^5..^1] & " (-" & $neg & " mod p)")
           i = j
-        else:
-          cur.add(s[i])
-          inc i
-      else:
-        cur.add(s[i])
-        inc i
-
+          continue
+      result.add(num)
+      i = j
     else:
-      cur.add(s[i])
+      result.add(s[i])
       inc i
 
-  flushText()
+proc unwrapMcpJsonString(raw: string): JsonNode =
+  ## Parse raw JSON or MCP `[{"text":"{...}","type":"text"}]` wrapper cleanly.
+  let trimmed = raw.strip()
+  if trimmed.len == 0 or trimmed[0] notin {'{', '['}: return nil
+  try:
+    var node = parseJson(trimmed)
+    if node.kind == JArray and node.len > 0 and node[0].kind == JObject:
+      let inner = node[0].getOrDefault("text")
+      if inner != nil and inner.kind == JString:
+        let innerStr = inner.getStr().strip()
+        if innerStr.len > 0 and innerStr[0] in {'{', '['}:
+          try:
+            return parseJson(innerStr)
+          except:
+            return inner
+        return inner
+    if node.kind == JObject and node.hasKey("content") and node["content"].kind == JArray and node["content"].len > 0:
+      let c0 = node["content"][0]
+      if c0.kind == JObject and c0.hasKey("text") and c0["text"].kind == JString:
+        let c0Str = c0["text"].getStr().strip()
+        if c0Str.len > 0 and c0Str[0] in {'{', '['}:
+          try:
+            return parseJson(c0Str)
+          except:
+            return c0["text"]
+        return c0["text"]
+    return node
+  except:
+    return nil
 
-# ---------------------------------------------------------------------------
-# Changed files
-# ---------------------------------------------------------------------------
+proc formatDiffDisplayPath*(path: string; workspaceRoot: string = ""): string {.noSideEffect.}
 
-proc computeDiffStats*(original: string; modified: string): (int, int) =
-  ## Lines gained and lost between two versions of a file: per distinct line,
-  ## how many more times it occurs in one than the other. The desktop used to
-  ## compute this in a JavaScript snippet only the renderer could run (a
-  ## native build reported 0/0 for every file); this is the same arithmetic,
-  ## so every front-end prints the same "+N -M".
-  var o = initCountTable[string]()
-  var m = initCountTable[string]()
-  for l in original.split('\n'): o.inc l
-  for l in modified.split('\n'): m.inc l
-  var added, removed = 0
-  for line, count in m:
-    added += max(0, count - o.getOrDefault(line, 0))
-  for line, count in o:
-    removed += max(0, count - m.getOrDefault(line, 0))
-  (added, removed)
+proc formatToolInputForDisplay*(toolName, rawInput: string): string =
+  ## Concise, readable input summary for an expanded Agent Activity tool row.
+  let trimmed = rawInput.strip()
+  if trimmed.len == 0: return ""
+  let j = unwrapMcpJsonString(trimmed)
+  if j == nil or j.kind != JObject:
+    return cleanToolDisplayName(trimmed)
+  let args =
+    if j.hasKey("arguments") and j["arguments"].kind == JObject: j["arguments"]
+    else: j
+  var parts: seq[string] = @[]
+  if args.hasKey("variable") and args["variable"].kind == JString:
+    parts.add("variable: " & args["variable"].getStr())
+  if args.hasKey("path") and args["path"].kind == JString:
+    var p = formatDiffDisplayPath(args["path"].getStr())
+    if args.hasKey("line") and args["line"].kind == JInt:
+      p.add(":" & $args["line"].getInt())
+    parts.add("target: " & p)
+  if args.hasKey("expression") and args["expression"].kind == JString:
+    parts.add("expr: " & args["expression"].getStr())
+  if args.hasKey("cmd") and args["cmd"].kind == JString:
+    let cmdStr = args["cmd"].getStr()
+    parts.add("cmd: " & cmdStr[0 ..< min(cmdStr.len, 80)])
+  if parts.len > 0:
+    return parts.join("  |  ")
+  if args.len == 0:
+    return "(active trace)"
+  return cleanToolDisplayName(trimmed)
 
-proc terminalTitle*(id: string): string =
-  ## An agent terminal's caption.
-  "Terminal " & id
+proc formatToolOutputForDisplay*(toolName, rawOutput: string): string =
+  ## Scannable, developer-friendly Output formatter for CodeTracer debugger MCP
+  ## tools (`Value Origin`, `Tracepoint`, `Get State`, `Record Trace`).
+  let trimmed = rawOutput.strip()
+  if trimmed.len == 0: return ""
+  let lower = toolName.toLowerAscii()
+  let j = unwrapMcpJsonString(trimmed)
+  if j == nil:
+    return annotateWrappedBn254Fields(cleanToolDisplayName(trimmed))
+  if j.kind == JString:
+    return annotateWrappedBn254Fields(cleanToolDisplayName(j.getStr()))
+  if j.kind != JObject:
+    return annotateWrappedBn254Fields(cleanToolDisplayName(trimmed))
 
-proc filesChangedText*(count: int): string =
-  $count & (if count == 1: " file changed" else: " files changed")
+  # 1. Value Origin: show real origin hops + real callee chain (args & values)
+  if lower.contains("value_origin") or lower.contains("value origin") or j.hasKey("originChain"):
+    var lines: seq[string] = @[]
+    let varName = if j.hasKey("variable"): j["variable"].getStr() else: ""
+    let tPath = if j.hasKey("targetPath"): formatDiffDisplayPath(j["targetPath"].getStr()) else: ""
+    let tLine = if j.hasKey("targetLine"): j["targetLine"].getInt() else: 0
+    if varName.len > 0 and tPath.len > 0 and tLine > 0:
+      lines.add(varName & "  <-  " & tPath & ":" & $tLine)
+    if j.hasKey("hops") and j["hops"].kind == JArray:
+      for h in j["hops"]:
+        if h.kind == JObject:
+          let srcExpr = if h.hasKey("sourceExpr"): h["sourceExpr"].getStr().strip() else: ""
+          if srcExpr.len > 0:
+            let cleanExpr = srcExpr.replace("( ", "(").replace(", )", ")").replace(" )", ")").replace("  ", " ")
+            lines.add("  origin: " & cleanExpr)
+    if j.hasKey("calleeChain") and j["calleeChain"].kind == JArray:
+      for c in j["calleeChain"]:
+        if c.kind == JObject:
+          let fn = if c.hasKey("name"): c["name"].getStr() else: ""
+          let depth = if c.hasKey("depth"): c["depth"].getInt() else: 0
+          let cLine = if c.hasKey("line"): c["line"].getInt() else: 0
+          let cPath = if c.hasKey("path"): formatDiffDisplayPath(c["path"].getStr()) else: ""
+          let argsStr = if c.hasKey("args"): annotateWrappedBn254Fields(c["args"].getStr()) else: ""
+          let indent = "  ".repeat(max(0, depth))
+          var row = indent & "-> " & fn & "(" & argsStr & ")"
+          if cPath.len > 0 and cLine > 0:
+            row.add("  [" & cPath & ":" & $cLine & "]")
+          lines.add(row)
+    if lines.len > 0:
+      return lines.join("\n")
+
+  # 2. Tracepoint: show every real evaluated pass cleanly one-per-line
+  if lower.contains("tracepoint") or j.hasKey("logLines") or j.hasKey("resultCount"):
+    var lines: seq[string] = @[]
+    let p = if j.hasKey("path"): formatDiffDisplayPath(j["path"].getStr()) else: ""
+    let ln = if j.hasKey("line"): j["line"].getInt() else: 0
+    let cnt = if j.hasKey("resultCount"): j["resultCount"].getInt() else: 0
+    if p.len > 0 and ln > 0:
+      lines.add($cnt & " passes at " & p & ":" & $ln)
+    if j.hasKey("logLines") and j["logLines"].kind == JArray and j["logLines"].len > 0:
+      var idx = 0
+      for item in j["logLines"]:
+        if item.kind == JString:
+          var txt = item.getStr().strip()
+          if txt.startsWith("trace: "):
+            txt = txt[7 .. ^1].strip()
+          lines.add("#" & $idx & "  " & annotateWrappedBn254Fields(txt))
+          inc idx
+    elif j.hasKey("rows") and j["rows"].kind == JArray:
+      for r in j["rows"]:
+        if r.kind == JObject:
+          let ri = if r.hasKey("row"): r["row"].getInt() else: 0
+          let ev = if r.hasKey("rrTicks"): r["rrTicks"].getInt() else: 0
+          lines.add("#" & $ri & "  tick=" & $ev)
+    if lines.len > 0:
+      return lines.join("\n")
+
+  # 3. Record Trace / Get State: concise status summary
+  if j.hasKey("reloadSettled") or j.hasKey("hasActiveTrace"):
+    var lines: seq[string] = @[]
+    if j.hasKey("trace") and j["trace"].kind == JObject:
+      let prog = j["trace"].getOrDefault("program")
+      let lang = j["trace"].getOrDefault("lang")
+      if prog != nil and prog.kind == JString:
+        lines.add("trace: " & prog.getStr() & (if lang != nil and lang.kind == JString: " (" & lang.getStr() & ")" else: ""))
+    if j.hasKey("currentLocation") and j["currentLocation"].kind == JObject:
+      let loc = j["currentLocation"]
+      let lp = if loc.hasKey("path"): formatDiffDisplayPath(loc["path"].getStr()) else: ""
+      let ll = if loc.hasKey("line"): loc["line"].getInt() else: 0
+      if lp.len > 0 and ll > 0:
+        lines.add("location: " & lp & ":" & $ll)
+    if j.hasKey("reloadSettled"):
+      lines.add("reloadSettled: " & $j["reloadSettled"].getBool())
+    if lines.len > 0:
+      return lines.join("\n")
+
+  annotateWrappedBn254Fields(cleanToolDisplayName(trimmed))
+
+proc formatDiffDisplayPath*(path: string; workspaceRoot: string = ""): string {.noSideEffect.} =
+  ## Format a file path for `.agent-diff-file-path` as a workspace-relative
+  ## path (e.g. `src/settlement.nr` instead of
+  ## `/tmp/ct-scenario-.../project/src/settlement.nr`). Already-relative paths
+  ## and short synthetic paths like `/repo/a.nim` are preserved verbatim when
+  ## no workspace root matches.
+  let normPath = path.replace('\\', '/').strip()
+  if normPath.len == 0:
+    return ""
+  if workspaceRoot.len > 0:
+    var normRoot = workspaceRoot.replace('\\', '/').strip()
+    while normRoot.len > 1 and normRoot.endsWith("/"):
+      normRoot.setLen(normRoot.len - 1)
+    if normRoot.len > 0 and normPath.startsWith(normRoot & "/"):
+      return normPath[normRoot.len + 1 .. ^1]
+  if not normPath.startsWith("/") and
+     not (normPath.len >= 3 and normPath[1] == ':' and normPath[2] == '/'):
+    return normPath
+  const projectMarkers = [
+    "/src/", "/tests/", "/test/", "/lib/", "/crates/", "/packages/",
+    "/app/", "/include/", "/cmd/", "/pkg/", "/scripts/", "/demos/"
+  ]
+  for marker in projectMarkers:
+    let idx = normPath.rfind(marker)
+    if idx >= 0:
+      return normPath[idx + 1 .. ^1]
+  if normPath.startsWith("/tmp/") or normPath.startsWith("/var/folders/"):
+    let projIdx = normPath.rfind("/project/")
+    if projIdx >= 0 and projIdx + 9 < normPath.len:
+      return normPath[projIdx + 9 .. ^1]
+  normPath
 
 # ---------------------------------------------------------------------------
 # AA-2 — a `ct test` run's card
@@ -561,32 +356,3 @@ proc testRowDetailText*(row: TestRunRow): string =
 
 proc testRowDurationText*(row: TestRunRow): string =
   if row.durationMs > 0: formatDurationMs(row.durationMs) else: ""
-
-proc expansionGlyph*(expanded: bool): string =
-  ## The run card's disclosure triangle.
-  if expanded: "▾" else: "▸"
-
-# ---------------------------------------------------------------------------
-# AA-3 — an evidence card
-# ---------------------------------------------------------------------------
-
-type
-  EvidenceCardState* = enum
-    ## Derived from the two facts that decide it — what the command did, and
-    ## whether its dataset can be read — because "no affordance" has four
-    ## different reasons and a reviewer should be able to tell which.
-    ecReady = "ready"
-    ecReading = "reading"
-    ecUnavailable = "unavailable"
-    ecFailed = "failed"
-    ecUnreported = "unreported"
-
-proc evidenceCardState*(call: EvidenceCall): EvidenceCardState =
-  case call.state
-  of ecsUnreported: ecUnreported
-  of ecsFailed: ecFailed
-  of ecsCompleted:
-    case call.dataset.state
-    of edsReady: ecReady
-    of edsUnknown: ecReading
-    of edsUnavailable: ecUnavailable

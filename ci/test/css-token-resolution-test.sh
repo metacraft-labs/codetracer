@@ -18,7 +18,7 @@
 # out of the findings, and a guard that cries wolf gets disabled.
 #
 # NOTHING HERE MUTATES THE WORKTREE.
-# Each arm builds a synthetic repo root under a scratch directory — a Tupfile,
+# Each arm builds a synthetic repo root under a scratch directory — a recipe,
 # a generated token file, a palette, and hand-written "compiled" CSS. The
 # checker is pointed at that. The final arm is the exception and runs the real
 # pipeline over the real tree, read-only, to assert it is green.
@@ -62,9 +62,11 @@ make_fixture() {
 		colors-ui-border-secondary = #3a3a3a
 	EOF
 	printf '%s' "${palette}" >"${styles}/theme.styl"
-	cat >"${styles}/Tupfile" <<-'EOF'
-		include_rules
-		: theme.styl |> !stylus |> theme.css
+	cat >"${root}/repro.nim" <<-'EOF'
+		const
+		  StylusCssEntryPoints = @[
+		    "theme"
+		  ]
 	EOF
 	printf '%s\n' "${css}" >"${root}/css/theme.css"
 }
@@ -162,19 +164,19 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 6. INSTRUMENT. The Tupfile is the guard's file list. If its rule syntax
+# 6. INSTRUMENT. The recipe's entry-point list is the guard's file list. If its rule syntax
 #    changes and the list comes back empty, the guard must say so rather than
 #    scan nothing and exit 0.
 # ---------------------------------------------------------------------------
 make_fixture "${work}/f6" '.pane {
   color: #fff;
 }'
-printf 'include_rules\n' >"${work}/f6/src/frontend/styles/Tupfile"
+printf 'const StylusCssEntryPoints = @[]\n' >"${work}/f6/repro.nim"
 out="$(run_guard "${work}/f6" || true)"
-if grep -q "no !stylus outputs" <<<"${out}" && grep -q "^FAIL" <<<"${out}"; then
-	report ok "a Tupfile the guard cannot read fails instead of scanning nothing"
+if grep -q "no StylusCssEntryPoints" <<<"${out}" && grep -q "^FAIL" <<<"${out}"; then
+	report ok "a recipe list the guard cannot read fails instead of scanning nothing"
 else
-	report fail "a Tupfile the guard cannot read fails instead of scanning nothing" "${out}"
+	report fail "a recipe list the guard cannot read fails instead of scanning nothing" "${out}"
 fi
 
 # ---------------------------------------------------------------------------
@@ -228,6 +230,80 @@ if grep -q "BACKGROUND_NEIGHBOUR_COLOR" <<<"${out}" && grep -q "^FAIL" <<<"${out
 	report ok "a legacy leak fails even beside an old ceilings file"
 else
 	report fail "a legacy leak fails even beside an old ceilings file" "${out}"
+fi
+
+# ---------------------------------------------------------------------------
+# 11. calc(). Stylus does not substitute a variable written inside `calc(…)`:
+#     `padding: 0 PANEL_INSET 0 calc(PANEL_INSET + 2.375rem)` compiles to
+#     `calc((PANEL_INSET + 2.375rem))`, the browser drops the whole
+#     declaration, and the element falls back to the rule under it. That
+#     shipped in the Agent Harbor Tests panel (three paddings) and the agent
+#     composer's sheet. The guard must name it, from inside the parentheses.
+# ---------------------------------------------------------------------------
+make_fixture "${work}/f11" '.row {
+  padding: 0 0.5rem 0 calc((PANEL_INSET + 2.375rem));
+  top: calc(100% + DROPDOWN_TRIGGER_GAP);
+}'
+out="$(run_guard "${work}/f11" || true)"
+if grep -q "theme.css:2  padding: PANEL_INSET" <<<"${out}" &&
+	grep -q "theme.css:3  top: DROPDOWN_TRIGGER_GAP" <<<"${out}" && grep -q "^FAIL" <<<"${out}"; then
+	report ok "a palette variable left inside calc() fails and is named"
+else
+	report fail "a palette variable left inside calc() fails and is named" "${out}"
+fi
+
+# ---------------------------------------------------------------------------
+# 12. calc(), through the real compiler. Pins the Stylus behaviour arm 11
+#     stands on, and the repair the stylesheets use (auto_hide.styl,
+#     menu_bar.styl): the value formatted with `%`, which Stylus does
+#     substitute, also inside `@container`. If a Stylus upgrade starts
+#     substituting inside calc(), the first half goes red and says so.
+# ---------------------------------------------------------------------------
+if command -v stylus >/dev/null 2>&1; then
+	make_fixture "${work}/f12" ''
+	styl="${work}/f12/calc.styl"
+	printf '%s\n' 'PANEL_INSET = 0.5rem' '.row' '  padding-left: calc(PANEL_INSET + 2.375rem)' >"${styl}"
+	stylus -p "${styl}" >"${work}/f12/css/theme.css" 2>&1
+	out="$(run_guard "${work}/f12" || true)"
+	if grep -q "padding-left: PANEL_INSET" <<<"${out}" && grep -q "^FAIL" <<<"${out}"; then
+		report ok "stylus leaves a variable inside calc() unsubstituted, and the guard fails it"
+	else
+		report fail "stylus leaves a variable inside calc() unsubstituted, and the guard fails it" "$(cat "${work}/f12/css/theme.css")
+${out}"
+	fi
+	printf '%s\n' 'PANEL_INSET = 0.5rem' 'INSET = "calc(%s + %s)" % (PANEL_INSET 2.375rem)' \
+		'.row' '  padding-left: INSET' '@container x (max-width: 34rem)' \
+		'  .row' '    padding-left: "calc(%s + 1.25rem)" % PANEL_INSET' >"${styl}"
+	stylus -p "${styl}" >"${work}/f12/css/theme.css" 2>&1
+	out="$(run_guard "${work}/f12" || true)"
+	if grep -q "^OK" <<<"${out}" && grep -q "calc(0.5rem + 2.375rem)" "${work}/f12/css/theme.css" &&
+		grep -q "calc(0.5rem + 1.25rem)" "${work}/f12/css/theme.css"; then
+		report ok "a calc() formatted with % resolves, also inside @container"
+	else
+		report fail "a calc() formatted with % resolves, also inside @container" "$(cat "${work}/f12/css/theme.css")
+${out}"
+	fi
+else
+	printf '  [SKIP]   stylus and calc(): the compiler arms (no stylus on PATH)\n'
+fi
+
+# ---------------------------------------------------------------------------
+# 9b. A variable the tree DEFINES, emitted verbatim: the bundle never imported
+#     the file that defines it. The namespace rule is blind to this (the name
+#     is defined, so it is not a typo), and it is the shape the editor pane's
+#     sheet shipped: `background-color: editor-theme-execution-line`, because
+#     editor_pane.styl imports text_editor.styl without the components that
+#     happened to import the generated tokens before it in codetracer.styl.
+# ---------------------------------------------------------------------------
+make_fixture "${work}/f9b" '.on {
+  background-color: colors-ui-surface-base-panel;
+}'
+out="$(run_guard "${work}/f9b" || true)"
+if grep -q "defined but not in scope" <<<"${out}" &&
+	grep -q "colors-ui-surface-base-panel" <<<"${out}" && grep -q "^FAIL" <<<"${out}"; then
+	report ok "a defined variable that reached the output by name is reported as out of scope"
+else
+	report fail "a defined variable that reached the output by name is reported as out of scope" "${out}"
 fi
 
 # ---------------------------------------------------------------------------

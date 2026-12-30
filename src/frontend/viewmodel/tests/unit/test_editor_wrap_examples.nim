@@ -16,6 +16,7 @@
 ## ARMING: `run-plat27-coordinate-mutations.py`.
 
 import std/[options, sequtils, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../editor/change_set
 import ../../editor/selection
@@ -502,7 +503,6 @@ suite "PLAT-27 — display motions, pinned":
     counted moved.ranges.mapIt(it.head) == @[5, 10, 17]
     counted moved.invariantViolation.len == 0
 
-suite "PLAT-27 — the examples' tally":
-  test "assertion count":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

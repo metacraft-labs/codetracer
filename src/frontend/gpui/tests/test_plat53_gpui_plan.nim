@@ -28,13 +28,17 @@
 ##   * §9.3: `Ctrl+Enter` on the selected row opens in this tab; the
 ##     omnibox's **Tests: Run** records the selected test again and opens it
 ##     in a new tab; its **Tests: Open Recordings in the Current Tab** writes
-##     the workspace's `replay-open-in`.
+##     the workspace's `replay-open-in`;
+##   * Edit-Mode-Toolbar §9.4: the omnibox's **Project: Run in Current Tab**
+##     records the project's program (the real `ct record`) into this tab, and
+##     **Project: Run** again reuses the run's own tab; no test is recorded.
 ##
 ## No mocks: the real binary, a real recording made by the Python recorder, a
 ## real `replay-server`, the real `ct`, `ct-test` and `nargo` on a real crate,
 ## the real Electron app's answers.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import std/[json, os, osproc, streams, strtabs, strutils, tempfiles, unittest]
 import ./gpui_child_env
 
@@ -47,7 +51,7 @@ template ck(cond: untyped) =
   check(cond)
 
 const
-  ExpectedAssertions = 49
+  ExpectedAssertions = when defined(posix): 57 else: 56
   StateDirEnvVar = "CODETRACER_TUI_LAYOUT_DIR"
   W = 1600
   H = 1000
@@ -75,6 +79,12 @@ proc typed(text: string): string =
   ## `--window-ops` keys typing `text`.
   for ch in text:
     result.add(if ch == ' ': ",key:space" else: ",key:" & $ch)
+
+proc resolvedProjectPath(project: string): string =
+  ## The window reports the resolved working directory. Keep every assertion
+  ## about that value on the same canonical spelling, including when the
+  ## project's lexical path crosses a symlink.
+  project.expandFilename.strip(leading = false, chars = {'/'})
 
 proc calc(): string =
   let resolved = resolveFixture(FixtureSpec(
@@ -119,7 +129,7 @@ proc windowPlan(project, ops: string; edit = false):
   else:
     args.add trace
   let p = startProcess("/bin/sh",
-    args = @["-c", "exec \"$0\" \"$@\" 2>" & quoteShell(errFile), bin] & args,
+    args = @["-c", gpuiRunScript("2>" & quoteShell(errFile)), bin] & args,
     workingDir = project, env = env, options = {})
   let output = p.outputStream.readAll()
   let rc = p.waitForExit()
@@ -128,7 +138,7 @@ proc windowPlan(project, ops: string; edit = false):
   removeFile(errFile)
   removeDir(state)
   if rc != 0:
-    checkpoint("codetracer-gpui exited " & $rc & ": " & result.trace)
+    checkpoint("codetracer-gpui " & gpuiExitText(rc) & ": " & result.trace)
     raise newException(IOError, "the window plan run failed (" & ops & ")")
   result.plan = parseJson(output)
 
@@ -214,11 +224,10 @@ proc compareRows(plan: JsonNode; want: JsonNode; ran: bool): int =
     let duration = r.child("data-ct-test-duration").attr("data-ct-test-duration")
     if (duration.len > 0) != (w["duration"].getStr.len > 0):
       diffs.add "duration '" & duration & "'"
-    let refresh = r.control("refresh")
-    if refresh.textOf != w["refresh"]["label"].getStr or
-       refresh.attr("data-ct-title") != w["refresh"]["title"].getStr or
-       refresh.attr("data-ct-disabled") != $w["refresh"]["disabled"].getBool:
-      diffs.add "refresh '" & refresh.attr("data-ct-title") & "'"
+    # CTFEAT-M3 (TR-AREQ1): each row has one smart action button (`open`) and
+    # no separate `refresh` button; Re-record lives in the right-click menu.
+    if not r.control("refresh").isNil:
+      diffs.add "unexpected separate refresh control"
     let open = r.control("open")
     if open.textOf != w["open"]["label"].getStr or
        open.attr("data-ct-title").actionOf != w["open"]["title"].getStr.actionOf or
@@ -368,8 +377,58 @@ suite "PLAT-53: the Test Results pane in the GPUI window":
     # The window reports its resolved working directory, and macOS's
     # temporary directory is under a symbolic link (`/var` -> `/private/var`).
     ck tr.contains("tests: test recordings open in the current tab in " &
-                   project.expandFilename.strip(leading = false, chars = {'/'}))
+                   resolvedProjectPath(project))
     removeDir(project)
+
+  test "Edit-Mode-Toolbar §9.4: the omnibox's Project: Run pair":
+    # The project's Run from the window's omnibox: **Project: Run in Current
+    # Tab** records the project's program with the real `ct record` and
+    # opens it IN THIS TAB (the replay the window opened with, replaced in
+    # place); **Project: Run** then reuses the run's own tab (rule 4) —
+    # two sessions opened, both replacements, and no test recorded.
+    let projectDir = writePlat53RunProject("ct-plat53-gpui-")
+    let project =
+      when defined(posix):
+        # Do not depend on the host's temporary-directory spelling. The window
+        # must resolve this alias, while the harness keeps the lexical path.
+        projectDir & "-link"
+      else:
+        projectDir
+    defer:
+      when defined(posix):
+        if symlinkExists(project): removeFile(project)
+      removeDir(projectDir)
+    when defined(posix):
+      createSymlink(projectDir, project)
+    let (plan, tr) = windowPlan(project,
+      "tests:show,key:p:control,key:colon" & typed("Project") &
+      ",key:colon" & typed(" Run in Current Tab") & ",key:enter,tests:wait," &
+      "key:p:control,key:colon" & typed("Project") & ",key:colon" &
+      typed(" Run") & ",key:enter,tests:wait")
+    checkpoint(tr)
+    let reportedProject = resolvedProjectPath(project)
+    when defined(posix):
+      ck project != reportedProject
+    ck tr.contains("status: recording " & reportedProject &
+                   "; it opens in this tab")
+    ck tr.contains("status: recording " & reportedProject &
+                   "; it opens in the tab it already has")
+    var recordings: seq[string] = @[]
+    for line in tr.splitLines():
+      let at = line.find("status: opened the recording ")
+      if at >= 0:
+        recordings.add line[at + "status: opened the recording ".len .. ^1]
+    ck recordings.len == 2 and recordings[0].endsWith(" in this tab")
+    ck recordings.len == 2 and recordings[1].endsWith(" in its own tab")
+    ck recordings.len == 2 and
+       recordings[0].split(' ')[0] != recordings[1].split(' ')[0]
+    var opens = 0
+    for line in tr.splitLines():
+      if line.contains(" as tab ") and line.contains("opened "): inc opens
+    ck opens == 2
+    let rows = plan.rowsOf()
+    ck rows.len == 2 and rows[0].attr("data-ct-recording-id") == "" and
+       rows[1].attr("data-ct-recording-id") == ""
 
   test "a press selects a row; the window's keys move the selection":
     let project = writePlat53Project("ct-plat53-gpui-")
@@ -401,5 +460,5 @@ suite "PLAT-53: the Test Results pane in the GPUI window":
     ck not tr.contains(" as tab ")
     removeDir(project)
 
-  test "the assertion count":
+  whenEveryTestRan "the assertion count":
     check CHECKS == ExpectedAssertions

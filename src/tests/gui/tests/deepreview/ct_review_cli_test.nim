@@ -57,6 +57,7 @@
 import std/[strutils, unittest]
 
 import ../../../../ct/review_cli
+import ../../../../ct/trace/index_diff_args
 
 suite "ct review — dispatch":
   test "review_dispatches_the_launch_form":
@@ -298,6 +299,26 @@ suite "ct review collect — the collector is chosen by inspecting the recording
     check materializedCollectorArgs(plan)[0] == ReplayServerReviewCollectVerb
     check not materializedCollectorArgs(plan).contains(
       NativeReplayReviewDataGroup)
+
+  test "own_recordings_are_named_for_host_reads_after_the_other_options":
+    let plan = planReviewCli(@["review", "collect",
+      "--repo", "/src", "--diff", "main..HEAD",
+      "--recordings", "/tmp/rec", "-o", "/tmp/out"])
+    check plan.kind == rpkCollect
+    let base = @["review-collect", "--repo", "/src", "--diff", "main..HEAD",
+      "--recordings", "/tmp/rec", "--output", "/tmp/out"]
+    # Control: none named, no flag.
+    check materializedCollectorArgs(plan) == base
+    check materializedCollectorArgs(plan, @[]) == base
+    check materializedCollectorArgs(plan, @["/tmp/rec/a", "/tmp/rec/c"]) ==
+      base & @["--host-source-reads-for", "/tmp/rec/a",
+               "--host-source-reads-for", "/tmp/rec/c"]
+
+  test "index_diff_reads_the_host_only_for_an_own_recording":
+    check indexDiffArgs("/r/diff.json", "/r", ownRecording = false) ==
+      @["index-diff", "/r/diff.json", "/r"]
+    check indexDiffArgs("/r/diff.json", "/r", ownRecording = true) ==
+      @["index-diff", "/r/diff.json", "/r", "--allow-host-source-reads"]
 
   test "a_materialized_collection_from_a_patch_file_forwards_the_patch":
     # `--diff-file` names no commits, so the dataset carries none; the
@@ -802,7 +823,9 @@ when not defined(js):
       # parse.  Its absence is the retirement.
       check not conf.contains("name: \"deepreview\"")
       check conf.contains("reviewPath*")
-      check conf.contains("of review:")
+      # The command's branch, spelled qualified since 5f23a52b5 described
+      # ct's command line in clispec (`of StartUpCommand.review:`).
+      check conf.contains("of StartUpCommand.review:")
 
     test "launch_no_longer_reads_a_deepreview_option":
       let launch = readSource("src/ct/launch/launch.nim")

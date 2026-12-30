@@ -5,7 +5,9 @@ and in the GPUI window (codetracer-pm `spec/GUI/Core-Panes/Test-Results-Pane.md`
 `replay-open-in` setting, the Ctrl modifier, the hover tooltips, and a
 maximized terminal pane's presses; the palette pair **Tests: Run** / **Tests:
 Run in Current Tab**, `Ctrl+Enter` on a native row, and the desktop editor's
-context-menu Run-test through the host): the words every front-end draws (moved into `test_results_vm`), the one
+context-menu Run-test through the host; and the project's Run — Edit-Mode-
+Toolbar.md §9.4, **Project: Run** / **Project: Run in Current Tab** and the
+desktop toolbar's Run, placed by the same rule): the words every front-end draws (moved into `test_results_vm`), the one
 catalog rule (`test_catalog_answer`), the desktop's host over the native
 producers (`viewmodel/host/native_test_host`), the terminal's painter,
 runtime, host source and loop, the GPUI leaf and window, the vocabulary view,
@@ -80,6 +82,8 @@ UI_JS = "src/frontend/ui_js.nim"
 OMNI = "src/frontend/viewmodel/viewmodels/omnibar_sources.nim"
 CUA = "src/frontend/viewmodel/keymap/cua_keymap.nim"
 EDITOR = "src/frontend/ui/editor.nim"
+EDIT_TB = "src/frontend/ui/desktop_edit_toolbar.nim"
+TRACES = "src/frontend/index/traces.nim"
 
 # Suites.
 VMU = "src/frontend/viewmodel/tests/unit/test_plat53_test_results.nim"
@@ -93,7 +97,7 @@ ORACLE = "src/frontend/viewmodel/tests/unit/test_plat68_cua_oracle.nim"
 
 SUBJECTS = [VM, FIT, CATALOG, HOST, TUI_PANE, RUNTIME, SHELL, PROFILE, SOURCE,
             TUI_MAIN, GPUI_LEAF, GPUI_MAIN, VOCAB, NS9, DESKTOP_HOST, SETTING,
-            VIEW, UI_JS, OMNI, CUA, EDITOR]
+            VIEW, UI_JS, OMNI, CUA, EDITOR, EDIT_TB, TRACES]
 SUITES = [VMU, TBL, PTY, PLAN, SPEC, VMT, DSPEC, ORACLE]
 
 TBL_HOST = "*::catalog, ▶, verdicts, selection, a recording opened, kill, refusal"
@@ -107,6 +111,8 @@ PTY_TAB = "*::§9: a test's tab reused, Ctrl opens in this tab, hover, a maximiz
 TBL_RUN = "*::Ctrl+Enter inverts; the palette's Run and Run in Current Tab record"
 PLAN_RUN = "*::§9.3: Ctrl+Enter on the selected row; the palette's Tests: Run"
 PLAN_SET = "*::§9.3: the omnibox's Tests: Open Recordings in the Current Tab"
+TBL_PROG = "*::the palette's Project: Run and Run in Current Tab record the project"
+PLAN_PROG = "*::Edit-Mode-Toolbar §9.4: the omnibox's Project: Run pair"
 
 # (id, [(subject, find, replace), ...], [(suite, filter), ...], what it breaks)
 ARMS = [
@@ -114,7 +120,7 @@ ARMS = [
     ("V1", [(VM, '  of trsPassed: "✓"', '  of trsPassed: "·"')],
      [(VMU, None)],
      "§8.4: a passed test's mark is not the desktop's ✓"),
-    ("V2", [(VM, '  if row.state == trsNotRun: ""', '  if true: ""')],
+    ("V2", [(VM, '  if row.state in {trsNotRun, trsRunning}: ""', '  if true: ""')],
      [(VMU, None)],
      "§8.4: a test that ran shows no duration"),
     ("V3", [(VM, "  if vm.inFlight.val:\n    RunInProgressText\n  elif vm.runAbsence.val.len > 0:",
@@ -180,9 +186,8 @@ ARMS = [
              "                           TestsNameStyle)")],
      [(TBL, None)],
      "§8.4: the passed and failed marks are not in the success / error colours"),
-    ("T3", [(TUI_PANE, "      if col == a:", "      if col == a + 2:")],
-     [(TBL, None)],
-     "§8.4: a press on `⟳` is read as a press on `⏵`"),
+    # T3 RETIRED 2026-12-28: 27aac3f24 (the single smart button) removed the `⟳`
+    # control it confused with `⏵`.
     ("T4", [(RUNTIME, "  if control.enabled:", "  if true:")],
      [(TBL, TBL_HOST)],
      "§3: a disabled control runs anyway instead of saying why"),
@@ -190,8 +195,8 @@ ARMS = [
              "    if false:")],
      [(TBL, TBL_HOST)],
      "§8.4: the wheel does not scroll the list"),
-    ("T6", [(RUNTIME, "       rt.runTestsKeyOperation(res.operation, outcome):",
-             "       false:")],
+    ("T6", [(RUNTIME, "               ask(rt.runTestsKeyOperation(c.name, outcome)))",
+             "               ask(false))")],
      [(TBL, TBL_HOST)],
      "§8.4: the keys do not move the selection; Enter is not `⏵`"),
     ("T7", [(SOURCE, "                      vm.openButtonTitle(row, shiftReachable = false),",
@@ -258,7 +263,12 @@ ARMS = [
     ("R9", [(VIEW, "    discard vm.testTabs.val", "    discard")],
      [(DSPEC, None)],
      "§9.4: the desktop's ⏵ title is not redrawn when the test gets a tab"),
-    ("M1", [(RUNTIME, "  if not rt.maximize.active or not rt.layoutBindingEnabled():\n    return rt.layoutGeometry()",
+    # M1 RE-AIMED 2026-11-13: the geometry now reads the maximize the frame
+    # SHOWS (`shownMaximize`, `47a2d0393d`); same defect.
+    # M1 re-aimed 2026-12-07: the terminal's zoom is the docking core's
+    # (`shownZoom`); the same defect is a zoomed screen hit-tested against
+    # the arrangement under it.
+    ("M1", [(RUNTIME, "  if not rt.shownZoom.active or not rt.layoutBindingEnabled():\n    return rt.layoutGeometry()",
              "  if true:\n    return rt.layoutGeometry()")],
      [(TBL, TBL_MAX), (PTY, PTY_TAB)],
      "CodeTracer-TUI §4.4: a maximized pane's presses go to the arrangement under it"),
@@ -269,8 +279,9 @@ ARMS = [
              "    discard")],
      [(TBL, TBL_HOVER)],
      "§9.6: the hovered title never reaches the status line"),
-    ("K1", [(RUNTIME, "                             behaviour: (if event.ctrl: TestsRedirectBehaviour",
-             "                             behaviour: (if false: TestsRedirectBehaviour")],
+    # K1 RE-AIMED 2026-12-28: 27aac3f24 re-indented the call (29 -> 27 spaces).
+    ("K1", [(RUNTIME, "                           behaviour: (if event.ctrl: TestsRedirectBehaviour",
+             "                           behaviour: (if false: TestsRedirectBehaviour")],
      [(TBL, TBL_CTRL), (PTY, PTY_TAB)],
      "§9.3: the terminal drops Ctrl off a ⏵ press"),
     ("K2", [(SOURCE, "      s.vm.setRedirectHeld(true)", "      s.vm.setRedirectHeld(false)")],
@@ -298,15 +309,18 @@ ARMS = [
              "  discard recordingId")],
      [(PLAN, PLAN_OPEN)],
      "§9.2: the GPUI window forgets which tab a test's recording is in"),
-    ("D2", [(UI_JS, "    createNewSession(data)\n    data.ipc.send cstring\"CODETRACER::load-recent-trace\",\n      js{traceId: cstring(recordingId)}",
-             "    data.openRecordingById(recordingId)")],
+    ("D2", [(UI_JS, "    if data.sessions.len > 0 and not data.activeSession.isNil:\n      let subSession = createBackgroundSubTabSession(\n        data, data.activeSession, cstring(subKind), cstring(subLabel))\n      placedSessionId = int(subSession.id)\n      data.ipc.send cstring\"CODETRACER::load-recent-trace\",\n        js{traceId: cstring(recordingId), tab: int(subSession.id), calmLoad: true}",
+             "    if data.sessions.len > 0 and not data.activeSession.isNil:\n      placedSessionId = int(data.activeSession.id)\n      data.openRecordingById(recordingId)")],
      [(DSPEC, None)],
      "§9.5: the desktop loads a test's recording into the edit session (the filed issue)"),
     ("D3", [(UI_JS, "    saveReplayOpenIn(data, topCurrentTab),", "    saveReplayOpenIn(data, topNewTab),")],
      [(DSPEC, None)],
      "§9.3: the desktop's palette command writes the wrong destination"),
     # ---- §9.3: the palette pair and Ctrl+Enter; §9.7: the context menu -----
-    ("R10", [(VM, "  vm.hasCommandPolicy = true", "  vm.hasCommandPolicy = false")],
+    # R10 RE-AIMED 2026-12-28: 27aac3f24's trmOpenInCurrentTab sets the same flag, so
+    # the needle quotes runTestIn's assignment with the line after it.
+    ("R10", [(VM, "  vm.hasCommandPolicy = true\n  vm.commandPolicy = policy",
+              "  vm.hasCommandPolicy = false\n  vm.commandPolicy = policy")],
      [(VMT, None), (TBL, TBL_RUN)],
      "§9.3: the palette pair's destination is not held through its dispatch"),
     ("R11", [(VM, "  if vm.hasCommandPolicy:\n    return vm.commandPolicy",
@@ -372,6 +386,77 @@ ARMS = [
     ("D1", [(NS9, "  if answer.hasCatalog:", "  if false:")],
      [(SPEC, None)],
      "§8.2: the desktop's catalog answer (the shared rule) sends no catalog"),
+    # ---- Edit-Mode-Toolbar §9.4: the project's Run --------------------------
+    ("E1", [(DESKTOP_HOST, "    openPolicy: policy)", "    openPolicy: topNewTab)")],
+     [(VMT, None), (TBL, TBL_PROG)],
+     "§9.4: the project's Run forgets the command's destination"),
+    ("E2", [(DESKTOP_HOST, "  if host.pending.isNone or host.pending.get.kind != drkRecordTest:",
+             "  if host.pending.isNone:")],
+     [(VMT, None)],
+     "§9.4: a test's settle ends the project's Run"),
+    ("E3", [(DESKTOP_HOST, "  if host.pending.isSome:\n    return ProgramRunAlreadyGoingText",
+             "  if false:\n    return ProgramRunAlreadyGoingText")],
+     [(VMT, None)],
+     "§9.4: a second run starts while the project's Run is in flight"),
+    ("E4", [(DESKTOP_HOST, "  if not run.enabled:", "  if false:")],
+     [(VMT, None), (TBL, TBL_PROG)],
+     "§9.4: a project with no Run is recorded anyway"),
+    ("E5", [(DESKTOP_HOST, "    testId: programRunKey(root),", '    testId: "",')],
+     [(VMT, None), (TBL, TBL_PROG)],
+     "§9.4: the project's recording is placed under no key (rule 4 cannot hold)"),
+    ("E6", [(DESKTOP_HOST, "    said = if errorMessage.len > 0: errorMessage else: ProgramNoRecordingText",
+             "    said = errorMessage")],
+     [(VMT, None)],
+     "§9.4 / EMT-D16: an exit with no recording says nothing"),
+    ("E7", [(HOST, '  h.startJob(nrkProgram, @[ct, "record", root], root)',
+             '  h.startJob(nrkRecord, @[ct, "record", root], root)')],
+     [(TBL, TBL_PROG)],
+     "§9.4: the native Run's answer is read as a test's"),
+    ("E8", [(HOST, "  let recordingId = recordingIdFromOutput(stdoutText)\n  var error = \"\"\n  if recordingId.len == 0 and exitCode != 0:",
+             "  let recordingId = \"\"\n  var error = \"\"\n  if recordingId.len == 0 and exitCode != 0:")],
+     [(TBL, TBL_PROG)],
+     "§9.4: the native Run drops the recording it made"),
+    ("E9", [(HOST, "                  listing = projectListing(root)).run",
+             "                  listing = @[]).run")],
+     [(TBL, TBL_PROG)],
+     "§9.4: the native Run never recognises the project"),
+    ("E10", [(RUNTIME, "    if not buf.isDirty:\n      continue", "    if true:\n      continue")],
+     [(TBL, TBL_PROG)],
+     "§9.4 / EMT-D17: the terminal records without writing the modified buffers"),
+    ("E11", [(RUNTIME, "  let runProgram = parseRunProgramCommandTarget(action)\n  if runProgram.ok:",
+              "  let runProgram = parseRunProgramCommandTarget(action)\n  if false:")],
+     [(TBL, TBL_PROG), (PTY, PTY_TAB)],
+     "§9.4: the terminal's Project: Run pair is not dispatched"),
+    ("E12", [(SOURCE, "      rt.app.notification = s.host.runProgramIn(policy)",
+              "      discard policy")],
+     [(TBL, TBL_PROG)],
+     "§9.4: the terminal's host never runs the project"),
+    ("E13", [(OMNI, "                            target: runProgramCommandTarget(policy))",
+              "                            target: runTestCommandTarget(policy))")],
+     [(VMT, None), (PLAN, PLAN_PROG)],
+     "§9.4: the omnibox's Project: Run runs the selected test instead"),
+    ("E14", [(GPUI_MAIN, "               else: gTestsHost.runProgramIn(runProgram.policy)",
+              "               else: gTestsHost.runProgramIn(topNewTab)")],
+     [(PLAN, PLAN_PROG)],
+     "§9.4: the GPUI window's Run in Current Tab opens a new tab"),
+    ("E15", [(GPUI_MAIN, "    if programRun:\n      sayStatus(note)", "    if false:\n      sayStatus(note)")],
+     [(PLAN, PLAN_PROG)],
+     "§9.4: the GPUI window never says where the project's recording opened"),
+    ("E16", [(SETTING, '  RunProgramLabel* = "Project: Run"', '  RunProgramLabel* = "Run"')],
+     [(VMT, None)],
+     "§9.4: the palette pair's words differ from the spec's"),
+    ("E17", [(EDIT_TB, "    if projectRunRoute.isNil: {tbaRun} else: {}",
+              "    {tbaRun}")],
+     [(DSPEC, None)],
+     "§9.4: the desktop still refuses Run (the filed issue)"),
+    ("E18", [(UI_JS, "    # modified editor written first; the main process waits for the writes.\n    data.saveFiles()",
+              "    # modified editor written first; the main process waits for the writes.\n    discard")],
+     [(DSPEC, None)],
+     "§9.4 / EMT-D17: the desktop records without writing the modified editors"),
+    ("E19", [(TRACES, '      codetracerExe, @[cstring"record", cstring(root)],',
+              '      codetracerExe, @[cstring"record-test", cstring(root)],')],
+     [(DSPEC, None)],
+     "§9.4: the desktop's main process does not record the project"),
     # ---- the declared survivor ---------------------------------------------------
     ("S1", [(HOST, "    sleep(20)", "    sleep(25)")],
      [(TBL, TBL_HOST)],
@@ -387,7 +472,7 @@ IN_GPUI = {VM, FIT, CATALOG, HOST, GPUI_LEAF, GPUI_MAIN, VOCAB, DESKTOP_HOST,
            SETTING, OMNI, CUA}
   # Subjects compiled into `codetracer-gpui`.
 IN_DESKTOP = {VM, CATALOG, NS9, DESKTOP_HOST, SETTING, VIEW, UI_JS, OMNI, CUA,
-              EDITOR}
+              EDITOR, EDIT_TB, TRACES}
   # Subjects compiled into the desktop's bundle.
 PTY_SUITES = {PTY}
 GPUI_SUITES = {PLAN}
@@ -476,7 +561,7 @@ def build_with(env_var, recipe):
     cmd = os.environ.get(env_var)
     argv = ["bash", "-c", cmd] if cmd else ["just", recipe]
     p = subprocess.run(argv, cwd=REPO, capture_output=True, text=True,
-                       timeout=TIMEOUT)
+                       timeout=build_timeout(TIMEOUT))
     if p.returncode != 0:
         print((p.stdout + p.stderr)[-2000:])
     return p.returncode == 0
@@ -553,7 +638,8 @@ def run_suite(suite, test_filter):
         ran = out.count("[OK]")
         return ("GREEN", failures) if ran > 0 else ("RAN-NOTHING", [])
     if not failures and "Error:" in out and "[FAILED]" not in out:
-        return "DID-NOT-COMPILE", failures
+        # A run that could not start is not one that did not compile (ci/lib/harness_guard.py).
+        return classify_unfinished_run(out), failures
     if not failures:
         failures = [portable_cause(ln.strip()) for ln in out.splitlines()
                     if "[FAILED]" in ln or "Unhandled exception" in ln][:1]
@@ -564,7 +650,7 @@ def grade(suites):
     first, verdict = "", "GREEN"
     for s, flt in suites:
         v, f = run_suite(s, flt)
-        if v in ("HUNG", "DID-NOT-COMPILE", "RAN-NOTHING"):
+        if v in ("HUNG", *UNFINISHED_RUN, "RAN-NOTHING"):
             return v, ""
         if v == "RED":
             verdict = "RED"
@@ -574,7 +660,9 @@ def grade(suites):
 
 
 sys.path.insert(0, str(REPO / "ci" / "lib"))
-from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import build_timeout, refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
+from harness_guard import classify_unfinished_run, UNFINISHED_RUN  # noqa: E402
 
 
 def main():
@@ -583,6 +671,9 @@ def main():
     refused = refuse_undeclared_arms(sys.argv[1:], globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", default="")
     ap.add_argument("--needle-scan", action="store_true")
@@ -628,6 +719,7 @@ def main():
     digests = {rel: sha(rel) for rel in SUBJECTS}
     derived, bad = {}, []
     for arm_id, edits, suites, what in selected:
+        run_log_tag(arm_id)
         files = sorted({rel for rel, _, _ in edits})
         backups = {}
         for rel in files:

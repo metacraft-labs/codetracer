@@ -50,7 +50,8 @@ bash "${ROOT_PATH}"/appimage-scripts/install_ruby.sh
 cat <<'EOF' >"${APP_DIR}/bin/ruby"
 #!/usr/bin/env bash
 
-HERE="${HERE:-..}"
+# AppRun sets HERE. Started without it, this is the package the wrapper is in.
+HERE="${HERE:-$(dirname "$(dirname "$(readlink -f "${0}")")")}"
 
 # TODO: This includes references to x86_64. What about aarch6?
 export RUBYLIB="${HERE}/ruby/lib/ruby/3.3.0:${HERE}/ruby/lib/ruby/3.3.0/x86_64-linux:${RUBYLIB}"
@@ -61,20 +62,11 @@ EOF
 
 # ruby recorder — prefer sibling repo, fall back to submodule (deprecated)
 WORKSPACE_ROOT="$(cd "${ROOT_PATH}/.." 2>/dev/null && pwd)"
-if [ -d "${WORKSPACE_ROOT}/codetracer-ruby-recorder" ]; then
-	cp -Lr "${WORKSPACE_ROOT}/codetracer-ruby-recorder" "${APP_DIR}/"
-elif [ -d "${ROOT_PATH}/libs/codetracer-ruby-recorder" ]; then
-	cp -Lr "${ROOT_PATH}/libs/codetracer-ruby-recorder" "${APP_DIR}/"
-else
-	echo "WARNING: codetracer-ruby-recorder not found; AppImage will lack Ruby tracing support"
-fi
-
-# Make the ruby recorder discoverable via PATH (in ${APP_DIR}/bin/)
-if [ -x "${APP_DIR}/codetracer-ruby-recorder/gems/codetracer-ruby-recorder/bin/codetracer-ruby-recorder" ]; then
-	ln -sf "../codetracer-ruby-recorder/gems/codetracer-ruby-recorder/bin/codetracer-ruby-recorder" "${APP_DIR}/bin/codetracer-ruby-recorder"
-fi
-
 CURRENT_NIX_SYSTEM=$(nix eval --impure --raw --expr 'builtins.currentSystem')
+RUBY_RECORDER_NATIVE=$(nix build --no-link --print-out-paths "${ROOT_PATH}#packages.${CURRENT_NIX_SYSTEM}.ruby-recorder-native")
+bash "${ROOT_PATH}"/appimage-scripts/bundle_ruby_recorder.sh "${APP_DIR}" "${RUBY_RECORDER_NATIVE}" \
+	"${WORKSPACE_ROOT}/codetracer-ruby-recorder" "${ROOT_PATH}/libs/codetracer-ruby-recorder"
+
 CURRENT_ARCH=$(uname -m)
 
 # Copy over needed Nim libs
@@ -96,8 +88,6 @@ nix build "${ROOT_PATH}#packages.${CURRENT_NIX_SYSTEM}.libzip"
 
 LIBZIP=$(nix eval --raw "${ROOT_PATH}#packages.${CURRENT_NIX_SYSTEM}.libzip.out")
 cp -L "${LIBZIP}"/lib/libzip.so.5 "${APP_DIR}"/lib
-
-nix build "${ROOT_PATH}#packages.${CURRENT_NIX_SYSTEM}.curl"
 
 OPENSSL=$(nix eval --raw "${ROOT_PATH}#packages.${CURRENT_NIX_SYSTEM}.openssl.out")
 cp -L "${OPENSSL}"/lib/libssl.so.3 "${APP_DIR}"/lib
@@ -150,6 +140,9 @@ bash "${ROOT_PATH}"/appimage-scripts/build_db_backend.sh
 # Build/setup backend-manager
 bash "${ROOT_PATH}"/appimage-scripts/build_backend_manager.sh
 
+# The WASM plugin host
+bash "${ROOT_PATH}"/appimage-scripts/build_plugin_host.sh
+
 # Noir
 cp -L "$(which nargo)" "${APP_DIR}/bin/nargo"
 chmod +x "${APP_DIR}/bin/nargo"
@@ -173,8 +166,10 @@ chmod +x "${APP_DIR}/bin/ctags"
 # shellcheck disable=SC2046
 cp -n $(lddtree -l "${APP_DIR}/bin/ctags" | grep -v glibc | grep /nix) "${APP_DIR}"/lib
 
-# curl
-cp -L "$(which curl)" "${APP_DIR}/bin/curl"
+# curl, with the brotli it links, and node below: the versions CodeTracer ships
+# (nix/packages/shipped-runtimes.nix), never whichever the dev shell has.
+SHIPPED_CURL=$(nix build --no-link --print-out-paths "${ROOT_PATH}#packages.${CURRENT_NIX_SYSTEM}.curl^bin")
+cp -L "${SHIPPED_CURL}"/bin/curl "${APP_DIR}/bin/curl"
 chmod +x "${APP_DIR}/bin/curl"
 # shellcheck disable=SC2046
 cp -n $(lddtree -l "${APP_DIR}/bin/curl" | grep -v glibc | grep /nix) "${APP_DIR}"/lib
@@ -191,7 +186,8 @@ fi
 ls -al "${APP_DIR}"/lib
 
 # node
-cp -L "$(which node)" "${APP_DIR}/bin/node"
+SHIPPED_NODEJS=$(nix build --no-link --print-out-paths "${ROOT_PATH}#packages.${CURRENT_NIX_SYSTEM}.shipped-nodejs")
+cp -L "${SHIPPED_NODEJS}"/bin/node "${APP_DIR}/bin/node"
 chmod +x "${APP_DIR}/bin/node"
 
 # shellcheck disable=SC2046
@@ -210,11 +206,22 @@ chmod -R 777 "${APP_DIR}"
 cp "${ROOT_PATH}/src/helpers.js" "${APP_DIR}/src/helpers.js"
 cp "${ROOT_PATH}/src/helpers.js" "${APP_DIR}/helpers.js"
 
+python3 "${ROOT_PATH}/scripts/check-shipped-renderer.py" "${APP_DIR}/ui.js"
+
 cp "${ROOT_PATH}/src/frontend/index.html" "${APP_DIR}/src/index.html"
 cp "${ROOT_PATH}/src/frontend/index.html" "${APP_DIR}/index.html"
 
 cp "${ROOT_PATH}/src/frontend/subwindow.html" "${APP_DIR}/subwindow.html"
 cp "${ROOT_PATH}/src/frontend/subwindow.html" "${APP_DIR}/src/subwindow.html"
+
+# The design system's font files beside the stylesheets, and the stylesheets
+# and pages pointed at them: their development-tree paths (`../../../../libs/`)
+# reach above the AppImage's root, so without this every text was drawn in a
+# stand-in face.  The same script packages the fonts for every platform.
+python3 "${ROOT_PATH}/scripts/package-design-system-fonts.py" \
+	"${APP_DIR}/frontend/styles" \
+	"${APP_DIR}/index.html" "${APP_DIR}/src/index.html" \
+	"${APP_DIR}/subwindow.html" "${APP_DIR}/src/subwindow.html"
 
 cp "${ROOT_PATH}/views/server_index.ejs" "${APP_DIR}/views/server_index.ejs"
 
@@ -238,6 +245,11 @@ export HERE=$(dirname "$(readlink -f "${0}")")
 
 export CODETRACER_PREFIX=$HERE
 export PATH="${HERE}/bin:${PATH}"
+
+# Nim tracing: the bundled language server and trace-enabled nimsuggest
+# (appimage-scripts/bundle_nim_tracing.sh). A value the user set wins.
+export CODETRACER_NIM_LS_COMMAND="${CODETRACER_NIM_LS_COMMAND:-${HERE}/bin/nimlangserver}"
+export CODETRACER_NIMSUGGEST="${CODETRACER_NIMSUGGEST:-${HERE}/nim/libexec/nimsuggest}"
 
 exec ${HERE}/bin/ct "$@"
 EOF
@@ -376,6 +388,22 @@ if [ ! -e "${APP_DIR}/lib/libgcc_s.so.1" ]; then
 	fi
 fi
 
+# Nim tracing: the language server and the trace-enabled nimsuggest, each with
+# its library closure and its own loader wrapper. After glibc is bundled (it
+# reuses that loader) and before the closure pass below, which then also sees
+# the libraries this adds.
+NIM_FORK=$(nix build --no-link --print-out-paths "${ROOT_PATH}#packages.${CURRENT_NIX_SYSTEM}.nim-fork")
+NIMLANGSERVER=$(nix build --no-link --print-out-paths "${ROOT_PATH}#packages.${CURRENT_NIX_SYSTEM}.nimlangserver")
+bash "${ROOT_PATH}"/appimage-scripts/bundle_nim_tracing.sh "${APP_DIR}" "${NIM_FORK}" "${NIMLANGSERVER}"
+
+# The io-mon file monitor `ct test run` captures its tests' reads with: the
+# `io-mon` CLI beside `ct-test` and its shim in lib/, with its own loader
+# wrapper. `ct-io-mon` is the Nix package's monitor, built by io-mon's own
+# recipe from the revision flake.lock pins, so both packages ship one build.
+# After glibc is bundled (it reuses that loader) and before the closure pass.
+CT_IO_MON=$(nix build --no-link --print-out-paths "${ROOT_PATH}#packages.${CURRENT_NIX_SYSTEM}.ct-io-mon")
+bash "${ROOT_PATH}"/appimage-scripts/bundle_io_mon.sh "${APP_DIR}" "${CT_IO_MON}"
+
 ls -al "${APP_DIR}"/lib
 
 # Helper: skip patchelf on statically-linked binaries (e.g. Go binaries built with CGO_ENABLED=0)
@@ -396,6 +424,7 @@ PATCHELF_BINARIES=(
 	"${APP_DIR}"/bin/db-backend-record
 	"${APP_DIR}"/bin/ct-test
 	"${APP_DIR}"/bin/session-manager
+	"${APP_DIR}"/bin/ct-plugin-host
 	"${APP_DIR}"/bin/nargo
 	"${APP_DIR}"/bin/wazero
 	"${APP_DIR}"/bin/ctags
@@ -445,6 +474,11 @@ for pass in 1 2 3 4; do
 	for lib in "${APP_DIR}"/lib/*.so*; do
 		bundle_closure_of "${lib}"
 	done
+	# Ruby's own extensions are loaded by path, so nothing above names them:
+	# `require "fiddle"` needs a libffi that no program links.
+	while IFS= read -r lib; do
+		bundle_closure_of "${lib}"
+	done < <(find "${APP_DIR}/ruby/lib/ruby" -type f -name '*.so')
 	after=$(find "${APP_DIR}/lib" -maxdepth 1 -type f | wc -l | tr -d ' ')
 	echo "closure pass ${pass}: ${before} -> ${after} libs in ${APP_DIR}/lib"
 	[ "${before}" = "${after}" ] && break
@@ -477,6 +511,11 @@ for lib in "${APP_DIR}"/lib/*.so*; do
 	ld-linux* | libc.so.6 | libm.so.6 | libdl.so.2 | libpthread.so.0 | librt.so.1 | \
 		libutil.so.1 | libresolv.so.2 | libanl.so.1 | libnsl.so.1 | \
 		libBrokenLocale.so.1 | libthread_db.so.1 | libnss_*)
+		continue
+		;;
+	# io-mon's shim is LD_PRELOADed into the programs the tests run, and must
+	# carry no RUNPATH (appimage-scripts/bundle_io_mon.sh says why).
+	librepro_monitor_shim*)
 		continue
 		;;
 	esac
@@ -569,12 +608,31 @@ for binary in "${PATCHELF_BINARIES[@]}"; do
 	wrap_with_bundled_loader "$binary"
 done
 
+# Shell completion: the scripts `ct completion <shell>` prints, under the
+# AppDir's usr/share (beside the icons), where a prefix keeps them:
+# usr/share/bash-completion/completions/ct, usr/share/zsh/site-functions/_ct
+# and usr/share/fish/vendor_completions.d/ct.fish. No shell reads them inside
+# the image; they are there for whatever installs it to copy out:
+# scripts/release/ct-build-packages.sh puts them where the distribution's
+# shells look. Run through AppRun, after the loader wrappers above, so the
+# program that prints them is the one the image ships, started as a user
+# starts it.
+sh "${ROOT_PATH}"/scripts/release/ct-stage-completion.sh "${APP_DIR}/usr/share" "${APP_DIR}/AppRun"
+
+# Each bundled recorder records a program, or there is no package. On the
+# finished tree: the library paths are rewritten and the wrappers are in place.
+# The .deb and .rpm carry this tree (scripts/release/ct-build-packages.sh).
+bash "${ROOT_PATH}"/appimage-scripts/check_recorders.sh "${APP_DIR}"
+
 # Measure the staged tree before it is sealed. This is the only moment the
 # artefact's contents are readable without unpacking a squashfs: `cleanup` on
 # EXIT deletes ${APP_DIR}. The guard reports the RESOLVED Electron version and
 # every package outside the production dependency closure, by name, and fails
 # the build rather than publishing a signed artefact nobody has looked inside.
 bash "${ROOT_PATH}"/ci/test/electron-supply-chain.sh "${APP_DIR}"
+
+# The versions of Node.js, Electron and brotli, read from the staged programs.
+python3 "${ROOT_PATH}"/ci/test/shipped-runtimes.py --need node,electron,brotli "${APP_DIR}"
 
 APPIMAGE_ARCH=$CURRENT_ARCH
 if [[ $APPIMAGE_ARCH == "aarch64" ]]; then

@@ -10,6 +10,7 @@
 ## file through the real reader.
 
 import std/[os, posix, strutils, unittest]
+from std/times import `+`, initDuration
 
 import results
 from codetracer_ctfs/types import nil
@@ -17,6 +18,12 @@ from codetracer_trace_writer/multi_stream_writer import
   initMultiStreamWriter, registerPath, registerStep, close, closeCtfs
 
 import ctfs_sources
+from trace_forward import ownContainer, traceExportCommand
+from ../../common/trace_index import recordTrace, newID, markOwnRecording
+from ../../common/paths import DB_PATHS
+import ../../common/lang
+from ../../common/types as common_types import CalltraceMode
+from ../../common/ct_home_test_guard import requireIsolatedCodetracerHome
 
 const Base40Alphabet = "\0" & "0123456789abcdefghijklmnopqrstuvwxyz./-"
 
@@ -142,6 +149,48 @@ proc buildFilemap(): string =
   result.putVarString("/workspace/project/src/main.c")
   result.putVarString("/workspace/project")
 
+proc buildFilemapNaming(realPath: string): string =
+  ## A version 1 filemap whose one source entry, `s/0001`, names `realPath`.
+  result.add "FMAP"
+  result.putU16Le(1)
+  result.putU16Le(1)
+  result.putU64Le(base40Encode("s/0001"))
+  result.add char(2) # source file
+  result.add char(0) # flags
+  result.add char(0) # build id length
+  result.putVarString(realPath)
+  result.putVarString("/workspace/project")
+
+proc buildFilemapV2(statTuple: bool): string =
+  ## The layout codetracer-native-recorder writes (`serializeFilemap`,
+  ## `FilemapContentHashVersion`): a debug-symbol entry and a source entry,
+  ## each with a 16-byte content hash and a u64 size where version 1 had a
+  ## build id, and the stat tuple after the path when flags bit 2 is set.
+  let flags = if statTuple: char(0x04) else: char(0)
+  result.add "FMAP"
+  result.putU16Le(2)
+  result.putU16Le(2)
+  # A debug-symbol entry: its binary_ref follows the path (and stat tuple).
+  result.putU64Le(base40Encode("d/0001"))
+  result.add char(1) # debug symbol
+  result.add flags
+  for i in 0 ..< 16: result.add char(0xA0 + i) # content_hash
+  result.putU64Le(4096)                          # file_size
+  result.putVarString("/usr/lib/debug/main.debug")
+  if statTuple:
+    result.putU64Le(0x10); result.putU64Le(0x20); result.putU64Le(0x30)
+  result.putU64Le(base40Encode("b/0001"))        # binary_ref
+  # The source entry.
+  result.putU64Le(base40Encode("s/0001"))
+  result.add char(2) # source file
+  result.add flags
+  for i in 0 ..< 16: result.add char(0xB0 + i)
+  result.putU64Le(29)
+  result.putVarString("/workspace/project/src/main.c")
+  if statTuple:
+    result.putU64Le(0x11); result.putU64Le(0x21); result.putU64Le(0x31)
+  result.putVarString("/workspace/project")
+
 suite "CTFS source materialization":
   test "extracts paths and portable source files":
     let root = getTempDir() / "ctfs-sources-test-" & $getCurrentProcessId()
@@ -161,6 +210,32 @@ suite "CTFS source materialization":
     check readFile(outDir / "paths.json").contains("/workspace/project/src/main.c")
     check readFile(outDir / "files" / "workspace/project/src/main.c") ==
       "int main(void) { return 0; }\n"
+
+  test "reads a version 2 filemap, the recorder's, with and without the stat tuple":
+    # The recorder writes version 2 (codetracer-native-recorder 81f7398f0).
+    # The reader used to refuse it ("unsupported CTFS filemap version"), so
+    # no portable source of a recording it made was materialised.
+    for statTuple in [false, true]:
+      let root = getTempDir() / ("ctfs-sources-v2-test-" &
+        $getCurrentProcessId() & "-" & $statTuple)
+      removeDir(root)
+      createDir(root)
+      defer: removeDir(root)
+      let ctPath = root / "trace.ct"
+      let outDir = root / "out"
+      createDir(outDir)
+      writeMinimalCtfs(ctPath, @[
+        ("filemap.bin", buildFilemapV2(statTuple)),
+        ("s/0001", "int main(void) { return 0; }\n")
+      ])
+      checkpoint("stat tuple: " & $statTuple)
+      check materializeCtfsSources(ctPath, outDir)
+      let paths = readFile(outDir / "paths.json")
+      check paths.contains("/workspace/project/src/main.c")
+      # The debug-symbol entry names no source to materialise.
+      check not paths.contains("main.debug")
+      check readFile(outDir / "files" / "workspace/project/src/main.c") ==
+        "int main(void) { return 0; }\n"
 
   test "strips the record framing when meta.dat declares a line-count table":
     ## `paths.dat` records are bare path bytes by default, but `meta.dat`
@@ -283,7 +358,8 @@ const
                "/workspace/project/src/util.c"]
 
 proc buildMetaDat(version: uint16, extFlags: uint32 = 0,
-                  withPathList = false, argsCount = 0'u64): string =
+                  withPathList = false, argsCount = 0'u64;
+                  recordingId = RecordingId): string =
   ## A complete ``meta.dat`` body stamped with an explicit version, laid out
   ## as version 7 (``internal-files.md`` §"Metadata (meta.dat)"):
   ## ``flags_ext`` always present, nothing after ``recorder_id``.
@@ -295,7 +371,7 @@ proc buildMetaDat(version: uint16, extFlags: uint32 = 0,
   result.putU16Le(version)
   result.putU16Le(0)  # flags — no optional blocks
   result.putU32Le(extFlags)
-  result.putVarString(RecordingId)
+  result.putVarString(recordingId)
   result.putVarString(Program)
   result.putLeb128(argsCount)  # args (none follow: a count past 0 is a lie)
   result.putVarString(Workdir)
@@ -308,9 +384,11 @@ proc buildMetaDat(version: uint16, extFlags: uint32 = 0,
 proc writeContainerWithMetaDat(root: string, name: string, version: uint16,
                                extFlags: uint32 = 0,
                                withPathList = false,
-                               paths: seq[string] = SrcPaths): string =
+                               paths: seq[string] = SrcPaths;
+                               recordingId = RecordingId): string =
   result = root / name
-  var files = @[("meta.dat", buildMetaDat(version, extFlags, withPathList))]
+  var files = @[("meta.dat", buildMetaDat(version, extFlags, withPathList,
+                                          recordingId = recordingId))]
   if paths.len > 0:
     let (dat, off) = pathsTable(paths)
     files.add ("paths.dat", dat)
@@ -406,6 +484,26 @@ suite "CTFS meta.dat version gate":
     check unknownBit != 0'u32  # or the fixture below is not a fixture
     check refusal(writeContainerWithMetaDat(root, "badext.ct", 7,
       extFlags = unknownBit)).contains("unknown extended flag")
+
+    # Bit 1 declares MCR ordered-atomic events; this reader walks no MCR
+    # stream, so it reads a container declaring it, alone and beside bit 0.
+    for ext in [FlagExtMcrOrderedAtomicEvents,
+                FlagExtHasSourceReload or FlagExtMcrOrderedAtomicEvents]:
+      let declared = writeContainerWithMetaDat(root,
+        "mcr-ordered-atomic-" & $ext & ".ct", 7, extFlags = ext)
+      check refusal(declared) == ""
+
+    # Bit 2 is reserved: refused, naming the bit found and the bits
+    # implemented; beside bit 1, only the unknown bit is named.
+    let bit2 = refusal(writeContainerWithMetaDat(root, "bit2.ct", 7,
+      extFlags = 0x4'u32))
+    check bit2.contains("set: 0x00000004")
+    check bit2.contains("implements 0x00000003")
+    let bit2and1 = refusal(writeContainerWithMetaDat(root, "bit2and1.ct", 7,
+      extFlags = 0x6'u32))
+    check bit2and1.contains("set: 0x00000004")
+    check bit2and1.contains("implements 0x00000003")
+    check not bit2and1.contains("00000006")
 
     let short = root / "short.ct"
     writeMinimalCtfs(short, @[("meta.dat", buildMetaDat(7)[0 ..< 11])])
@@ -683,3 +781,350 @@ suite "the pinned writer's container":
     check output.contains(
       "ct host: warning: failed to extract CTFS portable sources: " &
       "invalid CTFS filemap")
+
+suite "CTFS filemap versions":
+  test "a filemap of a version no writer produces is refused by number":
+    let root = getTempDir() / "ctfs-sources-v3-test-" & $getCurrentProcessId()
+    removeDir(root)
+    createDir(root)
+    defer: removeDir(root)
+    var filemap = buildFilemapV2(false)
+    filemap[4] = char(3)
+    let ctPath = root / "trace.ct"
+    writeMinimalCtfs(ctPath, @[("filemap.bin", filemap)])
+    let output = captureStdout(proc () = discard materializeCtfsSources(ctPath, root))
+    check output.contains("unsupported CTFS filemap version 3")
+
+suite "CTFS sources are written only below files/":
+  ## The container's bytes go to its `files/` folder under the path's name;
+  ## the paths the container names are stand-ins, and so is the folder a
+  ## planted link points at, made in the test's own scratch folder.
+  proc scratch(name: string): string =
+    result = getTempDir() / ("ctfs-sources-below-" & name & "-" &
+                             $getCurrentProcessId())
+    removeDir(result)
+    createDir(result)
+
+  const Bytes = "int main(void) { return 0; }\n"
+
+  test "a path whose .. parts stay below its start is written at its resolved name":
+    let root = scratch("dotdot-resolved")
+    defer: removeDir(root)
+    let outDir = root / "out"
+    createDir(outDir)
+    writeMinimalCtfs(root / "trace.ct", @[
+      ("filemap.bin", buildFilemapNaming("/x/y/../a.c")),
+      ("s/0001", Bytes)])
+    discard materializeCtfsSources(root / "trace.ct", outDir)
+    check fileExists(outDir / "files" / "x" / "a.c")
+    check not dirExists(outDir / "files" / "x" / "y")
+
+  test "a path whose .. parts go above its start is not written at all":
+    let root = scratch("dotdot")
+    defer: removeDir(root)
+    let outDir = root / "a" / "b" / "out"
+    createDir(outDir)
+    writeMinimalCtfs(root / "trace.ct", @[
+      ("filemap.bin", buildFilemapNaming("/x/../../../../evil.c")),
+      ("s/0001", Bytes)])
+    discard materializeCtfsSources(root / "trace.ct", outDir)
+    check not fileExists(root / "evil.c")
+    check not fileExists(root / "a" / "evil.c")
+    check not fileExists(outDir / "files" / "evil.c")
+
+  test "a link below files/ is not written through":
+    let root = scratch("link")
+    defer: removeDir(root)
+    let outside = root / "outside"
+    createDir(outside / "project" / "src")
+    let outDir = root / "out"
+    createDir(outDir / "files")
+    createSymlink(outside, outDir / "files" / "workspace")
+    writeMinimalCtfs(root / "trace.ct", @[
+      ("filemap.bin", buildFilemapNaming("/workspace/project/src/main.c")),
+      ("s/0001", Bytes)])
+    discard materializeCtfsSources(root / "trace.ct", outDir)
+    check not fileExists(outside / "project" / "src" / "main.c")
+
+  test "a file the folder has already is not replaced":
+    let root = scratch("kept")
+    defer: removeDir(root)
+    let outDir = root / "out"
+    createDir(outDir / "files" / "workspace" / "project" / "src")
+    writeFile(outDir / "files" / "workspace" / "project" / "src" / "main.c",
+              "kept\n")
+    writeMinimalCtfs(root / "trace.ct", @[
+      ("filemap.bin", buildFilemapNaming("/workspace/project/src/main.c")),
+      ("s/0001", Bytes)])
+    discard materializeCtfsSources(root / "trace.ct", outDir)
+    check readFile(outDir / "files" / "workspace" / "project" / "src" /
+                   "main.c") == "kept\n"
+
+  test "the path list written beside files/ replaces a link, not its target":
+    let root = scratch("list-link")
+    defer: removeDir(root)
+    writeFile(root / "target.json", "stand-in\n")
+    let outDir = root / "out"
+    createDir(outDir)
+    createSymlink(root / "target.json", outDir / "paths.json")
+    writeMinimalCtfs(root / "trace.ct", @[
+      ("filemap.bin", buildFilemapNaming("/workspace/project/src/main.c")),
+      ("s/0001", Bytes)])
+    check materializeCtfsSources(root / "trace.ct", outDir)
+    check readFile(root / "target.json") == "stand-in\n"
+    check not symlinkExists(outDir / "paths.json")
+
+
+# ---------------------------------------------------------------------------
+# ct trace export --portable: only the container of an own recording
+# ---------------------------------------------------------------------------
+
+suite "ct trace export --portable takes only an own recording's container":
+  ## The index is the lane's scratch CODETRACER_HOME (refused otherwise,
+  ## before anything is written). A stand-in ct-mcr that only leaves a mark
+  ## shows whether the export went on.
+  requireIsolatedCodetracerHome([("the trace index", DB_PATHS[0])])
+  proc registered(folder, id: string) =
+    discard trace_index.recordTrace(
+      id, program = Program, args = @[], compileCommand = "", env = "",
+      workdir = Workdir, lang = LangNoir, sourceFolders = "",
+      lowLevelFolder = "", outputFolder = folder, test = false,
+      imported = false, shellID = -1, rrPid = -1, exitCode = 0,
+      calltrace = true, calltraceMode = CalltraceMode.FullRecord)
+
+  proc scratchFolder(name: string): string =
+    result = getTempDir() / ("ctfs-export-own-" & name & "-" & $getCurrentProcessId())
+    removeDir(result)
+    createDir(result / "rec")
+
+  proc standInMcr(root: string): tuple[path, mark: string] =
+    result.mark = root / "ct-mcr-ran"
+    result.path = root / "ct-mcr"
+    writeFile(result.path, "#!/bin/sh\ntouch '" & result.mark & "'\nexit 0\n")
+    setFilePermissions(result.path, {fpUserRead, fpUserWrite, fpUserExec})
+
+  test "an own recording's container, by itself, its folder or a link":
+    let root = scratchFolder("own")
+    defer: removeDir(root)
+    let folder = root / "rec"
+    let ct = writeContainerWithMetaDat(folder, "trace.ct", 7)
+    let id = trace_index.newID(test = false)
+    registered(folder, id)
+    markOwnRecording(id, folder, test = false, containerId = RecordingId)
+    createSymlink(folder, root / "link")
+    check ownContainer(ct)
+    check ownContainer(folder)
+    check ownContainer(root / "link" / "trace.ct")
+
+  test "a recording no record command marked here is refused":
+    let root = scratchFolder("not-own")
+    defer: removeDir(root)
+    let folder = root / "rec"
+    let ct = writeContainerWithMetaDat(folder, "trace.ct", 7)
+    registered(folder, trace_index.newID(test = false))
+    check not ownContainer(ct)
+    check not ownContainer(folder)
+
+  test "a container put by hand over an own one is refused":
+    let root = scratchFolder("replaced")
+    defer: removeDir(root)
+    let folder = root / "rec"
+    discard writeContainerWithMetaDat(folder, "trace.ct", 7)
+    let id = trace_index.newID(test = false)
+    registered(folder, id)
+    markOwnRecording(id, folder, test = false, containerId = RecordingId)
+    removeFile(folder / "trace.ct")
+    let received = writeContainerWithMetaDat(folder, "trace.ct", 7,
+      recordingId = "01949fcc-7d92-7e9c-aaaa-cccccccccccc")
+    check not ownContainer(received)
+
+  test "an own container changed in place since its mark is refused":
+    let root = scratchFolder("changed")
+    defer: removeDir(root)
+    let folder = root / "rec"
+    let container = writeContainerWithMetaDat(folder, "trace.ct", 7)
+    let id = trace_index.newID(test = false)
+    registered(folder, id)
+    markOwnRecording(id, folder, test = false, containerId = RecordingId)
+    check ownContainer(container)
+    # The same bytes, so the same id, written again later.
+    setLastModificationTime(container,
+      getLastModificationTime(container) + initDuration(seconds = 5))
+    check not ownContainer(container)
+
+  test "another file in an own recording's folder is refused":
+    let root = scratchFolder("other-file")
+    defer: removeDir(root)
+    let folder = root / "rec"
+    discard writeContainerWithMetaDat(folder, "trace.ct", 7)
+    let id = trace_index.newID(test = false)
+    registered(folder, id)
+    markOwnRecording(id, folder, test = false, containerId = RecordingId)
+    # A second container beside the own one, put there by hand.
+    let other = writeContainerWithMetaDat(folder, "zz-other.ct", 7,
+      recordingId = "01949fcc-7d92-7e9c-aaaa-dddddddddddd")
+    check not ownContainer(other)
+    # A file outside every own folder, even through a link from one.
+    let outside = writeContainerWithMetaDat(root, "outside.ct", 7)
+    createSymlink(outside, folder / "outside-link.ct")
+    check not ownContainer(folder / "outside-link.ct")
+
+  test "where the stamp and the export look at different files, the id decides":
+    # No trace.ct: the mark's stamp is of "a.ct" (the first *.ct by name, not
+    # a container), the export takes "z.ct" (the only one that is). Put there
+    # after the mark, "z.ct" leaves the stamp as it was.
+    proc layout(name, zId: string): string =
+      let root = scratchFolder(name)
+      let folder = root / "rec"
+      writeFile(folder / "a.ct", "not a container")
+      let id = trace_index.newID(test = false)
+      registered(folder, id)
+      markOwnRecording(id, folder, test = false, containerId = RecordingId)
+      writeContainerWithMetaDat(folder, "z.ct", 7, recordingId = zId)
+    let foreign = layout("id-other", "01949fcc-7d92-7e9c-aaaa-eeeeeeeeeeee")
+    defer: removeDir(foreign.parentDir.parentDir)
+    check not ownContainer(foreign)
+    # Control: the same, with "z.ct" holding the id the mark has.
+    let same = layout("id-same", RecordingId)
+    defer: removeDir(same.parentDir.parentDir)
+    check ownContainer(same)
+
+  test "the export refuses a recording that is not own before running ct-mcr":
+    let root = scratchFolder("export-refused")
+    defer: removeDir(root)
+    let folder = root / "rec"
+    let ct = writeContainerWithMetaDat(folder, "trace.ct", 7)
+    registered(folder, trace_index.newID(test = false))
+    let (mcr, mark) = standInMcr(root)
+    let saved = getEnv("CODETRACER_CT_MCR_CMD", "\0unset")
+    putEnv("CODETRACER_CT_MCR_CMD", mcr)
+    defer:
+      if saved == "\0unset": delEnv("CODETRACER_CT_MCR_CMD")
+      else: putEnv("CODETRACER_CT_MCR_CMD", saved)
+    check traceExportCommand(ct, root / "out.ct", portable = true) == 1
+    check not fileExists(mark)
+
+  test "control: the export of an own recording runs ct-mcr":
+    let root = scratchFolder("export-own")
+    defer: removeDir(root)
+    let folder = root / "rec"
+    let ct = writeContainerWithMetaDat(folder, "trace.ct", 7)
+    let id = trace_index.newID(test = false)
+    registered(folder, id)
+    markOwnRecording(id, folder, test = false, containerId = RecordingId)
+    let (mcr, mark) = standInMcr(root)
+    let saved = getEnv("CODETRACER_CT_MCR_CMD", "\0unset")
+    putEnv("CODETRACER_CT_MCR_CMD", mcr)
+    defer:
+      if saved == "\0unset": delEnv("CODETRACER_CT_MCR_CMD")
+      else: putEnv("CODETRACER_CT_MCR_CMD", saved)
+    check traceExportCommand(ct, root / "out.ct", portable = true) == 0
+    check fileExists(mark)
+
+suite "what a recorder that failed left":
+  let root = getTempDir() / ("ct-unusable-" & $getCurrentProcessId())
+  createDir(root)
+
+  proc written(name: string; steps: int; finish = true): string =
+    ## A container by the writer that every recorder uses.
+    result = root / name
+    var w = initMultiStreamWriter(result, "/src/program.rb").get()
+    let path = w.registerPath("/src/program.rb").get()
+    for i in 1 .. steps: w.registerStep(path, uint64(i), []).get()
+    if finish:
+      w.close().get()
+      w.closeCtfs().get()
+
+  proc loseBlocks(path, member: string) =
+    ## Points `member` at a block that the file does not have.
+    var data = readFile(path)
+    let first = if data[5].ord == 6: 24 else: 16
+    var name = ""
+    name.putU64Le(base40Encode(member))
+    var lost = ""
+    lost.putU64Le((1'u64 shl 63) or 0xFFFFFF'u64)
+    var found = false
+    for at in countup(first, 4096 - 24, 24):
+      if data[at + 16 ..< at + 24] == name:
+        for i in 0 ..< 8: data[at + 8 + i] = lost[i]
+        found = true
+    doAssert found, member & " is not in the container"
+    writeFile(path, data)
+
+  test "a whole container is a recording, one without steps is not":
+    check unusableContainer(written("whole.ct", 3)) == ""
+    let empty = written("empty.ct", 0)
+    check "no recorded step reached " & empty == unusableContainer(empty)
+    check unusableContainer(empty, withSteps = false) == ""
+    check "cannot be read" in unusableContainer(root / "absent.ct")
+
+  test "a container of another version is unusable, and a reader still says which":
+    let path = written("version.ct", 3)
+    var data = readFile(path)
+    data[5] = char(110)
+    writeFile(path, data)
+    check "cannot be read: its CTFS container version is 110" in unusableContainer(path)
+    check "Re-record" notin unusableContainer(path)
+    expect TraceFormatVersionRefused: discard readCtfsMetaDat(path)
+
+  test "a length or an offset beyond the file is an answer, wherever it stands":
+    # Eight bytes of ff .. 7f and of ff .. ff over every word that is in use.
+    # Before, some of them ended the program with a Defect.
+    let path = written("damaged.ct", 3)
+    let whole = readFile(path)
+    var tried, refused = 0
+    for word in ["\xff\xff\xff\xff\xff\xff\xff\x7f", "\xff\xff\xff\xff\xff\xff\xff\xff"]:
+      for at in countup(0, whole.len - 8, 8):
+        if whole[at ..< at + 8] == "\0\0\0\0\0\0\0\0" and at mod 4096 > 24: continue
+        writeFile(path, whole[0 ..< at] & word & whole[at + 8 .. ^1])
+        inc tried
+        try:
+          if unusableContainer(path).len > 0: inc refused
+        except Defect as e:
+          checkpoint "a Defect at " & $at & ": " & e.msg
+          fail()
+    checkpoint $tried & " tried, " & $refused & " refused"
+    check tried > 100
+    check refused > 20
+
+  test "a stream whose blocks are past the end of the file, with readable metadata":
+    let path = written("lost.ct", 3)
+    loseBlocks(path, "steps.dat")
+    check readCtfsMetaDat(path).program == "/src/program.rb"
+    for withSteps in [true, false]:
+      check "steps.dat" in unusableContainer(path, withSteps)
+
+  test "a cut-off container is an answer at every length":
+    let path = written("cut.ct", 3)
+    let whole = readFile(path)
+    for length in countup(0, whole.len - 1, 256):
+      writeFile(path, whole[0 ..< length])
+      try: discard unusableContainer(path)
+      except Defect as e:
+        checkpoint "a Defect at length " & $length & ": " & e.msg
+        fail()
+    writeFile(path, whole[0 ..< whole.len div 2])
+    check unusableContainer(path).len > 0
+
+  when defined(posix):
+    test "a real kill -9 of the writer":
+      # The writer keeps the last steps in memory: after a few of them nothing
+      # is in the file, and that is what is said.
+      for steps in [3, 20_000]:
+        let path = root / ("killed-" & $steps & ".ct")
+        let pid = fork()
+        if pid == 0:
+          discard written("killed-" & $steps & ".ct", steps, finish = false)
+          discard kill(getpid(), SIGKILL)
+        var status: cint
+        check waitpid(pid, status, 0) == pid
+        check WIFSIGNALED(status)
+        let problem = unusableContainer(path)
+        checkpoint $steps & " steps: " & problem
+        if steps == 3:
+          check "no recorded step reached" in problem or "cannot be read" in problem
+        else:
+          check problem == ""
+          check readCtfsMetaDat(path).program.len > 0
+
+  removeDir(root)

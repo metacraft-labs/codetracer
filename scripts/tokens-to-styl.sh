@@ -16,7 +16,9 @@
 #     every colour token of the `mapped` layer resolved through `alias` and
 #     `brand` to a `#rrggbb` hex in BOTH colour modes (Dark and Light). The
 #     terminal front-end paints from it, so the terminal and the desktop read
-#     one design-system revision through one resolver.
+#     one design-system revision through one resolver. It also carries the
+#     few `alias` primitive steps a native view names directly
+#     (`NIM_PRIMITIVES` below: `DesignPrimitive`, `DesignPrimitiveHex`).
 #
 #   * (with `--nim-out` and `--editor-theme DIR`, PLAT-47) the EDITOR THEME in
 #     the same Nim module, plus `editor-theme.styl` imported by `index.styl`:
@@ -123,6 +125,9 @@ def path_to_var(path_parts):
     return "-".join(sanitize_part(p) for p in path_parts)
 
 REF_RE = re.compile(r"^\{([^{}]+)\}$")
+# A zero length in a unit where zero means zero whatever the unit (not `%`,
+# `vh` or `vw`, which the token set uses for relative sizes).
+ZERO_LENGTH_RE = re.compile(r"-?0+(?:\.0+)?(?:px|rem|em)")
 
 def ref_to_var(ref_text: str) -> str:
     inner = ref_text.strip()[1:-1].strip()
@@ -152,6 +157,12 @@ def stylus_scalar(value):
         if is_hex_color(value):
             return value
         if is_css_dimension(value):
+            # A zero length needs no unit, and the stylesheets size nothing
+            # in px (docs/UI-Design-Decisions.md, enforced by
+            # ci/test/ui-design-decisions.py), so the design system's `0px`
+            # is written as a bare `0`.
+            if ZERO_LENGTH_RE.fullmatch(value):
+                return "0"
             return value
         return quote_string(value)
     return None
@@ -265,7 +276,7 @@ def render_file(title, flat_map, known_vars):
 # without it still work. Add a new collection folder here (or make it optional)
 # and it flows through with no other change.
 REQUIRED_LAYERS = ["brand", "alias", "mapped"]
-OPTIONAL_LAYERS = ["space"]
+OPTIONAL_LAYERS = ["space", "typography"]  # typography: built from Figma text styles
 
 layers = list(REQUIRED_LAYERS)
 for name in OPTIONAL_LAYERS:
@@ -411,6 +422,35 @@ NIM_MODES = ["Dark", "Light"]
   # The design system's two colour modes. A mode the design system stops
   # publishing is a loud failure below, not a silent fallback to $value.
 
+NIM_PRIMITIVES = [
+    # The `alias` and `brand` layers' primitive colour steps a native view
+    # names directly, by token path. The `mapped` layer has no semantic
+    # token for them, so without this list the Nim table cannot carry them
+    # and a view would have to mix a stand-in; the stylesheets already have
+    # them as stylus variables (`colors-success-800`, `colors-amber-800`,
+    # ...). Each is resolved like a mapped token, in every mode, into
+    # `DesignPrimitive` / `DesignPrimitiveHex`. A path the design system
+    # stops defining fails the run.
+    ("colors", "success", "800"),
+    ("colors", "warning", "800"),
+    ("colors", "error", "800"),
+    # The `needs input` status word's Light steps (`agent_harbor_palette.
+    # initiativeSessionWordColour`): amber/800 where it holds 4.5:1, amber/900
+    # where it does not. The brand palette's, with no alias name.
+    ("colors", "amber", "800"),
+    ("colors", "amber", "900"),
+    # The neutral step the milestone's planned mark and track take in Light,
+    # the lightest grey that holds WCAG 2.2 SC 1.4.11's 3:1 on every panel
+    # ground (`agent_harbor_palette.trackPlanned`).
+    ("colors", "grey", "400"),
+    # The action colour's ring step (`agent_harbor_palette.actionRingInk`):
+    # indigo/400 in Dark, indigo/700 in Light. It used to be read as the
+    # OTHER mode's `surface/action/primary-hover`, which held only while
+    # those two tokens happened to be these steps.
+    ("colors", "indigo", "400"),
+    ("colors", "indigo", "700"),
+]
+
 def nim_ident(path_parts):
     words = []
     for part in path_parts:
@@ -487,6 +527,8 @@ def emit_nim(out_file):
         "## Every colour token of the `mapped` layer, resolved through `alias` and",
         "## `brand` to a `#rrggbb` hex, in each colour mode the design system",
         "## publishes. `$value` (what the desktop's stylus uses) equals the Dark mode.",
+        "## `DesignPrimitive` adds the few `alias` primitive steps a view names",
+        "## directly, resolved the same way.",
         "",
         "type",
         "  DesignMode* = enum",
@@ -523,10 +565,22 @@ def emit_nim(out_file):
         for path, hexes in block_rows:
             variable = re.sub(r"([a-z])([A-Z])", r"\1-\2", path).replace("/", "-").lower()
             styl.append(f"{variable} = {hexes[default_mode]}")
+        # D-142: the panels that colour code themselves (Instructions, Shader
+        # Debug) paint a comment in the editor's own comment colour, as the
+        # terminal and GPUI panes already do, so these rules are emitted too.
+        styl_rules = [(path, hexes) for _ident, path, hexes in editor
+                      if path[len("editor-theme/rule/"):] in STYL_RULE_SCOPES
+                      and path.startswith("editor-theme/rule/")]
+        def styl_name(path):
+            return re.sub(r"([a-z])([A-Z])", r"\1-\2", path).replace("/", "-").replace(".", "-").lower()
+        for path, hexes in styl_rules:
+            styl.append(f"{styl_name(path)} = {hexes[default_mode]}")
         styl.append('if COLOR_MODE is defined and COLOR_MODE == "Light"')
         for path, hexes in block_rows:
             variable = re.sub(r"([a-z])([A-Z])", r"\1-\2", path).replace("/", "-").lower()
             styl.append(f"  {variable} = {hexes[1]}")
+        for path, hexes in styl_rules:
+            styl.append(f"  {styl_name(path)} = {hexes[1]}")
         (OUT_DIR / "editor-theme.styl").write_text("\n".join(styl) + "\n", encoding="utf-8")
         index = OUT_DIR / "index.styl"
         index.write_text(index.read_text(encoding="utf-8") + '@import "editor-theme.styl"\n', encoding="utf-8")
@@ -542,10 +596,35 @@ def emit_nim(out_file):
         for i, (scope, ident) in enumerate(rule_rows):
             sep = "," if i + 1 < len(rule_rows) else "]"
             lines.append(f"    (scope: \"{scope}\", token: {ident}){sep}")
+    # The primitive steps (`NIM_PRIMITIVES`), after everything above so the
+    # mapped table keeps its shape: an enum of their paths and their hexes.
+    for p in NIM_PRIMITIVES:
+        if not any(tuple(p) in flats[layer] and flats[layer][tuple(p)]["type"] == "color"
+                   for layer in ("alias", "brand")):
+            raise SystemExit(f"[ERROR] neither the alias nor the brand layer defines a colour token {'/'.join(p)}")
+    lines += ["",
+              "type",
+              "  DesignPrimitive* = enum",
+              "    ## The `alias` and `brand` layers' primitive colour steps a native view names",
+              "    ## directly (the generator's `NIM_PRIMITIVES`); the `mapped` layer has",
+              "    ## no semantic token for them."]
+    for p in NIM_PRIMITIVES:
+        lines.append(f"    {nim_ident(p).replace('dt', 'dp', 1)} = \"{'/'.join(p)}\"")
+    lines += ["", "const",
+              "  DesignPrimitiveHex*: array[DesignPrimitive, array[DesignMode, string]] = ["]
+    for i, p in enumerate(NIM_PRIMITIVES):
+        sep = "," if i + 1 < len(NIM_PRIMITIVES) else "]"
+        hexes = [resolve_hex(path_to_var(p), per_mode[m]) for m in NIM_MODES]
+        lines.append(f"    {nim_ident(p).replace('dt', 'dp', 1)}: [" +
+                     ", ".join(f'"{h}"' for h in hexes) + "]" + sep)
     lines.append("")
     Path(out_file).parent.mkdir(parents=True, exist_ok=True)
     Path(out_file).write_text("\n".join(lines), encoding="utf-8")
     print(f"[OK] wrote      : {Path(out_file).resolve()}")
+
+STYL_RULE_SCOPES = ("comment", "comment.doc")
+  # Editor token rules also given to the stylesheets (`editor-theme-rule-*` in
+  # editor-theme.styl), for panels that colour code without Monaco (D-142).
 
 EDITOR_THEME_FILES = {"Dark": "codetracerDark.json", "Light": "codetracerWhite.json"}
   # Which Monaco theme document is which design-system mode: the pair
@@ -559,6 +638,10 @@ EDITOR_GROUND_ROLES = [
     ("executionLine", "ExecutionLine"),
     ("executionPointer", "ExecutionPointer"),
     ("selection", "Selection"),
+    # Find-And-Incremental-Search.md OQ-F6: the in-document find's current
+    # match and every other match, on all three front-ends.
+    ("findMatch", "FindMatch"),
+    ("findMatchHighlight", "FindMatchHighlight"),
 ]
 
 def monaco_hex(value, where):

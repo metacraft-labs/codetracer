@@ -2,8 +2,15 @@
 # gpui-window-captures.sh — RE-TAKE the GPUI window's measurements on a real
 # compositor and assert them, end to end, from nothing but a checkout.
 #
-#   bash ci/test/gpui-window-captures.sh [plat45] [plat47] [plat48] [plat68] [plat69] [plat70a] [plat70b] [m71]
-#   just gpui-window-captures                 # all eight
+#   bash ci/test/gpui-window-captures.sh [plat45] [plat47] [plat48] [plat68] [plat69] [plat59] [plat70a] [plat70b] [m71] [vcsoffloop] [flowfirst] [plugins]
+#   just gpui-window-captures                 # all nine
+#   bash ci/test/gpui-window-captures.sh --shim-only    # step 1 only: the
+#                                             # windowed shim and the virtual
+#                                             # pointer (CI's ct-build job)
+#   bash ci/test/gpui-window-captures.sh --build-only   # steps 1-2 only: the
+#                                             # windowed shim and front-end the
+#                                             # GPUI scenario lane opens (the CI
+#                                             # shards that take no captures)
 #
 # The GPUI window suites (`test_plat45_three_media.nim`,
 # `test_plat47_gpui_window.nim`, `test_plat48_gpui_window.nim`,
@@ -17,7 +24,7 @@
 # run the committed record is REPLACED by a fresh measurement of this commit's
 # window and the suite asserts that, not the file a person last committed.
 #
-# For each capture named (default: all three):
+# For each capture named (default: all of them):
 #   1. isonim-gpui's WINDOWED shim (`--features gpui-backend`) and its
 #      `build/virtual-pointer`, built in isonim-gpui's own dev shell — the
 #      shell that declares the X/Wayland link libraries and the compositor
@@ -44,7 +51,7 @@
 # Prerequisites it does not build are refused BY NAME: the isonim-gpui
 # checkout (`ISONIM_GPUI_DIR`, default `../isonim-gpui`), `nix`, `nim`,
 # `tesseract`, and `REPLAY_SERVER_BIN` (default: the one `just build-once`
-# leaves in `src/build-debug/bin`). Run it inside this repo's dev shell.
+# leaves in `src/build-debug-repro/bin`). Run it inside this repo's dev shell.
 #
 # `GPUI_WINDOWED_TARGET_DIR` overrides where the windowed shim is built
 # (default `<isonim-gpui>/rust/target/windowed`, kept apart from
@@ -61,12 +68,27 @@ fail() {
 	exit 1
 }
 
+# CT_GPUI_SHIM_PREBUILT=1: the windowed shim and the virtual pointer are
+# already in place (CI's shards restore them from the ct-build job), so step 1
+# is skipped and only checked.
+build_only=0
+shim_only=0
+case "${1:-}" in
+--build-only)
+	build_only=1
+	shift
+	;;
+--shim-only)
+	shim_only=1
+	shift
+	;;
+esac
 which=("$@")
-[ "${#which[@]}" -gt 0 ] || which=(plat45 plat47 plat48 plat68 plat69 plat70a plat70b m71)
+[ "${#which[@]}" -gt 0 ] || which=(plat45 plat47 plat48 plat59 plat68 plat69 plat70a plat70b m71 vcsoffloop flowfirst plugins)
 for w in "${which[@]}"; do
 	case "${w}" in
-	plat45 | plat47 | plat48 | plat68 | plat69 | plat70a | plat70b | m71) ;;
-	*) fail "unknown capture '${w}' (plat45, plat47, plat48, plat68, plat69, plat70a, plat70b, m71)" ;;
+	plat45 | plat47 | plat48 | plat59 | plat68 | plat69 | plat70a | plat70b | m71 | vcsoffloop | flowfirst | plugins) ;;
+	*) fail "unknown capture '${w}' (plat45, plat47, plat48, plat59, plat68, plat69, plat70a, plat70b, m71, vcsoffloop, flowfirst, plugins)" ;;
 	esac
 done
 
@@ -75,35 +97,50 @@ done
 for tool in nix nim tesseract python3; do
 	command -v "${tool}" >/dev/null 2>&1 || fail "'${tool}' is not on PATH (run inside the dev shell)"
 done
-# The repro output root FIRST, then the tup tree. `src/build-debug` does not
-# exist in a checkout only ever built through `repro`, which is why this used
-# to refuse a replay-server that was in fact built (codetracer-pm
-# `issues/2026-09-29-replay-server-discovery-misses-the-repro-build-output-root.md`).
+# The build's output root FIRST (`CODETRACER_BUILD_DIR`, which the dev shell
+# sets and which may name another checkout's build), then this checkout's own
+# `src/build-debug-repro`.
 _ct_replay_default="${CODETRACER_BUILD_DIR:-${root}/src/build-debug-repro}/bin/replay-server"
 [ -x "${_ct_replay_default}" ] ||
-	_ct_replay_default="${root}/src/build-debug/bin/replay-server"
+	_ct_replay_default="${root}/src/build-debug-repro/bin/replay-server"
 export REPLAY_SERVER_BIN="${REPLAY_SERVER_BIN:-${_ct_replay_default}}"
 [ -x "${REPLAY_SERVER_BIN}" ] || fail "no replay-server at ${REPLAY_SERVER_BIN} (just build-once)"
 
 # ---- 1. the windowed shim and the virtual pointer, in isonim-gpui's shell ---
 target="${GPUI_WINDOWED_TARGET_DIR:-${ISONIM_GPUI}/rust/target/windowed}"
-echo "=== isonim-gpui: the windowed shim (${target}) and build/virtual-pointer"
-(cd "${ISONIM_GPUI}" && nix develop --command bash -c \
-	"cd rust && CARGO_TARGET_DIR='${target}' cargo build --features gpui-backend &&
-	 cd .. && bash scripts/build-virtual-pointer.sh") ||
-	fail "could not build isonim-gpui's windowed shim or its virtual pointer"
 shim="${target}/debug/libgpui_nim_shim.so"
+if [ "${CT_GPUI_SHIM_PREBUILT:-0}" = 1 ]; then
+	echo "=== isonim-gpui: the windowed shim and build/virtual-pointer are prebuilt (CT_GPUI_SHIM_PREBUILT=1)"
+	[ -x "${ISONIM_GPUI}/build/virtual-pointer" ] ||
+		fail "CT_GPUI_SHIM_PREBUILT=1, but there is no ${ISONIM_GPUI}/build/virtual-pointer"
+else
+	echo "=== isonim-gpui: the windowed shim (${target}) and build/virtual-pointer"
+	gcroot=()
+	[ -n "${CT_GCROOT_DIR:-}" ] && gcroot=(--profile "${CT_GCROOT_DIR}/isonim-gpui-shell")
+	(cd "${ISONIM_GPUI}" && nix develop ${gcroot[@]+"${gcroot[@]}"} --command bash -c \
+		"cd rust && CARGO_TARGET_DIR='${target}' cargo build --features gpui-backend &&
+		 cd .. && bash scripts/build-virtual-pointer.sh") ||
+		fail "could not build isonim-gpui's windowed shim or its virtual pointer"
+fi
 [ -f "${shim}" ] || fail "the windowed shim is not at ${shim}"
+if [ "${shim_only}" = 1 ]; then
+	echo "gpui-window-captures: built ${shim} and build/virtual-pointer (--shim-only)"
+	exit 0
+fi
 
 # ---- 2. this checkout's GPUI front-end, pinned to that shim -----------------
 echo "=== build/bin/codetracer-gpui-window against ${shim}"
 mkdir -p build/bin
-nim c --hints:off --warnings:off --mm:orc -d:release \
+nim c --hints:off --warnings:off --mm:orc -d:release -d:ctCheckoutFonts \
 	--path:src/frontend/viewmodel \
 	--nimcache:build/nimcache/codetracer-gpui-window \
 	"-d:gpuiShimPath=${shim}" \
 	-o:build/bin/codetracer-gpui-window src/frontend/gpui/main.nim ||
 	fail "could not build the windowed codetracer-gpui"
+if [ "${build_only}" = 1 ]; then
+	echo "gpui-window-captures: built build/bin/codetracer-gpui-window (--build-only)"
+	exit 0
+fi
 
 # ---- 3. the recordings -------------------------------------------------------
 #
@@ -112,12 +149,23 @@ nim c --hints:off --warnings:off --mm:orc -d:release \
 # corpus, so a name alone cannot be resolved (`test_window_capture_fixtures.nim`
 # asserts every capture's recordings resolve). The provider reuses a recording
 # whose program is unchanged, so this is cheap when they already exist.
-echo "=== recording the fixtures ${which[*]} open"
-nim c -r --hints:off --warnings:off --path:src/frontend/tui/tests \
-	--nimcache:build/nimcache/window-capture-fixtures \
-	-o:build/window-capture-fixtures \
-	src/frontend/tui/tests/fixtures/window_capture_fixtures.nim "${which[@]}" ||
-	fail "could not record the fixtures ${which[*]} open"
+#
+# plat59 is not one of them: it opens the committed gl_scene recording
+# (visual_fixture.nim), which nothing here records, and the recorder's
+# `WindowCaptures` does not list it. Passing it failed the whole step with
+# "unknown capture 'plat59'" whenever the default list ran.
+recorded=()
+for w in "${which[@]}"; do
+	[ "$w" = plat59 ] || recorded+=("$w")
+done
+if [ "${#recorded[@]}" -gt 0 ]; then
+	echo "=== recording the fixtures ${recorded[*]} open"
+	nim c -r --hints:off --warnings:off --path:src/frontend/tui/tests \
+		--nimcache:build/nimcache/window-capture-fixtures \
+		-o:build/window-capture-fixtures \
+		src/frontend/tui/tests/fixtures/window_capture_fixtures.nim "${recorded[@]}" ||
+		fail "could not record the fixtures ${recorded[*]} open"
+fi
 
 # ---- 3b. the no-display refusal, with the binary that CAN open a window -----
 #
@@ -208,6 +256,59 @@ for w in "${which[@]}"; do
 		in_compositor_shell "CODETRACER_PLAT68_ISONIM_GPUI='${ISONIM_GPUI}' bash ci/test/plat68-cua-window.sh" &&
 			bash ci/test/plat68-cua-window.sh --record &&
 			suite gpui-shell src/frontend/gpui/tests/test_plat68_cua_window.nim ||
+			failed+=("${w}")
+		;;
+	vcsoffloop)
+		# The window answers a key while the VCS pane's git is held by a
+		# fake git first on PATH; the record is the window's own trace order.
+		in_compositor_shell "CODETRACER_VCSOFF_ISONIM_GPUI='${ISONIM_GPUI}' bash ci/test/gpui-vcs-off-loop-window.sh" &&
+			bash ci/test/gpui-vcs-off-loop-window.sh --record &&
+			suite gpui-shell src/frontend/gpui/tests/test_gpui_vcs_off_loop_window.nim ||
+			failed+=("${w}")
+		;;
+	flowfirst)
+		# The window maps before the first stop's flow answers: the flow's
+		# answer held by a proxy in front of the replay-server; the record is
+		# sway's tree while it is held and the window's own trace order.
+		in_compositor_shell "CODETRACER_FLOWFIRST_ISONIM_GPUI='${ISONIM_GPUI}' bash ci/test/gpui-flow-first-window.sh" &&
+			bash ci/test/gpui-flow-first-window.sh --record &&
+			suite gpui-shell src/frontend/gpui/tests/test_gpui_flow_first_window.nim ||
+			failed+=("${w}")
+		;;
+	plugins)
+		# Installed plugins in the window (Extensibility-Model §11): the
+		# `acme-tools` test package installed as a component, consent, one
+		# process for both plugins, a docked pane, a command, a restart,
+		# `--no-extensions`, the input defences, a plugin pane's keys and
+		# click and its decorations, and the `ct-lens` package's three
+		# plugins; the record is the window's own trace, the process table
+		# and OCR of its frames.
+		in_compositor_shell "CODETRACER_PLUGINS_ISONIM_GPUI='${ISONIM_GPUI}' bash ci/test/gpui-plugins-window.sh" &&
+			bash ci/test/gpui-plugins-window.sh --record &&
+			suite gpui-shell src/frontend/gpui/tests/test_gpui_plugins_window.nim ||
+			failed+=("${w}")
+		;;
+	plat59)
+		# The Video Player's frames on the `gl_scene` visual recording: its
+		# tab pressed by the virtual pointer, frame 30 and the last frame by
+		# real keys. Linux has no off-screen GPUI renderer, so these are the
+		# window's pixels. Needs what the desktop's Visual Replay needs: ct-mcr
+		# and ct_gfx_player.
+		# shellcheck disable=SC1090,SC1091 # written by the script just run
+		if ! bash ci/test/visual-replay-tools.sh build/plat59-tools.env ||
+			! . build/plat59-tools.env; then
+			failed+=("${w}")
+			continue
+		fi
+		# The committed gl_scene recording (the examples/recordings submodule).
+		[ -f examples/recordings/mcr/linux-x86_64/visual-gl-scene/gfx_stream/gfx_frames.idx ] || {
+			echo "gpui-window-captures: the gl_scene recording is not checked out (git submodule update --init examples/recordings)" >&2
+			failed+=("${w}")
+			continue
+		}
+		in_compositor_shell "bash ci/test/plat59-gpui-window.sh" &&
+			python3 ci/test/plat59_gpui_window.py record &&
+			suite gpui-shell src/frontend/gpui/tests/test_plat59_gpui_window.nim ||
 			failed+=("${w}")
 		;;
 	plat70a)

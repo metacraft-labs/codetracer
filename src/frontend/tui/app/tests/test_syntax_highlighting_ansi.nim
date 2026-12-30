@@ -6,7 +6,7 @@
 ## file in a language with no grammar renders unhighlighted rather than
 ## failing."
 ##
-## Both, and a third the first two rest on: that the ten vendored grammars are
+## Both, and a third the first two rest on: that the eleven vendored grammars are
 ## really linked and really parse. A palette of nine distinct styles says
 ## nothing if every file lands in `hmNone`, and "it did not fail" is satisfied
 ## by a highlighter that never highlights anything.
@@ -15,9 +15,9 @@
 ## `codetracer-specs/Testing/Verification-Harness-Traps.md` §4: assert what the
 ## highlighter FOUND before asserting what it did not.
 ##
-##   1. all ten grammars in `build/grammars/libcodetracer_tui_grammars.a` are
-##      reachable and parse their own language — asserted as the COUNT ten,
-##      because the archive holds exactly ten and a loop that skipped one would
+##   1. all eleven grammars in `build/grammars/libcodetracer_tui_grammars.a` are
+##      reachable and parse their own language — asserted as the COUNT eleven,
+##      because the archive holds exactly eleven and a loop that skipped one would
 ##      satisfy "at least one";
 ##   2. the twelve token classes map to twelve DISTINCT `CellStyle`s — the count
 ##      again, not a spot check of two of them;
@@ -60,6 +60,7 @@
 ## campaign.
 
 import std/[strutils, unittest]
+import ../../../../common/assertion_tally
 
 import isonim_tui
 
@@ -70,7 +71,7 @@ import ../views/source_pane
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count, and inside a `const` block the
 # declaration is invisible to it.
-const ExpectedAssertions = 155
+const ExpectedAssertions = 160
 
 var countedAssertions = 0
 
@@ -91,7 +92,8 @@ const
     ("probe.move", giMoveOnAptos,
      "module a::b {\n  public fun f(): u64 { 1 }\n}\n"),
     ("probe.sw", giSway, "contract;\nfn main() -> u64 {\n  1\n}\n"),
-    ("probe.tolk", giTolk, "fun main(): int {\n  return 1;\n}\n")]
+    ("probe.tolk", giTolk, "fun main(): int {\n  return 1;\n}\n"),
+    ("probe.toml", giToml, "[package]\nname = \"probe\"\n")]
     ## One snippet per vendored grammar. The SNIPPETS ARE REAL SOURCE in each
     ## language, not filler: a grammar handed nonsense still parses (to an
     ## error tree) and would satisfy "it did not raise" while proving nothing
@@ -139,12 +141,12 @@ proc modelFor(path: string; lines: seq[string];
 
 suite "CTUI-5: syntax highlighting and its ANSI styles":
 
-  test "all ten vendored grammars parse their own language":
+  test "all eleven vendored grammars parse their own language":
     # THE POSITIVE CONTROL FOR EVERYTHING BELOW. `build-tui-grammars.sh`
-    # archives exactly ten grammars — `nm` on the archive shows ten
+    # archives exactly eleven grammars — `nm` on the archive shows eleven
     # `tree_sitter_<name>` symbols — so the membership is knowable and the
     # control is the COUNT (Verification-Harness-Traps §4b).
-    ck GrammarProbes.len == 10
+    ck GrammarProbes.len == 11
     var reached: seq[GrammarId] = @[]
     var parsed = 0
     for (path, grammar, source) in GrammarProbes:
@@ -163,8 +165,8 @@ suite "CTUI-5: syntax highlighting and its ANSI styles":
         reached.add grammar
     checkpoint("grammars parsed with at least one classified token: " &
                $parsed & " of " & $GrammarProbes.len)
-    ck reached.len == 10
-    ck parsed == 10
+    ck reached.len == 11
+    ck parsed == 11
 
   test "the twenty token classes carry twenty distinct styles":
     # Not a spot check. A palette with one repeat renders two classes
@@ -175,12 +177,10 @@ suite "CTUI-5: syntax highlighting and its ANSI styles":
       let style = tokenStyle(class)
       ck style notin seen
       seen.add style
-    # Twelve since PLAT-47: a string's quote, a square bracket and a
-    # decorator, the scopes the desktop's Monaco Python tokenizer colours on
-    # their own; twenty since its B4, the eight scopes the desktop's other
-    # Monaco tokenizers colour on their own.
-    ck seen.len == 20
-    ck ord(high(TokenClass)) - ord(low(TokenClass)) + 1 == 20
+    # Twelve since PLAT-47, twenty since B4, twenty-one with `tcFunction`
+    # (`support.function`: CSS functions & shader calls).
+    ck seen.len == 21
+    ck ord(high(TokenClass)) - ord(low(TokenClass)) + 1 == 21
     # And the default class really is the terminal default, so unhighlighted
     # text is unstyled rather than styled-to-look-unstyled.
     ck tokenStyle(tcPlain).isDefault
@@ -417,7 +417,7 @@ suite "CTUI-5: syntax highlighting and its ANSI styles":
     ck cache.parseCount == 3
     ck cache.lookupCount == 23
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

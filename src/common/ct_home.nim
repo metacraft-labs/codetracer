@@ -80,13 +80,13 @@ type
     chaLauncher = "launcher"
 
 proc codetracerHome*(): string =
-  ## The absolute value of `$CODETRACER_HOME`, or "" when it is unset or
-  ## empty. A relative value is resolved against this process's current
-  ## directory, so a child started elsewhere still agrees with its parent only
-  ## if the value was absolute — every harness in this repository sets an
-  ## absolute one.
+  ## The value of `$CODETRACER_HOME`, or "" when it is unset, empty or
+  ## RELATIVE. A relative value is ignored, as the XDG Base Directory
+  ## specification has it for `XDG_*_HOME` (SEC-895): resolving it against
+  ## the current directory would take the user's settings from whatever
+  ## folder `ct` was started in.
   let raw = env.get(CodetracerHomeEnvVar, "").strip()
-  if raw.len == 0:
+  if raw.len == 0 or not raw.isAbsolute:
     return ""
   when defined(js):
     when defined(ctRenderer):
@@ -126,8 +126,11 @@ proc userHomeDir*(): string =
     getHomeDir()
 
 proc xdgOrHome(xdgVar: string; homeRelative: openArray[string]): string =
+  ## `$<xdgVar>` when it is set to an ABSOLUTE path, else the home-relative
+  ## default. A relative value is ignored, as the XDG Base Directory
+  ## specification requires (SEC-895).
   let xdg = env.get(xdgVar, "")
-  if xdg.len > 0:
+  if xdg.len > 0 and xdg.isAbsolute:
     return xdg
   result = userHomeDir()
   for part in homeRelative:

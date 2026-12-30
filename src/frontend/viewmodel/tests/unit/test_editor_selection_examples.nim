@@ -33,6 +33,7 @@
 ## its CONTROL not be the same function; this is the shape that satisfies it.
 
 import std/[options, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../editor/change_set
 import ../../editor/selection
@@ -48,7 +49,7 @@ template counted(condition: untyped) =
   check condition
 
 const ExpectedAssertions = 249
-  ## Asserted by the last case against the runtime tally.
+  ## Asserted against the runtime tally after the last test (`whenEveryTestRan`).
 
 const LadderTabSize = 4
 
@@ -781,7 +782,6 @@ suite "PLAT-26 — the twelve primitives, with the answers written out":
 # The tally
 # ---------------------------------------------------------------------------
 
-suite "PLAT-26 — the tally":
-  test "assertion count":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

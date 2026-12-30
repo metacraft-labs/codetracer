@@ -200,10 +200,14 @@ suite "Headless app — launch":
     # bottom (`layout_model.sharedDefaultDocked`).
     # PLAT-52: `paneTerminalOutput` left this set — the session's
     # `TerminalOutputVM` is its ViewModel. PLAT-58: `paneRequests` left it —
-    # the session's `RequestPanelVM` is its ViewModel.
+    # the session's `RequestPanelVM` is its ViewModel. PLAT-63 adds the
+    # Verification pane: its ViewModel is the WINDOW's (a run of the
+    # project), which the front-ends attach, as Problems'. CTFEAT-M4
+    # (`CIP-AREQ2`) adds the CI pane: its `CiPanelVM` is the window's too,
+    # owned by the front-end host, not by the replay session.
     const DesktopOnlyPanes = {paneVcs, paneAgentActivity,
                               paneTestResults, paneConstraints,
-                              paneProblems}
+                              paneProblems, paneVerification, paneCi}
     var replayPanes = 0
     var editPanes = 0
     var desktopPanes = 0
@@ -220,12 +224,16 @@ suite "Headless app — launch":
         # show a replay session's data under an editor's title.
         check slot.paneViewModel(p).isNil
         check not slot.paneIsLive(p)
+      elif p in {paneVideoPlayer, panePixelHistory, paneShaderDebug}:
+        # A recording's graphics, which this one has none of: the session
+        # holds their ViewModels only for a recording that does.
+        check slot.paneViewModel(p).isNil
       else:
         inc replayPanes
         check not slot.paneViewModel(p).isNil
     checkpoint("replay panes " & $replayPanes & ", edit-only " & $editPanes)
     check editPanes == 1
-    check desktopPanes == 5
+    check desktopPanes == 7
     check replayPanes > 0
     # The pane PLAT-41 moved, pinned by name so the move cannot be undone
     # quietly by re-adding it to the set above.
@@ -572,7 +580,7 @@ suite "Headless app — saving and restoring layouts":
     try:
       discard app.openSession(mockBackend().toBackendService(), "b",
         layout = initLayout(defaultReplayLayout(), @[DockedPane(
-          pane: paneEventLog, edge: leBottom, order: 0)]))
+          id: paneId(paneEventLog), edge: leBottom, order: 0)]))
     except HeadlessAppError:
       caught = true
     check caught

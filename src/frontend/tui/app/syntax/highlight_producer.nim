@@ -53,6 +53,9 @@ type
       ## be reconciled against the wrong history. Refused instead.
     version*: DocumentVersion
     text*: string
+    tabSize*: int
+      ## The columns a tab draws in (`editor.tabSize`, the document's view
+      ## policy), which the spans' cells are counted by; 0: the default.
 
   HighlightResult* = object
     ## The parse of one request's text, line by line.
@@ -65,6 +68,8 @@ type
       ## The last parse that arrived, whole — true of `parsedVersion`.
     parsedVersion*: DocumentVersion
     parsedText*: string
+    parsedTabSize*: int
+      ## The tab size the last parse's cells were counted at.
     hasParse*: bool
     held*: Table[int, seq[SyntaxSpan]]
       ## 1-based line (at `heldVersion`) → spans, for a document that has
@@ -81,6 +86,7 @@ type
       ## Whether `held` was built for `heldVersion` (it may legitimately be
       ## empty: every line around the viewport was edited).
     requested*: DocumentVersion
+    requestedTabSize*: int
     hasRequest*: bool
     report*: StalenessReport
       ## Arrivals only: one count per line reconciled when a STALE parse
@@ -117,7 +123,11 @@ func lineOfOffset(starts: openArray[int]; offset: int): int =
 proc highlightRequestFor*(d: EditingDocument;
                           bufferSerial = 0): HighlightRequest =
   HighlightRequest(path: d.path, bufferSerial: bufferSerial,
-                   version: d.version, text: d.text)
+                   version: d.version, text: d.text,
+                   tabSize: d.viewPolicy.tabSize)
+
+func tabSizeOf(req: HighlightRequest): int =
+  if req.tabSize > 0: req.tabSize else: DefaultColumnPolicy.tabSize
 
 proc computeHighlight*(req: HighlightRequest): HighlightResult =
   ## THE PARSE. Pure over the request; this is what the host's worker runs.
@@ -128,16 +138,23 @@ proc computeHighlight*(req: HighlightRequest): HighlightResult =
       lines.add req.text[start ..< i]
       start = i + 1
   lines.add req.text[start .. ^1]
-  HighlightResult(request: req, highlight: highlightWindow(req.path, 1, lines))
+  HighlightResult(request: req,
+                  highlight: highlightWindow(req.path, 1, lines,
+                                             tabSize = req.tabSizeOf))
 
 proc needsRequest*(bh: BufferHighlights; d: EditingDocument): bool =
   ## Whether the render path should ask for a parse of the current version:
   ## nothing current has arrived and nothing current is in flight.
-  not (bh.hasParse and bh.parsedVersion == d.version) and
-    not (bh.hasRequest and bh.requested == d.version)
+  ## A changed tab size (`editor.tabSize`) asks again: the cells move.
+  let tab = HighlightRequest(tabSize: d.viewPolicy.tabSize).tabSizeOf
+  not (bh.hasParse and bh.parsedVersion == d.version and
+       bh.parsedTabSize == tab) and
+    not (bh.hasRequest and bh.requested == d.version and
+         bh.requestedTabSize == tab)
 
 proc noteRequested*(bh: var BufferHighlights; req: HighlightRequest) =
   bh.requested = req.version
+  bh.requestedTabSize = req.tabSizeOf
   bh.hasRequest = true
 
 proc reconcileLines(bh: var BufferHighlights; d: EditingDocument;
@@ -189,6 +206,7 @@ proc installHighlight*(bh: var BufferHighlights; d: EditingDocument;
   bh.parsed = res.highlight
   bh.parsedVersion = res.request.version
   bh.parsedText = res.request.text
+  bh.parsedTabSize = res.request.tabSizeOf
   bh.hasParse = true
   if res.request.version == d.version:
     # CURRENT: one `roApplied` for the arrival, and the parse is the answer.
@@ -268,3 +286,30 @@ proc spansForWindow*(bh: BufferHighlights; d: EditingDocument;
       for sp in result[i].mitems:
         sp.startCell += shift
         sp.endCell += shift
+
+# ---------------------------------------------------------------------------
+# Unified Syntax Core (`SyntaxHighlightVM`) projection into TUI `SyntaxSpan`s
+# ---------------------------------------------------------------------------
+
+func tuiSpansToSyntaxSpans*(spans: openArray[TuiSpan]): seq[SyntaxSpan] =
+  ## Project unified `TuiSpan`s from `codetracer_embed`'s shared syntax core
+  ## into TUI `SyntaxSpan`s for terminal cell-grid painting.
+  result = newSeqOfCap[SyntaxSpan](spans.len)
+  for sp in spans:
+    if sp.endCell > sp.startCell:
+      result.add SyntaxSpan(startCell: sp.startCell, endCell: sp.endCell,
+                            class: sp.class)
+
+func resolvedSpansToSyntaxSpans*(spans: openArray[ResolvedSpan]): seq[SyntaxSpan] =
+  ## Project unified `ResolvedSpan`s directly to TUI `SyntaxSpan`s.
+  tuiSpansToSyntaxSpans(toTuiSpans(spans))
+
+proc spansForWindowFromSyntaxVM*(vm: SyntaxHighlightVM;
+                                 firstLine, count: int): seq[seq[SyntaxSpan]] =
+  ## Query the shared headless `SyntaxHighlightVM` strictly over the visible
+  ## viewport `[firstLine ..< firstLine + count)` (1-based) and project to TUI
+  ## `SyntaxSpan`s — zero linear `lineStartsOf(d.text)` scan.
+  let tuiRows = vm.viewportTuiSpans(firstLine, count)
+  result = newSeq[seq[SyntaxSpan]](tuiRows.len)
+  for i, row in tuiRows:
+    result[i] = tuiSpansToSyntaxSpans(row)

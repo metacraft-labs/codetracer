@@ -25,22 +25,28 @@
 ##
 ## Runs on the C and JS backends (`vm-unit`, `vm-unit-js`).
 
-import std/[json, jsonutils, options, sets, tables, unittest]
+import std/[json, jsonutils, monotimes, options, sequtils, sets, strutils,
+            tables, unittest]
+from std/times import inNanoseconds
 
 import isonim/core/[async_compat, computation, owner, signals]
+from isonim/viewmodel import isDisposed
 
 import ../../backend/mock_backend
+import ../../sdk/[breakpoints, debugger_session, trace_source]
 import ../../session_vm
 import ../../store/replay_data_store
 import ../../store/types
-import ../../sync/[action_relay, mirror_session, sync_host, sync_publisher,
-                   sync_subscriber, synced_signals, transport]
+import ../../sync/[action_relay, mirror_session, plugin_follow, sync_host,
+                   sync_publisher, sync_subscriber, synced_signals, transport]
 import ../../viewmodels/[calltrace_vm, debug_controls_vm, event_log_vm,
                          flow_layout, flow_vm,
                          filesystem_vm, pixel_history_vm, request_panel_vm,
                          terminal_output_model,
                          terminal_output_vm, visual_replay_client,
-                         state_vm]
+                         state_vm, step_list_vm, origin_chain_vm,
+                         origin_chain_types, low_level_code_vm,
+                         generated_code_anchors]
 import ../../viewport
 import ./in_memory_transport
 
@@ -119,7 +125,7 @@ suite "the mirrored signals":
       for owner in ["store.", "state.", "calltrace.", "eventLog.", "flow.",
                     "editor.", "timeline.", "debugControls.", "searchResults.",
                     "pointList.", "scratchpad.", "fileTree.",
-                    "terminalOutput.", "requestPanel."]:
+                    "terminalOutput.", "requestPanel.", "lowLevelCode."]:
         var n = 0
         for k in reg.keys:
           if k.len > owner.len and k[0 ..< owner.len] == owner:
@@ -127,8 +133,20 @@ suite "the mirrored signals":
         checkpoint owner
         ck n > 0
       # A new signal that cannot be mirrored must be noticed here, not
-      # discovered as a webview that disagrees with its primary.
-      ck reg.skippedKeys == @["state.lastContextMenu"]
+      # discovered as a webview that disagrees with its primary. Each one
+      # here holds closures, which no transport carries:
+      ck reg.skippedKeys == @[
+        # the last right-click menu, its entries' actions;
+        "state.lastContextMenu",
+        # hooks to open a virtual file and the trace a log line names:
+        # closures; `ci_panel_bridge.bindEditorVM` sets the second, nothing in
+        # production sets the first. The virtual files themselves are mirrored.
+        "editor.onOpenVirtualFile",
+        "editor.onOpenTraceFromVirtualFile"]
+      # The chronology's preset and typed sort column are names, and are
+      # mirrored (`synced_signals`' hooks for the two distinct strings).
+      ck "eventLog.presetSignal" in reg.keys
+      ck "eventLog.typedSortCol" in reg.keys
       done()
 
 suite "the publisher":
@@ -257,6 +275,26 @@ suite "a primary and its mirror":
       ck mirror.session.calltraceVM.selectedEntry.val == some(1'i64)
       ck mirror.session.stateVM.selectedPath.val == "w"
       mirror.dispose()
+      host.dispose()
+      done()
+
+  test "closing a mirror ends its toolbar ViewModel":
+    # The toolbar's ViewModel is built with no owner (`session_vm`), so the
+    # mirror's root does not end it; `MirrorSession.dispose` has to. A
+    # `ct host` tab and the VS Code panel close their mirror this way.
+    createRoot proc(done: proc()) =
+      let (primary, _) = newPrimary()
+      let host = newSyncHost(manual)
+      host.addPrimary("s1", primary)
+      let link = newInMemoryLink()
+      host.attach(link.a)
+      let mirror = createMirrorSession(link.b)
+      link.settle()
+      let toolbar = mirror.session.debugControlsVM
+      ck not toolbar.isNil
+      ck not toolbar.isDisposed
+      mirror.dispose()
+      ck toolbar.isDisposed
       host.dispose()
       done()
 
@@ -596,7 +634,7 @@ suite "a primary and its mirror":
       let windows = mirror.session.flowVM.layoutWindows.val
       ck windows.len == 1
       if windows.len == 1:
-        ck windows[0].steps[0].beforeValues[0].text == "1"
+        ck textOf(windows[0].steps[0].beforeValues[0]) == "1"
         let v = windows[0].steps[0].beforeValues[0].value
         ck v.isNil or v.kind == JNull
       # A batch carrying the nil, and a move after it: the session keeps
@@ -606,7 +644,7 @@ suite "a primary and its mirror":
       link.settle()
       ck mirror.session.flowVM.layoutWindows.val.len == 1
       if mirror.session.flowVM.layoutWindows.val.len == 1:
-        ck mirror.session.flowVM.layoutWindows.val[0].steps[0].beforeValues[0].text == "2"
+        ck textOf(mirror.session.flowVM.layoutWindows.val[0].steps[0].beforeValues[0]) == "2"
       ck mirror.session.store.debugger.val.location.line == 12
       # Encoding did not write `null` into the primary's own value.
       ck primary.flowVM.layoutWindows.val[0].steps[0].beforeValues[0].value.isNil
@@ -880,6 +918,99 @@ suite "a mirror whose panels act on the primary (a VS Code webview)":
       host.dispose()
       done()
 
+  test "the State panel shows the host's Origin Chain, and its hops are sought there":
+    # VS Code's host asks for the chain (`vscode_host.showValueOrigin`) on its
+    # own session's OriginChainVM; the State webview draws the side panel from
+    # its mirror. Without `originChain` the mirror had no OriginChainVM, the
+    # registry did not carry it, and the panel never showed a chain. A hop
+    # clicked in the mirror's panel is sought on the host's connection: the
+    # mirror's own backend is inert.
+    proc hop(line: int; ticks: uint64; step: int64): OriginHop =
+      OriginHop(kind: okTrivialCopy, targetExpr: "c", sourceExpr: "b",
+                location: OriginLocation(path: "main.py", line: line,
+                                         rrTicks: ticks),
+                stepId: step, confidence: 1.0)
+    createRoot proc(done: proc()) =
+      let (primary, mock) = newPrimary()
+      primary.attachOriginChainVM(createOriginChainVM(primary.store))
+      let host = newSyncHost(manual)
+      host.addPrimary("s1", primary)
+      let link = newInMemoryLink()
+      host.attach(link.a)
+      # CONTROL: a mirror that is not asked to show the chain has none.
+      let plainLink = newInMemoryLink()
+      host.attach(plainLink.a)
+      let plain = createMirrorSession(plainLink.b, relayActions = true)
+      ck plain.session.originChainVM.isNil
+      let mirror = createMirrorSession(link.b, relayActions = true,
+                                       originChain = true)
+      link.settle()
+      plainLink.settle()
+      let origin = mirror.session.originChainVM
+      ck not origin.isNil
+
+      primary.originChainVM.activeChain.val = some(OriginChain(
+        queryVariable: "c",
+        hops: @[hop(11, 110, 7), hop(10, 100, 5), hop(9, 90, 3)],
+        terminator: Terminator(expression: "10")))
+      primary.originChainVM.sidePanelOpen.val = true
+      link.settle()
+      ck origin.sidePanelOpen.val
+      ck origin.activeChain.val.isSome
+      if origin.activeChain.val.isSome:
+        let chain = origin.activeChain.val.get
+        ck chain.hops.len == 3
+        ck chain.terminator.expression == "10"
+        mock.clearReceivedCommands()
+        origin.onSeekToHop(chain.hops[1])
+        link.settle()
+        let jump = mock.findCommand("ct/history-jump")
+        ck jump.isSome
+        if jump.isSome:
+          ck jump.get.args["rrTicks"].getInt == 100
+          ck jump.get.args["line"].getInt == 10
+
+      # A hop the primary's chain does not hold is not sought.
+      mock.clearReceivedCommands()
+      origin.onSeekToHop(hop(4, 40, 99))
+      link.settle()
+      ck mock.findCommand("ct/history-jump").isNone
+
+      # "Continue tracing" in the mirror's side panel and under a mirrored
+      # State row: the primary goes on with the chain, over its connection.
+      var primaryContinued: seq[string] = @[]
+      primary.stateVM.onContinueOriginChainProc = proc(expression: string) =
+        primaryContinued.add expression
+      mirror.session.stateVM.continueOriginChain("c")
+      link.settle()
+      ck primaryContinued == @["c"]
+      var cut = primary.originChainVM.activeChain.val.get
+      cut.truncated = true
+      cut.continuationToken = some("next")
+      primary.originChainVM.activeChain.val = some(cut)
+      link.settle()
+      mock.clearReceivedCommands()
+      origin.continueActiveChain()
+      link.settle()
+      ck mock.findCommand("ct/originChain").isSome
+
+      # An Event Log boundary chip clicked in the mirror: its counterpart is
+      # looked up on the primary's connection (the mirror's is inert).
+      let marker = MarkerEventRow(eventIndex: 3, markerId: 1,
+                                  boundaryId: "account-balance",
+                                  keyValue: "req-0001", stepId: 17)
+      primary.eventLogVM.markerRows.val = @[marker]
+      link.settle()
+      mock.clearReceivedCommands()
+      mirror.session.eventLogVM.jumpToCounterpartOf(marker)
+      link.settle()
+      drainPlatformCallbacks()
+      ck mock.findCommand("ct/pairIndexLookup").isSome
+      plain.dispose()
+      mirror.dispose()
+      host.dispose()
+      done()
+
 suite "a ct host page's mirror (Shared-DOM-Front-Ends D2)":
   # `ct host`: the server owns the client's session and the page mirrors it,
   # relaying its panels' actions with `action_relay` exactly as a VS Code
@@ -1061,6 +1192,380 @@ suite "a ct host page's mirror (Shared-DOM-Front-Ends D2)":
       host.dispose()
       done()
 
+  test "a value history opened on the page is loaded by the server's session":
+    # The state pane's "Toggle history value" opens a variable's history,
+    # the answer to `ct/load-history` at the current stop. A `ct host` page's
+    # ViewModel sent that request through its mirror's inert backend, where
+    # it waited forever: the row opened empty and no request reached the
+    # replay (codetracer-pm
+    # issues/2026-11-12-a-ct-host-page-never-shows-a-variables-value-history.md).
+    # The toggle is relayed, and the server's session — a `DebuggerSession`,
+    # as `hosted_primary` makes it — loads the history over its own backend.
+    # The primary is the SDK's session (not `newPrimary`'s bare one) because
+    # its loader is the SDK's (`debugger_session.markReady`).
+    createRoot proc(done: proc()) =
+      let mock = newMockBackendService(autoRespond = true)
+      let debugger = newDebuggerSession(mock.toBackendService())
+      debugger.attach(localFolderTrace("/trace"))
+      let primary = debugger.session
+      let host = newSyncHost(manual)
+      host.addPrimary("ct-host/replay-0", primary)
+      let link = newInMemoryLink()
+      host.attach(link.a, follow = "ct-host/replay-0")
+      let mirror = createHostedPageMirror(link.b)
+      link.settle()
+      primary.moveTo(120, "shield.nr", 9)
+      link.settle()
+      drainPlatformCallbacks()
+      link.settle()
+
+      mock.expect("ct/load-history", %*{
+        "type": "response", "command": "ct/load-history", "success": true,
+        "body": {"expression": "damage", "total": 2, "start": 0, "results": [
+          {"location": {"path": "shield.nr", "line": 9, "rrTicks": 100},
+           "value": {"kind": 7, "i": "0", "typ": {"kind": 7,
+                                                   "langType": "u32"}}},
+          {"location": {"path": "shield.nr", "line": 9, "rrTicks": 110},
+           "value": {"kind": 7, "i": "4026", "typ": {"kind": 7,
+                                                      "langType": "u32"}}}]}})
+      mock.clearReceivedCommands()
+      mirror.session.stateVM.toggleHistory("damage")
+      link.settle()
+      drainPlatformCallbacks()
+      link.settle()
+
+      let sent = mock.findCommand("ct/load-history")
+      ck sent.isSome
+      if sent.isSome:
+        ck sent.get.args["expression"].getStr == "damage"
+        ck sent.get.args["location"]["rrTicks"].getInt == 120
+      # The page shows the row open, with the server's history in it.
+      ck "damage" in mirror.session.stateVM.expandedHistories.val
+      let histories = mirror.session.stateVM.valueHistory.val
+      ck histories.hasKey("damage")
+      if histories.hasKey("damage"):
+        ck histories["damage"].len == 2
+        ck histories["damage"].len == 2 and
+          histories["damage"][1].locationTicks == 110
+      ck primary.stateVM.valueHistory.val.hasKey("damage")
+      mirror.dispose()
+      host.dispose()
+      debugger.dispose()
+      done()
+
+  test "a breakpoint set on the page is sent to the replay by the server's session":
+    # A press on a line's glyph cell holds the breakpoint on the page at once
+    # (`sdk/breakpoints.requestBreakpoints`), and the replay must receive it,
+    # or Continue runs past it. A `ct host` page sent `setBreakpoints` through
+    # its mirror's inert backend, where it waited forever: the gutter showed
+    # the breakpoint and the replay never had it.
+    # The change is relayed, and the server's session sends the file's set
+    # over its own connection and holds the rows the engine verified.
+    createRoot proc(done: proc()) =
+      let (primary, mock) = newPrimary()
+      let host = newSyncHost(manual)
+      host.addPrimary("ct-host/replay-0", primary)
+      let link = newInMemoryLink()
+      host.attach(link.a, follow = "ct-host/replay-0")
+      let mirror = createHostedPageMirror(link.b)
+      link.settle()
+      primary.moveTo(100, "src/main.nr", 38)
+      link.settle()
+      let page = mirror.session.store
+      # The page's own connection, as `ui_js` sets it: a breakpoint must not
+      # take it, because the rows are the server's session's.
+      let pageConnection = newMockBackendService(autoRespond = true)
+      page.navigationBackend = pageConnection.toBackendService()
+
+      # SET: shown on the page at once, then sent by the server's session.
+      mock.expect("setBreakpoints", %*{
+        "type": "response", "command": "setBreakpoints", "success": true,
+        "body": {"breakpoints": [{"verified": true, "line": 18}]}})
+      mock.clearReceivedCommands()
+      page.toggleBreakpoint("src/shield.nr", 18)
+      ck page.breakpointAt("src/shield.nr", 18).isSome
+      link.settle()
+      drainPlatformCallbacks()
+      link.settle()
+      let sent = mock.findCommand("setBreakpoints")
+      ck sent.isSome
+      if sent.isSome:
+        ck sent.get.args["source"]["path"].getStr == "src/shield.nr"
+        ck sent.get.args["lines"] == %*[18]
+      ck pageConnection.findCommand("setBreakpoints").isNone
+      ck primary.store.breakpointAt("src/shield.nr", 18).isSome
+      ck page.breakpointAt("src/shield.nr", 18).isSome
+      var resolutions: seq[string]
+      for r in page.pointList.rows.val:
+        if r.kind == PointKindBreakpoint: resolutions.add r.resolution
+      ck resolutions == @["verified"]
+
+      # DISABLE: the row stays, dimmed; the replay is sent the set without it.
+      mock.expect("setBreakpoints", %*{
+        "type": "response", "command": "setBreakpoints", "success": true,
+        "body": {"breakpoints": []}})
+      mock.clearReceivedCommands()
+      ck page.setBreakpointEnabled("src/shield.nr", 18, false)
+      link.settle()
+      drainPlatformCallbacks()
+      link.settle()
+      let disarmed = mock.findCommand("setBreakpoints")
+      ck disarmed.isSome
+      if disarmed.isSome:
+        ck disarmed.get.args["lines"] == newJArray()
+      ck page.breakpointAt("src/shield.nr", 18).isSome and
+        not page.breakpointAt("src/shield.nr", 18).get.enabled
+      ck primary.store.breakpointAt("src/shield.nr", 18).isSome and
+        not primary.store.breakpointAt("src/shield.nr", 18).get.enabled
+
+      # CLEAR: gone from the replay, the server's rows and the page's.
+      mock.expect("setBreakpoints", %*{
+        "type": "response", "command": "setBreakpoints", "success": true,
+        "body": {"breakpoints": []}})
+      mock.clearReceivedCommands()
+      page.clearBreakpoints("src/shield.nr")
+      link.settle()
+      drainPlatformCallbacks()
+      link.settle()
+      ck mock.findCommand("setBreakpoints").isSome
+      ck primary.store.breakpointAt("src/shield.nr", 18).isNone
+      ck page.breakpointAt("src/shield.nr", 18).isNone
+      ck pageConnection.findCommand("setBreakpoints").isNone
+      mirror.dispose()
+      host.dispose()
+      done()
+
+  test "a breakpoint set on the page before the server's session exists reaches it":
+    # The page shows the trace, and its gutter takes a click, before the
+    # replay's first stop makes the server's session. The change is held and
+    # sent once the page follows that session; sent before, no session would
+    # have run it, and the snapshot answering the page's subscription would
+    # have replaced the row the page held.
+    createRoot proc(done: proc()) =
+      let (primary, mock) = newPrimary()
+      let host = newSyncHost(manual)
+      let link = newInMemoryLink()
+      host.attach(link.a, follow = "ct-host/replay-0")
+      let mirror = createHostedPageMirror(link.b)
+      link.settle()
+      ck mirror.following == ""
+      mirror.session.store.toggleBreakpoint("src/shield.nr", 6)
+      link.settle()
+
+      mock.expect("setBreakpoints", %*{
+        "type": "response", "command": "setBreakpoints", "success": true,
+        "body": {"breakpoints": [{"verified": true, "line": 6}]}})
+      mock.clearReceivedCommands()
+      primary.moveTo(100, "src/main.nr", 38)
+      host.addPrimary("ct-host/replay-0", primary)
+      link.settle()
+      drainPlatformCallbacks()
+      link.settle()
+      ck mirror.following == "ct-host/replay-0"
+      ck mock.findCommand("setBreakpoints").isSome
+      ck primary.store.breakpointAt("src/shield.nr", 6).isSome
+      ck mirror.session.store.breakpointAt("src/shield.nr", 6).isSome
+      mirror.dispose()
+      host.dispose()
+      done()
+
+  test "a collection's next elements asked on the page are loaded by the server's session":
+    # "Load More" under a collection the locals budget cut short asks for its
+    # next elements (`ct/load-value-elements`) and appends them to the row.
+    # The locals are the server's session's, and a `ct host` page asked
+    # through its mirror's inert backend: nothing was loaded. Relayed, the
+    # server's session asks its replay and the longer row reaches the page.
+    createRoot proc(done: proc()) =
+      let (primary, mock) = newPrimary()
+      let host = newSyncHost(manual)
+      host.addPrimary("ct-host/replay-0", primary)
+      let link = newInMemoryLink()
+      host.attach(link.a, follow = "ct-host/replay-0")
+      let mirror = createHostedPageMirror(link.b)
+      link.settle()
+      primary.moveTo(100, "src/main.nr", 38)
+      primary.store.locals.locals.val = @[Variable(
+        name: "ships", value: "[..]", typeName: "[u32; 4]", hasChildren: true,
+        children: @[Variable(name: "[0]", value: "1"),
+                    Variable(name: "[1]", value: "2")],
+        moreElements: true, elementsTotal: 4)]
+      link.settle()
+      ck mirror.session.store.locals.locals.val.len == 1
+
+      mock.expect("ct/load-value-elements", %*{
+        "type": "response", "command": "ct/load-value-elements",
+        "success": true,
+        "body": {"startIndex": 2, "more": false, "elements": [
+          {"kind": 7, "i": "3", "typ": {"kind": 7, "langType": "u32"}},
+          {"kind": 7, "i": "4", "typ": {"kind": 7, "langType": "u32"}}]}})
+      mock.clearReceivedCommands()
+      mirror.session.stateVM.loadMore("ships")
+      link.settle()
+      drainPlatformCallbacks()
+      link.settle()
+      let sent = mock.findCommand("ct/load-value-elements")
+      ck sent.isSome
+      if sent.isSome:
+        ck sent.get.args["expression"].getStr == "ships"
+        ck sent.get.args["startIndex"].getInt == 2
+      let rows = mirror.session.store.locals.locals.val
+      ck rows.len == 1 and rows[0].children.len == 4
+      ck rows.len == 1 and not rows[0].moreElements
+      mirror.dispose()
+      host.dispose()
+      done()
+
+  test "the page's own panes ask over the page's connection":
+    # The step list, the origin chain and the event log's counterpart chip
+    # run on the page, with state the server's session does not have (the
+    # step list's rows come over the page's IPC; the origin chain and the
+    # counterparts are kept where they were asked). Their requests went
+    # through the mirror's inert backend and were never sent. They take the
+    # page's connection (`ReplayDataStore.directBackend`).
+    createRoot proc(done: proc()) =
+      let (primary, mock) = newPrimary()
+      let host = newSyncHost(manual)
+      host.addPrimary("ct-host/replay-0", primary)
+      let link = newInMemoryLink()
+      host.attach(link.a, follow = "ct-host/replay-0")
+      let mirror = createHostedPageMirror(link.b)
+      link.settle()
+      primary.moveTo(100, "src/main.nr", 38)
+      link.settle()
+      let page = newMockBackendService(autoRespond = true)
+      let origin = createOriginChainVM(mirror.session.store)
+      let marker = MarkerEventRow(boundaryId: "http", keyValue: "req-7",
+                                  stepId: 40)
+      let row = StepLine(kind: slkLine, delta: 2, location: StepLineLocation(
+        path: "src/shield.nr", line: 6, rrTicks: 140))
+
+      proc act() =
+        mirror.session.stepListVM.jumpToStepLine(row)
+        origin.onShowOrigin("damage", Location(file: "src/shield.nr", line: 9))
+        mirror.session.eventLogVM.jumpToCounterpartOf(marker)
+        link.settle()
+        drainPlatformCallbacks()
+        link.settle()
+
+      # CONTROL: without the page's connection none of them is sent anywhere.
+      mock.clearReceivedCommands()
+      act()
+      for command in ["ct/goto-ticks", "ct/originChain", "ct/pairIndexLookup"]:
+        ck page.findCommand(command).isNone
+        ck mock.findCommand(command).isNone
+
+      mirror.session.store.navigationBackend = page.toBackendService()
+      page.expect("ct/pairIndexLookup", %*{"counterparts": [
+        {"boundaryId": "http", "keyValue": "req-7", "stepId": 90,
+         "recordingId": "be"}]})
+      act()
+      let jumps = page.receivedCommands.filterIt(it.command == "ct/goto-ticks")
+      ck jumps.len == 2
+      if jumps.len == 2:
+        ck jumps[0].args["ticks"].getInt == 140
+        ck jumps[1].args["ticks"].getInt == 90
+      ck page.findCommand("ct/originChain").isSome
+      ck page.findCommand("ct/pairIndexLookup").isSome
+      for command in ["ct/goto-ticks", "ct/originChain", "ct/pairIndexLookup"]:
+        ck mock.findCommand(command).isNone
+      mirror.dispose()
+      host.dispose()
+      done()
+
+  test "the low-level code the page shows is loaded over the page's connection":
+    # View Disassembly in the browser read "No low-level code at this
+    # position." while the desktop showed the stop's machine code. The Low
+    # Level Code pane is the page's (`HostedPageOwnedSignals`): the page
+    # shows it and paints a generated C listing into it. The stop
+    # loader that asks for its listing is the server's session's, which
+    # never sees the pane shown, and the page's mirror asked nothing. A
+    # loader of the page's own (`MirrorSession.useDirectBackend`) asks at
+    # each stop the server's batches bring, over the page's connection.
+    createRoot proc(done: proc()) =
+      let (primary, mock) = newPrimary()
+      let host = newSyncHost(manual)
+      host.addPrimary("ct-host/replay-0", primary)
+      let link = newInMemoryLink()
+      host.attach(link.a, follow = "ct-host/replay-0")
+      let mirror = createHostedPageMirror(link.b)
+      link.settle()
+      let page = newMockBackendService(autoRespond = true)
+      let vm = mirror.session.lowLevelCodeVM
+      vm.setShown(true)
+      proc listing(name: string): JsonNode =
+        %*{"type": "response", "command": "ct/load-asm-function",
+           "success": true,
+           "body": {"address": 4096, "error": "", "instructions": [
+             {"name": name, "args": "rax, rbx", "other": "",
+              "offset": 4096, "highLevelPath": "/src/main.nim",
+              "highLevelLine": 7}]}}
+      # A Nim stop: its machine code is the generated C function's.
+      primary.store.stop.val = StopLocation(path: "/src/main.nim", line: 7,
+        functionName: "main", key: "main-0",
+        cPath: "/cache/@mmain.nim.c", cLine: 243,
+        cFunctionName: "NimMainModule", cKey: "c-0")
+      primary.moveTo(100, "/src/main.nim", 7)
+      link.settle()
+      drainPlatformCallbacks()
+      ck mirror.session.store.stop.val.cPath == "/cache/@mmain.nim.c"
+
+      # CONTROL: without the page's connection nothing asks — what the page
+      # did before, on either side.
+      ck page.findCommand("ct/load-asm-function").isNone
+      ck mock.findCommand("ct/load-asm-function").isNone
+      ck vm.instructions.val.len == 0
+
+      page.expect("ct/load-asm-function", listing("mov"))
+      mirror.useDirectBackend(page.toBackendService())
+      drainPlatformCallbacks()
+      let sent = page.findCommand("ct/load-asm-function")
+      ck sent.isSome
+      if sent.isSome:
+        ck sent.get.args["path"].getStr == "/cache/@mmain.nim.c"
+        ck sent.get.args["name"].getStr == "NimMainModule"
+      ck mock.findCommand("ct/load-asm-function").isNone
+      ck vm.instructions.val.len == 1 and vm.instructions.val[0].name == "mov"
+      ck vm.address.val == 4096
+
+      # View Generated C Source paints a listing at the stop, and the loader
+      # leaves it alone; View Disassembly clears it (`showDisassembly`), and
+      # the machine code is asked for again at the same stop.
+      page.clearReceivedCommands()
+      discard vm.showGeneratedListing(@[LowLevelInstruction(name: "int x;")],
+        @[], ArtefactSupport(), "/src/main.nim", 7, "")
+      drainPlatformCallbacks()
+      ck vm.generatedAtStop.val.len > 0
+      ck page.findCommand("ct/load-asm-function").isNone
+      page.expect("ct/load-asm-function", listing("lea"))
+      vm.clearInstructions()
+      drainPlatformCallbacks()
+      ck page.findCommand("ct/load-asm-function").isSome
+      ck vm.instructions.val.len == 1 and vm.instructions.val[0].name == "lea"
+
+      # The next stop is loaded over the page's connection too.
+      page.clearReceivedCommands()
+      page.expect("ct/load-asm-function", listing("ret"))
+      primary.moveTo(200, "/src/main.nim", 9)
+      link.settle()
+      drainPlatformCallbacks()
+      ck page.findCommand("ct/load-asm-function").isSome
+      ck vm.instructions.val.len == 1 and vm.instructions.val[0].name == "ret"
+      ck mock.findCommand("ct/load-asm-function").isNone
+
+      # The server's session holds an empty listing for a pane nobody shows
+      # there; neither its batches nor a fresh snapshot replace the page's.
+      primary.lowLevelCodeVM.errorMessage.val = "the server's"
+      link.settle()
+      mirror.switchTo("ct-host/replay-0")
+      link.settle()
+      ck mirror.subscriber.inStep
+      ck vm.errorMessage.val == ""
+      ck vm.instructions.val.len == 1 and vm.instructions.val[0].name == "ret"
+      ck vm.shown.val
+      mirror.dispose()
+      host.dispose()
+      done()
+
   test "a pane measured before the server's session exists loads once it does":
     # The page mounts and measures its panes as soon as the trace is shown;
     # the server hosts the client's session only on the replay's first stop
@@ -1092,6 +1597,496 @@ suite "a ct host page's mirror (Shared-DOM-Front-Ends D2)":
       ck mock.findCommand("ct/load-calltrace-section").isSome
       mirror.dispose()
       host.dispose()
+      done()
+
+  test "the page's file tree is the page's: the server's session does not replace it":
+    # A `ct host` page loads its Files pane itself, over its own IPC to the
+    # index (`ui/filesystem.syncLegacyFilesystemIntoVM`); the server's
+    # session never loads a tree and keeps its initial "Loading..." state.
+    # Applying the server's file-tree signals put the page's pane back on
+    # "Loading..." for good at the first snapshot (`HostedPageOwnedSignals`).
+    # The plain mirror beside it (a VS Code webview, whose host DOES load the
+    # tree into the primary) still takes the primary's.
+    createRoot proc(done: proc()) =
+      let (primary, _) = newPrimary()
+      let host = newSyncHost(manual)
+      let link = newInMemoryLink()
+      let webviewLink = newInMemoryLink()
+      host.attach(link.a, follow = "ct-host/replay-0")
+      host.attach(webviewLink.a, follow = "ct-host/replay-0")
+      let mirror = createHostedPageMirror(link.b)
+      let webview = createMirrorSession(webviewLink.b)
+      let tree = FilesystemEntryNode(text: "source folders", isFolder: true,
+        children: @[FilesystemEntryNode(text: "main.nr",
+                                        path: "/src/main.nr")])
+      # The page's tree arrives before the server's session exists: the
+      # index answers `filesystem-loaded` before the replay's first stop.
+      mirror.session.fileTreeVM.setRoot(tree)
+      mirror.session.fileTreeVM.expandPath("/src")
+      link.settle()
+      ck primary.fileTreeVM.loadingState.val == lsLoading
+
+      primary.moveTo(100, "/src/main.nr", 13)
+      host.addPrimary("ct-host/replay-0", primary)
+      link.settle()
+      webviewLink.settle()
+      ck mirror.following == "ct-host/replay-0"
+      ck mirror.subscriber.inStep
+      # The snapshot brought the session's position ...
+      ck mirror.session.store.debugger.val.rrTicks == 100
+      # ... and left the page's tree, its state and its expansion alone.
+      ck mirror.session.fileTreeVM.loadingState.val == lsIdle
+      ck mirror.session.fileTreeVM.rootEntry.val == tree
+      ck "/src" in mirror.session.fileTreeVM.expandedPaths.val
+      ck webview.session.fileTreeVM.loadingState.val == lsLoading
+
+      # A batch that carries a file tree of the server's does not replace
+      # the page's either, while the rest of that batch is applied. The
+      # webview takes it: its host is the one that loads the tree.
+      let serverTree = FilesystemEntryNode(text: "server folders",
+                                           isFolder: true)
+      primary.fileTreeVM.setRoot(serverTree)
+      primary.fileTreeVM.expandPath("/server")
+      primary.moveTo(200, "/src/main.nr", 15)
+      link.settle()
+      webviewLink.settle()
+      ck mirror.subscriber.inStep
+      ck mirror.session.store.debugger.val.rrTicks == 200
+      ck mirror.session.fileTreeVM.rootEntry.val == tree
+      ck mirror.session.fileTreeVM.loadingState.val == lsIdle
+      ck "/src" in mirror.session.fileTreeVM.expandedPaths.val
+      ck "/server" notin mirror.session.fileTreeVM.expandedPaths.val
+      ck webview.subscriber.inStep
+      ck webview.session.store.debugger.val.rrTicks == 200
+      ck webview.session.fileTreeVM.rootEntry.val == serverTree
+      ck webview.session.fileTreeVM.loadingState.val == lsIdle
+      ck "/server" in webview.session.fileTreeVM.expandedPaths.val
+      webview.dispose()
+      mirror.dispose()
+      host.dispose()
+      done()
+
+suite "the publisher encodes only what a receiver will get":
+  # A signal's value is encoded whole, and main's flow window in the Pascal
+  # sudoku solver is about 9 MB: encoded on every write it held the
+  # renderer's main thread for tens of seconds while nobody was listening
+  # (codetracer-pm issue 2026-11-26-pascal-sudoku-flow-of-main-makes-the-
+  # renderer-unresponsive). The publisher tracks a write and encodes at the
+  # flush, once per changed signal, and not at all without a receiver.
+
+  proc countingRead(counts: ref Table[string, int]; key: string;
+                    inner: proc(): JsonNode): proc(): JsonNode =
+    ## A proc of its own, not a closure built in a loop: Nim closures made
+    ## in a loop share its variables, and every wrapper would count (and
+    ## read) the last signal.
+    result = proc(): JsonNode =
+      counts[key] = counts.getOrDefault(key) + 1
+      inner()
+
+  proc countReads(pub: SyncPublisher): ref Table[string, int] =
+    ## Wrap every registered signal's `read` (the encoder) to count it.
+    let counts = new Table[string, int]
+    for i in 0 ..< pub.registry.signals.len:
+      pub.registry.signals[i].read = countingRead(counts,
+        pub.registry.signals[i].key, pub.registry.signals[i].read)
+    counts
+
+  proc total(counts: ref Table[string, int]): int =
+    for _, n in counts: result += n
+
+  test "with no receiver, a write encodes nothing and sends nothing":
+    createRoot proc(done: proc()) =
+      let (session, _) = newPrimary()
+      var sent: seq[JsonNode]
+      let pub = createSyncPublisher(session, "s1",
+        proc(msg: JsonNode) = sent.add(msg), manual,
+        proc(): bool = false)
+      let counts = pub.countReads()
+      session.moveTo(10, "main.nim", 3)
+      session.stateVM.selectPath("g")
+      for callback in queued: callback()
+      queued = @[]
+      ck counts.total == 0
+      ck sent.len == 0
+      ck pub.revision == 0
+      pub.dispose()
+      done()
+
+  test "with a receiver, a signal written three times is encoded once":
+    createRoot proc(done: proc()) =
+      let (session, _) = newPrimary()
+      var sent: seq[JsonNode]
+      let pub = createSyncPublisher(session, "s1",
+        proc(msg: JsonNode) = sent.add(msg), manual,
+        proc(): bool = true)
+      let counts = pub.countReads()
+      session.moveTo(10, "main.nim", 3)
+      session.moveTo(20, "main.nim", 4)
+      session.moveTo(30, "main.nim", 5)
+      ck counts.total == 0              # nothing is encoded when written
+      for callback in queued: callback()
+      queued = @[]
+      ck sent.len == 1
+      ck counts.getOrDefault("store.debugger") == 1
+      var line = -1
+      for e in sent[0]["batch"]:
+        if e["key"].getStr == "store.debugger":
+          line = e["value"]{"location"}{"line"}.getInt(-1)
+      ck line == 5                      # the last write is the one sent
+      pub.dispose()
+      done()
+
+  test "a mirror attaching after unsent changes gets them in its snapshot":
+    # Changes made while nobody follows the session are dropped, not held:
+    # the snapshot the mirror attaches with reads every signal as it is.
+    createRoot proc(done: proc()) =
+      let (primary, _) = newPrimary()
+      let host = newSyncHost(manual)
+      host.addPrimary("s1", primary)
+      primary.moveTo(10, "/src/main.nr", 3)
+      primary.stateVM.selectPath("x")
+      for callback in queued: callback()
+      queued = @[]
+      let link = newInMemoryLink()
+      host.attach(link.a)
+      let mirror = createMirrorSession(link.b)
+      link.settle()
+      ck mirror.subscriber.inStep
+      ck mirror.session.store.debugger.val.location.line == 3
+      ck mirror.session.stateVM.selectedPath.val == "x"
+      # And the batches after the snapshot follow from it.
+      primary.moveTo(20, "/src/main.nr", 5)
+      link.settle()
+      ck mirror.subscriber.inStep
+      ck mirror.session.store.debugger.val.location.line == 5
+      mirror.dispose()
+      host.dispose()
+      done()
+
+  test "a snapshot clears what was pending":
+    createRoot proc(done: proc()) =
+      let (session, _) = newPrimary()
+      var sent: seq[JsonNode]
+      var listening = false
+      let pub = createSyncPublisher(session, "s1",
+        proc(msg: JsonNode) = sent.add(msg), manual,
+        proc(): bool = listening)
+      session.moveTo(10, "main.nim", 3)
+      let snap = pub.snapshot()           # nobody was listening: no batch
+      ck sent.len == 0
+      ck snap["revision"].getInt == 0
+      listening = true
+      queued = @[]
+      pub.flush()                         # the change is in the snapshot
+      ck sent.len == 0
+      pub.dispose()
+      done()
+
+suite "the encoding of a recorded value that is nil":
+
+  const FlowGolden =
+    # What the copying encoder wrote for `windowWithValues()`, taken from a
+    # run of this window against it at codetracer bb796d0094 (the base this
+    # change was made on), on both the C and JS backends: the wire format is
+    # unchanged byte for byte.
+    """[{"steps":[{"stepCount":0,"line":3,"loopIndex":0,"iteration":0,"rrTicks":0,"exprOrder":[],"beforeValues":[{"expression":"x","text":"1","tooltip":"","value":null,"truncated":false},{"expression":"y","text":"2","tooltip":"","value":{"a":1},"truncated":false}],"afterValues":[],"beforeReturn":{"expression":"","text":"","tooltip":"","value":null,"truncated":false},"afterReturn":{"expression":"","text":"","tooltip":"","value":null,"truncated":false},"events":[],"originSummaries":null}],"loops":[],"sourceLines":[],"tabSize":4,"key":"","path":"","highLevelPath":"","functionName":"","rrTicks":0,"location":{"functionFirst":0,"functionLast":0},"branchesTaken":[],"commentLines":[],"relevantStepCount":[],"positionStepCounts":{"data":[],"counter":0},"finished":false}]"""
+
+  proc windowWithValues(): FlowLayoutWindow =
+    FlowLayoutWindow(tabSize: 4, steps: @[FlowLayoutStep(
+      stepCount: 0, line: 3,
+      beforeValues: @[
+        FlowValueText(expression: "x", text: "1"),
+        FlowValueText(expression: "y", text: "2", value: %*{"a": 1})])])
+
+  test "a nil value is written as null without copying the rest of the value":
+    # The nil used to make `encode` deep-copy the whole encoded tree to
+    # replace it. The tree's other JSON nodes are now the value's own.
+    createRoot proc(done: proc()) =
+      let (session, _) = newPrimary()
+      session.flowVM.layoutWindows.val = @[windowWithValues()]
+      let reg = syncedSignalsOf(session)
+      let s = reg.find("flow.layoutWindows")
+      ck s.isSome
+      if s.isSome:
+        let enc = s.get.read()
+        let values = enc[0]["steps"][0]["beforeValues"]
+        ck values[0]["value"].kind == JNull
+        ck values[1]["value"] == %*{"a": 1}
+        # The same node, not a copy of it: `system.==` on two refs is
+        # identity on both backends (`json.==` would compare contents).
+        let encodedNode = values[1]["value"]
+        let ownNode = session.flowVM.layoutWindows.val[0].steps[0].beforeValues[1].value
+        ck system.`==`(encodedNode, ownNode)
+      done()
+
+  test "the bytes are those the copying encoder wrote (golden)":
+    createRoot proc(done: proc()) =
+      let (session, _) = newPrimary()
+      session.flowVM.layoutWindows.val = @[windowWithValues()]
+      let s = syncedSignalsOf(session).find("flow.layoutWindows")
+      ck s.isSome
+      if s.isSome:
+        let bytes = $s.get.read()
+        checkpoint "encoded: " & bytes
+        ck bytes == FlowGolden
+      done()
+
+  test "a value's presentation is not on the wire, and a mirror presents its own":
+    # `FlowValueText.presented` is the cache a value's text is presented into
+    # when it is drawn, shared by the copies of the value in one process. It
+    # is not a fact about the value: drawing a value must not change what is
+    # encoded, and a mirror's decoded value presents for itself.
+    createRoot proc(done: proc()) =
+      let (session, _) = newPrimary()
+      var w = windowWithValues()
+      # A decoded, not yet presented value (as `FlowVM` decodes it): a tree,
+      # no text, and an empty cache.
+      w.steps[0].afterValues = @[FlowValueText(expression: "z",
+        value: %*{"kind": 9, "text": "7", "typ": {"kind": 9}},
+        presented: FlowPresented())]
+      session.flowVM.layoutWindows.val = @[w]
+      let s = syncedSignalsOf(session).find("flow.layoutWindows")
+      ck s.isSome
+      if s.isSome:
+        let before = $s.get.read()
+        ck not before.contains("presented")
+        # Drawn: the shared cache now holds its text.
+        let drawn = session.flowVM.layoutWindows.val[0].steps[0].afterValues[0]
+        discard textOf(drawn)
+        ck isPresented(drawn)
+        ck $s.get.read() == before
+        # Decoded on a mirror: the recorded fields, and a cache of its own,
+        # empty until the mirror draws it.
+        var decoded: FlowValueText
+        fromJson(decoded, s.get.read()[0]["steps"][0]["afterValues"][0])
+        ck decoded.expression == "z"
+        ck not decoded.presented.isNil
+        ck not isPresented(decoded)
+        ck textOf(decoded) == textOf(drawn)
+      done()
+
+suite "the cost of looking for a nil in an encoded value":
+  # `encode` walks the encoded tree for a nil node. The walk read an
+  # object's children through `json.pairs`, which takes the table by value:
+  # the WHOLE table, every key included, was copied for each object visited
+  # (a `nimCopy` on the JS backend; `tables.values` does the same). For
+  # main's flow window that was every recorded value's keys on every encode.
+  # The walk now reads the children in place (`mvalues`), so its cost does
+  # not grow with the length of the keys. Decisive on the JS backend (the
+  # renderer's); on C the copy is cheaper and the margin smaller.
+
+  proc windowWithKeys(keyLen: int): FlowLayoutWindow =
+    ## A window whose one value is an object of 1000 members, each named by
+    ## a key `keyLen` bytes long.
+    let obj = newJObject()
+    for i in 0 ..< 1000:
+      obj[$i & repeat('k', keyLen)] = newJInt(i)
+    FlowLayoutWindow(tabSize: 4, steps: @[FlowLayoutStep(
+      stepCount: 0, line: 3, beforeValues: @[
+        FlowValueText(expression: "x", text: "{...}", value: obj)])])
+
+  proc encodeNanos(keyLen: int): int64 =
+    ## The least time, over five rounds, to encode the window 20 times.
+    var best = int64.high
+    createRoot proc(done: proc()) =
+      let (session, _) = newPrimary()
+      session.flowVM.layoutWindows.val = @[windowWithKeys(keyLen)]
+      let s = syncedSignalsOf(session).find("flow.layoutWindows").get
+      for _ in 0 ..< 5:
+        let start = getMonoTime()
+        for _ in 0 ..< 20:
+          discard s.read()
+        best = min(best, (getMonoTime() - start).inNanoseconds)
+      done()
+    best
+
+  test "the walk does not copy the keys of the objects it visits":
+    # 4000-byte keys against 1-byte ones: a walk that copies the keys moves
+    # 4 MB per encode for the long ones and takes many times longer; one
+    # that reads them in place takes about as long for both.
+    let short = encodeNanos(1)
+    let long = encodeNanos(4000)
+    checkpoint "short keys: " & $short & " ns, long keys: " & $long & " ns"
+    ck long <= 4 * short + 2_000_000
+
+suite "a value whose type carries no JsonNode is not walked":
+  # Only a `JsonNode` a value carries can put a nil inside its encoded tree,
+  # so `encode` walks for one only when the value's type can carry a
+  # `JsonNode`, decided at compile time (`carriesJsonNode`).
+
+  type
+    SelfHolding = object
+      ## A type that holds itself: the descent ends at the repeat.
+      name: string
+      children: seq[SelfHolding]
+    WithValue = object
+      label: string
+      value: Option[JsonNode]
+    Variant = object
+      case isText: bool
+      of true: text: string
+      of false: number: int
+
+  test "the types are told apart when the program is compiled":
+    static:
+      doAssert not carriesJsonNode(seq[CallLine])
+      doAssert not carriesJsonNode(SelfHolding)
+      doAssert not carriesJsonNode(Table[string, seq[int]])
+      doAssert carriesJsonNode(seq[FlowLayoutWindow])
+      doAssert carriesJsonNode(WithValue)
+      doAssert carriesJsonNode(Table[string, WithValue])
+      # A case object is walked: `fields` cannot read its branches.
+      doAssert carriesJsonNode(Variant)
+    ck true
+
+  test "the calltrace is encoded without a walk, the flow window with one":
+    createRoot proc(done: proc()) =
+      let (session, _) = newPrimary()
+      var lines: seq[CallLine]
+      for i in 0 ..< 1000:
+        lines.add callLine(i, "f" & $i)
+      session.store.calltrace.lines.val = lines
+      session.flowVM.layoutWindows.val = @[FlowLayoutWindow(tabSize: 4)]
+      let reg = syncedSignalsOf(session)
+      let before = encodesWalkedForNil
+      discard reg.find("store.calltrace.lines").get.read()
+      ck encodesWalkedForNil == before
+      discard reg.find("flow.layoutWindows").get.read()
+      ck encodesWalkedForNil == before + 1
+      done()
+
+suite "a desktop tab's session is served to its plugins only while one can run":
+  # The desktop serves each tab to its plugins' process (`plugin_panes`). It
+  # followed that channel from the tab's opening, so every write was encoded
+  # for a process with no plugin to read it: 11.9 s of one flow load's
+  # 21.6 s main-thread task in the Pascal sudoku scenario. The channel is now
+  # followed only while the tab's plugins state names a plugin that runs or
+  # may still run (`plugin_follow`); the mirror is brought up to date by the
+  # attachment's snapshot when one can run again.
+
+  proc stateWith(states: seq[string]; extensions = true): JsonNode =
+    result = %*{"extensionsEnabled": extensions, "plugins": []}
+    for i, st in states:
+      result["plugins"].add %*{"id": "acme.p" & $i, "state": st}
+
+  proc countingFlowRead(counter: ref int; inner: proc(): JsonNode): proc(): JsonNode =
+    result = proc(): JsonNode =
+      inc counter[]
+      inner()
+
+  proc countEncodes(pub: SyncPublisher): ref int =
+    ## Every signal's encoder, counted.
+    let n = new int
+    for i in 0 ..< pub.registry.signals.len:
+      pub.registry.signals[i].read = countingFlowRead(n, pub.registry.signals[i].read)
+    n
+
+  proc flowWindow(line: int): FlowLayoutWindow =
+    FlowLayoutWindow(tabSize: 4, steps: @[FlowLayoutStep(
+      stepCount: line, line: line,
+      beforeValues: @[FlowValueText(expression: "x", text: $line,
+                                    value: %*{"v": line})])])
+
+  type Desk = object
+    primary: SessionViewModel
+    host: SyncHost
+    link: InMemoryLink
+    mirror: MirrorSession
+    follow: PluginFollow
+    encodes: ref int
+
+  proc newDesk(): Desk =
+    let (primary, _) = newPrimary()
+    let host = newSyncHost(manual)
+    host.addPrimary("desktop-1", primary)
+    let link = newInMemoryLink()
+    let mirror = createMirrorSession(link.b)
+    let follow = newPluginFollow(
+      proc() = host.attach(link.a, follow = "desktop-1"),
+      proc() = host.detach(link.a))
+    Desk(primary: primary, host: host, link: link, mirror: mirror,
+         follow: follow, encodes: countEncodes(host.publisher("desktop-1")))
+
+  test "which plugin states want the session":
+    ck pluginsWantSession(stateWith(@["running"]))
+    ck pluginsWantSession(stateWith(@["running (on probation)"]))
+    ck pluginsWantSession(stateWith(@["starting"]))
+    # Waiting for its activation event, which comes from this session.
+    ck pluginsWantSession(stateWith(@["not started"]))
+    ck pluginsWantSession(stateWith(@["stopped (restarts in 3 s)"]))
+    ck pluginsWantSession(stateWith(@["disabled", "not responding"]))
+    ck not pluginsWantSession(nil)
+    ck not pluginsWantSession(newJObject())
+    ck not pluginsWantSession(stateWith(@[]))
+    ck not pluginsWantSession(stateWith(@["disabled", "disabled for this session",
+                                          "failed to load", "stopped until re-enabled"]))
+    ck not pluginsWantSession(stateWith(@["running"], extensions = false))
+
+  test "with no plugin that can run, a flow write encodes nothing":
+    createRoot proc(done: proc()) =
+      var d = newDesk()
+      d.follow.update(stateWith(@[]))
+      d.link.settle()
+      ck not d.follow.following
+      for i in 1 .. 5:
+        d.primary.flowVM.layoutWindows.val = @[flowWindow(i)]
+        d.link.settle()
+      ck d.encodes[] == 0
+      done()
+
+  test "a plugin that can run later gets the whole session":
+    createRoot proc(done: proc()) =
+      var d = newDesk()
+      d.follow.update(stateWith(@[]))
+      d.primary.moveTo(100, "src/main.nim", 12)
+      d.primary.flowVM.layoutWindows.val = @[flowWindow(12)]
+      d.link.settle()
+      ck d.encodes[] == 0
+      d.follow.update(stateWith(@["not started"]))
+      d.link.settle()
+      ck d.follow.following
+      ck d.mirror.subscriber.inStep
+      let differing = agree(d.primary, d.mirror.session)
+      checkpoint $differing
+      ck differing.len == 0
+      ck d.mirror.session.flowVM.layoutWindows.val.len == 1
+      done()
+
+  test "a plugin starting during a burst of flow writes ends in step with the primary":
+    createRoot proc(done: proc()) =
+      var d = newDesk()
+      d.follow.update(stateWith(@[]))
+      for i in 1 .. 30:
+        d.primary.flowVM.layoutWindows.val = @[flowWindow(i)]
+        if i == 11:
+          # The plugins' state arrives between two writes of the same turn.
+          d.follow.update(stateWith(@["starting"]))
+        if i mod 4 == 0:
+          d.link.settle()
+      d.link.settle()
+      ck d.mirror.subscriber.inStep
+      let differing = agree(d.primary, d.mirror.session)
+      checkpoint $differing
+      ck differing.len == 0
+      ck d.mirror.session.flowVM.layoutWindows.val[0].steps[0].line == 30
+      done()
+
+  test "stopping the last plugin stops the encodes":
+    createRoot proc(done: proc()) =
+      var d = newDesk()
+      d.follow.update(stateWith(@["running"]))
+      d.link.settle()
+      d.primary.flowVM.layoutWindows.val = @[flowWindow(1)]
+      d.link.settle()
+      ck d.encodes[] > 0
+      d.follow.update(stateWith(@["stopped until re-enabled"]))
+      d.link.settle()
+      ck not d.follow.following
+      let before = d.encodes[]
+      for i in 2 .. 6:
+        d.primary.flowVM.layoutWindows.val = @[flowWindow(i)]
+        d.link.settle()
+      ck d.encodes[] == before
       done()
 
 echo "CHECKS: ", checks

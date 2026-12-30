@@ -234,6 +234,11 @@ proc refusal*(guard: HostSessionGuard; request: JsObject): string =
     return "missing or wrong session secret"
   ""
 
+proc sessionSecret*(guard: HostSessionGuard): string =
+  ## The active host session secret, used when constructing authenticated
+  ## collaborative room URLs for callers already admitted by `guard`.
+  $guard.secret
+
 proc sessionUrl*(guard: HostSessionGuard; bindAddress: string; port: int): string =
   ## The URL `ct host` prints. It carries the secret only when this process
   ## generated it: a supervisor that supplied the secret already holds it, and

@@ -185,4 +185,49 @@ LOCK_FENIX=dd2c80d0b88463ccc0402c86e9e72dbb354ac091
 # --test-name`). Both descend from 1786e598 and keep its trace-format pin,
 # `codetracer-trace-format` c8e57b1, so `nargo trace` still writes `meta.dat`
 # version 7.
-LOCK_NOIR=a5e92b847ec95a7f20eadee36745b55d7c8f9659
+#
+# Moved to f09f4597 (`codetracer`): nargo_cli writes `--watch`'s escape
+# sequences itself instead of through termion, which builds only on Unix and
+# kept nargo from compiling for Windows (codetracer run 44577379303). It also
+# takes the five tracer fixes the branch carried since 2026-10-28 (main public
+# return values, mutable reference snapshots, constant-body call anchoring,
+# shadowed-binding order, the schema-6 fixture recorder); same trace-format
+# pin, so `nargo trace` still writes `meta.dat` version 7.
+#
+# Moved to 6a3d93dd (`codetracer`): nargo takes each file lock once. It used
+# to call lock_exclusive after a successful try_lock_exclusive on the same
+# handle, which Windows' non-reentrant byte-range locks turn into a wait for
+# ever, so every `nargo check`/`compile` hung on Windows (windows-nargo run
+# 45166673332). Same trace-format pin, so `nargo trace` still writes
+# `meta.dat` version 7.
+LOCK_NOIR=6a3d93ddfaf6c3e77d9d24a6923f9802bdf4df5e
+
+# ## Private siblings a CI lane clones by revision
+#
+# repro.lock and repro.nim are public, so a private repository can be neither
+# declared nor pinned there (bbf7dbed4a6; ci/test/sibling-provisioning-test.sh
+# UNLOCKED_SIBLINGS). A lane that needs one names it with an explicit
+# revision. Where flake.lock pins the repo (native-backend, native-recorder,
+# visual-replay, isonim-zgui) the lane takes flake.lock's; those below have no
+# flake input, so their revision lives here. Each line is the ONE home of that
+# revision: every `<name>=<sha>` a workflow writes for it, literal or
+# `|| '<sha>'` fallback, must equal it, and a sibling flake.lock pins must not
+# appear here (ci/test/sibling-provisioning-test.sh, 1e). Move a revision here
+# and in the workflows together.
+#
+# The revisions codetracer's repro.lock last pinned before bbf7dbed4a6 dropped
+# them (3b0524226ed), with which run 44384977215's TUI and visual-replay-tools
+# jobs built. The launcher moved to 88e7667 for the `-any` archive a WASM
+# plugin package is published as (plugin_distribution_e2e_test.nim).
+PRIVATE_SIBLING_CODETRACER_LAUNCHER=88e7667f1ab2a9248ad63f445d1e6ad74d632411
+PRIVATE_SIBLING_CODETRACER_SNAPSHOT_CODECS=3e503da83b73e805f30096d4baa45c18d138f6d3
+# The native fixtures (`c/sudoku_solver`, `gl/gl_scene`) the desktop's native
+# Low Level Code capture and the visual-replay gate run: the revision
+# codetracer's repro.lock pinned before bbf7dbed4a6 (dev plus the commit that
+# declares the package; the fixtures are dev's).
+PRIVATE_SIBLING_CODETRACER_NATIVE_TEST_PROGRAMS=0d0d64e2ebe2cb261284778fa7959bb7cf761604
+# The private recordings' CAS remote, from which the desktop and Firefox
+# scenario lanes' Windows portable recording resolves the Microsoft system
+# files it names by reference (ct_stages portableRecording): the commit that
+# added the files a complete replay of that recording reads.
+PRIVATE_SIBLING_CODETRACER_PRIVATE_RECORDINGS=c20937d81529a2d079676aa6755deb972bdacb64

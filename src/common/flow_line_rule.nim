@@ -65,9 +65,11 @@ type
     position*: int
     kind*: FlowLineStyleKind
 
-proc hasBranchStateAt*[B](branchesTaken: openArray[B]; position: int): bool =
+proc hasBranchStateAt*[B](branchesTaken: openArray[B]; position: int;
+                          activeIterations: openArray[(int, int)] = @[]): bool =
   ## Does the *outer* branch table — `branchesTaken[0][0]`, the one holding the
-  ## conditions that are not inside any loop — record a state for `position`?
+  ## conditions that are not inside any loop — or any active loop iteration
+  ## cell in `activeIterations` record a state for `position`?
   ##
   ## False whenever the answer cannot be looked up: an empty outer seq, an
   ## empty inner seq, or a nil table. Those are the three ways the unguarded
@@ -77,15 +79,33 @@ proc hasBranchStateAt*[B](branchesTaken: openArray[B]; position: int): bool =
   ## styling, which is exactly what an absent key means.
   if branchesTaken.len == 0:
     return false
-  if branchesTaken[0].len == 0:
-    return false
-  let table = branchesTaken[0][0].table
-  # `JsAssoc` is nilable, `Table` is not; `when compiles` picks the check that
-  # exists in the world this instantiation is compiled for.
-  when compiles(table.isNil):
-    if table.isNil:
-      return false
-  table.hasKey(position)
+  if branchesTaken[0].len > 0:
+    let table = branchesTaken[0][0].table
+    # `JsAssoc` is nilable, `Table` is not; `when compiles` picks the check that
+    # exists in the world this instantiation is compiled for.
+    when compiles(table.isNil):
+      if not table.isNil and table.hasKey(position):
+        result = true
+        return
+    else:
+      if table.hasKey(position):
+        result = true
+        return
+  for pair in activeIterations:
+    let loopIdx = pair[0]
+    let iterIdx = pair[1]
+    if loopIdx > 0 and loopIdx < branchesTaken.len and
+       iterIdx >= 0 and iterIdx < branchesTaken[loopIdx].len:
+      let iterTable = branchesTaken[loopIdx][iterIdx].table
+      when compiles(iterTable.isNil):
+        if not iterTable.isNil and iterTable.hasKey(position):
+          result = true
+          return
+      else:
+        if iterTable.hasKey(position):
+          result = true
+          return
+  return false
 
 proc branchStateAnywhere*[B, S](branchesTaken: openArray[B]; header: int;
                                 state: S): bool =
@@ -142,8 +162,11 @@ proc branchStateAnywhere*[B, S](branchesTaken: openArray[B]; header: int;
         return true
   false
 
-proc insideUntakenBranch*[B](branchesTaken: openArray[B]; position: int): bool =
-  ## Does `position` fall inside the interior of an arm the run DECLINED?
+proc insideUntakenBranch*[B](branchesTaken: openArray[B]; position: int;
+                             activeIterations: openArray[(int, int)] = @[]): bool =
+  ## Does `position` fall inside the interior of an arm the run DECLINED
+  ## (either window-wide in `branchesTaken[0][0]`, or on the currently active
+  ## loop iteration supplied in `activeIterations`)?
   ##
   ## This is the whole of the dimming rule
   ## (`GUI/Debugging-Features/Omniscience-Flow.md` § *Dimming means "the run did
@@ -173,16 +196,45 @@ proc insideUntakenBranch*[B](branchesTaken: openArray[B]; position: int): bool =
     return false
   if branchesTaken[0].len == 0:
     return false
-  let states = branchesTaken[0][0].table
   let extents = branchesTaken[0][0].extents
-  when compiles(states.isNil):
-    if states.isNil:
-      return false
   when compiles(extents.isNil):
     # A window built by hand rather than by `FlowViewUpdate::new` — the
     # review-dataset adapter builds one — has no extents at all. No arm can be
     # shown to have been declined, so nothing is dimmed.
     if extents.isNil:
+      return false
+
+  # 1. Per-iteration verdicts for loops whose active iteration is selected.
+  #    When viewing a specific loop iteration where an arm was recorded
+  #    `NotTaken` in `branchesTaken[loopIdx][iterIdx]`, dim that arm's body on
+  #    this iteration even if another iteration took the arm (and keep it
+  #    bright on iterations where it was `Taken`).
+  for pair in activeIterations:
+    let loopIdx = pair[0]
+    let iterIdx = pair[1]
+    if loopIdx <= 0 or loopIdx >= branchesTaken.len:
+      continue
+    if iterIdx < 0 or iterIdx >= branchesTaken[loopIdx].len:
+      continue
+    let iterStates = branchesTaken[loopIdx][iterIdx].table
+    when compiles(iterStates.isNil):
+      if iterStates.isNil:
+        continue
+    for header, state in iterStates:
+      if state != NotTaken:
+        continue
+      if not extents.hasKey(header):
+        continue
+      let extent = extents[header]
+      if position < extent.firstLine or position > extent.lastLine:
+        continue
+      result = true
+      return
+
+  # 2. Outer / window-wide verdicts (`branchesTaken[0][0]`).
+  let states = branchesTaken[0][0].table
+  when compiles(states.isNil):
+    if states.isNil:
       return false
   for header, state in states:
     if state != NotTaken:
@@ -213,9 +265,11 @@ proc insideUntakenBranch*[B](branchesTaken: openArray[B]; position: int): bool =
     if branchStateAnywhere(branchesTaken, header, Taken):
       continue
     return true
-  false
+  return false
 
-proc flowStyledLines*[F](flow: F; finished: bool): seq[FlowStyledLine] =
+proc flowStyledLines*[F](flow: F; finished: bool;
+                         activeIterations: openArray[(int, int)] = @[]):
+    seq[FlowStyledLine] =
   ## Every line of the function `flow` describes that EARNS a class, with the
   ## class it earns.
   ##
@@ -276,11 +330,11 @@ proc flowStyledLines*[F](flow: F; finished: bool): seq[FlowStyledLine] =
   let first = flow.location.functionFirst + 1
   let last = flow.location.functionLast
   for position in first .. last:
-    if hasBranchStateAt(flow.branchesTaken, position):
+    if hasBranchStateAt(flow.branchesTaken, position, activeIterations):
       continue
     if position in flow.commentLines:
       continue
-    if insideUntakenBranch(flow.branchesTaken, position):
+    if insideUntakenBranch(flow.branchesTaken, position, activeIterations):
       result.add(FlowStyledLine(position: position, kind: flskSkip))
     elif position in flow.relevantStepCount:
       result.add(FlowStyledLine(position: position, kind: flskHit))

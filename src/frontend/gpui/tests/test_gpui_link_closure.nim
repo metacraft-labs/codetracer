@@ -11,7 +11,7 @@
 ##
 ## `test_gpui_shell_split.nim` reads import LINES of the shell's own modules,
 ## and so cannot see a TRANSITIVE edge. One existed: `gpui/main.nim` imports
-## `tui/host/session_driver`, which took one string constant from
+## `host/session_driver`, which took one string constant from
 ## `tui/app/origin_binding`. That module re-exports `views/styled_row`, which
 ## imports all of `isonim_tui`, and `isonim_tui/syntax/treesitter_ffi.nim`
 ## names `isonim-tui/build/grammars/libisonim_tui_grammars.a` in a
@@ -50,6 +50,7 @@
 ## Every helper that calls `check` is a `template`.
 
 import std/[os, osproc, strutils, unittest]
+import ../../../common/assertion_tally
 
 var asserted = 0
 var countedAssertions = 0
@@ -171,8 +172,7 @@ suite "PLAT-20: the GPUI binary links no terminal renderer":
 # spelling as a RUNTIME assertion count.
 const ExpectedAssertions = 5
 
-suite "PLAT-20: the assertion count":
-  test "every case in this file ran":
-    echo "CHECKS: " & $countedAssertions
-    checkpoint("counted assertions: " & $countedAssertions)
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every case in this file ran":
+  echo "CHECKS: " & $countedAssertions
+  checkpoint("counted assertions: " & $countedAssertions)
+  check countedAssertions == ExpectedAssertions

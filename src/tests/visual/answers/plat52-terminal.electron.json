@@ -8,7 +8,7 @@
   "start": {
    "line": 1,
    "ticks": 1,
-   "path": "/home/zahary/m/codetracer-gui/codetracer-plat52/test-programs/terminal_colours/main.py"
+   "path": "/home/nedy/m/dev/codetracer/test-programs/terminal_colours/main.py"
   },
   "view": "lines",
   "toggleShown": false,
@@ -20,34 +20,34 @@
       "text": "red",
       "tense": "future",
       "write": 0,
-      "color": "#bb0000",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": " plain ",
       "tense": "future",
       "write": 0,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "bold green",
       "tense": "future",
       "write": 0,
-      "color": "#00bb00",
+      "color": "#f3f3f3",
       "background": "transparent",
       "weight": "700",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -58,23 +58,23 @@
       "text": "two writes, ",
       "tense": "future",
       "write": 1,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "blue ground",
       "tense": "future",
       "write": 2,
-      "color": "#ffffff",
-      "background": "#0000bb",
-      "weight": "400",
+      "color": "#f3f3f3",
+      "background": "#bd93f9",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -85,78 +85,78 @@
       "text": "italic",
       "tense": "future",
       "write": 3,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "italic",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": " ",
       "tense": "future",
       "write": 3,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "underline",
       "tense": "future",
       "write": 3,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "underline",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": " ",
       "tense": "future",
       "write": 3,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "reverse",
       "tense": "future",
       "write": 3,
-      "color": "#000000",
-      "background": "#ffffff",
-      "weight": "400",
+      "color": "#f3f3f3",
+      "background": "#c8c8c8",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": " ",
       "tense": "future",
       "write": 3,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "bright magenta",
       "tense": "future",
       "write": 3,
-      "color": "#ff55ff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -167,56 +167,56 @@
       "text": "256-colour orange",
       "tense": "future",
       "write": 4,
-      "color": "#ff8700",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": " ",
       "tense": "future",
       "write": 4,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "truecolor teal",
       "tense": "future",
       "write": 4,
-      "color": "#008080",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": " ",
       "tense": "future",
       "write": 4,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "on yellow",
       "tense": "future",
       "write": 4,
-      "color": "#000000",
-      "background": "#bbbb00",
-      "weight": "400",
+      "color": "#f3f3f3",
+      "background": "#f1fa8c",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -227,12 +227,12 @@
       "text": "col     umns    by      tab",
       "tense": "future",
       "write": 5,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -243,12 +243,12 @@
       "text": "",
       "tense": "future",
       "write": 6,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -259,12 +259,12 @@
       "text": "one write",
       "tense": "future",
       "write": 7,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -275,12 +275,12 @@
       "text": "ends two lines",
       "tense": "future",
       "write": 8,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -291,23 +291,23 @@
       "text": "row   0 ",
       "tense": "future",
       "write": 9,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#",
       "tense": "future",
       "write": 9,
-      "color": "#bb0000",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -318,23 +318,23 @@
       "text": "row   1 ",
       "tense": "future",
       "write": 10,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##",
       "tense": "future",
       "write": 10,
-      "color": "#00bb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -345,23 +345,23 @@
       "text": "row   2 ",
       "tense": "future",
       "write": 11,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###",
       "tense": "future",
       "write": 11,
-      "color": "#bbbb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -372,23 +372,23 @@
       "text": "row   3 ",
       "tense": "future",
       "write": 12,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "####",
       "tense": "future",
       "write": 12,
-      "color": "#0000bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -399,23 +399,23 @@
       "text": "row   4 ",
       "tense": "future",
       "write": 13,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#####",
       "tense": "future",
       "write": 13,
-      "color": "#bb00bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -426,23 +426,23 @@
       "text": "row   5 ",
       "tense": "future",
       "write": 14,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "######",
       "tense": "future",
       "write": 14,
-      "color": "#00bbbb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -453,23 +453,23 @@
       "text": "row   6 ",
       "tense": "future",
       "write": 15,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#######",
       "tense": "future",
       "write": 15,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -480,23 +480,23 @@
       "text": "row   7 ",
       "tense": "future",
       "write": 16,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "########",
       "tense": "future",
       "write": 16,
-      "color": "#bb0000",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -507,23 +507,23 @@
       "text": "row   8 ",
       "tense": "future",
       "write": 17,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#########",
       "tense": "future",
       "write": 17,
-      "color": "#00bb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -534,23 +534,23 @@
       "text": "row   9 ",
       "tense": "future",
       "write": 18,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##########",
       "tense": "future",
       "write": 18,
-      "color": "#bbbb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -561,23 +561,23 @@
       "text": "row  10 ",
       "tense": "future",
       "write": 19,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###########",
       "tense": "future",
       "write": 19,
-      "color": "#0000bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -588,23 +588,23 @@
       "text": "row  11 ",
       "tense": "future",
       "write": 20,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "############",
       "tense": "future",
       "write": 20,
-      "color": "#bb00bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -615,23 +615,23 @@
       "text": "row  12 ",
       "tense": "future",
       "write": 21,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#############",
       "tense": "future",
       "write": 21,
-      "color": "#00bbbb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -642,23 +642,23 @@
       "text": "row  13 ",
       "tense": "future",
       "write": 22,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##############",
       "tense": "future",
       "write": 22,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -669,23 +669,23 @@
       "text": "row  14 ",
       "tense": "future",
       "write": 23,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###############",
       "tense": "future",
       "write": 23,
-      "color": "#bb0000",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -696,23 +696,23 @@
       "text": "row  15 ",
       "tense": "future",
       "write": 24,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "################",
       "tense": "future",
       "write": 24,
-      "color": "#00bb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -723,23 +723,23 @@
       "text": "row  16 ",
       "tense": "future",
       "write": 25,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#################",
       "tense": "future",
       "write": 25,
-      "color": "#bbbb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -750,23 +750,23 @@
       "text": "row  17 ",
       "tense": "future",
       "write": 26,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##################",
       "tense": "future",
       "write": 26,
-      "color": "#0000bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -777,23 +777,23 @@
       "text": "row  18 ",
       "tense": "future",
       "write": 27,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###################",
       "tense": "future",
       "write": 27,
-      "color": "#bb00bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -804,23 +804,23 @@
       "text": "row  19 ",
       "tense": "future",
       "write": 28,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "####################",
       "tense": "future",
       "write": 28,
-      "color": "#00bbbb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -831,23 +831,23 @@
       "text": "row  20 ",
       "tense": "future",
       "write": 29,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#",
       "tense": "future",
       "write": 29,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -858,23 +858,23 @@
       "text": "row  21 ",
       "tense": "future",
       "write": 30,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##",
       "tense": "future",
       "write": 30,
-      "color": "#bb0000",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -885,23 +885,23 @@
       "text": "row  22 ",
       "tense": "future",
       "write": 31,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###",
       "tense": "future",
       "write": 31,
-      "color": "#00bb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -912,23 +912,23 @@
       "text": "row  23 ",
       "tense": "future",
       "write": 32,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "####",
       "tense": "future",
       "write": 32,
-      "color": "#bbbb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -939,23 +939,23 @@
       "text": "row  24 ",
       "tense": "future",
       "write": 33,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#####",
       "tense": "future",
       "write": 33,
-      "color": "#0000bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -966,23 +966,23 @@
       "text": "row  25 ",
       "tense": "future",
       "write": 34,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "######",
       "tense": "future",
       "write": 34,
-      "color": "#bb00bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -993,23 +993,23 @@
       "text": "row  26 ",
       "tense": "future",
       "write": 35,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#######",
       "tense": "future",
       "write": 35,
-      "color": "#00bbbb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -1020,23 +1020,23 @@
       "text": "row  27 ",
       "tense": "future",
       "write": 36,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "########",
       "tense": "future",
       "write": 36,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -1047,23 +1047,23 @@
       "text": "row  28 ",
       "tense": "future",
       "write": 37,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#########",
       "tense": "future",
       "write": 37,
-      "color": "#bb0000",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -1074,23 +1074,23 @@
       "text": "row  29 ",
       "tense": "future",
       "write": 38,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##########",
       "tense": "future",
       "write": 38,
-      "color": "#00bb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -1101,23 +1101,23 @@
       "text": "row  30 ",
       "tense": "future",
       "write": 39,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###########",
       "tense": "future",
       "write": 39,
-      "color": "#bbbb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -1128,23 +1128,23 @@
       "text": "row  31 ",
       "tense": "future",
       "write": 40,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "############",
       "tense": "future",
       "write": 40,
-      "color": "#0000bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -1155,23 +1155,23 @@
       "text": "row  32 ",
       "tense": "future",
       "write": 41,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#############",
       "tense": "future",
       "write": 41,
-      "color": "#bb00bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -1182,23 +1182,23 @@
       "text": "row  33 ",
       "tense": "future",
       "write": 42,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##############",
       "tense": "future",
       "write": 42,
-      "color": "#00bbbb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -1209,23 +1209,23 @@
       "text": "row  34 ",
       "tense": "future",
       "write": 43,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###############",
       "tense": "future",
       "write": 43,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -1236,23 +1236,23 @@
       "text": "row  35 ",
       "tense": "future",
       "write": 44,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "################",
       "tense": "future",
       "write": 44,
-      "color": "#bb0000",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -1263,23 +1263,23 @@
       "text": "row  36 ",
       "tense": "future",
       "write": 45,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#################",
       "tense": "future",
       "write": 45,
-      "color": "#00bb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -1290,23 +1290,23 @@
       "text": "row  37 ",
       "tense": "future",
       "write": 46,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##################",
       "tense": "future",
       "write": 46,
-      "color": "#bbbb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -1317,23 +1317,23 @@
       "text": "row  38 ",
       "tense": "future",
       "write": 47,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###################",
       "tense": "future",
       "write": 47,
-      "color": "#0000bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -1344,23 +1344,23 @@
       "text": "row  39 ",
       "tense": "future",
       "write": 48,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "####################",
       "tense": "future",
       "write": 48,
-      "color": "#bb00bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -1371,23 +1371,23 @@
       "text": "row  40 ",
       "tense": "future",
       "write": 49,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#",
       "tense": "future",
       "write": 49,
-      "color": "#00bbbb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -1398,23 +1398,23 @@
       "text": "row  41 ",
       "tense": "future",
       "write": 50,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##",
       "tense": "future",
       "write": 50,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -1425,23 +1425,23 @@
       "text": "row  42 ",
       "tense": "future",
       "write": 51,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###",
       "tense": "future",
       "write": 51,
-      "color": "#bb0000",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -1452,23 +1452,23 @@
       "text": "row  43 ",
       "tense": "future",
       "write": 52,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "####",
       "tense": "future",
       "write": 52,
-      "color": "#00bb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -1479,23 +1479,23 @@
       "text": "row  44 ",
       "tense": "future",
       "write": 53,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#####",
       "tense": "future",
       "write": 53,
-      "color": "#bbbb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -1506,23 +1506,23 @@
       "text": "row  45 ",
       "tense": "future",
       "write": 54,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "######",
       "tense": "future",
       "write": 54,
-      "color": "#0000bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -1533,23 +1533,23 @@
       "text": "row  46 ",
       "tense": "future",
       "write": 55,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#######",
       "tense": "future",
       "write": 55,
-      "color": "#bb00bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -1560,23 +1560,23 @@
       "text": "row  47 ",
       "tense": "future",
       "write": 56,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "########",
       "tense": "future",
       "write": 56,
-      "color": "#00bbbb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -1587,23 +1587,23 @@
       "text": "row  48 ",
       "tense": "future",
       "write": 57,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#########",
       "tense": "future",
       "write": 57,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -1614,23 +1614,23 @@
       "text": "row  49 ",
       "tense": "future",
       "write": 58,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##########",
       "tense": "future",
       "write": 58,
-      "color": "#bb0000",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -1641,23 +1641,23 @@
       "text": "row  50 ",
       "tense": "future",
       "write": 59,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###########",
       "tense": "future",
       "write": 59,
-      "color": "#00bb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -1668,23 +1668,23 @@
       "text": "row  51 ",
       "tense": "future",
       "write": 60,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "############",
       "tense": "future",
       "write": 60,
-      "color": "#bbbb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -1695,23 +1695,23 @@
       "text": "row  52 ",
       "tense": "future",
       "write": 61,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#############",
       "tense": "future",
       "write": 61,
-      "color": "#0000bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -1722,23 +1722,23 @@
       "text": "row  53 ",
       "tense": "future",
       "write": 62,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##############",
       "tense": "future",
       "write": 62,
-      "color": "#bb00bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -1749,23 +1749,23 @@
       "text": "row  54 ",
       "tense": "future",
       "write": 63,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###############",
       "tense": "future",
       "write": 63,
-      "color": "#00bbbb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -1776,23 +1776,23 @@
       "text": "row  55 ",
       "tense": "future",
       "write": 64,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "################",
       "tense": "future",
       "write": 64,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -1803,23 +1803,23 @@
       "text": "row  56 ",
       "tense": "future",
       "write": 65,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#################",
       "tense": "future",
       "write": 65,
-      "color": "#bb0000",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -1830,23 +1830,23 @@
       "text": "row  57 ",
       "tense": "future",
       "write": 66,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##################",
       "tense": "future",
       "write": 66,
-      "color": "#00bb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -1857,23 +1857,23 @@
       "text": "row  58 ",
       "tense": "future",
       "write": 67,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###################",
       "tense": "future",
       "write": 67,
-      "color": "#bbbb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -1884,23 +1884,23 @@
       "text": "row  59 ",
       "tense": "future",
       "write": 68,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "####################",
       "tense": "future",
       "write": 68,
-      "color": "#0000bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -1911,23 +1911,23 @@
       "text": "row  60 ",
       "tense": "future",
       "write": 69,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#",
       "tense": "future",
       "write": 69,
-      "color": "#bb00bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -1938,23 +1938,23 @@
       "text": "row  61 ",
       "tense": "future",
       "write": 70,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##",
       "tense": "future",
       "write": 70,
-      "color": "#00bbbb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -1965,23 +1965,23 @@
       "text": "row  62 ",
       "tense": "future",
       "write": 71,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###",
       "tense": "future",
       "write": 71,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -1992,23 +1992,23 @@
       "text": "row  63 ",
       "tense": "future",
       "write": 72,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "####",
       "tense": "future",
       "write": 72,
-      "color": "#bb0000",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -2019,23 +2019,23 @@
       "text": "row  64 ",
       "tense": "future",
       "write": 73,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#####",
       "tense": "future",
       "write": 73,
-      "color": "#00bb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -2046,23 +2046,23 @@
       "text": "row  65 ",
       "tense": "future",
       "write": 74,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "######",
       "tense": "future",
       "write": 74,
-      "color": "#bbbb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -2073,23 +2073,23 @@
       "text": "row  66 ",
       "tense": "future",
       "write": 75,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#######",
       "tense": "future",
       "write": 75,
-      "color": "#0000bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -2100,23 +2100,23 @@
       "text": "row  67 ",
       "tense": "future",
       "write": 76,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "########",
       "tense": "future",
       "write": 76,
-      "color": "#bb00bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -2127,23 +2127,23 @@
       "text": "row  68 ",
       "tense": "future",
       "write": 77,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#########",
       "tense": "future",
       "write": 77,
-      "color": "#00bbbb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -2154,23 +2154,23 @@
       "text": "row  69 ",
       "tense": "future",
       "write": 78,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##########",
       "tense": "future",
       "write": 78,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -2181,23 +2181,23 @@
       "text": "row  70 ",
       "tense": "future",
       "write": 79,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###########",
       "tense": "future",
       "write": 79,
-      "color": "#bb0000",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -2208,23 +2208,23 @@
       "text": "row  71 ",
       "tense": "future",
       "write": 80,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "############",
       "tense": "future",
       "write": 80,
-      "color": "#00bb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -2235,23 +2235,23 @@
       "text": "row  72 ",
       "tense": "future",
       "write": 81,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#############",
       "tense": "future",
       "write": 81,
-      "color": "#bbbb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -2262,23 +2262,23 @@
       "text": "row  73 ",
       "tense": "future",
       "write": 82,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##############",
       "tense": "future",
       "write": 82,
-      "color": "#0000bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -2289,23 +2289,23 @@
       "text": "row  74 ",
       "tense": "future",
       "write": 83,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###############",
       "tense": "future",
       "write": 83,
-      "color": "#bb00bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -2316,23 +2316,23 @@
       "text": "row  75 ",
       "tense": "future",
       "write": 84,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "################",
       "tense": "future",
       "write": 84,
-      "color": "#00bbbb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -2343,23 +2343,23 @@
       "text": "row  76 ",
       "tense": "future",
       "write": 85,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#################",
       "tense": "future",
       "write": 85,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -2370,23 +2370,23 @@
       "text": "row  77 ",
       "tense": "future",
       "write": 86,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##################",
       "tense": "future",
       "write": 86,
-      "color": "#bb0000",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -2397,23 +2397,23 @@
       "text": "row  78 ",
       "tense": "future",
       "write": 87,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###################",
       "tense": "future",
       "write": 87,
-      "color": "#00bb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -2424,23 +2424,23 @@
       "text": "row  79 ",
       "tense": "future",
       "write": 88,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "####################",
       "tense": "future",
       "write": 88,
-      "color": "#bbbb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -2451,23 +2451,23 @@
       "text": "row  80 ",
       "tense": "future",
       "write": 89,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#",
       "tense": "future",
       "write": 89,
-      "color": "#0000bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -2478,23 +2478,23 @@
       "text": "row  81 ",
       "tense": "future",
       "write": 90,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##",
       "tense": "future",
       "write": 90,
-      "color": "#bb00bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -2505,23 +2505,23 @@
       "text": "row  82 ",
       "tense": "future",
       "write": 91,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###",
       "tense": "future",
       "write": 91,
-      "color": "#00bbbb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -2532,23 +2532,23 @@
       "text": "row  83 ",
       "tense": "future",
       "write": 92,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "####",
       "tense": "future",
       "write": 92,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -2559,23 +2559,23 @@
       "text": "row  84 ",
       "tense": "future",
       "write": 93,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#####",
       "tense": "future",
       "write": 93,
-      "color": "#bb0000",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -2586,23 +2586,23 @@
       "text": "row  85 ",
       "tense": "future",
       "write": 94,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "######",
       "tense": "future",
       "write": 94,
-      "color": "#00bb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -2613,23 +2613,23 @@
       "text": "row  86 ",
       "tense": "future",
       "write": 95,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#######",
       "tense": "future",
       "write": 95,
-      "color": "#bbbb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -2640,23 +2640,23 @@
       "text": "row  87 ",
       "tense": "future",
       "write": 96,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "########",
       "tense": "future",
       "write": 96,
-      "color": "#0000bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -2667,23 +2667,23 @@
       "text": "row  88 ",
       "tense": "future",
       "write": 97,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#########",
       "tense": "future",
       "write": 97,
-      "color": "#bb00bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -2694,23 +2694,23 @@
       "text": "row  89 ",
       "tense": "future",
       "write": 98,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##########",
       "tense": "future",
       "write": 98,
-      "color": "#00bbbb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -2721,23 +2721,23 @@
       "text": "row  90 ",
       "tense": "future",
       "write": 99,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###########",
       "tense": "future",
       "write": 99,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -2748,23 +2748,23 @@
       "text": "row  91 ",
       "tense": "future",
       "write": 100,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "############",
       "tense": "future",
       "write": 100,
-      "color": "#bb0000",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -2775,23 +2775,23 @@
       "text": "row  92 ",
       "tense": "future",
       "write": 101,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#############",
       "tense": "future",
       "write": 101,
-      "color": "#00bb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -2802,23 +2802,23 @@
       "text": "row  93 ",
       "tense": "future",
       "write": 102,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##############",
       "tense": "future",
       "write": 102,
-      "color": "#bbbb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -2829,23 +2829,23 @@
       "text": "row  94 ",
       "tense": "future",
       "write": 103,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###############",
       "tense": "future",
       "write": 103,
-      "color": "#0000bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -2856,23 +2856,23 @@
       "text": "row  95 ",
       "tense": "future",
       "write": 104,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "################",
       "tense": "future",
       "write": 104,
-      "color": "#bb00bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -2883,23 +2883,23 @@
       "text": "row  96 ",
       "tense": "future",
       "write": 105,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#################",
       "tense": "future",
       "write": 105,
-      "color": "#00bbbb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -2910,23 +2910,23 @@
       "text": "row  97 ",
       "tense": "future",
       "write": 106,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##################",
       "tense": "future",
       "write": 106,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -2937,23 +2937,23 @@
       "text": "row  98 ",
       "tense": "future",
       "write": 107,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###################",
       "tense": "future",
       "write": 107,
-      "color": "#bb0000",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -2964,23 +2964,23 @@
       "text": "row  99 ",
       "tense": "future",
       "write": 108,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "####################",
       "tense": "future",
       "write": 108,
-      "color": "#00bb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -2991,23 +2991,23 @@
       "text": "row 100 ",
       "tense": "future",
       "write": 109,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#",
       "tense": "future",
       "write": 109,
-      "color": "#bbbb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -3018,23 +3018,23 @@
       "text": "row 101 ",
       "tense": "future",
       "write": 110,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##",
       "tense": "future",
       "write": 110,
-      "color": "#0000bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -3045,23 +3045,23 @@
       "text": "row 102 ",
       "tense": "future",
       "write": 111,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###",
       "tense": "future",
       "write": 111,
-      "color": "#bb00bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -3072,23 +3072,23 @@
       "text": "row 103 ",
       "tense": "future",
       "write": 112,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "####",
       "tense": "future",
       "write": 112,
-      "color": "#00bbbb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -3099,23 +3099,23 @@
       "text": "row 104 ",
       "tense": "future",
       "write": 113,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#####",
       "tense": "future",
       "write": 113,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -3126,23 +3126,23 @@
       "text": "row 105 ",
       "tense": "future",
       "write": 114,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "######",
       "tense": "future",
       "write": 114,
-      "color": "#bb0000",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -3153,23 +3153,23 @@
       "text": "row 106 ",
       "tense": "future",
       "write": 115,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#######",
       "tense": "future",
       "write": 115,
-      "color": "#00bb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -3180,23 +3180,23 @@
       "text": "row 107 ",
       "tense": "future",
       "write": 116,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "########",
       "tense": "future",
       "write": 116,
-      "color": "#bbbb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -3207,23 +3207,23 @@
       "text": "row 108 ",
       "tense": "future",
       "write": 117,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#########",
       "tense": "future",
       "write": 117,
-      "color": "#0000bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -3234,23 +3234,23 @@
       "text": "row 109 ",
       "tense": "future",
       "write": 118,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##########",
       "tense": "future",
       "write": 118,
-      "color": "#bb00bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -3261,23 +3261,23 @@
       "text": "row 110 ",
       "tense": "future",
       "write": 119,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###########",
       "tense": "future",
       "write": 119,
-      "color": "#00bbbb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -3288,23 +3288,23 @@
       "text": "row 111 ",
       "tense": "future",
       "write": 120,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "############",
       "tense": "future",
       "write": 120,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -3315,23 +3315,23 @@
       "text": "row 112 ",
       "tense": "future",
       "write": 121,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#############",
       "tense": "future",
       "write": 121,
-      "color": "#bb0000",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -3342,23 +3342,23 @@
       "text": "row 113 ",
       "tense": "future",
       "write": 122,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##############",
       "tense": "future",
       "write": 122,
-      "color": "#00bb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -3369,23 +3369,23 @@
       "text": "row 114 ",
       "tense": "future",
       "write": 123,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###############",
       "tense": "future",
       "write": 123,
-      "color": "#bbbb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -3396,23 +3396,23 @@
       "text": "row 115 ",
       "tense": "future",
       "write": 124,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "################",
       "tense": "future",
       "write": 124,
-      "color": "#0000bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -3423,23 +3423,23 @@
       "text": "row 116 ",
       "tense": "future",
       "write": 125,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#################",
       "tense": "future",
       "write": 125,
-      "color": "#bb00bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -3450,23 +3450,23 @@
       "text": "row 117 ",
       "tense": "future",
       "write": 126,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##################",
       "tense": "future",
       "write": 126,
-      "color": "#00bbbb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -3477,23 +3477,23 @@
       "text": "row 118 ",
       "tense": "future",
       "write": 127,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###################",
       "tense": "future",
       "write": 127,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -3504,23 +3504,23 @@
       "text": "row 119 ",
       "tense": "future",
       "write": 128,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "####################",
       "tense": "future",
       "write": 128,
-      "color": "#bb0000",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -3531,12 +3531,12 @@
       "text": "done",
       "tense": "future",
       "write": 129,
-      "color": "#00ff00",
+      "color": "#f3f3f3",
       "background": "transparent",
       "weight": "700",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    }
@@ -3545,35 +3545,24 @@
   "afterRightClick": {
    "line": 1,
    "ticks": 1,
-   "path": "/home/zahary/m/codetracer-gui/codetracer-plat52/test-programs/terminal_colours/main.py"
+   "path": "/home/nedy/m/dev/codetracer/test-programs/terminal_colours/main.py"
   },
   "ticksSeenAfterClick": [
    108
   ],
-  "jumpRequests": [
-   {
-    "kind": 0,
-    "content": "",
-    "highLevelPath": "/home/zahary/m/codetracer-gui/codetracer-plat52/test-programs/terminal_colours/main.py",
-    "highLevelLine": 22,
-    "metadata": "",
-    "maxRRTicks": 0,
-    "directLocationRRTicks": 108,
-    "eventIndex": 11
-   }
-  ],
+  "jumpRequests": [],
   "click": {
    "line": 10,
    "write": 11,
    "before": {
     "line": 1,
     "ticks": 1,
-    "path": "/home/zahary/m/codetracer-gui/codetracer-plat52/test-programs/terminal_colours/main.py"
+    "path": "/home/nedy/m/dev/codetracer/test-programs/terminal_colours/main.py"
    },
    "after": {
     "line": 22,
     "ticks": 108,
-    "path": "/home/zahary/m/codetracer-gui/codetracer-plat52/test-programs/terminal_colours/main.py"
+    "path": "/home/nedy/m/dev/codetracer/test-programs/terminal_colours/main.py"
    },
    "moved": true
   },
@@ -3585,9 +3574,9 @@
       "text": "red",
       "tense": "past",
       "write": 0,
-      "color": "#bb0000",
+      "color": "#ff5555",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
       "opacity": "1"
@@ -3598,7 +3587,7 @@
       "write": 0,
       "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
       "opacity": "1"
@@ -3607,7 +3596,7 @@
       "text": "bold green",
       "tense": "past",
       "write": 0,
-      "color": "#00bb00",
+      "color": "#50fa7b",
       "background": "transparent",
       "weight": "700",
       "fontStyle": "normal",
@@ -3625,7 +3614,7 @@
       "write": 1,
       "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
       "opacity": "1"
@@ -3635,8 +3624,8 @@
       "tense": "past",
       "write": 2,
       "color": "#f3f3f3",
-      "background": "#0000bb",
-      "weight": "400",
+      "background": "#bd93f9",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
       "opacity": "1"
@@ -3652,7 +3641,7 @@
       "write": 3,
       "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "italic",
       "decoration": "none",
       "opacity": "1"
@@ -3663,7 +3652,7 @@
       "write": 3,
       "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
       "opacity": "1"
@@ -3674,7 +3663,7 @@
       "write": 3,
       "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "underline",
       "opacity": "1"
@@ -3685,7 +3674,7 @@
       "write": 3,
       "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
       "opacity": "1"
@@ -3694,9 +3683,9 @@
       "text": "reverse",
       "tense": "past",
       "write": 3,
-      "color": "#000000",
-      "background": "#ffffff",
-      "weight": "400",
+      "color": "#919191",
+      "background": "#c8c8c8",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
       "opacity": "1"
@@ -3707,7 +3696,7 @@
       "write": 3,
       "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
       "opacity": "1"
@@ -3716,9 +3705,9 @@
       "text": "bright magenta",
       "tense": "past",
       "write": 3,
-      "color": "#ff55ff",
+      "color": "#ff79c6",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
       "opacity": "1"
@@ -3734,7 +3723,7 @@
       "write": 4,
       "color": "#ff8700",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
       "opacity": "1"
@@ -3745,7 +3734,7 @@
       "write": 4,
       "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
       "opacity": "1"
@@ -3756,7 +3745,7 @@
       "write": 4,
       "color": "#008080",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
       "opacity": "1"
@@ -3767,7 +3756,7 @@
       "write": 4,
       "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
       "opacity": "1"
@@ -3776,9 +3765,9 @@
       "text": "on yellow",
       "tense": "past",
       "write": 4,
-      "color": "#000000",
-      "background": "#bbbb00",
-      "weight": "400",
+      "color": "#919191",
+      "background": "#f1fa8c",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
       "opacity": "1"
@@ -3794,7 +3783,7 @@
       "write": 5,
       "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
       "opacity": "1"
@@ -3810,7 +3799,7 @@
       "write": 6,
       "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
       "opacity": "1"
@@ -3826,7 +3815,7 @@
       "write": 7,
       "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
       "opacity": "1"
@@ -3842,7 +3831,7 @@
       "write": 8,
       "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
       "opacity": "1"
@@ -3858,7 +3847,7 @@
       "write": 9,
       "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
       "opacity": "1"
@@ -3867,9 +3856,9 @@
       "text": "#",
       "tense": "past",
       "write": 9,
-      "color": "#bb0000",
+      "color": "#ff5555",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
       "opacity": "1"
@@ -3885,7 +3874,7 @@
       "write": 10,
       "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
       "opacity": "1"
@@ -3894,9 +3883,9 @@
       "text": "##",
       "tense": "past",
       "write": 10,
-      "color": "#00bb00",
+      "color": "#50fa7b",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
       "opacity": "1"
@@ -3912,7 +3901,7 @@
       "write": 11,
       "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
       "opacity": "1"
@@ -3921,9 +3910,9 @@
       "text": "###",
       "tense": "active",
       "write": 11,
-      "color": "#bbbb00",
+      "color": "#f1fa8c",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
       "opacity": "1"
@@ -3937,23 +3926,23 @@
       "text": "row   3 ",
       "tense": "future",
       "write": 12,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "####",
       "tense": "future",
       "write": 12,
-      "color": "#0000bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -3964,23 +3953,23 @@
       "text": "row   4 ",
       "tense": "future",
       "write": 13,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#####",
       "tense": "future",
       "write": 13,
-      "color": "#bb00bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -3991,23 +3980,23 @@
       "text": "row   5 ",
       "tense": "future",
       "write": 14,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "######",
       "tense": "future",
       "write": 14,
-      "color": "#00bbbb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -4018,23 +4007,23 @@
       "text": "row   6 ",
       "tense": "future",
       "write": 15,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#######",
       "tense": "future",
       "write": 15,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -4045,23 +4034,23 @@
       "text": "row   7 ",
       "tense": "future",
       "write": 16,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "########",
       "tense": "future",
       "write": 16,
-      "color": "#bb0000",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -4072,23 +4061,23 @@
       "text": "row   8 ",
       "tense": "future",
       "write": 17,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#########",
       "tense": "future",
       "write": 17,
-      "color": "#00bb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -4099,23 +4088,23 @@
       "text": "row   9 ",
       "tense": "future",
       "write": 18,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##########",
       "tense": "future",
       "write": 18,
-      "color": "#bbbb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -4126,23 +4115,23 @@
       "text": "row  10 ",
       "tense": "future",
       "write": 19,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###########",
       "tense": "future",
       "write": 19,
-      "color": "#0000bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -4153,23 +4142,23 @@
       "text": "row  11 ",
       "tense": "future",
       "write": 20,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "############",
       "tense": "future",
       "write": 20,
-      "color": "#bb00bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -4180,23 +4169,23 @@
       "text": "row  12 ",
       "tense": "future",
       "write": 21,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#############",
       "tense": "future",
       "write": 21,
-      "color": "#00bbbb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -4207,23 +4196,23 @@
       "text": "row  13 ",
       "tense": "future",
       "write": 22,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##############",
       "tense": "future",
       "write": 22,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -4234,23 +4223,23 @@
       "text": "row  14 ",
       "tense": "future",
       "write": 23,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###############",
       "tense": "future",
       "write": 23,
-      "color": "#bb0000",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -4261,23 +4250,23 @@
       "text": "row  15 ",
       "tense": "future",
       "write": 24,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "################",
       "tense": "future",
       "write": 24,
-      "color": "#00bb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -4288,23 +4277,23 @@
       "text": "row  16 ",
       "tense": "future",
       "write": 25,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#################",
       "tense": "future",
       "write": 25,
-      "color": "#bbbb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -4315,23 +4304,23 @@
       "text": "row  17 ",
       "tense": "future",
       "write": 26,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##################",
       "tense": "future",
       "write": 26,
-      "color": "#0000bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -4342,23 +4331,23 @@
       "text": "row  18 ",
       "tense": "future",
       "write": 27,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###################",
       "tense": "future",
       "write": 27,
-      "color": "#bb00bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -4369,23 +4358,23 @@
       "text": "row  19 ",
       "tense": "future",
       "write": 28,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "####################",
       "tense": "future",
       "write": 28,
-      "color": "#00bbbb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -4396,23 +4385,23 @@
       "text": "row  20 ",
       "tense": "future",
       "write": 29,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#",
       "tense": "future",
       "write": 29,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -4423,23 +4412,23 @@
       "text": "row  21 ",
       "tense": "future",
       "write": 30,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##",
       "tense": "future",
       "write": 30,
-      "color": "#bb0000",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -4450,23 +4439,23 @@
       "text": "row  22 ",
       "tense": "future",
       "write": 31,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###",
       "tense": "future",
       "write": 31,
-      "color": "#00bb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -4477,23 +4466,23 @@
       "text": "row  23 ",
       "tense": "future",
       "write": 32,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "####",
       "tense": "future",
       "write": 32,
-      "color": "#bbbb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -4504,23 +4493,23 @@
       "text": "row  24 ",
       "tense": "future",
       "write": 33,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#####",
       "tense": "future",
       "write": 33,
-      "color": "#0000bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -4531,23 +4520,23 @@
       "text": "row  25 ",
       "tense": "future",
       "write": 34,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "######",
       "tense": "future",
       "write": 34,
-      "color": "#bb00bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -4558,23 +4547,23 @@
       "text": "row  26 ",
       "tense": "future",
       "write": 35,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#######",
       "tense": "future",
       "write": 35,
-      "color": "#00bbbb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -4585,23 +4574,23 @@
       "text": "row  27 ",
       "tense": "future",
       "write": 36,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "########",
       "tense": "future",
       "write": 36,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -4612,23 +4601,23 @@
       "text": "row  28 ",
       "tense": "future",
       "write": 37,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#########",
       "tense": "future",
       "write": 37,
-      "color": "#bb0000",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -4639,23 +4628,23 @@
       "text": "row  29 ",
       "tense": "future",
       "write": 38,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##########",
       "tense": "future",
       "write": 38,
-      "color": "#00bb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -4666,23 +4655,23 @@
       "text": "row  30 ",
       "tense": "future",
       "write": 39,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###########",
       "tense": "future",
       "write": 39,
-      "color": "#bbbb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -4693,23 +4682,23 @@
       "text": "row  31 ",
       "tense": "future",
       "write": 40,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "############",
       "tense": "future",
       "write": 40,
-      "color": "#0000bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -4720,23 +4709,23 @@
       "text": "row  32 ",
       "tense": "future",
       "write": 41,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#############",
       "tense": "future",
       "write": 41,
-      "color": "#bb00bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -4747,23 +4736,23 @@
       "text": "row  33 ",
       "tense": "future",
       "write": 42,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##############",
       "tense": "future",
       "write": 42,
-      "color": "#00bbbb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -4774,23 +4763,23 @@
       "text": "row  34 ",
       "tense": "future",
       "write": 43,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###############",
       "tense": "future",
       "write": 43,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -4801,23 +4790,23 @@
       "text": "row  35 ",
       "tense": "future",
       "write": 44,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "################",
       "tense": "future",
       "write": 44,
-      "color": "#bb0000",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -4828,23 +4817,23 @@
       "text": "row  36 ",
       "tense": "future",
       "write": 45,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#################",
       "tense": "future",
       "write": 45,
-      "color": "#00bb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -4855,23 +4844,23 @@
       "text": "row  37 ",
       "tense": "future",
       "write": 46,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##################",
       "tense": "future",
       "write": 46,
-      "color": "#bbbb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -4882,23 +4871,23 @@
       "text": "row  38 ",
       "tense": "future",
       "write": 47,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###################",
       "tense": "future",
       "write": 47,
-      "color": "#0000bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -4909,23 +4898,23 @@
       "text": "row  39 ",
       "tense": "future",
       "write": 48,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "####################",
       "tense": "future",
       "write": 48,
-      "color": "#bb00bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -4936,23 +4925,23 @@
       "text": "row  40 ",
       "tense": "future",
       "write": 49,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#",
       "tense": "future",
       "write": 49,
-      "color": "#00bbbb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -4963,23 +4952,23 @@
       "text": "row  41 ",
       "tense": "future",
       "write": 50,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##",
       "tense": "future",
       "write": 50,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -4990,23 +4979,23 @@
       "text": "row  42 ",
       "tense": "future",
       "write": 51,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###",
       "tense": "future",
       "write": 51,
-      "color": "#bb0000",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -5017,23 +5006,23 @@
       "text": "row  43 ",
       "tense": "future",
       "write": 52,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "####",
       "tense": "future",
       "write": 52,
-      "color": "#00bb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -5044,23 +5033,23 @@
       "text": "row  44 ",
       "tense": "future",
       "write": 53,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#####",
       "tense": "future",
       "write": 53,
-      "color": "#bbbb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -5071,23 +5060,23 @@
       "text": "row  45 ",
       "tense": "future",
       "write": 54,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "######",
       "tense": "future",
       "write": 54,
-      "color": "#0000bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -5098,23 +5087,23 @@
       "text": "row  46 ",
       "tense": "future",
       "write": 55,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#######",
       "tense": "future",
       "write": 55,
-      "color": "#bb00bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -5125,23 +5114,23 @@
       "text": "row  47 ",
       "tense": "future",
       "write": 56,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "########",
       "tense": "future",
       "write": 56,
-      "color": "#00bbbb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -5152,23 +5141,23 @@
       "text": "row  48 ",
       "tense": "future",
       "write": 57,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#########",
       "tense": "future",
       "write": 57,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -5179,23 +5168,23 @@
       "text": "row  49 ",
       "tense": "future",
       "write": 58,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##########",
       "tense": "future",
       "write": 58,
-      "color": "#bb0000",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -5206,23 +5195,23 @@
       "text": "row  50 ",
       "tense": "future",
       "write": 59,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###########",
       "tense": "future",
       "write": 59,
-      "color": "#00bb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -5233,23 +5222,23 @@
       "text": "row  51 ",
       "tense": "future",
       "write": 60,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "############",
       "tense": "future",
       "write": 60,
-      "color": "#bbbb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -5260,23 +5249,23 @@
       "text": "row  52 ",
       "tense": "future",
       "write": 61,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#############",
       "tense": "future",
       "write": 61,
-      "color": "#0000bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -5287,23 +5276,23 @@
       "text": "row  53 ",
       "tense": "future",
       "write": 62,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##############",
       "tense": "future",
       "write": 62,
-      "color": "#bb00bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -5314,23 +5303,23 @@
       "text": "row  54 ",
       "tense": "future",
       "write": 63,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###############",
       "tense": "future",
       "write": 63,
-      "color": "#00bbbb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -5341,23 +5330,23 @@
       "text": "row  55 ",
       "tense": "future",
       "write": 64,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "################",
       "tense": "future",
       "write": 64,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -5368,23 +5357,23 @@
       "text": "row  56 ",
       "tense": "future",
       "write": 65,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#################",
       "tense": "future",
       "write": 65,
-      "color": "#bb0000",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -5395,23 +5384,23 @@
       "text": "row  57 ",
       "tense": "future",
       "write": 66,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##################",
       "tense": "future",
       "write": 66,
-      "color": "#00bb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -5422,23 +5411,23 @@
       "text": "row  58 ",
       "tense": "future",
       "write": 67,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###################",
       "tense": "future",
       "write": 67,
-      "color": "#bbbb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -5449,23 +5438,23 @@
       "text": "row  59 ",
       "tense": "future",
       "write": 68,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "####################",
       "tense": "future",
       "write": 68,
-      "color": "#0000bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -5476,23 +5465,23 @@
       "text": "row  60 ",
       "tense": "future",
       "write": 69,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#",
       "tense": "future",
       "write": 69,
-      "color": "#bb00bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -5503,23 +5492,23 @@
       "text": "row  61 ",
       "tense": "future",
       "write": 70,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##",
       "tense": "future",
       "write": 70,
-      "color": "#00bbbb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -5530,23 +5519,23 @@
       "text": "row  62 ",
       "tense": "future",
       "write": 71,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###",
       "tense": "future",
       "write": 71,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -5557,23 +5546,23 @@
       "text": "row  63 ",
       "tense": "future",
       "write": 72,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "####",
       "tense": "future",
       "write": 72,
-      "color": "#bb0000",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -5584,23 +5573,23 @@
       "text": "row  64 ",
       "tense": "future",
       "write": 73,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#####",
       "tense": "future",
       "write": 73,
-      "color": "#00bb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -5611,23 +5600,23 @@
       "text": "row  65 ",
       "tense": "future",
       "write": 74,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "######",
       "tense": "future",
       "write": 74,
-      "color": "#bbbb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -5638,23 +5627,23 @@
       "text": "row  66 ",
       "tense": "future",
       "write": 75,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#######",
       "tense": "future",
       "write": 75,
-      "color": "#0000bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -5665,23 +5654,23 @@
       "text": "row  67 ",
       "tense": "future",
       "write": 76,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "########",
       "tense": "future",
       "write": 76,
-      "color": "#bb00bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -5692,23 +5681,23 @@
       "text": "row  68 ",
       "tense": "future",
       "write": 77,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#########",
       "tense": "future",
       "write": 77,
-      "color": "#00bbbb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -5719,23 +5708,23 @@
       "text": "row  69 ",
       "tense": "future",
       "write": 78,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##########",
       "tense": "future",
       "write": 78,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -5746,23 +5735,23 @@
       "text": "row  70 ",
       "tense": "future",
       "write": 79,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###########",
       "tense": "future",
       "write": 79,
-      "color": "#bb0000",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -5773,23 +5762,23 @@
       "text": "row  71 ",
       "tense": "future",
       "write": 80,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "############",
       "tense": "future",
       "write": 80,
-      "color": "#00bb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -5800,23 +5789,23 @@
       "text": "row  72 ",
       "tense": "future",
       "write": 81,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#############",
       "tense": "future",
       "write": 81,
-      "color": "#bbbb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -5827,23 +5816,23 @@
       "text": "row  73 ",
       "tense": "future",
       "write": 82,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##############",
       "tense": "future",
       "write": 82,
-      "color": "#0000bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -5854,23 +5843,23 @@
       "text": "row  74 ",
       "tense": "future",
       "write": 83,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###############",
       "tense": "future",
       "write": 83,
-      "color": "#bb00bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -5881,23 +5870,23 @@
       "text": "row  75 ",
       "tense": "future",
       "write": 84,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "################",
       "tense": "future",
       "write": 84,
-      "color": "#00bbbb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -5908,23 +5897,23 @@
       "text": "row  76 ",
       "tense": "future",
       "write": 85,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#################",
       "tense": "future",
       "write": 85,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -5935,23 +5924,23 @@
       "text": "row  77 ",
       "tense": "future",
       "write": 86,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##################",
       "tense": "future",
       "write": 86,
-      "color": "#bb0000",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -5962,23 +5951,23 @@
       "text": "row  78 ",
       "tense": "future",
       "write": 87,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###################",
       "tense": "future",
       "write": 87,
-      "color": "#00bb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -5989,23 +5978,23 @@
       "text": "row  79 ",
       "tense": "future",
       "write": 88,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "####################",
       "tense": "future",
       "write": 88,
-      "color": "#bbbb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -6016,23 +6005,23 @@
       "text": "row  80 ",
       "tense": "future",
       "write": 89,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#",
       "tense": "future",
       "write": 89,
-      "color": "#0000bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -6043,23 +6032,23 @@
       "text": "row  81 ",
       "tense": "future",
       "write": 90,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##",
       "tense": "future",
       "write": 90,
-      "color": "#bb00bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -6070,23 +6059,23 @@
       "text": "row  82 ",
       "tense": "future",
       "write": 91,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###",
       "tense": "future",
       "write": 91,
-      "color": "#00bbbb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -6097,23 +6086,23 @@
       "text": "row  83 ",
       "tense": "future",
       "write": 92,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "####",
       "tense": "future",
       "write": 92,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -6124,23 +6113,23 @@
       "text": "row  84 ",
       "tense": "future",
       "write": 93,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#####",
       "tense": "future",
       "write": 93,
-      "color": "#bb0000",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -6151,23 +6140,23 @@
       "text": "row  85 ",
       "tense": "future",
       "write": 94,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "######",
       "tense": "future",
       "write": 94,
-      "color": "#00bb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -6178,23 +6167,23 @@
       "text": "row  86 ",
       "tense": "future",
       "write": 95,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#######",
       "tense": "future",
       "write": 95,
-      "color": "#bbbb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -6205,23 +6194,23 @@
       "text": "row  87 ",
       "tense": "future",
       "write": 96,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "########",
       "tense": "future",
       "write": 96,
-      "color": "#0000bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -6232,23 +6221,23 @@
       "text": "row  88 ",
       "tense": "future",
       "write": 97,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#########",
       "tense": "future",
       "write": 97,
-      "color": "#bb00bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -6259,23 +6248,23 @@
       "text": "row  89 ",
       "tense": "future",
       "write": 98,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##########",
       "tense": "future",
       "write": 98,
-      "color": "#00bbbb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -6286,23 +6275,23 @@
       "text": "row  90 ",
       "tense": "future",
       "write": 99,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###########",
       "tense": "future",
       "write": 99,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -6313,23 +6302,23 @@
       "text": "row  91 ",
       "tense": "future",
       "write": 100,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "############",
       "tense": "future",
       "write": 100,
-      "color": "#bb0000",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -6340,23 +6329,23 @@
       "text": "row  92 ",
       "tense": "future",
       "write": 101,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#############",
       "tense": "future",
       "write": 101,
-      "color": "#00bb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -6367,23 +6356,23 @@
       "text": "row  93 ",
       "tense": "future",
       "write": 102,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##############",
       "tense": "future",
       "write": 102,
-      "color": "#bbbb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -6394,23 +6383,23 @@
       "text": "row  94 ",
       "tense": "future",
       "write": 103,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###############",
       "tense": "future",
       "write": 103,
-      "color": "#0000bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -6421,23 +6410,23 @@
       "text": "row  95 ",
       "tense": "future",
       "write": 104,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "################",
       "tense": "future",
       "write": 104,
-      "color": "#bb00bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -6448,23 +6437,23 @@
       "text": "row  96 ",
       "tense": "future",
       "write": 105,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#################",
       "tense": "future",
       "write": 105,
-      "color": "#00bbbb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -6475,23 +6464,23 @@
       "text": "row  97 ",
       "tense": "future",
       "write": 106,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##################",
       "tense": "future",
       "write": 106,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -6502,23 +6491,23 @@
       "text": "row  98 ",
       "tense": "future",
       "write": 107,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###################",
       "tense": "future",
       "write": 107,
-      "color": "#bb0000",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -6529,23 +6518,23 @@
       "text": "row  99 ",
       "tense": "future",
       "write": 108,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "####################",
       "tense": "future",
       "write": 108,
-      "color": "#00bb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -6556,23 +6545,23 @@
       "text": "row 100 ",
       "tense": "future",
       "write": 109,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#",
       "tense": "future",
       "write": 109,
-      "color": "#bbbb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -6583,23 +6572,23 @@
       "text": "row 101 ",
       "tense": "future",
       "write": 110,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##",
       "tense": "future",
       "write": 110,
-      "color": "#0000bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -6610,23 +6599,23 @@
       "text": "row 102 ",
       "tense": "future",
       "write": 111,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###",
       "tense": "future",
       "write": 111,
-      "color": "#bb00bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -6637,23 +6626,23 @@
       "text": "row 103 ",
       "tense": "future",
       "write": 112,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "####",
       "tense": "future",
       "write": 112,
-      "color": "#00bbbb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -6664,23 +6653,23 @@
       "text": "row 104 ",
       "tense": "future",
       "write": 113,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#####",
       "tense": "future",
       "write": 113,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -6691,23 +6680,23 @@
       "text": "row 105 ",
       "tense": "future",
       "write": 114,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "######",
       "tense": "future",
       "write": 114,
-      "color": "#bb0000",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -6718,23 +6707,23 @@
       "text": "row 106 ",
       "tense": "future",
       "write": 115,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#######",
       "tense": "future",
       "write": 115,
-      "color": "#00bb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -6745,23 +6734,23 @@
       "text": "row 107 ",
       "tense": "future",
       "write": 116,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "########",
       "tense": "future",
       "write": 116,
-      "color": "#bbbb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -6772,23 +6761,23 @@
       "text": "row 108 ",
       "tense": "future",
       "write": 117,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#########",
       "tense": "future",
       "write": 117,
-      "color": "#0000bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -6799,23 +6788,23 @@
       "text": "row 109 ",
       "tense": "future",
       "write": 118,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##########",
       "tense": "future",
       "write": 118,
-      "color": "#bb00bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -6826,23 +6815,23 @@
       "text": "row 110 ",
       "tense": "future",
       "write": 119,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###########",
       "tense": "future",
       "write": 119,
-      "color": "#00bbbb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -6853,23 +6842,23 @@
       "text": "row 111 ",
       "tense": "future",
       "write": 120,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "############",
       "tense": "future",
       "write": 120,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -6880,23 +6869,23 @@
       "text": "row 112 ",
       "tense": "future",
       "write": 121,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#############",
       "tense": "future",
       "write": 121,
-      "color": "#bb0000",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -6907,23 +6896,23 @@
       "text": "row 113 ",
       "tense": "future",
       "write": 122,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##############",
       "tense": "future",
       "write": 122,
-      "color": "#00bb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -6934,23 +6923,23 @@
       "text": "row 114 ",
       "tense": "future",
       "write": 123,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###############",
       "tense": "future",
       "write": 123,
-      "color": "#bbbb00",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -6961,23 +6950,23 @@
       "text": "row 115 ",
       "tense": "future",
       "write": 124,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "################",
       "tense": "future",
       "write": 124,
-      "color": "#0000bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -6988,23 +6977,23 @@
       "text": "row 116 ",
       "tense": "future",
       "write": 125,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "#################",
       "tense": "future",
       "write": 125,
-      "color": "#bb00bb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -7015,23 +7004,23 @@
       "text": "row 117 ",
       "tense": "future",
       "write": 126,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "##################",
       "tense": "future",
       "write": 126,
-      "color": "#00bbbb",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -7042,23 +7031,23 @@
       "text": "row 118 ",
       "tense": "future",
       "write": 127,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "###################",
       "tense": "future",
       "write": 127,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -7069,23 +7058,23 @@
       "text": "row 119 ",
       "tense": "future",
       "write": 128,
-      "color": "#ffffff",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      },
      {
       "text": "####################",
       "tense": "future",
       "write": 128,
-      "color": "#bb0000",
+      "color": "#f3f3f3",
       "background": "transparent",
-      "weight": "400",
+      "weight": "300",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    },
@@ -7096,12 +7085,12 @@
       "text": "done",
       "tense": "future",
       "write": 129,
-      "color": "#00ff00",
+      "color": "#f3f3f3",
       "background": "transparent",
       "weight": "700",
       "fontStyle": "normal",
       "decoration": "none",
-      "opacity": "0.5"
+      "opacity": "0.6"
      }
     ]
    }

@@ -53,6 +53,7 @@
 ##   nim c -r src/ct/launch/project_definitions_dir_test.nim
 
 import std/[os, sets, strutils, unittest]
+import ../../common/assertion_tally
 
 import ./project_definitions_dir
 
@@ -764,7 +765,5 @@ suite "PLAT-11: a collection re-resolved against a really edited file":
 
 # ---------------------------------------------------------------------------
 
-suite "PLAT-11 (dir): the counted-assertion tally":
-
-  test "the tally":
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "the tally":
+  check countedAssertions == ExpectedAssertions

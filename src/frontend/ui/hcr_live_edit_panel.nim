@@ -38,7 +38,8 @@ when defined(js):
     <div class="hcr-live-edit-panel" role="dialog" aria-label="Live edit (HCR)">
       <h2>Live edit &mdash; hot code reload</h2>
       <p class="hcr-live-edit-hint">
-        Type a parameter edit and the running program reshapes. No rebuild, no restart.
+        Type a parameter edit, or save a source file if the project applies saved
+        files. The program keeps running.
       </p>
       <label class="hcr-live-edit-label" for="hcr-live-edit-input">Edit</label>
       <input id="hcr-live-edit-input" class="hcr-live-edit-input" type="text"

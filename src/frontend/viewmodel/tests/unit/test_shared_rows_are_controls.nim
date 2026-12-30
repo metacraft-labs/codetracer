@@ -8,7 +8,10 @@
 ## element carries `role="button"` and `tabindex="0"`, so a screen reader
 ## announces it and the keyboard reaches it
 ## (https://www.w3.org/WAI/ARIA/apg/patterns/button/). Enter and Space on it
-## are its click (`views/isonim_activation`); that half needs a browser's key
+## are its click (`views/isonim_activation`). A dropdown's row (the Event
+## Log's Columns menu) is a button too, but not a Tab stop: the arrow keys move
+## inside the menu, which is one Tab stop (docs/UI-Design-Decisions.md, D-18),
+## so it carries `tabindex="-1"`. The key half needs a browser's key
 ## events and is `src/frontend/tests/shared_rows_keyboard_dom_test.nim`'s.
 ## Recorded as codetracer-pm
 ## issues/2026-10-24-shared-pane-rows-are-clickable-without-a-role-a-keyboard-path-or-a-link.md.
@@ -30,6 +33,7 @@
 ## view that stamped `role="button"` on everything would fail it.
 
 import std/[strutils, tables, unittest]
+import ../../../../common/assertion_tally
 
 import isonim/core/[async_compat, owner]
 import isonim/testing/mock_dom
@@ -40,9 +44,20 @@ import ../../store/types as store_types
 import ../../viewmodels/[calltrace_vm, event_log_vm, state_vm]
 import ../../views/[isonim_calltrace_view, isonim_event_log_view,
                     isonim_state_view]
+import ../../input/pane_presses
+
+proc pressReaderOf(node: MockNode): AttributeReader =
+  ## What a DOM front-end's reader does (`input/dom_pane_presses.readerOf`):
+  ## the attribute on the node pressed or its nearest ancestor carrying it.
+  result = proc(name: string): string =
+    var n = node
+    while not n.isNil:
+      if name in n.attributes: return n.attributes[name]
+      n = n.parent
+    ""
 
 # Counted, so a loop over an empty list cannot pass by asserting nothing.
-const ExpectedAssertions = 44
+const ExpectedAssertions = 42
 
 var checks = 0
 template ck(cond: untyped) =
@@ -65,6 +80,15 @@ proc attr(node: MockNode; name: string): string =
 
 proc isControl(node: MockNode): bool =
   node.attr("role") == "button" and node.attr("tabindex") == "0"
+
+proc isDropdownRowControl(node: MockNode): bool =
+  ## A row of a dropdown — the Event Log's Columns menu among them — is a
+  ## button the keyboard reaches with the arrow keys, not with Tab: the menu
+  ## is ONE Tab stop (docs/UI-Design-Decisions.md, D-18 and focus rule 6;
+  ## `views/keyboard_focus`). So it is focusable from code (`tabindex="-1"`),
+  ## and a `tabindex="0"` on it is a regression: Tab would visit every row
+  ## (https://www.w3.org/WAI/ARIA/apg/practices/keyboard-interface/).
+  node.attr("role") == "button" and node.attr("tabindex") == "-1"
 
 proc callLine(index: int; name: string; children = false;
               expanded = false): CallLine =
@@ -101,10 +125,12 @@ suite "the shared views' clickable rows are controls":
         # CONTROL: the leaf.
         ck toggles[1].attr("role") == "presentation"
         ck toggles[1].attr("tabindex") == "-1"
-      # The click a key stands for still goes to the call.
+      # The press a key stands for still goes to the call: the pointer row
+      # `calltrace.go-to-call`, performed by `pane_presses`.
       mock.clearReceivedCommands()
       if texts.len == 2:
-        texts[1].fireEvent("click")
+        discard pressCalltrace(vm, "calltrace.go-to-call",
+                               pressReaderOf(texts[1]))
       drainPlatformCallbacks()
       ck mock.findCommand("ct/calltrace-jump").isSome
       dispose()
@@ -134,11 +160,11 @@ suite "the shared views' clickable rows are controls":
       let checksShown = panel.allByClass(EventLogColumnCheckClass)
       ck checksShown.len > 0
       for c in checksShown:
-        ck c.isControl
+        ck c.isDropdownRowControl
         ck c.attr("aria-pressed") in ["true", "false"]
       mock.clearReceivedCommands()
       if shown.len == 3:
-        shown[1].fireEvent("click")
+        discard pressEventLog(vm, "event-log.jump", pressReaderOf(shown[1]))
       drainPlatformCallbacks()
       ck mock.findCommand("ct/event-jump").isSome
       dispose()
@@ -174,7 +200,7 @@ suite "the shared views' clickable rows are controls":
 
 const
   ScrubberStyl = staticRead("../../../styles/components/list_scrubber.styl")
-  DataTablesStyl = staticRead("../../../styles/components/data_tables.styl")
+  PointerStamp = staticRead("../../../ui/pointer_stamp.nim")
 
 proc stylBlock(text, header: string; indent: int): string =
   ## The lines of the Stylus block whose header line is exactly `header` at
@@ -199,14 +225,11 @@ suite "the hand is drawn only on a control":
       ck "cursor: pointer" notin rule
 
   test "a table's body shows no hand; its control rows do":
-    let body = stylBlock(DataTablesStyl, "tbody", 4)
-    ck body.len > 0
-    ck "cursor: pointer" notin body
-    let rows = stylBlock(DataTablesStyl, "&[role=\"button\"]", 4)
-    ck rows.len > 0
-    ck "cursor: pointer" in rows
+    # The stylesheets say no `cursor` (Pointer-Affordances §4): which element
+    # shows the hand is a row of the desktop's table of element kinds.
+    ck ".data-table tbody\"" notin PointerStamp
+    ck ".data-table tr[role=\"\"button\"\"]\", hkControl, false" in PointerStamp
 
-suite "assertion count":
-  test "every assertion ran":
-    echo "CHECKS: ", checks
-    check checks == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: ", checks
+  check checks == ExpectedAssertions

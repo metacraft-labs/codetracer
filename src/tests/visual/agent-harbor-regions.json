@@ -1,0 +1,1435 @@
+{
+  "_comment": [
+    "CTF-P1b — THE REGIONS OF AN AGENT HARBOR STORY, NAMING NO RENDERER'S LAYOUT.",
+    "",
+    "Each region is one part of a story's drawing — the view, its frame's title",
+    "tab, the head and the rows of a panel or list, the active tab, the +N chip,",
+    "the '+' control, a hover popup, an open dropdown, a loading / empty / error",
+    "notice — and says which element it is in EACH renderer, in that renderer's",
+    "own terms: `web` is a CSS selector over the web views' classes (the first",
+    "visible match in document order, `document.querySelector`), `gpui` the",
+    "`data-ah-*` facts the GPUI views put on the element (every one present; a",
+    "non-empty value must match exactly). It is read by both capture paths and",
+    "transcribed into neither: `tools/visual-review/capture-storybook.mjs",
+    "--regions` (the browser's `getBoundingClientRect`) and `codetracer-gpui-story",
+    "--regions` (GPUI's own layout, read back through isonim-gpui's",
+    "`layout_bounds`). Where it is laid out is each renderer's own answer.",
+    "",
+    "A region a story does not draw is absent from both sides' answer; a region",
+    "one side draws and the other does not is a failure of",
+    "`test_ctf_p1b_gpui_capture_matches_web_layout`, which compares the two",
+    "answers with PLAT-35's pane-rectangle comparator (`layout_questions",
+    ".compareAnswer`, `PaneRectangleTolerancePp`: 2 hundredths of the viewport",
+    "per edge, never raised).",
+    "",
+    "A region marked `fill` is also checked for its BACKGROUND, which no layout",
+    "answer carries: the web capture records the colour the browser composites",
+    "behind the element (its own background over its ancestors'), and the layout",
+    "test reads the GPUI frame's pixel 4px in from the region's right edge, half",
+    "way down -- inside the element's padding, clear of its text -- against it.",
+    "",
+    "The ROW regions (`*-first`, `*-last`) are single rows of a list: the first",
+    "one, and (`\"pick\": \"last-whole\"`) the last one drawn whole, its bottom",
+    "edge inside the viewport. A list compared as one block keeps its outer box when every",
+    "row inside it is drawn a few pixels taller, so the rows drift down unseen;",
+    "the first row's height and the last visible row's position catch that",
+    "drift. A region with a `pick` also reports its `index` among the visible",
+    "matches on both sides, and the layout test requires the two to agree: two",
+    "different rows that each sit near the bottom of their window can be within",
+    "the tolerance of each other by position alone.",
+    "",
+    "`milestone-bar` and `milestone-legend` are the first milestone bar drawn",
+    "and the counts beside (or, labelled, under) it. A bar can be the wrong",
+    "width while the row around it keeps its box: the web gives the legend",
+    "`min-width: 9rem` so the bars of all rows end together, and a view that",
+    "did not drew its bar about 70px wider.",
+    "",
+    "A region with `px` (a list of its edges among `x`, `y`, `w`, `h`) is also",
+    "compared on those edges IN PIXELS, to within `PxTolerance` (2px) of the",
+    "web's, on top of the pane-rectangle comparison, which it does not replace.",
+    "Two hundredths of a 1440px viewport are 29px: a tab 9px narrower than the",
+    "web's, an error reason on 19px lines instead of 16px, a head 8px short or a",
+    "notice running into the strip's 8px inset all pass it. These regions are",
+    "the ones whose size the views compute themselves (the single-line tabs'",
+    "Flexbox shrink, the inbox position's minimum, the strip notice's budget,",
+    "the error reason's line pitch, the list head's rows, the docked summary's",
+    "offset; the initiative bar's tabs, `+N` and \"+\", the `bar-*` regions,",
+    "whose places follow from the inactive tabs' widths; and a tab bar's",
+    "`caption`, whose height follows from its lines), so a pixel-level answer",
+    "is the one that can fail.",
+    "",
+    "`bar-overflow-menu` is the initiative bar's `+N` menu alone (`menu` is",
+    "whichever dropdown is open). It hangs from its chip, `bar-overflow`: the",
+    "layout test holds its right edge to the chip's on each side, shifted only",
+    "as far as the window requires. `strip-overflow-menu` and `strip-overflow`",
+    "are the session strip's menu and chip, held to the same rule.",
+    "",
+    "`bar-active-tab-label` and `-recordings` are the initiative bar's active tab's",
+    "title and its recording buttons. They are compared as",
+    "pane rectangles only, not in pixels: GPUI sets each run of text in a box its",
+    "width rounded up to a whole pixel, so a row of runs differs from the browser's",
+    "by up to a pixel a run. What must agree exactly is whether the title is cut",
+    "(`elision`, below): two hosts can give the tab the same width and still cut",
+    "its title in one and not the other. `playback-readout` and",
+    "`playback-moment` are the story hosts' playback bar's readout and the moment",
+    "it names, whose width (`px`) is what the bar left it: a moment cut to two",
+    "letters on one side, or dropped, is a different width from the whole one.",
+    "`bar-active-tab-pie` is the active tab's progress pie, which takes the place",
+    "its `n/m` had: a box of whole pixels in both hosts, so it is compared in",
+    "pixels (`px`): a pie a pixel off, or the wrong size, moves the title after it.",
+    "`popup-pie` is the initiative popup's header pie, which takes the place of",
+    "its state mark: compared in pixels too, and read off the GPUI frame for its",
+    "inks against the popup's fill (the layout check's `ink` verdict), as the",
+    "session lines' pies are in `session-line-first` and `session-line-last`.",
+    "`list-node-pie` is the session list's first initiative node's pie, which takes",
+    "the place of its state mark and its `n/m`: compared in pixels and read off the",
+    "GPUI frame for its inks against the node's fill, as the list rows' pies are in",
+    "`session-row-first`, `session-row-last` and `active-row`.",
+    "`initiative-pie` is the Initiatives panel's first initiative's own pie, which",
+    "takes the place of its state mark and its `n/m \u00b7 p%`: compared in pixels",
+    "and read off the GPUI frame for its inks against its row's fill.",
+    "",
+    "A region with `elision` is a line of text, and each side also reports whether",
+    "it is cut (`cut`: its words wider than its box; the browser measures them",
+    "with a Range, GPUI from the width the view says they take, `data-ah-text-px`).",
+    "`same`: cut on both sides or on neither -- a box can be the same width on",
+    "both sides within every tolerance and still cut the words on one (a 0.2px",
+    "shortfall elides a title). `never`: cut on neither side.",
+    "",
+    "The `timeline-*` regions are the session activity timeline's (CTF-P2b): its",
+    "list (`timeline`), its first and last line, its first group line, its first",
+    "open line, the focused line, the `N new` chip, the `Running:` strip and the",
+    "filter row. A region with `within` counts only the matches drawn wholly",
+    "inside the first element of that selector on each side (a scrolling list):",
+    "the browser lays out every line of a list and scrolls it, GPUI draws only",
+    "the lines its list shows, so a line scrolled out of the list's box is no",
+    "match on either side. The line regions are `fill` regions too: a line sits",
+    "on the panel's ground, with nothing behind it (the timeline is cardless).",
+    "",
+    "The omnibox composer (CTF-P2c) adds its own: the field in the caption bar,",
+    "the sheet under it, the sheet's header line and its send button; its",
+    "`surface` is the story's whole window (`.ah-composer-story`), as the GPUI",
+    "view's root is. The web story drops the sheet over an editor window",
+    "(`.ah-composer-window`), whose own tab header is not the composer's: the",
+    "composer has no frame, so `frame-header` never matches inside that window.",
+    "",
+    "The Changes panel's and the Inbox's regions (CTF-P3): the tab bar and its",
+    "active tab (filled), the milestone selector, the first group head, the",
+    "first and last spec card, test row and Code-tab file row, the Inbox's",
+    "Previous / Next group, its first and last row and the row of the item on",
+    "screen (filled), and an item's page and its head. The heads, the first",
+    "rows and the Previous / Next group are compared in pixels too (`px`): a",
+    "row a few pixels taller than the web's drifts the whole list. The item's",
+    "head counts only inside its page (`within`): GPUI tags the session activity",
+    "timeline's lines with `data-ah-item-kind` too. The page head's priority",
+    "dropdown (`priority-menu`) is compared in pixels across (`x`, `w`): it keeps",
+    "the page's inset at every width rather than running to the panel's edge",
+    "(CTF-P3 step 3d).",
+    "",
+    "The control center (CTF-P2c step 4) adds its two columns (`cc-launch`,",
+    "`cc-overview`; one under the other at the sidebar size), the first waiting",
+    "session's row, compared in pixels too, and the first recent launch; its",
+    "Initiatives panel is the panel's own, so the initiative and session-line",
+    "regions above match inside it. Its `surface` is the control center's root.",
+    "`cc-form-summary` is the one-line summary GPUI draws in place of the launch",
+    "form where it folds it at the sidebar size: the web never folds (its tab",
+    "scrolls), so no web element has the selector and the region is in GPUI's",
+    "capture exactly when GPUI drew the folded form. It is the fact the layout",
+    "judge keys its one allowance on, the sidebar fold of the control center",
+    "(`ctf_layout_judge.launchFoldOf`); anywhere else it is a region drawn on",
+    "one side only.",
+    "",
+    "The `gpuiOnly` regions are facts of GPUI's drawing that the web never",
+    "has (their `web` selectors match nothing): the layout judge reads them and",
+    "never compares them as regions, and does not hold them to the blank-region",
+    "check. `gpuiValue` names an attribute whose value GPUI reports beside the",
+    "box (`value`), `gpuiCount` asks for how many matches the window laid out",
+    "(`count`). They are the facts of the control center's held overview",
+    "at the sidebar size: GPUI's one-column root (`cc-root`), how much of the overview",
+    "the window shows (`cc-overview-held`), the waiting list's box and its",
+    "total (`cc-waiting-list`), the waiting rows drawn (`cc-waiting-rows`, and",
+    "the last of them, `cc-waiting-row-last-drawn`) and",
+    "its `+N more` line (`cc-waiting-more`), and the same for the Initiatives",
+    "panel (`cc-initiatives-list`, `cc-initiative-rows`, `cc-initiatives-more`),",
+    "with the panel's own box (`cc-initiatives-panel`, the host the control",
+    "center gives it) and its head band (`cc-initiatives-head`), to which the",
+    "judge anchors the panel's position.",
+    "The status line's gaze mark (`gaze-mark`) is compared in pixels on its",
+    "width and height: an eye and two words; its `surface` is the story's window",
+    "(`.ah-gaze-story`).",
+    "",
+    "The progress pie's story (`Pie Indicator: Every State`): its `surface`",
+    "is the story's whole window (`.ah-pie-story`); `pie-first` is the first pie",
+    "drawn (the window band's needs-input row at 0 %), `pie-band-menu` the menu's",
+    "band, `pie-band-band` the band ground's (Dark's banded rows; in Light the",
+    "menu's band stands for it, so neither side draws it) and `pie-band-strip` the",
+    "tab strip's (Light only; in Dark the window's band stands for it), each compared in pixels",
+    "too (`px`): a pie a pixel larger, or a row a",
+    "pixel taller, moves every pie below it. `pie-first` is taken only `within`",
+    "the story's window, so the pies the other stories draw at their tabs, lines",
+    "and rows are not compared in pixels by it: each of those is held by its own",
+    "story's regions. `pie-head-100` and `pie-head-unknown`",
+    "are the words of the last two columns' heads, the pair that crowds first:",
+    "each is centred over its column's pies, and their x and width are compared",
+    "in pixels.",
+    "",
+    "The process switcher (CTF-P2c step 5): its `surface` is the story's window",
+    "(`.ah-ps-story`); `ps-tab` is the multi-process recording's session tab,",
+    "compared in pixels on its height; `ps-processes` the recording switcher's",
+    "buttons inside it; `ps-ringed` the button a correlation marker rings.",
+    "",
+    "The sessions bar's frames (CTF-P1d): their `surface` is the story's whole",
+    "window (`.ah-sb-frame`). `sessions-bar-line-bottom` is the bar's line in the",
+    "status line, compared in pixels on its start and width: it starts where the",
+    "status line's own words end on both sides, so the room the tabs are fitted",
+    "to is the same. `sessions-bar-line-top` is the line in the top bar, beside",
+    "the omnibox. A line is a region while it holds tabs: when they are all on",
+    "the extra rows it is empty and draws nothing, on either side, and neither",
+    "side reports it. `sessions-bar-row-first` and `sessions-bar-row-last` are the first",
+    "and the last extra row, compared in pixels on their top and height. The",
+    "lines, and the rows bands (`sessions-bar-rows-top` / `-bottom`, whose tabs",
+    "are on rows while the line is empty and not drawn), also record the web's",
+    "fit (`webValue`, their `data-ah-sb-fit`:",
+    "the mode, the tabs on the line and on each row, and how many are behind",
+    "the `+N` chip, where the menu opens from and the active tab's width),",
+    "which `test_sessions_bar_fit_agrees_across_hosts.nim` holds",
+    "GPUI's and the terminal's fits to. The tabs and the chip are the session",
+    "strip's regions above (`active-tab`, `inactive-tab-first` / `-last`,",
+    "`overflow`, `strip-overflow`): the line and each row are session strips.",
+    "`sessions-bar-group` is the inbox group last on the bar's line, whose",
+    "width the fit takes off the line's room before the tabs;",
+    "`test_sessions_bar_fit_agrees_across_hosts.nim` gives each host's fit the",
+    "group's width that host drew, and compares the two.",
+    "",
+    "The Tests panel and the trace links (CTF-P4): the Tests panel's `surface`",
+    "is its panel (`.agent-harbor-tests`); the trace links' is the timeline's",
+    "(`.agent-harbor-activity`). `tests-run-band` and `tests-platform-band` are",
+    "the control deck's two bands, each on its own ground (`fill`), the run",
+    "band compared in pixels on its height; `tests-headline` is the Test",
+    "Results headline (`elision`: cut on both sides or neither). The matrix's",
+    "regions count only inside its list (`within`): its first file group's",
+    "head, its first and last test line, and an opened row's first platform",
+    "sub-row, each `fill` (the rows sit on the panel's ground, a sub-row on",
+    "the opened row's recessed one), the head and the first line compared in",
+    "pixels on their place and height. The trace links add the first trace",
+    "link, the first trace button (in pixels on its size) and the first",
+    "test-run summary item of a timeline (`fill`: a cardless line). Each is",
+    "drawn only by CTF-P4's stories (`TimelineLink`'s among them), so no other",
+    "story's regions change."
+  ],
+  "schemaVersion": 1,
+  "regions": [
+    {
+      "name": "surface",
+      "web": ".ah-tab-caption, .ah-session-list, .agent-harbor-initiatives, .agent-harbor-progress, .agent-harbor-fleet, .agent-harbor-activity, .ah-composer-story, .agent-harbor-changes, .agent-harbor-inbox, .agent-harbor-inbox-item, .ah-control-center, .ah-gaze-story, .ah-pie-story, .ah-ps-story, .ah-sb-frame, .agent-harbor-tests",
+      "gpui": {
+        "data-ah-surface": ""
+      }
+    },
+    {
+      "name": "frame-header",
+      "web": ".lm_header:not(.ah-composer-window .lm_header)",
+      "gpui": {
+        "data-ah-frame-header": ""
+      }
+    },
+    {
+      "name": "head",
+      "web": ".ah-fleet-head, .ah-session-list-head, .ah-activity-head",
+      "gpui": {
+        "data-ah-head": ""
+      }
+    },
+    {
+      "name": "rows",
+      "web": ".ah-fleet-list, .ah-session-list-rows",
+      "gpui": {
+        "data-ah-rows": ""
+      }
+    },
+    {
+      "name": "active-tab",
+      "web": ".session-tab.active",
+      "gpui": {
+        "data-ah-tab": "",
+        "data-ah-active": "true"
+      },
+      "fill": true
+    },
+    {
+      "name": "active-row",
+      "web": ".ah-session-row-active",
+      "gpui": {
+        "data-ah-row": "",
+        "data-ah-active": "true"
+      },
+      "fill": true
+    },
+    {
+      "name": "selected-row",
+      "web": ".ah-fleet-row-selected, .ah-initiative-row-selected",
+      "gpui": {
+        "data-ah-selected": "true"
+      },
+      "fill": true
+    },
+    {
+      "name": "overflow",
+      "web": ".session-tab-overflow",
+      "gpui": {
+        "data-ah-overflow": ""
+      }
+    },
+    {
+      "name": "add",
+      "web": ".session-tab-add",
+      "gpui": {
+        "data-ah-add": ""
+      }
+    },
+    {
+      "name": "controls",
+      "web": ".ah-bar-controls",
+      "gpui": {
+        "data-ah-controls": ""
+      }
+    },
+    {
+      "name": "popup",
+      "web": ".ah-initiative-popup",
+      "gpui": {
+        "data-ah-popup": ""
+      }
+    },
+    {
+      "name": "menu",
+      "web": ".session-tab-overflow-menu",
+      "gpui": {
+        "data-ah-menu": ""
+      }
+    },
+    {
+      "name": "notice",
+      "web": ".empty-overlay, .ah-fleet-error, .ah-tab-loading, .ah-tab-error, .ah-tab-empty, .ah-activity-error, .ah-activity-unresolvable",
+      "gpui": {
+        "data-ah-notice": ""
+      }
+    },
+    {
+      "name": "fleet-row-first",
+      "web": ".ah-fleet-row",
+      "gpui": {
+        "data-ah-row": "",
+        "data-ah-category": ""
+      },
+      "pick": "first"
+    },
+    {
+      "name": "fleet-row-last",
+      "web": ".ah-fleet-row",
+      "gpui": {
+        "data-ah-row": "",
+        "data-ah-category": ""
+      },
+      "pick": "last-whole"
+    },
+    {
+      "name": "session-row-first",
+      "web": ".ah-session-row",
+      "gpui": {
+        "data-ah-row": "",
+        "data-ah-attention": ""
+      },
+      "pick": "first"
+    },
+    {
+      "name": "session-row-last",
+      "web": ".ah-session-row",
+      "gpui": {
+        "data-ah-row": "",
+        "data-ah-attention": ""
+      },
+      "pick": "last-whole"
+    },
+    {
+      "name": "initiative-row-first",
+      "web": ".ah-initiative-row",
+      "gpui": {
+        "data-ah-initiative": ""
+      },
+      "pick": "first"
+    },
+    {
+      "name": "initiative-row-last",
+      "web": ".ah-initiative-row",
+      "gpui": {
+        "data-ah-initiative": ""
+      },
+      "pick": "last-whole"
+    },
+    {
+      "name": "session-line-first",
+      "web": ".ah-initiative-session",
+      "gpui": {
+        "data-ah-session": ""
+      },
+      "pick": "first"
+    },
+    {
+      "name": "session-line-last",
+      "web": ".ah-initiative-session",
+      "gpui": {
+        "data-ah-session": ""
+      },
+      "pick": "last-whole"
+    },
+    {
+      "name": "milestone-row-first",
+      "web": ".ah-milestone",
+      "gpui": {
+        "data-ah-milestone": ""
+      },
+      "pick": "first"
+    },
+    {
+      "name": "milestone-row-last",
+      "web": ".ah-milestone",
+      "gpui": {
+        "data-ah-milestone": ""
+      },
+      "pick": "last-whole"
+    },
+    {
+      "name": "milestone-bar",
+      "web": ".ah-ms-bar",
+      "gpui": {
+        "data-ah-ms-bar": ""
+      }
+    },
+    {
+      "name": "milestone-legend",
+      "web": ".ah-ms-legend",
+      "gpui": {
+        "data-ah-ms-legend": ""
+      }
+    },
+    {
+      "name": "menu-item-first",
+      "web": ".ah-tab-overflow-item",
+      "gpui": {
+        "data-ah-menu-item": ""
+      },
+      "pick": "first"
+    },
+    {
+      "name": "menu-item-last",
+      "web": ".ah-tab-overflow-item",
+      "gpui": {
+        "data-ah-menu-item": ""
+      },
+      "pick": "last-whole"
+    },
+    {
+      "name": "inactive-tab-first",
+      "web": ".ah-tab-strip:not(.ah-initiative-tab-bar) .session-tab.ah-tab:not(.active)",
+      "gpui": {
+        "data-ah-session-tab": "",
+        "data-ah-active": "false"
+      },
+      "pick": "first",
+      "px": [
+        "x",
+        "w"
+      ]
+    },
+    {
+      "name": "inactive-tab-last",
+      "web": ".ah-tab-strip:not(.ah-initiative-tab-bar) .session-tab.ah-tab:not(.active)",
+      "gpui": {
+        "data-ah-session-tab": "",
+        "data-ah-active": "false"
+      },
+      "pick": "last-whole",
+      "px": [
+        "x",
+        "w"
+      ]
+    },
+    {
+      "name": "strip-notice",
+      "web": ".ah-tab-strip .session-tab.ah-tab-notice",
+      "gpui": {
+        "data-ah-strip-notice": ""
+      },
+      "px": [
+        "x",
+        "w"
+      ]
+    },
+    {
+      "name": "error-reason",
+      "web": ".ah-fleet-error-message, .ah-activity-error-message",
+      "gpui": {
+        "data-ah-error-reason": ""
+      },
+      "px": [
+        "y",
+        "h"
+      ]
+    },
+    {
+      "name": "list-head",
+      "web": ".ah-session-list-head",
+      "gpui": {
+        "data-ah-head": "sessions"
+      },
+      "px": [
+        "h"
+      ]
+    },
+    {
+      "name": "list-summary",
+      "web": ".ah-session-list-summary",
+      "gpui": {
+        "data-ah-list-summary": ""
+      },
+      "px": [
+        "x"
+      ]
+    },
+    {
+      "name": "inbox-position",
+      "web": ".ah-inbox-position",
+      "gpui": {
+        "data-ah-inbox-slot": ""
+      },
+      "px": [
+        "x",
+        "w"
+      ]
+    },
+    {
+      "name": "bar-tab-first",
+      "web": ".ah-initiative-tab-bar .session-tab.ah-tab:not(.ah-tab-notice):not(.active)",
+      "gpui": {
+        "data-ah-bar-tab": "",
+        "data-ah-active": "false"
+      },
+      "pick": "first",
+      "px": [
+        "x",
+        "w"
+      ]
+    },
+    {
+      "name": "bar-tab-last",
+      "web": ".ah-initiative-tab-bar .session-tab.ah-tab:not(.ah-tab-notice):not(.active)",
+      "gpui": {
+        "data-ah-bar-tab": "",
+        "data-ah-active": "false"
+      },
+      "pick": "last-whole",
+      "px": [
+        "x",
+        "w"
+      ]
+    },
+    {
+      "name": "bar-active-tab",
+      "web": ".ah-initiative-tab-bar .session-tab.ah-tab:not(.ah-tab-notice).active",
+      "gpui": {
+        "data-ah-bar-tab": "",
+        "data-ah-active": "true"
+      },
+      "px": [
+        "x",
+        "w"
+      ]
+    },
+    {
+      "name": "bar-overflow",
+      "web": ".ah-initiative-tab-bar .session-tab-overflow",
+      "gpui": {
+        "data-ah-bar-overflow": ""
+      },
+      "px": [
+        "x"
+      ]
+    },
+    {
+      "name": "bar-add",
+      "web": ".ah-initiative-tab-bar .session-tab-add",
+      "gpui": {
+        "data-ah-bar-add": ""
+      },
+      "px": [
+        "x"
+      ]
+    },
+    {
+      "name": "bar-overflow-menu",
+      "web": ".ah-initiative-tab-bar .ah-overflow-menu",
+      "gpui": {
+        "data-ah-bar-menu": "overflow"
+      }
+    },
+    {
+      "name": "strip-overflow",
+      "web": ".ah-tab-strip:not(.ah-initiative-tab-bar) > .session-tab-overflow",
+      "gpui": {
+        "data-ah-strip-overflow": ""
+      }
+    },
+    {
+      "name": "strip-overflow-menu",
+      "web": ".ah-tab-strip:not(.ah-initiative-tab-bar) > .session-tab-overflow-menu",
+      "gpui": {
+        "data-ah-strip-menu": "overflow"
+      }
+    },
+    {
+      "name": "caption",
+      "web": ".ah-tab-caption",
+      "gpui": {
+        "data-ah-caption": ""
+      },
+      "px": [
+        "h"
+      ]
+    },
+    {
+      "name": "bar-active-tab-label",
+      "web": ".ah-initiative-tab-bar .session-tab.ah-tab:not(.ah-tab-notice).active .session-tab-label",
+      "gpui": {
+        "data-ah-bar-tab-label": "true"
+      },
+      "elision": "same"
+    },
+    {
+      "name": "playback-readout",
+      "web": ".ah-playback .ah-playback-readout",
+      "gpui": {
+        "data-ah-playback-readout": ""
+      }
+    },
+    {
+      "name": "playback-moment",
+      "web": ".ah-playback .ah-playback-moment",
+      "gpui": {
+        "data-ah-playback-moment": ""
+      },
+      "px": [
+        "w"
+      ],
+      "elision": "never"
+    },
+    {
+      "name": "bar-active-tab-pie",
+      "web": ".ah-initiative-tab-bar .session-tab.ah-tab:not(.ah-tab-notice).active > .ah-tab-pie > .ah-pie",
+      "gpui": {
+        "data-ah-bar-tab-pie": "true"
+      },
+      "px": [
+        "x",
+        "y",
+        "w",
+        "h"
+      ]
+    },
+    {
+      "name": "popup-pie",
+      "web": ".ah-initiative-popup > .ah-popup-head > .ah-line-pie > .ah-pie",
+      "gpui": {
+        "data-ah-popup-pie": "true"
+      },
+      "px": [
+        "x",
+        "y",
+        "w",
+        "h"
+      ]
+    },
+    {
+      "name": "list-node-pie",
+      "web": ".ah-session-group-header > .ah-line-pie > .ah-pie",
+      "gpui": {
+        "data-ah-group-pie": "true"
+      },
+      "pick": "first",
+      "px": [
+        "x",
+        "y",
+        "w",
+        "h"
+      ]
+    },
+    {
+      "name": "initiative-pie",
+      "web": ".ah-initiative-head > .ah-line-pie > .ah-pie",
+      "gpui": {
+        "data-ah-initiative-pie": "true"
+      },
+      "pick": "first",
+      "px": [
+        "x",
+        "y",
+        "w",
+        "h"
+      ]
+    },
+    {
+      "name": "bar-active-tab-recordings",
+      "web": ".ah-initiative-tab-bar .session-tab.ah-tab:not(.ah-tab-notice).active .ah-tab-recordings",
+      "gpui": {
+        "data-ah-recordings": ""
+      }
+    },
+    {
+      "name": "composer-field",
+      "web": ".ah-composer-input-row",
+      "gpui": {
+        "data-ah-field-row": ""
+      }
+    },
+    {
+      "name": "composer-sheet",
+      "web": ".ah-composer-sheet",
+      "gpui": {
+        "data-ah-sheet": ""
+      }
+    },
+    {
+      "name": "composer-header",
+      "web": ".ah-composer-header",
+      "gpui": {
+        "data-ah-header": ""
+      }
+    },
+    {
+      "name": "composer-send",
+      "web": ".ah-composer-send-button",
+      "gpui": {
+        "data-ah-action": "send"
+      }
+    },
+    {
+      "name": "timeline",
+      "web": ".ah-activity-lines",
+      "gpui": {
+        "data-ah-activity-lines": ""
+      }
+    },
+    {
+      "name": "timeline-line-first",
+      "web": ".ah-activity-line",
+      "gpui": {
+        "data-ah-line": ""
+      },
+      "pick": "first",
+      "within": {
+        "web": ".ah-activity-lines",
+        "gpui": {
+          "data-ah-activity-lines": ""
+        }
+      },
+      "fill": true
+    },
+    {
+      "name": "timeline-line-last",
+      "web": ".ah-activity-line",
+      "gpui": {
+        "data-ah-line": ""
+      },
+      "pick": "last-whole",
+      "within": {
+        "web": ".ah-activity-lines",
+        "gpui": {
+          "data-ah-activity-lines": ""
+        }
+      },
+      "fill": true
+    },
+    {
+      "name": "timeline-group-first",
+      "web": ".ah-activity-group",
+      "gpui": {
+        "data-ah-line-kind": "group"
+      },
+      "pick": "first",
+      "within": {
+        "web": ".ah-activity-lines",
+        "gpui": {
+          "data-ah-activity-lines": ""
+        }
+      }
+    },
+    {
+      "name": "timeline-expanded",
+      "web": ".ah-activity-line[data-ah-expanded=\"true\"]",
+      "gpui": {
+        "data-ah-expanded": "true"
+      },
+      "pick": "first",
+      "within": {
+        "web": ".ah-activity-lines",
+        "gpui": {
+          "data-ah-activity-lines": ""
+        }
+      }
+    },
+    {
+      "name": "timeline-focus",
+      "web": ".ah-activity-focused",
+      "gpui": {
+        "data-ah-focused": "true"
+      },
+      "within": {
+        "web": ".ah-activity-lines",
+        "gpui": {
+          "data-ah-activity-lines": ""
+        }
+      },
+      "fill": true
+    },
+    {
+      "name": "timeline-new",
+      "web": ".ah-activity-unseen",
+      "gpui": {
+        "data-ah-unseen": ""
+      }
+    },
+    {
+      "name": "timeline-running-strip",
+      "web": ".ah-activity-running-strip",
+      "gpui": {
+        "data-ah-running-strip": ""
+      }
+    },
+    {
+      "name": "timeline-filter",
+      "web": ".ah-activity-filter",
+      "gpui": {
+        "data-ah-activity-filter": ""
+      }
+    },
+    {
+      "name": "changes-tabs",
+      "web": ".ah-changes-tabs",
+      "gpui": {
+        "data-ah-tabs": "changes"
+      },
+      "px": [
+        "y",
+        "h"
+      ]
+    },
+    {
+      "name": "changes-active-tab",
+      "web": ".ah-changes-tab-active",
+      "gpui": {
+        "data-ah-changes-tab": "",
+        "data-ah-active": "true"
+      },
+      "fill": true,
+      "px": [
+        "x",
+        "w"
+      ]
+    },
+    {
+      "name": "milestone-select",
+      "web": ".ah-changes-scope .ah-changes-select",
+      "gpui": {
+        "data-ah-milestone-select": ""
+      }
+    },
+    {
+      "name": "group-head-first",
+      "web": ".ah-changes-group-head",
+      "gpui": {
+        "data-ah-group-head": "true"
+      },
+      "pick": "first",
+      "px": [
+        "y",
+        "h"
+      ]
+    },
+    {
+      "name": "spec-card-first",
+      "web": ".ah-spec-card",
+      "gpui": {
+        "data-ah-card": ""
+      },
+      "pick": "first",
+      "px": [
+        "y",
+        "h"
+      ]
+    },
+    {
+      "name": "spec-card-last",
+      "web": ".ah-spec-card",
+      "gpui": {
+        "data-ah-card": ""
+      },
+      "pick": "last-whole"
+    },
+    {
+      "name": "test-row-first",
+      "web": ".ah-test-row",
+      "gpui": {
+        "data-ah-test": ""
+      },
+      "pick": "first",
+      "px": [
+        "y",
+        "h"
+      ]
+    },
+    {
+      "name": "test-row-last",
+      "web": ".ah-test-row",
+      "gpui": {
+        "data-ah-test": ""
+      },
+      "pick": "last-whole"
+    },
+    {
+      "name": "code-row-first",
+      "web": ".ah-code-file .vcs-file-item",
+      "gpui": {
+        "data-ah-vcs-row": ""
+      },
+      "pick": "first",
+      "px": [
+        "y",
+        "h"
+      ]
+    },
+    {
+      "name": "code-row-last",
+      "web": ".ah-code-file .vcs-file-item",
+      "gpui": {
+        "data-ah-vcs-row": ""
+      },
+      "pick": "last-whole"
+    },
+    {
+      "name": "inbox-stepper",
+      "web": ".ah-inbox-stepper",
+      "gpui": {
+        "data-ah-stepper": "inbox"
+      },
+      "px": [
+        "y",
+        "h"
+      ]
+    },
+    {
+      "name": "inbox-row-first",
+      "web": ".ah-inbox-row",
+      "gpui": {
+        "data-ah-item": ""
+      },
+      "pick": "first",
+      "px": [
+        "y",
+        "h"
+      ]
+    },
+    {
+      "name": "inbox-row-last",
+      "web": ".ah-inbox-row",
+      "gpui": {
+        "data-ah-item": ""
+      },
+      "pick": "last-whole"
+    },
+    {
+      "name": "inbox-current-row",
+      "web": ".ah-inbox-row-current",
+      "gpui": {
+        "data-ah-item": "",
+        "data-ah-current": "true"
+      },
+      "fill": true
+    },
+    {
+      "name": "item-page",
+      "web": ".ah-item-page",
+      "gpui": {
+        "data-ah-item-page": "true"
+      }
+    },
+    {
+      "name": "item-head",
+      "web": ".ah-item-head",
+      "gpui": {
+        "data-ah-item-kind": ""
+      },
+      "within": {
+        "web": ".ah-item-page",
+        "gpui": {
+          "data-ah-item-page": "true"
+        }
+      },
+      "px": [
+        "y",
+        "h"
+      ]
+    },
+    {
+      "name": "cc-launch",
+      "web": ".ah-cc-launch",
+      "gpui": {
+        "data-ah-cc-launch": ""
+      }
+    },
+    {
+      "name": "cc-overview",
+      "web": ".ah-cc-overview",
+      "gpui": {
+        "data-ah-cc-overview": ""
+      }
+    },
+    {
+      "name": "cc-waiting-row-first",
+      "web": ".ah-cc-waiting-row",
+      "gpui": {
+        "data-ah-waiting-session": ""
+      },
+      "pick": "first",
+      "px": [
+        "y",
+        "h"
+      ]
+    },
+    {
+      "name": "cc-recent-row-first",
+      "web": ".ah-cc-recent-row",
+      "gpui": {
+        "data-ah-recent-launch": ""
+      },
+      "pick": "first"
+    },
+    {
+      "name": "cc-form-summary",
+      "web": ".ah-cc-form-summary",
+      "gpui": {
+        "data-ah-form-summary": ""
+      }
+    },
+    {
+      "name": "cc-root",
+      "web": ".ah-cc-root-gpui-only",
+      "gpui": {
+        "data-ah-columns": "one"
+      },
+      "gpuiOnly": true,
+      "gpuiValue": "data-ah-columns"
+    },
+    {
+      "name": "cc-overview-held",
+      "web": ".ah-cc-overview-held-gpui-only",
+      "gpui": {
+        "data-ah-overview-visible-px": ""
+      },
+      "gpuiOnly": true,
+      "gpuiValue": "data-ah-overview-visible-px"
+    },
+    {
+      "name": "cc-waiting-list",
+      "web": ".ah-cc-waiting-list-gpui-only",
+      "gpui": {
+        "data-ah-waiting-section": ""
+      },
+      "gpuiOnly": true,
+      "gpuiValue": "data-ah-waiting-section"
+    },
+    {
+      "name": "cc-waiting-rows",
+      "web": ".ah-cc-waiting-rows-gpui-only",
+      "gpui": {
+        "data-ah-waiting-session": ""
+      },
+      "gpuiOnly": true,
+      "gpuiCount": true
+    },
+    {
+      "name": "cc-waiting-row-last-drawn",
+      "web": ".ah-cc-waiting-row-last-drawn-gpui-only",
+      "gpui": {
+        "data-ah-waiting-session": ""
+      },
+      "gpuiOnly": true,
+      "pick": "last-whole"
+    },
+    {
+      "name": "cc-waiting-more",
+      "web": ".ah-cc-waiting-more-gpui-only",
+      "gpui": {
+        "data-ah-waiting-more": ""
+      },
+      "gpuiOnly": true,
+      "gpuiValue": "data-ah-waiting-more"
+    },
+    {
+      "name": "cc-initiatives-list",
+      "web": ".ah-cc-initiatives-list-gpui-only",
+      "gpui": {
+        "data-ah-initiatives-total": ""
+      },
+      "gpuiOnly": true,
+      "gpuiValue": "data-ah-initiatives-total"
+    },
+    {
+      "name": "cc-initiative-rows",
+      "web": ".ah-cc-initiative-rows-gpui-only",
+      "gpui": {
+        "data-ah-initiative": ""
+      },
+      "gpuiOnly": true,
+      "gpuiCount": true
+    },
+    {
+      "name": "cc-initiatives-panel",
+      "web": ".ah-cc-initiatives-panel-gpui-only",
+      "gpui": {
+        "data-ah-panel-px": ""
+      },
+      "gpuiOnly": true
+    },
+    {
+      "name": "cc-initiatives-head",
+      "web": ".ah-cc-initiatives-head-gpui-only",
+      "gpui": {
+        "data-ah-head": "section header"
+      },
+      "gpuiOnly": true
+    },
+    {
+      "name": "cc-initiatives-more",
+      "web": ".ah-cc-initiatives-more-gpui-only",
+      "gpui": {
+        "data-ah-initiatives-more": ""
+      },
+      "gpuiOnly": true,
+      "gpuiValue": "data-ah-initiatives-more"
+    },
+    {
+      "name": "gaze-mark",
+      "web": ".ah-gaze-mark",
+      "gpui": {
+        "data-ah-gaze-mark": ""
+      },
+      "px": [
+        "w",
+        "h"
+      ]
+    },
+    {
+      "name": "ps-tab",
+      "web": ".ah-ps-bar .ah-ps-tab",
+      "gpui": {
+        "data-ah-process-active": ""
+      },
+      "px": [
+        "h"
+      ]
+    },
+    {
+      "name": "ps-processes",
+      "web": ".ah-ps-tab .ah-ps-processes",
+      "gpui": {
+        "data-ah-process-recordings": ""
+      }
+    },
+    {
+      "name": "ps-ringed",
+      "web": ".ah-ps-tab .ah-rec-ringed",
+      "gpui": {
+        "data-ah-recording-ringed": "true"
+      }
+    },
+    {
+      "name": "priority-menu",
+      "web": ".ah-item-page .ah-priority-select",
+      "gpui": {
+        "data-ah-priority-menu": ""
+      },
+      "px": [
+        "x",
+        "w"
+      ]
+    },
+    {
+      "name": "pie-first",
+      "web": ".ah-pie",
+      "gpui": {
+        "data-ah-pie": ""
+      },
+      "within": {
+        "web": ".ah-pie-story",
+        "gpui": {
+          "data-ah-surface": "agent-harbor-pie"
+        }
+      },
+      "px": [
+        "x",
+        "y",
+        "w",
+        "h"
+      ]
+    },
+    {
+      "name": "pie-head-100",
+      "web": ".ah-pie-head-word[data-ah-pie-head-word='100%']",
+      "gpui": {
+        "data-ah-pie-head-word": "100%"
+      },
+      "px": [
+        "x",
+        "w"
+      ]
+    },
+    {
+      "name": "pie-head-unknown",
+      "web": ".ah-pie-head-word[data-ah-pie-head-word='unknown']",
+      "gpui": {
+        "data-ah-pie-head-word": "unknown"
+      },
+      "px": [
+        "x",
+        "w"
+      ]
+    },
+    {
+      "name": "pie-band-menu",
+      "web": ".ah-pie-band-menu",
+      "gpui": {
+        "data-ah-pie-ground": "menu"
+      },
+      "px": [
+        "y",
+        "h"
+      ]
+    },
+    {
+      "name": "pie-band-band",
+      "web": ".ah-pie-band-band",
+      "gpui": {
+        "data-ah-pie-ground": "band"
+      },
+      "px": [
+        "y",
+        "h"
+      ]
+    },
+    {
+      "name": "pie-band-strip",
+      "web": ".ah-pie-band-strip",
+      "gpui": {
+        "data-ah-pie-ground": "strip"
+      },
+      "px": [
+        "y",
+        "h"
+      ]
+    },
+    {
+      "name": "sessions-bar-line-bottom",
+      "web": "#status-base > .ah-sb-line:has(.session-tab)",
+      "gpui": {
+        "data-ah-sb-line": "bottom",
+        "data-ah-sb-line-drawn": "true"
+      },
+      "px": [
+        "x",
+        "w"
+      ],
+      "webValue": "data-ah-sb-fit"
+    },
+    {
+      "name": "sessions-bar-line-top",
+      "web": "#menu > .ah-sb-line:has(.session-tab)",
+      "gpui": {
+        "data-ah-sb-line": "top",
+        "data-ah-sb-line-drawn": "true"
+      },
+      "webValue": "data-ah-sb-fit"
+    },
+    {
+      "name": "sessions-bar-row-first",
+      "web": ".ah-sb-rows > .ah-sb-row",
+      "gpui": {
+        "data-ah-sb-row": ""
+      },
+      "pick": "first",
+      "px": [
+        "y",
+        "h"
+      ]
+    },
+    {
+      "name": "sessions-bar-row-last",
+      "web": ".ah-sb-rows > .ah-sb-row",
+      "gpui": {
+        "data-ah-sb-row": ""
+      },
+      "pick": "last-whole",
+      "px": [
+        "y",
+        "h"
+      ]
+    },
+    {
+      "name": "sessions-bar-rows-top",
+      "web": ".ah-sb-top > .ah-sb-rows",
+      "gpui": {
+        "data-ah-sb-band": "top-rows"
+      },
+      "webValue": "data-ah-sb-fit"
+    },
+    {
+      "name": "sessions-bar-rows-bottom",
+      "web": ".ah-sb-frame > footer > .ah-sb-rows",
+      "gpui": {
+        "data-ah-sb-band": "bottom-rows"
+      },
+      "webValue": "data-ah-sb-fit"
+    },
+    {
+      "name": "sessions-bar-group",
+      "web": ".ah-sb-frame .ah-sb-line > .ah-sb-group",
+      "gpui": {
+        "data-ah-sb-group": "line"
+      }
+    },
+    {
+      "name": "tests-run-band",
+      "web": ".agent-harbor-tests .ah-tests-run-band",
+      "gpui": {
+        "data-ah-tests-band": "run"
+      },
+      "fill": true,
+      "px": [
+        "y",
+        "h"
+      ]
+    },
+    {
+      "name": "tests-platform-band",
+      "web": ".agent-harbor-tests .ah-tests-platform-band",
+      "gpui": {
+        "data-ah-tests-band": "platforms"
+      },
+      "fill": true
+    },
+    {
+      "name": "tests-headline",
+      "web": ".agent-harbor-tests .ah-tests-headline",
+      "gpui": {
+        "data-ah-headline": ""
+      },
+      "elision": "same"
+    },
+    {
+      "name": "tests-group-head-first",
+      "web": ".ah-tests-group-head",
+      "gpui": {
+        "data-ah-tests-group-head": ""
+      },
+      "within": {
+        "web": ".agent-harbor-tests .ah-tests-list",
+        "gpui": {
+          "data-ah-tests-list": ""
+        }
+      },
+      "pick": "first",
+      "fill": true,
+      "px": [
+        "y",
+        "h"
+      ]
+    },
+    {
+      "name": "tests-line-first",
+      "web": ".ah-tests-row[data-ah-test] > .ah-tests-line",
+      "gpui": {
+        "data-ah-test-line": ""
+      },
+      "within": {
+        "web": ".agent-harbor-tests .ah-tests-list",
+        "gpui": {
+          "data-ah-tests-list": ""
+        }
+      },
+      "pick": "first",
+      "fill": true,
+      "px": [
+        "y",
+        "h"
+      ]
+    },
+    {
+      "name": "tests-line-last",
+      "web": ".ah-tests-row[data-ah-test] > .ah-tests-line",
+      "gpui": {
+        "data-ah-test-line": ""
+      },
+      "within": {
+        "web": ".agent-harbor-tests .ah-tests-list",
+        "gpui": {
+          "data-ah-tests-list": ""
+        }
+      },
+      "pick": "last-whole",
+      "fill": true
+    },
+    {
+      "name": "tests-sub-first",
+      "web": ".ah-tests-sub",
+      "gpui": {
+        "data-ah-test-sub": ""
+      },
+      "within": {
+        "web": ".agent-harbor-tests .ah-tests-list",
+        "gpui": {
+          "data-ah-tests-list": ""
+        }
+      },
+      "pick": "first",
+      "fill": true
+    },
+    {
+      "name": "trace-link-first",
+      "web": ".ah-trace-link",
+      "gpui": {
+        "data-ah-trace-link": ""
+      },
+      "pick": "first"
+    },
+    {
+      "name": "trace-button-first",
+      "web": ".ah-trace-button",
+      "gpui": {
+        "data-ah-trace-button": ""
+      },
+      "pick": "first",
+      "px": [
+        "w",
+        "h"
+      ]
+    },
+    {
+      "name": "test-run-item-first",
+      "web": ".ah-tr-item",
+      "gpui": {
+        "data-ah-test-run": ""
+      },
+      "pick": "first",
+      "fill": true
+    }
+  ]
+}

@@ -31,6 +31,7 @@ const runquotaLibs = [
   "runquota_host_linux",
   "runquota_host_windows",
   "runquota_codec",
+  "runquota_ladder",
   "runquota_protocol",
 ]
 
@@ -39,7 +40,7 @@ if runquotaSrc.len > 0:
   for lib in runquotaLibs:
     switch("path", runquotaSrc / "libs" / lib / "src")
 
-# M1 (Incremental-Test-Runner): codetracer-trace-format-nim source fallback.
+# codetracer-trace-format-nim source fallback.
 #
 # nim.cfg (next to this file) lists the trace-format-nim source relative to a
 # normal workspace checkout (codetracer/src/ct_test/../../../codetracer-trace-format-nim/src).
@@ -52,7 +53,7 @@ let traceFormatSrc = getEnv("CODETRACER_TRACE_FORMAT_NIM_SRC")
 if traceFormatSrc.len > 0:
   switch("path", traceFormatSrc)
 
-# M6b (Incremental-Test-Runner): io-mon + nim-stackable-hooks source fallbacks.
+# io-mon + nim-stackable-hooks source fallbacks.
 #
 # nim.cfg lists these relative to a normal workspace checkout
 # (codetracer/src/ct_test/../../../io-mon/src and .../nim-stackable-hooks/src).
@@ -68,7 +69,7 @@ let stackableHooksSrc = getEnv("NIM_STACKABLE_HOOKS_SRC")
 if stackableHooksSrc.len > 0:
   switch("path", stackableHooksSrc)
 
-# M1 (Incremental-Test-Runner): `results` version pin for the seekable CTFS
+# `results` version pin for the seekable CTFS
 # reader.
 #
 # codetracer-trace-format-nim is written against the `results` package >= 0.5
@@ -106,7 +107,7 @@ proc pinNewerResults() =
 
 pinNewerResults()
 
-# M1 (Incremental-Test-Runner): ensure <zstd.h> resolves for the trace-format-nim
+# Ensure <zstd.h> resolves for the trace-format-nim
 # modules.
 #
 # codetracer-trace-format-nim's CTFS reader links libzstd and `#include`s the

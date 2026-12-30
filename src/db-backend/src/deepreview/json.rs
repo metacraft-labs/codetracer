@@ -71,6 +71,21 @@ pub struct DeepReviewData {
     pub files: Vec<FileData>,
     /// Call trace tree (absent when no call tree was collected).
     pub call_trace: Option<CallTraceData>,
+    /// Test results from recorded runs.
+    ///
+    /// Each entry captures one test outcome together with which
+    /// `trace_contexts` entry the run belongs to, so the reviewer can filter
+    /// the coverage overlay by result.  The materialized collector does not
+    /// yet populate this — the ct-test framework records pass/fail in a
+    /// separate store, and wiring the two is a follow-on task.  The field is
+    /// declared now so the JSON shape is settled and the Nim GUI type can
+    /// mirror it without a second schema change.
+    ///
+    /// `skip_serializing_if` omits the key from datasets where the collector
+    /// did not fill it, keeping those datasets backward-compatible with
+    /// readers that pre-date this field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub test_results: Vec<TestResultData>,
     /// RV-6 — the agent session this dataset came from, when the collecting
     /// environment identified one.
     ///
@@ -90,6 +105,28 @@ pub struct DeepReviewData {
     /// dropped.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<SessionRefData>,
+}
+
+/// A single test result captured by a recording run.
+///
+/// Mirrors `DeepReviewTestResult` in
+/// `src/common/common_types/codetracer_features/deepreview.nim` field for
+/// field.  The four fields match `DeepReviewUpdate::TestCompleted` from
+/// `Agentic-Coding-Integration.md` §5.1 so a live-session reader and a
+/// dataset-backed reader describe test runs identically.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TestResultData {
+    /// Name of the test, as the test runner reported it.
+    pub test_name: String,
+    /// Whether the test passed.
+    pub passed: bool,
+    /// How long the test took, in milliseconds.
+    pub duration_ms: u64,
+    /// Index into `DeepReviewData.trace_contexts` for the recording that ran
+    /// this test.  Absent fields default to 0, which is the first context.
+    #[serde(default)]
+    pub trace_context_id: u32,
 }
 
 /// A pointer at the agent session that produced a dataset.

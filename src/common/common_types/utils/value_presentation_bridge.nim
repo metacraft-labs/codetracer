@@ -34,6 +34,7 @@ func presentationLangOf*(lang: Lang): PresentationLang =
   ## many languages CodeTracer supports.
   case lang
   of LangRust: plRust
+  of LangPythonDb: plPython
   of LangUnknown: plUnknown
   else: plOther
 
@@ -91,7 +92,8 @@ func toPValue*(value: Value; depth: int = 32): PValue =
            text: (if value.b: "true" else: "false"))
   of Seq, Set, HashSet, OrderedSet, Array, Varargs, Slice:
     PValue(kind: pvkSequence, typeName: typeName, sourceKind: sourceKind,
-           members: positional(), partial: value.partiallyExpanded)
+           members: positional(), partial: value.partiallyExpanded,
+           elementsTotal: value.elementsTotal)
   of Instance:
     PValue(kind: pvkRecord, typeName: typeName, sourceKind: sourceKind,
            members: labelled(), partial: value.partiallyExpanded)
@@ -105,7 +107,8 @@ func toPValue*(value: Value; depth: int = 32): PValue =
         entries.add PEntry(key: toPValue(item[0], depth - 1),
                            val: toPValue(item[1], depth - 1))
     PValue(kind: pvkMap, typeName: typeName, sourceKind: sourceKind,
-           entries: entries, partial: value.partiallyExpanded)
+           entries: entries, partial: value.partiallyExpanded,
+           elementsTotal: value.elementsTotal)
   of Variant, Union:
     var members: seq[PMember] = @[]
     if not value.activeVariantValue.isNil:
@@ -203,3 +206,9 @@ func presentValueText*(value: Value; budget: Budget;
                        visualisers: seq[Visualiser] = @[]): string =
   ## The one-line rendering alone, for the surfaces that are a line.
   presentValue(value, budget, lang, visualisers).root.text
+
+func nimAstTreeReprOf*(value: Value): string =
+  ## Multi-line `treeRepr`-style representation when `value` is a serialized
+  ## Nim AST node (`NimNode`), or "" otherwise.
+  let pv = toPValue(value)
+  if isNimAstNode(pv): nimAstTreeRepr(pv) else: ""

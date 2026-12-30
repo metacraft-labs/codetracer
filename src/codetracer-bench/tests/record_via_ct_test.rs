@@ -42,7 +42,7 @@ fn record_via_ct_python_fixture_produces_real_ct_container() {
     if ct_cli_binary().is_none() {
         skip(
             "ct CLI not discoverable (need either CT_CLI_BIN, `ct` on PATH \
-             whose --help mentions start_backend, or src/build-debug/bin/ct \
+             whose --help mentions start_backend, or src/build-debug-repro/bin/ct \
              under CODETRACER_REPO_ROOT_PATH) — run `just build-once` first",
         );
         return;
@@ -79,23 +79,17 @@ fn record_via_ct_python_fixture_produces_real_ct_container() {
             // (the Python recorder writes `<dir>/<name>.ct`; future
             // layouts may differ); find_ct_container does the walk.
             //
-            // When `ct record` returns exit=0 but no .ct lands, that's
-            // usually because the `codetracer-python-recorder` shim
-            // binary referenced by db_backend_record.nim's
-            // `pythonRecorderExe` (= src/build-debug/bin/
-            // codetracer-python-recorder) is not present in the dev
-            // shell — `db-backend-record` silently catches the spawn
-            // exception and reports the recordingId anyway.  The
-            // bench can't fix that plumbing from here, so we SKIP
-            // narrowly with the precise sentinel.  When the shim is
-            // present the test produces a real assertion.
+            // A missing recorder does not end here: `ct record` resolves
+            // the recorder first (src/ct/trace/python_recorder.nim) and
+            // exits non-zero when there is none, which is the
+            // `RecordingFailed` arm below.  Exit 0 without a .ct means
+            // that the `ct` under test is older than that check, or that
+            // the recorder wrote its container somewhere else.
             let Some(ct_path) = find_ct_container(&trace_dir) else {
                 skip(&format!(
                     "ct record returned exit=0 but produced no .ct container under {}; \
-                     usually means `codetracer-python-recorder` shim is not at \
-                     src/build-debug/bin/codetracer-python-recorder (db-backend-record \
-                     swallows the spawn error).  Build the shim or run from a fully \
-                     populated dev shell.",
+                     either this `ct` predates the check for a missing Python recorder \
+                     (rebuild it), or the recorder wrote its container elsewhere.",
                     trace_dir.display(),
                 ));
                 return;

@@ -27,8 +27,21 @@
 #     n and passes. Only an EQUALITY against the other backend sees it.
 #
 # So this script runs both lanes and compares them file by file. It is slow
-# (two full compiles of ~70 ViewModel suites) and that is the price of the
-# claim; it is a gate, not a unit test.
+# (two full compiles of every shared ViewModel suite: 216 files in CI job
+# 138720017748 and 221 in job 139074713989 a day later, up from ~70 when this
+# gate was written) and that is the price of the claim; it is a gate, not a
+# unit test.
+#
+# SO THE FILES ARE MEASURED SEVERAL AT A TIME (ci/lib/job-pool.sh sizes the
+# pool from the CPUs and the memory; CT_LANE_JOBS=1 is one at a time). Each
+# file's native and wasm builds run one after the other inside one job, so no
+# file is ever running twice at once; each has its own nimcache per lane. The
+# comparison below then reads the measurements in the lane's file order, so
+# the report is the same whatever order the files finished in. One file at a
+# time, the gate took 63 minutes in job 138720017748, 104 on a busier host in
+# job 139074713989, and ran into its job's 150-minute limit in job
+# 139360457418.
+# test-logs/vm-unit-wasm-parity.timings.tsv records each file's two times.
 #
 # WHAT IS COMPARED, AND WHAT EACH NUMBER IS WORTH
 # ----------------------------------------------
@@ -51,7 +64,7 @@
 #
 # THE SECOND CONTRACT: THE EXCLUSION LIST IS EXACTLY RIGHT
 # --------------------------------------------------------
-# `vm-unit-wasm` is `vm-unit` minus ten named files. This script re-derives
+# `vm-unit-wasm` is `vm-unit` minus a few named files. This script re-derives
 # that difference from the two lanes and requires it to equal
 # `EXPECTED_WASM_EXCLUSIONS` below, in both directions:
 #
@@ -60,6 +73,30 @@
 #     milestone's risk section names;
 #   * a file in the list and NOT in the difference means the list has outlived
 #     its reason, which is how an exclusion becomes permanent by neglect.
+#
+# WHAT THIS GATE DOES NOT READ, AND WHAT CATCHES IT INSTEAD
+# --------------------------------------------------------
+# The exit status. `measure_file` discards it and compares the `[FAILED]`
+# count instead, which is the stronger signal: an exit status is the same
+# number for a compile error, an assertion and an out-of-memory. The case
+# that leaves is narrow: a suite that prints every `[OK]` and THEN exits
+# non-zero on one backend only (a wasm-only `quit(7)` after the last case)
+# agrees with the other column on cases, assertions and failures, and this
+# gate passes it.
+#
+# THE BACKSTOP IS THE LANE, one step earlier in the same job:
+# `just test-vm-unit-wasm` runs ci/lib/run-nim-test-lane.sh, whose
+# `classify_test_run` (ci/lib/test-lane-report.sh) reports exactly
+# `rc != 0 && fails == 0` as a silent failure and turns the lane red. So the
+# case is covered, but by `test-vm-unit-wasm` and `test-vm-unit`, not here;
+# a reader auditing this gate alone should not conclude it is uncovered, and
+# an edit that removes the lane step from the workflow removes the cover.
+#
+# BOTH COLUMNS NAME THEIR MEMORY MANAGER. The wasm compile and the native
+# compile below both pass `--mm:orc`, as the two lane arms in
+# ci/lib/run-nim-test-lane.sh do, so a count compared here was taken under
+# a named memory manager on both sides rather than under the compiler's
+# default on one of them.
 #
 # Run directly:  bash ci/test/vm-unit-wasm-parity.sh
 # Or:            just test-vm-unit-wasm-parity
@@ -71,10 +108,13 @@
 #                       cache have already produced a green lane that
 #                       measured another tree's source).
 #
+#   CT_LANE_JOBS        how many files are measured at once (default: from
+#                       the CPUs and the memory, ci/lib/job-pool.sh).
+#
 #   CT_PARITY_ONLY      a `grep -E` pattern restricting contract 2 to the
 #                       files it matches. For FALSIFYING this gate and for
-#                       iterating on it — a full run is two compiles of ~70
-#                       suites, and an arm that plants a divergence in one
+#                       iterating on it — a full run is two compiles of
+#                       every shared suite, and an arm that plants a divergence in one
 #                       file should not cost that.
 #
 #                       IT CANNOT BE USED AS A MUTE BUTTON, and that is
@@ -92,7 +132,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 cd "${REPO_ROOT}" || exit 2
 
-# The ten files `vm-unit` runs and `vm-unit-wasm` does not, each explained in
+# The files `vm-unit` runs and `vm-unit-wasm` does not, each explained in
 # full at its rejection in ci/lib/test-lane-files.sh. Kept here as a flat list
 # so this script can compare against it without parsing that file's prose --
 # and duplicated DELIBERATELY rather than derived, because a check that reads
@@ -100,16 +140,23 @@ cd "${REPO_ROOT}" || exit 2
 # one predicate, two call sites, is right for a PREDICATE; an expectation has
 # to come from somewhere else or it is a self-comparison).
 EXPECTED_WASM_EXCLUSIONS=(
+	src/frontend/viewmodel/tests/unit/test_agent_harbor_task_link_native.nim
+	src/frontend/viewmodel/tests/unit/test_agent_ui_mcp_config_native.nim
+	src/frontend/viewmodel/tests/unit/test_ct_lens_plugins.nim
 	src/frontend/viewmodel/tests/unit/test_editor_async_closure.nim
 	src/frontend/viewmodel/tests/unit/test_native_file_tree_operations.nim
 	src/frontend/viewmodel/tests/unit/test_platform_desktop_native.nim
 	src/frontend/viewmodel/tests/unit/test_plugin_grant_lifecycle.nim
 	src/frontend/viewmodel/tests/unit/test_plugin_io_sdk.nim
+	src/frontend/viewmodel/tests/unit/test_plugin_process_host.nim
 	src/frontend/viewmodel/tests/unit/test_plugin_source_admission.nim
 	src/frontend/viewmodel/tests/unit/test_project_action_runner.nim
 	src/frontend/viewmodel/tests/unit/test_sdk_facade_boundary.nim
 	src/frontend/viewmodel/tests/unit/test_vcs_working_tree.nim
 	src/frontend/viewmodel/tests/unit/test_vcs_content_id.nim
+	src/frontend/viewmodel/tests/unit/test_native_ci_host.nim
+	src/frontend/viewmodel/tests/unit/test_nested_tiling_socket.nim
+	src/frontend/viewmodel/tests/unit/test_constraints_planted_nargo.nim
 )
 
 failures=0
@@ -164,13 +211,17 @@ mkdir -p "${cache_root}" test-logs
 # "this file ran zero cases" are different events with different remedies, and
 # a single number that means both merges them at exactly the moment the
 # distinction matters.
+# The suite's output isn't kept in `out`: a Nix shell exports a variable of that
+# name, bash keeps the export, and a large output in the environment is
+# "Argument list too long" for every program started after it.
 measure_file() {
 	local lane="$1" f="$2"
-	local name backend cache artifact out rc oks fails checks
+	local name backend cache artifact suite_output rc oks fails checks
 	name="$(basename "${f}" .nim)"
 	backend="$(test_lane_backend "${lane}")"
 	cache="${cache_root}/parity-${lane}-${name}"
 	read -r -a extra <<<"$(test_lane_extra_flags "${lane}")"
+	extra+=(${pool_flags[@]+"${pool_flags[@]}"})
 
 	if [ "${backend}" = "wasm" ]; then
 		artifact="${cache}/${name}.js"
@@ -187,30 +238,35 @@ measure_file() {
 			printf '0\t0\t0\tbuild-failed\n'
 			return
 		fi
-		out="$(timeout 1800 node "${artifact}" 2>&1)" && rc=0 || rc=$?
+		# Into a file, not a pipe: see the wasm arm of
+		# ci/lib/run-nim-test-lane.sh.
+		timeout 1800 node "${artifact}" >"${cache}/${name}.output" 2>&1 &&
+			rc=0 || rc=$?
+		suite_output="$(cat -- "${cache}/${name}.output")"
 	else
 		artifact="${cache}/${name}"
 		if ! nim c --hints:off --warnings:off \
+			--mm:orc \
 			"${extra[@]}" --nimcache:"${cache}" -o:"${artifact}" "${f}" \
 			>"${cache}.build.log" 2>&1; then
 			printf '0\t0\t0\tbuild-failed\n'
 			return
 		fi
-		out="$(LD_LIBRARY_PATH="${CT_LD_LIBRARY_PATH:-}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+		suite_output="$(LD_LIBRARY_PATH="${CT_LD_LIBRARY_PATH:-}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
 			timeout 1800 "${artifact}" 2>&1)" && rc=0 || rc=$?
 	fi
 	: "${rc}" # the status is carried by the [FAILED] count, which is compared
 
-	oks="$(printf '%s\n' "${out}" | grep -c '\[OK\]' || true)"
-	fails="$(printf '%s\n' "${out}" | grep -c '\[FAILED\]' || true)"
+	oks="$(printf '%s\n' "${suite_output}" | grep -c '\[OK\]' || true)"
+	fails="$(printf '%s\n' "${suite_output}" | grep -c '\[FAILED\]' || true)"
 
 	# The assertion count, by the same two routes ci/lib/run-nim-test-lane.sh
 	# reads it: a RUNTIME `CHECKS: <n>` wins, because a static one cannot see
 	# a case that returned early; otherwise the `const ExpectedAssertions`
 	# every declaring file also asserts against its own tally.
 	checks=0
-	if grep -qE '^[[:space:]]*CHECKS:[[:space:]]*[0-9]+' <<<"${out}"; then
-		checks="$(printf '%s\n' "${out}" |
+	if grep -qE '^[[:space:]]*CHECKS:[[:space:]]*[0-9]+' <<<"${suite_output}"; then
+		checks="$(printf '%s\n' "${suite_output}" |
 			grep -oE '^[[:space:]]*CHECKS:[[:space:]]*[0-9]+' |
 			grep -oE '[0-9]+' | awk '{s += $1} END {print s + 0}')"
 	elif grep -qE '^[[:space:]]*const[[:space:]]+ExpectedAssertions[[:space:]]*=[[:space:]]*[0-9]+' "${f}" 2>/dev/null; then
@@ -241,14 +297,14 @@ echo
 # ---------------------------------------------------------------------------
 # Contract 1 — the exclusion list is exactly the difference
 # ---------------------------------------------------------------------------
-echo "--- contract 1: the wasm lane's exclusions are exactly the ten that are documented"
+echo "--- contract 1: the wasm lane's exclusions are exactly the ${#EXPECTED_WASM_EXCLUSIONS[@]} that are documented"
 actual_excluded="$(comm -23 \
 	<(printf '%s\n' "${native_files}" | sort) \
 	<(printf '%s\n' "${wasm_files}" | sort))"
 expected_excluded="$(printf '%s\n' "${EXPECTED_WASM_EXCLUSIONS[@]}" | sort)"
 
 if [ "${actual_excluded}" = "${expected_excluded}" ]; then
-	ok "the difference is the documented ten"
+	ok "the difference is the ${#EXPECTED_WASM_EXCLUSIONS[@]} documented files"
 else
 	fail 'vm-unit \ vm-unit-wasm is not the documented set'
 	echo "      undocumented (in the difference, not in the list):" >&2
@@ -306,12 +362,67 @@ if [ -n "${parity_only}" ]; then
 	fi
 fi
 
-printf '  %-62s %-18s %-18s\n' "file" "native c/a/f" "wasm c/a/f"
-while read -r f; do
-	[ -n "${f}" ] || continue
+# THE MEASUREMENTS, in a pool; the comparison after it reads them in order.
+# shellcheck source=ci/lib/job-pool.sh
+# shellcheck disable=SC1091 # resolved at runtime from $REPO_ROOT
+source "${REPO_ROOT}/ci/lib/job-pool.sh"
+pool_size="$(ct_pool_size 2048)" || exit 2
+pool_flags=()
+if [ "${pool_size}" -gt 1 ]; then
+	pool_flags=("--parallelBuild:$(ct_pool_parallel_build "${pool_size}")")
+fi
+parity_dir="$(mktemp -d "${TMPDIR:-/tmp}/ct-parity.XXXXXX")"
+trap 'rm -rf "${parity_dir}"' EXIT
+timings="test-logs/vm-unit-wasm-parity.timings.tsv"
+echo "    (${pool_size} file(s) at a time, from $(ct_pool_basis); per-file times in ${timings})"
+echo
 
-	IFS=$'\t' read -r n_cases n_fails n_checks n_status <<<"$(measure_file vm-unit "${f}")"
-	IFS=$'\t' read -r w_cases w_fails w_checks w_status <<<"$(measure_file vm-unit-wasm "${f}")"
+now_s() {
+	if [ -n "${EPOCHREALTIME:-}" ]; then printf '%s\n' "${EPOCHREALTIME}"; else date +%s; fi
+}
+
+# One file, both lanes, one after the other: <i>.res holds the native line
+# and then the wasm line, <i>.time the two durations.
+measure_pair() {
+	local idx="$1" f="$2"
+	(
+		# The plugin fixtures' build scratch is shared by every suite that
+		# uses them; suites measured at the same time get one each.
+		if [ "${pool_size}" -gt 1 ] && [ -z "${CT_PLUGIN_TEST_SCRATCH:-}" ]; then
+			mkdir -p "${parity_dir}/scratch-${idx}"
+			export CT_PLUGIN_TEST_SCRATCH="${parity_dir}/scratch-${idx}"
+		fi
+		t0="$(now_s)"
+		n="$(measure_file vm-unit "${f}")"
+		t1="$(now_s)"
+		w="$(measure_file vm-unit-wasm "${f}")"
+		t2="$(now_s)"
+		printf '%s\n%s\n' "${n}" "${w}" >"${parity_dir}/${idx}.res.tmp"
+		awk -v a="${t0}" -v b="${t1}" -v c="${t2}" 'BEGIN { printf "%.1f\t%.1f\n", b - a, c - b }' \
+			>"${parity_dir}/${idx}.time"
+		mv -f "${parity_dir}/${idx}.res.tmp" "${parity_dir}/${idx}.res"
+	)
+}
+
+parity_files=()
+while read -r f; do
+	[ -n "${f}" ] && parity_files+=("${f}")
+done <<<"${compare_files}"
+# Compare one measured file, in file order. Each file's line and its times
+# are written as soon as it and every file before it are measured, so a job
+# cancelled part-way still leaves the lines and times it reached.
+compare_one() {
+	local idx="$1" f="$2" line
+	local n_cases n_fails n_checks n_status w_cases w_fails w_checks w_status
+	printf '%s\t%s\n' "${f}" "$(cat "${parity_dir}/${idx}.time" 2>/dev/null || printf 'NA\tNA')" >>"${timings}"
+	if [ ! -f "${parity_dir}/${idx}.res" ]; then
+		echo "  ${f#src/frontend/viewmodel/tests/unit/}  <- NOT MEASURED (its job was killed?)"
+		fail "${f}: no measurement"
+		divergent=$((divergent + 1))
+		return
+	fi
+	IFS=$'\t' read -r n_cases n_fails n_checks n_status <<<"$(sed -n 1p "${parity_dir}/${idx}.res")"
+	IFS=$'\t' read -r w_cases w_fails w_checks w_status <<<"$(sed -n 2p "${parity_dir}/${idx}.res")"
 
 	compared=$((compared + 1))
 	total_native_cases=$((total_native_cases + n_cases))
@@ -332,14 +443,14 @@ while read -r f; do
 		echo "${line}  <- DID NOT BUILD (native=${n_status} wasm=${w_status})"
 		fail "${f}: did not build (native=${n_status} wasm=${w_status})"
 		divergent=$((divergent + 1))
-		continue
+		return
 	fi
 
 	if [ "${n_cases}" -eq 0 ]; then
 		echo "${line}  <- RAN NO CASES on native"
 		fail "${f}: ran no cases on the native backend; there is nothing to compare"
 		divergent=$((divergent + 1))
-		continue
+		return
 	fi
 
 	if [ "${n_cases}" -ne "${w_cases}" ] ||
@@ -352,7 +463,42 @@ while read -r f; do
 	else
 		echo "${line}"
 	fi
-done <<<"${compare_files}"
+}
+
+printf 'file\tnative_s\twasm_s\n' >"${timings}"
+printf '  %-62s %-18s %-18s\n' "file" "native c/a/f" "wasm c/a/f"
+pool_pids=""
+launched=0
+next=0
+count="${#parity_files[@]}"
+while [ "${next}" -lt "${count}" ]; do
+	if [ "${launched}" -lt "${count}" ]; then
+		if [ "${pool_size}" -le 1 ]; then
+			measure_pair "${launched}" "${parity_files[${launched}]}"
+		else
+			ct_pool_wait_for_slot "${pool_size}" "${pool_pids}"
+			measure_pair "${launched}" "${parity_files[${launched}]}" &
+			pool_pids="${pool_pids} $!"
+		fi
+		launched=$((launched + 1))
+	elif [ ! -f "${parity_dir}/${next}.res" ]; then
+		# Everything is launched; wait for the next file in order. A job that
+		# died without a measurement is reported as such.
+		if [ -z "$(jobs -rp)" ]; then
+			echo "  ${parity_files[${next}]#src/frontend/viewmodel/tests/unit/}  <- NOT MEASURED (its job was killed?)"
+			fail "${parity_files[${next}]}: no measurement"
+			divergent=$((divergent + 1))
+			next=$((next + 1))
+			continue
+		fi
+		wait -n 2>/dev/null || true
+	fi
+	while [ "${next}" -lt "${count}" ] && [ -f "${parity_dir}/${next}.res" ]; do
+		compare_one "${next}" "${parity_files[${next}]}"
+		next=$((next + 1))
+	done
+done
+wait
 
 echo
 echo "compared ${compared} file(s)"

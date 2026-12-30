@@ -43,6 +43,7 @@
 include ../index/ipc_subsystems/acp_ipc
 
 import std/[algorithm, sequtils]
+import ../../common/git_args_testing
 
 var checks = 0
 var failedChecks = 0
@@ -57,6 +58,7 @@ proc ck(cond: bool; name: string) =
 proc exitProcess(code: int) {.importjs: "process.exit(#)".}
 proc nodeRequire(module: cstring): JsObject {.importjs: "require(#)".}
 proc setEnv(name, value: cstring) {.importjs: "process.env[#] = #".}
+proc unsetEnv(name: cstring) {.importjs: "delete process.env[#]".}
 proc chdir(path: cstring) {.importjs: "process.chdir(#)".}
 proc currentDir(): cstring {.importjs: "process.cwd()".}
 proc execFileRaw(program: cstring; args: seq[cstring]; cwd: cstring): cstring
@@ -72,6 +74,12 @@ setEnv(cstring"GIT_CONFIG_GLOBAL", cstring(workspace & "/absent-gitconfig"))
 setEnv(cstring"GIT_CONFIG_SYSTEM", cstring(workspace & "/absent-gitconfig"))
 setEnv(cstring"GIT_CONFIG_NOSYSTEM", cstring"1")
 setEnv(cstring"GIT_CEILING_DIRECTORIES", cstring(workspace))
+# Neither half may lean on the caller's environment. With GIT_OPTIONAL_LOCKS=0
+# exported (agent shells and some CI runners do), a plain `git status` leaves
+# the index alone, so the control below could not pass; and the reads under
+# test must keep the index untouched by their own flags
+# (`--no-optional-locks`), not because the environment happened to ask for it.
+unsetEnv(cstring"GIT_OPTIONAL_LOCKS")
 for role in ["AUTHOR", "COMMITTER"]:
   setEnv(cstring("GIT_" & role & "_NAME"), cstring"ACP Git Test")
   setEnv(cstring("GIT_" & role & "_EMAIL"), cstring"acp-git@test.invalid")
@@ -94,6 +102,13 @@ proc lockLeft(repo: string): bool =
 
 const
   TabNewline = "tab\tand\nnewline.txt"
+
+proc processPath(): cstring {.importjs: "(process.env.PATH)".}
+proc setProcessPath(value: cstring) {.importjs: "(process.env.PATH = #)".}
+proc realGit(): string =
+  proc which(): cstring {.importjs:
+    "require('child_process').execFileSync('sh', ['-c', 'command -v git'], {encoding: 'utf8'})".}
+  ($which()).strip()
 
 proc changedRepository(): string =
   ## A repository holding one file in each state the detection must tell
@@ -156,8 +171,52 @@ proc runCases() =
   discard git(repo, "status", "--porcelain")
   ck indexInode(repo) != before,
      "control: a plain `git status` does rewrite this index"
+  # The same reads in a repository with helpers of its own.
+  let settings = workspace & "/settings"
+  discard execFileRaw(cstring"sh", @[cstring"-c",
+    cstring(RepositoryWithSettingsScript), cstring"sh", cstring(settings)],
+    cstring(workspace))
+  proc started(): bool =
+    nodeFs.existsSync(cstring(settings & "/" & SettingsMarker)).to(bool)
+  chdir(cstring(settings))
+  try:
+    ck gitVisibleChanges().mapIt($it) == @[settings & "/tracked.txt"],
+       "settings: the changed file is listed"
+    discard gitFileAtHead(cstring(settings & "/lost.txt"))
+    ck not started(), "helpers: none was used"
+  finally:
+    chdir(original)
+  discard git(settings, "status", "--porcelain")
+  ck started(), "helpers: control, a plain `git status` uses one"
 
-const ExpectedChecks = 8
+  # An agent's prompt runs while the pane reads: a program with write access
+  # changes the repository's settings before every one of these reads.
+  let agent = workspace & "/agent"
+  discard nodeFs.mkdirSync(cstring(agent))
+  discard git(agent, "-c", "init.defaultBranch=main", "init", "-q", ".")
+  write(agent, "a.txt", "one\n")
+  discard git(agent, "add", ".")
+  discard git(agent, "commit", "-q", "-m", "one")
+  write(agent, "a.txt", "two\n")
+  let bin = workspace & "/agent-bin"
+  discard nodeFs.mkdirSync(cstring(bin))
+  let path = processPath()
+  discard nodeFs.writeFileSync(cstring(bin & "/git"),
+    cstring(changingGitScript(realGit(), agent)), js{mode: 493})
+  let marker = cstring(agent & "/" & SettingsMarker)
+  chdir(cstring(agent))
+  setProcessPath(cstring(bin & ":" & $path))
+  try:
+    ck gitVisibleChanges().mapIt($it) == @[agent & "/a.txt"],
+       "agent: the changed file is listed while the settings change"
+    ck not nodeFs.existsSync(marker).to(bool), "agent: nothing it named was started"
+  finally:
+    setProcessPath(path)
+    chdir(original)
+  discard git(agent, "status", "--porcelain")
+  ck nodeFs.existsSync(marker).to(bool), "agent: control, a plain `git status` uses it"
+
+const ExpectedChecks = 14
 
 try:
   runCases()

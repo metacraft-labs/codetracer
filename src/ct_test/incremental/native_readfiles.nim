@@ -1,5 +1,4 @@
-## MCR/RR accessed-file extractor — the M6a deliverable of the
-## Incremental-Test-Runner campaign.
+## MCR/RR accessed-file extractor.
 ##
 ## A test's READ-FILE dependency set is "every file the recorded process read at
 ## runtime". For the native / Multi-Core-Recorder (MCR) and rr replay backends

@@ -42,6 +42,7 @@
 ## No mocks: the binary, the engine and the recording are the product's.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import std/[json, math, os, osproc, streams, strtabs, strutils, tempfiles,
             unittest]
 import ./gpui_child_env
@@ -99,7 +100,7 @@ proc windowPlan(ops: string; trace: var string; subject = calc; height = H;
   args.add subject
   let errFile = genTempPath("m73-gpui-scroll-", ".err")
   let p = startProcess("/bin/sh",
-    args = @["-c", "exec timeout 120 \"$0\" \"$@\" 2>" & quoteShell(errFile),
+    args = @["-c", gpuiRunScript("2>" & quoteShell(errFile)),
              bin] & args, env = env, options = {})
   let output = p.outputStream.readAll()
   let rc = p.waitForExit()
@@ -108,7 +109,7 @@ proc windowPlan(ops: string; trace: var string; subject = calc; height = H;
   removeFile(errFile)
   removeDir(state)
   if rc != 0:
-    checkpoint("codetracer-gpui exited " & $rc & ": " & trace)
+    checkpoint("codetracer-gpui " & gpuiExitText(rc) & ": " & trace)
     raise newException(IOError, "the window plan run failed (" & ops & ")")
   parseJson(output)
 
@@ -368,6 +369,6 @@ suite "M73 (#840): the GPUI editor's rows move under the user's input":
     ck m.field("trackTop") + m.field("trackPx") + m.field("corner") ==
        m.field("paneH")
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     check countedAssertions == ExpectedAssertions

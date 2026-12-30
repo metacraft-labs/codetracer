@@ -11,9 +11,10 @@
 #     that aren't run in CI)
 #   - LSP / editor integrations (nim-langserver, rust-analyzer, …)
 #   - Multi-language compilers we don't yet exercise in any CI lane
-#     (lean4, fpc, gfortran, ldc, crystal, gnat, gprbuild, miden,
-#     forc, sui, cargo-build-sbf — keep them here so `ct record`
-#     works locally for these languages). The ones that build on
+#     (lean4, fpc, gfortran, ldc, crystal, gnat, gprbuild — keep them
+#     here so `ct record` works locally for these languages; circom,
+#     cargo-stylus, forc, miden, cargo-build-sbf and sui are in `devShells.full`, see
+#     `contractCompilers` below). The ones that build on
 #     Darwin (fpc, gfortran, ldc, crystal) are in the shared list;
 #     the rest stay gated behind `!stdenv.isDarwin` with per-item
 #     reasons below.
@@ -28,6 +29,13 @@
   inputs',
   self',
   config,
+  # circom, cargo-stylus, forc, miden, cargo-build-sbf and sui. On a machine
+  # that has to build this shell, the last four are 5,560 of its 6,613 packages
+  # and the first two some 580 of the rest (measured in run 52652192322), and
+  # only the lanes that compile contracts use them. So they
+  # are in `devShells.full` and not in `devShells.default`; .envrc enters `full`.
+  # ci/test/dev-shell-contract-compilers-test.sh
+  contractCompilers ? false,
 }:
 let
   base = import ./ci-base.nix {
@@ -128,6 +136,18 @@ mkShell {
       toolchainsPkgs.gnat
       toolchainsPkgs.gprbuild
 
+      # AppImage build (local release artifacts).
+      inputs'.appimage-channel.legacyPackages.appimagekit
+      appimage-run
+      # lddtree is built for nixpkgs' default Python; see `binariesOnly` in
+      # ../python.nix.
+      (pythonEnv.binariesOnly "pax-utils-bin" [ pax-utils ])
+    ]
+    ++ pkgs.lib.optionals contractCompilers [
+      ourPkgs.circom # codetracer-circom-recorder runtime
+      ourPkgs.cargo-stylus # deploys a Stylus contract to record its fixture
+    ]
+    ++ pkgs.lib.optionals (contractCompilers && !stdenv.isDarwin) [
       # Blockchain recorder runtimes — not packaged for Darwin.
       # fails on aarch64-darwin: `error: attribute '<pkg>' missing` —
       # nix-blockchain-development's
@@ -140,13 +160,6 @@ mkShell {
       ourPkgs.miden # Miden compiler (codetracer-miden-recorder)
       ourPkgs.cargo-build-sbf # Solana BPF compiler (codetracer-solana-recorder)
       ourPkgs.sui # Sui compiler (codetracer-move-recorder)
-
-      # AppImage build (local release artifacts).
-      inputs'.appimage-channel.legacyPackages.appimagekit
-      appimage-run
-      # lddtree is built for nixpkgs' default Python; see `binariesOnly` in
-      # ../python.nix.
-      (pythonEnv.binariesOnly "pax-utils-bin" [ pax-utils ])
     ]
     ++ pkgs.lib.optionals stdenv.isDarwin [
       # macOS DMG build (local release artefacts).
@@ -192,7 +205,7 @@ mkShell {
 
     ${import ../git-hooks.nix {
       inherit preCommit;
-      inherit (pkgs) lib writeShellScript;
+      inherit (pkgs) lib writeShellScript flock;
       repro = inputs'.reprobuild.packages.reprobuild;
     }}
 
@@ -270,8 +283,30 @@ mkShell {
     if [ -z "''${CODETRACER_TRACE_FORMAT_NIM_SRC:-}" ]; then
       export CODETRACER_TRACE_FORMAT_NIM_SRC="${inputs.codetracer-trace-format-nim}/src"
     fi
-    if [ -z "''${IO_MON_SRC:-}" ]; then
+    # io-mon and the three libraries it builds on go in as ONE set, or not at
+    # all: IO_MON_SRC, plus STACKABLE_HOOKS_SRC, SHM_GSET_SRC and CLI_SPEC_SRC,
+    # the names io-mon's config.nims reads. reprobuild resolves each of the four
+    # on its own, and a name left unset resolves to the engine's own copy. With
+    # IO_MON_SRC alone exported, the engine compiled io-mon from this flake's
+    # pin against its own copies of the other three and refused ("refusing to
+    # compile one package against a library from another revision set").
+    # So: when the caller set none of the four, export all four from this
+    # repository's pins; when it set any, export none and leave its choice
+    # whole. CLI_SPEC_SRC is this checkout's libs/nim-cli-spec submodule, the
+    # clispec config.nims compiles ct against (scripts/build-once.sh says why a
+    # second clispec path breaks the compile), and the nim-cli-spec input,
+    # pinned at the same revision (flake.nix), only without a checkout.
+    # .envrc applies the same rule to the sibling checkouts;
+    # ci/test/dev-shell-io-mon-src-set-test.sh holds both.
+    if [ -z "''${IO_MON_SRC:-}''${STACKABLE_HOOKS_SRC:-}''${SHM_GSET_SRC:-}''${CLI_SPEC_SRC:-}" ]; then
       export IO_MON_SRC="${inputs.io-mon}/src"
+      export STACKABLE_HOOKS_SRC="${inputs.nim-stackable-hooks}/src"
+      export SHM_GSET_SRC="${inputs.nim-shm-gset}/src"
+      if [ -n "$ROOT_PATH" ] && [ -d "$ROOT_PATH/libs/nim-cli-spec/src" ]; then
+        export CLI_SPEC_SRC="$ROOT_PATH/libs/nim-cli-spec/src"
+      else
+        export CLI_SPEC_SRC="${inputs.nim-cli-spec}/src"
+      fi
     fi
     if [ -z "''${NIM_STACKABLE_HOOKS_SRC:-}" ]; then
       export NIM_STACKABLE_HOOKS_SRC="${inputs.nim-stackable-hooks}/src"

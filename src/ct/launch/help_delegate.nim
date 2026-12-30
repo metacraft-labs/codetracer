@@ -3,12 +3,12 @@
 ## codetracer-desktop is the **help delegate** for the ``ct`` launcher.
 ## The launcher, which is stack-only and very small (see
 ## ``codetracer-launcher/src/launcher.nim``), delegates help assembly
-## and completion to whichever installed component declares
+## and shell completion to whichever installed component declares
 ## ``help-delegate`` in its capabilities file -- in our distribution,
 ## that component is codetracer-desktop, the binary built from this
 ## repository.
 ##
-## This module implements the three subcommands exposed by the help
+## This module implements the two help subcommands exposed by the help
 ## delegate, as specified in
 ## ``codetracer-specs/Planned-Features/CodeTracer-Launcher.md`` §2.6:
 ##
@@ -20,15 +20,16 @@
 ##   merge the resulting :type:`RuntimeCommandSurface` values and
 ##   render a unified help screen with Installed / Not installed /
 ##   Commands-available-with-upgrade sections.
-## * ``ct-complete`` -- return context-aware completion candidates for
-##   a partial command line. Top-level completion returns command
-##   names; subcommand completion filters file-system paths by the
-##   subcommand's supported file extensions.
 ##
-## All three subcommands are built on the M6 runtime-surface API
+## Shell completion is not here.  The launcher passes ``ct completion
+## <shell>`` and ``ct __complete <shell> <words...>`` to the help delegate
+## unchanged, and the desktop answers both from its own command-line
+## description through clispec's engine (``cli/ct_completion.nim`` and
+## ``codetracerconf.ctAnswerCompletionRequest``).
+##
+## Both subcommands are built on the M6 runtime-surface API
 ## (``confutils/runtime_surface``) -- we do not reimplement the
-## render/merge/completion algorithms here. Surfaces are constructed
-## from:
+## render/merge algorithms here. Surfaces are constructed from:
 ##
 ## * the compile-time-typed :type:`CodetracerConf` (via
 ##   ``surfaceFromType``) -- ground truth for codetracer-desktop's
@@ -48,6 +49,7 @@
 ## ``CODETRACER_REGISTRY_PATH``) keep the test fixtures isolated from
 ## the user's real install -- this matches the launcher convention.
 
+import ../../common/tool_lookup
 import
   std/[ os, osproc, streams, strutils, tables, algorithm ],
   ../../common/ct_home,
@@ -55,10 +57,16 @@ import
   ../codetracerconf,
   ../ui_selection,
   ../version,
-  confutils,
-  confutils/[ defs, runtime_surface ]
+  ../cli/ct_file_types,
+  confutils/[ defs, runtime_surface, clispec_config ]
 
-export defs, runtime_surface
+# Only the launcher's per-level version choice. A plain `import` would also
+# bring `component_roots`' level list and env-var constants, which this module
+# still spells itself (with no "self" level).
+from ./plugin_components import selectedVersionsAt, loadCtrcPins
+from ../../common/plugin_model import CtrcPin
+
+export defs, runtime_surface, ct_file_types
 
 const
   helpDelegateComponentName* = "codetracer-desktop"
@@ -89,35 +97,9 @@ const
 # surface bridge from M6 does the heavy lifting).
 # ---------------------------------------------------------------------------
 
-const
-  recordFileTypes* = [
-      ".py", ".rb", ".js", ".mjs", ".ts", ".php", ".ex", ".exs", ".erl",
-      ".hrl", ".sh", ".bash", ".zsh", ".nim", ".nims", ".nr", ".wasm",
-      ".sol", ".masm", ".sw", ".move", ".cairo", ".circom", ".leo",
-      ".tolk", ".ak", ".cdc"
-    ]
-    ## The extensions `ct record` (and `ct run`, which records first --
-    ## src/ct/trace/run.nim `runWithRestart`) actually dispatches to a
-    ## recorder for.  This is the *same* list as the `record` / `run`
-    ## lines of `resources/codetracer-desktop-capabilities`, and both are
-    ## checked against the core's own tables
-    ## (`src/ct/utilities/language_detection.nim`'s `LANGS` +
-    ## `src/ct/trace/recorder_dispatch.nim`) by
-    ## `just test-desktop-capabilities`.  Keeping the two in sync matters
-    ## because the capability file drives the launcher's *routing* while
-    ## this list drives the launcher's *help screen and completion*
-    ## (spec §2.6 `ct-describe-commands` / `ct-complete`): a file type
-    ## that routes but never completes is just as wrong as one that
-    ## completes but never routes.
-
-  recordTestFileTypes* = [".py"]
-    ## `ct record-test` is narrower than `ct record`: for a
-    ## materialized-trace language only the Python arm exists
-    ## (src/ct/trace/record.nim, `recordTest`), every other one falls
-    ## through to "currently `ct record-test` not supported for this
-    ## db-based language" and exits 1.  Non-materialized languages are
-    ## handled by the separate commercial rr-backend component, which
-    ## declares its own `record-test` file types.
+# The file types of `record`, `run`, `record-test` and `review` live in
+# `cli/ct_file_types.nim` (imported and re-exported above), which the
+# completers of ct's command-line description share with this module.
 
 func uiSelectionFlag(): RuntimeFlag =
   ## PLAT-1's `--ui`, as a flag of the help surface.
@@ -127,8 +109,8 @@ func uiSelectionFlag(): RuntimeFlag =
   ## from argv BEFORE confutils sees it (ui-selection.md §3.1 requires the
   ## decision to be taken before anything else), so it is not a field of
   ## `CodetracerConf` and the compile-time bridge cannot know about it.
-  ## Without this, a published flag would be invisible to `ct --help` and to
-  ## shell completion — which is the "published and undiscoverable" state
+  ## Without this, a published flag would be invisible to `ct --help` —
+  ## which is the "published and undiscoverable" state
   ## `PlannedOptions` in the TUI's own `app/cli.nim` exists to prevent, one
   ## binary over.
   ##
@@ -217,7 +199,7 @@ func augmentSelfCommand(cmd: var RuntimeCommand) =
       cmd.description =
         "Review a diff with its recorded executions (collect, inspect, open)"
     if cmd.fileTypes.len == 0:
-      cmd.fileTypes = @[".json"]
+      cmd.fileTypes = @reviewFileTypes
   of "import":
     if cmd.description.len == 0:
       cmd.description = "Import a previously exported trace archive"
@@ -249,6 +231,9 @@ func augmentSelfCommand(cmd: var RuntimeCommand) =
   of "doctor":
     if cmd.description.len == 0:
       cmd.description = "Check recorder readiness (per-language probes)"
+  of "plugins":
+    if cmd.description.len == 0:
+      cmd.description = "Show installed plugins, their grants and faults"
   else:
     discard
 
@@ -257,8 +242,11 @@ proc selfSurface*(): RuntimeCommandSurface =
   ## that codetracer-desktop itself handles. We start from M6's
   ## compile-time bridge (``surfaceFromType``), then annotate the
   ## per-command file-types and descriptions that the confutils
-  ## case-object discriminator does not carry.
-  result = surfaceFromType(CodetracerConf, helpDelegateComponentName)
+  ## case-object discriminator does not carry.  CS-M10: the surface comes
+  ## from ct's clispec description (`surfaceFromModel` gives what
+  ## `surfaceFromType` gave for the equivalent confutils type).
+  result = CtCli.surfaceFromModel(helpDelegateComponentName,
+                                  defaultCommandName = "noCommand")
   result.version = version.CodeTracerVersionStr
   result.description = "CodeTracer - the user-friendly time-travelling debugger"
   for i in 0 ..< result.commands.len:
@@ -276,8 +264,8 @@ const describeIgnoredCommands* = [
     # user should never see them in help/completion output.
     "ct-describe-commands",
     "ct-help",
-    "ct-complete",
-    "ct-completions",
+    # `completion <shell>` is NOT hidden: the launcher passes `ct completion`
+    # to the help delegate unchanged, so it is a command `ct --help` lists.
     # Implementation-detail subcommands: useful for the desktop app
     # internals or tests, not user-facing.
     "electron",
@@ -288,7 +276,7 @@ const describeIgnoredCommands* = [
   ## It must never appear in the public describe output. The
   ## ``ct-*`` subcommands are reserved for the launcher-delegate
   ## protocol and are deliberately hidden from the user-facing
-  ## help / completion lists.
+  ## help lists.
 
 func formatDescribeBlock*(cmd: RuntimeCommand): string =
   ## Render one command block in the line-oriented format from spec
@@ -369,14 +357,24 @@ type
     levelIdx*: int        ## 0 = user, 1 = $COMPONENTS_PATH, 2 = system, 3 = distro
     levelLabel*: string   ## human label for the provenance column
     isHelpDelegate*: bool ## true if the capabilities file declares help-delegate
+    relisted*: bool
+      ## true for a later directory's version of a name an earlier directory
+      ## already lists (see :proc:`scanInstalledComponents`).
+    shadowedCommands*: seq[string]
+      ## commands this entry's capabilities file declares that the launcher
+      ## runs from another entry (an earlier one, or one with a stronger
+      ## match), so they are not in ``declaredCommands`` and are dropped from
+      ## ``surface`` (see :proc:`scanInstalledComponents`).
     description*: string  ## description from the capabilities file (when present)
     declaredCommands*: seq[string]
       ## command names declared in the capabilities file, in the order
-      ## they appear. Populated by :proc:`parseCapabilitiesFile` from
+      ## they appear, less ``shadowedCommands``: after
+      ## :proc:`scanInstalledComponents`, exactly the commands the launcher
+      ## runs from this entry. Populated by :proc:`parseCapabilitiesFile` from
       ## lines of the form ``<command> [.ext1 .ext2 ...]`` (i.e. lines
       ## whose first token is not a reserved capability-file keyword).
-      ## Used by M8's fast-path top-level completion to enumerate
-      ## known commands *without* spawning component binaries.
+      ## Read by :proc:`restrictSurfacesToRouting`, which keeps in each
+      ## entry's surface only the commands the launcher runs from it.
     surface*: RuntimeCommandSurface
       ## populated by :proc:`collectComponentSurfaces` after running
       ## ``<binPath> ct-describe-commands`` -- left empty by the
@@ -386,14 +384,6 @@ type
     path: string
     label: string
 
-func splitComponentDirName(dirName: string):
-    tuple[name, version: string] =
-  ## ``<component>@<version>`` directory layout, per launcher spec.
-  let atIdx = dirName.rfind('@')
-  if atIdx < 0:
-    return (dirName, "")
-  (dirName[0 ..< atIdx], dirName[atIdx + 1 .. ^1])
-
 const reservedCapabilityKeywords* = [
     "name", "version", "bin", "description", "help-delegate",
     "licensed", "project", "known-extensions"
@@ -402,7 +392,7 @@ const reservedCapabilityKeywords* = [
   ## declarations. Every other first-token is treated as a command
   ## name (spec §2.3: ``<command> [.ext ...]`` lines).
   ## Forward-compatible: future capability keywords should be added
-  ## here so they do not pollute the command-completion fast path.
+  ## here so they are not taken for commands.
 
 proc parseCapabilitiesFile(content: string,
                             comp: var InstalledComponent) =
@@ -412,9 +402,8 @@ proc parseCapabilitiesFile(content: string,
   ## tolerance: blank lines, ``#`` comments, ``key value`` shape.
   ##
   ## Beyond the structured fields, we also collect command-name
-  ## declarations into ``declaredCommands``. This powers M8's fast-path
-  ## top-level completion (spec §2.7) which must enumerate known
-  ## commands without spawning any component binary.
+  ## declarations into ``declaredCommands``, which say where the launcher
+  ## routes each command (see :proc:`scanInstalledComponents`).
   for rawLine in content.splitLines:
     let line = rawLine.strip()
     if line.len == 0 or line.startsWith("#"): continue
@@ -460,7 +449,9 @@ proc collectComponentLevels(): seq[ComponentLevel] =
   ## always honoured.
   let rootOverride = getEnv(componentsRootEnvVar, "")
   if rootOverride.len > 0:
-    result.add ComponentLevel(path: rootOverride, label: "user")
+    let root = configuredFolder(componentsRootEnvVar, rootOverride)
+    if root.len > 0:
+      result.add ComponentLevel(path: root, label: "user")
   else:
     # `$CODETRACER_HOME/launcher`, else `$HOME/.codetracer` exactly as this
     # site always spelt it (unlike `ctLauncherUserRootDefault`, it never
@@ -475,7 +466,7 @@ proc collectComponentLevels(): seq[ComponentLevel] =
   let extraPaths = getEnv(componentsPathEnvVar, "")
   if extraPaths.len > 0:
     for seg in extraPaths.split(':'):
-      if seg.len > 0:
+      if configuredFolder(componentsPathEnvVar, seg).len > 0:
         result.add ComponentLevel(path: seg, label: "system")
   if rootOverride.len == 0:
     when defined(macosx):
@@ -493,37 +484,154 @@ proc collectComponentLevels(): seq[ComponentLevel] =
         path: "/usr/lib/codetracer/components/v1",
         label: "distro")
 
+proc noFileRank(capabilities, cmd: string): int =
+  ## How strongly the capabilities text ``capabilities`` claims ``cmd`` when
+  ## ``ct <cmd>`` is run with no file argument, as codetracer-launcher's
+  ## ``caps.matches`` decides it with no extension and the ``noext``
+  ## fallback on: 3 for a ``<cmd> ... noext`` line (an extension-rank match),
+  ## 1 for a bare ``<cmd>`` line (unqualified), 0 when every ``<cmd>`` line
+  ## lists extensions only (no match: the command runs from here only with a
+  ## file argument), and -1 when no line declares ``cmd``. The best line
+  ## counts.
+  result = -1
+  for rawLine in capabilities.splitLines:
+    let toks = rawLine.splitWhitespace()
+    if toks.len == 0 or toks[0].startsWith("#") or toks[0] != cmd: continue
+    let rank =
+      if "noext" in toks[1 .. ^1]: 3
+      elif toks.len == 1: 1
+      else: 0
+    result = max(result, rank)
+
 proc scanInstalledComponents*(): seq[InstalledComponent] =
-  ## Enumerate every ``<component>@<version>/capabilities`` file under
-  ## the configured component roots. Higher-priority directories come
-  ## first; for any single component, the first directory wins.
+  ## Enumerate the installed components under the configured component
+  ## roots, as the launcher resolves them. Higher-priority directories come
+  ## first, and so does the directory whose version of a component the
+  ## launcher prefers.
+  ##
+  ## A NAME CAN BE LISTED MORE THAN ONCE, because the launcher routes by
+  ## command and not by name. As ``plugin_components`` describes it, it takes
+  ## the first directory whose selected version of some component declares
+  ## the command. With ``foo@2`` declaring only ``cmd-v2`` in the user
+  ## directory and ``foo@1`` declaring ``cmd-v1`` in a system one,
+  ## ``ct cmd-v1`` then runs ``foo@1``. So a later directory's version of an
+  ## already listed name is listed too (``relisted``), when a command it
+  ## declares reaches it (below). A later version of a listed name that no
+  ## command reaches is left out.
+  ##
+  ## EVERY ENTRY'S ``declaredCommands`` ARE ONLY THE COMMANDS THAT REACH IT,
+  ## the ones the launcher runs from that entry when ``ct <command>`` is typed
+  ## with no file argument. Its ``scanLevelForCommand`` (codetracer-launcher
+  ## ``src/launcher.nim``) ranks the matching capabilities lines -- a line
+  ## carrying ``noext`` above a bare ``<command>`` line, and a line that only
+  ## lists extensions not at all (``noFileRank``) -- and at equal rank keeps
+  ## the first entry in this list's order: levels in priority order, and
+  ## within a level the directory-listing order ``selectedVersionsAt``
+  ## returns. An entry whose capabilities name no ``bin`` runs nothing. A
+  ## command only extension lines declare, which runs only with a file
+  ## argument, stays with the first such entry, so it is still described. Every
+  ## other declared command of an entry is moved to ``shadowedCommands``:
+  ## another entry runs it, from a higher root or listed earlier in the same
+  ## root, whatever the component's name. Before this, only a relisted entry
+  ## was filtered: with ``foo@1`` declaring ``shared`` in the user root and
+  ## ``bar@1`` in a system root, ``ct --help`` described ``shared`` with
+  ## ``bar``'s text although the launcher runs ``foo`` (reprobuild-pm
+  ## issues/2026-11-21-ct-help-describes-a-command-with-a-component-the-
+  ## launcher-does-not-run-for-it.md). An entry that is the first of its name
+  ## is listed even when nothing reaches it: it is installed, and the
+  ## Installed section says so. Consumers take the entry whose
+  ## ``declaredCommands`` hold a command; there is at most one.
+  ##
+  ## Not modelled: a component whose ``project`` markers for the command
+  ## match nothing around the working directory, which the launcher passes
+  ## over, and one whose markers match, which it ranks above a bare line.
+  ##
+  ## The help delegate itself is never relisted: its commands come from the
+  ## running binary, whichever versions are installed.
+  ##
+  ## Within one directory the version is the launcher's choice
+  ## (``plugin_components.selectedVersionsAt``: a ``.ctrc`` pin, then
+  ## ``active/<name>``, then the highest), made before its ``capabilities``
+  ## file is read. It used to be whichever ``<name>@<version>`` the
+  ## directory listing returned first, which is not an order.
   let levels = collectComponentLevels()
+  var pins: seq[CtrcPin] = @[]
+  try:
+    discard loadCtrcPins(getCurrentDir(), pins)
+  except CatchableError:
+    # No working directory: no `.ctrc` walk, as the launcher's own
+    # `getcwd` failure gives none. `CODETRACER_CTRC_PATH` was the
+    # other way to reach one, and `loadCtrcPins` read it first.
+    pins = @[]
   var seen = initTable[string, bool]()
+  # Every entry the launcher could run something from, in its order, with
+  # each declared command's no-file rank (see `noFileRank`).
+  var cands: seq[tuple[comp: InstalledComponent; later: bool;
+                       ranks: Table[string, int]]]
   for idx, lvl in levels:
     if not dirExists(lvl.path): continue
-    for kind, child in walkDir(lvl.path):
-      if kind != pcDir: continue
-      let capPath = child / "capabilities"
+    let firstAtLevel = cands.len
+    for entry in selectedVersionsAt(lvl.path, pins):
+      # An empty version: this level offers nothing for the name
+      # (a pin or `active` link naming an absent version).
+      if entry.selection.version.len == 0: continue
+      let capPath = lvl.path / (entry.name & "@" & entry.selection.version) /
+                    "capabilities"
       if not fileExists(capPath): continue
       var comp = InstalledComponent(
         capPath: capPath,
         levelIdx: idx,
         levelLabel: lvl.label)
-      let (defaultName, defaultVersion) =
-        splitComponentDirName(child.lastPathPart)
-      comp.name = defaultName
-      comp.version = defaultVersion
+      comp.name = entry.name
+      comp.version = entry.selection.version
+      var content = ""
       try:
-        parseCapabilitiesFile(readFile(capPath), comp)
+        content = readFile(capPath)
+        parseCapabilitiesFile(content, comp)
       except CatchableError:
         # Best-effort: corrupt files are skipped rather than crashing
         # the whole help screen. This matches the launcher's "fail
         # safe and keep going" stance.
         continue
       if comp.name.len == 0: continue
-      if seen.getOrDefault(comp.name, false): continue
-      seen[comp.name] = true
-      result.add comp
+      let later = seen.getOrDefault(comp.name, false)
+      # The name is listed from an earlier directory. The help delegate is
+      # not listed again (see above); any other version is, below, for the
+      # commands that reach it.
+      if later and comp.name == helpDelegateComponentName: continue
+      var ranks = initTable[string, int]()
+      for c in comp.declaredCommands:
+        # The launcher skips a component whose capabilities name no `bin`.
+        ranks[c] = if comp.binPath.len == 0: -1 else: noFileRank(content, c)
+      cands.add (comp: comp, later: later, ranks: ranks)
+    # A name occurs once per directory (one selected version), so marking it
+    # seen only after the directory changes nothing for names; it keeps
+    # "relisted" meaning "from a later directory".
+    for i in firstAtLevel ..< cands.len:
+      seen[cands[i].comp.name] = true
+  # The entry each command runs from: the highest rank, and at equal rank the
+  # first in the launcher's order -- the higher level, then the directory
+  # listing. An entry that cannot run it (rank -1) never wins.
+  var winner = initTable[string, int]()
+  for i, cand in cands:
+    for c, rank in cand.ranks:
+      if rank < 0: continue
+      let w = winner.getOrDefault(c, -1)
+      if w < 0 or rank > cands[w].ranks[c]:
+        winner[c] = i
+  for i, cand in cands:
+    var comp = cand.comp
+    var reached: seq[string] = @[]
+    for c in comp.declaredCommands:
+      if winner.getOrDefault(c, -1) == i: reached.add c
+      else: comp.shadowedCommands.add c
+    comp.declaredCommands = reached
+    if cand.later:
+      # A later version of a listed name is listed only for the commands
+      # that reach it.
+      if reached.len == 0: continue
+      comp.relisted = true
+    result.add comp
 
 # ---------------------------------------------------------------------------
 # Component binary execution: run `<binary> ct-describe-commands`.
@@ -540,8 +648,8 @@ proc runDescribeCommands*(component: InstalledComponent): RuntimeCommandSurface 
   if component.binPath.len == 0: return
   var args: seq[string] = @["ct-describe-commands"]
   try:
-    let p = startProcess(component.binPath, args = args,
-                         options = {poStdErrToStdOut, poUsePath})
+    let p = startProcess(resolvedTool(component.binPath), args = args,
+                         options = {poStdErrToStdOut})
     let outp = p.outputStream.readAll()
     let code = waitForExit(p)
     close p
@@ -685,7 +793,8 @@ type
 
 proc gatherInstalledSurfaces(asm0: var HelpAssembly) =
   ## Run ``ct-describe-commands`` on each installed component and
-  ## attach the resulting surface to the component entry.
+  ## attach the resulting surface to the component entry. The surfaces are
+  ## whole here; :proc:`restrictSurfacesToRouting` cuts them down.
   for i in 0 ..< asm0.installed.len:
     var comp = asm0.installed[i]
     if comp.name == helpDelegateComponentName:
@@ -693,6 +802,40 @@ proc gatherInstalledSurfaces(asm0: var HelpAssembly) =
       comp.surface = selfSurface()
     else:
       comp.surface = runDescribeCommands(comp)
+    asm0.installed[i] = comp
+
+proc restrictSurfacesToRouting(asm0: var HelpAssembly) =
+  ## Keep in each entry's surface only the commands the launcher runs from
+  ## that entry, so that every help surface -- the Commands section,
+  ## ``ct-describe-commands`` and the ``fileTypes`` / flags in
+  ## ``asm0.merged`` -- describes a command with the component the launcher
+  ## would run for it.
+  ## ``runtime_surface.merge`` lets the LAST surface win, so leaving a
+  ## command in two surfaces would describe it with the later, unrouted one
+  ## (reprobuild-pm issues/2026-11-21-ct-help-describes-a-command-with-a-
+  ## component-the-launcher-does-not-run-for-it.md).
+  ##
+  ## An entry keeps a command when its (reached) ``declaredCommands`` hold
+  ## it. A command no scanned capabilities file declares is one the launcher
+  ## routes nowhere; every surface that describes it keeps it, and the merge
+  ## lets the last one win, as it always did (the synthesised help delegate
+  ## below is last, so on an uninstalled checkout our own description wins).
+  ## A relisted entry keeps only its reached declared commands. Runs after
+  ## :proc:`ensureSelfPresent`, so a synthesised help delegate is held to the
+  ## same rule.
+  var declaredAnywhere = initTable[string, bool]()
+  for comp in asm0.installed:
+    for c in comp.declaredCommands: declaredAnywhere[c] = true
+  for i in 0 ..< asm0.installed.len:
+    var comp = asm0.installed[i]
+    var kept: seq[RuntimeCommand] = @[]
+    for c in comp.surface.commands:
+      let keep =
+        if c.name in comp.declaredCommands: true
+        elif comp.relisted: false
+        else: not declaredAnywhere.getOrDefault(c.name, false)
+      if keep: kept.add c
+    comp.surface.commands = kept
     asm0.installed[i] = comp
 
 proc mergeInstalledIntoUnified(asm0: var HelpAssembly) =
@@ -711,9 +854,17 @@ proc detectUpgradeCommands(asm0: var HelpAssembly) =
   ## given component but not present in the installed component's
   ## describe output. These are surfaced under
   ## "Commands (available with upgrade)" in the help screen.
+  ##
+  ## A component can be listed more than once (see
+  ## ``scanInstalledComponents``). Its installed version is the first entry's,
+  ## the one the launcher prefers, and a command any of its entries describes
+  ## already runs and needs no upgrade. Nor does one an entry declares that
+  ## another component shadows (``shadowedCommands``): it is installed, and
+  ## ``ct <command>`` runs.
   var installedByName = initTable[string, InstalledComponent]()
   for comp in asm0.installed:
-    installedByName[comp.name] = comp
+    if comp.name notin installedByName:
+      installedByName[comp.name] = comp
   for entry in asm0.registry:
     let installed = installedByName.getOrDefault(entry.name)
     if installed.name.len == 0: continue
@@ -721,10 +872,16 @@ proc detectUpgradeCommands(asm0: var HelpAssembly) =
     if installed.version == entry.latest: continue
     for cmdName in entry.commands:
       var found = false
-      for c in installed.surface.commands:
-        if c.name == cmdName:
+      for comp in asm0.installed:
+        if comp.name != entry.name: continue
+        if cmdName in comp.shadowedCommands:
           found = true
           break
+        for c in comp.surface.commands:
+          if c.name == cmdName:
+            found = true
+            break
+        if found: break
       if not found:
         var rc = newRuntimeCommand(cmdName)
         for c2 in asm0.merged.commands:
@@ -752,7 +909,7 @@ proc collectLatestCache(asm0: var HelpAssembly) =
 proc ensureSelfPresent(asm0: var HelpAssembly) =
   ## If no installed-components scan found a codetracer-desktop
   ## entry, synthesise one from the running binary. Without this
-  ## fallback, ``ct ct-help`` and ``ct ct-complete`` would emit empty
+  ## fallback, ``ct ct-help`` would emit empty
   ## output on a fresh checkout where the launcher has never been
   ## ``ct install``-ed -- which is exactly the configuration tests
   ## use, and also the most useful behaviour for a developer hacking
@@ -780,6 +937,7 @@ proc assembleHelp*(): HelpAssembly =
   result.installed = scanInstalledComponents()
   gatherInstalledSurfaces(result)
   ensureSelfPresent(result)
+  restrictSurfacesToRouting(result)
   result.registry = readRegistry()
   collectLatestCache(result)
   mergeInstalledIntoUnified(result)
@@ -824,7 +982,16 @@ proc renderInstalledSection(asm0: HelpAssembly): string =
     line.add padRight(comp.version, versionWidth + 2)
     line.add "(" & comp.levelLabel & ")"
     let latest = asm0.latestByComponent.getOrDefault(comp.name, "")
-    if latest.len > 0 and latest != comp.version:
+    # A relisted row is an older version kept for its own commands; the
+    # component's first row says whether a newer one is available. Not when
+    # the latest is itself a row below: `foo 1 (user) [3 available]` above
+    # `foo 3 (system)` offered what is already installed.
+    var latestListed = false
+    for other in asm0.installed:
+      if other.name == comp.name and other.version == latest:
+        latestListed = true
+    if latest.len > 0 and latest != comp.version and not comp.relisted and
+       not latestListed:
       line.add "  [" & latest & " available]"
     result.add line & "\n"
   result.add "\n"
@@ -895,274 +1062,4 @@ proc runCtHelp*() =
   ## Assembles the full help screen and writes it to stdout.
   let asm0 = assembleHelp()
   stdout.write renderHelpScreen(asm0)
-  stdout.flushFile()
-
-# ---- Completion logic -----------------------------------------------------
-
-func surfaceCommand(surface: RuntimeCommandSurface,
-                     name: string): RuntimeCommand =
-  let idx = findCommandIdx(surface, name)
-  if idx >= 0: surface.commands[idx] else: newRuntimeCommand("")
-
-proc completionsForSubcommand(asm0: HelpAssembly,
-                              cmdName, prefix: string): seq[string] =
-  ## File-system + flag completion within a known subcommand.
-  let cmd = surfaceCommand(asm0.merged, cmdName)
-  if prefix.startsWith("-"):
-    # Flag completion: enumerate flag tokens of the subcommand.
-    var flagTokens: seq[string]
-    for f in cmd.flags:
-      if f.name.len > 0:
-        flagTokens.add "--" & f.name
-      if f.short != '\0':
-        flagTokens.add "-" & $f.short
-    for tok in flagTokens:
-      if tok.startsWith(prefix):
-        result.add tok
-    return
-  # File-system completion filtered by the subcommand's file-types.
-  let dirPart = prefix.parentDir
-  let basePart = prefix.extractFilename
-  let searchDir = if dirPart.len == 0: getCurrentDir() else: dirPart
-  if not dirExists(searchDir): return
-  for kind, child in walkDir(searchDir, relative = (dirPart.len == 0)):
-    let leaf = (if dirPart.len == 0: child else: child.extractFilename)
-    if not leaf.startsWith(basePart): continue
-    let full = (if dirPart.len == 0: leaf else: dirPart / leaf)
-    if kind == pcDir:
-      result.add full & "/"
-      continue
-    if cmd.fileTypes.len == 0:
-      result.add full
-      continue
-    let ext = splitFile(leaf).ext
-    if ext in cmd.fileTypes:
-      result.add full
-
-proc fastTopLevelCommandNames*(): seq[string] =
-  ## M8 fast path: enumerate every top-level command name known to the
-  ## launcher *without* spawning any component binary. This must read
-  ## only capability files (spec §2.7: "the help delegate reads
-  ## capability files, no subprocess needed"). Sources:
-  ##
-  ## * codetracer-desktop's own commands -- discovered from the
-  ##   compile-time :type:`CodetracerConf` surface (no I/O at all).
-  ## * Every installed third-party component -- discovered from the
-  ##   ``declaredCommands`` field populated by the capability-file
-  ##   parser.
-  var seen = initTable[string, bool]()
-  # Self commands (codetracer-desktop is the help delegate).
-  let self = selfSurface()
-  for cmd in self.commands:
-    if cmd.name.len == 0: continue
-    if cmd.name in describeIgnoredCommands: continue
-    if not seen.getOrDefault(cmd.name, false):
-      seen[cmd.name] = true
-      result.add cmd.name
-  # Other installed components -- read their capabilities files only.
-  for comp in scanInstalledComponents():
-    if comp.name == helpDelegateComponentName: continue
-    for c in comp.declaredCommands:
-      if c.len == 0: continue
-      if c in describeIgnoredCommands: continue
-      if not seen.getOrDefault(c, false):
-        seen[c] = true
-        result.add c
-  result.sort()
-
-proc findComponentForCommand*(cmdName: string): InstalledComponent =
-  ## Return the highest-priority installed component whose capability
-  ## file declares ``cmdName``. Returns an empty component (``name ==
-  ## ""``) if no installed component handles it. ``scanInstalledComponents``
-  ## already returns the per-component first-wins list in priority
-  ## order, so we just take the first hit.
-  for comp in scanInstalledComponents():
-    if comp.name == helpDelegateComponentName: continue
-    if cmdName in comp.declaredCommands:
-      return comp
-  return InstalledComponent()
-
-proc delegateCompletionToComponent*(comp: InstalledComponent,
-                                    args: seq[string]): tuple[ok: bool, output: string] =
-  ## Run ``<comp.binPath> ct-complete <args...>`` and return its
-  ## stdout. ``ok`` is false on any failure (missing binary, non-zero
-  ## exit, exception). Stderr is folded into the captured stream the
-  ## same way M7's :proc:`runDescribeCommands` does -- the launcher
-  ## treats a failing delegate as "no candidates" rather than aborting.
-  if comp.binPath.len == 0: return (false, "")
-  if not fileExists(comp.binPath): return (false, "")
-  var procArgs: seq[string] = @["ct-complete"]
-  for a in args:
-    procArgs.add a
-  try:
-    let p = startProcess(comp.binPath, args = procArgs,
-                         options = {poStdErrToStdOut, poUsePath})
-    let outp = p.outputStream.readAll()
-    let code = waitForExit(p)
-    close p
-    if code != 0:
-      return (false, "")
-    return (true, outp)
-  except CatchableError:
-    return (false, "")
-
-proc selfHandlesCommand(cmdName: string): bool =
-  ## True if codetracer-desktop's own surface declares the command.
-  ## Used to short-circuit delegation when the launcher would route
-  ## the command back to us anyway.
-  let self = selfSurface()
-  for cmd in self.commands:
-    if cmd.name == cmdName: return true
-  false
-
-proc runCtComplete*(args: seq[string]) =
-  ## Entry point for ``codetracer ct-complete``. M8 implements the
-  ## two-level dispatch described in spec §2.7:
-  ##
-  ## **Fast path (top-level)**: when ``args`` is empty or is still
-  ## typing the first token, return every top-level command name
-  ## declared by an installed component's capability file (or by
-  ## codetracer-desktop's own compile-time surface). This path
-  ## explicitly avoids spawning any component binary -- exec
-  ## overhead is unacceptable for interactive tab completion.
-  ##
-  ## **Delegation path (subcommand)**: when ``args`` starts with a
-  ## known command:
-  ##
-  ## * If the command is handled by codetracer-desktop itself, run
-  ##   the M7 file-system + flag completion logic locally.
-  ## * Otherwise, find the component that declares the command in
-  ##   its capabilities file and exec ``<binary> ct-complete <args>``
-  ##   -- the component is responsible for context-aware completions
-  ##   (trace IDs, license-gated flags, etc.).
-  if args.len <= 1:
-    # ---- Fast path: top-level command-name completion ----
-    let prefix = if args.len == 1: args[0] else: ""
-    for name in fastTopLevelCommandNames():
-      if name.startsWith(prefix):
-        stdout.writeLine name
-    stdout.flushFile()
-    return
-  # ---- Delegation path: a subcommand was named ----
-  let cmdName = args[0]
-  let prefix = args[^1]
-  if selfHandlesCommand(cmdName):
-    # codetracer-desktop owns this command -- use M7's local
-    # completion (file-system filtered by file-types, flag tokens).
-    let asm0 = assembleHelp()
-    if findCommandIdx(asm0.merged, cmdName) < 0:
-      # Defensive: synthesize a minimal surface lookup.
-      for cmd in asm0.merged.commands:
-        if cmd.name.startsWith(cmdName):
-          stdout.writeLine cmd.name
-      stdout.flushFile()
-      return
-    for cand in completionsForSubcommand(asm0, cmdName, prefix):
-      stdout.writeLine cand
-    stdout.flushFile()
-    return
-  # Locate the component declaring this command and delegate.
-  let comp = findComponentForCommand(cmdName)
-  if comp.name.len == 0:
-    # Unknown command -- fall back to filtered top-level names so
-    # the user gets *something* useful from a typo.
-    for name in fastTopLevelCommandNames():
-      if name.startsWith(cmdName):
-        stdout.writeLine name
-    stdout.flushFile()
-    return
-  let (ok, outp) = delegateCompletionToComponent(comp, args)
-  if ok:
-    stdout.write outp
-  stdout.flushFile()
-
-# ---- Shell completion script generator (M8) -------------------------------
-#
-# Per spec §2.7, ``ct completion <shell>`` is delegated to the help
-# delegate, which prints a per-shell completion script the user can
-# source. The generated script calls back into ``codetracer
-# ct-complete`` (bypassing the ``ct`` launcher to avoid an extra
-# exec hop -- spec §2.7 closing paragraph). For each supported shell
-# we ship a hardcoded snippet; the launcher repo's size budget does
-# not apply here (codetracer-desktop has no size cap).
-
-const
-  bashCompletionScript* = """# bash completion script for the ct launcher
-# Generated by `codetracer ct-completions bash`.
-# Source this file (e.g. add to /etc/bash_completion.d/ct) or
-# evaluate inline: `eval "$(codetracer ct-completions bash)"`.
-#
-# At runtime, _ct_completions calls `codetracer ct-complete ...`
-# directly -- bypassing the `ct` launcher exec hop (spec §2.7).
-_ct_completions() {
-  local IFS=$'\n'
-  local cur_words=("${COMP_WORDS[@]:1}")
-  COMPREPLY=($(codetracer ct-complete "${cur_words[@]}"))
-}
-complete -F _ct_completions ct
-"""
-
-  zshCompletionScript* = """#compdef ct
-# zsh completion script for the ct launcher
-# Generated by `codetracer ct-completions zsh`.
-# Save under a directory in $fpath (e.g. /usr/share/zsh/site-functions/_ct)
-# or source inline: `source <(codetracer ct-completions zsh)`.
-#
-# At runtime, _ct calls `codetracer ct-complete ...` directly --
-# bypassing the `ct` launcher exec hop (spec §2.7).
-_ct() {
-  local -a candidates
-  local cur_word="${words[CURRENT]}"
-  local -a partial
-  partial=("${(@)words[2,CURRENT]}")
-  candidates=("${(@f)$(codetracer ct-complete "${partial[@]}")}")
-  compadd -a candidates
-}
-compdef _ct ct
-"""
-
-  fishCompletionScript* = """# fish completion script for the ct launcher
-# Generated by `codetracer ct-completions fish`.
-# Save under ~/.config/fish/completions/ct.fish or source it.
-#
-# At runtime, the completion calls `codetracer ct-complete ...`
-# directly -- bypassing the `ct` launcher exec hop (spec §2.7).
-function __ct_complete
-  set -l tokens (commandline -opc)
-  set -l current (commandline -ct)
-  set -l partial $tokens[2..-1] $current
-  codetracer ct-complete $partial
-end
-complete -c ct -f -a '(__ct_complete)'
-"""
-
-proc completionScriptFor*(shell: string): string =
-  ## Return the canned completion script for ``shell`` (case
-  ## insensitive). Returns the empty string for unknown shells; the
-  ## caller is responsible for emitting a diagnostic.
-  case shell.toLowerAscii()
-  of "bash":
-    bashCompletionScript
-  of "zsh":
-    zshCompletionScript
-  of "fish":
-    fishCompletionScript
-  else:
-    ""
-
-proc runCtCompletions*(shell: string) =
-  ## Entry point for ``codetracer ct-completions <shell>``.
-  ## Emits the requested shell-completion script on stdout.
-  ## Unknown shells produce a one-line error on stderr and an
-  ## exit-style non-zero status (we use ``quit 1`` so the caller
-  ## sees a real failure rather than a silently empty stdout).
-  if shell.len == 0:
-    stderr.writeLine "ct-completions: missing shell argument (expected bash, zsh, or fish)"
-    quit 1
-  let body = completionScriptFor(shell)
-  if body.len == 0:
-    stderr.writeLine "ct-completions: unsupported shell '" & shell &
-                     "' (supported: bash, zsh, fish)"
-    quit 1
-  stdout.write body
   stdout.flushFile()

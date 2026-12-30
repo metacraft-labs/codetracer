@@ -26,6 +26,7 @@
 ## production layout functions over the production ViewModels.
 
 import std/[json, os, strutils, tables, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 import ../app/views/top_bar
@@ -173,7 +174,6 @@ suite "PLAT-49: the desktop is the reference":
       ck a["omnibarPlaceholder"].getStr == OmnibarPlaceholder
       ck TopBarPlaceholder == OmnibarPlaceholder
 
-suite "PLAT-49 desktop reference: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

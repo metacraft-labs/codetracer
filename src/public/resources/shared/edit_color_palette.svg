@@ -1,0 +1,10 @@
+<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+<!-- CodeTracer Design System, extended-icon-set: type=edit-color-palette, theme=dark (Figma 4393:26835) -->
+<g transform="translate(1 1.5)">
+<g>
+<path d="M8.5 8.50009C8.5 10.7092 6.70914 12.5001 4.5 12.5001C2.29086 12.5001 0.5 10.7092 0.5 8.50009C0.5 6.29095 2.29086 4.50009 4.5 4.50009C6.70914 4.50009 8.5 6.29095 8.5 8.50009Z" stroke-linecap="round" stroke-linejoin="round" stroke="#DDDDDD"/>
+<path d="M13.5 8.50009C13.5 10.7092 11.7091 12.5001 9.49995 12.5001C7.29081 12.5001 5.49995 10.7092 5.49995 8.50009C5.49995 6.29095 7.29081 4.50009 9.49995 4.50009C11.7091 4.50009 13.5 6.29095 13.5 8.50009Z" stroke-linecap="round" stroke-linejoin="round" stroke="#DDDDDD"/>
+<path d="M11 4.5C11 6.70914 9.20917 8.5 7.00003 8.5C4.79089 8.5 3.00003 6.70914 3.00003 4.5C3.00003 2.29086 4.79089 0.5 7.00003 0.5C9.20917 0.5 11 2.29086 11 4.5Z" stroke-linecap="round" stroke-linejoin="round" stroke="#DDDDDD"/>
+</g>
+</g>
+</svg>

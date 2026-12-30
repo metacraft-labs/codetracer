@@ -93,7 +93,7 @@ suite "the certificate store, on a real filesystem":
 
   test "no directory in the working tree is read for certificates":
     ## CTC-3e retired `.ct/certificates`; reprobuild now publishes to the
-    ## local store (reprobuild-pm TC-8c), so its old
+    ## local store, so its old
     ## `.repro/workspace/certificates` — records, registered-keys.toml and
     ## the private signing key reprobuild kept beside them — is not read
     ## either. A record there that covers everything is not a candidate, and

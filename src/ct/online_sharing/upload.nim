@@ -18,6 +18,7 @@
 ## a deployed service already reads, so a client built after this milestone
 ## talks to a service deployed before it.
 
+import ../utilities/ct_output
 import std/[
   algorithm, terminal, options, strutils, strformat,
   os, json, oids, sugar
@@ -30,7 +31,7 @@ import ../codetracerconf
 import ../trace/shell
 import remote_config, api_client, artifact_store, artifact_sharing,
   tenant_resolver
-import mcr_enrichment
+import mcr_enrichment, upload_enrichment
 
 const
   ReviewDatasetJsonName = "review.json"
@@ -59,10 +60,10 @@ proc announceOffer(kind: ArtifactKind, access: ArtifactAccess) =
   ## one flow, rather than a disclosure paragraph here and a success block
   ## somewhere else.  Every sentence still comes from the protection registry
   ## and the access record; nothing is written here.
-  echo ""
-  echo renderSharingView(
+  outputLine ""
+  outputLine renderSharingView(
     sharingView(prospectiveArtifact(kind, access), assOffered))
-  echo ""
+  outputLine ""
 
 proc readUploadPassword(encrypt: bool, passwordStdin: bool,
     passwordFile: Option[string]): tuple[secret: string, error: string] =
@@ -238,7 +239,7 @@ proc uploadFile(
     let stored = client.storeArtifact(
       tenantId, artifact, @[part], bearerToken, secret = secret)
     if stored.error.len > 0:
-      echo "error: refusing to upload: " & stored.error
+      outputLine "error: refusing to upload: " & stored.error
       result.exitCode = 1
       return
 
@@ -263,7 +264,7 @@ proc uploadFile(
     # "two flows that resemble each other" this milestone removes.
 
   except CatchableError as e:
-    echo "error: uploadFile exception: ", e.msg
+    outputLine "error: uploadFile exception: ", e.msg
     result.exitCode = 1
 
 
@@ -286,7 +287,7 @@ proc uploadSplitTraceFallback(trace: Trace, slicesDir: string,
   ## Zips the slices directory (store-only, no compression since CTFS files
   ## are already internally compressed) and uploads as a single file.
   let sliceCount = countSlices(slicesDir)
-  echo "Uploading " & $sliceCount & " pre-split slices (zip fallback) from: " & slicesDir
+  outputLine "Uploading " & $sliceCount & " pre-split slices (zip fallback) from: " & slicesDir
 
   let id = $genOid()
   let traceTempUploadZipFolder = codetracerTmpPath / fmt"trace-upload-zips-{id}"
@@ -304,7 +305,7 @@ proc uploadSplitTraceFallback(trace: Trace, slicesDir: string,
     uploadInfo = uploadFile(
       trace, outputZip, org, token, baseUrl, protection, secret, visibility)
   except CatchableError as e:
-    echo "uploadSplitTrace fallback error: ", e.msg
+    outputLine "uploadSplitTrace fallback error: ", e.msg
     uploadInfo.exitCode = 1
   finally:
     removeFile(outputZip)
@@ -361,7 +362,7 @@ proc uploadSplitTrace*(trace: Trace, slicesDir: string,
       slicesDir, sliceExtensions = [".ct"],
       sidecarExtensions = [".smnf", ".amnf"])
     let sliceTotal = sliceCount(parts)
-    echo "Uploading " & $sliceTotal & " pre-split slices from: " & slicesDir
+    outputLine "Uploading " & $sliceTotal & " pre-split slices from: " & slicesDir
 
     let artifact = recordingArtifact(
       recordingId = $trace.recordingId,
@@ -390,18 +391,18 @@ proc uploadSplitTrace*(trace: Trace, slicesDir: string,
         omniscientDbMode = wireMode,
         totalEvents = 0,
         secret = secret,
-        onProgress = proc (message: string) = echo message)
+        onProgress = proc (message: string) = outputLine message)
     except ApiError as e:
       # Fallback: the server does not support the upload-session API (older
       # version). Fall back to the zip-based single-file upload.
-      echo "WARNING: upload-session API not available (" & e.msg & ")"
-      echo "Falling back to zip-based single-file upload."
+      outputLine "WARNING: upload-session API not available (" & e.msg & ")"
+      outputLine "Falling back to zip-based single-file upload."
       # M31 — the legacy single-file fallback path has no ``/finalize`` step
       # that could carry the client-controlled omniscient-DB mode.  Warn when
       # the client picked a non-default mode so the silently-dropped signal is
       # at least visible in the recorder log.
       if omniscientDbMode != OmniscientDbMode.off:
-        echo "WARNING: --omniscient-db=" &
+        outputLine "WARNING: --omniscient-db=" &
           omniscientDbModeToWireString(omniscientDbMode) &
           " has no effect on the legacy single-file upload path " &
           "(needs the upload-session API)."
@@ -409,11 +410,11 @@ proc uploadSplitTrace*(trace: Trace, slicesDir: string,
         trace, slicesDir, org, token, baseUrl, protection, secret, visibility)
 
     if stored.error.len > 0:
-      echo "error: refusing to upload: " & stored.error
+      outputLine "error: refusing to upload: " & stored.error
       result.exitCode = 1
       return
 
-    echo "Upload finalized: " & $sliceTotal & " slices" &
+    outputLine "Upload finalized: " & $sliceTotal & " slices" &
       (if wireMode.len > 0:
         " (omniscient-db mode: " & wireMode & ")"
       else: "")
@@ -436,7 +437,7 @@ proc uploadSplitTrace*(trace: Trace, slicesDir: string,
         resolvedBaseUrl, resolvedSlug, stored.artifact.artifactId)
 
   except CatchableError as e:
-    echo "error: uploadSplitTrace exception: ", e.msg
+    outputLine "error: uploadSplitTrace exception: ", e.msg
     result.exitCode = 1
 
 
@@ -475,7 +476,7 @@ proc uploadReviewDataset*(datasetDir: string,
     let described = reviewDatasetTarget(
       datasetDir, tenantId, newArtifactId(), protection, visibility)
     if described.error.len > 0:
-      echo "error: refusing to upload: " & described.error
+      outputLine "error: refusing to upload: " & described.error
       result.exitCode = 1
       return
     cleanup = described.target.cleanupPaths
@@ -483,9 +484,9 @@ proc uploadReviewDataset*(datasetDir: string,
     let stored = client.storeArtifact(
       tenantId, described.target.artifact, described.target.parts, bearerToken,
       secret = secret,
-      onProgress = proc (message: string) = echo message)
+      onProgress = proc (message: string) = outputLine message)
     if stored.error.len > 0:
-      echo "error: refusing to upload: " & stored.error
+      outputLine "error: refusing to upload: " & stored.error
       result.exitCode = 1
       return
 
@@ -501,7 +502,7 @@ proc uploadReviewDataset*(datasetDir: string,
     # said something else entirely about the same event.
 
   except CatchableError as e:
-    echo "error: uploadReviewDataset exception: ", e.msg
+    outputLine "error: uploadReviewDataset exception: ", e.msg
     result.exitCode = 1
   finally:
     for path in cleanup:
@@ -532,9 +533,10 @@ proc uploadTrace*(trace: Trace, org: Option[string],
   # Detect and enrich MCR traces before upload. This adds binaries and
   # debug symbols to the .ct container so the trace is self-contained
   # and can be replayed on a different machine (e.g. the CI server).
-  let enriched = enrichMcrTraceIfNeeded(trace.outputFolder, noPortable)
+  # Only for a recording the record command registered on this machine.
+  let enriched = enrichForUpload(trace, noPortable)
   if enriched:
-    echo "MCR trace detected: added portable payload (binaries + symbols)"
+    outputLine "MCR trace detected: added portable payload (binaries + symbols)"
 
   # Check for pre-split slices. When ct-mcr record --split is used, the trace
   # output contains a _slices/ directory with individual .ct files. Uploading
@@ -545,7 +547,7 @@ proc uploadTrace*(trace: Trace, org: Option[string],
     if slicesDir.len > 0:
       let sliceCount = countSlices(slicesDir)
       if sliceCount > 0:
-        echo "MCR trace with pre-split slices detected"
+        outputLine "MCR trace with pre-split slices detected"
         return uploadSplitTrace(
           trace, slicesDir, org, token, baseUrl, omniscientDbMode,
           protection, secret, visibility)
@@ -560,7 +562,7 @@ proc uploadTrace*(trace: Trace, org: Option[string],
   # step.  Warn so the silently-dropped client-controlled mode is at
   # least visible in the recorder log.
   if omniscientDbMode != OmniscientDbMode.off:
-    echo "WARNING: --omniscient-db=" &
+    outputLine "WARNING: --omniscient-db=" &
       omniscientDbModeToWireString(omniscientDbMode) &
       " has no effect on the single-file upload path " &
       "(needs ct-mcr --split + the upload-session API)."
@@ -577,7 +579,7 @@ proc uploadTrace*(trace: Trace, org: Option[string],
     uploadInfo = uploadFile(
       trace, outputZip, org, token, baseUrl, protection, secret, visibility)
   except CatchableError as e:
-    echo "uploadTrace error: ", e.msg
+    outputLine "uploadTrace error: ", e.msg
     uploadInfo.exitCode = 1
   finally:
     removeFile(outputZip)
@@ -674,7 +676,7 @@ proc uploadCommand*(
   let config: Config = loadConfig(folder=getCurrentDir(), inTest=false)
 
   if not config.traceSharing.enabled:
-    echo TRACE_SHARING_DISABLED_ERROR_MESSAGE
+    outputLine TRACE_SHARING_DISABLED_ERROR_MESSAGE
     quit(1)
 
   # The protection is decided ONCE, before the kind is even known, which is
@@ -706,7 +708,7 @@ proc uploadCommand*(
       parseClosedEnumArgument[ArtifactVisibility](
         "visibility", visibilityToken, avTenant)
   if readVisibility.error.len > 0:
-    echo "error: " & readVisibility.error
+    outputLine "error: " & readVisibility.error
     quit(1)
   let visibility = readVisibility.value
 
@@ -716,7 +718,7 @@ proc uploadCommand*(
     let path = artifactPath.get
     let classified = classifyLocalArtifact(path, artifactKind.get(""))
     if classified.error.len > 0:
-      echo classified.error
+      outputLine classified.error
       quit(1)
     # The disclosures come BEFORE the password is asked for, which is before
     # anything is uploaded — AS-3's fourth deliverable is that "nothing" is an
@@ -725,7 +727,7 @@ proc uploadCommand*(
       initArtifactAccess("", visibility, protection = protection))
     let password = readUploadPassword(encrypt, passwordStdin, passwordFile)
     if password.error.len > 0:
-      echo password.error
+      outputLine password.error
       quit(1)
     case classified.kind.get
     of akReviewDataset:
@@ -739,14 +741,14 @@ proc uploadCommand*(
       let trace = findTraceForArgs(
         none(string), none(string), some(path))
       if trace.isNil:
-        echo "ERROR: can't find trace in local database"
+        outputLine "ERROR: can't find trace in local database"
         quit(1)
       try:
         uploadInfo = uploadTrace(trace, uploadOrg, uploadToken, uploadBaseUrl,
           noPortable, noSplitUpload, omniscientDbMode,
           protection, password.secret, visibility)
       except CatchableError as e:
-        echo e.msg
+        outputLine e.msg
         quit(1)
   else:
     var trace: Trace
@@ -756,14 +758,14 @@ proc uploadCommand*(
       trace = findTraceForArgs(patternArg, recordingIdArg, traceFolderArg)
 
     if trace.isNil:
-      echo "ERROR: can't find trace in local database"
+      outputLine "ERROR: can't find trace in local database"
       quit(1)
 
     announceOffer(akRecording,
       initArtifactAccess("", visibility, protection = protection))
     let password = readUploadPassword(encrypt, passwordStdin, passwordFile)
     if password.error.len > 0:
-      echo password.error
+      outputLine password.error
       quit(1)
 
     try:
@@ -771,11 +773,11 @@ proc uploadCommand*(
         noPortable, noSplitUpload, omniscientDbMode,
         protection, password.secret, visibility)
     except CatchableError as e:
-      echo e.msg
+      outputLine e.msg
       quit(1)
 
   if uploadInfo.isNil:
-    echo "error: the upload produced no result"
+    outputLine "error: the upload produced no result"
     quit(1)
   if uploadInfo.exitCode != 0:
     quit(uploadInfo.exitCode)
@@ -809,11 +811,11 @@ proc uploadCommand*(
   let shared = sharingView(storedArtifact, assShared,
     link = uploadInfo.shareUrl)
   if isatty(stdout):
-    echo ""
-    echo renderSharingView(shared)
+    outputLine ""
+    outputLine renderSharingView(shared)
     if uploadInfo.shareUrl.len == 0:
-      echo "  Open the CodeTracer web app to get its sharing link."
+      outputLine "  Open the CodeTracer web app to get its sharing link."
   else:
-    echo uploadResultJson(uploadInfo, shared)
+    outputLine uploadResultJson(uploadInfo, shared)
 
   quit(0)

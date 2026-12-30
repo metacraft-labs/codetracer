@@ -5,7 +5,7 @@
 ## against the source inventory so new mutable signals fail closed until their
 ## sync class is explicit.
 
-import std/[algorithm, os, strutils, tables]
+import std/[algorithm, compilesettings, os, strutils, tables]
 
 type
   ViewModelFieldKind* = enum
@@ -41,6 +41,18 @@ type
     duplicates*: seq[string]
     invalidDerivedSignals*: seq[SignalRegistryEntry]
     invalidMemoClasses*: seq[SignalRegistryEntry]
+    unresolvedModules*: seq[string]
+      ## A module a scanned ViewModel file re-exports (`import pkg/m as A` +
+      ## `export A`) that is not on the import path. Its fields cannot be
+      ## inventoried, so the registry cannot be shown to cover them: invalid.
+
+  ViewModelInventory* = object
+    fields*: seq[ViewModelField]
+    scannedFiles*: seq[string]
+      ## Every file read, codetracer's own and the re-exported modules found
+      ## through the import path, so a suite can assert a moved ViewModel was
+      ## really reached.
+    unresolvedModules*: seq[string]
 
 proc fieldPath*(owner, field: string): string =
   owner & "." & field
@@ -52,6 +64,8 @@ proc fieldPath*(entry: SignalRegistryEntry): string =
   fieldPath(entry.owner, entry.field)
 
 proc isValid*(validation: RegistryValidation): bool =
+  if validation.unresolvedModules.len > 0:
+    return false
   validation.missing.len == 0 and
     validation.stale.len == 0 and
     validation.duplicates.len == 0 and
@@ -222,7 +236,8 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
   entries.addMany("CalltraceVM", ["searchQuery", "rawIgnorePatterns"],
     vscSharedSessionViewState,
     "Calltrace filter/search settings are logical shared view state.")
-  entries.addMany("CalltraceVM", ["backendSearchResults", "backendSearchTotal"],
+  entries.addMany("CalltraceVM", ["backendSearchResults", "backendSearchTotal",
+                                  "backendSearchQuery"],
     vscBackendAuthoritative,
     "Search result payloads and the whole-trace match count come from " &
     "the ct/search-calltrace answer.")
@@ -271,12 +286,23 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
   # PLAT-51's two additions to this pane, both backend-authoritative, and the
   # second for a less obvious reason than the first.
   #
-  # `originLines` holds the origin CHAIN TEXT for the rows whose chain is
+  # `originHops` holds the origin CHAIN's hops for the rows whose chain is
   # open, filled by a host through `loadValueOrigin`. WHICH rows are open is
   # `expandedOrigins`, already classified shared above; this is the fetched
   # content for them, exactly as `originSummaries` is.
-  entries.addEntry("StateVM", "originLines", vscBackendAuthoritative,
+  entries.addEntry("StateVM", "originHops", vscBackendAuthoritative,
     "Origin-chain hops for the rows whose chain is open, filled by the host's `loadValueOrigin`; the open set is `expandedOrigins`, this is its fetched content.")
+  # PLAT-70 Part E: the keyboard cursor on a hop and the hops whose operands
+  # are shown are the same kind of view state as `selectedPath` and the
+  # expansion sets beside it.
+  entries.addEntry("StateVM", "selectedHop", vscSharedSessionViewState,
+    "The hop of the selected variable's open origin chain under the keyboard cursor is part of the selection, as `selectedPath` is.",
+    requiresStableId = true,
+    stableIdNote = "Paired with `selectedPath`, whose string path is not a durable variable identity.")
+  entries.addEntry("StateVM", "openOperands", vscSharedSessionViewState,
+    "Which origin hops show their operand snapshots is expansion intent, like `expandedOrigins`.",
+    requiresStableId = true,
+    stableIdNote = "Keyed by the variable path and the hop index, which can drift when variable identity/order changes.")
   # `valueChanges` is COMPUTED rather than fetched — `value_changes.diffAt`
   # over `changeTimeline`, the locals this session happened to observe — so
   # the instinct is to call it local. It is not, because the question is
@@ -310,6 +336,8 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
     ["pinnedChains", "breadcrumbStack", "preferences", "sidePanelOpen"],
     vscSharedSessionViewState,
     "User-pinned chains, breadcrumb navigation, badge/chain preferences, and side-panel visibility are shared logical view state.")
+  entries.addEntry("OriginChainVM", "refusal", vscSharedSessionViewState,
+    "The side panel's named refusal, shown in place of a chain (a Visual Replay pixel's origin, which no back end answers yet), follows the question the user asked: shared logical view state, like the breadcrumbs it answers.")
   entries.addMany("OriginChainVM",
     ["activeChain", "rowChains", "loading", "inFlightSummary",
      "lastResolvedSummaries"],
@@ -363,10 +391,21 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
     "A nudge to ask this front-end's window again; the rows it brings are the backend's.")
   entries.addEntry("EventLogVM", "columnsMenuOpen", vscRendererLocal,
     "An open column menu is this participant's transient UI, like any open drop-down.")
+  entries.addEntry("EventLogVM", "counterpartPicker", vscRendererLocal,
+    "An open 1-to-many counterpart jump menu is this participant's transient UI, like any open drop-down.")
   entries.addEntry("EventLogVM", "filterBar", vscSharedSessionViewState,
     "Parsed marker filter bar mirrors the shared search/filter intent.")
+  entries.addMany("EventLogVM",
+    ["presetSignal", "importanceFilter", "categoryFilters", "schemaFilter",
+     "httpMethodFilter", "statusBucketFilter", "typedSortCol", "typedSortAsc"],
+    vscSharedSessionViewState,
+    "Unified chronology preset, importance/category/schema/method/status filters, and typed table sort are shared logical view state.")
+  entries.addEntry("EventLogVM", "expandedRowKey", vscRendererLocal,
+    "An expanded inline detail drawer is this participant's transient UI.")
   entries.addDerived("EventLogVM",
-    ["totalPages", "isLoading", "visibleMarkerRows", "degradedState"])
+    ["totalPages", "isLoading", "visibleMarkerRows", "degradedState",
+     "chronologyRows", "chronologyDisplayMode", "chronologyCategoryChips",
+     "hasMultipleProcesses"])
 
   entries.addMany("FlowVM", ["flowMode", "showRawValues"],
     vscSharedSessionViewState,
@@ -407,6 +446,9 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
   entries.addMany("EditorVM", ["showFlowOverlay", "showBreakpointGutter"],
     vscSharedSessionViewState,
     "Logical editor overlays are shared session view preferences.")
+  entries.addEntry("EditorVM", "documentVersions", vscBackendAuthoritative,
+    "Each edited document's version is owned by the primary's editing core; " &
+    "a peer or a plugin receives it and never writes it (Extensibility-Model.md §11.4.5).")
   entries.addDerived("EditorVM",
     ["activeFileName", "activeSourceGeneration", "activeSourceDigest",
      "executionCursorKind", "degradedState", "sourceAvailability",
@@ -451,18 +493,19 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
   entries.addEntry("SearchVM", "results", vscBackendAuthoritative,
     "Search results are produced by a backend/search service query.")
 
-  entries.addEntry("PointListVM", "selectedPoint", vscSharedSessionViewState,
-    "Point selection should be shared when points become session objects.",
-    requiresStableId = true,
-    stableIdNote = "Current field is an index; breakpoints/points need stable ids.")
+  entries.addEntry("PointListVM", "selectedPoint", vscRendererLocal,
+    "The selected row's position in THIS front-end's list; a peer's list " &
+    "may order the same points differently. `selectedPointId` is shared.")
+  entries.addEntry("PointListVM", "selectedPointId", vscSharedSessionViewState,
+    "Point selection is collaborative session intent, by the row's stable " &
+    "`PointListEntry.id` (`replay_data_store.pointRowId`).")
   entries.addEntry("PointListVM", "editingPoint", vscRendererLocal,
     "Inline edit focus is local renderer state.",
     requiresStableId = true,
     stableIdNote = "If synchronized later, this index must become a stable point id.")
   entries.addEntry("PointListVM", "points", vscSharedSessionViewState,
-    "Point/breakpoint list is shared session view state.",
-    requiresStableId = true,
-    stableIdNote = "Point rows need stable ids before concurrent list operations.")
+    "Point/breakpoint list is shared session view state. Every row carries " &
+    "a stable `id`, written by the store on every write of the list.")
 
   entries.addMany("ScratchpadVM",
     ["entries", "localsByExpression", "chainEntries"],
@@ -474,11 +517,16 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
     stableIdNote = "String value paths are not durable identities across backend snapshots; needs stable variable ids.")
   entries.addDerived("ScratchpadVM", ["isEmpty", "rowCount"])
 
-  entries.addMany("ShellVM", ["inputBuffer", "scrollPosition", "historyIndex"],
-    vscRendererLocal,
-    "Terminal input, scroll, and history cursor are local interaction state.")
-  entries.addEntry("ShellVM", "inputHistory", vscPresenceAwareness,
-    "Command history is participant-local awareness, not replayable ViewState.")
+  entries.addEntry("ShellVM", "state", vscBackendAuthoritative,
+    "Whether the pane's shell is running, exited or failed is a fact the " &
+    "shell session reports (CodeTracer-Shell.md §7.2).")
+  entries.addEntry("ShellVM", "revision", vscBackendAuthoritative,
+    "Bumped by what the participant's own shell wrote and reported; the " &
+    "shell, its output and its commands are that participant's machine's, " &
+    "never shared session state.")
+  entries.addMany("ShellVM", ["scrollTop", "note"], vscRendererLocal,
+    "Where the participant scrolled the shell's output, and what the pane " &
+    "last said to them, are local interaction state.")
 
   entries.addMany("SearchResultsVM", ["query", "active", "options"],
     vscSharedSessionViewState,
@@ -499,9 +547,9 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
     "The row a participant selected (a click, F4) is their own cursor.")
   entries.addEntry("SearchResultsVM", "recentSearches", vscPresenceAwareness,
     "A participant's own last ten queries, shown in this panel's empty " &
-    "state. Same call as ShellVM.inputHistory: what one person typed is " &
-    "theirs, not replayable session state, and publishing it would put " &
-    "another participant's search history in front of everyone.")
+    "state. What one person typed is theirs, not replayable session " &
+    "state, and publishing it would put another participant's search " &
+    "history in front of everyone.")
   entries.addDerived("SearchResultsVM", ["resultCount", "fileCount", "groups"])
 
   entries.addMany("TestResultsVM", ["catalog", "summary", "projectName"],
@@ -583,8 +631,30 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
     "Lines or screen is a per-viewer choice, remembered per recording by each front-end.")
   entries.addEntry("TerminalOutputVM", "scrubPreview", vscRendererLocal,
     "A dragged screen scrubber's preview moves no debugger and belongs to the viewer dragging it.")
+  entries.addMany("TerminalOutputVM",
+    ["paneMode", "hasLiveProcess", "cellPickerActive", "rawFilter",
+     "rawHexMode", "rawOverlayOpen", "precisionZoom", "paneCols", "paneRows",
+     "liveElapsedMs", "hcrMarkers", "liveVersion", "selectedCellCol",
+     "selectedCellRow", "liveStatusMessage"],
+    vscRendererLocal,
+    "Per-viewer terminal pane mode, live PTY session status/markers, raw stream filters, precision zoom, viewport dimensions, and cell-picker state are local terminal UI state.")
   entries.addDerived("TerminalOutputVM",
     ["isLoading", "isEmpty", "screenOffered", "shownWrite"])
+
+  for f in ["selectedCell", "selectedCol", "selectedRow", "selectedEventIndex"]:
+    entries.addEntry("CellHistoryVM", f, vscSharedSessionViewState,
+      "Cell-history target can be shared once tied to stable terminal event and coordinate identity.",
+      requiresStableId = true,
+      stableIdNote = "Needs stable terminal write/event identity plus cell coordinate identity.")
+  entries.addEntry("CellHistoryVM", "entries", vscBackendAuthoritative,
+    "Cell-history write rows are derived from the terminal output trace and provenance resolvers.")
+  for f in ["selectedEntry", "selectedEntryIndex"]:
+    entries.addEntry("CellHistoryVM", f, vscSharedSessionViewState,
+      "Cell-history row selection can be shared with stable write-entry ids.",
+      requiresStableId = true,
+      stableIdNote = "Current fields reference a row/index; needs stable cell-history entry id.")
+  entries.addEntry("CellHistoryVM", "tabBringForwardCount", vscRendererLocal,
+    "Monotonic counter nudging this front-end to bring the Cell History pane forward.")
 
   entries.addMany("StepListVM", ["lineSteps", "currentLocation"],
     vscBackendAuthoritative,
@@ -690,9 +760,6 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
     ["message", "location", "history", "originatingAddress", "stopSignalText"],
     vscBackendAuthoritative,
     "No-source diagnostic data is derived from backend/debugger state.")
-
-  entries.addEntry("CalltraceEditorVM", "mounted", vscRendererLocal,
-    "Mount lifecycle is renderer-local.")
 
   entries.addMany("BuildVM",
     ["output", "errors", "problems", "command", "running", "code",
@@ -957,6 +1024,15 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
   entries.addMany("AgentActivityVM", ["expandedTestRuns", "expandedTests"],
     vscSharedSessionViewState,
     "Drilled-open test-run and test rows are shared review intent, keyed by agent message anchor ids.")
+  # The conversation's own disclosures are the same intent as the cards'
+  # drill-down above: which agent turns a reader flipped open or closed
+  # (`toggledThoughts`, by message id) and which "N tools used" groups they
+  # opened (`expandedToolHistories`, `toolHistoryKey(messageId, group)`). Both
+  # are keyed by message identities that do not drift, so neither is stable-id
+  # blocked; a peer following the review sees the same turns open.
+  entries.addMany("AgentActivityVM", ["toggledThoughts", "expandedToolHistories"],
+    vscSharedSessionViewState,
+    "Agent turns flipped open or closed and tool-call groups opened are shared review intent, keyed by agent message ids.")
   entries.addEntry("AgentActivityVM", "inputValue", vscRendererLocal,
     "Prompt draft is local typing state.")
   # The toolbar's three session facts, set by the host rather than typed by a
@@ -1014,6 +1090,14 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
      "settingsDeliveryMode", "settingsDeliveryBranch", "settingsPermissions"],
     vscRendererLocal,
     "The agent-session settings form before it is submitted; a draft, like `inputValue`. What the session actually runs with is reported back as a backend fact.")
+  # The runtimes the form offers beyond the built-in list come from THIS
+  # renderer's host: "Agent Harbor worktree" is listed when the host has a
+  # Harbor server configured (`ui/agent_activity`, Agentic-Coding-Integration.md
+  # §6.8). Another participant's host may have none, so the list is part of the
+  # local form, not a fact of the session; the runtime a submitted session
+  # runs with is reported back like the rest of the form.
+  entries.addEntry("AgentActivityVM", "settingsExtraRuntimes", vscRendererLocal,
+    "The settings form's extra runtime choices, offered by this renderer's own host configuration (a configured Harbor server).")
   entries.addDerived("AgentActivityVM",
     ["messageCount", "terminalCount", "hasMessages", "hasSessionNotice",
      "testRunCount", "evidenceCallCount"])
@@ -1060,9 +1144,11 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
 
   entries.addMany("VideoPlayerVM",
     ["playState", "direction", "rate", "pickerState", "magnifier",
-     "magnifierCenterColor", "bufferingDegraded"],
+     "magnifierCenterColor", "bufferingDegraded",
+     "precisionZoom", "liveSessionAvailable", "isLiveMode", "livePreviewFps",
+     "spatialZoomMode", "spatialZoom", "panX", "panY", "viewportTool"],
     vscRendererLocal,
-    "Video playback controls, picker state, loupe sampling, and buffering hints are local visual-replay UI state.")
+    "Video playback controls, picker state, loupe sampling, live preview rate, spatial viewport state, and buffering hints are local visual-replay UI state.")
 
   entries.addEntry("PixelHistoryVM", "selectedPixel", vscSharedSessionViewState,
     "Pixel-history target can be shared once tied to stable frame identity.",
@@ -1097,6 +1183,10 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
              "StepListVM", "TraceLogVM", "RequestPanelVM"]:
     entries.addEntry(vm, "viewport", vscRendererLocal,
       "The size and scroll position of this viewer's pane.")
+  # The Event Log's undebounced copy, which its footer reads (pxor #904):
+  # the same viewer's position, a report sooner.
+  entries.addEntry("EventLogVM", "shownViewport", vscRendererLocal,
+    "The size and scroll position this viewer's pane shows now, before the request's debounce.")
   entries.addEntry("VCSVM", "historyViewport", vscRendererLocal,
     "The size and scroll position of this viewer's commit list.")
   entries.addDerived("EventLogVM", ["visibleRows"])
@@ -1136,6 +1226,228 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
     "An open history list, a pending run and the toolbar a viewer shows are local.")
   entries.addDerived("DebugControlsVM",
     ["canGoBack", "canGoForward", "historyListEntries", "topbarSurface"])
+
+  # codetracer-pm issues/2026-11-20-collab-signal-registry-misses-46-viewmodel-
+  # fields-on-agents: the fields panes gained after the registry was last
+  # completed, each classified from its own doc comment and the nearest
+  # precedent in the same ViewModel (2026-12-07).
+  entries.addMany("BuildVM",
+    ["cancelled", "buildEndTime", "number", "noun", "history", "taskName"],
+    vscBackendAuthoritative,
+    "How the current build ended, when, its number and words, its task and the finished builds before it are facts of the builds, like `running` and `buildStartTime`.")
+  entries.addEntry("BuildVM", "clockMs", vscRendererLocal,
+    "The host's clock, ticked while a build runs; each front-end measures elapsed time against its own.")
+  entries.addEntry("CalltraceStore", "answeredStop", vscBackendAuthoritative,
+    "The stop the held call-trace section was answered at is a fact of the engine's answer, like `lines`.")
+  entries.addEntry("EventLogStore", "windowSearched", vscBackendAuthoritative,
+    "Whether the rows on hand are the engine's answer to a search is a fact of the window, like `windowSource`.")
+  entries.addEntry("ReplayDataStore", "stopReported", vscBackendAuthoritative,
+    "A move reported at the stop the store already holds is a debugger event, like `positionReported`.")
+  entries.addEntry("CommandPaletteVM", "keyNavigation", vscRendererLocal,
+    "Whether the arrow keys moved onto the rows is local palette interaction, like `selectedIndex`.")
+  entries.addEntry("ConstraintsVM", "sources", vscBackendAuthoritative,
+    "The project's `.nr` sources the rows are placed against are a property of the workspace, like `report`.")
+  entries.addDerived("ConstraintsVM", ["rows"])
+  entries.addEntry("EventLogVM", "tableMetrics", vscRendererLocal,
+    "The columns' viewport a pixel front-end measured, in its own font: a measurement that must never travel.")
+  entries.addEntry("FilesystemVM", "nameEdit", vscRendererLocal,
+    "An open name field is this participant's edit in progress.")
+  entries.addEntry("FilesystemVM", "noProjectFolder", vscBackendAuthoritative,
+    "Whether the session has a project folder is a fact of the session, like `loadError`.")
+  entries.addMany("FrameViewerVM",
+    ["picture", "shownDraw", "frameDrawStart", "frameDrawCount", "drawInFrame"],
+    vscBackendAuthoritative,
+    "The frame's pixels and its draw calls, as the player reported them, like `frameImageSrc` and `drawCalls`.")
+  entries.addMany("LowLevelCodeVM",
+    ["listingKind", "cSourcePath", "rawLineByRow", "bookkeepingByRow",
+     "listingPending"],
+    vscBackendAuthoritative,
+    "What the listing holds, where it came from, its per-row mapping and a request for it in flight are facts about the artefact, like `instructions`.")
+  entries.addEntry("LowLevelCodeVM", "sourceCursor", vscPresenceAwareness,
+    "The editor's cursor as its host reports it: per-participant awareness, like `EditorVM.cursorLine`.")
+  entries.addEntry("MacroExpansionVM", "message", vscRendererLocal,
+    "The words a front-end shows on its status line after a toggle.")
+  entries.addEntry("OriginChainVM", "continuing", vscBackendAuthoritative,
+    "Chains being continued now are requests in flight, like `inFlightSummary`.")
+  entries.addEntry("SearchResultsVM", "fieldRequest", vscRendererLocal,
+    "A request for this front-end's panel to open a field; `selected` is local too.")
+  entries.addMany("TestResultsVM",
+    ["currentTab", "currentTabReplaceable", "sessionTabsShown", "testTabs",
+     "openSetting", "redirectHeld"],
+    vscRendererLocal,
+    "This front-end's session tabs, the tests that have one, the host's open policy and a modifier held now are facts of the local front-end, like `runTests`.")
+  entries.addEntry("VCSVM", "documentScroll", vscRendererLocal,
+    "The file a document tab was asked to show is a view of the local repository, like `viewMode`.")
+  entries.addMany("VerificationVM", ["runnableLabel", "runUnavailableReason"],
+    vscRendererLocal,
+    "The run THIS host can start, or why not, is a fact of the local platform, like `TestResultsVM.runAbsence`.")
+  entries.addEntry("VideoPlayerVM", "scrubRevision", vscRendererLocal,
+    "Bumped by this front-end's scrub gestures, which are local like `playState`.")
+  entries.addMany("VisualReplayPanesVM", ["available", "playerError"],
+    vscBackendAuthoritative,
+    "Whether the recording carries graphics and why the player failed are facts of the recording and its player, like `FrameViewerVM.visualReplayAvailable`.")
+  entries.addEntry("WelcomeScreenVM", "loadError", vscRendererLocal,
+    "The welcome screen is local start-up UI, like `loading`.")
+  # The cursors and expansions below follow the rule in Collaborative-ViewModel-
+  # Sessions.md ("Classifying a new field"): one that decides what the session
+  # is looking at is shared, with `requiresStableId` when it is an index; a
+  # value from a user's own settings, a host capability or per-front-end
+  # chrome is local.
+  entries.addEntry("BuildVM", "shownIndex", vscRendererLocal,
+    "Which build THIS pane shows is per-front-end chrome, like `autoScroll`.")
+  entries.addEntry("ConstraintsVM", "selected", vscSharedSessionViewState,
+    "The row the pane sits on decides what the session looks at, like `ErrorsVM.selectedIndex`.",
+    requiresStableId = true,
+    stableIdNote = "An index into `rows`; needs a stable constraint-row identity.")
+  entries.addEntry("VerificationVM", "selectedKey", vscSharedSessionViewState,
+    "The finding the pane sits on decides what the session looks at; already a stable `VerificationLine.key`.")
+  entries.addEntry("TestResultsVM", "selectedTestId", vscRendererLocal,
+    "What THIS front-end's Tests: Run would start, on a runner its host installed (`runTests`).")
+  entries.addEntry("MacroExpansionVM", "expansions", vscSharedSessionViewState,
+    "Which expansions are open decides what the session looks at, like `FilesystemVM.expandedPaths` and `OriginChainVM.expandedOrigins`.")
+  entries.addMany("LowLevelCodeVM", ["formatC", "demangleNimIdentifiers"],
+    vscRendererLocal,
+    "Read from the user's own settings (`editor.lowLevel.*`): a peer has its own.")
+  entries.addEntry("LowLevelCodeVM", "selected", vscSharedSessionViewState,
+    "The listing's cursor decides what the session looks at, like `activeOffset`.",
+    requiresStableId = true,
+    stableIdNote = "An index into `instructions`; needs a stable instruction/address identity.")
+
+  # The fields added from 2026-12-16 on with no row: the CI panel, the
+  # Sequence Diagram and the Extensions page (all three landed 2026-12-17),
+  # and the fields their commits and later ones gave panes already listed.
+  # Classified by the rule above and Collaborative-ViewModel-Sessions.md's
+  # State Taxonomy.
+  entries.addEntry("SessionViewModel", "syncScrollTimeline", vscRendererLocal,
+    "Couples this viewer's Sequence Diagram and Event Log scrolling; each " &
+    "pane's scroll position is local, so the toggle is this person's setting.")
+  entries.addEntry("CalltraceVM", "processEntries", vscBackendAuthoritative,
+    "The header picker's copy of `ProcessTreeVM.entries`, the ct/listProcesses reply.")
+  entries.addEntry("CalltraceVM", "activeProcessRecordingId",
+    vscSharedSessionViewState,
+    "The header picker's copy of `SessionViewModel.activeProcessRecordingId`, " &
+    "a shared selection over a stable recordingId.")
+  entries.addEntry("CalltraceVM", "processPickerOpen", vscRendererLocal,
+    "An open process picker is this participant's transient UI, like any open drop-down.")
+  entries.addEntry("EventLogVM", "syncScrollEnabled", vscRendererLocal,
+    "The same signal as `SessionViewModel.syncScrollTimeline` once wired; this person's setting.")
+  entries.addEntry("EventLogVM", "syncScrollAvailable", vscRendererLocal,
+    "Whether this front-end's layout has the Sequence Diagram open beside it.")
+  entries.addEntry("EventLogVM", "syncScrollRequest", vscRendererLocal,
+    "A scroll the sibling pane asks this pane's view for, like `CalltraceVM.revealScroll`.")
+  entries.addMany("EditorVM",
+    ["virtualTabs", "activeVirtualTabUri", "virtualFiles", "activeVirtualUri"],
+    vscRendererLocal,
+    "The pages and logs this user opened in the editor area, and which one is in front: a peer opens its own.")
+  entries.addMany("EditorVM", ["onOpenVirtualFile", "onOpenTraceFromVirtualFile"],
+    vscRendererLocal,
+    "Host-installed closures; like `TestResultsVM.runTests`, they only mean anything inside the process that installed them.")
+  entries.addDerived("EditorVM", ["activeVirtualFile", "hasOpenVirtualFile"])
+  entries.addMany("TestResultsVM",
+    ["runSingleTest", "goToTestSource", "deleteRecording", "stalenessChecker",
+     "shortcutResolver"],
+    vscRendererLocal,
+    "Host-installed closures; like `runTests`, they only mean anything inside the process that installed them.")
+  entries.addEntry("TestResultsVM", "freshness", vscBackendAuthoritative,
+    "Whether each recording is still current is a fact of the workspace, like `recordings`.")
+  entries.addEntry("TraceLogVM", "searchQuery", vscSharedSessionViewState,
+    "The pane's Find filter is logical shared view state, like `CalltraceVM.searchQuery`.")
+  entries.addDerived("TraceLogVM", ["shownRows"])
+  entries.addEntry("BuildVM", "folds", vscRendererLocal,
+    "Which build steps THIS pane opened or folded by hand is the view's own " &
+    "state, like `shownIndex`; a build log's folds are not a place in the program.")
+  entries.addEntry("VideoPlayerVM", "stageCssRev", vscRendererLocal,
+    "Bumped by this front-end's stage resize, a local measurement, like `scrubRevision`.")
+
+  # The CI panel: its login identity, the CI data and its selections and
+  # filters, measured width, host closures and derived views.
+  entries.addMany("CiPanelVM",
+    ["authState", "authUser", "authProfile", "authError", "authRemedy"],
+    vscRendererLocal,
+    "This participant's own `mcl login` identity and why it failed: a fact of the local host, like `TestResultsVM.runAbsence`.")
+  entries.addMany("CiPanelVM",
+    ["tenants", "projects", "runs", "runProcesses", "runTraces", "runLogs",
+     "runLogSequences", "runLogFinal", "isLoading", "isStreaming",
+     "errorMessage"],
+    vscRendererLocal,
+    "Read with the user's own login: a peer reads its own.")
+  entries.addMany("CiPanelVM",
+    ["selectedTenantId", "selectedProjectSlug", "branchFilter",
+     "statusFilter", "searchQuery", "selectedRunId", "expandedRunIds"],
+    vscRendererLocal,
+    "Selections and filters over the CI data this user's own login read.")
+  entries.addEntry("CiPanelVM", "panelWidthPx", vscRendererLocal,
+    "Measured pane width is renderer-local.")
+  entries.addMany("CiPanelVM",
+    ["onRefresh", "onCheckAuth", "onLoadRunDetails", "onOpenLog",
+     "onOpenProcessLog", "onOpenTrace", "onDownloadTrace", "onCancelRun",
+     "onRetryRun"],
+    vscRendererLocal,
+    "Host-installed closures; like `TestResultsVM.runTests`, they only mean anything inside the process that installed them.")
+  entries.addDerived("CiPanelVM",
+    ["availableBranches", "filteredRuns", "narrowBudget", "displayRows",
+     "headline", "isEmpty"])
+
+  # The Extensions page is the marketplace and THIS host's installed
+  # extensions: outside the replay session, like the welcome screen.
+  entries.addMany("ExtensionsPageVM",
+    ["isOpen", "searchQuery", "selectedCategory", "sortOrder",
+     "selectedExtensionId", "selectedDetail", "activeDetailTab"],
+    vscRendererLocal,
+    "Browsing the marketplace is this participant's UI outside the replay, like `CommandPaletteVM`.")
+  entries.addMany("ExtensionsPageVM",
+    ["categories", "catalogItems", "wholeCatalog", "marketplaceUrl",
+     "fromCache", "loading", "busyExtensionId", "statusMessage",
+     "errorMessage"],
+    vscRendererLocal,
+    "This front-end's marketplace answers and its requests' progress, outside the replay, like `WelcomeScreenVM.recentTraces` and `loading`.")
+  entries.addMany("ExtensionsPageVM", ["installedItems", "hostSyncEvents"],
+    vscRendererLocal,
+    "The extensions installed in THIS host and its install/enable log are facts of the local host.")
+  entries.addDerived("ExtensionsPageVM",
+    ["visibleItems", "installedCount", "updatesCount"])
+
+  # The Sequence Diagram follows the Event Log's split: what
+  # `ct/sequence-diagram-load` answered (with the offset of the window it
+  # answered, like `EventLogStore.loadedStart`) is the backend's; the preset,
+  # filters, search and selection are the session's; the viewport is local.
+  entries.addMany("SequenceDiagramVM",
+    ["windowStart", "windowEdges", "totalCount", "hasMoreBefore",
+     "hasMoreAfter", "participants", "topics", "headerCounters",
+     "availableConfigs", "activeConfigDescription", "isLive",
+     "playheadIndex"],
+    vscBackendAuthoritative,
+    "The edge window, its offset and extent, the header's columns, counters and presets and the playhead are the ct/sequence-diagram-load answer.")
+  entries.addMany("SequenceDiagramVM", ["loading", "errorMessage"],
+    vscBackendAuthoritative,
+    "Request-lifecycle facts of the window fetch, like `SearchResultsVM.loading`.")
+  entries.addMany("SequenceDiagramVM",
+    ["activeConfig", "activeTopics", "activeParticipants", "searchQuery",
+     "activeCounterId"],
+    vscSharedSessionViewState,
+    "Preset, topic/participant filters, search and the active counter are logical shared view state, like `EventLogVM.presetSignal`.")
+  entries.addEntry("SequenceDiagramVM", "activeProcessId",
+    vscSharedSessionViewState,
+    "Always set from `SessionViewModel.activeProcessRecordingId`: the shared " &
+    "process selection, like `CalltraceVM.activeProcessRecordingId`.")
+  entries.addEntry("SequenceDiagramVM", "selectedEdgeIndex",
+    vscSharedSessionViewState,
+    "Edge selection is logical session state, like `EventLogVM.selectedRow`.",
+    requiresStableId = true,
+    stableIdNote = "An edge's index in the backend's filtered sequence; needs a stable edge id.")
+  entries.addMany("SequenceDiagramVM", ["viewportHeightPx", "scrollTopPx"],
+    vscRendererLocal,
+    "The size and scroll position of this viewer's pane.")
+  entries.addEntry("SequenceDiagramVM", "followPlayhead", vscRendererLocal,
+    "Auto-follow is a local panel behavior, like `BuildVM.autoScroll`.")
+  entries.addEntry("SequenceDiagramVM", "fetchCount", vscRendererLocal,
+    "How many windows this front-end asked for: request bookkeeping.")
+  entries.addEntry("SequenceDiagramVM", "syncScrollEnabled", vscRendererLocal,
+    "The same signal as `SessionViewModel.syncScrollTimeline` once wired; this person's setting.")
+  entries.addEntry("SequenceDiagramVM", "syncScrollAvailable", vscRendererLocal,
+    "Whether this front-end's layout has the Event Log open beside it.")
+  entries.addEntry("SequenceDiagramVM", "syncScrollRequest", vscRendererLocal,
+    "A scroll the sibling pane asks this pane's view for, like `CalltraceVM.revealScroll`.")
 
   entries
 
@@ -1392,39 +1704,128 @@ proc parseFields(line: string; owner, sourceFile: string; lineNo: int):
       result.add(ViewModelField(owner: owner, field: name, kind: kind,
         typeExpr: typeExpr, sourceFile: sourceFile, line: lineNo))
 
-proc discoverViewModelFields*(sourceRoot = "src/frontend/viewmodel"):
-    seq[ViewModelField] =
+const CompileSearchPaths* = querySettingSeq(MultipleValueSetting.searchPaths)
+  ## The import path this module was compiled with — codetracer's own, set by
+  ## its `config.nims` (which puts the nim-agents-isonim-viewmodels sibling on
+  ## it). A re-exported ViewModel is found where the compiler finds it.
+
+proc reexportedModules*(file: string): seq[string] =
+  ## The modules `file` re-exports from OUTSIDE its own tree: each
+  ## `import some/module as Alias` (the `as` and the alias may be on the next
+  ## line) whose `Alias` an `export` statement names. Relative imports (`./`,
+  ## `../`) and the standard library are not followed: the first are scanned as
+  ## codetracer's own files, the second hold no ViewModel.
+  ##
+  ## This is how CTF-M1 D87 (a) moved `AgentActivityVM` and `AgentWorkspaceVM`
+  ## to nim-agents-isonim-viewmodels while codetracer kept hosting them:
+  ## `viewmodels/agent_activity_vm.nim` imports the moved module under an alias
+  ## and exports it.
+  if not fileExists(file):
+    return
+  var code = ""
+  for line in lines(file):
+    let hash = line.find('#')
+    code.add((if hash >= 0: line[0 ..< hash] else: line))
+    code.add(' ')
+  let words = code.splitWhitespace()
+  var aliases: seq[(string, string)] = @[]
+  var exported: seq[string] = @[]
+  var i = 0
+  while i < words.len:
+    if words[i] == "import" and i + 3 < words.len and words[i + 2] == "as":
+      aliases.add((words[i + 1], words[i + 3].strip(chars = {','})))
+      i += 4
+      continue
+    if words[i] == "export":
+      var j = i + 1
+      while j < words.len:
+        let w = words[j]
+        exported.add(w.strip(chars = {','}))
+        if not w.endsWith(","): break
+        inc j
+      i = j + 1
+      continue
+    inc i
+  for (module, alias) in aliases:
+    if alias in exported and not module.startsWith(".") and
+       not module.startsWith("std/") and '/' in module:
+      result.add(module)
+
+proc resolveModule*(module: string; searchPaths: openArray[string]): string =
+  ## `module`'s file on `searchPaths`, the first that has it, or "".
+  for root in searchPaths:
+    let candidate = root / module.replace('/', DirSep) & ".nim"
+    if fileExists(candidate):
+      return candidate
+  ""
+
+proc scanViewModelFile(file: string; fields: var seq[ViewModelField])
+
+proc discoverViewModelInventory*(sourceRoot = "src/frontend/viewmodel";
+                                 searchPaths: openArray[string] =
+                                   CompileSearchPaths): ViewModelInventory =
+  ## Every exported `Signal`/`Memo` field codetracer's sessions host: those in
+  ## codetracer's own ViewModel sources, and those of every module those
+  ## sources re-export from another package, found through `searchPaths`. A
+  ## re-exported module that is not on the path is reported, never skipped,
+  ## so a viewmodels pin that moves a ViewModel cannot shrink the inventory
+  ## without the suite saying so.
+  var seen: seq[string] = @[]
   for file in viewModelSourceFiles(sourceRoot):
     if not fileExists(file):
       continue
-    var owner = ""
-    var ownerIndent = 0
-    var lineNo = 0
-    for line in lines(file):
-      inc lineNo
-      let parsedOwner = parseObjectOwner(line)
-      if parsedOwner.len > 0:
-        owner = parsedOwner
-        ownerIndent = scanDecl(line).indent
+    seen.add(file.absolutePath)
+    result.scannedFiles.add(file)
+    scanViewModelFile(file, result.fields)
+  for file in viewModelSourceFiles(sourceRoot):
+    for module in reexportedModules(file):
+      let found = resolveModule(module, searchPaths)
+      if found.len == 0:
+        result.unresolvedModules.add(module & " (re-exported by " & file & ")")
         continue
-      if owner.len == 0:
+      if found.absolutePath in seen:
         continue
-      # A field belongs to the object only while the source is still INDENTED
-      # under its declaration.  Without this the scanner would go on attributing
-      # everything below the `type` section — `proc` signatures, `let` bindings —
-      # to the last object it saw, which is exactly the false-positive risk that
-      # a tolerant parser takes on and a literal-matching one avoided by
-      # accident.
-      let scan = scanDecl(line)
-      if scan.indent >= scan.codeEnd:
-        continue  # blank or comment-only: says nothing about the body's extent
-      if scan.indent <= ownerIndent:
-        owner = ""
-        continue
-      result.add(parseFields(line, owner, file, lineNo))
-  result.sort(proc(a, b: ViewModelField): int =
+      seen.add(found.absolutePath)
+      result.scannedFiles.add(found)
+      scanViewModelFile(found, result.fields)
+  result.fields.sort(proc(a, b: ViewModelField): int =
     let byPath = cmp(a.fieldPath, b.fieldPath)
     if byPath != 0: byPath else: cmp(a.sourceFile, b.sourceFile))
+
+proc discoverViewModelFields*(sourceRoot = "src/frontend/viewmodel"):
+    seq[ViewModelField] =
+  ## The fields of `discoverViewModelInventory`. Prefer that one: this drops
+  ## the unresolved modules, so it cannot tell a complete inventory from one
+  ## missing a moved ViewModel.
+  discoverViewModelInventory(sourceRoot).fields
+
+proc scanViewModelFile(file: string; fields: var seq[ViewModelField]) =
+  ## One file's exported `Signal`/`Memo` fields, appended to `fields`.
+  var owner = ""
+  var ownerIndent = 0
+  var lineNo = 0
+  for line in lines(file):
+    inc lineNo
+    let parsedOwner = parseObjectOwner(line)
+    if parsedOwner.len > 0:
+      owner = parsedOwner
+      ownerIndent = scanDecl(line).indent
+      continue
+    if owner.len == 0:
+      continue
+    # A field belongs to the object only while the source is still INDENTED
+    # under its declaration.  Without this the scanner would go on attributing
+    # everything below the `type` section — `proc` signatures, `let` bindings —
+    # to the last object it saw, which is exactly the false-positive risk that
+    # a tolerant parser takes on and a literal-matching one avoided by
+    # accident.
+    let scan = scanDecl(line)
+    if scan.indent >= scan.codeEnd:
+      continue  # blank or comment-only: says nothing about the body's extent
+    if scan.indent <= ownerIndent:
+      owner = ""
+      continue
+    fields.add(parseFields(line, owner, file, lineNo))
 
 proc validateRegistry*(inventory: openArray[ViewModelField];
                        entries: openArray[SignalRegistryEntry]):
@@ -1458,6 +1859,14 @@ proc validateRegistry*(inventory: openArray[ViewModelField];
     if not byPath.hasKey(field.fieldPath):
       result.missing.add(field)
 
+proc validateRegistry*(inventory: ViewModelInventory;
+                       entries: openArray[SignalRegistryEntry]):
+    RegistryValidation =
+  ## `validateRegistry` over a whole inventory: also invalid when a
+  ## re-exported module could not be found.
+  result = validateRegistry(inventory.fields, entries)
+  result.unresolvedModules = inventory.unresolvedModules
+
 proc formatValidation*(validation: RegistryValidation): string =
   var chunks: seq[string] = @[]
   if validation.missing.len > 0:
@@ -1482,4 +1891,7 @@ proc formatValidation*(validation: RegistryValidation): string =
     for entry in validation.invalidMemoClasses:
       values.add(entry.fieldPath)
     chunks.add("memos not marked derived/non-signal: " & values.join(", "))
+  if validation.unresolvedModules.len > 0:
+    chunks.add("re-exported modules not on the import path: " &
+               validation.unresolvedModules.join(", "))
   chunks.join("\n")

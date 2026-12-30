@@ -348,7 +348,75 @@ type
     # recorded and opened at the command's destination. Appended at the end,
     # for the reason every note above gives.
     aTestsRun,                    # palette: Tests: Run
-    aTestsRunInCurrentTab         # palette: Tests: Run in Current Tab
+    aTestsRunInCurrentTab,        # palette: Tests: Run in Current Tab
+    # Edit-Mode-Toolbar.md §9.4: the project's Run at the command's
+    # destination — the project's program recorded and opened. Appended at
+    # the end, for the reason every note above gives.
+    aRunProgram,                  # palette: Project: Run
+    aRunProgramInCurrentTab,      # palette: Project: Run in Current Tab
+    aInlineBreakpoint,            # Shift+F9: a column breakpoint at the caret
+    # View › Constraints: how a desktop user opens the pane where the layout
+    # does not place it (Debug mode). Appended, for the same reason.
+    aConstraints,                 # menu: View › Constraints
+    # Nim's compile-time tracing at the editor's caret (`nim_tracing_vm`),
+    # beside `aTraceMacroAtCursor` / `aTraceStaticBlockAtCursor`: the
+    # constant's and the evaluation's. Appended, for the same reason.
+    aTraceConstantAtCursor,       # palette: Nim: Trace Constant at Cursor
+    aTraceEval,                   # palette: Nim: Trace NimScript Evaluation
+    # The developer setting `sharedEditor` (`common/config.nim`), switched in
+    # a running window: the source editors re-mount with the other editor.
+    # Appended, for the same reason.
+    aToggleSharedEditor,          # palette: Developer: Toggle Shared Editor
+    # The base keymap of this window (Base-Keymaps-And-Layer-Stack.md §3: one
+    # base, CUA by default), the terminal's `:keymap <name>`. Offered while
+    # the shared editor is on, whose modal state the core keeps. Appended,
+    # for the same reason.
+    aKeymapCua,                   # palette: Keymap: CUA
+    aKeymapEmacs,                 # palette: Keymap: Emacs
+    aKeymapVim,                   # palette: Keymap: Vim
+    aKeymapKakoune,               # palette: Keymap: Kakoune
+    # The formatted view of a minified source (Column-Aware-Navigation M3:
+    # the GUI sends `ct/set-active-source-view` on a view toggle): steps
+    # then move by the formatted source's lines and the editor follows it.
+    # Appended, for the same reason.
+    aToggleFormattedSourceView,   # palette: View: Toggle Formatted Source View
+    # VIEW > VCS: open the VCS panel from the View menu (issue #907: the VCS
+    # panel was always present in layouts but had no menu entry to focus it).
+    # Appended at the end, for the reason every note above gives.
+    aVcs,                         # View > VCS
+    # The active file's soft word wrap (`viewmodels/word_wrap_setting`):
+    # View > Word Wrap, the palette's View: Toggle Word Wrap, `Alt+Z`.
+    # Appended, for the same reason.
+    aToggleWordWrap,              # View > Word Wrap
+    # VIEW > FONTS (D-81): the face code and program data are drawn in,
+    # one action per choice (`viewmodels/code_font_setting`), in the menu's
+    # order. Appended, for the same reason.
+    aCodeFont0,                   # View > Fonts > Space Mono
+    aCodeFont1,                   # View > Fonts > Fira Code
+    aCodeFont2,                   # View > Fonts > Silka Mono
+    aCodeFont3,                   # View > Fonts > Commit Mono
+    aCodeFont4,                   # View > Fonts > Cascadia Code
+    aCodeFont5,                   # View > Fonts > Victor Mono
+    aCodeFont6,                   # View > Fonts > SF Mono
+    aCodeFont7,                   # View > Fonts > Recursive Mono
+    aExtensions,                  # View > Extensions (opens Extensions virtual page tab)
+    # The editor settings' menu items (`viewmodels/editor_menu`,
+    # Editor-Configuration-Options.md §8.2). Appended, for the same reason.
+    aToggleRenderWhitespace,      # View > Render Whitespace
+    aLineNumbersOn,               # View > Line Numbers > On
+    aLineNumbersRelative,         # View > Line Numbers > Relative
+    aLineNumbersOff,              # View > Line Numbers > Off
+    aToggleInsertSpaces,          # View > Indentation > Indent Using Spaces
+    aToggleDetectIndentation,     # View > Indentation > Detect Indentation
+    aTabWidth2,                   # View > Indentation > Tab Width > 2
+    aTabWidth4,                   # View > Indentation > Tab Width > 4
+    aTabWidth8,                   # View > Indentation > Tab Width > 8
+    aCursorSurroundingLines0,     # File > Preferences > Editor > Cursor Surrounding Lines > 0
+    aCursorSurroundingLines3,     # ... > 3
+    aCursorSurroundingLines5,     # ... > 5
+    aCursorSurroundingLines10,    # ... > 10
+    aToggleMatchBrackets,         # File > Preferences > Editor > Highlight Matching Brackets
+    aToggleOccurrencesHighlight   # File > Preferences > Editor > Highlight Occurrences
 
   InputShortcutMap* = TableLike[langstring, langstring]
 
@@ -385,6 +453,8 @@ type
     frontendSocket*: SocketAddressInfo
     backendSocket*: SocketAddressInfo
     idleTimeoutMs*: int
+    collabJoinUrl*: langstring
+    collabDisplayName*: langstring
     rawTestStrategy*: langstring
     diff*: Diff
     withDiff*: bool
@@ -439,7 +509,14 @@ type
     SearchResults = 20,
     BuildErrors = 21,
     TraceLog = 22,
-    CalltraceEditor = 23,
+    ## Ordinal 23 was `CalltraceEditor`, a pane meant to frame nested per-call
+    ## editors. Nothing ever opened it (`openCallViewer` had no caller) and its
+    ## view drew an empty container, so it is REMOVED. Retired like
+    ## `RetiredTimelinePanel` (19): the member stays so `Content` remains
+    ## contiguous, it has no `makeComponent` arm, and a saved GoldenLayout
+    ## config naming it is sanitised on load (`retiredContentIds`). Do not
+    ## reuse the ordinal.
+    RetiredCalltraceEditorPanel = 23,
     TerminalOutput = 24,
     Shell = 25,
     WelcomeScreen = 26,
@@ -531,6 +608,41 @@ type
       ## What the circuit costs, as `nargo info --json` reports it. See
       ## `src/common/noir_constraints.nim` for why the rows are per ACIR
       ## function rather than the per-module roll-up §1a's picture draws.
+    CellHistory = 50
+      ## Terminal Output per-cell write history (Terminal-Output-Pane.md §§5-6).
+      ## Additive tab opened beside `Content.State` (Variables / Watch) when a
+      ## terminal cell is clicked in Screen view, mirroring `PixelHistory`.
+    SequenceDiagram = 51
+      ## Multi-process Sequence Diagram pane (`ct/sequence-diagram-load`),
+      ## strictly backend-windowed and lazily virtualized. Absent from default
+      ## single-process layouts; opened on demand in multi-process sessions.
+    CI = 52
+    CiLog = 53
+      ## CodeTracer CI narrow-sidebar panel (`CIP-AREQ1`–`CIP-AREQ4`). Placed
+      ## beside Files / VCS / Tests in the default left sidebar stack; opens
+      ## CI logs as read-only virtual files (`ct-ci://...`) in the editor area.
+    ExtensionsPage = 54
+      ## Extensions Marketplace virtual page tab (`ct-virtual://extensions`)
+      ## opened inside the main editor area (`ExtensionsPageVM`, EXT-AREQ1).
+    Notifications = 55
+      ## View › Notifications: every notice this window was given, newest
+      ## first, laid out as the PROBLEMS pane. A sidebar pane: `ui/layout`
+      ## pins it to the RIGHT auto-hide edge on startup (the way BUILD and
+      ## PROBLEMS go to the bottom one), so it reveals, pins, docks and
+      ## unpins like every other sidebar pane. Drawn by `ui/status`, which
+      ## owns the notifications, into the pane's `notificationsComponent-0`
+      ## container wherever that container is.
+    ValueOrigin = 56
+      ## Value origin: where a value came from, hop by hop — the chain
+      ## `Value-Origin-Tracking.md` §3.1 opens "in a side panel" (right-click a
+      ## variable → "Show value origin", or "Show in side panel" under a row's
+      ## inline chain) and §3.2.2 calls the "richer view".
+      ##
+      ## A pane of the layout like any other (D-119, Nikolay, 2026-12-25): it
+      ## opens beside Variables, docks, moves, resizes and closes as every pane
+      ## does. It used to be an element fixed to the window's right edge that
+      ## the whole layout narrowed for. Drawn by `ui/state` (the module that
+      ## owns the window's `OriginChainVM`) through the panel host.
 
   ConnectionLossReason* = enum
     ConnectionLossNone,
@@ -644,7 +756,8 @@ proc retiredContentIds*(): seq[int] =
   ## stack's active tab kept in range, a stack left empty removed), so a
   ## user's remembered layout opens WITHOUT the panel rather than with an
   ## empty tab (Layout-System.md, "The Timeline panel is removed").
-  @[ord(Content.RetiredTimelinePanel), ord(Content.RetiredDeepReviewPanel)]
+  @[ord(Content.RetiredTimelinePanel), ord(Content.RetiredDeepReviewPanel),
+    ord(Content.RetiredCalltraceEditorPanel)]
 
 proc editModeHiddenContentIds*(): seq[int] =
   ## The replay-only panes an EDITING session does not show.
@@ -674,14 +787,18 @@ proc editModeHiddenContentIds*(): seq[int] =
     ord(Content.TerminalOutput),
     ord(Content.StepList),
     ord(Content.Calltrace),
-    ord(Content.CalltraceEditor),
+    ord(Content.RetiredCalltraceEditorPanel),
     ord(Content.TraceLog),
     ord(Content.AgentActivity),
     ord(Content.AgentActivityDeepReview),
     # Content.FrameViewer removed in M3 — pane no longer dispatched.
     ord(Content.PixelHistory),
+    ord(Content.CellHistory),
     ord(Content.ShaderDebug),
-    ord(Content.VideoPlayer)
+    ord(Content.VideoPlayer),
+    # A value's origin is read from the recording: nothing to show while
+    # editing.
+    ord(Content.ValueOrigin)
   ]
 
 proc modeHiddenContentIds*(mode: LayoutMode): seq[int] =
@@ -765,14 +882,15 @@ proc paneHomesForMode*(mode: LayoutMode): seq[seq[int]] =
   case mode
   of DebugMode, CalltraceLayoutMode:
     @[
-      @[ord(Content.TestResults), ord(Content.Filesystem)]
+      @[ord(Content.TestResults), ord(Content.Filesystem)],
+      @[ord(Content.CI), ord(Content.Filesystem)]
     ]
   of EditMode, QuickEditMode, InteractiveEditMode:
-    # CONSTRAINTS keeps its column here and TESTS does not: the editing surface
-    # has no EVENT LOG to nest CONSTRAINTS under (`modeHiddenContentIds`), and
-    # a circuit's cost is a thing you act on while editing the circuit.
+    # CONSTRAINTS keeps its column here and TESTS/CI nest in the narrow left
+    # sidebar stack alongside Files and VCS (`CIP-AREQ3`).
     @[
-      @[ord(Content.TestResults), ord(Content.Filesystem)]
+      @[ord(Content.TestResults), ord(Content.Filesystem)],
+      @[ord(Content.CI), ord(Content.Filesystem)]
     ]
 
 proc modeDefaultOmittedContentIds*(mode: LayoutMode): seq[int] =

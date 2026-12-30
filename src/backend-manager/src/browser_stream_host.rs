@@ -484,10 +484,10 @@ async fn accept_loop(
                     log::info!(
                         "browser-stream host: no browser connected for {secs:.1}s — exiting"
                     );
-                    eprintln!(
+                    crate::cli_eprintln(format_args!(
                         "codetracer browser-stream host: no browser connected for {secs:.1}s; \
                          exiting so this daemon does not outlive whatever started it"
-                    );
+                    ));
                     if let Some(tx) = idle_tx.take() {
                         let _ = tx.send(());
                     }

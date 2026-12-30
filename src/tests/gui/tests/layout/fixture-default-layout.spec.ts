@@ -33,6 +33,7 @@ import * as path from "node:path";
 
 import { codetracerInstallDir, expect, test } from "../../lib/fixtures";
 import {
+  CIContent,
   ConstraintsContent,
   FilesystemContent,
   TestResultsContent,
@@ -96,7 +97,7 @@ test.describe("the launch fixture's layout", () => {
 
       expect(hasContent(live, ConstraintsContent), "CONSTRAINTS is missing: the opt-in did not install the bundled tree")
         .toBe(true);
-      expect(live).toContainEqual([TestResultsContent]);
+      expect(live).toContainEqual([TestResultsContent, CIContent]);
       expect(live).toEqual(bundled);
       // And it is NOT the Debug mode's default — the two launches differ.
       expect(live).not.toEqual(debugDefaultStacks(bundled));

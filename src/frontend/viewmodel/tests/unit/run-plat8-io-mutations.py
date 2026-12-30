@@ -242,6 +242,7 @@ G_FFI_WORDS = ("the same WORDS outside a pragma are clean — the finding is a "
 G_FFI_MULTILINE = ("a pragma split ACROSS LINES is read too — the scan "
                    "accumulates the span, it does not match a line")
 A_EFFECT = "under admission the file is not read and the shell is not reached"
+A_OS_EFFECT = "under admission the std/os probe copies nothing"
 A_FFI_EFFECT = "under admission the FFI probe does not reach system(3) either"
 A_COVERAGE = "the probe covers every admitted module, and nothing else"
 A_NO_DANGEROUS = "no admitted module hands out a dangerous name"
@@ -643,38 +644,40 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "P18", IO,
-        "    findExe(name, followSymlinks = false)",
-        "    findExe(name)",
+        "    findTool(name)",
+        "    proc realpath(path, into: cstring): cstring {.importc, header: \"<stdlib.h>\".}\n"
+        "    let found = findTool(name)\n"
+        "    if found.len > 0: $realpath(found.cstring, nil) else: found",
         I_INJECT, NIM_IO,
         "RESOLUTION FOLLOWS THE SYMLINK AGAIN. This is not a hypothetical: on "
-        "this workspace's nixpkgs coreutils, `findExe(\"printf\")` resolves to "
+        "this workspace's nixpkgs coreutils, the link `printf` leads to "
         "`…/bin/coreutils`, a multi-call binary that dispatches on its own "
         "argv[0] and exits 1 having printed nothing. §8.1.1 gives the host "
         "resolution so the plugin's declaration reaches the program it named.",
         control_name="the resolution flag is hoisted into a named binding",
-        control_find="    findExe(name, followSymlinks = false)",
-        control_replace="    let keepLinks = false\n"
-                        "    findExe(name, followSymlinks = keepLinks)",
+        control_find="    findTool(name)",
+        control_replace="    let program = name\n"
+                        "    findTool(program)",
     ),
     Mutation(
         "P19", IO,
-        "      var envTable = newStringTable(modeCaseSensitive)\n"
-        "      for (k, v) in env:\n"
-        "        envTable[k] = v",
-        "      var envTable: StringTableRef = nil\n"
-        "      for (k, v) in env:\n"
-        "        discard v",
+        # Re-aimed 2026-11-24: 242e5c914 replaced `startProcess` with
+        # `spawnGrouped`, which builds the child's envp as `envs` (seq of
+        # "k=v") from the plugin's pairs. "Inherit the host's environment" is
+        # now `envPairs()` (the host's own) in place of the plugin's `env`.
+        "      var envs: seq[string]\n"
+        "      for (k, v) in env: envs.add k & \"=\" & v",
+        "      var envs: seq[string]\n"
+        "      for (k, v) in envPairs(): envs.add k & \"=\" & v",
         I_ENV, NIM_IO,
         "the child inherits the HOST's environment instead of the plugin's. "
         "`startProcess` inherits when `env` is nil, and the host's environment "
         "is where a token would be.",
         control_name="the environment pairs are copied through a named local",
-        control_find="      var envTable = newStringTable(modeCaseSensitive)\n"
-                     "      for (k, v) in env:\n"
-                     "        envTable[k] = v",
-        control_replace="      var envTable = newStringTable(modeCaseSensitive)\n"
-                        "      for pair in env:\n"
-                        "        envTable[pair[0]] = pair[1]",
+        control_find="      var envs: seq[string]\n"
+                     "      for (k, v) in env: envs.add k & \"=\" & v",
+        control_replace="      var envs: seq[string]\n"
+                        "      for pair in env: envs.add pair[0] & \"=\" & pair[1]",
     ),
     Mutation(
         "P20", IO,
@@ -776,21 +779,35 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "P27", IO,
-        "    var spins = 0\n"
-        "    while spins < 20000:",
-        "    var spins = 0\n"
-        "    while false:",
+        "    while true:\n"
+        "      var code = -1\n"
+        "      try:\n"
+        "        code = (when defined(posix): peekCode(p.pid) else: p.proc0.peekExitCode())\n"
+        "      except CatchableError, Defect:",
+        "    p.reaped = true\n"
+        "    if p.reaped: return\n"
+        "    while true:\n"
+        "      var code = -1\n"
+        "      try:\n"
+        "        code = (when defined(posix): peekCode(p.pid) else: p.proc0.peekExitCode())\n"
+        "      except CatchableError, Defect:",
         I_TEARDOWN, NIM_IO,
         "the killed child is never REAPED, so it becomes a zombie — a process "
-        "the OS still lists. A liveness probe that asked only `kill(pid, 0)` "
-        "would call that dead; `/proc/<pid>` does not, which is why the suite "
-        "asks both.",
-        control_name="the spin bound is hoisted into a named constant",
-        control_find="    var spins = 0\n"
-                     "    while spins < 20000:",
-        control_replace="    let spinLimit = 20000\n"
-                        "    var spins = 0\n"
-                        "    while spins < spinLimit:",
+        "the OS still lists — and the closer says nothing about it. A liveness "
+        "probe that asked only `kill(pid, 0)` would call that dead; "
+        "`/proc/<pid>` does not, which is why the suite asks both. Re-aimed "
+        "2026-11-10, when the reap loop's iteration bound became a wall-clock "
+        "deadline: the old needle quoted `while spins < 20000`, the bound that "
+        "gave up on a loaded host and left exactly this zombie on unmutated "
+        "code. Re-aimed "
+        "2026-11-24: 242e5c914 made the POSIX reap read `peekCode(p.pid)` "
+        "(waitpid WNOHANG) instead of `p.proc0.peekExitCode()`.",
+        control_name="the reap deadline's window is hoisted into a named binding",
+        control_find="    let deadline = getMonoTime() + "
+                     "initDuration(milliseconds = KillReapDeadlineMs)",
+        control_replace="    let reapWindow = "
+                        "initDuration(milliseconds = KillReapDeadlineMs)\n"
+                        "    let deadline = getMonoTime() + reapWindow",
     ),
     Mutation(
         "P28", HOST,
@@ -1082,8 +1099,12 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "V5b", IO,
-        "env = envTable, options = {poDaemon})",
-        "env = envTable, options = {})",
+        # Re-aimed 2026-11-24: 242e5c914 replaced `startProcess(..., {poDaemon})`
+        # with a direct posix_spawn; `poDaemon` is now spelled
+        # `POSIX_SPAWN_SETPGROUP` in `spawnGrouped`'s setflags call, and the
+        # arm drops that flag (the child no longer leads its own group).
+        "        POSIX_SPAWN_SETPGROUP or POSIX_SPAWN_SETSIGMASK))",
+        "        POSIX_SPAWN_SETSIGMASK))",
         I_F5_GRANDCHILD, NIM_IO,
         "F5's OTHER HALF. `killpg` is only worth anything if the child is its "
         "own process-group leader, and `poDaemon` is what makes it one — "
@@ -1094,9 +1115,8 @@ MUTATIONS: list[Mutation] = [
         "grandchild survives. Two arms because either half alone restores the "
         "defect, and a repair with two halves needs two arms.",
         control_name="the spawn options are built as a named set",
-        control_find="                         env = envTable, options = {poDaemon})",
-        control_replace="                         env = envTable,\n"
-                        "                         options = {poDaemon} + {})",
+        control_find="        POSIX_SPAWN_SETPGROUP or POSIX_SPAWN_SETSIGMASK))",
+        control_replace="        POSIX_SPAWN_SETSIGMASK or POSIX_SPAWN_SETPGROUP))",
     ),
     Mutation(
         "V6", IO,
@@ -1179,17 +1199,28 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "A7", GATE,
-        '\t\t[ "${allowed}" = "$1" ] && return 0',
-        '\t\t[ "${allowed}" != "$1" ] && return 0',
-        A_EFFECT, NIM_ADMISSION,
-        "THE SAME MUTATION, GRADED ON THE EFFECT. The case above proves the "
-        "gate stopped saying no; this one COMPILES AND RUNS the probe and "
-        "measures that `/etc/hostname` was read and `/bin/sh` was reached — "
-        "against sentinel files, not against anything either instrument "
-        "printed.",
-        control_name="the membership test is written as an if-statement",
-        control_find='\t\t[ "${allowed}" = "$1" ] && return 0',
-        control_replace='\t\tif [ "${allowed}" = "$1" ]; then return 0; fi',
+        '\t\t\tallowlist_findings="${allowlist_findings}${f}:${hit}"$\'\\n\'',
+        '\t\t\t:',
+        A_OS_EFFECT, NIM_ADMISSION,
+        "THE ALLOW-LIST CHECK DROPS WHAT IT FINDS, graded on the EFFECT. Check "
+        "19 still walks every plugin's closure and still asks `unadmitted_stdlib_in` "
+        "about each module, but keeps none of the answers, so it reports clean; "
+        "its control (check 20, the predicate over the SDK's own `plugin_io.nim`) "
+        "still sees nine modules and passes. The `std/os` probe is then "
+        "ADMITTED and its sentinel appears: a file read and written with no "
+        "grant.\n\n"
+        "        IT WAS THE SAME EDIT AS A1, graded on the posix probe, AND IT "
+        "COULD NOT REACH THE EFFECT (codetracer-pm 3e0bbde8, re-grade at "
+        "9c6adc3b15). Inverting `stdlib_admitted` breaks the predicate itself, "
+        "so check 20 fails and the gate refuses every tree; and the posix "
+        "probe is refused by the name gate (`open`) as well. Neither is a "
+        "sandbox effect: the probe's sentinels are seen inside the lane "
+        "sandbox, as the REAL cases show. An effect arm has to open the gate "
+        "for its probe and leave the gate's own controls passing, on a probe "
+        "only that rule refuses.",
+        control_name="the finding is appended with +=",
+        control_find='\t\t\tallowlist_findings="${allowlist_findings}${f}:${hit}"$\'\\n\'',
+        control_replace='\t\t\tallowlist_findings+="${f}:${hit}"$\'\\n\'',
     ),
     Mutation(
         "A2", GATE,
@@ -1275,27 +1306,27 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "A8", GATE,
-        '\tnames_in "$1" "$(denied_ffi_pragmas)" pragma-only',
-        "\treturn 0",
+        '\t\t\tffi_findings="${ffi_findings}${f}:${hit}"$\'\\n\'',
+        '\t\t\t:',
         A_FFI_EFFECT, NIM_ADMISSION,
-        "THE FFI SCAN STOPS SCANNING, graded on the EFFECT: the probe whose "
-        "entire content is `import codetracer_plugin` and one "
-        "`{.importc: \"system\".}` declaration is then ADMITTED, and its "
+        "THE FFI CHECK DROPS WHAT IT FINDS, graded on the EFFECT: check 21 "
+        "still scans every plugin module's pragma spans but keeps no finding, "
+        "so the probe whose entire content is `import codetracer_plugin` and "
+        "one `{.importc: \"system\".}` declaration is ADMITTED, and its "
         "sentinel appears \u2014 which is `system(3)` with no grant, no declared "
-        "executable and no disclosure.\n\n"
-        "        FIRST WRITTEN AS A MISSPELLING IN THE TABLE (`importc` -> "
-        "`importcXX`) AND THAT ARM COULD NOT BE KILLED, which is worth "
-        "recording rather than quietly replacing: the probe's pragma is "
-        "`{.importc: \"system\", header: \"<stdlib.h>\".}`, so `header` alone "
-        "still refuses it and the effect never changes. A denied list with "
-        "two entries covering one construct absorbs the loss of either \u2014 "
-        "which is the list being ROBUST, and is exactly why an arm aimed at "
-        "one entry proves nothing about the rule.",
-        control_name="the pragma set is passed through a named binding",
-        control_find='\tnames_in "$1" "$(denied_ffi_pragmas)" pragma-only',
-        control_replace='\tlocal pragmas\n'
-                        '\tpragmas="$(denied_ffi_pragmas)"\n'
-                        '\tnames_in "$1" "${pragmas}" pragma-only',
+        "executable and no disclosure. The scan's own control (check 22, three "
+        "pragmas in `plugin_io.nim`) still passes.\n\n"
+        "        IT USED TO SILENCE THE SCAN ITSELF (`names_in ... pragma-only` "
+        "-> `return 0`), AND THAT COULD NOT REACH THE EFFECT: check 22 reads the "
+        "same scan, found 0 pragmas where it expects 3, and the gate refused "
+        "every tree (codetracer-pm 3e0bbde8). Earlier still it was a "
+        "misspelling in the table (`importc` -> `importcXX`), which `header` "
+        "absorbs: a denied list with two entries covering one construct is "
+        "robust to the loss of either, so an arm aimed at one entry proves "
+        "nothing about the rule.",
+        control_name="the finding is appended with +=",
+        control_find='\t\t\tffi_findings="${ffi_findings}${f}:${hit}"$\'\\n\'',
+        control_replace='\t\t\tffi_findings+="${f}:${hit}"$\'\\n\'',
     ),
 
     # -- the DERIVED `system` surface (2026-09-09) -------------------------
@@ -1645,6 +1676,7 @@ def install_signal_restore() -> None:
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5] / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
 
 
 def main() -> int:
@@ -1653,6 +1685,9 @@ def main() -> int:
     refused = refuse_undeclared_arms(sys.argv[1:], globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     # AN UNKNOWN FLAG IS REFUSED BEFORE ANYTHING IS TOUCHED. It used to be
     # dropped, and the run became a full, file-mutating grade: `--only=A,B`
     # or `--derive` here graded every arm; `ci/test/harness-argument-refusal.sh`
@@ -1755,6 +1790,7 @@ def main() -> int:
 
     killed = 0
     for mut in selected:
+        run_log_tag(mut)
         original, err = apply_once(mut.path, mut.find, mut.replace)
         if err:
             print(f"{mut.id:<5} HARNESS-FAILURE      {err}")

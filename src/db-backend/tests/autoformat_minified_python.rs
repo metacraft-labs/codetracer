@@ -239,7 +239,8 @@ fn p6_6_dap_source_returns_formatted_python() {
     let scratch = tempfile::tempdir().expect("scratch tempdir");
     let (reader, src_path, recorded_min_path) = build_trace_into_fixture(scratch.path());
 
-    let mut handler = Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
+    let mut handler =
+        Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
     // Pass the scratch dir as the trace_dir; load_sourcemaps will find
     // no `.map` sidecars and populate nothing — but it does set up
     // `sourcemap_cache_dir` which is the materialisation root P4 uses.
@@ -349,7 +350,8 @@ fn p6_6_kill_switch_returns_minified_python_unchanged() {
     let scratch = tempfile::tempdir().expect("scratch tempdir");
     let (reader, _src_path, recorded_min_path) = build_trace_into_fixture(scratch.path());
 
-    let mut handler = Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
+    let mut handler =
+        Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
     handler.load_sourcemaps(scratch.path());
 
     let body = issue_stack_trace(&mut handler);

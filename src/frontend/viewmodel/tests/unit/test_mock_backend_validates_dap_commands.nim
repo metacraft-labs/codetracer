@@ -44,6 +44,7 @@
 ## passes vacuously; that is the failure mode this idiom exists to remove.
 
 import std/[json, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../backend/backend_service
 import ../../backend/mock_backend
@@ -56,7 +57,7 @@ template counted(condition: untyped) =
   check condition
 
 const ExpectedAssertions = 25
-  ## Asserted by the last case. Update it deliberately, in the same commit as
+  ## Asserted after the last test (`whenEveryTestRan`). Update it deliberately, in the same commit as
   ## the checks that moved it.
 
 const DialectSection7Commands = [
@@ -194,6 +195,6 @@ suite "MockBackendService validates the command it is handed":
     # validation refused before the deferral was created.
     counted deferring.pendingDeferredCount == 0
 
-  test "mock_backend_validation_assertion_count_is_measured":
+  whenEveryTestRan "mock_backend_validation_assertion_count_is_measured":
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

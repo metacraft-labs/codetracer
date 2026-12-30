@@ -14,8 +14,9 @@
 ## - ``DesktopPortQuery``  = ``"desktop-port"``
 ## - ``DesktopTokenQuery`` = ``"desktop-cli-token"``
 
-import std/[browsers, net, os, strformat, strutils, uri]
-import remote_config
+import ../utilities/ct_output
+import std/[net, os, strformat, strutils, uri]
+import open_browser, remote_config
 
 const
   DesktopPortQuery = "desktop-port"
@@ -23,6 +24,7 @@ const
   AuthDesktopPath = "/auth/desktop"
   AuthDesktopResultPath = "/auth/desktop/result"
   MaxHeaderBytes = 8192
+  SpareConnectionMs = 2_000
 
 proc extractQueryParam(httpRequest: string, paramName: string): string =
   ## Parses the first line of an HTTP request (``GET /?key=val&... HTTP/1.1``)
@@ -50,6 +52,44 @@ proc authDesktopUrlFor*(baseRemoteAddress: string, port: int): string =
   let base = baseRemoteAddress.strip().strip(leading = false, chars = {'/'})
   fmt"{base}{AuthDesktopPath}?{DesktopPortQuery}={port}"
 
+proc requestHead(client: Socket): string =
+  ## The request line and the header lines, or "" for a connection that closes
+  ## or says nothing: a browser opens spare ones. It ends at the blank line. The
+  ## browser keeps the connection open until it has the answer, so a read that
+  ## waits for a number of bytes never returns.
+  try:
+    while result.len < MaxHeaderBytes:
+      let line = client.recvLine(timeout = SpareConnectionMs, maxLength = MaxHeaderBytes)
+      if line.len == 0 or line == "\r\n": break
+      result.add line & "\r\n"
+  except TimeoutError, OSError: discard
+
+proc sendResult(client: Socket, baseRemoteAddress, status: string) =
+  ## Sends the browser on to the platform's page that says how it went.
+  client.send("HTTP/1.1 302 Found\r\n" &
+    "Location: " & baseRemoteAddress & AuthDesktopResultPath & "?status=" & status & "\r\n" &
+    "Content-Length: 0\r\nConnection: close\r\n\r\n")
+
+proc awaitToken*(server: Socket, remoteConfig: RemoteConfig, baseRemoteAddress: string) =
+  ## Waits for the browser to come back to `server`, saves the token it brings
+  ## and sends it on to the result page.
+  var client: Socket
+  var request = ""
+  while request.len == 0:
+    new(client)
+    server.accept(client)
+    request = client.requestHead()
+    if request.len == 0: client.close()
+  defer: client.close()
+
+  let token = extractQueryParam(request, DesktopTokenQuery)
+  if token.len == 0:
+    client.sendResult(baseRemoteAddress, "error")
+    raise newException(ValueError,
+      "Authentication failed: no token received in browser callback.")
+  remoteConfig.saveConfigValue(BearerTokenKey, token)
+  client.sendResult(baseRemoteAddress, "success")
+
 proc authenticate*(remoteConfig: RemoteConfig, baseRemoteAddress: string) =
   ## Runs the full browser-based OAuth flow.
   ## Blocks until the browser callback is received or the user cancels.
@@ -64,44 +104,15 @@ proc authenticate*(remoteConfig: RemoteConfig, baseRemoteAddress: string) =
   # Build the auth URL that the browser will navigate to.
   let authUrl = authDesktopUrlFor(baseRemoteAddress, port)
 
-  echo "Opening browser for authentication..."
-  echo "If the browser does not open, navigate to:"
-  echo "  " & authUrl
+  outputLine "Opening browser for authentication..."
+  outputLine "If the browser does not open, navigate to:"
+  outputLine "  " & authUrl
 
   try:
-    openDefaultBrowser(authUrl)
+    openInBrowser(authUrl)
   except CatchableError:
     # Non-fatal: the user can manually open the URL.
     discard
 
-  # Wait for the browser callback.
-  var client: Socket
-  new(client)
-  server.accept(client)
-  defer: client.close()
-
-  var headerBuf = newString(MaxHeaderBytes)
-  let bytesRead = client.recv(headerBuf, MaxHeaderBytes)
-  if bytesRead <= 0:
-    raise newException(IOError, "No data received from browser callback.")
-  headerBuf.setLen(bytesRead)
-
-  # Extract the bearer token from the query string.
-  let token = extractQueryParam(headerBuf, DesktopTokenQuery)
-  if token.len == 0:
-    # Send error redirect.
-    let errorRedirect = fmt"{baseRemoteAddress}{AuthDesktopResultPath}?status=error"
-    let errorResponse = fmt"HTTP/1.1 302 Found\r\nLocation: {errorRedirect}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-    client.send(errorResponse)
-    raise newException(ValueError,
-      "Authentication failed: no token received in browser callback.")
-
-  # Save the token to config.
-  remoteConfig.saveConfigValue(BearerTokenKey, token)
-
-  # Send success redirect back to the browser.
-  let successRedirect = fmt"{baseRemoteAddress}{AuthDesktopResultPath}?status=success"
-  let successResponse = fmt"HTTP/1.1 302 Found\r\nLocation: {successRedirect}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-  client.send(successResponse)
-
-  echo "Authentication successful. Token saved."
+  server.awaitToken(remoteConfig, baseRemoteAddress)
+  outputLine "Authentication successful. Token saved."

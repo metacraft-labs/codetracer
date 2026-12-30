@@ -12,7 +12,7 @@
 ##     setting (`replayOpenInFor`), so the pane knows it with its tests;
 ##   * `CODETRACER::replay-open-in-save`: the palette's **Tests: Open
 ##     Recordings in …** for one workspace, merged over the document's other
-##     workspaces and written staged; answered with `CODETRACER::replay-open-in`
+##     workspaces and written through `common/config_file_write`; answered with `CODETRACER::replay-open-in`
 ##     (`workspace`, `policy`, and `error` when it could not be written).
 
 import
@@ -20,14 +20,11 @@ import
   electron_vars,
   ../lib / [jslib, electron_lib],
   ../viewmodel/viewmodels/replay_open_setting,
-  ../../common / [ct_home, ct_logging]
+  ../../common / [config_file_write, ct_home, ct_logging]
 
 const
   ReplayOpenInMessage* = "CODETRACER::replay-open-in"
   NativeStateDirEnvVar = "CODETRACER_TUI_LAYOUT_DIR"
-
-proc renameSyncJs(oldPath, newPath: cstring)
-  {.importjs: "require('fs').renameSync(#, #)".}
 
 proc replayOpenInPath*(): string =
   let override = getEnv(NativeStateDirEnvVar)
@@ -47,7 +44,7 @@ proc replayOpenInFor*(workspace: string): TraceOpenPolicy =
   replayOpenFor(readReplayOpenText(), workspace)
 
 proc onReplayOpenInSave*(sender: js, response: js) {.async.} =
-  ## One workspace's `replay-open-in`, written staged.
+  ## One workspace's `replay-open-in`, written through `config_file_write`.
   let workspace = $cast[cstring](response[cstring"workspace"])
   let (ok, policy) = parsePolicyWord($cast[cstring](response[cstring"policy"]))
   var error = ""
@@ -57,14 +54,11 @@ proc onReplayOpenInSave*(sender: js, response: js) {.async.} =
     error = replayOpenNoWorkspaceText()
   else:
     let path = replayOpenInPath()
-    try:
-      fs.mkdirSync(cstring(path.parentDir), js{recursive: true})
-      fs.writeFileSync(cstring(path & ".new"), cstring(
-        withReplayOpen(readReplayOpenText(), workspace, policy)))
-      renameSyncJs(cstring(path & ".new"), cstring(path))
-    except CatchableError as e:
-      error = path & ": " & e.msg
-      warnPrint "replay-open-in: cannot write ", path, ": ", e.msg
+    let written = writeConfigFile(path,
+      withReplayOpen(readReplayOpenText(), workspace, policy))
+    if not written.ok:
+      error = written.message
+      warnPrint "replay-open-in: cannot write ", path, ": ", written.message
   if mainWindow.isNil:
     return
   mainWindow.webContents.send(cstring(ReplayOpenInMessage), js{

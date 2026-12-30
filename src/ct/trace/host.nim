@@ -1,14 +1,16 @@
+import ../utilities/[ct_output, ct_log]
 import
-  std / [ options, strformat, strutils, osproc, os, json, uri, httpclient, sets, strtabs, sequtils ],
+  std / [ options, strformat, strutils, osproc, os, json, uri, sets, strtabs, sequtils ],
   ../../common/[ types, trace_index, paths, lang ],
   storage_and_import,
   session_import,
   ctfs_sources,
-  source_paths,
+  recording_paths,
   trace_container,
   trace_kind,
-  ../utilities/language_detection,
-  ../online_sharing/mcr_enrichment
+  ../utilities/[ language_detection, bounded_http ],
+  storage_fetch,
+  container_file_import
 
 
 # hosts a codetracer server that can be accessed in the browser
@@ -89,7 +91,7 @@ proc replayProblemJson(code, title, detail: string): string =
 
 proc emitReplayProblemForHostFailure(message: string) =
   if isStorageFailureMessage(message):
-    echo REPLAY_PROBLEM_MARKER, " ", replayProblemJson(
+    outputLine REPLAY_PROBLEM_MARKER, " ", replayProblemJson(
       "storage_failure",
       "Storage failure",
       "Replay storage objects could not be read from any available replica.")
@@ -123,7 +125,7 @@ template importOrQuit(importedPath: string; body: untyped): untyped =
     body
   except CatchableError as e:
     emitReplayProblemForHostFailure(e.msg)
-    echo "ct host: error: cannot import ", importedPath, ": ", e.msg
+    outputLine "ct host: error: cannot import ", importedPath, ": ", e.msg
     quit(1)
 
 const DefaultHostBind* = "127.0.0.1"
@@ -258,208 +260,36 @@ proc parseIdleTimeoutMs*(raw: string): IdleTimeoutResult =
 
   return okResult(base * multiplier)
 
-proc copyDirContents(srcDir, destDir: string) =
-  ## Recursively copy all contents of srcDir into destDir.
-  ## Creates destDir if it does not exist.
-  createDir(destDir)
-  for entry in walkDir(srcDir):
-    let destPath = destDir / entry.path.extractFilename
-    case entry.kind
-    of pcFile, pcLinkToFile:
-      copyFile(entry.path, destPath)
-    of pcDir, pcLinkToDir:
-      copyDirContents(entry.path, destPath)
-
-proc normalizedForCompare(path: string): string =
-  path.replace('\\', '/').strip(leading = false, trailing = true, chars = {'/'})
-
-proc pathInside(path, root: string): bool =
-  let normalizedPath = normalizedForCompare(path)
-  let normalizedRoot = normalizedForCompare(root)
-  normalizedPath == normalizedRoot or normalizedPath.startsWith(normalizedRoot & "/")
-
-proc dropFilesPrefix(path: string): string =
-  let normalized = path.replace('\\', '/')
-  if normalized.startsWith("files/"):
-    normalized["files/".len .. ^1]
-  else:
-    normalized
-
-proc safeFileExists(path: string): bool =
-  try:
-    fileExists(path)
-  except OSError:
-    false
-
-proc materializeImportedTracePath(tempDir, sourcePath, payloadPath: string): bool =
-  if payloadPath.len == 0 or payloadPath.startsWith(".."):
-    return false
-
-  let targetPath = tempDir / "files" / payloadPath
-  let payloadFileName = sourcePath.extractFilename
-  let effectiveSourcePath =
-    if safeFileExists(sourcePath):
-      sourcePath
-    elif payloadFileName in MATERIALIZED_TRACE_EVENT_FILES and
-        safeFileExists(tempDir / payloadFileName):
-      tempDir / payloadFileName
-    else:
-      sourcePath
-
-  if safeFileExists(effectiveSourcePath) and
-      normalizedForCompare(effectiveSourcePath) != normalizedForCompare(targetPath):
-    try:
-      createDir(targetPath.parentDir)
-      copyFile(effectiveSourcePath, targetPath)
-    except CatchableError as e:
-      echo fmt"WARNING: trying to copy trace path {effectiveSourcePath} error: ", e.msg
-      echo "  skipping copying that file"
-
-  safeFileExists(targetPath)
-
-proc normalizeImportedTracePaths(tempDir: string) =
-  ## Local manifest imports copy companion files into a transient trace folder.
-  ## Make `paths.json` point at the self-contained files/ payload so the
-  ## imported trace remains browsable after the manifest temp directory is
-  ## gone.  M-REC-1.5: the canonical CTFS-internal name is `paths.json`; the
-  ## legacy `runtime_tracing` materialized layout (Python/Ruby/JS recorders)
-  ## still ships a `trace_paths.json` sidecar.  We accept whichever is
-  ## present as the input and rewrite BOTH names so the frontend (reads
-  ## `paths.json`) and consumers of the legacy sidecar see the same
-  ## self-contained relative paths.
-  let canonicalPathsPath = tempDir / "paths.json"
-  let legacyPathsPath = tempDir / "trace_paths.json"
-  let runtimePathsPath =
-    if fileExists(canonicalPathsPath): canonicalPathsPath
-    elif fileExists(legacyPathsPath): legacyPathsPath
-    else: canonicalPathsPath
-  if not fileExists(runtimePathsPath):
-    writeFile(canonicalPathsPath, "[]")
-    return
-
-  var rawPaths: seq[string] = @[]
-  try:
-    let runtimePathsJson = parseJson(readFile(runtimePathsPath))
-    if runtimePathsJson.kind == JArray:
-      for pathNode in runtimePathsJson:
-        if pathNode.kind == JString:
-          rawPaths.add(pathNode.getStr())
-  except CatchableError as e:
-    echo "WARNING: failed to parse paths.json for local import: ", e.msg
-    return
-
-  var normalizedPaths: seq[string] = @[]
-  for rawPath in rawPaths:
-    if rawPath.len == 0:
-      continue
-
-    let rawFileName = rawPath.replace('\\', '/').extractFilename
-    if rawFileName in MATERIALIZED_TRACE_EVENT_FILES and safeFileExists(tempDir / rawFileName):
-      normalizedPaths.add(rawFileName)
-      continue
-
-    var sourcePath = rawPath
-    var payloadPath = rawPath
-    if isAbsoluteTracePath(rawPath):
-      if pathInside(rawPath, tempDir):
-        payloadPath = dropFilesPrefix(relativePath(rawPath, tempDir))
-      else:
-        payloadPath = tracePayloadRelativePath(rawPath, "")
-    else:
-      sourcePath = tempDir / rawPath
-      payloadPath = dropFilesPrefix(rawPath)
-
-    if materializeImportedTracePath(tempDir, sourcePath, payloadPath):
-      normalizedPaths.add(payloadPath.replace('\\', '/'))
-    else:
-      normalizedPaths.add(rawPath)
-
-  # Write the normalized, self-contained path list under the canonical
-  # name. Also refresh the legacy `trace_paths.json` sidecar when the
-  # imported folder shipped one, so tooling that still reads the old
-  # name sees the same relative payload paths.
-  let normalizedJson = $(%normalizedPaths)
-  writeFile(canonicalPathsPath, normalizedJson)
-  if fileExists(legacyPathsPath):
-    writeFile(legacyPathsPath, normalizedJson)
-
-proc importCtFile(ctFilePath: string): string =
+proc importCtFile(ctFilePath: string; privateFolder = false): string =
   ## M-REC-2: returns the UUIDv7 recording-id assigned by importTrace.
-  ## Import a standalone .ct file by creating a minimal trace folder
-  ## around it and importing into the database.
-  ##
-  ## Copies the entire parent directory contents (not just the .ct file)
-  ## so that companion files such as `binaries/` and source files are
-  ## preserved. After copying, MCR trace enrichment is attempted via
-  ## `ct-mcr export --portable` (best-effort — skipped when ct-mcr is
-  ## not available).
+  ## Import a container file named on its own (`container_file_import`):
+  ## the container, and the rest of its recording only when the file's
+  ## folder is that recording's own folder: `privateFolder`, a folder made
+  ## for this one download that holds only what its storage manifest names,
+  ## or a recording's folder. The container is not enriched with binaries
+  ## from this machine (`ct upload` does that).
   ##
   ## Returns the assigned trace ID.
-  let tempDir = getTempDir() / "ct-host-" & $getCurrentProcessId()
-  createDir(tempDir)
+  # A new private folder for this import alone, removed once the import has
+  # copied what it keeps (`importTrace` copies into the recording's own
+  # folder), also when it raises.
+  let tempDir = newPrivateTempDir("ct-host-")
+  defer:
+    try: removeDir(tempDir) except CatchableError: discard
 
-  # Copy the entire source directory into the temp folder so that
-  # companion artifacts (binaries/, source files, etc.) are available
-  # for enrichment and import.
-  let sourceDir = ctFilePath.parentDir
-  copyDirContents(sourceDir, tempDir)
+  # No MCR enrichment here: it adds the binaries the recording names, read
+  # from this machine, into the container, so it is done only for an upload
+  # (`ct upload`), never for a recording that is imported or hosted.
 
-  # Ensure the .ct file is named trace.ct for the import machinery.
-  let ctFileName = ctFilePath.extractFilename
-  if ctFileName != "trace.ct":
-    let copiedCtPath = tempDir / ctFileName
-    if fileExists(copiedCtPath):
-      moveFile(copiedCtPath, tempDir / "trace.ct")
-
-  # Attempt MCR trace enrichment (adds binaries and debug symbols to the
-  # .ct container). This is best-effort: if ct-mcr is not found or the
-  # file is not an MCR trace, we continue without enrichment.
-  let enriched = enrichMcrTraceIfNeeded(tempDir)
-  if enriched:
-    echo "ct host: MCR trace enriched with portable binaries/symbols"
-
-  # M-REC-1.5: importTrace now reads metadata from the CTFS `meta.dat`
-  # directly — no more legacy JSON sidecar bridge files.
-  # A container the reader refuses raises here with the reader's reason;
-  # the caller reports it (`importOrQuit` for `--trace-path`, the manifest
+  # A container the reader refuses raises with the reader's reason; the
+  # caller reports it (`importOrQuit` for `--trace-path`, the manifest
   # handler for a manifest).
-  let ctfsSourcesExtracted =
-    materializeCtfsSources(tempDir / "trace.ct", tempDir)
-  if ctfsSourcesExtracted:
-    echo "ct host: extracted CTFS source metadata"
-
-  if not fileExists(tempDir / "paths.json"):
-    writeFile(tempDir / "paths.json", "[]")
-
-  normalizeImportedTracePaths(tempDir)
-
-  # Copy source files into files/ subdirectory if not already present.
-  # This mirrors the layout expected by the frontend for source display.
-  if not dirExists(tempDir / "files"):
-    for entry in walkDir(tempDir):
-      if entry.kind == pcFile:
-        let ext = entry.path.splitFile.ext.toLowerAscii
-        if ext in [".c", ".cpp", ".h", ".hpp", ".rs", ".py", ".rb", ".nim", ".js", ".ts"]:
-          let filesDir = tempDir / "files" / sourceDir.strip(chars = {'/'})
-          createDir(filesDir)
-          copyFile(entry.path, filesDir / entry.path.extractFilename)
-
-  # `importTrace` reads `meta.dat` itself, so a container that opened above
-  # can still be refused here (a `meta.dat` version this reader does not
-  # read, or none at all); that raises to the caller, as above.
-  let trace = importTrace(
-    tempDir,
-    NO_RECORDING_ID,
-    NO_PID,
-    LangUnknown,
-    traceKind = "rr")
+  let trace = importContainerFile(ctFilePath, tempDir,
+    folderIsRecording = privateFolder,
+    report = proc(message: string) = outputLine "ct host: ", message)
   if trace.isNil:
-    echo "ct host: error: failed to import trace from ", ctFilePath
+    outputLine "ct host: error: failed to import trace from ", ctFilePath
     quit(1)
-
-  let importedCtPath = $trace.outputFolder / "trace.ct"
-  if fileExists(tempDir / "trace.ct") and not fileExists(importedCtPath):
-    copyFile(tempDir / "trace.ct", importedCtPath)
 
   result = trace.recordingId
 
@@ -476,20 +306,20 @@ proc importSessionFolder(manifestPath: string): string =
   try:
     trace = importSessionManifest(
       manifestPath,
-      proc (message: string) = echo "ct host: ", message)
+      proc (message: string) = outputLine "ct host: ", message)
   except SessionManifestError as e:
     emitReplayProblemForHostFailure(e.msg)
-    echo "ct host: error: ", e.msg
+    outputLine "ct host: error: ", e.msg
     quit(1)
   except CatchableError as e:
     emitReplayProblemForHostFailure(e.msg)
-    echo "ct host: error: failed to open session manifest ", manifestPath,
+    outputLine "ct host: error: failed to open session manifest ", manifestPath,
       ": ", e.msg
     quit(1)
   if trace.isNil:
-    echo "ct host: error: failed to register session ", manifestPath
+    outputLine "ct host: error: failed to register session ", manifestPath
     quit(1)
-  echo "ct host: opened session ", manifestPath
+  outputLine "ct host: opened session ", manifestPath
   result = trace.recordingId
 
 proc importTraceFolder(traceFolderPath: string): string =
@@ -508,9 +338,8 @@ proc importTraceFolder(traceFolderPath: string): string =
   ## * a legacy materialized `runtime_tracing` directory (`trace.bin`
   ##   plus its sidecars).
   ##
-  ## If the folder contains an MCR trace (.ct file with CTFS magic),
-  ## enrichment via `ct-mcr export --portable` is attempted first
-  ## (best-effort).
+  ## An MCR trace in the folder is imported as it is, not enriched with
+  ## binaries from this machine (`ct upload` does that).
   ##
   ## Returns the assigned trace ID.
   let fullPath = expandFilename(expandTilde(traceFolderPath))
@@ -519,12 +348,7 @@ proc importTraceFolder(traceFolderPath: string): string =
   if shape.kind == TraceShapeSession:
     return importSessionFolder(shape.path)
 
-  # Attempt MCR trace enrichment before import. This adds binaries and
-  # debug symbols to the .ct container in-place. Best-effort: if ct-mcr
-  # is not found or the folder has no MCR trace, this is a no-op.
-  let enriched = enrichMcrTraceIfNeeded(fullPath)
-  if enriched:
-    echo "ct host: MCR trace enriched with portable binaries/symbols"
+  # No MCR enrichment of the folder: see `importCtFile`.
 
   case shape.kind
   of TraceShapeCtfs:
@@ -540,11 +364,11 @@ proc importTraceFolder(traceFolderPath: string): string =
     # no container to extract sources from.
     discard
   else:
-    echo "ct host: error: ", describeMissingTraceContainer(fullPath)
+    outputLine "ct host: error: ", describeMissingTraceContainer(fullPath)
     quit(1)
 
   if shape.kind != TraceShapeMaterialized:
-    normalizeImportedTracePaths(fullPath)
+    normalizeRecordingPathList(fullPath)
 
   # As in `importCtFile`: `importTrace` reads `meta.dat` (or the
   # materialized shape's metadata) itself and may refuse it, raising to the
@@ -556,12 +380,12 @@ proc importTraceFolder(traceFolderPath: string): string =
     LangUnknown,
     traceKind = "rr")
   if trace.isNil:
-    echo "ct host: error: failed to import trace from folder ", traceFolderPath
+    outputLine "ct host: error: failed to import trace from folder ", traceFolderPath
     quit(1)
 
   if shape.kind == TraceShapeMaterialized:
     # Normalize the *copy* in the recording store rather than the source
-    # folder.  `normalizeImportedTracePaths` rewrites `paths.json` /
+    # folder.  `normalizeRecordingPathList` rewrites `paths.json` /
     # `trace_paths.json` and copies sources into `files/`; doing that in
     # place would mutate the recorder's (or a committed fixture's)
     # output as a side effect of merely opening it.  The CTFS branch
@@ -569,7 +393,7 @@ proc importTraceFolder(traceFolderPath: string): string =
     # already relies on.
     let importedFolder = $trace.outputFolder
     if importedFolder.len > 0 and importedFolder != fullPath:
-      normalizeImportedTracePaths(importedFolder)
+      normalizeRecordingPathList(importedFolder, recordingRoot = fullPath)
 
   result = trace.recordingId
 
@@ -734,6 +558,8 @@ proc importLegacyMaterializedFolder(traceFolderPath: string): string =
   var workdir = ""
   let metaPath = fullPath / "trace_metadata.json"
   try:
+    if not isPlainFile(metaPath):
+      raise newException(IOError, "not a plain file")
     let meta = parseJson(readFile(metaPath))
     if meta.kind == JObject:
       if meta.hasKey("program") and meta["program"].kind == JString:
@@ -745,14 +571,14 @@ proc importLegacyMaterializedFolder(traceFolderPath: string): string =
           if a.kind == JString:
             args.add(a.getStr())
   except CatchableError as e:
-    echo "ct host: error: failed to parse ", metaPath, ": ", e.msg
+    outputLine "ct host: error: failed to parse ", metaPath, ": ", e.msg
     quit(1)
   if workdir.len == 0:
     workdir = program.parentDir
 
   var paths: seq[string] = @[]
   let pathsPath = fullPath / "trace_paths.json"
-  if fileExists(pathsPath):
+  if isPlainFile(pathsPath):
     try:
       let pathsJson = parseJson(readFile(pathsPath))
       if pathsJson.kind == JArray:
@@ -760,7 +586,7 @@ proc importLegacyMaterializedFolder(traceFolderPath: string): string =
           if p.kind == JString:
             paths.add(p.getStr())
     except CatchableError as e:
-      echo "ct host: warning: failed to parse ", pathsPath, ": ", e.msg
+      outputLine "ct host: warning: failed to parse ", pathsPath, ": ", e.msg
 
   var lang = LangUnknown
   for p in paths:
@@ -776,8 +602,8 @@ proc importLegacyMaterializedFolder(traceFolderPath: string): string =
   createDir(outputFolder)
   # Self-contained copy: the manifest's temp directory is removed once
   # `ct host` finishes importing, so the trace must survive on its own.
-  copyDirContents(fullPath, outputFolder)
-  normalizeImportedTracePaths(outputFolder)
+  copyRecordingTree(fullPath, outputFolder)
+  normalizeRecordingPathList(outputFolder, recordingRoot = fullPath)
 
   # Some "materialized" trace folders ship a `trace.bin` that is in fact a
   # CTFS container (it carries the CTFS magic `C0 DE 72 AC E2`), just
@@ -813,7 +639,7 @@ proc importLegacyMaterializedFolder(traceFolderPath: string): string =
           isCtfsContainer = false
         if isCtfsContainer:
           copyFile(payloadPath, outputFolder / "trace.ct")
-          echo "ct host: materialized payload ", payloadName,
+          outputLine "ct host: materialized payload ", payloadName,
             " is a CTFS container — exposed as trace.ct"
           break
 
@@ -847,10 +673,10 @@ proc importLegacyMaterializedFolder(traceFolderPath: string): string =
     calltraceMode = CalltraceMode.FullRecord,
     fileId = "")
   if trace.isNil:
-    echo "ct host: error: failed to register legacy materialized trace from ",
+    outputLine "ct host: error: failed to register legacy materialized trace from ",
       traceFolderPath
     quit(1)
-  echo "ct host: registered legacy materialized trace from ", traceFolderPath
+  outputLine "ct host: registered legacy materialized trace from ", traceFolderPath
   result = trace.recordingId
 
 proc applyReplayStartEnv(start: HostStartCoordinates) =
@@ -969,29 +795,24 @@ proc storageObjectUrl(obj: JsonNode, options: StorageProtocolOptions): string =
   else:
     fmt"{options.baseUrl}/api/v1/observability/storage-policy/tenants/{options.tenantId}/{options.protocol}/objects/{encodedKey}"
 
-proc fetchStorageObject(obj: JsonNode, options: StorageProtocolOptions, label: string): string =
+proc fetchStorageObjectTo(obj: JsonNode, options: StorageProtocolOptions,
+                          label, path: string) =
+  ## Writes the storage object `obj` names to `path` (`storage_fetch`: the
+  ## token only to the storage base URL's origin, streamed, limited, at most
+  ## one redirect and that one without the token).
   requireReadableObject(obj, label)
   let url = storageObjectUrl(obj, options)
-  echo "ct host: fetching ", label, " from storage: ", url
-  var client = newHttpClient()
-  defer: client.close()
-  if options.token.len > 0:
-    client.headers = newHttpHeaders({"Authorization": "Bearer " & options.token})
-  try:
-    let response = client.request(url, httpMethod = HttpGet)
-    if response.code != Http200:
-      raise newException(ValueError,
-        fmt"{label} storage read failed: HTTP {response.status} from {url}")
-    response.body
-  except CatchableError as e:
-    raise newException(ValueError, fmt"{label} storage protocol error: {e.msg}")
+  outputLine "ct host: fetching ", label, " from storage: ", url
+  fetchStorageUrlTo(url, path, label, options.baseUrl, options.token)
 
 proc writeStorageObjectToTemp(
     obj: JsonNode, options: StorageProtocolOptions, label, suffix: string): string =
-  let tempDir = getTempDir() / "ct-host-storage-" & $getCurrentProcessId()
-  createDir(tempDir)
-  result = tempDir / (label.replace(" ", "-") & suffix)
-  writeFile(result, fetchStorageObject(obj, options, label))
+  ## The fetched file, in a new private folder of its own (removed when the
+  ## fetch raises; the caller removes it after the import).
+  proc fetchInto(tempDir: string): string =
+    result = tempDir / (label.replace(" ", "-") & suffix)
+    fetchStorageObjectTo(obj, options, label, result)
+  fetchIntoPrivateFolder(fetchInto)
 
 proc checkedRelativeStoragePath(obj: JsonNode, label: string): string =
   let raw = block:
@@ -1017,7 +838,7 @@ proc fetchStorageSupportFiles(
     let relative = checkedRelativeStoragePath(item, "storage support file")
     let target = tempDir / relative
     createDir(target.parentDir)
-    writeFile(target, fetchStorageObject(item, options, "storage support file " & relative))
+    fetchStorageObjectTo(item, options, "storage support file " & relative, target)
 
 proc writeStorageObjectToTempWithSupport(
     obj: JsonNode,
@@ -1025,11 +846,12 @@ proc writeStorageObjectToTempWithSupport(
     options: StorageProtocolOptions,
     label,
     suffix: string): string =
-  let tempDir = getTempDir() / "ct-host-storage-" & $getCurrentProcessId()
-  createDir(tempDir)
-  fetchStorageSupportFiles(supportOwner, options, tempDir)
-  result = tempDir / (label.replace(" ", "-") & suffix)
-  writeFile(result, fetchStorageObject(obj, options, label))
+  ## As `writeStorageObjectToTemp`, with the object's support files beside it.
+  proc fetchInto(tempDir: string): string =
+    fetchStorageSupportFiles(supportOwner, options, tempDir)
+    result = tempDir / (label.replace(" ", "-") & suffix)
+    fetchStorageObjectTo(obj, options, label, result)
+  fetchIntoPrivateFolder(fetchInto)
 
 proc materializedPayloadFileName(obj: JsonNode): string =
   let raw = block:
@@ -1045,57 +867,25 @@ proc materializedPayloadFileName(obj: JsonNode): string =
     return "materialized.ct"
   "trace.bin"
 
-proc materializePayloadTracePathAliases(tempDir, payloadPath: string) =
-  ## M-REC-1.5: `paths.json` replaces the retired `trace_paths.json`.
-  let runtimePathsPath = tempDir / "paths.json"
-  if not fileExists(runtimePathsPath):
-    return
-
-  let payloadFileName = payloadPath.extractFilename
-  var tracePaths: JsonNode
-  try:
-    tracePaths = parseJson(readFile(runtimePathsPath))
-  except CatchableError as e:
-    echo "WARNING: failed to parse paths.json for materialized payload aliases: ", e.msg
-    return
-
-  if tracePaths.kind != JArray:
-    return
-
-  for pathNode in tracePaths:
-    if pathNode.kind != JString:
-      continue
-    let rawPath = pathNode.getStr()
-    if rawPath.len == 0:
-      continue
-
-    let normalized = rawPath.replace('\\', '/')
-    if normalized.extractFilename != payloadFileName:
-      continue
-
-    let targetPath =
-      if isAbsoluteTracePath(normalized): normalized
-      else: tempDir / normalized
-    if fileExists(targetPath):
-      continue
-
-    try:
-      createDir(targetPath.parentDir)
-      copyFile(payloadPath, targetPath)
-    except CatchableError as e:
-      echo fmt"WARNING: failed to materialize payload trace path alias {normalized}: ", e.msg
-
 proc writeMaterializedStorageArtifactToTemp(
     obj: JsonNode,
     supportOwner: JsonNode,
     options: StorageProtocolOptions,
     label: string): string =
-  let tempDir = getTempDir() / "ct-host-storage-" & $getCurrentProcessId()
-  createDir(tempDir)
-  fetchStorageSupportFiles(supportOwner, options, tempDir)
-  result = tempDir / materializedPayloadFileName(obj)
-  writeFile(result, fetchStorageObject(obj, options, label))
-  materializePayloadTracePathAliases(tempDir, result)
+  ## As `writeStorageObjectToTempWithSupport`, for a materialized payload.
+  proc fetchInto(tempDir: string): string =
+    fetchStorageSupportFiles(supportOwner, options, tempDir)
+    result = tempDir / materializedPayloadFileName(obj)
+    fetchStorageObjectTo(obj, options, label, result)
+    writePayloadAliases(tempDir, result)
+  fetchIntoPrivateFolder(fetchInto)
+
+proc importDownloadedCtFile(path: string): string =
+  ## `importCtFile` for a `.ct` file fetched from storage into a private
+  ## folder of its own (`writeStorageObjectToTemp…`): the folder is removed
+  ## once the import returns or raises, as the import keeps a copy.
+  importFromPrivateFolder(path,
+    proc(file: string): string = importCtFile(file, privateFolder = true))
 
 proc importMaterializedStorageObject(
     obj: JsonNode,
@@ -1110,10 +900,14 @@ proc importMaterializedStorageObject(
       writeStorageObjectToTemp(obj, options, label, ".ct")
     else:
       writeMaterializedStorageArtifactToTemp(obj, owner, options, label)
+  # `path` is a file in a private folder of its own; every import below
+  # copies what it keeps, so the folder is removed when it returns or raises.
+  defer:
+    try: removeDir(path.parentDir) except CatchableError: discard
   let traceFolder = findMaterializedTraceFolder(path)
   if traceFolder.len > 0:
     if traceFolder.endsWith(".ct"):
-      return importCtFile(traceFolder)
+      return importCtFile(traceFolder, privateFolder = true)
     else:
       return importTraceFolder(traceFolder)
   # The storage download writes the materialized payload plus its
@@ -1150,30 +944,48 @@ proc importShardedSegment(
   if shards.isNil or shards.kind != JArray or shards.len == 0:
     raise newException(ValueError, "selected sharded_split_ctfs segment has no shards")
 
-  var bytes = ""
-  for shard in shards:
-    let replicas = shard.jsonField(["replicas"])
-    if replicas.isNil or replicas.kind != JArray or replicas.len == 0:
-      raise newException(ValueError, "selected sharded_split_ctfs shard has no replicas")
-    var lastError = ""
-    var read = false
-    for replica in replicas:
-      try:
-        bytes.add(fetchStorageObject(replica, options, "CTFS shard replica"))
-        read = true
-        break
-      except CatchableError as e:
-        lastError = e.msg
-        echo "ct host: CTFS shard replica read failed; trying next replica: ", lastError
-    if not read:
-      raise newException(ValueError, "no readable CTFS shard replica: " & lastError)
-
-  let tempDir = getTempDir() / "ct-host-storage-" & $getCurrentProcessId()
-  createDir(tempDir)
-  fetchStorageSupportFiles(segment, options, tempDir)
+  # Each shard is fetched to a file of its own and appended to the segment,
+  # so that no shard and not the segment is held in memory as a whole.
+  let tempDir = newPrivateTempDir("ct-host-storage-")
+  defer:
+    try: removeDir(tempDir) except CatchableError: discard
   let path = tempDir / "sharded-segment.ct"
-  writeFile(path, bytes)
-  importCtFile(path)
+  let shardPath = tempDir / "shard.part"
+  var segmentFile = open(path, fmWrite)
+  try:
+    for shard in shards:
+      let replicas = shard.jsonField(["replicas"])
+      if replicas.isNil or replicas.kind != JArray or replicas.len == 0:
+        raise newException(ValueError, "selected sharded_split_ctfs shard has no replicas")
+      var lastError = ""
+      var read = false
+      for replica in replicas:
+        try:
+          fetchStorageObjectTo(replica, options, "CTFS shard replica", shardPath)
+          read = true
+          break
+        except CatchableError as e:
+          lastError = e.msg
+          outputLine "ct host: CTFS shard replica read failed; trying next replica: ", lastError
+      if not read:
+        raise newException(ValueError, "no readable CTFS shard replica: " & lastError)
+      var shardFile = open(shardPath, fmRead)
+      try:
+        var buffer = newString(DownloadChunkBytes)
+        while true:
+          let got = shardFile.readBuffer(buffer[0].addr, buffer.len)
+          if got <= 0:
+            break
+          if segmentFile.writeBuffer(buffer[0].addr, got) != got:
+            raise newException(IOError, "could not write " & path)
+      finally:
+        shardFile.close()
+      removeFile(shardPath)
+  finally:
+    segmentFile.close()
+
+  fetchStorageSupportFiles(segment, options, tempDir)
+  result = importCtFile(path, privateFolder = true)
 
 proc resolveSharedManifest(
     manifestPath: string,
@@ -1196,7 +1008,7 @@ proc resolveSharedManifest(
       result.recordingId = importCtFile(path)
     else:
       let storagePath = writeStorageObjectToTemp(fileNode, storageOptions, "single CTFS file", ".ct")
-      result.recordingId = importCtFile(storagePath)
+      result.recordingId = importDownloadedCtFile(storagePath)
     result.start = readReplayStart(source.jsonField(["replay_start", "replayStart"]))
     if result.start.traceId.len == 0 and result.start.geid.len == 0:
       result.start = manifestStart
@@ -1225,12 +1037,12 @@ proc resolveSharedManifest(
     let fileNode = selected.jsonField(["file"])
     let path = resolveLocalReference(fileNode.jsonString(["uri", "path", "object_id"]), manifestPath, manifestKey)
     if path.len > 0 and fileExists(path):
-      echo "ct host: selected split_ctfs segment: ", path
+      outputLine "ct host: selected split_ctfs segment: ", path
       result.recordingId = importCtFile(path)
     else:
       let storagePath = writeStorageObjectToTempWithSupport(fileNode, selected, storageOptions, "split CTFS segment", ".ct")
-      echo "ct host: selected split_ctfs segment: ", storagePath
-      result.recordingId = importCtFile(storagePath)
+      outputLine "ct host: selected split_ctfs segment: ", storagePath
+      result.recordingId = importDownloadedCtFile(storagePath)
     result.start = start
   of "materialized_artifact":
     let artifactNode = source.jsonField(["artifact"])
@@ -1326,7 +1138,7 @@ proc resolveRecordingManifest(
         raise newException(ValueError, "mcr_slices manifest has no retained slices")
       requireReadableObject(slice, "MCR slice")
       let sliceKey = slice.jsonString(["sliceKey", "slice_key"])
-      echo "ct host: selected mcr slice: ", sliceKey
+      outputLine "ct host: selected mcr slice: ", sliceKey
       let path = resolveLocalReference(sliceKey, manifestPath, manifestKey)
       if path.len > 0 and fileExists(path):
         result.recordingId = importCtFile(path)
@@ -1336,7 +1148,7 @@ proc resolveRecordingManifest(
           "uploadCompletionState": slice.jsonString(["uploadCompletionState", "upload_completion_state"]),
           "retentionStatus": slice.jsonString(["retentionStatus", "retention_status"])
         }
-        result.recordingId = importCtFile(writeStorageObjectToTemp(obj, storageOptions, "MCR slice", ".ct"))
+        result.recordingId = importDownloadedCtFile(writeStorageObjectToTemp(obj, storageOptions, "MCR slice", ".ct"))
     result.start = start
   of "materialized_trace":
     let artifact = manifest.firstObject(["materializedTraceArtifacts", "materialized_trace_artifacts"])
@@ -1372,7 +1184,7 @@ proc importLocalManifest(
   else:
     result = resolveRecordingManifest(fullPath, manifest, storageOptions)
   applyReplayStartEnv(result.start)
-  echo "ct host: loaded local manifest: ", fullPath
+  outputLine "ct host: loaded local manifest: ", fullPath
   flushFile(stdout)
 
 
@@ -1461,7 +1273,7 @@ proc hostCommand*(
   let parsedIdleTimeout = parseIdleTimeoutMs(
     if idleTimeoutRaw.len > 0: idleTimeoutRaw else: envIdleTimeout)
   if not parsedIdleTimeout.ok:
-    echo "ct host: error: ", parsedIdleTimeout.error
+    outputLine "ct host: error: ", parsedIdleTimeout.error
     quit(1)
   let idleTimeoutMs = parsedIdleTimeout.value
   var storageOptions: StorageProtocolOptions
@@ -1469,23 +1281,23 @@ proc hostCommand*(
     storageOptions = readStorageProtocolOptions(
       storageBaseUrl, storageTenantId, storageToken, storageProtocol)
   except CatchableError as e:
-    echo "ct host: error: ", e.msg
+    outputLine "ct host: error: ", e.msg
     quit(1)
 
   # `-1` is what `--port`'s default looks like and means "the operator said
   # nothing"; anything else negative is a caller mistake. The resolution below
   # turns absence into auto-assign.
   if port < -1:
-    echo fmt"ct host: error: no valid port specified: {port}"
+    outputLine fmt"ct host: error: no valid port specified: {port}"
     quit(1)
   let resolvedPort = resolveHostPort(port, getEnv("CODETRACER_HOST_PORT", ""))
   if resolvedPort.error.len > 0:
-    echo "ct host: error: ", resolvedPort.error
+    outputLine "ct host: error: ", resolvedPort.error
     quit(1)
 
   if isSetBackendSocketPort and not isSetFrontendSocketPort or
       not isSetBackendSocketPort and isSetFrontendSocketPort:
-    echo "ct host: error: pass either both backend and frontend port or neither"
+    outputLine "ct host: error: pass either both backend and frontend port or neither"
     quit(1)
 
   let localManifestPath =
@@ -1502,11 +1314,11 @@ proc hostCommand*(
     try:
       let resolved = importLocalManifest(localManifestPath, storageOptions)
       traceId = resolved.recordingId
-      echo "ct host: imported manifest trace as trace id ", traceId
+      outputLine "ct host: imported manifest trace as trace id ", traceId
       flushFile(stdout)
     except CatchableError as e:
       emitReplayProblemForHostFailure(e.msg)
-      echo "ct host: error: failed to load local manifest: ", e.msg
+      outputLine "ct host: error: failed to load local manifest: ", e.msg
       quit(1)
   elif tracePath.len > 0:
     # --trace-path provided: auto-import the trace before hosting.
@@ -1517,21 +1329,21 @@ proc hostCommand*(
     # caller passed.  `findSessionManifest` accepts either spelling.
     let sessionManifest = findSessionManifest(tracePath)
     if sessionManifest.len > 0:
-      echo "ct host: importing session manifest: ", sessionManifest
+      outputLine "ct host: importing session manifest: ", sessionManifest
       traceId = importSessionFolder(sessionManifest)
-      echo "ct host: imported as trace id ", traceId
+      outputLine "ct host: imported as trace id ", traceId
     elif fileExists(tracePath) and tracePath.endsWith(".ct"):
-      echo "ct host: importing .ct file: ", tracePath
+      outputLine "ct host: importing .ct file: ", tracePath
       traceId = importOrQuit(tracePath):
         importCtFile(tracePath)
-      echo "ct host: imported as trace id ", traceId
+      outputLine "ct host: imported as trace id ", traceId
     elif dirExists(tracePath):
-      echo "ct host: importing trace folder: ", tracePath
+      outputLine "ct host: importing trace folder: ", tracePath
       traceId = importOrQuit(tracePath):
         importTraceFolder(tracePath)
-      echo "ct host: imported as trace id ", traceId
+      outputLine "ct host: imported as trace id ", traceId
     else:
-      echo "ct host: error: --trace-path not found: ", tracePath
+      outputLine "ct host: error: --trace-path not found: ", tracePath
       quit(1)
   elif traceArg.len > 0:
     # M-REC-2: ``traceArg`` is now either a UUIDv7 recording-id
@@ -1547,23 +1359,23 @@ proc hostCommand*(
       try:
         traceFolderFullPath = expandFilename(expandTilde(traceFolder))
       except OsError as e:
-        echo "ct host error: folder os error: ", e.msg
+        outputLine "ct host error: folder os error: ", e.msg
         quit(1)
       var trace = trace_index.findByPath(traceFolderFullPath, test=false)
       if trace.isNil:
         trace = trace_index.findByPath(traceFolderFullPath & "/", test=false)
         if trace.isNil:
-          echo "ct host error: trace not found: maybe you should import it first"
+          outputLine "ct host error: trace not found: maybe you should import it first"
           quit(1)
       traceId = trace.recordingId
   else:
-    echo "ct host: error: no trace specified. " &
+    outputLine "ct host: error: no trace specified. " &
       "Provide a trace ID or folder as a positional argument, " &
       "or use --trace-path to auto-import a .ct file or trace folder."
     quit(1)
 
   let callerPid = getCurrentProcessId()
-  echo "server index ", codetracerExeDir
+  ctDebug "server index", dir = codetracerExeDir
 
   # ``ct host`` passes the trace identity and listening ports to the
   # Electron index process via explicit CLI arguments
@@ -1633,7 +1445,7 @@ proc hostCommand*(
   let exitStatus = waitForExit(process)
   when defined(posix):
     stopForwardingTerminationSignals()
-  echo "status code:", exitStatus
+  outputLine "status code:", exitStatus
   # The server's failure is `ct host`'s: a server that exits non-zero could
   # not serve (its session manager could not start, its log says why), and a
   # supervisor or a test reads that from `ct host`'s exit status, not from a

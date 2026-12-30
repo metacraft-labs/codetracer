@@ -1,0 +1,40 @@
+scenario: 1
+name: build/toolbar-build-noir
+pack: codetracer
+summary: >-
+  In a Noir crate the edit toolbar's Build and Run are offered (Run says it
+  runs `nargo trace`); Build runs the project's build through the desktop's
+  main process, and nargo's failure is the status bar's verdict, the BUILD
+  panel's (brought up over the layout) and PROBLEMS' rows.
+
+stage:
+  - use: project-fixture
+    with: { name: noir-build }
+  - use: open-project
+    with: { folder: $project }
+
+steps:
+  - wait: { until: { at: 'strip-tab[label="BUILD"]', present: true }, timeout: 60s }
+  - wait: { until: settled, timeout: 30s }
+  - wait: { until: { at: 'edit-toolbar/panel-button[label="Build"]', present: true }, timeout: 60s }
+  - wait: { until: { at: 'edit-toolbar/panel-button[label="Build"]', enabled: true }, timeout: 60s }
+  - expect: { at: 'edit-toolbar/panel-button[label="Run"]', enabled: true, title: { contains: "nargo trace" } }
+  - click: { at: 'edit-toolbar/panel-button[label="Build"]' }
+    settle: false
+  - wait: { until: { at: status-line, build-status: { matches: "^Build failed: 2 errors?, 1 warning" } }, timeout: 120s }
+  # D-71: the failure brings BUILD up, the verdict first; PROBLEMS, from
+  # its strip tab, has nargo's diagnostics.
+  - wait: { until: { at: build-panel, where: overlay }, timeout: 30s }
+  - expect: { at: build-panel, verdict: { contains: "Build failed" } }
+  - expect: { at: build-panel, verdict: { contains: "exit code 1" } }
+  - click: { at: auto-hide-backdrop }
+  - wait: { until: { at: auto-hide-overlay, absent: true }, timeout: 15s }
+  - click: { at: 'strip-tab[label="PROBLEMS"]' }
+  - wait: { until: { at: problems-panel, count: 3 }, timeout: 30s }
+  - expect: { at: problems-panel, errors: 2, warnings: 1 }
+  - expect: { at: problems-panel, assert: 'has-problem-at("src/util.nr", "3:22", error)' }
+  - expect: { at: problems-panel, assert: 'has-problem-at("src/main.nr", "5:19", error)' }
+  - expect: { at: problems-panel, assert: 'has-problem-at("src/util.nr", "2:9", warning)' }
+  - click: { at: 'strip-tab[label="BUILD"]' }
+  - wait: { until: { at: build-panel, present: true }, timeout: 15s }
+  - expect: { at: build-panel, state: failed }

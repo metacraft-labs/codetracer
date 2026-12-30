@@ -32,6 +32,7 @@
 ## No mocks: the binary, the engine and the recordings are the product's.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import ../../tui/tests/fixtures/fixture_provider
 import std/[json, os, osproc, streams, strtabs, strutils, tempfiles, unittest]
 import ./gpui_child_env
@@ -43,7 +44,7 @@ import styles/generated/design_tokens
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 93
+const ExpectedAssertions = 95
   ## 104 -> 90, measured 2026-10-22 with `__name__`'s history under both
   ## engine rules: since `12d7cd18b` a value's history keeps an entry only
   ## when the value CHANGED, so `__name__` (bound once) has 1 entry where it
@@ -52,6 +53,8 @@ const ExpectedAssertions = 93
   ## so exactly.
   ## 90 -> 93, 2026-10-23: the Call Trace's track case also presses the
   ## track where a call row is drawn under it (three checks).
+  ## 93 -> 95, 2026-11-09: the editor's menu grew to 11 entries (the inline
+  ## breakpoint rows), and the Shift + right-click case checks each of them.
 
 var countedAssertions = 0
 
@@ -92,7 +95,7 @@ proc windowPlan(ops: string; subject: string; pre: seq[string] = @[];
   args.add subject
   let errFile = genTempPath("plat51-gpui-plan-", ".err")
   let p = startProcess("/bin/sh",
-    args = @["-c", "exec timeout 120 \"$0\" \"$@\" 2>" & quoteShell(errFile),
+    args = @["-c", gpuiRunScript("2>" & quoteShell(errFile)),
              bin] & args, env = env, options = {})
   let output = p.outputStream.readAll()
   let rc = p.waitForExit()
@@ -101,7 +104,7 @@ proc windowPlan(ops: string; subject: string; pre: seq[string] = @[];
   removeFile(errFile)
   removeDir(state)
   if rc != 0:
-    checkpoint("codetracer-gpui exited " & $rc & ": " & trace)
+    checkpoint("codetracer-gpui " & gpuiExitText(rc) & ": " & trace)
     raise newException(IOError, "the window plan run failed (" & ops & ")")
   parseJson(output)
 
@@ -372,7 +375,6 @@ suite "PLAT-51 GPUI: values, the caret, menus, the omnibox, the pointer":
     ck marks[0].attr(PointerMarkAttribute) == "highlight_line_arrow.svg"
     ck not plan.textOf.contains("▶")
 
-suite "PLAT-51 GPUI plan: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

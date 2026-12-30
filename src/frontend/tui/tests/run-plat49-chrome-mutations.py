@@ -126,20 +126,23 @@ PANEVIEWS = "src/frontend/view_vocabulary/pane_views.nim"
 CALLVM = "src/frontend/viewmodel/viewmodels/calltrace_vm.nim"
 EVLOGVM = "src/frontend/viewmodel/viewmodels/event_log_vm.nim"
 STORE = "src/frontend/viewmodel/store/replay_data_store.nim"
-INTERACT = "src/frontend/headless_app/layout_interaction.nim"
-GLHIT = "src/frontend/headless_app/golden_layout_hit.nim"
-LAYMODEL = "src/frontend/headless_app/layout_model.nim"
-HOVER = "src/frontend/headless_app/auto_hide_hover.nim"
+INTERACT = "libs/ct-docking-layout/src/ct_docking_layout/layout_interaction.nim"
+GLHIT = "libs/ct-docking-layout/src/ct_docking_layout/golden_layout_hit.nim"
+LAYMODEL = "libs/ct-docking-layout/src/ct_docking_layout/layout_model.nim"
+HOVER = "libs/ct-docking-layout/src/ct_docking_layout/auto_hide_hover.nim"
 SESSTABS = "src/frontend/headless_app/session_tabs.nim"
 CALLVIEW = "src/frontend/tui/app/views/call_trace.nim"
 EVLOGVIEW = "src/frontend/tui/app/views/event_log.nim"
 TUISESSION = "src/frontend/tui/host/tui_session.nim"
 # The native hosts' shared driver (`ad7805dbd`): what follows a call-trace
 # click or toggle, for the terminal and GPUI alike.
-SESSDRIVER = "src/frontend/tui/host/session_driver.nim"
-NATIVEHOST = "src/frontend/tui/host/native_host.nim"
+SESSDRIVER = "src/frontend/host/session_driver.nim"
+NATIVEHOST = "src/frontend/host/native_host.nim"
 GPUILEAVES = "src/frontend/gpui/app/leaves.nim"
-GESTURES = "src/frontend/gpui/window_gestures.nim"
+# `window_gestures.nim` left the subjects 2026-11-14: since `24a718a9f2` a
+# label click is a press of the label (`layout.toggle-docked-pane`, decided in
+# `gpui/main.nim` from the committed layout), and the direction the gesture
+# computes no longer decides anything (FT11, re-aimed below, SURVIVED there).
 # `ui/event_log.nim` and `ui/calltrace.nim` are no longer subjects: the
 # desktop draws both panes through the ONE generic view each
 # (`1c18341dd`, `730399e0e`) and decodes the call trace with the shared
@@ -171,6 +174,9 @@ T2 = "src/frontend/tui/tests/test_plat49_panes_shell.nim"
 REF2 = "src/frontend/tui/tests/test_plat49_panes_reference.nim"
 PTY2 = "src/frontend/tui/tests/real_terminal/test_plat49_panes.nim"
 GPLAN2 = "src/frontend/gpui/tests/test_plat49_panes_gpui_plan.nim"
+GPLAN54 = "src/frontend/gpui/tests/test_plat54_gpui_agent_activity.nim"
+  # PLAT-54's window suite: a live agent session's tab, read off the window's
+  # render plan, carries one progress pie (ST9's killer).
 DESKTOP_GATE_B = DESKTOP_GATE + "#panes"
 SPEC_B = "src/tests/gui/tests/visual/plat49-panes-capture.spec.ts"
 
@@ -185,7 +191,7 @@ SUBJECTS = [TOPBAR, SHELL, BINDING, RUNTIME, ROLES, STATUS, VARS, TUIMAIN,
             GPUIMAIN, PRODMODE, CARET,
             CALLVM, EVLOGVM, STORE, INTERACT, LAYMODEL, HOVER, SESSTABS,
             CALLVIEW, EVLOGVIEW, TUISESSION, NATIVEHOST, GPUILEAVES,
-            GESTURES, SESSDRIVER, OMNISRC,
+            SESSDRIVER, OMNISRC,
             FOOTERINFO, TUIAPP, DESKEVLOGVIEW, GPUISHELL, GLHIT]
 SUITES = [VMU, T1, REF, PROF, PTY, GPLAN, DESKTOP_GATE,
           VMU2, T2, REF2, PTY2, GPLAN2, DESKTOP_GATE_B]
@@ -219,7 +225,7 @@ SUITE_KIND = {
 }
 BINARY_SUITES = {PTY, PTY2}
   # graded against a REBUILT codetracer-tui
-GPUI_BINARY_SUITES = {GPLAN, GPLAN2}
+GPUI_BINARY_SUITES = {GPLAN, GPLAN2, GPLAN54}
   # read the WINDOW's render plan of a REBUILT codetracer-gpui
 UNISOLATED_SUITES: set = set()
 
@@ -228,6 +234,12 @@ ANSWER_FILES = [ROOT / "src/tests/visual/answers" / n for n in
                 ("plat49-chrome.electron.json", "plat49-panes.electron.json")]
   # what the desktop gates write; restored after every run (`run_electron`)
 SUITE_TIMEOUT = int(os.environ.get("CT_P49_SUITE_TIMEOUT", "3600"))
+# The desktop gate's own bound. Its capture script first builds this
+# checkout's desktop prefix with `repro build`, and with repro 0.2.27 that one
+# build takes 60-90 minutes on the x86_64-linux workstation (serial producer
+# interface extraction, reprobuild-pm issues 6afc8f22). Under SUITE_TIMEOUT
+# the gate was killed inside the build every time and graded nothing.
+ELECTRON_TIMEOUT = int(os.environ.get("CT_P49_ELECTRON_TIMEOUT", "9000"))
 SHIM = Path(os.environ.get("ISONIM_GPUI_SHIM_DIR",
                            str(ROOT.parent / "isonim-gpui/rust/target/debug")))
 RESULT_LINE = re.compile(r"^\s*(?:\x1b\[[0-9;]*m)*\[(OK|FAILED)\]\s*"
@@ -292,7 +304,9 @@ V2_ZONES = "a quarter on each side, the SMALLER centre joins (PLAT-51)"
 V2_HALVES = "a tab's left half inserts before it, its right half after it"
 V2_OPEN = "open, one at a time, close; never persisted"
 V2_HOVER = "a preview after the delay; leaving closes it after the grace"
-V2_AGENT = "an agent working in the session: its progress on the tab"
+V2_AGENT = ("an agent working in the session: its progress in the tooltip, "
+            "not the tab's words")
+S2_PIE = "one pie per agent tab, in its ground's ink at 3.3:1, no n/m on the tab"
 S2_SWEEP = "the hit-test answers GoldenLayout's quarters, cell by cell"
 S2_HALVES = ("a tab's halves insert before and after it; a click is still "
              "that tab's")
@@ -344,8 +358,10 @@ P3_EDGE = "a drag to the layout's right edge splits the whole layout there"
 P3_ADD = "a recording opened in a new tab, switched to and back, closed"
 G3_ADD = ("the + with one session; a recording chosen opens beside it; a "
           "tab switches; a close stops it")
+G4_AGENTPIE = "a live session: rows arrive over ACP, the tab and the pane agree"
 
 CASE_SUITE = {
+    G4_AGENTPIE: GPLAN54,
     V_TOOLTIP: VMU, V_PLACEHOLDER: VMU, V_CARET: VMU, V_OVERWRITE: VMU,
     V_CATEGORY: VMU,
     S_CLICK: T1, S_DIVIDER: T1, S_STRIPS: T1, S_DIVSURFACE: T1,
@@ -363,7 +379,7 @@ CASE_SUITE = {
     V2_OPEN: VMU2, V2_HOVER: VMU2, V2_AGENT: VMU2,
     S2_SWEEP: T2, S2_HALVES: T2, S2_LONE: T2, S2_FOOTER: T2, S2_DOCK: T2,
     S2_ROLES: T2, S2_HIT: T2, S2_LOGHEAD: T2, S2_TABS: T2, S2_TABTIP: T2,
-    S2_REALTABS: T2,
+    S2_REALTABS: T2, S2_PIE: T2,
     R2_ROWS: REF2,
     P2_JUMP: PTY2, P2_LOG: PTY2, P2_HOVER: PTY2, P2_CLICKS: PTY2,
     G2_ROWS: GPLAN2, G2_JUMP: GPLAN2, G2_LOG: GPLAN2, G2_FOOTER: GPLAN2,
@@ -405,9 +421,13 @@ ARMS = [
         "        if dr.item >= 0 and lv.items[dr.item].index == entered:\n          row = 1\n",
         R_TERMMENU,
         "the terminal's submenu starts at the top, not level with its folder"),
+    # MN3 RE-AIMED 2026-11-09: `e91f95ce8` routes Right to the named
+    # operation `menu.enter-folder`; the defect is unchanged.
     Arm("MN3", RUNTIME,
-        '  of "Right": discard vm.enterFolder()\n',
-        '  of "Right": vm.moveHighlight(1)\n',
+        '  programMenu.bindOp("menu.enter-folder", act do:\n'
+        '    discard rt.app.menu.enterFolder())\n',
+        '  programMenu.bindOp("menu.enter-folder", act do:\n'
+        '    rt.app.menu.moveHighlight(1))\n',
         P_MENU,
         "Right on a folder moves the highlight instead of opening the submenu"),
     Arm("GM1", WINTOP,
@@ -415,9 +435,13 @@ ARMS = [
         "          y = r.rect.y - 4\n      x = px\n",
         R_GPUIMENU,
         "GPUI's submenu popover opens over its parent"),
+    # GM2 RE-AIMED 2026-11-09: `e91f95ce8` routes GPUI's Right to the named
+    # operation `menu.enter-folder`; the defect is unchanged.
     Arm("GM2", GPUIMAIN,
-        '    of "right": discard gMenu.enterFolder()\n',
-        '    of "right": gMenu.moveHighlight(1)\n',
+        '  programMenu.bindOp("menu.enter-folder", act do:\n'
+        '    discard gMenu.enterFolder()\n',
+        '  programMenu.bindOp("menu.enter-folder", act do:\n'
+        '    gMenu.moveHighlight(1)\n',
         G_MENU,
         "GPUI's Right key moves the highlight instead of opening the submenu"),
 
@@ -427,8 +451,10 @@ ARMS = [
         "    (abs(col - b.pressCol) >= 0 or\n",
         S_CLICK,
         "no drag threshold: any press is past it"),
+    # Re-aimed at the rewritten site (codetracer 14cff691a: a press marks
+    # the pick through `markPick`): the same "pick up at once" defect.
     Arm("DG2", BINDING,
-        '        b.pendingPick = tab\n        return action(lasNoGesture, "pressed the " & $tab.get & " tab")\n',
+        '        b.markPick(builtinRef(tab.get))\n        return action(lasNoGesture, "pressed the " & $tab.get & " tab")\n',
         '        return b.beginDrag(tab.get)\n',
         S_CLICK,
         "a press on a tab picks it up at once (the old behaviour)"),
@@ -478,9 +504,10 @@ ARMS = [
         "GPUI's State pane titles itself again under its strip"),
 
     # --- 3. a lone editor's tab is its file ----------------------------------
+    # ET1 RE-AIMED 2026-12-28: 8975581ba nested the assignment one level deeper.
     Arm("ET1", SHELL,
-        "    if file.len > 0:\n      lone = file\n",
-        "    if false:\n      lone = file\n",
+        "      if file.len > 0:\n        lone = file\n",
+        "      if false:\n        lone = file\n",
         P_STRIPS,
         "the terminal's lone editor tab names the pane, not its file"),
     # ET2 RE-AIMED 2026-10-17: the label is the file's folder and name now
@@ -596,9 +623,11 @@ ARMS = [
         "                shape: ckBlock),\n",
         P_OMNIBAR,
         "the terminal's caret is a block while inserting"),
+    # OB5 RE-AIMED 2026-12-07 (CTF-M3 slice 4e): the field is painted on its
+    # segment's row, the bar's, which moves down below rows of tabs.
     Arm("OB5", TOPBAR,
-        "        g.fillSurface(0, s.col, s.width, 1, OmnibarGround)\n        g.paint(0, s.col, spaces(s.width), OmnibarTextStyle)\n",
-        "        g.fillSurface(0, s.col, s.width, 1, srSurfaceTopBar)\n        g.paint(0, s.col, spaces(s.width),\n                CellStyle(role: srChromeText, surface: srSurfaceTopBar))\n",
+        "        g.fillSurface(s.row, s.col, s.width, 1, OmnibarGround)\n        g.paint(s.row, s.col, spaces(s.width), OmnibarTextStyle)\n",
+        "        g.fillSurface(s.row, s.col, s.width, 1, srSurfaceTopBar)\n        g.paint(s.row, s.col, spaces(s.width),\n                CellStyle(role: srChromeText, surface: srSurfaceTopBar))\n",
         S_FIELD,
         "the omnibar field on the bar's own ground (PLAT-51: the editor's)",
         # The text is painted on the field's surface over the whole box, so
@@ -690,9 +719,11 @@ ARMS = [
         "    lines, start, body.getOrDefault(\"totalCallsCount\").getBiggestInt(0).uint64)\n",
         R2_ROWS,
         "the native decoder drops every call's arguments and return value"),
+    # CT4 RE-AIMED 2026-12-07: b39e640be gave the return value a tooltip,
+    # whose decoder repeats this line; the arm is the text's.
     Arm("CT4", STORE,
-        "  if v.getOrDefault(\"kind\").getInt(NoneValueKind) == NoneValueKind: return \"\"\n",
-        "",
+        "  if v.getOrDefault(\"kind\").getInt(NoneValueKind) == NoneValueKind: return \"\"\n  present(toPValue(v), CalltraceArgBudget).root.text\n",
+        "  present(toPValue(v), CalltraceArgBudget).root.text\n",
         V2_WIRE,
         "a call that returned None shows ` => None`"),
     Arm("CT5", CALLVIEW,
@@ -713,16 +744,20 @@ ARMS = [
         "  let toggleCol = origin + call.depth * CallRowIndentCells + 1\n",
         S2_HIT,
         "a press on the toggle is read one cell to the left of it"),
+    # CT8 RE-AIMED 2026-11-09: `e91f95ce8` runs a row press as the named
+    # operation `calltrace.go-to-call`; the defect is unchanged.
     Arm("CT8", RUNTIME,
-        "      of cthRow:\n        outcome.jumpsToCall = true\n",
-        "      of cthRow:\n        outcome.jumpsToCall = false\n",
+        '  onTarget("calltrace.go-to-call"):\n    outcome.jumpsToCall = true\n',
+        '  onTarget("calltrace.go-to-call"):\n    outcome.jumpsToCall = false\n',
         P2_JUMP,
         "a click on a call-trace row goes nowhere"),
     # CT9 RE-AIMED 2026-10-23: `ad7805dbd` moved the terminal's toggle into
     # the hosts' shared driver (`session_driver.toggleCallChildren`).
+    # RE-AIMED 2026-12-25 (D-117): the toggle and the menu's Expand All
+    # Children / Collapse share `session_driver.showCallChildren`.
     Arm("CT9", SESSDRIVER,
-        "  let command = if collapse: \"ct/collapse-calls\" else: \"ct/expand-calls\"\n",
-        "  let command = if collapse: \"ct/expand-calls\" else: \"ct/collapse-calls\"\n",
+        "  let command = if show: \"ct/expand-calls\" else: \"ct/collapse-calls\"\n",
+        "  let command = if show: \"ct/collapse-calls\" else: \"ct/expand-calls\"\n",
         P2_JUMP,
         "the terminal's toggle expands an expanded call instead of collapsing it"),
     Arm("CT10", GPUILEAVES,
@@ -732,9 +767,11 @@ ARMS = [
         "GPUI draws the arguments in the body text, not their colour"),
     # CT11 RE-AIMED 2026-10-23: `ad7805dbd`: GPUI's row press goes to the
     # call through the shared driver (`session_driver.jumpToCall`).
+    # CT11 RE-AIMED again 2026-11-09: `e91f95ce8` runs GPUI's row press as
+    # the named operation `calltrace.go-to-call`.
     Arm("CT11", GPUIMAIN,
-        "  let why = gSession.jumpToCall(row.index)\n",
-        "  let why = \"\"\n",
+        "    let why = gSession.jumpToCall(c.target.index)\n",
+        "    let why = \"\"\n",
         G2_JUMP,
         "a press on a GPUI call-trace row goes nowhere"),
     Arm("CT12", NATIVEHOST,
@@ -750,9 +787,11 @@ ARMS = [
     # CT14 RE-AIMED 2026-10-23: `730399e0e` made the desktop decode its call
     # trace sections with the shared store (`applyCalltraceResponse`), so its
     # return values come from `callArgsOf`, the line the native decoder uses.
+    # CT14 RE-AIMED 2026-12-07: b39e640be added the return value's tooltip
+    # to the `__return` argument.
     Arm("CT14", STORE,
-        "  if r.len > 0:\n    result.add CallArg(name: \"__return\", text: r)\n",
-        "  if false:\n    result.add CallArg(name: \"__return\", text: r)\n",
+        "  if r.len > 0:\n    result.add CallArg(name: \"__return\", text: r,\n",
+        "  if false:\n    result.add CallArg(name: \"__return\", text: r,\n",
         D_DESKTOP_B,
         "the desktop's decoder drops the return values again"),
 
@@ -788,9 +827,11 @@ ARMS = [
         "  let shown = model.columns.order\n  for k, col in shown:\n",
         S2_LOGHEAD,
         "the terminal's rows draw every column, hidden ones included"),
+    # EL6 RE-AIMED 2026-12-01: the columns are saved right after they are
+    # set, before they are described.
     Arm("EL6", RUNTIME,
-        "  rt.app.eventLog.columns = c\n  describeColumns(c)\n",
-        "  describeColumns(c)\n",
+        "  rt.app.eventLog.columns = c\n  if not rt.saveEventLogLayout.isNil:\n",
+        "  if not rt.saveEventLogLayout.isNil:\n",
         P2_LOG,
         "`:column-show` reports a change it never makes"),
     # EL7 RE-AIMED 2026-10-17: the GPUI event log is drawn natively by
@@ -867,9 +908,11 @@ ARMS = [
         "    if false:\n",
         S2_LONE,
         "a lone pane's strip is in its drop body: a drop there splits"),
+    # Anchored on the line before (codetracer a15899931 added a second,
+    # identical line in another proc): the same `tabAtCell` site.
     Arm("DZ7", BINDING,
-        "  let info = nodeInfoAtPath(b.layout.tree, childPathOf(stackPath.get, at))\n",
-        "  let info = nodeInfoAtPath(b.layout.tree, childPathOf(stackPath.get,\n                                                      min(at + 1, region.tabs.high)))\n",
+        "    return none(PaneKind)\n  let info = nodeInfoAtPath(b.layout.tree, childPathOf(stackPath.get, at))\n",
+        "    return none(PaneKind)\n  let info = nodeInfoAtPath(b.layout.tree, childPathOf(stackPath.get,\n                                                      min(at + 1, region.tabs.high)))\n",
         S2_HALVES,
         "a click on a tab activates its neighbour"),
     Arm("DZ8", WINGEOM,
@@ -909,13 +952,16 @@ ARMS = [
         "        let want = if opening: i == at or next.docked[i].open\n",
         V2_OPEN,
         "opening a docked pane leaves another one open"),
+    # FT7/FT8 RE-AIMED: the delays are the caller's (`initAutoHideHover`'s
+    # parameters, CodeTracer's values in `codetracer_panes`), so the timer
+    # lines read the machine's own field; the defect is unchanged.
     Arm("FT7", HOVER,
-        "      h.pendingAt = nowMs + HoverPreviewDelayMs\n",
+        "      h.pendingAt = nowMs + h.previewDelayMs\n",
         "      h.pendingAt = nowMs\n",
         V2_HOVER,
         "the preview opens the moment the pointer arrives"),
     Arm("FT8", HOVER,
-        "      h.leaveAt = nowMs + LeaveDismissDelayMs\n",
+        "      h.leaveAt = nowMs + h.leaveDelayMs\n",
         "      h.leaveAt = nowMs\n",
         V2_HOVER,
         "the preview closes the moment the pointer leaves"),
@@ -931,9 +977,14 @@ ARMS = [
         "      # the pointer rested on a label, a dismissal due after it left.\n      let hoverChanged = false or\n",
         P2_HOVER,
         "the terminal's loop never runs the hover's clock"),
-    Arm("FT11", GESTURES,
-        "        let cmd = if layout.docked[at].open: cmdCloseDocked(was.source)\n                  else: cmdOpenDocked(was.source)\n",
-        "        let cmd = cmdCloseDocked(was.source)\n",
+    # FT11 RE-AIMED 2026-11-14: `24a718a9f2` routes a label's click through
+    # the pointer keymap; `layout.toggle-docked-pane` in the window docks the
+    # pane open or closes it. Graded in `window_gestures.nim` after that
+    # change it SURVIVED (no case noticed): the code it mutated no longer
+    # decides. Same defect, in the code that now carries it.
+    Arm("FT11", GPUIMAIN,
+        "    applyGestureCommand(r, if open: cmdCloseDocked(c.target.pane)\n                           else: cmdOpenDocked(c.target.pane))\n",
+        "    applyGestureCommand(r, cmdCloseDocked(c.target.pane))\n",
         G2_DOCK,
         "a GPUI label click never docks its pane open"),
     # FT12 RE-AIMED 2026-10-17: the desktop's layout runs directly into its
@@ -955,10 +1006,13 @@ ARMS = [
         "GPUI draws the open pane over the arrangement"),
 
     # --- 7. session tabs -------------------------------------------------------
+    # ST1 RE-AIMED 2026-12-07: 6b9b07e91 moved the tab's progress from its
+    # words to its pie (`session_tabs.pieOf`); with no milestones the pie
+    # shows unknown progress.
     Arm("ST1", SESSTABS,
-        "    result.add \" \" & $a.completed & \"/\" & $a.total\n",
-        "    discard\n",
-        V2_AGENT,
+        "                   a.completed, a.total, puMilestones))\n",
+        "                   0, 0, puMilestones))\n",
+        S2_PIE,
         "a tab whose agent works shows no progress"),
     Arm("ST2", SESSTABS,
         "  if p.len > 0:\n    result.add \" — \" & p\n",
@@ -970,14 +1024,18 @@ ARMS = [
         "                              closable: true,\n",
         S2_REALTABS,
         "a lone session's tab offers a close control"),
+    # ST4 RE-AIMED 2026-12-07 (CTF-M3 slice 4e): the terminal's tabs are
+    # the caption strip's, whose gap the layout reads from its metrics.
     Arm("ST4", TOPBAR,
-        "  SessionTabGapCells* = 1\n",
-        "  SessionTabGapCells* = 0\n",
+        "  var metrics = CaptionStripCells\n",
+        "  var metrics = CaptionStripCells\n  metrics.gap = 0\n",
         S2_TABS,
         "the terminal's session tabs run together with no bar between"),
+    # ST5 RE-AIMED 2026-12-07: 6b9b07e91 moved a tab's role into
+    # `sessionTabRole`, which its ground and its pie's ink also read.
     Arm("ST5", TOPBAR,
-        "      let role = if t.active: srTabActive else: srSessionTab\n",
-        "      let role = if t.active: srTabActive else: srTabInactive\n",
+        "  if active: srTabActive else: srSessionTab\n",
+        "  if active: srTabActive else: srTabInactive\n",
         S2_TABS,
         "an inactive session tab on the strips' raised ground"),
     Arm("ST6", TOPBAR,
@@ -990,15 +1048,20 @@ ARMS = [
         "    \"\"\n",
         S2_TABTIP,
         "a hovered session tab shows no tooltip"),
+    # ST8 RE-AIMED 2026-12-07 (CTF-M3 slice 4e): the tabs are placed by the
+    # shared fit, whose `gap` sets the room between them.
     Arm("ST8", WINTOP,
-        "    x += w + SessionTabGapPx\n",
-        "    x += w\n",
+        "  let fit = captionStripFitOf(CaptionStripPx, tabCount, active,\n",
+        "  let fit = captionStripFitOf(CaptionStripMetrics(tabMin: CaptionStripPx.tabMin, tabMax: CaptionStripPx.tabMax, gap: 0), tabCount, active,\n",
         G2_TABS,
         "GPUI's session tabs run together with no gap"),
-    Arm("ST9", WINTOP,
-        "      of aslConnecting, aslRunning: \"⟳ \"\n",
-        "      of aslConnecting, aslRunning: \"\"\n",
-        G2_TABS,
+    # ST9 RE-AIMED 2026-12-07: 6b9b07e91 replaced the tab's indicator glyph
+    # with the progress pie, which the window draws (`main.nim`); PLAT-54's
+    # live session reads it off the window's render plan.
+    Arm("ST9", GPUIMAIN,
+        "      let pie = pieOf(t.agent)\n      if pie.isSome:\n        r.appendChild(b, drawPie(",
+        "      let pie = pieOf(t.agent)\n      if false:\n        r.appendChild(b, drawPie(",
+        G4_AGENTPIE,
         "GPUI's tab draws no indicator for a working agent"),
 
     # --- the leftover: a click says nothing -----------------------------------
@@ -1031,7 +1094,7 @@ ARMS = [
         G2_FOOTER,
         "GPUI's labels over its footer's file info"),
     Arm("FO5", FOOTERINFO,
-        "  @[toName(toLangFromFilename(path)), FooterEncoding]\n",
+        "  @[footerLanguageName(path), FooterEncoding]\n",
         "  @[\"Text\", FooterEncoding]\n",
         V3_INFO,
         "the file info names no language"),
@@ -1153,9 +1216,13 @@ ARMS = [
         "GPUI's tab click switches the strip, not the window"),
     # NT8 RE-AIMED 2026-10-17: the caption bar's row ends at `x1` (the
     # measured desktop bar); the "+" is laid out against it.
+    # RE-AIMED again 2026-12-05: the tabs' room now ends at `stripEnd`, before
+    # the inbox group the bar keeps at its end; the defect is unchanged.
+    # NT8 RE-AIMED 2026-12-07 (CTF-M3 slice 4e): the "+" is placed with the
+    # Agent Harbor item as the fit's add slot, at the strip's end.
     Arm("NT8", WINTOP,
-        "  if canAddTab and x + SessionTabAddPx <= x1:\n",
-        "  if false:\n",
+        "      if canAddTab:\n        result.segs.add GTopSeg(part: gtTabAdd,\n",
+        "      if false:\n        result.segs.add GTopSeg(part: gtTabAdd,\n",
         G3_ADD,
         "GPUI's band has no \"+\""),
     Arm("NT9", NATIVEHOST,
@@ -1297,9 +1364,18 @@ def run_electron(path: str, grep: str) -> RunResult:
     try:
         proc = subprocess.run(["bash", suite_file(path), "-g", grep], cwd=ROOT,
                               capture_output=True, text=True,
-                              timeout=SUITE_TIMEOUT, encoding="utf-8",
+                              timeout=ELECTRON_TIMEOUT, encoding="utf-8",
                               errors="replace", env=env)
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as hung:
+        # The capture names each step as it starts (`PLAT-49: ... step:`), so
+        # what it printed before the kill says which step did not finish.
+        print(f"      ---- {path}: NO RESULT AFTER {ELECTRON_TIMEOUT}s;"
+              " what the capture printed ----")
+        for stream in (hung.stdout, hung.stderr):
+            text = (stream.decode("utf-8", "replace")
+                    if isinstance(stream, bytes) else (stream or ""))
+            for line in text.splitlines()[-15:]:
+                print("      " + line)
         return RunResult(rc=1, ran=False, hung=True)
     finally:
         for a in ANSWER_FILES:
@@ -1422,6 +1498,21 @@ def build_for(suite: str) -> bool:
 
 
 _ACTIVE: list | None = None
+_DIRTY: set = set()
+  # binaries last built from a MUTATED tree ("tui", "gpui")
+
+
+def rebuild_restored() -> bool:
+    """Rebuild every binary a mutant left behind, from the restored tree."""
+    ok = True
+    if "tui" in _DIRTY:
+        ok = build_tui() and ok
+    if "gpui" in _DIRTY:
+        ok = build_gpui() and ok
+    _DIRTY.clear()
+    if not ok:
+        print("the restored tree's binary does not build")
+    return ok
 
 
 def install_restore_on_signal() -> None:
@@ -1563,6 +1654,7 @@ def check_control_hashes() -> bool:
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
 
 
 def main() -> int:
@@ -1571,6 +1663,9 @@ def main() -> int:
     refused = refuse_undeclared_arms(sys.argv[1:], globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     only = None
     for arg in sys.argv[1:]:
         if arg == "--needle-scan":
@@ -1630,6 +1725,7 @@ def main() -> int:
     killed = 0
     global _ACTIVE
     for arm in wanted:
+        run_log_tag(arm)
         originals = {path: read_source(path) for path, _f, _r in arm.edits()}
         if any(originals[path].count(find) != 1
                for path, find, _r in arm.edits()):
@@ -1655,10 +1751,14 @@ def main() -> int:
                 if digest(p) != baseline[p]:
                     print(f"{arm.id:<4} HARNESS-FAILURE      {p} did not "
                           "restore to its control bytes")
+                    rebuild_restored()
                     return 2
-            if not build_for(suite):
-                print("the restored tree's binary does not build")
-                return 2
+            # The restored tree's binary is rebuilt before the harness exits
+            # (`rebuild_restored`), not after every arm: the next arm graded
+            # on that binary rebuilds it with its own defect anyway, and no
+            # other suite runs it. That halves the builds of a binary arm.
+            if suite in BINARY_SUITES or suite in GPUI_BINARY_SUITES:
+                _DIRTY.add(suite in BINARY_SUITES and "tui" or "gpui")
         if res.hung:
             verdict, note = "HUNG", f"no result in {SUITE_TIMEOUT}s"
             problems += 1
@@ -1677,6 +1777,8 @@ def main() -> int:
         print(f"{arm.id:<4} {verdict:<16} {note}")
         sys.stdout.flush()
 
+    if not rebuild_restored():
+        problems += 1
     print(f"\n{killed}/{len(wanted)} killed, {problems} problem(s)")
     return 0 if problems == 0 else 1
 

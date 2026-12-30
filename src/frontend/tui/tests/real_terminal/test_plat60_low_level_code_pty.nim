@@ -19,12 +19,14 @@
 ## `replay-server`, a real pty (TermAssert + libvterm).
 
 import std/[monotimes, os, strutils, times, unittest]
+import ../../../../common/assertion_tally
 from std/unicode import runeLen, runeSubStr
 
 import term_assert
 
 import ../fixtures/fixture_provider
 import ./lifecycle_support
+import ./screen_tick
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
@@ -63,14 +65,9 @@ proc waitScreen(sess: var TuiTestSession; needle: string;
     "'" & needle & "' never appeared; screen:\n" & result.join("\n"))
 
 proc tickOf(line: string): int =
-  let at = line.find("tick: ")
-  if at < 0: return -1
-  var n = ""
-  for ch in line[at + 6 .. ^1]:
-    if ch in {'0' .. '9'}: n.add ch
-    elif ch == ',': discard
-    else: break
-  if n.len == 0: -1 else: parseInt(n)
+  ## The debugger's tick a status row says: its location (`…:<line>#<ticks>`),
+  ## else a note's (`screen_tick.statusTick`).
+  statusTick(line)
 
 proc press(sess: var TuiTestSession; row, col: int; button = 0) =
   sess.send("\x1b[<" & $button & ";" & $(col + 1) & ";" & $(row + 1) & "M")
@@ -122,7 +119,7 @@ suite "PLAT-60 on a real terminal: the Low Level Code pane":
     settleOnDebugger(sess, Cols, Rows)
     let before = sess.screen()
     ck before.join("\n").find("Low Level Code") < 0
-    let tick0 = tickOf(before[0])
+    let tick0 = tickOf(before[Rows - 1])
     ck tick0 >= 0
 
     sess.send(AltOne)
@@ -161,10 +158,10 @@ suite "PLAT-60 on a real terminal: the Low Level Code pane":
     sess.press(rows[target].row, rows[target].col + 2)
     let deadline = getMonoTime() + initDuration(milliseconds = 60000)
     var moved = sess.screen()
-    while getMonoTime() < deadline and tickOf(moved[0]) == tick0:
+    while getMonoTime() < deadline and tickOf(moved[Rows - 1]) == tick0:
       sleep(100)
       moved = sess.screen()
-    ck tickOf(moved[0]) != tick0
+    ck tickOf(moved[Rows - 1]) != tick0
     let after = instructionRows(sess.screen(), paneCol, paneWidth)
     var nowPointed = -1
     for i, r in after:
@@ -183,7 +180,6 @@ suite "PLAT-60 on a real terminal: the Low Level Code pane":
     sess.close()
     removeDir(state)
 
-suite "PLAT-60 PTY suite self-check":
-  test "plat60_pty_assertion_count_is_measured":
-    checkpoint("assertions: " & $countedAssertions)
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "plat60_pty_assertion_count_is_measured":
+  checkpoint("assertions: " & $countedAssertions)
+  check countedAssertions == ExpectedAssertions

@@ -2,9 +2,9 @@
 # subjects AND the suites the arms are graded by.
 # Refreshed with --record-control-hashes, gated by the
 # needle scan.
-f1a0d6d78be9e0abe994183dfd3d9c56901f4f8e87ddaa098fc5b10f41c8f095  src/frontend/tui/app/theme/capabilities.nim
-56c9951e9709be281d2cd845265f4a333e155df2fe1fc44c0d7d24ad1de71772  src/frontend/tui/host/terminal_probe.nim
-77c82ded170c6e40324b3d7d51832443b176602424c4312be5c4702bf91f3960  src/frontend/tui/host/terminal_driver.nim
-950fa7ea3516f043674fc99f96a190e531ff9e7a0bdc7b3d6d853270379ffccb  src/frontend/tui/app/tests/test_plat71_terminal_profile.nim
-afffe2abc7b6e516d286660832cf8285ae60af6c78fb3b809fd885411c79445c  src/frontend/tui/tests/test_plat71_terminal_round.nim
-b9f3a5aea6abf78a9cb25c224f6bd7cfe12226b244aa13fc7db951c0eae522f1  src/frontend/tui/tests/real_terminal/test_plat71_terminal_pty.nim
+a1a223ba76a4b30733d0b71c46886747b42d7b9ca0a7b0e8d5e9221a77c0889f  src/frontend/tui/app/theme/capabilities.nim
+104f5897fb0fbdb5894adbace30903edb930a1d5be4799a0e1f7a79a0231b1c3  src/frontend/tui/host/terminal_probe.nim
+a4acfbaa711b3e4b8a0ededca82a5cd2ee562dd8450dacee87b5d1560b63f804  src/frontend/tui/host/terminal_driver.nim
+cde86f9f3f9311e0ffcb6dc3339f4df0b6d3c42eb4f09eb3d50c900539be9a1d  src/frontend/tui/app/tests/test_plat71_terminal_profile.nim
+84f4c84a1f8c1c0150c66125cad1d36d53f9c4f5aecdd38153e05407644d3498  src/frontend/tui/tests/test_plat71_terminal_round.nim
+45aad9a8109365a17359954a8ecf248c2d9fb5386d21beb3a2ca2635fa7451d4  src/frontend/tui/tests/real_terminal/test_plat71_terminal_pty.nim

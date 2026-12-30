@@ -39,6 +39,9 @@ ONE ARM PER CLAIM, each naming the case that must die:
   | CT1 | every call-trace row is given the same call key | "every call-trace row carries its own call key" |
   | SE  | a failed call's Error return is dropped from its row | "a failed call's return is drawn as its error" |
   | CK  | following the debugger's call undoes a row click | test_calltrace_follows_debugger: "the clicked call stays marked at the stop the jump lands on" |
+  | LC  | an older locals answer ends the newer request's loading state | test_stop_loader: "an older answer about a stop since left leaves the newer request loading" |
+  | LS  | a failed load at a new stop shows the last stop's values as this one's | test_stop_loader: "a refused answer at a new stop clears the last stop's rows" |
+  | LR  | the store's own locals request takes every answer for its newest | test_locals_store_decode: "an older refused or list-less answer leaves the newer request loading" |
 
 VD3 GUARDS THE MODEL, NOT THE DRAWING. Every front-end draws an added binding
 and a modified one alike, in the changed-value style
@@ -86,6 +89,7 @@ ROOT = HERE.parents[4]            # .../codetracer
 # The subjects: the code each arm mutates.
 STOPLOADER = "src/frontend/viewmodel/sdk/stop_loader.nim"
 FLOWVM = "src/frontend/viewmodel/viewmodels/flow_vm.nim"
+FLOWTEXT = "src/frontend/viewmodel/viewmodels/flow_value_text.nim"
 ADAPTER = "src/common/value_presentation/json_adapter.nim"
 CHANGES = "src/frontend/viewmodel/viewmodels/value_changes.nim"
 STATEVM = "src/frontend/viewmodel/viewmodels/state_vm.nim"
@@ -97,11 +101,12 @@ STORE = "src/frontend/viewmodel/store/replay_data_store.nim"
 T_LOADER = "src/frontend/viewmodel/tests/unit/test_stop_loader.nim"
 T_JOBS = "src/frontend/viewmodel/tests/unit/test_hsf_sdk_jobs.nim"
 T_FOLLOW = "src/frontend/viewmodel/tests/unit/test_calltrace_follows_debugger.nim"
-SUITES = [T_LOADER, T_JOBS, T_FOLLOW]
+T_DECODE = "src/frontend/viewmodel/tests/unit/test_locals_store_decode.nim"
+SUITES = [T_LOADER, T_JOBS, T_FOLLOW, T_DECODE]
 BACKENDS = ["c", "js"]
 
-TOUCHED = [STOPLOADER, FLOWVM, ADAPTER, CHANGES, STATEVM, CALLTRACEVM,
-           EVENTLOGVM, STORE, T_LOADER, T_JOBS, T_FOLLOW]
+TOUCHED = [STOPLOADER, FLOWVM, FLOWTEXT, ADAPTER, CHANGES, STATEVM, CALLTRACEVM,
+           EVENTLOGVM, STORE, T_LOADER, T_JOBS, T_FOLLOW, T_DECODE]
 CONTROL_HASHES = HERE / "hsf-sdk-mutation-control.sha256"
 
 SUITE_TIMEOUT = 2400
@@ -125,6 +130,9 @@ K_EVENTJUMP = "an event-log row's click jumps to that event"
 K_CALLKEY = "every call-trace row carries its own call key"
 K_ERRORRETURN = "a failed call's return is drawn as its error"
 K_CLICKKEEPS = "the clicked call stays marked at the stop the jump lands on"
+K_SUPERSEDED = "an older answer about a stop since left leaves the newer request loading"
+K_STALEROWS = "a refused answer at a new stop clears the last stop's rows"
+K_OLDREFUSAL = "an older refused or list-less answer leaves the newer request loading"
 
 NAMED_CASES = {
     K_LOCALS: T_LOADER, K_FLOW: T_LOADER,
@@ -133,6 +141,8 @@ NAMED_CASES = {
     K_KEPT: T_JOBS, K_CALLJUMP: T_JOBS, K_EVENTJUMP: T_JOBS,
     K_CALLKEY: T_JOBS, K_ERRORRETURN: T_JOBS,
     K_CLICKKEEPS: T_FOLLOW,
+    K_SUPERSEDED: T_LOADER, K_STALEROWS: T_LOADER,
+    K_OLDREFUSAL: T_DECODE,
 }
 
 BT_SELFTEST = "BlockTracer tools/journeys/selftest.mjs"
@@ -151,9 +161,11 @@ class Arm:
 
 ARMS = [
     Arm(
-        "J", STOPLOADER,
-        "      if not store.applyLocalsResponse(answer.rows, answer.requestedAt):\n",
-        "      if true:\n",
+        # Re-aimed: the stop loader adopts its answer through the store's one
+        # rule (`adoptLocalsAnswer`), so the apply it guards lives there.
+        "J", STORE,
+        "  if not store.applyLocalsResponse(answer.rows, answer.requestedAt):\n",
+        "  if true:\n",
         K_LOCALS,
         "**THE LOCALS ANSWER IS THROWN AWAY.** The request is sent and "
         "answered, and the pane keeps whatever it last showed: every step "
@@ -161,10 +173,16 @@ ARMS = [
         "J/the-locals-reply-is-discarded-again",
     ),
     Arm(
+        # Re-aimed at the follow effect itself: the loads are async values
+        # now, so no key can be marked as sent without asking. The effect's
+        # first run (the stop the session lands on) loads nothing.
         "R", STOPLOADER,
-        "  l.following = true\n  let loader = l\n",
-        "  l.following = true\n  l.sentFor[spLocals] = l.stopKey(spLocals)\n"
-        "  let loader = l\n",
+        "      let sameStopReport =\n",
+        "      if loader.followedStop.len == 0:\n"
+        "        loader.followedStop = stop\n"
+        "        loader.followedReports = reports\n"
+        "        return\n"
+        "      let sameStopReport =\n",
         K_LANDING,
         "**THE LANDING STOP IS TAKEN AS ALREADY LOADED.** Every later stop is "
         "asked about; the position the session opens at shows no locals",
@@ -190,10 +208,17 @@ ARMS = [
         "L/the-value-kind-is-misread",
     ),
     Arm(
-        "F1", FLOWVM,
-        "  result.text = presented.root.text\n",
-        '  result.text = (if value{"text"}.isNil: presented.root.text '
-        'else: "")\n',
+        "F1", FLOWTEXT,
+        # Re-aimed 2026-11-28: ddda832de (present each recorded value of a
+        # flow window once) moved the presentation into `presentFlowValue`.
+        # Re-aimed 2026-12-09: a flow value is now presented when it is drawn
+        # (1adabea3a), so the decode no longer presents it; every reader's
+        # text comes from `presentFlowValue`, and the arm blanks it there.
+        # Same meaning: a value carrying a "text" (a recorded string) is
+        # blanked.
+        "  (sanitizeInlineFlowText(presented.root.text), presented.truncated, valueTooltip(pv))\n",
+        "  result = (sanitizeInlineFlowText(presented.root.text), presented.truncated, valueTooltip(pv))\n"
+        '  if not value{"text"}.isNil: result.text = ""\n',
         K_STRING,
         "**A RECORDED STRING IS DRAWN BLANK.** The overlay keeps its labels, "
         "on the right lines, and says nothing about the strings",
@@ -270,9 +295,14 @@ ARMS += [
     ),
     Arm(
         "SE", STORE,
-        '  if v.getOrDefault("kind").getInt(NoneValueKind) == NoneValueKind: return ""\n',
+        # Re-aimed 2026-12-09: the call's return TOOLTIP (`callReturnTooltipOf`)
+        # repeats the guard line, so the needle carries the line after it,
+        # which only the row's text (`callReturnTextOf`) has.
         '  if v.getOrDefault("kind").getInt(NoneValueKind) == NoneValueKind: return ""\n'
-        '  if v.getOrDefault("kind").getInt(NoneValueKind) == 24: return ""\n',
+        '  present(toPValue(v), CalltraceArgBudget).root.text\n',
+        '  if v.getOrDefault("kind").getInt(NoneValueKind) == NoneValueKind: return ""\n'
+        '  if v.getOrDefault("kind").getInt(NoneValueKind) == 24: return ""\n'
+        '  present(toPValue(v), CalltraceArgBudget).root.text\n',
         K_ERRORRETURN,
         "**A FAILED CALL'S ERROR IS DROPPED FROM ITS ROW.** The call is drawn, "
         "named and placed, and reads as one that returned nothing: a Starknet "
@@ -294,6 +324,49 @@ ARMS += [
         "deeper frame. BlockTracer's journey 25 reads the clicked row back on "
         "the live page",
         "CK/the-follow-overrides-a-row-click",
+    ),
+]
+
+ARMS += [
+    Arm(
+        # Re-aimed at the stop loader: a replaced locals load's answer is
+        # dropped by its sink (`sink.wrap`) before the store's rule sees it,
+        # so that wrap is what keeps an older answer from ending the newer
+        # load. The store's own requests keep `isCurrent` (arm LR).
+        "LC", STOPLOADER,
+        "    onSuccess = sink.wrap(proc(resp: JsonNode) =\n"
+        "      var answer =\n",
+        "    onSuccess = (proc(resp: JsonNode) =\n"
+        "      var answer =\n",
+        K_SUPERSEDED,
+        "**AN OLDER LOCALS ANSWER ENDS THE NEWER REQUEST'S LOADING STATE.** A "
+        "move sends a new request while the last one is still out; the older "
+        "answer, dropped as being about a stop the user left, still marks the "
+        "locals loaded, and the pane stops saying it is loading the stop on "
+        "screen",
+        "LC/an-older-answer-ends-the-newer-load",
+    ),
+    Arm(
+        "LS", STOPLOADER,
+        "    if store.locals.loadedForRRTicks.val != ticks:\n",
+        "    if false:\n",
+        K_STALEROWS,
+        "**A FAILED LOAD SHOWS THE LAST STOP'S VALUES AS THIS ONE'S.** The "
+        "engine refuses the locals at the new stop, the pane says the load "
+        "failed, and the rows it keeps showing are the previous stop's",
+        "LS/a-failed-load-keeps-the-last-stops-rows",
+    ),
+    Arm(
+        "LR", STORE,
+        "      let isCurrent = s.localsRequestSeq == requestSeq\n",
+        "      let isCurrent = true\n",
+        K_OLDREFUSAL,
+        "**THE STORE'S OWN LOCALS REQUEST TAKES AN OLDER ANSWER FOR ITS NEWEST.** "
+        "A move sends a new request while the last one is still out; the older "
+        "request's late refusal marks the locals failed, or its late answer with "
+        "no list marks them loaded at the old tick, while the stop on screen is "
+        "still loading",
+        "LR/an-older-answer-ends-the-stores-newer-load",
     ),
 ]
 
@@ -459,6 +532,7 @@ def check_control_hashes() -> bool:
 
 sys.path.insert(0, str(ROOT / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
 
 
 def main() -> int:
@@ -467,6 +541,9 @@ def main() -> int:
     refused = refuse_undeclared_arms(sys.argv[1:], globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     parser = argparse.ArgumentParser(
         prog=Path(__file__).name, description=__doc__.splitlines()[0])
     mode = parser.add_mutually_exclusive_group()
@@ -510,6 +587,7 @@ def main() -> int:
     problems = 0
     global _ACTIVE
     for arm in ARMS + DECLARED_SURVIVORS:
+        run_log_tag(arm)
         if only and arm.id not in only:
             continue
         original = read_source(arm.path)

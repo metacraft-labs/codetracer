@@ -1,14 +1,21 @@
+// println!/eprintln! bypass the logger: use the log macros. Output meant for
+// the user carries an allow that says so (clippy.toml).
+#![deny(clippy::print_stdout, clippy::print_stderr)]
+
 #[macro_use]
 extern crate log;
 
+pub mod agent_digest_tools;
 mod backend_manager;
 pub mod boundary_log;
 pub mod boundary_tools;
 pub mod browser_stream_host;
 pub mod browser_stream_receiver;
+pub mod call_refs;
 mod config;
 mod dap_init;
 mod dap_parser;
+mod dive_in_slice;
 mod errors;
 pub mod mcp_server;
 mod meta_dat;
@@ -16,9 +23,11 @@ pub mod observability_fetch;
 pub mod origin_renderer;
 mod paths;
 pub mod python_bridge;
+mod replay_supervision;
 mod script_confinement;
 mod script_executor;
 mod session;
+pub mod session_api;
 mod trace_metadata;
 
 use std::error::Error;
@@ -126,6 +135,10 @@ enum Commands {
     /// Connects to the daemon (auto-starting if needed) and provides CLI
     /// access to trace data.
     Trace {
+        /// Read a file the recording's source list names from this host when
+        /// the recording carries no copy of it.
+        #[arg(long, global = true)]
+        allow_host_source_reads: bool,
         #[command(subcommand)]
         action: TraceAction,
     },
@@ -430,6 +443,11 @@ enum TraceAction {
         /// other people's traffic produced.
         #[arg(long)]
         allow_unconfined_scripts: bool,
+        /// Offer only these tools (comma-separated names), for example to
+        /// compare an agent with and without a tool.  A name this server
+        /// does not have is an error.  Default: every tool.
+        #[arg(long, value_delimiter = ',')]
+        tools: Option<Vec<String>>,
     },
 }
 
@@ -542,6 +560,7 @@ async fn read_port_file(path: &PathBuf) -> Result<u16, Box<dyn Error>> {
 ///
 /// Waits briefly for the acknowledgement response before returning.
 #[cfg(unix)]
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
 async fn daemon_stop(socket_path: &PathBuf) -> Result<(), Box<dyn Error>> {
     let mut stream = match UnixStream::connect(socket_path).await {
         Ok(s) => s,
@@ -583,6 +602,7 @@ async fn daemon_stop(socket_path: &PathBuf) -> Result<(), Box<dyn Error>> {
 ///
 /// On Windows, `socket_path` is actually a port file containing the TCP port.
 #[cfg(windows)]
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
 async fn daemon_stop(socket_path: &PathBuf) -> Result<(), Box<dyn Error>> {
     let port = read_port_file(socket_path).await?;
     let mut stream = match TcpStream::connect(format!("127.0.0.1:{port}")).await {
@@ -622,6 +642,7 @@ async fn daemon_stop(socket_path: &PathBuf) -> Result<(), Box<dyn Error>> {
 /// Checks whether the daemon is running and prints a human-readable status
 /// line to stdout.
 #[cfg(unix)]
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
 async fn daemon_status(socket_path: &PathBuf, pid_path: &PathBuf) {
     // First, check the PID file.
     let pid_info = if pid_path.exists() {
@@ -650,6 +671,7 @@ async fn daemon_status(socket_path: &PathBuf, pid_path: &PathBuf) {
 
 /// Checks whether the daemon is running via TCP connection on Windows.
 #[cfg(windows)]
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
 async fn daemon_status(socket_path: &PathBuf, pid_path: &PathBuf) {
     let pid_info = if pid_path.exists() {
         match read_to_string(pid_path).await {
@@ -682,6 +704,7 @@ async fn daemon_status(socket_path: &PathBuf, pid_path: &PathBuf) {
 
 /// Auto-daemonization: connects to the daemon, starting it if necessary.
 #[cfg(unix)]
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
 async fn daemon_connect(socket_path: &PathBuf, pid_path: &PathBuf) -> Result<(), Box<dyn Error>> {
     // Try to connect to an existing daemon.
     if socket_path.exists() {
@@ -757,6 +780,7 @@ async fn daemon_connect(socket_path: &PathBuf, pid_path: &PathBuf) -> Result<(),
 /// Auto-daemonization on Windows: connects to the daemon via TCP, starting
 /// it if necessary.
 #[cfg(windows)]
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
 async fn daemon_connect(socket_path: &PathBuf, pid_path: &PathBuf) -> Result<(), Box<dyn Error>> {
     // Try to connect to an existing daemon.
     if let Ok(port) = read_port_file(socket_path).await {
@@ -2294,6 +2318,7 @@ async fn run_mock_dap_backend(socket_path: &str) -> Result<(), Box<dyn Error>> {
 /// If a log file path is configured (via [`DaemonConfig`]), writes logs to
 /// that file.  Otherwise, writes to `~/.codetracer/daemon.log`.  Falls back
 /// to stderr if file logging cannot be set up.
+#[allow(clippy::print_stdout, clippy::print_stderr)] // before the logger exists, not logging
 fn init_daemon_logging(config: &DaemonConfig) {
     let log_path = config.log_file.clone().or_else(|| {
         // `$CODETRACER_HOME/state/daemon.log`, else `~/.codetracer/daemon.log`
@@ -2412,7 +2437,7 @@ async fn cli_dap_request(
             }
         }
 
-        return Ok(msg);
+        return Ok(cli_with_host_reads_hint(msg, cli_host_source_reads()));
     }
 }
 
@@ -2580,7 +2605,7 @@ async fn cli_dap_request(
             }
         }
 
-        return Ok(msg);
+        return Ok(cli_with_host_reads_hint(msg, cli_host_source_reads()));
     }
 }
 
@@ -2694,18 +2719,83 @@ async fn ensure_daemon_connected(
 // Trace CLI implementations
 // ---------------------------------------------------------------------------
 
+/// The host-read setting of this `ct trace` run: refused unless the command
+/// line gave `--allow-host-source-reads` (`Commands::Trace`). Only that flag
+/// sets it; no request, script or recording does.
+static CLI_HOST_SOURCE_READS: std::sync::OnceLock<session::HostSourceReads> =
+    std::sync::OnceLock::new();
+
+/// The setting `--allow-host-source-reads` names: given, host reads are
+/// allowed; absent, refused.
+fn host_reads_from_flag(allowed: bool) -> session::HostSourceReads {
+    if allowed {
+        session::HostSourceReads::Allowed
+    } else {
+        session::HostSourceReads::Refused
+    }
+}
+
+fn cli_host_source_reads() -> session::HostSourceReads {
+    CLI_HOST_SOURCE_READS
+        .get()
+        .copied()
+        .unwrap_or(session::HostSourceReads::Refused)
+}
+
 /// `args` for a daemon request the `ct trace` commands make for a trace,
-/// marked as reading the recording's listed sources from this host.
-///
-/// These commands run on the user's own behalf, like the desktop GUI, so they
-/// keep the replay backend's host reads, which the daemon otherwise turns off
-/// for a client that does not ask (`session::HostSourceReads`).  The setting
-/// that keeps a recording's listed host files away from an agent is the MCP
-/// server's `--allow-host-source-reads`, left off for an agent reading
-/// recordings someone else produced.
-fn cli_trace_request(mut args: Value) -> Value {
-    session::HostSourceReads::Allowed.mark_request(&mut args);
+/// marked with this run's host-read setting (`cli_host_source_reads`),
+/// whatever `args` held.
+fn cli_trace_request(args: Value) -> Value {
+    cli_trace_request_with(args, cli_host_source_reads())
+}
+
+fn cli_trace_request_with(mut args: Value, reads: session::HostSourceReads) -> Value {
+    reads.mark_request(&mut args);
     args
+}
+
+/// The backend `ct/open-trace` answered with (`body.backendId`), which the
+/// daemon routes a later request to by its `replay-id`.
+fn cli_opened_backend_id(open_resp: &Value) -> Result<u64, Box<dyn Error>> {
+    open_resp
+        .get("body")
+        .and_then(|b| b.get("backendId"))
+        .and_then(Value::as_u64)
+        .ok_or_else(|| "ct/open-trace answered without a backendId".into())
+}
+
+/// What the replay says when it does not read a source from this host.
+const CLI_HOST_READS_REFUSED_MARK: &str = "host source reads are off";
+
+/// Appended to that refusal in what `ct trace` prints.
+const CLI_HOST_READS_HINT: &str = " (the recording carries no copy of the file; \
+    `--allow-host-source-reads` reads it from this host)";
+
+/// `msg` with [`CLI_HOST_READS_HINT`] after each refusal it carries, when
+/// host reads are refused for this run.
+fn cli_with_host_reads_hint(msg: Value, reads: session::HostSourceReads) -> Value {
+    if reads.is_allowed() {
+        return msg;
+    }
+    match msg {
+        Value::String(text) if text.contains(CLI_HOST_READS_REFUSED_MARK)
+            && !text.contains(CLI_HOST_READS_HINT) =>
+        {
+            Value::String(text + CLI_HOST_READS_HINT)
+        }
+        Value::Array(items) => Value::Array(
+            items
+                .into_iter()
+                .map(|item| cli_with_host_reads_hint(item, reads))
+                .collect(),
+        ),
+        Value::Object(map) => Value::Object(
+            map.into_iter()
+                .map(|(key, value)| (key, cli_with_host_reads_hint(value, reads)))
+                .collect(),
+        ),
+        other => other,
+    }
 }
 
 /// Implements `ct trace query`.
@@ -2713,6 +2803,7 @@ fn cli_trace_request(mut args: Value) -> Value {
 /// Reads the script (from a file or inline `-c`), connects to the daemon,
 /// sends `ct/exec-script`, and prints the result.
 #[cfg(unix)]
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
 async fn run_trace_query(
     trace_path: &std::path::Path,
     script_file: Option<&std::path::Path>,
@@ -2831,6 +2922,7 @@ async fn run_trace_query(
 /// Connects to the daemon and sends `ct/close-trace` to explicitly
 /// tear down a session and kill the backend process.
 #[cfg(unix)]
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
 async fn run_session_close(
     trace_path: &std::path::Path,
     daemon_socket_path: &PathBuf,
@@ -2867,6 +2959,7 @@ async fn run_session_close(
 /// Connects to the daemon, opens the trace (if not already open), sends
 /// `ct/trace-info`, and pretty-prints the metadata.
 #[cfg(unix)]
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
 async fn run_trace_info(
     trace_path: &std::path::Path,
     daemon_socket_path: &PathBuf,
@@ -2877,15 +2970,15 @@ async fn run_trace_info(
     let trace_path_str = resolve_cli_trace_path(trace_path).await?;
 
     // First, open the trace so that trace-info has session data to return.
-    // Large traces (e.g. 96 MB Python traces) may take a while to load,
-    // so we use a generous timeout.  The daemon's internal DAP init can
-    // take up to 4 * 30 s = 120 s, and trace processing adds more time.
+    // Large traces (e.g. 96 MB Python traces) may take a while to load:
+    // 180 s, or with CODETRACER_DAP_INIT_TIMEOUT_SECS set, the daemon's own
+    // bound on its DAP init (`dap_init::open_trace_deadline_secs`).
     let open_resp = cli_dap_request(
         &mut stream,
         "ct/open-trace",
         1,
         cli_trace_request(json!({"tracePath": trace_path_str})),
-        180,
+        crate::dap_init::open_trace_deadline_secs_from_env(180),
     )
     .await?;
 
@@ -2961,6 +3054,7 @@ async fn run_trace_info(
 /// methods produce.
 #[cfg(unix)]
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
 async fn run_trace_origin(
     trace_path: &std::path::Path,
     variable: &str,
@@ -2984,7 +3078,7 @@ async fn run_trace_origin(
         "ct/open-trace",
         1,
         cli_trace_request(json!({"tracePath": trace_path_str})),
-        180,
+        crate::dap_init::open_trace_deadline_secs_from_env(180),
     )
     .await?;
     if open_resp.get("success").and_then(Value::as_bool) != Some(true) {
@@ -3014,7 +3108,10 @@ async fn run_trace_origin(
     // reaches the db-backend, which honours the `meta_dat` + project
     // overlay (`meta_dat/origin-patterns/`) loaded at session start
     // (commit ea6f55c3).
-    origin_args["replay-id"] = json!(0);
+    // The backend this trace was opened on, with this run's host-read
+    // setting (`cli_trace_request` on the open), as the MCP server routes it:
+    // never another client's replay.
+    origin_args["replay-id"] = json!(cli_opened_backend_id(&open_resp)?);
 
     let origin_resp = cli_dap_request(&mut stream, "ct/originChain", 2, origin_args, 30).await?;
     if origin_resp.get("success").and_then(Value::as_bool) != Some(true) {
@@ -3051,6 +3148,7 @@ async fn run_trace_origin(
 
 #[cfg(windows)]
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
 async fn run_trace_origin(
     trace_path: &std::path::Path,
     variable: &str,
@@ -3070,7 +3168,7 @@ async fn run_trace_origin(
         "ct/open-trace",
         1,
         cli_trace_request(json!({"tracePath": trace_path_str})),
-        180,
+        crate::dap_init::open_trace_deadline_secs_from_env(180),
     )
     .await?;
     if open_resp.get("success").and_then(Value::as_bool) != Some(true) {
@@ -3093,7 +3191,10 @@ async fn run_trace_origin(
         "sessionId": "",
         "classifySource": true,
     });
-    origin_args["replay-id"] = json!(0);
+    // The backend this trace was opened on, with this run's host-read
+    // setting (`cli_trace_request` on the open), as the MCP server routes it:
+    // never another client's replay.
+    origin_args["replay-id"] = json!(cli_opened_backend_id(&open_resp)?);
 
     let origin_resp = cli_dap_request(&mut stream, "ct/originChain", 2, origin_args, 30).await?;
     if origin_resp.get("success").and_then(Value::as_bool) != Some(true) {
@@ -3125,6 +3226,7 @@ async fn run_trace_origin(
 
 /// Implements `ct trace query` on Windows (TCP-based daemon connection).
 #[cfg(windows)]
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
 async fn run_trace_query(
     trace_path: &std::path::Path,
     script_file: Option<&std::path::Path>,
@@ -3223,6 +3325,7 @@ async fn run_trace_query(
 
 /// Implements `ct trace query --session-close` on Windows.
 #[cfg(windows)]
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
 async fn run_session_close(
     trace_path: &std::path::Path,
     daemon_socket_path: &PathBuf,
@@ -3256,6 +3359,7 @@ async fn run_session_close(
 
 /// Implements `ct trace info` on Windows.
 #[cfg(windows)]
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
 async fn run_trace_info(
     trace_path: &std::path::Path,
     daemon_socket_path: &PathBuf,
@@ -3270,7 +3374,7 @@ async fn run_trace_info(
         "ct/open-trace",
         1,
         cli_trace_request(json!({"tracePath": trace_path_str})),
-        180,
+        crate::dap_init::open_trace_deadline_secs_from_env(180),
     )
     .await?;
 
@@ -3344,6 +3448,7 @@ async fn run_trace_info(
 ///
 /// On Unix we install a SIGINT/SIGTERM handler that triggers the graceful
 /// shutdown path on the host; on Windows we use the Ctrl+C handler.
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
 async fn run_record_web(
     bind: &str,
     out_dir: &Path,
@@ -3483,8 +3588,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // ------------------------------------------------------------------
     // Trace subcommands (ct trace query / ct trace info)
     // ------------------------------------------------------------------
-    if let Some(Commands::Trace { action }) = &cli.command {
+    if let Some(Commands::Trace {
+        allow_host_source_reads,
+        action,
+    }) = &cli.command
+    {
         flexi_logger::init();
+        let _ = CLI_HOST_SOURCE_READS.set(host_reads_from_flag(*allow_host_source_reads));
         match action {
             #[cfg(unix)]
             TraceAction::Query {
@@ -3584,34 +3694,38 @@ async fn main() -> Result<(), Box<dyn Error>> {
             }
             TraceAction::CheckConfinement => match script_confinement::probe() {
                 Ok(()) => {
-                    println!("exec_script scripts can be confined on this host");
+                    cli_println(format_args!("exec_script scripts can be confined on this host"));
                     return Ok(());
                 }
                 Err(reason) => {
-                    eprintln!("exec_script scripts cannot be confined on this host: {reason}");
+                    cli_eprintln(format_args!("exec_script scripts cannot be confined on this host: {reason}"));
                     std::process::exit(1);
                 }
             },
             TraceAction::Mcp {
                 allow_host_source_reads,
                 allow_unconfined_scripts,
+                tools,
             } => {
+                if let Some(names) = tools
+                    && let Err(e) = mcp_server::check_tool_names(names)
+                {
+                    cli_eprintln(format_args!("trace mcp --tools: {e}"));
+                    std::process::exit(2);
+                }
                 // MCP server: redirect all logging to stderr only.
                 // stdout is reserved exclusively for JSON-RPC transport.
                 if let Err(e) = flexi_logger::Logger::try_with_str("info")
                     .and_then(|l| l.log_to_stderr().start())
                 {
-                    eprintln!("Warning: could not configure MCP logging: {e}");
+                    cli_eprintln(format_args!("Warning: could not configure MCP logging: {e}"));
                 }
                 let config = mcp_server::McpServerConfig {
                     daemon_socket_path: daemon_socket_path.clone(),
                     daemon_pid_path: daemon_pid_path.clone(),
-                    host_source_reads: if *allow_host_source_reads {
-                        mcp_server::HostSourceReads::Allowed
-                    } else {
-                        mcp_server::HostSourceReads::Refused
-                    },
+                    host_source_reads: host_reads_from_flag(*allow_host_source_reads),
                     unconfined_scripts: *allow_unconfined_scripts,
+                    tool_allow_list: tools.clone(),
                 };
                 return mcp_server::run_mcp_server(config).await;
             }
@@ -3731,10 +3845,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // ------------------------------------------------------------------
     flexi_logger::init();
 
-    // TODO: maybe implement shutdown message?
-    let (_shutdown_send, mut shutdown_recv) = mpsc::unbounded_channel::<()>();
+    // The manager shuts down when its one frontend disconnects (or on
+    // Ctrl+C). Its replays go with it: their children are `kill_on_drop`.
+    let (shutdown_send, mut shutdown_recv) = mpsc::unbounded_channel::<()>();
 
-    let mgr = BackendManager::new().await?;
+    let mgr = BackendManager::new(shutdown_send).await?;
 
     if let Some(cmd) = cli.start {
         let mut mgr = mgr.lock().await;
@@ -3744,7 +3859,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     tokio::select! {
         _ = signal::ctrl_c() => {
-            println!("Ctrl+C detected. Shutting down...")
+            cli_println(format_args!("Ctrl+C detected. Shutting down..."));
         },
         _ = shutdown_recv.recv() => {},
     }
@@ -3783,6 +3898,20 @@ async fn main() -> Result<(), Box<dyn Error>> {
 /// `ct_data_breakpoints::conformance_cases()`; this module drives the
 /// MOCK through the same table.  Either one going red means the two
 /// have diverged again.
+/// A line of command output on stdout, for the places that print it outside a
+/// command function that allows `println!` as a whole (clippy.toml).
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
+pub(crate) fn cli_println(line: std::fmt::Arguments<'_>) {
+    println!("{line}");
+}
+
+/// A line of command output on stderr: a refusal or a notice for the user, not
+/// a log record.
+#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging
+pub(crate) fn cli_eprintln(line: std::fmt::Arguments<'_>) {
+    eprintln!("{line}");
+}
+
 #[cfg(test)]
 mod mock_data_breakpoint_parity_tests {
     use super::{MOCK_TRACE_VARIABLES, mock_set_data_breakpoints_results, mock_trace_vocabulary};
@@ -3967,6 +4096,95 @@ mod mock_data_breakpoint_parity_tests {
             )
             .is_ok()
         );
+    }
+}
+
+
+#[cfg(test)]
+mod cli_host_source_reads_tests {
+    use super::{
+        CLI_HOST_READS_HINT, Cli, Commands, TraceAction, cli_host_source_reads, cli_trace_request_with,
+        cli_with_host_reads_hint, session::HostSourceReads,
+    };
+    use clap::Parser;
+    use serde_json::json;
+
+    fn trace_flag(args: &[&str]) -> bool {
+        match Cli::try_parse_from(args).expect("parses").command {
+            Some(Commands::Trace { allow_host_source_reads, .. }) => allow_host_source_reads,
+            _ => panic!("not a trace command"),
+        }
+    }
+
+    #[test]
+    fn host_reads_are_refused_unless_the_command_line_allows_them() {
+        // Nothing in this test binary sets the run's setting.
+        assert_eq!(cli_host_source_reads(), HostSourceReads::Refused);
+        assert!(!trace_flag(&["ct", "trace", "info", "/t"]));
+        assert!(trace_flag(&["ct", "trace", "--allow-host-source-reads", "info", "/t"]));
+        assert!(trace_flag(&["ct", "trace", "info", "/t", "--allow-host-source-reads"]));
+    }
+
+    #[test]
+    fn the_flag_names_the_setting() {
+        assert_eq!(super::host_reads_from_flag(true), HostSourceReads::Allowed);
+        assert_eq!(super::host_reads_from_flag(false), HostSourceReads::Refused);
+    }
+
+    #[test]
+    fn the_mcp_server_reads_no_host_file_unless_its_command_line_says_so() {
+        let mcp_flag = |args: &[&str]| match Cli::try_parse_from(args).expect("parses").command {
+            Some(Commands::Trace {
+                action: TraceAction::Mcp { allow_host_source_reads, .. },
+                ..
+            }) => allow_host_source_reads,
+            _ => panic!("not the mcp command"),
+        };
+        assert!(!mcp_flag(&["ct", "trace", "mcp"]));
+        assert!(mcp_flag(&["ct", "trace", "mcp", "--allow-host-source-reads"]));
+    }
+
+    #[test]
+    fn the_run_setting_is_refused_by_default() {
+        // `cli_trace_request` itself, not only its helper.
+        let marked = super::cli_trace_request(json!({"tracePath": "/t", "hostSourceReads": true}));
+        assert_eq!(marked["hostSourceReads"], json!(false));
+    }
+
+    #[test]
+    fn the_origin_query_goes_to_the_backend_the_open_named() {
+        let open = json!({"success": true, "body": {"backendId": 3}});
+        assert_eq!(super::cli_opened_backend_id(&open).unwrap(), 3);
+        assert!(super::cli_opened_backend_id(&json!({"success": true, "body": {}})).is_err());
+    }
+
+    #[test]
+    fn a_request_carries_the_run_setting_whatever_it_held() {
+        let asked = json!({"tracePath": "/t", "hostSourceReads": true});
+        let refused = cli_trace_request_with(asked.clone(), HostSourceReads::Refused);
+        assert_eq!(refused["hostSourceReads"], json!(false));
+        assert_eq!(refused["tracePath"], json!("/t"));
+        let allowed = cli_trace_request_with(json!({"tracePath": "/t"}), HostSourceReads::Allowed);
+        assert_eq!(allowed["hostSourceReads"], json!(true));
+    }
+
+    #[test]
+    fn a_refusal_names_the_option_when_reads_are_refused() {
+        let refusal = "/a/x.py: the recording carries no copy of this source, and this session does \
+                       not read sources from the replay host (host source reads are off)";
+        let msg = json!({"success": false, "message": refusal,
+                         "body": {"stderr": [refusal, "other text"], "line": 3}});
+        let hinted = cli_with_host_reads_hint(msg.clone(), HostSourceReads::Refused);
+        let message = hinted["message"].as_str().unwrap();
+        assert!(message.ends_with(CLI_HOST_READS_HINT), "{message}");
+        assert!(message.contains("--allow-host-source-reads"));
+        assert!(message.contains("carries no copy of the file"));
+        assert!(hinted["body"]["stderr"][0].as_str().unwrap().ends_with(CLI_HOST_READS_HINT));
+        assert_eq!(hinted["body"]["stderr"][1], json!("other text"));
+        assert_eq!(hinted["body"]["line"], json!(3));
+        // Once only, and never with reads allowed.
+        assert_eq!(cli_with_host_reads_hint(hinted.clone(), HostSourceReads::Refused), hinted);
+        assert_eq!(cli_with_host_reads_hint(msg.clone(), HostSourceReads::Allowed), msg);
     }
 }
 

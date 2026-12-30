@@ -52,6 +52,7 @@
 ## `seq[EditingBinding]` would make all three the same green run.
 
 import std/[algorithm, sequtils, sets, strutils, tables, unittest]
+import ../../../../common/assertion_tally
 
 import ../corpus/vimrc_corpus
 import ../../keymap/vim_import
@@ -340,7 +341,7 @@ suite "PLAT-36: importing a user's Vim configuration":
       translated += n
       total += m
       settings += optionOutcomes(f.imp)
-      optTranslated += translatedOptionLines(f.imp)
+      optTranslated += recognisedOptionLines(f.imp)
     echo "COVERAGE: ", translated, " of ", total,
          " mapping lines translated; ", optTranslated, " of ", settings,
          " option settings"
@@ -377,9 +378,9 @@ suite "PLAT-36: importing a user's Vim configuration":
       # The option half, which is a second partition rather than part of this
       # one: §6.1's ten options are not mapping lines.
       ck optionOutcomes(f.imp) == row.settings
-      ck translatedOptionLines(f.imp) + reportedOptionLines(f.imp) ==
+      ck recognisedOptionLines(f.imp) + reportedOptionLines(f.imp) ==
          row.settings
-      ck translatedOptionLines(f.imp) == row.optTranslated
+      ck recognisedOptionLines(f.imp) == row.optTranslated
       ck reportedOptionLines(f.imp) == row.optReported
       # The report holds exactly the reported lines of both partitions.
       ck f.imp.report.len == r + reportedOptionLines(f.imp)
@@ -523,7 +524,7 @@ suite "PLAT-36: importing a user's Vim configuration":
                   else: "set " & $opt & "=7\n")
       let imp = importVimConfig(line)
       ck optionOutcomes(imp) == 1
-      ck translatedOptionLines(imp) == 1
+      ck recognisedOptionLines(imp) == 1
       ck reportedOptionLines(imp) == 0
       ck imp.options[opt].given
       if boolean:
@@ -537,7 +538,7 @@ suite "PLAT-36: importing a user's Vim configuration":
       # is reported rather than dropped, and the reason is the published one.
       let alien = importVimConfig("set " & $opt & "x=3\n")
       ck reportedOptionLines(alien) == 1
-      ck translatedOptionLines(alien) == 0
+      ck recognisedOptionLines(alien) == 0
       ck alien.report.len == 1
       ck alien.report[0].reason == irNoOption
       ck not alien.options[opt].given
@@ -807,7 +808,7 @@ vnoremap gE d
     ck notes.contains("Command-line")
     ck notes.contains("text-entry shadow")
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

@@ -21,6 +21,7 @@
 ## real engine.
 
 import std/[json, os, strutils, unittest]
+import ../../../common/assertion_tally
 
 import isonim/core/[signals, computation]
 
@@ -177,7 +178,7 @@ suite "PLAT-52: the desktop's Terminal Output pane, measured":
     ck steps == 3
     ck screen["afterToggle"].getStr == "lines"
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

@@ -155,18 +155,14 @@ ARMS = [
     # RE-AIMED 2026-10-18, PLAT-70 Part A: `renderEditorRow` also takes the
     # view its overflow markers are drawn against; the claim and the
     # mutation (the row loop draws nothing) are unchanged.
+    #
+    # RE-AIMED 2026-11-09: the row loop builds `rowEl` first (cross-reference
+    # decoration included) and appends it last, so the old needle quoting the
+    # `renderEditorRow` call no longer occurs. The claim and the mutation (the
+    # row loop draws nothing) are unchanged; the needle is now the append.
     Arm("M1", LEAVES,
-        "    r.appendChild(parent, renderEditorRow(r, row, runs[i], widest,\n"
-        "                                          scroll.leftCols,\n"
-        "                                          (if row.line == surface.caretLine:\n"
-        "                                             surface.caretColumn else: 0),\n"
-        "                                          selected, folds[i], depths[i],\n"
-        "                                          guideCounts[i],\n"
-        "                                          markersView =\n"
-        "                                            (if overflowMarkers and\n"
-        "                                                scroll.present: scroll.view\n"
-        "                                             else: HorizontalView())))",
-        "    discard selected",
+        "    r.appendChild(parent, rowEl)\n  if scroll.present:",
+        "    discard rowEl\n  if scroll.present:",
         SUITE,
         "stepped-editor / editor-row-count",
         CTL[LEAVES][0], CTL[LEAVES][1],
@@ -428,10 +424,15 @@ ARMS = [
         "can see, and the suite now says so in the case rather than implying "
         "a check it does not have."),
 
+    # Re-aimed 2026-11-26: 010bf78b2 (element reuse) builds the footer inside the
+    # `pool.keyed("pager", ...)` block, one indent deeper, so the old two-space
+    # needle no longer matched where the footer is built and the added line
+    # broke the build instead of the footer's behaviour. The mutation is the
+    # same: the footer element gains a `data-column-index`.
     Arm("N5", LEAVES,
-        '  r.setAttribute(foot, EventLogFooterAttribute, "true")\n',
-        '  r.setAttribute(foot, EventLogFooterAttribute, "true")\n'
-        '  r.setAttribute(foot, "data-column-index", "0")\n',
+        '    r.setAttribute(foot, EventLogFooterAttribute, "true")\n',
+        '    r.setAttribute(foot, EventLogFooterAttribute, "true")\n'
+        '    r.setAttribute(foot, "data-column-index", "0")\n',
         FOOTER_SUITE,
         "the footer carries NO column index, so a click cannot re-sort the log",
         CTL[LEAVES][0], CTL[LEAVES][1],
@@ -600,13 +601,20 @@ def write_control_hashes():
 
 
 def run_suite(suite: str) -> tuple[int, str]:
+    """One run of `suite`, its output kept in the run log."""
+    rc, out = _run_suite(suite)
+    keep_run_output(suite, out, f"rc {rc}")
+    return rc, out
+
+
+def _run_suite(suite: str) -> tuple[int, str]:
     NIMCACHE.mkdir(parents=True, exist_ok=True)
     stem = Path(suite).stem
     cmd = ["nim", "c", "-r", "--hints:off",
            f"--nimcache:{NIMCACHE}/{stem}",
            f"-o:{NIMCACHE}/{stem}.out"] + SUITE_CMD[suite] + [suite]
     p = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True,
-                       timeout=3600)
+                       timeout=3600, env=SUITE_ENV.get(suite))
     return p.returncode, p.stdout + p.stderr
 
 
@@ -654,6 +662,7 @@ def load_because() -> dict:
 def derive(selected: list[Arm]) -> int:
     derived = {}
     for arm in selected:
+        run_log_tag(arm.name)
         original = (REPO / arm.path).read_text()
         try:
             apply_patch(arm.path, arm.find, arm.replace)
@@ -720,6 +729,7 @@ def grade(selected: list[Arm]) -> int:
 
     results = []
     for arm in selected:
+        run_log_tag(arm.name)
         original = (REPO / arm.path).read_text()
         before = hashlib.sha256(original.encode()).hexdigest()
 
@@ -735,7 +745,7 @@ def grade(selected: list[Arm]) -> int:
             continue
 
         if "Error: " in out and "[OK]" not in out and "[FAILED]" not in out:
-            results.append((arm, "DID-NOT-COMPILE", ""))
+            results.append((arm, classify_unfinished_run(out), ""))
             continue
 
         v = verdict_for(out, arm.kills)
@@ -787,7 +797,30 @@ def grade(selected: list[Arm]) -> int:
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "ci" / "lib"))
-from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import lane_run_env, refuse_undeclared_arms  # noqa: E402
+from harness_guard import keep_run_output, run_log_start, run_log_tag  # noqa: E402
+from harness_guard import classify_unfinished_run  # noqa: E402
+
+# The environment each suite RUNS with. Both suites are the `gpui-shell` lane's
+# and load isonim-gpui's shim, so they run as that lane runs them: with
+# `test_lane_run_library_path gpui-shell` on `LD_LIBRARY_PATH`. Filled by
+# `prepare_suite_env` before any suite runs.
+SUITE_ENV = {}
+
+
+def prepare_suite_env() -> bool:
+    """**A SHIM THAT IS NOT BUILT IS A REFUSAL, NOT A RUN THAT COMPILED AND
+    DIED.** Without the shim, or without the lane's run library path, each
+    suite exits 1 before its first case (`could not load:
+    libgpui_nim_shim.so`), and every arm would read that as its own kill."""
+    env, why = lane_run_env("gpui-shell", needs_gpui_shim=True, root=REPO)
+    if env is None:
+        print(f"REFUSING TO RUN: the suites cannot run as the `gpui-shell` "
+              f"lane runs them: {why}")
+        return False
+    for suite in SUITE_CMD:
+        SUITE_ENV[suite] = env
+    return True
 
 
 def main() -> int:
@@ -831,6 +864,10 @@ def main() -> int:
         if not selected:
             print(f"no arm matches {args.only}")
             return 2
+
+    if not prepare_suite_env():
+        return 2
+    run_log_start("plat35-visual", REPO)
 
     if args.derive:
         return derive(selected)

@@ -396,7 +396,7 @@ fn sparse_javascript_trace() -> (Db, TempDir) {
 
 fn handler_with_trace(db: Db) -> Handler {
     let reader: Arc<dyn db_backend::trace_reader::TraceReader> = Arc::new(InMemoryTraceReader::new(db));
-    Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false)
+    Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false)
 }
 
 /// Run `ct/load-locals` against `handler` at `step` and return the

@@ -63,6 +63,7 @@
 ## Lane: `ct-host-admission` (`just test-ct-host-admission`).
 
 import std/[json, os, osproc, posix, strtabs, strutils, times, unittest]
+import ../../common/assertion_tally
 
 import ct_host_harness
 
@@ -374,7 +375,6 @@ suite "the server ends with its --caller-pid, which need not be its parent":
       owner.close()
       removeDir(scratch)
 
-suite "assertion count":
-  test "assertion count":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

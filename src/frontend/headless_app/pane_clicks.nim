@@ -32,11 +32,24 @@
 
 import std/[strutils, unicode]
 
-import ./layout_model
+import ct_docking_layout/layout_model
+import ./codetracer_panes
+# The menu types and each action's operation; re-exported so every importer
+# of this module keeps reading them from here.
+import ./context_menu_model
+export context_menu_model
 # The Agent Activity prompt's "add context" items, through the SDK facade
 # (`viewmodels/agent_prompt_context`, re-exported by `codetracer_embed`).
 from codetracer_embed import AgentAddContextItem, label,
   AgentNoEditorSelectionReason
+# The editor's Nim trace entries (`viewmodels/nim_tracing_vm`).
+from codetracer_embed import NimTraceAction, nimTraceLabelOf,
+  nimTraceOperationOf
+# A call-trace row's menu (D-117): the ViewModel's one model of it.
+from codetracer_embed import CallLine, CallArg, CallRow, CallMenuAction,
+  callRowMenuOf, ReturnArgName, Location, crtLeaf, crtExpanded,
+  cmJumpToDefinition, cmJumpToCallSite, cmExpandAllChildren, cmCollapse,
+  cmAddArgumentsToScratchpad, cmCopyFunctionName
 
 type
   ClickGesture* = enum
@@ -78,151 +91,6 @@ type
     terminal*, gpui*: NativeState
     note*: string
 
-  ContextAction* = enum
-    ## What choosing a context-menu entry does. One value per DISTINCT
-    ## operation the context menus run, so a host's `case` over it is the
-    ## exhaustive list of what it must route. Top is the native hosts'
-    ## additional auto-hide edge; the remaining operations mirror desktop.
-    caNone = "none"
-    caPinLeft = "pin-left"
-    caPinBottom = "pin-bottom"
-    caPinRight = "pin-right"
-    caPinTop = "pin-top"
-    caUnpin = "unpin"
-    caClosePane = "close-pane"
-    caMaximise = "maximise"
-    caCopy = "copy"
-    caFind = "find"
-    caJumpToLine = "jump-to-line"
-    caRunToCursor = "run-to-cursor"
-    caJumpBackwardToLine = "jump-backward-to-line"
-    caJumpToCall = "jump-to-call"
-    caJumpForwardToCall = "jump-forward-to-call"
-    caJumpBackwardToCall = "jump-backward-to-call"
-    caAddBreakpoint = "add-breakpoint"
-    caDeleteBreakpoint = "delete-breakpoint"
-    caEnableBreakpoint = "enable-breakpoint"
-    caDisableBreakpoint = "disable-breakpoint"
-    caDeleteBreakpointsInFile = "delete-breakpoints-in-file"
-    caDeleteAllBreakpoints = "delete-all-breakpoints"
-    caAddTracepoint = "add-tracepoint"
-    caToggleCallChildren = "toggle-call-children"
-    caToggleValueHistory = "toggle-value-history"
-    caShowValueOrigin = "show-value-origin"
-    caAddValueToScratchpad = "add-value-to-scratchpad"
-    caAddAllValuesToScratchpad = "add-all-values-to-scratchpad"
-    caJumpToValue = "jump-to-value"
-    caFileCreate = "file-create"
-      ## The Files pane's menu (Filesystem-Pane.md § "Context menu"): the
-      ## four entries `FilesystemVM.fileTreeMenu` decides, in its order.
-    caFileRename = "file-rename"
-    caFileDelete = "file-delete"
-    caFileEdit = "file-edit"
-    caAgentAttachUpload = "agent-attach-upload"
-      ## PLAT-54: the Agent Activity prompt's `+` menu
-      ## (`agentAddContextMenu`), its four items in the desktop's order.
-    caAgentAttachFilesFolders = "agent-attach-files-folders"
-    caAgentAttachEditorSelection = "agent-attach-editor-selection"
-    caAgentAttachRecording = "agent-attach-recording"
-    caRequestGoToHandler = "request-go-to-handler"
-      ## PLAT-58: the Requests row's menu (Request-Panel.md § N.5), the
-      ## entries `RequestPanelVM.rowMenu` decides, in its order; the request
-      ## is `ContextTarget.index` (its id).
-    caRequestCopyUrl = "request-copy-url"
-    caRequestFilterMethod = "request-filter-method"
-      ## …and a Method picker's choice: the filter becomes
-      ## `ContextTarget.text` ("" for every method).
-    caRequestFilterStatus = "request-filter-status"
-      ## …and a Status picker's choice (`text`: "2xx" … "5xx", or "").
-    caRequestClearFilters = "request-clear-filters"
-    caLowLevelGoToSourceLine = "low-level-go-to-source-line"
-      ## PLAT-60: an instruction's menu in the Low Level Code pane, the
-      ## entries `LowLevelCodeVM.rowMenu` decides, in its order; the
-      ## instruction is `ContextTarget.index`, its offset `line`.
-    caLowLevelShowSourceLine = "low-level-show-source-line"
-    caLowLevelCopyInstruction = "low-level-copy-instruction"
-    caLowLevelCopySourceLocation = "low-level-copy-source-location"
-
-  ContextMenuKind* = enum
-    cmkTab = "tab"
-    cmkEditorText = "editor-text"
-    cmkCallTraceRow = "call-trace-row"
-    cmkCallArgument = "call-argument"
-    cmkVariablesRow = "variables-row"
-    cmkFlowValue = "flow-value"
-    cmkValueHistoryEntry = "value-history-entry"
-      ## PLAT-51: a row of a variable's value history (the desktop's history
-      ## popover row, `ui/value.createHistoryContextMenu`).
-    cmkDockLabel = "dock-label"
-    cmkFileTreeNode = "file-tree-node"
-      ## A row of the Files pane's tree (K19).
-    cmkAgentAddContext = "agent-add-context"
-      ## The Agent Activity prompt's `+` (the desktop's
-      ## `.agent-add-context-dropdown`): opened by a press, not a right-click.
-    cmkRequestRow = "request-row"
-      ## PLAT-58: a row of the Requests pane (K59).
-    cmkRequestPicker = "request-picker"
-      ## PLAT-58: the Requests pane's Method or Status picker, opened as a
-      ## dropdown (K60): one entry per option, the current one hinted.
-    cmkLowLevelRow = "low-level-row"
-      ## PLAT-60: an instruction of the Low Level Code pane (K62).
-
-  ContextMenuEntry* = object
-    label*: string
-    hint*: string
-      ## The desktop's hint column (a chord, a gesture).
-    action*: ContextAction
-    enabled*: bool
-    reason*: string
-      ## Why a disabled entry is disabled.
-    carriesValue*: bool
-      ## PLAT-58: the entry names its own value (a picker's option), which
-      ## the chosen target carries in `text` (`choose`) — "" included.
-    value*: string
-
-  NamedValue* = tuple[name, value: string]
-
-  ContextTarget* = object
-    ## What the menu was opened ON — the facts its actions need.
-    pane*: PaneKind
-    path*: string
-      ## A file (editor) or a variable path (Variables).
-    line*: int
-      ## An editor line, 1-based.
-    column*: int
-      ## The editor column pressed, 1-based (0: none).
-    index*: int64
-      ## A call-trace row's call index.
-    token*: string
-      ## The word under the pointer in the editor — what the call jumps send
-      ## (`callTokenAt`); empty when the press was not on a word.
-    tokenError*: string
-      ## Why there is no usable word (the desktop's "Multiple calls of 'x' on
-      ## line N." for an ambiguous Rust path); the call jumps report it.
-    text*: string
-      ## The editor line's text (Copy) or a value's text (scratchpad).
-    expression*: string
-      ## A value's name (scratchpad, Jump to value).
-    values*: seq[NamedValue]
-      ## Every value shown on the editor line ("Add all values to scratchpad").
-    edge*: LayoutEdge
-      ## A docked pane's edge (`cmkDockLabel`).
-
-  ContextMenuModel* = object
-    kind*: ContextMenuKind
-    target*: ContextTarget
-    entries*: seq[ContextMenuEntry]
-
-  ContextMenuState* = object
-    ## An open (or closed) context menu.
-    open*: bool
-    menu*: ContextMenuModel
-    selected*: int
-      ## The entry the keyboard is on (-1 none); a pointer hovering an entry
-      ## moves it there.
-    anchorRow*, anchorCol*: int
-      ## Where it was opened: a cell (terminal) or, scaled, a pixel (GPUI).
-
 const
   DesktopTabMenuLabels* = ["Pin to Left", "Pin to Bottom", "Pin to Right",
                            "Close"]
@@ -233,14 +101,14 @@ const
     ## measured desktop labels above intact: the desktop has no Top entry.
   MaximiseLabel* = "Maximise container"
   MinimiseLabel* = "Minimise container"
-  ExpandCallChildrenLabel* = "Expand Call Children"
-  CollapseCallChildrenLabel* = "Collapse Call Children"
   AddToScratchpadLabel* = "Add to scratchpad"
     ## PLAT-51: the desktop's history-row entry (`ui/value.nim`'s spelling).
   AddValueToScratchpadLabel* = "Add value to scratchpad"
   AddAllValuesToScratchpadLabel* = "Add all values to scratchpad"
   JumpToValueLabel* = "Jump to value"
   UnpinLabel* = "Unpin"
+  ToggleMacroExpansionLabel* = "Toggle Macro Expansion"
+    ## The catalogue's title for `editor.toggle-macro-expansion`.
   NoWordSelected* = "No word selected."
     ## The desktop's answer to a call jump with no word under the pointer
     ## (`ui/editor.createContextMenuItems`'s fallback handler).
@@ -340,6 +208,44 @@ func dockLabelContextMenu*(pane: PaneKind; edge: LayoutEdge): ContextMenuModel =
   result.entries.add entry(DesktopTabMenuLabels[3], caClosePane)
 
 type
+  NimTraceEntry* = tuple[label: string; action: ContextAction; hint: string]
+    ## One of the editor's Nim trace entries, as the caller decided it from
+    ## the document and the caret (`nim_tracing_vm.availableNimTraceActions`)
+    ## and the active base's chord.
+
+func nimTraceContextAction*(action: NimTraceAction): ContextAction =
+  case action
+  of ntaMacro: caTraceMacro
+  of ntaStaticBlock: caTraceStaticBlock
+  of ntaConstant: caTraceConstant
+  of ntaEval: caTraceEval
+
+func nimTraceActionOf*(action: ContextAction): tuple[found: bool;
+                                                    action: NimTraceAction] =
+  case action
+  of caTraceMacro: (true, ntaMacro)
+  of caTraceStaticBlock: (true, ntaStaticBlock)
+  of caTraceConstant: (true, ntaConstant)
+  of caTraceEval: (true, ntaEval)
+  else: (false, ntaMacro)
+
+proc nimTraceEntriesOf*(actions: set[NimTraceAction];
+                        chordOf: proc(operation: string): string):
+    seq[NimTraceEntry] =
+  ## The entries for the actions the caret offers, in the actions' order,
+  ## each hinted with its chord in the active base (`chordOf`, "" for none).
+  for a in NimTraceAction:
+    if a in actions:
+      let op = nimTraceOperationOf(a)
+      result.add (nimTraceLabelOf(a), nimTraceContextAction(a),
+                  (if chordOf.isNil: "" else: chordOf(op)))
+
+func addNimTraceEntries(menu: var ContextMenuModel;
+                        entries: openArray[NimTraceEntry]) =
+  for e in entries:
+    menu.entries.add entry(e.label, e.action, hint = e.hint)
+
+type
   LineBreakpoint* = enum
     ## The breakpoint on the line a menu is opened on.
     lbNone, lbEnabled, lbDisabled
@@ -347,7 +253,12 @@ type
 func editorTextContextMenu*(path: string; line: int; lineText = "";
                             column = 0; token = ""; tokenError = "";
                             breakpoint = lbNone; fileHasBreakpoints = false;
-                            anyBreakpoints = false): ContextMenuModel =
+                            anyBreakpoints = false;
+                            inlineBreakpoint = false;
+                            inlineChord = "Shift+F9";
+                            nimTrace: openArray[NimTraceEntry] = [];
+                            macroExpansion = false):
+    ContextMenuModel =
   ## The editor's right-click menu in a replay — `ui/editor.
   ## createContextMenuItems`' Debug branch, measured on the real desktop
   ## (`plat50-desktop-capture.spec.ts`, `menus.editorText` and
@@ -369,49 +280,120 @@ func editorTextContextMenu*(path: string; line: int; lineText = "";
     entry("Copy", caCopy),
     entry("Find", caFind),
     entry("Jump to line", caJumpToLine,
-          hint = "<Middle click on line>, CTRL+<click on line>"),
-    entry("Run to Cursor", caRunToCursor, hint = "CTRL+F10"),
+          hint = "Ctrl+Click"),
+    entry("Run to Cursor", caRunToCursor, hint = "Ctrl+F10"),
     entry("Jump backward to line", caJumpBackwardToLine),
     entry("Jump to call", caJumpToCall,
-          hint = "CTRL+ALT+<click function name>"),
+          hint = "Ctrl+Alt+Click"),
     entry("Jump forward to call", caJumpForwardToCall),
     entry("Jump backward to call", caJumpBackwardToCall)]
   case breakpoint
   of lbNone:
     result.entries.add entry("Add breakpoint", caAddBreakpoint,
-                             hint = "<click line number gutter>")
+                             hint = "Click gutter")
   of lbEnabled:
     result.entries.add entry("Disable breakpoint", caDisableBreakpoint)
     result.entries.add entry("Delete breakpoint", caDeleteBreakpoint,
-                             hint = "<click on the red dot>")
+                             hint = "Click dot")
   of lbDisabled:
     result.entries.add entry("Enable breakpoint", caEnableBreakpoint)
     result.entries.add entry("Delete breakpoint", caDeleteBreakpoint,
-                             hint = "<click on the red dot>")
+                             hint = "Click dot")
+  # Editor-Pane.md § Inline breakpoints: directly after the line breakpoint's
+  # entries, at the press (a right press places the caret first). Its hint is
+  # the active base's chord, read from the keymap by the caller.
+  result.entries.add entry(
+    (if inlineBreakpoint: "Remove Inline Breakpoint"
+     else: "Add Inline Breakpoint"),
+    caToggleInlineBreakpoint, hint = inlineChord)
   if fileHasBreakpoints:
     result.entries.add entry("Delete breakpoints in file",
                              caDeleteBreakpointsInFile)
   if anyBreakpoints:
     result.entries.add entry("Delete ALL breakpoints", caDeleteAllBreakpoints)
   result.entries.add entry("Add tracepoint", caAddTracepoint,
-                           hint = "Enter<on line>")
+                           hint = "Enter")
+  # The Nim trace entries close the menu, as on the desktop.
+  result.addNimTraceEntries(nimTrace)
+  # Editor-Hosted-Front-Ends §E15, after them: the caller offers it on a Nim
+  # source line of a replay, when it draws the Macro Expansion pane (the
+  # desktop opens its expansions with the palette operation, inline).
+  if macroExpansion:
+    result.entries.add entry(ToggleMacroExpansionLabel, caToggleMacroExpansion)
 
-func callTraceContextMenu*(index: int64; hasChildren,
-                           expanded: bool): ContextMenuModel =
-  ## A call-trace row's right-click menu — `isonim_calltrace_view.
-  ## calltraceRowContextItems`: expand or collapse the call's children.
-  ## (The desktop's "Expand Full Callstack" was removed: it unfolds the
-  ## engine's auto-collapsed calls, `ct/expand-calls` with
-  ## `CallstackInternal`, and no front-end asks the engine to auto-collapse,
-  ## so it changed nothing — measured on the real desktop.)
-  ContextMenuModel(
-    kind: cmkCallTraceRow,
-    target: ContextTarget(pane: paneCalltrace, index: index),
-    entries: @[
-      entry((if hasChildren and expanded: CollapseCallChildrenLabel
-             else: ExpandCallChildrenLabel), caToggleCallChildren,
-            enabled = hasChildren,
-            reason = (if hasChildren: "" else: "the call made no calls"))])
+func editorEditContextMenu*(path: string; line: int; lineText = "";
+                            column = 0;
+                            nimTrace: openArray[NimTraceEntry] = []):
+    ContextMenuModel =
+  ## The editor's right-click menu in EDIT mode on the native front-ends:
+  ## the entries that MAKE a recording rather than navigate one — the Nim
+  ## trace entries — which the desktop offers in both its menus
+  ## (`ui/editor.createContextMenuItems`, Mode-Transitions.md §8.3). Empty
+  ## where the caret offers none; a front-end opens no menu then.
+  result = ContextMenuModel(
+    kind: cmkEditorText,
+    target: ContextTarget(pane: paneEditor, path: path, line: line,
+                          column: column, text: lineText))
+  result.addNimTraceEntries(nimTrace)
+
+func contextActionOf*(action: CallMenuAction): ContextAction =
+  ## The native menu's action for an entry of a call-trace row's menu.
+  case action
+  of cmJumpToDefinition: caCallJumpToDefinition
+  of cmJumpToCallSite: caCallJumpToCallSite
+  of cmExpandAllChildren: caCallExpandAllChildren
+  of cmCollapse: caCallCollapse
+  of cmAddArgumentsToScratchpad: caCallAddArgumentsToScratchpad
+  of cmCopyFunctionName: caCallCopyFunctionName
+
+func callMenuActionOf*(action: ContextAction):
+    tuple[ok: bool, action: CallMenuAction] =
+  ## The call-trace row menu's entry a native action names; `ok` false for
+  ## any other action.
+  case action
+  of caCallJumpToDefinition: (true, cmJumpToDefinition)
+  of caCallJumpToCallSite: (true, cmJumpToCallSite)
+  of caCallExpandAllChildren: (true, cmExpandAllChildren)
+  of caCallCollapse: (true, cmCollapse)
+  of caCallAddArgumentsToScratchpad: (true, cmAddArgumentsToScratchpad)
+  of caCallCopyFunctionName: (true, cmCopyFunctionName)
+  else: (false, cmCopyFunctionName)
+
+func callTraceContextMenu*(line: CallLine;
+                           args: openArray[CallArg]): ContextMenuModel =
+  ## A call-trace row's right-click menu — the desktop's
+  ## (`isonim_calltrace_view.calltraceRowContextItems`), both read off
+  ## `CalltraceVM.callRowMenuOf` (D-117, the spec's six entries: an entry
+  ## that does not apply is absent, Collapse on a folded call disabled with
+  ## its reason). The target carries what the entries act on: the call
+  ## (`index`), its function's file and line (`path`, `line`), its name
+  ## (`text`) and its arguments (`values`).
+  var target = ContextTarget(pane: paneCalltrace, index: line.index,
+                             path: line.location.file,
+                             line: line.location.line,
+                             text: (if line.displayName.len > 0:
+                                      line.displayName
+                                    else: line.name))
+  for a in args:
+    if a.name != ReturnArgName:
+      target.values.add (a.name, a.text)
+  result = ContextMenuModel(kind: cmkCallTraceRow, target: target)
+  for e in callRowMenuOf(line, args):
+    result.entries.add entry(e.label, contextActionOf(e.action),
+                             enabled = e.enabled, reason = e.reason)
+
+func callTraceContextMenu*(row: CallRow): ContextMenuModel =
+  ## The same menu for a drawn row (`calltrace_vm.callRowOf`), which keeps
+  ## what the menu needs of its call.
+  let line = CallLine(index: row.index, depth: row.depth, name: row.callee,
+                      hasChildren: row.toggle != crtLeaf,
+                      isExpanded: row.toggle == crtExpanded,
+                      location: Location(file: row.file, line: row.line),
+                      rrTicks: row.rrTicks)
+  var args: seq[CallArg] = @[]
+  for a in row.args:
+    args.add CallArg(name: a.name, text: a.value)
+  callTraceContextMenu(line, args)
 
 func callArgumentContextMenu*(index: int64; name,
                               value: string): ContextMenuModel =
@@ -516,6 +498,66 @@ func lowLevelRowContextMenu*(index, offset: int;
                              hint = (if d.enabled: "" else: d.reason),
                              enabled = d.enabled, reason = d.reason)
 
+func verificationRowContextMenu*(key: string;
+                                 decided: openArray[tuple[label: string;
+                                                          action: ContextAction;
+                                                          enabled: bool;
+                                                          reason: string]]):
+    ContextMenuModel =
+  ## PLAT-63: a line's menu in the Verification pane, from the entries the
+  ## shared model decided (`headless_app/verification_menu.
+  ## verificationRowContextMenuOf` reads them off `VerificationVM.rowMenu`).
+  ## The target carries the line's key, so a choice made after a new run
+  ## replaced the list finds no line rather than another one.
+  result = ContextMenuModel(kind: cmkVerificationRow,
+                            target: ContextTarget(pane: paneVerification,
+                                                  text: key, index: -1))
+  for d in decided:
+    result.entries.add entry(d.label, d.action,
+                             hint = (if d.enabled: "" else: d.reason),
+                             enabled = d.enabled, reason = d.reason)
+
+func constraintRowContextMenu*(index: int; name: string;
+                               decided: openArray[tuple[label: string;
+                                                        action: ContextAction;
+                                                        enabled: bool;
+                                                        reason: string]]):
+    ContextMenuModel =
+  ## PLAT-62 (K68): a Constraints row's menu, from the entries the shared
+  ## model decided (`headless_app/constraint_menu.constraintRowContextMenuOf`
+  ## reads them off `ConstraintsVM.rowMenu`). A disabled entry's reason is its
+  ## hint too, as the Requests row's is.
+  result = ContextMenuModel(kind: cmkConstraintRow,
+                            target: ContextTarget(pane: paneConstraints,
+                                                  index: int64(index),
+                                                  text: name))
+  for d in decided:
+    result.entries.add entry(d.label, d.action,
+                             hint = (if d.enabled: "" else: d.reason),
+                             enabled = d.enabled, reason = d.reason)
+
+func testResultsRowContextMenu*(testId: string;
+                                decided: openArray[tuple[label: string;
+                                                         action: ContextAction;
+                                                         hint: string;
+                                                         enabled: bool;
+                                                         reason: string]]):
+    ContextMenuModel =
+  ## CTFEAT-M3 (`Test-Results-Pane.md` TR-AREQ2 / TR-AREQ3): a test row's
+  ## right-click context menu built from `TestResultsVM.rowContextMenu`.
+  ## Every item carries its live router-resolved shortcut in `hint`, and
+  ## unavailable items stay visible in disabled state with their reason.
+  result = ContextMenuModel(kind: cmkTestResultsRow,
+                            target: ContextTarget(pane: paneTestResults,
+                                                  text: testId, index: -1))
+  for d in decided:
+    let shownHint =
+      if d.enabled or d.reason.len == 0: d.hint
+      elif d.hint.len > 0: d.reason & " · " & d.hint
+      else: d.reason
+    result.entries.add entry(d.label, d.action, hint = shownHint,
+                             enabled = d.enabled, reason = d.reason)
+
 func variablesContextMenu*(path: string): ContextMenuModel =
   ## A Variables row's right-click menu — the State pane's
   ## `buildVariableRowContextMenu`: value history and value origin.
@@ -555,6 +597,17 @@ func valueHistoryEntryContextMenu*(expression, value: string;
     entries: @[
       entry(AddToScratchpadLabel, caAddValueToScratchpad),
       entry("Show value origin", caShowValueOrigin)])
+
+func pixelHistoryEntryContextMenu*(index: int): ContextMenuModel =
+  ## K76: a Pixel History entry's right-click menu — "Show value origin",
+  ## as the Variables pane and a value-history entry offer it. The entry is
+  ## always enabled: choosing it on a draw the recording maps no CPU-side
+  ## value to says so by name (`pixel_history_vm.valueOriginOf`), rather than
+  ## greying out an entry a user has no way to ask about.
+  ContextMenuModel(
+    kind: cmkPixelHistoryEntry,
+    target: ContextTarget(pane: panePixelHistory, index: int64(index)),
+    entries: @[entry("Show value origin", caPixelShowValueOrigin)])
 
 func agentAddContextMenu*(editorSelection: string): ContextMenuModel =
   ## The Agent Activity prompt's `+` menu — the desktop's four items, in its
@@ -668,7 +721,7 @@ func k(id, target: string; gestures: set[ClickGesture];
                  desktop: desktop, sharedOp: sharedOp, terminal: terminal,
                  gpui: gpui, note: note)
 
-const ClickInventory*: array[63, ClickBehaviour] = [
+const ClickInventory*: array[78, ClickBehaviour] = [
   k("K1", "Top bar: menu button / item", {cgClick},
     "open the menu; run the item / enter the folder", "MenuVM",
     nsExisting, nsExisting, "PLAT-48/49"),
@@ -691,9 +744,9 @@ const ClickInventory*: array[63, ClickBehaviour] = [
     "auto_hide_hover", nsExisting, nsExisting, "PLAT-49 part B"),
   k("K9", "Divider", {cgDrag}, "resize", "lcSetWeight", nsExisting,
     nsExisting, "PLAT-6/47"),
-  k("K10", "Editor gutter", {cgClick}, "toggle a breakpoint on the line",
+  k("K10", "Editor gutter: glyph column", {cgClick}, "toggle a breakpoint on the line",
     "toggleBreakpoint", nsDone, nsDone),
-  k("K11", "Editor gutter", {cgRightClick},
+  k("K11", "Editor gutter: glyph column", {cgRightClick},
     "enable / disable the line's breakpoint", "setBreakpointEnabled",
     nsDone, nsDone,
     "the desktop's own handler did nothing on a marker; fixed by PLAT-50"),
@@ -701,10 +754,11 @@ const ClickInventory*: array[63, ClickBehaviour] = [
     "sourceLineJump(smart)", nsDone, nsDone),
   k("K13", "Editor text", {cgRightClick},
     "menu: Copy, Find, the line and call jumps, the breakpoint entries, " &
-      "Add tracepoint",
+      "Add / Remove Inline Breakpoint, Add tracepoint",
     "editorTextContextMenu", nsDone, nsDone),
-  k("K14", "Editor text", {cgAltClick}, "a column-anchored breakpoint",
-    "setColumnBreakpoint", nsDone, nsDone),
+  k("K14", "Editor text", {cgAltClick}, "add a cursor",
+    "add-cursor-at-point", nsDone, nsDone,
+    "was a column-anchored breakpoint; column breakpoints are set at the caret"),
   k("K15", "Editor text: a call", {cgCtrlAltClick}, "Jump to call",
     "sourceCallJump", nsDone, nsDone),
   k("K16", "Editor gutter: run-test control", {cgClick},
@@ -723,9 +777,11 @@ const ClickInventory*: array[63, ClickBehaviour] = [
   k("K21", "Call trace: toggle", {cgClick}, "expand / collapse children",
     "ct/expand-calls", nsExisting, nsExisting, "PLAT-49 part B"),
   k("K22", "Call trace: row", {cgRightClick},
-    "menu: Expand / Collapse Call Children",
+    "menu: Jump to Definition, Jump to Call Site, Expand All Children, " &
+      "Collapse, Add Arguments to Scratchpad, Copy Function Name",
     "callTraceContextMenu", nsDone, nsDone,
-    "the desktop's \"Expand Full Callstack\" could change nothing and was " &
+    "the spec's six entries (D-117, `CalltraceVM.callRowMenuOf`); the " &
+      "desktop's \"Expand Full Callstack\" could change nothing and was " &
       "removed by PLAT-50"),
   k("K23", "Call trace: argument", {cgRightClick},
     "menu: Add value to scratchpad", "addToScratchpad", nsDone, nsDone),
@@ -782,16 +838,27 @@ const ClickInventory*: array[63, ClickBehaviour] = [
     "filter the log by event kind", "-", nsNotApplicable, nsNotApplicable,
     "the native event logs draw no filter control"),
   k("K40", "Variables: history button", {cgClick},
-    "toggle the value's history", "loadValueHistory", nsNotApplicable,
-    nsNotApplicable,
-    "the native rows draw no history button; the row's menu has it (K28)"),
+    "toggle the value's history", "loadValueHistory", nsExisting,
+    nsExisting,
+    "PLAT-51 drew the row's history control on both native front-ends " &
+      "(the terminal's history glyph, `vcHistory`; GPUI's `history:` " &
+      "button): it opens the history under the row. Corrected by " &
+      "PLAT-70 Part E, which measured it; it read \"the native rows draw " &
+      "no history button\""),
   k("K41", "Variables: origin badge", {cgClick},
-    "show the origin chain in the row", "-", nsNotApplicable,
-    nsNotApplicable, "the native rows draw no origin badge"),
+    "show the origin chain in the row", "loadValueOrigin", nsExisting,
+    nsExisting,
+    "PLAT-51 drew the row's origin control on both native front-ends " &
+      "(the terminal's `⇠`, `vcOrigin` → `pcValueOrigin`; GPUI's " &
+      "`origin:` button → `showValueOrigin`): the chain opens under the " &
+      "row. PLAT-70 Part E measured it (the entry read \"the native rows " &
+      "draw no origin badge\") and added the keyboard: " &
+      "`variables.show-value-origin` and the hops as rows"),
   k("K42", "Auto-hide label", {cgRightClick},
     "menu: Pin to the other edges, Unpin, Close", "dockLabelContextMenu",
     nsDone, nsDone),
-  k("K43", "Pane tab: pin button", {cgClick}, "pin the pane to the left",
+  k("K43", "Pane tab: pin button", {cgClick},
+    "pin the pane to an auto-hide edge (the desktop's sidebar, GPUI's bottom)",
     "cmdDock", nsNotApplicable, nsExisting,
     "the terminal strip draws no pin glyph (its tab menu pins, K7); " &
       "GPUI's button is PLAT-49 part B's"),
@@ -868,7 +935,144 @@ const ClickInventory*: array[63, ClickBehaviour] = [
   k("K63", "Low Level Code: sync toggle", {cgClick},
     "keep the listing in step with the source, or stop",
     "LowLevelCodeVM.setSyncEnabled", nsDone, nsDone,
-    "PLAT-60: the header's `sync on` / `sync off`")]
+    "PLAT-60: the header's `sync on` / `sync off`"),
+  k("K64", "Verification: finding, counterexample offer, step", {cgClick},
+    "go to the finding's source location; open the counterexample; move " &
+      "the counterexample to the step (and its source, when recorded)",
+    "VerificationVM.activateLine", nsDone, nsDone,
+    "PLAT-63: the pane is drawn natively; the keys move the cursor and " &
+      "Enter is the press"),
+  k("K65", "Verification: finding, counterexample offer, step",
+    {cgRightClick},
+    "menu: Go to Source, Step Through the Counterexample, Copy Message, " &
+      "Copy Location, Close the Counterexample", "VerificationVM.rowMenu",
+    nsDone, nsDone, "PLAT-63 added the menu on all three front-ends"),
+  k("K66", "Verification: Run / Stop", {cgClick},
+    "run the project's declared Verno action / stop the run",
+    "verification_source.runVerification / stopVerification", nsDone,
+    nsDone, "PLAT-63: drawn where the host runs the project's verifier; " &
+      "the desktop's pane has no runner and draws neither"),
+  k("K67", "Constraints: row", {cgClick},
+    "select it / open the line that declares its function",
+    "ConstraintsVM.activateRow", nsDone, nsDone,
+    "PLAT-62: a row no source declares opens nothing and says why"),
+  k("K68", "Constraints: row", {cgRightClick},
+    "menu: Go to Source, Copy Name, Copy Source Location",
+    "ConstraintsVM.rowMenu", nsDone, nsDone,
+    "PLAT-62 added the menu on all three front-ends"),
+  k("K69", "Video Player: transport control", {cgClick},
+    "Jump to Start, Rewind, Play / Pause, Fast Forward, Jump to End, the " &
+      "draw-call and frame steps, the Pixel Picker",
+    "VideoPlayerVM.dispatchVideoPlayerAction", nsDone, nsDone,
+    "PLAT-59: the transport row; the terminal's controls are `[|<]` …"),
+  k("K70", "Video Player: frame scrubber", {cgClick, cgDrag},
+    "seek to the frame under the pointer; a drag coalesces its requests " &
+      "and settles on the release",
+    "VideoPlayerVM.beginScrub / dragScrub / releaseScrub", nsDone, nsDone,
+    "PLAT-59: the desktop's Scrub Slider, the pane's bottom track natively"),
+  k("K71", "Video Player: draw-call scrubber", {cgClick, cgDrag},
+    "show the framebuffer after that draw call of the frame (the desktop " &
+      "steps draw calls with its buttons)",
+    "VideoPlayerVM.beginScrub(scrubDraw)", nsDone, nsDone,
+    "PLAT-59: the nested track under the frame scrubber, native only"),
+  k("K72", "Video Player: frame", {cgClick},
+    "the picker's commit: the pixel's history and shader (without the " &
+      "picker, the pixel is selected)",
+    "FrameViewerVM.selectPixel", nsDone, nsDone,
+    "PLAT-59: the terminal's press opens §5's magnifier first; a press " &
+      "on a magnified pixel commits it"),
+  k("K73", "Pixel History: row", {cgClick},
+    "go to the draw call's event; the Video Player shows that draw call; " &
+      "the Shader Debug pane loads its fragment",
+    "VisualReplayPanesVM.activateHistoryEntry", nsDone, nsDone,
+    "PLAT-59: the desktop's click shows the draw call too now"),
+  k("K74", "Shader Debug: step button", {cgClick},
+    "First / Back / Step / Last",
+    "ShaderDebugVM.stepFirst / stepBackward / stepForward / stepLast",
+    nsDone, nsDone, "PLAT-59"),
+  k("K75", "Editor gutter: line numbers",
+    {cgClick, cgDrag, cgRightClick, cgAltClick},
+    "select the line; drag selects lines, Shift+click extends by lines where " &
+      "the medium delivers it; Alt+click adds a whole-line cursor; right click " &
+      "opens the editor menu",
+    "select-line-at, extend-by-unit-to", nsDone, nsDone),
+  k("K76", "Pixel History: row", {cgRightClick},
+    "menu: Show value origin — the chain of the recorded value the colour " &
+      "that draw wrote came from, or the refusal by name when the " &
+      "recording maps no CPU-side value to it",
+    "PixelHistoryVM.valueOriginOf", nsDone, nsDone,
+    "the desktop's menu, the terminal's and GPUI's alike"),
+  k("K77", "Top bar: Agent Harbor item", {cgClick},
+    "open the Agent Harbor session list (the sessions waiting without a tab); " &
+      "choosing one opens its tab",
+    "SessionTabStripVM (agent_harbor_strip_views.sessionsMenuOf)",
+    nsExisting, nsExisting,
+    "CTF-M3 slice 3b: drawn by the desktop's caption bar, the terminal's and " &
+      "GPUI's top bar; test_ctf_m3_agent_harbor_tui presses it"),
+  k("K78", "Top bar: inbox group (bell / Previous / Next)", {cgClick},
+    "the bell opens the inbox popover (the Inbox panel, no band of its own); " &
+      "Previous and Next step the Agent Harbor inbox, as Alt+[ and Alt+] do",
+    "InboxVM (agent_harbor_sessions_bar_words.inboxGroupStateOf)",
+    nsExisting, nsNotApplicable,
+    "CTF-M7 slice 4b, terminal first: the terminal's top bar draws the group " &
+      "and test_ctf_m7_agent_harbor_inbox presses it; GPUI's top bar does not " &
+      "draw it yet (CTF-P1d step 8 D32, the next front-end on the same " &
+      "viewmodel)")]
+
+const
+  GestureMachine* = "gesture"
+    ## A row whose drag goes to a gesture machine (`layout_interaction`), not an
+    ## operation (Input-Routing §5.2).
+
+  ClickOperations*: seq[tuple[id, operation: string]] = @[
+    ## Each behaviour as the OPERATION its element declares (Input-Routing
+    ## §5.1). The rows `pointer_rows` holds resolve through the pointer keymap;
+    ## `test_plat64_operation_mapping` asserts every row a front-end implements
+    ## is here and names an operation that exists.
+    ("K1", "menu.toggle"), ("K2", "debugger.step-over"),
+    ("K3", "palette.open-commands"), ("K4", "session-tabs.activate"),
+    ("K4", "session-tabs.close-tab"), ("K4", "session-tabs.new"),
+    ("K4", "session-tabs.activate-sub-tab"),
+    ("K5", "layout.activate-tab"), ("K6", GestureMachine),
+    ("K7", "context-menu.open"), ("K8", "layout.reveal-next-docked"),
+    ("K8", "layout.toggle-docked-pane"),
+    ("K9", GestureMachine), ("K10", "editor.toggle-breakpoint"),
+    ("K11", "editor.enable-breakpoint"), ("K12", "debugger.smart-jump"),
+    ("K13", "context-menu.open"), ("K14", "editor.add-column-breakpoint"),
+    ("K15", "debugger.source-call-jump"), ("K17", "file-tree.activate"),
+    ("K18", "file-tree.activate"), ("K19", "context-menu.open"),
+    ("K20", "calltrace.go-to-call"), ("K21", "calltrace.toggle-call"),
+    ("K22", "context-menu.open"), ("K23", "context-menu.open"),
+    ("K24", "event-log.jump"), ("K25", "event-log.show-content"),
+    ("K26", "event-log.sort"), ("K27", "variables.toggle-expand"),
+    ("K28", "context-menu.open"),
+    ("K29", "variables.hide-other-process-watches"),
+    ("K31", "point-list.select"), ("K32", "terminal-output.jump-to-write"),
+    ("K33", "scratchpad.remove"), ("K34", "vcs.open-file-diff"),
+    ("K35", "search.open-result"), ("K36", "scratchpad.add-value"),
+    ("K37", "status.copy-path"), ("K38", "calltrace.go-to-call"),
+    ("K40", "variables.value-history"), ("K41", "variables.value-origin"),
+    ("K42", "context-menu.open"), ("K43", "layout.pin-pane-left"),
+    ("K43", "layout.pin-pane-bottom"),
+    ("K53", "vcs.toggle-commit"), ("K58", "requests.select"),
+    ("K59", "context-menu.open"), ("K60", "requests.filter-method"),
+    ("K61", "low-level.go-to-source-line"), ("K62", "context-menu.open"),
+    ("K63", "low-level.toggle-sync"), ("K64", "verification.go-to-source"),
+    ("K65", "context-menu.open"), ("K66", "verification.run"),
+    ("K66", "verification.stop"),
+    ("K67", "constraints.go-to-source"), ("K68", "context-menu.open"),
+    ("K69", "video-player.toggle-play"), ("K70", "video-player.seek-frame"),
+    ("K71", "video-player.seek-draw"), ("K72", "video-player.select-pixel"),
+    ("K73", "pixel-history.activate"), ("K74", "shader-debug.step"),
+    ("K75", "editor.select-line-at"), ("K76", "context-menu.open"),
+    ("K77", "agent-harbor.sessions"), ("K78", "agent-harbor.inbox"),
+    ("K78", "inbox.previous"), ("K78", "inbox.next")]
+
+func clickOperationOf*(id: string): string =
+  ## The operation inventory row `id` declares, or "".
+  for (k, op) in ClickOperations:
+    if k == id: return op
+  ""
 
 func behaviour*(id: string): ClickBehaviour =
   ## The inventory row named `id` (`K1` …); an empty value for an unknown id.

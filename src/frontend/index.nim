@@ -1,8 +1,11 @@
 import
   std/[jsffi, jsconsole, strutils],
   lib/[ jslib, electron_lib ],
-  index/[ args, ipc_utils, electron_vars, server_config, config, window ],
+  index/[ args, ipc_utils, electron_vars, server_config, config, window,
+          navigation_guard, page_policy, agent_harbor_calls ],
+  index/ipc_subsystems/ui_mcp_bridge,
   ../common/ct_home
+from ../common/paths import codetracerExeDir
 
 when defined(server):
   import index/server_lifetime
@@ -11,6 +14,10 @@ data.start = now()
 parseArgs()
 
 when not defined(server):
+  # Before any window exists: no page of ours is replaced by another, and no
+  # link opens anything without the user's yes.
+  installNavigationGuard()
+
   # PLAT-69 (C4): ONE APP IDENTITY, shared with the GPUI front-end, and the
   # one `resources/codetracer.desktop` declares. Electron derives a Linux
   # window's Wayland `app_id` from its desktop-file name, and the desktop is
@@ -123,32 +130,45 @@ when not defined(server):
           console.log cstring"index: second-instance argv did not contain an edit command or trace ID"
 
   electron_vars.app.on("window-all-closed") do ():
+    stopUiMcpBridge()
     stopBackendManager()
     electron_vars.app.quit(0)
 
   electron_vars.app.on("before-quit") do ():
+    stopUiMcpBridge()
     stopBackendManager()
+
+  electron_vars.app.on("will-quit") do ():
+    stopUiMcpBridge()
 
   # Ensure signal-driven exits also terminate the session-manager.
   nodeProcess.on(cstring"SIGINT") do ():
+    stopUiMcpBridge()
     stopBackendManager()
     electron_vars.app.quit(0)
 
   nodeProcess.on(cstring"SIGTERM") do ():
+    stopUiMcpBridge()
     stopBackendManager()
     electron_vars.app.quit(0)
 
   nodeProcess.on(cstring"SIGHUP") do ():
+    stopUiMcpBridge()
     stopBackendManager()
     electron_vars.app.quit(0)
 
   # As a last resort, cleanup on process exit as well.
   nodeProcess.on(cstring"exit") do (code: int):
+    stopUiMcpBridge()
     stopBackendManager()
 
   electron_vars.app.on("ready") do ():
     electron_vars.app.js.setName "CodeTracer"
     electron_vars.app.js.setAppUserModelId "com.codetracer.CodeTracer"
+    # Before the first window opens: every window uses this session.
+    installPagePolicy(electron.session.defaultSession, $codetracerExeDir)
+    installAgentHarborCalls(electron.ipcMain,
+      "file://" & $codetracerExeDir & "/index.html")
     discard ready()
 else:
   readyVar = functionAsJs(ready)

@@ -4,53 +4,51 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 CT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
+# Reprobuild is the only build system. The value is the reprobuild host id the
+# rest of this script (and scripts/build.sh, through the published build
+# environment) branches on.
 case "$(uname -s)" in
 Darwin) ct_reprobuild_host="darwin" ;;
-Linux)
-	# Reprobuild is the default build driver on macOS, but on Linux it is
-	# still experimental: keep `just build-once` on the legacy tup path by
-	# default while we gain more experience with reprobuild here. Developers
-	# can opt in per-invocation with CODETRACER_REPROBUILD_LINUX=1. Windows
-	# keeps the reprobuild branch because it has no tup fallback in this
-	# script.
-	if [ -n "${CODETRACER_REPROBUILD_LINUX:-}" ]; then
-		ct_reprobuild_host="linux"
-	else
-		ct_reprobuild_host=""
-	fi
-	;;
+Linux) ct_reprobuild_host="linux" ;;
 MINGW* | MSYS* | CYGWIN*) ct_reprobuild_host="windows" ;;
-*) ct_reprobuild_host="" ;;
+*)
+	echo "build-once: unsupported host $(uname -s): CodeTracer builds with Reprobuild on Linux, macOS and Windows only." >&2
+	exit 1
+	;;
 esac
 
-if [ -z "$ct_reprobuild_host" ]; then
-	ct_tup_config="${CODETRACER_CONFIG:-debug}"
-	ct_tup_variant="build-${ct_tup_config}"
-	# Invalidate both webpack's output and the published renderer before starting.
-	# Failed compiles must leave an absent renderer, not yesterday's runnable
-	# bundle. Also remove partially written outputs while keeping the tool's status.
-	ct_invalidate_renderer() {
-		rm -f -- "$CT_ROOT/src/public/dist/frontend_bundle.js" \
-			"$CT_ROOT/src/public/dist/frontend_bundle.js.map" \
-			"$CT_ROOT/src/$ct_tup_variant/public/dist/frontend_bundle.js" \
-			"$CT_ROOT/src/$ct_tup_variant/public/dist/frontend_bundle.js.map"
-	}
-	ct_renderer_exit() {
-		local status="$?"
-		if [ "$status" -ne 0 ]; then
-			if ct_invalidate_renderer; then
-				echo "build-once: build failed; renderer bundle invalidated" >&2
-			else
-				echo "build-once: ERROR: failed to invalidate renderer after build failure" >&2
-			fi
+# A failed build must not leave yesterday's runnable renderer behind.
+#
+# The webpack bundle (`frontend_bundle.js`) is gitignored, so a build that dies
+# before webpack runs (a compile that hits a disk quota, say) leaves whatever
+# the last successful build wrote, and nothing in `git status` says so: the
+# next `ct` starts against a bundle of unknown age. So a
+# non-zero exit of a `build` removes the bundle from both places it is kept,
+# the webpack output and the published copy; the next build restores it. The
+# status the failure ended with is kept even when the removal itself fails.
+# `watch` and the other reprobuild subcommands are left alone: a watcher that
+# is interrupted has not failed to build anything.
+ct_invalidate_renderer() {
+	local out_root="src/build-${CODETRACER_CONFIG:-debug}-repro"
+	rm -f -- "$CT_ROOT/src/public/dist/frontend_bundle.js" \
+		"$CT_ROOT/src/public/dist/frontend_bundle.js.map" \
+		"$CT_ROOT/$out_root/public/dist/frontend_bundle.js" \
+		"$CT_ROOT/$out_root/public/dist/frontend_bundle.js.map"
+}
+ct_renderer_exit() {
+	local status="$?"
+	if [ "$status" -ne 0 ] && [ "${CODETRACER_REPROBUILD_COMMAND:-build}" = build ]; then
+		if ct_invalidate_renderer; then
+			echo "build-once: build failed; renderer bundle invalidated" >&2
+		else
+			echo "build-once: ERROR: failed to invalidate renderer after build failure" >&2
 		fi
-		exit "$status"
-	}
-	trap ct_renderer_exit EXIT
-	ct_invalidate_renderer
-fi
+	fi
+	exit "$status"
+}
+trap ct_renderer_exit EXIT
 
-# Bootstrap the dev-shell PATH when key build tools (tup, nim, node) are not
+# Bootstrap the dev-shell PATH when key build tools (nim, node) are not
 # already available.  The .direnv/flake-profile-*.rc file is the nix-direnv
 # cached evaluation of the codetracer flake — sourcing it is instant (no
 # network, no nix evaluation) and sets PATH, NIX_*, etc. as the dev shell did
@@ -88,7 +86,7 @@ fi
 # from another one (`bash /path/to/codetracer/scripts/build-once.sh`), the hook
 # would otherwise prepare that repository instead.
 # scripts/test-build-once-profile-cwd.sh
-if ! command -v tup >/dev/null 2>&1 || ! command -v nim >/dev/null 2>&1; then
+if ! command -v node >/dev/null 2>&1 || ! command -v nim >/dev/null 2>&1; then
 	for _direnv_rc in "$CT_ROOT/.direnv"/flake-profile-*.rc; do
 		if [ -f "$_direnv_rc" ]; then
 			_ct_caller_dir="$PWD"
@@ -113,13 +111,121 @@ fi
 # dropped. Failures must propagate — the uncatchable staticRead otherwise
 # resurfaces as an opaque Nim compile error several minutes later.
 
+# The tree-sitter-nim parser, generated from its grammar: `src/parser.c` is
+# not tracked, and src/db-backend compiles it through the tree-sitter-nim path
+# dependency. The dev shell's hook generates it on entry, but a build that
+# never entered that shell -- `repro exec`, a fresh worktree, CI steps that
+# run a captured environment -- reached cargo without it and failed on
+# "parser.c: No such file or directory". The build generates it itself, with
+# the dev shell's `tree-sitter`, the way non-nix-build/build_db_backend.sh
+# does; when the file is current this only checks its age. It needs no
+# sibling, so it runs before the sibling check, which reports the file as
+# missing otherwise. (A stripped-down tree with neither the generator nor the
+# grammar -- the build-once contract tests' fixtures -- has nothing to do.)
+if [ -f "$CT_ROOT/non-nix-build/ensure_tree_sitter_nim_parser.sh" ]; then
+	ROOT_DIR="$CT_ROOT" "${BASH:-bash}" "$CT_ROOT/non-nix-build/ensure_tree_sitter_nim_parser.sh"
+fi
+
 # Sibling repos first -- before ANY build step, including build-tailwind.sh,
 # which itself drives an extract over ../isonim's sources. Every consumer of a
 # missing sibling degrades badly (nim silently ignores a nonexistent --path;
 # cargo path deps fail with "failed to load manifest"; build.rs used to skip
 # its link directives and leave 81 undefined `mcr*` symbols), so the only place
 # the workspace can be diagnosed by name is here, up front.
+# The private siblings repro.lock cannot pin (flake.lock is their only lock)
+# are cloned at flake.lock's revision when missing, as CI's
+# setup-db-backend-siblings does, so the check below does not refuse a
+# workspace `repro ws enable codetracer` has fully provisioned.
+"${BASH:-bash}" "$SCRIPT_DIR/provision-flake-only-siblings.sh"
 "${BASH:-bash}" "$SCRIPT_DIR/require-siblings.sh"
+# A caller that needs the build-input siblings to be exactly the locked ones
+# (the launcher <-> recorder E2E gate) asks for it here, naming at most one
+# sibling it deliberately builds off-lock: the recorder under test.
+if [ -n "${CODETRACER_OFF_LOCK_SIBLING:-}" ] || [ "${CODETRACER_REQUIRE_LOCKED_SIBLINGS:-}" = 1 ]; then
+	"${BASH:-bash}" "$CT_ROOT/ci/sibling-lock-agreement.sh" "$CT_ROOT"
+fi
+
+# THE SIBLING, NOT REPRO'S OWN COPY. `config.nims` reads four of these variables
+# AFTER the matching workspace sibling, so a set variable overrides the sibling.
+# The dev shell's hook sets them (to the flake inputs). A shell that never ran
+# that hook leaves them unset: `nix print-dev-env` output sourced into a
+# script, `repro exec`, a captured environment. The `repro` command then
+# fills them itself. Its Nix wrapper runs `--set-default` with the copies
+# reprobuild was built against, and the actions inherit them. Measured
+# 2026-11-25, repro 0.2.31: `ct-binary` compiled `print_trace.nim` against
+# reprobuild's `/nix/store/gmavsg36…` copy of codetracer-trace-format-nim,
+# which lacks `forEachMarkerEvent`, while the sibling at its pin had it
+# (reprobuild-pm issue 2026-11-25-a-daemon-hosted-codetracer-build-compiles-
+# print-trace-against-a-trace-format-copy-without-formarkerevent). So an
+# unset variable is pinned here to the sibling, and a value the caller set is
+# left alone.
+#
+# CLI_SPEC_SRC is not read by this repository's config.nims (which hard-codes
+# libs/nim-cli-spec/src directly), but it IS read by reprobuild's
+# bootstrapSiblingPackagePathFlags during interface extraction. Without the
+# override here, reprobuild falls back to its baked-in nix store clispec, which
+# predates config_check.nim; that path then gets reasserted to the front of the
+# Nim search path by protectSdkCompilePaths, while the checkout clispec stays
+# behind it. The result is two distinct clispec/model compilation units →
+# CliModel type mismatch at cli_extension.nim:639.
+#
+# It is also read by io-mon's config.nims and by scripts/build-io-mon.sh, which
+# keep a value the caller set, so it decides which clispec io-mon's CLI is
+# compiled against inside the `ct-io-mon` action.
+#
+# nim-cli-spec is a submodule of THIS checkout (libs/), not a workspace
+# sibling, so it is taken from $CT_ROOT, the checkout being built. It used to
+# be `<workspace>/codetracer/libs/nim-cli-spec`, a directory NAME: a build in
+# a worktree (or any checkout not called `codetracer`) then compiled io-mon's
+# CLI against another checkout's submodule, of whatever age that checkout had.
+# Measured 2026-12-05: from a worktree whose own submodule held the pinned
+# clispec, the workspace's `codetracer` checkout held an older one without the
+# generated `printHelp`, and `ct-io-mon` failed with "attempting to call
+# undeclared routine: 'printHelp'" at io_mon/cli.nim(125, 21).
+# ci/test/build-once-cli-spec-src-test.sh holds this.
+_ct_workspace_root="$(cd "$CT_ROOT/.." && pwd)"
+for _ct_pair in \
+	CODETRACER_TRACE_FORMAT_NIM_SRC:codetracer-trace-format-nim \
+	IO_MON_SRC:io-mon \
+	SHM_GSET_SRC:nim-shm-gset \
+	TEST_CERTIFICATES_TOOLS_SRC:test-certificates-tools; do
+	_ct_var="${_ct_pair%%:*}"
+	_ct_dir="$_ct_workspace_root/${_ct_pair#*:}/src"
+	if [ -z "${!_ct_var:-}" ] && [ -d "$_ct_dir" ]; then
+		export "$_ct_var=$_ct_dir"
+	fi
+done
+if [ -z "${CLI_SPEC_SRC:-}" ] && [ -d "$CT_ROOT/libs/nim-cli-spec/src" ]; then
+	export CLI_SPEC_SRC="$CT_ROOT/libs/nim-cli-spec/src"
+fi
+
+# CODETRACER_TRACE_FORMAT_NIM_TOOL_PATHS is set by the nix dev shell
+# (ci-base.nix exports it from inputs'.codetracer-trace-format-nim.packages.repro-tool-paths).
+# Outside the dev shell, derive it by building the tool-paths package from the
+# sibling checkout. The nix build result is content-addressed, so subsequent
+# runs just do a path lookup with no compilation. The nixos-modules registry
+# entry bridges the transitive input the codetracer-toolchains flake resolves
+# from the registry (direct nix build without this override fails with
+# 'cannot find flake:nixos-modules in the flake registries').
+if [ -z "${CODETRACER_TRACE_FORMAT_NIM_TOOL_PATHS:-}" ]; then
+	_ct_tfn_root="$_ct_workspace_root/codetracer-trace-format-nim"
+	if [ -d "$_ct_tfn_root" ] && command -v nix >/dev/null 2>&1; then
+		_ct_nixos_mods="$(nix registry list 2>/dev/null |
+			awk '/^system flake:nixos-modules /{print $3}' |
+			sed 's/path:\([^?]*\).*/\1/')"
+		if [ -n "$_ct_nixos_mods" ]; then
+			_ct_tool_paths="$(cd "$_ct_tfn_root" && nix build --no-link --print-out-paths \
+				--override-input "codetracer-toolchains/nixos-modules" "path:$_ct_nixos_mods" \
+				".#repro-tool-paths" 2>/dev/null)"
+			if [ -n "$_ct_tool_paths" ] && [ -f "$_ct_tool_paths" ]; then
+				export CODETRACER_TRACE_FORMAT_NIM_TOOL_PATHS="$_ct_tool_paths"
+			fi
+		fi
+		unset _ct_nixos_mods _ct_tool_paths
+	fi
+	unset _ct_tfn_root
+fi
+unset _ct_pair _ct_var _ct_dir _ct_workspace_root
 
 "$SCRIPT_DIR/build-tailwind.sh"
 
@@ -127,10 +233,9 @@ fi
 # Single source of truth for the resolved build identity.
 #
 # `scripts/build.sh` (`just build`) drives this script and then starts watchers
-# over the SAME output tree. Re-deriving config -> variant -> output root there
-# is exactly what let `just build` hardcode `tup build-debug` and
-# `livereload src/build-debug` while `just build-once` honoured
-# CODETRACER_CONFIG -- half of issue #599. So this script, which owns the
+# over the SAME output tree. Re-deriving config -> output root there
+# is exactly what let `just build` hardcode one configuration's output tree
+# while `just build-once` honoured CODETRACER_CONFIG -- half of issue #599. So this script, which owns the
 # derivation, publishes what it resolved and build.sh consumes it rather than
 # guessing.
 #
@@ -138,12 +243,9 @@ fi
 # shell-sourceable file with exactly these keys, and writes it BEFORE the build
 # work starts so a later failure still leaves callers a usable answer:
 #
-#   CT_BUILD_HOST     reprobuild host id ("darwin" | "linux" | "windows"), or
-#                     "" for the legacy tup branch. This is the branch
-#                     selector; callers must not re-implement the uname case.
+#   CT_BUILD_HOST     reprobuild host id ("darwin" | "linux" | "windows").
+#                     Callers must not re-implement the uname case.
 #   CT_BUILD_CONFIG   "debug" | "release" (from CODETRACER_CONFIG).
-#   CT_BUILD_VARIANT  tup variant directory name ("build-debug"), or "" on the
-#                     reprobuild branch, which has no tup variant.
 #   CT_BUILD_OUT_ROOT the output tree, relative to the repo root -- the
 #                     directory holding bin/ct and the assets livereload
 #                     watches.
@@ -154,7 +256,7 @@ ct_publish_build_env() {
 	if [ -z "${CODETRACER_BUILD_ENV_FILE:-}" ]; then
 		return 0
 	fi
-	local host="$1" config="$2" variant="$3" out_root="$4"
+	local host="$1" config="$2" out_root="$3"
 	local dir
 	dir="$(dirname "$CODETRACER_BUILD_ENV_FILE")"
 	mkdir -p "$dir"
@@ -162,7 +264,6 @@ ct_publish_build_env() {
 # Generated by scripts/build-once.sh -- do not edit.
 CT_BUILD_HOST='$host'
 CT_BUILD_CONFIG='$config'
-CT_BUILD_VARIANT='$variant'
 CT_BUILD_OUT_ROOT='$out_root'
 EOF
 }
@@ -179,8 +280,7 @@ EOF
 if [ -n "$ct_reprobuild_host" ]; then
 	# Build configuration (debug/release), selected by CODETRACER_CONFIG
 	# (default: debug). It picks the reprobuild output tree
-	# (`src/build-<config>-repro` on all platforms — the `-repro` suffix keeps
-	# it out of tup's `src/build-debug` variant dir) and threads the
+	# (`src/build-<config>-repro` on all platforms) and threads the
 	# `buildType` reprobuild variant to the recipe so the value participates in
 	# the graph cache key (see reprobuild-specs/Standard-Configurations.md and
 	# `buildDebugRoot()` in reprobuild.nim, the source of truth). `--release`
@@ -189,21 +289,42 @@ if [ -n "$ct_reprobuild_host" ]; then
 	# with any `repro` binary.
 	ct_config="${CODETRACER_CONFIG:-debug}"
 	ct_repro_out_root="src/build-${ct_config}-repro"
-	# The reprobuild branch has no tup variant, hence the empty third field.
-	ct_publish_build_env "$ct_reprobuild_host" "$ct_config" "" "$ct_repro_out_root"
+	ct_publish_build_env "$ct_reprobuild_host" "$ct_config" "$ct_repro_out_root"
 	# A solved lock describes one platform. Keep the shared Linux solve
 	# intact and bind the separately committed Apple-arm solve through repro's
 	# whole-build --lock API. The watch CLI has no --lock flag; retain its
 	# existing invocation when build.sh starts its incremental watcher.
-	# `.` schedules every declared target. Two of them cannot pass on a Mac:
-	# `dmg` shells out to system tools the hermetic PATH does not carry, and
-	# `docs-book-assets` needs recorder and player builds. CI builds this same
-	# target (.github/workflows/codetracer.yml); `just build-dmg` names its own.
-	ct_repro_target="${CODETRACER_REPROBUILD_TARGET:-.}"
-	if [ "${CODETRACER_REPROBUILD_COMMAND:-build}" = build ] &&
-		[ "$ct_reprobuild_host" = darwin ] &&
-		[ -z "${CODETRACER_REPROBUILD_TARGET:-}" ]; then
-		ct_repro_target=".#macos-app"
+	# `.` schedules every declared target. One of them cannot pass on a Mac:
+	# `dmg` shells out to system tools the hermetic PATH does not carry. CI
+	# builds this same target (.github/workflows/codetracer.yml); `just
+	# build-dmg` names its own.
+	#
+	# CODETRACER_REPROBUILD_TARGET may name several selectors, separated by any
+	# whitespace, newlines included (`.#frontend-styles .#frontend-public-resources`):
+	# `repro build` takes any number of them, and one invocation pays repro's
+	# per-invocation work once. That work does not depend on the target: it
+	# loads this recipe and every sibling recipe it reaches and checks each
+	# one's cached interface, about 45 s on a warm tree, where the cache check
+	# of a one-action target is a fraction of a second. A selector never
+	# contains whitespace. `read -d ''` reads the whole value, not only its
+	# first line, and returns 1 at the end of its input, hence `|| true`. A
+	# value that is empty or only whitespace names no selector and gets the
+	# default, as an unset one does.
+	ct_repro_targets=()
+	read -r -d '' -a ct_repro_targets <<<"${CODETRACER_REPROBUILD_TARGET:-}" || true
+	if [ "${#ct_repro_targets[@]}" -eq 0 ]; then
+		ct_repro_targets=(".")
+		if [ "${CODETRACER_REPROBUILD_COMMAND:-build}" = build ] &&
+			[ "$ct_reprobuild_host" = darwin ]; then
+			ct_repro_targets=(".#macos-app")
+		elif [ "${CODETRACER_REPROBUILD_COMMAND:-build}" = build ] &&
+			[ "$ct_reprobuild_host" = linux ] &&
+			[ -z "${CI:-}" ]; then
+			# On Linux dev machines (non-CI), use the `codetracer` aggregate which
+			# builds the core app. CI sets $CI and falls through to `.`, which
+			# schedules every declared target, the documentation's included.
+			ct_repro_targets=("codetracer")
+		fi
 	fi
 	ct_lock_args=()
 	if [ "${CODETRACER_REPROBUILD_COMMAND:-build}" = build ] &&
@@ -213,12 +334,59 @@ if [ -n "$ct_reprobuild_host" ]; then
 			echo "Error: committed native lock is missing: $ct_native_lock" >&2
 			exit 1
 		fi
+		# The file existing is not the same as the file being right. Nothing
+		# in the workspace maintains the native solve's sibling pins -- every
+		# hook and gate is keyed on `repro.lock` -- so they drift silently,
+		# and a build off a drifted file compiles revisions nobody chose and
+		# exits 0. Measured at `agents` 0cfb1db300: 7 of 55 dependencies
+		# disagreed. See scripts/check-platform-lock-pins.sh's header.
+		"${BASH:-bash}" "$SCRIPT_DIR/check-platform-lock-pins.sh" \
+			"$ct_native_lock" "$CT_ROOT/repro.lock"
 		ct_lock_args=(--lock "$ct_native_lock")
 	fi
 	if [ -z "${REPRO_VARIANTS:-}" ]; then
 		export REPRO_VARIANTS="buildType=${ct_config}"
 	elif ! grep -q "buildType=" <<<"$REPRO_VARIANTS"; then
 		export REPRO_VARIANTS="${REPRO_VARIANTS},buildType=${ct_config}"
+	fi
+
+	# codetracer-trace-format-nim's recipe reads its tool paths (zstd, pcre and
+	# its Nim source dependencies) from a schema-1 JSON manifest that the
+	# `toolPathsFile` variant selects, and it has no ambient fallback. Without
+	# the variant its provider's startup body asserts ("owning builds require
+	# --variant toolPathsFile=<absolute JSON manifest>"), and repro 0.2.25
+	# reports that as "unsupported provider protocol version 1" -- in daemon
+	# mode with no other line (reprobuild-pm
+	# issues/2026-11-18-repro-e2fe4eb9-rejects-codetracers-provider-with-unsupported-provider-protocol-version-1.md).
+	# The recipe's own flake publishes the manifest as `repro-tool-paths`, and
+	# the dev shell exports its path as CODETRACER_TRACE_FORMAT_NIM_TOOL_PATHS
+	# (nix/shells/ci-base.nix). A `toolPathsFile=` already in REPRO_VARIANTS
+	# wins: on Windows there is no Nix dev shell, and trace-format-nim's own
+	# binders (ci/acquire-windows-nim-sources.ps1, then
+	# ci/bind-declared-windows-zstd.ps1 under `repro exec
+	# ./ci/windows-zstd-prerequisite`) write the manifest and select it in
+	# REPRO_VARIANTS, as .github/workflows/codetracer.yml's windows-installer-build
+	# does before this script runs.
+	if ! grep -Eq '(^|,)[[:space:]]*toolPathsFile[[:space:]]*=' <<<"$REPRO_VARIANTS"; then
+		ct_tool_paths="${CODETRACER_TRACE_FORMAT_NIM_TOOL_PATHS:-}"
+		case "$ct_tool_paths" in
+		/* | [A-Za-z]:[\\/]*) ;;
+		*) ct_tool_paths="" ;;
+		esac
+		if [ -z "$ct_tool_paths" ] || [ ! -f "$ct_tool_paths" ]; then
+			echo "Error: the reprobuild build needs codetracer-trace-format-nim's tool-path manifest," >&2
+			echo "but REPRO_VARIANTS selects none and CODETRACER_TRACE_FORMAT_NIM_TOOL_PATHS names no absolute file ('${CODETRACER_TRACE_FORMAT_NIM_TOOL_PATHS:-}')." >&2
+			if [ "$ct_reprobuild_host" = "windows" ]; then
+				echo "On Windows, run trace-format-nim's binders from ../codetracer-trace-format-nim first:" >&2
+				echo "  ci/acquire-windows-nim-sources.ps1, then ci/bind-declared-windows-zstd.ps1 under repro exec ./ci/windows-zstd-prerequisite" >&2
+				echo "(the windows-installer-build job in .github/workflows/codetracer.yml shows the arguments)." >&2
+			else
+				echo "The dev shell sets it; outside it, pass REPRO_VARIANTS=toolPathsFile=<absolute JSON manifest>," >&2
+				echo "e.g. the output of: nix build --no-link --print-out-paths github:metacraft-labs/codetracer-trace-format-nim/agents#repro-tool-paths" >&2
+			fi
+			exit 1
+		fi
+		export REPRO_VARIANTS="${REPRO_VARIANTS},toolPathsFile=${ct_tool_paths}"
 	fi
 
 	repro_bin="${REPROBUILD_BIN:-}"
@@ -356,6 +524,40 @@ PY
 		ct_repro_origin="first repro on PATH"
 	fi
 
+	# If the repro_bin version is older than 0.2.30 (the first release supporting
+	# interface envelope version 35), search the nix store for a newer one.
+	# This is a fallback for stale cached direnv profiles that put an older repro on
+	# PATH. REPROBUILD_BIN (explicit choice) is taken as given and never upgraded.
+	# Version is extracted from the nix store path name (e.g. reprobuild-0.2.31)
+	# rather than by running the binary, since older store binaries may fail to
+	# load libclingo.so and produce no output.
+	if [ -z "${REPROBUILD_BIN:-}" ] && [ -n "$repro_bin" ] &&
+		[ "$ct_reprobuild_host" != "windows" ]; then
+		_ct_repro_minor="$("$repro_bin" --version 2>/dev/null | awk '{split($2, v, "."); print v[3]+0}')"
+		if [ "${_ct_repro_minor:-0}" -lt 30 ] 2>/dev/null; then
+			_ct_newest_rb="" _ct_newest_minor=-1
+			for _ct_rb_dir in /nix/store/*-reprobuild-0.2.*/bin; do
+				[ -d "$_ct_rb_dir" ] || continue
+				_ct_rb_bin="$_ct_rb_dir/repro"
+				[ -x "$_ct_rb_bin" ] || continue
+				_ct_rb_ver="${_ct_rb_dir%*/bin}"
+				_ct_rb_ver="${_ct_rb_ver##*-reprobuild-}"
+				_ct_rb_minor="${_ct_rb_ver##*.}"
+				if [ -n "$_ct_rb_minor" ] && [ "$_ct_rb_minor" -gt "$_ct_newest_minor" ] 2>/dev/null; then
+					_ct_newest_minor="$_ct_rb_minor"
+					_ct_newest_rb="$_ct_rb_bin"
+				fi
+			done
+			if [ -n "$_ct_newest_rb" ] && [ "$_ct_newest_minor" -ge 30 ] 2>/dev/null; then
+				echo "build-once: repro on PATH is 0.2.${_ct_repro_minor:-?}, too old for envelope v35 (need >=0.2.30); using nix store $_ct_newest_rb" >&2
+				repro_bin="$_ct_newest_rb"
+				ct_repro_origin="nix store reprobuild (PATH version too old for interface envelope v35)"
+			fi
+			unset _ct_newest_rb _ct_newest_minor _ct_rb_dir _ct_rb_bin _ct_rb_ver _ct_rb_minor
+		fi
+		unset _ct_repro_minor
+	fi
+
 	if [ -z "$repro_bin" ]; then
 		echo "Error: repro is required for codetracer reprobuild builds on $ct_reprobuild_host." >&2
 		if [ -n "$ct_unfit_sibling" ]; then
@@ -430,8 +632,8 @@ PY
 	#     values codetracer-trace-format-nim uses. Without it the trace
 	#     writer's archive fails with "undeclared field: 'unsafeError' for type
 	#     results.Result [type declared in libs/nim-stew/stew/results.nim]".
-	#     The Linux tup branch below appends it; this branch did not, so a
-	#     macOS build-once failed there.
+	#     (The removed Linux tup branch appended it; this one did not, so a
+	#     macOS build-once failed there.)
 	# Windows skips direnv unconditionally in build.rs and sets up Nim via
 	# env.ps1, so leave that branch untouched.
 	if [ "$ct_reprobuild_host" != "windows" ]; then
@@ -444,86 +646,36 @@ PY
 		fi
 	fi
 
-	runquotad_pid=""
-	if [ -z "${RUNQUOTA_SOCKET:-}" ]; then
-		runquotad_bin="${RUNQUOTAD_BIN:-}"
-		if [ -z "$runquotad_bin" ]; then
-			# Windows ships `runquotad.exe`; macOS / Linux ship a bare
-			# `runquotad`. Search both filenames.
-			runquotad_candidates=(
-				"../runquota/build/bin/runquotad.exe"
-				"../../runquota/build/bin/runquotad.exe"
-				"../runquota/build/bin/runquotad"
-				"../../runquota/build/bin/runquotad"
-			)
-			for candidate in "${runquotad_candidates[@]}"; do
-				if [ -x "$candidate" ]; then
-					runquotad_bin="$(cd "$(dirname "$candidate")" && pwd)/$(basename "$candidate")"
-					break
-				fi
-			done
-		fi
-		if [ -z "$runquotad_bin" ]; then
-			runquotad_bin="$(command -v runquotad || true)"
-		fi
-		if [ -z "$runquotad_bin" ]; then
-			echo "Error: runquotad is required for Reprobuild builds with RunQuota." >&2
-			echo "Build ../runquota or set RUNQUOTAD_BIN/RUNQUOTA_SOCKET." >&2
-			exit 127
-		fi
-
-		mkdir -p .repro/runquota
-		# THE SOCKET GOES IN A DIRECTORY OF ITS OWN, never straight into
-		# $TMPDIR. The socket's parent directory is the rendezvous point,
-		# and runquotad verifies it on every start -- and its client on
-		# every connect -- before it will bind: owned by this user, and
-		# never group- or world-writable. A shared /tmp is root-owned 1777
-		# and fails both halves, so a socket placed directly in it is
-		# refused with "refusing a path owned by uid 0 with mode 1777" and
-		# the daemon exits before it ever listens.
-		#
-		# That refusal is correct rather than something to work around: a
-		# rendezvous point any local user can write is a rendezvous point
-		# any local user can replace, and this daemon hands out the
-		# machine's whole build budget. The per-PID directory below does
-		# not exist yet, so runquotad CREATES it with the mode it requires
-		# (0700 here, 0750 on a host with a `runquota` group) -- it only
-		# refuses directories it found already there. The published stats
-		# table lands beside the socket for the same reason, so this also
-		# keeps it out of a shared /tmp where concurrent builds would
-		# collide on one file.
-		runquota_dir="${TMPDIR:-/tmp}/codetracer-reprobuild-$$"
-		runquota_socket="$runquota_dir/runquota.sock"
-		runquota_log=".repro/runquota/runquotad.log"
-		rm -rf "$runquota_dir"
-		"$runquotad_bin" \
-			--socket "$runquota_socket" \
-			--cpu-milli "${CODETRACER_RUNQUOTA_CPU_MILLI:-8000}" \
-			--memory-bytes "${CODETRACER_RUNQUOTA_MEMORY_BYTES:-17179869184}" \
-			--pool console=1 \
-			>"$runquota_log" 2>&1 &
-		runquotad_pid="$!"
-		trap 'if [ -n "$runquotad_pid" ]; then kill "$runquotad_pid" 2>/dev/null || true; wait "$runquotad_pid" 2>/dev/null || true; fi; rm -rf "$runquota_dir"' EXIT
-		for _ in {1..300}; do
-			if grep -q "runquotad listening" "$runquota_log" 2>/dev/null; then
-				export RUNQUOTA_SOCKET="$runquota_socket"
-				break
-			fi
-			if ! kill -0 "$runquotad_pid" 2>/dev/null; then
-				echo "Error: runquotad exited before becoming ready. See $runquota_log" >&2
-				# Print it too. A build that dies here is usually a build on
-				# a machine nobody can log into afterwards, and a log the
-				# reader has to go and find is a log they never read.
-				sed 's/^/  runquotad: /' "$runquota_log" >&2 2>/dev/null || true
-				exit 1
-			fi
-			sleep 0.05
-		done
-		if [ -z "${RUNQUOTA_SOCKET:-}" ]; then
-			echo "Error: runquotad did not become ready. See $runquota_log" >&2
-			sed 's/^/  runquotad: /' "$runquota_log" >&2 2>/dev/null || true
-			exit 1
-		fi
+	# THE BUILD'S RESOURCE BUDGET IS THE HOST'S, NOT THIS SCRIPT'S.
+	#
+	# This script used to start a private `runquotad` on a private socket with
+	# a budget of its own (8 CPUs, 16 GiB), and stop it at exit. That made the
+	# budget a property of one invocation: two concurrent builds, or a build
+	# beside a test run, each admitted against a whole budget of their own and
+	# together overran the machine while each believed itself within it. A
+	# resource coordinator is only useful with a view of the whole host.
+	#
+	# So the script starts nothing and owns nothing. `repro` finds the daemon
+	# itself, in this order (the RunQuota endpoint discovery):
+	#   1. RUNQUOTA_SOCKET, when set: an explicit endpoint, which wins. CI and
+	#      the tests point it at a daemon they run.
+	#   2. The host's service, when one is provisioned.
+	#   3. Otherwise the invoking user's shared per-user daemon, which `repro`
+	#      starts on first use, every later invocation of that user adopts, and
+	#      which exits by itself after an idle period.
+	# When none of these is possible (no `runquotad` installed), `repro` runs
+	# the build without admission and says so in its own diagnostics; this
+	# script does not paper over that by inventing a budget.
+	#
+	# The budget therefore belongs to the host's configuration: change it with
+	# `runquota config set machine.cpu_milli N` (and `machine.memory_bytes`),
+	# not with environment variables of this script. The former
+	# CODETRACER_RUNQUOTA_CPU_MILLI / CODETRACER_RUNQUOTA_MEMORY_BYTES /
+	# RUNQUOTAD_BIN knobs configured the private daemon and no longer exist.
+	if [ -n "${RUNQUOTA_SOCKET:-}" ]; then
+		echo "build-once: runquota: using the endpoint in RUNQUOTA_SOCKET ($RUNQUOTA_SOCKET)" >&2
+	else
+		echo "build-once: runquota: no RUNQUOTA_SOCKET; repro adopts the host's daemon, or starts the shared per-user one" >&2
 	fi
 
 	# macOS-only: pick up the system SDK path so cargo's cc-rs and the
@@ -635,24 +787,74 @@ PY
 
 	# A refusal (an unreadable lock schema, say) names what it could not read
 	# but not which tool was reading, so name the tool here.
+	#
+	# `repro watch` takes a narrower set of flags than `repro build`: it refuses
+	# `--progress`, `--write-diagnostics` and `--log` outright ("unsupported
+	# watch flag: --progress=bar-line", measured against the reprobuild 9dbf4e710d
+	# pin), so those go to a build only and a watch gets the provisioning flag
+	# alone (and no `--lock`, see above).
 	ct_repro_status=0
-	"$repro_bin" "${CODETRACER_REPROBUILD_COMMAND:-build}" "$ct_repro_target" \
+	ct_repro_flags=(
+		"--tool-provisioning=${CODETRACER_REPROBUILD_TOOL_PROVISIONING:-$ct_tool_provisioning_default}"
+	)
+	if [ "${CODETRACER_REPROBUILD_COMMAND:-build}" = build ]; then
+		ct_repro_flags+=(
+			"--progress=${CODETRACER_REPROBUILD_PROGRESS:-bar-line}"
+			"--write-diagnostics=${CODETRACER_REPROBUILD_DIAGNOSTICS:-.repro/build/reprobuild/build-diagnostics.log}"
+			"--log=${CODETRACER_REPROBUILD_LOG:-quiet}"
+		)
+	fi
+	# A build action has no network, so cargo cannot download a crate there.
+	# Every crate the recipe's four cargo builds lock is put into cargo's own
+	# cache first (`--locked` refuses to change a lock file). `--offline` comes
+	# first, so a machine that has them all asks nobody. A failure is only
+	# reported: a cargo action whose result is cached needs no crate, and one
+	# that lacks a crate names it. The part builds below compile no Rust.
+	# ci/test/build-once-crates-test.sh holds this.
+	ct_fetch_crates() {
+		local crate manifest
+		command -v cargo >/dev/null 2>&1 || {
+			echo "build-once: no cargo on PATH; the crates are not fetched ahead of the build" >&2
+			return 0
+		}
+		for crate in ci/lib/repro-cargo-probe src/backend-manager src/db-backend src/plugin-host/engine; do
+			manifest="$CT_ROOT/$crate/Cargo.toml"
+			[ -f "$manifest" ] || continue
+			cargo fetch --quiet --locked --offline --manifest-path "$manifest" >/dev/null 2>&1 ||
+				CARGO_NET_RETRY=1 CARGO_HTTP_TIMEOUT=15 cargo fetch --quiet --locked --manifest-path "$manifest" ||
+				echo "build-once: WARNING: the crates of $crate could not all be fetched" >&2
+		done
+	}
+	if [ "${CODETRACER_REPROBUILD_PARTIAL:-0}" != 1 ]; then
+		ct_fetch_crates
+	fi
+
+	"$repro_bin" "${CODETRACER_REPROBUILD_COMMAND:-build}" "${ct_repro_targets[@]}" \
 		${ct_lock_args[@]+"${ct_lock_args[@]}"} \
-		--tool-provisioning="${CODETRACER_REPROBUILD_TOOL_PROVISIONING:-$ct_tool_provisioning_default}" \
-		--progress="${CODETRACER_REPROBUILD_PROGRESS:-bar-line}" \
-		--write-diagnostics="${CODETRACER_REPROBUILD_DIAGNOSTICS:-.repro/build/reprobuild/build-diagnostics.log}" \
-		--log="${CODETRACER_REPROBUILD_LOG:-quiet}" || ct_repro_status=$?
+		"${ct_repro_flags[@]}" || ct_repro_status=$?
 	if [ "$ct_repro_status" != 0 ]; then
 		echo "build-once: repro ${CODETRACER_REPROBUILD_COMMAND:-build} exited $ct_repro_status; the tool was $repro_bin ($ct_repro_origin): ${ct_repro_version:-version unknown}" >&2
 		exit "$ct_repro_status"
 	fi
 	# post-build-setcap.sh re-applies BPF capabilities (cap_bpf +
 	# cap_perfmon + cap_dac_read_search) to the freshly built ct binary
-	# via the codetracer-setcap helper — the same post-build step the
-	# legacy Tup path runs below. It is Linux-only functionality, but the
+	# via the codetracer-setcap helper. It is Linux-only functionality, but the
 	# script self-guards (no-ops when codetracer-setcap is absent or
 	# passwordless sudo is unavailable), so it is safe to call on macOS
 	# too. Windows has no Linux setcap concept, so skip it there.
+	# A build of one part of the tree that is not the product (the StoryBook's
+	# stylesheets and public resources,
+	# `scripts/build-storybook-recipe-outputs.sh`) builds no `ct`, so the
+	# three steps below, which set capabilities on `bin/ct`, refuse a `ct`
+	# that cannot start and stamp the Electron bundle, have nothing to act on:
+	# run after `.#frontend-styles` they failed a build that had succeeded,
+	# because the tree held no `ct` at all. The caller that builds such a part
+	# says so with CODETRACER_REPROBUILD_PARTIAL=1; nothing else sets it, so
+	# every product build still runs all three.
+	if [ "${CODETRACER_REPROBUILD_PARTIAL:-0}" = 1 ]; then
+		echo "build-once: built ${ct_repro_targets[*]} only (CODETRACER_REPROBUILD_PARTIAL=1); the product checks on bin/ct are not run" >&2
+		exit 0
+	fi
 	if [ "$ct_reprobuild_host" = "linux" ] || [ "$ct_reprobuild_host" = "darwin" ]; then
 		scripts/post-build-setcap.sh "$ct_repro_out_root/bin/ct"
 	fi
@@ -690,115 +892,3 @@ PY
 	}
 	exit 0
 fi
-
-# Tup build variant for the selected configuration. CODETRACER_CONFIG=release
-# builds the `build-release` variant (src/build-release/tup.config, CONFIG_DEBUG=0
-# → release Nim flags); the default is `build-debug`. The two variants live in
-# separate output dirs so they don't collide.
-ct_publish_build_env "" "$ct_tup_config" "$ct_tup_variant" "src/$ct_tup_variant"
-
-# Mirror the reprobuild branch's env-var setup so cargo build scripts work
-# without network access on the Linux tup path (Linux keeps tup as default):
-#   * CODETRACER_DB_BACKEND_SKIP_DIRENV=1 makes
-#     src/db-backend/build.rs::regenerate_c invoke ``bash`` directly instead of
-#     ``direnv exec <native-recorder> bash build_native_api.sh``.
-#   * CODETRACER_TRACE_FORMAT_NIM_SKIP_NIMBLE_INSTALL=1 prevents nimble from
-#     trying to download nim-stew over the network.
-#   * CODETRACER_TRACE_FORMAT_NIM_EXTRA_PATHS injects the vendored stew tree
-#     so `nim c` can resolve `results`/`stew` without a nimble package store.
-#
-# THE FIRST OF THE THREE WAS MISSING HERE, and that is a defect this comment
-# used to describe away: it claims to "mirror the reprobuild branch", and the
-# reprobuild branch sets all three (see the block above, and
-# nix/packages/default.nix:592 which sets it for the pure-Nix package build,
-# and five jobs in .github/workflows/codetracer.yml which set it as job env).
-# Only this branch -- the DEFAULT on Linux, and therefore the one every Linux
-# CI lane's `just build-once` takes -- copied two of the three.
-#
-# What that cost: on a runner where the adjacent codetracer-native-recorder
-# clone has never been `direnv allow`ed, build.rs takes the direnv path and
-# panics at build.rs:972 --
-#
-#   db-backend build.rs: generated C stale or missing at
-#     .../codetracer-native-recorder/ct_emulator/build/native_c_files;
-#     invoking .../build_native_api.sh
-#   direnv: error .../codetracer-native-recorder/.envrc is blocked.
-#     Run `direnv allow` to approve its content
-#   thread 'main' panicked at build.rs:972:17
-#   error: failed to run custom build command for `replay-server v0.1.0`
-#
-# -- which is exactly what happened on every arm of
-# `launcher-recorder-e2e (desktop edge)` (runs 33983224255, 33991455608),
-# INDEPENDENTLY of the missing tree-sitter-nim parser.c that failed the same
-# cargo invocation. Two roots, one command; either alone fails the build.
-#
-# Setting it is the right fix rather than allowing direnv in that sibling:
-# CT_EMULATOR_EXTRA_NIM_PATHS below already supplies what the direnv shell was
-# being entered to provide, so the direnv round-trip buys nothing here and
-# costs a full nested `nix develop` of the recorder's flake when it does work.
-export CODETRACER_DB_BACKEND_SKIP_DIRENV="${CODETRACER_DB_BACKEND_SKIP_DIRENV:-1}"
-export CODETRACER_TRACE_FORMAT_NIM_SKIP_NIMBLE_INSTALL="${CODETRACER_TRACE_FORMAT_NIM_SKIP_NIMBLE_INSTALL:-1}"
-if [ -z "${CT_EMULATOR_EXTRA_NIM_PATHS:-}" ] && [ -d "$PWD/libs/nim-stew/stew" ]; then
-	ct_nim_paths_lib="$PWD/libs/nim-stew/stew:$PWD/libs/nim-stew:$PWD/libs/nim-result"
-	export CT_EMULATOR_EXTRA_NIM_PATHS="$ct_nim_paths_lib"
-	export CODETRACER_TRACE_FORMAT_NIM_EXTRA_PATHS="${CODETRACER_TRACE_FORMAT_NIM_EXTRA_PATHS:-$ct_nim_paths_lib}"
-fi
-
-# tup's dependency tracking is a FUSE mount, and libfuse can only obtain
-# /dev/fuse through a setuid helper at a path compiled into the binary. When
-# that helper is missing, tup reports a mount timeout three layers away from
-# the cause -- which is how `cross-process-linux` spent its runs failing at
-# "Unable to mount FUSE on .tup/mnt". Check it here, where the diagnostic can
-# still name the host requirement.
-"${BASH:-bash}" "$SCRIPT_DIR/require-fuse-mount-helper.sh" "${TUP:-tup}"
-
-# We have to make the dist directory here, because it's missing on a fresh check out
-# It will be created by the webpack command below, but we have an a chicken and egg
-# problem because the Tupfiles refer to it.
-mkdir -p src/public/dist
-
-# tup expands `: foreach <dir>/<glob>` at PARSE time and produces zero rules --
-# no warning, no error -- when the directory is absent or the glob matches
-# nothing. Issue #605 was exactly that: an asset-publication rule pointed at a
-# directory the SVGs had not been moved into yet, so it published nothing and
-# the build failed several steps later with an error that named neither the
-# Tupfile nor the directory. Run after the `mkdir -p` above, because
-# `src/public/dist` is one of the directories the rules glob.
-"${BASH:-bash}" "$SCRIPT_DIR/require-tup-globs.sh"
-
-cd src
-# A fresh checkout must not inherit a Tup database from a parent directory.
-# --force permits a nested project; it is used only when our own database is
-# absent, and leaves the ancestor database untouched.
-if [ ! -d .tup ]; then
-	"${TUP:-tup}" init --force
-fi
-if [ ! -f .tup/db ]; then
-	echo "build-once: src/.tup/db is missing; refusing to build in an ancestor Tup project" >&2
-	exit 1
-fi
-"${TUP:-tup}" "$ct_tup_variant"
-cd ..
-
-# Build frontend_bundle.js in the dist folder
-node_modules/.bin/webpack --progress
-
-# We need to execute another tup run because webpack may have created some new files
-# that tup will discover
-cd src
-"${TUP:-tup}" "$ct_tup_variant"
-cd ..
-
-# Re-apply BPF capabilities on the ct binary. Tup's FUSE sandbox prevents
-# sudo from running during the build, so we do this as a post-build step.
-# Silently skips if codetracer-setcap is not installed.
-scripts/post-build-setcap.sh "src/$ct_tup_variant/bin/ct"
-
-# Last: assert the variant tree actually carries the assets `ct` reads on
-# startup. tup exits 0 when a runtime asset is simply never published -- there
-# is no rule to fail -- which is how `src/build-debug/config/` stayed empty
-# across every clean build while `ct` died on first run with an uncaught
-# OSError naming `config/default_config.yaml`. `src/config/Tupfile` publishes
-# them now; this is what makes the next regression loud, here, rather than on a
-# user's machine. See scripts/require-runtime-assets.sh.
-"${BASH:-bash}" "$SCRIPT_DIR/require-runtime-assets.sh" "src/$ct_tup_variant"

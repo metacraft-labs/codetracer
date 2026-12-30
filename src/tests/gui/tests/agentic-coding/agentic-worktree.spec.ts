@@ -438,7 +438,7 @@ test.describe("Agentic worktree GUI E2E", () => {
     artifacts.writeJson("start-snapshot", startSnapshot);
     assertWorktreeStart(startSnapshot);
     await expect(caption.container()).toBeVisible();
-    await expect(caption.milestoneCount()).toContainText(/\d+\/\d+/);
+    await expect(caption.pie()).toHaveAttribute("aria-label", /\d+ of \d+ milestones?, \d+%/);
     await artifacts.screenshot(ctPage, "01-progress", testInfo);
 
     const agentSnapshot = await waitForAgentWorkspace(bridge);
@@ -474,7 +474,7 @@ test.describe("Agentic worktree GUI E2E", () => {
     // The handoff arrives from a live session, so the panel has a
     // conversation to show — which is exactly what §2.1 says it is for.
     await expect(deepReview.vcsPanel()).toBeVisible();
-    await expect(deepReview.vcsReviewTitle()).toContainText("DeepReview:");
+    await expect(deepReview.vcsReviewTitle()).toContainText("LiveDiff:");
     await expect(deepReview.diffTabFor(changedFile)).toBeVisible({
       timeout: 20_000,
     });

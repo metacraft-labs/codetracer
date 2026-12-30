@@ -1,0 +1,39 @@
+scenario: 1
+name: gpui/shell-pane-recorded-build
+pack: codetracer
+summary: >-
+  `:shell` shows a running Shell pane; a build script typed there records a program with `ct record`, and its output lines show; a press on the recording's first line opens it in a new session tab.
+
+stage:
+  - use: record-program
+    with: { program: calc }
+  - use: write-project
+    with:
+      files:
+        build.sh: |
+          #!/bin/sh
+          cd "$(dirname "$0")"
+          echo "building prog.py"
+          printf 'def add(a, b):\n    return a + b\nprint("sum", add(2, 3))\nprint("done")\n' > prog.py
+          rm -rf rec-build
+          ct record -o rec-build prog.py
+  - use: front-end-options
+    with:
+      # --norc: no rc file at all, the system's included (a workstation's
+      # /etc/bashrc installs its prompt hooks); the prompt comes from PS1
+      env: { CODETRACER_SHELL_COMMAND: "bash --norc --noprofile -i", PS1: "$ " }
+  - use: open-recording
+
+steps:
+  - wait: { until: replay-idle, timeout: 120s }
+  - chord: Ctrl+P
+  - type: ":shell"
+  - key: Enter
+  - wait: { until: { at: 'pane[title="Shell"]', present: true }, timeout: 30s }
+  - type: "sh ./build.sh"
+  - key: Enter
+    settle: false
+  - wait: { until: { at: 'pane[title="Shell"]', assert: 'has-row("1 recording")' }, timeout: 240s }
+  - expect: { at: 'pane[title="Shell"]', assert: ['has-row("sum 5")', 'has-row("done")'] }
+  - click: { at: 'pane[title="Shell"]/row[#4]', anchor: text-start }
+  - wait: { until: { at: session-strip, count: 2 }, timeout: 120s }

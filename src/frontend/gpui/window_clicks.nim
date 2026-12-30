@@ -88,6 +88,13 @@ type
       ## PLAT-51: the Watches tab's "Add watch expression…" row.
     gcpCallSearch = "callsearch"
       ## The call trace's search field (`CallSearchAttribute`).
+    gcpOriginHop = "hop"
+      ## A hop of an open origin chain; the key is its index, its variable's
+      ## path after `#` (`StateOriginHopAttribute`).
+    gcpPluginNode = "pluginnode"
+      ## A row or control of a plugin's contributed pane: the key is the
+      ## pane's qualified id, `node` the view node, `index` its option or row
+      ## (-1 for the node itself). Sent to the plugin as a `view-event`.
 
   GClickButton* = enum
     gbLeft = "left"
@@ -99,14 +106,23 @@ type
     part*: GClickPart
     key*: string
       ## A Files node's id, a variable's path, a tab's pane id.
+    node*: string
+      ## A plugin pane's view node id (`gcpPluginNode`).
     index*: int64
       ## An event row's index, a call's trace index.
     line*: int
       ## An editor row's line.
     button*: GClickButton
-    ctrl*, alt*: bool
+    ctrl*, alt*, shift*: bool
+    clickCount*: int
+      ## The platform's count (GPUI's `MouseDownEvent.click_count`), 0 when the
+      ## event carries none.
     x*, y*: int
       ## The press, in window pixels.
+    wrapStart*: int
+      ## Soft wrap: the first code column of the editor's display row that
+      ## was pressed (`data-ct-wrap-start`), -1 for a row of a line that does
+      ## not wrap.
 
   PressDedupe* = object
     ## The press the deepest row already answered, so its ancestors' copies
@@ -158,141 +174,240 @@ proc childIndexPath*(id: string; prefix: string): seq[int] =
     try: result.add parseInt(part)
     except ValueError: return @[]
 
+func contextOfViewId(id: string): string =
+  ## The pane a row belongs to, when `id` is the view id of a pane's root.
+  case id
+  of "eventLog": "eventLog"
+  of "state.root": "state"
+  of "fileTree": "fileTree"
+  of "pointList": "pointList"
+  of "scratchpad": "scratchpad"
+  of "vcs.workingTree.files": "vcsFiles"
+  of "vcs.commits.list": "vcsCommits"
+  else: ""
+
+const PluginContextPrefix = "plugin:"
+  ## A row's context inside a plugin's contributed pane: the prefix, then the
+  ## pane's qualified id (`leaves.ContributedPaneAttribute`).
+
+func contextOf(viewId, contributedPane: string): string =
+  ## The pane a node opens, when it is a pane's root: a built-in pane's view
+  ## root, or the element a contributed pane's view is drawn into.
+  if contributedPane.len > 0: PluginContextPrefix & contributedPane
+  else: contextOfViewId(viewId)
+
+const PluginPressableKinds = ["Button", "Checkbox", "Toggle", "Collapsible", "Tree"]
+  ## The vocabulary nodes a press activates by themselves (an option's or a
+  ## table row's press names its owner and its index instead).
+
+template classifyClick(at: int; ctx: string; attrAt, up: untyped): GPaneClick =
+  ## The click a press on node `at` reports, read off the tree through
+  ## `attrAt(node, name)` and `up(node)` (its parent, -1 above the top):
+  ## a snapshot's when the window wires the row, the live element's when
+  ## the press arrives (`wireOne`). `ctx` is the pane the node is in.
+  block:
+    let id = attrAt(at, ViewIdAttribute)
+    let kind = attrAt(at, ViewKindAttribute)
+    var c = GPaneClick(part: gcpNone)
+    if ctx.startsWith(PluginContextPrefix):
+      # A plugin pane: the press names the view node and its option or row,
+      # read off the attributes the vocabulary's binding stamps. Nothing else
+      # in a plugin's tree is one of the window's own rows.
+      let pane = ctx[PluginContextPrefix.len .. ^1]
+      let option = attrAt(at, "data-option-index")
+      let row = attrAt(at, "data-row-index")
+      if option.len > 0 or row.len > 0:
+        let owner = attrAt(up(at), ViewIdAttribute)
+        if owner.len > 0:
+          try:
+            c = GPaneClick(part: gcpPluginNode, key: pane, node: owner,
+                           index: parseInt(if option.len > 0: option else: row))
+          except ValueError: discard
+      elif id.len > 0 and kind in PluginPressableKinds:
+        c = GPaneClick(part: gcpPluginNode, key: pane, node: id, index: -1)
+    elif kind == "Tree" and ctx == "fileTree" and id.startsWith("fileTree"):
+      c = GPaneClick(part: gcpFileNode, key: id)
+    elif kind == "Tree" and ctx == "state" and id != "state.root" and
+         id.len > 0:
+      c = GPaneClick(part: gcpVariable, key: id)
+    elif ctx == "eventLog" and attrAt(at, "data-row-index").len > 0:
+      try:
+        c = GPaneClick(part: gcpEventRow,
+                       index: parseInt(attrAt(at, "data-row-index")))
+      except ValueError: discard
+    elif ctx == "eventLog" and attrAt(at, "data-column-index").len > 0 and
+         attrAt(up(at), "data-row-index").len == 0:
+      # A header cell (a cell of the row with no row index): its column.
+      try:
+        c = GPaneClick(part: gcpEventHeader,
+                       index: parseInt(attrAt(at, "data-column-index")))
+      except ValueError: discard
+    elif ctx == "scratchpad" and
+         attrAt(at, "data-column-index") == "0" and
+         attrAt(up(at), "data-row-index").len > 0:
+      # The FIRST cell of a row is its close button.
+      try:
+        c = GPaneClick(part: gcpScratchClose,
+                       index: parseInt(attrAt(up(at), "data-row-index")))
+      except ValueError: discard
+    elif ctx in ["pointList", "vcsFiles", "vcsCommits"] and
+         attrAt(at, "data-option-index").len > 0:
+      let option = attrAt(at, "data-option-id")
+      try:
+        let i = parseInt(attrAt(at, "data-option-index"))
+        c = case ctx
+            of "pointList": GPaneClick(part: gcpPoint, index: i)
+            of "vcsFiles": GPaneClick(part: gcpVcsFile, key: option)
+            else:
+              if option.startsWith("commitfile-"):
+                GPaneClick(part: gcpVcsFile, key: option)
+              else: GPaneClick(part: gcpVcsCommit, index: i, key: option)
+      except ValueError: discard
+    elif attrAt(at, CallArgAttribute).len > 0:
+      let row = up(at)
+      if row >= 0 and attrAt(row, CallRowAttribute).len > 0:
+        try:
+          c = GPaneClick(part: gcpCallArg,
+                         index: parseBiggestInt(attrAt(row, CallRowAttribute)),
+                         line: parseInt(attrAt(at, CallArgAttribute)))
+        except ValueError: discard
+    elif attrAt(at, TextRoleAttribute) == $trValueText:
+      let line = attrAt(up(up(at)), EditorRowAttribute)
+      if line.len > 0:
+        try: c = GPaneClick(part: gcpValue, line: parseInt(line))
+        except ValueError: discard
+    elif attrAt(at, FooterPositionAttribute).len > 0:
+      c = GPaneClick(part: gcpPosition,
+                     key: attrAt(at, FooterPositionAttribute))
+    elif attrAt(at, CallRowAttribute).len > 0:
+      try:
+        c = GPaneClick(part: gcpCallRow,
+                       index: parseBiggestInt(attrAt(at, CallRowAttribute)))
+      except ValueError: discard
+    elif attrAt(at, StateControlAttribute).len > 0:
+      c = GPaneClick(part: gcpStateControl,
+                     key: attrAt(at, StateControlAttribute))
+    elif attrAt(at, StateHistoryEntryAttribute).len > 0:
+      c = GPaneClick(part: gcpHistoryEntry,
+                     key: attrAt(at, StateHistoryEntryAttribute))
+    elif attrAt(at, StateOriginHopAttribute).len > 0:
+      c = GPaneClick(part: gcpOriginHop,
+                     key: attrAt(at, StateOriginHopAttribute) & "#" &
+                          attrAt(at, StateOriginPathAttribute))
+    elif attrAt(at, StateAddWatchAttribute).len > 0:
+      c = GPaneClick(part: gcpAddWatch, key: "watch")
+    elif attrAt(at, CallSearchAttribute).len > 0:
+      c = GPaneClick(part: gcpCallSearch, key: "calls")
+    elif attrAt(at, TabPaneAttribute).len > 0:
+      c = GPaneClick(part: gcpTab, key: attrAt(at, TabPaneAttribute))
+    elif attrAt(at, TextRoleAttribute) == $trGutterLineNumber or
+         attrAt(at, EditorCodeColumnAttribute).len > 0:
+      let line = attrAt(up(at), EditorRowAttribute)
+      if line.len > 0:
+        try:
+          c = GPaneClick(
+            part: (if attrAt(at, EditorCodeColumnAttribute).len > 0:
+                     gcpCode else: gcpGutter),
+            line: parseInt(line), wrapStart: -1)
+          let start = attrAt(up(at), "data-ct-wrap-start")
+          if start.len > 0: c.wrapStart = parseInt(start)
+        except ValueError: discard
+
+    c
+
+proc liveClickOf(r: GpuiRenderer; el: GpuiElement): GPaneClick =
+  ## The click a press on `el` reports, read off the element as it is NOW:
+  ## its attributes and its ancestors'. A row the window kept across a
+  ## redraw (`element_reuse`) may have been rewired by its attributes since
+  ## it was first wired, so its listener asks the tree rather than
+  ## remembering what the row said then.
+  var chain = @[el]
+  proc nodeAt(at: int): GpuiElement =
+    while chain.len <= at and not chain[^1].isNil:
+      chain.add r.parentNode(chain[^1])
+    if at < chain.len: chain[at] else: nil
+  proc attrAt(at: int; name: string): string =
+    let e = if at < 0: nil else: nodeAt(at)
+    if e.isNil: "" else: getAttribute(e, name)
+  proc up(at: int): int =
+    if at < 0 or nodeAt(at + 1).isNil: -1 else: at + 1
+  var ctx = ""
+  var k = 0
+  while ctx.len == 0 and not nodeAt(k).isNil:
+    ctx = contextOf(getAttribute(nodeAt(k), ViewIdAttribute),
+                    getAttribute(nodeAt(k), ContributedPaneAttribute))
+    inc k
+  classifyClick(0, ctx, attrAt, up)
+
 proc wireOne(r: GpuiRenderer; el: GpuiElement; c: GPaneClick;
              dedupe: ptr PressDedupe; onClick: proc(c: GPaneClick)) =
+  ## `el`'s listeners. The click they report is read off the element when
+  ## the press arrives (`liveClickOf`), not captured from `c`: a row the
+  ## window keeps across redraws keeps its listeners, and they must report
+  ## what the row says now.
   r.setAttribute(el, WiredAttribute, $c.part)
-  let base = c
+  let id = nodeId(el)
   proc handler(ev: GpuiEvent) =
     if not dedupe[].admit(ev):
       return
-    var click = base
+    let live = elementOf(id)
+    if live.isNil:
+      return
+    var click = liveClickOf(r, live)
+    if click.part == gcpNone:
+      return
     click.button = buttonOf(ev)
     click.ctrl = gmControl in ev.modifiers
     click.alt = gmAlt in ev.modifiers
+    click.shift = gmShift in ev.modifiers
     let p = pointerOf(ev)
     if p.valid:
       click.x = int(p.x)
       click.y = int(p.y)
+      click.clickCount = p.clickCount
     onClick(click)
-  for name in ["mousedown", "contextmenu", "auxdown"]:
+  for name in ["mousedown", "contextmenu", "auxdown"]:  # ir1-gate: hit test (reports the row to onClick)
     r.addEventListener(el, name, handler)
 
-proc wireWindowClicks*(r: GpuiRenderer; root: GpuiElement;
+proc wireWindowClicks*(r: GpuiRenderer; nodes: var seq[SnapshotNode];
                        dedupe: ptr PressDedupe;
                        onClick: proc(c: GPaneClick)): int {.discardable.} =
   ## Walk the window's tree and give every row this module recognises (see
   ## the header) its listeners, once. Answers how many rows were wired by
   ## this walk.
+  ##
+  ## The tree is `nodes`, read ONCE (`snapshotTree`) and shared with
+  ## `window_pointer.stampPointerShapes`: both walks run after every redraw,
+  ## over every element of the window, and a shim call per attribute name
+  ## per element made them the larger part of a live divider drag's cost a
+  ## motion. An element's parent and grandparent are read from the snapshot
+  ## too; only the rows wired here take a handle, and each is recorded in
+  ## `nodes` (its `WiredAttribute`) as it is on the element, for the stamp.
   var wiredNow = 0
-  proc walk(el: GpuiElement; context: string) =
-    if el.isNil:
-      return
-    var ctx = context
-    let id = getAttribute(el, ViewIdAttribute)
-    let kind = getAttribute(el, ViewKindAttribute)
-    if id == "eventLog": ctx = "eventLog"
-    elif id == "state.root": ctx = "state"
-    elif id == "fileTree": ctx = "fileTree"
-    elif id == "pointList": ctx = "pointList"
-    elif id == "scratchpad": ctx = "scratchpad"
-    elif id == "vcs.workingTree.files": ctx = "vcsFiles"
-    elif id == "vcs.commits.list": ctx = "vcsCommits"
-    let wired = getAttribute(el, WiredAttribute).len > 0
+  var contexts = newSeq[string](nodes.len)
+  template up(at: int): int =
+    ## The parent of node `at`, -1 above the root (or for -1).
+    (let k = at; if k < 0: -1 else: nodes[k].parent)
+  template attrAt(at: int; name: string): string =
+    ## Node `at`'s `name`, "" for -1 — what `getAttribute` says of a nil node.
+    (let k = at; if k < 0: "" else: nodes[k].attr(name))
+  for i in 0 ..< nodes.len:
+    template n: untyped = nodes[i]
+    # A row's pane is named by its nearest enclosing pane root.
+    var ctx = if n.parent >= 0: contexts[n.parent] else: ""
+    let own = contextOf(n.attr(ViewIdAttribute),
+                        n.attr(ContributedPaneAttribute))
+    if own.len > 0: ctx = own
+    contexts[i] = ctx
+    let wired = n.attr(WiredAttribute).len > 0
     if not wired:
-      var c = GPaneClick(part: gcpNone)
-      if kind == "Tree" and ctx == "fileTree" and id.startsWith("fileTree"):
-        c = GPaneClick(part: gcpFileNode, key: id)
-      elif kind == "Tree" and ctx == "state" and id != "state.root" and
-           id.len > 0:
-        c = GPaneClick(part: gcpVariable, key: id)
-      elif ctx == "eventLog" and getAttribute(el, "data-row-index").len > 0:
-        try:
-          c = GPaneClick(part: gcpEventRow,
-                         index: parseInt(getAttribute(el, "data-row-index")))
-        except ValueError: discard
-      elif ctx == "eventLog" and getAttribute(el, "data-column-index").len > 0 and
-           getAttribute(r.parentNode(el), "data-row-index").len == 0:
-        # A header cell (a cell of the row with no row index): its column.
-        try:
-          c = GPaneClick(part: gcpEventHeader,
-                         index: parseInt(getAttribute(el, "data-column-index")))
-        except ValueError: discard
-      elif ctx == "scratchpad" and
-           getAttribute(el, "data-column-index") == "0" and
-           getAttribute(r.parentNode(el), "data-row-index").len > 0:
-        # The FIRST cell of a row is its close button.
-        try:
-          c = GPaneClick(part: gcpScratchClose,
-                         index: parseInt(getAttribute(r.parentNode(el),
-                                                      "data-row-index")))
-        except ValueError: discard
-      elif ctx in ["pointList", "vcsFiles", "vcsCommits"] and
-           getAttribute(el, "data-option-index").len > 0:
-        let option = getAttribute(el, "data-option-id")
-        try:
-          let i = parseInt(getAttribute(el, "data-option-index"))
-          c = case ctx
-              of "pointList": GPaneClick(part: gcpPoint, index: i)
-              of "vcsFiles": GPaneClick(part: gcpVcsFile, key: option)
-              else:
-                if option.startsWith("commitfile-"):
-                  GPaneClick(part: gcpVcsFile, key: option)
-                else: GPaneClick(part: gcpVcsCommit, index: i, key: option)
-        except ValueError: discard
-      elif getAttribute(el, CallArgAttribute).len > 0:
-        let row = r.parentNode(el)
-        if not row.isNil and getAttribute(row, CallRowAttribute).len > 0:
-          try:
-            c = GPaneClick(part: gcpCallArg,
-                           index: parseBiggestInt(getAttribute(row,
-                                                               CallRowAttribute)),
-                           line: parseInt(getAttribute(el, CallArgAttribute)))
-          except ValueError: discard
-      elif getAttribute(el, TextRoleAttribute) == $trValueText:
-        let column = r.parentNode(el)
-        let row = if column.isNil: nil else: r.parentNode(column)
-        let line = if row.isNil: "" else: getAttribute(row, EditorRowAttribute)
-        if line.len > 0:
-          try: c = GPaneClick(part: gcpValue, line: parseInt(line))
-          except ValueError: discard
-      elif getAttribute(el, FooterPositionAttribute).len > 0:
-        c = GPaneClick(part: gcpPosition,
-                       key: getAttribute(el, FooterPositionAttribute))
-      elif getAttribute(el, CallRowAttribute).len > 0:
-        try:
-          c = GPaneClick(part: gcpCallRow,
-                         index: parseBiggestInt(getAttribute(el,
-                                                             CallRowAttribute)))
-        except ValueError: discard
-      elif getAttribute(el, StateControlAttribute).len > 0:
-        c = GPaneClick(part: gcpStateControl,
-                       key: getAttribute(el, StateControlAttribute))
-      elif getAttribute(el, StateHistoryEntryAttribute).len > 0:
-        c = GPaneClick(part: gcpHistoryEntry,
-                       key: getAttribute(el, StateHistoryEntryAttribute))
-      elif getAttribute(el, StateAddWatchAttribute).len > 0:
-        c = GPaneClick(part: gcpAddWatch, key: "watch")
-      elif getAttribute(el, CallSearchAttribute).len > 0:
-        c = GPaneClick(part: gcpCallSearch, key: "calls")
-      elif getAttribute(el, TabPaneAttribute).len > 0:
-        c = GPaneClick(part: gcpTab, key: getAttribute(el, TabPaneAttribute))
-      elif getAttribute(el, TextRoleAttribute) == $trGutterLineNumber or
-           getAttribute(el, EditorCodeColumnAttribute).len > 0:
-        let row = r.parentNode(el)
-        let line = if row.isNil: "" else: getAttribute(row, EditorRowAttribute)
-        if line.len > 0:
-          try:
-            c = GPaneClick(
-              part: (if getAttribute(el, EditorCodeColumnAttribute).len > 0:
-                       gcpCode else: gcpGutter),
-              line: parseInt(line))
-          except ValueError: discard
+      let c = classifyClick(i, ctx, attrAt, up)
       if c.part != gcpNone:
-        wireOne(r, el, c, dedupe, onClick)
-        inc wiredNow
-    for i in 0 ..< childCount(el):
-      walk(nthChild(el, i), ctx)
-  walk(root, "")
+        let el = elementOf(n.id)
+        if not el.isNil:
+          wireOne(r, el, c, dedupe, onClick)
+          n.attributes.add (WiredAttribute, $c.part)
+          inc wiredNow
   wiredNow
 
 proc findClickTarget*(r: GpuiRenderer; root: GpuiElement; part: GClickPart;
@@ -313,17 +428,40 @@ proc findClickTarget*(r: GpuiRenderer; root: GpuiElement; part: GClickPart;
     of gcpCallRow: getAttribute(el, CallRowAttribute) == key
     of gcpTab: getAttribute(el, TabPaneAttribute) == key
     of gcpPosition, gcpAddWatch, gcpCallSearch: true
+    of gcpOriginHop:
+      getAttribute(el, StateOriginHopAttribute) & "#" &
+        getAttribute(el, StateOriginPathAttribute) == key
     of gcpStateControl, gcpHistoryEntry:
       getAttribute(el, StateControlAttribute) == key or
         getAttribute(el, StateHistoryEntryAttribute) == key
     of gcpGutter, gcpCode:
+      # `<line>`, or `<line>/<row>` for one display row of a wrapped line.
       let row = r.parentNode(el)
-      not row.isNil and getAttribute(row, EditorRowAttribute) == key
+      let slash = key.find('/')
+      if slash < 0:
+        not row.isNil and getAttribute(row, EditorRowAttribute) == key
+      else:
+        not row.isNil and
+          getAttribute(row, EditorRowAttribute) == key[0 ..< slash] and
+          getAttribute(row, "data-ct-wrap-row").startsWith(key[slash + 1 .. ^1] & "/")
     of gcpValue:
       let row = r.parentNode(r.parentNode(el))
       not row.isNil and getAttribute(row, EditorRowAttribute) == key
     of gcpPoint:
       getAttribute(el, "data-option-index") == key
+    of gcpPluginNode:
+      # `<node>` or `<node>#<option>`: the node's own element, or its
+      # option's (or table row's) under it.
+      let hash = key.find('#')
+      if hash < 0:
+        getAttribute(el, ViewIdAttribute) == key
+      else:
+        let owner = r.parentNode(el)
+        let index = key[hash + 1 .. ^1]
+        not owner.isNil and
+          getAttribute(owner, ViewIdAttribute) == key[0 ..< hash] and
+          (getAttribute(el, "data-option-index") == index or
+           getAttribute(el, "data-row-index") == index)
     of gcpVcsFile, gcpVcsCommit:
       getAttribute(el, "data-option-id") == key or
         (childCount(el) > 0 and textContent(nthChild(el, 0)).endsWith(key))

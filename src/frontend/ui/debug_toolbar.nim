@@ -30,7 +30,7 @@ import ../../common/ct_event
 from shortcut_labels import toolbarChord
 from menu_render_gate import shouldFillToolbarHost
 
-import isonim/core/[signals, owner]
+import isonim/core/signals
 import isonim/web/web_renderer
 from isonim/web/dom_api import nil
 
@@ -55,6 +55,8 @@ var pendingEditToolbar: tuple[model: EditToolbarModel, invoke: proc(id: string),
   ## An edit-mode toolbar a platform installed before a session existed.
 var pendingTestRun: proc(succeeded: bool)
   ## The toolbar's test run's completion, until the index settles the run.
+
+proc settleToolbarTestRun*(succeeded: bool)
 var debugShellMountedCommandPaletteId = -2
 
 # ---------------------------------------------------------------------------
@@ -101,7 +103,14 @@ proc dapStep*(api: MediatorWithSubscribers; action: string) =
     cerror kind.error
     return
   if not api.isNil:
-    api.emit(kind.value, DapStepArguments(threadId: 1))
+    # A step pressed while the Low Level Code listing has the keyboard focus
+    # goes by instruction where the engine offers it (`renderer.step` asks the
+    # same hook): DAP's `granularity: "instruction"`.
+    let stepArgs = DapStepArguments(threadId: 1).toJs
+    if not listingStepsByInstruction.isNil and
+       listingStepsByInstruction(kind.value):
+      stepArgs["granularity"] = cstring"instruction"
+    api.emit(kind.value, stepArgs)
     api.emit(InternalNewOperation,
              NewOperation(name: cstring(action), stableBusy: true))
 
@@ -175,9 +184,12 @@ proc desktopDebugCommands*(data: Data; store: ReplayDataStore): DebugCommands =
   result.stop = proc() = stopAction()
   result.runTests = proc(done: proc(succeeded: bool)) =
     pendingTestRun = done
-    data.runTests(RunTestOptions(
+    let refusal = data.runTests(RunTestOptions(
       newWindow: true, path: data.services.debugger.location.path,
       testName: ""))
+    if refusal.len > 0:
+      data.viewsApi.warnMessage(cstring(refusal))
+      settleToolbarTestRun(false)
   result.historyJump = proc(entry: JumpEntry) =
     let api = toolbarApiFor(data)
     if api.isNil:
@@ -218,18 +230,22 @@ proc syncToolbarMode*() =
   if toolbarVM.toolbarMode.val != mode:
     toolbarVM.toolbarMode.val = mode
 
-proc renderTopbarInto(host: dom_api.Element) =
+proc releaseTopbar() =
+  ## End the topbar's reactive root, if one is live. Its root is detached
+  ## (`mountTopbar`), so nothing else ever disposes it: this is its only end.
   if not toolbarRootDispose.isNil:
-    toolbarRootDispose()
+    let dispose = toolbarRootDispose
     toolbarRootDispose = nil
+    dispose()
+
+proc renderTopbarInto(host: dom_api.Element) =
+  releaseTopbar()
   let node = dom_api.Node(host)
   while not dom_api.isNodeNil(node.firstChild):
     discard dom_api.removeChild(node, node.firstChild)
   toolbarHost = host
-  let vm = toolbarVM
-  createRoot proc(dispose: proc()) =
-    toolbarRootDispose = dispose
-    renderTopbar[WebRenderer, dom_api.Element](WebRenderer(), host, vm)
+  toolbarRootDispose = mountTopbar[WebRenderer, dom_api.Element](
+    WebRenderer(), host, toolbarVM)
 
 proc ensureDebugToolbar*() =
   ## Fill the menu shell's toolbar host if it is new. The shell keeps the
@@ -252,6 +268,10 @@ proc bindDebugToolbar*(vm: DebugControlsVM) =
   ## re-filled when the session changes.
   if vm.isNil or vm == toolbarVM:
     return
+  # The topbar on screen renders the previous session's ViewModel. End it
+  # now rather than when a host is next filled: that may never happen (no
+  # host on screen), and the previous ViewModel may be disposed before then.
+  releaseTopbar()
   toolbarVM = vm
   toolbarHost = nil
   if pendingEditToolbar.installed:
@@ -259,6 +279,20 @@ proc bindDebugToolbar*(vm: DebugControlsVM) =
   wireDebugToolbarShortcuts()
   syncToolbarMode()
   ensureDebugToolbar()
+
+var projectRunRoute*: proc()
+  ## The edit-mode toolbar's Run, when this window has a route for it
+  ## (Edit-Mode-Toolbar.md §9.4): on the desktop, the project's program
+  ## recorded and opened by the Test Results host (installed by `ui_js` with
+  ## the host). Nil on a platform with no such route — the web studio runs a
+  ## program its own way — and the palette's **Project: Run** pair is listed
+  ## only where it is set.
+
+proc lastEditToolbarRun*(): ToolbarButton =
+  ## The Run of the edit-mode model last installed: whether this project has
+  ## a Run, and why not when it does not. A default, disabled button before
+  ## any model was installed.
+  pendingEditToolbar.model.run
 
 proc setEditModeToolbar*(model: EditToolbarModel; invoke: proc(id: string)) =
   ## Install (or replace) the edit-mode toolbar a platform composed. The

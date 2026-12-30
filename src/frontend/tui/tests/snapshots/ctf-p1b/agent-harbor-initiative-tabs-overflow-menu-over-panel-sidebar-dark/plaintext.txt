@@ -1,0 +1,56 @@
+ ◔ Telemetry upload…   1   ● +3    ◌ +6   +
+ 26    ←  →   Auto: off
+                                             
+ ◔ Route cache on the new storage layer
+ ◑ Settings redesign
+ ◑ CI runner migration
+ ◑ Release 3.0
+ ◑ Audit the session token lifetimes
+ ◌ Profile the importer on the large fixt…
+                                             
+                                             
+                                             
+                                             
+                                             
+                                             
+                                             
+                                             
+                                             
+                                             
+                                             
+                                             
+                                             
+                                             
+                                             
+                                             
+                                             
+                                             
+                                             
+                                             
+                                             
+                                             
+                                             
+                                             
+                                             
+                                             
+                                             
+                                             
+                                             
+                                             
+                                             
+                                             
+                                             
+                                             
+                                             
+                                             
+                                             
+                                             
+                                             
+                                             
+                                             
+                                             
+                                             
+                                             
+                                             
+                                             
+                                             

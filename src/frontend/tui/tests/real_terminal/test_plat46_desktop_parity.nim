@@ -34,6 +34,7 @@
 ## its recipe rather than skipping.
 
 import std/[json, os, strutils, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import nim_libvterm
 import term_assert
@@ -221,6 +222,6 @@ suite "PLAT-46: the terminal and the desktop paint one design system":
       if d != t: inc diverged
     ck diverged == KnownDivergences.len
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     check countedAssertions == ExpectedAssertions

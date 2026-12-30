@@ -1,0 +1,242 @@
+# windows-nargo: build nargo the way env.ps1 does on a Windows developer's
+# machine, and smoke-test it.
+#
+# No other Windows CI job runs nargo: the origin-DAP jobs record no Noir and
+# skip env.ps1's NARGO step (WINDOWS_DIY_SKIP_NARGO). So without this job,
+# nothing in CI exercises ensure-nargo.ps1. It covers its fixes: noir's
+# trace-writer sources fetched before cargo (b09e065804f), the bootstrapped Nim
+# on PATH for the trace writer's build script (9f58aafabcf), and a PowerShell
+# host that cannot stop at a [DBG] prompt (3c9e5bebf23).
+#
+# Nightly and on demand, plus a push that changes the nargo bootstrap itself,
+# so ordinary pushes add no load. GitHub runs `schedule` and offers
+# `workflow_dispatch` only for a workflow on the default branch, so until this
+# file is promoted to dev, the path-filtered push is what runs it on agents.
+name: Windows nargo
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+  push:
+    branches: [agents, dev]
+    paths:
+      - ".github/workflows/windows-nargo.yml"
+      - "non-nix-build/windows/ensure-nargo.ps1"
+      - "non-nix-build/windows/toolchain-versions.env"
+      # LOCK_NOIR: a Noir pin move is a new nargo to build and smoke-test.
+      - "ci/toolchain.pin"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  windows-nargo:
+    name: nargo builds and compiles a program (Windows)
+    runs-on: [self-hosted, windows, x64]
+    # Bounded for a cold build that must still save its cache: nargo's own
+    # compile took 71 min in run 44954823072, after env.ps1's other steps,
+    # and a run that times out saves nothing. A warm cache restores nargo and
+    # takes minutes. This job runs nightly or when its own files change, so a
+    # generous bound costs little.
+    timeout-minutes: 330
+    steps:
+      - name: Ensure Git and Git Bash are on PATH
+        shell: powershell
+        env:
+          CODETRACER_GIT_BOOTSTRAP_REVISION: ${{ github.sha }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $revision = $env:CODETRACER_GIT_BOOTSTRAP_REVISION
+          if ($revision -cnotmatch '^[0-9a-f]{40}$') {
+            throw "The workflow did not supply an immutable bootstrap revision."
+          }
+          $bootstrapUrl =
+            "https://raw.githubusercontent.com/metacraft-labs/codetracer/" +
+            "$revision/ci/ensure-git-for-checkout.ps1"
+          $bootstrapScript = Join-Path $env:RUNNER_TEMP `
+            "codetracer-ensure-git-$revision-$([Guid]::NewGuid().ToString('N')).ps1"
+          [Net.ServicePointManager]::SecurityProtocol =
+            [Net.ServicePointManager]::SecurityProtocol -bor
+            [Net.SecurityProtocolType]::Tls12
+          try {
+            Invoke-WebRequest -Uri $bootstrapUrl -OutFile $bootstrapScript -UseBasicParsing
+            & $bootstrapScript
+          }
+          finally {
+            Remove-Item -LiteralPath $bootstrapScript -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          submodules: recursive
+          token: ${{ github.token }}
+          persist-credentials: false
+
+      - name: Locate nargo's cache, keyed by Noir revision and toolchain
+        # The same root env.ps1 picks (Get-DefaultInstallRoot: D:\ when
+        # writable, else LOCALAPPDATA). The key is flake.lock's noir revision
+        # plus the hash of the toolchain pins and the nargo bootstrap itself.
+        id: nargo_key
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $root = if ($env:WINDOWS_DIY_INSTALL_ROOT) { $env:WINDOWS_DIY_INSTALL_ROOT } else {
+            $probe = Join-Path "D:\" (".nargo-probe-" + [Guid]::NewGuid().ToString('N'))
+            try { New-Item -ItemType File -Path $probe -ErrorAction Stop | Out-Null; Remove-Item $probe; "D:\metacraft-dev-deps" }
+            catch { Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) "codetracer\windows-diy" }
+          }
+          $lock = Get-Content flake.lock -Raw | ConvertFrom-Json
+          $noirRev = $lock.nodes.noir.locked.rev
+          if ($noirRev -notmatch '^[0-9a-f]{40}$') { throw "flake.lock has no 40-hex noir revision" }
+          $hash = (Get-FileHash -Algorithm SHA256 -InputStream ([IO.MemoryStream]::new([Text.Encoding]::UTF8.GetBytes(
+            (Get-Content non-nix-build/windows/toolchain-versions.env -Raw) + (Get-Content non-nix-build/windows/ensure-nargo.ps1 -Raw))))).Hash.Substring(0, 16).ToLowerInvariant()
+          "root=$root" >> $env:GITHUB_OUTPUT
+          "noir_rev=$noirRev" >> $env:GITHUB_OUTPUT
+          "key=windows-nargo-$noirRev-$hash" >> $env:GITHUB_OUTPUT
+          Write-Host "nargo cache root $root, key windows-nargo-$noirRev-$hash"
+
+      - name: Restore nargo
+        id: nargo_cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ${{ steps.nargo_key.outputs.root }}/nargo/cache/source/${{ steps.nargo_key.outputs.noir_rev }}/install
+            ${{ steps.nargo_key.outputs.root }}/nargo/nargo.install.meta
+          key: ${{ steps.nargo_key.outputs.key }}
+
+      - name: Build nargo through env.ps1, and compile a program with it
+        # One step: env.ps1's environment lives in this PowerShell process.
+        # A restored nargo is a "nargo source cache hit" in ensure-nargo.ps1.
+        # nargo is run through the shim env.ps1 writes when it exists, else
+        # from NARGO_DIR.
+        id: nargo
+        shell: pwsh
+        # Only what the NARGO step needs: Rust, Nim (prebuilt, since the source
+        # bootstrap spent 20 min failing before falling back to it in run
+        # 44954823072) and GCC. The rest of env.ps1's root is 12 GB and about
+        # 45 min (LLVM, GO, VLANG, FPC, GNAT, LDC, ...) that nargo never uses;
+        # leaving it out is what keeps later cold runs short, rather than
+        # caching it.
+        env:
+          WINDOWS_DIY_ENSURE_TTD: "false"
+          NIM_WINDOWS_SOURCE_MODE: prebuilt
+          # env.ps1's allowlist: only these steps run, and it also leaves out
+          # codetracer's own node-packages install, which a WINDOWS_DIY_SKIP_*
+          # list would still run.
+          # TTD only for WinDbg's cdb, which prints a hung nargo's thread
+          # stacks (WINDOWS_DIY_ENSURE_TTD=false above keeps it optional).
+          WINDOWS_DIY_ONLY: "GCC,ZSTD,ZLIB,RUST,NIM,NARGO,TTD"
+        run: |
+          $ErrorActionPreference = "Stop"
+          $started = Get-Date
+          . ./env.ps1
+          $elapsed = [int]((Get-Date) - $started).TotalMinutes
+          Write-Host "env.ps1 (nargo cache hit: ${{ steps.nargo_cache.outputs.cache-hit == 'true' }}) took $elapsed min"
+          # env.ps1's `nargo` shim is a bash script without an extension (for
+          # Git Bash users), so PowerShell cannot start it: run nargo.exe
+          # directly, then the shim through Git Bash, the way a developer's
+          # shell calls it.
+          #
+          # Every run is bounded and gets an empty stdin. In run 45072232143 the shim's `nargo compile`
+          # printed nothing for 5.5 hours, until the job's limit, so each path
+          # compiles separately and a hang names the path that hung.
+          if (-not $env:NARGO_DIR) { throw "env.ps1 set no NARGO_DIR" }
+          $exe = Join-Path $env:NARGO_DIR "nargo.exe"
+          if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "env.ps1 produced no nargo.exe (NARGO_DIR='$env:NARGO_DIR')" }
+          $runs = @(@{ Name = "nargo.exe"; File = $exe; Pre = @() })
+          $shim = if ($env:WINDOWS_DIY_SHIMS_DIR) { Join-Path $env:WINDOWS_DIY_SHIMS_DIR "nargo" }
+          if ($shim -and (Test-Path -LiteralPath $shim -PathType Leaf)) {
+            $bash = if ($env:WINDOWS_DIY_GIT_BASH_BIN) { Join-Path $env:WINDOWS_DIY_GIT_BASH_BIN "bash.exe" } else { "C:\PortableGit\bin\bash.exe" }
+            if (-not (Test-Path -LiteralPath $bash -PathType Leaf)) { throw "the nargo shim exists but Git Bash ($bash) does not" }
+            $runs += @{ Name = "the nargo shim ($shim, through $bash)"; File = $bash; Pre = @($shim -replace '\\', '/') }
+          }
+          $proj = Join-Path $env:RUNNER_TEMP ("nargo-smoke-" + [Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Force -Path (Join-Path $proj "src") | Out-Null
+          Set-Content -LiteralPath (Join-Path $proj "Nargo.toml") -Encoding ASCII -Value @(
+            '[package]', 'name = "smoke"', 'type = "bin"', 'authors = [""]', '', '[dependencies]')
+          Set-Content -LiteralPath (Join-Path $proj "src/main.nr") -Encoding ASCII -Value @(
+            'fn main(x: Field, y: pub Field) {', '    assert(x != y);', '}')
+          # In run 45119240471 nargo.exe's own `compile` hung (600 s, no
+          # output), so the shim is not the cause. Until that is understood,
+          # `check` runs first (front end only), and a run that hits its
+          # bound prints the process tree under it before it is killed:
+          # whether nargo waits on a child, and on which.
+          Write-Host "Environment nargo inherits (CODETRACER*, CT_*, NARGO*, NOIR*, RUST*):"
+          Get-ChildItem env: | Where-Object { $_.Name -match '^(CODETRACER|CT_|NARGO|NOIR|RUST)' } |
+            ForEach-Object { Write-Host "  $($_.Name)=$($_.Value)" }
+          $env:RUST_BACKTRACE = "1"
+          function Show-ProcessTree([int]$RootId, [string]$Indent = "  ") {
+            foreach ($c in @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$RootId" -ErrorAction SilentlyContinue)) {
+              Write-Host "$Indent$($c.ProcessId) $($c.Name) cpu=$([int](($c.KernelModeTime + $c.UserModeTime) / 1e7))s :: $($c.CommandLine)"
+              Show-ProcessTree -RootId $c.ProcessId -Indent "$Indent  "
+            }
+          }
+          function Invoke-Smoke([string]$File, [string[]]$Arguments, [string]$Activity, [int]$TimeoutSeconds) {
+            $stdin = Join-Path $env:RUNNER_TEMP ("nargo-stdin-" + [Guid]::NewGuid().ToString('N'))
+            New-Item -ItemType File -Path $stdin -Force | Out-Null
+            $p = Start-Process -FilePath $File -ArgumentList (ConvertTo-NativeCommandLine -ArgumentList $Arguments) `
+              -NoNewWindow -PassThru -RedirectStandardInput $stdin
+            try {
+              if (-not $p.WaitForExit($TimeoutSeconds * 1000)) {
+                $p.Refresh()
+                Write-Host "::error::$Activity did not finish within ${TimeoutSeconds}s. Process tree:"
+                Write-Host "  $($p.Id) $($p.ProcessName) cpu=$([int]$p.TotalProcessorTime.TotalSeconds)s threads=$($p.Threads.Count)"
+                Show-ProcessTree -RootId $p.Id -Indent "    "
+                # Every thread's stack, non-invasively, with nargo's PDB from
+                # the build tree when it is still there.
+                if ($env:WINDOWS_DIY_CDB_EXE -and (Test-Path -LiteralPath $env:WINDOWS_DIY_CDB_EXE -PathType Leaf)) {
+                  $sym = Join-Path (Split-Path -Parent $env:NARGO_DIR) "noir\target\release"
+                  Write-Host "Thread stacks (cdb -pv, symbols from $sym):"
+                  try {
+                    $null = Invoke-BoundedNativeCommand -FilePath $env:WINDOWS_DIY_CDB_EXE `
+                      -ArgumentList @("-pv", "-p", "$($p.Id)", "-y", $sym, "-c", ".reload /f nargo.exe; ~*k 40; qd") `
+                      -Activity "cdb thread-stack dump" -TimeoutSeconds 180
+                  } catch { Write-Host "  cdb failed: $($_.Exception.Message)" }
+                } else {
+                  Write-Host "  (no WINDOWS_DIY_CDB_EXE, so no thread stacks)"
+                }
+                try { $p.Kill($true) } catch { }
+                throw "$Activity did not finish within ${TimeoutSeconds}s and was killed."
+              }
+              return $p.ExitCode
+            } finally {
+              $p.Dispose()
+              Remove-Item -LiteralPath $stdin -Force -ErrorAction SilentlyContinue
+            }
+          }
+          foreach ($r in $runs) {
+            foreach ($cmd in @("--version", "check", "compile")) {
+              Remove-Item -Recurse -Force -LiteralPath (Join-Path $proj "target") -ErrorAction SilentlyContinue
+              Remove-Item -Force -LiteralPath (Join-Path $proj "Prover.toml") -ErrorAction SilentlyContinue
+              Write-Host "== $($r.Name) $cmd"
+              Push-Location -LiteralPath $proj
+              try {
+                $t0 = Get-Date
+                $rc = Invoke-Smoke -File $r.File -Arguments (@($r.Pre) + @($cmd)) `
+                  -Activity "$($r.Name) $cmd" -TimeoutSeconds 300
+                Write-Host "   exit $rc after $([int]((Get-Date) - $t0).TotalSeconds) s"
+                if ($rc -ne 0) { throw "$($r.Name) $cmd exited $rc" }
+              } finally { Pop-Location }
+              if ($cmd -eq "compile" -and -not (Test-Path -LiteralPath (Join-Path $proj "target/smoke.json"))) {
+                throw "$($r.Name) compile wrote no target/smoke.json"
+              }
+            }
+          }
+          if (-not (Test-Path -LiteralPath (Join-Path $proj "target/smoke.json"))) { throw "nargo compile wrote no target/smoke.json" }
+          Write-Host "nargo compiled the smoke program: $(Join-Path $proj 'target/smoke.json')"
+          Remove-Item -Recurse -Force -LiteralPath $proj -ErrorAction SilentlyContinue
+
+      - name: Save nargo
+        if: ${{ steps.nargo.outcome == 'success' && steps.nargo_cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ${{ steps.nargo_key.outputs.root }}/nargo/cache/source/${{ steps.nargo_key.outputs.noir_rev }}/install
+            ${{ steps.nargo_key.outputs.root }}/nargo/nargo.install.meta
+          key: ${{ steps.nargo_key.outputs.key }}

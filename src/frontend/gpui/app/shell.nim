@@ -64,7 +64,7 @@ import std/[json, sets, tables]
 
 import codetracer_embed
 import headless_app/headless_app
-import headless_app/window_set
+import ct_docking_layout/window_set
 import ./dock_projection
 import ./pane_names
 
@@ -160,8 +160,7 @@ func live*(leaf: GpuiLeaf): bool =
 proc raiseShell(msg: string) {.noreturn.} =
   raise newException(GpuiShellError, msg)
 
-const DefaultGpuiViewport* = DockViewport(width: 1440, height: 900,
-                                          dockExtent: 300)
+const DefaultGpuiViewport* = DockViewport(width: 1440, height: 900)
   ## A host that has not measured its window yet. Named rather than inlined so
   ## a test and a host cannot disagree about what "the default" divides.
 
@@ -275,14 +274,18 @@ proc applyIn*(shell: GpuiShell; id: WindowId;
     shell.syncSessionLayouts()
   outcome
 
-proc projectionFor*(shell: GpuiShell; id: WindowId): DockProjection =
-  ## The dock document for one window.
+proc projectionFor*(shell: GpuiShell; id: WindowId;
+                    shown = false): DockProjection =
+  ## The dock document for one window. With `shown`, the document of what
+  ## the window DRAWS (`layout_model.shownLayout`): while zoomed, the zoomed
+  ## region alone (Layout-Gestures §6).
   let idx = shell.windows.indexOf(id)
   if idx < 0:
     return DockProjection(status: dpsRefused, problems: @[
       DockProjectionProblem(kind: dppEmptyLayout,
                             detail: "no window " & $id)])
-  projectDock(shell.windows.windows[idx].layout, shell.viewport)
+  let layout = shell.windows.windows[idx].layout
+  projectDock(if shown: shownLayout(layout) else: layout, shell.viewport)
 
 proc leafOf(slot: DockPaneSlot; session: HeadlessSessionSlot;
             tree: LayoutNode; loadedExtensions: HashSet[string];
@@ -335,7 +338,8 @@ proc leafOf(slot: DockPaneSlot; session: HeadlessSessionSlot;
 
 proc leavesFor*(shell: GpuiShell; id: WindowId;
                 loadedExtensions: HashSet[string] =
-                  initHashSet[string]()): GpuiLeafSet =
+                  initHashSet[string]();
+                shown = false): GpuiLeafSet =
   ## **The seam.** Every leaf a host must draw for one window: the panes the
   ## projected document places, in its order, then the panes of the TOP
   ## strip, in strip order.
@@ -354,10 +358,13 @@ proc leavesFor*(shell: GpuiShell; id: WindowId;
   ## taken from that same list, as the strip is, and marked `topStrip`.
   ## Without them a pane docked on the top when the window opened had no
   ## element at all, and its label previewed nothing.
+  ##
+  ## With `shown`, the leaves of what the window draws (`projectionFor`'s
+  ## `shown`): while zoomed, the zoomed region's.
   result = GpuiLeafSet(windowId: id, leaves: @[], refused: @[])
   if shell.isNil:
     return
-  let projection = shell.projectionFor(id)
+  let projection = shell.projectionFor(id, shown)
   if projection.status == dpsRefused:
     result.refused = projection.problems
     return
@@ -371,7 +378,8 @@ proc leavesFor*(shell: GpuiShell; id: WindowId;
   if idx >= 0:
     let top = shell.windows.windows[idx].layout.dockedAt(leTop)
     for i, d in top:
-      let slot = DockPaneSlot(pane: $d.pane, contributed: false, path: @[],
+      let slot = DockPaneSlot(pane: $d.paneRefOf, contributed: d.isContributed,
+                              path: @[],
                               tabIndex: i, tabCount: top.len, activeIndex: 0)
       var leaf = leafOf(slot, session, tree, loadedExtensions, d.title)
       leaf.topStrip = true

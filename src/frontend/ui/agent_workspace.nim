@@ -25,11 +25,13 @@ import
   std/[strformat, jsconsole]
 
 import std/json
+import ../viewmodel/page_lifetime
 from ../viewmodel/backend/backend_service import BackendService, BackendFuture
 import ../viewmodel/store/replay_data_store
 from ../viewmodel/store/types as vmtypes import
   AgentWorkspaceFileEntry, AgentWorkspaceSummary, AgentWorkspaceViewKind,
   awvkAgentWorkspace, awvkUserWorkspace
+import ./editor_surface
 from ../viewmodel/viewmodels/agent_workspace_vm import
   AgentWorkspaceVM, createAgentWorkspaceVM, setViewKind,
   setWorkspaceMetadata, setSummary, setFiles, setSelectedFileIndex,
@@ -46,8 +48,6 @@ when defined(js):
 # symbol clashes when both modules are compiled together)
 # ---------------------------------------------------------------------------
 
-proc awCreateMonacoEditor(divId: cstring, options: JsObject): MonacoEditor
-  {.importjs: "monaco.editor.create(document.getElementById(#), #)".}
 
 proc awDeltaDecorations(editor: MonacoEditor, oldDecorations: js, newDecorations: js): js
   {.importjs: "#.deltaDecorations(#, #)".}
@@ -178,7 +178,7 @@ proc ensureAgentWorkspaceVM(self: AgentWorkspaceComponent): AgentWorkspaceVM =
     else: nil
   if store.isNil:
     return nil
-  result = createAgentWorkspaceVM(store)
+  result = createPageLived(proc(): AgentWorkspaceVM = createAgentWorkspaceVM(store))
   agentWorkspaceVMInstances[key] = result
 
 proc initAgentWorkspaceVMWithStore*(store: ReplayDataStore) =
@@ -367,7 +367,9 @@ proc initEditor(self: AgentWorkspaceComponent) =
   let theme = monacoThemeName(self.data.config.theme)
   let placeholder = cstring"// Select a file to view agent workspace content"
 
-  self.editor = awCreateMonacoEditor(divId, js{
+  # Monaco, or the shared editor under the developer setting `sharedEditor`
+  # (`editor_surface`).
+  self.editor = cast[MonacoEditor](createEditorSurface(cast[JsObject](el), js{
     value: placeholder,
     language: lang,
     readOnly: true,
@@ -385,7 +387,8 @@ proc initEditor(self: AgentWorkspaceComponent) =
     scrollBeyondLastLine: false,
     contextmenu: false,
     glyphMargin: true
-  })
+  }, self.data.config, "", self.data.ui.fontSize, $codeFontFamily(self.data.ui),
+    darkTheme = $theme != "codetracerWhite"))
   self.editorInitialized = true
   self.currentDecorationIds = newJsObject()
   self.updateDecorations()
@@ -418,7 +421,15 @@ proc switchToFile(self: AgentWorkspaceComponent, fileIndex: int) =
 # IsoNim mount
 # ---------------------------------------------------------------------------
 
+var workspaceToggleHook*: proc(): bool = nil
+  ## Installed by `ui/agentic_session_launcher`: the switch made on the
+  ## agentic session's ViewModel, which owns the workspace mode while an agent
+  ## session drives the pane (`agentic_session_vm.toggleWorkspaceMode`).
+  ## False when no agent session does, and the pane switches its own view.
+
 proc toggleWorkspaceView(self: AgentWorkspaceComponent) =
+  if not workspaceToggleHook.isNil and workspaceToggleHook():
+    return
   self.viewState.activeView =
     if self.viewState.activeView == UserWorkspace: AgentWorkspace
     else: UserWorkspace

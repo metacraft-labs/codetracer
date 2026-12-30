@@ -312,6 +312,38 @@ expect_red "MOVED AGAIN: a ledgered subject is edited again" \
 	"MOVED AGAIN" "harness: ${H1}" "subject: src/a/subj1.nim" \
 	"${first}" "$(ledger_line "${A}" "${C1}" src/a/subj1.nim)"
 
+# --- NEEDLES: a stale control's arm that lost its needle ---------------------
+# Step 7 (ci/lib/needle_gate.py) runs the harness's `--needle-scan` for every
+# control with a stale subject. The synthetic harness says what a real one says
+# when the line its arm named is gone.
+NEEDLE_LEDGER_REL="ci/test/mutation-needle-drift.known-lost.txt"
+stage "${A}"
+cat >"${A}/${H1}" <<'PY'
+import sys
+# CONTROL_HASHES = HERE / "plat1-alpha-mutation-control.sha256"
+if "--needle-scan" in sys.argv:
+    print("  NEEDLE FAIL X1: 0 occurrence(s) in src/a/subj1.nim")
+    print("needle scan: 1 arm(s), FAILED")
+    sys.exit(1)
+PY
+git -C "${A}" add -A
+printf '# edited\n' >>"${A}/src/a/subj1.nim"
+printf '%s\n' "$(ledger_line "${A}" "${C1}" src/a/subj1.nim)" >>"${A}/${LEDGER_REL}"
+expect_red "NEEDLE LOST: a stale control's arm points at nothing and no line owns it" \
+	"$(run_guard "${A}")" \
+	"LOST NEEDLE  ${C1}  arm X1" "$(printf '%s\t%s' "${C1}" X1)"
+printf '%s\t%s\n' "${C1}" X1 >"${A}/${NEEDLE_LEDGER_REL}"
+expect_green "NEEDLE LEDGERED: the lost needle's re-aim is ledgered" \
+	"$(run_guard "${A}")" "1 lost needle(s), all ledgered"
+cat >"${A}/${H1}" <<'PY'
+import sys
+# CONTROL_HASHES = HERE / "plat1-alpha-mutation-control.sha256"
+if "--needle-scan" in sys.argv:
+    print("needle scan: 1 arm(s), every find occurs exactly once")
+PY
+expect_red "NEEDLE RE-AIMED: a ledgered arm finds its needle again and the line stays" \
+	"$(run_guard "${A}")" "RE-AIMED  ${C1}  arm X1"
+
 # --- PAID: restored ---------------------------------------------------------
 # The ledger line is from an edit that has since been reverted: the entry is
 # current again, and the line must go.
@@ -394,6 +426,75 @@ mkdir -p "${A}/src/d"
 printf '%s  src/a/subj1.nim\n' "${ZEROS}" >"${A}/src/d/plat4-scratch-mutation-control.sha256"
 expect_green "UNTRACKED: an untracked control file is not read" \
 	"$(run_guard "${A}")" "3 control file(s)"
+
+# --- VIEWS -----------------------------------------------------------------
+# A `<path>#<view>` entry digests the part of a shared file a harness's suites
+# read (ci/lib/mutation_views.py), so an unrelated edit to that file (a sibling
+# pin bump in the CI workflow) owes nothing, and an edit inside the part the
+# suite reads is drift like any other. The workflow below is shaped like the
+# real one: a pin elsewhere in the file, and the two collaboration steps.
+VIEWS_PY="${repo_root}/ci/lib/mutation_views.py"
+WF=".github/workflows/codetracer.yml"
+VIEW="plat33-collab-lanes"
+stage_views() {
+	local d="$1"
+	stage "${d}"
+	mkdir -p "${d}/.github/workflows"
+	cat >"${d}/${WF}" <<'YAML'
+env:
+  CODETRACER_NATIVE_RECORDER_REV: 8a79c040e7a2a1d1f0c4b8a5e6d7c8b9a0f1e2d3
+jobs:
+  viewmodel-tests:
+    steps:
+      # More than the suite's 400-character window lies between the pin and
+      # the first collaboration step, as it does in the real workflow, so the
+      # pin is outside the part the suite reads.
+      - name: Run the ViewModel unit suites
+        if: ${{ !cancelled() }}
+        run: just test-vm-unit
+      - name: Run the ViewModel integration suites
+        if: ${{ !cancelled() }}
+        run: just test-vm-integration
+      - name: Run the ViewModel property suites
+        if: ${{ !cancelled() }}
+        run: just test-vm-properties
+      - name: Run the ViewModel soak suites
+        if: ${{ !cancelled() }}
+        run: just test-vm-soak
+      - name: Run the collaboration ViewModel unit suites
+        if: ${{ !cancelled() }}
+        run: just test-vm-collab-units
+      - name: Run the collaboration integration and soak suites
+        if: ${{ !cancelled() }}
+        run: just test-vm-collab-integration
+YAML
+	printf '%s  %s#%s\n' "$(python3 "${VIEWS_PY}" --sha256 "${d}/${WF}" "${VIEW}")" "${WF}" "${VIEW}" \
+		>>"${d}/${C2}"
+	git -C "${d}" add -A
+}
+
+stage_views "${A}"
+expect_green "VIEWS: a current view entry is green" "$(run_guard "${A}")" \
+	"7 in-repo entries"
+
+stage_views "${A}"
+python3 -c 'import sys; p = sys.argv[1]; t = open(p).read(); open(p, "w").write(t.replace("8a79c040e7a2a1d1f0c4b8a5e6d7c8b9a0f1e2d3", "bafd73847c3a0e3b1d2f4a5b6c7d8e9f0a1b2c3d"))' "${A}/${WF}"
+expect_green "VIEWS: a pin bump elsewhere in the file leaves the view's digest where it was" \
+	"$(run_guard "${A}")" "7 in-repo entries"
+
+stage_views "${A}"
+# The `if: !cancelled()` of the first collaboration step is removed.
+# shellcheck disable=SC2016 # the `${{ }}` is the workflow's own syntax, not the shell's
+python3 -c 'import sys; p = sys.argv[1]; t = open(p).read(); k = "collaboration ViewModel unit suites\n        if: ${{ !cancelled() }}\n"; assert t.count(k) == 1; open(p, "w").write(t.replace(k, "collaboration ViewModel unit suites\n"))' "${A}/${WF}"
+expect_red "VIEWS: an edit inside the part the suite reads is NEW DRIFT on the view entry" \
+	"$(run_guard "${A}")" \
+	"NEW DRIFT" "control: ${C2}" "harness: ${H2}" "subject: ${WF}#${VIEW}"
+
+stage_views "${A}"
+printf '%s  %s#no-such-view\n' "${ZEROS}" "${WF}" >>"${A}/${C2}"
+expect_red "VIEWS: an entry naming a view nobody defines digests as absent, not as the file" \
+	"$(run_guard "${A}")" \
+	"NEW DRIFT" "subject: ${WF}#no-such-view"
 
 # --- NO WRITER --------------------------------------------------------------
 # The ledger is edited by a person, deliberately, in the diff a reviewer reads.

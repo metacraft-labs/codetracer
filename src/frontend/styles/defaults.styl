@@ -13,7 +13,6 @@ NORMAL_COLOR_BG = #0a0
 WARN_COLOR_FG = #fff
 WARN_COLOR_BG = #0ff
 FUZZY_RESULT_COLOR_BG = #888
-LOADING_TEXT_COLOR_FG = #00f
 SEARCHED_TOKEN_COLOR = #ECF53D
 BREAK_COLOR = #fff
 INSTANTIATIONS_MENU_COLOR_BG = #3761D3
@@ -115,3 +114,71 @@ by-mode(dark, light)
   if COLOR_MODE is defined and COLOR_MODE == "Light"
     return light
   dark
+
+// mix-ink(a, b, percent) — `a` taken `percent` % of the way toward `b`, per
+// sRGB channel, each channel rounded half up: the Agent Harbor palette's
+// `mixInk` (`src/frontend/styles/agent_harbor_palette.nim`), so a
+// colour the native front ends derive from two design tokens is the same hex
+// here, derived from the same two tokens.
+//
+// Not Stylus's own `mix()`: it rounds a channel that falls exactly on a half
+// down (#c2410c a quarter toward #272522 is #9b3a11 there, #9b3a12 in the
+// palette), so the web would draw a colour one step away from the terminal's
+// and the GPUI front end's.
+mix-ink(a, b, percent)
+  t = unit(percent / 100, '')
+  rgb(round(red(a) * (1 - t) + red(b) * t), round(green(a) * (1 - t) + green(b) * t), round(blue(a) * (1 - t) + blue(b) * t))
+
+// alpha-tint(tok, pct) — the token `tok` at `pct` opacity: the same colour as
+// `rgba(tok, pct)`, written through `color-mix` so a component stylesheet
+// carries the token and not a raw `rgba()`. Here and not in flow.styl, where
+// it was first written, so every component sheet (and editor_pane.styl, which
+// does not import flow.styl) can call it.
+alpha-tint(tok, pct)
+  unquote("color-mix(in srgb, %s %s, transparent)" % (tok pct))
+
+// recessed-fill(on) — D-130: the fill of a box that has no border and must
+// still show as a box (a command to type, a list well, a header band).  It
+// sits RECESSED_STEP % of the way from the surface under it (`on`, the panel
+// unless given) to the canvas, in both themes: #222222 on a dark panel,
+// #212121 on a dark card, #EAE8E6 on a light panel.  The VCS working list's
+// step, which Nikolay judged "dark enough, not too dark".  The 2–4 step greys
+// (surface/base/card or surface/input/default on the panel) were there but
+// could not be seen (Nikolay, 2026-12-28).  Tokens are looked up when the
+// function is called, after the palette file has set them.
+RECESSED_STEP = 50
+recessed-fill(on = colors-ui-surface-base-panel)
+  mix-ink(on, colors-ui-surface-base-canvas, RECESSED_STEP)
+
+// recessed-edge(on) — the box's very faint 1px line (Nikolay, 2026-12-28:
+// "add lighter very subtle border"): halfway from border/secondary (a card's
+// line) back to the surface under the box.  Dark: #313131 on the panel, a
+// little lighter than the box.  Light: #DFDDD9, a little darker, as a line
+// lighter than a light surface would not show.
+recessed-edge(on = colors-ui-surface-base-panel)
+  mix-ink(colors-ui-border-secondary, on, 50)
+
+// recessed-box(on) — the fill and its line together.  The line is drawn
+// inside the box (an inset shadow, as a selected tab's outline, D-105), so
+// the box keeps its size and nothing around it moves.
+recessed-box(on = colors-ui-surface-base-panel)
+  background-color: recessed-fill(on)
+  box-shadow: inset 0 0 0 0.0625rem recessed-edge(on)
+
+// recessed-band(on) — the same fill for a band that runs the panel's whole
+// width (a table's header row, a group's header, a list well): the fill only,
+// no line around it or under it (Nikolay, 2026-12-28: "leave the fill remove
+// the border").  The line belongs to boxes, which have four edges to show.
+recessed-band(on = colors-ui-surface-base-panel)
+  background-color: recessed-fill(on)
+
+// on-status-text(status) — the text colour on a strong status fill
+// (`colors-ui-surface-alert-<status>`: information, success, error, warning).
+// Those fills keep one saturated value in both themes, so the text on them
+// must be pale in both.  The light theme's `text-<status>-primary` and
+// `text-primary-body` are dark and read at 1.0–3.1:1 there (the Find in Files
+// badge was dark blue on dark blue, 1.5:1).  Light: the status's own
+// `on-color` text (4.5–8.5:1).  Dark: the near-white body text, which beats
+// the dark `on-color` values on every fill (4.5–9.3:1).
+on-status-text(status)
+  by-mode(colors-ui-text-primary-body, lookup('colors-ui-text-' + status + '-on-color'))

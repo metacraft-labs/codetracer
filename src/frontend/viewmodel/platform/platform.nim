@@ -80,6 +80,18 @@ proc can*(self: Platform; capability: PlatformCapability): bool =
   ## "am I on the web", not "is this Electron" — *can I do this*.
   not self.isNil and capability in self.profile.capabilities
 
+proc openAgentHarborAction*(self: Platform): proc(sessionId: string) =
+  ## The action of a card's `Open in Agent Harbor` (an approval request
+  ## handed to Agent Harbor): the platform's `openAgentHarborTask` where it
+  ## can open Agent Harbor's link (`capOpenAgentHarborTask`), and nil
+  ## elsewhere, so the card draws the link alone. Every front-end gives its
+  ## cards this one action: the desktop's held card and inbox popover, the
+  ## GPUI window and the terminal.
+  if not self.can(capOpenAgentHarborTask): return nil
+  let host = self
+  result = proc(sessionId: string) =
+    discard host.shell.openAgentHarborTask(sessionId)
+
 proc canAll*(self: Platform; required: CapabilitySet): bool =
   not self.isNil and required <= self.profile.capabilities
 
@@ -92,6 +104,16 @@ proc kind*(self: Platform): PlatformKind =
 proc degradedBehaviour*(self: Platform;
                         capability: PlatformCapability): string =
   self.profile.degradedBehaviour(capability)
+
+proc paneLinkOpener*(p: Platform; openWindow: proc(url: string)): proc(url: string) =
+  ## How a link drawn in a pane opens. On the desktop it is handed to
+  ## `openWindow`, the renderer's `window.open(url, "_blank", "noopener")`,
+  ## and the main process's window handling decides; elsewhere it goes to
+  ## the shell facade's `openExternalUrl` and its allow-list.
+  if p.profile.kind == pkDesktop:
+    result = proc(url: string) = openWindow(url)
+  else:
+    result = proc(url: string) = discard p.shell.openExternalUrl(url)
 
 proc newPlatform*(profile: PlatformProfile): Platform =
   ## A platform where every capability refuses. Instantiations build on this

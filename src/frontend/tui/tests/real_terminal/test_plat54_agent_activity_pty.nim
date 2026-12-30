@@ -30,6 +30,7 @@
 ## header: a production agent cannot hold a known session on demand).
 
 import std/[json, monotimes, os, strutils, times, unittest]
+import ../../../../common/assertion_tally
 from std/unicode import runeLen
 
 import term_assert
@@ -91,6 +92,26 @@ proc waitScreen(sess: var TuiTestSession; needle: string;
     sleep(50)
   raise newException(AssertionFailedError,
     "'" & needle & "' never appeared; screen:\n" & result.join("\n"))
+
+proc waitScreenAll(sess: var TuiTestSession; needles: openArray[string];
+                   timeoutMs = 60000): seq[string] =
+  ## A screen on which every one of `needles` is drawn — the STATE a case
+  ## asserts, rather than the first of its lines to arrive. A pane is painted
+  ## over several writes, and a loaded host reads a frame half drawn.
+  let deadline = getMonoTime() + initDuration(milliseconds = timeoutMs)
+  while getMonoTime() < deadline:
+    result = sess.screen()
+    let text = result.join("\n")
+    var all = true
+    for needle in needles:
+      if not text.contains(needle):
+        all = false
+        break
+    if all:
+      return
+    sleep(50)
+  raise newException(AssertionFailedError,
+    "not all of " & $(@needles) & " appeared; screen:\n" & result.join("\n"))
 
 proc find(s: seq[string]; needle: string): (int, int) =
   for r, line in s:
@@ -158,7 +179,10 @@ suite "PLAT-54 on a real terminal: Agent Activity":
     let (vr, vc) = tabs.find(" VCS ")
     ck vr >= 0
     sess.press(vr, vc + 2)
-    s = sess.waitScreen("Iteration one")
+    # The review's title, its files' header and a file, in one frame: the
+    # pane's state, waited for as a whole. Waiting for the title alone read
+    # a frame whose file list had not been drawn yet (CI run 44384977215).
+    s = sess.waitScreenAll(["Iteration one", "CHANGED FILES", "main.rs"])
     ck s.join("\n").contains("CHANGED FILES")
     ck s.join("\n").contains("main.rs")
 
@@ -263,7 +287,7 @@ suite "PLAT-54 on a real terminal: Agent Activity":
     s = sess.waitScreen("ct test record")
     ck s.join("\n").contains("[Open recording]")
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

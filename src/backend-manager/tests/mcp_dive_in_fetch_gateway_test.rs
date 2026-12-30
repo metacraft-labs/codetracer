@@ -290,10 +290,12 @@ impl Mcp {
         let result = resp
             .get("result")
             .unwrap_or_else(|| panic!("{name} gave no result: {resp}"));
-        let text = result["content"][0]["text"]
-            .as_str()
-            .unwrap_or_else(|| panic!("{name} result has no text: {resp}"))
-            .to_owned();
+        let text = mcp_harness::answer_body(
+            result["content"][0]["text"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{name} result has no text: {resp}")),
+        )
+        .to_owned();
         if result.get("isError") == Some(&Value::Bool(true)) {
             Err(text)
         } else {
@@ -314,10 +316,12 @@ impl Mcp {
         let result = resp
             .get("result")
             .unwrap_or_else(|| panic!("trace_info({url}) gave no result: {resp}"));
-        let text = result["content"][0]["text"]
-            .as_str()
-            .unwrap_or_else(|| panic!("trace_info({url}) result has no text: {resp}"))
-            .to_owned();
+        let text = mcp_harness::answer_body(
+            result["content"][0]["text"]
+                .as_str()
+                .unwrap_or_else(|| panic!("trace_info({url}) result has no text: {resp}")),
+        )
+        .to_owned();
         assert_eq!(
             result.get("isError"),
             Some(&Value::Bool(true)),

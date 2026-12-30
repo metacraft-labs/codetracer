@@ -43,6 +43,10 @@
 ##          byte-for-byte to the id host A emitted; the parent process
 ##          asserts this round-trip.
 ##
+##   container-file-import
+##     A container file named on its own takes only the container from a
+##     folder that is not its recording's (``container_file_import``).
+##
 ##   meta-dat-read <trace_ct_path> <expected_id>
 ##     Lightweight scenario: parse the ``meta.dat`` from a ``trace.ct``
 ##     via the production ``readCtfsMetaDat`` and assert the id matches.
@@ -62,7 +66,10 @@ import ct_home_test_guard
 # ``storage_and_import`` lives under ``../ct/trace`` relative to this
 # helper; the relative import keeps the test self-contained.
 import "../ct/trace/storage_and_import"
+from "../ct/trace/own_folders" import ownRecordingFolders
+from "../ct/trace/trace_kind" import surveyRecordings
 import "../ct/trace/ctfs_sources"
+import "../ct/trace/container_file_import"
 
 # ---------------------------------------------------------------------------
 # Minimal meta.dat + CTFS writer
@@ -372,6 +379,20 @@ proc scenarioReplayHostB(args: seq[string]) =
     fail("post-import find returned wrong folder: got " & post.outputFolder &
          " expected " & expectedFolder)
 
+  # A recording received from another machine is not own: no record command
+  # registered it here (`Trace.ownRecording`).
+  if post.ownRecording:
+    fail("a recording received from another machine is own")
+  # Control: the record command's own registration of the same folder is
+  # own, and its mark names the container's id.
+  discard importTrace(expectedFolder, "", 0, LangUnknown, traceKind = "db",
+                      ownRecording = true)
+  let marked = trace_index.find(recordingId, test = false)
+  if marked.isNil or not marked.ownRecording:
+    fail("the record command's registration is not own")
+  if ownContainerIdAt(expectedFolder, test = false) != recordingId:
+    fail("the own mark does not name the container's id")
+
   # M-REC-10 step 5: byte-for-byte equality.  The recording_id printed
   # to stdout here MUST match what host A emitted; the parent process
   # asserts this round-trip explicitly.
@@ -379,6 +400,234 @@ proc scenarioReplayHostB(args: seq[string]) =
   echo "recording_id=" & post.recordingId
   echo "output_folder=" & post.outputFolder
   echo "program=" & post.program
+
+proc scenarioOwnImportOrder(args: seq[string]) =
+  ## An own recording received back (the same container, so its own id) is
+  ## imported into its own folder. Whether that import stops partway or
+  ## ends, the recording is not own after it.
+  let id = trace_index.newID(test = false)
+  let folder = paths.recordingFolder(codetracerTraceDir, id)
+  createDir(folder)
+  writeRecordingFolder(folder, id, "own-program")
+  proc markOwn() =
+    discard importTrace(folder, "", 0, LangUnknown, traceKind = "db",
+                        ownRecording = true)
+    let marked = trace_index.find(id, test = false)
+    if marked.isNil or not marked.ownRecording:
+      fail("the record command's registration is not own")
+  markOwn()
+  let received = codetracerTmpPath / ("received-" & id)
+  createDir(received / "rr")
+  writeFile(received / "rr" / "events", "received")
+  createDir(received / "files")
+  writeFile(received / "files" / "foreign.py", "received")
+  copyFile(folder / "trace.ct", received / "trace.ct")
+  # It stops partway: a plain file named rr in the own folder makes the copy
+  # of the received rr/ raise, after the container and before the
+  # registration.
+  writeFile(folder / "rr", "")
+  var stopped = false
+  try:
+    discard importTrace(received, "", 0, LangUnknown, traceKind = "db")
+  except CatchableError:
+    stopped = true
+  if not stopped:
+    fail("the import did not stop at the file named rr")
+  let afterStop = trace_index.find(id, test = false)
+  if afterStop.isNil or afterStop.outputFolder != folder:
+    fail("the stopped import changed the recording's row")
+  if afterStop.ownRecording:
+    fail("an import into an own folder that stopped partway left it own")
+  # It ends: the control, own just before, then the same import.
+  removeFile(folder / "rr")
+  markOwn()
+  let imported = importTrace(received, "", 0, LangUnknown, traceKind = "db")
+  if imported.recordingId != id or imported.outputFolder != folder:
+    fail("the received recording did not go into its own folder")
+  if not fileExists(folder / "files" / "foreign.py"):
+    fail("the import added nothing to the folder")
+  if trace_index.find(id, test = false).ownRecording:
+    fail("an import into an own folder that ended left it own")
+  echo "PASS"
+
+proc scenarioReviewOwnFolders(args: seq[string]) =
+  ## `ct review collect` names, among the recordings it collects, the
+  ## folders of own recordings only, links resolved: the collector reads
+  ## the recorded paths on this host for those alone.
+  let id = trace_index.newID(test = false)
+  let own = paths.recordingFolder(codetracerTraceDir, id)
+  createDir(own)
+  writeRecordingFolder(own, id, "own-program")
+  discard importTrace(own, "", 0, LangUnknown, traceKind = "db",
+                      ownRecording = true)
+  if not trace_index.find(id, test = false).ownRecording:
+    fail("the record command's registration is not own")
+  let receivedId = trace_index.newID(test = false)
+  let sent = codetracerTmpPath / ("sent-" & receivedId)
+  createDir(sent)
+  writeRecordingFolder(sent, receivedId, "received-program")
+  let received = importTrace(sent, "", 0, LangUnknown, traceKind = "db")
+  if received.ownRecording:
+    fail("a received recording is own")
+  let unknown = codetracerTmpPath / ("unknown-" & id)
+  createDir(unknown)
+  writeRecordingFolder(unknown, trace_index.newID(test = false), "unknown")
+  let id2 = trace_index.newID(test = false)
+  let own2 = paths.recordingFolder(codetracerTraceDir, id2)
+  createDir(own2)
+  writeRecordingFolder(own2, id2, "own-program-2")
+  discard importTrace(own2, "", 0, LangUnknown, traceKind = "db",
+                      ownRecording = true)
+  let dir = codetracerTmpPath / ("review-" & id)
+  createDir(dir)
+  createSymlink(own, dir / "a-own")
+  createSymlink(received.outputFolder, dir / "b-received")
+  createSymlink(unknown, dir / "c-unknown")
+  createDir(dir / "d-plain")
+  createSymlink(own2, dir / "e-own")
+  let entries = surveyRecordings(dir)
+  # Anti-vacuity: the survey sees all five entries.
+  if entries.len != 5:
+    fail("the survey saw " & $entries.len & " entries, not 5")
+  let both = @[expandFilename(own), expandFilename(own2)]
+  let named = ownRecordingFolders(dir, entries)
+  if named != both:
+    fail("named " & $named & ", not the own recordings' folders alone")
+  # A link changed to the received recording's folder is not named.
+  removeFile(dir / "a-own")
+  createSymlink(received.outputFolder, dir / "a-own")
+  if ownRecordingFolders(dir, surveyRecordings(dir)) != @[expandFilename(own2)]:
+    fail("a link to a received recording was named")
+  removeFile(dir / "a-own")
+  createSymlink(own, dir / "a-own")
+  if ownRecordingFolders(dir, surveyRecordings(dir)) != both:
+    fail("the restored link was not named")
+  # A changed container (a new file in its place): the folder keeps its
+  # mark row, and is not named.
+  # Written beside it, so the move is a rename on one filesystem.
+  let changed = own / "changed"
+  createDir(changed)
+  writeRecordingFolder(changed, id, "own-program-changed")
+  moveFile(changed / "trace.ct", own / "trace.ct")
+  removeDir(changed)
+  if ownRecordingFolders(dir, surveyRecordings(dir)) != @[expandFilename(own2)]:
+    fail("a recording whose container changed was named")
+  # Without the mark, an unchanged folder is not named.
+  trace_index.forgetOwnRecording(id2, test = false)
+  if ownRecordingFolders(dir, surveyRecordings(dir)).len != 0:
+    fail("a recording without the mark was named")
+  echo "PASS"
+
+proc scenarioContainerFileImport(args: seq[string]) =
+  ## A container file named on its own takes only the container from a folder
+  ## that is not its recording's (`container_file_import`): a file beside it
+  ## that its path list names, by a name in the folder or by its path, is not
+  ## copied into the recording, and neither is a source file beside it. The
+  ## control: from the recording's own folder, its `files/` is carried.
+  const Secret = "stand-in for a file of the user's beside the container\n"
+  let base = codetracerTmpPath / ("container-file-" & $getCurrentProcessId())
+  let downloads = base / "downloads"
+  createDir(downloads)
+  writeFile(downloads / "report.pdf", Secret)
+  writeFile(downloads / "notes.py", Secret)
+  proc container(path, id: string; listed: seq[string]) =
+    let (pathsDat, pathsOff) = pathsTable(listed)
+    writeMinimalCtfsContainer(path,
+      [("meta.dat", buildMetaDat(id, "received-program", "/tmp",
+                                 "container-file-test", @[], listed)),
+       ("paths.dat", pathsDat), ("paths.off", pathsOff)])
+  proc holds(folder, text: string): bool =
+    for path in walkDirRec(folder):
+      if isPlainFile(path) and readFile(path) == text:
+        return true
+  proc holdsSecret(folder: string): bool = holds(folder, Secret)
+  proc imported(ctFile, stageName: string): Trace =
+    let stage = base / stageName
+    createDir(stage)
+    result = importContainerFile(ctFile, stage)
+    if holdsSecret(stage):
+      fail("the import's stage holds a file of the user's folder")
+    if result.isNil:
+      fail("the container " & ctFile & " was not imported")
+  # A container saved on its own beside the user's files.
+  let bare = downloads / "received.ct"
+  container(bare, trace_index.newID(test = false),
+            @["report.pdf", downloads / "report.pdf", "notes.py", "main.nim"])
+  let probe = base / "probe"
+  createDir(probe)
+  if stageContainerFile(bare, probe) != "":
+    fail("the list of a container on its own is resolved against its folder")
+  let fromDownloads = imported(bare, "stage-bare")
+  if holdsSecret($fromDownloads.outputFolder):
+    fail("a file beside the container went into the recording")
+  for name in ["report.pdf", "notes.py"]:
+    if fileExists($fromDownloads.outputFolder / "files" / name):
+      fail(name & " beside the container is in its files/")
+  for kind, path in walkDir(downloads):
+    if path.extractFilename notin ["report.pdf", "notes.py", "received.ct"]:
+      fail("the import wrote into the user's folder: " & path)
+  # The control: the recording's own folder carries its files/.
+  let rec = base / "rec"
+  createDir(rec / "files")
+  writeFile(rec / "files" / "a.c", "kept source\n")
+  writeFile(rec / "report.pdf", Secret)
+  writeFile(rec / "paths.json", "[\"a.c\", \"report.pdf\"]")
+  container(rec / "trace.ct", trace_index.newID(test = false),
+            @["a.c", "report.pdf"])
+  if not isRecordingFolderOf(rec, rec / "trace.ct"):
+    fail("a recording's own folder is not recognised")
+  let fromRecording = imported(rec / "trace.ct", "stage-rec")
+  let kept = $fromRecording.outputFolder / "files" / "a.c"
+  if not fileExists(kept) or readFile(kept) != "kept source\n":
+    fail("the recording's own files/ was not carried")
+  if holdsSecret($fromRecording.outputFolder):
+    fail("a file of the recording's folder outside its layout went in")
+  # A folder is a recording's only when it holds that one container, and not
+  # when it names a session.
+  container(rec / "other.ct", trace_index.newID(test = false), @["a.c"])
+  for named in ["other.ct", "trace.ct"]:
+    if isRecordingFolderOf(rec, rec / named):
+      fail("a folder with two containers is taken as the recording of " & named)
+  removeFile(rec / "other.ct")
+  if not isRecordingFolderOf(rec, rec / "trace.ct"):
+    fail("the recording's folder is not recognised once it holds one container")
+  writeFile(rec / "session.toml", "[session]\n")
+  if isRecordingFolderOf(rec, rec / "trace.ct"):
+    fail("a folder naming a session is taken as one recording's")
+  # A folder made for one download holds only what its manifest named: what
+  # the list names comes in from it, and a file the list does not name does
+  # not.
+  let private = base / "private"
+  createDir(private)
+  writeFile(private / "y.c", "listed source\n")
+  writeFile(private / "x.c", "unlisted source\n")
+  container(private / "segment.ct", trace_index.newID(test = false), @["y.c"])
+  let stage = base / "stage-private"
+  createDir(stage)
+  let fromPrivate = importContainerFile(private / "segment.ct", stage,
+                                        folderIsRecording = true)
+  if fromPrivate.isNil:
+    fail("the container of a download folder was not imported")
+  let listed = $fromPrivate.outputFolder / "files" / "y.c"
+  if not fileExists(listed) or readFile(listed) != "listed source\n":
+    fail("a file the download's list names did not come in")
+  if holds($fromPrivate.outputFolder, "unlisted source\n"):
+    fail("a file the download's list does not name came in")
+  # A download whose list names nothing: nothing beside the container comes in
+  # either, whatever its extension.
+  let unlisted = base / "private-unlisted"
+  createDir(unlisted)
+  writeFile(unlisted / "x.c", "unlisted source\n")
+  container(unlisted / "segment.ct", trace_index.newID(test = false), @[])
+  let unlistedStage = base / "stage-private-unlisted"
+  createDir(unlistedStage)
+  let fromUnlisted = importContainerFile(unlisted / "segment.ct", unlistedStage,
+                                         folderIsRecording = true)
+  if fromUnlisted.isNil:
+    fail("the container of a download folder with no list was not imported")
+  if holds($fromUnlisted.outputFolder, "unlisted source\n"):
+    fail("a file beside a container that lists nothing came in")
+  echo "PASS"
 
 proc scenarioMetaDatRead(args: seq[string]) =
   ## Standalone post-tar sanity check: parse ``meta.dat`` from a path
@@ -417,5 +666,8 @@ when isMainModule:
   of "record-host-a": scenarioRecordHostA(rest)
   of "replay-host-b": scenarioReplayHostB(rest)
   of "meta-dat-read": scenarioMetaDatRead(rest)
+  of "own-import-order": scenarioOwnImportOrder(rest)
+  of "review-own-folders": scenarioReviewOwnFolders(rest)
+  of "container-file-import": scenarioContainerFileImport(rest)
   else:
     fail("unknown scenario: " & scenario)

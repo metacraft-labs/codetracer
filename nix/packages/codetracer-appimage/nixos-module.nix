@@ -66,6 +66,13 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    # Shell completion needs nothing more here. A package that installs
+    # `ct`'s completion under its `share/` (the `codetracer` package does,
+    # with `installShellCompletion`) is completed once it is in the system
+    # profile: NixOS links `share/bash-completion` when
+    # `programs.bash.completion.enable` is set (the default), and
+    # `share/zsh` and `share/fish` when `programs.zsh.enableCompletion` /
+    # `programs.fish.enable` are, and those shells search the profile there.
     environment.systemPackages = [ codetracerPkg ];
 
     users.groups.${cfg.bpf.group} = lib.mkIf cfg.bpf.enable { };

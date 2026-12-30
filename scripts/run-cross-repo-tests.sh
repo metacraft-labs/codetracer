@@ -16,6 +16,7 @@
 #   calltrace-jump-rr  Run the native rr/Delve call-trace and low-level listing tests
 #               (native_calltrace_jump_test, its `_rr_` tests; its MCR ones run
 #               in mcr-dap-flow)
+#   rr-pause    Run the tests of DAP pause on an rr replay (rr_pause_test)
 #
 # Selectors (backend-manager tests, need ct-native-replay + replay-server):
 #   backend-manager-rr  Run backend-manager's rr tests (real_recording_integration):
@@ -68,13 +69,25 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 # shellcheck source=ci/lib/codetracer-home.sh
 # shellcheck disable=SC1091 # resolved at runtime from $REPO_ROOT
 source "$REPO_ROOT/ci/lib/codetracer-home.sh"
+# On Linux the run happens again inside a sandbox over the user's state, so
+# only its own writes can fail it (ci/lib/codetracer-home.sh). Elsewhere the
+# call returns and the comparison in the EXIT trap is the guard.
+#
+# In a workflow, ci/lib/build-quietly.sh keeps the output of a suite in
+# ~/.local/state/codetracer-build-output. Without a ~/.local/state/codetracer
+# the sandbox covers all of ~/.local/state and that output is lost with it, so
+# the directory is made first.
+[[ ${GITHUB_ACTIONS:-} != true ]] || mkdir -p "$HOME/.local/state/codetracer" || :
+ct_user_state_stage_sandbox cross-repo bash "$0" "$@" || :
 ct_export_scratch_codetracer_home cross-repo
 # Remove the home this run made, and only that (`ct_scratch_home_created` is
 # empty when an inherited scratch home was kept), however the run ends: the
 # helper's prescribed trap. Without it every run left its
 # `ct-home-cross-repo.*` behind in the temp directory.
-# shellcheck disable=SC2154 # set by ct_export_scratch_codetracer_home
-trap 'rm -rf ${ct_scratch_home_created:+"$ct_scratch_home_created"}' EXIT
+# The trap's last command fails the run if anything it ran wrote the
+# developer's real CodeTracer state (ci/lib/codetracer-home.sh, the guard).
+# shellcheck disable=SC2154 # _ct_rc is assigned by the trap itself, first
+trap '_ct_rc=$?; ct_remove_scratch_codetracer_home cross-repo; ct_user_state_guard_exit cross-repo "$_ct_rc"' EXIT
 LOG_DIR="$REPO_ROOT/target/cross-test-logs"
 CLONE_DIR="$REPO_ROOT/target/rr-backend-clone"
 
@@ -141,13 +154,13 @@ expand_selectors() {
 	for sel in "${SELECTORS[@]}"; do
 		case "$sel" in
 		all)
-			expanded+=(nim-flow rust-flow go-flow lean-flow origin-rr origin-rr-smoke calltrace-jump-rr backend-manager-rr c-flow cpp-flow d-flow pascal-flow)
+			expanded+=(nim-flow rust-flow go-flow lean-flow origin-rr origin-rr-smoke calltrace-jump-rr rr-pause backend-manager-rr c-flow cpp-flow d-flow pascal-flow)
 			;;
-		nim-flow | rust-flow | go-flow | lean-flow | origin-rr | origin-rr-smoke | calltrace-jump-rr | backend-manager-rr | c-flow | cpp-flow | d-flow | pascal-flow)
+		nim-flow | rust-flow | go-flow | lean-flow | origin-rr | origin-rr-smoke | calltrace-jump-rr | rr-pause | backend-manager-rr | c-flow | cpp-flow | d-flow | pascal-flow)
 			expanded+=("$sel")
 			;;
 		*)
-			die "Unknown selector: $sel (valid: nim-flow, rust-flow, go-flow, lean-flow, origin-rr, origin-rr-smoke, calltrace-jump-rr, backend-manager-rr, c-flow, cpp-flow, d-flow, pascal-flow, all)"
+			die "Unknown selector: $sel (valid: nim-flow, rust-flow, go-flow, lean-flow, origin-rr, origin-rr-smoke, calltrace-jump-rr, rr-pause, backend-manager-rr, c-flow, cpp-flow, d-flow, pascal-flow, all)"
 			;;
 		esac
 	done
@@ -386,7 +399,8 @@ find_binary_in_repo() {
 require_fresh_native_replay() {
 	local bin="$1" repo_dir="$2"
 	ctdr_require_sibling_binary_not_stale "ct-native-replay" "$bin" "$repo_dir" \
-		"Build it with: cd '$repo_dir' && cargo build"
+		"Build it with: cd '$repo_dir' && cargo build" \
+		':(exclude)AGENTS.md' ':(exclude).agents' ':(exclude)CLAUDE.md'
 }
 
 resolve_ct_native_replay() {
@@ -419,7 +433,7 @@ resolve_ct_native_replay() {
 		# anyway.
 		if [[ ${CI:-} == "true" ]]; then
 			log "CI mode: building ct-native-replay in $rr_repo ..."
-			(cd "$rr_repo" && cargo build)
+			(cd "$rr_repo" && "$REPO_ROOT/ci/lib/build-quietly.sh" ct-native-replay cargo build)
 		fi
 
 		local bin
@@ -456,7 +470,7 @@ resolve_ct_native_replay() {
 		fi
 
 		log "Building ct-native-replay ..."
-		(cd "$CLONE_DIR" && cargo build)
+		(cd "$CLONE_DIR" && "$REPO_ROOT/ci/lib/build-quietly.sh" ct-native-replay cargo build)
 
 		local bin
 		if bin="$(find_binary_in_repo "$CLONE_DIR")"; then
@@ -541,10 +555,17 @@ resolve_rr_backend_lib_path
 # ---------------------------------------------------------------------------
 mkdir -p "$LOG_DIR"
 
+# In a workflow this repository's crates are built without debug information,
+# which takes a large part of their target folders and which no suite reads.
+# The programs the suites record are compiled with their own `-g`.
+if [[ ${GITHUB_ACTIONS:-} == true ]]; then
+	export CARGO_PROFILE_DEV_DEBUG=0
+fi
+
 # Returns "db-backend" or "rr-backend" depending on where the test lives
 selector_test_location() {
 	case "$1" in
-	nim-flow | rust-flow | go-flow | lean-flow | origin-rr | origin-rr-smoke | calltrace-jump-rr) echo "db-backend" ;;
+	nim-flow | rust-flow | go-flow | lean-flow | origin-rr | origin-rr-smoke | calltrace-jump-rr | rr-pause) echo "db-backend" ;;
 	backend-manager-rr) echo "backend-manager" ;;
 	c-flow | cpp-flow | d-flow | pascal-flow) echo "rr-backend" ;;
 	*) die "Unknown selector: $1" ;;
@@ -561,6 +582,7 @@ selector_to_test_name() {
 	origin-rr) echo "rr::test_origin_rr" ;;
 	origin-rr-smoke) echo "test_origin_rr_smoke" ;;
 	calltrace-jump-rr) echo "_rr_" ;;
+	rr-pause) echo "pause" ;;
 	*) die "Unknown db-backend selector: $1" ;;
 	esac
 }
@@ -597,8 +619,9 @@ resolve_rr_backend_path() {
 	return 1
 }
 
-# backend-manager-rr: build replay-server where real_recording_integration's
-# `find_db_backend()` looks first, and print its path.
+# Build replay-server where real_recording_integration's `find_db_backend()`
+# looks first, and print its path. backend-manager-rr finds it there; the
+# native backend's suites are handed the path.
 #
 # The tests run in the debug profile, so replay-server is built in it too.
 # `find_db_backend()` tries the test binary's own target directory (the shared
@@ -607,7 +630,7 @@ resolve_rr_backend_path() {
 # there would outrank a fresh release one. Building debug into the directory
 # cargo itself reports, and checking that it is the one the probe reaches
 # first, keeps the replay engine under test the one just built.
-build_replay_server_for_backend_manager() {
+build_replay_server() {
 	local exe expected
 	exe="$(cd "$REPO_ROOT/src/db-backend" &&
 		cargo build --bin replay-server --message-format=json-render-diagnostics |
@@ -672,7 +695,7 @@ run_test() {
 			rr_backend="$(resolve_rr_backend_path)" ||
 				die "no codetracer-native-backend checkout found; backend-manager's rr tests need CODETRACER_RR_BACKEND_PATH to name it"
 			echo "CODETRACER_RR_BACKEND_PATH=$rr_backend"
-			replay_server="$(build_replay_server_for_backend_manager)" ||
+			replay_server="$(build_replay_server)" ||
 				die "could not build replay-server where the backend-manager tests look for it"
 			echo "replay-server: $replay_server"
 			cd "$REPO_ROOT/src/backend-manager" || die "no src/backend-manager"
@@ -714,6 +737,8 @@ run_test() {
 		local -a cargo_test_args=("$test_name")
 		if [[ $selector == calltrace-jump-rr ]]; then
 			cargo_test_args=(--test native_calltrace_jump_test "$test_name")
+		elif [[ $selector == rr-pause ]]; then
+			cargo_test_args=(--test rr_pause_test "$test_name")
 		fi
 
 		env_vars+=("CT_NATIVE_REPLAY_PATH=$CT_NATIVE_REPLAY_PATH")
@@ -731,10 +756,10 @@ run_test() {
 			log "$selector: no $test_name test ran; refusing to report it as passed"
 			exit_code=1
 		fi
-		# The same for the native call-trace/listing tests, whose names carry the filter
+		# The same for the native call-trace/listing and pause tests, whose names carry the filter
 		# in the middle and whose output interleaves with the `test` lines, so
 		# it is read from the binaries' summaries instead.
-		if [[ $selector == calltrace-jump-rr && $exit_code -eq 0 ]] &&
+		if [[ $selector =~ ^(calltrace-jump-rr|rr-pause)$ && $exit_code -eq 0 ]] &&
 			! grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$log_file"; then
 			log "$selector: no $test_name test ran; refusing to report it as passed"
 			exit_code=1
@@ -748,10 +773,10 @@ run_test() {
 		#
 		# EXECUTABILITY DECIDED THIS ONE TOO. The C/C++/D/Pascal flow suites
 		# replay through whatever `DB_BACKEND_BIN` names, and `-x` says only
-		# that a build happened at some point — `src/build-debug/bin/db-backend`
+		# that a build happened at some point — `src/build-debug-repro/bin/db-backend`
 		# is never deleted. Handing an old replay engine to four suites that
 		# then go green is the whole defect, so it is refused here instead.
-		local db_backend_bin="$REPO_ROOT/src/build-debug/bin/db-backend"
+		local db_backend_bin="$REPO_ROOT/src/build-debug-repro/bin/db-backend"
 		if [[ -x $db_backend_bin ]]; then
 			ctdr_require_tracked_sources_not_newer "build" "db-backend" \
 				"$db_backend_bin" \
@@ -759,7 +784,29 @@ run_test() {
 				"$REPO_ROOT" 'src/db-backend/src/*.rs' 'src/db-backend/build.rs' \
 				'src/db-backend/Cargo.toml' 'src/db-backend/Cargo.lock'
 			env_vars+=("DB_BACKEND_BIN=$db_backend_bin")
+		else
+			# No desktop build here, as in the workflow: the suites fail at
+			# once without a replay server, so build it from this checkout.
+			local replay_server
+			if ! replay_server="$(build_replay_server)"; then
+				log "FAILED: $selector (could not build replay-server)"
+				FAILED+=("$selector")
+				OVERALL_EXIT=1
+				return
+			fi
+			env_vars+=("REPLAY_SERVER_BIN=$replay_server")
 		fi
+
+		# A home of its own for each suite. ct-native-replay counts the replays
+		# of the free tier in it, and these suites replay under that limit: in
+		# one shared home the first suites use it up and the later ones are
+		# refused. The name is short because sockets are made below it.
+		local suite_home
+		suite_home="$CODETRACER_HOME/s$((${#PASSED[@]} + ${#FAILED[@]} + ${#SKIPPED[@]}))"
+		if ! mkdir -p "$suite_home" || ! : >"$suite_home/.codetracer-test-home"; then
+			die "cannot make a CODETRACER_HOME for $selector"
+		fi
+		env_vars+=("CODETRACER_HOME=$suite_home")
 
 		local rr_repo
 		if ! rr_repo="$(find_rr_backend_repo)"; then
@@ -775,12 +822,22 @@ run_test() {
 			env_prefix+="export ${ev}; "
 		done
 
+		# In a workflow the log, whose tail is printed below and which is
+		# uploaded, holds the suite's name, result, exit status and duration;
+		# what the suite and its build print stays in a file on the machine.
+		local -a quietly=()
+		if [[ ${GITHUB_ACTIONS:-} == true ]]; then
+			quietly=("$REPO_ROOT/ci/lib/build-quietly.sh" "$selector")
+		fi
+
 		(
 			cd "$rr_repo"
+			# The native backend keeps the profile its binary was built with.
+			unset CARGO_PROFILE_DEV_DEBUG
 			if [[ -f flake.nix ]]; then
-				nix develop --command bash -c "${env_prefix}cargo test --test $test_file -- --nocapture"
+				"${quietly[@]}" nix develop --command bash -c "${env_prefix}cargo test --test $test_file -- --nocapture"
 			else
-				env "${env_vars[@]}" cargo test --test "$test_file" -- --nocapture
+				"${quietly[@]}" env "${env_vars[@]}" cargo test --test "$test_file" -- --nocapture
 			fi
 		) >"$log_file" 2>&1 || exit_code=$?
 	fi

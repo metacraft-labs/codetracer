@@ -321,10 +321,24 @@ somewhere in this repository — see
    failure into a pass.**
 3. **Count your assertions at runtime.** Every suite here carries
    `const ExpectedAssertions = <n>` on one line (the lane runner reads exactly
-   that spelling), a counted `ck` template, and a final case that echoes
-   `CHECKS: <n>` and asserts the total. A case that returned early or a loop
-   that skipped a member reddens the file on the spot instead of being noticed
-   by someone differencing two runs. **Write the number last, from a run.**
+   that spelling), a counted `ck` template, and, after its last test, a
+   whole-run check that echoes `CHECKS: <n>` and asserts the total:
+
+   ```nim
+   whenEveryTestRan "assertion count":
+     echo "CHECKS: " & $countedAssertions
+     check countedAssertions == ExpectedAssertions
+   ```
+
+   A case that returned early or a loop that skipped a member reddens the file
+   on the spot instead of being noticed by someone differencing two runs.
+   **Write the number last, from a run.** The tally is never a `test` of its
+   own: `ct test` runs each test alone, in its own process, and a tally test
+   run alone counts nothing. `whenEveryTestRan`
+   (`src/common/assertion_tally.nim`) runs the check only in a run of every
+   test, and reports a failure as `[FAILED] <name>` with exit code 1. No test
+   may read what another test counted;
+   `src/ct_test/ct_test_runs_each_own_test_alone_test.nim` scans for it.
 4. **Every negative assertion needs a positive twin through the same code
    path.** `assert not contains` is satisfied by an empty haystack. If a scan's
    size is knowable, assert the SIZE, not that it is non-empty: "at least one"
@@ -373,14 +387,23 @@ somewhere in this repository — see
 just tui-prereqs                # submodules + build/grammars/*.a  (idempotent)
 just build-tui                  # build/bin/codetracer-tui
 just test-tui                   # Tier 1
+just test-tui-native            # Tier 1 over an rr recording (needs rr, ct-native-replay)
 just test-tui-real-terminal     # Tier 2 (depends on build-tui)
 ```
 
-Both lanes are discovered, not enumerated: `ci/lib/test-lane-files.sh` globs
+The lanes are discovered, not enumerated: `ci/lib/test-lane-files.sh` globs
 `src/frontend/tui/tests/test_*.nim`, `src/frontend/tui/app/tests/test_*.nim`
 **and** `src/tests/launcher/test_*.nim` one level deep for `tui`, and finds
 `src/frontend/tui/tests/real_terminal/test_*.nim` recursively for
 `tui-real-terminal`. Adding a suite needs no edit there.
+
+`tui-native` is the part of those Tier-1 globs that imports
+`fixtures/native_recording`: suites that record a native program from the
+`codetracer-native-test-programs` sibling with rr and replay it through
+`ct-native-replay` (`just ensure-ct-native-replay`). The split is by that
+import, so such a suite leaves `tui` without an edit. It is a lane of its own
+because rr works only on some hosts: CI runs it in the job that sets rr up and
+builds `ct-native-replay`, not beside the rest of Tier 1.
 
 `src/tests/launcher/` is the third `tui` glob and the odd one out. CTUI-12 put
 it there because the milestone names the path, and the placement is right for
@@ -408,17 +431,25 @@ answerable separately.
 
 `src/frontend/tui/tests/apps/` holds child apps, not tests. They are named
 `app_*.nim` so neither lane's discovery collects them; the Tier-2 suites
-compile them on demand through `dual_snap.compileChildApp`, which is
-timestamp-guarded against the app source, `test_app_runtime.nim` **and every
-`.nim` under `app/`** (`dual_snap.newestSourceTime`).
+compile them on demand through `dual_snap.compileChildApp`, which reuses a
+child only while nothing it was built from has changed. "What it was built
+from" is the compiler's own answer: the child compile prints every module it
+reads, and `<bin>.stamp` records their directories, the files those modules
+embed with `staticRead` from elsewhere, the directory trees of modules that
+`{.compile.}` native sources, the compiler, the compile line, and which checkout of each sibling library
+(`isonim-tui`, `isonim`, …) it resolved. An edit in any of them, in this
+repository or a sibling, rebuilds the child once (`dual_snap.newestSourceTime`).
 
-That last clause was added by CTUI-5 after it bit: a mutation arm edited
+The stamp started as the app source and `test_app_runtime.nim`, and grew one
+false red at a time. CTUI-5 added `app/` after it bit: a mutation arm edited
 `app/views/gutter.nim`, rebuilt, ran the Tier-2 suite and restored the file —
 and the next lane run reused the MUTATED binary, because neither the app source
 nor the runtime had changed. The suite reported a defect that no longer
 existed. The dangerous direction is the other one: a cross-tier comparison
 between a fresh Tier-1 model and a stale Tier-2 binary is a comparison of two
-different programs.
+different programs. A hand-written list of trees never caught up with the
+imports — a renderer change in `isonim-tui` was later graded by a child built
+before it — so the list was replaced by what the compiler reports.
 
 **CTUI-7 met the same trap through a different door, and it is worth knowing
 before you run a mutation arm.** The stamp compares MTIMES. Restoring a mutated
@@ -435,10 +466,11 @@ find src/frontend/tui/app -name '*.nim' -exec touch {} +
 rm -rf test-logs/tui-dual-snap/bin
 ```
 
-The guard is right; a timestamp-preserving restore is what defeats it. Sibling libraries (`isonim-tui`, `TermAssert`) are
-deliberately **not** in the stamp — a child app draws `app/`, and rebuilding on
-every sibling edit would cost the lane a link per case for a dependency that
-moves far less often.
+The guard is right; a timestamp-preserving restore is what defeats it. Sibling
+libraries a child links (`isonim-tui`, `isonim`, `nim-termctl`, …) are in the
+stamp like the repository's own modules: a stale renderer is the same two
+different programs as a stale `app/`, and a child is rebuilt once per edit, not
+once per case.
 
 ### Where the artifacts are
 
@@ -590,6 +622,20 @@ is the only one that **moves the cursor**.
 > returns `""` from its epilogue whenever no prompt is open, so its NORMAL
 > frames still use the ordinary barrier and only its prompt frames need the
 > other one.
+
+#### The editor's caret parks the cursor too
+
+The shipped binary's editable editor (Edit mode, or a Debug-mode document
+made writable) puts the terminal's cursor ON ITS CARET at the end of every
+frame it has the focus in — a blinking bar (DECSCUSR 5), or a blinking block
+(DECSCUSR 1) in overwrite mode (`Insert`) and a modal keymap's normal mode —
+so those frames never rest at `(rows-1, cols-1)`. A Tier-2 suite driving the
+editor waits for the screen to say what it asserts and then for the cursor
+to reach the caret's cell (`real_terminal/test_real_editor_caret_and_toolbar.nim`).
+Every other pane keeps the hidden cursor, and the snapshot apps under
+`tests/apps/` are unaffected: the caret is `main.paint`'s epilogue, not
+`test_app_runtime`'s. On exit and on a stop the driver writes DECSCUSR 0
+(`restoreUnion`), giving the terminal its default shape back.
 
 #### Barriers across a RELAUNCH (PLAT-6's persistence)
 

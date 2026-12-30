@@ -28,8 +28,9 @@ import {
   type ElectronApplication,
   type BrowserContext,
 } from "@playwright/test";
-import { _electron, chromium } from "playwright";
+import { chromium } from "playwright";
 import { ctHostPageUrl, withCtHostSessionSecret } from "./ct-host-session";
+import { launchElectronApp } from "./electron-launch";
 
 import { getFreeTcpPort } from "./port-allocator";
 import { captureFailureDiagnostics } from "./test-diagnostics";
@@ -46,8 +47,8 @@ import {
 } from "./layout-reset";
 import {
   LIMIT_CACHED_RECORDING_MS,
-  LIMIT_SMALL_RECORDING_MS,
-  LIMIT_RR_RECORDING_MS,
+  LIMIT_WINDOW_SETUP_MS,
+  LIMIT_RECORDER_TIMEOUT_MS,
   LIMIT_ELECTRON_LAUNCH_MS,
   LIMIT_FIRST_WINDOW_MS,
   LIMIT_TOTAL_SETUP_MS,
@@ -55,13 +56,59 @@ import {
   timed,
 } from "./performance-limits";
 import { deploymentModeFromEnv, type DeploymentMode } from "./deployment-mode";
+import { ensureCtMcr, recordingNeedsCtMcr } from "./sibling-provisioning";
 import { assertHomeFitsSocketBound, scratchBase } from "./socket-path-bound";
+
+/**
+ * The extra time a test gets when it has to build `ct-mcr` itself. A cold build
+ * compiles the recorder's Rust and Nim dependencies, which can outlast the test's
+ * own budget, so it is charged to the test once, here, and not to a later spec.
+ */
+const CT_MCR_BUILD_BUDGET_MS = 60 * 60_000;
+
+/**
+ * Provision the sibling recorder a recording needs, before the timed record step.
+ *
+ * `ct record` of a compiled `.nim` runs `ct-mcr` from the codetracer-native-recorder
+ * sibling. The dev shell does not build it, so on a fresh checkout `ct record` fails
+ * with "ct-mcr was not found". This runs the same provisioning as the Rust harnesses
+ * (`lib/sibling-provisioning.ts`), and it runs outside `timed()`: a cold build is not
+ * a recording, and its duration must not be graded against the recording's limit.
+ */
+async function provisionRecorderForRecording(sourcePath: string, backend?: string): Promise<void> {
+  // A recording already made in this worker is reused without `ct record`, so it
+  // needs no recorder. The key is the one `recordTestProgram` caches under.
+  const cached = recordingCache.has(JSON.stringify([sourcePath, backend ?? null]));
+  if (cached || !recordingNeedsCtMcr(sourcePath, backend)) {
+    return;
+  }
+  await ensureCtMcr(codetracerInstallDir, () => {
+    const info = base.info();
+    info.setTimeout(info.timeout + CT_MCR_BUILD_BUDGET_MS);
+  });
+}
 
 // ---------------------------------------------------------------------------
 // Platform detection
 // ---------------------------------------------------------------------------
 
 const isWindows = process.platform === "win32";
+
+// Linux-specific flags for Playwright's chromium.launch() in web-mode tests.
+// Without --no-sandbox chromium crashes immediately in sandboxed / CI
+// environments where user namespaces are restricted.
+// --disable-dev-shm-usage prevents OOM failures on hosts with small /dev/shm.
+// --disable-gpu and --no-zygote suppress the separate GPU/zygote processes that
+// are unneeded in headless tests and can cause crashes on some systems.
+// The Electron path gets equivalent flags through CODETRACER_ELECTRON_ARGS set
+// by makeCtEnv(); that variable is on the ct subprocess env, not process.env,
+// so it never reaches chromium.launch() — these flags are added directly here.
+const WEB_BROWSER_LINUX_ARGS: string[] = !isWindows ? [
+  "--no-sandbox",
+  "--no-zygote",
+  "--disable-gpu",
+  "--disable-dev-shm-usage",
+] : [];
 
 // ---------------------------------------------------------------------------
 // Path constants (shared with ct_helpers.ts)
@@ -74,13 +121,12 @@ const currentDir = path.resolve();
 const codetracerInstallDir = path.resolve(currentDir, "..", "..", "..");
 const testProgramsPath = path.join(codetracerInstallDir, "test-programs");
 // The active build output directory: honour CODETRACER_BUILD_DIR (set by the
-// dev shells to the platform/config-specific dir, e.g. src/build-debug or
-// src/build-debug-repro), falling back to src/build-debug for the Linux tup
-// default. See codetracer-specs Architecture/Build-Outputs-And-Path-Resolution.md.
+// dev shells to the config-specific dir, e.g. src/build-debug-repro or
+// src/build-release-repro), falling back to src/build-debug-repro. See codetracer-specs Architecture/Build-Outputs-And-Path-Resolution.md.
 const codetracerPrefix =
   process.env.CODETRACER_BUILD_DIR && process.env.CODETRACER_BUILD_DIR.length > 0
     ? process.env.CODETRACER_BUILD_DIR
-    : path.join(codetracerInstallDir, "src", "build-debug");
+    : path.join(codetracerInstallDir, "src", "build-debug-repro");
 // Imports also run in the collector, in --list, and in base-Playwright tests
 // that never use _workerCleanup. Keep their import-time isolation, but give
 // every allocating process its own synchronous exit cleanup. Register before
@@ -149,6 +195,49 @@ if (ownsGuiTestCodetracerHome) {
   fs.writeFileSync(path.join(guiTestCodetracerHome, ".codetracer-test-home"), "");
 }
 process.env.CODETRACER_HOME = guiTestCodetracerHome;
+// `CODETRACER_HOME` relocates CodeTracer's own state only. The Agent Activity
+// pane starts a third-party agent, `codex-acp` from `PATH`
+// (`src/frontend/index/ipc_subsystems/acp_ipc.nim`), and every launch here
+// mounts the pane, so every launch starts one. Codex keeps its login
+// (`auth.json`), its `config.toml` and its session rollouts in `CODEX_HOME`,
+// which defaults to `~/.codex`: inherited, the agent a test started could
+// spend the developer's paid account and wrote test sessions into their own
+// session list (codetracer-pm issue 2026-11-12, "GUI test launches let
+// `codex-acp` read the real Codex login and write its sessions"). A scratch
+// one per worker, empty, so the agent finds no login and writes nowhere the
+// developer looks. Unlike the two homes above it cannot be supplied from
+// outside: a supplied one is exactly how the real `~/.codex` would get back
+// in. Codex refuses a `CODEX_HOME` that does not exist, so it is created here.
+// Spec: codetracer-specs `spec/Architecture/Per-User-State-Locations.md`,
+// "Third-party agents a test launch starts".
+const originalCodexHome = process.env.CODEX_HOME;
+const guiTestCodexHome = makeGuiTestHome("codetracer-gui-codex-home-", "CODEX_HOME");
+process.env.CODEX_HOME = guiTestCodexHome;
+// And it is never the real agent. A `codex-acp` that runs the Agent Activity
+// specs' stub (`tests/agent-activity/fixtures/acp-refusing-agent.js`) stands
+// first on the `PATH` of this worker, so a launch that asks for nothing starts
+// no program that could sign in or reach the network, and a launch on a runner
+// without `codex-acp` behaves like one on a developer's computer. A spec that
+// needs an agent of its own puts it in front through `launchEnv`.
+// Windows: `spawn("codex-acp")` without a shell runs no script, so nothing is
+// put there.
+const originalPath = process.env.PATH;
+// An agent command exported in the developer's shell would win over `PATH`
+// (`acp_ipc.nim`). The specs that use these set them through `launchEnv`.
+delete process.env.CODETRACER_AGENT_ACP_COMMAND;
+delete process.env.CODETRACER_AGENT_ACP_ARGS;
+if (!isWindows) {
+  const agentDir = makeGuiTestHome("codetracer-gui-agent-", "PATH");
+  const stubAgent = path.join(
+    __dirname, "..", "tests", "agent-activity", "fixtures", "acp-refusing-agent.js",
+  );
+  fs.writeFileSync(
+    path.join(agentDir, "codex-acp"),
+    `#!/bin/sh\nexec "${process.execPath}" "${stubAgent}" "$@"\n`,
+    { mode: 0o755 },
+  );
+  process.env.PATH = `${agentDir}${path.delimiter}${originalPath ?? ""}`;
+}
 
 const ctBinaryName = isWindows ? "ct.exe" : "ct";
 const envCodetracerPath = process.env.CODETRACER_E2E_CT_PATH ?? "";
@@ -321,6 +410,9 @@ const OK_EXIT_CODE = 0;
 const MAX_CONNECT_ATTEMPTS = 20;
 const RETRY_DELAY_MS = 1_500;
 const GOTO_TIMEOUT_MS = 3_000;
+// The page's load, once ct host has answered: its bundle is large, and on a
+// loaded host it takes well past `GOTO_TIMEOUT_MS` (12 s measured at load 90).
+const PAGE_LOAD_TIMEOUT_MS = 120_000;
 const PORT_RELEASE_DELAY_MS = 500;
 
 // ---------------------------------------------------------------------------
@@ -358,6 +450,12 @@ interface CodetracerOptions {
   deepreviewJsonPath: string;
   /** Mark the recorded trace as visual-capable before launching replay. */
   visualReplayTrace: boolean;
+  /**
+   * The native backend `ct record` records a native program with (`--backend`);
+   * "" for the product's default (MCR). A spec that needs a replay only one
+   * backend gives — rr's instruction stepping — names it.
+   */
+  recordBackend: "" | "rr" | "mcr";
   /** Existing .ct or trace folder to import via ct host --trace-path. */
   visualReplayTracePath: string;
   /**
@@ -453,8 +551,8 @@ interface CodetracerOptions {
    * (`CODETRACER_HOME`, `XDG_CONFIG_HOME`, …) are applied after these and
    * cannot be overridden from here.
    *
-   * #862: `agent-activity/acp_prompt_failure.spec.ts` uses it to put a stub
-   * `codex-acp` first on the app's `PATH`.
+   * #862: `agent-activity/enter_submits_prompt.spec.ts` uses it to put a
+   * stub `codex-acp` first on the app's `PATH`.
    */
   launchEnv: Record<string, string>;
   /**
@@ -700,7 +798,7 @@ function recordTestProgram(recordArg: string, backend?: "rr" | "mcr" | "ttd"): s
       cwd: codetracerInstallDir,
       stdio: "pipe",
       encoding: "utf-8",
-      timeout: LIMIT_RR_RECORDING_MS,
+      timeout: LIMIT_RECORDER_TIMEOUT_MS,
       windowsHide: true,
     },
   );
@@ -836,8 +934,8 @@ function sleep(ms: number): Promise<void> {
  */
 async function getEditorWindow(app: ElectronApplication): Promise<Page> {
   await installRendererInitScript(app);
-  await app.firstWindow({ timeout: 45_000 });
-  const deadline = Date.now() + 45_000;
+  await app.firstWindow({ timeout: LIMIT_WINDOW_SETUP_MS });
+  const deadline = Date.now() + LIMIT_WINDOW_SETUP_MS;
   while (Date.now() < deadline) {
     const editor = app.windows().find((window) => {
       const url = window.url();
@@ -959,7 +1057,7 @@ function makeCleanEnv(
   delete env.CODETRACER_RECORDING_ID;
   delete env.CODETRACER_CALLER_PID;
   // On Windows with direct Electron launch, we MUST set CODETRACER_PREFIX
-  // because Electron's own exe path is not inside build-debug/ so the Nim
+  // because Electron's own exe path is not inside build-debug-repro/ so the Nim
   // code cannot derive the prefix from getAppDir().  On other platforms
   // (or when ct.exe launches Electron), remove it so the ct binary derives
   // it from its own location (getAppDir().parentDir).
@@ -1001,6 +1099,11 @@ function makeCleanEnv(
   env.CT_HMR = "0";
   env.XDG_CONFIG_HOME = guiTestXdgConfigHome;
   env.CODETRACER_HOME = guiTestCodetracerHome;
+  // The agent the Agent Activity pane starts gets the worker's scratch Codex
+  // state, never the developer's `~/.codex` (see `guiTestCodexHome`). Set
+  // after `launchEnv`, like the two homes above, so no spec can hand a launch
+  // the real one.
+  env.CODEX_HOME = guiTestCodexHome;
   // Bypass the Electron single-instance lock so that concurrent test runs
   // (or stale Electron processes from previous runs) do not prevent this
   // instance from starting.  With "window" policy the new process always
@@ -1074,8 +1177,28 @@ function resolveChromiumPath(): string | undefined {
     if (!fs.existsSync(browsersDir)) {
       continue;
     }
-    const chromiumDir = fs
-      .readdirSync(browsersDir)
+    const dirs = fs.readdirSync(browsersDir);
+    if (!isWindows) {
+      // On Linux, prefer the headless shell: it has no system-library
+      // dependencies (libnspr4.so etc.) that the full chromium needs.
+      const headlessDir = dirs
+        .filter((d: string) => d.startsWith("chromium_headless_shell-"))
+        .sort()
+        .pop();
+      if (headlessDir) {
+        const headlessBase = path.join(browsersDir, headlessDir);
+        const headlessSubdir = fs
+          .readdirSync(headlessBase)
+          .find((d: string) => d.startsWith("chrome-headless-shell-linux"));
+        if (headlessSubdir) {
+          const exe = path.join(headlessBase, headlessSubdir, "chrome-headless-shell");
+          if (fs.existsSync(exe)) {
+            return exe;
+          }
+        }
+      }
+    }
+    const chromiumDir = dirs
       .filter((d: string) => d.startsWith("chromium-") && !d.includes("headless"))
       .sort()
       .pop();
@@ -1115,7 +1238,7 @@ function resolveChromiumPath(): string | undefined {
 // Launch strategies
 // ---------------------------------------------------------------------------
 
-interface LaunchResult {
+export interface LaunchResult {
   page: Page;
   electronApp: ElectronApplication | null;
   /** Cleanup function called during teardown. */
@@ -1129,6 +1252,8 @@ interface LaunchResult {
 type CoreStylesheetSpec = {
   name: string;
   selector: string;
+  // loader.css is intentionally empty (D-100); only the link tag's presence matters.
+  allowEmpty?: boolean;
 };
 
 const CORE_ELECTRON_STYLESHEETS: CoreStylesheetSpec[] = [
@@ -1139,6 +1264,7 @@ const CORE_ELECTRON_STYLESHEETS: CoreStylesheetSpec[] = [
   {
     name: "loader",
     selector: "link[rel='stylesheet'][href*='frontend/styles/loader.css']",
+    allowEmpty: true,
   },
 ];
 
@@ -1160,6 +1286,7 @@ async function coreStylesheetStatus(page: Page) {
   }, CORE_ELECTRON_STYLESHEETS);
 
   const links = browserStatus.links.map((link) => {
+    const spec = CORE_ELECTRON_STYLESHEETS.find((s) => s.name === link.name);
     let filePath = "";
     let exists = false;
     let size = 0;
@@ -1183,7 +1310,7 @@ async function coreStylesheetStatus(page: Page) {
       exists,
       size,
       fileError,
-      loaded: link.found && exists && size > 0,
+      loaded: link.found && exists && (size > 0 || !!spec?.allowEmpty),
     };
   });
 
@@ -1447,10 +1574,11 @@ function attachErrorCollectors(page: Page, bucket: string[]): void {
   }).catch(() => { /* page may be closed */ });
 }
 
-async function launchTraceElectron(
+export async function launchTraceElectron(
   sourcePath: string,
-  recordingLimit = LIMIT_SMALL_RECORDING_MS,
+  recordingLimit = LIMIT_RECORDER_TIMEOUT_MS,
   visualReplayTrace = false,
+  recordBackend: "" | "rr" | "mcr" = "",
 ): Promise<LaunchResult> {
   setupLdLibraryPath();
   clearElectronSingletonLocks();
@@ -1461,10 +1589,11 @@ async function launchTraceElectron(
   const fullSourcePath = path.isAbsolute(sourcePath)
     ? sourcePath
     : path.join(testProgramsPath, sourcePath);
+  await provisionRecorderForRecording(fullSourcePath, recordBackend || undefined);
   const { result: traceId, durationMs: recordMs } = await timed(
     "record",
     recordingLimit,
-    async () => recordTestProgram(fullSourcePath),
+    async () => recordTestProgram(fullSourcePath, recordBackend || undefined),
   );
   if (visualReplayTrace) markTraceVisualReplayCapable(traceId);
 
@@ -1480,10 +1609,14 @@ async function launchTraceElectron(
     "electron launch",
     LIMIT_ELECTRON_LAUNCH_MS,
     async () =>
-      _electron.launch({
+      launchElectronApp({
         executablePath: launchExe,
         cwd: codetracerInstallDir,
         args: launchArgs,
+        // ct does not accept --no-sandbox; we pass it to electron via
+        // CODETRACER_ELECTRON_ARGS instead (set by playwright.config.ts).
+        // chromiumSandbox was removed from playwright's launch options in 1.61+;
+        // sandbox is always enabled by default.
         env: makeCleanEnv({
           CODETRACER_CALLER_PID: process.pid.toString(),
           // M-REC-6: env-var renamed from CODETRACER_TRACE_ID.  Carries
@@ -1614,7 +1747,7 @@ export async function restartTraceFolderElectron(
  * launched with `CODETRACER_RECORDING_ID` (M-REC-6) so the GUI opens
  * that specific trace.
  */
-async function launchTraceFolderElectron(traceFolderPath: string): Promise<LaunchResult> {
+export async function launchTraceFolderElectron(traceFolderPath: string): Promise<LaunchResult> {
   setupLdLibraryPath();
   clearElectronSingletonLocks();
   const t0 = Date.now();
@@ -1626,7 +1759,8 @@ async function launchTraceFolderElectron(traceFolderPath: string): Promise<Launc
 
   const { result: traceId, durationMs: importMs } = await timed(
     "import trace folder",
-    LIMIT_SMALL_RECORDING_MS,
+    // Importing is setup too: the same bound as a fixture's recording.
+    LIMIT_RECORDER_TIMEOUT_MS,
     async () => importTraceFolder(traceFolder),
   );
 
@@ -1637,10 +1771,14 @@ async function launchTraceFolderElectron(traceFolderPath: string): Promise<Launc
     "electron launch trace folder",
     LIMIT_ELECTRON_LAUNCH_MS,
     async () =>
-      _electron.launch({
+      launchElectronApp({
         executablePath: launchExe,
         cwd: codetracerInstallDir,
         args: launchArgs,
+        // ct does not accept --no-sandbox; we pass it to electron via
+        // CODETRACER_ELECTRON_ARGS instead (set by playwright.config.ts).
+        // chromiumSandbox was removed from playwright's launch options in 1.61+;
+        // sandbox is always enabled by default.
         env: makeCleanEnv({
           CODETRACER_CALLER_PID: process.pid.toString(),
           // M-REC-6: env-var renamed from CODETRACER_TRACE_ID.  Carries
@@ -1684,7 +1822,7 @@ async function launchTraceFolderElectron(traceFolderPath: string): Promise<Launc
 
 async function launchTraceWeb(
   sourcePath: string,
-  recordingLimit = LIMIT_SMALL_RECORDING_MS,
+  recordingLimit = LIMIT_RECORDER_TIMEOUT_MS,
   visualReplayTrace = false,
 ): Promise<LaunchResult> {
   setupLdLibraryPath();
@@ -1696,6 +1834,7 @@ async function launchTraceWeb(
   const fullSourcePath = path.isAbsolute(sourcePath)
     ? sourcePath
     : path.join(testProgramsPath, sourcePath);
+  await provisionRecorderForRecording(fullSourcePath);
   const { result: traceId, durationMs: recordMs } = await timed(
     "record",
     recordingLimit,
@@ -1738,9 +1877,10 @@ async function launchTraceWeb(
   });
 
   const chromiumPath = resolveChromiumPath();
-  const extraArgs = (process.env.CODETRACER_ELECTRON_ARGS ?? "")
-    .split(/\s+/)
-    .filter(Boolean);
+  const extraArgs = [
+    ...WEB_BROWSER_LINUX_ARGS,
+    ...(process.env.CODETRACER_ELECTRON_ARGS ?? "").split(/\s+/).filter(Boolean),
+  ];
   const browser = await chromium.launch({
     executablePath: chromiumPath,
     args: extraArgs,
@@ -1766,8 +1906,12 @@ async function launchTraceWeb(
   let connected = false;
   for (let attempt = 1; attempt <= MAX_CONNECT_ATTEMPTS && !connected; attempt++) {
     try {
+      // Each attempt asks only whether ct host answers (the response is
+      // committed); the page's load is waited for once it has, with its own
+      // timeout, so a slow load is not taken for a server that is not up.
       await page.goto(ctHostPageUrl(httpPort), {
         timeout: GOTO_TIMEOUT_MS,
+        waitUntil: "commit",
       });
       connected = true;
     } catch {
@@ -1787,6 +1931,8 @@ async function launchTraceWeb(
       `Failed to connect to ct host on port ${httpPort} after ${MAX_CONNECT_ATTEMPTS} attempts`,
     );
   }
+  // ct host answered; now the page itself, which may load slowly.
+  await page.waitForLoadState("load", { timeout: PAGE_LOAD_TIMEOUT_MS });
   const totalMs = Date.now() - t0;
   console.log(`#   ct host connect: ${connectMs}ms  total web setup: ${totalMs}ms`);
   if (connectMs > LIMIT_CT_HOST_STARTUP_MS) {
@@ -1886,9 +2032,10 @@ async function launchTracePathWeb(tracePath: string): Promise<LaunchResult> {
   await copyCompanionGfxStreamAfterTracePathImport(tracePath, ctStdout, ctProcess);
 
   const chromiumPath = resolveChromiumPath();
-  const extraArgs = (process.env.CODETRACER_ELECTRON_ARGS ?? "")
-    .split(/\s+/)
-    .filter(Boolean);
+  const extraArgs = [
+    ...WEB_BROWSER_LINUX_ARGS,
+    ...(process.env.CODETRACER_ELECTRON_ARGS ?? "").split(/\s+/).filter(Boolean),
+  ];
   const browser = await chromium.launch({
     executablePath: chromiumPath,
     args: extraArgs,
@@ -1913,8 +2060,12 @@ async function launchTracePathWeb(tracePath: string): Promise<LaunchResult> {
   let connected = false;
   for (let attempt = 1; attempt <= MAX_CONNECT_ATTEMPTS && !connected; attempt++) {
     try {
+      // Each attempt asks only whether ct host answers (the response is
+      // committed); the page's load is waited for once it has, with its own
+      // timeout, so a slow load is not taken for a server that is not up.
       await page.goto(ctHostPageUrl(httpPort), {
         timeout: GOTO_TIMEOUT_MS,
+        waitUntil: "commit",
       });
       connected = true;
     } catch {
@@ -1934,6 +2085,8 @@ async function launchTracePathWeb(tracePath: string): Promise<LaunchResult> {
       `Failed to connect to ct host on port ${httpPort} after ${MAX_CONNECT_ATTEMPTS} attempts`,
     );
   }
+  // ct host answered; now the page itself, which may load slowly.
+  await page.waitForLoadState("load", { timeout: PAGE_LOAD_TIMEOUT_MS });
 
   const totalMs = Date.now() - t0;
   console.log(`#   ct host connect: ${connectMs}ms  total trace-path setup: ${totalMs}ms`);
@@ -1970,10 +2123,12 @@ async function launchWelcomeScreen(
   const welcomeExe = (isWindows && electronExePath) ? electronExePath : launchCt();
   const welcomeArgs = (isWindows && electronExePath) ? [codetracerPrefix] : [];
 
-  const app = await _electron.launch({
+  const app = await launchElectronApp({
     executablePath: welcomeExe,
     cwd: codetracerInstallDir,
     args: welcomeArgs,
+    // ct does not accept --no-sandbox; passed to electron via CODETRACER_ELECTRON_ARGS.
+    // chromiumSandbox removed from playwright launch options in 1.61+; sandbox always on.
     env: makeCleanEnv({
       CODETRACER_NEW_TRACE_POLICY: newTracePolicy,
       ...(testOpenFolderDialogPath
@@ -2021,10 +2176,12 @@ async function launchEditMode(
     ? [codetracerPrefix, "edit", folderPath]
     : ["edit", folderPath];
 
-  const app = await _electron.launch({
+  const app = await launchElectronApp({
     executablePath: editExe,
     cwd: workingDirectory,
     args: editArgs,
+    // ct does not accept --no-sandbox; passed to electron via CODETRACER_ELECTRON_ARGS.
+    // chromiumSandbox removed from playwright launch options in 1.61+; sandbox always on.
     env: makeCleanEnv({ CODETRACER_NEW_TRACE_POLICY: newTracePolicy }),
   });
 
@@ -2068,10 +2225,12 @@ async function launchDeepReview(jsonPath: string): Promise<LaunchResult> {
     ? [codetracerPrefix, "--deepreview", jsonPath]
     : ["review", jsonPath];
 
-  const app = await _electron.launch({
+  const app = await launchElectronApp({
     executablePath: drExe,
     cwd: codetracerInstallDir,
     args: drArgs,
+    // ct does not accept --no-sandbox; passed to electron via CODETRACER_ELECTRON_ARGS.
+    // chromiumSandbox removed from playwright launch options in 1.61+; sandbox always on.
     env: makeCleanEnv(),
   });
 
@@ -2122,6 +2281,7 @@ export const test = base.extend<
   editWorkingDirectory: [codetracerInstallDir, { option: true }],
   deepreviewJsonPath: ["", { option: true }],
   visualReplayTrace: [false, { option: true }],
+  recordBackend: ["" as "" | "rr" | "mcr", { option: true }],
   visualReplayTracePath: ["", { option: true }],
   preserveAutoHideState: [false, { option: true }],
   editLayoutPath: ["", { option: true }],
@@ -2166,6 +2326,16 @@ export const test = base.extend<
       } else {
         process.env.CODETRACER_HOME = originalCodetracerHome;
       }
+      if (originalCodexHome === undefined) {
+        delete process.env.CODEX_HOME;
+      } else {
+        process.env.CODEX_HOME = originalCodexHome;
+      }
+      if (originalPath === undefined) {
+        delete process.env.PATH;
+      } else {
+        process.env.PATH = originalPath;
+      }
       // Killing Electron with SIGKILL leaves Playwright's internal CDP
       // pipe handles open, preventing the worker from exiting.  Force
       // exit after a brief delay so test results can still be reported.
@@ -2208,6 +2378,7 @@ export const test = base.extend<
         editWorkingDirectory,
         deepreviewJsonPath,
         visualReplayTrace,
+        recordBackend,
         visualReplayTracePath,
         newTracePolicy,
         testOpenFolderDialogPath,
@@ -2278,22 +2449,28 @@ export const test = base.extend<
       }
 
       const needsRR = sourcePath ? requiresRR(sourcePath) : false;
-      const recordingLimit = needsRR ? LIMIT_RR_RECORDING_MS : LIMIT_SMALL_RECORDING_MS;
+      // Recording is setup here: grade it against the recorder's own timeout.
+      const recordingLimit = LIMIT_RECORDER_TIMEOUT_MS;
 
       if (needsRR && !process.env.CODETRACER_RR_BACKEND_PATH && !process.env.CODETRACER_RR_BACKEND_PRESENT) {
         testInfo.skip(true, "requires ct-native-replay (RR-based language)");
+        return;
       }
       if (needsRR && process.env.CODETRACER_DB_TESTS_ONLY === "1") {
         testInfo.skip(true, "RR test skipped — running DB-based tests only");
+        return;
       }
       if (!needsRR && process.env.CODETRACER_RR_TESTS_ONLY === "1") {
         testInfo.skip(true, "DB-based test skipped — running RR tests only");
+        return;
       }
 
       // RR-based tests need more time: compile + rr/ttd record + Electron + UI.
       // TTD (Windows) recording has much higher overhead than RR.
+      // A floor, never a cut: a spec that set a longer timeout of its own
+      // (`c-cross-thread-copy.spec.ts`: 240 s) used to be cut to 120 s here.
       if (needsRR) {
-        test.setTimeout(process.platform === "win32" ? 720_000 : 120_000);
+        test.setTimeout(Math.max(testInfo.timeout, process.platform === "win32" ? 720_000 : 120_000));
       }
 
       switch (launchMode) {
@@ -2313,7 +2490,7 @@ export const test = base.extend<
           if (deploymentMode === "web") {
             result = await launchTraceWeb(sourcePath, recordingLimit, visualReplayTrace);
           } else {
-            result = await launchTraceElectron(sourcePath, recordingLimit, visualReplayTrace);
+            result = await launchTraceElectron(sourcePath, recordingLimit, visualReplayTrace, recordBackend);
           }
           break;
         }
@@ -2473,59 +2650,103 @@ export function wait(ms: number): Promise<void> {
  */
 export const READY_ON_ENTRY_BUDGET_MS = 30_000;
 
-/** Wait for the entry point to be ready (location path clickable).
+/**
+ * The readiness signal: the editor gutter cell that carries the
+ * execution-pointer arrow.
  *
- * `.location-path` is the status bar's `path:line#ticks` readout.  The
- * frontend renders it only once `StatusBaseModel.locationText` is non-empty
- * (`StatusComponent.statusBaseModel` in `src/frontend/ui/status.nim` fills it
- * from `displayLocation()` — the component's tracked debug location, or the
- * matching C location when a Nim trace is in target-source view), so a
- * *visible* `.location-path` means the session opened a trace, the debugger
- * reported an entry location and the footer is laid out and hit-testable.
- * That is the readiness contract
- * every Electron spec depends on, and it is deliberately a visibility wait
- * rather than an attachment wait: the element is in the DOM with the right
- * `title` long before it has a box, so `state: "attached"` /
- * `toBeAttached()` would report readiness for a status bar that never
- * renders.
+ * `EditorViewComponent.onCompleteMove` (`src/frontend/ui/editor.nim`) stores
+ * the debugger's location in the editor and repaints its gutter;
+ * `editorLineNumber` (`src/frontend/ui/trace.nim`) then marks the line the
+ * replay is stopped on with `gutter-highlight-active`
+ * (`shared_editor.nim`), appended to the `.line-numbers` cell that
+ * `shared_editor.nim` creates inside `.ct-gutter-exec-row` in
+ * Monaco's `.margin-view-overlays`.  The wait is on the `.line-numbers`
+ * cell that holds it, which has the line's box (22 px).
+ */
+export const READY_ON_ENTRY_SELECTOR =
+  ".monaco-editor .line-numbers:has(.gutter-highlight-active)";
+
+/** The line the replay is stopped on: the number of the editor row that holds
+ * the execution-pointer arrow.
  *
- * Is the hidden `.location-path` intended?  No — asked and answered when the
- * regression that hid it was tracked down.
- * Commit b27da3947 ("feat: Redesign of the status bar") added
- * `#status #status-base > *:not(#auto-hide-bottom-strip) { display: none !important }`
- * to `src/frontend/styles/components/status_bar.styl`, which hid this
- * element (and the copy-path button, the language/encoding readout, and the
- * auto-hide collapsed-icon zone) suite-wide.  That contradicts
- * `Auto-Hide-Panes.md` §3.1, which specifies that the footer keeps its
- * existing right-hand content (language, encoding, cursor location) while
- * hosting the bottom tab strip, and §10.3, which puts the icon zone in the
- * same bar.  The blanket rule was removed rather than worked around here;
- * the styl file carries the full rationale.  Keep this wait as a visibility
- * wait so a repeat of that regression fails loudly instead of silently.
+ * The arrow's own cell has no number; `data-line` stands on an element around
+ * it, and which one has changed before.  A read that finds no arrow or no
+ * number throws, so a spec can't compare two missing answers and pass.
+ */
+export async function executionLine(page: Page, timeoutMs = 10_000): Promise<number> {
+  const cell = page.locator(READY_ON_ENTRY_SELECTOR).filter({ visible: true }).first();
+  await cell.waitFor({ state: "visible", timeout: timeoutMs });
+  const text = await cell.evaluate(
+    (el) => el.closest("[data-line]")?.getAttribute("data-line") ?? null,
+  );
+  const line = Number(text);
+  if (text === null || !Number.isInteger(line) || line < 1) {
+    throw new Error(`the row with the execution pointer has no line number (data-line: ${text})`);
+  }
+  return line;
+}
+
+/** Wait until the execution pointer stands on another line than `before`, and
+ * return that line.  Fails, saying `message`, when it stays: the arrow of the
+ * line before is still drawn while a step is on its way, so one read after a
+ * fixed wait can't tell "not yet" from "never". */
+export async function executionLeavesLine(
+  page: Page,
+  before: number,
+  message: string,
+  timeoutMs = 10_000,
+): Promise<number> {
+  await expect
+    .poll(() => executionLine(page), { message, timeout: timeoutMs })
+    .not.toBe(before);
+  return executionLine(page);
+}
+
+/** Wait until the session has reached its entry location.
  *
- * It did repeat.  `51a3e820e "fix: UI regressions"` wrote the same rule back
- * one nesting level down and this wait failed loudly exactly as intended,
- * with the diagnosis below naming the cause.  What that round
- * added is a guard that does not depend on this wait, because this wait
- * cannot see every way of hiding the footer: Playwright's visibility
- * predicate is box-and-`visibility`, so an `opacity: 0` status bar would
- * pass here while being just as invisible to the user.
- * `tests/status-bar/footer-visibility-css-guard.spec.ts` measures the built
- * stylesheet directly and folds in effective opacity.  That guard is not
- * licence to relax this one — they catch different things.
+ * READY MEANS: the trace opened, the debugger reported an entry location,
+ * and the UI is laid out and hit-testable.  The signal is the one a user
+ * reads that from: an editor showing the entry file, with the
+ * execution-pointer arrow on the entry line.  `READY_ON_ENTRY_SELECTOR` names
+ * the exact element and the code that draws it.  The arrow is drawn by the
+ * same code path that receives the entry location (`ct/complete-move` →
+ * `EditorViewComponent.onCompleteMove` → `editorLineNumber`), not by a test
+ * hook, so it cannot appear before the location has arrived.
+ *
+ * WHY NOT THE STATUS BAR ANY MORE.  Until 2026-11-11 this waited for the
+ * footer's `.location-path` readout to be visible.  The status-bar design
+ * hides that readout on purpose (`status_bar.styl`, "HIDDEN FOR NOW",
+ * `docs/UI-Design-Decisions.md` D-05, 2026-10-15), and on 2026-11-11 the
+ * decision was to keep it hidden and move readiness to the editor
+ * (codetracer-pm `spec/Planned-Features/Auto-Hide-Panes.md` §3.1, and the issue
+ * `2026-10-20-ready-on-entry-waits-for-a-location-path-the-status-bar-now-hides-by-design.md`).
+ * The hidden `.location-path` is still rendered and still carries the
+ * location text, so `StatusBar.location()` keeps working; it just no longer
+ * says anything about what the user can see.  The footer's own visibility is
+ * guarded by `tests/status-bar/footer-visibility-css-guard.spec.ts` and
+ * `status-bar-footer-contract.spec.ts`, which never depended on this wait.
+ *
+ * IT IS A VISIBILITY WAIT, NOT AN ATTACHMENT WAIT, for the reason it always
+ * was: an element can be in the DOM with the right content long before it has
+ * a box, and `state: "attached"` would call that ready.  The `b27da3947` and
+ * `51a3e820e` regressions (a blanket `display: none !important` on the
+ * footer) were caught by exactly this property of the old wait.  A rule that
+ * hides the editor, its margin or the arrow's gutter cell fails this one the
+ * same way, and `readinessDiagnosis` says which.  Playwright's visibility is
+ * box-and-`visibility`, so `opacity: 0` or an off-screen box still passes.
  */
 export async function readyOnEntryTest(p: Page): Promise<void> {
   // One wait, with a budget taken from the measured launch time.
   //
-  // WHAT THIS WAIT COSTS, MEASURED.  `.location-path` does not exist in the
-  // DOM until the frontend has loaded its bundle, built its view models,
-  // driven DAP to the entry location and rendered the status bar — the
-  // element is rendered only when `locationText` is non-empty, so its
-  // appearance IS the end of the launch.  Sampled over 40 consecutive
-  // launches of `statement_step*` on this host at load average 25-49 on 32
-  // cores: min 6.93s, median 8.04s, p90 10.60s, max 13.71s.  A single 15s
-  // budget therefore sat about 1.1x above the observed maximum, which is why
-  // roughly one launch in twelve used to time out here.
+  // WHAT THIS WAIT COSTS, MEASURED.  Nothing on the page can show the entry
+  // location until the frontend has loaded its bundle, built its view models
+  // and driven DAP to the entry location, so the appearance of the signal IS
+  // the end of the launch.  Sampled (on the earlier footer signal, which the
+  // same `ct/complete-move` renders) over 40 consecutive launches of
+  // `statement_step*` on this host at load average 25-49 on 32 cores: min
+  // 6.93s, median 8.04s, p90 10.60s, max 13.71s.  A single 15s budget
+  // therefore sat about 1.1x above the observed maximum, which is why roughly
+  // one launch in twelve used to time out here.
   //
   // The budget is per-launch wall clock, not CPU, and it degrades with
   // contention rather than with core count: pinning a run to 8 of the 32
@@ -2534,7 +2755,8 @@ export async function readyOnEntryTest(p: Page): Promise<void> {
   // launch-to-entry totals of 17.3s to 29.6s.  The box this suite runs on
   // carries the developer's own CI and has been observed at load average
   // 185.  So 30s is not padding: it is roughly 3.7x the median and 1.0-1.7x
-  // the worst case actually reproduced under contention.
+  // the worst case actually reproduced under contention.  The `# timing`
+  // line below reports every launch's margin against it.
   //
   // WHAT IT IS NOT.  Until 2026-08-06 this was two 15s attempts with a
   // "fresh" locator, on the theory that Playwright's poll stalls and a new
@@ -2542,21 +2764,17 @@ export async function readyOnEntryTest(p: Page): Promise<void> {
   // in Value-Origin-Tracking milestone M46: a `Locator` holds nothing but its
   // frame and selector (`client/locator.ts`), so a fresh one is the identical
   // call, and `DEBUG=pw:protocol` on a reproduced failure shows the poll
-  // running normally throughout — 8-12 `Runtime.callFunctionOn` iterations
-  // issued AND answered inside the 15s, every one returning
-  // `{log: "", visible: false, attached: false}`.  The absent
-  // `locator resolved to ...` line that the stall theory rested on is simply
-  // what Playwright logs for a selector matching zero elements: the injected
-  // predicate sets `log` only when it finds something.  A passing launch has
-  // exactly the same call log for 8-13s before it resolves.
+  // running normally throughout.
   //
-  // This is still a strict visibility wait on the same selector.  An app that
-  // never reaches an entry location still fails, and the extra wall clock is
-  // spent only on a run that was already going to fail.
+  // `filter({ visible: true }).first()`: several editors can carry the
+  // arrow at once (a split, a session in a background tab, an editor tab
+  // that is not in front), and only one that the user can see counts.
   const started = Date.now();
   try {
     await p
-      .locator(".location-path")
+      .locator(READY_ON_ENTRY_SELECTOR)
+      .filter({ visible: true })
+      .first()
       .waitFor({ state: "visible", timeout: READY_ON_ENTRY_BUDGET_MS });
   } catch (timeout) {
     throw new CodetracerTestError(
@@ -2568,79 +2786,147 @@ export async function readyOnEntryTest(p: Page): Promise<void> {
   const waitedMs = Date.now() - started;
   const percent = Math.round((waitedMs / READY_ON_ENTRY_BUDGET_MS) * 100);
   const line =
-    `# timing: ready on entry (.location-path visible): ` +
+    `# timing: ready on entry (execution line visible): ` +
     `${waitedMs}ms / ${READY_ON_ENTRY_BUDGET_MS}ms (${percent}%)`;
   if (waitedMs * 2 > READY_ON_ENTRY_BUDGET_MS) {
     console.warn(`${line} [over half the budget]`);
   } else {
     console.log(`${line} [ok]`);
   }
-  await p.locator(".location-path").click();
+  await settleFocusAfterEntry(p);
+}
+
+/**
+ * Leave the page in the state the old readiness wait left it in.
+ *
+ * The footer-based wait ended with a click on `.location-path`, a span with no
+ * handler.  That click did two things every spec after it has been written
+ * against: it moved the pointer onto the footer, away from the editor (where
+ * it would raise hovers), and it took keyboard focus off whatever had it, so
+ * key presses go to the document's shortcuts rather than into an editor.
+ * `.location-path` cannot be clicked now that it is hidden, so this clicks
+ * the language / encoding readout beside it, which has no handler either.
+ * The click is NOT part of the readiness contract: if a future design hides
+ * that readout too, the same two effects are produced without it, and
+ * readiness is unaffected.  Do not click the execution line instead — a
+ * press on the gutter reaches Monaco, which selects the line.
+ */
+async function settleFocusAfterEntry(p: Page): Promise<void> {
+  const neutral = p.locator("#status-base #file-info-status");
+  if (await neutral.isVisible().catch(() => false)) {
+    // Not part of the readiness contract (above), so a click that a loaded
+    // host does not deliver in time falls back to the blur below instead of
+    // failing a spec whose stop has already arrived (seen under stress-ng:
+    // `locator.click: Timeout 5000ms exceeded` after a ready entry).
+    const clicked = await neutral
+      .click({ timeout: 5_000 })
+      .then(() => true)
+      .catch(() => false);
+    if (clicked) return;
+  }
+  await p.evaluate(() => {
+    const focused = document.activeElement as HTMLElement | null;
+    if (focused !== null && focused !== document.body) focused.blur();
+  });
+  await p.mouse.move(1, 1);
 }
 
 /**
  * Explain a `readyOnEntryTest` timeout.
  *
- * The wait itself is unchanged and still strict — this only runs after it has
- * already failed, and it exists because the bare timeout does not say which of
- * three things happened: the launch overran the budget and the element arrived
- * just too late; the launch is genuinely wedged and the element is nowhere; or
- * the element is in the DOM but has no box.  Those want different responses.
+ * The wait itself is strict — this only runs after it has already failed, and
+ * it exists because a bare timeout does not say which link of the chain
+ * broke.  Ready needs four things, and each has its own evidence here:
  *
- * Read the output with Playwright's logging convention in mind
- * (Value-Origin-Tracking milestone M46, where misreading it cost this
- * milestone two wrong diagnoses): the wait's own call log carries a
- * `locator resolved to …` line only for a selector that MATCHED.  A call log
- * holding nothing but `waiting for locator('.location-path') to be visible`
- * therefore means every poll found zero elements — it is the normal shape of
- * a timeout on an element that was never there, not evidence that the poll
- * failed to run.  `DEBUG=pw:protocol` shows the poll iterations being issued
- * and answered throughout such a wait.
+ *   1. The page loaded and its renderer is alive (`page`, animation frames).
+ *   2. The debugger reported an entry location.  The status bar still renders
+ *      that location into its hidden `.location-path` readout (the design
+ *      hides the readout, not the model), so its text says whether a
+ *      `ct/complete-move` reached the frontend at all.  `.finished` instead
+ *      means the replay is already at its end.
+ *   3. An editor drew the execution line.  Each `.monaco-editor` is listed
+ *      with its component host, whether it has a box, and the line its arrow
+ *      is on, if any; the active tabs say which files are in front.
+ *   4. That editor is laid out where the user can see it.  An arrow cell that
+ *      is in the DOM but has no box is a hiding or layout regression, the
+ *      shape of `b27da3947` on the old footer signal.
  *
- * `page.evaluate` and the locator poll run in different JavaScript contexts —
- * the main world and Playwright's utility world — but against the *same*
- * document, because isolated worlds share the DOM.  They therefore cannot
- * disagree about what the page holds; they can only observe it at different
- * moments, which is exactly what happens while a launch is still building the
- * status bar.  That is why the retry below is reported with its full call log
- * rather than assumed to agree with the DOM snapshot taken just before it.
+ * Read the retry's call log with Playwright's convention in mind
+ * (Value-Origin-Tracking milestone M46): a call log holding nothing but
+ * `waiting for locator(...)` means every poll matched zero elements, which is
+ * the normal shape of a timeout on something that was never there, not
+ * evidence that the poll failed to run.
  */
 async function readinessDiagnosis(p: Page): Promise<string> {
   try {
-    const dom = await p.evaluate(() => {
-      const nodes = Array.from(document.querySelectorAll(".location-path"));
+    const dom = await p.evaluate((selector: string) => {
+      const boxOf = (node: Element) => {
+        const rect = node.getBoundingClientRect();
+        const style = getComputedStyle(node);
+        return {
+          width: Math.round(rect.width),
+          height: Math.round(rect.height),
+          display: style.display,
+          visibility: style.visibility,
+        };
+      };
+      // The nearest element, from `node` up, that takes the box away.
+      const hiddenBy = (node: Element): string | null => {
+        for (
+          let el: Element | null = node;
+          el !== null && el !== document.documentElement;
+          el = el.parentElement
+        ) {
+          const style = getComputedStyle(el);
+          if (style.display === "none" || style.visibility === "hidden") {
+            const id = el.id ? `#${el.id}` : "";
+            const cls = el.classList.length
+              ? `.${Array.from(el.classList).slice(0, 3).join(".")}`
+              : "";
+            return `${el.tagName.toLowerCase()}${id}${cls} { display: ${style.display}; visibility: ${style.visibility} }`;
+          }
+        }
+        return null;
+      };
+      const statusLocation = document.querySelector("#status-base .location-path");
       return {
         url: location.href,
         title: document.title,
         visibilityState: document.visibilityState,
-        hidden: document.hidden,
         hasStatusHost: document.getElementById("status") !== null,
-        statusStructure: document
-          .getElementById("status")
-          ?.getAttribute("data-status-structure") ?? null,
-        matches: nodes.map((node) => {
-          const rect = node.getBoundingClientRect();
-          const style = getComputedStyle(node);
+        statusLocation: statusLocation === null
+          ? null
+          : (statusLocation.textContent ?? "").slice(0, 160),
+        finished: document.querySelector("#status-base #location-status .finished") !== null,
+        editors: Array.from(document.querySelectorAll(".monaco-editor")).map((editor) => {
+          const arrow = editor.querySelector(".line-numbers:has(.gutter-highlight-active)");
+          // Monaco's `data-uri` is an `inmemory://model/N` id, not the file,
+          // so the editor is named by its component host; the file it shows
+          // is the active tab's title, listed below.
           return {
-            text: (node.textContent ?? "").slice(0, 120),
-            width: rect.width,
-            height: rect.height,
-            display: style.display,
-            visibility: style.visibility,
-            opacity: style.opacity,
-            connected: node.isConnected,
+            host: editor.closest("[id^='editorComponent-']")?.id ?? null,
+            ...boxOf(editor),
+            arrowLine: arrow?.closest("[data-line]")?.getAttribute("data-line") ?? null,
           };
         }),
+        arrows: Array.from(document.querySelectorAll(selector)).map((cell) => ({
+          line: cell.closest("[data-line]")?.getAttribute("data-line") ?? null,
+          ...boxOf(cell),
+          hiddenBy: hiddenBy(cell),
+        })),
+        activeTabs: Array.from(document.querySelectorAll(".lm_tab.lm_active .lm_title"))
+          .map((tab) => (tab.textContent ?? "").trim())
+          .filter((title) => title.length > 0)
+          .slice(0, 12),
       };
-    });
+    }, READY_ON_ENTRY_SELECTOR);
 
-    // Renderer liveness, as frames serviced per 500ms.  This does NOT gate
-    // the locator poll — `waitForSelector` is a driver-side retry loop over
-    // `Runtime.callFunctionOn`, not a `requestAnimationFrame` loop — but it
-    // is a good proxy for how starved the renderer is, and starvation is what
-    // makes a launch overrun its budget.  A healthy idle host reports ~30
-    // (60fps); the failures captured while the host was carrying its own CI
-    // reported 1-5, i.e. 2-10fps.
+    // Renderer liveness, as frames serviced per 500ms.  It does not gate the
+    // locator poll (a driver-side retry loop over `Runtime.callFunctionOn`),
+    // but it is a good proxy for how starved the renderer is, and starvation
+    // is what makes a launch overrun its budget.  A healthy idle host reports
+    // ~30 (60fps); failures captured while the host carried its own CI
+    // reported 1-5.
     const frames = await p.evaluate(() => {
       return new Promise<number>((resolve) => {
         let count = 0;
@@ -2660,19 +2946,16 @@ async function readinessDiagnosis(p: Page): Promise<string> {
       });
     });
 
-    // Ask the same question the wait asked, once more, and keep the whole
-    // answer.  A quick `resolved` means the launch finished just past the
-    // budget.  `still unresolved` while `matches` above is non-empty is the
-    // interesting case, and the retry's OWN call log is the only thing that
-    // says why — a `locator resolved to hidden …` line, a strict mode
-    // violation and a `waiting for … navigation to finish` block all look
-    // identical from the outside — so it is not truncated here.
+    // Ask the same question once more and keep the whole answer.  A quick
+    // `resolved` means the launch finished just past the budget.
     let retryResolvedMs: number | null = null;
     const retry = await (async () => {
       const started = Date.now();
       try {
         await p
-          .locator(".location-path")
+          .locator(READY_ON_ENTRY_SELECTOR)
+          .filter({ visible: true })
+          .first()
           .waitFor({ state: "visible", timeout: 3_000 });
         retryResolvedMs = Date.now() - started;
         return `resolved in ${retryResolvedMs}ms`;
@@ -2683,61 +2966,76 @@ async function readinessDiagnosis(p: Page): Promise<string> {
       }
     })();
 
-    // Is every match invisible by its own box or computed style?  Playwright
-    // treats an element as visible when it has a non-empty bounding box and is
-    // not `visibility:hidden`, so a match with a zero box or `display:none`
-    // explains the timeout on its own — nothing about the poll or the two
-    // JavaScript worlds needs to be invoked.  This is the exact shape of the
-    // b27da3947 status-bar regression (`display: none !important` on every
-    // `#status-base` child), which is the regression this wait is documented
-    // to catch, so it gets a verdict that names it instead of being folded
-    // into the "the worlds disagree" case and read as a harness oddity.
-    const invisibleByStyle = dom.matches.filter(
-      (match) =>
-        match.display === "none" ||
-        match.visibility === "hidden" ||
-        match.width === 0 ||
-        match.height === 0,
-    );
+    const reported =
+      dom.statusLocation !== null && dom.statusLocation.length > 0;
+    const verdict = (() => {
+      if (retryResolvedMs !== null) {
+        return (
+          "  => the launch overran its budget: the execution line became " +
+          `visible ${retryResolvedMs}ms into the retry that ran right after ` +
+          "the wait. Raise the budget only against a fresh measurement of the " +
+          "launch time (readyOnEntryTest carries the last one)."
+        );
+      }
+      if (dom.arrows.length > 0) {
+        return (
+          "  => the execution line IS drawn but has no box: " +
+          `${JSON.stringify(dom.arrows[0])}. The wait is correctly refusing to ` +
+          "call this ready: the editor marked the entry line where the user " +
+          "cannot see it. Look for a rule or a layout change that hides the " +
+          "editor, its margin or its gutter (`hiddenBy` names the nearest " +
+          "element that does), the shape of the b27da3947 footer regression. " +
+          "Do NOT raise the budget for this."
+        );
+      }
+      if (dom.finished) {
+        return (
+          "  => the status bar says the replay is Finished: the session went " +
+          "to the end of the trace instead of stopping at an entry location, " +
+          "so there is no execution line to draw."
+        );
+      }
+      if (!reported) {
+        return (
+          "  => no entry location arrived: the status bar holds no location " +
+          "and no editor draws an execution line, so the debugger has not " +
+          "reported a stop (`ct/complete-move`) to this page. Frames above at " +
+          "1-5/500ms mean a starved renderer and a launch that was still " +
+          "running; ~30 means a renderer with nothing to do, i.e. a launch " +
+          "that is wedged rather than slow (or ctPage bound to another " +
+          "window). See M46."
+        );
+      }
+      if (dom.editors.length === 0) {
+        return (
+          `  => the debugger reported ${dom.statusLocation}, but no editor is ` +
+          "open: the entry file was never shown, so nothing can carry the " +
+          "execution line. Check the editor service's open-on-stop path and " +
+          "whether the entry file's source is available to the frontend."
+        );
+      }
+      return (
+        `  => the debugger reported ${dom.statusLocation}, and ` +
+        `${dom.editors.length} editor(s) are open, but none draws the ` +
+        "execution line: the editors in front show another file (see " +
+        "`active tabs`), or " +
+        "the location never reached `EditorViewComponent.onCompleteMove`, " +
+        "which is what marks the gutter."
+      );
+    })();
 
     return [
       "readyOnEntry diagnosis:",
       `  fresh locator retry: ${retry}`,
-      `  page: ${dom.title} <${dom.url}>`,
-      `  document.visibilityState=${dom.visibilityState} hidden=${dom.hidden}`,
-      `  #status present=${dom.hasStatusHost} structure=${dom.statusStructure}`,
-      `  .location-path matches=${dom.matches.length} ` +
-        JSON.stringify(dom.matches),
+      `  page: ${dom.title} <${dom.url}> visibilityState=${dom.visibilityState}`,
+      `  #status present=${dom.hasStatusHost} status-bar location=` +
+        `${JSON.stringify(dom.statusLocation)} finished=${dom.finished}`,
+      `  editors=${dom.editors.length} ${JSON.stringify(dom.editors)}`,
+      `  execution-line cells=${dom.arrows.length} ${JSON.stringify(dom.arrows)}`,
+      `  active tabs=${JSON.stringify(dom.activeTabs)}`,
       `  animation frames in 500ms=${frames}`,
       `  budget: ${READY_ON_ENTRY_BUDGET_MS}ms`,
-      dom.matches.length === 0
-        ? "  => the element is absent from this page: the app had not reached " +
-          "an entry location when the budget ran out. Frames above at 1-5/500ms " +
-          "means a starved renderer and a launch that was still running; ~30 " +
-          "means a renderer with nothing to do, i.e. a launch that is wedged " +
-          "rather than slow (or ctPage bound to another window). See M46."
-        : retryResolvedMs !== null
-          ? "  => the launch overran its budget: the element was not in the DOM " +
-            "for any poll of the wait, and arrived " +
-            `${retryResolvedMs}ms into the retry that ran right after it. ` +
-            "Raise the budget only against a fresh measurement of the launch " +
-            "time (readyOnEntryTest carries the last one)."
-          : invisibleByStyle.length === dom.matches.length
-            ? "  => .location-path IS in the DOM but has no box: " +
-              `${JSON.stringify(invisibleByStyle[0])}. The wait is correctly ` +
-              "refusing to call this ready — the status bar rendered a " +
-              "location the user cannot see. This is the shape of the " +
-              "b27da3947 regression (a blanket `display: none !important` on " +
-              "`#status-base` children); check " +
-              "`src/frontend/styles/components/status_bar.styl` and the " +
-              "`#status` structure above. Do NOT raise the budget for this."
-            : "  => .location-path is in the DOM with a real box, yet the retry " +
-              "still did not resolve within 3s. The snapshot above and the " +
-              "retry ran at different moments of a launch that is still " +
-              "changing, so read the retry's call log above (printed " +
-              "untruncated for this case): a strict-mode violation, a " +
-              "`locator resolved to hidden` line and a blocked navigation " +
-              "check all look like a plain timeout once truncated.",
+      verdict,
     ].join("\n");
   } catch (diagnosisFailure) {
     return `readyOnEntry diagnosis unavailable: ${String(diagnosisFailure)}`;

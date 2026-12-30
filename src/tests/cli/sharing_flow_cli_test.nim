@@ -15,7 +15,7 @@
 ## password at all, and while a message named a `--password` flag that does not
 ## exist.  Both were found by running the shipped binary.
 ##
-## So the subject here is `src/build-debug/bin/ct`, run as a user runs it,
+## So the subject here is `src/build-debug-repro/bin/ct`, run as a user runs it,
 ## against a stand-in for the sharing service on a real loopback socket, with a
 ## scratch `HOME` so the real trace index and the real config are untouched.
 ##
@@ -66,7 +66,7 @@ import ../../ct_test/incremental/m1_ctfs_fixture
 import ../../common/lang
 
 const
-  CtBinary = "src/build-debug/bin/ct"
+  CtBinary = "src/build-debug-repro/bin/ct"
   ServiceTenantId = "0194a000-2222-7abc-8def-000000000002"
     ## A GUID, so `resolveTenantId` returns it directly and the upload path
     ## needs no `/tenants` round trip.  The download path does need one, and
@@ -877,6 +877,11 @@ suite "AS-4 — one sharing flow, driven through the shipped ct binary":
     check locator.splitLines().len == 1
     check locator.len == 36
     check locator.count('-') == 4
+    # The fixture recording carries no copy of its sources, so `ct download`
+    # says so, and says it on stderr: a person at a terminal still reads it,
+    # and the locator on stdout stays the id alone.
+    check "carries no copy of its sources" in downloaded.stderr
+    check "carries no copy of its sources" notin downloaded.stdout
 
     # …and the recording really landed: `importTrace` accepted the container
     # rather than the run stopping at the "no `.ct`" refusal, so the folder it
@@ -1045,6 +1050,10 @@ suite "AS-4 — one sharing flow, driven through the shipped ct binary":
       "WARNING: MCR trace detected but ct-mcr binary not found.",
       "The trace will be uploaded without portable binaries/symbols.",
       "Install ct-mcr or set CODETRACER_CT_MCR_CMD to enable enrichment.",
+      # A recording `ct record` did not make on this machine gets no program
+      # files added (`upload_enrichment.enrichForUpload`); the sliced fixture
+      # is one.
+      "Local program files were not added: this recording was not made by ",
     ]
 
     proc digitsCollapsed(line: string): string =

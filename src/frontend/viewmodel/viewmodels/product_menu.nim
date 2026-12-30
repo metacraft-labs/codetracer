@@ -22,6 +22,9 @@
 ## `applyPlatform` marks what a given front-end does not show.
 
 import ./menu_vm
+from ./about_vm import AboutMenuLabel, AboutAction
+import ./code_font_setting
+import ./editor_menu
 
 export menu_vm
 
@@ -39,11 +42,26 @@ func macRole(role: string): MenuItem =
   item(role, "forwardContinue", os = OsMac, role = role)
 
 func macStandardFolder(): MenuItem =
+  # About CodeTracer (About-Dialog.md §3.1): the application menu's first item,
+  # where Electron's `about` role used to put its own panel, which showed the
+  # name and the version only. Same label, same place; it opens the About
+  # dialog every front end shows (`about_vm`).
   folder("CodeTracer", @[
-    sep(macRole("about")),
+    sep(item(AboutMenuLabel, AboutAction, os = OsMac)),
     sep(macRole("services")),
     macRole("hide"), macRole("hideOthers"), sep(macRole("unhide")),
     macRole("quit")], os = OsMac, role = "")
+
+func codeFontFolder(): MenuItem =
+  ## View > Fonts: one toggle per code face, Space Mono (the default) set
+  ## apart from the rest by a separator. SF Mono is the Mac's own font, so it
+  ## is offered on macOS only.
+  var children: seq[MenuItem] = @[]
+  for i, c in CodeFontChoices:
+    let it = toggleItem(c.label, c.action, checked = i == DefaultCodeFont,
+                        os = (if c.source == cfsSystem: OsMac else: 0))
+    children.add(if i == DefaultCodeFont: sep(it) else: it)
+  folder(CodeFontMenuLabel, children)
 
 proc productMenuTree*(program: string; shellUi = false): MenuItem =
   ## THE MENU. `program` titles the root (the trace's program name).
@@ -58,7 +76,7 @@ proc productMenuTree*(program: string; shellUi = false): MenuItem =
       macStandardFolder(),
       folder("Themes", @[
         item("Mac Classic Theme", "aTheme0"),
-        item("Default White Theme", "aTheme1"),
+        item("Default Light Theme", "aTheme1"),
         item("Default Black Theme", "aTheme2"),
         item("Default Dark Theme", "aTheme3")]),
       folder("Window", @[
@@ -66,6 +84,8 @@ proc productMenuTree*(program: string; shellUi = false): MenuItem =
         sep(macRole("front")),
         macRole("window")], os = OsMac, role = "window"),
       folder("Help", @[], os = OsMac, role = "help"),
+      folder("Help", @[item(AboutMenuLabel, AboutAction)], os = OsNonMac,
+             mnemonic = 'h'),
       item("Exit CodeTracer", "aExit", os = OsNonMac)])
 
   folder(program, @[
@@ -86,13 +106,24 @@ proc productMenuTree*(program: string; shellUi = false): MenuItem =
       item("Next File", "switchTabRight"),
       item("Previous File", "switchTabLeft"),
       sep(item("Switch File", "switchTabHistory")),
+      # File › Preferences › Editor: the editor settings without a View
+      # place (`editor_menu`).
+      sep(folder("Preferences", @[editorPreferencesFolder()])),
       item("Exit CodeTracer", "aExit", os = OsNonHost or OsNonMac)]),
     folder("Edit", mnemonic = 'i', children = @[
+      # macOS requires application-menu items with the standard roles for
+      # Cmd+Z/X/C/V/A to reach text fields (Electron passes them through the
+      # native menu, not via keyboard-event routing).  Without these the
+      # shortcuts silently do nothing in every input in the app on macOS.
+      macRole("undo"), sep(macRole("redo")),
+      macRole("cut"), macRole("copy"), macRole("paste"),
+      sep(macRole("selectAll")),
       item("Find in Files", "findInFiles"),
       sep(item("Find Symbol", "findSymbol")),
       item("Expand All", "aExpandAll"),
       item("Collapse All", "aCollapseAll")]),
     folder("View", mnemonic = 'w', children = @[
+      # Panels — components that open in the layout
       item("Filesystem", "aFilesystem"),
       item("Calltrace", "aFullCalltrace"),
       item("Variables", "aState"),
@@ -100,15 +131,33 @@ proc productMenuTree*(program: string; shellUi = false): MenuItem =
       item("Terminal Output", "aTerminal"),
       item("Scratchpad", "aScratchpad"),
       item("Breakpoints & Tracepoints", "aPointList"),
-      item("Agent Activity", "aAgentActivity"),
+      item("VCS", "aVcs"),
       item("Verification", "aVerification"),
-      item("Start Agent Worktree Session", "aStartAgenticWorktreeSession"),
+      item("Constraints", "aConstraints"),
       item("Notifications", "aNotifications"),
+      sep(item("Agent Activity", "aAgentActivity")),
+      # Layout — reset and appearance
       item("Reset Layout", "aResetLayout"),
-      sep(item("Shell", "aShell")),
       folder("Theme", @[
         item("Default Dark Theme", "aTheme3"),
-        item("Default White Theme", "aTheme1")])]),
+        item("Default Light Theme", "aTheme1")]),
+      # The code face (D-81, `code_font_setting`): Space Mono, the default,
+      # then the seven others. Each is a toggle so the one in use carries the
+      # tick; each front end ticks it from the remembered choice.
+      sep(codeFontFolder()),
+      # Tools
+      sep(item("Shell", "aShell")),
+      item("Extensions", "aExtensions"),
+      # A toggle: the active file's soft wrap (`word_wrap_setting`), ticked
+      # by each front end from that state.
+      toggleItem("Word Wrap", "aToggleWordWrap"),
+      # The editor's display settings (`editor_menu`, Editor-Configuration-
+      # Options.md §8.2), ticked by each front end from `EditorSettings`.
+      renderWhitespaceItem(),
+      lineNumbersFolder(),
+      sep(indentationFolder()),
+      # Agent
+      item("Start Agent Worktree Session", "aStartAgenticWorktreeSession")]),
     folder("Build", mnemonic = 'b', children = @[
       item("Rebuild/Re-record file", "aReRecord"),
       item("Rebuild/Re-record project", "aReRecordProject"),
@@ -149,7 +198,11 @@ proc productMenuTree*(program: string; shellUi = false): MenuItem =
     folder("Window", @[], os = OsMac, role = "window"),
     folder("Help", @[item("Report a Problem...", "aReportProblem")],
            os = OsMac, role = "help"),
-    folder("Help", @[item("Report a Problem...", "aReportProblem")],
+    # About CodeTracer closes the Help folder on Linux and Windows, after a
+    # separator, as a classic Help menu does (About-Dialog.md §3.1); on macOS
+    # it is the application menu's.
+    folder("Help", @[sep(item("Report a Problem...", "aReportProblem")),
+                     item(AboutMenuLabel, AboutAction)],
            os = OsNonMac, mnemonic = 'h')])
 
 func hiddenOn*(os: int; ownsWindow: bool): bool =

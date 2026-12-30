@@ -23,6 +23,7 @@
 ## Python recorder, a real `replay-server`, a real pty (TermAssert + libvterm).
 
 import std/[monotimes, os, strutils, times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 import nim_libvterm
@@ -183,9 +184,9 @@ proc clickCallAndExpect(sess: var TuiTestSession;
   ck s[Rows - 1].contains(tab)
 
 const
-  Add = ("· add #", "(left=2, right=3)", "helpers.py", "return left + right",
+  Add = ("· add #", "(left: 2, right: 3)", "helpers.py", "return left + right",
          "extra.py")
-  Scale = ("· scale #", "(value=5, factor=4)", "extra.py",
+  Scale = ("· scale #", "(value: 5, factor: 4)", "extra.py",
            "result = value * factor", "helpers.py")
 
 suite "a stop path with a `..` component, in a real terminal":
@@ -269,5 +270,5 @@ suite "a stop path with a `..` component, in a real terminal":
     sess.quit()
     removeDir(copy)
 
-  test "the assertion count matches the declared constant":
+  whenEveryTestRan "the assertion count matches the declared constant":
     check countedAssertions == ExpectedAssertions

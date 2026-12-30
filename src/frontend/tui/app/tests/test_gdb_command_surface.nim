@@ -81,6 +81,7 @@
 ## ## Templates, not procs, for anything that calls `check`
 
 import std/[algorithm, os, strutils, unittest]
+import ../../../../common/assertion_tally
 
 # The one module that knows where a published specification document is
 # (`CT_SPECS_DIR`, or the workspace sibling, at the `spec/` layout).
@@ -162,7 +163,40 @@ const
     ("onCancelLoad", "origin_binding.nim"),
   ]
 
-  ExpectedAppModules = 124
+  ExpectedAppModules = 149
+    ## 2026-12-28: 137 → 149. Nine modules: `agent_harbor_hooks.nim` and
+    ## `views/agent_session_view.nim`, `views/pie_glyph.nim`,
+    ## `input/move_keys.nim`, `layout/drop_overlay_leaf.nim`,
+    ## `syntax/css_shader_tokens.nim`, `syntax/condition_ast.nim`,
+    ## `views/ci_panel_pane.nim`, `views/extensions_view.nim`; and three
+    ## suites: `test_toml_line_tokenizer.nim`, `test_neighbour_differential.nim`,
+    ## `test_flow_condition_tui_ast.nim`.
+    ## 2026-12-02: 134 → 137. `views/wrap_rows.nim` (soft word wrap's rows),
+    ## `syntax/asm_tokens.nim` (599f77f10) and
+    ## `tests/test_config_formats_highlighting.nim` landed without re-counting.
+    ## 2026-11-23: 135 → 134. `app/build_session.nim` moved to
+    ## `src/frontend/headless_app/` (the native host modules the terminal and
+    ## the GPUI window share), and `tests/test_contributed_pane_layout.nim`
+    ## had landed without re-counting, so the constant reads 134 again.
+    ## 2026-11-20: 133 → 134, `views/tooltip.nim` (the tooltip moved out of
+    ## `views/shell.nim` into a module of its own).
+    ## 2026-11-20: 132 → 133, `capability_note.nim` (`538fb3072`, a
+    ## terminal's late answer on the status line; landed without re-counting).
+    ## 2026-11-18: 131 → 132, `views/macro_expansion_pane.nim` (`ac499b2cead`,
+    ## Toggle Macro Expansion's pane; landed without re-counting).
+    ## 2026-11-12: 129 → 131, `tests/personas/personas.nim` (`39414d8cde1`, the
+    ## captured terminal personas; landed without re-counting) and
+    ## `views/focus_locator.nim` (`47a2d0393d2`, the screen-reader mode's
+    ## focused element).
+    ## 2026-11-09: 127 → 129, `theme/pointer_protocol.nim` (`d8e437ee5`, the
+    ## pointer's shape on every front-end) and `views/visual_replay_panes.nim`
+    ## (`919620c00`, Visual Replay on the terminal), landed without re-counting.
+    ## 2026-11-05 (PLAT-61): 126 → 127, `views/shell_session_pane.nim`, the
+    ## Shell pane's painter.
+    ## 2026-11-04 (PLAT-62): 125 → 126, `views/constraints_pane.nim`, the
+    ## terminal's Constraints pane.
+    ## 2026-11-03 (PLAT-63): 124 → 125, `views/verification_pane.nim`, the
+    ## Verification pane's painter.
     ## 2026-10-31: 123 → 124, `tests/test_layout_keyboard_focus.nim`, keyboard
     ## focus through layout input on the real runtime.
     ## 2026-10-29 (PLAT-60): 122 → 123, `views/low_level_code_pane.nim`, the
@@ -305,7 +339,34 @@ const
     ## parse, requested and reconciled off the render path). Their threads are
     ## `host/`'s, so nothing else under `app/` moved.
 
-  ExpectedStyleLiterals = 363
+  ExpectedStyleLiterals = 446
+    ## 2026-12-29: 445 → 446, counted by the test's rule (the suite reads
+    ## codetracer-pm; it was run on arch before landing) — the
+    ## rendered-whitespace mark's `CellStyle` in `views/source_pane.nim`
+    ## (`editor.renderWhitespace`).
+    ## 2026-12-28: 404 → 445, measured, by file: the agent session view (5),
+    ## the CI panel (6) and the extensions tab (6), all new files; the frame
+    ## viewer (7), the top bar's inbox group (5), the visual replay panes (4),
+    ## the source pane (4), the shell (3) and the test results' button (1).
+    ## 2026-11-29: 403 → 404, measured — the Edit-mode toolbar buttons'
+    ## `CellStyle` in `views/top_bar.nim`.
+    ## 2026-11-24: 400 → 403, measured — the docked plugin panes' two
+    ## (`a1589993144`) and the plugin source markers' one (`14cff691a07`),
+    ## which landed without re-counting.
+    ## 2026-11-18: 394 → 400, measured — the six in the new
+    ## `views/macro_expansion_pane.nim` (`ac499b2cead`).
+    ## 2026-11-09: 384 → 394, measured — nine in the new
+    ## `views/visual_replay_panes.nim` (`919620c00`) and one,
+    ## `BreakpointHintStyle`, in an existing file (`ffec0f79a`).
+    ## 2026-11-05 (PLAT-61): 379 → 384, measured — the Shell pane's five
+    ## (`views/shell_session_pane.nim`: its header and title, and the
+    ## working, success and error tones of its gutter).
+    ## 2026-11-04 (PLAT-62): measured 379 — the Constraints pane's eight
+    ## (`views/constraints_pane.nim`) over a base that now counts 371.
+    ## 2026-11-03 (PLAT-63): 363 → 375, measured — the Verification pane's
+    ## twelve (`views/verification_pane.nim`: the status, command, controls,
+    ## notes, headings, text and muted cells, the three kind tones, the offer
+    ## and the counterexample's heading).
     ## 2026-10-30: 359 → 363, measured — the Edit pane's diagnostics, four
     ## (`views/edit_pane.nim`: the error, warning and info underlines and the
     ## margin's severity cell), added with the build tasks.
@@ -449,7 +510,17 @@ const
     ## reachability guard's bucket B). They were deleted to bring that ratchet
     ## back under its ceiling, and `views/search.nim` had no other literal, so
     ## it leaves the styled-file count. No painted colour changed.
-  ExpectedStyledFiles = 44
+  ExpectedStyledFiles = 53
+    ## 2026-12-28: +3, `views/agent_session_view.nim`,
+    ## `views/ci_panel_pane.nim` and `views/extensions_view.nim`.
+    ## 2026-11-20: +1, `views/tooltip.nim`: `CellTooltipStyle` moved there
+    ## from `views/shell.nim`, which keeps other literals, so the literal
+    ## count does not move.
+    ## 2026-11-18: +1, `views/macro_expansion_pane.nim`.
+    ## 2026-11-09: +1, `views/visual_replay_panes.nim`.
+    ## 2026-11-05 (PLAT-61): +1, `views/shell_session_pane.nim`.
+    ## 2026-11-04 (PLAT-62): +1, `views/constraints_pane.nim`.
+    ## 2026-11-03 (PLAT-63): +1, `views/verification_pane.nim`.
     ## 2026-10-29 (PLAT-60): +1, `views/low_level_code_pane.nim`.
     ## 2026-10-28 (PLAT-58): +1, `views/requests_pane.nim`.
     ## 2026-10-27 (PLAT-55): +1, `views/problems_pane.nim`.
@@ -1229,7 +1300,7 @@ suite "CTUI-10: §4.3's command surface is the published one":
     ck search.promptText(40) == "/shield" & repeatGlyph(" ", 33)
     ck search.cursorColumn() == 7
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

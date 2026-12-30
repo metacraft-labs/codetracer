@@ -380,6 +380,11 @@ const
       "explicit that a plugin's mappings are not translatable"),
     FiledDeclaration(decl: "subword-backward", forms: {}, reason:
       "as `subword-forward`"),
+    FiledDeclaration(decl: "word-start-left", forms: {}, reason:
+      "VS Code's `Ctrl+Left` (`cursorWordLeft`), for the CUA base; Vim's " &
+      "word motions are `w`/`b`, the `group-` pair"),
+    FiledDeclaration(decl: "word-end-right", forms: {}, reason:
+      "as `word-start-left`: VS Code's `Ctrl+Right` (`cursorWordEndRight`)"),
     FiledDeclaration(decl: "line-number", forms: {}, reason:
       "reached as `:42`, which is the COMMAND LINE — §4.3's text-entry scope, " &
       "where every printable key is a character and no chord resolves"),
@@ -504,6 +509,13 @@ const
       "VS Code's `Ctrl+K Ctrl+D`, a multi-cursor refinement Vim does not have"),
     FiledDeclaration(decl: "add-cursor-at-point", forms: {}, reason:
       "a POINTER gesture (Alt+click, Input-Routing §5.1), not a key in any base"),
+    FiledDeclaration(decl: "select-word-at", forms: {}, reason:
+      "a POINTER gesture (a double click, Input-Routing §5.1), not a key in any base"),
+    FiledDeclaration(decl: "select-line-at", forms: {}, reason: "as `select-word-at`"),
+    FiledDeclaration(decl: "extend-by-unit-to", forms: {}, reason: "as `select-word-at`"),
+    FiledDeclaration(decl: "column-select-to", forms: {}, reason: "as `select-word-at`"),
+    FiledDeclaration(decl: "toggle-inline-breakpoint", forms: {}, reason:
+      "bound in the navigation table, as `toggle-breakpoint`"),
     FiledDeclaration(decl: "clipboard-cut", forms: {}, reason:
       "Vim reaches the system clipboard through the `+` REGISTER and its " &
       "own operators (`\"+d`), not through VS Code's empty-selection operation"),
@@ -525,11 +537,17 @@ const
     FiledDeclaration(decl: "yank-pop", forms: {}, reason: "as `kill-line`, Emacs's kill ring"),
   ]
 
-let VimKeymapTable = buildVimKeymap()
+var vimKeymapBuilt = false
+var builtVimKeymap: EditingKeymap
+  ## Built on the first `vimKeymap()`, for the reason `editor/operations`
+  ## gives for its tables.
 
 proc vimKeymap*(): KeymapDefinition =
   ## **THE VIM MODEL.** Called by name, so a `DIFF-4` arm that made one side
   ## call the other is visible in the source as well as in the answer
   ## (Verification-Harness-Traps §30a).
-  KeymapDefinition(model: bkVim, keymap: VimKeymapTable, filed: VimFiled,
+  if not vimKeymapBuilt:
+    builtVimKeymap = buildVimKeymap()
+    vimKeymapBuilt = true
+  KeymapDefinition(model: bkVim, keymap: builtVimKeymap, filed: VimFiled,
                    macros: VimMacros)

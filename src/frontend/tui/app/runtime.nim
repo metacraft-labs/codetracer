@@ -36,11 +36,17 @@
 ## wrong and recorded it: with nothing pumping the event, a step is sent, the
 ## engine moves, and every pane keeps reporting the old position forever.
 
-import std/[options, os, strutils, tables]
+import std/[math, monotimes, options, os, strutils, tables]
 
 import codetracer_embed   # PLAT-43: `BaseKeymap`, `selectKeymap`
-import headless_app/auto_hide_hover
+import ct_docking_layout/auto_hide_hover
+import headless_app/codetracer_panes
 import headless_app/file_tree_menu   # K19: the Files pane's menu
+import headless_app/layout_arrange_mode   # Layout-Gestures §5.3
+import headless_app/layout_focus_history  # `layout.focus-last`, MRU ties
+import headless_app/layout_gesture_ops    # Layout-Gestures §5.2
+import headless_app/nested_tiling   # Nested-Tiling-Protocol §6 (PLAT-98): the decisions; the socket is the host's
+import ct_docking_layout/layout_gestures   # `Direction`, `NestedOp`, `edgeQuery`
 
 import ./commands/interpreter
 import ./edit_binding
@@ -51,11 +57,15 @@ import ./input/key_check
 import ./clipboard_read
 import ./layout/persistence
 import ./layout/project
+import ./layout/tab_strip   # the zoomed strip's tab under a press
 import ./theme/degradation
 import ./tui_app
+import ./agent_harbor_hooks   # CTF-M3: the host's Agent Harbor source
 import ./views/command_line
 import ./views/shell
+import ./views/focus_locator
 import ./views/welcome_view
+import ./views/wrap_rows   # soft word wrap (`word_wrap_setting`)
 import headless_app/welcome_tabs
 import ./views/event_log
 import ./views/vcs_pane
@@ -67,8 +77,14 @@ import ./views/agent_activity_pane
 import ./views/problems_pane
 import ./views/requests_pane   # PLAT-58
 import ./views/low_level_code_pane   # PLAT-60
+import ./views/macro_expansion_pane   # Editor-Hosted-Front-Ends §E15
+import ./views/verification_pane     # PLAT-63
+import ./views/constraints_pane   # PLAT-62
+import ./views/shell_session_pane   # PLAT-61
+import ./frame_viewer_binding   # PLAT-59: the Visual Replay panes
 
 export interpreter, keymap, motions, command_line, tui_app, degradation
+export focus_locator
 export persistence
 
 type
@@ -158,6 +174,34 @@ type
       ## Starts a build and takes ownership of the process. The SESSION it
       ## reports into is `TuiApp.build`, which the host fills, because the poll
       ## loop that advances it is the host's too.
+    showDisassembly*: proc() {.closure.}
+      ## Generated-Code-Listing §13.4, "View Disassembly": the Low Level Code
+      ## pane back to the stop's machine code when it shows a generated C
+      ## listing — the listing the stop loader leaves alone
+      ## (`LowLevelCodeVM.generatedAtStop`) cleared, so the loader asks for
+      ## the machine code again, as the desktop's `showDisassembly` does. Nil
+      ## in a session with no replay.
+    showGeneratedCode*: proc(targetId, path: string; line: int): string {.closure.}
+      ## The Generated Code Listing operation (Generated-Code-Listing §7,
+      ## §13.4) for `path:line`: the host builds the listing from the
+      ## session's recording and shows it in the Low Level Code pane
+      ## (`generated_code_presenter.showGeneratedCode`). "" when shown, else
+      ## why not. Nil in a window with no session.
+    compileGeneratedCode*: proc(targetId, path: string; line: int): string {.closure.}
+      ## HSF-E11, Edit mode's half of the same operation: Edit mode means the
+      ## EDITED source, so its C is compiled now, from the saved file
+      ## (`host/native_nim_c_compiler`, Generated-Code-Listing §13.4 "Where
+      ## the C comes from") — asynchronously: this starts the compile and
+      ## puts "compiling" in the Low Level Code pane, and the host's loop
+      ## polls it and shows the listing when it settles
+      ## (`edit_services.advanceGeneratedC`). "" when it started, else why
+      ## not. Nil in a window with no compiler service.
+    editLowLevelModel*: proc(prior: LowLevelPaneModel): LowLevelPaneModel {.closure.}
+      ## The Low Level Code pane's value in Edit mode — the compiled C's
+      ## listing, from the host's own `LowLevelCodeVM` (there may be no
+      ## replay) — for a host that rebuilds the pane from a replay session
+      ## (`tui_session.refreshLowLevel`) and must not show the stop's listing
+      ## while the user edits. Nil with no compiler service.
     readSource*: proc(path: string): EditReadResult {.closure.}
       ## PLAT-68: the whole text of a file of the RECORDING (the source
       ## provider's, generation 0 — what the Debug-mode editor shows), for
@@ -165,6 +209,14 @@ type
       ## (selection, copy, find, the tracepoint line). Nil in a session with
       ## no recording; the editor then has no document and its facts are
       ## `sourceViewFacts`.
+    startNimTrace*: proc(request: NimTraceRequest;
+                         lines: seq[string]): string {.closure.}
+      ## Nim's compile-time tracing (`codetracer_embed.nim_tracing_vm`):
+      ## start tracing `request` over the document's `lines` — nimsuggest or
+      ## `nim e`, run by the host (`host/native_nim_tracer`), which polls it
+      ## and opens the recording in a new session tab. Answers what the status
+      ## line says now: the trace's progress, or why it did not start. Nil in
+      ## a host that runs no compiler.
     reloadKeybindings*: proc(): string {.closure.}
       ## PLAT-68: re-read the user's `keybindings.json` and lay it over the
       ## base (`:keys reload`); answers the load summary. Nil in a host that
@@ -202,7 +254,7 @@ type
       ## The editor's menu: delete every breakpoint of `path` ("Delete
       ## breakpoints in file"), or of every file when `path` is "" ("Delete
       ## ALL breakpoints").
-    pcColumnBreakpoint
+    pcToggleInlineBreakpoint
       ## The editor's text, Alt+click: a breakpoint on `path:line` anchored
       ## at `column`.
     pcCallJump
@@ -258,10 +310,21 @@ type
       ## §9.3: the palette's **Tests: Run** / **Tests: Run in Current Tab** —
       ## record the selected test (`path`: its id, "" for none) and open it
       ## at the destination `text` names (`TestResultsVM.runTestIn`).
+    pcRunProgramIn
+      ## Edit-Mode-Toolbar.md §9.4: the palette's **Project: Run** /
+      ## **Project: Run in Current Tab** — the project's program recorded and
+      ## opened at the destination `text` names, by the Test Results pane's
+      ## host (`NativeTestHost.runProgramIn`). The modified buffers are
+      ## written first (EMT-D17, `writeBuffersForRun`).
     pcFrameSeek
       ## PLAT-51: the frame viewer's own scrubber — show frame `index`
       ## (`behaviour` "drag" while held, "release" where it is let go:
       ## Visual-Replay.md's Scrub Slider, whose release settles there).
+    pcCallMenu
+      ## D-117: a call-trace row menu's entry that needs the session — Jump
+      ## to Definition (`path:line` shown, the debugger stays), Jump to Call
+      ## Site, Expand All Children and Collapse on the call at `index`;
+      ## `text` is the entry's `ContextAction` name.
     pcPointMenu
       ## M76: the program menu's breakpoint or tracepoint item whose
       ## `ClientAction` is `text` (`point_menu_ops`), at `path:line` — the
@@ -272,6 +335,8 @@ type
     path*: string
     line*: int
     column*: int
+    lastColumn*: int
+      ## `pcToggleInlineBreakpoint`: the line's last column, the clamp.
     index*: int64
     tick*: uint64
     enabled*: bool
@@ -376,6 +441,11 @@ type
       ## The dispatch's own message. Copied into the notification, and kept
       ## here too so a caller can tell "nothing happened" from "the engine
       ## refused".
+    refused*: string
+      ## Why the operation did not run: it is disabled now, or this front-end
+      ## does not perform it (`runOperation`'s `oiDisabled` / `oiAbsent`).
+      ## Empty when it ran. An editor's `operation/run` answers `ok: false`
+      ## with it (Editor-Hosted-Front-Ends §E9).
 
   BarGrab* = object
     ## PLAT-70 Part H: a thumb held (§7.4) — the bar, and the point of the
@@ -417,6 +487,88 @@ type
     clockMs*: int64
       ## The latest time the runtime was told (a token, a tick).
 
+  ProjectDefinitionsService* = ref object
+    ## What only the host can do about the open checkout's project
+    ## definitions (Project-Definitions.md): it read them off the disk when
+    ## the session opened, it holds the trust ledger, and it is the one half
+    ## that may read an executable definition's bytes — to digest them for a
+    ## review, never to run them. `:project` reaches each closure; every one
+    ## answers the text the user is shown.
+    report*: proc(): string {.closure.}
+      ## `:project` — what loaded, what is in force, what did not run.
+    review*: proc(): tuple[ok: bool, text: string] {.closure.}
+      ## `:project review` — the trust disclosure for the code the project
+      ## ships that has not been granted.
+    grant*: proc(): string {.closure.}
+      ## `:project grant` — grant exactly what the last review showed.
+    revoke*: proc(): string {.closure.}
+      ## `:project revoke` — withdraw this checkout's grants.
+    reload*: proc(): string {.closure.}
+      ## `:project reload` — read the definitions again now.
+
+  PluginRoute* = tuple[consumed: bool, note: string]
+
+  PluginsService* = ref object
+    ## Extensibility-Model.md §11: what only the host can do about plugins —
+    ## it owns their processes (`host/plugin_processes`). Every closure
+    ## answers from data the plugins pushed earlier; none waits for one.
+    control*: proc(words: seq[string]): tuple[title, body: string] {.closure.}
+      ## `:plugins …`: a title and body for the content overlay, or an empty
+      ## title and a one-line note.
+    statusText*: proc(): string {.closure.}
+      ## The plugins' status items and the top plugin layer's label.
+    takeNote*: proc(): string {.closure.}
+      ## A sentence for the status line the host has not shown yet (a key a
+      ## plugin dropped, a refusal, a fault), or "".
+    observeEscape*: proc(arrivedMs: int64): bool {.closure.}
+      ## §11.7.6: called for EVERY `Escape` before resolution, with when it
+      ## arrived (-1: now); true on the third within a second (the recovery
+      ## chord).
+    routeLayerKey*: proc(key: string): PluginRoute {.closure.}
+      ## §11.7.3: the plugin layers' answer, top first.
+    routeStaticKey*: proc(key: string): PluginRoute {.closure.}
+      ## §11.7.2: the plugin pass, between the user's bindings and the base.
+    claimsKey*: proc(key: string): bool {.closure.}
+      ## Whether a plugin layer or binding would take `key` (its canonical
+      ## name), asked without routing it: an Alt chord the terminal does not
+      ## bind is read as the bare key unless a plugin binds the chord.
+    layerLabel*: proc(): string {.closure.}
+      ## §11.7.3: `FLAME MODE (acme-tools.flame)` while a plugin layer is the
+      ## top layer, so a user can always see who holds the keyboard.
+    busy*: proc(): bool {.closure.}
+      ## Something is in flight (a key's deadline, a process starting): the
+      ## loop polls on `PluginPollMs` instead of its idle interval.
+    panes*: proc(): seq[tuple[id, title: string; running: bool]] {.closure.}
+      ## Every pane an installed plugin contributes, and whether its plugin is
+      ## running. An id a saved layout names that is NOT in this list is a
+      ## pane from an extension that is not loaded (`prUnloadedExtension`).
+    paneView*: proc(id: string):
+      tuple[lines: seq[string]; cursor: int; stale: bool] {.closure.}
+      ## A plugin pane's rows, from the tree its plugin last pushed, and the
+      ## row the reader's attention is on (-1 for none).
+    paneKey*: proc(id, key: string): bool {.closure.}
+      ## A key on the focused plugin pane: true when the pane's view took it
+      ## (and its plugin was sent the `view-event`).
+    paneClick*: proc(id: string; row: int): bool {.closure.}
+      ## A click on content row `row` of a plugin pane (`view-event`).
+    decorations*: proc(document: string):
+      seq[tuple[line: int; glyph, text, plugin: string]] {.closure.}
+      ## The plugins' editor decorations for a document nobody edited
+      ## (§11.4.4): a set computed against any other version is not drawn.
+    decorationsIn*: proc(document: string; timeline: var VersionedDocument):
+      seq[tuple[line: int; glyph, text, plugin: string]] {.closure.}
+      ## The same for a document being edited (§11.4.5): each set reconciled
+      ## through the edits since its version — moved, or dropped when an edit
+      ## fell inside it. It also tells the plugins the document's version.
+    markers*: proc(document: string):
+      seq[tuple[line: int; glyph, text, plugin: string]] {.closure.}
+      ## The plugins' declared `marker` surfaces for a document: gutter
+      ## marks, from the rows each plugin pushed for its marker surface.
+    closedPanes*: proc(): seq[string] {.closure.}
+      ## The plugin panes the user closed, remembered across sessions.
+    setPaneClosed*: proc(id: string; closed: bool) {.closure.}
+      ## Remember (or forget) that the user closed plugin pane `id`.
+
   TerminalService* = ref object
     ## PLAT-71 (Terminal-Adaptation §5, §10): what only the host can do
     ## about the terminal — it holds the start-up negotiation.
@@ -432,9 +584,40 @@ type
     dismissHints*: proc(): string {.closure.}
       ## `:terminal-info dismiss`: no start-up hint ever again (§10.2).
 
+  TerminalCall* = OperationCall[ContextTarget]
+  TerminalAction = OperationAction[ContextTarget, RuntimeOutcome]
+
   TuiRuntime* = ref object
+    escapeCounted*: bool
+      ## The `Esc` being handled was already counted towards the recovery
+      ## chord when it was pressed: the loop held it behind a move in flight
+      ## and counted it then (`observeEscapePress`), so replaying it through
+      ## `handleToken` must not count it a second time.
+    keyArrivedMs*: int64
+      ## When the token being handled was READ from the terminal
+      ## (`terminal_driver.TerminalDriver.lastByteMs`), set by the loop around
+      ## `handleToken`; 0 for a token that did not come from the terminal
+      ## (a replayed journal, a test). The recovery chord is timed on it
+      ## (Extensibility-Model §11.7.6), so three Escapes the user pressed
+      ## together are the chord however slowly the loop handles them.
     ## The running front-end's state, minus the terminal and minus the process.
     app*: TuiApp
+    moveStarting*: proc(action: KeyAction) {.closure.}
+      ## Called just before a move is sent to the replay (the host paints the
+      ## move in flight: `TuiApp.busyOperation`); nil for none.
+    imageCapability*: ImageCapability
+      ## PLAT-59: the image decision for this terminal
+      ## (`image_capability.resolveImageCapability`), resolved by the host —
+      ## the tier the Video Player draws its frame at.
+    visualBusy*: bool
+      ## PLAT-59: the Visual Replay panes have work due soon — playback
+      ## running, a held scrubber's coalesced frame, a request in flight —
+      ## so the loop wakes on the panes' clock (`VisualTickMs`).
+    extensionsVM*: ExtensionsPageVM
+      ## EXT-AREQ1: shared headless Extensions Marketplace ViewModel for the
+      ## editor-area virtual tab (`ct-virtual://extensions`).
+    operations: OperationHub[ContextTarget, RuntimeOutcome]
+      ## The tables `runOperation` dispatches through (`buildOperationTables`).
     lowLevelCursor*: (string, int)
       ## PLAT-60: the editor caret's line last told to the Low Level Code
       ## listing (`syncLowLevelCursor`), so it is told once per move.
@@ -464,7 +647,48 @@ type
       ## dispatch (`runResolution`).
     modal*: ModalState
     focus*: PaneFocus
-    maximize*: MaximizeState
+    zoom*: LayoutZoom
+      ## `layout.zoom`'s state while no layout binding drives the
+      ## arrangement; with one, the binding's layout holds it (`shownZoom`).
+    arrange*: ArrangeMode
+      ## The arrange mode (Layout-Gestures §5.3); its layers follow it in
+      ## `syncOverlayLayers`.
+    focusHistory*: FocusHistory
+    dividerClicks*: ClickCounter
+    resizeStepPercent*: int
+      ## `resize-step` (Layout-Gestures §5.5, D11): a keyboard resize step.
+    nestedPass*: proc(op: NestedOp; dir: Direction): bool
+      ## Nested-Tiling-Protocol §6.2 `pass`: set while a window manager's
+      ## socket is connected (`main.nim`). The terminal's own chord that is
+      ## at the layout's edge is handed to it; true when it was sent.
+    modifierDrag*: bool
+      ## `modifier-drag` (§5.5, D5): `Ctrl+Alt` + drag in a pane's body.
+    tabStripWheel*: bool
+      ## `tab-strip-wheel` (§5.5, D10): the wheel over a tab strip.
+    modifierResizing*: bool
+      ## A `Ctrl+Alt` right-drag is holding the divider nearest the pointer:
+      ## its motion and release are the divider's (`modifier-drag`).
+    zoomedTabPress*: Option[PaneId]
+      ## The tab of a zoomed strip a left press is holding: a drag from it
+      ## leaves the zoom and becomes the tab drag (Layout-Gestures §6.4
+      ## rule 4); a release is just the tab switch.
+      ## Layout-Gestures §5.5: a double-click on a divider equalizes its
+      ## container (the same counter the editor's multi-click uses).
+      ## The panes that had the focus, most recent first: `layout.focus-last`
+      ## and the directional gestures' tie-break.
+    hostingPane*: bool
+    focusSpot*: FocusSpot
+      ## The screen-reader mode (Terminal-Adaptation §9.4): the focused
+      ## element the last frame showed (`followFocus`).
+    eventWroteNote*: bool
+      ## The token just handled wrote a status-line message of its own, which
+      ## the focus announcement must not replace (SR-D7).
+    paneNamed*: bool
+      ## The focused pane has been announced by name with a row that said
+      ## something: until it has (a pane still opening, its row blank), the
+      ## next announcement names it again.
+      ## `hostedPaneRows` is painting one pane for the pane server: the pane
+      ## `zoom` names is drawn alone, whatever the screen-reader mode says.
     prompt*: CommandLineModel
       ## §3.3.6's `:` / `/` / `?` line. One model rather than three, and the
       ## kind on it says which sigil is showing — `command_line.open` is what
@@ -480,16 +704,37 @@ type
       ## arrived and the canonical name they resolved to.
     width*: int
     height*: int
-    layoutDocument*: string
-      ## PLAT-6's persistence: where THIS session's rearranged layout is saved.
+    layoutDocuments*: array[ProductMode, string]
+      ## PLAT-6's persistence, KEYED BY THE MODE (Mode-Transitions.md §4b's
+      ## store tier): where THIS session saves and restores each mode's
+      ## arrangement. `layoutDocument` below is the session's own mode's.
       ##
-      ## **`""` WHENEVER PERSISTENCE IS OFF, which is every session without
-      ## `--layout-binding` and every host that never named a document.** The
-      ## path is held here rather than recomputed at exit because the two ends
-      ## of a save must be the same file: a session that restored from one path
-      ## and wrote to another would silently keep two arrangements for one
-      ## recording. `host/layout_store.nim` is what fills it, and it is the only
-      ## thing in this front-end that touches a file for this purpose.
+      ## **`""` WHENEVER PERSISTENCE IS OFF FOR THAT MODE**: every session
+      ## without a binding, every host that never named a document, and a mode
+      ## this session has not entered yet (a replay's Edit document is bound on
+      ## the first switch into Edit mode, `modeDocumentWanted`). The paths are
+      ## held here rather than recomputed at exit because the two ends of a save
+      ## must be the same file. `host/layout_store.nim` is what fills them, and
+      ## it is the only thing in this front-end that touches a file for this
+      ## purpose.
+    layoutHome*: ProductMode
+      ## The mode the session bound its own document in
+      ## (`bindLayoutDocument`): Debug for a replay, Edit for `ct edit`. The
+      ## single-document accessors (`layoutDocument`,
+      ## `layoutDocumentQuarantined`, `layoutPersistPlanOf(rt)`) answer for it.
+    modeDocumentWanted*: proc(rt: TuiRuntime; mode: ProductMode): string {.closure.}
+      ## The HOST's tier-2 read (Mode-Transitions.md §4.1 obligation 1:
+      ## register, then the mode's store, then its default), called on the
+      ## first switch into a mode whose register cell is empty and whose
+      ## document is not bound yet. `host/layout_store.stageLayoutForMode` is
+      ## what it runs in a shipped binary; nil in a host that does not
+      ## persist, where the mode's default is entered. A hook for the same
+      ## reason `layoutCommitted` is one: `app/` may not open a file. It
+      ## answers the message to show for a document it could not read (§4c:
+      ## a real loss is announced), "" otherwise.
+    stagedLayoutNotice: string
+      ## That message, carried from the switch to the switch's own notice so
+      ## the "switched to" line does not overwrite it.
     eraseByte*: char
       ## PLAT-68. The byte this terminal sends for Backspace (termios
       ## `VERASE`, read by the host's driver); the other of `0x7f` / `0x08` is
@@ -498,6 +743,26 @@ type
       ## PLAT-68: VS Code's `Ctrl+M` mode (`editor.toggle-tab-moves-focus`):
       ## while on, `Tab` in a buffer is not indentation. The `tabMovesFocus`
       ## context key reads it.
+    wordWrap*: WordWrapState
+      ## Soft word wrap (codetracer-pm GUI/Editor-Word-Wrap.md): the
+      ## configuration's default and the files toggled this session (or
+      ## remembered, when persistent). The host loads it
+      ## (`host/word_wrap_preference.loadWordWrapState`); a runtime built
+      ## without one runs the default, off.
+    aboutNotices*: proc(): Notices {.closure.}
+      ## The host's reader of the About dialog's license notices
+      ## (`host/about_host.wireAbout`, over
+      ## `viewmodel/host/native_notices.loadNotices`): `app/` reads no file,
+      ## so the host hands it in. Asked each time the dialog opens. Nil: the
+      ## Licenses section says no reader was given.
+    wordWrapSaver*: proc(state: WordWrapState): string
+      ## The host's writer of the remembered toggles (`saveWordWrapState`),
+      ## called after every toggle; "" or why it could not save. Nil: nothing
+      ## is remembered.
+    editorSettingsSaver*: proc(key, value: string): string
+      ## Persists one `editor:` key to the configuration file (the host's,
+      ## through the configuration writer); "" when saved, else why not.
+      ## Nil: the session keeps its settings without saving them.
     keyCheck*: KeyCheck
       ## PLAT-68: `:keys check` (Help: Check Key Delivery) while it runs.
     clipboardRead*: ClipboardRead
@@ -544,10 +809,27 @@ type
       ## it across a token to know a committed arrangement may have resized
       ## a pane — the ONE moment a pane fetches for its new size (Layout-
       ## ViewModel §4.3a: never mid-drag).
+    pointerClockMs*: int64
+      ## When the report being handled was decoded: the time a press is counted
+      ## by (Editor-Pane.md MC.1).
+    multiClickIntervalMs*: int
+      ## `multi-click-interval`; zero is the default.
     savePreference*: proc(name, value: string): string {.closure.}
       ## PLAT-51: the HOST's write of a layout preference (`:set
       ## focus-highlight off`, `:set scrollbar-thickness thin`), "" on
       ## success, else why not. Nil in a host that keeps no state.
+    projectDefinitions*: ProjectDefinitionsService
+      ## The HOST's half of `:project` (see the type). Nil until a session
+      ## opened a checkout.
+    plugins*: PluginsService
+      ## The HOST's half of `:plugins` (Extensibility-Model.md §11). Nil in a
+      ## host that runs no plugins.
+    closedPanesLoaded*: bool
+    closedPanesPersisted*: seq[string]
+      ## The plugin panes the user closed, as the host remembers them: read
+      ## into the binding once, and every new `:close-pane` of a plugin pane
+      ## written back, so placement on first activation does not put a pane
+      ## back that the user removed in an earlier session.
     terminalService*: TerminalService
       ## PLAT-71: the HOST's half of the terminal settings and the report —
       ## re-resolving the capability profile when `:set` changes one (rank 1
@@ -561,16 +843,27 @@ type
       ## PLAT-70 Part B: the HOST's write of a table's column widths
       ## (`host/table_column_widths`, the one document every front-end reads),
       ## "" on success. Nil in a host that keeps no state.
+    saveEventLogLayout*: proc(): string {.closure.}
+      ## Issue #854: the HOST's write of the event log column layout (order +
+      ## hidden), "" on success. Nil in a host that keeps no state.
     autoHide*: AutoHideHover
       ## PLAT-49 part B (finding 9): the pointer's timing over the auto-hide
       ## labels — the desktop's hover preview and leave dismissal
       ## (`headless_app/auto_hide_hover`). Medium state, held here, never in
       ## the layout.
     topBarPressConsumed*: bool
+    topRows*: int
+      ## CTF-M3 4e: the rows of session tabs above the top bar in the last
+      ## frame (`TopBarLayout.barRow`); the body starts below them.
       ## PLAT-48: the top bar (or an open menu / omnibar) took the last
       ## press, so its release is not a layout gesture.
-    layoutDocumentQuarantined*: bool
-      ## Whether this session started from a document it could NOT read.
+    labelAction: LayoutAction
+      ## What a docked pane's label press did to the layout, when its
+      ## operation (`layout.toggle-docked-pane`) ran: `routeLayoutMouse`
+      ## reports it as the gesture's own action.
+    layoutQuarantined*: array[ProductMode, bool]
+      ## Per mode: whether this session read that mode's document and could
+      ## NOT read it.
       ##
       ## Carried across the whole session for one reason, and it is the
       ## expensive case the schema chain exists for: a document written by a
@@ -588,6 +881,10 @@ type
       ## has none.
     hostedCols*: Table[PaneKind, int]
       ## HSF-V2: the same windows' widths, in cells (`paneBodyCols`).
+    macroExpansionWanted*: bool
+      ## §E15: an expansion opened in a HOSTED session, whose layout is the
+      ## pane server's: the server places the Macro Expansion pane beside the
+      ## source on its next publish and clears this.
 
 const
   QuitDetail* = "quit"
@@ -604,6 +901,9 @@ proc paneBodyRows*(rt: TuiRuntime; pane: PaneKind): int
   ## `sourcePaneRows`.
 
 proc showPane(rt: TuiRuntime; pane: PaneKind; outcome: var RuntimeOutcome)
+proc revealEditor*(rt: TuiRuntime)
+  ## M102 (#877): FORWARD-DECLARED for the Files pane's open paths; defined
+  ## beside `showPane`, whose rule it uses.
 proc openOmnibar*(rt: TuiRuntime; query = "")
   ## PLAT-54: FORWARD-DECLARED for Agent Activity's prompt row and `/ai`.
 proc openFindInFiles(rt: TuiRuntime; outcome: var RuntimeOutcome)
@@ -617,15 +917,24 @@ proc actOnRequests*(rt: TuiRuntime; act: RequestsAct;
                     outcome: var RuntimeOutcome): RequestsActResult
   ## PLAT-58: FORWARD-DECLARED for the command line's `:requests`; defined
   ## beside the Requests pane's other helpers.
+proc actOnVerification*(rt: TuiRuntime; act: VerificationAct;
+                        outcome: var RuntimeOutcome): VerificationActResult
+  ## PLAT-63: FORWARD-DECLARED for the command line's `:verify`; defined
+  ## beside the Verification pane's other helpers.
 
+proc editorCaretLine(rt: TuiRuntime): int
+  ## Forward-declared for the Nim trace operations; defined beside
+  ## `editorBuffer`.
 proc runFileJob(rt: TuiRuntime; job: FileJob)
+proc deliverFileJob*(rt: TuiRuntime; res: FileJobResult): bool
+  ## Forward-declared for `writeBuffersForRun`; defined beside `runFileJob`.
 proc writeBuffers(rt: TuiRuntime; verb: string; all = false)
 proc sessionFacts*(rt: TuiRuntime): SessionFacts
 proc debugBuffer*(rt: TuiRuntime): EditBuffer
 proc editorBuffer(rt: TuiRuntime): EditBuffer
   ## Forward-declared for PLAT-70's horizontal views; defined below.
 proc openFindSession(rt: TuiRuntime; backward: bool; symbol: bool;
-                     outcome: var RuntimeOutcome)
+                     outcome: var RuntimeOutcome; replace = false)
   ## Forward-declared for `applyLocalAction`'s `/` / `?` (PLAT-70 Part C);
   ## defined with the find session's section.
 proc cancelFind(rt: TuiRuntime; outcome: var RuntimeOutcome)
@@ -635,6 +944,7 @@ proc revealFind(rt: TuiRuntime; buf: EditBuffer; reveal: FindReveal;
   ## Forward-declared for `runPromptLine`'s committed find field.
 proc syncCaretFrom(rt: TuiRuntime; buf: EditBuffer)
 proc scopePath*(rt: TuiRuntime): ScopePath
+proc shownAgentSession(rt: TuiRuntime): string
 proc navMode(rt: TuiRuntime): NavigationMode
 proc unmountGoneOwners(rt: TuiRuntime)
 proc showShortcutReference(rt: TuiRuntime; outcome: var RuntimeOutcome)
@@ -674,13 +984,16 @@ proc newTuiRuntime*(app: TuiApp; caps: TerminalCapabilities;
                   keyProtocol: caps.keyProtocol)),
     modal: initModalState(),
     focus: newPaneFocus(projection),
-    maximize: initMaximizeState(),
+    zoom: initZoomState(),
+    arrange: initArrangeMode(),
+    focusHistory: initFocusHistory(),
+    resizeStepPercent: DefaultResizeStep,
     prompt: initCommandLineModel(),
     dispatcher: Dispatcher(),
     context: CommandContext(),
     lastToken: "", lastKey: "",
     width: width, height: height,
-    autoHide: initAutoHideHover(),
+    autoHide: initCodeTracerAutoHide(),
     scrollbars: initScrollbarRuntime(),
     eraseByte: '\x7f')
   # PLAT-71: the options the profile owns (`adoptProfileOptions`).
@@ -751,7 +1064,68 @@ proc layoutBindingEnabled*(rt: TuiRuntime): bool =
   ## what would have to change before the default could flip.
   not rt.isNil and not rt.app.isNil and not rt.app.layoutBinding.isNil
 
+proc shownZoom*(rt: TuiRuntime): LayoutZoom =
+  ## The zoom the screen SHOWS (Layout-Gestures §6):
+  ##
+  ##   * the binding's layout's when a binding drives the arrangement, else
+  ##     `rt.zoom`;
+  ##   * following focus (§6.4 rule 2): focusing another pane while zoomed
+  ##     shows THAT pane's region — the focus ring is built from the whole
+  ##     arrangement (`rebuildFocus`), so every focus key reaches every pane;
+  ##   * in the screen-reader mode (Terminal-Adaptation §9.4 SR-D6) the
+  ##     focused pane's region always, so no terminal line holds two panes'
+  ##     rows.
+  let held = if rt.layoutBindingEnabled(): rt.app.layoutBinding.layout.zoom
+             else: rt.zoom
+  if rt.hostingPane:
+    return rt.zoom
+  let (had, focused) = rt.focus.focusedPane()
+  if rt.caps.screenReader and had:
+    return LayoutZoom(mode: (if held.active: held.mode else: zmRegion),
+                      pane: toPaneId(focused))
+  if held.active and had:
+    return LayoutZoom(mode: held.mode, pane: toPaneId(focused))
+  held
+
+proc zoomedTreeOf*(rt: TuiRuntime; base: LayoutNode): LayoutNode =
+  ## The tree the frame projects for `base` (the arrangement `shellModel`
+  ## carries): `base` unzoomed; the zoomed pane's region while zoomed; the
+  ## hosted pane alone, with no strip, for the pane server.
+  if rt.hostingPane:
+    return maximizedLayout(rt.zoom.zoomedPane)
+  zoomedTree(rt.shownZoom, base)
+
+proc zoomedDocked*(rt: TuiRuntime; docked: seq[DockedPane]): seq[DockedPane] =
+  ## The docked panes drawn beside the tree: all of them, except under
+  ## `zmWindow`, which hides the strips (Layout-Gestures §6.3).
+  if rt.shownZoom.mode == zmWindow: @[] else: docked
+
+proc arrangeEvent*(rt: TuiRuntime; ev: ArrangeEvent)
+  ## Forward-declared: a click ends the arrange mode (`routeMouseReport`).
+
+proc toggleLayoutZoom*(rt: TuiRuntime; focused: PaneKind;
+                       mode: ZoomMode): string =
+  ## `layout.zoom` (`zmRegion`) / `layout.zoom-window` (`zmWindow`) on the
+  ## focused pane, answering the status-line note. With a binding the zoom
+  ## is the binding's layout's (`lcSetZoom`, never in the undo log); without
+  ## one it is `rt.zoom`.
+  var z = rt.shownZoom
+  let on = z.toggleZoom(focused, mode)
+  if rt.layoutBindingEnabled():
+    let act = rt.app.layoutBinding.dispatch(
+      cmdSetZoom(toPaneId(focused), if on: mode else: zmOff))
+    if act.status == lasRefused:
+      return $focused & " cannot be zoomed: " & act.message
+  else:
+    rt.zoom = z
+  result = if on: "maximized " & $focused else: "restored the layout"
+
 proc layoutGeometry*(rt: TuiRuntime): LayoutGeometry
+
+proc contributedFocus*(rt: TuiRuntime): string
+  ## Forward-declared: the key router and the frame read it; defined with
+  ## the plugin pane model before `shellScreenOf`.
+proc showContributedPane(rt: TuiRuntime; id: string): bool
 
 proc rebuildFocus(rt: TuiRuntime) =
   ## Re-derive focus from the visible layout, or the committed tree during
@@ -771,11 +1145,15 @@ proc rebuildFocus(rt: TuiRuntime) =
        rt.app.layoutBinding.interaction.kind == ikDraggingTab:
       rt.app.layoutBinding.layout.tree
     else: model.layout
-  let projection = projectLayout(focusTree, bodyArea(rt.width, rt.height))
+  let projection = projectLayout(focusTree, bodyArea(rt.width, rt.height, rt.topRows))
   var docked: seq[PaneRegion] = @[]
   if rt.layoutBindingEnabled():
     let geometry = rt.layoutGeometry()
-    if not geometry.openDock.isEmptyArea:
+    # An extension's pane shown open is not a built-in focus region (its
+    # `openDockPane` is the enum's zero value); it takes the keys through
+    # `contributedFocus`.
+    if not geometry.openDock.isEmptyArea and
+       geometry.openDockContributed.len == 0:
       docked.add PaneRegion(pane: geometry.openDockPane,
                             area: geometry.openDock, activeTab: -1)
   rt.focus = newPaneFocus(projection,
@@ -794,22 +1172,22 @@ proc layoutGeometry*(rt: TuiRuntime): LayoutGeometry =
   ## to conjure one.
   if not rt.layoutBindingEnabled():
     return LayoutGeometry()
-  rt.app.layoutBinding.geometry(bodyArea(rt.width, rt.height))
+  rt.app.layoutBinding.geometry(bodyArea(rt.width, rt.height, rt.topRows))
 
 proc paintedGeometry*(rt: TuiRuntime): LayoutGeometry =
   ## THE ARRANGEMENT ON SCREEN, which is what a press is hit-tested against
-  ## (CodeTracer-TUI.md §4.4). The binding's own geometry, except while a
-  ## pane is maximized (`z`): the frame then paints the one-pane tree
-  ## `maximize.layoutFor` builds, beside the same docked panes, and a press
+  ## (CodeTracer-TUI.md §4.4). The binding's own geometry, except while
+  ## zoomed (`layout.zoom`): the frame then paints the zoomed region
+  ## (`zoomedTreeOf`) beside the docked panes the mode keeps, and a press
   ## read against the binding's tree landed on whichever pane holds that
-  ## cell in the UN-maximized arrangement (codetracer-pm issue
+  ## cell in the UN-zoomed arrangement (codetracer-pm issue
   ## 2026-10-24-tui-maximized-pane-receives-no-pane-clicks). Composed exactly
   ## as `shell.shellScreen` composes the frame.
-  if not rt.maximize.active or not rt.layoutBindingEnabled():
+  if not rt.shownZoom.active or not rt.layoutBindingEnabled():
     return rt.layoutGeometry()
   let model = rt.app.shellModel(rt.width, rt.height)
-  geometryOf(initLayout(rt.maximize.layoutFor(model.profile), model.docked),
-             bodyArea(rt.width, rt.height), model.interaction,
+  geometryOf(initLayout(rt.zoomedTreeOf(model.layout), rt.zoomedDocked(model.docked)),
+             bodyArea(rt.width, rt.height, rt.topRows), model.interaction,
              DefaultProjectionPolicy, footerLeadCells(model.fileInfo))
 
 proc enableLayoutBinding*(rt: TuiRuntime): LayoutBinding =
@@ -856,6 +1234,19 @@ proc enableLayoutBinding*(rt: TuiRuntime): LayoutBinding =
 # rest of the runtime's state.
 # ---------------------------------------------------------------------------
 
+proc layoutDocument*(rt: TuiRuntime): string =
+  ## The document of the session's own mode (`layoutHome`).
+  rt.layoutDocuments[rt.layoutHome]
+
+proc layoutDocumentQuarantined*(rt: TuiRuntime): bool =
+  ## Whether the session's own mode's document could not be read.
+  rt.layoutQuarantined[rt.layoutHome]
+
+proc layoutPersistenceEnabled*(rt: TuiRuntime; mode: ProductMode): bool =
+  ## Whether this session saves `mode`'s arrangement: a binding, and a
+  ## document bound for that mode.
+  rt.layoutBindingEnabled() and rt.layoutDocuments[mode].len > 0
+
 proc layoutPersistenceEnabled*(rt: TuiRuntime): bool =
   ## Whether this session saves and restores its arrangement.
   ##
@@ -864,16 +1255,28 @@ proc layoutPersistenceEnabled*(rt: TuiRuntime): bool =
   ## persistence exactly as it gates the gestures. A host that enabled the
   ## binding and named no document gets the behaviour PLAT-6 shipped — a
   ## rearrangeable session that forgets.
-  rt.layoutBindingEnabled() and rt.layoutDocument.len > 0
+  rt.layoutPersistenceEnabled(rt.layoutHome)
+
+proc currentLayoutMode(rt: TuiRuntime): ProductMode =
+  ## The mode whose arrangement is on screen: the binding's, or the mode
+  ## register's when no binding is enabled.
+  if rt.layoutBindingEnabled(): rt.app.layoutBinding.product
+  else: rt.app.modes.product
+
+proc bindLayoutDocument*(rt: TuiRuntime; mode: ProductMode; path: string) =
+  ## Name the file `mode`'s arrangement is saved to and restored from.
+  rt.layoutDocuments[mode] = path
+  rt.layoutQuarantined[mode] = false
 
 proc bindLayoutDocument*(rt: TuiRuntime; path: string) =
-  ## Name the file this session's arrangement is saved to and restored from.
+  ## Name the file this session's arrangement is saved to and restored from,
+  ## for the mode the session is in now, which becomes its `layoutHome`.
   ##
   ## Naming it does not read it: `host/layout_store.nim` does that and hands
   ## the bytes to `adoptLayoutDocument` below, which is the split
   ## `host/capabilities` -> `app/theme/capabilities` already uses.
-  rt.layoutDocument = path
-  rt.layoutDocumentQuarantined = false
+  rt.layoutHome = rt.currentLayoutMode()
+  rt.bindLayoutDocument(rt.layoutHome, path)
 
 proc adoptLayoutDocument*(rt: TuiRuntime; path, text: string):
     LayoutRestoreReport =
@@ -893,7 +1296,8 @@ proc adoptLayoutDocument*(rt: TuiRuntime; path, text: string):
   ##     focused;
   ##   * **an unreadable document is remembered**, so exiting leaves it alone.
   result = rt.app.layoutBinding.adoptLayoutDocument(path, text)
-  rt.layoutDocumentQuarantined = result.status == lrsUnreadable
+  rt.layoutQuarantined[rt.app.layoutBinding.product] =
+    result.status == lrsUnreadable
   if result.status != lrsRestored:
     return
   rt.rebuildFocus()
@@ -907,38 +1311,69 @@ proc markLayoutDocumentUnreadable*(rt: TuiRuntime) =
   ## caller, because only it can meet that failure, and the consequence is the
   ## same one `adoptLayoutDocument` sets: the document is left alone on the way
   ## out.
-  rt.layoutDocumentQuarantined = true
+  rt.layoutQuarantined[rt.layoutHome] = true
 
-proc layoutPersistPlanOf*(rt: TuiRuntime): LayoutPersistPlan =
-  ## What exiting should do with this session's document.
+proc markLayoutDocumentUnreadable*(rt: TuiRuntime; mode: ProductMode) =
+  ## The same record for a mode's document read by `stageLayoutDocument`'s
+  ## host, which meets the same open failure.
+  rt.layoutQuarantined[mode] = true
+
+proc stageLayoutDocument*(rt: TuiRuntime; mode: ProductMode;
+                          path, text: string): LayoutRestoreReport =
+  ## Adopt `mode`'s saved document into the MODE REGISTER, for a mode that is
+  ## not on screen, so the next switch into it enters the user's arrangement
+  ## rather than the mode's default (§4.1 obligation 1, the store tier). The
+  ## document is decoded by a scratch binding of that mode, through the same
+  ## `adoptLayoutDocument` the session's own document goes through, so the
+  ## two stores' documents have one reader and one set of failure reports.
   ##
-  ## `lpiQuarantine` for a session with persistence switched off as well as for
-  ## one that started from an unreadable document, and that is deliberate
-  ## rather than a coincidence of spelling: **quarantine is the intent that
-  ## touches nothing**, which is exactly the answer "the flag is off" needs. A
-  ## host that called this without checking would still write no file.
+  ## A readable document fills the cell as a user's arrangement (a restore
+  ## is a user modification); an unreadable one leaves the cell empty, so
+  ## the mode's default is entered, and quarantines the file so no exit
+  ## writes over it.
+  let profile = selectProfile(rt.width, rt.height)
+  let scratch = newLayoutBinding(layoutValueForMode(mode, profile), profile,
+                                 product = mode)
+  result = scratch.adoptLayoutDocument(path, text)
+  rt.layoutQuarantined[mode] = result.status == lrsUnreadable
+  if result.status == lrsRestored:
+    rt.app.modes.bound[mode] = BoundCell(stored: true,
+                                         layout: scratch.layout.clone(),
+                                         userModified: true,
+                                         profile: scratch.profile)
+
+proc layoutPersistPlanOf*(rt: TuiRuntime; mode: ProductMode):
+    LayoutPersistPlan =
+  ## What exiting should do with `mode`'s document.
   ##
-  ## **THE DOCUMENT IS THE DEBUG ARRANGEMENT**, in whichever mode the session
-  ## exits. The terminal keeps ONE document and it is not keyed by mode
-  ## (Mode-Transitions.md §4.6, "the terminal's `ct edit` arrangement lives in
-  ## the register only"), and the replay loop restores it into Debug mode. So
-  ## while the binding holds Edit mode's arrangement the plan is made from the
-  ## Debug arrangement the mode register holds (`shell.switchBound`): a user
-  ## who rearranged Debug mode and quit from Edit mode keeps that arrangement,
-  ## one who never touched Debug mode gets the untouched answer (remove), and
-  ## Edit's arrangement is never written. A register with no Debug cell —
-  ## unreachable, since a bound runtime with a document starts in Debug mode —
-  ## answers the intent that touches nothing.
-  if not rt.layoutPersistenceEnabled():
+  ## `lpiQuarantine` for a mode with persistence switched off as well as for
+  ## one whose document could not be read, and that is deliberate rather than
+  ## a coincidence of spelling: **quarantine is the intent that touches
+  ## nothing**, which is exactly the answer "the flag is off" needs. A host
+  ## that called this without checking would still write no file.
+  ##
+  ## **EACH DOCUMENT HOLDS ITS OWN MODE'S ARRANGEMENT**, in whichever mode
+  ## the session exits (Mode-Transitions.md §4b, a store keyed by the mode).
+  ## The arrangement is the binding's while it holds that mode, and the mode
+  ## register's cell otherwise (`shell.switchBound`): a user who rearranged
+  ## Debug mode and quit from Edit mode keeps that arrangement, and one who
+  ## never touched Debug mode gets the untouched answer (remove). A register
+  ## with no cell for the mode — the mode was neither entered nor restored in
+  ## this session — answers the intent that touches nothing, so a file this
+  ## session never read is never written.
+  if not rt.layoutPersistenceEnabled(mode):
     return LayoutPersistPlan(intent: lpiQuarantine, text: "")
   let b = rt.app.layoutBinding
-  if b.product == pmDebug:
-    return layoutPersistPlan(b, rt.layoutDocumentQuarantined)
-  let debug = rt.app.modes.bound[pmDebug]
-  if not debug.stored:
+  if b.product == mode:
+    return layoutPersistPlan(b, rt.layoutQuarantined[mode])
+  let cell = rt.app.modes.bound[mode]
+  if not cell.stored:
     return LayoutPersistPlan(intent: lpiQuarantine, text: "")
-  layoutPersistPlan(debug.layout, debug.userModified,
-                    rt.layoutDocumentQuarantined)
+  layoutPersistPlan(cell.layout, cell.userModified, rt.layoutQuarantined[mode])
+
+proc layoutPersistPlanOf*(rt: TuiRuntime): LayoutPersistPlan =
+  ## The plan for the session's own mode's document (`layoutHome`).
+  rt.layoutPersistPlanOf(rt.layoutHome)
 
 proc debugArrangementOf*(rt: TuiRuntime): Layout =
   ## The DEBUG arrangement of a bound runtime, in whichever mode is on screen:
@@ -970,26 +1405,24 @@ proc afterLayoutCommit(rt: TuiRuntime) =
   ##     remembered arrangement is current after every change rather than only
   ##     after a clean exit.
   ##
-  ## **BOTH ARE DEBUG MODE'S, AND ONLY DEBUG MODE'S COMMITS REACH THEM.** The
-  ## slot's `Layout` is the session's REPLAY arrangement (`HeadlessApp` has no
-  ## edit slot) and the document is the Debug arrangement
-  ## (`layoutPersistPlanOf`). A commit made while the binding holds Edit
-  ## mode's arrangement — a VCS tab clicked in a replay toggled into Edit mode
-  ## — is that arrangement's alone: it is kept in the binding, and in the mode
-  ## register across a switch, and written onto neither. Writing it to the
-  ## slot would put Edit's panes into the session's replay arrangement, and
-  ## writing it through would overwrite the user's remembered Debug
-  ## arrangement with an Edit one. The commit is still COUNTED: the host's
+  ## **THE SLOT IS DEBUG MODE'S ONLY; THE WRITE-THROUGH IS EACH MODE'S
+  ## OWN.** The slot's `Layout` is the session's REPLAY arrangement
+  ## (`HeadlessApp` has no edit slot), so a commit made while the binding
+  ## holds Edit mode's arrangement — a VCS tab clicked in a replay toggled
+  ## into Edit mode — is never written onto it: that would put Edit's panes
+  ## into the session's replay arrangement. It IS written through, to Edit
+  ## mode's own document (`layoutPersistPlanOf(rt, mode)`), since each mode
+  ## has a store of its own and Debug's document never receives an Edit
+  ## arrangement. The commit is COUNTED in either mode: the host's
   ## `layoutCommits` watch re-measures the source pane after any arrangement
-  ## change, in either mode.
+  ## change.
   if not rt.layoutBindingEnabled():
     return
   inc rt.layoutCommits
-  if rt.app.layoutBinding.product != pmDebug:
-    return
-  let slot = rt.app.shell.activeSlot()
-  if not slot.isNil:
-    slot.layout = rt.app.layoutBinding.layout.clone()
+  if rt.app.layoutBinding.product == pmDebug:
+    let slot = rt.app.shell.activeSlot()
+    if not slot.isNil:
+      slot.layout = rt.app.layoutBinding.layout.clone()
   if not rt.layoutCommitted.isNil:
     rt.layoutCommitted(rt)
 
@@ -1024,6 +1457,13 @@ proc toggleBoundArrangement(rt: TuiRuntime; profile: LayoutProfile): bool =
   let target = toggled(rt.app.modes.product)
   let leaving = BoundCell(stored: true, layout: b.layout.clone(),
                           userModified: b.userModified, profile: b.profile)
+  # §4.1 obligation 1's second tier: a mode with no cell in this session's
+  # register is read from its store before it is entered, once.
+  if not rt.app.modes.bound[target].stored and
+      rt.layoutPersistenceEnabled() and
+      rt.layoutDocuments[target].len == 0 and
+      not rt.modeDocumentWanted.isNil and target != rt.app.modes.product:
+    rt.stagedLayoutNotice = rt.modeDocumentWanted(rt, target)
   let (changed, entering) = rt.app.modes.switchBound(leaving, target)
   if not changed:
     return false
@@ -1053,8 +1493,124 @@ proc resize*(rt: TuiRuntime; width, height: int) =
     discard rt.app.layoutBinding.resize(width, height)
   rt.rebuildFocus()
 
-proc note(rt: TuiRuntime; message: string) =
+proc note*(rt: TuiRuntime; message: string) =
   rt.app.notification = message
+
+const NoWrapFileReason* = "no file is shown"
+  ## View > Word Wrap with no file in the editor pane.
+
+proc wrapKey*(rt: TuiRuntime; path: string): string =
+  ## The name a file's wrap is kept under: its ABSOLUTE path, so the Edit
+  ## pane's project-relative buffer and the Debug pane's recorded path name
+  ## one file, and the remembered document matches the desktop's and GPUI's.
+  if path.len == 0 or path.isAbsolute: return path
+  let dir = if not rt.editServices.projectDir.isNil: rt.editServices.projectDir()
+            else: rt.app.projectRoot
+  try:
+    normalizedPath(if dir.len > 0: dir / path else: absolutePath(path))
+  except OSError:
+    path
+
+proc wordWrapPath*(rt: TuiRuntime): string =
+  ## The file a toggle acts on: the Edit pane's buffer in Edit mode, else the
+  ## Debug-mode pane's source (Editor-Word-Wrap.md §3: per file), named by
+  ## `wrapKey`.
+  if rt.app.modes.product == pmEdit:
+    if rt.app.editSession.isNil: return ""
+    let buf = rt.app.editSession.activeBuffer()
+    return (if buf.isNil: "" else: rt.wrapKey(buf.path))
+  rt.wrapKey(rt.app.source.path)
+
+proc newEditSessionHere(rt: TuiRuntime; model: BaseKeymap): EditSession =
+  ## An Edit session under this runtime's key delivery and editor settings.
+  result = newEditSession(model, rt.keyDelivery)
+  result.editorSettings = rt.app.editorSettings
+
+proc syncEditorMenuChecks*(rt: TuiRuntime) =
+  ## The editor settings' menu ticks (`editor_menu`).
+  if rt.isNil or rt.app.isNil or rt.app.menu.isNil: return
+  for a in EditorMenuAction:
+    rt.app.menu.setChecked($a, rt.app.editorSettings.isChecked(a))
+
+proc editorSettingsChanged*(rt: TuiRuntime;
+                            outcomes: openArray[EditorSetOutcome];
+                            persist = true): string =
+  ## The editor settings changed (a menu item, a `:set` line, a sourced
+  ## vimrc): every open buffer takes them, the menu re-ticks, and — with
+  ## `persist`, a menu item's or a `:set` line's — each changed key is
+  ## persisted (`editorSettingsSaver`). A sourced vimrc's options last for
+  ## the session, as in Vim: the vimrc stays where they are set. Answers the
+  ## status line.
+  if not rt.app.editSession.isNil:
+    rt.app.editSession.editorSettings = rt.app.editorSettings
+    rt.app.editSession.reconfigure()
+  rt.syncEditorMenuChecks()
+  result = describe(outcomes)
+  if persist and not rt.editorSettingsSaver.isNil:
+    for o in outcomes:
+      if o.ok and o.key.len > 0:
+        let failure = rt.editorSettingsSaver(o.key, o.value)
+        if failure.len > 0:
+          result.add " (" & failure & ")"
+          break
+
+proc syncWordWrapCheck*(rt: TuiRuntime) =
+  ## View > Word Wrap's checkmark: the shown file's wrap.
+  if rt.isNil or rt.app.isNil or rt.app.menu.isNil: return
+  let path = rt.wordWrapPath()
+  rt.app.menu.setChecked(ToggleWordWrapAction,
+                         path.len > 0 and rt.wordWrap.wrapsFor(path))
+
+proc toggleWordWrap*(rt: TuiRuntime; outcome: var RuntimeOutcome) =
+  ## `editor.toggle-word-wrap`: the shown file wraps, or stops wrapping
+  ## (`WordWrapState.toggle`, VS Code's direction), the menu's check follows,
+  ## and a persistent session remembers it.
+  let path = rt.wordWrapPath()
+  outcome.repaint = true
+  if path.len == 0:
+    rt.note("Toggle Word Wrap: " & NoWrapFileReason)
+    return
+  let mode = rt.wordWrap.toggle(path)
+  rt.syncWordWrapCheck()
+  var failure = ""
+  if not rt.wordWrapSaver.isNil:
+    failure = rt.wordWrapSaver(rt.wordWrap)
+  if failure.len > 0:
+    rt.note(failure)
+  else:
+    rt.note("word wrap " & (if mode.wraps: "on" else: "off") & ": " &
+            pathBaseName(path))
+
+proc wrapEditModel*(rt: TuiRuntime; m: var EditPaneModel; buf: EditBuffer) =
+  ## The file's wrap onto the Edit pane's model, with the document's column
+  ## policy (the rows its display motions move over).
+  m.wrapMode = rt.wordWrap.modeFor(rt.wrapKey(m.path))
+  m.wrapColumn = rt.wordWrap.setting.column
+  if not buf.isNil:
+    m.wrapPolicy = buf.doc.settings.policy
+
+proc wrapSourceModel*(rt: TuiRuntime; m: var SourcePaneModel) =
+  m.wrapMode = rt.wordWrap.modeFor(rt.wrapKey(m.path))
+  m.wrapColumn = rt.wordWrap.setting.column
+
+proc wrappedEditPaneModel*(rt: TuiRuntime): EditPaneModel =
+  ## The Edit pane's model as a frame paints it, wrap included — what a press
+  ## or a hover is read back against.
+  result = rt.app.editPaneModel()
+  let buf = if rt.app.editSession.isNil: nil
+            else: rt.app.editSession.activeBuffer()
+  rt.wrapEditModel(result, buf)
+  if not buf.isNil:
+    result.hview = buf.hview
+    result.caretViewColumn = buf.doc.caretViewColumn
+
+proc noteFocus(rt: TuiRuntime; pane: PaneKind) =
+  ## A focus move's status-line word. In the screen-reader mode the frame's
+  ## focus announcement says it (Terminal-Adaptation §9.4 SR-D7), with the
+  ## row, so nothing is written here. The move enters the focus history.
+  rt.focusHistory.noteFocus(0, toPaneId(pane))
+  if not rt.caps.screenReader:
+    rt.note("focus " & $pane)
 
 proc promptCandidates(rt: TuiRuntime): seq[string] =
   ## What `Tab` completes at the open prompt. §4.3's command names at `:`, and
@@ -1086,6 +1642,25 @@ proc movesTheDebugger*(action: KeyAction): bool =
      kaJumpToStart, kaJumpToEnd, kaSeekToTick, kaHistoryBack, kaHistoryForward,
      kaValueOrigin, kaReverseOrigin: true
   else: false
+
+proc operationWhileMoving*(action: KeyAction): string =
+  ## The operation the status line names while the move `action` sent is in
+  ## flight (`stable: <operation>`), in the desktop's words: the toolbar's
+  ## step ids (`transport_icons.TransportControls`, which the desktop's
+  ## `dapStep` puts in `NewOperation.name`), `history-jump` for a history
+  ## move (`event_helpers.HISTORY_JUMP_VALUE`), and the action's own name for
+  ## the moves the desktop's toolbar does not have.
+  case action
+  of kaStepOver: "next"
+  of kaReverseStepOver: "reverse-next"
+  of kaStepInto: "step-in"
+  of kaReverseStepInto: "reverse-step-in"
+  of kaStepOut: "step-out"
+  of kaReverseStepOut: "reverse-step-out"
+  of kaContinue: "continue"
+  of kaReverseContinue: "reverse-continue"
+  of kaHistoryBack, kaHistoryForward: "history-jump"
+  else: $action
 
 proc refreshMenuForKeymap*(rt: TuiRuntime)
   ## FORWARD-DECLARED for `:keys`; defined with the top bar below.
@@ -1152,6 +1727,8 @@ proc runColumnVerb*(rt: TuiRuntime; verb, arg: string): string =
        else: (if not c.isVisible(col): "hidden; show it first"
               else: "already at that end"))
   rt.app.eventLog.columns = c
+  if not rt.saveEventLogLayout.isNil:
+    discard rt.saveEventLogLayout()
   describeColumns(c)
 
 proc applyLayoutSetting*(rt: TuiRuntime; which: LayoutSetting; value: string;
@@ -1189,8 +1766,21 @@ proc applyLayoutSetting*(rt: TuiRuntime; which: LayoutSetting; value: string;
       rt.app.layoutBinding.liveResize = on
   of lsOverflowMarkers:
     rt.app.overflowMarkersOff = not on
+  of lsMultiClickInterval:
+    rt.multiClickIntervalMs = parseInt(value)
+  of lsWordSeparators:
+    rt.app.editorSettings.wordSeparators = value
+  of lsResizeStep:
+    rt.resizeStepPercent = parseInt(value)
+  of lsModifierDrag:
+    rt.modifierDrag = on
+  of lsTabStripWheel:
+    rt.tabStripWheel = on
+    if not rt.app.layoutBinding.isNil:
+      rt.app.layoutBinding.tabStripWheel = on
   of lsModernUnicode, lsGlyphs, lsAmbiguousWidth, lsColors,
-     lsTerminalProbe, lsReduceMotion, lsTerminalHints:
+     lsTerminalProbe, lsReduceMotion, lsPointerShapes, lsScreenReader,
+     lsTerminalHints:
     discard
   of lsScrollbarThickness, lsScrollbarFade, lsScrollbarTrack,
      lsScrollbarClick:
@@ -1233,7 +1823,7 @@ proc chooseKeymap*(rt: TuiRuntime; name: string) =
     rt.note(selection.refusal)
     return
   if rt.app.editSession.isNil:
-    rt.app.editSession = newEditSession(selection.model, rt.keyDelivery)
+    rt.app.editSession = rt.newEditSessionHere(selection.model)
   rt.selectBase(selection.model, ksCommand)
   let saved =
     if rt.editServices.saveKeymap.isNil:
@@ -1333,10 +1923,13 @@ proc openProjectFile(rt: TuiRuntime; relative: string): bool =
     rt.note(opened.message)
     return false
   if rt.app.editSession.isNil:
-    rt.app.editSession = newEditSession(rt.keymapModel, rt.keyDelivery)
+    rt.app.editSession = rt.newEditSessionHere(rt.keymapModel)
   discard rt.app.editSession.openFile(relative, opened.text,
                                       max(1, rt.sourcePaneRows()))
   rt.app.fileTree.openPath = relative
+  # M102 (#877): the file is shown, not only loaded — an arrangement whose
+  # editor tab was closed (or is behind another tab) gets it back.
+  rt.revealEditor()
   rt.note("editing " & relative)
   true
 
@@ -1551,6 +2144,9 @@ proc runBuildLine*(rt: TuiRuntime; line: string): string =
   ## A `:build` line (§3.12) through the shared grammar. What to say.
   runBuildVerb(rt.buildTaskHost, rt.buildTaskConfig, parseBuildVerb(line))
 
+proc showContent(rt: TuiRuntime; title, text: string; diff = false;
+                 outcome: var RuntimeOutcome)
+
 proc runCommandLine(rt: TuiRuntime; line: string; outcome: var RuntimeOutcome;
                     unknownFallsThrough = false): bool =
   ## One command line, through CTUI-10's interpreter and the verbs beside it —
@@ -1575,6 +2171,16 @@ proc runCommandLine(rt: TuiRuntime; line: string; outcome: var RuntimeOutcome;
       outcome.detail = rt.app.notification
       return
 
+  # The editor settings' `:set` items (`editor_settings.runEditorSetLine`):
+  # `:set ts=8 noet`, `:set relativenumber`, `:set scrolloff=3`.
+  block:
+    let es = rt.app.editorSettings.runEditorSetLine(line)
+    if es.handled:
+      outcome.repaint = true
+      rt.note(rt.editorSettingsChanged(es.outcomes))
+      outcome.detail = rt.app.notification
+      return
+
   # PLAT-51: `:set focus-highlight on|off`, `:set live-resize on|off` — the
   # two layout preferences (`layout_settings.parseSetLine`), remembered. A
   # separate surface from §4.3 for the reason the layout verbs below give.
@@ -1586,6 +2192,62 @@ proc runCommandLine(rt: TuiRuntime; line: string; outcome: var RuntimeOutcome;
         rt.note(sl.message)
       else:
         rt.note(rt.applyLayoutSetting(sl.setting, sl.value))
+      outcome.detail = rt.app.notification
+      return
+
+  # `:plugins` — the session's plugins (Extensibility-Model.md §11): their
+  # state, their panes, their commands, the grant screen, and the user's
+  # actions on a plugin that misbehaves.
+  block:
+    var text = line.strip()
+    if text.startsWith(":"):
+      text = text[1 .. ^1].strip()
+    let words = text.splitWhitespace()
+    if words.len > 0 and words[0] == "plugins":
+      outcome.repaint = true
+      if rt.plugins.isNil:
+        rt.note("this session runs no plugins")
+      elif words.len > 2 and words[1] == "show" and
+           rt.showContributedPane(words[2]):
+        # A plugin pane is shown IN THE LAYOUT — docked beside a core pane,
+        # its tab selected and focused — rather than as an overlay.
+        rt.note("showing " & words[2])
+      else:
+        let (title, body) = rt.plugins.control(words[1 .. ^1])
+        if title.len > 0:
+          rt.showContent(title, body, false, outcome)
+        else:
+          rt.note(body)
+      outcome.detail = rt.app.notification
+      return
+
+  # `:project` — the open checkout's project definitions, and the trust
+  # decision about the code it ships (`ProjectDefinitionsService`).
+  block:
+    var text = line.strip()
+    if text.startsWith(":"):
+      text = text[1 .. ^1].strip()
+    let words = text.splitWhitespace()
+    if words.len > 0 and words[0] == "project":
+      outcome.repaint = true
+      let svc = rt.projectDefinitions
+      let sub = if words.len > 1: words[1] else: ""
+      if svc.isNil:
+        rt.note("no recording is open, so no project definitions were read")
+      else:
+        case sub
+        of "":
+          rt.showContent("PROJECT DEFINITIONS", svc.report(), false, outcome)
+        of "review":
+          let (ok, body) = svc.review()
+          if ok: rt.showContent("TRUST THIS PROJECT'S CODE?", body, false,
+                                outcome)
+          else: rt.note(body)
+        of "grant": rt.note(svc.grant())
+        of "revoke": rt.note(svc.revoke())
+        of "reload": rt.note(svc.reload())
+        else:
+          rt.note(":project takes nothing, review, grant, revoke or reload")
       outcome.detail = rt.app.notification
       return
 
@@ -1642,6 +2304,32 @@ proc runCommandLine(rt: TuiRuntime; line: string; outcome: var RuntimeOutcome;
         rt.showPane(paneRequests, outcome)
         discard rt.actOnRequests(RequestsAct(kind: rakSearch,
                                              text: requests.search), outcome)
+      outcome.detail = rt.app.notification
+      return
+    # PLAT-63: `:verify` opens the Verification pane (View › Verification);
+    # `:verify run` runs the project's declared Verno action, `:verify stop`
+    # stops it — the pane's Run and Stop controls.
+    if words.len > 0 and words[0] == "verify":
+      rt.showPane(paneVerification, outcome)
+      if words.len > 1 and words[1] in ["run", "stop"]:
+        discard rt.actOnVerification(VerificationAct(
+          kind: (if words[1] == "run": vrRun else: vrStop)), outcome)
+      elif words.len > 1:
+        rt.note(":verify takes `run` or `stop`, not '" & words[1] & "'")
+      outcome.detail = rt.app.notification
+      return
+    # PLAT-62: `:constraints` shows the Constraints pane — revealed when it is
+    # docked, its tab brought forward when the arrangement places it, opened
+    # beside the event log when it does not (Debug mode's default places it
+    # nowhere; a user who opens it keeps it).
+    if words.len == 1 and words[0] == "constraints":
+      rt.showPane(paneConstraints, outcome)
+      outcome.detail = rt.app.notification
+      return
+    # PLAT-61 (CodeTracer-Shell.md §7.5): `:shell` shows the Shell pane,
+    # focused — its keys go to its shell from here on.
+    if words.len == 1 and words[0] == "shell":
+      rt.showPane(paneShell, outcome)
       outcome.detail = rt.app.notification
       return
     if words.len == 1 and words[0] in ["cnext", "cn", "cprev", "cp"]:
@@ -1774,6 +2462,12 @@ proc runCommandLine(rt: TuiRuntime; line: string; outcome: var RuntimeOutcome;
     if text.startsWith(":"):
       text = text[1 .. ^1].strip()
     let words = text.splitWhitespace()
+    if words.len > 0 and words[0] == "arrange":
+      # `:arrange` opens the arrange mode, which is this front end's.
+      rt.arrangeEvent(aeEnter)
+      rt.note("arrange mode")
+      outcome.detail = "arrange mode"
+      return
     if words.len > 0 and parseLayoutVerb(words[0])[0]:
       # The pane a layout verb acts on is THE ONE `Tab` AND `Ctrl+w` MOVED TO.
       # Synchronised here rather than kept in step by convention, so `:dock
@@ -1875,11 +2569,19 @@ proc runCommandLine(rt: TuiRuntime; line: string; outcome: var RuntimeOutcome;
         else:
           let sourced = sourceVimConfig(rest, read.text)
           if rt.app.editSession.isNil:
-            rt.app.editSession = newEditSession(bkVim, rt.keyDelivery)
+            rt.app.editSession = rt.newEditSessionHere(bkVim)
           rt.app.editSession.installImported(sourced.imported)
           rt.router.switchBase(bkVim, ksCommand)
           rt.router.importedEditor = sourced.imported.keymap
           rt.router.hasImported = true
+          # The vimrc's applied options (`tabstop`, `expandtab`, `scrolloff`,
+          # `number`, `relativenumber`) onto the editor settings, for this
+          # session only: nothing is written to the configuration file.
+          var applied: seq[EditorSetOutcome]
+          for (word, value) in sourced.settingItems:
+            applied.add rt.app.editorSettings.applySetWord(word, value)
+          if applied.len > 0:
+            discard rt.editorSettingsChanged(applied, persist = false)
           rt.note(sourcedSummary(sourced))
       outcome.detail = rt.app.notification
       return
@@ -1911,7 +2613,7 @@ proc runCommandLine(rt: TuiRuntime; line: string; outcome: var RuntimeOutcome;
         let opened = rt.editServices.readFile(rest)
         if opened.ok:
           if rt.app.editSession.isNil:
-            rt.app.editSession = newEditSession(rt.keymapModel, rt.keyDelivery)
+            rt.app.editSession = rt.newEditSessionHere(rt.keymapModel)
           discard rt.app.editSession.openFile(
             rest, opened.text, max(1, rt.sourcePaneRows()))
           rt.app.fileTree.openPath = rest
@@ -1969,6 +2671,13 @@ proc runCommandLine(rt: TuiRuntime; line: string; outcome: var RuntimeOutcome;
       context.file = rt.app.tracepointAt.path
       context.line = rt.app.tracepointAt.line
     rt.app.tracepointAt = ("", 0)
+  # A COMMAND THAT MOVES (`:next`, `:goto 900`) is a move in flight too.
+  if not rt.moveStarting.isNil:
+    let parsed = parseCommand(line)
+    if parsed.status == csOk:
+      let (bound, action) = keyActionFor(parsed.kind)
+      if bound and movesTheDebugger(action):
+        rt.moveStarting(action)
   let ran = runCommand(rt.dispatcher, context, line)
   outcome.detail = ran.message
   var text = describeOutcome(ran)
@@ -2105,6 +2814,30 @@ proc openContextMenu(rt: TuiRuntime; menu: ContextMenuModel; row, col: int;
   rt.app.menu.close()
   outcome.repaint = true
 
+proc toggleOverflowMenu(rt: TuiRuntime; lay: TopBarLayout;
+                        outcome: var RuntimeOutcome) =
+  ## CTF-M3 4e: the caption strip's `+N` menu (`session_tabs.overflowMenuOf`,
+  ## the tabs the chip hides), opened as the context menu, so its keys and
+  ## presses are the menu's; under the chip (or the active tab, when the chip
+  ## gave way to it), its right edge on the chip's, as the window hosts hang
+  ## it. Pressed again, it closes.
+  if rt.app.contextMenu.open and
+     rt.app.contextMenu.menu.kind == cmkSessionTabsOverflow:
+    rt.app.contextMenu.close()
+    outcome.repaint = true
+    return
+  let (row, right) = lay.overflowMenuAnchor
+  if right < 0 or lay.hiddenTabs.len == 0: return
+  # The strip's own tabs, the editor tab included, as the press handling
+  # reads them, so the entries are the tabs `lay.hiddenTabs` counts.
+  let menu = overflowMenuOf(rt.app.shell.stripTabsOf(rt.app.welcomeTabs,
+                                                     rt.app.editorTabTitle),
+                            lay.hiddenTabs)
+  var probe: ContextMenuState
+  probe.openAt(menu, row, 0)
+  let w = contextMenuArea(probe, rt.width, rt.height).width
+  rt.openContextMenu(menu, row, max(0, right - w), outcome)
+
 proc requestClick(outcome: var RuntimeOutcome; request: PaneClickRequest) =
   outcome.paneClick = request
   outcome.repaint = true
@@ -2195,6 +2928,11 @@ proc pointerCellX(event: MouseEvent; fallback = -1.0): float =
   ## reports pixels (SGR-pixel, DECSET 1016), else `fallback`.
   if event.pixel: event.px / mouseMetrics().cellW else: fallback
 
+proc pressElement(rt: TuiRuntime; event: MouseEvent; pane: PaneKind;
+                  kind: ElementKind; operation: string; target: ContextTarget;
+                  outcome: var RuntimeOutcome; scope = ""): bool
+  ## A press on an element, through the router: defined beside `runPointer`.
+
 proc routeTerminalOutputClick(rt: TuiRuntime; area: CellArea;
                               event: MouseEvent;
                               outcome: var RuntimeOutcome): bool =
@@ -2222,7 +2960,9 @@ proc routeTerminalOutputClick(rt: TuiRuntime; area: CellArea;
     outcome.requestClick(PaneClickRequest(kind: pcTerminalView,
                                           text: $tvScreen))
   of thFragment:
-    return rt.terminalWriteJump(hit.eventIndex, outcome)
+    return rt.pressElement(event, paneTerminalOutput, ekRow, "",
+                           ContextTarget(pane: paneTerminalOutput,
+                                         index: int64(hit.eventIndex)), outcome)
   of thScreenTrack:
     rt.app.terminalDrag = tdScreen
     rt.app.terminalOutput.scrubSent = -1
@@ -2304,40 +3044,33 @@ proc routeFrameViewerMouse(rt: TuiRuntime; event: MouseEvent;
   rt.scrubFrameViewer(event.col, "drag", outcome)
   true
 
-proc terminalOutputOwnsToken*(rt: TuiRuntime; token: string): bool =
-  ## The pane's own keys while it is focused: in the SCREEN view Left / Right
-  ## step a write back / forward (Terminal-Output-Pane.md §3's "step-by-write
-  ## keys ... scoped to the pane", the desktop's screen keys); `v` toggles
-  ## lines / screen. In the LINE view the arrows are the view's
-  ## (Horizontal-Overflow.md §4.4: the pane has no caret, so `Left` / `Right`
-  ## scroll it sideways — `view.scroll-left` / `-right`, through the router).
+proc terminalOutputFocused(rt: TuiRuntime): bool =
+  ## The Terminal Output pane holds the focus and has a recording's output.
   let (had, focused) = rt.focus.focusedPane()
-  if not had or focused != paneTerminalOutput or
-     not rt.app.terminalOutput.loaded:
-    return false
-  let key = rt.keyOf(token)
-  key == "v" or
-    (key in ["Left", "Right"] and rt.app.terminalOutput.screenShown)
+  had and focused == paneTerminalOutput and rt.app.terminalOutput.loaded
 
-proc routeTokenToTerminalOutput(rt: TuiRuntime; token: string;
-                                outcome: var RuntimeOutcome) =
+proc toggleTerminalView(rt: TuiRuntime; outcome: var RuntimeOutcome) =
+  ## `terminal-output.toggle-view`: lines / screen.
   let m = rt.app.terminalOutput
-  case rt.keyOf(token)
-  of "v":
-    outcome.requestClick(PaneClickRequest(
-      kind: pcTerminalView,
-      text: (if m.view == tvScreen: $tvLines else: $tvScreen)))
-  of "Left", "Right":
-    let n = if m.screen.isNil: 0 else: m.screen.writeCount
-    let delta = if rt.keyOf(token) == "Left": -1 else: 1
-    let at = m.shownWrite
-    let target = if at < 0 and delta > 0: 0 else: at + delta
-    if n == 0 or target < 0 or target >= n:
-      rt.note(if delta < 0: "no earlier write" else: "no later write")
-      outcome.repaint = true
-      return
-    discard rt.terminalWriteJump(target, outcome)
-  else: discard
+  outcome.requestClick(PaneClickRequest(
+    kind: pcTerminalView,
+    text: (if m.view == tvScreen: $tvLines else: $tvScreen)))
+
+proc stepTerminalWrite(rt: TuiRuntime; delta: int;
+                       outcome: var RuntimeOutcome) =
+  ## `view.scroll-left` / `-right` in the SCREEN view step a write back /
+  ## forward (Terminal-Output-Pane.md §3's step-by-write keys, the desktop's
+  ## screen keys). In the LINE view those operations scroll it sideways
+  ## (Horizontal-Overflow.md §4.4).
+  let m = rt.app.terminalOutput
+  let n = if m.screen.isNil: 0 else: m.screen.writeCount
+  let at = m.shownWrite
+  let target = if at < 0 and delta > 0: 0 else: at + delta
+  if n == 0 or target < 0 or target >= n:
+    rt.note(if delta < 0: "no earlier write" else: "no later write")
+    outcome.repaint = true
+    return
+  discard rt.terminalWriteJump(target, outcome)
 
 proc showContent(rt: TuiRuntime; title, text: string; diff = false;
                  outcome: var RuntimeOutcome) =
@@ -2368,7 +3101,22 @@ proc terminalInfoBody*(rt: TuiRuntime): seq[StyledRow] =
   result.add @[StyledSpan(text: "")]
   result.add glyphTestCard(rt.caps)
 
-proc handleTerminalInfoToken(rt: TuiRuntime; token: string;
+proc runOperation(rt: TuiRuntime; res: EditingResolution; nowMs: int64;
+                  outcome: var RuntimeOutcome)
+proc probeKey*(rt: TuiRuntime; name: string): EditingResolution
+
+proc overlayTakes(rt: TuiRuntime; name, table: string; nowMs: int64;
+                  outcome: var RuntimeOutcome): bool =
+  ## `name` resolved here to an operation of the open overlay's `table`: it is
+  ## run, and the key is the overlay's. Anything else is left to the caller,
+  ## who knows whether the overlay owns every key.
+  let res = rt.probeKey(name)
+  if res.kind != erOperation or tableOfOperation(res.operation) != table:
+    return false
+  rt.runOperation(res, nowMs, outcome)
+  true
+
+proc handleTerminalInfoToken(rt: TuiRuntime; token: string; nowMs: int64;
                              outcome: var RuntimeOutcome) =
   ## Every token while `:terminal-info` is open is its own: a key is shown
   ## decoded (the interactive half of the report), a pointer report is shown
@@ -2381,41 +3129,19 @@ proc handleTerminalInfoToken(rt: TuiRuntime; token: string;
     return
   let name = rt.keyOf(token)
   rt.terminalInfo.lastKey = name
-  let service = rt.terminalService
-  case name
-  of "Esc", "q":
-    rt.terminalInfo.open = false
-  of "Up":
-    rt.terminalInfo.scroll = max(0, rt.terminalInfo.scroll - 1)
-  of "Down":
-    rt.terminalInfo.scroll = min(max(0, rt.terminalInfoBody().len - 1),
-                                 rt.terminalInfo.scroll + 1)
-  of "r":
-    rt.terminalInfo.note =
-      if service.isNil or service.rerun.isNil: "no terminal to ask"
-      else: service.rerun()
-  of "y", "n":
-    # §10.3: the answer to "do the Legacy Computing glyphs look right?"
-    # sets modern-unicode for THIS terminal only (OQ-T6).
-    let value = if name == "y": "on" else: "off"
-    rt.terminalInfo.note =
-      if service.isNil or service.setForThisTerminal.isNil:
-        "this session keeps no state"
-      else: service.setForThisTerminal(lsModernUnicode, value)
-  of "c":
-    rt.copyToClipboard(TerminalInfoCopyText, "an OSC 52 test string")
-    rt.terminalInfo.note = "copied '" & TerminalInfoCopyText &
-      "' (" & rt.caps.clipboard & "): paste it to check"
-  else:
-    discard
+  discard rt.overlayTakes(name, TerminalInfoTable, nowMs, outcome)
+
+proc eventLogScreenIn(model: EventLogModel; area: CellArea): EventLogScreen =
+  ## The screen the log's painter produces in `area`, re-run on a scratch
+  ## grid so a hit test reads what the paint placed where.
+  var g = newStyledGrid(area.col + area.width, area.row + area.height)
+  paintEventLog(g, area, model)
 
 proc eventRowAt(model: EventLogModel; area: CellArea;
                 row: int): (bool, event_log.EventLogRow, EventLogScreen) =
-  ## The row painted on `row` when the log is painted into `area` (the
-  ## pane's painter, re-run on a scratch grid so the hit is the paint's), and
-  ## that screen (its header, for a header press).
-  var g = newStyledGrid(area.col + area.width, area.row + area.height)
-  let screen = paintEventLog(g, area, model)
+  ## The row painted on `row` when the log is painted into `area`, and that
+  ## screen (its header, for a header press).
+  let screen = eventLogScreenIn(model, area)
   let (ok, hit) = screen.eventRowAtScreen(row)
   (ok, hit, screen)
 
@@ -2428,6 +3154,8 @@ proc paneAt(geometry: LayoutGeometry; row, col: int):
   # The revealed overlay is painted OVER the arrangement, so it is asked
   # first.
   if geometry.revealing and geometry.reveal.contains(row, col):
+    if geometry.revealContributed.len > 0:
+      return   # an extension's pane: no built-in pane is painted here
     return (true, PaneRegion(pane: geometry.revealPane, area: geometry.reveal,
                              activeTab: -1),
             geometry.reveal)
@@ -2435,12 +3163,13 @@ proc paneAt(geometry: LayoutGeometry; row, col: int):
   if idx >= 0:
     return (true, geometry.projection.regions[idx],
             paneUnderStrip(geometry, idx))
-  if not geometry.openDock.isEmptyArea and geometry.openDock.contains(row, col):
+  if not geometry.openDock.isEmptyArea and geometry.openDock.contains(row, col) and
+     geometry.openDockContributed.len == 0:
     return (true, PaneRegion(pane: geometry.openDockPane,
                              area: geometry.openDock, activeTab: -1),
             geometry.openDock)
 
-proc paneAreaOf(rt: TuiRuntime; kind: PaneKind): CellArea =
+proc paneAreaOf*(rt: TuiRuntime; kind: PaneKind): CellArea =
   ## The rectangle pane `kind` is painted into (its strip row first), or an
   ## empty one when it is not on the screen — PLAT-57: a docked pane shown
   ## open or revealed included; a maximized pane's (`paintedGeometry`).
@@ -2448,9 +3177,11 @@ proc paneAreaOf(rt: TuiRuntime; kind: PaneKind): CellArea =
   for i, region in geometry.projection.regions:
     if region.pane == kind:
       return paneUnderStrip(geometry, i)
-  if geometry.revealing and geometry.revealPane == kind:
+  if geometry.revealing and geometry.revealContributed.len == 0 and
+     geometry.revealPane == kind:
     return geometry.reveal
-  if not geometry.openDock.isEmptyArea and geometry.openDockPane == kind:
+  if not geometry.openDock.isEmptyArea and
+     geometry.openDockContributed.len == 0 and geometry.openDockPane == kind:
     return geometry.openDock
   CellArea()
 
@@ -2466,10 +3197,10 @@ proc paintedAreaOf*(rt: TuiRuntime; kind: PaneKind): CellArea =
   ## The rectangle pane `kind`'s painter is handed this frame (its strip row
   ## first): the maximized pane's under `z`, else `paneAreaOf`'s (a tiled
   ## pane, or a docked one shown open or revealed).
-  if rt.maximize.active:
-    let body = bodyArea(rt.width, rt.height)
+  if rt.shownZoom.active or rt.hostingPane:
+    let body = bodyArea(rt.width, rt.height, rt.topRows)
     let projection = projectLayout(
-      rt.maximize.layoutFor(selectProfile(rt.width, rt.height)), body)
+      rt.zoomedTreeOf(rt.app.shellModel(rt.width, rt.height).layout), body)
     for region in projection.regions:
       if region.pane == kind:
         let frame = paneFrame(region.area, body)
@@ -2491,20 +3222,26 @@ proc editorPaneModel(rt: TuiRuntime; model: var ShellModel; follow: bool) =
   ## followed (§4.5) — before the frame is painted from it.
   # PLAT-60: the Low Level Code listing's cross-reference back to the source —
   # the line its selected instruction came from — while the pane is shown.
+  model.extensionsVM = rt.extensionsVM
   let ll = rt.app.lowLevel
   if ll.loaded and ll.crossRefLine > 0 and
      rt.paneAreaOf(paneLowLevelCode).width > 0 and
      sameRecordedPath(ll.crossRefPath, model.source.path):
     model.source.crossRefLine = ll.crossRefLine
+  # Soft word wrap: the shown file's mode on both panes' models.
+  rt.wrapSourceModel(model.source)
   if rt.app.modes.product == pmDebug and not rt.app.editSession.isNil:
     let at = rt.app.editSession.indexOfPath(rt.app.source.path)
     if at >= 0:
       let buf = rt.app.editSession.buffers[at]
       if buf.doc.isReadOnly:
         model.source.selected = selectedCells(buf)
+        model.source.extraCarets = buf.doc.secondaryCarets
       else:
         model.editorWritable = true
         model.edit = editPaneModelFor(rt.app.editSession, buf)
+        model.edit.hintLine = rt.app.editorPointer.hintLine
+        model.edit.extraCarets = buf.doc.secondaryCarets
   let buf = rt.editorBuffer()
   if buf.isNil:
     return
@@ -2512,6 +3249,28 @@ proc editorPaneModel(rt: TuiRuntime; model: var ShellModel; follow: bool) =
   if not editShown and model.source.path != buf.path:
     return
   let area = rt.paintedAreaOf(paneEditor)
+  if editShown:
+    rt.wrapEditModel(model.edit, buf)
+  # Soft word wrap: the document's display motions and paging move over the
+  # rows the pane draws (`wrapSettingsFor`), and 0 columns while it does not
+  # wrap. The Edit pane's window then starts where its row plan starts, so
+  # the caret's row stays on screen as it moves (by display rows).
+  block:
+    let wrapCols =
+      if area.width <= 0: 0
+      elif editShown: model.edit.editWrapColumns(area)
+      else: wrapColumnsFor(model.source.wrapMode,
+                           model.source.sourceCodeWidth(area),
+                           model.source.wrapColumn)
+    if wrapCols != buf.doc.settings.wrapColumn:
+      buf.doc.settings =
+        if wrapCols > 0: wrapSettingsFor(wrapCols, buf.doc.settings.policy)
+        else: WrapSettings(wrapColumn: 0, policy: buf.doc.settings.policy)
+    if editShown and wrapCols > 0:
+      let plan = model.edit.editRowPlan(area)
+      if plan.len > 0 and plan[0].line > 0 and plan[0].line != buf.viewportTop:
+        buf.viewportTop = plan[0].line
+        model.edit.viewportTop = plan[0].line
   # M73: the read-only pane's code columns are the painter's own
   # (`sourceCodeWidth`), one fewer while its vertical bar is shown — so the
   # view is measured against the cells the code is really drawn in.
@@ -2525,7 +3284,11 @@ proc editorPaneModel(rt: TuiRuntime; model: var ShellModel; follow: bool) =
     # it already is; after that only a caret move does (§4.5).
     if buf.hview.viewportCols == 0 and cols > 0:
       buf.follow.armed = false
-    discard buf.doc.followView(buf.hview, buf.follow, cols)
+    # #879: for the source pane, extend the scroll range to cover inline
+    # annotations — they sit after the source text in content space and the
+    # bar must reach them.
+    let annotMinCols = if editShown: 0 else: model.source.maxAnnotationContentCols
+    discard buf.doc.followView(buf.hview, buf.follow, cols, annotMinCols)
   let markers = not rt.app.overflowMarkersOff
   # PLAT-70 Part C (Find-And-Incremental-Search.md §3.3 step 4): the find
   # session's highlights on the lines this frame draws, from the shared
@@ -2541,12 +3304,23 @@ proc editorPaneModel(rt: TuiRuntime; model: var ShellModel; follow: bool) =
     model.edit.caretViewColumn = buf.doc.caretViewColumn
     model.edit.overflowMarkers = markers
     model.edit.selected = selectedCells(buf)
+    model.edit.hintLine = rt.app.editorPointer.hintLine
+    model.edit.extraCarets = buf.doc.secondaryCarets
     model.edit.findMarks = marks
   else:
     model.source.hview = buf.hview
     model.source.caretViewColumn = buf.doc.caretViewColumn
     model.source.overflowMarkers = markers
     model.source.findMarks = marks
+    # The shown document's columns and the editor's display options
+    # (`editor_display`), as the Edit pane takes them (`editPaneModelFor`).
+    let es = rt.app.editorSettings
+    model.source.policy = buf.doc.viewPolicy
+    model.source.lineNumbers = es.lineNumbers
+    model.source.renderWhitespace = es.renderWhitespace
+    model.source.bracketCells = buf.doc.bracketCellsOf(es.matchBrackets)
+    model.source.occurrences = buf.doc.occurrenceCellsOf(
+      es.occurrencesHighlight, first, rows)
 
 proc syncOutputViews(rt: TuiRuntime) =
   ## The output panes' widths, before a frame: Build Output's content (the
@@ -2649,7 +3423,7 @@ proc routeHorizontalWheel(rt: TuiRuntime; event: MouseEvent;
     return false
   let at = rt.layoutGeometry().paneAt(event.row, event.col)
   var pane = if at.found: at.region.pane else: paneEditor
-  if rt.maximize.active:
+  if rt.shownZoom.active:
     for kind in [paneEditor, paneTerminalOutput, paneBuildOutput,
                  paneEventLog, paneCalltrace, paneState]:
       if rt.paintedAreaOf(kind).contains(event.row, event.col):
@@ -2794,7 +3568,6 @@ proc testsControlTitleAt(rt: TuiRuntime; row, col: int): string =
   let t = rt.app.tests.testsTargetAt(screen, area, row, col)
   case t.kind
   of tpRun: rt.app.tests.run.title
-  of tpRefresh: rt.app.tests.rows[t.row].refresh.title
   of tpOpen: rt.app.tests.rows[t.row].open.title
   else: ""
 
@@ -2804,7 +3577,8 @@ proc testsHoverPointer(rt: TuiRuntime; event: MouseEvent;
   ## puts the hovered control's title on the status line, and leaving it
   ## gives the line back (`shellScreenOf` shows the hover over the
   ## notification, which it does not replace).
-  let title = rt.testsControlTitleAt(event.row, event.col)
+  let title = if rt.caps.screenReader: ""   # §9.4 SR-D4: no hover speaks
+              else: rt.testsControlTitleAt(event.row, event.col)
   if title != rt.app.testsHover:
     rt.app.testsHover = title
     outcome.repaint = true
@@ -3020,8 +3794,12 @@ proc requestSourceScroll(rt: TuiRuntime; scroll: SourceScroll;
 proc lowLevelPaneShown*(rt: TuiRuntime): bool =
   ## Whether the Low Level Code pane is on screen — what the host tells the
   ## session's `LowLevelCodeVM` (`setShown`), so the listing is asked for
-  ## only then.
-  rt.paneAreaOf(paneLowLevelCode).width > 0
+  ## only then. On screen is the terminal's own screen, or an editor's window
+  ## showing the hosted pane (`hostedRows`, 0 once the editor closes it):
+  ## until 2026-11-12 only the first counted, and an editor's Low Level Code
+  ## pane was never sent a listing.
+  rt.paneAreaOf(paneLowLevelCode).width > 0 or
+    rt.hostedRows.getOrDefault(paneLowLevelCode, 0) > 0
 
 proc lowLevelPaneScreen*(rt: TuiRuntime): tuple[area: CellArea,
                                                screen: LowLevelPaneScreen] =
@@ -3036,12 +3814,45 @@ proc lowLevelPaneScreen*(rt: TuiRuntime): tuple[area: CellArea,
                         result.area.row + result.area.height)
   result.screen = paintLowLevelCode(g, result.area, rt.app.lowLevel)
 
-proc revealLowLevelRow(rt: TuiRuntime; row: int) =
+proc macroExpansionPaneScreen*(rt: TuiRuntime): tuple[area: CellArea,
+    screen: MacroExpansionPaneScreen] =
+  ## §E15: the Macro Expansion pane below its strip, and where the painter put
+  ## its rows — the arithmetic a press is read back with.
+  let under = rt.paneAreaOf(paneMacroExpansion)
+  result.area = CellArea(col: under.col, row: under.row + 1,
+                         width: under.width, height: max(0, under.height - 1))
+  if result.area.width <= 0:
+    return
+  var g = newStyledGrid(result.area.col + result.area.width,
+                        result.area.row + result.area.height)
+  result.screen = paintMacroExpansion(g, result.area, rt.app.macroExpansion)
+
+proc lowLevelListRows(rt: TuiRuntime): int =
+  ## How many rows of the listing the pane shows: the terminal's screen's,
+  ## or an editor's window's (`hostedRows`), less the header — 1 while the
+  ## pane is shown nowhere.
+  let (_, screen) = rt.lowLevelPaneScreen()
+  if screen.listRows > 0: screen.listRows
+  else: max(1, rt.hostedRows.getOrDefault(paneLowLevelCode, 0) - 1)
+
+proc revealLowLevelRow*(rt: TuiRuntime; row: int) =
   ## Keep display row `row` of the listing in view.
   if row < 0:
     return
-  let (_, screen) = rt.lowLevelPaneScreen()
-  rt.app.lowLevel.scrollTop = rt.app.lowLevel.revealRow(screen.listRows, row)
+  rt.app.lowLevel.scrollTop = rt.app.lowLevel.revealRow(rt.lowLevelListRows(), row)
+
+proc revealAnchoredRow*(rt: TuiRuntime; row: int) =
+  ## A generated-code listing's anchored row (`LowLevelPaneModel.activeRow`)
+  ## brought into view WITH WHAT FOLLOWS IT: the C a line compiled to is the
+  ## run of rows from its anchor on, so the anchor is put a quarter of the
+  ## way down rather than wherever the least scroll leaves it (at the
+  ## bottom edge, with the run below it hidden). In a pane shown nowhere yet
+  ## the anchor is the top row, which a window opened later keeps.
+  if row < 0:
+    return
+  let rows = rt.lowLevelListRows()
+  rt.app.lowLevel.scrollTop = clampLowLevelTop(rt.app.lowLevel.rows.len,
+                                               row - rows div 4, rows)
 
 proc scrollLowLevel(rt: TuiRuntime; delta: int; outcome: var RuntimeOutcome) =
   ## The wheel over the listing scrolls it.
@@ -3107,6 +3918,31 @@ proc syncLowLevelCursor(rt: TuiRuntime) =
   if rt.app.lowLevel.linkedRow >= 0:
     rt.revealLowLevelRow(rt.app.lowLevel.linkedRow)
 
+const GeneratedCTarget = "nim.c"
+  ## The Generated Code Listing's Nim target (`generated_code_operation`).
+
+proc nimTraceDocument(rt: TuiRuntime): tuple[path: string;
+                                              lines: seq[string]]
+
+proc generatedCodeSubject(rt: TuiRuntime): tuple[path: string; line: int] =
+  ## The source position "View Generated C Source" is about: Edit mode's
+  ## caret in its buffer; in Debug mode the command context — an editor's
+  ## cursor (`source/cursor`, `pane_server.applyCursor`), the terminal's
+  ## stop until a move — else the shown source at the caret.
+  # AN EDITOR'S CURSOR FIRST: a hosted session's source window is the
+  # editor's (`hostedRows[paneEditor]`), and the runtime's own buffer is
+  # only the shown source's read-only copy (PLAT-68), whose caret is not
+  # where the user is.
+  if rt.hostedRows.hasKey(paneEditor) and rt.context.file.len > 0 and
+     rt.context.line > 0:
+    return (rt.context.file, rt.context.line)
+  let buf = rt.editorBuffer()
+  if not buf.isNil:
+    return (rt.nimTraceDocument().path, buf.caretLine)
+  if rt.context.file.len > 0 and rt.context.line > 0:
+    return (rt.context.file, rt.context.line)
+  (rt.app.source.path, rt.editorCaretLine())
+
 proc openLowLevelCode(rt: TuiRuntime; outcome: var RuntimeOutcome) =
   ## `view.low-level-code` (Alt+1, the desktop's `aLowLevel1`): the Low Level
   ## Code pane opened BESIDE THE SOURCE — the editor's region split, the
@@ -3138,6 +3974,58 @@ proc openLowLevelCode(rt: TuiRuntime; outcome: var RuntimeOutcome) =
     if rt.app.lowLevel.executionRow >= 0:
       rt.revealLowLevelRow(rt.app.lowLevel.executionRow)
   rt.note(LowLevelCodeTitle & " beside the source")
+
+proc showMacroExpansionPane*(rt: TuiRuntime): string =
+  ## Editor-Hosted-Front-Ends §E15: the Macro Expansion pane placed BESIDE THE
+  ## SOURCE — the editor's region split, the pane after it, as
+  ## `openLowLevelCode` places its own — when an expansion opens and no layout
+  ## holds the pane; brought forward when one does. The focus stays where it
+  ## was: the user toggled from the source, and steps from it. "" when the
+  ## pane is shown, else why not. A hosted session's layout is the server's,
+  ## which places the pane itself (`pane_server.placeBesideSource`).
+  if rt.hostedRows.hasKey(paneEditor):
+    rt.macroExpansionWanted = true
+    return ""
+  if not rt.layoutBindingEnabled():
+    return "Macro Expansion: the layout is not rearrangeable in this session"
+  let b = rt.app.layoutBinding
+  let acted =
+    if b.layout.tree.contains(paneMacroExpansion):
+      b.dispatch(cmdActivateTab(paneMacroExpansion))
+    else:
+      b.dispatch(cmdSplit(paneEditor, paneMacroExpansion, saRow, ssAfter))
+  if acted.status == lasApplied:
+    rt.afterLayoutCommit()
+    rt.rebuildFocus()
+  elif not b.layout.tree.contains(paneMacroExpansion):
+    return "the Macro Expansion pane could not be placed beside the source: " &
+           acted.message
+  ""
+
+proc toggleMacroExpansionAt(rt: TuiRuntime; path: string; line: int;
+                            outcome: var RuntimeOutcome) =
+  ## Toggle Macro Expansion on the call at `path:line` (§E15): the host asks
+  ## the replay through the session's `MacroExpansionVM`; an expansion that
+  ## opened is shown beside the source. The status line says what happened.
+  outcome.repaint = true
+  if rt.app.toggleMacroExpansion.isNil:
+    rt.note("Toggle Macro Expansion: this window has no recording to " &
+            "expand a macro of")
+    outcome.refused = rt.app.notification
+    return
+  let answer = rt.app.toggleMacroExpansion(path, line)
+  if not answer.ok:
+    # A line that expands nothing is a refusal: an editor's `operation/run`
+    # answers `ok: false` with it (§E9).
+    rt.note(answer.detail)
+    outcome.refused = answer.detail
+    return
+  if answer.opened:
+    let why = rt.showMacroExpansionPane()
+    if why.len > 0:
+      rt.note(why)
+      return
+  rt.note(answer.detail)
 
 proc runLowLevelKeyOperation(rt: TuiRuntime; operation: string;
                              outcome: var RuntimeOutcome): bool =
@@ -3184,6 +4072,572 @@ proc runLowLevelKeyOperation(rt: TuiRuntime; operation: string;
     r.handled
   else: false
 
+# ---------------------------------------------------------------------------
+# PLAT-63: the Verification pane — a Verno run's findings by kind (K64-K66)
+# ---------------------------------------------------------------------------
+
+proc verificationPaneScreen*(rt: TuiRuntime): tuple[area: CellArea,
+    screen: VerificationPaneScreen] =
+  ## Verification below its strip, and where the painter put its parts — the
+  ## arithmetic a press is read back with.
+  let under = rt.paneAreaOf(paneVerification)
+  result.area = CellArea(col: under.col, row: under.row + 1,
+                         width: under.width, height: max(0, under.height - 1))
+  if result.area.width <= 0:
+    return
+  var g = newStyledGrid(result.area.col + result.area.width,
+                        result.area.row + result.area.height)
+  result.screen = paintVerification(g, result.area, rt.app.verification)
+
+proc scrollVerification(rt: TuiRuntime; delta: int;
+                        outcome: var RuntimeOutcome) =
+  ## The wheel over Verification scrolls its list.
+  let (_, screen) = rt.verificationPaneScreen()
+  rt.app.verification.scrollTop = clampVerificationTop(
+    rt.app.verification.lines.len, rt.app.verification.scrollTop + delta,
+    screen.listRows)
+  outcome.repaint = true
+
+proc revealVerificationCursor(rt: TuiRuntime) =
+  ## Keep the cursor's line in Verification's view.
+  let at = rt.app.verification.lineOfSelected
+  if at < 0:
+    return
+  let (_, screen) = rt.verificationPaneScreen()
+  rt.app.verification.scrollTop = rt.app.verification.revealLine(
+    screen.listRows, at)
+
+proc actOnVerification*(rt: TuiRuntime; act: VerificationAct;
+                        outcome: var RuntimeOutcome): VerificationActResult =
+  ## Hand `act` to the host (`TuiApp.verificationAct`), which does it through
+  ## the window's `VerificationVM` and refreshes the pane; its words go to the
+  ## status line and copied text to the clipboard. The cursor stays in view;
+  ## a file opened in the editor has the keyboard (EMT-D21's rule, as a
+  ## Problems row's).
+  outcome.repaint = true
+  if rt.app.verificationAct.isNil:
+    rt.note("this window has no Verification pane host")
+    return
+  result = rt.app.verificationAct(act)
+  if result.copied.len > 0:
+    rt.copyToClipboard(result.copied, "the line")
+  if result.note.len > 0 and result.copied.len == 0:
+    rt.note(result.note)
+  rt.revealVerificationCursor()
+
+proc runVerificationKeyOperation(rt: TuiRuntime; operation: string;
+                                 outcome: var RuntimeOutcome): bool =
+  ## PLAT-63 FROM THE KEYBOARD, while Verification has the focus (a list
+  ## pane, CUA-Keymap.md §3.6): Up / Down (and the modal bases' `j` / `k`),
+  ## Home / End and the pages move the cursor; Enter is the press on its
+  ## line. Answers whether `operation` was the pane's.
+  case operation
+  of "list.focus-next", "list.focus-previous", "list.focus-first",
+     "list.focus-last", "list.focus-page-down", "list.focus-page-up",
+     "editor.scroll-line-down", "editor.scroll-line-up":
+    let (_, screen) = rt.verificationPaneScreen()
+    discard rt.actOnVerification(VerificationAct(kind: vrKey,
+      operation: operation, page: max(1, screen.listRows - 1)), outcome)
+    true
+  of "list.activate":
+    discard rt.actOnVerification(VerificationAct(kind: vrActivate), outcome)
+    true
+  else: false
+
+
+# ---------------------------------------------------------------------------
+# PLAT-59: the Visual Replay panes
+# ---------------------------------------------------------------------------
+
+proc nowMonoMs(): int64 =
+  ## The Visual Replay scrubbers' clock (the coalescing window): monotonic.
+  getMonoTime().ticks div 1_000_000
+
+const
+  VisualTickMs* = 16
+    ## How soon the loop wakes while the Visual Replay panes have work due
+    ## (`visualBusy`): playback's pace and a held scrubber's coalesced frame.
+  VisualPanes* = {paneVideoPlayer, panePixelHistory, paneShaderDebug}
+
+proc visualContentArea(rt: TuiRuntime; kind: PaneKind): CellArea =
+  ## A Visual Replay pane's content, below its strip; empty when off screen.
+  let under = rt.paneAreaOf(kind)
+  if under.width <= 0 or under.height <= 1:
+    return CellArea()
+  CellArea(col: under.col, row: under.row + 1, width: under.width,
+           height: under.height - 1)
+
+proc videoPlayerScreen*(rt: TuiRuntime): tuple[area: CellArea,
+                                               screen: FrameViewerScreen] =
+  ## The Video Player pane below its strip, and where the painter put its
+  ## parts — the arithmetic a press is read back with.
+  result.area = rt.visualContentArea(paneVideoPlayer)
+  if result.area.width <= 0:
+    return
+  var g = newStyledGrid(result.area.col + result.area.width,
+                        result.area.row + result.area.height)
+  result.screen = paintFrameViewer(g, result.area, rt.app.frameViewer)
+
+proc videoPictureSize*(rt: TuiRuntime): tuple[cols, rows: int] =
+  ## The cells the picture may take in the Video Player pane: what the host
+  ## fits the frame to.
+  let area = rt.visualContentArea(paneVideoPlayer)
+  if area.width <= 0:
+    return (0, 0)
+  var m = rt.app.frameViewer
+  m.pane = true
+  let reserved = 1 + (if m.hasTransport(area): 1 else: 0) +
+                 (if m.hasFrameScrubber(area): 1 else: 0) +
+                 (if m.hasDrawScrubber(area): 1 else: 0) +
+                 (if m.magnified: 1 else: 0)
+  (area.width, max(0, area.height - reserved))
+
+proc pixelHistoryScreen*(rt: TuiRuntime): tuple[area: CellArea,
+                                                screen: PixelHistoryPaneScreen] =
+  result.area = rt.visualContentArea(panePixelHistory)
+  if result.area.width <= 0:
+    return
+  var g = newStyledGrid(result.area.col + result.area.width,
+                        result.area.row + result.area.height)
+  result.screen = paintPixelHistory(g, result.area, rt.app.pixelHistory)
+
+proc shaderDebugScreen*(rt: TuiRuntime): tuple[area: CellArea,
+                                               screen: ShaderDebugPaneScreen] =
+  result.area = rt.visualContentArea(paneShaderDebug)
+  if result.area.width <= 0:
+    return
+  var g = newStyledGrid(result.area.col + result.area.width,
+                        result.area.row + result.area.height)
+  result.screen = paintShaderDebug(g, result.area, rt.app.shaderDebug)
+
+proc actOnVisual*(rt: TuiRuntime; act: VisualAct;
+                  outcome: var RuntimeOutcome): VisualActResult =
+  ## Hand `act` to the host (`TuiApp.visualAct`), which does it over the
+  ## session's `VisualReplayPanesVM` and refreshes the three panes; its words
+  ## go to the status line.
+  outcome.repaint = true
+  if rt.app.visualAct.isNil:
+    rt.note("this recording carries no graphics")
+    return
+  result = rt.app.visualAct(act)
+  if result.note.len > 0:
+    rt.note(result.note)
+
+proc closeMagnifier(rt: TuiRuntime) =
+  rt.app.frameViewer.magnified = false
+
+proc openMagnifierAtCell(rt: TuiRuntime; col, row: int;
+                         outcome: var RuntimeOutcome): bool =
+  ## §5's FIRST stage: the cell under a press (or the frame's centre for the
+  ## keyboard's `p`) opened into a magnifier over the source pixels it
+  ## shows; the picker is on until a pixel is committed or it is cancelled.
+  let (area, screen) = rt.videoPlayerScreen()
+  let m = rt.app.frameViewer
+  if not m.hasRaster or screen.pictureTop < 0 or screen.pictureRows <= 0:
+    rt.note("there is no frame to pick a pixel from")
+    outcome.repaint = true
+    return false
+  let localCol = max(0, min(col - area.col, max(0, screen.pictureCols - 1)))
+  let localRow = max(0, min(row - screen.pictureTop,
+                            max(0, screen.pictureRows - 1)))
+  let (cols, rows) = rt.videoPictureSize()
+  try:
+    rt.app.frameViewer = openMagnifierAt(m, localCol, localRow, cols,
+                                         max(1, rows))
+  except CatchableError as e:
+    rt.note(e.msg)
+    outcome.repaint = true
+    return false
+  discard rt.actOnVisual(VisualAct(kind: vaPickerState, on: true), outcome)
+  rt.note(describeMagnifier(rt.app.frameViewer.magnifier) &
+          " — arrows move, Enter picks, Esc cancels")
+  true
+
+proc commitMagnifier(rt: TuiRuntime; outcome: var RuntimeOutcome) =
+  ## §5's SECOND stage committed: the magnifier's pixel goes to the pixel
+  ## history and the shader debugger (`selectPixel`), and the picker closes.
+  if not rt.app.frameViewer.magnified:
+    return
+  let (x, y) = rt.app.frameViewer.magnifier.pickedPixel()
+  rt.closeMagnifier()
+  discard rt.actOnVisual(VisualAct(kind: vaPickPixel, x: x, y: y), outcome)
+
+proc cancelPicker(rt: TuiRuntime; outcome: var RuntimeOutcome) =
+  rt.closeMagnifier()
+  discard rt.actOnVisual(VisualAct(kind: vaPickerState, on: false), outcome)
+
+proc playerAction(rt: TuiRuntime; action: VideoPlayerAction;
+                  outcome: var RuntimeOutcome) =
+  discard rt.actOnVisual(VisualAct(kind: vaPlayer, action: action), outcome)
+
+proc openPickerByKeyboard(rt: TuiRuntime; outcome: var RuntimeOutcome) =
+  ## `video-player.toggle-picker` with the picker off: §5's first stage at the
+  ## frame's centre — the magnifier — or, with no frame drawn, the player's
+  ## own picker state.
+  let (area, screen) = rt.videoPlayerScreen()
+  if screen.pictureTop >= 0:
+    discard rt.openMagnifierAtCell(area.col + screen.pictureCols div 2,
+      screen.pictureTop + screen.pictureRows div 2, outcome)
+  else:
+    rt.playerAction(VpaTogglePicker, outcome)
+
+proc togglePicker(rt: TuiRuntime; outcome: var RuntimeOutcome) =
+  if rt.app.frameViewer.magnified or rt.app.frameViewer.transport.picker:
+    rt.cancelPicker(outcome)
+  else:
+    rt.openPickerByKeyboard(outcome)
+
+proc moveMagnifier(rt: TuiRuntime; dx, dy: int; outcome: var RuntimeOutcome) =
+  rt.app.frameViewer = rt.app.frameViewer.moveCursorBy(dx, dy)
+  rt.note(describeMagnifier(rt.app.frameViewer.magnifier))
+  outcome.repaint = true
+
+proc videoPlayerFocused(rt: TuiRuntime): bool =
+  let (had, focused) = rt.focus.focusedPane()
+  had and focused == paneVideoPlayer and rt.app.frameViewer.pane
+
+proc syncVideoPlayerLayers(rt: TuiRuntime) =
+  ## The picker's layer while it is on, the magnifier's over it while that is
+  ## open — owned by the pane, so their keys hold only while it has the focus.
+  var wanted: seq[tuple[table, label: string]] = @[]
+  if rt.app.frameViewer.pane and
+     (rt.app.frameViewer.transport.picker or rt.app.frameViewer.magnified):
+    wanted.add (VideoPickerTable, "PICKER")
+  if rt.app.frameViewer.pane and rt.app.frameViewer.magnified:
+    wanted.add (VideoMagnifierTable, "PICKER")
+  rt.router.syncOwnedLayers($paneVideoPlayer, wanted)
+
+proc videoPlayerOwnsToken*(rt: TuiRuntime; token: string): bool =
+  ## Whether `token` reaches one of the Video Player's operations from where
+  ## the focus is now (its rows in `overlay_rows`): a question for the suites,
+  ## answered by the router itself.
+  rt.syncVideoPlayerLayers()
+  let res = rt.probeKey(rt.keyOf(token))
+  res.kind == erOperation and res.operation.startsWith("video-player.")
+
+proc routeVideoPlayerDrag*(rt: TuiRuntime; event: MouseEvent;
+                           outcome: var RuntimeOutcome): bool =
+  ## A press held on one of the Video Player's scrubbers (Coarse, Precision,
+  ## Zoom Slider, or Draw-Call): motion follows the pointer smoothly, and the
+  ## release settles where it is.
+  let m = rt.app.frameViewer
+  if not m.pane or not (m.scrubbing or m.precisionScrubbing or
+                        m.zoomScrubbing or m.drawScrubbing):
+    return false
+  let (area, _) = rt.videoPlayerScreen()
+  if m.zoomScrubbing:
+    let z = m.zoomAtColumn(area, event.col)
+    rt.app.frameViewer.precisionZoom = z
+    rt.app.frameViewer.precisionZoomSet = true
+    if event.kind != mekMotion:
+      rt.app.frameViewer.zoomScrubbing = false
+    outcome.repaint = true
+    return event.kind in {mekMotion, mekRelease}
+  let axis = if m.drawScrubbing: scrubDraw else: scrubFrame
+  let at =
+    if m.precisionScrubbing: m.precisionFrameAtColumn(area, event.col)
+    elif axis == scrubFrame: m.frameAtColumn(area, event.col)
+    else: m.drawAtColumn(area, event.col)
+  case event.kind
+  of mekMotion:
+    if at >= 0:
+      if not m.precisionScrubbing and axis == scrubFrame:
+        rt.app.frameViewer.precisionCenterFrame = at
+      discard rt.actOnVisual(VisualAct(kind: vaScrubDrag, axis: axis,
+                                       position: at,
+                                       nowMs: float(nowMonoMs())), outcome)
+  of mekRelease:
+    if m.precisionScrubbing:
+      rt.app.frameViewer.precisionScrubbing = false
+      rt.app.frameViewer.precisionCenterFrame = max(0, at)
+    elif axis == scrubFrame:
+      rt.app.frameViewer.precisionCenterFrame = max(0, at)
+    discard rt.actOnVisual(VisualAct(kind: vaScrubRelease, axis: axis,
+                                     position: max(0, at),
+                                     nowMs: float(nowMonoMs())), outcome)
+  else:
+    rt.app.frameViewer.precisionScrubbing = false
+    discard rt.actOnVisual(VisualAct(kind: vaScrubRelease, axis: axis,
+                                     position: max(0, at),
+                                     nowMs: float(nowMonoMs())), outcome)
+    return false
+  true
+
+proc pressVideoPlayer(rt: TuiRuntime; event: MouseEvent;
+                      outcome: var RuntimeOutcome): bool =
+  ## A press in the Video Player: a transport control, a scrubber (Coarse,
+  ## Precision, Zoom Slider, or Draw-Call), the picture (§5's stages), or
+  ## nothing.
+  if event.button != mbLeft or not rt.app.frameViewer.pane:
+    return false
+  rt.app.layoutBinding.focus = paneVideoPlayer
+  discard rt.focus.focusPaneKind(paneVideoPlayer)
+  let (area, screen) = rt.videoPlayerScreen()
+  let m = rt.app.frameViewer
+  if event.row == screen.transportRow:
+    for b in screen.transportButtons:
+      if event.col >= b.col and event.col < b.col + b.width:
+        # K69: the button runs the operation it carries.
+        discard rt.pressElement(event, paneVideoPlayer, ekButton,
+                                VideoPlayerOperations[b.action],
+                                ContextTarget(pane: paneVideoPlayer), outcome)
+        return true
+    return true
+  if event.row == screen.scrubberRow and screen.scrubberRow >= 0:
+    let f = m.frameAtColumn(area, event.col)
+    if f >= 0:
+      rt.app.frameViewer.precisionScrubbing = false
+      rt.app.frameViewer.precisionCenterFrame = f
+      discard rt.actOnVisual(VisualAct(kind: vaScrubBegin, axis: scrubFrame,
+                                       position: f,
+                                       nowMs: float(nowMonoMs())), outcome)
+    return true
+  if event.row == screen.precisionScrubberRow and screen.precisionScrubberRow >= 0:
+    if event.col == screen.precisionStepBackCol:
+      discard rt.pressElement(event, paneVideoPlayer, ekButton,
+                              VideoPlayerOperations[VpaStepFrameBack],
+                              ContextTarget(pane: paneVideoPlayer), outcome)
+      return true
+    if event.col == screen.precisionStepFwdCol:
+      discard rt.pressElement(event, paneVideoPlayer, ekButton,
+                              VideoPlayerOperations[VpaStepFrameForward],
+                              ContextTarget(pane: paneVideoPlayer), outcome)
+      return true
+    if screen.zoomSliderRow == event.row and screen.zoomSliderWidth > 0 and
+       event.col >= screen.zoomSliderCol and
+       event.col < screen.zoomSliderCol + screen.zoomSliderWidth:
+      rt.app.frameViewer.precisionZoom = m.zoomAtColumn(area, event.col)
+      rt.app.frameViewer.precisionZoomSet = true
+      rt.app.frameViewer.zoomScrubbing = true
+      outcome.repaint = true
+      return true
+    if screen.precisionScrubberWidth > 0 and
+       event.col >= screen.precisionScrubberCol and
+       event.col < screen.precisionScrubberCol + screen.precisionScrubberWidth:
+      let f = m.precisionFrameAtColumn(area, event.col)
+      if f >= 0:
+        if rt.app.frameViewer.precisionCenterFrame < 0:
+          rt.app.frameViewer.precisionCenterFrame = m.frameIndex
+        rt.app.frameViewer.precisionScrubbing = true
+        discard rt.actOnVisual(VisualAct(kind: vaScrubBegin, axis: scrubFrame,
+                                         position: f,
+                                         nowMs: float(nowMonoMs())), outcome)
+      return true
+    return true
+  if event.row == screen.drawScrubberRow and screen.drawScrubberRow >= 0:
+    let d = m.drawAtColumn(area, event.col)
+    if d >= 0:
+      discard rt.actOnVisual(VisualAct(kind: vaScrubBegin, axis: scrubDraw,
+                                       position: d,
+                                       nowMs: float(nowMonoMs())), outcome)
+    return true
+  if screen.pictureTop >= 0 and event.row >= screen.pictureTop and
+     event.row < screen.pictureTop + screen.pictureRows and
+     event.col >= area.col and event.col < area.col + screen.pictureCols:
+    # K72: the frame is a value; its press is the pointer keymap's
+    # (`video-player.select-pixel`), on the cell pressed.
+    discard rt.pressElement(event, paneVideoPlayer, ekValue, "",
+                            ContextTarget(pane: paneVideoPlayer,
+                                          column: event.col, line: event.row),
+                            outcome)
+    return true
+  false
+
+proc selectPixelAtCell(rt: TuiRuntime; col, row: int;
+                       outcome: var RuntimeOutcome) =
+  ## `video-player.select-pixel` on the terminal: §5's first stage (the
+  ## magnifier over the cell pressed), or with the magnifier open its second
+  ## stage — the pixel under the press, committed.
+  let (area, screen) = rt.videoPlayerScreen()
+  let m = rt.app.frameViewer
+  if m.magnified:
+    let (cc, cr) = m.magnifier.cursorCell()
+    let dx = (col - area.col - cc) div max(1, m.magnifier.zoomCols)
+    let dy = (row - screen.pictureTop - cr) div max(1, m.magnifier.zoomRows)
+    rt.app.frameViewer = m.moveCursorBy(dx, dy)
+    rt.commitMagnifier(outcome)
+  else:
+    discard rt.openMagnifierAtCell(col, row, outcome)
+
+proc pressPixelHistory(rt: TuiRuntime; event: MouseEvent;
+                       outcome: var RuntimeOutcome): bool =
+  ## A press on a history row navigates (the desktop's click); a right press
+  ## opens its menu (K76).
+  if event.button notin {mbLeft, mbRight} or not rt.app.pixelHistory.loaded:
+    return false
+  rt.app.layoutBinding.focus = panePixelHistory
+  discard rt.focus.focusPaneKind(panePixelHistory)
+  let (_, screen) = rt.pixelHistoryScreen()
+  let t = screen.historyTargetAt(rt.app.pixelHistory, event.row)
+  if t.kind != vtHistoryRow:
+    return true
+  if event.button == mbRight:
+    # K76: the row selected, its menu opened, as a Constraints row's is.
+    discard rt.actOnVisual(VisualAct(kind: vaHistorySelect, index: t.index),
+                           outcome)
+    rt.openContextMenu(pixelHistoryEntryContextMenu(t.index), event.row,
+                       event.col, outcome)
+    return true
+  # K73: a row's press is the pointer keymap's (`pixel-history.activate`).
+  discard rt.pressElement(event, panePixelHistory, ekRow, "",
+                          ContextTarget(pane: panePixelHistory,
+                                        index: int64(t.index)), outcome)
+  true
+
+proc pressShaderDebug(rt: TuiRuntime; event: MouseEvent;
+                      outcome: var RuntimeOutcome): bool =
+  if event.button != mbLeft or not rt.app.shaderDebug.loaded:
+    return false
+  rt.app.layoutBinding.focus = paneShaderDebug
+  discard rt.focus.focusPaneKind(paneShaderDebug)
+  let (_, screen) = rt.shaderDebugScreen()
+  let t = screen.shaderTargetAt(event.row, event.col)
+  if t.kind == vtShaderButton:
+    # K74: the button runs the operation it carries, on its own step.
+    discard rt.pressElement(event, paneShaderDebug, ekButton,
+                            "shader-debug.step",
+                            ContextTarget(pane: paneShaderDebug,
+                                          text: $t.button), outcome)
+  true
+
+proc revealHistory(rt: TuiRuntime; row: int) =
+  let (_, screen) = rt.pixelHistoryScreen()
+  rt.app.pixelHistory.scrollTop =
+    rt.app.pixelHistory.revealHistoryRow(screen.listRows, row)
+
+proc scrollPixelHistory(rt: TuiRuntime; delta: int;
+                        outcome: var RuntimeOutcome) =
+  let (_, screen) = rt.pixelHistoryScreen()
+  rt.app.pixelHistory.scrollTop = clampHistoryTop(
+    rt.app.pixelHistory.rows.len, rt.app.pixelHistory.scrollTop + delta,
+    screen.listRows)
+  outcome.repaint = true
+
+proc runVisualKeyOperation(rt: TuiRuntime; pane: PaneKind; operation: string;
+                           outcome: var RuntimeOutcome): bool =
+  ## The list keys in the Pixel History (a row's cursor; `list.activate`
+  ## navigates) and the Shader Debug pane (the step: next / previous, first /
+  ## last). Answers whether `operation` was the pane's.
+  case pane
+  of panePixelHistory:
+    let m = rt.app.pixelHistory
+    if m.rows.len == 0:
+      return false
+    let (_, screen) = rt.pixelHistoryScreen()
+    let page = max(1, screen.listRows - 1)
+    let at = m.selected
+    let target =
+      case operation
+      of "list.focus-next": (if at < 0: 0 else: min(at + 1, m.rows.len - 1))
+      of "list.focus-previous": (if at < 0: 0 else: max(at - 1, 0))
+      of "list.focus-first": 0
+      of "list.focus-last": m.rows.len - 1
+      of "list.focus-page-down": min(max(at, 0) + page, m.rows.len - 1)
+      of "list.focus-page-up": max(max(at, 0) - page, 0)
+      of "list.activate": -2
+      of "context-menu.open": -4
+      else: -3
+    if target == -3:
+      return false
+    if target == -4:
+      # K76 from the keyboard: the selected row's menu, beside it.
+      if at < 0:
+        rt.note("no row of the Pixel History is selected")
+        outcome.repaint = true
+        return true
+      let row = if screen.listTop >= 0: screen.listTop + at - screen.top
+                else: 1
+      let area = rt.visualContentArea(panePixelHistory)
+      rt.openContextMenu(pixelHistoryEntryContextMenu(at), row,
+                         area.col + 2, outcome)
+      return true
+    if target == -2:
+      if at >= 0:
+        discard rt.actOnVisual(VisualAct(kind: vaHistoryActivate, index: at),
+                               outcome)
+      return true
+    discard rt.actOnVisual(VisualAct(kind: vaHistorySelect, index: target),
+                           outcome)
+    rt.revealHistory(target)
+    true
+  of paneShaderDebug:
+    let button =
+      case operation
+      of "list.focus-next": sbStep
+      of "list.focus-previous": sbBack
+      of "list.focus-first": sbFirst
+      of "list.focus-last": sbLast
+      else: return false
+    discard rt.actOnVisual(VisualAct(kind: vaShaderStep, button: button),
+                           outcome)
+    true
+  else: false
+
+proc noteEngineRefusal*(rt: TuiRuntime; words: string) =
+  ## The engine refused this recording and its graphics opened anyway: said on
+  ## the status row, where the terminal says everything else that happened.
+  rt.note(words)
+
+proc setVisualReplayPanes*(rt: TuiRuntime; on: bool): bool =
+  ## Visual-Replay.md § Activation, on the terminal: the Video Player added
+  ## as a tab beside the editor and Pixel History and Shader Debug as tabs
+  ## beside the state pane when the recording carries graphics — ADDITIVE,
+  ## the user's arrangement otherwise untouched and the tabs they had kept
+  ## active — and removed again for one that does not. Whether the layout
+  ## changed.
+  if not rt.layoutBindingEnabled():
+    return false
+  let b = rt.app.layoutBinding
+  var changed = false
+  if on:
+    let editorActive = b.layout.tree.contains(paneEditor)
+    for (pane, beside) in [(paneVideoPlayer, paneEditor),
+                           (panePixelHistory, paneState),
+                           (paneShaderDebug, panePixelHistory)]:
+      if b.layout.tree.contains(pane):
+        continue
+      var acted: LayoutAction
+      if b.layout.tree.contains(beside):
+        acted = b.dispatch(cmdAddPane(pane, after = some(beside)))
+        if acted.status == lasApplied:
+          # A bare leaf (the editor) gets the tab as a stack of two; one in a
+          # stack already took it there.
+          discard b.dispatch(cmdMergeIntoStack(pane, beside))
+      else:
+        acted = b.dispatch(cmdAddPane(pane))
+      if acted.status == lasApplied:
+        changed = true
+    # The user's tabs stay the ones shown (additive placement).
+    if editorActive and b.layout.tree.contains(paneEditor):
+      discard b.dispatch(cmdActivateTab(paneEditor))
+    if b.layout.tree.contains(paneState):
+      discard b.dispatch(cmdActivateTab(paneState))
+  else:
+    for pane in [paneShaderDebug, panePixelHistory, paneVideoPlayer]:
+      if b.layout.tree.contains(pane):
+        if b.dispatch(cmdRemovePane(pane)).status == lasApplied:
+          changed = true
+  if changed:
+    rt.afterLayoutCommit()
+    rt.rebuildFocus()
+  changed
+
+proc showVisualPane*(rt: TuiRuntime; pane: PaneKind) =
+  ## Bring a Visual Replay pane's tab forward (a picked pixel shows its
+  ## history), keeping the focus where it is.
+  if not rt.layoutBindingEnabled():
+    return
+  let b = rt.app.layoutBinding
+  if b.layout.tree.contains(pane) and
+     b.dispatch(cmdActivateTab(pane)).status == lasApplied:
+    rt.afterLayoutCommit()
+    # The tab brought forward is now its stack's pane on screen: the focus
+    # ring is re-derived so a press on it can focus it. Left stale, the ring
+    # still named the tab it replaced, the press's `focusPaneKind` found no
+    # region, and the row's operation (`pixel-history.activate`, whose table
+    # wants the pane focused) was "not available in the terminal".
+    rt.rebuildFocus()
+
 proc openWorkingFileAt*(rt: TuiRuntime; path: string; line, col: int): string =
   ## PLAT-55 (K35): a working-tree file opened in Edit mode's editor — the
   ## `:e` route (`editServices.readFile`, `EditSession.openFile`) — with the
@@ -3204,16 +4658,131 @@ proc openWorkingFileAt*(rt: TuiRuntime; path: string; line, col: int): string =
   if not opened.ok:
     return opened.message
   if rt.app.editSession.isNil:
-    rt.app.editSession = newEditSession(rt.keymapModel, rt.keyDelivery)
+    rt.app.editSession = rt.newEditSessionHere(rt.keymapModel)
   let rows = max(1, rt.sourcePaneRows())
   discard rt.app.editSession.openFile(rel, opened.text, rows)
   let buf = rt.app.editSession.activeBuffer()
   if not buf.isNil:
     buf.moveCaretTo(max(1, line) - 1, max(1, col) - 1)
-    buf.followCaret(rows)
+    buf.followCaret(rows, rt.app.editorSettings.scrollMarginOf)
   rt.app.fileTree.openPath = rel
   discard rt.focus.focusPaneKind(paneEditor)
   ""
+
+proc constraintsPaneScreen*(rt: TuiRuntime): tuple[area: CellArea,
+                                                  screen: ConstraintsPaneScreen] =
+  ## PLAT-62: the Constraints pane below its strip, and where the painter put
+  ## its parts — the arithmetic a press is read back with.
+  let under = rt.paneAreaOf(paneConstraints)
+  result.area = CellArea(col: under.col, row: under.row + 1,
+                         width: under.width, height: max(0, under.height - 1))
+  if result.area.width <= 0:
+    return
+  var g = newStyledGrid(result.area.col + result.area.width,
+                        result.area.row + result.area.height)
+  result.screen = paintConstraints(g, result.area, rt.app.constraints)
+
+proc testResultsChordFor*(rt: TuiRuntime; operation: string): string =
+  ## Live router-resolved shortcut chord for a Test Results row operation.
+  rt.router.chordFor(operation, rt.sessionFacts, testResultsScopePath(),
+                     rt.navMode, "")
+
+proc actOnTests*(rt: TuiRuntime; act: TestsAct;
+                 outcome: var RuntimeOutcome): TestsActResult =
+  ## CTFEAT-M3: hand `act` to the host (`TuiApp.testsAct`), which runs it
+  ## through `TestResultsVM` and refreshes the pane.
+  outcome.repaint = true
+  if rt.app.testsAct.isNil:
+    rt.note("this window has no Test Results pane host")
+    return
+  result = rt.app.testsAct(act)
+  if result.note.len > 0:
+    rt.note(result.note)
+  if result.opened:
+    rt.hasDockKeys = false
+    if rt.layoutBindingEnabled():
+      rt.app.layoutBinding.focus = paneEditor
+    discard rt.focus.focusPaneKind(paneEditor)
+
+proc actOnConstraints*(rt: TuiRuntime; act: ConstraintsAct;
+                       outcome: var RuntimeOutcome): ConstraintsActResult =
+  ## PLAT-62: hand `act` to the host (`TuiApp.constraintsAct`), which does it
+  ## through the window's `ConstraintsVM` and refreshes the pane; its words go
+  ## to the status line and a copied name or location to the clipboard. An
+  ## opened source gives the editor the keys.
+  outcome.repaint = true
+  if rt.app.constraintsAct.isNil:
+    rt.note("this window has no Constraints pane host")
+    return
+  result = rt.app.constraintsAct(act)
+  if result.copied.len > 0:
+    rt.copyToClipboard(result.copied, "the row")
+  if result.note.len > 0:
+    rt.note(result.note)
+  if result.opened:
+    # The editor has the keys now (the line it opened is where the reader
+    # goes next), as a Problems row's open gives them to it.
+    rt.hasDockKeys = false
+    if rt.layoutBindingEnabled():
+      rt.app.layoutBinding.focus = paneEditor
+    discard rt.focus.focusPaneKind(paneEditor)
+
+proc ciPaneScreen*(rt: TuiRuntime): tuple[area: CellArea,
+                                         screen: CiPaneScreen] =
+  ## CTFEAT-M4: the CI pane below its strip, and where the painter put its
+  ## rows — the arithmetic a press is read back with.
+  let under = rt.paneAreaOf(paneCi)
+  result.area = CellArea(col: under.col, row: under.row + 1,
+                         width: under.width, height: max(0, under.height - 1))
+  if result.area.width <= 0:
+    return
+  var g = newStyledGrid(result.area.col + result.area.width,
+                        result.area.row + result.area.height)
+  result.screen = paintCiPane(g, result.area, rt.app.ci)
+
+proc ciTopOf(m: CiPaneModel; listRows: int): int =
+  ## The first row the painter shows (`paintCiPane`'s clamp).
+  max(0, min(m.scrollTop, max(0, m.rows.len - listRows)))
+
+proc keepCiSelected(rt: TuiRuntime) =
+  ## CTFEAT-M4: the selected CI row kept in view.
+  let (_, screen) = rt.ciPaneScreen()
+  let rows = max(1, screen.listRows)
+  let sel = rt.app.ci.selected
+  if sel < 0:
+    return
+  let top = ciTopOf(rt.app.ci, rows)
+  if sel < top:
+    rt.app.ci.scrollTop = sel
+  elif sel >= top + rows:
+    rt.app.ci.scrollTop = sel - rows + 1
+
+proc actOnCi*(rt: TuiRuntime; act: CiAct;
+              outcome: var RuntimeOutcome): CiActResult =
+  ## CTFEAT-M4: hand `act` to the host (`TuiApp.ciAct`), which does it through
+  ## the window's `CiPanelVM` and refreshes the pane.
+  outcome.repaint = true
+  if rt.app.ciAct.isNil:
+    rt.note("this window has no CI pane host")
+    return
+  result = rt.app.ciAct(act)
+  if result.note.len > 0:
+    rt.note(result.note)
+
+proc keepConstraintSelected(rt: TuiRuntime) =
+  ## PLAT-62: the selected row kept in view.
+  let (_, screen) = rt.constraintsPaneScreen()
+  let m = rt.app.constraints
+  rt.app.constraints.scrollTop = m.revealIndex(screen.listRows, m.selected)
+
+proc scrollConstraints(rt: TuiRuntime; delta: int;
+                       outcome: var RuntimeOutcome) =
+  ## PLAT-62: the wheel over the Constraints pane scrolls its list.
+  let (_, screen) = rt.constraintsPaneScreen()
+  rt.app.constraints.scrollTop = clampConstraintsTop(
+    rt.app.constraints.rows.len, rt.app.constraints.scrollTop + delta,
+    screen.listRows)
+  outcome.repaint = true
 
 proc requestsPaneScreen*(rt: TuiRuntime): tuple[area: CellArea,
                                                screen: RequestsPaneScreen] =
@@ -3300,6 +4869,71 @@ proc openRequestsField(rt: TuiRuntime; outcome: var RuntimeOutcome) =
   rt.showPane(paneRequests, outcome)
   rt.openOmnibar(":requests " & rt.app.requests.search)
   outcome.repaint = true
+
+# ---------------------------------------------------------------------------
+# PLAT-61: the Shell pane (CodeTracer-Shell.md §7.5). The pane paints a value
+# (`views/shell_session_pane`); every act goes to the host's `ShellVM`
+# (`TuiApp.shellAct`), which owns the session.
+# ---------------------------------------------------------------------------
+
+proc shellPaneArea*(rt: TuiRuntime): CellArea =
+  ## The Shell pane's rows below its strip — its header, then the output — or
+  ## an empty area when it is not on screen.
+  let under = rt.paneAreaOf(paneShell)
+  if under.width <= 0 or under.height <= 1:
+    return CellArea()
+  CellArea(col: under.col, row: under.row + 1, width: under.width,
+           height: under.height - 1)
+
+proc shellPanePainted*(rt: TuiRuntime): seq[string] =
+  ## The Shell pane's output rows as the painter draws them now, the gutter
+  ## first (`paintShellPane`) — what a test reads back.
+  let area = rt.shellPaneArea()
+  if area.width <= 0:
+    return
+  var g = newStyledGrid(area.col + area.width, area.row + area.height)
+  paintShellPane(g, area, rt.app.shellPane)
+
+proc actOnShell*(rt: TuiRuntime; act: ShellAct;
+                 outcome: var RuntimeOutcome): ShellActResult =
+  ## Hand `act` to the host (`TuiApp.shellAct`), which does it through the
+  ## session's `ShellVM` and refreshes the pane; its words go to the status
+  ## line.
+  outcome.repaint = true
+  if rt.app.shellAct.isNil:
+    rt.note("this session has no shell")
+    return
+  result = rt.app.shellAct(act)
+  if result.note.len > 0:
+    rt.note(result.note)
+
+proc shellOwnsToken*(rt: TuiRuntime; token: string): bool =
+  ## The focused, running Shell pane takes every key (§7.5) — before the
+  ## keymap, so `Tab`, `Ctrl+C` and the arrows are the shell's — unless a
+  ## menu, the omnibox, a prompt or an overlay is open over it.
+  if rt.app.menu.isOpen or rt.app.omnibar.isOpen or rt.prompt.open or
+     rt.app.content.open or rt.terminalInfo.open:
+    return false
+  let (had, focused) = rt.focus.focusedPane()
+  had and focused == paneShell and rt.app.shellPane.loaded and
+    rt.app.shellPane.state == sssRunning
+
+proc routeTokenToShell*(rt: TuiRuntime; token: string;
+                        outcome: var RuntimeOutcome): bool =
+  ## One token to the shell: a named key through the model's key table
+  ## (`keyBytes`, the prefix), text with no key name (`é`, a paste) as it
+  ## came. False when the key is CodeTracer's after all (the prefix was
+  ## armed) or the token is no key.
+  let (isMouse, _) = decodeMouse(token)
+  if isMouse or token.len == 0:
+    return false
+  let name = rt.keyOf(token)
+  var act = ShellAct(kind: shaKey, chord: name)
+  if name.len == 0:
+    if token[0] < ' ' or token[0] == '\x7f':
+      return false             # a terminal's reply, not a key
+    act = ShellAct(kind: shaText, text: token)
+  not rt.actOnShell(act, outcome).toApp
 
 # ---------------------------------------------------------------------------
 # M71 (#838): the panes whose whole content is in hand — State, Files, VCS —
@@ -3486,7 +5120,7 @@ proc cellHoverPointer(rt: TuiRuntime; event: MouseEvent; nowMs: int64;
       let area = rt.paintedAreaOf(paneEditor)
       let over = if rt.app.modes.product == pmEdit and
                     area.contains(event.row, event.col):
-                   rt.app.editPaneModel().diagnosticHoverAt(area, event.row,
+                   rt.wrappedEditPaneModel().diagnosticHoverAt(area, event.row,
                                                             event.col)
                  else: (line: 0, text: "")
       if over.text.len > 0:
@@ -3502,7 +5136,12 @@ proc cellHoverPointer(rt: TuiRuntime; event: MouseEvent; nowMs: int64;
 
 proc tickCellHover*(rt: TuiRuntime; nowMs: int64): bool =
   ## The hover's clock: the tooltip shows once the pointer has rested
-  ## `HoverDelayMs` on a truncated cell. True when the screen changed.
+  ## `HoverDelayMs` on a truncated cell. True when the screen changed. Never
+  ## in the screen-reader mode (§9.4 SR-D4): the detail gesture shows the
+  ## full value instead.
+  if rt.caps.screenReader:
+    discard rt.app.cellHover.dismiss()
+    return false
   if not rt.app.cellHover.tick(nowMs):
     return false
   let a = rt.app.cellHoverAnchor
@@ -3636,6 +5275,91 @@ proc scrollEventLog(rt: TuiRuntime; delta: int; outcome: var RuntimeOutcome) =
   rt.app.eventLog.releaseOutside(top, body)
   outcome.repaint = true
 
+proc buildOperationTables(rt: TuiRuntime)
+
+func buttonOf(event: MouseEvent): PressButton =
+  case event.button
+  of mbMiddle: prMiddle
+  of mbRight: prSecondary
+  else: prPrimary
+
+func gestureOf(event: MouseEvent): string =
+  ## A press as the pointer keymap names it, modifiers and all.
+  pointerGesture(event.buttonOf, event.ctrl, event.shift, event.alt)
+
+func plainGestureOf(event: MouseEvent): string =
+  ## The same press without its modifiers.
+  pointerGesture(event.buttonOf, false, false, false)
+
+proc pointerOperation(rt: TuiRuntime; event: MouseEvent; pane: PaneKind;
+                      kind: ElementKind; scope = ""): EditingResolution =
+  ## The operation a press on this element runs (`pointer_rows`, a user's
+  ## `keybindings.json`). A modified press with no row of its own is the plain
+  ## gesture: a Ctrl+click on a row is still a click on it.
+  ## `scope` names the press's scope when it is not a pane's (`TopBarScope`).
+  let path = @[element(ekWindow, "window"),
+               pane(if scope.len > 0: scope else: $pane), element(kind, "")]
+  let facts = rt.sessionFacts
+  result = rt.router.routePointer(facts, path, rt.navMode, gestureOf(event))
+  if result.kind != erOperation:
+    result = rt.router.routePointer(facts, path, rt.navMode, plainGestureOf(event))
+
+proc runPointer(rt: TuiRuntime; event: MouseEvent; pane: PaneKind;
+                kind: ElementKind; target: ContextTarget;
+                outcome: var RuntimeOutcome;
+                menu = ContextMenuModel(); scope = ""): bool =
+  ## **A PRESS ON AN ELEMENT, THROUGH THE ROUTER** (Input-Routing §5.1): its
+  ## operation is the pointer keymap's, performed by the operation tables. A
+  ## context click opens the element's `menu`. Answers whether it was taken.
+  let res = rt.pointerOperation(event, pane, kind, scope)
+  if res.kind != erOperation:
+    return false
+  if res.operation == "context-menu.open":
+    if menu.entries.len == 0:
+      return false
+    rt.openContextMenu(menu, event.row, event.col, outcome)
+    return true
+  if '.' notin res.operation:
+    return false
+  if rt.operations.isNil:
+    rt.buildOperationTables()
+  outcome.repaint = true
+  let answer = rt.operations.invoke(
+    TerminalCall(name: res.operation, argument: res.argument, target: target,
+                 pointer: true), outcome)
+  case answer.kind
+  of oiRan: discard
+  of oiDisabled: rt.note(answer.reason)
+  of oiAbsent:
+    rt.note("`" & res.operation & "` (" & operationLabelOf(res.operation) &
+            ") is not available in the terminal")
+  answer.kind != oiAbsent
+
+proc pressElement(rt: TuiRuntime; event: MouseEvent; pane: PaneKind;
+                  kind: ElementKind; operation: string; target: ContextTarget;
+                  outcome: var RuntimeOutcome; scope = ""): bool =
+  ## **A PRESS ON AN ELEMENT THAT DECLARES ITS OPERATION** (Input-Routing §5.1):
+  ## the hit test found the element and what it is; a pointer row for the
+  ## gesture (a user's `keybindings.json`, the base's) decides first, and a
+  ## plain primary press runs the element's own `operation` by name through the
+  ## operation tables — a transport button's step, a Shader Debug button's.
+  if rt.runPointer(event, pane, kind, target, outcome, scope = scope):
+    return true
+  if operation.len == 0 or event.button != mbLeft:
+    return false
+  if rt.operations.isNil:
+    rt.buildOperationTables()
+  outcome.repaint = true
+  let answer = rt.operations.invoke(
+    TerminalCall(name: operation, target: target, pointer: true), outcome)
+  case answer.kind
+  of oiRan: discard
+  of oiDisabled: rt.note(answer.reason)
+  of oiAbsent:
+    rt.note("`" & operation & "` (" & operationLabelOf(operation) &
+            ") is not available in the terminal")
+  answer.kind != oiAbsent
+
 proc routeEventLogClick(rt: TuiRuntime; area: CellArea; event: MouseEvent;
                         outcome: var RuntimeOutcome): bool =
   ## K24 / K25 / K26: a left click on an event goes to it (`eventJump`, the
@@ -3658,24 +5382,85 @@ proc routeEventLogClick(rt: TuiRuntime; area: CellArea; event: MouseEvent;
       outcome.repaint = true
       return true
     let (onHeader, column) = screen.headerColumnAt(event.row, event.col)
-    if onHeader and event.button == mbLeft:
-      outcome.requestClick(PaneClickRequest(
-        kind: pcEventOrder,
-        order: rt.app.eventLog.order.clickedHeader(column)))
-      return true
+    if onHeader:
+      return rt.runPointer(event, paneEventLog, ekHeader,
+                           ContextTarget(pane: paneEventLog, index: int64(ord(column))),
+                           outcome)
     return false
   let ev = row.event
   rt.app.eventLog.selected = row.index
-  if event.button == mbRight:
-    rt.showContent("event #" & $ev.index & " at tick " & $ev.tick &
-                     (if ev.file.len > 0: "  " & ev.file & ":" & $ev.line
-                      else: ""),
-                   ev.content, outcome = outcome)
-    return true
-  outcome.requestClick(PaneClickRequest(kind: pcEventJump, index: ev.index,
-                                        tick: ev.tick, path: ev.file,
-                                        line: ev.line, text: ev.content))
-  true
+  rt.runPointer(event, paneEventLog, ekRow,
+                ContextTarget(pane: paneEventLog, index: ev.index, tick: ev.tick,
+                              path: ev.file, line: ev.line, text: ev.content),
+                outcome)
+
+proc toggleInlineAt(rt: TuiRuntime; path: string; line, column: int;
+                    outcome: var RuntimeOutcome) =
+  ## `toggle-inline-breakpoint` at `line:column`: the engine's in Debug, the edit
+  ## session's in Edit mode. The column rule is `sdk/breakpoints`'.
+  if rt.app.modes.product == pmEdit:
+    let lastColumn = max(1, cellWidthOf(rt.app.editPaneModel().lineAt(line)) + 1)
+    let col = min(max(1, column), lastColumn)
+    if col < 2:
+      discard rt.app.editSession.togglePointAt(path, line)
+    else:
+      discard rt.app.editSession.toggleInlinePointAt(path, line, col)
+    rt.note("inline breakpoint toggled at " & path & ":" & $line & ":" & $col)
+    outcome.repaint = true
+  else:
+    let text = rt.app.source.heldTextAt(line)
+    outcome.requestClick(PaneClickRequest(kind: pcToggleInlineBreakpoint,
+                                          path: path, line: line,
+                                          column: max(1, column),
+                                          lastColumn: cellWidthOf(text) + 1))
+
+proc inlineChord(rt: TuiRuntime): string =
+  ## The active base's chord for the inline entry, the user's rows included.
+  rt.chordOfOperation("editor.toggle-inline-breakpoint")
+
+proc nimTraceDocument(rt: TuiRuntime): tuple[path: string;
+                                              lines: seq[string]] =
+  ## The editor's document for Nim tracing: its file, absolute, and its
+  ## lines — Edit mode's buffer, or the recording's file in Debug mode.
+  let buf = rt.editorBuffer()
+  if buf.isNil:
+    return (rt.app.source.path, @[])
+  var path = buf.path
+  if path.len > 0 and not path.isAbsolute:
+    let root = if rt.editServices.projectDir.isNil: getCurrentDir()
+               else: rt.editServices.projectDir()
+    path = root / path
+  (path, buf.lines)
+
+proc nimTraceEntriesAt(rt: TuiRuntime; path: string; lines: seq[string];
+                       line, column: int): seq[NimTraceEntry] =
+  ## The editor menu's Nim trace entries at `line:column`, hinted with the
+  ## active base's chords.
+  let r = rt
+  nimTraceEntriesOf(availableNimTraceActions(path, lines, line, column),
+                    proc(op: string): string = r.chordOfOperation(op))
+
+proc runNimTrace(rt: TuiRuntime; action: NimTraceAction; line = 0;
+                 column = 0) =
+  ## An `editor.trace-*` operation (its chord, the palette, the editor
+  ## menu): the caret's line and column — or the menu's — traced by the
+  ## host; the status line says what happened.
+  let doc = rt.nimTraceDocument()
+  let buf = rt.editorBuffer()
+  if doc.path.len == 0:
+    rt.note(nimTraceLabelOf(action) & ": there is no file in the editor")
+    return
+  let at = if line > 0: line elif not buf.isNil: buf.caretLine
+           else: rt.editorCaretLine()
+  let col = if line > 0: max(1, column)
+            elif not buf.isNil: buf.caretColumn + 1
+            else: 1
+  if rt.editServices.startNimTrace.isNil:
+    rt.note(nimTraceLabelOf(action) & ": this window runs no Nim compiler")
+    return
+  rt.note(rt.editServices.startNimTrace(
+    NimTraceRequest(action: action, path: doc.path, line: at, column: col),
+    doc.lines))
 
 proc editorTextMenu(rt: TuiRuntime; target: SourceClickTarget):
     ContextMenuModel =
@@ -3698,7 +5483,16 @@ proc editorTextMenu(rt: TuiRuntime; target: SourceClickTarget):
   editorTextContextMenu(src.path, target.line, lineText = target.lineText,
                         column = target.column, token = token,
                         tokenError = tokenError, breakpoint = onLine,
-                        fileHasBreakpoints = inFile, anyBreakpoints = any)
+                        fileHasBreakpoints = inFile, anyBreakpoints = any,
+                        inlineBreakpoint = (target.line, target.column) in src.columnMarks,
+                        inlineChord = rt.inlineChord(),
+                        nimTrace = rt.nimTraceEntriesAt(
+                          src.path, rt.nimTraceDocument().lines,
+                          target.line, target.column),
+                        # §E15: a Nim source of a replay this window can ask
+                        # to expand a macro in.
+                        macroExpansion = src.path.endsWith(".nim") and
+                          not rt.app.toggleMacroExpansion.isNil)
 
 proc lineValues(target: SourceClickTarget): seq[NamedValue] =
   for v in target.values:
@@ -3711,6 +5505,7 @@ proc sourceWithView(rt: TuiRuntime): SourcePaneModel =
   let buf = rt.debugBuffer()
   if not buf.isNil and buf.path == result.path:
     result.hview = buf.hview
+  rt.wrapSourceModel(result)
 
 proc placeCaret(rt: TuiRuntime; path: string; line, column: int) =
   ## The read-only editor's caret onto `line:column` (1-based) of `path`:
@@ -3788,8 +5583,9 @@ proc barScreen(rt: TuiRuntime): ShellScreen =
   ## anything by being hit-tested.
   var model = rt.app.shellModel(rt.width, rt.height)
   rt.editorPaneModel(model, follow = false)
-  if rt.maximize.active:
-    model.layout = rt.maximize.layoutFor(model.profile)
+  if rt.shownZoom.active or rt.hostingPane:
+    model.layout = rt.zoomedTreeOf(model.layout)
+    model.docked = rt.zoomedDocked(model.docked)
   let (hasFocus, focused) = rt.focus.focusedPane()
   model.hasFocus = hasFocus
   model.focused = focused
@@ -3797,6 +5593,7 @@ proc barScreen(rt: TuiRuntime): ShellScreen =
   model.glyphs = glyphProfileOf(rt.caps)
   model.ambiguous = ambiguousPolicyOf(rt.caps)
   model.topBar.glyphs = model.glyphs
+  model.topBar.mode = rt.caps.mode
   shellScreen(model, rt.width, rt.height)
 
 proc applyBarTop(rt: TuiRuntime; bar: BarSpot; top: int;
@@ -3834,6 +5631,16 @@ proc applyBarTop(rt: TuiRuntime; bar: BarSpot; top: int;
     of paneLowLevelCode:
       # PLAT-60: the listing's view moves; nothing is fetched.
       rt.app.lowLevel.scrollTop = top
+    of paneMacroExpansion:
+      # §E15: the expansions' view moves; nothing is fetched.
+      rt.app.macroExpansion.scrollTop = top
+    of paneCi:
+      rt.app.ci.scrollTop = top
+    of paneVerification:
+      # PLAT-63: the list's view moves.
+      rt.app.verification.scrollTop = top
+    of paneConstraints:
+      rt.app.constraints.scrollTop = top
     of paneBuildOutput:
       rt.app.buildPane.scrollTop = top
     of paneEditor:
@@ -3844,6 +5651,9 @@ proc applyBarTop(rt: TuiRuntime; bar: BarSpot; top: int;
       rt.app.terminalOutput.scrollTop = top
       rt.app.terminalOutput.follow = false
       rt.app.terminalOutput.ensureShown(rows)
+    of paneShell:
+      # PLAT-61: the scrollback's view moves; the shell does not.
+      discard rt.actOnShell(ShellAct(kind: shaScrollTo, top: top), outcome)
     else: discard
   of axHorizontal:
     discard rt.scrollPaneView(bar.pane, proc(v: var HorizontalView): bool =
@@ -4112,75 +5922,237 @@ proc followCaretInSource(rt: TuiRuntime; buf: EditBuffer;
                                       line: buf.caretLine,
                                       column: buf.caretColumn + 1), outcome)
 
+proc pointerBuffer(rt: TuiRuntime): EditBuffer =
+  ## The document a press on the editor pane acts on, in either product mode.
+  if rt.app.modes.product == pmEdit:
+    if rt.app.editSession.isNil: nil else: rt.app.editSession.activeBuffer()
+  else:
+    rt.debugBuffer()
+
+type
+  EditorPress = object
+    ## A press on the editor pane, hit-tested, in the terminal's cells.
+    line: int
+    gutterCell: int
+    gutterWidth: int
+    column: int
+    pixelColumn: float
+
+proc editorPressAt(rt: TuiRuntime; under: CellArea; row, col: int):
+    tuple[press: EditorPress; target: SourceClickTarget] =
+  if rt.app.modes.product == pmEdit:
+    let h = rt.wrappedEditPaneModel().editPaneHitAt(under, row, col)
+    result.press = EditorPress(line: h.line, gutterCell: h.gutterCell,
+                               gutterWidth: h.gutterWidth, column: h.column,
+                               pixelColumn: h.pixelColumn)
+    result.target = SourceClickTarget(value: -1)
+  else:
+    let t = rt.sourceWithView().sourceClickTargetAt(under, row, col)
+    result.press = EditorPress(line: t.line, gutterCell: t.gutterCell,
+                               gutterWidth: t.gutterWidth, column: t.column,
+                               pixelColumn: t.pixelColumn)
+    result.target = t
+
+proc pointerHitOf(p: EditorPress; buf: EditBuffer; event: MouseEvent): PointerHit =
+  ## The press as the shared model takes it. A cell names no caret boundary, so
+  ## without DECSET 1016 the word is the cell rule's (MC.3); a pixel report
+  ## names the boundary nearest the pixel.
+  let zone =
+    if p.gutterCell < 0: gzNone
+    else: terminalGutterGeometry(p.gutterWidth, GutterMarkCells).gutterZoneAt(
+      p.gutterCell)
+  result.line = p.line
+  result.element =
+    case zone
+    of gzGlyph: peGutterGlyph
+    of gzLineNumber: peGutterLineNumber
+    else: peText
+  var view = max(1, p.column) - 1
+  if event.pixel and result.element == peText:
+    view = max(0, int(round(event.px / mouseMetrics().cellW - p.pixelColumn)))
+  else:
+    result.cellHit = result.element == peText
+  result.displayColumn = view
+  if not buf.isNil:
+    result.offset = buf.doc.offsetAtView(p.line - 1, view)
+
+proc lineHasMark(rt: TuiRuntime; line: int): GutterMark =
+  if rt.app.modes.product == pmEdit:
+    rt.app.editPaneModel().markFor(line)
+  else:
+    rt.app.source.markFor(line)
+
+proc noteSelection(rt: TuiRuntime; buf: EditBuffer;
+                   outcome: var RuntimeOutcome) =
+  if not buf.isNil:
+    rt.syncCaretFrom(buf)
+  outcome.repaint = true
+
 proc routeTextDrag(rt: TuiRuntime; event: MouseEvent;
                    outcome: var RuntimeOutcome): bool =
-  ## PLAT-68: a press held on the editor's text owns the pointer until it is
-  ## released: each motion extends the document's selection to the cell
-  ## under the pointer (`extendSelectionTo`, every front-end's drag).
+  ## A press held on the editor owns the pointer until it is released: each
+  ## motion extends the selection a whole unit at a time (`dragEditor`,
+  ## Editor-Pane.md MC.4), past the pane's edges too.
   if not rt.app.textDrag:
     return false
   if event.kind == mekPress:
     rt.app.textDrag = false
     return false
-  if event.kind == mekRelease:
-    rt.app.textDrag = false
-  let buf = rt.debugBuffer()
+  let buf = rt.pointerBuffer()
   let geometry = rt.paintedGeometry()
   var area = CellArea()
   for i, region in geometry.projection.regions:
     if region.pane == paneEditor: area = paneUnderStrip(geometry, i)
-  if buf.isNil or area.width <= 0:
-    return true
-  let row = clamp(event.row, area.row, area.row + area.height - 1)
-  let col = clamp(event.col, area.col, area.col + area.width - 1)
-  let target = rt.sourceWithView().sourceClickTargetAt(area, row, col)
-  if target.line >= 1:
-    buf.doc.extendSelectionTo(target.line - 1, max(1, target.column) - 1)
-    rt.syncCaretFrom(buf)
-  outcome.repaint = true
+  if not buf.isNil and area.width > 0:
+    let row = clamp(event.row, area.row, area.row + area.height - 1)
+    let col = clamp(event.col, area.col, area.col + area.width - 1)
+    let at = rt.editorPressAt(area, row, col).press
+    if at.line >= 1:
+      rt.app.editorSettings.applyTo(buf.doc.state)
+      let hit = at.pointerHitOf(buf, event)
+      discard rt.app.editorPointer.dragEditor(buf.doc, hit, rt.pointerClockMs)
+      rt.syncCaretFrom(buf)
+    outcome.repaint = true
+  if event.kind == mekRelease:
+    rt.app.textDrag = false
+    rt.app.editorPointer.releaseEditor()
   true
+
+proc routeGutterHover(rt: TuiRuntime; event: MouseEvent;
+                      outcome: var RuntimeOutcome) =
+  ## Gesture 7a, under `?1003`: the pointer passing over the glyph column of an
+  ## unmarked line draws the hint. Where the terminal reports no motion there is
+  ## no hint, and a press still toggles.
+  var element = peText
+  var line = 0
+  let geometry = rt.paintedGeometry()
+  for i, region in geometry.projection.regions:
+    if region.pane == paneEditor:
+      let area = paneUnderStrip(geometry, i)
+      if area.contains(event.row, event.col):
+        let at = rt.editorPressAt(area, event.row, event.col).press
+        if at.gutterCell >= 0:
+          line = at.line
+          element = at.pointerHitOf(nil, event).element
+  if rt.app.editorPointer.hoverEditor(element, line, line > 0 and
+                                rt.lineHasMark(line) != gmNone):
+    rt.app.source.hintLine = rt.app.editorPointer.hintLine
+    outcome.repaint = true
+
+proc runEditorEffect(rt: TuiRuntime; action: PointerAction; press: EditorPress;
+                     target: SourceClickTarget; event: MouseEvent;
+                     outcome: var RuntimeOutcome): bool =
+  ## The half of a press that is not a selection. Debug's go to the engine; Edit
+  ## mode has none, and its breakpoints are the edit session's, which the next
+  ## session sends.
+  let editing = rt.app.modes.product == pmEdit
+  let buf = rt.pointerBuffer()
+  let path = if editing: (if buf.isNil: "" else: buf.path)
+             else: rt.app.source.path
+  let line = press.line
+  case action.effect
+  of pfNone:
+    not action.fresh
+  of pfSelected:
+    rt.app.textDrag = rt.app.editorPointer.held
+    rt.noteSelection(buf, outcome)
+    true
+  of pfToggleBreakpoint:
+    if editing:
+      let placed = rt.app.editSession.togglePointAt(path, line)
+      rt.note((if placed: "breakpoint at " else: "removed the breakpoint at ") &
+              path & ":" & $line)
+      outcome.repaint = true
+    else:
+      outcome.requestClick(PaneClickRequest(kind: pcToggleBreakpoint,
+                                            path: path, line: line))
+    true
+  of pfSetBreakpointEnabled:
+    # The desktop's right click enables or disables a breakpoint that is there,
+    # and does nothing on a line without one.
+    let mark = rt.lineHasMark(line)
+    if mark notin {gmBreakpoint, gmBreakpointDisabled, gmBreakpointTracepoint}:
+      return false
+    if editing:
+      discard rt.app.editSession.setPointEnabled(path, line,
+                                                 mark == gmBreakpointDisabled)
+      outcome.repaint = true
+    else:
+      outcome.requestClick(PaneClickRequest(
+        kind: pcSetBreakpointEnabled, path: path, line: line,
+        enabled: mark == gmBreakpointDisabled))
+    true
+  of pfLineJump:
+    if editing:
+      return false
+    outcome.requestClick(PaneClickRequest(kind: pcLineJump, path: path,
+                                          line: line, behaviour: "smart"))
+    true
+  of pfCallJump:
+    if editing:
+      return false
+    # K15, and the double middle click (gesture 3).
+    let (token, err) = callTokenAt(target.lineText, target.column,
+                                   rust = path.endsWith(".rs"))
+    if token.len == 0:
+      if event.button == mbMiddle:
+        outcome.requestClick(PaneClickRequest(kind: pcLineJump, path: path,
+                                              line: line, behaviour: "smart"))
+      else:
+        rt.note(if err.len > 0: err & " on line " & $line & "."
+                else: NoWordSelected)
+        outcome.repaint = true
+    else:
+      outcome.requestClick(PaneClickRequest(kind: pcCallJump, path: path,
+                                            line: line, text: token,
+                                            behaviour: "smart"))
+    true
+  of pfContextMenu:
+    rt.noteSelection(buf, outcome)
+    if editing:
+      # Edit mode's menu holds what makes a recording — the Nim trace
+      # entries — and is not opened where the caret offers none.
+      let doc = rt.nimTraceDocument()
+      let entries = rt.nimTraceEntriesAt(doc.path, doc.lines, target.line,
+                                         target.column)
+      if entries.len == 0:
+        return false
+      rt.openContextMenu(editorEditContextMenu(doc.path, target.line,
+                                               target.lineText,
+                                               target.column, entries),
+                         event.row, event.col, outcome)
+      return true
+    rt.openContextMenu(rt.editorTextMenu(target), event.row, event.col, outcome)
+    true
 
 proc routeEditorClick(rt: TuiRuntime; under: CellArea; event: MouseEvent;
                       outcome: var RuntimeOutcome): bool =
-  ## K10-K15 and K36 on the recording's source in Debug: the gutter's toggle
-  ## and enable / disable, the text's line and call jumps, a column
-  ## breakpoint, the editor menu, and an inline value's click, Ctrl+click and
-  ## menu — `ui/editor`'s and `ui/flow`'s mouse handlers.
-  if rt.app.modes.product == pmEdit or rt.app.source.isEmpty:
+  ## Every press on the editor pane, in Debug and in Edit mode: an inline value
+  ## keeps its own gestures (K36), and everything else is the shared pointer
+  ## model's (Editor-Pane.md § Mouse Gestures, MC.1 – MC.7).
+  let editing = rt.app.modes.product == pmEdit
+  if not editing and rt.app.source.isEmpty:
     return false
-  let src = rt.sourceWithView()
-  let target = src.sourceClickTargetAt(under, event.row, event.col)
-  if target.line < 1:
-    return false
-  let line = target.line
-  if target.onGutter:
-    if event.button == mbLeft:
-      outcome.requestClick(PaneClickRequest(kind: pcToggleBreakpoint,
-                                            path: src.path, line: line))
-      return true
-    if event.button == mbRight:
-      # The desktop's gutter right-click enables / disables a breakpoint
-      # that is there, and does nothing on a line without one.
-      let mark = src.markFor(line)
-      if mark in {gmBreakpoint, gmBreakpointDisabled}:
-        outcome.requestClick(PaneClickRequest(
-          kind: pcSetBreakpointEnabled, path: src.path, line: line,
-          enabled: mark == gmBreakpointDisabled))
-        return true
+  let (press, target) = rt.editorPressAt(under, event.row, event.col)
+  if press.line < 1:
     return false
   # K36: AN INLINE VALUE — `ui/flow`'s value: a click goes to the step the
   # line ran at, Ctrl+click pins it, a right click opens its menu.
   if target.value >= 0:
     let v = target.values[target.value]
+    let line = press.line
     case event.button
     of mbRight:
-      rt.openContextMenu(flowValueContextMenu(src.path, line, v.name, v.value,
-                                              lineValues(target)),
+      rt.openContextMenu(flowValueContextMenu(rt.app.source.path, line, v.name,
+                                              v.value, lineValues(target)),
                          event.row, event.col, outcome)
     of mbLeft:
       if event.ctrl:
-        outcome.requestClick(PaneClickRequest(kind: pcScratchpadAdd,
-                                              values: @[(v.name, v.value)]))
+        # Ctrl+click on a value is a pointer row (`scratchpad.add-value`).
+        discard rt.pressElement(event, paneEditor, ekValue, "",
+                                ContextTarget(pane: paneEditor,
+                                              expression: v.name, text: v.value),
+                                outcome)
       else:
         # The note GPUI's window gives for the same click (`gpui/main.nim`'s
         # inline-value press) — the line's value as the flow recorded it.
@@ -4189,55 +6161,35 @@ proc routeEditorClick(rt: TuiRuntime; under: CellArea; event: MouseEvent;
     else:
       return false
     return true
-  # K47 (PLAT-51): A PRESS ON THE TEXT PLACES THE CARET, as Monaco's does in
-  # a read-only model — a plain left press, and a right press before its menu.
-  if event.button == mbRight or
-     (event.button == mbLeft and not event.ctrl and not event.alt):
-    rt.placeCaret(src.path, line, max(1, target.column))
-    # PLAT-68: a held left press SELECTS as the pointer moves.
-    rt.app.textDrag = event.button == mbLeft
-    outcome.repaint = true
-  case event.button
-  of mbRight:
-    rt.openContextMenu(rt.editorTextMenu(target), event.row, event.col,
-                       outcome)
-    true
-  of mbMiddle:
-    outcome.requestClick(PaneClickRequest(kind: pcLineJump, path: src.path,
-                                          line: line, behaviour: "smart"))
-    true
-  of mbLeft:
-    if event.ctrl and event.alt:
-      # K15: the desktop's Ctrl+Alt+click on a function's name.
-      let (token, err) = callTokenAt(target.lineText, target.column,
-                                     rust = src.path.endsWith(".rs"))
-      if token.len == 0:
-        rt.note(if err.len > 0: err & " on line " & $line & "."
-                else: NoWordSelected)
-        outcome.repaint = true
-      else:
-        outcome.requestClick(PaneClickRequest(kind: pcCallJump,
-                                              path: src.path, line: line,
-                                              text: token,
-                                              behaviour: "smart"))
-      true
-    elif event.alt:
-      # K14: the desktop's Alt+click — a breakpoint anchored at the column
-      # (`column_click_resolver`: the text's column, clamped to the line).
-      let width = max(1, cellWidthOf(target.lineText))
-      outcome.requestClick(PaneClickRequest(
-        kind: pcColumnBreakpoint, path: src.path, line: line,
-        column: max(1, min(target.column, width))))
-      true
-    elif event.ctrl:
-      outcome.requestClick(PaneClickRequest(kind: pcLineJump, path: src.path,
-                                            line: line, behaviour: "smart"))
-      true
-    else:
-      # The caret was placed above.
-      true
-  else:
-    false
+  let buf = rt.pointerBuffer()
+  let button =
+    case event.button
+    of mbLeft: pbLeft
+    of mbMiddle: pbMiddle
+    of mbRight: pbRight
+    else: return false
+  let hit = press.pointerHitOf(buf, event)
+  if buf.isNil:
+    # No document to select in (no file the recording can serve): the debugger's
+    # own gestures still answer.
+    var scratch = initEditingDocument("", "")
+    let action = rt.app.editorPointer.pressEditor(scratch, PointerPress(
+      timeMs: rt.pointerClockMs, button: button,
+      mods: pointerModsOf(event.ctrl, event.alt, false), hit: hit,
+      documentId: rt.app.source.path, platformCount: NoPlatformCount))
+    if action.effect == pfSelected:
+      rt.app.editorPointer.held = false
+      rt.app.caret = (rt.app.source.path, press.line, max(1, press.column))
+      outcome.repaint = true
+      return true
+    return rt.runEditorEffect(action, press, target, event, outcome)
+  rt.app.editorSettings.applyTo(buf.doc.state)
+  rt.app.editorPointer.counter.intervalMs = rt.multiClickIntervalMs
+  let action = rt.app.editorPointer.pressEditor(buf.doc, PointerPress(
+    timeMs: rt.pointerClockMs, button: button,
+    mods: pointerModsOf(event.ctrl, event.alt, false), hit: hit,
+    documentId: buf.path, platformCount: NoPlatformCount))
+  rt.runEditorEffect(action, press, target, event, outcome)
 
 proc openTracepointEditorAt(rt: TuiRuntime; path: string; line: int) =
   ## PLAT-51 (and K13's "Add tracepoint"): the tracepoint editor on `line` —
@@ -4268,6 +6220,9 @@ proc routeDockLabelClick(rt: TuiRuntime; geometry: LayoutGeometry;
                      event.row, event.col, outcome)
   true
 
+proc runStateRowClick(rt: TuiRuntime; at: StateCursor;
+                      outcome: var RuntimeOutcome)
+
 proc routePaneClick(rt: TuiRuntime; geometry: LayoutGeometry;
                     event: MouseEvent; outcome: var RuntimeOutcome): bool =
   ## A press the layout did not act on (`lasNoGesture`), on a pane's strip or
@@ -4296,13 +6251,11 @@ proc routePaneClick(rt: TuiRuntime; geometry: LayoutGeometry;
             rt.revealBuildPane()
             outcome.repaint = true
             return true
-    let colon = rt.app.location.rfind(':')
-    if colon <= 0:
+    if rt.app.location.rfind(':') <= 0:
       return false
-    let path = rt.app.location[0 ..< colon]
-    rt.copyToClipboard(path, "the path " & path)
-    outcome.repaint = true
-    return true
+    # K37: the location is a button carrying its operation.
+    return rt.pressElement(event, paneEditor, ekButton, "status.copy-path",
+                           ContextTarget(), outcome)
   let (onPane, region, under) = geometry.paneAt(event.row, event.col)
   if not onPane:
     return false
@@ -4314,12 +6267,21 @@ proc routePaneClick(rt: TuiRuntime; geometry: LayoutGeometry;
                                                 event.col)
     if pane.isNone:
       return false
-    rt.openContextMenu(tabContextMenu(pane.get, rt.maximize.active),
+    rt.openContextMenu(tabContextMenu(pane.get, rt.shownZoom.active),
                        event.row, event.col, outcome)
     return true
   if not under.contains(event.row, event.col):
     return false   # the divider
   case region.pane
+  of paneVideoPlayer:
+    # PLAT-59: the transport, the scrubbers (held), the picture's picker.
+    return rt.pressVideoPlayer(event, outcome)
+  of panePixelHistory:
+    # PLAT-59: a history row navigates.
+    return rt.pressPixelHistory(event, outcome)
+  of paneShaderDebug:
+    # PLAT-59: the step buttons.
+    return rt.pressShaderDebug(event, outcome)
   of paneFileTree:
     # K17 / K18, and K19: a right-click opens the Files pane's menu.
     if event.button notin {mbLeft, mbRight}:
@@ -4336,8 +6298,9 @@ proc routePaneClick(rt: TuiRuntime; geometry: LayoutGeometry;
     if event.button == mbRight:
       rt.openFilesMenu(i, event.row, event.col, outcome)
       return true
-    rt.activateFilesRow(i, outcome)
-    return true
+    return rt.runPointer(event, paneFileTree, ekRow,
+                         ContextTarget(pane: paneFileTree, index: int64(i)),
+                         outcome)
   of paneEditor:
     return rt.routeEditorClick(under, event, outcome)
   of paneCalltrace:
@@ -4356,10 +6319,10 @@ proc routePaneClick(rt: TuiRuntime; geometry: LayoutGeometry;
       rt.openContextMenu(callArgumentContextMenu(hit.index, a.name, a.value),
                          event.row, event.col, outcome)
       return true
-    rt.openContextMenu(callTraceContextMenu(hit.index, call.toggle != crtLeaf,
-                                            call.toggle == crtExpanded),
-                       event.row, event.col, outcome)
-    return true
+    return rt.runPointer(event, paneCalltrace, ekRow,
+                         ContextTarget(pane: paneCalltrace, index: hit.index),
+                         outcome,
+                         menu = callTraceContextMenu(call))
   of paneEventLog:
     if event.button notin {mbLeft, mbRight}:
       return false
@@ -4389,6 +6352,12 @@ proc routePaneClick(rt: TuiRuntime; geometry: LayoutGeometry;
                              event.row, event.col, outcome)
           return true
         return false
+      of vrkOrigin:
+        if event.button != mbLeft:
+          return false
+        rt.runStateRowClick(StateCursor(path: prow.node.path, hop: prow.entry),
+                            outcome)
+        return true
       of vrkAddWatch:
         if event.button != mbLeft:
           return false
@@ -4408,13 +6377,15 @@ proc routePaneClick(rt: TuiRuntime; geometry: LayoutGeometry;
         if event.button == mbLeft:
           case screen.controlAt(rt.app.variables, event.row, event.col)
           of vcHistory:
-            outcome.requestClick(PaneClickRequest(kind: pcValueHistory,
-                                                  path: prow.node.path))
-            return true
+            return rt.pressElement(event, paneState, ekButton,
+                                   "variables.value-history",
+                                   ContextTarget(pane: paneState,
+                                                 path: prow.node.path), outcome)
           of vcOrigin:
-            outcome.requestClick(PaneClickRequest(kind: pcValueOrigin,
-                                                  path: prow.node.path))
-            return true
+            return rt.pressElement(event, paneState, ekButton,
+                                   "variables.value-origin",
+                                   ContextTarget(pane: paneState,
+                                                 path: prow.node.path), outcome)
           of vcRemoveWatch:
             outcome.requestClick(PaneClickRequest(
               kind: pcWatch, path: prow.node.name, behaviour: "remove"))
@@ -4433,12 +6404,12 @@ proc routePaneClick(rt: TuiRuntime; geometry: LayoutGeometry;
     rt.app.variables.focused = path
     # `o` acts on the selected variable (`CommandContext.selectedVariable`).
     rt.context.selectedVariable = variablePathOf(path)
-    if event.button == mbRight:
-      rt.openContextMenu(variablesContextMenu(path), event.row, event.col,
-                         outcome)
+    if rt.runPointer(event, paneState, ekRow,
+                     ContextTarget(pane: paneState, path: path), outcome,
+                     menu = variablesContextMenu(path)):
       return true
     if event.button == mbLeft:
-      discard rt.app.variables.toggleNode(path)
+      discard
       outcome.repaint = true
       return true
     return false
@@ -4449,9 +6420,9 @@ proc routePaneClick(rt: TuiRuntime; geometry: LayoutGeometry;
     let i = event.row - under.row - 1
     if i < 0 or i >= rt.app.points.rows.len:
       return false
-    rt.app.points.selected = i
-    outcome.repaint = true
-    return true
+    return rt.pressElement(event, panePointList, ekRow, "",
+                           ContextTarget(pane: panePointList, index: int64(i)),
+                           outcome)
   of paneScratchpad:
     # K33: the close button removes the value.
     if event.button != mbLeft or not rt.app.scratchpad.loaded:
@@ -4459,9 +6430,9 @@ proc routePaneClick(rt: TuiRuntime; geometry: LayoutGeometry;
     let hit = rt.app.scratchpad.scratchpadHitAt(under, event.row, event.col)
     if hit.row < 0 or not hit.close:
       return false
-    outcome.requestClick(PaneClickRequest(kind: pcScratchpadRemove,
-                                          index: hit.row))
-    return true
+    return rt.pressElement(event, paneScratchpad, ekButton, "scratchpad.remove",
+                           ContextTarget(pane: paneScratchpad,
+                                         index: int64(hit.row)), outcome)
   of paneAgentActivity:
     # PLAT-54: a row runs its action (a turn, a run, a test, a tool group
     # opened or closed), a `[button]` its button's (a recording opened, in
@@ -4514,9 +6485,10 @@ proc routePaneClick(rt: TuiRuntime; geometry: LayoutGeometry;
     let t = rt.app.search.searchTargetAt(screen, area, event.row, event.col)
     case t.kind
     of stMatch:
-      outcome.requestClick(PaneClickRequest(kind: pcSearchResult,
-                                            index: t.index, path: t.path))
-      return true
+      return rt.pressElement(event, paneSearch, ekRow, "",
+                             ContextTarget(pane: paneSearch,
+                                           index: int64(t.index), path: t.path),
+                             outcome)
     of stOption:
       outcome.requestClick(PaneClickRequest(kind: pcSearchOption,
                                             text: t.option))
@@ -4582,6 +6554,39 @@ proc routePaneClick(rt: TuiRuntime; geometry: LayoutGeometry;
       return true
     of pbHeader, pbText, pbNone:
       return false
+  of paneMacroExpansion:
+    # §E15: a press on an expansion's heading closes it (Toggle Macro
+    # Expansion on its call); a press on its lines only focuses the pane.
+    if event.button != mbLeft or not rt.app.macroExpansion.loaded:
+      return false
+    rt.app.layoutBinding.focus = paneMacroExpansion
+    let (area, screen) = rt.macroExpansionPaneScreen()
+    let i = rt.app.macroExpansion.macroExpansionRowAt(screen, area, event.row,
+                                                      event.col)
+    if i < 0:
+      return false
+    let row = rt.app.macroExpansion.rows[i]
+    if row.kind == mpHeading:
+      rt.toggleMacroExpansionAt(row.callPath, row.callLine, outcome)
+    return true
+  of paneCi:
+    if event.button != mbLeft or not rt.app.ci.loaded:
+      return false
+    rt.app.layoutBinding.focus = paneCi
+    # CTFEAT-M4: the headline reads the runs again (GPUI's `⟳`); a row acts
+    # by its kind, as the Desktop panel's click does.
+    let (area, screen) = rt.ciPaneScreen()
+    if event.row == area.row:
+      discard rt.actOnCi(CiAct(kind: ciaRefresh), outcome)
+    elif rt.app.ci.authenticated and event.row >= screen.listTop and
+         event.row < screen.listTop + screen.listRows:
+      let idx = ciTopOf(rt.app.ci, screen.listRows) +
+                (event.row - screen.listTop)
+      if idx >= 0 and idx < rt.app.ci.rows.len:
+        rt.app.ci.selected = idx
+        discard rt.actOnCi(CiAct(kind: ciaActivate, index: idx,
+                                 rowId: rt.app.ci.rows[idx].id), outcome)
+    return true
   of paneLowLevelCode:
     # PLAT-60 (K61 – K63): a press on an instruction goes to the source line
     # it came from (the desktop's click; the listing's cursor goes on it); a
@@ -4603,42 +6608,88 @@ proc routePaneClick(rt: TuiRuntime; geometry: LayoutGeometry;
       return true
     case t.kind
     of ltInstruction:
-      discard rt.actOnLowLevel(LowLevelAct(kind: llaPress, index: t.index),
-                               outcome)
-      return true
+      return rt.pressElement(event, paneLowLevelCode, ekRow, "",
+                             ContextTarget(pane: paneLowLevelCode,
+                                           index: int64(t.index)), outcome)
     of ltSync:
-      discard rt.actOnLowLevel(LowLevelAct(kind: llaToggleSync), outcome)
-      return true
+      return rt.pressElement(event, paneLowLevelCode, ekToggle, "",
+                             ContextTarget(pane: paneLowLevelCode), outcome)
     of ltSource, ltHeader, ltTrack:
       return true
     of ltNone:
       return false
+  of paneVerification:
+    # PLAT-63 (K64 - K66): a press on a finding goes to its source location,
+    # on an offer opens its counterexample, on a step moves the
+    # counterexample there (and to its source when recorded); a right press
+    # opens the line's menu; Run and Stop act on the project's Verno run;
+    # the scrollbar is the scrollbars' (`routeScrollbars`).
+    if event.button notin {mbLeft, mbRight} or not rt.app.verification.loaded:
+      return false
+    rt.app.layoutBinding.focus = paneVerification
+    let (area, screen) = rt.verificationPaneScreen()
+    let t = rt.app.verification.verificationTargetAt(screen, area, event.row,
+                                                     event.col)
+    if event.button == mbRight:
+      if t.kind != vtLine or t.key.len == 0:
+        return t.kind != vtNone
+      let r = rt.actOnVerification(VerificationAct(kind: vrRowMenu,
+                                                   key: t.key), outcome)
+      if r.menu.entries.len > 0:
+        rt.openContextMenu(r.menu, event.row, event.col, outcome)
+      return true
+    case t.kind
+    of vtLine:
+      if t.key.len > 0:
+        discard rt.pressElement(event, paneVerification, ekRow, "",
+                                ContextTarget(pane: paneVerification,
+                                              token: t.key), outcome)
+      return true
+    of vtRun:
+      return rt.pressElement(event, paneVerification, ekButton,
+                             "verification.run",
+                             ContextTarget(pane: paneVerification), outcome)
+    of vtStop:
+      return rt.pressElement(event, paneVerification, ekButton,
+                             "verification.stop",
+                             ContextTarget(pane: paneVerification), outcome)
+    of vtHeader, vtTrack:
+      return true
+    of vtNone:
+      return false
   of paneTestResults:
-    # PLAT-53: the ▶ runs the suite; a row's `⟳` records it again and `⏵`
-    # opens its recording in a new tab; a press elsewhere on a row (or its
-    # message) selects it; the scrollbar is the scrollbars' (`routeScrollbars`).
-    # The desktop opens no menu on a row, so a right press does nothing here.
-    if event.button != mbLeft or not rt.app.tests.loaded:
+    # PLAT-53 + CTFEAT-M3: ▶ runs the suite; each row has one smart action
+    # button (⏵ / ⏺⏵ / ⟳⏵); right-click on a row opens its context menu with
+    # disabled states and live router-resolved shortcuts; clicking a row selects
+    # it; the scrollbar is the scrollbars' (`routeScrollbars`).
+    if event.button notin {mbLeft, mbRight} or not rt.app.tests.loaded:
       return false
     let (area, screen) = rt.testsPaneScreen()
     let t = rt.app.tests.testsTargetAt(screen, area, event.row, event.col)
+    if event.button == mbRight:
+      if t.kind in {tpRow, tpOpen} and t.row >= 0 and
+         t.row < rt.app.tests.rows.len:
+        rt.selectTestRow(t.row)
+        let r = rt.app.tests.rows[t.row]
+        let res = rt.actOnTests(TestsAct(kind: takRowMenu, testId: r.testId),
+                                outcome)
+        if res.menu.entries.len > 0:
+          rt.openContextMenu(res.menu, event.row, event.col, outcome)
+        return true
+      return false
     case t.kind
     of tpRun:
       rt.pressTestsControl(rt.app.tests.run,
                            PaneClickRequest(kind: pcTestsRun), outcome)
       return true
-    of tpRefresh, tpOpen:
+    of tpOpen:
       let r = rt.app.tests.rows[t.row]
       rt.app.tests.selected = t.row
-      if t.kind == tpRefresh:
-        rt.pressTestsControl(r.refresh, PaneClickRequest(kind: pcTestsRefresh,
-                             text: r.testId), outcome)
-      else:
-        # §9.3: Ctrl on the press inverts the destination for this press.
-        rt.pressTestsControl(r.open, PaneClickRequest(kind: pcTestsOpen,
-                             text: r.testId,
-                             behaviour: (if event.ctrl: TestsRedirectBehaviour
-                                         else: "")), outcome)
+      # §9.3: Ctrl on the press inverts the destination for this press.
+      rt.pressTestsControl(r.open, PaneClickRequest(kind: pcTestsOpen,
+                           text: r.testId,
+                           behaviour: (if event.ctrl: TestsRedirectBehaviour
+                                       else: "")), outcome)
       return true
     of tpRow:
       rt.selectTestRow(t.row)
@@ -4648,6 +6699,21 @@ proc routePaneClick(rt: TuiRuntime; geometry: LayoutGeometry;
       return true
     of tpText, tpNone:
       return false
+  of paneShell:
+    # PLAT-61 (CodeTracer-Shell.md §7.6): a press focuses the pane, so the
+    # keys go to its shell; a press on a recorded command's gutter opens its
+    # recording (or says why it cannot); the scrollbar is the scrollbars'.
+    if event.button != mbLeft or not rt.app.shellPane.loaded:
+      return false
+    rt.app.layoutBinding.focus = paneShell
+    discard rt.focus.focusPaneKind(paneShell)
+    let hit = rt.app.shellPane.shellHitAt(rt.shellPaneArea(), event.row,
+                                          event.col)
+    if hit.kind == shGutter:
+      discard rt.actOnShell(ShellAct(kind: shaPress, action: hit.action),
+                            outcome)
+    outcome.repaint = true
+    return hit.kind != shNone
   of paneRequests:
     # PLAT-58 (K58 – K60): a press selects a request and a double press goes
     # to its handler (the ViewModel counts it); a right press opens the row's
@@ -4673,16 +6739,20 @@ proc routePaneClick(rt: TuiRuntime; geometry: LayoutGeometry;
     case t.kind
     of rqRow:
       if t.held:
-        discard rt.actOnRequests(RequestsAct(kind: rakPress,
-          position: t.position, nowMs: rt.scrollbars.clockMs), outcome)
-        rt.keepRequestSelected(outcome)
+        # K58: a row's press is the pointer keymap's; the ViewModel counts a
+        # second press as the double press that goes to the handler.
+        discard rt.pressElement(event, paneRequests, ekRow, "",
+                                ContextTarget(pane: paneRequests,
+                                              index: int64(t.position)),
+                                outcome)
       return true
     of rqMethod, rqStatus:
-      let r = rt.actOnRequests(RequestsAct(kind: rakPickerMenu,
-        text: (if t.kind == rqStatus: "status" else: "method")), outcome)
-      if r.menu.entries.len > 0:
-        rt.openContextMenu(r.menu, event.row + 1, event.col, outcome)
-      return true
+      # K60: the picker is a button carrying its filter's operation.
+      return rt.pressElement(event, paneRequests, ekButton,
+                             (if t.kind == rqStatus: "requests.filter-status"
+                              else: "requests.filter-method"),
+                             ContextTarget(pane: paneRequests, line: event.row + 1,
+                                           column: event.col), outcome)
     of rqField:
       rt.openRequestsField(outcome)
       return true
@@ -4692,6 +6762,32 @@ proc routePaneClick(rt: TuiRuntime; geometry: LayoutGeometry;
     of rqTrack, rqHeader, rqDetail, rqMessage:
       return true
     of rqNone:
+      return false
+  of paneConstraints:
+    # PLAT-62 (K67, K68): a press selects a row and opens the line that
+    # declares its function (a row no source declares says why); a right
+    # press opens the row's menu; the scrollbar is the scrollbars'
+    # (`routeScrollbars`).
+    if event.button notin {mbLeft, mbRight} or not rt.app.constraints.loaded:
+      return false
+    let (area, screen) = rt.constraintsPaneScreen()
+    let t = rt.app.constraints.constraintsTargetAt(screen, area, event.row,
+                                                   event.col)
+    case t.kind
+    of cgRow:
+      if event.button == mbRight:
+        let r = rt.actOnConstraints(ConstraintsAct(kind: cakRowMenu,
+                                                   index: t.index), outcome)
+        if r.menu.entries.len > 0:
+          rt.openContextMenu(r.menu, event.row, event.col, outcome)
+      else:
+        discard rt.pressElement(event, paneConstraints, ekRow, "",
+                                ContextTarget(pane: paneConstraints,
+                                              index: int64(t.index)), outcome)
+      return true
+    of cgTrack, cgText:
+      return true
+    of cgNone:
       return false
   of paneVcs:
     # K34 / K53: a changed file opens its diff; a commit opens (lists the
@@ -4708,13 +6804,14 @@ proc routePaneClick(rt: TuiRuntime; geometry: LayoutGeometry;
     of vrNone:
       return false
     of vrFile, vrCommitFile:
-      outcome.requestClick(PaneClickRequest(kind: pcVcsDiff, path: t.path,
-                                            text: t.status,
-                                            behaviour: t.hash))
+      return rt.pressElement(event, paneVcs, ekRow, "",
+                             ContextTarget(pane: paneVcs, path: t.path,
+                                           text: t.status, token: t.hash),
+                             outcome)
     of vrCommit:
-      outcome.requestClick(PaneClickRequest(kind: pcVcsCommit,
-                                            index: t.index))
-    return true
+      return rt.pressElement(event, paneVcs, ekToggle, "",
+                             ContextTarget(pane: paneVcs, index: int64(t.index)),
+                             outcome)
   of paneTerminalOutput:
     # PLAT-52 (K32): a fragment goes to the write that produced it; the
     # toggle and the two scrubbers.
@@ -4756,6 +6853,8 @@ proc runContextAction(rt: TuiRuntime; action: ContextAction;
   of caFind:
     # The desktop's Find (Monaco's find widget): this front-end's search.
     discard rt.applyLocalAction(kaSearchForward, outcome)
+  of caToggleInlineBreakpoint:
+    rt.toggleInlineAt(target.path, target.line, target.column, outcome)
   of caAddBreakpoint, caDeleteBreakpoint:
     outcome.requestClick(PaneClickRequest(kind: pcToggleBreakpoint,
                                           path: target.path,
@@ -4792,9 +6891,27 @@ proc runContextAction(rt: TuiRuntime; action: ContextAction;
   of caAddTracepoint:
     # The desktop opens its tracepoint editor on the line.
     rt.openTracepointEditorAt(target.path, target.line)
+  of caTraceMacro, caTraceStaticBlock, caTraceConstant, caTraceEval:
+    rt.runNimTrace(nimTraceActionOf(action).action, target.line,
+                   target.column)
+    outcome.repaint = true
+  of caToggleMacroExpansion:
+    rt.toggleMacroExpansionAt(target.path, target.line, outcome)
   of caToggleCallChildren:
     outcome.togglesCall = true
     outcome.callIndex = target.index
+  of caCallJumpToDefinition, caCallJumpToCallSite, caCallExpandAllChildren,
+     caCallCollapse:
+    # D-117: the row menu's entries that need the session.
+    outcome.requestClick(PaneClickRequest(kind: pcCallMenu, index: target.index,
+                                          path: target.path, line: target.line,
+                                          text: $action))
+  of caCallAddArgumentsToScratchpad:
+    outcome.requestClick(PaneClickRequest(kind: pcScratchpadAdd,
+                                          values: target.values))
+  of caCallCopyFunctionName:
+    rt.copyToClipboard(target.text, "the function name")
+    outcome.repaint = true
   of caToggleValueHistory:
     outcome.requestClick(PaneClickRequest(kind: pcValueHistory,
                                           path: target.path))
@@ -4832,6 +6949,55 @@ proc runContextAction(rt: TuiRuntime; action: ContextAction;
     # decides it now.
     discard rt.actOnLowLevel(LowLevelAct(kind: llaMenuChoice, action: action,
                                          target: target), outcome)
+  of caVerificationGoToSource, caVerificationOpenCounterexample,
+     caVerificationCopyMessage, caVerificationCopyLocation,
+     caVerificationCloseCounterexample:
+    # PLAT-63 (K65): a line's entry, as the shared Verification model
+    # decides it now.
+    discard rt.actOnVerification(VerificationAct(kind: vrMenuChoice,
+      action: action, target: target), outcome)
+  of caConstraintGoToSource, caConstraintCopyName,
+     caConstraintCopySourceLocation:
+    # PLAT-62 (K68): a Constraints row's entry, as the shared model decides
+    # it now.
+    discard rt.actOnConstraints(ConstraintsAct(kind: cakMenuChoice,
+                                               action: action,
+                                               target: target), outcome)
+  of caTestSmartOpenOrRecord, caTestRerecord, caTestEnterLastRecording,
+     caTestRunWithoutRecording, caTestOpenInCurrentTab, caTestGoToSource,
+     caTestDeleteRecording:
+    # CTFEAT-M3: a Test Results row's context menu entry.
+    discard rt.actOnTests(TestsAct(kind: takMenuChoice,
+                                   action: action,
+                                   target: target), outcome)
+  of caPixelShowValueOrigin:
+    # K76: the pixel's origin question; its answer (today the refusal by
+    # name) on the status line.
+    discard rt.actOnVisual(VisualAct(kind: vaHistoryValueOrigin,
+                                     index: int(target.index)), outcome)
+  of caOpenAgentHarborSession:
+    # CTF-M3: an entry of the Agent Harbor session list; the session's id is
+    # the entry's value, carried in `target.text`.
+    let why = if rt.app.agentHarbor.open.isNil: "no Agent Harbor server is followed"
+              else: rt.app.agentHarbor.open(target.text)
+    if why.len > 0: rt.note(why)
+    outcome.repaint = true
+  of caActivateSessionTab:
+    # CTF-M3 4e: an entry of the caption strip's `+N` menu; the tab's index
+    # is the entry's value, carried in `target.text`.
+    var index = -1
+    try: index = parseInt(target.text)
+    except ValueError: discard
+    if index < 0:
+      rt.note("no session tab " & target.text)
+    else:
+      if rt.operations.isNil:
+        rt.buildOperationTables()
+      let answer = rt.operations.invoke(TerminalCall(
+        name: ContextActionOperations[caActivateSessionTab],
+        target: ContextTarget(index: int64(index))), outcome)
+      if answer.kind == oiDisabled: rt.note(answer.reason)
+    outcome.repaint = true
 
 proc routeOverlayMouse(rt: TuiRuntime; event: MouseEvent;
                        outcome: var RuntimeOutcome): bool =
@@ -4864,6 +7030,16 @@ proc routeOverlayMouse(rt: TuiRuntime; event: MouseEvent;
         return true
       rt.app.contextMenu.close()
       return true
+  # CTF-M3: the wheel over an Agent Harbor session's tab (below the top bar)
+  # scrolls its activity, as it scrolls the content overlay below.
+  let session = rt.shownAgentSession
+  if session.len > 0 and event.kind == mekPress and
+     event.button in {mbWheelUp, mbWheelDown} and event.row > 0 and
+     not rt.app.content.open and not rt.app.agentHarbor.activityScroll.isNil:
+    rt.app.agentHarbor.activityScroll(session,
+      if event.button == mbWheelDown: 3 else: -3)
+    outcome.repaint = true
+    return true
   if rt.app.content.open:
     if event.kind == mekPress:
       if event.button in {mbWheelUp, mbWheelDown}:
@@ -4936,28 +7112,156 @@ proc routeMouseReport(rt: TuiRuntime; event: MouseEvent;
   # were — and nothing else: a tab drag or a divider has no meaning inside
   # a maximized pane, whose tab menu (`routePaneClick`) restores it.
   let geometry = rt.paintedGeometry()
+  # Layout-Gestures §5.5, behind its setting (off by default):
+  # `modifier-drag`: `Ctrl+Alt` + a left press in a pane's body starts that
+  # pane's tab drag (`Shift` stays the terminal's selection modifier). The
+  # wheel over a tab strip is the binding's (`LayoutBinding.tabStripWheel`).
+  if rt.modifierDrag and event.kind == mekPress and event.button == mbLeft and
+     event.ctrl and event.alt and not event.shift and
+     binding.interaction.kind == ikNone and not rt.shownZoom.active:
+    let idx = geometry.regionIndexAt(event.row, event.col)
+    if idx >= 0:
+      discard binding.beginDrag(geometry.projection.regions[idx].pane)
+      outcome.repaint = true
+      return
+  # …and `Ctrl+Alt` + a right-drag holds the divider nearest the pointer
+  # (i3's nearest border): the quadrant names the side — the vertical
+  # divider on the pointer's half first, else the horizontal one.
+  if rt.modifierResizing:
+    var ev = event
+    ev.button = mbLeft
+    ev.ctrl = false
+    ev.alt = false
+    discard binding.onMouse(rt.layoutGeometry(), ev)
+    if event.kind == mekRelease:
+      rt.modifierResizing = false
+      rt.afterLayoutCommit()
+      rt.rebuildFocus()
+    outcome.repaint = true
+    return
+  if rt.modifierDrag and event.kind == mekPress and event.button == mbRight and
+     event.ctrl and event.alt and not event.shift and
+     binding.interaction.kind == ikNone and not rt.shownZoom.active:
+    let idx = geometry.regionIndexAt(event.row, event.col)
+    if idx >= 0:
+      let a = geometry.projection.regions[idx].area
+      let right = event.col >= a.col + a.width div 2
+      let below = event.row >= a.row + a.height div 2
+      for (dr, dc) in [(event.row, (if right: a.col + a.width - 1 else: a.col - 1)),
+                       ((if below: a.row + a.height - 1 else: a.row - 1), event.col)]:
+        if dr >= 0 and dc >= 0 and
+           binding.dividerAxisAt(geometry, dr, dc) != daNone:
+          var press = event
+          press.button = mbLeft
+          press.ctrl = false
+          press.alt = false
+          press.pixel = false
+          press.row = dr
+          press.col = dc
+          discard binding.onMouse(rt.layoutGeometry(), press)
+          rt.modifierResizing = true
+          break
+      outcome.repaint = true
+      return
+  # Layout-Gestures §5.3: a click ends the arrange mode (and keeps a resize
+  # session's steps, as one undo entry).
+  if rt.arrange.isOpen and event.kind == mekPress:
+    rt.arrangeEvent(aeLeave)
   # PLAT-55: a left press on a shown docked pane gives it the list keys.
   if event.kind == mekPress and event.button == mbLeft:
     let r = event.row
     let c = event.col
-    if geometry.revealing and geometry.reveal.contains(r, c):
+    if geometry.revealing and geometry.reveal.contains(r, c) and
+       geometry.revealContributed.len == 0:
       rt.dockKeys = geometry.revealPane
       rt.hasDockKeys = true
-    elif not geometry.openDock.isEmptyArea and geometry.openDock.contains(r, c):
+    elif not geometry.openDock.isEmptyArea and
+         geometry.openDock.contains(r, c) and
+         geometry.openDockContributed.len == 0:
       rt.dockKeys = geometry.openDockPane
       rt.hasDockKeys = true
     else:
       rt.hasDockKeys = false
+  # Layout-Gestures §6.2: the zoomed region keeps its tab strip, so a press
+  # on one of its tabs shows that tab, and the zoom follows it (§6.4 rule 2).
+  #
+  # Read from the PAINTED geometry and the zoomed region's own node: the
+  # painted geometry's paths are the zoomed subtree's, not the binding's
+  # tree's, so the binding's own strip hit-test would look them up in the
+  # wrong tree.
+  if rt.shownZoom.active and event.kind == mekPress and
+     event.button == mbLeft and binding.interaction.kind == ikNone:
+    let idx = geometry.regionIndexAt(event.row, event.col)
+    let zoomed = rt.zoomedTreeOf(binding.layout.tree)
+    if idx >= 0 and not zoomed.isNil and zoomed.kind == lnStack:
+      let region = geometry.projection.regions[idx]
+      let at =
+        if region.activeTab >= 0 and region.tabs.len > 0 and
+           event.row == region.area.row:
+          tabSpanAt(region.tabs, region.activeTab,
+                    event.col - region.area.col)
+        else: -1
+      if at >= 0 and at < zoomed.children.len and
+         zoomed.children[at].kind == lnPane:
+        let id = zoomed.children[at].id
+        discard binding.dispatch(cmdActivateTab(id))
+        let kind = paneKind(id)
+        if kind.isSome:
+          discard rt.focus.focusPaneKind(kind.get)
+        rt.zoomedTabPress = some(id)
+        outcome.repaint = true
+        return
+  # §6.4 rule 4: a drag that starts on a zoomed strip's tab leaves the zoom
+  # and proceeds as the tab drag, as GoldenLayout's maximised stack does.
+  if rt.zoomedTabPress.isSome:
+    let held = rt.zoomedTabPress.get
+    if event.kind == mekMotion and binding.interaction.kind == ikNone:
+      rt.zoomedTabPress = none(PaneId)
+      discard binding.dispatch(cmdSetZoom(held, zmOff))
+      discard binding.beginDrag(paneRefOf(held))
+      rt.rebuildFocus()
+    elif event.kind == mekRelease:
+      rt.zoomedTabPress = none(PaneId)
+      return
+  # Layout-Gestures §5.5: a double-click on a divider equalizes that
+  # container, one level. The first press starts the usual divider hold,
+  # which its release commits as a no-op.
+  if event.kind == mekRelease:
+    rt.dividerClicks.noteRelease()
+  if not rt.shownZoom.active and event.kind == mekPress and
+     event.button == mbLeft and binding.interaction.kind == ikNone and
+     binding.dividerAxisAt(geometry, event.row, event.col) != daNone:
+    rt.dividerClicks.intervalMs = rt.multiClickIntervalMs
+    let n = rt.dividerClicks.observe(ClickPress(
+      timeMs: getMonoTime().ticks div 1_000_000, button: 0,
+      element: "divider", line: event.row, position: event.col))
+    if n.count == 2 and not n.duplicate:
+      let acted = binding.equalizeAtDivider(geometry, event.row, event.col)
+      if acted.status == lasRefused:
+        rt.note(acted.message)
+      if acted.status == lasApplied:
+        rt.afterLayoutCommit()
+      outcome.repaint = true
+      return
   let before = binding.interaction.kind
-  let bindingsOwn = not rt.maximize.active or
+  let bindingsOwn = not rt.shownZoom.active or
     geometry.stripIndexAt(event.row, event.col) >= 0 or
     (not geometry.openDock.isEmptyArea and
      geometry.openDock.contains(event.row, event.col)) or
     before in GestureInteractions
-  let acted =
+  binding.routeLabelClicks = true
+  var acted =
     if bindingsOwn: binding.onMouse(rt.layoutGeometry(), event)
     else: LayoutAction(status: lasNoGesture,
                        message: "a maximized pane's own press")
+  if acted.labelPress.isSome:
+    # K8: the click on a docked pane's label is a press of that label, through
+    # the router (Input-Routing §5.1); its operation reports what it did.
+    let pane = acted.labelPress.get
+    rt.labelAction = LayoutAction(status: lasNoGesture, message: acted.message)
+    discard rt.pressElement(event, pane, ekButton, "layout.toggle-docked-pane",
+                            ContextTarget(pane: pane), outcome)
+    acted = rt.labelAction
   # PLAT-49 part B: a click on a label docked its pane open (or closed it)
   # — the preview and its timers end; an overlay closed any other way (an
   # outside press) is no longer the hover machine's either.
@@ -4994,6 +7298,38 @@ proc routeMouseReport(rt: TuiRuntime; event: MouseEvent;
   # (`isonim_calltrace_view.rowHandlers`).
   # PLAT-70 Part B (Horizontal-Overflow.md §5.3): a press on a cut cell's
   # `…` opens its row's detail, in every table pane.
+  # A PRESS ON A PLUGIN PANE'S CONTENT acts on the row under it (a list
+  # row activated, a checkbox toggled, a button pressed) through the
+  # pane's view, and the plugin is sent the `view-event`.
+  if acted.status == lasNoGesture and not inGesture and
+     event.kind == mekPress and event.button == mbLeft and
+     not rt.plugins.isNil and not rt.plugins.paneClick.isNil:
+    # The plugin pane under the press: placed, shown open in its band, or
+    # revealed over the body.
+    var hitId = ""
+    var hitArea = CellArea()
+    if geometry.revealing and geometry.revealContributed.len > 0 and
+       geometry.reveal.contains(event.row, event.col):
+      hitId = geometry.revealContributed
+      hitArea = geometry.reveal
+    elif not geometry.openDock.isEmptyArea and
+         geometry.openDockContributed.len > 0 and
+         geometry.openDock.contains(event.row, event.col):
+      hitId = geometry.openDockContributed
+      hitArea = geometry.openDock
+    else:
+      let c = geometry.contributedIndexAt(event.row, event.col)
+      if c >= 0:
+        hitId = geometry.projection.contributed[c].id
+        hitArea = geometry.projection.contributed[c].area
+    if hitId.len > 0:
+      if event.row > hitArea.row:
+        var row = event.row - hitArea.row - 1
+        if not rt.plugins.paneView.isNil and rt.plugins.paneView(hitId).stale:
+          dec row   # the stale banner is the first row
+        discard rt.plugins.paneClick(hitId, row)
+      outcome.repaint = true
+      return
   if acted.status == lasNoGesture and not inGesture and
      rt.routeEllipsisClick(event, outcome):
     return
@@ -5008,16 +7344,14 @@ proc routeMouseReport(rt: TuiRuntime; event: MouseEvent;
       let hit = rt.app.callTrace.callTraceHitAt(area, event.row, event.col)
       case hit.kind
       of cthRow:
-        outcome.jumpsToCall = true
-        outcome.callIndex = hit.index
-        outcome.repaint = true
-        rt.rebuildFocus()
-        discard rt.focus.focusPaneKind(paneCalltrace)
+        discard rt.runPointer(event, paneCalltrace, ekRow,
+                              ContextTarget(pane: paneCalltrace, index: hit.index),
+                              outcome)
         return
       of cthToggle:
-        outcome.togglesCall = true
-        outcome.callIndex = hit.index
-        outcome.repaint = true
+        discard rt.runPointer(event, paneCalltrace, ekToggle,
+                              ContextTarget(pane: paneCalltrace, index: hit.index),
+                              outcome)
         return
       of cthTrack, cthThumb:
         # PLAT-70 Part H: the scrollbar's (`routeScrollbars`).
@@ -5060,6 +7394,20 @@ proc routeMouseReport(rt: TuiRuntime; event: MouseEvent;
         (if event.button == mbWheelDown: CallTraceWheelRows
          else: -CallTraceWheelRows), outcome)
       return
+    # PLAT-63: the wheel scrolls the Verification list.
+    if at.found and at.region.pane == paneVerification and
+       rt.app.verification.loaded:
+      rt.scrollVerification(
+        (if event.button == mbWheelDown: CallTraceWheelRows
+         else: -CallTraceWheelRows), outcome)
+      return
+    # PLAT-59: the wheel scrolls the Pixel History's rows.
+    if at.found and at.region.pane == panePixelHistory and
+       rt.app.pixelHistory.loaded:
+      rt.scrollPixelHistory(
+        (if event.button == mbWheelDown: CallTraceWheelRows
+         else: -CallTraceWheelRows), outcome)
+      return
     # PLAT-60: the wheel scrolls the Low Level Code listing.
     if at.found and at.region.pane == paneLowLevelCode and
        rt.app.lowLevel.loaded:
@@ -5072,6 +7420,19 @@ proc routeMouseReport(rt: TuiRuntime; event: MouseEvent;
       rt.scrollProblems(
         (if event.button == mbWheelDown: CallTraceWheelRows
          else: -CallTraceWheelRows), outcome)
+      return
+    # PLAT-62: the wheel scrolls the Constraints pane's list.
+    if at.found and at.region.pane == paneConstraints and
+       rt.app.constraints.loaded:
+      rt.scrollConstraints(
+        (if event.button == mbWheelDown: CallTraceWheelRows
+         else: -CallTraceWheelRows), outcome)
+      return
+    # PLAT-61: the wheel scrolls the Shell pane's scrollback.
+    if at.found and at.region.pane == paneShell and rt.app.shellPane.loaded:
+      discard rt.actOnShell(ShellAct(kind: shaScroll,
+        delta: (if event.button == mbWheelDown: CallTraceWheelRows
+                else: -CallTraceWheelRows)), outcome)
       return
     # PLAT-58: the wheel scrolls the Requests pane's list.
     if at.found and at.region.pane == paneRequests and
@@ -5165,6 +7526,33 @@ proc writeBuffers(rt: TuiRuntime; verb: string; all = false) =
       rt.note("writing " & buf.path & "…")
       rt.runFileJob(fileJobFor(fjWrite, buf.doc, buf.path, buf.serial))
 
+proc writeBuffersForRun*(rt: TuiRuntime): string =
+  ## EMT-D17: the project's Run writes every buffer with unsaved changes
+  ## FIRST, and unconditionally — a recording replays the source on disk. The
+  ## writes run inline (not on the file worker) because the recording starts
+  ## right after and must see them; each is delivered down `:w`'s path, so
+  ## the buffer is marked saved as of the bytes written. "" when every write
+  ## landed (or there was none), else why one did not.
+  if rt.app.editSession.isNil:
+    return ""
+  var saved: seq[string] = @[]
+  for buf in rt.app.editSession.buffers:
+    if not buf.isDirty:
+      continue
+    if rt.editServices.writeFile.isNil:
+      return "cannot write " & buf.path & " before the run: this session " &
+             "has no writer"
+    let job = fileJobFor(fjWrite, buf.doc, buf.path, buf.serial)
+    let w = rt.editServices.writeFile(job.path, job.text)
+    discard rt.deliverFileJob(FileJobResult(job: job, ok: w.ok,
+                                            message: w.message))
+    if not w.ok:
+      return "could not write " & buf.path & " before the run: " & w.message
+    saved.add buf.path
+  if saved.len > 0:
+    rt.note("wrote " & saved.join(", ") & " before the run")
+  ""
+
 proc ensureEditWorkspace*(rt: TuiRuntime): string =
   ## Give this session an Edit-mode workspace if it has not got one: the file
   ## tree, and the first file open in a buffer. Returns the line to put on the
@@ -5207,7 +7595,7 @@ proc ensureEditWorkspace*(rt: TuiRuntime): string =
   if rt.isNil or rt.app.isNil:
     return ""
   if rt.app.editSession.isNil:
-    rt.app.editSession = newEditSession(rt.keymapModel, rt.keyDelivery)
+    rt.app.editSession = rt.newEditSessionHere(rt.keymapModel)
   if rt.app.editSession.furnished or rt.editServices.listFiles.isNil:
     return ""
   rt.app.editSession.furnished = true
@@ -5239,6 +7627,13 @@ proc ensureEditWorkspace*(rt: TuiRuntime): string =
     # editor is the message that reads as success.
     result = first.message
 
+func layoutDirectionOf*(d: FocusDirection): Direction =
+  case d
+  of fdLeft: dirLeft
+  of fdDown: dirDown
+  of fdUp: dirUp
+  of fdRight: dirRight
+
 proc applyLocalAction(rt: TuiRuntime; action: KeyAction;
                       outcome: var RuntimeOutcome): bool =
   ## The actions this layer answers WITHOUT the backend: focus, maximize, the
@@ -5250,12 +7645,12 @@ proc applyLocalAction(rt: TuiRuntime; action: KeyAction;
   case action
   of kaFocusNextPane:
     let (moved, pane) = rt.focus.focusNextPane()
-    if moved: rt.note("focus " & $pane)
+    if moved: rt.noteFocus(pane)
     outcome.repaint = moved
     true
   of kaFocusPrevPane:
     let (moved, pane) = rt.focus.focusPrevPane()
-    if moved: rt.note("focus " & $pane)
+    if moved: rt.noteFocus(pane)
     outcome.repaint = moved
     true
   of kaFocusLeft, kaFocusDown, kaFocusUp, kaFocusRight:
@@ -5264,7 +7659,10 @@ proc applyLocalAction(rt: TuiRuntime; action: KeyAction;
       return false
     let (moved, pane) = rt.focus.focusDirection(dir)
     if moved:
-      rt.note("focus " & $pane)
+      rt.noteFocus(pane)
+    elif not rt.nestedPass.isNil and rt.nestedPass(noFocus, layoutDirectionOf(dir)):
+      # Nested-Tiling-Protocol §6.2: at the edge, the window manager goes on.
+      rt.note("focus passed to the window manager")
     else:
       rt.note("no pane " & $dir & " of the focused one")
     outcome.repaint = true
@@ -5283,9 +7681,13 @@ proc applyLocalAction(rt: TuiRuntime; action: KeyAction;
       rt.note("nothing is focused, so nothing can be maximized")
       outcome.repaint = true
       return true
-    discard rt.maximize.toggleMaximize(focused)
-    rt.note(if rt.maximize.active: "maximized " & $focused
-            else: "restored the layout")
+    if rt.caps.screenReader:
+      # SR-D6: the screen already shows one pane, the focused one.
+      rt.note("the screen-reader layout shows one pane at a time: the " &
+              "focused one")
+      outcome.repaint = true
+      return true
+    rt.note(rt.toggleLayoutZoom(focused, zmRegion))
     outcome.repaint = true
     true
   of kaOpenCommandPrompt:
@@ -5295,6 +7697,16 @@ proc applyLocalAction(rt: TuiRuntime; action: KeyAction;
     # PLAT-70 Part C: the find session, its field the status line's prompt.
     rt.openFindSession(backward = action == kaSearchBackward, symbol = false,
                        outcome)
+    true
+  of kaToggleInlineBreakpoint:
+    # Shift+F9 at the primary caret (Editor-Pane.md § Inline breakpoints), in
+    # both modes, and never a move of the replay.
+    let buf = rt.pointerBuffer()
+    if buf.isNil:
+      rt.note("no file is open to place a breakpoint in")
+      outcome.repaint = true
+      return true
+    rt.toggleInlineAt(buf.path, buf.caretLine, buf.caretColumn + 1, outcome)
     true
   of kaToggleBreakpoint:
     # EDIT MODE ANSWERS IT HERE; DEBUG MODE SENDS IT TO THE ENGINE. An edit
@@ -5431,6 +7843,11 @@ proc applyLocalAction(rt: TuiRuntime; action: KeyAction;
         rt.app.traceName.len > 0)
       if notice.len > 0:
         message = notice
+    # A remembered arrangement that could not be read is a real loss and is
+    # announced first: the status row truncates the tail (§4c).
+    if rt.stagedLayoutNotice.len > 0:
+      message = rt.stagedLayoutNotice & "; " & message
+      rt.stagedLayoutNotice = ""
     rt.note(message)
     outcome.detail = message
     rt.rebuildFocus()
@@ -5461,7 +7878,6 @@ const
     ## `Alt+<mnemonic>`, `F10` in Edit mode; Vim's `F12`). The menu is also a
     ## click on `≡` or a folder title.
 
-proc probeKey*(rt: TuiRuntime; name: string): EditingResolution
 proc refreshMenuAvailability*(rt: TuiRuntime)
   ## Forward-declared; defined beside the menu's action table below.
 
@@ -5526,6 +7942,10 @@ proc menuPaneOf*(action: string): (bool, PaneKind) =
   of "aScratchpad": (true, paneScratchpad)
   of "aPointList": (true, panePointList)
   of "aAgentActivity": (true, paneAgentActivity)
+  # PLAT-63: View › Verification.
+  of "aVerification": (true, paneVerification)
+  of "aConstraints": (true, paneConstraints)
+  of "aShell": (true, paneShell)   # PLAT-61
   else: (false, paneEditor)
 
 proc menuPromptLine*(action: string): string =
@@ -5571,6 +7991,17 @@ type
     mrPoint
       ## M76: a Debug-menu breakpoint or tracepoint item (`point`, the shared
       ## `point_menu_ops` table GPUI's menu reads too), at the editor caret.
+    mrWordWrap
+      ## View > Word Wrap: the shown file's soft wrap (`toggleWordWrap`).
+    mrAbout
+      ## Help > About CodeTracer: the shared About model (`about_vm`) in the
+      ## content overlay (About-Dialog.md §5).
+    mrExtensions
+      ## View > Extensions: opens the Extensions Marketplace virtual page tab
+      ## in the main editor pane (`ExtensionsPageVM`, EXT-AREQ1).
+    mrEditorSetting
+      ## An editor setting's item (`editor_menu`): View › Render Whitespace,
+      ## View › Line Numbers, View › Indentation, File › Preferences › Editor.
 
   MenuBufferOp* = enum
     mboClose, mboReopen, mboNext, mboPrevious, mboSwitch
@@ -5668,6 +8099,8 @@ proc menuRouteOf*(rt: TuiRuntime; action: string): MenuRoute =
   let ka = menuKeyAction(action)
   if ka != kaNone:
     return MenuRoute(kind: mrKey, key: ka)
+  if isEditorMenuAction(action):
+    return MenuRoute(kind: mrEditorSetting, line: action)
   let (isPane, pane) = menuPaneOf(action)
   if isPane:
     return MenuRoute(kind: mrPane, pane: pane)
@@ -5709,6 +8142,14 @@ proc menuRouteOf*(rt: TuiRuntime; action: string): MenuRoute =
              else: mboSwitch
     result = MenuRoute(kind: mrBuffer, buffer: op)
     result.reason = rt.menuBufferReason(op)
+  of ToggleWordWrapAction:
+    result = MenuRoute(kind: mrWordWrap)
+    if rt.wordWrapPath().len == 0:
+      result.reason = NoWrapFileReason
+  of AboutAction:
+    result = MenuRoute(kind: mrAbout)
+  of "aExtensions":
+    result = MenuRoute(kind: mrExtensions)
   of StopMenuAction:
     # M76: Stop ends the session behind the tab; with none, it is disabled
     # and says so.
@@ -5737,6 +8178,7 @@ proc refreshMenuAvailability*(rt: TuiRuntime) =
     return
   rt.app.menu.setAvailability(proc(action: string): MenuAvailability =
     rt.menuAvailability(action))
+  rt.syncWordWrapCheck()
 
 proc chordOf*(rt: TuiRuntime; action: KeyAction): string =
   ## The chord that RUNS `action` where the focus is now — what the menu
@@ -5796,6 +8238,8 @@ proc performAction(rt: TuiRuntime; action: KeyAction;
       return
   if rt.applyLocalAction(action, outcome):
     return
+  if movesTheDebugger(action) and not rt.moveStarting.isNil:
+    rt.moveStarting(action)
   let dispatch = dispatchAction(rt.dispatcher, rt.context, action)
   outcome.detail = dispatch.detail
   rt.note(dispatch.detail)
@@ -5810,8 +8254,7 @@ proc performAction(rt: TuiRuntime; action: KeyAction;
 
 proc omnibarHit(rt: TuiRuntime; screen: ShellScreen;
                 event: MouseEvent): (bool, int) =
-  var bar = rt.app.shellModel(rt.width, rt.height).topBar
-  bar.header = rt.app.shellModel(rt.width, rt.height).header
+  let bar = rt.app.shellModel(rt.width, rt.height).topBar
   omnibarHitAt(bar, screen.topBarLayout, rt.width, rt.height, event.row,
                event.col)
 
@@ -5951,6 +8394,11 @@ proc closeWelcomeTabAt*(rt: TuiRuntime; index: int;
                         outcome: var RuntimeOutcome) =
   if index < 0 or index >= rt.app.welcomeTabs.tabs.len:
     return
+  let closing = rt.app.welcomeTabs.tabs[index]
+  if closing.kind == wtkAgentSession and not rt.app.agentHarbor.close.isNil:
+    # CTF-M3: the session goes back to the Agent Harbor session list; it is
+    # not stopped (only its tab closes).
+    discard rt.app.agentHarbor.close(closing.agentSessionId)
   let wasShownFolder = rt.app.welcomeTabs.active == index and
                        rt.app.welcomeTabs.tabs[index].kind == wtkFolder
   rt.app.welcomeTabs.closeWelcomeTab(index)
@@ -5960,6 +8408,52 @@ proc closeWelcomeTabAt*(rt: TuiRuntime; index: int;
     rt.setProductMode(pmDebug, outcome)
   outcome.repaint = true
 
+proc openAgentSessionTab*(rt: TuiRuntime; id, title, tooltip: string;
+                          outcome: var RuntimeOutcome) =
+  ## CTF-M3 (manager decision D88): shows Agent Harbor session `id`'s tab,
+  ## adding it at the end of the strip when it has none. Kept with the
+  ## welcome tabs, each of which has its `welcomes` entry (an agent tab's is
+  ## never shown: `shownWelcome` answers only for a welcome tab).
+  let wasFolder = rt.app.welcomeTabs.welcomeShown and
+                  rt.app.welcomeTabs.shownTab.kind == wtkFolder
+  let before = rt.app.welcomeTabs.tabs.len
+  discard rt.app.welcomeTabs.openAgentSessionTab(id, title, tooltip)
+  if rt.app.welcomeTabs.tabs.len > before:
+    rt.app.welcomes.add newNativeWelcome(@[], @[])
+  if wasFolder:
+    rt.setProductMode(pmDebug, outcome)
+  outcome.repaint = true
+
+proc syncAgentSessionTabs*(rt: TuiRuntime; opened: openArray[AgentTabInfo];
+                           outcome: var RuntimeOutcome) =
+  ## CTF-M3: keeps the Agent Harbor tabs in step with the opened sessions
+  ## (the Agent Harbor strip is the one authority): a tab whose session is
+  ## not among them closes, through `closeWelcomeTabAt` so the welcome
+  ## entries stay aligned, and the others take their current title and
+  ## tooltip.
+  var i = 0
+  while i < rt.app.welcomeTabs.tabs.len:
+    let tab = rt.app.welcomeTabs.tabs[i]
+    if tab.kind != wtkAgentSession:
+      inc i
+      continue
+    var found = -1
+    for j, info in opened:
+      if info.id == tab.agentSessionId: found = j
+    if found < 0:
+      # Not through the close hook: the session already left the strip.
+      let hooks = rt.app.agentHarbor
+      rt.app.agentHarbor.close = nil
+      rt.closeWelcomeTabAt(i, outcome)
+      rt.app.agentHarbor = hooks
+      continue
+    if tab.agentTitle != opened[found].title or
+       tab.agentTooltip != opened[found].tooltip:
+      rt.app.welcomeTabs.tabs[i].agentTitle = opened[found].title
+      rt.app.welcomeTabs.tabs[i].agentTooltip = opened[found].tooltip
+      outcome.repaint = true
+    inc i
+
 proc routeWelcomeKey(rt: TuiRuntime; token: string;
                      outcome: var RuntimeOutcome): bool =
   ## PLAT-51: a key while a Welcome Screen is shown. Its form takes every
@@ -5968,13 +8462,7 @@ proc routeWelcomeKey(rt: TuiRuntime; token: string;
   let w = rt.app.shownWelcome()
   if w.isNil or rt.app.menu.isOpen or rt.app.omnibar.isOpen or rt.prompt.open:
     return false
-  let name = rt.keyOf(token)
-  var key = name
-  if isTextKey(name):
-    key = keyCharacter(name)
-  if w.form == nwfNone and key.len == 1 and key notin [" "]:
-    return false
-  if not w.applyKey(key, rt.welcomeFolderDefault()):
+  if not w.applyKey(rt.keyOf(token), rt.welcomeFolderDefault()):
     return false
   outcome.repaint = true
   rt.runWelcomeIntent(outcome)
@@ -5986,7 +8474,7 @@ proc routeWelcomeMouse(rt: TuiRuntime; event: MouseEvent;
   ## option opens its form (or says why it is refused). The body is the
   ## screen's; nothing under it is a layout gesture.
   let w = rt.app.shownWelcome()
-  if w.isNil or event.row == 0 or event.row >= rt.height - 1:
+  if w.isNil or event.row <= rt.topRows or event.row >= rt.height - 1:
     return false
   if event.kind != mekPress or event.button != mbLeft:
     return event.kind != mekMotion
@@ -5995,6 +8483,29 @@ proc routeWelcomeMouse(rt: TuiRuntime; event: MouseEvent;
   if at >= 0:
     w.activate(at, rt.welcomeFolderDefault())
     rt.runWelcomeIntent(outcome)
+  outcome.repaint = true
+  true
+
+proc routeAgentTabMouse(rt: TuiRuntime; event: MouseEvent;
+                         outcome: var RuntimeOutcome): bool =
+  ## CTF-M13: a left press on a shown Agent Harbor session's tab body (its
+  ## activity, held card and composer, where the shell painted them) reaches
+  ## the control drawn there (`AgentHarborHooks.tabPress`): a button runs as
+  ## its keys do, a field takes the focus. Taken (and repainted) only when a
+  ## control was there; anything else goes on as before.
+  let session = rt.shownAgentSession
+  if session.len == 0 or rt.app.agentHarbor.tabPress.isNil or
+     rt.app.content.open:
+    return false
+  if event.kind != mekPress or event.button != mbLeft:
+    return false
+  let a = rt.shellScreenOf().agentActivityArea
+  if a.width <= 0 or a.height <= 0 or
+     event.row < a.row or event.row >= a.row + a.height or
+     event.col < a.col or event.col >= a.col + a.width:
+    return false
+  if not rt.app.agentHarbor.tabPress(session, event.row - a.row, event.col - a.col):
+    return false
   outcome.repaint = true
   true
 
@@ -6108,7 +8619,7 @@ proc showPane(rt: TuiRuntime; pane: PaneKind; outcome: var RuntimeOutcome) =
     b.focus = pane
     rt.rebuildFocus()
     discard rt.focus.focusPaneKind(pane)
-    rt.note("focus " & $pane)
+    rt.noteFocus(pane)
   elif at >= 0:
     let acted = b.beginRevealDock(pane)
     rt.note(acted.message)
@@ -6119,13 +8630,18 @@ proc showPane(rt: TuiRuntime; pane: PaneKind; outcome: var RuntimeOutcome) =
     rt.rebuildFocus()
     discard rt.focus.focusPaneKind(pane)
     b.focus = pane
-    rt.note("focus " & $pane)
+    rt.noteFocus(pane)
   else:
     # PLAT-50: A PANE THE ARRANGEMENT DOES NOT PLACE IS OPENED, as the
     # desktop's View menu opens its panel — a tab beside the event log
-    # (the event stack), else at the root.
-    let anchor = if b.layout.tree.contains(paneEventLog): some(paneEventLog)
-                 else: none(PaneKind)
+    # (the event stack); PLAT-63: in Edit mode, which has no event log, a
+    # tab beside Tests or Build (a region added at the root of Edit mode's
+    # tree was given one column); else at the root.
+    var anchor = none(PaneKind)
+    for candidate in [paneEventLog, paneTestResults, paneBuildOutput]:
+      if b.layout.tree.contains(candidate):
+        anchor = some(candidate)
+        break
     let added = b.dispatch(cmdAddPane(pane, after = anchor))
     if added.status == lasApplied:
       rt.afterLayoutCommit()
@@ -6136,6 +8652,34 @@ proc showPane(rt: TuiRuntime; pane: PaneKind; outcome: var RuntimeOutcome) =
     else:
       rt.note($pane & ": " & added.message)
   outcome.repaint = true
+
+proc revealEditor*(rt: TuiRuntime) =
+  ## M102 (#877): a file opened from the Files pane is the ACTIVE EDITOR —
+  ## *"its tab is the one on screen and the one the editor's commands act
+  ## on"* (codetracer-pm `spec/GUI/Core-Panes/Filesystem-Pane.md` § "Opening
+  ## a file"). Loading the file into the source model or the edit session is
+  ## not enough when no pane draws it: a tab's Close removes the editor from
+  ## the arrangement (`lcRemovePane` does not protect it), and the
+  ## arrangement is remembered across launches (`host/layout_store`), so a
+  ## later start can have no editor at all. The editor is brought forward by
+  ## `showPane`'s rule, as the View menu brings any pane forward: re-added
+  ## when the arrangement does not place it (PLAT-50), its tab activated when
+  ## it is behind another, then focused.
+  ##
+  ## The status line is the caller's (`opened <path>`, `editing <path>`):
+  ## `showPane`'s own word (`focus editor`, `opened editor`) is dropped,
+  ## except when the editor could NOT be placed, where its reason is the
+  ## more useful thing to read.
+  if not rt.layoutBindingEnabled():
+    # A fixed arrangement always places the editor; only the focus moves.
+    discard rt.focus.focusPaneKind(paneEditor)
+    return
+  let said = rt.app.notification
+  var outcome: RuntimeOutcome
+  rt.showPane(paneEditor, outcome)
+  if rt.app.layoutBinding.layout.tree.contains(paneEditor) or
+     rt.app.layoutBinding.layout.dockedIndex(paneEditor) >= 0:
+    rt.app.notification = said
 
 proc openFindInFiles(rt: TuiRuntime; outcome: var RuntimeOutcome) =
   ## `search.find-in-files` with no pattern — `Ctrl+Shift+F` under CUA, the
@@ -6187,6 +8731,12 @@ proc runPointMenuItem(rt: TuiRuntime; op: PointMenuOp; action: string;
 proc runMenuAction*(rt: TuiRuntime; action: string;
                     outcome: var RuntimeOutcome) =
   ## A chosen menu item (or omnibar command), in the terminal's terms.
+  # Extensibility-Model.md §11: a plugin's palette entry is a command line
+  # (`:plugins run …`, `:plugins show …`), run as typed.
+  if action.startsWith(CommandLineTargetPrefix):
+    discard rt.runCommandLine(action[CommandLineTargetPrefix.len .. ^1], outcome)
+    outcome.repaint = true
+    return
   # PLAT-71: **Terminal: Show Capabilities** (`:terminal-info`).
   if action == TerminalInfoCommandTarget:
     rt.openTerminalInfo()
@@ -6204,6 +8754,12 @@ proc runMenuAction*(rt: TuiRuntime; action: string;
   if toggle.ok and toggle.setting == lsOverflowMarkers:
     rt.note(rt.applyLayoutSetting(lsOverflowMarkers,
                                   rt.app.overflowMarkersOff))
+    outcome.repaint = true
+    return
+  # Pointer-Affordances §5.6: **View: Toggle Pointer Shapes**.
+  if toggle.ok and toggle.setting == lsPointerShapes:
+    rt.note(rt.applyLayoutSetting(lsPointerShapes,
+                                  rt.caps.pointer.dialect == pdOff))
     outcome.repaint = true
     return
   # PLAT-49 part B: the omnibar's event-log column commands
@@ -6233,6 +8789,13 @@ proc runMenuAction*(rt: TuiRuntime; action: string;
       # PLAT-70 Part C: **Find: Cancel and Return**.
       if rt.app.find.open: rt.cancelFind(outcome)
       else: rt.note("find: there is no find to cancel")
+    of ToggleWordWrapOperation:
+      # **View: Toggle Word Wrap** (`omnibar_sources.wordWrapCommands`).
+      rt.toggleWordWrap(outcome)
+    of ToggleRenderWhitespaceOperation:
+      # **View: Toggle Render Whitespace** (`omnibar_sources`).
+      rt.note(rt.editorSettingsChanged([
+        rt.app.editorSettings.applyEditorMenuAction(emaToggleRenderWhitespace)]))
     else: rt.note(operation.operation & " is not available in the terminal")
     outcome.repaint = true
     return
@@ -6254,6 +8817,19 @@ proc runMenuAction*(rt: TuiRuntime; action: string;
                  else: ""
     outcome.requestClick(PaneClickRequest(kind: pcTestsRunIn, path: testId,
                                           text: $runIn.policy))
+    outcome.repaint = true
+    return
+  # Edit-Mode-Toolbar.md §9.4: **Project: Run** / **Project: Run in Current
+  # Tab** — the modified buffers written first (EMT-D17), then the project's
+  # program recorded and opened by the host.
+  let runProgram = parseRunProgramCommandTarget(action)
+  if runProgram.ok:
+    let unsaved = rt.writeBuffersForRun()
+    if unsaved.len > 0:
+      rt.note(unsaved)
+    else:
+      outcome.requestClick(PaneClickRequest(kind: pcRunProgramIn,
+                                            text: $runProgram.policy))
     outcome.repaint = true
     return
   # PLAT-68: the palette's base-keymap commands
@@ -6298,6 +8874,25 @@ proc runMenuAction*(rt: TuiRuntime; action: string;
     rt.openWelcomeOption(route.option, route.newTab, outcome)
   of mrBuffer:
     rt.runBufferOp(route.buffer, outcome)
+  of mrWordWrap:
+    rt.toggleWordWrap(outcome)
+  of mrAbout:
+    let notices =
+      if rt.aboutNotices.isNil:
+        Notices(problem: "the license notices were not handed to the terminal")
+      else: rt.aboutNotices()
+    rt.showContent(AboutTitle, aboutText(aboutModel(afTerminal, notices)),
+                   outcome = outcome)
+  of mrExtensions:
+    if rt.extensionsVM.isNil:
+      rt.extensionsVM = createExtensionsPageVM()
+    rt.extensionsVM.openExtensionsPage()
+    outcome.repaint = true
+  of mrEditorSetting:
+    let (_, which) = parseEditorMenuAction(route.line)
+    let o = rt.app.editorSettings.applyEditorMenuAction(which)
+    rt.note(rt.editorSettingsChanged([o]))
+    outcome.repaint = true
   of mrNone:
     # Unreachable: `menuRouteOf` gives `mrNone` a reason.
     rt.note(action & " is not available in the terminal")
@@ -6416,24 +9011,12 @@ proc handleMenuKey(rt: TuiRuntime; token: string; nowMs: int64;
   if res.kind == erOperation and res.operation in MenuOperations:
     rt.runMenuOperation(res.operation, res.argument)
     return
-  case name
-  of "Esc": vm.escape()
-  of "Enter":
-    let chosen = vm.highlightedItem()
-    let act = vm.activate()
-    if act.ran:
-      rt.runMenuAction(act.action, outcome)
-    else:
-      rt.sayRefusal(chosen)
-  of "Up": vm.moveHighlight(-1)
-  of "Down": vm.moveHighlight(1)
-  of "Right": discard vm.enterFolder()
-  of "Left": discard vm.leaveFolder()
+  if rt.overlayTakes(name, MenuTable, nowMs, outcome):
+    discard
+  elif isTextKey(name):
+    vm.typeToSelect(keyCharacter(name), nowMs)
   else:
-    if isTextKey(name):
-      vm.typeToSelect(keyCharacter(name), nowMs)
-    else:
-      outcome.repaint = false
+    outcome.repaint = false
   if not vm.isOpen:
     rt.note(if outcome.detail.len > 0: outcome.detail else: rt.app.notification)
 
@@ -6452,13 +9035,13 @@ proc cycleReveal(rt: TuiRuntime; outcome: var RuntimeOutcome) =
   var next = 0
   if b.interaction.kind == ikRevealingDock:
     for i, d in docked:
-      if d.pane == b.interaction.pane:
+      if sameSlot(d.paneRefOf, b.interaction.revealRef):
         next = i + 1
   if next >= docked.len:
     discard b.cancelGesture()
     rt.note("hid the auto-hide pane")
     return
-  rt.note(b.beginRevealDock(docked[next].pane).message)
+  rt.note(b.beginRevealDock(docked[next].paneRefOf).message)
 
 proc applyAutoHideReply(rt: TuiRuntime; reply: AutoHideReply): bool =
   ## Carry out what the hover machine said: open the preview overlay (the
@@ -6469,10 +9052,10 @@ proc applyAutoHideReply(rt: TuiRuntime; reply: AutoHideReply): bool =
   of ahcPreview:
     if b.interaction.kind in {ikDraggingTab, ikResizingSplit}:
       return false
-    b.beginRevealDock(reply.pane).status == lasPending
+    b.beginRevealDock(reply.paneRef).status == lasPending
   of ahcDismiss:
     if b.interaction.kind == ikRevealingDock and
-       b.interaction.pane == reply.pane:
+       sameSlot(b.interaction.revealRef, reply.paneRef):
       b.interaction = b.interaction.cancel()
       return true
     false
@@ -6485,13 +9068,17 @@ proc autoHidePointer(rt: TuiRuntime; event: MouseEvent; nowMs: int64;
   ## the preview a moment later (`auto_hide_hover`).
   let b = rt.app.layoutBinding
   let geom = rt.layoutGeometry()
-  var label = none(PaneKind)
+  var label = none(PaneRef)
   var open = false
   let strip = geom.stripIndexAt(event.row, event.col)
   if strip >= 0:
     let slot = geom.strips[strip].slotAt(event.row, event.col)
     if slot >= 0:
-      let pane = geom.strips[strip].slots[slot].pane
+      # The label's pane in its own namespace: an extension's docked pane is
+      # previewed by the same rest-and-leave rule as a built-in one.
+      let s = geom.strips[strip].slots[slot]
+      let pane = if s.contributed.len > 0: contributedRef(s.contributed)
+                 else: builtinRef(s.pane)
       label = some(pane)
       let at = b.layout.dockedIndex(pane)
       open = at >= 0 and b.layout.docked[at].open
@@ -6511,6 +9098,38 @@ proc tickAutoHide*(rt: TuiRuntime; nowMs: int64): bool =
 proc autoHideDueMs*(rt: TuiRuntime): int64 =
   ## When `tickAutoHide` next has something to do, -1 for never.
   rt.autoHide.nextDueMs
+
+
+proc pressEditCommand(rt: TuiRuntime; c: EditCommandView;
+                      outcome: var RuntimeOutcome) =
+  ## A press on one of Edit mode's toolbar buttons, as the desktop's
+  ## (`desktop_edit_toolbar.desktopEditToolbarInvoke`): every modified
+  ## buffer is written first (EMT-D17); Build runs its command line in the
+  ## project folder, its output in the Build pane; Run is **Project: Run** —
+  ## the project's program recorded and opened in a new tab. A disabled
+  ## button says why it is off.
+  outcome.repaint = true
+  if not c.enabled:
+    rt.note(c.label & ": " & c.title)
+    return
+  let unsaved = rt.writeBuffersForRun()
+  if unsaved.len > 0:
+    rt.note(unsaved)
+    return
+  case c.id
+  of "run-image":
+    outcome.requestClick(PaneClickRequest(kind: pcRunProgramIn,
+                                          text: $topNewTab))
+  of "build-image":
+    if c.commandLine.len == 0:
+      rt.note(c.label & ": " & c.title)
+      return
+    let host = rt.buildTaskHost()
+    let why = host.start(c.commandLine, host.projectDir, c.label, "")
+    rt.note(if why.len > 0: c.label & ": " & why
+            else: "building: " & c.commandLine)
+  else:
+    rt.note(c.label & " is not available in the terminal")
 
 proc routeTopBarMouse(rt: TuiRuntime; event: MouseEvent;
                       outcome: var RuntimeOutcome): bool =
@@ -6545,17 +9164,37 @@ proc routeTopBarMouse(rt: TuiRuntime; event: MouseEvent;
     var hovered = -1
     var hoveredTab = -1
     var hoveredStop = false
+    var hoveredExtra = TopBarHitKind.thNone
     var hoveredAdd = false
-    if event.row == 0:
-      let hit = lay.topBarHitAt(event.col)
+    var hoveredInbox = 0
+    # The screen-reader mode (Terminal-Adaptation §9.4 SR-D4): no hover
+    # speaks — a pointer crossing the top bar leaves the status line alone.
+    if event.row <= lay.barRow and not rt.caps.screenReader:
+      let hit = lay.topBarHitAt(event.col, row = event.row)
       if hit.kind == thControl:
         hovered = hit.index
       elif hit.kind == thStop:
         hoveredStop = true
+      elif hit.kind in {thHistoryBack, thHistoryForward, thResetOperation,
+                        thRunTests}:
+        hoveredExtra = hit.kind
       elif hit.kind == thTab:
         hoveredTab = hit.index
       elif hit.kind == thTabAdd:
         hoveredAdd = true
+      elif hit.kind in {thInboxBell, thInboxPrev, thInboxNext}:
+        hoveredInbox = ord(hit.kind) - ord(thInboxBell) + 1
+    # CTF-M7 4b: the inbox group's tooltips (the bell's, Previous's, Next's)
+    # under the part while hovered, and said on the status line.
+    if hoveredInbox != rt.app.hoveredInbox:
+      rt.app.hoveredInbox = hoveredInbox
+      if hoveredInbox > 0:
+        let g = rt.app.agentHarborInbox
+        rt.note(case hoveredInbox
+                of 1: g.bellTitle
+                of 2: g.prevTitle
+                else: g.nextTitle)
+      outcome.repaint = true
     # PLAT-49 part B: a session tab's tooltip (its title; with an agent in
     # the session, the task, its state and progress) under it while hovered;
     # the "+"'s ("New tab") under it.
@@ -6585,6 +9224,20 @@ proc routeTopBarMouse(rt: TuiRuntime; event: MouseEvent;
       elif hovered < 0:
         rt.app.hoveredTooltip = ""
       outcome.repaint = true
+    if hoveredExtra != rt.app.hoveredExtra:
+      rt.app.hoveredExtra = hoveredExtra
+      if hoveredExtra != TopBarHitKind.thNone:
+        let part =
+          case hoveredExtra
+          of thHistoryBack: tpHistoryBack
+          of thHistoryForward: tpHistoryForward
+          of thResetOperation: tpResetOperation
+          else: tpRunTests
+        rt.app.hoveredTooltip = extraControlOf(part).label
+        rt.note(rt.app.hoveredTooltip)
+      elif not hoveredStop and hovered < 0:
+        rt.app.hoveredTooltip = ""
+      outcome.repaint = true
     if hovered != rt.app.hoveredControl:
       rt.app.hoveredControl = hovered
       # PLAT-49: the tooltip is the ViewModel's (`transportTooltip`: label
@@ -6595,12 +9248,12 @@ proc routeTopBarMouse(rt: TuiRuntime; event: MouseEvent;
         rt.app.hoveredTooltip = transportTooltip(
           c.id, rt.chordOf(transportKeyAction(c.id)))
         rt.note(rt.app.hoveredTooltip)
-      elif not hoveredStop:
+      elif not hoveredStop and hoveredExtra == TopBarHitKind.thNone:
         rt.app.hoveredTooltip = ""
       outcome.repaint = true
     return true
   if event.kind != mekPress or event.button != mbLeft:
-    return vm.isOpen or rt.app.omnibar.isOpen or event.row == 0
+    return vm.isOpen or rt.app.omnibar.isOpen or event.row <= lay.barRow
   # A left press.
   if vm.isOpen:
     let (inside, path) = menuHitAt(screen.menuDropdowns, event.row, event.col)
@@ -6615,7 +9268,7 @@ proc routeTopBarMouse(rt: TuiRuntime; event: MouseEvent;
         else:
           rt.sayRefusal(chosen)
       return true
-    if event.row != 0:
+    if event.row > lay.barRow:
       vm.close()
       rt.topBarPressConsumed = true
       outcome.repaint = true
@@ -6629,75 +9282,96 @@ proc routeTopBarMouse(rt: TuiRuntime; event: MouseEvent;
         rt.app.omnibar.select(index)
         rt.acceptOmnibar(outcome)
       return true
-    if event.row != 0 or lay.topBarHitAt(event.col).kind != thOmnibar:
+    if event.row != lay.barRow or lay.topBarHitAt(event.col).kind != thOmnibar:
       rt.app.omnibar.close()
-      if event.row != 0:
+      if event.row > lay.barRow:
         rt.topBarPressConsumed = true
         outcome.repaint = true
         return true
-  if event.row != 0:
+  if event.row > lay.barRow:
     return false
   rt.topBarPressConsumed = true
   outcome.repaint = true
   let hit = lay.topBarHitAt(event.col, rt.app.shell.stripTabsOf(
-    rt.app.welcomeTabs))
+    rt.app.welcomeTabs, rt.app.editorTabTitle), row = event.row)
+  # Each element of the bar is pressed through the router (Input-Routing §5.1):
+  # a pointer row for the press decides first (a user's `keybindings.json`, the
+  # base's session-tab row), else the element's own operation runs by name.
+  # The procedures are the operation tables' (`elements`).
+  template press(kind: ElementKind; operation: string; at = -1) =
+    discard rt.pressElement(event, PaneKind.low, kind, operation,
+                            ContextTarget(index: int64(at)), outcome,
+                            scope = TopBarScope)
   case hit.kind
   of thMenuButton:
-    if vm.isOpen:
-      vm.close()
+    press(ekButton, "menu.toggle")
+  of thHistoryBack:
+    if rt.app.controls.isNil or not rt.app.controls.canGoBack.val:
+      rt.note("History back is not available here")
     else:
-      rt.refreshMenuAvailability()
-      vm.open(keyboard = false)
+      rt.app.controls.invokeToolbarAction("history-back")
+      rt.note("History back")
+  of thHistoryForward:
+    if rt.app.controls.isNil or not rt.app.controls.canGoForward.val:
+      rt.note("History forward is not available here")
+    else:
+      rt.app.controls.invokeToolbarAction("history-forward")
+      rt.note("History forward")
+  of thResetOperation:
+    if not rt.app.hasDebugSession or rt.app.controls.isNil:
+      rt.note("Reset operation is not available here")
+    else:
+      rt.app.controls.invokeToolbarAction("reset-operation")
+      rt.note("Reset operation")
+  of thRunTests:
+    if not rt.app.hasDebugSession or rt.app.controls.isNil or
+       rt.app.controls.runTestsPending.val:
+      rt.note("Run tests is not available here")
+    else:
+      rt.app.controls.invokeToolbarAction("run-tests")
+      rt.note("Run tests")
   of thControl:
+    # A toolbar button carries its operation (Input-Routing §5.1): the action
+    # it names, by the one table.
     let c = TransportControls[hit.index]
-    let ka = transportKeyAction(c.id)
     let enabled = hit.index < rt.app.controlsEnabledOf().len and
                   rt.app.controlsEnabledOf()[hit.index]
     if not enabled:
       rt.note(c.label & " is not available here")
     else:
-      rt.performAction(ka, outcome)
+      let (name, arg) = splitOperation(operationOfClientAction(c.clientAction))
+      rt.runOperation(EditingResolution(kind: erOperation, operation: name,
+                                        argument: arg), 0, outcome)
+  of thEditCommand:
+    let cmds = rt.app.editCommandsOf()
+    if hit.index >= 0 and hit.index < cmds.len:
+      rt.pressEditCommand(cmds[hit.index], outcome)
   of thOmnibar:
-    if not rt.app.omnibar.isOpen:
-      rt.openOmnibar()
+    press(ekInput, "palette.open-commands")
   of thStop:
-    # M76: the toolbar's Stop — the same proc the menu item and the chord
-    # run (`stopDebugging`); with no session it answers so.
-    rt.app.hoveredStop = false
-    if not rt.hasDebugSession:
-      rt.note("Stop: " & NoDebugSessionReason)
-    else:
-      rt.stopDebugging(outcome)
+    press(ekButton, "debugger.stop")
   of thTab:
-    # A click on a session tab switches to it; the switch is on the screen,
-    # so nothing is echoed (PLAT-49 part B). PLAT-51: a welcome tab (or a
-    # folder it became) is shown the same way.
-    let at = rt.app.shell.stripTabAt(rt.app.welcomeTabs, hit.index)
-    if at.isWelcome: rt.showWelcomeTab(at.welcomeIndex, outcome)
-    else: rt.showSessionTab(at.sessionIndex, outcome)
-  of thTabClose:
-    # PLAT-49 part B: the tab's close control — the desktop's
-    # `.session-tab-close` (Multi-Window-Tab-Management.md, rule 4: "Closing
-    # a tab stops its backend and removes it"). The HOST closes a session it
-    # opened — its engine with it (`sessionCloser`).
-    let at = rt.app.shell.stripTabAt(rt.app.welcomeTabs, hit.index)
-    if at.isWelcome:
-      rt.closeWelcomeTabAt(at.welcomeIndex, outcome)
-      rt.app.hoveredTab = -1
+    # CTF-M3 4e: where the chip gave way to the active tab (the fit's rule
+    # 6), the active tab is where the `+N` menu opens from.
+    if lay.menuFromActive and hit.index == lay.activeTab:
+      rt.toggleOverflowMenu(lay, outcome)
     else:
-      let closed =
-        if not rt.app.sessionCloser.isNil: rt.app.sessionCloser(at.sessionIndex)
-        else: rt.app.shell.closeTab(at.sessionIndex)
-      if closed:
-        rt.app.hoveredTab = -1
+      press(ekTab, "session-tabs.activate", hit.index)
+  of thTabClose:
+    press(ekButton, "session-tabs.close-tab", hit.index)
   of thTabAdd:
-    # PLAT-51 deliverable 8 (Multi-Window-Tab-Management.md rule 3): the
-    # strip's "+" opens a new tab showing the WELCOME SCREEN, as the
-    # desktop's does — the performer File › New Trace Tab shares.
-    rt.app.hoveredTabAdd = false
-    rt.addTab(outcome)
+    press(ekButton, "session-tabs.new")
+  of thAgentHarbor:
+    press(ekButton, "agent-harbor.sessions")
+  of thInboxPrev:
+    press(ekButton, "inbox.previous")
+  of thInboxNext:
+    press(ekButton, "inbox.next")
+  of thInboxBell:
+    press(ekButton, "agent-harbor.inbox")
   of thTabMore:
-    rt.app.tabScroll = max(0, rt.app.tabScroll + hit.index)
+    # CTF-M3 4e: the chip opens the `+N` menu, or closes it.
+    rt.toggleOverflowMenu(lay, outcome)
   of thNone:
     discard
   true
@@ -6747,7 +9421,7 @@ proc debugBuffer*(rt: TuiRuntime): EditBuffer =
     return nil
   let path = rt.app.source.path
   if rt.app.editSession.isNil:
-    rt.app.editSession = newEditSession(rt.keymapModel, rt.keyDelivery)
+    rt.app.editSession = rt.newEditSessionHere(rt.keymapModel)
   let at = rt.app.editSession.indexOfPath(path)
   if at >= 0:
     return rt.app.editSession.buffers[at]
@@ -6867,6 +9541,27 @@ proc editorElementId(rt: TuiRuntime): string =
   let path = if not buf.isNil: buf.path else: rt.app.source.path
   "editor:" & path
 
+proc shownAgentSession(rt: TuiRuntime): string =
+  ## CTF-M3: the Agent Harbor session whose tab is shown ("" when the shown
+  ## tab is not a session's).
+  let w = rt.app.welcomeTabs
+  if w.welcomeShown and w.shownTab.kind == wtkAgentSession:
+    w.shownTab.agentSessionId
+  else: ""
+
+proc agentFieldPath(rt: TuiRuntime): tuple[scope, input: string] =
+  ## CTF-M13: the shown Agent Harbor session's focused field (its
+  ## composer's, or its held card's answer field) as the focus path names
+  ## it: its pane scope and its input; ("", "") for none.
+  let session = rt.shownAgentSession
+  if session.len == 0 or rt.app.agentHarbor.fieldPath.isNil: ("", "")
+  else: rt.app.agentHarbor.fieldPath(session)
+
+proc agentFieldInput(rt: TuiRuntime): string =
+  ## CTF-M13: the input name of the shown session's focused field, "" for
+  ## none.
+  rt.agentFieldPath.input
+
 proc scopePath*(rt: TuiRuntime): ScopePath =
   ## **THE TERMINAL'S SCOPE PATH**: window, session tab and focused pane
   ## from the focus tree, then what holds the focus inside — the editor and
@@ -6883,6 +9578,21 @@ proc scopePath*(rt: TuiRuntime): ScopePath =
   if rt.prompt.open and rt.prompt.kind == pkCommand:
     return rt.focus.scopePathOf([element(ekOverlay, "command-line"),
                                  element(ekInput, "prompt")],
+                                atWindow = true)
+  # CTF-M3: an Agent Harbor session's tab covers the panes, and its activity
+  # takes the keys (the `sessionActivity` table), the window's after it.
+  if rt.shownAgentSession.len > 0 and not rt.prompt.open:
+    # CTF-M13: while one of the tab's fields has the focus, it is an input on
+    # the path (the composer's, or the held card's answer field on the
+    # inbox page's scope), as the command line's field is.
+    let field = rt.agentFieldPath()
+    if field.input.len > 0:
+      return rt.focus.scopePathOf([element(ekPane, field.scope),
+                                   element(ekInput, field.input)],
+                                  atWindow = true)
+    let scope = if rt.app.agentHarbor.activityScope.isNil: SessionActivityScope
+                else: rt.app.agentHarbor.activityScope(rt.shownAgentSession)
+    return rt.focus.scopePathOf([element(ekPane, scope)],
                                 atWindow = true)
   # PLAT-55: a docked Problems pane a press gave the keys (`dockKeys`) is the
   # scope the keys resolve in — a list pane, so the shared list table.
@@ -6908,7 +9618,8 @@ proc scopePath*(rt: TuiRuntime): ScopePath =
   if rt.prompt.open and (owner.len == 0 or owner == "window" or
                          owner == focusOwner):
     inner.add element(ekOverlay, "find")
-    inner.add element(ekInput, "find-query")
+    inner.add element(ekInput, (if rt.app.find.open: rt.app.find.focusedInputId
+                                else: "find-query"))
   rt.focus.scopePathOf(inner)
 
 proc focusOwnerId(rt: TuiRuntime): string =
@@ -6935,6 +9646,23 @@ proc syncOverlayLayers(rt: TuiRuntime) =
   let promptFind = rt.prompt.open and rt.prompt.kind != pkCommand
   if not rt.app.contextMenu.open:
     rt.want(ContextMenuTable, "window", "MENU", false)
+  let gesture = rt.layoutBindingEnabled() and
+                rt.app.layoutBinding.interaction.kind in {ikDraggingTab,
+                                                          ikResizingSplit,
+                                                          ikRevealingDock}
+  if not gesture:
+    rt.want(LayoutGestureTable, "window", "", false)
+  # Layout-Gestures §5.3: the resize sub-mode's layer above the mode's.
+  if rt.arrange.state != asResizing:
+    rt.want(ArrangeResizeTable, "window", "RESIZE", false)
+  if not rt.arrange.isOpen:
+    rt.want(ArrangeTable, "window", "ARRANGE", false)
+  if not rt.app.menu.isOpen:
+    rt.want(MenuTable, "window", "", false)
+  if not rt.app.content.open:
+    rt.want(ContentViewTable, "window", "", false)
+  if not rt.terminalInfo.open:
+    rt.want(TerminalInfoTable, "window", "", false)
   if not rt.app.omnibar.isOpen:
     rt.want(PaletteTable, "window", "PALETTE", false)
   if not promptCommand:
@@ -6949,6 +9677,13 @@ proc syncOverlayLayers(rt: TuiRuntime) =
   rt.want(CommandLineTable, "window", "COMMAND", promptCommand)
   rt.want(PaletteTable, "window", "PALETTE", rt.app.omnibar.isOpen)
   rt.want(ContextMenuTable, "window", "MENU", rt.app.contextMenu.open)
+  rt.want(MenuTable, "window", "", rt.app.menu.isOpen)
+  rt.want(LayoutGestureTable, "window", "", gesture)
+  rt.want(ArrangeTable, "window", "ARRANGE", rt.arrange.isOpen)
+  rt.want(ArrangeResizeTable, "window", "RESIZE", rt.arrange.state == asResizing)
+  rt.want(ContentViewTable, "window", "", rt.app.content.open)
+  rt.want(TerminalInfoTable, "window", "", rt.terminalInfo.open)
+  rt.syncVideoPlayerLayers()
 
 proc pendingPrefixDueMs*(rt: TuiRuntime): int64 =
   ## When the pending chord prefix times out under this base (Vim and
@@ -7001,6 +9736,146 @@ proc unmountGoneOwners(rt: TuiRuntime) =
         # stays the document's (`EditorState.search`).
         rt.app.find = FindVM()
 
+proc arrangeEvent*(rt: TuiRuntime; ev: ArrangeEvent) =
+  ## One arrange-mode event: the mode's policy (`layout_arrange_mode`)
+  ## decides; the resize session is squashed or reverted on the binding's
+  ## history here, and the layers follow the mode (`syncOverlayLayers`).
+  let bound = rt.layoutBindingEnabled()
+  let mark = if bound: rt.app.layoutBinding.history.mark else: 0
+  let s = rt.arrange.step(ev, mark)
+  for e in s.effects:
+    case e
+    of efSquashSession:
+      if bound: rt.app.layoutBinding.history.squashSince(s.sessionMark)
+    of efRevertSession:
+      if bound:
+        rt.app.layoutBinding.history.revertTo(s.sessionMark)
+        rt.rebuildFocus()
+    of efPushArrange, efPopArrange, efPushResize, efPopResize:
+      discard
+  rt.syncOverlayLayers()
+
+func nestedOpOfOperation*(operation: string): Option[(NestedOp, Direction)] =
+  ## The nested-tiling op a directional gesture is, for `pass`: move, swap,
+  ## grow and shrink towards a side.
+  for (prefix, op) in [("layout.move-", noMove), ("layout.swap-", noSwap),
+                       ("layout.grow-", noResizeGrow),
+                       ("layout.shrink-", noResizeShrink)]:
+    if operation.startsWith(prefix):
+      case operation[prefix.len .. ^1]
+      of "left": return some((op, dirLeft))
+      of "right": return some((op, dirRight))
+      of "up": return some((op, dirUp))
+      of "down": return some((op, dirDown))
+      else: discard
+  none((NestedOp, Direction))
+
+proc nestedSettings*(rt: TuiRuntime): GestureSettings =
+  ## What the nested-tiling decisions need that the layout does not hold.
+  GestureSettings(stepPercent: float(rt.resizeStepPercent),
+                  dockShare: DefaultDockOpenSharePercent,
+                  vocabulary: CodeTracerPanes,
+                  preferred: rt.focusHistory.preferredOf(0))
+
+proc performGesture*(rt: TuiRuntime; operation: string;
+                     edgeFallback = false): bool =
+  ## A tiling-gesture operation (Layout-Gestures §5.2) on the focused pane:
+  ## the ViewModel's answer (`layout_gesture_ops.gestureFor`) performed
+  ## through the layout binding. False when `operation` is not a gesture.
+  let (had, focused) = rt.focus.focusedPane()
+  if not had:
+    rt.note("nothing is focused")
+    return true
+  if not rt.layoutBindingEnabled():
+    case operation
+    of "layout.zoom": rt.note(rt.toggleLayoutZoom(focused, zmRegion))
+    of "layout.zoom-window": rt.note(rt.toggleLayoutZoom(focused, zmWindow))
+    else: rt.note(operation & " needs the layout binding (--layout-binding)")
+    return true
+  let b = rt.app.layoutBinding
+  # Nested-Tiling-Protocol §6.2: a directional gesture at the layout's edge
+  # goes on in the window manager when one is connected.
+  let nested = nestedOpOfOperation(operation)
+  if nested.isSome and not rt.nestedPass.isNil and not edgeFallback:
+    let s = rt.nestedSettings
+    let edge = edgeQuery(b.layout, toPaneId(focused), nested.get[0],
+                         nested.get[1], s.dockShare, s.stepPercent,
+                         s.vocabulary, s.preferred)
+    if edge.kind == eaAtEdge and rt.nestedPass(nested.get[0], nested.get[1]):
+      rt.note(operation & " passed to the window manager")
+      return true
+  var ctx = initGestureContext(toPaneId(focused), rt.focusHistory.preferredOf(0))
+  ctx.stepPercent = float(rt.resizeStepPercent)
+  ctx.edgeFallback = edgeFallback
+  let a = gestureFor(operation, b.layout, ctx)
+  case a.kind
+  of gaCommand:
+    let act = b.dispatch(a.command.get)
+    rt.rebuildFocus()
+    if act.status == lasRefused:
+      rt.note(act.message)
+  of gaZoom:
+    rt.note(rt.toggleLayoutZoom(focused, a.zoomMode))
+  of gaFocus:
+    let kind = paneKind(a.focus.get)
+    if kind.isSome and rt.focus.focusPaneKind(kind.get):
+      rt.noteFocus(kind.get)
+  of gaNote:
+    rt.note(a.note)
+  of gaNotGesture:
+    return false
+  true
+
+proc nestedDecisionOf*(rt: TuiRuntime; ev: NestedEvent): GestureDecision =
+  ## Nested-Tiling-Protocol §6.2: the window manager's `gesture` for this
+  ## terminal, decided on the bound layout with the focused pane — `at-edge`
+  ## when there is no bound layout or no focused pane. The host answers it
+  ## (`tui/host/nested_tiling_host`) and, when the answer went out in time,
+  ## hands it back to `actOnNestedDecision`.
+  let (had, focused) = rt.focus.focusedPane()
+  if not had or not rt.layoutBindingEnabled():
+    return GestureDecision(result: ntrAtEdge)
+  decideGesture(rt.app.layoutBinding.layout, toPaneId(focused), ev.message,
+                rt.nestedSettings)
+
+proc actOnNestedDecision*(rt: TuiRuntime; decision: GestureDecision): bool =
+  ## Acts on a `handled` decision answered in time: the focus moves to its
+  ## target, or its command is dispatched on the bound layout. True when the
+  ## layout or the focus changed.
+  if not rt.layoutBindingEnabled():
+    return false
+  let b = rt.app.layoutBinding
+  if decision.edge.target.isSome:
+    let kind = paneKind(decision.edge.target.get)
+    if kind.isSome and rt.focus.focusPaneKind(kind.get):
+      rt.noteFocus(kind.get)
+      return true
+    return false
+  if decision.edge.command.isSome:
+    let act = b.dispatch(decision.edge.command.get)
+    rt.rebuildFocus()
+    if act.status == lasRefused:
+      rt.note(act.message)
+      return false
+    return true
+  false
+
+proc enterFromNested*(rt: TuiRuntime; ev: NestedEvent): bool =
+  ## Nested-Tiling-Protocol §6.2 `enter`: focus came in from the window
+  ## manager; the pane on that side, at `along`, takes it.
+  if not rt.layoutBindingEnabled():
+    return false
+  let target = enterTargetOf(rt.app.layoutBinding.layout, ev.message,
+                             DefaultDockOpenSharePercent,
+                             rt.focusHistory.preferredOf(0))
+  if target.isNone:
+    return false
+  let kind = paneKind(target.get)
+  if kind.isSome and rt.focus.focusPaneKind(kind.get):
+    rt.noteFocus(kind.get)
+    return true
+  false
+
 proc routeKey*(rt: TuiRuntime; name: string; nowMs: int64): EditingResolution =
   ## One canonical key through the shared router, for THIS terminal's scope
   ## path and facts. The router keeps the pending prefix.
@@ -7008,7 +9883,13 @@ proc routeKey*(rt: TuiRuntime; name: string; nowMs: int64): EditingResolution =
   # The PATH FIRST: building it re-hangs the focus tree for what is open
   # now (a closed overlay's nodes come down), and the facts read that tree.
   let path = rt.scopePath
-  rt.router.route(rt.sessionFacts, path, rt.navMode, name, nowMs)
+  result = rt.router.route(rt.sessionFacts, path, rt.navMode, name, nowMs)
+  # Layout-Gestures §5.3: a key the arrange mode's layers do not bind ends
+  # the mode, and is the resolution it already is — the layers below.
+  if rt.arrange.isOpen and result.kind != erPending and
+     not result.layer.endsWith(":" & ArrangeTable) and
+     not result.layer.endsWith(":" & ArrangeResizeTable):
+    rt.arrangeEvent(aeUnboundKey)
 
 proc probeKey*(rt: TuiRuntime; name: string): EditingResolution =
   ## What `name` WOULD resolve to now, with no effect on the router.
@@ -7052,6 +9933,16 @@ proc runEditorOperation(rt: TuiRuntime; buf: EditBuffer;
       return
     rt.offerClipboardTo(buf)
   let caretBefore = (buf.caretLine, buf.caretColumn)
+  # A page is the pane's height NOW: the document was opened with the height
+  # of the pane at that moment, and the terminal (or the layout) may have
+  # resized it since.
+  let paneRows = max(1, rt.sourcePaneRows())
+  buf.doc.viewportRows = paneRows
+  # Overwrite mode (the Insert key): a typed character takes the place of
+  # the one under the caret.
+  if res.kind == erCharacter and not rt.app.editSession.isNil and
+     rt.app.editSession.overwrite:
+    discard buf.overwriteSpan()
   let applied = rt.app.editSession.applyResolvedIn(buf, res, nowMs)
   if applied.outcome == eoChanged:
     rt.app.editSession.recordEdit(buf.path)
@@ -7060,7 +9951,13 @@ proc runEditorOperation(rt: TuiRuntime; buf: EditBuffer;
     let copied = buf.doc.clipboardText
     if copied.len > 0:
       rt.copyToClipboard(copied, $copied.countLines & " line(s)")
-  buf.followCaret(max(1, rt.sourcePaneRows()))
+  if res.kind == erOperation and res.operation in PageOperations:
+    # PageUp / PageDown scroll the view with the caret, which keeps its row
+    # on the screen; the follow below then only acts on a caret that was
+    # off-screen.
+    buf.viewportTop = pagedViewportTop(buf.viewportTop, caretBefore[0],
+                                       buf.caretLine, paneRows, buf.lineCount)
+  buf.followCaret(paneRows, rt.app.editorSettings.scrollMarginOf)
   if rt.app.modes.product == pmDebug:
     rt.syncCaretFrom(buf)
     # M73 (#840): and the window the Debug pane DRAWS follows the caret too.
@@ -7086,6 +9983,10 @@ proc pasteIntoField(rt: TuiRuntime; target: PasteTarget) =
     if rt.app.omnibar.isOpen: rt.app.omnibar.typeText(text[0])
   of ptPrompt:
     if rt.prompt.open: discard rt.prompt.insert(text[0])
+  of ptAgentHarborField:
+    let session = rt.shownAgentSession
+    if session.len > 0 and not rt.app.agentHarbor.fieldText.isNil:
+      discard rt.app.agentHarbor.fieldText(session, text[0])
   of ptEditor: discard
 
 proc completePaste*(rt: TuiRuntime; answered: bool; text: string;
@@ -7112,7 +10013,7 @@ proc completePaste*(rt: TuiRuntime; answered: bool; text: string;
       var outcome = RuntimeOutcome()
       rt.runEditorOperation(buf, held.resolution, nowMs, outcome,
                             askTerminal = false)
-  of ptPrompt, ptPalette:
+  of ptPrompt, ptPalette, ptAgentHarborField:
     rt.pasteIntoField(held.target)
   true
 
@@ -7219,17 +10120,54 @@ proc fillFindField(rt: TuiRuntime) =
   ## The prompt's text set to the session's field (a seed, a pulled word).
   rt.fillFieldWith(rt.app.find.field)
 
-proc openFindSession(rt: TuiRuntime; backward: bool; symbol: bool;
+proc showFocusedField(rt: TuiRuntime) =
+  ## The status line's one field shows the session's field that has the
+  ## keyboard: `Replace: ` and the replacement, or the query behind the `/` /
+  ## `?` it was opened with.
+  if rt.app.find.focus == ffReplace:
+    rt.prompt.kind = pkReplace
+    rt.fillFieldWith(rt.app.find.memory.replaceText)
+  else:
+    rt.prompt.kind = (if rt.app.find.direction == sdBackward: pkSearchBackward
+                      else: pkSearchForward)
+    rt.fillFindField()
+
+proc switchFindField(rt: TuiRuntime; field: FindField;
                      outcome: var RuntimeOutcome) =
-  ## `find.open` / `find.open-backward` / `find.open-symbol-at-caret`: the
-  ## field opened in the status line and the session over the editor's
-  ## document (§3.6: Vim's and Kakoune's `/` in a list pane searches the
-  ## editor too). CUA seeds from the selection or the word (§4.1); Vim's,
-  ## Kakoune's and Emacs's prompts open empty.
+  ## `Ctrl+H` / `Ctrl+F` on an open session: the keyboard moved between the
+  ## query and the replacement, as VS Code's widget moves it between its
+  ## two inputs.
+  outcome.repaint = true
+  rt.app.find.focusField(field)
+  rt.showFocusedField()
+  let buf = rt.editorBuffer()
+  if not buf.isNil:
+    rt.showFindStatus(buf)
+
+proc openFindSession(rt: TuiRuntime; backward: bool; symbol: bool;
+                     outcome: var RuntimeOutcome; replace = false) =
+  ## `find.open` / `find.open-backward` / `find.open-symbol-at-caret` /
+  ## `find.open-replace`: the field opened in the status line and the session
+  ## over the editor's document (§3.6: Vim's and Kakoune's `/` in a list pane
+  ## searches the editor too). CUA seeds from the selection or the word
+  ## (§4.1); Vim's, Kakoune's and Emacs's prompts open empty. On an open
+  ## session, `find.open-replace` gives the replacement the keyboard and
+  ## `find.open` gives it back to the query.
+  if rt.app.find.open and rt.findPromptOpen and not symbol:
+    if replace:
+      rt.app.find.replaceShown = true
+      rt.switchFindField(ffReplace, outcome)
+      return
+    if rt.app.find.focus == ffReplace and not backward:
+      rt.switchFindField(ffFind, outcome)
+      return
   outcome.repaint = true
   let buf = rt.editorBuffer()
   if buf.isNil:
     rt.note("find: there is no document in the editor to search")
+    return
+  if replace and buf.doc.isReadOnly:
+    rt.note("find: the editor is read-only; there is nothing to replace")
     return
   discard rt.prompt.open(if backward: pkSearchBackward else: pkSearchForward)
   rt.app.findOwner = rt.focusOwnerId()
@@ -7242,7 +10180,7 @@ proc openFindSession(rt: TuiRuntime; backward: bool; symbol: bool;
     else:
       rt.app.find.openFind(buf.doc, base, rt.app.findOwner, backward,
                            (if base == bkCua: fsSelectionOrWord else: fsNone),
-                           top, leftCol)
+                           top, leftCol, replace = replace)
   rt.fillFindField()
   rt.revealFind(buf, reveal, outcome)
   rt.showFindStatus(buf)
@@ -7319,6 +10257,33 @@ proc findSelectionMatch(rt: TuiRuntime; backward: bool; nowMs: int64;
           else: "find: `" & buf.doc.state.search.pattern & "` at line " &
                 $buf.caretLine)
 
+proc replaceFind(rt: TuiRuntime; op: string; nowMs: int64;
+                 outcome: var RuntimeOutcome) =
+  ## The replace field's operations: `Enter` replaces the current match and
+  ## moves to the next, `Ctrl+Alt+Enter` replaces every match, `Alt+P`
+  ## toggles Preserve Case (`AB` in the status line while it is on).
+  outcome.repaint = true
+  let buf = rt.editorBuffer()
+  if buf.isNil or not rt.app.find.open:
+    rt.note("find: open the replace field first")
+    return
+  case op
+  of "find.replace-one":
+    let reveal = rt.app.find.replaceOne(buf.doc, nowMs)
+    rt.revealFind(buf, reveal, outcome)
+    rt.showFindStatus(buf)
+  of "find.replace-all":
+    let n = rt.app.find.replaceAll(buf.doc, nowMs)
+    rt.syncCaretFrom(buf)
+    rt.showFindStatus(buf)
+    if rt.findPromptOpen:
+      rt.prompt.message = "replaced " & $n &
+                          (if rt.prompt.message.len > 0: "  " & rt.prompt.message
+                           else: "")
+  else:
+    rt.app.find.togglePreserveCase()
+    rt.showFindStatus(buf)
+
 proc changeFind(rt: TuiRuntime; op: string; outcome: var RuntimeOutcome) =
   ## The open session's toggles and Emacs's `C-w`.
   outcome.repaint = true
@@ -7326,14 +10291,41 @@ proc changeFind(rt: TuiRuntime; op: string; outcome: var RuntimeOutcome) =
   if buf.isNil or not rt.app.find.open:
     rt.note("find: open the find field first")
     return
+  let scopedBefore = rt.app.find.hasScope
   let reveal = case op
                of "find.toggle-case": rt.app.find.toggleCase(buf.doc)
                of "find.toggle-whole-word": rt.app.find.toggleWholeWord(buf.doc)
+               of "find.toggle-regex": rt.app.find.toggleRegex(buf.doc)
+               of "find.toggle-in-selection":
+                 rt.app.find.toggleInSelection(buf.doc)
                else: rt.app.find.yankWord(buf.doc)
   if op == "find.yank-word":
     rt.fillFindField()
   rt.revealFind(buf, reveal, outcome)
   rt.showFindStatus(buf)
+  # VS Code's `Alt+L` with nothing selected does nothing; here it says so.
+  if op == "find.toggle-in-selection" and not scopedBefore and
+     not rt.app.find.hasScope and rt.findPromptOpen:
+    rt.prompt.message = NoSelectionScopeText
+
+proc tickFind*(rt: TuiRuntime): bool =
+  ## One frame of the find session's bounded scan of a large document
+  ## (`find_dispatch.findScanFrame`, Find-And-Incremental-Search §3.11): the
+  ## count and the highlights follow it, and a current match it decides is
+  ## revealed as a typed character's is. True when the screen changed.
+  let buf = rt.editorBuffer()
+  if buf.isNil or not rt.app.find.open or not rt.app.find.scanning:
+    return false
+  let step = rt.app.find.findScanFrame(buf.doc)
+  if step.changed:
+    var outcome: RuntimeOutcome
+    rt.revealFind(buf, step.reveal, outcome)
+    rt.showFindStatus(buf)
+  step.changed
+
+proc findScanning*(rt: TuiRuntime): bool =
+  ## The open find session's bounded scan has more of the document to read.
+  rt.app.find.open and rt.app.find.scanning
 
 proc findFieldEdited(rt: TuiRuntime; outcome: var RuntimeOutcome) =
   ## The field's text changed (typed, deleted, pasted): §3.3 — the store
@@ -7341,6 +10333,10 @@ proc findFieldEdited(rt: TuiRuntime; outcome: var RuntimeOutcome) =
   ## selected and revealed.
   let buf = rt.editorBuffer()
   if buf.isNil or not rt.app.find.open:
+    return
+  if rt.app.find.focus == ffReplace:
+    # The replacement is read when a match is replaced; nothing is searched.
+    rt.app.find.setReplace(rt.prompt.buffer, rt.prompt.cursor)
     return
   let reveal = rt.app.find.setQuery(buf.doc, rt.prompt.buffer,
                                     rt.prompt.cursor)
@@ -7360,6 +10356,106 @@ proc filesPaneArea(rt: TuiRuntime): CellArea =
     if region.pane == paneFileTree:
       return paneUnderStrip(geometry, i)
   CellArea()
+
+proc runStateEffect(rt: TuiRuntime; effect: StateKeyEffect; op: string;
+                    body: int; outcome: var RuntimeOutcome): bool
+
+proc runVariablesKeyOperation(rt: TuiRuntime; operation: string;
+                              outcome: var RuntimeOutcome): bool =
+  ## PLAT-70 Part E (Variable-State-Pane.md § Value origin from the keyboard)
+  ## FROM THE KEYBOARD, while the Variables pane has the focus: the `list.*`
+  ## moves walk the variables AND the hops of their open origin chains, `→` /
+  ## `←` open and close a variable or a hop's operands, `Enter` on a hop
+  ## seeks to it, `Escape` on a hop closes the chain and returns to the
+  ## variable, `variables.show-value-origin` opens or closes the focused
+  ## variable's chain, and `context-menu.open` opens its row menu. What each
+  ## does to the cursor is the shared rule's (`state_pane_keys.stateKey`);
+  ## this applies it. Answers whether `operation` was the pane's.
+  let op =
+    case operation
+    # The modal bases' `j` / `k` / `Down` / `Up` and half-pages, as the Files
+    # pane takes them.
+    of "editor.scroll-line-down": "list.focus-next"
+    of "editor.scroll-line-up": "list.focus-previous"
+    of "editor.scroll-half-page-down": "list.focus-page-down"
+    of "editor.scroll-half-page-up": "list.focus-page-up"
+    # Vim's and Kakoune's `Escape` in NORMAL; it closes a chain only from
+    # one of its hops (below), and is the machine's otherwise.
+    of "modal.return-to-normal": "list.clear-selection"
+    else: operation
+  let model = rt.app.variables
+  let rows = model.paneRows()
+  if op == "context-menu.open":
+    let path = model.selected
+    if path.len == 0:
+      rt.note("no variable is selected in the Variables pane")
+      outcome.repaint = true
+      return true
+    let under = rt.paneAreaOf(paneState)
+    var g = newStyledGrid(under.col + under.width, under.row + under.height)
+    let screen = paintVariables(g, under, model)
+    var row = screen.bodyRowForPath(path)
+    if row < 0: row = under.row + 1
+    rt.openContextMenu(variablesContextMenu(path), row, under.col + 2,
+                       outcome)
+    return true
+  let body = max(1, rt.paneBodyRows(paneState) - 1)
+  rt.runStateEffect(stateKey(model.stateKeyRows(rows), model.cursorOf, op,
+                             page = body), op, body, outcome)
+
+proc runStateEffect(rt: TuiRuntime; effect: StateKeyEffect; op: string;
+                    body: int; outcome: var RuntimeOutcome): bool =
+  ## What the shared rule answered, applied to the terminal's Variables pane.
+  let rows = rt.app.variables.paneRows()
+  case effect.kind
+  of skeUnhandled:
+    return false
+  of skeNone:
+    if op == ShowValueOriginOperation:
+      rt.note("select a variable to show where its value came from")
+  of skeMoved:
+    rt.app.variables.selected = effect.cursor.path
+    rt.app.variables.focused = effect.cursor.path
+    rt.app.variables.selectedHop = effect.cursor.hop
+    # `o` acts on the selected variable (`CommandContext.selectedVariable`).
+    rt.context.selectedVariable = variablePathOf(effect.cursor.path)
+    # Keep the cursor's row in view.
+    let at = rt.app.variables.stateKeyRows(rows).cursorIndex(effect.cursor)
+    if at >= 0:
+      var top = clamp(rt.app.variables.scrollTop, 0, max(0, rows.len - body))
+      if at < top: top = at
+      elif at >= top + body: top = at - body + 1
+      rt.app.variables.scrollTop = top
+  of skeExpand, skeCollapse:
+    discard rt.app.variables.toggleNode(effect.path)
+  of skeToggleOperands:
+    let key = operandKey(effect.path, effect.hop)
+    let i = rt.app.variables.openOperands.find(key)
+    if i >= 0: rt.app.variables.openOperands.delete(i)
+    else: rt.app.variables.openOperands.add key
+  of skeSeek:
+    outcome.requestClick(PaneClickRequest(kind: pcSeek, tick: effect.tick))
+  of skeCloseChain, skeToggleChain:
+    rt.app.variables.selectedHop = effect.cursor.hop
+    rt.context.selectedVariable = variablePathOf(effect.path)
+    outcome.requestClick(PaneClickRequest(kind: pcValueOrigin,
+                                          path: effect.path))
+  outcome.repaint = true
+  true
+
+proc runStateRowClick(rt: TuiRuntime; at: StateCursor;
+                      outcome: var RuntimeOutcome) =
+  ## A press on a row of the open chain: the shared rule's answer to it.
+  let model = rt.app.variables
+  let rows = model.paneRows()
+  let effect = stateRowClick(model.stateKeyRows(rows), at)
+  if effect.kind == skeSeek:
+    # The cursor rests on the clicked hop, as `Enter` on it would leave it.
+    rt.app.variables.selected = effect.cursor.path
+    rt.app.variables.focused = effect.cursor.path
+    rt.app.variables.selectedHop = effect.cursor.hop
+    rt.context.selectedVariable = variablePathOf(effect.cursor.path)
+  discard rt.runStateEffect(effect, "list.activate", 1, outcome)
 
 proc runFilesKeyOperation(rt: TuiRuntime; operation: string;
                           outcome: var RuntimeOutcome): bool =
@@ -7453,6 +10549,77 @@ proc runRequestsKeyOperation(rt: TuiRuntime; operation: string;
     true
   else: false
 
+proc runConstraintsKeyOperation(rt: TuiRuntime; operation: string;
+                                outcome: var RuntimeOutcome): bool =
+  ## PLAT-62 FROM THE KEYBOARD, while the Constraints pane has the focus: the
+  ## `list.*` moves select a row (kept in view), `list.activate` opens its
+  ## source, `list.copy` copies its name. Answers whether `operation` was the
+  ## pane's.
+  case operation
+  of "list.focus-next", "list.focus-previous", "list.focus-first",
+     "list.focus-last", "list.focus-page-down", "list.focus-page-up",
+     "editor.scroll-line-down", "editor.scroll-line-up":
+    let op = case operation
+             of "editor.scroll-line-down": "list.focus-next"
+             of "editor.scroll-line-up": "list.focus-previous"
+             else: operation
+    discard rt.actOnConstraints(ConstraintsAct(kind: cakKey, operation: op,
+      page: max(1, rt.paneBodyRows(paneConstraints) - 3)), outcome)
+    rt.keepConstraintSelected()
+    true
+  of "list.activate":
+    let at = rt.app.constraints.selected
+    if at < 0:
+      rt.note("no row of the Constraints pane is selected")
+      outcome.repaint = true
+    else:
+      discard rt.actOnConstraints(ConstraintsAct(kind: cakOpen, index: at),
+                                  outcome)
+    true
+  of "list.copy":
+    discard rt.actOnConstraints(ConstraintsAct(kind: cakCopy), outcome)
+    true
+  else: false
+
+proc runCiKeyOperation(rt: TuiRuntime; operation: string;
+                       outcome: var RuntimeOutcome): bool =
+  ## CTFEAT-M4 FROM THE KEYBOARD, while the CI pane has the focus: the
+  ## `list.*` moves select a row (kept in view); Enter acts on it by its kind
+  ## (a run expands, a log opens, a trace is downloaded and opened). Answers
+  ## whether `operation` was the pane's.
+  let n = rt.app.ci.rows.len
+  let sel = rt.app.ci.selected
+  case operation
+  of "list.focus-next", "list.focus-previous", "editor.scroll-line-down",
+     "editor.scroll-line-up", "list.focus-first", "list.focus-last",
+     "list.focus-page-down", "list.focus-page-up":
+    outcome.repaint = true
+    if n == 0:
+      rt.note("the CI pane lists no run")
+      return true
+    let page = max(1, rt.paneBodyRows(paneCi) - 2)
+    let next =
+      case operation
+      of "list.focus-first": 0
+      of "list.focus-last": n - 1
+      of "list.focus-page-down": (if sel < 0: 0 else: sel + page)
+      of "list.focus-page-up": (if sel < 0: 0 else: sel - page)
+      of "list.focus-next", "editor.scroll-line-down":
+        (if sel < 0: 0 else: sel + 1)
+      else: (if sel < 0: n - 1 else: sel - 1)
+    rt.app.ci.selected = clamp(next, 0, n - 1)
+    rt.keepCiSelected()
+    true
+  of "list.activate":
+    if sel < 0 or sel >= n:
+      rt.note("no row of the CI pane is selected")
+      outcome.repaint = true
+      return true
+    discard rt.actOnCi(CiAct(kind: ciaActivate, index: sel,
+                             rowId: rt.app.ci.rows[sel].id), outcome)
+    true
+  else: false
+
 proc runTestsKeyOperation(rt: TuiRuntime; operation: string;
                           outcome: var RuntimeOutcome): bool =
   ## PLAT-53 FROM THE KEYBOARD, while Test Results has the focus (§8.4): Up /
@@ -7481,6 +10648,23 @@ proc runTestsKeyOperation(rt: TuiRuntime; operation: string;
       else: (if sel < 0: n - 1 else: sel - 1)
     rt.selectTestRow(clamp(next, 0, n - 1))
     true
+  of "context-menu.open":
+    if sel < 0 or sel >= n:
+      rt.note("no test of the Test Results pane is selected")
+      outcome.repaint = true
+      return true
+    let r = rt.app.tests.rows[sel]
+    let res = rt.actOnTests(TestsAct(kind: takRowMenu, testId: r.testId),
+                            outcome)
+    if res.menu.entries.len > 0:
+      let (area, screen) = rt.testsPaneScreen()
+      let rowIdx = screen.listRowOf(sel)
+      let first = clampTestsTop(screen.wrapped.len, rt.app.tests.scrollTop,
+                                screen.listRows)
+      let anchorRow = if rowIdx >= 0: screen.listTop + max(0, rowIdx - first)
+                      else: area.row + 1
+      rt.openContextMenu(res.menu, anchorRow, area.col + 2, outcome)
+    true
   of "list.activate", "list.activate-redirected":
     if sel < 0 or sel >= n:
       rt.note("no test of the Test Results pane is selected")
@@ -7494,6 +10678,18 @@ proc runTestsKeyOperation(rt: TuiRuntime; operation: string;
                          text: r.testId,
                          behaviour: (if redirected: TestsRedirectBehaviour
                                      else: "")), outcome)
+    true
+  of "tests.smart-open-or-record", "tests.rerecord-test",
+     "tests.enter-last-recording", "tests.run-without-recording",
+     "tests.open-test-in-current-tab", "tests.go-to-source",
+     "tests.delete-recording":
+    if sel < 0 or sel >= n:
+      rt.note("no test of the Test Results pane is selected")
+      outcome.repaint = true
+      return true
+    let r = rt.app.tests.rows[sel]
+    discard rt.actOnTests(TestsAct(kind: takKeyOp, testId: r.testId,
+                                   operation: operation), outcome)
     true
   else: false
 
@@ -7535,15 +10731,891 @@ proc runProblemsKeyOperation(rt: TuiRuntime; operation: string;
     true
   else: false
 
+template act(body: untyped): TerminalAction =
+  ## An entry's action procedure, reading the call and the dispatch's outcome.
+  ## It answers `true` unless the body returns `false` ("not this table's").
+  (proc(c {.inject.}: TerminalCall; outcome {.inject.}: var RuntimeOutcome): bool =
+     result = true
+     body)
+
+template ask(answer: untyped): TerminalAction =
+  ## An entry whose procedure itself answers whether the operation was its own.
+  (proc(c {.inject.}: TerminalCall; outcome {.inject.}: var RuntimeOutcome): bool =
+     answer)
+
+func inert(c: TerminalCall; outcome: var RuntimeOutcome): bool =
+  ## Taken and nothing done: an open overlay keeps its whole namespace.
+  true
+
+func fullName(c: TerminalCall): string =
+  if c.argument.len > 0: c.name & "(" & c.argument & ")" else: c.name
+
+func resolutionOf(c: TerminalCall): EditingResolution =
+  EditingResolution(kind: erOperation, operation: c.name, argument: c.argument,
+                    args: c.args)
+
+const
+  InboxPopoverCols* = 45
+    ## The inbox popover's width: CTF-P3's `sidebar` size of the Inbox panel
+    ## (45 cells, 360 px at 8 px a cell), as CTF-P1d step 8 D34 asks.
+  InboxPopoverRows* = 24
+    ## Its height where the screen has it: the panel's head and the first
+    ## rows of the inbox; the panel scrolls the rest.
+
+proc openInboxPopover*(rt: TuiRuntime; outcome: var RuntimeOutcome) =
+  ## CTF-M7 4b: opens the inbox popover under the top bar's bell (CTF-P1d
+  ## step 8 D34), at the Inbox panel's sidebar width where the screen has it,
+  ## its right edge at the bell's. With no Agent Harbor server it says why.
+  outcome.repaint = true
+  if rt.app.agentHarbor.inboxPanel.isNil:
+    rt.note("no Agent Harbor server is followed")
+    outcome.refused = rt.app.notification
+    return
+  var bell = TopBarSegment()
+  for seg in shellScreenOf(rt).topBarLayout.segments:
+    if seg.part == tpInboxBell: bell = seg
+  let width = min(InboxPopoverCols, rt.width)
+  let height = max(1, min(InboxPopoverRows, rt.height - 2))
+  let right = if bell.width > 0: bell.col + bell.width else: rt.width
+  let col = clamp(right - width, 0, max(0, rt.width - width))
+  rt.app.inboxPopover = (open: true, area: CellArea(row: 1, col: col,
+                                                     width: width, height: height))
+
+proc buildOperationTables(rt: TuiRuntime) =
+  ## **THE TERMINAL'S OPERATION TABLES** (Input-Routing §3), innermost first:
+  ## the overlays and their fields, the focused pane, the command line, the
+  ## session. What each entry names is the procedure that performs it; which
+  ## entry a resolved operation reaches is `operation_table.invoke`'s walk.
+  let hub = newOperationHub[ContextTarget, RuntimeOutcome]()
+  rt.operations = hub
+
+  # --- What a context menu's entry runs, on the element it was opened on -----
+  # (§5.1: the entries are operation references, `ContextActionOperations`.) From
+  # a key there is no such element, and the walk goes on to the operation's other
+  # tables.
+  let chosenEntries = newOperationTable[ContextTarget, RuntimeOutcome]("context-menu-entry")
+  for action in ContextAction:
+    closureScope:
+      let chosen = action
+      if ContextActionOperations[chosen].len > 0:
+        chosenEntries.bindOp(ContextActionOperations[chosen], act do:
+          if not c.menu:
+            return false
+          rt.runContextAction(chosen, c.target, outcome))
+  hub.add chosenEntries
+
+  # --- The palette and its field --------------------------------------------
+  let palette = newOperationTable[ContextTarget, RuntimeOutcome]("palette",
+    proc(): bool = rt.app.omnibar.isOpen)
+  palette.bindOp("palette.focus-previous", act(rt.app.omnibar.moveSelection(-1)))
+  palette.bindOp("palette.focus-next", act(rt.app.omnibar.moveSelection(1)))
+  palette.bindOp("palette.focus-page-up", act(rt.app.omnibar.moveSelection(-10)))
+  palette.bindOp("palette.focus-page-down", act(rt.app.omnibar.moveSelection(10)))
+  palette.bindOp("palette.accept", act(rt.acceptOmnibar(outcome)))
+  palette.bindOp("palette.close", act do:
+    rt.app.omnibar.close()
+    rt.note(""))
+  palette.bindOp("input.move-left", act(rt.app.omnibar.moveCursor(-1)))
+  palette.bindOp("input.move-right", act(rt.app.omnibar.moveCursor(1)))
+  palette.bindOp("input.move-start", act(rt.app.omnibar.cursorHome()))
+  palette.bindOp("input.move-end", act(rt.app.omnibar.cursorEnd()))
+  palette.bindOp("input.delete-backward", act(rt.app.omnibar.backspace()))
+  palette.bindOp("input.delete-forward", act(rt.app.omnibar.deleteForward()))
+  palette.bindOp("input.toggle-overwrite", act(rt.app.omnibar.toggleOverwrite()))
+  palette.onEach(["input.copy", "input.cut"], act do:
+    # A field holds no selection: the whole of it is what is copied.
+    if rt.app.omnibar.query.len > 0:
+      rt.copyToClipboard(rt.app.omnibar.query, "the query")
+      if c.name == "input.cut": rt.app.omnibar.setQuery(""))
+  palette.bindOp("input.paste", act do:
+    if not rt.holdPaste(ptPalette, resolutionOf(c)): rt.pasteIntoField(ptPalette))
+  palette.bindOp("input.commit", act(rt.acceptOmnibar(outcome)))
+  palette.bindOp("input.cancel", act do:
+    rt.app.omnibar.close()
+    rt.note(""))
+  for o in Catalogue:
+    if palette.holds(o.name): continue
+    if o.name.startsWith("palette."):
+      # An open palette takes its namespace whole: another palette chord while
+      # it is open does not stack a second one.
+      palette.bindOp(o.name, inert)
+    elif o.name.startsWith("input."):
+      palette.bindOp(o.name, act(rt.note("`" & c.fullName & "` is not available in the palette")))
+  hub.add palette
+
+  # --- The overlays every base shares (`overlay_rows`) -----------------------
+  let terminalInfo = newOperationTable[ContextTarget, RuntimeOutcome]("terminal-info",
+    proc(): bool = rt.terminalInfo.open)
+  terminalInfo.bindOp("terminal-info.close", act do:
+    rt.terminalInfo.open = false)
+  terminalInfo.bindOp("terminal-info.scroll-up", act do:
+    rt.terminalInfo.scroll = max(0, rt.terminalInfo.scroll - 1))
+  terminalInfo.bindOp("terminal-info.scroll-down", act do:
+    rt.terminalInfo.scroll = min(max(0, rt.terminalInfoBody().len - 1),
+                                 rt.terminalInfo.scroll + 1))
+  terminalInfo.bindOp("terminal-info.ask-again", act do:
+    let service = rt.terminalService
+    rt.terminalInfo.note =
+      if service.isNil or service.rerun.isNil: "no terminal to ask"
+      else: service.rerun())
+  # §10.3: the answer to "do the Legacy Computing glyphs look right?" sets
+  # modern-unicode for THIS terminal only (OQ-T6).
+  terminalInfo.onEach(["terminal-info.glyphs-look-right",
+                       "terminal-info.glyphs-look-wrong"], act do:
+    let service = rt.terminalService
+    let value = if c.name == "terminal-info.glyphs-look-right": "on" else: "off"
+    rt.terminalInfo.note =
+      if service.isNil or service.setForThisTerminal.isNil:
+        "this session keeps no state"
+      else: service.setForThisTerminal(lsModernUnicode, value))
+  terminalInfo.bindOp("terminal-info.copy-test", act do:
+    rt.copyToClipboard(TerminalInfoCopyText, "an OSC 52 test string")
+    rt.terminalInfo.note = "copied '" & TerminalInfoCopyText &
+      "' (" & rt.caps.clipboard & "): paste it to check")
+  hub.add terminalInfo
+
+  let contentView = newOperationTable[ContextTarget, RuntimeOutcome]("content-view",
+    proc(): bool = rt.app.content.open)
+  contentView.bindOp("content-view.close", act do:
+    rt.app.content = ContentOverlay())
+  contentView.bindOp("content-view.scroll-up", act(rt.app.content.scroll(-1)))
+  contentView.bindOp("content-view.scroll-down", act(rt.app.content.scroll(1)))
+  contentView.bindOp("content-view.page-up", act(rt.app.content.scroll(-10)))
+  contentView.bindOp("content-view.page-down", act(rt.app.content.scroll(10)))
+  hub.add contentView
+
+  let programMenu = newOperationTable[ContextTarget, RuntimeOutcome]("menu",
+    proc(): bool = rt.app.menu.isOpen)
+  programMenu.bindOp("menu.focus-previous", act(rt.app.menu.moveHighlight(-1)))
+  programMenu.bindOp("menu.focus-next", act(rt.app.menu.moveHighlight(1)))
+  programMenu.bindOp("menu.enter-folder", act do:
+    discard rt.app.menu.enterFolder())
+  programMenu.bindOp("menu.leave-folder", act do:
+    discard rt.app.menu.leaveFolder())
+  programMenu.bindOp("menu.close", act(rt.app.menu.escape()))
+  programMenu.bindOp("menu.accept", act do:
+    let vm = rt.app.menu
+    let chosen = vm.highlightedItem()
+    let picked = vm.activate()
+    if picked.ran:
+      rt.runMenuAction(picked.action, outcome)
+    else:
+      rt.sayRefusal(chosen))
+  hub.add programMenu
+
+  # --- The context menu -----------------------------------------------------
+  let menu = newOperationTable[ContextTarget, RuntimeOutcome]("context-menu",
+    proc(): bool = rt.app.contextMenu.open)
+  menu.bindOp("context-menu.focus-previous", act(rt.app.contextMenu.move(-1)))
+  menu.bindOp("context-menu.focus-next", act(rt.app.contextMenu.move(1)))
+  menu.bindOp("context-menu.focus-first", act(rt.app.contextMenu.moveToEnd(last = false)))
+  menu.bindOp("context-menu.focus-last", act(rt.app.contextMenu.moveToEnd(last = true)))
+  menu.bindOp("context-menu.accept", act do:
+    let chosen = rt.app.contextMenu.choose(-1)
+    if chosen.chosen and ContextActionOperations[chosen.action].len > 0:
+      discard rt.operations.invoke(
+        TerminalCall(name: ContextActionOperations[chosen.action],
+                     target: chosen.target, pointer: true, menu: true), outcome))
+  menu.bindOp("context-menu.close", act(rt.app.contextMenu.close()))
+  for o in Catalogue:
+    if o.name.startsWith("context-menu.") and not menu.holds(o.name):
+      menu.bindOp(o.name, inert)
+  hub.add menu
+
+  # --- The focused pane -----------------------------------------------------
+  proc focusedOn(pane: PaneKind): bool =
+    if rt.prompt.open: return false
+    let (had, focused) = rt.focus.focusedPane()
+    had and focused == pane
+
+  let files = newOperationTable[ContextTarget, RuntimeOutcome]("pane:fileTree",
+    proc(): bool = focusedOn(paneFileTree))
+  files.onEach(ListMoveOperations, ask(rt.runFilesKeyOperation(c.name, outcome)))
+  files.onEach(["list.activate", "list.expand", "list.toggle-expand",
+                "context-menu.open"],
+               ask(rt.runFilesKeyOperation(c.name, outcome)))
+  hub.add files
+
+  # The editor's overwrite mode (`Insert`): the next typed character replaces
+  # the one under the caret, and the caret turns from a bar into a block.
+  let editor = newOperationTable[ContextTarget, RuntimeOutcome]("pane:editor",
+    proc(): bool = focusedOn(paneEditor) and not rt.app.omnibar.isOpen and
+                   not rt.editorBuffer().isNil and
+                   not rt.app.editSession.isNil)
+  editor.bindOp("input.toggle-overwrite", act do:
+    let s = rt.app.editSession
+    s.overwrite = not s.overwrite
+    rt.note(if s.overwrite: "overwrite: typing replaces the character " &
+                            "under the caret (Insert to insert again)"
+            else: "insert: typing inserts at the caret"))
+  hub.add editor
+
+  let state = newOperationTable[ContextTarget, RuntimeOutcome]("pane:state",
+    proc(): bool = focusedOn(paneState) and not rt.app.variables.isEmpty)
+  state.onEach(ListMoveOperations & @["editor.scroll-half-page-down",
+                                      "editor.scroll-half-page-up",
+                                      "modal.return-to-normal",
+                                      "list.clear-selection", "list.activate",
+                                      "list.expand", "list.collapse",
+                                      "list.toggle-expand", "context-menu.open",
+                                      ShowValueOriginOperation],
+               ask(rt.runVariablesKeyOperation(c.name, outcome)))
+  hub.add state
+
+  let tests = newOperationTable[ContextTarget, RuntimeOutcome]("pane:testResults",
+    proc(): bool = focusedOn(paneTestResults) and rt.app.tests.loaded)
+  tests.onEach(ListMoveOperations &
+               @["list.activate", "list.activate-redirected",
+                 "context-menu.open",
+                 "tests.smart-open-or-record",
+                 "tests.rerecord-test",
+                 "tests.enter-last-recording",
+                 "tests.run-without-recording",
+                 "tests.open-test-in-current-tab",
+                 "tests.go-to-source",
+                 "tests.delete-recording"],
+               ask(rt.runTestsKeyOperation(c.name, outcome)))
+  hub.add tests
+
+  # CTFEAT-M4: the CI pane's rows.
+  let ciTable = newOperationTable[ContextTarget, RuntimeOutcome]("pane:ci",
+    proc(): bool = focusedOn(paneCi) and rt.app.ci.loaded)
+  ciTable.onEach(ListMoveOperations & @["list.activate"],
+                 ask(rt.runCiKeyOperation(c.name, outcome)))
+  hub.add ciTable
+
+  proc problemsTable(owner: string; active: proc(): bool {.closure.}) =
+    let t = newOperationTable[ContextTarget, RuntimeOutcome](owner, active)
+    t.onEach(ListMoveOperations & @["list.activate"],
+             ask(rt.runProblemsKeyOperation(c.name, outcome)))
+    hub.add t
+  problemsTable("pane:problems",
+    proc(): bool = focusedOn(paneProblems) and rt.app.problems.loaded)
+
+  let requests = newOperationTable[ContextTarget, RuntimeOutcome]("pane:requests",
+    proc(): bool = focusedOn(paneRequests) and rt.app.requests.loaded)
+  requests.onEach(ListMoveOperations & @["list.activate", "list.filter",
+                                         "list.copy", "list.clear-selection"],
+                  ask(rt.runRequestsKeyOperation(c.name, outcome)))
+  hub.add requests
+
+  let lowLevel = newOperationTable[ContextTarget, RuntimeOutcome]("pane:lowLevelCode",
+    proc(): bool = focusedOn(paneLowLevelCode) and rt.app.lowLevel.loaded)
+  lowLevel.onEach(ListMoveOperations & @["list.activate", "list.copy",
+                                         "list.clear-selection",
+                                         "debugger.step-over", "debugger.step-into",
+                                         "debugger.reverse-step-over",
+                                         "debugger.reverse-step-into"],
+                  ask(rt.runLowLevelKeyOperation(c.name, outcome)))
+  hub.add lowLevel
+
+  let verification = newOperationTable[ContextTarget, RuntimeOutcome]("pane:verification",
+    proc(): bool = focusedOn(paneVerification) and rt.app.verification.loaded)
+  verification.onEach(ListMoveOperations & @["list.activate"],
+                      ask(rt.runVerificationKeyOperation(c.name, outcome)))
+  hub.add verification
+
+  # PLAT-59: Pixel History and the Shader Debugger's rows.
+  let visual = newOperationTable[ContextTarget, RuntimeOutcome]("pane:visual",
+    proc(): bool = focusedOn(panePixelHistory) or focusedOn(paneShaderDebug))
+  visual.onEach(["list.focus-next", "list.focus-previous", "list.focus-first",
+                 "list.focus-last", "list.focus-page-down", "list.focus-page-up",
+                 "list.activate", "context-menu.open"], ask do:
+    let (_, focused) = rt.focus.focusedPane()
+    rt.runVisualKeyOperation(focused, c.name, outcome))
+  visual.bindOp("pixel-history.show-value-origin", act do:
+    # K76 by name (the palette, a user's key): the pressed row, else the
+    # selected one.
+    let at = if c.pointer: int(c.target.index)
+             else: rt.app.pixelHistory.selected
+    rt.runContextAction(caPixelShowValueOrigin,
+                        ContextTarget(pane: panePixelHistory,
+                                      index: int64(at)), outcome))
+  visual.bindOp("pixel-history.activate", act do:
+    if not c.pointer:
+      return false
+    discard rt.actOnVisual(VisualAct(kind: vaHistoryActivate,
+                                     index: int(c.target.index)), outcome))
+  visual.bindOp("shader-debug.step", act do:
+    var button: ShaderButton
+    try: button = parseEnum[ShaderButton](c.target.text)
+    except ValueError: return false
+    discard rt.actOnVisual(VisualAct(kind: vaShaderStep, button: button),
+                           outcome))
+
+  let constraints = newOperationTable[ContextTarget, RuntimeOutcome]("pane:constraints",
+    proc(): bool = focusedOn(paneConstraints) and rt.app.constraints.loaded)
+  constraints.onEach(ListMoveOperations & @["list.activate", "list.copy"],
+                     ask(rt.runConstraintsKeyOperation(c.name, outcome)))
+  hub.add constraints
+  hub.add visual
+
+  # PLAT-59: the Video Player's own keys while it is focused (its rows and its
+  # picker's and magnifier's layers are `overlay_rows`').
+  let player = newOperationTable[ContextTarget, RuntimeOutcome]("pane:videoPlayer",
+    proc(): bool = rt.videoPlayerFocused)
+  for action in VpaTogglePlay .. VpaJumpEnd:
+    closureScope:
+      let playerAct = action
+      player.bindOp(VideoPlayerOperations[playerAct],
+                    act(rt.playerAction(playerAct, outcome)))
+  player.bindOp("video-player.toggle-picker", act(rt.togglePicker(outcome)))
+  player.bindOp("video-player.cancel-picker", ask do:
+    if not (rt.app.frameViewer.magnified or rt.app.frameViewer.transport.picker):
+      return false
+    rt.cancelPicker(outcome)
+    true)
+  for (name, dx, dy) in [("video-player.move-magnifier-left", -1, 0),
+                         ("video-player.move-magnifier-right", 1, 0),
+                         ("video-player.move-magnifier-up", 0, -1),
+                         ("video-player.move-magnifier-down", 0, 1)]:
+    closureScope:
+      let (mx, my) = (dx, dy)
+      player.bindOp(name, ask do:
+        if not rt.app.frameViewer.magnified:
+          return false
+        let step = try: max(1, parseInt(c.argument)) except ValueError: 1
+        rt.moveMagnifier(mx * step, my * step, outcome)
+        true)
+  player.bindOp("video-player.select-pixel", act do:
+    if not c.pointer:
+      return false
+    rt.selectPixelAtCell(c.target.column, c.target.line, outcome))
+  player.bindOp("video-player.commit-pick", ask do:
+    if not rt.app.frameViewer.magnified:
+      return false
+    rt.commitMagnifier(outcome)
+    true)
+  hub.add player
+
+  # PLAT-52: the Terminal Output pane's own keys while it is focused.
+  let terminalOutput = newOperationTable[ContextTarget, RuntimeOutcome]("pane:terminalOutput",
+    proc(): bool = focusedOn(paneTerminalOutput) and rt.terminalOutputFocused)
+  terminalOutput.bindOp("terminal-output.toggle-view", act(rt.toggleTerminalView(outcome)))
+  terminalOutput.onEach(["view.scroll-left", "view.scroll-right"], act do:
+    if not rt.app.terminalOutput.screenShown:
+      return false
+    rt.stepTerminalWrite((if c.name == "view.scroll-left": -1 else: 1), outcome))
+  hub.add terminalOutput
+
+  # PLAT-55: the docked Problems pane, pressed while shown, takes the list
+  # keys too (`dockKeys`).
+  problemsTable("dock:problems",
+    proc(): bool = not rt.prompt.open and rt.hasDockKeys and
+      rt.dockKeys == paneProblems and rt.app.problems.loaded and
+      rt.paneAreaOf(paneProblems).width > 0)
+
+  # --- The command line's field ---------------------------------------------
+  let prompt = newOperationTable[ContextTarget, RuntimeOutcome]("command-line",
+    proc(): bool = rt.prompt.open)
+  prompt.onEach(["input.copy", "input.cut"], act do:
+    if rt.prompt.buffer.len > 0:
+      rt.copyToClipboard(rt.prompt.buffer, "the command line")
+      if c.name == "input.cut":
+        discard rt.prompt.moveCursor(KeyEnd)
+        while rt.prompt.buffer.len > 0:
+          discard rt.prompt.backspace())
+  prompt.bindOp("input.paste", act do:
+    if not rt.holdPaste(ptPrompt, resolutionOf(c)): rt.pasteIntoField(ptPrompt))
+  const PromptEdits = [("input.commit", "Enter"), ("input.cancel", "Esc"),
+                       ("input.delete-backward", "Backspace"),
+                       ("input.delete-forward", "Delete"),
+                       ("input.move-left", "Left"), ("input.move-right", "Right"),
+                       ("input.move-start", "Home"), ("input.move-end", "End"),
+                       ("input.history-previous", "Up"),
+                       ("input.history-next", "Down"), ("input.complete", "Tab")]
+  for (name, key) in PromptEdits:
+    closureScope:
+      let editKey = key
+      prompt.bindOp(name, act(rt.runPromptKey(editKey, outcome)))
+  for o in Catalogue:
+    if o.name.startsWith("input.") and not prompt.holds(o.name):
+      prompt.bindOp(o.name, act(rt.note("`" & c.fullName & "` is not available in the command line")))
+  hub.add prompt
+
+  # --- What an element's press runs (`pointer_rows`), and a hosted pane's row ---
+  let elements = newOperationTable[ContextTarget, RuntimeOutcome]("elements")
+  template onTarget(name: string; body: untyped) =
+    ## An operation that acts on an element: the row a press hit-tested, or a
+    ## hosted pane's row. From a key there is no element here: it says so.
+    elements.bindOp(name, act do:
+      if not c.pointer or c.menu:
+        return false
+      body)
+  onTarget("calltrace.go-to-call"):
+    outcome.jumpsToCall = true
+    outcome.callIndex = c.target.index
+    rt.rebuildFocus()
+    discard rt.focus.focusPaneKind(paneCalltrace)
+  onTarget("calltrace.toggle-call"):
+    outcome.togglesCall = true
+    outcome.callIndex = c.target.index
+  onTarget("event-log.jump"):
+    outcome.requestClick(PaneClickRequest(kind: pcEventJump, index: c.target.index,
+                                          tick: c.target.tick, path: c.target.path,
+                                          line: c.target.line, text: c.target.text))
+  onTarget("event-log.show-content"):
+    rt.showContent("event #" & $c.target.index & " at tick " & $c.target.tick &
+                     (if c.target.path.len > 0:
+                        "  " & c.target.path & ":" & $c.target.line
+                      else: ""),
+                   c.target.text, outcome = outcome)
+  onTarget("event-log.sort"):
+    outcome.requestClick(PaneClickRequest(
+      kind: pcEventOrder,
+      order: rt.app.eventLog.order.clickedHeader(EventLogColumn(c.target.index))))
+  onTarget("variables.toggle-expand"):
+    discard rt.app.variables.toggleNode(c.target.path)
+  onTarget("variables.value-history"):
+    outcome.requestClick(PaneClickRequest(kind: pcValueHistory, path: c.target.path))
+  onTarget("variables.value-origin"):
+    outcome.requestClick(PaneClickRequest(kind: pcValueOrigin, path: c.target.path))
+  onTarget("variables.load-more"):
+    discard rt.app.variables.expandMore(c.target.path)
+  onTarget("history.seek-to-tick"):
+    outcome.requestClick(PaneClickRequest(kind: pcSeek, tick: c.target.tick))
+  onTarget("file-tree.open"):
+    outcome.requestClick(PaneClickRequest(kind: pcOpenFile, path: c.target.path))
+  onTarget("file-tree.toggle-folder"):
+    outcome.requestClick(PaneClickRequest(kind: pcToggleFolder, path: c.target.path))
+  onTarget("file-tree.activate"):
+    rt.activateFilesRow(c.target.index.int, outcome)
+  # What the other panes' elements run (`pointer_rows`, and the operation a
+  # button carries), the procedures their presses always ran.
+  onTarget("scratchpad.add-value"):
+    outcome.requestClick(PaneClickRequest(kind: pcScratchpadAdd,
+                                          values: @[(c.target.expression,
+                                                     c.target.text)]))
+  onTarget("point-list.select"):
+    rt.app.points.selected = int(c.target.index)
+  onTarget("scratchpad.remove"):
+    outcome.requestClick(PaneClickRequest(kind: pcScratchpadRemove,
+                                          index: int(c.target.index)))
+  onTarget("vcs.open-file-diff"):
+    outcome.requestClick(PaneClickRequest(kind: pcVcsDiff, path: c.target.path,
+                                          text: c.target.text,
+                                          behaviour: c.target.token))
+  onTarget("vcs.toggle-commit"):
+    outcome.requestClick(PaneClickRequest(kind: pcVcsCommit,
+                                          index: int(c.target.index)))
+  onTarget("search.open-result"):
+    outcome.requestClick(PaneClickRequest(kind: pcSearchResult,
+                                          index: int(c.target.index),
+                                          path: c.target.path))
+  onTarget("terminal-output.jump-to-write"):
+    discard rt.terminalWriteJump(int(c.target.index), outcome)
+  onTarget("requests.select"):
+    discard rt.actOnRequests(RequestsAct(kind: rakPress,
+      position: int(c.target.index), nowMs: rt.scrollbars.clockMs), outcome)
+    rt.keepRequestSelected(outcome)
+  onTarget("requests.go-to-handler"):
+    discard rt.actOnRequests(RequestsAct(kind: rakGoToHandler), outcome)
+  for (name, which) in [("requests.filter-method", "method"),
+                        ("requests.filter-status", "status")]:
+    closureScope:
+      let picker = which
+      onTarget(name):
+        let r = rt.actOnRequests(RequestsAct(kind: rakPickerMenu, text: picker),
+                                 outcome)
+        if r.menu.entries.len > 0:
+          rt.openContextMenu(r.menu, c.target.line, c.target.column, outcome)
+  onTarget("low-level.go-to-source-line"):
+    discard rt.actOnLowLevel(LowLevelAct(kind: llaPress,
+                                         index: int(c.target.index)), outcome)
+  onTarget("low-level.toggle-sync"):
+    discard rt.actOnLowLevel(LowLevelAct(kind: llaToggleSync), outcome)
+  onTarget("verification.go-to-source"):
+    discard rt.actOnVerification(VerificationAct(kind: vrPress,
+                                                 key: c.target.token), outcome)
+  onTarget("verification.run"):
+    discard rt.actOnVerification(VerificationAct(kind: vrRun), outcome)
+  onTarget("verification.stop"):
+    discard rt.actOnVerification(VerificationAct(kind: vrStop), outcome)
+  onTarget("constraints.go-to-source"):
+    discard rt.actOnConstraints(ConstraintsAct(kind: cakOpen,
+                                               index: int(c.target.index)), outcome)
+  # The top bar's elements (`routeTopBarMouse`, K1 - K4) and a docked pane's
+  # label (K8): what their presses always ran. From a key these decline, and
+  # the walk goes on to the session's own entries.
+  onTarget("menu.toggle"):
+    if rt.app.menu.isOpen:
+      rt.app.menu.close()
+    else:
+      rt.refreshMenuAvailability()
+      rt.app.menu.open(keyboard = false)
+  onTarget("palette.open-commands"):
+    if not rt.app.omnibar.isOpen:
+      rt.openOmnibar()
+  onTarget("debugger.stop"):
+    # M76: the toolbar's Stop — the same proc the menu item and the chord
+    # run (`stopDebugging`); with no session it answers so.
+    rt.app.hoveredStop = false
+    if not rt.hasDebugSession:
+      rt.note("Stop: " & NoDebugSessionReason)
+    else:
+      rt.stopDebugging(outcome)
+  onTarget("session-tabs.activate"):
+    # A click on a session tab switches to it; the switch is on the screen,
+    # so nothing is echoed (PLAT-49 part B). PLAT-51: a welcome tab (or a
+    # folder it became) is shown the same way.
+    let at = rt.app.shell.stripTabAt(rt.app.welcomeTabs, int(c.target.index),
+                                     rt.app.editorTabTitle)
+    if at.isEditor:
+      # D91: back to the editor; the Agent Harbor tabs stay open.
+      rt.app.welcomeTabs.active = -1
+      outcome.repaint = true
+    elif at.isWelcome: rt.showWelcomeTab(at.welcomeIndex, outcome)
+    else: rt.showSessionTab(at.sessionIndex, outcome)
+  onTarget("session-tabs.close-tab"):
+    # PLAT-49 part B: the tab's close control — the desktop's
+    # `.session-tab-close` (Multi-Window-Tab-Management.md, rule 4: "Closing
+    # a tab stops its backend and removes it"). The HOST closes a session it
+    # opened — its engine with it (`sessionCloser`).
+    let at = rt.app.shell.stripTabAt(rt.app.welcomeTabs, int(c.target.index),
+                                     rt.app.editorTabTitle)
+    if at.isEditor:
+      discard   # D91: the editor's tab is never closed
+    elif at.isWelcome:
+      rt.closeWelcomeTabAt(at.welcomeIndex, outcome)
+      rt.app.hoveredTab = -1
+    else:
+      let closed =
+        if not rt.app.sessionCloser.isNil: rt.app.sessionCloser(at.sessionIndex)
+        else: rt.app.shell.closeTab(at.sessionIndex)
+      if closed:
+        rt.app.hoveredTab = -1
+  onTarget("agent-harbor.sessions"):
+    # CTF-M3: the top bar's Agent Harbor item (and the palette's "Agent
+    # Harbor: Sessions") opens the session list under the item.
+    if not rt.app.agentHarbor.installed:
+      rt.note("no Agent Harbor server is followed")
+    else:
+      var col = 0
+      for seg in shellScreenOf(rt).topBarLayout.segments:
+        if seg.part == tpAgentHarbor: col = seg.col
+      rt.openContextMenu(rt.app.agentHarbor.menu(), 1, col, outcome)
+  onTarget("agent-harbor.inbox"):
+    # CTF-M7 4b: the top bar's bell (and the palette's "Agent Harbor: Inbox")
+    # opens the inbox popover under the bell, or closes it.
+    if rt.app.inboxPopover.open:
+      rt.app.inboxPopover.open = false
+      outcome.repaint = true
+    else:
+      rt.openInboxPopover(outcome)
+  onTarget("agent-harbor.open-session"):
+    # CTF-M3: a session list entry opens that session as a tab.
+    let why = if rt.app.agentHarbor.open.isNil: "no Agent Harbor server is followed"
+              else: rt.app.agentHarbor.open(c.target.text)
+    if why.len > 0: rt.note(why)
+    outcome.repaint = true
+  onTarget("session-tabs.new"):
+    # PLAT-51 deliverable 8 (Multi-Window-Tab-Management.md rule 3): the
+    # strip's "+" opens a new tab showing the WELCOME SCREEN, as the
+    # desktop's does — the performer File › New Trace Tab shares.
+    rt.app.hoveredTabAdd = false
+    rt.addTab(outcome)
+  onTarget("layout.toggle-docked-pane"):
+    # PLAT-49 part B: a click on a docked pane's label docks it open, or
+    # closes it again (`LayoutBinding.toggleDockOpen`).
+    rt.labelAction = rt.app.layoutBinding.toggleDockOpen(c.target.pane)
+  hub.add elements
+
+  # --- The session ----------------------------------------------------------
+  let session = newOperationTable[ContextTarget, RuntimeOutcome]("session")
+  # PLAT-70 Part C (Find-And-Incremental-Search.md §3, §4): the find session's
+  # operations, onto the shared `FindVM`.
+  session.onEach(["find.next", "find.previous"],
+                 act(rt.walkFind(c.name == "find.next", outcome)))
+  session.onEach(["find.close", "find.accept"], act(rt.acceptFind(outcome)))
+  session.bindOp("find.cancel", act(rt.cancelFind(outcome)))
+  session.bindOp("find.open-symbol-at-caret",
+             act(rt.openFindSession(backward = false, symbol = true, outcome)))
+  session.onEach(["find.next-selection-match", "find.previous-selection-match"],
+                 act(rt.findSelectionMatch(c.name == "find.previous-selection-match",
+                                           c.nowMs, outcome)))
+  session.bindOp("find.open-replace",
+             act(rt.openFindSession(backward = false, symbol = false, outcome,
+                                    replace = true)))
+  session.onEach(["find.replace-one", "find.replace-all",
+                  "find.toggle-preserve-case"],
+                 act(rt.replaceFind(c.name, c.nowMs, outcome)))
+  session.onEach(["find.toggle-case", "find.toggle-whole-word",
+                  "find.toggle-regex", "find.toggle-in-selection",
+                  "find.yank-word"],
+                 act(rt.changeFind(c.name, outcome)))
+  session.bindOp("editor.toggle-read-only", act do:
+      let buf = rt.editorBuffer()
+      buf.doc.setReadOnly(not buf.doc.isReadOnly)
+      rt.note(if buf.doc.isReadOnly: "the editor is read-only"
+              else: "the editor is writable — Ctrl+E makes it read-only again"),
+    proc(): Enablement =
+      if rt.editorBuffer().isNil:
+        operationDisabled("there is no document in the editor to make writable")
+      else: AlwaysEnabled)
+  session.bindOp("editor.toggle-tracepoint",
+             act(rt.openTracepointEditorAt(rt.app.source.path, rt.editorCaretLine())))
+  # Nim's compile-time tracing at the caret (`nim_tracing_vm`).
+  session.onEach([TraceMacroOperation, TraceStaticBlockOperation,
+                  TraceConstantOperation, TraceEvalOperation], act do:
+    rt.runNimTrace(nimTraceActionOfOperation(c.name).action)
+    outcome.repaint = true)
+  # M76: the keymap's Stop (CUA's `Shift+F5`) — the menu item's proc.
+  session.bindOp("debugger.stop", act(rt.stopDebugging(outcome)),
+                 proc(): Enablement =
+                   if rt.hasDebugSession: AlwaysEnabled
+                   else: operationDisabled("Stop: " & NoDebugSessionReason))
+  # The toolbar's run-to-entry: this terminal's jump to the recording's start.
+  session.bindOp("debugger.run-to-entry", act(rt.performAction(kaJumpToStart, outcome)))
+  # Soft word wrap: `Alt+Z` under CUA, View > Word Wrap, the palette.
+  session.bindOp(ToggleWordWrapOperation, act(rt.toggleWordWrap(outcome)))
+  # CTF-M7: the Agent Harbor inbox from anywhere in the window (the keymap's
+  # global `Alt+]` / `Alt+[` rows), over the host's live inbox: the press
+  # switches at once and opens the item's session tab; the server is told
+  # behind it. With no Agent Harbor server, or nothing waiting, it is inert
+  # and says why.
+  for (name, next) in [("inbox.next", true), ("inbox.previous", false)]:
+    closureScope:
+      let forward = next
+      session.bindOp(name, act do:
+          let why = rt.app.agentHarbor.step(forward)
+          if why.len > 0:
+            rt.note(why)
+            outcome.refused = why
+          outcome.repaint = true,
+        proc(): Enablement =
+          if rt.app.agentHarbor.step.isNil:
+            operationDisabled("no Agent Harbor server is followed")
+          elif not rt.app.agentHarbor.canStep(forward):
+            operationDisabled("nothing waits in the Agent Harbor inbox")
+          else: AlwaysEnabled)
+  session.bindOp(ToggleRenderWhitespaceOperation, act do:
+    rt.note(rt.editorSettingsChanged([
+      rt.app.editorSettings.applyEditorMenuAction(emaToggleRenderWhitespace)])))
+  session.bindOp("editor.toggle-tab-moves-focus", act do:
+    rt.tabMovesFocus = not rt.tabMovesFocus
+    rt.note(if rt.tabMovesFocus: "Tab moves the focus (Ctrl+M again to indent)"
+            else: "Tab indents"))
+  session.bindOp("list.toggle-expand", ask(rt.callTraceTreeKey(c.name, outcome)))
+  session.bindOp("list.expand", act do:
+    if not rt.callTraceTreeKey(c.name, outcome):
+      rt.performAction(kaExpandNode, outcome))
+  session.bindOp("list.collapse", act do:
+    if not rt.callTraceTreeKey(c.name, outcome):
+      rt.performAction(kaCollapseNode, outcome))
+  # PLAT-70 Part B (Horizontal-Overflow.md §5.3).
+  session.bindOp("list.show-detail", act(rt.showDetail(outcome)))
+  # PLAT-70 Part E: the focused Variables pane takes it above; from anywhere
+  # else (the palette) it says where it works.
+  session.bindOp(ShowValueOriginOperation, act do:
+    rt.note("Show Value Origin works on the variable selected in the " &
+            "Variables pane"))
+  # PLAT-70 Part B (§5.2): the Event Log is the table whose columns resize.
+  session.bindOp("table.resize-column",
+             act(rt.resizeEventLogColumn(c.argument, outcome)))
+  session.bindOp("list.copy", act do:
+    let (text, what) = rt.focusedRowText()
+    if text.len == 0: rt.note("nothing is selected here to copy")
+    else: rt.copyToClipboard(text, what))
+  session.bindOp("list.focus-previous", act(rt.performAction(kaScrollLineUp, outcome)))
+  session.bindOp("list.focus-next", act(rt.performAction(kaScrollLineDown, outcome)))
+  session.bindOp("list.focus-page-up", act(rt.performAction(kaHalfPageUp, outcome)))
+  session.bindOp("list.focus-page-down", act(rt.performAction(kaHalfPageDown, outcome)))
+  # PLAT-70 (Horizontal-Overflow.md §4.4): the output panes' view.
+  session.onEach(["view.scroll-left", "view.scroll-right", "view.scroll-left-half",
+                  "view.scroll-right-half", "view.scroll-to-line-start"],
+                 act do:
+                   discard rt.runViewOperation(c.name, outcome))
+  session.bindOp("help.keyboard-shortcuts", act(rt.showShortcutReference(outcome)))
+  # K37: the status line's location, copied (its press carries this name).
+  session.bindOp("status.copy-path", act do:
+    let colon = rt.app.location.rfind(':')
+    if colon <= 0:
+      rt.note("there is no current file to copy the path of")
+    else:
+      let path = rt.app.location[0 ..< colon]
+      rt.copyToClipboard(path, "the path " & path))
+  session.bindOp("help.check-key-delivery", act do:
+    rt.keyCheck = startCheck()
+    rt.note("keys check: press keys to see how they arrive; Esc ends the check"))
+  session.onEach(["menu.open", "menu.toggle", "menu.open-folder"], act do:
+    rt.runMenuOperation(c.name, c.argument))
+  session.bindOp("layout.reveal-next-docked", act(rt.cycleReveal(outcome)))
+  # Layout-Gestures §5.2–§5.3: the tiling gestures and the arrange mode.
+  proc gestureOp(rt: TuiRuntime; name: string): TerminalAction =
+    (proc(c: TerminalCall; outcome: var RuntimeOutcome): bool =
+       result = rt.performGesture(name, edgeFallback = c.argument == "edge")
+       outcome.repaint = true)
+  for name in LayoutGestureOperations:
+    session.bindOp(name, gestureOp(rt, name))
+  proc arrangeOp(rt: TuiRuntime; ev: ArrangeEvent): TerminalAction =
+    (proc(c: TerminalCall; outcome: var RuntimeOutcome): bool =
+       rt.arrangeEvent(ev)
+       outcome.repaint = true
+       true)
+  for (name, ev) in [("layout.arrange-mode", aeEnter),
+                     ("layout.arrange-resize", aeResize),
+                     ("layout.arrange-resize-keep", aeKeep),
+                     ("layout.arrange-resize-cancel", aeCancel),
+                     ("layout.arrange-leave", aeLeave)]:
+    session.bindOp(name, arrangeOp(rt, ev))
+  session.bindOp("layout.undo", act do:
+    if not rt.layoutBindingEnabled():
+      return false
+    rt.note(rt.app.layoutBinding.undoLayout().message)
+    rt.rebuildFocus())
+  session.bindOp("layout.redo", act do:
+    if not rt.layoutBindingEnabled():
+      return false
+    rt.note(rt.app.layoutBinding.redoLayout().message)
+    rt.rebuildFocus())
+  session.bindOp("layout.move-pane-to-new-window", act do:
+    rt.note("the terminal has one window; a pane cannot move to another"))
+  # PLAT-47: `Esc` CANCELS A GESTURE IN FLIGHT — a drag's drop tint and ghost
+  # go, a held divider snaps back, and nothing is committed.
+  session.bindOp("layout.cancel-drag", act do:
+    if not rt.layoutBindingEnabled():
+      return false
+    let cancelled = rt.app.layoutBinding.cancelGesture()
+    rt.rebuildFocus()
+    rt.note(cancelled.message)
+    outcome.detail = cancelled.message)
+  # PLAT-57: `search.find-in-files(query?)` — with a pattern, the search;
+  # without, the pane and its field (`Ctrl+Shift+F`).
+  session.bindOp("search.find-in-files", act do:
+    if c.argument.len > 0: rt.runFindInFiles(c.argument, outcome)
+    else: rt.openFindInFiles(outcome))
+  # Build-Output-Pane.md §3.11: `Ctrl+Shift+B` — the build task picker.
+  session.bindOp("build.run", act(rt.note(rt.openBuildTaskPicker())))
+  # PLAT-60: Alt+1, the desktop's `aLowLevel1` — the Low Level Code pane
+  # beside the source.
+  session.bindOp("view.low-level-code", act(rt.openLowLevelCode(outcome)))
+  # Generated-Code-Listing §13.4: the View menu's "View Disassembly" is the
+  # same pane — the stop's machine code, the generated C's for a Nim
+  # recording — and "View Generated C Source" the listing of the C the
+  # source under the caret compiled to, in that pane, cross-referenced with
+  # the source. Both did nothing on every surface until 2026-11-12.
+  session.bindOp("view.disassembly",
+    act do:
+      # The machine code, not the generated C listing a View Generated C
+      # Source left in the pane: until 2026-11-26 this only opened the pane,
+      # so after the C the listing stayed C (in the terminal and in both
+      # editors).
+      if not rt.editServices.showDisassembly.isNil:
+        rt.editServices.showDisassembly()
+      rt.openLowLevelCode(outcome))
+  session.bindOp("view.generated-c-source",
+    act do:
+      let (path, line) = rt.generatedCodeSubject()
+      if rt.app.modes.product == pmEdit and
+         not rt.editServices.compileGeneratedCode.isNil:
+        # HSF-E11: Edit mode's C is the compiler's, made now. The pane opens
+        # at once, saying it is compiling; the listing follows when the
+        # compile settles (the host's poll), its anchored row in view.
+        let why = rt.editServices.compileGeneratedCode(GeneratedCTarget,
+                                                       path, line)
+        if why.len > 0:
+          rt.note(why)
+          outcome.refused = why
+        else:
+          rt.openLowLevelCode(outcome)
+          rt.note("compiling " & path.extractFilename & " to C (the saved " &
+                  "file) beside the source")
+        return
+      if rt.editServices.showGeneratedCode.isNil:
+        rt.note("View Generated C Source: this window has no recording to " &
+                "read the generated C from")
+        outcome.refused = rt.app.notification
+        return
+      let why = rt.editServices.showGeneratedCode(GeneratedCTarget, path, line)
+      if why.len > 0:
+        rt.note(why)
+      else:
+        rt.openLowLevelCode(outcome)
+        # The rows the caret's line compiled to, in view: the row the listing
+        # anchored to the caret (`showGeneratedListing`'s active row).
+        let m = rt.app.lowLevel
+        if m.activeRow >= 0:
+          rt.revealAnchoredRow(m.activeRow)
+        else:
+          rt.revealLowLevelRow(if m.executionRow >= 0: m.executionRow
+                               else: m.linkedRow)
+        rt.note("Generated C of " & path.extractFilename & " beside the source"),
+    proc(): Enablement =
+      let path = rt.generatedCodeSubject().path
+      let editing = rt.app.modes.product == pmEdit and
+                    not rt.editServices.compileGeneratedCode.isNil
+      if not editing and rt.editServices.showGeneratedCode.isNil:
+        operationDisabled("View Generated C Source: this window has no " &
+                          "recording to read the generated C from")
+      elif not path.endsWith(".nim"):
+        operationDisabled("View Generated C Source: " &
+          (if path.len == 0: "there is no file in the editor"
+           else: path.extractFilename & " is not a Nim source"))
+      else: AlwaysEnabled)
+  # Editor-Hosted-Front-Ends §E15: Toggle Macro Expansion — on the call a
+  # menu or a hosted pane's heading names (`c.target`), else at the command
+  # context's line (an editor's cursor, the caret, the stop). It has no
+  # default chord, as on the desktop: the source's right-click menu offers it
+  # (`caToggleMacroExpansion`), and a user's row or the `:` line reach it.
+  session.bindOp("editor.toggle-macro-expansion",
+    act do:
+      if c.target.path.len > 0 and c.target.line > 0:
+        rt.toggleMacroExpansionAt(c.target.path, c.target.line, outcome)
+      else:
+        let (path, line) = rt.generatedCodeSubject()
+        rt.toggleMacroExpansionAt(path, line, outcome),
+    proc(): Enablement =
+      if rt.app.toggleMacroExpansion.isNil:
+        operationDisabled("Toggle Macro Expansion: this window has no " &
+                          "recording to expand a macro of")
+      else: AlwaysEnabled)
+  session.bindOp("view.source-code", act do:
+    discard rt.focus.focusPaneKind(paneEditor)
+    # The layout binding is the terminal's own arrangement; a session hosted
+    # by an editor has none (the editor owns the source window, and the pane
+    # server answers this operation with `source/show`). Writing through it
+    # unguarded took the pane server down (codetracer-pm issue 2026-11-12).
+    if rt.layoutBindingEnabled():
+      rt.app.layoutBinding.focus = paneEditor
+    rt.note("the source"))
+  # PLAT-55 (EMT-D22): `F8` / `Shift+F8` in Edit mode, `Ctrl+Alt+N` /
+  # `Ctrl+Alt+P` — the desktop's `aGotoNextError` / `aGotoPreviousError`.
+  session.onEach(["problems.next", "problems.previous"], act do:
+    rt.problemsCommand((if c.name == "problems.next": pcmNext else: pcmPrevious),
+                       -1, outcome))
+  # PLAT-57 (§5.3): `F4` / `Shift+F4`, `Alt+G N` / `Alt+G P`.
+  session.onEach(["search.next-result", "search.previous-result"], act do:
+    rt.stepFindInFiles((if c.name == "search.next-result": 1 else: -1), outcome))
+  # PLAT-57: `Alt+C` / `Alt+W` / `Alt+R` in Find in Files' field (the omnibox
+  # on `:grep`, `searchInputFocus`) — the toggle flips and a search that ran
+  # runs again.
+  session.onEach(["search.toggle-case", "search.toggle-whole-word",
+                  "search.toggle-regex"], act do:
+    rt.note(if rt.app.toggleSearchOption.isNil:
+              "Find in Files needs a recording or a project to search"
+            else: rt.app.toggleSearchOption(c.name)))
+  # The palette's openers (`Ctrl+P`, `Ctrl+Shift+P`, `Ctrl+Shift+O`, `Ctrl+T`).
+  for o in Catalogue:
+    if paletteQueryOf(o.name).ok:
+      session.bindOp(o.name, act do:
+        outcome.action = kaCommandPalette
+        rt.openOmnibar(paletteQueryOf(c.name).query))
+  # Everything the terminal's action vocabulary has.
+  for (operation, _) in OperationActions:
+    let (name, _) = splitOperation(operation)
+    if not session.holds(name):
+      session.bindOp(name, act do:
+        let action = actionOfOperation(c.fullName)
+        if action == kaNone: return false
+        rt.performAction(action, outcome))
+  hub.add session
+
 proc runOperation(rt: TuiRuntime; res: EditingResolution; nowMs: int64;
                   outcome: var RuntimeOutcome) =
-  ## **THE TERMINAL'S DISPATCH** of a resolved operation onto its ViewModels:
-  ## the editing vocabulary onto the editor's document, the overlays' and
-  ## inputs' operations onto the overlay that is open, everything the
-  ## terminal's action vocabulary has onto `performAction`. An operation the
-  ## terminal does not perform is INERT AND SAYS SO (Input-Routing IR-6).
-  let op = if res.argument.len > 0: res.operation & "(" & res.argument & ")"
-           else: res.operation
+  ## **THE TERMINAL'S DISPATCH** of a resolved operation: the editing vocabulary
+  ## onto the editor's document, everything else through the operation tables.
+  ## An operation the terminal does not perform, or one that is disabled now, is
+  ## INERT AND SAYS SO (Input-Routing IR-6).
   outcome.repaint = true
   if '.' notin res.operation:
     let buf = rt.editorBuffer()
@@ -7552,242 +11624,20 @@ proc runOperation(rt: TuiRuntime; res: EditingResolution; nowMs: int64;
     else:
       rt.runEditorOperation(buf, res, nowMs, outcome)
     return
-  # The overlays and inputs.
-  if res.operation.startsWith("palette.") and rt.app.omnibar.isOpen:
-    case res.operation
-    of "palette.focus-previous": rt.app.omnibar.moveSelection(-1)
-    of "palette.focus-next": rt.app.omnibar.moveSelection(1)
-    of "palette.focus-page-up": rt.app.omnibar.moveSelection(-10)
-    of "palette.focus-page-down": rt.app.omnibar.moveSelection(10)
-    of "palette.accept": rt.acceptOmnibar(outcome)
-    of "palette.close":
-      rt.app.omnibar.close()
-      rt.note("")
-    else: discard
-    return
-  if res.operation.startsWith("input.") and rt.app.omnibar.isOpen:
-    case res.operation
-    of "input.move-left": rt.app.omnibar.moveCursor(-1)
-    of "input.move-right": rt.app.omnibar.moveCursor(1)
-    of "input.move-start": rt.app.omnibar.cursorHome()
-    of "input.move-end": rt.app.omnibar.cursorEnd()
-    of "input.delete-backward": rt.app.omnibar.backspace()
-    of "input.delete-forward": rt.app.omnibar.deleteForward()
-    of "input.toggle-overwrite": rt.app.omnibar.toggleOverwrite()
-    of "input.copy", "input.cut":
-      # A field holds no selection: the whole of it is what is copied.
-      if rt.app.omnibar.query.len > 0:
-        rt.copyToClipboard(rt.app.omnibar.query, "the query")
-        if res.operation == "input.cut": rt.app.omnibar.setQuery("")
-    of "input.paste":
-      if not rt.holdPaste(ptPalette, res): rt.pasteIntoField(ptPalette)
-    of "input.commit": rt.acceptOmnibar(outcome)
-    of "input.cancel":
-      rt.app.omnibar.close()
-      rt.note("")
-    else: rt.note("`" & op & "` is not available in the palette")
-    return
-  if res.operation.startsWith("context-menu.") and rt.app.contextMenu.open:
-    case res.operation
-    of "context-menu.focus-previous": rt.app.contextMenu.move(-1)
-    of "context-menu.focus-next": rt.app.contextMenu.move(1)
-    of "context-menu.focus-first": rt.app.contextMenu.moveToEnd(last = false)
-    of "context-menu.focus-last": rt.app.contextMenu.moveToEnd(last = true)
-    of "context-menu.accept":
-      let chosen = rt.app.contextMenu.choose(-1)
-      if chosen.chosen:
-        rt.runContextAction(chosen.action, chosen.target, outcome)
-    of "context-menu.close": rt.app.contextMenu.close()
-    else: discard
-    return
-  # K17 / K18 / K19 from the keyboard, on the focused Files pane.
-  if not rt.prompt.open:
-    let (had, focused) = rt.focus.focusedPane()
-    if had and focused == paneFileTree and
-       rt.runFilesKeyOperation(res.operation, outcome):
-      return
-    if had and focused == paneTestResults and rt.app.tests.loaded and
-       rt.runTestsKeyOperation(res.operation, outcome):
-      return
-    if had and focused == paneProblems and rt.app.problems.loaded and
-       rt.runProblemsKeyOperation(res.operation, outcome):
-      return
-    if had and focused == paneRequests and rt.app.requests.loaded and
-       rt.runRequestsKeyOperation(res.operation, outcome):
-      return
-    if had and focused == paneLowLevelCode and rt.app.lowLevel.loaded and
-       rt.runLowLevelKeyOperation(res.operation, outcome):
-      return
-  # PLAT-55: the docked Problems pane, pressed while shown, takes the list
-  # keys too (`dockKeys`).
-  if not rt.prompt.open and rt.hasDockKeys and rt.dockKeys == paneProblems and
-     rt.app.problems.loaded and rt.paneAreaOf(paneProblems).width > 0 and
-     rt.runProblemsKeyOperation(res.operation, outcome):
-    return
-  if res.operation.startsWith("input.") and rt.prompt.open:
-    case res.operation
-    of "input.copy", "input.cut":
-      if rt.prompt.buffer.len > 0:
-        rt.copyToClipboard(rt.prompt.buffer, "the command line")
-        if res.operation == "input.cut":
-          discard rt.prompt.moveCursor(KeyEnd)
-          while rt.prompt.buffer.len > 0:
-            discard rt.prompt.backspace()
-      return
-    of "input.paste":
-      if not rt.holdPaste(ptPrompt, res): rt.pasteIntoField(ptPrompt)
-      return
-    else: discard
-    let key = case res.operation
-              of "input.commit": "Enter"
-              of "input.cancel": "Esc"
-              of "input.delete-backward": "Backspace"
-              of "input.delete-forward": "Delete"
-              of "input.move-left": "Left"
-              of "input.move-right": "Right"
-              of "input.move-start": "Home"
-              of "input.move-end": "End"
-              of "input.history-previous": "Up"
-              of "input.history-next": "Down"
-              of "input.complete": "Tab"
-              else: ""
-    if key.len == 0:
-      rt.note("`" & op & "` is not available in the command line")
-    else:
-      rt.runPromptKey(key, outcome)
-    return
-  case res.operation
-  # PLAT-70 Part C (Find-And-Incremental-Search.md §3, §4): the find
-  # session's operations, onto the shared `FindVM`.
-  of "find.next", "find.previous":
-    rt.walkFind(res.operation == "find.next", outcome)
-    return
-  of "find.close", "find.accept":
-    rt.acceptFind(outcome)
-    return
-  of "find.cancel":
-    rt.cancelFind(outcome)
-    return
-  of "find.open", "find.open-backward", "find.open-symbol-at-caret":
-    if res.operation == "find.open-symbol-at-caret":
-      rt.openFindSession(backward = false, symbol = true, outcome)
-      return
-    # Through the local action, which the modal machine's transition and the
-    # context menu's Find share (`applyLocalAction`).
-  of "find.next-selection-match", "find.previous-selection-match":
-    rt.findSelectionMatch(res.operation == "find.previous-selection-match",
-                          nowMs, outcome)
-    return
-  of "find.toggle-case", "find.toggle-whole-word", "find.yank-word":
-    rt.changeFind(res.operation, outcome)
-    return
-  of "editor.toggle-read-only":
-    let buf = rt.editorBuffer()
-    if buf.isNil:
-      rt.note("there is no document in the editor to make writable")
-    else:
-      buf.doc.setReadOnly(not buf.doc.isReadOnly)
-      rt.note(if buf.doc.isReadOnly: "the editor is read-only"
-              else: "the editor is writable — Ctrl+E makes it read-only again")
-    return
-  of "editor.toggle-tracepoint":
-    rt.openTracepointEditorAt(rt.app.source.path, rt.editorCaretLine())
-    return
-  of "debugger.stop":
-    # M76: the keymap's Stop (CUA's `Shift+F5`) — the menu item's proc.
-    rt.stopDebugging(outcome)
-    return
-  of "editor.toggle-tab-moves-focus":
-    rt.tabMovesFocus = not rt.tabMovesFocus
-    rt.note(if rt.tabMovesFocus: "Tab moves the focus (Ctrl+M again to indent)"
-            else: "Tab indents")
-    return
-  of "list.expand", "list.collapse", "list.toggle-expand":
-    if rt.callTraceTreeKey(res.operation, outcome):
-      return
-  of "list.show-detail":
-    # PLAT-70 Part B (Horizontal-Overflow.md §5.3).
-    rt.showDetail(outcome)
-    return
-  of "table.resize-column":
-    # PLAT-70 Part B (§5.2): the Event Log is the table whose columns resize.
-    rt.resizeEventLogColumn(res.argument, outcome)
-    return
-  of "list.copy":
-    let (text, what) = rt.focusedRowText()
-    if text.len == 0: rt.note("nothing is selected here to copy")
-    else: rt.copyToClipboard(text, what)
-    return
-  of "list.focus-previous": rt.performAction(kaScrollLineUp, outcome); return
-  of "list.focus-next": rt.performAction(kaScrollLineDown, outcome); return
-  of "list.focus-page-up": rt.performAction(kaHalfPageUp, outcome); return
-  of "list.focus-page-down": rt.performAction(kaHalfPageDown, outcome); return
-  of "view.scroll-left", "view.scroll-right", "view.scroll-left-half",
-     "view.scroll-right-half", "view.scroll-to-line-start":
-    # PLAT-70 (Horizontal-Overflow.md §4.4): the output panes' view.
-    discard rt.runViewOperation(res.operation, outcome)
-    return
-  of "help.keyboard-shortcuts":
-    rt.showShortcutReference(outcome)
-    return
-  of "help.check-key-delivery":
-    rt.keyCheck = startCheck()
-    rt.note("keys check: press keys to see how they arrive; Esc ends the check")
-    return
-  of "menu.open", "menu.toggle", "menu.open-folder":
-    rt.runMenuOperation(res.operation, res.argument)
-    outcome.repaint = true
-    return
-  of "layout.reveal-next-docked":
-    rt.cycleReveal(outcome)
-    return
-  of "search.find-in-files":
-    # PLAT-57: `search.find-in-files(query?)` — with a pattern, the search;
-    # without, the pane and its field (`Ctrl+Shift+F`).
-    if res.argument.len > 0: rt.runFindInFiles(res.argument, outcome)
-    else: rt.openFindInFiles(outcome)
-    return
-  of "build.run":
-    # Build-Output-Pane.md §3.11: `Ctrl+Shift+B` — the build task picker.
-    rt.note(rt.openBuildTaskPicker())
-    outcome.repaint = true
-    return
-  of "view.low-level-code":
-    # PLAT-60: Alt+1, the desktop's `aLowLevel1` — the Low Level Code pane
-    # beside the source.
-    rt.openLowLevelCode(outcome)
-    return
-  of "problems.next", "problems.previous":
-    # PLAT-55 (EMT-D22): `F8` / `Shift+F8` in Edit mode, `Ctrl+Alt+N` /
-    # `Ctrl+Alt+P` — the desktop's `aGotoNextError` / `aGotoPreviousError`.
-    rt.problemsCommand((if res.operation == "problems.next": pcmNext
-                        else: pcmPrevious), -1, outcome)
-    return
-  of "search.next-result", "search.previous-result":
-    # PLAT-57 (§5.3): `F4` / `Shift+F4`, `Alt+G N` / `Alt+G P`.
-    rt.stepFindInFiles((if res.operation == "search.next-result": 1 else: -1),
-                       outcome)
-    return
-  of "search.toggle-case", "search.toggle-whole-word", "search.toggle-regex":
-    # PLAT-57: `Alt+C` / `Alt+W` / `Alt+R` in Find in Files' field (the
-    # omnibox on `:grep`, `searchInputFocus`) — the toggle flips and a search
-    # that ran runs again.
-    rt.note(if rt.app.toggleSearchOption.isNil:
-              "Find in Files needs a recording or a project to search"
-            else: rt.app.toggleSearchOption(res.operation))
-    return
-  else: discard
-  let palette = paletteQueryOf(res.operation)
-  if palette.ok:
-    outcome.action = kaCommandPalette
-    rt.openOmnibar(palette.query)
-    return
-  let action = actionOfOperation(op)
-  if action == kaNone:
-    rt.note("`" & op & "` (" & operationLabelOf(res.operation) &
+  if rt.operations.isNil:
+    rt.buildOperationTables()
+  let call = TerminalCall(name: res.operation, argument: res.argument,
+                          args: res.args, nowMs: nowMs)
+  let answer = rt.operations.invoke(call, outcome)
+  case answer.kind
+  of oiRan: discard
+  of oiDisabled:
+    rt.note(answer.reason)
+    outcome.refused = answer.reason
+  of oiAbsent:
+    rt.note("`" & call.fullName & "` (" & operationLabelOf(res.operation) &
             ") is not available in the terminal")
-    return
-  rt.performAction(action, outcome)
+    outcome.refused = rt.app.notification
 
 proc runResolution(rt: TuiRuntime; res: EditingResolution; nowMs: int64;
                    outcome: var RuntimeOutcome) =
@@ -7819,11 +11669,32 @@ proc runResolution(rt: TuiRuntime; res: EditingResolution; nowMs: int64;
       rt.app.omnibar.typeText(res.character)
     elif rt.prompt.open:
       rt.runPromptKey(res.character, outcome)
+    elif rt.agentFieldInput().len > 0:
+      # CTF-M13: typed into the shown session's focused field.
+      discard rt.app.agentHarbor.fieldText(rt.shownAgentSession, res.character)
     else:
       let buf = rt.editorBuffer()
       if not buf.isNil and rt.editorFocused:
         rt.runEditorOperation(buf, res, nowMs, outcome)
   of erOperation:
+    # CTF-M3: an operation of the shown session's activity runs on it.
+    let session = rt.shownAgentSession
+    # CTF-M13: first its fields' (the composer's focus key, and while a
+    # field has the focus, the input table's: Enter sends, the cancel key
+    # leaves, a paste takes the clipboard's first line).
+    if session.len > 0 and not rt.app.agentHarbor.fieldOperation.isNil:
+      if res.operation == "input.paste" and rt.agentFieldInput().len > 0:
+        if not rt.holdPaste(ptAgentHarborField, res):
+          rt.pasteIntoField(ptAgentHarborField)
+        outcome.repaint = true
+        return
+      if rt.app.agentHarbor.fieldOperation(session, res.operation):
+        outcome.repaint = true
+        return
+    if session.len > 0 and not rt.app.agentHarbor.activityOperation.isNil and
+       rt.app.agentHarbor.activityOperation(session, res.operation):
+      outcome.repaint = true
+      return
     rt.runOperation(res, nowMs, outcome)
 
 proc runPromptKey(rt: TuiRuntime; key: string;
@@ -7838,17 +11709,15 @@ proc runPromptKey(rt: TuiRuntime; key: string;
   if findField and rt.app.find.fieldSelected:
     # §3.2: a seed is selected in the field, so the first typed character
     # replaces it (and a delete removes it).
-    if key in ["Backspace", "Delete", "\x7f", "\b"]:
+    if isFieldDeleteKey(key):
       rt.fillFieldWith("")
       rt.findFieldEdited(outcome)
       outcome.repaint = true
       return
-    if key.len > 0 and key notin ["Enter", "Esc", "\r", "\n", "\x1b",
-                                  "Tab", "\t", "Left", "Right", "Up", "Down",
-                                  "Home", "End"]:
+    if key.len > 0 and not isFieldMoveKey(key):
       rt.fillFieldWith("")
     rt.app.find.fieldSelected = false
-  let line = if key == "Enter": rt.prompt.buffer else: ""
+  let line = if isFieldCommitKey(key): rt.prompt.buffer else: ""
   let cla = rt.prompt.applyKey(key, rt.promptCandidates())
   outcome.repaint = true
   if findField and rt.prompt.open and
@@ -7890,7 +11759,8 @@ proc runPromptKey(rt: TuiRuntime; key: string;
   else:
     discard before
 
-proc handleToken*(rt: TuiRuntime; token: string; nowMs: int64): RuntimeOutcome =
+proc handleTokenUnwatched(rt: TuiRuntime; token: string;
+                          nowMs: int64): RuntimeOutcome =
   ## ONE input token, end to end.
   ##
   ## The order is the §4.1/§4.2 order and each step is here because leaving it
@@ -7920,19 +11790,29 @@ proc handleToken*(rt: TuiRuntime; token: string; nowMs: int64): RuntimeOutcome =
                           action: kaNone, detail: "")
   rt.lastToken = token
   rt.lastKey = rt.keyOf(token)
+  # PLAT-61: THE FOCUSED SHELL TAKES EVERY KEY (CodeTracer-Shell.md §7.5),
+  # Alt chords whole, ahead of everything that would read the key as
+  # CodeTracer's — except after its prefix (`Ctrl+]`), whose next key falls
+  # through to the rest of this proc.
+  if rt.shellOwnsToken(token) and rt.routeTokenToShell(token, result):
+    return
   # PLAT-51: ALT + A KEY arrives as ONE `ESC <byte>` token (the framer,
   # `host/terminal_driver.feed`). An Alt chord the router resolves to
   # something here (the desktop's `Alt+T`, Emacs's `M-f`, CUA's `Alt+Up`, a
   # user's row) is taken as the chord; any other is the key alone, which is
   # what the framer delivered before it framed Alt.
+  # A PLUGIN'S Alt chord (`Ctrl+Alt+k`, the `ESC 0x0b` a terminal sends for
+  # it) is a chord the terminal binds too, through the plugin pass.
   if token.len == 2 and token[0] == '\x1b' and token[1] != '\x1b' and
      not rt.app.menu.isOpen and not rt.app.content.open and
      not rt.terminalInfo.open and
-     rt.probeKey(rt.lastKey).kind == erNothing:
-    return rt.handleToken(token[1 .. 1], nowMs)
+     rt.probeKey(rt.lastKey).kind == erNothing and
+     (rt.plugins.isNil or rt.plugins.claimsKey.isNil or
+      not rt.plugins.claimsKey(rt.lastKey)):
+    return rt.handleTokenUnwatched(token[1 .. 1], nowMs)
   # PLAT-71: `:terminal-info` takes every token while it is open.
   if rt.terminalInfo.open:
-    rt.handleTerminalInfoToken(token, result)
+    rt.handleTerminalInfoToken(token, nowMs, result)
     return
 
   # PLAT-6's MOUSE HALF, ROUTED HERE AND ONLY WHEN A BINDING IS ENABLED. The
@@ -7946,6 +11826,11 @@ proc handleToken*(rt: TuiRuntime; token: string; nowMs: int64): RuntimeOutcome =
   # button) is theirs or nobody's: it never repaints a frame for nothing.
   block:
     let (isMouse, event) = decodeMouse(token)
+    if isMouse:
+      rt.pointerClockMs = nowMs
+      # MC.1: every release ends a press, whichever widget takes the report.
+      if event.kind == mekRelease and not rt.app.textDrag:
+        rt.app.editorPointer.counter.noteRelease()
     # PLAT-51 (Native-Front-End-Parity.md §1, CodeTracer-TUI.md §4.4): SHIFT
     # IS THE TERMINAL'S. Most terminals bypass mouse reporting while Shift is
     # held, so their own selection and menu work; one that DELIVERS a
@@ -7982,6 +11867,9 @@ proc handleToken*(rt: TuiRuntime; token: string; nowMs: int64): RuntimeOutcome =
       # status line while the pointer is over it; a press ends the hover.
       if event.kind == mekMotion and event.button != mbLeft:
         rt.testsHoverPointer(event, result)
+        if not (rt.app.menu.isOpen or rt.app.omnibar.isOpen or rt.prompt.open or
+                rt.app.textDrag):
+          rt.routeGutterHover(event, result)
       elif event.kind == mekPress and rt.app.testsHover.len > 0:
         rt.app.testsHover = ""
         result.repaint = true
@@ -7994,6 +11882,9 @@ proc handleToken*(rt: TuiRuntime; token: string; nowMs: int64): RuntimeOutcome =
         return
       # PLAT-51: the open frame viewer's own scrubber (it is over the panes).
       if rt.routeFrameViewerMouse(event, result):
+        return
+      # PLAT-59: a press held on one of the Video Player's scrubbers.
+      if rt.routeVideoPlayerDrag(event, result):
         return
       # PLAT-70 Part H: every pane's scrollbars — a held thumb or paging
       # press, a press on a bar, and the hover states and fade wakes of any
@@ -8014,6 +11905,9 @@ proc handleToken*(rt: TuiRuntime; token: string; nowMs: int64): RuntimeOutcome =
       # PLAT-51: a new tab's Welcome Screen owns the body.
       if rt.routeWelcomeMouse(event, result):
         return
+      # CTF-M13: and an Agent Harbor session's tab its controls.
+      if rt.routeAgentTabMouse(event, result):
+        return
       if event.kind == mekMotion and event.button != mbLeft:
         return
     elif rt.dismissCellHover():
@@ -8025,59 +11919,30 @@ proc handleToken*(rt: TuiRuntime; token: string; nowMs: int64): RuntimeOutcome =
     if isMouse:
       rt.routeMouseReport(event, result)
       return
-    # PLAT-47: `Esc` CANCELS A GESTURE IN FLIGHT — a drag's drop tint and
-    # ghost go, a held divider snaps back, and nothing is committed (`cancel`
-    # takes no layout). Only when one is in flight: otherwise `Esc` is the
-    # mode key it has always been.
-    if rt.keyOf(token) == "Esc" and not rt.app.menu.isOpen and
-        not rt.app.omnibar.isOpen and
-        rt.app.layoutBinding.interaction.kind in {ikDraggingTab,
-                                                  ikResizingSplit,
-                                                  ikRevealingDock}:
-      let cancelled = rt.app.layoutBinding.cancelGesture()
-      rt.rebuildFocus()
-      rt.note(cancelled.message)
-      result.detail = cancelled.message
-      result.repaint = true
-      return
-
   # PLAT-51: a new tab's Welcome Screen takes its keys (its form, the
   # arrows, Enter); everything else falls through.
   if rt.routeWelcomeKey(token, result):
     return
 
-  # PLAT-50: an event's content overlay closes on Esc / q / Enter and
-  # scrolls; the program menu (PLAT-48/49) owns every key while open, with
-  # its type-to-select. Both are the terminal's own widgets over their
-  # ViewModels (`ContentOverlay`, `MenuVM`), outside the keymap.
-  if rt.app.content.open:
-    case rt.keyOf(token)
-    of "Escape", "Esc", "Enter", "q":
-      rt.app.content = ContentOverlay()
-      result.repaint = true
-      return
-    of "Up", "k": rt.app.content.scroll(-1); result.repaint = true; return
-    of "Down", "j": rt.app.content.scroll(1); result.repaint = true; return
-    of "PageUp": rt.app.content.scroll(-10); result.repaint = true; return
-    of "PageDown", "Space":
-      rt.app.content.scroll(10); result.repaint = true; return
-    else: discard
+  # PLAT-50: an event's content overlay and the program menu (PLAT-48/49) are
+  # the terminal's own widgets over their ViewModels: their rows are pushed
+  # layers (`overlay_rows`), and the menu owns every key while open, with its
+  # type-to-select.
+  if rt.app.content.open and
+     rt.overlayTakes(rt.keyOf(token), ContentViewTable, nowMs, result):
+    return
   if rt.app.menu.isOpen:
     rt.handleMenuKey(token, nowMs, result)
-    return
-
-  # PLAT-52: THE TERMINAL OUTPUT'S OWN KEYS while it is focused — the
-  # previous / next write and the view toggle, keys no global binding uses.
-  if rt.terminalOutputOwnsToken(token):
-    rt.routeTokenToTerminalOutput(token, result)
     return
 
   # PLAT-68: `:keys check` — every key is reported, none is run, until Esc.
   let name = rt.keyOf(token)
   if rt.keyCheck.active:
-    if name == "Esc":
+    if endsKeyCheck(name):
       var bound: seq[string] = @[]
-      for b in rt.router.effective.bindings & rt.router.user.bindings:
+      for b in rt.router.effective.rows:
+        if b.chords.len == 1: bound.add b.chords[0]
+      for b in rt.router.user.rows:
         if b.chords.len == 1: bound.add b.chords[0]
       rt.note(rt.keyCheck.report(bound))
       rt.keyCheck = KeyCheck()
@@ -8094,10 +11959,115 @@ proc handleToken*(rt: TuiRuntime; token: string; nowMs: int64): RuntimeOutcome =
     result.repaint = true
     return
 
+  # EXTENSIBILITY-MODEL §11.7: PLUGINS, DECIDED FROM WHAT THEY PUSHED. The
+  # recovery chord is observed before any layer is resolved, so no binding
+  # can take it; each `Escape` is still delivered as usual. Host modal
+  # layers — the prompt, the omnibar, an overlay — rank above every plugin
+  # layer, so a plugin sees no key while one is open. A key routed to a
+  # plugin is consumed here, in this turn; the plugin answers it later.
+  var recovery = false
+  if not rt.plugins.isNil and name.len > 0:
+    let lower = name.toLowerAscii
+    if lower in ["escape", "esc"] and not rt.escapeCounted:
+      recovery = rt.plugins.observeEscape(
+        if rt.keyArrivedMs > 0: rt.keyArrivedMs else: -1'i64)
+    if not recovery and not rt.prompt.open and not rt.app.omnibar.isOpen and
+       not rt.app.content.open:
+      # THE CANONICAL NAME, NOT ITS LOWER CASE: `J` and `j` are two keys
+      # here (`G` is a command, `g` is not), and a plugin's binding names one
+      # of them (`key_names.bindingKeyName`).
+      var route = rt.plugins.routeLayerKey(name)
+      if not route.consumed:
+        var userBound = false
+        for b in rt.router.user.rows:
+          if b.chords.len == 1 and b.chords[0] == name:
+            userBound = true
+        if not userBound:
+          route = rt.plugins.routeStaticKey(name)
+      if route.consumed:
+        if route.note.len > 0: rt.note(route.note)
+        result.repaint = true
+        return
+  # A FOCUSED PLUGIN PANE'S VIEW takes the keys its vocabulary entry reads
+  # (a list's arrows and Enter, a checkbox's Space): `applyKey` runs on the
+  # pushed tree in the host and the plugin is sent the `view-event`. Every
+  # other key is the terminal's, and one that moves the focus off the pane
+  # gives the focus back to the built-in panes.
+  let pluginPane = rt.contributedFocus()
+  if pluginPane.len > 0 and not rt.plugins.isNil and
+     not rt.plugins.paneKey.isNil and name.len > 0 and
+     not rt.prompt.open and not rt.app.omnibar.isOpen and
+     not rt.app.content.open and
+     name.toLowerAscii notin ["tab", "shift+tab", "backtab", ":"]:
+    if rt.plugins.paneKey(pluginPane, name):
+      result.repaint = true
+      return
+  let focusBefore = rt.focus.focusedPane()
   # EVERY OTHER KEY GOES THROUGH THE ROUTER (Base-Keymaps §6.1): the
   # canonical name, this terminal's scope path and facts, the shared
   # resolver; the answer is dispatched by `runResolution`.
   rt.runResolution(rt.routeKey(name, nowMs), nowMs, result)
+  if pluginPane.len > 0 and rt.layoutBindingEnabled() and
+     (rt.focus.focusedPane() != focusBefore or
+      name.toLowerAscii in ["tab", "shift+tab", "backtab"]):
+    rt.app.layoutBinding.focusContributed = ""
+  if recovery:
+    # §11.7.6: the third `Escape` within a second popped every plugin layer;
+    # the recovery dialog says which plugins held the keyboard.
+    let (title, body) = rt.plugins.control(@["recovery-dialog"])
+    rt.showContent(title, body, false, result)
+    result.repaint = true
+
+proc observeEscapePress*(rt: TuiRuntime; arrivedMs = -1'i64): RuntimeOutcome =
+  ## An `Escape` press that is not a key (`terminal_driver.dekEscapePress`):
+  ## the second `ESC` of a pair read in one burst, which the keymap reads as
+  ## one `Esc`. Counted towards the plugins' recovery chord, as every `Esc`
+  ## key is (`handleTokenUnwatched`), and nothing else: three Escapes pressed
+  ## while the loop was busy are still the chord.
+  if rt.plugins.isNil or rt.plugins.observeEscape.isNil:
+    return
+  if rt.plugins.observeEscape(arrivedMs):
+    let (title, body) = rt.plugins.control(@["recovery-dialog"])
+    rt.showContent(title, body, false, result)
+    result.repaint = true
+
+proc inboxPopoverTakes(rt: TuiRuntime; token: string;
+                       outcome: var RuntimeOutcome): bool =
+  ## CTF-M7 4b: while the inbox popover is open it takes Esc (it closes) and
+  ## every mouse press: one inside it reaches the panel (a row opens its
+  ## session and closes the popover), one outside closes it. Everything else
+  ## goes on as usual, so the window's keys, Alt+] and Alt+[ among them,
+  ## still work.
+  if not rt.app.inboxPopover.open: return false
+  if token == "\e":
+    rt.app.inboxPopover.open = false
+    outcome.repaint = true
+    return true
+  let (isMouse, event) = decodeMouse(token)
+  if not isMouse: return false
+  if event.kind != mekPress: return true
+  let a = rt.app.inboxPopover.area
+  outcome.repaint = true
+  if event.row >= a.row and event.row < a.row + a.height and
+     event.col >= a.col and event.col < a.col + a.width and
+     not rt.app.agentHarbor.inboxPress.isNil:
+    if rt.app.agentHarbor.inboxPress(event.row - a.row, event.col - a.col) == ipOpened:
+      rt.app.inboxPopover.open = false
+  else:
+    rt.app.inboxPopover.open = false
+  true
+
+proc handleToken*(rt: TuiRuntime; token: string; nowMs: int64): RuntimeOutcome =
+  ## ONE input token, end to end (`handleTokenUnwatched`), noting whether it
+  ## wrote a status-line message of its own: in the screen-reader mode that
+  ## message is what the keystroke had to say, and the focus announcement
+  ## does not replace it (Terminal-Adaptation §9.4 SR-D7).
+  if rt.inboxPopoverTakes(token, result):
+    return
+  let before = rt.app.notification
+  result = rt.handleTokenUnwatched(token, nowMs)
+  if rt.app.notification != before and rt.app.notification.len > 0:
+    rt.eventWroteNote = true
 
 # ---------------------------------------------------------------------------
 # The screen
@@ -8204,6 +12174,139 @@ proc deliverHighlight*(rt: TuiRuntime; res: HighlightResult): bool =
       return true
   false
 
+proc contributedFocus*(rt: TuiRuntime): string =
+  ## The plugin pane that has the keyboard, or "" — read off the binding
+  ## (`LayoutBinding.focusContributed`), and only while that pane is on
+  ## screen.
+  if not rt.layoutBindingEnabled(): return ""
+  let id = rt.app.layoutBinding.focusContributed
+  if id.len == 0: return ""
+  let g = rt.layoutGeometry()
+  if not g.projection.regionForContributed(id).isEmptyArea or
+     (not g.openDock.isEmptyArea and g.openDockContributed == id) or
+     (g.revealing and g.revealContributed == id):
+    return id
+  ""
+
+proc syncContributedPanes*(rt: TuiRuntime): bool =
+  ## A plugin's panes go into the layout when the plugin first activates and
+  ## the layout does not hold them (`LayoutBinding.placeContributedPane`): a
+  ## tab beside a core pane, the user's tabs left showing. Whether the layout
+  ## changed. A pane the layout already holds — placed, docked, or restored
+  ## from a saved arrangement — is left where it is, and one the user closed
+  ## stays closed.
+  if rt.plugins.isNil or rt.plugins.panes.isNil or
+     not rt.layoutBindingEnabled():
+    return false
+  let b = rt.app.layoutBinding
+  # THE USER'S REMOVALS, BOTH WAYS: remembered ones read in once, new ones
+  # (`:close-pane` on a plugin pane) written back.
+  if not rt.plugins.closedPanes.isNil and not rt.closedPanesLoaded:
+    rt.closedPanesLoaded = true
+    for id in rt.plugins.closedPanes():
+      rt.closedPanesPersisted.add id
+      if id notin b.closedContributed: b.closedContributed.add id
+  if not rt.plugins.setPaneClosed.isNil:
+    for id in b.closedContributed:
+      if id notin rt.closedPanesPersisted:
+        rt.closedPanesPersisted.add id
+        rt.plugins.setPaneClosed(id, true)
+  if b.interaction.kind in GestureInteractions:
+    return false
+  # NOT WHILE A HOST MODAL IS OPEN: placing re-derives the focus ring, and a
+  # ring rebuilt under an open prompt took the prompt's pushed layer with it
+  # (measured: Enter and Esc stopped reaching `:`, every later key was typed
+  # into a prompt that could not be submitted). The next frame after it
+  # closes places the pane.
+  if rt.prompt.open or rt.app.omnibar.isOpen or rt.app.content.open or
+     rt.app.menu.isOpen:
+    return false
+  for pane in rt.plugins.panes():
+    if not pane.running: continue
+    if b.placeContributedPane(pane.id, pane.title).status == lasApplied:
+      result = true
+  if result:
+    rt.afterLayoutCommit()
+    rt.rebuildFocus()
+
+proc showContributedPane(rt: TuiRuntime; id: string): bool =
+  ## `:plugins show <id>` with a layout: the pane is placed if it is not,
+  ## its tab is selected and it takes the focus.
+  if not rt.layoutBindingEnabled() or rt.plugins.isNil or
+     rt.plugins.panes.isNil:
+    return false
+  var known = false
+  var title = id
+  for p in rt.plugins.panes():
+    if p.id == id:
+      known = true
+      title = p.title
+  if not known: return false
+  let b = rt.app.layoutBinding
+  let r = contributedRef(id)
+  var kept: seq[string] = @[]
+  for c in b.closedContributed:
+    if c != id: kept.add c
+  b.closedContributed = kept
+  # SHOWN AGAIN, SO NO LONGER CLOSED — in later sessions either.
+  if id in rt.closedPanesPersisted:
+    var still: seq[string] = @[]
+    for c in rt.closedPanesPersisted:
+      if c != id: still.add c
+    rt.closedPanesPersisted = still
+  if not rt.plugins.setPaneClosed.isNil:
+    rt.plugins.setPaneClosed(id, false)
+  if b.layout.dockedIndex(r) >= 0:
+    discard b.dispatch(cmdRestoreDocked(r))
+  elif not b.layout.tree.contains(r):
+    discard b.placeContributedPane(id, title)
+  discard b.dispatch(cmdActivateTab(r))
+  b.focusOn(r)
+  rt.afterLayoutCommit()
+  rt.rebuildFocus()
+  true
+
+proc contributedPaneModel(rt: TuiRuntime; model: var ShellModel) =
+  ## The plugin panes' rows and the decorations on the source document, from
+  ## what the plugins last pushed (`PluginsService`). A contributed pane the
+  ## layout holds whose extension is not loaded gets no view, and the shell
+  ## says so in its slot.
+  model.focusedContributed = rt.contributedFocus()
+  if rt.plugins.isNil:
+    return
+  if not rt.plugins.panes.isNil and not rt.plugins.paneView.isNil:
+    var loaded: seq[string] = @[]
+    for p in rt.plugins.panes(): loaded.add p.id
+    var ids = allContributedPanes(model.layout)
+    if rt.layoutBindingEnabled():
+      # A docked extension pane is drawn too when it is shown open or
+      # revealed, so every pane the arrangement knows gets its view.
+      for id in allContributedPanes(rt.app.layoutBinding.layout):
+        if id notin ids: ids.add id
+    for id in ids:
+      if id in loaded:
+        let v = rt.plugins.paneView(id)
+        model.contributedViews[id] = ContributedPaneView(
+          lines: v.lines, cursor: v.cursor, stale: v.stale)
+  if not rt.plugins.decorations.isNil and model.source.path.len > 0:
+    # §11.4.5: a source the user made writable and edited is reconciled
+    # against its edit timeline; one never edited is at `InitialVersion`.
+    let buf = rt.editorBuffer()
+    let marks =
+      if not buf.isNil and buf.path == model.source.path and
+         buf.doc.timeline.version != InitialVersion and
+         not rt.plugins.decorationsIn.isNil:
+        rt.plugins.decorationsIn(model.source.path, buf.doc.timeline)
+      else:
+        rt.plugins.decorations(model.source.path)
+    for d in marks:
+      model.sourceDecorations.add SourceDecorationMark(
+        line: d.line, glyph: d.glyph, text: d.text, plugin: d.plugin)
+  if not rt.plugins.markers.isNil and model.source.path.len > 0:
+    for d in rt.plugins.markers(model.source.path):
+      model.sourceMarkers.add SourceDecorationMark(
+        line: d.line, glyph: d.glyph, text: d.text, plugin: d.plugin)
+
 proc shellScreenOf*(rt: TuiRuntime): ShellScreen =
   ## The whole frame for this runtime, at its current size.
   ##
@@ -8217,23 +12320,40 @@ proc shellScreenOf*(rt: TuiRuntime): ShellScreen =
   rt.syncOutputViews()
   # PLAT-70 Part I: the table panes' views over this frame's fit.
   rt.syncTableViews()
+  # Extensibility-Model.md §6: a plugin's panes are placed when it first
+  # activates, before the frame is taken from the layout.
+  discard rt.syncContributedPanes()
   var model = rt.app.shellModel(rt.width, rt.height)
   model.status.mode = statusMode(rt.modal.mode)
   # PLAT-68: the indicator's text is the router's (a pending prefix, a
   # pushed mode, the modal mode under Vim / Kakoune, else the base).
   rt.syncOverlayLayers()
   model.status.label = rt.router.statusLabel(rt.scopePath, rt.navMode)
+  # Extensibility-Model.md §11.7.3: a plugin layer above the base names its
+  # plugin in the indicator (host modal layers rank above it and keep theirs).
+  if not rt.plugins.isNil and not rt.prompt.open and
+     not rt.app.omnibar.isOpen and not rt.app.content.open:
+    let layer = rt.plugins.layerLabel()
+    if layer.len > 0: model.status.label = layer
   # PLAT-68: the Debug-mode editor's document — painted as the Edit pane
   # once writable, and its selection over the recording's source while not;
   # PLAT-70: its horizontal view, the caret followed.
   rt.editorPaneModel(model, follow = true)
-  if rt.maximize.active:
-    # `z`. `motions.layoutFor` builds a one-pane `LayoutNode` of the SAME type
-    # the profiles build, so `projectLayout`'s totality checks apply to the
-    # maximized screen unchanged.
-    model.layout = rt.maximize.layoutFor(model.profile)
+  if rt.shownZoom.active or rt.hostingPane:
+    # `layout.zoom`: the zoomed pane's region of the SAME tree, so
+    # `projectLayout`'s totality checks apply to the zoomed screen unchanged.
+    model.layout = rt.zoomedTreeOf(model.layout)
+    model.docked = rt.zoomedDocked(model.docked)
+  # §11.7.3: the plugins' status items, beside the last note rather than
+  # under it: a note stays until the next one, so items shown only without
+  # one were gone after the first command of a session.
+  let pluginStatus = if rt.plugins.isNil: "" else: rt.plugins.statusText()
   if rt.app.notification.len > 0:
     model.status.notification = rt.app.notification
+    if pluginStatus.len > 0:
+      model.status.notification.add "  " & pluginStatus
+  elif not rt.plugins.isNil:
+    model.status.notification = pluginStatus
   # Test-Results-Pane.md §9.6: the hovered control's title, over the
   # notification while the pointer is on the control (the notification is
   # kept, and is what the line says again when it leaves).
@@ -8243,11 +12363,26 @@ proc shellScreenOf*(rt: TuiRuntime): ShellScreen =
   let (hasFocus, focused) = rt.focus.focusedPane()
   model.hasFocus = hasFocus
   model.focused = focused
+  # The plugin panes and decorations (Extensibility-Model.md §6, §11.4.4).
+  rt.contributedPaneModel(model)
+  if not rt.app.source.isEmpty:
+    # A decoration on the CURRENT line says what it says on the status line
+    # too, where a reader of the code can see it whatever the pane's width.
+    for d in model.sourceDecorations & model.sourceMarkers:
+      if d.line == rt.app.source.executionLine and d.text.len > 0:
+        let note = d.plugin & ": " & d.text
+        model.status.notification =
+          if model.status.notification.len > 0:
+            model.status.notification & "  " & note
+          else: note
+        break
   model.scrollbars = rt.scrollbarFrame()
   model.glyphs = glyphProfileOf(rt.caps)
   model.ambiguous = ambiguousPolicyOf(rt.caps)
   model.topBar.glyphs = model.glyphs
+  model.topBar.mode = rt.caps.mode
   result = shellScreen(model, rt.width, rt.height)
+  rt.topRows = result.topBarLayout.barRow
   rt.noteBarsPainted(result.bars)
   if rt.terminalInfo.open and result.styledRows.len == rt.height:
     # PLAT-71: `:terminal-info` over the body, top bar and status kept.
@@ -8278,9 +12413,8 @@ proc paneBodyRows*(rt: TuiRuntime; pane: PaneKind): int =
   if rt.hostedRows.len > 0:
     return rt.hostedRows.getOrDefault(pane)
   let model = rt.app.shellModel(rt.width, rt.height)
-  let layout = if rt.maximize.active: rt.maximize.layoutFor(model.profile)
-               else: model.layout
-  let body = bodyArea(rt.width, rt.height)
+  let layout = rt.zoomedTreeOf(model.layout)
+  let body = bodyArea(rt.width, rt.height, rt.topRows)
   let projection = projectLayout(layout, body)
   for region in projection.regions:
     if region.pane == pane:
@@ -8296,9 +12430,8 @@ proc paneBodyCols*(rt: TuiRuntime; pane: PaneKind): int =
   if rt.hostedRows.len > 0:
     return rt.hostedCols.getOrDefault(pane)
   let model = rt.app.shellModel(rt.width, rt.height)
-  let layout = if rt.maximize.active: rt.maximize.layoutFor(model.profile)
-               else: model.layout
-  let body = bodyArea(rt.width, rt.height)
+  let layout = rt.zoomedTreeOf(model.layout)
+  let body = bodyArea(rt.width, rt.height, rt.topRows)
   let projection = projectLayout(layout, body)
   for region in projection.regions:
     if region.pane == pane:
@@ -8333,9 +12466,8 @@ proc sourcePaneRows*(rt: TuiRuntime): int =
   if rt.hostedRows.len > 0:
     return rt.hostedRows.getOrDefault(paneEditor)
   let model = rt.app.shellModel(rt.width, rt.height)
-  let layout = if rt.maximize.active: rt.maximize.layoutFor(model.profile)
-               else: model.layout
-  let projection = projectLayout(layout, bodyArea(rt.width, rt.height))
+  let layout = rt.zoomedTreeOf(model.layout)
+  let projection = projectLayout(layout, bodyArea(rt.width, rt.height, rt.topRows))
   # PLAT-70: the horizontal bar takes the pane's last row while the
   # document is wider than the pane (Horizontal-Overflow.md §4.7) — a window
   # one row taller would put the execution line under it.
@@ -8416,7 +12548,12 @@ const
     ("variables.load-more", "Load more members"),
     ("history.seek-to-tick", "Go to this moment"),
     ("file-tree.open", "Open this file"),
-    ("file-tree.toggle-folder", "Expand or collapse this folder")]
+    ("file-tree.toggle-folder", "Expand or collapse this folder"),
+    ("tests.run-suite", "Run the project's tests"),
+    ("tests.refresh-test", "Record this test again"),
+    ("tests.open-test", "Open this test's recording"),
+    ("low-level.go-to-source-line", "Go to this instruction's source line"),
+    ("low-level.toggle-sync", "Turn source syncing on or off")]
     ## The operations a hosted pane's rows offer: what a click on the same
     ## cells of the terminal's pane does (`routeMouseReport`,
     ## `routePaneClick`), named so an editor can bind them.
@@ -8434,10 +12571,11 @@ proc hostedPaneRows*(rt: TuiRuntime; pane: PaneKind;
   ## and the status row.
   if width <= 0 or height <= 0:
     return @[]
-  let savedMaximize = rt.maximize
+  let savedZoom = rt.zoom
   let savedWidth = rt.width
   let savedHeight = rt.height
-  rt.maximize = MaximizeState(active: true, pane: pane)
+  rt.zoom = LayoutZoom(mode: zmRegion, pane: toPaneId(pane))
+  rt.hostingPane = true
   rt.width = width
   rt.height = height + ChromeRows + 1
   try:
@@ -8445,7 +12583,8 @@ proc hostedPaneRows*(rt: TuiRuntime; pane: PaneKind;
     for r in HeaderRows + 1 .. HeaderRows + height:
       result.add (if r < screen.styledRows.len: screen.styledRows[r] else: @[])
   finally:
-    rt.maximize = savedMaximize
+    rt.zoom = savedZoom
+    rt.hostingPane = false
     rt.width = savedWidth
     rt.height = savedHeight
 
@@ -8474,10 +12613,21 @@ proc hostedHotspots*(rt: TuiRuntime; pane: PaneKind;
     # K17 / K18: a row opens its file or opens or closes its folder, as a
     # press on the terminal's row does (`routePaneClick`).
     let tree = rt.app.fileTree
-    if tree.entries.len == 0:
+    if tree.isEmpty:
       return
     var g = newStyledGrid(area.col + area.width, area.row + area.height)
     let screen = paintFileTree(g, area, tree)
+    if tree.entries.len == 0:
+      # Edit mode's project listing (`installProjectListing`): a row is a
+      # project file, which a press opens (`filesRowPath`, the path the
+      # terminal's Files menu acts on). Until 2026-11-12 these rows offered
+      # nothing, so an editor's click on Edit mode's Files pane did nothing.
+      for r in 0 ..< height:
+        let i = screen.entryIndexAt(r + 1)
+        if i >= 0 and i < tree.files.len:
+          result[r].add PaneHotspot(startCol: 0, endCol: width,
+            operation: "file-tree.open", args: PaneOpArgs(path: rt.filesRowPath(i)))
+      return
     for r in 0 ..< height:
       let i = screen.entryIndexAt(r + 1)
       if i < 0 or i >= tree.entries.len:
@@ -8489,9 +12639,16 @@ proc hostedHotspots*(rt: TuiRuntime; pane: PaneKind;
   of paneCalltrace:
     if rt.app.callTrace.isEmpty:
       return
+    # Every cell is hit-tested against ONE measurement of the pane: measuring
+    # it again per cell (width × height times) was half a second of every
+    # publish — every resize, step and scroll the editor sent.
+    let trace = rt.app.callTrace
+    let geo = trace.callTraceGeometry(area)
+    let lines = trace.bodyLines(area)
     for r in 0 ..< height:
       for c in 0 ..< width:
-        let hit = rt.app.callTrace.callTraceHitAt(area, r + 1, c)
+        let hit = trace.callTraceHitAt(area, geo, lines, r + 1, c,
+                                       wantArg = false)
         case hit.kind
         of cthRow:
           result[r].addRun(c, "calltrace.go-to-call", PaneOpArgs(index: hit.index))
@@ -8501,14 +12658,80 @@ proc hostedHotspots*(rt: TuiRuntime; pane: PaneKind;
   of paneEventLog:
     if not rt.app.eventLog.hasContent:
       return
+    # One paint for every row: painting the log again per row (`height`
+    # times) was a third of every publish.
+    let screen = eventLogScreenIn(rt.app.eventLog, area)
     for r in 0 ..< height:
-      let (ok, row, _) = eventRowAt(rt.app.eventLog, area, r + 1)
+      let (ok, row) = screen.eventRowAtScreen(r + 1)
       if ok:
         let ev = row.event
         result[r].add PaneHotspot(startCol: 0, endCol: width,
           operation: "event-log.jump",
           args: PaneOpArgs(index: int64(ev.index), tick: ev.tick,
                            path: ev.file, line: ev.line, text: ev.content))
+  of paneTestResults:
+    # PLAT-53's controls — the ▶, each row's `⟳` and `⏵` — where its painter
+    # drew them. The pane paints its rows from its area's first row (the
+    # terminal hands it the rows under its strip, `testsPaneScreen`), so the
+    # hosted rows are that area's from row 0.
+    if not rt.app.tests.loaded:
+      return
+    let rows = CellArea(col: 0, row: 0, width: width, height: height)
+    var g = newStyledGrid(width, height)
+    let screen = paintTestResults(g, rows, rt.app.tests)
+    for r in 0 ..< height:
+      for c in 0 ..< width:
+        let t = rt.app.tests.testsTargetAt(screen, rows, r, c)
+        case t.kind
+        of tpRun:
+          result[r].addRun(c, "tests.run-suite", PaneOpArgs())
+        of tpOpen:
+          result[r].addRun(c, "tests.open-test",
+                           PaneOpArgs(path: rt.app.tests.rows[t.row].testId))
+        else: discard
+  of paneLowLevelCode:
+    # PLAT-60 / §E13: an instruction goes to the source line it came from,
+    # as a press on the terminal's row does (`routePaneClick`) — the
+    # debugger's move in Debug mode, the edited file's caret in Edit mode's
+    # compiled C, which the editor is told with its position
+    # (`source/show`); the header's `sync on` toggles syncing. Like Test
+    # Results, the pane paints from its area's first row
+    # (`lowLevelPaneScreen` hands it the rows under its strip). Until
+    # 2026-11-13 these rows offered nothing, so a press in an editor's Low
+    # Level Code pane did nothing.
+    if not rt.app.lowLevel.loaded:
+      return
+    let rows = CellArea(col: 0, row: 0, width: width, height: height)
+    var g = newStyledGrid(width, height)
+    let screen = paintLowLevelCode(g, rows, rt.app.lowLevel)
+    for r in 0 ..< height:
+      for c in 0 ..< width:
+        let t = rt.app.lowLevel.lowLevelTargetAt(screen, rows, r, c)
+        case t.kind
+        of ltInstruction:
+          result[r].addRun(c, "low-level.go-to-source-line",
+                           PaneOpArgs(index: int64(t.index)))
+        of ltSync:
+          result[r].addRun(c, "low-level.toggle-sync", PaneOpArgs())
+        else: discard
+  of paneMacroExpansion:
+    # §E15: an expansion's heading closes it, as a press on the terminal's
+    # heading does (`routePaneClick`): Toggle Macro Expansion on its call,
+    # whose `{path, line}` the hotspot carries.
+    if not rt.app.macroExpansion.loaded:
+      return
+    let rows = CellArea(col: 0, row: 0, width: width, height: height)
+    var g = newStyledGrid(width, height)
+    let screen = paintMacroExpansion(g, rows, rt.app.macroExpansion)
+    for r in 0 ..< height:
+      let i = rt.app.macroExpansion.macroExpansionRowAt(screen, rows, r, 0)
+      if i < 0 or rt.app.macroExpansion.rows[i].kind != mpHeading:
+        continue
+      let heading = rt.app.macroExpansion.rows[i]
+      for c in 0 ..< width:
+        result[r].addRun(c, "editor.toggle-macro-expansion",
+                         PaneOpArgs(path: heading.callPath,
+                                    line: heading.callLine))
   of paneState:
     if rt.app.variables.isEmpty:
       return
@@ -8543,38 +12766,82 @@ proc hostedHotspots*(rt: TuiRuntime; pane: PaneKind;
   else:
     discard
 
+type
+  HostedControl* = object
+    ## One debugger control as an editor draws it (Editor-Hosted-Front-Ends
+    ## §E11, `controls/state`): the terminal's top-bar control, its
+    ## enablement and its tooltip, and the operation a press runs.
+    id*, label*, tooltip*, operation*: string
+    enabled*: bool
+    nerd*, unicode*, text*: string
+      ## Its three glyph renderings (`transport_icons`): the editor picks.
+
+proc hostedControls*(rt: TuiRuntime): seq[HostedControl] =
+  ## The debugger controls in the desktop toolbar's order, then Stop — what
+  ## the terminal's top bar draws (`top_bar`), with the enablement it greys
+  ## them by (`controlsEnabledOf`) and the tooltip it says on hover. A press
+  ## is the operation the top bar's press runs (`operationOfClientAction`),
+  ## so an editor's strip and the terminal's cannot differ.
+  let enabled = rt.app.controlsEnabledOf()
+  for i, c in TransportControls:
+    result.add HostedControl(id: c.id, label: c.label,
+      tooltip: transportTooltip(c.id, rt.chordOf(transportKeyAction(c.id))),
+      operation: operationOfClientAction(c.clientAction),
+      enabled: i < enabled.len and enabled[i],
+      nerd: c.nerd, unicode: c.unicode, text: c.text)
+  result.add HostedControl(id: StopControl.id, label: StopControl.label,
+    tooltip: tooltipText(StopControl.label, rt.chordOfOperation("debugger.stop")),
+    operation: "debugger.stop", enabled: rt.hasDebugSession,
+    nerd: StopControl.nerd, unicode: StopControl.unicode, text: StopControl.text)
+
+proc runTestsPaneOperation(rt: TuiRuntime; operation: string;
+                           args: PaneOpArgs; outcome: var RuntimeOutcome) =
+  ## PLAT-53's three controls pressed from an editor's hotspot: what a press
+  ## on the terminal's ▶, a row's `⟳` or its `⏵` does (`routePaneClick`) —
+  ## the control's own enablement and title included. The row is named by its
+  ## test, since the editor's rows may be stale by the time it is pressed.
+  outcome.repaint = true
+  if not rt.app.tests.loaded:
+    outcome.refused = "the Test Results pane has not read the project's tests"
+    return
+  if operation == "tests.run-suite":
+    rt.pressTestsControl(rt.app.tests.run, PaneClickRequest(kind: pcTestsRun),
+                         outcome)
+    return
+  for i, r in rt.app.tests.rows:
+    if r.testId == args.path:
+      rt.app.tests.selected = i
+      if operation == "tests.refresh-test":
+        rt.pressTestsControl(r.refresh, PaneClickRequest(kind: pcTestsRefresh,
+                             text: r.testId), outcome)
+      else:
+        # §9.3: `args.text == "redirect"` is the terminal's Ctrl on the press
+        # — the destination inverted for this press (the editor's
+        # Ctrl+click on a test's sign).
+        rt.pressTestsControl(r.open, PaneClickRequest(kind: pcTestsOpen,
+                             text: r.testId,
+                             behaviour: (if args.text == "redirect":
+                                           TestsRedirectBehaviour
+                                         else: "")), outcome)
+      return
+  outcome.refused = "that test is no longer listed"
+
 proc runPaneOperation*(rt: TuiRuntime; operation: string; args: PaneOpArgs;
                        outcome: var RuntimeOutcome): bool =
   ## A hosted pane's operation (`PaneOperations`), as the outcome the same
   ## click on the terminal's pane produces; the host applies it as it applies
   ## a click's (`tui_session.applyOutcome`). False for an unknown operation.
+  if rt.operations.isNil:
+    rt.buildOperationTables()
   outcome.repaint = true
-  case operation
-  of "calltrace.go-to-call":
-    outcome.jumpsToCall = true
-    outcome.callIndex = args.index
-  of "calltrace.toggle-call":
-    outcome.togglesCall = true
-    outcome.callIndex = args.index
-  of "event-log.jump":
-    outcome.requestClick(PaneClickRequest(kind: pcEventJump, index: args.index,
-                                          tick: args.tick, path: args.path,
-                                          line: args.line, text: args.text))
-  of "variables.toggle-expand":
-    discard rt.app.variables.toggleNode(args.path)
-  of "variables.value-history":
-    outcome.requestClick(PaneClickRequest(kind: pcValueHistory, path: args.path))
-  of "variables.value-origin":
-    outcome.requestClick(PaneClickRequest(kind: pcValueOrigin, path: args.path))
-  of "variables.load-more":
-    discard rt.app.variables.expandMore(args.path)
-  of "history.seek-to-tick":
-    outcome.requestClick(PaneClickRequest(kind: pcSeek, tick: args.tick))
-  of "file-tree.open":
-    outcome.requestClick(PaneClickRequest(kind: pcOpenFile, path: args.path))
-  of "file-tree.toggle-folder":
-    outcome.requestClick(PaneClickRequest(kind: pcToggleFolder, path: args.path))
-  else:
+  if operation in ["tests.run-suite", "tests.refresh-test", "tests.open-test"]:
+    rt.runTestsPaneOperation(operation, args, outcome)
+    return true
+  let call = TerminalCall(name: operation, pointer: true, target: ContextTarget(
+    index: args.index, tick: args.tick, path: args.path, line: args.line,
+    text: args.text))
+  if not isCatalogued(operation) or
+     rt.operations.invoke(call, outcome).kind != oiRan:
     outcome.repaint = false
     return false
   true
@@ -8601,3 +12868,322 @@ proc paneShortcutReference*(rt: TuiRuntime; pane: PaneKind): seq[ReferenceEntry]
   discard rt.focusHostedPane(pane)
   result = rt.router.shortcutReference(rt.sessionFacts, rt.scopePath, rt.navMode)
   rt.focus = saved
+
+# ---------------------------------------------------------------------------
+# The pointer's shape (Pointer-Affordances.md §3, §5)
+# ---------------------------------------------------------------------------
+#
+# The terminal's half of the hit-test (cells), in the order the mouse routes
+# above take a report, each answering a `HitTarget` through the same *TargetAt
+# functions a press goes through. Every shape comes from `pointerShapeOf`.
+
+proc pointerGesture(rt: TuiRuntime): PointerGesture =
+  ## §3.3: the gesture in flight, read from the machines that hold it.
+  let b = rt.app.layoutBinding
+  if rt.scrollbars.grab.active or rt.scrollbars.paging.hold.active or
+     rt.app.terminalDrag != tdNone:
+    return PointerGesture(kind: pgScrubberDrag)
+  if rt.app.variablesResize.active or rt.app.eventLogResize.active:
+    return PointerGesture(kind: pgColumnDrag)
+  if not b.isNil:
+    case b.interaction.kind
+    of ikDraggingTab:
+      return PointerGesture(kind: pgTabDrag,
+                          legalDrop: b.interaction.hover.isSome)
+    of ikResizingSplit:
+      return PointerGesture(kind: (if b.resizingAcrossRows: pgRowDrag
+                                 else: pgColumnDrag))
+    else: discard
+  if rt.app.textDrag:
+    return PointerGesture(kind: pgTextSelection)
+  PointerGesture()
+
+func paneTarget(kind: HitKind; id = ""): HitTarget =
+  HitTarget(kind: kind, id: id)
+
+proc variablesTargetAt(rt: TuiRuntime; under: CellArea;
+                       event: MouseEvent): HitTarget =
+  if rt.app.variables.isEmpty:
+    return
+  var g = newStyledGrid(under.col + under.width, under.row + under.height)
+  let screen = paintVariables(g, under, rt.app.variables)
+  let (anyRow, row) = screen.rowAtScreenRow(event.row)
+  if not anyRow:
+    return
+  case row.kind
+  of vrkHistory, vrkOrigin: paneTarget(hkRow, row.node.path)
+  of vrkAddWatch: paneTarget(hkControl, "add-watch")
+  of vrkMore: paneTarget(hkLoadMore, row.node.path)
+  of vrkVariable:
+    case screen.controlAt(rt.app.variables, event.row, event.col)
+    of vcHistory, vcOrigin, vcRemoveWatch: paneTarget(hkControl, row.node.path)
+    of vcNameSeparator: paneTarget(hkColumnSeparator, "variables")
+    of vcNone: paneTarget(hkRow, row.node.path)
+  else: HitTarget()
+
+proc paneBodyTargetAt(rt: TuiRuntime; pane: PaneKind; under: CellArea;
+                      event: MouseEvent): HitTarget =
+  ## A pane's body: what a press there would be on (`routePaneClick`).
+  let (r, c) = (event.row, event.col)
+  case pane
+  of paneFileTree:
+    var g = newStyledGrid(under.col + under.width, under.row + under.height)
+    let i = paintFileTree(g, under, rt.app.fileTree).entryIndexAt(r)
+    if i >= 0 and i < rt.app.fileTree.rowCount: paneTarget(hkRow) else: HitTarget()
+  of paneEditor:
+    let src = rt.sourceWithView()
+    if rt.app.modes.product == pmEdit or rt.app.source.isEmpty:
+      return paneTarget(hkEditorText)
+    let target = src.sourceClickTargetAt(under, r, c)
+    if target.onGutter: paneTarget(hkGutterGlyph)
+    elif target.line > 0: paneTarget(hkEditorText)
+    else: HitTarget()
+  of paneCalltrace:
+    if rt.app.callTrace.isEmpty: return
+    case rt.app.callTrace.callTraceHitAt(under, r, c).kind
+    of cthRow: paneTarget(hkRow)
+    of cthToggle: paneTarget(hkExpander)
+    of cthTrack, cthThumb: paneTarget(hkScrubber)
+    of cthNone: HitTarget()
+  of paneEventLog:
+    let (ok, _, screen) = eventRowAt(rt.app.eventLog, under, r)
+    if ok: return paneTarget(hkRow)
+    if screen.separatorAt(r, c)[0]: return paneTarget(hkColumnSeparator)
+    if screen.headerColumnAt(r, c)[0]: paneTarget(hkControl) else: HitTarget()
+  of paneState:
+    rt.variablesTargetAt(under, event)
+  of panePointList:
+    let i = r - under.row - 1
+    if rt.app.points.loaded and i >= 0 and i < rt.app.points.rows.len:
+      paneTarget(hkRow)
+    else: HitTarget()
+  of paneScratchpad:
+    if rt.app.scratchpad.loaded and
+       rt.app.scratchpad.scratchpadHitAt(under, r, c).close:
+      paneTarget(hkControl)
+    else: HitTarget()
+  of paneAgentActivity:
+    if not rt.app.agent.loaded: return
+    let (area, screen) = rt.agentPaneScreen()
+    case rt.app.agent.agentTargetAt(screen, area, r, c).kind
+    of atRow: paneTarget(hkRow)
+    of atButton, atSend, atAddContext, atStop: paneTarget(hkControl)
+    of atPrompt: paneTarget(hkTextInput)
+    of atTrack: paneTarget(hkScrubber)
+    of atNone: HitTarget()
+  of paneSearch:
+    if not rt.app.search.loaded: return
+    let (area, screen) = rt.searchPaneScreen()
+    case rt.app.search.searchTargetAt(screen, area, r, c).kind
+    of stMatch: paneTarget(hkRow)
+    of stOption: paneTarget(hkControl)
+    of stQuery: paneTarget(hkTextInput)
+    of stTrack: paneTarget(hkScrubber)
+    of stFile, stNone: HitTarget()
+  of paneBuildOutput:
+    if not rt.app.buildPane.loaded: return
+    let (area, model, screen) = rt.buildPaneScreen()
+    case model.buildTargetAt(screen, area, r, c).kind
+    of btControl: paneTarget(hkControl)
+    of btHistoryItem, btLine: paneTarget(hkRow)
+    of btTrack: paneTarget(hkScrubber)
+    of btText, btNone: HitTarget()
+  of paneProblems:
+    if not rt.app.problems.loaded: return
+    let (area, screen) = rt.problemsPaneScreen()
+    case rt.app.problems.problemsTargetAt(screen, area, r, c).kind
+    of pbRow: paneTarget(hkRow)
+    of pbFilter, pbGroup: paneTarget(hkControl)
+    of pbTrack: paneTarget(hkScrubber)
+    of pbHeader, pbText, pbNone: HitTarget()
+  of paneMacroExpansion:
+    if not rt.app.macroExpansion.loaded: return
+    let (area, screen) = rt.macroExpansionPaneScreen()
+    let i = rt.app.macroExpansion.macroExpansionRowAt(screen, area, r, c)
+    if i >= 0 and rt.app.macroExpansion.rows[i].kind == mpHeading:
+      paneTarget(hkControl)
+    else: HitTarget()
+  of paneLowLevelCode:
+    if not rt.app.lowLevel.loaded: return
+    let (area, screen) = rt.lowLevelPaneScreen()
+    case rt.app.lowLevel.lowLevelTargetAt(screen, area, r, c).kind
+    of ltInstruction: paneTarget(hkRow)
+    of ltSync: paneTarget(hkControl)
+    of ltTrack: paneTarget(hkScrubber)
+    of ltSource, ltHeader, ltNone: HitTarget()
+  of paneVerification:
+    if not rt.app.verification.loaded: return
+    let (area, screen) = rt.verificationPaneScreen()
+    case rt.app.verification.verificationTargetAt(screen, area, r, c).kind
+    of vtLine: paneTarget(hkRow)
+    of vtRun, vtStop: paneTarget(hkControl)
+    of vtTrack: paneTarget(hkScrubber)
+    of vtHeader, vtNone: HitTarget()
+  of paneTestResults:
+    let (area, screen) = rt.testsPaneScreen()
+    case rt.app.tests.testsTargetAt(screen, area, r, c).kind
+    of tpRow, tpOpen: paneTarget(hkRow)
+    of tpRun: paneTarget(hkControl)
+    of tpTrack: paneTarget(hkScrubber)
+    of tpText, tpNone: HitTarget()
+  of paneCi:
+    if rt.app.ci.loaded: paneTarget(hkRow) else: HitTarget()
+  of paneRequests:
+    let (area, screen) = rt.requestsPaneScreen()
+    case rt.app.requests.requestsTargetAt(screen, area, r, c).kind
+    of rqRow, rqHandler: paneTarget(hkRow)
+    of rqMethod, rqStatus: paneTarget(hkControl)
+    of rqField: paneTarget(hkTextInput)
+    of rqTrack: paneTarget(hkScrubber)
+    of rqNone, rqHeader, rqDetail, rqMessage: HitTarget()
+  of paneConstraints:
+    if not rt.app.constraints.loaded: return
+    let (area, screen) = rt.constraintsPaneScreen()
+    case rt.app.constraints.constraintsTargetAt(screen, area, r, c).kind
+    of cgRow: paneTarget(hkRow)
+    of cgTrack: paneTarget(hkScrubber)
+    of cgText, cgNone: HitTarget()
+  of paneShell:
+    # A shell's scrollback and prompt: text, as the terminal it is drawn in.
+    paneTarget(hkTextInput)
+  of paneTerminalOutput:
+    case rt.app.terminalOutput.terminalOutputHitAt(under, r, c).kind
+    of thViewLines, thViewScreen, thFragment: paneTarget(hkControl)
+    of thLineTrack, thLineThumb, thScreenTrack, thScreen: paneTarget(hkScrubber)
+    else: HitTarget()
+  else:
+    HitTarget()
+
+proc pointerTargetAt(rt: TuiRuntime; event: MouseEvent): HitTarget =
+  ## What the element under the pointer is, in the order the routes take a
+  ## press (`handleToken`): what is drawn on top first.
+  let (r, c) = (event.row, event.col)
+  if rt.app.contextMenu.open:
+    let screen = shellScreenOf(rt)
+    let (inside, index) = rt.app.contextMenu.contextMenuHitAt(
+      screen.contextMenuArea, r, c)
+    if inside and index >= 0:
+      return HitTarget(kind: hkControl,
+                       disabled: not rt.app.contextMenu.menu.entries[index].enabled)
+    return
+  if rt.app.menu.isOpen:
+    let screen = shellScreenOf(rt)
+    let (inside, path) = menuHitAt(screen.menuDropdowns, r, c)
+    if inside and path.len > 0:
+      return HitTarget(kind: hkControl,
+                       disabled: not rt.app.menu.itemAt(path).enabled)
+  if rt.app.omnibar.isOpen:
+    let screen = shellScreenOf(rt)
+    if rt.omnibarHit(screen, event)[0]:
+      return paneTarget(hkRow)
+    if r == 0:
+      return paneTarget(hkTextInput)
+    return
+  if rt.prompt.open and r >= rt.height - 1:
+    return paneTarget(hkTextInput)
+  if r == 0:
+    let model = rt.app.shellModel(rt.width, rt.height).topBar
+    let hit = shellScreenOf(rt).topBarLayout.topBarHitAt(c, model.tabs)
+    return case hit.kind
+           of thMenuButton, thTabClose, thTabAdd, thTabMore, thAgentHarbor,
+              thInboxBell, thInboxPrev, thInboxNext:
+             paneTarget(hkControl)
+           of thControl:
+             HitTarget(kind: hkControl,
+                       disabled: not (hit.index < model.controlsEnabled.len and
+                                      model.controlsEnabled[hit.index]))
+           of thHistoryBack:
+             HitTarget(kind: hkControl, disabled: not model.historyBackEnabled)
+           of thHistoryForward:
+             HitTarget(kind: hkControl, disabled: not model.historyForwardEnabled)
+           of thResetOperation:
+             HitTarget(kind: hkControl, disabled: not model.resetOperationEnabled)
+           of thRunTests:
+             HitTarget(kind: hkControl, disabled: not model.runTestsEnabled)
+           of thStop: HitTarget(kind: hkControl, disabled: not model.stopEnabled)
+           of thEditCommand:
+             HitTarget(kind: hkControl,
+                       disabled: not (hit.index < model.editCommands.len and
+                                      model.editCommands[hit.index].enabled))
+           of thOmnibar: paneTarget(hkTextInput)
+           of thTab: paneTarget(hkTab)
+           of thNone: HitTarget()
+  if rt.scrollbars.paintedValid:
+    for bar in rt.scrollbars.painted:
+      if bar.contains(r, c):
+        return paneTarget(hkScrubber)
+  let shownWelcome = rt.app.shownWelcome()
+  if not shownWelcome.isNil:
+    if r >= rt.height - 1 or
+       rt.shellScreenOf().welcomeLayout.welcomeRowAt(r, c) < 0:
+      return
+    return paneTarget(hkRow)
+  if not rt.layoutBindingEnabled():
+    return
+  let geometry = rt.paintedGeometry()
+  let binding = rt.app.layoutBinding
+  if not rt.shownZoom.active:
+    case binding.dividerAxisAt(geometry, r, c)
+    of daNone: discard
+    of daAcrossColumns: return paneTarget(hkDividerVertical)
+    of daAcrossRows: return paneTarget(hkDividerHorizontal)
+  if binding.tabUnder(geometry, r, c):
+    return paneTarget(hkTab)
+  if geometry.stripIndexAt(r, c) >= 0:
+    return
+  let (onPane, region, under) = geometry.paneAt(r, c)
+  if not onPane or not under.contains(r, c):
+    return
+  let cell = rt.tableCellAt(r, c)
+  if cell.found and [cell.cut].ellipsisAt(r, c) >= 0:
+    return HitTarget(kind: hkCell, truncated: true)
+  rt.paneBodyTargetAt(region.pane, under, event)
+
+proc pointerShapeAt*(rt: TuiRuntime; event: MouseEvent): PointerShape =
+  ## Pointer-Affordances §5.3: the shape the terminal should show after this
+  ## report. A gesture's shape needs no hit-test, which keeps a live drag's
+  ## reports as cheap as they were.
+  let gesture = rt.pointerGesture()
+  if gesture.kind != pgNone:
+    return pointerShapeOf(HitTarget(), gesture)
+  pointerShapeOf(rt.pointerTargetAt(event))
+
+# ---------------------------------------------------------------------------
+# The screen-reader mode: the cursor follows focus, focus changes are said
+# (CodeTracer-TUI-Terminal-Adaptation.md §9.4, SR-D5 and SR-D7)
+# ---------------------------------------------------------------------------
+
+proc followFocus*(rt: TuiRuntime; screen: ShellScreen): bool =
+  ## Find the focused element on `screen` (`focus_locator`), remember it in
+  ## `focusSpot` for the cursor, and — when focus has moved since the last
+  ## frame — write the announcement on the status line. True when it wrote
+  ## one, so the caller paints the frame again with it. Nothing outside the
+  ## screen-reader mode.
+  if not rt.caps.screenReader:
+    rt.focusSpot = FocusSpot()
+    return false
+  let (had, pane) = rt.focus.focusedPane()
+  let wrote = rt.eventWroteNote
+  rt.eventWroteNote = false
+  if not had:
+    rt.focusSpot = FocusSpot()
+    return false
+  var spot = focusSpotIn(screen.styledRows, rt.paintedAreaOf(pane),
+                         ambiguousPolicyOf(rt.caps))
+  spot.pane = pane
+  let last = rt.focusSpot
+  rt.focusSpot = spot
+  if not spot.found:
+    return false
+  if not last.found or last.pane != pane:
+    rt.paneNamed = false
+  let entered = not rt.paneNamed
+  if last.found and last.pane == pane and last.row == spot.row and
+     last.text == spot.text:
+    return false
+  if wrote:
+    return false
+  rt.note(announcementOf(spot, entered, paneTitle(pane, "")))
+  if entered and spot.text.len > 0:
+    rt.paneNamed = true
+  true

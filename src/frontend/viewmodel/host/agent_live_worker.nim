@@ -66,7 +66,11 @@ proc workerMain(slot: int) {.thread.} =
           var args: seq[string] = @[]
           for a in cmd{"args"}.getElems(@[]):
             args.add a.getStr("")
-          client = fromStdioAcpAgent(cmd{"command"}.getStr(""), args)
+          # An absolute path, or "" when the host found no such program.
+          let agent = cmd{"command"}.getStr("")
+          if agent.len == 0:
+            raise newException(OSError, "the agent program was not found")
+          client = fromStdioAcpAgent(agent, args)
           discard client.acp.initialize(InitializeRequest(
             protocolVersion: 1,
             clientInfo: ClientInfo(name: "codetracer", version: "native"),

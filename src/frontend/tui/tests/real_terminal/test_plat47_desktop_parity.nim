@@ -43,6 +43,7 @@
 
 import std/[algorithm, json, math, monotimes, os, sets, strutils, tables,
             times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import nim_libvterm
 import term_assert
@@ -297,7 +298,7 @@ suite "PLAT-47: the terminal shows what the desktop shows":
         let g = glyph(sess, r, c)
         if g in DividerGlyphs: break
         text.add(if g.len == 0 or g == "\0": " " else: g)
-      # PLAT-49 part B: a row is "<toggle> callee #index(args) => return";
+      # PLAT-49 part B: a row is "<toggle> callee #index(args) → return";
       # the desktop's entry is its callee and index.
       var entry = text.strip(chars = {' ', '>'})
       for g in ["▾ ", "▸ ", "· "]:
@@ -565,6 +566,6 @@ suite "PLAT-47: --goto centres the stop, and auto-detection keeps Dark":
        DesignTokenHex[dtEditorThemeGround][dmLight]
     quit(light)
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     check countedAssertions == ExpectedAssertions

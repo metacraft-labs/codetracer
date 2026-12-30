@@ -24,6 +24,8 @@
 ## | `CODETRACER::test-suite-settled`    | `settleSuite` → `settleDesktopSuiteRun` |
 ## | `CODETRACER::test-run-settled`      | `settleRecord` → `settleDesktopTestRun` |
 ## | `openRecording` (where §9 places it) | `openRecording` → the front-end's `openFolder`, by the same placement (§9.5) |
+## | `onRunProgram`: `ct record <root>`  | `dispatchProgram` (the project's Run, Edit-Mode-Toolbar.md §9.4) |
+## | `CODETRACER::program-run-settled`   | `settleProgram` → `settleDesktopProgramRun` |
 ##
 ## ## Polled, not awaited
 ##
@@ -42,7 +44,8 @@
 ## a spawn error) — refused, which the desktop host settles at once. There is
 ## no fourth.
 
-import std/[algorithm, monotimes, os, osproc, strutils, times]
+import ../../../common/command_start
+import std/[algorithm, monotimes, options, os, osproc, strutils, times]
 when defined(posix):
   import std/posix
 
@@ -52,9 +55,12 @@ import ../viewmodels/test_results_vm
 import ../viewmodels/desktop_test_host
 import ../viewmodels/test_catalog_answer
 import ../viewmodels/replay_open_setting
+import ../viewmodels/edit_mode_toolbar
+import ./test_staleness
+from ../platform/capabilities import desktopProfile
 import ./native_state
 from ../../../ct/trace/recorder_output import recordingIdFromOutput,
-  recordTestFailureSentence
+  recordTestFailureSentence, recordProgramFailureSentence
 import ../../../common/ct_home
 
 export desktop_test_host, test_results_vm, replay_open_setting
@@ -65,6 +71,8 @@ type
       ## `ct test run`.
     nrkRecord = "record"
       ## `ct record-test`.
+    nrkProgram = "program"
+      ## `ct record <project folder>`: the project's Run.
 
   NativeTestJob* = ref object
     ## One background run.
@@ -121,6 +129,8 @@ type
 const
   NoCtBinaryText* = "no ct found to run the tests with; set CT_BIN"
     ## A host with no `ct` (the desktop always has its own).
+  NoCtForProgramText* =
+    "no ct found to record the project's program with; set CT_BIN"
   SuiteRunsDirName* = "test-suite-runs"
     ## Under the CodeTracer tmp directory, as the desktop's.
 
@@ -224,10 +234,11 @@ proc startJob(h: NativeTestHost; kind: NativeRunKind; argv: seq[string];
       let script = "exec \"$0\" \"$@\" </dev/null >" & quoteShell(job.outPath) &
                    " 2>" & quoteShell(job.errPath)
       job.process = startProcess("/bin/sh", workingDir = workingDir,
-                                 args = @["-c", script] & argv,
+                                 args = @["-c", script, commandToStart(argv[0])] &
+                                        argv[1 .. ^1],
                                  options = {poDaemon})
     else:
-      job.process = startProcess(argv[0], workingDir = workingDir,
+      job.process = startProcess(commandToStart(argv[0]), workingDir = workingDir,
                                  args = argv[1 .. ^1],
                                  options = {poStdErrToStdOut, poDaemon})
     job.pid = job.process.processID
@@ -270,6 +281,23 @@ proc dispatchSuite(h: NativeTestHost; root: string): string =
   h.startJob(nrkSuite, @[ct, "test", "run", "--workspace", root,
                          "--events", events], root)
 
+proc dispatchSingleTest(h: NativeTestHost; root, relFile, selector: string): string =
+  ## `ct test run --workspace <root> [--file <file>] --events <file>`
+  ## (`TR-AREQ2`: Run Without Recording).
+  let ct = if h.ctBinary.isNil: "" else: h.ctBinary()
+  if ct.len == 0:
+    return NoCtBinaryText
+  let events = ctTmpDir() / SuiteRunsDirName /
+               ($getCurrentProcessId() & "-single-events-" & $(h.serial + 1) &
+                "-" & $int(epochTime() * 1000) & ".jsonl")
+  var argv = @[ct, "test", "run", "--workspace", root]
+  if relFile.len > 0:
+    argv.add "--file"
+    argv.add relFile
+  argv.add "--events"
+  argv.add events
+  h.startJob(nrkSuite, argv, root)
+
 proc dispatchRecord(h: NativeTestHost; selector, file: string;
                     line: int): string =
   ## `ct record-test <selector> <file> <line> 1 --with-diff=HEAD
@@ -283,6 +311,17 @@ proc dispatchRecord(h: NativeTestHost; selector, file: string;
                           "1", "--with-diff=HEAD",
                           "--store-trace-folder-for-pid=" &
                             $getCurrentProcessId()], cwd)
+
+proc dispatchProgram(h: NativeTestHost; root: string): string =
+  ## `ct record <root>` in `root` — `onRunProgram`'s command: the project's
+  ## program recorded into the trace store, which names it by the recording
+  ## id it prints (Edit-Mode-Toolbar.md §9.4, EMT-D33).
+  let ct = if h.ctBinary.isNil: "" else: h.ctBinary()
+  if ct.len == 0:
+    return NoCtForProgramText
+  if not dirExists(root):
+    return "no such project folder: " & root
+  h.startJob(nrkProgram, @[ct, "record", root], root)
 
 proc openRecordingFolder(h: NativeTestHost; testId, recordingId: string;
                          policy: TraceOpenPolicy): string =
@@ -319,9 +358,11 @@ proc setReplayOpen*(h: NativeTestHost; policy: TraceOpenPolicy): string =
 proc newNativeTestHost*(vm: TestResultsVM; projectRoot: NativeProjectRoot;
                         ctBinary: NativeCtBinary;
                         resolveFolder: NativeResolveFolder;
-                        openFolder: NativeOpenFolder): NativeTestHost =
-  ## The host, installed on `vm`: the header ▶ and the three row actions, as
-  ## `ui_js` installs the desktop's.
+                        openFolder: NativeOpenFolder;
+                        goToSource: TestGoToSourceProc = nil): NativeTestHost =
+  ## The host, installed on `vm`: the header ▶, the smart single-button row
+  ## actions, `codetracer test` incremental staleness checking (`TR-AREQ1`),
+  ## and the right-click context menu secondary actions (`TR-AREQ2`).
   let h = NativeTestHost(vm: vm, projectRoot: projectRoot, ctBinary: ctBinary,
                          resolveFolder: resolveFolder, openFolder: openFolder)
   h.host = newDesktopTestHost(vm,
@@ -333,12 +374,29 @@ proc newNativeTestHost*(vm: TestResultsVM; projectRoot: NativeProjectRoot;
       if h.projectRoot.isNil: "" else: h.projectRoot(),
     suiteDispatch = proc(workspaceRoot: string): string =
       h.dispatchSuite(workspaceRoot))
+  h.host.installDesktopProgramRun(
+    dispatch = proc(root: string): string = h.dispatchProgram(root),
+    note = proc(text: string) = h.note = text)
   h.host.installDesktopRowActions(
     keepWindowDispatch = proc(selector, file: string; line: int): string =
       h.dispatchRecord(selector, file, line),
     openRecording = proc(testId, recordingId: string;
                          policy: TraceOpenPolicy): string =
       h.openRecordingFolder(testId, recordingId, policy))
+  h.host.installDesktopSecondaryRowActions(
+    singleTestDispatch = proc(root, file, selector: string): string =
+      h.dispatchSingleTest(root, file, selector),
+    goToSource = goToSource,
+    deleteRecording = proc(testId, recordingId: string): string =
+      let root = if h.projectRoot.isNil: "" else: h.projectRoot()
+      if root.len > 0:
+        removeCtTestBaseline(root, testId)
+      h.note = "deleted cached recording for " & testId
+      "")
+  vm.setStalenessChecker(makeCtTestStalenessChecker(
+    workspaceRoot = proc(): string =
+      if h.projectRoot.isNil: "" else: h.projectRoot(),
+    resolveFolder = resolveFolder))
   h
 
 # ---------------------------------------------------------------------------
@@ -371,10 +429,34 @@ proc settleRecord(h: NativeTestHost; job: NativeTestJob; exitCode: int) =
   else:
     error = recordTestFailureSentence(exitCode,
       (if signal > 0: $signal else: ""), stdoutText, stderrText, "")
+  let pendingTestId =
+    if h.host.pending.isSome: h.host.pending.get.testId else: ""
+  if recordingId.len > 0 and pendingTestId.len > 0 and not h.resolveFolder.isNil:
+    let root = if h.projectRoot.isNil: "" else: h.projectRoot()
+    let traceDir = h.resolveFolder(recordingId)
+    if root.len > 0 and traceDir.len > 0:
+      discard recordCtTestBaseline(root, pendingTestId, traceDir)
   h.host.settleDesktopTestRun(
     recordingId = recordingId,
     recordedAtText = (if recordingId.len > 0: localTimeText() else: ""),
     errorMessage = error)
+
+proc settleProgram(h: NativeTestHost; job: NativeTestJob; exitCode: int) =
+  ## `onRunProgram`'s answer: the recording `ct record` reported, or the
+  ## recorder's own reason there is none (EMT-D16: exit 0 with no recording
+  ## is not a success). The shared host then opens it where §9 places it.
+  ## `ct record` exits with the recorded program's code, so a failed program
+  ## still has a recording: the `recordingId:` line says so, not the code.
+  let stdoutText = readQuietly(job.outPath)
+  let stderrText = readQuietly(job.errPath)
+  let signal = signalOf(exitCode)
+  let recordingId = recordingIdFromOutput(stdoutText)
+  var error = ""
+  if recordingId.len == 0 and exitCode != 0:
+    error = recordProgramFailureSentence(exitCode,
+      (if signal > 0: $signal else: ""), stdoutText, stderrText, "")
+  h.host.settleDesktopProgramRun(recordingId = recordingId,
+                                 errorMessage = error)
 
 proc finish(h: NativeTestHost; job: NativeTestJob; exitCode: int) =
   h.job = nil
@@ -385,6 +467,7 @@ proc finish(h: NativeTestHost; job: NativeTestJob; exitCode: int) =
   case job.kind
   of nrkSuite: h.settleSuite(job, exitCode)
   of nrkRecord: h.settleRecord(job, exitCode)
+  of nrkProgram: h.settleProgram(job, exitCode)
   removeQuietly(job.outPath)
   removeQuietly(job.errPath)
   removeQuietly(job.eventsPath)
@@ -447,3 +530,55 @@ proc takeNote*(h: NativeTestHost): string =
     return ""
   result = h.note
   h.note = ""
+
+# ---------------------------------------------------------------------------
+# The project's Run (Edit-Mode-Toolbar.md §9.4)
+# ---------------------------------------------------------------------------
+
+const
+  ListingSkipped = ["target", "node_modules", ".git", "build", "dist"]
+    ## Output and dependency folders: never where a project's marker is, and
+    ## the biggest trees a walk could meet.
+  ListingDepth = 2
+    ## §6.3: a root marker outranks one a level down; deeper ones rank last
+    ## and are not worth the walk.
+
+proc projectListing*(root: string): seq[string] =
+  ## The listing `projectKinds` reads (§4.2: `/`-separated, relative to the
+  ## project) — the native front-ends' answer to the desktop's Files tree.
+  if root.len == 0 or not dirExists(root):
+    return
+  proc walk(dir, rel: string; depth: int; acc: var seq[string]) =
+    var entries: seq[(PathComponent, string)] = @[]
+    try:
+      for kind, path in walkDir(dir, relative = true):
+        entries.add((kind, path))
+    except CatchableError:
+      return
+    entries.sort(proc(a, b: (PathComponent, string)): int = cmp(a[1], b[1]))
+    for (kind, name) in entries:
+      let r = if rel.len == 0: name else: rel & "/" & name
+      if kind in {pcDir, pcLinkToDir}:
+        if depth < ListingDepth and name notin ListingSkipped and
+           not name.startsWith("."):
+          walk(dir / name, r, depth + 1, acc)
+      else:
+        acc.add r
+  walk(root, "", 0, result)
+
+proc runButtonFor*(root: string): ToolbarButton =
+  ## The edit-mode toolbar's Run for the project at `root`, as the desktop
+  ## composes it (`ui/desktop_edit_toolbar`) — the native front-ends run
+  ## native programs as the desktop does, so its profile; no wasm registry.
+  editModeToolbar(desktopProfile, EditMode,
+                  listing = projectListing(root)).run
+
+proc runProgramIn*(h: NativeTestHost; policy: TraceOpenPolicy): string =
+  ## **Project: Run** / **Project: Run in Current Tab** on this window's
+  ## project: the line its status line shows — where the recording will open,
+  ## or why nothing runs.
+  if h.isNil or h.vm.isNil:
+    return NoProgramRouteText
+  let root = if h.projectRoot.isNil: "" else: h.projectRoot()
+  let why = h.host.runProgramIn(policy, runButtonFor(root))
+  if why.len > 0: why else: h.host.programRunStartedText(policy)

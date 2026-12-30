@@ -235,4 +235,8 @@ jobs:
       edge: codetracer-desktop@${{ github.sha }} -> ${{ matrix.lang }}
       recorder-repo: ${{ matrix.recorder }}
       recorder-lang: ${{ matrix.lang }}
-    secrets: inherit
+    secrets:
+      ATTIC_PULL_TOKEN: ${{ secrets.ATTIC_PULL_TOKEN }}
+      ATTIC_TOKEN: ${{ github.event_name != 'pull_request' && secrets.ATTIC_TOKEN || '' }}
+      CI_TOKEN_PROVIDER_APP_ID: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+      CI_TOKEN_PROVIDER_PRIVATE_KEY: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}

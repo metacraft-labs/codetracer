@@ -51,12 +51,13 @@
 ## `Ctrl+w h` from the leftmost pane jump to the rightmost, which is the same
 ## keystroke meaning two opposite things depending on where the user was.
 
-import std/[algorithm, strutils, tables]
+import std/[algorithm, options, strutils, tables]
 
 import isonim_tui
 
 import codetracer_embed   # PLAT-68: the scope path's element vocabulary
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 import ../layout/profile
 import ../layout/project
@@ -98,10 +99,6 @@ type
       ## when the overlay's nodes come down, as a closed palette returns the
       ## keys to the pane it was opened from.
 
-  MaximizeState* = object
-    ## `z`. Which pane is filling the screen, and whether one is.
-    active*: bool
-    pane*: PaneKind
 
   SeekEdge* = enum
     ## `g``g` and `G`: §4.2's "Jump execution pointer to tick 0 (beginning) or
@@ -363,6 +360,35 @@ proc directionFor*(action: KeyAction): (bool, FocusDirection) =
   of kaFocusRight: (true, fdRight)
   else: (false, fdLeft)
 
+proc areaInDirection*(areas: seq[CellArea]; fromIndex: int;
+                      dir: FocusDirection): int =
+  ## The index of the area one step `dir` of `areas[fromIndex]`, by geometry
+  ## alone, or -1. The rule `paneInDirection` applies, over bare rectangles —
+  ## so a caller holding regions of BOTH pane namespaces (the layout binding,
+  ## with an extension's panes beside the built-in ones) asks the same four
+  ## comparisons rather than a copy of them.
+  if fromIndex < 0 or fromIndex >= areas.len:
+    return -1
+  let cur = areas[fromIndex]
+  var best = -1
+  for i, area in areas:
+    if i == fromIndex or not isBeyond(dir, cur, area):
+      continue
+    if best < 0:
+      best = i
+      continue
+    let a = areas[best]
+    let na = nearness(dir, a)
+    let nb = nearness(dir, area)
+    if nb > na:
+      best = i
+    elif nb == na and
+         crossDistance(dir, cur, area) < crossDistance(dir, cur, a):
+      best = i
+    # A remaining tie keeps `best`, which is the earlier projection index — the
+    # fourth rule in this module's header, and what makes the answer total.
+  best
+
 proc paneInDirection*(regions: seq[PaneRegion]; fromIndex: int;
                       dir: FocusDirection): (bool, PaneKind) =
   ## Which pane lies one step `dir` of `regions[fromIndex]`, by geometry alone.
@@ -375,27 +401,10 @@ proc paneInDirection*(regions: seq[PaneRegion]; fromIndex: int;
   ## these four comparisons would have been a second directional-navigation
   ## rule, and the day they disagreed `Ctrl+w h` and `:move-pane left` would
   ## have named different panes on the same screen.
-  if fromIndex < 0 or fromIndex >= regions.len:
-    return (false, paneEditor)
-  let cur = regions[fromIndex].area
-  var best = -1
-  for i, region in regions:
-    if i == fromIndex or not isBeyond(dir, cur, region.area):
-      continue
-    if best < 0:
-      best = i
-      continue
-    let a = regions[best].area
-    let bArea = region.area
-    let na = nearness(dir, a)
-    let nb = nearness(dir, bArea)
-    if nb > na:
-      best = i
-    elif nb == na and
-         crossDistance(dir, cur, bArea) < crossDistance(dir, cur, a):
-      best = i
-    # A remaining tie keeps `best`, which is the earlier projection index — the
-    # fourth rule in this module's header, and what makes the answer total.
+  var areas: seq[CellArea] = @[]
+  for r in regions:
+    areas.add r.area
+  let best = areaInDirection(areas, fromIndex, dir)
   if best < 0:
     return (false, paneEditor)
   (true, regions[best].pane)
@@ -420,41 +429,61 @@ proc focusDirection*(pf: PaneFocus; dir: FocusDirection): (bool, PaneKind) =
   (true, kind)
 
 # ---------------------------------------------------------------------------
-# `z` — maximize and restore
+# `z` — zoom on the focused pane's region, and leave it
+#
+# The state is the docking-layout core's `LayoutZoom` (Layout-Gestures §6):
+# the terminal keeps no zoom type of its own. What is drawn while zoomed is
+# the REGION holding the pane — its stack with the tab strip, or the bare
+# pane — so switching tabs inside a zoomed stack keeps the zoom.
 # ---------------------------------------------------------------------------
 
-proc initMaximizeState*(): MaximizeState =
-  MaximizeState(active: false, pane: paneEditor)
+func initZoomState*(): LayoutZoom =
+  LayoutZoom(mode: zmOff)
 
-proc toggleMaximize*(state: var MaximizeState; focused: PaneKind): bool =
-  ## §4.2: "Temporarily maximize the currently focused pane to fill the
-  ## screen." Returns whether the screen is maximized AFTER the toggle.
+func active*(z: LayoutZoom): bool =
+  ## Whether something is zoomed.
+  z.mode != zmOff
+
+func zoomedPane*(z: LayoutZoom): PaneKind =
+  ## The built-in pane the zoom names (`paneEditor` when it names none).
+  paneKind(z.pane).get(paneEditor)
+
+proc toggleZoom*(z: var LayoutZoom; focused: PaneKind;
+                 mode = zmRegion): bool =
+  ## `layout.zoom` (`zmRegion`) / `layout.zoom-window` (`zmWindow`) on the
+  ## focused pane. Returns whether something is zoomed AFTER the toggle.
   ##
-  ## Pressing `z` on a DIFFERENT pane while one is maximized maximizes that one
-  ## instead of restoring — restoring first would cost the user a keystroke to
-  ## express "actually, this one", and the state is still one boolean.
-  if state.active and state.pane == focused:
-    state.active = false
+  ## The same key on the zoomed pane in the same mode leaves zoom; on another
+  ## pane, or in the other mode, it zooms that pane in that mode — leaving
+  ## first would cost a keystroke to say "actually, this one".
+  let id = toPaneId(focused)
+  if z.mode == mode and z.pane == id:
+    z = LayoutZoom(mode: zmOff)
     return false
-  state.active = true
-  state.pane = focused
+  z = LayoutZoom(mode: mode, pane: id)
   true
 
 proc maximizedLayout*(pane: PaneKind; title = ""): LayoutNode =
-  ## The layout a maximized pane gets: THE SAME `LayoutNode` TYPE the profiles
-  ## build and the desktop persists, holding one pane.
-  ##
-  ## Built rather than achieved by hiding siblings, because `projectLayout`'s
-  ## own totality checks (`coverageProblems`) then apply to the maximized screen
-  ## unchanged — a maximize that left invisible zero-width regions behind would
-  ## be reported by the projection instead of discovered on a screenshot.
-  layout_model.pane(pane, title)
+  ## One pane alone, with no strip: what the pane server hosts
+  ## (`runtime.hostedPaneRows`), and what a zoom shows when the tree does not
+  ## place its pane. THE SAME `LayoutNode` TYPE the profiles build, so
+  ## `projectLayout`'s totality checks (`coverageProblems`) apply unchanged.
+  codetracer_panes.pane(pane, title)
 
-proc layoutFor*(state: MaximizeState; profile: LayoutProfile): LayoutNode =
-  ## The tree to project: one pane while maximized, the profile's own
-  ## otherwise.
-  if state.active: maximizedLayout(state.pane)
-  else: profileLayout(profile)
+proc zoomedTree*(z: LayoutZoom; base: LayoutNode): LayoutNode =
+  ## The tree to project for `base` under zoom `z`: `base` itself when
+  ## nothing is zoomed; otherwise the region of `base` holding the zoomed
+  ## pane (the core's `zoomedRegion`), or the pane alone when `base` does not
+  ## place it (a profile that has no room for it).
+  if not z.active or base.isNil:
+    return base
+  let region = zoomedRegion(Layout(tree: base, zoom: z))
+  if region.isNil: maximizedLayout(z.zoomedPane) else: region
+
+proc layoutFor*(z: LayoutZoom; profile: LayoutProfile): LayoutNode =
+  ## The tree to project for a profile: the zoomed region while zoomed, the
+  ## profile's own otherwise.
+  zoomedTree(z, profileLayout(profile))
 
 # ---------------------------------------------------------------------------
 # Reporting

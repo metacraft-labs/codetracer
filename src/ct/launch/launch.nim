@@ -5,16 +5,20 @@ import
   ../utilities/[ git ],
   ../cli/[ logging, list, help, build, print_trace],
   ../online_sharing/[ upload, download, delete, remote,
-                      activate_command, check_license_command, remote_config ],
+                      activate_command, check_license_command, remote_config,
+                      licence_renewal ],
   ../trace/[ replay, record, run, metadata, host, import_command, trace_forward,
              replay_backend_env ],
-  ../ci/[ ci_commands ],
+  ../ci/[ ci_commands, mcl_credentials ],
   ../codetracerconf,
+  ../cli/ct_completion,
   ../review_cli,
   ../review_session,
   ../globals,
   ../stylus/[deploy, record, arb_node_utils],
   ../doctor,
+  ../plugins_cli,
+  ../extensions_cli,
   ui_dispatch,
   ../gfx_replay,
   backends,
@@ -23,6 +27,7 @@ import
   recording_id_env,
   results,
   json_serialization
+from ../trace/recorder_output import exitCodeToQuitWith
 
 when defined(linux):
   import ../../common/bpf_install
@@ -160,9 +165,16 @@ proc runInitial*(conf: CodetracerConf; uiSelection: string = "") =
   if conf.cwd.isSome:
     setCurrentDir(conf.cwd.get)
 
+  # The commands that run under the licence renew it in the background when
+  # due and warn in its warning band (`licence_renewal.nim`); none waits for it.
+  if conf.cmd in {StartupCommand.noCommand, StartupCommand.replay,
+                  StartupCommand.run, StartupCommand.record,
+                  StartupCommand.`record-test`, StartupCommand.host}:
+    licenceHousekeeping()
+
   case conf.cmd:
     of StartupCommand.install:
-      let rootDir = when defined(withTup):
+      let rootDir = when defined(ctDevTree):
           let gitTopLevelResult = getGitTopLevel(".")
           if gitTopLevelResult.isOk:
             gitTopLevelResult.value & "/"
@@ -252,16 +264,7 @@ proc runInitial*(conf: CodetracerConf; uiSelection: string = "") =
 
       # Step 4: Agent Harbor (all platforms, requires root for Linux).
       if conf.installAgentHarbor:
-        reporter.report(
-          stepAgentHarbor, statusStarted,
-          "Installing Agent Harbor")
-        let ahResult = installAgentHarbor()
-        if ahResult.isErr:
-          reporter.report(stepAgentHarbor, statusFailed, ahResult.error)
-        else:
-          reporter.report(
-          stepAgentHarbor, statusCompleted,
-          "Agent Harbor installed")
+        agentHarborStep(reporter)
       else:
         reporter.report(
           stepAgentHarbor, statusSkipped,
@@ -410,7 +413,12 @@ proc runInitial*(conf: CodetracerConf; uiSelection: string = "") =
         conf.downloadPasswordStdin,
         conf.downloadPasswordFile)
     of StartupCommand.login:
-      loginCommand(conf.loginDefaultOrg, conf.loginBaseUrl)
+      loginCommand(conf.loginDefaultOrg, conf.loginBaseUrl,
+        LicensingLoginOptions(issuer: conf.loginLicensingIssuer,
+          clientId: conf.loginLicensingClientId,
+          audience: conf.loginLicensingAudience,
+          caFile: conf.loginLicensingCaFile,
+          serverUrl: conf.loginLicensingServer))
     of StartupCommand.`set-default-org`:
       setDefaultOrg(conf.setDefaultOrgName)
     of StartupCommand.`get-default-org`:
@@ -430,7 +438,8 @@ proc runInitial*(conf: CodetracerConf; uiSelection: string = "") =
     #   # eventually enable?
     #   # downloadCommand(conf.traceRegistryId)
     of StartupCommand.build:
-      discard build(conf.buildProgramPath, conf.buildOutputPath)
+      discard build(conf.buildProgramPath, conf.buildOutputPath,
+                    recorderRequired = false)
     of StartupCommand.record:
       discard record(
         conf.recordLang, conf.recordOutputFolder,
@@ -443,6 +452,9 @@ proc runInitial*(conf: CodetracerConf; uiSelection: string = "") =
         conf.recordProgram, conf.recordArgs,
         server = conf.recordServer,
         portable = conf.recordPortable)
+      # The recording is stored, and its diff, folder note and upload are done.
+      if recordedProgramExitCode != 0:
+        quit(exitCodeToQuitWith(recordedProgramExitCode))
     of StartupCommand.`record-test`:
       recordTest(
         conf.recordTestTestName, conf.recordTestPath,
@@ -483,46 +495,122 @@ proc runInitial*(conf: CodetracerConf; uiSelection: string = "") =
         let res = Json.encode(transactions)
         echo res
     of StartupCommand.ci:
-      let token = resolveToken(conf.ciToken)
-      let baseUrl = resolveBaseUrl(conf.ciBaseUrl)
+      let mclAuth = resolveMclAuth(
+        cliToken = conf.ciToken,
+        cliBaseUrl = conf.ciBaseUrl,
+        cliOrg = conf.ciOrg,
+        allowRunnerToken = conf.ciCommand in {
+          CICommand.start, CICommand.attach, CICommand.exec,
+          CICommand.finish, CICommand.run, CICommand.log,
+          CICommand.status, CICommand.cancel,
+        },
+      )
       case conf.ciCommand:
       of CICommand.noCommand:
         echo "No CI subcommand specified. Use 'ct ci --help' for usage."
         quit(1)
       of CICommand.start:
+        let token = resolveToken(conf.ciToken, allowRunnerToken = true)
         ciStartCommand(
-          token, baseUrl,
+          token, mclAuth.baseUrl,
           conf.ciStartRepo, conf.ciStartCommit,
           conf.ciStartBranch, conf.ciStartBaseCommit,
           conf.ciStartLabel,
-          conf.ciStartMonitorProcesses)
+          conf.ciStartMonitorProcesses,
+          tenantId = mclAuth.org)
       of CICommand.attach:
-        ciAttachCommand(token, baseUrl, conf.ciAttachRunId)
+        let token = resolveToken(conf.ciToken, allowRunnerToken = true)
+        ciAttachCommand(token, mclAuth.baseUrl, conf.ciAttachRunId)
       of CICommand.exec:
+        let token = resolveToken(conf.ciToken, allowRunnerToken = true)
         let exitCode = ciExecCommand(
-          token, baseUrl,
+          token, mclAuth.baseUrl,
           conf.ciExecProgram,
           conf.ciExecArgs, conf.ciExecRecord,
           conf.ciExecMonitorProcesses)
         if exitCode != 0:
-          quit(exitCode)
+          quit(exitCodeToQuitWith(exitCode))
       of CICommand.finish:
-        ciFinishCommand(token, baseUrl, conf.ciFinishStatus)
+        let token = resolveToken(conf.ciToken, allowRunnerToken = true)
+        ciFinishCommand(token, mclAuth.baseUrl, conf.ciFinishStatus)
       of CICommand.run:
+        let token = resolveToken(conf.ciToken, allowRunnerToken = true)
         ciRunCommand(
-          token, baseUrl,
+          token, mclAuth.baseUrl,
           conf.ciRunRepo, conf.ciRunCommit,
           conf.ciRunBranch, conf.ciRunBaseCommit,
           conf.ciRunLabel,
           conf.ciRunMonitorProcesses,
           conf.ciRunRecord,
-          conf.ciRunProgram, conf.ciRunArgs)
+          conf.ciRunProgram, conf.ciRunArgs,
+          tenantId = mclAuth.org)
       of CICommand.log:
-        ciLogCommand(token, baseUrl, conf.ciLogMessage)
+        let token = resolveToken(conf.ciToken, allowRunnerToken = true)
+        ciLogCommand(token, mclAuth.baseUrl, conf.ciLogMessage)
       of CICommand.status:
-        ciStatusCommand(token, baseUrl)
+        let code = ciStatusCommand(mclAuth, conf.ciStatusRunId, conf.ciJson)
+        if code != 0: quit(code)
       of CICommand.cancel:
-        ciCancelCommand(token, baseUrl)
+        let code = ciCancelCommand(mclAuth, conf.ciCancelRunId, conf.ciJson)
+        if code != 0: quit(code)
+      of CICommand.whoami:
+        let code = ciWhoamiCommand(mclAuth, conf.ciJson)
+        if code != 0: quit(code)
+      of CICommand.orgs:
+        let code = ciOrgsCommand(mclAuth, conf.ciJson)
+        if code != 0: quit(code)
+      of CICommand.projects:
+        let code = ciProjectsCommand(
+          mclAuth, conf.ciProjectsAction, conf.ciProjectsTarget,
+          conf.ciProjectsRepo, conf.ciProjectsName,
+          conf.ciProjectsDefaultBranch, conf.ciProjectsCreateToken,
+          conf.ciJson)
+        if code != 0: quit(code)
+      of CICommand.runs:
+        let code = ciListRunsCommand(
+          mclAuth, conf.ciRunsStatus, conf.ciRunsBranch, conf.ciRunsRepo,
+          conf.ciRunsProject, conf.ciRunsSearch,
+          conf.ciRunsPage, conf.ciRunsPageSize, conf.ciJson)
+        if code != 0: quit(code)
+      of CICommand.list:
+        let code = ciListRunsCommand(
+          mclAuth, conf.ciListStatus, conf.ciListBranch, conf.ciListRepo,
+          conf.ciListProject, conf.ciListSearch,
+          conf.ciListPage, conf.ciListPageSize, conf.ciJson)
+        if code != 0: quit(code)
+      of CICommand.logs:
+        let code = ciLogsCommand(
+          mclAuth, conf.ciLogsRunId, conf.ciLogsPid, conf.ciLogsStream,
+          conf.ciLogsAfterSequence, conf.ciLogsLimit,
+          conf.ciLogsFollow, conf.ciLogsRaw, conf.ciLogsStripAnsi,
+          conf.ciJson)
+        if code != 0: quit(code)
+      of CICommand.processes:
+        let code = ciProcessesCommand(
+          mclAuth, conf.ciProcessesRunId, conf.ciProcessesPid,
+          conf.ciProcessesMetrics, conf.ciProcessesEnv, conf.ciJson)
+        if code != 0: quit(code)
+      of CICommand.traces:
+        let code = ciTracesCommand(mclAuth, conf.ciTracesRunId, conf.ciJson)
+        if code != 0: quit(code)
+      of CICommand.download:
+        let code = ciDownloadCommand(
+          mclAuth, conf.ciDownloadRunId, conf.ciDownloadTraceId,
+          conf.ciDownloadOutput, conf.ciDownloadUrlOnly, conf.ciJson,
+          force = conf.ciDownloadForce)
+        if code != 0: quit(code)
+      of CICommand.retry:
+        let code = ciRetryCommand(mclAuth, conf.ciRetryRunId, conf.ciJson)
+        if code != 0: quit(code)
+      of CICommand.insights:
+        let code = ciInsightsCommand(mclAuth, conf.ciInsightsProject, conf.ciJson)
+        if code != 0: quit(code)
+      of CICommand.token:
+        let code = ciTokenCommand(
+          mclAuth, conf.ciTokenAction, conf.ciTokenName,
+          conf.ciTokenScopes, conf.ciTokenProject, conf.ciTokenId,
+          conf.ciJson)
+        if code != 0: quit(code)
     of StartupCommand.`index-diff`:
       indexDiff(conf.indexDiffTracePath)
     of StartupCommand.edit:
@@ -642,6 +730,8 @@ proc runInitial*(conf: CodetracerConf; uiSelection: string = "") =
         conf.traceMetadataRecentFolders,
         conf.traceMetadataAddRecentFolder,
         conf.traceMetadataRecentLimit,
+        conf.traceMetadataImportCt,
+        conf.traceMetadataImportSource,
         conf.traceMetadataTest)
     of StartupCommand.start_backend:
       startBackend(conf.backendKind, conf.isStdio, conf.socketPath)
@@ -690,6 +780,13 @@ proc runInitial*(conf: CodetracerConf; uiSelection: string = "") =
           quit(1)
         execHandoff(tui, @["--capabilities", "--card"])
       quit(doctorCommand(conf.doctorLanguage))
+    of StartupCommand.plugins:
+      # Extensibility-Model.md §11.6.5: the Plugins pane's report from disk.
+      quit(pluginsCommand(conf.pluginsAction))
+    of StartupCommand.extensions:
+      # Dispatched directly in codetracer.nim with full argv; fallback here for confutils callers.
+      let sub = if conf.extensionsAction.len > 0: @[conf.extensionsAction] else: @[]
+      quit(extensionsCommand(sub))
     of StartupCommand.`ct-describe-commands`:
       # M7: emit the line-oriented description used by the launcher's
       # help-delegate algorithm. See spec §2.6.
@@ -697,15 +794,18 @@ proc runInitial*(conf: CodetracerConf; uiSelection: string = "") =
     of StartupCommand.`ct-help`:
       # M7: assemble + render the full ``ct --help`` screen.
       runCtHelp()
-    of StartupCommand.`ct-complete`:
-      # M7: context-aware completion. The argument list mirrors the
-      # partial command line the shell completion script captured.
-      # M8 extends this entry point with two-level dispatch (fast
-      # capability-only top-level + delegation to component binaries
-      # for subcommand completions).
-      runCtComplete(conf.ctCompleteArgs)
-    of StartupCommand.`ct-completions`:
-      # M8: emit the shell-completion script (bash/zsh/fish) that
-      # users source into their shell. The script calls back into
-      # ``codetracer ct-complete`` at runtime. See spec §2.7.
-      runCtCompletions(conf.ctCompletionsShell)
+    of StartupCommand.completion:
+      # `ct completion <shell>`: clispec's thin completion script, which
+      # asks `ct __complete` for the candidates.  The description's closed
+      # value set has already refused any other shell name; reaching the
+      # refusal below means the description and `ctCompletionScript` are out
+      # of step.
+      let (ok, script) = ctCompletionScript(conf.completionShell, "ct")
+      if not ok:
+        stderr.writeLine("ct completion: unsupported shell '" &
+          conf.completionShell & "' (expected one of: " &
+          CtCompletionShells.join(", ") & ")")
+        quit(2)
+      stdout.write(script)
+      stdout.flushFile()
+      quit(QuitSuccess)

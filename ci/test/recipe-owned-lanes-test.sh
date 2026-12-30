@@ -46,6 +46,15 @@
 #      refused and DOES reach the compiler. Without it, (c) would pass against
 #      a runner that refused everything, or against a stub that PATH never
 #      resolved.
+#   e. THE REFUSAL PREDICATE — (d) decides "refused" by the refusal itself:
+#      exit 2, or the sentence the runner prints when it refuses. It once
+#      grepped the bare word `recipe-owned`, which this suite's own scratch
+#      directory (`recipe-owned-lanes-test.XXXXXX`) contains. Wherever the
+#      runner's user-state sandbox relays a RunQuota endpoint, it prints the
+#      relay's path under that directory, so (d) read a lane that compiled all
+#      its files as refused. (e) feeds the predicate that output and a real
+#      refusal, so a looser match fails here on every host, not only on hosts
+#      with a RunQuota endpoint.
 #
 # The stub `nim` is the one double here, and it is justified: the property
 # under test is that the runner stops BEFORE compiling anything, so a real
@@ -88,6 +97,19 @@ lane_recipe() {
 	if declare -F test_lane_recipe >/dev/null; then
 		test_lane_recipe "$1"
 	fi
+}
+
+# The runner's refusal, word for word (run-nim-test-lane.sh, at its
+# `test_lane_recipe` check). (c) holds the runner to printing it, so a reworded
+# refusal fails there instead of silently weakening the predicate below.
+refusal_sentence="is recipe-owned; this runner does not run it."
+
+# runner_refused OUT RC — did the runner refuse the lane? Decided by the
+# refusal itself: exit 2 (the runner's refusal status) or the refusal sentence.
+# Never a bare substring of the lane id or of "recipe-owned": the runner echoes
+# scratch paths, and this suite's scratch directory is named after itself.
+runner_refused() {
+	[ "$2" -eq 2 ] || grep -qF -- "${refusal_sentence}" <<<"$1"
 }
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/recipe-owned-lanes-test.XXXXXX")"
@@ -200,6 +222,10 @@ for lane in ${recipe_lanes[@]+"${recipe_lanes[@]}"}; do
 			ok=0
 			fail "${label}: expected exit 2 (refused), got ${rc}"
 		}
+		grep -qF -- "${refusal_sentence}" <<<"${out}" || {
+			ok=0
+			fail "${label}: output lacks the refusal sentence '${refusal_sentence}'"
+		}
 		for r in ${recipe}; do
 			grep -qF -- "just ${r}" <<<"${out}" || {
 				ok=0
@@ -223,8 +249,9 @@ if [ -n "$(lane_recipe "${control}")" ]; then
 	fail "positive control '${control}' is itself marked recipe-owned — pick another runner-owned lane"
 else
 	out="$(run_runner "${control}")"
+	rc=$?
 	calls="$(stub_calls)"
-	if grep -qF "recipe-owned" <<<"${out}"; then
+	if runner_refused "${out}" "${rc}"; then
 		fail "${control}: a runner-owned lane was refused"
 		printf '%s\n' "${out}" | tail -n 15 | sed 's/^/        | /'
 	elif [ "${calls}" -eq 0 ]; then
@@ -232,6 +259,38 @@ else
 		printf '%s\n' "${out}" | tail -n 15 | sed 's/^/        | /'
 	else
 		pass "${control}: not refused, reached the compiler (${calls} nim call(s); COMPILE ERROR from the stub is expected)"
+	fi
+fi
+
+# ---------------------------------------------------------------------------
+# (e) the refusal predicate matches the refusal, not a scratch path
+# ---------------------------------------------------------------------------
+# The not-refused case is the output (d) got on a host whose RunQuota endpoint
+# the user-state sandbox relays: the relay line names a path under ${work}, and
+# the lane then fails to compile (exit 1). The refused case is a real refusal
+# from (c). Both are fed to the same predicate (d) uses.
+case "${work##*/}" in
+*recipe-owned*)
+	pass "predicate: the scratch directory '${work##*/}' contains 'recipe-owned', so (e) exercises the path match"
+	;;
+*)
+	fail "predicate: the scratch directory '${work##*/}' no longer contains 'recipe-owned' — (e) would not exercise a path match"
+	;;
+esac
+relay_out="user-state sandbox: forwarding the RunQuota endpoint /run/runquota/runquotad.sock, verified by RunQuota outside the sandbox, through the private relay ${work}/tmp/ct-uss-rq.XXXXXX/rq.sock
+  src/common/view_vocabulary_test.nim ... COMPILE ERROR
+ERROR: lane '${control}' ran 1 file(s) but reported no test cases."
+if runner_refused "${relay_out}" 1; then
+	fail "predicate: output naming a scratch path under '${work##*/}' (exit 1) reads as a refusal"
+else
+	pass "predicate: output naming a scratch path under '${work##*/}' (exit 1) is not a refusal"
+fi
+if [ "${#recipe_lanes[@]}" -gt 0 ]; then
+	refused_out="$(run_runner "${recipe_lanes[0]}")"
+	if runner_refused "${refused_out}" 0; then
+		pass "predicate: the runner's refusal of '${recipe_lanes[0]}' reads as a refusal by its sentence alone"
+	else
+		fail "predicate: the runner's refusal of '${recipe_lanes[0]}' does not read as a refusal without its exit status"
 	fi
 fi
 

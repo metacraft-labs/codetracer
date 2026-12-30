@@ -37,6 +37,10 @@
 ## - ``viewmodel/viewmodels/vcs_vm.nim`` — the hunk editor's selection model
 ##   and its patch builder, shared with the docked panel's state rather than
 ##   duplicated here.
+## - ``ui/review_diff_editor.nim`` — the part of the tab that needs no
+##   ``Data``: the Monaco bindings, the diff editor's options and gutter, the
+##   decorations, which invocation each function shows and the parallel value
+##   bands.  The StoryBook bundle draws a review's file through it too.
 ## - this module — the data source (review dataset or git), the Monaco
 ##   instance, and the click-to-hunk dispatch.
 ##
@@ -48,21 +52,34 @@
 import
   ui_imports, session_viewmodels
 
-import std/strformat
+import std/[asyncjs, json, sets, strformat, tables]
+import ../viewmodel/page_lifetime
 import isonim/core/signals
 import git_cli
 import flow_line_styles
 import flow_loop_slider
-import flow_value_dom
-import ../lib/isonim_styles
+import flow_value_change_tracker
 import review_flow_adapter
 import review_flow_selection
+import agent_diff_review
+import ../dap
+import ../../common/ct_event
+import ../../common/flow_wire
+from ../viewmodel/viewmodels/flow_layout import FlowLayoutWindow
+from ../viewmodel/viewmodels/flow_vm import flowLayoutWindowOf
 import ../viewmodel/viewmodels/vcs_vm
+import ../viewmodel/input/element_operations
 import ../viewmodel/viewmodels/diff_document
 import ../viewmodel/viewmodels/diff_target
 import ../viewmodel/viewmodels/context_expansion
 import ../viewmodel/viewmodels/review_flow_overlay
+import ./review_diff_editor
+import ./flow_display_modes_editor
+import ./review_omniscience_overlay
+import ../viewmodel/viewmodels/omniscience_options
 import diff_expansion
+import ./shared_diff_editor
+import ./shared_editor_flag
 
 from isonim/web/dom_api as isonim_dom_api import nil
 import isonim/web/web_renderer
@@ -80,232 +97,40 @@ var unifiedDiffSourceCaches: JsAssoc[int, SourceTextCache] =
   ## §4.2).  Per tab rather than global because a tab's lifetime is exactly the
   ## lifetime the cached blobs are wanted for, and `forgetUnifiedDiffTab`
   ## drops both this and the tab's ViewModel when the tab closes.
+var unifiedDiffValueTrackers = initTable[int, FlowValueChangeTracker]()
+  ## Per-tab inline value-change tracker for subtle `.ct-omni-value-changed`
+  ## flashes when switching invocations (`Call 1 / 2` ↔ `Call 2 / 2`) or loop
+  ## iterations inside LiveDiff.
+var unifiedDiffBranchTables = initTable[int, Table[string, seq[AdaptedBranchInfo]]]()
+  ## Per-tab branch state & extent table keyed by
+  ## `filePath & ":" & functionKey & ":" & $executionIndex`, populated from
+  ## live `FlowLayoutWindow.branchesTaken` + source analysis.
+var unifiedDiffHydrationSerial = initTable[int, int]()
+  ## Monotonic generation counter per tab so stale async multi-invocation trace
+  ## probes ignore themselves if the tab reloads or closes.
+var unifiedDiffOmniOptions = initTable[int, OmniscienceEditorOptions]()
+  ## Per-tab local Omniscience display mode / alignment / filter options.
+var unifiedDiffInlineCollections = initTable[int, js]()
+  ## Per-tab Inline mode injectedText decoration collection on the modified editor.
+var unifiedDiffContextMenus = initTable[int, proc()]()
+  ## Per-tab disposer for the integrated Omniscience right-click menu.
+var unifiedDiffScrollDisposables = initTable[int, JsObject]()
+  ## Per-tab scroll listener keeping Timeline connector endpoints aligned on scroll.
+var unifiedDiffSelectorEntries = initTable[int, Table[string, tuple[sig: string, zoneId: int]]]()
+  ## Per-tab map of currently mounted invocation/loop ViewZones keyed by stable
+  ## selector identity (`I:<fnKey>` / `L:<fnKey>:<loopIdx>`) for flicker-free
+  ## per-key ViewZone reconciliation.
+var unifiedDiffHiddenKeys = initTable[int, string]()
+  ## Per-tab canonical key of Monaco's hidden lines to ignore no-op diff updates.
 
-# ---------------------------------------------------------------------------
-# Monaco FFI
-# ---------------------------------------------------------------------------
+proc udPerfNow(): float {.importjs: "(typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now())".}
+proc requestFrame(f: proc()) {.importjs: "requestAnimationFrame(#)".}
+proc udJsonStringify(v: JsObject): cstring {.importjs: "((x) => { try { return JSON.stringify(x); } catch (e) { return ''; } })(#)".}
+proc udHasOwn(o: JsObject; k: cstring): bool {.importjs: "((obj, key) => obj != null && Object.prototype.hasOwnProperty.call(obj, key))(#, #)".}
 
-proc udCreateDiffEditor(divId: cstring, options: JsObject): js
-  {.importjs: "monaco.editor.createDiffEditor(document.getElementById(#), #)".}
-  ## UD-1: the unified diff is Monaco's own diff editor in inline mode.
-  ##
-  ## The binding already existed (`lib/monaco_lib.nim`'s `createDiffEditor`,
-  ## used by `ui/agent_activity.nim`); this is the same call reached the same
-  ## way the rest of this module reaches Monaco, by element id rather than by
-  ## the `MonacoEditorOptions` object, because the option set a diff editor
-  ## takes (`renderSideBySide`, `hideUnchangedRegions`, `diffAlgorithm`,
-  ## `experimental.useTrueInlineView`) is wider than that record describes.
-
-proc udCreateModel(value: cstring, language: cstring): js
-  {.importjs: "monaco.editor.createModel(#, #)".}
-  ## A real model with a real language, which is the whole point of UD-1: a
-  ## tokenizer runs over it.
-
-proc udDisposeModel(model: js)
-  {.importjs: "(function(m) { if (m) { m.dispose(); } })(#)".}
-
-proc udSetDiffModel(editor: js, original: js, modified: js)
-  {.importjs: "#.setModel({ original: #, modified: # })".}
-
-proc udDiffModifiedEditor(editor: js): MonacoEditor
-  {.importjs: "#.getModifiedEditor()".}
-
-proc udDiffOriginalEditor(editor: js): MonacoEditor
-  {.importjs: "#.getOriginalEditor()".}
-
-proc udDisposeDiffEditor(editor: js)
-  {.importjs: "(function(e) { if (e) { e.dispose(); } })(#)".}
-
-proc udCreateDecorationsCollection(editor: MonacoEditor, decorations: js): js
-  {.importjs: "#.createDecorationsCollection(#)".}
-
-proc udCollectionSet(collection: js, decorations: js)
-  {.importjs: "#.set(#)".}
-
-proc udSetValue(editor: MonacoEditor, value: cstring)
-  {.importjs: """
-  (function(editor, value) {
-    var model = editor.getModel();
-    // `setValue` on an unchanged value still resets the undo stack and
-    // re-runs the tokenizer over the whole document; on a diff editor it also
-    // forces a full re-diff of both sides. Expansion re-publishes both models
-    // on every click, and only one of them usually changes.
-    if (model && model.getValue() !== value) { model.setValue(value); }
-  })(#, #)"""}
-
-proc udForceTokenization(model: js, maxLines: int) {.importjs: """
-  (function(model, maxLines) {
-    if (!model || typeof model.getLineCount !== 'function') { return; }
-    var count = model.getLineCount() | 0;
-    if (count <= 0) { return; }
-    var upTo = count > maxLines ? maxLines : count;
-    // `model.tokenization` is where monaco-editor 0.54 keeps it; the bare
-    // `model.forceTokenization` is the older spelling. Neither is guaranteed
-    // by `monaco.d.ts`, so a build without either must degrade to the
-    // untokenized deleted lines rather than throw during a tab mount.
-    var owner = (model.tokenization && typeof model.tokenization.forceTokenization === 'function')
-      ? model.tokenization
-      : (typeof model.forceTokenization === 'function' ? model : null);
-    if (!owner) {
-      console.warn('unified diff: this Monaco has no forceTokenization; ' +
-                   'deleted lines will render without syntax tokens');
-      return;
-    }
-    try {
-      owner.forceTokenization(upTo);
-    } catch (err) {
-      console.warn('unified diff: forcing tokenization of the original model failed', err);
-    }
-  })(#, #)""".}
-  ## Tokenize the ORIGINAL model up front, so the deleted lines are coloured.
-  ##
-  ## Monaco's inline diff draws each deletion as a `view-lines line-delete`
-  ## view zone, and it builds that zone from the ORIGINAL model's tokens —
-  ## `oe.originalRange.mapToLineArray(n => Ae.tokenization.getLineTokens(n))`
-  ## in the shipped bundle. `getLineTokens` returns whatever tokenization has
-  ## already reached; it does not ask for any.
-  ##
-  ## And nothing ever asks. Tokenization is driven by what is RENDERED, and in
-  ## an inline diff the original editor is a few-pixel gutter strip that never
-  ## renders a line of text — so every deleted line came back as one `mtk1`
-  ## run, whatever language the model was created with. UD-1 measured exactly
-  ## that and recorded `experimental.useTrueInlineView` as the only known fix;
-  ## it is not, and that option was never really a fix for this, because it
-  ## also merges each deletion and its replacement into one line, which is a UX
-  ## decision rather than a rendering one — and it would have removed the
-  ## before/after pair the `diff-intraline` view exists to show.
-  ##
-  ## Capped, because this is synchronous work proportional to the file. A diff
-  ## whose old side is longer than the cap keeps flat deleted lines past it,
-  ## which is the pre-existing behaviour rather than a new failure.
-
-proc udRebuildDeletedLineZones(diffEditor: js) {.importjs: """
-  (function(e) {
-    if (!e || typeof e.updateOptions !== 'function') { return; }
-    try {
-      // Toggled and restored in the SAME synchronous block, so the option ends
-      // where `initEditor` set it and no diff is ever computed under the other
-      // value — what the pair does is invalidate the computation that builds
-      // the zones, which is the only public way in.
-      //
-      // `ignoreTrimWhitespace` and not `renderIndicators`: both were tried in
-      // the running product and only this one rebuilds the zones. The zones
-      // are rebuilt when the DIFF result changes, not when a rendering option
-      // does, so an option the diff does not depend on invalidates nothing.
-      e.updateOptions({ ignoreTrimWhitespace: true });
-      e.updateOptions({ ignoreTrimWhitespace: false });
-    } catch (err) {
-      console.warn('unified diff: could not rebuild the deleted-line zones', err);
-    }
-  })(#)""".}
-  ## Rebuild the deleted lines' view zones, so they pick up the tokens.
-  ##
-  ## Monaco builds each zone ONCE, out of whatever `getLineTokens` answers at
-  ## that instant, and never rebuilds it when tokenization catches up — there
-  ## is no `onDidChangeTokens` path into that computation. Measured in the
-  ## running product, and the measurement is what this pair of calls is for:
-  ## the original model's line 4 (`  let y = x * 2;`) reports nine tokens with
-  ## foregrounds `[1,23,1,25,1,25,1,34,25]`, and the zone rendered from it
-  ## carries a single `mtk1` run. Forcing the tokenization earlier does not
-  ## help — it is already done by then; forcing the ZONE to be rebuilt does,
-  ## and turns the same line into `mtk1 mtk23 mtk25 mtk34 mtk17`.
-  ##
-  ## Scheduled rather than run inline, and re-checked rather than fired once:
-  ## the invalidation only helps once a zone EXISTS to be rebuilt, and the diff
-  ## is computed off the main thread, so "one macrotask later" is a guess. See
-  ## `scheduleDeletedLineTokens`.
-
-proc udDeletedLineTokenClasses(hostId: cstring): int {.importjs: """
-  (function(hostId) {
-    var host = document.getElementById(hostId);
-    if (!host) { return -1; }
-    var zones = host.querySelectorAll('.view-lines.line-delete');
-    if (zones.length === 0) { return -1; }
-    var seen = {};
-    var count = 0;
-    zones.forEach(function(zone) {
-      zone.querySelectorAll("span[class^='mtk']").forEach(function(span) {
-        var m = /\bmtk\d+\b/.exec(span.className);
-        if (m && !seen[m[0]]) { seen[m[0]] = true; count += 1; }
-      });
-    });
-    return count;
-  })(#)""".}
-  ## How many distinct `mtk<n>` token classes the deleted lines carry, or `-1`
-  ## when there is no deleted line to ask about.
-  ##
-  ## `1` is Monaco's "I have no tokens for these" answer and is what the defect
-  ## looks like; `-1` is a diff with no deletion in it, which is not a defect
-  ## and must not be retried forever.
-
-const DiffTokenizeLineLimit* = 5000
-  ## How far `udForceTokenization` will tokenize an original model in one go.
-  ##
-  ## Whole-file models (UD-2) mean this is the file's length, not a hunk's, so
-  ## it needs a ceiling. 5000 lines of a Monarch grammar is a few milliseconds;
-  ## the largest file in the review corpora is two orders of magnitude under
-  ## it, and a reviewer scrolling a 5000-line diff has other problems.
-
-proc udUpdateOptions(editor: MonacoEditor, options: JsObject)
-  {.importjs: "#.updateOptions(#)".}
-
-proc udUpdateDiffOptions(diffEditor: js, options: JsObject)
-  {.importjs: "(function(e, o) { if (e) { e.updateOptions(o); } })(#, #)".}
-  ## Options on the DIFF editor rather than on one of its two code editors —
-  ## `hideUnchangedRegions` is the diff's, not a code editor's.
-
-proc udOnMouseDown(editor: MonacoEditor, handler: proc(e: js))
-  {.importjs: "#.onMouseDown(#)".}
-
-proc udScrollTop(editor: MonacoEditor): int
-  {.importjs: "#.getScrollTop()".}
-
-proc udSetScrollTop(editor: MonacoEditor, top: int)
-  {.importjs: "#.setScrollTop(#)".}
-
-# Monaco's mouse event carries `target.position` only when the pointer is over
-# content (it is absent over the scrollbar, the overview ruler and past the
-# last line), so every read below is guarded on the JS side rather than
-# through Nim's `isNil`, which does not describe `undefined`.
-proc udMouseLine(e: js): int
-  {.importjs: """(function(e) {
-    return (e && e.target && e.target.position) ? e.target.position.lineNumber : 0;
-  })(#)""".}
-proc udMouseShift(e: js): bool
-  {.importjs: "(function(e) { return !!(e && e.event && e.event.shiftKey); })(#)".}
-proc udMouseCtrl(e: js): bool
-  {.importjs: """(function(e) {
-    return !!(e && e.event && (e.event.ctrlKey || e.event.metaKey));
-  })(#)""".}
-
-proc udAddViewZone(editor: MonacoEditor, zone: js): int {.importjs: """
-  (function(editor, zone) {
-    var id = null;
-    editor.changeViewZones(function(accessor) { id = accessor.addZone(zone); });
-    return id;
-  })(#, #)""".}
-  ## Monaco's view zones can only be mutated inside a `changeViewZones`
-  ## transaction, which is why this is a wrapper rather than a direct call.
-  ## Identical in shape to `ui/flow.nim`'s `addMonacoViewZone`, which is what
-  ## renders the loop iteration slider — §7 asks for the same mechanism, so it
-  ## is the same call.
-
-proc udRemoveViewZone(editor: MonacoEditor, zoneId: int) {.importjs: """
-  (function(editor, id) {
-    editor.changeViewZones(function(accessor) { accessor.removeZone(id); });
-  })(#, #)""".}
-
-proc udLineNumberFn(labels: seq[cstring]): js
-  {.importjs: """(function(labels) {
-    return function(n) {
-      return (n >= 1 && n <= labels.length) ? labels[n - 1] : '';
-    };
-  })(#)""".}
-  ## Monaco's ``lineNumbers`` option accepts a callback returning the label for
-  ## a model line.  That is how one gutter carries the two columns the DOM
-  ## renderer drew side by side (``deepreview-unified-gutter-old`` / ``-new``);
-  ## the labels themselves are built by ``diff_document.lineNumberLabels``.
-
+# The Monaco bindings, the editor's options, its decorations and the value
+# bands are `review_diff_editor`'s: the half of this tab that needs no `Data`,
+# shared with the StoryBook bundle's review story.
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -346,7 +171,7 @@ proc ensureUnifiedDiffVM*(self: UnifiedDiffComponent): VCSVM =
     return nil
   if unifiedDiffVMInstances.hasKey(self.scopedKey()):
     return unifiedDiffVMInstances[self.scopedKey()]
-  result = createVCSVM()
+  result = createPageLived(proc(): VCSVM = createVCSVM())
   unifiedDiffVMInstances[self.scopedKey()] = result
 
 proc ensureSourceCache(self: UnifiedDiffComponent): SourceTextCache =
@@ -376,6 +201,22 @@ proc forgetUnifiedDiffTab*(componentId: int) =
     discard jsDelete(unifiedDiffSourceCaches[componentId])
   if unifiedDiffComponentRefs.hasKey(componentId):
     discard jsDelete(unifiedDiffComponentRefs[componentId])
+  unifiedDiffValueTrackers.del(componentId)
+  unifiedDiffBranchTables.del(componentId)
+  unifiedDiffHydrationSerial.del(componentId)
+  unifiedDiffOmniOptions.del(componentId)
+  unifiedDiffInlineCollections.del(componentId)
+  if unifiedDiffContextMenus.hasKey(componentId):
+    let disp = unifiedDiffContextMenus[componentId]
+    if not disp.isNil: disp()
+    unifiedDiffContextMenus.del(componentId)
+  if unifiedDiffScrollDisposables.hasKey(componentId):
+    let sh = unifiedDiffScrollDisposables[componentId]
+    if not sh.isNil:
+      {.emit: "if (`sh` && typeof `sh`.dispose === 'function') `sh`.dispose();".}
+    unifiedDiffScrollDisposables.del(componentId)
+  unifiedDiffSelectorEntries.del(componentId)
+  unifiedDiffHiddenKeys.del(componentId)
 
 # ---------------------------------------------------------------------------
 # Data loading
@@ -531,30 +372,8 @@ proc diffRows(self: UnifiedDiffComponent): seq[VCSDiffFileRow] =
   for fileIdx, file in self.diffData.files:
     if file.diff.isNil or file.diff.hunks.len == 0:
       continue
-    var hunks: seq[VCSHunkRow] = @[]
-    for hunk in file.diff.hunks:
-      var lines: seq[VCSDiffLineRow] = @[]
-      for line in hunk.lines:
-        lines.add(VCSDiffLineRow(
-          lineType: safeStr(line.`type`),
-          content: safeStr(line.content),
-          oldLine: line.oldLine,
-          newLine: line.newLine))
-      hunks.add(VCSHunkRow(
-        oldStart: hunk.oldStart,
-        oldCount: hunk.oldCount,
-        newStart: hunk.newStart,
-        newCount: hunk.newCount,
-        lines: lines))
-    let path = safeStr(file.path)
-    result.add(VCSDiffFileRow(
-      fileIndex: fileIdx,
-      status: safeStr(file.diff.status),
-      path: path,
-      additions: file.diff.linesAdded,
-      deletions: file.diff.linesRemoved,
-      hunks: hunks,
-      sourceLines: self.sourceLinesFor(file, path)))
+    result.add(reviewDiffFileRow(
+      file, fileIdx, self.sourceLinesFor(file, safeStr(file.path))))
 
 # ---------------------------------------------------------------------------
 # Agent diff registry — raw original/modified content from agent activity
@@ -576,6 +395,400 @@ proc registerAgentDiffEntry*(key: string; paths, originals, modifieds: seq[strin
     })
   agentDiffRegistry[cstring(key)] = arr.toJs
 
+proc appendFlowWindowIfMatching(acc: var seq[FlowLayoutWindow];
+                                seenKeys: var seq[string];
+                                win: FlowLayoutWindow;
+                                targetPath: string;
+                                fallbackPath = "") =
+  if win.steps.len == 0 and win.relevantStepCount.len == 0:
+    return
+  let winPath =
+    if win.highLevelPath.len > 0: win.highLevelPath
+    elif win.path.len > 0: win.path
+    else: fallbackPath
+  if not pathsMatchForReview(winPath, targetPath):
+    return
+  let dedupKey = invocationIdentityKey(win)
+  if dedupKey in seenKeys:
+    return
+  seenKeys.add(dedupKey)
+  acc.add(win)
+
+proc collectActiveFlowWindowsForPath(data: Data; targetPath: string): seq[FlowLayoutWindow] =
+  ## Collect live `FlowLayoutWindow`s from the active recorded session (open
+  ## editors + active `FlowVM.layoutWindows`) matching `targetPath`.
+  result = @[]
+  if data.isNil or targetPath.len == 0:
+    return
+  var seenKeys: seq[string] = @[]
+
+  # 1. Active session's FlowVM layout windows (holds decoded flow windows for the current stop).
+  let sessionVm = data.activeSessionVM()
+  if not sessionVm.isNil and not sessionVm.flowVM.isNil:
+    for win in sessionVm.flowVM.layoutWindows.val:
+      appendFlowWindowIfMatching(result, seenKeys, win, targetPath)
+
+  # 2. Any open source editor tabs whose FlowComponent holds a loaded flow window.
+  if not data.ui.isNil:
+    for edKey, ed in data.ui.editors:
+      if ed.isNil or ed.flow.isNil or ed.flow.flow.isNil:
+        continue
+      let edPath =
+        if not ed.path.isNil and ed.path.len > 0: $ed.path
+        else: $edKey
+      appendFlowWindowIfMatching(result, seenKeys, ed.flow.flow[], targetPath, edPath)
+
+proc applyAdaptedCollectionToFile(tabKey: int; file: DeepReviewFileData;
+                                  path, original, modified: string;
+                                  windows: openArray[FlowLayoutWindow]): bool =
+  ## Populate `file` (`functions`, `loops`, `flow`, `coverage`, `flags`) and
+  ## `unifiedDiffBranchTables[tabKey]` from all collected `FlowLayoutWindow`s.
+  if windows.len == 0:
+    return false
+  let collection = adaptFlowWindowsToDeepReview(windows, original, modified)
+  if collection.invocations.len == 0 and collection.coverage.len == 0:
+    return false
+
+  file.functions = @[]
+  file.loops = @[]
+  file.flow = @[]
+  file.coverage = @[]
+
+  for fn in collection.functions:
+    file.functions.add(DeepReviewFunctionCoverage(
+      name: cstring(fn.name),
+      startLine: fn.startLine,
+      endLine: fn.endLine,
+      callCount: fn.callCount,
+      executionCount: fn.executionCount,
+    ))
+  for lp in collection.loops:
+    file.loops.add(DeepReviewLoop(
+      loopId: lp.loopId,
+      headerLine: lp.headerLine,
+      startLine: lp.startLine,
+      endLine: lp.endLine,
+      totalIterations: lp.totalIterations,
+    ))
+
+  if not unifiedDiffBranchTables.hasKey(tabKey):
+    unifiedDiffBranchTables[tabKey] = initTable[string, seq[AdaptedBranchInfo]]()
+  for inv in collection.invocations:
+    var drSteps: seq[DeepReviewFlowStep] = @[]
+    for st in inv.steps:
+      var drVals: seq[DeepReviewVariableValue] = @[]
+      for v in st.values:
+        drVals.add(DeepReviewVariableValue(
+          name: cstring(v.name),
+          value: cstring(v.value),
+          kind: cstring(v.kind),
+          truncated: v.truncated,
+          structured: nil,
+        ))
+      drSteps.add(DeepReviewFlowStep(
+        line: st.line,
+        stepCount: st.stepCount,
+        rrTicks: st.rrTicks,
+        loopId: st.loopId,
+        iteration: st.iteration,
+        values: drVals,
+      ))
+    if drSteps.len > 0:
+      file.flow.add(DeepReviewFunctionFlow(
+        functionKey: cstring(inv.functionKey),
+        executionIndex: inv.executionIndex,
+        steps: drSteps,
+      ))
+      let brKey = path & ":" & inv.functionKey & ":" & $inv.executionIndex
+      unifiedDiffBranchTables[tabKey][brKey] = inv.branches
+
+  for cov in collection.coverage:
+    file.coverage.add(DeepReviewLineCoverage(
+      line: cov.line,
+      executionCount: cov.executionCount,
+      sampleCount: cov.executionCount,
+      executed: cov.executed,
+      unreachable: false,
+      partial: false,
+    ))
+
+  let hasFlow = file.flow.len > 0
+  let hasCov = file.coverage.len > 0
+  file.flags = DeepReviewFileFlags(
+    hasSymbols: false,
+    hasCoverage: hasCov,
+    hasFlow: hasFlow,
+    isUnreachable: false,
+    isPartial: false,
+  )
+  hasFlow or hasCov
+
+proc populateAgentFileWithActiveTrace(tabKey: int; data: Data; file: DeepReviewFileData;
+                                      path, original, modified: string): bool =
+  ## Synchronously enrich an agent-diff `DeepReviewFileData` with live trace
+  ## windows already held in memory for the active recorded session.
+  let windows = collectActiveFlowWindowsForPath(data, path)
+  applyAdaptedCollectionToFile(tabKey, file, path, original, modified, windows)
+
+type
+  TraceCallCandidate = object
+    path: string
+    line: int
+    rrTicks: int
+    functionName: string
+    functionFirst: int
+    functionLast: int
+
+proc extractCallCandidatesFromSearchBody(body: JsObject): seq[TraceCallCandidate] =
+  result = @[]
+  if body.isNil or body.isUndefined:
+    return
+  let rawStr = $udJsonStringify(body)
+  if rawStr.len == 0:
+    return
+  try:
+    let node = parseJson(rawStr)
+    let callsNode =
+      if node.kind == JObject and node.hasKey("calls") and node["calls"].kind == JArray:
+        node["calls"]
+      elif node.kind == JArray:
+        node
+      else:
+        nil
+    if callsNode.isNil:
+      return
+    for item in callsNode:
+      if item.kind != JObject:
+        continue
+      let loc = item{"location"}
+      if loc.isNil or loc.kind != JObject:
+        continue
+      var callPath = loc{"highLevelPath"}.getStr("")
+      if callPath.len == 0:
+        callPath = loc{"path"}.getStr("")
+      let callLine =
+        if loc{"highLevelLine"}.getInt(0) > 0: loc{"highLevelLine"}.getInt(0)
+        else: loc{"line"}.getInt(0)
+      let ticks = loc{"rrTicks"}.getInt(0)
+      var fnName = loc{"highLevelFunctionName"}.getStr("")
+      if fnName.len == 0:
+        fnName = loc{"functionName"}.getStr("")
+      if fnName.len == 0:
+        fnName = item{"rawName"}.getStr("")
+      if callPath.len == 0 or ticks <= 0:
+        continue
+      result.add(TraceCallCandidate(
+        path: callPath,
+        line: callLine,
+        rrTicks: ticks,
+        functionName: fnName,
+        functionFirst: loc{"functionFirst"}.getInt(0),
+        functionLast: loc{"functionLast"}.getInt(0),
+      ))
+  except CatchableError:
+    discard
+
+proc collectStoreCallCandidates(data: Data): seq[TraceCallCandidate] =
+  result = @[]
+  if data.isNil:
+    return
+  let sessionVm = data.activeSessionVM()
+  if sessionVm.isNil or sessionVm.store.isNil:
+    return
+  for cl in sessionVm.store.calltrace.lines.val:
+    let callPath =
+      if cl.location.file.len > 0: cl.location.file
+      else: ""
+    if callPath.len == 0 or cl.rrTicks == 0'u64:
+      continue
+    result.add(TraceCallCandidate(
+      path: callPath,
+      line: cl.location.line,
+      rrTicks: int(cl.rrTicks),
+      functionName: cl.name,
+      functionFirst: 0,
+      functionLast: 0,
+    ))
+
+proc applyFlowDecorations(self: UnifiedDiffComponent; doc: DiffDocument)
+proc rebuildInvocationZones(self: UnifiedDiffComponent; doc: DiffDocument)
+
+when not defined(ctInExtension):
+  proc probeSingleInvocationFlow(dapApi: DapApi; cand: TraceCallCandidate):
+      Future[tuple[ok: bool, win: FlowLayoutWindow]] =
+    ## Issue one private `ct/load-flow` side-replay request for `cand` and
+    ## capture its `ct/updated-flow` payload without touching `FlowVM` or open
+    ## source editors.
+    newPromise proc(resolve: proc(res: tuple[ok: bool, win: FlowLayoutWindow])) =
+      var done = false
+      var timerId = -1
+      proc finish(ok: bool; win: FlowLayoutWindow) =
+        if done:
+          return
+        done = true
+        setPrivateFlowInterceptor(nil)
+        if timerId >= 0:
+          windowClearTimeout(timerId)
+          timerId = -1
+        resolve((ok: ok, win: win))
+
+      setPrivateFlowInterceptor(proc(incomingDap: DapApi; rawValue: JsObject): bool =
+        if incomingDap != dapApi or rawValue.isNil:
+          return false
+        if udHasOwn(rawValue, cstring"mode") and $rawValue["mode"].to(cstring) == "diff":
+          return false
+        let rawJson = $udJsonStringify(rawValue)
+        if rawJson.len == 0:
+          finish(false, FlowLayoutWindow(tabSize: 4))
+          return true
+        try:
+          let node = parseJson(rawJson)
+          let unreadable = restoreElidedFlowValues(node)
+          if unreadable.len > 0:
+            finish(false, FlowLayoutWindow(tabSize: 4))
+            return true
+          let views = node{"viewUpdates"}
+          if not views.isNil and views.kind == JArray and views.len > 0:
+            var win = flowLayoutWindowOf(views[0], node)
+            if win.functionName.len == 0:
+              win.functionName = cand.functionName
+            if win.highLevelPath.len == 0 and win.path.len == 0:
+              win.path = cand.path
+            finish(win.steps.len > 0 or win.relevantStepCount.len > 0, win)
+          else:
+            finish(false, FlowLayoutWindow(tabSize: 4))
+        except CatchableError:
+          finish(false, FlowLayoutWindow(tabSize: 4))
+        true
+      )
+
+      timerId = windowSetTimeout(proc() =
+        finish(false, FlowLayoutWindow(tabSize: 4))
+      , 3000)
+
+      let args = js{
+        flowMode: cstring"call",
+        location: js{
+          path: cstring(cand.path),
+          highLevelPath: cstring(cand.path),
+          line: cand.line,
+          rrTicks: cand.rrTicks,
+          functionName: cstring(cand.functionName),
+          functionFirst: cand.functionFirst,
+          functionLast: cand.functionLast
+        }
+      }
+      dapApi.sendCtRequestForOutcome(CtLoadFlow, args, proc(outcome: DapRequestOutcome) =
+        if not outcome.succeeded:
+          finish(false, FlowLayoutWindow(tabSize: 4))
+      , private = true)
+
+  proc searchAllTraceCalls(dapApi: DapApi; data: Data): Future[seq[TraceCallCandidate]] =
+    newPromise proc(resolve: proc(res: seq[TraceCallCandidate])) =
+      var done = false
+      proc finish(cands: seq[TraceCallCandidate]) =
+        if done:
+          return
+        done = true
+        resolve(cands)
+      let fallback = collectStoreCallCandidates(data)
+      if dapApi.isNil or not dapApi.hasReplay:
+        finish(fallback)
+        return
+      dapApi.sendCtRequestForOutcome(CtSearchCalltrace,
+        js{value: cstring".*", limit: 500},
+        proc(outcome: DapRequestOutcome) =
+          if outcome.succeeded:
+            let found = extractCallCandidatesFromSearchBody(outcome.body)
+            if found.len > 0:
+              finish(found)
+              return
+          finish(fallback)
+      , private = true)
+
+  proc hydrateAgentFilesFromActiveTrace(
+      self: UnifiedDiffComponent;
+      tabKey, serial: int;
+      expectedDiff: DeepReviewData;
+      fileSpecs: seq[tuple[file: DeepReviewFileData, path, original, modified: string]]) {.async.} =
+    ## Enumerate ALL recorded calls in the active trace matching each modified
+    ## file in this LiveDiff tab, load each invocation's real `FlowLayoutWindow`
+    ## via private side-replay `ct/load-flow` probes, and repaint the tab once
+    ## every invocation (`Call 1 / N` ↔ `Call N / N`) is populated.
+    if self.isNil or self.data.isNil or self.data.dapApi.isNil:
+      return
+    let dapApi = self.data.dapApi
+    if not dapApi.hasReplay:
+      return
+    let allCalls = await searchAllTraceCalls(dapApi, self.data)
+    if allCalls.len == 0:
+      return
+    if unifiedDiffHydrationSerial.getOrDefault(tabKey, -1) != serial or
+       self.diffData != expectedDiff:
+      return
+
+    const MaxInvocationsPerFile = 24
+    var anyUpdated = false
+    for spec in fileSpecs:
+      if unifiedDiffHydrationSerial.getOrDefault(tabKey, -1) != serial or
+         self.diffData != expectedDiff:
+        return
+      var windows = collectActiveFlowWindowsForPath(self.data, spec.path)
+      var existingEntryTicks = initHashSet[int]()
+      for w in windows:
+        let t = windowFirstStepRRTicks(w)
+        if t > 0:
+          existingEntryTicks.incl(t)
+
+      var matchingCalls: seq[TraceCallCandidate] = @[]
+      var seenTicks = initHashSet[int]()
+      for cand in allCalls:
+        if not pathsMatchForReview(cand.path, spec.path):
+          continue
+        if cand.rrTicks in seenTicks:
+          continue
+        seenTicks.incl(cand.rrTicks)
+        matchingCalls.add(cand)
+
+      if matchingCalls.len == 0:
+        continue
+
+      var probedCount = 0
+      for cand in matchingCalls:
+        if probedCount >= MaxInvocationsPerFile:
+          break
+        if cand.rrTicks in existingEntryTicks:
+          continue
+        if unifiedDiffHydrationSerial.getOrDefault(tabKey, -1) != serial or
+           self.diffData != expectedDiff:
+          return
+        let res = await probeSingleInvocationFlow(dapApi, cand)
+        inc probedCount
+        if res.ok:
+          windows.add(res.win)
+          let entryTick = windowFirstStepRRTicks(res.win)
+          if entryTick > 0:
+            existingEntryTicks.incl(entryTick)
+
+      if unifiedDiffHydrationSerial.getOrDefault(tabKey, -1) != serial or
+         self.diffData != expectedDiff:
+        return
+
+      if applyAdaptedCollectionToFile(
+          tabKey, spec.file, spec.path, spec.original, spec.modified, windows):
+        anyUpdated = true
+        if unifiedDiffValueTrackers.hasKey(tabKey):
+          unifiedDiffValueTrackers[tabKey].clearFile(spec.path)
+
+    if anyUpdated and self.diffData == expectedDiff:
+      self.diffData.recordingCount = 1
+      if self.editorInitialized and not self.editor.isNil:
+        let vm = self.ensureUnifiedDiffVM()
+        if not vm.isNil:
+          let doc = diffPairFor(vm).modified
+          self.applyFlowDecorations(doc)
+          self.rebuildInvocationZones(doc)
+
 proc loadFromAgentRegistry(self: UnifiedDiffComponent): bool =
   ## Fill the tab from the in-memory agent diff registry.  Returns true when
   ## the target is an ``agent-diff:`` one and the registry entry exists.
@@ -588,47 +801,65 @@ proc loadFromAgentRegistry(self: UnifiedDiffComponent): bool =
     return false
   let entries = agentDiffRegistry[ckey]
   let count = entries.length.to(int)
+  let tabKey = self.scopedKey()
   var files: seq[DeepReviewFileData] = @[]
+  var hydrateSpecs: seq[tuple[file: DeepReviewFileData, path, original, modified: string]] = @[]
+  var traceRecordingCount = 0
   for i in 0 ..< count:
     let e = entries[i]
     let path = $(e.path.to(cstring))
     let original = $(e.original.to(cstring))
     let modified = $(e.modified.to(cstring))
-    let origLines = original.splitLines()
-    let modLines = modified.splitLines()
-    var hunkLines: seq[DeepReviewHunkLine] = @[]
-    var oldNum = 1
-    for line in origLines:
-      hunkLines.add(DeepReviewHunkLine(
-        `type`: cstring"removed", content: cstring(line),
-        oldLine: oldNum, newLine: 0))
-      inc oldNum
-    var newNum = 1
-    for line in modLines:
-      hunkLines.add(DeepReviewHunkLine(
-        `type`: cstring"added", content: cstring(line),
-        oldLine: 0, newLine: newNum))
-      inc newNum
-    files.add(DeepReviewFileData(
+    let computed = computeDiffHunks(original, modified, contextLines = 3)
+    var drHunks: seq[DeepReviewHunk] = @[]
+    for h in computed.hunks:
+      var drLines: seq[DeepReviewHunkLine] = @[]
+      for ln in h.lines:
+        drLines.add(DeepReviewHunkLine(
+          `type`: cstring($ln.kind),
+          content: cstring(ln.content),
+          oldLine: ln.oldLine,
+          newLine: ln.newLine,
+        ))
+      drHunks.add(DeepReviewHunk(
+        oldStart: h.oldStart, oldCount: h.oldCount,
+        newStart: h.newStart, newCount: h.newCount,
+        lines: drLines,
+      ))
+    let statusStr =
+      if original.len == 0 and modified.len > 0: cstring"A"
+      elif modified.len == 0 and original.len > 0: cstring"D"
+      else: cstring"M"
+    let fileData = DeepReviewFileData(
       path: cstring(path),
       sourceContent: cstring(modified),
       symbols: @[], coverage: @[], functions: @[], loops: @[], flow: @[],
       diff: DeepReviewFileDiff(
-        status: cstring"M",
-        linesAdded: modLines.len,
-        linesRemoved: origLines.len,
-        hunks: @[DeepReviewHunk(
-          oldStart: 1, oldCount: origLines.len,
-          newStart: 1, newCount: modLines.len,
-          lines: hunkLines)])))
+        status: statusStr,
+        linesAdded: computed.linesAdded,
+        linesRemoved: computed.linesRemoved,
+        hunks: drHunks))
+    if populateAgentFileWithActiveTrace(tabKey, self.data, fileData, path, original, modified):
+      traceRecordingCount = 1
+    files.add(fileData)
+    hydrateSpecs.add((file: fileData, path: path, original: original, modified: modified))
   let title =
-    if count == 1: cstring("Agent Diff: " & $files[0].path)
-    else: cstring"Agent Unified Diff"
-  self.diffData = DeepReviewData(
+    if count == 1:
+      let p = $files[0].path
+      let slashIdx = p.rfind('/')
+      let baseName = if slashIdx >= 0: p[slashIdx + 1 .. ^1] else: p
+      cstring("LiveDiff: " & baseName)
+    else: cstring"LiveDiff"
+  let builtDiff = DeepReviewData(
     commitSha: cstring"", baseCommitSha: cstring"",
-    collectionTimeMs: 0, recordingCount: 0,
+    collectionTimeMs: 0, recordingCount: traceRecordingCount,
     sessionTitle: title, files: files)
+  self.diffData = builtDiff
   self.reviewBacked = true
+  when not defined(ctInExtension):
+    let nextSerial = unifiedDiffHydrationSerial.getOrDefault(tabKey, 0) + 1
+    unifiedDiffHydrationSerial[tabKey] = nextSerial
+    discard hydrateAgentFilesFromActiveTrace(self, tabKey, nextSerial, builtDiff, hydrateSpecs)
   true
 
 proc ensureLoaded(self: UnifiedDiffComponent) =
@@ -660,72 +891,21 @@ proc ensureLoaded(self: UnifiedDiffComponent) =
 proc editorHostId*(componentId: int): string =
   fmt"unifiedDiffEditor-{componentId}"
 
-proc monacoDecorations(doc: DiffDocument;
-                       selected: openArray[(int, int)]): seq[JsObject] =
-  ## Turn the pure decorations into Monaco descriptors.  One per line, whole
-  ## line, with the `+` / `-` marker in the line-decorations lane.
-  result = @[]
-  for decoration in decorationsFor(doc, selected):
-    # Read EVERY field this descriptor needs into a local *before* building it.
-    #
-    # `js{...}` closes over every expression it is given, and `items` over the
-    # `seq[DiffDecoration]` `decorationsFor` returns yields `lent
-    # DiffDecoration` — a borrowed view of an element of a temporary seq.
-    # Capturing that view in a closure that outlives the loop iteration is
-    # exactly the lifetime error the compiler refuses ("'decoration' is of
-    # type <lent DiffDecoration> which cannot be captured"), and it refuses it
-    # on the JavaScript backend, where this proc actually runs.  Copying the
-    # scalars out first means the closure captures owned values, which is what
-    # it needs: the descriptor is handed to Monaco and kept, while the seq
-    # backing `decoration` is gone by the time this proc returns.
-    #
-    # `marginClass` is here because it was NOT, and one missed field is enough:
-    # the rule is per-EXPRESSION, so hoisting four of five left the fifth
-    # reading `decoration` inside the closure and `nix build .#codetracer` died
-    # compiling `ui.js` at the `marginClassName:` line — the same diagnostic the
-    # paragraph above describes, from the one site it did not cover. Anything
-    # added to this descriptor must be read into a local here too.
-    let
-      lineNumber = decoration.line
-      lineClass = cstring(decoration.className)
-      gutterClass = cstring(decoration.gutterClassName)
-      lineNumberClass = cstring(decoration.lineNumberClassName)
-      marginClass = cstring(decoration.marginClassName)
-    result.add(js{
-      range: js{
-        startLineNumber: lineNumber,
-        startColumn: 1,
-        endLineNumber: lineNumber,
-        endColumn: 1
-      },
-      options: js{
-        isWholeLine: true,
-        className: lineClass,
-        linesDecorationsClassName: gutterClass,
-        # Colours the `+` / `-` the gutter LABEL carries since UD-1.
-        lineNumberClassName: lineNumberClass,
-        # Paints the margin as well as the content, so the `@@` divider is a
-        # full-bleed separator sharing its left edge with a collapsed region's
-        # band. Empty on every other kind — see `diff_document.marginClassFor`.
-        marginClassName: marginClass
-      }
-    })
 
 proc rebuildLineLabels(self: UnifiedDiffComponent; pair: DiffPair) =
-  ## Recompute the dual old/new gutter labels for both models.
+  ## Recompute the dual old/new gutter labels for both models
+  ## (`review_diff_editor.reviewDiffLineLabels`).
   ##
   ## Monaco's ``lineNumbers`` callback closes over these sequences, so they
   ## must be refilled — not replaced — whenever a model's content changes, or
   ## the gutter keeps describing the previous document.
-  # The NUMBER column's width; `lineNumberColumnWidth` adds the marker's
-  # character on top of it for the option Monaco is given.
-  let width = max(lineNumberWidth(pair.original), lineNumberWidth(pair.modified))
+  let (labels, originalLabels) = reviewDiffLineLabels(pair)
   self.lineLabels.setLen(0)
-  for label in lineNumberLabels(pair.modified, dsModified, width):
-    self.lineLabels.add(cstring(label))
+  for label in labels:
+    self.lineLabels.add(label)
   self.originalLineLabels.setLen(0)
-  for label in lineNumberLabels(pair.original, dsOriginal, width):
-    self.originalLineLabels.add(cstring(label))
+  for label in originalLabels:
+    self.originalLineLabels.add(label)
 
 proc applyDecorations(self: UnifiedDiffComponent) =
   ## Publish each side's per-line decorations onto its own editor.
@@ -781,430 +961,46 @@ proc reviewFlowFile(self: UnifiedDiffComponent):
     if not file.diff.isNil and file.diff.hunks.len > 0:
       return (file, index)
 
+# Which invocation each function shows, and what it recorded on each line, is
+# `review_diff_editor`'s (`reviewDisplayedPlansOf` and its neighbours): the tab
+# only says which file of its review that is.
 proc reviewInvocationZonesFor(self: UnifiedDiffComponent; doc: DiffDocument):
     seq[ReviewInvocationZone] =
   let (file, fileIndex) = self.reviewFlowFile()
-  if file.isNil:
-    return @[]
-  let path = safeStr(file.path)
-  var ordinals: seq[(string, int)] = @[]
-  let functions = reviewFunctionInvocations(file)
-  for fn in functions:
-    ordinals.add((fn.functionKey, reviewInvocationOrdinal(path, fn.functionKey)))
-  reviewInvocationZones(doc, fileIndex, functions, ordinals)
+  reviewInvocationZonesOf(file, fileIndex, doc)
 
 proc reviewLoopIterationsFor(self: UnifiedDiffComponent;
                              plan: ReviewFlowPlan): seq[(int, int)] =
-  ## The reader's chosen pass through every loop of `plan`, as
-  ## `review_flow_overlay` wants it.
-  ##
-  ## Read for every loop the plan carries rather than only the ones with a
-  ## control, so a loop that ran once (no control) still resolves to iteration
-  ## 0 by the same path as one that ran six times.
-  result = @[]
-  for loopIndex in 1 ..< plan.loops.len:
-    result.add((loopIndex,
-                reviewLoopIteration(plan.path, plan.functionKey, loopIndex)))
-
-proc reviewDisplayedPlans(self: UnifiedDiffComponent; doc: DiffDocument):
-    seq[ReviewFlowPlan] =
-  ## The invocation each on-screen function is currently showing.
-  ##
-  ## One invocation *per function*, chosen by the invocation zones, so the
-  ## annotations a reader sees always describe the calls the controls above them
-  ## name.
-  result = @[]
-  let (file, _) = self.reviewFlowFile()
-  if file.isNil:
-    return
-  for zone in self.reviewInvocationZonesFor(doc):
-    if zone.invocationIndex == NoInvocation:
-      continue
-    let plan = reviewFlowPlan(file, zone.invocationIndex)
-    if plan.found:
-      result.add(plan)
+  reviewLoopIterationsOf(plan)
 
 proc reviewFlowDecorationsFor(self: UnifiedDiffComponent; doc: DiffDocument):
     seq[ReviewFlowDecoration] =
-  ## Every displayed invocation's per-line flow, mapped onto this document.
-  result = @[]
   let (file, fileIndex) = self.reviewFlowFile()
-  if fileIndex < 0:
-    return
-  for plan in self.reviewDisplayedPlans(doc):
-    var update = FlowUpdate()
-    # The overload that takes the file: it fills the structured values the
-    # materialized collector now writes (UD-3) on top of everything the plan
-    # decides, so a review's `FlowStep.beforeValues` hold the recorder's own
-    # `Value`s wherever the dataset has them.
-    fillFlowUpdate(file, plan, update, ViewSource)
-    result.add(reviewFlowDecorations(
-      doc, fileIndex,
-      flowStyledLines(update.viewUpdates[ViewSource], update.finished)))
+  if file.isNil or fileIndex < 0:
+    return @[]
+  let tabKey = self.scopedKey()
+  let filePath = safeStr(file.path)
+  let hasTabBranches = unifiedDiffBranchTables.hasKey(tabKey)
+  result = @[]
+  for plan in reviewDisplayedPlansOf(file, fileIndex, doc):
+    let brKey = filePath & ":" & plan.functionKey & ":" & $plan.executionIndex
+    let branches =
+      if hasTabBranches: unifiedDiffBranchTables[tabKey].getOrDefault(brKey, @[])
+      else: @[]
+    let iters = reviewLoopIterationsOf(plan)
+    result.add(planLiveDiffFlowDecorations(doc, fileIndex, plan, iters, branches,
+                                           languageId = filePath))
 
 proc reviewValueAnnotationsFor(self: UnifiedDiffComponent; doc: DiffDocument;
                                maxColumns: int = 1):
     seq[ReviewValueAnnotation] =
-  ## Every displayed invocation's inline values (§4.4), mapped onto this
-  ## document — the values the *selected* call recorded, and (UD-3) a column
-  ## per recorded pass through any loop containing the line, starting at the
-  ## pass the loop control names.
-  result = @[]
-  let (_, fileIndex) = self.reviewFlowFile()
-  if fileIndex < 0:
-    return
-  for plan in self.reviewDisplayedPlans(doc):
-    result.add(reviewValueAnnotations(
-      doc, fileIndex, plan, self.reviewLoopIterationsFor(plan), maxColumns))
+  let (file, fileIndex) = self.reviewFlowFile()
+  reviewValueAnnotationsOf(file, fileIndex, doc, maxColumns)
 
 proc reviewLoopZonesFor(self: UnifiedDiffComponent; doc: DiffDocument):
     seq[ReviewLoopZone] =
-  result = @[]
-  let (_, fileIndex) = self.reviewFlowFile()
-  if fileIndex < 0:
-    return
-  for plan in self.reviewDisplayedPlans(doc):
-    result.add(reviewLoopZones(
-      doc, fileIndex, plan, self.reviewLoopIterationsFor(plan)))
-
-proc monacoFlowDecorations(decorations: seq[ReviewFlowDecoration]):
-    seq[JsObject] =
-  ## The standard Omniscience appearance: an *inline* class over the line's
-  ## text, exactly as `editor.nim`'s `toDeltaDecorations` applies
-  ## `MonacoLineStyle.inlineClass`.
-  result = @[]
-  for decoration in decorations:
-    # Owned copies before the descriptor — see `monacoDecorations` above for
-    # why a `lent` loop variable cannot cross into a `js{...}` closure.
-    let
-      lineNumber = decoration.modelLine
-      inlineClass = cstring(decoration.inlineClassName)
-    result.add(js{
-      range: js{
-        startLineNumber: lineNumber,
-        startColumn: 1,
-        endLineNumber: lineNumber,
-        endColumn: 100000
-      },
-      options: js{
-        isWholeLine: false,
-        inlineClassName: inlineClass
-      }
-    })
-
-# ---------------------------------------------------------------------------
-# The parallel value band (UD-3)
-# ---------------------------------------------------------------------------
-#
-#   "Keep the standard CodeTracer Omniscience appearance, produced by the same
-#    code path as normal debugging […] Inline variable values MUST NOT be
-#    rendered as text comments."  — DeepReview-GUI.md §4.4
-#
-# RV-5 met the "not a comment" half with Monaco *injected text* carrying the
-# debugger's class names. UD-3 replaces it, because injected text cannot be the
-# debugger's surface in the two ways that matter:
-#
-#   * it starts where the code line happens to END, so the values are a ragged
-#     trailing strip rather than the aligned columns the flow view draws — and
-#     a strip that starts further right is a strip that is cut off sooner,
-#     which is the clipping every UD-1 and UD-2 reviewer reported;
-#   * it is a flat run of spans, so a loop's several passes cannot be laid out
-#     side by side at all. RV-5 therefore showed ONE pass and made the loop
-#     control the only way to see the others.
-#
-# What replaces it is the parallel arrangement: one Monaco **content widget**
-# per annotated line, holding a `.flow-parallel` row built out of
-# `ui/flow_value_dom.nim` — the shared flow views, the same elements the
-# debugger's chips are — anchored at ONE `left` offset for every line, past the
-# longest line of the document, with one `.flow-parallel-values` column per
-# recorded pass. (The debugger's own builder of this row, `ui/flow.renderFlow`,
-# had no call site and was removed.)
-
-proc udAddContentWidget(editor: MonacoEditor, widget: js)
-  {.importjs: "#.addContentWidget(#)".}
-
-proc udRemoveContentWidget(editor: MonacoEditor, widget: js)
-  {.importjs: "#.removeContentWidget(#)".}
-
-proc udContentWidget(id: cstring, dom: Node, line: int): js {.importjs: """
-  (function(id, dom, line) {
-    return {
-      getId: function() { return id; },
-      getDomNode: function() { return dom; },
-      getPosition: function() {
-        // `0` is `ContentWidgetPositionPreference.EXACT`.
-        return { position: { lineNumber: line, column: 1 }, preference: [0] };
-      }
-    };
-  })(#, #, #)""".}
-  ## A Monaco content widget, built in JS rather than as a Nim `js{}` literal
-  ## of closures.
-  ##
-  ## This is not stylistic. A `js{ getId: (proc: cstring = widgetId) }` inside a
-  ## LOOP closes over a variable Nim's JS backend hoists to the enclosing
-  ## function, so every widget of the pass reports the LAST id. Monaco keys
-  ## `_contentWidgets` by `getId()`, so adding N of them overwrote one map entry
-  ## N times while appending N nodes — and `removeContentWidget` then removed
-  ## exactly one of them. Measured: after stepping the invocation selector once,
-  ## 9 bands on screen became 16, the previous call's values still beside the
-  ## new call's. The JS-level factory gives each widget its own closure.
-
-proc udContentWidth(editor: MonacoEditor): int {.importjs: """
-  (function(e) {
-    var info = e.getLayoutInfo ? e.getLayoutInfo() : null;
-    return info ? (info.contentWidth | 0) : 0;
-  })(#)""".}
-  ## The editor's content area in pixels, minimap and rulers excluded. Read
-  ## through `getLayoutInfo()` rather than the cached `config.layoutInfo` that
-  ## `FlowComponent` uses, because a diff tab has no `EditorViewComponent` to
-  ## refresh that cache on resize.
-
-proc udMaxLineOffset(editor: MonacoEditor, lines: seq[int]): int {.importjs: """
-  (function(e, lines) {
-    var model = e.getModel();
-    if (!model || !lines || lines.length === 0) { return 0; }
-    var count = model.getLineCount();
-    var best = 0;
-    for (var i = 0; i < lines.length; i++) {
-      var line = lines[i];
-      if (line < 1 || line > count) { continue; }
-      // Monaco's own measurement, so it is right for tabs, for a changed font
-      // size and for a proportional font — all three of which a
-      // `column * charWidth` estimate gets wrong.
-      var offset = e.getOffsetForColumn(line, model.getLineMaxColumn(line));
-      if (offset > best) { best = offset; }
-    }
-    return best | 0;
-  })(#, #)""".}
-  ## The pixel offset of the end of the widest of `lines`.
-  ##
-  ## This is `FlowComponent.maxFlowLineWidth`: `recalculateMaxFlowLineWidth`
-  ## computes exactly this maximum, and over exactly this set — the lines that
-  ## carry flow (`for position, _ in flow.positionStepCounts`), not every line
-  ## of the file. Restated here rather than reused because that proc is a
-  ## method on a component a review has none of (RV-5 judgement call 3); the
-  ## arithmetic, which is the part that decides where the values appear, is
-  ## identical.
-
-proc udLineHeight(editor: MonacoEditor): int {.importjs: """
-  (function(e) {
-    // `EditorOption.lineHeight` is the supported way to ask; the numeric ids
-    // are generated and are not stable across Monaco versions, so the enum is
-    // read by name rather than hard-coded.
-    var option = (typeof monaco !== 'undefined' && monaco.editor &&
-                  monaco.editor.EditorOption)
-      ? monaco.editor.EditorOption.lineHeight
-      : undefined;
-    if (option !== undefined && typeof e.getOption === 'function') {
-      var value = e.getOption(option) | 0;
-      if (value > 0) { return value; }
-    }
-    return 0;
-  })(#)""".}
-  ## The editor's rendered line height in pixels, or 0 when it cannot be asked.
-
-proc udCharWidth(editor: MonacoEditor): float {.importjs: """
-  (function(e) {
-    var model = e.getModel();
-    if (!model || model.getLineCount() < 1) { return 0; }
-    // Column 11 rather than 2, so a single measurement is averaged over ten
-    // characters and a sub-pixel advance does not round to zero.
-    var column = model.getLineMaxColumn(1);
-    if (column < 11) { return 0; }
-    var offset = e.getOffsetForColumn(1, 11) - e.getOffsetForColumn(1, 1);
-    return offset > 0 ? offset / 10 : 0;
-  })(#)""".}
-  ## The width of one character of the editor's font, or 0 when it cannot be
-  ## measured yet.
-
-proc reviewCharWidthPx(self: UnifiedDiffComponent): float =
-  ## One character of the editor's font, in pixels.
-  ##
-  ## Measured off the editor when it can be — `getOffsetForColumn` on a real
-  ## line is Monaco's own answer and is right for the font in force — and
-  ## estimated from the configured size otherwise, which is only ever the case
-  ## before the first layout.
-  let fontSize =
-    if self.data.isNil or self.data.ui.isNil: 14 else: self.data.ui.fontSize
-  result = float(max(fontSize, 8)) * 0.62
-  if self.editor.isNil:
-    return
-  let measured = self.editor.udCharWidth()
-  if measured > 0.0:
-    result = measured
-
-proc reviewValueBandGeometry(self: UnifiedDiffComponent;
-                             annotations: seq[ReviewValueAnnotation]):
-    tuple[maxOffsetPx: float, charWidthPx: float, contentWidthPx: float] =
-  ## The three measurements the band's placement is decided from.
-  ##
-  ## `maxOffsetPx` runs over the ANNOTATED lines only, which is
-  ## `recalculateMaxFlowLineWidth`'s rule (`for position, _ in
-  ## flow.positionStepCounts`) rather than "the widest line in the file" — a
-  ## whole-file diff tab holds plenty of long lines that carry no values, and
-  ## letting one of them push the band would move every value off screen for a
-  ## reason a reader cannot see.
-  ##
-  ## The band's own offset is NOT computed here, because it depends on how wide
-  ## the widest annotated line's column is as well as on where that line ends;
-  ## `applyFlowValueBands` puts the two together through
-  ## `reviewValueBandLeftPx`.
-  let charWidth = self.reviewCharWidthPx()
-  if self.editor.isNil:
-    return (0.0, charWidth, 0.0)
-  var lines: seq[int] = @[]
-  for annotation in annotations:
-    lines.add(annotation.modelLine)
-  let contentWidth = float(self.editor.udContentWidth())
-  let maxOffset = float(self.editor.udMaxLineOffset(lines))
-  (maxOffset, charWidth, contentWidth)
-
-proc reviewValueBandDom(self: UnifiedDiffComponent;
-                        annotation: ReviewValueAnnotation;
-                        leftPx, columnWidthPx, maxWidthPx: float;
-                        visibleColumns, chipCharBudget: int;
-                        morePassesMarker: bool;
-                        hostClasses: string): Node =
-  ## One line's band, built out of the debugger's own elements.
-  ##
-  ## ``hostClasses`` says which placement this band is in and which wash its
-  ## line carries — see the note at the call site.
-  let isLoop = annotation.loop > 0
-  # A wrapper, because the node handed to `addContentWidget` is Monaco's to
-  # position: it writes `position: absolute` and its own `left`/`top` onto it
-  # every frame. The band's own offset therefore lives one level in, exactly as
-  # the debugger's does inside `makeFlowLineContainer`'s widget div.
-  result = document.createElement(cstring"div")
-  result.setAttribute(
-    cstring"class",
-    cstring("review-flow-band-host" &
-      (if hostClasses.len > 0: " " & hostClasses else: "")))
-  let band = flowValueBandDom(
-    leftPx, isLoop, "review-flow-band", positioned = true,
-    maxWidthPx = maxWidthPx)
-  result.appendChild(band)
-  let host =
-    if isLoop:
-      let loopValues = flowValueLoopValuesDom(annotation.loop)
-      let group = flowValueGroupDom()
-      loopValues.appendChild(group)
-      band.appendChild(loopValues)
-      group
-    else:
-      band
-  # Trailing empty columns are dropped. An empty column between two filled
-  # ones is information — "this pass did not reach the line" — and keeping the
-  # passes of the loop's several lines in step depends on it. After the last
-  # filled one there is nothing to keep in step, and what is left is a column
-  # rule with nothing beside it, which a reviewer read as "an empty 5th slot".
-  var lastFilled = -1
-  for i in 0 ..< annotation.columns.len:
-    if annotation.columns[i].values.len > 0:
-      lastFilled = i
-  var index = 0
-  for column in annotation.columns:
-    if index > lastFilled:
-      break
-    if index >= visibleColumns:
-      # The passes past the pane's edge are not drawn at all rather than drawn
-      # and clipped: a column sheared in half is what every UD-1 and UD-2
-      # reviewer reported, and the loop control is how the rest are reached.
-      break
-    let columnDom = flowValueColumnDom(
-      cstring(fmt"review-flow-values-{self.id}-{annotation.modelLine}-{index}"),
-      columnWidthPx)
-    if column.selected:
-      # The debugger marks the pass the reader is on with `active-flow-step`,
-      # and `flow.styl` styles the value boxes inside it; the review's band
-      # marks it the same way rather than inventing a highlight.
-      columnDom.setAttribute(
-        cstring"class",
-        cstring($columnDom.getAttribute(cstring"class") &
-                " flow-loop-step-container active-flow-step"))
-    columnDom.setAttribute(cstring"data-iteration", cstring($column.iteration))
-    if column.values.len == 0:
-      # A pass that never reached this line. Keeping the empty column is
-      # what stops the next pass's values sliding under this pass's heading.
-      columnDom.appendChild(flowValueEmptyDom(style(), cstring""))
-    # A column wider than the pane drops whole chips from its end rather than
-    # squeezing them — see `reviewChipsThatFit`. The marker says it happened.
-    let fitting = reviewChipsThatFit(column.values, chipCharBudget)
-    var drawn = 0
-    for chip in column.values:
-      if drawn >= fitting:
-        # Marked, not silent: a column that quietly showed three of four
-        # values would be indistinguishable from a step that recorded three.
-        #
-        # `…+N` and not a bare `…`, because the ellipsis said the wrong
-        # thing; and not a bare `+N` either, because inside a DIFF a leading
-        # `+` reads as "one added line" — two later reviewers said so
-        # independently ("in a diff `+1` reads as 'one added line'", "its
-        # meaning is inference from the brief, not obvious from the UI"). The
-        # ellipsis says "truncated" and the count says how much.
-        # Two fresh reviewers of the design corpus, independently, reported the
-        # SAME defect from it — /"Rows 1 and 3 end in `…`; row 2, identical
-        # content, does not. Unstable per-row width computation."/ and /"the
-        # trailing dim `…` on lines 7 and 9 … while the visually identical
-        # line-8 row has no `…` … reads as inconsistent/possibly broken."/
-        # Measured, the computation was neither unstable nor per-row wrong:
-        # lines 8 and 10 of `main.nr` recorded THREE values and line 9 recorded
-        # two, so the first two hide one and the third hides none. The rows look
-        # identical because what differs is exactly what is not drawn. A count
-        # says so; a bare ellipsis leaves the reader to infer a bug, which is
-        # what both of them did.
-        let hidden = column.values.len - drawn
-        let more = flowValueEmptyDom(style(), cstring("…+" & $hidden))
-        more.setAttribute(
-          cstring"class",
-          cstring($more.getAttribute(cstring"class") & " review-flow-more"))
-        more.setAttribute(
-          cstring"title",
-          cstring(fmt"{hidden} more value(s) than the pane can hold"))
-        columnDom.appendChild(more)
-        break
-      drawn += 1
-      let chipDom = flowValueContainerDom(style())
-      let nameDom = flowValueNameDom(cstring(reviewValueChipName(chip)))
-      nameDom.setAttribute(
-        cstring"class",
-        cstring(ReviewValueNameClass))
-      chipDom.appendChild(nameDom)
-      chipDom.appendChild(flowValueBoxDom(
-        id = cstring(fmt"review-flow-value-{self.id}-{annotation.modelLine}-{index}-{chip.name}"),
-        className = cstring(ReviewValueBoxClass),
-        text = cstring(chip.text),
-        iteration = column.iteration,
-        style = style()))
-      columnDom.appendChild(chipDom)
-    host.appendChild(columnDom)
-    index += 1
-  # A band that shows fewer passes than the loop recorded says so.
-  #
-  # Without this the omission is invisible and reads as missing data: a fresh
-  # reviewer, unprompted — "`let contribution = …` and `total = total +
-  # contribution;` each show only one group with no `…` truncation marker, even
-  # though they're nested inside the same `for i in 0..4` loop whose header row
-  # directly above shows four groups — reads as missing 3 of 4 passes' data."
-  # It is not missing data and it is not inconsistent: those lines' columns are
-  # WIDER (`<contribution> 0` against `<i> 0`), so fewer of them fit. The
-  # marker is what makes that legible instead of leaving the reader to infer a
-  # bug.
-  #
-  # `morePassesMarker` is whether the room the columns left over holds it —
-  # `reviewMorePassesMarkerFits`. It is drawn out of the slack and never out of
-  # a column, so a marker saying data was not shown can never itself be the
-  # reason data was not shown, and it can never be the thing drawn past the
-  # pane's edge.
-  let dropped = (lastFilled + 1) - index
-  if dropped > 0 and morePassesMarker:
-    let more = flowValueEmptyDom(style(), cstring("…+" & $dropped))
-    more.setAttribute(
-      cstring"class",
-      cstring($more.getAttribute(cstring"class") & " review-flow-more-passes"))
-    more.setAttribute(
-      cstring"title",
-      cstring(fmt"{dropped} more pass(es) than fit — the loop control reaches them"))
-    host.appendChild(more)
+  let (file, fileIndex) = self.reviewFlowFile()
+  reviewLoopZonesOf(file, fileIndex, doc)
 
 proc clearFlowValueWidgets(self: UnifiedDiffComponent) =
   ## Drop every band. Wholesale, and before anything is added: Monaco keys a
@@ -1223,215 +1019,67 @@ proc clearFlowValueWidgets(self: UnifiedDiffComponent) =
     self.editor.udRemoveViewZone(zoneId)
   self.flowValueZoneIds = @[]
 
+proc setLoopIterationTo(self: UnifiedDiffComponent; functionKey: string;
+                        loopIndex, iteration: int)
+
 proc applyFlowValueBands(self: UnifiedDiffComponent; doc: DiffDocument) =
-  ## Draw the parallel value band for every annotated line of the document.
-  ##
-  ## Two placements, and which one is used is MEASURED rather than chosen:
-  ##
-  ##   * **Beside the code**, in a content widget at a common left offset —
-  ##     `FlowParallel`, the placement §4.4 describes. Used whenever the pane is wide enough to hold a whole
-  ##     column past the widest annotated line.
-  ##   * **On its own row under the line**, in a Monaco view zone — the
-  ##     placement the debugger's `FlowMultiline` mode uses
-  ##     (`ui/flow.createFlowViewZone`). Used when it is not.
-  ##
-  ## The second is not a review-specific invention and it is not a compromise
-  ## on the elements: the same band, the same columns, the same chips, moved to
-  ## the row below. It exists because the diff tab is ONE PANE of a layout — in
-  ## the design corpus at 1920x1080 its content area measures about 580px, and
-  ## the file's own annotated lines run to 59 characters — so "past the longest
-  ## line" is off the right edge, and beside-the-code placement would put every
-  ## value out of sight. That is the same measurement that produced the clipped
-  ## chips every UD-1 and UD-2 reviewer reported; RV-5's trailing strip did not
-  ## fit either, and drew itself sheared rather than admitting it.
+  ## Draw the parallel value band for every annotated line of the document
+  ## (`review_diff_editor.placeReviewValueBands`, which says how a band is
+  ## placed beside the code or on its own row).
   if not self.editorInitialized or self.editor.isNil:
     return
   self.clearFlowValueWidgets()
-  # Every recorded pass is asked for; how many are DRAWN is decided per line
-  # below, from the room that line's band has. A cap here would be a cap on
-  # what the loop control can ever scroll to.
+  # Every recorded pass is asked for; how many are DRAWN is decided per line,
+  # from the room that line's band has. A cap here would be a cap on what the
+  # loop control can ever scroll to.
   let annotations = reviewValueAnnotationsFor(self, doc, high(int16).int)
-  let geometry = self.reviewValueBandGeometry(annotations)
-  # Both decisions — where the band starts, and whether it goes beside the code
-  # at all — are taken against the width the WIDEST annotated line's column
-  # actually needs.
-  #
-  # `reviewValueBandFitsBeside` used to be asked against a 12-character floor,
-  # which is a width no band's content is ever measured against, so the beside
-  # branch accepted panes it then overflowed. Measured on `sample-review.json`
-  # at 1920x1080: 210px of room past a band placed at 309px, against a column
-  # needing 240px — the column was drawn at its full 230px from x=618 to x=848
-  # with the pane ending at 829, and the chips that missed the 21-character
-  # budget were replaced by an ellipsis, so `<y> 20` left the screen.
-  #
-  # What gives now is the GAP first (`reviewValueBandLeftPx`'s three-argument
-  # form) and the placement only after that, because the gap is whitespace and
-  # the placement is not: a row-below band is a view zone and adds its own
-  # height to the document.
-  let widestColumnPx =
-    float(reviewWidestColumnChars(annotations)) * geometry.charWidthPx
-  let bandLeftPx = reviewValueBandLeftPx(
-    geometry.maxOffsetPx, geometry.contentWidthPx, widestColumnPx)
-  self.flowValueWidgetMax = int(bandLeftPx)
-  let beside = reviewValueBandFitsBeside(
-    geometry.contentWidthPx, bandLeftPx, widestColumnPx)
-  for annotation in annotations:
-    if annotation.modelLine <= 0 or annotation.modelLine > doc.lines.len:
-      continue
-    if annotation.columns.len == 0:
-      continue
-    # An OWNED copy of the anchor line, for the same reason `monacoDecorations`
-    # takes one: `items` over `annotations` yields `lent ReviewValueAnnotation`,
-    # and the view-zone descriptor below is a `js{...}` closure that outlives
-    # this iteration, so it cannot capture the borrow.
-    let modelLine = annotation.modelLine
-    # ONE offset for every band, in both placements.
-    #
-    # `beside` was decided against the WIDEST annotated line, so a band at the
-    # common offset is past every line's text by construction, and a tab where
-    # it would not be does not use that placement at all.
-    #
-    # The row-below placement started out indented to the statement above it,
-    # on the reasoning that a flush row "decouples the value from the statement
-    # it belongs to" — which one reviewer said in those words. Three fresh
-    # reviewers of the result said the opposite and said it unanimously: the
-    # varying start was "the most damaging thing here", "an inconsistent left
-    # rail", "roughly four different x positions". A column a reader can scan
-    # downwards is the deliverable; attribution is answered instead by the line
-    # number the row carries, which is also what `ui/flow.createFlowViewZone`
-    # puts at the left of the debugger's own zones.
-    let lineLeft = if beside: bandLeftPx else: 0.0
-    # The row-below placement spends the head of its band on the source line
-    # number, so the columns have that much less room than the pane.
-    let prefix =
-      if beside: 0.0
-      else: ReviewValueBandLinePrefixChars * geometry.charWidthPx
-    let available = geometry.contentWidthPx - lineLeft - prefix
-    # The column's width is decided in CHARACTERS and turned into pixels once,
-    # so the box the column is drawn in and the budget its chips are measured
-    # against are the same number rather than two roundings of it. That
-    # identity is the fix for the second half of the defect: the budget used to
-    # be `available / charWidth div visible`, which on a 210px band against a
-    # 24-character column came to 21 — three characters short of the column's
-    # own width, so the last chip of `<x> 10 <y> 20` was dropped and `<y> 20`
-    # left the screen. It also made the budget depend on the OTHER columns'
-    # widths, which is why two rows with identical content could truncate
-    # differently ("rows 1 and 3 end in `…`; row 2, identical content, does
-    # not").
-    let drawnColumnChars = reviewDrawnColumnChars(
-      reviewColumnWidthChars(annotation), available, geometry.charWidthPx)
-    let columnWidth = float(drawnColumnChars) * geometry.charWidthPx
-    let visible = reviewVisibleColumnCount(
-      available, columnWidth, annotation.columns.len)
-    # The "more passes than fit" marker is drawn out of the room the columns
-    # leave over, never out of a column — see `reviewMorePassesMarkerFits`.
-    let markerFits = reviewMorePassesMarkerFits(
-      available, columnWidth, visible,
-      float(ReviewValueMorePassesChars) * geometry.charWidthPx)
-    # A ROW-BELOW band takes the WASH of the line it describes.
-    #
-    # It is a view zone under the line, so the diff editor paints nothing
-    # behind it and it came out at the editor's own surface colour — a neutral
-    # strip through the middle of a coloured block. Measured on a capture of
-    # the surface before this: added line `#353F36`, band `#282828`, next added
-    # line `#353F36`. Two fresh reviewers reported the consequence without
-    # being asked about it — "the added-line green wash runs edge-to-edge
-    # behind the code but stops at the chip row below it, so chip and highlight
-    # disagree about where the line ends", and "its surface matches the editor
-    # rather than the added line, making it float on the green wash".
-    #
-    # This resolves a genuine CONFLICT of findings rather than an unfinished
-    # item: an earlier reviewer wanted the chips to stop fusing with the
-    # highlight, and these two want the block to stay one block. A tinted BAND
-    # under an untinted CHIP satisfies both — the wash says which line the row
-    # belongs to, and the chip keeps a surface of its own to sit on. The chip
-    # is already `#1B1B1B` against the band, so only the band moves.
-    #
-    # Not in the `beside` placement: that band is a content widget drawn ON the
-    # line, so the editor's own wash is already behind it and a second copy
-    # would double the tint. The PLACEMENT is written onto the host rather than
-    # the wash being withheld, so which branch ran is answerable from a
-    # selector — `flow.styl` scopes the wash to the row-below class, and a test
-    # can name the bands it means instead of assuming a placement that the pane
-    # width decides.
-    let hostClasses =
-      reviewValueBandWashClass(doc, annotation.modelLine) & " " &
-      (if beside: ReviewValueBandBesideClass else: ReviewValueBandRowBelowClass)
-    let dom = self.reviewValueBandDom(
-      annotation, lineLeft, columnWidth, available, visible, drawnColumnChars,
-      markerFits, hostClasses)
-    # The same id in both placements, on the DOM node as well as on the
-    # widget: a test that asks "does the line that shows source line N carry a
-    # band" needs to name one, and `getId` is not reachable from a selector.
-    dom.setAttribute(
-      cstring"id",
-      cstring(fmt"review-flow-band-{self.id}-{annotation.modelLine}"))
-    if beside:
-      # Anchored at column 1 rather than at the end of the text: the band is
-      # positioned by its own `left`, so anchoring it to the line's end would
-      # add that line's width to a number that is meant to be the same for
-      # every line — the ragged strip, reintroduced through the back door.
-      let widget = udContentWidget(
-        cstring(fmt"review-flow-band-{self.id}-{annotation.modelLine}"),
-        dom, annotation.modelLine)
-      self.editor.udAddContentWidget(widget)
-      self.flowValueWidgets.add(widget)
-    else:
-      # The source line the row describes, drawn where the gutter's own numbers
-      # are.  `ui/flow.createFlowViewZone` prefixes the debugger's zones with a
-      # `.line-numbers` element for the same reason: a row under a line is only
-      # unambiguous while no two annotated lines are adjacent, and in a review
-      # they usually are.  Three reviewers found the ambiguity — "it fails at
-      # line 9, line 47, and wherever two annotated lines sit adjacent".
-      let number = document.createElement(cstring"div")
-      # NOT the editor's own `line-numbers` class. Monaco and
-      # `styles/index.styl` both style that selector for the gutter's own
-      # absolutely positioned column, and borrowing it inside a flex row took
-      # the band out of its zone. The look is restated in
-      # `.review-flow-band-line` instead — which is a handful of declarations,
-      # against a layout that silently breaks.
-      number.setAttribute(cstring"class", cstring"review-flow-band-line")
-      number.appendChild(document.createTextNode(
-        cstring($annotation.sourceLine)))
-      # Into the BAND, not into the host: the host has no layout of its own, so
-      # a sibling of the band there is a block above it and the band is pushed
-      # out of the zone's height onto the next code line. Measured on the
-      # captured surface, that is exactly what happened — two reviewers of it
-      # reported chips "drawn directly on top of the code glyphs at the same
-      # baseline" and "two chip groups stacked in the same pixels".
-      let bandNode = dom.firstChild
-      bandNode.insertBefore(number, bandNode.firstChild)
-      # Tall enough for the chip, which is not a line of text: a
-      # `.ct-omni-value` carries `padding: 0.25em 0.5em` and its name half
-      # another 3px below, so at a 13px font the pill is around 30px against a
-      # ~20px line. A zone sized for the FONT let the pill spill onto the code
-      # rows either side, which two reviewers reported in the same terms —
-      # "pill tops clip the `{` of `for i in 0..4 {`", "pills overlap the lines
-      # above and below by 2-4px".
-      #
-      # EXACTLY one code row, asked of Monaco rather than derived from the
-      # font size.
-      #
-      # The clearance used to be `fontSize + 22`, set by adding until nothing
-      # spilled, and it overshot: measured on a capture, the band came out
-      # 36-37px against a 23px code row, and a reviewer put the cost plainly —
-      # "the baseline rhythm skips 11px mid-hunk", "a 3-line addition doesn't
-      # read as one block". Three annotated lines of a loop body cost more
-      # vertical space than the code they annotate.
-      #
-      # A row is the right height because the band IS a row: it stands in for
-      # the line above it and a reader scans the two together. `udLineHeight`
-      # asks the editor, because the line height is Monaco's own answer to the
-      # font, the font family and the zoom, and `fontSize + n` is a guess at
-      # all three. The chip is made to fit it in `flow.styl` — a chip that
-      # spilled onto the rows either side was a real defect twice, so the two
-      # halves of this are deliberately kept next to each other in the comments.
-      let lineHeight = self.editor.udLineHeight()
-      self.flowValueZoneIds.add(self.editor.udAddViewZone(js{
-        afterLineNumber: modelLine,
-        heightInPx: if lineHeight > 0: lineHeight else: self.data.ui.fontSize + 16,
-        domNode: dom
-      }))
+  let (file, _) = self.reviewFlowFile()
+  let filePath = if file.isNil: "" else: safeStr(file.path)
+  let tabKey = self.scopedKey()
+  if not unifiedDiffValueTrackers.hasKey(tabKey):
+    unifiedDiffValueTrackers[tabKey] = initFlowValueChangeTracker()
+  let recId =
+    if not self.data.isNil and not self.data.trace.isNil and not self.data.trace.recordingId.isNil:
+      $self.data.trace.recordingId
+    else: ""
+  unifiedDiffValueTrackers[tabKey].syncRecording(recId)
+  let changedChipDelays = collectLiveDiffChangedChipDelays(
+    unifiedDiffValueTrackers[tabKey],
+    filePath,
+    annotations,
+    nowMs = udPerfNow())
+  var changedChips = initHashSet[tuple[sourceLine: int, name: string]]()
+  for k in changedChipDelays.keys:
+    changedChips.incl(k)
+  let fontSize =
+    if self.data.isNil or self.data.ui.isNil: 14 else: self.data.ui.fontSize
+  let opts = unifiedDiffOmniOptions.getOrDefault(tabKey, getDefaultOmniscienceOptions())
+  let hostEl = dom.document.getElementById(cstring(editorHostId(self.id)))
+  placeReviewOmniscience(
+    self.editor, doc, annotations, self.id, fontSize, opts,
+    ReviewOmniscienceSink(
+      bandLeft: proc(px: int) = self.flowValueWidgetMax = px,
+      widget: proc(widget: js) = self.flowValueWidgets.add(widget),
+      zone: proc(zoneId: int) = self.flowValueZoneIds.add(zoneId),
+      inlineDecos: proc(decs: seq[JsObject]) =
+        if self.editor.isNil: return
+        let jsDecs = decs.toJs
+        if not unifiedDiffInlineCollections.hasKey(tabKey) or unifiedDiffInlineCollections[tabKey].isNil:
+          unifiedDiffInlineCollections[tabKey] = self.editor.udCreateDecorationsCollection(jsDecs)
+        else:
+          unifiedDiffInlineCollections[tabKey].udCollectionSet(jsDecs)),
+    changedChips = changedChips,
+    changedChipDelays = changedChipDelays,
+    diffEditor = self.diffEditor,
+    rootEl = hostEl,
+    onSelectLoopIter = proc(loopId, iter: int) =
+      let vm = self.ensureUnifiedDiffVM()
+      if vm.isNil: return
+      let curDoc = diffPairFor(vm).modified
+      for z in self.reviewLoopZonesFor(curDoc):
+        if z.loopIndex == loopId:
+          self.setLoopIterationTo(z.functionKey, loopId, iter)
+          break)
 
 proc applyFlowDecorations(self: UnifiedDiffComponent; doc: DiffDocument) =
   ## Repaint the whole overlay: the per-line classes and the value bands.
@@ -1450,9 +1098,26 @@ proc applyFlowDecorations(self: UnifiedDiffComponent; doc: DiffDocument) =
     self.flowDecorationCollection.udCollectionSet(decorations.toJs)
   self.applyFlowValueBands(doc)
 
-proc rebuildInvocationZones(self: UnifiedDiffComponent; doc: DiffDocument)
 proc scheduleLoopSliders(self: UnifiedDiffComponent; doc: DiffDocument;
                          attempt: int)
+
+proc setInvocationOrdinalTo(self: UnifiedDiffComponent; functionKey: string;
+                            nextOrdinal: int) =
+  let vm = self.ensureUnifiedDiffVM()
+  if vm.isNil: return
+  let doc = diffPairFor(vm).modified
+  let (file, _) = self.reviewFlowFile()
+  if file.isNil: return
+  for zone in self.reviewInvocationZonesFor(doc):
+    if zone.functionKey != functionKey:
+      continue
+    let wanted = clamp(nextOrdinal, 0, max(0, zone.total - 1))
+    if wanted == zone.ordinal:
+      return
+    setReviewInvocationOrdinal(safeStr(file.path), functionKey, wanted)
+    self.rebuildInvocationZones(doc)
+    self.applyFlowDecorations(doc)
+    return
 
 proc stepInvocation(self: UnifiedDiffComponent; functionKey: string;
                     delta: int) =
@@ -1528,21 +1193,23 @@ proc stepLoopIteration(self: UnifiedDiffComponent; functionKey: string;
     return
 
 proc reviewStepButton(label: cstring; klass: string; enabled: bool;
-                      onStep: proc()): Node =
-  ## One step button of a review's in-editor controls.
+                      operation: string; onStep: proc()): Node =
+  ## One step button of a review's in-editor controls. It carries `operation`
+  ## and the procedure that performs it (`bindElementOperation`): a press on
+  ## it is routed (Input-Routing-And-Keymaps.md §5.1), and a user's row for
+  ## it takes it.
   ##
-  ## `mousedown` rather than `click`: Monaco's own mouse handling on the editor
-  ## can swallow a click that starts inside a view zone, and `mousedown` is what
-  ## `ui/flow.nim`'s value spans listen for as well.
+  ## Pressed on the press, not on its click (`onDown`): Monaco's own mouse
+  ## handling on the editor can swallow a click that starts inside a view
+  ## zone, and the press must not reach Monaco underneath.
   result = document.createElement(cstring"button")
   result.setAttribute(cstring"class", cstring("review-flow-step " & klass))
   result.appendChild(document.createTextNode(label))
   if not enabled:
     result.setAttribute(cstring"disabled", cstring"disabled")
   else:
-    result.addEventListener(cstring"mousedown", proc(e: Event) =
-      e.stopPropagation()
-      onStep())
+    bindElementOperation(result.toJs, operation,
+      proc(p: PressInfo) = onStep(), onDown = true)
 
 proc invocationZoneDom(self: UnifiedDiffComponent;
                        zone: ReviewInvocationZone): Node =
@@ -1566,6 +1233,7 @@ proc invocationZoneDom(self: UnifiedDiffComponent;
 
   result.appendChild(reviewStepButton(
     cstring"‹", "review-invocation-prev", zone.canStepBack(),
+    "review.previous-invocation",
     proc() = component.stepInvocation(functionKey, -1)))
   let label = document.createElement(cstring"span")
   label.setAttribute(cstring"class",
@@ -1575,6 +1243,7 @@ proc invocationZoneDom(self: UnifiedDiffComponent;
   result.appendChild(label)
   result.appendChild(reviewStepButton(
     cstring"›", "review-invocation-next", zone.canStepForward(),
+    "review.next-invocation",
     proc() = component.stepInvocation(functionKey, 1)))
 
 proc loopZoneDom(self: UnifiedDiffComponent; zone: ReviewLoopZone): Node =
@@ -1613,6 +1282,7 @@ proc loopZoneDom(self: UnifiedDiffComponent; zone: ReviewLoopZone): Node =
 
   result.appendChild(reviewStepButton(
     cstring"‹", "review-loop-prev", zone.canStepBack(),
+    "review.previous-iteration",
     proc() = component.stepLoopIteration(functionKey, loopIndex, -1)))
   let label = document.createElement(cstring"span")
   label.setAttribute(cstring"class",
@@ -1621,12 +1291,13 @@ proc loopZoneDom(self: UnifiedDiffComponent; zone: ReviewLoopZone): Node =
   result.appendChild(label)
   result.appendChild(reviewStepButton(
     cstring"›", "review-loop-next", zone.canStepForward(),
+    "review.next-iteration",
     proc() = component.stepLoopIteration(functionKey, loopIndex, 1)))
   # The drag affordance. Appended even when there is a single pass — the
   # container is dropped again by `ensureFlowLoopSlider`'s zero-range refusal
   # rather than by a second copy of the "is there anything to choose between"
   # rule here.
-  if zone.total > 1:
+  if zone.total > 2:
     result.appendChild(flowLoopSliderContainerDom(
       cstring(fmt"review-loop-slider-{self.id}-{zone.functionKey}-{zone.loopIndex}"),
       "review-loop-slider"))
@@ -1639,8 +1310,8 @@ proc reviewLoopSlideHandler(functionKey: string; loopIndex: int;
   result = proc(iteration: int) = onIteration(functionKey, loopIndex, iteration)
 
 proc bindReviewLoopSliders*(componentId: int; zones: seq[ReviewLoopZone];
-    onIteration: proc(functionKey: string; loopIndex, iteration: int)): bool =
-  ## Bind each rendered slider; return whether a later layout pass is needed.
+    onIteration: proc(functionKey: string; loopIndex, iteration: int)) =
+  ## Bind each rendered slider: now, or the moment its zone is laid out.
   for zone in zones:
     let container = document.getElementById(cstring(
       fmt"review-loop-slider-{componentId}-{zone.functionKey}-{zone.loopIndex}"))
@@ -1652,10 +1323,9 @@ proc bindReviewLoopSliders*(componentId: int; zones: seq[ReviewLoopZone];
       continue
     # `total - 1`: the range is over ITERATION INDICES, and the debugger's
     # `maxLoopIteration` is the same 0-based bound.
-    if not ensureFlowLoopSlider(element, zone.total - 1, zone.iteration,
-        reviewLoopSlideHandler(zone.functionKey, zone.loopIndex, onIteration)):
-      if zone.total > 1:
-        result = true
+    discard ensureFlowLoopSliderWhenLaidOut(element, zone.total - 1,
+      zone.iteration,
+      reviewLoopSlideHandler(zone.functionKey, zone.loopIndex, onIteration))
 
 proc scheduleLoopSliders(self: UnifiedDiffComponent; doc: DiffDocument;
                          attempt: int) =
@@ -1665,78 +1335,99 @@ proc scheduleLoopSliders(self: UnifiedDiffComponent; doc: DiffDocument;
   ## freshly registered view zone on a LATER frame, so during the tick in which
   ## `rebuildInvocationZones` builds one the slider's element has no box, and a
   ## noUiSlider constructed then is 0x2px and invisible. The debugger comes back
-  ## through `resizeFlowSlider`, driven by its own render pass and by an editor
-  ## resize observer; a review has neither, so it comes back on a timer.
+  ## through `resizeFlowSlider`, driven by its own render pass; a review has
+  ## none, so each slider waits for its own layout
+  ## (`ensureFlowLoopSliderWhenLaidOut`, a `ResizeObserver` on the element).
   ##
-  ## Bounded, and this matters: an unbounded retry against a tab that will
-  ## never lay out (it was closed, or GoldenLayout destroyed its DOM) is a
-  ## timer that runs forever.
-  ##
-  ## Twenty attempts over ~3s, not the eight over ~800ms it started at. The
-  ## shorter window was enough on an idle machine and not enough under load —
-  ## measured as an intermittent failure of "UD-3: the loop control carries the
-  ## debugger's dragged slider", which is exactly the shape of #562 (a slider
-  ## that exists sometimes) and must not be tuned by luck. The cost of the
-  ## longer window is a few more no-op ticks on a tab that will never lay out;
-  ## the cost of the shorter one is a control that is missing on a slow frame.
-  const MaxAttempts = 20
-  if attempt >= MaxAttempts:
-    return
+  ## This used to come back on a timer, twenty tries over ~3 s, and a zone
+  ## revealed by a context expansion under load was laid out after the last
+  ## try: the control kept its stepper and never got its slider. Waiting on
+  ## the layout itself has no deadline to miss, and nothing is left running
+  ## once the zone is gone (the observer drops an element that left the page).
+  discard attempt
   if not self.editorInitialized or self.editor.isNil:
     return
-  let pending = bindReviewLoopSliders(self.id, self.reviewLoopZonesFor(doc),
+  bindReviewLoopSliders(self.id, self.reviewLoopZonesFor(doc),
     proc(functionKey: string; loopIndex, iteration: int) =
       self.setLoopIterationTo(functionKey, loopIndex, iteration))
-  if pending:
-    discard windowSetTimeout(
-      proc() = self.scheduleLoopSliders(doc, attempt + 1), 150)
 
 proc rebuildInvocationZones(self: UnifiedDiffComponent; doc: DiffDocument) =
-  ## Replace the whole set of in-editor controls — invocation selectors and loop
-  ## iteration controls alike.
-  ##
-  ## Wholesale, and previous ids removed first: leaving them behind is how the
-  ## loop slider ended up with a stack of dead controls (#562), and the anchors
-  ## move whenever context expansion changes the document's numbering.
+  ## Reconcile in-editor invocation & loop selector ViewZones per stable key.
+  ## Selectors whose key and signature are unchanged remain mounted in place
+  ## (zero DOM remove/recreate flicker even when unrelated hunks expand or
+  ## collapse); only added/removed/changed zones are patched in one atomic
+  ## `changeViewZones` transaction.
   if not self.editorInitialized or self.editor.isNil:
     return
-  for zoneId in self.flowViewZoneIds:
-    self.editor.udRemoveViewZone(zoneId)
-  self.flowViewZoneIds = @[]
-  # Taller than a line, and the control is laid out against the BOTTOM of it.
-  #
-  # Monaco's unchanged-region boundary straddles the lines either side of its
-  # fold (UD-2 measured that and drew its own rule as a hairline because of
-  # it), and `unified_diff.styl` lifts that widget to `z-index: 3` so its drag
-  # handle can be pressed at all — above `.lines-content`, which is where a
-  # view zone lives and where no `z-index` of ours can reach. A control drawn
-  # in the top of a zone that shares a gap with a fold is therefore visible and
-  # unpressable, which is worse than either. Measured with
-  # `document.elementFromPoint` over the loop slider's handle: the hit was
-  # `div.ct-diff-expand-boundary`. The clearance moves the control out from
-  # under it.
-  let lineHeight = self.data.ui.fontSize + 22
-  # `afterLineNumber` is copied out of each `lent` zone before the descriptor
-  # closes over it — see `monacoDecorations` for the lifetime rule.
-  for zone in self.reviewInvocationZonesFor(doc):
-    let
-      dom = self.invocationZoneDom(zone)
-      afterLine = zone.afterLineNumber
-    self.flowViewZoneIds.add(self.editor.udAddViewZone(js{
-      afterLineNumber: afterLine,
-      heightInPx: lineHeight,
-      domNode: dom
-    }))
-  for zone in self.reviewLoopZonesFor(doc):
-    let
-      dom = self.loopZoneDom(zone)
-      afterLine = zone.afterLineNumber
-    self.flowViewZoneIds.add(self.editor.udAddViewZone(js{
-      afterLineNumber: afterLine,
-      heightInPx: lineHeight,
-      domNode: dom
-    }))
-  self.scheduleLoopSliders(doc, attempt = 0)
+  let tabKey = self.scopedKey()
+  let lineHeight = 30
+  let hiddenLines = self.editor.udHiddenLineSet(self.diffEditor)
+  unifiedDiffHiddenKeys[tabKey] = $udHiddenLineKey(hiddenLines)
+  var entries = unifiedDiffSelectorEntries.getOrDefault(
+    tabKey, initTable[string, tuple[sig: string, zoneId: int]]())
+  let invZones = self.reviewInvocationZonesFor(doc)
+  let lpZones = self.reviewLoopZonesFor(doc)
+  let component = self
+  var desiredSigs = initTable[string, string]()
+  var toAddKeys: seq[string] = @[]
+  var toAddSpecs: seq[JsObject] = @[]
+
+  for zone in invZones:
+    if udIsLineHidden(hiddenLines, zone.firstModelLine):
+      continue
+    let k = "I:" & zone.functionKey
+    let sig = $zone.ordinal & ":" & $zone.total & ":" & $zone.afterLineNumber
+    desiredSigs[k] = sig
+    if not entries.hasKey(k) or entries[k].sig != sig:
+      let
+        (domNode, _) = buildReviewInvocationControlZoneDom(
+          self.editor, doc, self.id, zone,
+          proc(fnKey: string; nextOrd: int) =
+            component.setInvocationOrdinalTo(fnKey, nextOrd))
+        afterLine = zone.afterLineNumber
+      toAddKeys.add(k)
+      toAddSpecs.add(js{
+        afterLineNumber: afterLine,
+        heightInPx: lineHeight,
+        domNode: domNode
+      })
+  for zone in lpZones:
+    if udIsLineHidden(hiddenLines, zone.firstModelLine):
+      continue
+    let k = "L:" & zone.functionKey & ":" & $zone.loopIndex
+    let sig = $zone.iteration & ":" & $zone.total & ":" & $zone.afterLineNumber
+    desiredSigs[k] = sig
+    if not entries.hasKey(k) or entries[k].sig != sig:
+      let
+        (domNode, _) = buildReviewLoopControlZoneDom(
+          self.editor, doc, self.id, zone,
+          proc(fnKey: string; lpIdx, nextIter: int) =
+            component.setLoopIterationTo(fnKey, lpIdx, nextIter))
+        afterLine = zone.afterLineNumber
+      toAddKeys.add(k)
+      toAddSpecs.add(js{
+        afterLineNumber: afterLine,
+        heightInPx: lineHeight,
+        domNode: domNode
+      })
+
+  var removeIds: seq[int] = @[]
+  var removeKeys: seq[string] = @[]
+  for k, entry in entries.pairs:
+    if not desiredSigs.hasKey(k) or desiredSigs[k] != entry.sig:
+      removeIds.add(entry.zoneId)
+      removeKeys.add(k)
+  if removeIds.len > 0 or toAddSpecs.len > 0:
+    for k in removeKeys:
+      entries.del(k)
+    let addedIds = self.editor.udReplaceViewZones(removeIds, toAddSpecs)
+    for i, k in toAddKeys:
+      if i < addedIds.len:
+        entries[k] = (sig: desiredSigs[k], zoneId: addedIds[i])
+    unifiedDiffSelectorEntries[tabKey] = entries
+    self.flowViewZoneIds = @[]
+    for _, entry in entries.pairs:
+      self.flowViewZoneIds.add(entry.zoneId)
 
 proc syncIntoVM*(self: UnifiedDiffComponent) =
   ## Push the tab's parsed diff into its ViewModel.  The hunk selection is left
@@ -1793,103 +1484,11 @@ proc copySelectedHunks(self: UnifiedDiffComponent) =
     2000)
 
 proc applyGutterOptions(self: UnifiedDiffComponent; pair: DiffPair) =
-  ## Give each side of the diff editor its own dual old/new gutter.
-  ##
-  ## Per side rather than once on the diff editor, because a diff editor's
-  ## options are handed to both of its code editors and the two models are
-  ## renumbered independently: one callback would label the deleted lines with
-  ## the *modified* model's numbers, which is how a removed line ends up
-  ## claiming the line number of whatever now stands in its place.
-  ##
-  ## The width is shared (``lineNumberColumnWidth``) so the two columns are the
-  ## same size and read as one gutter rather than two.
-  ##
-  ## ``lineDecorationsWidth: 0`` on the ORIGINAL editor, with the `+` / `-`
-  ## marker carried inside the label instead
-  ## (``diff_document.lineNumberLabels``).  Monaco sizes the *original* editor
-  ## of an inline diff from its ``lineNumbersMinChars`` alone — measured: 3
-  ## characters produced a 29px strip around a 65px margin — so a decorations
-  ## lane beside the numbers there is not clipped gracefully, it takes the
-  ## numbers off screen with it, and a reviewer reported the deleted lines as
-  ## unnumbered.
-  ##
-  ## The MODIFIED editor keeps a lane, and it is half of the gap between the
-  ## last digit and the first glyph of the code.  Measured on the running
-  ## product with the lane at zero: the label's glyphs ran ``292..317.7`` and
-  ## the code started at ``321`` — 3.3px, under half a character, which every
-  ## reviewer of every round has read as a collision ("`+ 7fn scale(`",
-  ## "`10def format_row`").
-  ##
-  ## The OTHER half is the `padding-right` on `.line-numbers` in
-  ## `styles/components/unified_diff.styl`, and the two are deliberately the
-  ## same number.  The reason they need each other is written out there: a
-  ## global rule makes `.line-numbers` span the whole margin, so the padding is
-  ## what holds the digits off the code — but the padding only holds while the
-  ## label still fits the box it shrinks, and the label is exactly
-  ## ``lineNumbersMinChars`` characters.  This lane is what buys back the room
-  ## the padding spends.  Change one and the other has to move with it.
-  ##
-  ## The lane draws nothing — ``.ct-diff-gutter-*::before`` is an empty
-  ## `content` since UD-1 — so what it contributes is exactly its width.
-  let width = lineNumberColumnWidth(pair)
-  # One character at the review's font size (the advance measures 8.57px):
-  # enough that the digits and the code read as two columns, small enough that
-  # the rail is not a third one.
-  const ModifiedLineDecorationsWidth = 8
-  # A few pixels above line 1.  UD-2's collapsed-region boundary is drawn by
-  # Monaco with `transform: translateY(-10px)`, so a region that begins at the
-  # file's first line has its upper drag handle *above* the editor's clipping
-  # edge and is cut in half — measured, and reported by a design reviewer as
-  # "a rule below but none above".  The padding is what gives that handle
-  # somewhere to be.
-  # `bottom` reserves the horizontal scrollbar's own height.
-  #
-  # Monaco draws that bar as an overlay at the bottom of the content, and with
-  # `scrollBeyondLastLine: false` the last line is exactly there — so the
-  # control that reveals a long line was drawn on top of it. Measured by a
-  # reviewer of the view that exists to show this: "a horizontal scrollbar thumb
-  # at the pane's bottom … it lies *on top of* the assert line, greying out
-  # `assert(final_result == expected,`", and "only 15px of its 20px line height
-  # is inside the pane". Twelve pixels of reserved space is the bar's 10px plus
-  # a hairline either side.
-  let padding = js{ top: 10, bottom: 12 }
-  # The horizontal scrollbar, set on the CODE editor rather than on the diff
-  # editor.
-  #
-  # `createDiffEditor` takes the code editors' options too, and most of them do
-  # reach both sides — but `scrollbar` set there did not, measured: with
-  # `scrollbar: { horizontal: "visible" }` in the diff editor's own option bag,
-  # a reviewer of the resulting capture found "no horizontal scrollbar,
-  # gradient, or `…` anywhere along the right edge", and the only right-edge
-  # element was the VERTICAL slider. So it is applied here, where the option
-  # unambiguously belongs to the editor that scrolls.
-  #
-  # `visible` and not the default `auto`: `auto` fades the bar out whenever the
-  # pointer is elsewhere, which is the state a reader is in for all of the time
-  # they spend reading. Every reviewer of every view has reported the shear —
-  # "cut mid-glyph, no ellipsis, no fade, no visible scroll affordance" — and a
-  # persistent bar is what VS Code's diff shows in the same place, so the
-  # overflow becomes discoverable without inventing an affordance of our own.
-  let scrollbar = js{
-    horizontal: cstring"visible",
-    horizontalScrollbarSize: 10,
-    horizontalSliderSize: 10,
-    useShadows: true
-  }
-  self.editor.udUpdateOptions(js{
-    lineNumbers: udLineNumberFn(self.lineLabels),
-    lineNumbersMinChars: width,
-    lineDecorationsWidth: ModifiedLineDecorationsWidth,
-    padding: padding,
-    scrollbar: scrollbar
-  })
-  if not self.originalEditor.isNil:
-    self.originalEditor.udUpdateOptions(js{
-      lineNumbers: udLineNumberFn(self.originalLineLabels),
-      lineNumbersMinChars: width,
-      lineDecorationsWidth: 0,
-      padding: padding
-    })
+  ## Give each side of the diff editor its own dual old/new gutter
+  ## (`review_diff_editor.applyReviewDiffGutterOptions`).
+  applyReviewDiffGutterOptions(self.editor, self.originalEditor,
+                               self.lineLabels, self.originalLineLabels,
+                               lineNumberColumnWidth(pair))
 
 proc refreshModel(self: UnifiedDiffComponent) =
   ## Re-publish both documents into the live Monaco models.
@@ -1966,46 +1565,40 @@ proc stageSelectedHunks(self: UnifiedDiffComponent) =
   self.syncIntoVM()
   self.refreshModel()
 
-proc scheduleDeletedLineTokens(self: UnifiedDiffComponent; attempt: int) =
-  ## Repaint the deleted lines with their syntax tokens, once they have any.
-  ##
-  ## Three facts, all measured in the running product, force this shape:
-  ##
-  ##   1. Monaco builds each deleted line's view zone out of the ORIGINAL
-  ##      model's tokens at the instant the diff first renders, and never
-  ##      rebuilds it when tokenization catches up — `getLineTokens` is read
-  ##      inside that computation, and nothing in it observes token changes.
-  ##   2. So the tokens are not the problem and forcing them earlier does not
-  ##      help. By the time a reader looks, the original model's line 4
-  ##      (`  let y = x * 2;`) reports nine tokens with foregrounds
-  ##      `[1,23,1,25,1,25,1,34,25]` — and the zone rendered from it is one
-  ##      `mtk1` run.
-  ##   3. Invalidating the diff rebuilds the zone, and the rebuilt zone is
-  ##      coloured (`mtk1 mtk23 mtk25 mtk34 mtk17` on that same line).
-  ##
-  ## Hence: wait for a zone to exist, and repaint it only if it is monochrome.
-  ## Bounded like `scheduleLoopSliders`, and self-verifying rather than fired
-  ## blind — a nudge issued before the first render invalidates nothing, and a
-  ## fixed point that keeps re-nudging would recompute the diff forever.
+proc discardSelectedHunks(self: UnifiedDiffComponent) =
+  ## VCS-Panel.md, "Hunk Operations": "Discard hunk — revert individual hunks
+  ## in the working tree". Refused in DeepReview mode (`mutatingHunkOpsEnabled`).
+  let vm = self.ensureUnifiedDiffVM()
+  if vm.isNil or not vm.mutatingHunkOpsEnabled():
+    return
+  let patch = vm.buildPatchFromSelectedHunks()
+  if patch.len == 0:
+    return
+  discardPatchFromWorkingTree(cstring(patch), gitWorkingDirectory(self.data),
+    onDone = proc() =
+      self.initialized = false
+      self.ensureSourceCache().invalidate()
+      vm.clearHunkSelection()
+      self.syncIntoVM()
+      self.refreshModel())
+
+proc scheduleDeletedLineTokens*(self: UnifiedDiffComponent; attempt: int) =
+  ## Repaint the deleted lines with their syntax tokens, once they have any
+  ## (`review_diff_editor.scheduleReviewDeletedLineTokens`).
+  ## The editor and model are read from `self` on every attempt, so a
+  ## `resetEditor` + `initEditor` inside the retry window is followed: the
+  ## getter below reads the two fields each time it is CALLED, and must never
+  ## hand on a pair read here once. Exported so the renderer-dom suite
+  ## (`tests/review_deleted_line_tokens_dom_test.nim`) drives this call site
+  ## itself, not only the helper it calls.
   if self.diffEditor.isNil or self.originalModel.isNil:
     return
-  const MaxAttempts = 20
-  if attempt >= MaxAttempts:
-    return
-  let classes = udDeletedLineTokenClasses(cstring(editorHostId(self.id)))
-  if classes > 1:
-    # Already coloured — either the repaint landed or this diff never needed
-    # one. Either way there is nothing left to do and nothing to retry.
-    return
-  if classes == 1:
-    self.originalModel.udForceTokenization(DiffTokenizeLineLimit)
-    self.diffEditor.udRebuildDeletedLineZones()
-  # `classes == -1` is "no deleted line has rendered yet", which is the normal
-  # state for the first few frames and is also the permanent state of a diff
-  # that only adds lines. The attempt budget is what tells the two apart
-  # without having to ask which one this is.
-  discard windowSetTimeout(
-    proc() = self.scheduleDeletedLineTokens(attempt + 1), 150)
+  scheduleReviewDeletedLineTokens(
+    proc(): ReviewDiffEditorRefs = (self.diffEditor, self.originalModel),
+    cstring(editorHostId(self.id)), attempt)
+
+proc udHostElement(hostId: cstring): js
+  {.importjs: "document.getElementById(#)".}
 
 proc fitSectionHost(diffEditor: js; hostId: cstring; onFirstFit: proc())
   {.importjs: """(function(de, hostId, onFirstFit) {
@@ -2070,97 +1663,24 @@ proc initEditor(self: UnifiedDiffComponent) =
   let theme = monacoThemeName(self.data.config.theme)
   let language = cstring(pair.language)
 
-  self.diffEditor = udCreateDiffEditor(hostId, js{
-    # UD-1: the unified view is Monaco's diff editor with the side-by-side
-    # layout turned off.  Everything the old synthetic document could not do
-    # follows from the editor now owning both revisions:
-    #   * a tokenizer runs, because each model has a real language;
-    #   * the intra-line marking is computed, because there is a before and an
-    #     after to compare.
-    renderSideBySide: false,
-    # ... and stays off.  Monaco otherwise silently switches to the two-pane
-    # layout whenever the tab is wider than `renderSideBySideInlineBreakpoint`,
-    # which would make the view's identity depend on the window size.
-    useInlineViewWhenSpaceIsLimited: false,
-    # VCS-Panel.md requires `+` / `-` gutter markers, and there must be
-    # exactly one set of them.  Ours are in the gutter LABEL since UD-1
-    # (`diff_document.lineNumberLabels` emits `+42` / `-41` / ` 40`, coloured
-    # by the `lineNumberClassName` decoration), because the line-decorations
-    # lane they used to live in does not fit in the inline diff's original
-    # editor — see `applyGutterOptions`.  Monaco's own indicators are
-    # therefore turned off rather than stacked on top of them, which is what
-    # put a codicon and a `+` in the same 12 pixels.
-    renderIndicators: false,
-    # Neither side is writable: DeepReview-GUI.md §5.1, "Keep the review
-    # representation read-only by default", and a diff buffer has nowhere to
-    # write back to.  `originalEditable` defaults to false; it is stated
-    # because the *modified* side is the one `readOnly` covers.
-    readOnly: true,
-    originalEditable: false,
-    domReadOnly: true,
-    # The gutter's revert arrows and its context menu are write gestures.
-    renderMarginRevertIcon: false,
-    renderGutterMenu: false,
-    # `advanced` is Monaco's current diffing algorithm and the one that
-    # produces the word-level marking this milestone is about; `legacy` is
-    # kept only for compatibility.
-    diffAlgorithm: cstring"advanced",
-    # Whitespace-only changes are changes in a code review.
-    ignoreTrimWhitespace: false,
-    # UD-2: the models are the whole file, and this is what decides which of
-    # its lines are on screen.  It is the tab's ONLY notion of that window —
-    # DR-R5's per-hunk slice was removed rather than kept beside it.
-    #
-    #   * `contextLineCount` is computed per document rather than fixed at
-    #     three, because the `@@` divider is an unchanged line and three would
-    #     collapse it out of sight behind the hunk's own context lines
-    #     (`diff_document.diffContextLineCount` explains the arithmetic).
-    #   * `revealLineCount` is `ContextExpandStep`, the same amount §4.2's
-    #     button used to reveal, so a click, a drag-less press, a keypress and
-    #     the menu's first item all move by one increment.
-    hideUnchangedRegions: js{
-      enabled: true,
-      contextLineCount: diffContextLineCount(pair),
-      minimumLineCount: DiffMinimumLineCount,
-      revealLineCount: ContextExpandStep
-    },
-    theme: theme,
-    automaticLayout: true,
-    folding: false,
-    fontSize: self.data.ui.fontSize,
-    fontFamily: codeFontFamily(self.data.ui),
-    # The affordances a DOM diff could not offer, and the reason DR-R4 exists.
-    #
-    # `renderCharacters` and the column cap are UD-4's: a 52-line corpus fills
-    # the whole minimap with block glyphs, and a reviewer read the result as
-    # "a flat mid-grey ~#555 slab, far lighter than the #1e1e1e/#252526
-    # palette … reads as a misplaced scrollbar". Character shapes break the
-    # slab up into something that looks like the file it is a map of, and the
-    # cap keeps the map from claiming width the code needs — this tab is ONE
-    # PANE of a layout, not a window.
-    minimap: js{
-      enabled: true,
-      renderCharacters: true,
-      maxColumn: 60,
-      showSlider: cstring"mouseover"
-    },
-    # ONE navigation rail on the right, not two.
-    #
-    # A diff editor draws its own overview ruler beside the code editor's, and
-    # in the INLINE layout the two are redundant — the same change is marked
-    # twice, at different x and, because the two rulers scale differently, at
-    # different y. A reviewer measured exactly that: "two overview rulers side
-    # by side in #484848 … the red and green mark for the *same* change sit at
-    # different x and different y", and another read the pair as "two rails
-    # where one is needed". The code editor's own ruler carries the diff
-    # decorations' `overviewRuler` marks, so dropping the diff editor's loses
-    # no information.
-    renderOverviewRuler: false,
-    contextmenu: true,
-    renderLineHighlight: cstring"none",
-    scrollBeyondLastLine: false,
-    glyphMargin: false
-  })
+  let diffOptions = reviewDiffEditorOptions(
+    theme, diffContextLineCount(pair), self.data.ui.fontSize,
+    codeFontFamily(self.data.ui))
+  # Under the developer setting `sharedEditor` the diff is the shared
+  # editor's (`shared_diff_editor`): the same API, the same DOM, the same
+  # collapsed regions and boundaries, word-level marks, coloured deleted
+  # lines and value bands (docs/shared-editor-parity.md, "The unified-diff
+  # view").
+  self.diffEditor =
+    if sharedEditorEnabled(self.data.config):
+      let themeName = ($theme).toLowerAscii
+      newSharedDiffEditor(udHostElement(hostId), diffOptions,
+        self.data.ui.fontSize, $codeFontFamily(self.data.ui),
+        not (themeName.contains("light") or themeName.contains("white") or
+             themeName == "vs"),
+        $language)
+    else:
+      udCreateDiffEditor(hostId, diffOptions)
 
   # Two real models, each with the language resolved from the reviewed file.
   self.originalModel = udCreateModel(
@@ -2185,21 +1705,80 @@ proc initEditor(self: UnifiedDiffComponent) =
       return
     component.handleHunkClick(line, udMouseShift(e), udMouseCtrl(e)))
 
+  var initialDiffSettled = false
+  var hiddenRefreshQueued = false
+  self.editor.udOnDidChangeHiddenAreas(self.diffEditor, proc() =
+    if not initialDiffSettled or hiddenRefreshQueued or not component.editorInitialized or component.editor.isNil:
+      return
+    hiddenRefreshQueued = true
+    requestFrame(proc() =
+      hiddenRefreshQueued = false
+      if not component.editorInitialized or component.editor.isNil:
+        return
+      let curHiddenKey = $udHiddenLineKey(component.editor.udHiddenLineSet(component.diffEditor))
+      let tk = component.scopedKey()
+      if curHiddenKey == unifiedDiffHiddenKeys.getOrDefault(tk, ""):
+        return
+      let cvm = component.ensureUnifiedDiffVM()
+      if cvm.isNil:
+        return
+      let modDoc = diffPairFor(cvm).modified
+      component.applyFlowDecorations(modDoc)
+      component.rebuildInvocationZones(modDoc)))
+
   # UD-2: the expansion gesture.  The drag and the click are Monaco's own —
   # see `ui/diff_expansion.nim` — and this adds the affordance, the accessible
   # name, the keyboard path and the context menu on top of them.
   installExpansionGestures(self.diffEditor, editorHostId(self.id))
 
   self.applyDecorations()
-  # §7 step 3, "Omniscience/flow data from the trace overlays onto diff lines",
-  # for a review; a no-op for a git-backed tab, which carries no flow.
-  self.applyFlowDecorations(pair.modified)
-  self.rebuildInvocationZones(pair.modified)
 
-  if not self.sectionOf.isNil:
-    self.fitSectionEditor()
+  let tabKey = self.scopedKey()
+  let hostEl = dom.document.getElementById(cstring(editorHostId(self.id)))
+  if not hostEl.isNil:
+    udSetHostOpacity(hostEl, cstring"0")
+    if unifiedDiffContextMenus.hasKey(tabKey):
+      let prevDisp = unifiedDiffContextMenus[tabKey]
+      if not prevDisp.isNil: prevDisp()
+    let ctxMenu = attachOmniscienceContextMenu(
+      surface = hostEl,
+      getOptions = proc(): OmniscienceEditorOptions =
+        unifiedDiffOmniOptions.getOrDefault(tabKey, getDefaultOmniscienceOptions()),
+      setOptions = proc(nextOpts: OmniscienceEditorOptions) =
+        unifiedDiffOmniOptions[tabKey] = nextOpts,
+      includeModeSelector = true,
+      onChanged = proc() =
+        let vm = self.ensureUnifiedDiffVM()
+        if not vm.isNil:
+          self.applyFlowValueBands(diffPairFor(vm).modified))
+    unifiedDiffContextMenus[tabKey] = ctxMenu.dispose
+    if unifiedDiffScrollDisposables.hasKey(tabKey):
+      let sh = unifiedDiffScrollDisposables[tabKey]
+      if not sh.isNil:
+        {.emit: "if (`sh` && typeof `sh`.dispose === 'function') `sh`.dispose();".}
+    unifiedDiffScrollDisposables[tabKey] = fdmOnDidScrollChange(self.editor, proc() =
+      let opts = unifiedDiffOmniOptions.getOrDefault(tabKey, getDefaultOmniscienceOptions())
+      if opts.displayMode == odmTimeline:
+        fdmSyncConnectorEndpoints(hostEl, ConnectorLabelGapPx))
 
-  self.scheduleDeletedLineTokens(attempt = 0)
+  let hostIdStr = editorHostId(self.id)
+  udOnFirstDiffReady(self.diffEditor, 1200, proc() =
+    if not component.editorInitialized or component.editor.isNil:
+      return
+    initialDiffSettled = true
+    installReviewHunkExpansionAffordances(component.diffEditor, hostIdStr)
+    let cvm = component.ensureUnifiedDiffVM()
+    let modDoc = if not cvm.isNil: diffPairFor(cvm).modified else: pair.modified
+    component.applyFlowDecorations(modDoc)
+    component.rebuildInvocationZones(modDoc)
+    if not component.sectionOf.isNil:
+      component.fitSectionEditor()
+    component.scheduleDeletedLineTokens(attempt = 0)
+    requestFrame(proc() =
+      if component.editorInitialized and not component.diffEditor.isNil:
+        installReviewHunkExpansionAffordances(component.diffEditor, hostIdStr)
+      if not hostEl.isNil:
+        udSetHostOpacity(hostEl, cstring"1")))
 
 proc resetEditor(self: UnifiedDiffComponent) =
   ## Drop the Monaco instance of a tab whose container GoldenLayout re-created
@@ -2233,6 +1812,19 @@ proc resetEditor(self: UnifiedDiffComponent) =
   self.flowValueWidgets = @[]
   self.flowValueZoneIds = @[]
   self.flowValueWidgetMax = 0
+  let tabKey = self.scopedKey()
+  unifiedDiffInlineCollections.del(tabKey)
+  unifiedDiffSelectorEntries.del(tabKey)
+  unifiedDiffHiddenKeys.del(tabKey)
+  if unifiedDiffContextMenus.hasKey(tabKey):
+    let disp = unifiedDiffContextMenus[tabKey]
+    if not disp.isNil: disp()
+    unifiedDiffContextMenus.del(tabKey)
+  if unifiedDiffScrollDisposables.hasKey(tabKey):
+    let sh = unifiedDiffScrollDisposables[tabKey]
+    if not sh.isNil:
+      {.emit: "if (`sh` && typeof `sh`.dispose === 'function') `sh`.dispose();".}
+    unifiedDiffScrollDisposables.del(tabKey)
 
 proc unifiedDiffComponentFor(host: isonim_dom_api.Element): UnifiedDiffComponent =
   ## The tab `host` (`unifiedDiffComponent-<id>`) belongs to, or nil — in the
@@ -2250,8 +1842,6 @@ proc isCurrent(self: UnifiedDiffComponent; host: isonim_dom_api.Element): bool =
 
 proc hostIsConnected(host: isonim_dom_api.Element): bool
   {.importjs: "Boolean(#.isConnected)".}
-
-proc requestFrame(f: proc()) {.importjs: "requestAnimationFrame(#)".}
 
 const EditorAttachFrameLimit = 120
   ## About two seconds of frames: GoldenLayout attaches a container it has
@@ -2301,6 +1891,7 @@ proc tabCallbacks(self: UnifiedDiffComponent; vm: VCSVM): UnifiedDiffCallbacks =
   UnifiedDiffCallbacks(
     onCopySelectedHunks: proc() = component.copySelectedHunks(),
     onStageSelectedHunks: proc() = component.stageSelectedHunks(),
+    onDiscardSelectedHunks: proc() = component.discardSelectedHunks(),
     onClearSelectedHunks: proc() =
       vm.clearHunkSelection()
       component.applyDecorations(),
@@ -2412,6 +2003,45 @@ proc requestDocumentScroll*(data: Data; target, path: string) =
       let vm = tab.ensureUnifiedDiffVM()
       if not vm.isNil:
         vm.requestDocumentScroll(path)
+
+proc restyleDeletedLines(hostId: cstring; face: cstring) {.importjs: """
+  (function(id, face) {
+    var host = document.getElementById(id);
+    if (!host) { return; }
+    host.querySelectorAll('.view-lines.line-delete').forEach(function(el) {
+      el.style.fontFamily = face;
+    });
+  })(#, #)""".}
+
+proc applyCodeFont*(data: Data) =
+  ## View > Fonts (D-81): the new code face on every open diff tab's editor,
+  ## each section of a whole-commit document included. Monaco's own diff
+  ## editor (the default, without the developer setting `sharedEditor`) is
+  ## in no list `ui_js.updateEditors` walks, so without this a diff tab kept
+  ## the face it was created with (seen on Linux, 2026-12-17). The shared
+  ## editor's diff is left alone: its two editors are in `sharedEditors`,
+  ## which the font switch already reaches.
+  if sharedEditorEnabled(data.config):
+    return
+  let mapping = data.ui.componentMapping[Content.UnifiedDiff]
+  if mapping.isNil:
+    return
+  let face = codeFontFamily(data.ui)
+  proc apply(tab: UnifiedDiffComponent) =
+    if not tab.isNil and tab.editorInitialized and not tab.diffEditor.isNil:
+      tab.diffEditor.udUpdateDiffOptions(JsObject(js{fontFamily: face}))
+      # Monaco draws each deleted line once, when the diff first renders, and
+      # never rebuilds it (see `initEditor`), so the option alone leaves the
+      # removed lines in the old face. Those already drawn take it here;
+      # Monaco draws any later ones in the new face itself.
+      restyleDeletedLines(cstring(editorHostId(tab.id)), face)
+  for _, component in mapping:
+    let tab = UnifiedDiffComponent(component)
+    if tab.isNil:
+      continue
+    apply(tab)
+    for section in tab.sections:
+      apply(section)
 
 # The panel host mounts each diff tab into the container GoldenLayout creates
 # (`ui/panel_host`); the factory has created the tab's component by then.

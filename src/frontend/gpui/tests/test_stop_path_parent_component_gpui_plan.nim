@@ -20,6 +20,7 @@
 ## Python recorder, a real `replay-server`.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import std/[json, os, osproc, streams, strtabs, strutils, tempfiles, unittest]
 import ./gpui_child_env
 
@@ -87,7 +88,7 @@ proc windowPlan(ops, subject: string; geometry: var JsonNode): JsonNode =
   args.add subject
   let errFile = genTempPath("dotdot-gpui-plan-", ".err")
   let p = startProcess("/bin/sh",
-    args = @["-c", "exec timeout 120 \"$0\" \"$@\" 2>" & quoteShell(errFile),
+    args = @["-c", gpuiRunScript("2>" & quoteShell(errFile)),
              bin] & args,
     env = env, options = {})
   let output = p.outputStream.readAll()
@@ -98,7 +99,7 @@ proc windowPlan(ops, subject: string; geometry: var JsonNode): JsonNode =
   geometry = if fileExists(geomFile): parseFile(geomFile) else: newJNull()
   removeDir(state)
   if rc != 0:
-    checkpoint("codetracer-gpui exited " & $rc & ": " & trace)
+    checkpoint("codetracer-gpui " & gpuiExitText(rc) & ": " & trace)
     raise newException(IOError, "the window plan run failed (" & ops & ")")
   parseJson(output)
 
@@ -170,9 +171,9 @@ suite "a stop path with a `..` component, in the GPUI window":
   var geom = newJNull()
   let start = if mr.len > 0: windowPlan("", mr, geom) else: newJNull()
   let body = if mr.len > 0: geom.calltraceBody else: @[]
-  let addRow = if mr.len > 0: start.callRowOf("add", "left=2, right=3") else: nil
+  let addRow = if mr.len > 0: start.callRowOf("add", "left: 2, right: 3") else: nil
   let scaleRow =
-    if mr.len > 0: start.callRowOf("scale", "value=5, factor=4") else: nil
+    if mr.len > 0: start.callRowOf("scale", "value: 5, factor: 4") else: nil
 
   test "clicking `add` in the call trace shows helpers.py's source":
     ck mr.len > 0
@@ -214,5 +215,5 @@ suite "a stop path with a `..` component, in the GPUI window":
     ck plan.nodesWith("data-ct-row").len == 0
     removeDir(copy)
 
-  test "the assertion count matches the declared constant":
+  whenEveryTestRan "the assertion count matches the declared constant":
     check CHECKS == ExpectedAssertions

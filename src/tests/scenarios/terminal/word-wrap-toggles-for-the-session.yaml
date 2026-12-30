@@ -1,0 +1,49 @@
+scenario: 1
+name: terminal/word-wrap-toggles-for-the-session
+pack: codetracer
+summary: >-
+  The terminal's half of editor/word-wrap-toggles-for-the-session (whose
+  menu steps are the desktop's menu-bar): the configured default
+  (wordWrapColumn at 40) draws the long line on four rows, the number on its
+  first only; Alt+Z, Menu › View › Word Wrap (ticked) and the palette's
+  View: Toggle Word Wrap each flip it; after a restart the ephemeral toggle
+  is forgotten and the default applies again.
+stage:
+  - use: write-project
+    with:
+      files:
+        main.py: "x = 1\ns = \"alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa quebec romeo sierra tango\"\ny = 2\n"
+  - use: plant-config
+    with:
+      file: .config.yaml
+      content: "editor:\n  wordWrap: wordWrapColumn\n  wordWrapColumn: 40\n"
+  - use: open-project
+    with: { folder: $project, width: 170, height: 40 }
+steps:
+  - wait: { until: ready, timeout: 60s }
+  - wait: { until: { at: 'editor[file="main.py"]/line[number="3"]', present: true }, timeout: 30s }
+  - expect: { at: 'editor[file="main.py"]/line[number="2"]', rows: 4 }
+  - expect: { at: 'editor[file="main.py"]/line[number="1"]', rows: 1 }
+  - chord: { bound: editor.toggle-word-wrap }
+  - wait: { until: { at: 'editor[file="main.py"]/line[number="2"]', rows: 1 }, timeout: 10s }
+  - click: { at: 'menu-bar/menu[label="Menu"]' }
+  - wait: { until: { at: 'dropdown[level="1"]/dropdown-item[label="View"]', present: true }, timeout: 10s }
+  - click: { at: 'dropdown[level="1"]/dropdown-item[label="View"]' }
+  - wait: { until: { at: 'dropdown[level="2"]/dropdown-item[label="Word Wrap"]', present: true }, timeout: 10s }
+  - expect: { at: 'dropdown[level="2"]/dropdown-item[label="Word Wrap"]', checked: false }
+  - click: { at: 'dropdown[level="2"]/dropdown-item[label="Word Wrap"]' }
+  - wait: { until: { at: 'editor[file="main.py"]/line[number="2"]', rows: 4 }, timeout: 10s }
+  - click: { at: 'menu-bar/menu[label="Menu"]' }
+  - click: { at: 'dropdown[level="1"]/dropdown-item[label="View"]' }
+  - wait: { until: { at: 'dropdown[level="2"]/dropdown-item[label="Word Wrap"]', checked: true }, timeout: 10s }
+  - key: Esc
+  - key: Esc
+  - chord: Ctrl+P
+  - type: ":Toggle Word"
+  - wait: { until: { at: 'omnibox/option[label="View: Toggle Word Wrap"]', present: true }, timeout: 10s }
+  - key: Enter
+  - wait: { until: { at: 'editor[file="main.py"]/line[number="2"]', rows: 1 }, timeout: 10s }
+  - act: { use: relaunch-front-end }
+  - wait: { until: ready, timeout: 60s }
+  - wait: { until: { at: 'editor[file="main.py"]/line[number="3"]', present: true }, timeout: 30s }
+  - expect: { at: 'editor[file="main.py"]/line[number="2"]', rows: 4 }

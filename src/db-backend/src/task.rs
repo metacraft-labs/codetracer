@@ -1140,6 +1140,11 @@ pub struct FlowViewUpdate {
     pub loop_iteration_steps: Vec<Vec<LoopIterationSteps>>,
     pub relevant_step_count: Vec<usize>,
     pub comment_lines: Vec<Position>,
+    /// The uncut values behind this window's previews, for
+    /// `ct/load-flow-value-elements`. Never sent: the handler takes them when
+    /// the update is ready (`value_budget::HeldBackValues`).
+    #[serde(skip)]
+    pub held_back: crate::value_budget::HeldBackValues,
 }
 
 impl FlowViewUpdate {
@@ -1153,6 +1158,7 @@ impl FlowViewUpdate {
             loop_iteration_steps: vec![vec![LoopIterationSteps::default()]],
             relevant_step_count: vec![],
             comment_lines: vec![],
+            held_back: Default::default(),
         }
     }
 
@@ -1347,6 +1353,14 @@ impl FlowUpdate {
 /// `event_log_vm.nim:283-301` adds `eventId` and `line`, and
 /// `trace_log_vm.nim:157-161` sends `{eventId, rrTicks, path, line}`, of
 /// which none are declared below.
+fn is_zero_u64(v: &u64) -> bool {
+    *v == 0
+}
+
+fn is_zero_i64(v: &i64) -> bool {
+    *v == 0
+}
+
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all(serialize = "camelCase", deserialize = "camelCase"))]
 pub struct ProgramEvent {
@@ -1382,6 +1396,42 @@ pub struct ProgramEvent {
     /// Optional stable source revision digest.
     #[serde(default)]
     pub source_digest: String,
+    /// Semantic importance tier (`high_level` | `detail`) for unified chronology.
+    #[serde(default)]
+    pub importance: crate::chronology::EventImportance,
+    /// Unified chronology category (`http` | `tx` | `p2p` | `error` | `trace` | `io` | `process` | `custom`).
+    #[serde(default)]
+    pub category: crate::chronology::EventCategory,
+    /// Optional typed schema identifier (`"http"`, `"tx"`, `"p2p"`, `"custom"`, etc.).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub schema_id: String,
+    /// Optional process/tier label for cross-process chronology streams.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub process_name: String,
+    /// Optional span id when projected from a container span record.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub span_id: u64,
+    /// Optional span wall-clock duration in milliseconds.
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
+    pub duration_ms: i64,
+    /// Optional response payload size in bytes (e.g. HTTP response size).
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
+    pub response_size: i64,
+    /// Compact status label (e.g. `"200"`, `"REVERTED"`, `"OK"`, `"ERROR"`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub status_label: String,
+    /// Semantic status tone (`"success"`, `"redirect"`, `"warning"`, `"error"`, `"info"`, `"neutral"`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub status_tone: String,
+    /// Ordered structured fields for typed column projection & detail drawers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<(String, String)>,
+    /// Optional bounded blessed-HTML micro-template for custom/user-defined events.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub custom_html: String,
+    /// Global Event ID to seek to when activating this chronology row.
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
+    pub start_geid: i64,
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -1567,6 +1617,26 @@ pub struct LoadValueElementsArguments {
     /// The tick the client's locals are about; a request about another stop
     /// is refused rather than answered from the wrong one.
     pub rr_ticks: i64,
+}
+
+/// Arguments of `ct/load-flow-value-elements`: the next slice of a collection
+/// a flow value's preview cut short, out of the uncut value the flow kept.
+#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadFlowValueElementsArguments {
+    /// The flow the value came from: its `FlowUpdate.location.rrTicks`.
+    pub flow_rr_ticks: i64,
+    /// The flow step the value is shown on (`FlowStep.stepCount`).
+    pub step_count: i64,
+    /// The step's after value (`afterValues`) rather than its before value.
+    #[serde(default)]
+    pub after: bool,
+    pub expression: String,
+    #[serde(default)]
+    pub path: Vec<usize>,
+    pub start_index: usize,
+    #[serde(default)]
+    pub count: usize,
 }
 
 /// Response body for `ct/load-value-elements`.
@@ -2161,6 +2231,32 @@ pub const DEFAULT_ORIGIN_MAX_STEPS_SCANNED: u64 = 100_000;
 /// Conservative wall-clock cap. The classifier itself is microsecond-cheap
 /// so the budget normally trips first via `max_steps_scanned`.
 pub const DEFAULT_ORIGIN_WALL_CLOCK_MS: u32 = 5_000;
+/// The variable a UI test sets to change [`DEFAULT_ORIGIN_WALL_CLOCK_MS`]
+/// for one replay server, read only with `CODETRACER_IN_UI_TEST=1` (see
+/// [`origin_wall_clock_ms`]).
+pub const ORIGIN_WALL_CLOCK_UI_TEST_ENV: &str = "CT_ORIGIN_WALL_CLOCK_MS";
+/// The largest time limit a UI test may give a value-origin request.
+pub const ORIGIN_WALL_CLOCK_UI_TEST_MAX_MS: u32 = 120_000;
+
+/// The time limit of one value-origin request (spec §6.1.7 `wall_clock_ms`).
+///
+/// [`DEFAULT_ORIGIN_WALL_CLOCK_MS`], except under a UI test
+/// (`CODETRACER_IN_UI_TEST=1`), which may set [`ORIGIN_WALL_CLOCK_UI_TEST_ENV`]
+/// to anything from 1 ms to [`ORIGIN_WALL_CLOCK_UI_TEST_MAX_MS`]: higher, so
+/// a scenario on a loaded host walks its whole chain in one request, or as
+/// low as 1 ms, so a test sees a chain cut off after each hop and continued
+/// (spec §5.3.1). The per-hop cap has its own variable
+/// (`recreator_origin::rr_per_hop_wall_clock_ms`).
+pub fn origin_wall_clock_ms() -> u32 {
+    if std::env::var("CODETRACER_IN_UI_TEST").ok().as_deref() != Some("1") {
+        return DEFAULT_ORIGIN_WALL_CLOCK_MS;
+    }
+    std::env::var(ORIGIN_WALL_CLOCK_UI_TEST_ENV)
+        .ok()
+        .and_then(|raw| raw.trim().parse::<u32>().ok())
+        .map(|ms| ms.clamp(1, ORIGIN_WALL_CLOCK_UI_TEST_MAX_MS))
+        .unwrap_or(DEFAULT_ORIGIN_WALL_CLOCK_MS)
+}
 /// Snapshot cap for Computational hops (spec §6.1 `snapshot_operands`).
 pub const ORIGIN_OPERAND_SNAPSHOT_CAP: usize = 16;
 
@@ -2644,6 +2740,10 @@ pub struct CalltraceLoadArgs {
     pub auto_collapsing: bool,
     pub optimize_collapse: bool,
     pub render_call_line_index: usize,
+    /// Answer with the whole call tree even where the recording keeps
+    /// none (a native recording, whose rows are otherwise its stack): the
+    /// agent query path sets it, the call-trace pane does not.
+    pub whole_tree: bool,
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]

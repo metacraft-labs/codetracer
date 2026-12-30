@@ -39,6 +39,7 @@
 ## compile FAILS by name.
 
 import std/[json, os, osproc, strutils, unittest]
+import ../../../common/assertion_tally
 
 import ../app/theme/colour_math
 
@@ -74,7 +75,7 @@ const
     ## unchanged: each moved rung must still be the nearest entry to THAT hex.
   ThemeModules = ["roles.nim", "cell_style.nim", "colour_math.nim",
                   "palette.nim", "capabilities.nim", "editor_theme.nim",
-                  "terminal_profile.nim"]
+                  "terminal_profile.nim", "pointer_protocol.nim"]
     ## (PLAT-71: `capabilities.nim` imports `terminal_profile.nim`.)
   ProbeSource = """
 import ./palette
@@ -147,12 +148,18 @@ proc buildProbe(scratchTree, tokensNim, root: string): string =
              scratchTree / "src" / "common" / "terminal_graphics" / m)
   # `capabilities.nim` names the negotiated key protocol (PLAT-68), whose
   # type lives in the one key-name module.
+  copyFile(root / "src" / "common" / "pointer_shape.nim",
+           scratchTree / "src" / "common" / "pointer_shape.nim")
   copyFile(root / "src" / "common" / "key_names.nim",
            scratchTree / "src" / "common" / "key_names.nim")
   # `roles.nim` reads the focused strip's contrast floor (PLAT-68), a
   # constant every front-end shares.
   copyFile(root / "src" / "frontend" / "styles" / "contrast_floors.nim",
            scratchTree / "src" / "frontend" / "styles" / "contrast_floors.nim")
+  # ...and the editor marks' interim tokens (whitespace, the bracket pair,
+  # occurrences), which its whitespace role reads.
+  copyFile(root / "src" / "frontend" / "styles" / "editor_mark_tokens.nim",
+           scratchTree / "src" / "frontend" / "styles" / "editor_mark_tokens.nim")
   copyFile(tokensNim,
            scratchTree / "src" / "frontend" / "styles" / "generated" /
              "design_tokens.nim")
@@ -259,6 +266,6 @@ suite "PLAT-46 deliverable 6: every rung is derived from the token":
     checkpoint("keyword rungs that moved: " & $moved & " of 8")
     ck moved == 8
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     check countedAssertions == ExpectedAssertions

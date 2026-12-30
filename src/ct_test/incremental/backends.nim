@@ -1,9 +1,7 @@
-## Backend abstraction + detection — the M6 deliverable of the
-## Trace-Based-Incremental-Testing prototype campaign (Phase 2).
+## Backend abstraction + detection.
 ##
-## CodeTracer has TWO independent incremental-testing mechanisms (spec
-## `codetracer-specs/Planned-Features/Nim-Parallel-Test-Framework.md` §16.7),
-## differing on BOTH axes — dependency discovery AND shallow hashing:
+## CodeTracer has TWO independent incremental-testing mechanisms, differing
+## on BOTH axes — dependency discovery AND shallow hashing:
 ##
 ## | path                | dependency discovery                | shallow hash                |
 ## |---------------------|-------------------------------------|-----------------------------|

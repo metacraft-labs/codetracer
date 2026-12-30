@@ -234,12 +234,12 @@ ARMS = [
     ),
     Arm(
         "M4", RESOLVER,
-        "  if t.nodes[cur].binding >= 0:\n"
+        "  if t.nodeData[cur].binding >= 0:\n"
         '    let seqText = b.chords.join(" ")\n'
-        "    if seqText notin t.duplicates: t.duplicates.add seqText\n"
+        "    if seqText notin t.duplicateData: t.duplicateData.add seqText\n"
         "  else:\n"
-        "    t.nodes[cur].binding = index\n",
-        "  t.nodes[cur].binding = index\n",
+        "    t.nodeData[cur].binding = index\n",
+        "  t.nodeData[cur].binding = index\n",
         DUP_VIM_NORMAL,
         "**THE DUPLICATE DETECTOR IS DELETED AND THE SECOND ROW SILENTLY "
         "WINS.** This is §2.4's `move-line-up` defect one layer up: two rows "
@@ -749,6 +749,7 @@ def check_control_hashes() -> bool:
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5] / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
 
 
 def main() -> int:
@@ -757,6 +758,9 @@ def main() -> int:
     refused = refuse_undeclared_arms(sys.argv[1:], globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     only = None
     for arg in sys.argv[1:]:
         if arg == "--needle-scan":
@@ -808,6 +812,7 @@ def main() -> int:
     problems = 0
     global _ACTIVE
     for arm in ARMS + DECLARED_SURVIVORS:
+        run_log_tag(arm)
         if only and arm.id not in only:
             continue
         original = read_source(arm.path)

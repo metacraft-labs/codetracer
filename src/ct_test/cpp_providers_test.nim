@@ -68,7 +68,7 @@ proc configureAndBuild(root: string): tuple[ok: bool; output: string] =
   # first keeps the configure reproducible regardless of prior state.
   removeDir(buildDir(root))
   createDir(buildDir(root))
-  # GoogleTest / Catch2 are provided by the campaign dev shell (the
+  # GoogleTest / Catch2 are provided by the dev shell (the
   # codetracer-toolchains `gtest` / `catch2` packages, exported on
   # CMAKE_PREFIX_PATH by nix/shells/main.nix). The fixtures therefore configure
   # with a bare `cmake -S . -B build`: `find_package(GTest)` /

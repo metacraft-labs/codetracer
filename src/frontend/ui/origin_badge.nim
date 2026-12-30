@@ -71,6 +71,12 @@ when defined(js):
     button.setAttribute(cstring"class", cstring(badgeClassFor(summary, iconOnly)))
     button.setAttribute(cstring"aria-label",
                         cstring(ariaLabelForSummary(summary, prefs, atSidePanel)))
+    # The same words as the shared tooltip (D-31), as the Variables row's
+    # origin button has.  The icon-only button (the Flow value chip, the
+    # value-history row) had none, so hovering it told nothing (Nikolay,
+    # 2026-12-11).
+    button.setAttribute(cstring"title",
+                        cstring(ariaLabelForSummary(summary, prefs, atSidePanel)))
     if summary.isPlaceholder:
       let token = tokenForSummary(summary)
       if token.len > 0:
@@ -79,11 +85,14 @@ when defined(js):
     let iconSpan = document.createElement(cstring"span")
     iconSpan.setAttribute(cstring"class", cstring(BadgeIconClass))
     button.appendChild(iconSpan)
-    # Text — collapsed to "[?]" for placeholders by badgeTextForSummary
+    # Text — collapsed to "[?]" for placeholders by badgeTextForSummary.
+    # Placeholders hide `.ct-origin-badge-icon` via CSS, so they must always
+    # append `textSpan` (even when `iconOnly = true`) rather than rendering an
+    # empty dashed-border rectangle.
     let textSpan = document.createElement(cstring"span")
     textSpan.setAttribute(cstring"class", cstring(BadgeTextClass))
-    textSpan.innerText = cstring(badgeTextForSummary(summary, prefs, atSidePanel))
-    if not iconOnly:
+    textSpan.textContent = cstring(badgeTextForSummary(summary, prefs, atSidePanel))
+    if not iconOnly or summary.isPlaceholder:
       button.appendChild(textSpan)
     # Optional `@ function_name` suffix is folded into the badge text
     # by `badgeTextForSummary`; rendering it as a separate <span>
@@ -98,7 +107,7 @@ when defined(js):
           else: ""
         onClick(tok)
       button.addEventListener(cstring"click", handler)
-    button.addEventListener(cstring"mousedown", proc(ev: Event) =
+    button.addEventListener(cstring"mousedown", proc(ev: Event) =  # ir1-gate: propagation
       ev.stopPropagation()
     )
     parent.appendChild(button)

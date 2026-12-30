@@ -1,3 +1,5 @@
+@import "../generated/index"
+@import "widget_constants"
 .ct-header
   display: flex
   padding: 0 0.25em;
@@ -36,7 +38,7 @@
 
   .isonim-debug-controls
     height: 2.1em
-    gap: 0.5em
+    gap: CONTROL_GAP
     padding: 0
 
     .debug-toolbar-mode,
@@ -85,8 +87,10 @@
   // user agent's 13.33px button font-size, not the bar's 16px, so an `em` here
   // would resolve against a different number than the one the bar was measured
   // in and land at 21px.
+  // D-90: the caption bar's controls are the large size, 28px, like the
+  // command prompt and the caption-bar icon buttons (menu_bar.styl).
   .edit-mode-toolbar
-    height: 1.625rem
+    height: CONTROL_HEIGHT_LG
     gap: 0.5em
     padding: 0
     // `.ct-header` centres its children; the buttons are meant to FILL the row
@@ -109,7 +113,7 @@
       // `!important` and both resolved against the user agent's 13.33px — so a
       // bar carrying each would round its two kinds of button differently, by
       // 1.7px, for no reason a reader could name.  In `rem` so it is 6px flat.
-      border-radius: 0.375rem !important
+      border-radius: 0.25rem !important
 
     // Build and Run are ICON buttons (`editButtonClass`), so they carry
     // `ct-button-image-md-secondary`, whose `width`/`height` and matching
@@ -123,10 +127,10 @@
     // Square, at the caption bar's control height, so every button on the row
     // is 26px tall whichever kind it is.
     .edit-toolbar-button[class*="ct-button-image-"]
-      width: 1.625rem
-      max-width: 1.625rem
-      height: 1.625rem
-      max-height: 1.625rem
+      width: CONTROL_HEIGHT_LG
+      max-width: CONTROL_HEIGHT_LG
+      height: CONTROL_HEIGHT_LG
+      max-height: CONTROL_HEIGHT_LG
       padding: 0
 
     .edit-toolbar-mark

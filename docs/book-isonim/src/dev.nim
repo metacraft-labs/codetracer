@@ -17,7 +17,7 @@ import docs_scaffold
 import ./docs_config
 import ./theme_tokens
 
-export docs_scaffold
+export docs_scaffold except renderRoute, renderNotFoundPage
 
 proc newDocsDevServer*(contentDir = "content";
                        assetsDirs = @["assets", "static"]): DevServer =
@@ -26,7 +26,7 @@ proc newDocsDevServer*(contentDir = "content";
   ## Exposed so a test drives the exact `just dev-docs` wiring without binding a
   ## socket.
   docsDevServer(bookDocsConfig(), contentDir = contentDir, assetsDirs = assetsDirs,
-                tokensCssProvider = (proc(): string = docsTokensCssLive()),
+                tokensCssProvider = (proc(): string = docsTokensCssLive() & "\n" & bookCssOverrides),
                 watchPaths = @[docsDesignSystemPath],
                 clientEntry = "src/main.nim")
 

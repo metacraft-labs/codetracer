@@ -465,7 +465,16 @@ func cloneCondition(e: WhenExpr): WhenExpr =
     result.left = cloneCondition(e.left)
     result.right = cloneCondition(e.right)
 
+var keymapTableCopies*: int
+  ## How many times a whole table of rows has been copied (`bindings`, and a
+  ## snapshot being loaded). A copy costs the table's size, so a caller that
+  ## copies per key, per operation or per drawn item pays the table's size
+  ## that many times; `test_keymap_rows_in_place` counts it to hold the hot
+  ## paths to reading the rows in place (`rows`).
+
 func copyBindings(rows: seq[EditingBinding]): seq[EditingBinding] =
+  {.cast(noSideEffect).}:
+    inc keymapTableCopies
   result = rows
   for row in result.mitems:
     row.scope.cond = cloneCondition(row.scope.cond)
@@ -476,7 +485,16 @@ func newEditingKeymap*(bindings: seq[EditingBinding] = @[]): EditingKeymap =
 
 func bindings*(km: EditingKeymap): seq[EditingBinding] =
   ## A detached value for inspection; resolution reads private storage directly.
+  ## It copies the whole table: a caller that only reads the rows, and above
+  ## all one on a per-key or per-item path, iterates `rows` instead.
   if not km.snapshot.isNil: result = copyBindings(km.snapshot.rows)
+
+iterator rows*(km: EditingKeymap): lent EditingBinding =
+  ## The table's rows in order, read in place: no copy, and nothing the
+  ## caller can change.
+  if not km.snapshot.isNil:
+    for i in 0 ..< km.snapshot.rows.len:
+      yield km.snapshot.rows[i]
 
 func bindingsFor*(km: EditingKeymap; operation: string;
                   argument = ""): seq[EditingBinding] =
@@ -499,14 +517,13 @@ proc `bindings=`*(km: var EditingKeymap; rows: seq[EditingBinding]) =
   ## Replacing bindings starts a new cache and leaves copied keymaps intact.
   km = newEditingKeymap(rows)
 
-proc addBinding*(km: var EditingKeymap; row: EditingBinding) =
-  ## Construction/import helper; detach rather than invalidate a shared cache.
-  var rows = km.bindings
-  rows.add row
-  km = newEditingKeymap(rows)
-
 func nodes*(t: EditingTrie): seq[TrieNode] = t.nodeData
 func bindings*(t: EditingTrie): seq[EditingBinding] = copyBindings(t.bindingData)
+
+iterator rows*(t: EditingTrie): lent EditingBinding =
+  ## The trie's rows in order, read in place (`rows` of a keymap).
+  for i in 0 ..< t.bindingData.len:
+    yield t.bindingData[i]
 func duplicates*(t: EditingTrie): seq[string] = t.duplicateData
 func prefixed*(t: EditingTrie): seq[string] = t.prefixData
 func nodeCount*(t: EditingTrie): int = t.nodeData.len
@@ -773,6 +790,16 @@ proc repeatFormIndex(opIndex: int): int =
     if cand.decl == op.decl and cand.form == ofExtend: return i
   opIndex
 
+func displayVerticalOf*(operation: string): string =
+  ## `move-line-up` -> `move-display-line-up`, and so for `extend-` and
+  ## `select-` and `-down`: the display-row form of a vertical motion; any
+  ## other operation is itself.
+  for form in ["move-", "extend-", "select-"]:
+    for dir in ["up", "down"]:
+      if operation == form & "line-" & dir:
+        return form & "display-line-" & dir
+  operation
+
 proc applyResolution*(st: EditorState; res: EditingResolution;
                       settings: WrapSettings; nowMs: int64;
                       viewportRows = 20):
@@ -817,6 +844,13 @@ proc applyResolution*(st: EditorState; res: EditingResolution;
   of erCharacter:
     run("insert-text", OpArgs(text: res.character))
   of erOperation:
+    # SOFT WRAP: a vertical motion of a base that moves by what is drawn (CUA
+    # as VS Code's `cursorUp`, Emacs as `line-move-visual`) moves by display
+    # row while the document wraps. The editing core decides which bases do
+    # (`WrapSettings.displayVertical`); the keymaps keep binding `line-up`.
+    var res = res
+    if settings.displayVertical and settings.wrapColumn > 0:
+      res.operation = displayVerticalOf(res.operation)
     let idx = operationNamed(res.operation)
     if idx < 0:
       # A binding naming an operation the vocabulary does not have. The

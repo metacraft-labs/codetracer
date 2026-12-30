@@ -81,10 +81,10 @@ suite "one decoded window":
     let i = step.beforeValues.valueOf("i")
     check not i.value.isNil
     check i.value{"kind"}.getInt == 7
-    check i.text.len > 0
+    check textOf(i).len > 0
     let masses = step.beforeValues.valueOf("masses")
     check masses.value{"kind"}.getInt == 0
-    check masses.text.len > 0
+    check textOf(masses).len > 0
 
   test "a value cut to the flow budget says so":
     let long = %*{"kind": 9, "text": "x".repeat(400), "typ": {"kind": 9,
@@ -93,19 +93,40 @@ suite "one decoded window":
       "iteration": 0, "rrTicks": 1, "exprOrder": ["s"],
       "beforeValues": {"s": long}, "afterValues": {}, "events": []}]}
     let s = flowLayoutWindowOf(view).steps[0].beforeValues.valueOf("s")
-    check s.truncated
-    check s.text.len < 400
+    check truncatedOf(s)
+    check textOf(s).len < 400
 
   test "the return value is beside the variables, not among them":
+    # A `TypeKind.None` (`kind == 30`) sentinel return on the fixture's entry
+    # step represents "no return value" and must not leak as `return nil`.
     let window = flowLayoutWindowOf(fixtureView())
-    let step = window.stepAt(0)
-    check "return" in step.exprOrder
-    check "return" notin step.beforeValues.names
-    check not step.beforeReturn.value.isNil
-    check step.beforeReturn.expression == "return"
-    check step.afterReturn.value.isNil
+    let entryStep = window.stepAt(0)
+    check "return" notin entryStep.exprOrder
+    check "return" notin entryStep.beforeValues.names
+    check entryStep.beforeReturn.value.isNil
+    check entryStep.afterReturn.value.isNil
     # A step that recorded no return value carries none.
     check window.stepAt(3).beforeReturn.value.isNil
+    # A real (non-None) return value lives beside the variables, not among them.
+    let retView = %*{
+      "steps": [{
+        "stepCount": 0, "position": 14, "loop": 0, "iteration": 0, "rrTicks": 9,
+        "exprOrder": ["result", "return"],
+        "beforeValues": {
+          "result": {"kind": 7, "i": "42", "typ": {"kind": 7, "langType": "Int"}},
+          "return": {"kind": 7, "i": "42", "typ": {"kind": 7, "langType": "Int"}}
+        },
+        "afterValues": {},
+        "events": []
+      }]
+    }
+    let retStep = flowLayoutWindowOf(retView).stepAt(0)
+    check "return" in retStep.exprOrder
+    check "return" notin retStep.beforeValues.names
+    check not retStep.beforeReturn.value.isNil
+    check retStep.beforeReturn.expression == "return"
+    check textOf(retStep.beforeReturn) == "42"
+    check retStep.afterReturn.value.isNil
 
   test "the loops carry their pass counts, ticks and per-pass tables":
     let window = flowLayoutWindowOf(fixtureView())
@@ -150,6 +171,27 @@ suite "one decoded window":
     check events[0].text == "hello\n"
     check events[1].kind == 11
 
+  test "a step's event chips are presented on one line, and a blank write draws none":
+    # The window keeps the program's output as written (the case above); the
+    # chip the terminal and GPUI draw presents it as the desktop's
+    # `flowEventValue` does (b39e640be moved that presentation into the
+    # decode, which changed the window's text).
+    let view = %*{"location": {"path": "src/main.nr"}, "steps": [
+      {"stepCount": 4, "position": 2, "loop": 0, "iteration": 0, "events": [
+        {"kind": 1, "text": "", "metadata": ""},
+        {"kind": 1, "text": "\nNegative Test Case\n", "metadata": ""},
+        {"kind": 14, "text": "err\r\nline\n", "metadata": ""},
+        {"kind": 11, "text": "boom", "metadata": ""}]}]}
+    let chips = flowStepEventsOf(view)
+    check chips.len == 3
+    if chips.len == 3:
+      check chips[0].name == "stdout" and chips[0].text == "Negative Test Case"
+      check chips[1].name == "stderr" and chips[1].text == "err line"
+      check chips[2].name == "error" and chips[2].text == "boom"
+    let window = flowLayoutWindowOf(view)
+    check window.steps[0].events.len == 4
+    check window.steps[0].events[1].text == "\nNegative Test Case\n"
+
 suite "the inline values the terminal and GPUI draw":
 
   test "no inline value is the return pseudo-expression":
@@ -158,6 +200,28 @@ suite "the inline values the terminal and GPUI draw":
       check "return=" notin lineValue.text
 
 suite "FlowVM adopts every view of a window":
+
+  test "an rr tick past 2^31 is read whole, and the window is adopted":
+    # The ticks of a long rr recording pass 2^31: main's flow in the Pascal
+    # sudoku solver ends at 9,276,738,568. On the JS backend reading one as
+    # an `int` raised RangeDefect, the window was dropped, and the editor
+    # drew no flow (codetracer-pm issue
+    # `2026-11-26-pascal-sudoku-flow-of-main-makes-the-renderer-unresponsive-on-both-renderers`).
+    # The tick is JSON text here because a literal past 2^31 does not
+    # compile on the JS backend.
+    createRoot proc(dispose: proc()) =
+      let mock = newMockBackendService(autoRespond = true)
+      let vm = createFlowVM(createReplayDataStore(mock.toBackendService()))
+      var view = fixtureView().copy
+      view["loops"][1]["rrTicksForIterations"].add parseJson("9276738568")
+      vm.applyFlowUpdate(%*{"finished": true,
+        "location": fixtureView()["location"],
+        "viewUpdates": [view]})
+      check vm.layoutWindows.val.len == 1
+      let ticks = vm.layoutWindow.val.loops[1].rrTicksForIterations
+      check ticks.len == 10
+      check float(ticks[^1]) == 9276738568.0
+      dispose()
 
   test "each view is decoded, and the source view is layoutWindow":
     createRoot proc(dispose: proc()) =
@@ -175,4 +239,31 @@ suite "FlowVM adopts every view of a window":
       check windows[0].finished
       check vm.styledLines.val == flowLineFacts(fixtureView())
       check vm.loops.val.len == 2
+      dispose()
+
+suite "the engine's finished state reaches the window":
+  # db-backend's completed flow says `status.kind == FlowFinished` (3), and
+  # until it also set `finished` that was the only place it said so: no
+  # window ever reported itself finished, and the desktop capture's wait on
+  # it timed out on every run.
+
+  test "a status of FlowFinished is finished, even with finished false":
+    let window = flowLayoutWindowOf(fixtureView(),
+      %*{"finished": false, "status": {"kind": FlowFinishedKind, "steps": 0}})
+    check window.finished
+
+  test "a status still loading, with finished false, is not finished":
+    let window = flowLayoutWindowOf(fixtureView(),
+      %*{"finished": false, "status": {"kind": 2, "steps": 120}})
+    check not window.finished
+
+  test "the VM reports the adopted window finished":
+    createRoot proc(dispose: proc()) =
+      let mock = newMockBackendService(autoRespond = true)
+      let vm = createFlowVM(createReplayDataStore(mock.toBackendService()))
+      vm.applyFlowUpdate(%*{"finished": false,
+        "status": {"kind": FlowFinishedKind, "steps": 0},
+        "location": fixtureView()["location"],
+        "viewUpdates": [fixtureView()]})
+      check vm.layoutWindow.val.finished
       dispose()

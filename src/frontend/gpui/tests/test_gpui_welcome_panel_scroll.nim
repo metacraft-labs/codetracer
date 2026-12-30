@@ -13,6 +13,7 @@
 ## mocks and no window.
 
 import std/unittest
+import ../../../common/assertion_tally
 
 import ../welcome_leaf
 import ../window_geometry
@@ -60,6 +61,5 @@ suite "GPUI Welcome Screen: a recent panel scrolls to its focused row":
   test "the default (no focus) is the panel's first rows":
     ck welcomeLayoutPx(rows(), Area).drawn == @[0, 1, 2, 3, 4, 5, 6, 7]
 
-suite "assertion count":
-  test "every assertion ran":
-    check countedAssertions == 6
+whenEveryTestRan "every assertion ran":
+  check countedAssertions == 6

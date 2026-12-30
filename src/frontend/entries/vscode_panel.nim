@@ -14,9 +14,11 @@
 ## bundle.
 ##
 ## The panels: `state`, `calltrace`, `eventLog`, `terminalOutput`,
-## `scratchpad`, `traceLog`, `flow`, `pointList`, `fileTree` and
+## `scratchpad`, `traceLog`, `flow`, `pointList`, `fileTree`,
 ## `requestPanel` (Shared-DOM-Front-Ends Q8: the Request Panel role, its
-## window loaded by the host's primary from the size this webview reports).
+## window loaded by the host's primary from the size this webview reports)
+## and `lowLevelCode` (the Low Level Code panel: the stop's machine code, or
+## a Nim recording's generated C, as the host lists it).
 
 when not defined(js):
   {.error: "entries/vscode_panel runs in a VS Code webview (JS).".}
@@ -30,18 +32,28 @@ from isonim/web/dom_api import nil
 import ../viewmodel/session_vm
 from ../viewmodel/store/types import ScratchpadValueEntry
 from ../viewmodel/viewmodels/scratchpad_vm import addValue
+from ../viewmodel/viewmodels/low_level_code_vm import LowLevelCodeVM
 import ../viewmodel/viewport
 import ../viewmodel/sync/[mirror_session, webview_transport]
 import ../viewmodel/views/[isonim_state_view, isonim_calltrace_view,
                            isonim_event_log_view, isonim_terminal_output_view,
                            isonim_scratchpad_view, isonim_trace_log_view,
                            isonim_flow_view, isonim_point_list_view,
-                           isonim_filesystem_view, isonim_request_panel_view]
+                           isonim_filesystem_view, isonim_request_panel_view,
+                           isonim_low_level_code_view]
 import ../viewmodel/views/pane_measure_dom
+import ../viewmodel/viewmodels/origin_chain_vm
+import isonim/core/[signals, computation]
+import std/dom as dom
+from ../ui/isonim_origin_chain import OriginChainPanel, newOriginChainPanel,
+                                     renderPanelDom
+import ../viewmodel/input/dom_pane_presses
+import std/dom as stdlib_dom
+from ../viewmodel/views/event_log_filter_dropdown_setup import setupFilterDropdown
 
 const PanelKinds* = ["state", "calltrace", "eventLog", "terminalOutput",
                      "scratchpad", "traceLog", "flow", "pointList",
-                     "fileTree", "requestPanel"]
+                     "fileTree", "requestPanel", "lowLevelCode"]
   ## The panels a webview can show, as its HTML names them.
 
 proc panelKindOfPage(): cstring {.importjs:
@@ -78,7 +90,64 @@ proc renderPanel(kind: string; s: SessionViewModel): dom_api.Element =
     renderFilesystemPanel[WebRenderer, dom_api.Element](r, s.fileTreeVM)
   of "requestPanel":
     renderRequestPanel[WebRenderer, dom_api.Element](r, s.requestPanelVM)
+  of "lowLevelCode":
+    renderLowLevelCodePanel[WebRenderer, dom_api.Element](r, s.lowLevelCodeVM)
   else: nil
+
+proc mountOriginSidePanel(vm: OriginChainVM) =
+  ## The Origin Chain side panel (Value-Origin §3.2.2) over the State
+  ## panel. The desktop draws the same view into its Value origin pane
+  ## (`ui/state`, D-119); the webview has no layout, so here it is the
+  ## page's own panel, with its title row and ×: shown while the
+  ## session's side panel is open and holds a chain. The chain is the
+  ## host's (`vscode_host.showValueOrigin`), mirrored here; a hop clicked
+  ## in it is sought by the host (`OriginChainVM.actionSink`).
+  if vm.isNil:
+    return
+  let host = dom.document.createElement(cstring"aside")
+  host.setAttribute(cstring"id", cstring"ct-origin-chain-side-panel")
+  host.setAttribute(cstring"class", cstring"ct-origin-chain-side-panel")
+  host.setAttribute(cstring"aria-label", cstring"Value origin chain panel")
+  host.setAttribute(cstring"role", cstring"complementary")
+  # The webview is the panel: the chain takes all of it, not the desktop's
+  # strip at the window's edge.
+  host.style.setProperty(cstring"top", cstring"0")
+  host.style.setProperty(cstring"width", cstring"100%")
+  host.style.setProperty(cstring"max-width", cstring"none")
+  host.style.display = cstring"none"
+  dom.document.body.appendChild(host)
+  var panel = newOriginChainPanel()
+  createEffect proc() =
+    if vm.sidePanelShown():
+      host.style.display = cstring"block"
+      renderPanelDom(host, vm, panel)
+    else:
+      host.style.display = cstring"none"
+      while not host.firstChild.isNil:
+        host.removeChild(host.firstChild)
+
+proc revealMarkedRow() {.importjs: """
+  (function () {
+    var row = document.querySelector('.low-level-code-instructions .active-instruction') ||
+              document.querySelector('.low-level-code-instructions .execution-pointer');
+    if (!row) { return; }
+    var r = row.getBoundingClientRect();
+    if (r.top < 0 || r.bottom > window.innerHeight) { row.scrollIntoView({ block: 'center' }); }
+  })()""".}
+proc afterFrame(f: proc()) {.importjs: "setTimeout(#, 0)".}
+
+proc followMarkedRow(vm: LowLevelCodeVM) =
+  ## The Low Level Code panel keeps the row the debugger's line marks (or
+  ## the execution pointer) in view: a module's generated C runs to
+  ## thousands of rows, and the marked one moves with every step.
+  if vm.isNil:
+    return
+  createEffect proc() =
+    discard vm.instructions.val
+    discard vm.activeOffset.val
+    discard vm.activeLine.val
+    discard vm.store.debugger.val
+    afterFrame(proc() = revealMarkedRow())
 
 var activeMirror: MirrorSession
   ## This webview's mirror; one per page.
@@ -99,7 +168,7 @@ proc mountVsCodePanel*(kind: string; root: dom_api.Element): MirrorSession =
   ## Mirror the host's session over this webview's channel and mount panel
   ## `kind` into `root`.
   let mirror = createMirrorSession(newWebviewSyncChannel(),
-                                   relayActions = true)
+                                   relayActions = true, originChain = true)
   # The DOM reports a pane's size on every resize and scroll; the reports
   # are debounced on the browser's timer (Viewport-Driven-Loading V2,
   # Pattern 6) before they travel to the host.
@@ -110,6 +179,16 @@ proc mountVsCodePanel*(kind: string; root: dom_api.Element): MirrorSession =
   addToScratchpadHook = proc(name, text: string) =
     scratchpad.addValue(ScratchpadValueEntry(expression: name,
                                              valueText: text))
+  # A press on the panel's elements: the base keymap's pointer rows
+  # (`pointer_rows`), performed on the mirror's ViewModels as the desktop
+  # performs them (`dom_pane_presses`); the action relays to the primary.
+  let session = mirror.session
+  # The root is the panel's PANE scope element, as a desktop pane's host is,
+  # so a press inside it names its pane (`paneKind`) to the pointer rows.
+  let paneId = if kind == "requestPanel": "requests" else: kind
+  dom_api.setAttribute(root, cstring"data-scope-kind", cstring"pane")
+  dom_api.setAttribute(root, cstring"data-scope-id", cstring(paneId))
+  installPanePointerRouting(proc(): SessionViewModel = session)
   createRoot proc(dispose: proc()) =
     let panel = renderPanel(kind, mirror.session)
     if not dom_api.isNodeNil(dom_api.Node(panel)):
@@ -120,6 +199,12 @@ proc mountVsCodePanel*(kind: string; root: dom_api.Element): MirrorSession =
       # replay for that window: the Call Trace's rows as it scrolls, the
       # Event Log's page (codetracer-vscode-extension#37, #40). The webview
       # lives as long as the panel, so the observer is never stopped.
+      if kind == "state":
+        mountOriginSidePanel(mirror.session.originChainVM)
+      if kind == "eventLog" and not mirror.session.eventLogVM.isNil:
+        setupFilterDropdown(cast[stdlib_dom.Element](panel), mirror.session.eventLogVM)
+      if kind == "lowLevelCode":
+        followMarkedRow(mirror.session.lowLevelCodeVM)
       let pane = measuredPaneOf(kind)
       if pane.isSome:
         discard startMeasuringPane(root, pane.get, mirror.session)

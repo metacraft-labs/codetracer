@@ -75,7 +75,14 @@
 ##
 ## And the read is total: it reports unusable lines rather than raising.
 
-import std/[os, strutils]
+import std/strutils
+when defined(js):
+  # Node: `std/os`'s file procedures are not this backend's (common/node_os).
+  import ../../common/node_os
+  proc readFile(path: string): string = readFileBytes(path)
+  proc writeFile(path, content: string) = writeFileBytes(path, content)
+else:
+  import std/os
 import ../../common/ct_home
 
 when defined(posix):
@@ -324,3 +331,9 @@ proc ledgerProblemErrors*(parse: LedgerParse): seq[PluginError] =
   ## not attributable to one plugin, so it names the subject it IS about.
   for p in parse.problems:
     result.add pluginError("<capability grant ledger>", pecMalformedManifest, p)
+
+proc pluginSettingsPath*(root = ""): string =
+  ## `plugins.<id>.enabled` and `plugins.<id>.settings` (§11.2.2), beside the
+  ## grant ledger in the launcher's user root.
+  let base = if root.len > 0: root else: launcherUserRoot()
+  base / "plugin-settings.json"

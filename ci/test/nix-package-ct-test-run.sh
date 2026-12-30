@@ -104,12 +104,13 @@ echo "ok   ct test verify --worktree reports the working tree covered"
 # are unset and every `PATH` directory holding an `io-mon` is removed, so a
 # dev-shell `io-mon` cannot answer.
 # -----------------------------------------------------------------------------
-[ -x "$BIN/io-mon" ] || {
-	echo "FAIL: the package has no bin/io-mon beside bin/ct-test" >&2
+PRIVATE="$WORK/package/libexec/codetracer"
+[ -x "$PRIVATE/bin/io-mon" ] || {
+	echo "FAIL: the package has no libexec/codetracer/bin/io-mon" >&2
 	exit 1
 }
-if ! ls "$WORK/package/lib/"librepro_monitor_shim.* >/dev/null 2>&1; then
-	echo "FAIL: the package has no lib/librepro_monitor_shim" >&2
+if ! ls "$PRIVATE/lib/"librepro_monitor_shim.* >/dev/null 2>&1; then
+	echo "FAIL: the package has no libexec/codetracer/lib/librepro_monitor_shim" >&2
 	exit 1
 fi
 echo "ok   the package ships io-mon and its shim"

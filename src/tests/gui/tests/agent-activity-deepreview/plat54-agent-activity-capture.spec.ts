@@ -84,16 +84,23 @@ function writeEvidenceDataset(target: string, title: string,
   fs.writeFileSync(target, JSON.stringify(dataset, null, 2));
 }
 
-function writeLaunch(target: string, agentArgs: string[]): void {
+/** The replay agent's arguments for each launch's session. The agent is the
+ * reviewer's setting, `CODETRACER_AGENT_ACP_*` in the launch's environment,
+ * never the dataset's (SEC-850). */
+function agentLaunchEnv(agentArgs: string[]): Record<string, string> {
+  return {
+    CODETRACER_AGENT_ACP_COMMAND: replayAgentPath,
+    CODETRACER_AGENT_ACP_ARGS: agentArgs.join(" "),
+  };
+}
+
+function writeLaunch(target: string): void {
   const dataset = readSample();
   dataset.session = {
     sessionId: "session-fixture",
     backend: "acp",
     workspacePath: fixtureDir,
     taskId: "",
-    agentCommand: replayAgentPath,
-    agentArgs,
-    endpoint: "",
   };
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.writeFileSync(target, JSON.stringify(dataset, null, 2));
@@ -103,8 +110,10 @@ fs.rmSync(fixtureDir, { recursive: true, force: true });
 fs.mkdirSync(traceDir, { recursive: true });
 writeEvidenceDataset(path.join(evidenceDir, "iteration-1.json"), "Iteration one", [0, 2]);
 writeEvidenceDataset(path.join(evidenceDir, "iteration-2.json"), "Iteration two", [2, 3]);
-writeLaunch(evidenceLaunch, ["--evidence", `--evidence-dir=${evidenceDir}`]);
-writeLaunch(testRunLaunch, ["--test-run", `--trace-dir=${traceDir}`]);
+const evidenceAgentArgs = ["--evidence", `--evidence-dir=${evidenceDir}`];
+const testRunAgentArgs = ["--test-run", `--trace-dir=${traceDir}`];
+writeLaunch(evidenceLaunch);
+writeLaunch(testRunLaunch);
 
 /** Where the capture ran, written as the placeholders the answers use. */
 function portable(text: string): string {
@@ -166,7 +175,8 @@ async function chooseEditorSelection(page: Page): Promise<boolean> {
 
 test.describe("PLAT-54 — the desktop's Agent Activity, captured", () => {
   test.describe("the evidence session", () => {
-    test.use({ launchMode: "deepreview", deepreviewJsonPath: evidenceLaunch });
+    test.use({ launchMode: "deepreview", deepreviewJsonPath: evidenceLaunch,
+      launchEnv: agentLaunchEnv(evidenceAgentArgs) });
 
     test("plat54_capture_the_evidence_cards", async ({ ctPage }) => {
       const dr = new DeepReviewPage(ctPage);
@@ -220,7 +230,8 @@ test.describe("PLAT-54 — the desktop's Agent Activity, captured", () => {
   });
 
   test.describe("the test-run session", () => {
-    test.use({ launchMode: "deepreview", deepreviewJsonPath: testRunLaunch });
+    test.use({ launchMode: "deepreview", deepreviewJsonPath: testRunLaunch,
+      launchEnv: agentLaunchEnv(testRunAgentArgs) });
 
     test("plat54_capture_the_run_card", async ({ ctPage }) => {
       const dr = new DeepReviewPage(ctPage);

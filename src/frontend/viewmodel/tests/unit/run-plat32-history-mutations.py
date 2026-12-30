@@ -275,7 +275,7 @@ ARMS = [
     ),
     Arm(
         "M6", HISTORY,
-        "  if nowMs - h.prevTime >= NewGroupDelayMs: return false\n",
+        "  if nowMs - h.prevTime >= h.groupDelayOf: return false\n",
         "  if false: return false\n",
         GROUP_INPUT_SPAN,
         "**`LAW-H5`'s PUBLISHED KILLER, SECOND HALF: ALWAYS GROUP.** The "
@@ -337,14 +337,14 @@ ARMS = [
     ),
     Arm(
         "M10", HISTORY,
-        "  if ev.changes.length != doc.len:\n"
+        "  if ev.changes.length != docLen:\n"
         "    raise newException(HistoryError,\n"
         '      "pop: the top event inverts a document of " & $ev.changes.length &\n'
-        '      " bytes and the document is " & $doc.len &\n'
+        '      " bytes and the document is " & $docLen &\n'
         '      " — a remote change reached the document and not the history")\n'
         "\n"
         "  # ======================================================================\n",
-        "  if ev.changes.length != doc.len:\n"
+        "  if ev.changes.length != docLen:\n"
         "    return none(HistoryStep)\n"
         "\n"
         "  # ======================================================================\n",
@@ -399,8 +399,8 @@ ARMS = [
     ),
     Arm(
         "M14", OPS,
-        "  let step = popUndoSelection(st.history, st.doc, st.selection)\n",
-        "  let step = popUndo(st.history, st.doc, st.selection)\n",
+        "  let step = popUndoSelection(st.history, st.docText.textLen, st.selection)\n",
+        "  let step = popUndo(st.history, st.docText.textLen, st.selection)\n",
         VOCAB_SEL,
         "THE VOCABULARY'S `undo-selection` BECOMES `undo`. PLAT-30 kept "
         "`selUndo` as a SECOND STACK on the stated grounds that *'folding "
@@ -820,6 +820,7 @@ def check_control_hashes() -> bool:
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5] / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
 
 
 def main() -> int:
@@ -828,6 +829,9 @@ def main() -> int:
     refused = refuse_undeclared_arms(sys.argv[1:], globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     only = None
     for arg in sys.argv[1:]:
         if arg == "--needle-scan":
@@ -875,6 +879,7 @@ def main() -> int:
     problems = 0
     global _ACTIVE
     for arm in ARMS + DECLARED_SURVIVORS:
+        run_log_tag(arm)
         if only and arm.id not in only:
             continue
         original = read_source(arm.path)

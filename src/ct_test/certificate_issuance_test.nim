@@ -55,6 +55,9 @@ import certificate
 import certificate_content_id
 import certificate_content_id_native
 import certificate_issuance
+import certificate_local_store
+import workspace_scope
+import ../common/git_args_testing
 import certificate_signature
 import certificate_verification
 import discovery
@@ -354,6 +357,32 @@ suite "ct test certificate issuance":
       echo "TMPDIR is inside a git repository (", toplevel.output.strip(), ")."
       echo "Set TMPDIR to a directory outside any repository and re-run."
     check toplevel.code != 0
+
+  test "a repository is described without its helpers":
+    let base = getTempDir() / ("ct-test-settings-" & $getCurrentProcessId())
+    let repo = base / "repo"
+    defer: removeDir(base)
+    let (made, code) = execCmdEx("sh -c " & quoteShell(RepositoryWithSettingsScript) &
+                                 " sh " & quoteShell(repo))
+    checkpoint(made)
+    check code == 0
+    let marker = repo / SettingsMarker
+    # What a certificate says about the repository.
+    let probe = probeVcs(repo)
+    checkpoint(probe.undeterminedReason)
+    check probe.determined
+    check not fileExists(marker)
+    # Which files belong to the workspace.
+    invalidateWorkspaceScopes()
+    check workspaceScope(repo).files.len == 2
+    check not fileExists(marker)
+    # Which certificates a prune must keep.
+    let protection = headPruneProtection(repo)
+    checkpoint(protection.problem)
+    check not fileExists(marker)
+    # The control: a plain git in the same repository does use one.
+    discard execCmdEx("git -C " & quoteShell(repo) & " status --porcelain")
+    check fileExists(marker)
 
   test "a passing run issues a well-formed certificate":
     let repo = committedRepo("passing")

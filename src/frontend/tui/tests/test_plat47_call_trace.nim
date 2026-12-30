@@ -52,8 +52,8 @@ import ../app/theme/capabilities
 import ../app/views/shell
 from ../app/views/call_trace import StackFallbackTitle, paintCallTrace,
   currentTraceIndex
-import ../host/native_host
-from ../host/session_driver import jumpToCall
+import ../../host/native_host
+from ../../host/session_driver import jumpToCall
 import ../host/tui_session
 import ./fixtures/fixture_provider
 import sdk/[debugger_session, stop_loader]
@@ -148,7 +148,7 @@ suite "PLAT-47: the calltrace pane lists the call trace; FILES the tree":
     viewLabels(pv.root, labels)
     ck labels.len > 0
     ck labels.len >= session.calltrace.visibleLines.val.len
-    # A row is "callee #index(args) => return" (PLAT-49 part B); its head
+    # A row is "callee #index(args) → return" (PLAT-49 part B); its head
     # names the call.
     let head = labels[0].strip().split('(')[0]
     ck head == "<__main__> #0" or head == lines[0].name & " #0"

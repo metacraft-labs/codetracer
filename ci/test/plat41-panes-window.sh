@@ -17,6 +17,10 @@
 #            of the eight but the debug controls.
 #   blank    the compositor with no window.
 #
+# On macOS the window opens on the session's window server instead and each
+# grab is the window's own surface at its point extent; the blank control is
+# the capture path's refusal of an absent owner (`ci/lib/gpui-window-capture.sh`).
+#
 # `src/tests/visual/screen_oracle/plat41_record.nim` turns the frames and the
 # plan into `src/tests/visual/plat41-readings.json`;
 # `test_plat41_parity.nim` asserts over it.
@@ -46,7 +50,7 @@ fail() {
 inside() {
 	rm -rf "${OUT}"
 	mkdir -p "${OUT}"
-	capture_blank
+	capture_blank || return 1
 	capture_window panes "--layout=${root}/src/tests/visual/plat41-layout.json"
 	capture_window all "--layout=${root}/src/tests/visual/plat41-all-panes.json"
 	capture_window default
@@ -59,14 +63,26 @@ fi
 
 [ -x "${BIN}" ] || fail "${BIN} is not built"
 [ -d "${TRACE}" ] || fail "the calc recording is not at ${TRACE} — run 'just test-tui' once"
-for tool in sway wayland-info grim python3; do
-	command -v "${tool}" >/dev/null 2>&1 || fail "'${tool}' is not on PATH"
-done
+DARWIN=0
+[ "$(uname -s)" = "Darwin" ] && DARWIN=1
+if [ "${DARWIN}" = "0" ]; then
+	for tool in sway wayland-info grim python3; do
+		command -v "${tool}" >/dev/null 2>&1 || fail "'${tool}' is not on PATH"
+	done
+fi
 [ "${CODETRACER_WINDOW_BIN_PINS_SHIM:-0}" = "1" ] ||
 	fail "this lane needs a binary built with -d:gpuiShimPath=<windowed shim>
       (CODETRACER_WINDOW_BIN_PINS_SHIM=1); it does not swap the shared shim."
-bash "${ISONIM_GPUI}/scripts/wayland-run-test.sh" -- \
+if [ "${DARWIN}" = "1" ]; then
+	# No compositor: the window opens on the window server of the session
+	# this runs in, which must be a live, unlocked GUI session.
+	gpui_capture_darwin_prereqs "${root}" || fail "the macOS capture prerequisites (above)"
 	bash "${root}/ci/test/plat41-panes-window.sh" --inside
-rc=$?
+	rc=$?
+else
+	bash "${ISONIM_GPUI}/scripts/wayland-run-test.sh" -- \
+		bash "${root}/ci/test/plat41-panes-window.sh" --inside
+	rc=$?
+fi
 echo "plat41-panes-window: rc=${rc}"
 exit "${rc}"

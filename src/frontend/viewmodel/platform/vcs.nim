@@ -35,24 +35,29 @@
 ## `ct_test/certificate_content_id` implements through each host's own way of
 ## running git (`contentIdOver` below). No instantiation restates the recipe.
 ##
-## A host whose thread must not wait for git — the Electron renderer, whose
-## main thread is the UI — answers through `contentIdOverAsync`, which runs
-## the SAME `contentIdOver` (the `git --version` probe included) under
-## `certificate_content_id.runResumable` over an asynchronous git, and settles
-## its future when the last git call has answered (Status-Bar.md, "A refresh
-## never stalls the window").
+## A host whose thread must not wait for git — the Electron renderer and main
+## process, `ct host`'s event loop — runs `contentIdOver` on a thread that
+## may: the content-id worker (`index/content_id_worker.nim`), through
+## `index/content_id_service.nim`. Driving the recipe over an asynchronous
+## git on the calling thread instead waits for nothing, but has to replay the
+## recipe once per git answer, which is why no host here does.
 
 import std/[algorithm, strutils]
 
 import ./outcome
 import ./capabilities
+import ../../../common/git_args
+export GitCallKind, gitCallEnv, GitAnswer, GitCommandLine, gitCommandLineOf,
+  gitCommandLineFor, gitFilterNamesLine, GitFilterNamesArgs, readsFilters,
+  gitVersionLine, GitVersionArgs, needsGitVersion, rememberGitVersion, gitRefusal,
+  comparesFiles, git_args.env,
+  git_args.ok, git_args.args, git_args.problem
 import ../../../ct_test/certificate_content_id
 
 export outcome
 export certificate_content_id.NoContentIdCondition,
        certificate_content_id.NoContentIdState,
        certificate_content_id.ContentIdHost,
-       certificate_content_id.AsyncContentIdHost,
        certificate_content_id.ContentAlgorithm
 
 type
@@ -344,13 +349,15 @@ const
     ## is why the prefix goes on every invocation rather than on a list of
     ## "read" subcommands that would need keeping in step with every caller.
 
-func noIndexLockGitArgs*(args: openArray[string]): seq[string] =
+func noIndexLockGitArgs*(line: GitCommandLine): seq[string] =
   ## `args` — a git command line WITHOUT the program name, the subcommand
   ## first — preceded by `NoIndexLockGitOptions`. The one way the front-ends
   ## and the container facade build a git argv, so no call site can forget
-  ## the options (see `NoIndexLockGitOptions` for why they matter).
+  ## the options (see `NoIndexLockGitOptions` for why they matter). Also
+  ## `common/git_args`' arguments of the `kind` the caller names: no default, so
+  ## none is taken for a read by omission. Start it with `gitCallEnv`.
   result = @NoIndexLockGitOptions
-  result.add args
+  result.add line.args
 
 proc contentIdRefusal*(profile: PlatformProfile): PlatformOutcome[VcsContentId] =
   ## The refusal of a host whose profile lacks `ContentIdRequires`, naming
@@ -407,46 +414,12 @@ proc contentIdOver*(host: ContentIdHost; profile: PlatformProfile;
     # must not read as a missing git). Judged by git ANSWERING, not by one
     # host's spelling of "could not launch": node reports a missing program
     # as a spawn error, the native process bridge as exit status 127.
-    let probe = host.git(GitCall(argv: @["git", "--version"], cwd: ""))
+    let probe = readGit(host, "", GitVersionArgs)
     if probe.exitCode != 0 or not probe.stdout.startsWith("git version"):
       return succeeded(cannotComputeContentId(algorithm,
         "git cannot be run on this host" &
         (if probe.stderr.strip().len > 0: ": " & probe.stderr.strip() else: "")))
     failed[VcsContentId](pkFailed, computed.reason)
-
-proc contentIdOverAsync*(host: AsyncContentIdHost; profile: PlatformProfile;
-                         repository: string; state: VcsBlobSource;
-                         algorithm: string; scope: seq[string]
-                        ): PlatformFuture[PlatformOutcome[VcsContentId]] =
-  ## `contentIdOver`, over a host whose git answers later. The future settles
-  ## when the computation's last git call has answered; nothing waits for git
-  ## in between, so the calling thread runs on (Status-Bar.md, "A refresh
-  ## never stalls the window").
-  ##
-  ## Not a second implementation: `runResumable` re-runs `contentIdOver`
-  ## itself, journaling git's replies (see `certificate_content_id`, "Driving
-  ## the recipe over an asynchronous git"), so this answers exactly what the
-  ## synchronous form answers. A refusal or an unknown algorithm needs no git
-  ## and comes back already settled (`settledLater` → `resolved`).
-  ##
-  ## `runResumable` requires a computation that does not raise. The recipe
-  ## returns every failure as a value; the arms below are the backstop that
-  ## keeps an unforeseen raise from stranding the future, turning it into an
-  ## outcome the indicator reports as "could not be computed".
-  settledLater(proc(settle: proc(value: PlatformOutcome[VcsContentId])) =
-    runResumable(host,
-      proc(sync: ContentIdHost): PlatformOutcome[VcsContentId] =
-        try:
-          contentIdOver(sync, profile, repository, state, algorithm, scope)
-        except CatchableError as err:
-          failed[VcsContentId](pkFailed, "computing a content id raised",
-                               err.msg)
-        except:
-          # A BARE ARM: on the JS backend a node `Error` is not a Nim
-          # exception and a typed arm re-throws it (`desktop_electron.jsGuard`).
-          failed[VcsContentId](pkFailed, "computing a content id raised",
-                               getCurrentExceptionMsg()),
-      settle))
 
 # ---------------------------------------------------------------------------
 # Declared certificate scopes (test-certificates-spec Tooling §3.1)
@@ -570,9 +543,9 @@ proc declaredScopesOver*(host: ContentIdHost; profile: PlatformProfile;
   ## `git config` exits 1 when no key matches: nothing is declared.
   if not profile.hasAll(DeclaredScopesRequires):
     return declaredScopesRefusal(profile)
-  var argv = @["git"]
-  argv.add DeclaredScopesGitArgs
-  let reply = host.git(GitCall(argv: argv, cwd: repository))
+  let reply = readGit(host, repository, DeclaredScopesGitArgs)
+  if gitRefusal().len > 0:
+    return failed[VcsDeclaredScopes](pkNotSupported, gitRefusal())
   if reply.exitCode < 0:
     return failed[VcsDeclaredScopes](pkFailed,
       "git could not be run to read the declared certificate scopes",
@@ -590,26 +563,6 @@ proc declaredScopesOver*(host: ContentIdHost; profile: PlatformProfile;
     failed[VcsDeclaredScopes](pkFailed,
       "the declared certificate scopes could not be read (git config " &
       "exited " & $reply.exitCode & ")", reply.stderr.strip())
-
-proc declaredScopesOverAsync*(host: AsyncContentIdHost;
-                              profile: PlatformProfile; repository: string
-                             ): PlatformFuture[PlatformOutcome[VcsDeclaredScopes]] =
-  ## `declaredScopesOver` over a host whose git answers later — the
-  ## Electron renderer's — through the same `runResumable` driver
-  ## `contentIdOverAsync` uses, so the renderer never waits for git.
-  settledLater(proc(settle: proc(value: PlatformOutcome[VcsDeclaredScopes])) =
-    runResumable(host,
-      proc(sync: ContentIdHost): PlatformOutcome[VcsDeclaredScopes] =
-        try:
-          declaredScopesOver(sync, profile, repository)
-        except CatchableError as err:
-          failed[VcsDeclaredScopes](pkFailed,
-            "reading the declared certificate scopes raised", err.msg)
-        except:
-          failed[VcsDeclaredScopes](pkFailed,
-            "reading the declared certificate scopes raised",
-            getCurrentExceptionMsg()),
-      settle))
 
 proc unavailableVcs*(profile: PlatformProfile): VcsFacade =
   VcsFacade(

@@ -206,14 +206,26 @@ type UnixStream = tokio::net::TcpStream;
 use tokio::process::Command;
 use tokio::time::{sleep, timeout};
 
-// Building a missing or stale workspace sibling (ct-native-replay, the Ruby
-// recorder's native extension) for the tests that need it: the same code,
+// Building a missing or stale workspace sibling (ct-native-replay, ct-mcr, the
+// Ruby recorder's native extension) for the tests that need it: the same code,
 // script and cross-process lock db-backend's harness provisions with.
 // `rustfmt::skip`: the file is db-backend's and formatted by db-backend's
 // rustfmt.toml (max_width = 120); this crate's defaults would fight it.
 #[rustfmt::skip]
 #[path = "../../db-backend/tests/test_harness/sibling_provisioning.rs"]
 mod sibling_provisioning;
+
+// Confining rr recordings to cores rr can count on, on hybrid hosts: the
+// same helper db-backend's harness records with.
+#[cfg(target_os = "linux")]
+#[rustfmt::skip]
+#[path = "../../db-backend/tests/test_harness/rr_cpu_binding.rs"]
+mod rr_cpu_binding;
+
+// `answer_body`: an MCP tool answer's text after its call reference
+// (CodeTracer-MCP-Server.md §5.6).
+#[path = "support/call_ref.rs"]
+mod call_ref;
 
 // ---------------------------------------------------------------------------
 // Shared helpers (previously in daemon_integration.rs; now consolidated here since integration
@@ -402,8 +414,8 @@ fn find_db_backend() -> Option<PathBuf> {
     }
 
     // Check the db-backend crate's target directories relative to
-    // CARGO_MANIFEST_DIR, plus the tup-driven `src/build-debug/bin`
-    // output directory used by the workspace `ct` build on Windows.
+    // CARGO_MANIFEST_DIR, plus the `src/build-debug-repro/bin`
+    // output directory of the workspace `ct` build.
     // The platform executable suffix (`.exe` on Windows) is appended so
     // the probe matches the real binary.
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -413,8 +425,8 @@ fn find_db_backend() -> Option<PathBuf> {
         format!("../db-backend/target/release/replay-server{exe}"),
         format!("../db-backend/target/debug/db-backend{exe}"),
         format!("../db-backend/target/release/db-backend{exe}"),
-        format!("../build-debug/bin/replay-server{exe}"),
-        format!("../build-debug/bin/db-backend{exe}"),
+        format!("../build-debug-repro/bin/replay-server{exe}"),
+        format!("../build-debug-repro/bin/db-backend{exe}"),
     ];
     for loc in &relative_locations {
         let path = manifest_dir.join(loc);
@@ -1164,14 +1176,17 @@ fn create_rr_recording(
         &format!("recording trace to {}", trace_dir.display()),
     );
 
-    // Record the trace.
-    let record_output = std::process::Command::new(ct_native_replay)
-        .args([
-            "record",
-            "-o",
-            trace_dir.to_str().unwrap(),
-            binary_path.to_str().unwrap(),
-        ])
+    // Record the trace, on cores rr can count on (`rr_cpu_binding`).
+    let mut record = std::process::Command::new(ct_native_replay);
+    record.args([
+        "record",
+        "-o",
+        trace_dir.to_str().unwrap(),
+        binary_path.to_str().unwrap(),
+    ]);
+    #[cfg(target_os = "linux")]
+    rr_cpu_binding::bind_rr_recording_to_countable_cores(&mut record)?;
+    let record_output = record
         .output()
         .map_err(|e| format!("failed to run ct-native-replay record: {e}"))?;
 
@@ -1180,7 +1195,10 @@ fn create_rr_recording(
         let stderr = String::from_utf8_lossy(&record_output.stderr);
         log_line(log_path, &format!("record stdout: {stdout}"));
         log_line(log_path, &format!("record stderr: {stderr}"));
-        return Err(format!("ct-native-replay record failed:\n{stderr}"));
+        let error = format!("ct-native-replay record failed:\n{stderr}");
+        #[cfg(target_os = "linux")]
+        let error = rr_cpu_binding::with_rr_record_failure_explained(error, &stderr);
+        return Err(error);
     }
 
     log_line(log_path, "recording created successfully");
@@ -1255,14 +1273,17 @@ fn create_rr_recording_from_source(
         &format!("recording trace to {}", trace_dir.display()),
     );
 
-    // Record the trace.
-    let record_output = std::process::Command::new(ct_native_replay)
-        .args([
-            "record",
-            "-o",
-            trace_dir.to_str().unwrap(),
-            binary_path.to_str().unwrap(),
-        ])
+    // Record the trace, on cores rr can count on (`rr_cpu_binding`).
+    let mut record = std::process::Command::new(ct_native_replay);
+    record.args([
+        "record",
+        "-o",
+        trace_dir.to_str().unwrap(),
+        binary_path.to_str().unwrap(),
+    ]);
+    #[cfg(target_os = "linux")]
+    rr_cpu_binding::bind_rr_recording_to_countable_cores(&mut record)?;
+    let record_output = record
         .output()
         .map_err(|e| format!("failed to run ct-native-replay record: {e}"))?;
 
@@ -1271,7 +1292,10 @@ fn create_rr_recording_from_source(
         let stderr = String::from_utf8_lossy(&record_output.stderr);
         log_line(log_path, &format!("record stdout: {stdout}"));
         log_line(log_path, &format!("record stderr: {stderr}"));
-        return Err(format!("ct-native-replay record failed:\n{stderr}"));
+        let error = format!("ct-native-replay record failed:\n{stderr}");
+        #[cfg(target_os = "linux")]
+        let error = rr_cpu_binding::with_rr_record_failure_explained(error, &stderr);
+        return Err(error);
     }
 
     log_line(log_path, "recording created successfully");
@@ -7407,37 +7431,64 @@ async fn test_real_rr_flow_returns_steps() {
                             loops.len()
                         ),
                     );
-                    // Verify every step has a non-null `position` field with
-                    // meaningful content, and that variable value fields are
-                    // present on each step.
+                    // Verify every step has a `position` naming a line of
+                    // `calculate_sum`, and that variable value fields are
+                    // present on each step.  The lines run from its first
+                    // statement to its closing brace (the line after the tail
+                    // expression): rr stops at the epilogue there too.
+                    let calculate_sum_body = {
+                        let body = calculate_sum_body_lines()?;
+                        *body.start()..=*body.end() + 1
+                    };
                     for (i, step) in steps.iter().enumerate() {
                         let position = step.get("position");
                         assert!(
                             position.is_some(),
                             "step {i} should have a 'position' field, got: {step}"
                         );
-                        // Position must be non-null and contain a `line` field
-                        // (all FlowStep positions include at minimum a line number).
+                        // `FlowStep::position` is `task::Position(pub i64)`, a
+                        // serde newtype struct, so it serialises as the bare
+                        // 1-based line number rather than an object.  The flow
+                        // was requested for `calculate_sum`, so every step
+                        // must land on a line of its body.
                         let pos = position.unwrap();
+                        let line = pos.as_i64().unwrap_or_else(|| {
+                            panic!("step {i} position should be a line number, got: {pos}")
+                        });
                         assert!(
-                            !pos.is_null(),
-                            "step {i} position should not be null, got: {step}"
+                            calculate_sum_body.contains(&line),
+                            "step {i} position {line} should be a line of calculate_sum, \
+                             from its first statement to its closing brace \
+                             ({}..={}), got: {step}",
+                            calculate_sum_body.start(),
+                            calculate_sum_body.end()
                         );
-                        assert!(
-                            pos.get("line").is_some(),
-                            "step {i} position should have a 'line' field, got: {pos}"
-                        );
-                        // Each step should carry variable values in at least
-                        // one of the known value fields.
-                        let has_values = step.get("values").is_some()
-                            || step.get("before_values").is_some()
-                            || step.get("after_values").is_some();
-                        assert!(
-                            has_values,
-                            "step {i} should have 'values', 'before_values', or \
-                             'after_values' field, got: {step}"
-                        );
+                        // Each step carries its variable values.  `FlowStep`
+                        // serialises camelCase, so they are `beforeValues` and
+                        // `afterValues`, each a map of name to value.
+                        for field in ["beforeValues", "afterValues"] {
+                            assert!(
+                                step.get(field).is_some_and(Value::is_object),
+                                "step {i} should have a '{field}' object, got: {step}"
+                            );
+                        }
                     }
+                    // `main` calls `calculate_sum(x, y)` with x = 10 and
+                    // y = 32, so the flow must show those argument values.
+                    let shows_argument = |name: &str, expected: &str| {
+                        steps.iter().any(|step| {
+                            step.get("afterValues")
+                                .and_then(|values| values.get(name))
+                                .and_then(|value| value.get("i"))
+                                .and_then(Value::as_str)
+                                == Some(expected)
+                        })
+                    };
+                    assert!(
+                        shows_argument("a", "10") && shows_argument("b", "32"),
+                        "the flow of calculate_sum should show its arguments a = 10 \
+                         and b = 32, got steps: {steps:?}"
+                    );
                 }
             }
             Err(e) => {
@@ -11550,7 +11601,7 @@ async fn test_real_rr_mcp_read_source_file() {
         // The list is typically newline-separated.  We prefer the test
         // program's own source file (`rust_flow_test`) over Rust stdlib
         // files which are not stored in the trace's `files/` directory.
-        let non_empty_lines: Vec<String> = list_text
+        let non_empty_lines: Vec<String> = call_ref::answer_body(list_text)
             .lines()
             .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
             .map(|l| l.trim().to_string())
@@ -12103,9 +12154,9 @@ async fn test_real_custom_mcp_exec_script_relative_trace_path() {
 // and Python.
 //
 // Prerequisites, each a failure when missing (`prereq_missing`): a C compiler
-// (`cc`, or `CC`), `ct-mcr` (`CODETRACER_CT_MCR_CMD`, else the sibling
-// `codetracer-native-recorder/ct_cli/ct_cli`, else `ct-mcr` on `PATH`),
-// `ct-native-replay` and `replay-server`.  Hermetic: the recorder, the daemon
+// (`cc`, or `CC`), `ct-mcr` (an override, else built from the
+// `codetracer-native-recorder` sibling: `find_ct_mcr`), `ct-native-replay`
+// and `replay-server`.  Hermetic: the recorder, the daemon
 // and the MCP server run without any `CT_*_DEBUG_*` variable from the
 // caller's environment.  `ct-mcr record` refuses a host without CPUID
 // faulting (Multi-Core-Recorder.md §8.3), so on such a host this test fails
@@ -12117,34 +12168,12 @@ fn span_goto_probe_source() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/native/span_goto_probe.c")
 }
 
-/// Locate `ct-mcr`, or report it missing through [`prereq_missing`].
+/// Locate `ct-mcr`, or provision the sibling's: the rule every Rust test that
+/// needs it shares ([`sibling_provisioning::resolve_ct_mcr`]), which panics
+/// naming the remedy when neither an override nor a build answers.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn find_ct_mcr() -> Option<PathBuf> {
-    if let Ok(cmd) = std::env::var("CODETRACER_CT_MCR_CMD")
-        && !cmd.is_empty()
-    {
-        return Some(PathBuf::from(cmd));
-    }
-    let sibling = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../codetracer-native-recorder/ct_cli/ct_cli");
-    if sibling.is_file() {
-        return Some(sibling.canonicalize().unwrap_or(sibling));
-    }
-    if let Ok(output) = std::process::Command::new("which").arg("ct-mcr").output()
-        && output.status.success()
-    {
-        let path = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-        if !path.is_empty() {
-            return Some(PathBuf::from(path));
-        }
-    }
-    prereq_missing(&format!(
-        "ct-mcr was not found (CODETRACER_CT_MCR_CMD is unset, {} does not \
-         exist, and ct-mcr is not on PATH).  Build it with `just build-ct-mcr` \
-         in codetracer-native-recorder.",
-        sibling.display()
-    ));
-    None
+    Some(sibling_provisioning::resolve_ct_mcr())
 }
 
 /// The names of the `CT_*_DEBUG_*` variables in this process's environment:
@@ -13552,7 +13581,7 @@ async fn test_real_rr_mcp_resource_read_source() {
         // The list is typically newline-separated.  We prefer the test
         // program's own source file (`rust_flow_test`) over Rust stdlib
         // files which may not be stored in the trace's `files/` directory.
-        let non_empty_lines: Vec<String> = list_text
+        let non_empty_lines: Vec<String> = call_ref::answer_body(list_text)
             .lines()
             .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
             .map(|l| l.trim().to_string())
@@ -18660,4 +18689,280 @@ fn every_session_manager_spawn_gets_the_replay_test_env() {
         "found only {spawns} session-manager spawn site(s); the needles no longer \
          match the file, so this test would pass vacuously"
     );
+}
+
+// ===========================================================================
+// Desktop-Self-Diagnostics M3: a killed REAL replay-server is restarted alone
+// ===========================================================================
+
+/// The `replay-server` children of process `pid`, from
+/// `/proc/<pid>/task/*/children`, told apart from the daemon's other children
+/// by their program name.
+#[cfg(target_os = "linux")]
+fn replay_children(pid: u32, replay_name: &std::ffi::OsStr) -> Vec<u32> {
+    use std::os::unix::ffi::OsStrExt;
+    let mut found = Vec::new();
+    let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else {
+        return found;
+    };
+    for task in tasks.flatten() {
+        let Ok(list) = std::fs::read_to_string(task.path().join("children")) else {
+            continue;
+        };
+        for child in list
+            .split_whitespace()
+            .filter_map(|c| c.parse::<u32>().ok())
+        {
+            let cmdline = std::fs::read(format!("/proc/{child}/cmdline")).unwrap_or_default();
+            let argv0 = cmdline.split(|b| *b == 0).next().unwrap_or_default();
+            let argv0 = Path::new(std::ffi::OsStr::from_bytes(argv0));
+            if argv0.file_name() == Some(replay_name) && !found.contains(&child) {
+                found.push(child);
+            }
+        }
+    }
+    found.sort_unstable();
+    found
+}
+
+/// Sends `request` and reads until its response, keeping every event that
+/// arrives meanwhile in `events`.
+async fn request_keeping_events(
+    client: &mut UnixStream,
+    request: Value,
+    events: &mut Vec<Value>,
+    log_path: &Path,
+) -> Result<Value, String> {
+    let seq = request["seq"].as_i64().unwrap_or_default();
+    let command = request["command"].as_str().unwrap_or_default().to_string();
+    log_line(log_path, &format!("-> {command} seq={seq}"));
+    client
+        .write_all(&dap_encode(&request))
+        .await
+        .map_err(|e| format!("write {command}: {e}"))?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let msg = timeout(remaining, dap_read(client))
+            .await
+            .map_err(|_| format!("timeout waiting for the {command} response (seq {seq})"))?
+            .map_err(|e| format!("read {command}: {e}"))?;
+        if msg.get("type").and_then(Value::as_str) == Some("event") {
+            log_line(log_path, &format!("event: {msg}"));
+            events.push(msg);
+            continue;
+        }
+        log_line(log_path, &format!("<- {msg}"));
+        if msg.get("request_seq").and_then(Value::as_i64) == Some(seq) {
+            return Ok(msg);
+        }
+    }
+}
+
+/// Reads events for `wait`, keeping them in `events`.
+async fn collect_events(
+    client: &mut UnixStream,
+    wait: Duration,
+    events: &mut Vec<Value>,
+    log_path: &Path,
+) {
+    let deadline = tokio::time::Instant::now() + wait;
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return;
+        }
+        match timeout(remaining, dap_read(client)).await {
+            Ok(Ok(msg)) => {
+                log_line(log_path, &format!("event: {msg}"));
+                events.push(msg);
+            }
+            _ => return,
+        }
+    }
+}
+
+fn step_over(seq: i64, trace: &Path) -> Value {
+    json!({
+        "type": "request",
+        "command": "ct/py-navigate",
+        "seq": seq,
+        "arguments": { "tracePath": trace.to_string_lossy(), "method": "step_over" },
+    })
+}
+
+fn crashed_events<'a>(events: &'a [Value], trace: &Path) -> Vec<&'a Value> {
+    let trace = trace.to_string_lossy();
+    events
+        .iter()
+        .filter(|e| e.get("event").and_then(Value::as_str) == Some("ct/session-crashed"))
+        .filter(|e| e["body"]["tracePath"].as_str() == Some(trace.as_ref()))
+        .collect()
+}
+
+/// Desktop-Self-Diagnostics DSD-M3's e2e, on real processes end to end: the
+/// daemon holds two sessions on two real Ruby recordings, each with its own
+/// real `replay-server`. One replay-server is killed with SIGKILL. The daemon
+/// restarts that one alone: `ct/session-crashed` names its trace, SIGKILL and
+/// `restarted: true`; a new replay-server takes its place and answers for its
+/// session; the other replay-server is the same process throughout and its
+/// session answers every request while the first is down and coming back.
+/// Negative control: a replay-server the daemon stops itself (`ct/close-trace`)
+/// is not restarted and raises no `ct/session-crashed`.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn e2e_backend_manager_restarts_killed_replay_server() {
+    let (test_dir, log_path) = setup_test_dir("e2e_restarts_killed_replay_server");
+    let mut success = false;
+
+    let result: Result<(), String> = async {
+        let db_backend = find_db_backend().ok_or("replay-server not found")?;
+        let recorder = find_ruby_recorder().ok_or("ruby recorder not found")?;
+        let replay_name = std::fs::canonicalize(&db_backend)
+            .unwrap_or_else(|_| db_backend.clone())
+            .file_name()
+            .map(std::ffi::OsStr::to_os_string)
+            .ok_or("replay-server path has no file name")?;
+        log_line(&log_path, &format!("replay-server: {}", db_backend.display()));
+
+        let mut traces = Vec::new();
+        for name in ["a", "b"] {
+            let dir = test_dir.join(name);
+            std::fs::create_dir_all(&dir).map_err(|e| format!("create {name}: {e}"))?;
+            traces.push(create_ruby_recording(&dir, &recorder, &log_path)?);
+        }
+        let (trace_a, trace_b) = (traces[0].clone(), traces[1].clone());
+
+        let (mut daemon, socket_path) =
+            start_daemon_with_real_backend(&test_dir, &log_path, &db_backend, &[]).await;
+        // `daemon start` may hand over to a detached daemon: its pid file
+        // names the process that holds the replays.
+        let pid_file = socket_path.with_extension("pid");
+        let daemon_pid: u32 = match std::fs::read_to_string(&pid_file) {
+            Ok(text) => text.trim().parse().map_err(|e| format!("pid file: {e}"))?,
+            Err(_) => daemon.id().ok_or("daemon has no pid")?,
+        };
+        log_line(&log_path, &format!("daemon pid {daemon_pid}"));
+
+        let mut client = connect_to_daemon_socket(&socket_path)
+            .await
+            .map_err(|e| format!("connect: {e}"))?;
+        sleep(Duration::from_millis(200)).await;
+        let mut events = Vec::new();
+
+        let open = open_trace(&mut client, 21_000, &trace_a, &log_path).await?;
+        if open["success"].as_bool() != Some(true) {
+            return Err(format!("open A failed: {open}"));
+        }
+        let after_a = replay_children(daemon_pid, &replay_name);
+        let open = open_trace(&mut client, 21_001, &trace_b, &log_path).await?;
+        if open["success"].as_bool() != Some(true) {
+            return Err(format!("open B failed: {open}"));
+        }
+        let after_b = replay_children(daemon_pid, &replay_name);
+        log_line(&log_path, &format!("replay children: after A {after_a:?}, after B {after_b:?}"));
+        let [pid_a] = after_a[..] else {
+            return Err(format!("expected one replay-server after opening A, found {after_a:?}"));
+        };
+        let pid_b = match after_b.iter().copied().filter(|p| *p != pid_a).collect::<Vec<_>>()[..] {
+            [pid] if after_b.len() == 2 => pid,
+            _ => return Err(format!("expected A's and one new replay-server, found {after_b:?}")),
+        };
+        collect_events(&mut client, Duration::from_millis(500), &mut events, &log_path).await;
+
+        for (seq, trace) in [(21_002, &trace_a), (21_003, &trace_b)] {
+            let resp = request_keeping_events(&mut client, step_over(seq, trace), &mut events, &log_path).await?;
+            if resp["success"].as_bool() != Some(true) {
+                return Err(format!("step_over before the kill failed for {}: {resp}", trace.display()));
+            }
+        }
+
+        // Kill A's replay-server. B must answer throughout, and A's
+        // `ct/session-crashed` must arrive, within 20 s.
+        log_line(&log_path, &format!("SIGKILL replay-server {pid_a} (trace A)"));
+        // SAFETY: plain kill(2) on a pid this test just read as the daemon's child.
+        if unsafe { libc::kill(pid_a as libc::pid_t, libc::SIGKILL) } != 0 {
+            return Err(format!("kill {pid_a}: {}", std::io::Error::last_os_error()));
+        }
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        let mut seq = 21_100;
+        let mut b_answers = 0;
+        while crashed_events(&events, &trace_a).is_empty() {
+            if tokio::time::Instant::now() > deadline {
+                return Err("no ct/session-crashed for trace A within 20 s of the kill".into());
+            }
+            let resp = request_keeping_events(&mut client, step_over(seq, &trace_b), &mut events, &log_path).await?;
+            seq += 1;
+            if resp["success"].as_bool() != Some(true) {
+                return Err(format!("session B stopped answering while A was down: {resp}"));
+            }
+            b_answers += 1;
+            collect_events(&mut client, Duration::from_millis(250), &mut events, &log_path).await;
+        }
+        log_line(&log_path, &format!("session B answered {b_answers} request(s) while A was down"));
+
+        let crashed = crashed_events(&events, &trace_a);
+        let body = &crashed[0]["body"];
+        if body["exit"]["signalName"].as_str() != Some("SIGKILL") || body["restarted"].as_bool() != Some(true) {
+            return Err(format!("ct/session-crashed should name SIGKILL and restarted=true: {}", crashed[0]));
+        }
+        if !crashed_events(&events, &trace_b).is_empty() {
+            return Err("session B was reported crashed".into());
+        }
+
+        let now = replay_children(daemon_pid, &replay_name);
+        log_line(&log_path, &format!("replay children after the restart: {now:?}"));
+        if now.contains(&pid_a) || !now.contains(&pid_b) || now.len() != 2 {
+            return Err(format!(
+                "expected B's replay-server {pid_b} untouched and one new one in place of {pid_a}, found {now:?}"
+            ));
+        }
+
+        // A's session works again, on the new replay-server, and B's still.
+        for trace in [&trace_a, &trace_b] {
+            let resp = request_keeping_events(&mut client, step_over(seq, trace), &mut events, &log_path).await?;
+            seq += 1;
+            if resp["success"].as_bool() != Some(true) {
+                return Err(format!("step_over after the restart failed for {}: {resp}", trace.display()));
+            }
+        }
+
+        // Negative control: closing B stops its replay-server; that exit is
+        // not restarted and is not reported.
+        let close = json!({
+            "type": "request",
+            "command": "ct/close-trace",
+            "seq": seq,
+            "arguments": { "tracePath": trace_b.to_string_lossy() },
+        });
+        let resp = request_keeping_events(&mut client, close, &mut events, &log_path).await?;
+        if resp["success"].as_bool() != Some(true) {
+            return Err(format!("ct/close-trace B failed: {resp}"));
+        }
+        collect_events(&mut client, Duration::from_secs(3), &mut events, &log_path).await;
+        let left = replay_children(daemon_pid, &replay_name);
+        log_line(&log_path, &format!("replay children after closing B: {left:?}"));
+        if left.contains(&pid_b) || left.len() != 1 {
+            return Err(format!("closing B should leave A's replay-server alone running, found {left:?}"));
+        }
+        if !crashed_events(&events, &trace_b).is_empty() {
+            return Err("closing B raised ct/session-crashed".into());
+        }
+
+        shutdown_daemon(&mut client, &mut daemon).await;
+        Ok(())
+    }
+    .await;
+
+    match result {
+        Ok(()) => success = true,
+        Err(e) => log_line(&log_path, &format!("TEST FAILED: {e}")),
+    }
+    report(
+        "e2e_backend_manager_restarts_killed_replay_server",
+        &log_path,
+        success,
+    );
+    assert!(success, "see log at {}", log_path.display());
+    let _ = std::fs::remove_dir_all(&test_dir);
 }

@@ -624,7 +624,7 @@ fn expect_tool_text(response: &Value, what: &str) -> String {
         Some(true),
         "{what} failed: {text}"
     );
-    text
+    mcp_harness::answer_body(&text).to_owned()
 }
 
 /// The canonical `simple_trivial_chain` answer, end to end through the

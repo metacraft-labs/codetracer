@@ -26,16 +26,19 @@
 ## tabs' layout is the pure `gpuiTopBarLayout` over `SessionTabView` values.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import ../../tui/tests/fixtures/fixture_provider
 import std/[json, options, os, osproc, sets, streams, strtabs, strutils,
             tables, tempfiles, unittest]
 import ./gpui_child_env
+import ../../../common/content_file_cache # the icons' stored names
 
 import codetracer_embed
 import headless_app/session_tabs
 import gpui/chrome
 import gpui/window_geometry
 import gpui/window_top_bar
+from styles/agent_harbor_palette import PieTabPx
 import gpui/app/dock_projection
 import gpui/app/leaves      # the call trace's row geometry and colours
 import styles/generated/design_tokens
@@ -98,7 +101,7 @@ proc windowPlan(ops: string; geometry: var JsonNode;
   args.add (if subject.len > 0: subject else: calc)
   let errFile = genTempPath("plat49b-gpui-plan-", ".err")
   let p = startProcess("/bin/sh",
-    args = @["-c", "exec \"$0\" \"$@\" 2>" & quoteShell(errFile), bin] & args,
+    args = @["-c", gpuiRunScript("2>" & quoteShell(errFile)), bin] & args,
     env = env, options = {})
   let output = p.outputStream.readAll()
   let rc = p.waitForExit()
@@ -108,7 +111,7 @@ proc windowPlan(ops: string; geometry: var JsonNode;
   geometry = if fileExists(geomFile): parseFile(geomFile) else: newJNull()
   removeDir(state)
   if rc != 0:
-    checkpoint("codetracer-gpui exited " & $rc & ": " & err)
+    checkpoint("codetracer-gpui " & gpuiExitText(rc) & ": " & err)
     raise newException(IOError, "the window plan run failed (" & ops & ")")
   result = parseJson(output)
   # The marks' SVG files the plan names are left for its reader; drop them.
@@ -215,11 +218,13 @@ proc part(row: JsonNode; kind: string): seq[JsonNode] =
 proc toggleIcon(row: JsonNode): string =
   ## The SVG the row's toggle draws (`leaves.CallIcons`: `collapse`,
   ## `expand`, `dot`, each with an `-active` twin on the selected row), by
-  ## the file name the window wrote it to — `""` when the row has none.
+  ## the name the window asked the content cache for (its digest removed:
+  ## `content_file_cache.nameOfContentFile`) — `""` when the row has none.
   for t in row.part("toggle"):
     for img in t{"children"}.getElems:
       if img{"tag"}.getStr == "img":
-        return img.attr("src").extractFilename.changeFileExt("")
+        return img.attr("src").extractFilename.nameOfContentFile.
+          changeFileExt("")
 
 proc calltraceBody(geom: JsonNode): seq[int] =
   for n in geom["nodes"]:
@@ -235,12 +240,12 @@ suite "PLAT-49 part B: the GPUI window's call trace":
     let plan = windowPlan("")
     let rows = plan.callRows
     ck rows.len >= 10
-    let r2 = plan.callRowOf("evaluate", "(expression=\"2 + 3\")")
+    let r2 = plan.callRowOf("evaluate", "(expression: \"2 + 3\")")
     let ev = r2.indexOf
     ck ev > 0
     # The desktop's row: no glyph (the toggle is an SVG), `callee #i`, the
     # arguments, and `=>` with the value — spaced by padding, not by text.
-    ck r2.textOf == "evaluate #" & $ev & "(expression=\"2 + 3\")=>5"
+    ck r2.textOf == "evaluate #" & $ev & "(expression: \"2 + 3\")→5"
     ck r2.part("argName")[0].textOf == "expression"
     ck r2.part("argValue")[0].textOf == "\"2 + 3\""
     ck r2.part("argValue")[0].style("text_color").toLowerAscii ==
@@ -250,13 +255,13 @@ suite "PLAT-49 part B: the GPUI window's call trace":
        ReturnColour.toLowerAscii
     ck r2.attr("data-call-toggle") == "expanded" and
        r2.toggleIcon == "call-collapse"
-    let add = plan.callRowOf("add", "(left=2, right=3)")
+    let add = plan.callRowOf("add", "(left: 2, right: 3)")
     ck add.indexOf > ev
     ck add.attr("data-call-toggle") == "leaf" and add.toggleIcon == "call-dot"
-    ck add.textOf.startsWith("add #" & $add.indexOf & "(left=2, right=3)")
+    ck add.textOf.startsWith("add #" & $add.indexOf & "(left: 2, right: 3)")
     let main = plan.callRowOf("main", "()")
     ck main.indexOf >= 0 and main.indexOf < ev
-    ck main.textOf == "main #" & $main.indexOf & "()=>@[5, 7, 42, 17, 2]"
+    ck main.textOf == "main #" & $main.indexOf & "()→@[5, 7, 42, 17, 2]"
     # The trace's root is the first row, and it is a frame the recorder wraps
     # the program in — not a call the program made.
     ck plan.callRow(0).textOf.startsWith("<")
@@ -298,8 +303,8 @@ suite "PLAT-49 part B: the GPUI window's call trace":
     # trace's first descent — every row above them is an ancestor, opened —
     # so a row's place on screen and its depth are both its index.
     let opened = windowPlan("")
-    let addAt = opened.callRowOf("add", "(left=2, right=3)").indexOf
-    let opAt = opened.callRowOf("apply_op", "(symbol=\"+\", left=2, right=3)").indexOf
+    let addAt = opened.callRowOf("add", "(left: 2, right: 3)").indexOf
+    let opAt = opened.callRowOf("apply_op", "(symbol: \"+\", left: 2, right: 3)").indexOf
     ck opAt > 0
     ck addAt == opAt + 1
     # `add`: its name, right of its toggle (14 px) and the 8 px gap.
@@ -323,12 +328,12 @@ suite "PLAT-49 part B: the GPUI window's call trace":
     # count to the pane's height).
     var stillDrawn: seq[string] = @[]
     for r in collapsed.callRows:
-      if r.textOf.contains("add #" & $addAt & "(left=2, right=3)"):
+      if r.textOf.contains("add #" & $addAt & "(left: 2, right: 3)"):
         stillDrawn.add r.textOf
     checkpoint("the collapsed child still drawn: " & $stillDrawn)
     ck stillDrawn.len == 0
     ck collapsed.callRow(addAt).textOf.startsWith("evaluate #" & $addAt &
-                                                  "(expression=\"10 - 4 + 1\")")
+                                                  "(expression: \"10 - 4 + 1\")")
 
 suite "PLAT-49 part B: the GPUI window's event log columns":
 
@@ -339,9 +344,9 @@ suite "PLAT-49 part B: the GPUI window's event log columns":
       if t.attr("data-view-id") == "eventLog":
         for th in t{"children"}[0]{"children"}.getElems:
           headers.add th.textOf
-    # The kind column is the desktop's untitled icon column (its header
-    # cell is drawn, empty — `leaves.renderEventLog`).
-    ck headers == @["tick", "#", "", "output"]
+    # The kind column's header reads "kind", as the desktop's does since
+    # issue #885 (`leaves.renderEventLog`); its cells stay empty.
+    ck headers == @["tick", "#", "kind", "output"]
     var rowTexts: seq[string] = @[]
     for t in plan.nodesWith("data-view-kind"):
       if t.attr("data-view-id") == "eventLog":
@@ -362,7 +367,9 @@ suite "PLAT-49 part B: the GPUI window's event log columns":
         for th in t{"children"}[0]{"children"}.getElems:
           headers.add th.textOf
     checkpoint("headers " & $headers)
-    ck headers == @["tick", "#", "location", "", "output"]
+    # The kind column's header reads "kind" here too (`leaves.renderEventLog`,
+    # issue #885).
+    ck headers == @["tick", "#", "location", "kind", "output"]
     var rowTexts = ""
     for t in plan.nodesWith("data-view-kind"):
       if t.attr("data-view-id") == "eventLog":
@@ -494,8 +501,7 @@ suite "PLAT-49 part B: the GPUI window's drop zones are GoldenLayout's":
   test "a quarter on each side, the SMALLER centre joins; a tab's halves":
     let shared = sharedDefaultLayout()
     let layout = initLayout(shared.tree, shared.docked)
-    let proj = projectDock(layout, DockViewport(width: W, height: H,
-                                                dockExtent: DockStripPx))
+    let proj = projectDock(layout, DockViewport(width: W, height: H))
     ck proj.status == dpsProjected
     let g = windowGeometryOf(layout, proj.state, W, H, GpuiTopBandPx)
     var swept = 0
@@ -552,7 +558,7 @@ suite "PLAT-49 part B: the GPUI band's session tabs":
     let tabs = @[
       SessionTabView(title: "calc", active: true, label: "calc",
                      closable: true),
-      SessionTabView(title: "agent", label: tabLabelOf("agent", agent),
+      SessionTabView(title: "agent", label: tabLabelOf("agent"),
                      closable: true, agent: agent)]
     let lay = gpuiTopBarLayout(newMenuVM(nativeFrontEndMenu("calc")),
                                newOmnibarVM(), tabs, W)
@@ -564,8 +570,17 @@ suite "PLAT-49 part B: the GPUI band's session tabs":
     ck c1.x + c1.w == t1.x + t1.w and c1.w == SessionTabClosePx
     ck lay.topBarHitAt(c1.x + 2, c1.y + 2).part == gtTabClose
     ck lay.topBarHitAt(t1.x + 4, t1.y + 4).part == gtTab
-    ck sessionTabText(tabs[1]) == "⟳ agent 2/5"
-    ck sessionTabText(tabs[0]) == "calc"
+    # The agent's tab draws its pie before its words and its title alone; a
+    # tab with no agent no pie. CTF-M3 4e: every caption tab is the caption
+    # strip's width, the shared fit's (`CaptionStripPx`, 6em to 10em on the
+    # line, alike for every tab), so the pie sits inside that width rather
+    # than widening the tab.
+    ck sessionTabText(tabs[1]) == "agent" and
+       sessionTabPiePx(tabs[1]) == PieTabPx + SessionTabPieGapPx and
+       t1.w == t0.w and
+       t1.w in CaptionStripPx.tabMin .. CaptionStripPx.tabMax
+    ck sessionTabText(tabs[0]) == "calc" and sessionTabPiePx(tabs[0]) == 0 and
+       sessionTabPieInks(tabs[1]).get.ground == sessionTabGround(false)
 
 suite "PLAT-49 part B review: the GPUI band's + opens a recording in a new tab":
 
@@ -591,7 +606,7 @@ suite "PLAT-49 part B review: the GPUI band's + opens a recording in a new tab":
     let add = one.nodesWith("data-ct-session-tab-add")
     # The desktop's "+" is an icon (`bar-session-tab-add.svg`), not a glyph.
     ck add.len == 1 and add[0].textOf == "" and
-       add[0]{"children"}[0].attr("src").extractFilename ==
+       add[0]{"children"}[0].attr("src").extractFilename.nameOfContentFile ==
          "bar-session-tab-add.svg"
     ck add[0].attr("data-ct-session-tab-add") == NewSessionTabTitle
     # PLAT-51 (Multi-Window-Tab-Management.md rule 3): the "+" opens a tab
@@ -662,8 +677,8 @@ suite "PLAT-49 part B review: the GPUI band's + opens a recording in a new tab":
     # The first tab: calc's panes again.
     let back = windowPlan("tab-add" & toPages & ",key:enter,tab:0")
     ck back.callRows.len == one.callRows.len
-    let backEv = back.callRowOf("evaluate", "(expression=\"2 + 3\")")
-    ck backEv.textOf == "evaluate #" & $backEv.indexOf & "(expression=\"2 + 3\")=>5"
+    let backEv = back.callRowOf("evaluate", "(expression: \"2 + 3\")")
+    ck backEv.textOf == "evaluate #" & $backEv.indexOf & "(expression: \"2 + 3\")→5"
     # Closing the second tab: one session, no tabs, the "+" stays.
     let closed = windowPlan("tab-add" & toPages & ",key:enter,tab-close:1")
     ck closed.nodesWith("data-ct-session-tab").len == 0
@@ -677,7 +692,6 @@ suite "PLAT-49 part B review: the GPUI band's + opens a recording in a new tab":
     ck refused.nodesWith("data-ct-welcome").len == 1
     ck refused.nodesWith("data-ct-welcome-message").len == 1
 
-suite "PLAT-49 part B GPUI: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: ", CHECKS
-    check CHECKS == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: ", CHECKS
+  check CHECKS == ExpectedAssertions

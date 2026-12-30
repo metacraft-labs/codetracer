@@ -94,22 +94,22 @@ cd "${root}" || exit 1
 WS="$(cd "${root}/.." && pwd)"
 ISONIM_GPUI="${WS}/isonim-gpui"
 OUT="${root}/build/plat38"
-BIN="${root}/build/bin/codetracer-gpui"
+BIN="${CODETRACER_PLAT38_BIN:-${root}/build/bin/codetracer-gpui}"
+DARWIN=0
+[ "$(uname -s)" = "Darwin" ] && DARWIN=1
+SHIM_EXT=so
+[ "${DARWIN}" = "1" ] && SHIM_EXT=dylib
 SCENARIOS="${root}/src/tests/visual/scenarios.json"
 TRACE="${CODETRACER_PLAT38_TRACE:-${root}/test-logs/tui-fixtures/calc-2f0db4f45192}"
 
 FRAME_W=1440
 FRAME_H=900
 
-# The window has to be MAPPED and FOCUSED before a key means anything: a key
-# sent earlier goes to whatever sway currently considers focused, which is
-# nothing. Measured under headless sway with `WLR_RENDERER=pixman`: the
-# `codetracer-gpui` window reaches its first frame in roughly 8 s on this box
-# (PLAT-37's `stepped-editor` painted on phase-2 tick 33 of 100, i.e. 8.3 s),
-# so the typist waits well past that. It is a SETTLE and not a retry: a key
-# sent too early is lost and the row is `timedout`, which is the honest answer.
-SETTLE_S=14
-KEY_GAP_MS=250
+# The window has to be MAPPED, FOCUSED and past its startup work before a key
+# means anything: a key sent earlier is lost. The typist waits on that state
+# (`ci/test/plat38-wait.sh`), never on a fixed settle: the 14 s settle this
+# replaced was measured at ~8 s of first paint and lost keys at load 100+.
+KEY_GAP_MS=1000
 QUIT_AFTER_MS=40000
 
 # THE VISION THRESHOLD, and it is a §36b parameter: the winner is gated and
@@ -144,6 +144,24 @@ fail() {
 # ---------------------------------------------------------------------------
 # Prerequisites — every one fails BY NAME
 # ---------------------------------------------------------------------------
+# macOS: no compositor. The window opens on this session's window server; the
+# keys are real OS key events posted to its process by GuiAssert's input
+# bundle (`ci/test/wtype-keys.sh`'s macOS branch); the frames are the window's
+# own surface (`gpui_grab_frame`), and the blank control is the capture path's
+# refusal of an absent owner (`gpui_grab_blank`).
+check_prereqs_darwin() {
+	[ -d "${SCENARIOS%/*}" ] && [ -f "${SCENARIOS}" ] ||
+		fail "${SCENARIOS} is missing; the six scenarios are READ, not listed here."
+	[ -d "${TRACE}" ] || fail "the \`calc\` recording is not at ${TRACE}.
+      A missing recording is a named failure and never a skip."
+	[ -x "${BIN}" ] || fail "${BIN} is not built. \`just build-once\` first."
+	command -v python3 >/dev/null 2>&1 || fail "'python3' is not on PATH"
+	# shellcheck source=/dev/null
+	. "${root}/ci/lib/gpui-window-capture.sh"
+	gpui_capture_darwin_prereqs "${root}" || fail "the macOS capture prerequisites (above)"
+	gpui_keys_darwin_prereqs "${root}" "${BIN}" || fail "the macOS key prerequisites (above)"
+}
+
 check_prereqs() {
 	[ -d "${ISONIM_GPUI}" ] || fail "the isonim-gpui sibling checkout is not at ${ISONIM_GPUI}."
 	[ -f "${ISONIM_GPUI}/scripts/wayland-run-test.sh" ] ||
@@ -162,7 +180,7 @@ check_prereqs() {
 }
 
 SHIM_DIR="${ISONIM_GPUI}/rust/target/plat37"
-LIVE_SHIM="${ISONIM_GPUI}/rust/target/debug/libgpui_nim_shim.so"
+LIVE_SHIM="${ISONIM_GPUI}/rust/target/debug/libgpui_nim_shim.${SHIM_EXT}"
 
 # Stages and restores the shim: `ci/lib/gpui-shim-stage.sh` says how, and why.
 # shellcheck source=ci/lib/gpui-shim-stage.sh disable=SC1091
@@ -170,7 +188,7 @@ source "${root}/ci/lib/gpui-shim-stage.sh" || fail "ci/lib/gpui-shim-stage.sh co
 gpui_shim_install_traps
 
 select_windowed_shim() {
-	local src="${SHIM_DIR}/libgpui_nim_shim.windowed.so"
+	local src="${SHIM_DIR}/libgpui_nim_shim.windowed.${SHIM_EXT}"
 	[ -f "${src}" ] || fail "the WINDOWED shim is not at ${src}.
       Build it in the sibling's own dev shell:
           cd ${ISONIM_GPUI} && nix develop --command just plat37-shims
@@ -180,9 +198,15 @@ select_windowed_shim() {
 	# The windowed shim must carry PLAT-38's exported surface, or the binary
 	# dies at load with `could not import: gpui_focus_element` and the row
 	# would read as a capture problem. Checked here, by name.
-	if command -v nm >/dev/null 2>&1; then
+	if [ "${DARWIN}" = "1" ]; then
+		nm -gU "${src}" 2>/dev/null | grep '_gpui_dispatch_key_to_focus$' >/dev/null ||
+			fail "${src} does not export gpui_dispatch_key_to_focus.
+      It was built before PLAT-38 widened the shim's ABI. Rebuild it."
+	elif command -v nm >/dev/null 2>&1; then
+		# Drain the listing: an early grep exit can SIGPIPE nm, so pipefail
+		# would reject a symbol it found whenever the producer runs later.
 		nm -D --defined-only "${src}" 2>/dev/null |
-			grep -q 'gpui_dispatch_key_to_focus' ||
+			grep 'gpui_dispatch_key_to_focus' >/dev/null ||
 			fail "${src} does not export gpui_dispatch_key_to_focus.
       It was built before PLAT-38 widened the shim's ABI. Rebuild it."
 	fi
@@ -190,6 +214,15 @@ select_windowed_shim() {
 	gpui_shim_stage "${LIVE_SHIM}" "${src}" ||
 		fail "the windowed shim could not be staged at ${LIVE_SHIM}"
 	echo "selected the WINDOWED shim at ${LIVE_SHIM}"
+}
+
+now_ms() {
+	# GNU `date +%s%3N`; macOS's `date` has no %N.
+	if [ "${DARWIN}" = "1" ]; then
+		python3 -c 'import time; print(int(time.time() * 1000))'
+	else
+		date +%s%3N
+	fi
 }
 
 runtime_lib_path() {
@@ -213,8 +246,12 @@ for s in d["scenarios"]:
     if s["id"] == sys.argv[2]:
         ops = s.get("operations", [])
         print(",".join(
-            (o["kind"] + "@" + str(o["row"])) if o["kind"] == "setBreakpoint"
-            else (o["kind"] + "=" + str(o.get("count", 1)))
+            # `scenarios.json` spells these `line` and `times` (it said `row`
+            # and `count` once); reading the old names alone turned every
+            # `stepIn x5` into one step and broke on the breakpoint.
+            (o["kind"] + "@" + str(o.get("line", o.get("row"))))
+            if o["kind"] == "setBreakpoint"
+            else (o["kind"] + "=" + str(o.get("times", o.get("count", 1))))
             for o in ops))
         break
 PY
@@ -292,10 +329,32 @@ capture_one() {
 	# was swallowing a failure and the negative twin was running with the
 	# window still focused, which is why it came back `delivered`. A twin that
 	# cannot take focus away is a twin that asserts nothing.
-	local script="export SWAYSOCK=\$(ls ${XDG_RUNTIME_DIR:-/tmp}/sway-ipc.*.sock 2>/dev/null | head -1); "
-	script+="sleep ${SETTLE_S}; "
+	local script=""
+	if [ "${DARWIN}" = "1" ]; then
+		# The window's own surface for the waits (`plat38_grab`), and the
+		# key-posting setup `gpui_keys_darwin_prereqs` exported.
+		script+="source '${root}/ci/lib/gpui-window-capture.sh'; export BIN='${BIN}'; "
+	else
+		script+="export SWAYSOCK=\$(ls ${XDG_RUNTIME_DIR:-/tmp}/sway-ipc.*.sock 2>/dev/null | head -1); "
+	fi
+	# THE KEY IS SENT WHEN THE WINDOW IS READY, NOT AFTER A SLEEP. A window
+	# still busy with its startup work drops a virtual keyboard's keys
+	# (`ci/test/wtype-keys.sh`'s third measurement), and a fixed `SETTLE_S`
+	# that held at load 30 lost the key — or the sentinel after it — on five
+	# of six rows at load 100-130 (2026-11-21). Ready is: the window has
+	# written its geometry (its first arrangement is drawn) and the screen
+	# holds still across three grabs.
+	script+="source '${root}/ci/test/plat38-wait.sh'; plat38_wait_ready '${dir}/${id}.geometry.json' '${dir}/${id}.ready.ppm' '' || echo NOT-READY; "
 	if [ "${focused}" = "0" ]; then
-		script+="swaymsg workspace 9 || echo SWAYMSG-FAILED; sleep 1; "
+		if [ "${DARWIN}" = "1" ]; then
+			# macOS posts a key to ONE process (CGEventPostToPid), so the
+			# window's focus is not the switch here: the twin sends the same key
+			# to another process, a `sleep` with no window, and the window must
+			# record nothing. The key is still sent; only its target differs.
+			script+='sleep 600 & export GPUI_KEYS_TARGET_PID=$!; '
+		else
+			script+="swaymsg workspace 9 || echo SWAYMSG-FAILED; sleep 1; "
+		fi
 	fi
 	# **EVERY INVOCATION LEADS WITH `-s`, AND THAT IS MEASURED.** A `wtype`
 	# invocation with no leading `-s` sends its keystroke before the compositor
@@ -305,19 +364,36 @@ capture_one() {
 	# table; the symptom here was every scenario coming back `timedout`
 	# because the SENTINEL never arrived while the scenario's own key did.
 	# shellcheck disable=SC2086  # the key spec must word-split
-	script+="wtype -s ${KEY_GAP_MS} ${keyspec}; sleep 1; "
-	script+="wtype -s ${KEY_GAP_MS} -k Escape"
+	#
+	# PRIMED, as every other lane is (`ci/test/wtype-keys.sh`): a Shift press
+	# and release on the new virtual keyboard, then the wait. Unprimed, the
+	# first scenario's key and the sentinel after a back-tab were lost at
+	# load 110 (2026-11-21) with the window ready and focused. The prime is a
+	# modifier change, which the probe's `keydown` listener does not record,
+	# so the arrivals are still exactly the keys sent.
+	# ONE virtual keyboard for the key AND the sentinel: every `wtype` process
+	# is a new keyboard whose keymap the client has to take first, and a
+	# second process for the sentinel was a second chance to lose a key
+	# (measured: the back-tab arrived and its `Escape` did not).
+	script+="WTYPE_LEAD_MS=${KEY_GAP_MS} bash '${root}/ci/test/wtype-keys.sh' ${keyspec} -s ${KEY_GAP_MS} -k Escape"
+	if [ "${DARWIN}" = "1" ] && [ "${focused}" = "0" ]; then
+		# The twin's key went to the stand-in; the window still has to close,
+		# so its sentinel goes to the window itself, after the key.
+		script+="; kill \$GPUI_KEYS_TARGET_PID 2>/dev/null; unset GPUI_KEYS_TARGET_PID; WTYPE_LEAD_MS=${KEY_GAP_MS} bash '${root}/ci/test/wtype-keys.sh' -k Escape"
+	fi
 
 	bash -c "${script}" >"${dir}/${id}.typist.log" 2>&1 &
 	local typist=$!
 
 	local started ended elapsed rc
-	started=$(date +%s%3N)
+	started=$(now_ms)
+	rm -f "${dir}/${id}.geometry.json"
 	CODETRACER_GPUI_PROBE_SENTINEL="escape" \
+		CODETRACER_GPUI_GEOMETRY_OUT="${dir}/${id}.geometry.json" \
 		LD_LIBRARY_PATH="$(runtime_lib_path)" \
 		"${argv[@]}" >"${log}" 2>&1
 	rc=$?
-	ended=$(date +%s%3N)
+	ended=$(now_ms)
 	elapsed=$((ended - started))
 	wait "${typist}" 2>/dev/null || true
 
@@ -327,8 +403,9 @@ capture_one() {
 	# (`sway-ipc.<uid>.<pid>.sock`) in a private directory this harness made,
 	# so there is no non-alphanumeric name for `find` to handle better.
 	# shellcheck disable=SC2012
-	SWAYSOCK="$(ls "${XDG_RUNTIME_DIR:-/tmp}"/sway-ipc.*.sock 2>/dev/null | head -1)" \
-		swaymsg workspace 1 >/dev/null 2>&1 || true
+	[ "${DARWIN}" = "1" ] ||
+		SWAYSOCK="$(ls "${XDG_RUNTIME_DIR:-/tmp}"/sway-ipc.*.sock 2>/dev/null | head -1)" \
+			swaymsg workspace 1 >/dev/null 2>&1 || true
 
 	python3 - "${probe}" "${id}" "${idx}" "${elapsed}" "${rc}" \
 		"$(modifier_for_index "${idx}")" "${focused}" \
@@ -374,6 +451,8 @@ print('  %-22s %-9s arrivals=%d seq=%d count=%d %dms' % (
 # ---------------------------------------------------------------------------
 # The vision witness: one frame before the key, one after, and the blank
 # ---------------------------------------------------------------------------
+VISION_DEADLINE_MS=180000
+
 capture_vision() {
 	local dir="${OUT}"
 	mkdir -p "${dir}"
@@ -385,31 +464,53 @@ capture_vision() {
 	# THE BLANK CONTROL IS TAKEN FIRST, with no client attached, and its
 	# ABSENCE IS FATAL. §7b: a control that has never been made to fail is a
 	# self-comparison wearing a negation.
-	grim -t ppm "${blank}" 2>/dev/null || true
-	[ -s "${blank}" ] || fail "could not take the blank control frame.
+	if [ "${DARWIN}" = "1" ]; then
+		# macOS has no blank screen to grab: the blank control is the capture
+		# path's REFUSAL of an absent owner (`gpui_grab_blank`), which must
+		# refuse with nothing matched, or the run is refused.
+		# shellcheck source=/dev/null
+		. "${root}/ci/lib/gpui-window-capture.sh"
+		gpui_grab_blank "${blank}" "${dir}/vision-blank.grab.log" ||
+			fail "the blank control (an absent owner) did not refuse.
+      Every vision assertion is made against it, so a run without one is
+      refused rather than reported with an asterisk."
+	else
+		grim -t ppm "${blank}" 2>/dev/null || true
+		[ -s "${blank}" ] || fail "could not take the blank control frame.
       Every vision assertion in the gate is a comparison against it, so a run
       without one is refused rather than reported with an asterisk."
+	fi
 
-	local probe="${dir}/vision.probe.json"
-	local argv=("${BIN}" "--quit-after-ms=${QUIT_AFTER_MS}"
-		"--width=${FRAME_W}" "--height=${FRAME_H}"
-		"--input-probe=${probe}" "${TRACE}")
-
-	# The typist waits for the settle, the shooter takes `before`, the typist
-	# sends a key that MOVES something (`Down`), the shooter takes `after`,
-	# then the sentinel closes the loop.
-	bash -c "sleep ${SETTLE_S}; grim -t ppm '${after}.pre' >/dev/null 2>&1; \
-             cp -f '${after}.pre' '${before}'; \
-             wtype -s ${KEY_GAP_MS} -k Down; sleep 2; \
-             grim -t ppm '${after}' >/dev/null 2>&1; \
-             sleep 0.5; wtype -s ${KEY_GAP_MS} -k Escape" \
-		>"${dir}/vision.typist.log" 2>&1 &
-	local typist=$!
-	CODETRACER_GPUI_PROBE_SENTINEL="escape" \
+	# THE PRODUCT'S OWN WINDOW, NOT THE PROBE. The probe arms only its
+	# recorder (`main.nim` skips `armPaneKeys` while it is on, because its
+	# claim is that a key reached the element IT focused), so under it no key
+	# is routed to an operation and the screen cannot change. Here the panes
+	# route keys through the keymap (PLAT-64), and the window closes when the
+	# shooter is done.
+	local geometry="${dir}/vision.geometry.json"
+	rm -f "${geometry}"
+	local argv=("${BIN}" "--quit-after-ms=${VISION_DEADLINE_MS}"
+		"--width=${FRAME_W}" "--height=${FRAME_H}" "${TRACE}")
+	CODETRACER_GPUI_GEOMETRY_OUT="${geometry}" CODETRACER_GPUI_GESTURE_TRACE=1 \
 		LD_LIBRARY_PATH="$(runtime_lib_path)" \
-		"${argv[@]}" >"${dir}/vision.run.log" 2>&1
-	wait "${typist}" 2>/dev/null || true
-	swaymsg workspace 1 >/dev/null 2>&1 || true
+		"${argv[@]}" >"${dir}/vision.run.log" 2>&1 &
+	local window=$!
+
+	# EVERY WAIT IS ON STATE. `before` is the window ready (its geometry
+	# written, the screen still across three grabs); the key is `F10`, Step
+	# Over in the default keymap; the window's own trace says it handled the
+	# key (`gesture window key f10`); `after` is the screen still again and
+	# different from `before`.
+	{
+		source "${root}/ci/test/plat38-wait.sh"
+		plat38_wait_ready "${geometry}" "${before}" "" &&
+			bash "${root}/ci/test/wtype-keys.sh" -k F10 &&
+			plat38_wait_trace "${dir}/vision.run.log" "window key f10" &&
+			plat38_wait_ready "${geometry}" "${after}" "${before}"
+	} >"${dir}/vision.typist.log" 2>&1
+	kill "${window}" 2>/dev/null || true
+	wait "${window}" 2>/dev/null || true
+	[ "${DARWIN}" = "1" ] || swaymsg workspace 1 >/dev/null 2>&1 || true
 
 	python3 - "${before}" "${after}" "${blank}" "${CHANGE_THRESHOLD}" \
 		>"${dir}/vision.json" <<'PY'
@@ -423,7 +524,8 @@ from plat38_frames import read_ppm, nonblank_fraction, changed_fraction
 before, after, blank, threshold = sys.argv[1], sys.argv[2], sys.argv[3], float(sys.argv[4])
 b = read_ppm(before)
 a = read_ppm(after)
-z = read_ppm(blank)
+import os
+z = read_ppm(blank) if os.path.exists(blank) else None
 out = {"attempted": True, "threshold": threshold,
        "beforeNonBlank": bool(b) and nonblank_fraction(b[2]) > 0.05,
        "afterNonBlank": bool(a) and nonblank_fraction(a[2]) > 0.05,
@@ -433,13 +535,10 @@ out = {"attempted": True, "threshold": threshold,
        # of delivery, on BOTH sides of the key.
        "beforeVsBlank": changed_fraction(z[2], b[2]) if b and z else 0.0,
        "afterVsBlank": changed_fraction(z[2], a[2]) if a and z else 0.0,
-       # AND WHAT THE KEY ITSELF DID TO THE SCREEN, recorded whatever it is.
-       # It is 0.0 on this product today and that is not a capture defect:
-       # `codetracer-gpui` has no BINDING from a key to a replay operation
-       # (PLAT-23's `--ui=gui` contract), so a delivered key changes the
-       # element store and not the picture. Recorded rather than asserted, and
-       # PLAT-38's status says the deliverable worded as *"a key changed the
-       # screen"* is NOT met for that reason.
+       # AND WHAT THE KEY ITSELF DID TO THE SCREEN: `F10` is Step Over, the
+       # window routes it (PLAT-64), and the execution line moves. The gate
+       # asserts this is above the threshold.
+       "key": "F10",
        "changedFraction": changed_fraction(b[2], a[2]) if b and a else 0.0,
        "blankPresent": bool(z),
        "blankNonBlank": bool(z) and nonblank_fraction(z[2]) > 0.05,
@@ -447,6 +546,14 @@ out = {"attempted": True, "threshold": threshold,
        # compared with itself must change by nothing. One predicate, rule and
        # control both calling it (§30).
        "blankChangedFraction": changed_fraction(z[2], z[2]) if z else 1.0}
+# macOS: the blank control is the capture path's refusal of an absent owner,
+# not a frame (`gpui_grab_blank` checked it refused with nothing matched).
+refusal = os.path.join(os.path.dirname(blank), "vision-blank.capture.json")
+if z is None and os.path.exists(refusal):
+    r = json.load(open(refusal))
+    out["blankControl"] = ("absent-owner-refusal"
+                           if r.get("outcome") == "refused"
+                           and r.get("attestation", {}).get("matched") == 0 else "missing")
 json.dump(out, sys.stdout, indent=1)
 PY
 	python3 -c "
@@ -535,12 +642,20 @@ if [ "${INSIDE}" = "1" ]; then
 	exit $?
 fi
 
-check_prereqs
-select_windowed_shim
-mkdir -p "${OUT}"
-bash "${ISONIM_GPUI}/scripts/wayland-run-test.sh" -- \
-	bash "${root}/ci/test/plat38-keystroke.sh" --inside \
-	${ONLY:+--only "${ONLY}"}
-rc=$?
+if [ "${DARWIN}" = "1" ]; then
+	check_prereqs_darwin
+	[ "${CODETRACER_WINDOW_BIN_PINS_SHIM:-0}" = "1" ] || select_windowed_shim
+	mkdir -p "${OUT}"
+	bash "${root}/ci/test/plat38-keystroke.sh" --inside ${ONLY:+--only "${ONLY}"}
+	rc=$?
+else
+	check_prereqs
+	select_windowed_shim
+	mkdir -p "${OUT}"
+	bash "${ISONIM_GPUI}/scripts/wayland-run-test.sh" -- \
+		bash "${root}/ci/test/plat38-keystroke.sh" --inside \
+		${ONLY:+--only "${ONLY}"}
+	rc=$?
+fi
 echo "plat38-keystroke: rc=${rc}"
 exit "${rc}"

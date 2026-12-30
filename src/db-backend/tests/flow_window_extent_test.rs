@@ -25,7 +25,7 @@
 //! # Why the old value was structurally unobtainable, not merely off
 //!
 //! `flow_preloader.rs::load_view_update` built the window's location from a
-//! **throwaway** `ExprLoader::new(CoreTrace::default())`. An empty loader has
+//! **throwaway** `ExprLoader::reading_host(CoreTrace::default())`. An empty loader has
 //! an empty `processed_files`, so `get_first_last_fn_lines` always returned
 //! `(-1, -1)` and the trace-record fallback in `trace_reader.rs` always won.
 //! That fallback computes:
@@ -207,7 +207,7 @@ fn flow_window_extent_contains_the_lines_the_window_draws() {
         ..Location::default()
     };
 
-    let mut flow_preloader = FlowPreloader::new();
+    let mut flow_preloader = FlowPreloader::reading_host();
     let mut replay = MaterializedReplaySession::new(Arc::clone(&reader));
     let flow_update = flow_preloader.load(location, FlowMode::Call, TraceKind::Materialized, &mut replay);
 

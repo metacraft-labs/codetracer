@@ -60,9 +60,12 @@ type
       ## *"Every disabled state carries a non-empty reason"* — a greyed item
       ## that says nothing is indistinguishable from a broken one, which is
       ## how codetracer#841 was filed. Set by `setAvailability`.
+    checkable*: bool
+      ## A toggle item (`toggleItem`): every front end draws its check
+      ## column, ticked while `checked` (View > Word Wrap).
     checked*: bool
-      ## A toggle item's state. No item of today's tree is a toggle; the
-      ## field is here so one can be added without changing the model.
+      ## A toggle item's state, set by the front end from the state it
+      ## toggles (`setChecked`).
     hidden*: bool
       ## Present in the tree but not on this platform (a macOS-only folder on
       ## Linux). Kept in place rather than removed, so a path names the same
@@ -162,6 +165,11 @@ func item*(label, action: string; enabled = true; os = 0;
            role = ""): MenuItem =
   MenuItem(kind: mikAction, label: label, action: action, enabled: enabled,
            os: os, role: role)
+
+func toggleItem*(label, action: string; checked = false; os = 0): MenuItem =
+  ## An item that turns something on and off, drawn with a checkmark.
+  MenuItem(kind: mikAction, label: label, action: action, enabled: true,
+           os: os, checkable: true, checked: checked)
 
 func sep*(it: MenuItem): MenuItem =
   ## `it`, with a separator after it.
@@ -294,6 +302,28 @@ proc setTree*(vm: MenuVM; root: MenuItem) =
   if vm.highlight >= node.children.len:
     vm.highlight = firstSelectable(node.children)
   vm.changed()
+
+proc setCheckedIn(n: var MenuItem; action: string; on: bool): bool =
+  for c in n.children.mitems:
+    if c.kind == mikFolder:
+      if setCheckedIn(c, action, on): result = true
+    elif c.checkable and c.action == action and c.checked != on:
+      c.checked = on
+      result = true
+
+proc setChecked*(root: var MenuItem; action: string; on: bool) =
+  ## Tick (or clear) every toggle item that runs `action`.
+  discard setCheckedIn(root, action, on)
+
+proc setChecked*(vm: MenuVM; action: string; on: bool) =
+  ## The same, on a menu's tree, announced when anything changed.
+  if setCheckedIn(vm.root, action, on):
+    vm.changed()
+
+proc isChecked*(vm: MenuVM; action: string): bool =
+  for (_, it) in vm.root.actionItems():
+    if it.checkable and it.action == action:
+      return it.checked
 
 proc setShortcuts*(vm: MenuVM; shortcuts: Table[string, string]) =
   ## Install the chords of the ACTIVE keymap. Called again whenever the
@@ -512,10 +542,23 @@ proc typeToSelect*(vm: MenuVM; ch: string; nowMs: int64 = 0) =
 # Pointer
 # ---------------------------------------------------------------------------
 
-proc hoverPath*(vm: MenuVM; path: seq[int]) =
+proc hoverPath*(vm: MenuVM; path: seq[int]; moved = true) =
   ## The pointer is over the item at `path`: a folder opens (its first item
   ## highlighted), an item is highlighted. Not a keyboard highlight.
+  ##
+  ## `moved`: whether the pointer moved to get there. A front end that can
+  ## report "over" without any motion passes `false` for that case: the
+  ## desktop's `mouseover` also fires when the menu is redrawn under a
+  ## pointer that stays still. Such a hover does not undo what the keyboard
+  ## just did. If it did, `Esc` would leave the folder under the pointer,
+  ## the redraw would put the pointer "over" that folder's title again, and
+  ## the hover would re-enter the folder. `Esc` could then never close the
+  ## menu (word-wrap-toggles-for-the-session: the menu stayed open, so the
+  ## next press anywhere closed it and rebuilt the caption bar under that
+  ## press).
   if not vm.isOpen or path.len == 0:
+    return
+  if not moved and vm.keyNavigation:
     return
   let it = vm.itemAt(path)
   if it.hidden:

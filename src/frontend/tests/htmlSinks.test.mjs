@@ -92,6 +92,17 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '../../..');
 const SELF = path.relative(REPO, fileURLToPath(import.meta.url));
 
+// `just test-frontend-js` names a new, empty file here for each run, and this
+// file writes it only at its very end (see the bottom). A marker that is
+// missing or already written means it is not this run's, so the run stops.
+if (process.env.CT_HTML_SINKS_DONE) {
+  let early = -1;
+  try { early = fs.statSync(process.env.CT_HTML_SINKS_DONE).size; } catch { /* missing */ }
+  if (early !== 0) {
+    console.error(`htmlSinks.test.mjs: the run marker ${process.env.CT_HTML_SINKS_DONE} must exist and be empty at the start`);
+    process.exit(2);
+  }
+}
 const probePath = process.argv[2];
 if (!probePath || !fs.existsSync(probePath)) {
   console.error(
@@ -130,6 +141,16 @@ const realLog = console.log;
 console.log = () => {};
 require(probePath);
 console.log = realLog;
+
+// The DataTables the bundle ships (`frontend_imports.js` requires
+// `datatables.net`), bound to this jsdom window: its CommonJS entry builds
+// itself on the global `window` set above, through the same `jquery`.
+const DataTable = require(path.join(REPO, 'node_modules/datatables.net'));
+// DataTables reports a cell it cannot fill through `errMode`, by default a
+// bare `alert()`, which Node does not have. Kept here instead, and asserted
+// empty in arm D: the shipped columns fill every cell.
+const dataTablesWarnings = [];
+DataTable.ext.errMode = (settings, techNote, message) => { dataTablesWarnings.push(message); };
 
 const doc = dom.window.document;
 const menuContainer = doc.getElementById('context-menu-container');
@@ -235,6 +256,25 @@ const HOSTILE_OUTPUT = {
 };
 const HOSTILE_OUTPUT_COUNT = 4;
 
+/**
+ * Site 10 — the results table under a log point.  Origin: a row's `content`
+ * as the backend builds it from the recording (`name=value ` per logged
+ * expression, `name=<error: msg> `, or `<error: msg>`): the names, the
+ * values and the error text are all the trace's.  Each cell must read exactly
+ * as written (Event-Log-Pane.md, "Every cell built from recorded data is
+ * shown as text").  Plain bold and italic markup: what is checked is that
+ * each cell shows its recorded text as text.
+ */
+const RECORDED_TRACE_CONTENT = {
+  'a logged value carrying bold markup': 'a<b>c</b>',
+  'an error row as the backend writes it': '<error: x>',
+  'a name=value whose recorded string is italic markup': 'name="<i>v</i>" ',
+  'a logged value that starts with a closing cell tag': '</td><b>x</b>',
+  'a logged value that already looks escaped, which must not be decoded':
+    'a &lt;b&gt; & "c" \'d\'',
+};
+const RECORDED_TRACE_CONTENT_COUNT = 5;
+
 // ---------------------------------------------------------------------------
 
 console.log('\x1b[1mRenderer HTML sinks — path, menu label, program output\x1b[0m');
@@ -249,7 +289,8 @@ describe('C. Controls — the DOM is real, the probe is the shipped code');
 }
 
 for (const name of ['__ctFileConflictOverlay', '__ctFileConflictMarkup',
-                    '__ctShowContextMenu', '__ctAnsiToHtml', '__ctAnsiEscapeFlag']) {
+                    '__ctShowContextMenu', '__ctAnsiToHtml', '__ctAnsiEscapeFlag',
+                    '__ctTraceTableColumns', '__ctTraceTableTextRender']) {
   assertEqual(typeof globalThis[name], 'function',
     `the compiled probe published ${name}`);
 }
@@ -397,6 +438,95 @@ assertEqual(checkedOutput, HOSTILE_OUTPUT_COUNT,
     'carrying the text and nothing else');
 }
 
+describe(`D. The results table under a log point — ${RECORDED_TRACE_CONTENT_COUNT} recorded outputs`);
+
+// The test is the shipped column definitions (`ui/trace_table_cells.nim`,
+// which `ui/trace.nim` passes to DataTables) on a REAL DataTables over this
+// jsdom document, and the cells it actually builds
+// (https://datatables.net/reference/option/columns.render).  The twin of each
+// draw is the same columns without their `render`, on the same row: the
+// control, which renders differently.
+assertEqual(typeof DataTable, 'function',
+  'the datatables.net package the bundle requires loaded over this jsdom window');
+
+const traceColumns = [...globalThis.__ctTraceTableColumns()];
+assertEqual(traceColumns.map((c) => c.data).join(','), 'directLocationRRTicks,content',
+  'the shipped trace table has its two columns, ticks and content');
+assert(traceColumns.every((c) => c.render === globalThis.__ctTraceTableTextRender),
+  'and every column renders through the escaping traceTableTextRender');
+const bareTraceColumns = traceColumns.map(({ render, ...rest }) => { void render; return rest; });
+
+/**
+ * Draw `rows` through a real DataTables with `columns`; return each row's
+ * `<td>`s.  The product table is `serverSide`, which changes only WHERE the
+ * rows come from (its `ajax` callback hands DataTables the `ct/updated-table`
+ * response's `data`), not how a cell is rendered.
+ */
+function drawTraceTable(rows, columns) {
+  const table = doc.createElement('table');
+  doc.body.appendChild(table);
+  const api = new DataTable(table, {
+    data: rows, columns, paging: false, searching: false, ordering: false,
+    info: false, deferRender: true,
+  });
+  const cells = [...table.querySelectorAll('tbody tr')]
+    .map((tr) => [...tr.querySelectorAll('td')]);
+  // Detach rather than destroy: `destroy()` restores the ORIGINAL markup,
+  // and the cells read above are the ones DataTables built.
+  table.remove();
+  void api;
+  return cells;
+}
+
+function checkTraceCell(name, shippedCell, bareCell, expected) {
+  // The positive twin: a column without the renderer, same DataTables, same
+  // row, does NOT show the recorded text: the parser makes an element of it.
+  assert(bareCell !== undefined
+      && (bareCell.querySelectorAll('*').length > 0
+          || bareCell.textContent !== expected),
+    `${name}: control: a column without the renderer renders differently`);
+  assertEqual(shippedCell?.querySelectorAll('*').length ?? -1, 0,
+    `${name}: the shipped column renders no element from it`);
+  assert(shippedCell !== undefined && !hasEventHandlerAttr(shippedCell),
+    `${name}: and no event-handler attribute`);
+  assertEqual(shippedCell?.textContent ?? null, expected,
+    `${name}: and reads exactly as recorded`);
+}
+
+let checkedTraceContent = 0;
+for (const [name, content] of Object.entries(RECORDED_TRACE_CONTENT)) {
+  const row = { directLocationRRTicks: 1200, content };
+  const [[, shipped]] = drawTraceTable([row], traceColumns);
+  const [[, bare]] = drawTraceTable([row], bareTraceColumns);
+  checkTraceCell(name, shipped, bare, content);
+  checkedTraceContent++;
+}
+assertEqual(checkedTraceContent, RECORDED_TRACE_CONTENT_COUNT,
+  'every recorded trace output was rendered (no silent skip)');
+
+// The tick column escapes too: no column relies on its field's type.
+{
+  const row = { directLocationRRTicks: '<b>7</b>', content: 'x=1 ' };
+  const [[shipped]] = drawTraceTable([row], traceColumns);
+  const [[bare]] = drawTraceTable([row], bareTraceColumns);
+  checkTraceCell('a tick field carrying markup', shipped, bare, '<b>7</b>');
+}
+
+// The escaping must not cost an ordinary row anything.
+{
+  const [[ticks, content]] = drawTraceTable(
+    [{ directLocationRRTicks: 1200, content: 'x=1 y=2 ' }], traceColumns);
+  assertEqual(ticks?.textContent ?? null, '1200',
+    'an ordinary row still shows its ticks');
+  assertEqual(content?.textContent ?? null, 'x=1 y=2 ',
+    'and its logged values');
+  const [[, missing]] = drawTraceTable([{ directLocationRRTicks: 1 }], traceColumns);
+  assertEqual(missing?.textContent ?? null, '',
+    'and a row with no content draws an empty cell');
+}
+assertEqual(dataTablesWarnings.join(' | '), '',
+  'and DataTables raised no warning drawing any of these rows');
+
 describe('S. Source scan — the sinks stay written this way');
 
 const SCAN_EXTENSIONS = new Set(['.nim', '.js', '.mjs', '.ts']);
@@ -450,7 +580,7 @@ assert(!scanned.some((rel) => rel.split(path.sep).some(isGeneratedDir)),
 // only on a built tree would make that total depend on whether anyone had run
 // `just build-once` — reintroducing, in the counter, exactly the build-state
 // dependence this fix removes from the scan.
-const builtDirs = ['src/build-debug', 'src/public/dist']
+const builtDirs = ['src/build-debug-repro', 'src/public/dist']
   .filter((rel) => fs.existsSync(path.join(REPO, rel)));
 console.log(`  \x1b[2mbuild output present: ${builtDirs.length > 0 ? builtDirs.join(', ') : '(none)'}; generated dirs skipped: ${skippedGenerated.length}\x1b[0m`);
 assert(builtDirs.length === 0 || skippedGenerated.length > 0,
@@ -521,6 +651,11 @@ function shippedMatchesAcross(pattern) {
   return out.sort().join(' | ');
 }
 
+/** Every match of `pattern` in one shipped file. */
+function matchesInFile(rel, pattern) {
+  return [...(shipped.get(rel) ?? '').matchAll(pattern)].map((m) => m[0]).sort().join(' | ');
+}
+
 // Trap 4 for the narrower scan too: it has its own population, so assert it
 // reached one before asserting what is not in it.
 console.log(`  \x1b[2mshipped front-end files scanned: ${shipped.size}\x1b[0m`);
@@ -574,11 +709,64 @@ assert(/statusEl\.textContent = status/.test(
 // Neither was on the list this file was written for.  The GoldenLayout tab
 // title carries a native absolute path (its own comment says so) and the
 // component host interpolated a panel label into an unquoted `id=`.
+//
+// Three places set that title: the layout when it builds the tab, the editor
+// on the first edit after a save, and the saved-file handler.  All three call
+// one writer, `setEditorTabTitle` in `ui/editor_tab_title`, which writes text.
 assertEqual(filesMatching(/titleElement\.textContent = /),
-  'src/frontend/ui/layout.nim',
-  'the scan finds the editor tab title, which carries an absolute path');
+  'src/frontend/ui/editor_tab_title.nim',
+  'the one writer of the editor tab title, which carries a path, is the only file that sets it');
 assertEqual(filesMatching(/titleElement\.innerHTML/), '',
   'and it is never written as markup');
+// Read from the shipped code with comments stripped, so a call that is only a
+// comment does not count.
+assertEqual(shippedMatching(/setEditorTabTitle\(/),
+  'src/frontend/ui/editor.nim,src/frontend/ui/layout.nim,src/frontend/ui_js.nim',
+  'every place that sets the title of an editor tab\'s GoldenLayout element calls setEditorTabTitle');
+
+// --- the editor tab title, driven: every hostile path through the writer ---
+assertEqual(typeof globalThis.__ctSetEditorTabTitle, 'function',
+  'the compiled probe published __ctSetEditorTabTitle');
+
+let checkedTabTitles = 0;
+for (const [name, value] of Object.entries(HOSTILE_PATHS)) {
+  const parts = value.split(/[\\/]/);
+  const shown = parts.length >= 2 ? `${parts[parts.length - 2]}/${parts[parts.length - 1]}` : value;
+  // CONTROL: the same title written as markup renders the payload, so a clean
+  // result below is the writer's doing and not a harmless input.
+  const control = renderAsMarkup(`${shown} *`);
+  const after = doc.createElement('span');
+  globalThis.__ctSetEditorTabTitle(after, value, true);
+  checkedTabTitles++;
+
+  assert(payloadElements(control) > 0 || hasEventHandlerAttr(control),
+    `${name}: CONTROL: the same title written as markup renders it`);
+  assertEqual(payloadElements(after), 0,
+    `${name}: the shipped tab title renders no element`);
+  assert(!hasEventHandlerAttr(after),
+    `${name}: and carries no event-handler attribute`);
+  assertEqual(after.textContent, `${shown} *`,
+    `${name}: the title is the path's last two parts and the edit mark, as text`);
+}
+assertEqual(checkedTabTitles, HOSTILE_PATH_COUNT,
+  'every hostile path went through the tab title writer');
+
+// A Windows path: the title after an edit or a save is the same last two parts
+// the layout shows, not the whole path.  The control is a split on '/' only,
+// which leaves such a path whole.
+{
+  const winPath = 'D:\\repo\\src\\main.nr';
+  const edited = doc.createElement('span');
+  globalThis.__ctSetEditorTabTitle(edited, winPath, true);
+  assertEqual(edited.textContent, 'src/main.nr *',
+    'a Windows path after an edit: its last two parts and the edit mark');
+  const saved = doc.createElement('span');
+  globalThis.__ctSetEditorTabTitle(saved, winPath, false);
+  assertEqual(saved.textContent, 'src/main.nr',
+    'a Windows path after a save: its last two parts, no mark');
+  assert(winPath.split('/').length === 1,
+    'CONTROL: a split on / alone leaves the Windows path whole');
+}
 // Anchored on the PARAMETER LIST, not on the `*`. This read
 // `/proc mountComponentContainer\*/` until the proc stopped being exported
 // (it has no caller outside its own module, and the `*` was costing a
@@ -613,6 +801,32 @@ assertEqual(filesMatching(/escape_html\s*=\s*false/), '',
   const viewNim = shipped.get('src/frontend/viewmodel/views/isonim_event_log_view.nim') ?? '';
   assert(viewNim.length > 0 && !/innerHTML|insertAdjacentHTML|verbatim/.test(viewNim),
     'the Event Log view writes no markup: its cells are text nodes');
+}
+
+// --- site 10: DataTables tables, and every column's renderer ----------------
+//
+// Arm D drives the shipped columns.  This keeps them wired: every DataTables
+// table in the shipped front end is in a closed set (today one, the results
+// table under a log point), it takes its columns from `traceTableColumns`,
+// and every column there renders through `traceTableTextRender`.  A new
+// table, or a column without the text renderer, is a red run here.
+{
+  const dataTablesCall = /\.DataTable\(|\.dataTable\(|new DataTable\(/;
+  assert(dataTablesCall.test('element.DataTable(js{columns: columns})'),
+    'the DataTables construction pattern matches a known instance');
+  assertEqual(shippedMatching(dataTablesCall), 'src/frontend/ui/trace.nim',
+    'the only DataTables table in the shipped front end is the results table under a log point');
+  const traceNim = shipped.get('src/frontend/ui/trace.nim') ?? '';
+  assert(/let columns = traceTableColumns\(\)/.test(traceNim)
+      && /^\s+columns: columns,$/m.test(traceNim),
+    'and it takes its columns from traceTableColumns');
+  const cellsNim = shipped.get('src/frontend/ui/trace_table_cells.nim') ?? '';
+  const dataFields = [...cellsNim.matchAll(/data: cstring"(\w+)",\n\s+render: traceTableTextRender,/g)]
+    .map((m) => m[1]);
+  assertEqual(dataFields.join(','), 'directLocationRRTicks,content',
+    'and each of its columns renders through traceTableTextRender');
+  assertEqual((cellsNim.match(/^\s+data:/gm) ?? []).length, dataFields.length,
+    'and it has no column without that renderer');
 }
 
 describe('S2. The other innerHTML sinks — each one\'s input, and what fixes it');
@@ -738,9 +952,32 @@ assertEqual(shippedMatchesAcross(htmlApiCall),
   'src/frontend/viewmodel/views/isonim_agent_activity_view.nim:r.setInnerHtml(createIconRef, BranchCreateIcon) | '
   + 'src/frontend/viewmodel/views/isonim_agent_activity_view.nim:r.setInnerHtml(iconRef, icon) | '
   + 'src/frontend/viewmodel/views/isonim_agent_activity_view.nim:r.setInnerHtml(searchIconRef, BranchSearchIcon) | '
+  + 'src/frontend/viewmodel/views/isonim_agent_harbor_gaze_mark_view.nim:setInnerHtml(isonim_dom.Node(glyph) | '
+  + 'src/frontend/viewmodel/views/isonim_agent_harbor_gaze_mark_view.nim:setInnerHtml(node: isonim_dom.Node; html: cstring) | '
+  + 'src/frontend/viewmodel/views/isonim_calltrace_view.nim:r.setInnerHtml(guideHost, guideSvg(lines, pitch, a) | '
   + 'src/frontend/viewmodel/views/isonim_request_panel_view.nim:r.setInnerHtml(chevronHost, chevronSvg) | '
   + 'src/frontend/viewmodel/views/isonim_vcs_view.nim:r.setInnerHtml(chevronHost, chevronSvg)',
-  'every renderer HTML API call is a triaged chevron or agent icon');
+  'every renderer HTML API call is a triaged chevron, agent icon, gaze glyph or call-trace guide');
+// TRIAGED 2026-12-07 (bb58c47f2, 8092c03b8). The gaze mark's glyph is one of
+// two constant SVGs, chosen by a bool; the call trace's guide layer is an
+// <svg> whose only interpolations are numbers it computes from row depths.
+assertEqual(shippedMatchesAcross(/setInnerHtml\(isonim_dom\.Node\(glyph\),\s*cstring\([^\n]*\)\)/g),
+  'src/frontend/viewmodel/views/isonim_agent_harbor_gaze_mark_view.nim:setInnerHtml(isonim_dom.Node(glyph),\n'
+  + '                     cstring(if vm.struck: GazeEyeStruckSvg else: GazeEyeSvg))',
+  'the gaze glyph selects only its two constants');
+{
+  const words = shipped.get('src/frontend/viewmodel/views/agent_harbor_gaze_words.nim') ?? '';
+  for (const name of ['GazeEyeSvg', 'GazeEyeStruckSvg']) {
+    const m = new RegExp(`\\b${name}\\* = ([\\s\\S]*?<\\/svg>""")`).exec(words);
+    const rest = m ? m[1].replace(/"""[^\n]*?"""/g, '').replace(/[\s&]/g, '') : 'missing';
+    assertEqual(rest, '', `${name} is a concatenation of string literals only, an <svg> constant`);
+  }
+  const calltrace = shipped.get('src/frontend/viewmodel/views/isonim_calltrace_view.nim') ?? '';
+  const body = /proc guideSvg\([\s\S]*?result\.add "<\/svg>"/.exec(calltrace)?.[0] ?? '';
+  assertEqual([...new Set(body.match(/\$[\w.]+/g) ?? [])].sort().join(','),
+    '$height,$seg.x1,$seg.x2,$seg.y1,$seg.y2,$width',
+    'guideSvg interpolates only its computed numbers (two floats and four segment coordinates)');
+}
 assertEqual(shippedMatchesAcross(/\brenderAddContextMenuItem\(\s*[^,\n]+,\s*[^,\n]+,/g),
   'src/frontend/viewmodel/views/isonim_agent_activity_view.nim:renderAddContextMenuItem(r, AgentAddContextEditorIcon, | '
   + 'src/frontend/viewmodel/views/isonim_agent_activity_view.nim:renderAddContextMenuItem(r, AgentAddContextFolderIcon, | '
@@ -808,23 +1045,45 @@ describe('S3. The whole innerHTML population, pinned');
 /** Every shipped front-end file that writes innerHTML: `[file, clears, live]`. */
 const INNER_HTML_BY_FILE = [
   ['src/frontend/renderer.nim', 1, 0],
-  ['src/frontend/storybook_components.nim', 7, 0],
+  // 2026-12-07: 7 → 21 clears; the stories mount more panes, each cleared
+  // first. A clear cannot carry a payload (`isClear`). 2026-12-24: → 27.
+  ['src/frontend/storybook_components.nim', 27, 0],
   ['src/frontend/subwindow.nim', 1, 0],
   ['src/frontend/ui/auto_hide_overlay.nim', 1, 0],
   ['src/frontend/ui/auto_hide.nim', 3, 0],
+  // TRIAGED 2026-12-07 (435ad6f5b): the dialog's markup is a constant.
+  ['src/frontend/ui/breakpoint_condition_dialog.nim', 0, 1],
   ['src/frontend/ui/datatable.nim', 0, 2],
   ['src/frontend/ui/editor.nim', 0, 1],
   ['src/frontend/ui/file_conflict_dialog.nim', 0, 1],
   ['src/frontend/ui/flow.nim', 1, 0],
+  // TRIAGED 2026-12-24: both writes empty an element (one is in JavaScript).
+  ['src/frontend/ui/flow_display_modes_editor.nim', 1, 1],
+  // TRIAGED 2026-12-24: a storybook helper; see the block after the transcript.
+  ['src/frontend/ui/gutter_exploration_stories.nim', 0, 1],
   ['src/frontend/ui/hcr_live_edit_panel.nim', 0, 1],
-  ['src/frontend/ui/layout.nim', 3, 0],
+  ['src/frontend/ui/layout.nim', 4, 0],
+  // TRIAGED 2026-12-24: two constant icons, and the expand bar's buttons
+  // (icon constants and line counts). Pinned after the transcript.
+  ['src/frontend/ui/review_omniscience_overlay.nim', 0, 2],
+  // TRIAGED 2026-12-07 (fb808972e): `setHtml`, whose callers write the find
+  // widget's literal markup and, since 2026-12, the gutter's built-in icons.
+  // The line-number label it also took (a `lineNumbers` function's result:
+  // any string) now goes in as text.
+  ['src/frontend/ui/shared_editor.nim', 0, 1],
   // HSF-X2 removed the VS Code extension's components, and with them
   // `ui/calltrace_extension.nim`'s, `ui/event_log.nim`'s and
   // `ui/request_panel.nim`'s clears and one each of `ui/flow.nim`'s and
   // `ui/trace.nim`'s.
   ['src/frontend/ui/trace.nim', 5, 3],
   ['src/frontend/ui/welcome_screen.nim', 2, 0],
+  // TRIAGED 2026-12-24: the live-session button and popover. Every value that
+  // is not a constant or a count goes through `escapeHtml`; pinned below.
+  ['src/frontend/viewmodel/collab/transport/ws_client.nim', 0, 4],
   ['src/frontend/viewmodel/views/context_menu_bridge.nim', 1, 0],
+  // TRIAGED 2026-12-07 (bb58c47f2): the gaze glyph's helper; see the
+  // renderer-call block for its one, constant argument.
+  ['src/frontend/viewmodel/views/isonim_agent_harbor_gaze_mark_view.nim', 0, 1],
   // TRIAGED 2026-09-30, and the fact that it needed triaging is the finding.
   // Both writes reached the shipped renderer while this table did not list
   // them, so neither had ever been looked at — which is the single thing the
@@ -862,15 +1121,26 @@ const INNER_HTML_BY_FILE = [
  * literal `&#x2715;`.  Its icon is now drawn by CSS, so the write is gone.)
  */
 const INNER_HTML_LIVE_WRITES = [
+  'src/frontend/viewmodel/collab/transport/ws_client.nim: dom.btnWrap.innerHTML =',
+  'src/frontend/viewmodel/collab/transport/ws_client.nim: dom.pop.innerHTML = "";',
+  'src/frontend/viewmodel/collab/transport/ws_client.nim: dom.pop.innerHTML =',
+  'src/frontend/viewmodel/collab/transport/ws_client.nim: dom.pop.innerHTML =',
+  'src/frontend/ui/breakpoint_condition_dialog.nim: overlay.innerHTML = cstring(BreakpointConditionDialogMarkup)',
   'src/frontend/ui/datatable.nim: endRowField.innerHTML = cstring($(self.endRow))',
   'src/frontend/ui/datatable.nim: rowsCountField.innerHTML = cstring($(self.rowsCount))',
   'src/frontend/ui/editor.nim: el.innerHTML = frames[i]',
   'src/frontend/ui/file_conflict_dialog.nim: overlay.innerHTML = cstring(FileConflictDialogMarkup)',
+  "src/frontend/ui/flow_display_modes_editor.nim: proc fdmClearElement(el: dom.Node) {.importjs: \"(function(el){ if (el) el.innerHTML = ''; })(#)\".}",
+  'src/frontend/ui/gutter_exploration_stories.nim: proc gSetHtml(el: dom.Element; html: cstring) {.importjs: "(#.innerHTML = #)".}',
   'src/frontend/ui/hcr_live_edit_panel.nim: overlay.innerHTML = cstring(HcrLiveEditPanelMarkup)',
+  'src/frontend/ui/review_omniscience_overlay.nim: b.innerHTML = html;',
+  'src/frontend/ui/review_omniscience_overlay.nim: proc roSetInnerHtml(el: dom.Element; html: cstring) {.importjs: "#.innerHTML = #".}',
+  'src/frontend/ui/shared_editor.nim: proc setHtml(e: JsObject; v: cstring) {.importjs: "(#.innerHTML = #)".}',
   'src/frontend/ui/trace.nim: self.kindSwitchButton.innerHTML =',
   'src/frontend/ui/trace.nim: self.resultsOverlayDom.children[0].innerHTML = "Loading..."',
   'src/frontend/ui/trace.nim: self.resultsOverlayDom.children[0].innerHTML = NO_RESULTS_MESSAGE',
   "src/frontend/viewmodel/views/isonim_agent_activity_view.nim: {.importjs: \"\"\"(function(ta,hl){function e(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}function b(v){var h='',i=0;while(i<v.length){if(v[i]==='`'){if(i+2<v.length&&v[i+1]==='`'&&v[i+2]==='`'){h+=e('```');i+=3;}else{var j=v.indexOf('`',i+1);if(j===i+1){h+=e('``');i+=2;}else if(j>0){h+='<span class=\"agent-inline-code\">`'+e(v.slice(i+1,j))+'`</span>';i=j+1;}else{h+=e(v[i]);i++;}}}else{var n=v.indexOf('`',i);if(n<0)n=v.length;h+=e(v.slice(i,n));i=n;}}return h+'\\n';}function s(){hl.innerHTML=b(ta.value);hl.scrollTop=ta.scrollTop;}ta.addEventListener('input',s);ta.addEventListener('scroll',function(){hl.scrollTop=ta.scrollTop;});s();return s;})(#,#)\"\"\".}",
+  'src/frontend/viewmodel/views/isonim_agent_harbor_gaze_mark_view.nim: proc setInnerHtml(node: isonim_dom.Node; html: cstring) {.importjs: "#.innerHTML = #".}',
   'src/frontend/viewmodel/views/isonim_vcs_view.nim: {.importjs: "#.innerHTML = #".}',
 ];
 
@@ -932,6 +1202,78 @@ assertEqual(
   // used to build (and escape) is gone with DataTables.
   assert(!/denseHost\.innerHTML/.test(sources.get('src/frontend/storybook_components.nim')),
     'the storybook builds no Event Log table markup');
+  // The 2026-12-07 rows: a constant dialog, and one helper with one literal caller.
+  const dialog = sources.get('src/frontend/ui/breakpoint_condition_dialog.nim') ?? '';
+  const markup = /const BreakpointConditionDialogMarkup\* = """([\s\S]*?)"""/.exec(dialog);
+  assert(markup !== null && !/[&$]|\{\w+\}/.test(markup[1]),
+    'the breakpoint-condition dialog writes one literal, uninterpolated markup constant');
+  const SHARED = 'src/frontend/ui/shared_editor.nim:';
+  assertEqual(shippedMatchesAcross(/\.setHtml\([^\n]*/g), [
+    `${SHARED}.setHtml(cstring("""<div class="ct-find-part" style="display:flex;align-items:center;gap:2px">`,
+    `${SHARED}.setHtml(cstring(diagnosticIconSvg(diagKind, ed.darkTheme, 13)))`,
+    `${SHARED}.setHtml(cstring(svg))`,
+    `${SHARED}.setHtml(cstring(svg))`,
+    `${SHARED}.setHtml(cstring(vcsDeletedTriangleSvg(ed.darkTheme)))`,
+  ].join(' | '),
+    "shared_editor's setHtml writes the find widget's literal markup and gutter icons");
+  assertEqual(matchesInFile('src/frontend/ui/shared_editor.nim',
+    /let svg = \w+\([^\n]*\n(?:(?! *let svg)[^\n]*\n){1,4}? *\w+\.setHtml\(cstring\(svg\)\)/g)
+      .replace(/Svg\([\s\S]*?\.setHtml/g, 'Svg(…).setHtml'),
+    'let svg = debugGlyphSvg(…).setHtml(cstring(svg)) | let svg = debugGlyphSvg(…).setHtml(cstring(svg))',
+    'and `svg` there is always a built-in gutter glyph');
+  // The icon builders take an enum, bools and an int: no text can reach them.
+  assertEqual(matchesInFile('src/frontend/lib/gutter_icons.nim',
+    /func (debugGlyphSvg|diagnosticIconSvg|vcsDeletedTriangleSvg)\*\([^)]*\): string/g)
+      .replace(/\s+/g, ' '),
+    'func debugGlyphSvg*(kind: DebugGlyphKind; execActive: bool; dark: bool; nested = true; sizePx = 16): string | '
+    + 'func diagnosticIconSvg*(kind: GutterDiagnosticKind; dark: bool; sizePx = 13): string | '
+    + 'func vcsDeletedTriangleSvg*(dark: bool): string',
+    'the gutter icon builders take no text');
+
+  // The 2026-12-24 rows.
+  assertEqual(shippedMatching(/import[^\n]*gutter_exploration_stories|^ +(\.\/)?(ui\/)?gutter_exploration_stories/m),
+    'src/frontend/storybook_components.nim',
+    'the gutter stories, with their gSetHtml, are in the storybook only');
+  const review = 'src/frontend/ui/review_omniscience_overlay.nim';
+  assertEqual(matchesInFile(review, /roSetInnerHtml\((?!el:)\w+, cstring(?="""<svg (?:(?!""")[^\n])*<\/svg>"""\)$)/gm),
+    'roSetInnerHtml(nextBtn, cstring | roSetInnerHtml(prevBtn, cstring',
+    'the review overlay sets two literal <svg> constants');
+  assertEqual(matchesInFile(review, /\broSetInnerHtml\(/g).split(' | ').length, 3,
+    'and names that helper only there and at its declaration');
+  assertEqual(matchesInFile(review, /mkBtn\(\s*'[\w-]+',\s*[^\n]*/g).replace(/\s+/g, ' '), [
+    "mkBtn( 'is-dir-down', svgDown + '<span>+' + step + '</span>',",
+    "mkBtn( 'is-dir-down', svgDown + '<span>+' + step + '</span>',",
+    "mkBtn( 'is-dir-up', svgUp + '<span>+' + step + '</span>',",
+    "mkBtn( 'is-dir-up', svgUp + '<span>+' + step + '</span>',",
+    "mkBtn( 'is-expand-all', allIcon + '<span>' + allText + '</span>',",
+  ].join(' | '),
+    'the expand bar writes its icons and line counts');
+  assertEqual(matchesInFile(review, /var (step|allText|allIcon) = [^\n]*/g), [
+    'var allIcon = (downOk && !upOk) ? svgDown : ((!downOk && upOk) ? svgUp : svgAll);',
+    "var allText = 'Expand ' + hiddenCount + (hiddenCount === 1 ? ' line' : ' lines');",
+    'var step = Math.min(STEP, hiddenCount);',
+  ].join(' | '),
+    'which are computed from the number of hidden lines');
+
+  // The live-session client: outside `escapeHtml(...)`, its markup uses only
+  // these names, each a constant, a count or a flag.
+  const client = sources.get('src/frontend/viewmodel/collab/transport/ws_client.nim') ?? '';
+  const replaced = [...client.matchAll(/\.replace\(\/([&<>"])\/g, "(&\w+;)"\)/g)].map((m) => m[1] + m[2]);
+  assertEqual(replaced.join(' '), '&&amp; <&lt; >&gt; "&quot;',
+    "the live-session client's escapeHtml covers the four characters its markup needs");
+  const markupNames = new Set();
+  const markupBlocks = [...client.matchAll(
+    /(?:\.innerHTML =\n|return (?='<div class="ct-menu-item ct-collab-peer-row"))[\s\S]*?;\n/g)].map((m) => m[0]);
+  for (const block of markupBlocks) {
+    const bare = block.replace(/'[^'\n]*'/g, "''").replace(/"[^"\n]*"/g, '""')
+      .replace(/^\.innerHTML|^return /, '').replace(/escapeHtml\((?:[^()]|\([^()]*\))*\)/g, '');
+    for (const name of bare.match(/[A-Za-z_$][\w$.]*/g) ?? []) markupNames.add(name);
+  }
+  assertEqual(markupBlocks.length, 4, 'the scan reads its three markup writes and the peer row');
+  assertEqual([...markupNames].sort().join(','),
+    'ICON_COPY_SVG,ICON_LEAVE_SVG,ICON_PEERS_SVG,ICON_START_SVG,dotClass,isMe,peerCount,peersHtml,'
+    + 'state.copiedLabel,state.errorMsg,state.following,state.popoverOpen,triggerClasses.join,triggerTextHtml',
+    'and everything else in them is escaped');
 }
 
 // The sink deleted rather than fixed: an exported proc whose whole body was
@@ -949,21 +1291,52 @@ const FORBIDDEN = [
   ['outerHTML assignment', /\.outerHTML\s*=/, 'el.outerHTML = x'],
   ['insertAdjacentHTML', /insertAdjacentHTML/, "el.insertAdjacentHTML('beforeend', x)"],
   ['document.write', /document\s*\.\s*write(ln)?\s*\(/, 'document.write(x)'],
-  ['an iframe srcdoc', /srcdoc/, 'frame.srcdoc = x'],
   ['an Electron <webview>', /<webview|createElement\((cstring)?"webview"/, '<webview src="x">'],
   ['eval', /(^|[^\w.])eval\s*\(/, 'eval(userInput)'],
   ['new Function', /new Function\s*\(/, 'new Function(src)'],
   ['a string-bodied timer', /set(Timeout|Interval)\s*\(\s*["'`]/, 'setTimeout("alert(1)", 0)'],
   ["karax's verbatim", /\bverbatim\s*\(/, 'verbatim(html)'],
 ];
+// TRIAGED 2026-12-28 (47a1aa1aa): the main process's guard names two of these
+// to refuse or judge them, and creates neither: the message it logs when it
+// refuses a webview, and the address a frame has whose text the page wrote.
+// Exactly those words are left out below; anything else there is still found.
+const GUARD = 'src/frontend/index/navigation_guard.nim';
+for (const words of ['"index: refused to attach a <webview>"', 'cstring"about:srcdoc"']) {
+  const text = shipped.get(GUARD) ?? '';
+  assertEqual(text.split(words).length - 1, 1, `the guard says ${words} once`);
+  shipped.set(GUARD, text.replace(words, '""'));
+}
+
 let forbiddenChecked = 0;
-for (const [name, pattern, sample] of FORBIDDEN) {
+for (const [name, pattern, sample, allowed = ''] of FORBIDDEN) {
   assert(pattern.test(sample), `the ${name} pattern matches a known instance`);
-  assertEqual(shippedMatching(pattern), '', `the shipped front end never uses ${name}`);
+  assertEqual(shippedMatching(pattern), allowed,
+    `the shipped front end never uses ${name}${allowed && ' outside one triaged file'}`);
   forbiddenChecked++;
 }
 assertEqual(forbiddenChecked, FORBIDDEN.length,
   `every one of the ${FORBIDDEN.length} forbidden sinks was scanned`);
+
+// TRIAGED 2026-12-07 (4d1889eb6): one iframe srcdoc, the Agent Harbor results
+// box, which shows an agent's HTML result. It is closed by construction: the
+// frame's `sandbox` is set before its `srcdoc` and grants nothing, neither
+// `allow-scripts` nor `allow-same-origin` (so no script of it can reach the
+// renderer), and the document carries `default-src 'none'`. Any other srcdoc,
+// or this one losing either guard, is red.
+assert(/srcdoc/.test('frame.srcdoc = x'), 'the iframe srcdoc pattern matches a known instance');
+assertEqual(shippedMatching(/srcdoc/),
+  'src/frontend/viewmodel/views/isonim_agent_harbor_results_view.nim',
+  'the only iframe srcdoc is the Agent Harbor results box');
+{
+  const box = shipped.get('src/frontend/viewmodel/views/isonim_agent_harbor_results_view.nim') ?? '';
+  const sandboxAt = box.indexOf("f.setAttribute('sandbox', '');");
+  const srcdocAt = box.indexOf("f.setAttribute('srcdoc',");
+  assert(sandboxAt >= 0 && srcdocAt > sandboxAt,
+    'and its frame is sandboxed, with nothing granted, before the srcdoc is set');
+  assert(!/allow-(same-origin|scripts)/.test(box) && /default-src 'none'/.test(box),
+    "and it never grants allow-scripts or allow-same-origin, and its document's policy is default-src 'none'");
+}
 
 // The URL-bearing sinks that DO exist, pinned to their exact population.
 assertEqual(shippedMatchesAcross(/setAttribute\((cstring)?"(href|src|srcdoc|action|formaction)"[^)]*\)/g),
@@ -972,13 +1345,13 @@ assertEqual(shippedMatchesAcross(/setAttribute\((cstring)?"(href|src|srcdoc|acti
   'exactly two URL attributes are ever set');
 // One is a literal asset path.  The other re-creates a <script> during
 // browser-sync hot reload with the `src` READ BACK OFF a script tag already in
-// the page — it introduces no new value — and `src/Tupfile`'s rule for
-// `browsersync_serv.js` is commented out, so it is not even built.
+// the page — it introduces no new value — and the build (`repro.nim`) has no
+// action for `browsersync_serv.js`, so it is not even built.
 assert(/scriptTagSrc = existingScript\.getAttribute\("src"\)/.test(
   shipped.get('src/frontend/browsersync_serv.nim')),
   "and browser-sync's copies a src off an existing tag rather than minting one");
-assert(/^# : frontend\/browsersync_serv\.nim/m.test(
-  fs.readFileSync(path.join(REPO, 'src/Tupfile'), 'utf8')),
+assert(!/browsersync_serv/.test(
+  fs.readFileSync(path.join(REPO, 'repro.nim'), 'utf8')),
   'and that dev-only module has no build rule at all');
 assertEqual(shippedMatchesAcross(/executeJavaScript\("[^"]*"\)/g),
   'src/frontend/index/window.nim:executeJavaScript("document.body.style.backgroundColor = \'black\';") | '
@@ -1033,8 +1406,18 @@ assertEqual(shippedMatching(/openExternalUrl\*?\s*[:=]\s*proc/),
   + 'src/frontend/viewmodel/platform/shell.nim',
   'and the set of files that implement the field has not grown');
 assertEqual(shippedMatchesAcross(/window\.open\([^)]*\)/g),
-  "src/frontend/viewmodel/host/browser_tab.nim:window.open(u, '_blank', 'noopener,noreferrer')",
-  'there is exactly one window.open in the front end, behind that check');
+  "src/frontend/ui/plugin_panes.nim:window.open(#, '_blank', 'noopener') | "
+  + 'src/frontend/ui/shell.nim:window.open(address, cstring"_blank", cstring"noopener") | '
+  + "src/frontend/viewmodel/host/browser_tab.nim:window.open(u, '_blank', 'noopener,noreferrer')",
+  'there are exactly three window.open in the front end, one behind that check');
+// A plugin pane's link: only http, https and mailto addresses are drawn as
+// links there, and the main process asks before anything opens.
+// The terminal's is a link in its output. xterm hands it web addresses
+// only, and only the desktop installs it, where the main process asks the user
+// before anything opens (`index/navigation_guard`).
+assertEqual(shippedMatchesAcross(/[^\n]*\n[^\n]*openTerminalLink\}[^\n]*/g),
+  'src/frontend/ui/shell.nim:  if inElectron:\n    options.linkHandler = js{activate: openTerminalLink}',
+  'and the terminal\'s is the desktop\'s link, which its window asks about');
 
 // The reason all of this is code execution rather than a defaced panel.  If
 // the renderer is ever hardened, this goes red and the assessment gets reread
@@ -1072,12 +1455,35 @@ assertEqual(shippedMatchesAcross(/"nodeIntegration": true/g),
 // (3) went with it; the scan that its view writes no markup came in (+1).
 // 165 -> 172 on 2026-10-28: three API-scan controls, the icon caller and
 // literal pins, the chevron selection pin, and the Build text-node boundary.
-const EXPECTED_ASSERTIONS = 172;
+// 180 -> 191 on 2026-12-24: ten pins for the writes triaged that day (gutter
+// icons, storybook helper, review overlay, live-session client) and one for
+// the constant that `new Function` runs.
+// 191 -> 230: arm D for the results table under a log point (the DataTables
+// control, the two column checks, 4 assertions for each of 5 recorded
+// outputs and for the tick column, the corpus count, three plain-row checks
+// and the no-warning check), its two probe entry points, and five
+// column-wiring assertions in arm S.  Raised in the same diff that adds them.
+// 230 -> 252 on 2026-12-27: the editor tab title set through its one writer (the two pins
+// that replace the three-writer pin, +1), driven with each hostile path (four
+// assertions each, the probe entry point and the path count, +18) and with a
+// Windows path (+3, one of them a control).
+// 252 -> 251 on 2026-12-28: the pin on the live-session client's `new Function`
+// went with the call; S4 now finds none anywhere.
+// 251 -> 254 on 2026-12-28: the guard's two sayings and the terminal's link.
+const EXPECTED_ASSERTIONS = 254;
 const total = passed + failed;
 console.log(`\n\x1b[1m${total} assertions, ${failed} failed\x1b[0m`);
 // Trap 4b again, at the top level: a silent skip anywhere above moves this.
 if (total !== EXPECTED_ASSERTIONS) {
   console.log(`\x1b[31m  FAIL\x1b[0m the suite ran ${total} assertions, not ${EXPECTED_ASSERTIONS} — something was skipped or added without updating the count`);
   process.exit(1);
+}
+// THIS FILE RAN TO ITS END, its assertion count compared above.  `just
+// test-frontend-js` passes a new, empty file per run to write here, and its exit
+// trap fails the recipe, naming this suite, while the file is still empty: an
+// earlier suite that stopped the recipe, or a stop part-way through this one,
+// cannot hide the result of this one.
+if (process.env.CT_HTML_SINKS_DONE) {
+  fs.writeFileSync(process.env.CT_HTML_SINKS_DONE, `${total} ${failed}\n`);
 }
 if (failed > 0) process.exit(1);

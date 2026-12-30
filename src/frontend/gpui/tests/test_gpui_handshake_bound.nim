@@ -80,6 +80,7 @@
 ## shape the issue describes (a spawn failure, a refused folder).
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import ../../tui/tests/fixtures/fixture_provider
 import std/[os, osproc, strtabs, strutils, tempfiles, times, unittest]
 
@@ -605,8 +606,7 @@ suite "a new tab (the \"+\") whose engine goes quiet after the open":
       kept.close()
     ck waitGone(keptPid)
 
-suite "codetracer-gpui handshake bound: the tally":
-  test "every assertion above ran":
-    echo "CHECKS: ", CHECKS
-    check CHECKS > 0
-    removeDir(scratch)
+whenEveryTestRan "every assertion above ran":
+  echo "CHECKS: ", CHECKS
+  check CHECKS > 0
+removeDir(scratch)

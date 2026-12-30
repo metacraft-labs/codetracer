@@ -87,6 +87,7 @@ import certificate_content_id
 import certificate_content_id_native
 import certificate_store
 import certificate_store_roots_native
+import ../common/[git_args, git_process_env]
 
 export certificate_store_roots_native
 
@@ -551,9 +552,8 @@ proc isInside(path, ancestor: string): bool =
 proc repositoryToplevel(workspaceRoot: string): string =
   ## The repository's top level, or ``""`` when there is none.
   let host = nativeContentIdHost()
-  let reply = host.git(GitCall(
-    argv: @["git", "rev-parse", "--show-toplevel"], cwd: workspaceRoot,
-    env: @[("GIT_OPTIONAL_LOCKS", "0")]))
+  let reply = readGit(host, workspaceRoot, ["rev-parse", "--show-toplevel"],
+                      @[("GIT_OPTIONAL_LOCKS", "0")])
   if reply.exitCode != 0 or not reply.complete:
     return ""
   reply.stdout.strip()
@@ -574,7 +574,12 @@ proc headPruneProtection*(repository: string):
   ## delete the certificates of the very content checked out (§2.5).
   if repository.len == 0:
     return (true, @[], "")
-  let protection = tcscopes.pruneProtection(repository)
+  # The library starts git itself. HEAD is read as a commit, no file compared.
+  if (let version = nativeGitLine(repository, ["rev-parse", "HEAD"]); not version.ok):
+    return (false, @[], version.problem)
+  var protection: typeof(tcscopes.pruneProtection(repository))
+  withGitReadEnvironment:
+    protection = tcscopes.pruneProtection(repository)
   if not protection.ok:
     return (false, @[], protection.problem)
   result.ok = true

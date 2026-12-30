@@ -152,6 +152,19 @@ const SQL_CREATE_TABLE_STATEMENTS = @[
       recording_id TEXT NOT NULL,
       FOREIGN KEY (recording_id) REFERENCES recordings(recording_id)
   );""",
+  # A recording the record command registered on this machine
+  # (`trace_index.markOwnRecording`): the folder it registered it in, the id
+  # written in its container then ("" for a recording without one, or a
+  # session's members), and what identifies that container file
+  # (`trace_index.containerStamp`). No row, or no table (an index of an
+  # older build), is a recording that is not own; every other registration
+  # deletes the row.
+  """CREATE TABLE IF NOT EXISTS own_recordings (
+      recording_id TEXT PRIMARY KEY,
+      output_folder TEXT NOT NULL,
+      container_id TEXT NOT NULL DEFAULT '',
+      container_stamp TEXT NOT NULL DEFAULT ''
+  );""",
   """CREATE TABLE IF NOT EXISTS recent_folders (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       path TEXT UNIQUE,
