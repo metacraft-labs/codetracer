@@ -14,6 +14,7 @@
 #     clone has them;
 #   * the Ruby recorder with an extension it finds only where it may write, and
 #     with one that is a link into the build directory;
+#   * more of the Ruby recorder's checkout than the package needs;
 #   * no `nargo`; no `wazero`; no Ruby recorder;
 #   * a `wazero` built with CGO_ENABLED=0, which runs programs but has no trace
 #     writer.
@@ -96,6 +97,12 @@ refuses() {
 echo "[Suite] a package is not made without its recorders"
 
 fresh
+shipped="$(cd "${app}/codetracer-ruby-recorder" && find . -mindepth 1 -maxdepth 1 | LC_ALL=C sort | tr '\n' ' ')"
+if [ "${shipped}" = "./LICENSE ./gems ./version.txt " ]; then
+	ok "only the Ruby recorder's gems, licence and version are shipped"
+else
+	bad "only the Ruby recorder's gems, licence and version are shipped, not: ${shipped}"
+fi
 listing >"${work}/before"
 if bash "${root}/appimage-scripts/check_recorders.sh" "${app}" >"${work}/log" 2>&1; then
 	ok "all three recorders record"
@@ -159,5 +166,5 @@ else
 	bad "the recipe: bundled at '${bundled}', wrapped at '${wrapped}', checked at '${checked}', sealed at '${sealed}'"
 fi
 
-echo "CHECKS: 11, failed: ${fails}"
+echo "CHECKS: 12, failed: ${fails}"
 [ "${fails}" -eq 0 ]
