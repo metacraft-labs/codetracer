@@ -142,8 +142,9 @@ proc endCase(name: string) =
 
 const
   Source = "def main():\n    x = 1\n    if x:\n        y = 2\n\n    return x\nprint(main())\n"
-  ExpectedChecks = 342
-    ## Written from a run. See the end of `main`.
+  ExpectedChecks = 343
+    ## Written from a run. See the end of `main`. 343 since a5bed7bba (the
+    ## fold chevron's centring check).
   HugeKeyRatio = 25.0
     ## `caseHugeFile`'s bound: a keystroke at 200,000 lines against one at
     ## 1,000. Measured 2-6 at host load ~140 (see the case); a bound with
