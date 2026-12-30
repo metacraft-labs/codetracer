@@ -1406,15 +1406,18 @@ assertEqual(shippedMatching(/openExternalUrl\*?\s*[:=]\s*proc/),
   + 'src/frontend/viewmodel/platform/shell.nim',
   'and the set of files that implement the field has not grown');
 assertEqual(shippedMatchesAcross(/window\.open\([^)]*\)/g),
-  'src/frontend/ui/shell.nim:window.open(address, cstring"_blank", cstring"noopener") | '
+  "src/frontend/ui/plugin_panes.nim:window.open(#, '_blank', 'noopener') | "
+  + 'src/frontend/ui/shell.nim:window.open(address, cstring"_blank", cstring"noopener") | '
   + "src/frontend/viewmodel/host/browser_tab.nim:window.open(u, '_blank', 'noopener,noreferrer')",
-  'there are exactly two window.open in the front end, one behind that check');
-// The other is a link in the terminal's output. xterm hands it web addresses
+  'there are exactly three window.open in the front end, one behind that check');
+// A plugin pane's link: only http, https and mailto addresses are drawn as
+// links there, and the main process asks before anything opens.
+// The terminal's is a link in its output. xterm hands it web addresses
 // only, and only the desktop installs it, where the main process asks the user
 // before anything opens (`index/navigation_guard`).
 assertEqual(shippedMatchesAcross(/[^\n]*\n[^\n]*openTerminalLink\}[^\n]*/g),
   'src/frontend/ui/shell.nim:  if inElectron:\n    options.linkHandler = js{activate: openTerminalLink}',
-  'and the other is the desktop terminal\'s link, which its window asks about');
+  'and the terminal\'s is the desktop\'s link, which its window asks about');
 
 // The reason all of this is code execution rather than a defaced panel.  If
 // the renderer is ever hardened, this goes red and the assessment gets reread

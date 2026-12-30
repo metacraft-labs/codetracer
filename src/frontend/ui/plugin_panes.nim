@@ -46,6 +46,9 @@ import ../viewmodel/sync/[transport, sync_host, plugin_follow]
 import ./plugin_hooks
 import ../viewmodel/input/dom_pointer
 from ../platform_host import ctPlatform
+from ../viewmodel/platform/platform import paneLinkOpener
+
+proc jsOpenWindow(url: cstring) {.importjs: "window.open(#, '_blank', 'noopener')".}
 
 const
   PluginPaneKind* = "pluginPane"
@@ -229,9 +232,9 @@ proc renderPane(m: MountedPane) =
     note.setText("(stale: computed at an earlier stop)")
     m.host.appendEl(note)
   let b = renderWeb[WebRenderer, Element](WebRenderer(), tree)
-  # A link in the pane's Markdown opens through the shell facade, whose
-  # allow-list (http, https, mailto) decides; the page never follows it.
-  b.openLink = proc(url: string) = discard ctPlatform().shell.openExternalUrl(url)
+  # A link in the pane's Markdown opens through `paneLinkOpener`; the page
+  # never follows it itself.
+  b.openLink = paneLinkOpener(ctPlatform(), proc(url: string) = jsOpenWindow(cstring(url)))
   mountWeb(b, m.host)
 
 proc renderPanesOf(tab: int) =
