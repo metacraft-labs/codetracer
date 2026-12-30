@@ -58,7 +58,7 @@ To persist across reboots, add `kernel.perf_event_paranoid = 1` to `/etc/sysctl.
 
 **Symptom:** `ct record script.py` reports that `codetracer_python_recorder` cannot be imported even though you installed it.
 
-**Cause:** `ct` resolved a different `python` executable than the virtual environment where you ran `pip install`.
+**Cause:** `ct` resolved a different `python` executable than that of the virtual environment that has `codetracer_python_recorder`.
 
 **Fix:**
 
