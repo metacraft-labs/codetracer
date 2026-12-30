@@ -185,8 +185,11 @@ jobs:
           mkdir -p "$TMPDIR"
           export CODETRACER_BEAM_RECORDER_PATH="${{ github.workspace }}/../codetracer-beam-recorder"
           # On an empty store this compiles the dev shell. With Nix's defaults
-          # that many cargo builds at once went past the runner's 24 GiB.
-          nix develop --max-jobs 3 --cores 4 '.?submodules=1' --command \
+          # that many cargo builds at once went past the runner's 24 GiB, and
+          # three at once past the 10 GiB of a smaller one.
+          export NIX_CONFIG="${NIX_CONFIG:-}"$'\n''max-jobs = 3'$'\n''cores = 4'
+          bash ci/realise-within-memory.sh nix develop '.?submodules=1' --command true
+          nix develop '.?submodules=1' --command \
             bash -c './ci/test/beam-flow-cross-repo.sh verify_beam_flow_zero_test_guard'
 
       - name: Run BEAM (Elixir + Erlang) DAP flow integration

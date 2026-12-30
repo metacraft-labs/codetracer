@@ -88,6 +88,22 @@ same "the provisioning action builds both dev shells with it" \
 # shellcheck disable=SC2016
 same "and names it" "$(grep -c 'realise="${CT_PROVISION_DIR}/ci/realise-within-memory.sh"' "$action")" 1
 
+# The jobs that build their dev shell without that action.
+same "beam-flow.yml builds its dev shell with it" \
+	"$(grep -c 'bash ci/realise-within-memory.sh nix develop' .github/workflows/beam-flow.yml)" 1
+same "cross-repo-tests.yml builds its dev shells with it" \
+	"$(grep -c 'bash ci/realise-within-memory.sh nix develop' .github/workflows/cross-repo-tests.yml)" 2
+
+# A limit the job sets itself is a line above the script's, and Nix takes the
+# last one.
+echo $((10 * gib)) >"$work/cgroup/memory.max"
+echo ok >"$work/plan"
+rm "$work/settings"
+NIX_CONFIG="max-jobs = 3" WORK="$work" CT_CGROUP_DIR="$work/cgroup" \
+	bash ci/realise-within-memory.sh "$work/command" >"$work/log" 2>&1
+same "10 GiB and the job's own limit: the script's comes last" \
+	"$(<"$work/settings")" "max-jobs = 3;max-jobs = 1;cores = 4"
+
 if [ "$failures" -gt 0 ]; then
 	echo "realise-within-memory-test: $failures failure(s)" >&2
 	exit 1

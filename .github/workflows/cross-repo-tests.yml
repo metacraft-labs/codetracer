@@ -208,7 +208,9 @@ jobs:
         run: |
           # On an empty store this compiles the dev shell, and the runner may
           # have no more than 10 GiB.
-          nix develop .#devShells.x86_64-linux.default --max-jobs 2 --cores 4 --command \
+          export NIX_CONFIG="${NIX_CONFIG:-}"$'\n''max-jobs = 2'$'\n''cores = 4'
+          bash ci/realise-within-memory.sh nix develop .#devShells.x86_64-linux.default --command true
+          nix develop .#devShells.x86_64-linux.default --command \
             direnv allow "$(pwd)/../codetracer-native-recorder"
 
       - name: Resolve ct_emulator nimble dependencies
@@ -424,7 +426,9 @@ jobs:
         # per core passes the runner's memory cap.
         run: |
           CLONE_DIR="$(pwd)/../codetracer-shell-recorders"
-          nix develop .#devShells.x86_64-linux.default --max-jobs 3 --cores 4 --command \
+          export NIX_CONFIG="${NIX_CONFIG:-}"$'\n''max-jobs = 3'$'\n''cores = 4'
+          bash ci/realise-within-memory.sh nix develop .#devShells.x86_64-linux.default --command true
+          nix develop .#devShells.x86_64-linux.default --command \
             bash -c "cd '$CLONE_DIR' && cargo build"
 
       - name: Allow direnv in cloned codetracer-native-recorder
