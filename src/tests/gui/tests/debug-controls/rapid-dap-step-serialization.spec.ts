@@ -17,7 +17,7 @@
  * only key delivery is synchronous, keeping completion IPC outside the burst.
  */
 
-import { test, expect } from "../../lib/fixtures";
+import { test, expect, readyOnEntryTest as readyOnEntry } from "../../lib/fixtures";
 import type { Page } from "@playwright/test";
 import { withSharedSession } from "../../lib/shared-ct-session";
 
@@ -102,9 +102,12 @@ withSharedSession(
     test.describe.configure({ mode: "serial" });
     test.setTimeout(120_000);
 
+    test.beforeEach(async () => {
+      await readyOnEntry(getPage());
+    });
+
     test("five in-flight F10 presses emit exactly one DAP step request", async () => {
       const ctPage = getPage();
-      await expect(ctPage.locator(".monaco-editor").first()).toBeVisible({ timeout: 60_000 });
       await focusEditor(ctPage);
       // Initial ``runToEntry`` seeds `data.status.stableBusy = true`; wait
       // until the first `CtCompleteMove` flips it.
