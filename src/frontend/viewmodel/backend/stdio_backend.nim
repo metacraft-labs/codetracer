@@ -118,8 +118,11 @@ import std/[json, monotimes, osproc, streams, strutils, os, tables, times,
 when defined(posix):
   import std/posix
 import backend_service
+import dap_errors
 import stderr_capture
 import engine_stall_dump
+
+export dap_errors
 
 type
   DapReadBound* = object
@@ -193,16 +196,6 @@ type
       ## will still arrive at a point nobody can know.
       ##
       ## Contract: codetracer-pm ``spec/CLI/ct/ui-selection.md`` §8b.
-
-  DapStalledError* = object of CatchableError
-    ## The peer stopped answering and the clock ran out.
-    ##
-    ## A DISTINCT TYPE rather than an ``IOError``, because "the adapter died",
-    ## "the adapter refused" and "the adapter went quiet" are three different
-    ## reports and only the last of them is this one.
-
-  DapInterruptedError* = object of CatchableError
-    ## The user asked for the read to stop.  Not a failure of the peer.
 
   DapRequestRefusedError* = object of CatchableError
     ## The peer ANSWERED a request whose answer the caller was synchronising
