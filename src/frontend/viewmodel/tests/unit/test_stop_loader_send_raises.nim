@@ -14,7 +14,12 @@
 ##   * no pane after it is asked at that stop;
 ##   * a later `loadStop` at the same stop asks the failed pane again;
 ##   * while the loader follows the debugger, the error comes out of the
-##     write that moved it (isonim rethrows an effect's error there).
+##     write that moved it (isonim rethrows an effect's error there);
+##   * `reload` of a pane already answered at the stop behaves as `loadStop`.
+##
+## And for the flow ViewModel's diff request (`FlowVM.requestDiffFlow`): the
+## diff panel fails, `onDone` is told, the error comes out, and no reply is
+## left owed (`flowEventsOwed`).
 ##
 ## WHY A MOCK. `MockBackendService` is the SDK's declared test transport
 ## (CodeTracer-Embed-SDK.md §3.1); here its `send` is wrapped so that one
@@ -136,6 +141,32 @@ suite "a send that raises comes out of loadStop":
     check loader.status[spLocals].val == plsFailed
     check mock.sent("ct/load-flow") == 0
 
+  test "reload: a pane already answered at this stop fails, the error comes out":
+    # `reload` asks again a pane that was answered at this stop (its own
+    # branch, not `loadStop`'s); the raise must come out of it as from
+    # `loadStop`, with the pane's error path run.
+    let mock = newMockBackendService(autoRespond = true)
+    var raises = false
+    let session = newSession(mock.raisingOn("ct/load-locals", proc() =
+      if raises: stalled()))
+    session.store.stopAt(10)
+    mock.expect("ct/load-locals", localsAnswer())
+    let loader = createStopLoader(session, {spLocals})
+    loader.loadStop()
+    drainPlatformCallbacks()
+    check loader.status[spLocals].val == plsApplied
+    raises = true
+    expect TransportGone:
+      loader.reload(spLocals)
+    check session.store.locals.loadingState.val == lsError
+    check loader.status[spLocals].val == plsFailed
+    # The error was raised once: the next call starts clean.
+    raises = false
+    mock.expect("ct/load-locals", localsAnswer())
+    loader.reload(spLocals)
+    drainPlatformCallbacks()
+    check loader.status[spLocals].val == plsApplied
+
   test "locals: a stall comes out as DapStalledError":
     let mock = newMockBackendService(autoRespond = true)
     let session = newSession(mock.raisingOn("ct/load-locals", proc() =
@@ -186,3 +217,17 @@ suite "a send that raises comes out of loadStop":
       loader.loadStop()
     check loader.status[spLowLevelCode].val == plsFailed
     check session.lowLevelCodeVM.errorMessage.val.contains("interrupted")
+
+suite "a send that raises comes out of requestDiffFlow":
+
+  test "the diff panel fails, onDone is told, and no reply stays owed":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newSession(mock.raisingOn("ct/load-flow", stalled))
+    var told: seq[bool]
+    expect TransportGone:
+      session.flowVM.requestDiffFlow(proc(applied: bool) = told.add applied)
+    check session.flowVM.diffLoadingState.val == lsError
+    check told == @[false]
+    # A reply that will never come is not owed: a host filtering events by
+    # `flowEventsOwed` would otherwise hold `ct/updated-flow` for it.
+    check not session.flowVM.flowEventsOwed()
