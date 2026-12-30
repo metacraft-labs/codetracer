@@ -195,3 +195,104 @@ test("the page does not reach a local server the program did not start", async (
     server.close();
   }
 });
+
+test("Monaco's worker files of the app start in the window", async ({ ctPage }) => {
+  await readyOnEntry(ctPage);
+  const answers = await ctPage.evaluate(async () => {
+    const start = (file: string, options?: WorkerOptions): Promise<string> => new Promise((done) => {
+      try {
+        const worker = new Worker(new URL(file, window.location.href), options);
+        worker.onerror = (e): void => done(`failed: ${e.message || "could not load"}`);
+        worker.onmessage = (): void => done("answered");
+        worker.postMessage({});
+        setTimeout(() => { worker.terminate(); done("started"); }, 2_000);
+      } catch (e) { done(`failed: ${String(e)}`); }
+    });
+    return {
+      editor: await start("public/dist/editor.worker.js"),
+      json: await start("public/dist/json.worker.js"),
+      // The two addresses `frontend_imports.js` gives Monaco, as written there.
+      namedEditor: await start("../node_modules/monaco-editor/esm/vs/editor/editor.worker.js", { type: "module" }),
+      namedJson: await start("../node_modules/monaco-editor/esm/vs/language/json/json.worker.js", { type: "module" }),
+    };
+  });
+  console.log(`# workers: ${JSON.stringify(answers)}`);
+  if (outDir !== "") {
+    fs.mkdirSync(outDir, { recursive: true });
+    fs.writeFileSync(path.join(outDir, "workers.json"), JSON.stringify(answers, null, 1));
+  }
+  expect(answers.editor).not.toContain("failed");
+  expect(answers.json).not.toContain("failed");
+});
+
+test.describe("a language server the program starts", () => {
+  // The real bridge (`index/lsp_bridge.nim`) and the real rule; behind the
+  // bridge a small server that answers `initialize` with its own name.
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "ct-ls-"));
+  const server = path.join(folder, "answering-server");
+  test.beforeAll(() => {
+    fs.writeFileSync(server, `#!${process.execPath}
+let text = Buffer.alloc(0);
+process.stdin.on("data", (piece) => {
+  text = Buffer.concat([text, piece]);
+  for (;;) {
+    const at = text.indexOf("\\r\\n\\r\\n");
+    if (at < 0) return;
+    const size = Number(/Content-Length: (\\d+)/i.exec(text.subarray(0, at).toString())[1]);
+    if (text.length < at + 4 + size) return;
+    const ask = JSON.parse(text.subarray(at + 4, at + 4 + size).toString());
+    text = text.subarray(at + 4 + size);
+    if (ask.id === undefined) continue;
+    const reply = JSON.stringify({ jsonrpc: "2.0", id: ask.id, result: { capabilities: {}, serverInfo: { name: "answering-server" } } });
+    process.stdout.write("Content-Length: " + Buffer.byteLength(reply) + "\\r\\n\\r\\n" + reply);
+  }
+});
+`, { mode: 0o755 });
+    process.env.CODETRACER_NIM_LS_COMMAND = server;
+  });
+  test.afterAll(() => {
+    delete process.env.CODETRACER_NIM_LS_COMMAND;
+    fs.rmSync(folder, { recursive: true, force: true });
+  });
+
+  test("answers the page, on the port it got after the window had loaded", async ({ ctPage }) => {
+    await readyOnEntry(ctPage);
+    const got = await ctPage.evaluate(async () => {
+      const { ipcRenderer } = (window as unknown as { require: (n: string) => { ipcRenderer: {
+        on: (c: string, f: (e: unknown, p: { kind: string; running: boolean; url: string }) => void) => void;
+        send: (c: string, p: unknown) => void } } }).require("electron");
+      const url = await new Promise<string>((done) => {
+        ipcRenderer.on("CODETRACER::lsp-url", (_e, p) => { if (p.kind === "nim" && p.running) done(p.url); });
+        ipcRenderer.send("CODETRACER::start-lsp", {});
+        const again = setInterval(() => ipcRenderer.send("CODETRACER::lsp-get-url", { kind: "nim" }), 500);
+        setTimeout(() => { clearInterval(again); done(""); }, 15_000);
+      });
+      if (url === "") return { url, name: "no address" };
+      const name = await new Promise<string>((done) => {
+        const socket = new WebSocket(url);
+        socket.onerror = (): void => done("refused");
+        socket.onopen = (): void => socket.send(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { processId: null, rootUri: null, capabilities: {} } }));
+        socket.onmessage = (m): void => done((JSON.parse(String(m.data)) as { result?: { serverInfo?: { name?: string } } }).result?.serverInfo?.name ?? String(m.data));
+        setTimeout(() => done("no answer"), 10_000);
+      });
+      return { url, name };
+    });
+    expect(got.url).toMatch(/^ws:\/\/127\.0\.0\.1:\d+\//);
+    expect(got.name).toBe("answering-server");
+  });
+});
+
+test("a click on an outside link does not take the window away from the app", async ({ ctPage, electronApp }) => {
+  test.skip(!policyOn, "without the policy this would leave for the network");
+  await readyOnEntry(ctPage);
+  await ctPage.evaluate(() => {
+    const link = Object.assign(document.createElement("a"), { href: "https://example.com/", textContent: "outside" });
+    document.body.append(link);
+    link.click();
+  });
+  await ctPage.waitForTimeout(1_500);
+  const shown = await electronApp!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => w.webContents.getURL()));
+  console.log(`# windows after the click: ${JSON.stringify(shown)}`);
+  if (outDir !== "") fs.writeFileSync(path.join(outDir, "outside-link.json"), JSON.stringify(shown));
+  for (const url of shown) expect(url).not.toContain("example.com");
+});
