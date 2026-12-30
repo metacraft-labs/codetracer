@@ -140,9 +140,17 @@ suite "Omniscience Viewport & Pixel-Budget Protocol":
       firstLine: 9, lastLine: 10, iterationCount: 48,
       perIterationValues: sibVals, perIterationBranchState: sibBr))
     let srcWithSib = src & @["  for step in 0..48 {", "    let h = step * 3;"]
+    # Each top-level loop scales on its own (`TimelineRootFocus`); left at
+    # its default, the sibling would be legible values and as wide as the
+    # focused loop. Zoomed out on its own root it is the condensed strip
+    # this case is about: an ideal column of 72..132 px (`minLegiblePx` 68)
+    # at 0.05 is 3.6..6.6 px, under `minShrinkPx` 14, so `ttContinuous`,
+    # and 48 columns are 173..317 px, at least one pixel per iteration.
     let plan = computeMultilineLoopTableLayout(
       srcWithSib, loops, focusedLoopId = 2, zoomScale = 1.0,
-      editorContentWidthPx = 720.0, charWidthPx = 8.4)
+      editorContentWidthPx = 720.0, charWidthPx = 8.4,
+      rootFocuses = @[TimelineRootFocus(rootLoopId: 3, focusedLoopId: 3,
+                                        zoomScale: 0.05)])
     # Scroll focused loop 2 far right (scrollLeftPx = 1200.0) past sibling's 300px strip
     let vpPlan = negotiateOmniscienceViewport(
       plan, firstVisibleLine = 1, lastVisibleLine = 10,
