@@ -136,8 +136,7 @@ test.describe("nim_comprehensive — sudoku solver debugging workflow", () => {
     await ctPage.waitForTimeout(2_000);
 
     // Page must still be responsive regardless of whether trace ended.
-    const bodyPresent = await ctPage.locator("body").isVisible();
-    expect(bodyPresent, "page should still be present after continue").toBe(true);
+    await expect(layout.nextButton(), "the toolbar is still there after continue").toBeVisible();
   });
 
   test("call trace pane shows function entries after stepping", async ({ ctPage }) => {

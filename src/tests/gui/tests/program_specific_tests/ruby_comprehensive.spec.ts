@@ -13,7 +13,7 @@ import { LayoutPage } from "../../page-objects/layout-page";
 import { assertEditorLoadsFile, assertEventLogPopulated } from "../../lib/language-smoke-test-helpers";
 import { rubySpecSkipReason } from "../../lib/value-origin-fixtures";
 
-test.use({ sourcePath: "rb_sudoku_solver", launchMode: "trace" });
+test.use({ sourcePath: "rb_sudoku_solver/sudoku_solver.rb", launchMode: "trace" });
 test.setTimeout(240_000);
 
 test.beforeAll(() => {
@@ -27,14 +27,16 @@ test.describe("ruby_comprehensive — sudoku solver debugging workflow", () => {
     await assertEditorLoadsFile(ctPage, ".rb");
   });
 
-  test("after runToEntry + 3 steps, variables pane shows at least one variable", async ({ ctPage }) => {
+  test("after runToEntry + 10 steps, variables pane shows at least one variable", async ({ ctPage }) => {
     await readyOnEntry(ctPage);
     const layout = new LayoutPage(ctPage);
 
     await layout.clickRunToEntryButton();
     await ctPage.waitForTimeout(500);
 
-    for (let i = 0; i < 3; i++) {
+    // The first steps define the class and its methods, where there is no variable.
+    // Two steps more end inside a method of the class.
+    for (let i = 0; i < 10; i++) {
       await layout.clickNextButton();
       await ctPage.waitForTimeout(400);
     }
@@ -43,7 +45,7 @@ test.describe("ruby_comprehensive — sudoku solver debugging workflow", () => {
     expect(statePanes.length, "at least one state pane must be open").toBeGreaterThan(0);
 
     const vars = await statePanes[0].programStateVariables();
-    expect(vars.length, "state pane must contain at least one variable after 3 steps").toBeGreaterThan(0);
+    expect(vars.length, "state pane must contain at least one variable after 10 steps").toBeGreaterThan(0);
   });
 
   test("active line changes from start after runToEntry + 8 steps", async ({ ctPage }) => {
@@ -128,8 +130,7 @@ test.describe("ruby_comprehensive — sudoku solver debugging workflow", () => {
     await ctPage.waitForTimeout(2_000);
 
     // Page must still be responsive regardless of whether trace ended.
-    const bodyPresent = await ctPage.locator("body").isVisible();
-    expect(bodyPresent, "page should still be present after continue").toBe(true);
+    await expect(layout.nextButton(), "the toolbar is still there after continue").toBeVisible();
   });
 
   test("call trace pane shows function entries after stepping", async ({ ctPage }) => {

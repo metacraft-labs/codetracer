@@ -90,7 +90,7 @@ test.describe("js_comprehensive — flow test debugging workflow", () => {
     const flowValueCount = await ctPage.locator(".flow-value").count();
     console.log(`# flow values visible after 6 steps: ${flowValueCount}`);
     // Page must still be responsive regardless.
-    await expect(ctPage.locator("body")).toBeVisible({ timeout: 5_000 });
+    await expect(layout.nextButton()).toBeVisible({ timeout: 5_000 });
   });
 
   test("breakpoint + continue: set breakpoint, continue stops (arrow visible)", async ({ ctPage }) => {
@@ -110,8 +110,7 @@ test.describe("js_comprehensive — flow test debugging workflow", () => {
     await ctPage.waitForTimeout(2_000);
 
     // The page should still be responsive and either showing the arrow or end-of-trace.
-    const bodyPresent = await ctPage.locator("body").isVisible();
-    expect(bodyPresent, "page should still be present after continue").toBe(true);
+    await expect(layout.nextButton(), "the toolbar is still there after continue").toBeVisible();
   });
 
   test("event log has entries after stepping", async ({ ctPage }) => {

@@ -10,7 +10,7 @@ import { test, expect, readyOnEntryTest as readyOnEntry, executionLine, executio
 import { LayoutPage } from "../../page-objects/layout-page";
 import { rubySpecSkipReason } from "../../lib/value-origin-fixtures";
 
-test.use({ sourcePath: "rb_sudoku_solver", launchMode: "trace" });
+test.use({ sourcePath: "rb_sudoku_solver/sudoku_solver.rb", launchMode: "trace" });
 test.setTimeout(180_000);
 
 test.beforeAll(() => {
@@ -49,7 +49,7 @@ test.describe("ruby_smoke — basic debugging workflow", () => {
     await executionLeavesLine(ctPage, lineBefore, "step over should move the arrow");
   });
 
-  test("variables pane shows at least one variable after stepping into the solver", async ({
+  test("variables pane shows at least one variable once the boards are defined", async ({
     ctPage,
   }) => {
     await readyOnEntry(ctPage);
@@ -58,7 +58,9 @@ test.describe("ruby_smoke — basic debugging workflow", () => {
     await layout.clickRunToEntryButton();
     await ctPage.waitForTimeout(500);
 
-    for (let i = 0; i < 5; i++) {
+    // The first steps define the class and its methods, where there is no variable.
+    // Two steps more end inside a method of the class.
+    for (let i = 0; i < 10; i++) {
       await layout.clickNextButton();
       await ctPage.waitForTimeout(400);
     }

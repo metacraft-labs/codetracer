@@ -132,8 +132,7 @@ test.describe("cpp_comprehensive — sudoku solver debugging workflow", () => {
     await ctPage.waitForTimeout(2_000);
 
     // Page must still be alive — arrow may or may not be visible at trace end.
-    const bodyPresent = await ctPage.locator("body").isVisible();
-    expect(bodyPresent, "page should still be present after continue").toBe(true);
+    await expect(layout.nextButton(), "the toolbar is still there after continue").toBeVisible();
   });
 
   test("call trace pane shows function entries after stepping", async ({ ctPage }) => {
