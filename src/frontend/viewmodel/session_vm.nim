@@ -218,8 +218,8 @@ type
 
     # -- Bidirectional timeline synced scrolling (Sequence Diagram <-> Event Log)
     syncScrollTimeline*: Signal[bool]
-      ## Persisted session toggle for synchronized chronological scrolling
-      ## between Sequence Diagram and Event Log panes.
+      ## This person's own setting (not the session's) for synchronized
+      ## chronological scrolling between Sequence Diagram and Event Log panes.
     syncScrollGuard: bool
       ## Re-entrancy guard preventing bidirectional scroll feedback loops.
     syncScrollWired: bool

@@ -1313,6 +1313,128 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
     requiresStableId = true,
     stableIdNote = "An index into `instructions`; needs a stable instruction/address identity.")
 
+  # The fields added from 2026-12-16 on with no row: the CI panel, the
+  # Sequence Diagram and the Extensions page (all three landed 2026-12-17),
+  # and the fields their commits and later ones gave panes already listed.
+  # Classified by the rule above and Collaborative-ViewModel-Sessions.md's
+  # State Taxonomy. CiPanelVM data fields and EditorVM virtual-file fields:
+  # classified separately.
+  entries.addEntry("SessionViewModel", "syncScrollTimeline", vscRendererLocal,
+    "Couples this viewer's Sequence Diagram and Event Log scrolling; each " &
+    "pane's scroll position is local, so the toggle is this person's setting.")
+  entries.addEntry("CalltraceVM", "processEntries", vscBackendAuthoritative,
+    "The header picker's copy of `ProcessTreeVM.entries`, the ct/listProcesses reply.")
+  entries.addEntry("CalltraceVM", "activeProcessRecordingId",
+    vscSharedSessionViewState,
+    "The header picker's copy of `SessionViewModel.activeProcessRecordingId`, " &
+    "a shared selection over a stable recordingId.")
+  entries.addEntry("CalltraceVM", "processPickerOpen", vscRendererLocal,
+    "An open process picker is this participant's transient UI, like any open drop-down.")
+  entries.addEntry("EventLogVM", "syncScrollEnabled", vscRendererLocal,
+    "The same signal as `SessionViewModel.syncScrollTimeline` once wired; this person's setting.")
+  entries.addEntry("EventLogVM", "syncScrollAvailable", vscRendererLocal,
+    "Whether this front-end's layout has the Sequence Diagram open beside it.")
+  entries.addEntry("EventLogVM", "syncScrollRequest", vscRendererLocal,
+    "A scroll the sibling pane asks this pane's view for, like `CalltraceVM.revealScroll`.")
+  entries.addMany("EditorVM", ["onOpenVirtualFile", "onOpenTraceFromVirtualFile"],
+    vscRendererLocal,
+    "Host-installed closures; like `TestResultsVM.runTests`, they only mean anything inside the process that installed them.")
+  entries.addDerived("EditorVM", ["activeVirtualFile", "hasOpenVirtualFile"])
+  entries.addMany("TestResultsVM",
+    ["runSingleTest", "goToTestSource", "deleteRecording", "stalenessChecker",
+     "shortcutResolver"],
+    vscRendererLocal,
+    "Host-installed closures; like `runTests`, they only mean anything inside the process that installed them.")
+  entries.addEntry("TestResultsVM", "freshness", vscBackendAuthoritative,
+    "Whether each recording is still current is a fact of the workspace, like `recordings`.")
+  entries.addEntry("TraceLogVM", "searchQuery", vscSharedSessionViewState,
+    "The pane's Find filter is logical shared view state, like `CalltraceVM.searchQuery`.")
+  entries.addDerived("TraceLogVM", ["shownRows"])
+  entries.addEntry("BuildVM", "folds", vscRendererLocal,
+    "Which build steps THIS pane opened or folded by hand is the view's own " &
+    "state, like `shownIndex`; a build log's folds are not a place in the program.")
+  entries.addEntry("VideoPlayerVM", "stageCssRev", vscRendererLocal,
+    "Bumped by this front-end's stage resize, a local measurement, like `scrubRevision`.")
+
+  # The CI panel's login identity, measured width, host closures and
+  # derived views.
+  entries.addMany("CiPanelVM",
+    ["authState", "authUser", "authProfile", "authError", "authRemedy"],
+    vscRendererLocal,
+    "This participant's own `mcl login` identity and why it failed: a fact of the local host, like `TestResultsVM.runAbsence`.")
+  entries.addEntry("CiPanelVM", "panelWidthPx", vscRendererLocal,
+    "Measured pane width is renderer-local.")
+  entries.addMany("CiPanelVM",
+    ["onRefresh", "onCheckAuth", "onLoadRunDetails", "onOpenLog",
+     "onOpenProcessLog", "onOpenTrace", "onDownloadTrace", "onCancelRun",
+     "onRetryRun"],
+    vscRendererLocal,
+    "Host-installed closures; like `TestResultsVM.runTests`, they only mean anything inside the process that installed them.")
+  entries.addDerived("CiPanelVM",
+    ["availableBranches", "filteredRuns", "narrowBudget", "displayRows",
+     "headline", "isEmpty"])
+
+  # The Extensions page is the marketplace and THIS host's installed
+  # extensions: outside the replay session, like the welcome screen.
+  entries.addMany("ExtensionsPageVM",
+    ["isOpen", "searchQuery", "selectedCategory", "sortOrder",
+     "selectedExtensionId", "selectedDetail", "activeDetailTab"],
+    vscRendererLocal,
+    "Browsing the marketplace is this participant's UI outside the replay, like `CommandPaletteVM`.")
+  entries.addMany("ExtensionsPageVM",
+    ["categories", "catalogItems", "wholeCatalog", "marketplaceUrl",
+     "fromCache", "loading", "busyExtensionId", "statusMessage",
+     "errorMessage"],
+    vscRendererLocal,
+    "This front-end's marketplace answers and its requests' progress, outside the replay, like `WelcomeScreenVM.recentTraces` and `loading`.")
+  entries.addMany("ExtensionsPageVM", ["installedItems", "hostSyncEvents"],
+    vscRendererLocal,
+    "The extensions installed in THIS host and its install/enable log are facts of the local host.")
+  entries.addDerived("ExtensionsPageVM",
+    ["visibleItems", "installedCount", "updatesCount"])
+
+  # The Sequence Diagram follows the Event Log's split: what
+  # `ct/sequence-diagram-load` answered (with the offset of the window it
+  # answered, like `EventLogStore.loadedStart`) is the backend's; the preset,
+  # filters, search and selection are the session's; the viewport is local.
+  entries.addMany("SequenceDiagramVM",
+    ["windowStart", "windowEdges", "totalCount", "hasMoreBefore",
+     "hasMoreAfter", "participants", "topics", "headerCounters",
+     "availableConfigs", "activeConfigDescription", "isLive",
+     "playheadIndex"],
+    vscBackendAuthoritative,
+    "The edge window, its offset and extent, the header's columns, counters and presets and the playhead are the ct/sequence-diagram-load answer.")
+  entries.addMany("SequenceDiagramVM", ["loading", "errorMessage"],
+    vscBackendAuthoritative,
+    "Request-lifecycle facts of the window fetch, like `SearchResultsVM.loading`.")
+  entries.addMany("SequenceDiagramVM",
+    ["activeConfig", "activeTopics", "activeParticipants", "searchQuery",
+     "activeCounterId"],
+    vscSharedSessionViewState,
+    "Preset, topic/participant filters, search and the active counter are logical shared view state, like `EventLogVM.presetSignal`.")
+  entries.addEntry("SequenceDiagramVM", "activeProcessId",
+    vscSharedSessionViewState,
+    "Always set from `SessionViewModel.activeProcessRecordingId`: the shared " &
+    "process selection, like `CalltraceVM.activeProcessRecordingId`.")
+  entries.addEntry("SequenceDiagramVM", "selectedEdgeIndex",
+    vscSharedSessionViewState,
+    "Edge selection is logical session state, like `EventLogVM.selectedRow`.",
+    requiresStableId = true,
+    stableIdNote = "An edge's index in the backend's filtered sequence; needs a stable edge id.")
+  entries.addMany("SequenceDiagramVM", ["viewportHeightPx", "scrollTopPx"],
+    vscRendererLocal,
+    "The size and scroll position of this viewer's pane.")
+  entries.addEntry("SequenceDiagramVM", "followPlayhead", vscRendererLocal,
+    "Auto-follow is a local panel behavior, like `BuildVM.autoScroll`.")
+  entries.addEntry("SequenceDiagramVM", "fetchCount", vscRendererLocal,
+    "How many windows this front-end asked for: request bookkeeping.")
+  entries.addEntry("SequenceDiagramVM", "syncScrollEnabled", vscRendererLocal,
+    "The same signal as `SessionViewModel.syncScrollTimeline` once wired; this person's setting.")
+  entries.addEntry("SequenceDiagramVM", "syncScrollAvailable", vscRendererLocal,
+    "Whether this front-end's layout has the Event Log open beside it.")
+  entries.addEntry("SequenceDiagramVM", "syncScrollRequest", vscRendererLocal,
+    "A scroll the sibling pane asks this pane's view for, like `CalltraceVM.revealScroll`.")
+
   entries
 
 proc registryByPath*(entries: openArray[SignalRegistryEntry]):
