@@ -7,10 +7,48 @@ echo "::add-mask::$NEW_TOKEN"
 basic="$(printf 'x-access-token:%s' "$NEW_TOKEN" | base64 | tr -d '\n')"
 echo "::add-mask::$basic"
 
+# awk reads the token from the environment, not from its arguments, which other
+# processes can see.
+export NEW_TOKEN
+
+# renewed_access_tokens: standard input with the new token as the value of its
+# access-tokens line.
+renewed_access_tokens() {
+	awk 'match($0, /^ *access-tokens *= */) { print substr($0, 1, RLENGTH) "github.com=" ENVIRON["NEW_TOKEN"]; next } { print }'
+}
+
+# renewed_netrc FILE any|job: FILE with the new token as its github.com entry.
+# The entry may be one line or, as setup-nix writes it, one line each for
+# machine, login and password. With `job` an entry whose login isn't a job
+# token's stays. So does every entry for another machine.
+renewed_netrc() {
+	WHICH="$2" awk '
+    function flush(  i, n, words, login) {
+      if (!held) return
+      n = split(entry, words, /[[:space:]]+/)
+      for (i = 1; i < n; i++) if (words[i] == "login") { login = words[i + 1]; break }
+      if (ENVIRON["WHICH"] == "any" || login == "x-access-token") {
+        if (!done) print "machine github.com login x-access-token password " ENVIRON["NEW_TOKEN"]
+        done = 1
+        printf "%s", rest
+      } else printf "%s", entry
+      held = 0
+    }
+    $1 == "machine" || $1 == "default" || $1 == "macdef" { flush() }
+    $1 == "machine" && $2 == "github.com" { held = 1; entry = $0 "\n"; rest = ""; next }
+    held { entry = entry $0 "\n"; if ($1 != "login" && $1 != "password") rest = rest $0 "\n"; next }
+    { print }
+    END { flush() }
+  ' "$1"
+}
+
 # nix.conf: Nix's own github: fetchers.
 conf="$HOME/.config/nix/nix.conf"
 if [ -f "$conf" ] && grep -q '^ *access-tokens *=' "$conf"; then
-	sed -i "s|^\( *access-tokens *= *\).*|\1github.com=$NEW_TOKEN|" "$conf"
+	tmp="$(mktemp)"
+	renewed_access_tokens <"$conf" >"$tmp"
+	cat "$tmp" >"$conf"
+	rm -f "$tmp"
 	echo "refreshed access-tokens in $conf"
 fi
 
@@ -50,10 +88,7 @@ fi
 # (https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#multiline-strings).
 if [ -n "${NIX_CONFIG:-}" ] && [ -n "${GITHUB_ENV:-}" ] &&
 	grep -q '^ *access-tokens *=' <<<"$NIX_CONFIG"; then
-	# A per-line anchored match, the same as nix.conf's above; ${var//}
-	# cannot anchor to the start of a line inside a multiline value.
-	# shellcheck disable=SC2001
-	new_nix_config="$(sed "s|^\( *access-tokens *= *\).*|\1github.com=$NEW_TOKEN|" <<<"$NIX_CONFIG")"
+	new_nix_config="$(renewed_access_tokens <<<"$NIX_CONFIG")"
 	# In compatibility mode the file has the last word, so a step that outlives
 	# this token reads the next one. The line above still counts if it is gone.
 	if [ -n "${MCL_COMPAT_GITHUB_TOKEN:-}" ] && [ -f "$cred_dir/nix-access-tokens.conf" ]; then
@@ -83,7 +118,8 @@ fi
 if [ -n "$cred_dir" ] && [ -f "$cred_dir/nix-access-tokens.conf" ]; then
 	tokens_file="$cred_dir/nix-access-tokens.conf"
 	tmp="$(mktemp "$tokens_file.tmp.XXXXXXXX")"
-	awk -v tok="$NEW_TOKEN" '
+	awk '
+    BEGIN { tok = ENVIRON["NEW_TOKEN"] }
     /^[[:space:]]*access-tokens[[:space:]]*=/ {
       sub(/^[[:space:]]*access-tokens[[:space:]]*=[[:space:]]*/, "")
       n = split($0, entries, /[[:space:]]+/)
@@ -111,8 +147,9 @@ if [ -n "$cred_dir" ] && [ -f "$cred_dir/nix-access-tokens.conf" ]; then
 	if [ -f "$job_netrc" ]; then
 		tmp="$(mktemp "$job_netrc.tmp.XXXXXXXX")"
 		{
-			echo "machine github.com login x-access-token password $NEW_TOKEN"
-			grep -Ev '^[[:space:]]*machine[[:space:]]+github\.com([[:space:]]|$)' "$job_netrc" | grep -v '^$' || true
+			grep -Eq '^[[:space:]]*machine[[:space:]]+github\.com([[:space:]]|$)' "$job_netrc" ||
+				echo "machine github.com login x-access-token password $NEW_TOKEN"
+			renewed_netrc "$job_netrc" any
 		} >"$tmp"
 		chmod 600 "$tmp"
 		mv -f "$tmp" "$job_netrc"
@@ -135,20 +172,20 @@ if [ -n "$cred_dir" ] && [ -f "$cred_dir/nix-access-tokens.conf" ]; then
 	date +%s >"$cred_dir/github-token-minted-at"
 fi
 
-# The Nix netrc: git+https inputs, which Nix fetches by running git.
-netrc="$HOME/.config/nix/netrc"
-if [ -f "$netrc" ] && grep -q 'machine github.com' "$netrc"; then
-	tmp="$(mktemp)"
-	awk -v tok="$NEW_TOKEN" '
-    $1 == "machine" && $2 == "github.com" { print "machine github.com login x-access-token password " tok; skip = 1; next }
-    $1 == "machine" { skip = 0 }
-    skip && ($1 == "login" || $1 == "password") { next }
-    { print }
-  ' "$netrc" >"$tmp"
-	cat "$tmp" >"$netrc"
-	rm -f "$tmp"
-	echo "refreshed github.com in $netrc"
-fi
+# The Nix netrc, and the one that git reads for git+https inputs, which Nix
+# fetches by running git. Both are in the home directory, where a person's own
+# entry can stand: only a job token's entry is replaced.
+for netrc in "$HOME/.config/nix/netrc" "$HOME/.netrc"; do
+	if [ -f "$netrc" ] && grep -q 'machine github.com' "$netrc"; then
+		tmp="$(mktemp)"
+		renewed_netrc "$netrc" job >"$tmp"
+		if ! cmp -s "$tmp" "$netrc"; then
+			cat "$tmp" >"$netrc"
+			echo "refreshed github.com in $netrc"
+		fi
+		rm -f "$tmp"
+	fi
+done
 
 # The git extraHeader setup-dev-env exports for the rest of the job. An entry
 # ci/register-git-credential-helper.sh blanked stays blank: the helper answers
