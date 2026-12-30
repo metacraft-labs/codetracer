@@ -350,7 +350,8 @@ function filesMatching(pattern) {
 // The paired POSITIVE: the scan must find the one markdown string this
 // product does build.  If this list is ever empty the negatives below are
 // meaningless, whatever caused it.
-assertEqual(filesMatching(/[hH]overMessage\s*:/).sort().join(','),
+// A window test may give Monaco a hover of its own; it is not the program's.
+assertEqual(filesMatching(/[hH]overMessage\s*:/).filter((rel) => !rel.endsWith('.spec.ts')).sort().join(','),
   'src/frontend/ui/editor.nim,src/frontend/ui/flow_display_modes_editor.nim,'
   + 'src/frontend/ui/review_omniscience_overlay.nim,src/frontend/ui/trace.nim',
   'the scan finds the files that build CodeTracer\'s IMarkdownStrings');
