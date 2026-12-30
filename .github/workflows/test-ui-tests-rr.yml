@@ -122,6 +122,24 @@ jobs:
             # records (`c/sudoku_solver`), at the revision repro.lock pins.
             codetracer-native-test-programs=0d0d64e2ebe2cb261284778fa7959bb7cf761604
 
+      # A runner's `nix` can be a script that starts the host's Nix. Reprobuild
+      # runs its Nix evaluations only with a Nix from the store, so name the
+      # program behind the script.
+      - name: Name the runner's Nix by its store path
+        run: |
+          set -euo pipefail
+          nix="$(command -v nix)"
+          if [ "$(head -c 2 "$nix")" = '#!' ]; then
+            store="$(sed -n 's,.*\(/nix/store/[^ "]*/bin/nix\).*,\1,p' "$nix" | tail -n 1)"
+            store="$(readlink -f "$store" || true)"
+            case "$store" in
+              /nix/store/*/bin/nix) [ -x "$store" ] ;;
+              *) false ;;
+            esac || { echo "::error::$nix is a script that names no Nix from the store"; exit 1; }
+            echo "REPRO_FOREIGN_ENV_NIX=$store" >>"$GITHUB_ENV"
+            echo "NIX_REMOTE=daemon" >>"$GITHUB_ENV"
+          fi
+
       - name: Clone runquota sibling
         # `just test-gui` -> `build-once` compiles `ct`, which imports
         # `runquota_process`. Not a repro.lock build input; cloned the way

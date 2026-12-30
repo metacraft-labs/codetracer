@@ -383,8 +383,68 @@ else
 		"${unprovisioned[@]}"
 fi
 
+# Both ways to install Nix take one version: the one of the setup-dev-env that
+# .github/actions/setup-db-backend-siblings runs. .github/actions/setup-nix
+# gets it from a file that names the same commit, handed over in its first step.
+nix_pin=.github/actions/setup-nix/nix-pin.lock.json
+direct="$(sed -n 's/^ *uses: metacraft-labs\/metacraft-github-actions\/setup-dev-env@\([0-9a-f]\{40\}\)$/\1/p' .github/actions/setup-db-backend-siblings/action.yml)"
+expected_pin="$(
+	cat <<EOF
+{
+  "nodes": {
+    "metacraft-github-actions": {
+      "locked": {
+        "owner": "metacraft-labs",
+        "repo": "metacraft-github-actions",
+        "rev": "$direct",
+        "type": "github"
+      }
+    },
+    "root": {
+      "inputs": {
+        "metacraft-github-actions": "metacraft-github-actions"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}
+EOF
+)"
+first_step="$(sed -n '/^  steps:$/,/^    - uses: /p' .github/actions/setup-nix/action.yml | sed -e '1d' -e '/^ *#/d' -e '/^$/d')"
+# shellcheck disable=SC2016
+expected_step='    - name: Name the Nix version to install
+      shell: bash
+      run: echo "SETUP_NIX_FLAKE_LOCK=$GITHUB_ACTION_PATH/nix-pin.lock.json" >>"$GITHUB_ENV"
+    - uses: metacraft-labs/devops-modules/.github/setup-nix@dev'
+if [ "${#direct}" -eq 40 ] && [ "$(cat "$nix_pin")" = "$expected_pin" ] && [ "$first_step" = "$expected_step" ]; then
+	ok "both ways to install Nix take the version of one commit"
+else
+	fail "both ways to install Nix take the version of one commit" \
+		"setup-db-backend-siblings runs setup-dev-env at '${direct:-no full commit}'." \
+		"$nix_pin must name that commit and nothing else, and the first step of" \
+		".github/actions/setup-nix must hand the file over before devops-modules' action."
+fi
+
+# Every other job that runs setup-dev-env runs that commit too. The rest is
+# listed: three Windows jobs, which install no Nix, and two jobs that follow
+# another commit.
+others="$(grep -rnoE '^ *(- )?uses: metacraft-labs/metacraft-github-actions/setup-dev-env@[^ ]+' .github --include='*.yml' |
+	sed -E 's/:[0-9]+: *(- )?uses: .*@/ /' | grep -v " $direct\$" | LC_ALL=C sort)"
+expected_others='.github/workflows/codetracer.yml 54d0470e71c6e0c63e0c15adb454633fff5d53aa
+.github/workflows/deploy-web-codetracer.yml dev
+.github/workflows/php-recorder-downstream.yml 24155c68b2084a6fc60767c203e3d1d8505198ca
+.github/workflows/windows-headless-test.yml 54d0470e71c6e0c63e0c15adb454633fff5d53aa
+.github/workflows/windows-rust-components.yml 54d0470e71c6e0c63e0c15adb454633fff5d53aa'
+if [ "$others" = "$expected_others" ]; then
+	ok "the jobs run one setup-dev-env, except the listed ones"
+else
+	fail "the jobs run one setup-dev-env, except the listed ones" \
+		"These don't run $direct:" "$others" "Listed are:" "$expected_others"
+fi
+
 echo
-readonly EXPECTED_ASSERTIONS=2
+readonly EXPECTED_ASSERTIONS=4
 if [ "$assertions" -ne "$EXPECTED_ASSERTIONS" ]; then
 	printf 'FAIL: ran %d assertions, expected %d\n' "$assertions" "$EXPECTED_ASSERTIONS"
 	failures=$((failures + 1))
