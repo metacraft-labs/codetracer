@@ -861,6 +861,8 @@ test-reprobuild-hcr-mcr-dap:
   cd src/db-backend
   lock_backup="$(mktemp "${TMPDIR:-/tmp}/codetracer-m3-cargo-lock.XXXXXX")"
   cp Cargo.lock "$lock_backup"
+  # The test builds offline; download first what this machine lacks.
+  cargo fetch --quiet --offline 2>/dev/null || cargo fetch
   cargo test --offline --no-default-features --features io-transport,syntax-highlight \
     --test reprobuild_hcr_mcr_dap_test -- --nocapture
 
@@ -982,6 +984,8 @@ test-reprobuild-hcr-in-codetracer:
   export PATH="$repo_root/src/build-debug-repro/bin:$PATH"
 
   cd src/db-backend
+  # The test builds offline; download first what this machine lacks.
+  cargo fetch --quiet --offline 2>/dev/null || cargo fetch
   cargo test --offline --no-default-features --features io-transport,syntax-highlight \
     --test reprobuild_hcr_in_codetracer_test -- --nocapture
 
