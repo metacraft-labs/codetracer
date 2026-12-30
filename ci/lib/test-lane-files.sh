@@ -1796,6 +1796,10 @@ test_lane_files() {
 		# with real async handlers that reject, throw, or settle and then fail,
 		# on the JS backend where a rejection arrives as a foreign exception.
 		echo src/frontend/tests/settle_once_test.nim
+		# The first-run installation prompt's own handler, with stand-ins for
+		# `ct` and `pkexec`: which steps run for which boxes, and what the
+		# dialog is told. It needs /bin/sh.
+		echo src/frontend/tests/install_prompt_run_test.nim
 		# `child_library_path_test.nim` starts real children through
 		# `lib/electron_lib` and reads the library path each was given.
 		echo src/frontend/tests/child_library_path_test.nim

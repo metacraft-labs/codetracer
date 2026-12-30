@@ -11,25 +11,31 @@ when defined(ctWeb):
 
 import
   std/[ jsffi, strformat, strutils ],
-  kdom, paths
+  kdom, paths,
+  ../common/install_prompt
 
-when defined(linux):
-  var startMenuChecked = true
-  var bpfChecked = true
-  var agentHarborChecked = true
+proc processArguments(): seq[cstring] {.importjs: "(process.argv.slice())".}
 
-var pathChecked = true
+proc offeredHere(): InstallBoxes =
+  ## The boxes that the main process found fit for this installation
+  ## (`index/install.installOffer`).
+  for argument in processArguments():
+    if ($argument).startsWith(OfferArgument):
+      return boxesNamed(($argument)[OfferArgument.len .. ^1])
+
+let offered = offeredHere()
+var ticked = offered
 var dontAskChecked = false
 
 type
   StepInfo = object
     ## Tracks the status of one install step for the progress display.
     step: string      ## e.g. "path", "desktop", "bpf", "agent-harbor"
-    status: string    ## "started", "completed", "failed", "skipped"
+    status: string    ## "started", "completed", "failed", "skipped", "cancelled"
     message: string   ## Human-readable description
 
 var installSteps: seq[StepInfo] = @[]
-var installOverallStatus = ""  ## "", "installing", "ok", "problem"
+var installOverallStatus = ""  ## "", "installing", "ok", "problem", "nothing"
 
 var electron* {.importc.}: JsObject
 let ipc = electron.ipcRenderer
@@ -45,16 +51,12 @@ proc renderSubwindow()
 
 proc onInstall() =
 
-  let options: JsObject = js{}
-
-  when defined(linux):
-    if startMenuChecked:
-      options["desktop"] = true
-    options["bpf"] = bpfChecked
-    options["agent-harbor"] = agentHarborChecked
-
-  if pathChecked:
-    options["path"] = true
+  let options = js{
+    "path": ticked.path,
+    "desktop": ticked.desktop,
+    "bpf": ticked.bpf,
+    "agent-harbor": ticked.agentHarbor,
+  }
 
   ipc.send("CODETRACER::install-ct-frontend", options)
   installOverallStatus = "installing"
@@ -75,7 +77,15 @@ proc stepStatusIcon(status: string): string =
   of "completed": "OK"
   of "failed": "FAILED"
   of "skipped": "skipped"
+  of StatusCancelled: "cancelled"
   else: ""
+
+proc showsMessage(step: StepInfo): bool =
+  ## Why something wasn't done; and for Agent Harbor, when it was asked for, the
+  ## command that installs it.
+  step.status in ["failed", StatusCancelled] or
+    (step.status == "skipped" and step.step == "agent-harbor" and
+      ticked.agentHarbor)
 
 proc appendText(parent: Node, value: string) =
   parent.appendChild(document.createTextNode(cstring(value)))
@@ -150,7 +160,7 @@ proc installStatusView: Node =
       let stepNode = newElement(cstring"div", cstring(fmt"install-step {statusClass}"))
       stepNode.appendChild(newTextElement(cstring"span", cstring"step-icon", stepStatusIcon(step.status)))
       stepNode.appendChild(newTextElement(cstring"span", cstring"step-name", stepDisplayName(step.step)))
-      if step.message.len > 0 and step.status == "failed":
+      if step.message.len > 0 and step.showsMessage:
         stepNode.appendChild(newTextElement(cstring"span", cstring"step-message", " — " & step.message))
       result.appendChild(stepNode)
     if installOverallStatus == "ok":
@@ -163,7 +173,13 @@ proc installStatusView: Node =
       result.appendChild(newTextElement(
         cstring"div",
         cstring"dialog-install-status-problem",
-        "Installation encountered errors."
+        "Not everything was installed."
+      ))
+    elif installOverallStatus == "nothing":
+      result.appendChild(newTextElement(
+        cstring"div",
+        cstring"dialog-install-status-installing",
+        "Nothing was installed."
       ))
 
 proc dialogBox(): Node =
@@ -188,41 +204,43 @@ proc dialogBox(): Node =
 
   if installOverallStatus == "":
     let options = newElement(cstring"div", cstring"dialog-options")
-    when defined(linux):
+    if offered.desktop:
       options.appendCheckboxOption(
         "Add CodeTracer to my start menu",
-        startMenuChecked,
-        proc() = startMenuChecked = not startMenuChecked,
+        ticked.desktop,
+        proc() = ticked.desktop = not ticked.desktop,
         [
           "This will install a .desktop file in ~/.local/share/applications",
           "which will exec the binary you ran this executable with"
         ]
       )
-    options.appendCheckboxOption(
-      "Add the ct command to my PATH",
-      pathChecked,
-      proc() = pathChecked = not pathChecked,
-      [
-        "This will create a symlink to the current executable in ~/.local/bin"
-      ]
-    )
-    when defined(linux):
+    if offered.path:
+      options.appendCheckboxOption(
+        "Add the ct command to my PATH",
+        ticked.path,
+        proc() = ticked.path = not ticked.path,
+        [
+          "This will create a symlink to the current executable in ~/.local/bin"
+        ]
+      )
+    if offered.bpf:
       options.appendCheckboxOption(
         "Enable BPF process monitoring (requires admin password)",
-        bpfChecked,
-        proc() = bpfChecked = not bpfChecked,
+        ticked.bpf,
+        proc() = ticked.bpf = not ticked.bpf,
         [
           "Sets up BPF capabilities for process tree monitoring.",
           "Requires sudo for initial setup. Can be skipped and configured later."
         ]
       )
+    if offered.agentHarbor:
       options.appendCheckboxOption(
-        "Install Agent Harbor (requires admin password)",
-        agentHarborChecked,
-        proc() = agentHarborChecked = not agentHarborChecked,
+        "Show how to install Agent Harbor",
+        ticked.agentHarbor,
+        proc() = ticked.agentHarbor = not ticked.agentHarbor,
         [
-          "Installs Agent Harbor for AI-powered debugging.",
-          "Downloads the official installer. Requires sudo."
+          "Agent Harbor adds AI-powered debugging.",
+          "Its installer asks questions, so it runs in a terminal: the command follows."
         ]
       )
     box.appendChild(options)
@@ -249,7 +267,7 @@ proc dialogBox(): Node =
     box.appendChild(askAgain)
   else:
     box.appendChild(installStatusView())
-    if installOverallStatus in ["ok", "problem"]:
+    if installOverallStatus in ["ok", "problem", "nothing"]:
       let actions = newElement(cstring"div", cstring"dialog-actions")
       actions.appendChild(newActionButton(cstring"dismiss-btn", cstring"Close", onDismiss))
       box.appendChild(actions)
@@ -269,7 +287,7 @@ proc onCtInstallStatus(sender: js, data: js) =
   ## Handles install progress events from the main process.
   ## Accepts two formats:
   ##   - Step event: {kind: "step", step: "...", status: "...", message: "..."}
-  ##   - Done event: {kind: "done", status: "ok"|"problem"}
+  ##   - Done event: {kind: "done", status: "ok"|"problem"|"nothing"}
   let kind = $cast[cstring](data["kind"])
   if kind == "step":
     let info = StepInfo(
