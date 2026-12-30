@@ -1596,6 +1596,10 @@ pub struct MaterializedReplaySession {
     /// coexist on the per-line slot map.
     pub tracepoint_list: Vec<HashMap<(usize, Option<i64>), DapTracepoint>>,
     tracepoint_next_id: i64,
+    /// The last answer of [`ReplaySession::record_limits`], which every move
+    /// asks for, with the recording's last step and call count it was found
+    /// for: a recording that is still being written grows.
+    record_limits: Option<((StepId, usize), (StepId, StepId))>,
     /// Registered value-change watchpoints, as resolved `VariableId`s.
     ///
     /// A DAP `setDataBreakpoints` replaces this whole set (the same
@@ -1743,6 +1747,7 @@ impl MaterializedReplaySession {
             breakpoint_next_id: 0,
             tracepoint_list,
             tracepoint_next_id: 0,
+            record_limits: None,
             watchpoint_list: Vec::new(),
             pending_tracepoint_hits: Vec::new(),
             breakpoint_suppression: None,
@@ -2164,14 +2169,12 @@ impl MaterializedReplaySession {
             return Ok(!cancelled);
         }
 
-        // An execution boundary can itself be an annotation. Park on the
-        // first/last recorded SOURCE step rather than a numeric slot boundary.
-        let boundary = if forward {
-            self.reader.last_step_id()
-        } else {
-            self.reader.first_step_id()
-        };
-        if let Some(id) = boundary {
+        // Nothing stopped it: end where the recording opens or on its last
+        // source step. Behind either there may be records that are no place
+        // to stand on (a thread's exit without a line, the root's own entry
+        // step). A session that already stands on one stays there.
+        if let Some((entry, last)) = self.record_limits() {
+            let id = if forward { from.max(last) } else { from.min(entry) };
             self.step_id_jump(id);
         }
         // false: hasn't hit a breakpoint
@@ -2752,6 +2755,50 @@ impl MaterializedReplaySession {
             .or_else(|| self.reader.call(CallKey(0)))
     }
 
+    /// The step a recording opens on: the program's entry call, not the
+    /// scaffolding some recorders (notably the BEAM recorder) write before
+    /// it — the trace writer's synthetic `start()` anchor and per-thread
+    /// bookkeeping steps. Those carry `call_key == NO_KEY`: standing on one
+    /// means a frame without a function, an `<unknown>` location and an empty
+    /// call trace.
+    ///
+    /// A recording without calls opens on its first step; `None` when it has
+    /// no steps.
+    fn entry_step_id(&self) -> Option<StepId> {
+        let first = self.reader.first_step_id()?;
+        if self.reader.call_count() == 0 {
+            return Some(first);
+        }
+        Some(
+            self.first_user_call()
+                .map_or(first, |call| self.first_executable_step_for_call(call)),
+        )
+    }
+
+    /// The last step with a source position (`line >= 1`), or the last step
+    /// when none of the recording's final records has one, as in a recording
+    /// published without its sources.
+    fn last_positioned_step_id(&self) -> Option<StepId> {
+        /// More closing records (a thread's exit, one per thread) than a
+        /// recording ends with. The bound keeps a recording without any
+        /// position from being read to its beginning.
+        const MAX_TRAILING_RECORDS: usize = 4096;
+
+        let last = self.reader.last_step_id()?;
+        let mut candidate = Some(last);
+        for _ in 0..MAX_TRAILING_RECORDS {
+            let id = candidate?;
+            if self.reader.step(id).is_some_and(|step| step.line.0 >= 1) {
+                return Some(id);
+            }
+            candidate = self.reader.adjacent_step_id(id, false);
+            if candidate.is_none() {
+                break;
+            }
+        }
+        Some(last)
+    }
+
     fn first_executable_step_for_call(&self, call: &DbCall) -> StepId {
         let source_entry = self
             .reader
@@ -2839,33 +2886,22 @@ impl ReplaySession for MaterializedReplaySession {
     }
 
     fn run_to_entry(&mut self) -> Result<(), Box<dyn Error>> {
-        // "Run to entry" means stop at the program's entry point — the
-        // first recorded call. Some recorders (notably the BEAM recorder)
-        // emit leading scaffolding steps that precede every call: the
-        // trace writer's synthetic `start()` anchor plus per-thread
-        // bookkeeping steps. Those steps carry `call_key == NO_KEY`, so
-        // landing on step 0 leaves the debugger in a frame with no
-        // function, an `<unknown>` location, and — critically — an empty
-        // call trace (`call_key_for_step(0)` returns `NO_KEY`, so
-        // `Calltrace::jump_to` builds nothing).
-        //
-        // Prefer the entry step of the first call when the trace has
-        // calls; this is the genuine program entry point. Well-formed
-        // materialised traces whose call 0 already begins at step 0
-        // (e.g. the Python/Ruby/JS recorders) are unaffected — the
-        // first call's `step_id` is 0 for them. Fall back to step 0 for
-        // call-less step traces.
-        if self.reader.call_count() > 0 {
-            let entry_step = self
-                .first_user_call()
-                .map(|call| self.first_executable_step_for_call(call))
-                .or_else(|| self.reader.first_step_id())
-                .unwrap_or(StepId(0));
-            self.step_id_jump(entry_step);
-        } else if let Some(first) = self.reader.first_step_id() {
-            self.step_id_jump(first);
+        if let Some(entry) = self.entry_step_id() {
+            self.step_id_jump(entry);
         }
         Ok(())
+    }
+
+    fn record_limits(&mut self) -> Option<(StepId, StepId)> {
+        let extent = (self.reader.last_step_id()?, self.reader.call_count());
+        if let Some((found_for, limits)) = self.record_limits
+            && found_for == extent
+        {
+            return Some(limits);
+        }
+        let limits = (self.entry_step_id()?, self.last_positioned_step_id()?);
+        self.record_limits = Some((extent, limits));
+        Some(limits)
     }
 
     fn load_events(&mut self) -> Result<Events, Box<dyn Error>> {

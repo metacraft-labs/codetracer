@@ -1089,7 +1089,8 @@ impl Handler {
     /// (codetracer-pm `spec/Planned-Features/CodeTracer-MCP-Server.md`,
     /// "Navigation at the end of a recording").
     ///
-    /// A materialized trace knows its first and last steps.  A recreated
+    /// A materialized trace knows its limits ([`ReplaySession::record_limits`]);
+    /// a step may still go past one, onto a record behind it.  A recreated
     /// (rr) replay knows only whether the position it reports is the end:
     /// [`Location::end_of_trace`], read by `complete_move` into
     /// `last_location`.  `was_at_end` is that flag from before the move, and
@@ -1097,6 +1098,7 @@ impl Handler {
     /// without it `last_location` is the one from before the move.
     fn notify_record_limits(
         &mut self,
+        forward: bool,
         original_step_id: StepId,
         was_at_end: bool,
         location_reloaded: bool,
@@ -1104,21 +1106,19 @@ impl Handler {
     ) -> Result<(), Box<dyn Error>> {
         if self.trace_kind == TraceKind::Materialized {
             if original_step_id == self.step_id {
-                let location = if Some(self.step_id) == self.reader.first_step_id() {
-                    "beginning"
-                } else {
-                    "end"
-                };
+                let location = if forward { "end" } else { "beginning" };
                 self.send_notification(
                     NotificationKind::Warning,
                     &format!("Limit of record at the {location} already reached!"),
                     false,
                     sender,
                 )?;
-            } else if Some(self.step_id) == self.reader.first_step_id() {
-                self.send_notification(NotificationKind::Info, "Beginning of record reached", false, sender)?;
-            } else if Some(self.step_id) == self.reader.last_step_id() {
-                self.send_notification(NotificationKind::Info, "End of record reached", false, sender)?;
+            } else if let Some((entry, last)) = self.replay.record_limits() {
+                if !forward && self.step_id <= entry {
+                    self.send_notification(NotificationKind::Info, "Beginning of record reached", false, sender)?;
+                } else if forward && self.step_id >= last {
+                    self.send_notification(NotificationKind::Info, "End of record reached", false, sender)?;
+                }
             }
         } else if location_reloaded && self.last_location.end_of_trace {
             if was_at_end {
@@ -2358,7 +2358,7 @@ impl Handler {
         // ct/complete-move event the GUI listens on).
         self.complete_move(false, sender.clone())?;
 
-        self.notify_record_limits(original_step_id, was_at_end, true, sender.clone())?;
+        self.notify_record_limits(forward, original_step_id, was_at_end, true, sender.clone())?;
 
         self.respond_dap(request, 0, sender)?;
         Ok(())
@@ -2858,7 +2858,7 @@ impl Handler {
         // Surface the post-step location (mirrors M3 / M7's contract).
         self.complete_move(false, sender.clone())?;
 
-        self.notify_record_limits(original_step_id, was_at_end, true, sender.clone())?;
+        self.notify_record_limits(true, original_step_id, was_at_end, true, sender.clone())?;
 
         self.respond_dap(request, 0, sender)?;
         Ok(())
@@ -2927,7 +2927,7 @@ impl Handler {
             self.complete_move(false, sender.clone())?;
         }
 
-        self.notify_record_limits(original_step_id, was_at_end, arg.complete, sender.clone())?;
+        self.notify_record_limits(!arg.reverse, original_step_id, was_at_end, arg.complete, sender.clone())?;
         // } else if arg.action == Action::Next {
         //     let new_step = self.db.steps[self.step_id];
         //     let new_depth = self.db.calls[new_step.call_key].depth;
@@ -11862,6 +11862,69 @@ mod tests {
         let (sender, _receiver) = mpsc::channel();
         seek_to(handler, step.0)?;
         handler.complete_move(false, sender)?;
+        Ok(())
+    }
+
+    /// The notices that name the recording's limits when the recording has
+    /// records without a line at its ends.
+    #[test]
+    fn continue_names_the_limit_it_reached() -> Result<(), Box<dyn Error>> {
+        const BEGINNING: &str = "Beginning of record reached";
+        const END: &str = "End of record reached";
+        const BEGINNING_AGAIN: &str = "Limit of record at the beginning already reached!";
+        const END_AGAIN: &str = "Limit of record at the end already reached!";
+        // The lines of the three steps, the opening step, and per press of
+        // Continue (`true` is forward) the step it ends on and its notice.
+        type Press = (bool, i64, &'static str);
+        let cases: [([i64; 3], i64, &[Press]); 2] = [
+            (
+                [1, 2, 0],
+                0,
+                &[
+                    (true, 1, END),
+                    (true, 1, END_AGAIN),
+                    (false, 0, BEGINNING),
+                    (false, 0, BEGINNING_AGAIN),
+                ],
+            ),
+            // One step with a line is both limits.
+            ([0, 1, 0], 1, &[(true, 1, END_AGAIN), (false, 1, BEGINNING_AGAIN)]),
+        ];
+        for (lines, opening, presses) in cases {
+            let mut db = setup_db();
+            for (index, line) in lines.into_iter().enumerate() {
+                db.steps[StepId(index as i64)].line = Line(line);
+            }
+            let mut handler =
+                Handler::new_reading_host(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
+            handler.replay.run_to_entry()?;
+            handler.step_id = handler.replay.current_step_id();
+            assert_eq!(handler.step_id, StepId(opening), "{lines:?}: the opening step");
+
+            for (forward, step, notice) in presses.iter().copied() {
+                let (sender, receiver) = mpsc::channel();
+                let arg = StepArg {
+                    action: Action::Continue,
+                    reverse: !forward,
+                    complete: true,
+                    ..StepArg::default()
+                };
+                handler.step(dap::Request::default(), arg, sender)?;
+                let notices: Vec<String> = receiver
+                    .try_iter()
+                    .filter_map(|message| match message {
+                        DapMessage::Event(event) if event.event == "ct/notification" => {
+                            event.body["text"].as_str().map(str::to_string)
+                        }
+                        _ => None,
+                    })
+                    // Every Continue that ends without a breakpoint says so too.
+                    .filter(|text| text != "No breakpoints were hit!")
+                    .collect();
+                assert_eq!(handler.step_id, StepId(step), "{lines:?}: forward {forward}");
+                assert_eq!(notices, [notice], "{lines:?}: forward {forward}");
+            }
+        }
         Ok(())
     }
 
