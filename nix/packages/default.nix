@@ -9,6 +9,10 @@
     let
       inherit (pkgs) stdenv;
 
+      # The Node.js and Electron these packages carry, and the brotli their curl
+      # links: those versions are chosen there, not by the nixpkgs pin.
+      shipped = import ./shipped-runtimes.nix { inherit pkgs; };
+
       # THE PACKAGES' SOURCE: an explicit list, never "the repository minus X".
       # With the whole checkout here, every commit -- a scenario, a test, a CI
       # script -- changed every package's derivation, so the cache never held
@@ -774,8 +778,10 @@
             };
           };
 
-        # curl = pkgs.curl;
-        inherit (pkgs) curl;
+        # build_appimage.sh copies these two into the AppImage.
+        inherit (shipped) curl;
+        shipped-nodejs = shipped.nodejs;
+        shipped-electron = shipped.electron;
 
         inherit (pkgs)
           sqlite
@@ -853,18 +859,17 @@
             pkgs.which
 
             # pkgs.nodejs-18_x
-            # `npm` comes from `nodejs_20` above. `pkgs.nodePackages.npm` is
+            # `npm` comes from `shipped.nodejs` below. `pkgs.nodePackages.npm` is
             # nixpkgs' alias for the default Node.js with its main program
             # set to npm, a separate derivation that cache.nixos.org does not
             # build for aarch64-darwin, so it cost every macOS build a Node.js
-            # compiled from source -- for links that `nodejs_20`'s, joined
+            # compiled from source -- for links that this one's, joined
             # first, already shadowed.
-            pkgs.nodejs_20
-            pkgs.nodePackages.webpack-cli
+            shipped.nodejs
             pkgs.bashInteractive
             pkgs.zip
             pkgs.unzip
-            pkgs.curl
+            shipped.curl
             pkgs.tree
 
             pkgs.gcc # gcc, g++
@@ -1901,7 +1906,7 @@
         # Two directories behind one name, decided by a compile-time define.
         #
         # WHAT THIS DROPS relative to `runtimeDeps`, and why each is safe:
-        # `pkgs.electron` (the host serves a browser, it does not open a
+        # `shipped.electron` (the host serves a browser, it does not open a
         # window), `pkgs.ruby` / `ruby-recorder-native` / `noir` / `wazero` /
         # `pkgs.universal-ctags` / `cargo-stylus` (recorders and language
         # tooling — hosting REPLAYS a trace someone else recorded), and
@@ -1943,7 +1948,7 @@
             # derivation whose entire purpose is to be the small one.
             #
             # `which` because `findTool` resolves through it.
-            pkgs.nodejs_20
+            shipped.nodejs
             pkgs.which
           ];
 
@@ -1995,7 +2000,7 @@
             codetracer-electron
             node-modules-derivation
             stdenv.cc
-            pkgs.electron
+            shipped.electron
             pkgs.ruby
             indexJavascript
             uiJavascript
@@ -2104,7 +2109,7 @@
             project =
               pkgs.callPackage ../../node-packages/yarn-project.nix
                 {
-                  nodejs = pkgs.nodejs_20;
+                  inherit (shipped) nodejs;
                 }
                 {
                   src = ../../node-packages;
@@ -2148,7 +2153,7 @@
 
           nativeBuildInputs = [
             # pkgs.nodejs-18_x
-            pkgs.nodejs_20
+            shipped.nodejs
             node-modules-derivation
             # Runs scripts/package-design-system-fonts.py (installPhase).
             pkgs.python3
@@ -2637,10 +2642,10 @@
           #
           # `ct replay` starts the desktop with the `electron` it finds on
           # PATH (`electronExe`, src/common/paths.nim), and this package put
-          # none there: `runtimeDeps` carries `pkgs.electron`, but only
+          # none there: `runtimeDeps` carries `shipped.electron`, but only
           # `$out/bin` was on the wrapper's PATH, so an installed `ct replay`
           # exec'd an empty path and exited 1 with no message. The same
-          # `pkgs.electron` now goes on PATH after `$out/bin`.
+          # `shipped.electron` now goes on PATH after `$out/bin`.
           #
           # The libraries `ct` loads with dlopen go on the loader's search
           # path: `LD_LIBRARY_PATH` on Linux. On macOS dyld reads neither that
@@ -2657,7 +2662,7 @@
               --prefix PATH : $out/bin:${
                 pkgs.lib.makeBinPath [
                   cargo-stylus
-                  pkgs.electron
+                  shipped.electron
                 ]
               } \
               --prefix ${

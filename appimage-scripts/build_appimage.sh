@@ -89,8 +89,6 @@ nix build "${ROOT_PATH}#packages.${CURRENT_NIX_SYSTEM}.libzip"
 LIBZIP=$(nix eval --raw "${ROOT_PATH}#packages.${CURRENT_NIX_SYSTEM}.libzip.out")
 cp -L "${LIBZIP}"/lib/libzip.so.5 "${APP_DIR}"/lib
 
-nix build "${ROOT_PATH}#packages.${CURRENT_NIX_SYSTEM}.curl"
-
 OPENSSL=$(nix eval --raw "${ROOT_PATH}#packages.${CURRENT_NIX_SYSTEM}.openssl.out")
 cp -L "${OPENSSL}"/lib/libssl.so.3 "${APP_DIR}"/lib
 cp -L "${OPENSSL}"/lib/libssl.so "${APP_DIR}"/lib
@@ -168,8 +166,10 @@ chmod +x "${APP_DIR}/bin/ctags"
 # shellcheck disable=SC2046
 cp -n $(lddtree -l "${APP_DIR}/bin/ctags" | grep -v glibc | grep /nix) "${APP_DIR}"/lib
 
-# curl
-cp -L "$(which curl)" "${APP_DIR}/bin/curl"
+# curl, with the brotli it links, and node below: the versions CodeTracer ships
+# (nix/packages/shipped-runtimes.nix), never whichever the dev shell has.
+SHIPPED_CURL=$(nix build --no-link --print-out-paths "${ROOT_PATH}#packages.${CURRENT_NIX_SYSTEM}.curl^bin")
+cp -L "${SHIPPED_CURL}"/bin/curl "${APP_DIR}/bin/curl"
 chmod +x "${APP_DIR}/bin/curl"
 # shellcheck disable=SC2046
 cp -n $(lddtree -l "${APP_DIR}/bin/curl" | grep -v glibc | grep /nix) "${APP_DIR}"/lib
@@ -186,7 +186,8 @@ fi
 ls -al "${APP_DIR}"/lib
 
 # node
-cp -L "$(which node)" "${APP_DIR}/bin/node"
+SHIPPED_NODEJS=$(nix build --no-link --print-out-paths "${ROOT_PATH}#packages.${CURRENT_NIX_SYSTEM}.shipped-nodejs")
+cp -L "${SHIPPED_NODEJS}"/bin/node "${APP_DIR}/bin/node"
 chmod +x "${APP_DIR}/bin/node"
 
 # shellcheck disable=SC2046
@@ -627,6 +628,9 @@ bash "${ROOT_PATH}"/appimage-scripts/check_recorders.sh "${APP_DIR}"
 # every package outside the production dependency closure, by name, and fails
 # the build rather than publishing a signed artefact nobody has looked inside.
 bash "${ROOT_PATH}"/ci/test/electron-supply-chain.sh "${APP_DIR}"
+
+# The versions of Node.js, Electron and brotli, read from the staged programs.
+python3 "${ROOT_PATH}"/ci/test/shipped-runtimes.py --need node,electron,brotli "${APP_DIR}"
 
 APPIMAGE_ARCH=$CURRENT_ARCH
 if [[ $APPIMAGE_ARCH == "aarch64" ]]; then

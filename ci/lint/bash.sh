@@ -866,6 +866,12 @@ lint_step "Electron pin + dev-dependency prune (static half)" \
 lint_step "contract suite: Electron pin + dev-dependency prune" \
 	bash ci/test/electron-supply-chain-test.sh
 
+# The versions of Node.js, Electron and brotli in a finished package. The check
+# itself runs on the staged AppDir and on the macOS app; its failure paths run
+# here, on small planted files.
+lint_step "contract suite: shipped runtime versions" \
+	python3 ci/test/shipped-runtimes-test.py
+
 # Whether every path inside a shipped desktop bundle resolves inside it. Run
 # WITHOUT a bundle here, which exercises the half that needs no build: the
 # stager exists and is tracked, and repro.nim's two staging steps copy

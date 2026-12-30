@@ -2354,7 +2354,7 @@ jobs:
           non-nix-build/CodeTracer.app/Contents/MacOS/node_modules/electron
 
       - name: Gate the app bundle before packaging it
-        # Two gates, both pointed at the tree that is about to become the dmg.
+        # Three gates, all pointed at the tree that is about to become the dmg.
         # This is the only moment it exists, and it is BEFORE the upload, so a
         # bundle that would dangle on a user's Mac cannot be published.
         #
@@ -2367,6 +2367,7 @@ jobs:
             set -eu
             bash ci/test/desktop-bundle-self-contained.sh non-nix-build/CodeTracer.app
             bash ci/test/electron-supply-chain.sh non-nix-build/CodeTracer.app
+            python3 ci/test/shipped-runtimes.py --need electron non-nix-build/CodeTracer.app
           '
 
       - name: Package DMG
