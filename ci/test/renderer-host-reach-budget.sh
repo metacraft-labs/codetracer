@@ -122,6 +122,11 @@ budget_for() {
 	# inside `if inElectron:` — the IPC transport to the Electron main process,
 	# which the web has no counterpart to and must not pretend to have.
 	src/frontend/renderer.nim) echo "1 guarded" ;;
+	# The reprobuild HCR tab indicator's status-file poll (c9f7c392d):
+	# `require('fs')` after an early return when REPRO_HCR_STATUS_FILE is not
+	# named or there is no `require`. A tab keeps the `ct-reprobuild-hcr`
+	# event and never polls a file.
+	src/frontend/ui/build.nim) echo "1 guarded" ;;
 	src/frontend/subwindow.nim) echo "1 webexcluded" ;;
 	# `guarded`, and it is the module that MAKES the others guardable. Its one
 	# reach is `require('electron').ipcRenderer` inside

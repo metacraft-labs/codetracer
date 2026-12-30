@@ -920,9 +920,10 @@ when defined(js):
       // reprobuild. Only when that file is named (the variable does not
       // change while the app runs), never in a hidden window, and the file
       // is read only when its time stamp moves (or a redraw dropped the
-      // marker), so an idle window does almost nothing.
+      // marker), so an idle window does almost nothing. A browser has
+      // neither the variable nor node's `fs`, so it keeps the event above.
       var hcrPath = (typeof process !== 'undefined' && process.env) ? process.env.REPRO_HCR_STATUS_FILE : '';
-      if (!hcrPath) return;
+      if (!hcrPath || typeof require !== 'function') return;
       var fs = require('fs');
       var lastRaw = '';
       var lastMtime = -1;
