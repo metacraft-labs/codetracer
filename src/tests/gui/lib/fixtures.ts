@@ -213,6 +213,31 @@ process.env.CODETRACER_HOME = guiTestCodetracerHome;
 const originalCodexHome = process.env.CODEX_HOME;
 const guiTestCodexHome = makeGuiTestHome("codetracer-gui-codex-home-", "CODEX_HOME");
 process.env.CODEX_HOME = guiTestCodexHome;
+// And it is never the real agent. A `codex-acp` that runs the Agent Activity
+// specs' stub (`tests/agent-activity/fixtures/acp-refusing-agent.js`) stands
+// first on the `PATH` of this worker, so a launch that asks for nothing starts
+// no program that could sign in or reach the network, and a launch on a runner
+// without `codex-acp` behaves like one on a developer's computer. A spec that
+// needs an agent of its own puts it in front through `launchEnv`.
+// Windows: `spawn("codex-acp")` without a shell runs no script, so nothing is
+// put there.
+const originalPath = process.env.PATH;
+// An agent command exported in the developer's shell would win over `PATH`
+// (`acp_ipc.nim`). The specs that use these set them through `launchEnv`.
+delete process.env.CODETRACER_AGENT_ACP_COMMAND;
+delete process.env.CODETRACER_AGENT_ACP_ARGS;
+if (!isWindows) {
+  const agentDir = makeGuiTestHome("codetracer-gui-agent-", "PATH");
+  const stubAgent = path.join(
+    __dirname, "..", "tests", "agent-activity", "fixtures", "acp-refusing-agent.js",
+  );
+  fs.writeFileSync(
+    path.join(agentDir, "codex-acp"),
+    `#!/bin/sh\nexec "${process.execPath}" "${stubAgent}" "$@"\n`,
+    { mode: 0o755 },
+  );
+  process.env.PATH = `${agentDir}${path.delimiter}${originalPath ?? ""}`;
+}
 
 const ctBinaryName = isWindows ? "ct.exe" : "ct";
 const envCodetracerPath = process.env.CODETRACER_E2E_CT_PATH ?? "";
@@ -2305,6 +2330,11 @@ export const test = base.extend<
         delete process.env.CODEX_HOME;
       } else {
         process.env.CODEX_HOME = originalCodexHome;
+      }
+      if (originalPath === undefined) {
+        delete process.env.PATH;
+      } else {
+        process.env.PATH = originalPath;
       }
       // Killing Electron with SIGKILL leaves Playwright's internal CDP
       // pipe handles open, preventing the worker from exiting.  Force
