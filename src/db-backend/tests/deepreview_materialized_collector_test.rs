@@ -121,6 +121,7 @@ fn build_fixture(tag: &str) -> Fixture {
     run("git", &["init", "-q"], &repo);
     run("git", &["config", "user.email", "rv4@test"], &repo);
     run("git", &["config", "user.name", "rv4"], &repo);
+    run("git", &["config", "commit.gpgsign", "false"], &repo);
     std::fs::write(repo.join("src/main.nr"), OLD_SOURCE).expect("write old source");
     run("git", &["add", "-A"], &repo);
     run("git", &["commit", "-qm", "base"], &repo);
@@ -721,6 +722,7 @@ fn a_python_recording_reviews_the_way_a_noir_one_does() {
     run("git", &["init", "-q"], &repo);
     run("git", &["config", "user.email", "rv4@test"], &repo);
     run("git", &["config", "user.name", "rv4"], &repo);
+    run("git", &["config", "commit.gpgsign", "false"], &repo);
     std::fs::write(repo.join("prog.py"), PYTHON_OLD_SOURCE).expect("write old source");
     run("git", &["add", "-A"], &repo);
     run("git", &["commit", "-qm", "base"], &repo);

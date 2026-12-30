@@ -305,10 +305,6 @@ const NOT_YET_RE_RECORDED: &[(&str, &str)] = &[
         "re-recorded only on a USB-connected Android device (mcr/android-arm64/regenerate.sh)",
     ),
     (
-        "examples/recordings/mcr/android-arm64/trace-portable.ct",
-        "exported from android-arm64/trace.ct, which must be re-recorded first",
-    ),
-    (
         "examples/recordings/mcr/ios-arm64/trace.ct",
         "re-recorded only on macOS with Xcode and an iOS simulator (mcr/ios-arm64/regenerate.sh)",
     ),

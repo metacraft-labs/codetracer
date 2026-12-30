@@ -69,13 +69,19 @@ const EXEMPTIONS: &[Exemption] = &[
     },
     Exemption {
         path: "src/recreator_session.rs",
-        occurrences: 5,
-        reason: "every read is inside a `#[cfg(unix)]` or `#[cfg(windows)]` item \
-                 (four in the worker socket setup, one in a `#[cfg(test)]` test \
-                 gated `#[cfg(unix)]`); \
+        occurrences: 12,
+        reason: "every read is inside an item gated on unix, windows or linux \
+                 (three in the wait for a worker's socket, two in the Windows \
+                 socket setup, seven in tests); \
                  wasm32-unknown-unknown is neither, so they are not compiled in \
                  (verified: `cargo check --target wasm32-unknown-unknown` reports \
                  `unused import: Instant` for this file)",
+    },
+    Exemption {
+        path: "src/paths.rs",
+        occurrences: 3,
+        reason: "all inside `#[cfg(unix)]` items of the `#[cfg(test)]` module, which is \
+                 never part of a `cargo build --target wasm32-unknown-unknown`",
     },
     Exemption {
         path: "src/ctfs_trace_reader/mod.rs",

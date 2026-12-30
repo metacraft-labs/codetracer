@@ -451,6 +451,7 @@ impl WorkerProgress {
 /// another 30 s and another emulator replay to the load, and
 /// replay/portable-windows-recording-replays waited out its 300 s budget with
 /// no location (2026-12-05, codetracer-pm five-desktop-reds issue).
+#[cfg(any(unix, windows))]
 fn wait_for_worker_socket<T>(
     mut connect: impl FnMut() -> Option<T>,
     mut check: impl FnMut() -> Result<(), String>,
