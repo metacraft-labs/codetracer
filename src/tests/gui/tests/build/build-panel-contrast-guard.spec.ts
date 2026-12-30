@@ -33,25 +33,25 @@
  *
  * IT RUNS BOTH THEMES, on different palettes.  The light theme sets
  * `COLOR_MODE = "Light"`, so its `colors-*` take the design system's Light
- * values: the panel sits on `ui/surface/base/panel` Light (`#e6e2db`) where the
+ * values: the panel sits on `ui/surface/base/panel` Light (`#efeeec`) where the
  * dark builds have `#282828`.  `verify_the_light_theme_paints_the_light_palette`
- * asserts that, so the light run is never the dark run measured twice.  Some
- * of the design system's Light text tiers fail AA on that ground; those pairs
- * are filed, not adjusted, and COUNTED in `LIGHT_FILED_PAIRS`.
+ * asserts that, so the light run is never the dark run measured twice.  A Light
+ * text tier of the design system that fails AA on that ground is filed, not
+ * adjusted, and COUNTED in `LIGHT_FILED_PAIRS`; none does today.
  *
  * WHAT MAKES IT A GATE RATHER THAN A THRESHOLD.  A minimum nothing can violate
  * is not a check.  Two arms re-paint the panel with the colours that actually
  * shipped — `verify_the_guard_refuses_the_hexes_that_shipped` puts `#f85149`
- * and the `opacity: 0.3` stop button back, and
- * `verify_the_guard_refuses_the_colour_that_was_never_chosen` reverts the base
- * `color` so the subtree inherits the user-agent default again — and each
- * asserts the guard names the specific tiers it found.
+ * and the translucent red Stop button back, and
+ * `verify_the_guard_refuses_the_colour_that_was_never_chosen` reverts every
+ * `color` the two tiers could take, so they inherit the user-agent default
+ * again — and each asserts the guard names the specific tiers it found.
  *
  * WHERE IT STOPS is `contrastFailures`' own limits, documented there: asset-
  * painted colour is invisible to it, it measures against the nearest OPAQUE
- * ancestor background, and a ratio is not a legibility judgement.  The two
- * translucent hover scrims in this panel are the one place that matters here,
- * and they are measured explicitly rather than skipped.
+ * ancestor background, and a ratio is not a legibility judgement.  The dark
+ * theme's see-through hover fill on the buttons is the one place that matters
+ * here, and it is measured explicitly rather than skipped.
  */
 
 import fs from "node:fs";
@@ -99,7 +99,7 @@ const THEMES = [
 
 /**
  * The light theme's BUILD-panel pairs that the DESIGN SYSTEM fails: its Light
- * status and caption tiers on `ui/surface/base/panel` Light (#e6e2db), filed
+ * status and caption tiers on `ui/surface/base/panel` Light (#efeeec), filed
  * in `DESIGN_SYSTEM_CONTRAST_ISSUE`. COUNTED — see `lib/light-theme-contrast.ts`.
  */
 // All previously-filed pairs pass as of the Dec 2026 light-theme token update
@@ -143,26 +143,32 @@ const PANEL_MARKUP = `
       <div id="auto-hide-overlay-content" style="flex:1; min-height:0; display:flex; flex-direction:column">
 
         <div class="build-panel isonim-build" id="panel-running" style="height:auto">
-          <div class="build-header">
-            <div class="build-command-label">running nargo build</div>
+          <div class="build-header build-in-progress">
+            <div class="build-verdict">
+              <div class="build-command-label">Building…</div>
+              <div class="build-verdict-counts">
+                <span class="build-verdict-part build-duration">2.1 s</span>
+              </div>
+            </div>
             <div class="build-header-controls">
-              <div class="build-ctrl-btn build-run-btn" title="Run build (no re-record)">&#9654;</div>
-              <div class="build-ctrl-btn build-stop-btn disabled" title="Stop build">&#9632;</div>
-              <div class="build-ctrl-btn build-clear-btn" title="Clear build output">&#10005;</div>
-              <div class="build-duration">nargo build</div>
+              <button class="build-ctrl-btn build-stop-btn ct-button-md-secondary">Stop</button>
             </div>
           </div>
         </div>
 
         <div class="build-panel isonim-build" id="panel-succeeded" style="height:auto">
           <div class="build-header build-succeeded">
-            <div class="build-command-label">build succeeded</div>
+            <div class="build-verdict"><div class="build-command-label">Build succeeded</div></div>
+            <div class="build-header-controls">
+              <button class="build-ctrl-btn build-run-btn ct-button-md-secondary">Rerun</button>
+              <button class="build-ctrl-btn build-clear-btn ct-button-md-secondary">Clear</button>
+            </div>
           </div>
         </div>
 
         <div class="build-panel isonim-build" id="panel-failed">
           <div class="build-header build-failed">
-            <div class="build-command-label">build failed (exit code 1)</div>
+            <div class="build-verdict"><div class="build-command-label">Build failed</div></div>
           </div>
           <div id="build" class="build-output-container">
             <div class="build-stdout">   Compiling hello_noir v0.1.0</div>
@@ -191,22 +197,21 @@ const PANEL_MARKUP = `
  * stylesheet could not contain it.
  *
  * All of these are `kind: "text"` — every one is prose or a text glyph the
- * user reads, so all are held to 4.5:1.  The control glyphs (`▶ ■ ✕`) are
- * `<div>`s carrying text, not images, so `icon`'s 3:1 relaxation would be the
- * wrong threshold for them.
+ * user reads, so all are held to 4.5:1.  The controls are buttons with words
+ * on them (D-71), so `icon`'s 3:1 relaxation would be the wrong threshold.
  */
 const BUILD_PANEL_REGIONS: readonly ContrastRegion[] = [
   {
     selector: "#panel-running .build-command-label",
     kind: "text",
     paintedBy: "color",
-    why: "the header line that says whether a build is running and what command it ran — one of the two tiers that inherited the user-agent default",
+    why: "the verdict that says a build is running — one of the two tiers that inherited the user-agent default",
   },
   {
     selector: "#panel-failed .build-header.build-failed .build-command-label",
     kind: "text",
     paintedBy: "color",
-    why: "the line that reports the build failed and its exit code",
+    why: "the line that reports the build failed",
   },
   {
     selector: "#panel-succeeded .build-header.build-succeeded .build-command-label",
@@ -218,19 +223,19 @@ const BUILD_PANEL_REGIONS: readonly ContrastRegion[] = [
     selector: "#panel-running .build-duration",
     kind: "text",
     paintedBy: "color",
-    why: "the command readout beside the controls",
+    why: "how long the build has taken, beside the verdict",
   },
   {
-    selector: "#panel-running .build-run-btn",
+    selector: "#panel-succeeded .build-run-btn",
     kind: "text",
     paintedBy: "color",
     why: "the Run-build control; unreadable means the user cannot find the button that re-runs a build",
   },
   {
-    selector: "#panel-running .build-stop-btn.disabled",
+    selector: "#panel-running .build-stop-btn",
     kind: "text",
     paintedBy: "color",
-    why: "the Stop control in its disabled state — an `opacity: 0.3` on top of a translucent red drove this to 1.30:1",
+    why: "the Stop control, which shows only while a build runs — a translucent red once drove it to 2.80:1",
   },
   {
     selector: "#build .build-stdout",
@@ -297,27 +302,56 @@ async function layOutPanel(
  * Not a made-up bad colour: these are the declarations lifted from
  * `components/status_bar.styl` at `a314d146b`, which is what makes the
  * negative control worth having.  `!important` only because it is appended to
- * the same cascade and has to beat an ID selector.
+ * the same cascade and has to beat an ID selector.  The verdict's colour was
+ * the header's then; since D-71 the label carries its own, so it goes there.
  */
 const SHIPPED_HEXES_CSS = `
-  .build-panel .build-header.build-failed { color: #f85149 !important; }
+  .build-panel .build-header.build-failed .build-command-label { color: #f85149 !important; }
   .build-panel .build-stop-btn { color: rgba(248, 81, 73, 0.7) !important; }
-  .build-panel .build-ctrl-btn.disabled { opacity: 0.3 !important; }
   #build .build-stderr { color: #f85149 !important; }
   #build .build-line-error { color: #f85149 !important; }
 `;
 
 /**
- * The other half of what shipped: no `color` anywhere in the subtree, so the
- * uncoloured tiers fall back to the user-agent origin.  `revert` is the
- * shortest exact spelling of "this declaration was never written".
+ * The other half of what shipped: no `color` anywhere in the subtree or above
+ * it, so the uncoloured tiers fall back to the user-agent origin.  `revert` is
+ * the shortest exact spelling of "this declaration was never written".
  */
 const NEVER_CHOSEN_CSS = `
+  :root, body, #dom-root, #root-container, #auto-hide-overlay,
+  #auto-hide-overlay-body, #auto-hide-overlay-content,
   .build-panel,
+  .build-panel .build-command-label,
   #build,
   #build .build-output-line,
   .build-panel .build-header { color: revert !important; }
 `;
+
+/** `a` taken `percent` % of the way to `b`, as the stylesheets' `mix-ink` does. */
+function mixHex(a: string, b: string, percent: number): string {
+  const channel = (hex: string, i: number) => Number.parseInt(hex.slice(1 + 2 * i, 3 + 2 * i), 16);
+  return "#" + [0, 1, 2].map((i) => {
+    const mixed = Math.round(channel(a, i) * (1 - percent / 100) + channel(b, i) * (percent / 100));
+    return mixed.toString(16).padStart(2, "0");
+  }).join("");
+}
+
+/** The WCAG ratio of `ink` on a possibly see-through `fill` over the opaque `ground`. */
+function contrastOver(ink: string, fill: string, ground: string): number {
+  const parse = (css: string) => css.match(/[\d.]+/g)!.map(Number);
+  const [fr, fg, fb, alpha = 1] = parse(fill);
+  const under = parse(ground);
+  const mixed = [fr, fg, fb].map((c, i) => c * alpha + under[i] * (1 - alpha));
+  const luminance = (rgb: number[]) => {
+    const [r, g, b] = rgb.map((c) => {
+      const s = c / 255;
+      return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const [light, dark] = [luminance(parse(ink)), luminance(mixed)].sort((a, b) => b - a);
+  return (light + 0.05) / (dark + 0.05);
+}
 
 test.describe("build panel contrast (WCAG 1.4.3), /noir/demo BUILD pane", () => {
   for (const theme of THEMES) {
@@ -371,24 +405,37 @@ test.describe("build panel contrast (WCAG 1.4.3), /noir/demo BUILD pane", () => 
     // The panel's ground is `ui/surface/base/panel` in both builds, in each
     // build's own mode. Until the light theme set `COLOR_MODE`, both compiled
     // the same `#282828` panel and the light run measured the dark one twice.
-    // The header controls carry the shared button look (button.styl) since
-    // bd4998cd07f, so their ground is that look's `ui/surface/primary/default`,
-    // again in each build's own mode.
+    // The header controls are the shared secondary button at its medium size
+    // (D-71), so their ground is that button's, again in each build's own mode.
+    // An error row has a tint of its own: the panel's colour part of the way to
+    // the error surface (status_bar.styl, `.build-line-error`).
     const isControl = (selector: string) => selector.includes(".build-ctrl-btn") ||
       /\.build-(run|stop|clear)-btn/.test(selector);
-    const grounds: Record<string, { panel: string; controls: string }> = {};
+    const isErrorRow = (selector: string) => selector.endsWith(".build-line-error");
+    const grounds: Record<string, { panel: string; controls: string; errorRow: string }> = {};
     for (const theme of ["default_dark_theme_electron.css", "default_white_theme_electron.css"]) {
       await layOutPanel(page, theme);
       const probes = (await probeBarContrast(page, BUILD_PANEL_REGIONS)).filter((p) => p.found);
       const hexes = (ps: typeof probes) => [...new Set(ps.map((p) => rgbToHex(p.background)))].join(",");
       grounds[theme] = {
-        panel: hexes(probes.filter((p) => !isControl(p.selector))),
+        panel: hexes(probes.filter((p) => !isControl(p.selector) && !isErrorRow(p.selector))),
+        errorRow: hexes(probes.filter((p) => isErrorRow(p.selector))),
         controls: hexes(probes.filter((p) => isControl(p.selector))),
       };
     }
     const expected = (mode: "Dark" | "Light") => ({
       panel: designTokenHex(repoRoot, "dtColorsUiSurfaceBasePanel", mode),
-      controls: designTokenHex(repoRoot, "dtColorsUiSurfacePrimaryDefault", mode),
+      // Dark buttons rest without a fill (button.styl, `control-button()`).
+      controls: designTokenHex(
+        repoRoot,
+        mode === "Light" ? "dtColorsUiSurfacePrimaryDefault" : "dtColorsUiSurfaceBasePanel",
+        mode,
+      ),
+      errorRow: mixHex(
+        designTokenHex(repoRoot, "dtColorsUiSurfaceBasePanel", mode),
+        designTokenHex(repoRoot, "dtColorsUiSurfaceAlertErrorSubtle", mode),
+        mode === "Light" ? 10 : 20,
+      ),
     });
     expect(grounds).toEqual({
       "default_dark_theme_electron.css": expected("Dark"),
@@ -417,7 +464,7 @@ test.describe("build panel contrast (WCAG 1.4.3), /noir/demo BUILD pane", () => 
         "#build .build-line-error",
         "#build .build-stderr",
         "#panel-failed .build-header.build-failed .build-command-label",
-        "#panel-running .build-stop-btn.disabled",
+        "#panel-running .build-stop-btn",
       ].sort(),
     );
   });
@@ -434,13 +481,13 @@ test.describe("build panel contrast (WCAG 1.4.3), /noir/demo BUILD pane", () => 
     const failures = contrastFailures(probes, BUILD_PANEL_REGIONS);
     const named = failures.map((f) => f.split(":")[0]);
 
-    // The two tiers that carried no `color` of their own. Reverting the base
-    // declaration puts them back on the user-agent default, which is the
-    // defect the user reported.
+    // The two tiers that carried no `color` of their own. Reverting every
+    // declaration they could take one from puts them back on the user-agent
+    // default, which is the defect the user reported.
     expect(
       named,
-      "removing the base `color` must turn this guard red on exactly the " +
-        "tiers that have no colour of their own — if it does not, those tiers " +
+      "removing every `color` the two tiers could take must turn this guard " +
+        "red on them — if it does not, those tiers " +
         `are being coloured by something this spec has not accounted for\n\n${failures.join("\n")}`,
     ).toEqual(
       expect.arrayContaining([
@@ -468,95 +515,34 @@ test.describe("build panel contrast (WCAG 1.4.3), /noir/demo BUILD pane", () => 
     ).toEqual([]);
   });
 
-  test("verify_the_hover_scrims_still_carry_readable_ink", async ({ page }) => {
-    // The two translucent hover backgrounds are the one place in this panel
-    // where `contrastFailures`' "nearest opaque ancestor" rule would give a
-    // number that is right about the ancestry and wrong about the pixels. So
-    // measure them against what they actually composite to, and do it here
-    // rather than leaving a sentence saying they were considered.
-    await layOutPanel(page, "default_dark_theme_electron.css");
-    const measured = await page.evaluate(() => {
-      const lin = (c: number) => {
-        const s = c / 255;
-        return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
-      };
-      const parse = (v: string) => {
-        const p = /rgba?\(([^)]+)\)/
-          .exec(v)![1]
-          .split(/[,\s/]+/)
-          .filter(Boolean)
-          .map(Number);
-        return { r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1 };
-      };
-      const lum = (c: { r: number; g: number; b: number }) =>
-        0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b);
-
-      // Read the hover declarations out of the cascade rather than hardcoding
-      // them, so a restyle of the scrim is measured and not ignored.
-      const hoverOf = (selector: string) => {
-        for (const sheet of Array.from(document.styleSheets)) {
-          let rules: CSSRuleList;
-          try {
-            rules = sheet.cssRules;
-          } catch {
-            continue;
-          }
-          for (const rule of Array.from(rules)) {
-            const r = rule as CSSStyleRule;
-            if (r.selectorText === selector) {
-              return {
-                color: r.style.color,
-                background: r.style.backgroundColor,
-              };
-            }
-          }
-        }
-        return null;
-      };
-
-      const panelBg = getComputedStyle(
-        document.querySelector("#panel-failed")!,
-      ).backgroundColor;
-
-      const measureOne = (selector: string) => {
-        const hover = hoverOf(selector);
-        if (hover === null || hover.background === "") return null;
-        const base = parse(panelBg);
-        const scrim = parse(hover.background);
-        const composite = {
-          r: scrim.r * scrim.a + base.r * (1 - scrim.a),
-          g: scrim.g * scrim.a + base.g * (1 - scrim.a),
-          b: scrim.b * scrim.a + base.b * (1 - scrim.a),
-        };
-        const ink = parse(hover.color);
-        const lf = lum(ink);
-        const lb = lum(composite);
-        return {
-          selector,
-          ratio:
-            Math.round(
-              ((Math.max(lf, lb) + 0.05) / (Math.min(lf, lb) + 0.05)) * 100,
-            ) / 100,
-        };
-      };
-
-      return [
-        measureOne(".build-panel .build-ctrl-btn:hover"),
-        measureOne(".build-panel .build-stop-btn:hover"),
-      ].filter((x) => x !== null);
-    });
-
-    expect(
-      measured.length,
-      "both hover rules must be found in the compiled theme — if they are " +
-        "not, this check is measuring nothing",
-    ).toBe(2);
-    for (const m of measured) {
-      expect(
-        m!.ratio,
-        `${m!.selector}: ${m!.ratio}:1 against the colour its own translucent ` +
-          "scrim composites to over the panel",
-      ).toBeGreaterThanOrEqual(4.5);
+  test("verify_the_hovered_controls_still_carry_readable_ink", async ({ page }) => {
+    // The hover state repaints the button's ground and ink. The mouse is put on
+    // each control, so what is measured is the cascade's result. The dark hover
+    // fill is see-through and `contrastFailures` takes a ground as opaque, so
+    // the fill is mixed with the panel under it here.
+    for (const theme of THEMES) {
+      await layOutPanel(page, theme);
+      for (const selector of [
+        "#panel-running .build-stop-btn",
+        "#panel-succeeded .build-run-btn",
+        "#panel-succeeded .build-clear-btn",
+      ]) {
+        const region: ContrastRegion = { selector, kind: "text", paintedBy: "color", why: "the control under the mouse" };
+        const panel: ContrastRegion = { ...region, selector: "#panel-running" };
+        await page.mouse.move(0, 0);
+        const [resting] = await probeBarContrast(page, [region]);
+        await page.hover(selector);
+        const [hovered, ground] = await probeBarContrast(page, [region, panel]);
+        expect(
+          [hovered.ink, hovered.background],
+          `${selector} looks the same under the mouse in ${theme}, so no hover rule was measured`,
+        ).not.toEqual([resting.ink, resting.background]);
+        expect(
+          contrastOver(hovered.ink, hovered.background, ground.background),
+          `the ink of ${selector} under the mouse in ${theme}: ${hovered.ink} on ` +
+            `${hovered.background} over ${ground.background}`,
+        ).toBeGreaterThanOrEqual(4.5);
+      }
     }
   });
 });
