@@ -940,12 +940,6 @@ DROPDOWN_RADIUS ?= 0.375rem
       position:absolute
       width: 100%
 
-  .zfuture-expression::after
-    background-color: #0ff
-
-  .previous-expression::after
-    background-color: #00f
-
   .future
     background-color: FUTURE_COLOR_BG
     > .raw
@@ -1414,11 +1408,6 @@ editor-execution-pointer()
 
 .editor-menu-close
   color: red
-
-.expand-inline
-  // A link: cyan on the dark ground, the information text token on the light
-  // one (`by-mode`, defaults.styl).
-  color: by-mode(#0ff, colors-ui-text-information-primary)
 
 .expand-trace:hover
   opacity: 1

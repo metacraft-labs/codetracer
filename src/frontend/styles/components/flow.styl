@@ -714,7 +714,7 @@ ICON_CODE_HIDDEN ?= embedurl('../../../public/resources/shared/code_icons_hidden
   text-overflow: ellipsis
   font-family: monospace
   background: colors-editor-surface-primary
-  box-shadow: 0.0625rem 0.0625rem 0.0625rem colors-ui-surface-input-default//#9A9DA7
+  box-shadow: 0.0625rem 0.0625rem 0.0625rem colors-ui-surface-input-default
   margin-top: 0.09375rem
   color: colors-ui-text-primary-body
 
@@ -1411,25 +1411,11 @@ FLOW_COND_SIDE = 0.125rem
   font-weight: 400
   font-style: normal
 
-@keyframes flow-width
-  0%
-    background-color: #00f
-
-  100%
-    background-color: #0f0
-
 .status-timer
   margin-left: 0.625rem
 
   #slower-message
     padding-left: 0.625rem
-
-.flow-inline-value-before:after
-  content: attr(data-content)
-  border: 0.0625rem solid colors-ui-text-primary-body
-  height: 1.125rem
-  background-color: #0ff
-  display: inline-block
 
 // A line's chips, fitted to the editor (ui/flow_chip_fit.nim gives the row
 // the room left before the editor's right edge, Nikolay 2026-12-13).  Inside

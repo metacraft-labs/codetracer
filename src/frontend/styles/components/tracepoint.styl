@@ -21,8 +21,6 @@ LIST_HOVER_BG ?= colors-ui-surface-primary-secondary-hover
   background-color: blue
   color: white
 
-  .read-file-path
-    color: #eee
   .read-file-content
     height: 6.25rem
     overflow: hidden
@@ -403,30 +401,6 @@ LIST_HOVER_BG ?= colors-ui-surface-primary-secondary-hover
     height: 1.5rem
     z-index: TRACE_LOG_EDITOR_Z_INDEX + 7
     top: 0
-
-  .trace-dropdown-menu
-    display: none
-
-    &.active
-      background: #b8c0cf !important
-      position: absolute
-      border: 0.0625rem solid
-      // The menus' corners (DROPDOWN_RADIUS, 6px; D-61, D-114).  It was 8px.
-      border-radius: DROPDOWN_RADIUS
-      // A dropdown's outline: the primary border token in the light theme
-      // (`by-mode`, defaults.styl).
-      border-color: by-mode(darkgrey, colors-ui-border-primary)
-      padding-top: 0
-      padding-left: 0.3125rem
-      padding-right: 0.625rem
-      padding-bottom: 0.625rem
-      margin-top: 0.3125rem
-      z-index: 56
-      top: 0
-      right: 1.25rem
-      transform: translate3d(0, 1.625rem, 0)
-      display: block
-      color: black
 
   .trace-search-unselected
     flex-basis: 75%
