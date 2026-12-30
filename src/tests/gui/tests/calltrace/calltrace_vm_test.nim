@@ -760,26 +760,31 @@ suite "CalltraceVM isLoading":
 
   test "isLoading reflects store calltrace loading state":
     createRoot proc(dispose: proc()) =
-      let (store, _) = makeStoreWithMock()
+      let (store, mock) = makeStoreWithMock()
       let vm = createCalltraceVM(store)
       drain()  # flush the auto-load effect's loading→idle transition
 
       check vm.isLoading.val == false
 
-      store.calltrace.loadingState.val = lsLoading
+      mock.deferResponses = true
+      store.requestCalltraceSection(startIndex = 0, height = 10, depth = 3)
       check vm.isLoading.val == true
 
-      store.calltrace.loadingState.val = lsIdle
+      mock.settleDeferredAt(0, %*{"success": true, "body": {
+        "callLines": [], "startCallLineIndex": 0, "totalCallsCount": 0}})
       check vm.isLoading.val == false
 
       dispose()
 
   test "isLoading is false when loading state is lsError":
     createRoot proc(dispose: proc()) =
-      let (store, _) = makeStoreWithMock()
+      let (store, mock) = makeStoreWithMock()
       let vm = createCalltraceVM(store)
 
-      store.calltrace.loadingState.val = lsError
+      mock.deferResponses = true
+      store.requestCalltraceSection(startIndex = 0, height = 10, depth = 3)
+      mock.settleDeferredAt(0, %*{"success": false, "message": "refused"})
+      check store.calltrace.loadingState.val == lsError
       check vm.isLoading.val == false
 
       dispose()

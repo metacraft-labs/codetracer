@@ -13,7 +13,7 @@
 
 import std/[json, unittest]
 
-import isonim/core/[signals, async_compat]
+import isonim/core/[signals, computation, async_compat]
 
 import backend/[backend_service, mock_backend]
 import store/[replay_data_store, types]

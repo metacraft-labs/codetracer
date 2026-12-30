@@ -24,6 +24,7 @@ import ../vm_log
 
 import isonim/core/[signals, computation, owner, async_compat, batch]
 import isonim/viewmodel
+import isonim/services/[async_value, callbacks, streams]
 
 import ../backend/backend_service
 import ../viewmodels/action_sink   # `actionSink`: a mirror's breakpoint changes
@@ -125,6 +126,14 @@ proc readRRTicks(response: JsonNode; fallback: uint64): uint64 =
 # ---------------------------------------------------------------------------
 
 type
+  CalltraceAsk* = object
+    ## A call-trace section the store asked the engine for: the request's
+    ## arguments, serialised canonically (every field the answer depends
+    ## on), and the query they answer (`calltraceQueryKey`: every argument
+    ## but the window). Two asks are the same section when both are equal.
+    args*: string
+    query*: string
+
   CalltraceStore* = object
     ## Reactive state for the calltrace panel.
     lines*: Signal[seq[CallLine]]
@@ -149,15 +158,23 @@ type
       ## pane that follows the debugger's call reads it so it never marks the
       ## PREVIOUS stop's call for the new one.
     finished*: Signal[bool]
-    loadingState*: Signal[LoadingState]
-    requestSerial*: int
-      ## The serial of the latest `ct/load-calltrace-section` request
-      ## (`requestCalltraceSection`), bumped by every send and by
-      ## `supersedeCalltraceRequests`. Only the answer carrying it is applied:
-      ## an answer for a window the viewport has since left never replaces
-      ## the rows of the one it now shows, in whatever order answers arrive
-      ## (Viewport-Driven-Loading V2). Not a signal: nothing
-      ## renders it.
+    asked*: Signal[Option[CalltraceAsk]]
+      ## The section asked last (`requestCalltraceSection`); none before the
+      ## first, after `supersedeCalltraceRequests` and in a new session.
+    load*: AsyncValue[LoadingState]
+      ## The asked section's load: one request per question, whose answer is
+      ## applied only while it is still the question asked. An answer for a
+      ## window the viewport has since left never replaces the rows of the
+      ## one it now shows, in whatever order answers arrive
+      ## (Viewport-Driven-Loading V2), and nothing is applied after the
+      ## store has ended. Its value is `lsIdle` once the answer is applied;
+      ## a refusal or a transport failure fails it.
+    loadingState*: Memo[LoadingState]
+      ## Derived from `asked` and `load`: `lsLoading` while the asked
+      ## section's request is in flight, `lsError` once it failed, `lsIdle`
+      ## otherwise, nothing asked included. Rows that arrive from elsewhere
+      ## (a collaboration snapshot, `updateCalltraceSection`) do not end a
+      ## load: the window asked for is still on its way.
     heldQuery*: string
       ## The query the held section answers (`calltraceQueryKey`: the stop,
       ## the location, the depth, the filter and the collapse flags — every
@@ -168,6 +185,18 @@ type
       ## (`CalltraceVM.requestWindow` with `force`). `holdsCalltraceRows`
       ## covers a viewport only for the same query, so rows of unknown
       ## provenance, or stale ones, never stand in for an answer.
+    sendRaised: ref CatchableError
+      ## What the transport raised while the asked section's request was
+      ## being sent, until `requestCalltraceSection` raises it. The load
+      ## sends inside `fromCallbacks`' install, which turns anything raised
+      ## into a failed load (the pane shows the error); the host must still
+      ## see a raising transport's error, as it is: the terminal hosts'
+      ## stdio backend raises `DapStalledError` when the replay server stops
+      ## answering and `DapInterruptedError` when the user interrupts the
+      ## wait. The load runs within the write that asks it, so the call that
+      ## wrote the question raises it. A host that asks inside its own
+      ## `batch` defers the load past the call; that load fails the pane
+      ## without raising, and what it left is cleared by the next request.
 
   LocalsStore* = object
     ## Reactive state for the locals / globals panel.
@@ -936,6 +965,7 @@ proc resetForNewSession*(store: ReplayDataStore) =
   ## request asked twice is answered twice; a request never asked is
   ## never answered.
   store.requestTracker.clear()
+  store.calltrace.asked.val = none(CalltraceAsk)
   store.locals.loadingState.val = lsIdle
   store.debugSession.val = DebugSession()
   # AND THE PREVIOUS RECORDING'S EVENT ROWS GO WITH THEM. All three call sites
@@ -1108,6 +1138,10 @@ proc installBackendEventHandlers(store: ReplayDataStore) =
 # Factory
 # ---------------------------------------------------------------------------
 
+proc calltraceSectionLoad(store: ReplayDataStore): AsyncValue[LoadingState]
+  ## Forward-declared: the factory builds it; defined with
+  ## `requestCalltraceSection`.
+
 proc createReplayDataStore*(backend: BackendService): ReplayDataStore =
   ## Create the store inside a reactive root.  The root's dispose proc
   ## is stored on the ViewModel base so the caller can tear everything
@@ -1153,7 +1187,7 @@ proc createReplayDataStore*(backend: BackendService): ReplayDataStore =
         currentLineIndex: createSignal(-1'i64),
         answeredStop: createSignal(""),
         finished: createSignal(false),
-        loadingState: createSignal(lsIdle),
+        asked: createSignal(none(CalltraceAsk)),
       ),
 
       # -- locals --
@@ -1215,6 +1249,13 @@ proc createReplayDataStore*(backend: BackendService): ReplayDataStore =
       requestTracker: newRequestTracker(),
       disposeProc: dispose,
     )
+    store.calltrace.load = store.calltraceSectionLoad()
+    let s = store
+    store.calltrace.loadingState = createMemo(proc(): LoadingState =
+      if s.calltrace.asked.val.isNone: lsIdle
+      elif s.calltrace.load.inFlight: lsLoading
+      elif s.calltrace.load.status == AsyncStatus.failed: lsError
+      else: lsIdle)
     store.installBackendEventHandlers()
     store
 
@@ -1459,14 +1500,12 @@ proc holdsCalltraceRows*(store: ReplayDataStore; firstRow, rows: int;
   first >= heldStart and last <= heldEnd
 
 proc supersedeCalltraceRequests*(store: ReplayDataStore) =
-  ## Drop every call-trace section request in flight: their answers are for
-  ## windows the viewport has left, and the rows held already show where it
-  ## is. Their answers are ignored when they arrive (`requestSerial`), and
-  ## the pane stops showing itself as loading.
-  inc store.calltrace.requestSerial
-  store.requestTracker.forget("load-calltrace")
-  if store.calltrace.loadingState.val == lsLoading:
-    store.calltrace.loadingState.val = lsIdle
+  ## Drop the call-trace section request in flight: its answer is for a
+  ## window the viewport has left, and the rows held already show where it
+  ## is. Withdrawing the question stops its load, so its answer is never
+  ## applied, and the pane stops showing itself as loading; the next
+  ## request is sent whatever it asks.
+  store.calltrace.asked.val = none(CalltraceAsk)
 
 proc requestCalltraceSection*(store: ReplayDataStore;
                               startIndex: int64;
@@ -1478,24 +1517,33 @@ proc requestCalltraceSection*(store: ReplayDataStore;
                               rawIgnorePatterns: string = "";
                               optimizeCollapse: bool = true;
                               autoCollapsing: bool = false;
-                              renderCallLineIndex: int = 0) =
+                              renderCallLineIndex: int = 0;
+                              force = false) =
   ## Request a window of calltrace lines from the backend.
-  ## Skipped if an identical request is already in flight.
+  ## Skipped if an identical request is already in flight; an identical
+  ## request that has answered is sent again. `force` sends it even while
+  ## an identical one is in flight, whose answer is then never applied: the
+  ## engine changed the section under the same arguments (an expansion, a
+  ## reload), so the request in flight may answer the old tree.
   ##
-  ## ONLY THE LATEST REQUEST'S ANSWER IS APPLIED. Each send takes a new
-  ## `requestSerial`; an answer whose serial is no longer the latest — a
-  ## window the viewport has since left, or one `supersedeCalltraceRequests`
-  ## dropped — is discarded without touching the held rows or the loading
-  ## state. A slow engine answers every request in turn, and applying the
+  ## ONLY THE LATEST REQUEST'S ANSWER IS APPLIED. Each request is the
+  ## question of `calltrace.load`; an answer to one that is no longer the
+  ## question — a window the viewport has since left, or one
+  ## `supersedeCalltraceRequests` withdrew — is discarded without touching
+  ## the held rows or the loading state. A slow engine answers every request in turn, and applying the
   ## old answers in between drew rows away from where the viewport is and
   ## marked the pane idle while its window was still loading.
+  ##
+  ## A transport that RAISES while the request is sent (the terminal hosts'
+  ## stdio backend, on a stall or an interrupt) fails the load, so the pane
+  ## shows the error, and the error comes out of this call as it is. The
+  ## same request made again asks again.
   ##
   ## The command name matches the legacy CtLoadCalltraceSection event
   ## ("ct/load-calltrace-section") so that the RealBackendService can
   ## translate it to the correct CtEventKind via dapCommandToEventKind.
   ## The backend responds with CtUpdatedCalltrace which is handled by
   ## the existing event-bus subscription in calltrace.nim.
-  let key = "load-calltrace"
   # Build a location sub-object matching the legacy CalltraceLoadArgs format.
   let args = %*{
     "location": {
@@ -1515,45 +1563,84 @@ proc requestCalltraceSection*(store: ReplayDataStore;
   # serialisation of the arguments themselves (Pattern 5). It used to be
   # `start|height|depth|rrTicks`, so a change of filter patterns, location or
   # collapsing at the same window was taken for the request already in flight.
-  let argsStr = $args
-  if store.requestTracker.isDuplicate(key, argsStr):
-    return
+  let ask = CalltraceAsk(
+    args: $args,
+    query: store.calltraceQueryKey(depth, rrTicks, file, line,
+                                   rawIgnorePatterns, optimizeCollapse,
+                                   autoCollapsing))
+  store.calltrace.sendRaised = nil   # not this call's (see `sendRaised`)
+  # Read untracked: a caller inside an effect must not come to depend on the
+  # question or the flight, or a settling load would re-run it and ask again.
+  let sameAsk = untrack(proc(): bool = store.calltrace.asked.val == some(ask))
+  if sameAsk:
+    # The section asked already: while its request is in flight, that
+    # request answers this one too. Once it has answered (a reload of a
+    # section the engine changed, a retry after a refusal), it is asked
+    # again, and the pane shows the wait.
+    # `force` replaces a flight still in progress (`refresh` drops its
+    # late answer).
+    if force or not untrack(proc(): bool = store.calltrace.load.inFlight):
+      store.calltrace.load.refresh(pending = true)
+  else:
+    store.calltrace.asked.val = some(ask)
+  # A transport that RAISES while the request is sent (the stdio backend,
+  # on a stall or an interrupt) has failed the load; its error comes out
+  # of this call as it is, as it did when the request was sent here.
+  if not store.calltrace.sendRaised.isNil:
+    let e = store.calltrace.sendRaised
+    store.calltrace.sendRaised = nil
+    raise e
 
-  store.requestTracker.markPending(key, argsStr)
-  inc store.calltrace.requestSerial
-  let serial = store.calltrace.requestSerial
-  let query = store.calltraceQueryKey(depth, rrTicks, file, line,
-                                      rawIgnorePatterns, optimizeCollapse,
-                                      autoCollapsing)
-  store.calltrace.loadingState.val = lsLoading
-  let fut = store.backend.send("ct/load-calltrace-section", args)
-
+proc calltraceSectionLoad(store: ReplayDataStore): AsyncValue[LoadingState] =
+  ## The load of the section `calltrace.asked` names (`CalltraceStore.load`).
+  ## Each question sends one `ct/load-calltrace-section`; its callbacks run
+  ## only while it is still the question asked (`sink.wrap`), so a replaced
+  ## or withdrawn request's answer is dropped, as is one that arrives after
+  ## the store ended.
+  ##
+  ## A stream of one chunk rather than `createAsyncFromCallback`: the
+  ## stream settles in the answer's own callback, the moment its rows are
+  ## applied, on every backend. An answer settled through a JavaScript
+  ## Promise would show the rows one microtask before the pane stops
+  ## loading. The session's stop loader loads its panes the same way.
   let s = store
-  onComplete(fut,
-    proc(response: JsonNode) =
-      s.requestTracker.markComplete(key, argsStr)
-      if serial != s.calltrace.requestSerial:
-        return   # superseded: a window the viewport has left
-      # THE STORE DECODES ITS OWN ANSWER, on every transport, through the one
-      # section decoder (`applyCalltraceResponse`). The desktop used to read
-      # it from the legacy call-trace component's event subscription instead,
-      # so a host without that component showed an empty pane. A body that is
-      # not a section (an older engine answering only with the event) leaves
-      # the store as it was.
-      if responseSucceeded(response):
-        if s.applyCalltraceResponse(responseBody(response)) >= 0:
-          s.calltrace.heldQuery = query
-        # Applying the rows runs the pane's effects, and one of them can
-        # send the next request (a reveal that scrolls the pane): the pane
-        # is then still loading.
-        s.calltrace.loadingState.val =
-          if s.requestTracker.hasPending(key): lsLoading else: lsIdle
-      else:
-        s.calltrace.loadingState.val = lsError,
-    proc(message: string) =
-      s.requestTracker.markComplete(key, argsStr)
-      if serial == s.calltrace.requestSerial:
-        s.calltrace.loadingState.val = lsError)
+  createAsyncStream[Option[CalltraceAsk], LoadingState, LoadingState](
+    input = proc(): Option[CalltraceAsk] = s.calltrace.asked.val,
+    call = proc(question: Option[CalltraceAsk]): ServiceStream[LoadingState] =
+     fromCallbacks[LoadingState](proc(sink: Sink[LoadingState]): Uninstall =
+      let ask = question.get
+      let fut =
+        try:
+          s.backend.send("ct/load-calltrace-section", parseJson(ask.args))
+        except CatchableError as e:
+          # `fromCallbacks` fails the load (the pane shows the error); the
+          # error is kept for the call that asked (`sendRaised`).
+          s.calltrace.sendRaised = e
+          raise
+      onComplete(fut,
+        sink.wrap(proc(response: JsonNode) =
+          # THE STORE DECODES ITS OWN ANSWER, on every transport, through
+          # the one section decoder (`applyCalltraceResponse`). The desktop
+          # used to read it from the legacy call-trace component's event
+          # subscription instead, so a host without that component showed
+          # an empty pane. A body that is not a section (an older engine
+          # answering only with the event) leaves the store as it was.
+          if responseSucceeded(response):
+            if s.applyCalltraceResponse(responseBody(response)) >= 0:
+              s.calltrace.heldQuery = ask.query
+            # Applying the rows runs the pane's effects, and one of them can
+            # ask the next section (a reveal that scrolls the pane): this
+            # answer is then no longer the question's, and is ignored.
+            sink.emit(lsIdle)
+            sink.finish()
+          else:
+            sink.fail("the engine refused the call-trace section")),
+        sink.wrap(proc(message: string) =
+          sink.fail(message)))
+      nil),
+    init = proc(question: Option[CalltraceAsk]): LoadingState = lsLoading,
+    fold = proc(acc: var LoadingState; chunk: LoadingState) =
+      acc = chunk)
 
 # ---------------------------------------------------------------------------
 # Bridge procs — used by the legacy UI layer to feed data into the store
@@ -3180,7 +3267,6 @@ proc updateCalltraceSection*(store: ReplayDataStore;
   store.calltrace.args.val = args
   store.calltrace.startLineIndex.val = startIndex
   store.calltrace.totalCallsCount.val = totalCount
-  store.calltrace.loadingState.val = lsIdle
 
 proc updateCalltraceArgs*(store: ReplayDataStore;
                           args: Table[string, seq[CallArg]]) =

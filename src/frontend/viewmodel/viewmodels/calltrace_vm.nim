@@ -562,6 +562,7 @@ proc requestWindow(vm: CalltraceVM; force = false) =
     file = dbg.location.file,
     line = dbg.location.line,
     rawIgnorePatterns = vm.rawIgnorePatterns.val,
+    force = force,
   )
 
 proc reloadWindow*(vm: CalltraceVM) =
@@ -569,7 +570,6 @@ proc reloadWindow*(vm: CalltraceVM) =
   ## same as the last: the engine changed the section under it (an expansion
   ## sent outside this ViewModel, e.g. by a host whose transport cannot send
   ## `ct/expand-calls` through `toggleExpandCallChildren`).
-  vm.store.requestTracker.forget("load-calltrace")
   vm.requestWindow(force = true)
 
 proc writeSelectedEntry(vm: CalltraceVM; lineIndex: Option[int64]) =
@@ -736,9 +736,9 @@ proc showCallChildren(vm: CalltraceVM; lineIndex: int64; show: bool) =
 
     # Reload the section: the engine changed it under the SAME arguments,
     # so the request in flight for them (if any) answers the old tree. The
-    # entry is cleared whatever it records — this is the one deliberate
-    # re-ask of an identical request.
-    vm.store.requestTracker.forget("load-calltrace")
+    # request is sent even while an identical one is in flight, whose answer
+    # is then dropped — this is the one deliberate re-ask of an identical
+    # request.
     vm.requestWindow(force = true)
 
 

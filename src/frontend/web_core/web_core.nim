@@ -170,7 +170,6 @@ proc applyShellMirror(m: JsonNode) =
       s.store.calltrace.lines.val = @[]
       s.store.calltrace.heldQuery = ""
       s.store.calltrace.totalCallsCount.val = 0
-      s.store.calltrace.loadingState.val = lsLoading
       s.store.supersedeCalltraceRequests()
     if not session.stops.isNil:
       session.stops.resetForProcessSwitch()

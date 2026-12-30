@@ -69,7 +69,7 @@ const
      "let listingPending = createSignal(false)", 1, port,
      "derived from the stop loader's low-level code value"),
     (vm & "store/replay_data_store.nim", "loading-flag",
-     "loadingState: createSignal(lsIdle),", 5, port,
+     "loadingState: createSignal(lsIdle),", 4, port,
      "the store's sections load through async values"),
     (vm & "store/types.nim", "phase-enum LoadingState",
      "lsLoading   ## Request sent, waiting for response", 1, port,

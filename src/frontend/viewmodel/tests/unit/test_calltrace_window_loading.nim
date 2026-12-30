@@ -162,6 +162,27 @@ suite "a held window is not asked for again":
       check store.calltrace.loadingState.val == lsIdle
       dispose()
 
+  test "a reload while the same window loads is sent, and the earlier answer is not applied":
+    # An expansion or `reloadWindow` while the window's request is still in
+    # flight: that request may answer the tree from before the change, so
+    # the reload must be sent all the same, and the earlier answer dropped.
+    createRoot proc(dispose: proc()) =
+      let (store, mock) = newDeferred()
+      let vm = createCalltraceVM(store)
+      vm.setViewport(Viewport(rows: 20, cols: 5, firstRow: 0))    # in flight
+      mock.clearReceivedCommands()
+      vm.reloadWindow()
+      check mock.sectionRequests.len == 1
+      check mock.pendingDeferredCount == 2
+      mock.settleDeferredAt(0, section(0, 40, name = "old"))     # sent first
+      check store.calltrace.lines.val.len == 0
+      check store.calltrace.loadingState.val == lsLoading
+      mock.settleDeferredAt(0, section(0, 40, name = "g"))
+      check store.calltrace.lines.val.len == 40
+      check store.calltrace.lines.val[0].name == "g0"
+      check store.calltrace.loadingState.val == lsIdle
+      dispose()
+
   test "scrolling back into the held rows drops the answer for the window left":
     createRoot proc(dispose: proc()) =
       let (store, mock) = newDeferred()

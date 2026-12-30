@@ -133,9 +133,12 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
   # .selectedEntry`, already classified shared above.
   entries.addMany("CalltraceStore",
     ["lines", "args", "startLineIndex", "totalCallsCount", "currentLineIndex",
-     "finished", "loadingState"],
+     "finished"],
     vscBackendAuthoritative,
-    "Calltrace rows, the current call line the engine reports and loading status come from backend requests/snapshots.")
+    "Calltrace rows and the current call line the engine reports come from backend requests/snapshots.")
+  entries.addEntry("CalltraceStore", "asked", vscRendererLocal,
+    "The section this viewer asked for: request bookkeeping.")
+  entries.addDerived("CalltraceStore", ["loadingState"])
   entries.addMany("LocalsStore",
     ["locals", "globals", "loadingState", "loadedForRRTicks", "codeStateLine"],
     vscBackendAuthoritative,

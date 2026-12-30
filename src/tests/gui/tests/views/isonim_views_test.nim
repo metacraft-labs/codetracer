@@ -2772,7 +2772,7 @@ suite "IsoNim Calltrace Panel — loading":
 
   test "loading indicator becomes visible when loading":
     createRoot proc(dispose: proc()) =
-      let (store, _) = makeStoreWithMock()
+      let (store, mock) = makeStoreWithMock()
       let vm = createCalltraceVM(store)
       drain()  # flush auto-load effect's loading→idle transition
       let r = MockRenderer()
@@ -2782,10 +2782,12 @@ suite "IsoNim Calltrace Panel — loading":
 
       check indicator.styles["display"] == "none"
 
-      store.calltrace.loadingState.val = lsLoading
+      mock.deferResponses = true
+      store.requestCalltraceSection(startIndex = 0, height = 10, depth = 3)
       check indicator.styles["display"] == "block"
 
-      store.calltrace.loadingState.val = lsIdle
+      mock.settleDeferredAt(0, %*{"success": true, "body": {
+        "callLines": [], "startCallLineIndex": 0, "totalCallsCount": 0}})
       check indicator.styles["display"] == "none"
 
       dispose()
