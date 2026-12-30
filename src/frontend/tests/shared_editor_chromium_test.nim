@@ -778,8 +778,11 @@ proc caseUnifiedDiff() {.async.} =
   var removed: seq[string] = @[]
   for i in 0 ..< num(deleted.length).int: removed.add $textOf(deleted[i])
   ck removed == @["b = 2", "d = 4"], "removed lines " & $removed
-  # The added lines carry the insert class.
-  ck num(qsa(qs(".modified-in-monaco-diff-editor"), ".view-overlays .cdr.line-insert").length) == 2
+  # The added lines carry the insert class, in the text layer. A whole-row
+  # mark is drawn again under the vertical bar (`.ct-vbar-rows`, which also
+  # carries `view-overlays`: D-59, a25caaf62); that copy is not counted.
+  ck num(qsa(qs(".modified-in-monaco-diff-editor"),
+             ".lines-content > .view-overlays .cdr.line-insert").length) == 2
   let changes = diff.getLineChanges()
   ck num(changes.length) == 2
   # The view's own decorations go on each side (`createDecorationsCollection`).
@@ -870,8 +873,10 @@ proc caseUnifiedDiffRegions() {.async.} =
   ck not isNull(qs(".modified-in-monaco-diff-editor .view-line[data-line=\"17\"]"))
   # Word-level marks: only the changed word, in each revision.
   # As Monaco draws them: rectangles in the overlay layer, one over the
-  # changed word, one over the added-only line.
-  let ins = qsa(modRoot, ".view-overlays .cdr.char-insert")
+  # changed word, one over the added-only line. The text layer's only: the
+  # added line's mark is drawn again under the vertical bar (`.ct-vbar-rows`,
+  # D-59, a25caaf62).
+  let ins = qsa(modRoot, ".lines-content > .view-overlays .cdr.char-insert")
   var widths: seq[float] = @[]
   for i in 0 ..< num(ins.length).int: widths.add num(rectOf(ins[i]).width)
   ck widths.len == 2, "the inserted word and the added line are marked: " & $widths
