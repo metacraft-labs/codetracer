@@ -50,6 +50,9 @@ proc makeOverflowingCallCell(): JsObject {.importjs: """(function() {
   // count estimate over `textContent` alone would say it fits.
   Object.defineProperty(cell, 'clientWidth', { configurable: true, get: function() { return 180; } });
   Object.defineProperty(cell, 'scrollWidth', { configurable: true, get: function() { return 230; } });
+  // The fit leaves out a cell that isn't drawn, which it reads from these.
+  Object.defineProperty(cell, 'offsetWidth', { configurable: true, get: function() { return 180; } });
+  Object.defineProperty(cell, 'offsetHeight', { configurable: true, get: function() { return 22; } });
   cell.getBoundingClientRect = function() {
     return { width: 180, height: 22, left: 0, right: 180, top: 0, bottom: 22 };
   };

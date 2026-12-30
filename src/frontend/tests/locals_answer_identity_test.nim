@@ -309,13 +309,17 @@ proc sessionChecks() {.async.} =
   await settle()
   ck "initial_shield=10" notin shown()
   ck shown().len == 0
-  # Counted once per ANSWER, however many subscribers it was fanned out to.
-  ck dropped() - droppedBefore == 1
+  # The move replaced stop 1's load, so its answer ends there: it is not
+  # offered to the store, which counts only what it reconciles, and stop 2's
+  # request is still the one the pane waits for.
+  ck dropped() == droppedBefore
+  ck store.locals.loadingState.val == store_types.lsLoading
 
   deliver(localsAnswer(seqOf(atStop2[0]), 20))
   await settle()
   ck shown() == @["initial_shield=20"]
-  ck dropped() - droppedBefore == 1
+  ck dropped() == droppedBefore
+  ck store.locals.loadingState.val != store_types.lsLoading
   # The component keeps no copy of the answer: on the desktop and the web it
   # subscribes to nothing, and the pane renders the session's store.
   ck component.locals.len == 0
