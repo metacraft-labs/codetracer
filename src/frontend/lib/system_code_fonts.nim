@@ -14,6 +14,7 @@ const
   SystemFontPlatform* = "darwin"
     ## Node's `process.platform` where these files are.
   SystemFontFamily* = "SF Mono"
+  SystemFontMimeType* = "font/otf"
   SystemFontFolder* = "/System/Applications/Utilities/Terminal.app/Contents/Resources/Fonts"
     ## In macOS's sealed system volume: no program and no recording writes there.
   SystemFontFaces* = [

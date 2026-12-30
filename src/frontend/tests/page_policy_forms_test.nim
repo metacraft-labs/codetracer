@@ -31,12 +31,17 @@ template form(name: string; body: untyped) =
     finally: drop(cstring(root))
 
 proc loads(app, file: string; store = ""): bool =
-  requestAllowed($urlOf(cstring(app & "/" & file)), appRoots(app, store))
+  requestAllowed($urlOf(cstring(app & "/" & file)), appFiles(app, store), "script")
+
+proc opens(app, page: string; store = ""): bool =
+  requestAllowed($urlOf(cstring(app & "/" & page)), appFiles(app, store), "mainFrame")
 
 proc putAll(folder: string; files: openArray[string]) =
   for f in files: put(cstring(folder & "/" & f))
 
 template everyFileLoads(app: string; store = "") =
+  check opens(app, "index.html", store)
+  check not opens(app, "ui.js", store)
   for f in Pages: check loads(app, f, store)
   for (_, f, _) in Linked: check loads(app, "public/third_party/" & f, store)
 
@@ -55,7 +60,8 @@ suite "every file of the app loads, form by form":
       put(cstring(app & "/node_modules/" & f))
       link(cstring(up & "../node_modules/" & at), cstring(app & "/public/third_party/" & at))
     everyFileLoads app
-    check loads(app, "../node_modules/xterm/x.css")
+    # The libraries are reached through the app's own `public` alone.
+    check not loads(app, "../node_modules/xterm/x.css")
 
   form "Nix package: a folder of links to other store paths":
     let store = root & "/store"
@@ -89,6 +95,22 @@ suite "every file of the app loads, form by form":
     check loads(app, "../../libs/codetracer-design-system/f.woff2")
     check not loads(app, "../../libs/other/x.js")
     check not loads(app, "../frontend/index.nim")
+
+suite "an app reached through a link":
+  form "its own files load by the address the page uses":
+    let app = root & "/real/src/build-debug-repro"
+    (root & "/real").putAll ["repro.nim", "src/frontend/index.nim", "libs/codetracer-design-system/f.woff2"]
+    app.putAll Pages
+    link(cstring(root & "/real"), cstring(root & "/link"))
+    let named = root & "/link/src/build-debug-repro"
+    for f in Pages: check loads(named, f)
+    check loads(named, "../../libs/codetracer-design-system/f.woff2")
+    # The fonts' folder may be a link of its own.
+    drop(cstring(root & "/real/libs"))
+    put(cstring(root & "/fonts-elsewhere/f.woff2"))
+    link(cstring(root & "/fonts-elsewhere"), cstring(root & "/real/libs/codetracer-design-system"))
+    check loads(named, "../../libs/codetracer-design-system/f.woff2")
+    check not loads(named, "../../repro.nim")
 
 suite "nothing outside the app loads":
   form "a link that leaves an installed app, and what lies beside it":

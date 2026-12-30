@@ -11,7 +11,7 @@
 ## 2. A `file:` request, for any kind of resource, is answered only from the
 ##    app's own folder, and a network request only to the extension marketplace
 ##    or to 127.0.0.1 on a port where a server of this program runs now
-##    (`allowLoopbackPort`). On a `file:` page the policy's 'self' is
+##    (`allowLoopbackPort`). A window itself is one of the app's two pages. On a `file:` page the policy's 'self' is
 ##    every file on the disk, and `frame-src 'none'` lets an `srcdoc` frame
 ##    through, so the policy alone would load what lies beside a recording.
 ##
@@ -20,7 +20,8 @@
 ## https://www.electronjs.org/docs/latest/api/web-request
 
 import std/[jsffi, sequtils, strutils]
-from ../lib/system_code_fonts import isSystemFontFile
+from ../lib/system_code_fonts import isSystemFontFile, SystemFontMimeType
+from ../lib/written_path import plainPath, writtenPath
 
 const PagePolicy* =
   "default-src 'self'; script-src 'self'; " &
@@ -67,14 +68,10 @@ proc loopbackPortAllowed(port: string): bool =
   loopbackServers.keepItIf(it.alive())
   loopbackServers.anyIt(it.port == port)
 
-proc resolvedFilePath(url: cstring): cstring {.importjs: """((address) => {
-    try {
-      const u = new URL(address);
-      return u.host ? '' : require('fs').realpathSync.native(require('url').fileURLToPath(u));
-    } catch (e) { return ''; }
+proc resolvedFilePath(path: cstring): cstring {.importjs: """((path) => {
+    try { return require('fs').realpathSync.native(path); } catch (e) { return ''; }
   })(#)""".}
-  ## The file behind a `file:` URL with every link followed; "" when there is
-  ## none, or when the URL names another machine.
+  ## `path` with every link followed; "" when there is no such file.
 
 proc folderRoots(folder, store: cstring): seq[cstring] {.importjs: """((folder, store) => {
     const fs = require('fs'), path = require('path');
@@ -127,7 +124,19 @@ proc appRoots*(folder: string; store = "/nix/store"): seq[string] =
   ## its `public/third_party` lead to, its JavaScript libraries.
   for root in folderRoots(cstring(folder), cstring(store)): result.add $root
 
-proc pathSeparator(): cstring {.importjs: "require('path').sep@".}
+func writtenRoots*(folder: string; roots: seq[string]; windows = false): seq[string] =
+  ## The folders an address may name before the file system is asked: `roots`,
+  ## and the same ones as the page writes them, which is from the folder it was
+  ## loaded from (`folder` may itself be reached through a link).
+  result = roots
+  let written = plainPath(folder, windows)
+  if written.len == 0: return
+  result.add written
+  const Fonts = "libs/codetracer-design-system"
+  # More than the app's own folder: a source checkout, or the Nix package,
+  # beside which this names nothing.
+  if roots.len > 1: result.add plainPath(folder & "/../../" & Fonts, windows)
+
 
 proc hostPlatform(): cstring {.importjs: "(process.platform@)".}
 
@@ -149,19 +158,23 @@ proc onRequest(session: JsObject; mayLoad: proc(url, resourceType: cstring): boo
       if (refused) noteRefused(details.resourceType + ' ' + details.url);
       answer({ cancel: refused }); })""".}
 
-proc onDocumentAnswer(session: JsObject; policy: cstring) {.importjs: """
-  ((session, policy) => session.webRequest.onHeadersReceived((details, answer) => {
-    if (details.resourceType !== 'mainFrame' && details.resourceType !== 'subFrame') {
-      answer({});
-      return;
-    }
+proc onAnswer(session: JsObject; policy, fontType: cstring;
+              isSystemFont: proc(url, resourceType: cstring): bool) {.importjs: """
+  ((session, policy, fontType, isSystemFont) => session.webRequest.onHeadersReceived((details, answer) => {
+    const document = details.resourceType === 'mainFrame' || details.resourceType === 'subFrame';
+    let font = false;
+    try { font = !document && isSystemFont(details.url, details.resourceType); } catch (e) {}
+    if (!document && !font) { answer({}); return; }
+    const name = document ? 'Content-Security-Policy' : 'Content-Type';
     const headers = {};
-    for (const [name, value] of Object.entries(details.responseHeaders || {})) {
-      if (name.toLowerCase() !== 'content-security-policy') headers[name] = value;
+    for (const [key, value] of Object.entries(details.responseHeaders || {})) {
+      if (key.toLowerCase() !== name.toLowerCase()) headers[key] = value;
     }
-    headers['Content-Security-Policy'] = [policy];
+    headers[name] = [document ? policy : fontType];
     answer({ responseHeaders: headers });
-  }))(#, #)""".}
+  }))(#, #, #, #)""".}
+  ## The policy goes with every document; the system's font files are
+  ## answered as fonts and as nothing else.
 
 proc urlPart(url, part: cstring): cstring {.importjs:
   "((u, p) => { try { return new URL(u)[p]; } catch (e) { return ''; } })(#, #)".}
@@ -174,14 +187,51 @@ func fileAllowed*(path: string; roots: openArray[string];
 
 const MarketplaceHost = "marketplace.codetracer.com"
 
-proc requestAllowed*(url: string; roots: openArray[string];
+type AppFiles* = object
+  ## Where the app's files lie: as addresses name them, and resolved.
+  written*, resolved*: seq[string]
+  pages*: seq[string]
+    ## The files a window or a frame may BE, as addresses name them.
+
+const WindowPages* = ["index.html", "subwindow.html"]
+  ## What `index/window` and `index/install` load.
+
+proc appFiles*(folder: string; store = "/nix/store"; platform = ""): AppFiles =
+  let roots = appRoots(folder, store)
+  result = AppFiles(written: writtenRoots(folder, roots, platform == "win32"), resolved: roots)
+  for page in WindowPages:
+    result.pages.add plainPath(folder & "/" & page, platform == "win32")
+
+proc fileRequestAllowed(url: string; files: AppFiles; resourceType, platform: string): bool =
+  ## Judged twice. First as written, by its text alone: an address outside the
+  ## app is refused without a file-system call, since such a call can reach
+  ## another machine (`lib/written_path`). Then with every link followed.
+  let windows = platform == "win32"
+  let separator = if windows: '\\' else: '/'
+  let written = writtenPath(url, windows)
+  written.len > 0 and
+    fileAllowed(written, files.written, resourceType, platform, separator) and
+    fileAllowed($resolvedFilePath(cstring(written)), files.resolved, resourceType, platform, separator)
+
+proc requestAllowed*(url: string; files: AppFiles;
                      resourceType = ""; platform = ""): bool =
-  ## Rule 2, for one request. A scheme it does not name (`data:`, `blob:`, the
-  ## developer tools' own) is the policy's to judge.
-  case $urlPart(cstring(url), "protocol")
-  of "file:":
-    fileAllowed($resolvedFilePath(cstring(url)), roots, resourceType, platform,
-                ($pathSeparator())[0])
+  ## Rule 2, for one request.
+  let scheme = $urlPart(cstring(url), "protocol")
+  # The developer tools' own window; no page can go there.
+  if scheme == "devtools:": return true
+  # A whole document is one of the app's two pages, by whatever scheme: 'self'
+  # in the policy means the document's own origin, so a window that went to a
+  # permitted server would run that server's scripts, with Node. A frame only
+  # shows what the page writes into it (`srcdoc`), which asks for nothing.
+  if resourceType == "subFrame": return false
+  if resourceType == "mainFrame":
+    let windows = platform == "win32"
+    return scheme == "file:" and
+      files.pages.anyIt(liesIn(writtenPath(url, windows), [it], (if windows: '\\' else: '/'))) and
+      fileRequestAllowed(url, files, resourceType, platform)
+  # A scheme not named here (`data:`, `blob:`) is the policy's to judge.
+  case scheme
+  of "file:": fileRequestAllowed(url, files, resourceType, platform)
   of "http:", "https:", "ws:", "wss:":
     # Named hosts, not refused ones: this machine has too many names to list
     # (`localhost.`, `[::127.0.0.1]`, any DNS name that points here), and a
@@ -196,8 +246,10 @@ proc installPagePolicy*(session: JsObject; appFolder: string) =
   ## Set both rules on `session`; `appFolder` holds the windows' pages.
   ## The session's permission handlers are the window guard's, not set here:
   ## Electron keeps one of each.
-  let roots = appRoots(appFolder)
   let platform = $hostPlatform()
+  let files = appFiles(appFolder, platform = platform)
   onRequest(session, proc(url, resourceType: cstring): bool =
-    requestAllowed($url, roots, $resourceType, platform))
-  onDocumentAnswer(session, cstring(PagePolicy))
+    requestAllowed($url, files, $resourceType, platform))
+  onAnswer(session, cstring(PagePolicy), cstring(SystemFontMimeType),
+    proc(url, resourceType: cstring): bool =
+      isSystemFontFile(writtenPath($url, platform == "win32"), $resourceType, platform))

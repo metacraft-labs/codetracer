@@ -4,7 +4,7 @@
 
 import std/[jsffi, unittest]
 import ../index/page_policy
-import ../lib/system_code_fonts
+import ../lib/[system_code_fonts, written_path]
 
 proc newSession(): JsObject {.importjs: """(() => { const s = { webRequest: {
     onBeforeRequest: (f) => { s.before = f; }, onHeadersReceived: (f) => { s.headers = f; } } };
@@ -13,6 +13,13 @@ proc verdict(s: JsObject; url, kind: cstring): cstring {.importjs: """((s, url, 
     let said = 'no answer';
     s.before({ url: url, resourceType: kind }, (a) => { said = a.cancel ? 'refused' : 'loads'; });
     return said; })(#, #, #)""".}
+proc onPlatform(name: cstring) {.importjs: "Object.defineProperty(process, 'platform', { value: # })".}
+proc platformNow(): cstring {.importjs: "(process.platform@)".}
+proc typeOf(s: JsObject; url, kind: cstring): cstring {.importjs: """((s, url, kind) => {
+    let got = 'no answer';
+    s.headers({ url: url, resourceType: kind, responseHeaders: { 'content-type': ['text/html'] } }, (a) => {
+      got = a.responseHeaders ? JSON.stringify(a.responseHeaders) : 'as it was'; });
+    return got; })(#, #, #)""".}
 proc policyOf(s: JsObject; kind: cstring): cstring {.importjs: """((s, kind) => {
     let got = 'no answer';
     s.headers({ resourceType: kind, responseHeaders: { 'content-security-policy': ['weaker'], 'X-Kept': ['1'] } }, (a) => {
@@ -20,11 +27,20 @@ proc policyOf(s: JsObject; kind: cstring): cstring {.importjs: """((s, kind) => 
     return got; })(#, #)""".}
 proc scratch(): cstring {.importjs: """(() => { const fs = require('fs'), path = require('path');
     const d = fs.realpathSync(fs.mkdtempSync(path.join(require('os').tmpdir(), 'ct-rule-')));
-    fs.mkdirSync(path.join(d, 'app')); fs.writeFileSync(path.join(d, 'app', 'ui.js'), 'x'); fs.writeFileSync(path.join(d, 'x.js'), 'x');
+    fs.mkdirSync(path.join(d, 'app')); for (const f of ['ui.js', 'index.html', 'subwindow.html', 'other.html']) fs.writeFileSync(path.join(d, 'app', f), 'x'); fs.mkdirSync(path.join(d, 'app', 'index.html.d')); fs.writeFileSync(path.join(d, 'app', 'index.html.d', 'x.html'), 'x'); fs.writeFileSync(path.join(d, 'x.js'), 'x');
     return d; })(@)""".}
 proc drop(folder: cstring) {.importjs: "require('fs').rmSync(#, { recursive: true, force: true })".}
 
-const Kinds = ["mainFrame", "subFrame", "script", "stylesheet", "image", "font", "object", "xhr", "ping", "media", "webSocket", "other"]
+proc countCalls() {.importjs: """(() => { const fs = require('fs'); globalThis.fsCalls = [];
+    for (const n of ['existsSync', 'statSync', 'lstatSync', 'openSync', 'readFileSync', 'readdirSync', 'accessSync', 'opendirSync', 'readlinkSync']) {
+      const was = fs[n]; fs[n] = function (p) { fsCalls.push(n + ' ' + p); return was.apply(this, arguments); }; }
+    const real = fs.realpathSync, native = real.native;
+    fs.realpathSync = function (p) { fsCalls.push('realpath ' + p); return real.apply(this, arguments); };
+    fs.realpathSync.native = function (p) { fsCalls.push('realpath ' + p); return native.apply(this, arguments); }; })(@)""".}
+proc callsSoFar(): int {.importjs: "(fsCalls.length@)".}
+
+const Documents = ["mainFrame", "subFrame"]
+const Kinds = ["script", "stylesheet", "image", "font", "object", "xhr", "ping", "media", "webSocket", "other"]
 
 suite "the page rules on a session":
   let root = $scratch()
@@ -37,12 +53,51 @@ suite "the page rules on a session":
       check ask("file://" & root & "/app/ui.js", kind) == "loads"
       for outside in ["/x.js", "/app/../x.js", "/app/%2e%2e/x.js", "/app/..%2fx.js", "/app/none.js"]:
         check ask("file://" & root & outside, kind) == "refused"
+        for document in Documents: check ask("file://" & root & outside, document) == "refused"
       check ask("file://host/share/x.js", kind) == "refused"
 
+  test "a window is one of the app's two pages, and nothing else":
+    let app = "file://" & root & "/app/"
+    for page in ["index.html", "subwindow.html", "index.html?a=1", "index.html#x", "public/../index.html"]:
+      check ask(app & page, "mainFrame") == "loads"
+    var alive = true
+    allowLoopbackPort(4010, proc(): bool = alive)
+    for url in [app & "other.html", app & "ui.js", app, app & "index.html/x", app & "index.html.d/x.html", app & "INDEX.html",
+                "http://127.0.0.1:4010/", "http://127.0.0.1:4010/index.html", "https://marketplace.codetracer.com/", "https://example.com/",
+                "blob:file:///0c1d", "blob:null/0c1d", "data:text/html,x", "about:blank", "javascript:0", "filesystem:file:///temporary/x.html", "ftp://example.com/"]:
+      check ask(url, "mainFrame") == "refused"
+    for url in [app & "index.html", app & "other.html", "http://127.0.0.1:4010/", "https://marketplace.codetracer.com/", "blob:null/0c1d", "data:text/html,x"]:
+      check ask(url, "subFrame") == "refused"
+    check ask("http://127.0.0.1:4010/", "xhr") == "loads"
+    alive = false
+
+  test "an address outside the app is refused without asking the file system":
+    countCalls()
+    for url in ["file://server/share/x.js", "file:////server/share/x.js", "file://///server/share/x.js", "file:///%5C%5Cserver%5Cshare%5Cx.js",
+                "file:///\\\\server\\share\\x.js", "file:///net/host/x.js", "file:///Network/Servers/host/x.js", "file:///home/other/x.js",
+                "file://" & root & "/x.js", "file://" & root & "/app/../x.js", "file://" & root & "/app/%2e%2e/x.js", "file://" & root & "/app/..%2fx.js",
+                "file://" & root & "/app-other/x.js", "file://" & root & "/app/a%00.js", "file://" & root & "/app/%zz.js", "file:///"]:
+      for kind in ["script", "font", "image", "mainFrame"]: check ask(url, kind) == "refused"
+    check callsSoFar() == 0
+    check ask("file://" & root & "/app/ui.js") == "loads"
+    check callsSoFar() == 1
+
   test "the policy goes with every document, in place of any other, and with nothing else":
-    for kind in ["mainFrame", "subFrame"]:
+    for kind in Documents:
       check $session.policyOf(cstring(kind)) == "Content-Security-Policy,X-Kept=" & PagePolicy
     check $session.policyOf("script") == "as it was"
+
+  test "on macOS the system's font files are answered as fonts, and only they":
+    let was = platformNow()
+    let mac = newSession()
+    onPlatform("darwin")
+    installPagePolicy(mac, root & "/app")
+    onPlatform(was)
+    for face in SystemFontFaces:
+      check $mac.typeOf(cstring("file://" & face.path), "font") == """{"Content-Type":["font/otf"]}"""
+      check $mac.typeOf(cstring("file://" & face.path), "xhr") == "as it was"
+      check $session.typeOf(cstring("file://" & face.path), "font") == "as it was"
+    check $mac.typeOf(cstring("file://" & SystemFontFolder & "/other.otf"), "font") == "as it was"
 
   test "a local server is reached on 127.0.0.1 from when it is listed until it ends":
     var runs = true
@@ -76,6 +131,19 @@ suite "the page rules on a session":
   drop(cstring(root))
 
 suite "files on other systems":
+  test "Windows: what an address names is read from its text":
+    check writtenPath("file:///c:/Tools/ct/public/../ui.js", true) == "C:\\Tools\\ct\\ui.js"
+    check writtenPath("file:///C:\\Tools\\ct/a%20b.css?v=1#x", true) == "C:\\Tools\\ct\\a b.css"
+    for url in ["file://server/share/x", "file:////server/share/x", "file:///\\\\server\\share\\x", "file:///%5c%5cserver/x", "file:///\\\\?\\C:\\x",
+                "file:////?/C:/x", "file:///\\\\.\\pipe\\x", "file:////./pipe/x", "file:///Tools/x", "file:///C:x", "file:///C:/../../x",
+                "file:///C:/a/ui.js::$DATA", "file:///C:/a/ui.js.", "file:///C:/a/ui.js%20", "file:///C:/a/%2e%2e%5cx", "http://a/x",
+                "file:///C:/a/NUL", "file:///C:/a/com1.js", "file:///C:/aux/x.js", "file:///C:/a/Lpt9.tar.gz"]:
+      check writtenPath(url, true) == ""
+    for url in ["file:///C:/a/null.js", "file:///C:/a/com.js", "file:///C:/console/x.js", "file:///C:/a/com10.js"]:
+      check writtenPath(url, true) != ""
+    let roots = writtenRoots("c:\\Tools\\ct", @["C:\\Tools\\ct"], true)
+    check fileAllowed(writtenPath("file:///C:/tools/CT/ui.js", true), roots, "script", "win32", '\\')
+    check not fileAllowed(writtenPath("file:///C:/tools/ct/../x.js", true), roots, "script", "win32", '\\')
   test "Windows: a drive letter and names compare without case, and folders whole":
     for path in ["C:\\Tools\\ct\\index.html", "c:\\tools\\ct\\public\\x.css", "C:\\TOOLS\\CT"]:
       check fileAllowed(path, ["c:\\tools\\ct"], "script", "win32", '\\')
