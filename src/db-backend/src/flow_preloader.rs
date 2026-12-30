@@ -868,9 +868,18 @@ impl<'a> CallFlowPreloader<'a> {
             // INSTANCE, so widening never moves us into a different call.
             if step_id.0 == 0 && self.mode == FlowMode::Call && self.location.line > 0 {
                 replay.jump_to(StepId(0))?;
-                let bp = replay.add_breakpoint(&self.location.path, self.location.line, None, None)?;
-                let hit = replay.step(Action::Continue, true)?;
-                let _ = replay.delete_breakpoint(&bp);
+                // A continue looks only at the steps after the one it starts
+                // on, so the opening step is asked first: a stop there names
+                // the line of a step the recording may never come back to.
+                let opening = replay.load_location(&mut self.walk_expr_loader)?;
+                let hit = if opening.path == self.location.path && opening.line == self.location.line {
+                    true
+                } else {
+                    let bp = replay.add_breakpoint(&self.location.path, self.location.line, None, None)?;
+                    let hit = replay.step(Action::Continue, true)?;
+                    let _ = replay.delete_breakpoint(&bp);
+                    hit
+                };
                 if hit {
                     let at_line_loc = replay.load_location(&mut self.walk_expr_loader)?;
                     match replay.jump_to_call(&at_line_loc) {

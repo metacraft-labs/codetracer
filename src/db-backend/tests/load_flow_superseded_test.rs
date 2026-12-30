@@ -191,6 +191,15 @@ fn only_the_newest_of_the_queued_load_flows_runs() {
                     "the flow failed: {}",
                     e.body["errorMessage"]
                 );
+                // The stop is the recording's opening step, whose line no later
+                // step visits: its flow is the enclosing call's all the same.
+                assert!(
+                    e.body["viewUpdates"][0]["steps"]
+                        .as_array()
+                        .is_some_and(|steps| !steps.is_empty()),
+                    "the flow of the opening step has steps: {}",
+                    e.body
+                );
                 flow_events += 1;
             }
             DapMessage::Event(e) => seen.push(format!("event {}", e.event)),
