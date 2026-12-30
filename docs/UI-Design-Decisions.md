@@ -4977,7 +4977,7 @@ a hole cut into it.
   its focus outline. Error and disabled are unchanged, as in the code.
 
 ```guard
-src/frontend/styles/components/checkmark.styl :: --ct-checkmark-bg: by-mode(colors-ui-surface-primary-secondary, colors-ui-surface-primary-default)
+src/frontend/styles/components/checkmark.styl :: CHECK_REST_FILL = by-mode(colors-ui-surface-primary-secondary, colors-ui-surface-primary-default)
 ```
 
 ### D-141: Pill text is 12px; a pill in capitals is 10px
@@ -5023,6 +5023,47 @@ src/frontend/styles/components/search_results.styl :: height: 1.125rem // the pi
 src/frontend/styles/components/text_editor.styl :: font-size: 0.75rem // D-141: pill text is 12px
 src/frontend/styles/components/sequence_diagram.styl :: font-size: 0.75rem // D-141: pill text is 12px
 src/frontend/styles/components/event_log.styl :: font-size: 0.75rem // D-141: pill text is 12px
+```
+
+### D-143: A disabled checkbox keeps its box
+
+Part 126. Nikolay, 2026-12-29, after D-140: a disabled, empty checkbox was
+invisible in the dark theme. Its box dropped its outline and took a flat
+`surface/primary/disabled` fill, which there is the panel's own grey
+(#282828), so only the words showed. The checkbox with its words (D-137,
+`.ct-check-button`) did something else again: the whole control faded to
+45 %, so a ticked one still showed a faint brand tint.
+
+- **The box stays, its outline steps down.** A disabled checkbox keeps its
+  resting fill (D-140: `surface/primary/secondary` in Dark,
+  `surface/primary/default` in Light) and draws its 1px outline in
+  `border/secondary` (#3A3A3A in Dark, #CFCCC7 in Light), quieter than an
+  enabled box's `border/primary` (#565656 / #A8A49C). Chosen from three
+  looks shown side by side: `border/disabled` (#333333) all but vanished in
+  Dark; a filled `surface/primary/tertiary` square read as a control that is
+  on, against D-140's empty box.
+- **The mark is grey, never the brand tint.** A ticked or half-ticked
+  disabled box shows its tick or bar in `icon/primary/disabled`, so it never
+  reads as switched on.
+- **Never faded.** As D-20 keeps a disabled button's fill and greys only its
+  words, icon or border, the checkbox with its words is no longer faded with
+  `opacity`: its words take `text/primary/disabled` and its box the look
+  above. Disabled by `disabled` or `aria-disabled="true"`, on the button or
+  on a box that is a checkbox itself.
+- **Every checkbox.** Set once in `checkmark.styl`: the real input
+  (`:disabled`), the field (`data-disabled`), the menu row
+  (`.ct-menu-item--disabled`), the checkbox with its words and the box
+  itself.
+- **Figma.** On the ❖ Checkbox page (set 598:2395) the nine
+  `status=disabled` variants fill with `surface/field/panel` and carry a 1px
+  inside stroke in `border/secondary`; their marks keep
+  `icon/primary/disabled`.
+
+```guard
+src/frontend/styles/components/checkmark.styl :: --ct-checkmark-border: colors-ui-border-secondary !important
+src/frontend/styles/components/checkmark.styl :: --ct-checkmark-bg: CHECK_REST_FILL !important
+src/frontend/styles/components/checkmark.styl :: .ct-check-button:disabled .ct-checkmark
+src/frontend/styles/components/checkmark.styl :: color: colors-ui-text-primary-disabled
 ```
 
 ## Standing rules
