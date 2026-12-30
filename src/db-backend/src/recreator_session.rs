@@ -2774,14 +2774,16 @@ while True:
     #[test]
     fn a_starting_worker_that_is_working_is_waited_for_past_the_startup_timeout() {
         let base = Duration::from_millis(400);
-        let ready_at = Instant::now() + base * 3;
 
         let mut busy = std::process::Command::new("sh")
             .args(["-c", "while :; do :; done"])
             .spawn()
             .expect("sh");
         let mut progress = WorkerProgress::deferred(Some(busy.id()));
+        // Taken after the spawn: on a loaded host the spawn itself takes long
+        // enough to make the wait measured from here shorter than three bases.
         let waited = Instant::now();
+        let ready_at = waited + base * 3;
         let busy_result = wait_for_worker_socket(
             || (Instant::now() >= ready_at).then_some("connected"),
             || Ok(()),
@@ -2795,17 +2797,37 @@ while True:
         assert!(busy_waited >= base * 3, "it was waited for past base: {busy_waited:?}");
 
         let mut idle = std::process::Command::new("sleep").arg("30").spawn().expect("sleep");
+        // Its own start is work too: wait until it sleeps.
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !describe_worker_tree(idle.id()).contains(" sleep S ") && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
         let mut progress = WorkerProgress::deferred(Some(idle.id()));
-        let waited = Instant::now();
-        let idle_result = wait_for_worker_socket(|| None::<&str>, || Ok(()), &mut progress, base);
-        let idle_waited = waited.elapsed();
+        // Attempts to connect, and not elapsed time, show that it gave up
+        // after one base: the first attempt comes after the wait has started,
+        // so at most one can come a base or more after it, however slow the
+        // host is.
+        let mut first_attempt = None;
+        let mut attempts_past_base = 0;
+        let idle_result = wait_for_worker_socket(
+            || {
+                let now = Instant::now();
+                if now >= *first_attempt.get_or_insert(now) + base {
+                    attempts_past_base += 1;
+                }
+                None::<&str>
+            },
+            || Ok(()),
+            &mut progress,
+            base,
+        );
         let _ = idle.kill();
         let _ = idle.wait();
         let err = idle_result.expect_err("an idle worker is given up on");
         assert!(err.contains("with the worker idle"), "{err}");
         assert!(
-            idle_waited < base * 3,
-            "given up after one base, not more: {idle_waited:?}"
+            attempts_past_base <= 1,
+            "given up after one base, not more: {attempts_past_base} attempts past it"
         );
     }
 
