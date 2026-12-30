@@ -2,7 +2,7 @@ import
   std/[jsffi, jsconsole, strutils],
   lib/[ jslib, electron_lib ],
   index/[ args, ipc_utils, electron_vars, server_config, config, window,
-          navigation_guard, page_policy ],
+          navigation_guard, page_policy, agent_harbor_calls ],
   index/ipc_subsystems/ui_mcp_bridge,
   ../common/ct_home
 from ../common/paths import codetracerExeDir
@@ -167,6 +167,8 @@ when not defined(server):
     electron_vars.app.js.setAppUserModelId "com.codetracer.CodeTracer"
     # Before the first window opens: every window uses this session.
     installPagePolicy(electron.session.defaultSession, $codetracerExeDir)
+    installAgentHarborCalls(electron.ipcMain,
+      "file://" & $codetracerExeDir & "/index.html")
     discard ready()
 else:
   readyVar = functionAsJs(ready)

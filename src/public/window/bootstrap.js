@@ -23,6 +23,10 @@
 // throws from the bootstrap below.
 Error.stackTraceLimit = 200;
 
+// The Agent Harbor key given for one launch belongs to the main process
+// (`src/frontend/index/agent_harbor_calls.nim`); the page has no use for it.
+delete process.env.CODETRACER_AGENT_HARBOR_API_KEY
+
 self.module = undefined
 self.process.browser = true
 

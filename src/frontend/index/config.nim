@@ -1,6 +1,6 @@
 import
   std / [ async, jsffi, os, strformat, strutils, sequtils, jsconsole ],
-  electron_vars, served_client, tab_answers, source_reads,
+  electron_vars, served_client, tab_answers, source_reads, agent_harbor_calls,
   ../[ config, types, lang ],
   ../lib/[ jslib, electron_lib, misc_lib ],
   ./layout_config_repair,
@@ -514,6 +514,9 @@ proc loadConfig*(main: js, startOptions: StartOptions, home: cstring = cstring""
       let argsEnv = envOrEmpty(cstring"CODETRACER_AGENT_HARBOR_AGENT_ARGS")
       if argsEnv.len > 0:
         config.agentHarbor.agentArgs = parseJsonStringArray(argsEnv)
+    when not defined(server):
+      # The windows are sent this object: the server's key stays here.
+      keepHarborKey(config)
     return config
   except CatchableError:
     errorPrint "load config or init shortcut map error: ", getCurrentExceptionMsg()

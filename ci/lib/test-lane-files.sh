@@ -1735,10 +1735,13 @@ test_lane_files() {
 		# The desktop page's rules (`index/page_policy.nim`,
 		# `lib/system_code_fonts.nim`): what its session's listeners answer,
 		# every installed form's folder built in a scratch directory, and the
-		# system's code font.
+		# system's code font; and the Agent Harbor calls the main process makes
+		# for the page (`index/agent_harbor_calls.nim`), against a server the
+		# test starts on a loopback port of its own.
 		echo src/frontend/tests/page_policy_rule_test.nim
 		echo src/frontend/tests/page_policy_forms_test.nim
 		echo src/frontend/tests/system_code_fonts_test.nim
+		echo src/frontend/tests/agent_harbor_calls_test.nim
 		# The source list a Nim build leaves (`build_sources.nim`), as the
 		# renderer reads it: a broken one is refused, not taken for empty.
 		echo src/frontend/tests/build_sources_test.nim
