@@ -786,7 +786,7 @@ package codeTracer:
     # and keeping the programs found through PATH, plus a reading of the
     # paths those runs did not take (`ci/lib/repro-cargo-slot.sh`,
     # `ci/lib/nim-cache-root.sh`, `ci/lib/web-core-build.sh`) and of
-    # `docs-book-assets`' capture script. The Windows branch is left out, as
+    # the book's capture script. The Windows branch is left out, as
     # in reprobuild's own recipe: there `bash` resolves into Git's `usr/bin`,
     # which carries these utilities beside it. The names the reprobuild stdlib
     # does not define are defined in repro_support/shell_tools.nim and
@@ -3061,27 +3061,11 @@ package codeTracer:
         afterValue = @[bookNimCfg])
       target("docs-book", bookSite)
 
-      # Regenerating the book's screenshots is a SEPARATE target, deliberately
-      # not a dependency of `docs-book`.  The capture drives a real GL trace
-      # through the real visual-replay player, so it needs a GPU-capable
-      # player and two recorder siblings; making the doc build depend on that
-      # would make the docs unpublishable whenever the capture environment is
-      # unavailable.  The images are therefore checked in, and this is the
-      # documented way to refresh them.
-      #
-      # The images cannot silently rot: the book's own suite resolves every
-      # `/assets/...` link against the static tree, so a page may only
-      # reference an image that exists.
-      let bookAssets = ctShell(
-        actionIdValue = "docs-book-assets",
-        commandValue = "CODETRACER_BOOK_SCREENSHOT_DIR=$PWD/" & bookDir &
-          "/static/img/visual_recordings " &
-          "CODETRACER_REAL_VISUAL_TRACE=$PWD/examples/recordings/mcr/linux-x86_64/visual-gl-scene/trace.ct " &
-          "bash scripts/docs/capture-visual-recording-screenshots.sh",
-        extraInputsValue =
-          @["scripts/docs/capture-visual-recording-screenshots.sh"],
-        cacheableValue = false)
-      target("docs-book-assets", bookAssets)
+      # `just capture-book-assets` refreshes the book's screenshots. It is no
+      # target here: `repro build .` runs every target, and the capture needs a
+      # built recorder and a built visual-replay player, and rewrites images
+      # that are checked in. The book's own suite resolves every `/assets/...`
+      # link against the static tree, so a page names only images that exist.
 
     if not (hasFrontendInputs and hasDbBackendRecordInput and hasCtInput):
       # A source-subset checkout intentionally exposes every action whose

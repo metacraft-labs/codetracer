@@ -294,10 +294,10 @@ if [ -n "$ct_reprobuild_host" ]; then
 	# intact and bind the separately committed Apple-arm solve through repro's
 	# whole-build --lock API. The watch CLI has no --lock flag; retain its
 	# existing invocation when build.sh starts its incremental watcher.
-	# `.` schedules every declared target. Two of them cannot pass on a Mac:
-	# `dmg` shells out to system tools the hermetic PATH does not carry, and
-	# `docs-book-assets` needs recorder and player builds. CI builds this same
-	# target (.github/workflows/codetracer.yml); `just build-dmg` names its own.
+	# `.` schedules every declared target. One of them cannot pass on a Mac:
+	# `dmg` shells out to system tools the hermetic PATH does not carry. CI
+	# builds this same target (.github/workflows/codetracer.yml); `just
+	# build-dmg` names its own.
 	#
 	# CODETRACER_REPROBUILD_TARGET may name several selectors, separated by any
 	# whitespace, newlines included (`.#frontend-styles .#frontend-public-resources`):
@@ -321,9 +321,8 @@ if [ -n "$ct_reprobuild_host" ]; then
 			[ "$ct_reprobuild_host" = linux ] &&
 			[ -z "${CI:-}" ]; then
 			# On Linux dev machines (non-CI), use the `codetracer` aggregate which
-			# builds the core app without docs-book-assets. That target requires a
-			# full Playwright/display environment and belongs to CI only.
-			# CI sets $CI and falls through to `.` which includes docs-book-assets.
+			# builds the core app. CI sets $CI and falls through to `.`, which
+			# schedules every declared target, the documentation's included.
 			ct_repro_targets=("codetracer")
 		fi
 	fi
