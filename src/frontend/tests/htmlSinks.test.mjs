@@ -1297,6 +1297,17 @@ const FORBIDDEN = [
   ['a string-bodied timer', /set(Timeout|Interval)\s*\(\s*["'`]/, 'setTimeout("alert(1)", 0)'],
   ["karax's verbatim", /\bverbatim\s*\(/, 'verbatim(html)'],
 ];
+// TRIAGED 2026-12-28 (47a1aa1aa): the main process's guard names two of these
+// to refuse or judge them, and creates neither: the message it logs when it
+// refuses a webview, and the address a frame has whose text the page wrote.
+// Exactly those words are left out below; anything else there is still found.
+const GUARD = 'src/frontend/index/navigation_guard.nim';
+for (const words of ['"index: refused to attach a <webview>"', 'cstring"about:srcdoc"']) {
+  const text = shipped.get(GUARD) ?? '';
+  assertEqual(text.split(words).length - 1, 1, `the guard says ${words} once`);
+  shipped.set(GUARD, text.replace(words, '""'));
+}
+
 let forbiddenChecked = 0;
 for (const [name, pattern, sample, allowed = ''] of FORBIDDEN) {
   assert(pattern.test(sample), `the ${name} pattern matches a known instance`);
@@ -1395,8 +1406,15 @@ assertEqual(shippedMatching(/openExternalUrl\*?\s*[:=]\s*proc/),
   + 'src/frontend/viewmodel/platform/shell.nim',
   'and the set of files that implement the field has not grown');
 assertEqual(shippedMatchesAcross(/window\.open\([^)]*\)/g),
-  "src/frontend/viewmodel/host/browser_tab.nim:window.open(u, '_blank', 'noopener,noreferrer')",
-  'there is exactly one window.open in the front end, behind that check');
+  'src/frontend/ui/shell.nim:window.open(address, cstring"_blank", cstring"noopener") | '
+  + "src/frontend/viewmodel/host/browser_tab.nim:window.open(u, '_blank', 'noopener,noreferrer')",
+  'there are exactly two window.open in the front end, one behind that check');
+// The other is a link in the terminal's output. xterm hands it web addresses
+// only, and only the desktop installs it, where the main process asks the user
+// before anything opens (`index/navigation_guard`).
+assertEqual(shippedMatchesAcross(/[^\n]*\n[^\n]*openTerminalLink\}[^\n]*/g),
+  'src/frontend/ui/shell.nim:  if inElectron:\n    options.linkHandler = js{activate: openTerminalLink}',
+  'and the other is the desktop terminal\'s link, which its window asks about');
 
 // The reason all of this is code execution rather than a defaced panel.  If
 // the renderer is ever hardened, this goes red and the assessment gets reread
@@ -1448,7 +1466,8 @@ assertEqual(shippedMatchesAcross(/"nodeIntegration": true/g),
 // Windows path (+3, one of them a control).
 // 252 -> 251 on 2026-12-28: the pin on the live-session client's `new Function`
 // went with the call; S4 now finds none anywhere.
-const EXPECTED_ASSERTIONS = 251;
+// 251 -> 254 on 2026-12-28: the guard's two sayings and the terminal's link.
+const EXPECTED_ASSERTIONS = 254;
 const total = passed + failed;
 console.log(`\n\x1b[1m${total} assertions, ${failed} failed\x1b[0m`);
 // Trap 4b again, at the top level: a silent skip anywhere above moves this.
