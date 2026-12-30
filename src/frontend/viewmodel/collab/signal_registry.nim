@@ -1202,7 +1202,7 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
     "How many requests the recording served.")
   entries.addEntry("ReplayDataStore", "symbols", vscBackendAuthoritative,
     "The recording's functions (`ct/load-symbols`) are trace data.")
-  entries.addEntry("ReplayDataStore", "sessionGeneration",
+  entries.addEntry("ReplayDataStore", "debugSession",
     vscBackendAuthoritative,
     "Which debugger session the store holds: a fact of the session, not a view.")
 

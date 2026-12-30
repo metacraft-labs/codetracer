@@ -765,13 +765,10 @@ proc createDebugControlsVM*(store: ReplayDataStore;
       topbarSurface: surface,
       disposeProc: dispose,
     )
-    # A different trace behind the same store starts a new history.
-    var seenGeneration = store.sessionGeneration.val
-    createEffect proc() =
-      let generation = store.sessionGeneration.val
-      if generation != seenGeneration:
-        seenGeneration = generation
-        untrack(proc() = vmRef().resetHistory())
+    # The history belongs to one session: a different trace behind the same
+    # store starts a new one.
+    store.perSession proc() =
+      onCleanup(proc() = vmRef().resetHistory())
 
     # Every stop the debugger reaches is offered to the history; a stop is
     # its position AND its tick (`stopIdentityOf`), so two lines at one tick

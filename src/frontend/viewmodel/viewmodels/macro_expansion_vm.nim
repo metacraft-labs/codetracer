@@ -300,12 +300,9 @@ proc createMacroExpansionVM*(store: ReplayDataStore): MacroExpansionVM =
       disposeProc: dispose)
     let vmRef = proc(): MacroExpansionVM = vm
     if not store.isNil:
-      var seenGeneration = store.sessionGeneration.val
-      createEffect proc() =
-        let generation = store.sessionGeneration.val
-        if generation != seenGeneration:
-          seenGeneration = generation
-          untrack(proc() = vmRef().clear())
+      # The expansions opened belong to one session.
+      store.perSession proc() =
+        onCleanup(proc() = vmRef().clear())
       createEffect proc() =
         let stop = store.stop.val
         untrack(proc() = vmRef().adoptStop(stop))

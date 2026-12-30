@@ -22,7 +22,7 @@ import std/[json, options, strutils, tables]
 # package graph (CodeTracer-Embed-SDK.md §3.2). See vm_log.nim.
 import ../vm_log
 
-import isonim/core/[signals, owner, async_compat, batch]
+import isonim/core/[signals, computation, owner, async_compat, batch]
 import isonim/viewmodel
 
 import ../backend/backend_service
@@ -387,6 +387,12 @@ type
     applied*: bool
       ## The verdict, meaningful once `answered`.
 
+  DebugSession* = ref object
+    ## One debugger session behind the store, from the moment a backend
+    ## becomes reachable for a trace until one becomes reachable for a
+    ## different trace. Its identity is the session: nothing counts sessions,
+    ## and nothing compares a remembered copy (`ReplayDataStore.debugSession`).
+
   ReplayDataStore* = ref object of ViewModel
     ## Central reactive store.  Created via `createReplayDataStore`.
     storeId*: int  ## Unique identity for diagnostics — assigned in createReplayDataStore.
@@ -503,10 +509,11 @@ type
       ## viewport reports with (Viewport-Driven-Loading V2). Immediate by
       ## default; a host that reports on every resize and scroll event (the
       ## DOM's) installs a deferring one, a test a `TestClock`'s.
-    sessionGeneration*: Signal[int]
-      ## Bumped each time a backend becomes reachable for a different trace
-      ## (`resetForNewSession`). What a ViewModel remembers across stops —
-      ## the toolbar's jump history — starts again on it.
+    debugSession*: Signal[DebugSession]
+      ## The debugger session the store holds: a new one each time a backend
+      ## becomes reachable for a different trace (`resetForNewSession`).
+      ## What a ViewModel remembers across stops — the toolbar's jump
+      ## history — belongs to one session; `perSession` scopes it.
     localsLoadedByHost*: bool
       ## The host requests and applies the locals itself, synchronously, after
       ## each stop (`headless_session.fetchLocals` / `applyLocals`, which the
@@ -875,6 +882,18 @@ proc clearEventLog*(store: ReplayDataStore)
   ## Forward-declared: the event-log appliers are grouped with the other
   ## response handlers further down, and this is the one caller above them.
 
+proc perSession*(store: ReplayDataStore; fn: proc()) =
+  ## Runs `fn` for the session the store holds now, and again for every
+  ## later one, untracked. Each run is a scope of its own under the caller's
+  ## owner: it ends when the next session begins (`resetForNewSession`), or
+  ## when the caller's owner is disposed. A cleanup `fn` registers
+  ## (`onCleanup`) runs at that end, which is where a ViewModel forgets what
+  ## it remembered of the session. Nothing runs for a session twice, and the
+  ## first session ends like any other.
+  createEffect proc() =
+    discard store.debugSession.val
+    untrack(fn)
+
 proc resetForNewSession*(store: ReplayDataStore) =
   ## Forget the requests a previous session — or no session at all — left
   ## outstanding, now that there is a backend able to answer.
@@ -918,7 +937,7 @@ proc resetForNewSession*(store: ReplayDataStore) =
   ## never answered.
   store.requestTracker.clear()
   store.locals.loadingState.val = lsIdle
-  store.sessionGeneration.val = store.sessionGeneration.val + 1
+  store.debugSession.val = DebugSession()
   # AND THE PREVIOUS RECORDING'S EVENT ROWS GO WITH THEM. All three call sites
   # in `ui_js.nim` run at the moment a backend first becomes reachable for a
   # DIFFERENT trace — two immediately before `DapLaunch`, one on the web path
@@ -1099,7 +1118,7 @@ proc createReplayDataStore*(backend: BackendService): ReplayDataStore =
     when defined(js):
       vmDebug "[PIPELINE] createReplayDataStore: creating store id=" & $assignedId
     let store = ReplayDataStore(
-      sessionGeneration: createSignal(0),
+      debugSession: createSignal(DebugSession()),
       storeId: assignedId,
       stops: initStopTimeline(),
       viewportScheduler: immediateScheduler(),
