@@ -431,7 +431,7 @@ jobs:
         run: bash ci/test/wasm-recordings-ci-test.sh
       - name: Build the recorder's dev shell within the container's memory
         working-directory: ../codetracer-wasm-recorder
-        run: bash "$GITHUB_WORKSPACE/ci/realise-within-memory.sh" nix develop . --command true
+        run: bash "$GITHUB_WORKSPACE/ci/realise-within-memory.sh" nix develop . --profile "${CT_GCROOT_DIR:-$RUNNER_TEMP}/codetracer-wasm-recorder-shell" --command true
 
       # Each producer owns its compiler and trace-writer dependencies.
       - name: Build the wazero replayer
