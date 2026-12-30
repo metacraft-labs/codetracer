@@ -5011,8 +5011,9 @@ code.
 - **Find in Files' badge** keeps its 4.75rem width (its capitals stay 10px)
   and takes the pill's 18px height (was 16px).
 - **Buttons that look like pills** (`ds-badge-button()`) were already 12px.
-- **Figma:** the library `badge` (4137:55) still has 10px text until it is
-  updated to match.
+- **Figma:** the library `badge` (4137:55) matches: all 10 variants use the
+  `label/label-md` text style (12px, line height 16), still 18px tall. Figma
+  has no capitals badge, so the 10px capitals rule lives in code only.
 
 ```guard
 src/frontend/styles/components/shared_widgets.styl :: font-size: unit(type-ui-size-label-md / 16, 'rem')
@@ -5023,6 +5024,52 @@ src/frontend/styles/components/search_results.styl :: height: 1.125rem // the pi
 src/frontend/styles/components/text_editor.styl :: font-size: 0.75rem // D-141: pill text is 12px
 src/frontend/styles/components/sequence_diagram.styl :: font-size: 0.75rem // D-141: pill text is 12px
 src/frontend/styles/components/event_log.styl :: font-size: 0.75rem // D-141: pill text is 12px
+```
+
+### D-142: A code comment is readable: the editor's comment colour everywhere
+
+Part 125. Nikolay, 2026-12-29, after part123 found that the design system's
+comment colour, Dracula's blue-grey `#6272a4`, reads 3.1:1 on the dark panel
+(2.8:1 on a hovered row, 2.2:1 on the current line), under WCAG AA's 4.5:1.
+He chose, from three side by side, the editor's own comment green over a
+lighter blue-grey: it is already the app's colour (no new hex), and the main
+code editor, the terminal pane and GPUI already paint comments with it, so the
+desktop's panels were the odd ones out.
+
+- **Comments in the dark theme** are the editor theme's comment colour,
+  `#94bb8a` (doc comments `#8fbd84`): 6.8:1 on the panel, 6.2:1 hovered,
+  4.8:1 on the current line. In the Instructions panel (disassembly, generated
+  C and circuit opcodes, `low_level_code.styl`) and in Shader Debug
+  (`shader_debug.styl`). The colour comes from the Monaco theme file, as the
+  terminal pane's does: `scripts/tokens-to-styl.sh` now also writes its
+  `comment` and `comment.doc` rules into `editor-theme.styl`
+  (`editor-theme-rule-comment`, `-comment-doc`), so an edit of the editor
+  theme moves the panels with it.
+- **The light theme keeps its comment colour** (Alucard `#6c664b`, 5.3:1 on
+  the panel); its stylesheet compiles byte-identically.
+- **The terminal's two dim colours** (a recorded program's output in Terminal
+  Output, Shell and BUILD, dark theme): black was the tertiary code grey
+  `#727272` and bright black the comment blue-grey, both 3.1:1. They are now
+  the design system's grey-300 `#919191` (4.7:1) and grey-250 `#a2a2a2`
+  (5.8:1), a step below white (`#c8c8c8`), so dim output still reads as dim.
+  Their background tints follow. Reverse-video text (black on the white
+  tint) goes from 2.1:1 to 3.2:1, still under 4.5:1 because its ground is a
+  faint grey tint; the PLAT-52 desktop answer records the new black. The
+  terminal and GPUI front-ends draw a program's output from their own shared
+  palette (`AnsiPalette16`) and are not changed here.
+- **Not changed:** the design system's `colors/editor/syntax/comment` token
+  itself (other products may use Dracula as published); the main editor's
+  light comment red `#a53746`, which is 5.9:1 on the editor but 4.48:1 on its
+  current-line fill.
+
+```guard
+scripts/tokens-to-styl.sh :: STYL_RULE_SCOPES = ("comment", "comment.doc")
+src/frontend/styles/generated/editor-theme.styl :: editor-theme-rule-comment = #94bb8a
+src/frontend/styles/components/low_level_code.styl :: color: by-mode(editor-theme-rule-comment, colors-editor-syntax-comment)
+src/frontend/styles/components/low_level_code.styl :: color: by-mode(editor-theme-rule-comment-doc, colors-editor-syntax-comment)
+src/frontend/styles/components/shader_debug.styl :: color: by-mode(editor-theme-rule-comment, colors-editor-syntax-comment)
+src/frontend/styles/components/ansi_palette.styl :: ANSI_DARK = colors-neutral-cold-300 colors-editor-syntax-error
+src/frontend/styles/components/ansi_palette.styl :: colors-editor-syntax-secondary colors-neutral-cold-250 colors-editor-syntax-error
 ```
 
 ### D-143: A disabled checkbox keeps its box
