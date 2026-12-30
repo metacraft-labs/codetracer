@@ -170,7 +170,9 @@ when defined(js):
   proc folderBytes(folder: cstring): float {.importjs: """(function (root) {
       // The trace folder's size on disk, for the "This trace" row. Capped
       // at 5000 entries so a huge folder cannot stall the panel's opening.
+      // A browser has no node to ask: the row then shows the name alone.
       try {
+        if (typeof require !== 'function') return -1;
         var fs = require('fs'), path = require('path');
         var total = 0, seen = 0, stack = [root];
         while (stack.length && seen < 5000) {

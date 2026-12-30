@@ -139,6 +139,11 @@ budget_for() {
 	# renderer's import graph, which is what kept `-d:ctWeb` impossible.
 	src/frontend/lib/electron_presence.nim) echo "1 guarded" ;;
 	src/frontend/ui/agentic_worktree_test_hooks.nim) echo "3 webexcluded" ;;
+	# The Report a problem panel's trace size (2e4649f71): `folderBytes` reads
+	# the trace folder with node's `fs` and `path`, after an early
+	# `typeof require` return. In a tab it returns -1, and the "This trace"
+	# row shows the name without a size.
+	src/frontend/ui/status.nim) echo "1 guarded" ;;
 	# 7 -> 8: f1788c93b ("a second window shows its session and keeps
 	# working") added one more IPC send. The module is multi-window IPC, which
 	# a web build cannot have (capMultiWindow), so the reach is legitimate.
