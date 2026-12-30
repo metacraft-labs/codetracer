@@ -58,8 +58,8 @@ struct Exemption {
 const EXEMPTIONS: &[Exemption] = &[
     Exemption {
         path: "src/wall_clock.rs",
-        occurrences: 2,
-        reason: "the shim itself — both reads are inside `#[cfg(not(target_arch = \"wasm32\"))]`",
+        occurrences: 4,
+        reason: "the shim itself — every read is inside `#[cfg(not(target_arch = \"wasm32\"))]`",
     },
     Exemption {
         path: "src/main.rs",
@@ -241,5 +241,18 @@ fn the_shim_offers_both_a_duration_source_and_a_timestamp_source() {
     assert!(
         source.contains("target_arch = \"wasm32\""),
         "the shim must be platform-conditional, or it is not a fix at all",
+    );
+    // A unit test can't make the wall clock jump, so the text is checked: a
+    // timeout measured by the wall clock ends a query when the computer wakes
+    // from sleep.
+    let body = source
+        .split("pub fn monotonic_ms() -> u64")
+        .nth(1)
+        .and_then(|rest| rest.split("\npub fn ").next())
+        .expect("the body of monotonic_ms");
+    let body = strip_line_comments(body);
+    assert!(
+        body.contains("Instant::now") && !body.contains("SystemTime"),
+        "monotonic_ms must count on with Instant and never read the wall clock itself",
     );
 }
