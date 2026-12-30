@@ -92,7 +92,6 @@ import ../../common/view_vocabulary
 import ../../common/view_vocabulary/markdown_blocks
 import ./fact_reader
 import ./graphemes
-from ../viewmodel/platform/shell import allowedExternalUrlScheme
 
 when defined(js):
   import isonim/web/dom_api
@@ -312,7 +311,10 @@ proc applyFacts[R, N](r: R; el: N; v: ViewNode) =
   for f in nodeFacts(v):
     r.setAttribute(el, factAttributeName(f.field), f.value)
 
-proc renderSpans[R, N](r: R; parent: N; spans: seq[MdSpan]) =
+proc drawMarkdownSpans*[R, N](wb: WebBinding[R, N]; parent: N; spans: seq[MdSpan]) =
+  ## Draw Markdown inline spans into `parent`. Exported so a suite can hand
+  ## it spans directly, links the parser would never make included.
+  let r = wb.renderer
   for s in spans:
     case s.kind
     of mskText: r.appendChild(parent, r.createTextNode(s.text))
@@ -322,28 +324,34 @@ proc renderSpans[R, N](r: R; parent: N; spans: seq[MdSpan]) =
       r.appendChild(c, r.createTextNode(s.text))
       r.appendChild(parent, c)
     of mskEmphasis, mskStrong, mskLink:
+      if s.kind == mskLink and not linkTargetAllowed(s.url):
+        # Only http, https and mailto (`markdown_blocks.linkTargetAllowed`):
+        # the parser never makes another link, and a span built elsewhere
+        # is drawn as its source, as text, with no `<a>` to follow.
+        r.appendChild(parent, r.createTextNode("["))
+        drawMarkdownSpans[R, N](wb, parent, s.children)
+        r.appendChild(parent, r.createTextNode("](" & s.url & ")"))
+        continue
       let tag = case s.kind
         of mskEmphasis: "em"
         of mskStrong: "strong"
         else: "a"
       let e = r.createElement(tag)
-      # A link of any other scheme (`javascript:`, `file:`) keeps its text and
-      # goes nowhere: the Markdown is a plugin's.
-      if s.kind == mskLink and allowedExternalUrlScheme(s.url):
-        r.setAttribute(e, "href", s.url)
-      renderSpans[R, N](r, e, s.children)
+      if s.kind == mskLink: r.setAttribute(e, "href", s.url)
+      drawMarkdownSpans[R, N](wb, e, s.children)
       r.appendChild(parent, e)
 
-proc renderBlocks[R, N](r: R; parent: N; blocks: seq[MdBlockNode]) =
+proc renderBlocks[R, N](wb: WebBinding[R, N]; parent: N; blocks: seq[MdBlockNode]) =
+  let r = wb.renderer
   for b in blocks:
     case b.kind
     of mbkHeading:
       let h = r.createElement("h" & $b.level)
-      renderSpans[R, N](r, h, b.spans)
+      drawMarkdownSpans[R, N](wb, h, b.spans)
       r.appendChild(parent, h)
     of mbkParagraph:
       let p = r.createElement("p")
-      renderSpans[R, N](r, p, b.spans)
+      drawMarkdownSpans[R, N](wb, p, b.spans)
       r.appendChild(parent, p)
     of mbkCode:
       let pre = r.createElement("pre")
@@ -356,14 +364,14 @@ proc renderBlocks[R, N](r: R; parent: N; blocks: seq[MdBlockNode]) =
       r.appendChild(parent, r.createElement("hr"))
     of mbkQuote:
       let q = r.createElement("blockquote")
-      renderBlocks[R, N](r, q, b.body)
+      renderBlocks[R, N](wb, q, b.body)
       r.appendChild(parent, q)
     of mbkList:
       let l = r.createElement(if b.ordered: "ol" else: "ul")
       if b.ordered: r.setAttribute(l, "start", $b.start)
       for item in b.items:
         let li = r.createElement("li")
-        renderBlocks[R, N](r, li, item)
+        renderBlocks[R, N](wb, li, item)
         r.appendChild(l, li)
       r.appendChild(parent, l)
 
@@ -463,7 +471,7 @@ proc renderNode[R, N](b: WebBinding[R, N]; v: ViewNode): N =
   of pkText:
     r.appendChild(el, r.createTextNode(v.text))
   of pkMarkdown:
-    renderBlocks[R, N](r, el, parseMdBlocks(v.text))
+    renderBlocks[R, N](b, el, parseMdBlocks(v.text))
   of pkCheckbox, pkToggle:
     if v.checked: r.setAttribute(el, "checked", "")
     r.setAttribute(el, "aria-checked", $v.checked)

@@ -93,6 +93,7 @@ import isonim_tui/testing/harness
 import isonim_tui/widgets/tabs as w_tabs
 
 import ../../../common/view_vocabulary
+import ../../../common/view_vocabulary/markdown_blocks
 import ../../view_vocabulary/cross_medium_script
 import ../../view_vocabulary/terminal_binding as tbind
 import ../../view_vocabulary/web_binding as wbind
@@ -103,7 +104,7 @@ template ck(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 815
+const ExpectedAssertions = 819
   ## Written from a run. See the whole-run check at the end of the file. (353 until 2026-09-26, before
   ## the shared-script, Markdown-outline and Menu-Enter cases existed; eight
   ## more assertions cover a nonzero initial List highlight.)
@@ -535,6 +536,46 @@ suite "PLAT-3: one view, two media, the same state":
       ck token in t
     # And the source itself, which the terminal reads from the widget.
     bothSay(c, "doc.text", MarkdownSource)
+
+  test "Markdown: the web draws a link only for an http, https or mailto address":
+    # Read back off the drawn elements: an `<a>` with its `href` (outline
+    # `[a:<href>:<text>]`) for the three schemes, in any case; every other
+    # link stays its source, shown as text.
+    var mr = MockRenderer()
+    let w = wbind.renderWeb[MockRenderer, MockNode](mr, viewMarkdown("md",
+      "[a](https://x/y) [b](javascript:alert(1)) [c](JaVaScRiPt:x) " &
+      "[d](data:text/html,x) [e](file:///etc/passwd) [f](mailto:p@q.r) " &
+      "[g]( javascript:x) [h](HTTP://z)"))
+    let o = wbind.webMarkdownOutline(w, "md")
+    ck o == @["p [a:https://x/y:a] [b](javascript:alert(1)) " &
+              "[c](JaVaScRiPt:x) [d](data:text/html,x) " &
+              "[e](file:///etc/passwd) [a:mailto:p@q.r:f] " &
+              "[g]( javascript:x) [a:HTTP://z:h]"]
+    ck o.len == 1 and o[0].count("[a:") == 3
+
+  test "Markdown: the web binding's drawing makes no link of a span the parser would refuse":
+    # Spans handed to the drawing directly, as a caller other than the parser
+    # could: only the https span becomes an `<a>`; the javascript: one is
+    # drawn as its source, as text.
+    var mr = MockRenderer()
+    let w = wbind.renderWeb[MockRenderer, MockNode](mr, viewMarkdown("md", ""))
+    let host = mr.createElement("p")
+    wbind.drawMarkdownSpans[MockRenderer, MockNode](w, host, @[
+      MdSpan(kind: mskLink, url: "javascript:alert(1)",
+             children: @[MdSpan(kind: mskText, text: "j")]),
+      MdSpan(kind: mskText, text: " "),
+      MdSpan(kind: mskLink, url: "JaVaScRiPt:x",
+             children: @[MdSpan(kind: mskText, text: "k")]),
+      MdSpan(kind: mskText, text: " "),
+      MdSpan(kind: mskLink, url: "https://x/y",
+             children: @[MdSpan(kind: mskText, text: "h")])])
+    var anchors: seq[MockNode]
+    var text = ""
+    for c in host.children:
+      if c.kind == mnkText: text.add c.text
+      elif c.tag == "a": anchors.add c
+    ck anchors.len == 1 and mr.getAttribute(anchors[0], "href") == "https://x/y"
+    ck text == "[j](javascript:alert(1)) [k](JaVaScRiPt:x) "
 
   test "the shared script: every expected value, on both media, and agreement after every key":
     # `cross_medium_script.scriptedCases()` is also what the Chromium suite

@@ -142,8 +142,8 @@ proc endCase(name: string) =
     echo "  [OK] " & name
 
 const
-  ExpectedChecksMac = 587
-  ExpectedChecksElsewhere = 576
+  ExpectedChecksMac = 594
+  ExpectedChecksElsewhere = 583
   ## Written from a run. See the end of `main`. Two numbers because the
   ## closed-`<select>` group of "what the browser does on its own" asserts
   ## each platform's own facts: 17 checks on macOS, 6 elsewhere.
@@ -454,6 +454,28 @@ proc caseNativeSemantics() {.async.} =
   ck int(propNum(qs("#ntx"), "selectionStart")) == 2
   endCase("what the browser does on its own (the evidence behind the web mapping)")
 
+proc caseLinkSchemes() {.async.} =
+  beginCase()
+  # A Markdown entry's text can come from a recording or a plugin: only an
+  # http, https or mailto address is drawn as a link; any other stays its
+  # source, shown as text. Read back off the page's own elements.
+  let c = renderWeb[WebRenderer, Element](WebRenderer(), viewMarkdown("md",
+    "[a](https://x/y) [b](javascript:alert(1)) [d](data:text/html,x) " &
+    "[e](JaVaScRiPt:x)"))
+  mountWeb(c, freshHost())
+  let links = qsa("[data-view-id=\"md\"] a")
+  ck links.len == 1 and $attr(links[0], "href") == "https://x/y", $links.len
+  ck qsa("[data-view-id=\"md\"] a[href^=\"javascript\" i], " &
+         "[data-view-id=\"md\"] a[href^=\"data\" i]").len == 0
+  let text = $propStr(qs("[data-view-id=\"md\"]"), "textContent")
+  ck "[b](javascript:alert(1))" in text, text
+  ck "[d](data:text/html,x)" in text, text
+  ck "[e](JaVaScRiPt:x)" in text, text
+  ck "a" in text and "[a](" notin text, text
+  ck webMarkdownOutline(c, "md") == @["p [a:https://x/y:a] " &
+    "[b](javascript:alert(1)) [d](data:text/html,x) [e](JaVaScRiPt:x)"]
+  endCase("a Markdown link is drawn only for an http, https or mailto address")
+
 proc main() {.async.} =
   installTrustProbe()
   echo ""
@@ -464,6 +486,7 @@ proc main() {.async.} =
     await caseScript(sc)
   await caseModalExclusivity()
   await caseNativeSemantics()
+  await caseLinkSchemes()
   beginCase()
   ck cases.len == 13
   # THE TALLY. Compared with a number written from a run, so a case that
