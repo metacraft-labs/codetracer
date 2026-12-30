@@ -143,7 +143,7 @@ jobs:
             # revision (setup-db-backend-siblings/action.yml explains both).
             codetracer-trace-format
             codetracer-trace-format-nim
-            codetracer-native-recorder=a050f09a929c2eded4edda90ba48665a5eb15fd5
+            codetracer-native-recorder=0368e526a7f6225b76a2acc8b14986af4fb7c034
       - name: Fetch the Nim source
         run: bash ci/fetch-nim-source.sh
 

@@ -659,7 +659,7 @@ jobs:
             # revision (setup-db-backend-siblings/action.yml explains both).
             codetracer-trace-format
             codetracer-trace-format-nim
-            codetracer-native-recorder=a050f09a929c2eded4edda90ba48665a5eb15fd5
+            codetracer-native-recorder=0368e526a7f6225b76a2acc8b14986af4fb7c034
 
       - name: Fetch the Nim source
         run: bash ci/fetch-nim-source.sh
@@ -2702,7 +2702,7 @@ jobs:
             # revision (setup-db-backend-siblings/action.yml explains both).
             codetracer-trace-format
             codetracer-trace-format-nim
-            codetracer-native-recorder=a050f09a929c2eded4edda90ba48665a5eb15fd5
+            codetracer-native-recorder=0368e526a7f6225b76a2acc8b14986af4fb7c034
             # Required by scripts/require-siblings.sh, which build-once.sh runs first.
             # nim-shm-gset travels with io-mon: its capture modules import it.
             io-mon
@@ -3771,7 +3771,7 @@ jobs:
             # revisions, and ci/toolchain.pin's for the native test programs.
             codetracer-visual-replay=4682289ac45d22320d066518a8bf29b8cb843f9f
             codetracer-native-backend=599b25facf20c1d811ac08a840c69f6219ac248c
-            codetracer-native-recorder=a050f09a929c2eded4edda90ba48665a5eb15fd5
+            codetracer-native-recorder=0368e526a7f6225b76a2acc8b14986af4fb7c034
             codetracer-native-test-programs=0d0d64e2ebe2cb261284778fa7959bb7cf761604
 
       - name: Fetch the Nim source
@@ -4131,7 +4131,7 @@ jobs:
             nim-entrypoints
             reprobuild
             # Private, so the public repro.lock cannot pin them: flake.lock's revisions.
-            codetracer-native-recorder=a050f09a929c2eded4edda90ba48665a5eb15fd5
+            codetracer-native-recorder=0368e526a7f6225b76a2acc8b14986af4fb7c034
             codetracer-native-backend=599b25facf20c1d811ac08a840c69f6219ac248c
             codetracer-visual-replay=4682289ac45d22320d066518a8bf29b8cb843f9f
 
