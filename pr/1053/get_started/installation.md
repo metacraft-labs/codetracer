@@ -96,10 +96,12 @@ Replaying a portable `.ct` trace container works locally on Linux, macOS, and Wi
 
 ### Language runtime recorders
 
-- **Python:** Install `codetracer_python_recorder` inside the virtual environment you run your code from (`pip install codetracer_python_recorder`), then verify with `ct doctor python`.
+- **Python:** `codetracer_python_recorder` belongs inside the virtual environment you run your code from; `ct doctor python` says whether `ct record` can use it. The recorder that is on PyPI today is too old for this version of CodeTracer. Python recording needs a newer one, which comes with the next release.
 - **Ruby:** Install `codetracer-ruby-recorder` in your Linux Ruby environment.
 - **JavaScript / TypeScript:** Browser apps use `@codetracer/vite-plugin` or the browser instrumentation CLI; see [Browser JS/TS Apps](/live_replay/browser_js_apps) and [JavaScript & TypeScript](/languages/javascript).
 - **C, C++, Rust, Go, Nim:** Compile with debug symbols (`-g` / `cargo build` / `nim c --debugger:native` / `go build -gcflags="all=-N -l"`).
+
+`ct record` from the Linux package cannot record JavaScript/TypeScript or native programs (C, C++, Rust, Go, Nim) yet.
 
 ## Airgapped and offline installation
 

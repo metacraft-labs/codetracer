@@ -409,7 +409,7 @@ ct ci start
 - `--branch`: Git branch name (auto-detected if omitted)
 - `--base-commit`: Base commit SHA for diffing
 - `--label`: Human-readable label for the run
-- `--monitor-processes`: Enable BPF process tree monitoring
+- `--monitor-processes`: Uploads the process tree of the command to the CI server, including each process's environment variables with their values.
 
 ### Exit Codes
 - `0` (`OK`): Command completed successfully (or verification passed).
@@ -438,7 +438,7 @@ ct ci exec <ci-exec-program>
 ```
 
 ### Options
-- `--monitor-processes`: Enable BPF-based process tree monitoring
+- `--monitor-processes`: Uploads the process tree of the command to the CI server, including each process's environment variables with their values.
 - `--record`: Record the command with ct record and upload the recording to the CI run
 
 ### Exit Codes
@@ -476,7 +476,7 @@ ct ci run <ci-run-program>
 - `--branch`: Git branch name (auto-detected if omitted)
 - `--base-commit`: Base commit SHA for diffing
 - `--label`: Human-readable label for the run
-- `--monitor-processes`: Enable BPF process tree monitoring
+- `--monitor-processes`: Uploads the process tree of the command to the CI server, including each process's environment variables with their values.
 - `--record`: Record the command with ct record and upload the recording to the CI run
 
 ### Exit Codes
