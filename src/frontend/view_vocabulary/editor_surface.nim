@@ -87,6 +87,7 @@ export product_mode
 import ../viewmodel/editor/row_projection
 export row_projection.TrailingLinePolicy
 
+import ../../common/source_paths
 import ../../common/view_vocabulary
 import ../../common/value_presentation
 
@@ -723,7 +724,8 @@ proc editorSurfaceForView*(path: string; firstLine, lastLine: int;
   result.path = path
   let dbg = store.debugger.val
   result.executionLine =
-    if dbg.location.file == path and dbg.location.line > 0: dbg.location.line
+    if sameSourceFile(dbg.location.file, path) and dbg.location.line > 0:
+      dbg.location.line
     else: 0
   result.inspectionLine = inspectionLine
   result.viewportTop = max(1, firstLine)

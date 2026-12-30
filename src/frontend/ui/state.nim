@@ -670,9 +670,10 @@ proc lookupSourceLine(editors: JsAssoc[cstring, EditorViewComponent];
   ## `editors` are one tab's: the tab whose session stopped there.
   if line < 1 or editors.isNil:
     return ""
-  if not editors.hasKey(path):
+  let tab = editorTabPath(path, ViewSource) # the name the stop's file has as a tab
+  if not editors.hasKey(tab):
     return ""
-  let editor = editors[path]
+  let editor = editors[tab]
   if editor.isNil or editor.tabInfo.isNil:
     return ""
   let lines = editor.tabInfo.sourceLines
