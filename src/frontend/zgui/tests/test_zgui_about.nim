@@ -20,6 +20,7 @@ import ../../../common/assertion_tally
 import isonim_zgui/[renderer, testing]
 
 import viewmodels/[menu_vm, product_menu, about_vm]
+import host/native_notices   # `loadNotices`, as `zgui/main` reads them
 import ../app/[zgui_top_bar, zgui_about]
 
 var countedAssertions = 0
@@ -59,7 +60,7 @@ suite "Help > About CodeTracer":
                        proc(a: string) =
         actions.add a
         # What the window does with it (`zgui/main.onAction`).
-        if a == AboutAction: about.openAbout(bar.el, aboutModel(afZgui)))
+        if a == AboutAction: about.openAbout(bar.el, aboutModel(afZgui, loadNotices())))
       root.mount(bar.el)
       discard settle()
       let help = r.tagged(bar.el, "data-ct-menu-button", "Help")
@@ -84,7 +85,7 @@ suite "Help > About CodeTracer":
       ck about.isOpen
       # In the modal layer, over the panes and the menus.
       ck r.parentNode(about.el) == overlayRoot(bar.el, olModal)
-      let m = aboutModel(afZgui)
+      let m = aboutModel(afZgui, loadNotices())
       ck getAttribute(about.el, "aria-label") == "About CodeTracer"
       ck r.fieldValue(about.el, "Version") == m.version
       ck r.fieldValue(about.el, "Build") == m.build
@@ -110,7 +111,7 @@ suite "Help > About CodeTracer":
       let host = r.createElement("div")
       root.mount(host)
       let about = ZguiAbout(renderer: r)
-      about.openAbout(host, aboutModel(afZgui))
+      about.openAbout(host, aboutModel(afZgui, loadNotices()))
       discard settle()
       let close = r.tagged(about.el, "data-ct-action", "about-close")
       ck textContent(close) == "Close"

@@ -57,6 +57,7 @@ import ../viewmodel/viewmodels/[menu_vm, product_menu, editor_menu]
 import ../viewmodel/host/keymap_preference
 import ../viewmodel/host/word_wrap_preference
 import ../viewmodel/host/editor_settings_preference
+import ../viewmodel/host/native_notices   # the About dialog's license notices, read beside bin/
 from ../../common/window_policy import findUserConfigFile
 from ../../common/ct_home import ctConfigDir
 import ../viewmodel/keymap/[keymap_router, editing_keymap, context_keys,
@@ -1069,7 +1070,7 @@ proc onAction(action: string) =
   of AboutAction:
     # Help > About CodeTracer (About-Dialog.md): the shared model, drawn by
     # `zgui_about` over the window.
-    if not gAbout.isNil: gAbout.openAbout(gTopBar.el, aboutModel(afZgui))
+    if not gAbout.isNil: gAbout.openAbout(gTopBar.el, aboutModel(afZgui, loadNotices()))
   else: discard
 
 # ---------------------------------------------------------------------------

@@ -135,6 +135,7 @@ from ../viewmodel/viewmodels/source_vm import SourceLineRequest
 # HSF-E11: Edit mode's generated C — the compile, and the listing's own
 # ViewModels for a window with no replay session.
 import ../viewmodel/host/native_nim_c_compiler
+import ../viewmodel/host/native_notices   # the About dialog's license notices, read beside bin/
 from ../viewmodel/viewmodels/low_level_code_vm import createLowLevelCodeVM
 from ../viewmodel/viewmodels/generated_code_vm import createGeneratedCodeVM,
   GeneratedCodeVM, noteBuildStarted,
@@ -8521,7 +8522,7 @@ proc runGpuiMenuAction(r: GpuiRenderer; action: string) =
   of gmrFindSymbol: openOmnibar(r, ":sym ")
   of gmrFindInFiles: openFindInFiles(r)
   of gmrWordWrap: toggleWordWrap(r)
-  of gmrAbout: showContent(r, AboutTitle, aboutText(aboutModel(afGpui)))
+  of gmrAbout: showContent(r, AboutTitle, aboutText(aboutModel(afGpui, loadNotices())))
   of gmrExtensions:
     if gExtensionsVM.isNil:
       let edVm = if not gSession.isNil and not gSession.session.isNil: gSession.session.editorVM else: nil

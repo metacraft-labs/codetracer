@@ -2565,7 +2565,7 @@
 
             cp ./ct $out/bin/
             # The About dialog's license notices, where the native front ends
-            # look beside their bin/ (`about_vm.noticesCandidates`).
+            # look beside their bin/ (`host/native_notices.noticesCandidates`).
             cp ./resources/third-party-notices.json $out/share/codetracer/
             # The WASM plugin host, under the prefix the desktop's main process
             # and `ct host` resolve it from (`$CODETRACER_PREFIX/bin`).
@@ -2839,7 +2839,7 @@
           installPhase = ''
             mkdir -p $out/bin $out/share/codetracer-tui $out/share/codetracer
             cp ./codetracer-tui $out/bin/
-            # The About dialog's license notices (`about_vm.noticesCandidates`).
+            # The About dialog's license notices (`host/native_notices.noticesCandidates`).
             cp ./resources/third-party-notices.json $out/share/codetracer/
             # Beside the binary, where the terminal looks for it (§11.9).
             cp ${ct-plugin-host}/bin/ct-plugin-host $out/bin/

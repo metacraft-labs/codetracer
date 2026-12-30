@@ -425,6 +425,7 @@ export default defineConfig({
       // ct-host web deployment plus system chromium libraries; skip them
       // when CODETRACER_SKIP_INFRA_TESTS is set
       "**/browser-ct-host-draws-the-layout.spec.ts",
+      "**/session-chrome/about-dialog-web.spec.ts",
       "**/cross-platform-replay.spec.ts",
       // Layout gesture tests (web-mode) fail with width-precision issues (< 1px
       // tolerance) and command-line timeouts on dev machines

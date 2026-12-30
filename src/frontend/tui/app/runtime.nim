@@ -749,6 +749,12 @@ type
       ## remembered, when persistent). The host loads it
       ## (`host/word_wrap_preference.loadWordWrapState`); a runtime built
       ## without one runs the default, off.
+    aboutNotices*: proc(): Notices {.closure.}
+      ## The host's reader of the About dialog's license notices
+      ## (`host/about_host.wireAbout`, over
+      ## `viewmodel/host/native_notices.loadNotices`): `app/` reads no file,
+      ## so the host hands it in. Asked each time the dialog opens. Nil: the
+      ## Licenses section says no reader was given.
     wordWrapSaver*: proc(state: WordWrapState): string
       ## The host's writer of the remembered toggles (`saveWordWrapState`),
       ## called after every toggle; "" or why it could not save. Nil: nothing
@@ -8871,7 +8877,11 @@ proc runMenuAction*(rt: TuiRuntime; action: string;
   of mrWordWrap:
     rt.toggleWordWrap(outcome)
   of mrAbout:
-    rt.showContent(AboutTitle, aboutText(aboutModel(afTerminal)),
+    let notices =
+      if rt.aboutNotices.isNil:
+        Notices(problem: "the license notices were not handed to the terminal")
+      else: rt.aboutNotices()
+    rt.showContent(AboutTitle, aboutText(aboutModel(afTerminal, notices)),
                    outcome = outcome)
   of mrExtensions:
     if rt.extensionsVM.isNil:

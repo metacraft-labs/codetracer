@@ -14,7 +14,11 @@
 ##   CodeTracer ships require us to reproduce (the MIT and BSD copyright and
 ##   permission notices, Apache-2.0 NOTICE files, …). They are generated at
 ##   build time from what is shipped (`scripts/third-party-notices.py`) into
-##   `resources/third-party-notices.json`; this module only reads that file.
+##   `resources/third-party-notices.json`. This module parses and lays out
+##   that file's content; it does not read the file on a native front end,
+##   which passes the notices in (`host/native_notices.loadNotices`), so the
+##   model stays host-free. The JavaScript front ends carry the file in their
+##   bundle (`loadNotices` below).
 ##
 ## Policy lives here and nowhere else: the labels, the order of the fields,
 ## how the build line is spelled and how a notice is laid out as text. A front
@@ -51,6 +55,10 @@ const ctBuildCommit {.strdefine.} = ""
 
 const sourceRoot = currentSourcePath().parentDir.parentDir.parentDir.parentDir.parentDir
   ## The checkout this module was compiled from.
+
+const CheckoutNoticesPath* = sourceRoot / "resources" / NoticesFileName
+  ## The notices file in that checkout: what the JavaScript bundles carry, and
+  ## a native development build's fallback (`host/native_notices`).
 
 proc gitRevisionAtCompileTime(): string {.compileTime.} =
   ## The checkout's `HEAD`, read by the compiler. "" outside a git checkout.
@@ -149,30 +157,15 @@ proc parseNotices*(text: string): Notices =
       result.texts.add LicenseText(id: id, text: t.getStr)
 
 when defined(js) or defined(emscripten):
-  const embeddedNotices = staticRead(sourceRoot / "resources" / NoticesFileName)
+  const embeddedNotices = staticRead(CheckoutNoticesPath)
     ## The JavaScript front ends carry the file in their bundle: the desktop
     ## renderer and the web page have no install directory to read it from
     ## (nor has the WebAssembly core, whose file system is its own).
 
   proc loadNotices*(): Notices =
+    ## The bundle's notices. A native front end reads the installed file
+    ## instead: `host/native_notices.loadNotices`.
     parseNotices(embeddedNotices)
-else:
-  proc noticesCandidates*(): seq[string] =
-    ## Where a native front end looks for the notices file, in order: the
-    ## installed share directory beside its `bin/`, then the checkout it was
-    ## compiled from (a development build run from the tree).
-    result.add getAppDir().parentDir / "share" / "codetracer" / NoticesFileName
-    result.add sourceRoot / "resources" / NoticesFileName
-
-  proc loadNotices*(): Notices =
-    for path in noticesCandidates():
-      if fileExists(path):
-        try:
-          return parseNotices(readFile(path))
-        except IOError as e:
-          return Notices(problem: "could not read " & path & ": " & e.msg)
-    Notices(problem: "the license notices file was not found (looked in " &
-            noticesCandidates().join(", ") & ")")
 
 # ---------------------------------------------------------------------------
 # The dialog
@@ -196,9 +189,12 @@ proc buildText*(frontEnd: AboutFrontEnd; profile, platform: string): string =
   if platform.len > 0:
     result.add " · " & platform
 
-proc aboutModel*(frontEnd: AboutFrontEnd; platform = nativePlatform();
-                 notices = loadNotices(); version = CodeTracerVersionStr;
+proc aboutModel*(frontEnd: AboutFrontEnd; notices: Notices;
+                 platform = nativePlatform(); version = CodeTracerVersionStr;
                  commit = BuildCommit; profile = BuildProfile): AboutModel =
+  ## The dialog `frontEnd` draws. `notices` is what the front end read: the
+  ## bundle's (`loadNotices`) on the JavaScript backends, the installed file's
+  ## (`host/native_notices.loadNotices`) on a native one.
   AboutModel(title: AboutTitle, version: versionText(version, commit),
              build: buildText(frontEnd, profile, platform), notices: notices)
 
