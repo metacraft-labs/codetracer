@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The desktop's page rules in real Electron windows (page-policy-window/main.cjs).
 # Needs `nim` and `electron`, and on Linux `Xvfb`: its windows never appear on
-# a display somebody uses. Takes seconds.
+# a display somebody uses. Takes half a minute.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/lib/own-xvfb.sh

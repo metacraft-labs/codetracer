@@ -26,8 +26,11 @@ const foreignPage = (q, r) => {
 let failed = 0;
 const check = (ok, what) => { if (!ok) failed++; console.log(`  [${ok ? 'OK' : 'FAILED'}] ${what}`); };
 
+// The session the app's windows use. Electron 41 puts a window opened by a
+// middle press there whatever its opener's is, so that case is run in it.
+const APPS_SESSION = 'default';
 async function windowOf(name, ruled) {
-  const ses = session.fromPartition(name);
+  const ses = name === APPS_SESSION ? session.defaultSession : session.fromPartition(name);
   if (ruled) rules.install(ses, folder);
   const w = new BrowserWindow({ width: 600, height: 400, webPreferences: { nodeIntegration: true, contextIsolation: false, backgroundThrottling: false, session: ses } });
   await w.loadURL(`file://${folder}/index.html`);
@@ -42,6 +45,31 @@ async function goes(name, ruled, script) {
   const title = await titleOf(w);
   w.destroy();
   return title;
+}
+
+const SCRIPT_LINK = 'javascript:void console.log("RAN " + typeof require + " " + (window.opener ? typeof opener.require : "alone"))';
+async function pressed(name, ruled, { button = 'left', modifiers = [], href = SCRIPT_LINK, target = '', rel = '', byScript = false }) {
+  const w = await windowOf(name, ruled);
+  const ran = [], opened = [];
+  const hear = (contents) => contents.on('console-message', (event) => { if (event.message.startsWith('RAN ')) ran.push(event.message); });
+  hear(w.webContents);
+  const onOpened = (_, child) => { opened.push(child); hear(child.webContents); };
+  app.on('browser-window-created', onOpened);
+  const at = await w.webContents.executeJavaScript(`(() => {
+    const a = document.createElement('a'); Object.assign(a, ${JSON.stringify({ href, target, rel })});
+    a.textContent = 'press'; a.style.fontSize = '40px'; document.body.replaceChildren(a);
+    window.heard = []; for (const kind of ['click', 'auxclick']) document.addEventListener(kind, (e) => { heard.push(e.type + e.button); }, true);
+    const r = a.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`);
+  if (byScript) await w.webContents.executeJavaScript('document.querySelector("a").click()');
+  else for (const type of ['mouseDown', 'mouseUp']) w.webContents.sendInputEvent({ type, ...at, button, modifiers, clickCount: 1 });
+  await wait(600);
+  const heard = await w.webContents.executeJavaScript('heard.join()');
+  const page = await titleOf(w);
+  const windows = opened.map((child) => (child.isDestroyed() ? 'closed' : child.webContents.getURL()));
+  const titles = await Promise.all(opened.map((child) => (child.isDestroyed() ? 'closed' : titleOf(child))));
+  app.off('browser-window-created', onOpened);
+  for (const child of [w, ...opened]) if (!child.isDestroyed()) child.destroy();
+  return { heard, ran, windows, titles, page };
 }
 
 const KINDS = ['script', 'style', 'image', 'font', 'media', 'object', 'fetch', 'post', 'xhr', 'beacon', 'worker', 'socket'];
@@ -83,23 +111,36 @@ app.whenReady().then(async () => {
   check(again === 'index file:', 'the window reloads');
   check(row === 'shows row file:', 'a srcdoc frame shows its text');
 
-  // A plain press on a `javascript:` link: the policy's work, no request asks.
+  // A press on a `javascript:` link: the policy's work, no request asks. The
+  // link's script writes to the console, which is heard from every window, one
+  // the press opened included.
+  // `runs`: what it says without the rules, where Electron runs it at all. In
+  // a new window it has no `require` of its own but reaches its opener's.
+  const presses = [
+    ['a press on', { runs: 'RAN function alone' }],
+    ['a click by script on', { byScript: true, runs: 'RAN function alone' }],
+    ['a press on a target=_blank rel=opener', { target: '_blank', rel: 'opener', runs: 'RAN undefined function' }],
+    ['a press on a named target', { target: 'second', runs: 'RAN undefined function' }],
+    ['a press on a target=_blank', { target: '_blank' }],
+    ['a middle press on', { button: 'middle' }],
+    ['a middle press on a target=_blank', { target: '_blank', button: 'middle' }],
+    ['a press with control on', { modifiers: ['control'] }],
+    ['a press with shift on', { modifiers: ['shift'] }],
+  ];
+  for (const [what, { runs, ...how }] of presses) {
+    const reaches = how.button === 'middle' ? 'auxclick1' : 'click0';
+    const without = await pressed(`${what} false`, false, how);
+    const ruled = await pressed(`${what} true`, true, how);
+    if (runs) check(without.ran.join() === runs, `without the rules ${what} javascript: link runs it (${without.ran})`);
+    else console.log(`  [--] without the rules ${what} javascript: link: ran ${without.ran.length}, windows ${without.windows.length}`);
+    check(without.heard === reaches && ruled.heard === reaches && !ruled.ran.length && !ruled.windows.length && ruled.page === 'index file:',
+      `with the rules ${what} javascript: link does nothing (${JSON.stringify(ruled)})`);
+  }
+  // A middle press does press: on a page's link it opens a window, and the
+  // rules keep the page out of that one too.
   for (const ruled of [false, true]) {
-    const w = await windowOf(`javascript ${ruled}`, ruled);
-    const at = await w.webContents.executeJavaScript(`(() => { document.body.innerHTML = '<a style="font-size:40px" href="javascript:void(document.title=&quot;RAN &quot;+typeof require)">press</a>';
-      const r = document.querySelector('a').getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`);
-    await w.webContents.executeJavaScript('window.pressed = 0; document.addEventListener("click", () => { window.pressed++; }, true)');
-    for (const type of ['mouseDown', 'mouseUp']) w.webContents.sendInputEvent({ type, x: at.x, y: at.y, button: 'left', clickCount: 1 });
-    await wait(500);
-    const pressed = await w.webContents.executeJavaScript('window.pressed');
-    const byHand = await titleOf(w);
-    await w.webContents.executeJavaScript('document.querySelector("a").click()');
-    await wait(300);
-    const byScript = await titleOf(w);
-    w.destroy();
-    check(pressed === 1, `the press reached the link (${pressed})`);
-    if (ruled) check(byHand === 'index file:' && byScript === 'index file:', `with the rules a javascript: link does nothing, pressed or clicked by script (${byHand}, ${byScript})`);
-    else check(byHand === 'RAN function file:', `without the rules a press on a javascript: link runs it (${byHand})`);
+    const { titles } = await pressed(APPS_SESSION, ruled, { button: 'middle', href: 'other.html' });
+    check(titles.length === 1 && (titles[0] === 'other file:') === !ruled, `${ruled ? 'with' : 'without'} the rules a middle press on a page's link opens a window ${ruled ? 'without' : 'with'} the page (${titles})`);
   }
 
   // The developer tools share the window's session and still open.
@@ -112,8 +153,15 @@ app.whenReady().then(async () => {
   const drawn = front ? await Promise.race([front.executeJavaScript('location.protocol + " " + document.querySelectorAll("*").length'), wait(3000).then(() => 'no answer')]) : 'none';
   check(/^devtools: \d\d+$/.test(drawn), `the developer tools open and draw (${drawn})`);
   tools.destroy();
-  const strayed = await goes('devtools', true, 'location.href = "devtools://devtools/bundled/devtools_app.html"');
-  check(!strayed.includes('devtools:'), `a window does not go to a devtools: address (${strayed})`);
+  // Chromium itself keeps a page from going there, rules or not, so the main
+  // process sends the window: that only the rules stop.
+  for (const ruled of [false, true]) {
+    const w = await windowOf(`devtools ${ruled}`, ruled);
+    await w.loadURL('devtools://devtools/bundled/devtools_app.html').catch(() => {});
+    const shown = await titleOf(w);
+    w.destroy();
+    check(shown.endsWith('devtools:') === !ruled, `${ruled ? 'with' : 'without'} the rules a window ${ruled ? 'does not go' : 'goes'} to a devtools: address (${shown})`);
+  }
 
   for (const ruled of [false, true]) {
     const unlisted = await serve((q, r) => r.end());
