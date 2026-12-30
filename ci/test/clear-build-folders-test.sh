@@ -45,6 +45,32 @@ else
 	fail "through a link: $(targets "$work/b"); $(cat "$work/out")"
 fi
 
+# A build that still writes: the first <n> calls of rm leave the folder there.
+busy_rm() { # busy_rm <n>
+	mkdir -p "$work/bin"
+	echo "$1" >"$work/busy"
+	# shellcheck disable=SC2016 # the written script expands them
+	printf '#!/bin/sh\nn=$(cat "%s/busy")\nif [ "$n" -gt 0 ]; then echo $((n - 1)) >"%s/busy"; echo "rm: Directory not empty" >&2; exit 1; fi\nPATH="${PATH#*:}" exec rm "$@"\n' "$work" "$work" >"$work/bin/rm"
+	printf '#!/bin/sh\nexit 0\n' >"$work/bin/sleep"
+	chmod +x "$work/bin/rm" "$work/bin/sleep"
+}
+plant "$work/d"
+busy_rm 2
+if PATH="$work/bin:$PATH" clear_in "$work/d" true && [ "$(targets "$work/d")" = "./codetracer-trace-format/target ./codetracer/target ./elsewhere/target " ] &&
+	grep -q '^removed: .*db-backend/target (.*[0-9].*)$' "$work/out"; then
+	ok "a folder still written to is tried again, and the log names its size"
+else
+	fail "still written to: $(targets "$work/d"); $(cat "$work/out")"
+fi
+plant "$work/e"
+busy_rm 5
+if ! PATH="$work/bin:$PATH" clear_in "$work/e" true && [ "$(targets "$work/e")" = "./codetracer-trace-format/target ./codetracer/src/db-backend/target ./codetracer/target ./elsewhere/target " ] &&
+	grep -q 'db-backend/target.*could not be removed' "$work/out"; then
+	ok "a folder that stays is named, the others go, and the step is red"
+else
+	fail "a folder that stays: $(targets "$work/e"); $(cat "$work/out")"
+fi
+
 plant "$work/c"
 if ! clear_in "$work/c" "" && [ -d "$work/c/codetracer/src/db-backend/target/debug" ]; then
 	ok "outside CI it refuses and removes nothing"
