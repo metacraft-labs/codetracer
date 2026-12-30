@@ -408,6 +408,17 @@ into a separate workflow keyed on a successful run of this one, reason 1
 would stop applying and `true` would become arguable. Until then, do not
 flip line 182 to a constant.
 
+### Large jobs in pairs
+
+The rr UI tests, the two ViewModel suites and the visual replay gate write more
+than 20 GB each, and together they can fill a runner host's disk. Each pair
+shares a job-level concurrency group named after the run, so one of the two
+waits until the other has ended, whatever its result: `test-ui-tests-rr` with
+`viewmodel-tests`, `visual-replay-regression-gate` with `viewmodel-tests-wasm`.
+A group is used rather than `needs:`, so a dispatch of one job does not start
+the other. A group must hold two jobs only: GitHub keeps one waiting job per
+group and cancels an older one that waits.
+
 ## The codetracer workflow: sibling refs and the Windows bootstrap
 
 Moved from the comment above `windows-bootstrap-smoke` in `.github/workflows/codetracer.yml`.

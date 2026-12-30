@@ -83,9 +83,12 @@ jobs:
     # cpu_core + cpu_atom it taskset's the suite onto the high-base-frequency
     # cores. So on a 12900K the tracee is confined to CPUs 0-15 twice over.
     #
-    # Placed on -g1 rather than -g2 to balance the split; see the routing
-    # commit for the runtime figures.
-    runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-001
+    # `bare-metal`: not in a container. Incus moves a container's processors
+    # when others start or stop, and rr then cannot replay on the processor it
+    # recorded on ("Can't bind to requested CPU").
+    runs-on: [self-hosted, linux, x64, bare-metal, rr-hw-counters]
+    # Not for a pull request from a fork: this is our own machine.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
 
     steps:
       - name: Mint installation token for cross-repo sibling access
@@ -116,6 +119,13 @@ jobs:
 
       - name: Clear the build folders an earlier job left
         run: bash ci/lib/clear-build-folders.sh
+
+      # The build writes more than 20 GB, and other jobs share this disk.
+      - name: Check that the machine has room for the build
+        run: |
+          free="$(df -BG --output=avail . | tail -1 | tr -dc 0-9)"
+          echo "free: ${free} GB"
+          [ "$free" -ge 45 ] || { echo "::error::this job needs 45 GB of free disk, the runner has ${free}"; exit 1; }
 
       - name: Setup dev env
         # setup-dev-env installs Nix (with the Attic substituter/keys) and

@@ -729,9 +729,11 @@ jobs:
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['reprobuild-macos-smoke']) }}
     needs: select
     runs-on: aarch64-darwin  # CIP-5: nix macOS job -> self-hosted m3 (aarch64-darwin)
-    # 200-run window: 48 green, median 6.5m, max 19.1m. The spread is cache
-    # warmth, not work, so the bound is set off the MAX (~2.1x), not the median.
-    timeout-minutes: 40
+    # 40 fitted the runs that found their sibling programs already built (48
+    # green, max 19.1m). A job now builds ct-mcr and ct-native-replay itself and
+    # reaches the first test's own build after about 15 minutes. NO GREEN SAMPLE
+    # of that kind yet: set this from the first ones.
+    timeout-minutes: 80
     steps:
       - name: Mint installation token for cross-repo sibling access
         # GitHub free plan restricts org-level secrets with visibility
@@ -770,6 +772,8 @@ jobs:
           # a remote is handed the token explicitly (`gh-token:`). Same reasoning
           # as the visual-replay gate; the long form is in that job.
           persist-credentials: false
+          # The debug server's build reads libs/tree-sitter-* and libs/nim-stew.
+          submodules: recursive
 
       - name: Clear the build folders an earlier job left
         run: bash ci/lib/clear-build-folders.sh
@@ -877,9 +881,19 @@ jobs:
         run: bash ci/test/dev-shell-rust-unwinds-test.sh
 
       - name: Run Reprobuild HCR MCR DAP test (macOS arm64)
+        # This dev shell has nim: without the first line the debug server's
+        # build.rs opens the recorder's own environment through `repro exec`.
+        env:
+          CODETRACER_DB_BACKEND_SKIP_DIRENV: "1"
+          CT_EMULATOR_EXTRA_NIM_PATHS: ${{ github.workspace }}/libs/nim-stew/stew:${{ github.workspace }}/libs/nim-stew:${{ github.workspace }}/libs/nim-result
         run: nix develop . --command just test-reprobuild-hcr-mcr-dap
 
       - name: Run Reprobuild HCR in CodeTracer test (macOS arm64)
+        # This dev shell has nim: without the first line the debug server's
+        # build.rs opens the recorder's own environment through `repro exec`.
+        env:
+          CODETRACER_DB_BACKEND_SKIP_DIRENV: "1"
+          CT_EMULATOR_EXTRA_NIM_PATHS: ${{ github.workspace }}/libs/nim-stew/stew:${{ github.workspace }}/libs/nim-stew:${{ github.workspace }}/libs/nim-result
         run: nix develop . --command just test-reprobuild-hcr-in-codetracer
 
       - name: Clear this job's build folders
@@ -1349,6 +1363,9 @@ jobs:
   viewmodel-tests:
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['viewmodel-tests']) }}
     needs: select
+    # One of two large jobs at a time: docs/ci-server.md, "Large jobs in pairs".
+    concurrency:
+      group: large-a-${{ github.run_id }}
     # The job is in .github/workflows/viewmodel-tests.yml.
     permissions:
       contents: read
@@ -1363,6 +1380,9 @@ jobs:
   viewmodel-tests-wasm:
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['viewmodel-tests-wasm']) }}
     needs: select
+    # One of two large jobs at a time: docs/ci-server.md, "Large jobs in pairs".
+    concurrency:
+      group: large-b-${{ github.run_id }}
     # The job is in .github/workflows/viewmodel-tests-wasm.yml.
     permissions:
       contents: read
@@ -3594,6 +3614,9 @@ jobs:
   test-ui-tests-rr:
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['test-ui-tests-rr']) }}
     needs: select
+    # One of two large jobs at a time: docs/ci-server.md, "Large jobs in pairs".
+    concurrency:
+      group: large-a-${{ github.run_id }}
     # The job is in .github/workflows/test-ui-tests-rr.yml.
     permissions:
       contents: read
@@ -3608,6 +3631,9 @@ jobs:
   visual-replay-regression-gate:
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['visual-replay-regression-gate']) }}
     needs: select
+    # One of two large jobs at a time: docs/ci-server.md, "Large jobs in pairs".
+    concurrency:
+      group: large-b-${{ github.run_id }}
     # Visual-replay specs cross-validate HW rasterisation (gfx-real, the
     # Vulkan / OpenGL output the user actually sees) against SW
     # rasterisation (lavapipe), then diff at the pixel level.  Without
