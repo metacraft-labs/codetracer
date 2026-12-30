@@ -437,7 +437,7 @@ jobs:
         run: nix develop . --profile "${CT_GCROOT_DIR:-$RUNNER_TEMP}/codetracer-wasm-instrumenter-shell" --command just build
       - name: Build the canonical recording decoder
         working-directory: ../codetracer-trace-format-nim
-        run: nix develop . --profile "${CT_GCROOT_DIR:-$RUNNER_TEMP}/codetracer-trace-format-nim-shell" --command just build
+        run: nix develop . --profile "${CT_GCROOT_DIR:-$RUNNER_TEMP}/codetracer-trace-format-nim-shell" --command just build-ct-print
       - name: Build the browser recording daemon
         run: nix develop .#ci --command cargo build --locked --manifest-path src/backend-manager/Cargo.toml
       - name: Re-record and verify the boundary fixtures

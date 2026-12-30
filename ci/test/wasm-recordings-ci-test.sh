@@ -13,12 +13,16 @@ fail() {
 [[ -n $lane ]] || fail 'missing wasm-recordings job'
 grep -Eq 'uses: metacraft-labs/metacraft-github-actions/setup-dev-env@[0-9a-f]{40}$' <<<"$lane" || fail 'missing setup action, named by its full commit id'
 grep -Eq "^[[:space:]]+codetracer-trace-format[[:space:]]*$" <<<"$lane" || fail 'missing lock-pinned Rust trace writer'
-for sibling in codetracer-wasm-recorder codetracer-wasm-instrumenter codetracer-trace-format-nim; do
+# The decoder's own recipe builds ct-print alone, with that repository's shell:
+# its plain `build` goes through `repro`, which the shell does not carry.
+for entry in codetracer-wasm-recorder:build codetracer-wasm-instrumenter:build codetracer-trace-format-nim:build-ct-print; do
+	sibling="${entry%%:*}"
+	recipe="${entry#*:}"
 	grep -Eq "^[[:space:]]+${sibling}[[:space:]]*$" <<<"$lane" || fail "$sibling must resolve from the committed lock"
 	# Check the command in the same step as its working directory: merely naming
 	# the producer does not build it, and another producer's build is no substitute.
 	# It enters that environment with a GC root (ci/test/dev-shell-gcroot-test.py).
-	cmd="        run: nix develop . --profile \"\${CT_GCROOT_DIR:-\$RUNNER_TEMP}/${sibling}-shell\" --command just build"
+	cmd="        run: nix develop . --profile \"\${CT_GCROOT_DIR:-\$RUNNER_TEMP}/${sibling}-shell\" --command just ${recipe}"
 	awk -v directory="../$sibling" -v cmd="$cmd" '
     /^      - / { selected = 0 }
     $1 == "working-directory:" { selected = ($2 == directory) }
