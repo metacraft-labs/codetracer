@@ -13,7 +13,10 @@
 ## is built here from the window's `InboxVM`, with every front-end's state
 ## and words (`agent_harbor_sessions_bar_words`). Native and JavaScript.
 
-import nim_agents_isonim_viewmodels
+# The three leaf modules it reads, not the umbrella `nim_agents_isonim_viewmodels`:
+# that one brings `activity_vm`, whose `nim_agents` links `std/osproc`, and
+# this module starts no process (ci/test/hostfree-build.sh).
+import nim_agents_isonim_viewmodels/agent_harbor/[session_tabs_vm, session_items, inbox_vm]
 import ./[session_tab_records, agent_harbor_sessions_bar_words]
 import ../../headless_app/agent_harbor_strip_views
 
