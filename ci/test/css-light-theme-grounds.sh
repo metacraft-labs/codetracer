@@ -52,6 +52,7 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 python3 -I "${here}/css-light-theme-grounds-control-colour-mix.py" # planted color-mix() controls; no stylus needed
 repo_root="$(cd "${here}/../.." && pwd)"
+python3 -I "${here}/css-light-theme-grounds-control-icon-states.py" # planted icon-state controls; no stylus needed
 styles_dir="${repo_root}/src/frontend/styles"
 
 if ! command -v stylus >/dev/null 2>&1; then

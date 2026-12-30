@@ -72,7 +72,10 @@ light sheet is now read whole:
      in both sheets and is caught), and the rule is shaped like ink: it
      paints through a mask or a glyph image, or one of its sides is a line's
      or a dot's (``ink_shaped``; a custom property counts when every rule
-     that reads it into a background is so shaped, ``read_as_ink``), so a
+     that reads it into a background is so shaped, ``read_as_ink``; a state
+     rule — a ``:hover``, ``.open`` or ancestor-``:hover`` that only
+     recolours such an element — counts when its element is one an ink rule
+     draws, ``ink_state_of``), so a
      text or icon token spread over a pane is still a dark ground —
      or the rule's selector is in ``MODE_INDEPENDENT``, matched EXACTLY
      against one member of the rule's selector list, never by substring, so
@@ -310,6 +313,10 @@ UNRENDERED = {
     "#status #status-base .whitespace-set": "whitespace-set",
 }
 
+# The role of the six veiled hide-icon rules at the end of INK_BY_ROLE.
+VEILED_TAB_HIDE_ICON = ("the agent-settings tab's hide icon under the settings sheet's veil, a mask "
+                        "(sheet-veiled(TAB_ICON_COLOR_HOVER), components/agent_activity.styl)")
+
 # Rules whose dark or pale colour in the light sheet is right BY ROLE, which
 # neither the ink shape (``ink_shaped``) nor a token's Light value can show:
 #   * an inverse-video block cursor, whose ground IS the text colour of the
@@ -326,6 +333,28 @@ UNRENDERED = {
 INK_BY_ROLE = {
     ".shell-component .shell-cursor":
         "the shell's inverse-video block cursor, painted in its text colour (components/shell.styl)",
+    # The legend's "matched" swatch is the 2px line `.ct-seq-legend-swatch`
+    # draws (sequence_diagram.styl); this class on the same element only
+    # recolours it, so ``ink_state_of`` cannot see the line from its rule.
+    ".ct-seq-swatch-matched":
+        "the Sequence Diagram legend's matched swatch, a 2px line in an icon token "
+        "(components/sequence_diagram.styl)",
+    # The hide (x) icon of the agent-settings tab, under the open settings
+    # sheet's veil: `sheet-veiled(TAB_ICON_COLOR_HOVER)` (agent_activity.styl)
+    # mixes the icon token toward the veil, so it is an icon's fill in no
+    # token's Light value.  Its shape is the strip button's mask.
+    "body:has(#auto-hide-overlay.auto-hide-overlay-left.visible .agent-settings-host:not(:empty)) #auto-hide-strip-left .auto-hide-strip-tab.active .auto-hide-strip-tab-hide:hover":
+        VEILED_TAB_HIDE_ICON,
+    "body:has(#auto-hide-docked-left.docked-open .agent-settings-host:not(:empty)) #auto-hide-strip-left .auto-hide-strip-tab.active .auto-hide-strip-tab-hide:hover":
+        VEILED_TAB_HIDE_ICON,
+    "body:has(#auto-hide-overlay.auto-hide-overlay-right.visible .agent-settings-host:not(:empty)) #auto-hide-strip-right .auto-hide-strip-tab.active .auto-hide-strip-tab-hide:hover":
+        VEILED_TAB_HIDE_ICON,
+    "body:has(#auto-hide-docked-right.docked-open .agent-settings-host:not(:empty)) #auto-hide-strip-right .auto-hide-strip-tab.active .auto-hide-strip-tab-hide:hover":
+        VEILED_TAB_HIDE_ICON,
+    "body:has(#auto-hide-overlay.auto-hide-overlay-bottom.visible .agent-settings-host:not(:empty)) #auto-hide-bottom-strip .auto-hide-strip-tab.active .auto-hide-strip-tab-hide:hover":
+        VEILED_TAB_HIDE_ICON,
+    "body:has(#auto-hide-docked-bottom.docked-open .agent-settings-host:not(:empty)) #auto-hide-bottom-strip .auto-hide-strip-tab.active .auto-hide-strip-tab-hide:hover":
+        VEILED_TAB_HIDE_ICON,
 }
 INK_BY_ROLE_HITS = set()
 
@@ -712,10 +741,10 @@ def follows_mode(ground, dark_decls, tokens):
                   key=lambda v: (not v.startswith("colors-ui-"), v))
 
 
-def ink_shaped(selector, decls):
+def ink_shaped(selector, decls, every_decl=None):
     """Whether the rule for `selector` draws INK rather than a ground: it
     paints through a mask (``mask`` / ``mask-*``, with or without the
-    ``-webkit-`` prefix), or draws an image over its fill (a non-``none``
+    ``-webkit-`` prefix, unless the rule sets its mask to ``none``), or draws an image over its fill (a non-``none``
     ``background-image`` naming no colour: the slider handle's grip glyph), or
     its ``width`` or ``height`` is at most ``INK_MAX_SIDE`` — a line or a dot.
 
@@ -727,18 +756,98 @@ def ink_shaped(selector, decls):
     ground token, or move the colour into the rule that draws the ink.
     `inline-size` / `block-size` count as `width` / `height`, and a side
     written as `var(--x)` counts when every definition of `--x` is that
-    small (``side_is_ink``)."""
+    small (``side_is_ink``).  `every_decl` is the whole sheet when `decls`
+    holds only the rule's own declarations (``ink_rules``); a `var()` side
+    is looked up there."""
+    sheet = decls if every_decl is None else every_decl
+    mask_off = any(s == selector and p in MASK_PROPS and v.strip().lower() == "none"
+                   for s, p, v, _ in decls)
     for s, p, v, _ in decls:
         if s != selector:
             continue
         bare = p[len("-webkit-"):] if p.startswith("-webkit-") else p
-        if bare == "mask" or bare.startswith("mask-"):
+        if (bare == "mask" or bare.startswith("mask-")) and not mask_off:
             return True
         if p == "background-image" and v.strip().lower() != "none" and not colours_in(v) \
                 and not re.search(r"gradient\(", v, re.I):
             return True
         if p in ("width", "height", "inline-size", "block-size") and \
-                side_is_ink(v, decls):
+                side_is_ink(v, sheet):
+            return True
+    return False
+
+
+# The pseudo-elements a selector written in CSS 2's one-colon form can name.
+LEGACY_PSEUDO_ELEMENTS = ("before", "after", "first-line", "first-letter")
+ID_OR_CLASS_RE = re.compile(r"[.#][-a-zA-Z0-9_]+")
+# A state rule that declares one of these with `none` takes the ink's shape
+# away (`mask: none` paints the element's whole box).
+MASK_PROPS = ("mask", "mask-image", "-webkit-mask", "-webkit-mask-image")
+
+
+def pseudo_element(compound):
+    """The pseudo-element `compound` draws (`before`, `-webkit-scrollbar-
+    thumb`, ...), or None for the element itself."""
+    m = re.search(r"::([-a-zA-Z0-9_]+)", compound)
+    if m:
+        return m.group(1).lower()
+    m = re.search(r"(?<!:):(" + "|".join(LEGACY_PSEUDO_ELEMENTS) + r")(?![-\w])", compound)
+    return m.group(1).lower() if m else None
+
+
+def compound_names(selector):
+    """(the classes and ids of `selector`'s last compound, those of the whole
+    selector, the last compound's pseudo-element), pseudo-classes and their
+    arguments cut (`:not(.lm_active)`, `:has(...)` name no class the element
+    has)."""
+    parts = split_compounds(selector)
+    if not parts:
+        return frozenset(), frozenset(), None
+    last = parts[-1][1]
+    every = frozenset(n for _, p in parts for n in ID_OR_CLASS_RE.findall(strip_pseudo(p)))
+    return frozenset(ID_OR_CLASS_RE.findall(strip_pseudo(last))), every, pseudo_element(last)
+
+
+_INK_RULES = {}
+
+
+def ink_rules(decls):
+    """Every selector of `decls` that ``ink_shaped`` draws as ink, as
+    (last-compound names, all names, pseudo-element), computed once per
+    sheet."""
+    key = id(decls)
+    if key not in _INK_RULES:
+        own = {}
+        for d in decls:
+            own.setdefault(d[0], []).append(d)
+        _INK_RULES[key] = (decls, [compound_names(s) for s, rows in own.items()
+                                   if ink_shaped(s, rows, decls)])
+    return _INK_RULES[key][1]
+
+
+def ink_state_of(selector, decls):
+    """Whether the rule for `selector` is a STATE of an ink rule: it recolours
+    an element that another rule draws through a mask, a glyph or a line
+    (``ink_shaped``), but carries no shape of its own — a `:hover`, a
+    `:focus-visible`, an `.open`, an ancestor's `:hover`.  The shape is on
+    the base rule, and `ink_shaped` looks only at the exact selector.
+
+    It is the same element when the base rule's last compound names a subset
+    of the classes and ids of this one's last compound, both draw the same
+    pseudo-element (the `::before` that carries a mask, not the button under
+    it), and every class and id the base rule names anywhere is named here
+    too (so `.toolbar .icon` does not lend its mask to `.panel .icon`);
+    pseudo-classes and their arguments are ignored.  A state rule that sets
+    a mask to `none` paints its whole box and is not ink.  The legend swatch
+    whose line comes from a different class on the same element cannot be
+    seen this way; it is in ``INK_BY_ROLE``."""
+    if any(s == selector and p in MASK_PROPS and v.strip().lower() == "none"
+           for s, p, v, _ in decls):
+        return False  # its own mask is off: it paints its whole box
+    last, every, element = compound_names(selector)
+    for base_last, base_every, base_element in ink_rules(decls):
+        if base_element == element and base_last and base_last <= last and \
+                base_every <= every:
             return True
     return False
 
@@ -845,6 +954,7 @@ def check_every_ground(light_decls, dark_decls, tokens, failures, pie_idle_wedge
             continue
         candidates = follows_mode(d, dark_decls, tokens)
         if candidates and (ink_shaped(d["selector"], light_decls) or
+                           ink_state_of(d["selector"], light_decls) or
                            (d["prop"].startswith("--") and read_as_ink(d["prop"], light_decls))):
             inked.append((d, candidates))
         else:
