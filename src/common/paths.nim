@@ -2,6 +2,7 @@ import ./tool_lookup
 when not defined(js):
   export findTool, toolSearchCount
 import std / [os, options, strformat]
+from std / strutils import endsWith
 import env
 import ct_home
 export ct_home
@@ -428,8 +429,28 @@ lazyToolPath(zshRecorderExe):
   else: codetracerPrefix / "bin" / "codetracer-zsh-recorder"
 
 # JavaScript/TypeScript recorder — Node.js CLI installed via npm.
+#
+# CODETRACER_JS_RECORDER_PATH names an executable, or the CLI file that a build
+# in the recorder's repository leaves (`packages/cli/dist/index.js`), which is
+# not executable: `ct` runs a `.js` file with node. `ct test` reads it the same
+# way (`js_common.jsRecorderCommandPrefix`).
+let jsRecorderNamed = envOverride("CODETRACER_JS_RECORDER_PATH")
+
+proc jsRecorderOverride(named: tuple[key, value: string]): string =
+  when not defined(js):
+    if not named.value.endsWith(".js"):
+      return configuredTool(named.key, named.value, batchFiles = true)
+    result = configuredPath(named.key, named.value)
+    if result.len > 0 and not fileExists(result):
+      stderr.writeLine "error: " & named.key & " names '" & named.value &
+        "', and there is no such file."
+      result = ""
+
 lazyToolPath(jsRecorderExe):
-  when not defined(js): findTool("codetracer-js-recorder", batchFiles = true)
+  when not defined(js):
+    if jsRecorderNamed.isSome and jsRecorderNamed.get.value.len > 0:
+      jsRecorderOverride(jsRecorderNamed.get)
+    else: findTool("codetracer-js-recorder", batchFiles = true)
   else: codetracerPrefix / "bin" / "codetracer-js-recorder"
 
 # PHP recorder — a Zend extension, NOT an executable.  codetracer-php-recorder

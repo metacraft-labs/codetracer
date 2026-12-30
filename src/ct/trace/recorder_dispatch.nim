@@ -780,6 +780,9 @@ proc recorderRequirements*(sel: RecorderSelector,
       recorderPath = mcrRecorderExe()
   of raRr, raTtd, raUnknown:
     discard
+  if sel.language == slJavaScript and recorderPath.endsWith(".js"):
+    result.add(RecorderArtifact(kind: raRuntime, label: "node",
+      envVar: "CODETRACER_NODE_EXE_PATH", path: nodeExe()))
   var artifact = recorderArtifact(tool, recorderPath, recorderArgs)
   if sel.language == slPython and sel.approach == raInstrumentedRuntime:
     artifact.shownArgs = pythonRecorder.shownArgs
@@ -818,7 +821,8 @@ proc missingRecorderMessage*(sel: RecorderSelector,
       result.add("error: the " & name & " runtime `" & artifact.label &
         "` was not found, so `ct record` cannot record this " & name &
         " program.")
-      result.add("help: install " & name &
+      let runtime = if artifact.label == "node": "Node.js" else: name
+      result.add("help: install " & runtime &
         " and put `" & artifact.label & "` on PATH, or set " &
         artifact.envVar & "=/path/to/" & artifact.label & ".")
     of raRecorder:
@@ -999,9 +1003,15 @@ proc recorderInvocation*(sel: RecorderSelector, program: string,
           args.add(program)
         RecorderInvocation(exe: opts.pythonRecorder.exe, args: args)
       of slJavaScript:
-        RecorderInvocation(
-          exe: jsRecorderExe(),
-          args: @["record", "--out-dir", traceFolder, program])
+        let
+          recorder = jsRecorderExe()
+          args = @["record", "--out-dir", traceFolder, program]
+        # The recorder's CLI file is not executable as its build leaves it. That
+        # there is a node was asked with the rest (``recorderRequirements``).
+        if recorder.endsWith(".js"):
+          RecorderInvocation(exe: nodeExe(), args: @[recorder] & args)
+        else:
+          RecorderInvocation(exe: recorder, args: args)
       of slPhp:
         # EXCEPTION 1: codetracer-php-recorder ships no executable.  The
         # recorder is a Zend extension loaded into `php` itself, and it is

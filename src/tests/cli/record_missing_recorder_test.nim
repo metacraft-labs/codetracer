@@ -135,7 +135,8 @@ const ClearedOverrides = [
   "CODETRACER_PHP_EXE_PATH", "CODETRACER_PHP_RECORDER_EXTENSION",
   "CODETRACER_PHP_RECORDER_PATH",
   "CODETRACER_RUBY_EXE_PATH", "CODETRACER_RUBY_RECORDER_PATH",
-  "CODETRACER_JS_RECORDER_PATH",
+  "CODETRACER_JS_RECORDER_PATH", "CODETRACER_NODE_EXE_PATH",
+  "CODETRACER_CT_NATIVE_REPLAY_CMD",
   "CODETRACER_BEAM_RECORDER_BIN", "CODETRACER_ELIXIR_RECORDER_BIN",
   "CODETRACER_ELIXIR_EXE_PATH", "CODETRACER_ESCRIPT_EXE_PATH",
   "CODETRACER_PYTHON_INTERPRETER", "PYTHON_EXECUTABLE", "PYTHONEXECUTABLE",
@@ -679,6 +680,62 @@ suite "ct record missing-recorder diagnostics":
     check Reported in failed
     check fx.dir in failed
     check "recordingId:" notin failed
+
+  test "JavaScript: the recorder that CODETRACER_JS_RECORDER_PATH names is the one that runs":
+    require fileExists(ct)
+    let dir = scratch / "js-variable"
+    removeDir(dir)
+    createDir(dir / "home")
+    createDir(dir / "repository")
+    discard writeContainerAtVersion(dir, 5)     # leaves the writer's fresh.ct
+    let program = dir / "program.js"
+    writeFile(program, "console.log(1)\n")
+    proc standIn(path, who: string) =
+      writeFile(path, "#!/bin/sh\necho \"" & who & " $*\" >> " &
+        quoteShell(dir / "ran.log") & "\nout=\"\"\n" &
+        "while [ $# -gt 0 ]; do\n" &
+        "  if [ \"$1\" = \"--out-dir\" ]; then out=\"$2\"; fi\n  shift\ndone\n" &
+        quoteShell(StandInCp) & " " & quoteShell(dir / "fresh.ct") &
+        " \"$out/trace.ct\" || exit 3\n")
+      setFilePermissions(path, {fpUserRead, fpUserWrite, fpUserExec})
+    standIn(dir / "recorder", "recorder")
+    standIn(dir / "node", "node")
+    # As `tsc` leaves it: not executable. The stand-in node does not read it.
+    writeFile(dir / "index.js", "#!/usr/bin/env node\n")
+    for (value, ran) in [(dir / "recorder", "recorder record "),
+                         (dir / "index.js", "node " & dir / "index.js" & " record ")]:
+      checkpoint(value)
+      removeFile(dir / "ran.log")
+      let (output, exitCode) = runWithoutRecorders(
+        ct, program, dir / ("out-" & value.extractFilename), emptyDir,
+        setVars = @[("CODETRACER_HOME", dir / "home"),
+                    ("CODETRACER_NODE_EXE_PATH", dir / "node"),
+                    ("CODETRACER_JS_RECORDER_PATH", value)])
+      checkpoint("ct output:\n" & output)
+      check exitCode == 0
+      check "recordingId:" in output
+      check fileExists(dir / "ran.log")
+      if fileExists(dir / "ran.log"): check readFile(dir / "ran.log").startsWith(ran)
+    # None of these is a recorder, and each is said by its own line. The last
+    # needs node, and there is none.
+    removeFile(dir / "ran.log")
+    writeFile(dir / "plain", "not executable\n")
+    for (value, said) in [(dir / "absent.js", "there is no such file"),
+                          (dir / "absent", "not a program that can be started"),
+                          (dir / "plain", "not a program that can be started"),
+                          (dir / "repository", "not a program that can be started"),
+                          ("tools/js", "not an absolute path"),
+                          (dir / "index.js", "`node` was not found")]:
+      checkpoint(value)
+      let (output, exitCode) = runWithoutRecorders(
+        ct, program, dir / "out-none", emptyDir,
+        setVars = @[("CODETRACER_HOME", dir / "home"),
+                    ("CODETRACER_JS_RECORDER_PATH", value)])
+      checkpoint("ct output:\n" & output)
+      check exitCode != 0
+      check "recordingId:" notin output
+      check said in output
+    check not fileExists(dir / "ran.log")
 
   test "Python: with no recorder at all, the error names only remedies that work":
     require fileExists(ct)

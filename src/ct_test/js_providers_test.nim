@@ -894,6 +894,15 @@ test('top level todo', { todo: 'later' }, () => { assert.fail('ignored'); });
     # each case is about, so PATH is stripped of every provider of the name.
     let neutralPath = pathWithout("codetracer-js-recorder")
 
+    # The recorder's CLI file needs node: without one, that is what is said.
+    withEnvValue("PATH", elsewhere):
+      withEnvValue("CODETRACER_JS_RECORDER_PATH", workspaceCli):
+        let res = recordFrom(bareWorkspace)
+        check res.chosenCommand == ""
+        check res.diagnostics.len == 1
+        check "the JavaScript runtime `node` was not found" in
+          res.diagnostics[0].message
+
     withEnvValue("PATH", neutralPath):
       withoutEnvValue("CODETRACER_JS_RECORDER_PATH"):
         # A checkout in the workspace, beside it or in the cwd records nothing:
