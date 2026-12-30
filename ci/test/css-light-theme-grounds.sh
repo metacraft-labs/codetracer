@@ -50,6 +50,7 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+python3 -I "${here}/css-light-theme-grounds-control-colour-mix.py" # planted color-mix() controls; no stylus needed
 repo_root="$(cd "${here}/../.." && pwd)"
 styles_dir="${repo_root}/src/frontend/styles"
 

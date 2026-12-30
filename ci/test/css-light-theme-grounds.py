@@ -54,7 +54,11 @@ light sheet is now read whole:
   3. every ``background`` / ``background-color`` / ``background-image``
      declaration of the LIGHT stylesheet, and every custom property
      (``--x``) that such a declaration reads through ``var(--x)``, is split into the colours it names — hex of
-     3, 4, 6 or 8 digits, ``rgb()`` / ``rgba()`` (comma or space syntax), the
+     3, 4, 6 or 8 digits, ``rgb()`` / ``rgba()`` (comma or space syntax), a
+     ``color-mix()`` as the one colour it paints (with ``transparent``, the
+     other colour at its share as alpha, which is what ``alpha-tint()``
+     writes: ``ci/test/css-light-theme-grounds-control-colour-mix.py`` holds
+     that to the ``rgba()`` it equals and keeps solid mixes red), the
      dark CSS named colours, each stop of a gradient, and each ``var()``
      fallback (the fallback is what paints wherever the property is unset)
      unless the property is defined on ``:root``, which reaches every
@@ -476,14 +480,117 @@ def parse_rgb_channels(args):
     return tuple(max(0, min(255, c)) for c in rgb) + (max(0.0, min(1.0, alpha)),)
 
 
+def split_top_level(text, sep=","):
+    """`text` cut at each `sep` outside parentheses."""
+    out, buf, depth = [], "", 0
+    for c in text:
+        depth += {"(": 1, ")": -1}.get(c, 0)
+        if c == sep and depth == 0:
+            out.append(buf)
+            buf = ""
+        else:
+            buf += c
+    return out + [buf]
+
+
+MIX_PERCENT_RE = re.compile(r"^(?:(\d*\.?\d+)%\s+)?(.*?)(?:\s+(\d*\.?\d+)%)?$", re.S)
+
+
+def mix_colour(inner):
+    """The (r, g, b, alpha) a `color-mix(<inner>)` paints, or None when this
+    cannot say.  CSS Color 5 (https://www.w3.org/TR/css-color-5/#color-mix):
+    each colour takes an optional percentage; a missing one is 100% less the
+    other (both missing: 50% each); a sum above 100% is scaled down to 100%,
+    and a sum below it scales the result's alpha by the sum.  Mixing is done
+    on premultiplied alpha.
+
+    Mixed with `transparent`, the result is the other colour at its share as
+    alpha, in ANY interpolation space: `transparent` is premultiplied zero
+    and its hue is powerless, so it adds nothing but transparency.  That is
+    the shape `alpha-tint()` (styles/defaults.styl) writes, and it is by
+    definition the same colour as `rgba(<colour>, <share>)`.  Two real
+    colours are mixed only `in srgb` (channel by channel, gamma-encoded);
+    another space returns None and the caller grades the colours named in it
+    one by one, as it always did."""
+    parts = split_top_level(inner)
+    if len(parts) != 3:
+        return None
+    space = parts[0].split()
+    if len(space) < 2 or space[0].lower() != "in":
+        return None
+    comps = []
+    for part in parts[1:]:
+        m = MIX_PERCENT_RE.match(part.strip())
+        if not m or (m.group(1) and m.group(3)):
+            return None
+        pct = m.group(1) or m.group(3)
+        pct = float(pct) if pct is not None else None
+        if pct is not None and not 0 <= pct <= 100:
+            return None
+        spelling = m.group(2).strip()
+        if spelling.lower() == "transparent":
+            comps.append(((0, 0, 0, 0.0), pct, True))
+            continue
+        found = colours_in(spelling)
+        if len(found) != 1:
+            return None  # a var() without a fallback, an unknown name, ...
+        comps.append((found[0][1:], pct, False))
+    (c1, p1, t1), (c2, p2, t2) = comps
+    if p1 is None and p2 is None:
+        p1 = p2 = 50.0
+    elif p1 is None:
+        p1 = 100.0 - p2
+    elif p2 is None:
+        p2 = 100.0 - p1
+    total = p1 + p2
+    if total <= 0:
+        return None
+    w1, w2, scale = p1 / total, p2 / total, min(total, 100.0) / 100.0
+    if not (t1 or t2) and space[1].lower() != "srgb":
+        return None
+    alpha = c1[3] * w1 + c2[3] * w2
+    if alpha <= 0:
+        return (0, 0, 0, 0.0)
+    rgb = tuple(round((c1[i] * c1[3] * w1 + c2[i] * c2[3] * w2) / alpha) for i in range(3))
+    return rgb + (alpha * scale,)
+
+
+def colour_mixes(value):
+    """Each top-level `color-mix(...)` of `value`, as (start, end, inner)."""
+    out, i = [], 0
+    for m in re.finditer(r"color-mix\(", value, re.I):
+        if m.start() < i:
+            continue
+        depth, j = 1, m.end()
+        while j < len(value) and depth:
+            depth += {"(": 1, ")": -1}.get(value[j], 0)
+            j += 1
+        if depth:
+            break
+        out.append((m.start(), j, value[m.end():j - 1]))
+        i = j
+    return out
+
+
 def colours_in(value):
-    """Every colour `value` names, as (spelling, r, g, b, alpha): each hex,
-    each rgb()/rgba(), each dark named colour — wherever it sits, so gradient
-    stops and var() fallbacks are included.  `url()` arguments are cut first:
-    an image cannot be graded, and a `#fragment` or a file name in one is not
-    a colour."""
+    """Every colour `value` names, as (spelling, r, g, b, alpha): each
+    `color-mix()` this can resolve (``mix_colour``), as the one colour it
+    paints, then each hex, each rgb()/rgba(), each dark named colour —
+    wherever it sits, so gradient stops and var() fallbacks are included.  A
+    `color-mix()` that cannot be resolved is left in place, so the colours
+    named inside it are each graded as if solid, as before.  `url()`
+    arguments are cut first: an image cannot be graded, and a `#fragment` or
+    a file name in one is not a colour."""
     value = re.sub(r"url\([^)]*\)", "url()", value)
-    out = []
+    out, rest, at = [], "", 0
+    for start, end, inner in colour_mixes(value):
+        mixed = mix_colour(inner)
+        if mixed is None:
+            continue
+        out.append((value[start:end],) + mixed)
+        rest += value[at:start] + " "
+        at = end
+    value = rest + value[at:]
     for m in HEX_RE.finditer(value):
         h = m.group(1).lower()
         if len(h) in (3, 4):
