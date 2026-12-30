@@ -43,6 +43,7 @@
 when defined(js):
   {.error: "src/frontend/tui/host is native-only: it spawns replay-server.".}
 
+import ../../common/tool_lookup
 import std/[algorithm, json, monotimes, os, osproc, posix, sets, streams,
             strutils, times]
 
@@ -127,15 +128,17 @@ proc findCtBinary*(): string =
   ## then beside `replay-server` (an installed suite ships them together), then
   ## this checkout's debug build, then `PATH`. "" when there is none.
   let envBin = getEnv("CT_BIN", "")
-  if envBin.len > 0 and fileExists(envBin):
-    return envBin
+  if envBin.len > 0:
+    let named = configuredTool("CT_BIN", envBin)
+    if named.len > 0 or not envBin.isBareName:
+      return named
   let rs = findReplayServer()
   if rs.len > 0 and fileExists(rs.parentDir / "ct"):
     return rs.parentDir / "ct"
   let candidate = repoRoot() / "src" / "build-debug-repro" / "bin" / "ct"
   if fileExists(candidate):
     return candidate
-  findExe("ct")
+  findTool("ct")
 
 proc nativeCtBinary*(): string =
   ## `findCtBinary` under a name of its own: this module re-exports

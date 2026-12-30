@@ -30,6 +30,8 @@ when defined(js):
   {.error: "desktop_native.nim is the C-backend desktop instantiation; " &
            "the JS/Electron renderer uses desktop_electron.nim".}
 
+import ../../../common/tool_lookup
+import ../../../common/command_start
 import std/[os, osproc, streams, strutils, tables, times, tempfiles, strtabs]
 
 import ../platform/outcome
@@ -246,10 +248,10 @@ proc desktopProcess(profile: PlatformProfile): ProcessFacade =
   result = unavailableProcess(profile)
 
   result.run = proc(spec: ProcessSpec): PlatformFuture[PlatformOutcome[ProcessRunResult]] =
-    let options = {poUsePath}
+    let options = CommandStartOptions
     try:
       let child = startProcess(
-        spec.command, workingDir = spec.workingDir, args = spec.args,
+        commandToStart(spec.command), workingDir = spec.workingDir, args = spec.args,
         env = toStringTable(spec.env, spec.clearEnv), options = options)
       if spec.stdinText.len > 0:
         child.inputStream.write(spec.stdinText)
@@ -288,8 +290,9 @@ proc desktopProcess(profile: PlatformProfile): ProcessFacade =
                      ): PlatformFuture[PlatformOutcome[ProcessHandle]] =
     try:
       let child = startProcess(
-        spec.command, workingDir = spec.workingDir, args = spec.args,
-        env = toStringTable(spec.env, spec.clearEnv), options = {poUsePath})
+        commandToStart(spec.command), workingDir = spec.workingDir, args = spec.args,
+        env = toStringTable(spec.env, spec.clearEnv),
+        options = CommandStartOptions)
       if spec.stdinText.len > 0:
         child.inputStream.write(spec.stdinText)
         child.inputStream.flush()
@@ -344,7 +347,7 @@ proc desktopProcess(profile: PlatformProfile): ProcessFacade =
     resolvedOk(children[id].child.running())
 
   result.which = proc(program: string): PlatformFuture[PlatformOutcome[string]] =
-    let found = findExe(program)
+    let found = findTool(program)
     if found.len == 0:
       resolvedErr[string](pkNotFound, program & " is not on the search path")
     else:

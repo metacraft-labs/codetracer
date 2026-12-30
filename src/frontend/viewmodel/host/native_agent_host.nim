@@ -36,6 +36,7 @@ import ../viewmodels/[agent_activity_vm, agent_activity_feed, review_entry,
                       review_session, trace_open, vcs_vm]
 import ./agent_session_files
 import ./agent_live_worker
+import ../../../common/tool_lookup
 
 export agent_activity_vm, agent_activity_feed
 
@@ -369,7 +370,11 @@ proc sendPrompt*(h: NativeAgentHost; text: string): string =
     state.sessions.add session
     state.activeTabId = session.tabId
     h.store.agentSessions.val = state
-    var startCmd = %*{"t": "start", "command": h.agentCommand,
+    # The absolute path, as every tool is started. Without one the worker
+    # reports that the agent was not found.
+    let agent = configuredTool(AgentCommandEnvVar, h.agentCommand,
+                               batchFiles = true)
+    var startCmd = %*{"t": "start", "command": agent,
                       "args": h.agentArgs, "cwd": h.cwd}
     if h.uiMcpConfig.isConfigured():
       # Forward the shared ACP stdio mcpServers descriptor to the worker

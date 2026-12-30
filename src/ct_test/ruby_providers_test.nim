@@ -67,10 +67,9 @@ proc haveRubyRecorder(): bool =
     getEnv("CODETRACER_RUBY_RECORDER_PATH", "").len > 0
 
 proc recorderWorkspace(fixtureRoot: string): string =
-  ## A temporary workspace that is a copy of ``fixtureRoot`` and also CONTAINS
-  ## the recorder checkout — the way a caller names a sibling recorder now that
-  ## ``rubyRecorderCommandPrefix`` resolves step 2 from the workspace it is
-  ## given instead of from the process working directory.
+  ## A temporary workspace that is a copy of ``fixtureRoot``, with the recorder
+  ## of the checkout beside this one installed next to it and named by
+  ## ``CODETRACER_RUBY_RECORDER_PATH``. A checkout in the workspace is not used.
   ##
   ## The basename is preserved deliberately: ``ensureRubyBundle`` keys its
   ## ``BUNDLE_PATH`` on ``splitPath(projectRoot).tail``, so a copy named like
@@ -83,7 +82,15 @@ proc recorderWorkspace(fixtureRoot: string): string =
   copyDir(fixtureRoot, result)
   let sibling = rubyRecorderSibling()
   if sibling.len > 0:
-    createSymlink(sibling, result / "codetracer-ruby-recorder")
+    # As an installed recorder, which the variable names. The caller removes
+    # the folder above `result`; the next workspace writes a new one.
+    let recorder = result.parentDir / "recorder" / "codetracer-ruby-recorder"
+    createDir(recorder.parentDir)
+    writeFile(recorder, "#!/bin/sh\nexec " & quoteShell(rubyExecutable()) & " " &
+      quoteShell(sibling / "gems" / "codetracer-ruby-recorder" / "bin" /
+                 "codetracer-ruby-recorder") & " \"$@\"\n")
+    setFilePermissions(recorder, {fpUserRead, fpUserWrite, fpUserExec})
+    putEnv("CODETRACER_RUBY_RECORDER_PATH", recorder)
 
 proc itemBySelector(catalog: TestCatalog; selector: string): TestItem =
   for item in catalog.items:
@@ -417,20 +424,10 @@ suite "ct-test M9 Ruby RSpec and Minitest providers":
           "bundle", "exec", "ruby", "-Itest", "test/calculator_test.rb",
           "--name", "/CalculatorTest#test_adds_numbers$/"]
 
-  test "recorder resolution is anchored to the workspace, not the cwd":
-    ## REGRESSION. ``rubyRecorderCommandPrefix`` took no arguments and searched
-    ## two directories the caller never named: ``getCurrentDir().parentDir``
-    ## and ``currentSourcePath()``'s fifth parent. Measured against the pre-fix
-    ## binary, one workspace, one environment, varying only the cwd:
-    ##
-    ##   cwd beside the workspace  → the workspace's own recorder
-    ##   cwd = $HOME               → the recorder beside the SOURCE TREE this
-    ##                               binary was compiled from
-    ##
-    ## The second answer is deterministic and still wrong: it names a
-    ## repository chosen at compile time on the build machine. It is also why
-    ## Ruby resolution appeared to work where the otherwise identical
-    ## JavaScript resolution did not, which made one defect look like two.
+  test "recorder resolution takes nothing from the workspace or the cwd":
+    ## ``rubyRecorderCommandPrefix`` used to accept a recorder checkout inside
+    ## the workspace, and before that one beside the cwd or beside the source
+    ## tree this was compiled from.
     ##
     ## The recorder here is a stub. Whether it can record is a different
     ## question, asked by the recording tests; this one is about which binary
@@ -444,16 +441,14 @@ suite "ct-test M9 Ruby RSpec and Minitest providers":
         $getCurrentProcessId())
       workspace = sandbox / "workspace"
       recorderRepo = workspace / "codetracer-ruby-recorder"
-      bareWorkspace = sandbox / "bare-workspace"
       elsewhere = sandbox / "elsewhere"
       workspaceCli = recorderRepo / "gems" / "codetracer-ruby-recorder" /
         "bin" / "codetracer-ruby-recorder"
       pathDir = sandbox / "path-bin"
       pathCli = pathDir / "codetracer-ruby-recorder"
       configuredCli = pathDir / "configured-recorder"
-      expected = @[rubyExecutable(), workspaceCli]
     removeDir(sandbox)
-    for dir in [workspace, bareWorkspace, elsewhere, pathDir]:
+    for dir in [workspace, elsewhere, pathDir]:
       createDir(dir)
     defer: removeDir(sandbox)
     writeExecutable(workspaceCli, "#!/bin/sh\nexit 1\n")
@@ -466,31 +461,20 @@ suite "ct-test M9 Ruby RSpec and Minitest providers":
 
     withEnvValue("PATH", neutralPath):
       withoutEnvValue("CODETRACER_RUBY_RECORDER_PATH"):
-        # THE REGRESSION: one workspace, one answer, from every cwd.
-        for cwd in [elsewhere, sandbox, getCurrentDir()]:
+        # A checkout in the workspace, beside it or in the cwd is not used: the
+        # project does not say which recorder records it.
+        for cwd in [elsewhere, sandbox, workspace, recorderRepo, getCurrentDir()]:
           withCurrentDir(cwd):
             checkpoint("cwd=" & cwd)
-            check rubyRecorderCommandPrefix(workspace) == expected
-            # The workspace root may also BE the recorder checkout
-            # (`ct test --workspace codetracer-ruby-recorder`).
-            check rubyRecorderCommandPrefix(recorderRepo) == expected
-            # A workspace that does not contain it resolves to nothing rather
-            # than borrowing a recorder from somewhere the caller never named.
-            check rubyRecorderCommandPrefix(bareWorkspace).len == 0
-            check rubyRecorderCommandPrefix("").len == 0
+            check rubyRecorderCommandPrefix() == newSeq[string]()
 
-    # PRECEDENCE, unchanged by the anchoring: an explicit path outranks
-    # everything, and the workspace checkout outranks PATH (a recorder shipped
-    # with the workspace matches the Gemfile the tests were written against).
-    # Asserted from a cwd whose parent holds no recorder, so a pass cannot come
-    # from the removed fallback.
-    withCurrentDir(elsewhere):
+    # PRECEDENCE: an explicit path outranks the recorder on PATH.
+    withCurrentDir(workspace):
       withEnvValue("PATH", pathDir & PathSep & neutralPath):
         withEnvValue("CODETRACER_RUBY_RECORDER_PATH", configuredCli):
-          check rubyRecorderCommandPrefix(workspace) == @[configuredCli]
+          check rubyRecorderCommandPrefix() == @[configuredCli]
         withoutEnvValue("CODETRACER_RUBY_RECORDER_PATH"):
-          check rubyRecorderCommandPrefix(workspace) == expected
-          check rubyRecorderCommandPrefix(bareWorkspace) == @[pathCli]
+          check rubyRecorderCommandPrefix() == @[pathCli]
 
   test "recording failure diagnostics include command cwd out dir and no-output marker":
     if findExe("ruby").len == 0:
@@ -631,18 +615,8 @@ suite "ct-test M9 Ruby RSpec and Minitest providers":
       "1 runs, 1 assertions, 0 failures, 0 errors, 0 skips")
 
   test "RSpec records one real nested example to non-empty CTFS":
-    ## Runs against a workspace that CONTAINS the recorder checkout, which is
-    ## how a caller names a sibling recorder now that the provider no longer
-    ## searches the process working directory.
-    ##
-    ## This test used to name the fixture project itself as the workspace. That
-    ## worked only while ``rubyRecorderCommandPrefix`` seeded its sibling search
-    ## from ``getCurrentDir().parentDir`` — i.e. while the answer depended on
-    ## where the shell happened to be standing. When that resolver was anchored
-    ## to the caller's workspace, the JavaScript suite's matching test was moved
-    ## to a named workspace and this one was not, so it kept naming a directory
-    ## with no recorder in it and the provider correctly refused to record.
-    ## The refusal is right; the workspace this test named was wrong.
+    ## Runs with the recorder installed beside the workspace and named by
+    ## ``CODETRACER_RUBY_RECORDER_PATH`` (``recorderWorkspace``).
     ##
     ## Per ci/test/ct-providers.sh, a recording test must FAIL rather than skip
     ## when its recorder is absent — a silent skip is how recorder coverage
@@ -654,7 +628,9 @@ suite "ct-test M9 Ruby RSpec and Minitest providers":
     check haveRubyRecorder()
 
     let workspace = recorderWorkspace(rspecRoot())
-    defer: removeDir(workspace.parentDir)
+    defer:
+      removeDir(workspace.parentDir)
+      if rubyRecorderSibling().len > 0: delEnv("CODETRACER_RUBY_RECORDER_PATH")
     let sampleInWorkspace = workspace / "spec/calculator_spec.rb"
     ensureRubyBundle(workspace)
     let catalog = rspecFileCatalog(workspace, sampleInWorkspace).value
@@ -677,9 +653,7 @@ suite "ct-test M9 Ruby RSpec and Minitest providers":
     check mapped[nested.id].metadata["catalogTestId"] == nested.id
 
   test "Minitest records one real test method to non-empty CTFS":
-    ## Same workspace-naming requirement as the RSpec recording test above;
-    ## see the note there for why the fixture project alone is not a workspace
-    ## the provider can resolve a recorder from.
+    ## The recorder is named as in the RSpec recording test above.
     if not haveRubyRecorder():
       checkpoint("codetracer-ruby-recorder is required: build the sibling " &
         "checkout (`direnv exec ../codetracer-ruby-recorder just build`) or " &
@@ -687,7 +661,9 @@ suite "ct-test M9 Ruby RSpec and Minitest providers":
     check haveRubyRecorder()
 
     let workspace = recorderWorkspace(minitestRoot())
-    defer: removeDir(workspace.parentDir)
+    defer:
+      removeDir(workspace.parentDir)
+      if rubyRecorderSibling().len > 0: delEnv("CODETRACER_RUBY_RECORDER_PATH")
     let sampleInWorkspace = workspace / "test/calculator_test.rb"
     ensureRubyBundle(workspace)
     let catalog = minitestFileCatalog(workspace, sampleInWorkspace).value

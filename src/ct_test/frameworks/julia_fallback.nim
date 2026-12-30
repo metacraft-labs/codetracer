@@ -1,4 +1,5 @@
 import std/os
+from ../process_exec import nixToolWord
 
 import ../discovery
 import m12_fallback_common
@@ -8,7 +9,7 @@ const
   JuliaFallbackVersion* = "m12"
 
 proc juliaFileCommand(projectRoot, filePath: string): string {.gcsafe.} =
-  "julia --project=" & shellQuote(projectRoot) & " " & shellQuote(filePath)
+  nixToolWord("julia") & " --project=" & shellQuote(projectRoot) & " " & shellQuote(filePath)
 
 proc juliaProjectCommand(projectRoot: string): string {.gcsafe.} =
   juliaFileCommand(projectRoot, projectRoot / "test/runtests.jl")

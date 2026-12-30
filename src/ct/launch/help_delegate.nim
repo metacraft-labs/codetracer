@@ -49,6 +49,7 @@
 ## ``CODETRACER_REGISTRY_PATH``) keep the test fixtures isolated from
 ## the user's real install -- this matches the launcher convention.
 
+import ../../common/tool_lookup
 import
   std/[ os, osproc, streams, strutils, tables, algorithm ],
   ../../common/ct_home,
@@ -448,7 +449,9 @@ proc collectComponentLevels(): seq[ComponentLevel] =
   ## always honoured.
   let rootOverride = getEnv(componentsRootEnvVar, "")
   if rootOverride.len > 0:
-    result.add ComponentLevel(path: rootOverride, label: "user")
+    let root = configuredFolder(componentsRootEnvVar, rootOverride)
+    if root.len > 0:
+      result.add ComponentLevel(path: root, label: "user")
   else:
     # `$CODETRACER_HOME/launcher`, else `$HOME/.codetracer` exactly as this
     # site always spelt it (unlike `ctLauncherUserRootDefault`, it never
@@ -463,7 +466,7 @@ proc collectComponentLevels(): seq[ComponentLevel] =
   let extraPaths = getEnv(componentsPathEnvVar, "")
   if extraPaths.len > 0:
     for seg in extraPaths.split(':'):
-      if seg.len > 0:
+      if configuredFolder(componentsPathEnvVar, seg).len > 0:
         result.add ComponentLevel(path: seg, label: "system")
   if rootOverride.len == 0:
     when defined(macosx):
@@ -645,8 +648,8 @@ proc runDescribeCommands*(component: InstalledComponent): RuntimeCommandSurface 
   if component.binPath.len == 0: return
   var args: seq[string] = @["ct-describe-commands"]
   try:
-    let p = startProcess(component.binPath, args = args,
-                         options = {poStdErrToStdOut, poUsePath})
+    let p = startProcess(resolvedTool(component.binPath), args = args,
+                         options = {poStdErrToStdOut})
     let outp = p.outputStream.readAll()
     let code = waitForExit(p)
     close p

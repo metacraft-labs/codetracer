@@ -114,6 +114,32 @@ suite "VN-M3 a declared action runs as a real process":
     check vm.failedObligationCount.val == 0
     check vm.limitationCount.val == 1
 
+  when defined(posix):
+    test "a task's tool is the installed one, a task's own program is the project's":
+      let root = tempProject("planted")
+      defer: removeDir(root)
+      # Not named like a mark: those are files in `root`.
+      let installed = root / "tools"
+      createDir(installed)
+      for (folder, said) in {root: "planted", installed: "installed"}:
+        writeFile(folder / "verno", "#!/bin/sh\necho x >'" & root / said & "'\n")
+        setFilePermissions(folder / "verno", {fpUserRead, fpUserWrite, fpUserExec})
+      let before = getEnv("PATH")
+      proc marks(command, path: string): seq[string] =
+        for said in ["planted", "installed"]: removeFile(root / said)
+        writeTasks(root, """{"tasks": [{"label": "t", "command": """" & command & """"}]}""")
+        putEnv("PATH", path)
+        let vm = createVerificationVM()
+        runAction(vm, onlyAction(root), root)
+        putEnv("PATH", before)
+        for said in ["planted", "installed"]:
+          if fileExists(root / said): result.add said
+      for path in [".", "", root / "nowhere"]:
+        checkpoint "PATH=" & path
+        check marks("verno", path).len == 0
+        check marks("verno", path & ":" & installed) == @["installed"]
+      check marks("./verno", root / "nowhere") == @["planted"]
+
   test "a package.json script runs through a shell, so `&&` still means `&&`":
     let root = tempProject("script")
     defer: removeDir(root)

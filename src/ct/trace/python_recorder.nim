@@ -36,6 +36,7 @@
 ## ``--env-file`` in between, and `db-backend-record` inherits the result:
 ## reading early would let the two processes give different answers.
 
+import ../../common/tool_lookup
 import std/[json, os, osproc, strutils]
 import ../../common/paths
 import recorder_dispatch
@@ -170,7 +171,7 @@ proc resolveInterpreterCandidate(candidate: string): string =
   trimmed = expandTilde(trimmed)
 
   let hasPathSeparator = trimmed.contains({'/', '\\'})
-  if hasPathSeparator or trimmed.startsWith("."):
+  if hasPathSeparator:
     try:
       if fileExists(trimmed):
         if trimmed.isAbsolute():
@@ -182,18 +183,21 @@ proc resolveInterpreterCandidate(candidate: string): string =
 
   # `followSymlinks=false`: a venv's `python` is a symlink to the base
   # interpreter, and following it would leave the venv.
-  let direct = findExe(trimmed, followSymlinks=false)
+  let direct = findTool(trimmed)
   if direct.len > 0:
     return direct
 
   let wsIdx = trimmed.find({' ', '\t'})
   if wsIdx != -1:
     let head = trimmed[0 ..< wsIdx]
-    let headResolved = findExe(head, followSymlinks=false)
+    let headResolved = findTool(head)
     if headResolved.len > 0:
       return headResolved
 
   ""
+
+func overridePath(value: string): string =
+  stripEnclosingQuotes(value.strip())
 
 proc resolvePythonInterpreter(named: string): PythonInterpreter =
   ## ``named`` is the ``--python-interpreter`` value ("" when not given).  A
@@ -205,6 +209,11 @@ proc resolvePythonInterpreter(named: string): PythonInterpreter =
 
   for (name, value) in candidates:
     if value.len > 0:
+      # Only a path typed as the option may be relative.
+      let problem = if name == InterpreterOption: ""
+                    else: relativePathProblem(name, overridePath(value).expandTilde)
+      if problem.len > 0:
+        return PythonInterpreter(namedBy: name, error: problem)
       let resolved = resolveInterpreterCandidate(value)
       if resolved.len > 0:
         return PythonInterpreter(path: resolved, namedBy: name)
@@ -303,9 +312,6 @@ proc overrideProblem(path: string): string =
   except OSError as error:
     return "that file cannot be inspected: " & error.msg
   ""
-
-func overridePath(value: string): string =
-  stripEnclosingQuotes(value.strip())
 
 proc resolveOverride(value: string): PythonRecorder =
   let path = overrideExecutable(expandTilde(overridePath(value)))

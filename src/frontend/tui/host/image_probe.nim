@@ -57,6 +57,7 @@ when defined(js):
 import std/[os, osproc, posix, strutils, times]
 
 import ../../../common/terminal_graphics/emit
+import ../../../common/tool_lookup
 import ../app/theme/image_capability
 
 export image_capability
@@ -123,7 +124,8 @@ proc readTmuxPassthrough*(): PassthroughState =
   var output = ""
   var code = -1
   try:
-    (output, code) = execCmdEx("tmux show-options -gv allow-passthrough")
+    (output, code) = execCmdEx(
+      quoteShell(resolvedTool("tmux")) & " show-options -gv allow-passthrough")
   except CatchableError, Defect:
     return ptUnknown
   if code != 0:

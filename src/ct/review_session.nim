@@ -67,6 +67,7 @@
 ## the reference independent of which collector ran — rather than two
 ## implementations that can disagree.
 
+import ../common/tool_lookup
 import std/json
 import std/strutils
 
@@ -408,7 +409,7 @@ when not defined(js):
                                searchPath = getEnv("PATH")): string =
     ## The executable `command` names, or `""` when there is none.
     ##
-    ## A command with a path separator is used as written.  A bare name
+    ## A path has to be absolute; a relative one is refused.  A bare name
     ## (`codex-acp`) is looked up in the ABSOLUTE directories of `searchPath`
     ## only, never in the current directory (SEC-850).  `ct review` may run
     ## inside a checkout someone else prepared, and both `std/os.findExe` and
@@ -417,19 +418,9 @@ when not defined(js):
     ## An empty or relative `PATH` entry means the current directory too, so
     ## those are skipped as well.  The result is absolute, so nothing
     ## downstream searches again.
-    if command.len == 0:
-      return ""
-    if DirSep in command or AltSep in command:
-      return command
-    for dir in searchPath.split(PathSep):
-      if dir.len == 0 or not dir.isAbsolute:
-        continue
-      let candidate = dir / command
-      if fileExists(candidate):
-        let perms = getFilePermissions(candidate)
-        if fpUserExec in perms or fpGroupExec in perms or fpOthersExec in perms:
-          return candidate
-    ""
+    if command.len == 0: ""
+    else: configuredTool(ReviewSessionAcpCommandEnvVar, command,
+                         searchPath = searchPath, batchFiles = true)
 
   proc resolveReviewSession*(spec: ReviewSessionRefSpec): JsonNode =
     ## Ask the backend for the session `spec` names, and return the outcome
@@ -454,6 +445,10 @@ when not defined(js):
           missingAcpCommandMessage(spec))
       let executable = resolveAgentExecutable(spec.agentCommand)
       if executable.len == 0:
+        let refused = relativePathProblem(ReviewSessionAcpCommandEnvVar,
+                                          spec.agentCommand)
+        if refused.len > 0:
+          return unresolvedSessionJson(spec, ReviewSessionStateUnavailable, refused)
         return unresolvedSessionJson(spec, ReviewSessionStateUnavailable,
           "could not find the ACP agent '" & spec.agentCommand & "' on PATH " &
           "(a bare name is looked up on PATH only, never in the current folder)")

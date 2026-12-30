@@ -101,8 +101,8 @@ proc osVersion(): string =
         return line["PRETTY_NAME=".len .. ^1].strip(chars = {'"'})
     ""
   elif defined(macosx):
-    try: execProcess("sw_vers", args = ["-productVersion"],
-                     options = {poUsePath}).strip
+    try: execProcess("/usr/bin/sw_vers", args = ["-productVersion"],
+                     options = {}).strip
     except CatchableError: ""
   else:
     ""

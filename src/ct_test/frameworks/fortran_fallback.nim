@@ -1,4 +1,5 @@
 import std/os
+from ../process_exec import nixToolWord
 
 import ../discovery
 import m12_fallback_common
@@ -9,7 +10,7 @@ const
 
 proc fortranFileCommand(projectRoot, filePath: string): string {.gcsafe.} =
   let exe = tempExecutable("ct-m12-fortran", filePath)
-  "gfortran -g -O0 -o " & shellQuote(exe) & " " & shellQuote(filePath) &
+  nixToolWord("gfortran") & " -g -O0 -o " & shellQuote(exe) & " " & shellQuote(filePath) &
     " && " & shellQuote(exe)
 
 proc fortranProjectCommand(projectRoot: string): string {.gcsafe.} =

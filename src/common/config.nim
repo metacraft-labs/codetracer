@@ -3,7 +3,7 @@
 
 import std / [ strutils, sequtils, streams, strformat, os ]
 import json_serialization/std/tables, yaml
-import .. / common / [paths, types, config_file_write]
+import .. / common / [paths, types, config_file_write, tool_lookup]
 
 type
   RRBackendConfig* = object
@@ -398,11 +398,18 @@ proc parseConfig*(raw: string): Config =
 proc withDiscoveredReplay(c: Config): Config =
   ## `c`, with `ct-native-replay` from `CODETRACER_CT_NATIVE_REPLAY_CMD`, or
   ## else from PATH, when the configuration names no rr backend of its own.
+  ## A relative path in either is refused (`configuredTool`).
   result = c
-  if result.rrBackend.path == "":
-    var nativeReplayPath = getEnv("CODETRACER_CT_NATIVE_REPLAY_CMD")
-    if nativeReplayPath.len == 0:
-      nativeReplayPath = findExe("ct-native-replay")
+  if result.rrBackend.path != "":
+    result.rrBackend.path = configuredTool("rrBackend.path", result.rrBackend.path)
+    if result.rrBackend.path == "":
+      result.rrBackend.enabled = false
+  else:
+    const variable = "CODETRACER_CT_NATIVE_REPLAY_CMD"
+    let named = getEnv(variable)
+    let nativeReplayPath =
+      if named.len > 0: configuredTool(variable, named)
+      else: findTool("ct-native-replay")
     if nativeReplayPath != "" and fileExists(nativeReplayPath):
       result.rrBackend.enabled = true
       result.rrBackend.path = nativeReplayPath

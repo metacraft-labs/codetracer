@@ -20,6 +20,7 @@
 ## ``trace/python_recorder.nim``, which is what `ct record` uses.  It does not
 ## know ``CODETRACER_PYTHON_RECORDER_PATH`` or a recorder on ``PATH``.
 
+import ../common/tool_lookup
 import
   std/[ os, osproc, strutils, strformat, json ]
 
@@ -54,7 +55,7 @@ proc stripEnclosingQuotes(value: string): string =
 
 proc resolveInterpreterCandidate(candidate: string): string =
   ## Mirrors ``trace/record.nim``: accept tilde-expansion, strip
-  ## quoting, and validate the binary via ``findExe``.  Keep the
+  ## quoting, and validate the binary via ``findTool``.  Keep the
   ## helper local so ``doctor`` does not depend on the recorder
   ## module pulling in network / GUI imports.
   var trimmed = candidate.strip()
@@ -64,7 +65,7 @@ proc resolveInterpreterCandidate(candidate: string): string =
   trimmed = expandTilde(trimmed)
 
   let hasPathSeparator = trimmed.contains({'/', '\\'})
-  if hasPathSeparator or trimmed.startsWith("."):
+  if hasPathSeparator:
     try:
       if fileExists(trimmed):
         if trimmed.isAbsolute():
@@ -74,13 +75,13 @@ proc resolveInterpreterCandidate(candidate: string): string =
     except CatchableError:
       discard
 
-  let direct = findExe(trimmed, followSymlinks=false)
+  let direct = findTool(trimmed)
   if direct.len > 0:
     return direct
   let wsIdx = trimmed.find({' ', '\t'})
   if wsIdx != -1:
     let head = trimmed[0 ..< wsIdx]
-    let headResolved = findExe(head, followSymlinks=false)
+    let headResolved = findTool(head)
     if headResolved.len > 0:
       return headResolved
   ""
@@ -97,6 +98,10 @@ proc resolvePythonInterpreterForDoctor(): tuple[path: string, error: string] =
   for envName in envCandidates:
     let value = getEnv(envName, "")
     if value.len > 0:
+      let problem = relativePathProblem(
+        envName, stripEnclosingQuotes(value.strip()).expandTilde)
+      if problem.len > 0:
+        return ("", problem)
       let resolved = resolveInterpreterCandidate(value)
       if resolved.len > 0:
         return (resolved, "")

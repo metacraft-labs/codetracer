@@ -19,9 +19,7 @@
 ##
 ## What this file writes is a stub BINARY, not a mock object: nothing inside
 ## `smart_contract_common` is replaced, injected or intercepted. The provider
-## discovers it exactly the way it discovers a real recorder (in
-## `<repo>/target/debug/<binary>`, the location `just build-siblings`
-## produces), launches it as a real subprocess through the real
+## finds it the way it finds a real recorder that its variable names, launches it as a real subprocess through the real
 ## `process_exec.execCapturedShell`, and reads a real exit code and a real
 ## filesystem for the artifact. The stub's whole surface is the recorder CLI
 ## contract `SmartHarnessSpec.stableTestCommand` already documents:
@@ -109,8 +107,8 @@ proc stubWorkspace(name: string; behaviour: StubBehaviour;
     withFixture = true): string =
   ## A throwaway workspace shaped like the one `ct test --workspace` is given:
   ## a recorder repo checked out inside it, one fixture under the repo's
-  ## declared `fixtureRoots`, and a recorder binary where
-  ## `configuredRecorderCommand` looks for one.
+  ## declared `fixtureRoots`, and a recorder binary in it, which `driveHarness`
+  ## names by its variable.
   let spec = cairoSpec()
   result = getTempDir() / ("ct-m13-outcome-" & name & "-" &
     $getCurrentProcessId())
@@ -142,7 +140,9 @@ proc driveHarness(root: string;
   ## wiring between the two shows up here rather than being papered over by a
   ## hand-written scope.
   let spec = cairoSpec()
-  clearRecorderEnv(spec)
+  # Named by its variable: a recorder in the workspace is not used.
+  putEnv(spec.envCommand, stubRecorderBinary(root))
+  defer: clearRecorderEnv(spec)
   let provider = newSmartHarnessProvider(spec)
   let catalog = provider.provider.discoverFile(root, stubFixture(root)).value
   require catalog.items.len == 1

@@ -1,4 +1,6 @@
 import std/[algorithm, json, options, os, osproc, sequtils, strutils]
+import ../../common/tool_lookup
+import ../recorder_location
 import std/[tables, tempfiles, times]
 
 import ../contracts
@@ -420,17 +422,15 @@ proc event(
     diagnostic: none(TestDiagnostic))
 
 proc executableAvailable(name: string): bool =
-  findExe(name).len > 0
+  findTool(name).len > 0
 
 proc nonSystemExecutable(name: string): string =
-  for dir in getEnv("PATH", "").split(PathSep):
-    if dir.len == 0:
-      continue
+  for dir in searchFolders(getEnv("PATH")):
     let candidate = dir / name
     if fileExists(candidate) and not candidate.startsWith("/usr/bin/") and
         not candidate.startsWith("/System/"):
       return candidate
-  findExe(name)
+  findTool(name)
 
 proc rubyExecutable*(): string =
   nonSystemExecutable("ruby")
@@ -789,58 +789,35 @@ proc runRubyCommand*(providerId: string; kind: RubyFrameworkKind;
 
 const RubyRecorderRepo = "codetracer-ruby-recorder"
 
-proc rubyRecorderCommandPrefix*(workspaceRoot: string): seq[string] =
+proc rubyRecorderCommandPrefix*(): seq[string] =
   ## Resolve the argv prefix that invokes the Ruby recorder, in strict
   ## precedence order:
   ##
-  ## 1. ``CODETRACER_RUBY_RECORDER_PATH`` — an explicit path always wins. Note
-  ##    that ``scripts/detect-siblings.sh`` does NOT set this (despite the name
-  ##    suggesting a dev-shell contract); it is the caller's escape hatch.
-  ## 2. The recorder checkout inside ``workspaceRoot``, run through ``ruby``.
-  ## 3. ``codetracer-ruby-recorder`` on ``PATH`` — the route the dev shell
-  ##    actually uses: ``detect-siblings.sh`` prepends the sibling's
-  ##    ``gems/codetracer-ruby-recorder/bin``, which (unlike its JavaScript
-  ##    counterpart) exists as soon as the extension is built.
+  ## 1. ``CODETRACER_RUBY_RECORDER_PATH``, an absolute path or a name on
+  ##    ``PATH``; nothing below second-guesses it.
+  ## 2. ``codetracer-ruby-recorder`` on ``PATH``: an installed gem, or what the
+  ##    dev shell puts there (``scripts/detect-siblings.sh``).
+  ## 3. The one installed beside ``ct``, and for a ``ct`` built in its own
+  ##    development tree the checkout beside that tree, run through ``ruby``
+  ##    (``recorder_location``).
   ##
-  ## The workspace checkout deliberately outranks ``PATH`` here (JS orders
-  ## those two the other way): a Ruby recorder in the workspace is the one the
-  ## workspace's Gemfile and ``RUBYLIB`` are set up for, and an installed gem
-  ## shadowing it would record with a different version of the recorder than
-  ## the tests were written against. That order is longstanding and unchanged;
-  ## only the *starting directory* of step 2 changed.
-  ##
-  ## ``workspaceRoot`` is ``TestScope.projectRoot``, the workspace root the
-  ## caller named (``run_orchestration.scopeForItem``). Step 2 used to search
-  ## two other places, neither of which the caller named:
-  ##
-  ## * ``getCurrentDir().parentDir`` — the shell's working directory, so which
-  ##   recorder ran depended on where the user happened to be standing; and
-  ## * ``currentSourcePath()`` five directories up — deterministic, but it
-  ##   points into the *source tree this file was compiled from*, not the
-  ##   user's workspace, and it hard-codes the assumption that this file sits
-  ##   exactly four levels below a checkout whose parent is a multi-repo
-  ##   workspace. In an installed build that path is the build sandbox and
-  ##   resolves to nothing; in a developer checkout it silently redirected the
-  ##   recording to a repository beside *this* source tree. It was also the
-  ##   reason Ruby resolution appeared to work in places the otherwise
-  ##   identical JS resolution did not, which made the shared defect look like
-  ##   two unrelated ones.
-  ##
-  ## See ``workspace_scope.siblingRepoInWorkspace``.
+  ## The workspace under test is not asked: a recorder checkout in or beside a
+  ## project does not record it.
   let configured = getEnv("CODETRACER_RUBY_RECORDER_PATH", "")
   if configured.len > 0:
-    return @[configured]
-  let rubyExe = rubyExecutable()
-  if rubyExe.len == 0:
-    return @[]
-  let repo = siblingRepoInWorkspace(workspaceRoot, RubyRecorderRepo)
-  if repo.len > 0:
-    let siblingCli = repo / "gems" / RubyRecorderRepo / "bin" / RubyRecorderRepo
-    if fileExists(siblingCli):
-      return @[rubyExe, siblingCli]
-  let onPath = findExe(RubyRecorderRepo)
+    let named = configuredTool("CODETRACER_RUBY_RECORDER_PATH", configured)
+    return if named.len > 0: @[named] else: @[]
+  let onPath = findTool(RubyRecorderRepo)
   if onPath.len > 0:
     return @[onPath]
+  let beside = recorderBesideCt(RubyRecorderRepo)
+  if beside.len > 0:
+    return @[beside]
+  let rubyExe = rubyExecutable()
+  let developed = developmentRecorder(
+    RubyRecorderRepo / "gems" / RubyRecorderRepo / "bin" / RubyRecorderRepo)
+  if rubyExe.len > 0 and developed.len > 0:
+    return @[rubyExe, developed]
   @[]
 
 proc ctFilesUnder(root: string): seq[string] =
@@ -912,15 +889,14 @@ proc recordRubyCommand*(providerId: string; kind: RubyFrameworkKind;
             "Ruby is required for test recording but was not found on PATH",
             scope.file)],
         value: @[])
-    let recorderPrefix = rubyRecorderCommandPrefix(scope.projectRoot)
+    let recorderPrefix = rubyRecorderCommandPrefix()
     if recorderPrefix.len == 0:
       return ProviderResult[seq[TestEvent]](
         diagnostics: @[diagnostic(dsError,
             "codetracer-ruby-recorder is required for Ruby test recording. " &
             "Set CODETRACER_RUBY_RECORDER_PATH, put codetracer-ruby-recorder " &
-            "on PATH, or name a workspace that contains the " &
-            "codetracer-ruby-recorder checkout (looked under " &
-            scope.projectRoot & ")",
+            "on PATH, or install it beside ct. A recorder in or beside the " &
+            "workspace under test is not used",
             scope.file)],
         value: @[])
 

@@ -1,3 +1,4 @@
+import ../common/tool_lookup
 import std/[ options, os, osproc, strutils, strformat, sequtils, json ],
   json_serialization,
   uuid4,
@@ -138,7 +139,7 @@ proc recordSymbols(sourceDir: string, outputFolder: string, lang: Lang) =
 
     ctagsArgs.add(correctSourceDir)
 
-    let data = execProcess(ctagsExe(), workingDir=correctSourceDir, args=ctagsArgs, options={poUsePath})
+    let data = execProcess(resolvedTool(ctagsExe()), workingDir=correctSourceDir, args=ctagsArgs, options={})
     var symbols: seq[Symbol] = @[]
 
     for line in data.split('\n'):
@@ -625,7 +626,7 @@ proc record(
     try:
       executable = expandFilename(expandTilde(executable))
     except OsError:
-      let foundExe = findExe(executable)
+      let foundExe = findTool(executable)
       if foundExe == "":
         errorMessage fmt"Can't find {executable}"
         quit(1)

@@ -49,6 +49,7 @@
 ## probe into a flow, so the caller is forced to handle "we do not know"
 ## instead of silently signing the user into a path that cannot run.
 
+import ../../common/tool_lookup
 import std/[net, os, strutils]
 
 import ../../frontend/viewmodel/identity/device_grant
@@ -108,7 +109,7 @@ proc probeBrowser*(): ProbeAnswer =
     var opener = false
     for candidate in ["xdg-open", "gio", "gnome-open", "kde-open", "x-www-browser",
                       "sensible-browser", "firefox", "chromium", "google-chrome"]:
-      if findExe(candidate).len > 0:
+      if findTool(candidate).len > 0:
         opener = true
         break
     let display = getEnv("DISPLAY").strip().len > 0 or

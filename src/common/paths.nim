@@ -1,3 +1,6 @@
+import ./tool_lookup
+when not defined(js):
+  export findTool, toolSearchCount
 import std / [os, options, strformat]
 import env
 import ct_home
@@ -86,12 +89,27 @@ else:
     if codetracerPrefixConst.len > 0: codetracerPrefixConst
     else: "<unknown>")
 
+proc installPrefix(otherwise: string): string =
+  ## `CODETRACER_PREFIX`, or `otherwise` when it is not set or empty: below an
+  ## empty prefix, `bin/replay-server` would be a file of the project. Programs
+  ## are started from below the prefix, so a relative one, which names another
+  ## folder in every project, ends the command.
+  let named = env.get("CODETRACER_PREFIX", "")
+  if named.len == 0: return otherwise
+  when not defined(js):
+    if not named.isAbsolute:
+      quit("error: CODETRACER_PREFIX is set to '" & named & "', which is not " &
+           "an absolute path. Set it to the full path of the folder CodeTracer " &
+           "is installed in.", 1)
+  named
+
 when not defined(js) and defined(ctEntrypoint):
-  let codetracerPrefix* = env.get("CODETRACER_PREFIX", getAppDir().parentDir)
+  let codetracerPrefix* = installPrefix(getAppDir().parentDir)
 else:
-  let codetracerPrefix* = env.get("CODETRACER_PREFIX",
+  let codetracerPrefix* = installPrefix(
     if codetracerPrefixConst.len > 0: codetracerPrefixConst
-    else: codetracerExeDir)
+    elif codetracerExeDir.len > 0: codetracerExeDir
+    else: "<unknown>")
 
 when not defined(js):
   proc ctAppFilename*(): string =
@@ -117,28 +135,6 @@ when not defined(js):
     if result.len == 0:
       result = getAppFilename()
 
-  var toolSearches = 0
-
-  proc toolSearchCount*(): int =
-    ## How many `PATH` searches this process has performed so far.
-    ##
-    ## Exists so PLAT-1's invariant is ASSERTABLE rather than merely intended:
-    ## `src/common/paths_test.nim` samples this at its own module-init time and
-    ## requires it to be 0, which is a direct statement that no `<tool>Exe()`
-    ## resolved itself before `main`.  Without it the property can only be
-    ## checked by counting `newfstatat` under `strace`, which is a tool the
-    ## suite cannot depend on being installed.
-    ##
-    ## `findTool` is the single choke point every lookup goes through, so one
-    ## counter here covers all of them.
-    toolSearches
-
-  proc findTool*(name: string): string =
-    ## Find an external tool on PATH.
-    ## Returns the full path, or "" if not found.
-    inc toolSearches
-    result = findExe(name)
-
   proc requireTool*(name: string, installHint: string = ""): string =
     ## Find an external tool on PATH, or exit with a helpful error.
     result = findTool(name)
@@ -153,13 +149,13 @@ when not defined(js):
 # ## What this replaces, and what it cost
 #
 # Every `<tool>Exe*` below used to be a module-level `let` whose initialiser
-# called `findTool` (i.e. `findExe`).  Nim runs module initialisers BEFORE
+# called `findTool`.  Nim runs module initialisers BEFORE
 # `main`, so *every* `ct` invocation searched `PATH` for all 38 of them —
 # `ct --version`, `ct --help`, a `--ui` handoff that only ever execs another
 # binary, all of it — and then used at most one.  (38 accessors, 39 searches:
 # `mcrRecorderExe` looks for `ct-mcr` and then `ct_cli`.)
 #
-# `findExe` stats `<entry>/<name>` for every entry of `PATH` until it hits, so a
+# `findTool` stats `<entry>/<name>` for every entry of `PATH` until it hits, so a
 # tool that is ABSENT costs one failed `newfstatat` per entry and the total
 # scales with `len(PATH)`.  Measured on this tree at 193 `PATH` entries (a nix
 # dev shell): 5,445 `newfstatat` calls before the handoff `execve`, 5,400 of
@@ -219,7 +215,7 @@ when not defined(js):
 # `varargs[typed]`), so the explicit call is what keeps a missed conversion a
 # compile error instead of a silent one.
 
-type ToolOverride = Option[string]
+type ToolOverride = Option[tuple[key, value: string]]
   ## An `env`-var override for a tool path, captured at module init.
   ##
   ## `Option` rather than `string` because "set to the empty string" and "not
@@ -234,10 +230,12 @@ proc envOverride(key: string): ToolOverride =
   ## what makes these accessors byte-for-byte compatible with the `let`s they
   ## replace.
   when not defined(js):
-    if existsEnv(key): some(getEnv(key)) else: none(string)
+    if existsEnv(key): some((key: key, value: getEnv(key)))
+    else: none(tuple[key, value: string])
   else:
     let raw = env.get(key, "")
-    if raw.len > 0: some(raw) else: none(string)
+    if raw.len > 0: some((key: key, value: raw))
+    else: none(tuple[key, value: string])
 
 proc orElse(first, second: ToolOverride): ToolOverride =
   ## Left-biased choice, for the values that accept a second, legacy env var
@@ -245,6 +243,15 @@ proc orElse(first, second: ToolOverride): ToolOverride =
   ## `CODETRACER_CT_MCR_CMD` before `CODETRACER_CT_MCR_PATH`).  It reproduces
   ## the nesting the `env.get(a, env.get(b, ...))` initialisers had.
   if first.isSome: first else: second
+
+proc overriddenTool(named: tuple[key, value: string]): string =
+  ## The program a variable names. A relative path is refused with a message.
+  when defined(js): named.value
+  else:
+    # The Ruby recorder is a script, given to `ruby`: it need not be executable.
+    if named.key == "CODETRACER_RUBY_RECORDER_PATH":
+      configuredPath(named.key, named.value)
+    else: configuredTool(named.key, named.value, batchFiles = true)
 
 template lazyToolPath(name: untyped, override: ToolOverride,
                       search: untyped) =
@@ -255,13 +262,15 @@ template lazyToolPath(name: untyped, override: ToolOverride,
   var resolved {.threadvar.}: bool
   proc name*(): string =
     if not resolved:
-      cache = if capturedOverride.isSome: capturedOverride.get else: search
+      cache =
+        if capturedOverride.isNone: search
+        else: overriddenTool(capturedOverride.get)
       resolved = true
     cache
 
 template lazyToolPath(name: untyped, search: untyped) =
   ## The no-override form, for tools that are only ever found on `PATH`.
-  lazyToolPath(name, none(string), search)
+  lazyToolPath(name, none(tuple[key, value: string]), search)
 
 let bundledCtagsPath = codetracerPrefix / "bin" / "ctags"
 let bundledNargoPath = codetracerPrefix / "bin" / "nargo"
@@ -420,7 +429,7 @@ lazyToolPath(zshRecorderExe):
 
 # JavaScript/TypeScript recorder — Node.js CLI installed via npm.
 lazyToolPath(jsRecorderExe):
-  when not defined(js): findTool("codetracer-js-recorder")
+  when not defined(js): findTool("codetracer-js-recorder", batchFiles = true)
   else: codetracerPrefix / "bin" / "codetracer-js-recorder"
 
 # PHP recorder — a Zend extension, NOT an executable.  codetracer-php-recorder
@@ -442,11 +451,11 @@ lazyToolPath(phpExe, envOverride("CODETRACER_PHP_EXE_PATH")):
 lazyToolPath(beamRecorderExe,
              envOverride("CODETRACER_BEAM_RECORDER_BIN").orElse(
                envOverride("CODETRACER_ELIXIR_RECORDER_BIN"))):
-  when not defined(js): findTool("codetracer-beam-recorder")
+  when not defined(js): findTool("codetracer-beam-recorder", batchFiles = true)
   else: codetracerPrefix / "bin" / "codetracer-beam-recorder"
 
 lazyToolPath(elixirExe, envOverride("CODETRACER_ELIXIR_EXE_PATH")):
-  when not defined(js): findTool("elixir") else: codetracerPrefix / "bin" / "elixir"
+  when not defined(js): findTool("elixir", batchFiles = true) else: codetracerPrefix / "bin" / "elixir"
 
 lazyToolPath(escriptExe, envOverride("CODETRACER_ESCRIPT_EXE_PATH")):
   when not defined(js): findTool("escript") else: codetracerPrefix / "bin" / "escript"

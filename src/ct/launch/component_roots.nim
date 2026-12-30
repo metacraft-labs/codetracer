@@ -24,6 +24,7 @@
 ## isolation switch, and every suite in this repo that routes through the real
 ## launcher relies on it.
 
+import ../../common/tool_lookup
 import std/strutils
 when defined(js):
   # Node: `std/os`'s file procedures are not this backend's (common/node_os).
@@ -68,7 +69,8 @@ proc collectComponentLevels*(): seq[ComponentLevel] =
   ## launcher is the process that SETS `CODETRACER_COMPONENT_DIR`, so it never
   ## reads one. For a component resolving a sibling it is the most specific
   ## answer available and it costs no directory scan to produce.
-  let componentDir = getEnv(componentDirEnvVar, "")
+  let componentDir = configuredFolder(componentDirEnvVar,
+                                      getEnv(componentDirEnvVar, ""))
   if componentDir.len > 0:
     let siblingRoot = componentDir.parentDir
     if siblingRoot.len > 0:
@@ -76,7 +78,9 @@ proc collectComponentLevels*(): seq[ComponentLevel] =
 
   let rootOverride = getEnv(componentsRootEnvVar, "")
   if rootOverride.len > 0:
-    result.add ComponentLevel(path: rootOverride, label: "user")
+    let root = configuredFolder(componentsRootEnvVar, rootOverride)
+    if root.len > 0:
+      result.add ComponentLevel(path: root, label: "user")
   else:
     # `$CODETRACER_HOME/launcher`, else `$HOME/.codetracer` exactly as this
     # site always spelt it (unlike `ctLauncherUserRootDefault`, it never
@@ -91,7 +95,7 @@ proc collectComponentLevels*(): seq[ComponentLevel] =
   let extraPaths = getEnv(componentsPathEnvVar, "")
   if extraPaths.len > 0:
     for seg in extraPaths.split(':'):
-      if seg.len > 0:
+      if configuredFolder(componentsPathEnvVar, seg).len > 0:
         result.add ComponentLevel(path: seg, label: "system")
   if rootOverride.len == 0:
     when defined(macosx):

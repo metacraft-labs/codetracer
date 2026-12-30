@@ -24,6 +24,7 @@
 ##     (`VisualReplayFrame.pixels`, RGBA8888), which the terminal's cell tiers
 ##     and the GPUI window draw.
 
+import ../../../common/tool_lookup
 import std/[httpclient, json, net, options, os, osproc, posix, strutils,
             tables, times]
 
@@ -156,10 +157,9 @@ proc findCtMcr(): string =
   ## it (`CODETRACER_CT_MCR_CMD`, else `ct-mcr` on PATH).
   let env = getEnv("CODETRACER_CT_MCR_CMD")
   if env.len > 0:
-    if fileExists(env): return env
-    let found = findExe(env)
-    if found.len > 0: return found
-  findExe("ct-mcr")
+    let named = configuredTool("CODETRACER_CT_MCR_CMD", env)
+    if named.len > 0 or not env.isBareName: return named
+  findTool("ct-mcr")
 
 # ---------------------------------------------------------------------------
 # The worker
@@ -405,7 +405,8 @@ proc quietProcess(exe: string; args: seq[string]): Process =
   ## its screen (or the pane server's protocol), and an undrained pipe would
   ## stall the child.
   startProcess("/bin/sh",
-    args = @["-c", "exec \"$0\" \"$@\" >/dev/null 2>&1", exe] & args,
+    args = @["-c", "exec \"$0\" \"$@\" >/dev/null 2>&1",
+             resolvedTool(exe)] & args,
     options = {})
 
 proc extractStream(h: NativeVisualReplay; container: string): string =

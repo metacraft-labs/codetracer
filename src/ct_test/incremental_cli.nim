@@ -49,6 +49,9 @@
 ## (non-zero exit + captured diagnostic) — never a silent skip.
 
 import std/[os, osproc, strutils, times, tables, json]
+import ../common/tool_lookup
+import recorder_location
+from process_exec import toolWord
 import results
 
 import incremental/engine
@@ -133,28 +136,13 @@ const
 # ---------------------------------------------------------------------------
 
 proc workspaceRoot(): string =
-  ## The workspace dir that holds codetracer + the recorder repos as siblings.
-  ## `getAppDir()` points at `<codetracer>/src/build-debug/bin`; the workspace is
-  ## three levels up from the codetracer root. We instead derive it from the
-  ## current executable's path by walking up to the dir that CONTAINS a
-  ## `codetracer` sibling, falling back to the env override.
+  ## The folder that holds the recorder checkouts whose own dev shells record:
+  ## `CODETRACER_WORKSPACE_ROOT`, an absolute path, else the one beside the
+  ## development tree this `ct` was built in. Never the current folder: without
+  ## either the recorder is reported as not there.
   let override = getEnv("CODETRACER_WORKSPACE_ROOT")
-  if override.len > 0:
-    return override
-  # Walk up from the running binary looking for a dir whose parent holds the
-  # recorder siblings. The binary lives at <ws>/codetracer/src/build-*/bin/ct.
-  var dir = getAppDir()
-  for _ in 0 .. 8:
-    let parent = dir.parentDir
-    if parent.len == 0 or parent == dir:
-      break
-    if dirExists(parent / PythonRecorderSubpath) or
-        dirExists(parent / RubyRecorderSubpath) or
-        dirExists(parent / NativeRecorderSubpath):
-      return parent
-    dir = parent
-  # Fallback: the directory two levels above the source checkout.
-  getCurrentDir()
+  if override.len > 0: configuredFolder("CODETRACER_WORKSPACE_ROOT", override)
+  else: developmentWorkspace()
 
 proc runInRecorderShell(repo, command: string): tuple[output: string, code: int] =
   ## Run `command` inside `repo`'s Nix dev shell via `repro exec` (the
@@ -162,10 +150,11 @@ proc runInRecorderShell(repo, command: string): tuple[output: string, code: int]
   ## `repro exec` resets cwd, so the command `cd`s into the repo first. Never
   ## raises: a launch failure is reported as a non-zero code with the exception
   ## text, so callers always get a diagnostic.
-  let wrapped =
-    "repro exec " & quoteShell(repo) & " -- bash -c " &
-    quoteShell("cd " & quoteShell(repo) & " && " & command)
   try:
+    let wrapped =
+      toolWord("repro") & " exec " & quoteShell(repo) & " -- " &
+      toolWord("bash") & " -c " &
+      quoteShell("cd " & quoteShell(repo) & " && " & command)
     let (output, exitCode) = execCmdEx(wrapped)
     result = (output, exitCode)
   except CatchableError as e:
@@ -452,7 +441,11 @@ proc recordNativeLive(program: string): RecorderOutcome =
 
   # (2) Build the clean (non-instrumented) binary the native shallow hash reads.
   let cleanBin = outDir / RecordedBinaryName
-  let cc = (let e = getEnv("CC"); if e.len > 0: e else: "cc")
+  let named = getEnv("CC")
+  let cc = if named.len == 0 or named.isBareName: findTool(if named.len > 0: named else: "cc")
+           else: configuredTool("CC", named)
+  if cc.len == 0:
+    return RecorderOutcome(kind: roGated, diagnostic: "no C compiler was found")
   let cleanCmd =
     quoteShell(cc) & " -O0 -g -fno-stack-protector " &
     "-fno-asynchronous-unwind-tables -o " & quoteShell(cleanBin) & " " &
@@ -941,7 +934,13 @@ proc runIncremental*(rawArgs: seq[string]): int =
     stderr.writeLine(usage())
     return 2
   let args = parsedRes.value
-  let res = decideIncremental(args, workspaceRoot())
+  let workspace = workspaceRoot()
+  if workspace.len == 0 and args.language != ilNative:
+    stderr.writeLine("ct test --incremental: the recorder checkouts were not " &
+      "found. Set CODETRACER_WORKSPACE_ROOT to the full path of the folder " &
+      "that holds them.")
+    return 1
+  let res = decideIncremental(args, workspace)
   case res.kind
   of irkDecided:
     echo res.report

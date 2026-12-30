@@ -1332,7 +1332,7 @@ proc startReplayServer*(replayServerBin: string;
   let process = startProcess(
     replayServerBin,
     args = args,
-    options = {poUsePath},
+    options = {},
   )
 
   try:

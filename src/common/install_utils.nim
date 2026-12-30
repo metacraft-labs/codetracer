@@ -1,3 +1,4 @@
+import ./tool_lookup
 import
   std/[strutils, strformat, os, osproc],
   ct_home,
@@ -326,7 +327,7 @@ when defined(linux):
       # Update the desktop database to register the new MIME type
       try:
         let process = startProcess(
-          "update-desktop-database",
+          resolvedTool("update-desktop-database"),
           args = @[desktopFileDir],
           options = {})
         let exitCode = waitForExit(process)

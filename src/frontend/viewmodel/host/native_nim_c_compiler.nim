@@ -27,6 +27,7 @@
 ## runs it), synchronously, and settles on the first poll. A host without
 ## Node — a browser — answers "could not start", as a missing `nim` does.
 
+import ../../../common/tool_lookup
 import std/[algorithm, os, osproc, streams, strutils, times]
 
 import ./native_state
@@ -122,8 +123,9 @@ proc findNim(): string =
   else:
     let fromEnv = getEnv(NimEnvVar).strip
     if fromEnv.len > 0:
-      return (if fileExists(fromEnv): fromEnv else: "")
-    findExe("nim")
+      let named = configuredTool(NimEnvVar, fromEnv)
+      return (if fileExists(named): named else: "")
+    findTool("nim")
 
 proc nimCCompilerAvailable*(): bool =
   ## Whether a compile could start: `CODETRACER_NIM` names a file, or `nim`

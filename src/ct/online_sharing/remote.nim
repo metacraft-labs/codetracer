@@ -5,6 +5,7 @@
 ## The ``runCtRemote`` proc is kept for the deprecated ``ct remote`` passthrough.
 
 import ../utilities/ct_output
+import ../../common/tool_lookup
 import
   std/[ os, osproc, options, sequtils, strutils ],
   ../../common/[ paths ],
@@ -19,7 +20,7 @@ proc runCtRemote*(args: seq[string]): int {.deprecated: "Use native commands ins
   ## Kept only for the ``ct remote <args>`` escape hatch.
   var execPath = ctRemoteExe
   if not fileExists(execPath):
-    execPath = findExe("ct-remote")
+    execPath = findTool("ct-remote")
 
   if execPath.len == 0 or not fileExists(execPath):
     outputLine "ct-remote is no longer required. Use native commands instead:"

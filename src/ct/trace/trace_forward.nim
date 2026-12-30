@@ -11,6 +11,7 @@
 ## for upload-time enrichment: env var → sibling-of-ct → PATH.
 
 import ../utilities/ct_output
+import ../../common/tool_lookup
 import std/[ os, osproc ]
 
 import ../online_sharing/mcr_enrichment
@@ -67,9 +68,9 @@ proc traceExtractGfxCommand*(tracePath: string, outputDir: string): int =
 
   let args = @["extract-gfx", "-o", outputDir, tracePath]
   let process = startProcess(
-    ctMcr,
+    resolvedTool(ctMcr),
     args = args,
-    options = {poParentStreams, poUsePath})
+    options = {poParentStreams})
   return waitForExit(process)
 
 proc traceExportCommand*(
@@ -108,9 +109,9 @@ proc traceExportCommand*(
 
   let args = @["export", "--portable", "-o", output, expandFilename(tracePath)]
   let process = startProcess(
-    ctMcr,
+    resolvedTool(ctMcr),
     args = args,
-    options = {poParentStreams, poUsePath})
+    options = {poParentStreams})
   return waitForExit(process)
 
 proc traceOmniscientPrepCommand*(tracePath: string, mode: string): int =
@@ -133,7 +134,7 @@ proc traceOmniscientPrepCommand*(tracePath: string, mode: string): int =
 
   let args = @["omniscient-prep", tracePath, "--mode", mode]
   let process = startProcess(
-    ctMcr,
+    resolvedTool(ctMcr),
     args = args,
-    options = {poParentStreams, poUsePath})
+    options = {poParentStreams})
   return waitForExit(process)

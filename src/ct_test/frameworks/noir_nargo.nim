@@ -428,7 +428,7 @@ proc runNoir(scope: TestScope): ProviderResult[seq[TestEvent]] {.gcsafe.} =
         diagnostics: @[missingToolDiagnostic(NoirNargoBinary, @[], scope.file)],
         value: @[])
     let command = commandLine(args)
-    let outcome = execCapturedShell(command, cwd = scope.projectRoot)
+    let outcome = execCaptured(args, cwd = scope.projectRoot)
     var summary: NoirRunSummary
     noirRunResult(scope, command, outcome, summary)
 

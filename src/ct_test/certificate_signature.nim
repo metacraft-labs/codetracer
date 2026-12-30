@@ -28,6 +28,8 @@
 
 import std/[os, strutils]
 
+import ../common/tool_lookup
+
 import certificate
 import certificate_verification
 import process_exec
@@ -96,8 +98,11 @@ proc verifyDetachedSignature*(payload, publicKey, signatureValue: string):
 
   # `ssh-keygen -Y verify` reads the signed data from stdin, so this goes
   # through the shell purely for the redirection.
+  let keygen = findTool("ssh-keygen")
+  if keygen.len == 0:
+    return (scUndecidable, "ssh-keygen is not available: not found on PATH")
   let command =
-    "ssh-keygen -Y verify -f " & shellQuote(allowedPath) &
+    shellQuote(keygen) & " -Y verify -f " & shellQuote(allowedPath) &
     " -I " & shellQuote(identity) &
     " -n " & shellQuote(SignatureNamespace) &
     " -s " & shellQuote(signaturePath) &

@@ -64,7 +64,7 @@
 ##   * **Resolution.** `spawnProcess` takes a NAME. It refuses anything with a
 ##     path separator (`capabilities.isBareExecutableName`), requires the name
 ##     to be in the manifest's declared set, and resolves it itself with
-##     `findExe` against the host's own PATH. A plugin never hands over a path.
+##     `findTool` against the host's own PATH. A plugin never hands over a path.
 ##   * **No command line.** `args` is a `seq[string]` and reaches `execve` as
 ##     `argv`. `startProcess` is called WITHOUT `poEvalCommand`, so there is no
 ##     command line anywhere in the path from the plugin to the kernel and the
@@ -149,7 +149,7 @@
 ## Nothing here stands in for anything. `startProcess` is `std/osproc`'s,
 ## the pipes are the kernel's, `AsyncFile` and `AsyncSocket` are
 ## `std/asyncfile` and `std/asyncnet` over `std/asyncdispatch`'s real
-## dispatcher, and `findExe` searches the real PATH. The suites drive `cat`,
+## dispatcher, and `findTool` searches the real PATH. The suites drive `cat`,
 ## `printf` and a real `python3` peer over a real Unix socket.
 ##
 ## ## THE STATED LIMITS
@@ -194,6 +194,7 @@
 ##      does not offer, so it needs `process` — which is now disclosed and
 ##      gated. `openVerified` states the seam and fails closed.
 
+import ../../../common/tool_lookup
 import std/[strutils]
 
 import ./plugin_api
@@ -587,16 +588,14 @@ func pathIsRecorded*(io: PluginIoContext; path: string): bool =
   false
 
 when not defined(js):
-  from std/os import findExe
-
   proc resolveExecutable*(name: string): string =
     ## §8.1.1's "the host resolves it against a declared set and its own PATH
-    ## policy". `findExe` is the host's PATH policy: the process environment
-    ## CodeTracer itself was started with, not one the plugin supplied.
+    ## policy". `findTool` over the process environment CodeTracer itself was
+    ## started with, not one the plugin supplied.
     ##
-    ## `followSymlinks = false`, AND THAT WAS MEASURED RATHER THAN CHOSEN.
-    ## `findExe`'s default resolves the link, and on a multi-call binary that
-    ## changes which program runs: on this workspace's nixpkgs coreutils,
+    ## `findTool` KEEPS A LINK, AND THAT WAS MEASURED RATHER THAN CHOSEN.
+    ## Resolving it, as `findExe` does by default, changes which program runs
+    ## when it is a multi-call binary: on this workspace's nixpkgs coreutils,
     ## `findExe("printf")` returns `…/bin/coreutils`, whose `argv[0]` is then
     ## `coreutils` and which exits 1 having printed nothing, because a
     ## multi-call binary dispatches on its own name. The plugin declared
@@ -611,7 +610,7 @@ when not defined(js):
     ## WASM plugins' SDK does not import this module
     ## (`codetracer_plugin_sdk`), so no plugin reaches it.
     if not isBareExecutableName(name): return ""
-    findExe(name, followSymlinks = false)
+    findTool(name)
 
 when defined(js) or defined(wasm32):
   # A WebAssembly plugin (wasm32) reaches these primitives only through

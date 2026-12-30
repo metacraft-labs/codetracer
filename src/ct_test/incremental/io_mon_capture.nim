@@ -77,6 +77,7 @@
 ## (`buildArtifactMaterialized`) turns that into a re-run, never a silent skip.
 
 import std/[algorithm, os, osproc, sets, strtabs, tables, times]
+import ../../common/tool_lookup
 import results
 
 import io_mon/depfile  # the format-only surface (readMonitorDepFile /
@@ -146,12 +147,13 @@ proc findSnoopCli*(): string =
   ## Returns the absolute path of the first existing candidate, or "" when no
   ## snoop CLI is locatable (⇒ the live arm gates / fails safe — never faked).
   let pinned = getEnv(IoMonSnoopEnvVar)
-  if pinned.len > 0 and fileExists(pinned):
-    return absolutePath(pinned)
+  if pinned.len > 0:
+    let named = configuredTool(IoMonSnoopEnvVar, pinned)
+    if named.len > 0 or not pinned.isBareName: return named
   let beside = getAppDir() / addFileExt(IoMonSnoopBinaryName, ExeExt)
   if fileExists(beside):
     return beside
-  let onPath = findExe(IoMonSnoopBinaryName)
+  let onPath = findTool(IoMonSnoopBinaryName)
   if onPath.len > 0:
     return onPath
   ""

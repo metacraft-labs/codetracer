@@ -303,17 +303,17 @@ given `--allow-host-source-reads`.
 
 | Variable                        | Description                                                             |
 | ------------------------------- | ----------------------------------------------------------------------- |
-| `CODETRACER_PYTHON_INTERPRETER` | Path to the Python interpreter for recording                            |
+| `CODETRACER_PYTHON_INTERPRETER` | Absolute path or name of the Python interpreter for recording          |
 | `CODETRACER_PYTHON_RECORDER_PATH` | Absolute path to a `codetracer-python-recorder` executable to use instead of the recorder installed for the interpreter |
 | `CODETRACER_NOIR_EXE_PATH`      | Path to the Noir tracer binary                                          |
 | `CODETRACER_WASM_VM_PATH`       | Path to the WASM VM binary (wazero)                                     |
 | `CODETRACER_RECORDING`          | Set to `1` during recording                                             |
 | `CODETRACER_CALLTRACE_MODE`     | Call trace mode: `FullRecord`, `RawRecordNoValues`, `NoInstrumentation` |
 | `CODETRACER_SHELL_ID`           | Shell session ID (for CodeTracer Shell)                                 |
-| `CODETRACER_CT_MCR_CMD`         | Override the internal MCR binary that `ct trace extract-gfx` invokes     |
+| `CODETRACER_CT_MCR_CMD`         | Absolute path or name of the recorder that `ct trace extract-gfx` uses   |
 | `CODETRACER_PORTABLE`           | `on`/`off`: default for `ct record --portable` (the flag wins)          |
 | `CODETRACER_MAX_UNPACKED_BYTES` | Most bytes one archive may unpack to in `ct import` and `ct download`: a whole number of bytes, at least 1 (default 8 GiB) |
-| `CODETRACER_CT_GFX_PLAYER_CMD`  | Override the internal player binary that `ct gfx-replay` launches        |
+| `CODETRACER_CT_GFX_PLAYER_CMD`  | Absolute path or name of the player that `ct gfx-replay` launches        |
 | `CODETRACER_CT_GFX_PLAYER_BACKEND` | Default backend for `ct gfx-replay` (equivalent to `--backend`), for example `software` |
 
 ### Output Format

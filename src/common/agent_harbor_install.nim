@@ -16,6 +16,7 @@
 ## CodeTracer continues to work without Agent Harbor, and the user is
 ## informed at the end of the install process.
 
+import ./tool_lookup
 import
   std/[os, osproc, strformat, strutils],
   results
@@ -36,7 +37,7 @@ proc isAgentHarborInstalled*(): bool =
   ## Returns true if the ``ah`` command is available on PATH.
   ## This is the primary Agent Harbor CLI binary installed by all
   ## package variants (full, cli-only, fs-only).
-  findExe("ah").len > 0
+  findTool("ah").len > 0
 
 # ---------------------------------------------------------------------------
 # Installation
@@ -58,7 +59,7 @@ proc installAgentHarbor*(): Result[void, string] =
     echo "Agent Harbor is already installed."
     return ok()
 
-  let curlPath = findExe("curl")
+  let curlPath = findTool("curl")
   if curlPath.len == 0:
     return err(
       "curl is not installed; " &
@@ -72,9 +73,9 @@ proc installAgentHarbor*(): Result[void, string] =
       let cmd =
         fmt"{curlPath} -fsSL " &
         fmt"{AgentHarborInstallUrl}" &
-        " | sh -s -- --skip-verify"
+        " | /bin/sh -s -- --skip-verify"
       let (output, exitCode) = execCmdEx(
-        cmd, options = {poUsePath, poEvalCommand})
+        cmd, options = {poEvalCommand})
       if exitCode == 0:
         echo "Agent Harbor installed successfully."
         return ok()

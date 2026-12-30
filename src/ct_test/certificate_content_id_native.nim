@@ -8,7 +8,8 @@
 import std/[os, times]
 
 import runquota_process
-import ../common/[git_args, git_own_settings, git_process_env, private_dir]
+import ../common/[git_args, git_own_settings, git_process_env, private_dir,
+                  tool_lookup]
 
 import certificate_content_id
 
@@ -28,8 +29,9 @@ proc nativeGitRunner(captureLimit: int): ContentGitRunner =
     for (key, value) in call.env:
       env.add key & "=" & value
     try:
+      # argv[0] is `git`: the absolute path, not a search by the launcher.
       var child = launchProcess(commandSpec(
-        argv = call.argv, cwd = call.cwd, env = env,
+        argv = @[resolvedTool(call.argv[0])] & call.argv[1 .. ^1], cwd = call.cwd, env = env,
         stdoutLimit = captureLimit, stderrLimit = captureLimit))
       let completion = waitForCompletion(child)
       # The bridge counts bytes before applying its bound, so a count larger

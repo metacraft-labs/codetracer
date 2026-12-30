@@ -16,6 +16,7 @@
 ## Kernel >= 5.8 is required for ``CAP_BPF``. Older kernels
 ## receive a warning and BPF setup is skipped gracefully.
 
+import ./tool_lookup
 import
   std/[os, osproc, strutils, strformat],
   results,
@@ -67,7 +68,7 @@ proc isNativeBpfInstalled*(): bool =
 
 proc findSystemBpftrace*(): string =
   ## Locate bpftrace on the system. Returns "" if not found.
-  result = findExe("bpftrace")
+  result = findTool("bpftrace")
   if result.len > 0:
     return
 
@@ -107,8 +108,8 @@ proc parseKernelVersion(): tuple[major: int, minor: int] =
   ## Returns (0, 0) on any parsing failure.
   try:
     let output = execProcess(
-      "uname", args = ["-r"],
-      options = {poUsePath}).strip()
+      resolvedTool("uname"), args = ["-r"],
+      options = {}).strip()
     let parts = output.split({'.', '-'})
     if parts.len >= 2:
       return (parseInt(parts[0]), parseInt(parts[1]))
@@ -130,19 +131,19 @@ proc isKernelCapBpfCapable*(): bool =
 # -------------------------------------------------------------------
 
 proc suggestBpftraceInstall(): string =
-  if findExe("apt").len > 0:
+  if findTool("apt").len > 0:
     return "sudo apt install bpftrace"
-  elif findExe("dnf").len > 0:
+  elif findTool("dnf").len > 0:
     return "sudo dnf install bpftrace"
-  elif findExe("yum").len > 0:
+  elif findTool("yum").len > 0:
     return "sudo yum install bpftrace"
-  elif findExe("pacman").len > 0:
+  elif findTool("pacman").len > 0:
     return "sudo pacman -S bpftrace"
-  elif findExe("zypper").len > 0:
+  elif findTool("zypper").len > 0:
     return "sudo zypper install bpftrace"
-  elif findExe("emerge").len > 0:
+  elif findTool("emerge").len > 0:
     return "sudo emerge dev-debug/bpftrace"
-  elif findExe("snap").len > 0:
+  elif findTool("snap").len > 0:
     return "sudo snap install bpftrace"
   else:
     return "Install bpftrace via your package manager"
@@ -187,6 +188,11 @@ proc isShellSafe(s: string): bool =
     }:
       return false
   return s.len > 0
+
+const SystemToolPath = "PATH=/usr/sbin:/usr/bin:/sbin:/bin:" &
+    "/run/current-system/sw/bin; export PATH; "
+  ## In front of the scripts that run as root: they find their commands in the
+  ## system's folders, whatever PATH `sudo` passes on.
 
 proc installNativeBpf*(
     sudoCommand: string = "sudo",
@@ -249,7 +255,8 @@ proc installNativeBpf*(
 
   try:
     let exitCode = execCmd(
-      sudoCommand & " sh -c '" & script & "'")
+      quoteShell(resolvedTool(sudoCommand)) & " /bin/sh -c '" &
+      SystemToolPath & script & "'")
     if exitCode != 0:
       return err(
         "Native BPF setup failed (exit " &
@@ -314,7 +321,8 @@ proc installBpftraceFallback*(
 
   try:
     let exitCode = execCmd(
-      sudoCommand & " sh -c '" & script & "'")
+      quoteShell(resolvedTool(sudoCommand)) & " /bin/sh -c '" &
+      SystemToolPath & script & "'")
     if exitCode != 0:
       return err(
         "bpftrace setup failed (exit " &

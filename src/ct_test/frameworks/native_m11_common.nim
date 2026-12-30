@@ -1,4 +1,6 @@
 import std/[algorithm, options, os, osproc, sequtils, strutils, tables, times]
+import ../../common/tool_lookup
+import ../recorder_location
 from ../../ct/trace/ctfs_sources import unusableContainer
 
 import ../contracts
@@ -12,22 +14,28 @@ proc commandLine*(args: seq[string]): string =
   args.mapIt(quoteCommandArg(it)).join(" ")
 
 proc toolAvailable*(name: string): bool =
-  findExe(name).len > 0
+  findTool(name).len > 0
 
 proc nixAvailable*(): bool =
-  findExe("nix").len > 0
+  findTool("nix").len > 0
 
-proc commandWithNixFallback*(args, nixPackages: seq[string]): string =
-  let direct = commandLine(args)
+proc argvWithNixFallback*(args, nixPackages: seq[string]): seq[string] =
+  ## `args`, or `nix shell` with the packages around it when its tool is not
+  ## installed. That environment has the packages in front of PATH, so the bare
+  ## name in the command is found there.
   if args.len > 0 and toolAvailable(args[0]):
-    return direct
+    return args
   if nixPackages.len > 0 and nixAvailable():
     var prefixed = @["nix", "shell"]
     for pkg in nixPackages:
       prefixed.add "nixpkgs#" & pkg
-    prefixed.add @["-c", "sh", "-lc", direct]
-    return commandLine(prefixed)
-  direct
+    prefixed.add @["-c", "/bin/sh", "-lc", commandLine(args)]
+    return prefixed
+  args
+
+proc commandWithNixFallback*(args, nixPackages: seq[string]): string =
+  ## The same as one line, for a reader.
+  commandLine(argvWithNixFallback(args, nixPackages))
 
 proc missingToolDiagnostic*(tool: string; nixPackages: seq[string];
     file = ""): TestDiagnostic =
@@ -163,7 +171,8 @@ proc runCommand*(providerId: string; scope: TestScope; args,
       event(tekTestStarted, providerId, runId, testId, message = scope.selector)
     ]
     let started = epochTime()
-    let outcome = execCapturedShell(command, cwd = scope.projectRoot)
+    let outcome = execCaptured(argvWithNixFallback(args, nixPackages),
+        cwd = scope.projectRoot)
     let duration = int((epochTime() - started) * 1000)
     if outcome.output.len > 0:
       events.add event(tekOutput, providerId, runId, testId,
@@ -187,24 +196,16 @@ proc runCommand*(providerId: string; scope: TestScope; args,
 proc nativeRecorderPrefix*(): seq[string] =
   let configured = getEnv("CODETRACER_CT_MCR_CMD", "")
   if configured.len > 0:
-    return @[configured]
-  let onPath = findExe("ct-mcr")
+    let named = configuredTool("CODETRACER_CT_MCR_CMD", configured)
+    return if named.len > 0: @[named] else: @[]
+  let onPath = findTool("ct-mcr")
   if onPath.len > 0:
     return @[onPath]
-  let start = getCurrentDir()
-  var dir = start
-  while true:
-    for sibling in [
-      dir / "codetracer-native-recorder" / "ct_cli",
-      dir.parentDir / "codetracer-native-recorder" / "ct_cli"]:
-      for name in ["ct_cli-debug", "ct_cli"]:
-        let path = sibling / name
-        if fileExists(path):
-          return @[path]
-    let parent = dir.parentDir
-    if parent == dir:
-      break
-    dir = parent
+  for found in [recorderBesideCt("ct-mcr"),
+                developmentRecorder("codetracer-native-recorder/ct_cli/ct_cli-debug",
+                                    "codetracer-native-recorder/ct_cli/ct_cli")]:
+    if found.len > 0:
+      return @[found]
   @[]
 
 proc nativeRecorderEnvironmentPrefix*(): seq[string] =
@@ -230,8 +231,8 @@ proc recordCommand*(providerId: string; scope: TestScope; args,
       return ProviderResult[seq[TestEvent]](
         diagnostics: @[diagnostic(dsError,
             "ct-mcr native recorder is required for file-level native " &
-            "test recording. Set CODETRACER_CT_MCR_CMD or build " &
-            "codetracer-native-recorder/ct_cli/ct_cli",
+            "test recording. Set CODETRACER_CT_MCR_CMD or put ct-mcr on " &
+            "PATH",
             scope.file)],
         value: @[])
     if args.len == 0:
@@ -239,17 +240,21 @@ proc recordCommand*(providerId: string; scope: TestScope; args,
         diagnostics: @[diagnostic(dsError, "empty test command", scope.file)],
         value: @[])
 
+    if not toolAvailable(args[0]) and not (nixPackages.len > 0 and nixAvailable()):
+      return ProviderResult[seq[TestEvent]](
+        diagnostics: @[missingToolDiagnostic(args[0], nixPackages, scope.file)],
+        value: @[])
+
     let
       outputRoot = getTempDir() / ("ct-m11-record-" & $getCurrentProcessId() &
           "-" & $epochTime().int & "-" & $cpuTime())
       tracePath = outputRoot / "file.ct"
-      directCommandAvailable = toolAvailable(args[0])
-      testCommand = commandWithNixFallback(args, nixPackages)
+      # The recorder starts it, and would search for a bare name itself: the
+      # first word, the test's tool or `nix`, is an absolute path.
+      started = argvWithNixFallback(args, nixPackages)
       traceTargetArgs =
-        if directCommandAvailable:
-          args
-        else:
-          @["sh", "-lc", testCommand]
+        @[if started[0].isBareName: resolvedTool(started[0]) else: started[0]] &
+        started[1 .. ^1]
       # ``--interpose`` is the recorder's spelling; ct's own public flag is
       # ``--use-interpose`` and the two must not be confused. ``recorder`` here
       # is ct_cli/ct-mcr, whose parser retired ``--use-interpose`` and rejects
@@ -267,7 +272,7 @@ proc recordCommand*(providerId: string; scope: TestScope; args,
       event(tekRecordStarted, providerId, runId, testId, message = command),
       event(tekTestStarted, providerId, runId, testId, message = scope.selector)
     ]
-    let outcome = execCapturedShell(command, cwd = scope.projectRoot)
+    let outcome = execCaptured(recordArgs, cwd = scope.projectRoot)
     if outcome.output.len > 0:
       events.add event(tekOutput, providerId, runId, testId,
           output = outcome.output)

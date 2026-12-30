@@ -20,6 +20,7 @@
 ## clear reason rather than fail confusingly or pass vacuously.
 
 import std/[os, osproc, strutils, streams]
+import ../../common/tool_lookup
 import results
 
 const
@@ -91,7 +92,7 @@ proc resolveCtPrintPrecedence(): string =
   let envPath = getEnv("CT_PRINT")
   if envPath.len > 0 and fileExists(envPath):
     return envPath
-  let onPath = findExe("ct-print")
+  let onPath = findTool("ct-print")
   if onPath.len > 0:
     return onPath
   ""
@@ -100,8 +101,8 @@ proc execCmd2(args: seq[string]; output: var string): int =
   ## Run `nim <args...>` WITHOUT a shell (args passed directly to the process),
   ## capturing combined stdout+stderr into `output`.  Avoids any shell-quoting
   ## of the `-p:`/`--passC:` flags or paths containing spaces.
-  let p = startProcess("nim", args = args,
-    options = {poStdErrToStdOut, poUsePath})
+  let p = startProcess(resolvedTool("nim"), args = args,
+    options = {poStdErrToStdOut})
   output = p.outputStream.readAll()  # blocks until the pipe closes (process exit)
   result = p.waitForExit()
   p.close()

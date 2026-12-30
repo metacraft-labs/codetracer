@@ -75,6 +75,7 @@
 ## distinguished in one place. This module owns the process, the pipe and the
 ## kill.
 
+import ../../common/tool_lookup
 import std/[osproc, posix, strutils, times]
 
 import ../headless_app/build_session
@@ -167,8 +168,8 @@ proc startBuild*(kind: BuildKind; command: string; workingDir: string;
   try:
     # PLAT-56: stdout and stderr on two pipes (no `poStdErrToStdOut`), so
     # each line keeps the stream it came from.
-    p = startProcess(exe, workingDir = workingDir, args = args,
-                     options = {poUsePath})
+    p = startProcess(resolvedTool(exe), workingDir = workingDir, args = args,
+                     options = {})
   except OSError as e:
     s.start(nowMs)
     s.appendLine("could not start: " & e.msg, stderr = true)

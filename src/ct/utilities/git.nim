@@ -1,10 +1,10 @@
 import std / [ os, osproc, streams, strutils ]
 import results
-import ../../common/[git_args, git_process_env]
+import ../../common/[git_args, git_process_env, tool_lookup]
 
 proc getGitTopLevel*(dir: string): Result[string, string] =
   try:
-    let gitExe = findExe("git")
+    let gitExe = findTool("git")
     let line = nativeGitLine(dir, ["rev-parse", "--show-toplevel"])
     if not line.ok: return err(line.problem)
     let cmd = startProcess(

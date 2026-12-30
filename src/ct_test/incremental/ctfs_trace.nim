@@ -76,6 +76,7 @@
 ## error can therefore NEVER yield a skip.
 
 import std/[json, os, osproc, algorithm, tables, strutils]
+import ../../common/tool_lookup
 import results
 
 import trace_reader   # ExecutedFunction, refuseTestOracleOutput
@@ -99,10 +100,13 @@ proc resolveCtPrint*(): Result[string, string] =
   ## looked for. A test set-up that builds its own passes it in `CT_PRINT`.
   let envPath = getEnv(CtPrintEnvVar)
   if envPath.len > 0:
+    let refused = relativePathProblem(CtPrintEnvVar, envPath)
+    if refused.len > 0:
+      return err(refused)
     if fileExists(envPath):
       return ok(envPath)
     return err("CT_PRINT points at a non-existent file: " & envPath)
-  let onPath = findExe(CtPrintExeName)
+  let onPath = findTool(CtPrintExeName)
   if onPath.len > 0:
     return ok(onPath)
   let beside = getAppDir() / addFileExt(CtPrintExeName, ExeExt)

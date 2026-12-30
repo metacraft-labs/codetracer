@@ -25,6 +25,7 @@
 ## is killed and answered as failed. What the commands write goes to folders
 ## only this user can use (`privateDirProblem`), under `ctCacheDir`.
 
+import ../../../common/tool_lookup
 import std/[monotimes, os, osproc, strutils, times]
 when defined(posix):
   from std/posix import Stat, Mode, lstat, mkdir, geteuid, getpwuid, S_ISLNK, S_ISDIR,
@@ -172,10 +173,10 @@ proc startCt(h: NativeCiHost; argv: seq[string]; limitMs: int;
       # vector, never parsed as shell text.
       let script = "exec \"$0\" \"$@\" </dev/null >" & quoteShell(outPath) &
                    " 2>/dev/null"
-      job.process = startProcess("/bin/sh", args = @["-c", script, ct] & argv,
+      job.process = startProcess("/bin/sh", args = @["-c", script, resolvedTool(ct)] & argv,
                                  options = {poDaemon})
     else:
-      job.process = startProcess(ct, args = argv,
+      job.process = startProcess(resolvedTool(ct), args = argv,
                                  options = {poStdErrToStdOut, poDaemon})
   except CatchableError as e:
     onDone(CiCommandResult(exitCode: -1, error: "could not start ct: " & e.msg))

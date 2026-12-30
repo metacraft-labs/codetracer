@@ -217,6 +217,7 @@ suite "PLAT-1 §3: finding the component the handoff names":
   test "an explicit CODETRACER_TUI_BIN wins over everything":
     let pinned = scratch / "pinned-binary"
     writeFile(pinned, "#!/bin/sh\nexit 0\n")
+    setFilePermissions(pinned, {fpUserRead, fpUserWrite, fpUserExec})
     putEnv(tuiBinaryEnvVar, pinned)
     ck resolveTuiBinary("codetracer-tui") == pinned
     delEnv(tuiBinaryEnvVar)
