@@ -351,7 +351,8 @@ echo "    green, and the -d:ctWeb switch would be decoration."
 # zero, the web zero would mean the marker is wrong, not that the module is
 # absent.
 for marker in __uiZpanel95transfer_:ui/panel_transfer.nim \
-	__uiZagentic95worktree95test95hooks_:ui/agentic_worktree_test_hooks.nim; do
+	__uiZagentic95worktree95test95hooks_:ui/agentic_worktree_test_hooks.nim \
+	__OOZcommonZgit95own95directory95node_:common/git_own_directory_node.nim; do
 	sym="${marker%%:*}"
 	mod="${marker#*:}"
 	e_hits="$(grep -ac "${sym}" "${electron_js}")"

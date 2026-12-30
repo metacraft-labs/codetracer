@@ -29,7 +29,19 @@ from ../platform_host import
 
 import std/tables
 from ../../common/git_args import args, env
-import ../../common/[git_own_directory_node, git_own_settings, git_version_queue]
+import ../../common/[git_own_settings, git_version_queue]
+# The directory of `git_own_settings` is made with node, on the machine git
+# runs on, and a tab has neither: `capProcessArbitraryPrograms` is absent on
+# the web, so no git runs there to read it. So the module stays out of the web
+# bundle (its own {.error.} says why), and the web arm answers as a directory
+# that could not be made does on the desktop: no directory, so `ownSpec` is
+# not ok and the read answers "".
+when defined(ctWeb):
+  proc makeOwnDirectory(own: var OwnSettings): tuple[directory, problem: string] =
+    (directory: "", problem: "a web build has no folder of its own to compare in")
+  proc removeOwnDirectory(directory: string) = discard
+else:
+  import ../../common/git_own_directory_node
 
 import ../viewmodel/viewmodels/no_project_folder
 export no_project_folder.NoProjectFolderText

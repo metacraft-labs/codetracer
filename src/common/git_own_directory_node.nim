@@ -1,6 +1,15 @@
 ## common/git_own_directory_node.nim — the directory of `git_own_settings`, made
 ## and removed by node, on the machine git runs on.
 
+when defined(ctWeb):
+  {.error: "common/git_own_directory_node.nim makes a directory with node's " &
+           "`fs` and `os`, on the machine git runs on. It is absent from a web " &
+           "build because a tab has no such machine: " &
+           "`capProcessArbitraryPrograms` is absent there, so no git runs to " &
+           "read the directory. `ui/git_cli.nim` imports it only off the web " &
+           "arm, and its web arm answers the read with no directory, which is " &
+           "how a git that could not run already answers.".}
+
 import std/jsffi
 import ./git_own_settings
 

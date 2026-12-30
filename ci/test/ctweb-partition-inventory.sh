@@ -137,7 +137,25 @@ cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 #                                                count their Node requires as
 #                                                `webexcluded`; none of them was
 #                                                ever in a web build.
+#   frontend/ui/git_cli.nim                   1  RECORDED 2026-12-30: the import
+#                                                of `common/git_own_directory_node`
+#                                                (landed `857b0c8e3`, "git: compare
+#                                                the files of a folder with
+#                                                settings of CodeTracer's own")
+#                                                and its web arm, which makes no
+#                                                directory. Its 14 node
+#                                                `require(`s were in the web
+#                                                bundle (renderer-browser-build.sh's
+#                                                budget). A capability query would
+#                                                not take them out of the bundle,
+#                                                and `capProcessArbitraryPrograms`
+#                                                already stops every git on the
+#                                                web, so nothing reads the folder.
+#   common/git_own_directory_node.nim         1  {.error.}: the same module,
+#                                                refusing a web build by name.
 expected="frontend/lib/electron_lib.nim 1
+common/git_own_directory_node.nim 1
+frontend/ui/git_cli.nim 1
 frontend/platform_host.nim 2
 frontend/subwindow.nim 1
 frontend/ui/agentic_worktree_test_hooks.nim 1
