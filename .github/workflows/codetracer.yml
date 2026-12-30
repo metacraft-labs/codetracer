@@ -409,7 +409,7 @@ jobs:
       - name: Clear the build folders an earlier job left
         run: bash ci/lib/clear-build-folders.sh
       - name: Setup dev env and lock-pinned recording dependencies
-        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@54d0470e71c6e0c63e0c15adb454633fff5d53aa
+        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@8dbeb85223c8802e127716d0a1a9a8bccf5e9acb
         with:
           env-flavor: nix
           gh-token: ${{ github.token }}
@@ -645,7 +645,7 @@ jobs:
         # Nix steps. The direnv-allow + ct_emulator nimble steps below remain
         # bespoke because they operate inside the cloned native-recorder
         # sibling's own dev env.
-        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@54d0470e71c6e0c63e0c15adb454633fff5d53aa
+        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@8dbeb85223c8802e127716d0a1a9a8bccf5e9acb
         with:
           env-flavor: nix
           gh-token: ${{ steps.ci_token.outputs.token }}
@@ -3737,7 +3737,7 @@ jobs:
         # `../runquota/...`. Its absence is what made this job
         # die on `cannot open file: runquota_process` (issue #641), fifteen
         # minutes into the Nim compile rather than here.
-        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@54d0470e71c6e0c63e0c15adb454633fff5d53aa
+        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@8dbeb85223c8802e127716d0a1a9a8bccf5e9acb
         with:
           env-flavor: nix
           gh-token: ${{ steps.ci_token.outputs.token }}
@@ -4103,7 +4103,7 @@ jobs:
         # `visual-replay-regression-gate` already lists it. Same missing-sibling
         # class as the backend above, uncovered only because fixing the first
         # one let the build run far enough to hit the second.
-        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@54d0470e71c6e0c63e0c15adb454633fff5d53aa
+        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@8dbeb85223c8802e127716d0a1a9a8bccf5e9acb
         with:
           env-flavor: nix
           gh-token: ${{ steps.ci_token.outputs.token }}

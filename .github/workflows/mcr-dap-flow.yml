@@ -139,7 +139,7 @@ jobs:
         # WHICH REF. A bare entry resolves from this commit's own committed
         # repro.lock. Only the private siblings, which that public lock
         # cannot carry, are named by commit, at the revision flake.lock locks.
-        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@54d0470e71c6e0c63e0c15adb454633fff5d53aa
+        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@8dbeb85223c8802e127716d0a1a9a8bccf5e9acb
         with:
           env-flavor: nix
           gh-token: ${{ steps.ci_token.outputs.token }}
