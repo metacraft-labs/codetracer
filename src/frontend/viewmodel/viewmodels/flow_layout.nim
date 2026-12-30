@@ -1064,6 +1064,40 @@ func passStepForLine*(window: FlowLayoutWindow;
     return NoStep
   intervalStep
 
+func inSelectedEnclosingPasses*(window: FlowLayoutWindow; loopIndex, step: int;
+                                selectedPass: openArray[int]): bool =
+  ## Whether `step`, chosen through a pass of loop `loopIndex`, lies within
+  ## the selected pass of every loop that encloses that loop (by source
+  ## lines). `selectedPass[k]` is loop `k`'s selected pass, or a negative
+  ## number when it has none.
+  ##
+  ## A nested loop that did not run in the selected pass of an enclosing loop
+  ## still has passes of its own, from earlier passes of the enclosing loop,
+  ## and its own selection is the last of them begun before the debugger's
+  ## position. Its step is then another pass's value; the line shows nothing
+  ## instead (Omniscience-Flow.md, "A loop line the selected pass did not
+  ## run"). A pass spans `[rrTicksForIterations[i], rrTicksForIterations[i+1])`,
+  ## the last to the end of the loop.
+  if loopIndex < 0 or loopIndex >= window.loops.len or
+     step < 0 or step >= window.steps.len:
+    return true
+  let inner = window.loops[loopIndex]
+  let ticks = window.steps[step].rrTicks
+  for k, outer in window.loops:
+    if k == loopIndex or k >= selectedPass.len or
+       outer.first > inner.first or inner.last > outer.last or
+       (outer.first == inner.first and outer.last == inner.last):
+      continue
+    let pass = selectedPass[k]
+    if pass < 0 or pass >= outer.rrTicksForIterations.len:
+      continue
+    if Tick(ticks) < outer.rrTicksForIterations[pass]:
+      return false
+    if pass + 1 < outer.rrTicksForIterations.len and
+       Tick(ticks) >= outer.rrTicksForIterations[pass + 1]:
+      return false
+  true
+
 func firstBodyStepForIteration*(window: FlowLayoutWindow;
                                 loopIndex, iteration: int): int =
   ## The first statement *inside* the loop body on this pass, or `NoStep`.

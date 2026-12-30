@@ -89,7 +89,8 @@ from ../viewmodel/viewmodels/flow_layout import
   FlowSourceToken, tokenizeSourceExpressions, passOfStep,
   stepIndexForTicks, orderIterationSteps, activeLoopBodyLineVisibility, firstBodyStepIn,
   closestIterationStepCount, FlowLayoutLoop, FlowLayoutStep, FlowLayoutWindow,
-  FlowLayoutEvent, FlowValueText, groupStepsByLine, passStepForLine, NoStep,
+  FlowLayoutEvent, FlowValueText, groupStepsByLine, passStepForLine,
+  inSelectedEnclosingPasses, NoStep,
   textOf, truncatedOf, tooltipOf
 from isonim/web/dom_api import nil
 
@@ -4150,6 +4151,19 @@ proc getCurrentStepCount*(self: FlowComponent, line: int): int =
        self.flowLoops.hasKey(self.flow.loops[step.loopIndex].registeredLine):
       let loopStep = self.flowLoops[self.flow.loops[step.loopIndex].registeredLine].loopStep
       stepCount = self.updateIterationStepCount(line, stepCount, loopStep.loopIndex, loopStep.iteration)
+      # A loop nested in another keeps passes from the enclosing loop's
+      # earlier passes; when its selected pass is not within the enclosing
+      # loop's selected one, its step is another pass's value.
+      if stepCount != NO_STEP_COUNT and not self.flow.isNil:
+        var selectedPass = newSeq[int](self.flow.loops.len)
+        for k, loop in self.flow.loops:
+          selectedPass[k] = -1
+          if self.flowLoops.hasKey(loop.registeredLine):
+            let selected = self.flowLoops[loop.registeredLine].loopStep
+            if selected.loopIndex == k:
+              selectedPass[k] = selected.iteration
+        if not self.flow[].inSelectedEnclosingPasses(loopStep.loopIndex, stepCount, selectedPass):
+          stepCount = NO_STEP_COUNT
     elif self.activeStep.rrTicks == NO_TICKS:
       stepCount = self.positionRRTicksToStepCount(line, self.location.rrTicks)
     else:
