@@ -32,6 +32,7 @@ on:
       - 'src/tests/gui/tests/request-panel/**'
       - 'src/frontend/viewmodel/**'
       - 'justfile'
+      - 'repro.lock'
       - '.github/workflows/request-panel-sidecar-retirement.yml'
   push:
     branches: [main, dev, stable]
@@ -39,6 +40,7 @@ on:
       - 'src/tests/gui/tests/request-panel/**'
       - 'src/frontend/viewmodel/**'
       - 'justfile'
+      - 'repro.lock'
       - '.github/workflows/request-panel-sidecar-retirement.yml'
   # The recorders are separate repos: a sidecar write path can come back
   # through a recorder commit that touches nothing here, and no path filter on
@@ -77,8 +79,11 @@ jobs:
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
           repositories: |
+            codetracer-native-backend
             codetracer-native-recorder
             codetracer-rr
+            codetracer-visual-replay
+            lldb-sys.rs
           permission-contents: read
 
       - name: Checkout
@@ -106,8 +111,11 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           repositories: |
+            codetracer-native-backend
             codetracer-native-recorder
             codetracer-rr
+            codetracer-visual-replay
+            lldb-sys.rs
 
       - name: Mint a token for the clones below
         # An installation token lives an hour, and the clones below come after
@@ -120,38 +128,15 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           repositories: |
+            codetracer-native-backend
             codetracer-native-recorder
             codetracer-rr
+            codetracer-visual-replay
+            lldb-sys.rs
 
-      # The six recorder siblings, cloned into the workspace-sibling layout
-      # `workspaceRoot() / lang.recorderRepo` resolves (see
-      # src/tests/gui/tests/request-panel/request_span_languages.nim).
-      #
-      # Each `ref` is that repo's own default branch, which is NOT uniform
-      # across the six: python is `stable`, the other five are `dev`.
-      # Pinning the wrong one silently tests a stale recorder -- or, as with
-      # the `ref: main` this line used to claim for beam, fails the clone
-      # outright: codetracer-beam-recorder has no `main` branch and never had
-      # one, so this job died in setup on every run for three weeks and its
-      # sidecar assertions never executed once.
-      - name: Clone codetracer-python-recorder sibling
-        uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
-        with:
-          repo: metacraft-labs/codetracer-python-recorder
-          ref: stable
-          path: ${{ github.workspace }}/../codetracer-python-recorder
-          gh-token: ${{ steps.late_token.outputs.token }}
-          submodules: 'false'
-
-      - name: Clone codetracer-ruby-recorder sibling
-        uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
-        with:
-          repo: metacraft-labs/codetracer-ruby-recorder
-          ref: dev
-          path: ${{ github.workspace }}/../codetracer-ruby-recorder
-          gh-token: ${{ steps.late_token.outputs.token }}
-          submodules: 'false'
-
+      # The Python, Ruby, BEAM and JavaScript recorders come from the lock step
+      # above, at the commits this repository pins: the recorders it ships. The
+      # lock doesn't name the other two, so they are cloned here.
       - name: Clone codetracer-php-recorder sibling
         uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
         with:
@@ -161,30 +146,31 @@ jobs:
           gh-token: ${{ steps.late_token.outputs.token }}
           submodules: 'false'
 
-      - name: Clone codetracer-beam-recorder sibling
-        uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
-        with:
-          repo: metacraft-labs/codetracer-beam-recorder
-          ref: dev
-          path: ${{ github.workspace }}/../codetracer-beam-recorder
-          gh-token: ${{ steps.late_token.outputs.token }}
-          submodules: 'false'
-
-      - name: Clone codetracer-js-recorder sibling
-        uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
-        with:
-          repo: metacraft-labs/codetracer-js-recorder
-          ref: 4f7c1d06af2726ec049ccb03fc4f9c0f4d00b836
-          path: ${{ github.workspace }}/../codetracer-js-recorder
-          gh-token: ${{ steps.late_token.outputs.token }}
-          submodules: 'false'
-
       - name: Clone codetracer-native-recorder sibling
         uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
         with:
           repo: metacraft-labs/codetracer-native-recorder
           ref: a050f09a929c2eded4edda90ba48665a5eb15fd5
           path: ${{ github.workspace }}/../codetracer-native-recorder
+          gh-token: ${{ steps.late_token.outputs.token }}
+          submodules: 'false'
+
+      # Sources the native recorder's own build reads from beside it.
+      - name: Clone codetracer-visual-replay sibling
+        uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
+        with:
+          repo: metacraft-labs/codetracer-visual-replay
+          ref: 4682289ac45d22320d066518a8bf29b8cb843f9f
+          path: ${{ github.workspace }}/../codetracer-visual-replay
+          gh-token: ${{ steps.late_token.outputs.token }}
+          submodules: 'false'
+
+      - name: Clone codetracer-native-backend sibling
+        uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
+        with:
+          repo: metacraft-labs/codetracer-native-backend
+          ref: 599b25facf20c1d811ac08a840c69f6219ac248c
+          path: ${{ github.workspace }}/../codetracer-native-backend
           gh-token: ${{ steps.late_token.outputs.token }}
           submodules: 'false'
 
@@ -226,6 +212,25 @@ jobs:
                  "retirement proof would silently cover only the rest."
             exit 1
           }
+
+      # The fixture recipes of these two expect their recorder's own output: PHP's
+      # links the trace writer library, the native one runs a built ct-mcr. The
+      # other recipes build what they need. A build that fails here doesn't stop
+      # the other recorders' proof; the test reports that recorder and fails.
+      - name: Build the PHP recorder
+        continue-on-error: true
+        env:
+          CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+        run: nix develop .#devShells.x86_64-linux.default --command bash ci/test/build-recorder-siblings.sh codetracer-php-recorder
+
+      - name: Build the native recorder
+        continue-on-error: true
+        env:
+          CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+        run: |
+          cd ../codetracer-native-recorder
+          bash "$GITHUB_WORKSPACE/ci/lib/build-quietly.sh" ct-mcr \
+            nix develop --profile "$CT_GCROOT_DIR/codetracer-native-recorder-shell" --no-write-lock-file --command just build-ct-mcr
 
       - name: Run the sidecar-retirement proof
         run: nix develop .#devShells.x86_64-linux.default --command just test-no-sidecar-manifests

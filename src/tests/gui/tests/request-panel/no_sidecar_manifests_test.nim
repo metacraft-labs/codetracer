@@ -74,6 +74,24 @@ const
     ## takes minutes from scratch).  It exists so a hung server cannot wedge
     ## the lane forever, not as a performance budget.
 
+  TailLines = 60
+    ## Of a failed run's output.  A Ruby or Python backtrace alone fills eight
+    ## lines and pushes the error itself out.
+  HiddenOutput = ["native"]
+    ## The native recorder's sources aren't public, a failed compile quotes
+    ## them, and this log is public: nothing of its run's output is printed.
+
+proc failureReport(id: string; exitCode: int; output, outputFile: string):
+    string =
+  ## What this public log says about a failed recording run.
+  result = "[" & id & "] the recording run failed (exit " & $exitCode & "); "
+  if id in HiddenOutput:
+    return result & "its output isn't shown here because the recorder's " &
+      "sources aren't public. It is in " & outputFile
+  let lines = output.strip().splitLines()
+  result.add("last output:\n      " &
+    lines[max(0, lines.len - TailLines) .. ^1].join("\n      "))
+
 proc scratchRoot(): string =
   getTempDir() / "ct-rsm12-sidecar"
 
@@ -109,6 +127,16 @@ proc runRecipe(repo, outDir, optInPath: string; args: seq[string]):
 
 suite "RS-M12 sidecar retirement":
 
+  test "a failed native run prints none of its output":
+    let planted = "planted line of a private source"
+    for output in [planted, "first\n" & planted, planted & "\nlast\n", ""]:
+      let hidden = failureReport("native", 3, output, "/scratch/native-output.log")
+      check planted notin hidden
+      check "exit 3" in hidden
+      check hidden.splitLines().len == 1
+    # The control: a public recorder's run does show it.
+    check planted in failureReport("ruby", 3, planted, "/scratch/ruby-output.log")
+
   test "no_recorder_writes_sidecar_manifests":
     let root = workspaceRoot()
     var failures: seq[string] = @[]
@@ -141,10 +169,12 @@ suite "RS-M12 sidecar retirement":
         repo, outDir, optInPath, lang.fixtureRecipeArgs)
 
       if exitCode != 0:
-        let lines = output.strip().splitLines()
-        let tail = lines[max(0, lines.len - 8) .. ^1]
-        failures.add("[" & lang.id & "] the recording run failed (exit " &
-          $exitCode & "); last output:\n      " & tail.join("\n      "))
+        # Kept in the scratch tree, which no upload takes in, for this user only.
+        let outputFile = scratchRoot() / (lang.id & "-output.log")
+        writeFile(outputFile, "")
+        setFilePermissions(outputFile, {fpUserRead, fpUserWrite})
+        writeFile(outputFile, output)
+        failures.add(failureReport(lang.id, exitCode, output, outputFile))
         continue
 
       # The run must actually have recorded something, or "no sidecar was
@@ -206,4 +236,6 @@ suite "RS-M12 sidecar retirement":
       fail()
 
     echo "recorded ", recorded, " language(s), skipped ", skipped
-    removeDir(scratchRoot())
+    # A failed run's output stays for whoever may read it on this machine.
+    if failures.len == 0:
+      removeDir(scratchRoot())
