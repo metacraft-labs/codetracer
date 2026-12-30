@@ -138,15 +138,6 @@ budget_for() {
 	# Electron's entire `fs`/`child_process`/`path` binding layer into the
 	# renderer's import graph, which is what kept `-d:ctWeb` impossible.
 	src/frontend/lib/electron_presence.nim) echo "1 guarded" ;;
-	# STILL `facade`, and deliberately not migrated in the same pass:
-	# `ui_js.nim` does not compile standalone in the dev shell (it needs the
-	# build's generated sources; on `dev` it fails at `resolvePendingDapResponse`
-	# before any of this), so an edit here could not be verified. Both sites are
-	# already written as `(typeof require === 'function') && ...`, so they are
-	# runtime-safe in a browser and merely emit `require` into a bundle — the
-	# least urgent two of the set. They want `fs.exists` / `fs.readText` through
-	# `ctAwaitSync`, since both callers are synchronous.
-	src/frontend/ui_js.nim) echo "2 facade" ;;
 	src/frontend/ui/agentic_worktree_test_hooks.nim) echo "3 webexcluded" ;;
 	# 7 -> 8: f1788c93b ("a second window shows its session and keeps
 	# working") added one more IPC send. The module is multi-window IPC, which

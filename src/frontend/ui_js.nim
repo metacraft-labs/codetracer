@@ -183,12 +183,12 @@ proc parseJsonFromJsObject(o: JsObject): JsonNode =
   ## modules would otherwise pull their whole dependency graph in here.
   parseJson($stringifyJsObject(o))
 
-proc fsExistsSync(path: cstring): bool {.importjs: """
-  ((typeof require === 'function') && require('fs').existsSync(#))
-""".}
-proc fsReadFileSync(path: cstring, encoding: cstring): cstring {.importjs: """
-  ((typeof require === 'function') ? require('fs').readFileSync(#, #) : '')
-""".}
+proc fileExistsHere(path: string): bool =
+  ## Whether `path` names an existing entry, asked of the platform facade. A
+  ## host that cannot answer (a browser tab, a page `ct host` serves) counts
+  ## as "no".
+  let answer = ctAwaitSync(ctPlatform().fs.exists(path))
+  answer.ok and answer.value
 
 proc nimSourceCandidate(program: string): cstring =
   if program.len == 0:
@@ -196,17 +196,17 @@ proc nimSourceCandidate(program: string): cstring =
   if program.endsWith(".nim"):
     return cstring(program)
 
-  let adjacentSource = cstring(program & ".nim")
-  if fsExistsSync(adjacentSource):
-    return adjacentSource
+  let adjacentSource = program & ".nim"
+  if fileExistsHere(adjacentSource):
+    return cstring(adjacentSource)
 
-  let buildSourcesPath = cstring(program & ".ct-build-sources.json")
-  if fsExistsSync(buildSourcesPath):
+  let buildSourcesPath = program & ".ct-build-sources.json"
+  if fileExistsHere(buildSourcesPath):
     try:
-      let sources = cast[seq[cstring]](
-        JSON.parse(fsReadFileSync(buildSourcesPath, cstring"utf8")))
+      let listing = ctAwaitSync(ctPlatform().fs.readText(buildSourcesPath)).valueOrRaise
+      let sources = cast[seq[cstring]](JSON.parse(cstring(listing)))
       for source in sources:
-        if ($source).endsWith(".nim") and fsExistsSync(source):
+        if ($source).endsWith(".nim") and fileExistsHere($source):
           return source
     except:
       cwarn "failed to inspect Nim build sources for " & program & ": " &
