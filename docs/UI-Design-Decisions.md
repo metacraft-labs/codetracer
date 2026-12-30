@@ -5011,8 +5011,9 @@ code.
 - **Find in Files' badge** keeps its 4.75rem width (its capitals stay 10px)
   and takes the pill's 18px height (was 16px).
 - **Buttons that look like pills** (`ds-badge-button()`) were already 12px.
-- **Figma:** the library `badge` (4137:55) still has 10px text until it is
-  updated to match.
+- **Figma:** the library `badge` (4137:55) matches: all 10 variants use the
+  `label/label-md` text style (12px, line height 16), still 18px tall. Figma
+  has no capitals badge, so the 10px capitals rule lives in code only.
 
 ```guard
 src/frontend/styles/components/shared_widgets.styl :: font-size: unit(type-ui-size-label-md / 16, 'rem')
