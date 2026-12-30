@@ -5,11 +5,11 @@
 # Starts git. The arguments and the environment come from `git_args` or
 # `git_own_settings`; the review tool and ct-lens give the same (their own test).
 common/git_own_settings.nim: OwnDirectoryScript = """
-common/git_process_env.nim: let child = startProcess("git", workingDir = repository, args = @options & line.args, env = env, options = {poUsePath})
-common/git_process_env.nim: let child = startProcess("git", workingDir = repository, args = question.args, env = gitProcessEnv(gckRead, []), options = {poUsePath})
-common/replay_server_path.nim: let p = startProcess("git", workingDir = root, args = line.args, env = gitProcessEnv(gckRead, ["hash-object"]), options = {poUsePath, poStdErrToStdOut})
-ct/ci/ci_commands.nim: let gitExe = findExe("git")
-ct/utilities/git.nim: let gitExe = findExe("git")
+common/git_process_env.nim: let child = startProcess(resolvedTool("git"), workingDir = repository, args = @options & line.args, env = env, options = {})
+common/git_process_env.nim: let child = startProcess(resolvedTool("git"), workingDir = repository, args = question.args, env = gitProcessEnv(gckRead, []), options = {})
+common/replay_server_path.nim: let p = startProcess(resolvedTool("git"), workingDir = root, args = line.args, env = gitProcessEnv(gckRead, ["hash-object"]), options = {poStdErrToStdOut})
+ct/ci/ci_commands.nim: let gitExe = findTool("git")
+ct/utilities/git.nim: let gitExe = findTool("git")
 ct_test/certificate_content_id.nim: host.git(GitCall(argv: @["git"] & line.args, cwd: cwd, env: env & line.env))
 ct_test/certificate_content_id.nim: var argv = @["git"]
 ct_test/workspace_scope.nim: @["git"] & line.args,
@@ -25,7 +25,7 @@ frontend/viewmodel/host/desktop_electron.nim: discard nodeExecWithEnvSync(cstrin
 frontend/viewmodel/host/desktop_electron.nim: runner(GitCall(argv: @["git"] & noIndexLockGitArgs(gitVersionLine()), cwd: repository), proc(reply: GitReply) {.closure, gcsafe.} = {.cast(gcsafe).}: done((code: reply.exitCode, output: reply.stdout), reply.stderr.strip())),
 frontend/viewmodel/host/desktop_electron.nim: runner(GitCall(argv: @["git"] & noIndexLockGitArgs(line), cwd: repository, env: line.env), proc(reply: GitReply) {.closure, gcsafe.} = {.cast(gcsafe).}: removeOwnDirectory(directory) if reply.exitCode == 0 and reply.complete: settle(succeeded(parse(reply.stdout))) else:
 frontend/viewmodel/host/desktop_electron.nim: runner(GitCall(argv: @["git"] & noIndexLockGitArgs(question.line), cwd: repository), proc(reply: GitReply) {.closure, gcsafe.} = {.cast(gcsafe).}: if reply.exitCode < 0 or (reply.exitCode > 1 and reply.stderr.strip().len > 0): # git's reason, or why there is no git. settle(failed[T](pkFailed, shown & " failed", reply.stderr.strip())) else:
-frontend/viewmodel/host/native_vcs.nim: let child = startProcess("git", workingDir = repository, args = noIndexLockGitArgs(gitCommandLineFor(gckUser, args)), env = gitProcessEnv(gckUser, args), options = {poUsePath})
+frontend/viewmodel/host/native_vcs.nim: let child = startProcess(resolvedTool("git"), workingDir = repository, args = noIndexLockGitArgs(gitCommandLineFor(gckUser, args)), env = gitProcessEnv(gckUser, args), options = {})
 plugins/ct-lens/ct_lens_plugins.nim: let git = p.settings{"git"}.getStr("git")
 
 # Runs when CodeTracer is built or measured, in its own checkout.

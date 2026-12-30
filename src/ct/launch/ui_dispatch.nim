@@ -32,6 +32,7 @@
 ## `ui_dispatch_test.nim` asserts exactly that case against the shipped default
 ## config rather than against an invented fixture.
 
+import ../../common/tool_lookup
 import std/[os, oserrors, strutils]
 
 import ../ui_selection
@@ -137,7 +138,7 @@ proc resolveComponentBinary*(componentName, componentBin,
   ## be one order rather than two.
   let override = getEnv(overrideEnvVar, "")
   if override.len > 0:
-    return override
+    return configuredTool(overrideEnvVar, override)
 
   let installed = findComponentBinary(componentName, componentBin)
   if installed.len > 0:
@@ -161,7 +162,7 @@ proc resolveComponentBinary*(componentName, componentBin,
   except CatchableError, Defect:
     discard
 
-  findExe(componentBin)
+  findTool(componentBin)
 
 proc resolveTuiBinary*(componentBin: string): string =
   ## Where `codetracer-tui` is. A thin naming of `resolveComponentBinary`,

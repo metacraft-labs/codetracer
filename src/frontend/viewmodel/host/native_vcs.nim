@@ -17,6 +17,7 @@ import ../platform/capabilities
 import ../platform/vcs
 import ../../../ct_test/certificate_content_id_native
 import ../../../common/git_process_env
+import ../../../common/tool_lookup
 
 export vcs
 
@@ -179,9 +180,9 @@ proc nativeVcs*(profile: PlatformProfile): VcsFacade =
       # The shared prefix here too: `git apply` takes the index lock it needs
       # whatever the options say, and one way of building argv is one place
       # the options cannot be forgotten.
-      let child = startProcess("git", workingDir = repository,
+      let child = startProcess(resolvedTool("git"), workingDir = repository,
                                args = noIndexLockGitArgs(gitCommandLineFor(gckUser, args)),
-                               env = gitProcessEnv(gckUser, args), options = {poUsePath})
+                               env = gitProcessEnv(gckUser, args), options = {})
       child.inputStream.write(patch)
       child.inputStream.close()
       # Drained before waiting, for the reason `git` above gives.

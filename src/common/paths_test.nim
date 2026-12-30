@@ -81,10 +81,21 @@ suite "findTool":
     let result = findTool("this_tool_does_not_exist_xyz_12345")
     check result.len == 0
 
-  test "findTool matches findExe exactly":
-    # findTool is now a direct wrapper around findExe with no fallback
-    check findTool("bash") == findExe("bash")
-    check findTool("nonexistent_tool_xyz") == findExe("nonexistent_tool_xyz")
+  test "findTool is the lookup of tool_lookup, which skips a relative entry":
+    let path = getEnv("PATH")
+    let before = getCurrentDir()
+    let here = getTempDir() / "ct-paths-test-planted-" & $getCurrentProcessId()
+    createDir(here)
+    writeFile(here / "bash", "#!/bin/sh\n")
+    setFilePermissions(here / "bash", {fpUserRead, fpUserWrite, fpUserExec})
+    setCurrentDir(here)
+    putEnv("PATH", "." & PathSep & path)
+    let found = findTool("bash")
+    putEnv("PATH", path)
+    setCurrentDir(before)
+    check fileExists(here / "bash")  # the control: it was there to be taken
+    removeDir(here)
+    check found.isAbsolute and found.parentDir != here
 
 suite "requireTool":
   test "requireTool resolves bash":

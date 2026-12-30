@@ -36,6 +36,7 @@
 ## ``describeCtTestLookup`` to name the places it tried when nothing was found.
 
 import std/[os, strutils]
+import ../common/tool_lookup
 
 const
   CtTestProgram* = "ct-test"
@@ -119,12 +120,12 @@ proc locateCtTest*(selfExe = runningExecutable();
       tools.path = toolsDir / fileName
   result.tried.add tools
 
-  # `findExe` is not used because it reads the process's own PATH; the
-  # explicit walk below honours `pathValue` and skips `selfExe`, so a `ct-test`
+  # `findTool` is not used because it stops at the first match; the walk below
+  # keeps to its rule on relative entries and skips `selfExe`, so a `ct-test`
   # that is the running binary does not hide a real one later on PATH.
   var onPath = CtTestCandidate(kind: cckPath)
   for dir in pathValue.split(PathSep):
-    if dir.len == 0:
+    if not dir.isFullyQualified:
       continue
     let candidate = dir / fileName
     if isUsable(candidate, result.selfExe):

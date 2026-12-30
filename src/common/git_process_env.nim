@@ -2,7 +2,7 @@
 ## `git_args.gitCallEnv` in this process's own, and the questions before a call.
 
 import std/[os, osproc, streams, strtabs, strutils]
-import ./[ct_home, git_args, git_own_settings, private_dir]
+import ./[ct_home, git_args, git_own_settings, private_dir, tool_lookup]
 
 proc gitProcessEnv*(kind: GitCallKind; args: openArray[string]): StringTableRef =
   result = newStringTable(modeCaseSensitive)
@@ -41,10 +41,10 @@ proc askNativeGit*(repository: string; question: GitCommandLine): GitAnswer =
   ## One question of `gitCommandLineOf`, asked in `repository`. A code below 0,
   ## with the reason: git could not be started.
   try:
-    let child = startProcess("git", workingDir = repository,
+    let child = startProcess(resolvedTool("git"), workingDir = repository,
                              args = question.args,
                              env = gitProcessEnv(gckRead, []),
-                             options = {poUsePath})
+                             options = {})
     result.output = child.outputStream.readAll()
     discard child.errorStream.readAll()
     result.code = child.waitForExit()
@@ -87,8 +87,8 @@ proc runLine(repository: string; line: GitCommandLine; kind: GitCallKind;
   try:
     let env = gitProcessEnv(kind, args)
     for (name, value) in line.env: env[name] = value
-    let child = startProcess("git", workingDir = repository,
-                             args = @options & line.args, env = env, options = {poUsePath})
+    let child = startProcess(resolvedTool("git"), workingDir = repository,
+                             args = @options & line.args, env = env, options = {})
     # READ BEFORE WAITING. A child that writes more than a pipe holds (64 KiB
     # on Linux) blocks until someone reads, so `waitForExit` first never
     # returns. stdout is drained to EOF first (git's stderr is a few lines),

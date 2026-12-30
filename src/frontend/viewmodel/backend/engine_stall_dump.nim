@@ -38,6 +38,7 @@
 ## file that cannot be read is noted and skipped, and nothing here raises —
 ## the stall's own error is what the caller reports.
 
+import ../../../common/tool_lookup
 import std/[monotimes, os, osproc, sets, strutils, tables, times]
 
 const
@@ -57,11 +58,12 @@ proc readOr(path: string): string =
 
 proc runTool(args: seq[string]): string =
   ## `args` under `timeout`, its output, or why there is none.
-  if findExe(args[0]).len == 0:
+  if findTool(args[0]).len == 0:
     return "(" & args[0] & " is not on PATH)"
   try:
     let (output, code) = execCmdEx(
-      "timeout " & $ToolTimeoutSeconds & " " & quoteShellCommand(args))
+      quoteShellCommand(@[resolvedTool("timeout"), $ToolTimeoutSeconds,
+                          resolvedTool(args[0])] & args[1 .. ^1]))
     output & (if code != 0: "\n(exit " & $code & ")" else: "")
   except CatchableError as e:
     "(" & args[0] & " failed: " & e.msg & ")"
@@ -156,7 +158,7 @@ proc engineStateText*(pid: int; reason: string): string =
   result.add section("wchan", readOr(proc0 / "wchan"))
   result.add section("threads", threadsText(proc0))
   let backtrace =
-    if findExe("gdb").len > 0:
+    if findTool("gdb").len > 0:
       runTool(@["gdb", "-p", $pid, "-batch", "-ex", "thread apply all bt"])
     else:
       runTool(@["eu-stack", "-p", $pid])

@@ -13,6 +13,7 @@
 ## the dispatcher that turns parsed flags back into a ``ct_gfx_player``
 ## command line and execs it.
 
+import ../common/tool_lookup
 import std/[ os, osproc, strutils, options ]
 
 proc findCtGfxPlayerBinary*(): string =
@@ -20,17 +21,15 @@ proc findCtGfxPlayerBinary*(): string =
   ## candidate is found so callers can surface a clear install hint.
   let envCmd = getEnv("CODETRACER_CT_GFX_PLAYER_CMD")
   if envCmd.len > 0:
-    if fileExists(envCmd):
-      return envCmd
-    let resolved = findExe(envCmd)
-    if resolved.len > 0:
+    let resolved = configuredTool("CODETRACER_CT_GFX_PLAYER_CMD", envCmd)
+    if resolved.len > 0 or not envCmd.isBareName:
       return resolved
 
   let siblingPath = getAppDir() / "ct_gfx_player"
   if fileExists(siblingPath):
     return siblingPath
 
-  let onPath = findExe("ct_gfx_player")
+  let onPath = findTool("ct_gfx_player")
   if onPath.len > 0:
     return onPath
 
@@ -70,7 +69,7 @@ proc gfxReplayCommand*(
     args.add(backend)
 
   let process = startProcess(
-    player,
+    resolvedTool(player),
     args = args,
-    options = {poParentStreams, poUsePath})
+    options = {poParentStreams})
   return waitForExit(process)

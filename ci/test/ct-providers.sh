@@ -105,6 +105,19 @@ else
 	fi
 fi
 
+# `ct test` takes no recorder from a checkout in or beside the project, so the
+# JavaScript one built above is named by its variable: a program that runs the
+# sibling's CLI through node. A value from outside is kept.
+js_cli="$(dirname "$repo_root")/codetracer-js-recorder/packages/cli/dist/index.js"
+if [ -z "${CODETRACER_JS_RECORDER_PATH:-}" ] && [ -f "$js_cli" ]; then
+	js_recorder="$cache_root/ct-providers-js-recorder/codetracer-js-recorder"
+	mkdir -p "$(dirname "$js_recorder")"
+	printf '#!/bin/sh\nexec node %q "$@"\n' "$js_cli" >"$js_recorder"
+	chmod 755 "$js_recorder"
+	export CODETRACER_JS_RECORDER_PATH="$js_recorder"
+fi
+echo "ct-providers: JavaScript recorder: ${CODETRACER_JS_RECORDER_PATH:-none; js_providers_test will fail}"
+
 # ---------------------------------------------------------------------------
 # Step 2 — compile + run each provider suite.
 #

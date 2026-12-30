@@ -35,6 +35,7 @@
 ##   `PATH` — the directory of the `ct` the front-end runs, first, so a `ct
 ##     record` typed in the shell is this CodeTracer's.
 
+import ./tool_lookup
 import std/[base64, json, options, os, strutils, times]
 when defined(windows):
   import std/tempfiles
@@ -90,11 +91,19 @@ proc resolveShell(opts: ShellSessionOptions): string =
     name = getEnv("SHELL")
   if name.len == 0:
     name = "bash"
-  if name.isAbsolute:
+  if name.isFullyQualified:
     return name
-  result = findExe(name)
+  let setting =
+    if opts.shell.len == 0: "SHELL"
+    elif getEnv("CODETRACER_SHELL_COMMAND").strip.len > 0:
+      "CODETRACER_SHELL_COMMAND"
+    else: "The shell"
+  let refused = relativePathProblem(setting, name)
+  if refused.len > 0:
+    raise newException(OSError, refused)
+  result = findTool(name)
   if result.len == 0:
-    result = findExe("sh")
+    result = findTool("sh")
 
 proc createSessionDir(): string =
   ## A new folder for one session, never one that was there already; on POSIX

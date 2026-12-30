@@ -18,6 +18,7 @@ import
 # Nix store libraries (SQLite, PCRE, etc.) are found at runtime.
 when not defined(js):
   import std / os
+  import ../common/tool_lookup
   import shell_session_command   # `ct shell-session` (CodeTracer-Shell.md §7.2)
   import utilities/ct_log
   import report/report_cli
@@ -148,6 +149,13 @@ try:
                        of uiGpui: gpuiBinaryEnvVar
                        of uiZgui: zguiBinaryEnvVar
                        else: tuiBinaryEnvVar
+          let named = getEnv(envVar, "")
+          if named.len > 0:
+            # The variable decided. A path in it was refused with a message.
+            if named.isBareName:
+              stderr.writeLine("ct: " & envVar & " is set to '" & named &
+                               "', which was not found on PATH")
+            quit(2)
           stderr.writeLine(
             "ct: '--ui=" & $plan.frontEnd & "' needs the '" &
             plan.componentName & "' component and it is not installed; " &

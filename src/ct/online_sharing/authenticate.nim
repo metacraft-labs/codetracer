@@ -15,8 +15,8 @@
 ## - ``DesktopTokenQuery`` = ``"desktop-cli-token"``
 
 import ../utilities/ct_output
-import std/[browsers, net, os, strformat, strutils, uri]
-import remote_config
+import std/[net, os, strformat, strutils, uri]
+import open_browser, remote_config
 
 const
   DesktopPortQuery = "desktop-port"
@@ -109,7 +109,7 @@ proc authenticate*(remoteConfig: RemoteConfig, baseRemoteAddress: string) =
   outputLine "  " & authUrl
 
   try:
-    openDefaultBrowser(authUrl)
+    openInBrowser(authUrl)
   except CatchableError:
     # Non-fatal: the user can manually open the URL.
     discard

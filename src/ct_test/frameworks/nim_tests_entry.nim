@@ -79,6 +79,7 @@
 ## compiles never write one nimcache.
 
 import std/[json, os, sets, sha1, strutils, tempfiles]
+import ../../common/tool_lookup
 
 when not defined(windows):
   import std/posix
@@ -232,7 +233,7 @@ proc parseTestListing*(output: string): tuple[names: seq[string];
 # ---------------------------------------------------------------------------
 
 proc nimCompiler(): string =
-  findExe("nim")
+  findTool("nim")
 
 proc buildDirFor*(file: string): string =
   ## Where ``file``'s binary and nimcache live. Keyed by the source's

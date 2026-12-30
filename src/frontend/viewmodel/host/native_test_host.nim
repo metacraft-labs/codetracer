@@ -44,6 +44,7 @@
 ## a spawn error) — refused, which the desktop host settles at once. There is
 ## no fourth.
 
+import ../../../common/command_start
 import std/[algorithm, monotimes, options, os, osproc, strutils, times]
 when defined(posix):
   import std/posix
@@ -233,10 +234,11 @@ proc startJob(h: NativeTestHost; kind: NativeRunKind; argv: seq[string];
       let script = "exec \"$0\" \"$@\" </dev/null >" & quoteShell(job.outPath) &
                    " 2>" & quoteShell(job.errPath)
       job.process = startProcess("/bin/sh", workingDir = workingDir,
-                                 args = @["-c", script] & argv,
+                                 args = @["-c", script, commandToStart(argv[0])] &
+                                        argv[1 .. ^1],
                                  options = {poDaemon})
     else:
-      job.process = startProcess(argv[0], workingDir = workingDir,
+      job.process = startProcess(commandToStart(argv[0]), workingDir = workingDir,
                                  args = argv[1 .. ^1],
                                  options = {poStdErrToStdOut, poDaemon})
     job.pid = job.process.processID

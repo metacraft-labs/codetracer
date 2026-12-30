@@ -15,6 +15,7 @@
 ## assert the order; `findPluginHost` returns the first that exists, or "".
 
 import std/strutils
+import ./tool_lookup
 
 when defined(js):
   import std/envvars
@@ -35,7 +36,11 @@ proc pluginHostCandidates*(appDir, prefix: string): seq[string] =
   ## none, as in Electron's renderer). `prefix`: the installation prefix, or "".
   proc addOnce(acc: var seq[string]; p: string) =
     if p.len > 0 and p notin acc: acc.add p
-  result.addOnce getEnv(PluginHostEnv, "")
+  let named = getEnv(PluginHostEnv, "")
+  when defined(js): result.addOnce named
+  else:
+    result.addOnce configuredPath(PluginHostEnv, named)
+    if relativePathProblem(PluginHostEnv, named).len > 0: return
   if appDir.len > 0:
     result.addOnce joinPath2(appDir, PluginHostExe)
   if prefix.len > 0:
@@ -51,4 +56,5 @@ when not defined(js):
     ## For a native front-end: beside this executable (symlinks resolved, so a
     ## component's linked `bin/` finds the host beside the real binary), then
     ## `CODETRACER_PREFIX/bin`.
-    findPluginHost(getAppDir(), getEnv("CODETRACER_PREFIX", ""))
+    findPluginHost(getAppDir(),
+      configuredFolder("CODETRACER_PREFIX", getEnv("CODETRACER_PREFIX", "")))

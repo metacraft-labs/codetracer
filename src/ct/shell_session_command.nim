@@ -45,7 +45,9 @@ proc runShellSessionCommand*(args: seq[string]): int =
     of "--rows": opts.rows = parseInt(value())
     of "--cwd": opts.cwd = value()
     of "--shell":
-      opts.shell = value()
+      # Typed on the command line: a relative path is meant from here.
+      let shell = value()
+      opts.shell = if '/' in shell: absolutePath(shell) else: shell
       opts.args = @[]
     of "--":
       opts.args = args[i + 1 .. ^1]

@@ -1,4 +1,5 @@
 import std/os
+from ../process_exec import nixToolWord
 
 import ../discovery
 import m12_fallback_common
@@ -8,7 +9,7 @@ const
   VFallbackVersion* = "m12"
 
 proc vFileCommand(projectRoot, filePath: string): string {.gcsafe.} =
-  "v run " & shellQuote(filePath)
+  nixToolWord("v") & " run " & shellQuote(filePath)
 
 proc vProjectCommand(projectRoot: string): string {.gcsafe.} =
   vFileCommand(projectRoot, projectRoot / "tests/test_calculator.v")

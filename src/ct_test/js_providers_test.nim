@@ -176,6 +176,15 @@ proc jsRecorderSibling(): string =
   else:
     ""
 
+proc installRecorder(sibling, folder: string): string =
+  ## `sibling`'s recorder as an installed one: a program in `folder`, for the
+  ## variable that names it. The checkout beside a workspace is not used.
+  result = folder / "codetracer-js-recorder"
+  createDir(folder)
+  writeFile(result, "#!/bin/sh\nexec node " & quoteShell(
+    sibling / "packages" / "cli" / "dist" / "index.js") & " \"$@\"\n")
+  setFilePermissions(result, {fpUserRead, fpUserWrite, fpUserExec})
+
 proc compileCtTestBinary(name: string): string =
   let binary = getTempDir() / (name & "-" & $getCurrentProcessId())
   let compile = execCmdEx(
@@ -629,8 +638,15 @@ test('top level todo', { todo: 'later' }, () => { assert.fail('ignored'); });
       $getCurrentProcessId())
     removeDir(workspace)
     copyDir(nodeRoot(), workspace)
-    if sibling.len > 0:
-      createSymlink(sibling, workspace / "codetracer-js-recorder")
+    # A recorder that the caller named (ci/test/ct-providers.sh does) is used.
+    let install = sibling.len > 0 and getEnv("CODETRACER_JS_RECORDER_PATH").len == 0
+    if install:
+      putEnv("CODETRACER_JS_RECORDER_PATH",
+        installRecorder(sibling, workspace & "-recorder"))
+    defer:
+      if install:
+        delEnv("CODETRACER_JS_RECORDER_PATH")
+        removeDir(workspace & "-recorder")
     defer: removeDir(workspace)
 
     let
@@ -703,8 +719,15 @@ test('top level todo', { todo: 'later' }, () => { assert.fail('ignored'); });
       "test('records a failing cjs node test', () => {\n" &
       "  assert.equal(1, 2);\n" &
       "});\n")
-    if sibling.len > 0:
-      createSymlink(sibling, workspace / "codetracer-js-recorder")
+    # A recorder that the caller named (ci/test/ct-providers.sh does) is used.
+    let install = sibling.len > 0 and getEnv("CODETRACER_JS_RECORDER_PATH").len == 0
+    if install:
+      putEnv("CODETRACER_JS_RECORDER_PATH",
+        installRecorder(sibling, workspace & "-recorder"))
+    defer:
+      if install:
+        delEnv("CODETRACER_JS_RECORDER_PATH")
+        removeDir(workspace & "-recorder")
     defer: removeDir(workspace)
 
     let
@@ -769,6 +792,7 @@ test('top level todo', { todo: 'later' }, () => { assert.fail('ignored'); });
     ## would have turned every recorder fault into a test fault.
     ##
     ## The recorder here is a stub that exits non-zero and writes no `.ct`.
+    ## It is named by its variable: one that lies in the workspace is not used.
     let
       workspace = nodeScratchProject(
         "ct-js-record-no-artifact",
@@ -778,7 +802,8 @@ test('top level todo', { todo: 'later' }, () => { assert.fail('ignored'); });
       stubCli = workspace / "codetracer-js-recorder" / "packages" / "cli" /
         "dist" / "index.js"
     createDir(stubCli.parentDir)
-    writeFile(stubCli, "process.exit(7)\n")
+    writeFile(stubCli, "#!/usr/bin/env node\nprocess.exit(7)\n")
+    setFilePermissions(stubCli, {fpUserRead, fpUserWrite, fpUserExec})
     defer: removeDir(workspace)
 
     let
@@ -787,7 +812,7 @@ test('top level todo', { todo: 'later' }, () => { assert.fail('ignored'); });
       onlyItem = onlyCatalog.itemBySelector("test/only.test.cjs::records only")
 
     withEnvValue("PATH", pathWithout("codetracer-js-recorder")):
-      withoutEnvValue("CODETRACER_JS_RECORDER_PATH"):
+      withEnvValue("CODETRACER_JS_RECORDER_PATH", stubCli):
         let res = recordNodeTestCommand("js-node-test", TestScope(
           kind: tskSingle,
           projectRoot: workspace,
@@ -806,7 +831,7 @@ test('top level todo', { todo: 'later' }, () => { assert.fail('ignored'); });
           "node:test recording failed")
         check res.diagnostics[0].message.contains("exited with 7")
 
-  test "node:test recorder resolution is anchored to the workspace, not the cwd":
+  test "node:test takes no recorder from the workspace or the cwd":
     ## REGRESSION. ``jsRecorderCommandPrefix`` used to look for the recorder
     ## checkout under ``getCurrentDir().parentDir``, so *whether a trace could
     ## be recorded at all*, and by which repository's recorder, depended on the
@@ -871,31 +896,19 @@ test('top level todo', { todo: 'later' }, () => { assert.fail('ignored'); });
 
     withEnvValue("PATH", neutralPath):
       withoutEnvValue("CODETRACER_JS_RECORDER_PATH"):
-        # THE REGRESSION: the same workspace, from directories that used to
-        # give three different answers, now gives one.
-        for cwd in [elsewhere, sandbox, getCurrentDir()]:
-          withCurrentDir(cwd):
-            let chosen = recordFrom(workspace).chosenCommand
-            checkpoint("cwd=" & cwd)
-            check chosen.contains(workspaceCli)
+        # A checkout in the workspace, beside it or in the cwd records nothing:
+        # the project does not say which recorder records it.
+        for root in [workspace, bareWorkspace]:
+          for cwd in [elsewhere, sandbox, workspace, getCurrentDir()]:
+            withCurrentDir(cwd):
+              let res = recordFrom(root)
+              checkpoint("root=" & root & " cwd=" & cwd)
+              check res.value.len == 0
+              check res.diagnostics.len == 1
+              check res.diagnostics[0].message.contains(
+                "codetracer-js-recorder is required")
 
-        # A workspace that does not contain the recorder is refused, and the
-        # diagnostic names the root that was searched rather than leaving the
-        # caller to guess which directory was consulted.
-        for cwd in [elsewhere, getCurrentDir()]:
-          withCurrentDir(cwd):
-            let res = recordFrom(bareWorkspace)
-            checkpoint("cwd=" & cwd)
-            check res.value.len == 0
-            check res.diagnostics.len == 1
-            check res.diagnostics[0].message.contains(
-              "codetracer-js-recorder is required")
-            check res.diagnostics[0].message.contains(bareWorkspace)
-
-    # PRECEDENCE, unchanged by the anchoring: an explicitly configured recorder
-    # outranks everything, and PATH outranks the workspace checkout. Asserted
-    # from a cwd whose parent holds neither, so a pass cannot come from the
-    # removed fallback.
+    # PRECEDENCE: an explicitly configured recorder outranks the one on PATH.
     withCurrentDir(elsewhere):
       withEnvValue("PATH", pathDir & PathSep & neutralPath):
         withEnvValue("CODETRACER_JS_RECORDER_PATH", configuredCli):

@@ -265,8 +265,12 @@ suite "MCR Enrichment — findCtMcrBinary":
     putEnv("CODETRACER_CT_MCR_CMD", fakeBin)
     defer: putEnv("CODETRACER_CT_MCR_CMD", saved)
 
-    let binary = findCtMcrBinary()
-    check binary == fakeBin
+    # A file that cannot be started is refused, and no other one is taken.
+    when defined(posix):
+      setFilePermissions(fakeBin, {fpUserRead, fpUserWrite})
+      check findCtMcrBinary() == ""
+    setFilePermissions(fakeBin, {fpUserRead, fpUserWrite, fpUserExec})
+    check findCtMcrBinary() == fakeBin
 
 
 suite "MCR Enrichment — slice detection (findSlicesDir)":

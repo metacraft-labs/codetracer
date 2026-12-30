@@ -56,6 +56,7 @@ import std/[monotimes, os, osproc, streams, strutils, times]
 
 import ./git_args
 import ./git_process_env
+import ./tool_lookup
 when defined(windows):
   import std/winlean
 else:
@@ -111,9 +112,11 @@ proc replayServerCandidates*(root: string): seq[string] =
     if path.len > 0 and path notin acc:
       acc.add(path)
 
-  # Taken as given, not anchored: an override is a path the user typed, and
-  # it has always been resolved against the cwd it was typed in.
-  result.addOnce(getEnv(ReplayServerBinEnv, ""))
+  # Taken as given, not anchored. After a relative path, which is refused with
+  # a message, nothing else is looked at.
+  let named = getEnv(ReplayServerBinEnv, "")
+  result.addOnce(configuredPath(ReplayServerBinEnv, named))
+  if relativePathProblem(ReplayServerBinEnv, named).len > 0: return
   for envName in [BuildOutRootEnv, BuildDirEnv]:
     let tree = getEnv(envName, "")
     if tree.len > 0:
@@ -134,9 +137,13 @@ proc findReplayServerIn*(root: string): string =
   ## failure contract: the TUI host reports a remedy, a fixture provider
   ## counts a prerequisite, a headless suite raises with
   ## `missingReplayServerMessage`.
+  let named = getEnv(ReplayServerBinEnv, "")
   for candidate in replayServerCandidates(root):
     if fileExists(candidate):
       return candidate
+    if candidate == named:
+      stderr.writeLine "note: " & ReplayServerBinEnv & " names " & named &
+        ", which is not there; it is ignored"
   ""
 
 proc replayServerBeside*(exe: string): string =
@@ -206,9 +213,9 @@ proc replaySourceFingerprint*(root: string): string =
       input.add(args[i] & '\0' & hashes[i - 2] & '\n')
     let line = nativeGitLine(root, @["hash-object", "--stdin"])
     if not line.ok: return ""
-    let p = startProcess("git", workingDir = root, args = line.args,
+    let p = startProcess(resolvedTool("git"), workingDir = root, args = line.args,
                          env = gitProcessEnv(gckRead, ["hash-object"]),
-                         options = {poUsePath, poStdErrToStdOut})
+                         options = {poStdErrToStdOut})
     defer: p.close()
     p.inputStream.write(input)
     p.inputStream.close()

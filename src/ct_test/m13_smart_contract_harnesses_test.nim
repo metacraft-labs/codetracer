@@ -29,6 +29,17 @@ proc firstFixture(spec: SmartHarnessSpec): string =
 proc clearRecorderEnv(spec: SmartHarnessSpec) =
   putEnv(spec.envCommand, "")
 
+proc useSiblingRecorder(spec: SmartHarnessSpec) =
+  ## The recorder built in the checkout beside this one, named by its variable:
+  ## `ct test` itself does not look for it there.
+  clearRecorderEnv(spec)
+  for build in ["debug", "release"]:
+    let built = workspaceRoot() / spec.recorderRepo / "target" / build /
+      spec.recorderBinary
+    if fileExists(built):
+      putEnv(spec.envCommand, built)
+      return
+
 proc firstCreatedTrace(events: seq[TestEvent]): Option[TraceMetadata] =
   for event in events:
     if event.kind == tekRecordingCreated and event.trace.isSome:
@@ -232,7 +243,8 @@ suite "ct-test M13 smart-contract and VM recorder harnesses":
     var available = 0
     var unavailable = 0
     for spec in smartHarnessSpecs():
-      clearRecorderEnv(spec)
+      useSiblingRecorder(spec)
+      defer: clearRecorderEnv(spec)
       if spec.recordMode == shrmUnsupported:
         continue
       let fixture = spec.firstFixture()

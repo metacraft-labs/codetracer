@@ -15,6 +15,7 @@
 ## way the fetch can end, and the exit status a script can test
 ## (`ActivateExit*`).
 
+import ../../common/tool_lookup
 import std/[asyncdispatch, json, monotimes, os, osproc, strutils, streams, times]
 
 import nim_everywhere/http
@@ -82,9 +83,9 @@ func refusalWord(reason: string): string =
 proc nativeReplayExecutable*(): string =
   ## `ct-native-replay`, found the way the rest of ct finds it:
   ## `$CODETRACER_NATIVE_REPLAY_PATH`, else `PATH`; "" when absent.
-  result = getEnv(NativeReplayPathEnv, "")
-  if result.len == 0:
-    result = findExe("ct-native-replay")
+  let named = getEnv(NativeReplayPathEnv, "")
+  if named.len > 0: configuredTool(NativeReplayPathEnv, named)
+  else: findTool("ct-native-replay")
 
 func nativePartMissingLines*(): seq[string] =
   ## What `ct activate` and `ct check-license` say on a computer without
@@ -106,7 +107,7 @@ proc nativeReplayInstaller*(stagedLimitMs = StagedLimitMs;
     let args = if stagedOnly: @["license", "install", "--staged-only"]
                else: @["license", "install"]
     try:
-      let p = startProcess(exe, args = args, options = {poUsePath})
+      let p = startProcess(resolvedTool(exe), args = args, options = {})
       if not stagedOnly:
         p.inputStream.write(answer)
       p.inputStream.close()

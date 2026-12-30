@@ -1,4 +1,5 @@
 import std/[json, options, os, osproc, sequtils, strutils, tables]
+import ../../common/tool_lookup
 
 import ../contracts
 import ../discovery
@@ -83,11 +84,8 @@ proc buildPlaywrightCommand*(
     result.add "--list"
   result.add "--reporter=json"
 
-proc commandLine(args: seq[string]): string =
-  args.mapIt(quoteShell(it)).join(" ")
-
 proc executableAvailable(name: string): bool =
-  findExe(name).len > 0
+  findTool(name, batchFiles = true).len > 0
 
 proc nodeText(node: JsonNode): string =
   case node.kind
@@ -415,9 +413,8 @@ proc catalogFromFixtureOrCommand(
 
   let
     scope = if filePath.len > 0: pcsFile else: pcsProject
-    command = commandLine(buildPlaywrightCommand(projectRoot, filePath, scope,
-        listOnly = true))
-    result = execCapturedShell(command, cwd = projectRoot)
+    result = execCaptured(buildPlaywrightCommand(projectRoot, filePath, scope,
+        listOnly = true), cwd = projectRoot)
   if result.exitCode != 0:
     return ProviderResult[TestCatalog](
       diagnostics: @[diagnostic(dsError,
@@ -449,9 +446,8 @@ proc runPlaywright*(
     let
       commandScope = if scope.kind == tskProject: pcsProject else: pcsFile
       runId = JsPlaywrightProviderId & ":" & $scope.kind & ":" & scope.file
-      command = commandLine(buildPlaywrightCommand(scope.projectRoot,
-          scope.file, commandScope))
-      result = execCapturedShell(command, cwd = scope.projectRoot)
+      result = execCaptured(buildPlaywrightCommand(scope.projectRoot,
+          scope.file, commandScope), cwd = scope.projectRoot)
     if result.output.len == 0:
       return ProviderResult[seq[TestEvent]](
         diagnostics: @[diagnostic(dsError,

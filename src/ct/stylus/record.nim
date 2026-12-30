@@ -1,3 +1,4 @@
+import ../../common/tool_lookup
 import std/[ os, osproc, streams ]
 import arb_node_utils
 import ../../common/[ trace_index, types ]
@@ -7,9 +8,9 @@ import ../trace/record
 proc getEvmTrace(hash: string): string {.raises: [OSError, IOError, CatchableError, Exception].} =
   # TODO: get endpoint and private key and other params from args
   let process = startProcess(
-    "cargo",
+    resolvedTool("cargo"),
     args=["stylus", "trace", "--use-native-tracer", "--tx", hash],
-    options={poEchoCmd, poUsePath, poStdErrToStdOut}
+    options={poEchoCmd, poStdErrToStdOut}
   )
   defer: process.close()
 

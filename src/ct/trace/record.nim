@@ -1,4 +1,5 @@
 import ../utilities/ct_output
+import ../../common/tool_lookup
 import std/[os, osproc, streams, strutils, sequtils, strtabs, strformat, options],
   multitrace,
   native_backend_selection,
@@ -341,10 +342,10 @@ proc record*(lang: string,
     # LangCppWasm}` — the ISA welded onto the language; LRS-5's second
     # deletion round removed both members and this branch is unchanged.
     let buildProcess = osproc.execProcess(
-      "cargo",
+      resolvedTool("cargo"),
       workingDir = program,
       args = @["build", "--target", "wasm32-wasip1"],
-      options = {poUsePath, poStdErrToStdOut})
+      options = {poStdErrToStdOut})
     # Read the package name from Cargo.toml to find the .wasm binary.
     var pkgName = ""
     for line in readFile(program / "Cargo.toml").splitLines:

@@ -22,8 +22,11 @@
 ## ``runquota_process`` here.  Providers should depend on this module rather
 ## than on ``std/osproc`` directly.
 
+import std/[os, strutils]
+
 import runquota_process
 
+import ../common/tool_lookup
 import run_read_capture
 
 type
@@ -74,6 +77,42 @@ const
     ## keeps a runaway test from flooding the runner's memory while staying far
     ## above any realistic framework-output size.
 
+proc toolWord*(name: string): string =
+  ## A tool for a command that a shell parses: its absolute path, quoted. The
+  ## shell would search for a bare name by its own rules. Raises `OSError` when
+  ## the tool is not there.
+  quoteShell(resolvedTool(name, batchFiles = true))
+
+proc nixToolWord*(name: string): string =
+  ## The same for the tool that a missing one is replaced with `nix shell` for:
+  ## the bare name when it is not installed. The command then runs only inside
+  ## that environment, which has the tool in front.
+  let found = findTool(name, batchFiles = true)
+  if found.len > 0: quoteShell(found) else: name
+
+proc resolvedArgv(argv, env: openArray[string]): seq[string] =
+  ## `argv` with its program as an absolute path, looked up in the PATH the
+  ## child gets (`env` can replace it). After `env NAME=value ...` the program
+  ## that `env` starts, too. A program written with a folder is kept: it is one
+  ## the project's tests are run with. Raises `OSError` for a tool that is not
+  ## there.
+  result = @argv
+  var searchPath = getEnv("PATH")
+  for entry in env:
+    if entry.startsWith("PATH="): searchPath = entry["PATH=".len .. ^1]
+  var at = @[0]
+  if argv.len > 0 and argv[0].extractFilename == "env":
+    for i in 1 ..< argv.len:
+      if '=' notin argv[i]:
+        at.add i
+        break
+  for i in at:
+    if i < result.len and result[i].isBareName:
+      let found = findTool(result[i], searchPath, batchFiles = true)
+      if found.len == 0:
+        raise newException(OSError, result[i] & ": not found on PATH")
+      result[i] = found
+
 proc execCaptured*(argv: openArray[string]; cwd = "";
                    env: openArray[string] = [];
                    timeoutMs = -1;
@@ -82,8 +121,8 @@ proc execCaptured*(argv: openArray[string]; cwd = "";
   ## output.  This is the drop-in for the providers'
   ## ``execCmdEx(commandLine(argv), {poUsePath}, workingDir = cwd)`` pattern:
   ##
-  ## * the program is resolved on ``PATH`` when it is not an absolute path
-  ##   (``runquota_process`` launches POSIX children with ``poUsePath``), and
+  ## * a program without a folder is looked up as every tool is (`findTool`);
+  ##   one that is not there exits 127, as a shell answers, and
   ## * stderr is merged into stdout (``poStdErrToStdOut``), so ``output`` is the
   ##   same combined stream ``execCmdEx`` produced.
   ##
@@ -100,7 +139,12 @@ proc execCaptured*(argv: openArray[string]; cwd = "";
   # otherwise `monitoredLaunch` returns `argv` unchanged. See
   # `run_read_capture`.
   var childEnv = @env
-  let launched = monitoredLaunch(argv, childEnv)
+  var resolved: seq[string]
+  try: resolved = resolvedArgv(argv, env)
+  except OSError as missing:
+    return CapturedRun(output: missing.msg, stderr: missing.msg, exitCode: 127,
+                       outputBytes: uint64(missing.msg.len))
+  let launched = monitoredLaunch(resolved, childEnv)
   var child = launchProcess(commandSpec(
     argv = launched,
     cwd = cwd,
@@ -146,7 +190,7 @@ proc execCapturedShell*(command: string; cwd = "";
   ##
   ## Prefer ``execCaptured`` (argv, no shell round-trip) for plain
   ## ``commandLine(argv)`` joins; reach for this only where the command is a
-  ## genuine shell string. Both run through the same ``runquota_process``
+  ## genuine shell string, with each tool in it written by ``toolWord``. Both run through the same ``runquota_process``
   ## launch path, so either way the process work leaves ``execCmdEx`` behind.
   when defined(windows):
     execCaptured(@["cmd", "/C", command], cwd, env, timeoutMs, captureLimit)

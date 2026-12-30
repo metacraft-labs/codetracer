@@ -16,6 +16,7 @@
 ## The player's own output never reaches the process's stdout: that stream is
 ## the editor's protocol.
 
+import ../../../common/tool_lookup
 import std/[httpclient, json, net, os, osproc, strtabs, strutils, times]
 
 import ../../../common/png
@@ -132,7 +133,8 @@ proc startGraphics*(folder: string; readinessMs = 30_000): GraphicsHost =
   # stall the player.
   result.logPath = getTempDir() / ("ct-gfx-player-" & $port & ".log")
   result.process = startProcess("/bin/sh",
-    args = @["-c", "exec \"$0\" \"$@\" >\"$LOG\" 2>&1", player] &
+    args = @["-c", "exec \"$0\" \"$@\" >\"$LOG\" 2>&1",
+             resolvedTool(player)] &
            playerArgs(dir, port),
     env = playerEnv(result.logPath),
     options = {})

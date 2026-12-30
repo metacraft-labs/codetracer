@@ -1,4 +1,5 @@
 import std/os
+from ../process_exec import nixToolWord
 
 import ../discovery
 import m12_fallback_common
@@ -9,7 +10,7 @@ const
 
 proc assemblyFileCommand(projectRoot, filePath: string): string {.gcsafe.} =
   let exe = tempExecutable("ct-m12-asm", filePath)
-  "gcc -g -no-pie -x assembler-with-cpp -o " & shellQuote(exe) & " " &
+  nixToolWord("gcc") & " -g -no-pie -x assembler-with-cpp -o " & shellQuote(exe) & " " &
     shellQuote(filePath) & " && " & shellQuote(exe)
 
 proc assemblyProjectCommand(projectRoot: string): string {.gcsafe.} =

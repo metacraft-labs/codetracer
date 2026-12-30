@@ -13015,17 +13015,17 @@
     "noir": {
       "flake": false,
       "locked": {
-        "lastModified": 1795999991,
-        "narHash": "sha256-QAk3J+TUci3pNXYNejGCFFh9pzv1jVjkHI9Wxu0z634=",
+        "lastModified": 1798620213,
+        "narHash": "sha256-ydIMAtF0RFsyhdy/bQgod8AvDSggDLeLJ83LOy2rKVc=",
         "ref": "codetracer",
-        "rev": "01677c19a001f0709b8bbd5140e0824645f6e6d5",
-        "revCount": 8658,
+        "rev": "3e8544256a971064c0f169d01a7f8ab7fbe45ba9",
+        "revCount": 8660,
         "type": "git",
         "url": "https://github.com/metacraft-labs/noir.git"
       },
       "original": {
         "ref": "codetracer",
-        "rev": "01677c19a001f0709b8bbd5140e0824645f6e6d5",
+        "rev": "3e8544256a971064c0f169d01a7f8ab7fbe45ba9",
         "type": "git",
         "url": "https://github.com/metacraft-labs/noir.git"
       }

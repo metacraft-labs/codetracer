@@ -15,6 +15,7 @@
 ## on the 5-byte CTFS magic header to identify MCR traces.
 
 import ../utilities/ct_output
+import ../../common/tool_lookup
 import
   std/[os, osproc, strutils, strformat, memfiles, sets],
   results,
@@ -532,25 +533,21 @@ proc findCtMcrBinary*(): string =
   ## Locate the ct-mcr binary. Search order:
   ##   1. $CODETRACER_CT_MCR_CMD environment variable
   ##   2. Sibling of the running ct binary (same directory)
-  ##   3. Anywhere on $PATH (via `which`)
+  ##   3. Anywhere on $PATH (`findTool`)
   ##
   ## Returns the absolute path, or "" if not found.
   let envCmd = getEnv("CODETRACER_CT_MCR_CMD")
-  if envCmd.len > 0 and fileExists(envCmd):
-    return envCmd
+  if envCmd.len > 0:
+    let named = configuredTool("CODETRACER_CT_MCR_CMD", envCmd)
+    if named.len > 0 or not envCmd.isBareName:
+      return named
 
   let siblingPath = getAppDir() / "ct-mcr"
   if fileExists(siblingPath):
     return siblingPath
 
   # Fall back to PATH lookup.
-  let (output, exitCode) = execCmdEx("which ct-mcr")
-  if exitCode == 0:
-    let resolved = output.strip()
-    if resolved.len > 0 and fileExists(resolved):
-      return resolved
-
-  return ""
+  findTool("ct-mcr")
 
 proc findSlicesDir*(outputFolder: string): string =
   ## Find a pre-split slices directory within the output folder.
