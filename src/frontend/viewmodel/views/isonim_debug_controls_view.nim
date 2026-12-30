@@ -25,6 +25,7 @@ import ../input/press_menu
 import std/[options, strutils]
 
 import isonim/core/[signals, computation]
+from isonim/core/owner import createDetachedRoot
 import isonim/dsl/[ui, components]
 import isonim/testing/mock_dom
 
@@ -403,3 +404,24 @@ proc renderTopbar*[R, N](r: R; parent: N; vm: DebugControlsVM) =
         proc(id: string) =
           if not vm.editToolbarInvoke.isNil:
             vm.editToolbarInvoke(id)))
+
+proc mountTopbar*[R, N](r: R; host: N; vm: DebugControlsVM): proc() =
+  ## Render the topbar into `host` in a reactive root of its own, and return
+  ## that root's `dispose`. The caller decides when the topbar ends: it
+  ## disposes the root when it fills the host again or binds another
+  ## session's toolbar (`ui/debug_toolbar.renderTopbarInto`).
+  ##
+  ## DETACHED, because the caller is not what decides its lifetime. The host
+  ## is filled from whichever call first finds it (a menu render, a session
+  ## bind, a session switch), and some of those may run inside an isonim owner,
+  ## such as a pane's root or an effect. A plain `createRoot` there would make
+  ## the topbar that owner's child, and it would end with that owner. A mode
+  ## switch's layout swap disposes the edit layout's panes, so the topbar's `show`
+  ## could end with one of them, and the host would then keep the edit-mode bar
+  ## while the mode reads Debug. Nothing would refill it: the host is the same
+  ## node and still has children (`shouldFillToolbarHost`).
+  var disposeRoot: proc()
+  createDetachedRoot proc(dispose: proc()) =
+    disposeRoot = dispose
+    renderTopbar[R, N](r, host, vm)
+  disposeRoot

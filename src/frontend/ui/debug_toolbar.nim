@@ -30,7 +30,7 @@ import ../../common/ct_event
 from shortcut_labels import toolbarChord
 from menu_render_gate import shouldFillToolbarHost
 
-import isonim/core/[signals, owner]
+import isonim/core/signals
 import isonim/web/web_renderer
 from isonim/web/dom_api import nil
 
@@ -230,18 +230,22 @@ proc syncToolbarMode*() =
   if toolbarVM.toolbarMode.val != mode:
     toolbarVM.toolbarMode.val = mode
 
-proc renderTopbarInto(host: dom_api.Element) =
+proc releaseTopbar() =
+  ## End the topbar's reactive root, if one is live. Its root is detached
+  ## (`mountTopbar`), so nothing else ever disposes it: this is its only end.
   if not toolbarRootDispose.isNil:
-    toolbarRootDispose()
+    let dispose = toolbarRootDispose
     toolbarRootDispose = nil
+    dispose()
+
+proc renderTopbarInto(host: dom_api.Element) =
+  releaseTopbar()
   let node = dom_api.Node(host)
   while not dom_api.isNodeNil(node.firstChild):
     discard dom_api.removeChild(node, node.firstChild)
   toolbarHost = host
-  let vm = toolbarVM
-  createRoot proc(dispose: proc()) =
-    toolbarRootDispose = dispose
-    renderTopbar[WebRenderer, dom_api.Element](WebRenderer(), host, vm)
+  toolbarRootDispose = mountTopbar[WebRenderer, dom_api.Element](
+    WebRenderer(), host, toolbarVM)
 
 proc ensureDebugToolbar*() =
   ## Fill the menu shell's toolbar host if it is new. The shell keeps the
@@ -264,6 +268,10 @@ proc bindDebugToolbar*(vm: DebugControlsVM) =
   ## re-filled when the session changes.
   if vm.isNil or vm == toolbarVM:
     return
+  # The topbar on screen renders the previous session's ViewModel. End it
+  # now rather than when a host is next filled: that may never happen (no
+  # host on screen), and the previous ViewModel may be disposed before then.
+  releaseTopbar()
   toolbarVM = vm
   toolbarHost = nil
   if pendingEditToolbar.installed:
