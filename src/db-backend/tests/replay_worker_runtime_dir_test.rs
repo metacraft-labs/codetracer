@@ -26,6 +26,7 @@
 
 #![cfg(unix)]
 
+use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
@@ -50,7 +51,10 @@ fn write_env_recording_worker(dir: &Path, out: &Path) -> PathBuf {
 
 #[test]
 fn the_worker_is_told_the_runtime_directory_its_spawner_waits_in() {
-    let temp = tempfile::tempdir().expect("create temp dir");
+    // A short directory: under a base whose socket path would not fit in
+    // `sun_path` the spawner moves to a short one of its own, on purpose
+    // (`paths::worker_runtime_base_dir`), and that is not this test's case.
+    let temp = tempfile::tempdir_in("/tmp").expect("create temp dir");
     let ct_home = temp.path().join("h");
     let other_tmp = temp.path().join("t");
     std::fs::create_dir_all(&other_tmp).expect("create TMPDIR");
@@ -81,7 +85,18 @@ fn the_worker_is_told_the_runtime_directory_its_spawner_waits_in() {
     let worker_name = format!("runtime-dir-{}", std::process::id());
     let socket_path = recreator_socket_path("", &worker_name, 0, &std::process::id().to_string()).expect("socket path");
     let _ = std::fs::remove_file(&socket_path);
-    let _listener = UnixListener::bind(&socket_path).expect("bind worker socket");
+    let listener = UnixListener::bind(&socket_path).expect("bind worker socket");
+    // Answers the question every session starts with, then holds the
+    // connection until the session closes it.
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept the session");
+        let mut reader = BufReader::new(stream.try_clone().expect("clone worker stream"));
+        let mut line = String::new();
+        reader.read_line(&mut line).expect("read the first query");
+        stream.write_all(b"false\n").expect("answer the first query");
+        line.clear();
+        let _ = reader.read_line(&mut line);
+    });
 
     let mut worker = ReplayWorker::new(&worker_name, 0, &stub, &trace_folder);
     worker.start().expect("the session connects to the worker socket");

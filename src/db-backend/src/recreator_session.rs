@@ -1015,6 +1015,13 @@ impl ReplayWorker {
         if let Some(stream) = self.stream.as_mut() {
             let _ = stream.set_read_timeout(Some(replay_query_timeout()));
         }
+        if !self.active {
+            // The worker died, or never answered, during this first query: it
+            // did not start, and the caller is told why.
+            return Err(supported
+                .err()
+                .unwrap_or_else(|| "the replay worker stopped while it started".into()));
+        }
         if let Err(e) = &supported {
             info!("worker {}[{}] does not interrupt motions: {e}", self.name, self.index);
         }

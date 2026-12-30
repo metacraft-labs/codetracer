@@ -79,7 +79,7 @@ for line in reader:
         answer = {'location': location}
     elif query == 'LoadLocation':
         answer = location
-    elif query == 'SupportsInstructionStepping':
+    elif query in ('SupportsInstructionStepping', 'SupportsMotionInterrupt'):
         answer = False
     elif query == 'LoadAllEvents':
         answer = {'events': [], 'firstEvents': [], 'contents': ''}

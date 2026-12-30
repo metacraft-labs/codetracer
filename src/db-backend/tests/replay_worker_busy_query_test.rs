@@ -54,8 +54,8 @@ fn write_worker(dir: &Path, name: &str, script: &str) -> PathBuf {
 }
 
 /// Start the busy stub as the worker `role`, have the socket's other end
-/// answer the first query three seconds late (three read timeouts) and every
-/// later one at once, and send `first` then a `LoadLocation`. Returns both
+/// answer the first query after the start three seconds late (three read
+/// timeouts) and every later one at once, and send `first` then a `LoadLocation`. Returns both
 /// answers, or the errors that ended them.
 fn two_queries(
     dir: &Path,
@@ -89,6 +89,12 @@ fn two_queries_with(
         let mut reader = BufReader::new(stream);
         let mut index = 0;
         let mut line = String::new();
+        // The question every session starts with: can the worker interrupt a
+        // motion?
+        if reader.read_line(&mut line).is_err() || writer.write_all(b"false\n").is_err() {
+            return;
+        }
+        line.clear();
         while reader.read_line(&mut line).map(|n| n > 0).unwrap_or(false) {
             if index == 0 {
                 thread::sleep(Duration::from_secs(3));
