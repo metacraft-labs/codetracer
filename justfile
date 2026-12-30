@@ -7995,6 +7995,10 @@ ensure-ct-mcr:
         exit 0
     fi
     sibling="$CT_CODETRACER_NATIVE_RECORDER_SIBLING"
+    # The recorder's build compiles a crate of codetracer-native-backend, and one
+    # of that repository's crates comes from a private git repository: see
+    # ensure-ct-native-replay for why cargo has to ask the git program.
+    export CARGO_NET_GIT_FETCH_WITH_CLI="${CARGO_NET_GIT_FETCH_WITH_CLI:-true}"
     # One line in the output, whatever the build prints.
     quietly="$PWD/ci/lib/build-quietly.sh"
     # The recorder's own ``just build-ct-mcr`` is the build, on every

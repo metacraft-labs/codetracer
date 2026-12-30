@@ -110,15 +110,21 @@ SH
 	# The two recipes every other lane reaches the same builds through: first
 	# siblings without .envrc and flake.nix, whose own `just` is taken, then a
 	# backend with a flake.nix, which is built inside its dev shell.
-	printf 'build-ct-mcr:\n  @"%s/build"\nbuild:\n  @"%s/build"\nbuild-mcr:\n  @"%s/build"\n' "$work" "$work" "$work" |
+	# Each build notes how cargo would fetch: only the git program sees the login
+	# that a job puts in git's environment settings.
+	# shellcheck disable=SC2016 # the recipe's shell expands it
+	printf 'build-ct-mcr:\n  @echo "${CARGO_NET_GIT_FETCH_WITH_CLI:-}" >"%s/fetch"; "%s/build"\nbuild:\n  @echo "${CARGO_NET_GIT_FETCH_WITH_CLI:-}" >"%s/fetch"; "%s/build"\nbuild-mcr: build\n' "$work" "$work" "$work" "$work" |
 		tee "$ws/codetracer-native-recorder/justfile" >"$ws/codetracer-native-backend/justfile"
+	unset CARGO_NET_GIT_FETCH_WITH_CLI
 	for pair in "ensure-ct-mcr ct-mcr" "ensure-ct-native-replay ct-native-replay"; do
 		read -r recipe name <<<"$pair"
+		rm -f "$work/fetch"
 		rc=0
 		CT_CODETRACER_NATIVE_RECORDER_SIBLING="$ws/codetracer-native-recorder" \
 			CT_CODETRACER_NATIVE_BACKEND_SIBLING="$ws/codetracer-native-backend" \
 			just "$recipe" >"$work/out" 2>&1 || rc=$?
 		reported "just $recipe" "$name" "$rc" "$want" "$work/out"
+		[ "$(cat "$work/fetch")" = true ] || fail "just $recipe lets cargo fetch without git's login"
 	done
 	: >"$ws/codetracer-native-backend/flake.nix"
 	cat >"$work/bin/nix" <<SH
