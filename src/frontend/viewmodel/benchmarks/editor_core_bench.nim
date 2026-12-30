@@ -14,10 +14,11 @@
 ## scenario, in a fixed order, so a burst of load on the host lands on all
 ## scenarios alike instead of on whichever ran during it. A sample times `k`
 ## operations and records their mean; a scenario's figure is the MEDIAN of
-## its samples. The clock is the process's CPU time (the thread's on native,
+## its samples. The clock is CPU time (the thread's on native,
 ## `process.cpuUsage()` under node for the wasm32 and JavaScript builds), not
-## the wall clock, so time the scheduler gives to other processes on a
-## loaded host is not counted.
+## the wall clock, so time the scheduler gives to other processes on a loaded
+## host is not counted. Under node it counts V8's background threads too,
+## which is why `--isolate` gives each scenario a process of its own.
 ##
 ## BUDGETS. `Budgets` below holds, per scenario, a target an interactive
 ## editor has to meet and the regression ceiling `--check` enforces; the
@@ -28,7 +29,10 @@
 ##
 ## Usage:
 ##   editor_core_bench [--rounds=N] [--sizes=100k,1M] [--json=PATH] [--check]
-##                     [--only=SUBSTR]
+##                     [--only=SUBSTR,...] [--isolate]
+##
+## `--isolate` (JavaScript) runs each budgeted scenario in a process of its
+## own; see ISOLATION in `main`.
 ##
 ## `--sizes=100k` (the default, and what CI runs) measures the 100,000-line
 ## document, the long-line documents and the wrapped document; `1M` adds the
@@ -53,11 +57,23 @@ import ../../view_vocabulary/editor_dom_frame
 
 when defined(js):
   proc cpuMicros(): float =
+    ## The process's CPU time. Not `process.threadCpuUsage`: on Linux it is
+    ## `getrusage(RUSAGE_THREAD)`, which this kernel accounts in ticks (a
+    ## 200 us busy loop read 0, 92 or 1,224 us), while `process.cpuUsage`
+    ## read 204-379 us. V8's background threads are counted too, which is
+    ## why a scenario runs in a process of its own (`--isolate`): the GC
+    ## work a sample is billed for is then its own scenario's.
     {.emit: """
       if (typeof process !== 'undefined' && process.cpuUsage) {
         const u = process.cpuUsage(); `result` = u.user + u.system;
       } else { `result` = performance.now() * 1000; }
     """.}
+  proc clockName(): string =
+    var name: cstring
+    {.emit: """
+      `name` = (typeof process !== 'undefined' && process.cpuUsage) ? "process" : "wall";
+    """.}
+    $name
   const BackendName = "js"
 elif defined(emscripten):
   {.emit: """/*INCLUDESECTION*/
@@ -70,6 +86,14 @@ EM_JS(double, ct_bench_cpu_micros, (), {
 });
 """.}
   proc ct_bench_cpu_micros(): cdouble {.importc, nodecl.}
+  {.emit: """/*INCLUDESECTION*/
+EM_JS(int, ct_bench_clock_kind, (), {
+  if (typeof process !== 'undefined' && process.cpuUsage) return 0;
+  return 1;
+});
+""".}
+  proc ct_bench_clock_kind(): cint {.importc, nodecl.}
+  proc clockName(): string = ["process", "wall"][int(ct_bench_clock_kind())]
   proc cpuMicros(): float = float(ct_bench_cpu_micros())
   const BackendName = "wasm32"
 else:
@@ -83,6 +107,7 @@ else:
     var ts: Timespec
     discard clock_gettime(CLOCK_THREAD_CPUTIME_ID, ts)
     float(ts.tv_sec) * 1e6 + float(ts.tv_nsec) / 1e3
+  proc clockName(): string = "thread"
   const BackendName = "native"
 
 when defined(js):
@@ -450,6 +475,68 @@ proc caretReads(name: string; d: ref EditingDocument; reps = 20;
     doAssert acc > 0
     reps)
 
+const SessionRetainedMB = 32.0
+  ## What the closed files of `sessionTyping` may leave alive. Releasing a
+  ## closed document leaves ~4 MB per 100,000-line file on JavaScript; the
+  ## core's memo kept ~80 MB of each when nothing released it.
+
+proc liveHeapMB(): float =
+  ## The heap that is still alive, after a collection where one can be
+  ## forced (node's `--expose-gc`; the recipes pass it). -1 when it cannot
+  ## be measured that way.
+  when defined(js):
+    {.emit: """
+      if (typeof globalThis.gc === 'function') {
+        globalThis.gc(); globalThis.gc();
+        `result` = process.memoryUsage().heapUsed / 1048576;
+      } else { `result` = -1; }
+    """.}
+  elif defined(emscripten):
+    -1.0
+  else:
+    GC_fullCollect()
+    float(getOccupiedMem()) / 1048576.0
+
+proc sessionTyping(name, text: string; reps = 10): Scenario =
+  ## Typing after a working session in ONE heap: two other files opened,
+  ## edited, searched and closed, and the view reflowed, before this
+  ## document is typed in. `--isolate` gives every other scenario a heap
+  ## of its own; this one keeps what a session leaves behind in it, so a
+  ## leak or a cache that grows with use shows here as a slower keystroke.
+  var d: ref EditingDocument
+  Scenario(name: name, run: proc (sw: var Stopwatch): int =
+    if d.isNil:
+      let before = liveHeapMB()
+      for i in 1 .. 2:
+        # A file opened, edited, searched to the end, and closed.
+        var other = docOver(text & "\n# session file " & $i)
+        other.middle()
+        for k in 0 ..< 5: other.key("z")
+        var f: FindVM
+        discard f.openFind(other[], bkCua, "bench", false, fsNone, 1, 0)
+        discard f.setQuery(other[], "needle")
+        for frame in 0 ..< 200: discard f.continueScan(other[])
+        discard f.cancel(other[])
+        other[].releaseDocument()
+      # Closed files are let go: what they leave alive stays small. A
+      # collection decides this, not a clock, so it cannot pass by luck.
+      let after = liveHeapMB()
+      if before >= 0 and after >= 0:
+        doAssert after - before <= SessionRetainedMB,
+          "two closed 100,000-line files left " &
+          formatFloat(after - before, ffDecimal, 1) & " MB alive (at most " &
+          formatFloat(SessionRetainedMB, ffDecimal, 0) & " MB)"
+      # The view reflowed at two widths.
+      for width in [80, 120]:
+        discard initWrapCache(text, wrapSettingsFor(width, DefaultColumnPolicy))
+      d = docOver(text & "\n# the session's own file")
+    d.middle()
+    d.warm()
+    sw.start()
+    for i in 0 ..< reps: d.key("x")
+    sw.stop()
+    reps)
+
 proc documentGroup(size: string; text: proc (): string;
                    full: bool): Group =
   ## The scenarios of one plain code document. `full` adds the ones whose
@@ -485,6 +572,7 @@ proc documentGroup(size: string; text: proc (): string;
       viewportWrap("viewport-wrap-80/" & size, t, 80, 60),
     ]
     if full:
+      result.add sessionTyping("session-type/" & size, t)
       result.add findAll("find-all-regex/" & size, d, "total[0-9]+6 ",
                          regex = true)
       result.add reflow("reflow-40/" & size, t, 40)
@@ -569,6 +657,9 @@ func b(name: string; budget: float; ceiling = 0.0; known = ""): Budget =
 const Budgets* = [
   # Keystrokes and motions: a quarter of a frame.
   b("type-char/100k", Key),                                # 0.06-0.13 ms (rope)
+  # Typing after a session's opens, edits, finds, reflows and closes in
+  # the same heap (`sessionTyping`): what a leak would slow down.
+  b("session-type/100k", Key),
   b("undo/100k", Key),                                     # 0.07-0.09 ms (rope)
   b("page-down/100k", Key),                                # 1.4 ms
   b("extend-page-down/100k", Key),                         # 1.3 ms
@@ -639,17 +730,46 @@ func budgetOf(name: string): Option[Budget] =
 # Main
 # ---------------------------------------------------------------------------
 
+when defined(js):
+  proc runChild(args: seq[cstring]): cstring {.importjs: """
+    (function(a) {
+      const r = require('child_process').spawnSync(process.execPath,
+        process.execArgv.concat([process.argv[1]], a),
+        {encoding: 'utf8', maxBuffer: 1 << 28});
+      if (r.status !== 0) {
+        process.stderr.write(r.stdout + r.stderr);
+        throw new Error('a scenario process exited ' + r.status);
+      }
+      return r.stdout;
+    })(#)""".}
+
+func wanted(only: seq[string]; name: string): bool =
+  ## Whether `--only` asks for the scenario `name`.
+  for s in only:
+    if s in name: return true
+
+func sizeOf(name: string): string =
+  ## The `--sizes` value whose run includes the scenario `name`.
+  if name.endsWith("/1M"): "1M" else: "100k"
+
 proc main() =
   var rounds = 7
   var jsonPath = ""
   var check = false
-  var only = ""
+  var only: seq[string] = @[]
+    ## `--only=A,B`: the scenarios whose names contain A or B.
+  var scenario = ""
+  var isolate = false
+  var emit = false
   var sizes = @["100k"]
   for a in commandLineParams():
     if a.startsWith("--rounds="): rounds = parseInt(a[9 .. ^1])
     elif a.startsWith("--json="): jsonPath = a[7 .. ^1]
     elif a == "--check": check = true
-    elif a.startsWith("--only="): only = a[7 .. ^1]
+    elif a.startsWith("--only="): only = a[7 .. ^1].split(',')
+    elif a.startsWith("--scenario="): scenario = a[11 .. ^1]
+    elif a == "--isolate": isolate = true
+    elif a == "--emit-samples": emit = true
     elif a.startsWith("--sizes="): sizes = a[8 .. ^1].split(',')
     else: quit("unknown argument: " & a, 2)
 
@@ -667,49 +787,92 @@ proc main() =
                                full = false)
     else: quit("unknown size: " & s & " (100k, 1M)", 2)
 
+  # A gated run measures CPU time, as every budget assumes: the thread's on
+  # native, the process's under node. A runtime offering only the wall clock
+  # would change what the gate measures without saying so; it refuses.
+  let clock = clockName()
+  if check and clock == "wall":
+    quit("--check needs a CPU clock and this runtime offers the wall clock " &
+         "only (no process.cpuUsage)", 2)
   var failures: seq[string] = @[]
   var report = newJArray()
-  echo "backend ", BackendName, ", ", rounds, " interleaved rounds, ",
-       "CPU microseconds per operation"
-  echo alignLeft("scenario", 36), align("median", 12), align("min", 12),
-       align("max", 12), align("budget", 12), align("ceiling", 12)
-  for g in groups:
-    var all = g.build()
-    if only.len > 0: all = all.filterIt(only in it.name)
-    for r in 0 ..< rounds:
-      for s in all.mitems:
-        var sw: Stopwatch
-        let n = s.run(sw)
-        s.samples.add sw.total / float(max(1, n))
-    for s in all:
-      let sorted = s.samples.sorted()
-      let med = sorted[sorted.len div 2]
-      let bud = budgetOf(s.name)
-      var note = ""
-      if bud.isSome:
-        if med > bud.get.ceiling:
-          note = "  OVER CEILING"
-          failures.add s.name & ": median " & formatFloat(med, ffDecimal, 1) &
-            " us > ceiling " & formatFloat(bud.get.ceiling, ffDecimal, 0) &
-            " us"
-        elif med > bud.get.budget:
-          note = "  over budget (known: " & bud.get.known & ")"
-      let fmt = proc (x: float): string = formatFloat(x, ffDecimal, 1)
-      echo alignLeft(s.name, 36), align(fmt(med), 12), align(fmt(sorted[0]), 12),
-           align(fmt(sorted[^1]), 12),
-           align(if bud.isSome: formatFloat(bud.get.budget, ffDecimal, 0)
-                 else: "-", 12),
-           align(if bud.isSome: formatFloat(bud.get.ceiling, ffDecimal, 0)
-                 else: "-", 12), note
-      report.add %*{"name": s.name, "group": g.name, "backend": BackendName,
-                    "median_us": med, "min_us": sorted[0],
-                    "max_us": sorted[^1], "samples_us": s.samples,
-                    "budget_us": (if bud.isSome: %bud.get.budget
-                                  else: newJNull()),
-                    "ceiling_us": (if bud.isSome: %bud.get.ceiling
-                                   else: newJNull())}
+  if not emit:
+    echo "backend ", BackendName, ", ", rounds,
+         (if isolate: " rounds, a process per scenario, " else: " interleaved rounds, "),
+         "CPU microseconds per operation (", clock, " clock)"
+  if not emit:
+    echo alignLeft("scenario", 36), align("median", 12), align("min", 12),
+         align("max", 12), align("budget", 12), align("ceiling", 12)
+  # ISOLATION. Every scenario of a document shares one process, so what
+  # one scenario leaves alive (a reflow's caches, a find session's index,
+  # the documents `open` made) is heap a later scenario's collections must
+  # trace: in one JavaScript process a key sampled after the heavy
+  # scenarios read 20-58 ms where it reads 3 ms on its own. `--isolate`
+  # (the JavaScript recipe passes it) runs each gated scenario in a process
+  # of its own and reports their samples together.
+  var results: seq[tuple[name, group: string; samples: seq[float]]]
+  if isolate:
+    when defined(js):
+      for b in Budgets:
+        if sizeOf(b.name) notin sizes: continue
+        if only.len > 0 and not wanted(only, b.name): continue
+        let outp = $runChild(@[cstring("--scenario=" & b.name),
+                               cstring("--rounds=" & $rounds),
+                               cstring("--sizes=" & sizeOf(b.name)),
+                               cstring"--emit-samples"])
+        for ln in outp.splitLines:
+          if ln.startsWith("SAMPLES\t"):
+            let f = ln.split('\t')
+            results.add (f[1], f[2], parseJson(f[3]).getElems.mapIt(it.getFloat))
+    else:
+      quit("--isolate is for the JavaScript build", 2)
+  else:
+    for g in groups:
+      var all = g.build()
+      if scenario.len > 0: all = all.filterIt(it.name == scenario)
+      elif only.len > 0:
+        all = all.filterIt(wanted(only, it.name))
+      for r in 0 ..< rounds:
+        for s in all.mitems:
+          var sw: Stopwatch
+          let n = s.run(sw)
+          s.samples.add sw.total / float(max(1, n))
+      for s in all:
+        if emit:
+          echo "SAMPLES\t", s.name, "\t", g.name, "\t", $(%s.samples)
+        results.add (s.name, g.name, s.samples)
+  if emit: return
+  for s in results:
+    let g = (name: s.group)
+    let sorted = s.samples.sorted()
+    let med = sorted[sorted.len div 2]
+    let bud = budgetOf(s.name)
+    var note = ""
+    if bud.isSome:
+      if med > bud.get.ceiling:
+        note = "  OVER CEILING"
+        failures.add s.name & ": median " & formatFloat(med, ffDecimal, 1) &
+          " us > ceiling " & formatFloat(bud.get.ceiling, ffDecimal, 0) &
+          " us"
+      elif med > bud.get.budget:
+        note = "  over budget (known: " & bud.get.known & ")"
+    let fmt = proc (x: float): string = formatFloat(x, ffDecimal, 1)
+    echo alignLeft(s.name, 36), align(fmt(med), 12), align(fmt(sorted[0]), 12),
+         align(fmt(sorted[^1]), 12),
+         align(if bud.isSome: formatFloat(bud.get.budget, ffDecimal, 0)
+               else: "-", 12),
+         align(if bud.isSome: formatFloat(bud.get.ceiling, ffDecimal, 0)
+               else: "-", 12), note
+    report.add %*{"name": s.name, "group": g.name, "backend": BackendName,
+                  "median_us": med, "min_us": sorted[0],
+                  "max_us": sorted[^1], "samples_us": s.samples,
+                  "budget_us": (if bud.isSome: %bud.get.budget
+                                else: newJNull()),
+                  "ceiling_us": (if bud.isSome: %bud.get.ceiling
+                                 else: newJNull())}
   if jsonPath.len > 0:
-    let text = pretty(%*{"backend": BackendName, "rounds": rounds,
+    let text = pretty(%*{"backend": BackendName, "clock": clock,
+                         "rounds": rounds,
                          "sizes": sizes, "results": report})
     when defined(js): writeReport(jsonPath.cstring, text.cstring)
     else: writeReport(jsonPath, text)

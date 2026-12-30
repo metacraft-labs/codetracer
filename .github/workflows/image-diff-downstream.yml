@@ -190,7 +190,7 @@ jobs:
         # (clone-siblings skips an entry naming the triggering repository, and
         # an empty list would fall back to the caller's own
         # .github/sibling-repos).
-        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@54d0470e71c6e0c63e0c15adb454633fff5d53aa
+        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@8dbeb85223c8802e127716d0a1a9a8bccf5e9acb
         with:
           env-flavor: nix
           gh-token: ${{ github.token }}

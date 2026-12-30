@@ -545,6 +545,17 @@ proc prepareDerivation*(d: EditingDocument) =
   ## memo hit.
   discard initOpEnv(d.state.docText, d.keySettings, d.viewportRows)
 
+proc releaseDocument*(d: EditingDocument) =
+  ## The document is closed: the core forgets what it derived from it
+  ## (`operations.forgetDerivations`), which it otherwise keeps for a
+  ## possible switch back. The document itself is untouched.
+  forgetDerivations(d.state.docText)
+
+proc derivationsHeld*(d: EditingDocument): bool =
+  ## Whether the core still keeps something derived from `d`'s document:
+  ## what `releaseDocument` lets go of.
+  memoHolds(d.state.docText)
+
 var prepareSteps* = 0
   ## How many `prepareDerivationStep` calls ran: a host's slices.
 

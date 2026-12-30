@@ -96,7 +96,7 @@
 ## selections are all mapped through this, and a silently-wrong side means a
 ## breakpoint drifts a line.
 
-import std/[algorithm, strutils]
+import std/[algorithm, macros, strutils]
 
 type
   SectionKind* = enum
@@ -240,9 +240,9 @@ func addReplace(b: var ChangeBuilder; delete: int; insert: string;
       "change open across an untouched run")
   b.secs.add Section(kind: skReplace, delete: delete, insert: insert)
 
-func finish(b: ChangeBuilder): ChangeSet =
-  result.sections = b.secs
-  for s in b.secs:
+func finish(b: sink ChangeBuilder): ChangeSet =
+  for i in 0 ..< b.secs.len:
+    template s: untyped = b.secs[i]   # read in place, not copied
     case s.kind
     of skKeep:
       result.oldLen += s.keep
@@ -250,6 +250,7 @@ func finish(b: ChangeBuilder): ChangeSet =
     of skReplace:
       result.oldLen += s.delete
       result.newLen += s.insert.len
+  result.sections = move b.secs
 
 # ===========================================================================
 # CONSTRUCTION AND ACCESS
@@ -610,17 +611,33 @@ func mapPosOr*(cs: ChangeSet; pos: int; side: Side): int =
 # THE SECTION ITERATOR — shared by `compose` and `mapOver`
 # ===========================================================================
 
+when defined(js):
+  # A JavaScript object is a reference already, and `unsafeAddr` of a
+  # parameter is not one: the iterator holds the parameter's object itself,
+  # taken through an import so it is not copied into the field.
+  type SetView = ChangeSet
+  func viewOf(cs: ChangeSet): SetView {.importjs: "#".}
+  template walkedSet(v: SetView): ChangeSet = v
+else:
+  type SetView = ptr ChangeSet
+  template viewOf(cs: ChangeSet): SetView = unsafeAddr cs
+  template walkedSet(v: SetView): ChangeSet = v[]
+
 type SectionIter = object
-  cs: ChangeSet
+  cs: SetView
+    ## The set walked, not a copy of it: a copy of its sections per
+    ## iterator made `rebase` and `compose` copy every section of a set on
+    ## every call (on JavaScript, 70 of the 84 seconds of typing at 1,000
+    ## cursors). The iterator never outlives the call that made it.
   idx: int      ## the CURRENT section, or `sections.len` when exhausted
   len: int      ## old-document bytes left in the current section
   ins: int      ## -2 exhausted, -1 a keep, >= 0 insert bytes left
   off: int      ## how far into the current section this iterator has walked
 
 func advance(it: var SectionIter) =
-  if it.idx + 1 < it.cs.sections.len:
+  if it.idx + 1 < walkedSet(it.cs).sections.len:
     inc it.idx
-    let s = it.cs.sections[it.idx]
+    template s: untyped = walkedSet(it.cs).sections[it.idx]   # read in place
     case s.kind
     of skKeep:
       it.len = s.keep
@@ -629,14 +646,45 @@ func advance(it: var SectionIter) =
       it.len = s.delete
       it.ins = s.insert.len
   else:
-    it.idx = it.cs.sections.len
+    it.idx = walkedSet(it.cs).sections.len
     it.len = 0
     it.ins = -2
   it.off = 0
 
-func initSectionIter(cs: ChangeSet): SectionIter =
-  result = SectionIter(cs: cs, idx: -1)
-  result.advance()
+macro viewOfParam(cs: typed): untyped =
+  ## The iterator's pointer, refused at COMPILE time unless `cs` is the
+  ## calling routine's own parameter. A parameter cannot be reassigned,
+  ## moved or freed while its routine runs, and an iterator is a local of
+  ## that routine, so the set it points at outlives every use of it. A
+  ## local `var`, a field or an expression could change under the walk, and
+  ## does not compile here.
+  if cs.kind != nnkSym or cs.symKind != nskParam:
+    error("a SectionIter walks its routine's own ChangeSet parameter " &
+          "(which cannot change while it is walked), not " & cs.repr, cs)
+  result = quote do: viewOf(`cs`)
+
+template initSectionIter(walked: ChangeSet): SectionIter =
+  var iter = SectionIter(cs: viewOfParam(walked), idx: -1)
+  iter.advance()
+  iter
+
+proc sectionIterGuardHolds(p: ChangeSet) {.used.} =
+  ## THE GUARD'S OWN TEST, checked by every compile of this module: an
+  ## iterator over a parameter compiles, and one over a local, a field or
+  ## an expression does not. A change that loosens `viewOfParam` stops this
+  ## module from compiling, naming the case it let through.
+  var local = p
+  let holder = (s: p)
+  when not compiles(initSectionIter(p)):
+    {.error: "SectionIter guard: a ChangeSet parameter must be walkable".}
+  when compiles(initSectionIter(local)):
+    {.error: "SectionIter guard: it accepts a local variable".}
+  when compiles(initSectionIter(holder.s)):
+    {.error: "SectionIter guard: it accepts a field".}
+  when compiles(initSectionIter(identityChangeSet(1))):
+    {.error: "SectionIter guard: it accepts an expression".}
+  discard local
+  discard holder
 
 func done(it: SectionIter): bool = it.ins == -2
 
@@ -645,8 +693,8 @@ func newExtent(it: SectionIter): int =
   if it.ins < 0: it.len else: it.ins
 
 func text(it: SectionIter): string =
-  if it.idx < it.cs.sections.len and it.cs.sections[it.idx].kind == skReplace:
-    it.cs.sections[it.idx].insert
+  if it.idx < walkedSet(it.cs).sections.len and walkedSet(it.cs).sections[it.idx].kind == skReplace:
+    walkedSet(it.cs).sections[it.idx].insert
   else:
     ""
 

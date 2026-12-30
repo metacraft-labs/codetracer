@@ -23,7 +23,7 @@
 ##
 ## NO MOCKS. A real directory and the real editing core.
 
-import std/[os, strutils, tempfiles, unittest]
+import std/[os, strutils, tables, tempfiles, unittest]
 import ../../../common/assertion_tally
 
 import codetracer_embed
@@ -177,6 +177,37 @@ suite "PLAT-44: the arm writes the core, and saves through the project writer":
       ck open.applyGpuiKey("z", [], 1).outcome == eoChanged
     finally:
       removeDir(dir)
+
+suite "a closed folder lets its documents go":
+  test "closing a folder tab releases its arm and the files opened in it":
+    # The core keeps the last documents' derivations for a switch back;
+    # without the release a closed folder's files stayed alive in it.
+    var folderArms = initTable[int, GpuiEditArm]()
+    var editArms = initTable[string, GpuiEditArm]()
+    let a = newGpuiEditArm("/closed", "a.nim", "let a = 1\nlet b = 2\n")
+    let b = newGpuiEditArm("/closed", "b.nim", "let c = 3\n")
+    let other = newGpuiEditArm("/open", "c.nim", "let d = 4\n")
+    # `other` is derived first; then `a` is moved and edited; then a motion
+    # in `other` finds its derivation, leaving a's kept in the core.
+    discard other.applyGpuiKey("right", [], 1)
+    discard a.applyGpuiKey("right", [], 2)
+    discard a.applyGpuiKey("x", [], 3)
+    discard other.applyGpuiKey("left", [], 4)
+    folderArms[7] = a
+    editArms["/closed/a.nim"] = a
+    editArms["/closed/b.nim"] = b
+    editArms["/open/c.nim"] = other
+    ck a.doc.derivationsHeld()
+    releaseFolder(folderArms, editArms, 7, "/closed")
+    ck not a.doc.derivationsHeld()
+    ck not b.doc.derivationsHeld()
+    ck not folderArms.hasKey(7)
+    ck not editArms.hasKey("/closed/a.nim") and not editArms.hasKey("/closed/b.nim")
+    # Another folder's file is kept, with its derivation, and still edits.
+    ck editArms.hasKey("/open/c.nim")
+    ck other.doc.derivationsHeld()
+    discard other.applyGpuiKey("y", [], 5)
+    ck other.text.startsWith("y") or "y" in other.text
 
 whenEveryTestRan "CHECKS":
   echo "CHECKS: ", CHECKS

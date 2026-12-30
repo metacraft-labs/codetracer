@@ -114,6 +114,11 @@ type
         ## The rope part-built by `buildTreeStep` (a host preparing the
         ## document in slices); `ropeOf` finishes it rather than starting
         ## over. Nil when no sliced build is under way.
+    lineage: int
+        ## Which document this handle is a version of: a new handle gets a
+        ## new one, an edit's handle its base's (`continueLineage`). What
+        ## the core keeps of a document is found by it (`sameDocument`),
+        ## since an edit replaces the handle the core's memo is keyed by.
 
   TextStore* = object
     ## The editor ViewModel's document storage. A value: assignment copies,
@@ -139,8 +144,12 @@ when defined(js):
   # caller's array and the flat text is read through `ctSharedFlat`, which
   # builds it once (from the edit's base or the rope) and returns the array
   # itself. The literal carries an empty rope; `ropeOf` builds the real one.
+  {.emit: """
+var ctLineages = 0;
+function ctNextLineage() { return ++ctLineages; }
+""".}
   func sharedText*(text: sink string): SharedText {.importjs:
-    "({flat: #, hasFlat: true, tree: {root: null}, hasTree: false, flatFromBase: null, building: null})".}
+    "({flat: #, hasFlat: true, tree: {root: null}, hasTree: false, flatFromBase: null, building: null, lineage: ctNextLineage()})".}
 
   proc materialiseShared(s: SharedText) {.exportc: "ctMaterialiseShared".} =
     var built: string
@@ -177,9 +186,12 @@ function ctEnsureShared(s) {
     ## as is, and a caller's `t.add` would then edit the document.
     ensuredFlat(s).flat
 else:
+  var lineages = 0
   func sharedText*(text: sink string): SharedText =
     ## A new handle over `text`, which is taken, not copied.
-    SharedText(flat: text, hasFlat: true)
+    {.cast(noSideEffect).}:
+      inc lineages
+      result = SharedText(flat: text, hasFlat: true, lineage: lineages)
 
 when not defined(js):
   func text*(s: SharedText): lent string =
@@ -246,13 +258,24 @@ when true:
     ## Whether the rope exists (an edit can then be applied to it).
 
   func sharedRope*(r: sink rope.Rope): SharedText =
-    ## A new handle over a rope, without the flat bytes.
-    SharedText(tree: r, hasTree: true)
+    ## A new handle over a rope, without the flat bytes: a new document
+    ## until `continueLineage` says otherwise.
+    result = SharedText(tree: r, hasTree: true)
+    result.lineage = sharedText("").lineage
 
   func sharedRope*(r: sink rope.Rope;
                    flatFromBase: proc (): string {.closure.}): SharedText =
     ## The same, with a cheaper way to build the flat bytes if they are read.
-    SharedText(tree: r, hasTree: true, flatFromBase: flatFromBase)
+    result = SharedText(tree: r, hasTree: true, flatFromBase: flatFromBase)
+    result.lineage = sharedText("").lineage
+
+  func continueLineage*(edited, base: SharedText) =
+    ## `edited` is a version of `base`'s document (an edit made it).
+    {.cast(noSideEffect).}: edited.lineage = base.lineage
+
+  func sameDocument*(a, b: SharedText): bool =
+    ## Whether the two handles are versions of one document.
+    not a.isNil and not b.isNil and a.lineage == b.lineage
 
 proc toTextStore*(text: string): TextStore =
   ## Construction. Not one of the seven.
