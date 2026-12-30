@@ -58,7 +58,7 @@
 ## `[OK]` or `[FAILED]`, and the tally is compared with a number written from
 ## a run.
 
-import std/[asyncjs, strutils, tables, unicode]
+import std/[asyncjs, json, strutils, tables, unicode]
 
 import isonim/web/dom_api
 import isonim/web/web_renderer
@@ -67,6 +67,8 @@ import isonim/testing/mock_dom
 import ../../common/view_vocabulary
 import ../view_vocabulary/cross_medium_script
 import ../view_vocabulary/web_binding as wbind
+import ../ui/script_link_guard
+from ../viewmodel/plugin_host/protocol as pluginWire import nil
 import ../view_vocabulary/graphemes
 
 # ---------------------------------------------------------------------------
@@ -146,8 +148,8 @@ proc endCase(name: string) =
     echo "  [OK] " & name
 
 const
-  ExpectedChecksMac = 608
-  ExpectedChecksElsewhere = 597
+  ExpectedChecksMac = 643
+  ExpectedChecksElsewhere = 632
   ## Written from a run. See the end of `main`. Two numbers because the
   ## closed-`<select>` group of "what the browser does on its own" asserts
   ## each platform's own facts: 17 checks on macOS, 6 elsewhere.
@@ -481,7 +483,7 @@ proc caseLinkSchemes() {.async.} =
   endCase("a Markdown link is drawn only for an http, https or mailto address")
 
 proc installClickProbe() {.importjs:
-  "(window.__ctClicks = [], window.addEventListener('click', e => window.__ctClicks.push('click:' + e.defaultPrevented)), window.addEventListener('auxclick', e => window.__ctClicks.push('auxclick' + e.button + ':' + e.defaultPrevented)))".}
+  "(window.__ctClicks = [], window.__ctClickProbe || (window.__ctClickProbe = true, window.addEventListener('click', e => window.__ctClicks.push('click:' + e.defaultPrevented)), window.addEventListener('auxclick', e => window.__ctClicks.push('auxclick' + e.button + ':' + e.defaultPrevented))))".}
 proc clicksSeen(): cstring {.importjs: "(window.__ctClicks.join(' '))".}
 proc clearClicks() {.importjs: "(window.__ctClicks = [])".}
 proc locationHref(): cstring {.importjs: "(location.href)".}
@@ -524,6 +526,128 @@ proc caseLinkClicks() {.async.} =
   ck $locationHref() == before
   endCase("every kind of click on a drawn link goes to openLink, never to the page")
 
+proc setInnerHtml(el: Element; html: cstring) {.importjs: "#.innerHTML = #".}
+proc scriptRuns(): int {.importjs: "(window.__ctScriptRan || 0)".}
+proc pause(ms: int): Future[void] {.importjs: "(new Promise(r => setTimeout(r, #)))".}
+proc animatedHref(sel: cstring): cstring {.importjs: "(document.querySelector(#).href.animVal)".}
+
+const UiJsSource = staticRead("../ui_js.nim")
+
+proc caseScriptLinkGuard() {.async.} =
+  beginCase()
+  # Markup not drawn by the view vocabulary: a `javascript:` link, written
+  # as it might be (scheme in any case, a blank before it). The document's
+  # one capture-phase guard cancels every kind of activation of it before
+  # the page's own action: a plain, Ctrl, Cmd and Shift click, the middle
+  # button, and Enter on the focused link. Real input, through Chromium.
+  installScriptLinkGuard()
+  installClickProbe()
+  let host = freshHost()
+  host.setAttribute("data-view-id", "sg")
+  setInnerHtml(host, cstring(" <a href=\" JaVaScRiPt:window.__ctScriptRan = (window.__ctScriptRan || 0) + 1\">run</a>"))
+  let sel = cstring("[data-view-id=\"sg\"] a")
+  let before = $locationHref()
+  ck qsa(sel).len == 1
+  for (label, modifier) in [("plain", ""), ("Ctrl", "Control"),
+                            ("Cmd", "Meta"), ("Shift", "Shift")]:
+    clearClicks()
+    if modifier.len > 0: await ctKey("down", cstring(modifier))
+    await ctClick(sel, "left")
+    if modifier.len > 0: await ctKey("up", cstring(modifier))
+    ck $clicksSeen() == "click:true", label & ": " & $clicksSeen()
+    ck scriptRuns() == 0, label & ": the link's script ran"
+  clearClicks()
+  await ctClick(sel, "middle")
+  ck "auxclick1:true" in $clicksSeen(), "middle: " & $clicksSeen()
+  ck scriptRuns() == 0, "middle: the link's script ran"
+  ck $locationHref() == before
+  # An SVG link whose address is animated: the attribute names a harmless
+  # address or none, and the browser follows the animated one.
+  for (label, attribute) in [("animated over an address", " href=\"https://example.invalid/\""),
+                             ("animated, no address", "")]:
+    setInnerHtml(host, cstring("<svg width=\"300\" height=\"60\"><a" & attribute &
+      "><animate attributeName=\"href\" values=\"javascript:window.__ctScriptRan = (window.__ctScriptRan || 0) + 1\"" &
+      " dur=\"0.01s\" fill=\"freeze\"/><text x=\"10\" y=\"40\" font-size=\"30\">run</text></a></svg>"))
+    await pause(200)
+    ck ($animatedHref(sel)).startsWith("javascript:"), label & ": " & $animatedHref(sel)
+    clearClicks()
+    await ctClick(sel, "left")
+    ck $clicksSeen() == "click:true", label & ": " & $clicksSeen()
+    ck scriptRuns() == 0, label & ": the link's script ran"
+  # The renderer installs it before it draws anything.
+  let installed = UiJsSource.find("  installScriptLinkGuard()\n")
+  ck installed > 0 and installed < UiJsSource.find("data.tryInitLayout()")
+  endCase("a javascript: link written in markup is never followed, by any kind of click")
+
+proc caseScriptLinkEnter() {.async.} =
+  beginCase()
+  # Enter on a focused `javascript:` link, on its own: the browser turns it
+  # into a click, and the guard cancels it like any other.
+  installScriptLinkGuard()
+  installClickProbe()
+  let host = freshHost()
+  host.setAttribute("data-view-id", "se")
+  setInnerHtml(host, cstring("<a href=\"javascript:window.__ctScriptRan = (window.__ctScriptRan || 0) + 1\">run</a>"))
+  let sel = cstring("[data-view-id=\"se\"] a")
+  let before = $locationHref()
+  ck qsa(sel).len == 1
+  clearClicks()
+  await ctPress(sel, "Enter")
+  ck $clicksSeen() == "click:true", "Enter: " & $clicksSeen()
+  ck scriptRuns() == 0, "Enter: the link's script ran"
+  ck $locationHref() == before
+  endCase("Enter on a focused javascript: link does not follow it")
+
+const PluginPanesSource = staticRead("../ui/plugin_panes.nim")
+proc newPaneHost(id: cstring): Element {.importjs: """
+  (() => { const h = document.createElement('div');
+    h.setAttribute('class', 'plugin-pane'); h.setAttribute('data-contributed-pane', #);
+    h.setAttribute('data-ct-pane', 'pluginPane'); document.body.appendChild(h); return h; })()""".}
+proc appendHtml(el: Element; html: cstring) {.importjs: "#.insertAdjacentHTML('beforeend', #)".}
+
+proc caseLinksInPluginPane() {.async.} =
+  beginCase()
+  # A plugin pane's content, drawn the way `plugin_panes.renderPane` draws
+  # it: the plugin's tree crosses the plugin wire as JSON, is decoded, and
+  # the web binding mounts it into a pane host in the main document. The
+  # harness does not mount `plugin_panes` itself (it needs the session, its
+  # IPC and the layout); the last checks read that it still draws this way.
+  installScriptLinkGuard()
+  installClickProbe()
+  let wire = $pluginWire.toJson(viewMarkdown("pm",
+    "[ok](https://example.invalid/ok) and [bad](javascript:window.__ctScriptRan = 1)"))
+  let decoded = pluginWire.decodeViewTree(parseJson(wire))
+  ck decoded.error.len == 0, decoded.error
+  let pane = newPaneHost("example.pane")
+  let b = renderWeb[WebRenderer, Element](WebRenderer(), decoded.tree)
+  var opened: seq[string]
+  b.openLink = proc(url: string) = opened.add url
+  mountWeb(b, pane)
+  let links = cstring("[data-contributed-pane=\"example.pane\"] a")
+  ck qsa(links).len == 1
+  ck "[bad](javascript:window.__ctScriptRan = 1)" in $propStr(pane, "textContent")
+  let before = $locationHref()
+  clearClicks()
+  await ctClick(links, "left")
+  ck opened == @["https://example.invalid/ok"], $opened
+  ck $clicksSeen() == "click:true", "drawn link: " & $clicksSeen()
+  # Markup written into the pane by anything other than the binding.
+  appendHtml(pane, cstring("<a id=\"pane-js\" href=\"javascript:window.__ctScriptRan = (window.__ctScriptRan || 0) + 1\">run</a>"))
+  let js = cstring"#pane-js"
+  clearClicks()
+  await ctClick(js, "left")
+  ck $clicksSeen() == "click:true", "pane, plain: " & $clicksSeen()
+  clearClicks()
+  await ctPress(js, "Enter")
+  ck $clicksSeen() == "click:true", "pane, Enter: " & $clicksSeen()
+  ck scriptRuns() == 0, "pane: the link's script ran"
+  ck $locationHref() == before
+  ck "host.setAttr(\"class\", \"plugin-pane\")" in PluginPanesSource
+  ck "let b = renderWeb[WebRenderer, Element](WebRenderer(), tree)" in PluginPanesSource
+  ck "mountWeb(b, m.host)" in PluginPanesSource
+  removeEl(pane)
+  endCase("links in a plugin pane: only the https one is drawn, and no javascript: link is followed")
+
 proc main() {.async.} =
   installTrustProbe()
   echo ""
@@ -536,6 +660,9 @@ proc main() {.async.} =
   await caseNativeSemantics()
   await caseLinkSchemes()
   await caseLinkClicks()
+  await caseScriptLinkGuard()
+  await caseScriptLinkEnter()
+  await caseLinksInPluginPane()
   beginCase()
   ck cases.len == 13
   # THE TALLY. Compared with a number written from a run, so a case that

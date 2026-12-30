@@ -46,6 +46,8 @@ import
   # Extensibility-Model.md §11: the installed plugins' panes, palette
   # entries, status item and keys (`ui/plugin_panes`, over `plugin_hooks`).
   ui/[plugin_panes, plugin_hooks],
+  # A click on a `javascript:` link is cancelled (`installScriptLinkGuard`).
+  ui/script_link_guard,
   # ONE LAYOUT PER MODE. `applyModeLayout` below is this module's only caller;
   # everything about where a mode's arrangement lives is in there.
   ui/mode_layouts,
@@ -2591,6 +2593,9 @@ proc onDapReceiveEvent*(sender: JsObject, raw: JsObject) =
   deliverDapEvent(data, raw)
 
 proc onReady(event: dom.Event) =
+  # First of all, before anything is drawn: from here on a click on a
+  # `javascript:` link anywhere in the document is cancelled.
+  installScriptLinkGuard()
   if cast[cstring](cast[js](dom.document).readyState) == cstring"complete":
     data.ui.pageLoaded = true
     data.tryInitLayout()
