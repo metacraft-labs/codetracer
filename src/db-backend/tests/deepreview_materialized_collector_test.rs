@@ -303,20 +303,14 @@ fn flow_carries_the_functions_steps_values_and_loop_iterations() {
     assert!(body.iter().all(|step| step.loop_id >= 0));
 
     // Real values, rendered the way the debugger renders them. `contribution`
-    // is a `Field`, which the Noir recorder records as its fixed-width
-    // lowercase hex spelling (`0x` + 64 digits) in a string value, and the
-    // debugger renders a string value quoted.
+    // is a `Field`: the Noir recorder records it as `0x` + 64 hex digits in a
+    // string value, and the debugger shows a small one as a plain decimal.
     let contribution: Vec<String> = body
         .iter()
         .filter_map(|step| step.values.iter().find(|value| value.name == "contribution"))
         .map(|value| value.value.clone())
         .collect();
-    let field = |n: u64| format!("\"0x{n:064x}\"");
-    assert_eq!(
-        contribution,
-        vec![field(0), field(5), field(10), field(15)],
-        "i * x for x = 5"
-    );
+    assert_eq!(contribution, ["0", "5", "10", "15"], "i * x for x = 5");
     assert!(body.iter().all(|step| step.values.iter().all(|value| !value.truncated)));
 
     // Steps carry the trace position, so a reviewer can jump from the overlay
