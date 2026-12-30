@@ -54,6 +54,7 @@ python3 -I "${here}/css-light-theme-grounds-control-colour-mix.py" # planted col
 repo_root="$(cd "${here}/../.." && pwd)"
 python3 -I "${here}/css-light-theme-grounds-control-icon-states.py" # planted icon-state controls; no stylus needed
 styles_dir="${repo_root}/src/frontend/styles"
+python3 -I "${here}/css-light-theme-grounds-control-ink-by-role.py" # planted INK_BY_ROLE controls; no stylus needed
 
 if ! command -v stylus >/dev/null 2>&1; then
 	echo "css-light-theme-grounds: stylus is not on PATH." >&2

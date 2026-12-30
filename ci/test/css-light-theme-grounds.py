@@ -330,7 +330,31 @@ VEILED_TAB_HIDE_ICON = ("the agent-settings tab's hide icon under the settings s
 # in the light sheet, or that neither check would fail any more, fails, so it
 # cannot outlive its rule.  Add an entry only with the role it plays; a colour
 # that is merely wrong for the light ground gets the token of its role.
+SLIDER_HANDLE = ("the shared slider handle, the design system's Slider "
+                 "(slider-handle(), components/shared_widgets.styl, or its copy "
+                 "for the native range thumb in components/frame_viewer.styl)")
+KNOCK_OUT_HALO = ("the selected commit's graph-dot halo, the row's own fill so it cuts the graph "
+                  "line (components/vcs.styl)")
 INK_BY_ROLE = {
+    # The shared slider handle, `slider-handle()` (shared_widgets.styl, D-73):
+    # "a 10x16 handle with 3px corners in `icon/primary/default`, one step
+    # stronger under the pointer", the design system's Slider.  A dark
+    # handle on a light rail is the role; it is not ink-shaped only because
+    # 10x16 is wider than a line (INK_MAX_SIDE).  The Frame Viewer's native
+    # range thumb does not call `slider-handle()`: frame_viewer.styl copies
+    # its geometry and colours by hand.  Exactly these selectors: the rail,
+    # the fill and anything else near them are still graded.
+    ".isonim-terminal-output .ct-term-track-thumb": SLIDER_HANDLE,
+    ".isonim-terminal-output .ct-term-track-wrap:hover .ct-term-track-thumb": SLIDER_HANDLE,
+    ".video-player-component .ct-vp-track-thumb": SLIDER_HANDLE,
+    ".video-player-component .ct-vp-track-wrap:hover .ct-vp-track-thumb": SLIDER_HANDLE,
+    ".frame-viewer-component .frame-viewer-frame-range::-webkit-slider-thumb": SLIDER_HANDLE,
+    ".frame-viewer-component .frame-viewer-frame-range:hover::-webkit-slider-thumb": SLIDER_HANDLE,
+    # The selected commit's graph dot (vcs.styl): its outline is the row's
+    # own fill on purpose, a knock-out ring that cuts the graph line around
+    # the dot, so it is 1:1 on that row by role, in both modes.
+    ".vcs-commit-header-selected .vcs-gc-dot:not(.vcs-gc-dot-hollow)": KNOCK_OUT_HALO,
+    ".vcs-commit-header-selected .vcs-gc-dot-hollow": KNOCK_OUT_HALO,
     ".shell-component .shell-cursor":
         "the shell's inverse-video block cursor, painted in its text colour (components/shell.styl)",
     # The legend's "matched" swatch is the 2px line `.ct-seq-legend-swatch`
