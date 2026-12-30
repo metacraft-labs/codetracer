@@ -1956,6 +1956,11 @@ jobs:
         # (src/build-debug-repro).
         run: "nix develop .#devShells.x86_64-linux.default --command bash ci/test/products-parity.sh"
 
+      # Every package refuses a renderer that carries the development hot
+      # reload; here `just build-once`, which they ship, is held to the same.
+      - name: The built renderer carries no development hot reload
+        run: python3 scripts/check-shipped-renderer.py src/build-debug-repro/ui.js
+
       - name: Clear this job's build folders
         if: always()
         run: bash ci/lib/clear-build-folders.sh
