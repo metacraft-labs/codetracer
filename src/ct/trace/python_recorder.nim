@@ -142,6 +142,11 @@ type
   ModuleCheck = object
     status: ModuleStatus
     diagnostics: string
+    passesExit: bool
+      ## the recorder can end with the program's status and takes `sys.exit()`
+      ## as Python does. Asked of the module: recorders with and without it call
+      ## themselves 0.3.0. One without it would turn a program that succeeds
+      ## with a bare `sys.exit()` into a failed one.
 
 func found*(recorder: PythonRecorder): bool =
   recorder.command.exe.len > 0
@@ -226,6 +231,11 @@ try:
         result["status"] = "missing"
     else:
         importlib.import_module("$1")
+        try:
+            cli = importlib.import_module("$1.cli")
+            result["passes_exit"] = hasattr(cli, "_system_exit_status")
+        except Exception:
+            pass
 except Exception as exc:
     result["status"] = "error"
     result["error"] = repr(exc)
@@ -249,7 +259,8 @@ print("$2" + json.dumps(result))
       let node = parseJson(line[PythonRecorderCheckPrefix.len .. ^1])
       case node{"status"}.getStr()
       of "ok":
-        return ModuleCheck(status: msPresent)
+        return ModuleCheck(status: msPresent,
+                           passesExit: node{"passes_exit"}.getBool(false))
       of "missing":
         return ModuleCheck(status: msMissing)
       else:
@@ -339,6 +350,7 @@ proc resolveInstalled(namedInterpreter: string): PythonRecorder =
     if check.status == msPresent:
       return PythonRecorder(
         command: RecorderCommand(exe: interpreter.path,
+                                 passesExit: check.passesExit,
                                  args: @["-c", PythonRecorderLauncher],
                                  shownArgs: @["-m", PythonRecorderModule]),
         interpreter: interpreter.path)

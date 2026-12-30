@@ -168,13 +168,6 @@ suite "a recording is what the run wrote":
     check leftBy(["trace-1/main.ct"], ["trace.ct"]) == ""
 
 suite "Bug #1: non-zero MCR exit with valid trace.ct is preserved":
-  test "shouldPreserveNonZeroMcrTrace preserves non-empty trace.ct on failing test exit":
-    check shouldPreserveNonZeroMcrTrace(exitCode = 1, traceExists = true, traceSize = 4096)
-    check shouldPreserveNonZeroMcrTrace(exitCode = 134, traceExists = true, traceSize = 128)
-    check not shouldPreserveNonZeroMcrTrace(exitCode = 0, traceExists = true, traceSize = 4096)
-    check not shouldPreserveNonZeroMcrTrace(exitCode = 1, traceExists = false, traceSize = 0)
-    check not shouldPreserveNonZeroMcrTrace(exitCode = 1, traceExists = true, traceSize = 0)
-
   test "shouldAcceptRecordedTrace accepts imported recordingId even when target exited non-zero":
     check shouldAcceptRecordedTrace(0, "01a23e5b-0d31-7a9d-a598-148edb298c55")
     check shouldAcceptRecordedTrace(1, "01a23e5b-0d31-7a9d-a598-148edb298c55")

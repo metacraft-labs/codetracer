@@ -129,6 +129,11 @@ proc execCaptured*(argv: openArray[string]; cwd = "";
   result.outputBytes = completion.stdoutBytes + completion.stderrBytes
   result.truncated = result.outputBytes > uint64(result.output.len)
 
+func endedBySignal*(run: CapturedRun): bool =
+  ## Whether a signal ended the program: it has no exit status then, and
+  ## ``exitCode`` is -1.
+  run.exitCode == -1
+
 proc execCapturedShell*(command: string; cwd = "";
                         env: openArray[string] = [];
                         timeoutMs = -1;

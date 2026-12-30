@@ -5,8 +5,8 @@
 ## message, no `recordingId:` line and a non-zero exit code.
 ##
 ## The real `ct` and the real `db-backend-record` run, on both routes a native
-## program takes, and for what is stored also a `.nims` script, a shell script
-## and `--server`:
+## program takes, and for what is stored also a `.nims` script, a shell and a Ruby
+## script and `--server`:
 ##
 ## * a `.nim` program: `db-backend-record` compiles it and runs `ct-mcr`;
 ## * an executable: `db-backend-record` runs `ct-native-replay record`.
@@ -92,6 +92,7 @@ proc serve() {.thread.} =
 
 type Box = object
   dir, bin, home, container: string
+  noSteps: string  ## a container that was begun and holds no step
 
 proc script(path, body: string) =
   writeFile(path, "#!/bin/sh\n" & body)
@@ -113,6 +114,11 @@ proc newBox(root, name: string): Box =
   w.registerStep(pathId, 1'u64, []).get()
   w.close().get()
   w.closeCtfs().get()
+  result.noSteps = root / name / "no-steps.ct"
+  var begun = initMultiStreamWriter(result.noSteps, source).get()
+  discard begun.registerPath(source).get()
+  begun.close().get()
+  begun.closeCtfs().get()
 
   let record =
     "code=$(cat " & quoteShell(result.dir / "code") & ")\n" &
@@ -127,6 +133,7 @@ proc newBox(root, name: string): Box =
     "  ct record " & quoteShell(result.dir / "inner.sh") & " >" &
       quoteShell(result.dir / "inner-output") & " 2>&1\n" &
     "fi\n" &
+    "if [ \"$code\" = killed ]; then kill -9 $$; fi\n" &
     "if [ -e " & quoteShell(result.dir / "refuses-late") & " ]; then\n" &
     "  exit \"$code\"\n" &
     "fi\n"
@@ -136,7 +143,7 @@ proc newBox(root, name: string): Box =
     "for a in \"$@\"; do\n" &
     "  case \"$a\" in\n" &
     "  -o:*) : > \"${a#-o:}\" ;;\n" &
-    "  --trace:*) out=${a#--trace:}; " & record & " ;;\n" &
+    "  --trace:*) out=${a#--trace:}; " & record & "exit \"$code\" ;;\n" &
     "  esac\n" &
     "done\n")
   # `ct-mcr record -o <container> -- <program>`
@@ -159,15 +166,21 @@ proc newBox(root, name: string): Box =
     "fi\n")
   # `codetracer-bash-recorder --out-dir <folder> <program>` and
   # `codetracer-native-recorder --out-dir <folder> -- <program>`
-  script(result.bin / "codetracer-bash-recorder", "out=$2/main.ct\n" & record)
+  script(result.bin / "codetracer-bash-recorder", "out=$2/main.ct\n" & record &
+    "exit \"$code\"\n")
+  # `ruby codetracer-ruby-recorder --out-dir <folder> <program>`
+  script(result.bin / "ruby", "shift\nout=$2/main.ct\n" & record &
+    "exit \"$code\"\n")
+  script(result.bin / "codetracer-ruby-recorder", "exit 99\n")
   # The second one writes every container in its folder again.
   script(result.bin / "codetracer-native-recorder",
     "out=$2/native-program.ct\n" & record &
     "for f in \"$2\"/*.ct; do\n" &
     "  cp \"$f\" \"$f.new\" && mv \"$f.new\" \"$f\" || exit 99\n" &
-    "done\n")
+    "done\nexit \"$code\"\n")
   writeFile(result.dir / "script.nims", "echo 1\n")
   writeFile(result.dir / "main.sh", "echo 1\n")
+  writeFile(result.dir / "main.rb", "puts 1\n")
   # Not run: the stand-ins answer for it. No `#!` line, so it is no script.
   writeFile(result.dir / "native-program", "a native program\n")
   setFilePermissions(result.dir / "native-program",
@@ -194,6 +207,9 @@ proc runCt(box: Box; args: seq[string]): tuple[output: string, exitCode: int] =
     " CODETRACER_STATE_DIR=" & quoteShell(box.dir / "ci") &
     " CODETRACER_NIM_EXE_PATH=" & quoteShell(box.bin / "nim") &
     " CODETRACER_CT_MCR_CMD=" & quoteShell(box.bin / "ct-mcr") &
+    " CODETRACER_RUBY_EXE_PATH=" & quoteShell(box.bin / "ruby") &
+    " CODETRACER_RUBY_RECORDER_PATH=" &
+      quoteShell(box.bin / "codetracer-ruby-recorder") &
     " CODETRACER_NATIVE_SERVER_RECORDER_PATH=" &
       quoteShell(box.bin / "codetracer-native-recorder") &
     " " & quoteShell(ctBinary())
@@ -392,6 +408,129 @@ suite "ct record exits with the recorded program's exit code":
         check run.exitCode != 0
         check recordingIdFromOutput(run.output) == ""
         check not box.storedFor(folder)
+
+  # The recorders that pass on the status of the program they ran.
+  for program in ["main.rb", "main.sh", "script.nims"]:
+    for code in [1, 42, 139]:
+      test program & ": a program that ends with " & $code & " keeps its recording":
+        let box = newBox(root, "failed-" & program & $code)
+        let folder = box.dir / "out"
+        box.plan($code, writes = true)
+        let run = box.runCt(@["record", "-o", folder, box.dir / program])
+        checkpoint(run.output)
+        check run.exitCode == code
+        check box.stored(run.output)
+        check box.storedFor(folder)
+        let id = recordingIdFromOutput(run.output)
+        check "the program ended with status " & $code in run.output
+        check "Its recording is kept: " & id in run.output
+        check "complete" notin run.output
+        check ("signal 11" in run.output) == (code == 139)
+        # The program's source came with it, as for one that succeeds.
+        var sources: seq[string]
+        for path in walkDirRec(folder / "files"): sources.add path.extractFilename
+        check "main.nim" in sources
+        # It is one of the recordings `ct list` shows.
+        check id in box.runCt(@["list", "--format=json"]).output
+
+    test program & ": a recorder that kill -9 ends after it wrote keeps the recording":
+      let box = newBox(root, "killed-" & program)
+      box.plan("killed", writes = true)
+      let run = box.runCt(box.record(program))
+      checkpoint(run.output)
+      check run.exitCode == 137
+      check box.stored(run.output)
+      check "the program ended with status 137" in run.output
+      check "signal 9" in run.output
+
+    test program & ": a program that succeeds is not said to have failed":
+      let box = newBox(root, "succeeded-" & program)
+      box.plan("0", writes = true)
+      let run = box.runCt(box.record(program))
+      checkpoint(run.output)
+      check run.exitCode == 0
+      check box.stored(run.output)
+      check "ended with status" notin run.output
+
+    test program & ": with ct ci exec --record the status is the program's too":
+      let box = newBox(root, "ci-failed-" & program)
+      box.plan("42", writes = true)
+      let run = box.runCt(box.ciExec(program))
+      checkpoint(run.output)
+      check run.exitCode == 42
+      check box.stored(run.output)
+
+    # The recorder itself failed: today's error stays, and nothing is stored.
+    for what in ["nothing", "a broken file", "a cut-off file", "a file without steps"]:
+      test program & ": a recorder that fails and writes " & what & " stores nothing":
+        let box = newBox(root, what.replace(" ", "-") & program)
+        let folder = box.dir / "out"
+        let whole = readFile(box.container)
+        case what
+        of "a broken file": writeFile(box.container, whole[0 ..< 5] & "not a recording")
+        of "a cut-off file": writeFile(box.container, whole[0 ..< whole.len div 2])
+        of "a file without steps": copyFile(box.noSteps, box.container)
+        else: discard
+        box.plan("1", writes = what != "nothing")
+        let run = box.runCt(@["record", "-o", folder, box.dir / program])
+        checkpoint(run.output)
+        check run.exitCode == 1
+        check "exited with 1 for" in run.output
+        check "no recording is stored" in run.output
+        # Damage is said to be damage, not a recorder of another age.
+        if what in ["a broken file", "a cut-off file"]:
+          check "cannot be read" in run.output
+        check recordingIdFromOutput(run.output) == ""
+        check not box.storedFor(folder)
+
+    test program & ": an earlier recording is not taken for a failed program's":
+      let box = newBox(root, "failed-earlier-" & program)
+      let folder = box.dir / "out"
+      createDir(folder)
+      copyFile(box.container, folder / "trace.ct")
+      box.plan("42", writes = false)
+      let run = box.runCt(@["record", "-o", folder, box.dir / program])
+      checkpoint(run.output)
+      check run.exitCode == 1
+      check "exited with 42 for" in run.output
+      check "was there before this run" in run.output
+      check recordingIdFromOutput(run.output) == ""
+      check not box.storedFor(folder)
+
+  proc loseBlocks(path: string) =
+    ## The container's `steps.dat` points at a block that the file does not
+    ## have; its metadata and path table can still be read.
+    var data = readFile(path)
+    var name = 0'u64
+    const Letters = "\0" & "0123456789abcdefghijklmnopqrstuvwxyz./-"
+    let member = "steps.dat"
+    for i in countdown(member.high, 0): name = name * 40 + uint64(Letters.find(member[i]))
+    proc word(value: uint64): string =
+      for i in 0 ..< 8: result.add char((value shr (8 * i)) and 0xff)
+    var found = false
+    for at in countup((if data[5].ord == 6: 24 else: 16), 4096 - 24, 24):
+      if data[at + 16 ..< at + 24] == word(name):
+        let lost = word((1'u64 shl 63) or 0xFFFFFF'u64)
+        for i in 0 ..< 8: data[at + 8 + i] = lost[i]
+        found = true
+    doAssert found, "no steps.dat in the container"
+    writeFile(path, data)
+
+  for (route, options, program) in [("main.nim", newSeq[string](), "main.nim"),
+                                    ("native-program --server", @["--server"], "native-program")]:
+    for (what, lost) in {"a readable recording is kept": false,
+                         "a recording whose blocks are not all in the file is not": true}:
+      test route & ", a program that fails: " & what:
+        let box = newBox(root, "blocks-" & $lost & route.replace(" ", ""))
+        let folder = box.dir / "out"
+        if lost: loseBlocks(box.container)
+        box.plan("42", writes = true)
+        let run = box.runCt(@["record"] & options & @["-o", folder, box.dir / program])
+        checkpoint(run.output)
+        check run.exitCode == (if lost: 1 else: 42)
+        check (recordingIdFromOutput(run.output).len > 0) == not lost
+        check box.storedFor(folder) == not lost
+        check ("no recording is stored" in run.output) == lost
 
   test "without a report from ct-native-replay the exit code is 0, as for a program that succeeds":
     let box = newBox(root, "silent")

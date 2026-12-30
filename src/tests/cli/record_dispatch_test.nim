@@ -281,6 +281,20 @@ suite "ct record dispatch table":
     check invocation.args == command.args &
       @["--out-dir", TraceFolder, "--pytest", "t.py::test_a", "-v"]
 
+  test "a Python recorder that can is asked for the program's status":
+    for (passes, flag) in {true: @["--propagate-script-exit"], false: newSeq[string]()}:
+      let command = RecorderCommand(exe: "/venv/bin/python",
+        args: @["-m", "codetracer_python_recorder"], passesExit: passes)
+      let script = recorderInvocation(sel(LangPythonDb), Program, TraceFolder,
+        RecorderOptions(pythonRecorder: command))
+      check script.args == command.args & @["--out-dir", TraceFolder] & flag & Program
+      # The test runner takes the rest of the line, so the option is before it.
+      let tests = recorderInvocation(sel(LangPythonDb), "pytest", TraceFolder,
+        RecorderOptions(pythonRecorder: command, pythonTestFramework: "pytest",
+                        pythonTestArgs: @["t.py"]))
+      check tests.args == command.args & @["--out-dir", TraceFolder] & flag &
+        @["--pytest", "t.py"]
+
   test "server support is declared per language":
     for row in DispatchRows:
       checkpoint("language: " & row.lang.toName)

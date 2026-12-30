@@ -1,4 +1,7 @@
 import std/[json, options, os, osproc, sequtils, strutils, tables, unittest]
+import results
+from codetracer_trace_writer/multi_stream_writer import
+  initMultiStreamWriter, registerPath, registerStep, close, closeCtfs
 
 import contracts
 import ct_test
@@ -491,7 +494,8 @@ suite "ct-test M9 Ruby RSpec and Minitest providers":
 
   test "recording failure diagnostics include command cwd out dir and no-output marker":
     if findExe("ruby").len == 0:
-      checkpoint("Ruby is required for recording failure diagnostics coverage")
+      echo "MISSING-RUBY SKIP: recording failure diagnostics"
+      skip()
     else:
       let
         fakeDir = getTempDir() / ("ct-ruby-silent-recorder-" &
@@ -525,6 +529,36 @@ suite "ct-test M9 Ruby RSpec and Minitest providers":
         check result.value.eventsOfKind(tekFailure).len == 1
         check result.value.eventsOfKind(tekFailure)[0].output.contains(
           "<no stdout/stderr captured>")
+        # Counted as one failed test, not as a run in which nothing happened.
+        check result.value.eventsOfKind(tekTestFinished).len == 1
+        check result.value.eventsOfKind(tekRecordingCreated).len == 0
+      writeFile(recorder, "#!/bin/sh\nkill -9 $$\n")
+      withEnvValue("CODETRACER_RUBY_RECORDER_PATH", recorder):
+        let killed = provider.provider.record(scope)
+        check killed.value.eventsOfKind(tekFailure).len == 1
+        check "a signal ended the test" in killed.value.eventsOfKind(tekFailure)[0].message
+        check "-1" notin killed.value.eventsOfKind(tekFailure)[0].message
+
+      # The same status with a recording: the test failed, the recording is kept.
+      let made = fakeDir / "made.ct"
+      block:
+        var writer = initMultiStreamWriter(made, "calculator_test.rb").get()
+        let path = writer.registerPath("/calculator_test.rb").get()
+        writer.registerStep(path, 1'u64, []).get()
+        writer.close().get()
+        writer.closeCtfs().get()
+      for (ending, reason) in {"exit 7": "the recorded program exited with 7",
+                               "kill -9 $$": "a signal ended the test"}:
+        writeFile(recorder, "#!/bin/sh\nmkdir -p \"$2\"\ncp " & quoteShell(made) &
+          " \"$2/test.ct\"\n" & ending & "\n")
+        withEnvValue("CODETRACER_RUBY_RECORDER_PATH", recorder):
+          let result = provider.provider.record(scope)
+          checkpoint($result.diagnostics)
+          check result.value.eventsOfKind(tekRecordingCreated).len == 1
+          check result.value.eventsOfKind(tekTestFinished).len == 1
+          check result.value.eventsOfKind(tekTestFinished)[0].status.get == tsFailed
+          check result.value.eventsOfKind(tekFailure).len == 1
+          check result.value.eventsOfKind(tekFailure)[0].message.contains(reason)
 
   test "Ruby result parsers map RSpec JSON and Minitest summary statuses":
     let rspecJson = %*{

@@ -5,6 +5,7 @@ import ../contracts
 import ../discovery
 import ../process_exec
 import ../workspace_scope
+from ../../ct/trace/ctfs_sources import unusableContainer
 
 type
   RubyFrameworkKind* = enum
@@ -895,6 +896,9 @@ proc recordRubyUnsupported(message: string; scope: TestScope): ProviderResult[
     diagnostics: @[diagnostic(dsWarning, message, scope.file)],
     value: @[])
 
+const SignalEndedRubyTest =
+  "a signal ended the test, which runs in one process with the recorder"
+
 proc recordRubyCommand*(providerId: string; kind: RubyFrameworkKind;
     scope: TestScope): ProviderResult[seq[TestEvent]] {.gcsafe.} =
   {.cast(gcsafe).}:
@@ -967,7 +971,12 @@ proc recordRubyCommand*(providerId: string; kind: RubyFrameworkKind;
     if result.output.len > 0:
       events.add event(tekOutput, providerId, runId, testId,
           output = result.output)
-    if result.exitCode != 0:
+    # The recorder exits with the program's status, so a failing test gives
+    # one that is not 0 too. A recording that can be read answers whether the
+    # recorder did its work; the status is then the test's.
+    let traces = ctFilesUnder(outputRoot)
+    if result.exitCode != 0 and
+        (traces.len == 0 or unusableContainer(traces[0]).len > 0):
       let capturedOutput =
         if result.output.len > 0:
           result.output
@@ -981,22 +990,28 @@ proc recordRubyCommand*(providerId: string; kind: RubyFrameworkKind;
         "\nexitStatus: " & $result.exitCode &
         "\noutput:\n" & capturedOutput
       events.add event(tekFailure, providerId, runId, testId, some(tsFailed),
-          "codetracer-ruby-recorder exited with " & $result.exitCode,
+          if result.endedBySignal: SignalEndedRubyTest
+          else: "codetracer-ruby-recorder exited with " & $result.exitCode,
           failureDetails)
+      # What the counters read: without it the run counts as nothing executed.
+      events.add event(tekTestFinished, providerId, runId, testId, some(
+          tsFailed), "failed")
       events.add event(tekRecordFinished, providerId, runId, testId, some(
           tsFailed), "failed")
       return ProviderResult[seq[TestEvent]](
         diagnostics: @[diagnostic(dsError,
-            "Ruby recording failed with exit code " & $result.exitCode &
+            (if result.endedBySignal: "Ruby recording failed: " & SignalEndedRubyTest
+             else: "Ruby recording failed with exit code " & $result.exitCode) &
             ". " & failureDetails,
             scope.file)],
         value: events)
 
-    let traces = ctFilesUnder(outputRoot)
     if traces.len == 0 or getFileSize(traces[0]) <= 0:
       events.add event(tekFailure, providerId, runId, testId, some(tsErrored),
           "codetracer-ruby-recorder did not produce a non-empty .ct artifact",
           result.output)
+      events.add event(tekTestFinished, providerId, runId, testId, some(
+          tsErrored), "errored")
       events.add event(tekRecordFinished, providerId, runId, testId, some(
           tsErrored), "errored")
       return ProviderResult[seq[TestEvent]](
@@ -1023,13 +1038,24 @@ proc recordRubyCommand*(providerId: string; kind: RubyFrameworkKind;
         testId: testId, status: none(TestResultStatus), message: "recorded",
         output: "", durationMs: 0, trace: some(trace),
         diagnostic: none(TestDiagnostic))
+    let status = if result.exitCode == 0: tsPassed else: tsFailed
+    var diagnostics: seq[TestDiagnostic]
+    if status == tsFailed:
+      let reason =
+        if result.endedBySignal:
+          SignalEndedRubyTest
+        else: "the recorded program exited with " & $result.exitCode
+      events.add event(tekFailure, providerId, runId, testId, some(status),
+          reason, result.output)
+      diagnostics.add diagnostic(dsError, reason &
+          "; its recording is kept and reported", scope.file)
     events.add event(tekTestFinished, providerId, runId, testId, some(
-        tsPassed), "passed")
+        status), $status)
     events.add TestEvent(schemaVersion: TestEventSchemaVersion,
         kind: tekRecordFinished, providerId: providerId, runId: runId,
-        testId: testId, status: some(tsPassed), message: "passed", output: "",
+        testId: testId, status: some(status), message: $status, output: "",
         durationMs: 0, trace: some(trace), diagnostic: none(TestDiagnostic))
-    ProviderResult[seq[TestEvent]](diagnostics: @[], value: events)
+    ProviderResult[seq[TestEvent]](diagnostics: diagnostics, value: events)
 
 proc parseProviderEventLine*(
     providerId: string; raw: string): ProviderResult[TestEvent] =

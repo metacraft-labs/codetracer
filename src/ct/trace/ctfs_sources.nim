@@ -299,6 +299,10 @@ proc readCtfsFile(reader: CtfsReader, name: string): string =
       raise newException(ValueError, name & ": data block outside file")
     return reader.data[offset ..< offset + n]
 
+  if entry.size > uint64(reader.data.len):
+    raise newException(ValueError,
+      name & ": its size " & $entry.size & " is more than the container's " &
+      $reader.data.len & " bytes")
   let blockSize = int(reader.blockSize)
   let numBlocks = int((entry.size + uint64(blockSize) - 1) div uint64(blockSize))
   var remaining = int(entry.size)
@@ -325,9 +329,10 @@ proc readLeb128(data: string, offset: var int): uint64 =
   raise newException(ValueError, "truncated LEB128")
 
 proc readVarString(data: string, offset: var int): string =
-  let length = int(readLeb128(data, offset))
-  if offset + length > data.len:
+  let stored = readLeb128(data, offset)
+  if stored > uint64(data.len - offset):
     raise newException(ValueError, "truncated string")
+  let length = int(stored)
   result = data[offset ..< offset + length]
   offset += length
 
@@ -480,10 +485,10 @@ proc extractInterningTablePaths(reader: CtfsReader): seq[string] =
   let flags = reader.metaDatFlagWord()
   let framed = (flags and (FlagHasColumnAwareSteps or FlagHasLineCountTable)) != 0
   for i in 0 ..< offsetCount - 1:
+    if offsets[i] > offsets[i + 1] or offsets[i + 1] > uint64(datBytes.len):
+      raise newException(ValueError, "CTFS paths.dat offset out of range")
     let startOff = int(offsets[i])
     let endOff = int(offsets[i + 1])
-    if startOff > endOff or endOff > datBytes.len:
-      raise newException(ValueError, "CTFS paths.dat offset out of range")
     if endOff > startOff:
       if framed:
         # `path_len` varint, then exactly that many path bytes. The
@@ -505,7 +510,7 @@ proc extractInterningTablePaths(reader: CtfsReader): seq[string] =
             ok = true
             break
           shift += 7
-        if not ok or pos + int(pathLen) > endOff:
+        if not ok or pathLen > uint64(endOff - pos):
           raise newException(ValueError,
             "CTFS paths.dat record " & $i & ": path_len " & $pathLen &
             " extends past the record. meta.dat flags 0x" & toHex(flags, 4) &
@@ -611,9 +616,10 @@ proc decodeVarintFromString(data: string, pos: var int): uint64 =
   raise newException(ValueError, "meta.dat truncated varint")
 
 proc readVarStringFromMetaDat(data: string, pos: var int): string =
-  let len = int(decodeVarintFromString(data, pos))
-  if pos + len > data.len:
+  let stored = decodeVarintFromString(data, pos)
+  if stored > uint64(data.len - pos):
     raise newException(ValueError, "meta.dat truncated string")
+  let len = int(stored)
   result = data[pos ..< pos + len]
   pos += len
 
@@ -710,14 +716,66 @@ proc parseCtfsMetaDat(data: string): CtfsMetaDat =
     args: args,
   )
 
-proc readCtfsMetaDat*(ctFilePath: string): CtfsMetaDat =
-  ## Read and parse the canonical ``meta.dat`` from a CTFS ``.ct`` file.
-  ## Raises ``ValueError`` if the file cannot be opened, the internal
-  ## ``meta.dat`` entry is absent, or the payload fails to parse.
-  let reader = openCtfs(ctFilePath)
+proc metaOf(reader: CtfsReader; ctFilePath: string): CtfsMetaDat =
   let data = reader.readCtfsFile("meta.dat")
   if data.len == 0:
     raise newException(ValueError,
       "meta.dat missing or empty in " & ctFilePath)
   result = parseCtfsMetaDat(data)
   result.paths = extractInterningTablePaths(reader)
+
+proc readCtfsMetaDat*(ctFilePath: string): CtfsMetaDat =
+  ## Read and parse the canonical ``meta.dat`` from a CTFS ``.ct`` file.
+  ## Raises ``ValueError`` if the file cannot be opened, the internal
+  ## ``meta.dat`` entry is absent, or the payload fails to parse.
+  metaOf(openCtfs(ctFilePath), ctFilePath)
+
+proc checkBlocks(reader: CtfsReader, entry: CtfsEntry) =
+  ## Raises when a block of the member ``entry`` is not in the file. Nothing is
+  ## copied.
+  if entry.size == 0: return
+  if entry.size > uint64(reader.data.len):
+    raise newException(ValueError,
+      entry.name & ": its size " & $entry.size & " is more than the file holds")
+  if entry.mapBlock != 0 and (entry.mapBlock and CtfsDirect) != 0:
+    discard reader.blockOffset(entry.mapBlock and not CtfsDirect, entry.name,
+      "direct data block")
+    return
+  if entry.mapBlock == 0:
+    raise newException(ValueError,
+      entry.name & ": its MapBlock is a null block pointer")
+  let blockSize = uint64(reader.blockSize)
+  for i in 0'u64 ..< (entry.size + blockSize - 1) div blockSize:
+    discard reader.blockOffset(reader.resolveBlock(entry, i), entry.name,
+      "data block " & $i)
+
+proc unusableContainer*(ctFilePath: string; withSteps = true): string =
+  ## Why the container a recorder left, which itself ended with a status that
+  ## is not 0, cannot be a recording of the program, or "" when it can. It
+  ## opens, its ``meta.dat`` and path table are read, every block of its
+  ## streams is in the file, and with ``withSteps`` (a language recorder's) it
+  ## holds recorded steps.
+  ##
+  ## That does not say whether the recording reaches the program's end. A
+  ## container can be read at every length it had while it was written, and
+  ## the writer keeps the last steps in memory until it has some thousands of
+  ## them or closes the file.
+  try:
+    let reader = openCtfs(ctFilePath)
+    discard metaOf(reader, ctFilePath)
+    var steps = false
+    for entry in reader.entries:
+      # The streams. A namespace (`.ns`) can have pages that were never
+      # written.
+      if not entry.name.endsWith(".ns"): reader.checkBlocks(entry)
+      if entry.name == "steps.dat": steps = entry.size > 0
+    if withSteps and not steps:
+      return "no recorded step reached " & ctFilePath
+  except TraceFormatVersionRefused as e:
+    # Without the reader's advice to record again: the same recorder would
+    # write the same version again.
+    return ctFilePath & " cannot be read: its " & e.part & " version is " &
+      $e.found & ", and this reads " & e.readable.join(" and ")
+  except CatchableError as e:
+    return ctFilePath & " cannot be read: " & e.msg
+  ""

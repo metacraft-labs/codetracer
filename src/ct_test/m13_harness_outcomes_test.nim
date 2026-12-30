@@ -30,6 +30,9 @@
 ## a binary named by `<SPEC>_CMD`.
 
 import std/[json, options, os, strutils, tables, unittest]
+import results
+from codetracer_trace_writer/multi_stream_writer import
+  initMultiStreamWriter, registerPath, registerStep, close, closeCtfs
 
 import certificate_issuance
 import contracts
@@ -61,6 +64,7 @@ type StubBehaviour = enum
   ## What the stub recorder does when it is asked to record.
   sbRecords          ## writes a non-empty `.ct` into `--out-dir`, exits 0
   sbFails            ## exits 3 without writing anything
+  sbProgramFails     ## writes a real recording of a program that exits 3
   sbNoArtifact       ## exits 0 but leaves `--out-dir` empty
   sbSignalled        ## writes the artifact, then kills itself with SIGKILL
 
@@ -88,6 +92,10 @@ proc stubBody(behaviour: StubBehaviour): string =
     "exit 0\n"
   of sbFails:
     "printf 'cairo recorder: parse error at line 3\\n' >&2\n" &
+    "exit 3\n"
+  of sbProgramFails:
+    "mkdir -p \"$out_dir\"\n" &
+    "cp \"$(dirname \"$0\")/made.ct\" \"$out_dir/flow_test.ct\"\n" &
     "exit 3\n"
   of sbNoArtifact:
     "mkdir -p \"$out_dir\"\n" &
@@ -302,6 +310,70 @@ suite "ct-test M13 harness outcomes are reported and counted":
     for event in runResult.value:
       check event.validateEvent.valid
 
+  test "a program that fails is one failed test, and its recording is reported":
+    ## OWNS: a non-zero status beside a recording that can be read. The status
+    ## is the program's, so the test failed and the recording exists.
+    let root = stubWorkspace("program-fails", sbProgramFails)
+    defer: removeDir(root)
+    let made = root / cairoSpec().recorderRepo / "target" / "debug" / "made.ct"
+    var writer = initMultiStreamWriter(made, "flow_test.cairo").get()
+    let path = writer.registerPath("/flow_test.cairo").get()
+    writer.registerStep(path, 1'u64, []).get()
+    writer.close().get()
+    writer.closeCtfs().get()
+    let recorded = driveHarness(root, trmRecord)
+    checkpoint($recorded.diagnostics)
+    check recorded.value.eventsOfKind(tekRecordingCreated).len == 1
+    let closing = recorded.value.eventsOfKind(tekRecordFinished)
+    check closing.len == 1
+    if closing.len == 1:
+      check closing[0].status.get == tsFailed
+      check closing[0].trace.isSome
+    let failures = recorded.value.eventsOfKind(tekFailure)
+    check failures.len == 1
+    if failures.len == 1:
+      check failures[0].message == "the recorded program exited with 3"
+    let summary = summarize(singleUnitRunResult("smart-cairo", recorded))
+    check summary.executed == 1
+    check summary.failed == 1
+    check summary.runExitCode == ExitTestsFailed
+
+  test "a native test that fails keeps its recording, one without a recording does not":
+    ## The same rule for the native recorder, which a stub stands in for.
+    let root = getTempDir() / ("ct-native-outcome-" & $getCurrentProcessId())
+    createDir(root)
+    defer: removeDir(root)
+    let made = root / "made.ct"
+    block:
+      var writer = initMultiStreamWriter(made, "test").get()
+      writer.close().get()
+      writer.closeCtfs().get()
+    writeFile(root / "test-program", "#!/bin/sh\n")
+    setFilePermissions(root / "test-program", {fpUserExec, fpUserRead})
+    putEnv("CODETRACER_CT_MCR_CMD", root / "ct-mcr")
+    defer: delEnv("CODETRACER_CT_MCR_CMD")
+    for (writes, ending, recordings, status, reason) in [
+        ("cp " & quoteShell(made), "exit 5", 1, tsFailed, "the recorded program exited with 5"),
+        ("cp " & quoteShell(made), "kill -9 $$", 1, tsErrored, "the recorder was ended by a signal"),
+        ("cp " & quoteShell(made), "exit 0", 1, tsPassed, ""),
+        ("printf 'not a recording' | tee", "exit 5", 0, tsFailed, "ct-mcr exited with 5"),
+        ("printf 'not a recording' | tee", "kill -9 $$", 0, tsErrored, "the recorder was ended by a signal")]:
+      checkpoint writes & "; " & ending
+      writeFile(root / "ct-mcr", "#!/bin/sh\nwhile [ $# -gt 0 ]; do\n" &
+        "  if [ \"$1\" = --output ]; then out=$2; fi\n  shift\ndone\n" &
+        writes & " \"$out\" >/dev/null\n" & ending & "\n")
+      setFilePermissions(root / "ct-mcr", {fpUserExec, fpUserRead, fpUserWrite})
+      let recorded = native_m11_common.recordCommand("d-unittest",
+        TestScope(kind: tskFile, projectRoot: root, file: root / "a.d", selector: "a"),
+        @[root / "test-program"], @[], "a.d")
+      check recorded.value.eventsOfKind(tekRecordingCreated).len == recordings
+      let finished = recorded.value.eventsOfKind(tekTestFinished)
+      check finished.len == 1
+      if finished.len == 1: check finished[0].status.get == status
+      let failures = recorded.value.eventsOfKind(tekFailure)
+      check failures.len == (if reason.len > 0: 1 else: 0)
+      if failures.len == 1: check failures[0].message == reason
+
   test "a failing M13 fixture is COUNTED as one failed test, not as nothing":
     ## OWNS: the counting, and the verdict and exit code that follow from it.
     ##
@@ -442,6 +514,8 @@ suite "ct-test M13 harness outcomes are reported and counted":
     let failures = runResult.value.eventsOfKind(tekFailure)
     if failures.len == 1:
       checkpoint("signalled recorder reported: " & failures[0].message)
+      check failures[0].message == "the recorder was ended by a signal"
+      check failures[0].status.get == tsErrored
     let finished = runResult.value.eventsOfKind(tekTestFinished)
     check finished.len == 1
     if finished.len == 1:

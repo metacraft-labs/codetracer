@@ -260,6 +260,36 @@ suite "which command records a Python program":
       check "Failed to import" in text
       check "built for another Python, on purpose" in text
 
+  test "a real Python: only a recorder that takes sys.exit() as Python does is asked for the status":
+    if hostPython.len == 0:
+      skip()
+    else:
+      let site = root / "site"
+      createDir(site / PythonRecorderModule)
+      writeFile(site / PythonRecorderModule / "__init__.py", "")
+      let hadPath = existsEnv("PYTHONPATH")
+      let oldPath = getEnv("PYTHONPATH")
+      defer:
+        if hadPath: putEnv("PYTHONPATH", oldPath) else: delEnv("PYTHONPATH")
+      putEnv("PYTHONPATH", site)
+      putEnv("PATH", savedPath)
+      putEnv("CODETRACER_PYTHON_INTERPRETER", hostPython)
+      for (cli, passes) in {
+          "def _system_exit_status(exc): return 0\n": true,
+          "def main(): return 0\n": false,
+          "raise ImportError('on purpose')\n": false}:
+        checkpoint cli
+        writeFile(site / PythonRecorderModule / "cli.py", cli)
+        removeDir(site / PythonRecorderModule / "__pycache__")
+        let recorder = resolvePythonRecorder()
+        check recorder.found
+        check recorder.command.passesExit == passes
+      # No `cli` at all: still a recorder.
+      removeFile(site / PythonRecorderModule / "cli.py")
+      removeDir(site / PythonRecorderModule / "__pycache__")
+      check resolvePythonRecorder().found
+      check not resolvePythonRecorder().command.passesExit
+
   test "a real Python: the current directory cannot replace the recorder's modules, and the program is unaffected":
     if hostPython.len == 0:
       skip()

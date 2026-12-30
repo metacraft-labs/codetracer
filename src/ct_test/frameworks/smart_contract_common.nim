@@ -5,6 +5,7 @@ import ../discovery
 import native_m11_common
 import ../process_exec
 import ../workspace_scope
+from ../../ct/trace/ctfs_sources import unusableContainer
 
 type
   SmartHarnessRecordMode* = enum
@@ -410,17 +411,24 @@ proc runRecorderCommand(spec: SmartHarnessSpec; scope: TestScope;
       finishedKind =
         if mode == trmRecord: tekRecordFinished else: tekRunFinished
       commandStatus = statusForExitCode(outcome.exitCode)
-    if commandStatus != tsPassed:
-      events.add unitOutcomeEvents(providerId, runId, testId, commandStatus,
-          "recorder command exited with " & $outcome.exitCode, outcome.output,
+    # A recorder exits with the program's status: with a recording that can be
+    # read, a status that is not 0 is the program's.
+    let artifacts = nonEmptyTraceArtifacts(outputRoot)
+    if commandStatus != tsPassed and
+        (artifacts.len == 0 or unusableContainer(artifacts[0]).len > 0):
+      let signalled = outcome.endedBySignal
+      events.add unitOutcomeEvents(providerId, runId, testId,
+          if signalled: tsErrored else: commandStatus,
+          if signalled: "the recorder was ended by a signal"
+          else: "recorder command exited with " & $outcome.exitCode, outcome.output,
           duration, finishedKind)
       return ProviderResult[seq[TestEvent]](
         diagnostics: @[diagnostic(dsError,
-            "recorder command failed with exit code " & $outcome.exitCode,
+            if signalled: "recorder command failed: the recorder was ended by a signal"
+            else: "recorder command failed with exit code " & $outcome.exitCode,
             scope.file)],
         value: events)
 
-    let artifacts = nonEmptyTraceArtifacts(outputRoot)
     if artifacts.len == 0:
       # `tsErrored`, not `tsFailed`: the recorder reported success and left
       # nothing to replay, which is a broken harness rather than a failing
@@ -454,10 +462,17 @@ proc runRecorderCommand(spec: SmartHarnessSpec; scope: TestScope;
         testId: testId, status: none(TestResultStatus), message: "recorded",
         output: "", durationMs: duration, trace: some(trace),
         diagnostic: none(TestDiagnostic))
-    events.add unitOutcomeEvents(providerId, runId, testId, tsPassed, "",
-        durationMs = duration, finishedKind = finishedKind,
-        trace = some(trace))
-    ProviderResult[seq[TestEvent]](diagnostics: @[], value: events)
+    let reason = if outcome.endedBySignal: "the recorder was ended by a signal"
+                 else: "the recorded program exited with " & $outcome.exitCode
+    let status = if outcome.endedBySignal: tsErrored else: commandStatus
+    events.add unitOutcomeEvents(providerId, runId, testId, status,
+        reason, outcome.output, durationMs = duration,
+        finishedKind = finishedKind, trace = some(trace))
+    var diagnostics: seq[TestDiagnostic]
+    if commandStatus != tsPassed:
+      diagnostics.add diagnostic(dsError, reason &
+          "; its recording is kept and reported", scope.file)
+    ProviderResult[seq[TestEvent]](diagnostics: diagnostics, value: events)
 
 proc newSmartHarnessProvider*(spec: SmartHarnessSpec): M1Provider =
   ## KNOWN GAP — the registry-stored capabilities are computed with no project

@@ -82,6 +82,10 @@ type
     fromOverride*: bool
       ## the recorder's override variable named ``exe``.  ``PATH`` was not
       ## consulted then, so changing it would change nothing.
+    passesExit*: bool
+      ## the recorder ends with the program's status when it is asked to
+      ## (``--propagate-script-exit``). Known only for one that was found as a
+      ## module of an interpreter.
 
   RecorderArtifact* = object
     kind*: RecorderArtifactKind
@@ -980,6 +984,9 @@ proc recorderInvocation*(sel: RecorderSelector, program: string,
           args: @[rubyRecorderPath(), "--out-dir", traceFolder, program])
       of slPython:
         var args = opts.pythonRecorder.args & @["--out-dir", traceFolder]
+        if opts.pythonRecorder.passesExit:
+          # Before `--pytest` and `--unittest`, which take the rest of the line.
+          args.add("--propagate-script-exit")
         if opts.pythonActivationPath.len > 0:
           args.add("--activation-path")
           args.add(opts.pythonActivationPath)

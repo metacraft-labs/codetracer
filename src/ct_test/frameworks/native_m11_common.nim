@@ -1,4 +1,5 @@
 import std/[algorithm, options, os, osproc, sequtils, strutils, tables, times]
+from ../../ct/trace/ctfs_sources import unusableContainer
 
 import ../contracts
 import ../discovery
@@ -274,19 +275,25 @@ proc recordCommand*(providerId: string; scope: TestScope; args,
     # RECORDING path cannot lose the `tekTestFinished` the counters read the
     # way its run-path twin above did. One event per unit: `ct-mcr` is launched
     # once per file here and only its exit code and its artifact are read.
-    if outcome.exitCode != 0:
+    # ct-mcr exits with the program's status: with a recording there, a status
+    # that is not 0 is the program's, not a recorder that failed.
+    let traces =
+      if fileExists(tracePath): @[tracePath] else: ctFilesUnder(outputRoot)
+    if outcome.exitCode != 0 and
+        (traces.len == 0 or unusableContainer(traces[0], withSteps = false).len > 0):
+      let signalled = outcome.endedBySignal
       events.add unitOutcomeEvents(providerId, runId, testId,
-          statusForExitCode(outcome.exitCode),
-          "ct-mcr exited with " & $outcome.exitCode, outcome.output,
+          if signalled: tsErrored else: statusForExitCode(outcome.exitCode),
+          if signalled: "the recorder was ended by a signal"
+          else: "ct-mcr exited with " & $outcome.exitCode, outcome.output,
           finishedKind = tekRecordFinished)
       return ProviderResult[seq[TestEvent]](
         diagnostics: @[diagnostic(dsError,
-            "native recording failed with exit code " & $outcome.exitCode,
+            if signalled: "native recording failed: the recorder was ended by a signal"
+            else: "native recording failed with exit code " & $outcome.exitCode,
             scope.file)],
         value: events)
 
-    let traces =
-      if fileExists(tracePath): @[tracePath] else: ctFilesUnder(outputRoot)
     if traces.len == 0 or getFileSize(traces[0]) <= 0:
       # `tsErrored`, not `tsFailed`: the recorder reported success and left
       # nothing to replay, which is a broken harness rather than a failing
@@ -320,9 +327,18 @@ proc recordCommand*(providerId: string; scope: TestScope; args,
         testId: testId, status: none(TestResultStatus), message: "recorded",
         output: "", durationMs: 0, trace: some(trace),
         diagnostic: none(TestDiagnostic))
-    events.add unitOutcomeEvents(providerId, runId, testId, tsPassed, "",
-        finishedKind = tekRecordFinished, trace = some(trace))
-    ProviderResult[seq[TestEvent]](diagnostics: @[], value: events)
+    # A signal ended ct-mcr, not the program: ct-mcr gives a status for that.
+    let status = if outcome.endedBySignal: tsErrored
+                 else: statusForExitCode(outcome.exitCode)
+    let reason = if outcome.endedBySignal: "the recorder was ended by a signal"
+                 else: "the recorded program exited with " & $outcome.exitCode
+    events.add unitOutcomeEvents(providerId, runId, testId, status, reason,
+        outcome.output, finishedKind = tekRecordFinished, trace = some(trace))
+    var diagnostics: seq[TestDiagnostic]
+    if status != tsPassed:
+      diagnostics.add diagnostic(dsError, reason &
+          "; its recording is kept and reported", scope.file)
+    ProviderResult[seq[TestEvent]](diagnostics: diagnostics, value: events)
 
 proc parseProviderEventLine*(providerId: string; raw: string): ProviderResult[
     TestEvent] =
