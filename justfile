@@ -8307,6 +8307,12 @@ plat68-desktop-keys *args:
 test-own-xvfb:
   bash scripts/test-own-xvfb.sh
 
+# The desktop's page rules (`src/frontend/index/page_policy.nim`), compiled, in
+# real Electron windows: where a window can go and which requests reach a
+# server, each case also without the rules; seconds. Starts its own Xvfb.
+test-page-policy-window:
+  bash ci/test/page-policy-window.sh
+
 # One keybindings.json read by the terminal (a real pty), GPUI (the window
 # plan) and the desktop (the real Electron app) in one run: a rebound pane
 # operation and a `-command` removal behave identically on all three.

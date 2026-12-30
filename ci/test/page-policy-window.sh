@@ -1,24 +1,18 @@
 #!/usr/bin/env bash
 # The desktop's page rules in real Electron windows (page-policy-window/main.cjs).
-# Needs `nim` and `electron`, and `Xvfb` where there is no display. Takes seconds.
+# Needs `nim` and `electron`, and on Linux `Xvfb`: its windows never appear on
+# a display somebody uses. Takes seconds.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=scripts/lib/own-xvfb.sh
+source "$here/../../scripts/lib/own-xvfb.sh"
 work="$(mktemp -d "${TMPDIR:-/tmp}/codetracer-page-policy-window.XXXXXX")"
-display_server=""
-cleanup() {
-	[ -z "$display_server" ] || kill "$display_server" 2>/dev/null || true
-	rm -rf "$work"
-}
-trap cleanup EXIT
+trap 'own_xvfb_stop; rm -rf "$work"' EXIT
 nim js -d:nodejs --hints:off --warnings:off --nimcache:"$work/nimcache" \
 	--out:"$work/policy.js" "$here/page-policy-window/harness.nim"
-if [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}" ]; then
-	number=$((90 + RANDOM % 900))
-	Xvfb ":$number" -screen 0 1280x900x24 -nolisten tcp >/dev/null 2>&1 &
-	display_server=$!
-	export DISPLAY=":$number"
+if [ "$(uname -s)" = Linux ]; then
 	unset WAYLAND_DISPLAY
-	sleep 1
+	own_xvfb_start -screen 0 1280x900x24 -nolisten tcp
 fi
 CT_PAGE_POLICY_MODULE="$work/policy.js" electron --no-sandbox --disable-gpu \
 	--user-data-dir="$work/profile" "$here/page-policy-window/main.cjs"

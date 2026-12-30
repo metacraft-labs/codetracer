@@ -518,6 +518,13 @@ jobs:
       - name: Scripts that start their own Xvfb wait for it to answer
         run: nix develop .#devShells.x86_64-linux.default --command just test-own-xvfb
 
+      # The desktop's page rules in real Electron windows, with and without
+      # them (ci/test/page-policy-window.sh). Here because this job enters the
+      # dev shell that has Electron and Xvfb; it needs no built app.
+      - name: The desktop's page rules hold in real windows
+        if: always()
+        run: nix develop .#devShells.x86_64-linux.default --command just test-page-policy-window
+
       # The front door's Functions served by the pinned wrangler, on
       # localhost — no network, no deploy (ci/test/web-front-door-local.sh).
       - name: The web front door's logic, served locally
