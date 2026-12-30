@@ -67,7 +67,7 @@
 
 import std/[strutils, tables]
 from std/os import extractFilename
-from ../viewmodel/viewmodels/flow_layout import beforeItsLoopEnded
+from ../viewmodel/viewmodels/flow_layout import beforeItsLoopEnded, shownPass
 
 import ../viewmodel/codetracer_embed
 
@@ -414,6 +414,14 @@ proc flowValuesByLine*(flow: FlowVM; path: string; tick: int;
     for k, t in loop.rrTicksForIterations:
       if t <= tick: at = k
     iterationOf[i] = at
+  # A nested loop that the enclosing loop's pass skipped shows no pass.
+  let window = flow.layoutWindow.val
+  if window.loops.len == loops.len:
+    var selectedPass = newSeq[int](loops.len)
+    for i in 0 ..< loops.len:
+      selectedPass[i] = iterationOf[i]
+    for i in 1 ..< loops.len:
+      iterationOf[i] = window.shownPass(i, selectedPass)
   proc shown(loop, iteration: int): bool =
     if loop == 0 and iteration == 0:
       return true
@@ -432,7 +440,6 @@ proc flowValuesByLine*(flow: FlowVM; path: string; tick: int;
       if shown(ev.loop, ev.iteration):
         eventsOf.mgetOrPut(ev.step, @[]).add EditorValue(
           name: "<" & ev.name & ">", value: ev.text)
-  let window = flow.layoutWindow.val
   for st in flow.steps.val:
     if not shown(st.loop, st.iteration):
       continue

@@ -65,7 +65,8 @@ from ../lib/monaco_appearance import installMonacoGutterSeparator
 import ./word_wrap
 # The shared flow line-styling rule over the flow model's window.
 from ../viewmodel/viewmodels/flow_vm import flowStyledLinesOf
-from ../viewmodel/viewmodels/flow_layout import textOf, FlowValueDisplayFilter
+from ../viewmodel/viewmodels/flow_layout import textOf, FlowValueDisplayFilter,
+  FlowStopPlace, sameCallAsWindow
 import ../viewmodel/viewmodels/omniscience_options
 # The developer setting `sharedEditor`: the source editor is the shared
 # editing core behind Monaco's API (`shared_editor_facade`) instead of Monaco.
@@ -2493,6 +2494,15 @@ proc sourceOrCallJump(self: EditorViewComponent, position: js) =
 
 proc adoptFlowWindows*(self: EditorViewComponent,
                        windows: seq[FlowLayoutWindow])
+
+proc flowStopPlace(location: types.Location): FlowStopPlace =
+  FlowStopPlace(
+    key: if location.key.isNil: "" else: $location.key,
+    path: if location.path.isNil: "" else: $location.path,
+    functionFirst: location.functionFirst,
+    functionLast: location.functionLast,
+    rrTicks: location.rrTicks,
+    line: location.line)
 
 proc loadFlow*(self: EditorViewComponent, location: types.Location) =
   ## Give this editor a fresh inline-flow component for the stop at
@@ -4944,47 +4954,13 @@ method onCompleteMove*(self: EditorViewComponent, response: MoveState) {.async.}
         # the slider DOM alive during rapid slider drags (no focus loss) and
         # avoids accumulating handoffFlow chains that cause view-zone duplication.
         #
-        # "Same function" detection:
-        #   Primary: compare functionFirst+functionLast+path from the move
-        #     response. The backend (dap_handler.rs) enriches every ct/complete-move
-        #     Location with the enclosing function's first/last source lines.
-        #     When they match the stored values from the last onCompleteMove call,
-        #     we're still inside the same function body.
-        #   Fallback (functionFirst==0, i.e. backend didn't enrich): use the
-        #     rrTicks range of the current flow window's steps (rr traces) or
-        #     the source-line range (DB traces with all rrTicks==0).
-        let canReuseFlow = block:
-          if self.flow.isNil or self.flow.flow.isNil:
-            false
-          else:
-            let prevFunctionFirst = self.flow.location.functionFirst
-            let newFunctionFirst = response.location.functionFirst
-            if prevFunctionFirst > 0 and newFunctionFirst > 0:
-              # Backend enriched both locations: direct function-bounds comparison.
-              self.flow.location.path == response.location.path and
-              prevFunctionFirst == newFunctionFirst and
-              self.flow.location.functionLast == response.location.functionLast
-            elif self.flow.flow.steps.len == 0:
-              false
-            else:
-              # Fallback: infer from execution range
-              let newTicks = response.location.rrTicks
-              if newTicks != 0:
-                # rr trace: same function call = rrTicks within step range
-                var minTicks = self.flow.flow.steps[0].rrTicks
-                var maxTicks = minTicks
-                for step in self.flow.flow.steps:
-                  if step.rrTicks < minTicks: minTicks = step.rrTicks
-                  if step.rrTicks > maxTicks: maxTicks = step.rrTicks
-                newTicks >= minTicks and newTicks <= maxTicks
-              else:
-                # DB trace (rrTicks=0): use source-line range
-                var minPos = self.flow.flow.steps[0].line
-                var maxPos = minPos
-                for step in self.flow.flow.steps:
-                  if step.line < minPos: minPos = step.line
-                  if step.line > maxPos: maxPos = step.line
-                response.location.line >= minPos and response.location.line <= maxPos
+        # `sameCallAsWindow` decides: by the call's key, then by the function's
+        # lines (the backend fills them in on every ct/complete-move it can),
+        # then by what the window covers.
+        let canReuseFlow =
+          not self.flow.isNil and not self.flow.flow.isNil and
+          self.flow.flow[].sameCallAsWindow(
+            flowStopPlace(self.flow.location), flowStopPlace(response.location))
         if canReuseFlow:
           discard  # FlowComponent.onCompleteMove (below) handles in-place update
         else:

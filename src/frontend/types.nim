@@ -1612,6 +1612,9 @@ type
     lineWidgets*: JsAssoc[int, js]
     loopColumnMinWidth*: int
     loopLineSteps*: JsAssoc[int, int]
+    severalLoopLines*: seq[int]
+      ## `flow_layout.linesOfSeveralLoops` of `severalLoopLinesOf`.
+    severalLoopLinesOf*: FlowWindowRef
     loopStates*: JsAssoc[int, LoopState]
     maxLoopActiveIterationOffset*: float
     maxFlowLineWidth*: int

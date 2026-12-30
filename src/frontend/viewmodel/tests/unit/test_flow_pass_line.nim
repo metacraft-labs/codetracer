@@ -251,3 +251,150 @@ suite "Omniscience — the check that ended a loop, shown once the debugger has 
     # Another outer round selected: not its value.
     check window.passStepForLine(1, 2, 4, intervalStep = 7) == NoStep
     check window.passStepForLine(1, 0, 4, intervalStep = 7) == NoStep
+
+proc skippedInnerWindow(): FlowLayoutWindow =
+  ## The steps the window received for `cond_while` (test-programs/python/
+  ## nested_loops.py) in its first three outer passes: a `while` over lines
+  ## 28..30 inside a `for` over lines 24..31, under an `if` the second outer
+  ## pass did not take. Step 12 is the check that ended the inner loop in the
+  ## first outer pass; it belongs to that pass, on the inner loop's line.
+  FlowLayoutWindow(
+    loops: @[
+      FlowLayoutLoop(),
+      FlowLayoutLoop(first: 24, last: 31, registeredLine: 24,
+                     rrTicksForIterations: @[217, 229, 233],
+                     iterationSteps: @[
+                       @[(line: 24, stepCount: 0), (line: 25, stepCount: 1)],
+                       @[(line: 24, stepCount: 6), (line: 25, stepCount: 7)],
+                       @[(line: 24, stepCount: 8), (line: 25, stepCount: 9)]]),
+      FlowLayoutLoop(first: 28, last: 30, registeredLine: 28,
+                     rrTicksForIterations: @[221, 224, 237],
+                     iterationSteps: @[
+                       @[(line: 28, stepCount: 2), (line: 29, stepCount: 3)],
+                       @[(line: 28, stepCount: 4), (line: 29, stepCount: 5)],
+                       @[(line: 28, stepCount: 10), (line: 29, stepCount: 11)]])],
+    steps: @[
+      st(0, 24, 1, 0, 217), st(1, 25, 1, 0, 218),
+      st(2, 28, 2, 0, 221), st(3, 29, 2, 0, 222),
+      st(4, 28, 2, 1, 224), st(5, 29, 2, 1, 225),
+      st(6, 24, 1, 1, 229), st(7, 25, 1, 1, 230),
+      st(8, 24, 1, 2, 233), st(9, 25, 1, 2, 234),
+      st(10, 28, 2, 2, 237), st(11, 29, 2, 2, 238),
+      st(12, 28, 1, 0, 227)])
+
+suite "Omniscience — the pass a loop shows, and the step its control is built from":
+
+  test "a nested loop the selected outer pass skipped shows no pass":
+    # Stopped on line 25 in the second outer pass: the inner loop's last pass
+    # begun is its second, of the first outer pass.
+    let window = skippedInnerWindow()
+    check window.shownPass(2, [NoPass, 1, 1]) == NoPass
+    check window.shownPass(1, [NoPass, 1, 1]) == 1
+
+  test "a nested loop shows its pass within the selected outer pass":
+    let window = skippedInnerWindow()
+    check window.shownPass(2, [NoPass, 0, 0]) == 0
+    check window.shownPass(2, [NoPass, 0, 1]) == 1
+    check window.shownPass(2, [NoPass, 2, 2]) == 2
+    # Stopped in the third outer pass before its inner loop: the second
+    # inner pass is the last begun, and it is another outer pass's.
+    check window.shownPass(2, [NoPass, 2, 1]) == NoPass
+
+  test "choosing an inner pass of another outer pass takes the outer loop along":
+    let window = innerAgainWindow()
+    # Stopped in the first outer pass; the inner loop's third pass ran in the
+    # second, its fifth in the third.
+    check window.selectionWithPass(2, 2, [NoPass, 0, 1]) == @[NoPass, 1, 2]
+    check window.selectionWithPass(2, 4, [NoPass, 0, 1]) == @[NoPass, 2, 4]
+    check window.selectionWithPass(2, 0, [NoPass, 2, 5]) == @[NoPass, 0, 0]
+    check window.shownPass(2, window.selectionWithPass(2, 2, [NoPass, 0, 1])) == 2
+    # The outer loop's own choice leaves the inner one where it is.
+    check window.selectionWithPass(1, 2, [NoPass, 0, 1]) == @[NoPass, 2, 1]
+    # No such pass, no such loop, a loop without a selection.
+    check window.selectionWithPass(2, 6, [NoPass, 0, 1]) == @[NoPass, 0, 1]
+    check window.selectionWithPass(2, NoPass, [NoPass, 0, 1]) == @[NoPass, 0, 1]
+    check window.selectionWithPass(3, 0, [NoPass, 0, 1]) == @[NoPass, 0, 1]
+    check window.selectionWithPass(2, 2, [NoPass, 0]) == @[NoPass, 0]
+
+  test "no pass selected, or none that exists":
+    let window = skippedInnerWindow()
+    check window.shownPass(2, [NoPass, 0, NoPass]) == NoPass
+    check window.shownPass(2, [NoPass, 0, 3]) == NoPass
+    check window.shownPass(2, [NoPass, 0]) == NoPass
+    check window.shownPass(3, [NoPass, 0, 0]) == NoPass
+    check window.shownPass(NoPass, [NoPass, 0, 0]) == NoPass
+
+  test "after the loop, its control is built from its last pass, not from the ending check":
+    let window = endedLoopWindow()
+    let control = window.loopControlStep(1, 1)
+    check control != NoStep
+    check window.steps[control].loopIndex == 1
+    check window.steps[control].iteration == 1
+    check window.steps[control].line == window.loops[1].registeredLine
+
+  test "a pass without a step on the registered line takes the last one before it":
+    var window = skippedInnerWindow()
+    window.loops[2].iterationSteps[2] = @[(line: 29, stepCount: 11)]
+    window.steps[10].line = 29
+    check window.loopControlStep(2, 2) == 4
+    check window.loopControlStep(2, 1) == 4
+    check window.loopControlStep(2, 0) == 2
+    # No pass selected: the first there is.
+    check window.loopControlStep(2, NoPass) == 2
+
+  test "a loop whose registered line never ran, and a loop that does not exist":
+    var window = skippedInnerWindow()
+    window.loops[2].registeredLine = 27
+    check window.loopControlStep(2, 1) == NoStep
+    # Only the ending check stands on the registered line: not its own step.
+    window.loops[2].registeredLine = 28
+    for own in [2, 4, 10]:
+      window.steps[own].line = 29
+    for pass in window.loops[2].iterationSteps.mitems:
+      pass = @[]
+    check window.loopControlStep(2, 1) == NoStep
+    check window.loopControlStep(3, 0) == NoStep
+    check window.loopControlStep(NoPass, 0) == NoStep
+
+suite "Omniscience — a stop in the window's own call, or in another one":
+
+  let window = FlowLayoutWindow(steps: @[
+    FlowLayoutStep(line: 1, rrTicks: 1), FlowLayoutStep(line: 30, rrTicks: 280)])
+
+  func at(key: string; first, last, ticks: int; line = 12; path = "a.rb"): FlowStopPlace =
+    FlowStopPlace(key: key, path: path, functionFirst: first, functionLast: last,
+                  rrTicks: ticks, line: line)
+
+  test "a function called from a script's top level is another call":
+    # The top level has no lines of its own, and its ticks span the call.
+    check not window.sameCallAsWindow(at("0", 0, 0, 1), at("1", 12, 21, 32))
+    check not window.sameCallAsWindow(at("", 0, 0, 1), at("", 12, 21, 32))
+    check not window.sameCallAsWindow(at("1", 12, 21, 32), at("0", 0, 0, 41))
+
+  test "a second call of the same function is another call":
+    check not window.sameCallAsWindow(at("1", 12, 21, 32), at("2", 12, 21, 60))
+
+  test "a step within one call stays in its window":
+    check window.sameCallAsWindow(at("1", 12, 21, 32), at("1", 12, 21, 36))
+    check window.sameCallAsWindow(at("0", 0, 0, 1), at("0", 0, 0, 41))
+    # An engine that names no calls: the function's lines decide.
+    check window.sameCallAsWindow(at("", 12, 21, 32), at("", 12, 21, 36))
+    check not window.sameCallAsWindow(at("", 12, 21, 32), at("", 23, 33, 36))
+
+  test "a script's top level on a function's `def` line is still the top level":
+    # The engine names one call for both and reports the function's lines there.
+    check window.sameCallAsWindow(at("0", 0, 0, 1), at("0", 12, 21, 2))
+    check window.sameCallAsWindow(at("0", 12, 21, 2), at("0", 0, 0, 3))
+    check not window.sameCallAsWindow(at("0", 0, 0, 1), at("0", 12, 21, 300))
+    # The emulator's key is only the depth: other lines are another function.
+    check not window.sameCallAsWindow(at("1", 12, 21, 32), at("1", 23, 33, 60))
+
+  test "neither call nor function known: what the window covers":
+    check window.sameCallAsWindow(at("", 0, 0, 1), at("", 0, 0, 280))
+    check not window.sameCallAsWindow(at("", 0, 0, 1), at("", 0, 0, 281))
+    check window.sameCallAsWindow(at("", 0, 0, 0), at("", 0, 0, 0, line = 30))
+    check not window.sameCallAsWindow(at("", 0, 0, 0), at("", 0, 0, 0, line = 31))
+    check not FlowLayoutWindow().sameCallAsWindow(at("", 0, 0, 1), at("", 0, 0, 1))
+
+  test "another file is another window":
+    check not window.sameCallAsWindow(at("1", 12, 21, 32), at("1", 12, 21, 36, path = "b.rb"))

@@ -26,7 +26,7 @@
 ##
 ## Lane: `renderer-dom` (`nim js -d:ctRenderer`, run by `jsdom-run.mjs`).
 
-import std/[dom, json, jsffi, os, unittest]
+import std/[dom, json, jsffi, os, strutils, tables, unittest]
 import ./legacy_loop_dom_bootstrap
 
 import isonim/core/[owner, signals]
@@ -78,7 +78,8 @@ proc decodedWindow(): tuple[window: FlowLayoutWindow, ticks: int] =
     dispose()
   (window, view["location"]{"rrTicks"}.getInt(0))
 
-proc drawingComponent(window: FlowLayoutWindow; ticks: int): FlowComponent =
+proc drawingComponent(window: FlowLayoutWindow; ticks: int;
+                      ui = FlowParallel): FlowComponent =
   let path = window.highLevelPath
   setBodyHtml(cstring("""<div class="line-numbers" style="width:40px"></div>
     <div data-label="""" & path & """"><div id="editorComponent-7"><div class="monaco-editor">
@@ -92,7 +93,7 @@ proc drawingComponent(window: FlowLayoutWindow; ticks: int): FlowComponent =
   result = FlowComponent(
     id: 11,
     data: Data(config: Config(flow: FlowConfigObjWrapper(enabled: true,
-                                                         realFlowUI: FlowParallel)),
+                                                         realFlowUI: ui)),
                sessions: @[ReplaySession(services: Services(
                  editor: EditorService(active: cstring(path))))]),
     editorUI: ed,
@@ -215,6 +216,383 @@ suite "the desktop presents a flow value when it draws it":
     ck newOnTarget > 0
     ck newElsewhere == 0
     ck added == newOnTarget
+    fc.clear()
+
+proc nestedWindow(): FlowLayoutWindow =
+  ## A loop on lines 4..12 with three rounds (ticks 100, 200, 300) around one on
+  ## lines 8..10 that ran twice in the first round, not at all in the second
+  ## and once in the third. Steps 6, 13 and 14 are the checks that ended a
+  ## loop, each a step of the code around it. Every step has one value.
+  result = FlowLayoutWindow(
+    key: "1", highLevelPath: "/tmp/demo/nested.py", functionName: "nested",
+    finished: true,
+    loops: @[
+      FlowLayoutLoop(base: -1),
+      FlowLayoutLoop(base: -1, first: 4, last: 12, registeredLine: 4, iteration: 3,
+                     rrTicksForIterations: @[100, 200, 300]),
+      FlowLayoutLoop(base: 1, first: 8, last: 10, registeredLine: 8, iteration: 3,
+                     rrTicksForIterations: @[110, 120, 310])])
+  for at in [(4, 1, 0, 100), (5, 1, 0, 101), (8, 2, 0, 110), (9, 2, 0, 111),
+             (8, 2, 1, 120), (9, 2, 1, 121), (8, 1, 0, 130),
+             (4, 1, 1, 200), (5, 1, 1, 201),
+             (4, 1, 2, 300), (5, 1, 2, 301), (8, 2, 2, 310), (9, 2, 2, 311),
+             (8, 1, 2, 320), (4, 0, 0, 400), (14, 0, 0, 401)]:
+    let (line, loop, pass, ticks) = at
+    let n = result.steps.len
+    result.steps.add FlowLayoutStep(
+      stepCount: n, line: line, loopIndex: loop, iteration: pass, rrTicks: ticks,
+      beforeValues: @[FlowValueText(expression: "x", text: $n, value: %n)],
+      exprOrder: @["x"])
+    result.positionStepCounts.mgetOrPut(line, @[]).add n
+    if loop > 0:
+      result.loops[loop].stepCounts.add n
+      # The check that ended the inner loop is in no table.
+      if line != 8 or loop == 2:
+        while result.loops[loop].iterationSteps.len <= pass:
+          result.loops[loop].iterationSteps.add @[]
+        result.loops[loop].iterationSteps[pass].add (line: line, stepCount: n)
+
+type At = tuple[line, loop, pass, ticks: int]
+
+proc windowOf(loops: seq[FlowLayoutLoop]; steps: openArray[At]): FlowLayoutWindow =
+  ## A window whose step `n` has the value `n`. A step on a line of a loop it
+  ## does not belong to is the check that ended that loop: it is in no table.
+  result = FlowLayoutWindow(key: "1", highLevelPath: "/tmp/demo/header.py",
+                            functionName: "header", finished: true, loops: loops)
+  for (line, loop, pass, ticks) in steps:
+    let n = result.steps.len
+    result.steps.add FlowLayoutStep(
+      stepCount: n, line: line, loopIndex: loop, iteration: pass, rrTicks: ticks,
+      beforeValues: @[FlowValueText(expression: "x", text: $n, value: %n)],
+      exprOrder: @["x"])
+    result.positionStepCounts.mgetOrPut(line, @[]).add n
+    if loop > 0:
+      result.loops[loop].stepCounts.add n
+      if result.innermostLoopAt(line) == loop:
+        while result.loops[loop].iterationSteps.len <= pass:
+          result.loops[loop].iterationSteps.add @[]
+        result.loops[loop].iterationSteps[pass].add (line: line, stepCount: n)
+
+proc twoLineHeaders(): FlowLayoutWindow =
+  ## `while (a and` / `b):` on lines 4..5 around another on lines 8..9. The
+  ## inner loop is ended by its second line in the first round of the outer one
+  ## (steps 9, 10) and by its first line in the second (step 17); the outer
+  ## loop by its second line (steps 18, 19).
+  windowOf(@[
+      FlowLayoutLoop(base: -1),
+      FlowLayoutLoop(base: -1, first: 4, last: 12, registeredLine: 4, iteration: 2,
+                     rrTicksForIterations: @[100, 200]),
+      FlowLayoutLoop(base: 1, first: 8, last: 10, registeredLine: 8, iteration: 3,
+                     rrTicksForIterations: @[110, 120, 210])], [
+    (4, 1, 0, 100), (5, 1, 0, 101), (6, 1, 0, 102),
+    (8, 2, 0, 110), (9, 2, 0, 111), (10, 2, 0, 112),
+    (8, 2, 1, 120), (9, 2, 1, 121), (10, 2, 1, 122), (8, 1, 0, 130), (9, 1, 0, 131),
+    (4, 1, 1, 200), (5, 1, 1, 201), (6, 1, 1, 202),
+    (8, 2, 2, 210), (9, 2, 2, 211), (10, 2, 2, 212), (8, 1, 1, 220),
+    (4, 0, 0, 300), (5, 0, 0, 301), (14, 0, 0, 302)])
+
+proc endedOnItsSecondLine(): FlowLayoutWindow =
+  ## `while (a or` / `b):` on lines 4..5: only the check that ended the loop
+  ## reached the second line.
+  windowOf(@[
+      FlowLayoutLoop(base: -1),
+      FlowLayoutLoop(base: -1, first: 4, last: 6, registeredLine: 4, iteration: 2,
+                     rrTicksForIterations: @[100, 110])], [
+    (4, 1, 0, 100), (6, 1, 0, 101), (4, 1, 1, 110), (6, 1, 1, 111),
+    (4, 0, 0, 120), (5, 0, 0, 121), (14, 0, 0, 122)])
+
+proc secondLineInOneRound(): FlowLayoutWindow =
+  ## The same loop, whose first round reached the second line and whose second
+  ## round did not.
+  windowOf(@[
+      FlowLayoutLoop(base: -1),
+      FlowLayoutLoop(base: -1, first: 4, last: 6, registeredLine: 4, iteration: 2,
+                     rrTicksForIterations: @[100, 110])], [
+    (4, 1, 0, 100), (5, 1, 0, 101), (6, 1, 0, 102), (4, 1, 1, 110), (6, 1, 1, 111),
+    (4, 0, 0, 120), (5, 0, 0, 121), (14, 0, 0, 122)])
+
+proc oneAfterTheOther(): FlowLayoutWindow =
+  ## Two loops, on lines 4..5 and 8..9, with two rounds each.
+  windowOf(@[
+      FlowLayoutLoop(base: -1),
+      FlowLayoutLoop(base: -1, first: 4, last: 5, registeredLine: 4, iteration: 2,
+                     rrTicksForIterations: @[100, 110]),
+      FlowLayoutLoop(base: -1, first: 8, last: 9, registeredLine: 8, iteration: 2,
+                     rrTicksForIterations: @[200, 210])], [
+    (4, 1, 0, 100), (5, 1, 0, 101), (4, 1, 1, 110), (5, 1, 1, 111), (4, 0, 0, 120),
+    (8, 2, 0, 200), (9, 2, 0, 201), (8, 2, 1, 210), (9, 2, 1, 211), (8, 0, 0, 220),
+    (14, 0, 0, 221)])
+
+proc stoppedIn(window: FlowLayoutWindow; ticks: int; ui = FlowParallel): FlowComponent =
+  result = drawingComponent(window, ticks, ui)
+  # No step chosen by hand yet, as `loadFlow` starts a component.
+  result.activeStep = FlowLayoutStep(rrTicks: -1)
+  result.redrawFlow()
+
+proc stoppedAt(ticks: int; ui = FlowParallel): FlowComponent =
+  stoppedIn(nestedWindow(), ticks, ui)
+
+proc shownOn(fc: FlowComponent; line: int): seq[int] =
+  ## The steps whose values stand beside `line`, where the user sees them.
+  if fc.flowLines.hasKey(line) and not fc.flowLines[line].contentWidget.isNil:
+    let widget = cast[JsObject](fc.flowLines[line].contentWidget).getDomNode()
+    if widget.style.display.to(cstring) == cstring"none": return
+  for step in fc.flow.steps:
+    if step.line == line and fc.stepNodes.hasKey(step.stepCount) and
+       cast[JsObject](fc.stepNodes[step.stepCount]).style.display.to(cstring) != cstring"none":
+      result.add step.stepCount
+
+proc moveTo(fc: FlowComponent; ticks, line: int) =
+  ## A stop in the same call: the window stays and is updated in place.
+  fc.activeStep = FlowLayoutStep(rrTicks: -1) # as the editor does on a move
+  fc.location.rrTicks = ticks
+  fc.location.line = line
+  fc.updateFlowOnMove(ticks, line)
+
+proc multilineOn(fc: FlowComponent; line: int): seq[string] =
+  ## The values the multiline display shows under `line`.
+  if fc.multilineValuesDoms.hasKey(line):
+    for _, node in fc.multilineValuesDoms[line]:
+      let element = cast[Element](node)
+      if cast[JsObject](element).style.display.to(cstring) == cstring"none": continue
+      for value in element.querySelectorAll(cstring".ct-omni-value"):
+        var digits = ""
+        for c in $value.textContent:
+          if c in {'0' .. '9'}: digits.add c
+        result.add digits
+
+proc roundOf(fc: FlowComponent; line: int): string =
+  ## The round the loop control at `line` says is shown.
+  $fc.flowLoops[line].flowDom.querySelector(cstring".flow-loop-textarea").toJs.value.to(cstring)
+
+suite "each line of a loop shows the round shown, its own line included":
+
+  test "inside a nested round: that round's steps, one on each line":
+    let fc = stoppedAt(111)
+    ck fc.shownOn(4) == @[0]
+    ck fc.shownOn(5) == @[1]
+    ck fc.shownOn(8) == @[2]
+    ck fc.shownOn(9) == @[3]
+    fc.clear()
+
+  test "after the nested loop, in the same outer round: the check that ended it":
+    let fc = stoppedAt(135)
+    ck fc.shownOn(4) == @[0]
+    ck fc.shownOn(8) == @[6]
+    ck fc.shownOn(9) == @[5]
+    fc.clear()
+
+  test "an outer round that skipped the nested loop shows nothing on its lines":
+    let fc = stoppedAt(201)
+    ck fc.shownOn(4) == @[7]
+    ck fc.shownOn(5) == @[8]
+    ck fc.shownOn(8).len == 0
+    ck fc.shownOn(9).len == 0
+    # Its control is there, to go to a round it did run.
+    ck fc.flowLoops.hasKey(8)
+    fc.clear()
+
+  test "stepping on into the round that skipped it takes the values down":
+    let fc = stoppedAt(111)
+    fc.location.rrTicks = 201
+    fc.updateFlowOnMove(201, 5)
+    ck fc.shownOn(8).len == 0
+    ck fc.shownOn(9).len == 0
+    fc.clear()
+
+  test "after both loops: their last rounds, and the check that ended the outer one":
+    let fc = stoppedAt(401)
+    ck fc.shownOn(4) == @[14]
+    ck fc.shownOn(5) == @[10]
+    ck fc.shownOn(8) == @[13]
+    ck fc.shownOn(9) == @[12]
+    ck fc.shownOn(14) == @[15]
+    fc.clear()
+
+  test "a nested round of another outer round is drawn as soon as it is chosen":
+    let fc = stoppedAt(111)
+    ck fc.showLoopIteration(2, 2, 8).iteration == 2
+    ck fc.shownOn(8) == @[11]
+    ck fc.shownOn(9) == @[12]
+    ck fc.shownOn(4) == @[9]
+    ck fc.shownOn(5) == @[10]
+    ck fc.roundOf(4) == "2"
+    fc.clear()
+
+  test "a round chosen after the loop replaces the check that ended it":
+    let fc = stoppedAt(401)
+    ck fc.showLoopIteration(1, 0, 4).iteration == 0
+    ck fc.shownOn(4) == @[0]
+    ck fc.shownOn(5) == @[1]
+    fc.clear()
+
+  test "moving in place, into, out of and past the loops: one step on each own line":
+    let fc = stoppedAt(111)
+    for (ticks, line, outer, inner) in [
+        (121, 9, @[0], @[4]), (135, 11, @[0], @[6]), (201, 5, @[7], newSeq[int]()),
+        (311, 9, @[9], @[11]), (401, 14, @[14], @[13]), (111, 9, @[0], @[2]),
+        (401, 14, @[14], @[13]), (135, 11, @[0], @[6]), (121, 9, @[0], @[4])]:
+      fc.moveTo(ticks, line)
+      checkpoint "at " & $ticks
+      ck fc.shownOn(4) == outer
+      ck fc.shownOn(8) == inner
+    fc.clear()
+
+  test "a nested round chosen from outside its loop is drawn on the loop's line too":
+    for (ticks, line) in [(135, 11), (401, 14)]:
+      let fc = stoppedAt(ticks)
+      ck fc.showLoopIteration(2, 0, 8).iteration == 0
+      checkpoint "from " & $ticks
+      ck fc.shownOn(8) == @[2]
+      ck fc.shownOn(9) == @[3]
+      ck fc.shownOn(4) == @[0]
+      # There, and on: the choice is over.
+      fc.moveTo(ticks, line)
+      ck fc.shownOn(8) == (if ticks == 135: @[6] else: @[13])
+      fc.clear()
+
+  test "the multiline display shows the same steps":
+    let fc = stoppedAt(111, FlowMultiline)
+    ck fc.multilineOn(4) == @["0"]
+    ck fc.multilineOn(8) == @["2"]
+    for (ticks, line, outer, inner) in [
+        (121, 9, @["0"], @["4"]), (135, 11, @["0"], @["6"]),
+        (201, 5, @["7"], newSeq[string]()), (401, 14, @["14"], @["13"]),
+        (111, 9, @["0"], @["2"])]:
+      fc.moveTo(ticks, line)
+      checkpoint "at " & $ticks
+      ck fc.multilineOn(4) == outer
+      ck fc.multilineOn(8) == inner
+    fc.clear()
+    let after = stoppedAt(401, FlowMultiline)
+    after.updateFlowOnMove(401, 14) # as `adoptWindows` does after drawing
+    ck after.multilineOn(4) == @["14"]
+    ck after.multilineOn(8) == @["13"]
+    after.clear()
+
+suite "a loop's header over two lines":
+
+  const stops = [ # ticks, line of the stop, and the step beside lines 4, 5, 8, 9
+    (112, 10, 0, 1, 3, 4), (122, 10, 0, 1, 6, 7), (135, 12, 0, 1, 9, 10),
+    (212, 10, 11, 12, 14, 15), (225, 12, 11, 12, 17, 15), (302, 14, 18, 19, 17, 15)]
+
+  test "each line of it shows one step, where the debugger stops":
+    for (ticks, line, a, b, c, d) in stops:
+      let fc = stoppedIn(twoLineHeaders(), ticks)
+      checkpoint "at " & $ticks
+      for drawing in 1 .. 2:
+        ck fc.shownOn(4) == @[a]
+        ck fc.shownOn(5) == @[b]
+        ck fc.shownOn(8) == @[c]
+        ck fc.shownOn(9) == @[d]
+        fc.reloadFlow() # as the timers do
+      fc.clear()
+
+  test "and after moving in place, forwards and back":
+    for start in stops:
+      let fc = stoppedIn(twoLineHeaders(), start[0])
+      for (ticks, line, a, b, c, d) in stops:
+        fc.moveTo(ticks, line)
+        checkpoint "from " & $start[0] & " to " & $ticks
+        for drawing in 1 .. 2:
+          ck fc.shownOn(4) == @[a]
+          ck fc.shownOn(5) == @[b]
+          ck fc.shownOn(8) == @[c]
+          ck fc.shownOn(9) == @[d]
+          fc.reloadFlow() # as the timers do
+      fc.clear()
+
+  test "in the multiline display too":
+    for start in stops:
+      let fc = stoppedIn(twoLineHeaders(), start[0], FlowMultiline)
+      for (ticks, line, a, b, c, d) in stops:
+        fc.moveTo(ticks, line)
+        checkpoint "from " & $start[0] & " to " & $ticks
+        for drawing in 1 .. 2:
+          ck fc.multilineOn(4) == @[$a]
+          ck fc.multilineOn(5) == @[$b]
+          ck fc.multilineOn(8) == @[$c]
+          ck fc.multilineOn(9) == @[$d]
+          fc.reloadFlow() # as the timers do
+      fc.clear()
+
+  test "a round chosen after the loops is shown on all of it":
+    let fc = stoppedIn(twoLineHeaders(), 302)
+    ck fc.showLoopIteration(2, 0, 8).iteration == 0
+    ck fc.shownOn(4) == @[0]
+    ck fc.shownOn(5) == @[1]
+    ck fc.shownOn(8) == @[3]
+    ck fc.shownOn(9) == @[4]
+    fc.clear()
+
+  test "a line only the ending check reached has a value only after the loop":
+    for ui in [FlowParallel, FlowMultiline]:
+      let fc = stoppedIn(endedOnItsSecondLine(), 101, ui)
+      proc second(): int =
+        if ui == FlowParallel: fc.shownOn(5).len else: fc.multilineOn(5).len
+      ck second() == 0
+      fc.moveTo(122, 14)
+      ck second() == 1
+      ck fc.showLoopIteration(1, 0, 4).iteration == 0
+      ck second() == 0
+      fc.moveTo(111, 6)
+      ck second() == 0
+      fc.clear()
+
+  test "a second line that some rounds reached stays after a second drawing":
+    for ui in [FlowParallel, FlowMultiline]:
+      let fc = stoppedIn(secondLineInOneRound(), 122, ui)
+      proc second(): string =
+        if ui == FlowParallel: $fc.shownOn(5) else: "@[" & fc.multilineOn(5).join(", ") & "]"
+      for (ticks, line, shown) in [(122, 14, "@[6]"), (111, 6, "@[]"),
+                                   (102, 6, "@[1]"), (122, 14, "@[6]")]:
+        fc.moveTo(ticks, line)
+        for drawing in 1 .. 2:
+          checkpoint $ui & " at " & $ticks & ", drawing " & $drawing
+          ck second() == shown
+          fc.reloadFlow()
+      ck fc.showLoopIteration(1, 0, 4).iteration == 0
+      ck second() == "@[1]"
+      ck fc.showLoopIteration(1, 1, 4).iteration == 1
+      ck second() == "@[]"
+      fc.clear()
+      let fresh = stoppedIn(secondLineInOneRound(), 122, ui)
+      fresh.reloadFlow()
+      ck (if ui == FlowParallel: fresh.shownOn(5).len else: fresh.multilineOn(5).len) == 1
+      fresh.clear()
+
+suite "a round chosen by hand, until the debugger has arrived":
+
+  test "leaves a loop beside the chosen one as it is":
+    let fc = stoppedIn(oneAfterTheOther(), 221)
+    ck fc.shownOn(4) == @[4]
+    ck fc.shownOn(8) == @[9]
+    ck fc.showLoopIteration(1, 0, 4).iteration == 0
+    ck fc.shownOn(4) == @[0]
+    ck fc.shownOn(5) == @[1]
+    ck fc.shownOn(8) == @[9]
+    ck fc.shownOn(9) == @[8]
+    fc.clear()
+
+  test "stays chosen through a redraw":
+    let fc = stoppedIn(oneAfterTheOther(), 221)
+    ck fc.showLoopIteration(1, 0, 4).iteration == 0
+    fc.redrawFlow()
+    ck fc.roundOf(4) == "0"
+    ck fc.shownOn(4) == @[0]
+    ck fc.shownOn(5) == @[1]
+    ck fc.shownOn(8) == @[9]
+    ck fc.shownOn(9) == @[8]
+    fc.clear()
+
+  test "is over with the next move, in another file too":
+    let fc = stoppedIn(oneAfterTheOther(), 221)
+    ck fc.showLoopIteration(1, 0, 4).iteration == 0
+    discard fc.onCompleteMove(MoveState(location: types.Location(
+      highLevelPath: cstring"/tmp/demo/other.py", rrTicks: 221, line: 3)))
+    ck fc.activeStep.rrTicks == -1
+    ck fc.shownOn(4) == @[4]
+    ck fc.roundOf(4) == "1"
     fc.clear()
 
 echo "CHECKS: ", checks
