@@ -479,6 +479,10 @@ lint_step "cache-push without an upload login skips its work, or only builds on 
 lint_step "a shard that fails uploads what held its memory" \
 	bash ci/test/memory-sampler-test.sh
 
+# A container with little memory builds the dev shell one package at a time.
+lint_step "a dev shell is built within the container's memory" \
+	bash ci/test/realise-within-memory-test.sh
+
 # On a CI runner the dev shell re-anchors Repro hooks an older pinned build
 # wrote into a persistent runner's checkout; on a workstation it does not.
 lint_step "a CI dev shell re-anchors hooks another Repro build wrote" \
