@@ -11,9 +11,10 @@
 #     that aren't run in CI)
 #   - LSP / editor integrations (nim-langserver, rust-analyzer, …)
 #   - Multi-language compilers we don't yet exercise in any CI lane
-#     (lean4, fpc, gfortran, ldc, crystal, gnat, gprbuild, miden,
-#     forc, sui, cargo-build-sbf — keep them here so `ct record`
-#     works locally for these languages). The ones that build on
+#     (lean4, fpc, gfortran, ldc, crystal, gnat, gprbuild — keep them
+#     here so `ct record` works locally for these languages; forc,
+#     miden, cargo-build-sbf and sui are in `devShells.full`, see
+#     `contractCompilers` below). The ones that build on
 #     Darwin (fpc, gfortran, ldc, crystal) are in the shared list;
 #     the rest stay gated behind `!stdenv.isDarwin` with per-item
 #     reasons below.
@@ -28,6 +29,12 @@
   inputs',
   self',
   config,
+  # forc, miden, cargo-build-sbf and sui. On a machine that has to build this
+  # shell, these four are 5,560 of its 6,613 packages (measured in run
+  # 52652192322), and only the lanes that compile contracts use them. So they
+  # are in `devShells.full` and not in `devShells.default`; .envrc enters `full`.
+  # ci/test/dev-shell-contract-compilers-test.sh
+  contractCompilers ? false,
 }:
 let
   base = import ./ci-base.nix {
@@ -128,6 +135,14 @@ mkShell {
       toolchainsPkgs.gnat
       toolchainsPkgs.gprbuild
 
+      # AppImage build (local release artifacts).
+      inputs'.appimage-channel.legacyPackages.appimagekit
+      appimage-run
+      # lddtree is built for nixpkgs' default Python; see `binariesOnly` in
+      # ../python.nix.
+      (pythonEnv.binariesOnly "pax-utils-bin" [ pax-utils ])
+    ]
+    ++ pkgs.lib.optionals (contractCompilers && !stdenv.isDarwin) [
       # Blockchain recorder runtimes — not packaged for Darwin.
       # fails on aarch64-darwin: `error: attribute '<pkg>' missing` —
       # nix-blockchain-development's
@@ -140,13 +155,6 @@ mkShell {
       ourPkgs.miden # Miden compiler (codetracer-miden-recorder)
       ourPkgs.cargo-build-sbf # Solana BPF compiler (codetracer-solana-recorder)
       ourPkgs.sui # Sui compiler (codetracer-move-recorder)
-
-      # AppImage build (local release artifacts).
-      inputs'.appimage-channel.legacyPackages.appimagekit
-      appimage-run
-      # lddtree is built for nixpkgs' default Python; see `binariesOnly` in
-      # ../python.nix.
-      (pythonEnv.binariesOnly "pax-utils-bin" [ pax-utils ])
     ]
     ++ pkgs.lib.optionals stdenv.isDarwin [
       # macOS DMG build (local release artefacts).

@@ -505,7 +505,7 @@ jobs:
           LEG: ${{ matrix.leg }}
           EDITOR_OVERRIDE: ${{ matrix.shared-editor }}
         run: |
-          nix develop .#devShells.x86_64-linux.default --command bash -c '
+          nix develop .#devShells.x86_64-linux.full --command bash -c '
             set -e
             [ -n "$SCENARIO_LANE_SHARD" ] || unset SCENARIO_LANE_SHARD
             [ -z "$EDITOR_OVERRIDE" ] || export CODETRACER_SHARED_EDITOR="$EDITOR_OVERRIDE"

@@ -49,6 +49,7 @@ esac
 for target in \
 	.#devShells.x86_64-linux.ci.inputDerivation \
 	.#devShells.x86_64-linux.default.inputDerivation \
+	.#devShells.x86_64-linux.full.inputDerivation \
 	"github:metacraft-labs/codetracer-native-recorder/${recorder_rev}#devShells.x86_64-linux.default.inputDerivation" \
 	".?submodules=1#codetracer"; do
 	echo "== building ${target}"

@@ -600,19 +600,19 @@ jobs:
         # limit goes through the environment.
         run: |
           export NIX_CONFIG="${NIX_CONFIG:-}"$'\n''max-jobs = 3'$'\n''cores = 4'
-          nix develop .#devShells.x86_64-linux.default --command just build-recorder-siblings
+          nix develop .#devShells.x86_64-linux.full --command just build-recorder-siblings
 
       - name: Run recorder integration tests
         # Graceful skipping OFF (the recipe sets it): every recorder these tests
         # use is built above, and the Solana and Sway fixtures' compilers
-        # (cargo-build-sbf, forc) come from codetracer's Linux dev shell.
+        # (cargo-build-sbf, forc) come from codetracer's `full` dev shell.
         # CT_EMULATOR_EXTRA_NIM_PATHS: the emulator's `syscall_replay.nim`
         # imports `stew/endians2`, which `ct_emulator.nimble` does not declare;
         # codetracer's pinned `libs/nim-stew` and `libs/nim-result` supply it, as
         # in the other db-backend jobs.
         env:
           CT_EMULATOR_EXTRA_NIM_PATHS: ${{ github.workspace }}/libs/nim-stew/stew:${{ github.workspace }}/libs/nim-stew:${{ github.workspace }}/libs/nim-result
-        run: nix develop .#devShells.x86_64-linux.default --command just test-recorder-siblings
+        run: nix develop .#devShells.x86_64-linux.full --command just test-recorder-siblings
 
       - name: Upload test logs
         if: failure()

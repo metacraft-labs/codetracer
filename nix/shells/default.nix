@@ -53,6 +53,19 @@
             config
             ;
         };
+        # `default` and the contract compilers, for developers (.envrc) and for
+        # the CI lanes that compile contracts. See `contractCompilers` in
+        # ./main.nix.
+        full = import ./main.nix {
+          inherit
+            pkgs
+            inputs
+            self'
+            inputs'
+            config
+            ;
+          contractCompilers = true;
+        };
         ci = import ./ci.nix {
           inherit
             pkgs

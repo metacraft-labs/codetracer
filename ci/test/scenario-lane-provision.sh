@@ -51,8 +51,8 @@
 #           finds a recorder on PATH or through its
 #           CODETRACER_<NAME>_RECORDER_PATH (src/common/paths.nim); the
 #           variables are appended to $GITHUB_ENV for the lane's step. The
-#           lane's cargo-build-sbf, solc and anvil come from codetracer's dev
-#           shell, which the lane step runs in. Cairo's corelib comes from the
+#           lane's cargo-build-sbf, solc and anvil come from codetracer's `full`
+#           dev shell, which the lane step runs in. Cairo's corelib comes from the
 #           Cairo recorder's own scripts/fetch-cairo-corelib.sh (CAIRO_CORELIB_DIR).
 set -euo pipefail
 ws="$(cd .. && pwd)"

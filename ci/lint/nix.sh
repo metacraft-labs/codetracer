@@ -70,6 +70,11 @@ lint_step "every flake package is built by a CI job or excepted" \
 lint_step "the prebuilt tree-sitter-nim parser is what the grammar generates" \
 	bash ci/test/tree-sitter-nim-parser-test.sh
 
+# The four contract compilers are most of what a machine without our cache
+# builds for a dev shell, so only the lanes that use them enter a shell with them.
+lint_step "the contract compilers are in the full dev shell only" \
+	bash ci/test/dev-shell-contract-compilers-test.sh
+
 # Requires the host's Nix daemon and real local bare repositories, so this
 # belongs to the Nix lane rather than the lightweight shell-only lint lane.
 lint_step "Nix Git hooks in fresh worktrees" bash ci/test/nix-git-hooks-test.sh

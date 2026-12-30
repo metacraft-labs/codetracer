@@ -1010,7 +1010,7 @@ package codeTracer:
       description = "Run the continuous development build",
       activities = ["frontend"]
     task "nix-develop",
-      command = "nix develop '.?submodules=1' ${CODETRACER_NIX_OVERRIDE_FLAGS:-} -c bash",
+      command = "nix develop '.?submodules=1#full' ${CODETRACER_NIX_OVERRIDE_FLAGS:-} -c bash",
       description = "Enter the Nix shell with the detected sibling overrides"
     task "test", command = "just test",
       description = "Run the non-GUI test suite",
