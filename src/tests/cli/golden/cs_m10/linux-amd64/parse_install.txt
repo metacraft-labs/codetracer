@@ -1,4 +1,4 @@
-# ct install: 109 argv cases through ct's loader (the parse probe)
+# ct install: 110 argv cases through ct's loader (the parse probe)
 
 ### 1: bare
 argv: ct "install"
@@ -2383,5 +2383,31 @@ env: (none)
 exit: 0
 --- stdout
 <the short help page clispec renders for this request: ct install>
+--- stderr
+--- end
+
+### 110: Agent Harbor alone, the command `ct install --json` names
+argv: ct "install" "--agent-harbor" "--path=false" "--desktop=false" "--bpf=false"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = install
+  installCtOnPath = false
+  installCtDesktopFile = false
+  installBpf = false
+  installAgentHarbor = true
+  installJson = false
+VALIDATED replayInteractive = false
 --- stderr
 --- end

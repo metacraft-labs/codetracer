@@ -14,7 +14,7 @@ Record a short program in your language, open the trace, step backward to inspec
 Pick the snippet for your stack. Use `--` to separate `ct record` options from arguments passed to your program.
 
 :::note
-Python, Ruby, Go, Node.js, and Linux `rr` native recording run on Linux (directly, inside a Linux container, or over SSH). Browser JavaScript/TypeScript and WebAssembly record cross-platform, and portable `.ct` traces replay locally on Linux, macOS, and Windows. See the [Supported Languages & Platform Matrix](/get_started/supported_languages). `ct record` from the Linux package cannot record JavaScript/TypeScript or native programs (C, C++, Rust, Go, Nim) yet.
+Python, Ruby, Go, Node.js, and Linux `rr` native recording run on Linux (directly, inside a Linux container, or over SSH). `ct record` from the Linux package cannot record JavaScript/TypeScript or native programs (C, C++, Rust, Go, Nim) yet. Browser JavaScript/TypeScript and WebAssembly record cross-platform, and portable `.ct` traces replay locally on Linux, macOS, and Windows. See the [Supported Languages & Platform Matrix](/get_started/supported_languages).
 :::
 
 ### Python (Linux)
