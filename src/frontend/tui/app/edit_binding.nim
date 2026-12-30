@@ -677,6 +677,9 @@ proc closeActiveBuffer*(s: EditSession): string =
     return ""
   let at = s.active
   result = buf.path
+  # The core keeps the last documents' derivations for a switch back; a
+  # closed buffer's would stay alive until others pushed it out.
+  buf.doc.releaseDocument()
   s.buffers.delete(at)
   let gone = s.shown.find(result)
   if gone >= 0:

@@ -1,3 +1,4 @@
+import ../utilities/ct_output
 import std/[ os, strformat, uri ]
 import ../utilities/[ types, bounded_http ]
 import ../../common/[ config, trace_index ]
@@ -33,13 +34,13 @@ proc deleteTraceCommand*(id: string, controlId: string) =
   let config = loadConfig(folder=getCurrentDir(), inTest=false)
 
   if not config.traceSharing.enabled:
-    echo TRACE_SHARING_DISABLED_ERROR_MESSAGE
+    outputLine TRACE_SHARING_DISABLED_ERROR_MESSAGE
     quit(1)
 
   try:
     deleteRemoteFile(id, controlId, config)
   except CatchableError as e:
-    echo e.msg
+    outputLine e.msg
     quit(1)
 
   quit(0)

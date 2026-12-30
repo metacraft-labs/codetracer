@@ -250,3 +250,69 @@ when true:
       scribble(u)
       check d.state.doc == edited
       check d.timeline.text == edited
+
+when true:
+  suite "a closed document is let go":
+    test "releasing a document drops every derivation the core kept of it":
+      # The core keeps the last few documents' derivations for a switch
+      # back; a CLOSED document's would otherwise stay alive (its line index
+      # and view metrics: ~80 MB at 100,000 lines on JavaScript) until other
+      # documents pushed it out.
+      var lines = newSeqOfCap[string](20_000)
+      for i in 1 .. 20_000: lines.add "let closed_" & $i & " = " & $i
+      var d = initEditingDocument("closed.nim", lines.join("\n"), bkCua,
+                                  terminalWrapSettings(), 50, DesktopDelivery)
+      d.moveCaretTo(10_000, 4)
+      for k in ["x", "y", "Down", "z"]:
+        discard d.applyKey(editScopeOf(d), k, tick(40))
+      let handle = d.state.docText
+      check memoHolds(handle)
+      var other = initEditingDocument("open.nim", "kept open\n", bkCua,
+                                      terminalWrapSettings(), 50, DesktopDelivery)
+      discard other.applyKey(editScopeOf(other), "x", tick(40))
+      d.releaseDocument()
+      check not memoHolds(handle)
+      check memoHolds(other.state.docText)     # another document's is kept
+      # A released document still works: its next key derives it again.
+      discard d.applyKey(editScopeOf(d), "w", tick(40))
+      check d.state.doc.count('w') == 1
+
+    test "a document edited after the memo last read it is released through every edit path":
+      # The memo is keyed by the handle an operation last READ; each edit
+      # installs a new handle. A document whose last edit came after that
+      # read (another, already derived, document was worked on since) has
+      # its derivation kept under an earlier handle of its own, and
+      # releasing it must find that one too. Each edit path installs its handle its own way: the rope
+      # (an edit up to 64 KB), the whole-text fallback (a larger one), and
+      # undo's (here undoing the large one).
+      proc doc(tag: string): EditingDocument =
+        var lines = newSeqOfCap[string](4_000)
+        for i in 1 .. 4_000: lines.add "let " & tag & "_" & $i & " = " & $i
+        initEditingDocument(tag & ".nim", lines.join("\n"), bkCua,
+                            terminalWrapSettings(), 50, DesktopDelivery)
+      let big = repeat("q", 70_000)
+      for path in ["rope", "whole-text", "undo"]:
+        var d = doc("released_" & path)
+        var other = doc("worked_" & path)
+        other.moveCaretTo(10, 2)
+        discard other.applyKey(editScopeOf(other), "Right", tick(40))  # memo: other
+        d.moveCaretTo(2_000, 4)
+        discard d.applyKey(editScopeOf(d), "Right", tick(40))   # the memo reads d
+        let read = d.state.docText
+        case path
+        of "rope":
+          discard d.applyKey(editScopeOf(d), "x", tick(40))
+        of "whole-text":
+          discard d.applyNamed("insert-text", OpArgs(text: big), tick(40))
+        else:
+          discard d.applyNamed("insert-text", OpArgs(text: big), tick(1_500))
+          discard d.applyKey(editScopeOf(d), "Ctrl+z", tick(1_500))
+        check d.state.docText != read                 # the edit made a new handle
+        # Another document, already derived, is worked on: a motion finds
+        # its derivation, and d's stays in the memo under `read`.
+        discard other.applyKey(editScopeOf(other), "Left", tick(40))
+        check memoHolds(read)
+        d.releaseDocument()
+        check not memoHolds(read)                     # the earlier handle's entry too
+        check not memoHolds(d.state.docText)
+        check memoHolds(other.state.docText)

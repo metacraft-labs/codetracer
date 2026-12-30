@@ -24,6 +24,7 @@
 ##
 ## Asserted by `recorder_spawn_test.nim` beside this file.
 
+import ../utilities/ct_output
 import std/[os, osproc, streams, strutils, tempfiles, terminal]
 import recorder_output
 
@@ -43,7 +44,7 @@ proc relayRecorderOutput(p: Process): tuple[lines: seq[string], exitCode: int] =
   let stream = p.outputStream
   var line = ""
   while stream.readLine(line):
-    echo line
+    outputLine line
     flushFile(stdout)
     lines.add(line)
   (lines, p.waitForExit)

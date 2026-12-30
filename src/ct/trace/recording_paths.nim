@@ -21,6 +21,7 @@
 ## from a recording: `storeOwnRecordingSources`, `nim_sources` and `ct
 ## host`'s copy of the sources beside a `.ct` the user named.
 
+import ../utilities/ct_output
 import std/[json, os, strutils, tables]
 
 import trace_container
@@ -102,18 +103,18 @@ proc copyRecordingTree*(source, dest: string) =
   ## in `dest`; a file `dest` has already is kept, never replaced. `source`
   ## itself must not be a link.
   if symlinkExists(source):
-    echo "warning: left out the link ", source
+    outputLine "warning: left out the link ", source
     return
   createDir(dest)
   for kind, path in walkDir(source):
     let to = dest / path.extractFilename
     if symlinkExists(to):
-      echo "warning: left out ", path, ": a link is in its place"
+      outputLine "warning: left out ", path, ": a link is in its place"
       continue
     case kind
     of pcDir:
       if fileExists(to):
-        echo "warning: left out ", path, ": a file is in its place"
+        outputLine "warning: left out ", path, ": a file is in its place"
       else:
         copyRecordingTree(path, to)
     of pcFile:
@@ -122,9 +123,9 @@ proc copyRecordingTree*(source, dest: string) =
       elif isPlainFile(path):
         copyFile(path, to)
       else:
-        echo "warning: left out ", path, ": not a plain file"
+        outputLine "warning: left out ", path, ": not a plain file"
     of pcLinkToFile, pcLinkToDir:
-      echo "warning: left out the link ", path
+      outputLine "warning: left out the link ", path
 
 proc writeListFile*(path, text: string) =
   ## Write a list the recording keeps beside `files/` (`paths.json`,
@@ -250,7 +251,7 @@ proc normalizeRecordingPathList*(recordingDir: string; recordingRoot = "") =
     rawPaths = readPathList(listFile)
   except CatchableError as e:
     # A list that is not read lists nothing: no entry of it is shown.
-    echo "warning: could not read the recording's path list: ", e.msg
+    outputLine "warning: could not read the recording's path list: ", e.msg
     writeListFile(canonical, "[]")
     if symlinkExists(legacy) or fileExists(legacy):
       writeListFile(legacy, "[]")
@@ -276,7 +277,7 @@ proc listedNames(recordingDir, recordingRoot: string;
       if listed.name in spelt:
         let (spelling, first) = spelt[listed.name]
         if spelling != listed.spelling:
-          echo "warning: the recording lists ", raw, " and ", first,
+          outputLine "warning: the recording lists ", raw, " and ", first,
             ", which have one name in its files/ folder; only ", first,
             " is shown from it"
           listed = ListedPayload()
@@ -286,7 +287,7 @@ proc listedNames(recordingDir, recordingRoot: string;
       inc refused
     names.add listed.name
   if refused > 0:
-    echo "warning: ", refused, " of the recording's ", rawPaths.len,
+    outputLine "warning: ", refused, " of the recording's ", rawPaths.len,
       " source paths have no file in its files/ folder; their source is not shown"
   names
 
@@ -348,7 +349,7 @@ proc writePayloadAliases*(recordingDir, payloadPath: string) =
   try:
     rawPaths = readPathList(listFile)
   except CatchableError as e:
-    echo "warning: could not read the recording's path list: ", e.msg
+    outputLine "warning: could not read the recording's path list: ", e.msg
     return
   let payloadFileName = payloadPath.extractFilename
   for raw in rawPaths:
@@ -376,7 +377,7 @@ proc storeOwnRecordingSources*(paths: seq[string];
                              resolveDotParts = true).name
     if name.len == 0:
       if path.len > 0:
-        echo "warning: not copying the source ", path, " into the recording"
+        outputLine "warning: not copying the source ", path, " into the recording"
       continue
     let source =
       if isAbsoluteRecordingPath(path) or workdir.len == 0: path
@@ -412,5 +413,5 @@ proc storeOwnRecordingSources*(paths: seq[string];
     try:
       copyFile(source, target)
     except CatchableError as e:
-      echo "warning: could not copy the source ", source,
+      outputLine "warning: could not copy the source ", source,
         " into the recording: ", e.msg

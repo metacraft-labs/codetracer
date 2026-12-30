@@ -1,3 +1,4 @@
+import ../utilities/ct_output
 import std / [options, os, osproc, strutils, strformat ],
   ../utilities/[ env, zip ],
   ../cli/[ interactive_replay ],
@@ -91,7 +92,7 @@ import std / [options, os, osproc, strutils, strformat ],
 proc indexDiff*(tracePath: string) =
   let trace = findTraceForArgs(none(string), none(string), some(tracePath))
   if trace.isNil:
-    echo fmt"ERROR: can't find a trace with path {tracePath}"
+    outputLine fmt"ERROR: can't find a trace with path {tracePath}"
     quit(1)
   var structuredDiffPath = trace.outputFolder / "diff.json"
   let backend = dbBackendExe
@@ -107,7 +108,7 @@ proc indexDiff*(tracePath: string) =
       try:
         folder = expandFilename(trace.outputFolder)
       except OSError:
-        echo fmt"ERROR: the recording's folder {trace.outputFolder} is not there"
+        outputLine fmt"ERROR: the recording's folder {trace.outputFolder} is not there"
         quit(1)
     let process = startProcess(
       backend,
@@ -116,14 +117,14 @@ proc indexDiff*(tracePath: string) =
     let exitCode = waitForExit(process)
 
     if exitCode == 0:
-      echo "OK"
+      outputLine "OK"
       quit(0)
     else:
-      echo "ERROR: backend couldn't index diff: exit code ", exitCode
+      outputLine "ERROR: backend couldn't index diff: exit code ", exitCode
       quit(exitCode)
 
   else:
-    echo "WARN: trace already with indexed diff: not indexing again"
+    outputLine "WARN: trace already with indexed diff: not indexing again"
     quit(0)
 
   # discard runRecordedTrace(trace, test=false, recordCore=recordCore, indexDiff=true)
@@ -175,7 +176,7 @@ proc replay*(
       try:
         trace = importSessionManifest(sessionManifest)
       except CatchableError as e:
-        echo "error: ", e.msg
+        outputLine "error: ", e.msg
         quit(1)
     else:
       trace = findTraceForArgs(patternArg, recordingIdArg, traceFolderArg)
@@ -222,14 +223,14 @@ proc replay*(
               LangUnknown,
               traceKind = "db")
           except CatchableError as e:
-            echo fmt"error: failed to auto-import recording from " &
+            outputLine fmt"error: failed to auto-import recording from " &
                  candidateFolder & ": " & e.msg
             quit(1)
       if trace.isNil:
-        echo fmt"error: no recording matches id '{arg}'"
+        outputLine fmt"error: no recording matches id '{arg}'"
         quit(1)
     if trace.isNil:
-      echo "ERROR: can't find or import trace"
+      outputLine "ERROR: can't find or import trace"
       quit(1)
   runRecordedTrace(trace, test=false, recordCore=recordCore,
                    newTracePolicy=newTracePolicy,

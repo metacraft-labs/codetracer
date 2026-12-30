@@ -19,6 +19,7 @@
 ## absence is still deliberate: the cryptography lives in
 ## ``artifact_crypto.nim``, reached through the store, and an import here would
 ## once again make this file read as the place where it happens.
+import ../utilities/ct_output
 import std/[ terminal, options, strutils, strformat, os ]
 import ../../common/[ config, trace_index, paths, lang, types, ct_home ]
 import ../utilities/[ types, zip, language_detection, bounded_http ]
@@ -149,7 +150,7 @@ proc unpackOrQuit(downloaded: DownloadedArtifact, destination: string) =
   finally:
     discardArchive(downloaded)
   if refusal.len > 0:
-    echo "error: ", refusal
+    outputLine "error: ", refusal
     quit(1)
 
 proc importDownloadedRecording(downloaded: DownloadedArtifact,
@@ -182,9 +183,9 @@ proc importDownloadedRecording(downloaded: DownloadedArtifact,
       break
 
   if ctPath.len == 0:
-    echo "error: downloaded archive contains no `.ct` CTFS container; "
-    echo "  legacy 3-file materialized bundles are no longer accepted "
-    echo "  (see codetracer-specs/Trace-Files/CTFS-Migration-Guide.md)."
+    outputLine "error: downloaded archive contains no `.ct` CTFS container; "
+    outputLine "  legacy 3-file materialized bundles are no longer accepted "
+    outputLine "  (see codetracer-specs/Trace-Files/CTFS-Migration-Guide.md)."
     quit(1)
 
   # Best-effort language detection from the program name embedded in the
@@ -230,11 +231,11 @@ proc downloadTrace*(url: string,
   ## kind rather than unpacking it in the wrong place.
   let downloaded = downloadArtifact(url, token, baseUrl, secret)
   if downloaded.error.len > 0:
-    echo downloaded.error
+    outputLine downloaded.error
     quit(1)
   if downloaded.kind != akRecording:
     discardArchive(downloaded)
-    echo "error: '" & url & "' names a " &
+    outputLine "error: '" & url & "' names a " &
       kindSpec(downloaded.kind).wireToken & ", not a recording."
     quit(1)
   importDownloadedRecording(downloaded, url)
@@ -309,7 +310,7 @@ proc downloadTraceCommand*(traceDownloadUrl: string,
       if not runtime.isActive:
         raise newException(ValueError,
           "collaboration invite did not start an active native session")
-      echo fmt"OK: joined collaboration room {runtime.activeSession.roomId} " &
+      outputLine fmt"OK: joined collaboration room {runtime.activeSession.roomId} " &
         fmt"via {runtime.transport.kind}"
       return
 
@@ -322,20 +323,20 @@ proc downloadTraceCommand*(traceDownloadUrl: string,
     let source = secretSource(
       passwordStdin, passwordFile.get(""), bareDashInArgv())
     if source.error.len > 0:
-      echo "error: " & source.error
+      outputLine "error: " & source.error
       quit(1)
     var secret = ""
     if source.path.len > 0:
       let supplied = readSecretFromFile(source.path)
       if supplied.error.len > 0:
-        echo "error: " & supplied.error
+        outputLine "error: " & supplied.error
         quit(1)
       secret = supplied.secret
 
     let downloaded = downloadArtifact(
       traceDownloadUrl, token, baseUrl, secret)
     if downloaded.error.len > 0:
-      echo downloaded.error
+      outputLine downloaded.error
       quit(1)
 
     # The ONE per-kind step: put the bytes where that kind belongs, and say
@@ -367,7 +368,7 @@ proc downloadTraceCommand*(traceDownloadUrl: string,
       sealedForArtifactId = downloaded.sealedForArtifactId,
       accessKnown = downloaded.hasRecord)
     if isatty(stdout):
-      echo renderSharingView(received)
+      outputLine renderSharingView(received)
     else:
       # The SAME view a human is shown, machine-readable, on **stderr** — which
       # is where it has to go: the Electron download handler takes the WHOLE of
@@ -388,8 +389,8 @@ proc downloadTraceCommand*(traceDownloadUrl: string,
       # payload the service swapped (§10.3).
       for notice in received.notices & received.kindApiNotices:
         stderr.writeLine notice
-      echo locator
+      outputLine locator
 
   except CatchableError as e:
-    echo fmt"error: downloading file '{e.msg}'"
+    outputLine fmt"error: downloading file '{e.msg}'"
     quit(1)

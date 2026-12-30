@@ -10,6 +10,7 @@
 ## The discovery logic is the same one used by ``mcr_enrichment.nim``
 ## for upload-time enrichment: env var → sibling-of-ct → PATH.
 
+import ../utilities/ct_output
 import std/[ os, osproc ]
 
 import ../online_sharing/mcr_enrichment
@@ -51,17 +52,17 @@ proc traceExtractGfxCommand*(tracePath: string, outputDir: string): int =
   ## ``ct-mcr extract-gfx``.  Returns the child's exit code so the
   ## caller can ``quit()`` with it directly.
   if tracePath.len == 0:
-    echo "error: ct trace extract-gfx requires a trace path"
+    outputLine "error: ct trace extract-gfx requires a trace path"
     return 1
   if outputDir.len == 0:
-    echo "error: ct trace extract-gfx requires -o <output-dir>"
+    outputLine "error: ct trace extract-gfx requires -o <output-dir>"
     return 1
 
   let ctMcr = ctMcrOrError()
   if ctMcr.len == 0:
-    echo "error: ct-mcr binary not found."
-    echo "  Set CODETRACER_CT_MCR_CMD to its absolute path, "
-    echo "  drop it next to ct, or install it on PATH."
+    outputLine "error: ct-mcr binary not found."
+    outputLine "  Set CODETRACER_CT_MCR_CMD to its absolute path, "
+    outputLine "  drop it next to ct, or install it on PATH."
     return 1
 
   let args = @["extract-gfx", "-o", outputDir, tracePath]
@@ -80,29 +81,29 @@ proc traceExportCommand*(
   ## rejects an export call without it so the user is not silently
   ## handed a no-op.  Forwards to ``ct-mcr export``.
   if tracePath.len == 0:
-    echo "error: ct trace export requires a trace path"
+    outputLine "error: ct trace export requires a trace path"
     return 1
   if output.len == 0:
-    echo "error: ct trace export requires -o <output>"
+    outputLine "error: ct trace export requires -o <output>"
     return 1
   if not portable:
-    echo "error: ct trace export currently requires --portable."
-    echo "  Non-portable export shapes will be added in a future change."
+    outputLine "error: ct trace export currently requires --portable."
+    outputLine "  Non-portable export shapes will be added in a future change."
     return 1
 
   # The export adds the program files the recording names, read from this
   # machine: only for a recording the record command registered here.
   if not ownContainer(tracePath):
-    echo "error: ct trace export --portable exports only a recording made " &
+    outputLine "error: ct trace export --portable exports only a recording made " &
       "by ct record on this machine."
-    echo "  Record the program again with this version of ct to export it."
+    outputLine "  Record the program again with this version of ct to export it."
     return 1
 
   let ctMcr = ctMcrOrError()
   if ctMcr.len == 0:
-    echo "error: ct-mcr binary not found."
-    echo "  Set CODETRACER_CT_MCR_CMD to its absolute path, "
-    echo "  drop it next to ct, or install it on PATH."
+    outputLine "error: ct-mcr binary not found."
+    outputLine "  Set CODETRACER_CT_MCR_CMD to its absolute path, "
+    outputLine "  drop it next to ct, or install it on PATH."
     return 1
 
   let args = @["export", "--portable", "-o", output, expandFilename(tracePath)]
@@ -117,17 +118,17 @@ proc traceOmniscientPrepCommand*(tracePath: string, mode: string): int =
   ## ``ct-mcr omniscient-prep`` so backend-specific artifact production
   ## remains owned by the recorder component.
   if tracePath.len == 0:
-    echo "error: ct trace omniscient-prep requires a trace path"
+    outputLine "error: ct trace omniscient-prep requires a trace path"
     return 1
   if mode.len == 0:
-    echo "error: ct trace omniscient-prep requires --mode"
+    outputLine "error: ct trace omniscient-prep requires --mode"
     return 1
 
   let ctMcr = ctMcrOrError()
   if ctMcr.len == 0:
-    echo "error: ct-mcr binary not found."
-    echo "  Set CODETRACER_CT_MCR_CMD to its absolute path, "
-    echo "  drop it next to ct, or install it on PATH."
+    outputLine "error: ct-mcr binary not found."
+    outputLine "  Set CODETRACER_CT_MCR_CMD to its absolute path, "
+    outputLine "  drop it next to ct, or install it on PATH."
     return 1
 
   let args = @["omniscient-prep", tracePath, "--mode", mode]

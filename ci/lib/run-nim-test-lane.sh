@@ -454,6 +454,17 @@ mkdir -p test-logs "${cache_root}"
 # is absent altogether. CT_WASM_CC=emcc forces the old path.
 wasm_cc=emcc
 if [ "${backend}" = "wasm" ]; then
+	# EMSCRIPTEN'S CACHE, NOT /tmp. Unset, nixpkgs' emcc wrapper puts it in
+	# `/tmp/<emscripten>_cache`, which a tmp cleaner or a reboot empties under
+	# the lane (and on macOS /tmp is a symlink, which breaks emcc's system
+	# library builds). The web core's build already takes its cache from
+	# em-cache.sh; the wasm lanes now use the same one, seeded from the install's
+	# prebuilt sysroot. A caller's EM_CACHE still wins.
+	# shellcheck source=ci/lib/em-cache.sh
+	# shellcheck disable=SC1091 # resolved at runtime from $repo_root
+	source "${repo_root}/ci/lib/em-cache.sh"
+	ct_em_cache_prepare "${repo_root}" ||
+		echo "run-nim-test-lane: no persistent Emscripten cache; emcc keeps its default" >&2
 	# shellcheck source=ci/lib/wasm-dev-profile.sh
 	# shellcheck disable=SC1091 # resolved at runtime from $repo_root
 	source "${repo_root}/ci/lib/wasm-dev-profile.sh"

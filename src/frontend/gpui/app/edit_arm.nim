@@ -32,6 +32,7 @@
 ## route once, and a read-only buffer accepted a keystroke).
 
 import std/strutils
+import std/tables
 import codetracer_embed
 
 import ../../view_vocabulary/editor_surface
@@ -111,6 +112,27 @@ proc newGpuiVirtualReadOnlyArm*(uri, text: string;
   )
 
 proc text*(arm: GpuiEditArm): string = arm.doc.state.doc
+
+proc release*(arm: GpuiEditArm) =
+  ## The arm's file is closed: the core forgets what it derived from its
+  ## document (`editing_core.releaseDocument`).
+  arm.doc.releaseDocument()
+
+proc releaseFolder*(folderArms: var Table[int, GpuiEditArm];
+                    editArms: var Table[string, GpuiEditArm];
+                    serial: int; root: string) =
+  ## A folder tab is closed: its arm, and every file opened in it (the
+  ## buffers kept for opening again), are dropped and released.
+  if folderArms.hasKey(serial):
+    folderArms[serial].release()
+    folderArms.del serial
+  var gone: seq[string] = @[]
+  for path, arm in editArms:
+    if arm.root == root:
+      arm.release()
+      gone.add path
+  for path in gone:
+    editArms.del path
 
 proc isDirty*(arm: GpuiEditArm): bool =
   not arm.readOnly and arm.text != arm.loadedText

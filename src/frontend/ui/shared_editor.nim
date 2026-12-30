@@ -4072,6 +4072,7 @@ proc observeSize*(ed: SharedEditor) =
 proc dispose*(ed: SharedEditor) =
   if ed.disposed: return
   ed.disposed = true
+  ed.doc.releaseDocument()
   let rootEl = ed.root
   {.emit: ["if (", rootEl, " && ", rootEl, ".__ctResize) ", rootEl, ".__ctResize.disconnect();"].}
   if not ed.root.isNil: ed.root.removeEl()

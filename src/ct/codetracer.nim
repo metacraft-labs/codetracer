@@ -19,6 +19,7 @@ import
 when not defined(js):
   import std / os
   import shell_session_command   # `ct shell-session` (CodeTracer-Shell.md §7.2)
+  import report/report_cli
 
 when not defined(js) and not defined(windows):
   block:
@@ -246,6 +247,11 @@ try:
       of "extensions":
         # Extensions Marketplace client (`ct extensions search|info|install|update|uninstall|list|enable|disable|publish`).
         quit(extensionsCommand(args[1 .. ^1]))
+      of "report":
+        # The local diagnostic report (`report/report_cli.nim`). Before
+        # confutils, as `shell-session` is: its subcommands carry options ct
+        # does not declare.
+        quit(runReportCli(args[1 .. ^1]))
       else:
         discard
 

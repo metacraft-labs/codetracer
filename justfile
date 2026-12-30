@@ -4527,6 +4527,7 @@ test-wasm-dev-profile:
   mkdir -p test-logs
   exec > >(tee test-logs/test-wasm-dev-profile.log) 2>&1
   bash ci/test/wasm-dev-profile-test.sh
+  bash ci/test/wasm-dev-profile-sysroot-test.sh
 
 # PLAT-18's fifth §5 criterion: the developer loop. One suite, compiled and run
 # on all three backends, interleaved, with the cache cleared per arm — which is
@@ -7701,7 +7702,7 @@ bench-editor-core-js *args:
     --nimcache:build/nimcache/editor-core-bench-js \
     -o:build/bin/editor-core-bench.js \
     src/frontend/viewmodel/benchmarks/editor_core_bench.nim
-  node --max-old-space-size=8192 build/bin/editor-core-bench.js {{args}} 2>&1 \
+  node --expose-gc --max-old-space-size=8192 build/bin/editor-core-bench.js {{args}} 2>&1 \
     | tee test-logs/editor-core-bench/js.log
 
 # The same suite compiled to wasm32 with Emscripten (the flags the

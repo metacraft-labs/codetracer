@@ -7,6 +7,7 @@
 ## the renewals staged beside it, and whether the sign-in still works. Without
 ## one, the sharing service's license-info query as before.
 
+import ../utilities/ct_output
 import std/[os, osproc, strutils, times]
 import remote_config, api_client, licensing_activate, licence_renewal
 import ../identity/licensing_session
@@ -54,14 +55,14 @@ proc nativeStatus*(): tuple[exitCode: int, lines: seq[string]] =
       "): " & e.msg.splitLines()[0]])
 
 proc checkLicenseLocally(rc: RemoteConfig) =
-  echo signInLine(rc)
+  outputLine signInLine(rc)
   let licence = licencePath()
-  for line in stagedLines(licence): echo line
-  echo ""
+  for line in stagedLines(licence): outputLine line
+  outputLine ""
   # The program writes to the same stream itself.
   stdout.flushFile()
   let status = nativeStatus()
-  for line in status.lines: echo line
+  for line in status.lines: outputLine line
   quit(status.exitCode)
 
 proc checkLicenseCommand*(remoteConfig: RemoteConfig, cliToken = "",
@@ -77,7 +78,7 @@ proc checkLicenseCommand*(remoteConfig: RemoteConfig, cliToken = "",
     defer: client.close()
 
     let info = client.getLicenseInfo(bearerToken)
-    echo "License status: " & info.licenseInfo
+    outputLine "License status: " & info.licenseInfo
   except CatchableError as e:
-    echo "error: " & e.msg
+    outputLine "error: " & e.msg
     quit(1)

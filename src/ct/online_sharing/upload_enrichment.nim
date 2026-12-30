@@ -3,6 +3,7 @@
 ## recording the record command registered here (`Trace.ownRecording`). Any
 ## other is uploaded as it is, with one line saying so.
 
+import ../utilities/ct_output
 import ../../common/[trace_index, types]
 import mcr_enrichment
 
@@ -12,7 +13,7 @@ proc enrichForUpload*(trace: Trace; noPortable = false): bool =
   ## container (`trace_index.updateOwnContainerStamp`).
   if not trace.ownRecording:
     if not noPortable and findCtFileInFolder(trace.outputFolder).len > 0:
-      echo notOwnRecordingFilesMessage
+      outputLine notOwnRecordingFilesMessage
     return false
   result = enrichMcrTraceIfNeeded(trace.outputFolder, noPortable)
   if result:

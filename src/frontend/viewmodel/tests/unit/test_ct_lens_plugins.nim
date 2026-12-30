@@ -292,11 +292,15 @@ when not LensWasm:
       r.stopAt(r.file, 5, 4, 6, "apply")
       let newest = expectedHistory(r.repo, r.file, 4, 6)[0].split(' ')[0]
       proc marks(r: Rig; doc: string): JsonNode =
-        r.sup.slot("ct-lens.history").decorations.getOrDefault(doc, newJArray())
+        let dset = r.sup.slot("ct-lens.history").decorations.getOrDefault(doc)
+        if dset.items.isNil: newJArray() else: dset.items
       check r.sup.waitUntil("the decoration", proc(): bool =
         r.marks(r.file).len == 1)
       let m = r.marks(r.file)[0]
       check m{"line"}.getInt(0) == 4
+      # §11.4.5: a replay's source is never edited, so the set names
+      # `InitialVersion`.
+      check r.sup.slot("ct-lens.history").decorations[r.file].version == 0
       check m{"text"}.getStr("").startsWith("history: " & newest & " ")
       check "multiply instead of adding" in m{"text"}.getStr("")
       # Another file: the first one's decoration is withdrawn.
@@ -347,13 +351,25 @@ when not LensWasm:
       r.sup.shutdown()
 
     test "a slow git does not hold the sibling plugin":
+      # git sleeps for SlowGitSeconds, and "asking git" must show within HALF
+      # of it. A plugin whose handler waits for the tool shows it only after
+      # git answers, and then only until the answer replaces it, so a wait
+      # bounded only by `Ceiling` could catch that instant or not depending on
+      # the host's load (plat83 M3, graded 2026-12-07: killed by this check at
+      # load 68 and 72, by a later one at load 80). Bounded, it fails every
+      # time for such a plugin and passes at once for one that does not wait.
+      # git must still answer inside the history plugin's own 15 s deadline
+      # (`timeoutMs`), or the case's last wait, for git's answer, can never
+      # pass: 20 s did exactly that.
+      const SlowGitSeconds = 12
       var r = newRig()
-      discard r.slowGit(8)
+      discard r.slowGit(SlowGitSeconds)
       defer: restorePath()
       r.both()
       r.stopAt(r.file, 5, 4, 6, "apply")
       check r.sup.waitUntil("asking git", proc(): bool =
-        "asking git" in r.pane("ct-lens.history/history"))
+        "asking git" in r.pane("ct-lens.history/history"),
+        ceilingMs = SlowGitSeconds * 1000 div 2)
       # While git sleeps, the sibling answers a command and follows a step.
       r.stopAt(r.file, 5, 4, 6, "apply")
       r.locals({"total": "1"})

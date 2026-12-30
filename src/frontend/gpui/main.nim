@@ -1947,7 +1947,15 @@ proc editorPluginMarks(path: string): seq[EditorPluginMark] =
   ## is told when they change.
   if gPluginPanes.isNil or path.len == 0:
     return
-  for d in gPluginPanes.editorDecorations(path):
+  # §11.4.5: a shown file the user made writable and edited is reconciled
+  # against its edit timeline; one never edited is at `InitialVersion`.
+  let decorations =
+    if gDebugDocs.hasKey(path) and
+       gDebugDocs[path].timeline.version != InitialVersion:
+      gPluginPanes.editorDecorations(path, gDebugDocs[path].timeline)
+    else:
+      gPluginPanes.editorDecorations(path)
+  for d in decorations:
     result.add EditorPluginMark(line: d.line, glyph: d.glyph, text: d.text,
                                 plugin: d.plugin, gutter: false)
   for m in gPluginPanes.editorMarkers(path):
@@ -7636,6 +7644,12 @@ proc closeWelcomeTabAt(r: GpuiRenderer; index: int) =
     # session list and keeps running (nothing is stopped).
     discard gAgentHarbor.closeSessionTab(gWelcomeTabs, index)
   else:
+    let closing = gWelcomeTabs.tabs[index]
+    if closing.kind == wtkFolder:
+      # Its files are closed with it: the core lets their documents go.
+      let arm = gFolderArms.getOrDefault(closing.serial)
+      releaseFolder(gFolderArms, gEditArms, closing.serial,
+                    if arm.isNil: closing.folder else: arm.root)
     gWelcomeTabs.closeWelcomeTab(index)
   if index < gWelcomes.len:
     gWelcomes.delete(index)

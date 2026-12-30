@@ -1,3 +1,4 @@
+import ../utilities/ct_output
 import std / [os, osproc, streams, strformat, sequtils, strutils]
 import json_serialization, results
 import .. / .. / common / [git_args, git_process_env]
@@ -44,8 +45,8 @@ proc parseDiff(rawDiff: string): Diff =
 
       let repoRootPathResult = getGitTopLevel(getCurrentDir())
       if not repoRootPathResult.isOk:
-        echo "ERROR: maybe not called from a git repo?"
-        echo "  error, trying to load the git top level directory: ", repoRootPathResult.error
+        outputLine "ERROR: maybe not called from a git repo?"
+        outputLine "  error, trying to load the git top level directory: ", repoRootPathResult.error
         quit(1)
       let repoRootPath = repoRootPathResult.value
 

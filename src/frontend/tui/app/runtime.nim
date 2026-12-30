@@ -553,7 +553,13 @@ type
       ## A click on content row `row` of a plugin pane (`view-event`).
     decorations*: proc(document: string):
       seq[tuple[line: int; glyph, text, plugin: string]] {.closure.}
-      ## The plugins' editor decorations for a document (§11.4.4).
+      ## The plugins' editor decorations for a document nobody edited
+      ## (§11.4.4): a set computed against any other version is not drawn.
+    decorationsIn*: proc(document: string; timeline: var VersionedDocument):
+      seq[tuple[line: int; glyph, text, plugin: string]] {.closure.}
+      ## The same for a document being edited (§11.4.5): each set reconciled
+      ## through the edits since its version — moved, or dropped when an edit
+      ## fell inside it. It also tells the plugins the document's version.
     markers*: proc(document: string):
       seq[tuple[line: int; glyph, text, plugin: string]] {.closure.}
       ## The plugins' declared `marker` surfaces for a document: gutter
@@ -12192,7 +12198,17 @@ proc contributedPaneModel(rt: TuiRuntime; model: var ShellModel) =
         model.contributedViews[id] = ContributedPaneView(
           lines: v.lines, cursor: v.cursor, stale: v.stale)
   if not rt.plugins.decorations.isNil and model.source.path.len > 0:
-    for d in rt.plugins.decorations(model.source.path):
+    # §11.4.5: a source the user made writable and edited is reconciled
+    # against its edit timeline; one never edited is at `InitialVersion`.
+    let buf = rt.editorBuffer()
+    let marks =
+      if not buf.isNil and buf.path == model.source.path and
+         buf.doc.timeline.version != InitialVersion and
+         not rt.plugins.decorationsIn.isNil:
+        rt.plugins.decorationsIn(model.source.path, buf.doc.timeline)
+      else:
+        rt.plugins.decorations(model.source.path)
+    for d in marks:
       model.sourceDecorations.add SourceDecorationMark(
         line: d.line, glyph: d.glyph, text: d.text, plugin: d.plugin)
   if not rt.plugins.markers.isNil and model.source.path.len > 0:
