@@ -6,7 +6,7 @@
  * Run with: npx playwright test tests/program_specific_tests/ruby_smoke.spec.ts
  */
 
-import { test, expect, readyOnEntryTest as readyOnEntry } from "../../lib/fixtures";
+import { test, expect, readyOnEntryTest as readyOnEntry, executionLine, executionLeavesLine } from "../../lib/fixtures";
 import { LayoutPage } from "../../page-objects/layout-page";
 import { rubySpecSkipReason } from "../../lib/value-origin-fixtures";
 
@@ -44,10 +44,9 @@ test.describe("ruby_smoke — basic debugging workflow", () => {
     const arrowSelector = ".monaco-editor .gutter-highlight-active";
     await expect(ctPage.locator(arrowSelector)).toBeVisible({ timeout: 10_000 });
 
+    const lineBefore = await executionLine(ctPage);
     await layout.clickNextButton();
-    await ctPage.waitForTimeout(600);
-
-    await expect(ctPage.locator(arrowSelector)).toBeVisible({ timeout: 5_000 });
+    await executionLeavesLine(ctPage, lineBefore, "step over should move the arrow");
   });
 
   test("variables pane shows at least one variable after stepping into the solver", async ({

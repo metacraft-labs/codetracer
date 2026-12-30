@@ -1168,7 +1168,9 @@ tooltip-look()
   max-height: calc(100vh - 1rem)
   overflow-wrap: anywhere
   white-space: normal
-  transition: opacity 0.3s ease, visibility 0.3s ease
+  // The property list only: the `transition` shorthand here would reset the
+  // delay that the `:hover` rule above sets, and the tooltip would show at once.
+  transition-property: opacity, visibility
 
 
 // The value-origin button: "where did this value come from?".  It sits on

@@ -8,7 +8,7 @@
  *   npx playwright test tests/program_specific_tests/beam_comprehensive.spec.ts
  */
 
-import { test, expect, readyOnEntryTest as readyOnEntry, READY_ON_ENTRY_SELECTOR } from "../../lib/fixtures";
+import { test, expect, readyOnEntryTest as readyOnEntry, READY_ON_ENTRY_SELECTOR, executionLine } from "../../lib/fixtures";
 import { LayoutPage } from "../../page-objects/layout-page";
 import { assertEditorLoadsFile, assertEventLogPopulated } from "../../lib/language-smoke-test-helpers";
 import { beamSpecSkipReason } from "../../lib/value-origin-fixtures";
@@ -46,17 +46,14 @@ test.describe("beam_comprehensive — Elixir hello debugging workflow", () => {
     expect(vars.length, "state pane must contain at least one variable after 3 steps").toBeGreaterThan(0);
   });
 
-  test("active line changes from start after runToEntry + 5 steps", async ({ ctPage }) => {
+  test("the arrow stays on the program's only line for 5 steps", async ({ ctPage }) => {
     await readyOnEntry(ctPage);
     const layout = new LayoutPage(ctPage);
 
     await layout.clickRunToEntryButton();
     await ctPage.waitForTimeout(500);
 
-    const startLine = await ctPage
-      .locator(READY_ON_ENTRY_SELECTOR)
-      .first()
-      .getAttribute("data-line");
+    const startLine = await executionLine(ctPage);
 
     for (let i = 0; i < 5; i++) {
       await layout.clickNextButton();
@@ -66,14 +63,8 @@ test.describe("beam_comprehensive — Elixir hello debugging workflow", () => {
     // Arrow must still be visible.
     await expect(ctPage.locator(READY_ON_ENTRY_SELECTOR).first()).toBeVisible({ timeout: 10_000 });
 
-    const endLine = await ctPage
-      .locator(READY_ON_ENTRY_SELECTOR)
-      .first()
-      .getAttribute("data-line");
-
-    if (startLine !== null && endLine !== null) {
-      expect(endLine, "active line should differ from start after 5 steps").not.toBe(startLine);
-    }
+    // The program has one line: there is no other line to step to.
+    expect(await executionLine(ctPage)).toBe(startLine);
   });
 
   test("event log populates after several steps + continue", async ({ ctPage }) => {
@@ -151,7 +142,7 @@ test.describe("beam_comprehensive — Elixir hello debugging workflow", () => {
     expect(callTraceTabs.length, "at least one call trace tab must be open").toBeGreaterThan(0);
   });
 
-  test("reverse next moves pointer backward (arrow stays visible)", async ({ ctPage }) => {
+  test("reverse next keeps the arrow on the program's only line", async ({ ctPage }) => {
     await readyOnEntry(ctPage);
     const layout = new LayoutPage(ctPage);
 
@@ -163,24 +154,16 @@ test.describe("beam_comprehensive — Elixir hello debugging workflow", () => {
       await ctPage.waitForTimeout(400);
     }
 
-    const lineBefore = await ctPage
-      .locator(READY_ON_ENTRY_SELECTOR)
-      .first()
-      .getAttribute("data-line");
+    const lineBefore = await executionLine(ctPage);
 
     await layout.clickReverseNextButton();
     await ctPage.waitForTimeout(600);
 
     await expect(ctPage.locator(READY_ON_ENTRY_SELECTOR).first()).toBeVisible({ timeout: 10_000 });
 
-    const lineAfter = await ctPage
-      .locator(READY_ON_ENTRY_SELECTOR)
-      .first()
-      .getAttribute("data-line");
-
-    if (lineBefore !== null && lineAfter !== null) {
-      expect(lineAfter).toBeTruthy();
-    }
+    // The program has one line, so this can't show a move, only that the arrow
+    // stays on that line.
+    expect(await executionLine(ctPage)).toBe(lineBefore);
   });
 
   test("reverse continue runs backward and stops (arrow visible)", async ({ ctPage }) => {

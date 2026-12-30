@@ -8,7 +8,7 @@
  *   npx playwright test tests/program_specific_tests/rust_comprehensive.spec.ts
  */
 
-import { test, expect, readyOnEntryTest as readyOnEntry, READY_ON_ENTRY_SELECTOR } from "../../lib/fixtures";
+import { test, expect, readyOnEntryTest as readyOnEntry, READY_ON_ENTRY_SELECTOR, executionLine, executionLeavesLine } from "../../lib/fixtures";
 import { LayoutPage } from "../../page-objects/layout-page";
 import { assertEditorLoadsFile, assertEventLogPopulated } from "../../lib/language-smoke-test-helpers";
 import { rustRrSpecSkipReason } from "../../lib/value-origin-fixtures";
@@ -53,10 +53,7 @@ test.describe("rust_comprehensive — sudoku solver debugging workflow", () => {
     await layout.clickRunToEntryButton();
     await ctPage.waitForTimeout(500);
 
-    const startLine = await ctPage
-      .locator(READY_ON_ENTRY_SELECTOR)
-      .first()
-      .getAttribute("data-line");
+    const startLine = await executionLine(ctPage);
 
     for (let i = 0; i < 8; i++) {
       await layout.clickNextButton();
@@ -66,14 +63,9 @@ test.describe("rust_comprehensive — sudoku solver debugging workflow", () => {
     // Arrow must still be visible.
     await expect(ctPage.locator(READY_ON_ENTRY_SELECTOR).first()).toBeVisible({ timeout: 10_000 });
 
-    const endLine = await ctPage
-      .locator(READY_ON_ENTRY_SELECTOR)
-      .first()
-      .getAttribute("data-line");
+    const endLine = await executionLine(ctPage);
 
-    if (startLine !== null && endLine !== null) {
-      expect(endLine, "active line should differ from start after 8 steps").not.toBe(startLine);
-    }
+    expect(endLine, "active line should differ from start after 8 steps").not.toBe(startLine);
   });
 
   test("event log populates after several steps + continue", async ({ ctPage }) => {
@@ -167,10 +159,7 @@ test.describe("rust_comprehensive — sudoku solver debugging workflow", () => {
       await ctPage.waitForTimeout(400);
     }
 
-    const lineBefore = await ctPage
-      .locator(READY_ON_ENTRY_SELECTOR)
-      .first()
-      .getAttribute("data-line");
+    const lineBefore = await executionLine(ctPage);
 
     await layout.clickReverseNextButton();
     await ctPage.waitForTimeout(600);
@@ -178,15 +167,8 @@ test.describe("rust_comprehensive — sudoku solver debugging workflow", () => {
     // Arrow must still be visible.
     await expect(ctPage.locator(READY_ON_ENTRY_SELECTOR).first()).toBeVisible({ timeout: 10_000 });
 
-    const lineAfter = await ctPage
-      .locator(READY_ON_ENTRY_SELECTOR)
-      .first()
-      .getAttribute("data-line");
-
-    if (lineBefore !== null && lineAfter !== null) {
-      // Both states are valid: reversed to a different line, or already at start.
-      expect(lineAfter).toBeTruthy();
-    }
+    // Three steps from the entry there is a line to go back to.
+    await executionLeavesLine(ctPage, lineBefore, "reverse-next should move the arrow");
   });
 
   test("reverse continue runs backward and stops (arrow visible)", async ({ ctPage }) => {

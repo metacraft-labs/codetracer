@@ -7,7 +7,7 @@
  *   npx playwright test tests/program_specific_tests/noir_comprehensive.spec.ts
  */
 
-import { test, expect, readyOnEntryTest as readyOnEntry, READY_ON_ENTRY_SELECTOR } from "../../lib/fixtures";
+import { test, expect, readyOnEntryTest as readyOnEntry, READY_ON_ENTRY_SELECTOR, executionLine, executionLeavesLine } from "../../lib/fixtures";
 import { LayoutPage } from "../../page-objects/layout-page";
 import { pressGlyph, glyphMarksOn } from "../../lib/glyph-column";
 import { assertEditorLoadsFile, assertEventLogPopulated } from "../../lib/language-smoke-test-helpers";
@@ -38,13 +38,10 @@ test.describe("noir_space_ship — comprehensive debugger workflow", () => {
     await layout.clickRunToEntryButton();
     await ctPage.waitForTimeout(500);
 
-    const lines: (string | null)[] = [];
+    const lines: number[] = [];
 
     for (let i = 0; i < 5; i++) {
-      const line = await ctPage
-        .locator(READY_ON_ENTRY_SELECTOR)
-        .first()
-        .getAttribute("data-line");
+      const line = await executionLine(ctPage);
       lines.push(line);
 
       await layout.clickNextButton();
@@ -52,21 +49,15 @@ test.describe("noir_space_ship — comprehensive debugger workflow", () => {
     }
 
     // Collect the final line too.
-    const finalLine = await ctPage
-      .locator(READY_ON_ENTRY_SELECTOR)
-      .first()
-      .getAttribute("data-line");
+    const finalLine = await executionLine(ctPage);
     lines.push(finalLine);
 
     // The arrow must be visible after all steps.
     await expect(ctPage.locator(READY_ON_ENTRY_SELECTOR).first()).toBeVisible({ timeout: 10_000 });
 
     // Verify at least one line transition happened across the 5 steps.
-    const nonNull = lines.filter((l) => l !== null);
-    if (nonNull.length >= 2) {
-      const changed = nonNull.some((l, i) => i > 0 && l !== nonNull[i - 1]);
-      expect(changed, "active line should change at least once over 5 steps").toBe(true);
-    }
+    const changed = lines.some((l, i) => i > 0 && l !== lines[i - 1]);
+    expect(changed, "active line should change at least once over 5 steps").toBe(true);
   });
 
   test("step into enters a function (call depth grows or file changes)", async ({ ctPage }) => {
@@ -84,6 +75,7 @@ test.describe("noir_space_ship — comprehensive debugger workflow", () => {
     await ctPage.waitForTimeout(400);
     await layout.clickNextButton();
     await ctPage.waitForTimeout(400);
+    const lineBefore = await executionLine(ctPage);
     await layout.clickStepInButton();
     await ctPage.waitForTimeout(600);
 
@@ -95,10 +87,9 @@ test.describe("noir_space_ship — comprehensive debugger workflow", () => {
     const filesAfter = editorsAfter.map((e) => e.tabButtonText);
 
     const newTabOpened = filesAfter.some((f) => !filesBefore.includes(f));
-    const activeLineChanged =
-      await ctPage.locator(READY_ON_ENTRY_SELECTOR).first().getAttribute("data-line") !== null;
+    const activeLineChanged = (await executionLine(ctPage)) !== lineBefore;
 
-    expect(newTabOpened || activeLineChanged, "step-in should navigate or stay visible").toBe(true);
+    expect(newTabOpened || activeLineChanged, "step-in should open another file or move the arrow").toBe(true);
   });
 
   test("step out returns toward caller (arrow visible after step-out)", async ({ ctPage }) => {
@@ -209,10 +200,7 @@ test.describe("noir_space_ship — comprehensive debugger workflow", () => {
       await ctPage.waitForTimeout(400);
     }
 
-    const lineBefore = await ctPage
-      .locator(READY_ON_ENTRY_SELECTOR)
-      .first()
-      .getAttribute("data-line");
+    const lineBefore = await executionLine(ctPage);
 
     await layout.clickReverseNextButton();
     await ctPage.waitForTimeout(600);
@@ -220,16 +208,8 @@ test.describe("noir_space_ship — comprehensive debugger workflow", () => {
     // Arrow must still be visible.
     await expect(ctPage.locator(READY_ON_ENTRY_SELECTOR).first()).toBeVisible({ timeout: 10_000 });
 
-    const lineAfter = await ctPage
-      .locator(READY_ON_ENTRY_SELECTOR)
-      .first()
-      .getAttribute("data-line");
-
-    // The line should have changed (gone backward) or at least stayed visible.
-    if (lineBefore !== null && lineAfter !== null) {
-      // Both states are valid: reversed to a different line, or already at start.
-      expect(lineAfter).toBeTruthy();
-    }
+    // Three steps from the entry there is a line to go back to.
+    await executionLeavesLine(ctPage, lineBefore, "reverse-next should move the arrow");
   });
 
   test("reverse continue runs backward and stops (arrow visible)", async ({ ctPage }) => {

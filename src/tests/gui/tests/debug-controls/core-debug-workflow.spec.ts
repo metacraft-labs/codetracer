@@ -16,24 +16,13 @@
  * Run with: npx playwright test tests/debug-controls/core-debug-workflow.spec.ts
  */
 
-import type { Page } from "@playwright/test";
-import { test, expect, readyOnEntryTest as readyOnEntry, READY_ON_ENTRY_SELECTOR } from "../../lib/fixtures";
+import { test, expect, readyOnEntryTest as readyOnEntry, READY_ON_ENTRY_SELECTOR, executionLine, executionLeavesLine } from "../../lib/fixtures";
 import { LayoutPage } from "../../page-objects/layout-page";
 import { pressGlyph, glyphMarksOn } from "../../lib/glyph-column";
 import { retry } from "../../lib/retry-helpers";
 import { withSharedSession } from "../../lib/shared-ct-session";
 
 test.setTimeout(120_000);
-
-/** Read the active line from the Monaco gutter. */
-async function activeLine(ctPage: Page): Promise<number> {
-  return await ctPage.evaluate(() => {
-    const el = document.querySelector(
-      ".monaco-editor .margin .line-numbers.active-line-number",
-    );
-    return el ? Number(el.textContent ?? "0") : 0;
-  });
-}
 
 // page.reload() between tests (provided by withSharedSession) restarts the
 // renderer, clearing breakpoints and resetting the execution pointer to tick 0.
@@ -68,7 +57,7 @@ withSharedSession(
         ctPage.locator(READY_ON_ENTRY_SELECTOR).first(),
       ).toBeVisible({ timeout: 10_000 });
 
-      const line = await activeLine(ctPage);
+      const line = await executionLine(ctPage);
       expect(line, "active line must be a valid line number after run-to-entry").toBeGreaterThan(0);
     });
 
@@ -82,18 +71,13 @@ withSharedSession(
       await layout.clickRunToEntryButton();
       await ctPage.waitForTimeout(500);
 
-      const lineBefore = await activeLine(ctPage);
+      const lineBefore = await executionLine(ctPage);
       expect(lineBefore, "run-to-entry must land on a valid line").toBeGreaterThan(0);
 
       await layout.clickNextButton();
       await ctPage.waitForTimeout(600);
 
-      const lineAfter = await activeLine(ctPage);
-      expect(lineAfter, "line after step-over must be valid").toBeGreaterThan(0);
-
-      // After a step, the pointer must have moved (unless it stayed due to
-      // a multi-step jump back to the same line, which is rare in noir_space_ship).
-      // We just verify the arrow is still drawn.
+      await executionLeavesLine(ctPage, lineBefore, "step over should move the arrow");
       await expect(
         ctPage.locator(READY_ON_ENTRY_SELECTOR).first(),
       ).toBeVisible({ timeout: 5_000 });
@@ -177,7 +161,7 @@ withSharedSession(
         ctPage.locator(READY_ON_ENTRY_SELECTOR).first(),
       ).toBeVisible({ timeout: 20_000 });
 
-      const stoppedLine = await activeLine(ctPage);
+      const stoppedLine = await executionLine(ctPage);
       expect(stoppedLine, "stopped line must be valid").toBeGreaterThan(0);
     });
 

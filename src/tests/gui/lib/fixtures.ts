@@ -2636,6 +2636,42 @@ export const READY_ON_ENTRY_BUDGET_MS = 30_000;
 export const READY_ON_ENTRY_SELECTOR =
   ".monaco-editor .line-numbers:has(.gutter-highlight-active)";
 
+/** The line the replay is stopped on: the number of the editor row that holds
+ * the execution-pointer arrow.
+ *
+ * The arrow's own cell has no number; `data-line` stands on an element around
+ * it, and which one has changed before.  A read that finds no arrow or no
+ * number throws, so a spec can't compare two missing answers and pass.
+ */
+export async function executionLine(page: Page, timeoutMs = 10_000): Promise<number> {
+  const cell = page.locator(READY_ON_ENTRY_SELECTOR).filter({ visible: true }).first();
+  await cell.waitFor({ state: "visible", timeout: timeoutMs });
+  const text = await cell.evaluate(
+    (el) => el.closest("[data-line]")?.getAttribute("data-line") ?? null,
+  );
+  const line = Number(text);
+  if (text === null || !Number.isInteger(line) || line < 1) {
+    throw new Error(`the row with the execution pointer has no line number (data-line: ${text})`);
+  }
+  return line;
+}
+
+/** Wait until the execution pointer stands on another line than `before`, and
+ * return that line.  Fails, saying `message`, when it stays: the arrow of the
+ * line before is still drawn while a step is on its way, so one read after a
+ * fixed wait can't tell "not yet" from "never". */
+export async function executionLeavesLine(
+  page: Page,
+  before: number,
+  message: string,
+  timeoutMs = 10_000,
+): Promise<number> {
+  await expect
+    .poll(() => executionLine(page), { message, timeout: timeoutMs })
+    .not.toBe(before);
+  return executionLine(page);
+}
+
 /** Wait until the session has reached its entry location.
  *
  * READY MEANS: the trace opened, the debugger reported an entry location,
@@ -2840,11 +2876,11 @@ async function readinessDiagnosis(p: Page): Promise<string> {
           return {
             host: editor.closest("[id^='editorComponent-']")?.id ?? null,
             ...boxOf(editor),
-            arrowLine: arrow === null ? null : arrow.getAttribute("data-line"),
+            arrowLine: arrow?.closest("[data-line]")?.getAttribute("data-line") ?? null,
           };
         }),
         arrows: Array.from(document.querySelectorAll(selector)).map((cell) => ({
-          line: cell.getAttribute("data-line"),
+          line: cell.closest("[data-line]")?.getAttribute("data-line") ?? null,
           ...boxOf(cell),
           hiddenBy: hiddenBy(cell),
         })),
