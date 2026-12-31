@@ -324,7 +324,13 @@ proc refreshVCSData*(self: VCSComponent) =
                       expanded: self.selectedCommitIndices),
     proc(): bool = self.hasNoProjectFolder(),
     proc(reads: VcsReloadReads) =
+      let branchBefore = self.currentBranch
       self.applyPanelState(panelStateOf(reads))
+      # Another branch than before, checked out here or outside: the agent's
+      # panes of this tab show it too. The first load is no change.
+      if not branchBefore.isNil and branchBefore.len > 0 and
+          self.currentBranch != branchBefore:
+        syncBranchesOfTab(self.owningSession())
       if self.watchAfterReload:
         # The first load has landed: watch the repository it found, as the
         # synchronous first load did right after it returned.

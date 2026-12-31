@@ -1434,6 +1434,13 @@ test_lane_files() {
 		# chord once, not once per item per sibling.
 		echo src/frontend/tests/menu_chord_lookups_dom_test.nim
 		echo src/frontend/tests/agent_editor_selection_dom_test.nim
+		# `agent_branches_read_moments_dom_test.nim` counts the git processes of
+		# the Agent Activity pane: none while typing or while an answer
+		# streams, one read of the branches when the pane opens, its session
+		# changes, a prompt is sent or ends, and after a checkout in the VCS
+		# panel; an outdated answer is dropped. Needs `git` and `sh` on PATH;
+		# writes only under one `mkdtemp` directory, which it removes.
+		echo src/frontend/tests/agent_branches_read_moments_dom_test.nim
 		echo src/frontend/tests/origin_chain_wiring_test.nim
 		# `wasm_pane_transport_test.nim` holds the WebAssembly panes' transport
 		# (`web_core/renderer_transport.nim`, -d:ctWasmPanes) to sharing this

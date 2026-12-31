@@ -1150,6 +1150,7 @@ type
     messageBuffers*: JsAssoc[cstring, cstring] ## Buffer streamed content by message id
     sessionMessageIds*: JsAssoc[cstring, seq[AgentMessage]] ## sessionId -> ordered message ids
     workspaceDir*: cstring      ## Workspace root returned by the ACP session init (agent-harbor)
+    branchRead*: int            ## Number of the latest read of the branches; an earlier one's answer is dropped
     inputField*: dom.Node
     inputValue*: cstring
     commandPalette*: CommandPaletteComponent
