@@ -2322,14 +2322,6 @@ proc scheduleTextarea(ed: SharedEditor) =
     inc ed.textareaSyncs
     ed.updateTextarea())
 
-proc flushTextarea*(ed: SharedEditor) =
-  ## A pending text-area sync, now (for a caller that reads the text area
-  ## in the same task).
-  if ed.textareaQueued and not ed.composing and not ed.disposed:
-    ed.textareaQueued = false
-    inc ed.textareaSyncs
-    ed.updateTextarea()
-
 # ---------------------------------------------------------------------------
 # Changes
 # ---------------------------------------------------------------------------

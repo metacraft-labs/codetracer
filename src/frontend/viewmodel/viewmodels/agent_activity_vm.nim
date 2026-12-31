@@ -184,13 +184,6 @@ proc setToolCallDetail*(vm: AgentActivityVM; detail: AgentToolCallDetail) =
   entries.add(detail)
   sig.val = entries
 
-proc clearToolCallDetails*(vm: AgentActivityVM) =
-  if vm.isNil:
-    return
-  let sig = toolDetailSignal(vm)
-  if not sig.isNil and sig.val.len > 0:
-    sig.val = @[]
-
 proc projectTestRuns*(messages: openArray[AgentActivityMessageEntry]):
     seq[AgentTestRunEntry] =
   ## Find the `ct test` executions in a conversation.

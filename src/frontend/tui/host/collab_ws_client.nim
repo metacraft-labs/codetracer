@@ -265,9 +265,6 @@ proc connectCollabRoom*(rawUrl: string; surface = "tui"; displayName = "";
     result.lastError = "connect failed: " & e.msg
     result.connected = false
 
-proc sockFd*(c: NativeCollabClient): cint =
-  if c.isNil or not c.connected: -1 else: c.fd
-
 proc parseParticipants(arr: JsonNode): seq[CollabPeer] =
   if arr.isNil or arr.kind != JArray:
     return @[]

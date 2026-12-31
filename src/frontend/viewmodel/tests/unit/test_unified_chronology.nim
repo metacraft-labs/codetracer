@@ -385,25 +385,44 @@ suite "Unified High-Level Chronology & Typed Presets":
         </table>
       </div>
     """
-    let clean = sanitizeBlessedHtml(dirty)
-    check "<script" notin clean
-    check "pwned" notin clean
-    check "<iframe" notin clean
-    check "nope" notin clean
-    check "<style" notin clean
-    check "onclick" notin clean
-    check "onmouseover" notin clean
-    check "onerror" notin clean
-    check "style=" notin clean
-    check "evil-class" notin clean
-    check "javascript:" notin clean
-    check "secret comment" notin clean
-    check "<div class=\"ct-bh-row\" data-tone=\"success\">" in clean
-    check "<strong class=\"ct-bh-strong\">Settled</strong>" in clean
-    check "<span class=\"ct-bh-badge\" data-tone=\"error\">REVERT</span>" in clean
-    check "<code>0x9f..2a</code>" in clean
-    check "link text" in clean
-    check "<table class=\"ct-bh-table\">" in clean
+    # Every front end that draws it builds the nodes `parseBlessedHtml`
+    # kept (`renderBlessedHtml`) or reads their text; nothing writes the
+    # snippet as markup. The kept tree is the sanitizer's whole output.
+    proc walk(n: BlessedNode; tags, classes, tones: var seq[string];
+              texts: var string) =
+      case n.kind
+      of bnkText:
+        texts.add n.text
+      of bnkElement:
+        tags.add n.tag
+        for c in n.classes: classes.add c
+        if n.tone.len > 0: tones.add n.tone
+        for ch in n.children: walk(ch, tags, classes, tones, texts)
+    var tags, classes, tones: seq[string] = @[]
+    var texts = ""
+    for n in parseBlessedHtml(dirty): walk(n, tags, classes, tones, texts)
+    for t in tags:
+      check t in BlessedAllowedTags
+    check "script" notin tags
+    check "iframe" notin tags
+    check "style" notin tags
+    check "a" notin tags
+    check "pwned" notin texts
+    check "nope" notin texts
+    check "javascript:" notin texts
+    check "secret comment" notin texts
+    check "evil-class" notin classes
+    for c in classes:
+      check c in BlessedAllowedClasses
+    # The allowed classes survive, in document order: a filter that dropped
+    # every class would pass the checks above.
+    check classes == @["ct-bh-row", "ct-bh-strong", "ct-bh-badge", "ct-bh-table"]
+    check tones == @["success", "error"]
+    check "Settled" in texts
+    check "REVERT" in texts
+    check "0x9f..2a" in texts
+    check "link text" in texts
+    check "table" in tags and "th" in tags and "td" in tags
 
     # Plain-text fallback for TUI / Neovim / Emacs
     let plain = blessedHtmlToPlainText(dirty)
@@ -419,6 +438,14 @@ suite "Unified High-Level Chronology & Typed Presets":
     let rendered = renderBlessedHtml[MockRenderer, MockNode](r, dirty)
     check rendered.tag == "div"
     check "ct-blessed-html" in rendered.attributes["class"]
+    proc renderedAttrs(n: MockNode; acc: var seq[string]) =
+      if n.kind == mnkElement:
+        for k in n.attributes.keys: acc.add k
+        for ch in n.children: renderedAttrs(ch, acc)
+    var seen: seq[string] = @[]
+    renderedAttrs(rendered, seen)
+    for k in seen:
+      check k in ["class", "data-tone"]
     let renderedText = textContent(rendered)
     check "Settled" in renderedText
     check "0x9f..2a" in renderedText

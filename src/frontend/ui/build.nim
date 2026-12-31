@@ -828,9 +828,6 @@ var onReprobuildHcrReloaded*: proc(generation: int; symbol: string) {.closure.}
 when defined(js):
   var reproHcrWatcherStarted = false
   var lastReproHcrGen = 0
-  var lastReproState = ""
-  var lastReproFile = ""
-  var lastReproSymbol = ""
 
   proc applyReprobuildTabIndicatorDom(state, file, symbol: cstring; generation: int) {.importjs: """
     (function(state, file, symbol, gen) {
@@ -889,20 +886,12 @@ when defined(js):
     ## Update the zero-resize Build tab visual state indicator WITHOUT
     ## expanding or widening the Build tab, and emit an HCR marker to the
     ## Terminal scrubber whenever a new HCR generation completes.
-    lastReproState = state
-    lastReproFile = file
-    lastReproSymbol = symbol
     applyReprobuildTabIndicatorDom(cstring(state), cstring(file),
                                    cstring(symbol), generation)
     if state == "reloaded" and generation > lastReproHcrGen:
       lastReproHcrGen = generation
       if not onReprobuildHcrReloaded.isNil:
         onReprobuildHcrReloaded(generation, symbol)
-
-  proc reapplyReprobuildTabIndicator*() =
-    if lastReproState.len > 0 and lastReproState != "idle":
-      applyReprobuildTabIndicatorDom(cstring(lastReproState), cstring(lastReproFile),
-                                     cstring(lastReproSymbol), lastReproHcrGen)
 
   proc startReprobuildHcrWatcherJs(
       onUpdate: proc(state, file, symbol: cstring; generation: int)) {.importjs: """

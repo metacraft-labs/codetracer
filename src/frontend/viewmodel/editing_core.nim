@@ -543,15 +543,6 @@ func keySettings(d: EditingDocument): WrapSettings =
   result = d.settings
   result.displayVertical = result.wrapColumn > 0 and not isModal(d.model)
 
-proc prepareDerivation*(d: EditingDocument) =
-  ## Derive the document now — its line index and its view's wrap cache —
-  ## as the first key would, so that key finds the core's memo warm and
-  ## costs its edit instead of the whole document. A host calls it right
-  ## after opening a file, or when the input is idle; nothing else changes.
-  ## Cheap to repeat: a document already derived at these settings is a
-  ## memo hit.
-  discard initOpEnv(d.state.docText, d.keySettings, d.viewportRows)
-
 proc releaseDocument*(d: EditingDocument) =
   ## The document is closed: the core forgets what it derived from it
   ## (`operations.forgetDerivations`), which it otherwise keeps for a
@@ -562,12 +553,15 @@ var prepareSteps* = 0
   ## How many `prepareDerivationStep` calls ran: a host's slices.
 
 proc prepareDerivationStep*(d: EditingDocument; budgetBytes: int): bool =
-  ## `prepareDerivation` in slices, for a host that prepares in idle time
-  ## under a deadline: each call reads about `budgetBytes` of the text
-  ## (`operations.prepareStepBytes` says how much it did) and returns
-  ## whether the document is prepared. The line index is built first, then
-  ## the view's line lengths; a wrapping view's wrap cache is built whole by
-  ## the last call.
+  ## Derive the document — its line index and its view's wrap cache — as
+  ## the first key would, so that key finds the core's memo warm and costs
+  ## its edit instead of the whole document. In slices, for a host that
+  ## prepares in idle time under a deadline (the desktop's
+  ## `shared_editor.schedulePrepare`): each call reads about `budgetBytes`
+  ## of the text (`operations.prepareStepBytes` says how much it did) and
+  ## returns whether the document is prepared. The line index is built
+  ## first, then the view's line lengths; a wrapping view's wrap cache is
+  ## built whole by the last call.
   ##
   ## The progress belongs to the document's text: a key typed between two
   ## slices finishes the line index from where they stopped (correct; the

@@ -69,17 +69,6 @@ type
     tone*: string
     children*: seq[BlessedNode]
 
-func escapeHtmlText*(s: string): string =
-  result = newStringOfCap(s.len)
-  for ch in s:
-    case ch
-    of '&': result.add "&amp;"
-    of '<': result.add "&lt;"
-    of '>': result.add "&gt;"
-    of '"': result.add "&quot;"
-    of '\'': result.add "&#39;"
-    else: result.add ch
-
 func decodeBasicEntities(s: string): string =
   ## Decode standard HTML character entities inside text/attribute slices.
   if '&' notin s:
@@ -303,37 +292,6 @@ proc parseBlessedHtml*(raw: string): seq[BlessedNode] =
         stack.add el
 
   root.children
-
-proc serializeNode(n: BlessedNode; buf: var string) =
-  case n.kind
-  of bnkText:
-    buf.add escapeHtmlText(n.text)
-  of bnkElement:
-    buf.add '<'
-    buf.add n.tag
-    if n.classes.len > 0:
-      buf.add " class=\""
-      buf.add n.classes.join(" ")
-      buf.add '"'
-    if n.tone.len > 0:
-      buf.add " data-tone=\""
-      buf.add n.tone
-      buf.add '"'
-    buf.add '>'
-    if n.tag in BlessedVoidTags:
-      return
-    for ch in n.children:
-      serializeNode(ch, buf)
-    buf.add "</"
-    buf.add n.tag
-    buf.add '>'
-
-proc sanitizeBlessedHtml*(raw: string): string =
-  ## Sanitize `raw` into strictly escaped, balanced blessed HTML.
-  let nodes = parseBlessedHtml(raw)
-  result = ""
-  for node in nodes:
-    serializeNode(node, result)
 
 proc extractPlainTextNode(n: BlessedNode; buf: var string) =
   case n.kind
