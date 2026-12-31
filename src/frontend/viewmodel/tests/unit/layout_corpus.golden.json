@@ -1,6 +1,6 @@
 {
   "visual/plat40-layout.json": {
-    "version": 12,
+    "version": 14,
     "layout": {
       "kind": "row",
       "children": [
@@ -39,7 +39,7 @@
     "docked": []
   },
   "visual/plat41-all-panes.json": {
-    "version": 12,
+    "version": 14,
     "layout": {
       "kind": "row",
       "children": [
@@ -138,7 +138,7 @@
     "docked": []
   },
   "visual/plat41-layout.json": {
-    "version": 12,
+    "version": 14,
     "layout": {
       "kind": "row",
       "children": [
@@ -225,6 +225,10 @@
           {
             "kind": "pane",
             "pane": "testResults"
+          },
+          {
+            "kind": "pane",
+            "pane": "ci"
           }
         ]
       },
@@ -293,7 +297,7 @@
     ]
   },
   "defaultReplayLayoutValue": {
-    "version": 12,
+    "version": 14,
     "layout": {
       "kind": "column",
       "children": [
@@ -439,6 +443,10 @@
               {
                 "kind": "pane",
                 "pane": "testResults"
+              },
+              {
+                "kind": "pane",
+                "pane": "ci"
               }
             ]
           },
@@ -457,7 +465,7 @@
     ]
   },
   "sharedDefaultLayout": {
-    "version": 12,
+    "version": 14,
     "layout": {
       "kind": "row",
       "children": [
@@ -477,6 +485,10 @@
             {
               "kind": "pane",
               "pane": "testResults"
+            },
+            {
+              "kind": "pane",
+              "pane": "ci"
             }
           ]
         },
@@ -590,6 +602,10 @@
           {
             "kind": "pane",
             "pane": "testResults"
+          },
+          {
+            "kind": "pane",
+            "pane": "ci"
           }
         ]
       },
@@ -712,6 +728,10 @@
                   {
                     "kind": "pane",
                     "pane": "testResults"
+                  },
+                  {
+                    "kind": "pane",
+                    "pane": "ci"
                   }
                 ]
               }
@@ -780,6 +800,10 @@
               {
                 "kind": "pane",
                 "pane": "testResults"
+              },
+              {
+                "kind": "pane",
+                "pane": "ci"
               }
             ]
           },
@@ -845,6 +869,10 @@
           },
           {
             "kind": "pane",
+            "pane": "ci"
+          },
+          {
+            "kind": "pane",
             "pane": "eventLog"
           },
           {
@@ -893,6 +921,10 @@
       },
       {
         "kind": "pane",
+        "pane": "ci"
+      },
+      {
+        "kind": "pane",
         "pane": "eventLog"
       },
       {
@@ -902,7 +934,7 @@
     ]
   },
   "sharedEditLayout": {
-    "version": 12,
+    "version": 14,
     "layout": {
       "kind": "row",
       "children": [
@@ -918,6 +950,10 @@
             {
               "kind": "pane",
               "pane": "vcs"
+            },
+            {
+              "kind": "pane",
+              "pane": "ci"
             }
           ]
         },
@@ -994,6 +1030,10 @@
           {
             "kind": "pane",
             "pane": "vcs"
+          },
+          {
+            "kind": "pane",
+            "pane": "ci"
           }
         ]
       },
@@ -1049,6 +1089,10 @@
           {
             "kind": "pane",
             "pane": "vcs"
+          },
+          {
+            "kind": "pane",
+            "pane": "ci"
           }
         ]
       },
@@ -1110,6 +1154,10 @@
           {
             "kind": "pane",
             "pane": "vcs"
+          },
+          {
+            "kind": "pane",
+            "pane": "ci"
           }
         ]
       }
@@ -1142,11 +1190,15 @@
       {
         "kind": "pane",
         "pane": "vcs"
+      },
+      {
+        "kind": "pane",
+        "pane": "ci"
       }
     ]
   },
   "docked-extension-v11": {
-    "version": 12,
+    "version": 14,
     "layout": {
       "kind": "row",
       "children": [
@@ -1180,7 +1232,7 @@
     ]
   },
   "dock-share-v12": {
-    "version": 12,
+    "version": 14,
     "layout": {
       "kind": "column",
       "children": [
