@@ -11,6 +11,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::Duration;
 
+use ct_home::tool_lookup::{configured_tool, find_tool};
 use log::{debug, error, info, warn};
 
 use crate::dap::{self, Capabilities, DapMessage, Event, ProtocolMessage, Response};
@@ -22,7 +23,7 @@ use crate::flow_supersession::{FlowCancel, FlowSuperseded, FlowSupersession};
 use crate::macro_sourcemap::UpdateExpansionArgs;
 #[cfg(not(windows))]
 use crate::paths::CODETRACER_PATHS;
-use crate::recreator_session::{RecreatorArgs, ReplayWorkerStartError};
+use crate::recreator_session::{RecreatorArgs, ReplayWorkerStartError, refused_worker};
 // M24 — multi-trace session loading. The dap_server holds onto a
 // `SessionHandler` instead of (or rather: wrapping) a single
 // `Handler` so requests can route per-thread to the owning trace.
@@ -108,6 +109,16 @@ pub fn socket_path_for(pid: usize) -> PathBuf {
     )
 }
 
+/// The replay worker that a launch request names, judged as a setting is: a
+/// relative path is refused, a bare name is looked up. A refusal is kept
+/// ([`refused_worker`]), so that nothing else is looked for in its place.
+fn launch_argument_exe(path: &Path) -> PathBuf {
+    configured_tool("the launch argument ctRRWorkerExe", &path.to_string_lossy()).unwrap_or_else(|refused| {
+        error!("{refused}");
+        refused_worker(&refused.to_string())
+    })
+}
+
 /// Resolve the `ct-native-replay` binary path from the launch arguments,
 /// falling back to environment variable and PATH search when the provided
 /// path is empty or absent.
@@ -129,7 +140,7 @@ fn resolve_recreator_exe(from_launch_args: Option<PathBuf>) -> PathBuf {
         && !path.as_os_str().is_empty()
     {
         info!("ct-native-replay: using path from launch args: {}", path.display());
-        return path.clone();
+        return launch_argument_exe(path);
     }
 
     // 2. Check the CODETRACER_CT_NATIVE_REPLAY_CMD environment variable.
@@ -141,11 +152,14 @@ fn resolve_recreator_exe(from_launch_args: Option<PathBuf>) -> PathBuf {
             "ct-native-replay: using path from {}: {}",
             NATIVE_REPLAY_CMD_VAR, env_path
         );
-        return PathBuf::from(env_path);
+        return configured_tool(NATIVE_REPLAY_CMD_VAR, &env_path).unwrap_or_else(|refused| {
+            error!("{refused}");
+            refused_worker(&refused.to_string())
+        });
     }
 
     // 3. Search for ct-native-replay on PATH.
-    if let Some(path) = find_on_path("ct-native-replay") {
+    if let Some(path) = find_tool("ct-native-replay") {
         info!("ct-native-replay: discovered on PATH: {}", path.display());
         return path;
     }
@@ -155,22 +169,6 @@ fn resolve_recreator_exe(from_launch_args: Option<PathBuf>) -> PathBuf {
          RR-based traces will fail to replay"
     );
     PathBuf::new()
-}
-
-/// Search for an executable by name in the directories listed in `PATH`.
-///
-/// Returns the full path to the first matching executable, or `None` if
-/// the binary is not found.  This avoids shelling out to `which` which may
-/// not be available in all environments.
-fn find_on_path(name: &str) -> Option<PathBuf> {
-    let path_var = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path_var) {
-        let candidate = dir.join(name);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    None
 }
 
 #[cfg(feature = "io-transport")]
@@ -3143,7 +3141,10 @@ pub fn handle_message(msg: &DapMessage, sender: Sender<DapMessage>, ctx: &mut Ct
                         // launch request; `setup_session` resolves on PATH
                         // lazily if any manifest entry is a native (rr/mcr)
                         // recording and no explicit path was supplied.
-                        args.recreator_exe.unwrap_or_default()
+                        args.recreator_exe
+                            .filter(|path| !path.as_os_str().is_empty())
+                            .map(|path| launch_argument_exe(&path))
+                            .unwrap_or_default()
                     } else if is_db_trace(&ctx.launch_trace_folder, &ctx.launch_trace_file) {
                         info!("DB-based trace detected — skipping replay-worker resolution");
                         PathBuf::new()
@@ -4263,7 +4264,11 @@ fn task_thread(
                         // launch request; `setup_session` resolves on PATH
                         // lazily if any manifest entry is a native (rr/mcr)
                         // recording and no explicit path was supplied.
-                        args.recreator_exe.clone().unwrap_or_default()
+                        args.recreator_exe
+                            .as_deref()
+                            .filter(|path| !path.as_os_str().is_empty())
+                            .map(launch_argument_exe)
+                            .unwrap_or_default()
                     } else if is_db_trace(&launch_trace_folder, &launch_trace_file) {
                         info!("DB-based trace detected — skipping replay-worker resolution");
                         PathBuf::new()

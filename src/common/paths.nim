@@ -1,6 +1,8 @@
 import ./tool_lookup
 when not defined(js):
   export findTool, toolSearchCount
+elif not defined(ctRenderer):
+  import ./tool_lookup_node
 import std / [os, options, strformat]
 from std / strutils import endsWith
 import env
@@ -79,16 +81,9 @@ when not defined(ctRenderer):
 ## the process environment (e.g. Electron renderer in the nix package).
 const codetracerPrefixConst {.strdefine.} = ""
 
-when not defined(js) and defined(ctEntrypoint):
-  # echo "ct entrypoint"
-  let codetracerExeDir* = getAppDir().parentDir
-else:
-  # In non-entrypoint contexts (e.g. Electron renderer), codetracerExeDir is
-  # derived from CODETRACER_PREFIX when available, otherwise the compile-time
-  # constant, otherwise "<unknown>".
-  let codetracerExeDir* = env.get("CODETRACER_PREFIX",
-    if codetracerPrefixConst.len > 0: codetracerPrefixConst
-    else: "<unknown>")
+const UnknownPrefix = "/<unknown>"
+  ## Programs are started from below the prefix, so this is not a folder that the
+  ## opened project could hold.
 
 proc installPrefix(otherwise: string): string =
   ## `CODETRACER_PREFIX`, or `otherwise` when it is not set or empty: below an
@@ -102,7 +97,25 @@ proc installPrefix(otherwise: string): string =
       quit("error: CODETRACER_PREFIX is set to '" & named & "', which is not " &
            "an absolute path. Set it to the full path of the folder CodeTracer " &
            "is installed in.", 1)
+  when defined(js):
+    if not named.isFullyQualified:
+      refuseSetting("CODETRACER_PREFIX is set to '" & named & "', which is not " &
+        "an absolute path. It is not used.")
+      return otherwise
   named
+
+when not defined(js) and defined(ctEntrypoint):
+  # echo "ct entrypoint"
+  let codetracerExeDir* = getAppDir().parentDir
+else:
+  # In non-entrypoint contexts (e.g. Electron renderer), codetracerExeDir is
+  # derived from CODETRACER_PREFIX when available, otherwise the compile-time
+  # constant, otherwise `UnknownPrefix`.
+  const fallbackPrefix =
+    if codetracerPrefixConst.len > 0: codetracerPrefixConst else: UnknownPrefix
+  let codetracerExeDir* =
+    when defined(js): installPrefix(fallbackPrefix)
+    else: env.get("CODETRACER_PREFIX", fallbackPrefix)
 
 when not defined(js) and defined(ctEntrypoint):
   let codetracerPrefix* = installPrefix(getAppDir().parentDir)
@@ -110,7 +123,7 @@ else:
   let codetracerPrefix* = installPrefix(
     if codetracerPrefixConst.len > 0: codetracerPrefixConst
     elif codetracerExeDir.len > 0: codetracerExeDir
-    else: "<unknown>")
+    else: UnknownPrefix)
 
 when not defined(js):
   proc ctAppFilename*(): string =
@@ -247,7 +260,9 @@ proc orElse(first, second: ToolOverride): ToolOverride =
 
 proc overriddenTool(named: tuple[key, value: string]): string =
   ## The program a variable names. A relative path is refused with a message.
-  when defined(js): named.value
+  when defined(js) and not defined(ctRenderer):
+    configuredProgram(named.key, named.value)
+  elif defined(js): named.value
   else:
     # The Ruby recorder is a script, given to `ruby`: it need not be executable.
     if named.key == "CODETRACER_RUBY_RECORDER_PATH":
@@ -290,31 +305,31 @@ when defined(js) and not defined(ctRenderer):
   # closes before any CODETRACER:: events get delivered.
   #
   # Resolve to the absolute path when ``codetracerExeDir`` is known and
-  # the binary actually exists on disk; fall back to the bare name only
-  # when we have no better information.  This keeps the
+  # the binary actually exists on disk; look the name up only when we
+  # have no better information.  This keeps the
   # Nix-wrapper-PATH-only happy path working and removes the PATH
   # assumption for everyone else.
   proc resolveCodetracerExe(): cstring =
     when defined(windows):
       cstring(codetracerExeDir / "bin" / "ct")
     else:
-      if codetracerExeDir.len > 0 and codetracerExeDir != "<unknown>":
+      if codetracerExeDir.len > 0 and codetracerExeDir != UnknownPrefix:
         let candidate = codetracerExeDir / "bin" / "ct"
         # ``existsFile`` is unavailable on the JS target; ask Node directly.
         proc nodeFsExistsSync(p: cstring): bool {.importjs: "require('fs').existsSync(#)".}
         if nodeFsExistsSync(cstring(candidate)):
           return cstring(candidate)
-      cstring("ct")
+      programToStart(cstring"ct")
   proc resolveDbBackendRecordExe(): cstring =
     when defined(windows):
       cstring(codetracerExeDir / "bin" / "db-backend-record")
     else:
-      if codetracerExeDir.len > 0 and codetracerExeDir != "<unknown>":
+      if codetracerExeDir.len > 0 and codetracerExeDir != UnknownPrefix:
         let candidate = codetracerExeDir / "bin" / "db-backend-record"
         proc nodeFsExistsSync(p: cstring): bool {.importjs: "require('fs').existsSync(#)".}
         if nodeFsExistsSync(cstring(candidate)):
           return cstring(candidate)
-      cstring("db-backend-record")
+      programToStart(cstring"db-backend-record")
   let
     codetracerExe* = $resolveCodetracerExe()
     dbBackendRecordExe* = $resolveDbBackendRecordExe()

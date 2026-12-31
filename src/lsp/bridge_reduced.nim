@@ -3,6 +3,7 @@
 
 import std/jsffi
 import std/asyncjs
+import ../common/tool_lookup_node
 
 proc requireModule(name: cstring): JsObject {.importjs: "__bridgeRequire(#)".}
 proc field(target: JsObject; name: cstring): JsObject {.importjs: "#[#]".}
@@ -59,8 +60,8 @@ proc startBridge*(port: cint = 3000; pathName: string = "/lsp"; lsCommand: strin
   let rpcStreams = require("vscode-jsonrpc/node.js")
 
   let server = call0(field(http, "createServer"))
-  let commandToRun =
-    if lsCommand.len == 0: defaultRustAnalyzerCmd else: lsCommand
+  let commandToRun = programToStart(
+    if lsCommand.len == 0: defaultRustAnalyzerCmd else: lsCommand)
   let commandCwd = lsCwd
   logInfo(toJs(("Spawning language server: " & commandToRun).cstring))
   let options = newObject()

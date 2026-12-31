@@ -17,7 +17,7 @@ import
   std / [ jsffi, strformat ],
   electron_vars, config, command_runner, hcr_launch, served_client, tab_answers,
   ../lib/[ jslib ],
-  ../../common/[ ct_logging ]
+  ../../common/[ ct_logging, tool_lookup, tool_lookup_node ]
 
 type
   ApplyEditRun* = ref object
@@ -162,31 +162,47 @@ proc refuseWithoutCommand*(request: JsObject) =
     cstring"no apply-edit command is configured for this project; name it as `hcr.applyEditCommand` in the project's .vscode/launch.json, or set CODETRACER_HCR_APPLY_EDIT_CMD")
 
 proc nodeEnvPath*(name: cstring): cstring =
-  ## A path from the environment. A relative one is meant from where CodeTracer
-  ## was started, but the command runs in the project folder.
+  ## A path from the environment, not of a program or a script. A relative one
+  ## is meant from where CodeTracer was started, but the command runs in the
+  ## project folder.
   result = nodeEnv(name)
   if result.len > 0:
     result = resolvePath(result)
 
-proc nodeEnvProgram*(name: cstring): cstring =
-  ## The same for a program, which may also be a bare name.
-  absoluteProgram(cstring"", nodeEnv(name))
+proc nodeEnvProgram*(name: cstring): tuple[program, problem: cstring] =
+  ## The program that a variable names: by its full path, or by a bare name, which
+  ## is looked up. `problem` says why there is none although one is named.
+  let value = $nodeEnv(name)
+  let refused = relativePathProblem($name, value)
+  if refused.len > 0: return (cstring"", cstring(refused))
+  if value.len == 0 or value.hasFolder: return (cstring(value), cstring"")
+  let found = findToolOnNode(value)
+  if found.len > 0: (cstring(found), cstring"")
+  else: (cstring"", cstring($name & " is set to '" & value &
+    "', and there is no such program on the search path."))
 
-proc applyEditCommand*(): tuple[command, interpreter: cstring] =
+proc applyEditCommand*(): tuple[command, interpreter, problem: cstring] =
   ## The command and its interpreter. A session that this process launched
   ## names its own, seen from its project folder; otherwise the environment
-  ## does.
+  ## does. `problem` says why what the environment names is not used.
+  const
+    CommandEnv = cstring"CODETRACER_HCR_APPLY_EDIT_CMD"
+    InterpreterEnv = cstring"CODETRACER_HCR_APPLY_EDIT_INTERPRETER"
   let launched = activeHcrApplyEditCommand()
-  result.interpreter =
-    if activeHcrSessionDir().len > 0:
+  if activeHcrSessionDir().len > 0:
+    result.interpreter =
       absoluteProgram(activeHcrFolder(), activeHcrApplyEditInterpreter())
-    else: nodeEnvProgram(cstring"CODETRACER_HCR_APPLY_EDIT_INTERPRETER")
-  result.command =
-    if launched.len > 0: absoluteProgram(activeHcrFolder(), launched)
-    elif result.interpreter.len > 0:
-      # An interpreter does not look its script up in `PATH`.
-      nodeEnvPath(cstring"CODETRACER_HCR_APPLY_EDIT_CMD")
-    else: nodeEnvProgram(cstring"CODETRACER_HCR_APPLY_EDIT_CMD")
+  else:
+    (result.interpreter, result.problem) = nodeEnvProgram(InterpreterEnv)
+  if launched.len > 0:
+    result.command = absoluteProgram(activeHcrFolder(), launched)
+  elif result.problem.len > 0: return
+  elif result.interpreter.len > 0:
+    # An interpreter does not look its script up in `PATH`.
+    result.command = nodeEnv(CommandEnv)
+    result.problem = cstring(fullPathProblem($CommandEnv, $result.command))
+  else:
+    (result.command, result.problem) = nodeEnvProgram(CommandEnv)
 
 proc openFolder(): cstring =
   ## The project folder that is open now, or `""`.
@@ -345,7 +361,10 @@ proc prepareSavedFile(file: string, session: int, request: JsObject): ApplyEditR
   # else.
   if activeHcrSessionNumber() != session or not isApplied(cstring(file)):
     return nil
-  let (command, interpreter) = applyEditCommand()
+  let (command, interpreter, problem) = applyEditCommand()
+  if problem.len > 0:
+    refuseApplyEdit(request, cstring"not-configured", problem)
+    return nil
   if command.len == 0:
     refuseWithoutCommand(request)
     return nil

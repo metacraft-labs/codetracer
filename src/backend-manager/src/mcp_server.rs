@@ -2125,7 +2125,10 @@ async fn read_port_file_mcp(path: &std::path::Path) -> Result<u16, String> {
 /// Checks whether a process with the given PID is alive (MCP server helper for Windows).
 #[cfg(windows)]
 fn is_pid_alive_mcp(pid: u32) -> bool {
-    std::process::Command::new("tasklist")
+    let Some(tasklist) = ct_home::tool_lookup::system_tool("tasklist.exe") else {
+        return false;
+    };
+    std::process::Command::new(tasklist)
         .args(["/FI", &format!("PID eq {pid}"), "/NH"])
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
@@ -3846,7 +3849,9 @@ async fn resolve_trace_path_or_url(raw: &str) -> Result<String, String> {
 /// process spawning, stdout capture, JSONL parsing, and error surfacing.
 async fn run_ct_observe_jsonl(args: Vec<String>) -> Result<Vec<Value>, String> {
     let exe = std::env::var("CT_OBSERVE_BIN").unwrap_or_else(|_| "ct-observe".to_string());
-    let mut cmd = tokio::process::Command::new(&exe);
+    let program = ct_home::tool_lookup::configured_tool("CT_OBSERVE_BIN", &exe)
+        .map_err(|e| format!("failed to spawn ct-observe ({exe}): {e}"))?;
+    let mut cmd = tokio::process::Command::new(program);
     cmd.args(&args);
     cmd.stdin(std::process::Stdio::null());
     cmd.stdout(std::process::Stdio::piped());

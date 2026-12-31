@@ -6,7 +6,7 @@ import
   electron_vars,
   ../[ types ],
   ../lib/[ jslib, electron_lib ],
-  ../../common/[ paths, path_utils ],
+  ../../common/[ paths, path_utils, tool_lookup_node ],
   # `parseArtifactKind` — the ONE way a kind enters from untrusted input. Read
   # from `ct upload`'s stdout, this is untrusted input like any other, and a
   # `getStr("recording")` default here would be the same fallback-not-validator
@@ -25,7 +25,7 @@ when defined(ctIndex) or defined(ctTest) or defined(ctInCentralExtensionContext)
   ) =
     setupLdLibraryPath()
 
-    let process = nodeStartProcess.spawn(path, args)
+    let process = nodeStartProcess.spawn(programToStart(path), args)
     process.stdout.setEncoding("utf8")
 
     var fullOutput = ""

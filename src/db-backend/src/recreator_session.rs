@@ -641,6 +641,21 @@ fn describe_worker_tree(_pid: u32) -> String {
     String::from("not read on this platform")
 }
 
+/// What a refused worker's path begins with. No file can have such a name, so
+/// even a start that does not ask [`refusal_of`] starts nothing.
+const REFUSED_WORKER: &str = "\0";
+
+/// A replay worker that was named and refused, in the place of its path: an empty
+/// path means that none was named, and another one is looked for.
+pub(crate) fn refused_worker(reason: &str) -> PathBuf {
+    PathBuf::from(format!("{REFUSED_WORKER}{reason}"))
+}
+
+/// Why the worker `exe` was refused, when it was.
+fn refusal_of(exe: &Path) -> Option<String> {
+    exe.to_str()?.strip_prefix(REFUSED_WORKER).map(str::to_owned)
+}
+
 fn replay_worker_startup_timeout() -> Duration {
     std::env::var("CODETRACER_REPLAY_WORKER_STARTUP_TIMEOUT_SECS")
         .ok()
@@ -650,6 +665,7 @@ fn replay_worker_startup_timeout() -> Duration {
         .unwrap_or_else(|| replay_query_timeout().max(Duration::from_secs(30)))
 }
 use codetracer_trace_types::{TypeKind, TypeRecord, TypeSpecificInfo};
+use ct_home::tool_lookup::configured_tool;
 
 #[cfg(unix)]
 type WorkerStream = UnixStream;
@@ -871,6 +887,9 @@ impl ReplayWorker {
     }
 
     pub fn start(&mut self) -> Result<(), Box<dyn Error>> {
+        if let Some(refused) = refusal_of(&self.recreator_exe) {
+            return Err(refused.into());
+        }
         self.motion_interrupt = None;
         // A superseded flow starts no worker: its result would be discarded.
         self.refuse_if_superseded()?;
@@ -936,11 +955,17 @@ impl ReplayWorker {
         // REAL values read from the held child's registers + memory.  The
         // coop env vars (CT_COOP_PROGRAM / CT_COOP_FUNC / CT_COOP_SOURCE) are
         // inherited by the child automatically.
-        let coop = (std::env::var("CT_COOP_QUERY").as_deref() == Ok("1")).then(|| CoopQueryArgs {
-            exe: std::env::var("CT_COOP_RECREATOR").ok().map(PathBuf::from),
-            program: std::env::var("CT_COOP_PROGRAM").ok(),
-            func: std::env::var("CT_COOP_FUNC").ok(),
-        });
+        let coop = if std::env::var("CT_COOP_QUERY").as_deref() == Ok("1") {
+            const RECREATOR: &str = "CT_COOP_RECREATOR";
+            let named = std::env::var(RECREATOR).ok().filter(|value| !value.is_empty());
+            Some(CoopQueryArgs {
+                exe: named.map(|value| configured_tool(RECREATOR, &value)).transpose()?,
+                program: std::env::var("CT_COOP_PROGRAM").ok(),
+                func: std::env::var("CT_COOP_FUNC").ok(),
+            })
+        } else {
+            None
+        };
         let mut command = self.worker_command(coop.as_ref());
         // The directory the worker creates its socket in is the one
         // `setup_worker_sockets` connects to only if both resolve the same

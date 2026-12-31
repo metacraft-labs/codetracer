@@ -37,7 +37,13 @@ proc pluginHostCandidates*(appDir, prefix: string): seq[string] =
   proc addOnce(acc: var seq[string]; p: string) =
     if p.len > 0 and p notin acc: acc.add p
   let named = getEnv(PluginHostEnv, "")
-  when defined(js): result.addOnce named
+  when defined(js):
+    # As below, but a bare name is not looked up here.
+    let problem = relativePathProblem(PluginHostEnv, named)
+    if problem.len > 0:
+      refuseSetting(problem)
+      return
+    if named.hasFolder: result.addOnce named
   else:
     result.addOnce configuredPath(PluginHostEnv, named)
     if relativePathProblem(PluginHostEnv, named).len > 0: return

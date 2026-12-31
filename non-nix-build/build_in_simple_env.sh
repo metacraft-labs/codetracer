@@ -74,14 +74,17 @@ cp -r "$BIN_DIR"/* "$DIST_DIR"/bin/
 mv "$DIST_DIR"/bin/ct "$DIST_DIR"/bin/ct_unwrapped
 
 cat <<'EOF' >"${DIST_DIR}"/bin/ct
-#!/usr/bin/env bash
+#!/bin/sh
 
-export HERE=$(dirname $(dirname "$0"))
+# Built-ins only: a tool looked for on PATH could be one of the opened project's.
+case $0 in */*) bin=${0%/*} ;; *) bin=. ;; esac
+HERE=$(CDPATH= cd -- "$bin/.." && pwd) || exit 1
+export HERE
 
-export CODETRACER_PREFIX=$HERE
+export CODETRACER_PREFIX="$HERE"
 export PATH="${HERE}/bin:${PATH}"
 
-exec ${HERE}/bin/ct_unwrapped "$@"
+exec "${HERE}/bin/ct_unwrapped" "$@"
 EOF
 
 chmod +x "${DIST_DIR}"/bin/ct

@@ -94,6 +94,9 @@ proc envSet(env: JsObject, key: cstring, value: cstring) {.importjs:
 proc envDelete(env: JsObject, key: cstring) {.importjs: "(delete #[#])".}
 proc spawnChild(command: cstring, args: JsObject, options: JsObject): JsObject {.
   importjs: "require('child_process').spawn(#, #, #)".}
+proc absoluteFile(path: cstring): cstring {.importjs: "require('path').resolve(#)".}
+  ## The file whose existence was checked. A bare name would be searched for on
+  ## `PATH` instead.
 proc childPid(child: JsObject): int {.importjs: "(#.pid || 0)".}
 proc childHasExited(child: JsObject): bool {.importjs: "(#.exitCode !== null)".}
 proc childExitCode(child: JsObject): int {.importjs: """
@@ -566,7 +569,7 @@ proc launchUnderHcr(configName: string) {.async.} =
     coordinatorFd = fsOpenAppend(cstring(coordinatorLog))
     session.coordinatorStartedAtMs = nowMs()
     try:
-      coordinator = spawnChild(settings.coordinator, coordinatorArgs, js{
+      coordinator = spawnChild(absoluteFile(settings.coordinator), coordinatorArgs, js{
         cwd: config.cwd,
         stdio: @[cstring"ignore".toJs, coordinatorFd.toJs,
           coordinatorFd.toJs]})
@@ -592,7 +595,7 @@ proc launchUnderHcr(configName: string) {.async.} =
     targetFd = fsOpenAppend(cstring(targetLog))
     session.targetStartedAtMs = nowMs()
     try:
-      target = spawnChild(config.program, targetArgs, js{
+      target = spawnChild(absoluteFile(config.program), targetArgs, js{
         cwd: config.cwd,
         env: targetEnv,
         stdio: @[cstring"ignore".toJs, targetFd.toJs, targetFd.toJs]})

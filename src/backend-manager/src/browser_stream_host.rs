@@ -83,6 +83,8 @@ use codetracer_trace_types::{EventLogKind, TypeKind, ValueRecord};
 use codetracer_trace_writer::ctfs_writer::CtfsTraceWriter;
 use codetracer_trace_writer::trace_writer::TraceWriter;
 
+use ct_home::tool_lookup::program_to_start;
+
 use crate::boundary_log;
 use crate::browser_stream_receiver::{
     BrowserEvent, CtfsWriter, EncodedValue, GlobalSet, ImportedGlobalState, ImportedMemoryState,
@@ -986,10 +988,12 @@ impl CtfsRecordingWriter {
         let program = substitute(program);
         let args: Vec<String> = args.iter().map(substitute).collect();
         let label = format!("{program} {}", args.join(" "));
-        let spawned = Command::new(&program)
-            .args(&args)
-            .stdin(Stdio::piped())
-            .spawn();
+        let spawned = program_to_start(&program).and_then(|program| {
+            Command::new(program)
+                .args(&args)
+                .stdin(Stdio::piped())
+                .spawn()
+        });
         match spawned {
             Ok(mut child) => {
                 let stdin = child.stdin.take();

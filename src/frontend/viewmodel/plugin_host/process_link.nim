@@ -259,7 +259,7 @@ when defined(js):
       var fs = require('fs'), path = require('path');
       var dirs = (process.env.PATH || '').split(path.delimiter);
       for (var i = 0; i < dirs.length; i++) {
-        if (dirs[i].length === 0) { continue; }
+        if (!path.isAbsolute(dirs[i])) { continue; }
         var candidate = path.join(dirs[i], 'setpriv');
         try { fs.accessSync(candidate, fs.constants.X_OK); return candidate; }
         catch (e) { }

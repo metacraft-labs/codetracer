@@ -2127,8 +2127,11 @@ package codeTracer:
           "if [ -e \"$MACOS/bin/ct\" ]; then\n" &
           "  mv \"$MACOS/bin/ct\" \"$MACOS/bin/ct_unwrapped\"\n" &
           "  cat >\"$MACOS/bin/ct\" <<'EOF'\n" &
-          "#!/usr/bin/env bash\n" &
-          "HERE=$(cd \"$(dirname \"$(dirname \"$0\")\")\" && pwd)\n" &
+          # Built-ins only: a tool looked for on PATH could be one of the
+          # opened project's.
+          "#!/bin/sh\n" &
+          "case $0 in */*) bin=${0%/*} ;; *) bin=. ;; esac\n" &
+          "HERE=$(CDPATH= cd -- \"$bin/..\" && pwd) || exit 1\n" &
           "export CODETRACER_PREFIX=\"$HERE\"\n" &
           "export PATH=\"$HERE/bin:${PATH}\"\n" &
           "exec \"$HERE/bin/ct_unwrapped\" \"$@\"\n" &

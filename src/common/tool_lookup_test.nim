@@ -147,6 +147,9 @@ suite "the sources keep to it":
                 "execShellCmd(", "execCapturedShell(", "launchProcess(commandSpec("]
     # `execCaptured` of `ct test` is not among them: it looks its program up
     # with `findTool` itself, which `ct_test/planted_starts_test.nim` starts.
+    # JavaScript, in Nim's `importjs` too: the name in any quotes.
+    NodeStarters = ["spawn(", "spawnSync(", "execFile(", "execFileSync(",
+                    "nodeExecWithEnvSync(", "execFileText("]
     Searches = ["findExe", "poUsePath", "openDefaultBrowser", "std/browsers",
                 "resolveCommand("]
     Allowed = [
@@ -190,6 +193,12 @@ suite "the sources keep to it":
       if i == start + 1 and start >= 0:
         program = code.strip(chars = {'@', '[', '(', ' '})
         if program.startsWith("argv = "): program = program[7 .. ^1].strip(chars = {'@', '['})
+      for call in NodeStarters:
+        if call in code:
+          var name = code.split(call, 1)[1].strip
+          name.removePrefix("cstring")
+          if name.len > 1 and name[0] in {'"', '\''} and name[1] in Letters:
+            program = "\"" & name[1 .. ^1]
       # A quoted name without a folder. "/bin/sh" is a path.
       let bare = program.len > 1 and program[0] == '"' and program[1] notin {'/', '"'}
       if bare: result.add i + 1
@@ -208,10 +217,13 @@ suite "the sources keep to it":
         "launchProcess(commandSpec(\n  argv = @[\"git\", \"log\"]))": "a bare name in a list",
         "(output, code) = execCmdEx(\"tmux show-options\")": "a bare name for a shell",
         "startProcess(\n  \"nim\", args)": "a bare name on the next line",
+        "const r = cp.spawnSync('nargo', args, {": "a bare name in JavaScript",
+        "childProcess.spawn(cstring\"git\", argv)": "a bare name for Node",
         shellOnly & "\nstartProcess(\"/bin/sh\", args = @[script, nargo])": "a shell's exec"}:
       checkpoint what
       check problems(red.splitLines).len == 1
     for green in ["startProcess(\"/bin/sh\", args = a)", "startProcess(resolvedTool(\"git\"))",
+        "cp.spawn(programToStart(cstring\"git\"), argv)", "cp.spawnSync(nargo, args)",
         "let x = findTool(\"git\")", "## uses findExe", "startProcess(exe, args = [])",
         shellOnly & "\nstartProcess(\"/bin/sh\", args = @[script, resolvedTool(nargo)])"]:
       checkpoint green
@@ -233,6 +245,56 @@ suite "the sources keep to it":
           for number in problems(lines):
             found.add path & ":" & $number & ": " & lines[number - 1].strip
     check files > 500
+    checkpoint found.join("\n")
+    check found.len == 0
+
+  func rustProblems(lines: openArray[string]): seq[int] =
+    ## The same for Rust, up to the file's test module. Another module that only
+    ## the unit tests have (`#[cfg(test)]`) is passed over to its closing brace.
+    var testOnly = ""
+    for i, line in lines:
+      let code = line.strip
+      if testOnly.len > 0:
+        if line == testOnly: testOnly = ""
+        continue
+      if i > 0 and lines[i - 1].strip == "#[cfg(test)]" and code.startsWith("mod ") and
+          code.endsWith("{") and "test" notin code:
+        testOnly = line[0 ..< line.len - line.strip(trailing = false).len] & "}"
+        continue
+      if code.startsWith("mod ") and code.endsWith("{") and "test" in code: break
+      if code.startsWith("//"): continue
+      # The name may stand on the next line.
+      let whole =
+        if code.endsWith("Command::new(") and i < lines.high: code & lines[i + 1].strip
+        else: code
+      if "Command::new(\"" in whole:
+        let name = whole.split("Command::new(\"", 1)[1]
+        if name.len > 0 and name[0] in Letters: result.add i + 1
+      # A variable's value that becomes a path to start without being judged.
+      elif "env::var(" in code and "map(PathBuf::from)" in code: result.add i + 1
+
+  test "the Rust programs start none by a bare name either":
+    check rustProblems(["    Command::new(\"git\")", "// Command::new(\"git\")",
+      "Command::new(\"/bin/sh\")", "Command::new(program)", "mod tests {",
+      "Command::new(\"sh\")"]) == @[1]
+    check rustProblems(["Command::new(", "    \"git\",", "Command::new(", "    program,",
+      "exe: std::env::var(\"X\").ok().map(PathBuf::from),"]) == @[1, 5]
+    # A module of the unit tests alone is passed over, what follows it is not.
+    check rustProblems(["#[cfg(test)]", "mod programs {", "    Command::new(\"black\")", "    }",
+      "    Command::new(\"npx\")", "}", "Command::new(\"git\")"]) == @[7]
+    for red in ["mod programs {", "#[cfg(unix)]\nmod programs {", "#[cfg(any(test, unix))]\nmod programs {",
+        "#[cfg(test)]\nmod programs;", "#[cfg(test)]\nfn start() {", "#[cfg(test)]\n\nmod programs {"]:
+      checkpoint red
+      check rustProblems((red & "\n    Command::new(\"git\")\n}").splitLines).len == 1
+    var found: seq[string]
+    var files = 0
+    for top in ["src/backend-manager/src", "src/db-backend/src", "libs/ct-home/src"]:
+      for file in walkDirRec(Repo / top):
+        let path = file.relativePath(Repo).replace('\\', '/')
+        if not path.endsWith(".rs") or path.endsWith("/tests.rs"): continue
+        inc files
+        for number in rustProblems(toSeq(file.lines)): found.add path & ":" & $number
+    check files > 50
     checkpoint found.join("\n")
     check found.len == 0
 

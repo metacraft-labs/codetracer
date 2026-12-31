@@ -28,6 +28,8 @@
 //! index. Children inherit `CODETRACER_HOME` through the ordinary environment,
 //! so a spawned replay worker resolves the same directories as its parent.
 
+pub mod tool_lookup;
+
 use std::env;
 use std::ffi::OsString;
 use std::path::PathBuf;

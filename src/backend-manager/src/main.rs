@@ -480,7 +480,10 @@ fn is_pid_alive(pid: u32) -> bool {
 /// TODO: Replace with a proper Win32 API call for better performance.
 #[cfg(windows)]
 fn is_pid_alive(pid: u32) -> bool {
-    std::process::Command::new("tasklist")
+    let Some(tasklist) = ct_home::tool_lookup::system_tool("tasklist.exe") else {
+        return false;
+    };
+    std::process::Command::new(tasklist)
         .args(["/FI", &format!("PID eq {pid}"), "/NH"])
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())

@@ -255,6 +255,12 @@ const
   # The directory's place is `ct_home.ctCacheDir`'s, there: `CODETRACER_HOME`,
   # `XDG_CACHE_HOME`, the home; a relative value of either is ignored.
   OwnDirectoryScript = """
+folders= rest="$PATH:"
+while [ -n "$rest" ]; do
+  case ${rest%%:*} in /*) folders="$folders${folders:+:}${rest%%:*}" ;; esac
+  rest=${rest#*:}
+done
+PATH=${folders:-/nonexistent}
 umask 077
 base="$HOME/.cache/codetracer"
 case ${XDG_CACHE_HOME-} in /*) base="$XDG_CACHE_HOME/codetracer" ;; esac

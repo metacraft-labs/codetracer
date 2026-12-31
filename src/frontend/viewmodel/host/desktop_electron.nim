@@ -45,7 +45,7 @@ import ../platform/paths
 import ./node_certificate_host
 import ./main_process_wire
 import ../../../common/[config_file_write, git_own_directory_node,
-  git_own_settings, git_version_queue]
+  git_own_settings, git_version_queue, tool_lookup_node]
 
 # ---------------------------------------------------------------------------
 # Node and Electron bindings
@@ -90,10 +90,6 @@ proc electronUserConfigDir(): string =
     $ctHome / "config"
   else:
     $nodeHomedir() / ".config" / "codetracer"
-
-proc nodeExecFileSync(program: cstring; args: seq[cstring];
-                      cwd: cstring; input: cstring): cstring
-  {.importjs: "require('child_process').execFileSync(#, #, { cwd: (# || undefined), input: (# || undefined), encoding: 'utf8', windowsHide: true })".}
 
 proc nodeExecWithEnvSync(program: cstring; args: seq[cstring];
                          env: seq[seq[cstring]]; cwd: cstring;
@@ -531,7 +527,7 @@ proc electronProcess*(profile: PlatformProfile): ProcessFacade =
     for a in spec.args: args.add a.cstring
     jsGuard:
       let output = $nodeExecWithEnvSync(
-        spec.command.cstring, args, envJs(spec.env), spec.workingDir.cstring,
+        programToStart(spec.command, searchPathIn(spec.env)).cstring, args, envJs(spec.env), spec.workingDir.cstring,
         spec.stdinText.cstring)
       resolvedOk(ProcessRunResult(
         exit: ProcessExit(exitCode: 0, signalled: false),
@@ -599,15 +595,11 @@ proc electronProcess*(profile: PlatformProfile): ProcessFacade =
   # the facade was shaped for.
 
   result.which = proc(program: string): PlatformFuture[PlatformOutcome[string]] =
-    var args: seq[cstring] = @[cstring(program)]
-    jsGuard:
-      let found = ($nodeExecFileSync(cstring"which", args, cstring"", cstring"")).strip()
-      if found.len == 0:
-        resolvedErr[string](pkNotFound, program & " is not on the search path")
-      else:
-        resolvedOk(found)
-    do:
+    let found = findToolOnNode(program)
+    if found.len == 0:
       resolvedErr[string](pkNotFound, program & " is not on the search path")
+    else:
+      resolvedOk(found)
 
 # ---------------------------------------------------------------------------
 # VCS
@@ -765,7 +757,7 @@ proc electronVcs*(profile: PlatformProfile): VcsFacade =
     proc start(line: GitCommandLine; env: seq[tuple[key, value: string]]): string =
       var jsArgs: seq[cstring] = @[]
       for a in noIndexLockGitArgs(line): jsArgs.add a.cstring
-      $nodeExecWithEnvSync(cstring"git", jsArgs, envJs(env),
+      $nodeExecWithEnvSync(programToStart(cstring"git"), jsArgs, envJs(env),
                            repository.cstring, cstring"")
     var why = ""
     proc ask(question: GitCommandLine): GitAnswer =
@@ -935,7 +927,7 @@ proc electronVcs*(profile: PlatformProfile): VcsFacade =
                                 else: @["apply", "-"])):
       jsArgs.add a.cstring
     jsGuard:
-      discard nodeExecWithEnvSync(cstring"git", jsArgs,
+      discard nodeExecWithEnvSync(programToStart(cstring"git"), jsArgs,
                                   envJs(gitCallEnv(gckUser, ["apply"])),
                                   repository.cstring, patch.cstring)
       resolvedOk()

@@ -113,9 +113,9 @@ proc findNim(): string =
     let script = "JSON.stringify((function() { try {" &
       "const fs = require('fs'), path = require('path');" &
       "const fromEnv = (process.env." & NimEnvVar & " || '').trim();" &
-      "if (fromEnv.length > 0) return fs.existsSync(fromEnv) ? fromEnv : '';" &
+      "if (fromEnv.length > 0) return path.isAbsolute(fromEnv) && fs.existsSync(fromEnv) ? fromEnv : '';" &
       "for (const d of (process.env.PATH || '').split(path.delimiter)) {" &
-      "  if (d.length === 0) continue;" &
+      "  if (!path.isAbsolute(d)) continue;" &
       "  const p = path.join(d, 'nim');" &
       "  try { fs.accessSync(p, fs.constants.X_OK); if (fs.statSync(p).isFile()) return p; } catch (e) {}" &
       "} return ''; } catch (e) { return ''; } })())"
