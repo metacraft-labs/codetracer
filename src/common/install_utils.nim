@@ -246,11 +246,15 @@ when defined(linux):
   proc installCodetracerDesktopFile*(
       prefix: string,
       rootDir: string,
-      codetracerExe: string) =
+      codetracerExe: string): Result[void, string] =
+    ## This user's icons and start menu entry. ``err`` says why there is no
+    ## entry; the other steps of ``ct install`` don't depend on it.
 
     let iconsetPath = rootDir / "resources" / "Icon.iconset"
     let desktopFilePath = rootDir / "resources" / "codetracer.desktop"
-    let userHome = getEnv("HOME");
+    let userHome = getEnv("HOME")
+    if userHome.len == 0:
+      return err("HOME is not set")
     let iconThemesDir = userHome / ".local" / "share" / "icons" / "hicolor"
     let desktopFileDir = userHome / ".local" / "share" / "applications"
 
@@ -276,6 +280,14 @@ when defined(linux):
       else:
         echo fmt"{dstPath} already exists"
 
+    proc writeEntry(path, contents: string) =
+      # `writeFile` would say only that it can't, not why.
+      var file: File
+      if not file.open(path, fmWrite):
+        raiseOSError(osLastError(), path)
+      defer: file.close()
+      file.write(contents)
+
     # TODO: discover these dinamically perhaps
     for size in [16, 32, 128, 256, 512]:
       try:
@@ -290,9 +302,8 @@ when defined(linux):
         copyCodeTracerAppIcon(iconSrcPath, iconDstDir)
         copyCodeTracerAppIcon(doubleSizeIconSrcPath, doubleSizeIconDstDir)
 
-      except OSError as e:
-        echo "Failed to copy over CodeTracer icon: ", e.msg
-        quit(1)
+      except CatchableError as e:
+        return err("Failed to copy the CodeTracer icon: " & e.msg.replace("\n", " "))
 
     try:
       var contents = readFile(desktopFilePath)
@@ -305,6 +316,8 @@ when defined(linux):
         "Exec=ct edit %F",
         fmt"Exec={execPath} edit %F")
 
+      # A new account doesn't have this folder.
+      createDir(desktopFileDir)
       let desktopFile = desktopFileDir / "codetracer.desktop"
 
       # Check if desktop file exists
@@ -318,10 +331,10 @@ when defined(linux):
         # Desktop file is broken, remove it and add it again
         if not fileExists(execField):
           removeFile(desktopFile)
-          writeFile(desktopFile, contents)
+          writeEntry(desktopFile, contents)
       # File doesn't exist, add it
       else:
-        writeFile(desktopFile, contents)
+        writeEntry(desktopFile, contents)
         echo "Successfully copied the desktop file"
 
       # Update the desktop database to register the new MIME type
@@ -341,9 +354,10 @@ when defined(linux):
       except CatchableError as e:
         echo "Warning: Failed to update desktop database: " & e.msg
 
-    except OSError as e:
-      echo "Failed to install desktop file: ", e.msg
-      quit(1)
+    except CatchableError as e:
+      return err("Failed to write the start menu entry: " & e.msg.replace("\n", " "))
+
+    ok()
 
   proc installBpfSupport*(sudoCommand: string = "sudo"): Result[void, string] =
     ## Installs BPF process monitoring support. Delegates to

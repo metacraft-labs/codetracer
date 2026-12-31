@@ -159,9 +159,11 @@ proc installStatusView: Node =
       let statusClass = "install-step-" & step.status
       let stepNode = newElement(cstring"div", cstring(fmt"install-step {statusClass}"))
       stepNode.appendChild(newTextElement(cstring"span", cstring"step-icon", stepStatusIcon(step.status)))
+      stepNode.appendText(" ")
       stepNode.appendChild(newTextElement(cstring"span", cstring"step-name", stepDisplayName(step.step)))
       if step.message.len > 0 and step.showsMessage:
-        stepNode.appendChild(newTextElement(cstring"span", cstring"step-message", " — " & step.message))
+        stepNode.appendText(" ")
+        stepNode.appendChild(newTextElement(cstring"span", cstring"step-message", step.message))
       result.appendChild(stepNode)
     if installOverallStatus == "ok":
       result.appendChild(newTextElement(
@@ -197,9 +199,10 @@ proc dialogBox(): Node =
   box.appendChild(header)
 
   let content = newElement(cstring"div", cstring"dialog-content")
-  content.appendText("CodeTracer is not installed.")
-  content.appendChild(document.createElement(cstring"br"))
-  content.appendText("Do you want to install it now?")
+  for i, line in promptHeadline(installOverallStatus):
+    if i > 0:
+      content.appendChild(document.createElement(cstring"br"))
+    content.appendText(line)
   box.appendChild(content)
 
   if installOverallStatus == "":

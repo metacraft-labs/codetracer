@@ -8,7 +8,8 @@
 ## Two stand-ins, both shell scripts in a scratch folder: `ct`, which writes down
 ## its arguments and prints the progress lines of the case, and `pkexec`, which
 ## does the same and never asks for a password. The dialog is an object that
-## prints what it is sent.
+## prints what it is sent. Every case has a home folder of its own; the cases
+## about the next start run several node processes with one.
 ##
 ## Linux only: the other systems have other boxes.
 ##
@@ -16,6 +17,7 @@
 
 import std/[jsffi, strutils, unittest]
 import ../index/install
+from ../types import Config
 
 proc variable(name: cstring): cstring {.importjs: "(process.env[#] || '')".}
 proc jsonText(value: JsObject): cstring {.importjs: "JSON.stringify(#)".}
@@ -23,7 +25,17 @@ proc jsonParse(text: cstring): JsObject {.importjs: "JSON.parse(#)".}
 proc print(line: cstring) {.importjs: "require('fs').writeSync(1, # + '\\n')".}
 proc leave() {.importjs: "process.exit(0)".}
 
-if variable("CT_PROMPT_TEST_BOXES").len > 0:
+if variable("CT_PROMPT_TEST_START").len > 0:
+  # Another start of the desktop: does the prompt open by itself?
+  let skip = variable("CT_PROMPT_TEST_START") == cstring"skipInstall"
+  print(cstring("ASKS " & $promptAtStart(Config(skipInstall: skip))))
+  leave()
+elif variable("CT_PROMPT_TEST_DISMISS").len > 0:
+  discard onDismissCtFrontend(js{},
+    variable("CT_PROMPT_TEST_DISMISS") == cstring"dont ask again")
+  print("DISMISSED")
+  leave()
+elif variable("CT_PROMPT_TEST_BOXES").len > 0:
   # The case itself.
   installDialogWindow = js{
     "webContents": js{
@@ -41,14 +53,33 @@ else:
   proc writeProgram(path, text: cstring) {.importjs: "require('fs').writeFileSync(#, #, {mode: 0o755})".}
   proc readIfThere(path: cstring): cstring {.importjs:
     "(function(p){ const fs = require('fs'); return fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : ''; })(#)".}
-  proc runAgain(boxes, prefix, path: cstring): cstring {.importjs: """(function(boxes, prefix, path) {
+  proc runAgain(what, value, home, prefix, path: cstring): cstring {.importjs: """(function(what, value, home, prefix, path) {
     const env = Object.assign({}, process.env,
-      {CT_PROMPT_TEST_BOXES: boxes, CODETRACER_PREFIX: prefix, PATH: path});
-    delete env.APPIMAGE;
+      {[what]: value, CODETRACER_PREFIX: prefix, PATH: path, HOME: home, XDG_DATA_DIRS: home + '/none'});
+    for (const name of ['APPIMAGE', 'CODETRACER_HOME', 'XDG_DATA_HOME', 'XDG_CONFIG_HOME']) delete env[name];
     const ran = require('child_process').spawnSync(process.execPath, [__filename],
       {env: env, encoding: 'utf8', timeout: 60000});
     return ran.stdout + (ran.status === 0 ? '' : '\nEXIT ' + ran.status + ' ' + ran.stderr);
-  })(#, #, #)""".}
+  })(#, #, #, #, #)""".}
+
+  proc newHome(): string =
+    ## The account of one user, with the folder that the desktop's start makes.
+    result = $scratchFolder()
+    makeFolder(cstring(result & "/.config/codetracer"))
+
+  proc asksAtNextStart(home: string; config = "shipped"): bool =
+    let output = $runAgain("CT_PROMPT_TEST_START", cstring(config), cstring(home),
+                           cstring(home & "/none"), cstring(home & "/none"))
+    checkpoint("next start: " & output)
+    # The answer is there: a process that died doesn't count as "no".
+    doAssert ("ASKS true" in output) != ("ASKS false" in output), output
+    "ASKS true" in output
+
+  proc dismiss(home: string; dontAskAgain: bool) =
+    let output = $runAgain("CT_PROMPT_TEST_DISMISS",
+      cstring(if dontAskAgain: "dont ask again" else: "later"), cstring(home),
+      cstring(home & "/none"), cstring(home & "/none"))
+    doAssert "DISMISSED" in output and "EXIT" notin output, output
 
   type Outcome = object
     ctRuns, pkexecRuns: seq[string]  ## the arguments of each start
@@ -64,9 +95,9 @@ else:
     for (name, _, message) in got.steps:
       if name == step: result = message
 
-  func line(step, status: string; message = ""): string =
+  func line(step, status: string; message = ""; fatal = false): string =
     "echo '{\"step\":\"" & step & "\",\"status\":\"" & status &
-      "\",\"message\":\"" & message & "\",\"fatal\":false}'\n"
+      "\",\"message\":\"" & message & "\",\"fatal\":" & $fatal & "}'\n"
 
   func boxes(path = false; desktop = false; bpf = false; agentHarbor = false): string =
     "{\"path\":" & $path & ",\"desktop\":" & $desktop & ",\"bpf\":" & $bpf &
@@ -81,8 +112,10 @@ else:
     line("bpf", "skipped") & line("agent-harbor", "skipped", "Run it in a terminal.")
 
   proc prompt(boxes: string; ct = CtDoesAll; bpfPrograms = false;
-              pkexec = ""; ctOnPath = false): Outcome =
+              pkexec = ""; ctOnPath = false; home = ""): Outcome =
     let folder = $scratchFolder()
+    let account = if home.len > 0: home else: folder & "/home"
+    makeFolder(cstring(account & "/.config/codetracer"))
     let prefix = folder & "/prefix"
     let tools = folder & "/tools"
     makeFolder(cstring(prefix & "/bin"))
@@ -97,7 +130,8 @@ else:
       writeProgram(cstring(tools & "/pkexec"), cstring(program("pkexec", pkexec)))
     if ctOnPath:
       writeProgram(cstring(tools & "/ct"), cstring("#!/bin/sh\n"))
-    let output = $runAgain(cstring(boxes), cstring(prefix), cstring(tools))
+    let output = $runAgain("CT_PROMPT_TEST_BOXES", cstring(boxes),
+      cstring(account), cstring(prefix), cstring(tools))
     checkpoint(output)
     for outputLine in output.splitLines:
       if not outputLine.startsWith("DIALOG "): continue
@@ -175,6 +209,67 @@ else:
       check "exit status 1" in got.messageOf("desktop")
       check got.pkexecRuns.len == 0
       check got.done == "problem"
+
+    test "a step that failed and said why doesn't keep BPF from being set up":
+      let got = prompt(boxes(desktop = true, bpf = true), bpfPrograms = true,
+        ct = line("desktop", "started") & line("desktop", "failed", "no folder") & "exit 1\n",
+        pkexec = line("bpf", "completed"))
+      check got.last("desktop") == "failed"
+      check got.messageOf("desktop") == "no folder"
+      check got.pkexecRuns.len == 1
+      check got.last("bpf") == "completed"
+      check got.done == "problem"
+
+    test "a step that the others need does":
+      let got = prompt(boxes(path = true, bpf = true), bpfPrograms = true,
+        ct = line("path", "failed", "no folder", fatal = true) & "exit 1\n",
+        pkexec = line("bpf", "completed"))
+      check got.last("path") == "failed"
+      check got.pkexecRuns.len == 0
+      check got.done == "problem"
+
+    test "\"Don't ask me again\" holds over the next start":
+      let home = newHome()
+      check asksAtNextStart(home)
+      dismiss(home, dontAskAgain = true)
+      check not asksAtNextStart(home)
+      removeFolder(cstring(home))
+
+    test "a plain Dismiss doesn't":
+      let home = newHome()
+      dismiss(home, dontAskAgain = false)
+      check asksAtNextStart(home)
+      removeFolder(cstring(home))
+
+    test "after an installation without the start menu it isn't offered again":
+      let home = newHome()
+      let got = prompt(boxes(path = true), home = home)
+      check got.done == "ok"
+      check not asksAtNextStart(home)
+      removeFolder(cstring(home))
+
+    test "after an Install that installed nothing it is":
+      let home = newHome()
+      let got = prompt(boxes(agentHarbor = true), home = home)
+      check got.done == "nothing"
+      check asksAtNextStart(home)
+      removeFolder(cstring(home))
+
+    test "after a failed step it is":
+      let home = newHome()
+      let got = prompt(boxes(path = true, desktop = true), home = home,
+        ct = line("path", "completed") & line("desktop", "failed", "no folder") & "exit 1\n")
+      check got.done == "problem"
+      check asksAtNextStart(home)
+      removeFolder(cstring(home))
+
+    test "with a start menu entry, or skipInstall, it isn't offered":
+      let home = newHome()
+      check not asksAtNextStart(home, config = "skipInstall")
+      makeFolder(cstring(home & "/.local/share/applications"))
+      writeProgram(cstring(home & "/.local/share/applications/codetracer.desktop"), "")
+      check not asksAtNextStart(home)
+      removeFolder(cstring(home))
 
     test "a ct that is on PATH already gets no link beside it":
       let got = prompt(boxes(path = true, desktop = true), ctOnPath = true)

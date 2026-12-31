@@ -187,6 +187,9 @@ proc runInitial*(conf: CodetracerConf; uiSelection: string = "") =
         else:
           codetracerPrefix & "/"
 
+      let reporter = newInstallReporter(conf.installJson)
+      var exitCode = 0
+
       when defined(macosx):
         let
           appDir = getAppDir()
@@ -202,16 +205,19 @@ proc runInitial*(conf: CodetracerConf; uiSelection: string = "") =
         try:
           createDir appLocationFile.parentDir
         except CatchableError as err:
-          echo "Failed to create directory for app location file: " & err.msg
+          reporter.report(
+            stepPath, statusFailed,
+            "Failed to create directory for app location file: " & err.msg,
+            fatal = true)
           quit 1
 
         try:
           writeFile appLocationFile, appLocation
         except CatchableError as err:
-          echo "Failed to create the app location file: " & err.msg
+          reporter.report(
+            stepPath, statusFailed,
+            "Failed to create the app location file: " & err.msg, fatal = true)
           quit 1
-
-      let reporter = newInstallReporter(conf.installJson)
 
       # Step 1: PATH setup (all platforms, non-privileged).
       if conf.installCtOnPath:
@@ -231,10 +237,16 @@ proc runInitial*(conf: CodetracerConf; uiSelection: string = "") =
       when defined(linux):
         if conf.installCtDesktopFile:
           reporter.report(stepDesktop, statusStarted, "Installing desktop file")
-          installCodetracerDesktopFile(codetracerPrefix, rootDir, codetracerExe)
-          reporter.report(
-            stepDesktop, statusCompleted,
-            "Desktop file installed")
+          let status = installCodetracerDesktopFile(
+            codetracerPrefix, rootDir, codetracerExe)
+          if status.isErr:
+            # The steps after it don't need it, so they run all the same.
+            reporter.report(stepDesktop, statusFailed, status.error)
+            exitCode = 1
+          else:
+            reporter.report(
+              stepDesktop, statusCompleted,
+              "Desktop file installed")
         else:
           reporter.report(
             stepDesktop, statusSkipped,
@@ -271,7 +283,7 @@ proc runInitial*(conf: CodetracerConf; uiSelection: string = "") =
           stepAgentHarbor, statusSkipped,
           "Agent Harbor installation skipped")
 
-      quit(0)
+      quit(exitCode)
 
     of StartupCommand.replay:
       # Replay-engine options (`--thread-sync-order`, `--os-simulation`) are

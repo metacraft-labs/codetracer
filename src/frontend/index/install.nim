@@ -61,19 +61,25 @@ proc onInstallCt*(sender: js, response: js) {.async.} =
 proc onAcpResponse*(sender: js, response: js) {.async.} =
   let resp = cast[cstring](response)
 
+proc askedFile(): string =
+  ## Its presence says that the prompt doesn't open by itself any more.
+  # `$CODETRACER_HOME/config`, else (as always) `~/.config/codetracer`.
+  ctHomeAreaOr(chaConfig, getHomeDir() / ".config" / "codetracer") /
+    "dont_ask_again.txt"
+
+proc rememberNotToAsk() =
+  infoPrint "remembering to not ask again for installation"
+  let written = writeConfigFile(askedFile(), "dont_ask_again=true")
+  if not written.ok:
+    warnPrint "install: cannot remember the choice: ", written.message
+
 proc onDismissCtFrontend*(sender: js, dontAskAgain: bool) {.async.} =
   # very important, otherwise we might try to send a message to it
   # and we get a object is destroyed error or something similar
   installDialogWindow = nil
 
   if dontAskAgain:
-    infoPrint "remembering to not ask again for installation"
-    # `$CODETRACER_HOME/config`, else (as always) `~/.config/codetracer`.
-    let dir = ctHomeAreaOr(chaConfig, getHomeDir() / ".config" / "codetracer")
-    let configFile = dir / "dont_ask_again.txt"
-    let written = writeConfigFile(configFile, "dont_ask_again=true")
-    if not written.ok:
-      warnPrint "install: cannot remember the choice: ", written.message
+    rememberNotToAsk()
   if not installResponseResolve.isNil:
     installResponseResolve(InstallResponse(kind: InstallResponseKind.Dismissed))
 
@@ -88,6 +94,7 @@ type StepReports = ref object
   done: seq[string]     ## those that ended, one way or the other
   allWell: bool
   anyCompleted: bool
+  fatal: bool           ## `ct` ended at a step that the others need
 
 proc report(reports: StepReports; step, status, message: string) =
   if step in reports.hidden:
@@ -115,6 +122,8 @@ proc forwarder(reports: StepReports): proc(line: cstring) =
       return
     try:
       let parsed = parseJson(text)
+      if parsed{"fatal"}.getBool:
+        reports.fatal = true
       reports.report(parsed["step"].getStr, parsed["status"].getStr,
                      parsed["message"].getStr)
     except CatchableError:
@@ -156,6 +165,9 @@ proc onInstallCtFrontend*(sender: js, response: js) {.async.} =
   let run = await readProcessOutputStreaming(
     codetracerExe, userArguments(boxes).mapIt(cstring(it)), reports.forwarder)
   let isOk = run.exitCode == 0
+  # A step that failed and said so doesn't keep the next ones from running.
+  let ranThrough = isOk or
+    (not reports.allWell and reports.open.len == 0 and not reports.fatal)
   if not isOk and reports.allWell:
     # It ended without saying which step failed, or never started.
     reports.report(
@@ -164,7 +176,7 @@ proc onInstallCtFrontend*(sender: js, response: js) {.async.} =
        else: "it ended with exit status " & $run.exitCode))
 
   # Step 2, as the administrator: BPF, which needs root for setcap.
-  if isOk and boxes.bpf:
+  if ranThrough and boxes.bpf:
     reports.hidden = @["path", "desktop", "agent-harbor"]
     reports.report("bpf", "started", "")
     let pkexec = findOnPath(AdministratorProgram, variable("PATH"), "", existsHere)
@@ -180,44 +192,57 @@ proc onInstallCtFrontend*(sender: js, response: js) {.async.} =
 
   # Send completion event to the subwindow.
   let ending = promptResult(reports.allWell, reports.anyCompleted)
+  if ending == "ok":
+    # The offer belongs to the first run, also when a box was left empty.
+    rememberNotToAsk()
   tellDialog(js{"kind": cstring"done", "status": cstring(ending)})
   if installDialogWindow.isNil:
     echo "Installation prompt: ", ending
+
+proc foundInstalled(config: Config): bool =
+  if not config.skipInstall:
+    if process.platform == "win32".toJs:
+      # On Windows there is no shell-launcher or .desktop install step;
+      # the binary is already usable from the build directory.
+      return true
+    elif process.platform == "darwin".toJs:
+      # `install_utils.shellLaunchersDir`'s rule (common/ct_home).
+      let ctLaunchersPath = cstring(
+        ctDataDirIgnoringXdg() / "shell-launchers" / "ct")
+      return fs.existsSync(ctLaunchersPath)
+    else:
+      let defaultDataHome =
+        getEnv("HOME") / ".local/share"
+      let dataHome =
+        getEnv("XDG_DATA_HOME", defaultDataHome)
+      let defaultDirs =
+        "/usr/local/share:/usr/share"
+      let dataDirsCstring =
+        getEnv("XDG_DATA_DIRS", defaultDirs)
+          .split(cstring":")
+      let dataDirs = dataDirsCstring.mapIt($it)
+
+      # If we find the desktop file then it's
+      # installed by the package manager.
+      for d in @[dataHome] & dataDirs:
+        if fs.existsSync(d / "applications/codetracer.desktop"):
+          return true
+      return false
+  else:
+    return true
 
 proc isCtInstalled*(config: Config): bool =
   when defined(server):
     return true
   else:
-    if not config.skipInstall:
-      if process.platform == "win32".toJs:
-        # On Windows there is no shell-launcher or .desktop install step;
-        # the binary is already usable from the build directory.
-        return true
-      elif process.platform == "darwin".toJs:
-        # `install_utils.shellLaunchersDir`'s rule (common/ct_home).
-        let ctLaunchersPath = cstring(
-          ctDataDirIgnoringXdg() / "shell-launchers" / "ct")
-        return fs.existsSync(ctLaunchersPath)
-      else:
-        let defaultDataHome =
-          getEnv("HOME") / ".local/share"
-        let dataHome =
-          getEnv("XDG_DATA_HOME", defaultDataHome)
-        let defaultDirs =
-          "/usr/local/share:/usr/share"
-        let dataDirsCstring =
-          getEnv("XDG_DATA_DIRS", defaultDirs)
-            .split(cstring":")
-        let dataDirs = dataDirsCstring.mapIt($it)
+    return foundInstalled(config)
 
-        # If we find the desktop file then it's
-        # installed by the package manager.
-        for d in @[dataHome] & dataDirs:
-          if fs.existsSync(d / "applications/codetracer.desktop"):
-            return true
-        return false
-    else:
-      return true
+proc promptAtStart*(config: Config): bool =
+  ## Whether the prompt opens by itself when the desktop starts: `ct` isn't
+  ## installed, and the user has neither installed something from the prompt
+  ## without a failure nor said not to be asked again. Only the start asks this:
+  ## `onInstallCt`, which a notice's "Install" button calls, always opens it.
+  not foundInstalled(config) and not fs.existsSync(cstring(askedFile()))
 
 proc waitForResponseFromInstall*: Future[InstallResponse] {.async.} =
   return newPromise() do (resolve: proc(response: InstallResponse)):
