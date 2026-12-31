@@ -23,6 +23,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use ct_home::tool_lookup::program_to_start;
+
 use crate::materialized_source::is_materialized_recording;
 
 use super::collector::{CollectOptions, CollectReport, collect};
@@ -306,7 +308,8 @@ fn git(repo: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
 
 /// The same with an environment of `OwnSettings`.
 fn git_with(repo: &Path, args: &[&str], env: &[(&'static str, PathBuf)]) -> Result<String, Box<dyn Error>> {
-    let output = Command::new("git")
+    let program = program_to_start("git").map_err(|e| format!("could not run git: {e}"))?;
+    let output = Command::new(program)
         .envs(env.iter().map(|(name, value)| (name, value)))
         .env("GIT_NO_LAZY_FETCH", "1")
         .env("GIT_ALLOW_PROTOCOL", ":")

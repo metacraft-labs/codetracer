@@ -38,6 +38,8 @@ use tokio::{
     time::sleep,
 };
 
+use ct_home::tool_lookup::{configured_tool, find_tool, program_to_start};
+
 #[cfg(unix)]
 use crate::errors::{SocketPathError, SocketPathTooLong};
 use crate::{
@@ -2949,12 +2951,12 @@ impl BackendManager {
         let cmd_text = cmd;
         // make it easier for dogfooding
         let mut cmd = if let Ok(_record_backend) = std::env::var("CODETRACER_RECORD_BACKEND") {
-            let mut ct_cmd = Command::new("ct");
+            let mut ct_cmd = Command::new(program_to_start("ct")?);
             ct_cmd.arg("record");
             ct_cmd.arg(cmd_text);
             ct_cmd
         } else {
-            Command::new(cmd_text)
+            Command::new(program_to_start(cmd_text)?)
         };
         cmd.args(args);
 
@@ -3088,12 +3090,12 @@ impl BackendManager {
 
         let cmd_text = cmd;
         let mut cmd = if let Ok(_record_backend) = std::env::var("CODETRACER_RECORD_BACKEND") {
-            let mut ct_cmd = Command::new("ct");
+            let mut ct_cmd = Command::new(program_to_start("ct")?);
             ct_cmd.arg("record");
             ct_cmd.arg(cmd_text);
             ct_cmd
         } else {
-            Command::new(cmd_text)
+            Command::new(program_to_start(cmd_text)?)
         };
         cmd.args(args);
 
@@ -7395,9 +7397,14 @@ impl BackendManager {
     /// Returns `None` if no candidate exists / is executable.
     fn resolve_memdiff_helper() -> Option<PathBuf> {
         if let Ok(env_path) = std::env::var("CODETRACER_CT_MEMDIFF_HELPER") {
-            let candidate = PathBuf::from(env_path);
-            if candidate.is_file() {
-                return Some(candidate);
+            match configured_tool("CODETRACER_CT_MEMDIFF_HELPER", &env_path) {
+                Ok(candidate) if candidate.is_file() => return Some(candidate),
+                Ok(_) => {}
+                Err(refused) if refused.kind() == std::io::ErrorKind::InvalidInput => {
+                    warn!("{refused}");
+                    return None;
+                }
+                Err(_) => {}
             }
         }
         let exe_name = if cfg!(windows) {
@@ -7413,16 +7420,7 @@ impl BackendManager {
                 return Some(sibling);
             }
         }
-        // PATH lookup.
-        if let Ok(path_env) = std::env::var("PATH") {
-            for entry in std::env::split_paths(&path_env) {
-                let candidate = entry.join(exe_name);
-                if candidate.is_file() {
-                    return Some(candidate);
-                }
-            }
-        }
-        None
+        find_tool(exe_name)
     }
 
     // -----------------------------------------------------------------------
@@ -7465,41 +7463,44 @@ impl BackendManager {
 
     /// Resolve `ct-native-replay` binary for RR / TTD / MCR traces.
     fn resolve_native_replay_worker_exe() -> Option<PathBuf> {
-        std::env::var("CODETRACER_CT_NATIVE_REPLAY_CMD")
+        const SETTING: &str = "CODETRACER_CT_NATIVE_REPLAY_CMD";
+        if let Ok(value) = std::env::var(SETTING)
+            && !value.trim().is_empty()
+        {
+            // What the variable names, or nothing: no other one is looked for.
+            return configured_tool(SETTING, &value)
+                .inspect_err(|refused| warn!("{refused}"))
+                .ok();
+        }
+        Self::installed_program("ct-native-replay")
+    }
+
+    /// The program `name` of this installation: beside this executable, else on
+    /// `PATH`.
+    fn installed_program(name: &str) -> Option<PathBuf> {
+        let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+        std::env::current_exe()
             .ok()
-            .filter(|s| !s.trim().is_empty())
-            .map(PathBuf::from)
-            .or_else(|| {
-                let exe_suffix = std::env::consts::EXE_SUFFIX;
-                let exe_name = format!("ct-native-replay{exe_suffix}");
-                if let Ok(self_exe) = std::env::current_exe()
-                    && let Some(sibling) = self_exe
-                        .parent()
-                        .map(|dir| dir.join(&exe_name))
-                        .filter(|p| p.is_file())
-                {
-                    return Some(sibling);
-                }
-                let which_cmd = if cfg!(windows) { "where" } else { "which" };
-                std::process::Command::new(which_cmd)
-                    .arg(&exe_name)
-                    .output()
-                    .ok()
-                    .filter(|o| o.status.success())
-                    .and_then(|o| {
-                        let s = String::from_utf8_lossy(&o.stdout)
-                            .lines()
-                            .next()
-                            .unwrap_or("")
-                            .trim()
-                            .to_string();
-                        if s.is_empty() {
-                            None
-                        } else {
-                            Some(PathBuf::from(s))
-                        }
-                    })
-            })
+            .and_then(|own| own.parent().map(|dir| dir.join(&file)))
+            .filter(|beside| beside.is_file())
+            .or_else(|| find_tool(&file))
+    }
+
+    /// The replay server that the environment names, else the installed one.
+    fn replay_server_command() -> Result<String, String> {
+        for setting in ["CODETRACER_REPLAY_SERVER_CMD", "CODETRACER_DB_BACKEND_CMD"] {
+            if let Ok(value) = std::env::var(setting) {
+                return match configured_tool(setting, &value) {
+                    Ok(program) => Ok(program.to_string_lossy().into_owned()),
+                    Err(refused) => Err(refused.to_string()),
+                };
+            }
+        }
+        // One that is not there is named by the error of its start.
+        Ok(Self::installed_program("replay-server").map_or_else(
+            || "replay-server".to_string(),
+            |program| program.to_string_lossy().into_owned(),
+        ))
     }
 
     /// Handles `ct/py-open-session`: opens a multi-process `session.toml` (or
@@ -7609,9 +7610,13 @@ impl BackendManager {
             });
 
         // Resolve replay-server command and subcommand (identical to handle_open_trace).
-        let backend_cmd = std::env::var("CODETRACER_REPLAY_SERVER_CMD")
-            .or_else(|_| std::env::var("CODETRACER_DB_BACKEND_CMD"))
-            .unwrap_or_else(|_| "replay-server".to_string());
+        let backend_cmd = match Self::replay_server_command() {
+            Ok(command) => command,
+            Err(message) => {
+                self.send_py_command_error(seq, "ct/py-open-session", &message);
+                return Ok(());
+            }
+        };
 
         #[cfg(test)]
         let backend_cmd = args
@@ -9574,9 +9579,20 @@ impl BackendManager {
         // Determine which replay-server command to spawn.
         // Tests can override via CODETRACER_REPLAY_SERVER_CMD (preferred) or
         // the legacy CODETRACER_DB_BACKEND_CMD env var.
-        let backend_cmd = std::env::var("CODETRACER_REPLAY_SERVER_CMD")
-            .or_else(|_| std::env::var("CODETRACER_DB_BACKEND_CMD"))
-            .unwrap_or_else(|_| "replay-server".to_string());
+        let backend_cmd = match Self::replay_server_command() {
+            Ok(command) => command,
+            Err(message) => {
+                let response = json!({
+                    "type": "response",
+                    "request_seq": seq,
+                    "success": false,
+                    "command": "ct/open-trace",
+                    "message": message
+                });
+                self.send_response_for_seq(seq, response);
+                return Ok(());
+            }
+        };
 
         // Unit dispatch tests use the real sibling backend without changing
         // the process-wide environment shared by other tests.
@@ -9670,50 +9686,7 @@ impl BackendManager {
                 || trace_path.extension().is_some_and(|ext| ext == "ct")
                 || has_ctfs_magic(&trace_path);
             if needs_rr_support {
-                let rr_support_cmd = std::env::var("CODETRACER_CT_NATIVE_REPLAY_CMD")
-                    .ok()
-                    .map(PathBuf::from)
-                    .or_else(|| {
-                        // Try sibling of the current executable first (same bin/ dir).
-                        let exe_suffix = std::env::consts::EXE_SUFFIX;
-                        let exe_names = [format!("ct-native-replay{}", exe_suffix)];
-                        for exe_name in &exe_names {
-                            if let Ok(self_exe) = std::env::current_exe()
-                                && let Some(sibling) = self_exe
-                                    .parent()
-                                    .map(|dir| dir.join(exe_name))
-                                    .filter(|p| p.is_file())
-                            {
-                                return Some(sibling);
-                            }
-                        }
-                        // Fall back to PATH search.
-                        let which_cmd = if cfg!(windows) { "where" } else { "which" };
-                        for exe_name in &exe_names {
-                            if let Some(path) = std::process::Command::new(which_cmd)
-                                .arg(exe_name)
-                                .output()
-                                .ok()
-                                .filter(|o| o.status.success())
-                                .and_then(|o| {
-                                    let s = String::from_utf8_lossy(&o.stdout)
-                                        .lines()
-                                        .next()
-                                        .unwrap_or("")
-                                        .trim()
-                                        .to_string();
-                                    if s.is_empty() {
-                                        None
-                                    } else {
-                                        Some(PathBuf::from(s))
-                                    }
-                                })
-                            {
-                                return Some(path);
-                            }
-                        }
-                        None
-                    });
+                let rr_support_cmd = Self::resolve_native_replay_worker_exe();
 
                 if let Some(ref exe) = rr_support_cmd {
                     info!(

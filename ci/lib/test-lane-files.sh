@@ -1803,6 +1803,10 @@ test_lane_files() {
 		# `child_library_path_test.nim` starts real children through
 		# `lib/electron_lib` and reads the library path each was given.
 		echo src/frontend/tests/child_library_path_test.nim
+		# `node_planted_starts_test.nim` opens a project that has a `git` and an
+		# `rg` of its own, with search paths that lead into it, and starts
+		# programs through the main process's and the window's own modules.
+		echo src/frontend/tests/node_planted_starts_test.nim
 		echo src/frontend/tests/concurrent_trace_loads_test.nim
 		# `word_wrap_state_test.nim` saves the editor's remembered word wrap
 		# through the main process's handler (`index/word_wrap_state`) into

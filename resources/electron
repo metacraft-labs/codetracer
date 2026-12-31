@@ -1,6 +1,6 @@
-#!/usr/bin/env bash
+#!/bin/sh
 
-CURRENT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-
-cd "$CURRENT_DIR" || exit
+# Built-ins only: a tool looked for on PATH could be one of the opened project's.
+case $0 in */*) bin=${0%/*} ;; *) bin=. ;; esac
+CDPATH='' cd -- "$bin" || exit
 ../node_modules/electron/dist/Electron.app/Contents/MacOS/Electron "$@"

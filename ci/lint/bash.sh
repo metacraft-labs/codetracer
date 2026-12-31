@@ -974,6 +974,12 @@ lint_step "contract suite: macOS reprobuild drivers stop the repro daemon" \
 lint_step "contract suite: recorder probes track the built artefact" \
 	bash ci/test/detect-siblings-recorder-artifacts-test.sh
 
+# The wrapper scripts of the packages, taken out of the scripts that write them
+# and run in a folder that holds programs named like the tools they need. Needs
+# sh, no package.
+lint_step "contract suite: the packages' wrappers start nothing of the folder they run in" \
+	bash ci/test/packaged-wrappers-planted-test.sh
+
 # `scenario-lane-provision.sh rr` appends only tool directories to
 # $GITHUB_PATH, not the backend dev shell's hook output (a stand-in `nix`).
 lint_step "contract suite: the rr provisioning writes only tool directories to PATH" \

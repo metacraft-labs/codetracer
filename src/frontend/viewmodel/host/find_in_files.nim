@@ -54,6 +54,7 @@ export text_match
 
 when defined(js):
   import std/jsffi
+  import ../../../common/tool_lookup_node
 else:
   import std/os
   when not defined(wasm32):
@@ -316,23 +317,7 @@ when defined(js):
 
   proc ripgrepOnPath*(): string =
     ## The `rg` the search would run, or "" when there is none.
-    let env = nodeRequire("process").env
-    let raw = env["PATH"]
-    if isNullish(raw):
-      return ""
-    let isWindows = $(nodeRequire("process").platform.to(cstring)) == "win32"
-    let sep = if isWindows: ';' else: ':'
-    for dir in ($(raw.to(cstring))).split(sep):
-      if dir.len == 0:
-        continue
-      for name in (if isWindows: @["rg.exe", "rg"] else: @["rg"]):
-        let candidate = $(nodePath.join(cstring(dir), cstring(name)).to(cstring))
-        try:
-          if nodeFs.statSync(cstring(candidate)).isFile().to(bool):
-            return candidate
-        except:
-          discard
-    ""
+    findToolOnNode("rg")
 
   proc directoryExists*(path: string): bool =
     kindOf(path) == wekDirectory

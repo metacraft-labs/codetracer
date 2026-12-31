@@ -25,7 +25,7 @@ import
   std / [ jsffi ],
   electron_vars, window,
   ../lib/[ electron_lib ],
-  ../../common/ct_logging
+  ../../common/[ct_logging, tool_lookup_node]
 
 const ParentCheckIntervalMs = 1_000
   ## How often the server looks for `ct host`. The cost is one small `/proc`
@@ -64,15 +64,15 @@ proc processGone(pid: int; startTime: cstring): bool {.importjs: """
   ## and signal 0 still succeeds on a zombie. Elsewhere signal 0 is the test;
   ## EPERM means the process exists but belongs to someone else.
 
-proc zombieOffLinux(pid: int): bool {.importjs: """
-  (function (pid) {
+proc zombieOffLinux(ps: cstring, pid: int): bool {.importjs: """
+  (function (ps, pid) {
     if (process.platform === 'linux' || process.platform === 'win32') { return false; }
     try {
-      var out = require('child_process').execFileSync('ps', ['-o', 'stat=', '-p', String(pid)],
+      var out = require('child_process').execFileSync(ps, ['-o', 'stat=', '-p', String(pid)],
         { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 2000 });
       return out.trim().charAt(0) === 'Z';
     } catch (e) { return false; }
-  })(#)""".}
+  })(#, #)""".}
   ## Whether a process that still answers signal 0 is a zombie, where there is
   ## no `/proc` to say so: `ps -o stat=` prints the state, `Z` for a zombie
   ## (https://pubs.opengroup.org/onlinepubs/9799919799/utilities/ps.html; the
@@ -140,6 +140,6 @@ proc installServerLifetime*() =
     unrefInterval(proc() =
       if (parentAtStart == owner and currentPpid() != parentAtStart) or
           processGone(owner, ownerStart) or
-          (parentAtStart != owner and zombieOffLinux(owner)):
+          (parentAtStart != owner and zombieOffLinux(programToStart(cstring"ps"), owner)):
         shutDown("ct host (pid " & $owner & ") is gone", 0)
     , ParentCheckIntervalMs)

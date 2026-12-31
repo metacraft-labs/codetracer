@@ -131,7 +131,9 @@ proc onHcrApplyEdit*(sender: js, response: js) {.async.} =
   ##   CODETRACER_HCR_MARKER_TIMEOUT_MS  how long it may wait
   ##   CODETRACER_HCR_REPORT          where to write the command's JSON report
   ##
-  ## A relative path in them is seen from where CodeTracer was started.
+  ## The command, its interpreter and the driver are named by their full path; the
+  ## two programs may also be named by a bare name, which is looked up. A relative
+  ## path in the others is seen from where CodeTracer was started.
   ##
   ## Every one of those being absent is REPORTED, with the name of the variable
   ## that is missing. A command that silently did nothing when it was not
@@ -146,12 +148,12 @@ proc onHcrApplyEdit*(sender: js, response: js) {.async.} =
   # environment describes at best a different target and at worst one that no
   # longer exists.
   let launchedSessionDir = activeHcrSessionDir()
-  let (command, interpreter) = applyEditCommand()
+  let (command, interpreter, commandProblem) = applyEditCommand()
   let sessionDir =
     if launchedSessionDir.len > 0: launchedSessionDir
     else: nodeEnvPath(cstring"CODETRACER_HCR_SESSION_DIR")
   let socketPath = nodeEnvPath(cstring"CODETRACER_HCR_SOCKET")
-  let driver = nodeEnvProgram(cstring"CODETRACER_HCR_DRIVER")
+  let (driver, driverProblem) = nodeEnvProgram(cstring"CODETRACER_HCR_DRIVER")
   let platform = nodeEnv(cstring"CODETRACER_HCR_PLATFORM")
   let targetPid = nodeEnv(cstring"CODETRACER_HCR_PID")
   let targetPidFile = nodeEnvPath(cstring"CODETRACER_HCR_PID_FILE")
@@ -166,6 +168,11 @@ proc onHcrApplyEdit*(sender: js, response: js) {.async.} =
   if edit.len == 0:
     edit = nodeEnv(cstring"CODETRACER_HCR_EDIT")
 
+  for problem in [commandProblem,
+                  (if launchedSessionDir.len > 0: cstring"" else: driverProblem)]:
+    if problem.len > 0:
+      refuseApplyEdit(response, cstring"not-configured", problem)
+      return
   if command.len == 0:
     refuseWithoutCommand(response)
     return

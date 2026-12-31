@@ -2,7 +2,7 @@ import
   std/[asyncjs, jsffi, strformat, strutils, tables],
   ../../lsp/bridge_reduced,
   ../lib/electron_lib,
-  ../../common/ct_logging,
+  ../../common/[ct_logging, tool_lookup_node],
   electron_vars, page_policy
 
 const
@@ -208,6 +208,15 @@ proc wssClose(wss: JsObject) {.importjs: "#.close()".}
 proc lspBridgeUrl*(): string =
   lspBridgeUrl(rustLspKind)
 
+proc languageServerOf*(kind: string; lsCommand = ""): string =
+  ## The program that serves `kind`: what its variable names, else `lsCommand`,
+  ## else the usual one, which the bridge looks up.
+  let cfg = getBridgeConfig(kind)
+  let named = envValue(cfg.envCommand)
+  if named.len > 0: configuredProgram(cfg.envCommand, named)
+  elif lsCommand.len > 0: lsCommand
+  else: cfg.defaultCommand
+
 proc startLspBridge*(kind: string = rustLspKind; lsCommand: string = ""; lsCwd: string = ""): Future[void] {.async.} =
   let cfg = getBridgeConfig(kind)
   let state = getBridgeState(kind)
@@ -216,10 +225,7 @@ proc startLspBridge*(kind: string = rustLspKind; lsCommand: string = ""; lsCwd: 
   state.starting = true
   var port = parsePort(envValue(cfg.envPort), cfg.defaultPort)
   var path = normalizePath(envValue(cfg.envPath), cfg.defaultPath)
-  var command = if lsCommand.len > 0: lsCommand else: cfg.defaultCommand
-  let commandOverride = envValue(cfg.envCommand)
-  if commandOverride.len > 0:
-    command = commandOverride
+  let command = languageServerOf(kind, lsCommand)
   var commandDir = lsCwd
   let cwdOverride = envValue(cfg.envCwd)
   if cwdOverride.len > 0:

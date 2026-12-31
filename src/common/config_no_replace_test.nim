@@ -41,7 +41,7 @@ const
 # is `<CODETRACER_PREFIX>/config` and fixed when the process starts. Outside a
 # `ct` entrypoint nothing sets CODETRACER_PREFIX (the dev environment leaves
 # it out on purpose, and neither this suite's recipe nor its lane sets it), so
-# the default would be `<unknown>/config/default_config.yaml`. The suite then
+# the default would be `/<unknown>/config/default_config.yaml`. The suite then
 # runs itself once more with the prefix set to this tree's own `src`, which
 # holds `config/default_config.yaml`, as `config_user_only_test.nim` does for
 # the child it starts; a prefix that already holds a default is kept.

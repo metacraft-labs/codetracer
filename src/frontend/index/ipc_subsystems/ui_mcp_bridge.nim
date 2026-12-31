@@ -10,7 +10,7 @@
 import
   std/[async, jsffi, strutils, asyncjs, strformat, tables, json],
   ../../lib/[jslib],
-  ../../../common/ct_logging,
+  ../../../common/[ct_logging, tool_lookup, tool_lookup_node],
   ../../../frontend/index/electron_vars,
   ../../viewmodel/agent_ui_mcp_config
 
@@ -68,21 +68,14 @@ proc resolveScriptCandidateJs(scriptName: cstring; envOverride: cstring): cstrin
   const fs = require('node:fs');
   const path = require('node:path');
   const candidates = [];
-  if (envOverride && envOverride.trim().length > 0) {
-    candidates.push(path.resolve(envOverride.trim()));
-  }
+  if (envOverride) { candidates.push(envOverride); }
   if (typeof __dirname === 'string' && __dirname.length > 0) {
     candidates.push(path.join(__dirname, scriptName));
     candidates.push(path.join(__dirname, 'src', scriptName));
     candidates.push(path.resolve(__dirname, '..', 'index', scriptName));
     candidates.push(path.resolve(__dirname, '..', 'src', 'frontend', 'index', scriptName));
   }
-  try {
-    const cwd = process.cwd();
-    candidates.push(path.join(cwd, 'src', 'frontend', 'index', scriptName));
-    candidates.push(path.join(cwd, 'src', scriptName));
-    candidates.push(path.join(cwd, scriptName));
-  } catch (e) {}
+  // Never the working directory: that is the opened project's.
   for (const c of candidates) {
     try {
       if (fs.existsSync(c) && fs.statSync(c).isFile()) {
@@ -93,40 +86,42 @@ proc resolveScriptCandidateJs(scriptName: cstring; envOverride: cstring): cstrin
   return '';
 })(#, #)""".}
 
-proc resolveNodeBinaryJs(envOverride: cstring): JsObject {.importjs: """
-((envOverride) => {
-  const fs = require('node:fs');
-  const path = require('node:path');
-  if (envOverride && envOverride.trim().length > 0) {
-    return { command: envOverride.trim(), runAsElectronNode: false };
+proc resolveNodeBinaryJs(envOverride, onPath: cstring): JsObject {.importjs: """
+((envOverride, onPath) => {
+  if (envOverride) {
+    return { command: envOverride, runAsElectronNode: false };
   }
   const isElectron = !!(process.versions && process.versions.electron);
   if (!isElectron) {
     return { command: process.execPath || 'node', runAsElectronNode: false };
   }
-  const exeName = process.platform === 'win32' ? 'node.exe' : 'node';
-  const rawPath = process.env.PATH || '';
-  const sep = process.platform === 'win32' ? ';' : ':';
-  for (const dir of rawPath.split(sep)) {
-    if (!dir) continue;
-    const candidate = path.join(dir, exeName);
-    try {
-      fs.accessSync(candidate, fs.constants.X_OK);
-      if (fs.statSync(candidate).isFile()) {
-        return { command: candidate, runAsElectronNode: false };
-      }
-    } catch (e) {}
-  }
+  if (onPath) { return { command: onPath, runAsElectronNode: false }; }
   return { command: process.execPath || 'node', runAsElectronNode: true };
-})(#)""".}
+})(#, #)""".}
+
+proc namedBy(setting: string; isProgram: bool): string =
+  ## What the variable names, "" when it is not set. A relative path is refused,
+  ## and for a script a bare name too: nothing looks that up.
+  let raw = nodeGetEnv(cstring(setting))
+  if raw.isNil: return ""
+  result = ($raw).strip
+  let problem =
+    if isProgram: relativePathProblem(setting, result)
+    else: fullPathProblem(setting, result)
+  if problem.len > 0:
+    errorPrint "index: ", problem
+    return ""
 
 proc resolveUiMcpServerScriptPath*(): string =
   $resolveScriptCandidateJs(
     cstring(CodetracerUiMcpServerScript),
-    nodeGetEnv(cstring(CodetracerUiMcpScriptEnv)))
+    cstring(namedBy(CodetracerUiMcpScriptEnv, isProgram = false)))
 
 proc resolveUiMcpNodeCommand*(): tuple[command: string, extraEnv: seq[UiMcpEnvEntry]] =
-  let info = resolveNodeBinaryJs(nodeGetEnv(cstring(CodetracerUiMcpNodeEnv)))
+  let named = namedBy(CodetracerUiMcpNodeEnv, isProgram = true)
+  let info = resolveNodeBinaryJs(
+    cstring(if named.len > 0: programToStart(named) else: ""),
+    cstring(findToolOnNode("node")))
   let cmd = $info[cstring"command"].to(cstring)
   let runAsNode = info[cstring"runAsElectronNode"].to(bool)
   var extra: seq[UiMcpEnvEntry] = @[]

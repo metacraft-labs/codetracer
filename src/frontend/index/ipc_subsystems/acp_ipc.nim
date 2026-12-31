@@ -11,7 +11,8 @@ import
 from ../../viewmodel/platform/vcs import noIndexLockGitArgs, GitCallKind, gitCallEnv,
   GitAnswer, GitCommandLine, gitCommandLineOf, gitCommandLineFor,
   gitFilterNamesLine, readsFilters, ok, env, comparesFiles, gitRefusal
-import ../../../common/[git_own_directory_node, git_own_settings]
+import ../../../common/[git_own_directory_node, git_own_settings, tool_lookup,
+  tool_lookup_node]
 from ../../viewmodel/viewmodels/agent_prompt_context import contextPromptText
 
 proc getEnv(name: cstring): cstring {.importjs: "(process.env[#] || '')".}
@@ -129,15 +130,15 @@ proc writeFileUtf8(path: cstring, content: cstring): Future[void] {.importjs: "r
 # a read must never write the user's index nor take its lock — a CodeTracer
 # killed while git held `.git/index.lock` left the checkout unusable (VCS-Panel
 # .md, "Reading the repository never takes the index lock").
-proc gitStdoutSync(args: seq[cstring]; env: seq[seq[cstring]]): JsObject {.importjs: """
-(function(a, e) {
+proc gitStdoutSync(git: cstring; args: seq[cstring]; env: seq[seq[cstring]]): JsObject {.importjs: """
+(function(git, a, e) {
   try {
-    const r = require('child_process').spawnSync('git', a,
+    const r = require('child_process').spawnSync(git, a,
       { encoding: 'utf8', timeout: 10000, cwd: process.cwd(),
         env: Object.assign({}, process.env, Object.fromEntries(e)) });
     return (!r.error && r.status === 0) ? (r.stdout || '') : null;
   } catch (_) { return null; }
-})(#, #)""".}
+})(#, #, #)""".}
 proc resolveFromCwd(p: cstring): cstring {.importjs: "require('path').resolve(process.cwd(), #)".}
 proc relativeToCwd(p: cstring): cstring {.importjs: "require('path').relative(process.cwd(), #)".}
 
@@ -150,7 +151,7 @@ proc gitRead(args: openArray[string]): tuple[ok: bool, output: string] =
     var env: seq[seq[cstring]] = @[]
     for (name, value) in gitCallEnv(gckRead, []) & line.env:
       env.add @[cstring(name), cstring(value)]
-    gitStdoutSync(argv, env)
+    gitStdoutSync(programToStart(cstring"git"), argv, env)
   proc ask(question: GitCommandLine): GitAnswer =
     let raw = start(question)
     if raw.isNull or raw.isUndefined: (code: 1, output: "")
@@ -812,7 +813,11 @@ proc ensureAcpConnection(): Future[void] {.async.} =
       $getEnv(cstring(AgentCommandEnvVar)),
       $getEnv(cstring(AgentArgsEnvVar)))
     echo fmt"[acp_ipc] spawning ACP agent cmd={launchCmd} argsLen={launchArgs.len}"
-    acpProcess = spawnProcess(launchCmd, launchArgs)
+    let problem = relativePathProblem(AgentCommandEnvVar, $launchCmd)
+    if problem.len > 0:
+      errorPrint "[acp_ipc]: ", problem
+      return
+    acpProcess = spawnProcess(programToStart(launchCmd), launchArgs)
 
     acpStream = ndJsonStream(
       toWebWritable(stdinOf(acpProcess)),

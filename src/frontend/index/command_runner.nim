@@ -14,6 +14,7 @@
 ##   command runs on.
 
 import std/jsffi
+import ../../common/tool_lookup_node
 
 type CommandOutcome* = ref object
   timedOut*: bool
@@ -21,10 +22,10 @@ type CommandOutcome* = ref object
     ## Why the command could not be started, or `""`.
   stdout*, stderr*: cstring
 
-proc runCommand*(command: cstring, args: JsObject, cwd: cstring,
-                 timeoutMs, hardKillMs: int, posixShell: cstring,
+proc runResolved(command: cstring, args: JsObject, cwd: cstring,
+                 timeoutMs, hardKillMs: int, posixShell, taskkill, sleep: cstring,
                  done: proc(outcome: CommandOutcome)) {.importjs: """
-  (function (command, args, cwd, timeoutMs, hardKillMs, posixShell, done) {
+  (function (command, args, cwd, timeoutMs, hardKillMs, posixShell, taskkill, sleep, done) {
     var childProcess = require('child_process');
     var posix = process.platform !== 'win32';
     var outcome = {timedOut: false, error: '', stdout: '', stderr: ''};
@@ -58,7 +59,7 @@ proc runCommand*(command: cstring, args: JsObject, cwd: cstring,
       if (posix) {
         try { process.kill(-child.pid, signal); } catch (e) {}
       } else {
-        childProcess.spawn('taskkill', ['/pid', String(child.pid), '/t', '/f'],
+        childProcess.spawn(taskkill, ['/pid', String(child.pid), '/t', '/f'],
           {windowsHide: true, stdio: 'ignore'}).on('error', function () { child.kill(); });
       }
     }
@@ -69,8 +70,8 @@ proc runCommand*(command: cstring, args: JsObject, cwd: cstring,
         // No `--` before the group: dash and busybox do not take it.
         childProcess.spawn(posixShell, ['-c',
           'n=$$2; while kill -0 "-$$1" 2>/dev/null; do ' +
-          'if [ $$n -le 0 ]; then kill -9 "-$$1"; exit; fi; n=$$((n - 1)); sleep 0.1; done',
-          'sh', String(child.pid), String(Math.ceil(hardKillMs / 100))],
+          'if [ $$n -le 0 ]; then kill -9 "-$$1"; exit; fi; n=$$((n - 1)); "$$3" 0.1 || n=0; done',
+          'sh', String(child.pid), String(Math.ceil(hardKillMs / 100)), sleep],
           {detached: true, stdio: 'ignore'});
       }
     }
@@ -98,4 +99,11 @@ proc runCommand*(command: cstring, args: JsObject, cwd: cstring,
         else if (late >= 0 && !killed) { killed = true; signalAll('SIGKILL'); }
       }, 50);
     }, timeoutMs);
-  })(#, #, #, #, #, #, #)""".}
+  })(#, #, #, #, #, #, #, #, #)""".}
+
+proc runCommand*(command: cstring, args: JsObject, cwd: cstring,
+                 timeoutMs, hardKillMs: int, posixShell: cstring,
+                 done: proc(outcome: CommandOutcome)) =
+  runResolved(programToStart(command), args, cwd, timeoutMs, hardKillMs,
+    programToStart(posixShell), programToStart(cstring"taskkill"),
+    programToStart(cstring"sleep"), done)

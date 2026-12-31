@@ -85,17 +85,35 @@ bash "${REPO_ROOT}/scripts/stage-electron-runtime.sh" "${DEST}/node_modules/elec
 # one, and an AppImage has no package manager to install them, so the launcher
 # lists them all.
 cat <<'EOF' >"${APP_DIR}/bin/electron"
-#!/usr/bin/env bash
+#!/bin/sh
+
+# This script's own tools come from the absolute folders of PATH, never from the
+# working directory, which may be a project somebody else prepared. PATH itself
+# stays as it is for CodeTracer and what it starts.
+_ctw_path() (
+  rest="$PATH:" folders=
+  while [ -n "$rest" ]; do
+    case ${rest%%:*} in /*) folders="$folders${folders:+:}${rest%%:*}" ;; esac
+    rest=${rest#*:}
+  done
+  printf %s "${folders:-/nonexistent}"
+)
 
 # AppRun sets HERE. Started without it, this is the package the launcher is in.
-HERE="${HERE:-$(dirname "$(dirname "$(readlink -f "${0}")")")}"
+case ${HERE-} in
+/*) ;;
+*)
+  _ctw_self=$(PATH=$(_ctw_path); readlink -f "$0") || exit 1
+  HERE=${_ctw_self%/*/*}
+  ;;
+esac
 ELECTRON_DIR="${HERE}/electron/node_modules/electron/dist"
 
 "${ELECTRON_DIR}"/electron --no-sandbox "$@"
 status=$?
 
 if [ "${status}" = 127 ]; then
-  missing="$(ldd "${ELECTRON_DIR}/electron" 2>/dev/null | sed -n 's/^[[:space:]]*\(.*\) => not found$/  \1/p')"
+  missing="$(PATH=$(_ctw_path); ldd "${ELECTRON_DIR}/electron" 2>/dev/null | sed -n 's/^[[:space:]]*\(.*\) => not found$/  \1/p')"
   if [ -n "${missing}" ]; then
     printf 'CodeTracer: the desktop window needs these system libraries, which are not installed:\n%s\n' "${missing}" >&2
     printf 'The installation page names the packages: https://docs.codetracer.com/\n' >&2
