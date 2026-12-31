@@ -726,8 +726,12 @@ ARMS = [
         "    elif not openArm.isNil:\n      if openEditFile(e.path):\n",
         "    elif not openArm.isNil:\n      if e.path.len < 0:\n",
         E_OPEN, "a file press in an Edit window opens nothing"),
+    # GE3 RE-AIMED 2026-12-31: `openCiLog` registers the shown file the same
+    # way, so the needle carries `openEditFile`'s own `shown` line.
     Arm("GE3", GPUIMAIN,
+        "  let shown = joinTreePath(root, openArm.path)\n"
         "  if not gEditArms.hasKey(shown):\n    gEditArms[shown] = openArm\n",
+        "  let shown = joinTreePath(root, openArm.path)\n"
         "  if false:\n    gEditArms[shown] = openArm\n",
         E_OPEN, "opening a file drops the shown file's unsaved buffer"),
     Arm("GE4", GPUIMAIN,

@@ -14,7 +14,10 @@
 ##     FILE, on a real directory;
 ##   * a read-only buffer STILL REFUSES a keystroke from this arm (PLAT-34 once
 ##     took a route around the filters);
-##   * the surface is writable and agrees with the edit-mode contract.
+##   * the surface is writable and agrees with the edit-mode contract;
+##   * a CI log's virtual arm (`newGpuiVirtualReadOnlyArm`) carries the
+##     read-only filter: typing, a paste and an undo change nothing, and a
+##     save writes nothing.
 ##
 ## The SHIPPED BINARY's half — `--edit-keys` through the shim's focus
 ## dispatch, the file on disk, the plan, the notice's absence with its
@@ -177,6 +180,60 @@ suite "PLAT-44: the arm writes the core, and saves through the project writer":
       let open = newGpuiEditArm(dir, ProjectFile, ProjectText)
       ck open.applyGpuiKey("z", [], 1).outcome == eoChanged
     finally:
+      removeDir(dir)
+
+suite "a CI log's virtual arm is read-only, not only unsaveable":
+  # `newGpuiVirtualReadOnlyArm` once set only the arm's flag, which `save`
+  # reads and `applyKey` does not: every key below edited the log. The
+  # window's route to it is `test_gpui_ci_log_editor.nim`.
+  const
+    LogUri = "ct-ci://run/0193a6f2/log"
+    LogText = "collected 3 items\nAssertionError: 100.01 != 100.00"
+
+  test "it opens with its URI and its text, the document read-only":
+    let arm = newGpuiVirtualReadOnlyArm(LogUri, LogText)
+    ck arm.path == LogUri
+    ck arm.text == LogText
+    ck arm.readOnly
+    ck arm.doc.isReadOnly
+    ck not arm.surfaceOf(20).mutable
+    # Its notice is its own, not the medium's "no text buffer yet".
+    ck arm.surfaceOf(20).notice == "Read-only virtual CI log"
+
+  test "typing, a paste and an undo change nothing; the control changes":
+    let arm = newGpuiVirtualReadOnlyArm(LogUri, LogText)
+    ck arm.applyGpuiKey("z", [], 1).outcome != eoChanged
+    arm.doc.offerClipboard("PASTED")
+    ck arm.applyGpuiKey("v", ["control"], 2).outcome != eoChanged
+    ck arm.applyGpuiKey("z", ["control"], 3).outcome != eoChanged
+    ck arm.text == LogText
+    ck arm.changes == 0
+    ck not arm.isDirty
+    # THE CONTROL: the same keys in a writable arm type and paste, so the
+    # refusals above are the filter's and not keys that do nothing.
+    let open = newGpuiEditArm("", ProjectFile, LogText)
+    ck open.applyGpuiKey("z", [], 1).outcome == eoChanged
+    open.doc.offerClipboard("PASTED")
+    ck open.applyGpuiKey("v", ["control"], 2).outcome == eoChanged
+    ck "PASTED" in open.text
+
+  test "a save writes nothing, and says why":
+    let dir = createTempDir("ci-log-", "-cwd")
+    let before = getCurrentDir()
+    try:
+      # The arm has no project: a write would land relative to here.
+      setCurrentDir(dir)
+      let arm = newGpuiVirtualReadOnlyArm(LogUri, LogText)
+      let saved = arm.applyGpuiKey("s", ["control"], 1)
+      ck not saved.saved
+      ck arm.saves == 0
+      ck arm.status == "Read-only virtual buffer cannot be saved: " & LogUri
+      var written: seq[string] = @[]
+      for f in walkDirRec(dir, relative = true):
+        written.add f
+      ck written.len == 0
+    finally:
+      setCurrentDir(before)
       removeDir(dir)
 
 suite "a closed folder lets its documents go":

@@ -31,7 +31,6 @@
 ## `test_gpui_edit_arm.nim` asserts that from this arm (PLAT-34 took the other
 ## route once, and a read-only buffer accepted a keystroke).
 
-import std/strutils
 import std/tables
 import codetracer_embed
 
@@ -100,12 +99,20 @@ proc newGpuiEditArm*(root, path, text: string;
   settings.configureDocument(result.doc)
 
 proc newGpuiVirtualReadOnlyArm*(uri, text: string;
-                                model = bkCua): GpuiEditArm =
+                                model = bkCua; root = "";
+                                settings = defaultEditorSettings()):
+                                GpuiEditArm =
   ## Open a read-only virtual file (e.g. `ct-ci://run/<id>/log`) in the main
   ## GPUI editor area. Edits and disk saves are refused while search, line
-  ## numbers, selection, and scrolling stay active.
+  ## numbers, selection, and scrolling stay active. `root`: the window's
+  ## project, which the document is opened in (and closed with) but never
+  ## written to.
+  ##
+  ## READ-ONLY IS THE DOCUMENT'S FILTER (`setReadOnly`), not only the flag:
+  ## the flag stops `save`, and every keystroke goes through `applyKey`,
+  ## which reads the document's filters and not this arm's fields.
   result = GpuiEditArm(
-    root: "",
+    root: root,
     path: uri,
     doc: initEditingDocument(uri, text, model, delivery = GpuiDelivery),
     loadedText: text,
@@ -114,6 +121,8 @@ proc newGpuiVirtualReadOnlyArm*(uri, text: string;
     viewportRows: DefaultViewportRows,
     readOnly: true,
   )
+  settings.configureDocument(result.doc)
+  result.doc.setReadOnly(true)
 
 proc text*(arm: GpuiEditArm): string = arm.doc.state.doc
 
@@ -141,9 +150,36 @@ proc releaseFolder*(folderArms: var Table[int, GpuiEditArm];
 proc isDirty*(arm: GpuiEditArm): bool =
   not arm.readOnly and arm.text != arm.loadedText
 
+proc refreshVirtualReadOnly*(arm: GpuiEditArm; text: string;
+                             settings = defaultEditorSettings()): bool =
+  ## Re-fill a read-only virtual arm with `text`, in place: a CI log's lines
+  ## arrive after it was opened, as the desktop's tab is re-filled
+  ## (`CiPanelVM.refreshOpenLogTabs`). The arm stays the one the window
+  ## holds; its document is replaced by one made as `newGpuiVirtualReadOnlyArm`
+  ## makes it (configured, read-only), under the old one's model, wrap
+  ## settings and height, and the old one's derivations are released. The
+  ## caret, the selection and the first line shown stay where they were,
+  ## clamped to the new text. False when the arm is not a read-only one or
+  ## already holds `text`.
+  if arm.isNil or not arm.readOnly or arm.loadedText == text:
+    return false
+  let sel = arm.doc.state.selection.mainRange
+  let model = arm.doc.model
+  let wrap = arm.doc.settings
+  let rows = arm.doc.viewportRows
+  arm.doc.releaseDocument()
+  arm.doc = initEditingDocument(arm.path, text, model, settings = wrap,
+                                viewportRows = rows, delivery = GpuiDelivery)
+  settings.configureDocument(arm.doc)
+  arm.doc.setReadOnly(true)
+  arm.doc.selectSpan(sel.anchor, sel.head)
+  arm.loadedText = text
+  arm.viewportTop = clamp(arm.viewportTop, 1, max(1, arm.doc.lineCount))
+  true
+
 proc save*(arm: GpuiEditArm): bool =
   ## Write the buffer through the project writer. `status` says what happened.
-  if arm.readOnly or arm.path.startsWith("ct-ci://"):
+  if arm.readOnly or isCiVirtualUri(arm.path):
     arm.status = "Read-only virtual buffer cannot be saved: " & arm.path
     return false
   try:
@@ -155,6 +191,15 @@ proc save*(arm: GpuiEditArm): bool =
   except CatchableError as e:
     arm.status = "could not write " & arm.path & ": " & e.msg
     false
+
+proc writeFirst*(arm: GpuiEditArm): string =
+  ## Run's write-first (Edit-Mode-Toolbar EMT-D17): the open file written
+  ## before the project runs, when it has unsaved changes. A read-only
+  ## virtual arm (a CI log) has no file and is skipped. "" when nothing
+  ## needed writing or it was written, else why not.
+  if arm.isNil or arm.readOnly or not arm.isDirty:
+    return ""
+  if arm.save(): "" else: "could not write " & arm.path & " before the run"
 
 proc applyCanonicalKey*(arm: GpuiEditArm; name: string;
                         nowMs: int64): GpuiKeyResult =
@@ -204,9 +249,10 @@ proc surfaceOf*(arm: GpuiEditArm; viewportHeight: int;
                 display = defaultEditorSettings()): EditorSurface =
   ## The editor surface for the CURRENT document — writable, so no read-only
   ## notice — with the caret shown, scrolled to keep it visible. `status`,
-  ## when set, is the notice. `find` is the window's find session: its
-  ## highlights while it is open over this document (OQ-F7, the folder
-  ## window's `/`), the closed session's otherwise.
+  ## when set, is the notice. A read-only virtual arm (a CI log) is not
+  ## writable, and its notice is its own `status`. `find` is the window's
+  ## find session: its highlights while it is open over this document
+  ## (OQ-F7, the folder window's `/`), the closed session's otherwise.
   arm.viewportRows = viewportHeight
   arm.viewportTop = followedViewportTop(arm.viewportTop, caretLine(arm.doc),
                                         viewportHeight, display.scrollMarginOf)
@@ -214,7 +260,11 @@ proc surfaceOf*(arm: GpuiEditArm; viewportHeight: int;
     d = arm.doc, medium = GpuiMedium, mutableHere = not arm.readOnly,
     viewportTop = arm.viewportTop, viewportHeight = viewportHeight,
     points = arm.points, showCaret = true, display = display)
-  if arm.status.len > 0 and result.notice.len == 0:
+  if arm.readOnly:
+    # Read-only by its document, not by the medium: the medium's notice (a
+    # front-end with no text buffer) is not true of it. Its own is said.
+    result.notice = arm.status
+  elif arm.status.len > 0 and result.notice.len == 0:
     result.notice = arm.status
   # PLAT-70 Part C (Find-And-Incremental-Search.md §4.3): after Vim's `*` /
   # `#` (macro rows of this document's own keymap) or CUA's `Ctrl+F3`, the

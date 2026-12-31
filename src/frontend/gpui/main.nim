@@ -832,6 +832,9 @@ func parseGpuiCommand*(argv: openArray[string]): GpuiCommand =
                        "verify",
                        # PLAT-62: the Constraints pane's rows and menu.
                        "constraints",
+                       # CTFEAT-M4: the CI pane's tab, its rows, its
+                       # `ct ci` commands settling.
+                       "ci",
                        # PLAT-61: the Shell pane's shell and gutter.
                        "shell",
                        # PLAT-69: the window resized, its frame changed.
@@ -1284,6 +1287,14 @@ var
     ## had held for 250 ms was already previewed.
 proc windowDrawn(): bool
 
+proc armTabLabel(arm: GpuiEditArm): string =
+  ## The editor's tab for `arm`: a file's folder and name, with " ●" while
+  ## it is modified (`editorTabLabel`); a read-only CI log by its
+  ## `ct-ci://` URI, as the terminal names its buffer — `editorTabLabel`
+  ## would cut the URI to its last two segments (`<run>/log`).
+  if arm.readOnly and isCiVirtualUri(arm.path): arm.path
+  else: editorTabLabel(arm.root / arm.path, arm.isDirty)
+
 proc noteEditorTab(r: GpuiRenderer; label: string) =
   ## The editor's tab names `label` from now on; the arrangement is redrawn
   ## when that changes it (a step into another file, the first unsaved edit,
@@ -1432,7 +1443,7 @@ proc redrawEditor() =
     if x.line > 0 and sameSourcePath(x.path, editArmPath(openArm)):
       gEditorSurface.crossRefLine = x.line
   drawEditorBody(r, editPane)
-  noteEditorTab(r, editorTabLabel(openArm.root / openArm.path, openArm.isDirty))
+  noteEditorTab(r, armTabLabel(openArm))
   applyTextFaces(r, editPane)
   if editLowLevelShown():
     drawLowLevelPane(r)
@@ -1855,6 +1866,7 @@ proc stripEditorTitle(): string =
   if gEditWindowShell.isNil:
     return ""
   if openArm.isNil or openArm.path.len == 0: "Editor"
+  elif openArm.readOnly and isCiVirtualUri(openArm.path): openArm.path
   else: extractFilename(openArm.path)
 
 proc drawListScrubbers(r: GpuiRenderer)
@@ -7684,7 +7696,7 @@ proc showFolderTab(r: GpuiRenderer; index: int): string =
   if editViewportRows <= 0:
     editViewportRows = max(1, editorRowsOf(gGeom))
   gEditorSurface = arm.surfaceOf(editViewportRows, gEditorSettings())
-  gEditorTab = editorTabLabel(arm.root / arm.path, arm.isDirty)
+  gEditorTab = armTabLabel(arm)
   # The editor leaf is drawn again for this surface (`adoptNewLeaves`).
   for id in [$paneEditor, $paneFileTree, $paneVcs]:
     if gPanes.hasKey(id):
@@ -10100,13 +10112,12 @@ proc gpuiTestsCommand(r: GpuiRenderer; action: string): bool =
     # Tab** — the open file written first if it has unsaved changes
     # (EMT-D17), then the project's program recorded and placed by the
     # pane's host, as a test's recording is.
+    # A read-only CI log has no file and is not written (`writeFirst`).
     var unsaved = ""
     if not openArm.isNil and openArm.isDirty:
-      if openArm.save():
-        noteEditorTab(r, editorTabLabel(openArm.root / openArm.path,
-                                        openArm.isDirty))
-      else:
-        unsaved = "could not write " & openArm.path & " before the run"
+      unsaved = openArm.writeFirst()
+      if unsaved.len == 0:
+        noteEditorTab(r, armTabLabel(openArm))
     syncTestsTabs()
     let said = if unsaved.len > 0: unsaved
                else: gTestsHost.runProgramIn(runProgram.policy)
@@ -10191,14 +10202,109 @@ proc sayCiNote(r: GpuiRenderer) =
     sayStatus("CI: " & note)
     drawTopBar(r)
 
+type
+  CiOpenLog = object
+    ## A CI log the reader opened in the editor: which run, and which
+    ## process's lines (none for the whole run's).
+    uri: string
+    runId: string
+    pid: Option[int]
+
+const
+  CiLogNeedsEditModeReason* =
+    "a CI log opens in Edit mode's editor, in a folder tab or the Edit " &
+    "window; this tab shows a recording"
+    ## A replay tab's editor draws the recording's source, not an edit arm,
+    ## so a CI log has no editor to open in there. It names where Edit mode
+    ## is rather than a key: this window performs no
+    ## `session.toggle-product-mode`, so the chord the base keymaps bind to it
+    ## (`Ctrl+F5`) switches nothing here.
+  VirtualDocumentReadOnlyReason* =
+    "a CI log is read-only: it has no file to edit, write or reload"
+    ## A read-only virtual arm (`GpuiEditArm.readOnly`, a `ct-ci://` log):
+    ## `editor.toggle-read-only` is refused on it, as the desktop's CI log
+    ## tab cannot be made writable (the terminal's words too).
+
+var gCiOpenLogs: seq[CiOpenLog] = @[]
+  ## The CI logs opened in the editor, re-filled as their lines arrive
+  ## (`refillCiLogs`).
+
+proc ciLogTextOf(log: CiOpenLog): string =
+  ## The log's text as the editor shows it: the run's lines, or the one
+  ## process's (`openProcessLog`'s filter), without their ANSI codes.
+  var tab = VirtualFileTab(uri: log.uri, runId: log.runId, pid: log.pid)
+  for ln in gCiVM.runLogs.val.getOrDefault(log.runId, @[]):
+    if log.pid.isNone or ln.pid == log.pid:
+      tab.lines.add ln
+  tab.plainContent
+
+proc openCiLog(r: GpuiRenderer; tab: VirtualFileTab): string =
+  ## `tab`, just opened on the ViewModel, in the editor as a READ-ONLY
+  ## document named by its URI, brought forward and focused — as the
+  ## desktop opens it in a read-only tab of its editor area
+  ## (`ui/ci_panel.openCiLogEditorTab`). Opened again, the same arm is
+  ## shown, re-filled; the file shown before keeps its buffer, as
+  ## `openEditFile` keeps it. "" when it opened, else why not.
+  ##
+  ## EDIT MODE ONLY: a replay window's editor draws the recording's source,
+  ## not an edit arm, so the log would be on no screen there.
+  if openArm.isNil:
+    return CiLogNeedsEditModeReason
+  var known = false
+  for o in gCiOpenLogs:
+    if o.uri == tab.uri:
+      known = true
+  if not known:
+    gCiOpenLogs.add CiOpenLog(uri: tab.uri, runId: tab.runId, pid: tab.pid)
+  let shown = editArmPath(openArm)
+  if not gEditArms.hasKey(shown):
+    gEditArms[shown] = openArm
+  let key = joinTreePath(editFolderRoot(openArm.root), tab.uri)
+  var arm = gEditArms.getOrDefault(key)
+  if arm.isNil:
+    arm = newGpuiVirtualReadOnlyArm(tab.uri, tab.plainContent,
+                                    openArm.doc.model, openArm.root,
+                                    gEditorSettings())
+    gEditArms[key] = arm
+  else:
+    discard arm.refreshVirtualReadOnly(tab.plainContent, gEditorSettings())
+  openArm = arm
+  if folderShown():
+    gFolderArms[gWelcomeTabs.shownTab.serial] = arm
+  redrawEditor()
+  revealOpenedEditor(r)
+  traceGesture("ci: opened " & tab.uri & " read-only in the editor, focus " &
+               gFocusPane)
+  ""
+
+proc refillCiLogs(): bool =
+  ## Every CI log open in the editor re-filled, in its own arm, from the
+  ## lines now held for its run — they arrive after the log was opened, as
+  ## the desktop re-fills its tab (`CiPanelVM.refreshOpenLogTabs`) and the
+  ## terminal its buffer (`ci_host_source.refillOpenLogs`). Nothing is
+  ## opened or focused; the shown one is drawn again. Whether one changed.
+  if gCiVM.isNil:
+    return false
+  for log in gCiOpenLogs:
+    let text = ciLogTextOf(log)
+    for arm in gEditArms.values:
+      if arm.readOnly and arm.path == log.uri and
+         arm.refreshVirtualReadOnly(text, gEditorSettings()):
+        result = true
+        traceGesture("ci: refilled " & log.uri)
+        if arm == openArm:
+          redrawEditor()
+
 proc pollCiHost(r: GpuiRenderer): bool =
-  ## CTFEAT-M4: `ct ci` commands that ended, settled into the pane.
+  ## CTFEAT-M4: `ct ci` commands that ended, settled into the pane, and the
+  ## logs open in the editor re-filled.
   if gCiHost.isNil:
     return false
   if not gCiHost.poll():
     return false
   sayCiNote(r)
   traceGesture("ci settled: " & gCiVM.headline.val)
+  discard refillCiLogs()
   drawCiPane(r)
   true
 
@@ -11884,10 +11990,12 @@ proc pressConstraints(r: GpuiRenderer; x, y: int; right = false): bool =
     drawConstraintsPane(r)
   true
 
-proc activateCiRow(index: int; key: string) =
+proc activateCiRow(r: GpuiRenderer; index: int; key: string): string =
   ## CTFEAT-M4: a CI row pressed, by its kind, as the Desktop panel does
   ## (`isonim_ci_panel_view`): a run expands or collapses, "open log" and a
-  ## process open their `ct-ci://` log, a trace is downloaded and opened.
+  ## process open their `ct-ci://` log read-only in the editor
+  ## (`openCiLog`), a trace is downloaded and opened. What the status line
+  ## says, or "".
   let rows = gCiVM.displayRows.val
   var i = index
   if i < 0 or i >= rows.len or (key.len > 0 and rows[i].key != key):
@@ -11904,14 +12012,12 @@ proc activateCiRow(index: int; key: string) =
     gCiVM.toggleRunExpanded(row.runId)
     traceGesture("ci: toggled run " & row.runId)
   of csrkOpenLogAction:
-    # GPUI does not show `ct-ci://` virtual log tabs yet: the log is
-    # recorded on the ViewModel (and its details loaded) only.
-    discard gCiVM.openRunLog(row.runId)
     traceGesture("ci: log of run " & row.runId)
+    return openCiLog(r, gCiVM.openRunLog(row.runId))
   of csrkProcess:
     if row.pid.isSome:
-      discard gCiVM.openProcessLog(row.runId, row.pid.get())
       traceGesture("ci: log of pid " & $row.pid.get() & " of run " & row.runId)
+      return openCiLog(r, gCiVM.openProcessLog(row.runId, row.pid.get()))
   of csrkTrace:
     if row.traceId.isSome:
       gCiVM.triggerOpenTrace(row.runId, row.traceId.get())
@@ -11932,7 +12038,10 @@ proc pressCi(r: GpuiRenderer; x, y: int): bool =
     gCiVM.triggerRefresh()
   of GCiHitKind.gcRow:
     gCiPane.selected = hit.rowIndex
-    activateCiRow(hit.rowIndex, hit.rowId)
+    let note = activateCiRow(r, hit.rowIndex, hit.rowId)
+    if note.len > 0:
+      sayStatus(note)
+      drawTopBar(r)
   of GCiHitKind.gcTrace:
     gCiPane.selected = hit.rowIndex
     gCiVM.triggerOpenTrace(hit.runId, hit.traceId)
@@ -14510,6 +14619,39 @@ proc inert(c: WindowCall; ctx: var WindowDispatch): bool =
 var gOperations: OperationHub[ContextTarget, WindowDispatch]
   ## The window's operation tables (`buildWindowOperationTables`).
 
+proc refuseReadOnlyToggle() =
+  ## `editor.toggle-read-only` on a CI log: refused, said on the editor's
+  ## notice (the Edit window has no status bar) and in the trace.
+  openArm.status = VirtualDocumentReadOnlyReason
+  traceGesture("disabled: " & VirtualDocumentReadOnlyReason)
+  redrawEditor()
+
+proc readOnlyToggleEnablement(): Enablement =
+  ## `editor.toggle-read-only` is disabled, with its reason, while the shown
+  ## arm is a CI log: its document cannot be made writable.
+  if not openArm.isNil and openArm.readOnly:
+    operationDisabled(VirtualDocumentReadOnlyReason)
+  else:
+    AlwaysEnabled
+
+proc runToggleReadOnly(r: GpuiRenderer) =
+  ## `Ctrl+E` (`editor.toggle-read-only`): the shown file's Debug-mode
+  ## document made writable or read-only again. A CI log is refused.
+  if not openArm.isNil and openArm.readOnly:
+    # A CI log stays read-only, as the desktop's CI log tab does.
+    refuseReadOnlyToggle()
+    return
+  let path = editorPath()
+  if not debugDocumentFor(path, gEditorSurface.executionLine):
+    traceGesture("there is no document in the editor to make writable")
+    return
+  gDebugDocs[path].setReadOnly(not gDebugDocs[path].isReadOnly)
+  traceGesture(if gDebugDocs[path].isReadOnly: "the editor is read-only"
+               else: "the editor is writable")
+  # Back to read-only: the recording's rows again, from the session.
+  if gViewedFile.len > 0: showViewedFile(r)
+  else: refreshReplayWindow(r)
+
 proc buildWindowOperationTables(r: GpuiRenderer) =
   ## **GPUI'S OPERATION TABLES** (Input-Routing §3), innermost first: the
   ## overlays and their fields, the focused pane, the window, and last the
@@ -15024,17 +15166,8 @@ proc buildWindowOperationTables(r: GpuiRenderer) =
     ensureWordWrap()
     editorSettingsChanged(r, [
       gEditorPrefs.applyEditorMenuAction(emaToggleRenderWhitespace)]))
-  window.bindOp("editor.toggle-read-only", act do:
-    let path = editorPath()
-    if not debugDocumentFor(path, gEditorSurface.executionLine):
-      traceGesture("there is no document in the editor to make writable")
-      return
-    gDebugDocs[path].setReadOnly(not gDebugDocs[path].isReadOnly)
-    traceGesture(if gDebugDocs[path].isReadOnly: "the editor is read-only"
-                 else: "the editor is writable")
-    # Back to read-only: the recording's rows again, from the session.
-    if gViewedFile.len > 0: showViewedFile(r)
-    else: refreshReplayWindow(r))
+  window.bindOp("editor.toggle-read-only", act(runToggleReadOnly(r)),
+                readOnlyToggleEnablement)
   window.bindOp("editor.toggle-tracepoint", act do:
     # The desktop's `Enter` / `Ctrl+Enter` / `Alt+T` in the read-only
     # editor (`Editor.TracepointCreation`): the tracepoint editor, on the
@@ -15306,6 +15439,12 @@ proc editWindowRoutesKey(key: string; mods: seq[string]): bool =
   let mode = if gFindBrowsing: nmSearch else: nmNormal
   let res = probe.route(windowSessionFacts(), windowScopePath(), mode,
                         name, int64(epochTime() * 1000))
+  if res.kind == erOperation and res.operation == "editor.toggle-read-only" and
+     openArm.readOnly:
+    # A CI log's `Ctrl+E` is refused with its reason, not typed or dropped:
+    # the operation is disabled on it (`readOnlyToggleEnablement`).
+    refuseReadOnlyToggle()
+    return true
   if res.kind == erOperation and (res.operation in EditWindowRoutedOperations or
      res.operation.startsWith("find.") or
      (gFindBrowsing and res.operation == "modal.return-to-normal")):
@@ -16877,6 +17016,53 @@ proc runWindowOp(r: GpuiRenderer; op: string; release = true): string =
           windowPointer(r, gekWheel, cx, cy, -float(at(2) * TestsRowPx))
         else:
           return "unknown tests event '" & parts[1] & "'"
+    of "ci":
+      # CTFEAT-M4: the CI pane, aimed from the geometry it was drawn with
+      # (`ci_panel_leaf.hitCiPanel`'s rows):
+      #   ci:show            activate its tab (its runs are read the first
+      #                      time it is on screen)
+      #   ci:wait[:<ms>]     let the `ct ci` commands in flight settle,
+      #                      polled as the window's tick polls them
+      #   ci:row:<key>       press the row whose key is `<key>` (`run:<id>`,
+      #                      `log:<id>`, `proc:<id>:<pid>`)
+      case parts[1]
+      of "show":
+        applyGestureCommand(r, cmdActivateTab(paneCi))
+        discard drawArrangement(r)
+      of "wait":
+        let budget = if parts.len > 2: at(2) else: 60_000
+        let deadline = epochTime() + float(budget) / 1000.0
+        drawCiPane(r)
+        while not gCiHost.isNil and gCiHost.running and
+              epochTime() < deadline:
+          sleep(20)
+          discard pollCiHost(r)
+        discard pollCiHost(r)
+        if not gCiHost.isNil and gCiHost.running:
+          return "the ct ci commands did not settle within " & $budget & " ms"
+      of "row":
+        let body = ciBody()
+        if gCiVM.isNil or body.w <= 0:
+          return "the CI pane is not drawn"
+        let key = parts[2 .. ^1].join(":")
+        let rows = gCiVM.displayRows.val
+        var index = -1
+        for i, row in rows:
+          if row.key == key:
+            index = i
+            break
+        if index < 0:
+          return "no CI row " & key
+        let shownRows = max(1, max(CiRowPx, body.h - CiHeaderPx) div CiRowPx)
+        let top = max(0, min(gCiPane.scrollTop, max(0, rows.len - shownRows)))
+        if index < top or index >= top + shownRows:
+          return "the CI row " & key & " is not in view"
+        pressAt(body.x + CiRowPx, body.y + CiHeaderPx +
+                (index - top) * CiRowPx + CiRowPx div 2)
+        # Where the focus is once the press is over (its pointer-up too).
+        traceGesture("ci: pressed " & key & ", focus " & gFocusPane)
+      else:
+        return "unknown ci event '" & parts[1] & "'"
     of "agent":
       # PLAT-54: Agent Activity, aimed from the geometry it was drawn with
       # (`agent_activity_leaf.agentLayout`):
