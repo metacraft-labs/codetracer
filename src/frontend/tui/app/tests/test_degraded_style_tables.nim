@@ -66,7 +66,12 @@ import ../views/styled_row
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count, and inside a `const` block the
 # declaration is invisible to it.
-const ExpectedAssertions = 3789
+const ExpectedAssertions = 3817
+  ## +28 on 2026-12-31, measured: the role `srSyntaxKeywordOperator` (C++'s
+  ## `operator`, foreground only): its two named merges (4), its token in both
+  ## modes (2), its nearest 256- and 16-colour entries in both modes (4), the
+  ## tier invariant in both modes over three rungs and three terminal-palette
+  ## depths (12), and its attributes on three rungs (6).
   ## +32 on 2026-12-29, computed from the change on 2026-12-03 (confirm by
   ## running): the role `srEditorWhitespace` (`editor.renderWhitespace`) and
   ## its per-tier and per-palette sweep (+28), its two-glyph mapping row, and

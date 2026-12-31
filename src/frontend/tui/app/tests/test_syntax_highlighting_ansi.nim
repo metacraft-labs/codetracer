@@ -71,7 +71,10 @@ import ../views/source_pane
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count, and inside a `const` block the
 # declaration is invisible to it.
-const ExpectedAssertions = 160
+const ExpectedAssertions = 161
+  ## +1 on 2026-12-31, measured: the token class `tcKeywordOperator` (C++'s
+  ## `operator`, `keyword.operator`) is one more `style notin seen` check in
+  ## the palette's distinctness test.
 
 var countedAssertions = 0
 
