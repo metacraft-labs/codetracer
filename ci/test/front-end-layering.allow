@@ -28,6 +28,3 @@ vm-imports-view src/frontend/viewmodel/viewmodels/flow_vm.nim src/frontend/ui/fl
 vm-imports-view src/frontend/viewmodel/viewmodels/review_flow_overlay.nim src/frontend/ui/flow_line_styles.nim  # issues/2026-12-01-viewmodels-import-views-and-live-services.md (M2)
 vm-imports-view src/frontend/viewmodel/viewmodels/review_flow_overlay.nim src/frontend/ui/review_flow_adapter.nim  # issues/2026-12-01-viewmodels-import-views-and-live-services.md (M2)
 vm-imports-view src/frontend/viewmodel/viewmodels/review_flow_overlay.nim src/frontend/ui/review_flow_selection.nim  # issues/2026-12-01-viewmodels-import-views-and-live-services.md (M2)
-vm-imports-view src/frontend/viewmodel/viewmodels/low_level_syntax.nim src/frontend/tui/app/syntax/lexical.nim  # issues/2026-12-01-viewmodels-import-views-and-live-services.md (M7)
-vm-imports-view src/frontend/viewmodel/viewmodels/low_level_syntax.nim src/frontend/tui/app/syntax/token_class.nim  # issues/2026-12-01-viewmodels-import-views-and-live-services.md (M7)
-vm-imports-view src/frontend/viewmodel/viewmodels/low_level_syntax.nim src/frontend/tui/app/theme/editor_theme.nim  # issues/2026-12-01-viewmodels-import-views-and-live-services.md (M7)

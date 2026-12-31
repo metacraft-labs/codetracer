@@ -59,8 +59,8 @@ import ../viewmodel/editor/find_match
 from ../viewmodel/viewmodels/word_wrap_setting import parseWordWrapMode,
   wrapColumnsFor, wrapRowsOf, rowOfByte, wrapSettingsFor, DefaultWordWrapColumn,
   DisplayRow
-import ../tui/app/syntax/[lexical, token_class]
-from ../tui/app/syntax/monarch import addMonarchDefinitions
+import ../viewmodel/syntax/[lexical, token_class]
+from ../viewmodel/syntax/monarch import addMonarchDefinitions
 import ../tui/app/theme/editor_theme
 import ../styles/generated/design_tokens
 import ../lib/gutter_icons
@@ -651,10 +651,6 @@ proc requestRender*(ed: SharedEditor)
 
 proc tokenBudget(ed: SharedEditor): float =
   if ed.tokenBudgetMs > 0: ed.tokenBudgetMs else: TokenBudgetMs
-
-proc tokenizerFrontier*(ed: SharedEditor): int =
-  ## The lines the tokenizer's cache holds, for a suite to read.
-  ed.contextsValid
 
 proc tokenizeInBackground(ed: SharedEditor) =
   ## A frame drew lines past the tokenizer's cache: tokenize on in slices of

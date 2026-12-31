@@ -32,6 +32,7 @@ import ./list_scrubber
 from ../viewmodel/viewmodels/table_overflow import nil
 from ../../common/view_vocabulary/layout_questions import trEditorCode
 import ../styles/generated/design_tokens
+from ../tui/app/theme/editor_theme import tokenClassToken
 
 type
   GLowLevelPane* = object

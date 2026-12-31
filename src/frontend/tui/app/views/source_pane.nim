@@ -323,7 +323,8 @@ const
     tcNamespace: CellStyle(role: srSyntaxNamespace),
     tcAttributeName: CellStyle(role: srSyntaxAttributeName),
     tcMetatag: CellStyle(role: srSyntaxMetatag),
-    tcFunction: CellStyle(role: srSyntaxFunction)]
+    tcFunction: CellStyle(role: srSyntaxFunction),
+    tcKeywordOperator: CellStyle(role: srSyntaxKeywordOperator)]
     ## §3.3.2's "per-language token highlighting mapped ... to terminal ANSI
     ## colors (keywords, types, strings, comments, identifiers)".
     ##

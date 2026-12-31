@@ -79,10 +79,6 @@ proc registerAstConditionExtractor*(extractor: AstConditionExtractor) =
   ## `computeFileConditionHighlights` when no explicit `astExtractor` is passed.
   globalAstConditionExtractor = extractor
 
-proc clearAstConditionExtractor*() =
-  ## Unregister the global AST condition extractor (primarily for tests).
-  globalAstConditionExtractor = nil
-
 proc hasAstConditionExtractor*(): bool =
   not globalAstConditionExtractor.isNil
 
@@ -1779,21 +1775,6 @@ proc computeFileConditionHighlights*(
   for ln in result.keys:
     result[ln].sort(proc(a, b: ConditionHighlightSpan): int =
       cmp(a.startCol, b.startCol))
-
-proc computeConditionHighlights*(
-    lineText: string;
-    branchTaken: bool;
-    varValues: Table[string, string] = initTable[string, string]();
-    languageId: string = ""):
-    seq[ConditionHighlightSpan] =
-  ## Compute exact 1-based inline condition highlight spans for a single branch
-  ## line (delegates to the shared multi-line planner on a 1-line slice).
-  let outcomes = {1: branchTaken}.toTable
-  let valsByLine = {1: varValues}.toTable
-  let planned = computeFileConditionHighlights(
-    [lineText], languageId, outcomes, valsByLine, firstLine = 1,
-    astExtractor = nil)
-  planned.getOrDefault(1, @[])
 
 proc computeBooleanExprHighlights*(
     lineText: string;

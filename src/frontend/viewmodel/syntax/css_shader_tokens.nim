@@ -1,8 +1,9 @@
-## LAYER RULE — `src/frontend/tui/app/` is the SDK-CONSUMING half of the TUI.
-## See `app/cli.nim`'s header for the rule. Pure Nim (`std/*` + `./monarch`
-## only): no terminal renderer, no tree-sitter FFI, no I/O.
+## LAYER RULE — a ViewModel module (`src/frontend/viewmodel/`): it produces
+## Monaco token types, never a colour, and imports no view. Pure Nim
+## (`std/*` + `./monarch` only): no terminal renderer, no tree-sitter FFI, no
+## I/O.
 ##
-## app/syntax/css_shader_tokens.nim — Stateful line tokenizers for:
+## viewmodel/syntax/css_shader_tokens.nim — Stateful line tokenizers for:
 ##   1. **CSS / SCSS / Less** (`cssTokenizeLine`): selectors (`.class`, `#id`,
 ##      `:pseudo`, tags, `@at-rules`), property names (`background-color`,
 ##      `backdrop-filter`, `--custom-var`), functions (`rgba()`, `blur()`,
@@ -15,7 +16,7 @@
 ##      numbers, strings, and comments.
 ##
 ## Both emit standard Monaco token types (`MonarchToken`) that resolve through
-## `editor_theme.classForMonacoToken` to the CodeTracer editor theme palette,
+## `token_class.classForMonacoToken` to the CodeTracer editor theme palette,
 ## ensuring high-contrast, cohesive colors across `Source` and `Shader Debug`.
 
 import std/[strutils]

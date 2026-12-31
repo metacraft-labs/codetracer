@@ -114,12 +114,12 @@ import ../../../common/value_presentation
 # The siblings `shell.nim` and `edit_arm.nim` import it exactly this way.
 import codetracer_embed
 from codetracer_embed import wrapRowsOf, DisplayRow, ColumnPolicy
-from isonim_tui/text/width import awNarrow
+from isonim_tui/text/width import awNarrow, displayWidth
 import isonim/core/[signals, computation]
 # PLAT-47 B1: the editor is classified by the TERMINAL'S tokenizers (the
 # tree-sitter-free half of its highlighter) and painted from the one editor
 # theme — the same `TokenClass`, the same generated tokens.
-import ../../tui/app/syntax/lexical
+import ../../viewmodel/syntax/lexical
 import ../../tui/app/theme/editor_theme
 import ../../styles/generated/design_tokens
 import codetracer_ui_components
@@ -2182,7 +2182,7 @@ proc editorRunsFromSyntaxVM*(vm: SyntaxHighlightVM;
   if vm.isNil or surface.rows.len == 0:
     return @[]
   let firstLine = max(1, surface.viewportTop)
-  let vmRuns = vm.viewportGpuiRuns(firstLine, surface.rows.len)
+  let vmRuns = vm.viewportGpuiRuns(firstLine, surface.rows.len, displayWidth)
   result = newSeq[seq[TokenRun]](surface.rows.len)
   for i, row in surface.rows:
     if not row.held or i >= vmRuns.len:

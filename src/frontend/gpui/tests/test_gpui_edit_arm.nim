@@ -30,6 +30,7 @@ import codetracer_embed
 import ../app/edit_arm
 import ../../view_vocabulary/editor_surface
 import ../../viewmodel/tests/generators/keymap_task_set
+import ../../test_support/editing_core_hooks
 
 var CHECKS = 0
 template ck(cond: untyped) =

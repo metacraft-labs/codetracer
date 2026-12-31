@@ -40,7 +40,7 @@
 ## `UnmappedCaptures`, lives in the test, because only the coverage check
 ## reads it.
 
-import ../syntax/token_class
+import ../../../viewmodel/syntax/token_class
 import ../../../styles/generated/design_tokens
 
 export design_tokens, TokenClass
@@ -74,7 +74,8 @@ const
     tcNamespace: "namespace",
     tcAttributeName: "attribute.name",
     tcMetatag: "metatag",
-    tcFunction: "support.function"]
+    tcFunction: "support.function",
+    tcKeywordOperator: "keyword.operator"]
     ## **THE TABLE.** Indexed by `TokenClass`, so a class added without a row
     ## does not compile.
 
@@ -103,30 +104,13 @@ func tokenClassToken*(c: TokenClass): DesignToken =
 
 
 # ---------------------------------------------------------------------------
-# PLAT-47 B4: a Monaco token TYPE -> the class that paints it
+# PLAT-47 B4: the theme rule a Monaco token TYPE is painted with
 # ---------------------------------------------------------------------------
-
-const MonacoScopeClass*: seq[(string, TokenClass)] = @[
-  ("", tcPlain),
-  ("keyword", tcKeyword), ("keyword.type", tcKeywordType),
-  ("type", tcType), ("type.identifier", tcTypeIdentifier),
-  ("string", tcString), ("string.escape", tcStringEscape),
-  ("number", tcNumber), ("number.hex", tcNumber), ("number.octal", tcNumber),
-  ("number.binary", tcNumber), ("number.float", tcNumber),
-  ("comment", tcComment), ("comment.doc", tcCommentDoc),
-  ("operator", tcOperator),
-  ("delimiter", tcPunctuation), ("delimiter.bracket", tcBracket),
-  ("tag", tcTag), ("regexp", tcRegexp), ("variable", tcVariable),
-  ("namespace", tcNamespace), ("attribute.name", tcAttributeName),
-  ("metatag", tcMetatag), ("support.function", tcFunction),
-  ("entity.name.function", tcFunction), ("identifier.function", tcFunction)]
-  ## Every theme rule a token of the exported tokenizers can resolve to, and
-  ## the class painted for it. A rule the tokenizers cannot reach has no row;
-  ## `tests/test_plat47_monaco_lexers.nim` walks every token the definitions
-  ## can produce and asserts each resolves to a rule with a row here whose
-  ## class is painted the rule's colour in BOTH themes. (The number variants
-  ## share `tcNumber` because both themes paint them the number colour; that
-  ## test is what keeps it true.)
+# Which CLASS a token type is lives in the ViewModel layer
+# (`viewmodel/syntax/token_class.classForMonacoToken`), on its own scopes; a
+# class never carries a colour. This is the rule the desktop's theme gives the
+# type, which `tests/test_plat47_monaco_lexers.nim` compares the class's
+# colour with.
 
 func themeRuleOf*(tokenType: string): string =
   ## The theme rule Monaco applies to a token type: the rule for the type,
@@ -136,7 +120,7 @@ func themeRuleOf*(tokenType: string): string =
   var s = tokenType
   while s.len > 0:
     # By index: on the JS backend `for r in` a constant table copies each
-    # row, and this runs for every token drawn.
+    # row.
     for i in 0 ..< EditorThemeRules.len:
       if EditorThemeRules[i].scope == s:
         return s
@@ -147,18 +131,3 @@ func themeRuleOf*(tokenType: string): string =
         break
     s = if cut < 0: "" else: s[0 ..< cut]
   ""
-
-func classForMonacoToken*(tokenType: string): TokenClass =
-  ## The class that paints a Monaco token type as the desktop's theme does.
-  ## An identifier (no rule of its own, the default colour) keeps its own
-  ## class so the terminal can still tell a name from punctuation-free
-  ## whitespace; it is painted the default colour.
-  let rule = themeRuleOf(tokenType)
-  if rule.len == 0:
-    return (if tokenType.len >= 10 and tokenType[0 ..< 10] == "identifier":
-              tcIdentifier
-            else: tcPlain)
-  for (scope, cls) in MonacoScopeClass:
-    if scope == rule:
-      return cls
-  tcPlain

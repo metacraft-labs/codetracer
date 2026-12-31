@@ -1,8 +1,8 @@
-## LAYER RULE — `src/frontend/tui/app/` is the SDK-CONSUMING half of the TUI.
-## See `app/cli.nim`'s header. This module reaches `std/*` and `monarch`'s
-## token type and nothing else.
+## LAYER RULE — a ViewModel module (`src/frontend/viewmodel/`): it produces
+## Monaco token types, never a colour, and imports no view. It reaches
+## `std/*` and `monarch`'s token type and nothing else.
 ##
-## app/syntax/asm_tokens.nim — Lexical assembly / disassembly tokenizer (`lxAsm`)
+## viewmodel/syntax/asm_tokens.nim — Lexical assembly / disassembly tokenizer (`lxAsm`)
 ## shared by the desktop's `SharedEditor` (`ViewInstructions`), `.low-level-code`,
 ## the terminal's panes, and GPUI.
 ##

@@ -327,12 +327,6 @@ proc drawTabBody*(s: TuiSessionComposers; sessionId: string;
   result.grid = c.grid
   if not s.isNil: s.drawn[sessionId] = c
 
-proc drawnBodyOf*(s: TuiSessionComposers; sessionId: string): AhCanvas =
-  ## Session `sessionId`'s last drawn tab body (an empty canvas before the
-  ## first).
-  if s.isNil: return
-  s.drawn.getOrDefault(sessionId)
-
 proc pressTabBody*(s: TuiSessionComposers; sessionId: string; row, col: int): bool =
   ## A press at (`row`, `col`) of session `sessionId`'s last drawn tab body:
   ## runs the control drawn there; false when none is.

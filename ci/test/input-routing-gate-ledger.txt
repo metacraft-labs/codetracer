@@ -79,8 +79,8 @@ src/frontend/viewmodel/views/isonim_debug_controls_view.nim click 16
 src/frontend/viewmodel/views/isonim_edit_mode_toolbar_view.nim click 1
 src/frontend/viewmodel/views/isonim_errors_view.nim click 5
 src/frontend/viewmodel/views/isonim_event_log_filter_dropdown_view.nim click 2
-src/frontend/viewmodel/views/isonim_event_log_messages_view.nim click 3  # issues/2026-12-31-input-routing-event-log-and-chronology-presses-outside-the-router.md
-src/frontend/viewmodel/views/isonim_event_log_view.nim click 8  # raised 2026-12-31: issues/2026-12-31-input-routing-event-log-and-chronology-presses-outside-the-router.md
+src/frontend/viewmodel/views/isonim_event_log_messages_view.nim click 4  # 2026-12-31: +1, the counterpart option press moved here from isonim_event_log_view (renderMarkerRow, deleted); issues/2026-12-31-input-routing-event-log-and-chronology-presses-outside-the-router.md
+src/frontend/viewmodel/views/isonim_event_log_view.nim click 6  # raised 2026-12-31, lowered by 2 the same day (renderMarkerRow deleted): issues/2026-12-31-input-routing-event-log-and-chronology-presses-outside-the-router.md
 src/frontend/viewmodel/views/isonim_extensions_page_view.nim click 10  # issues/2026-12-31-input-routing-extensions-presses-outside-the-router.md
 src/frontend/viewmodel/views/isonim_filesystem_view.nim click 4
 src/frontend/viewmodel/views/isonim_flow_inline_view.nim click 3

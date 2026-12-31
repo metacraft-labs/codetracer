@@ -99,7 +99,7 @@ import term_assert
 
 import ../../testing/dual_snap
 import ../../agent_harbor/ah_tui_stories
-import ../../../stories/agent_harbor_pending_views
+import ../../../test_support/agent_harbor_pending_views
 import ../../agent_harbor/ah_tui_session_views
 import ../../agent_harbor/ah_tui_initiative_tab_bar
 import ../../agent_harbor/ah_tui_fleet_panel

@@ -74,10 +74,10 @@ import std/[strutils, tables, unicode]
 
 import isonim_tui
 
-import ./token_class
-import ./monarch
-import ./json_tokens
-import ./lexical
+import ../../../viewmodel/syntax/token_class
+import ../../../viewmodel/syntax/monarch
+import ../../../viewmodel/syntax/json_tokens
+import ../../../viewmodel/syntax/lexical
 import ../theme/editor_theme
 from codetracer_embed import DefaultColumnPolicy
 

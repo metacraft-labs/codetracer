@@ -39,6 +39,7 @@ import std/tables
 
 import codetracer_embed
 import ./highlighter
+from isonim_tui/text/width import displayWidth
 
 export highlighter
 
@@ -309,7 +310,7 @@ proc spansForWindowFromSyntaxVM*(vm: SyntaxHighlightVM;
   ## Query the shared headless `SyntaxHighlightVM` strictly over the visible
   ## viewport `[firstLine ..< firstLine + count)` (1-based) and project to TUI
   ## `SyntaxSpan`s — zero linear `lineStartsOf(d.text)` scan.
-  let tuiRows = vm.viewportTuiSpans(firstLine, count)
+  let tuiRows = vm.viewportTuiSpans(firstLine, count, displayWidth)
   result = newSeq[seq[SyntaxSpan]](tuiRows.len)
   for i, row in tuiRows:
     result[i] = tuiSpansToSyntaxSpans(row)

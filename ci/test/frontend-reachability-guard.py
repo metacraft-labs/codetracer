@@ -25,7 +25,10 @@ THE RULE
 ``*`` means "for other modules".  So for every exported symbol declared under
 ``src/frontend`` (test trees excluded), the question is: does a DIFFERENT
 product module mention this name, outside an import list and outside a
-comment?  If not, it is reported.
+comment?  If not, it is reported.  A product module is one under
+``src/frontend`` that is not a test (a test tree, or a test's name that no
+product module imports), or one elsewhere under ``src`` that imports a
+frontend module; see `classify`.
 
 The obvious weaker rule — "does any product file mention it" — was written
 first and was measured against the campaign's canonical instance.  It ran
@@ -212,13 +215,24 @@ compile-time assertion about a symbol, not a use of it.
 """
 
 TEST_FILENAME_RE = re.compile(r"(^test_|_test\.nim$|_test_plan\.nim$|_probe\.nim$)")
+"""A file NAMED like a test. Outside the test trees the name alone does not
+decide: twelve product modules are named so (the Test Explorer's
+``test_results_menu.nim``, ``test_results_source.nim``, ``test_explorer_vm.nim``
+…, and the terminal's ``terminal_probe.nim`` / ``image_probe.nim``), and
+counting them as tests hid their calls (2026-12-31:
+``testResultsRowContextMenu`` and ``testResultsChordFor`` were reported
+tested-only while a product module called each). Such a file is a test only
+when no product module imports it; see `classify`."""
+
+
+def is_test_tree_path(path: Path) -> bool:
+    posix = "/" + path.as_posix().lstrip("/")
+    return any(marker in posix for marker in TEST_MARKERS)
 
 
 def is_test_path(path: Path) -> bool:
-    posix = "/" + path.as_posix().lstrip("/")
-    if any(marker in posix for marker in TEST_MARKERS):
-        return True
-    return bool(TEST_FILENAME_RE.search(path.name))
+    """A test by its place or by its name, before imports are consulted."""
+    return is_test_tree_path(path) or bool(TEST_FILENAME_RE.search(path.name))
 
 
 # ---------------------------------------------------------------------------
@@ -683,25 +697,149 @@ def load_allowlist(path: Path) -> AllowList:
 
 
 # ---------------------------------------------------------------------------
+# Imports, resolved to files
+# ---------------------------------------------------------------------------
+
+IMPORT_STMT_RE = re.compile(r"^\s*(?:import|from|include)\b")
+
+
+def imported_modules(text: str, importer: Path, repo_root: Path) -> set[Path]:
+    """The files `text`'s import, from and include statements name, repo-relative.
+
+    A statement is followed onto its continuation lines by the same rule
+    `mentions_in` uses. ``a/[b, c]`` names ``a/b`` and ``a/c``; ``from x import
+    y`` names ``x``. A path is resolved against the importer's directory, then
+    ``src/frontend`` (the root ``config.nims``), ``src/frontend/viewmodel`` (the
+    ``--path`` most justfile recipes pass) and ``src``, and kept only when that
+    file exists."""
+    statements: list[str] = []
+    current: list[str] | None = None
+    depth = 0
+    for raw in text.splitlines():
+        line = strip_comment(raw)
+        if current is not None:
+            current.append(line)
+            depth += line.count("[") - line.count("]")
+        elif IMPORT_STMT_RE.match(line):
+            current = [line]
+            depth = line.count("[") - line.count("]")
+        else:
+            continue
+        tail = line.rstrip()
+        if not (depth > 0 or tail.endswith(",") or
+                re.search(r"\b(?:import|export|from|except|include)\s*$", tail)):
+            statements.append(" ".join(current))
+            current = None
+            depth = 0
+    if current is not None:
+        statements.append(" ".join(current))
+
+    names: list[str] = []
+    for st in statements:
+        st = st.strip()
+        kw, _, rest = st.partition(" ")
+        if kw == "from":
+            rest = re.split(r"\s+import\b", rest, maxsplit=1)[0]
+        else:
+            rest = re.split(r"\s+except\b", rest, maxsplit=1)[0]
+        # `a / [b, c]` is `a/[b, c]` (73 files under src/ space it so).
+        rest = re.sub(r"\s*/\s*", "/", rest)
+        # Expand `prefix/[a, b]` before splitting on top-level commas.
+        while True:
+            m = re.search(r"([^\s,\[\]]*)/\[([^\[\]]*)\]", rest)
+            if not m:
+                break
+            parts = [x.strip() for x in m.group(2).split(",") if x.strip()]
+            rest = rest[:m.start()] + ", ".join(m.group(1) + "/" + x for x in parts) + rest[m.end():]
+        for item in rest.split(","):
+            item = item.strip().strip('"').strip("[] ")
+            item = re.split(r"\s+as\s+", item)[0].strip()
+            if item and not item.startswith(("std/", "pkg/")):
+                names.append(item)
+
+    found: set[Path] = set()
+    roots = (repo_root / importer.parent, repo_root / FRONTEND_ROOT,
+             repo_root / FRONTEND_ROOT / "viewmodel", repo_root / "src")
+    for name in names:
+        for root in roots:
+            candidate = (root / (name + ".nim")).resolve()
+            if candidate.is_file():
+                try:
+                    found.add(candidate.relative_to(repo_root))
+                except ValueError:
+                    pass
+                break
+    return found
+
+
+def classify(repo_root: Path) -> tuple[list[tuple[Path, str]], list[tuple[Path, str]],
+                                       list[tuple[Path, str]], list[tuple[Path, str]]]:
+    """(frontend product, frontend tests, outside product readers, outside test readers).
+
+    1. A frontend file under a test tree is a test. One merely NAMED like a test
+       (`TEST_FILENAME_RE`) is a test unless a product module imports it; that is
+       decided to a fixpoint, since a product module may be imported only by
+       another such file.
+    2. A module OUTSIDE ``src/frontend`` is a reader when it imports a frontend
+       module: ``src/plugin_sdk/codetracer_plugin_sdk.nim`` calls
+       ``editor_vm.documentVersion``, which the ct-lens plugin uses, and a scan
+       of ``src/frontend`` alone reported it unreached (2026-12-31). It reads;
+       it declares nothing the guard counts. It is a test reader by rule 1's
+       test (test tree or test name, and no product importer here either).
+    """
+    def read(path: Path) -> str | None:
+        try:
+            return path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return None
+
+    frontend: dict[Path, str] = {}
+    for path in sorted((repo_root / FRONTEND_ROOT).rglob("*.nim")):
+        text = read(path)
+        if text is not None:
+            frontend[path.relative_to(repo_root)] = text
+    outside: dict[Path, str] = {}
+    src = repo_root / "src"
+    if src.is_dir():
+        for path in sorted(src.rglob("*.nim")):
+            rel = path.relative_to(repo_root)
+            if rel.parts[:2] == FRONTEND_ROOT.parts:
+                continue
+            text = read(path)
+            if text is not None:
+                outside[rel] = text
+
+    files = {**frontend, **outside}
+    imports = {rel: imported_modules(text, rel, repo_root) for rel, text in files.items()}
+    named_only = {rel for rel in files
+                  if not is_test_tree_path(rel) and TEST_FILENAME_RE.search(rel.name)}
+    product = {rel for rel in files if not is_test_path(rel)}
+    changed = True
+    while changed:
+        changed = False
+        for rel in sorted(named_only - product):
+            if any(rel in imports[p] for p in product):
+                product.add(rel)
+                changed = True
+
+    def reads_frontend(rel: Path) -> bool:
+        return any(m.parts[:2] == FRONTEND_ROOT.parts for m in imports[rel])
+
+    fp = [(r, t) for r, t in frontend.items() if r in product]
+    ft = [(r, t) for r, t in frontend.items() if r not in product]
+    op = [(r, t) for r, t in outside.items() if r in product and reads_frontend(r)]
+    ot = [(r, t) for r, t in outside.items() if r not in product and reads_frontend(r)]
+    return fp, ft, op, ot
+
+
+# ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 
 
 def collect(repo_root: Path) -> tuple[list[Decl], dict[str, set[str]], set[str]]:
     """Returns (declarations, key -> product modules mentioning it, keys tests mention)."""
-    root = repo_root / FRONTEND_ROOT
-    product_files: list[tuple[Path, str]] = []
-    test_files: list[tuple[Path, str]] = []
-    for path in sorted(root.rglob("*.nim")):
-        rel = path.relative_to(repo_root)
-        try:
-            text = path.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
-        if is_test_path(rel):
-            test_files.append((rel, text))
-        else:
-            product_files.append((rel, text))
+    product_files, test_files, outside_readers, outside_tests = classify(repo_root)
 
     decls: list[Decl] = []
     # path -> line -> the names declared ON that line. Per line and per name,
@@ -712,16 +850,22 @@ def collect(repo_root: Path) -> tuple[list[Decl], dict[str, set[str]], set[str]]
         for decl in declarations_in(rel, text):
             decls.append(decl)
             decl_lines[str(rel)][decl.line].add(nim_key(decl.name))
+    # An outside reader's own declarations are not counted, but their lines
+    # are not uses either: the plugin SDK declares a `handleReport*` of its
+    # own, and that line is no read of the plugin host's.
+    for rel, text in outside_readers:
+        for decl in declarations_in(rel, text):
+            decl_lines[str(rel)][decl.line].add(nim_key(decl.name))
 
     # WHICH MODULES mention a name, not merely whether any does. The
     # distinction is the whole accuracy of this guard; see `main`.
     mentioned_by: dict[str, set[str]] = defaultdict(set)
-    for rel, text in product_files:
+    for rel, text in product_files + outside_readers:
         for key in mentions_in(text, decl_lines[str(rel)]):
             mentioned_by[key].add(str(rel))
 
     tested: set[str] = set()
-    for rel, text in test_files:
+    for rel, text in test_files + outside_tests:
         tested |= mentions_in(text, {})
 
     return decls, mentioned_by, tested

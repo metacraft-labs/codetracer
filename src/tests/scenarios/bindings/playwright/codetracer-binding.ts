@@ -207,7 +207,7 @@ const ROLES: Record<string, { affordances: string[]; properties: string[] }> = {
   splitter: { affordances: ["click", "drag-source"], properties: ["orientation", "n"] },
   "verification-panel": { affordances: [], properties: ["phase", "outcome", "payload", "status", "command", "run", "stop", "groups", "count"] },
   finding: { affordances: ["click", "context-click"], properties: ["kind", "title", "message", "location"] },
-  "process-tree": { affordances: [], properties: ["active", "roles"] },
+  "process-picker": { affordances: ["click"], properties: ["active", "roles", "open"] },
   dialog: { affordances: [], properties: ["title", "message"] },
   "trace-results": { affordances: [], properties: ["line", "shown", "count"] },
   "trace-row": { affordances: ["click"], properties: ["n", "ticks", "values"] },
@@ -1689,20 +1689,26 @@ function readSurfacePw8(root: any): void {
     root.children.push(pv);
   }
 
-  // the process tree of a multi-process session (`isonim_process_tree_view`)
-  const ptEntries = (Array.from(document.querySelectorAll(".ct-process-tree-entry")) as HTMLElement[]).filter((e) => vis(e));
-  if (ptEntries.length > 0 && !has("process-tree")) {
-    const pt = node("process-tree", ptEntries[0].closest("[class*='ct-process-tree']:not(.ct-process-tree-entry)") ?? ptEntries[0],
-                    { active: "", roles: [] as string[] });
-    for (const e of ptEntries) {
+  // the processes of a multi-process session: the Call Trace panel
+  // header's Process Picker (`isonim_calltrace_view`), drawn only when the
+  // session has more than one recording. The node is its trigger (a click
+  // opens or folds the menu); its options are in the page while the menu is
+  // folded, so `active` and `roles` read the same either way, and each
+  // option's `visible` says whether the menu is drawn.
+  const ppBox = (Array.from(document.querySelectorAll(".calltrace-process-picker")) as HTMLElement[]).find((e) => vis(e));
+  const ppTrigger = (ppBox?.querySelector(".calltrace-process-picker-trigger") ?? null) as HTMLElement | null;
+  if (ppBox && ppTrigger && !has("process-picker")) {
+    const pp = node("process-picker", ppTrigger,
+                    { active: "", roles: [] as string[], open: ppTrigger.getAttribute("aria-expanded") === "true" });
+    for (const e of Array.from(ppBox.querySelectorAll(".calltrace-process-picker-option")) as HTMLElement[]) {
       const role = e.getAttribute("data-process-role") ?? "";
-      const act = e.classList.contains("active") || e.getAttribute("aria-selected") === "true";
-      if (act) pt.props.active = role;
-      (pt.props.roles as string[]).push(role);
-      pt.children.push(node("process", e, { name: role, title: text(e.querySelector(".ct-process-tree-name")), active: act },
+      const act = e.getAttribute("aria-selected") === "true";
+      if (act) pp.props.active = role;
+      (pp.props.roles as string[]).push(role);
+      pp.children.push(node("process", e, { name: role, title: text(e.querySelector(".calltrace-process-picker-option-name")), active: act },
                             [["name", role]]));
     }
-    root.children.push(pt);
+    root.children.push(pp);
   }
 
   // the event log's correlation markers: where a request, a response or a

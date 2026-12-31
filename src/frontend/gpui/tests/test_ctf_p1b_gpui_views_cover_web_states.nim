@@ -51,7 +51,7 @@ import isonim_gpui/renderer
 from isonim_gpui/bindings import gpui_reset_tree
 
 import ../../stories/codetracer_stories
-import ../../stories/agent_harbor_pending_views
+import ../../test_support/agent_harbor_pending_views
 import ../../../../tools/stories/emit_storybook_stories
 import ../agent_harbor/ah_stories
 import ../agent_harbor/ah_suggested_actions

@@ -25,7 +25,7 @@ import std/[strutils, unittest]
 
 import gpui/app/leaves
 import view_vocabulary/editor_surface
-import tui/app/syntax/lexical
+import viewmodel/syntax/lexical
 
 var CHECKS = 0
 template ck(cond: untyped) =

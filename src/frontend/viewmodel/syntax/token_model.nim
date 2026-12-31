@@ -5,15 +5,14 @@
 ## renderer. Compiles under C, JS, and WASM.
 ##
 ## Re-exports the single canonical `TokenClass` enum from
-## `tui/app/syntax/token_class.nim`, extends it with the exact 23 LSP semantic
+## `viewmodel/syntax/token_class.nim`, extends it with the exact 23 LSP semantic
 ## token types and 10 modifiers matching `nim-langserver` and
 ## `src/frontend/languages/nimSemanticTokens.js`, defines the 4-layer precedence
 ## lattice (`hlLexical < hlTreeSitter < hlInjection < hlSemantic`), and
 ## provides deterministic projection helpers for every front-end surface.
 
 import std/[strutils, unicode]
-import isonim_tui/text/width
-import ../../tui/app/syntax/token_class
+import ./token_class
 
 export token_class
 
@@ -284,10 +283,16 @@ func captureNameToSemanticHint*(capture: string):
     return (true, sttLabel, {})
   (false, sttVariable, {})
 
-proc syntaxCellOffsetAtByte*(line: string; byteOffset: int; tabSize = 4): int =
+type CellWidth* = proc (glyph: string): int {.nimcall.}
+  ## How many cells one glyph takes. The ViewModel layer owns no width table:
+  ## the front end that draws cells hands in its renderer's
+  ## (`isonim_tui/text/width.displayWidth`, which GPUI's editor shares).
+
+proc syntaxCellOffsetAtByte*(line: string; byteOffset: int; tabSize: int;
+                             width: CellWidth): int =
   ## Display cell offset for `byteOffset` within `line`, matching the editor's
-  ## column policy (tabs expand to next `tabSize` stop; wide glyphs take 2 cells;
-  ## pure ASCII fast path allocates nothing).
+  ## column policy (tabs expand to next `tabSize` stop; other glyphs take
+  ## `width`'s cells, at least one; pure ASCII fast path allocates nothing).
   if byteOffset <= 0:
     return 0
   let stop = min(byteOffset, line.len)
@@ -308,7 +313,7 @@ proc syntaxCellOffsetAtByte*(line: string; byteOffset: int; tabSize = 4): int =
     if r == Rune('\t') and tabSize > 0:
       result = (result div tabSize + 1) * tabSize
     else:
-      result += max(1, displayWidth(s))
+      result += max(1, width(s))
 
 func tokenClassCssSlug*(cls: TokenClass): string =
   case cls
@@ -333,6 +338,7 @@ func tokenClassCssSlug*(cls: TokenClass): string =
   of tcAttributeName: "attribute-name"
   of tcMetatag: "metatag"
   of tcFunction: "function"
+  of tcKeywordOperator: "keyword-operator"
 
 func coalesceResolvedSpans*(spans: openArray[ResolvedSpan]): seq[ResolvedSpan] =
   ## Drop empty spans and merge adjacent spans whose classification, semantic
@@ -385,7 +391,7 @@ func toTuiSpans*(spans: openArray[ResolvedSpan]): seq[TuiSpan] =
         languageId: sp.languageId)
 
 proc toGpuiRuns*(line: string; spans: openArray[ResolvedSpan];
-                 tabSize = 4): seq[GpuiRun] =
+                 tabSize: int; width: CellWidth): seq[GpuiRun] =
   ## Project `ResolvedSpan`s over `line` into contiguous text runs covering
   ## 100% of `line` (plain gaps filled with `tcPlain`). Shared by GPUI and ZGUI.
   result = @[]
@@ -399,8 +405,8 @@ proc toGpuiRuns*(line: string; spans: openArray[ResolvedSpan];
       continue
     let effStart = max(s, at)
     if effStart > at:
-      let gapStartCell = syntaxCellOffsetAtByte(line, at, tabSize)
-      let gapEndCell = syntaxCellOffsetAtByte(line, effStart, tabSize)
+      let gapStartCell = syntaxCellOffsetAtByte(line, at, tabSize, width)
+      let gapEndCell = syntaxCellOffsetAtByte(line, effStart, tabSize, width)
       result.add GpuiRun(
         text: line[at ..< effStart],
         startByte: at,
@@ -413,9 +419,9 @@ proc toGpuiRuns*(line: string; spans: openArray[ResolvedSpan];
         layer: hlLexical,
         languageId: sp.languageId)
     let startCell = if effStart == s and sp.endCell > sp.startCell: sp.startCell
-                    else: syntaxCellOffsetAtByte(line, effStart, tabSize)
+                    else: syntaxCellOffsetAtByte(line, effStart, tabSize, width)
     let endCell = if effStart == s and sp.endCell > sp.startCell: sp.endCell
-                  else: syntaxCellOffsetAtByte(line, e, tabSize)
+                  else: syntaxCellOffsetAtByte(line, e, tabSize, width)
     result.add GpuiRun(
       text: line[effStart ..< e],
       startByte: effStart,
@@ -435,8 +441,8 @@ proc toGpuiRuns*(line: string; spans: openArray[ResolvedSpan];
       text: line[at .. ^1],
       startByte: at,
       endByte: line.len,
-      startCell: syntaxCellOffsetAtByte(line, at, tabSize),
-      endCell: syntaxCellOffsetAtByte(line, line.len, tabSize),
+      startCell: syntaxCellOffsetAtByte(line, at, tabSize, width),
+      endCell: syntaxCellOffsetAtByte(line, line.len, tabSize, width),
       class: tcPlain,
       hasSemantic: false,
       modifiers: {},

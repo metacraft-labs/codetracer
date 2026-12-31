@@ -16,9 +16,10 @@
 ##      generated tokens, against the capture's type resolved against the
 ##      theme file the way Monaco resolves it.
 ##   3. COVERAGE: every token type the exported definitions can produce
-##      (every literal token in every action, every bracket token, the JSON
-##      scanner's types) resolves to a theme rule that
-##      `editor_theme.MonacoScopeClass` maps, and the class it maps to is
+##      (every literal token in every action, every `$0` of a word-list arm
+##      expanded over its words, every bracket token, the JSON scanner's
+##      types) resolves to a theme rule that
+##      `token_class.MonacoScopeClass` maps, and the class it maps to is
 ##      painted that rule's colour in both themes. So a rule the samples do
 ##      not happen to exercise is still checked.
 ##   4. The path → tokenizer choice: every sample's extension selects the
@@ -35,13 +36,13 @@
 ##
 ## No mocks: the real definitions, the real theme files, a real capture.
 
-import std/[json, os, strutils, tables, unicode, unittest]
+import std/[json, os, sequtils, strutils, tables, unicode, unittest]
 
 import isonim_tui
 import ../app/syntax/highlighter
-import ../app/syntax/monarch
+import ../../viewmodel/syntax/monarch
 import ../app/theme/editor_theme
-import ../app/syntax/lexical
+import ../../viewmodel/syntax/lexical
 import ../../viewmodel/viewmodels/diff_document
 
 var CHECKS = 0
@@ -58,7 +59,7 @@ const
   EditorLanguagesCapture =
     "src/tests/visual/answers/plat47-editor-languages.electron.json"
   Samples = "src/frontend/tui/tests/fixtures/monaco_lexers"
-  MonarchDefinitions = staticRead("../app/syntax/monarch_languages.json")
+  MonarchDefinitions = staticRead("../../viewmodel/syntax/monarch_languages.json")
   JsonTokenTypes = ["delimiter.bracket.json", "delimiter.array.json",
                     "delimiter.colon.json", "delimiter.comma.json",
                     "keyword.json", "string.value.json", "number.json",
@@ -102,19 +103,116 @@ proc termTypeAt(tokens: seq[MonarchToken]; byteOffset: int): string =
       t = tok.tokenType
   t
 
-proc literalTokens(action: JsonNode; into: var seq[string]) =
+proc guardWords(guard: string; lang: JsonNode): seq[string] =
+  ## The words a `cases` guard matches whole, which are then the arm's `$0`:
+  ## a word list it names (`@keywords`), or an alternation of plain words
+  ## (`if|unless`). Empty for any other guard (`@default`, a state test, a
+  ## pattern), whose `$0` the definitions alone do not enumerate.
+  if guard.startsWith("@"):
+    let list = lang{"words"}{guard[1 .. ^1]}
+    if not list.isNil and list.kind == JArray:
+      for w in list: result.add w.getStr
+  elif guard.len > 0 and allCharsInSet(guard, IdentChars + {'|'}):
+    result = guard.split('|')
+
+proc addToken(into: var seq[string]; t: string; words: seq[string]) =
+  ## `t`, and when it substitutes `$0` and the guard names its words, `t` once
+  ## per word: `keyword.$0` under `@keywords` is `keyword.operator` for C++'s
+  ## `operator`, a type of its own that a walk of the literal text misses.
+  if "$0" in t and words.len > 0:
+    for w in words: into.add t.replace("$0", w)
+  else:
+    into.add t
+
+proc producibleTokens(action, lang: JsonNode; into: var seq[string];
+                      words: seq[string] = @[]) =
   case action.kind
   of JString:
-    into.add action.getStr
+    into.addToken(action.getStr, words)
   of JObject:
     if action.hasKey("group"):
-      for g in action["group"]: literalTokens(g, into)
+      for g in action["group"]: producibleTokens(g, lang, into, words)
     elif action.hasKey("cases"):
-      for pair in action["cases"]: literalTokens(pair[1], into)
+      for pair in action["cases"]:
+        producibleTokens(pair[1], lang, into,
+                         guardWords(pair[0].getStr, lang))
     else:
-      into.add action{"token"}.getStr("")
+      into.addToken(action{"token"}.getStr(""), words)
   else:
     discard
+
+proc producibleTypes(): seq[string] =
+  ## Every token type the exported definitions can produce (§3 of the
+  ## header), each once.
+  let defs = parseJson(MonarchDefinitions)
+  for id, lang in defs["languages"].pairs:
+    let postfix = lang["tokenPostfix"].getStr
+    var raw: seq[string] = @[lang["defaultToken"].getStr]
+    for state, rules in lang["states"].pairs:
+      for r in rules:
+        producibleTokens(r["action"], lang, raw)
+    for t in raw:
+      # `@brackets` resolves through the bracket table (below), `@rematch`
+      # emits nothing; a `$0` under a word-list guard is expanded above, and
+      # what is left substitutes a capture or a state, so it keeps its
+      # literal prefix, which is what its rule resolves by.
+      if t.startsWith("@") or t.len == 0:
+        continue
+      let literal = if '$' in t: t[0 ..< t.find('$')].strip(chars = {'.'})
+                    else: t
+      result.add literal & postfix
+    for b in lang["brackets"]:
+      result.add b["token"].getStr
+  for t in JsonTokenTypes:
+    result.add t
+  result = deduplicate(result)
+
+# The class of a token type is decided in the ViewModel layer, on
+# `MonacoScopeClass`'s own scopes (`viewmodel/syntax/token_class`); its colour
+# is the theme's. The two agree only while the table holds in BOTH directions,
+# and each direction is a function of the table so a planted table can show
+# that it refuses.
+
+func rowsWithoutRule(rows: openArray[(string, TokenClass)]): seq[string] =
+  ## Direction 1: every row's scope is one of the theme's rules. A row for a
+  ## scope the theme does not colour would decide a class for types the
+  ## desktop paints by a shorter rule.
+  for (scope, _) in rows:
+    var found = scope.len == 0
+    for r in EditorThemeRules:
+      if r.scope == scope: found = true
+    if not found: result.add scope
+
+func reachedRulesWithoutRow(types: openArray[string];
+                            rows: openArray[(string, TokenClass)]): seq[string] =
+  ## Direction 2: every theme rule a token type reaches has a row. A type
+  ## whose rule has none is classed by a shorter prefix's row, not painted
+  ## its rule's colour.
+  for t in types:
+    let rule = themeRuleOf(t)
+    var mapped = false
+    for (scope, _) in rows:
+      if scope == rule: mapped = true
+    if not mapped: result.add t & " -> " & rule
+
+func rulesNamedOtherThanOnce(rows: openArray[(string, TokenClass)];
+                             plain: openArray[string]): seq[string] =
+  ## Every theme rule is a row or a plain scope, exactly once, and the plain
+  ## list names nothing else. A rule in neither would be classed by a shorter
+  ## prefix's row: the desktop's Nim definitions reach eleven of the plain
+  ## ones, and `namespace.std.nim` would turn `tcNamespace`.
+  for r in EditorThemeRules:
+    var n = 0
+    for (scope, _) in rows:
+      if scope == r.scope: inc n
+    for scope in plain:
+      if scope == r.scope: inc n
+    if n != 1: result.add r.scope & " x" & $n
+  for scope in plain:
+    var found = false
+    for r in EditorThemeRules:
+      if r.scope == scope: found = true
+    if not found: result.add scope & " (no rule)"
 
 suite "PLAT-47 B4: every terminal lexer tokenises as the desktop's Monaco does":
 
@@ -220,36 +318,11 @@ suite "PLAT-47 B4: every terminal lexer tokenises as the desktop's Monaco does":
     ck compared > 14000
 
   test "every token type the definitions can produce is painted its rule's colour":
-    let defs = parseJson(MonarchDefinitions)
-    var types: seq[string] = @[]
-    for id, lang in defs["languages"].pairs:
-      let postfix = lang["tokenPostfix"].getStr
-      var raw: seq[string] = @[lang["defaultToken"].getStr]
-      for state, rules in lang["states"].pairs:
-        for r in rules:
-          literalTokens(r["action"], raw)
-      for t in raw:
-        # `@brackets` resolves through the bracket table (below), `@rematch`
-        # emits nothing; `$`-substituted tokens keep their literal prefix,
-        # which is what their rule resolves by.
-        if t.startsWith("@") or t.len == 0:
-          continue
-        let literal = if '$' in t: t[0 ..< t.find('$')].strip(chars = {'.'})
-                      else: t
-        types.add literal & postfix
-      for b in lang["brackets"]:
-        types.add b["token"].getStr
-    for t in JsonTokenTypes:
-      types.add t
-    var unmapped: seq[string] = @[]
+    let types = producibleTypes()
+    let unmapped = reachedRulesWithoutRow(types, MonacoScopeClass)
     var wrong: seq[string] = @[]
     for t in types:
-      let rule = themeRuleOf(t)
-      var mapped = false
-      for (scope, _) in MonacoScopeClass:
-        if scope == rule: mapped = true
-      if not mapped:
-        unmapped.add t & " -> " & rule
+      if reachedRulesWithoutRow([t], MonacoScopeClass).len > 0:
         continue
       let cls = classForMonacoToken(t)
       for mode in [dmDark, dmLight]:
@@ -264,8 +337,50 @@ suite "PLAT-47 B4: every terminal lexer tokenises as the desktop's Monaco does":
     if wrong.len > 0:
       checkpoint("painted otherwise: " & wrong.join(", "))
     ck types.len > 300
+    # The `$0` expansion really ran: C++'s `operator` keyword, the one type
+    # it adds whose rule no literal reaches (2026-12-31: it was painted plain).
+    ck "keyword.operator.cpp" in types
+    ck "keyword.while.cpp" in types
     ck unmapped.len == 0
     ck wrong.len == 0
+
+  test "the class table holds in both directions, and each refuses a planted fault":
+    let types = producibleTypes()
+    ck rowsWithoutRule(MonacoScopeClass).len == 0
+    ck reachedRulesWithoutRow(types, MonacoScopeClass).len == 0
+    # PLANTED, direction 1: a row for a scope no theme rule colours.
+    var extra = MonacoScopeClass
+    extra.add ("keyword.planted", tcKeyword)
+    ck rowsWithoutRule(extra) == @["keyword.planted"]
+    # PLANTED, direction 2: the row for a rule only the `$0` expansion
+    # reaches, taken away. The C++ `operator` keyword is classed by
+    # `keyword` then, the bug this table was repaired for on 2026-12-31.
+    var missing: seq[(string, TokenClass)] = @[]
+    for row in MonacoScopeClass:
+      if row[0] != "keyword.operator": missing.add row
+    ck rowsWithoutRule(missing).len == 0
+    ck reachedRulesWithoutRow(types, missing) ==
+       @["keyword.operator.cpp -> keyword.operator"]
+    ck classForMonacoToken("keyword.operator.cpp") == tcKeywordOperator
+
+  test "every theme rule is a row or a plain scope, once, and a planted fault is refused":
+    ck rulesNamedOtherThanOnce(MonacoScopeClass, PlainMonacoScopes).len == 0
+    # PLANTED: a rule the desktop's Nim definitions reach, dropped from the
+    # plain list; and a plain scope no rule colours.
+    var dropped: seq[string] = @[]
+    for scope in PlainMonacoScopes:
+      if scope != "namespace.std": dropped.add scope
+    ck rulesNamedOtherThanOnce(MonacoScopeClass, dropped) == @["namespace.std x0"]
+    ck rulesNamedOtherThanOnce(MonacoScopeClass,
+                               @PlainMonacoScopes & @["keyword.planted"]) ==
+       @["keyword.planted (no rule)"]
+    # The class as the theme lookup gave it: the rule's row, plain for a
+    # plain rule, the identifier for a type with no rule.
+    ck classForMonacoToken("namespace.std.nim") == tcPlain
+    ck classForMonacoToken("variable.name.nim") == tcPlain
+    ck classForMonacoToken("delimiter.backtick.nim") == tcPlain
+    ck classForMonacoToken("namespace.nim") == tcNamespace
+    ck classForMonacoToken("identifier.nim") == tcIdentifier
 
   test "the desktop's editor opens every sample in the language the terminal lexes it as":
     # `ui/editor.nim` hands Monaco `editorLanguageForPath(path, toCLang(lang))`;

@@ -12,7 +12,7 @@
 
 import std/strutils
 import ../../../common/rich_html/code_highlight
-import ../../tui/app/syntax/lexical
+import ./lexical
 import ./token_model
 import ./syntax_backend
 import ./injection_scanner
@@ -58,7 +58,7 @@ func tokenClassToCodeTokenKind*(cls: TokenClass;
       discard
   case cls
   of tcPlain: ctkPlain
-  of tcKeyword: ctkKeyword
+  of tcKeyword, tcKeywordOperator: ctkKeyword
   of tcType, tcTypeIdentifier, tcKeywordType, tcNamespace: ctkType
   of tcString, tcStringEscape, tcRegexp: ctkString
   of tcNumber: ctkNumber
@@ -154,8 +154,3 @@ proc installUnifiedSyntaxHighlighter*(tier1: SyntaxTier1Backend = nil;
   ## `tier1Factory` is supplied).
   setRichCodeBlockHighlighter(
     makeUnifiedCodeBlockHighlighter(tier1 = tier1, tier1Factory = tier1Factory))
-
-proc uninstallUnifiedSyntaxHighlighter*() =
-  ## Reset `src/common/rich_html`'s global code block highlighter to its built-in
-  ## fallback (useful in tests).
-  setRichCodeBlockHighlighter(nil)

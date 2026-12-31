@@ -16,7 +16,7 @@ import ../app/views/frame_viewer
 import ../app/views/visual_replay_panes
 import ../app/views/source_pane
 import ../app/views/styled_row
-import ../app/syntax/lexical
+import ../../viewmodel/syntax/lexical
 import ../app/syntax/highlighter
 import ../app/theme/roles
 import ../app/theme/image_capability

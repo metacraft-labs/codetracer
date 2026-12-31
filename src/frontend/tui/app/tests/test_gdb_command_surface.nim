@@ -163,7 +163,11 @@ const
     ("onCancelLoad", "origin_binding.nim"),
   ]
 
-  ExpectedAppModules = 149
+  ExpectedAppModules = 142
+    ## 2026-12-31: 149 → 142. The token classes and the desktop's Monaco
+    ## tokenizers (`token_class`, `lexical`, `monarch`, `js_regex`,
+    ## `json_tokens`, `asm_tokens`, `css_shader_tokens`) moved to
+    ## `src/frontend/viewmodel/syntax/`: they name a class, never a colour.
     ## 2026-12-28: 137 → 149. Nine modules: `agent_harbor_hooks.nim` and
     ## `views/agent_session_view.nim`, `views/pie_glyph.nim`,
     ## `input/move_keys.nim`, `layout/drop_overlay_leaf.nim`,

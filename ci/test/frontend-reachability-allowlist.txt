@@ -25,12 +25,20 @@
 #     * The symbol is one arm of a deliberately total interface (every case of
 #       an enum, every accessor of a facade) where the unused arms exist so the
 #       interface cannot drift.
+#     * The symbol is a test oracle over module-private state (decided
+#       2026-12-31): a suite reads, through it, state its module keeps private,
+#       and moving it to `src/frontend/test_support/` would mean exporting that
+#       state for a test. The reason names the private state and the test that
+#       reads it, and the entry goes as soon as a product module calls the
+#       symbol. A helper that reads only exported things is not this case: it
+#       moves to `test_support/`.
 #
 # WHEN AN ENTRY IS WRONG
 #     * "It will be used soon." Then it is not reached today, and the pane it
 #       belongs to looks present and does nothing. Delete it or wire it.
 #     * "The test covers it." That is the defect, not the exemption. A tested
-#       capability nothing reaches is exactly what this guard is for.
+#       capability nothing reaches is exactly what this guard is for. (A test
+#       oracle over private state, above, is not a capability a user lacks.)
 #
 # The list started empty on purpose. The first run reported 1180 findings
 # across buckets A and B; adding entries before those are triaged would be
@@ -60,8 +68,12 @@
 # left matching nothing: an entry outlives the string it was justified by, and
 # would then hide a handler nothing registers.
 
-testResultsFit  # reached by the Test Results panes of the terminal (tui/app/views/test_results_pane.nim columnsFor) and GPUI (gpui/test_results_leaf.nim testsLayout): product modules whose test_* basename the name scan classifies as tests
 classifyStartFailure  # Embed SDK surface (sdk/debugger_session.nim, re-exported by codetracer_embed): BlockTracer's live build calls it from client/hydrate/hydrate.nim when its launch deadline expires (Shared-DOM-Front-Ends D8); that consumer is in another repository, so no scan of this one sees it
 failStart             # Embed SDK surface (sdk/debugger_session.nim): BlockTracer's client/hydrate/hydrate.nim settles a launch it gave up on with it, together with classifyStartFailure (Shared-DOM-Front-Ends D8); the reader is in another repository
-renderTestResultsPanel  # reached by ui/test_results.nim (the desktop Test Results host mounts it), a product module whose test_* basename the name scan classifies as a test, the same misreading as testResultsFit above
-holdKeyProtocol       # called by host/terminal_probe.nim (`holdKeysForPointerReply`), a product module the guard files as a test by its `_probe.nim` name (TEST_FILENAME_RE); the start-up round holds extended keys while tmux relays the outer terminal's OSC 22 answer
+getHighlightQueryError  # a test oracle over module-private state (ts_incremental's private query cache): viewmodel/syntax/tests/test_unified_syntax_core.nim reads a highlight query's compile error
+getInjectionQueryError  # a test oracle over module-private state (ts_incremental's private query cache): viewmodel/syntax/tests/test_unified_syntax_core.nim reads an injection query's compile error
+hasAstConditionExtractor  # a test oracle over module-private state (flow_condition_highlight's private extractor variable): tui/app/tests/test_flow_condition_tui_ast.nim asserts the terminal registered it
+isEligible            # a test oracle over module-private state (the supervisor's private `eligible`): src/ct/extensions_trust_boundary_test.nim asserts which plugins may start
+cellHistoryFullReplay  # a test oracle over module-private state (terminal_output_model's private replay helpers): viewmodel/tests/unit/test_terminal_output_scrubber.nim compares snapshot+delta with a full replay
+memoHolds             # a test oracle over module-private state (operations' private derivation memo): viewmodel/tests/unit/test_editor_rope_document.nim and test_support/editing_core_hooks.nim; goes when a product caller appears
+failDeferredAt        # a test oracle over module-private state (the mock backend's private deferred queue): viewmodel/tests/unit/test_stop_loader.nim and test_support/mock_backend_hooks.nim; goes when a product caller appears

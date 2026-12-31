@@ -1,8 +1,8 @@
-## LAYER RULE — `src/frontend/tui/app/` is the SDK-CONSUMING half of the TUI.
-## See `app/cli.nim`'s header. This module reaches `std/*` and `monarch`'s
-## token type and nothing else.
+## LAYER RULE — a ViewModel module (`src/frontend/viewmodel/`): it produces
+## Monaco token types, never a colour, and imports no view. It reaches
+## `std/*` and `monarch`'s token type and nothing else.
 ##
-## app/syntax/json_tokens.nim — Monaco's JSON tokenizer, ported (PLAT-47, B4).
+## viewmodel/syntax/json_tokens.nim — Monaco's JSON tokenizer, ported (PLAT-47, B4).
 ##
 ## Monaco's JSON is not a Monarch definition: its language service installs a
 ## scanner-based tokenizer (`monaco-editor/esm/vs/language/json/jsonMode.js`,

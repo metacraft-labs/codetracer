@@ -53,8 +53,8 @@ import std/[math, strutils, tables]
 import ../viewmodel/editor/[decoration, document_version]
 import ../viewmodel/viewmodels/editor_chrome_settings
 from ../viewmodel/keymap/context_keys import hostPlatform, PlatformKind
-import ../tui/app/syntax/[lexical, token_class]
-from ../tui/app/syntax/monarch import addMonarchDefinitions
+import ../viewmodel/syntax/[lexical, token_class]
+from ../viewmodel/syntax/monarch import addMonarchDefinitions
 import ../tui/app/theme/editor_theme
 import ../styles/generated/design_tokens
 import ./editor_dom_frame

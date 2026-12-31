@@ -15,10 +15,12 @@ stage:
 
 steps:
   - wait: { until: replay-idle, timeout: 180s }
-  - wait: { until: { at: 'process-tree/process[name="backend"]', present: true }, timeout: 60s }
-  - click: 'process-tree/process[name="backend"]'
+  - wait: { until: { at: 'process-picker/process[name="backend"]', present: true }, timeout: 60s }
+  - click: process-picker
+  - wait: { until: { at: process-picker, open: true }, timeout: 10s }
+  - click: 'process-picker/process[name="backend"]'
     settle: false
-  - wait: { until: { at: process-tree, active: backend }, timeout: 30s }
+  - wait: { until: { at: process-picker, active: backend }, timeout: 30s }
   - wait: { until: { at: 'editor[file="server.js"]', present: true }, timeout: 60s }
   - wait: { until: replay-idle, timeout: 60s }
   - wheel: { at: 'editor[file="server.js"]', direction: down, amount: 25 }
@@ -40,5 +42,5 @@ steps:
   - expect: { at: origin-panel, assert: ['reached("backend")', 'reached("frontend-js")', 'has-badge("account-balance")'] }
   - click: 'origin-panel/breadcrumb[label="frontend-wasm"]'
     settle: false
-  - wait: { until: { at: process-tree, active: frontend-wasm }, timeout: 30s }
+  - wait: { until: { at: process-picker, active: frontend-wasm }, timeout: 30s }
   - expect: { at: origin-panel, assert: ['reached("backend")', 'reached("frontend-js")', 'reached("frontend-wasm")'] }

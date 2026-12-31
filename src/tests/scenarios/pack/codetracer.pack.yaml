@@ -115,7 +115,7 @@ roles:
       splitter: many
       verification-panel: optional
       test-results: optional
-      process-tree: optional
+      process-picker: optional
       diff-section: many
       trace-results: many
       # pw3
@@ -1257,11 +1257,17 @@ roles:
     properties: { kind: text, title: text, message: text, location: text }
     affordances: [click, context-click]
 
-  # The processes of a multi-process session, one row per recording; a
-  # click on a row makes that recording the one the panes show.
-  process-tree:
-    properties: { active: text, roles: lines }
+  # The processes of a multi-process session: the Call Trace panel header's
+  # Process Picker (it replaced the process-tree sidebar, which nothing
+  # draws). A click is its trigger, which opens and folds the menu; `open`:
+  # the menu is drawn. `active`: the role of the recording the panes show;
+  # `roles`: every recording's role. One `process` per recording, an option
+  # of the menu; a click on one, with the menu open, makes that recording
+  # the one the panes show.
+  process-picker:
+    properties: { active: text, roles: lines, open: bool }
     children: { process: many }
+    affordances: [click]
 
   process:
     # `name`: the recording's role in the session (`frontend-js`, `backend`).

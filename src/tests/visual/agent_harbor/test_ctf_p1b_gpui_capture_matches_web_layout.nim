@@ -113,7 +113,7 @@
 import std/[json, os, strutils, tables, unittest]
 
 import ./ctf_layout_judge
-import ../../../frontend/stories/agent_harbor_pending_views
+import ../../../frontend/test_support/agent_harbor_pending_views
 
 let gpuiDir = getEnv("CTF_P1B_GPUI_OUT", repoRoot / "build" / "ctf-p1b" / "gpui")
 let webRecordPath = getEnv("CTF_P1B_WEB_RECORD",

@@ -1,11 +1,11 @@
-## LAYER RULE — `src/frontend/tui/app/` is the SDK-CONSUMING half of the TUI.
-## See `app/cli.nim`'s header for the rule. This module reaches `std/*` and
+## LAYER RULE — a ViewModel module (`src/frontend/viewmodel/`): it names
+## token classes, never a colour, and imports no view. It reaches `std/*` and
 ## its own siblings and nothing else — in particular NOT `isonim_tui` and not
 ## the tree-sitter runtime — so a front-end that links no terminal renderer
 ## (GPUI's editor, PLAT-47 B1) classifies source with exactly the code the
 ## terminal does.
 ##
-## app/syntax/lexical.nim — PLAT-47. The desktop's tokenizers, by path: which
+## viewmodel/syntax/lexical.nim — PLAT-47. The desktop's tokenizers, by path: which
 ## Monaco tokenizer lexes a file (`lexerForPath`), its tokens per line with the
 ## state running on from line to line (`monacoLineTokens`), the state each
 ## line of a window STARTS in (`lexerContexts`, `LexerContextCache`), and a
@@ -14,7 +14,7 @@
 ## Split out of `highlighter.nim`, which re-exports it: the terminal's cell
 ## spans (`lexicalLineSpans`) and GPUI's text runs are two renderings of one
 ## classification — `monacoLineTokens` resolved through
-## `editor_theme.classForMonacoToken` — so the two editors cannot colour one
+## `token_class.classForMonacoToken` — so the two editors cannot colour one
 ## token differently.
 
 import std/[strutils]
@@ -24,7 +24,6 @@ import ./monarch
 import ./json_tokens
 import ./asm_tokens
 import ./css_shader_tokens
-import ../theme/editor_theme
 
 export token_class, css_shader_tokens
 
@@ -232,7 +231,7 @@ proc lexerForPath*(path: string): LexerId =
 # it with its tree-sitter grammar (Tier 1) rather than drawing it plain.
 #
 # A token's colour is the rule the desktop's theme applies to its type
-# (`editor_theme.classForMonacoToken`), and the tokenizer's state runs on from
+# (`token_class.classForMonacoToken`), and the tokenizer's state runs on from
 # line to line — which is how a docstring or a block comment stays one. A
 # WINDOW that starts inside such a construct starts in the state the file's
 # earlier lines leave (`lexerContexts`, carried with the window by
@@ -318,7 +317,7 @@ proc desktopLexerForLanguage*(path, language: string): LexerId =
 # The terminal parses TOML with tree-sitter-toml (`highlighter.tomlByteSpans`);
 # GPUI's editor colours row by row through `tokenRuns` and links no
 # tree-sitter runtime. This is the same classification as a line tokenizer:
-# every token type below resolves (`editor_theme.classForMonacoToken`) to the
+# every token type below resolves (`token_class.classForMonacoToken`) to the
 # class the tree-sitter walk paints that text, and
 # `test_config_formats_highlighting.nim` holds the two to one answer on every
 # character of its samples.

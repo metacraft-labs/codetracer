@@ -105,7 +105,7 @@ test.beforeAll(() => {
  * `e2e_origin_cross_tracer_three_recording_balance_chain`
  *
  * Single end-to-end test that walks the spec contract from steps 1
- * through 9 — process tree renders three entries, right-click on
+ * through 9 — the Process Picker lists three recordings, right-click on
  * `balance` opens the chain panel with three `CrossProcessSpan`
  * breadcrumb chips, seek across the WASM hop, seek to the JS
  * terminator, and confirm the chain panel survives process
@@ -118,15 +118,19 @@ test("e2e_origin_cross_tracer_three_recording_balance_chain", async ({ ctPage })
   const layout = new LayoutPage(ctPage);
   const origin = new OriginChainPanePageObject(ctPage);
 
-  // ---- 1 & 2. Process tree mounts with three entries ----------------------
+  // ---- 1 & 2. The Process Picker lists three recordings -------------------
   //
-  // The renderer materialises one process-tree entry per `[[trace]]` in
-  // the session manifest (see `viewmodel/session_vm.nim::setProcessTree`).
+  // The Call Trace panel header's Process Picker
+  // (`viewmodel/views/isonim_calltrace_view.nim`), which replaced the
+  // process-tree sidebar (nothing draws that any more), materialises one
+  // option per `[[trace]]` in the session manifest (see
+  // `viewmodel/session_vm.nim::syncCalltraceProcessPicker`).
   // We probe for the three canonical roles emitted by the
   // `ct/listProcesses` reply (`frontend-js` / `frontend-wasm` / `backend`).
   //
   // M42 settled the renderer on ONE attribute, `data-process-role`
-  // (`viewmodel/views/isonim_process_tree_view.nim`), and this locator
+  // (the picker's options carry it, as the sidebar's rows did), and this
+  // locator
   // was narrowed to it per that milestone's deliverable. The earlier
   // three-way permissive form was a placeholder written before any
   // renderer existed, and it cannot be kept: the Origin Chain
@@ -134,13 +138,28 @@ test("e2e_origin_cross_tracer_three_recording_balance_chain", async ({ ctPage })
   // tokens, so `[data-role="backend"]` would match both a process row
   // and a chip once the chain panel is open, and the `toHaveCount(1)`
   // assertions below would fail on a correct product.
+  //
+  // The options are in the page while the picker's menu is folded (drawn
+  // only while it is open), so they can be counted either way; a click
+  // needs the menu open, which `switchToProcess` does first.
   const processEntry = (role: string) =>
-    ctPage.locator(`[data-process-role="${role}"]`);
+    ctPage.locator(
+      `.calltrace-process-picker-option[data-process-role="${role}"]`,
+    );
+  const processPickerTrigger = ctPage.locator(".calltrace-process-picker-trigger");
+  const switchToProcess = async (role: string) => {
+    await processPickerTrigger.click();
+    await expect(
+      processPickerTrigger,
+      "the Process Picker's trigger must open its menu",
+    ).toHaveAttribute("aria-expanded", "true", { timeout: 10_000 });
+    await processEntry(role).click();
+  };
 
   for (const role of ["frontend-js", "frontend-wasm", "backend"]) {
     await expect(
       processEntry(role),
-      `process tree must render the ${role} entry`,
+      `the Process Picker must list the ${role} recording`,
     ).toHaveCount(1, { timeout: 30_000 });
   }
 
@@ -150,7 +169,7 @@ test("e2e_origin_cross_tracer_three_recording_balance_chain", async ({ ctPage })
   // and rebinds `stateVM` to the selected process per the M29 wire-shape
   // tests (`session_vm_multi_process_test.nim`). The renderer's click
   // handler dispatches the same call.
-  await processEntry("backend").first().click();
+  await switchToProcess("backend");
 
   // Wait for the editor to open `server.js` — the backend's entry source.
   let backendEditor = null as Awaited<ReturnType<typeof layout.editorTabs>>[number] | null;
@@ -303,7 +322,7 @@ test("e2e_origin_cross_tracer_three_recording_balance_chain", async ({ ctPage })
 
   await expect(
     processEntry("frontend-wasm"),
-    "process-tree entry for frontend-wasm should remain present after the seek",
+    "the Process Picker's frontend-wasm option should remain present after the seek",
   ).toHaveCount(1, { timeout: 15_000 });
 
   // After the seek the editor opens the WASM source. The lib.rs tab
@@ -340,7 +359,7 @@ test("e2e_origin_cross_tracer_three_recording_balance_chain", async ({ ctPage })
 
   await expect(
     processEntry("frontend-js"),
-    "process-tree entry for frontend-js should remain present after the JS seek",
+    "the Process Picker's frontend-js option should remain present after the JS seek",
   ).toHaveCount(1, { timeout: 15_000 });
 
   let jsEditor = null as Awaited<ReturnType<typeof layout.editorTabs>>[number] | null;
@@ -364,13 +383,13 @@ test("e2e_origin_cross_tracer_three_recording_balance_chain", async ({ ctPage })
     "terminator row must remain visible after the JS seek",
   ).toBeVisible();
 
-  // ---- 9. Switch active process twice via the process tree ---------------
+  // ---- 9. Switch active process twice via the Process Picker -------------
   //
   // The chain panel must survive process switches per the M29
   // ViewModel wire-shape: `OriginChainVM` is owned by the session,
   // not by the per-process `StateVM`, so it persists when
   // `activeProcessRecordingId` rotates.
-  await processEntry("frontend-wasm").first().click();
+  await switchToProcess("frontend-wasm");
   await ctPage.waitForTimeout(750);
   await expect(
     origin.sidePanel(),
@@ -381,7 +400,7 @@ test("e2e_origin_cross_tracer_three_recording_balance_chain", async ({ ctPage })
     "breadcrumb count must persist across a frontend-wasm switch",
   ).toHaveCount(initialBreadcrumbCount);
 
-  await processEntry("backend").first().click();
+  await switchToProcess("backend");
   await ctPage.waitForTimeout(750);
   await expect(
     origin.sidePanel(),

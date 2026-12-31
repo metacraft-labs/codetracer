@@ -18,7 +18,7 @@
 ##     GEID 902 Passed`, the three colours as swatches, the four tests), the
 ##     selected row's colour values with inline swatches under the list.
 ##   * **Shader Debug** — §6.3: syntax-highlighted shader/CSS source (through
-##     `codetracer-tui`'s own `app/syntax/lexical` highlighter & `source_pane`
+##     `codetracer-tui`'s own `viewmodel/syntax/lexical` highlighter & `source_pane`
 ##     editor theme palette) with the step's line marked using the execution-line
 ##     surface while preserving syntax foregrounds, syntax-highlighted step
 ##     instruction, and variables & registers rendered with the real `Variables`
@@ -34,7 +34,7 @@ import ../layout/cells
 import ./styled_row
 import ./tree_node
 import ./source_pane
-import ../syntax/lexical
+import ../../../viewmodel/syntax/lexical
 import ../../../../common/value_presentation
 from ../../../../common/terminal_graphics import Rgb
 from ./frame_viewer import rgbSpelling
@@ -302,7 +302,7 @@ func historyTargetAt*(s: PixelHistoryPaneScreen; m: PixelHistoryPaneModel;
 # ---------------------------------------------------------------------------
 
 proc shaderLexerFor*(m: ShaderDebugPaneModel): LexerId =
-  ## Choose the real `app/syntax/lexical` highlighter for `Shader Debug`:
+  ## Choose the real `viewmodel/syntax/lexical` highlighter for `Shader Debug`:
   ## honours `sourcePath` when present, else auto-detects CSS/UI-compositing
   ## vs GLSL/WGSL/HLSL shader code.
   if m.sourcePath.len > 0:

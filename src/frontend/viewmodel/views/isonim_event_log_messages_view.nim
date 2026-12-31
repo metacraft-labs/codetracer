@@ -17,6 +17,10 @@
 ##       div.event-log-message              arrow (sent / received), boundary
 ##                                          tag (jumps to the other side),
 ##                                          value, source location
+##         span.marker-boundary-chip-wrapper  the tag and, for a message with
+##                                          several counterparts (1:N,
+##                                          Correlation-Markers §5.3), the
+##           div.marker-counterpart-menu    menu of peers it opens
 ##
 ## It reads the same `EventLogVM.visibleMarkerRows` the panel's marker rows
 ## read. Whether it is open and which direction it shows are this view's
@@ -35,11 +39,18 @@ import ../viewmodels/event_log_vm
 export signals, computation, components
 
 proc directionWord(direction: MarkerDirection): string =
+  ## The direction slot's name, as the marker rows named it.
   case direction
   of mdSend: "Sent"
   of mdRecv: "Received"
   of mdMilestone: "Milestone"
-  of mdUnknown: "Unknown"
+  of mdUnknown: "Unknown direction"
+
+proc directionGlyph(direction: MarkerDirection): string =
+  ## Sent and received are icons the stylesheet paints
+  ## (event_log_messages.styl); a milestone and an unknown direction keep
+  ## their text glyph (D-60).
+  if direction in {mdMilestone, mdUnknown}: directionDisplayIcon(direction) else: ""
 
 proc directionClass(direction: MarkerDirection): string =
   case direction
@@ -72,6 +83,16 @@ proc lastSummary(rows: seq[MarkerEventRow]): string =
 
 proc shownIf(cond: bool): string =
   if cond: "" else: "none"
+
+proc displayIf(cond: bool): string =
+  ## The counterpart menu's `display`, as the marker rows' menu had it
+  ## (isonim_event_log_view's `displayIf`).
+  if cond: "block" else: "none"
+
+proc markerBoundaryChip(row: MarkerEventRow): string =
+  ## §5.1 boundary chip text, "[order-processing]". It moved here from
+  ## isonim_event_log_view with the marker rows it labelled.
+  "[" & row.boundaryId & "]"
 
 type
   MessagesShown* = enum
@@ -185,7 +206,8 @@ proc renderEventLogMessagesRows*[R, N](r: R; vm: EventLogVM;
   indexEach[MarkerEventRow, R, N](r, rowsHost,
     proc(): seq[MarkerEventRow] = shownRows(vm, fold),
     proc(item: proc(): MarkerEventRow, index: int): N =
-      ui(r):
+      var menuEl: N
+      result = ui(r):
         tdiv(class = "event-log-message marker-row event-log-message-" &
                directionClass(item().direction),
              `data-marker-id` = $item().markerId,
@@ -196,17 +218,50 @@ proc renderEventLogMessagesRows*[R, N](r: R; vm: EventLogVM;
              `data-step-id` = $item().stepId):
           # The arrow alone says the direction (Nikolay, 2026-12-14: no
           # "Sent" / "Received" word); its name is for screen readers and
-          # the hover tooltip.
+          # the hover tooltip. A milestone or an unknown direction has no
+          # arrow, and shows its glyph ("◆", "?") instead.
           span(class = "event-log-message-arrow marker-direction-icon", role = "img",
                `aria-label` = directionWord(item().direction),
                title = directionWord(item().direction)):
-            discard
-          span(class = "marker-boundary-chip event-log-message-boundary",
-               role = "button", tabindex = "0",
-               title = "Go to the other side of this message",
-               onclick = proc() = vm.jumpToCounterpartOf(item())):
-            text item().boundaryId
+            text directionGlyph(item().direction)
+          # The chip jumps straight to a 1:1 counterpart; for a message with
+          # several (1:N multicast, Correlation-Markers §5.3) it opens the
+          # menu of peers under it (`EventLogVM.counterpartPicker`). The
+          # wrapper, the menu and its options keep the marker rows' names:
+          # event_log.styl and keyboard_focus.nim read them.
+          span(class = "marker-boundary-chip-wrapper"):
+            span(class = "marker-boundary-chip event-log-message-boundary",
+                 role = "button", tabindex = "0",
+                 title = "Go to the other side of this message",
+                 `aria-haspopup` = "menu",
+                 `aria-expanded` = (if vm.isCounterpartPickerOpenFor(item()): "true" else: "false"),
+                 onclick = proc() = vm.jumpToCounterpartOf(item())):
+              text markerBoundaryChip(item())
+            tdiv(ref = menuEl,
+                 class = "marker-counterpart-menu",
+                 role = "menu",
+                 display = displayIf(vm.isCounterpartPickerOpenFor(item()))):
+              discard
           span(class = "event-log-message-value"):
             text formatShowValue(item())
           span(class = "event-log-message-source"):
-            text sourceOf(item()))
+            text sourceOf(item())
+
+      indexEach[MarkerEventRow, R, N](r, menuEl,
+        proc(): seq[MarkerEventRow] =
+          if vm.isCounterpartPickerOpenFor(item()):
+            vm.counterpartPicker.val.counterparts
+          else:
+            @[],
+        proc(cp: proc(): MarkerEventRow, index: int): N =
+          ui(r):
+            tdiv(class = "marker-counterpart-option ct-menu-item",
+                 role = "menuitem", tabindex = "-1",
+                 `data-recording-id` = cp().recordingId,
+                 `data-role` = cp().role,
+                 `data-step-id` = $cp().stepId,
+                 onclick = proc() = vm.selectCounterpart(cp())):
+              span(class = "marker-counterpart-peer ct-menu-item-label"):
+                text counterpartDisplayLabel(cp())
+              span(class = "marker-counterpart-meta"):
+                text counterpartDisplayMeta(cp())))

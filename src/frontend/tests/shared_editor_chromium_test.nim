@@ -41,12 +41,13 @@ import ../viewmodel/keymap/[base_keymaps, context_keys, keymap_router, user_keym
 import ../viewmodel/input/[dom_pointer, element_press]
 import ../viewmodel/viewmodels/product_mode
 from ../../common/key_names import kpNative
-import ../tui/app/syntax/token_class
+import ../viewmodel/syntax/token_class
 import ../tui/app/theme/editor_theme
 import ../styles/generated/design_tokens
 from ../viewmodel/editor/wrap import linesRewrapped, linesMeasured
 from ../viewmodel/editor/operations import derivationSpanBytes
 from ../view_vocabulary/diff_regions import BandHeightPx
+import ../test_support/shared_editor_hooks
 
 proc ctPress(selector, key: cstring): Future[void] {.importjs:
   "window.ctPress(#, #)".}

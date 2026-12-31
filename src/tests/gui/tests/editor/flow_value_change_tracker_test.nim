@@ -1,5 +1,6 @@
 import std/unittest
 import ../../../../frontend/ui/flow_value_change_tracker
+import ../../../../frontend/test_support/flow_value_change_tracker_hooks
 
 suite "inline flow value change tracker":
   test "first render establishes baseline without flashing":

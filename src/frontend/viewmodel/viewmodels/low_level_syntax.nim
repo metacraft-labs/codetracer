@@ -16,11 +16,10 @@
 
 import std/strutils
 
-import ../../tui/app/syntax/[lexical, token_class]
-import ../../tui/app/theme/editor_theme
+import ../syntax/[lexical, token_class]
 import ./c_formatter
 
-export token_class, editor_theme
+export token_class
 
 type
   LowLevelListingKind* = enum

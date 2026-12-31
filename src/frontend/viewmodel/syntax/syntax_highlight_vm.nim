@@ -12,7 +12,7 @@
 ##      (`SyntaxTier1Backend`, e.g., `ts_incremental.newTreeSitterBackend()`),
 ##      converting `ChangeSet`s to `SyntaxEdit`s in O(k * log n) with ZERO
 ##      whole-document string flattening.
-##   3. Integrates Tier 2 Monarch lexical tokenizers (`tui/app/syntax/lexical`)
+##   3. Integrates Tier 2 Monarch lexical tokenizers (`viewmodel/syntax/lexical`)
 ##      seamlessly for both root languages and nested injected languages
 ##      (Python, Rust, C/C++, Go, JS/TS, JSON, YAML, Markdown, etc.).
 ##   4. Composes all 4 highlight layers deterministically:
@@ -21,8 +21,7 @@
 
 import std/[algorithm, strutils, tables]
 import ../editor/[rope, change_set, document_version, reconcile]
-import ../../tui/app/syntax/lexical
-import ../../tui/app/theme/editor_theme
+import ./lexical
 import ./token_model
 import ./semantic_layer
 import ./injection_scanner
@@ -773,7 +772,8 @@ proc lexHostMarkupStructural(langId: string; lines: openArray[string];
 # Viewport-bounded highlight resolution (`O(viewport)`)
 # ---------------------------------------------------------------------------
 
-proc viewportHighlights*(vm: SyntaxHighlightVM; firstLine, rowCount: int):
+proc viewportHighlights*(vm: SyntaxHighlightVM; firstLine, rowCount: int;
+                         width: CellWidth = nil):
     seq[seq[ResolvedSpan]] =
   ## Resolve unified 4-layer highlights for 1-based lines
   ## `firstLine ..< firstLine + rowCount`.
@@ -959,8 +959,13 @@ proc viewportHighlights*(vm: SyntaxHighlightVM; firstLine, rowCount: int):
         var localSp = sp
         localSp.startByte = a
         localSp.endByte = b
-        localSp.startCell = syntaxCellOffsetAtByte(lineTexts[i], a, vm.tabSize)
-        localSp.endCell = syntaxCellOffsetAtByte(lineTexts[i], b, vm.tabSize)
+        if width.isNil:
+          # No width handed in: a byte-only caller (rich HTML), no cells.
+          localSp.startCell = 0
+          localSp.endCell = 0
+        else:
+          localSp.startCell = syntaxCellOffsetAtByte(lineTexts[i], a, vm.tabSize, width)
+          localSp.endCell = syntaxCellOffsetAtByte(lineTexts[i], b, vm.tabSize, width)
         lineSpans.add localSp
       inc j
     result[i] = coalesceResolvedSpans(lineSpans)
@@ -989,24 +994,24 @@ proc viewportLines*(vm: SyntaxHighlightVM; firstLine, rowCount: int): seq[string
     result[i] = slice[at ..< cleanEnd]
     at = if nl < 0: slice.len else: nl + 1
 
-proc viewportTuiSpans*(vm: SyntaxHighlightVM; firstLine, rowCount: int):
-    seq[seq[TuiSpan]] =
-  let resolved = vm.viewportHighlights(firstLine, rowCount)
+proc viewportTuiSpans*(vm: SyntaxHighlightVM; firstLine, rowCount: int;
+    width: CellWidth): seq[seq[TuiSpan]] =
+  let resolved = vm.viewportHighlights(firstLine, rowCount, width)
   result = newSeq[seq[TuiSpan]](resolved.len)
   for i, spans in resolved:
     result[i] = toTuiSpans(spans)
 
-proc viewportGpuiRuns*(vm: SyntaxHighlightVM; firstLine, rowCount: int):
-    seq[seq[GpuiRun]] =
-  let resolved = vm.viewportHighlights(firstLine, rowCount)
+proc viewportGpuiRuns*(vm: SyntaxHighlightVM; firstLine, rowCount: int;
+    width: CellWidth): seq[seq[GpuiRun]] =
+  let resolved = vm.viewportHighlights(firstLine, rowCount, width)
   let lines = vm.viewportLines(firstLine, rowCount)
   result = newSeq[seq[GpuiRun]](resolved.len)
   for i in 0 ..< resolved.len:
-    result[i] = toGpuiRuns(lines[i], resolved[i], vm.tabSize)
+    result[i] = toGpuiRuns(lines[i], resolved[i], vm.tabSize, width)
 
-proc viewportWebSpans*(vm: SyntaxHighlightVM; firstLine, rowCount: int):
-    seq[seq[WebSpan]] =
-  let resolved = vm.viewportHighlights(firstLine, rowCount)
+proc viewportWebSpans*(vm: SyntaxHighlightVM; firstLine, rowCount: int;
+    width: CellWidth): seq[seq[WebSpan]] =
+  let resolved = vm.viewportHighlights(firstLine, rowCount, width)
   result = newSeq[seq[WebSpan]](resolved.len)
   for i, spans in resolved:
     result[i] = toWebCssClasses(spans)

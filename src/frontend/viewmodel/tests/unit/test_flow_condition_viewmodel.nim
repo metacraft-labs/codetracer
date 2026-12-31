@@ -17,6 +17,7 @@ import ../../../view_vocabulary/[editor_dom_frame, editor_replay_classes, editor
 import ../../../../common/value_presentation
 import isonim/core/signals
 import isonim/viewmodel
+import ../../../test_support/flow_condition_highlight_hooks
 
 func sliceSpan(line: string; span: ConditionHighlightSpan): string =
   line[span.startCol - 1 ..< span.endCol - 1]

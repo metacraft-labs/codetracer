@@ -1,5 +1,6 @@
 import std/[tables, unittest]
 import ../../../../frontend/ui/flow_condition_highlight
+import ../../../../frontend/test_support/flow_condition_highlight_hooks
 
 func sliceSpan(line: string; span: ConditionHighlightSpan): string =
   ## Extract the exact substring covered by a 1-based Monaco `[startCol, endCol)` span.

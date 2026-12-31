@@ -1,7 +1,8 @@
-## LAYER RULE — `src/frontend/tui/app/` is the SDK-CONSUMING half of the TUI.
-## See `app/cli.nim`'s header. This module reaches `std/*` and nothing else.
+## LAYER RULE — a ViewModel module (`src/frontend/viewmodel/`): it matches
+## text, names no colour and imports no view. It reaches `std/*` and nothing
+## else.
 ##
-## app/syntax/js_regex.nim — a backtracking matcher for the JavaScript
+## viewmodel/syntax/js_regex.nim — a backtracking matcher for the JavaScript
 ## regular expressions Monaco's Monarch tokenizers are written in (PLAT-47,
 ## B4).
 ##

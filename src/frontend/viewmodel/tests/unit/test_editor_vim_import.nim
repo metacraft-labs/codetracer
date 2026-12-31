@@ -58,6 +58,7 @@ import ../corpus/vimrc_corpus
 import ../../keymap/vim_import
 import ../../../../common/key_names
 import ../../../test_support/spec_documents
+import ../../../test_support/vim_import_hooks
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a static assertion count when a suite dies before printing.
