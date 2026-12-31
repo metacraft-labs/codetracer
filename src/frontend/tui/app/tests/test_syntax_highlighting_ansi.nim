@@ -168,7 +168,7 @@ suite "CTUI-5: syntax highlighting and its ANSI styles":
     ck reached.len == 11
     ck parsed == 11
 
-  test "the twenty token classes carry twenty distinct styles":
+  test "the twenty-two token classes carry twenty-two distinct styles":
     # Not a spot check. A palette with one repeat renders two classes
     # identically on screen while every span-level assertion stays green, and
     # the only assertion that catches it is over the whole palette.
@@ -178,9 +178,10 @@ suite "CTUI-5: syntax highlighting and its ANSI styles":
       ck style notin seen
       seen.add style
     # Twelve since PLAT-47, twenty since B4, twenty-one with `tcFunction`
-    # (`support.function`: CSS functions & shader calls).
-    ck seen.len == 21
-    ck ord(high(TokenClass)) - ord(low(TokenClass)) + 1 == 21
+    # (`support.function`: CSS functions & shader calls), twenty-two with
+    # `tcKeywordOperator` (C++'s `operator`, `keyword.operator`).
+    ck seen.len == 22
+    ck ord(high(TokenClass)) - ord(low(TokenClass)) + 1 == 22
     # And the default class really is the terminal default, so unhighlighted
     # text is unstyled rather than styled-to-look-unstyled.
     ck tokenStyle(tcPlain).isDefault

@@ -74,7 +74,8 @@ const
     tcNamespace: "namespace",
     tcAttributeName: "attribute.name",
     tcMetatag: "metatag",
-    tcFunction: "support.function"]
+    tcFunction: "support.function",
+    tcKeywordOperator: "keyword.operator"]
     ## **THE TABLE.** Indexed by `TokenClass`, so a class added without a row
     ## does not compile.
 
@@ -109,6 +110,7 @@ func tokenClassToken*(c: TokenClass): DesignToken =
 const MonacoScopeClass*: seq[(string, TokenClass)] = @[
   ("", tcPlain),
   ("keyword", tcKeyword), ("keyword.type", tcKeywordType),
+  ("keyword.operator", tcKeywordOperator),
   ("type", tcType), ("type.identifier", tcTypeIdentifier),
   ("string", tcString), ("string.escape", tcStringEscape),
   ("number", tcNumber), ("number.hex", tcNumber), ("number.octal", tcNumber),

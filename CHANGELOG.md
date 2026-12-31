@@ -11,6 +11,14 @@ All notable changes to this project will be documented in this file.
   exactly the length its size needs. Anything else is shown as a picture that
   cannot be decoded.
 
+### Syntax colours
+
+- **C++'s `operator` keyword is coloured as the desktop's editor colours
+  it.** The terminal, the native window and the desktop's own editor panes
+  drew it as plain text; they now use the theme's `keyword.operator` colour.
+  The terminal also draws it bold (bold and underlined in the light theme),
+  so that it stays apart from the operators and keywords of its colour.
+
 ### Reviews
 
 - **A review dataset names its agent session; your settings decide how to

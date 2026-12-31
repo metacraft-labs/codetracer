@@ -255,6 +255,7 @@ type
     srSyntaxAttributeName = "syntax-attribute-name"
     srSyntaxMetatag = "syntax-metatag"
     srSyntaxFunction = "syntax-function"
+    srSyntaxKeywordOperator = "syntax-keyword-operator"
 
     # ---- dgTimeline: §3.3.5's scrubber ------------------------------------
     srTimelineTrack = "timeline-track"
@@ -744,6 +745,15 @@ const
                             mono = {raBold}),
     srSyntaxFunction: fgOnly(dgSyntax, tokenClassToken(tcFunction),
                              mono = {raBold}),
+    # C++'s `operator` keyword. The dark theme paints it the operator's
+    # colour, so it is drawn bold: two roles of one group that look the same
+    # on a rung are collapsed onto their monochrome attributes there, and
+    # without the bold every operator in every language would have turned
+    # bold and underlined. Monochrome draws it as the operator it declares;
+    # `degradation.PermittedMerges` names the two pairs.
+    srSyntaxKeywordOperator: fgOnly(dgSyntax, tokenClassToken(tcKeywordOperator),
+                                    attrs = {raBold},
+                                    mono = {raBold, raUnderline}),
 
     srTimelineTrack: fgOnly(dgTimeline, dtColorsUiDividerSecondary,
                             mono = {raItalic}),

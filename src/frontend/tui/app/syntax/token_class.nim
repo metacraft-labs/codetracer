@@ -57,3 +57,8 @@ type
     tcFunction
       ## A function call or builtin (`support.function`: CSS `rgba()` / `blur()`,
       ## shader `texture()` / `mix()` / `main()`).
+    tcKeywordOperator
+      ## C++'s keyword `operator` (`keyword.operator`: the C++ tokenizer's
+      ## `keyword.$0`). The desktop paints it its own rule's colour, the
+      ## operator's in the dark theme and the keyword's in the light one, so
+      ## neither class paints it. Last, so every other class keeps its `mtkN`.

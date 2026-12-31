@@ -58,7 +58,7 @@ func tokenClassToCodeTokenKind*(cls: TokenClass;
       discard
   case cls
   of tcPlain: ctkPlain
-  of tcKeyword: ctkKeyword
+  of tcKeyword, tcKeywordOperator: ctkKeyword
   of tcType, tcTypeIdentifier, tcKeywordType, tcNamespace: ctkType
   of tcString, tcStringEscape, tcRegexp: ctkString
   of tcNumber: ctkNumber

@@ -16,8 +16,9 @@
 ##      generated tokens, against the capture's type resolved against the
 ##      theme file the way Monaco resolves it.
 ##   3. COVERAGE: every token type the exported definitions can produce
-##      (every literal token in every action, every bracket token, the JSON
-##      scanner's types) resolves to a theme rule that
+##      (every literal token in every action, every `$0` of a word-list arm
+##      expanded over its words, every bracket token, the JSON scanner's
+##      types) resolves to a theme rule that
 ##      `editor_theme.MonacoScopeClass` maps, and the class it maps to is
 ##      painted that rule's colour in both themes. So a rule the samples do
 ##      not happen to exercise is still checked.
@@ -102,17 +103,41 @@ proc termTypeAt(tokens: seq[MonarchToken]; byteOffset: int): string =
       t = tok.tokenType
   t
 
-proc literalTokens(action: JsonNode; into: var seq[string]) =
+proc guardWords(guard: string; lang: JsonNode): seq[string] =
+  ## The words a `cases` guard matches whole, which are then the arm's `$0`:
+  ## a word list it names (`@keywords`), or an alternation of plain words
+  ## (`if|unless`). Empty for any other guard (`@default`, a state test, a
+  ## pattern), whose `$0` the definitions alone do not enumerate.
+  if guard.startsWith("@"):
+    let list = lang{"words"}{guard[1 .. ^1]}
+    if not list.isNil and list.kind == JArray:
+      for w in list: result.add w.getStr
+  elif guard.len > 0 and allCharsInSet(guard, IdentChars + {'|'}):
+    result = guard.split('|')
+
+proc addToken(into: var seq[string]; t: string; words: seq[string]) =
+  ## `t`, and when it substitutes `$0` and the guard names its words, `t` once
+  ## per word: `keyword.$0` under `@keywords` is `keyword.operator` for C++'s
+  ## `operator`, a type of its own that a walk of the literal text misses.
+  if "$0" in t and words.len > 0:
+    for w in words: into.add t.replace("$0", w)
+  else:
+    into.add t
+
+proc producibleTokens(action, lang: JsonNode; into: var seq[string];
+                      words: seq[string] = @[]) =
   case action.kind
   of JString:
-    into.add action.getStr
+    into.addToken(action.getStr, words)
   of JObject:
     if action.hasKey("group"):
-      for g in action["group"]: literalTokens(g, into)
+      for g in action["group"]: producibleTokens(g, lang, into, words)
     elif action.hasKey("cases"):
-      for pair in action["cases"]: literalTokens(pair[1], into)
+      for pair in action["cases"]:
+        producibleTokens(pair[1], lang, into,
+                         guardWords(pair[0].getStr, lang))
     else:
-      into.add action{"token"}.getStr("")
+      into.addToken(action{"token"}.getStr(""), words)
   else:
     discard
 
@@ -227,11 +252,12 @@ suite "PLAT-47 B4: every terminal lexer tokenises as the desktop's Monaco does":
       var raw: seq[string] = @[lang["defaultToken"].getStr]
       for state, rules in lang["states"].pairs:
         for r in rules:
-          literalTokens(r["action"], raw)
+          producibleTokens(r["action"], lang, raw)
       for t in raw:
         # `@brackets` resolves through the bracket table (below), `@rematch`
-        # emits nothing; `$`-substituted tokens keep their literal prefix,
-        # which is what their rule resolves by.
+        # emits nothing; a `$0` under a word-list guard is expanded above, and
+        # what is left substitutes a capture or a state, so it keeps its
+        # literal prefix, which is what its rule resolves by.
         if t.startsWith("@") or t.len == 0:
           continue
         let literal = if '$' in t: t[0 ..< t.find('$')].strip(chars = {'.'})
@@ -264,6 +290,10 @@ suite "PLAT-47 B4: every terminal lexer tokenises as the desktop's Monaco does":
     if wrong.len > 0:
       checkpoint("painted otherwise: " & wrong.join(", "))
     ck types.len > 300
+    # The `$0` expansion really ran: C++'s `operator` keyword, the one type
+    # it adds whose rule no literal reaches (2026-12-31: it was painted plain).
+    ck "keyword.operator.cpp" in types
+    ck "keyword.while.cpp" in types
     ck unmapped.len == 0
     ck wrong.len == 0
 

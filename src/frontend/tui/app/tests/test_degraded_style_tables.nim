@@ -97,7 +97,9 @@ const
   AllModes = [dmDark, dmLight]
   AllPalettes = [pkDesign, pkTerminal]
 
-  ExpectedRoleCount = 140
+  ExpectedRoleCount = 141
+    ## 2026-12-31: +1, C++'s `operator` keyword (`srSyntaxKeywordOperator`,
+    ## `keyword.operator`), which the desktop paints its own colour.
     ## 2026-12-29: +1, the rendered-whitespace glyphs' role
     ## (`srEditorWhitespace`, `editor.renderWhitespace`).
     ## 2026-11-30: -1, the focused pane's strip ground (`srTabBarFocused`):
@@ -136,7 +138,9 @@ const
   ExpectedGroupCount = 22
     ## PLAT-70 Part H: +1, `dgScrollbar`.
     ## PLAT-52: `dgScrubber`.
-  ExpectedMergeCount = 28
+  ExpectedMergeCount = 30
+    ## 2026-12-31: + C++'s `operator` keyword with the operator and the
+    ## attribute name, the two roles it shares a monochrome rung with.
     ## 2026-12-29: + rendered whitespace with syntax-plain, -identifier and
     ## -variable, the three inks it shares on a monochrome rung.
     ## PLAT-51: + (chrome-text, editor-text), the omnibox's editor foreground.
