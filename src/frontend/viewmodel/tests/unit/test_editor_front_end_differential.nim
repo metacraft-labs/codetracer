@@ -92,7 +92,8 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 460
+const ExpectedAssertions = 462
+  ## 460 -> 462: the twenty-sixth scanned keymap module (`pointer_routing`).
   ## 458 -> 460: the twenty-fifth scanned keymap module (`wincmd`).
   ## 452 -> 454: the twenty-second scanned keymap module
   ## (`menu_accelerators`).
@@ -263,9 +264,13 @@ const ScannedKeymapModules = [
   "keymap_importers.nim", "keymap_router.nim", "layer_stack.nim",
   "navigation_keymap.nim", "operation_catalogue.nim", "scope_path.nim",
   "overlay_rows.nim", "pointer_rows.nim",
-  "user_keymap.nim", "alt_tap.nim", "menu_accelerators.nim", "wincmd.nim"]
+  "user_keymap.nim", "alt_tap.nim", "menu_accelerators.nim", "wincmd.nim",
+  "pointer_routing.nim"]
 
-const ScannedKeymapModuleCount = 25
+const ScannedKeymapModuleCount = 26
+  ## **TWENTY-SIX SINCE 2026-12-28** (the twenty-sixth is `pointer_routing`,
+  ## a pointer gesture to its operation without a keyboard router, moved out
+  ## of the SDK facade by bdf58ebf7): this case went red by name on it.
   ## **TWENTY-FIVE SINCE 2026-12-08** (the twenty-fifth is `wincmd`, the Vim
   ## base's `:wincmd {key}` read off its own `Ctrl+W` rows, Layout-Gestures
   ## §5.4): the plat34 re-grade's control went red by name on it.
