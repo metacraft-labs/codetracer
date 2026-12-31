@@ -177,25 +177,6 @@ proc createNativeExtensionsPort*(
         version: res.record.version,
         sha256: res.record.sha256,
       ),
-    installLocalProc: proc(archivePath, expectedSha256: string): ExtensionActionReply =
-      let res = installExtensionFromArchive(
-        archivePath,
-        expectedSha256 = expectedSha256,
-        userRoot = uRoot, componentsRoot = cRoot,
-      )
-      if not res.ok:
-        return ExtensionActionReply(
-          ok: false,
-          integrityFailure: res.integrityFailure,
-          error: plainErr(res.error, eaInstall, res.integrityFailure),
-        )
-      ExtensionActionReply(
-        ok: true,
-        message: "Installed " & res.record.id & "@" & res.record.version &
-                 (if res.record.enabled: "" else: " (disabled; enable it to run)"),
-        version: res.record.version,
-        sha256: res.record.sha256,
-      ),
     updateProc: proc(id: string): ExtensionActionReply =
       let results = updateExtensions(activeCfg, id = id, userRoot = uRoot, componentsRoot = cRoot)
       if results.len == 0:

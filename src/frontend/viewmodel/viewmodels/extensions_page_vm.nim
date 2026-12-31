@@ -134,14 +134,13 @@ type
     sha256*: string
 
   ExtensionsPort* = ref object
-    ## Injectable backend boundary for Marketplace HTTP, local `.ctext`
-    ## installs, grant ledger persistence, and live PluginHost sync.
+    ## Injectable backend boundary for Marketplace HTTP, installs, grant
+    ## ledger persistence, and live PluginHost sync.
     marketplaceUrl*: string
     searchProc*: proc(query, category, sort: string): ExtensionsSearchReply
     detailProc*: proc(id: string): ExtensionsDetailReply
     listInstalledProc*: proc(): seq[InstalledExtensionItem]
     installProc*: proc(id, version: string): ExtensionActionReply
-    installLocalProc*: proc(archivePath, expectedSha256: string): ExtensionActionReply
     updateProc*: proc(id: string): ExtensionActionReply
     toggleEnabledProc*: proc(id: string; enabled: bool): ExtensionActionReply
     uninstallProc*: proc(id: string): ExtensionActionReply
@@ -664,30 +663,6 @@ proc installExtension*(vm: ExtensionsPageVM; id: string; version = ""): bool =
       nowEnabled = item.enabled
   vm.recordHostSync("installed", id, reply.version, nowEnabled)
   vm.selectExtension(id)
-  true
-
-proc installFromArchive*(vm: ExtensionsPageVM; archivePath: string; expectedSha256 = ""): bool =
-  if vm.isNil or vm.port.isNil or vm.port.installLocalProc.isNil:
-    return false
-  vm.busyExtensionId.val = archivePath
-  vm.errorMessage.val = ""
-  # The file's name, not its whole path (D-128).
-  vm.statusMessage.val = "Installing " & archivePath.rsplit({'/', '\\'}, maxsplit = 1)[^1] & "..."
-  let reply = vm.port.installLocalProc(archivePath, expectedSha256)
-  vm.busyExtensionId.val = ""
-  if not reply.ok:
-    vm.errorMessage.val = reply.error
-    vm.statusMessage.val = ""
-    return false
-  vm.statusMessage.val =
-    if reply.message.len > 0: reply.message
-    else: "Installed local archive"
-  vm.refreshInstalled()
-  let installed = vm.installedItems.val
-  if installed.len > 0:
-    let latest = installed[^1]
-    vm.recordHostSync("installed", latest.id, latest.version, latest.enabled)
-    vm.selectExtension(latest.id)
   true
 
 proc updateExtension*(vm: ExtensionsPageVM; id: string): bool =

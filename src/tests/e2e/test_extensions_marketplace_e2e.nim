@@ -285,7 +285,8 @@ suite "CTFEAT-M7 E2E: Live IsoNim Extensions Marketplace + ExtensionsPageVM + Se
     let vm = session.extensionsPageVM
     vm.openExtensionsPage()
     countedCheck vm.isOpen.val
-    countedCheck session.editorVM.hasVirtualTab(ExtensionsVirtualTabUri)
+    countedCheck session.editorVM.virtualTabs.val.len == 1 and
+                 session.editorVM.virtualTabs.val[0].uri == ExtensionsVirtualTabUri
     countedCheck session.editorVM.activeVirtualTabUri.val == "ct://extensions"
     countedCheck vm.visibleItems.val.len >= 5
 

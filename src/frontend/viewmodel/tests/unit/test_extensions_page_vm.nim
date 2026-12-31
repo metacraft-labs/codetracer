@@ -165,9 +165,9 @@ suite "ExtensionsPageVM and EditorVM virtual tab":
 
     vm.openExtensionsPage()
     check vm.isOpen.val
-    check ed.hasVirtualTab(ExtensionsVirtualTabUri)
-    check ed.activeVirtualTabUri.val == ExtensionsVirtualTabUri
     check ed.virtualTabs.val.len == 1
+    check ed.virtualTabs.val[0].uri == ExtensionsVirtualTabUri
+    check ed.activeVirtualTabUri.val == ExtensionsVirtualTabUri
 
     # Opening again focuses without duplicating.
     vm.openExtensionsPage()
@@ -179,7 +179,7 @@ suite "ExtensionsPageVM and EditorVM virtual tab":
     # Closing removes the virtual tab cleanly.
     vm.closeExtensionsPage()
     check not vm.isOpen.val
-    check not ed.hasVirtualTab(ExtensionsVirtualTabUri)
+    check ed.virtualTabs.val.len == 0
     check ed.activeVirtualTabUri.val == ""
 
   test "search, category filtering, install, toggle, permission grant, and uninstall sync with plugin host":

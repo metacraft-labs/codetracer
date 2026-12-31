@@ -164,19 +164,6 @@ proc closeVirtualTab*(vm: EditorVM; uri: string) =
   if vm.activeVirtualTabUri.val == uri:
     vm.activeVirtualTabUri.val = if nextTabs.len > 0: nextTabs[^1].uri else: ""
 
-proc focusSourceEditor*(vm: EditorVM) =
-  ## Return editor focus from any virtual tab back to source code tabs.
-  if not vm.isNil:
-    vm.activeVirtualTabUri.val = ""
-
-proc hasVirtualTab*(vm: EditorVM; uri: string): bool =
-  if vm.isNil:
-    return false
-  for t in vm.virtualTabs.val:
-    if t.uri == uri:
-      return true
-  false
-
 # ---------------------------------------------------------------------------
 # Virtual file tab actions (CIP-AREQ4)
 # ---------------------------------------------------------------------------
