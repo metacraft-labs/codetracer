@@ -2,9 +2,9 @@
 ##
 ## The store's call-trace section load is one async value whose question is
 ## the section asked (`CalltraceStore.asked`, `.load`), and the pane's
-## loading state is derived from both (`.loadingState`). What that owns,
-## which the request serial, its guard and the hand-written loading writes
-## used to: an answer is applied only while its request is still the
+## loading state (`.loadingState`) is derived from it and how its load ended
+## (`.settled`). What that owns, which the request serial, its guard and the
+## hand-written loading writes used to: an answer is applied only while its request is still the
 ## question; nothing is applied after the store has ended; the same section
 ## is sent once while it loads and again once it has answered; withdrawing
 ## the question (a superseded window, a new session) lets the next request
@@ -29,7 +29,7 @@
 
 import std/[json, unittest]
 
-import isonim/core/[signals, computation, owner, async_compat]
+import isonim/core/[signals, computation, owner, async_compat, batch]
 import isonim/viewmodel
 
 import backend/[backend_service, mock_backend]
@@ -113,6 +113,56 @@ suite "the call-trace section load":
     store.requestCalltraceSection(startIndex = 0, height = 40, depth = 5)
     check mock.sectionRequests == 2
     check store.calltrace.loadingState.val == lsLoading
+
+  test "a section asked again after another one waits for its new answer":
+    # Its earlier outcome belongs to the earlier request.
+    let (store, mock) = newDeferred()
+    store.requestCalltraceSection(startIndex = 0, height = 40, depth = 5)
+    mock.settleDeferredAt(0, section(0, 40))
+    store.requestCalltraceSection(startIndex = 500, height = 40, depth = 5)
+    check store.calltrace.loadingState.val == lsLoading
+    store.requestCalltraceSection(startIndex = 0, height = 40, depth = 5)
+    check mock.sectionRequests == 3
+    check store.calltrace.loadingState.val == lsLoading
+    mock.settleDeferredAt(0, section(500, 40))   # replaced: dropped
+    check store.calltrace.loadingState.val == lsLoading
+    mock.settleDeferredAt(0, section(0, 40, name = "g"))
+    check store.calltrace.loadingState.val == lsIdle
+    check store.calltrace.lines.val[0].name == "g0"
+
+  test "withdrawn or replaced and asked again in one batch, it is sent":
+    let (store, mock) = newDeferred()
+    store.requestCalltraceSection(startIndex = 0, height = 40, depth = 5)
+    mock.settleDeferredAt(0, section(0, 40))
+    batch(proc() =
+      store.supersedeCalltraceRequests()
+      store.requestCalltraceSection(startIndex = 0, height = 40, depth = 5))
+    check mock.sectionRequests == 2
+    check store.calltrace.loadingState.val == lsLoading
+    mock.settleDeferredAt(0, section(0, 40))
+    check store.calltrace.loadingState.val == lsIdle
+    batch(proc() =
+      store.requestCalltraceSection(startIndex = 500, height = 40, depth = 5)
+      store.requestCalltraceSection(startIndex = 0, height = 40, depth = 5))
+    check mock.sectionRequests == 3
+    check store.calltrace.loadingState.val == lsLoading
+    mock.settleDeferredAt(0, section(0, 40))
+    check store.calltrace.loadingState.val == lsIdle
+
+  test "asked again by a reader that sees the wait begin, it is sent once":
+    let (store, mock) = newDeferred()
+    store.requestCalltraceSection(startIndex = 0, height = 40, depth = 5)
+    mock.settleDeferredAt(0, section(0, 40))
+    createRoot proc(dispose: proc()) =
+      createEffect proc() =
+        if store.calltrace.loadingState.val == lsLoading:
+          store.requestCalltraceSection(startIndex = 0, height = 40, depth = 5)
+      store.requestCalltraceSection(startIndex = 0, height = 40, depth = 5)
+      check mock.sectionRequests == 2
+      check store.calltrace.loadingState.val == lsLoading
+      mock.settleDeferredAt(0, section(0, 40))
+      check store.calltrace.loadingState.val == lsIdle
+      dispose()
 
   test "a superseded request's answer is not applied, and the next is sent":
     let (store, mock) = newDeferred()

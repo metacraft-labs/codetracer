@@ -92,6 +92,8 @@ const
 # Store identity tracking — unique ID per store instance for diagnostics
 # ---------------------------------------------------------------------------
 var storeIdCounter {.global.}: int = 0
+var debugSessionIdCounter {.global.}: int = 0
+var calltraceAskIdCounter {.global.}: int = 0
 
 # ---------------------------------------------------------------------------
 # Cross-platform future callback helper
@@ -133,6 +135,20 @@ type
     ## but the window). Two asks are the same section when both are equal.
     args*: string
     query*: string
+    id*: int
+      ## Which ask: different for every section asked anew. A section that is
+      ## withdrawn, or replaced by another, and asked again before the load
+      ## has looked (in one `batch`) is a new question all the same, and is
+      ## sent. Asked again with neither in between it is the same ask, sent
+      ## once more (`requestCalltraceSection`).
+
+  CalltraceOutcome* = object
+    ## How the load of an asked call-trace section ended.
+    ask*: CalltraceAsk
+      ## The section it is the outcome of.
+    failed*: bool
+      ## The engine refused it, or the transport failed; false once its
+      ## answer has been applied.
 
   CalltraceStore* = object
     ## Reactive state for the calltrace panel.
@@ -161,6 +177,13 @@ type
     asked*: Signal[Option[CalltraceAsk]]
       ## The section asked last (`requestCalltraceSection`); none before the
       ## first, after `supersedeCalltraceRequests` and in a new session.
+      ## Written together with `settled` (`askCalltrace`).
+    settled*: Signal[Option[CalltraceOutcome]]
+      ## How the asked section's load ended; none while it is on its way and
+      ## when nothing is asked. Only `load` writes an outcome, when it
+      ## settles. State, not something to read off `load`, so that a session
+      ## that shows another one's (`sync/synced_signals`) can be told it: the
+      ## load that settles is the other session's.
     load*: AsyncValue[LoadingState]
       ## The asked section's load: one request per question, whose answer is
       ## applied only while it is still the question asked. An answer for a
@@ -168,11 +191,12 @@ type
       ## one it now shows, in whatever order answers arrive
       ## (Viewport-Driven-Loading V2), and nothing is applied after the
       ## store has ended. Its value is `lsIdle` once the answer is applied;
-      ## a refusal or a transport failure fails it.
+      ## a refusal or a transport failure fails it. How it ends is written to
+      ## `settled`.
     loadingState*: Memo[LoadingState]
-      ## Derived from `asked` and `load`: `lsLoading` while the asked
-      ## section's request is in flight, `lsError` once it failed, `lsIdle`
-      ## otherwise, nothing asked included. Rows that arrive from elsewhere
+      ## Derived from `asked` and `settled` alone: `lsLoading` until the
+      ## asked section has its outcome, `lsError` when that is a failure,
+      ## `lsIdle` otherwise, nothing asked included. Rows that arrive from elsewhere
       ## (a collaboration snapshot, `updateCalltraceSection`) do not end a
       ## load: the window asked for is still on its way.
     heldQuery*: string
@@ -416,11 +440,15 @@ type
     applied*: bool
       ## The verdict, meaningful once `answered`.
 
-  DebugSession* = ref object
+  DebugSession* = object
     ## One debugger session behind the store, from the moment a backend
     ## becomes reachable for a trace until one becomes reachable for a
-    ## different trace. Its identity is the session: nothing counts sessions,
-    ## and nothing compares a remembered copy (`ReplayDataStore.debugSession`).
+    ## different trace (`ReplayDataStore.debugSession`).
+    id*: int
+      ## Which session: different for every session of this process, whatever
+      ## its store (`newDebugSession`). A value, not an object's identity,
+      ## because the session travels to the mirrors: the same session sent
+      ## again (every snapshot carries it) must still be the same one there.
 
   ReplayDataStore* = ref object of ViewModel
     ## Central reactive store.  Created via `createReplayDataStore`.
@@ -911,6 +939,19 @@ proc clearEventLog*(store: ReplayDataStore)
   ## Forward-declared: the event-log appliers are grouped with the other
   ## response handlers further down, and this is the one caller above them.
 
+proc newDebugSession(): DebugSession =
+  ## A session different from every other of this process.
+  inc debugSessionIdCounter
+  DebugSession(id: debugSessionIdCounter)
+
+proc askCalltrace(store: ReplayDataStore; ask: Option[CalltraceAsk]) =
+  ## Make `ask` the call-trace section asked (none: withdraw it), with no
+  ## outcome yet. One batch, so that no reader sees the new question with an
+  ## old outcome.
+  batch(proc() =
+    store.calltrace.asked.val = ask
+    store.calltrace.settled.val = none(CalltraceOutcome))
+
 proc perSession*(store: ReplayDataStore; fn: proc()) =
   ## Runs `fn` for the session the store holds now, and again for every
   ## later one, untracked. Each run is a scope of its own under the caller's
@@ -969,9 +1010,9 @@ proc resetForNewSession*(store: ReplayDataStore) =
   ## request asked twice is answered twice; a request never asked is
   ## never answered.
   store.requestTracker.clear()
-  store.calltrace.asked.val = none(CalltraceAsk)
+  store.askCalltrace(none(CalltraceAsk))
   store.locals.loadingState.val = lsIdle
-  store.debugSession.val = DebugSession()
+  store.debugSession.val = newDebugSession()
   # AND THE PREVIOUS RECORDING'S EVENT ROWS GO WITH THEM. All three call sites
   # in `ui_js.nim` run at the moment a backend first becomes reachable for a
   # DIFFERENT trace — two immediately before `DapLaunch`, one on the web path
@@ -1156,7 +1197,7 @@ proc createReplayDataStore*(backend: BackendService): ReplayDataStore =
     when defined(js):
       vmDebug "[PIPELINE] createReplayDataStore: creating store id=" & $assignedId
     let store = ReplayDataStore(
-      debugSession: createSignal(DebugSession()),
+      debugSession: createSignal(newDebugSession()),
       storeId: assignedId,
       stops: initStopTimeline(),
       viewportScheduler: immediateScheduler(),
@@ -1192,6 +1233,7 @@ proc createReplayDataStore*(backend: BackendService): ReplayDataStore =
         answeredStop: createSignal(""),
         finished: createSignal(false),
         asked: createSignal(none(CalltraceAsk)),
+        settled: createSignal(none(CalltraceOutcome)),
       ),
 
       # -- locals --
@@ -1256,9 +1298,11 @@ proc createReplayDataStore*(backend: BackendService): ReplayDataStore =
     store.calltrace.load = store.calltraceSectionLoad()
     let s = store
     store.calltrace.loadingState = createMemo(proc(): LoadingState =
-      if s.calltrace.asked.val.isNone: lsIdle
-      elif s.calltrace.load.inFlight: lsLoading
-      elif s.calltrace.load.status == AsyncStatus.failed: lsError
+      let asked = s.calltrace.asked.val
+      let settled = s.calltrace.settled.val
+      if asked.isNone: lsIdle
+      elif settled.isNone or settled.get.ask != asked.get: lsLoading
+      elif settled.get.failed: lsError
       else: lsIdle)
     store.installBackendEventHandlers()
     store
@@ -1509,7 +1553,7 @@ proc supersedeCalltraceRequests*(store: ReplayDataStore) =
   ## is. Withdrawing the question stops its load, so its answer is never
   ## applied, and the pane stops showing itself as loading; the next
   ## request is sent whatever it asks.
-  store.calltrace.asked.val = none(CalltraceAsk)
+  store.askCalltrace(none(CalltraceAsk))
 
 proc requestCalltraceSection*(store: ReplayDataStore;
                               startIndex: int64;
@@ -1567,7 +1611,7 @@ proc requestCalltraceSection*(store: ReplayDataStore;
   # serialisation of the arguments themselves (Pattern 5). It used to be
   # `start|height|depth|rrTicks`, so a change of filter patterns, location or
   # collapsing at the same window was taken for the request already in flight.
-  let ask = CalltraceAsk(
+  var ask = CalltraceAsk(
     args: $args,
     query: store.calltraceQueryKey(depth, rrTicks, file, line,
                                    rawIgnorePatterns, optimizeCollapse,
@@ -1575,7 +1619,9 @@ proc requestCalltraceSection*(store: ReplayDataStore;
   store.calltrace.sendRaised = nil   # not this call's (see `sendRaised`)
   # Read untracked: a caller inside an effect must not come to depend on the
   # question or the flight, or a settling load would re-run it and ask again.
-  let sameAsk = untrack(proc(): bool = store.calltrace.asked.val == some(ask))
+  let held = untrack(proc(): Option[CalltraceAsk] = store.calltrace.asked.val)
+  let sameAsk = held.isSome and held.get.args == ask.args and
+    held.get.query == ask.query
   if sameAsk:
     # The section asked already: while its request is in flight, that
     # request answers this one too. Once it has answered (a reload of a
@@ -1583,10 +1629,22 @@ proc requestCalltraceSection*(store: ReplayDataStore;
     # again, and the pane shows the wait.
     # `force` replaces a flight still in progress (`refresh` drops its
     # late answer).
-    if force or not untrack(proc(): bool = store.calltrace.load.inFlight):
-      store.calltrace.load.refresh(pending = true)
+    let load = store.calltrace.load
+    let replaces = untrack(proc(): bool = load.inFlight)
+    if force or not replaces:
+      # The wait begins before the request is sent, whose answer (or error)
+      # may come at once.
+      store.calltrace.settled.val = none(CalltraceOutcome)
+      # An effect that saw the wait begin may have asked already: that
+      # request, in flight or answered at once, answers this ask too.
+      let stillToSend = untrack(proc(): bool =
+        not load.inFlight and store.calltrace.settled.val.isNone)
+      if replaces or stillToSend:
+        load.refresh(pending = true)
   else:
-    store.calltrace.asked.val = some(ask)
+    inc calltraceAskIdCounter
+    ask.id = calltraceAskIdCounter
+    store.askCalltrace(some(ask))
   # A transport that RAISES while the request is sent (the stdio backend,
   # on a stall or an interrupt) has failed the load; its error comes out
   # of this call as it is, as it did when the request was sent here.
@@ -1607,6 +1665,10 @@ proc calltraceSectionLoad(store: ReplayDataStore): AsyncValue[LoadingState] =
   ## applied, on every backend. An answer settled through a JavaScript
   ## Promise would show the rows one microtask before the pane stops
   ## loading. The session's stop loader loads its panes the same way.
+  ##
+  ## How it ends is written to `calltrace.settled` by the value's settle hook,
+  ## which runs only for the question still asked: a refusal, a transport that
+  ## fails and one that raises while the request is sent are all a failure.
   let s = store
   createAsyncStream[Option[CalltraceAsk], LoadingState, LoadingState](
     input = proc(): Option[CalltraceAsk] = s.calltrace.asked.val,
@@ -1644,7 +1706,11 @@ proc calltraceSectionLoad(store: ReplayDataStore): AsyncValue[LoadingState] =
       nil),
     init = proc(question: Option[CalltraceAsk]): LoadingState = lsLoading,
     fold = proc(acc: var LoadingState; chunk: LoadingState) =
-      acc = chunk)
+      acc = chunk,
+    onSettled = proc(question: Option[CalltraceAsk];
+                     outcome: Outcome[LoadingState]) =
+      s.calltrace.settled.val = some(CalltraceOutcome(
+        ask: question.get, failed: outcome.kind == OutcomeKind.failed)))
 
 # ---------------------------------------------------------------------------
 # Bridge procs — used by the legacy UI layer to feed data into the store

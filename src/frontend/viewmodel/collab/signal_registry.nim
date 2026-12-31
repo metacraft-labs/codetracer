@@ -136,8 +136,12 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
      "finished"],
     vscBackendAuthoritative,
     "Calltrace rows and the current call line the engine reports come from backend requests/snapshots.")
-  entries.addEntry("CalltraceStore", "asked", vscRendererLocal,
-    "The section this viewer asked for: request bookkeeping.")
+  # What the pane's `loadingState` is derived from. Both are mirrored
+  # (`sync/synced_signals`): a mirror asks nothing itself, and shows whether
+  # the section its primary asked is on its way, answered or refused.
+  entries.addMany("CalltraceStore", ["asked", "settled"],
+    vscBackendAuthoritative,
+    "The section asked of the backend and how its request ended: loading status, set where the session's requests are sent.")
   entries.addDerived("CalltraceStore", ["loadingState"])
   entries.addMany("LocalsStore",
     ["locals", "globals", "loadingState", "loadedForRRTicks", "codeStateLine"],
