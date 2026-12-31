@@ -189,6 +189,20 @@ if (process.platform === "darwin" && !process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE
     "CODETRACER_JS_RECORDER_PATH",
     "codetracer-js-recorder/node_modules/.bin/codetracer-js-recorder",
   );
+  // ct finds codetracer-js-recorder via PATH (findTool); CODETRACER_JS_RECORDER_PATH
+  // is used only for diagnostics. Prepend its directory to PATH so ct record works
+  // outside the nix dev shell, mirroring what detect-siblings.sh does.
+  {
+    const jsRecPath = process.env.CODETRACER_JS_RECORDER_PATH;
+    if (jsRecPath && fs.existsSync(jsRecPath)) {
+      const jsRecDir = path.dirname(jsRecPath);
+      const pathSep = path.delimiter;
+      const currentPath = process.env.PATH ?? "";
+      if (!currentPath.split(pathSep).includes(jsRecDir)) {
+        process.env.PATH = `${jsRecDir}${pathSep}${currentPath}`;
+      }
+    }
+  }
   setIfMissing(
     "CODETRACER_RUBY_RECORDER_PATH",
     "codetracer-ruby-recorder/gems/codetracer-ruby-recorder/bin/codetracer-ruby-recorder",
