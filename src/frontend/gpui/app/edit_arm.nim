@@ -157,6 +157,21 @@ proc releaseUncovered*(editArms: var Table[string, GpuiEditArm];
     editArms.del key
     inc result
 
+proc ciLogsClosed*(uris: seq[string];
+                   editArms: Table[string, GpuiEditArm]): seq[string] =
+  ## The read-only virtual files among `uris` (the CI logs the window opened)
+  ## that no buffer holds any more: no root in use covered them
+  ## (`releaseUncovered`). The window forgets them and closes their files, as
+  ## the terminal does for a closed buffer (`ci_host_source.refillOpenLogs`).
+  for uri in uris:
+    var held = false
+    for arm in editArms.values:
+      if arm.readOnly and arm.path == uri:
+        held = true
+        break
+    if not held:
+      result.add uri
+
 proc isDirty*(arm: GpuiEditArm): bool =
   not arm.readOnly and arm.text != arm.loadedText
 

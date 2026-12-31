@@ -329,6 +329,12 @@ type
       ## the session's `MacroExpansionVM`; its `scrollTop` is the pane's own.
     ci*: CiPaneModel
       ## CTFEAT-M4 (CIP-AREQ3). Narrow-sidebar CodeTracer CI pane model.
+    ciLogToolbars*: Table[string, seq[EditToolbarItem]]
+      ## The toolbar of each CI log open in the editor, by its URI — the
+      ## desktop's log tab toolbar (`isonim_ci_log_tab_view`), as values the
+      ## host projects from the window's `EditorVM`
+      ## (`ci_host_source.publishLogToolbars`). The edit pane draws the
+      ## active buffer's (`editPaneModel`).
     pixelHistory*: PixelHistoryPaneModel
     shaderDebug*: ShaderDebugPaneModel
       ## PLAT-59: the Pixel History and Shader Debug panes, as values
@@ -766,7 +772,11 @@ proc editPaneModel*(app: TuiApp): EditPaneModel =
   ## diagnostics in it (§3.9).
   if app.editSession.isNil:
     return initEditPaneModel()
-  result = editPaneModelFor(app.editSession, app.editSession.activeBuffer())
+  let buf = app.editSession.activeBuffer()
+  result = editPaneModelFor(app.editSession, buf)
+  # A CI log's toolbar, over its lines (the desktop's log tab).
+  if not buf.isNil and buf.readOnly:
+    result.toolbar = app.ciLogToolbars.getOrDefault(buf.path)
   # The project folder (a session started on one names none: its builds run
   # in it, so the build's directory stands in).
   result.attachDiagnostics(app.buildDiagnostics, app.buildDiagnosticsDir,

@@ -910,6 +910,10 @@ proc paneBodyRows*(rt: TuiRuntime; pane: PaneKind): int
   ## FORWARD-DECLARED for the call trace's scroll keys; defined beside
   ## `sourcePaneRows`.
 
+proc sourcePaneRowsFor(rt: TuiRuntime; path: string): int
+  ## FORWARD-DECLARED for `placeReadOnlyCaret`; defined beside
+  ## `sourcePaneRows`.
+
 proc showPane(rt: TuiRuntime; pane: PaneKind; outcome: var RuntimeOutcome)
 proc revealEditor*(rt: TuiRuntime)
   ## M102 (#877): FORWARD-DECLARED for the Files pane's open paths; defined
@@ -4730,6 +4734,25 @@ proc isDocumentOpen*(rt: TuiRuntime; path: string): bool =
   ## Whether the edit session has a buffer open at `path`.
   not rt.app.editSession.isNil and rt.app.editSession.indexOfPath(path) >= 0
 
+proc placeReadOnlyCaret*(rt: TuiRuntime; uri: string; line: int): bool =
+  ## The caret of the open read-only virtual document `uri` put at the start
+  ## of `line` (1-based, clamped to the document), and kept in view: where a
+  ## CI log's Follow output and Next error put the desktop's
+  ## `EditorVM.cursorLine`. Nothing is opened or focused. Whether `uri` is
+  ## open read-only.
+  if rt.app.editSession.isNil or line < 1:
+    return false
+  let at = rt.app.editSession.indexOfPath(uri)
+  if at < 0 or not rt.app.editSession.buffers[at].readOnly:
+    return false
+  let buf = rt.app.editSession.buffers[at]
+  buf.moveCaretTo(max(1, min(line, buf.lineCount)) - 1, 0)
+  # The rows of THIS document's pane: a log re-filled behind a plain file
+  # still has its toolbar row over its lines.
+  buf.followCaret(max(1, rt.sourcePaneRowsFor(uri)),
+                  rt.app.editorSettings.scrollMarginOf)
+  true
+
 proc constraintsPaneScreen*(rt: TuiRuntime): tuple[area: CellArea,
                                                   screen: ConstraintsPaneScreen] =
   ## PLAT-62: the Constraints pane below its strip, and where the painter put
@@ -6194,6 +6217,19 @@ proc routeEditorClick(rt: TuiRuntime; under: CellArea; event: MouseEvent;
   let editing = rt.app.modes.product == pmEdit
   if not editing and rt.app.source.isEmpty:
     return false
+  # A CI log's toolbar (the desktop's log tab toolbar, over its lines): a
+  # press on Follow output, Next error or Open trace is the host's, through
+  # the window's `EditorVM` (`ci_host_source`), as the desktop's button
+  # calls it. A press on a badge, or between the items, does nothing.
+  if editing and event.button == mbLeft:
+    let control = rt.wrappedEditPaneModel().toolbarItemAt(under, event.row,
+                                                          event.col)
+    if control.len > 0:
+      let buf = rt.pointerBuffer()
+      if not buf.isNil:
+        discard rt.actOnCi(CiAct(kind: ciaLogControl, rowId: control,
+                                 uri: buf.path), outcome)
+      return true
   let (press, target) = rt.editorPressAt(under, event.row, event.col)
   if press.line < 1:
     return false
@@ -12696,11 +12732,31 @@ proc sourcePaneRows*(rt: TuiRuntime): int =
   # document is wider than the pane (Horizontal-Overflow.md §4.7) — a window
   # one row taller would put the execution line under it.
   let bar = rt.editorBarShown()
+  # A CI log's toolbar takes the row under the title (`EditPaneModel.headRows`).
+  let head = if rt.app.modes.product == pmEdit and
+                rt.app.ciLogToolbars.len > 0: rt.app.editPaneModel().headRows
+             else: 1
   for region in projection.regions:
     if region.pane == paneEditor:
-      let rows = max(0, region.area.height - 1)
+      let rows = max(0, region.area.height - head)
       return if bar and rows >= 2: rows - 1 else: rows
   0
+
+proc sourcePaneRowsFor(rt: TuiRuntime; path: string): int =
+  ## `sourcePaneRows` for the document `path` rather than the shown one: the
+  ## rows its lines get in the editor's rectangle, under its title and, for
+  ## a CI log, its toolbar (`TuiApp.ciLogToolbars`) — whichever document is
+  ## shown now. What a log followed in the background is placed by.
+  if rt.hostedRows.len > 0:
+    return rt.hostedRows.getOrDefault(paneEditor)
+  let shownHead = if rt.app.modes.product == pmEdit and
+                     rt.app.ciLogToolbars.len > 0:
+                    rt.app.editPaneModel().headRows
+                  else: 1
+  let head = if rt.app.modes.product == pmEdit and
+                rt.app.ciLogToolbars.getOrDefault(path).len > 0: 2
+             else: 1
+  max(0, rt.sourcePaneRows() + shownHead - head)
 
 proc promptCursor*(rt: TuiRuntime): (bool, int, int) =
   ## Where the terminal should park its cursor: `(visible, row, col)`, 0-based.

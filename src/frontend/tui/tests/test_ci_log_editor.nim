@@ -27,6 +27,23 @@
 ##   * in Debug mode, whose editor draws the recording's source, nothing is
 ##     opened and the status line says where the log opens.
 ##
+## And the log's TOOLBAR, the desktop's log tab toolbar
+## (`isonim_ci_log_tab_view.renderCiLogTab`) on the row over the log's lines,
+## read off the painted frame and pressed where it is drawn:
+##
+##   * Read-only always; Live only while the log is not final; Follow output,
+##     its state in words, on by default only for a log that is not final;
+##     Next error with the count of error lines, only when there is one; Open
+##     trace only when the log names a trace — with the control that a real
+##     file has no toolbar;
+##   * Next error puts the caret on the error line and turns Follow output
+##     off; with no error line there is no Next error;
+##   * Follow output turns on (the caret to the last line) and off; a press on
+##     the Read-only badge does nothing;
+##   * a re-fill puts the caret on the last line while Follow output is on, and
+##     leaves it while it is off;
+##   * Open trace starts the desktop's trace opener (`ct ci download`).
+##
 ## Apart from these, one case drives `EditSession.refreshVirtualReadOnly`
 ## directly, the call the host's re-fill makes: a re-fill keeps the caret and
 ## the selection, clamped to the new text.
@@ -54,7 +71,7 @@ when defined(posix) and not defined(js):
 
   # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
   # spelling as a RUNTIME assertion count.
-  const ExpectedAssertions = 84
+  const ExpectedAssertions = 139
 
   var countedAssertions = 0
 
@@ -123,10 +140,35 @@ when defined(posix) and not defined(js):
   "nextSequence": 1, "isFinal": true
 }"""
 
+    TraceId = "0193a6f2-7a7a-7b7b-8c8c-000000000042"
+    OneTraceJson = """{
+  "runId": "0193a6f2-5b1c-7d4e-9a10-3c2b1d4e5f60",
+  "traces": [{"id": "0193a6f2-7a7a-7b7b-8c8c-000000000042",
+              "runId": "0193a6f2-5b1c-7d4e-9a10-3c2b1d4e5f60",
+              "fileName": "pytest.ct", "sizeBytes": 2048}]
+}"""
+    LiveLogsJson = LogsJson.replace("\"isFinal\": true", "\"isFinal\": false")
+      ## The same lines, from a log the runner says is not final.
+    CleanLogsJson = """{
+  "runId": "0193a6f2-5b1c-7d4e-9a10-3c2b1d4e5f60",
+  "chunks": [{"sequence": 1, "lines": [
+    {"ts": "t0", "stream": "stdout", "text": "setup done"},
+    {"ts": "t1", "stream": "stdout", "text": "3 passed"}]}],
+  "nextSequence": 1, "isFinal": true
+}"""
+      ## A log with no error line.
+    RunningRunsJson = RunsJson.replace("\"Failed\"", "\"Running\"")
+      ## The run still running: a log opened before its lines arrive is not
+      ## final yet, so Follow output starts on (`openRunLog`).
+    RunLogLines = 4
+    ErrorLine = 3
+      ## `LogsJson`'s run log: four lines, the third the error.
+
   proc heredoc(json: string): string =
     "cat <<'CT_FAKE_JSON'\n" & json & "\nCT_FAKE_JSON\n"
 
-  proc fakeCtScript(): string =
+  proc fakeCtScript(runs = RunsJson; traces = TracesJson;
+                    logs = LogsJson): string =
     ## `ct ci --json [--org=…] <sub> …`, answered from the shapes above. It
     ## refuses every subcommand and flag `ct`'s description does not declare.
     "#!/bin/sh\n" &
@@ -135,10 +177,10 @@ when defined(posix) and not defined(js):
     "check_ct_ci \"$@\"\n" &
     "case \"$sub\" in\n" &
     "  whoami)\n" & heredoc(WhoamiJson) & "  ;;\n" &
-    "  runs)\n" & heredoc(RunsJson) & "  ;;\n" &
+    "  runs)\n" & heredoc(runs) & "  ;;\n" &
     "  processes)\n" & heredoc(ProcessesJson) & "  ;;\n" &
-    "  traces)\n" & heredoc(TracesJson) & "  ;;\n" &
-    "  logs)\n" & heredoc(LogsJson) & "  ;;\n" &
+    "  traces)\n" & heredoc(traces) & "  ;;\n" &
+    "  logs)\n" & heredoc(logs) & "  ;;\n" &
     "  *) echo '{\"error\": \"unknown subcommand\"}'; exit 1 ;;\n" &
     "esac\n"
 
@@ -157,7 +199,8 @@ when defined(posix) and not defined(js):
       writes: int
       reads: int
 
-  proc open(product = pmEdit): Session =
+  proc open(product = pmEdit; runs = RunsJson; traces = TracesJson;
+            logs = LogsJson): Session =
     ## A window wired as `main.nim` wires it: a project reader and writer
     ## (counted) and the CI source over the stand-in `ct`.
     let s = Session(homeBefore: getEnv("CODETRACER_HOME"))
@@ -165,7 +208,7 @@ when defined(posix) and not defined(js):
     doAssert posix.chmod(s.dir.cstring, posix.Mode(0o700)) == 0
     putEnv("CODETRACER_HOME", s.dir / "home")
     let ct = s.dir / "fake-ct"
-    writeFile(ct, fakeCtScript())
+    writeFile(ct, fakeCtScript(runs, traces, logs))
     setFilePermissions(ct, {fpUserRead, fpUserWrite, fpUserExec})
     let app = newTuiApp()
     app.projectRoot = s.dir / "project"
@@ -232,9 +275,10 @@ when defined(posix) and not defined(js):
     if s.rt.app.editSession.isNil: nil
     else: s.rt.app.editSession.activeBuffer()
 
-  proc loaded(): Session =
+  proc loaded(runs = RunsJson; traces = TracesJson;
+              logs = LogsJson): Session =
     ## A window whose CI pane lists the run, expanded and its details read.
-    result = open()
+    result = open(pmEdit, runs, traces, logs)
     result.src.refresh(result.rt)
     result.settle()
     discard result.activate("run:" & RunId)
@@ -247,12 +291,67 @@ when defined(posix) and not defined(js):
     discard s.rt.focus.focusPaneKind(paneCi)
     s.rt.focus.focusedPane() == (true, paneCi)
 
-  proc runLogOpened(): Session =
+  proc runLogOpened(runs = RunsJson; traces = TracesJson;
+                    logs = LogsJson): Session =
     ## `loaded`, with the run's log opened in the editor from the focused
     ## CI pane.
-    result = loaded()
+    result = loaded(runs, traces, logs)
     doAssert result.focusCi(), "the CI pane could not be focused"
     discard result.activate("log:" & RunId)
+
+  proc sgr(button, row, col: int; pressed: bool): string =
+    "\x1b[<" & $button & ";" & $(col + 1) & ";" & $(row + 1) &
+      (if pressed: "M" else: "m")
+
+  proc frame(s: Session): seq[string] =
+    ## The window as painted now, one string per row.
+    s.rt.shellScreenOf().rows
+
+  proc toolbarAt(s: Session): int =
+    ## The painted row a CI log's toolbar is on (the one Follow output is
+    ## on), or -1.
+    for r, line in s.frame:
+      if line.find("[Follow output") >= 0:
+        return r
+    -1
+
+  proc toolbar(s: Session): string =
+    ## The toolbar's row from its first badge on, or "" when none is painted.
+    let r = s.toolbarAt
+    if r < 0:
+      return ""
+    let line = s.frame[r]
+    let start = line.find("Read-only")
+    line[(if start >= 0: start else: line.find("[Follow output")) .. ^1]
+
+  proc pressOn(s: Session; text: string): bool =
+    ## A left press on the first cell of `text` on the toolbar's row (not
+    ## anywhere else the frame shows the words). Whether the toolbar shows it.
+    let r = s.toolbarAt
+    if r < 0:
+      return false
+    let line = s.frame[r]
+    let at = line.find(text)
+    if at < 0:
+      return false
+    let col = textCells(line[0 ..< at])
+    discard s.rt.handleToken(sgr(0, r, col, true), 0)
+    discard s.rt.handleToken(sgr(0, r, col, false), 0)
+    true
+
+  proc longLiveLogsJson(count: int): string =
+    ## A log of `count` lines, not final, none an error.
+    result = "{\"runId\": \"" & RunId & "\", \"chunks\": [{\"sequence\": 1, " &
+             "\"lines\": ["
+    for i in 1 .. count:
+      if i > 1: result.add ",\n"
+      result.add "{\"ts\": \"t" & $i & "\", \"stream\": \"stdout\", " &
+                 "\"text\": \"line " & $i & "\"}"
+    result.add "]}], \"nextSequence\": 1, \"isFinal\": false}"
+
+  proc bufferOf(s: Session; path: string): EditBuffer =
+    let at = s.rt.app.editSession.indexOfPath(path)
+    if at < 0: nil else: s.rt.app.editSession.buffers[at]
 
   suite "the terminal's CI pane opens CI logs in the editor, read-only":
 
@@ -473,6 +572,129 @@ when defined(posix) and not defined(js):
       ck s.rt.app.editSession.isNil or
          s.rt.app.editSession.indexOfPath(RunLogUri) < 0
       ck s.src.openLogs.len == 0
+      s.close()
+
+  suite "a CI log's toolbar, as the desktop's log tab draws it":
+
+    test "the badges and controls under the desktop's conditions; a file has none":
+      let s = runLogOpened()                 # a final log, naming no trace
+      let bar = s.toolbar
+      rq bar.len > 0
+      ck bar.startsWith("Read-only")
+      ck "[Follow output: off]" in bar       # off by default: the log is final
+      ck "[Next error (1)]" in bar
+      ck "Live" notin bar                    # the log is final
+      ck "[Open trace]" notin bar            # it names no trace
+      # The toolbar is over the lines, which start on the row below it.
+      ck "setup done" in s.frame[s.toolbarAt + 1]
+      # THE CONTROL: a real file is drawn with no toolbar.
+      ck s.rt.openWorkingFileAt(s.rt.app.projectRoot / RealFile, 1, 0) == ""
+      ck s.active().path == RealFile
+      ck s.toolbarAt < 0
+      s.close()
+
+    test "a log not final yet: Live, and Follow output on, the caret at the end":
+      let s = runLogOpened(logs = LiveLogsJson)
+      let bar = s.toolbar
+      rq bar.len > 0
+      ck "Live" in bar
+      ck "[Follow output: on]" in bar
+      ck s.active().caretLine == RunLogLines
+      s.close()
+
+    test "Next error: the caret on the error line, Follow output turned off":
+      let s = runLogOpened(logs = LiveLogsJson)
+      rq s.active().caretLine == RunLogLines   # followed to the end
+      rq s.pressOn("[Next error (1)]")
+      ck s.active().caretLine == ErrorLine
+      ck "[Follow output: off]" in s.toolbar
+      ck s.active().text == RunLogText       # read-only: nothing changed
+      s.close()
+
+    test "THE CONTROL: a log with no error line has no Next error":
+      let s = runLogOpened(logs = CleanLogsJson)
+      let bar = s.toolbar
+      rq bar.len > 0
+      ck "Next error" notin bar
+      ck not s.pressOn("[Next error")
+      s.close()
+
+    test "Follow output: on puts the caret on the last line; off leaves it":
+      let s = runLogOpened()                 # final: Follow output off
+      rq "[Follow output: off]" in s.toolbar
+      ck s.active().caretLine == 1
+      rq s.pressOn("[Follow output: off]")
+      ck "[Follow output: on]" in s.toolbar
+      ck s.active().caretLine == RunLogLines
+      s.active().moveCaretTo(0, 0)
+      rq s.pressOn("[Follow output: on]")
+      ck "[Follow output: off]" in s.toolbar
+      ck s.active().caretLine == 1           # turned off: the caret stays
+      # THE CONTROL: a press on the Read-only badge does nothing.
+      rq s.pressOn("Read-only")
+      ck s.active().caretLine == 1
+      ck "[Follow output: off]" in s.toolbar
+      s.close()
+
+    test "a re-fill follows to the last line while Follow output is on":
+      let s = open(runs = RunningRunsJson, logs = LiveLogsJson)
+      s.src.refresh(s.rt)
+      s.settle()
+      discard s.activate("run:" & RunId)     # its details asked for ...
+      discard s.activate("log:" & RunId)     # ... and the log opened at once
+      rq not s.active().isNil
+      ck s.active().text == ""
+      ck "[Follow output: on]" in s.toolbar  # a running run's log
+      s.settle()                             # the lines arrive
+      ck s.active().text == RunLogText
+      ck s.active().caretLine == RunLogLines
+      s.close()
+
+    test "a log re-filled behind a plain file is followed by its own rows":
+      const LongLines = 120                  # more than the pane holds
+      let s = open(runs = RunningRunsJson, logs = longLiveLogsJson(LongLines))
+      s.src.refresh(s.rt)
+      s.settle()
+      discard s.activate("run:" & RunId)     # its details asked for ...
+      discard s.activate("log:" & RunId)     # ... and the log opened at once
+      rq not s.active().isNil
+      rq "[Follow output: on]" in s.toolbar
+      # The rows the log's lines get under its title and toolbar.
+      let logRows = s.rt.sourcePaneRows()
+      # A plain file shown over it: its pane has one row more (no toolbar).
+      rq s.rt.openWorkingFileAt(s.rt.app.projectRoot / RealFile, 1, 0) == ""
+      rq s.active().path == RealFile
+      ck s.rt.sourcePaneRows() == logRows + 1   # CONTROL: the rows differ
+      s.settle()                             # the lines arrive, behind it
+      let log = s.bufferOf(RunLogUri)
+      rq not log.isNil
+      ck log.caretLine == LongLines
+      ck log.viewportTop == followedViewportTop(1, LongLines, logRows,
+                                                s.rt.app.editorSettings.scrollMarginOf)
+      ck log.viewportTop != followedViewportTop(1, LongLines, logRows + 1,
+                                                s.rt.app.editorSettings.scrollMarginOf)
+      ck s.active().path == RealFile         # nothing was brought forward
+      s.close()
+
+    test "THE CONTROL: a re-fill leaves the caret while Follow output is off":
+      let s = open(logs = LiveLogsJson)      # the run has ended: off
+      s.src.refresh(s.rt)
+      s.settle()
+      discard s.activate("run:" & RunId)
+      discard s.activate("log:" & RunId)
+      rq not s.active().isNil
+      ck "[Follow output: off]" in s.toolbar
+      s.settle()
+      ck s.active().text == RunLogText
+      ck s.active().caretLine == 1
+      s.close()
+
+    test "Open trace: the desktop's trace opener, for a log naming a trace":
+      let s = runLogOpened(traces = OneTraceJson)
+      rq "[Open trace]" in s.toolbar
+      s.rt.app.notification = ""
+      rq s.pressOn("[Open trace]")
+      ck "downloading CI trace " & TraceId[0 .. 7] in s.rt.app.notification
       s.close()
 
   whenEveryTestRan "assertion count":

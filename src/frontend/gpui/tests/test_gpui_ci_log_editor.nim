@@ -25,6 +25,25 @@
 ##   * a log opened before its lines arrived is re-filled when they do, in the
 ##     same arm: it is opened once and refilled.
 ##
+## And the log's TOOLBAR over its lines, the desktop's log tab toolbar
+## (`isonim_ci_log_tab_view.renderCiLogTab`), read off the plan and pressed
+## through the window's own click wiring (`click:cilog:<control>`):
+##
+##   * Read-only always; Live only while the log is not final; Follow output,
+##     its state in words, on by default only for a log that is not final;
+##     Next error with the count of error lines, only when there is one; Open
+##     trace only when the log names a trace — with the control that a
+##     project file has no toolbar;
+##   * Next error puts the caret on the error line and turns Follow output
+##     off; with no error line there is no Next error;
+##   * Follow output turns on (the caret to the last line) and off;
+##   * a re-fill follows to the last line while Follow output is on, and not
+##     while it is off;
+##   * Open trace starts the desktop's trace opener (`ct ci download`);
+##   * the toolbar row takes one of the pane's rows: over a log longer than
+##     the pane, the last row drawn is one line before the last row a file
+##     of as many lines draws at the same window height.
+##
 ## Below the window, over the arm itself: a refill keeps the caret, the
 ## selection and the first line shown (clamped to the new text) and releases
 ## the replaced document; Run's write-first writes nothing for a CI log. The
@@ -32,11 +51,16 @@
 ## only: the host starts `ct` through `/bin/sh`.
 
 import ../../../common/assertion_tally
-import std/[json, os, osproc, streams, strtabs, strutils, tempfiles, unittest]
+import std/[json, options, os, osproc, streams, strtabs, strutils, tables,
+            tempfiles, unittest]
 import ./gpui_child_env
 
 import codetracer_embed
+import backend/mock_backend
 import ../app/edit_arm
+import ../app/leaves        # `EditorGutterPx`
+import ../chrome            # `EditorPadSidePx`
+import ../window_geometry   # `EditorPadTopPx`, `GpuiEditorRowPx`
 import ../../test_support/ct_ci_declared_flags
 import ../../test_support/editing_core_hooks
 
@@ -46,7 +70,7 @@ template ck(cond: untyped) =
   check(cond)
 
 const
-  ExpectedAssertions = 49
+  ExpectedAssertions = 94
   StateDirEnvVar = "CODETRACER_TUI_LAYOUT_DIR"
   W = 1600
   H = 1000
@@ -107,9 +131,38 @@ const
   "runId": "0193a6f2-5b1c-7d4e-9a10-3c2b1d4e5f60",
   "chunks": [{"sequence": 1, "lines": [
     {"ts": "t1", "stream": "stdout", "text": "collected 3 items", "pid": 4242},
-    {"ts": "t2", "stream": "stderr", "text": "\u001b[31mAssertionError: 100.01 != 100.00\u001b[0m", "pid": 4242}]}],
+    {"ts": "t2", "stream": "stderr", "text": "\u001b[31mAssertionError: 100.01 != 100.00\u001b[0m", "pid": 4242},
+    {"ts": "t3", "stream": "stdout", "text": "worker started", "pid": 5151}]}],
   "nextSequence": 1, "isFinal": true
 }"""
+  TraceId = "0193a6f2-7a7a-7b7b-8c8c-000000000042"
+  OneTraceJson = """{
+  "runId": "0193a6f2-5b1c-7d4e-9a10-3c2b1d4e5f60",
+  "traces": [{"id": "0193a6f2-7a7a-7b7b-8c8c-000000000042",
+              "runId": "0193a6f2-5b1c-7d4e-9a10-3c2b1d4e5f60",
+              "fileName": "pytest.ct", "sizeBytes": 2048}]
+}"""
+  LiveLogsJson = LogsJson.replace("\"isFinal\": true", "\"isFinal\": false")
+    ## The same lines, from a log the runner says is not final.
+  CleanLogsJson = """{
+  "runId": "0193a6f2-5b1c-7d4e-9a10-3c2b1d4e5f60",
+  "chunks": [{"sequence": 1, "lines": [
+    {"ts": "t0", "stream": "stdout", "text": "setup done"},
+    {"ts": "t1", "stream": "stdout", "text": "3 passed"}]}],
+  "nextSequence": 1, "isFinal": true
+}"""
+    ## A log with no error line.
+  RunningRunsJson = RunsJson.replace("\"Failed\"", "\"Running\"")
+    ## The run still running: a log opened before its lines arrive is not
+    ## final yet, so Follow output starts on (`openRunLog`).
+  RunLogLines = 3
+  ErrorLine = 2
+    ## `LogsJson`'s run log: three lines, the second the error.
+  CiLogControlAttr = "data-ct-ci-log-control"
+  CiLogBadgeAttr = "data-ct-ci-log-badge"
+  CiLogToolbarAttr = "data-ct-ci-log-toolbar"
+    ## `main.drawCiLogToolbar`'s and `window_clicks`' attributes, spelled
+    ## again.
 
 let repo = getEnv("CODETRACER_REPO_ROOT", getCurrentDir())
 let bin = repo / "build/bin/codetracer-gpui"
@@ -119,7 +172,8 @@ let shimDir = getEnv("ISONIM_GPUI_SHIM_DIR",
 proc heredoc(json: string): string =
   "cat <<'CT_FAKE_JSON'\n" & json & "\nCT_FAKE_JSON\n"
 
-proc fakeCtScript(): string =
+proc fakeCtScript(runs = RunsJson; traces = TracesJson;
+                  logs = LogsJson): string =
   ## `ct ci --json [--org=…] <sub> …`, answered from the shapes above. It
   ## refuses every subcommand and flag `ct`'s description does not declare.
   "#!/bin/sh\n" &
@@ -128,26 +182,31 @@ proc fakeCtScript(): string =
   "check_ct_ci \"$@\"\n" &
   "case \"$sub\" in\n" &
   "  whoami)\n" & heredoc(WhoamiJson) & "  ;;\n" &
-  "  runs)\n" & heredoc(RunsJson) & "  ;;\n" &
+  "  runs)\n" & heredoc(runs) & "  ;;\n" &
   "  processes)\n" & heredoc(ProcessesJson) & "  ;;\n" &
-  "  traces)\n" & heredoc(TracesJson) & "  ;;\n" &
-  "  logs)\n" & heredoc(LogsJson) & "  ;;\n" &
+  "  traces)\n" & heredoc(traces) & "  ;;\n" &
+  "  logs)\n" & heredoc(logs) & "  ;;\n" &
   "  *) echo '{\"error\": \"unknown subcommand\"}'; exit 1 ;;\n" &
   "esac\n"
 
-proc writeProject(): string =
+proc writeProject(runs = RunsJson; traces = TracesJson;
+                  logs = LogsJson; projectText = ProjectText): string =
   ## A project folder with one file, and the stand-in `ct` beside it (not in
   ## it: the save check reads the project's files).
   result = createTempDir("ct-gpui-ci-log-", "")
   createDir(result / "project")
-  writeFile(result / "project" / ProjectFile, ProjectText)
+  writeFile(result / "project" / ProjectFile, projectText)
   let ct = result / "fake-ct"
-  writeFile(ct, fakeCtScript())
+  writeFile(ct, fakeCtScript(runs, traces, logs))
   setFilePermissions(ct, {fpUserRead, fpUserWrite, fpUserExec})
 
 proc projectFiles(dir: string): seq[string] =
   for f in walkDirRec(dir / "project", relative = true):
     result.add f
+
+var lastGeometry: JsonNode
+  ## The geometry the window drew last, in the last `windowPlan` run
+  ## (`CODETRACER_GPUI_GEOMETRY_OUT`).
 
 proc windowPlan(dir, ops: string): tuple[plan: JsonNode, trace: string] =
   ## The Edit window's root after `ops`, and its gesture and edit-key trace —
@@ -170,6 +229,7 @@ proc windowPlan(dir, ops: string): tuple[plan: JsonNode, trace: string] =
   env["TEST_CERTIFICATES_SYSTEM_DIR"] = state / "certs-system"
   env["CODETRACER_GPUI_GESTURE_TRACE"] = "1"
   env["CODETRACER_GPUI_EDIT_TRACE"] = "1"
+  env["CODETRACER_GPUI_GEOMETRY_OUT"] = state / "geometry.json"
   createDir(state / "ct-home")
   writeFile(state / "ct-home" / ".codetracer-test-home", "")
   let errFile = genTempPath("gpui-ci-log-plan-", ".err")
@@ -183,6 +243,9 @@ proc windowPlan(dir, ops: string): tuple[plan: JsonNode, trace: string] =
   p.close()
   result.trace = if fileExists(errFile): readFile(errFile) else: ""
   removeFile(errFile)
+  lastGeometry = if fileExists(state / "geometry.json"):
+                   parseFile(state / "geometry.json")
+                 else: newJNull()
   removeDir(state)
   if rc != 0:
     checkpoint("codetracer-gpui " & gpuiExitText(rc) & ": " & result.trace)
@@ -311,6 +374,201 @@ suite "the GPUI window's CI pane opens CI logs in the editor, read-only":
     ck text.contains(SecondLine)
     removeDir(dir)
 
+const Opened = Loaded & ",ci:row:log:" & RunId & ",ci:wait"
+  ## `Loaded`, with the run's log opened in the editor.
+
+proc controlsOf(plan: JsonNode): seq[string] =
+  ## The CI log toolbar's controls, in the order drawn.
+  for n in plan.nodesWith(CiLogControlAttr):
+    result.add n.attr(CiLogControlAttr)
+
+proc controlText(plan: JsonNode; id: string): string =
+  ## What the control `id` says, or "".
+  for n in plan.nodesWith(CiLogControlAttr):
+    if n.attr(CiLogControlAttr) == id:
+      return n.textOf.strip()
+  ""
+
+proc badgesOf(plan: JsonNode): seq[string] =
+  ## The CI log toolbar's badges, in the order drawn.
+  for n in plan.nodesWith(CiLogBadgeAttr):
+    result.add n.attr(CiLogBadgeAttr)
+
+const LongLineCount = 400
+  ## More lines than the editor shows at `H`.
+
+proc longLogsJson(): string =
+  ## A final run log of `LongLineCount` lines, none an error.
+  var lines = newJArray()
+  for i in 1 .. LongLineCount:
+    lines.add %*{"ts": "t" & $i, "stream": "stdout", "text": "line " & $i}
+  $(%*{"runId": RunId, "chunks": [{"sequence": 1, "lines": lines}],
+       "nextSequence": 1, "isFinal": true})
+
+proc longProjectText(): string =
+  for i in 1 .. LongLineCount:
+    result.add "line " & $i & "\n"
+
+proc wideLogsJson(): string =
+  ## A final run log of 40 lines, each wider than a drag across it.
+  var lines = newJArray()
+  for i in 1 .. 40:
+    lines.add %*{"ts": "t" & $i, "stream": "stdout",
+                 "text": "line " & $i & " " & repeat('x', 120)}
+  $(%*{"runId": RunId, "chunks": [{"sequence": 1, "lines": lines}],
+       "nextSequence": 1, "isFinal": true})
+
+proc editorBody(g: JsonNode): tuple[x, y, w, h: int] =
+  ## The editor pane's body, as the window drew it.
+  for n in g{"nodes"}.getElems:
+    if n{"kind"}.getStr == "tabs" and "editor" in n["panes"].to(seq[string]):
+      let b = n["body"]
+      return (b[0].getInt, b[1].getInt, b[2].getInt, b[3].getInt)
+  (-1, -1, 0, 0)
+
+proc lastLineWith(trace, prefix: string): string =
+  for line in trace.splitLines:
+    if line.startsWith(prefix): result = line
+
+proc lastDrawnRow(plan: JsonNode): int =
+  ## The highest line the editor drew a row for (`leaves.EditorRowAttribute`).
+  for n in plan.nodesWith("data-ct-row"):
+    try: result = max(result, parseInt(n.attr("data-ct-row")))
+    except ValueError: discard
+
+suite "a CI log's toolbar, as the desktop's log tab draws it":
+
+  test "a press and a drag on a log's line stay on it; the gutter hover too":
+    const L = 5
+    let dir = writeProject(logs = wideLogsJson())
+    discard windowPlan(dir, Opened)
+    let body = editorBody(lastGeometry)
+    ck body.y >= 0
+    # Where line L's row is DRAWN: under the pane's top padding (at the top
+    # of the file) and the toolbar's row, one row pitch per line above it —
+    # the layout, not the window's own reading of it.
+    let y = body.y + EditorPadTopPx + GpuiEditorRowPx +
+            (L - 1) * GpuiEditorRowPx + GpuiEditorRowPx div 2
+    let x0 = body.x + EditorPadSidePx + EditorGutterPx + 40
+    let x1 = x0 + 80                            # within the same row
+    let (_, tr) = windowPlan(dir, Opened & ",press:" & $x0 & ":" & $y &
+                             ",move:" & $x1 & ":" & $y &
+                             ",release:" & $x1 & ":" & $y)
+    checkpoint(tr)
+    let sel = tr.lastLineWith("selection ")
+    ck sel.startsWith("selection " & $L & ":")
+    ck ("-" & $L & ":") in sel                  # it ends on L too
+    # The glyph column's left edge on the same row: L's gutter hint.
+    let gx = body.x + EditorPadSidePx + 2
+    let (_, hoverTr) = windowPlan(dir, Opened & ",move:" & $gx & ":" & $y)
+    checkpoint(hoverTr)
+    ck hoverTr.lastLineWith("gutter hint ") == "gutter hint " & $L
+    removeDir(dir)
+
+  test "the toolbar takes one editor row: the last row drawn is one fewer":
+    let dir = writeProject(logs = longLogsJson(),
+                           projectText = longProjectText())
+    # THE CONTROL: the project's file of as many lines, no toolbar over it.
+    let (filePlan, fileTr) = windowPlan(dir, Loaded)
+    checkpoint(fileTr)
+    let fileLast = filePlan.lastDrawnRow
+    ck filePlan.nodesWith(CiLogToolbarAttr).len == 0
+    ck fileLast > 1 and fileLast < LongLineCount   # the pane is the limit
+    let (logPlan, logTr) = windowPlan(dir, Opened)
+    checkpoint(logTr)
+    ck logPlan.nodesWith(CiLogToolbarAttr).len == 1
+    ck logPlan.lastDrawnRow == fileLast - 1
+    removeDir(dir)
+
+  test "the badges and controls under the desktop's conditions; a file has none":
+    let dir = writeProject()                    # a final log naming no trace
+    let (plan, tr) = windowPlan(dir, Opened)
+    checkpoint(tr)
+    ck plan.nodesWith(CiLogToolbarAttr).len == 1
+    ck plan.badgesOf == @["Read-only"]          # no Live: the log is final
+    ck plan.controlsOf == @["follow-output", "next-error"]   # no Open trace
+    ck plan.controlText("follow-output") == "Follow output: off"
+    ck plan.controlText("next-error") == "Next error (1)"
+    ck not tr.contains("ci log: followed ")
+    # THE CONTROL: the project's file, shown before any log, has no toolbar.
+    let (filePlan, _) = windowPlan(dir, Loaded)
+    ck filePlan.nodesWith(CiLogToolbarAttr).len == 0
+    removeDir(dir)
+
+  test "a log not final yet: Live, and Follow output on, followed to its end":
+    let dir = writeProject(logs = LiveLogsJson)
+    let (plan, tr) = windowPlan(dir, Opened)
+    checkpoint(tr)
+    ck plan.badgesOf == @["Read-only", "Live"]
+    ck plan.controlText("follow-output") == "Follow output: on"
+    ck tr.contains("ci log: followed " & RunLogUri & " to line " &
+                   $RunLogLines)
+    removeDir(dir)
+
+  test "Next error: the caret on the error line, Follow output turned off":
+    let dir = writeProject(logs = LiveLogsJson)
+    let (plan, tr) = windowPlan(dir, Opened & ",click:cilog:next-error")
+    checkpoint(tr)
+    ck tr.contains("ci log: pressed next-error on " & RunLogUri &
+                   ", caret line " & $ErrorLine)
+    ck plan.controlText("follow-output") == "Follow output: off"
+    ck changedKeys(tr) == 0
+    removeDir(dir)
+
+  test "THE CONTROL: a log with no error line has no Next error":
+    let dir = writeProject(logs = CleanLogsJson)
+    let (plan, tr) = windowPlan(dir, Opened)
+    checkpoint(tr)
+    ck plan.controlsOf == @["follow-output"]
+    ck plan.badgesOf == @["Read-only"]
+    removeDir(dir)
+
+  test "Follow output: on puts the caret on the last line; off leaves it":
+    let dir = writeProject()                    # final: Follow output off
+    let (onPlan, onTr) = windowPlan(dir, Opened & ",click:cilog:follow-output")
+    checkpoint(onTr)
+    ck onTr.contains("ci log: pressed follow-output on " & RunLogUri &
+                     ", caret line " & $RunLogLines)
+    ck onPlan.controlText("follow-output") == "Follow output: on"
+    let (offPlan, offTr) = windowPlan(dir, Opened &
+      ",click:cilog:follow-output,click:cilog:follow-output")
+    checkpoint(offTr)
+    ck offPlan.controlText("follow-output") == "Follow output: off"
+    # Turned off, the caret stays on the last line it was put on.
+    ck offTr.count("ci log: pressed follow-output on " & RunLogUri &
+                   ", caret line " & $RunLogLines) == 2
+    removeDir(dir)
+
+  test "a re-fill follows to the last line while Follow output is on":
+    let dir = writeProject(runs = RunningRunsJson, logs = LiveLogsJson)
+    let (_, tr) = windowPlan(dir, "ci:show,ci:wait,ci:row:run:" & RunId &
+                                  ",ci:row:log:" & RunId & ",ci:wait")
+    checkpoint(tr)
+    ck tr.contains("ci: refilled " & RunLogUri)
+    ck tr.contains("ci log: followed " & RunLogUri & " to line " &
+                   $RunLogLines)
+    removeDir(dir)
+
+  test "THE CONTROL: a re-fill does not follow while Follow output is off":
+    let dir = writeProject(logs = LiveLogsJson)  # the run has ended: off
+    let (plan, tr) = windowPlan(dir, "ci:show,ci:wait,ci:row:run:" & RunId &
+                                     ",ci:row:log:" & RunId & ",ci:wait")
+    checkpoint(tr)
+    ck tr.contains("ci: refilled " & RunLogUri)
+    ck not tr.contains("ci log: followed ")
+    ck plan.controlText("follow-output") == "Follow output: off"
+    removeDir(dir)
+
+  test "Open trace: the desktop's trace opener, for a log naming a trace":
+    let dir = writeProject(traces = OneTraceJson)
+    let (plan, tr) = windowPlan(dir, Opened & ",click:cilog:open-trace")
+    checkpoint(tr)
+    ck "open-trace" in plan.controlsOf
+    ck plan.controlText("open-trace") == "Open trace"
+    ck tr.contains("ci log: pressed open-trace on " & RunLogUri)
+    ck tr.contains("downloading CI trace " & TraceId[0 .. 7])
+    removeDir(dir)
+
 suite "a CI log's arm, below the window":
   const
     Uri = "ct-ci://run/0193a6f2/log"
@@ -333,6 +591,39 @@ suite "a CI log's arm, below the window":
     ck arm.doc.state.selection.mainRange.head == 3   # clamped to its end
     ck arm.viewportTop == 1
     ck arm.doc.isReadOnly
+
+  test "a log goes with its root's last use, not with another root's":
+    # The window's CI EditorVM, as `main.installCiHost` makes it.
+    let editor = createEditorVM(createReplayDataStore(
+      newMockBackendService(autoRespond = false).toBackendService()))
+    let tab = initCiVirtualLogTab(RunId, "Run log", "",
+                                  @[parseAnsiLogLine(1, "one")],
+                                  isLiveStreaming = true, autoTail = true)
+    editor.openVirtualFile(tab)
+    var arms = initTable[string, GpuiEditArm]()
+    # `main.openCiLog`'s buffer: keyed under the root the CI pane's editor
+    # shows (`editBufferKey`, the URI kept as it is), so that root covers it.
+    let key = "/project/" & tab.uri
+    arms[key] = newGpuiVirtualReadOnlyArm(tab.uri, "one", root = "/project")
+    ck "/project".covers(key)
+    ck "/".covers(key)                          # and a root around it
+    ck not "/other".covers(key)
+    # CONTROL: another root goes (`main.releaseRoot` over the roots still in
+    # use); the log's root is still in use, so the log stays open.
+    ck releaseUncovered(arms, ["/project"]) == 0
+    ck ciLogsClosed(@[tab.uri], arms).len == 0
+    # Its own root goes: nothing in use covers it, and it is released.
+    ck releaseUncovered(arms, ["/other"]) == 1
+    let closed = ciLogsClosed(@[tab.uri], arms)
+    ck closed == @[tab.uri]
+    # What `main.forgetClosedCiLogs` does with them: their files closed, so
+    # the panel's refill (`refreshOpenLogTabs`) has nothing to re-fill.
+    for uri in closed:
+      editor.closeVirtualFile(uri)
+    ck not editor.replaceVirtualLogContent(tab.uri,
+      @[parseAnsiLogLine(1, "one"), parseAnsiLogLine(2, "two")],
+      none(string), "", 2, isFinal = false)
+    ck editor.virtualFiles.val.len == 0
 
   test "a refill releases the replaced document":
     let arm = newGpuiVirtualReadOnlyArm(Uri, Short)

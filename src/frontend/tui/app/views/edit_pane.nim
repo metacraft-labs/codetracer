@@ -79,6 +79,17 @@ import std/unicode
 export gutter, styled_row, highlighter, profile
 
 type
+  EditToolbarItem* = object
+    ## One item of a read-only virtual document's toolbar row (a CI log's:
+    ## `viewmodels/ci_log_toolbar`, projected by the host). A value: the
+    ## words and what a press on them names.
+    id*: string
+      ## What a press on the item names (the host's control id); "" for a
+      ## badge, which a press does nothing on.
+    text*: string
+    emphasis*: bool
+      ## Drawn in the notification colour (the Live badge).
+
   EditPaneModel* = object
     ## Everything the edit pane shows, as a value.
     path*: string
@@ -179,6 +190,11 @@ type
     occurrences*: seq[tuple[line, fromColumn, toColumn: int]]
       ## The occurrence highlight's ranges (`editor_display.occurrenceRanges`),
       ## 1-based view columns `[from, to)`.
+    toolbar*: seq[EditToolbarItem]
+      ## A CI log's toolbar, the desktop's `.ci-virtual-log-toolbar` above
+      ## its lines (`isonim_ci_log_tab_view.renderCiLogTab`): drawn on the
+      ## pane's first row under the title, and the lines start one row lower
+      ## (`headRows`). Empty for every other document, which draws as before.
 
   EditPaneScreen* = object
     ## One painted pane, plus the counts a test asserts on. Same shape as
@@ -233,6 +249,9 @@ const
   EditDirtyStyle* = CellStyle(role: srChromeNotification, bold: true)
   EditStatementStyle* = CellStyle(role: srChromeMuted, italic: true)
   EditRuleStyle* = CellStyle(role: srBorderPane)
+  EditToolbarBadgeStyle = CellStyle(role: srChromeMuted)
+  EditToolbarLiveStyle = CellStyle(role: srChromeNotification, bold: true)
+  EditToolbarControlStyle = CellStyle(role: srChromeText)
   EditPaneRule = canonical(grDividerH)
 
 proc initEditPaneModel*(path = ""; sourceStatement = "";
@@ -280,6 +299,11 @@ type
       ## 1-based view column of the text, 0 on the gutter.
     pixelColumn*: float
 
+proc headRows*(model: EditPaneModel): int =
+  ## The rows above the lines: the title, and the toolbar when the document
+  ## has one. Every read-back below counts them through this.
+  if model.toolbar.len > 0: 2 else: 1
+
 proc paneNumberWidth*(model: EditPaneModel): int =
   ## The gutter's number field: none while `editor.lineNumbers` is off.
   if not showsLineNumbers(model.lineNumbers): 0
@@ -303,9 +327,10 @@ proc editRowPlan*(model: EditPaneModel; area: CellArea): seq[PaneRow] =
   ## The body rows of a WRAPPING pane (`wrap_rows`); empty when the file does
   ## not wrap. The painter and both read-backs walk it.
   let cols = model.editWrapColumns(area)
-  if cols <= 0 or area.height <= 1:
+  if cols <= 0 or area.height <= model.headRows:
     return @[]
-  planPaneRows(model.viewportTop, model.lineCount, area.height - 1, cols,
+  planPaneRows(model.viewportTop, model.lineCount, area.height - model.headRows,
+               cols,
                model.wrapPolicy, model.editRowText, model.caretLine,
                (if model.caretLine > 0: model.caretViewColumn else: -1))
 
@@ -355,11 +380,11 @@ proc diagnosticHoverAt*(model: EditPaneModel; area: CellArea;
   ## §3.9's hover: the messages of the diagnostics whose underlined span is
   ## drawn at `(row, col)` of the pane painted into `area` (`hoverText`'s
   ## wording), "" over anything else.
-  if model.diagnostics.len == 0 or row <= area.row or
+  if model.diagnostics.len == 0 or row < area.row + model.headRows or
      row >= area.row + area.height:
     return (0, "")
   let plan = model.editRowPlan(area)
-  var line = model.viewportTop + (row - area.row - 1)
+  var line = model.viewportTop + (row - area.row - model.headRows)
   let codeCol = area.col + paneGutterWidth(model)
   if col < codeCol or col >= area.col + area.width:
     return (0, "")
@@ -367,7 +392,7 @@ proc diagnosticHoverAt*(model: EditPaneModel; area: CellArea;
   view.setViewport(max(0, area.width - paneGutterWidth(model)))
   var cell = col - codeCol + 1 + view.leftCol
   if plan.len > 0:
-    let pr = plan[row - area.row - 1]
+    let pr = plan[row - area.row - model.headRows]
     line = pr.line
     cell = col - codeCol + 1 + pr.viewStart
   let raw = model.lineAt(line)
@@ -428,6 +453,62 @@ proc titleRowSpans*(model: EditPaneModel; width: int;
 proc titleRowText*(model: EditPaneModel; width: int): string =
   rowText(titleRowSpans(model, width))
 
+proc toolbarCells(model: EditPaneModel; width: int):
+    seq[tuple[span: StyledSpan; id: string; col: int]] =
+  ## The toolbar row's items as drawn, each with the cell it starts at
+  ## (from the pane's left) and what a press on it names: a badge in its
+  ## own words, a control in brackets, one space apart. Cut at `width`, as
+  ## the title row is: what does not fit is not drawn and cannot be pressed.
+  var used = 0
+  for item in model.toolbar:
+    if used >= width:
+      break
+    if used > 0:
+      inc used                                  # the space between items
+      if used >= width:
+        break
+    let words = if item.id.len > 0: "[" & item.text & "]" else: item.text
+    let style =
+      if item.id.len > 0: EditToolbarControlStyle
+      elif item.emphasis: EditToolbarLiveStyle
+      else: EditToolbarBadgeStyle
+    let fitted = truncateToCells(words, width - used)
+    if fitted.len == 0:
+      break
+    result.add (StyledSpan(text: fitted, style: style), item.id, used)
+    used += cellWidthOf(fitted)
+
+proc toolbarRowSpans(model: EditPaneModel; width: int): StyledRow =
+  ## The toolbar row as styled spans, exactly `width` cells wide.
+  result = @[]
+  if width <= 0:
+    return
+  var used = 0
+  for cell in toolbarCells(model, width):
+    if cell.col > used:
+      result.add StyledSpan(text: repeatGlyph(" ", cell.col - used),
+                            style: DefaultCellStyle)
+      used = cell.col
+    result.add cell.span
+    used += cellWidthOf(cell.span.text)
+  if used < width:
+    result.add StyledSpan(text: repeatGlyph(" ", width - used),
+                          style: DefaultCellStyle)
+
+proc toolbarItemAt*(model: EditPaneModel; area: CellArea; row, col: int): string =
+  ## What a press at `(row, col)` on the pane painted into `area` names on
+  ## its toolbar row — a control's id — or "" (off the row, between items,
+  ## on a badge, or a document with no toolbar). Read back by the painter's
+  ## own arithmetic (`toolbarCells`).
+  if model.toolbar.len == 0 or area.height <= 1 or row != area.row + 1 or
+     col < area.col or col >= area.col + area.width:
+    return ""
+  let at = col - area.col
+  for cell in toolbarCells(model, area.width):
+    if at >= cell.col and at < cell.col + cellWidthOf(cell.span.text):
+      return cell.id
+  ""
+
 proc editBarOf*(model: EditPaneModel; area: CellArea):
     tuple[shown: bool; row, left, cols: int; view: HorizontalView] =
   ## PLAT-70: where `paintEditPane` draws the horizontal bar in `area`, and
@@ -439,16 +520,17 @@ proc editBarOf*(model: EditPaneModel; area: CellArea):
   # Soft wrap: no line overflows, so there is no bar and nothing scrolled.
   let wraps = wrapColumnsFor(model.wrapMode, codeW, model.wrapColumn) > 0
   if wraps: view.leftCol = 0
-  (shown: view.overflows and area.height >= 3 and not wraps,
+  (shown: view.overflows and area.height >= model.headRows + 2 and not wraps,
    row: area.row + area.height - 1, left: area.col + gw, cols: codeW,
    view: view)
 
 proc editPaneHitAt*(model: EditPaneModel; area: CellArea; row, col: int): EditPaneHit =
   ## A press at `(row, col)` on the pane `paintEditPane` paints into `area`, read
-  ## back by the same arithmetic. Line 0 for the title row, the horizontal bar,
-  ## or below the file.
+  ## back by the same arithmetic. Line 0 for the title row, the toolbar row,
+  ## the horizontal bar, or below the file.
   result = EditPaneHit(gutterCell: -1)
-  if area.width <= 0 or area.height <= 1 or row <= area.row or
+  if area.width <= 0 or area.height <= model.headRows or
+     row < area.row + model.headRows or
      row >= area.row + area.height or col < area.col or
      col >= area.col + area.width:
     return
@@ -456,11 +538,11 @@ proc editPaneHitAt*(model: EditPaneModel; area: CellArea; row, col: int): EditPa
   if bar.shown and row == bar.row:
     return
   let plan = model.editRowPlan(area)
-  var line = model.viewportTop + (row - area.row - 1)
+  var line = model.viewportTop + (row - area.row - model.headRows)
   var rowLeft = bar.view.leftCol
   var pr = PaneRow(rows: 1)
   if plan.len > 0:
-    pr = plan[row - area.row - 1]
+    pr = plan[row - area.row - model.headRows]
     line = pr.line
     rowLeft = pr.viewStart
   if line < 1 or line > model.lineCount:
@@ -503,13 +585,22 @@ proc paintEditPane*(g: var StyledGrid; area: CellArea; model: EditPaneModel;
     x += cellWidthOf(span.text)
   result.rows.add titleSpans
   inc at
+  # A CI log's toolbar, under the title: the lines start below it.
+  if model.toolbar.len > 0 and area.height > 1:
+    x = area.col
+    let toolbarSpans = toolbarRowSpans(model, area.width)
+    for span in toolbarSpans:
+      g.paint(at, x, span.text, span.style)
+      x += cellWidthOf(span.text)
+    result.rows.add toolbarSpans
+    inc at
 
   let codeW = result.codeWidth
   # PLAT-70: THE HORIZONTAL VIEW, at this pane's code width. The bar takes the
   # pane's last row only while the content overflows (§4.7).
   let bar = model.editBarOf(area)
   let view = bar.view
-  let bodyRows = area.height - 1 - (if bar.shown: 1 else: 0)
+  let bodyRows = area.height - model.headRows - (if bar.shown: 1 else: 0)
   if bodyRows <= 0:
     return
   let left = view.leftCol

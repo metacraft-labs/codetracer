@@ -58,13 +58,18 @@ type
   CiActKind* = enum
     ciaRefresh     ## the headline pressed: read the runs again
     ciaActivate    ## a row pressed or Enter: by its kind (`index`, `rowId`)
+    ciaLogControl  ## a control of a CI log's toolbar pressed, in the editor
+                   ## (`uri`; `rowId` names the control)
 
   CiAct* = object
-    ## What the reader did on the CI pane, handed to the host
-    ## (`TuiApp.ciAct`, answered by `host/ci_host_source`).
+    ## What the reader did on the CI pane, or on a CI log's toolbar in the
+    ## editor, handed to the host (`TuiApp.ciAct`, answered by
+    ## `host/ci_host_source`).
     kind*: CiActKind
     index*: int
     rowId*: string
+    uri*: string
+      ## ciaLogControl: the CI log the toolbar is of (`ct-ci://…`).
 
   CiActResult* = object
     note*: string

@@ -75,7 +75,7 @@ func kindOfPart(part: string): HitKind =
   of $gcpCode: hkEditorText
   of $gcpTab: hkTab
   of $gcpEventHeader, $gcpScratchClose, $gcpValue, $gcpPosition,
-     $gcpStateControl, $gcpAddWatch:
+     $gcpStateControl, $gcpAddWatch, $gcpCiLogControl:
     hkControl
   of $gcpCallSearch: hkTextInput
   else: hkNone

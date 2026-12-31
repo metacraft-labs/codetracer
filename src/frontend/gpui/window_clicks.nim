@@ -24,7 +24,9 @@
 ##     variable's path);
 ##   * the editor's gutter and code column of a row (`data-ct-row`);
 ##   * a call-trace row (`data-call-index`);
-##   * a pane tab in a strip (`data-ct-tab-pane`).
+##   * a pane tab in a strip (`data-ct-tab-pane`);
+##   * a control of a CI log's toolbar over the editor's lines
+##     (`data-ct-ci-log-control`, `main.drawCiLogToolbar`).
 ##
 ## A press bubbles in GPUI: a nested `Tree` node's ancestors hear the press on
 ## it too. The DEEPEST row answers and the rest of that one press is ignored
@@ -95,6 +97,9 @@ type
       ## A row or control of a plugin's contributed pane: the key is the
       ## pane's qualified id, `node` the view node, `index` its option or row
       ## (-1 for the node itself). Sent to the plugin as a `view-event`.
+    gcpCiLogControl = "cilog"
+      ## A control of a CI log's toolbar (Follow output, Next error, Open
+      ## trace); the key is the control's id (`CiLogControlAttribute`).
 
   GClickButton* = enum
     gbLeft = "left"
@@ -139,6 +144,9 @@ const
     ## A strip tab's pane id (`main.drawNode`).
   FooterPositionAttribute* = "data-ct-footer-position"
     ## The footer's location (`main.drawFooter`).
+  CiLogControlAttribute* = "data-ct-ci-log-control"
+    ## A CI log toolbar control's id (`ci_log_toolbar.CiLogToolbarItemKind`,
+    ## `main.drawCiLogToolbar`).
   WindowRootAttribute* = "data-ct-window-root"
     ## The window's root (`main`), whose own pointer listener routes the
     ## window's presses; a row's press bubbles up to, not into, it.
@@ -279,6 +287,9 @@ template classifyClick(at: int; ctx: string; attrAt, up: untyped): GPaneClick =
     elif attrAt(at, FooterPositionAttribute).len > 0:
       c = GPaneClick(part: gcpPosition,
                      key: attrAt(at, FooterPositionAttribute))
+    elif attrAt(at, CiLogControlAttribute).len > 0:
+      c = GPaneClick(part: gcpCiLogControl,
+                     key: attrAt(at, CiLogControlAttribute))
     elif attrAt(at, CallRowAttribute).len > 0:
       try:
         c = GPaneClick(part: gcpCallRow,
@@ -427,6 +438,7 @@ proc findClickTarget*(r: GpuiRenderer; root: GpuiElement; part: GClickPart;
     of gcpEventRow: getAttribute(el, "data-row-index") == key
     of gcpCallRow: getAttribute(el, CallRowAttribute) == key
     of gcpTab: getAttribute(el, TabPaneAttribute) == key
+    of gcpCiLogControl: getAttribute(el, CiLogControlAttribute) == key
     of gcpPosition, gcpAddWatch, gcpCallSearch: true
     of gcpOriginHop:
       getAttribute(el, StateOriginHopAttribute) & "#" &

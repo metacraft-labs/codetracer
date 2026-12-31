@@ -232,6 +232,7 @@ import ./test_results_leaf     # PLAT-53: Test Results, drawn natively
 import ./ci_panel_leaf         # CTFEAT-M4: CI panel, drawn natively
 import ./sequence_diagram_pane   # the multi-process Sequence Diagram, drawn natively
 import ../viewmodel/viewmodels/ci_panel_vm
+import ../viewmodel/viewmodels/ci_log_toolbar   # a CI log's toolbar, as a value
 import ../viewmodel/host/native_ci_host   # CTFEAT-M4: `ct ci --json` behind it
 import ./problems_leaf         # PLAT-55: Problems, drawn natively
 import ./verification_leaf     # PLAT-63: Verification, drawn natively
@@ -1269,6 +1270,8 @@ proc sessionEditShown(): bool
   ## welcome tabs.
 proc editRootShown(): string
   ## Forward-declared; defined with the folder tabs' Files tree.
+proc forgetClosedCiLogs()
+  ## Forward-declared for a root's release; defined with the CI logs.
 proc agentHarborTabShown(): bool
   ## CTF-M3: forward-declared; defined with the welcome tabs.
 proc copyToClipboard(text, what: string)
@@ -1414,6 +1417,39 @@ proc editLowLevelShown(): bool =
 proc gEditorSettings(): EditorSettings
   ## The window's editor settings (defined with `gEditorPrefs` below).
 
+var
+  gCiEditor: EditorVM = nil
+    ## The `EditorVM` the CI panel opens its logs in (`openRunLog`) and
+    ## re-fills (`refreshOpenLogTabs`), as the desktop's panel with no
+    ## session holds them in one of its own (`ui/ci_panel
+    ## .ensureFallbackEditorVM`): a log arm's text is its file's, and its
+    ## toolbar (`drawCiLogToolbar`) that file's state.
+
+const
+  CiLogToolbarRowPx = GpuiEditorRowPx
+    ## A CI log's toolbar row (`drawCiLogToolbar`) is one editor row high, so
+    ## it takes exactly one of the rows the pane shows (`ciLogToolbarRows`).
+
+proc ciLogToolbarShown(arm: GpuiEditArm): bool =
+  ## `arm` is a CI log with a toolbar over its lines: a read-only arm whose
+  ## file the CI `EditorVM` holds.
+  not arm.isNil and arm.readOnly and not gCiEditor.isNil and
+    gCiEditor.ciLogToolbarFor(arm.path).len > 0
+
+proc ciLogToolbarShown(): bool = ciLogToolbarShown(openArm)
+
+proc ciLogToolbarDrawn(): bool =
+  ## The toolbar is over the editor's rows now: the shown arm's, in Edit
+  ## mode, on the surface drawn from it (`drawCiLogToolbar`).
+  ciLogToolbarShown() and gEditorSurface.productMode == pmEdit and
+    gEditorSurface.path == openArm.path
+
+proc ciLogToolbarRows(arm: GpuiEditArm): int =
+  ## The editor rows the toolbar takes from the pane over `arm`: its height
+  ## over the row pitch, so the arm's surface asks for no row the pane cannot
+  ## show and Follow output's last line is drawn, not clipped below.
+  if ciLogToolbarShown(arm): CiLogToolbarRowPx div GpuiEditorRowPx else: 0
+
 proc redrawEditor() =
   ## PLAT-44. Redraw the editor pane from the arm's CURRENT document.
   ##
@@ -1430,11 +1466,13 @@ proc redrawEditor() =
                 isHeading(nthChild(editPane, 0)): 1 else: 0
   while childCount(editPane) > keep:
     r.removeChild(editPane, nthChild(editPane, childCount(editPane) - 1))
+  # A CI log's toolbar row takes one of the pane's rows.
+  let rows = max(1, editViewportRows - ciLogToolbarRows(openArm))
   # OQ-F7: the window's find session, when it is open over this document.
   if gFind.open and gFind.owner == "editor:" & openArm.path:
-    gEditorSurface = openArm.surfaceOf(editViewportRows, gFind, gEditorSettings())
+    gEditorSurface = openArm.surfaceOf(rows, gFind, gEditorSettings())
   else:
-    gEditorSurface = openArm.surfaceOf(editViewportRows, gEditorSettings())
+    gEditorSurface = openArm.surfaceOf(rows, gEditorSettings())
   for row in gEditorSurface.rows.mitems:
     row.hinted = row.line == gEditorPointer.hintLine and row.mark == emNone
   # HSF-E11: the generated-C listing's cross-reference, both ways, as a
@@ -2014,6 +2052,10 @@ proc releaseRoot(root: string; exceptSerial = -1) =
   ## it.
   gRootEditArm.del(root)
   let closed = releaseUncovered(gEditArms, rootsInUse(exceptSerial))
+  # A CI log is a buffer like any other, keyed under the root it was opened
+  # in: one no root in use covers any more was released here, and is
+  # forgotten with its arm and its file closed, so it is never re-filled.
+  forgetClosedCiLogs()
   traceGesture("edit state released: " & root & ", " & $closed &
                " file(s) closed")
 
@@ -3266,6 +3308,64 @@ proc applyWordWrapToDocuments(cols: int) =
     gDebugDocs[path].settings = wrapSettingsFor(cols,
                                                 gDebugDocs[path].settings.policy)
 
+const
+  CiLogToolbarAttribute = "data-ct-ci-log-toolbar"
+    ## On a CI log's toolbar row: the URI of the log it is of.
+  CiLogBadgeAttribute = "data-ct-ci-log-badge"
+    ## On a badge of it (Read-only, Live): its words.
+  CiLogToolbarGapPx = 12
+  CiLogControlPadPx = 8
+
+proc drawCiLogToolbar(r: GpuiRenderer; pane: GpuiElement) =
+  ## A CI log's toolbar, the desktop's `.ci-virtual-log-toolbar` over the
+  ## log's lines (`isonim_ci_log_tab_view.renderCiLogTab`): its badges, then
+  ## its controls, as `ci_log_toolbar.ciLogToolbarOf` says under the
+  ## desktop's conditions. It is the editor's first row after the heading,
+  ## where the notice stands for any other document; a press on a control is
+  ## `window_clicks`' (`CiLogControlAttribute`, answered by
+  ## `pressCiLogControl`). Drawn only over the shown arm of a CI log.
+  if not ciLogToolbarDrawn():
+    return
+  let items = gCiEditor.ciLogToolbarFor(openArm.path)
+  let bar = r.createElement("div")
+  r.setAttribute(bar, CiLogToolbarAttribute, openArm.path)
+  for (k, v) in [("display", "flex"), ("flex-direction", "row"),
+                 ("flex-shrink", "0"), ("items", "center"),
+                 ("gap", $CiLogToolbarGapPx & "px"),
+                 ("height", $CiLogToolbarRowPx & "px")]:
+    r.setStyle(bar, k, v)
+  for item in items:
+    let el = r.createElement("div")
+    r.setStyle(el, "white-space", "pre")
+    r.setStyle(el, "flex-shrink", "0")
+    r.setStyle(el, "padding-left", $CiLogControlPadPx & "px")
+    r.setStyle(el, "padding-right", $CiLogControlPadPx & "px")
+    r.setStyle(el, "rounded", "4px")
+    if item.pressable:
+      r.setAttribute(el, CiLogControlAttribute, $item.kind)
+      r.setStyle(el, "color", DesignTokenHex[dtColorsUiTextPrimaryBody][dmDark])
+      r.setStyle(el, "background-color",
+                 DesignTokenHex[dtColorsUiSurfaceInputDefault][dmDark])
+    else:
+      r.setAttribute(el, CiLogBadgeAttribute, item.label)
+      r.setStyle(el, "color",
+                 if item.kind == ctiLive:
+                   DesignTokenHex[dtColorsUiTextInformationPrimary][dmDark]
+                 else: DesignTokenHex[dtColorsUiTextPrimaryBodySubtle][dmDark])
+      r.setStyle(el, "border-width", "1px")
+      r.setStyle(el, "border-color",
+                 if item.kind == ctiLive:
+                   DesignTokenHex[dtColorsUiBorderInformation][dmDark]
+                 else: DesignTokenHex[dtColorsUiBorderSecondary][dmDark])
+    r.appendChild(el, r.createTextNode(item.label))
+    r.appendChild(bar, el)
+  let first = if childCount(pane) > 0 and isHeading(nthChild(pane, 0)): 1
+              else: 0
+  if childCount(pane) > first:
+    r.insertBefore(pane, bar, nthChild(pane, first))
+  else:
+    r.appendChild(pane, bar)
+
 proc drawEditorBody(r: GpuiRenderer; pane: GpuiElement;
                     sticky: seq[tuple[line: int; text: string; top: int]] = @[];
                     firstRowInsetPx = 0) =
@@ -3303,6 +3403,8 @@ proc drawEditorBody(r: GpuiRenderer; pane: GpuiElement;
                        gEditorView.contentCols, editorCaretMark(),
                        gLayoutSettings.overflowMarkers, sticky,
                        firstRowInsetPx)
+  # A CI log's toolbar over its lines (the desktop's log tab).
+  drawCiLogToolbar(r, pane)
   if gFind.open and gFind.owner == "editor:" & gEditorSurface.path:
     # OQ-F7: the folder window's widget over its arm's document.
     if not openArm.isNil and gEditorSurface.productMode == pmEdit:
@@ -7981,7 +8083,9 @@ proc showEditShell(r: GpuiRenderer; folder: string; arm: GpuiEditArm;
                                                   folder))
     gEditorTab = "Editor"
   else:
-    gEditorSurface = arm.surfaceOf(editViewportRows, gEditorSettings())
+    # A CI log's toolbar row takes one of the pane's rows.
+    gEditorSurface = arm.surfaceOf(
+      max(1, editViewportRows - ciLogToolbarRows(arm)), gEditorSettings())
     gEditorTab = armTabLabel(arm)
   # The editor leaf is drawn again for this surface (`adoptNewLeaves`).
   for id in [$paneEditor, $paneFileTree, $paneVcs]:
@@ -10611,7 +10715,10 @@ proc installCiHost() =
   ## The window's CI ViewModel and the host that feeds it from `ct ci`.
   if not gCiVM.isNil:
     return
-  gCiVM = createCiPanelVM()
+  # No session's store: the logs' lines are all this `EditorVM` holds.
+  gCiEditor = createEditorVM(createReplayDataStore(
+    newMockBackendService(autoRespond = false).toBackendService()))
+  gCiVM = createCiPanelVM(gCiEditor)
   gCiHost = newNativeCiHost(gCiVM,
     ctBinary = proc(): string = nativeCtBinary(),
     resolveFolder = proc(id: string): string = recordingFolderOf(id),
@@ -10664,13 +10771,22 @@ proc ciLogNeedsEditModeNote(): string =
   else: CiLogNeedsEditModeReason & "; " & chord & " switches to Edit mode"
 
 proc ciLogTextOf(log: CiOpenLog): string =
-  ## The log's text as the editor shows it: the run's lines, or the one
-  ## process's (`openProcessLog`'s filter), without their ANSI codes.
-  var tab = VirtualFileTab(uri: log.uri, runId: log.runId, pid: log.pid)
-  for ln in gCiVM.runLogs.val.getOrDefault(log.runId, @[]):
-    if log.pid.isNone or ln.pid == log.pid:
-      tab.lines.add ln
-  tab.plainContent
+  ## The log's text as the editor shows it: its file's lines in the CI
+  ## `EditorVM` (the run's, or the one process's: `openProcessLog`'s
+  ## filter), without their ANSI codes.
+  let tab = gCiEditor.virtualFileOf(log.uri)
+  if tab.isSome: tab.get().plainContent else: ""
+
+proc followCiLog(arm: GpuiEditArm) =
+  ## Follow output: while it is on, the log's caret goes to its last line,
+  ## as the desktop's `EditorVM.cursorLine` does when the file is opened or
+  ## re-filled (`ci_log_toolbar.followedLine`); the editor's surface keeps
+  ## the caret in view. Each arm has its own caret, so the log followed is
+  ## the one re-filled.
+  let line = gCiEditor.followedLine(arm.path)
+  if line > 0:
+    arm.doc.moveCaretTo(line - 1, 0)
+    traceGesture("ci log: followed " & arm.path & " to line " & $line)
 
 proc openCiLog(r: GpuiRenderer; tab: VirtualFileTab): string =
   ## `tab`, just opened on the ViewModel, in the editor as a READ-ONLY
@@ -10687,6 +10803,8 @@ proc openCiLog(r: GpuiRenderer; tab: VirtualFileTab): string =
              elif openArm.isNil: ""
              else: editFolderRoot(openArm.root)
   if root.len == 0:
+    # Not opened: the file is not kept either.
+    gCiEditor.closeVirtualFile(tab.uri)
     return ciLogNeedsEditModeNote()
   var known = false
   for o in gCiOpenLogs:
@@ -10703,14 +10821,45 @@ proc openCiLog(r: GpuiRenderer; tab: VirtualFileTab): string =
                                                    gEditorSettings()))
   else:
     discard arm.refreshVirtualReadOnly(tab.plainContent, gEditorSettings())
+  followCiLog(arm)
   openArm = arm
   if folderShown() or sessionEditShown():
     gRootEditArm[root] = arm
   redrawEditor()
   revealOpenedEditor(r)
+  # The toolbar's controls are new elements: a press must find them wired.
+  wireClicks(r)
   traceGesture("ci: opened " & tab.uri & " read-only in the editor, focus " &
                gFocusPane)
   ""
+
+proc forgetClosedCiLogs() =
+  ## The CI logs whose buffers are gone — released by `releaseRoot` because
+  ## no root in use covers them (`releaseUncovered`): forgotten, and their
+  ## files closed in the CI `EditorVM`, so they are neither re-filled
+  ## (`refreshOpenLogTabs` skips a closed file) nor kept.
+  ##
+  ## A log's buffer is keyed under the root the CI pane's editor showed when
+  ## it was opened (`editBufferKey(root, uri)`, the URI kept as it is), so
+  ## that root covers it, as it covers its files, and so does any root
+  ## around it: the log stays open for as long as that editor's root is in
+  ## use, and goes with it, not when some other root goes.
+  if gCiEditor.isNil:
+    return
+  var uris: seq[string]
+  for log in gCiOpenLogs:
+    uris.add log.uri
+  let closed = ciLogsClosed(uris, gEditArms)
+  if closed.len == 0:
+    return
+  var kept: seq[CiOpenLog]
+  for log in gCiOpenLogs:
+    if log.uri in closed:
+      gCiEditor.closeVirtualFile(log.uri)
+      traceGesture("ci: closed " & log.uri)
+    else:
+      kept.add log
+  gCiOpenLogs = kept
 
 proc refillCiLogs(): bool =
   ## Every CI log open in the editor re-filled, in its own arm, from the
@@ -10720,15 +10869,39 @@ proc refillCiLogs(): bool =
   ## opened or focused; the shown one is drawn again. Whether one changed.
   if gCiVM.isNil:
     return false
+  forgetClosedCiLogs()
   for log in gCiOpenLogs:
     let text = ciLogTextOf(log)
     for arm in gEditArms.values:
       if arm.readOnly and arm.path == log.uri and
          arm.refreshVirtualReadOnly(text, gEditorSettings()):
         result = true
+        followCiLog(arm)
         traceGesture("ci: refilled " & log.uri)
         if arm == openArm:
           redrawEditor()
+
+proc pressCiLogControl(r: GpuiRenderer; control: string) =
+  ## A press on a control of the shown CI log's toolbar (`drawCiLogToolbar`),
+  ## by its id: the desktop button's call (`pressCiLogToolbarItem`), the
+  ## caret put where it puts the `EditorVM`'s cursor, the editor drawn again
+  ## with the toolbar's new state.
+  if openArm.isNil or not openArm.readOnly or gCiEditor.isNil:
+    return
+  var kind: CiLogToolbarItemKind
+  try:
+    kind = parseEnum[CiLogToolbarItemKind](control)
+  except ValueError:
+    traceGesture("ci log: no control " & control)
+    return
+  let line = gCiEditor.pressCiLogToolbarItem(openArm.path, kind)
+  if line > 0:
+    openArm.doc.moveCaretTo(line - 1, 0)
+  traceGesture("ci log: pressed " & control & " on " & openArm.path &
+               ", caret line " & $caretLine(openArm.doc))
+  sayCiNote(r)
+  redrawEditor()
+  wireClicks(r)
 
 proc pollCiHost(r: GpuiRenderer): bool =
   ## CTFEAT-M4: `ct ci` commands that ended, settled into the pane, and the
@@ -10740,6 +10913,12 @@ proc pollCiHost(r: GpuiRenderer): bool =
   sayCiNote(r)
   traceGesture("ci settled: " & gCiVM.headline.val)
   discard refillCiLogs()
+  if not openArm.isNil and openArm.readOnly and isCiVirtualUri(openArm.path):
+    # The shown log's toolbar follows its file's state (Live, the error
+    # count, a trace named) even when its text did not change; its controls
+    # are new elements, wired for a press.
+    redrawEditor()
+    wireClicks(r)
   drawCiPane(r)
   true
 
@@ -14249,6 +14428,15 @@ proc pressAgent(r: GpuiRenderer; x, y: int): bool =
   armHoverTick()
   true
 
+proc editorRowsTopPx(i: int): int =
+  ## The window y where the editor's first drawn row starts, in the pane of
+  ## node `i`: its body, its top inset (`editorTopInsetPx`), what is drawn
+  ## above the rows, and a CI log's toolbar row (`drawCiLogToolbar`). Every
+  ## pointer position and line position on the editor's rows is measured
+  ## from here.
+  gGeom.nodes[i].body.y + editorTopInsetPx() + EditorLinesAbovePx +
+    (if ciLogToolbarDrawn(): CiLogToolbarRowPx else: 0)
+
 proc editorRowAt(y: int): WrappedEditorRow =
   ## The editor's DISPLAY row drawn at window y (the rows below the source
   ## statement, `GpuiEditorRowPx` each, past the loop controls drawn above
@@ -14261,7 +14449,7 @@ proc editorRowAt(y: int): WrappedEditorRow =
   let rows = wrappedEditorRows(gEditorSurface)
   if rows.len == 0:
     return
-  let top = gGeom.nodes[i].body.y + editorTopInsetPx() + EditorLinesAbovePx
+  let top = editorRowsTopPx(i)
   var rowTop = top
   var prevLine = 0
   for k, w in rows:
@@ -14285,7 +14473,7 @@ proc editorYOfLine(line: int): int =
     return 0
   for k, w in wrappedEditorRows(gEditorSurface):
     if w.line == line:
-      return gGeom.nodes[i].body.y + editorTopInsetPx() + EditorLinesAbovePx +
+      return editorRowsTopPx(i) +
              k * GpuiEditorRowPx + zonesAbove(line) * LoopZonePx +
              GpuiEditorRowPx div 2
   0
@@ -16162,7 +16350,8 @@ proc onPaneClick(c: GPaneClick) =
      unpinButtonRect().contains(c.x, c.y):
     return
   # K19: an Edit window has no session, and its Files tree is its own.
-  if gSession.isNil and c.part notin {gcpFileNode, gcpGutter, gcpCode}:
+  if gSession.isNil and
+     c.part notin {gcpFileNode, gcpGutter, gcpCode, gcpCiLogControl}:
     return
   # PLAT-70 Part B: a press on a `…` or a column separator is the table's
   # gesture; GPUI hands the row under it the press first, and the row must
@@ -16192,6 +16381,12 @@ proc onPaneClick(c: GPaneClick) =
                       ContextTarget(pane: paneFileTree, path: e.path, text: c.key),
                       menu = vm.fileTreeContextMenuOf(e.path), x = c.x, y = c.y)
     return
+  if c.part == gcpCiLogControl:
+    # A CI log's toolbar: the desktop's buttons are pressed with the
+    # primary button (a log opens only in an Edit window's arm).
+    if c.button == gbLeft:
+      pressCiLogControl(r, c.key)
+    return
   if gSession.isNil:
     # An Edit window: its gutter and text are the shared pointer model's, with
     # the window's own points (Editor-Pane.md MC.5).
@@ -16207,7 +16402,7 @@ proc onPaneClick(c: GPaneClick) =
     return
   let session = gSession.session
   case c.part
-  of gcpNone, gcpFileNode: discard
+  of gcpNone, gcpFileNode, gcpCiLogControl: discard
   of gcpEventRow:
     # K24 / K25.
     runElementGesture(r, gestureOfClick(c), paneEventLog, ekRow,
