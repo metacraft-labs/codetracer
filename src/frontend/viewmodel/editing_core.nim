@@ -698,6 +698,32 @@ proc applyResolved*(d: var EditingDocument; res: EditingResolution;
   KeyApplication(outcome: outcome, operations: ops, resolution: res.kind,
                  timedOut: res.timedOut)
 
+proc wouldEditIfWritable*(d: EditingDocument; res: EditingResolution;
+                          nowMs: int64): bool =
+  ## Whether `res` would change this read-only document's text if the
+  ## read-only filter were off. A front end asks it BEFORE `applyResolved`,
+  ## so it can say why an edit did nothing.
+  ##
+  ## The core reports a refused change as "the state did not move"
+  ## (`operations.commitChange`). `applyResolved` therefore answers `eoMoved` for
+  ## a refused delete, the same as for a delete with nothing to delete, and
+  ## its outcome cannot tell the two apart. This can: it runs the same
+  ## resolution, through the same pure `applyResolution`, on a copy of the
+  ## state with only `tfReadOnly` taken off. A protected range stays, so its
+  ## refusals are not counted as the read-only filter's. `d` is not touched.
+  if not d.isReadOnly or res.kind notin {erOperation, erCharacter}:
+    return false
+  var trial = d.state
+  var kept: seq[TransactionFilter] = @[]
+  for f in trial.filters:
+    if f.kind != tfReadOnly: kept.add f
+  trial.filters = kept
+  var local = res
+  local.pending = PendingChords()
+  let (next, _) = applyResolution(trial, local, d.keySettings, nowMs,
+                                  d.viewportRows)
+  next.docChangedFrom(d.state.docText)
+
 func followedViewportTop*(top, caretLine, rows: int; margin = 0): int =
   ## The first visible line after the minimal scroll that brings `caretLine`
   ## into a `rows`-high window starting at `top` — ONE rule for every

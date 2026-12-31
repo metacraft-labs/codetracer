@@ -18,6 +18,8 @@
 ##     without being opened twice;
 ##   * `editor.toggle-read-only` (`Ctrl+E`) refuses a CI log, which stays
 ##     read-only, and Run's write-first writes nothing for it;
+##   * no operation of the editor's vocabulary, run by name, changes a CI
+##     log, and each one that would have edited it says why it did not;
 ##   * `:e!` refuses a CI log; a closed log is forgotten, and *Reopen File*
 ##     passes over it to the newest closed real file, as the desktop's Reopen
 ##     reopens editor tabs only;
@@ -35,6 +37,8 @@ when defined(posix) and not defined(js):
   from std/posix import nil
 
   import ../../../common/assertion_tally
+  import ../../viewmodel/editing_core
+  import ../../viewmodel/editor/operations
 
   import codetracer_embed
 
@@ -49,7 +53,7 @@ when defined(posix) and not defined(js):
 
   # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
   # spelling as a RUNTIME assertion count.
-  const ExpectedAssertions = 64
+  const ExpectedAssertions = 71
 
   var countedAssertions = 0
 
@@ -322,6 +326,56 @@ when defined(posix) and not defined(js):
       discard s.rt.handleToken("X", 0)
       ck s.active().isDirty
       ck s.rt.writeBuffersForRun() == ""
+      ck s.writes == 0
+      s.close()
+
+    test "no editing operation run by name changes a CI log, and each says why":
+      # The whole vocabulary, by name, on the read-only log. Whether a name
+      # would have edited is asked of an independent oracle: a WRITABLE copy
+      # of the log's document, before the run, through the core's other named
+      # door (`applyNamed`, `applyOperation` directly; the runtime asks
+      # `applyResolution`). A copy shares nothing it could write
+      # (`SharedText` is never written).
+      let s = runLogOpened()
+      rq not s.active().isNil
+      var changed, silent, noisy, raised: seq[string]
+      var edits = 0
+      for op in operations():
+        s.active().moveCaretTo(1, 3)
+        var probe = s.active().doc
+        probe.setReadOnly(false)
+        var wouldEdit = false
+        try:
+          discard probe.applyNamed(op.name, OpArgs(), 0)
+          wouldEdit = probe.text != RunLogText
+        except CatchableError:
+          discard
+        s.rt.app.notification = ""
+        try:
+          discard s.rt.runNamedOperation(op.name, "", 0)
+        except CatchableError:
+          raised.add op.name
+        if s.active().text != RunLogText:
+          changed.add op.name
+        if wouldEdit:
+          inc edits
+          if s.rt.app.notification != VirtualDocumentReadOnlyReason:
+            silent.add op.name
+        elif s.rt.app.notification == VirtualDocumentReadOnlyReason and
+             op.name notin ["save", "save-all"]:
+          # A write is refused with the same sentence (`writeBuffers`: a CI
+          # log has no file), and changes no text.
+          noisy.add op.name
+      checkpoint("changed: " & $changed)
+      checkpoint("refused without the reason: " & $silent)
+      checkpoint("raised: " & $raised)
+      checkpoint("the reason without an edit: " & $noisy)
+      ck changed.len == 0
+      ck silent.len == 0
+      ck noisy.len == 0
+      ck raised.len == 0
+      # Not vacuous: the sweep reached the editing operations.
+      ck edits >= 20
       ck s.writes == 0
       s.close()
 

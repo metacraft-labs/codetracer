@@ -10013,6 +10013,10 @@ proc runEditorOperation(rt: TuiRuntime; buf: EditBuffer;
   if res.kind == erCharacter and not rt.app.editSession.isNil and
      rt.app.editSession.overwrite:
     discard buf.overwriteSpan()
+  # Asked before the edit: a read-only document answers a refused edit as
+  # one that did nothing (`wouldEditIfWritable`).
+  let refusable = res.kind == erOperation and
+                  buf.doc.wouldEditIfWritable(res, nowMs)
   let applied = rt.app.editSession.applyResolvedIn(buf, res, nowMs)
   if applied.outcome == eoChanged:
     rt.app.editSession.recordEdit(buf.path)
@@ -10036,8 +10040,7 @@ proc runEditorOperation(rt: TuiRuntime; buf: EditBuffer;
     rt.writeBuffers(res.spelling, all = "save-all" in applied.operations)
   elif "save-as" in applied.operations:
     rt.note("Save As takes a path: `:w` writes " & buf.path)
-  if applied.outcome == eoIgnored and res.kind == erOperation and
-     buf.doc.isReadOnly:
+  if refusable and applied.outcome != eoChanged:
     rt.note(if buf.readOnly: VirtualDocumentReadOnlyReason
             else: "the editor is read-only — Ctrl+E makes it writable")
   outcome.repaint = true
