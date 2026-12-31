@@ -36,6 +36,14 @@ const unkeptWhy = 'is on a volume that can be mounted without administrator righ
 fs.writeFileSync(path.join(work, 'unkept.json'), answer({ unkept: true, unkeptWhy,
   levels: [level(folder, ''), level(path.dirname(folder), unkeptWhy), level('/', "is the file system's root")] }));
 fs.writeFileSync(path.join(work, 'replaced.json'), answer({ identity: 'fs2:9:9:9' }));
+// Another folder, quick to answer, for a window that moves to it.
+const away = path.join(work, 'projects', 'away');
+fs.writeFileSync(path.join(work, 'away.json'), answer({ workspace: away, identity: 'fs2:4:5:6',
+  levels: [level(away, ''), level(path.dirname(away), ''), level('/', "is the file system's root")] }));
+// The same folder, with another folder offered above it than before.
+const elsewhere = path.join(work, 'elsewhere');
+fs.writeFileSync(path.join(work, 'shifted.json'), answer({
+  levels: [level(folder, ''), level(elsewhere, ''), level('/', "is the file system's root")] }));
 // The ledger's folder exists, so the module watches it: a file written there
 // makes every window ask again.
 const ledgerDir = path.join(work, 'ledger');
@@ -52,6 +60,8 @@ case "$2" in
             *slower) sleep 2.5; exec cat '${work}'/restricted.json ;;
             *esc) [ -e '${work}/fast' ] || sleep 0.5; exec cat '${work}'/"$(cat '${state}')".json ;;
             *slowr) [ -e '${work}/fast' ] || sleep 1; exec cat '${work}'/"$(cat '${state}')".json ;;
+            *away) exec cat '${work}'/away.json ;;
+            *twin) exec cat '${work}'/restricted.json ;;  # esc's folder, by another path
             *flip) if [ -e '${work}/flipped' ]; then exec cat '${work}'/restricted.json; fi
                    : > '${work}/flipped'; sleep 1.5; exec cat '${work}'/trusted.json ;;
           esac
@@ -76,7 +86,7 @@ const recorded = () => calls().filter((c) => c[1] === 'add' || c[1] === 'decline
 // With the file `fast`, the folders that answer late answer at once: a newer ask
 // then overtakes one already on its way.
 const fast = path.join(work, 'fast');
-async function fresh(start = 'restricted') {
+async function fresh(start = 'restricted', at = folder) {
   await wait(800);  // a slow `add` of the case before ends first, not into this one
   fs.writeFileSync(state, start + '\n');
   fs.rmSync(log, { force: true });
@@ -85,7 +95,7 @@ async function fresh(start = 'restricted') {
     webPreferences: { nodeIntegration: true, contextIsolation: false, backgroundThrottling: false } });
   await project.loadFile(path.join(work, 'project.html'));
   project.focus();
-  await trust.offer(project, folder);
+  await trust.offer(project, at);
   return project;
 }
 // Every window in the order it was made: a dialog that lost its parent link is
@@ -110,13 +120,17 @@ async function shown(project) {
 }
 // An answer the main process accepts closes the dialog, often before this
 // call returns: a dialog that is gone is no error here, the checks look at
-// what was recorded and at the window.
+// what was recorded and at the window. Any other failure ends the suite, so a
+// check that nothing was recorded cannot pass because no answer was sent.
 async function answerFrom(d, choice, lvl) {
+  if (d.isDestroyed()) return;
   try {
-    if (d.isDestroyed()) return;
     await d.webContents.executeJavaScript(
       `window.ctTrust.question().then((q) => window.ctTrust.answer(q.question, q.identity, ${JSON.stringify(choice)}, ${lvl}))`);
-  } catch (e) { /* the dialog closed */ }
+  } catch (e) {
+    // A window being destroyed can fail the call a moment before it says so.
+    if (!(await until(() => d.isDestroyed(), 1000))) throw e;
+  }
 }
 const key = (d, keyCode) => { d.webContents.sendInputEvent({ type: 'keyDown', keyCode }); d.webContents.sendInputEvent({ type: 'keyUp', keyCode }); };
 // A key as typed: Chromium activates a button on the character event.
@@ -492,9 +506,80 @@ async function main() {
     done(broken);
   }
 
+  { // a "not now" still on its way when the window opens another folder
+    const esc = path.join(work, 'projects', 'esc');
+    fs.mkdirSync(esc, { recursive: true });
+    fs.mkdirSync(away, { recursive: true });
+    const project = await fresh('restricted', esc);
+    const d = await shown(project);
+    d.close();  // "not now": its re-ask about esc takes half a second
+    await until(() => d.isDestroyed(), 1000);
+    await trust.offer(project, away);
+    // At once: esc's re-ask is still on its way, so a dialog that came only
+    // after it would be held back meanwhile.
+    const atOnce = dialogOf(project);
+    const n = await shown(project);
+    check(!!atOnce && atOnce === n && n !== d &&
+      await js(n, 'window.ctTrust.question().then((q) => q.identity)') === 'fs2:4:5:6',
+      'a "not now" on its way for one folder does not hold back the dialog of the next');
+    await wait(800);
+    check(recorded().length === 0, 'and the "not now" about the folder left records nothing');
+    done(project);
+  }
+
+  { // the same folder by another path while a "not now" for it is on its way
+    const esc = path.join(work, 'projects', 'esc');
+    const twin = path.join(work, 'projects', 'twin');
+    fs.mkdirSync(twin, { recursive: true });
+    const project = await fresh('restricted', esc);
+    const d = await shown(project);
+    d.close();  // "not now" about esc; the window moves before it is recorded
+    await until(() => d.isDestroyed(), 1000);
+    await trust.offer(project, twin);
+    const n = await shown(project);
+    check(!!n && n !== d && recorded().length === 0,
+      'a "not now" that comes to nothing offers the question again');
+    done(project);
+  }
+
+  { // the folders offered change while the dialog is open
+    const project = await fresh();
+    const d = await shown(project);
+    await wait(1100);
+    fs.writeFileSync(state, 'shifted\n');
+    touchLedger();
+    // The newest answer is taken (and the dialog still shows the old folders).
+    await until(() => trust.levels(project).includes(elsewhere));
+    await answerFrom(d, 'folder-above', 1);
+    await wait(800);
+    check(recorded().length === 0, 'a click on a folder the dialog no longer offers there records nothing');
+    const n = await shown(project);
+    check(!!n && n !== d && await js(n, 'document.getElementById("levels").textContent').then((t) => !!t && t.includes(elsewhere)),
+      'and the dialog is offered again with the folders that hold now');
+    done(project);
+  }
+
+  { // the ledger's folder is removed and made again
+    const project = await fresh();
+    await shown(project);
+    fs.rmSync(ledgerDir, { recursive: true, force: true });
+    await wait(300);
+    fs.mkdirSync(ledgerDir);
+    // The window gets the focus and asks again; that answer is taken before
+    // the decision is written, so only the watch can bring the decision.
+    fs.writeFileSync(state, 'shifted\n');
+    project.emit('focus');
+    await until(() => trust.levels(project).includes(elsewhere));
+    fs.writeFileSync(state, 'trusted\n');
+    touchLedger();
+    check(await until(() => trust.state(project) === 'tsTrusted', 3000),
+      "a decision written after the ledger's folder was made again is noticed without the focus");
+    done(project);
+  }
+
   fs.rmSync(work, { recursive: true, force: true });
   console.log(`CHECKS: ${checks}`);
-  app.exit(failed > 0 || checks !== 55 ? 1 : 0);
+  app.exit(failed > 0 || checks !== 61 ? 1 : 0);
 }
 
 app.whenReady().then(main).catch((e) => { console.log(`  [FAILED] the suite raised: ${e && e.stack || e}`); app.exit(1); });

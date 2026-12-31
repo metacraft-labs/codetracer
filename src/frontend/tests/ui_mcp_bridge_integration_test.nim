@@ -13,6 +13,17 @@
 
 include ../index/ipc_subsystems/acp_ipc
 
+import std/os as uiMcpTestOs
+
+const UiMcpServerScript = uiMcpTestOs.parentDir(uiMcpTestOs.parentDir(
+  currentSourcePath())) & "/index/codetracer_ui_mcp_server.mjs"
+  ## The checkout's own server, named by full path
+  ## (`CODETRACER_UI_MCP_SERVER_SCRIPT`), so the suite runs from any folder its
+  ## lane compiles it into (`main-process`).
+
+proc useUiMcpServerScript(path: cstring) {.importjs:
+  "process.env.CODETRACER_UI_MCP_SERVER_SCRIPT = #".}
+
 {.emit: """
 const assert = require('node:assert/strict');
 const http = require('node:http');
@@ -278,6 +289,7 @@ proc recordDispatched(payload: JsObject): cstring {.importjs: """
 })(#)""".}
 
 proc run() {.async.} =
+  useUiMcpServerScript(cstring(UiMcpServerScript))
   mainWindow = fakeWindowWithReply(proc(payload: JsObject) =
     let reqId = payload[cstring"requestId"].to(cstring)
     onUiMcpResponse(jsUndefined, js{
@@ -323,6 +335,9 @@ proc run() {.async.} =
     uiMcpTimeoutOverrideMs = 0
     stopUiMcpBridge()
 
-proc checkRun(future: Future[void]) {.
-  importjs: "(#).catch(error => { console.error(error); process.exitCode = 1; })".}
+proc checkRun(future: Future[void]) {.importjs: """(#).then(
+  () => console.log('[OK] the UI MCP bridge and its stdio server answer every tool, refuse bad tokens and time out'),
+  error => { console.error(error);
+             console.log('[FAILED] the UI MCP bridge and its stdio server answer every tool, refuse bad tokens and time out');
+             process.exitCode = 1; })""".}
 checkRun(run())

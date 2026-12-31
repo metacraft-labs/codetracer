@@ -11,5 +11,10 @@ module.exports.offer = proc(window: JsObject; folder: cstring): Future[void] =
   offerWorkspaceTrust(window, $folder)
 module.exports.state = proc(window: JsObject): cstring =
   cstring($windowTrust(window).state)
+module.exports.levels = proc(window: JsObject): cstring =
+  ## The folders the newest answer offers, one per line.
+  var text = ""
+  for level in windowTrust(window).levels: text.add level.folder & "\n"
+  cstring(text)
 module.exports.answerChannel = cstring(AnswerChannel)
 module.exports.questionChannel = cstring(QuestionChannel)

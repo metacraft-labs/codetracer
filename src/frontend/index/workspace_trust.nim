@@ -360,7 +360,8 @@ when defined(ctIndex) and not defined(server):
     dialog: JsObject           ## the dialog's window, or nil
     guard: DialogGuard
     asking: TrustView          ## what the open question is about, as the page shows it
-    declining: bool            ## a "not now" is on its way: no new dialog meanwhile
+    declining: string          ## the folder a "not now" on its way is about:
+                               ## no new dialog for it meanwhile
     closing: bool              ## the project window closes: no "not now"
     asked: int                 ## asks started, numbered
     taken: int                 ## the number of the ask whose answer `view` is
@@ -376,6 +377,9 @@ when defined(ctIndex) and not defined(server):
     dialogSessionReady = false
     ipcReady = false
     ledgerWatch: JsObject
+    ledgerWatched = ""
+      ## Which folder the watch is on (`folderKey`): one removed and made
+      ## again is another folder, and the old watch hears nothing of it.
     ledgerBusy = false
       ## One ledger write of this process at a time (`takeLedgerTurn`).
     reoffer: proc(w: WindowTrust)
@@ -472,26 +476,50 @@ when defined(ctIndex) and not defined(server):
       closeDialog(w)
     return true
 
+  proc watchLedger(path: string)
+
   proc refresh(w: WindowTrust) {.async.} =
-    ## Ask again: at focus, and when the ledger changed.
-    discard await w.ask()
+    ## Ask again: at focus, and when the ledger changed. A watch that was
+    ## dropped is set up again from the answer.
+    if await w.ask(): watchLedger(w.view.ledger)
+
+  proc folderKey(path: cstring): cstring {.importjs: """(function (p) {
+    try { var s = require('fs').statSync(p, { bigint: true });
+          return s.dev + ':' + s.ino + ':' + s.birthtimeNs; }
+    catch (e) { return ''; } })(#)""".}
+
+  proc dropLedgerWatch() =
+    if not ledgerWatch.isNil:
+      discard ledgerWatch.close()
+    ledgerWatch = nil
+    ledgerWatched = ""
 
   proc watchLedger(path: string) =
     ## The fast way to notice a decision of another process. It can miss one
     ## (the file replaced, its folder not there yet), so every window asks
-    ## again when it gets the focus as well.
-    if not ledgerWatch.isNil or path.len == 0: return
+    ## again when it gets the focus as well, and each answer checks that the
+    ## watch is still on the ledger's folder.
+    if path.len == 0: return
     let dir = path.parentDir
-    if not dirExists(cstring(dir)): return
+    let key = $folderKey(cstring(dir))
+    if not ledgerWatch.isNil:
+      if key.len > 0 and key == ledgerWatched: return
+      # On Linux and macOS a watched folder that is removed or moved rarely
+      # ends the watch with an error: it only stops reporting.
+      warnPrint "index: the trust ledger's folder changed; watching it again"
+      dropLedgerWatch()
+    if key.len == 0 or not dirExists(cstring(dir)): return
     try:
       ledgerWatch = fs.toJs.watch(cstring(dir), proc() =
         for w in toSeq(windows.values): discard refresh(w))
+      ledgerWatched = key
       # The folder removed or moved ends the watch (an error on Windows): ask
-      # at focus until the next window sets it up again.
+      # at focus until the next window sets it up again. A late error of a
+      # watch already replaced is about nothing watched now.
+      let mine = ledgerWatch
       ledgerWatch.on(cstring"error", proc(e: JsObject) =
         warnPrint "index: the trust ledger is no longer watched"
-        if not ledgerWatch.isNil: discard ledgerWatch.close()
-        ledgerWatch = nil)
+        if ledgerWatch == mine: dropLedgerWatch())
     except:
       warnPrint "index: the trust ledger cannot be watched; asking at focus only"
 
@@ -508,28 +536,47 @@ when defined(ctIndex) and not defined(server):
     ledgerBusy = true
 
   proc accept(w: WindowTrust; choice: TrustChoice; level: int;
-              identity: string) {.async.} =
+              identity: string; shown = "") {.async.} =
     ## Record the answer to the question about the folder `identity`.
+    ## `shown` is the folder the dialog showed for the choice: a newer answer
+    ## that offers another folder at that place is not answered by it.
     var holding = false
+    # False while the click has neither been recorded nor answered by a new
+    # dialog: a click that comes to nothing offers the question again, once
+    # no "not now" holds it back any more.
+    var settled = false
     try:
       if choice == tcNotNow:
         # A close or Escape can come after the folder was decided in another
         # window: ask first, and record nothing when it is no longer open, or
         # when the project window closes meanwhile.
-        w.declining = true
+        w.declining = identity
         await takeLedgerTurn()
         holding = true
         if not await w.ask(): return
         # A re-ask that failed cannot tell whether trust was given meanwhile:
         # recording "not now" could replace it (the last row wins), so
         # nothing is recorded and the next opening asks again.
-        if w.view.answered or effective(w).state == tsTrusted: return
+        if w.view.answered or effective(w).state == tsTrusted:
+          settled = true
+          return
+      elif not w.view.unkept:
+        # The turn can take seconds behind another window's "not now": what
+        # is recorded is checked against the answer known after it.
+        await takeLedgerTurn()
+        holding = true
       if w.view.identity != identity:
         # Another folder lies at the path now: the answer was not about it.
         warnPrint "index: the folder changed while the trust dialog was open"
         return
       let folder = w.view.chosenFolder(choice, level)
-      if folder.len == 0: return
+      if folder.len == 0 or
+          (choice != tcNotNow and shown.len > 0 and folder != shown):
+        # The folders offered changed since the dialog showed them: the
+        # click was about another folder, so nothing is recorded and the
+        # question is asked again with what holds now.
+        warnPrint "index: the folders the trust dialog offered changed; asking again"
+        return
       if w.view.unkept:
         # Nothing is stored for this volume: trust lasts while windows on
         # this folder are open, and "not now" is not remembered.
@@ -539,6 +586,7 @@ when defined(ctIndex) and not defined(server):
             if other.view.identity == w.view.identity and not other.closing:
               holdWindowOnly(other)
               if other != w: closeDialog(other)
+        settled = true
       else:
         if not holding:
           await takeLedgerTurn()
@@ -546,10 +594,12 @@ when defined(ctIndex) and not defined(server):
         let recorded = await recordChoice(trustCt, choice, folder)
         ledgerBusy = false
         holding = false
+        settled = true
         if recorded: await refresh(w)
     finally:
-      w.declining = false
+      if w.declining == identity: w.declining = ""
       if holding: ledgerBusy = false
+      if not settled and not w.closing and not reoffer.isNil: reoffer(w)
     infoPrint "index: workspace trust: ", $effective(w).state
 
   proc ensureDialogSession() =
@@ -607,14 +657,15 @@ when defined(ctIndex) and not defined(server):
         return
       # A choice the dialog did not offer (a refused level, one that is not
       # there) is no answer: the question stays open.
-      if w.view.chosenFolder(choice, level.to(int)).len == 0:
+      let shown = w.asking.chosenFolder(choice, level.to(int))
+      if shown.len == 0:
         return
       # The newest answer is about the folder asked about: a replaced one
       # ended the question already (`ask`).
       if w.view.identity != w.guard.identity: return
       let asked = w.guard.identity
       closeDialog(w)
-      discard accept(w, choice, level.to(int), asked))
+      discard accept(w, choice, level.to(int), asked, shown))
 
   proc openDialog(w: WindowTrust) =
     ## Offer the dialog, without taking the focus (§2.3).
@@ -694,7 +745,7 @@ when defined(ctIndex) and not defined(server):
     infoPrint "index: workspace trust: ", $now.state
     if now.state == tsRestricted and not w.view.answered and
         w.view.levels.len > 0 and w.dialog.isNil and not w.closing and
-        not w.declining:
+        w.declining != w.view.identity:
       openDialog(w)
 
   reoffer = proc(w: WindowTrust) =

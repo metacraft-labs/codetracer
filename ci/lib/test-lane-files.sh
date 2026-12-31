@@ -1701,6 +1701,12 @@ test_lane_files() {
 		# `workspace_trust_main_test.nim`: how `index/workspace_trust.nim`
 		# reads `ct trust answer`, runs ct, and guards the trust dialog.
 		echo src/frontend/tests/workspace_trust_main_test.nim
+		# `ui_mcp_bridge_integration_test.nim`: the agent's UI MCP bridge
+		# (`acp_ipc`, `ui_mcp_bridge`) and the stdio server it starts,
+		# `index/codetracer_ui_mcp_server.mjs`, which the suite names by full
+		# path. A JavaScript program, so it runs here, under node, and not
+		# in the native lane.
+		echo src/frontend/tests/ui_mcp_bridge_integration_test.nim
 		echo src/frontend/tests/index_server_binds_loopback_test.nim
 		# `review_session_argument_test.nim`: `--review-session` through the real
 		# `parseArgs`: the session is there, its file and directory are gone.
