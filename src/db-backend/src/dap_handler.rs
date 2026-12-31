@@ -2930,6 +2930,24 @@ impl Handler {
         }
         if !hit_breakpoint {
             self.send_notification(NotificationKind::Info, "No breakpoints were hit!", false, sender)?;
+            // For reverse continue on non-materialized (rr) traces: when no
+            // breakpoint was hit, rr ran backward past all user breakpoints to
+            // the very beginning of the recording — before `main()`, in runtime
+            // init / dynamic-linker code that has no source-level debug info.
+            // `load_location` there returns an empty path, so `complete_move`
+            // would emit a `ct/complete-move` with no valid source position and
+            // the gutter arrow would disappear.
+            //
+            // Fix: reposition at the entry of `main()` (the first user source
+            // line), exactly as the materialized replay's "beginning" already is.
+            // This matches the user's expectation — backward past everything →
+            // land at the program's start — and keeps the arrow visible.
+            if !forward
+                && self.trace_kind == TraceKind::Recreator
+                && let Err(e) = self.replay.run_to_entry()
+            {
+                warn!("reverse continue: run_to_entry after reaching beginning failed: {e:?}");
+            }
         }
         self.step_id = self.replay.current_step_id();
         Ok(())
