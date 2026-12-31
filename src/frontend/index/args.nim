@@ -5,12 +5,26 @@ import
   ../lib/[ jslib, electron_lib ],
   ../../common/ct_logging
 
-proc reviewSessionUnlink*(path: cstring)
-    {.importjs: "try { require('fs').unlinkSync(#); } catch (_) {}".}
-  ## Remove the resolved-session handoff file `ct` wrote for this window,
-  ## after it has been read into memory (RV-6).  Swallowing the error is the
-  ## point: the file is a courtesy copy with no remaining reader, and a
-  ## read-only temp directory must not turn into a failed review.
+proc takeReviewSession*(path: cstring): cstring {.importjs: """(function (path) {
+  const fs = require('fs'), p = require('path'), env = process.env;
+  let text;
+  try { text = fs.readFileSync(path, 'utf8'); } catch (_) { return null; }
+  const folder = p.dirname(p.resolve(path));
+  const temporary = process.platform === 'win32' ? require('os').tmpdir() :
+    [env.TMPDIR, env.TEMP, env.TMP, env.TEMPDIR].find(set => set !== undefined) || '/tmp';
+  if (p.basename(path) === 'session.json' &&
+      p.basename(folder).startsWith('codetracer-review-session-') &&
+      p.dirname(folder) === p.resolve(temporary)) {
+    try { fs.unlinkSync(path); fs.rmdirSync(folder); } catch (_) {}
+  }
+  return text;
+})(#)""".}
+  ## The resolved session in the file at `path` (RV-6), or nil when it cannot be
+  ## read.  Where the file is the one `ct` wrote for this window
+  ## (`ct/review_session.writeResolvedReviewSession`: its name, its directory's
+  ## name, and that directory directly in the temporary folder, found as Nim's
+  ## `getTempDir` finds it), it is removed with its directory once read.  Any
+  ## other file stays.  Failing to remove must not stop the review opening.
 
 # <traceId>
 # --port <port>
@@ -20,6 +34,13 @@ proc reviewSessionUnlink*(path: cstring)
 # --caller-pid <callerPid>
 # # eventually if needed --backend-socket-host <backend-socket-host>
 proc parseArgs* =
+  # Taken first: every way out of this proc leaves the file read and removed.
+  let sessionAt = electronProcess.argv.find(cstring"--review-session") + 1
+  let sessionText =
+    if sessionAt in 1 ..< electronProcess.argv.len:
+      takeReviewSession(electronProcess.argv[sessionAt])
+    else: nil
+
   data.startOptions.screen = true
   data.startOptions.loading = false
   data.startOptions.record = false
@@ -146,16 +167,13 @@ proc parseArgs* =
         # Electron argument, not a user-facing flag.
         if i + 1 < args.len:
           data.startOptions.reviewSession = cast[DeepReviewSessionTranscript](
-            JSON.parse(fs.readFileSync(args[i + 1], cstring"utf8")))
-          # Read once, then unlinked.  This file is the *only* place a
+            JSON.parse(if sessionText.isNil: fs.readFileSync(args[i + 1], cstring"utf8")
+                       else: sessionText))
+          # Read once, and removed (`takeReviewSession`).  This file is the *only* place a
           # review's conversation content is ever written to disk, and the
           # whole point of storing a reference rather than a transcript
           # (DeepReview-GUI.md §2.1) is that conversation content does not
-          # accumulate in files that outlive the thing showing them.  It is
-          # already in memory by this line, so the copy on disk has no
-          # remaining reader.  Best-effort: failing to remove it must not stop
-          # the review opening.
-          reviewSessionUnlink(args[i + 1])
+          # accumulate in files that outlive the thing showing them.
           i += 2
           continue
         else:
