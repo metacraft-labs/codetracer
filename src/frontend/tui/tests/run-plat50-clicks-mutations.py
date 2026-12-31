@@ -722,17 +722,19 @@ ARMS = [
         "      leaf.vm = ViewModel(editFilesVMOf(folder))\n",
         "      discard folder\n",
         E_TREE, "GPUI's Edit mode Files leaf gets no model (the issue's state)"),
+    # GE2, GE3, GE10 RE-AIMED 2026-12-31 (Ctrl+F5's Edit mode for a replay
+    # tab): a file press opens in any Edit arrangement (`editModeShown`);
+    # every buffer is registered by `registerBuffer` — the shown file's at
+    # creation, which `openEditFile` and the Edit window's start both reach,
+    # so dropping one call site leaves the other; and `showEditShell` attaches
+    # the Files leaf for a folder tab (and a session in Edit mode).
     Arm("GE2", GPUIMAIN,
-        "    elif not openArm.isNil:\n      if openEditFile(e.path):\n",
-        "    elif not openArm.isNil:\n      if e.path.len < 0:\n",
+        "    elif editModeShown():\n      if openEditFile(e.path):\n",
+        "    elif editModeShown():\n      if e.path.len < 0:\n",
         E_OPEN, "a file press in an Edit window opens nothing"),
-    # GE3 RE-AIMED 2026-12-31: `openCiLog` registers the shown file the same
-    # way, so the needle carries `openEditFile`'s own `shown` line.
     Arm("GE3", GPUIMAIN,
-        "  let shown = joinTreePath(root, openArm.path)\n"
-        "  if not gEditArms.hasKey(shown):\n    gEditArms[shown] = openArm\n",
-        "  let shown = joinTreePath(root, openArm.path)\n"
-        "  if false:\n    gEditArms[shown] = openArm\n",
+        "    return held\n  gEditArms[key] = arm\n  arm\n",
+        "    return held\n  arm\n",
         E_OPEN, "opening a file drops the shown file's unsaved buffer"),
     Arm("GE4", GPUIMAIN,
         "  wireNativeFileOperations(result, proc(): string = root,\n    proc(res: FileTreeOperationResult) = editFileOperationDone(root, res))\n",
@@ -761,8 +763,8 @@ ARMS = [
         "    let vm = windowFilesVM()\n",
         E_LEAVE, "a press on a Files row does not leave the open field"),
     Arm("GE10", GPUIMAIN,
-        "  attachEditFiles(leafSet, tab.folder)   # K19: the folder's Files tree\n",
-        "  discard tab.folder\n",
+        "  attachEditFiles(leafSet, folder)   # K19: the folder's Files tree\n",
+        "  discard folder\n",
         E_TAB, "a folder tab's Files leaf gets no model"),
     # GE11 RE-AIMED 2026-11-09: `f9b44c8e7` grew the Edit window's exemption
     # (Verification, Constraints); the Files entries leave it, so an Edit

@@ -237,34 +237,42 @@ suite "a CI log's virtual arm is read-only, not only unsaveable":
       removeDir(dir)
 
 suite "a closed folder lets its documents go":
-  test "closing a folder tab releases its arm and the files opened in it":
+  test "a buffer no root in use covers is released, once; a covered one is kept":
     # The core keeps the last documents' derivations for a switch back;
-    # without the release a closed folder's files stayed alive in it.
-    var folderArms = initTable[int, GpuiEditArm]()
+    # without the release a closed folder's files stayed alive in it. A
+    # buffer lives while any root in use covers its file, whoever opened it:
+    # /r/src/x.nim, edited under /r, outlives /r while /r/src is open.
     var editArms = initTable[string, GpuiEditArm]()
-    let a = newGpuiEditArm("/closed", "a.nim", "let a = 1\nlet b = 2\n")
-    let b = newGpuiEditArm("/closed", "b.nim", "let c = 3\n")
+    let a = newGpuiEditArm("/r", "a.nim", "let a = 1\nlet b = 2\n")
+    let x = newGpuiEditArm("/r", "src/x.nim", "let c = 3\n")
     let other = newGpuiEditArm("/open", "c.nim", "let d = 4\n")
-    # `other` is derived first; then `a` is moved and edited; then a motion
-    # in `other` finds its derivation, leaving a's kept in the core.
+    # `other` is derived first; then `a` and `x` are moved and edited; then
+    # a motion in `other` finds its derivation, leaving theirs in the core.
     discard other.applyGpuiKey("right", [], 1)
     discard a.applyGpuiKey("right", [], 2)
     discard a.applyGpuiKey("x", [], 3)
-    discard other.applyGpuiKey("left", [], 4)
-    folderArms[7] = a
-    editArms["/closed/a.nim"] = a
-    editArms["/closed/b.nim"] = b
+    discard x.applyGpuiKey("z", [], 4)
+    discard other.applyGpuiKey("left", [], 5)
+    editArms["/r/a.nim"] = a
+    editArms["/r/src/x.nim"] = x
     editArms["/open/c.nim"] = other
+    ck "/r".covers("/r/src/x.nim") and "/r/src".covers("/r/src/x.nim")
+    ck not "/r/s".covers("/r/src/x.nim") and not "/r".covers("/r")
     ck a.doc.derivationsHeld()
-    releaseFolder(folderArms, editArms, 7, "/closed")
+    # /r leaves while /r/src and /open are in use: a.nim is released.
+    ck editArms.releaseUncovered(["/r/src", "/open"]) == 1
     ck not a.doc.derivationsHeld()
-    ck not b.doc.derivationsHeld()
-    ck not folderArms.hasKey(7)
-    ck not editArms.hasKey("/closed/a.nim") and not editArms.hasKey("/closed/b.nim")
+    ck not editArms.hasKey("/r/a.nim")
+    ck editArms.getOrDefault("/r/src/x.nim") == x
+    ck x.text.startsWith("z")
+    # /r/src leaves too: x.nim released now, and only once.
+    ck editArms.releaseUncovered(["/open"]) == 1
+    ck not editArms.hasKey("/r/src/x.nim")
+    ck editArms.releaseUncovered(["/open"]) == 0
     # Another folder's file is kept, with its derivation, and still edits.
     ck editArms.hasKey("/open/c.nim")
     ck other.doc.derivationsHeld()
-    discard other.applyGpuiKey("y", [], 5)
+    discard other.applyGpuiKey("y", [], 6)
     ck other.text.startsWith("y") or "y" in other.text
 
 whenEveryTestRan "CHECKS":

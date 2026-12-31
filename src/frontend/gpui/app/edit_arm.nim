@@ -31,7 +31,7 @@
 ## `test_gpui_edit_arm.nim` asserts that from this arm (PLAT-34 took the other
 ## route once, and a read-only buffer accepted a keystroke).
 
-import std/tables
+import std/[strutils, tables]
 import codetracer_embed
 
 import ../../view_vocabulary/editor_surface
@@ -131,21 +131,31 @@ proc release*(arm: GpuiEditArm) =
   ## document (`editing_core.releaseDocument`).
   arm.doc.releaseDocument()
 
-proc releaseFolder*(folderArms: var Table[int, GpuiEditArm];
-                    editArms: var Table[string, GpuiEditArm];
-                    serial: int; root: string) =
-  ## A folder tab is closed: its arm, and every file opened in it (the
-  ## buffers kept for opening again), are dropped and released.
-  if folderArms.hasKey(serial):
-    folderArms[serial].release()
-    folderArms.del serial
+proc covers*(root, key: string): bool =
+  ## Whether the open file `key` lies in the folder `root`, both spelled the
+  ## same way (absolute, resolved).
+  key.len > root.len and key.startsWith(root) and
+    (root[^1] in {'/', '\\'} or key[root.len] in {'/', '\\'})
+
+proc releaseUncovered*(editArms: var Table[string, GpuiEditArm];
+                       roots: openArray[string]): int =
+  ## A root's last user is gone: every open buffer (`editArms`, keyed by its
+  ## file) that none of `roots` — the roots still in use — covers is
+  ## released and dropped, once; one a root still in use covers keeps its
+  ## buffer, unsaved text and all, whoever opened it. How many were released.
   var gone: seq[string] = @[]
-  for path, arm in editArms:
-    if arm.root == root:
-      arm.release()
-      gone.add path
-  for path in gone:
-    editArms.del path
+  for key, arm in editArms:
+    var covered = false
+    for root in roots:
+      if root.len > 0 and root.covers(key):
+        covered = true
+        break
+    if not covered:
+      gone.add key
+  for key in gone:
+    editArms[key].release()
+    editArms.del key
+    inc result
 
 proc isDirty*(arm: GpuiEditArm): bool =
   not arm.readOnly and arm.text != arm.loadedText

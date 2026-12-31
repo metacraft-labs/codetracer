@@ -1209,8 +1209,10 @@ ARMS = [
         "    if false:\n      sessions[int(id)].close()\n",
         P3_ADD,
         "a closed tab's engine keeps running"),
+    # NT7 RE-AIMED 2026-12-31: a tab shows its session in the mode it is in
+    # (`showSessionInItsMode`, Ctrl+F5's Edit mode), the replay in Debug mode.
     Arm("NT7", GPUIMAIN,
-        "  discard gShell.app.activateTab(index)\n  showSession(r, gShell.app.activeSessionId())\n",
+        "  discard gShell.app.activateTab(index)\n  showSessionInItsMode(r, gShell.app.activeSessionId())\n",
         "  discard gShell.app.activateTab(index)\n",
         G3_ADD,
         "GPUI's tab click switches the strip, not the window"),

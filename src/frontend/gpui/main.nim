@@ -1264,6 +1264,11 @@ proc shownWelcome(): NativeWelcome
   ## PLAT-51: forward-declared; defined with the welcome tabs.
 proc drawWelcome(r: GpuiRenderer): GpuiElement
 proc folderShown(): bool
+proc sessionEditShown(): bool
+  ## `session.toggle-product-mode`: forward-declared; defined with the
+  ## welcome tabs.
+proc editRootShown(): string
+  ## Forward-declared; defined with the folder tabs' Files tree.
 proc agentHarborTabShown(): bool
   ## CTF-M3: forward-declared; defined with the welcome tabs.
 proc copyToClipboard(text, what: string)
@@ -1787,8 +1792,6 @@ var
     ## Nim's compile-time tracing (`host/native_nim_tracer`): the trace in
     ## flight, polled on the record tick (`pollGpuiNimTrace`).
     ## The top bar's run-tests, running (`native_host.startRecordTestJob`).
-  gFolderArms = initTable[int, GpuiEditArm]()
-    ## A folder tab's editing core (`app/edit_arm`), by the tab's serial.
   gLayoutSettings = productDefaults(lpGpui)
     ## PLAT-51: the focus highlight and live resize for this window — the
     ## remembered preference, then the flags (`--focus-highlight`,
@@ -1815,6 +1818,31 @@ var
     ## session (`GpuiShell.openWindow`'s own "window with no session" state).
     ## A shell of its own because a pane is in one window of a set at most
     ## (`wpPaneInTwoWindows`), and the editor is in both arrangements.
+  gSessionEditRoot = initTable[int, string]()
+    ## A replay session's Edit state (Mode-Transitions.md §2: the mode belongs
+    ## to the session), by the session's id: the project root `Ctrl+F5` put it
+    ## in Edit mode over. Kept while the session is back in Debug mode, so the
+    ## next switch finds its work (§5); dropped when the session closes or
+    ## ends (`leaveSessionEdit`).
+  gRootEditArm = initTable[string, GpuiEditArm]()
+    ## The editing core shown over each root (`editFolderRoot`'s spelling):
+    ## ONE per root, shared by every folder tab over it and every session in
+    ## Edit mode over it — the other files they opened are `gEditArms`',
+    ## keyed by path, so a folder tab and a session over one root edit one
+    ## buffer of each file. Released with them by the root's last user
+    ## (`releaseRoot`). A project with no file has no entry, so the next
+    ## switch lists it again.
+  gEditWindowRoot = ""
+    ## An Edit window's own project (`ct edit`), in `editFolderRoot`'s
+    ## spelling: its files are the window's, so closing a folder tab over the
+    ## same folder never releases them (`rootInUse`).
+  gSessionsInEdit: seq[int] = @[]
+    ## The ids of the replay sessions that are in Edit mode now: their tab
+    ## shows the Edit arrangement over their root, their replay untouched
+    ## behind it (§1: one toggle away).
+  gSessionEditShownId = -1
+    ## The session whose Edit mode is on screen (the Edit shell, with the
+    ## session's tab the active one), or -1.
 
 proc openInAgentHarbor(): proc(sessionId: string) =
   ## The window's `Open in Agent Harbor` on an approval request handed to
@@ -1940,6 +1968,68 @@ proc traceGesture(line: string) =
   if gestureTrace and line.len > 0:
     stderr.writeLine("gesture " & line)
 
+proc editFolderRoot(folder: string): string
+  ## Forward-declared; defined with the folder tabs' Files tree.
+
+proc rootUsers(root: string): int =
+  ## How many replay sessions hold Edit state over `root`.
+  for _, r in gSessionEditRoot:
+    if r == root: inc result
+
+proc folderTabOver(root: string; exceptSerial = -1): bool =
+  ## Whether a folder tab (other than `exceptSerial`) is open over `root`.
+  for t in gWelcomeTabs.tabs:
+    if t.kind == wtkFolder and t.serial != exceptSerial and
+       editFolderRoot(t.folder) == root:
+      return true
+  false
+
+proc rootInUse(root: string; exceptSerial = -1): bool =
+  ## Whether anything still edits `root`'s core: a replay session that has
+  ## Edit state over it, or a folder tab (other than `exceptSerial`) open
+  ## over it. Both count towards one use count, so the core outlives every
+  ## user but the last.
+  rootUsers(root) > 0 or folderTabOver(root, exceptSerial) or
+    (gEditWindowRoot.len > 0 and root == gEditWindowRoot)
+
+proc rootsInUse(exceptSerial = -1): seq[string] =
+  ## Every root something still edits: each session's in Edit mode (shown or
+  ## back in Debug), each folder tab's but `exceptSerial`'s, the Edit
+  ## window's.
+  for _, r in gSessionEditRoot:
+    result.add r
+  for t in gWelcomeTabs.tabs:
+    if t.kind == wtkFolder and t.serial != exceptSerial:
+      result.add editFolderRoot(t.folder)
+  if gEditWindowRoot.len > 0:
+    result.add gEditWindowRoot
+
+proc releaseRoot(root: string; exceptSerial = -1) =
+  ## `root`'s last user is gone: its core (`gRootEditArm`) forgotten, and
+  ## every open buffer no root still in use covers (`releaseUncovered`)
+  ## released, once — whichever root opened it. A buffer a folder nested in
+  ## `root`, or around it, still covers keeps its unsaved text and stays
+  ## shown there; no later switch or tab shows a released arm. Unsaved text
+  ## in a released buffer is dropped, as the desktop's `closeSession` drops
+  ## it.
+  gRootEditArm.del(root)
+  let closed = releaseUncovered(gEditArms, rootsInUse(exceptSerial))
+  traceGesture("edit state released: " & root & ", " & $closed &
+               " file(s) closed")
+
+proc leaveSessionEdit(id: int) =
+  ## Session `id` closed or ended: its Edit state goes with it, and its
+  ## root's core is released when nothing else uses that root
+  ## (`rootInUse`, `releaseRoot`).
+  let at = gSessionsInEdit.find(id)
+  if at >= 0:
+    gSessionsInEdit.delete(at)
+  if not gSessionEditRoot.hasKey(id):
+    return
+  let root = gSessionEditRoot[id]
+  gSessionEditRoot.del(id)
+  if not rootInUse(root):
+    releaseRoot(root)
 
 proc sayStatus(line: string) =
   ## PLAT-54: `line` on the window's status line (the footer's note,
@@ -3273,7 +3363,7 @@ proc editorSettingsChanged(r: GpuiRenderer;
   let s = gEditorSettings()
   for _, d in gDebugDocs.mpairs:
     s.configureDocument(d)
-  for _, arm in gFolderArms.mpairs:
+  for _, arm in gRootEditArm.mpairs:
     if not arm.isNil: s.configureDocument(arm.doc)
   for _, arm in gEditArms.mpairs:
     # The Edit-mode files opened earlier, which switching back reuses.
@@ -3803,7 +3893,8 @@ proc editSearchVMOf(folder: string): SearchResultsVM =
 proc searchVM(): SearchResultsVM =
   ## The model Find in Files shows: the opened folder's in Edit mode (an
   ## Edit window, a folder tab), else the shown replay's.
-  if not openArm.isNil: editSearchVMOf(openArm.root)
+  if editRootShown().len > 0: editSearchVMOf(editRootShown())
+  elif not openArm.isNil: editSearchVMOf(openArm.root)
   elif not gSession.isNil: gSession.session.searchResultsVM
   else: nil
 
@@ -5532,11 +5623,17 @@ proc windowKey(key: string; mods: seq[string]; arrivedMs = -1'i64) =
     return
   if handleTopKey(r, key, mods):
     return
-  # PLAT-51: a new tab's Welcome Screen, and a folder tab's editor.
+  # PLAT-51: a new tab's Welcome Screen, and a folder tab's editor — or a
+  # session tab's, in Edit mode.
   if welcomeKey(r, key, mods):
     return
-  if folderShown() and not openArm.isNil:
+  if (folderShown() or sessionEditShown()) and not openArm.isNil:
     editKey(key, mods)
+    return
+  # A session's Edit mode over an empty project, no file open yet: the
+  # Files pane's open name field (Create) or question takes the keys first,
+  # as the editor's listener gives them it once a file is open.
+  if sessionEditShown() and editOverlayKey(key, mods):
     return
   # PLAT-61: the focused, running Shell pane takes every key for its shell
   # (CodeTracer-Shell.md §7.5) — except after its prefix.
@@ -6457,7 +6554,8 @@ proc drawTopBar(r: GpuiRenderer) =
                                 canAddTab = gSessionsOpened.len > 0,
                                 windowButtons = gChrome.shownButtons,
                                 agentHarbor = gAgentHarbor.topBarItem,
-                                inboxGroup = gTopInbox)
+                                inboxGroup = gTopInbox,
+                                replayControls = not sessionEditShown())
   # CTF-M3 4e: when the tabs leave the bar's line for rows above it (or come
   # back), the band's height changes, and the arrangement below it moves:
   # the spacer and the container take the new height, and the arrangement is
@@ -7262,6 +7360,27 @@ proc showSession(r: GpuiRenderer; id: HeadlessSessionId) =
   syncVisualLayout(r)
   discard drawArrangement(r)
 
+proc leaveFolder(r: GpuiRenderer)
+  ## Forward-declared; defined with the folder tabs.
+proc showSessionInItsMode(r: GpuiRenderer; id: HeadlessSessionId)
+  ## `session.toggle-product-mode`: forward-declared; defined beside
+  ## `showSessionTab`.
+
+proc moveSessionMode(old, fresh: HeadlessSessionId) =
+  ## Session `fresh` takes session `old`'s place in its tab (Reset, a
+  ## replacement in place): it takes `old`'s mode and its Edit state's root
+  ## too, so the tab is in the mode it was in and the unsaved Edit-mode text
+  ## is there on the next switch (Mode-Transitions.md §2, §5). The root's
+  ## editing core is not released: its user count does not change.
+  if gSessionEditRoot.hasKey(int(old)):
+    gSessionEditRoot[int(fresh)] = gSessionEditRoot[int(old)]
+    gSessionEditRoot.del(int(old))
+  let at = gSessionsInEdit.find(int(old))
+  if at >= 0:
+    gSessionsInEdit.delete(at)
+    if int(fresh) notin gSessionsInEdit:
+      gSessionsInEdit.add int(fresh)
+
 proc openRecordingInTab(r: GpuiRenderer; path: string) =
   ## PLAT-49 part B: the "+"'s choice — `path` opened in a new session tab
   ## (spawned, adopted, its panes loaded as the first one's were), then
@@ -7290,6 +7409,11 @@ proc openRecordingInTab(r: GpuiRenderer; path: string) =
   # Opened, and from here on it answers the user in this window: the open's
   # clock comes off, as it does for the first session before `launchWindow`.
   liftOpenBound(opened)
+  # From a session's Edit mode (a CI trace, a test's recording) the new tab
+  # is the REPLAY shell's: the Edit arrangement is left first, the session
+  # behind it keeping its mode.
+  if sessionEditShown():
+    leaveFolder(r)
   let idx = gShell.windows.indexOf(gWindow)
   let layout = if idx >= 0: gShell.windows.windows[idx].layout
                else: sharedDefaultValue()
@@ -7325,11 +7449,14 @@ proc closeSessionTab(r: GpuiRenderer; index: int) =
     gDefinitions.del(key)
     gSessionsOpened[int(id)].close()
     gSessionsOpened.del(int(id))
+  # Its Edit state goes with it; the root's editing core when it was the
+  # last user (`leaveSessionEdit`).
+  leaveSessionEdit(int(id))
   if not gTestsVM.isNil:
     # Test-Results-Pane.md §9.2: no test has a closed tab.
     gTestsVM.forgetTestTab(int(id))
   traceGesture("closed tab " & $id)
-  showSession(r, gShell.app.activeSessionId())
+  showSessionInItsMode(r, gShell.app.activeSessionId())
 
 proc replaceSessionTab(r: GpuiRenderer; old: HeadlessSessionId) =
   ## Multi-Window-Tab-Management.md, "Replacing the session in the current
@@ -7362,9 +7489,10 @@ proc replaceSessionTab(r: GpuiRenderer; old: HeadlessSessionId) =
     gSessionsOpened.del(int(old))
     if at >= 0:
       discard gShell.app.moveSlot(fresh, at)
+    moveSessionMode(old, fresh)
     traceGesture("replaced tab " & $int(old) & " with tab " & $int(fresh))
   discard gShell.app.activate(fresh)
-  showSession(r, fresh)
+  showSessionInItsMode(r, fresh)
 
 # ---------------------------------------------------------------------------
 # PLAT-51 deliverable 8: a new tab's Welcome Screen
@@ -7381,6 +7509,12 @@ proc shownWelcome(): NativeWelcome =
 
 proc folderShown(): bool =
   gWelcomeTabs.welcomeShown and gWelcomeTabs.shownTab.kind == wtkFolder
+
+proc sessionEditShown(): bool =
+  ## A replay session's tab is shown in Edit mode (`toggleProductMode`): the
+  ## Edit shell on screen, and no welcome or folder tab is.
+  gSessionEditShownId >= 0 and not gWelcomeTabs.welcomeShown and
+    not gEditShell.isNil and gShell == gEditShell
 
 proc drawWelcome(r: GpuiRenderer): GpuiElement =
   ## The shown Welcome Screen over the layout area, from the shared model's
@@ -7497,14 +7631,97 @@ proc runWelcomeIntent(r: GpuiRenderer; index: int)
 proc editFileOperationDone(root: string; res: FileTreeOperationResult)
 
 proc editFolderRoot(folder: string): string =
-  ## The opened folder, absolute and without a trailing separator — the
-  ## spelling of the tree's own row (`projectTreeOf`).
+  ## A project root, absolute, its symbolic links resolved, and without a
+  ## trailing separator — the spelling of the tree's own row
+  ## (`projectTreeOf`) and the key of its editing state, so a folder typed
+  ## through a link and the working directory (which the system reports
+  ## resolved) are one root. Only ROOTS are resolved: a file inside a project
+  ## that is a link stays the project's file (`editBufferKey`).
   result = absolutePath(folder).normalizedPath
+  try:
+    result = expandFilename(result)
+  except OSError:
+    # Not there (yet): the plain spelling. A folder created later resolves
+    # then, so its spelling can change if a link leads to it.
+    discard
   while result.len > 1 and result[^1] in {'/', '\\'}:
     result.setLen(result.len - 1)
 
+proc editBufferKey(root, relative: string): string =
+  ## THE key of an open file's buffer in `gEditArms`: `relative` (project-
+  ## relative, as listed or opened), normalised, under `root` resolved. Only
+  ## the root is resolved, so a file that is a link is keyed where it sits in
+  ## the project — the listing's spelling, and one that may lead outside the
+  ## project, as reading it allows (`readProjectFile`). Every lookup and
+  ## registration goes through it, so one file has one buffer, however a
+  ## caller spelled it. A virtual file's URI (`ct-ci://…`) is kept as it is.
+  let rel = if "://" in relative: relative else: normalizedPath(relative)
+  joinTreePath(editFolderRoot(root), rel)
+
 proc editArmPath(arm: GpuiEditArm): string =
-  joinTreePath(editFolderRoot(arm.root), arm.path)
+  editBufferKey(arm.root, arm.path)
+
+proc systemPathOf(path: string): string =
+  ## `path` where the system finds it: from the top, each folder followed
+  ## through its links before the next component is read, so a `..` steps
+  ## out of where a link led, as the OS steps — not out of the link's own
+  ## spelling. The last component is kept as spelled (a file that is a link
+  ## stays itself).
+  let abs = absolutePath(path)
+  var parts: seq[string] = @[]
+  for part in abs.split({'/', '\\'}):
+    if part.len > 0:
+      parts.add part
+  var first = 0
+  var cur = "/"
+  if not abs.startsWith("/") and parts.len > 0:
+    # A drive (`C:`): the walk starts at its top.
+    cur = parts[0] & DirSep
+    first = 1
+  for i in first ..< parts.len:
+    let part = parts[i]
+    if part == ".":
+      continue
+    if part == "..":
+      let up = cur.parentDir
+      if up.len > 0:
+        cur = up
+      continue
+    let next = cur / part
+    cur = if i == parts.high: next
+          else:
+            try: expandFilename(next)
+            except OSError: next
+  cur
+
+proc projectRelative(root, path: string): string =
+  ## `path` relative to the resolved `root` — a compiler's `../`, the root
+  ## reached through a link, a link from outside into a folder of the
+  ## project — never resolving the file itself. A path spelled under the
+  ## root with no `..` is the project's as spelled (the listing's own rows,
+  ## a linked folder inside the project among them); any other is taken
+  ## where the system finds it (`systemPathOf`) and matched by the root
+  ## covering it. "" when it is not in the project.
+  let plain = absolutePath(path)
+  if ".." notin plain.split({'/', '\\'}):
+    result = relativeToRoot(root, plain.normalizedPath)
+    if result.len > 0:
+      return
+  let found = systemPathOf(path)
+  result = if root.covers(found): relativeToRoot(root, found) else: ""
+
+proc registerBuffer(arm: GpuiEditArm): GpuiEditArm =
+  ## `arm` as its file's one buffer, and the buffer to use. A second arm for
+  ## a file already open is a defect: it is logged, and the open one kept and
+  ## answered, so nothing is replaced silently and nothing crashes.
+  let key = editArmPath(arm)
+  let held = gEditArms.getOrDefault(key)
+  if not held.isNil and held != arm:
+    stderr.writeLine("codetracer-gpui: a second buffer for " & key &
+                     " was refused; the one already open is kept")
+    return held
+  gEditArms[key] = arm
+  arm
 
 proc relistEditFiles(vm: FilesystemVM; root: string) =
   ## The opened folder walked again, so the pane follows the disk; the
@@ -7533,10 +7750,32 @@ proc attachEditFiles(leafSet: var GpuiLeafSet; folder: string) =
     if leaf.kind == glkBuiltin and leaf.builtin == paneFileTree:
       leaf.vm = ViewModel(editFilesVMOf(folder))
 
+proc editRootShown(): string =
+  ## The root of the folder tab, or of the session in Edit mode, on screen:
+  ## what its Files tree and Find in Files cover and where a file opened
+  ## there is held — which may be nested in the root its open file was first
+  ## opened under. "" when neither is shown (a replay, the Edit window).
+  if folderShown(): editFolderRoot(gWelcomeTabs.shownTab.folder)
+  elif sessionEditShown(): gSessionEditRoot.getOrDefault(gSessionEditShownId)
+  else: ""
+
+proc editModeShown(): bool =
+  ## Whether the window shows an Edit arrangement: a file open in its editor,
+  ## or a session's Edit mode over a project with none yet.
+  not openArm.isNil or sessionEditShown()
+
+proc editArmModel(): BaseKeymap =
+  ## The base keymap a newly opened file's document starts under: the open
+  ## one's, else the session's (`sessionKeymap`), as a folder tab's first.
+  if openArm.isNil: sessionKeymap(gOpenCmd.keymap).model
+  else: openArm.doc.model
+
 proc windowFilesVM(): FilesystemVM =
   ## The Files model the window's tree is drawn from: the opened folder's in
-  ## Edit mode (an Edit window, a folder tab), else the replay's.
-  if not openArm.isNil: editFilesVMOf(openArm.root)
+  ## Edit mode (an Edit window, a folder tab, a session's Edit mode), else
+  ## the replay's.
+  if editRootShown().len > 0: editFilesVMOf(editRootShown())
+  elif not openArm.isNil: editFilesVMOf(openArm.root)
   elif not gSession.isNil: gSession.session.fileTreeVM
   else: nil
 
@@ -7548,37 +7787,49 @@ proc filesSay(what: string) =
   if not openArm.isNil:
     openArm.status = what
     redrawEditor()
+  elif sessionEditShown():
+    # No file open yet: the editor's own report says it.
+    var r: GpuiRenderer
+    gEditorSurface.report = what
+    discard drawArrangement(r)
 
 proc openEditFile(path: string): bool =
   ## Edit mode's K17 (and the Files menu's Edit, and a new file): the file
   ## at `path` in the editor, through an edit arm of its own — the buffer
   ## of the file shown before is kept, unchanged, for when it is opened
   ## again. False, with the reason as the notice, when it cannot be read.
-  if openArm.isNil:
+  # The root shown (a folder tab's, a session's), which may be nested in the
+  # root the open file was first opened under; else the Edit window's.
+  let shownRoot = editRootShown()
+  let root = if shownRoot.len > 0: shownRoot
+             elif openArm.isNil: ""
+             else: editFolderRoot(openArm.root)
+  if root.len == 0:
     return false
-  let root = editFolderRoot(openArm.root)
-  let shown = joinTreePath(root, openArm.path)
-  if not gEditArms.hasKey(shown):
-    gEditArms[shown] = openArm
-  if path == shown:
-    return true
-  var arm = gEditArms.getOrDefault(path)
+  # One key however the caller spelled the file (a compiler's `../`, the
+  # root through a link): the buffer's, through `editBufferKey`.
+  let rel = projectRelative(root, path)
+  if rel.len == 0:
+    filesSay(path & ": is outside the project folder")
+    return false
+  let key = editBufferKey(root, rel)
+  if not openArm.isNil:
+    openArm = registerBuffer(openArm)
+    if key == editArmPath(openArm):
+      return true
+  var arm = gEditArms.getOrDefault(key)
   if arm.isNil:
-    let rel = relativeToRoot(root, path)
-    if rel.len == 0:
-      filesSay(path & ": is outside the project folder")
-      return false
     var text = ""
     try:
       text = readProjectFile(root, rel)
     except CatchableError as e:
       filesSay(e.msg)
       return false
-    arm = newGpuiEditArm(root, rel, text, openArm.doc.model, gEditorSettings())
-    gEditArms[path] = arm
+    arm = registerBuffer(newGpuiEditArm(root, rel, text, editArmModel(),
+                                        gEditorSettings()))
   openArm = arm
-  if folderShown():
-    gFolderArms[gWelcomeTabs.shownTab.serial] = arm
+  if folderShown() or sessionEditShown():
+    gRootEditArm[root] = arm
   traceGesture("editing " & arm.path)
   redrawEditor()
   focusEditKeys()
@@ -7635,34 +7886,63 @@ proc editOverlayKey(key: string; mods: seq[string]): bool =
 proc leaveFilesField(r: GpuiRenderer) =
   ## A press elsewhere while the name field or the question is open:
   ## leaving the field cancels it (Filesystem-Pane.md § "Create and Rename").
-  let vm = if openArm.isNil: nil else: windowFilesVM()
+  let vm = if editModeShown(): windowFilesVM() else: nil
   if vm.cancelFilesField():
     traceGesture("files: cancelled")
     redrawPaneOf(r, paneFileTree)
 
-proc showFolderTab(r: GpuiRenderer; index: int): string =
-  ## A FOLDER tab shown: the window's Edit default (a shell window of its
-  ## own with no session), its editor writing the folder's first file
-  ## through the editing core (`app/edit_arm`), keys to it — Edit mode over
-  ## the folder, as the terminal's folder tab is.
-  if index < 0 or index >= gWelcomeTabs.tabs.len:
-    return "that tab is gone"
-  let tab = gWelcomeTabs.tabs[index]
-  var arm = gFolderArms.getOrDefault(tab.serial)
-  if arm.isNil:
-    let problem = editProjectProblem(tab.folder)
-    if problem.len > 0:
-      return problem
-    let listing = listProjectFiles(tab.folder)
-    if listing.files.len == 0:
-      return "no source files under " & tab.folder
+proc rootCore(root: string): tuple[arm: GpuiEditArm; message, report,
+                                   preference: string] =
+  ## `root`'s editing core (`editFolderRoot`'s spelling), ONE for every
+  ## folder tab and session over it: the one shown there already
+  ## (`gRootEditArm`), else the project listed again and its first file
+  ## opened — through the arm a folder tab or a session already opened for
+  ## that file (`gEditArms`), else a new one, registered — and kept.
+  ## `message`: the terminal's words for a first switch (`ensureEditWorkspace`),
+  ## "editing <root> — N file(s)", "(truncated)" when the walk hit its cap;
+  ## "" when the core was already there. `preference`: a refused or migrated
+  ## keymap preference's notice. A project with no file, or whose first file
+  ## cannot be read, has no core: `arm` is nil, `report` says why (and so
+  ## does `message`, for the unreadable file), and nothing is kept, so the
+  ## next switch lists the folder again.
+  result.arm = gRootEditArm.getOrDefault(root)
+  if not result.arm.isNil:
+    return
+  let files = gEditFiles.getOrDefault(root)
+  if not files.isNil:
+    relistEditFiles(files, root)
+  let listing = listProjectFiles(root)
+  result.message = "editing " & root & " — " & $listing.files.len &
+                   " file(s)" & (if listing.truncated: " (truncated)" else: "")
+  if listing.files.len == 0:
+    result.report = "no source files under " & root
+    return
+  # The file's one buffer, when a root around this one opened it already.
+  result.arm = gEditArms.getOrDefault(editBufferKey(root, listing.files[0]))
+  if result.arm.isNil:
+    var text = ""
+    try:
+      text = readProjectFile(root, listing.files[0])
+    except CatchableError as e:
+      result.message = e.msg
+      result.report = e.msg
+      return
     let preference = sessionKeymap(gOpenCmd.keymap)
-    arm = newGpuiEditArm(tab.folder, listing.files[0],
-                         readProjectFile(tab.folder, listing.files[0]),
-                         preference.model, gEditorSettings())
+    result.arm = newGpuiEditArm(root, listing.files[0], text,
+                                preference.model, gEditorSettings())
     if preference.status in {kplRefused, kplMigrated}:
-      arm.status = preference.message
-    gFolderArms[tab.serial] = arm
+      result.preference = preference.message
+    result.arm = registerBuffer(result.arm)
+  gRootEditArm[root] = result.arm
+
+proc showEditShell(r: GpuiRenderer; folder: string; arm: GpuiEditArm;
+                   emptyReport = "") =
+  ## The Edit arrangement on screen (a shell window of its own with no
+  ## session), its editor writing `arm` and its panes over `folder`, keys to
+  ## it: what a folder tab shows, and a session tab in Edit mode. A nil `arm`
+  ## is a session's Edit mode with no file open (`rootCore`): the editor says
+  ## why — `emptyReport`, else that the project has none — as the terminal's
+  ## empty Edit workspace does.
   if gMainShell.isNil:
     gMainShell = gShell
   if gEditShell.isNil:
@@ -7674,29 +7954,35 @@ proc showFolderTab(r: GpuiRenderer; index: int): string =
     if remembered.status == grsUnreadable:
       stderr.writeLine("codetracer-gpui: " & remembered.message)
     discard gEditShell.openWindow(WindowId(0), remembered.layout)
-  gWelcomeTabs.active = index
   gShell = gEditShell
   gWindow = WindowId(0)
   var leafSet = gShell.leavesFor(gWindow)
-  attachVcs(leafSet, tab.folder)
-  attachEditFiles(leafSet, tab.folder)   # K19: the folder's Files tree
-  attachEditSearch(leafSet, tab.folder)
+  attachVcs(leafSet, folder)
+  attachEditFiles(leafSet, folder)   # K19: the folder's Files tree
+  attachEditSearch(leafSet, folder)
   # PLAT-53: the window's project is the folder now (§8.2).
-  gTestsRoot = tab.folder
+  gTestsRoot = folder
   attachTests(leafSet)
   # PLAT-55: a `:build` runs in the folder now.
-  gBuildRoot = tab.folder
+  gBuildRoot = folder
   attachProblems(leafSet)
   attachVerification(leafSet)
   # PLAT-62: the circuit measured is the folder's now.
-  installConstraints(tab.folder)
+  installConstraints(folder)
   attachConstraints(leafSet)
   gLeafSet = leafSet
   openArm = arm
   if editViewportRows <= 0:
     editViewportRows = max(1, editorRowsOf(gGeom))
-  gEditorSurface = arm.surfaceOf(editViewportRows, gEditorSettings())
-  gEditorTab = armTabLabel(arm)
+  if arm.isNil:
+    gEditorSurface = EditorSurface(medium: GpuiMedium, productMode: pmEdit,
+                                   report: (if emptyReport.len > 0: emptyReport
+                                            else: "no source files under " &
+                                                  folder))
+    gEditorTab = "Editor"
+  else:
+    gEditorSurface = arm.surfaceOf(editViewportRows, gEditorSettings())
+    gEditorTab = armTabLabel(arm)
   # The editor leaf is drawn again for this surface (`adoptNewLeaves`).
   for id in [$paneEditor, $paneFileTree, $paneVcs]:
     if gPanes.hasKey(id):
@@ -7709,13 +7995,36 @@ proc showFolderTab(r: GpuiRenderer; index: int): string =
   editPane = gPanes.getOrDefault($paneEditor)
   redrawEditor()
   drawTopBar(r)
+
+proc showFolderTab(r: GpuiRenderer; index: int): string =
+  ## A FOLDER tab shown: the window's Edit default, its editor writing the
+  ## folder's first file through the editing core — Edit mode over the
+  ## folder, as the terminal's folder tab is.
+  if index < 0 or index >= gWelcomeTabs.tabs.len:
+    return "that tab is gone"
+  let tab = gWelcomeTabs.tabs[index]
+  let problem = editProjectProblem(tab.folder)
+  if problem.len > 0:
+    return problem
+  # The root's one core, shared with every session in Edit mode over it.
+  let root = editFolderRoot(tab.folder)
+  let core = rootCore(root)
+  if core.arm.isNil:
+    return core.report
+  if core.preference.len > 0:
+    core.arm.status = core.preference
+  gSessionEditShownId = -1
+  gWelcomeTabs.active = index
+  showEditShell(r, root, core.arm)
   traceGesture("folder tab " & tab.folder)
   ""
 
 proc leaveFolder(r: GpuiRenderer) =
-  ## Back from a folder tab: the replay window and its session's editor.
+  ## Back from a folder tab, or from a session tab's Edit mode: the replay
+  ## window and its session's editor.
   if gMainShell.isNil or gShell == gMainShell:
     return
+  gSessionEditShownId = -1
   openArm = nil
   editPane = nil
   gShell = gMainShell
@@ -7751,12 +8060,106 @@ proc showEditorTab(r: GpuiRenderer) =
   discard drawArrangement(r)
   drawTopBar(r)
 
+proc showSessionInItsMode(r: GpuiRenderer; id: HeadlessSessionId) =
+  ## The session behind tab `id`, in the mode it is in (Mode-Transitions.md
+  ## §2: switching tabs is not a mode transition): its replay, or — when
+  ## `Ctrl+F5` left it in Edit mode — the Edit arrangement over its root's
+  ## editing core, the replay made the shown session behind it. Always from
+  ## the REPLAY shell: a caller in the Edit arrangement (Reset's closing of
+  ## the old tab, then its own show) leaves it first.
+  leaveFolder(r)
+  let shell = mainShell()
+  if int(id) notin gSessionsInEdit or shell.isNil or
+     not gSessionsOpened.hasKey(int(id)) or
+     not gSessionEditRoot.hasKey(int(id)):
+    showSession(r, id)
+    return
+  let root = gSessionEditRoot[int(id)]
+  if shell.showSessionIn(gWindow, id):
+    gSession = gSessionsOpened[int(id)]
+  gSessionEditShownId = int(id)
+  let core = rootCore(root)
+  showEditShell(r, root, core.arm, core.report)
+  traceGesture("session " & $int(id) & " shown in Edit mode")
+
 proc showSessionTab(r: GpuiRenderer; index: int) =
   leaveFolder(r)
   gWelcomeTabs.active = -1
   discard gShell.app.activateTab(index)
-  showSession(r, gShell.app.activeSessionId())
+  showSessionInItsMode(r, gShell.app.activeSessionId())
   drawTopBar(r)
+
+const
+  ToggleNeedsRecordingReason =
+    "Debug mode shows a recording, and none is open in this tab"
+    ## `session.toggle-product-mode` in a tab with no replay behind it — a
+    ## folder tab, the Edit window, a Welcome tab: the terminal's `ct edit`
+    ## switches to an empty Debug arrangement, which this window has no shell
+    ## for, so the key is inert and says why (Mode-Transitions.md §8.1).
+  AgentTabToggleReason =
+    "an Agent Harbor session's tab shows the agent's session; it has no " &
+    "Debug or Edit mode to switch"
+    ## The same key on an Agent Harbor session's tab.
+
+proc toggleProductMode(r: GpuiRenderer) =
+  ## `session.toggle-product-mode` (`Ctrl+F5`, Mode-Transitions.md §1): the
+  ## shown session to whichever mode it is not in, as the desktop's
+  ## `toggleMode` and the terminal's `kaToggleProductMode` switch it.
+  ##
+  ## Debug -> Edit: the session's tab shows the Edit arrangement over the
+  ## window's project — its working directory, the terminal's choice for
+  ## `ct replay` and the root this window's VCS and Test Results already
+  ## read — with the project's first file in a writable editor that takes
+  ## the keys (§5a): the terminal's `ensureEditWorkspace`, where the desktop
+  ## instead makes the session's open editors writable. The replay is
+  ## untouched (§1): nothing is sent to its engine, and the tab stays the
+  ## session's. Every session in Edit mode over the same root, and every
+  ## folder tab over it, shares that root's one editing core (`rootCore`).
+  ##
+  ## Edit -> Debug: the same session's replay shown again, at the stop it
+  ## was at. The editing core is kept for the next switch, so the open file,
+  ## its unsaved text and its caret are as they were left (§5, §6), and
+  ## nothing is saved or discarded.
+  if sessionEditShown():
+    let id = gSessionEditShownId
+    let at = gSessionsInEdit.find(id)
+    if at >= 0:
+      gSessionsInEdit.delete(at)
+    leaveFolder(r)
+    showSession(r, HeadlessSessionId(id))
+    sayStatus("switched to Debug mode")
+    drawTopBar(r)
+    traceGesture("product mode: debug, session " & $id)
+    return
+  if openArm.isNil and not gSession.isNil and not gShell.isNil and
+     not gWelcomeTabs.welcomeShown:
+    let id = int(gShell.app.activeSessionId())
+    let root = editFolderRoot(getCurrentDir())
+    let core = rootCore(root)
+    # A refused keymap preference wins the line (the session runs a model
+    # the user did not choose), then a first switch's listing.
+    let message = if core.preference.len > 0: core.preference
+                  elif core.message.len > 0: core.message
+                  else: "switched to Edit mode"
+    gSessionEditRoot[id] = root
+    if id notin gSessionsInEdit:
+      gSessionsInEdit.add id
+    gSessionEditShownId = id
+    showEditShell(r, root, core.arm, core.report)
+    sayStatus(message)
+    drawTopBar(r)
+    traceGesture("product mode: edit, session " & $id & ", editing " & root)
+    return
+  let reason = if agentHarborTabShown(): AgentTabToggleReason
+               else: ToggleNeedsRecordingReason
+  traceGesture("product mode: " & reason)
+  if not openArm.isNil:
+    # The Edit window has no status bar: its editor's notice says it.
+    openArm.status = reason
+    redrawEditor()
+  else:
+    sayStatus(reason)
+    drawTopBar(r)
 
 proc openWelcomeTab(r: GpuiRenderer) =
   ## The strip's "+" (Multi-Window-Tab-Management.md rule 3): a new tab
@@ -7782,16 +8185,18 @@ proc closeWelcomeTabAt(r: GpuiRenderer; index: int) =
   else:
     let closing = gWelcomeTabs.tabs[index]
     if closing.kind == wtkFolder:
-      # Its files are closed with it: the core lets their documents go.
-      let arm = gFolderArms.getOrDefault(closing.serial)
-      releaseFolder(gFolderArms, gEditArms, closing.serial,
-                    if arm.isNil: closing.folder else: arm.root)
+      # Its files are closed with it — the root's core released — unless a
+      # replay session's Edit mode, or another folder tab, still edits that
+      # root (`rootInUse`): the tab holds nothing of its own to release.
+      let root = editFolderRoot(closing.folder)
+      if not rootInUse(root, exceptSerial = closing.serial):
+        releaseRoot(root, exceptSerial = closing.serial)
     gWelcomeTabs.closeWelcomeTab(index)
   if index < gWelcomes.len:
     gWelcomes.delete(index)
   if wasShown:
     leaveFolder(r)
-    showSession(r, gShell.app.activeSessionId())
+    showSessionInItsMode(r, gShell.app.activeSessionId())
   discard drawArrangement(r)
   drawTopBar(r)
 
@@ -7925,9 +8330,9 @@ proc pumpAgentHarborWindow(r: GpuiRenderer): bool =
   alignWelcomes(before)
   if wasShown and not gWelcomeTabs.welcomeShown and not gShell.isNil:
     # The shown session's tab closed under it: the session the window
-    # holds is shown again, as closing a shown welcome tab does.
+    # holds is shown again, in its mode, as closing a shown welcome tab does.
     leaveFolder(r)
-    showSession(r, gShell.app.activeSessionId())
+    showSessionInItsMode(r, gShell.app.activeSessionId())
   if wasShown or welcomeSerials() != before:
     discard drawArrangement(r)
   drawTopBar(r)
@@ -8109,18 +8514,33 @@ proc performTool(r: GpuiRenderer; tool: GToolButton) =
     refreshReplayWindow(r)
   of gtbReset:
     let tick = gSession.getCurrentRRTicks()
+    # Reset is the replay restarting IN ITS TAB: from a session's Edit
+    # mode, the replay shell's tab is the one restarted.
+    if sessionEditShown():
+      leaveFolder(r)
     let old = gShell.app.activeSessionId()
     openRecordingInTab(r, gSession.tracePath)
     if gShell.app.activeSessionId() != old:
       let fresh = gShell.app.activeSessionId()
       gSession.gotoTick(tick)
       refreshReplayWindow(r)
+      # The restarted session is in the tab's mode, with its kept editing
+      # core (`moveSessionMode`), before the old one's tab is closed.
+      moveSessionMode(old, fresh)
+      # Closing the old tab shows the tab active next — `fresh`, in its mode
+      # (`closeSessionTab`); only when that tab is gone already is `fresh`
+      # shown here.
+      var closed = false
       let tabs = gShell.app.tabsOf()
       for i, t in tabs:
         if t.id == old:
           closeSessionTab(r, i)
+          closed = true
           break
-      showSession(r, fresh)
+      if not closed:
+        showSessionInItsMode(r, fresh)
+      traceGesture("reset: session " & $int(old) & " restarted as " &
+                   $int(fresh))
   of gtbStop:
     # M76 (codetracer#843), Debugger-Controls.md § "Ending a session from
     # inside it": the workspace in Edit mode (the recording's folder as an
@@ -8153,6 +8573,7 @@ proc performTool(r: GpuiRenderer; tool: GToolButton) =
     let ended = stopped.stopThroughControls()
     discard replayShell.app.closeSession(current, disconnectBackend = false)
     gSessionsOpened.del(int(current))
+    leaveSessionEdit(int(current))
     gSession = nil
     traceGesture("stop: " & ended.message & " (replay-server " & $ended.pid &
                  ")")
@@ -8500,8 +8921,9 @@ proc runGpuiMenuAction(r: GpuiRenderer; action: string) =
   if base.ok:
     if not openArm.isNil:
       openArm.doc.switchModel(base.model)
-    for arm in gFolderArms.values:
-      arm.doc.switchModel(base.model)
+    for arm in gRootEditArm.values:
+      if not arm.isNil and arm != openArm:
+        arm.doc.switchModel(base.model)
     for arm in gEditArms.values:
       if arm != openArm:
         arm.doc.switchModel(base.model)
@@ -10054,8 +10476,10 @@ proc placeGpuiTestRecording(testId, recordingId, folder: string;
   var rr: GpuiRenderer
   case place.kind
   of ttpShowTab:
+    if sessionEditShown():
+      leaveFolder(rr)
     discard gShell.app.activate(HeadlessSessionId(place.tab))
-    showSession(rr, HeadlessSessionId(place.tab))
+    showSessionInItsMode(rr, HeadlessSessionId(place.tab))
     gTestsHost.placedWords = " in its own tab"
     traceGesture("tests: showed tab " & $place.tab)
     return ""
@@ -10211,14 +10635,10 @@ type
     pid: Option[int]
 
 const
-  CiLogNeedsEditModeReason* =
-    "a CI log opens in Edit mode's editor, in a folder tab or the Edit " &
-    "window; this tab shows a recording"
+  CiLogNeedsEditModeReason* = "a CI log opens in Edit mode's editor"
     ## A replay tab's editor draws the recording's source, not an edit arm,
-    ## so a CI log has no editor to open in there. It names where Edit mode
-    ## is rather than a key: this window performs no
-    ## `session.toggle-product-mode`, so the chord the base keymaps bind to it
-    ## (`Ctrl+F5`) switches nothing here.
+    ## so a CI log has no editor to open in there. Said with the key that
+    ## switches (`ciLogNeedsEditModeNote`), as the terminal says it.
   VirtualDocumentReadOnlyReason* =
     "a CI log is read-only: it has no file to edit, write or reload"
     ## A read-only virtual arm (`GpuiEditArm.readOnly`, a `ct-ci://` log):
@@ -10228,6 +10648,20 @@ const
 var gCiOpenLogs: seq[CiOpenLog] = @[]
   ## The CI logs opened in the editor, re-filled as their lines arrive
   ## (`refillCiLogs`).
+
+proc ciLogNeedsEditModeNote(): string =
+  ## `CiLogNeedsEditModeReason` and the chord that switches to Edit mode
+  ## here — `session.toggle-product-mode`'s, asked of the keymap
+  ## (`Ctrl+F5` under CUA and Emacs, and in Vim's and Kakoune's NORMAL mode
+  ## through the navigation layer; a user's rebinding when there is one):
+  ## "a CI log opens in Edit mode's editor; Ctrl+F5 switches to Edit mode",
+  ## the terminal's words. Where no key reaches the operation, the reason
+  ## alone.
+  let chord = gRouter.chordFor("session.toggle-product-mode",
+                               windowSessionFacts(), windowScopePath(),
+                               nmNormal)
+  if chord.len == 0: CiLogNeedsEditModeReason
+  else: CiLogNeedsEditModeReason & "; " & chord & " switches to Edit mode"
 
 proc ciLogTextOf(log: CiOpenLog): string =
   ## The log's text as the editor shows it: the run's lines, or the one
@@ -10248,29 +10682,30 @@ proc openCiLog(r: GpuiRenderer; tab: VirtualFileTab): string =
   ##
   ## EDIT MODE ONLY: a replay window's editor draws the recording's source,
   ## not an edit arm, so the log would be on no screen there.
-  if openArm.isNil:
-    return CiLogNeedsEditModeReason
+  let shownRoot = editRootShown()
+  let root = if shownRoot.len > 0: shownRoot
+             elif openArm.isNil: ""
+             else: editFolderRoot(openArm.root)
+  if root.len == 0:
+    return ciLogNeedsEditModeNote()
   var known = false
   for o in gCiOpenLogs:
     if o.uri == tab.uri:
       known = true
   if not known:
     gCiOpenLogs.add CiOpenLog(uri: tab.uri, runId: tab.runId, pid: tab.pid)
-  let shown = editArmPath(openArm)
-  if not gEditArms.hasKey(shown):
-    gEditArms[shown] = openArm
-  let key = joinTreePath(editFolderRoot(openArm.root), tab.uri)
-  var arm = gEditArms.getOrDefault(key)
+  if not openArm.isNil:
+    openArm = registerBuffer(openArm)
+  var arm = gEditArms.getOrDefault(editBufferKey(root, tab.uri))
   if arm.isNil:
-    arm = newGpuiVirtualReadOnlyArm(tab.uri, tab.plainContent,
-                                    openArm.doc.model, openArm.root,
-                                    gEditorSettings())
-    gEditArms[key] = arm
+    arm = registerBuffer(newGpuiVirtualReadOnlyArm(tab.uri, tab.plainContent,
+                                                   editArmModel(), root,
+                                                   gEditorSettings()))
   else:
     discard arm.refreshVirtualReadOnly(tab.plainContent, gEditorSettings())
   openArm = arm
-  if folderShown():
-    gFolderArms[gWelcomeTabs.shownTab.serial] = arm
+  if folderShown() or sessionEditShown():
+    gRootEditArm[root] = arm
   redrawEditor()
   revealOpenedEditor(r)
   traceGesture("ci: opened " & tab.uri & " read-only in the editor, focus " &
@@ -13479,7 +13914,7 @@ proc runContextAction(r: GpuiRenderer; action: ContextAction;
       let why = vm.fileTreeEntryReason(target.path, action)
       if why.len > 0:
         filesSay(why)
-      elif not openArm.isNil:
+      elif editModeShown():
         if openEditFile(target.path):
           revealOpenedEditor(r)
       else:
@@ -14149,9 +14584,11 @@ proc windowSessionFacts(): SessionFacts =
     elif editorFocused() and gDebugDocs.hasKey(path):
       editorFactsOf(gDebugDocs[path].state, false)
     else: sourceViewFacts()
-  # An Edit window (`--edit`, `openArm`) is in Edit mode; a replay window is
-  # in Debug mode.
-  SessionFacts(product: (if openArm.isNil: pmDebug else: pmEdit),
+  # An Edit window (`--edit`, `openArm`) is in Edit mode, and so is a replay
+  # session's tab in Edit mode (`sessionEditShown`, an empty project's with no
+  # arm too); a replay window is in Debug mode.
+  SessionFacts(product: (if openArm.isNil and not sessionEditShown(): pmDebug
+                         else: pmEdit),
                replayLoaded: not gSession.isNil,
                editor: editor,
                findWidgetVisible: gFind.open,
@@ -15007,7 +15444,7 @@ proc buildWindowOperationTables(r: GpuiRenderer) =
     if e.isFolder:
       vm.toggleExpanded(e.path)
       redrawPaneOf(r, paneFileTree)
-    elif not openArm.isNil:
+    elif editModeShown():
       if openEditFile(e.path):
         revealOpenedEditor(r)
     else:
@@ -15190,11 +15627,18 @@ proc buildWindowOperationTables(r: GpuiRenderer) =
     discard cancelWindowGesture())
   window.onEach(["session-tabs.next", "session-tabs.previous",
                  "session-tabs.next-recent", "session-tabs.previous-recent"], act do:
-    if not gShell.isNil:
+    # The session tabs step in the REPLAY shell, and the tab stepped to is
+    # shown — in its mode (`showSessionInItsMode`), from a session's Edit
+    # mode too.
+    let shell = mainShell()
+    if not shell.isNil:
       let step = if c.name.endsWith("next") or c.name.endsWith("next-recent"): 1
                  else: -1
-      if gShell.app.stepTab(step):
-        traceGesture("session tab " & $gShell.app.activeTabIndex())
+      if shell.app.stepTab(step):
+        traceGesture("session tab " & $shell.app.activeTabIndex())
+        leaveFolder(r)
+        gWelcomeTabs.active = -1
+        showSessionInItsMode(r, shell.app.activeSessionId())
     drawTopBar(r))
   # PLAT-70 Part E: `F6` / `Shift+F6` — the keyboard's way to a pane.
   window.onEach(["layout.focus-next-pane", "layout.focus-previous-pane"], act do:
@@ -15245,6 +15689,11 @@ proc buildWindowOperationTables(r: GpuiRenderer) =
   window.bindOp("session-tabs.new", act do:
     gHoverTabAdd = false
     openWelcomeTab(r))
+  # Mode-Transitions.md §1: `Ctrl+F5` under CUA and Emacs (Vim's and
+  # Kakoune's NORMAL mode, through the navigation layer) — the session to
+  # the mode it is not in, in a replay window and in the Edit arrangement
+  # alike (§8.4: bound in both modes).
+  window.bindOp("session.toggle-product-mode", act(toggleProductMode(r)))
   # PLAT-70 Part C: `Escape` ends a committed search's browsing.
   window.bindOp("modal.return-to-normal", act do:
     gFindBrowsing = false
@@ -15401,13 +15850,18 @@ const EditWindowRoutedOperations = ["search.find-in-files",
   "search.next-result", "search.previous-result",
   "build.run", "problems.next", "problems.previous",
   "palette.quick-open-file", "palette.open-commands",
-  ToggleWordWrapOperation, ToggleRenderWhitespaceOperation]
+  ToggleWordWrapOperation, ToggleRenderWhitespaceOperation,
+  "session.toggle-product-mode", "session-tabs.next", "session-tabs.previous",
+  "session-tabs.next-recent", "session-tabs.previous-recent"]
   ## The window operations an Edit window's keys run through the router
   ## rather than typing into the document: Find in Files' (it searches the
   ## project in Edit mode, Find-And-Incremental-Search.md §5.1); the build
   ## task picker, `F8` / `Shift+F8` and the omnibox's own keys
-  ## (Build-Output-Pane.md §3.9, §3.11, §3.12); and `Alt+Z`'s soft word wrap,
-  ## which is the editor PANE's (its rows), not the document's.
+  ## (Build-Output-Pane.md §3.9, §3.11, §3.12); `Alt+Z`'s soft word wrap,
+  ## which is the editor PANE's (its rows), not the document's; and
+  ## `Ctrl+F5`, the session's mode (Mode-Transitions.md §8.4), and the
+  ## session tabs' steps, which a session in Edit mode takes to its other
+  ## tabs.
 
 proc editWindowRoutesKey(key: string; mods: seq[string]): bool =
   ## An Edit window's key that the window router takes instead of the
@@ -18413,6 +18867,10 @@ proc editSurfaceFor(cmd: GpuiCommand; rows: int): EditorSurface =
                            preference.model, gEditorSettings())
   if preference.status in {kplRefused, kplMigrated}:
     openArm.status = preference.message
+  # The window's file is one of its root's opened files, so a folder tab
+  # over the same folder edits this buffer rather than a second one.
+  gEditWindowRoot = editFolderRoot(cmd.traceFolder)
+  openArm = registerBuffer(openArm)
   editViewportRows = rows
   gEditorTab = editorTabLabel(openArm.root / openArm.path, openArm.isDirty)
   openArm.surfaceOf(editViewportRows, gEditorSettings())

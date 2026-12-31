@@ -378,7 +378,8 @@ proc gpuiTopBarLayout*(menu: MenuVM; omnibar: OmnibarVM;
                        windowButtons: GWindowButtons = (@[], @[]);
                        agentHarbor = GAgentHarborItem();
                        inboxGroup = GInboxGroup();
-                       overflow = sboRows): GTopLayout =
+                       overflow = sboRows;
+                       replayControls = true): GTopLayout =
   ## Where each part goes in a `width`-pixel window — THE DESKTOP'S CAPTION
   ## BAR, measured on the Electron front-end (2026-10-17): the menu button,
   ## the button groups each after a separator, the omnibox centred between
@@ -435,8 +436,11 @@ proc gpuiTopBarLayout*(menu: MenuVM; omnibar: OmnibarVM;
         SessionTabGapPx + want <= x1:
       groupW = want
       after += SessionTabGapPx + groupW
-  # The groups that fit, dropping tools then controls by priority.
-  var groups = barGroups()
+  # The groups that fit, dropping tools then controls by priority. None at
+  # all without `replayControls`: a session in Edit mode draws no replay
+  # toolbar, as the desktop's Edit layout carries none
+  # (Mode-Transitions.md §3: the toolbar is re-derived from the mode).
+  var groups = if replayControls: barGroups() else: newSeq[seq[BarItem]]()
   let controlsStart = x0 + MenuButtonPx + MenuPartGapPx
   proc fits(groups: seq[seq[BarItem]]): bool =
     controlsStart + groupsWidthPx(groups) + MenuPartGapPx + OmnibarIconPx +
