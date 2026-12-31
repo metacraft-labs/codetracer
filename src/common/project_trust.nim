@@ -186,8 +186,25 @@ type
       ## is path-derived: see `representableField`. A note carrying a newline
       ## made one `grant` call record two decisions.
 
+  OtherRow* = object
+    ## A row this module does not read, verbatim, and where it stood.
+    text*: string
+    before*: int
+      ## How many of `entries` came before it in the file. `render` writes it
+      ## back at the same place: the last row about a thing is the one in
+      ## force, so a row moved behind a later decision would outrank it.
+
   ProjectTrustLedger* = object
     entries*: seq[TrustEntry]
+    otherRows*: seq[OtherRow]
+      ## Rows this module does not read, in order: decisions about folders
+      ## (`workspace_trust`), and rows it could not use. `render` writes them
+      ## back where they stood, so that recording one decision never erases
+      ## another, a newer CodeTracer's included, nor moves it behind one taken
+      ## after it.
+    unread*: string
+      ## Why the file this came from could not be read, or "". Such a ledger is
+      ## empty and is never written: it would erase every decision in the file.
 
   TrustLedgerParse* = object
     ledger*: ProjectTrustLedger
@@ -270,6 +287,10 @@ const
     ## `grant_ledger.LedgerFieldSeparator`'s reasoning, and the same character,
     ## because a user looking at two ledgers under one directory should not have
     ## to learn two formats.
+
+  FolderSubject* = "folder"
+    ## The third field of a decision about a folder (`workspace_trust`), where
+    ## a grant for the executable tier names its file.
 
   ExecutableTierPrincipal* = "<project executable definition>"
     ## What a refusal from `capabilities.decide` names as its subject.
@@ -633,10 +654,15 @@ proc forget*(ledger: var ProjectTrustLedger;
   ## would grow without bound and would re-apply a grant to whatever later
   ## acquired the same identity.
   var kept: seq[TrustEntry] = @[]
-  for e in ledger.entries:
+  var keptBefore = newSeq[int](ledger.entries.len + 1)
+    ## keptBefore[i]: how many of the first i entries are kept.
+  for i, e in ledger.entries:
     if e.identity == identity: inc result
     else: kept.add e
+    keptBefore[i + 1] = kept.len
   ledger.entries = kept
+  for o in ledger.otherRows.mitems:
+    o.before = keptBefore[min(o.before, keptBefore.high)]
 
 func identities*(ledger: ProjectTrustLedger): seq[RepositoryIdentity] =
   ## Every checkout the ledger has an opinion about, in first-mention order.
@@ -721,9 +747,15 @@ func render*(ledger: ProjectTrustLedger): string =
   ## and it is only sound while `record` is the one constructor — which is what
   ## its own comment records.
   var lines: seq[string] = @[TrustLedgerHeader]
-  for e in ledger.entries:
+  var other = 0
+  for i, e in ledger.entries:
+    while other < ledger.otherRows.len and ledger.otherRows[other].before <= i:
+      lines.add ledger.otherRows[other].text
+      inc other
     lines.add [$e.decision, e.identity, definitionFileName(e.kind), e.digest,
                e.at, e.note].join($TrustFieldSeparator)
+  for o in other ..< ledger.otherRows.len:
+    lines.add ledger.otherRows[o].text
   lines.join("\n") & "\n"
 
 func kindForFileName(name: string; dest: var DefinitionFileKind): bool =
@@ -752,6 +784,18 @@ func parseTrustLedger*(text: string): TrustLedgerParse =
     if line.len == 0: continue
     if line[0] == '#': continue
     let parts = line.split(TrustFieldSeparator)
+    if parts.len >= 3 and parts[2] == FolderSubject:
+      # A decision about a folder: `workspace_trust` reads it.
+      result.ledger.otherRows.add OtherRow(text: line,
+                                           before: result.ledger.entries.len)
+      continue
+    let problemsBefore = result.problems.len
+    defer:
+      # Every problem below is a row that was not used; it stays in the file,
+      # where it was.
+      if result.problems.len > problemsBefore:
+        result.ledger.otherRows.add OtherRow(text: line,
+                                             before: result.ledger.entries.len)
     if parts.len < 5 or parts.len > 6:
       # THE ROW HAS FIVE FIELDS OR SIX, AND NEVER MORE. The note used to be
       # `parts[5 .. ^1].join(tab)`, which is a decoder for an encoding the

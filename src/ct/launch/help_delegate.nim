@@ -234,6 +234,9 @@ func augmentSelfCommand(cmd: var RuntimeCommand) =
   of "plugins":
     if cmd.description.len == 0:
       cmd.description = "Show installed plugins, their grants and faults"
+  of "trust":
+    if cmd.description.len == 0:
+      cmd.description = "Trust a folder's projects to run programs, list, remove"
   else:
     discard
 
