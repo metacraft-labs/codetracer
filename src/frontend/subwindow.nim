@@ -270,10 +270,10 @@ proc dialogBox(): Node =
     box.appendChild(askAgain)
   else:
     box.appendChild(installStatusView())
-    if installOverallStatus in ["ok", "problem", "nothing"]:
-      let actions = newElement(cstring"div", cstring"dialog-actions")
-      actions.appendChild(newActionButton(cstring"dismiss-btn", cstring"Close", onDismiss))
-      box.appendChild(actions)
+    # Also while it installs: the dialog has no frame to close it by.
+    let actions = newElement(cstring"div", cstring"dialog-actions")
+    actions.appendChild(newActionButton(cstring"dismiss-btn", cstring"Close", onDismiss))
+    box.appendChild(actions)
 
 proc main(): Node =
   result = document.createElement(cstring"div")

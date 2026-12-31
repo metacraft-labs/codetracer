@@ -1,6 +1,6 @@
 import
   std / [ async, jsffi, json, os, sequtils, strutils ],
-  electron_vars,
+  electron_vars, window_routing,
   ../lib/[ jslib, electron_lib ],
   ../[ types ],
   ../../common/[ paths, ct_logging, config_file_write, install_prompt ]
@@ -16,6 +16,7 @@ type
       message*: string
 
 proc installOffer*(): InstallBoxes
+proc underWayland(): bool
 
 var
   installResponseResolve: proc(response: InstallResponse)
@@ -23,13 +24,10 @@ var
   process {.importc.}: js
 
 proc createInstallSubwindow*(): js =
-    let win = jsnew electron.BrowserWindow(
-      js{
+    let options = js{
         "width": 700,
         "height": 500,
         "resizable": false,
-        "parent": mainWindow,
-        "modal": true,
         "webPreferences": js{
           "nodeIntegration": true,
           "contextIsolation": false,
@@ -40,7 +38,19 @@ proc createInstallSubwindow*(): js =
         },
         "frame": false,
         "transparent": false,
-        })
+        }
+    # The window that asked, if there is one: at the start there is none.
+    # `mainWindow` isn't a window but stands for one, and Electron leaves a
+    # parent that isn't a window out without a word.
+    let parent = requestingBrowserWindow()
+    if not parent.isNil:
+      options["parent"] = parent
+      # Under Wayland Electron doesn't keep a child in front of its parent but
+      # does block a modal one's: the window that asked could cover the dialog
+      # and answer nothing.
+      if not underWayland():
+        options["modal"] = true
+    let win = jsnew electron.BrowserWindow(options)
 
     let url = "file://" & $codetracerExeDir & "/subwindow.html"
     debugPrint "Attempting to load: ", url
@@ -55,8 +65,20 @@ proc createInstallSubwindow*(): js =
     win.toJs
 
 
+proc openInstallDialog*() =
+  ## Opens the dialog, or brings the open one to the front: there is one at most.
+  if not installDialogWindow.isNil:
+    installDialogWindow.focus()
+    return
+  let opened = createInstallSubwindow()
+  installDialogWindow = opened
+  opened.on(cstring"closed", proc() =
+    # However it was closed, the next request opens a new one.
+    if installDialogWindow == opened:
+      installDialogWindow = nil)
+
 proc onInstallCt*(sender: js, response: js) {.async.} =
-  installDialogWindow = createInstallSubwindow()
+  openInstallDialog()
 
 proc onAcpResponse*(sender: js, response: js) {.async.} =
   let resp = cast[cstring](response)
@@ -134,6 +156,9 @@ proc existsHere(path: string): bool = fs.existsSync(cstring(path))
 proc variable(name: cstring): string =
   let value = nodeProcess.env[name]
   if value.isNil or value.toJs.isUndefined: "" else: $value
+
+proc underWayland(): bool =
+  variable("WAYLAND_DISPLAY").len > 0 or variable("XDG_SESSION_TYPE") == "wayland"
 
 proc installOffer*(): InstallBoxes =
   ## The boxes that the prompt has for this installation.

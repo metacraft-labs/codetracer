@@ -62,6 +62,7 @@ suite "the installation dialog":
     ck $lastSent() == "[\"CODETRACER::install-ct-frontend\",{\"path\":true," &
       "\"desktop\":true,\"bpf\":false,\"agent-harbor\":true}]"
     ck texts(".dialog-content") == @["Installing CodeTracer..."]
+    ck texts(".dismiss-btn") == @["Close"]
 
   test "a result and the step's name are two words":
     step("path", "completed")

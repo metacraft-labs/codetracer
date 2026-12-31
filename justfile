@@ -8311,6 +8311,12 @@ plat68-desktop-keys *args:
 test-own-xvfb:
   bash scripts/test-own-xvfb.sh
 
+# The installation dialog, its real page in real Electron windows: at the start,
+# from a running window, asked for twice, closed and opened again; a minute.
+# Starts its own Xvfb.
+test-install-dialog-window:
+  bash ci/test/install-dialog-window.sh
+
 # The desktop's page rules (`src/frontend/index/page_policy.nim`), compiled, in
 # real Electron windows: where a window can go and which requests reach a
 # server, each case also without the rules; seconds. Starts its own Xvfb.

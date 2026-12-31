@@ -723,7 +723,7 @@ proc ready*(): Future[void] {.async.} =
     if not data.startOptions.inTest:
       config.skipInstall = isCtInstalled(config)
       if promptAtStart(config):
-        installDialogWindow = createInstallSubwindow()
+        openInstallDialog()
         discard await waitForResponseFromInstall()
 
   debugPrint "index: creating window"
