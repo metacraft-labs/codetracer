@@ -245,7 +245,12 @@ test.describe("PLAT-52: the desktop's line view", () => {
     const out: Record<string, unknown> = {};
     out.start = await where(ctPage);
     out.view = await ctPage.locator(".isonim-terminal-output").getAttribute("data-terminal-view");
-    out.toggleShown = await ctPage.locator(".isonim-terminal-output .terminal-view-toggle").isVisible();
+    // D-77: Screen | Lines is always shown; Screen is greyed when the
+    // recording never switched to the full screen.
+    out.toggleShown = await ctPage.locator(".isonim-terminal-output .ct-term-view-seg").isVisible();
+    out.screenTabDisabled = await ctPage
+      .locator(".isonim-terminal-output .terminal-view-button[data-view='screen']")
+      .isDisabled();
     out.linesAtStart = await readLines(ctPage);
 
     // A right-click on a line: whatever the desktop opens there.
@@ -288,6 +293,8 @@ test.describe("PLAT-52: the desktop's line view", () => {
     out.pageErrors = pageErrors;
 
     expect(out.view).toBe("lines");
+    expect(out.toggleShown).toBe(true);
+    expect(out.screenTabDisabled).toBe(true);
     expect((out.click as { moved: boolean }).moved).toBe(true);
     expect((out.linesAtStart as unknown[]).length).toBe(129);
     expect(pageErrors).toEqual([]);
@@ -310,7 +317,8 @@ test.describe("PLAT-52: the desktop's screen view", () => {
     const out: Record<string, unknown> = {};
     const root = ctPage.locator(".isonim-terminal-output");
     out.view = await root.getAttribute("data-terminal-view");
-    out.toggleShown = await root.locator(".terminal-view-toggle").isVisible();
+    out.toggleShown = await root.locator(".ct-term-view-seg").isVisible();
+    out.screenTabDisabled = await root.locator(".terminal-view-button[data-view='screen']").isDisabled();
     const range = root.locator(".terminal-scrubber-range");
     out.rangeMax = Number(await range.getAttribute("max"));
     out.marks = await root.locator(".terminal-scrubber-mark").evaluateAll((els) =>
@@ -362,6 +370,7 @@ test.describe("PLAT-52: the desktop's screen view", () => {
 
     expect(out.view).toBe("screen");
     expect(out.toggleShown).toBe(true);
+    expect(out.screenTabDisabled).toBe(false);
     for (const s of steps as { heldTicks: number; ticks: number }[]) {
       expect(s.heldTicks).toBeGreaterThan(0);
       expect(s.ticks).toBe(s.heldTicks);

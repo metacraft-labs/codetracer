@@ -999,7 +999,7 @@ src/frontend/tui/tests/plat52-terminal-mutation-control.sha256	src/frontend/view
 src/frontend/tui/tests/plat52-terminal-mutation-control.sha256	src/frontend/viewmodel/viewmodels/terminal_output_vm.nim	e94568287f58d6cf7fb2817f5d5910468d22c01480004cd440148c6500e94230	790d3a17e6d13c50c4c9ac9864f416d54b170c2452535deb1bcf043549b082c1
 src/frontend/tui/tests/plat52-terminal-mutation-control.sha256	src/frontend/viewmodel/views/isonim_terminal_output_view.nim	a0cefbc87feb909e990970968e69f06cbdcad37ceb53420628727d68e6dc9158	9c582ee236c2c8c01cdd65365f5a26b9b8284667f20b0ce672e5b41abc6aab82
 src/frontend/tui/tests/plat52-terminal-mutation-control.sha256	src/frontend/viewmodel/views/pane_measure_dom.nim	e56c65daedd51c2a5a90863c831de5acc29421953202d82eaa815a96051d45bd	272e634698b4ef3caf1b6e21d15769468bbb878eed84452f5484c0ee654b52be
-src/frontend/tui/tests/plat52-terminal-mutation-control.sha256	src/tests/gui/tests/views/isonim_views_test.nim	9eaf8754a0eade9bc628c1532aa3f4045c1d21e1021313d5bd9378c5e8816281	f8bf83645d3af8de5d83209154aec0cdaf5da1f06ef62e80e1a272fc885a2b3b
+src/frontend/tui/tests/plat52-terminal-mutation-control.sha256	src/tests/gui/tests/views/isonim_views_test.nim	9eaf8754a0eade9bc628c1532aa3f4045c1d21e1021313d5bd9378c5e8816281	a581bd494a41c18669c8016cd5c0da53c7db12f205823d2815b424850f1ba72c
 src/frontend/tui/tests/plat53-test-results-mutation-control.sha256	src/frontend/gpui/main.nim	5b5b0c5049ad9e77e2536a0f3323dcb7e99b2daee382a9d0b78ab61b0ff21a6a	49dab1b02d9d4b1e449408ab14f4e7d11af9c549f51ed5ec480505588640f979
 src/frontend/tui/tests/plat53-test-results-mutation-control.sha256	src/frontend/gpui/tests/test_plat53_gpui_plan.nim	363874d958896b2422b7b76359d13c2a61a5661bea4d92eb7019e1864584f110	b80bf8959ddc9d06e392c262ca70384907fd1a5d708a0bafa00accd2f07f4fc5
 src/frontend/tui/tests/plat53-test-results-mutation-control.sha256	src/frontend/tui/app/layout/profile.nim	b55df548d58fe1ec320046870e7c4046e8b416f1a3e577c359d8363814b6c056	d9c875ef5171eb1db70f108b046b36006c5302e3d5684cbf1fe90d4323cd145a
@@ -1084,7 +1084,7 @@ src/frontend/tui/tests/plat57-find-in-files-mutation-control.sha256	src/frontend
 src/frontend/tui/tests/plat57-find-in-files-mutation-control.sha256	src/frontend/viewmodel/keymap/context_keys.nim	51648758dae95ead2a64af5f3dc13fe6fce90abb90f833997dc319a3326258b0	b05e3a8891994641464e3e212ebbcffdb2efb651d5b87f1ff1b0fd48558e05d2
 src/frontend/tui/tests/plat57-find-in-files-mutation-control.sha256	src/frontend/viewmodel/keymap/cua_keymap.nim	643fb879cc5dbd70044dc62566bed49974e2ffd5103497069e607fa4cab2451d	149d780b1cb50a4a54eb0c3034978c378163fc50f0bc17f661512333e51a490d
 src/frontend/tui/tests/plat57-find-in-files-mutation-control.sha256	src/frontend/viewmodel/keymap/emacs_keymap.nim	1b9acaca3df38bc17c99e63c4f6e0d0e088ab37f1d7f67309937e5529242af9c	76c2d13e04a140b1c6ff45b422aeeee2971d4518703b0c6b8f178002dff88f02
-src/frontend/tui/tests/plat57-find-in-files-mutation-control.sha256	src/tests/gui/tests/views/isonim_views_test.nim	a61d87c74a222b2ee626aa2e190a4f71781ea8dc0b0a313ddd630666688fb40a	f8bf83645d3af8de5d83209154aec0cdaf5da1f06ef62e80e1a272fc885a2b3b
+src/frontend/tui/tests/plat57-find-in-files-mutation-control.sha256	src/tests/gui/tests/views/isonim_views_test.nim	a61d87c74a222b2ee626aa2e190a4f71781ea8dc0b0a313ddd630666688fb40a	a581bd494a41c18669c8016cd5c0da53c7db12f205823d2815b424850f1ba72c
 src/frontend/tui/tests/plat58-requests-mutation-control.sha256	src/db-backend/src/dap_handler.rs	1d02347d3ad491d77b2667b74136272a0bebe29019630d5e222fb738bb785514	d03e9abc0563f136259dd000a720afbac346976c95e1829fa003124230d09397
 src/frontend/tui/tests/plat58-requests-mutation-control.sha256	src/frontend/gpui/main.nim	5b5b0c5049ad9e77e2536a0f3323dcb7e99b2daee382a9d0b78ab61b0ff21a6a	49dab1b02d9d4b1e449408ab14f4e7d11af9c549f51ed5ec480505588640f979
 src/frontend/tui/tests/plat58-requests-mutation-control.sha256	src/frontend/gpui/tests/test_plat58_gpui_requests.nim	2ea963e53cfd81af6902e2cb7423979fa5cfc2a231382541dc211f1114635569	4712f038dc94bd8fab3c0ba199c8176d91fdd33c93de9c1eb59acdd86346f101
@@ -1654,3 +1654,8 @@ src/frontend/viewmodel/tests/unit/plat18-marshalling-mutation-control.sha256	src
 # front ends (paneSequenceDiagram): test_cross_renderer_panes.nim's pane count
 # moved (+3 for the new vocabulary pane, +3 the CI pane never added). This re-grade is owed.
 src/frontend/gpui/tests/plat21-mutation-control.sha256	src/frontend/tui/tests/test_cross_renderer_panes.nim	00de4b301ac3090942abf4b3bab3edabd43c5db49c09041b1fbe4ccb902fdd43	63bff3e56c53979fc1699572ef6f8aab154fc3f1a16fe5be621782ce961b7d99
+
+# 2026-12-31, the Terminal Output's view cases ask for Screen | Lines as D-77 has it
+# (always shown, Screen greyed when the recording never used the full screen), not the
+# terminal-view-toggle class it replaced. This re-grade is owed.
+src/frontend/tui/tests/plat52-terminal-mutation-control.sha256	src/tests/gui/tests/visual/plat52-terminal-capture.spec.ts	0b10a957c9afee06205d7820fa760bcebc368e087d2f9b1d05e06480e4f0c3a4	e7440b9df3c3b6e5208845bc20742d9762707ca209b2816c32e5089bef59b8be

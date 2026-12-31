@@ -5101,7 +5101,10 @@ suite "IsoNim Terminal Output Panel — PLAT-52":
       check jump.get.args["eventIndex"].getInt == 101
       dispose()
 
-  test "a line-oriented program: lines shown, no toggle, no screen":
+  test "a line-oriented program: lines shown, Screen greyed, no screen":
+    # D-77: Screen | Lines is always shown, so it reads as a choice; Screen is
+    # greyed when the recording never switched to the full screen (it was
+    # hidden before, which left a lone Lines tab).
     createRoot proc(dispose: proc()) =
       let (store, _) = makeStoreWithMock()
       let vm = createTerminalOutputVM(store)
@@ -5109,8 +5112,16 @@ suite "IsoNim Terminal Output Panel — PLAT-52":
       let panel = renderTerminalOutputPanel[MockRenderer, MockNode](r, vm)
       vm.setEvents(@[terminalEvent("hello\n", 10, 0)])
       check panel.attributes["data-terminal-view"] == "lines"
-      check findByClass(panel, "terminal-view-toggle").styles["display"] ==
-            "none"
+      let views = findAllByClass(findByClass(panel, "ct-term-view-seg"),
+                                 "terminal-view-button")
+      check views.len == 2
+      check views[0].attributes["data-view"] == "screen"
+      check "disabled" in views[0].attributes
+      check views[0].attributes["title"] == TermScreenUnusedTip
+      check views[0].attributes["aria-selected"] == "false"
+      check views[1].attributes["data-view"] == "lines"
+      check "disabled" notin views[1].attributes
+      check views[1].attributes["aria-selected"] == "true"
       check findByTag(panel, "pre").styles["display"] == "block"
       check findByClass(panel, "terminal-screen").styles["display"] == "none"
       dispose()
@@ -5127,8 +5138,14 @@ suite "IsoNim Terminal Output Panel — PLAT-52":
         terminalEvent("\e[2J\e[3;3Hcleared", 30, 2),
         terminalEvent("\e[?1049lbye\n", 40, 3)])
       check panel.attributes["data-terminal-view"] == "screen"
-      check findByClass(panel, "terminal-view-toggle").styles["display"] ==
-            "block"
+      # D-77: the views, Screen offered and chosen.
+      let views = findAllByClass(findByClass(panel, "ct-term-view-seg"),
+                                 "terminal-view-button")
+      check views.len == 2
+      check views[0].attributes["data-view"] == "screen"
+      check "disabled" notin views[0].attributes
+      check views[0].attributes["aria-selected"] == "true"
+      check views[1].attributes["aria-selected"] == "false"
       vm.setCurrentRRTicks(20)
       let grid = findByClass(panel, "terminal-screen-grid")
       check grid.attributes["data-write"] == "1"
@@ -5142,8 +5159,8 @@ suite "IsoNim Terminal Output Panel — PLAT-52":
       check kinds == @["alt-enter", "clear", "alt-leave"]
       check findByClass(panel, "terminal-scrubber-range").attributes["max"] ==
             "3"
-      # The toggle: the lines, remembered as the choice.
-      let linesButton = findAllByClass(panel, "terminal-view-button")[0]
+      # The switch: the lines, remembered as the choice.
+      let linesButton = views[1]
       linesButton.fireEvent("click")
       check panel.attributes["data-terminal-view"] == "lines"
       check vm.viewChosen
