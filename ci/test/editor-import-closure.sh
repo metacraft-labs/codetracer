@@ -314,8 +314,176 @@ editor_closure() {
 # own doc comment names six of the denied identifiers — so a scanner that could
 # not tell prose from code would be permanently red on the files that document
 # the rule. Check 5 asserts this discriminates.
+#
+# A `#` is a comment only where nim's lexer would read one, so the strip is a
+# small lexer rather than a cut at the first `#`: a `#` inside a string or
+# character literal, such as `{.importjs: "#".}`, stays code, and a `#[ … ]#`
+# block comment is stripped whole, over as many lines as it spans.
 code_lines() {
-	sed -e 's/#\[.*\]#//g' -e 's/[[:space:]]*##\?.*$//' "$1" 2>/dev/null
+	nim_code_lines keep "$1"
+}
+
+# nim_code_lines MODE FILE — FILE, one output line per input line, with every
+# comment removed, following the pinned compiler's lexer (codetracer-nim
+# compiler/lexer.nim; line numbers at 0b5b5ec507):
+#
+#   * `#` and `##` run to the end of the line (`skip`, 1173-1190;
+#     `scanComment`, 1079-1087).
+#   * `#[` opens a block comment that nests on every `#[` and closes on `]#`;
+#     `##[` opens a DOC block comment that nests only on `##[` and closes only
+#     on `]##`, so a `#[` or a `]#` inside one is text (`skipMultiLineComment`,
+#     1012-1052). Both run over lines.
+#   * `"…"` (with escapes), `"""…"""` (over lines; extra closing quotes belong
+#     to the string), `r"…"` and raw `ident"…"` (`""` is a quote) are strings,
+#     and a `#` inside one is not a comment.
+#   * A `'` that starts a token is a character literal (the dispatch,
+#     1337-1339), directly after an identifier too: `x.add'#'` is `x.add` and
+#     `'#'`. Its body is one character or an escape (`getCharacter`, 822-845;
+#     `getEscapedChar`, 657-). A `'` directly after a numeric literal is that
+#     literal's type suffix (`getNumber`'s second stage, 409-416), so `1'i64`
+#     and `0xFF'u8` are read as numbers. A `'` with no closing quote is an
+#     error in nim; it is read as the `'` and the character after it, so that
+#     character cannot start a comment.
+#
+# MODE `keep` leaves string and character contents in place; MODE `blank`
+# empties them, keeping the quotes, so that a `{.` or a `}` inside a literal
+# cannot open or close a pragma.
+nim_code_lines() {
+	LC_ALL=C awk -v blank="$([ "$1" = blank ] && echo 1 || echo 0)" '
+	function symchar(ch) { return ch ~ /[A-Za-z0-9_\200-\377]/ }
+	BEGIN { st = 0; depth = 0; Q = "\""; A = "\047"; B = "\\" }
+	{
+		line = $0
+		# Nothing to lex: the line is code as it stands.
+		if (st == 0 && line !~ /["#\047]/) { print line; next }
+		out = ""
+		n = length(line)
+		i = 1
+		while (i <= n) {
+			c = substr(line, i, 1)
+			if (st == 1) {
+				# Inside """…""": it ends at the LAST three of a run of quotes.
+				if (substr(line, i, 3) == Q Q Q) {
+					j = i
+					while (j <= n && substr(line, j, 1) == Q) j++
+					if (!blank) out = out substr(line, i, j - i - 3)
+					out = out Q Q Q
+					i = j
+					st = 0
+					continue
+				}
+				if (!blank) out = out c
+				i++
+				continue
+			}
+			if (st == 2 || st == 3) {
+				# Inside a block comment, read as skipMultiLineComment reads it,
+				# one character at a time. `#[` (st 2) nests on every `#[` and
+				# closes on `]#`; `##[` (st 3) nests only on `##[` and closes
+				# only on `]##`.
+				if (c == "#") {
+					if (st == 3 && substr(line, i + 1, 2) == "#[") depth++
+					if (st == 2 && substr(line, i + 1, 1) == "[") depth++
+				} else if (c == "]") {
+					if (st == 3 && substr(line, i + 1, 2) == "##") {
+						if (depth == 0) { st = 0; i += 3; continue }
+						depth--
+					}
+					if (st == 2 && substr(line, i + 1, 1) == "#") {
+						if (depth == 0) { st = 0; i += 2; continue }
+						depth--
+					}
+				}
+				i++
+				continue
+			}
+			if (c == "#") {
+				if (substr(line, i, 3) == "##[") { st = 3; depth = 0; i += 3; continue }
+				if (substr(line, i, 2) == "#[") { st = 2; depth = 0; i += 2; continue }
+				break
+			}
+			if (c == Q) {
+				if (substr(line, i, 3) == Q Q Q) { out = out Q Q Q; i += 3; st = 1; continue }
+				raw = (i > 1 && symchar(substr(line, i - 1, 1)))
+				out = out Q
+				i++
+				while (i <= n) {
+					d = substr(line, i, 1)
+					if (raw && d == Q) {
+						if (substr(line, i + 1, 1) != Q) break
+						if (!blank) out = out Q Q
+						i += 2
+						continue
+					}
+					if (!raw && d == B) {
+						if (!blank) out = out substr(line, i, 2)
+						i += 2
+						continue
+					}
+					if (!raw && d == Q) break
+					if (!blank) out = out d
+					i++
+				}
+				out = out Q
+				i++
+				continue
+			}
+			if (c ~ /[0-9]/ && (i == 1 || !symchar(substr(line, i - 1, 1)))) {
+				# A numeric literal, and its type suffix.
+				j = i
+				while (j <= n && substr(line, j, 1) ~ /[A-Za-z0-9_]/) j++
+				if (substr(line, j, 1) == "." && substr(line, j + 1, 1) ~ /[0-9]/) {
+					j++
+					while (j <= n && substr(line, j, 1) ~ /[A-Za-z0-9_]/) j++
+				}
+				if (substr(line, j, 1) == A) {
+					j++
+					while (j <= n && symchar(substr(line, j, 1))) j++
+				}
+				out = out substr(line, i, j - i)
+				i = j
+				continue
+			}
+			if (c == A) {
+				# A character literal.
+				j = i + 1
+				d = substr(line, j, 1)
+				if (d == B) {
+					j++
+					e = substr(line, j, 1)
+					if (e ~ /[xX]/) {
+						j++
+						for (k = 0; k < 2 && substr(line, j, 1) ~ /[0-9A-Fa-f]/; k++) j++
+					} else if (e ~ /[0-9]/) {
+						while (substr(line, j, 1) ~ /[0-9]/) j++
+					} else if (e ~ /[uU]/ && substr(line, j + 1, 1) == "{") {
+						while (j <= n && substr(line, j, 1) != "}") j++
+						j++
+					} else if (e ~ /[uU]/) {
+						j++
+						for (k = 0; k < 4 && substr(line, j, 1) ~ /[0-9A-Fa-f]/; k++) j++
+					} else {
+						j++
+					}
+				} else if (d != A && d != "") {
+					j++
+				}
+				if (substr(line, j, 1) == A) {
+					j++
+				} else if (i > 1 && substr(line, i - 1, 1) == "`") {
+					# a lone quote in backticks, an operator name (getCharacter).
+					j = i + 1
+				}
+				out = out (blank ? A A : substr(line, i, j - i))
+				i = j
+				continue
+			}
+			out = out c
+			i++
+		}
+		print out
+	}
+	' "$2" 2>/dev/null
 }
 
 identifier_pattern() {
@@ -338,34 +506,61 @@ identifier_pattern() {
 # admit. A finding credited to a routine by falling back to the last header
 # above it is 0 and is never admitted: a `proc `$`` or a `Foo[T] {.importjs.}`
 # after an admitted routine is not that routine.
+#
+# A span may run over lines (`{.emit: """` … `""".}`): it is reported once, at
+# the line it opens on. The lines are read string-blanked, so neither a `{.`
+# nor a `}` inside a literal opens or closes one.
 pragma_findings() {
-	code_lines "$1" | LC_ALL=C awk '
+	nim_code_lines blank "$1" | LC_ALL=C awk '
 	{
 		line = $0
-		onhdr = 0
-		if (match(line, /^[[:space:]]*(proc|func|method|iterator|converter|template|macro)[[:space:]]+(`[^`]+`|[A-Za-z_][A-Za-z0-9_]*)/)) {
-			hdr = substr(line, RSTART, RLENGTH)
-			sub(/^[[:space:]]*[a-z]+[[:space:]]+/, "", hdr)
-			routine = hdr
-			own = hdr
-			onhdr = 1
-		} else {
-			if (line ~ /^[^[:space:]]/) routine = "-"
-			own = ""
-			if (match(line, /^[[:space:]]*((var|let|const|type)[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*\*?[[:space:]]*\{\./)) {
-				own = substr(line, RSTART, RLENGTH)
-				sub(/^[[:space:]]*((var|let|const|type)[[:space:]]+)?/, "", own)
-				sub(/\*?[[:space:]]*\{\.$/, "", own)
+		if (!inside) {
+			onhdr = 0
+			if (match(line, /^[[:space:]]*(proc|func|method|iterator|converter|template|macro)[[:space:]]+(`[^`]+`|[A-Za-z_][A-Za-z0-9_]*)/)) {
+				hdr = substr(line, RSTART, RLENGTH)
+				sub(/^[[:space:]]*[a-z]+[[:space:]]+/, "", hdr)
+				routine = hdr
+				own = hdr
+				onhdr = 1
+			} else {
+				if (line ~ /^[^[:space:]]/) routine = "-"
+				own = ""
+				if (match(line, /^[[:space:]]*((var|let|const|type)[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*\*?[[:space:]]*\{\./)) {
+					own = substr(line, RSTART, RLENGTH)
+					sub(/^[[:space:]]*((var|let|const|type)[[:space:]]+)?/, "", own)
+					sub(/\*?[[:space:]]*\{\.$/, "", own)
+				}
 			}
+			name = (own != "") ? own : routine
+			if (name == "") name = "-"
 		}
-		name = (own != "") ? own : routine
-		if (name == "") name = "-"
+		# A span runs from `{.` to the first `}` after it, which is `.}` or
+		# the bare `}` nim also accepts, on this line or a later one.
 		rest = line
-		while (match(rest, /\{\.[^}]*\.\}/)) {
-			printf "%d\t%s\t%d\t%s\n", NR, name, onhdr, substr(rest, RSTART, RLENGTH)
-			rest = substr(rest, RSTART + RLENGTH)
+		while (rest != "") {
+			if (!inside) {
+				p = index(rest, "{.")
+				if (p == 0) break
+				inside = 1
+				from = NR
+				owner = name
+				ownhdr = onhdr
+				span = "{."
+				rest = substr(rest, p + 2)
+			}
+			q = index(rest, "}")
+			if (q == 0) {
+				span = span rest " "
+				rest = ""
+				break
+			}
+			span = span substr(rest, 1, q)
+			printf "%d\t%s\t%d\t%s\n", from, owner, ownhdr, span
+			inside = 0
+			rest = substr(rest, q + 1)
 		}
 	}
+	END { if (inside) printf "%d\t%s\t%d\t%s\n", from, owner, ownhdr, span }
 	'
 }
 
@@ -399,29 +594,18 @@ binding_key() {
 	printf '%s|%s|%s' "${1#"${root}/"}" "$2" "$3"
 }
 
-# binding_declared FILE BINDING PRAGMA — how many routine headers in FILE's
-# code declare BINDING with PRAGMA in a `{.` that opens on the header line.
-# A row is live when this is exactly 1. The comparison is exact: the routine
-# name must equal BINDING, and PRAGMA must be one of the identifiers written
-# after the `{.` outside string literals; neither is used as a pattern. The
-# row's own file is read, so the answer is the same whichever tree the
+# binding_declared FILE BINDING PRAGMA — how many of FILE's pragma spans open
+# on BINDING's own routine header line and name PRAGMA: the scan check 3
+# makes, over the row's own file. A row is live when this is exactly 1, the
+# one finding the row admits. The comparison is exact: the binding must equal
+# BINDING, and PRAGMA must be one of the span's identifiers (the span is read
+# string-blanked, so each identifier in it is code); neither is a pattern.
+# The row's own file is read, so the answer is the same whichever tree the
 # closure was walked over.
-#
-# This reads the header line only, because this scanner cannot follow a pragma
-# onto later lines, and the binding it admits today (`applySectionsJs`) opens
-# a multi-line `{.importjs: """` there. So the row is live because its
-# binding is DECLARED; it is not yet a finding check 3 sees and admits.
 binding_declared() {
-	code_lines "$1" | LC_ALL=C awk -v name="$2" -v pragma="$3" '
-	match($0, /^[[:space:]]*(proc|func|method|iterator|converter|template|macro)[[:space:]]+(`[^`]+`|[A-Za-z_][A-Za-z0-9_]*)/) {
-		hdr = substr($0, RSTART, RLENGTH)
-		sub(/^[[:space:]]*[a-z]+[[:space:]]+/, "", hdr)
-		if (hdr != name) next
-		p = index($0, "{.")
-		if (p == 0) next
-		rest = substr($0, p + 2)
-		gsub(/"[^"]*"/, "", rest)
-		sub(/".*$/, "", rest)
+	pragma_findings "$1" | LC_ALL=C awk -F'\t' -v name="$2" -v pragma="$3" '
+	$2 == name && $3 == 1 {
+		rest = $4
 		while (match(rest, /[A-Za-z_][A-Za-z0-9_]*/)) {
 			if (substr(rest, RSTART, RLENGTH) == pragma) { n++; break }
 			rest = substr(rest, RSTART + RLENGTH)
@@ -779,6 +963,8 @@ fi
 # ---------------------------------------------------------------------------
 binding_findings=()
 declare -A binding_seen=()
+declare -A closure_has=()
+for f in "${closure[@]}"; do closure_has["${f#"${root}/"}"]=1; done
 for row in "${binding_table[@]}"; do
 	IFS="${US}" read -r b_n b_name b_file b_pragma b_scenario b_reason <<<"${row}"
 	if [ "${b_n}" != "5" ] || [ -z "${b_name}" ] || [ -z "${b_file}" ] ||
@@ -805,6 +991,7 @@ for row in "${binding_table[@]}"; do
 		continue
 	fi
 	b_path="${b_file}"
+	declared=0
 	case "${b_path}" in /*) ;; *) b_path="${root}/${b_path}" ;; esac
 	if [ ! -f "${b_path}" ]; then
 		binding_findings+=("${b_name}: stale, ${b_file} does not exist")
@@ -819,10 +1006,13 @@ for row in "${binding_table[@]}"; do
 	hits="${binding_hits[${key}]:-0}"
 	if [ "${hits}" -gt 1 ]; then
 		binding_findings+=("${b_name}: admitted ${hits} findings in ${b_file}; a row admits one binding")
+	elif [ "${hits}" -eq 0 ] && [ "${declared:-0}" -eq 1 ] &&
+		[ -n "${closure_has[${b_file#"${root}/"}]+x}" ]; then
+		binding_findings+=("${b_name}: ${b_file} is in the closure and the row admitted nothing there")
 	fi
 done
 if [ "${#binding_findings[@]}" -eq 0 ]; then
-	check_ok "admitted-bindings-are-live: ${#binding_table[@]} admitted binding(s), each declared once, on its own header line, where its row says"
+	check_ok "admitted-bindings-are-live: ${#binding_table[@]} admitted binding(s), each exactly one finding, on its own header line, where its row says"
 else
 	check_failed "admitted-bindings-are-live: ${#binding_findings[@]} finding(s)"
 	printf '              %s\n' "${binding_findings[@]}"

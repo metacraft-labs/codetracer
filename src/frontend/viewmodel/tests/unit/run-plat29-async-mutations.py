@@ -620,10 +620,13 @@ ARMS = [
         "working entirely is caught by something no cleverness is needed to "
         "read",
     ),
+    # A5 RE-AIMED 2026-12-31: the stripper is a nim-lexer awk program now
+    # (`nim_code_lines`), which `code_lines` calls; the arm makes
+    # `code_lines` hand back the file as it is, comments and all.
     Arm(
         "A5", GATE,
-        "\tsed -e 's/#\\[.*\\]#//g' -e 's/[[:space:]]*##\\?.*$//' \"$1\" 2>/dev/null\n",
-        '\tcat "$1" 2>/dev/null\n',
+        'code_lines() {\n\tnim_code_lines keep "$1"\n}\n',
+        'code_lines() {\n\tcat "$1" 2>/dev/null\n}\n',
         C_CONTROL,
         "THE COMMENT STRIPPER STOPS STRIPPING. Every module that DOCUMENTS the "
         "rule becomes a finding — `reconcile.nim`'s header names sixteen of "

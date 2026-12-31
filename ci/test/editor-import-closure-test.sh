@@ -17,7 +17,17 @@
 #     a `Foo[T] {.importjs.}` and a pragma below its header are not admitted
 #     by the binding's row; a row named `-`, a prefix, a pattern or a
 #     duplicate admits nothing;
-#   * the real tree's rows are live.
+#   * the scanner's two old blind spots are closed: a `#` inside a string or a
+#     character literal is not a comment, and a pragma may span lines (each
+#     planted unlisted, so the gate must SEE it to go red);
+#   * what is not code stays invisible: a doc comment, a block comment over
+#     several lines and a string holding `{.emit` are not bindings;
+#   * comments and character literals are read by the compiler's lexer rules:
+#     a doc block comment nests and closes only on `##[` and `]##`, a block
+#     comment nests on `#[`, a `'` after an identifier is a character literal
+#     and after a number a type suffix;
+#   * the real tree's rows are live, and the real binding is seen and
+#     admitted through its row.
 #
 # The fixture admission table is the real one with its rows for admitted
 # libraries dropped (check 8 holds those against the vendored checkout, on the
@@ -80,7 +90,7 @@ run_case() {
 	done
 	if [ "${ok}" -eq 1 ]; then
 		pass=$((pass + 1))
-		echo "ok    ${name}"
+		echo "ok    ${name} [exit ${rc}]"
 	else
 		fail=$((fail + 1))
 		echo "FAIL  ${name} (gate exit ${rc}, expected $([ "${expect}" -eq 0 ] && echo green || echo red))"
@@ -240,7 +250,7 @@ plant window-next-line "$(window '  proc other(x: int): cint
 table="${scratch}/window-next-line.nim"
 make_admission "${table}" "$(row other "${core}" importc)"
 run_case "a pragma below its header line is not admitted" 1 \
-	"VIOLATION editor-core-binds-no-foreign-function: 1 finding(s)" "importc (other)"
+	"VIOLATION editor-core-binds-no-foreign-function" "importc (other) in"
 
 # --- rows that must not admit anything ------------------------------------------------
 plant dash-row '{.emit: "x".}'
@@ -268,13 +278,143 @@ make_admission "${table}" "$(row plantedJs "${core}" importjs)" "$(row plantedJs
 run_case "a row listed twice reddens check 9" 1 \
 	"plantedJs: listed twice"
 
+# --- '#' is not always a comment ---------------------------------------------------
+# Each plant is a binding no row names, written so that a strip cutting at the
+# first `#` would hide its pragma; the gate must find it.
+plant hash-in-string 'proc tagJs(tag = "#"): cstring {.importjs: "String(@)".}'
+table="${scratch}/hash-in-string.nim"
+make_admission "${table}"
+run_case "a '#' in a string, then a pragma on the same line, is seen" 1 \
+	"VIOLATION editor-core-binds-no-foreign-function" "importjs (tagJs)" "1 failing"
+
+plant hash-pattern 'proc idJs(x: cstring): cstring {.importjs: "#".}'
+table="${scratch}/hash-pattern.nim"
+make_admission "${table}"
+run_case "{.importjs: \"#\".} is seen" 1 \
+	"VIOLATION editor-core-binds-no-foreign-function" "importjs (idJs)" "1 failing"
+
+plant hash-char 'proc charC(c = '"'#'"'): cint {.importc: "charC".}'
+table="${scratch}/hash-char.nim"
+make_admission "${table}"
+run_case "a '#' character literal, then a pragma on the same line, is seen" 1 \
+	"VIOLATION editor-core-binds-no-foreign-function" "importc (charC)" "1 failing"
+
+plant hash-raw 'proc rawC(p = r"a\#"): cint {.importc: "rawC".}'
+table="${scratch}/hash-raw.nim"
+make_admission "${table}"
+run_case "a '#' in a raw string, then a pragma on the same line, is seen" 1 \
+	"VIOLATION editor-core-binds-no-foreign-function" "importc (rawC)" "1 failing"
+
+# --- a pragma over several lines ---------------------------------------------------
+# shellcheck disable=SC2016 # the backticks are nim's, inside the plant
+MULTI='proc stamp*(): int =
+  {.emit: """
+  `result` = 1; // {. and } inside the string do not end it
+  """.}'
+plant multi-line "${MULTI}"
+table="${scratch}/multi-line.nim"
+make_admission "${table}"
+run_case "a multi-line emit is seen" 1 \
+	"VIOLATION editor-core-binds-no-foreign-function" "core.nim:3: emit (stamp)" "1 failing"
+
+# Admissible only where it opens on its routine's header line, as the real
+# binding does: the emit above opens below its header, so no row admits it.
+plant multi-line-unadmissible "${MULTI}"
+table="${scratch}/multi-line-unadmissible.nim"
+make_admission "${table}" "$(row stamp "${core}" emit)"
+run_case "a multi-line emit below its header is not admitted by a row" 1 \
+	"emit (stamp) in" "stamp: stale"
+
+plant multi-line-listed 'proc stampJs(): cint {.importjs: """
+  (1 /* {. and } inside the string */)""".}'
+table="${scratch}/multi-line-listed.nim"
+make_admission "${table}" "$(row stampJs "${core}" importjs)"
+run_case "a multi-line importjs on its header line, named by a row, is green" 0 \
+	"1 admitted by EditorCoreAdmittedBindings" "OK  admitted-bindings-are-live: 1" "0 failing"
+
+plant multi-line-header 'proc cOpen(path: cstring): cint {.importc: "open",
+  header: "<fcntl.h>".}'
+table="${scratch}/multi-line-header.nim"
+make_admission "${table}"
+run_case "a pragma continued on the next line is read whole" 1 \
+	"2 finding(s)" "importc (cOpen)" "header (cOpen)"
+
+plant bare-brace 'proc bareC(): cint {.importc: "bareC"}'
+table="${scratch}/bare-brace.nim"
+make_admission "${table}"
+run_case "a pragma closed by a bare } is seen" 1 \
+	"VIOLATION editor-core-binds-no-foreign-function" "importc (bareC)" "1 failing"
+
+# --- what is not code ------------------------------------------------------------------
+plant not-code '## A doc comment that shows {.emit: "x".} and {.importc.}
+proc value*(): int =
+  ## and one more: {.importjs: "#".}
+  result = 42 # {.emit: "y".}
+#[ a block comment
+   {.emit: "z".}
+   over three lines ]#
+##[ a doc block comment
+  {.importc: "w".} ]##
+proc text*(): string = "{.emit: v.}" & r"{.importc.}" & """
+{.dynlib: "u".}
+"""'
+table="${scratch}/not-code.nim"
+make_admission "${table}"
+run_case "comments and strings holding {.emit are not bindings" 0 \
+	"OK  editor-core-binds-no-foreign-function: no unadmitted denied pragma in 1 closure module(s), 0 admitted" \
+	"0 failing"
+
+# --- the lexer's rules, where they differ from a guess -------------------------------
+# A doc block comment nests only on `##[` and closes only on `]##`, so a `#[`
+# or a `]#` inside one is text, not the start or the end of anything.
+plant doc-block-open '##[ To open a block comment, write #[. ]##
+proc cSystem(cmd: cstring): cint {.importc: "system".}
+proc run*(): int = startProcess("x")'
+table="${scratch}/doc-block-open.nim"
+make_admission "${table}"
+run_case "a #[ inside a doc block comment opens nothing" 1 \
+	"importc (cSystem)" "core.nim: startProcess" "2 failing"
+
+plant doc-block-close '##[ a doc block ]# is text here
+]## proc docC(): cint {.importc: "docC".}'
+table="${scratch}/doc-block-close.nim"
+make_admission "${table}"
+run_case "a ]# inside a doc block comment closes nothing" 1 \
+	"VIOLATION editor-core-binds-no-foreign-function: 1 finding(s)" "importc (docC)"
+
+plant block-nested '#[ outer #[ inner ]# still a comment {.emit: "x".} ]#
+proc value2*(): int = 2 #[ ]# {.importc: "v".}'
+table="${scratch}/block-nested.nim"
+make_admission "${table}"
+run_case "a #[ block nests, and code after it on the line is code" 1 \
+	"VIOLATION editor-core-binds-no-foreign-function: 1 finding(s)" "importc (value2)"
+
+# A `'` after an identifier starts a character literal (`x.add'#'`); after a
+# numeric literal it is the literal's type suffix (`1'i64`).
+plant char-after-ident 'proc addHash*(x: var string) =
+  x.add'"'#'"'; {.emit: "x = 1;".}'
+table="${scratch}/char-after-ident.nim"
+make_admission "${table}"
+run_case "a '#' literal written right after an identifier hides nothing" 1 \
+	"VIOLATION editor-core-binds-no-foreign-function: 1 finding(s)" "emit (addHash)"
+
+plant numeric-suffix 'proc wide*(): int64 = 1'"'"'i64 + 0xFF'"'"'i64 # {.importc: "w".}
+proc narrow(): cint {.importc: "narrow".}'
+table="${scratch}/numeric-suffix.nim"
+make_admission "${table}"
+run_case "a numeric type suffix is not a character literal" 1 \
+	"VIOLATION editor-core-binds-no-foreign-function: 1 finding(s)" "importc (narrow)"
+
 # --- the real tree ---------------------------------------------------------------
 # Not a verdict on the whole gate (check 8 needs the vendored library checked
-# out): the rows of the real table are live against the real files.
+# out): the rows of the real table are live against the real files, and the
+# real binding is seen and admitted through its row.
 out="$(bash "${gate}" 2>&1)"
-if grep -qF "OK  admitted-bindings-are-live" <<<"${out}"; then
+if grep -qF "OK  admitted-bindings-are-live" <<<"${out}" &&
+	grep -qF "admitted: src/frontend/viewmodel/editor/change_set.nim" <<<"${out}" &&
+	grep -qF "OK  editor-core-binds-no-foreign-function" <<<"${out}"; then
 	pass=$((pass + 1))
-	echo "ok    the real tree: every admitted binding is declared where its row says"
+	echo "ok    the real tree: every admitted binding is seen, and declared where its row says"
 else
 	fail=$((fail + 1))
 	echo "FAIL  the real tree: an admitted binding is not live"
