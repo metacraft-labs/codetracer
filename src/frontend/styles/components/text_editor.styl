@@ -419,6 +419,9 @@ SCROLLBAR_THUMB_BRIGHT ?= by-mode(colors-neutral-cold-300, colors-neutral-stone-
   z-index: 30
   background: transparent
   cursor: default
+  // The track itself does not intercept pointer events on content below; only
+  // the thumb inside does, so clicks pass through to the rows behind the bar.
+  pointer-events: none
 
   // Hidden while its area slides in or out (panel_scrollbars.nim, `setMoving`).
   &.ct-moving
@@ -427,6 +430,7 @@ SCROLLBAR_THUMB_BRIGHT ?= by-mode(colors-neutral-cold-300, colors-neutral-stone-
 .ct-panel-scrollbar-thumb
   position: absolute
   background: colors-ui-surface-primary-tertiary
+  pointer-events: auto
   transition: transform SCROLLBAR_NEAR_DURATION ease-out, opacity SCROLLBAR_NEAR_DURATION ease-out, background-color SCROLLBAR_NEAR_DURATION ease-out
   .ct-panel-scrollbar.vertical > &
     right: 0
