@@ -114,6 +114,16 @@ test("every pane of the View menu opens and draws under the policy", async ({ ct
   report["entries left out"] = entries.filter((e) => NOT_A_PANE.test(e));
   expect(panes.length, "the View menu offers panes").toBeGreaterThan(5);
 
+  // The Extensions pane opens with a synchronous XHR to the marketplace. In a
+  // test environment the marketplace is unreachable and the XHR blocks the
+  // renderer thread until the connection times out, causing Playwright's click()
+  // to exceed its 30-second action timeout.  Route-intercept all marketplace
+  // requests so they respond immediately with an empty catalog; the pane then
+  // draws its "no extensions" state without blocking.
+  await ctPage.route("https://marketplace.codetracer.com/**", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: '{"items":[]}' }),
+  );
+
   const drewNothing: string[] = [];
   const refused: string[] = [];
   for (const [i, entry] of panes.entries()) {

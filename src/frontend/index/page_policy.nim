@@ -92,7 +92,21 @@ proc folderRoots(folder, store: cstring): seq[cstring] {.importjs: """((folder, 
     const checkout = path.dirname(path.dirname(app));
     const inCheckout = path.basename(path.dirname(app)) === 'src' &&
       ['repro.nim', 'src/frontend/index.nim'].every((f) => fs.existsSync(path.join(checkout, f)));
-    if (!inCheckout) return roots;
+    if (!inCheckout) {
+      // Follow top-level symlinks so a test override prefix (prefixWithout)
+      // also allows the real build directory its entries link into.
+      try {
+        for (const entry of fs.readdirSync(app, { withFileTypes: true })) {
+          if (entry.isSymbolicLink()) {
+            try {
+              const real = fs.realpathSync.native(path.join(app, entry.name));
+              if (real !== app) roots.push(real);
+            } catch (e) {}
+          }
+        }
+      } catch (e) {}
+      return roots;
+    }
     add(path.join(checkout, 'libs', 'codetracer-design-system'));
     const linksUnder = (dir, depth) => {
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
