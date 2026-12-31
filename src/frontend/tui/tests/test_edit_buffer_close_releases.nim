@@ -12,6 +12,7 @@ import std/[strutils, unittest]
 import codetracer_embed
 
 import ../app/edit_binding
+import ../../test_support/editing_core_hooks
 
 proc document(tag: string): string =
   var lines: seq[string] = @[]

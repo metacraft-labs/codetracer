@@ -1,4 +1,5 @@
-## The Agent Harbor stories whose view has not landed in a host yet.
+## The Agent Harbor stories whose view has not landed in a host yet. Test
+## support: only the story suites read it.
 ##
 ## A story is declared once (`codetracer_stories.nim`) and every host's
 ## story suite walks the whole declaration, so a story the web draws on the
@@ -34,7 +35,7 @@
 ## is expected to pass: the step that adds the view removes the entry and
 ## takes the snapshot.
 
-import ./codetracer_stories
+import ../stories/codetracer_stories
 
 type
   PendingView* = object

@@ -14,6 +14,7 @@ import std/[strutils, unittest]
 
 import ../../editing_core
 import ../../keymap/vim_import
+import ../../../test_support/vim_import_hooks
 
 suite "recognised vimrc options are counted as ignored":
 

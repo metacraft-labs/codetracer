@@ -30,6 +30,7 @@ import ../../editing_core
 import ../../editor/[document_version, operations]
 import ../../../view_vocabulary/editor_frame_model
 import ../../syntax/[lexical, token_class]
+import ../../../test_support/editor_dom_frame_hooks
 
 var countedAssertions = 0
 const ExpectedAssertions = 29

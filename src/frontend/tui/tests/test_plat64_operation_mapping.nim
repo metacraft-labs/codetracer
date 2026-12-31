@@ -30,6 +30,7 @@ import ../../viewmodel/keymap/[client_actions, operation_catalogue, base_rows]
 import ../../viewmodel/input/operation_table
 import ../../viewmodel/keymap/[cua_keymap, emacs_keymap]
 import ../../viewmodel/editor/[editor_state, operations, selection, wrap]
+import ../../test_support/menu_only_actions_hooks
 
 const FrontendSource = staticRead(
   "../../../common/common_types/codetracer_features/frontend.nim")

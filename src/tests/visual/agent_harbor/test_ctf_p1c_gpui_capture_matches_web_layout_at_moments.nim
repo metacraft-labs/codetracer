@@ -76,7 +76,7 @@
 import std/[json, os, sets, strutils, tables, unittest]
 
 import ./ctf_layout_judge
-import ../../../frontend/stories/agent_harbor_pending_views
+import ../../../frontend/test_support/agent_harbor_pending_views
 from ../../../frontend/stories/agent_harbor_playback import isPlaybackFixture,
   storyMomentNames
 

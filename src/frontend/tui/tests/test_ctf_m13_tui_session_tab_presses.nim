@@ -44,6 +44,7 @@ import ../../viewmodel/views/[agent_harbor_changes_inbox_words, agent_harbor_ses
 import ../../styles/agent_harbor_palette
 import ../host/agent_harbor_session_composers
 import headless_app/pane_clicks
+import ../../test_support/session_composers_hooks
 
 const
   Enter = "\r"

@@ -226,10 +226,6 @@ proc failDeferredAt*(mock: MockBackendService; index: int; message: string) =
     entry.future.fail(newException(CatchableError, message))
   drainPlatformCallbacks()
 
-proc failDeferred*(mock: MockBackendService; message: string) =
-  ## Fail the oldest outstanding deferred `send` with `message`.
-  mock.failDeferredAt(0, message)
-
 proc settleDeferred*(mock: MockBackendService; response: JsonNode) =
   ## Answer the oldest outstanding deferred `send` with `response`, then let
   ## the platform run whatever callbacks that unblocked.

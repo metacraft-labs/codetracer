@@ -14,6 +14,7 @@ import codetracer_embed
 
 import ../syntax/condition_ast
 import ../views/source_pane
+import ../../../test_support/flow_condition_highlight_hooks
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this exact
 # spelling as a RUNTIME assertion count.

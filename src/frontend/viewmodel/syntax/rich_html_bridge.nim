@@ -154,8 +154,3 @@ proc installUnifiedSyntaxHighlighter*(tier1: SyntaxTier1Backend = nil;
   ## `tier1Factory` is supplied).
   setRichCodeBlockHighlighter(
     makeUnifiedCodeBlockHighlighter(tier1 = tier1, tier1Factory = tier1Factory))
-
-proc uninstallUnifiedSyntaxHighlighter*() =
-  ## Reset `src/common/rich_html`'s global code block highlighter to its built-in
-  ## fallback (useful in tests).
-  setRichCodeBlockHighlighter(nil)

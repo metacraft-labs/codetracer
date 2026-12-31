@@ -44,7 +44,7 @@ import ../../../common/assertion_tally
 from std/unicode import runes, Rune, `$`
 
 import ../agent_harbor/ah_tui_stories
-import ../../stories/agent_harbor_pending_views
+import ../../test_support/agent_harbor_pending_views
 import ../../styles/generated/design_tokens
 
 const ExpectedAssertions = 18

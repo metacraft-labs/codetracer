@@ -47,6 +47,7 @@ import ../styles/generated/design_tokens
 from ../viewmodel/editor/wrap import linesRewrapped, linesMeasured
 from ../viewmodel/editor/operations import derivationSpanBytes
 from ../view_vocabulary/diff_regions import BandHeightPx
+import ../test_support/shared_editor_hooks
 
 proc ctPress(selector, key: cstring): Future[void] {.importjs:
   "window.ctPress(#, #)".}

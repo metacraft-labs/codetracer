@@ -261,21 +261,6 @@ const
     ## Members nothing performs: a placeholder and the removed Timeline panel,
     ## kept in the enum only so a stored name still parses.
 
-  MenuOnlyClientActions* = [
-    "aLineNumbersOn", "aLineNumbersRelative", "aLineNumbersOff",
-    "aToggleInsertSpaces", "aToggleDetectIndentation",
-    "aTabWidth2", "aTabWidth4", "aTabWidth8",
-    "aCursorSurroundingLines0", "aCursorSurroundingLines3",
-    "aCursorSurroundingLines5", "aCursorSurroundingLines10",
-    "aToggleMatchBrackets", "aToggleOccurrencesHighlight"]
-    ## The editor settings' menu items (`viewmodels/editor_menu`) that are
-    ## menu items ONLY: View › Line Numbers, View › Indentation and File ›
-    ## Preferences › Editor (Editor-Configuration-Options.md §8.2). They are
-    ## deliberately no operation, so they get no palette command, chord or
-    ## Keyboard Shortcuts row; every front end performs them by name
-    ## (`editor_menu.isEditorMenuAction`). The one with an operation is
-    ## `aToggleRenderWhitespace`, the palette's View: Toggle Render Whitespace.
-
 func clientActionOf*(operation: string): string =
   ## The `ClientAction` name `operation` (with its argument,
   ## `layout.focus-pane(call-trace)`) is performed through, or "".

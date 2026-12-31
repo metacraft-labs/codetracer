@@ -558,11 +558,6 @@ proc releaseDocument*(d: EditingDocument) =
   ## possible switch back. The document itself is untouched.
   forgetDerivations(d.state.docText)
 
-proc derivationsHeld*(d: EditingDocument): bool =
-  ## Whether the core still keeps something derived from `d`'s document:
-  ## what `releaseDocument` lets go of.
-  memoHolds(d.state.docText)
-
 var prepareSteps* = 0
   ## How many `prepareDerivationStep` calls ran: a host's slices.
 

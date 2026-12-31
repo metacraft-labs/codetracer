@@ -550,11 +550,6 @@ func editorKeyEdit*(text, key, value: string): tuple[
     outp.add ""
   (true, outp.join(nl), "")
 
-func withEditorKey*(text, key, value: string): string =
-  ## `editorKeyEdit`'s text: the edited file, or `text` unchanged when the
-  ## edit is refused.
-  editorKeyEdit(text, key, value).text
-
 proc runEditorSetLine*(s: var EditorSettings; line: string): tuple[
     handled: bool; outcomes: seq[EditorSetOutcome]] =
   ## A whole `:set` line (with or without the leading `:`) when its first item

@@ -215,14 +215,6 @@ func lineEnd*(ix: LineIndex; line0: int): int =
     (if ix.storeBacked: ix.storeLineStart(line0 + 1) else: ix.startAt(line0 + 1)) - 1
   else: ix.textLen
 
-proc allStarts*(ix: LineIndex): seq[int] =
-  ## Every line's start: the list a flat index holds, built from the store
-  ## for one that has none (for a suite comparing two indexes).
-  if not ix.storeBacked:
-    for i in 0 ..< ix.starts.len: result.add ix.startAt(i)
-    return
-  for l in 0 ..< ix.lineCount: result.add ix.lineStart(l)
-
 func lineOfOffset*(ix: LineIndex; offset: int): int =
   ## The 0-based line holding `offset` (binary search, or the store's).
   if ix.hasStore:

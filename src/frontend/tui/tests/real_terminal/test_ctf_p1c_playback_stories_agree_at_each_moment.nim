@@ -128,7 +128,7 @@ import term_assert
 
 import ../../testing/dual_snap
 import ../../agent_harbor/ah_tui_stories
-import ../../../stories/agent_harbor_pending_views
+import ../../../test_support/agent_harbor_pending_views
 import ../../../stories/agent_harbor_control_center_stories
 import ../../agent_harbor/[ah_tui_playback_bar, ah_tui_canvas]
 import ../../../gpui/agent_harbor/ah_stories

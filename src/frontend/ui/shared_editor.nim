@@ -652,10 +652,6 @@ proc requestRender*(ed: SharedEditor)
 proc tokenBudget(ed: SharedEditor): float =
   if ed.tokenBudgetMs > 0: ed.tokenBudgetMs else: TokenBudgetMs
 
-proc tokenizerFrontier*(ed: SharedEditor): int =
-  ## The lines the tokenizer's cache holds, for a suite to read.
-  ed.contextsValid
-
 proc tokenizeInBackground(ed: SharedEditor) =
   ## A frame drew lines past the tokenizer's cache: tokenize on in slices of
   ## the frame budget between frames, and redraw once the drawn lines are

@@ -3,6 +3,7 @@
 ## go into `corpus/vimrc/manifest.tsv` are MEASURED rather than typed.
 import std/[strutils, os, tables]
 import ../../keymap/vim_import
+import ../../../test_support/vim_import_hooks
 
 const Ids = [
   "v01-vim-mswin", "v02-vim-evim", "v03-vim-defaults", "v04-vim-vimrc-example",

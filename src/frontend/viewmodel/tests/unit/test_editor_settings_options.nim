@@ -15,6 +15,7 @@ import std/[strutils, unittest]
 import ../../viewmodels/[editor_settings, editor_menu, menu_vm, product_menu]
 import ../../editor/[indent_detect, selection]
 import ../../editing_core
+import ../../../test_support/editor_settings_hooks
 
 suite "the editor block's approved keys":
   test "defaults are Monaco's":

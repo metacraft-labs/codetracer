@@ -45,6 +45,7 @@ import store/[replay_data_store, types, locals_answer]
 import viewmodels/state_vm
 import editor/reconcile
 import ../../../../common/value_presentation/json_adapter
+import ../../../test_support/mock_backend_hooks
 
 proc wireInt(text: string): JsonNode =
   %*{"kind": tkInt, "i": text, "typ": {"langType": "int"}}

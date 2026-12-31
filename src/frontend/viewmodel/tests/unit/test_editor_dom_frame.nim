@@ -18,6 +18,7 @@ import ../../editing_core
 import ../../editor/[document_version, change_set]
 import ../../../view_vocabulary/editor_dom_frame
 import ../../syntax/[lexical, token_class]
+import ../../../test_support/editor_dom_frame_hooks
 
 const Source = """def main():
     x = 1

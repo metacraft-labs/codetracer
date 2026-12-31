@@ -19,6 +19,7 @@ import ../syntax_highlight_vm
 import ../ts_incremental
 import ../rich_html_bridge
 import ../../../../common/rich_html/[code_highlight, markdown_doc, doc_formats]
+import ../../../test_support/rich_html_bridge_hooks
 
 var CHECKS = 0
 template ck(cond: untyped) =
