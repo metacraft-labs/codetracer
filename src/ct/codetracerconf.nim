@@ -155,6 +155,7 @@ type
     doctor,        ## ct doctor [<lang>] — recorder readiness probe
     plugins,       ## ct plugins [status] — installed plugins and their faults
     extensions,    ## ct extensions <cmd> — Extensions Marketplace client
+    trust,         ## ct trust add|list|remove — folders whose projects may run programs
 
     # M7 (CodeTracer Launcher campaign): help delegate subcommands.
     # These power the `help-delegate` protocol from the launcher
@@ -729,6 +730,9 @@ type
       pluginsAction*: string
     of StartUpCommand.extensions:
       extensionsAction*: string
+    # Workspace-Trust.md §2.3.
+    of StartUpCommand.trust:
+      trustArgs*: seq[string]
 
     # M7: Help delegate subcommands. The full machinery lives in
     # ``src/ct/launch/help_delegate.nim``; here we just declare the
@@ -1134,6 +1138,9 @@ proc toCodetracerConf*(c: CtCli): CodetracerConf =
   of CtCliCommand.`extensions`:
     result = CodetracerConf(cmd: StartUpCommand.`extensions`)
     result.extensionsAction = c.`extensions`.extensionsAction
+  of CtCliCommand.`trust`:
+    result = CodetracerConf(cmd: StartUpCommand.`trust`)
+    result.trustArgs = c.`trust`.trustArgs
   of CtCliCommand.`ctDescribeCommands`:
     result = CodetracerConf(cmd: StartUpCommand.`ct-describe-commands`)
   of CtCliCommand.`ctHelp`:

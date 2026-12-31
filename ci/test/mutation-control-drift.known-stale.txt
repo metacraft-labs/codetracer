@@ -1615,3 +1615,5 @@ src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	src/frontend/viewmo
 src/frontend/viewmodel/tests/unit/hsf-sdk-mutation-control.sha256	src/frontend/viewmodel/store/replay_data_store.nim	c6e412f8258e3b71fd4d1ba5505298dfbb8548cc0206ace8f5b968885742b581	74f44ed4eb68ca841fab966dd4f92d738001f5bbd0aa8242ca2eca8fee465129
 # a forced ask of the calltrace section in flight is sent again: owed until re-graded
 src/frontend/viewmodel/tests/unit/hsf-sdk-mutation-control.sha256	src/frontend/viewmodel/viewmodels/calltrace_vm.nim	d337a7db787a74106582cfe6b29b96b6c79710bf9dfec84e84c9080f1b85ddef	c04751643ea88eb22b63521dc1646bc7b7c03b9148705a92c1d9b944fba6d33f
+src/frontend/viewmodel/tests/unit/plat13-executable-mutation-control.sha256	src/common/project_trust.nim	ffce820be301c5e532213a0b32028f40b106a70c934c5fc5728386cf97cd91b9	1f53a1b73b7b7f666e62b19e75596e7726f1672f699f1f8af79fcc04129341ee
+src/frontend/viewmodel/tests/unit/plat13-executable-mutation-control.sha256	src/ct/launch/project_trust_store.nim	b9f98f83abf0d8b9260be6ae23dce79f0b6a1aa90b50eb0a52b04cfa31ccddcc	5d8d71be070bca02357a8c72699ef857cf392a1a0a3892f6158a0332ee5fe517

@@ -88,6 +88,8 @@ import std/[os, strutils]
 
 import nimcrypto/[sha2, hash]
 
+from ../../common/workspace_trust import ctWorkspaceTrust
+
 import ../../common/project_trust
 import ./grant_store
 
@@ -107,6 +109,16 @@ proc projectTrustLedgerPath*(root = ""): string =
   let sibling = grantLedgerPath(root)
   if sibling.len == 0: return ""
   sibling.parentDir / projectTrustFileName
+
+when defined(macosx) and ctWorkspaceTrust:
+  # A birth time changes every checkout's identity on macOS, so recorded
+  # grants ask again once; that comes with workspace trust, not before it.
+  import std/posix
+  type
+    StatCt {.importc: "struct stat", header: "<sys/stat.h>", bycopy.} = object
+      st_birthtimespec: Timespec
+  proc statCt(path: cstring; buf: var StatCt): cint {.importc: "stat",
+                                                      header: "<sys/stat.h>".}
 
 when defined(linux):
   type
@@ -147,6 +159,11 @@ proc birthMarker*(root: string): string =
     if (buf.stx_mask and uint32(StatxBtimeCt)) == 0:
       return ""
     $buf.stx_btime.tv_sec & "." & $buf.stx_btime.tv_nsec
+  elif defined(macosx) and ctWorkspaceTrust:
+    var buf: StatCt
+    if statCt(root.cstring, buf) != 0 or buf.st_birthtimespec.tv_sec.int64 <= 0:
+      return ""
+    $buf.st_birthtimespec.tv_sec.int64 & "." & $buf.st_birthtimespec.tv_nsec
   else:
     ""
 
@@ -226,8 +243,9 @@ proc loadProjectTrustFrom*(path: string): TrustLedgerParse =
   try:
     text = readFile(path)
   except CatchableError as e:
-    result.problems.add "could not read the project trust ledger at '" & path &
-      "': " & e.msg
+    result.ledger.unread = "could not read the project trust ledger at '" &
+      path & "': " & e.msg
+    result.problems.add result.ledger.unread
     return
   result = parseTrustLedger(text)
   for i in 0 ..< result.problems.len:
@@ -241,6 +259,7 @@ proc writeTrustLocked(ledger: ProjectTrustLedger; path: string): string =
   ## from the same process BLOCKS, so a save that took its own lock inside an
   ## update that already held one would deadlock against itself — PLAT-10's
   ## `writeLedgerLocked` carries the same sentence for the same reason.
+  if ledger.unread.len > 0: return ledger.unread
   try:
     createDir(path.parentDir)
     let staging = grantLedgerStagingPath(path)

@@ -18,6 +18,7 @@ import
   ../stylus/[deploy, record, arb_node_utils],
   ../doctor,
   ../plugins_cli,
+  ../trust_cli,
   ../extensions_cli,
   ui_dispatch,
   ../gfx_replay,
@@ -783,6 +784,9 @@ proc runInitial*(conf: CodetracerConf; uiSelection: string = "") =
     of StartupCommand.plugins:
       # Extensibility-Model.md §11.6.5: the Plugins pane's report from disk.
       quit(pluginsCommand(conf.pluginsAction))
+    of StartupCommand.trust:
+      # Workspace-Trust.md §2.3; refuses while `ctWorkspaceTrust` is off.
+      quit(trustCommand(conf.trustArgs))
     of StartupCommand.extensions:
       # Dispatched directly in codetracer.nim with full argv; fallback here for confutils callers.
       let sub = if conf.extensionsAction.len > 0: @[conf.extensionsAction] else: @[]
