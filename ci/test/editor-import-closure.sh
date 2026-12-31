@@ -88,6 +88,7 @@ ALLOW_CONST="EditorCoreAllowedStdlibModules"
 LIBRARY_CONST="EditorCoreAdmittedLibraries"
 DENIED_CONST="EditorCoreDeniedNames"
 FFI_CONST="PluginDeniedFfiPragmas"
+BINDING_CONST="EditorCoreAdmittedBindings"
 
 EDITOR_DIR="src/frontend/viewmodel/editor"
 SEARCH_ROOTS=()
@@ -321,11 +322,113 @@ identifier_pattern() {
 	printf '(^|[^[:alnum:]_.])%s([^[:alnum:]_]|$)' "$1"
 }
 
-# pragma_spans FILE — the `{. … .}` spans of FILE's code lines, one per line.
-# Matching the FFI names inside a pragma span rather than anywhere in the file
-# is what keeps an ordinary variable called `header` from being a finding.
-pragma_spans() {
-	code_lines "$1" | grep -oE '\{\.[^}]*\.\}' || true
+# pragma_findings FILE — the `{. … .}` spans of FILE's code lines, one per
+# line, as `<line>\t<binding>\t<on-header>\t<span>`. Matching the FFI names
+# inside a pragma span rather than anywhere in the file is what keeps an
+# ordinary variable called `header` from being a finding.
+#
+# <binding> is the declaration the span belongs to, for the report: the
+# routine whose header is on the span's line, else an identifier written
+# directly before the `{.` (a `var` or `type` declaration), else the routine
+# whose header came last. A line at column 0 that is not a routine header ends
+# that routine, so a top-level pragma belongs to no binding (`-`).
+#
+# <on-header> is 1 only when the span opens on <binding>'s own routine header
+# line, and that is the only finding an `EditorCoreAdmittedBindings` row can
+# admit. A finding credited to a routine by falling back to the last header
+# above it is 0 and is never admitted: a `proc `$`` or a `Foo[T] {.importjs.}`
+# after an admitted routine is not that routine.
+pragma_findings() {
+	code_lines "$1" | LC_ALL=C awk '
+	{
+		line = $0
+		onhdr = 0
+		if (match(line, /^[[:space:]]*(proc|func|method|iterator|converter|template|macro)[[:space:]]+(`[^`]+`|[A-Za-z_][A-Za-z0-9_]*)/)) {
+			hdr = substr(line, RSTART, RLENGTH)
+			sub(/^[[:space:]]*[a-z]+[[:space:]]+/, "", hdr)
+			routine = hdr
+			own = hdr
+			onhdr = 1
+		} else {
+			if (line ~ /^[^[:space:]]/) routine = "-"
+			own = ""
+			if (match(line, /^[[:space:]]*((var|let|const|type)[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*\*?[[:space:]]*\{\./)) {
+				own = substr(line, RSTART, RLENGTH)
+				sub(/^[[:space:]]*((var|let|const|type)[[:space:]]+)?/, "", own)
+				sub(/\*?[[:space:]]*\{\.$/, "", own)
+			}
+		}
+		name = (own != "") ? own : routine
+		if (name == "") name = "-"
+		rest = line
+		while (match(rest, /\{\.[^}]*\.\}/)) {
+			printf "%d\t%s\t%d\t%s\n", NR, name, onhdr, substr(rest, RSTART, RLENGTH)
+			rest = substr(rest, RSTART + RLENGTH)
+		}
+	}
+	'
+}
+
+# binding_rows FILE CONST — the rows of the binding-exception table CONST in
+# FILE, one per line: the number of quoted fields, then the fields, separated
+# by the unit separator (\037) so that an empty field stays a field.
+binding_rows() {
+	local file="$1" const_name="$2"
+	[ -f "${file}" ] || return 0
+	awk -v const_name="${const_name}" '
+	$0 ~ ("^[[:space:]]*" const_name "\\*?[[:space:]]*[:*]") { inside = 1; next }
+	inside && /^[[:space:]]*\]/ { inside = 0 }
+	inside && /^[[:space:]]*\(/ {
+		rest = $0
+		out = ""
+		n = 0
+		while (match(rest, /"[^"]*"/)) {
+			out = out "\037" substr(rest, RSTART + 1, RLENGTH - 2)
+			n++
+			rest = substr(rest, RSTART + RLENGTH)
+		}
+		print n out
+	}
+	' "${file}"
+}
+
+# binding_key FILE BINDING PRAGMA — the key a finding and a row are matched
+# on. A path under this repository is spelled relative to its root, whichever
+# way the walk reached it.
+binding_key() {
+	printf '%s|%s|%s' "${1#"${root}/"}" "$2" "$3"
+}
+
+# binding_declared FILE BINDING PRAGMA — how many routine headers in FILE's
+# code declare BINDING with PRAGMA in a `{.` that opens on the header line.
+# A row is live when this is exactly 1. The comparison is exact: the routine
+# name must equal BINDING, and PRAGMA must be one of the identifiers written
+# after the `{.` outside string literals; neither is used as a pattern. The
+# row's own file is read, so the answer is the same whichever tree the
+# closure was walked over.
+#
+# This reads the header line only, because this scanner cannot follow a pragma
+# onto later lines, and the binding it admits today (`applySectionsJs`) opens
+# a multi-line `{.importjs: """` there. So the row is live because its
+# binding is DECLARED; it is not yet a finding check 3 sees and admits.
+binding_declared() {
+	code_lines "$1" | LC_ALL=C awk -v name="$2" -v pragma="$3" '
+	match($0, /^[[:space:]]*(proc|func|method|iterator|converter|template|macro)[[:space:]]+(`[^`]+`|[A-Za-z_][A-Za-z0-9_]*)/) {
+		hdr = substr($0, RSTART, RLENGTH)
+		sub(/^[[:space:]]*[a-z]+[[:space:]]+/, "", hdr)
+		if (hdr != name) next
+		p = index($0, "{.")
+		if (p == 0) next
+		rest = substr($0, p + 2)
+		gsub(/"[^"]*"/, "", rest)
+		sub(/".*$/, "", rest)
+		while (match(rest, /[A-Za-z_][A-Za-z0-9_]*/)) {
+			if (substr(rest, RSTART, RLENGTH) == pragma) { n++; break }
+			rest = substr(rest, RSTART + RLENGTH)
+		}
+	}
+	END { print n + 0 }
+	'
 }
 
 # ---------------------------------------------------------------------------
@@ -390,6 +493,8 @@ mapfile -t denied_pragmas < <(table_names "${FFI_REL}" "${FFI_CONST}")
 allow_declared="$(table_declared_len "${ADMISSION_REL}" "${ALLOW_CONST}")"
 denied_declared="$(table_declared_len "${ADMISSION_REL}" "${DENIED_CONST}")"
 pragma_declared="$(table_declared_len "${FFI_REL}" "${FFI_CONST}")"
+mapfile -t binding_table < <(binding_rows "${ADMISSION_REL}" "${BINDING_CONST}")
+binding_declared_len="$(table_declared_len "${ADMISSION_REL}" "${BINDING_CONST}")"
 
 vacuity_ok=1
 [ "${#roots[@]}" -gt 0 ] || vacuity_ok=0
@@ -400,14 +505,18 @@ vacuity_ok=1
 [ "${#allowed[@]}" = "${allow_declared}" ] || vacuity_ok=0
 [ "${#denied_names[@]}" = "${denied_declared}" ] || vacuity_ok=0
 [ "${#denied_pragmas[@]}" = "${pragma_declared}" ] || vacuity_ok=0
+# The binding exceptions may be empty; what must hold is that the parse read
+# every row the declaration says is there.
+[ "${#binding_table[@]}" = "${binding_declared_len}" ] || vacuity_ok=0
 if [ "${vacuity_ok}" -eq 1 ]; then
-	check_ok "closure-instrument-is-non-vacuous: ${#roots[@]} root(s), ${#closure[@]} closure module(s), ${#allowed[@]}/${allow_declared} allow-list, ${#denied_names[@]}/${denied_declared} denied name(s), ${#denied_pragmas[@]}/${pragma_declared} denied pragma(s)"
+	check_ok "closure-instrument-is-non-vacuous: ${#roots[@]} root(s), ${#closure[@]} closure module(s), ${#allowed[@]}/${allow_declared} allow-list, ${#denied_names[@]}/${denied_declared} denied name(s), ${#denied_pragmas[@]}/${pragma_declared} denied pragma(s), ${#binding_table[@]}/${binding_declared_len} admitted binding(s)"
 else
 	check_failed "closure-instrument-is-non-vacuous"
 	detail "roots=${#roots[@]} closure=${#closure[@]}"
 	detail "allow-list parsed ${#allowed[@]}, declared '${allow_declared}' in ${ADMISSION_REL}"
 	detail "denied names parsed ${#denied_names[@]}, declared '${denied_declared}'"
 	detail "denied pragmas parsed ${#denied_pragmas[@]}, declared '${pragma_declared}'"
+	detail "admitted bindings parsed ${#binding_table[@]}, declared '${binding_declared_len}' (${BINDING_CONST})"
 	detail "A parse that came back empty satisfies every rule written over it (§4)."
 fi
 
@@ -462,24 +571,47 @@ fi
 
 # ---------------------------------------------------------------------------
 # Check 3 — THE FFI PRAGMAS, which need no import at all.
+#
+# A finding is admitted only by an `EditorCoreAdmittedBindings` row naming its
+# file, its binding and its pragma, and only when the pragma opens on that
+# routine's own header line; check 9 holds the rows themselves.
 # ---------------------------------------------------------------------------
+US=$'\037'
+declare -A binding_row_of=()
+declare -A binding_hits=()
+for row in "${binding_table[@]}"; do
+	IFS="${US}" read -r _n b_name b_file b_pragma _rest <<<"${row}"
+	binding_row_of["$(binding_key "${b_file}" "${b_name}" "${b_pragma}")"]="${row}"
+done
 ffi_found=()
+ffi_admitted=()
 for f in "${closure[@]}"; do
-	while IFS= read -r span; do
+	while IFS=$'\t' read -r ln binding onhdr span; do
 		[ -n "${span}" ] || continue
 		for p in "${denied_pragmas[@]}"; do
 			if grep -qE "(^|[^[:alnum:]_])${p}([^[:alnum:]_]|$)" <<<"${span}"; then
-				ffi_found+=("${f}: ${p} in ${span}")
+				key="$(binding_key "${f}" "${binding}" "${p}")"
+				if [ "${onhdr}" = 1 ] && [ -n "${binding_row_of[${key}]+x}" ]; then
+					binding_hits["${key}"]=$((${binding_hits[${key}]:-0} + 1))
+					ffi_admitted+=("${f}:${ln}: ${p} (${binding})")
+				else
+					ffi_found+=("${f}:${ln}: ${p} (${binding}) in ${span}")
+				fi
 			fi
 		done
-	done < <(pragma_spans "${f}")
+	done < <(pragma_findings "${f}")
 done
 if [ "${#ffi_found[@]}" -eq 0 ]; then
-	check_ok "editor-core-binds-no-foreign-function: no denied pragma in ${#closure[@]} closure module(s)"
+	check_ok "editor-core-binds-no-foreign-function: no unadmitted denied pragma in ${#closure[@]} closure module(s), ${#ffi_admitted[@]} admitted by ${BINDING_CONST}"
 else
 	check_failed "editor-core-binds-no-foreign-function: ${#ffi_found[@]} finding(s)"
 	printf '              %s\n' "${ffi_found[@]}"
 	detail "One line of pragma is a syscall, and it needs no import to refuse."
+	detail "A binding that has to stay is a row in ${ADMISSION_REL}'s"
+	detail "${BINDING_CONST}: its file, pragma, reason and benchmark scenario."
+fi
+if [ "${#ffi_admitted[@]}" -gt 0 ]; then
+	printf '              admitted: %s\n' "${ffi_admitted[@]}"
 fi
 
 # ---------------------------------------------------------------------------
@@ -632,6 +764,75 @@ else
 	printf '              %s\n' "${library_findings[@]}"
 	detail "An admitted library is a reviewed leaf: a new revision is a new review."
 fi
+
+# ---------------------------------------------------------------------------
+# Check 9 — EVERY ADMITTED BINDING IS STILL THE BINDING IT ADMITS.
+#
+# An exception that outlives its binding is a hole with a reason attached: the
+# next binding of that name in that file would be let through unreviewed. So a
+# row fails when its fields are incomplete, when its routine is not a Nim
+# identifier (a row named `-` would admit an anonymous top-level pragma), when
+# its pragma is not a refused one, when its file no longer declares the
+# routine with that pragma (stale) or declares it more than once, and when it
+# admitted more than one finding in the closure (a row admits one binding). The file is read from the row, not from the walk, so a run over a
+# synthetic tree holds the real rows too.
+# ---------------------------------------------------------------------------
+binding_findings=()
+declare -A binding_seen=()
+for row in "${binding_table[@]}"; do
+	IFS="${US}" read -r b_n b_name b_file b_pragma b_scenario b_reason <<<"${row}"
+	if [ "${b_n}" != "5" ] || [ -z "${b_name}" ] || [ -z "${b_file}" ] ||
+		[ -z "${b_pragma}" ] || [ -z "${b_scenario}" ] || [ -z "${b_reason}" ]; then
+		binding_findings+=("${b_name:-?}: a row needs five non-empty fields (routine, file, pragma, scenario, reason); this one has ${b_n}")
+		continue
+	fi
+	if ! [[ "${b_name}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+		binding_findings+=("'${b_name}': the routine field must be a Nim identifier")
+		continue
+	fi
+	key="$(binding_key "${b_file}" "${b_name}" "${b_pragma}")"
+	if [ -n "${binding_seen[${key}]+x}" ]; then
+		binding_findings+=("${b_name}: listed twice for ${b_file} (${b_pragma})")
+		continue
+	fi
+	binding_seen["${key}"]=1
+	refused=0
+	for p in "${denied_pragmas[@]}"; do
+		[ "${p}" = "${b_pragma}" ] && refused=1 && break
+	done
+	if [ "${refused}" -eq 0 ]; then
+		binding_findings+=("${b_name}: '${b_pragma}' is not a refused pragma (${FFI_REL}'s ${FFI_CONST}), so the row admits nothing")
+		continue
+	fi
+	b_path="${b_file}"
+	case "${b_path}" in /*) ;; *) b_path="${root}/${b_path}" ;; esac
+	if [ ! -f "${b_path}" ]; then
+		binding_findings+=("${b_name}: stale, ${b_file} does not exist")
+	else
+		declared="$(binding_declared "${b_path}" "${b_name}" "${b_pragma}")"
+		if [ "${declared}" -eq 0 ]; then
+			binding_findings+=("${b_name}: stale, ${b_file} declares no ${b_name} with ${b_pragma}")
+		elif [ "${declared}" -gt 1 ]; then
+			binding_findings+=("${b_name}: ${b_file} declares ${declared} routines ${b_name} with ${b_pragma}; a row admits one binding")
+		fi
+	fi
+	hits="${binding_hits[${key}]:-0}"
+	if [ "${hits}" -gt 1 ]; then
+		binding_findings+=("${b_name}: admitted ${hits} findings in ${b_file}; a row admits one binding")
+	fi
+done
+if [ "${#binding_findings[@]}" -eq 0 ]; then
+	check_ok "admitted-bindings-are-live: ${#binding_table[@]} admitted binding(s), each declared once, on its own header line, where its row says"
+else
+	check_failed "admitted-bindings-are-live: ${#binding_findings[@]} finding(s)"
+	printf '              %s\n' "${binding_findings[@]}"
+	detail "Delete a row whose binding is gone; a row is an exception for one binding."
+fi
+# The rows as parsed, so the Nim suite can hold them to its own array.
+for row in "${binding_table[@]}"; do
+	IFS="${US}" read -r _n b_name b_file b_pragma b_scenario _rest <<<"${row}"
+	printf '              row: %s | %s | %s | %s\n' "${b_name}" "${b_file}" "${b_pragma}" "${b_scenario}"
+done
 
 echo "editor-import-closure: ${checks} check(s), ${failures} failing"
 [ "${failures}" -eq 0 ]

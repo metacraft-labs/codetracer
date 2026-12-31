@@ -928,6 +928,15 @@ lint_step "Plugin reactive boundary: a plugin cannot reach a raw reactive primit
 # `vm-unit` lane rather than here. That is the one place this step's shape
 # differs from the two above it, and the reason is that the planted trees need a
 # builder rather than a fixture directory.
+#
+# The foreign-function bindings the core is allowed (`EditorCoreAdmittedBindings`)
+# have a shell contract suite of their own, which runs first. Each case plants
+# a one-module tree and an admission table and names the check that must
+# decide it: unlisted bindings, listed ones, pragmas after a listed binding
+# that its row must not admit, and every way a row can be stale, duplicated
+# or malformed. Its header lists the cases.
+lint_step "Editor import closure: the binding exceptions' contract suite" \
+	bash ci/test/editor-import-closure-test.sh
 lint_step "Editor import closure: no async, no I/O, no clock in the editor model" \
 	bash ci/test/editor-import-closure.sh
 

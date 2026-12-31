@@ -145,6 +145,30 @@ const
     ("newSocket", "the model opens no socket"),
   ]
 
+  EditorCoreAdmittedBindings*: array[1, tuple[primitive, file, pragma, scenario, reason: string]] = [
+    ## THE FOREIGN-FUNCTION BINDINGS THE EDITOR CORE IS ALLOWED, ONE ROW EACH.
+    ## The pragma table (`PluginDeniedFfiPragmas`) refuses every `emit`,
+    ## `importjs`, `importc` and the rest in the closure; a row here is the
+    ## one place a binding is let through, and only the binding it names.
+    ##
+    ## The rule a row has to meet: the binding cannot be written in plain Nim
+    ## at the same cost, and a benchmark scenario measures that. A row names
+    ## the routine, the file that declares it, the pragma it uses, the
+    ## scenario that justifies it and the reason in one sentence. The gate
+    ## holds the list in both directions: a binding in the closure that no
+    ## row names is a violation, and so is a row whose binding is no longer
+    ## in its file (stale), or a row that matches more than one binding.
+    ##
+    ## A row whose scenario has not been run yet says so in its reason. The
+    ## scenario's rule is printed by the benchmark: the row holds only if
+    ## both plain-Nim arms' medians exceed the binding's by more than the
+    ## run-to-run spread.
+    ##
+    ## Fields: routine, file, pragma, scenario, reason. One row per line, no
+    ## double quote inside a field (the gate reads the fields by their quotes).
+    ("applySectionsJs", "src/frontend/viewmodel/editor/change_set.nim", "importjs", "apply/100k, apply/1M", "the pinned JavaScript backend has no unfilled string of a given length: newString, newStringUninit and setLen zero-fill, which adds a pass over the new document, and newStringOfCap plus add grows the array by push with a call per byte. The numbers are owed: the apply scenarios of editor_core_bench.nim have not been run on a build host yet"),
+  ]
+
   EditorCoreAllowedStdlibModulesConst* = "EditorCoreAllowedStdlibModules"
 
   EditorCoreAdmittedLibrariesConst* = "EditorCoreAdmittedLibraries"
@@ -153,6 +177,9 @@ const
     ## puts on its own three tables.
 
   EditorCoreDeniedNamesConst* = "EditorCoreDeniedNames"
+
+  EditorCoreAdmittedBindingsConst* = "EditorCoreAdmittedBindings"
+    ## The name the gate reads the binding exceptions by.
 
   EditorCoreRootDir* = "src/frontend/viewmodel/editor"
     ## The closure's ROOT SET is this directory, enumerated at run time.

@@ -40,6 +40,17 @@
 ##
 ## No mocks: the documents are generated text, and every operation is the
 ## shipped core's, reached the way a front end reaches it.
+##
+## THE APPLY ARMS (JavaScript only). `apply/100k` and `apply/1M` time
+## `ChangeSet.apply` three ways, interleaved in one process: the shipped
+## binding and two plain-Nim versions of it. They are the measurement behind
+## the editor core's one admitted binding; see "The apply arms" below for the
+## rule a run's numbers are held to, which the run prints. Run them with
+## `just bench-editor-core-js --only=apply/ --sizes=100k,1M --rounds=7`
+## (not `--isolate`: the arms are compared within one process). A run whose
+## every `--only` filter starts with `apply` builds the generated text and
+## nothing else: no editing document, which at 1,000,000 lines is ~7 GB the
+## arms never read.
 
 when defined(ctWeb):
   {.error: "editor_core_bench is a benchmark program, run natively or " &
@@ -188,6 +199,9 @@ type
   Group = object
     name: string
     build: proc (): seq[Scenario]
+    applyArms: bool
+      ## The group of one size's apply arms: built from the text alone, and
+      ## run in a rotated order (see ROTATION in `main`).
 
 const DesktopDelivery = KeyDelivery(frontEnd: feDesktop, platform: pkLinux,
                                     keyProtocol: kpKitty)
@@ -543,6 +557,150 @@ proc sessionTyping(name, text: string; reps = 10): Scenario =
     sw.stop()
     reps)
 
+# ---------------------------------------------------------------------------
+# The apply arms (JavaScript)
+# ---------------------------------------------------------------------------
+#
+# On the JavaScript backend `change_set.apply` is a binding (`applySectionsJs`,
+# `{.importjs.}`), the one row of `EditorCoreAdmittedBindings` in
+# src/common/editor_core_admission.nim. That exception is justified only
+# while plain Nim cannot build the new document as fast, so `apply/<size>`
+# times three arms over the same document and the same change set (one
+# character inserted in the middle), interleaved round by round in one
+# process, in an order that rotates every round (ROTATION in `main`):
+#
+#   apply/<size>:binding  `cs.apply(doc)`, the shipped route;
+#   apply/<size>:uninit   `newStringUninit` plus index writes, with bound and
+#                         overflow checks off;
+#   apply/<size>:ofcap    `newStringOfCap` plus `add`, a call per byte.
+#
+# The plain arms write into a `var` parameter, so neither pays the copy a
+# returned string costs on this backend; the binding does not pay it either,
+# because `apply` is a template there.
+#
+# THE RULE. The exception holds only if BOTH plain-Nim arms' medians exceed
+# the binding's by more than the run-to-run spread, taken as the largest
+# max - min of the three arms' samples in the run. `main` prints the verdict
+# for each size it ran. A run that says the exception does not hold means
+# `apply` goes back to plain Nim and the row is deleted.
+
+when defined(js):
+  type ApplyArm = enum
+    aaBinding = "binding"
+    aaUninit = "uninit"
+    aaOfCap = "ofcap"
+
+  {.push boundChecks: off, overflowChecks: off.}
+  proc applyUninit(cs: ChangeSet; doc: string; dst: var string) =
+    ## The new document into a string of its length, by index.
+    dst = newStringUninit(cs.newLength)
+    var o = 0
+    var pos = 0
+    for s in cs.sections:
+      case s.kind
+      of skKeep:
+        for i in 0 ..< s.keep:
+          dst[o + i] = doc[pos + i]
+        o += s.keep
+        pos += s.keep
+      of skReplace:
+        for i in 0 ..< s.insert.len:
+          dst[o + i] = s.insert[i]
+        o += s.insert.len
+        pos += s.delete
+  {.pop.}
+
+  proc applyOfCap(cs: ChangeSet; doc: string; dst: var string) =
+    ## The new document grown from a reserved capacity, a byte at a time.
+    dst = newStringOfCap(cs.newLength)
+    var pos = 0
+    for s in cs.sections:
+      case s.kind
+      of skKeep:
+        for i in pos ..< pos + s.keep:
+          dst.add doc[i]
+        pos += s.keep
+      of skReplace:
+        dst.add s.insert
+        pos += s.delete
+
+  proc applyArm(name: string; arm: ApplyArm; text: string; cs: ChangeSet;
+                reps: int): Scenario =
+    ## `reps` applications of `cs` to `text` through `arm`.
+    Scenario(name: name & ":" & $arm, run: proc (sw: var Stopwatch): int =
+      var total = 0
+      sw.start()
+      for i in 0 ..< reps:
+        case arm
+        of aaBinding:
+          let r = cs.apply(text)
+          total += r.len
+        of aaUninit:
+          var r: string
+          applyUninit(cs, text, r)
+          total += r.len
+        of aaOfCap:
+          var r: string
+          applyOfCap(cs, text, r)
+          total += r.len
+      sw.stop()
+      doAssert total == reps * cs.newLength
+      reps)
+
+  proc applyScenarios(size, text: string; reps: int): seq[Scenario] =
+    ## The three arms of `apply/<size>`, after checking, untimed, that they
+    ## build the same document.
+    let mid = text.len div 2
+    let cs = changeSet(text.len, mid, mid, "x")
+    var viaUninit, viaOfCap: string
+    applyUninit(cs, text, viaUninit)
+    applyOfCap(cs, text, viaOfCap)
+    let viaBinding = cs.apply(text)
+    doAssert viaUninit == viaBinding and viaOfCap == viaBinding,
+      "the apply arms build different documents"
+    for arm in ApplyArm:
+      result.add applyArm("apply/" & size, arm, text, cs, reps)
+
+  proc medianOf(xs: seq[float]): float =
+    let s = xs.sorted()
+    s[s.len div 2]
+
+  proc applyVerdicts(results: seq[tuple[name, group: string;
+                                       samples: seq[float]]]): seq[string] =
+    ## One line per `apply/<size>` whose three arms all ran: the medians,
+    ## the spread and whether the exception holds by THE RULE above.
+    for size in ["100k", "1M"]:
+      var med: array[ApplyArm, float]
+      var found: array[ApplyArm, bool]
+      var spread = 0.0
+      for r in results:
+        for arm in ApplyArm:
+          if r.name == "apply/" & size & ":" & $arm and r.samples.len > 0:
+            med[arm] = medianOf(r.samples)
+            found[arm] = true
+            spread = max(spread, max(r.samples) - min(r.samples))
+      if not (found[aaBinding] and found[aaUninit] and found[aaOfCap]):
+        continue
+      let holds = med[aaUninit] - med[aaBinding] > spread and
+                  med[aaOfCap] - med[aaBinding] > spread
+      let fmt = proc (x: float): string = formatFloat(x, ffDecimal, 1)
+      result.add "apply/" & size & ": binding " & fmt(med[aaBinding]) &
+        " us, uninit " & fmt(med[aaUninit]) & " us, ofcap " &
+        fmt(med[aaOfCap]) & " us, spread " & fmt(spread) & " us: " &
+        (if holds: "the binding's exception HOLDS (both plain-Nim arms " &
+                   "exceed it by more than the spread)"
+         else: "the binding's exception DOES NOT HOLD (it holds only if " &
+               "both plain-Nim arms exceed the binding by more than the " &
+               "spread)")
+
+when defined(js):
+  proc applyGroup(size: string; text: proc (): string; reps: int): Group =
+    ## The apply arms of one size, in a group of their own: the arms read the
+    ## text and a change set over it, so the group builds no editing
+    ## document.
+    Group(name: "apply/" & size, applyArms: true,
+          build: proc (): seq[Scenario] = applyScenarios(size, text(), reps))
+
 proc documentGroup(size: string; text: proc (): string;
                    full: bool): Group =
   ## The scenarios of one plain code document. `full` adds the ones whose
@@ -788,9 +946,13 @@ proc main() =
       groups.add wrappedGroup("100k", proc (): string = generated(100_000))
       groups.add longLineGroup()
       groups.add hugeLineGroup()
+      when defined(js):
+        groups.add applyGroup("100k", proc (): string = generated(100_000), 5)
     of "1M":
       groups.add documentGroup("1M", proc (): string = generated(1_000_000),
                                full = false)
+      when defined(js):
+        groups.add applyGroup("1M", proc (): string = generated(1_000_000), 1)
     else: quit("unknown size: " & s & " (100k, 1M)", 2)
 
   # A gated run measures CPU time, as every budget assumes: the thread's on
@@ -833,16 +995,28 @@ proc main() =
     else:
       quit("--isolate is for the JavaScript build", 2)
   else:
+    # A run that asks only for the apply arms builds only their groups: the
+    # other groups build an editing document before their scenarios are
+    # filtered, and the 1,000,000-line one is ~7 GB the arms never read.
+    let applyOnly = only.len > 0 and only.allIt(it.startsWith("apply"))
     for g in groups:
+      if applyOnly and not g.applyArms: continue
       var all = g.build()
       if scenario.len > 0: all = all.filterIt(it.name == scenario)
       elif only.len > 0:
         all = all.filterIt(wanted(only, it.name))
       for r in 0 ..< rounds:
-        for s in all.mitems:
+        for k in 0 ..< all.len:
+          # ROTATION. The apply arms are compared with each other, and an arm
+          # leaves garbage the next sample's collections pay for; in a fixed
+          # order that debt would land on the same next arm every round. So
+          # their order starts one arm later each round, and over the rounds
+          # each arm follows each of the others. Every other group keeps the
+          # fixed order its budgets were measured in.
+          let i = if g.applyArms: (k + r) mod all.len else: k
           var sw: Stopwatch
-          let n = s.run(sw)
-          s.samples.add sw.total / float(max(1, n))
+          let n = all[i].run(sw)
+          all[i].samples.add sw.total / float(max(1, n))
       for s in all:
         if emit:
           echo "SAMPLES\t", s.name, "\t", g.name, "\t", $(%s.samples)
@@ -876,6 +1050,8 @@ proc main() =
                                 else: newJNull()),
                   "ceiling_us": (if bud.isSome: %bud.get.ceiling
                                  else: newJNull())}
+  when defined(js):
+    for line in applyVerdicts(results): echo line
   if jsonPath.len > 0:
     let text = pretty(%*{"backend": BackendName, "clock": clock,
                          "rounds": rounds,

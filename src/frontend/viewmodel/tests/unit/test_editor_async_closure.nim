@@ -85,7 +85,10 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 67
+const ExpectedAssertions = 69
+  ## **+2 ON 2026-12-31: THE BINDING EXCEPTIONS** — the gate's parse of
+  ## `EditorCoreAdmittedBindings` is this module's array: its count, and
+  ## every row's routine, file, pragma and scenario.
   ## **+8 ON 2026-09-23: ROUTES 8 AND 9** — the symlinked root and the
   ## subdirectory module the gate's root set used to miss (four assertions
   ## each).
@@ -340,6 +343,15 @@ suite "PLAT-29 — the import-closure check, on the real tree":
                             $EditorCoreAllowedStdlibModules.len & " allow-list")
     counted output.contains($EditorCoreDeniedNames.len & "/" &
                             $EditorCoreDeniedNames.len & " denied name(s)")
+    counted output.contains($EditorCoreAdmittedBindings.len & "/" &
+                            $EditorCoreAdmittedBindings.len &
+                            " admitted binding(s)")
+    var everyRowParsed = true
+    for row in EditorCoreAdmittedBindings:
+      if not output.contains("row: " & row.primitive & " | " & row.file &
+                             " | " & row.pragma & " | " & row.scenario):
+        everyRowParsed = false
+    counted everyRowParsed
     counted isEditorCoreAllowedStdlibModule("std/unicode")
     counted not isEditorCoreAllowedStdlibModule("std/asyncdispatch")
     counted not isEditorCoreAllowedStdlibModule("std/times")

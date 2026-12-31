@@ -7693,6 +7693,9 @@ bench-text-store *args:
 #   just bench-editor-core --check --rounds=5       # what CI runs
 #   just bench-editor-core --sizes=100k,1M --rounds=3
 #   just bench-editor-core-js --rounds=3            # the desktop's build
+#   just bench-editor-core-js --only=apply/ --sizes=100k,1M --rounds=7
+#                                 # the apply binding against plain Nim, with
+#                                 # the verdict its exception is held to
 #   just bench-editor-core-wasm --rounds=3          # wasm32 under node
 bench-editor-core *args:
   #!/usr/bin/env bash
