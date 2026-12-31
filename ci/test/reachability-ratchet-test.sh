@@ -98,7 +98,7 @@ fixture_allowlist="${work}/empty-allowlist.txt"
 
 run_guard() { python3 "${guard}" --repo-root "${work}" --allowlist "${fixture_allowlist}" "$@" 2>&1; }
 
-echo "=== reachability ratchet contract — eight arms ==="
+echo "=== reachability ratchet contract — nine arms ==="
 echo
 
 # ---------------------------------------------------------------------------
@@ -404,6 +404,121 @@ if [ "${op_findings}" = '$:nothing compare:nothing configure:nothing onNeverSent
 	ok "6c/the tree's counted findings are exactly \$, compare, configure, onNeverSent, onOrphan and reset"
 else
 	bad "6c/counted findings were '${op_findings}'"
+fi
+
+# ---------------------------------------------------------------------------
+# ARM 7 — THE READERS THE GUARD MISSED (2026-12-31). Two calls the guard did
+# not see, each planted once:
+#   7a  a PRODUCT module named like a test (`feature/test_results_menu.nim`,
+#       imported by `app.nim`) calls `usedByResultsMenu`; the name rule alone
+#       took it for a test, so the call counted as tested-only;
+#   7b  a module OUTSIDE src/frontend that imports a frontend module
+#       (`src/plugin_sdk/sdk.nim`) calls `usedBySdk`; the scan stopped at
+#       src/frontend, so the call counted as nothing.
+# And the controls that keep the repair from going too far: a test-named file
+# no product module imports is still a test (`testedOnly` stays tested-only),
+# and a module outside src/frontend that imports none of it is no reader
+# (`readOnlyByOutsider` stays nothing).
+# ---------------------------------------------------------------------------
+rd_tree="${work}/readers"
+mkdir -p "${rd_tree}/src/frontend/feature" "${rd_tree}/src/plugin_sdk" "${rd_tree}/src/other"
+cat >"${rd_tree}/src/frontend/core.nim" <<'NIM'
+proc usedByResultsMenu*(): int = 1
+proc usedBySdk*(): int = 2
+proc testedOnly*(): int = 3
+proc readOnlyByOutsider*(): int = 4
+proc usedThroughChain*(): int = 5
+proc usedBySpacedImport*(): int = 6
+proc declaredByOutsider*(): int = 7
+proc usedByFromImport*(): int = 8
+NIM
+cat >"${rd_tree}/src/frontend/app.nim" <<'NIM'
+import feature/test_results_menu
+import feature / [ test_chain_head ]
+discard menuEntry()
+discard chainHead()
+NIM
+# 7d: the fixpoint. test_chain_head is imported by app.nim (spaced bracket
+# form, 7e), and imports test_chain_a_tail, which only it imports and which
+# sorts first, so one pass over the files in order does not reach it.
+cat >"${rd_tree}/src/frontend/feature/test_chain_head.nim" <<'NIM'
+import ./test_chain_a_tail
+proc chainHead*(): int = chainTail()
+NIM
+cat >"${rd_tree}/src/frontend/feature/test_chain_a_tail.nim" <<'NIM'
+import ../ core
+proc chainTail*(): int = usedThroughChain()
+NIM
+cat >"${rd_tree}/src/frontend/feature/test_results_menu.nim" <<'NIM'
+import ../core
+proc menuEntry*(): int = usedByResultsMenu()
+NIM
+cat >"${rd_tree}/src/frontend/feature/test_core_suite.nim" <<'NIM'
+import ../core
+doAssert testedOnly() == 3
+NIM
+cat >"${rd_tree}/src/plugin_sdk/sdk.nim" <<'NIM'
+import ../frontend/core
+proc sdkCall*(): int = usedBySdk()
+NIM
+# 7e: an outside reader whose only import is spelled `a / [ b ]`.
+cat >"${rd_tree}/src/plugin_sdk/spaced.nim" <<'NIM'
+import ../ frontend / [ core ]
+proc spacedCall*(): int = usedBySpacedImport()
+NIM
+# 7g: an outside reader whose import is `from x import y`.
+cat >"${rd_tree}/src/plugin_sdk/fromimp.nim" <<'NIM'
+from ../frontend/core import usedByFromImport
+proc fromCall*(): int = usedByFromImport()
+NIM
+# 7f: an outside reader DECLARING a name the frontend exports, and not
+# calling it: its declaration line is no use of the frontend's.
+cat >"${rd_tree}/src/plugin_sdk/shadow.nim" <<'NIM'
+import ../frontend/core
+proc declaredByOutsider*(): int = 70
+NIM
+cat >"${rd_tree}/src/other/tool.nim" <<'NIM'
+proc tool*(): int = readOnlyByOutsider
+NIM
+rd_json="${work}/readers.json"
+rd_out="$(python3 "${guard}" --repo-root "${rd_tree}" \
+	--allowlist "${fixture_allowlist}" --json "${rd_json}" 2>&1)"
+rd_rc=$?
+rd_findings="$(python3 -c '
+import json, sys
+data = json.load(open(sys.argv[1]))
+print(" ".join(sorted(f["name"] + ":" + f["bucket"] for f in data["findings"])))
+' "${rd_json}" 2>&1)"
+if [ "${rd_rc}" -eq 0 ] && [ -n "${rd_findings}" ]; then
+	ok "7/CONTROL: the readers tree ran and produced findings (${rd_findings})"
+else
+	bad "7/CONTROL: the readers tree did not run cleanly (rc=${rd_rc})"
+	printf '%s\n' "${rd_out}" | head -8 | sed 's/^/           /'
+fi
+case " ${rd_findings} " in
+*" usedByResultsMenu:"*) bad "7a/a product module named like a test is not read as a reader (${rd_findings})" ;;
+*) ok "7a/test_results_menu.nim, imported by a product module, reaches usedByResultsMenu" ;;
+esac
+case " ${rd_findings} " in
+*" usedBySdk:"*) bad "7b/a module outside src/frontend that imports it is not read as a reader (${rd_findings})" ;;
+*) ok "7b/src/plugin_sdk/sdk.nim, importing a frontend module, reaches usedBySdk" ;;
+esac
+case " ${rd_findings} " in
+*" usedThroughChain:"*) bad "7d/a product module imported only by a test-named product module is not read (${rd_findings})" ;;
+*) ok "7d/test_chain_a_tail.nim, imported only through test_chain_head.nim, reaches usedThroughChain" ;;
+esac
+case " ${rd_findings} " in
+*" usedBySpacedImport:"*) bad "7e/an import spelled 'a / [ b ]' is not resolved (${rd_findings})" ;;
+*) ok "7e/spaced.nim's 'import ../ frontend / [ core ]' reaches usedBySpacedImport" ;;
+esac
+case " ${rd_findings} " in
+*" usedByFromImport:"*) bad "7g/an import spelled 'from x import y' is not resolved (${rd_findings})" ;;
+*) ok "7g/fromimp.nim's 'from ../frontend/core import' reaches usedByFromImport" ;;
+esac
+if [ "${rd_findings}" = 'declaredByOutsider:nothing readOnlyByOutsider:nothing testedOnly:tested-only' ]; then
+	ok "7c/CONTROLS: the findings are exactly declaredByOutsider and readOnlyByOutsider (nothing) and testedOnly (tested-only)"
+else
+	bad "7c/counted findings were '${rd_findings}'"
 fi
 
 echo

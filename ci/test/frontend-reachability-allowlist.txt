@@ -60,8 +60,5 @@
 # left matching nothing: an entry outlives the string it was justified by, and
 # would then hide a handler nothing registers.
 
-testResultsFit  # reached by the Test Results panes of the terminal (tui/app/views/test_results_pane.nim columnsFor) and GPUI (gpui/test_results_leaf.nim testsLayout): product modules whose test_* basename the name scan classifies as tests
 classifyStartFailure  # Embed SDK surface (sdk/debugger_session.nim, re-exported by codetracer_embed): BlockTracer's live build calls it from client/hydrate/hydrate.nim when its launch deadline expires (Shared-DOM-Front-Ends D8); that consumer is in another repository, so no scan of this one sees it
 failStart             # Embed SDK surface (sdk/debugger_session.nim): BlockTracer's client/hydrate/hydrate.nim settles a launch it gave up on with it, together with classifyStartFailure (Shared-DOM-Front-Ends D8); the reader is in another repository
-renderTestResultsPanel  # reached by ui/test_results.nim (the desktop Test Results host mounts it), a product module whose test_* basename the name scan classifies as a test, the same misreading as testResultsFit above
-holdKeyProtocol       # called by host/terminal_probe.nim (`holdKeysForPointerReply`), a product module the guard files as a test by its `_probe.nim` name (TEST_FILENAME_RE); the start-up round holds extended keys while tmux relays the outer terminal's OSC 22 answer
