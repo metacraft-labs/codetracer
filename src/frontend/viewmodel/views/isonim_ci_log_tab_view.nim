@@ -4,6 +4,23 @@
 ## (`CIP-AREQ4`). Drives directly off `EditorVM`'s `VirtualFileTab` state so
 ## search, line numbers, ANSI/log highlighting, jump-to-error, live tailing,
 ## and direct Jump-to-Trace work identically across MockRenderer and WebRenderer.
+##
+## The lines scroll on two things only. A press that asks for a line — Next
+## error, a search step or a new search query — brings that line's row into
+## view, even when the cursor was already on it: the press bumps the tab's
+## `revealSerial`. And while Follow output is on (when the tab is drawn,
+## turned on, or re-filled) the lines are scrolled to their end. Nothing else
+## moves them: not other writes to `EditorVM.cursorLine` (an agent's or a
+## collaborator's cursor), not a refill with Follow output off, which keeps
+## the reader's scroll position. `ciLogScrollTarget` decides; the browser
+## arm sets the lines' `scrollTop` from the row's `offsetTop` (the lines are
+## the rows' offset parent, `.ci-virtual-log-lines`), so no ancestor scrolls.
+##
+## The first draw happens before the panel host appends the tab to the
+## document (`ui/ci_panel`'s `Content.CiLog` renderer returns the node), and
+## a detached element keeps no `scrollTop`. A scroll asked for while the
+## lines are detached therefore waits, frame by frame, until they are in the
+## document, as `ui/unified_diff.initEditorWhenAttached` waits for its host.
 
 import std/[options, strutils]
 
@@ -24,6 +41,58 @@ proc findTabByUri(vm: EditorVM; uri: string): Option[VirtualFileTab] =
       return some(t)
   none(VirtualFileTab)
 
+type
+  CiLogScrollState = object
+    ## What the lines were last drawn for.
+    drawn: bool
+    count: int
+    autoTail: bool
+    reveal: int
+      ## The tab's `revealSerial` last answered.
+
+const CiLogScrollToEnd = -1
+  ## `ciLogScrollTarget`'s answer for Follow output: the lines' end.
+
+const CiLogAttachFrameLimit = 120
+  ## About two seconds of frames, `ui/unified_diff`'s `EditorAttachFrameLimit`:
+  ## lines still detached after this are not going to be shown, and their
+  ## scroll is dropped.
+
+proc ciLogScrollTarget(s: var CiLogScrollState; tab: VirtualFileTab): int =
+  ## Where the lines are scrolled after a draw: the line a press asked for
+  ## (`revealSerial` moved since the last draw); `CiLogScrollToEnd` when
+  ## Follow output is on and the tab was first drawn, it was turned on, or
+  ## the lines changed; else 0, the scroll position kept.
+  let last = if tab.lines.len > 0: tab.lines[^1].lineNumber else: 0
+  if s.drawn and tab.revealSerial != s.reveal and
+     tab.revealLine > 0 and tab.revealLine <= last:
+    result = tab.revealLine
+  elif tab.autoTail and last > 0 and
+       (not s.drawn or not s.autoTail or tab.lines.len != s.count):
+    result = CiLogScrollToEnd
+  s = CiLogScrollState(drawn: true, count: tab.lines.len,
+                       autoTail: tab.autoTail, reveal: tab.revealSerial)
+
+when defined(js):
+  proc ciLogScrollTopOf(el: isonim_dom.Element): float
+    {.importjs: "(#.scrollTop || 0)".}
+  proc ciLogSetScrollTop(el: isonim_dom.Element; v: float)
+    {.importjs: "#.scrollTop = #".}
+  proc ciLogScrollToEnd(host: isonim_dom.Element)
+    {.importjs: "((h) => { h.scrollTop = h.scrollHeight; })(#)".}
+  proc ciLogRevealLine(host: isonim_dom.Element; line: cstring)
+    {.importjs: """((h, l) => {
+      var row = h.querySelector('.ci-log-line[data-ct-line="' + l + '"]');
+      if (!row) return;
+      var top = row.offsetTop, bottom = top + row.offsetHeight;
+      if (top < h.scrollTop) h.scrollTop = top;
+      else if (bottom > h.scrollTop + h.clientHeight)
+        h.scrollTop = bottom - h.clientHeight;
+    })(#, #)""".}
+  proc ciLogIsConnected(el: isonim_dom.Element): bool
+    {.importjs: "Boolean(#.isConnected)".}
+  proc ciLogNextFrame(f: proc()) {.importjs: "requestAnimationFrame(#)".}
+
 proc renderLogSpan[R, N](r: R; sp: VirtualLogSpan): N =
   var cls = "ci-log-span"
   if sp.fgToken.len > 0:
@@ -43,6 +112,38 @@ proc renderCiLogTab*[R, N](r: R; vm: EditorVM; uri: string): N =
   mixin clearChildren, appendChild, setAttribute, createTextNode
 
   var headerInfoNode, controlsHost, linesHost: N
+  var scroll: CiLogScrollState
+
+  when defined(js):
+    when N is isonim_dom.Element:
+      var pending = 0
+        ## A scroll asked for while the lines were detached, not yet made.
+      var waiting = false
+        ## A frame is booked to make `pending` once the lines are attached.
+
+      proc scrollLines(target: int; savedTop: float) =
+        if target == CiLogScrollToEnd:
+          ciLogScrollToEnd(linesHost)
+        elif target > 0:
+          if savedTop >= 0 and ciLogScrollTopOf(linesHost) != savedTop:
+            ciLogSetScrollTop(linesHost, savedTop)
+          ciLogRevealLine(linesHost, cstring($target))
+        elif savedTop >= 0 and ciLogScrollTopOf(linesHost) != savedTop:
+          ciLogSetScrollTop(linesHost, savedTop)
+
+      proc scrollOnceAttached(frame: int) =
+        waiting = false
+        if pending == 0:
+          return
+        if ciLogIsConnected(linesHost):
+          let target = pending
+          pending = 0
+          scrollLines(target, -1.0)
+        elif frame >= CiLogAttachFrameLimit:
+          pending = 0
+        else:
+          waiting = true
+          ciLogNextFrame(proc() = scrollOnceAttached(frame + 1))
 
   let root = ui(r):
     tdiv(class = "ci-virtual-log-tab"):
@@ -59,6 +160,12 @@ proc renderCiLogTab*[R, N](r: R; vm: EditorVM; uri: string): N =
 
   createEffect proc() =
     let tabOpt = findTabByUri(vm, uri)
+    # Where the reader had the lines: clearing them resets it.
+    var savedTop = -1.0
+    when defined(js):
+      when N is isonim_dom.Element:
+        if not linesHost.isNil:
+          savedTop = ciLogScrollTopOf(linesHost)
     r.clearChildren(headerInfoNode)
     r.clearChildren(controlsHost)
     r.clearChildren(linesHost)
@@ -166,5 +273,22 @@ proc renderCiLogTab*[R, N](r: R; vm: EditorVM; uri: string): N =
       for sp in line.spans:
         r.appendChild(contentNode, renderLogSpan[R, N](r, sp))
       r.appendChild(linesHost, rowNode)
+
+    let target = ciLogScrollTarget(scroll, tab)
+    when defined(js):
+      when N is isonim_dom.Element:
+        # A draw that asks for nothing still makes a scroll a detached draw
+        # asked for.
+        let asked = if target != 0: target else: pending
+        if ciLogIsConnected(linesHost):
+          pending = 0
+          scrollLines(asked, savedTop)
+        else:
+          pending = asked
+          if pending != 0 and not waiting:
+            waiting = true
+            ciLogNextFrame(proc() = scrollOnceAttached(1))
+    discard target
+    discard savedTop
 
   root

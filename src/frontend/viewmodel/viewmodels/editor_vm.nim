@@ -311,6 +311,10 @@ proc setVirtualSearch*(vm: EditorVM; uri, query: string) =
   tab.searchQuery = query
   tab.activeMatchIdx = 0
   recomputeSearchMatches(tab)
+  if tab.searchMatches.len > 0 and tab.activeMatchIdx >= 0:
+    # The first match brought into view (`revealSerial`).
+    tab.revealLine = tab.lines[tab.searchMatches[tab.activeMatchIdx]].lineNumber
+    inc tab.revealSerial
   tabs[idx] = tab
   vm.virtualFiles.val = tabs
   if tab.searchMatches.len > 0 and tab.activeMatchIdx >= 0:
@@ -329,6 +333,8 @@ proc nextVirtualSearchMatch*(vm: EditorVM; uri: string): int =
     return 0
   tab.activeMatchIdx = (tab.activeMatchIdx + 1) mod tab.searchMatches.len
   let lineIdx = tab.searchMatches[tab.activeMatchIdx]
+  tab.revealLine = tab.lines[lineIdx].lineNumber
+  inc tab.revealSerial
   tabs[idx] = tab
   vm.virtualFiles.val = tabs
   vm.cursorLine.val = tab.lines[lineIdx].lineNumber
@@ -346,6 +352,8 @@ proc prevVirtualSearchMatch*(vm: EditorVM; uri: string): int =
     return 0
   tab.activeMatchIdx = (tab.activeMatchIdx - 1 + tab.searchMatches.len) mod tab.searchMatches.len
   let lineIdx = tab.searchMatches[tab.activeMatchIdx]
+  tab.revealLine = tab.lines[lineIdx].lineNumber
+  inc tab.revealSerial
   tabs[idx] = tab
   vm.virtualFiles.val = tabs
   vm.cursorLine.val = tab.lines[lineIdx].lineNumber
@@ -365,6 +373,8 @@ proc jumpToNextVirtualError*(vm: EditorVM; uri: string): int =
   tab.activeErrorIdx = (tab.activeErrorIdx + 1) mod tab.errorLineIndices.len
   tab.autoTail = false
   let lineIdx = tab.errorLineIndices[tab.activeErrorIdx]
+  tab.revealLine = tab.lines[lineIdx].lineNumber
+  inc tab.revealSerial
   tabs[idx] = tab
   vm.virtualFiles.val = tabs
   vm.cursorLine.val = tab.lines[lineIdx].lineNumber
@@ -384,6 +394,8 @@ proc jumpToPrevVirtualError*(vm: EditorVM; uri: string): int =
     else: tab.activeErrorIdx - 1
   tab.autoTail = false
   let lineIdx = tab.errorLineIndices[tab.activeErrorIdx]
+  tab.revealLine = tab.lines[lineIdx].lineNumber
+  inc tab.revealSerial
   tabs[idx] = tab
   vm.virtualFiles.val = tabs
   vm.cursorLine.val = tab.lines[lineIdx].lineNumber

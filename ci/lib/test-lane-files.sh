@@ -1544,6 +1544,10 @@ test_lane_files() {
 		# `event_log_scroll_area_dom_test.nim`: the Event Log's scroll area is as
 		# tall as the whole log, in a real DOM, whatever the table's fit does.
 		echo src/frontend/tests/event_log_scroll_area_dom_test.nim
+		# `ci_log_follow_cursor_dom_test.nim`: the desktop's CI log tab scrolls
+		# where its presses ask (Next error, a search step) and, with Follow
+		# output on, to its end on refill and once a reopened tab is attached.
+		echo src/frontend/tests/ci_log_follow_cursor_dom_test.nim
 		# `pane_view_model_survives_rerender_dom_test.nim`: a pane whose
 		# renderer created its tab's ViewModel keeps following that ViewModel
 		# after the panel host closes and mounts it again; the ViewModel is

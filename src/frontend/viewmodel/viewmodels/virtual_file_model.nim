@@ -69,6 +69,15 @@ type
     activeMatchIdx*: int
     errorLineIndices*: seq[int]
     activeErrorIdx*: int
+    revealSerial*: int
+      ## Bumped by each press that asks for a line to be brought into view
+      ## (`EditorVM.jumpToNextVirtualError` / `jumpToPrevVirtualError`,
+      ## `nextVirtualSearchMatch` / `prevVirtualSearchMatch`, and
+      ## `setVirtualSearch` when it finds a match), even when that line is the
+      ## cursor's already: one error line, pressed again after the reader
+      ## scrolled away. A view watches it, not the cursor.
+    revealLine*: int
+      ## The 1-based line the last such press asked for.
 
 # ---------------------------------------------------------------------------
 # URI helpers

@@ -472,6 +472,9 @@ CI_ACTIVE_MATCH_ROW = mix-ink(colors-ui-surface-base-panel, colors-ui-surface-al
 .ci-virtual-log-lines
   flex: 1 1 auto
   overflow: auto
+  // The rows' offset parent: the log view scrolls a row into view from its
+  // offsetTop (isonim_ci_log_tab_view.ciLogRevealLine).
+  position: relative
   padding: 0.25rem 0
   font-family: FONT_CODE
   font-size: CI_CODE
