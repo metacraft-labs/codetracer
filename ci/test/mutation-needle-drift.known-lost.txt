@@ -8,15 +8,8 @@ src/frontend/tests/plat67-shared-editor-mutation-control.sha256	R19
 src/frontend/tests/plat67-shared-editor-mutation-control.sha256	R36
 src/frontend/tests/plat67-shared-editor-mutation-control.sha256	R40
 src/frontend/tests/plat67-shared-editor-mutation-control.sha256	R7
-src/frontend/tui/tests/plat42-surface-mutation-control.sha256	V1
 src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	IC4
 src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	KB1
-src/frontend/tui/tests/plat52-terminal-mutation-control.sha256	M12
-src/frontend/tui/tests/plat52-terminal-mutation-control.sha256	M3
-src/frontend/tui/tests/plat52-terminal-mutation-control.sha256	M5
-src/frontend/tui/tests/plat52-terminal-mutation-control.sha256	M8
-src/frontend/tui/tests/plat52-terminal-mutation-control.sha256	M9
-src/frontend/tui/tests/plat52-terminal-mutation-control.sha256	V4
 src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	C3
 src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	E3
 src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	E5

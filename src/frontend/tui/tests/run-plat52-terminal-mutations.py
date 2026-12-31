@@ -240,9 +240,11 @@ ARMS = [
         "  if fragmentTicks < currentTicks: ttPast\n",
         "  if fragmentTicks < currentTicks: ttFuture\n",
         U_TENSE, "a fragment written before the current tick is the future"),
+    # M3 RE-AIMED 2026-12-31: `1c9e22753` added `cellHistoryAt`, which opens
+    # with the same `let j`; the needle takes `screenAfter`'s `var start`.
     Arm("M3", MODEL,
-        "  let j = (w + 1) div m.snapshotEvery\n",
-        "  let j = 0\n",
+        "  let j = (w + 1) div m.snapshotEvery\n  var start = j * m.snapshotEvery\n",
+        "  let j = 0\n  var start = j * m.snapshotEvery\n",
         U_COST, "every move replays the stream from write 0",
         also=((MODEL, "  if m.cacheWrite >= start - 1 and m.cacheWrite <= w:\n",
                "  if false:\n"),)),
@@ -250,9 +252,11 @@ ARMS = [
         "            colour = termIndexed(v(flat[i+2]) and 255); ok = true\n",
         "            colour = TermColor(); ok = true\n",
         U_SGR, "a 256-colour SGR decodes to no colour"),
+    # M5 RE-AIMED 2026-12-31: `348342aaa` applies the CR only while `onlcr`
+    # (a live pty has applied it); `1c9e22753` threads the cell-write `sink`.
     Arm("M5", MODEL,
-        "    s.col = 0\n    s.lineFeed()\n  of '\\v', '\\f': s.lineFeed()\n",
-        "    s.lineFeed()\n  of '\\v', '\\f': s.lineFeed()\n",
+        "    if s.onlcr:\n      s.col = 0\n    s.lineFeed(sink)\n",
+        "    s.lineFeed(sink)\n",
         U_ONLCR, "a line feed reaches the screen without the terminal's CR"),
     Arm("M6", MODEL,
         "  s.altActive = on\n  if on:\n    s.eraseRect(0, 0, s.rows - 1, s.cols)\n",
@@ -264,13 +268,16 @@ ARMS = [
         U_ERASE, "an erased cell drops the pen's colours"),
     # M8 RE-AIMED 2026-11-09: `348342aaa` keeps the scrolled-off line first
     # (`keepScrolledOff`), so the scroll is the next line; same defect.
+    # 2026-12-31: `1c9e22753` threads the cell-write `sink`.
     Arm("M8", MODEL,
-        "    s.keepScrolledOff(1)\n    s.scrollUp(s.top, s.bottom, 1)\n",
-        "    s.keepScrolledOff(1)\n    s.scrollUp(0, s.bottom, 1)\n",
+        "    s.keepScrolledOff(1)\n    s.scrollUp(s.top, s.bottom, 1, sink)\n",
+        "    s.keepScrolledOff(1)\n    s.scrollUp(0, s.bottom, 1, sink)\n",
         U_REGION, "a line feed at the region's bottom scrolls the rows above it"),
+    # M9 RE-AIMED 2026-12-31: `1c9e22753` threads the `sink` and drops the
+    # screen's images on `ED 2` before the mark; same defect.
     Arm("M9", MODEL,
-        "      s.eraseRect(0, 0, s.rows - 1, s.cols)\n      s.sawClear = true\n",
-        "      s.eraseRect(0, 0, s.rows - 1, s.cols)\n",
+        "      s.eraseRect(0, 0, s.rows - 1, s.cols, sink)\n      s.graphics.setLen(0)\n      s.sawClear = true\n",
+        "      s.eraseRect(0, 0, s.rows - 1, s.cols, sink)\n      s.graphics.setLen(0)\n",
         U_MARKS, "a full clear is not marked under the scrubber"),
     Arm("M10", MODEL,
         "        b.addText(ev, spaces(TermTabStop - (b.col mod TermTabStop)))\n",
@@ -280,8 +287,9 @@ ARMS = [
         "  for t in b.scanner.scanAnsi(ev.content):\n",
         "  b.scanner = AnsiScanner()\n  for t in b.scanner.scanAnsi(ev.content):\n",
         U_SPLIT, "a sequence split across two writes is lost"),
+    # M12 RE-AIMED 2026-12-31: `1c9e22753` threads the cell-write `sink`.
     Arm("M12", MODEL,
-        "      s.scrollUp(s.row, s.bottom, n1)\n",
+        "      s.scrollUp(s.row, s.bottom, n1, sink)\n",
         "      discard n1\n",
         L_AGREE, "delete line does nothing (graded by libvterm)"),
     Arm("M13", MODEL,
@@ -320,9 +328,11 @@ ARMS = [
         N_OPENS, "a full-screen program opens on its lines"),
     # V4 RE-AIMED 2026-11-09: `e91f95ce8` names the key by `fieldKeyOf`
     # (`fkRight`) instead of the DOM key string; same defect.
+    # 2026-12-31: `c9f7c392d` steps by `stepByteGroup`, which snaps to LIVE
+    # past the last write and otherwise is `stepWrite`; a zero step is -1.
     Arm("V4", DVIEW,
-        "  of fkRight:\n    discard vm.stepWrite(1)\n",
-        "  of fkRight:\n    discard vm.stepWrite(0)\n",
+        "  of fkRight:\n    discard vm.stepByteGroup(1)\n",
+        "  of fkRight:\n    discard vm.stepByteGroup(0)\n",
         N_ARROW, "ArrowRight steps nowhere"),
     Arm("V5", TVM,
         "  var ev = vm.eventOf(eventIndex)\n",

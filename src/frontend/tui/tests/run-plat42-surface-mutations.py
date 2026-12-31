@@ -165,8 +165,8 @@ ARMS = [
     # flowValues)`; dropping it puts the terminal back on the execution-line-
     # only rule GPUI no longer draws.
     ("V1", HOST,
-     "    lineValues = flowValues)",
-     "    lineValues = initTable[int, seq[EditorValue]]())", [VALUES_TERM],
+     "    lineValues = flowValues,",
+     "    lineValues = initTable[int, seq[EditorValue]](),", [VALUES_TERM],
      "the shipped terminal draws the flow's values on no line again"),
     # --- the declared survivor ---------------------------------------------
     ("N1", RULE, "      return true\n", "      return (true)\n", [FACTS],
