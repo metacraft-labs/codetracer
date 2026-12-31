@@ -156,7 +156,9 @@ suite "the web view carries the operations and holds no handler":
     # file system under `nim js` ("fopen is not defined" under node).
     const source = staticRead(currentSourcePath().parentDir / ".." / ".." / "views" /
                               "isonim_agent_harbor_control_center_view.nim")
-    check "renderAgentHarborInitiativesPanel[R, N](r, vm.initiatives)" in source
+    # The panel takes the control center's header slot as a named argument
+    # (5b97cbdfd), so the call is matched up to its first argument list.
+    check "renderAgentHarborInitiativesPanel[R, N](r, vm.initiatives," in source
     check "renderLaunchForm(r, c, form, locked)" in source
     check "renderInitiativeForm(r, c, form, locked)" in source
 
