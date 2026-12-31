@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<!--
+  The workspace trust dialog (Workspace-Trust.md §2.3): a window of the main
+  process, apart from the project's page. Everything it shows comes from the
+  main process as text; it answers with a level's number, never a path.
+  `index/workspace_trust.nim` accepts the answer only from this window, once,
+  after a second of quiet.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'none'; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Trust this folder?</title>
+  <link rel="stylesheet" href="dialog.css">
+  <script src="dialog.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1 id="message"></h1>
+    <p id="whole" class="path" title="The folder's full path"></p>
+    <p id="detail"></p>
+    <fieldset id="levels"><legend>Trust</legend></fieldset>
+    <div class="buttons">
+      <button type="button" id="notNow"></button>
+      <button type="button" id="trust"></button>
+    </div>
+  </main>
+</body>
+</html>

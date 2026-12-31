@@ -37,12 +37,14 @@
 ##
 ## `index/server_config.nim`'s `setupServer` over the shipped defaults, its
 ## express app, and real HTTP requests to the port it bound. The probe FILES
-## are created by this suite under whichever directory `codetracerExeDir`
-## resolves to, because they are build outputs and a bare checkout has neither;
-## each is removed afterwards, along with any directory the suite had to make
-## and only those, so a run in a built tree leaves the build alone.
+## are build outputs, which a bare checkout has not got, so this suite writes
+## them into an install folder of its own (`lib/scratch_prefix`): a build tree
+## is left alone, and the caller need not set `CODETRACER_PREFIX`.
 ##
 ## Lane: `main-process` — `nim js -d:nodejs -d:ctIndex -d:server`.
+
+# First: it has to come before everything that loads `common/paths`.
+import lib/scratch_prefix
 
 import std/[jsffi, strutils]
 
@@ -87,46 +89,18 @@ proc fetchHead(port: int; path: cstring;
   req.end();
 })(#, #, #)""".}
 
-proc nodeMkdirp(path: cstring): bool {.importjs: """(function (p) {
-  return require('fs').mkdirSync(p, { recursive: true }) !== undefined;
-})(#)""".}
-proc nodeWrite(path, content: cstring) {.importjs:
-  "require('fs').writeFileSync(#, #)".}
-proc nodeRemove(path: cstring) {.importjs:
-  "require('fs').rmSync(#, { force: true, recursive: true })".}
-proc nodeExists(path: cstring): bool {.importjs: "require('fs').existsSync(#)".}
-
 const Probes = [
   # (url asked for, path relative to `codetracerExeDir`)
   ("/frontend/styles/loader.css", "frontend/styles/loader.css"),
   ("/public/ct-cache-probe.css", "public/ct-cache-probe.css")]
 
-var created: seq[string] = @[]
-
 proc placeProbeFiles() =
   for probe in Probes:
-    let full = (if codetracerExeDir.len > 0: codetracerExeDir & "/" else: "") &
-               probe[1]
-    let slash = full.rfind('/')
-    let directory = if slash >= 0: full[0 ..< slash] else: "."
-    if not nodeExists(directory.cstring):
-      # `mkdirSync(recursive)` answers the FIRST directory it had to create and
-      # `undefined` when there was nothing to do; that is exactly what has to
-      # go afterwards, and nothing above it.
-      if nodeMkdirp(directory.cstring):
-        created.add directory
-    nodeWrite(full.cstring, cstring"/* cache-class probe */")
-    created.add full
+    placeInPrefix(probe[1], "/* cache-class probe */")
 
-proc removeProbeFiles() =
-  # Reverse order: the files before the directories holding them.
-  for i in countdown(created.len - 1, 0):
-    nodeRemove(created[i].cstring)
-
-const ExpectedChecks = 4
+const ExpectedChecks = 5
 
 proc finish() =
-  removeProbeFiles()
   echo "CHECKS: ", checks
   if checks != ExpectedChecks:
     inc failedChecks
@@ -166,6 +140,8 @@ proc runProbes(port: int; index: int) =
     runProbes(port, index + 1))
 
 proc start(httpPort, socketPort: int) =
+  ck $codetracerExeDir == scratch_prefix.scratchPrefix,
+    "the server serves the files of the suite's own folder"
   placeProbeFiles()
   data.startOptions.port = httpPort
   data.startOptions.backendSocket.port = socketPort

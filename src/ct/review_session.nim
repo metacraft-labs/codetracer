@@ -291,6 +291,7 @@ when not defined(js):
   import std/[httpclient, os]
   import nim_everywhere
   import nim_agents
+  import ../common/private_dir
   import utilities/bounded_http
 
   proc envLookup*(name: string): string =
@@ -470,24 +471,32 @@ when not defined(js):
       # Electron and would otherwise leak an agent process per review.
       client.shutdown()
 
+  const ReviewSessionDirPrefix* = "codetracer-review-session-"
+    ## How the name of a session's directory begins; `frontend/index/args.nim`
+    ## removes a directory with such a name only.
+
   proc writeResolvedReviewSession*(session: JsonNode;
                                    dir = getTempDir()): string =
     ## Persist a resolved session where the renderer can read it, and return
     ## the path.
     ##
     ## This file holds conversation content, so it is deliberately *not* the
-    ## dataset and deliberately not durable: it is written next to the
-    ## process's temporary files, named per process, and is the renderer's to
-    ## read once.  The dataset keeps only the reference — see the module
-    ## header.
+    ## dataset and deliberately not durable: it has a new directory of its own
+    ## in `dir`, for this user alone, and the window that is to show it reads it
+    ## once and removes both (`frontend/index/args.takeReviewSession`).  The
+    ## dataset keeps only the reference — see the module header.
     if session == nil:
       return ""
-    let path = dir / ("codetracer-review-session-" & $getCurrentProcessId() &
-      ".json")
+    var own = ""
     try:
-      writeFile(path, $session)
+      own = createPrivateDir(ReviewSessionDirPrefix, dir)
+      let path = own / "session.json"
+      writeNewPrivateFile(path, $session)
       path
     except CatchableError:
+      if own.len > 0:
+        try: removeDir(own)
+        except CatchableError: discard
       # Losing the transcript must not stop the review opening; the panel
       # then shows no session, which is the same state a dataset without a
       # reference produces.

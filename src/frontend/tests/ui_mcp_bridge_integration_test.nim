@@ -8,8 +8,8 @@
 ##      unknown routes with `404`.
 ##   3. Spawning `codetracer_ui_mcp_server.mjs` with the exact injected
 ##      `{ command, args, env }` handles `initialize`, `notifications/initialized`,
-##      `ping`, `tools/list` (all 5 `codetracer_*` tools), and `tools/call` for
-##      all 5 tools + graceful error + timeout handling.
+##      `ping`, `tools/list` (every `codetracer_*` tool), and `tools/call` for
+##      each of them + graceful error + timeout handling.
 
 include ../index/ipc_subsystems/acp_ipc
 
@@ -197,18 +197,20 @@ proc runAssertions(clearDispatcherFn: proc()): Future[void] {.importjs: """
       'codetracer_jump_to_value_origin',
       'codetracer_add_tracepoint',
       'codetracer_step_to_tracepoint_row',
+      'codetracer_show_evidence',
       'codetracer_re_record_trace'
     ]);
     for (const t of listResp.result.tools) {
       assert.equal(t.inputSchema.type, 'object');
     }
 
-    // Exercise all 5 tools/call round-trips through stdio -> HTTP bridge -> IPC dispatcher -> replyFn
+    // Exercise a tools/call round-trip of every listed tool through stdio -> HTTP bridge -> IPC dispatcher -> replyFn
     const cases = [
       { name: 'codetracer_get_state', args: {} },
       { name: 'codetracer_jump_to_value_origin', args: { variable: 'can_settle_insolvent', path: 'src/settlement.nr', line: 40 } },
       { name: 'codetracer_add_tracepoint', args: { path: 'src/settlement.nr', line: 21, expression: 'i, remaining_vault' } },
       { name: 'codetracer_step_to_tracepoint_row', args: { row: 2, path: 'src/settlement.nr', line: 21 } },
+      { name: 'codetracer_show_evidence', args: { path: 'src/settlement.nr', line: 40, title: 'Insolvent settlement' } },
       { name: 'codetracer_re_record_trace', args: { projectOnly: false } }
     ];
 
@@ -223,7 +225,8 @@ proc runAssertions(clearDispatcherFn: proc()): Future[void] {.importjs: """
       assert.equal(parsed.echoSessionId, 'client-session-ui-mcp');
     }
 
-    assert.equal(dispatchedRequests.length, 5);
+    // Each listed tool reached the dispatcher once, so a new tool needs a call above.
+    assert.deepEqual(dispatchedRequests.map((r) => r.tool), toolNames);
 
     // Graceful operational error (e.g. no active trace) -> isError: true
     nextToolOutcomeMode = 'error';
@@ -265,7 +268,7 @@ proc runAssertions(clearDispatcherFn: proc()): Future[void] {.importjs: """
     assert.equal(mainWindowDispatched.length, 1, 'expected 1 direct mainWindow.webContents.send call');
 
     // Switch back to custom dispatcher assertions below (already verified via runAssertions)
-    console.log('PASS: UI MCP loopback bridge + stdio MCP server integration (mainWindow mangling, auth, 5 tools, error, timeout)');
+    console.log('PASS: UI MCP loopback bridge + stdio MCP server integration (mainWindow mangling, auth, every tool, error, timeout)');
 })(#)""".}
 
 proc recordDispatched(payload: JsObject): cstring {.importjs: """
