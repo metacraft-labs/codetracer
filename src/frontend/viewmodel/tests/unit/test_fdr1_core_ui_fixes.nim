@@ -280,12 +280,28 @@ suite "FDR-1.3: VARIABLES rows show clean types and valid origin badge assets/to
     check not unkLabel.endsWith(": ")
     check not unkLabel.endsWith(":")
 
-  test "origin-icon CSS mask URLs resolve inside the build directory (../../public)":
+  test "no per-kind origin-icon masks (D-68); external mask URLs resolve inside the build directory (../../public)":
     let buttonStyl = readFile(RepoRoot / "src/frontend/styles/components/button.styl")
+    # D-68: the value-origin button has one icon, the design system's
+    # ICON_ORIGIN; no stylesheet paints a file from resources/origin-icons/.
     check "../../../public/resources/origin-icons/" notin buttonStyl
-    check "../../public/resources/origin-icons/sigma.svg" in buttonStyl
-    check "../../public/resources/origin-icons/clock-rewind.svg" in buttonStyl
-    check "../../public/resources/origin-icons/question.svg" in buttonStyl
+    check "resources/origin-icons/" notin buttonStyl
+    check "mask-image: ICON_ORIGIN" in buttonStyl
+    # The masks still loaded at run time through an external `url(...)` (not
+    # inlined with `embedurl`) are read relative to the built stylesheet, so
+    # they climb two levels, not three, to reach public/.
+    # Any quoting counts (`url('…')`, `url("…")`, `url(…)`); comment lines
+    # don't. Exactly the trace button's two, so a new external mask is seen.
+    var externalMaskUrls = 0
+    for line in buttonStyl.splitLines:
+      if line.strip.startsWith("//"):
+        continue
+      if "url(" in line and "embedurl(" notin line:
+        inc externalMaskUrls
+        check "../../../public/" notin line
+    check externalMaskUrls == 2
+    check "--trace-button-icon: url('../../public/resources/shared/build_play.svg')" in buttonStyl
+    check "--trace-button-icon: url('../../public/resources/shared/build_chevron_down.svg')" in buttonStyl
 
 # ===========================================================================
 # FDR-1.5 — Event Log header sizing, Call Trace & Low Level Code overflow/tooltips
