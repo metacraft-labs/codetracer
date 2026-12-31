@@ -602,7 +602,7 @@ var lastCommit: CommitHint
   ## not asked, and the scan (`editBetween`) runs.
 
 when defined(js):
-  proc shared[T](x: T): T {.importjs: "#".}
+  template shared[T](x: T): T = ensureMove(x)
     ## `x` itself, not a deep copy. On the JS backend every binding of a
     ## string or a seq copies it, and a derivation stores the document and
     ## its cluster boundaries in two contexts — four copies of the whole
@@ -610,6 +610,14 @@ when defined(js):
     ## key's time on a 1,000-line file in node `--cpu-prof`). A
     ## `DerivedDocument` is never written after it is built (see
     ## `lastDerived`), so its contexts may share the values.
+    ##
+    ## Not a move: on this backend `ensureMove` compiles to its bare argument
+    ## (compiler/jsgen.nim:2532 at the pinned compiler; no destructor pass
+    ## runs on JavaScript), and a binding or a constructor field takes a
+    ## call's value without `nimCopy` (`needsNoCopy`, jsgen.nim:1272-1283),
+    ## which is the code an `importjs: "#"` binding generated. Its argument
+    ## cannot be a `try`, `if`, `case`, block or statement-list expression
+    ## (semmagic.nim:722-726): a compile error, never a silent copy.
 else:
   template shared[T](x: T): T = x
 
@@ -771,30 +779,27 @@ proc incrementalDerivation(prev: ref DerivedDocument; text: SharedText;
   let inserted = doc[p ..< editEnd]
   derivationSpanBytes = (old.len - q - p) + inserted.len
   let cs = changeSet(old.len, p, old.len - q, inserted)
-  # Bound through `shared`, not assigned: on the JS backend binding the
-  # try-expression's value deep-copies the whole cache.
-  var refused = false
-  let cache = shared(
-    try:
-      updateWrapCache(prev.display.cache, old, cs, doc)
-    except WrapError:
-      refused = true
-      WrapCache())
-  if refused:
-    return fullDerivation(text, prev.settings)
-  var store = prev.ctx.store
+  # The cache is bound to the call's value inside the `try`, not to a
+  # try-expression: on the JS backend binding a try-expression's value
+  # deep-copies the whole cache, and binding a call's value does not.
+  # Nothing after the call raises a `WrapError`.
   try:
-    store.replaceRange(store.posOf(p), store.posOf(old.len - q), inserted)
-  except ValueError:
-    # The line index refuses an edge inside a code point, which only a
-    # document that is not valid UTF-8 has: index it whole.
-    store = toTextStore(doc)
-  (ref DerivedDocument)(
-    text: text, settings: prev.settings,
-    ctx: OpCtx(text: text, store: shared(store),
-               policy: prev.settings.policy, inserted: "X"),
-    display: DisplayCtx(text: text, store: shared(store),
-                        cache: shared(cache), settings: prev.settings))
+    let cache = updateWrapCache(prev.display.cache, old, cs, doc)
+    var store = prev.ctx.store
+    try:
+      store.replaceRange(store.posOf(p), store.posOf(old.len - q), inserted)
+    except ValueError:
+      # The line index refuses an edge inside a code point, which only a
+      # document that is not valid UTF-8 has: index it whole.
+      store = toTextStore(doc)
+    result = (ref DerivedDocument)(
+      text: text, settings: prev.settings,
+      ctx: OpCtx(text: text, store: shared(store),
+                 policy: prev.settings.policy, inserted: "X"),
+      display: DisplayCtx(text: text, store: shared(store),
+                          cache: shared(cache), settings: prev.settings))
+  except WrapError:
+    return fullDerivation(text, prev.settings)
 
 proc memoFront(d: ref DerivedDocument; replacing: ref DerivedDocument = nil) =
   ## `d` becomes the memo's front entry; `replacing` (an entry `d` was moved

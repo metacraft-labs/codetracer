@@ -73,6 +73,43 @@ when true:
         check h.text == want
         check h.textLen == want.len
         check flatMaterialisations - before == 1
+    test "a handle made over a text reads it as is, and is a new document":
+      # `sharedText` takes the caller's bytes as the handle's flat text, so
+      # reading it builds nothing; each handle it makes is a document of its
+      # own until `continueLineage` says otherwise.
+      let want = "let a = 1\nlet b = 2"
+      let a = sharedText("let a = 1\nlet b = 2")
+      let b = sharedText("let a = 1\nlet b = 2")
+      let before = flatMaterialisations
+      for h in [a, b]:
+        check h.hasFlatText
+        check not h.hasRopeText
+        check h.text == want
+        check h.textLen == want.len
+      check flatMaterialisations - before == 0
+      check sameDocument(a, a)
+      check not sameDocument(a, b)
+      let edited = sharedRope(initRope("let a = 1\nlet b = 3"))
+      check not sameDocument(edited, a)
+      check not sameDocument(edited, b)
+      continueLineage(edited, a)
+      check sameDocument(edited, a)
+      check not sameDocument(edited, b)
+      # A caller's binding of the text is its own copy on either backend.
+      var t = a.text
+      t.add "Z"
+      check a.text == want
+      when defined(js):
+        # A missing handle reads as the empty document there.
+        let missing: SharedText = nil
+        check missing.text == ""
+        # The handle takes the caller's array itself, not a copy: a write
+        # to the caller's string shows through it. A copy in `sharedText`
+        # (a `nimCopy` into the constructor) fails this.
+        var s = "ab"
+        let h = sharedText(s)
+        s.add 'c'
+        check h.text == "abc"
 
   suite "a view's line index is the document's rope":
     test "a keystroke moves the index without shifting every line after it":

@@ -399,6 +399,13 @@ when defined(js):
     ## (`checked` is `refuseWrongDocument`'s answer, evaluated first):
     ## `skKeep` is the enum's first value (0) and its run is `keep` bytes; a
     ## replace inserts `insert` and skips `delete`.
+    ##
+    ## Why this is not Nim: the backend has no unfilled string of a given
+    ## length. `newString`, `newStringUninit` and `setLen` zero-fill
+    ## (lib/system/jssys.nim `mnewString`; compiler/jsgen.nim:2477-2480 at
+    ## the pinned compiler), which adds a pass over the new document, and
+    ## `newStringOfCap` plus `add` grows the array by `push`, with a call
+    ## per byte (jsgen.nim:2512-2513, jssys.nim `addChar`).
 
 proc refuseWrongDocument(cs: ChangeSet; doc: string): bool {.discardable.} =
   ## Raises when `doc` is not the document `cs` was built over; true otherwise.
@@ -412,8 +419,8 @@ when defined(js):
   # `apply` is a template on the JS backend: a Nim string is an array there,
   # and a routine copies the array it returns into its `result` — a
   # document's worth of copying per call, on the path every keystroke takes.
-  # The engine's `slice` and `concat` build the new document
-  # (`applySectionsJs`) and the caller binds it as built. The body is the
+  # `applySectionsJs` builds the new document in one pass into an array of
+  # its length, and the caller binds it as built. The body is the
   # one call and nothing else (a doc comment in it would make it a statement
   # list, which the backend copies too).
   template apply*(cs: ChangeSet; doc: string): string =

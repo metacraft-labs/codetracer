@@ -98,9 +98,8 @@ type
     ## from an edit of a rope-backed handle (`editedText`) has only the rope,
     ## so the edit costs O(log n), and the flat bytes are built only if
     ## something reads the whole text; `flatMaterialisations` counts that.
-    ## On JavaScript the flat string is the only form (the desktop's core
-    ## moves to wasm, PLAT-95), so the field keeps its name there: the
-    ## importjs patterns that read `#.text.text` depend on it.
+    ## The JavaScript handle has the same fields and the same two forms;
+    ## only the reads of `flat` are spelled for that backend (`text`).
     flat: string
     hasFlat: bool
     tree: rope.Rope
@@ -138,20 +137,31 @@ var flatMaterialisations* = 0
   ## How many times a handle built its flat string from its rope: a whole-
   ## document copy. PLAT-94's keystroke budget is zero of them per key.
 
-when defined(js):
-  # On JavaScript a string is an array the backend copies into anything it
-  # constructs or returns, so the handle is built as a literal over the
-  # caller's array and the flat text is read through `ctSharedFlat`, which
-  # builds it once (from the edit's base or the rope) and returns the array
-  # itself. The literal carries an empty rope; `ropeOf` builds the real one.
-  {.emit: """
-var ctLineages = 0;
-function ctNextLineage() { return ++ctLineages; }
-""".}
-  func sharedText*(text: sink string): SharedText {.importjs:
-    "({flat: #, hasFlat: true, tree: {root: null}, hasTree: false, flatFromBase: null, building: null, lineage: ctNextLineage()})".}
+var lineages = 0
+  ## The last lineage handed out: a new handle's is the next one.
 
-  proc materialiseShared(s: SharedText) {.exportc: "ctMaterialiseShared".} =
+when defined(js):
+  # On JavaScript a string is an array, and the backend copies it into
+  # anything it constructs or binds unless the value is a call, a literal,
+  # a constructor or an operator expression (`needsNoCopy` and
+  # `nodeKindsNeedNoCopy`, compiler/jsgen.nim:1272-1283 at the pinned
+  # compiler). So
+  # the handle takes the caller's array through `ensureMove`, which this
+  # backend compiles to its bare argument (jsgen.nim:2532; no destructor
+  # pass runs on JavaScript to check it) and which, being a call, a
+  # constructor field takes as is (`genObjConstr`, jsgen.nim:2629):
+  # `{flat: text, hasFlat: true, tree: {root: null}, hasTree: false, ...}`,
+  # the omitted fields filled in declaration order. The flat text is read
+  # through `ensuredFlat`, which builds it once (from the edit's base or the
+  # rope) and returns the handle itself; `ropeOf` builds the real rope.
+  func sharedText*(text: sink string): SharedText =
+    ## A new handle over `text`, which is taken, not copied.
+    {.cast(noSideEffect).}:
+      inc lineages
+      result = SharedText(flat: ensureMove(text), hasFlat: true)
+      result.lineage = lineages
+
+  proc materialiseShared(s: SharedText) =
     var built: string
     if s.flatFromBase != nil:
       built = s.flatFromBase()
@@ -166,32 +176,27 @@ function ctNextLineage() { return ++ctLineages; }
     s.hasFlat = true
     inc flatMaterialisations
 
-  {.emit: """
-function ctSharedFlat(s) {
-  if (s === null || s === undefined) return [];
-  if (!s.hasFlat) ctMaterialiseShared(s);
-  return s.flat;
-}
-function ctEnsureShared(s) {
-  if (s === null || s === undefined) return {flat: [], hasFlat: true};
-  if (!s.hasFlat) ctMaterialiseShared(s);
-  return s;
-}
-""".}
+  func ensuredFlat*(s: SharedText): SharedText =
+    ## `s` with its flat bytes built. For `text` only. A nil handle reads as
+    ## the empty document. A handle is a reference, so returning it binds
+    ## the same object (`result = s;`), and `text` reads its field.
+    if s.isNil: return SharedText(hasFlat: true)
+    if not s.hasFlat:
+      {.cast(noSideEffect).}: materialiseShared(s)
+    s
 
-  func ensuredFlat*(s: SharedText): SharedText {.importjs: "ctEnsureShared(#)".}
-    ## `s` with its flat bytes built. For `text` only.
-
-  template text*(s: SharedText): string =
+  template text*(s: SharedText): string = ensuredFlat(s).flat
     ## The whole document as one string: the handle's own array, built from
     ## the rope the first time a rope-only handle is asked. A FIELD, not a
     ## call's result: reading it (`len`, an index, an argument) shares the
     ## array, and binding it (`var t = st.doc`, `let`, a `result`) copies it,
     ## as a string's value semantics say. A call's result would be bound
-    ## as is, and a caller's `t.add` would then edit the document.
-    ensuredFlat(s).flat
+    ## as is, and a caller's `t.add` would then edit the document. The body
+    ## is the one expression, with this comment after it: a comment inside
+    ## a template's body makes its expansion a statement list
+    ## (evaltempl.nim:81-91, semstmts.nim:3021-3046), which `ensureMove`
+    ## refuses as an argument (`operations.shared`).
 else:
-  var lineages = 0
   func sharedText*(text: sink string): SharedText =
     ## A new handle over `text`, which is taken, not copied.
     {.cast(noSideEffect).}:

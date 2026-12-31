@@ -907,19 +907,6 @@ proc lineOfOffset(doc: string; offset: int): int =
     if doc[i] == '\n': inc n
   n
 
-
-when defined(js):
-  proc shared[T](x: T): T {.importjs: "#".}
-    ## `x` itself. On the JS backend binding a seq or an object holding seqs
-    ## copies it deeply, and a splice that carries a line's metrics over
-    ## "byte for byte" did exactly that for every line of the document on
-    ## every keystroke (`nimCopy`, 70% of a key's time on a 1,000-line file,
-    ## measured 2026-11-12 in node with `--cpu-prof`). The carried values are
-    ## never written after the cache that holds them is built, so sharing
-    ## them is the value semantics the copy was paying for.
-else:
-  template shared[T](x: T): T = x
-
 template lenOf(s: string): int = s.len
 template byteOf(s: string; i: int): char = s[i]
 template sliceOf(s: string; a, b: int): string = s[a ..< b]
