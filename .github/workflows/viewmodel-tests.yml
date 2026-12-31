@@ -436,6 +436,14 @@ jobs:
           export AH_SERVER_BIN
           nix develop .#devShells.x86_64-linux.default --command just test-main-process
 
+      # The installation dialog in real Electron windows
+      # (ci/test/install-dialog-window.sh): the same dev shell has Electron and
+      # Xvfb, and the main process's modules compile here already.
+      - name: The installation dialog belongs to the window that asked
+        if: ${{ !cancelled() }}
+        run: |
+          nix develop .#devShells.x86_64-linux.default --command just test-install-dialog-window
+
       - name: Compile the renderer the way a developer builds it
         if: ${{ !cancelled() }}
         # Also builds the VS Code extension's panel and host bundles and

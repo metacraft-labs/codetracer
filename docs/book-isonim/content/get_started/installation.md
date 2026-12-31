@@ -42,6 +42,16 @@ If the `ct` command is not on your `PATH` after installing the desktop bundle, r
 - **Gentoo:** [github.com/metacraft-labs/metacraft-overlay](https://github.com/metacraft-labs/metacraft-overlay)
 - **Portable AppImage (`x86_64`):** [CodeTracer-latest-amd64.AppImage](https://downloads.codetracer.com/CodeTracer-latest-amd64.AppImage) (mark executable with `chmod +x` and place in `~/.local/bin`).
 
+To check that the AppImage is ours, download its signature and our release key beside it:
+
+```sh
+curl -fsSLO https://downloads.codetracer.com/CodeTracer-latest-amd64.AppImage.asc
+curl -fsSL https://downloads.codetracer.com/CodeTracer.pub.asc | gpg --import
+gpg --verify CodeTracer-latest-amd64.AppImage.asc CodeTracer-latest-amd64.AppImage
+```
+
+`gpg` must say "Good signature" and print the key fingerprint `0389 4920 AC59 5EDF 9B79  5B0D A941 7A0B 6297 F790`. It also warns that the key is not certified; that is normal for a key you have just imported.
+
 The AppImage brings its own runtime, but the desktop window uses the system's GTK, NSS, ALSA and
 GBM libraries, which a desktop system normally has. If the window does not start, CodeTracer lists
 the missing libraries; these packages provide them:

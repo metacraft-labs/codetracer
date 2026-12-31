@@ -1399,6 +1399,9 @@ test_lane_files() {
 		# is drawn into `#status` only while that tab is the one on screen.
 		echo src/frontend/tests/locals_answer_identity_test.nim
 		echo src/frontend/tests/later_session_launch_failure_test.nim
+		# `subwindow_dom_test.nim` holds the installation dialog to its texts:
+		# the headline before, during and after, and one line per step.
+		echo src/frontend/tests/subwindow_dom_test.nim
 		# `notification_time_unit_test.nim` holds a notice the renderer makes
 		# itself (`event_helpers.makeNotification`, behind `infoMessage` and
 		# its siblings) to stamping Unix SECONDS, the unit the engine uses and
