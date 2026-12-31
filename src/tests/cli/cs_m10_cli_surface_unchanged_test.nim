@@ -1558,8 +1558,8 @@ proc main(): int =
                 checkpoint(label & " has a line of " & $line.len &
                   " columns: " & line)
                 check false
-      check unreachable == @["remote", "help", "electron"]
-      if unreachable != @["remote", "help", "electron"]:
+      check unreachable == @["remote", "help", "electron", "trust"]
+      if unreachable != @["remote", "help", "electron", "trust"]:
         checkpoint("pages no -h/--help reaches: " & $unreachable)
       let record = request(@["record", "-h"], @["record"], false)
       let recordLong = request(@["record", "--help"], @["record"], true)

@@ -24,7 +24,7 @@ ct test --incremental \
 
 Supported flags on `ct test --incremental`: `--language <python|ruby|native>` (required), `--program <path>` (required), `--source-root <DIR>`, `--cache-path <PATH>` (alias `--cache`), `--test-id <TESTID>` (alias `--id`), `--write-artifact`, and `--artifact <PATH>`.
 
-When a test fails, you have a recorded trace ready for time-travel replay instead of trying to reproduce a flaky failure locally.
+When a test fails, you have a recorded trace ready for time-travel replay before you try to reproduce the failure locally.
 
 ## Workspace test discovery and verification (`ct test`)
 
@@ -63,4 +63,4 @@ ct ci finish
 
 - **Runtime recorders** (Python, Ruby, JavaScript/TypeScript, PHP, Elixir, WASM, Smart Contracts & ZK) run on standard virtualised GitHub Actions and GitLab SaaS Linux runners with no hardware PMU requirement.
 - **Native `rr` recording** requires hardware PMU counters (`perf_event_paranoid <= 1`), which standard virtualised SaaS runners do not expose. Use bare-metal or vPMU-enabled self-hosted Linux runners for `rr`, or export portable traces (`--portable`) from an MCR-capable runner.
-- Upload failing traces (or LiveDiff `review.json` datasets produced by `ct review collect`) as CI build artefacts so engineers can download and replay them locally with zero local reproduction time.
+- Upload failing traces (or LiveDiff `review.json` datasets produced by `ct review collect`) as CI build artefacts so engineers can download and replay them locally.

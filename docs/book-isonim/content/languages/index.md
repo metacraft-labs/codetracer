@@ -17,7 +17,7 @@ Record scripts, virtual environments, `pytest`, `unittest`, and WSGI/ASGI server
 :::card title="JavaScript & TypeScript" href="/languages/javascript"
 Record Node.js services and browser apps (Vite, Webpack, Rollup, esbuild, AOT).
 :::card title="Rust" href="/languages/rust"
-Record `cargo build` binaries, `cargo test` targets, and async or multi-threaded apps.
+Record `cargo build` binaries and `cargo test` targets with native debug symbols.
 :::card title="C & C++" href="/languages/c_cpp"
 Record `gcc`/`clang`/CMake executables on Linux and MSVC+PDB binaries on Windows.
 :::card title="Go" href="/languages/go"

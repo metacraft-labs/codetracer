@@ -18,7 +18,7 @@ CodeTracer supports two on-disk trace shapes depending on the recording backend:
 Multi-Core Recorder (MCR) recordings and portable exports produce a `.ct` container (CodeTracer Trace File System):
 
 - Stores execution streams, source metadata, thread/process records, and optional graphics API streams (`ct record --use-interpose`).
-- When created with `ct record --portable` or `ct trace export --portable -o out.ct <trace>`, embeds the mapped executables, shared libraries, debug symbols, and recording machine description so the container replays identically on another workstation or after local rebuilds.
+- When created with `ct record --portable` or `ct trace export --portable -o out.ct <trace>`, embeds the mapped executables, shared libraries, debug symbols, and recording machine description so the container can be replayed on another workstation or after local rebuilds.
 - Graphics streams can be extracted cleanly with `ct trace extract-gfx -o <dir> <trace>`.
 
 ### 2. Legacy materialised trace folders

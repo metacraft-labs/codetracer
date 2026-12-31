@@ -10,7 +10,7 @@ persona: P1
 Check recording OS support, native vs. runtime backends, and LiveDiff dataset support for every language CodeTracer handles.
 
 :::note
-**Portable replay works everywhere:** Once a recording is captured (locally, in Docker, or in CI) and, for native MCR/`rr` recordings, exported with `--portable`, the resulting `.ct` trace container replays on Linux, macOS, and Windows regardless of where it was recorded.
+**Portable replay:** Once a recording is captured (locally, in Docker, or in CI) and, for native MCR/`rr` recordings, exported with `--portable`, the resulting `.ct` trace container can be opened on Linux, macOS, and Windows, not only where it was recorded. For native languages (C, C++, Rust, Go, Nim), programs with several threads: support is in progress. A replay may stop early, and CodeTracer can't yet tell you when a value is uncertain.
 :::
 
 ## Mainstream languages

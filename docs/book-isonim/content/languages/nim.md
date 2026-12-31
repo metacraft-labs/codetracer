@@ -11,9 +11,10 @@ Record native Nim executables with `--debugger:native`, toggle generated C sourc
 
 ## Platform scope
 
-- **Linux (`x86_64`):** Full native recording (`rr` and MCR), Omniscience/Flow, typed variable extraction, generated C view, and Reprobuild HCR.
+- **Linux (`x86_64`):** Native recording (`rr` and MCR), Omniscience/Flow, typed variable extraction, generated C view, and Reprobuild HCR.
 - **Windows (`x86_64`):** Native recording defaults to MCR (`--backend mcr`); opt-in Windows TTD (`--backend ttd`) uses MSVC+PDB builds (Flow Control supported; typed Value Extraction is Linux-only today).
 - **macOS:** Replay portable `.ct` traces locally on macOS (native Apple Silicon recording is gated on nightly/dev).
+- **Programs with several threads:** support is in progress. A replay may stop early, and CodeTracer can't yet tell you when a value is uncertain.
 
 ## 1. Compile and record a native Nim binary
 

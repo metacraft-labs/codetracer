@@ -17,7 +17,7 @@ Mainstream native languages (C, C++, Rust, Go, Nim), interpreted and web runtime
 :::q title="Does CodeTracer require an account or upload my source code?"
 No. Recording, local replay, Terminal UI, and local `ct review` LiveDiff datasets run entirely offline on your machine. Nothing is uploaded unless you explicitly run `ct upload` or configure a remote CI or LiveDiff service.
 :::q title="How does CodeTracer compare to gdb, pdb, or rr?"
-Traditional step debuggers stop a live process at breakpoints and lose past state once you step past a bug. CodeTracer records execution once so you can step backward, jump to any line or terminal write, view inline Omniscience values and branch highlights across the whole function, and trace any variable back to its Value Origin without re-running.
+Traditional step debuggers stop a live process at breakpoints and lose past state once you step past a bug. CodeTracer records execution once so you can step backward, jump to any line or terminal write, view inline Omniscience values and branch highlights across the whole function, and trace a variable back towards its Value Origin without re-running.
 :::q title="What is LiveDiff?"
 LiveDiff attaches recorded execution data to a code diff so reviewers see which changed lines executed, what runtime values flowed through each loop iteration, and how many times changed functions were called. You can read LiveDiff datasets locally in the Desktop GUI today, with hosted GitHub, GitLab, and Bitbucket pull-request overlays planned via the upcoming CodeTracer Browser Extension.
 :::
