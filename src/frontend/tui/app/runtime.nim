@@ -2144,6 +2144,22 @@ proc runBuildLine*(rt: TuiRuntime; line: string): string =
   ## A `:build` line (§3.12) through the shared grammar. What to say.
   runBuildVerb(rt.buildTaskHost, rt.buildTaskConfig, parseBuildVerb(line))
 
+const
+  CiLogNeedsEditModeReason* =
+    "a CI log opens in Edit mode's editor; Ctrl+F5 switches to Edit mode"
+    ## Debug mode's editor draws the recording's source, not the edit
+    ## session's buffers (`openReadOnlyDocument`). `Ctrl+F5` is
+    ## `session.toggle-product-mode` in the CUA and Emacs bases, and in Vim
+    ## and Kakoune through the navigation layer (`withNavigation`) in their
+    ## NORMAL mode. Written out, as `PointsInEditModeReason` is: the reason
+    ## is a constant callers compare against.
+  VirtualDocumentReadOnlyReason* =
+    "a CI log is read-only: it has no file to edit, write or reload"
+    ## A read-only virtual document (`EditBuffer.readOnly`, a `ct-ci://` log):
+    ## `editor.toggle-read-only`, `:w` and `:e!` refuse it, as the desktop's
+    ## CI log tab cannot be made writable. *Reopen File* passes over it
+    ## (`EditSession.reopenCandidate`).
+
 proc showContent(rt: TuiRuntime; title, text: string; diff = false;
                  outcome: var RuntimeOutcome)
 
@@ -2599,6 +2615,8 @@ proc runCommandLine(rt: TuiRuntime; line: string; outcome: var RuntimeOutcome;
                 else: rt.app.editSession.activeBuffer()
       if buf.isNil:
         rt.note(":e! needs an open file")
+      elif buf.readOnly:
+        rt.note(VirtualDocumentReadOnlyReason)
       else:
         rt.note("reloading " & buf.path & "…")
         rt.runFileJob(fileJobFor(fjRead, buf.doc, buf.path, buf.serial))
@@ -4668,6 +4686,39 @@ proc openWorkingFileAt*(rt: TuiRuntime; path: string; line, col: int): string =
   rt.app.fileTree.openPath = rel
   discard rt.focus.focusPaneKind(paneEditor)
   ""
+
+proc openReadOnlyDocument*(rt: TuiRuntime; uri, text: string): string =
+  ## A read-only virtual document (a CI log, `ct-ci://run/<id>/log`, or one
+  ## process's, `ct-ci://run/<id>/process/<pid>/log`) opened in the editor,
+  ## as the desktop opens it in a read-only tab of its editor area
+  ## (`ui/ci_panel.openCiLogEditorTab`): the buffer read-only
+  ## (`openVirtualReadOnly`), the editor brought forward and focused. "" when
+  ## it opened, else why not.
+  ##
+  ## EDIT MODE ONLY. Debug mode's editor draws the recording's source, not
+  ## the edit session's buffers, so a document opened there would be on no
+  ## screen; the caller says so instead.
+  if rt.app.modes.product != pmEdit:
+    return CiLogNeedsEditModeReason
+  if rt.app.editSession.isNil:
+    rt.app.editSession = rt.newEditSessionHere(rt.keymapModel)
+  discard rt.app.editSession.openVirtualReadOnly(uri, text,
+                                                 max(1, rt.sourcePaneRows()))
+  rt.revealEditor()
+  discard rt.focus.focusPaneKind(paneEditor)
+  ""
+
+proc refreshReadOnlyDocument*(rt: TuiRuntime; uri, text: string): bool =
+  ## An open read-only virtual document re-filled with `text`, its lines
+  ## having arrived after it was opened; nothing is opened or focused.
+  ## Whether it changed.
+  if rt.app.editSession.isNil:
+    return false
+  rt.app.editSession.refreshVirtualReadOnly(uri, text)
+
+proc isDocumentOpen*(rt: TuiRuntime; path: string): bool =
+  ## Whether the edit session has a buffer open at `path`.
+  not rt.app.editSession.isNil and rt.app.editSession.indexOfPath(path) >= 0
 
 proc constraintsPaneScreen*(rt: TuiRuntime): tuple[area: CellArea,
                                                   screen: ConstraintsPaneScreen] =
@@ -7522,6 +7573,12 @@ proc writeBuffers(rt: TuiRuntime; verb: string; all = false) =
   # which marks the buffer saved as of exactly those bytes and says
   # "wrote …". A session with no worker runs it inline, down the same path.
   for buf in rt.app.editSession.buffers:
+    if buf.readOnly:
+      # A read-only virtual document (a CI log) has no file: `ct-ci://…` is
+      # not a project path, and the project writer would be handed one.
+      if buf == active:
+        rt.note(VirtualDocumentReadOnlyReason)
+      continue
     if buf == active or (all and buf.isDirty):
       rt.note("writing " & buf.path & "…")
       rt.runFileJob(fileJobFor(fjWrite, buf.doc, buf.path, buf.serial))
@@ -7537,6 +7594,9 @@ proc writeBuffersForRun*(rt: TuiRuntime): string =
     return ""
   var saved: seq[string] = @[]
   for buf in rt.app.editSession.buffers:
+    if buf.readOnly:
+      # A read-only virtual document (a CI log) is no file to write first.
+      continue
     if not buf.isDirty:
       continue
     if rt.editServices.writeFile.isNil:
@@ -9968,7 +10028,8 @@ proc runEditorOperation(rt: TuiRuntime; buf: EditBuffer;
     rt.note("Save As takes a path: `:w` writes " & buf.path)
   if applied.outcome == eoIgnored and res.kind == erOperation and
      buf.doc.isReadOnly:
-    rt.note("the editor is read-only — Ctrl+E makes it writable")
+    rt.note(if buf.readOnly: VirtualDocumentReadOnlyReason
+            else: "the editor is read-only — Ctrl+E makes it writable")
   outcome.repaint = true
 
 proc pasteIntoField(rt: TuiRuntime; target: PasteTarget) =
@@ -11345,12 +11406,18 @@ proc buildOperationTables(rt: TuiRuntime) =
                  act(rt.changeFind(c.name, outcome)))
   session.bindOp("editor.toggle-read-only", act do:
       let buf = rt.editorBuffer()
-      buf.doc.setReadOnly(not buf.doc.isReadOnly)
-      rt.note(if buf.doc.isReadOnly: "the editor is read-only"
-              else: "the editor is writable — Ctrl+E makes it read-only again"),
+      if buf.readOnly:
+        # A CI log stays read-only, as the desktop's CI log tab does.
+        rt.note(VirtualDocumentReadOnlyReason)
+      else:
+        buf.doc.setReadOnly(not buf.doc.isReadOnly)
+        rt.note(if buf.doc.isReadOnly: "the editor is read-only"
+                else: "the editor is writable — Ctrl+E makes it read-only again"),
     proc(): Enablement =
       if rt.editorBuffer().isNil:
         operationDisabled("there is no document in the editor to make writable")
+      elif rt.editorBuffer().readOnly:
+        operationDisabled(VirtualDocumentReadOnlyReason)
       else: AlwaysEnabled)
   session.bindOp("editor.toggle-tracepoint",
              act(rt.openTracepointEditorAt(rt.app.source.path, rt.editorCaretLine())))

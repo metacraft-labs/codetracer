@@ -12,15 +12,16 @@
 ##
 ## * a run expands or collapses (`toggleRunExpanded`, its details loaded);
 ## * "open log" and a process open their `ct-ci://` log (`openRunLog`,
-##   `openProcessLog`) — the terminal has no virtual-log view yet, so the
-##   status line says so;
+##   `openProcessLog`) as a read-only document in Edit mode's editor
+##   (`runtime.openReadOnlyDocument`), the desktop's read-only log tab, and
+##   re-fill it when the log's lines arrive after it opened (`tick`);
 ## * a trace is downloaded, imported and opened (`triggerOpenTrace`).
 ##
 ## ONE PER WINDOW. The runs are read the first time the pane is on screen,
 ## then polled from the loop that reads the keyboard (`tick`); `close` ends a
 ## command still going.
 
-import std/options
+import std/[options, tables]
 
 import isonim/core/[owner, signals, computation]
 
@@ -28,22 +29,28 @@ import ../app/runtime
 import ../app/tui_app
 import ../app/views/ci_panel_pane
 import ../../viewmodel/viewmodels/ci_panel_vm
+import ../../viewmodel/viewmodels/virtual_file_model
 import ../../viewmodel/host/native_ci_host
 import ./ci_source
 
 export native_ci_host
 
-const
-  NoCiLogViewText* =
-    "the terminal has no CI log view yet; the log is read for the run"
-
 type
+  CiOpenLog* = object
+    ## A CI log the reader opened in the editor: which run, and which
+    ## process's lines (none for the whole run's).
+    uri*: string
+    runId*: string
+    pid*: Option[int]
+
   CiSource* = ref object
     vm*: CiPanelVM
     host*: NativeCiHost
     started*: bool
       ## The runs have been read once: the pane was on screen. A window that
       ## never shows the pane never runs `ct ci`.
+    openLogs*: seq[CiOpenLog]
+      ## The logs opened in the editor, re-filled as their lines arrive.
     dispose: proc()
 
 proc publish*(s: CiSource; rt: TuiRuntime) =
@@ -58,7 +65,41 @@ proc publish*(s: CiSource; rt: TuiRuntime) =
   if rt.app.ci.selected >= rt.app.ci.rows.len:
     rt.app.ci.selected = -1
 
-proc activateCiRow(s: CiSource; index: int; rowId: string): string =
+proc logTextOf(s: CiSource; log: CiOpenLog): string =
+  ## The log's text as the editor shows it: the run's lines, or the one
+  ## process's (`openProcessLog`'s filter), without their ANSI codes.
+  var tab = VirtualFileTab(uri: log.uri, runId: log.runId, pid: log.pid)
+  for ln in s.vm.runLogs.val.getOrDefault(log.runId, @[]):
+    if log.pid.isNone or ln.pid == log.pid:
+      tab.lines.add ln
+  tab.plainContent
+
+proc openLog(s: CiSource; rt: TuiRuntime; tab: VirtualFileTab): string =
+  ## `tab`, just opened on the ViewModel, in the editor. What the status
+  ## line says, or "".
+  let log = CiOpenLog(uri: tab.uri, runId: tab.runId, pid: tab.pid)
+  result = rt.openReadOnlyDocument(tab.uri, s.logTextOf(log))
+  if result.len > 0:
+    return                     # not opened (Debug mode): nothing to re-fill
+  for o in s.openLogs:
+    if o.uri == log.uri:
+      return
+  s.openLogs.add log
+
+proc refillOpenLogs(s: CiSource; rt: TuiRuntime): bool =
+  ## Every log open in the editor re-filled from the lines now held for its
+  ## run. Whether one changed. A log whose buffer was closed is forgotten.
+  var kept: seq[CiOpenLog] = @[]
+  for log in s.openLogs:
+    if not rt.isDocumentOpen(log.uri):
+      continue
+    kept.add log
+    if rt.refreshReadOnlyDocument(log.uri, s.logTextOf(log)):
+      result = true
+  s.openLogs = kept
+
+proc activateCiRow(s: CiSource; rt: TuiRuntime; index: int;
+                   rowId: string): string =
   ## A row by its kind, as `isonim_ci_panel_view`'s click does. What the
   ## status line says, or "".
   let rows = s.vm.displayRows.val
@@ -76,12 +117,10 @@ proc activateCiRow(s: CiSource; index: int; rowId: string): string =
   of csrkRun:
     s.vm.toggleRunExpanded(row.runId)
   of csrkOpenLogAction:
-    discard s.vm.openRunLog(row.runId)
-    return NoCiLogViewText
+    return s.openLog(rt, s.vm.openRunLog(row.runId))
   of csrkProcess:
     if row.pid.isSome:
-      discard s.vm.openProcessLog(row.runId, row.pid.get())
-      return NoCiLogViewText
+      return s.openLog(rt, s.vm.openProcessLog(row.runId, row.pid.get()))
   of csrkTrace:
     if row.traceId.isSome:
       s.vm.triggerOpenTrace(row.runId, row.traceId.get())
@@ -93,7 +132,7 @@ proc act(s: CiSource; rt: TuiRuntime; a: CiAct): CiActResult =
     s.started = true
     s.vm.triggerRefresh()
   of ciaActivate:
-    result.note = s.activateCiRow(a.index, a.rowId)
+    result.note = s.activateCiRow(rt, a.index, a.rowId)
   let note = s.host.takeNote()
   if note.len > 0:
     result.note = "CI: " & note
@@ -137,9 +176,11 @@ proc tick*(s: CiSource; rt: TuiRuntime): bool =
   let note = s.host.takeNote()
   if note.len > 0:
     rt.app.notification = "CI: " & note
+  var refilled = false
   if settled:
     s.publish(rt)
-  settled or note.len > 0
+    refilled = s.refillOpenLogs(rt)
+  settled or refilled or note.len > 0
 
 proc close*(s: CiSource) =
   ## End a `ct ci` command still going and release the ViewModel.

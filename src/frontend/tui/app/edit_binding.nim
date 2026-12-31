@@ -98,9 +98,11 @@ type
       ## `isDirty` is a comparison against this rather than a flag set by a
       ## mutator, so an edit-then-undo leaves the buffer CLEAN — a flag would
       ## leave it dirty forever and the `[+]` marker would stop meaning
-    readOnly*: bool
-      ## True for read-only virtual files such as `ct-ci://` CI log tabs.
       ## anything.
+    readOnly*: bool
+      ## True for read-only virtual files such as `ct-ci://` CI log tabs:
+      ## the document carries the read-only filter (`setReadOnly`) and no
+      ## write is made of it (`runtime.writeBuffers`).
     recordedText*: string
       ## What was on disk when this session FIRST opened the file, and never
       ## updated afterwards. The baseline a recording made before this session
@@ -224,6 +226,10 @@ type
     closed*: seq[string]
       ## The paths of the buffers closed, oldest first — what *File › Reopen
       ## File* reopens, the desktop's `closedTabs` (`reopenLastTab`).
+    virtualPaths*: seq[string]
+      ## The read-only virtual documents opened (`openVirtualReadOnly`), each
+      ## once, kept after their buffer closes: *Reopen File* passes over
+      ## them (`reopenCandidate`).
     overwrite*: bool
       ## The Insert key's overwrite mode: a typed character replaces the one
       ## under the caret instead of being inserted before it, and the caret
@@ -703,11 +709,14 @@ proc closeActiveBuffer*(s: EditSession): string =
 
 proc reopenCandidate*(s: EditSession): string =
   ## *Reopen File*'s target: the most recently closed path that is not open
-  ## again, or "".
+  ## again, or "". A read-only virtual document (a CI log, `virtualPaths`)
+  ## is never one: it has no file to read, and the desktop's Reopen
+  ## (`renderer.reopenLastTab`) reopens closed editor tabs only, never a CI
+  ## log tab. It is reopened from the CI pane.
   if s.isNil:
     return ""
   for i in countdown(s.closed.high, 0):
-    if s.indexOfPath(s.closed[i]) < 0:
+    if s.indexOfPath(s.closed[i]) < 0 and s.closed[i] notin s.virtualPaths:
       return s.closed[i]
   ""
 
@@ -740,24 +749,67 @@ proc openFile*(s: EditSession; path, text: string; viewportHeight = 20): int =
   s.activateBuffer(s.buffers.high)
   s.active
 
+proc replaceVirtualText(s: EditSession; buf: EditBuffer; text: string) =
+  ## `buf`'s document replaced by one over `text`, as `openFile` makes one:
+  ## configured, under the imported keymap if any, and read-only. The old
+  ## document's derivations are released, so the core's memo of derived
+  ## documents does not fill with superseded logs. The caret and selection
+  ## stay where they were, clamped to the new text; the viewport is the
+  ## buffer's and is kept.
+  let sel = buf.doc.state.selection.mainRange
+  let rows = buf.doc.viewportRows
+  buf.doc.releaseDocument()
+  buf.doc = initEditingDocument(buf.path, text, s.model,
+                                viewportRows = rows, delivery = s.delivery)
+  s.editorSettings.configureDocument(buf.doc)
+  if not s.imported.isNil:
+    buf.doc.installImported(s.imported)
+  buf.doc.setReadOnly(true)
+  buf.doc.selectSpan(sel.anchor, sel.head)
+  buf.loadedText = text
+  buf.recordedText = text
+  buf.readOnly = true
+
 proc openVirtualReadOnly*(s: EditSession; uri, text: string;
                           viewportHeight = 20): int =
   ## Open or update a read-only virtual file (e.g. `ct-ci://run/<id>/log`) in
-  ## the TUI main editor pane. Never marked dirty and never written to disk.
+  ## the TUI main editor pane, and activate it. Never marked dirty and never
+  ## written to disk.
+  ##
+  ## READ-ONLY IS THE DOCUMENT'S FILTER AND THE BUFFER'S FLAG: the filter
+  ## refuses edits (`applyKey` reads the document's filters), and the flag
+  ## keeps `editor.toggle-read-only` from taking the filter off, and keeps
+  ## writes and reloads away from a path that is no file.
   if s.isNil:
     return NoBuffer
+  if uri notin s.virtualPaths:
+    s.virtualPaths.add uri
   let existing = s.indexOfPath(uri)
   if existing >= 0:
-    s.buffers[existing].doc = initEditingDocument(uri, text, s.model,
-                                                  delivery = s.delivery)
-    s.buffers[existing].loadedText = text
-    s.buffers[existing].readOnly = true
+    if s.buffers[existing].loadedText != text or
+       not s.buffers[existing].doc.isReadOnly:
+      s.replaceVirtualText(s.buffers[existing], text)
     s.activateBuffer(existing)
     return existing
   let idx = s.openFile(uri, text, viewportHeight)
   if idx >= 0 and idx < s.buffers.len:
+    s.buffers[idx].doc.setReadOnly(true)
     s.buffers[idx].readOnly = true
   idx
+
+proc refreshVirtualReadOnly*(s: EditSession; uri, text: string): bool =
+  ## Re-fill an already-open read-only virtual file with `text` WITHOUT
+  ## activating it: the CI log's lines arrive after its tab was opened, as
+  ## the desktop's tab is re-filled (`CiPanelVM.refreshOpenLogTabs`). False
+  ## when `uri` is not open as a read-only buffer (nothing is opened that the
+  ## reader did not ask for) or its text is already `text`.
+  if s.isNil:
+    return false
+  let at = s.indexOfPath(uri)
+  if at < 0 or not s.buffers[at].readOnly or s.buffers[at].loadedText == text:
+    return false
+  s.replaceVirtualText(s.buffers[at], text)
+  true
 
 proc recordEdit*(s: EditSession; path: string) =
   ## Note that `path`'s text changed. Idempotent, and ORDER-PRESERVING so the
