@@ -121,6 +121,10 @@ fn each_pass_of_a_move_while_loop_holds_its_own_values() {
         let add = step_of(&flow, sum, pass, 38).unwrap_or_else(|| panic!("pass {pass} ran line 38"));
         let next = step_of(&flow, sum, pass, 39).unwrap_or_else(|| panic!("pass {pass} ran line 39"));
         assert_eq!(value(add, "total"), total, "total after pass {pass}");
+        assert!(
+            add["afterValues"].get("i").is_none(),
+            "line 38 reads `i`; what line 39 makes of it is not its value: {add}"
+        );
         assert_eq!(
             value(next, "i"),
             i64::try_from(pass).unwrap() + 1,

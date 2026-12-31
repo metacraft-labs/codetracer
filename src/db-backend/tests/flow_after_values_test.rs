@@ -53,7 +53,7 @@ fn recorded_steps() -> Vec<RecordedStep> {
     ]
 }
 
-fn build_reader(trace_dir: &Path, recorded: &Path) -> Arc<dyn TraceReader> {
+fn build_reader(trace_dir: &Path, recorded: &Path, steps: Vec<RecordedStep>) -> Arc<dyn TraceReader> {
     let recorded_str = recorded.display().to_string();
     let mut db = Db::new(&trace_dir.to_path_buf());
 
@@ -86,7 +86,7 @@ fn build_reader(trace_dir: &Path, recorded: &Path) -> Arc<dyn TraceReader> {
 
     let mut names: Vec<&str> = Vec::new();
     let mut path1_map: HashMap<usize, Vec<DbStep>> = HashMap::new();
-    for (id, line, vars) in recorded_steps() {
+    for (id, line, vars) in steps {
         let step = DbStep {
             step_id: StepId(id),
             path_id: PathId(1),
@@ -142,9 +142,9 @@ fn load_flow(recorded: &Path, reader: Arc<dyn TraceReader>) -> FlowUpdate {
     flow_preloader.load(location, FlowMode::Call, TraceKind::Materialized, &mut replay)
 }
 
-fn scratch_dir() -> PathBuf {
+fn scratch_dir(name: &str) -> PathBuf {
     let dir = PathBuf::from(format!(
-        "{}/test-traces/flow_after_values_{}",
+        "{}/test-traces/flow_after_values_{name}_{}",
         env!("CARGO_MANIFEST_DIR"),
         std::process::id()
     ));
@@ -159,10 +159,10 @@ fn an_assignment_shows_its_value_when_the_next_line_does_not_mention_it() {
     assert!(lines[(ASSIGN_LINE - 1) as usize].contains("total = compute(2)"));
     assert!(!lines[(NEXT_LINE - 1) as usize].contains("total"));
 
-    let dir = scratch_dir();
+    let dir = scratch_dir("assignment");
     let recorded = dir.join("after_values.py");
     std::fs::write(&recorded, SOURCE).expect("write source");
-    let update = load_flow(&recorded, build_reader(&dir, &recorded));
+    let update = load_flow(&recorded, build_reader(&dir, &recorded, recorded_steps()));
     let _ = std::fs::remove_dir_all(&dir);
     assert!(!update.error, "flow update errored: {}", update.error_message);
 
@@ -195,4 +195,255 @@ fn an_assignment_shows_its_value_when_the_next_line_does_not_mention_it() {
     // covered; it still is, with the same value.
     let next = &view.steps[1];
     assert_eq!(next.after_values.get("label").map(|v| v.i.as_str()), Some("7"));
+}
+
+/// The Circom, Sway and Move recorders write at a step what its line assigned,
+/// as it is after the line. A counter read on one line and raised on the next
+/// must not stand beside the first with its raised value: the next step's value
+/// is the next line's result.
+#[test]
+fn a_line_does_not_show_what_the_next_line_assigned() {
+    let sources = [
+        (
+            "sum.circom",
+            "template Sum() {\n    acc = acc + i;\n    i = i + 1;\n    done = acc;\n}\n",
+        ),
+        (
+            "sum.sw",
+            "fn sum() {\n    acc = acc + i;\n    i = i + 1;\n    done = acc;\n}\n",
+        ),
+        (
+            "sum.move",
+            "module a::sum { fun sum() {\n    acc = acc + i;\n    i = i + 1;\n    done = acc;\n} }\n",
+        ),
+    ];
+    for (file, source) in sources {
+        let dir = scratch_dir(file);
+        let recorded = dir.join(file);
+        std::fs::write(&recorded, source).expect("write source");
+        let steps = vec![
+            (0, 2, vec![("acc", 5)]),
+            (1, 3, vec![("i", 1)]),
+            (2, 4, vec![("done", 5)]),
+        ];
+        let update = load_flow(&recorded, build_reader(&dir, &recorded, steps));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!update.error, "{file}: flow update errored: {}", update.error_message);
+        let steps = &update.view_updates[0].steps;
+        assert_eq!(steps.len(), 3, "{file}");
+        assert!(steps[0].expr_order.iter().any(|e| e == "i"), "{file}: line 2 names `i`");
+        assert_eq!(steps[0].before_values["acc"].i, "5", "{file}: the line's own result");
+        assert!(
+            !steps[0].after_values.contains_key("i"),
+            "{file}: line 2 shows `i` as line 3 left it"
+        );
+        assert_eq!(
+            steps[1].before_values["i"].i, "1",
+            "{file}: line 3 shows what it assigned"
+        );
+    }
+}
+
+/// The Tolk recorder writes most results at the line's own step, but a call's
+/// result with the next step. That value is the assignment's as long as the
+/// next statement cannot change the same name; if it can, it cannot be told
+/// whose the value is, and none is shown.
+#[test]
+fn a_calls_result_held_by_the_next_step_is_shown_only_when_it_can_be_no_other_lines() {
+    for (next, expected) in [
+        ("var b: int = 2;", Some("7")),
+        ("total = total + 1;", None),
+        ("(b, total) = both();", None),
+    ] {
+        let dir = scratch_dir("call_result");
+        let recorded = dir.join("call.tolk");
+        let source = format!("fun main() {{\n    var total: int = compute();\n    {next}\n    return total;\n}}\n");
+        std::fs::write(&recorded, source).expect("write source");
+        let steps = vec![(0, 2, vec![]), (1, 3, vec![("total", 7), ("b", 2)]), (2, 4, vec![])];
+        let update = load_flow(&recorded, build_reader(&dir, &recorded, steps));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!update.error, "flow update errored: {}", update.error_message);
+        let call = &update.view_updates[0].steps[0];
+        assert_eq!(call.after_values.get("total").map(|v| v.i.as_str()), expected, "{next}");
+    }
+}
+
+/// The Move recorder writes `v` as `v.push_back(..)` left it at that line's
+/// step, and a call's result not at the first step of the calling line. The
+/// changed `v` must not stand beside the line before, whichever way the
+/// statement is written and on whichever of its lines the step stands.
+#[test]
+fn a_method_that_changes_a_name_is_no_result_of_the_line_before() {
+    let cases = [
+        ("m.move", "v.push_back(3);", 3),
+        ("m.move", "v.items.push_back(3);", 3),
+        ("m.move", "v\n    .push_back(3);", 3),
+        ("m.move", "v\n    .push_back(3);", 4),
+        ("m.move", "v /* the list */ .push_back (3);", 3),
+        ("m.cairo", "v.append(3);", 3),
+        ("m.tolk", "v.storeUint(3, 8);", 3),
+        ("m.sw", "v.push(3);", 3),
+        ("m.cairo", "g(\")\",\n      ref v);", 3),
+        ("m.cairo", "let p = P {\n      a: g(ref v),\n    };", 3),
+    ];
+    for (file, change, at) in cases {
+        let (name, source) = match file {
+            "m.move" => (
+                "v",
+                format!("module a::m {{ fun f() {{\n    let mut v = make();\n    {change}\n    done = 1;\n}} }}\n"),
+            ),
+            "m.tolk" => (
+                "v",
+                format!("fun f() {{\n    var v: builder = make();\n    {change}\n    done = 1;\n}}\n"),
+            ),
+            _ => (
+                "v",
+                format!("fn f() {{\n    let mut v = make();\n    {change}\n    done = 1;\n}}\n"),
+            ),
+        };
+        let dir = scratch_dir("method");
+        let recorded = dir.join(file);
+        std::fs::write(&recorded, source).expect("write source");
+        let steps = vec![(0, 2, vec![]), (1, at, vec![(name, 3)])];
+        let update = load_flow(&recorded, build_reader(&dir, &recorded, steps));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!update.error, "{file}: flow update errored: {}", update.error_message);
+        let steps = &update.view_updates[0].steps;
+        assert_eq!(steps.len(), 2, "{file}: {change}");
+        assert!(
+            steps[0].expr_order.iter().any(|e| e == name),
+            "{file}: line 2 does not name `{name}` before `{change}`"
+        );
+        assert!(
+            !steps[0].after_values.contains_key(name),
+            "{file}: `{change}` at line {at}"
+        );
+    }
+}
+
+/// A pattern in braces over several lines binds its names anew, also when the
+/// step stands on its last line, which does not name them.
+#[test]
+fn a_pattern_in_braces_over_several_lines() {
+    for at in [3, 4, 5] {
+        let dir = scratch_dir("braces");
+        let recorded = dir.join("m.cairo");
+        let source = "fn f() {\n    let v = make();\n    let P {\n        v,\n    } = fetch();\n    done = v;\n}\n";
+        std::fs::write(&recorded, source).expect("write source");
+        let steps = vec![(0, 2, vec![]), (1, at, vec![("v", 3)])];
+        let update = load_flow(&recorded, build_reader(&dir, &recorded, steps));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!update.error, "flow update errored: {}", update.error_message);
+        let first = &update.view_updates[0].steps[0];
+        assert!(
+            first.expr_order.iter().any(|e| e == "v"),
+            "line 2 does not name `v`: {:?}",
+            first.expr_order
+        );
+        assert!(
+            !first.after_values.contains_key("v"),
+            "line 2 shows `v` as the pattern bound it; the step stands on line {at}"
+        );
+    }
+}
+
+/// There is no grammar for Elixir and Erlang: a line's names are those its own
+/// step holds, with the line's own result. The next step's value of the same
+/// name is never the line's, and a name only the next step holds is not shown.
+#[test]
+fn a_line_without_a_grammar_shows_only_what_its_own_step_holds() {
+    for (file, name, source) in [
+        (
+            "m.ex",
+            "v",
+            "defmodule M do def f() do\n    v = make()\n    %{\n      a: v\n    } = fetch()\n    v\nend end\n",
+        ),
+        ("m.erl", "V", "f() ->\n    V = make(),\n    g(),\n    h(),\n    done.\n"),
+    ] {
+        for held in [true, false] {
+            let dir = scratch_dir("no_grammar");
+            let recorded = dir.join(file);
+            std::fs::write(&recorded, source).expect("write source");
+            let own = if held { vec![(name, 2)] } else { vec![] };
+            let steps = vec![(0, 2, own), (1, 5, vec![(name, 3)])];
+            let update = load_flow(&recorded, build_reader(&dir, &recorded, steps));
+            let _ = std::fs::remove_dir_all(&dir);
+            assert!(!update.error, "{file}: flow update errored: {}", update.error_message);
+            let first = &update.view_updates[0].steps[0];
+            assert_eq!(
+                first.before_values.get(name).map(|v| v.i.as_str()),
+                held.then_some("2"),
+                "{file}: the line's own result"
+            );
+            assert_eq!(first.expr_order.iter().any(|e| e == name), held, "{file}: the names");
+            assert!(!first.after_values.contains_key(name), "{file}: the next step's value");
+        }
+    }
+}
+
+/// A block's own statements do not take the value away from the line before the
+/// block's header: they have steps of their own.
+#[test]
+fn a_calls_result_is_shown_before_a_block_that_changes_the_name() {
+    for (file, start, header) in [
+        ("b.tolk", "fun f() {", "if (a < 3) {"),
+        ("b.tolk", "fun f() {", "while (total < 3) {"),
+        ("b.cairo", "fn f() {", "loop {"),
+        ("b.sw", "fn f() {", "while total < 3 {"),
+        ("b.leo", "program b.aleo { transition f() {", "if total < 3u8 {"),
+        ("b.circom", "function f() {", "while (total < 3) {"),
+        ("b.move", "module a::b { fun f() {", "loop {"),
+    ] {
+        let dir = scratch_dir("block");
+        let recorded = dir.join(file);
+        // In Leo's grammar only a declaration names its variable.
+        let assignment = if file == "b.leo" {
+            "let total: u8 = make();"
+        } else {
+            "total = make();"
+        };
+        let end = "}".repeat(start.matches('{').count());
+        let source = format!("{start}\n    {assignment}\n    {header}\n        total = total + a;\n    }}\n{end}\n");
+        std::fs::write(&recorded, source).expect("write source");
+        let steps = vec![(0, 2, vec![]), (1, 3, vec![("total", 2)]), (2, 4, vec![("total", 3)])];
+        let update = load_flow(&recorded, build_reader(&dir, &recorded, steps));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!update.error, "{file}: flow update errored: {}", update.error_message);
+        let first = &update.view_updates[0].steps[0];
+        assert!(
+            first.expr_order.iter().any(|e| e == "total"),
+            "{file}: line 2 does not name `total`"
+        );
+        assert_eq!(
+            first.after_values.get("total").map(|v| v.i.as_str()),
+            Some("2"),
+            "{file}: {header}"
+        );
+    }
+}
+
+/// A recorder that writes the state a line starts with, as the Solidity one
+/// does: the line shows the change it makes, `i 0 => 1`, and a line that only
+/// reads `i` shows the one value.
+#[test]
+fn a_line_shows_the_change_it_makes_where_a_step_holds_the_state_before_it() {
+    let dir = scratch_dir("change");
+    let recorded = dir.join("sum.sol");
+    let source = "contract Sum { function sum() public {\n    acc = acc + i;\n    i = i + 1;\n    done = acc;\n} }\n";
+    std::fs::write(&recorded, source).expect("write source");
+    let steps = vec![
+        (0, 2, vec![("acc", 5), ("i", 0)]),
+        (1, 3, vec![("acc", 5), ("i", 0)]),
+        (2, 4, vec![("acc", 5), ("i", 1)]),
+    ];
+    let update = load_flow(&recorded, build_reader(&dir, &recorded, steps));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!update.error, "flow update errored: {}", update.error_message);
+    let steps = &update.view_updates[0].steps;
+    let label = |step: usize| {
+        let step = &steps[step];
+        (step.before_values["i"].i.as_str(), step.after_values["i"].i.as_str())
+    };
+    assert_eq!(label(0), ("0", "0"), "line 2 only reads `i`");
+    assert_eq!(label(1), ("0", "1"), "line 3 raises `i`");
 }

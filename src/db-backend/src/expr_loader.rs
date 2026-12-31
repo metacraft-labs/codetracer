@@ -1315,6 +1315,11 @@ impl ExprLoader {
             .ok_or(format!("problem with parsing {:?}", path).into())
     }
 
+    /// Line `row` (from 1) of a file that is loaded and has it.
+    pub fn loaded_source_line(&self, path: &Path, row: usize) -> Option<&str> {
+        self.processed_files.get(path)?.file_lines.get(row).map(String::as_str)
+    }
+
     pub fn get_source_line(&self, path: &PathBuf, row: usize) -> String {
         if row < self.processed_files[path].file_lines.len() {
             self.processed_files[path].file_lines[row].clone()

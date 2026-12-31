@@ -21,6 +21,340 @@ use crate::{
 };
 
 const STEP_COUNT_LIMIT: usize = 10000;
+
+/// Languages whose recorders write at a step what the step's line assigned
+/// (Move's also what it read), with the value it has AFTER the line ran; a
+/// call's result may come with the next step instead. The other recorders
+/// write the state a line starts with, so that a line's result is first held
+/// by the next step.
+///
+/// The recording does not say which kind it is, so the language does.
+const STEP_HOLDS_ITS_LINES_RESULT: [Lang; 9] = [
+    Lang::Aiken,
+    Lang::Cairo,
+    Lang::Circom,
+    Lang::Elixir,
+    Lang::Erlang,
+    Lang::Leo,
+    Lang::Move,
+    Lang::Sway,
+    Lang::Tolk,
+];
+
+/// Whether `source_line` is one plain assignment to `name`: `name = ..`,
+/// `let mut name: T = ..`, `name += ..`, `name <== ..`. Anything else (several
+/// targets, a field, a comparison) is not recognised.
+fn assigns(source_line: &str, name: &str) -> bool {
+    let Some(at) = source_line.find('=') else {
+        return false;
+    };
+    // `<==` assigns in Circom; `==`, `=>` and `<=` assign nothing.
+    if source_line[at + 1..].starts_with(['=', '>']) != source_line[..at].ends_with('<') {
+        return false;
+    }
+    let target = source_line[..at].trim_end_matches(['+', '-', '*', '/', '%', '<', ':']);
+    let target = target.split(':').next().unwrap_or(target);
+    let word = |w: &str| w.chars().all(|c| c.is_alphanumeric() || c == '_');
+    let mut words = target.split_whitespace().rev();
+    words.next() == Some(name) && words.all(word)
+}
+
+fn is_word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// `code` without its `//` and `/* */` comments.
+fn without_comments(code: &str) -> String {
+    let mut kept = String::new();
+    let mut rest = code;
+    while let Some(at) = rest.find("//").into_iter().chain(rest.find("/*")).min() {
+        kept.push_str(&rest[..at]);
+        kept.push(' ');
+        let (end, skip) = if rest[at..].starts_with("//") {
+            ("\n", 0)
+        } else {
+            ("*/", 2)
+        };
+        let body = &rest[at + 2..];
+        rest = body.find(end).map_or("", |to| &body[to + skip..]);
+    }
+    kept.push_str(rest);
+    kept
+}
+
+/// `text` as its brackets can be counted: without comments, every string
+/// emptied. The flag is false when it holds a string, a character or a comment
+/// whose end cannot be told for sure; the code is then what stands before it.
+fn countable(text: &str, lang: Lang) -> (String, bool) {
+    let comment = match lang {
+        Lang::Elixir => "#",
+        Lang::Erlang => "%",
+        _ => "//",
+    };
+    let mut code = String::new();
+    let mut rest = text.trim();
+    let mut safe = true;
+    while let Some(c) = rest.chars().next() {
+        if rest.starts_with(comment) {
+            break;
+        }
+        let after_word = code.ends_with(is_word);
+        let mut taken = c.len_utf8();
+        if comment == "//" && rest.starts_with("/*") {
+            let body = &rest[2..];
+            let end = body.find("*/").filter(|end| !body[..*end].contains("/*"));
+            safe = end.is_some();
+            taken = end.map_or(rest.len(), |end| end + 4);
+            code.push(' ');
+        } else if c == '"' || (c == '\'' && matches!(lang, Lang::Cairo | Lang::Elixir | Lang::Erlang)) {
+            let body = &rest[1..];
+            // `b"..."`, an escaped quote, `"""` and a string within `#{...}`.
+            let end = body.find(c).filter(|end| {
+                let inside = &body[..*end];
+                let inserted = inside.find("#{").map_or("", |at| &inside[at..]);
+                !after_word
+                    && !inside.contains('\\')
+                    && !body[end + 1..].starts_with(c)
+                    && (lang != Lang::Elixir || inserted.matches('{').count() == inserted.matches('}').count())
+            });
+            safe = end.is_some();
+            taken = end.map_or(rest.len(), |end| end + 2);
+            if safe {
+                code.push_str("\"\"");
+            }
+        } else {
+            safe = match (lang, c) {
+                (_, '\'' | '`' | '\\') | (Lang::Erlang, '$') => false,
+                (Lang::Elixir, '?') => after_word,
+                (Lang::Elixir, '~') => !rest[1..].starts_with(char::is_alphabetic),
+                _ => comment != "//" || !rest.starts_with("*/"),
+            };
+            if safe {
+                code.push(c);
+            }
+        }
+        if !safe {
+            break;
+        }
+        rest = &rest[taken..];
+    }
+    (code.trim().to_string(), safe)
+}
+
+/// How many brackets `code` closes without opening them, and where those
+/// stand that it opens without closing them.
+fn loose_brackets(code: &str) -> (usize, Vec<usize>) {
+    let mut closing = 0;
+    let mut opening = Vec::new();
+    for (at, c) in code.char_indices() {
+        if "([{".contains(c) {
+            opening.push(at);
+        } else if ")]}".contains(c) && opening.pop().is_none() {
+            closing += 1;
+        }
+    }
+    (closing, opening)
+}
+
+/// Whether the `{` that ends `code` begins a block of statements, as after
+/// `if (...)` or `loop`, and not a value's or a pattern's parts. In doubt no.
+fn opens_a_block(code: &str, lang: Lang) -> bool {
+    const BLOCK_WORDS: [&str; 26] = [
+        "if",
+        "else",
+        "while",
+        "loop",
+        "for",
+        "do",
+        "repeat",
+        "match",
+        "when",
+        "try",
+        "catch",
+        "fn",
+        "fun",
+        "func",
+        "function",
+        "transition",
+        "inline",
+        "final",
+        "constructor",
+        "template",
+        "test",
+        "validator",
+        "module",
+        "mod",
+        "impl",
+        "program",
+    ];
+    let Some(head) = code.strip_suffix('{') else {
+        return false;
+    };
+    // There a brace holds a tuple, a map or a record.
+    if matches!(lang, Lang::Elixir | Lang::Erlang) {
+        return false;
+    }
+    let outer = loose_brackets(head).1.last().copied();
+    let head = &head[outer.map_or(0, |at| at + 1)..];
+    let part = head
+        .rmatch_indices([',', ';'])
+        .find(|(at, _)| loose_brackets(&head[*at..]).0 == 0)
+        .map_or(0, |(at, _)| at + 1);
+    let head = head[part..].trim();
+    if head.is_empty() {
+        return outer.is_none();
+    }
+    if head.ends_with([')', '|']) || head.ends_with("=>") || head.ends_with("->") {
+        return true;
+    }
+    let words: Vec<&str> = head.split(|c: char| !is_word(c)).collect();
+    // `if let P {` and `for P {` begin a pattern.
+    let in_pattern = head.rfind(" let ").is_some_and(|at| !head[at..].contains('='))
+        || (words.contains(&"for") && !words.contains(&"in"));
+    !in_pattern && words.iter().any(|word| BLOCK_WORDS.contains(word))
+}
+
+/// Whether a line that begins like `code` continues the one above it.
+fn goes_on(code: &str) -> bool {
+    code.is_empty() || code.starts_with(['.', ')', ']', '|', '=']) || code.starts_with("&&")
+}
+
+/// Whether a line that ends like `code` is continued by the one below it.
+fn unfinished(code: &str, lang: Lang) -> bool {
+    code.ends_with(['(', '[', '=', '+', '-', '*', '/', '&', '|'])
+        || (lang != Lang::Erlang && code.ends_with('.'))
+        || (lang == Lang::Elixir && code.ends_with(','))
+}
+
+const MOST_LINES_OF_A_STATEMENT: i64 = 50;
+
+/// The first line of the statement that line `line` is part of, below line
+/// `after`. `None` when a line cannot be read or the statement is too long.
+fn first_line_of(code_of: &dyn Fn(i64) -> Option<String>, line: i64, after: i64, lang: Lang) -> Option<i64> {
+    let mut first = line;
+    let mut code = code_of(line)?;
+    // The line whose closing brackets are being looked up.
+    let mut closed_on = line;
+    while line - first <= MOST_LINES_OF_A_STATEMENT {
+        let mut up = first;
+        let mut above = String::new();
+        while above.is_empty() {
+            up -= 1;
+            if up <= after.max(0) {
+                return Some(first);
+            }
+            above = code_of(up)?;
+        }
+        let closing = loose_brackets(&code).0;
+        let apart = !goes_on(&code) && !unfinished(&above, lang) && !above.ends_with([',', '{']);
+        if closing == 0 && apart {
+            return Some(first);
+        }
+        let joined = format!("{above}\n{code}");
+        if above.ends_with('{') && closing <= loose_brackets(&above).1.len() {
+            let start = first_line_of(code_of, up, after, lang)?;
+            let lines: Option<Vec<String>> = (start..=up).map(code_of).collect();
+            let header = lines?.join("\n");
+            let block = opens_a_block(&header, lang);
+            return Some(match closing {
+                0 if block => first,
+                1.. if block && loose_brackets(&header).1.len() == 1 => closed_on,
+                _ => start,
+            });
+        }
+        if closing == 0 {
+            closed_on = up;
+        }
+        first = up;
+        code = joined;
+    }
+    None
+}
+
+/// The lines of the statement that line `line` is part of, as far as brackets,
+/// a leading `.` and trailing operators tell, and none at or above line
+/// `after`. The block below an `if (...) {` is no part of it. `None` when a
+/// line has no source text or cannot be read safely, or no end is in sight.
+fn statement_at(source_of: &dyn Fn(i64) -> Option<String>, line: i64, after: i64, lang: Lang) -> Option<String> {
+    let line_of = |line: i64| source_of(line).map(|text| countable(&text, lang));
+    let code_of = |line: i64| line_of(line).and_then(|(code, safe)| safe.then_some(code));
+
+    let first = first_line_of(&code_of, line, after, lang)?;
+    let lines: Option<Vec<String>> = (first..=line).map(code_of).collect();
+    let mut code = lines?.join("\n");
+    let mut last = line;
+    loop {
+        let so_far = code.trim_end();
+        let open = loose_brackets(so_far).1.len();
+        if open == 1 && opens_a_block(so_far, lang) {
+            break;
+        }
+        let below = line_of(last + 1);
+        let continued = below.as_ref().is_some_and(|(below, _)| goes_on(below));
+        if open == 0 && !unfinished(so_far, lang) && !continued {
+            break;
+        }
+        let (below, true) = below? else {
+            return None;
+        };
+        code = format!("{code}\n{below}");
+        last += 1;
+        if last - first > MOST_LINES_OF_A_STATEMENT {
+            return None;
+        }
+    }
+    let lines: Option<Vec<String>> = (first..=last).map(source_of).collect();
+    Some(lines?.join("\n"))
+}
+
+/// Whether `statement` may give `name` a new value: by `assigns`, as one of
+/// several targets, by `++`, `--`, `==>`, `<-`, by reference, by a method
+/// called on it or on a part of it, or by binding the name anew. In doubt yes.
+fn may_assign(statement: &str, name: &str, lang: Lang) -> bool {
+    !name.chars().all(is_word)
+        || code_may_assign(statement, name, lang)
+        || code_may_assign(&without_comments(statement), name, lang)
+}
+
+fn code_may_assign(code: &str, name: &str, lang: Lang) -> bool {
+    let names_it = |text: &str| text.split(|c: char| !is_word(c)).any(|word| word == name);
+    if !names_it(code) {
+        return false;
+    }
+    // A reference, or a `ref mut` argument, is passed without any mark.
+    if matches!(lang, Lang::Move | Lang::Sway) && code.contains('(') {
+        return true;
+    }
+    let mark_words = ["for", "mutate", "ref"];
+    if code.split(|c: char| !is_word(c)).any(|word| mark_words.contains(&word)) {
+        return true;
+    }
+    let calls_a_method = code.match_indices(name).any(|(at, _)| {
+        let rest = &code[at + name.len()..];
+        if code[..at].ends_with(is_word) || rest.starts_with(is_word) {
+            return false;
+        }
+        let path = rest.trim_start();
+        let path_end = path.find(|c: char| !(is_word(c) || c.is_whitespace() || ".[]!?~:<>,".contains(c)));
+        path.starts_with(['.', '[', '!', '?', '~']) && path_end.is_some_and(|end| path[end..].starts_with('('))
+    });
+    // In Erlang `<=` takes the parts of a binary; "at most" is `=<`.
+    let takes = if lang == Lang::Erlang { "<=" } else { "<-" };
+    let line = ["<--", "<==", "<<=", ">>=", "<-", takes]
+        .iter()
+        .fold(code.to_string(), |line, mark| line.replace(mark, "="));
+    calls_a_method
+        || ["++", "--", "==>", "&mut"].iter().any(|mark| line.contains(mark))
+        || line
+            .match_indices("->")
+            .chain(line.match_indices("=>"))
+            .any(|(at, _)| names_it(&line[..at]))
+        || line.match_indices('=').any(|(at, _)| {
+            let compares = line[at + 1..].starts_with(['=', '>']) || line[..at].ends_with(['=', '!', '<', '>']);
+            !compares && names_it(&line[..at])
+        })
+}
+
 const RETURN_VALUE_RR_DEPTH_LIMIT: usize = 7;
 const LOAD_FLOW_VALUE_RR_DEPTH_LIMIT: usize = 2;
 
@@ -2629,11 +2963,45 @@ impl<'a> CallFlowPreloader<'a> {
         // line without `x` never showed the value it assigned). A name with no
         // value here (out of scope, or not recorded) gets no after value rather
         // than a placeholder.
+        //
+        // Where the recorder writes a line's own result at the line's own step
+        // (`STEP_HOLDS_ITS_LINES_RESULT`), this step's values are what THIS
+        // line assigned, and the previous line would show the counter of a
+        // round that has not begun. There a name gets an after value only when
+        // it can be no other line's: the previous line assigns the name, its
+        // own step holds no value for it, and this line's statement can give it
+        // no new one.
         if self.last_step_id.0 >= 0 && flow_view_update.steps.len() >= 2 {
             let index = flow_view_update.steps.len() - 2;
             let previous_names = self.last_expr_order.clone();
             let previous_step = flow_view_update.steps[index].step_count.0;
+            let own_lang = lang_from_context(Path::new(&location.path));
+            let own_results = STEP_HOLDS_ITS_LINES_RESULT.contains(&own_lang);
+            let source_of = |line: i64| -> Option<String> {
+                self.flow_preloader
+                    .expr_loader
+                    .loaded_source_line(Path::new(&location.path), usize::try_from(line).ok()?)
+                    .map(str::to_string)
+            };
+            let previous_line = flow_view_update.steps[index].position.0;
+            // Without the source text nothing can be told, and nothing is shown.
+            let lines = own_results.then(|| {
+                let above = if previous_line < line.0 { previous_line } else { 0 };
+                (
+                    source_of(previous_line).unwrap_or_default(),
+                    statement_at(&source_of, line.0, above, own_lang),
+                )
+            });
             for variable in &previous_names {
+                if let Some((previous_text, this_statement)) = &lines
+                    && (flow_view_update.steps[index].before_values.contains_key(variable)
+                        || !assigns(previous_text, variable)
+                        || this_statement
+                            .as_ref()
+                            .is_none_or(|statement| may_assign(statement, variable, own_lang)))
+                {
+                    continue;
+                }
                 let value = match variable_map.get(variable) {
                     Some(value) => Some((value.clone(), whole_map.get(variable).cloned())),
                     None => match self.load_flow_value(replay, variable, location) {
@@ -2669,6 +3037,265 @@ impl<'a> CallFlowPreloader<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_plain_assignment_is_told_from_other_lines() {
+        for line in [
+            "total = a + b;",
+            "  let mut total: u64 = a == b;",
+            "total += 1",
+            "total <== a;",
+            "total := a",
+            "var total: int = f(a);",
+        ] {
+            assert!(assigns(line, "total"), "{line}");
+        }
+        for line in [
+            "acc = acc + total;",
+            "if total == a {",
+            "while total <= a {",
+            "total.x = a;",
+            "(total, a) = f();",
+            "for total in a {",
+            "total => a",
+            "a[total] = 1;",
+        ] {
+            assert!(!assigns(line, "total"), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_statement_that_may_change_a_name_is_told_from_one_that_only_reads_it() {
+        for (lang, statement) in [
+            (Lang::Tolk, "total = a + b;"),
+            (Lang::Tolk, "total += 1"),
+            (Lang::Tolk, "total >>= 1;"),
+            (Lang::Tolk, "var (a, total) = f();"),
+            (Lang::Tolk, "add(mutate total, a);"),
+            (Lang::Tolk, "total.storeUint(1, 8);"),
+            (Lang::Circom, "total <== a;"),
+            (Lang::Circom, "total <-- a >> 1;"),
+            (Lang::Circom, "a ==> total;"),
+            (Lang::Circom, "total++;"),
+            (Lang::Circom, "--total;"),
+            (Lang::Circom, "if (a == b) { total = 1; }"),
+            (Lang::Cairo, "add(ref total, a);"),
+            (Lang::Cairo, "total.append(3);"),
+            (Lang::Cairo, "total.inner.append(3);"),
+            (Lang::Cairo, "total[0].inner.append(3);"),
+            (Lang::Cairo, "total\n    .append(3);"),
+            (Lang::Cairo, "total.append (3);"),
+            (Lang::Cairo, "total /* the list */ .append /* one */ (3);"),
+            (Lang::Cairo, "total // the list\n    .append(3);"),
+            (Lang::Cairo, "Option::Some(total) => 1,"),
+            (Lang::Cairo, "for total in list {"),
+            (Lang::Move, "total.push_back(3);"),
+            (Lang::Move, "add(&mut total, a);"),
+            (Lang::Move, "add(total, a);"),
+            (Lang::Sway, "total.push(3);"),
+            (Lang::Sway, "add(total, a);"),
+            (Lang::Aiken, "let total <- f()"),
+            (Lang::Elixir, "{a, total} = f()"),
+            (Lang::Elixir, "with {:ok, total} <- f() do"),
+            (Lang::Elixir, "{:ok, total} -> a"),
+            (Lang::Erlang, "[total || total <- list]"),
+            (Lang::Erlang, "<< <<total>> || <<total>> <= bin >>"),
+        ] {
+            assert!(may_assign(statement, "total", lang), "{lang:?}: {statement}");
+        }
+        for (lang, statement) in [
+            (Lang::Tolk, "acc = acc + total;"),
+            (Lang::Tolk, "var a: int = (total * 3) / b;"),
+            (Lang::Tolk, "var a: int = f(total, b);"),
+            (Lang::Circom, "acc <== total;"),
+            (Lang::Circom, "acc <-- total >> 5;"),
+            (Lang::Circom, "a = b * (total - 1);"),
+            (Lang::Leo, "if total == a {"),
+            (Lang::Leo, "while total <= a {"),
+            (Lang::Cairo, "assert(total != a);"),
+            (Lang::Cairo, "let a = totals.len();"),
+            (Lang::Elixir, "rate = f(total)"),
+            (Lang::Elixir, "x <- total"),
+            (Lang::Move, "acc = acc + total;"),
+            (Lang::Sway, "return total;"),
+        ] {
+            assert!(!may_assign(statement, "total", lang), "{lang:?}: {statement}");
+        }
+    }
+
+    #[test]
+    fn a_statement_is_read_over_all_its_lines() {
+        let source = [
+            "",
+            "let a = f();",
+            "a // the list",
+            "",
+            "    .push(3);",
+            "g(",
+            "    b,",
+            "    &mut a,",
+            ");",
+            "let c =",
+            "    a;",
+            "done(a);",
+        ];
+        let source_of =
+            |line: i64| -> Option<String> { source.get(usize::try_from(line).ok()?).map(|l| l.to_string()) };
+        let at = |line: i64, after: i64| statement_at(&source_of, line, after, Lang::Move);
+        assert_eq!(at(2, 1), Some(source[2..=4].join("\n")));
+        assert_eq!(at(4, 1), Some(source[2..=4].join("\n")), "from its last line");
+        assert_eq!(at(5, 4), Some(source[5..=8].join("\n")));
+        assert_eq!(at(6, 4), Some(source[5..=8].join("\n")), "from an argument's line");
+        assert_eq!(at(9, 8), Some(source[9..=10].join("\n")));
+        assert_eq!(at(11, 10), Some("done(a);".to_string()), "the file's last line");
+        assert_eq!(at(12, 11), None, "no such line");
+        let commented = |line: i64| {
+            (1..=2)
+                .contains(&line)
+                .then(|| ["a /* the", "list */ .push(3);"][line as usize - 1].to_string())
+        };
+        assert_eq!(
+            statement_at(&commented, 1, 0, Lang::Move),
+            None,
+            "a comment over two lines"
+        );
+        assert_eq!(
+            statement_at(&commented, 2, 0, Lang::Move),
+            None,
+            "a comment that began above"
+        );
+    }
+
+    /// The statement that line `at` of `source` is part of, both counted from 1.
+    fn statement_in(source: &str, at: i64, lang: Lang) -> Option<String> {
+        let lines: Vec<&str> = source.lines().collect();
+        let source_of = |line: i64| -> Option<String> {
+            let index = usize::try_from(line - 1).ok()?;
+            lines.get(index).map(|text| text.to_string())
+        };
+        statement_at(&source_of, at, 0, lang)
+    }
+
+    #[test]
+    fn a_statement_goes_on_to_the_end_of_its_braces_and_strings() {
+        for (lang, before, statement, below) in [
+            (Lang::Elixir, "b = 1", "%{\n  a: v\n} = f()", "c = 2"),
+            (Lang::Elixir, "b = 1", "%{\n  # the list\n  a: v\n} = f()", "c = 2"),
+            (
+                Lang::Elixir,
+                "b = 1",
+                "with {:ok, a} <- f(),\n     {:ok, v} <- g(a) do",
+                "a",
+            ),
+            (Lang::Elixir, "b = 1", "g(\"#{b})\",\n  v)", "c = 2"),
+            (Lang::Erlang, "f() ->", "#{a :=\n  V} = g(')'),", "c."),
+            (Lang::Cairo, "b = 1;", "let P {\n    v,\n} = f();", "c = 2;"),
+            (Lang::Cairo, "b = 1;", "if let P {\n    v,\n} = f() {", "c = 2;"),
+            (Lang::Cairo, "b = 1;", "g(\")\",\n    ref v);", "c = 2;"),
+            (Lang::Cairo, "b = 1;", "g(')',\n    ref v);", "c = 2;"),
+            (Lang::Cairo, "b = 1;", "g(\"(\", v);", "c = 2;"),
+            (Lang::Cairo, "b = 1;", "g(\"//\",\n    ref v);", "c = 2;"),
+            (
+                Lang::Cairo,
+                "b = 1;",
+                "let p = P {\n    a: g(ref v),\n    b: 1,\n};",
+                "c = 2;",
+            ),
+            (Lang::Tolk, "b = 1;", "g({\n    a: v,\n}, mutate v);", "c = 2;"),
+            (
+                Lang::Move,
+                "b = 1;",
+                "let P {\n    a: Q {\n        v,\n    },\n} = f();",
+                "c = 2;",
+            ),
+        ] {
+            let source = format!("{before}\n{statement}\n{below}\n");
+            for at in 2..2 + statement.lines().count() as i64 {
+                let read = statement_in(&source, at, lang);
+                assert_eq!(read.as_deref(), Some(statement), "{lang:?}, from line {at}");
+            }
+        }
+    }
+
+    /// The braces of a block hold statements of their own. Were they read as
+    /// one, a line above the block would lose a right value to any line in it.
+    #[test]
+    fn a_statement_does_not_take_in_the_block_it_opens() {
+        for (lang, header) in [
+            (Lang::Move, "if (total < a) {"),
+            (Lang::Move, "while (total < a) {"),
+            (Lang::Move, "loop {"),
+            (Lang::Sway, "if total < a {"),
+            (Lang::Sway, "while total < a\n    && a < b {"),
+            (Lang::Sway, "match total {"),
+            (Lang::Cairo, "if total < a {"),
+            (Lang::Cairo, "while total != a {"),
+            (Lang::Cairo, "loop {"),
+            (Lang::Cairo, "let b = if total < a {"),
+            (Lang::Tolk, "if (total < a) {"),
+            (Lang::Tolk, "while (total < a) {"),
+            (Lang::Tolk, "if (\n    total < a\n) {"),
+            (Lang::Tolk, "do {"),
+            (Lang::Leo, "if total < a {"),
+            (Lang::Leo, "for i: u8 in 0u8..4u8 {"),
+            (Lang::Circom, "if (total < a) {"),
+            (Lang::Circom, "while (total < a) {"),
+            (Lang::Circom, "for (var i = 0; i < 4; i++) {"),
+            (Lang::Aiken, "when total is {"),
+        ] {
+            let source = format!("b = 1;\n{header}\n    total = 1;\n    c = 2;\n}}\nd = 3;\n");
+            let lines = header.lines().count() as i64;
+            for at in 2..2 + lines {
+                let read = statement_in(&source, at, lang);
+                assert_eq!(read.as_deref(), Some(header), "{lang:?}, from line {at}");
+                assert!(!may_assign(header, "total", lang) || (lang == Lang::Move && header.contains('(')));
+            }
+            for (at, own) in [(2, "    total = 1;"), (3, "    c = 2;"), (4, "}"), (5, "d = 3;")] {
+                let read = statement_in(&source, at + lines, lang);
+                assert_eq!(read.as_deref(), Some(own), "{lang:?}, {header}");
+            }
+        }
+        let source = "if a {\n    b = 1;\n} else {\n    c = 2;\n}\n";
+        assert_eq!(statement_in(source, 3, Lang::Leo).as_deref(), Some("} else {"));
+        assert_eq!(statement_in(source, 4, Lang::Leo).as_deref(), Some("    c = 2;"));
+    }
+
+    #[test]
+    fn a_statement_with_a_string_that_cannot_be_read_safely_is_none() {
+        for (lang, statement) in [
+            (Lang::Move, "g(b\")\", v);"),
+            (Lang::Move, "g(x\"00\", v);"),
+            (Lang::Move, "g('a', v);"),
+            (Lang::Sway, "g(\"\\\")\", v);"),
+            (Lang::Sway, "g(\"a"),
+            (Lang::Tolk, "g(\"\"\"a\"\"\", v);"),
+            (Lang::Tolk, "g(`)`, v);"),
+            (Lang::Elixir, "g(~s(a), v)"),
+            (Lang::Elixir, "g(~r/[)]/, v)"),
+            (Lang::Elixir, "g(?), v)"),
+            (Lang::Elixir, "g(\"#{h(\")\")}\", v)"),
+            (Lang::Erlang, "g($\", V),"),
+            (Lang::Erlang, "g($), V),"),
+        ] {
+            let source = format!("b = 1\n{statement}\nc = 2\n");
+            assert_eq!(statement_in(&source, 2, lang), None, "{lang:?}: {statement}");
+        }
+        for (lang, statement) in [
+            (Lang::Elixir, "b = valid?(v)"),
+            (Lang::Elixir, "g(\"it's #{v}\")"),
+            (Lang::Elixir, "g(v) # it's \"open"),
+            (Lang::Erlang, "g(V), % it's $\" open"),
+            (Lang::Move, "b = v; // it's \"open"),
+            (Lang::Aiken, "g(@\"a)\", #\"00\")"),
+        ] {
+            let source = format!("b = 1\n{statement}\nc = b\"a\"\n");
+            assert_eq!(
+                statement_in(&source, 2, lang).as_deref(),
+                Some(statement),
+                "{lang:?}: {statement}"
+            );
+        }
+    }
 
     /// A 10 x 9 x 9 integer array: the Pascal sudoku's `boards`.
     fn boards_record() -> ValueRecordWithType {
