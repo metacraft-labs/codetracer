@@ -73,16 +73,19 @@ proc recordTerminalHcrEvent*(generation: int; symbol: string;
   if not terminalOutputVMInstance.isNil:
     terminalOutputVMInstance.addHcrMarker(generation, symbol, elapsedMs)
 
-proc enterReplayFromExternalJump*(eventIndex = -1) =
+proc enterReplayFromExternalJump*(eventIndex = -1;
+                                  vm: TerminalOutputVM = nil) =
   ## When another pane (e.g. Cell History) jumps to a recorded moment, switch
   ## cleanly into Replay mode (if snapped to LIVE) and pin the scrubber/screen
-  ## to the matching materialized write for `eventIndex`.
-  if terminalOutputVMInstance.isNil:
+  ## to the matching materialized write for `eventIndex`. `vm` is the pane
+  ## whose recording the moment is in; nil means the shown tab's.
+  let target = if vm.isNil: terminalOutputVMInstance else: vm
+  if target.isNil:
     return
-  if terminalOutputVMInstance.paneMode.val == tmdLive:
-    discard terminalOutputVMInstance.switchToRecorded(snapshotEventIndex = eventIndex)
+  if target.paneMode.val == tmdLive:
+    discard target.switchToRecorded(snapshotEventIndex = eventIndex)
   if eventIndex >= 0:
-    terminalOutputVMInstance.pinWriteFromExternalJump(eventIndex)
+    target.pinWriteFromExternalJump(eventIndex)
 
 proc wireTerminalOutputScrubberHooks(vm: TerminalOutputVM) =
   if vm.isNil:
@@ -91,8 +94,9 @@ proc wireTerminalOutputScrubberHooks(vm: TerminalOutputVM) =
   # Click-any-cell in Screen view -> populate CellHistoryVM & bring Cell History
   # tab forward in GoldenLayout's state stack beside Variables / Watch.
   if cell_history.onCellHistoryJumpHook.isNil:
-    cell_history.onCellHistoryJumpHook = proc(evIdx: int) =
-      enterReplayFromExternalJump(evIdx)
+    cell_history.onCellHistoryJumpHook = proc(source: TerminalOutputVM;
+                                              evIdx: int) =
+      enterReplayFromExternalJump(evIdx, source)
   if build.onReprobuildHcrReloaded.isNil:
     build.onReprobuildHcrReloaded = proc(gen: int; sym: string) =
       recordTerminalHcrEvent(gen, sym)
@@ -107,7 +111,8 @@ proc wireTerminalOutputScrubberHooks(vm: TerminalOutputVM) =
       cell_history.selectCellFromTerminalOutput(
         col, row, capturedVm.screen,
         atEventIndex = evIdx,
-        upToWrite = w)
+        upToWrite = w,
+        source = capturedVm)
 
   # Live <-> Recorded toggle wired to real PTY session via Electron's
   # `CODETRACER::shell-session-*` IPC (`ct shell-session`).
@@ -306,6 +311,7 @@ method restart*(self: TerminalOutputComponent) =
   # tab's components, and must not clear what another tab shows.
   let vm = self.paneVM()
   if not vm.isNil:
+    cell_history.forgetTerminalOutputCell(vm)
     vm.clearLines()
 
 # TerminalOutputComponent.render() removed: IsoNim is the primary

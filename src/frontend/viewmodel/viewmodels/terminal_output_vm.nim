@@ -352,6 +352,9 @@ proc clearLines*(vm: TerminalOutputVM) =
   vm.scrubPending = -1
   vm.externalJumpPin = false
   vm.recordedDurationMs = 0'i64
+  # The picked cell was one of the replaced recording's (`selectScreenCell`).
+  vm.selectedCellCol.val = -1
+  vm.selectedCellRow.val = -1
   vm.screenVersion.val = vm.screenVersion.val + 1
 
 proc landScrub(vm: TerminalOutputVM; rrTicks: uint64)

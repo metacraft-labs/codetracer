@@ -1478,6 +1478,11 @@ test_lane_files() {
 		# place of another (Ctrl+R) does not show the replaced recording's
 		# source at its stops.
 		echo src/frontend/tests/source_revisions_across_recordings_test.nim
+		# `cell_history_across_recordings_dom_test.nim`: a trace loaded into a
+		# Terminal Output pane, or closing its tab, takes the cell picked there
+		# out of Cell History and the pane's ring; a cell picked in another tab's
+		# pane stays, and its row jumps the tab it was picked in.
+		echo src/frontend/tests/cell_history_across_recordings_dom_test.nim
 		# `reload_from_disk_keeps_edits_dom_test.nim`: after an external write
 		# reloads an open file, the user's next edit dirties the tab Ctrl+S
 		# saves, also when the write's second watcher event changes nothing.

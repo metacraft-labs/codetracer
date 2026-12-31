@@ -41,6 +41,7 @@ from ../lsp_controller import syncLanguageServersWithWindowRecordings
 from ../lsp_router import unregisterLspEditor
 from ./test_results import forgetTestResultsVM
 from ./ci_panel import forgetCiPanelVM
+from ./cell_history import forgetTerminalOutputCell
 
 import kdom except Location
 
@@ -568,6 +569,10 @@ proc closeSession*(data: Data, targetIndex: int) =
   if not closingVMs.isNil:
     forgetTestResultsVM(closingVMs.testResultsVM)
     forgetCiPanelVM(closingVMs.ciPanelVM)
+  # Cell History is the window's: a cell picked in this tab's Terminal Output
+  # pane leaves it, with the ViewModel it came from.
+  if not closingVMs.isNil and not closingVMs.vm.isNil:
+    forgetTerminalOutputCell(closingVMs.vm.terminalOutputVM)
   # Its plugins stop with it (Extensibility-Model.md §11.8).
   if not pluginTabClosed.isNil and not closingSession.dapApi.isNil:
     pluginTabClosed(closingSession.dapApi.sessionId)
