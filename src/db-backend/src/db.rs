@@ -3103,6 +3103,22 @@ impl ReplaySession for MaterializedReplaySession {
         Err(format!("variable {expression} not found on this step").into())
     }
 
+    fn load_value_where_the_line_ended(&mut self, expression: &str, visit: StepId) -> Option<ValueRecordWithType> {
+        let end = StepId(self.step_id.0 - 1);
+        if end.0 <= visit.0 {
+            return None;
+        }
+        let place = |step: &DbStep| (step.path_id, step.line, step.call_key);
+        if place(self.reader.step(end)?) != place(self.reader.step(visit)?) {
+            return None;
+        }
+        let variables = self.reader.variables_at_owned(end)?;
+        let found = variables
+            .iter()
+            .find(|variable| self.reader.variable_name(variable.variable_id) == Some(expression))?;
+        Some(self.to_value_record_with_type(&found.value))
+    }
+
     // currently depth_limit, lang only used for rr!
     // for db returning full values in their existing form
     fn load_return_value(

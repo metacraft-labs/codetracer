@@ -320,6 +320,18 @@ suite "Omniscience — loop iteration windowing":
     check stepIndexForTicks(@[10, 20, 30], 20) == 0
     check stepIndexForTicks(@[10, 20, 30], 30) == 1
 
+  test "on the line the debugger stands on, a step's own tick is that step":
+    check stepIndexForTicks(@[10, 20, 30], 10, stopLine = true) == 0
+    check stepIndexForTicks(@[10, 20, 30], 20, stopLine = true) == 1
+    check stepIndexForTicks(@[10, 20, 30], 30, stopLine = true) == 2
+    # Two steps with one tick cannot be told apart by it: the first.
+    check stepIndexForTicks(@[10, 20, 20, 30], 20, stopLine = true) == 1
+    # No step has the tick: as on any line.
+    for rrTicks in [5, 15, 25, 99]:
+      check stepIndexForTicks(@[10, 20, 30], rrTicks, stopLine = true) ==
+        stepIndexForTicks(@[10, 20, 30], rrTicks)
+    check stepIndexForTicks(@[], 5, stopLine = true) == NoStep
+
   test "a line with no steps in this window is not an error":
     # It is the ordinary case: the window covers one call, and callers ask
     # about lines that are blank, never executed, or outside it.

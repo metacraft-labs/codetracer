@@ -141,6 +141,15 @@ pub trait ReplaySession: std::fmt::Debug {
         self.load_value(expression, depth_limit, lang)
     }
 
+    /// `expression` at the last step recorded before this one, when that step
+    /// stands on the line and in the call of step `visit`: what the line left
+    /// the variable as, for one that is out of scope here. `None` when the
+    /// replay cannot say.
+    fn load_value_where_the_line_ended(&mut self, expression: &str, visit: StepId) -> Option<ValueRecordWithType> {
+        let _ = (expression, visit);
+        None
+    }
+
     /// The current stop's exact identity: a `replay_position` that
     /// `jump_to_call` returns to from anywhere. `None` when the replay cannot
     /// name its stops, or cannot return to them.

@@ -219,6 +219,19 @@ suite "Omniscience — the check that ended a loop, shown once the debugger has 
     check not window.beforeItsLoopEnded(4, 31)
     check not window.beforeItsLoopEnded(5, 40)
 
+  test "stopped on the check that ended the loop, its line has that check's step":
+    let window = endedLoopWindow()
+    check window.stepCountForTicks(2, 30, stopLine = true) == 4
+    check window.stepCountForTicks(2, 29) == 2
+    # A round's own line still has that round's step.
+    check window.passStepForLine(1, 1, 2, window.stepCountForTicks(2, 20, stopLine = true)) == 2
+
+  test "a line of the last round that shares its tick with that check: the round's step":
+    var window = endedLoopWindow()
+    window.steps[4].rrTicks = 22 # as line 4 in the last round
+    check window.passStepForLine(1, 1, 2, window.stepCountForTicks(2, 22)) == 2
+    check window.stepCountForTicks(2, 22, stopLine = true) == 4
+
   test "the loop's own steps and the lines outside it are never held back":
     let window = endedLoopWindow()
     for step in 0 .. 3:

@@ -447,3 +447,43 @@ fn a_line_shows_the_change_it_makes_where_a_step_holds_the_state_before_it() {
     assert_eq!(label(0), ("0", "0"), "line 2 only reads `i`");
     assert_eq!(label(1), ("0", "1"), "line 3 raises `i`");
 }
+
+/// The steps the Solidity recorder writes on a `for` line that ends its loop:
+/// first `i` as the last round left it, then, once `i++` has run, the raised
+/// one. The next line is outside the loop, where `i` no longer exists, so what
+/// the check left it as is read at the check's own last step. When that step
+/// holds the value the line began with, nothing shows that the line changed
+/// it, and there is no after value.
+#[test]
+fn the_check_that_ends_a_loop_shows_what_it_left_its_counter_as() {
+    for (left, expected) in [(1, Some("1")), (0, None)] {
+        let dir = scratch_dir("exit_check");
+        let recorded = dir.join("loop.sol");
+        let source = "contract Sum { function sum() public {\n    uint acc = 0;\n    for (uint i = 0; i < 1; i++) {\n        acc = acc + i;\n    }\n    done = acc;\n} }\n";
+        std::fs::write(&recorded, source).expect("write source");
+        let steps = vec![
+            (0, 2, vec![]),
+            (1, 3, vec![("acc", 0)]),
+            (2, 3, vec![("acc", 0), ("i", 0)]),
+            (3, 4, vec![("acc", 0), ("i", 0)]),
+            (4, 3, vec![("acc", 0), ("i", 0)]),
+            (5, 3, vec![("acc", 0), ("i", left)]),
+            (6, 6, vec![("acc", 0)]),
+        ];
+        let update = load_flow(&recorded, build_reader(&dir, &recorded, steps));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!update.error, "flow update errored: {}", update.error_message);
+        let view = &update.view_updates[0];
+        let lines: Vec<i64> = view.steps.iter().map(|s| s.position.0).collect();
+        assert_eq!(lines, vec![2, 3, 4, 3, 6]);
+        assert_eq!(view.loop_iteration_steps[1].len(), 1, "one round; the check is none");
+        let check = &view.steps[3];
+        assert_eq!(check.r#loop.0, 0, "the check that ended the loop belongs to no round");
+        assert_eq!(check.before_values["i"].i, "0");
+        assert_eq!(check.after_values.get("i").map(|v| v.i.as_str()), expected);
+        assert_eq!(
+            view.steps[2].after_values["i"].i, "0",
+            "the line of the round shows its own value"
+        );
+    }
+}

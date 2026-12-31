@@ -26,7 +26,7 @@
 ##
 ## Lane: `renderer-dom` (`nim js -d:ctRenderer`, run by `jsdom-run.mjs`).
 
-import std/[dom, json, jsffi, os, strutils, tables, unittest]
+import std/[dom, json, jsffi, os, sequtils, strutils, tables, unittest]
 import ./legacy_loop_dom_bootstrap
 
 import isonim/core/[owner, signals]
@@ -322,6 +322,17 @@ proc headerOnlyOnTheWayIn(): FlowLayoutWindow =
     (4, 1, 0, 100), (5, 1, 0, 101), (6, 1, 0, 102), (5, 1, 1, 110), (6, 1, 1, 111),
     (5, 1, 2, 120), (6, 1, 2, 121), (14, 0, 0, 130)])
 
+proc sharedTicks(): FlowLayoutWindow =
+  ## `for (i = 0; i < 3; i++)` on line 4 around line 5 in a native recording,
+  ## whose tick counts conditional branches: each line of the body has the tick
+  ## of the check that comes after it. Step 6 is the check that ended the loop.
+  windowOf(@[
+      FlowLayoutLoop(base: -1),
+      FlowLayoutLoop(base: -1, first: 4, last: 6, registeredLine: 4, iteration: 3,
+                     rrTicksForIterations: @[100, 101, 102])], [
+    (4, 1, 0, 100), (5, 1, 0, 101), (4, 1, 1, 101), (5, 1, 1, 102), (4, 1, 2, 102),
+    (5, 1, 2, 103), (4, 0, 0, 103), (7, 0, 0, 104)])
+
 proc oneAfterTheOther(): FlowLayoutWindow =
   ## Two loops, on lines 4..5 and 8..9, with two rounds each.
   windowOf(@[
@@ -338,6 +349,11 @@ proc stoppedIn(window: FlowLayoutWindow; ticks: int; ui = FlowParallel): FlowCom
   result = drawingComponent(window, ticks, ui)
   # No step chosen by hand yet, as `loadFlow` starts a component.
   result.activeStep = FlowLayoutStep(rrTicks: -1)
+  for step in window.steps:
+    if step.rrTicks == ticks:
+      result.location.line = step.line
+      result.location.highLevelLine = step.line
+      break
   result.redrawFlow()
 
 proc stoppedAt(ticks: int; ui = FlowParallel): FlowComponent =
@@ -358,6 +374,7 @@ proc moveTo(fc: FlowComponent; ticks, line: int) =
   fc.activeStep = FlowLayoutStep(rrTicks: -1) # as the editor does on a move
   fc.location.rrTicks = ticks
   fc.location.line = line
+  fc.location.highLevelLine = line
   fc.updateFlowOnMove(ticks, line)
 
 proc multilineOn(fc: FlowComponent; line: int): seq[string] =
@@ -448,6 +465,37 @@ suite "each line of a loop shows the round shown, its own line included":
       ck fc.shownOn(4) == outer
       ck fc.shownOn(8) == inner
     fc.clear()
+
+  test "stopped on the very check that ended a loop: the line shows that check":
+    for ui in [FlowParallel, FlowMultiline]:
+      let fc = stoppedAt(311, ui)
+      for (ticks, line, outer, inner) in [
+          (320, 8, 9, @[13]), (400, 4, 14, @[13]), (320, 8, 9, @[13]),
+          (130, 8, 0, @[6]), (120, 8, 0, @[4]), (200, 4, 7, newSeq[int]())]:
+        fc.moveTo(ticks, line)
+        checkpoint $ui & " at " & $ticks
+        if ui == FlowParallel:
+          ck fc.shownOn(4) == @[outer]
+          ck fc.shownOn(8) == inner
+        else:
+          ck fc.multilineOn(4) == @[$outer]
+          ck fc.multilineOn(8) == inner.mapIt($it)
+      fc.clear()
+      let fresh = stoppedAt(400, ui)
+      if ui == FlowMultiline: fresh.updateFlowOnMove(400, 4)
+      if ui == FlowParallel: ck fresh.shownOn(4) == @[14]
+      else: ck fresh.multilineOn(4) == @["14"]
+      fresh.clear()
+
+  test "a line that shares its tick with the check that ended the loop: its round's step":
+    for ui in [FlowParallel, FlowMultiline]:
+      let fc = stoppedIn(sharedTicks(), 100, ui)
+      for (ticks, line, header) in [(103, 5, 4), (103, 4, 6), (104, 7, 6), (103, 5, 4)]:
+        fc.moveTo(ticks, line)
+        checkpoint $ui & " at " & $ticks & " on line " & $line
+        if ui == FlowParallel: ck fc.shownOn(4) == @[header]
+        else: ck fc.multilineOn(4) == @[$header]
+      fc.clear()
 
   test "a nested round chosen from outside its loop is drawn on the loop's line too":
     for (ticks, line) in [(135, 11), (401, 14)]:

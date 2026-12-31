@@ -273,7 +273,7 @@ proc shrinkLoopIterations*(self: FlowComponent, loopIndex: int)
 proc createLoopViewZones(self: FlowComponent, loopIndex:int)
 proc createFlowViewZone(self: FlowComponent, position: int, heightInPx: float,
                         isLoop: bool = false, contentWidget: bool = false): Node
-proc positionRRTicksToStepCount*(self: FlowComponent, position: int, rrTicks: int): int
+proc positionRRTicksToStepCount*(self: FlowComponent, position: int, rrTicks: int, stopLine: int): int
 proc updateIterationStepCount*(self: FlowComponent, line: int, stepCount: int, loopId: int, iteration: int): int
 proc reloadFlow*(self:FlowComponent)
 proc addStepValues*(self: FlowComponent, step: FlowLayoutStep)
@@ -1566,7 +1566,8 @@ proc jumpToLocalStep*(self: FlowComponent, path: cstring, line: int, stepCount: 
 proc afterJump(self: FlowComponent, stepCount: int) =
   let step = self.flow.steps[stepCount]
   let location = self.location
-  let currentStep = self.positionRRTicksToStepCount(location.highLevelLine, location.rrTicks)
+  let currentStep = self.positionRRTicksToStepCount(
+    location.highLevelLine, location.rrTicks, location.highLevelLine)
   let reverse = if stepCount >= currentStep: false else: true
 
   # The debounce is in JS Numbers throughout. It used to add the clock's
@@ -1646,7 +1647,8 @@ proc jumpToFlowStep(self: FlowComponent, targetStep: FlowLayoutStep) =
     return
 
   let currentStepCount =
-    self.positionRRTicksToStepCount(self.location.highLevelLine, self.location.rrTicks)
+    self.positionRRTicksToStepCount(
+      self.location.highLevelLine, self.location.rrTicks, self.location.highLevelLine)
   let reverse =
     currentStepCount != NO_STEP_COUNT and targetStep.stepCount < currentStepCount
 
@@ -3821,7 +3823,8 @@ proc calclulateFlowLineTotalWidth*(self: FlowComponent, position: int): int =
 
   return totalWidth
 
-proc positionRRTicksToStepCount*(self: FlowComponent, position: int, rrTicks: int): int =
+proc positionRRTicksToStepCount*(self: FlowComponent, position: int, rrTicks: int, stopLine: int): int =
+  ## The step of line `position` at a stop at `rrTicks` on line `stopLine`.
   var flow = self.flow
 
   try:
@@ -3843,7 +3846,7 @@ proc positionRRTicksToStepCount*(self: FlowComponent, position: int, rrTicks: in
     for stepCount in stepCounts:
       ticks.add(flow.steps[stepCount].rrTicks)
 
-    let chosen = stepIndexForTicks(ticks, rrTicks)
+    let chosen = stepIndexForTicks(ticks, rrTicks, position == stopLine)
     if chosen < 0:
       return NO_STEP_COUNT
     return stepCounts[chosen]
@@ -4277,7 +4280,7 @@ proc getCurrentStepCount*(self: FlowComponent, line: int): int =
       let own = self.flow[].iterationStepAt(innermost, pass, line)
       return if own == NoStep: NO_STEP_COUNT else: own
     var stepCount: int
-    stepCount = self.positionRRTicksToStepCount(line, self.location.rrTicks)
+    stepCount = self.positionRRTicksToStepCount(line, self.location.rrTicks, self.location.highLevelLine)
     if stepCount < 0 or stepCount >= self.flow.steps.len:
       return NO_STEP_COUNT
     let step = self.flow.steps[stepCount]
@@ -4293,9 +4296,9 @@ proc getCurrentStepCount*(self: FlowComponent, line: int): int =
         return NO_STEP_COUNT
       stepCount = self.updateIterationStepCount(line, stepCount, loopStep.loopIndex, pass)
     elif self.activeStep.rrTicks == NO_TICKS or (innermost > 0 and not chosen):
-      stepCount = self.positionRRTicksToStepCount(line, self.location.rrTicks)
+      stepCount = self.positionRRTicksToStepCount(line, self.location.rrTicks, self.location.highLevelLine)
     else:
-      stepCount = self.positionRRTicksToStepCount(line, self.activeStep.rrTicks)
+      stepCount = self.positionRRTicksToStepCount(line, self.activeStep.rrTicks, self.activeStep.line)
       if stepCount < 0 or stepCount >= self.flow.steps.len:
         return NO_STEP_COUNT
       let activeStep = self.flow.steps[stepCount]

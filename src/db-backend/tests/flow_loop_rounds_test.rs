@@ -611,10 +611,14 @@ fn compare_value(shown: &serde_json::Value, recorded: &ValueRecord) -> Option<St
 
 /// `flow_layout.stepIndexForTicks`, kept exactly: before the line's first
 /// step clamps to it, after its last clamps to the last, otherwise the first
-/// step whose interval holds the tick.
-fn step_index_for_ticks(ticks: &[i64], rr_ticks: i64) -> Option<usize> {
+/// step whose interval holds the tick. On the line the debugger stands on, a
+/// step that has the tick is the one it stands on.
+fn step_index_for_ticks(ticks: &[i64], rr_ticks: i64, stop_line: bool) -> Option<usize> {
     if ticks.is_empty() {
         return None;
+    }
+    if stop_line && let Some(own) = ticks.iter().position(|&t| t == rr_ticks) {
+        return Some(own);
     }
     if rr_ticks < ticks[0] {
         return Some(0);
@@ -674,7 +678,11 @@ fn window_choice(flow: &serde_json::Value, line: i64, stop_ticks: i64, window: W
     let mut on_line: Vec<&serde_json::Value> = steps.iter().filter(|s| s["position"].as_i64() == Some(line)).collect();
     on_line.sort_by_key(|s| s["stepCount"].as_i64());
     let ticks: Vec<i64> = on_line.iter().map(|s| s["rrTicks"].as_i64().unwrap()).collect();
-    let chosen = on_line[step_index_for_ticks(&ticks, stop_ticks)?];
+    // These recordings give every step a tick of its own.
+    let stop_line = steps
+        .iter()
+        .any(|s| s["rrTicks"].as_i64() == Some(stop_ticks) && s["position"].as_i64() == Some(line));
+    let chosen = on_line[step_index_for_ticks(&ticks, stop_ticks, stop_line)?];
     let shown = window_choice_ungated(flow, steps, &on_line, chosen, line, stop_ticks, window)?;
     if window == Window::Final && before_its_loop_ended(flow, shown, stop_ticks) {
         return None;

@@ -2962,7 +2962,9 @@ impl<'a> CallFlowPreloader<'a> {
         // variable the next line happens not to use (`x = f()` followed by a
         // line without `x` never showed the value it assigned). A name with no
         // value here (out of scope, or not recorded) gets no after value rather
-        // than a placeholder.
+        // than a placeholder, except on a loop's header: what the check that
+        // ended the loop left it as is read at the check's own last step, and
+        // shown when it is not the value the line began with.
         //
         // Where the recorder writes a line's own result at the line's own step
         // (`STEP_HOLDS_ITS_LINES_RESULT`), this step's values are what THIS
@@ -2984,6 +2986,13 @@ impl<'a> CallFlowPreloader<'a> {
                     .map(str::to_string)
             };
             let previous_line = flow_view_update.steps[index].position.0;
+            let previous_first_step = StepId(flow_view_update.steps[index].rr_ticks.0);
+            let on_loop_header = flow_view_update.loops.iter().skip(1).any(|l| {
+                self.flow_preloader
+                    .expr_loader
+                    .loop_header_lines(l.first, &PathBuf::from(&location.path))
+                    .is_some_and(|header| header.contains(&previous_line))
+            });
             // Without the source text nothing can be told, and nothing is shown.
             let lines = own_results.then(|| {
                 let above = if previous_line < line.0 { previous_line } else { 0 };
@@ -3006,6 +3015,14 @@ impl<'a> CallFlowPreloader<'a> {
                     Some(value) => Some((value.clone(), whole_map.get(variable).cloned())),
                     None => match self.load_flow_value(replay, variable, location) {
                         Ok(value) if !value.is_not_found() => Some(flow_ct_value(&value)),
+                        // The check that ended a loop raised the loop's own
+                        // variable (`i++`), which no longer exists here.
+                        _ if on_loop_header => replay
+                            .load_value_where_the_line_ended(variable, previous_first_step)
+                            .map(|value| flow_ct_value(&value))
+                            .filter(|(value, _)| {
+                                flow_view_update.steps[index].before_values.get(variable) != Some(value)
+                            }),
                         _ => None,
                     },
                 };

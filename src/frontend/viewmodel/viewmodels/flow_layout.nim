@@ -860,7 +860,8 @@ func maxIterationIndex*(loop: FlowLayoutLoop): int =
   else:
     loop.rrTicksForIterations.len - 1
 
-func stepIndexForTicks*(ticks: openArray[int]; rrTicks: int): int =
+func stepIndexForTicks*(ticks: openArray[int]; rrTicks: int;
+                        stopLine = false): int =
   ## Which of a line's steps the debugger's `rrTicks` falls on or inside.
   ##
   ## `ticks[i]` is the trace tick of that line's i-th step, in execution order.
@@ -870,6 +871,14 @@ func stepIndexForTicks*(ticks: openArray[int]; rrTicks: int): int =
   ## kept exactly: before the line's first step clamps to that first step, after
   ## its last clamps to the last, and otherwise it is the step whose interval
   ## contains the tick.
+  ##
+  ## `stopLine` says that the debugger stands on this very line. Then a step
+  ## that has the tick is the one it stands on, not the visit before it:
+  ## stopped on the check that ended a loop, the loop's line showed the last
+  ## round's change, `i 2 => 3`, instead of the check's `3 => 4`. On any other
+  ## line a step with the stop's tick is not known to have run. Native
+  ## recordings give neighbouring steps one tick, and the last line of a loop's
+  ## body can share its tick with the check that comes after it.
   ##
   ## Split from the window lookup on purpose. The desktop asks this question on
   ## every debugger move, against `JsAssoc` structures it already holds; giving
@@ -881,6 +890,10 @@ func stepIndexForTicks*(ticks: openArray[int]; rrTicks: int): int =
   ## run.
   if ticks.len == 0:
     return NoStep
+  if stopLine:
+    let own = ticks.find(rrTicks)
+    if own >= 0:
+      return own
   if rrTicks < ticks[0]:
     return 0
   if rrTicks > ticks[^1]:
@@ -891,7 +904,8 @@ func stepIndexForTicks*(ticks: openArray[int]; rrTicks: int): int =
       return i
   ticks.len - 1
 
-func stepCountForTicks*(window: FlowLayoutWindow; line, rrTicks: int): int =
+func stepCountForTicks*(window: FlowLayoutWindow; line, rrTicks: int;
+                        stopLine = false): int =
   ## `stepIndexForTicks`, resolved against a whole window: the index into
   ## `window.steps` of the step at `line` that `rrTicks` falls on or inside, or
   ## `NoStep`.
@@ -901,7 +915,7 @@ func stepCountForTicks*(window: FlowLayoutWindow; line, rrTicks: int): int =
     if step.line == line:
       stepIndices.add(index)
       ticks.add(step.rrTicks)
-  let chosen = stepIndexForTicks(ticks, rrTicks)
+  let chosen = stepIndexForTicks(ticks, rrTicks, stopLine)
   if chosen == NoStep:
     NoStep
   else:
