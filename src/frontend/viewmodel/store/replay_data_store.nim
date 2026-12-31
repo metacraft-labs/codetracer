@@ -948,11 +948,15 @@ proc resetForNewSession*(store: ReplayDataStore) =
   ## stuck spinner into a silently empty one — a clear that arrives after
   ## the moment it was needed is not a clear.
   ##
-  ## `ui/calltrace.nim:383` already carries this fix by hand, for one key
-  ## (`"load-calltrace"`) at one handover. This is the same repair made
-  ## once, for every key, at the moment that actually defines it: a
-  ## backend became reachable, so nothing recorded before now is in
-  ## flight.
+  ## Clearing the tracker is the repair for every key it holds, made once,
+  ## at the moment that actually defines it: a backend became reachable,
+  ## so nothing recorded before now is in flight.
+  ##
+  ## THE CALL TRACE HAS NO ENTRY THERE. What keeps its section from being
+  ## asked twice is the question in flight (`calltrace.asked`), not a
+  ## tracker key, so that question is withdrawn as well: its load stops,
+  ## a late answer to it changes nothing, and the next request is sent
+  ## whatever it asks.
   ##
   ## THE LOADING FLAG GOES WITH IT. Clearing the tracker alone would let
   ## the next request through but leave `lsLoading` set from the dead one,
