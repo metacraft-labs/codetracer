@@ -57,7 +57,7 @@ template ck(condition: untyped) =
   inc asserted
   check condition
 
-const ExpectedAssertions = 252
+const ExpectedAssertions = 229
 
 proc drain() = drainPlatformCallbacks()
 
@@ -589,7 +589,7 @@ suite "unified 3-scrubber precision timeline & shader debug polish":
     let codeLines = findAllByClass(panel, "shader-debug-line-code")
     ck codeLines.len == 3 and collectText(codeLines[2]) == "vec4 color = texture(uTex, vUv) * 0.5; // fade"
 
-suite "live preview (1 FPS default), spatial viewport math, and multi-session state":
+suite "live preview (1 FPS default) and spatial viewport math":
 
   test "livePreviewFps defaults to 1.0 FPS and supports 0 / 0.5 / 1 / 2 / 5 / 15 with throttling":
     let (_, client) = newPlayer()
@@ -668,7 +668,7 @@ suite "live preview (1 FPS default), spatial viewport math, and multi-session st
     ck not vm.player.isLiveMode.val
     ck vm.player.pickerState.val == PickerActive
 
-  test "aspect-ratio-preserving Fit/100%/200% layout, pan clamping, and exact native pixel mapping":
+  test "aspect-ratio-preserving Fit/100%/200% layout and pan clamping":
     # Native 800x450 (16:9) inside a taller 800x600 stage -> pure black top/bottom letterbox (75px each)
     let fitLetter = computeViewportLayout(800.0, 600.0, 800.0, 450.0, szFit, 1.0, 0.0, 0.0)
     ck abs(fitLetter.effectiveScale - 1.0) < 1e-6
@@ -676,18 +676,12 @@ suite "live preview (1 FPS default), spatial viewport math, and multi-session st
     ck abs(fitLetter.imageHeight - 450.0) < 1e-6
     ck abs(fitLetter.imageLeft - 0.0) < 1e-6
     ck abs(fitLetter.imageTop - 75.0) < 1e-6
-    # Click in top black letterbox margin -> none
-    ck mapStagePointToSourcePixel(400.0, 20.0, fitLetter, 800, 450).isNone
-    # Click on exact glitch pixel (363, 334) -> maps back to (363, 334)
-    let pFit = mapStagePointToSourcePixel(363.5, 75.0 + 334.5, fitLetter, 800, 450)
-    ck pFit.isSome and pFit.get.x == 363 and pFit.get.y == 334
 
     # Native 800x450 inside a wider 1000x450 stage -> pure black left/right pillarbox (100px each)
     let fitPillar = computeViewportLayout(1000.0, 450.0, 800.0, 450.0, szFit, 1.0, 0.0, 0.0)
     ck abs(fitPillar.imageLeft - 100.0) < 1e-6
     ck abs(fitPillar.imageWidth - 800.0) < 1e-6
     ck abs(fitPillar.imageHeight - 450.0) < 1e-6
-    ck mapStagePointToSourcePixel(50.0, 225.0, fitPillar, 800, 450).isNone
 
     # 200% spatial zoom inside a 600x400 stage: image is 1600x900, maxPan=(500, 250)
     let zoomed = computeViewportLayout(600.0, 400.0, 800.0, 450.0, szCustom, 2.0, 9999.0, -120.0)
@@ -695,12 +689,6 @@ suite "live preview (1 FPS default), spatial viewport math, and multi-session st
     ck abs(zoomed.imageHeight - 900.0) < 1e-6
     ck abs(zoomed.clampedPanX - 500.0) < 1e-6  # clamped!
     ck abs(zoomed.clampedPanY - (-120.0)) < 1e-6
-    # Reverse map native pixel (363, 334) at 200% zoom with pan=(+120, -80)
-    let zoomedPan = computeViewportLayout(600.0, 400.0, 800.0, 450.0, szCustom, 2.0, 120.0, -80.0)
-    let sx = zoomedPan.imageLeft + (363.5 * 2.0)
-    let sy = zoomedPan.imageTop + (334.5 * 2.0)
-    let pZoom = mapStagePointToSourcePixel(sx, sy, zoomedPan, 800, 450)
-    ck pZoom.isSome and pZoom.get.x == 363 and pZoom.get.y == 334
 
   test "Live vs History interaction modality and VM viewport controls":
     let (_, client) = newPlayer()
@@ -712,7 +700,7 @@ suite "live preview (1 FPS default), spatial viewport math, and multi-session st
 
     # In LIVE mode: panBy and pixel-inspect are suppressed (pass-through)
     ck not vm.player.panBy(50.0, 20.0)
-    ck vm.player.selectPixelFromStagePoint(300.0, 200.0).isNone
+    ck not vm.player.canPanOrInspect()
 
     # Switching to 100% then stepping + (to 150% -> 200%) switches to History mode
     vm.player.setSpatialActual100()
@@ -724,10 +712,7 @@ suite "live preview (1 FPS default), spatial viewport math, and multi-session st
     ck vm.player.spatialZoomLabel() == "200%"
     ck vm.player.panBy(80.0, -40.0)
     ck abs(vm.player.panX.val - 80.0) < 1e-6 and abs(vm.player.panY.val - (-40.0)) < 1e-6
-    let lay = vm.player.currentViewportLayout()
-    let picked = vm.player.selectPixelFromStagePoint(lay.imageLeft + 363.5 * 2.0, lay.imageTop + 334.5 * 2.0)
-    ck picked.isSome and picked.get.x == 363 and picked.get.y == 334
-    ck vm.frame.selectedPixel.val.isSome and vm.frame.selectedPixel.val.get.x == 363
+    ck vm.player.canPanOrInspect()
 
     # Fit resets pan to (0, 0)
     vm.player.setSpatialFit()
@@ -735,47 +720,6 @@ suite "live preview (1 FPS default), spatial viewport math, and multi-session st
     # The zoom box shows the fitted scale, not the word: 800x450 in 600x400 is 75%
     ck vm.player.spatialZoomPercent() == "75%"
     ck abs(vm.player.panX.val) < 1e-6 and abs(vm.player.panY.val) < 1e-6
-
-  test "multi-session state preservation across client <-> server switch":
-    let (_, client) = newPlayer()
-    let vm = createVisualReplayPanesVM(client)
-    vm.player.activeSessionKey = "orb_client"
-    vm.frame.frameCount.val = 300
-    vm.frame.frameWidth.val = 800
-    vm.frame.frameHeight.val = 450
-    vm.player.setStageCssSize(600.0, 400.0)
-    vm.player.setLiveSessionAvailable(true, enterLive = false)
-    vm.player.setLivePreviewFps(5.0)
-    vm.frame.currentFrame.val = 120
-    vm.player.setPrecisionZoom(0.95)
-    vm.player.setSpatialZoom(2.0)
-    discard vm.player.panBy(65.0, -35.0)
-    vm.frame.selectPixel(363, 334)
-
-    # Switch to non-graphical companion server session -> clean defaults, zero bleed
-    vm.player.switchSessionState("orb_server")
-    ck vm.player.activeSessionKey == "orb_server"
-    ck not vm.player.liveSessionAvailable.val
-    ck abs(vm.player.livePreviewFps.val - 1.0) < 1e-6
-    ck vm.frame.currentFrame.val == 0
-    ck vm.player.spatialZoomMode.val == szFit
-    ck abs(vm.player.panX.val) < 1e-6
-    ck vm.frame.selectedPixel.val.isNone
-
-    # Switch back to graphical client session -> every setting restored cleanly
-    vm.player.switchSessionState("orb_client")
-    ck vm.player.activeSessionKey == "orb_client"
-    ck vm.player.liveSessionAvailable.val
-    ck not vm.player.isLiveMode.val
-    ck abs(vm.player.livePreviewFps.val - 5.0) < 1e-6
-    ck vm.frame.currentFrame.val == 120
-    ck abs(vm.player.precisionZoom.val - 0.95) < 1e-4
-    ck vm.player.spatialZoomMode.val == szCustom
-    ck abs(vm.player.spatialZoom.val - 2.0) < 1e-6
-    ck abs(vm.player.panX.val - 65.0) < 1e-6
-    ck abs(vm.player.panY.val - (-35.0)) < 1e-6
-    ck vm.frame.selectedPixel.val.isSome and vm.frame.selectedPixel.val.get.x == 363 and
-       vm.frame.selectedPixel.val.get.y == 334
 
   test "isonim_video_player_view renders Live FPS selector, LIVE/HISTORY badge, and Fit/100%/-/+ viewport controls":
     let (_, client) = newPlayer()

@@ -11,7 +11,7 @@
 ## Spec: codetracer-specs/GUI/Debugging-Features/Visual-Replay.md
 ## Milestones: codetracer-specs/GUI/Debugging-Features/Visual-Replay.milestones.org
 
-import std/[math, options, strformat, tables]
+import std/[math, options, strformat]
 
 import isonim/core/[graph, owner, signals]
 import isonim/viewmodel
@@ -97,23 +97,6 @@ type
     maxPanY*: float
     clampedPanX*: float
     clampedPanY*: float
-
-  VideoPlayerSessionSnapshot* = object
-    ## Per-session Visual Replay state preserved across multi-process / multi-tab
-    ## switches (e.g., graphical client <-> continuously-recorded server).
-    liveSessionAvailable*: bool
-    isLiveMode*: bool
-    livePreviewFps*: float
-    currentFrame*: int
-    frameCount*: int
-    precisionZoom*: float
-    precisionAnchor*: int
-    spatialZoomMode*: SpatialZoomMode
-    spatialZoom*: float
-    panX*: float
-    panY*: float
-    viewportTool*: ViewportToolMode
-    selectedPixel*: Option[FrameViewerPixel]
 
   MagnifierPosition* = object
     ## Cursor position used to drive the loupe overlay. Coordinates are in
@@ -267,12 +250,6 @@ type
     ## Bumped when the stage's CSS size changes, so text that depends on it
     ## (the fitted zoom percentage) re-renders on a panel resize.
     stageCssRev*: Signal[int]
-
-    ## Per-session Visual Replay snapshot store for multi-process choreography
-    ## (preserves per-process live/history, FPS, frame, Precision, and viewport
-    ## state across session/process switches with zero cross-session bleed).
-    activeSessionKey*: string
-    sessionSnapshots*: Table[string, VideoPlayerSessionSnapshot]
 
 # ---------------------------------------------------------------------------
 # Pure state-machine helpers (no I/O, no signals — easy to unit-test).
@@ -868,23 +845,6 @@ proc computeViewportLayout*(stageW, stageH, srcW, srcH: float;
     clampedPanY: cPanY,
   )
 
-proc mapStagePointToSourcePixel*(stageX, stageY: float;
-                                 layout: ViewportLayout;
-                                 srcW, srcH: int): Option[tuple[x, y: int]] =
-  ## Reverse-map a pointer point in stage-local CSS coordinates back through
-  ## letterbox offset, spatial zoom, and pan to exact native `(x, y)` framebuffer
-  ## coordinates. Returns `none` if the point lies in the black letterbox/pillarbox
-  ## margin outside the rendered frame image.
-  if srcW <= 0 or srcH <= 0 or layout.imageWidth <= 0.0 or layout.imageHeight <= 0.0:
-    return none(tuple[x, y: int])
-  let relX = stageX - layout.imageLeft
-  let relY = stageY - layout.imageTop
-  if relX < 0.0 or relY < 0.0 or relX >= layout.imageWidth or relY >= layout.imageHeight:
-    return none(tuple[x, y: int])
-  let px = clamp(int(floor((relX / layout.imageWidth) * float(srcW))), 0, srcW - 1)
-  let py = clamp(int(floor((relY / layout.imageHeight) * float(srcH))), 0, srcH - 1)
-  some((px, py))
-
 proc nextSpatialZoomStep*(currentScale: float; delta: int): float =
   ## Step spatial magnification up (`delta > 0`) or down (`delta < 0`) along
   ## `SpatialZoomSteps`.
@@ -1089,101 +1049,6 @@ proc spatialZoomPercent*(vm: VideoPlayerVM): string =
       vm.frameVm.frameWidth.val <= 0 or vm.frameVm.frameHeight.val <= 0:
     return "–"
   $int(round(vm.currentViewportLayout().effectiveScale * 100.0)) & "%"
-
-proc selectPixelFromStagePoint*(vm: VideoPlayerVM;
-                                stageX, stageY: float;
-                                stageW = 0.0; stageH = 0.0): Option[tuple[x, y: int]] =
-  ## Map a click in stage-local CSS coordinates through aspect-ratio letterbox +
-  ## spatial zoom + pan back to native `(x, y)` framebuffer coordinates and
-  ## select that pixel (History/Replay mode only).
-  if vm.isNil or not vm.canPanOrInspect():
-    return none(tuple[x, y: int])
-  let layout = vm.currentViewportLayout(stageW, stageH)
-  let mapped = mapStagePointToSourcePixel(
-    stageX, stageY, layout,
-    vm.frameVm.frameWidth.val, vm.frameVm.frameHeight.val)
-  if mapped.isSome:
-    let p = mapped.get
-    vm.frameVm.selectPixel(p.x, p.y)
-  mapped
-
-proc captureSessionSnapshot*(vm: VideoPlayerVM): VideoPlayerSessionSnapshot =
-  ## Capture all per-session Visual Replay state for clean preservation across
-  ## multi-process / multi-session switches.
-  if vm.isNil:
-    return VideoPlayerSessionSnapshot(
-      livePreviewFps: DefaultLivePreviewFps,
-      precisionZoom: 0.72,
-      precisionAnchor: -1,
-      spatialZoomMode: szFit,
-      spatialZoom: 1.0,
-      viewportTool: vtInspectPixel,
-    )
-  VideoPlayerSessionSnapshot(
-    liveSessionAvailable: vm.liveSessionAvailable.val,
-    isLiveMode: vm.isLiveMode.val,
-    livePreviewFps: vm.livePreviewFps.val,
-    currentFrame: vm.frameVm.currentFrame.val,
-    frameCount: vm.frameVm.frameCount.val,
-    precisionZoom: vm.precisionZoom.val,
-    precisionAnchor: vm.precisionAnchor,
-    spatialZoomMode: vm.spatialZoomMode.val,
-    spatialZoom: vm.spatialZoom.val,
-    panX: vm.panX.val,
-    panY: vm.panY.val,
-    viewportTool: vm.viewportTool.val,
-    selectedPixel: vm.frameVm.selectedPixel.val,
-  )
-
-proc restoreSessionSnapshot*(vm: VideoPlayerVM; snap: VideoPlayerSessionSnapshot) =
-  ## Restore a previously captured per-session Visual Replay snapshot with zero
-  ## cross-session bleed.
-  if vm.isNil: return
-  vm.pause()
-  vm.liveSessionAvailable.val = snap.liveSessionAvailable
-  vm.isLiveMode.val = snap.isLiveMode
-  vm.livePreviewFps.val = normalizeLivePreviewFps(snap.livePreviewFps)
-  vm.lastLivePollMs = -1.0
-  vm.frameVm.frameCount.val = snap.frameCount
-  vm.frameVm.currentFrame.val = snap.currentFrame
-  vm.precisionAnchor = snap.precisionAnchor
-  vm.precisionZoom.val = clamp(snap.precisionZoom, 0.0, 1.0)
-  vm.spatialZoomMode.val = snap.spatialZoomMode
-  vm.spatialZoom.val = clamp(snap.spatialZoom, MinSpatialZoom, MaxSpatialZoom)
-  vm.panX.val = snap.panX
-  vm.panY.val = snap.panY
-  vm.viewportTool.val = snap.viewportTool
-  vm.frameVm.selectedPixel.val = snap.selectedPixel
-  vm.applyFrameSize()
-
-proc switchSessionState*(vm: VideoPlayerVM; nextSessionKey: string) =
-  ## Save the active session's Visual Replay state under `activeSessionKey` and
-  ## restore `nextSessionKey`'s preserved state (or clean defaults for a fresh
-  ## session). Guarantees zero cross-session bleed when switching between a
-  ## graphical client and a companion server session.
-  if vm.isNil or nextSessionKey == vm.activeSessionKey:
-    return
-  if vm.activeSessionKey.len > 0:
-    vm.sessionSnapshots[vm.activeSessionKey] = vm.captureSessionSnapshot()
-  vm.activeSessionKey = nextSessionKey
-  if vm.sessionSnapshots.hasKey(nextSessionKey):
-    vm.restoreSessionSnapshot(vm.sessionSnapshots[nextSessionKey])
-  else:
-    vm.restoreSessionSnapshot(VideoPlayerSessionSnapshot(
-      liveSessionAvailable: false,
-      isLiveMode: false,
-      livePreviewFps: DefaultLivePreviewFps,
-      currentFrame: 0,
-      frameCount: 0,
-      precisionZoom: 0.72,
-      precisionAnchor: -1,
-      spatialZoomMode: szFit,
-      spatialZoom: 1.0,
-      panX: 0.0,
-      panY: 0.0,
-      viewportTool: vtInspectPixel,
-      selectedPixel: none(FrameViewerPixel),
-    ))
 
 proc stepFrame*(vm: VideoPlayerVM; delta: int) =
   ## Step-Frame (±1). No-op when playing — the spec ties this to the paused
@@ -1705,8 +1570,6 @@ proc createVideoPlayerVM*(frameVm: FrameViewerVM): VideoPlayerVM =
       stageCssWidth: 0.0,
       stageCssRev: createSignal(0),
       stageCssHeight: 0.0,
-      activeSessionKey: "",
-      sessionSnapshots: initTable[string, VideoPlayerSessionSnapshot](),
       disposeProc: dispose,
     )
     vm
