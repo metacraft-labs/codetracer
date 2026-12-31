@@ -190,9 +190,6 @@ suite "Shared SequenceDiagramVM + Headless App + TUI + IsoNim Views":
     let app = newHeadlessApp()
     let slot = app.openSession(makeSeededBackend(), title = "eth-6-client")
     check not slot.sequenceDiagramIsLive()
-    check isSequenceDiagramContent(Content.SequenceDiagram)
-    check isSequenceDiagramContentOrdinal(ord(Content.SequenceDiagram))
-    check sequenceDiagramComponentJson(){"componentState"}{"content"}.getInt(-1) == ord(Content.SequenceDiagram)
 
     slot.session.launch(localFolderTrace("/tmp/fake-eth-session"))
     drain()
@@ -204,12 +201,15 @@ suite "Shared SequenceDiagramVM + Headless App + TUI + IsoNim Views":
     check not binding.eventLogVM.isNil
     check not binding.calltraceVM.isNil
 
-    # Populate multi-process roster and verify CalltraceVM Process Picker + SequenceDiagramVM stay synced
-    binding.setSessionProcesses([
-      ProcessTreeEntry(recordingId: "rec-nimbus", role: "cl_0_nimbus", displayName: "Nimbus", threadCount: 2),
-      ProcessTreeEntry(recordingId: "rec-prysm", role: "cl_1_prysm", displayName: "Prysm", threadCount: 2),
-      ProcessTreeEntry(recordingId: "rec-geth", role: "el_0_geth", displayName: "Geth", threadCount: 3),
-    ], activeRecordingId = "rec-nimbus")
+    # The roster arrives as the backend's `ct/listProcesses` reply, the path
+    # every front end takes (`headless_app`, `ui/process_tree`); the Call
+    # Trace's Process Picker and the Sequence Diagram follow it.
+    slot.session.session.applyListProcessesResponse(%*{"processes": [
+      {"recordingId": "rec-nimbus", "role": "cl_0_nimbus", "displayName": "Nimbus", "threadCount": 2},
+      {"recordingId": "rec-prysm", "role": "cl_1_prysm", "displayName": "Prysm", "threadCount": 2},
+      {"recordingId": "rec-geth", "role": "el_0_geth", "displayName": "Geth", "threadCount": 3},
+    ]})
+    binding.selectProcess("rec-nimbus", runToEntry = false)
 
     check binding.calltraceVM.processEntries.val.len == 3
     check binding.calltraceVM.activeProcessRecordingId.val == "rec-nimbus"

@@ -1392,8 +1392,7 @@ proc ciPaneView*(vm: CiPanelVM): PaneView =
   result.entries = entriesOf(result.root)
 
 const SequenceDiagramTitle* = "Sequence Diagram"
-  ## The pane's caption: the desktop's component title
-  ## (`sequence_diagram_binding.sequenceDiagramComponentJson`).
+  ## The pane's caption: the desktop's component title.
 
 proc sequenceDiagramPaneView*(vm: SequenceDiagramVM): PaneView =
   ## The multi-process Sequence Diagram, from the session's

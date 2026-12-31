@@ -157,8 +157,7 @@ const
                         content: Content.CI,
                         label: "ciComponent-0"),
     # The multi-process Sequence Diagram: a GoldenLayout component of its
-    # own, with the label `sequence_diagram_binding.sequenceDiagramComponentJson`
-    # gives it, and no default places.
+    # own, and no default places.
     paneSequenceDiagram: DesktopPane(placement: dpLayout,
                                      content: Content.SequenceDiagram,
                                      label: "sequenceDiagramComponent-0")]

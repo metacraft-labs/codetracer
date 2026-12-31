@@ -10,17 +10,10 @@
 ## TUI `sequence_diagram_view.nim`, and native headless builds) bind to the
 ## exact same `SequenceDiagramVM` instance without duplicating client state.
 
-import std/[json, options]
+import std/options
 
 import codetracer_embed
 import ./headless_app
-import ../../common/types
-
-const
-  SequenceDiagramContent* = Content.SequenceDiagram
-    ## Canonical desktop `Content` ordinal (`50`) for the Sequence Diagram pane.
-  SequenceDiagramComponentLabel* = "sequenceDiagramComponent-0"
-    ## Component state label used by GoldenLayout / desktop host bridges.
 
 type
   SequenceDiagramPaneBinding* = ref object
@@ -30,28 +23,6 @@ type
     vm*: SequenceDiagramVM
     eventLogVM*: EventLogVM
     calltraceVM*: CalltraceVM
-
-proc isSequenceDiagramContent*(content: Content): bool =
-  ## True when `content` identifies the multi-process Sequence Diagram pane.
-  content == SequenceDiagramContent
-
-proc isSequenceDiagramContentOrdinal*(ordinal: int): bool =
-  ## True when a raw `componentState.content` ordinal names `Content.SequenceDiagram`.
-  ordinal == ord(SequenceDiagramContent)
-
-proc sequenceDiagramComponentJson*(): JsonNode =
-  ## GoldenLayout component descriptor for `Content.SequenceDiagram` matching
-  ## `desktop_panes.nim` conventions.
-  %*{
-    "type": "component",
-    "componentType": "genericUiComponent",
-    "componentState": {
-      "id": 0,
-      "label": SequenceDiagramComponentLabel,
-      "content": ord(SequenceDiagramContent),
-    },
-    "title": "Sequence Diagram",
-  }
 
 proc sequenceDiagramVM*(slot: HeadlessSessionSlot): SequenceDiagramVM =
   ## Return the slot's shared `SequenceDiagramVM`, or nil when the session is
@@ -131,23 +102,6 @@ proc moveSequenceSelection*(vm: SequenceDiagramVM; delta: int;
   let next = if absolute: delta else: current + delta
   result = some(clamp(next, firstIdx, lastIdx))
   vm.selectedEdgeIndex.val = result
-
-proc setSessionProcesses*(binding: SequenceDiagramPaneBinding;
-                          entries: openArray[ProcessTreeEntry];
-                          activeRecordingId: string = "") =
-  ## Populate the multi-process session roster through `SessionViewModel` so
-  ## `CalltraceVM` Process Picker and `SequenceDiagramVM.activeProcessId` stay
-  ## synchronized in lockstep.
-  if binding.isNil or binding.slot.isNil or binding.slot.session.isNil or
-     binding.slot.session.session.isNil:
-    return
-  let session = binding.slot.session.session
-  session.setProcessTree(entries)
-  if activeRecordingId.len > 0 and
-     activeRecordingId != session.activeProcessRecordingId.val:
-    session.onSwitchProcess(activeRecordingId, runToEntry = false)
-  if not session.sequenceDiagramVM.isNil:
-    session.sequenceDiagramVM.activeProcessId.val = session.activeProcessRecordingId.val
 
 proc selectProcess*(binding: SequenceDiagramPaneBinding; recordingId: string;
                     runToEntry: bool = true) =
