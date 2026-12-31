@@ -158,7 +158,12 @@ function ctNextLineage() { return ++ctLineages; }
       s.flatFromBase = nil
     else:
       built = rope.text(s.tree)
-    {.emit: "`s`.flat = `built`; `s`.hasFlat = true;".}
+    # `built` is this call's own array, so the handle takes it rather than a
+    # copy: a plain `s.flat = built` is a `nimCopy` of the whole document on
+    # this backend, and `shallowCopy` is the assignment that binds the array
+    # itself (`s.flat = built;` in the generated code).
+    shallowCopy(s.flat, built)
+    s.hasFlat = true
     inc flatMaterialisations
 
   {.emit: """

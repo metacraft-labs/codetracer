@@ -57,6 +57,23 @@ when true:
       # The document is still the right one when it IS read whole.
       check d.state.doc.len == d.timeline.text.len
       check d.state.doc == d.timeline.text
+    test "a rope-only handle builds its flat text once, and keeps it":
+      # The first read of a rope-only handle builds the flat bytes and
+      # installs them on the handle; every later read is those bytes. On
+      # JavaScript the install is the handle taking the built array itself.
+      let fromRope = sharedRope(initRope("let a = 1\nlet b = 2"))
+      let fromBase = sharedRope(initRope("let a = 1\nlet xb = 2"),
+                                proc (): string = "let a = 1\nlet xb = 2")
+      for (h, want) in [(fromRope, "let a = 1\nlet b = 2"),
+                        (fromBase, "let a = 1\nlet xb = 2")]:
+        check not h.hasFlatText
+        let before = flatMaterialisations
+        check h.text == want
+        check h.hasFlatText
+        check h.text == want
+        check h.textLen == want.len
+        check flatMaterialisations - before == 1
+
   suite "a view's line index is the document's rope":
     test "a keystroke moves the index without shifting every line after it":
       # PLAT-94 deliverable 4: a front end's line index over the core's
