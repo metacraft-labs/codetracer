@@ -1224,6 +1224,16 @@ impl ExprLoader {
                 Lang::Leo
             } else if extension == "sw" {
                 Lang::Sway
+            } else if extension == "move" {
+                Lang::Move
+            } else if extension == "cdc" {
+                Lang::Cadence
+            } else if extension == "ak" {
+                Lang::Aiken
+            } else if extension == "tolk" {
+                Lang::Tolk
+            } else if extension == "masm" {
+                Lang::Masm
             } else {
                 Lang::Unknown
             }
@@ -1439,7 +1449,7 @@ impl ExprLoader {
     }
 
     #[cfg(feature = "syntax-highlight")]
-    fn get_method_name(&self, node: &Node, path: &PathBuf, row: usize) -> Option<String> {
+    fn get_method_name(&self, node: &Node, path: &PathBuf) -> Option<String> {
         let lang = self.get_current_language(path);
         if lang == Lang::Php {
             if let Some(name_node) = node.child_by_field_name("name") {
@@ -1453,10 +1463,9 @@ impl ExprLoader {
             }
             return None;
         }
-        let source_code = self.get_source_line(path, row);
 
-        // Helper function to recursively search for the identifier and return its column range
-        fn find_identifier_range(node: &Node, values: &[String], depth: usize) -> Option<(usize, usize)> {
+        // Helper function to recursively search for the identifier
+        fn find_identifier<'tree>(node: &Node<'tree>, values: &[String], depth: usize) -> Option<Node<'tree>> {
             // Limit recursion depth
             if depth > 5 {
                 return None;
@@ -1464,23 +1473,24 @@ impl ExprLoader {
 
             for child in node.children(&mut node.walk()) {
                 if values.contains(&child.kind().to_string()) {
-                    return Some((child.start_position().column, child.end_position().column));
+                    return Some(child);
                 }
                 // For Nim, the identifier is inside exported_symbol/symbol
                 if (child.kind() == "exported_symbol" || child.kind() == "symbol")
-                    && let Some(range) = find_identifier_range(&child, values, depth + 1)
+                    && let Some(identifier) = find_identifier(&child, values, depth + 1)
                 {
-                    return Some(range);
+                    return Some(identifier);
                 }
             }
             None
         }
 
-        if let Some((start, end)) = find_identifier_range(node, &NODE_NAMES[&lang].values, 0) {
-            return Some(source_code[start..end].to_string());
-        }
-
-        None
+        // The name may stand on a later line than the function begins on: a
+        // Move `#[test]` above `fun` belongs to the function.
+        let name = find_identifier(node, &NODE_NAMES[&lang].values, 0)?;
+        self.get_source_line(path, name.start_position().row + 1)
+            .get(name.start_position().column..name.end_position().column)
+            .map(str::to_string)
     }
 
     /// The line of the first statement in a body node (comments skipped),
@@ -2873,7 +2883,7 @@ impl ExprLoader {
             }
         // extract function names and positions
         } else if NODE_NAMES[&lang].functions.contains(&node.kind().to_string()) {
-            if let Some(name) = self.get_method_name(node, path, row) {
+            if let Some(name) = self.get_method_name(node, path) {
                 info!("register functions from {} to {}", start.0, end.0);
                 for i in start.0..end.0 + 1 {
                     self.processed_files
@@ -5270,6 +5280,122 @@ fn compute_reward(stake: u128, rate: u128) -> u128 {
             ..Location::default()
         };
         assert_eq!(loader.get_first_last_fn_lines(&loc), (1, 7));
+    }
+
+    /// A language with node names but no extension is never chosen for a file:
+    /// its files are read with the Rust grammar and lose their loops, names and
+    /// function lines. That is how Move, Cadence, Aiken, Tolk and Masm were.
+    #[cfg(feature = "syntax-highlight")]
+    #[test]
+    fn every_language_with_node_names_has_an_extension() {
+        let loader = ExprLoader::reading_host(CoreTrace::default());
+        let extensions = [
+            "nr", "rb", "c", "cpp", "cc", "pas", "rs", "py", "nim", "go", "js", "sh", "zsh", "d", "sol", "php",
+            "cairo", "circom", "leo", "sw", "move", "cdc", "ak", "tolk", "masm",
+        ];
+        let reached: Vec<Lang> = extensions
+            .iter()
+            .map(|extension| loader.get_current_language(&PathBuf::from(format!("src/a.{extension}"))))
+            .collect();
+        let unreached: Vec<&Lang> = NODE_NAMES.keys().filter(|lang| !reached.contains(lang)).collect();
+        assert!(unreached.is_empty(), "no file extension leads to {unreached:?}");
+    }
+
+    /// Move 2024 as Sui writes it (`let mut`, method calls), which the Move
+    /// grammar reads with an error at each `mut`: the loop, the function's
+    /// lines and the names must be found all the same.
+    #[cfg(feature = "syntax-highlight")]
+    #[test]
+    fn move_source_parses_functions_loops_and_line_vars() {
+        let src = "\
+module vault::vault {
+  fun sum(stakes: &vector<u64>): u64 {
+    let mut total: u64 = 0;
+    let mut i: u64 = 0;
+    let count = stakes.length();
+    while (i < count) {
+      total = total + stakes[i];
+      i = i + 1;
+    };
+    total
+  }
+
+  #[test]
+  fun a_test_with_a_name_longer_than_its_attribute() {
+    assert!(sum(&vector[1, 2]) == 3, 0);
+  }
+}
+";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault.move");
+        std::fs::write(&path, src).unwrap();
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
+        loader.load_file(&path).expect("load vault.move");
+        let vars_at = |line: i64| -> Vec<String> {
+            loader.processed_files[&path]
+                .variables
+                .get(&Position(line))
+                .cloned()
+                .unwrap_or_default()
+        };
+        assert!(vars_at(3).contains(&"total".to_string()), "{:?}", vars_at(3));
+        assert!(vars_at(8).contains(&"i".to_string()), "{:?}", vars_at(8));
+        let shape = loader.get_loop_shape(Position(6), &path).expect("the while loop");
+        assert_eq!((shape.first.0, shape.last.0), (6, 9));
+        let loc = Location {
+            path: path.to_string_lossy().into_owned(),
+            line: 7,
+            ..Location::default()
+        };
+        assert_eq!(loader.get_first_last_fn_lines(&loc), (2, 11));
+        // The attribute belongs to the function, whose name is a line below.
+        let (name, first, last) = loader.processed_files[&path].functions[&Position(15)][0].clone();
+        assert_eq!(name, "a_test_with_a_name_longer_than_its_attribute");
+        assert_eq!((first.0, last.0), (13, 16));
+    }
+
+    #[cfg(feature = "syntax-highlight")]
+    #[test]
+    fn cadence_source_parses_functions_loops_and_line_vars() {
+        let src = "\
+access(all) contract Vault {
+    access(all) fun sum(shares: [UInt64]): UInt64 {
+        var total: UInt64 = 0
+        var i = 0
+        while i < shares.length {
+            total = total + shares[i]
+            i = i + 1
+        }
+        for share in shares {
+            total = total + share
+        }
+        return total
+    }
+}
+";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Vault.cdc");
+        std::fs::write(&path, src).unwrap();
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
+        loader.load_file(&path).expect("load Vault.cdc");
+        let vars_at = |line: i64| -> Vec<String> {
+            loader.processed_files[&path]
+                .variables
+                .get(&Position(line))
+                .cloned()
+                .unwrap_or_default()
+        };
+        assert!(vars_at(6).contains(&"total".to_string()), "{:?}", vars_at(6));
+        for (header, last) in [(5, 8), (9, 11)] {
+            let shape = loader.get_loop_shape(Position(header), &path).expect("a loop");
+            assert_eq!((shape.first.0, shape.last.0), (header, last));
+        }
+        let loc = Location {
+            path: path.to_string_lossy().into_owned(),
+            line: 6,
+            ..Location::default()
+        };
+        assert_eq!(loader.get_first_last_fn_lines(&loc), (2, 13));
     }
 
     #[test]

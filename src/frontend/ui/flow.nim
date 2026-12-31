@@ -3318,9 +3318,12 @@ proc recalculateMaxFlowLineWidth*(self: FlowComponent) =
       self.maxFlowLineWidth = sourceLength
 
 proc addStepValues*(self: FlowComponent, step: FlowLayoutStep) =
+  # The round shown, not the round of the step the loop's control was built
+  # from: a recorder that steps on the header only on the way in leaves the
+  # control on the first round's step, and the later rounds were never drawn.
   if (step.loopIndex == 0 and step.iteration == 0) or
       (self.flowLoops.hasKey(self.flow.loops[step.loopIndex].registeredLine) and
-      self.flowLoops[self.flow.loops[step.loopIndex].registeredLine].loopStep.iteration == step.iteration):
+      self.shownPassOf(step.loopIndex) == step.iteration):
     if step.loopIndex != 0:
       for key, _ in self.flow.passTable(step.loopIndex, step.iteration):
         self.flow.relevantStepCount.add(key)

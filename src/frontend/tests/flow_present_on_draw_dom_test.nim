@@ -311,6 +311,17 @@ proc secondLineInOneRound(): FlowLayoutWindow =
     (4, 1, 0, 100), (5, 1, 0, 101), (6, 1, 0, 102), (4, 1, 1, 110), (6, 1, 1, 111),
     (4, 0, 0, 120), (5, 0, 0, 121), (14, 0, 0, 122)])
 
+proc headerOnlyOnTheWayIn(): FlowLayoutWindow =
+  ## A loop on lines 4..6 with three rounds whose header has a step only when
+  ## the loop begins, as the Cadence recorder writes a `while` and PHP a
+  ## `foreach`.
+  windowOf(@[
+      FlowLayoutLoop(base: -1),
+      FlowLayoutLoop(base: -1, first: 4, last: 6, registeredLine: 4, iteration: 3,
+                     rrTicksForIterations: @[100, 110, 120])], [
+    (4, 1, 0, 100), (5, 1, 0, 101), (6, 1, 0, 102), (5, 1, 1, 110), (6, 1, 1, 111),
+    (5, 1, 2, 120), (6, 1, 2, 121), (14, 0, 0, 130)])
+
 proc oneAfterTheOther(): FlowLayoutWindow =
   ## Two loops, on lines 4..5 and 8..9, with two rounds each.
   windowOf(@[
@@ -560,6 +571,38 @@ suite "a loop's header over two lines":
       fresh.reloadFlow()
       ck (if ui == FlowParallel: fresh.shownOn(5).len else: fresh.multilineOn(5).len) == 1
       fresh.clear()
+
+suite "a loop whose header has a step only on the way in":
+
+  const stops = [ # ticks, line of the stop, and the step beside lines 5 and 6
+    (101, 5, 1, 2), (110, 5, 3, 4), (121, 6, 5, 6), (130, 14, 5, 6), (111, 6, 3, 4), (102, 6, 1, 2)]
+
+  test "the later rounds show their values, moving in place and drawn anew":
+    for ui in [FlowParallel, FlowMultiline]:
+      let moved = stoppedIn(headerOnlyOnTheWayIn(), 100, ui)
+      for (ticks, line, first, second) in stops:
+        checkpoint $ui & " at " & $ticks
+        moved.moveTo(ticks, line)
+        moved.reloadFlow() # as the editor's deferred drawing does after a move
+        let fresh = stoppedIn(headerOnlyOnTheWayIn(), ticks, ui)
+        for fc in [moved, fresh]:
+          if ui == FlowParallel:
+            ck fc.shownOn(5) == @[first]
+            ck fc.shownOn(6) == @[second]
+          else:
+            ck fc.multilineOn(5) == @[$first]
+            ck fc.multilineOn(6) == @[$second]
+        fresh.clear()
+      moved.clear()
+
+  test "a round chosen by hand shows its values once the debugger is there":
+    let fc = stoppedIn(headerOnlyOnTheWayIn(), 101)
+    discard fc.showLoopIteration(1, 2, 4)
+    fc.moveTo(120, 5) # the round's first body line, where the choice jumps to
+    fc.reloadFlow()
+    ck fc.shownOn(5) == @[5]
+    ck fc.shownOn(6) == @[6]
+    fc.clear()
 
 suite "a round chosen by hand, until the debugger has arrived":
 
