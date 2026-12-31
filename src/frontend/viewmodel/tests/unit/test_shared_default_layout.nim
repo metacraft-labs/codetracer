@@ -243,8 +243,10 @@ suite "PLAT-45 deliverable 1 — LayoutSchemaVersion 3 -> 4 (and PLAT-48's 5, PL
   # A docked pane's open size (`openShare`, PLAT-20 residue 3) bumped it to
   # 12; a v11 document is re-stamped. A layout's zoom (`zoom`, the tiling
   # gestures' zoom state) bumped it to 13; a v12 document is re-stamped.
-  test "the version is 14 and the chain still starts at 1":
-    ck LayoutSchemaVersion == 14
+  # `paneCi` bumped it to 14 and `paneSequenceDiagram` to 15; each older
+  # document is re-stamped.
+  test "the version is 15 and the chain still starts at 1":
+    ck LayoutSchemaVersion == 15
     ck FirstLayoutSchemaVersion == 1
 
   test "every committed v3 document restores unchanged, migrated to the current version":
@@ -276,7 +278,7 @@ suite "PLAT-45 deliverable 1 — LayoutSchemaVersion 3 -> 4 (and PLAT-48's 5, PL
   test "a current document naming the new panes round-trips":
     let layout = initLayout(sharedDefaultLayout().tree)
     let doc = saveLayout(layout)
-    ck doc["version"].getInt == 14
+    ck doc["version"].getInt == 15
     let back = restoreLayoutDocument(parseJson($doc))
     ck equalTrees(back.tree, layout.tree)
     ck panesOf(back.tree) == panesOf(layout.tree)
@@ -285,7 +287,7 @@ suite "PLAT-45 deliverable 1 — LayoutSchemaVersion 3 -> 4 (and PLAT-48's 5, PL
     var doc = saveLayout(initLayout(defaultReplayLayout()))
     doc["version"] = %3
     let back = restoreLayoutDocument(doc)
-    ck back.version == 14
+    ck back.version == 15
     ck equalTrees(back.tree, defaultReplayLayout())
 
   test "a v4 document as the previous build wrote it restores exactly, docked panes included":
@@ -301,7 +303,7 @@ suite "PLAT-45 deliverable 1 — LayoutSchemaVersion 3 -> 4 (and PLAT-48's 5, PL
       for field in ["beside", "weight"]:
         if d.hasKey(field): d.delete(field)
     let back = restoreLayoutDocument(doc)
-    ck back.version == 14
+    ck back.version == 15
     ck equalTrees(back.tree, docked.layout.tree)
     ck back.docked.len == 1
     ck back.docked[0].pane == paneFileTree and back.docked[0].edge == leLeft
@@ -341,7 +343,7 @@ suite "PLAT-51 — LayoutSchemaVersion 5 -> 6: the Timeline panel is removed":
         {"kind": "pane", "pane": "timeline", "weight": 1.0},
         {"kind": "pane", "pane": "terminalOutput", "weight": 1.0}]}]})
     let back = restoreLayoutDocument(doc)
-    ck back.version == 14
+    ck back.version == 15
     ck ofTree(back.tree).canonical ==
       "column(editor,stack[eventLog*,terminalOutput])"
     ck validate(back, {}).len == 0

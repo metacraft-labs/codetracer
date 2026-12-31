@@ -230,6 +230,7 @@ import ./terminal_output_leaf
 import ./search_results_leaf   # PLAT-57: Find in Files, drawn natively
 import ./test_results_leaf     # PLAT-53: Test Results, drawn natively
 import ./ci_panel_leaf         # CTFEAT-M4: CI panel, drawn natively
+import ./sequence_diagram_pane   # the multi-process Sequence Diagram, drawn natively
 import ../viewmodel/viewmodels/ci_panel_vm
 import ../viewmodel/host/native_ci_host   # CTFEAT-M4: `ct ci --json` behind it
 import ./problems_leaf         # PLAT-55: Problems, drawn natively
@@ -1322,6 +1323,8 @@ proc syncTestsTabs()
 
 proc drawTestsPane(r: GpuiRenderer)
 proc drawCiPane(r: GpuiRenderer)
+proc drawSequenceDiagramWindowPane(r: GpuiRenderer)
+  ## Forward-declared; defined beside the CI pane's drawing.
 proc drawRequestsPane(r: GpuiRenderer)
 proc drawConstraintsPane(r: GpuiRenderer)
   ## PLAT-62: forward-declared; defined beside the Requests pane's drawing.
@@ -1603,6 +1606,9 @@ var
   gCiVM: CiPanelVM = nil
     ## CTFEAT-M4 (CIP-AREQ2/3): narrow-sidebar CodeTracer CI ViewModel.
   gCiPane: GCiPane = initGCiPane()
+  gSequenceDiagram: GpuiSequenceDiagram = initGpuiSequenceDiagram()
+    ## The multi-process Sequence Diagram: the shown session's binding
+    ## (made when the pane is on screen) and the leaf's viewport.
   gCiHost: NativeCiHost = nil
     ## CTFEAT-M4: the host that runs `ct ci --json …` for `gCiVM`
     ## (`viewmodel/host/native_ci_host`), created with it.
@@ -2879,6 +2885,8 @@ proc drawArrangement(r: GpuiRenderer): bool =
   drawTestsPane(r)
   # CTFEAT-M4: narrow-sidebar CodeTracer CI panel.
   drawCiPane(r)
+  # The multi-process Sequence Diagram, from the shown session's.
+  drawSequenceDiagramWindowPane(r)
   # PLAT-58: and the Requests pane from the session's.
   drawRequestsPane(r)
   # PLAT-62: and the Constraints pane from the window's.
@@ -4225,6 +4233,40 @@ proc drawCiPane(r: GpuiRenderer) =
   if drawCiPanel(r, pane, gCiVM, gCiPane, body):
     applyTextFaces(r, pane)
 
+proc sequenceDiagramBody(): PxRect =
+  ## The Sequence Diagram's body in window pixels — revealed, docked open,
+  ## or the visible tab of a box — or a zero rectangle.
+  if gGestures.revealing and gGestures.reveal.pane == paneSequenceDiagram:
+    return dockedBodyOf(gGeom.revealRectOf(gGestures.reveal.edge))
+  if not gGeom.openDock.isEmpty and
+     gGeom.openDockPane == $paneSequenceDiagram:
+    return dockedBodyOf(gGeom.openDock)
+  let i = gGeom.tabsNodeOfPane($paneSequenceDiagram)
+  if i < 0:
+    return PxRect()
+  let n = gGeom.nodes[i]
+  if n.panes.len > 0 and n.active >= 0 and n.active < n.panes.len and
+     n.panes[n.active] != $paneSequenceDiagram:
+    return PxRect()
+  n.body
+
+proc drawSequenceDiagramWindowPane(r: GpuiRenderer) =
+  ## The multi-process Sequence Diagram, drawn natively from the shown
+  ## session's `SequenceDiagramVM`. The session is bound the first time the
+  ## pane is on screen (and again after a switch to another session), as the
+  ## desktop binds it when `Content.SequenceDiagram` mounts.
+  let pane = gPanes.getOrDefault($paneSequenceDiagram)
+  if pane.isNil:
+    return
+  let body = sequenceDiagramBody()
+  # The session THIS window shows (a window per session, `GpuiShell`), not
+  # the app's active one.
+  let slot = gShell.app.slot(gShell.sessionOf(gWindow))
+  if body.w > 0 and gSequenceDiagram.bindSequenceDiagram(slot):
+    traceGesture("sequence diagram: bound to the shown session")
+  if drawSequenceDiagramPane(r, pane, gSequenceDiagram, body):
+    applyTextFaces(r, pane)
+
 proc drawTestsPane(r: GpuiRenderer) =
   ## PLAT-53: draw Test Results from the window's ViewModel, natively,
   ## replacing whatever the leaf held.
@@ -4331,6 +4373,8 @@ proc pressConstraints(r: GpuiRenderer; x, y: int; right = false): bool
   ## PLAT-53: forward-declared; defined beside the Test Results host.
 proc pressCi(r: GpuiRenderer; x, y: int): bool
   ## CTFEAT-M4: forward-declared; defined beside the Constraints pane's keys.
+proc pressSequenceDiagramOnWindow(r: GpuiRenderer; x, y: int): bool
+  ## Forward-declared; defined beside the CI pane's presses.
 proc pressAgent(r: GpuiRenderer; x, y: int): bool
 proc runAgentPrompt(r: GpuiRenderer; text: string)
 proc pressProblems(r: GpuiRenderer; x, y: int): bool
@@ -4933,6 +4977,14 @@ proc windowPointer(r0: GpuiRenderer; kind: GpuiEventKind; x, y: int;
     if pressCi(r, x, y):
       gFocusShown = true
       return
+    # The Sequence Diagram's presses (a message's sender or receiver end, a
+    # counter, a participant, the scrubber), which focus it.
+    if pressSequenceDiagramOnWindow(r, x, y):
+      gFocusShown = true
+      if gFocusPane != $paneSequenceDiagram:
+        focusWindowPane(r, $paneSequenceDiagram)
+        discard drawArrangement(r)
+      return
     # PLAT-61: the Shell pane's presses (a recorded command's gutter, the
     # scrubber, the output — which focuses it, so the keys go to its shell).
     if pressShell(r, x, y):
@@ -5082,6 +5134,9 @@ proc windowPointer(r0: GpuiRenderer; kind: GpuiEventKind; x, y: int;
                                           y, dragging = true)
         drawConstraintsPane(r)
       return
+    if gSequenceDiagram.dragSequenceDiagram(sequenceDiagramBody(), y):
+      drawSequenceDiagramWindowPane(r)
+      return
     if gAgent.dragging:
       let h = agentHost()
       if not h.isNil:
@@ -5137,6 +5192,8 @@ proc windowPointer(r0: GpuiRenderer; kind: GpuiEventKind; x, y: int;
       return
     if gConstraintsPane.dragging:
       gConstraintsPane.dragging = false
+      return
+    if gSequenceDiagram.releaseSequenceDiagram():
       return
     if releaseVisual(r, x, y):
       return
@@ -11885,6 +11942,25 @@ proc pressCi(r: GpuiRenderer; x, y: int): bool =
   armRecordTick()
   true
 
+proc pressSequenceDiagramOnWindow(r: GpuiRenderer; x, y: int): bool =
+  ## A press on the Sequence Diagram, as the leaf resolves and applies it: a
+  ## sender or receiver end jumps to that process at that moment (the
+  ## desktop's click), a counter steps, a participant filters, the scrubber
+  ## moves the view.
+  if not gSequenceDiagram.pressSequenceDiagram(sequenceDiagramBody(), x, y):
+    return false
+  drawSequenceDiagramWindowPane(r)
+  true
+
+proc sequenceDiagramKey(r: GpuiRenderer; operation: string): bool =
+  ## The focused Sequence Diagram's keys — the desktop component's
+  ## (`ui/sequence_diagram.nim`), as list operations.
+  if not gSequenceDiagram.sequenceDiagramOperation(sequenceDiagramBody(),
+                                                   operation):
+    return false
+  drawSequenceDiagramWindowPane(r)
+  true
+
 proc constraintsKey(r: GpuiRenderer; operation: string): bool =
   ## PLAT-62 from the keyboard, the pane focused: the `list.*` moves select a
   ## row, `list.activate` opens its source, `list.copy` copies its name.
@@ -12216,6 +12292,9 @@ proc redrawPaneOf(r: GpuiRenderer; pane: PaneKind) =
     return
   if pane == paneCi:
     drawCiPane(r)
+    return
+  if pane == paneSequenceDiagram:
+    drawSequenceDiagramWindowPane(r)
     return
   if pane == paneAgentActivity:
     drawAgentPane(r)
@@ -14712,6 +14791,9 @@ proc buildWindowOperationTables(r: GpuiRenderer) =
             ask(lowLevelStep(r, c.name)))
   # PLAT-63: and the focused Verification pane's.
   paneTable("pane:verification", ListNames, ask(verificationKey(r, c.name)))
+  # And the focused Sequence Diagram's: the desktop component's keys.
+  paneTable("pane:sequenceDiagram", SequenceDiagramOperations,
+            ask(sequenceDiagramKey(r, c.name)))
   # The rest of the list table, on the focused call trace; another pane's press
   # stays inert and says so.
   paneTable("pane:calltrace",

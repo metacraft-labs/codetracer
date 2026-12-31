@@ -43,6 +43,7 @@ func gpuiPaneName*(kind: PaneKind): string =
   of paneShaderDebug: "Shader Debug"
   of paneMacroExpansion: "Macro Expansion"
   of paneCi: "CI"
+  of paneSequenceDiagram: "Sequence Diagram"
 
 func desktopTabTitle*(kind: PaneKind): string =
   ## What the desktop's tab says for a built-in pane: its content's name split

@@ -106,6 +106,7 @@ import viewmodels/macro_expansion_vm   # §E15: the Macro Expansion pane
 import viewmodels/verification_vm   # PLAT-63: the Verification pane
 import viewmodels/visual_replay_panes_vm   # PLAT-59: the Visual Replay panes
 import viewmodels/ci_panel_vm   # CTFEAT-M4: CodeTracer CI narrow sidebar pane
+import viewmodels/sequence_diagram_vm   # the multi-process Sequence Diagram pane
 
 import ct_docking_layout/layout_model
 import headless_app/codetracer_panes
@@ -192,7 +193,11 @@ const
                                          paneMacroExpansion,
                                          # CTFEAT-M4 (`CIP-AREQ2`, `CIP-AREQ3`):
                                          # CodeTracer CI narrow sidebar panel.
-                                         paneCi}
+                                         paneCi,
+                                         # The multi-process Sequence
+                                         # Diagram, from the session's
+                                         # `SequenceDiagramVM`.
+                                         paneSequenceDiagram}
     ## The panes expressed in the vocabulary. A CLOSED SET a test asserts, not
     ## a list a reader infers from which procs exist.
 
@@ -1386,6 +1391,60 @@ proc ciPaneView*(vm: CiPanelVM): PaneView =
   result.root = viewTreeNode("ci", "CI", children, expanded = true)
   result.entries = entriesOf(result.root)
 
+const SequenceDiagramTitle* = "Sequence Diagram"
+  ## The pane's caption: the desktop's component title
+  ## (`sequence_diagram_binding.sequenceDiagramComponentJson`).
+
+proc sequenceDiagramPaneView*(vm: SequenceDiagramVM): PaneView =
+  ## The multi-process Sequence Diagram, from the session's
+  ## `SequenceDiagramVM`: one line naming the participants (the processes,
+  ## the desktop's lifeline headers), then the loaded window's messages, one
+  ## row each — `<from> ───▶ <to> <topic>` — the selected one highlighted.
+  ## A front-end that draws the pane natively (GPUI's
+  ## `sequence_diagram_leaf`, the terminal's `sequence_diagram_view`) reads
+  ## the same ViewModel; this is the portable reading of it.
+  result.pane = paneSequenceDiagram
+  if vm.isNil:
+    result.report = "the Sequence Diagram has no ViewModel; the session " &
+                    "has not built its panes"
+    result.root = viewText("sequenceDiagram.report", result.report)
+    result.entries = entriesOf(result.root)
+    return
+  let participants = vm.participants.val
+  proc nameOf(i: int): string =
+    if i >= 0 and i < participants.len: participants[i].label else: "?"
+  var names: seq[string] = @[]
+  for p in participants:
+    names.add p.label
+  var children = @[viewText("sequenceDiagram.participants",
+                            $participants.len & " participants: " &
+                            names.join(", "))]
+  if vm.errorMessage.val.len > 0:
+    children.add viewText("sequenceDiagram.error", vm.errorMessage.val)
+  var rows: seq[ViewOption] = @[]
+  var highlight = 0
+  let selected = vm.selectedEdgeIndex.val
+  for i, e in vm.windowEdges.val:
+    var targets: seq[string] = @[]
+    for t in e.toParticipants:
+      targets.add nameOf(t)
+    let arrow = if targets.len > 0: " ───▶ " & targets.join(", ") else: ""
+    var label = nameOf(e.fromParticipant) & arrow & " " & e.topic
+    if e.label.len > 0: label.add " · " & e.label
+    rows.add ViewOption(id: "sequenceDiagram.edge-" & $e.index, label: label)
+    if selected.isSome and selected.get == e.index:
+      highlight = i
+  if rows.len > 0:
+    children.add viewList("sequenceDiagram.edges", rows, highlight)
+  else:
+    children.add viewText("sequenceDiagram.empty",
+      if vm.loading.val: "Loading sequence window..."
+      else: "No sequence events in window")
+    result.report = "no sequence events"
+  result.root = viewTreeNode("sequenceDiagram", SequenceDiagramTitle,
+                             children, expanded = true)
+  result.entries = entriesOf(result.root)
+
 proc paneView*(kind: PaneKind; vm: ViewModel; budget: Budget;
                medium: string): PaneView =
   ## **The ONE entry point a front-end calls.**
@@ -1438,3 +1497,4 @@ proc paneView*(kind: PaneKind; vm: ViewModel; budget: Budget;
   of paneMacroExpansion: macroExpansionPaneView(MacroExpansionVM(vm))
   # CTFEAT-M4 (`CIP-AREQ2`, `CIP-AREQ3`).
   of paneCi: ciPaneView(CiPanelVM(vm))
+  of paneSequenceDiagram: sequenceDiagramPaneView(SequenceDiagramVM(vm))

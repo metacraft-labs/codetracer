@@ -78,6 +78,8 @@ import ./views/problems_pane
 import ./views/requests_pane   # PLAT-58
 import ./views/low_level_code_pane   # PLAT-60
 import ./views/macro_expansion_pane   # Editor-Hosted-Front-Ends §E15
+import ../sequence_diagram_view   # the multi-process Sequence Diagram
+import headless_app/sequence_diagram_binding   # …bound to the session when it opens
 import ./views/verification_pane     # PLAT-63
 import ./views/constraints_pane   # PLAT-62
 import ./views/shell_session_pane   # PLAT-61
@@ -885,6 +887,14 @@ type
       ## §E15: an expansion opened in a HOSTED session, whose layout is the
       ## pane server's: the server places the Macro Expansion pane beside the
       ## source on its next publish and clears this.
+    sequenceDiagram*: SequenceDiagramPaneBinding
+      ## The multi-process Sequence Diagram's binding to the active session
+      ## (`mountSequenceDiagramPane`), made the first time the pane is on
+      ## screen and again when the session's ViewModel is another one; nil
+      ## before. The pane draws its `vm` (`sequenceDiagramLines`).
+    sequenceView*: TuiSequenceViewState
+      ## The Sequence Diagram's own viewport: its first message, and how
+      ## many the last frame showed.
 
 const
   QuitDetail* = "quit"
@@ -10681,6 +10691,54 @@ proc runCiKeyOperation(rt: TuiRuntime; operation: string;
     true
   else: false
 
+proc runSequenceDiagramKeyOperation(rt: TuiRuntime; operation: string;
+                                    outcome: var RuntimeOutcome): bool =
+  ## The Sequence Diagram FROM THE KEYBOARD, while it has the focus: the keys
+  ## the desktop's component takes (`ui/sequence_diagram.nim`) — the next and
+  ## previous message (`onDown` / `onUp`, and the modal bases' `j` / `k`,
+  ## which arrive as the editor's line scrolls), the first and last
+  ## (`onGotoStart` / `onGotoEnd`), each by the desktop's own rule
+  ## (`moveSequenceSelection`: from the loaded window's first message when
+  ## none is selected, clamped to the loaded window) and then kept in view;
+  ## and Enter (`onEnter`), which jumps to the selected message's sender —
+  ## that process, at that moment (`handleTuiSequenceKey`). Answers whether
+  ## `operation` was the pane's; nothing else is.
+  if rt.sequenceDiagram.isNil:
+    return false
+  let vm = rt.sequenceDiagram.vm
+  let moved =
+    case operation
+    of "list.focus-next", "editor.scroll-line-down":
+      vm.moveSequenceSelection(1)
+    of "list.focus-previous", "editor.scroll-line-up":
+      vm.moveSequenceSelection(-1)
+    of "list.focus-first":
+      vm.moveSequenceSelection(0, absolute = true)
+    of "list.focus-last":
+      if vm.totalCount.val > 0:
+        vm.moveSequenceSelection(vm.totalCount.val - 1, absolute = true)
+      else: none(int)
+    of "list.activate":
+      if not handleTuiSequenceKey(rt.sequenceView, vm, "Enter"):
+        return false
+      outcome.repaint = true
+      return true
+    else:
+      return false
+  if moved.isNone:
+    return false
+  # Kept in view as the view keeps its own moves (`handleTuiSequenceKey`).
+  let rows = max(1, rt.sequenceView.viewportRows)
+  let at = moved.get
+  if at < rt.sequenceView.scrollTop:
+    rt.sequenceView.scrollTop = at
+  elif at >= rt.sequenceView.scrollTop + rows:
+    rt.sequenceView.scrollTop = at - rows + 1
+  vm.onViewportScroll(rt.sequenceView.scrollTop * SequenceRowHeightPx,
+                      rows * SequenceRowHeightPx)
+  outcome.repaint = true
+  true
+
 proc runTestsKeyOperation(rt: TuiRuntime; operation: string;
                           outcome: var RuntimeOutcome): bool =
   ## PLAT-53 FROM THE KEYBOARD, while Test Results has the focus (§8.4): Up /
@@ -11044,6 +11102,18 @@ proc buildOperationTables(rt: TuiRuntime) =
   ciTable.onEach(ListMoveOperations & @["list.activate"],
                  ask(rt.runCiKeyOperation(c.name, outcome)))
   hub.add ciTable
+
+  # The Sequence Diagram's messages: the desktop component's keys.
+  let sequenceTable = newOperationTable[ContextTarget, RuntimeOutcome](
+    "pane:sequenceDiagram",
+    proc(): bool = focusedOn(paneSequenceDiagram) and
+                   not rt.sequenceDiagram.isNil)
+  sequenceTable.onEach(@["list.focus-next", "list.focus-previous",
+                        "list.focus-first", "list.focus-last",
+                        "list.activate", "editor.scroll-line-down",
+                        "editor.scroll-line-up"],
+                       ask(rt.runSequenceDiagramKeyOperation(c.name, outcome)))
+  hub.add sequenceTable
 
   proc problemsTable(owner: string; active: proc(): bool {.closure.}) =
     let t = newOperationTable[ContextTarget, RuntimeOutcome](owner, active)
@@ -12374,6 +12444,51 @@ proc contributedPaneModel(rt: TuiRuntime; model: var ShellModel) =
       model.sourceMarkers.add SourceDecorationMark(
         line: d.line, glyph: d.glyph, text: d.text, plugin: d.plugin)
 
+proc sequenceDiagramArea(rt: TuiRuntime): CellArea =
+  ## The Sequence Diagram below its strip, or an empty rectangle when the
+  ## pane is not on screen.
+  let under = rt.paneAreaOf(paneSequenceDiagram)
+  CellArea(col: under.col, row: under.row + 1, width: under.width,
+           height: rt.paneBodyRows(paneSequenceDiagram))
+
+proc syncSequenceDiagram(rt: TuiRuntime) =
+  ## Bind the Sequence Diagram to the active session while the pane is on
+  ## screen, as the desktop binds it when `Content.SequenceDiagram` mounts
+  ## (`ui/panel_host.nim`): once per session ViewModel, so a switch to
+  ## another session binds that one, and a session not launched yet (no
+  ## ViewModel) leaves it unbound.
+  let area = rt.sequenceDiagramArea()
+  if area.width <= 0 or area.height <= 0:
+    return
+  let slot = rt.app.shell.activeSlot()
+  if slot.isNil or not slot.sequenceDiagramIsLive():
+    rt.sequenceDiagram = nil
+    return
+  if rt.sequenceDiagram.isNil or
+     rt.sequenceDiagram.vm != slot.sequenceDiagramVM():
+    rt.sequenceDiagram = slot.mountSequenceDiagramPane()
+    rt.sequenceView = initTuiSequenceViewState(area.height)
+
+proc sequenceDiagramLines*(rt: TuiRuntime): seq[string] =
+  ## The Sequence Diagram's frame for the pane's current rectangle
+  ## (`renderTuiSequenceDiagram` over the bound ViewModel), binding the
+  ## session first when the pane has just come on screen. Empty when the
+  ## pane is not on screen or has nothing to draw from. The view's viewport
+  ## takes the number of messages the frame showed, so the keys keep the
+  ## selected one in it.
+  rt.syncSequenceDiagram()
+  if rt.sequenceDiagram.isNil:
+    return
+  let area = rt.sequenceDiagramArea()
+  if area.width <= 0 or area.height <= 0:
+    return
+  let frame = renderTuiSequenceDiagram(rt.sequenceDiagram.vm, rt.sequenceView,
+                                       area.width, area.height)
+  if frame.visibleEnd >= frame.visibleStart:
+    rt.sequenceView.viewportRows =
+      max(1, frame.visibleEnd - frame.visibleStart + 1)
+  frame.lines
+
 proc shellScreenOf*(rt: TuiRuntime): ShellScreen =
   ## The whole frame for this runtime, at its current size.
   ##
@@ -12406,6 +12521,9 @@ proc shellScreenOf*(rt: TuiRuntime): ShellScreen =
   # once writable, and its selection over the recording's source while not;
   # PLAT-70: its horizontal view, the caret followed.
   rt.editorPaneModel(model, follow = true)
+  # The multi-process Sequence Diagram, rendered from the session's
+  # `SequenceDiagramVM` for the rectangle it is painted into.
+  model.sequenceLines = rt.sequenceDiagramLines()
   if rt.shownZoom.active or rt.hostingPane:
     # `layout.zoom`: the zoomed pane's region of the SAME tree, so
     # `projectLayout`'s totality checks apply to the zoomed screen unchanged.

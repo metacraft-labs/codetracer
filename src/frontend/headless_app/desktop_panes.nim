@@ -155,7 +155,13 @@ const
     # Files / VCS / Tests / CI.
     paneCi: DesktopPane(placement: dpLayout,
                         content: Content.CI,
-                        label: "ciComponent-0")]
+                        label: "ciComponent-0"),
+    # The multi-process Sequence Diagram: a GoldenLayout component of its
+    # own, with the label `sequence_diagram_binding.sequenceDiagramComponentJson`
+    # gives it, and no default places.
+    paneSequenceDiagram: DesktopPane(placement: dpLayout,
+                                     content: Content.SequenceDiagram,
+                                     label: "sequenceDiagramComponent-0")]
     ## **THE TABLE.** Indexed by `PaneKind`, so a `PaneKind` added without a
     ## row does not compile. One-to-one on the rows that have a `Content`
     ## (the `dpNone` rows — flow and the macro expansions, both overlays of

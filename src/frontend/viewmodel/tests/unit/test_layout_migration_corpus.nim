@@ -26,7 +26,7 @@ import headless_app/codetracer_panes
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 16
+const ExpectedAssertions = 17
 
 var countedAssertions = 0
 
@@ -118,6 +118,12 @@ const
         {"kind": "stack", "activeIndex": 0, "children": [
           {"kind": "pane", "pane": "fileTree"},
           {"kind": "pane", "pane": "ci"}]},
+        {"kind": "pane", "pane": "editor"}]},
+        "docked": []}"""),
+    (15, """{"version": 15, "layout": {"kind": "row", "children": [
+        {"kind": "stack", "activeIndex": 1, "children": [
+          {"kind": "pane", "pane": "eventLog"},
+          {"kind": "pane", "pane": "sequenceDiagram"}]},
         {"kind": "pane", "pane": "editor"}]},
         "docked": []}""")]
   RecordedThrough = 12

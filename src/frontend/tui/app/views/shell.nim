@@ -154,6 +154,11 @@ type
     extensionsVM*: ExtensionsPageVM
       ## EXT-AREQ1: when non-nil and `isOpen.val`, renders the Extensions
       ## Marketplace virtual page inside the main editor pane.
+    sequenceLines*: seq[string]
+      ## The multi-process Sequence Diagram's frame, one string per row, as
+      ## the runtime rendered it for the pane's rectangle
+      ## (`runtime.sequenceDiagramLines`); empty while the pane has nothing
+      ## to draw from.
     fileInfo*: string
       ## The status bar's file info — the current file's language and
       ## encoding (`headless_app/footer_info`), drawn first on the status row
@@ -1211,6 +1216,15 @@ proc paintPane(g: var StyledGrid; region: PaneRegion; model: ShellModel;
   elif region.pane == paneCi and model.ci.loaded:
     belowStrip:
       discard paintCiPane(g, content, model.ci)
+  # The multi-process Sequence Diagram — its counters and lifeline headers
+  # are content, so below the strip.
+  elif region.pane == paneSequenceDiagram and model.sequenceLines.len > 0:
+    belowStrip:
+      for i, line in model.sequenceLines:
+        if i >= content.height:
+          break
+        g.paint(content.row + i, content.col, fitCells(line, content.width),
+                CellStyle(role: srChromeText))
   # PLAT-63. VERIFICATION — its status and controls are content, so below
   # the strip.
   elif region.pane == paneVerification and model.verification.loaded:

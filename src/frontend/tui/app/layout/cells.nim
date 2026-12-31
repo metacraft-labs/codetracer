@@ -86,6 +86,10 @@ proc contentMinWidth(kind: PaneKind): int =
   of paneCalltrace: 14  ## `#0 process_item()` truncated but still legible
   of paneState: 14      ## `ptr: 0x7ffd98`
   of paneEventLog: 12
+  # The Sequence Diagram's frame is never narrower than 36 cells
+  # (`sequence_diagram_view.renderTuiSequenceDiagram` clamps to it): a
+  # narrower column would cut its lifelines rather than show fewer.
+  of paneSequenceDiagram: 36
   else: 8
 
 proc minPaneHeight*(kind: PaneKind): int =
@@ -126,6 +130,7 @@ proc terminalPaneName*(kind: PaneKind): string =
   of paneShaderDebug: "Shader Debug"
   of paneMacroExpansion: "Macro Expansion"
   of paneCi: "CI"
+  of paneSequenceDiagram: "Sequence Diagram"
 
 proc minPaneWidth*(kind: PaneKind): int =
   ## The narrowest column a pane can be given: its content's minimum, and

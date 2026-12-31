@@ -530,6 +530,12 @@ proc paneViewModel*(slot: HeadlessSessionSlot; kind: PaneKind): ViewModel =
     # CTFEAT-M4 (`CIP-AREQ2`). Window/tab-scoped `CiPanelVM`, owned by the
     # front-end host rather than the replay session.
     nil
+  of paneSequenceDiagram:
+    # The session's own `SequenceDiagramVM` (built by
+    # `initializePanelViewModels`), the one the desktop's
+    # `Content.SequenceDiagram` draws; a front-end binds it when the pane
+    # opens (`sequence_diagram_binding.mountSequenceDiagramPane`).
+    ViewModel(s.sequenceDiagramVM)
 
 proc paneIsLive*(slot: HeadlessSessionSlot; kind: PaneKind): bool =
   ## Whether the pane has a ViewModel to render. False for every pane of a

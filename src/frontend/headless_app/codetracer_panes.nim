@@ -167,6 +167,17 @@ type
       ## (`Content.CI`), docked in the left sidebar stack alongside
       ## Files / VCS / Tests / CI. Schema version 14; LAST, for the ordinal
       ## reason the PLAT-16 values give.
+    paneSequenceDiagram = "sequenceDiagram"
+      ## The desktop's multi-process Sequence Diagram
+      ## (`Content.SequenceDiagram`, `ui/sequence_diagram.nim`): the
+      ## messages the session's processes exchanged, one lifeline per
+      ## process, a press on a message's end jumping to that process at that
+      ## moment. Drawn from the session's own `SequenceDiagramVM`, bound when
+      ## the pane opens (`sequence_diagram_binding.mountSequenceDiagramPane`,
+      ## as `ui/panel_host.nim` mounts `Content.SequenceDiagram`). In NO
+      ## default layout, and the desktop has no menu entry or shortcut for
+      ## it: a saved arrangement or a layout command places it. Schema
+      ## version 15; LAST, for the ordinal reason the PLAT-16 values give.
 
   PaneRefKind* = enum
     ## PLAT-9 / Extensibility-Model.md §6.1. WHAT KIND OF PANE A SLOT HOLDS.
@@ -667,7 +678,7 @@ func pointerAt*(h: var AutoHideHover; label: Option[PaneRef];
 # ---------------------------------------------------------------------------
 
 const
-  LayoutSchemaVersion* = 14
+  LayoutSchemaVersion* = 15
     ## CODETRACER'S saved-layout version: the number its layout documents
     ## carry under `version`. It moves when CodeTracer's pane VOCABULARY
     ## changes (a pane added, renamed or retired) and when the docking core's
@@ -758,6 +769,12 @@ const
     ##       document, unzoomed, so no vocabulary step is needed; the bump
     ##       makes an older build refuse a document whose zoom it would
     ##       drop. |
+    ## | 14 | `PaneKind` gains `ci` (CTFEAT-M4) — the CodeTracer CI sidebar
+    ##       panel, placed by the shared default beside Files and VCS. Shape
+    ##       unchanged; no vocabulary step is needed. |
+    ## | 15 | `PaneKind` gains `sequenceDiagram` — the desktop's
+    ##       multi-process Sequence Diagram, which no default places. Shape
+    ##       unchanged; no vocabulary step is needed. |
     ##
     ## ### The v2→v3 migration changes nothing, and that is not a reason to
     ## ### have skipped the bump

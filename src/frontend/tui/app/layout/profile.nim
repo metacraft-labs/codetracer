@@ -142,7 +142,10 @@ proc terminalCapability*(): PaneCapability =
      # (`views/macro_expansion_pane.nim`).
      paneMacroExpansion,
      # CTFEAT-M4 (CIP-AREQ3): narrow-sidebar CodeTracer CI pane (`views/ci_panel_pane.nim`).
-     paneCi},
+     paneCi,
+     # The multi-process Sequence Diagram (`tui/sequence_diagram_view.nim`,
+     # over the session's `SequenceDiagramVM`).
+     paneSequenceDiagram},
     [(paneDebugControls, "the terminal draws the debugger controls in its " &
                          "top bar, not as a pane"),
      (paneFlow, "the terminal draws flow inside the source pane")])

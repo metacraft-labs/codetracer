@@ -91,6 +91,47 @@ proc attachSequenceDiagramSession*(slot: HeadlessSessionSlot): SequenceDiagramPa
     calltraceVM: session.calltraceVM,
   )
 
+proc mountSequenceDiagramPane*(slot: HeadlessSessionSlot): SequenceDiagramPaneBinding =
+  ## A native front-end opening the pane. The desktop's mount of
+  ## `Content.SequenceDiagram` (`ui/panel_host.nim`) installs the jump's
+  ## process switch inline (`onSwitchProcess(…, runToEntry = false)`, when
+  ## no host set one), follows the debugger's moves for the playhead and
+  ## asks for the first window, anchored at the current step while the pane
+  ## follows the playhead. This does the same, installing the switch through
+  ## `attachSequenceDiagramSession` — which ALSO wires the Sequence Diagram
+  ## and the Event Log's scroll sync (`wireTimelineScrollSync`, which the
+  ## desktop's mount does not) and copies the process list into the Call
+  ## Trace's picker (`syncCalltraceProcessPicker`, which the desktop gets
+  ## from `setProcessTree` alone). Nil while the session has no
+  ## `SequenceDiagramVM` (not launched yet).
+  result = slot.attachSequenceDiagramSession()
+  if result.isNil:
+    return
+  let session = slot.session.session
+  result.vm.followDebuggerMoves(session.activeProcessRecordingId)
+  result.vm.fetchWindow(0, SequenceDefaultWindowCount,
+                        anchorToCurrentStep = result.vm.followPlayhead.val)
+
+proc moveSequenceSelection*(vm: SequenceDiagramVM; delta: int;
+                            absolute = false): Option[int] =
+  ## The desktop component's selection move (`ui/sequence_diagram.nim`,
+  ## `moveSequenceSelection`, behind its `onUp` / `onDown` / `onGotoStart` /
+  ## `onGotoEnd`), for the native front-ends: by `delta` from the selected
+  ## message — from the loaded window's first one when none is — or to
+  ## `delta` itself when `absolute`, clamped to the LOADED window. The new
+  ## selection, or none (nothing changed) while no window is loaded.
+  if vm.isNil:
+    return none(int)
+  let edges = vm.windowEdges.val
+  if edges.len == 0:
+    return none(int)
+  let firstIdx = edges[0].index
+  let lastIdx = edges[^1].index
+  let current = vm.selectedEdgeIndex.val.get(firstIdx)
+  let next = if absolute: delta else: current + delta
+  result = some(clamp(next, firstIdx, lastIdx))
+  vm.selectedEdgeIndex.val = result
+
 proc setSessionProcesses*(binding: SequenceDiagramPaneBinding;
                           entries: openArray[ProcessTreeEntry];
                           activeRecordingId: string = "") =

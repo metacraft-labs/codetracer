@@ -360,6 +360,8 @@ proc vmFor(pane: PaneKind): ViewModel =
   of paneSearch: ViewModel(s.searchResultsVM)
   of paneScratchpad: ViewModel(s.scratchpadVM)
   of paneShell: ViewModel(s.shellVM)
+  # The multi-process Sequence Diagram: the session's own ViewModel.
+  of paneSequenceDiagram: ViewModel(s.sequenceDiagramVM)
   else: nil
 
 # ---------------------------------------------------------------------------
@@ -657,8 +659,10 @@ suite "PLAT-21: the product's panes, in the vocabulary, on a real recording":
     # (+6). PLAT-51 removes the timeline escape (5 -> 1 assertion: -4).
     # The Low Level Code pane joined the vocabulary panes (+3), and so did
     # the Verification pane (+3), and the Macro Expansion pane
-    # (Editor-Hosted-Front-Ends §E15, +3).
-    expectCount(78)
+    # (Editor-Hosted-Front-Ends §E15, +3). The CI pane (CTFEAT-M4) joined
+    # them without its +3 being added here, and the Sequence Diagram joined
+    # them too (+3): 26 vocabulary panes x 3 + the editor escape's 6.
+    expectCount(84)
 
   liveTest "the entries each pane uses are the ones the module declares":
     publishTracepoints()
@@ -1203,9 +1207,11 @@ suite "PLAT-21: the session is closed":
 # every other.
 # PLAT-63 +3: the Verification pane is a vocabulary pane, three more.
 # Editor-Hosted-Front-Ends §E15 +3: the Macro Expansion pane, three more.
+# +6: the CI pane (CTFEAT-M4, whose three were never added) and the Sequence
+# Diagram are vocabulary panes, three each.
 # +27: the four keyboard panes exported for the browser (four floors, one
 # per key of the seventeen, the path check, each pane and the whole fixture).
-const ExpectedAssertions = 308
+const ExpectedAssertions = 314
 
 whenEveryTestRan "every case in this file ran":
   echo "CHECKS: " & $countedAssertions

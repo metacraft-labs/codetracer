@@ -85,7 +85,8 @@ const
                 "fileTree", "buildOutput", "vcs", "agentActivity",
                 "terminalOutput", "testResults", "constraints", "problems",
                 "requests", "lowLevelCode", "verification", "videoPlayer",
-                "pixelHistory", "shaderDebug", "macroExpansion", "ci"]
+                "pixelHistory", "shaderDebug", "macroExpansion", "ci",
+                "sequenceDiagram"]
     ## `headless_app/layout_model.PaneKind`'s names, in its order — the
     ## values `paneKind` holds and a `when` may compare against. Spelled
     ## here so this package stays free of the layout model's imports;
@@ -96,9 +97,12 @@ const
                     "fileTree", "buildOutput", "problems", "testResults",
                     "requests", "agentActivity", "vcs", "constraints",
                     "lowLevelCode", "verification", "pixelHistory",
-                    "shaderDebug"]
+                    "shaderDebug", "sequenceDiagram"]
     ## The list-like panes (CUA-Keymap.md §3.6): a focused one is
-    ## `listFocus` and takes the shared `list` table.
+    ## `listFocus` and takes the shared `list` table. The Sequence Diagram
+    ## is one because the desktop's component takes exactly the list's keys
+    ## (`ui/sequence_diagram.nim`: `onUp` / `onDown` / `onGotoStart` /
+    ## `onGotoEnd` move the selected message, `onEnter` jumps to its sender).
 
   TreePaneKinds = ["calltrace", "state", "fileTree"]
     ## The tree panes: `treeFocus`, so `Left` / `Right` collapse and expand.
