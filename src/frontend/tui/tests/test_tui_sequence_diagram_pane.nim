@@ -145,11 +145,15 @@ suite "TUI Sequence Diagram pane over the active session":
     discard rt.screenText()
     check rt.sequenceDiagram.isNil
 
-    # OPENING THE PANE: added to the arrangement, then on the next frame.
-    discard rt.app.layoutBinding.dispatch(cmdAddPane(paneSequenceDiagram))
+    # OPENING THE PANE where the terminal opens a pane its arrangement does
+    # not place (`runtime.showPane`): a tab beside the event log. Added at the
+    # root instead, it is given one column (PLAT-63), which the width check
+    # below refuses. Then on the next frame.
+    discard rt.app.layoutBinding.dispatch(
+      cmdAddPane(paneSequenceDiagram, after = some(paneEventLog)))
     rt.resize(200, 50)
     let area = rt.paneAreaOf(paneSequenceDiagram)
-    check area.width > 0 and area.height > 2
+    check area.width > 2 and area.height > 2
     discard rt.screenText()
     check not rt.sequenceDiagram.isNil
     check rt.sequenceDiagram.vm == session.sequenceDiagramVM
