@@ -1944,8 +1944,8 @@ proc renderBranchButton[R](r: R; vm: AgentActivityVM;
   var listRef: typeof(r.createElement("div"))
   var createIconRef: typeof(r.createElement("div"))
   let isOpen = vm.branchDropdownOpen.val
-  let branchName = if vm.currentBranch.val.len > 0: vm.currentBranch.val
-                   else: "main"
+  # Empty until a branch is known, and in a folder that is no repository.
+  let branchName = vm.currentBranch.val
   let panel = ui(r):
     tdiv(ref = wrapperRef, class = "agent-branch-wrapper"):
       button(class = "ct-button-md-tertiary agent-button agent-branch-button",

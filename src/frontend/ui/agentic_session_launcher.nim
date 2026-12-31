@@ -401,10 +401,9 @@ proc syncActivity(launcher: AgenticSessionLauncher) =
   let session = launcher.activeEntry()
   let comp = AgentActivityComponent(
     data.ui.componentMapping[Content.AgentActivity][panelId(Content.AgentActivity, AgentActivityId)])
-  comp.sessionId = cstring session.sessionId
-  comp.pendingSessionId = cstring session.tabId
-  comp.workspaceDir = cstring session.workspacePath
-  comp.isLoading = session.lifecycle in {aslConnecting, aslRunning}
+  let readBranches = comp.adoptWorktreeSession(cstring session.sessionId,
+    cstring session.tabId, cstring session.workspacePath,
+    running = session.lifecycle in {aslConnecting, aslRunning})
   comp.wasCancelled = session.lifecycle == aslCancelled
   comp.messageOrder = @[]
   comp.sessionMessageIds = JsAssoc[cstring, seq[AgentMessage]]{}
@@ -423,6 +422,8 @@ proc syncActivity(launcher: AgenticSessionLauncher) =
     comp.messageOrder.add id
   comp.sessionMessageIds[comp.sessionId] = messages
   comp.requestAgentActivityPanelRefresh()
+  if readBranches:
+    comp.syncBranchesIntoVM()
 
 proc syncWorkspace(launcher: AgenticSessionLauncher) =
   let session = launcher.activeEntry()
