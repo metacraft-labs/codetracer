@@ -4,7 +4,7 @@
 ## Compile and run:
 ##   nim c -r src/ct/trust_cli_test.nim
 
-import std/[os, strutils, unittest]
+import std/[json, os, strutils, unittest]
 from std/unicode import Rune, `$`
 when defined(posix):
   import std/posix
@@ -569,6 +569,9 @@ suite "the switch":
       readFile(root / "src" / "common" / "workspace_trust.nim")
     const skipped = ["libs", "node_modules", ".git", "examples", "docs",
                      "target", "nimcache", "build", "dist"]
+    const testRunners = ["ci/test/trust-dialog-window.sh"]
+      ## Suites that build the trust code with the switch on to test it.
+      ## They build no release; a build file is not one of them.
     var scanned: seq[string]
     var turnedOn: seq[string]
     for path in walkDirRec(root, relative = true,
@@ -588,7 +591,8 @@ suite "the switch":
       var text = ""
       try: text = readFile(root / path)
       except CatchableError: continue
-      if "ctWorkspaceTrust" in text: turnedOn.add path
+      if "ctWorkspaceTrust" in text and path notin testRunners:
+        turnedOn.add path
     check "flake.nix" in scanned
     check "justfile" in scanned
     check scanned.len >= 20
@@ -598,3 +602,129 @@ suite "the switch":
   test "without the switch ct trust refuses":
     when not ctWorkspaceTrust:
       check trustCommand(@["list"]) == 2
+
+suite "what the desktop asks":
+  ## `ct trust answer --json` and `ct trust decline`: how the desktop's main
+  ## process reads and records, through the same store (Workspace-Trust.md
+  ## §2.3; the desktop never decides itself).
+
+  proc everything(w: World): seq[string] =
+    for p in walkDirRec(w.base, yieldFilter = {pcFile, pcDir, pcLinkToFile,
+                                               pcLinkToDir}, relative = true):
+      result.add p
+
+  test "answer only reads, also when there is no ledger yet":
+    let w = newWorld()
+    let before = everything(w)
+    let r = runTrustCli(["answer", "--json", "--", w.app], w.user,
+                        mounts = Keeps)
+    check r.code == 0
+    check everything(w) == before
+    check not fileExists(projectTrustLedgerPath(w.user))
+    check parseJson(r.output)["trusted"].getBool == false
+
+  test "answer names the decision, the folder's identity and the levels":
+    let w = newWorld()
+    check trustFolder(w.work, At, w.user, mounts = Keeps) == ""
+    let j = parseJson(trustAnswerJson(w.app / "nested", w.user,
+                                      mounts = Keeps).output)
+    check j["trusted"].getBool
+    check j["workspace"].getStr == w.app / "nested"
+    check j["folder"].getStr == w.work
+    check j["since"].getStr == At
+    check j["identity"].getStr == checkoutIdentity(w.app / "nested")
+    check j["identity"].getStr.len > 0
+    check j["ledger"].getStr == projectTrustLedgerPath(w.user)
+    check j["problem"].getStr == ""
+    let levels = j["levels"]
+    check levels[0]["folder"].getStr == w.app / "nested"
+    check levels[0]["refusal"].getStr == ""
+    check levels[1]["folder"].getStr == w.app
+    check levels[levels.len - 1]["folder"].getStr == "/"
+    check levels[levels.len - 1]["refusal"].getStr.len > 0
+
+  test "a level ct trust add would refuse carries its reason":
+    let w = newWorld()
+    withEnv("HOME", w.work):
+      let j = parseJson(trustAnswerJson(w.app, w.user, mounts = Keeps).output)
+      var home = -1
+      for i in 0 ..< j["levels"].len:
+        if j["levels"][i]["folder"].getStr == w.work: home = i
+      check home == 1
+      check j["levels"][home]["refusal"].getStr ==
+        folderRefusal(w.work, w.user, mounts = Keeps)
+      check j["levels"][home]["refusal"].getStr.len > 0
+
+  test "decline is remembered, keeps the folder restricted and answers it":
+    let w = newWorld()
+    let r = runTrustCli(["decline", "--", w.app], w.user, mounts = Keeps)
+    check r.code == 0
+    let j = parseJson(trustAnswerJson(w.app, w.user, mounts = Keeps).output)
+    check j["answered"].getBool
+    check not j["trusted"].getBool
+
+  test "on a volume that keeps nothing, decline is refused and answer says why":
+    let w = newWorld()
+    let image = MountTable(readable: true, mounts: Keeps.mounts & @[
+      MountFacts(found: true, id: 2, parent: 1, mountPoint: w.base,
+                 fsType: "ext4", source: "/dev/loop3", major: 7)])
+    let r = runTrustCli(["decline", "--", w.app], w.user, mounts = image)
+    check r.code == 1
+    check not fileExists(projectTrustLedgerPath(w.user))
+    let j = parseJson(trustAnswerJson(w.app, w.user, mounts = image).output)
+    check j["unkept"].getBool
+    check j["unkeptWhy"].getStr == UnkeptVolume
+    # The workspace is offered for trust while its windows are open (§2.7),
+    # and nothing above it is: trust stored there would not cover it.
+    let levels = j["levels"]
+    check levels.len >= 3
+    check levels[0]["folder"].getStr == w.app
+    check levels[0]["refusal"].getStr == ""
+    check levels[1]["folder"].getStr == w.work
+    check levels[1]["refusal"].getStr == UnkeptVolume
+    for i in 1 ..< levels.len:
+      check levels[i]["refusal"].getStr.len > 0
+    let added = runTrustCli(["add", "--", w.app], w.user, mounts = image)
+    check added.code == 1
+    check UnkeptVolume in added.output & added.error
+
+  test "above a volume that keeps nothing, a level is refused as not covering it":
+    let w = newWorld()
+    # Only the workspace is on the image: its parent keeps decisions, and
+    # trusting it would still not cover the workspace (§2.7).
+    let image = MountTable(readable: true, mounts: Keeps.mounts & @[
+      MountFacts(found: true, id: 2, parent: 1, mountPoint: w.app,
+                 fsType: "ext4", source: "/dev/loop3", major: 7)])
+    check folderRefusal(w.work, w.user, mounts = image) == ""
+    let j = parseJson(trustAnswerJson(w.app, w.user, mounts = image).output)
+    check j["unkept"].getBool
+    check j["levels"][0]["refusal"].getStr == ""
+    check j["levels"][1]["folder"].getStr == w.work
+    check j["levels"][1]["refusal"].getStr == CoversNoUnkeptFolder
+
+  test "a folder named like an option, with quotes or a line break, stays a folder":
+    let w = newWorld()
+    let odd = w.base / "-odd \"q\" 'x'\nline"
+    createDir(odd)
+    check runTrustCli(["add", "--", odd], w.user, mounts = Keeps).code == 0
+    let j = parseJson(runTrustCli(["answer", "--json", "--", odd], w.user,
+                                  mounts = Keeps).output)
+    check j["trusted"].getBool
+    check j["workspace"].getStr == odd
+    let here = getCurrentDir()
+    setCurrentDir(w.base)
+    try:
+      createDir(w.base / "-x")
+      check runTrustCli(["decline", "-x"], w.user, mounts = Keeps).code == 0
+      check runTrustCli(["answer", "--json", "-x"], w.user,
+                        mounts = Keeps).output.parseJson["answered"].getBool
+    finally:
+      setCurrentDir(here)
+
+  test "answer and decline take exactly one folder":
+    let w = newWorld()
+    for args in [@["answer", w.app], @["answer", "--json"],
+                 @["answer", "--json", w.app, w.work], @["decline"],
+                 @["decline", "--"], @["answer", "--json", "--", w.app, w.work]]:
+      checkpoint args.join(" ")
+      check runTrustCli(args, w.user, mounts = Keeps).code == 2

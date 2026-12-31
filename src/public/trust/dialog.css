@@ -1,0 +1,26 @@
+/* The trust dialog. System colours follow the system's light or dark look;
+   the type is CodeTracer's interface face. */
+@font-face {
+  font-family: "Space Grotesk";
+  src: url("../resources/fonts/SpaceGrotesk-Regular.woff2") format("woff2");
+  font-weight: 400;
+}
+:root { color-scheme: light dark; }
+body {
+  margin: 0;
+  background: Canvas;
+  color: CanvasText;
+  font-family: "Space Grotesk", system-ui, sans-serif;
+  font-size: 0.875rem;
+  user-select: none;
+}
+main { padding: 1.25rem 1.5rem; }
+h1 { font-size: 1rem; font-weight: 400; margin: 0 0 0.5rem; overflow-wrap: anywhere; }
+.path { font-family: monospace; user-select: text; overflow-wrap: anywhere; margin: 0 0 0.75rem; }
+fieldset { border: none; padding: 0; margin: 0.75rem 0; }
+legend { padding: 0; margin-bottom: 0.25rem; }
+label { display: block; margin: 0.25rem 0; overflow-wrap: anywhere; }
+label.refused { color: GrayText; }
+.reason { display: block; margin-left: 1.5rem; }
+.buttons { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 1rem; }
+button[aria-disabled="true"] { opacity: 0.5; }

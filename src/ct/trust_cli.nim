@@ -4,14 +4,16 @@
 ## It decides nothing itself: `launch/workspace_trust_store` refuses, records
 ## and answers, for this command and for every dialog.
 
-import std/[os, strutils, times, unicode]
+import std/[json, os, strutils, times, unicode]
 
 import ./launch/workspace_trust_store
 import ./launch/project_trust_store
 
 const TrustUsage* = """usage: ct trust add <folder>
+       ct trust decline <folder>
        ct trust list
-       ct trust remove <folder>"""
+       ct trust remove <folder>
+       ct trust answer --json [--] <folder>"""
 
 type TrustCliResult* = tuple[code: int, output, error: string]
 
@@ -105,13 +107,91 @@ proc trustRemove*(folder: string; userRoot = "";
       " itself; it is trusted by the one about " & shown(covering.folder))
   (1, "", "there is no decision about " & shown(named))
 
+proc trustDecline*(folder: string; userRoot = "";
+                   mounts = readMountTable()): TrustCliResult =
+  ## "Not now", as the dialog records it (§2.3): the workspace stays
+  ## restricted and the next opening does not ask.
+  let problem = declineFolder(folder, now(), userRoot, mounts)
+  if problem.len > 0: return (1, "", "not recorded: " & shown(problem))
+  (0, "Not now: " & shown(realFolder(folder)) & " stays restricted.", "")
+
+const CoversNoUnkeptFolder* =
+  "would not cover a folder on a volume that keeps no decision"
+    ## §2.7: a stored decision about a folder elsewhere never covers one there.
+
+proc levelsOf(workspace, userRoot: string; mounts: MountTable;
+              unkept: bool): JsonNode =
+  ## The workspace and every folder above it, nearest first, each with the
+  ## reason it cannot be trusted ("" when it can). The dialog offers those
+  ## without a reason and names the others (§2.2); `folderRefusal` is the
+  ## check `ct trust add` makes, so the dialog never offers what the command
+  ## would refuse.
+  ##
+  ## On a volume that keeps no decision (`unkept`, §2.7) the workspace is
+  ## offered for trust that lasts while its windows are open, refused only
+  ## for the other reasons, and no folder above it is offered: trust stored
+  ## for one would not cover the workspace.
+  result = newJArray()
+  var dir = workspace
+  while dir.len > 0:
+    var refusal = folderRefusal(dir, userRoot, mounts,
+                                forWindowOnly = unkept and dir == workspace)
+    if unkept and dir != workspace and refusal.len == 0:
+      refusal = CoversNoUnkeptFolder
+    result.add %*{"folder": dir, "refusal": refusal}
+    let up = parentDir(dir)
+    if up.len == 0 or up == dir: break
+    dir = up
+
+proc trustAnswerJson*(folder: string; userRoot = "";
+                      mounts = readMountTable()): TrustCliResult =
+  ## `ct trust answer --json -- <folder>`: what the desktop's main process
+  ## asks before it shows a workspace, as one line of JSON. It only reads:
+  ## no ledger, folder or file is created, also when there is none yet.
+  ##
+  ## `identity` is the folder's identity at the moment of the answer, so the
+  ## caller can tell when another folder was put at the same path since.
+  ## Paths are not escaped for a terminal here: JSON carries every byte, and
+  ## the reader shows them as it must.
+  let a = workspaceTrust(folder, userRoot, mounts)
+  let body = %*{
+    "workspace": a.workspace,
+    "identity": (if a.workspace.len > 0: checkoutIdentity(a.workspace) else: ""),
+    "trusted": a.trusted, "answered": a.answered, "folder": a.folder,
+    "since": (if a.trusted: a.by.at else: ""),
+    "unkept": a.unkept, "unkeptWhy": a.unkeptWhy, "problem": a.problem,
+    "ledger": projectTrustLedgerPath(userRoot),
+    "levels": (if a.workspace.len > 0: levelsOf(a.workspace, userRoot, mounts, a.unkept)
+               else: newJArray())}
+  (0, $body, "")
+
+func folderArg(args: openArray[string]; at: int; folder: var string): bool =
+  ## The one folder at `args[at]`, or after a `--` there. A folder whose name
+  ## begins with `-` is a folder in either form: the words are counted, not
+  ## read as options.
+  if args.len == at + 2 and args[at] == "--":
+    folder = args[at + 1]
+    return true
+  if args.len == at + 1 and args[at] != "--":
+    folder = args[at]
+    return true
+
 proc runTrustCli*(args: openArray[string]; userRoot = "";
                   mounts = readMountTable()): TrustCliResult =
+  var folder: string
   if args.len == 1 and args[0] == "list": return trustList(userRoot)
-  if args.len == 2 and args[0] == "add":
-    return trustAdd(args[1], userRoot, mounts)
-  if args.len == 2 and args[0] == "remove":
-    return trustRemove(args[1], userRoot, mounts)
+  if args.len == 0: return (2, "", TrustUsage)
+  case args[0]
+  of "add":
+    if folderArg(args, 1, folder): return trustAdd(folder, userRoot, mounts)
+  of "remove":
+    if folderArg(args, 1, folder): return trustRemove(folder, userRoot, mounts)
+  of "decline":
+    if folderArg(args, 1, folder): return trustDecline(folder, userRoot, mounts)
+  of "answer":
+    if args.len >= 2 and args[1] == "--json" and folderArg(args, 2, folder):
+      return trustAnswerJson(folder, userRoot, mounts)
+  else: discard
   (2, "", TrustUsage)
 
 proc trustCommand*(args: seq[string]): int =

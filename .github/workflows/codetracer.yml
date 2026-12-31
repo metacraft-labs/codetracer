@@ -532,6 +532,14 @@ jobs:
         if: always()
         run: nix develop .#devShells.x86_64-linux.default --command just test-page-policy-window
 
+      # The workspace trust dialog in real Electron windows: offered without
+      # the focus, no stray key, click or page answers it
+      # (ci/test/trust-dialog-window.sh). Built with the switch on; the
+      # release build leaves it off.
+      - name: The workspace trust dialog holds in real windows
+        if: always()
+        run: nix develop .#devShells.x86_64-linux.default --command just test-trust-dialog-window
+
       # The front door's Functions served by the pinned wrangler, on
       # localhost — no network, no deploy (ci/test/web-front-door-local.sh).
       - name: The web front door's logic, served locally

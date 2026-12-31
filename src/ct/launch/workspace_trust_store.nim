@@ -349,20 +349,25 @@ proc isOwnFolder(realPath: string; userRoot: string): bool =
   false
 
 proc folderRefusal*(folder: string; userRoot = "";
-                    mounts = readMountTable()): string =
+                    mounts = readMountTable(); forWindowOnly = false): string =
   ## "" when the folder can be trusted, or the reason it cannot, as the end of
   ## a sentence that begins with its path.
   ##
   ## Folders are compared by identity, so another spelling of the same folder
   ## is refused as well.
+  ##
+  ## `forWindowOnly` asks about trust that is not stored and holds while
+  ## windows on the folder are open (§2.7): a volume that keeps no decision
+  ## does not refuse that, every other reason does.
   let real = realFolder(folder)
   let id = checkoutIdentity(real)
   if id.len == 0: return "is not a folder this machine can identify"
   if real.parentDir.len == 0 or real.isRootDir:
     return "is the root of the file system"
   if isOwnFolder(real, userRoot): return "holds CodeTracer's own files"
-  let volume = volumeRefusal(real, mounts)
-  if volume.len > 0: return volume
+  if not forWindowOnly:
+    let volume = volumeRefusal(real, mounts)
+    if volume.len > 0: return volume
   # The folder that IS a reserved one is named before one it only contains:
   # with HOME set below the account's home, the account's home is both.
   var contains = ""
