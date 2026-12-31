@@ -17,7 +17,8 @@
 ##   * a log opened before its lines arrived is re-filled when they do,
 ##     without being opened twice;
 ##   * `editor.toggle-read-only` (`Ctrl+E`) refuses a CI log, which stays
-##     read-only, and Run's write-first writes nothing for it;
+##     read-only; typing, Backspace and Delete on it say why they did
+##     nothing; and Run's write-first writes nothing for it;
 ##   * no operation of the editor's vocabulary, run by name, changes a CI
 ##     log, and each one that would have edited it says why it did not;
 ##   * `:e!` refuses a CI log; a closed log is forgotten, and *Reopen File*
@@ -53,7 +54,7 @@ when defined(posix) and not defined(js):
 
   # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
   # spelling as a RUNTIME assertion count.
-  const ExpectedAssertions = 71
+  const ExpectedAssertions = 84
 
   var countedAssertions = 0
 
@@ -309,12 +310,22 @@ when defined(posix) and not defined(js):
       ck s.active().doc.isReadOnly
       ck s.active().readOnly
       ck VirtualDocumentReadOnlyReason in s.rt.app.notification
-      discard s.rt.handleToken("X", 0)
-      ck s.active().text == RunLogText
-      # No editing key is bound on a read-only document (the bases' editing
-      # rows want `!editorReadOnly`), so a key cannot reach the refusal. An
-      # editing operation run BY NAME is refused by the filter and says why,
-      # and not "Ctrl+E makes it writable" (`runEditorOperation`'s note).
+      # A KEY: no editing row is bound on a read-only document (the bases'
+      # editing rows want `!editorReadOnly`), and a read-only editor is no
+      # text input, so a typed character, Backspace and Delete resolve to
+      # nothing. Each still says why (`readOnlyKeyRefusal`). Down, which
+      # would not have edited, says nothing of it.
+      s.active().moveCaretTo(0, 3)
+      for key in ["X", "\x7f", "\e[3~"]:
+        s.rt.app.notification = ""
+        discard s.rt.handleToken(key, 0)
+        ck s.active().text == RunLogText
+        ck s.rt.app.notification == VirtualDocumentReadOnlyReason
+      s.rt.app.notification = ""
+      discard s.rt.handleToken("\e[B", 0)
+      ck s.rt.app.notification == ""
+      # An editing operation run BY NAME is refused by the filter and says
+      # why, and not "Ctrl+E makes it writable" (`runEditorOperation`'s note).
       s.active().moveCaretTo(0, 3)
       s.rt.app.notification = ""
       discard s.rt.runNamedOperation("delete-char-backward", "", 0)
@@ -397,6 +408,25 @@ when defined(posix) and not defined(js):
       s.settle()
       ck s.src.openLogs.len == 0             # ... nothing: the log is gone
       ck not s.rt.isDocumentOpen(RunLogUri)
+      s.close()
+
+    test "a real file made read-only by Ctrl+E: a key says how to undo it":
+      # The other sentence of the same refusal: a document that is
+      # read-only only until Ctrl+E (as the Debug-mode editor is), not a
+      # CI log.
+      let s = loaded()
+      ck s.rt.openWorkingFileAt(s.rt.app.projectRoot / RealFile, 1, 0) == ""
+      rq s.active().path == RealFile
+      discard s.rt.handleToken("\x05", 0)    # Ctrl+E: read-only
+      ck s.active().doc.isReadOnly
+      ck not s.active().readOnly             # not a virtual document
+      s.active().moveCaretTo(0, 3)
+      s.rt.app.notification = ""
+      discard s.rt.handleToken("\x7f", 0)    # Backspace
+      ck s.active().text == RealFileText
+      ck s.rt.app.notification ==
+         "the editor is read-only — Ctrl+E makes it writable"
+      ck s.writes == 0
       s.close()
 
     test "Reopen File reopens the newest closed real file, past a closed log":

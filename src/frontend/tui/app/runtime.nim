@@ -9968,6 +9968,37 @@ proc probeKey*(rt: TuiRuntime; name: string): EditingResolution =
   var probe = rt.router
   probe.route(rt.sessionFacts, path, rt.navMode, name, 0)
 
+func readOnlyReasonOf(buf: EditBuffer): string =
+  ## What a refused edit of `buf`'s read-only document says: a CI log is
+  ## read-only for good; any other document until Ctrl+E.
+  if buf.readOnly: VirtualDocumentReadOnlyReason
+  else: "the editor is read-only — Ctrl+E makes it writable"
+
+proc readOnlyKeyRefusal(rt: TuiRuntime; name: string; nowMs: int64): string =
+  ## Why a key that nothing took did not edit the focused editor's read-only
+  ## document, or "" when it would not have edited it anyway. The editing
+  ## rows want `!editorReadOnly`, and a read-only editor is no text input
+  ## (`contextKeysOf`), so a typed character, Backspace or Delete resolves
+  ## to nothing there and is otherwise inert without a word. This asks what
+  ## the same key would be with the document writable: the same router
+  ## (copied, as `probeKey` does, so nothing moves), the same facts with
+  ## only the editor's `readOnly` off. Then the document is asked whether
+  ## that would change the text (`wouldEditIfWritable`).
+  if not rt.editorFocused:
+    return ""
+  let buf = rt.editorBuffer()
+  if buf.isNil or not buf.doc.isReadOnly:
+    return ""
+  var facts = rt.sessionFacts
+  facts.editor.readOnly = false
+  var probe = rt.router
+  let res = probe.route(facts, rt.scopePath, rt.navMode, name, nowMs)
+  if res.kind == erOperation and '.' in res.operation:
+    return ""          # a catalogued operation: not the document's to refuse
+  if not buf.doc.wouldEditIfWritable(res, nowMs):
+    return ""
+  readOnlyReasonOf(buf)
+
 proc offerClipboardTo(rt: TuiRuntime; buf: EditBuffer) =
   ## Paste reads the INTERNAL clipboard (what this session copied, or what
   ## the terminal answered to an OSC 52 read): the core performs no I/O
@@ -10041,8 +10072,7 @@ proc runEditorOperation(rt: TuiRuntime; buf: EditBuffer;
   elif "save-as" in applied.operations:
     rt.note("Save As takes a path: `:w` writes " & buf.path)
   if refusable and applied.outcome != eoChanged:
-    rt.note(if buf.readOnly: VirtualDocumentReadOnlyReason
-            else: "the editor is read-only — Ctrl+E makes it writable")
+    rt.note(readOnlyReasonOf(buf))
   outcome.repaint = true
 
 proc pasteIntoField(rt: TuiRuntime; target: PasteTarget) =
@@ -12146,7 +12176,13 @@ proc handleTokenUnwatched(rt: TuiRuntime; token: string;
   # EVERY OTHER KEY GOES THROUGH THE ROUTER (Base-Keymaps §6.1): the
   # canonical name, this terminal's scope path and facts, the shared
   # resolver; the answer is dispatched by `runResolution`.
-  rt.runResolution(rt.routeKey(name, nowMs), nowMs, result)
+  let resolved = rt.routeKey(name, nowMs)
+  if resolved.kind == erNothing and resolved.reason == nrUnbound:
+    let why = rt.readOnlyKeyRefusal(name, nowMs)
+    if why.len > 0:
+      rt.note(why)
+      result.repaint = true
+  rt.runResolution(resolved, nowMs, result)
   if pluginPane.len > 0 and rt.layoutBindingEnabled() and
      (rt.focus.focusedPane() != focusBefore or
       name.toLowerAscii in ["tab", "shift+tab", "backtab"]):
