@@ -14,6 +14,7 @@ NOTIFICATION_SUCCESS_COLOR = #22C55E
 // === end of copied constants
 
 MARGIN_RIGHT=0.9375rem
+PAGE_MARGIN=1.5rem
 
 @import "generated/fonts"
 // The design tokens (variables only — no rules), so colours here can name
@@ -26,16 +27,31 @@ body
   color #ffffff
   display flex
   align-items flex-start
-  height 50vh
   margin 0
+  padding PAGE_MARGIN
   padding-left 2.625rem
-  padding-top 2.625rem
-  padding-right: 1.5rem
 
 #ROOT
   width: -moz-available
   width: -webkit-fill-available
   width: stretch
+
+// The window has one size for every screen of the dialog and no frame to resize
+// or close it by, and a display with enlarged text leaves it less than that. So
+// the box is never taller than the window, and what cannot fit, a long message,
+// scrolls inside the list of the steps: the buttons below it stay in sight.
+.dialog-box
+  display flex
+  flex-direction column
+  gap 1rem
+  max-height "calc(100vh - %s)" % (2 * PAGE_MARGIN)
+
+  > *
+    flex none
+
+@media (min-height: 30rem)
+  .dialog-box:has(.install-btn)
+    gap 2rem
 
 .dialog-container
   padding-top 6.25rem
@@ -51,7 +67,6 @@ body
 .dialog-header
   display flex
   align-items center
-  margin-bottom 2rem
 
 .dialog-header img
   width 2.5rem
@@ -78,7 +93,6 @@ body
   font-weight: 500
   line-height: 2rem
   letter-spacing: -0.0175rem
-  margin-bottom 2rem
 
 .info-icon
   margin-left 0.625rem
@@ -86,7 +100,6 @@ body
 .dialog-actions
   display flex
   gap 0.5rem
-  margin-bottom 3.75rem
 
 .install-btn
   background-color colors-brand-500
@@ -119,7 +132,6 @@ body
   display flex
   flex-direction column
   gap 0.5rem
-  margin-bottom: 2rem
   font-family: FONT_UI
 
 // Checkboxes are the shared component (components/checkmark.styl, imported
@@ -138,6 +150,11 @@ body
 .custom-tooltip
   display: block
   position: absolute
+  // Below its row and no wider than it, so that all of it lies in the window;
+  // above the check boxes of the next rows. Hidden, it takes up room as well.
+  top: 100%
+  left: 0
+  z-index: 1
   font-family: FONT_UI
   background-color: #1B1B1B
   color: #f3f3f3
@@ -147,7 +164,6 @@ body
   // box in the main window (`hover-raised-border`, button.styl — not
   // imported here; D-61).
   border-radius: 0.375rem
-  white-space: nowrap
   box-shadow: 0 0.25rem 0.5rem rgba(0, 0, 0, 0.2)
   outline: 0.03125rem solid colors-ui-border-primary
   outline-offset: -0.03125rem
@@ -159,20 +175,12 @@ body
   font-size: 0.75rem
   line-height: 1rem
 
-  &.active
-    opacity: 1
-    visibility: visible
-    top: -100%
-    height: 1.5rem
-    right: 0.25rem
-
 .info-icon:hover > .custom-tooltip
   opacity: 1
   visibility: visible
   transition-delay: TOOLTIP_DELAY_TIMER
 
 .dialog-ask-again
-  margin-bottom: 0 !important
   color: #ABABAB
   font-family: FONT_UI
   font-size: 0.875rem
@@ -183,13 +191,17 @@ body
   align-items: flex-end
 
 
-.dialog-install-status
+.dialog-box > .dialog-install-status
+  flex: 0 1 auto
+  min-height: 0
+  overflow-y: auto
+  overflow-wrap: anywhere // a path in a message can be longer than the line
+  color-scheme: dark // its scroll bar
   font-family: FONT_UI
   font-size: 1.375rem
   font-style: normal
   font-weight: 400
   line-height: normal
-  margin-bottom: 3.125rem
 
 // One line per step: what became of it, its name, and below them the message
 // of a step that has one.

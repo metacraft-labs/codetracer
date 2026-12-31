@@ -8323,6 +8323,10 @@ test-install-dialog-window:
 test-page-policy-window:
   bash ci/test/page-policy-window.sh
 
+# The workspace trust dialog in real Electron windows (needs electron, Xvfb).
+test-trust-dialog-window:
+  bash ci/test/trust-dialog-window.sh
+
 # One keybindings.json read by the terminal (a real pty), GPUI (the window
 # plan) and the desktop (the real Electron app) in one run: a rebound pane
 # operation and a `-command` removal behave identically on all three.

@@ -1,6 +1,7 @@
 // The installation dialog (`src/frontend/index/install.nim` and
 // `src/frontend/subwindow.nim`, compiled) in real Electron windows: which window
-// it belongs to, that there is one at most, and that it can be opened again.
+// it belongs to, that there is one at most, that it can be opened again, and that
+// each of its screens fits into its window.
 // The main windows are bare pages that send the message a notice's "Install"
 // button sends.
 const { app, BrowserWindow, ipcMain } = require('electron');
@@ -54,6 +55,28 @@ async function picture(dialog, name) {
 }
 // The dialog's own page, told what the main process tells it.
 const tell = (dialog, data) => dialog.webContents.send('CODETRACER::ct-install-status', data);
+// Runs in the page. Hidden tooltips have a place and a size as well.
+const measured = `(() => {
+  const page = document.documentElement, width = page.clientWidth, height = page.clientHeight;
+  const inside = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.left >= 0 && r.top >= 0 && r.right <= width + 0.5 && r.bottom <= height + 0.5; };
+  const buttons = document.querySelectorAll('button'), steps = document.querySelector('.dialog-install-status');
+  return { width, height, wide: page.scrollWidth, high: page.scrollHeight,
+    button: buttons.length > 0 && inside(buttons[buttons.length - 1]),
+    tooltips: document.querySelectorAll('.custom-tooltip').length,
+    tooltipsOutside: [...document.querySelectorAll('.custom-tooltip')].filter((e) => !inside(e)).length,
+    stepsScroll: steps !== null && steps.scrollHeight > steps.clientHeight };
+})()`;
+async function fits(dialog, screen, text, { long = false, tooltips = 0 } = {}) {
+  check(await until(screen, () => dialog.webContents.executeJavaScript(`document.body.innerText.includes(${JSON.stringify(text)})`)), `${screen}: it is drawn`);
+  const m = await dialog.webContents.executeJavaScript(measured);
+  const size = `${m.wide}x${m.high} in ${m.width}x${m.height}`;
+  check(m.wide <= m.width && m.high <= m.height, `${screen}: the page fits the window (${size})`);
+  check(m.button, `${screen}: the last button lies wholly inside the window`);
+  if (long) check(m.stepsScroll, `${screen}: the list of the steps scrolls`);
+  else check(!m.stepsScroll, `${screen}: nothing inside the page scrolls`);
+  check(m.tooltips === tooltips, `${screen}: ${tooltips} tooltip(s) are on the page (${m.tooltips})`);
+  if (m.tooltipsOutside) check(false, `${screen}: ${m.tooltipsOutside} tooltip(s) reach out of the window`);
+}
 
 app.whenReady().then(async () => {
   console.log(`Electron ${process.versions.electron}`);
@@ -61,6 +84,8 @@ app.whenReady().then(async () => {
   install.openAtStart();
   let dialog = await opened('at the start');
   check(dialog.getParentWindow() === null && !dialog.isModal(), 'at the start: it has no parent and is not modal');
+  // Linux with every box: the start menu, PATH, BPF and Agent Harbor.
+  await fits(dialog, 'the start screen', 'Do you want to install it now?', { tooltips: 4 });
   await picture(dialog, '1-start');
   await dismiss(dialog);
   await gone('at the start, Dismiss');
@@ -75,19 +100,25 @@ app.whenReady().then(async () => {
   await press(second);
   await wait(1500);
   check(dialogs().length === 1 && dialogs()[0].id === id, `asked again while it is open: there is one dialog (${dialogs().length})`);
-  if (pictures) {
-    // Nobody listens to what Install sends: the page alone goes on.
-    const say = (step, status, message = '') => tell(dialog, { kind: 'step', step, status, message });
-    await dialog.webContents.executeJavaScript("document.querySelector('.install-btn').click()");
-    await picture(dialog, '2-installing');
-    say('path', 'completed'); say('desktop', 'completed');
-    say('agent-harbor', 'skipped', 'Agent Harbor was not installed: its installer asks questions. Run `ct install --agent-harbor --path=false --desktop=false --bpf=false` in a terminal.');
-    tell(dialog, { kind: 'done', status: 'ok' });
-    await picture(dialog, '3-installed');
-    say('desktop', 'failed', 'Failed to write the start menu entry: Permission denied Additional info: /home/user/.local/share/applications/codetracer.desktop');
-    tell(dialog, { kind: 'done', status: 'problem' });
-    await picture(dialog, '4-failed');
-  }
+  // Nobody listens to what Install sends: the page alone goes on.
+  const say = (step, status, message = '') => tell(dialog, { kind: 'step', step, status, message });
+  const denied = 'Failed to write the start menu entry: Permission denied Additional info: /home/user/.local/share/applications/codetracer.desktop';
+  await dialog.webContents.executeJavaScript("document.querySelector('.install-btn').click()");
+  await fits(dialog, 'while it installs', 'Installing CodeTracer...');
+  await picture(dialog, '2-installing');
+  say('path', 'completed'); say('desktop', 'completed'); say('bpf', 'completed');
+  say('agent-harbor', 'skipped', 'Agent Harbor was not installed: its installer asks questions. Run `ct install --agent-harbor --path=false --desktop=false --bpf=false` in a terminal.');
+  tell(dialog, { kind: 'done', status: 'ok' });
+  await fits(dialog, 'installed', 'Installation complete.');
+  await picture(dialog, '3-installed');
+  say('desktop', 'failed', denied);
+  tell(dialog, { kind: 'done', status: 'problem' });
+  await fits(dialog, 'a step failed', 'Not everything was installed.');
+  await picture(dialog, '4-failed');
+  // Many lines, and a path that is longer than a line.
+  say('desktop', 'failed', `${`${denied} `.repeat(20)}${'/a-long-name'.repeat(30)}/the-end`);
+  await fits(dialog, 'a very long failure message', '/the-end', { long: true });
+  await picture(dialog, '5-long-message');
   for (const each of dialogs()) each.close();
   await gone('closed by the window manager');
 

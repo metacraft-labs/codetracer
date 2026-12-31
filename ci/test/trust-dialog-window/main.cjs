@@ -1,0 +1,501 @@
+// The desktop's workspace trust dialog (`src/frontend/index/workspace_trust.nim`,
+// compiled) in real Electron windows: it is offered without taking the focus,
+// a stray key or click does not answer it, the project's page cannot answer
+// it, and it loads nothing but its own files. `ct` is a shell script that
+// logs each call and answers from a state file; the dialog's page and preload
+// are the application's own (`src/public/trust`).
+//
+// The controls are in the cases: the same answer from the dialog is accepted
+// once the quiet second is over (case "after the quiet second"), so a refusal
+// elsewhere is the guard's doing.
+const { app, BrowserWindow } = require('electron');
+const fs = require('fs'), os = require('os'), path = require('path');
+// Electron's main process does not read NODE_PATH, which is how the dev shell
+// provides the modules the app's own node_modules holds (js-yaml, which the
+// compiled module loads).
+require('module')._initPaths();
+const trust = require(process.env.CT_TRUST_DIALOG_MODULE);
+
+const work = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-trust-dialog-'));
+const folder = path.join(work, 'projects', 'app');
+fs.mkdirSync(folder, { recursive: true });
+const log = path.join(work, 'calls'), state = path.join(work, 'state');
+const level = (f, refusal) => ({ folder: f, refusal });
+const answer = (over) => JSON.stringify(Object.assign({
+  workspace: folder, identity: 'fs2:1:2:3', trusted: false, answered: false,
+  folder: '', since: '', unkept: false, unkeptWhy: '', problem: '',
+  ledger: path.join(work, 'ledger', 'projects.tsv'),
+  levels: [level(folder, ''), level(path.dirname(folder), ''), level('/', "is the file system's root")],
+}, over));
+fs.writeFileSync(path.join(work, 'restricted.json'), answer({}));
+fs.writeFileSync(path.join(work, 'trusted.json'), answer({ trusted: true, folder, since: '2026-12-31T00:00:00Z' }));
+fs.writeFileSync(path.join(work, 'declined.json'), answer({ answered: true }));
+const unkeptWhy = 'is on a volume that can be mounted without administrator rights, where CodeTracer keeps no decision';
+// As `ct trust answer` gives it there: the workspace for its windows only,
+// nothing above it.
+fs.writeFileSync(path.join(work, 'unkept.json'), answer({ unkept: true, unkeptWhy,
+  levels: [level(folder, ''), level(path.dirname(folder), unkeptWhy), level('/', "is the file system's root")] }));
+fs.writeFileSync(path.join(work, 'replaced.json'), answer({ identity: 'fs2:9:9:9' }));
+// The ledger's folder exists, so the module watches it: a file written there
+// makes every window ask again.
+const ledgerDir = path.join(work, 'ledger');
+fs.mkdirSync(ledgerDir);
+const touchLedger = () => fs.writeFileSync(path.join(ledgerDir, 'touched'), String(Date.now()));
+const ct = path.join(work, 'ct');
+fs.writeFileSync(ct, `#!/bin/sh
+printf '%s\\037' "$@" >> '${log}'; printf '\\n' >> '${log}'
+case "$2" in
+  add) sleep 0.3; echo trusted > '${state}' ;;  # slow: a stray "not now" after it would be seen
+  decline) echo declined > '${state}' ;;
+  answer) case "$5" in
+            *slow) sleep 1.5; exec cat '${work}'/trusted.json ;;
+            *slower) sleep 2.5; exec cat '${work}'/restricted.json ;;
+            *esc) [ -e '${work}/fast' ] || sleep 0.5; exec cat '${work}'/"$(cat '${state}')".json ;;
+            *slowr) [ -e '${work}/fast' ] || sleep 1; exec cat '${work}'/"$(cat '${state}')".json ;;
+            *flip) if [ -e '${work}/flipped' ]; then exec cat '${work}'/restricted.json; fi
+                   : > '${work}/flipped'; sleep 1.5; exec cat '${work}'/trusted.json ;;
+          esac
+          exec cat '${work}'/"$(cat '${state}')".json ;;
+esac
+`, { mode: 0o700 });
+fs.writeFileSync(path.join(work, 'project.html'), '<!doctype html><title>project</title><p>project</p>');
+trust.useCt(ct);
+trust.usePublic(path.resolve(__dirname, '../../../src/public'));
+
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+async function until(cond, ms = 5000) {
+  for (const end = Date.now() + ms; Date.now() < end; await wait(50)) if (await cond()) return true;
+  return false;
+}
+let failed = 0, checks = 0;
+const check = (ok, what) => { checks++; if (!ok) failed++; console.log(`  [${ok ? 'OK' : 'FAILED'}] ${what}`); };
+const calls = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '').split('\n').filter(Boolean)
+  .map((l) => l.split('\x1f').filter((w, i, a) => i < a.length - 1));
+const recorded = () => calls().filter((c) => c[1] === 'add' || c[1] === 'decline');
+
+// With the file `fast`, the folders that answer late answer at once: a newer ask
+// then overtakes one already on its way.
+const fast = path.join(work, 'fast');
+async function fresh(start = 'restricted') {
+  await wait(800);  // a slow `add` of the case before ends first, not into this one
+  fs.writeFileSync(state, start + '\n');
+  fs.rmSync(log, { force: true });
+  fs.rmSync(fast, { force: true });
+  const project = new BrowserWindow({ width: 800, height: 600, show: true,
+    webPreferences: { nodeIntegration: true, contextIsolation: false, backgroundThrottling: false } });
+  await project.loadFile(path.join(work, 'project.html'));
+  project.focus();
+  await trust.offer(project, folder);
+  return project;
+}
+// Every window in the order it was made: a dialog that lost its parent link is
+// still found, as the first dialog page made after its project window.
+const made = [];
+app.on('browser-window-created', (_, w) => made.push(w));
+const isDialog = (w) => { try { return w.webContents.getURL().endsWith('/trust/dialog.html'); } catch (e) { return false; } };
+const dialogOf = (project) => BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.getParentWindow() === project) ||
+  made.slice(made.indexOf(project) + 1).find((w) => !w.isDestroyed() && isDialog(w));
+// A page script that throws, or a window that closed meanwhile, gives null:
+// the check that reads it fails by name instead of stopping the suite.
+function js(w, code) {
+  try { return w.webContents.executeJavaScript(code).catch(() => null); } catch (e) { return Promise.resolve(null); }
+}
+let shownAt = 0; // when the last dialog was first seen visible: its quiet second began then
+async function shown(project) {
+  await until(() => { const d = dialogOf(project); return d && d.isVisible(); }, 5000);
+  shownAt = Date.now();
+  const d = dialogOf(project);
+  if (d) await until(() => js(d, 'document.getElementById("levels").children.length > 1').catch(() => false));
+  return d;
+}
+// An answer the main process accepts closes the dialog, often before this
+// call returns: a dialog that is gone is no error here, the checks look at
+// what was recorded and at the window.
+async function answerFrom(d, choice, lvl) {
+  try {
+    if (d.isDestroyed()) return;
+    await d.webContents.executeJavaScript(
+      `window.ctTrust.question().then((q) => window.ctTrust.answer(q.question, q.identity, ${JSON.stringify(choice)}, ${lvl}))`);
+  } catch (e) { /* the dialog closed */ }
+}
+const key = (d, keyCode) => { d.webContents.sendInputEvent({ type: 'keyDown', keyCode }); d.webContents.sendInputEvent({ type: 'keyUp', keyCode }); };
+// A key as typed: Chromium activates a button on the character event.
+const press = (d, keyCode, ch) => { d.webContents.sendInputEvent({ type: 'keyDown', keyCode });
+  d.webContents.sendInputEvent({ type: 'char', keyCode: ch }); d.webContents.sendInputEvent({ type: 'keyUp', keyCode }); };
+const recordedText = () => recorded().map((c) => c.join(' ')).join('|');
+const done = (project) => { if (!project.isDestroyed()) project.destroy(); };
+
+async function main() {
+  console.log('[Suite] the workspace trust dialog in real windows');
+  // A window that never answers must fail the suite, not hold the job: the
+  // whole suite takes well under a minute.
+  setTimeout(() => {
+    console.log('  [FAILED] the suite ran past its time');
+    console.log(`CHECKS: ${checks}`);
+    app.exit(1);
+  }, 240000);
+
+  { // offered, not focused, and the project's window goes on
+    const project = await fresh();
+    const d = await shown(project);
+    check(!!d && d.isVisible(), 'a workspace nobody decided about gets the dialog');
+    check(!!d && !d.isFocused(), 'the dialog is shown without taking the focus');
+    check(await js(project, 'document.title') === 'project', 'the project window answers behind it');
+    check(await js(d, 'document.activeElement === document.body'), 'no button has the keyboard focus when it opens');
+    check(trust.state(project) === 'tsRestricted', 'the window is restricted while it asks');
+    done(project);
+  }
+
+  { // stray input and the project's page
+    const project = await fresh();
+    const d = await shown(project);
+    await answerFrom(d, 'this-folder', 0);
+    await wait(300);
+    check(recorded().length === 0, 'an answer in the first second is refused');
+    await wait(1500);
+    key(d, 'Return'); key(d, 'Space');
+    await wait(300);
+    check(recorded().length === 0 && dialogOf(project) === d, 'Return and Space with no button chosen answer nothing');
+    await wait(1200);
+    const sent = await js(project, `(() => { const { ipcRenderer } = require('electron');
+      for (let q = 0; q < 20; q++) ipcRenderer.send(${JSON.stringify(trust.answerChannel)},
+        { question: q, identity: 'fs2:1:2:3', choice: 'this-folder', level: 0 }); return 'sent'; })()`);
+    const asked = await js(project,
+      `require('electron').ipcRenderer.invoke(${JSON.stringify(trust.questionChannel)}).then((q) => q === null, () => true)`);
+    await wait(300);
+    check(sent === 'sent' && recorded().length === 0, "the project's page cannot answer the dialog");
+    check(asked, "the project's page is not given the question");
+    done(project);
+  }
+
+  { // the control: after the quiet second the answer counts, once
+    const project = await fresh();
+    const d = await shown(project);
+    await wait(1300);
+    await answerFrom(d, 'this-folder', 0);
+    await until(() => recorded().length > 0);
+    await wait(800);  // room for a stray "not now" to show
+    const r = recorded();
+    check(r.length === 1 && r[0].join(' ') === `trust add -- ${folder}`, 'after the quiet second the answer is recorded, with the folder after --');
+    check(await until(() => d.isDestroyed()), 'the dialog closes');
+    check(await until(() => trust.state(project) === 'tsTrusted'), 'the window is trusted');
+    done(project);
+  }
+
+  { // the folder above, and a refused level
+    const project = await fresh();
+    const d = await shown(project);
+    await wait(1300);
+    await answerFrom(d, 'folder-above', 2);
+    await wait(500);
+    check(recorded().length === 0 && !d.isDestroyed(), 'a level that is refused cannot be chosen');
+    await wait(1300);
+    await answerFrom(d, 'folder-above', 1);
+    await until(() => recorded().length > 0);
+    check(recorded().map((c) => c.join(' ')).join('|') === `trust add -- ${path.dirname(folder)}`, 'the folder above is recorded by its path from ct');
+    done(project);
+  }
+
+  { // a chosen button answers from the keyboard once the second is over
+    const project = await fresh();
+    const d = await shown(project);
+    await wait(1300);
+    await js(d, 'document.getElementById("trust").focus(); 1');
+    press(d, 'Return', '\r');
+    check(await until(() => recordedText() === `trust add -- ${folder}`), 'Return on the chosen Trust button answers after the quiet second');
+    done(project);
+  }
+
+  { // a key starts the quiet second again
+    const project = await fresh();
+    const d = await shown(project);
+    // The key comes late in the first second, the answer after that second:
+    // only the key's new second refuses it.
+    await wait(Math.max(0, shownAt + 700 - Date.now()));
+    key(d, 'A');
+    await wait(Math.max(0, shownAt + 1200 - Date.now()));
+    await answerFrom(d, 'this-folder', 0);
+    await wait(200);
+    check(Date.now() - shownAt < 1700 && recorded().length === 0, 'a key in the quiet second starts it again');
+    await wait(Math.max(0, shownAt + 2000 - Date.now()));
+    await answerFrom(d, 'this-folder', 0);
+    check(await until(() => recorded().length === 1), 'control: a second after the key the answer counts');
+    done(project);
+  }
+
+  { // closing and Escape are "not now"
+    const project = await fresh();
+    const d = await shown(project);
+    d.close();
+    check(await until(() => recorded().map((c) => c.join(' ')).join('|') === `trust decline -- ${folder}`), 'closing the dialog is "not now"');
+    done(project);
+    const again = await fresh();
+    const e = await shown(again);
+    await wait(200);
+    key(e, 'Escape');
+    check(await until(() => recorded().map((c) => c.join(' ')).join('|') === `trust decline -- ${folder}`), 'Escape is "not now"');
+    done(again);
+  }
+
+  { // the project window closes
+    const project = await fresh();
+    const d = await shown(project);
+    project.destroy();
+    check(await until(() => d.isDestroyed()), 'the dialog closes with its project window');
+    await wait(300);
+    check(recorded().length === 0, 'and records nothing');
+    const closed = await fresh();
+    const e = await shown(closed);
+    closed.close();
+    check(await until(() => e.isDestroyed()), 'the dialog closes when the user closes its project window');
+    await wait(300);
+    check(recorded().length === 0, 'and that records nothing either');
+  }
+
+  { // Escape, and the window asks again while "not now" waits for its answer
+    fs.writeFileSync(state, 'restricted\n');
+    fs.rmSync(log, { force: true });
+    const esc = path.join(work, 'projects', 'esc'); // ct answers about it after half a second
+    fs.mkdirSync(esc, { recursive: true });
+    const project = new BrowserWindow({ width: 800, height: 600, show: true });
+    await project.loadFile(path.join(work, 'project.html'));
+    await trust.offer(project, esc);
+    const d = await shown(project);
+    await wait(1300);
+    key(d, 'Escape');
+    await until(() => d.isDestroyed());
+    await wait(150);
+    fs.writeFileSync(fast, '');  // the refresh answers before the "not now"'s own ask
+    touchLedger();
+    check(await until(() => recordedText() === `trust decline -- ${folder}`), 'a "not now" is recorded when the window asks again at the same time');
+    fs.rmSync(fast, { force: true });
+    done(project);
+  }
+
+  { // the window asks again while its first question is on its way
+    fs.writeFileSync(state, 'restricted\n');
+    fs.rmSync(log, { force: true });
+    const slowr = path.join(work, 'projects', 'slowr');
+    fs.mkdirSync(slowr, { recursive: true });
+    const project = new BrowserWindow({ width: 800, height: 600, show: true });
+    await project.loadFile(path.join(work, 'project.html'));
+    const first = trust.offer(project, slowr);
+    await wait(200);
+    fs.writeFileSync(fast, '');  // the refresh answers before the first ask
+    touchLedger();
+    await first;
+    fs.rmSync(fast, { force: true });
+    check(!!(await shown(project)), 'asking again meanwhile does not cancel the dialog');
+    done(project);
+  }
+
+  { // an answer that cannot be had says nothing about the folder
+    const project = await fresh();
+    const d = await shown(project);
+    fs.writeFileSync(state, 'missing\n');
+    touchLedger();
+    const unread = await until(() => trust.state(project) === 'tsUnread');
+    await wait(300);
+    check(unread && !d.isDestroyed() && dialogOf(project) === d && recorded().length === 0, 'a failed answer leaves the question open');
+    fs.writeFileSync(state, 'restricted\n');
+    done(project);
+  }
+
+  { // a folder replaced at the path while no dialog is open
+    const project = await fresh('declined');
+    await wait(300);
+    fs.writeFileSync(state, 'replaced\n');
+    touchLedger();
+    const n = await shown(project);
+    check(!!n && await js(n, 'window.ctTrust.question().then((q) => q.identity)') === 'fs2:9:9:9',
+      'a folder put at the path of a decided one is asked about');
+    done(project);
+  }
+
+  { // two windows on the folder: an answer in one ends the question in the other
+    const a = await fresh();
+    const da = await shown(a);
+    const b = new BrowserWindow({ width: 400, height: 300, show: true });
+    await b.loadFile(path.join(work, 'project.html'));
+    await trust.offer(b, folder);
+    const db = await shown(b);
+    check(!!db && db !== da, 'a second window on the folder gets its own dialog');
+    await wait(1300);
+    await answerFrom(da, 'this-folder', 0);
+    await until(() => recorded().length > 0);
+    if (!db.isDestroyed()) key(db, 'Escape');
+    check(await until(() => db.isDestroyed()), 'the other dialog is closed by Escape');
+    await wait(800);
+    check(recordedText() === `trust add -- ${folder}`, 'closing the other dialog afterwards records no "not now"');
+    check(await until(() => trust.state(b) === 'tsTrusted'), 'and the other window is trusted too');
+    done(a); done(b);
+  }
+
+  { // "not now" in one window while trust is given in the other: the later answer lands last
+    fs.writeFileSync(state, 'restricted\n');
+    fs.rmSync(log, { force: true });
+    fs.rmSync(fast, { force: true });
+    const esc = path.join(work, 'projects', 'esc'); // ct answers about it after half a second
+    fs.mkdirSync(esc, { recursive: true });
+    const a = new BrowserWindow({ width: 800, height: 600, show: true });
+    await a.loadFile(path.join(work, 'project.html'));
+    await trust.offer(a, esc);
+    const da = await shown(a);
+    const b = new BrowserWindow({ width: 400, height: 300, show: true });
+    await b.loadFile(path.join(work, 'project.html'));
+    await trust.offer(b, esc);
+    const db = await shown(b);
+    await wait(1300);
+    key(db, 'Escape');  // b's "not now" asks again (half a second), then records
+    await until(() => db.isDestroyed(), 1000);  // its turn is taken when the dialog closes
+    await wait(50);
+    await answerFrom(da, 'this-folder', 0);  // a's trust comes meanwhile
+    await until(() => recorded().length >= 2, 4000);
+    await wait(800);
+    check(recordedText() === `trust decline -- ${folder}|trust add -- ${folder}`, 'a trust given while another window says "not now" lands after it');
+    check(await until(() => trust.state(a) === 'tsTrusted'), 'and that window is trusted');
+    done(a); done(b);
+  }
+
+  { // the window opens another folder while it asks
+    const project = await fresh();
+    const d = await shown(project);
+    const other = path.join(work, 'projects', 'other');
+    fs.mkdirSync(other, { recursive: true });
+    await trust.offer(project, other);
+    await wait(500);
+    check(d.isDestroyed() && recorded().length === 0, 'opening another folder ends the question without a "not now"');
+    done(project);
+  }
+
+  { // another folder is put at the path while the dialog asks
+    const project = await fresh();
+    const d = await shown(project);
+    fs.writeFileSync(state, 'replaced\n');
+    touchLedger();
+    check(await until(() => d.isDestroyed()) && recorded().length === 0, 'a folder replaced at the path ends the question about the old one');
+    const n = await shown(project);
+    check(!!n && n !== d && await js(n, 'window.ctTrust.question().then((q) => q.identity)') === 'fs2:9:9:9',
+      'and the folder now there is asked about by itself');
+    done(project);
+  }
+
+  { // a trusted window opens another folder
+    const project = await fresh('trusted');
+    await until(() => trust.state(project) === 'tsTrusted');
+    const slower = path.join(work, 'projects', 'slower');
+    fs.mkdirSync(slower, { recursive: true });
+    const moving = trust.offer(project, slower);
+    await wait(100);
+    check(trust.state(project) === 'tsUnread', 'while the window asks about its new folder it holds nothing of the old one');
+    await moving;
+    done(project);
+  }
+
+  { // a late answer about the window's earlier folder
+    const project = await fresh();
+    const slow = path.join(work, 'projects', 'slow');
+    fs.mkdirSync(slow, { recursive: true });
+    const first = trust.offer(project, slow);
+    await trust.offer(project, folder);
+    await first;
+    await wait(300);
+    check(trust.state(project) === 'tsRestricted' && !!dialogOf(project), "a late answer about the earlier folder does not replace the window's own");
+    done(project);
+    // The same folder: its first answer (trusted) comes back after a newer one.
+    const flip = path.join(work, 'projects', 'flip');
+    fs.mkdirSync(flip, { recursive: true });
+    const again = await fresh();
+    done(again);
+    const window = new BrowserWindow({ width: 400, height: 300, show: true });
+    await window.loadFile(path.join(work, 'project.html'));
+    const slowFirst = trust.offer(window, flip);
+    await wait(300);
+    touchLedger();
+    await slowFirst;
+    await wait(300);
+    check(trust.state(window) === 'tsRestricted', 'a late answer about the same folder does not replace a newer one');
+    done(window);
+  }
+
+  { // what the dialog's page can do
+    const project = await fresh();
+    const d = await shown(project);
+    check(await js(d, 'typeof require') === 'undefined', 'the dialog has no node');
+    check(await js(d, 'Object.keys(window.ctTrust).sort().join(",")') === 'answer,question', 'the dialog has exactly two calls');
+    check(await js(d, "fetch('file:///etc/hostname').then(() => 'loaded', () => 'refused')") === 'refused', 'the dialog loads no other file');
+    await js(d, "location.href = 'file:///etc/hostname'; 1");
+    await wait(500);
+    check(!d.isDestroyed() && d.webContents.getURL().endsWith('/trust/dialog.html'), 'the dialog cannot go to another page');
+    check(await js(d, 'document.getElementById("message").textContent').then((t) => !!t && t.includes(folder)), 'it names the folder');
+    done(project);
+  }
+
+  { // a volume that keeps no decision: trust lasts while windows on the folder are open
+    const project = await fresh('unkept');
+    const d = await shown(project);
+    check(await js(d, 'document.getElementById("detail").textContent').then((t) => !!t && t.includes('not kept')),
+      'on a volume that keeps nothing the dialog says the decision is not kept');
+    await wait(1300);
+    await answerFrom(d, 'folder-above', 1);
+    await wait(400);
+    check(!d.isDestroyed() && trust.state(project) === 'tsRestricted', 'no folder above it can be chosen there');
+    await wait(1300);
+    await answerFrom(d, 'this-folder', 0);
+    check(await until(() => trust.state(project) === 'tsTrusted') && recorded().length === 0,
+      'trust there holds for the window and nothing is recorded');
+    const second = new BrowserWindow({ width: 400, height: 300, show: true });
+    await second.loadFile(path.join(work, 'project.html'));
+    await trust.offer(second, folder);
+    await wait(300);
+    check(!dialogOf(second) && trust.state(second) === 'tsTrusted', 'a second window on the folder holds it without a dialog');
+    project.destroy();
+    await wait(200);
+    check(trust.state(second) === 'tsTrusted', 'and keeps it when the first window closes');
+    fs.writeFileSync(state, 'missing\n');
+    touchLedger();
+    const lost = await until(() => trust.state(second) === 'tsUnread');
+    fs.writeFileSync(state, 'unkept\n');
+    touchLedger();
+    check(lost && await until(() => trust.state(second) === 'tsTrusted'), 'an answer that could not be had meanwhile does not end it');
+    second.destroy();
+    const third = await fresh('unkept');
+    check(!!(await shown(third)) && trust.state(third) === 'tsRestricted', 'after the last window closed the next opening asks again');
+    done(third);
+  }
+
+  { // two windows open on a volume that keeps nothing, both asking
+    const a = await fresh('unkept');
+    const da = await shown(a);
+    const b = new BrowserWindow({ width: 400, height: 300, show: true });
+    await b.loadFile(path.join(work, 'project.html'));
+    await trust.offer(b, folder);
+    const db = await shown(b);
+    await wait(1300);
+    await answerFrom(da, 'this-folder', 0);
+    check(await until(() => db.isDestroyed()) && trust.state(b) === 'tsTrusted',
+      'trust given in one window holds for the other window already open there');
+    a.destroy();
+    await wait(200);
+    check(trust.state(b) === 'tsTrusted' && recorded().length === 0, 'and stays with it when the first window closes');
+    b.destroy();
+  }
+
+  { // nothing to offer
+    const project = await fresh('declined');
+    await wait(500);
+    check(!dialogOf(project) && trust.state(project) === 'tsRestricted', 'after "not now" the next opening shows no dialog');
+    done(project);
+    const broken = await fresh('missing');
+    await wait(500);
+    check(!dialogOf(broken) && trust.state(broken) === 'tsUnread', 'an answer that cannot be had is restricted, unread, without a dialog');
+    done(broken);
+  }
+
+  fs.rmSync(work, { recursive: true, force: true });
+  console.log(`CHECKS: ${checks}`);
+  app.exit(failed > 0 || checks !== 55 ? 1 : 0);
+}
+
+app.whenReady().then(main).catch((e) => { console.log(`  [FAILED] the suite raised: ${e && e.stack || e}`); app.exit(1); });
+app.on('window-all-closed', () => {});

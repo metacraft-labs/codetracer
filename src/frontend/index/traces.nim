@@ -17,6 +17,7 @@ import
   ./settle_once,
   ./tab_answers,
   ../lang
+from ./workspace_trust import nil
 
 var
   # The currently selected (foreground) replay in the Backend Manager.
@@ -1615,6 +1616,12 @@ proc initEditMode(sender: js; folders: seq[cstring]) {.async.} =
     functions: functions,
     save: save
   })
+
+  # Workspace trust (Workspace-Trust.md §2.3): asked after the window shows
+  # the workspace, which is usable and restricted until the answer is there.
+  when workspace_trust.ctWorkspaceTrust and not defined(server):
+    if folder.len > 0:
+      discard workspace_trust.offerWorkspaceTrust(mainWindow, $folder)
 
   # Also load and send launch configs for the workspace.
   #

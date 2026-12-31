@@ -13,15 +13,15 @@ ct/utilities/git.nim: let gitExe = findTool("git")
 ct_test/certificate_content_id.nim: host.git(GitCall(argv: @["git"] & line.args, cwd: cwd, env: env & line.env))
 ct_test/certificate_content_id.nim: var argv = @["git"]
 ct_test/workspace_scope.nim: @["git"] & line.args,
-db-backend/src/deepreview/cli.rs: let output = Command::new("git") .envs(env.iter().map(|(name, value)| (name, value))) .env("GIT_NO_LAZY_FETCH", "1") .env("GIT_ALLOW_PROTOCOL", ":") .arg("-C") .arg(repo) .arg("--no-pager") .args(QUIET_OPTIONS.iter().flat_map(|option| ["-c", option]))
+db-backend/src/deepreview/cli.rs: let program = program_to_start("git").map_err(|e| format!("could not run git: {e}"))?;
 frontend/index/facade_endpoint.nim: var spec = processSpec("git", noIndexLockGitArgs(line), workingDir = repository)
-frontend/index/files.nim: return await execFileText(cstring"git", argv, path, env)
-frontend/index/ipc_subsystems/acp_ipc.nim: proc gitStdoutSync(args: seq[cstring]; env: seq[seq[cstring]]): JsObject {.importjs: """ (function(a, e) { try { const r = require('child_process').spawnSync('git', a, { encoding: 'utf8', timeout: 10000, cwd: process.cwd(), env: Object.assign({}, process.env, Object.fromEntries(e)) }); return (!r.error && r.status === 0) ? (r.stdout || '') : null; } catch (_) { return null; }
+frontend/index/files.nim: return await execFileText(programToStart(cstring"git"), argv, path, env)
+frontend/index/ipc_subsystems/acp_ipc.nim: gitStdoutSync(programToStart(cstring"git"), argv, env)
 frontend/ui/git_cli.nim: launchGitLater(ProcessSpec(command: "git", args: noIndexLockGitArgs(question.line), env: gitCallEnv(gckRead, question.args), workingDir: (if cwd.isNil: "" else: $cwd), timeoutMs: gitTimeoutMs), proc(ran: bool; code: int; output: string) = if not ran: answer(cstring"") else:
 frontend/ui/git_cli.nim: result.spec = ProcessSpec(command: "git", workingDir: (if cwd.isNil: "" else: $cwd), timeoutMs: gitTimeoutMs)
 frontend/ui/git_cli.nim: spec = ProcessSpec(command: "git", args: noIndexLockGitArgs(line), env: gitCallEnv(kind, plain), workingDir: (if cwd.isNil: "" else: $cwd), timeoutMs: gitTimeoutMs)
-frontend/viewmodel/host/desktop_electron.nim: $nodeExecWithEnvSync(cstring"git", jsArgs, envJs(env), repository.cstring, cstring"")
-frontend/viewmodel/host/desktop_electron.nim: discard nodeExecWithEnvSync(cstring"git", jsArgs, envJs(gitCallEnv(gckUser, ["apply"])), repository.cstring, patch.cstring)
+frontend/viewmodel/host/desktop_electron.nim: $nodeExecWithEnvSync(programToStart(cstring"git"), jsArgs, envJs(env), repository.cstring, cstring"")
+frontend/viewmodel/host/desktop_electron.nim: discard nodeExecWithEnvSync(programToStart(cstring"git"), jsArgs, envJs(gitCallEnv(gckUser, ["apply"])), repository.cstring, patch.cstring)
 frontend/viewmodel/host/desktop_electron.nim: runner(GitCall(argv: @["git"] & noIndexLockGitArgs(gitVersionLine()), cwd: repository), proc(reply: GitReply) {.closure, gcsafe.} = {.cast(gcsafe).}: done((code: reply.exitCode, output: reply.stdout), reply.stderr.strip())),
 frontend/viewmodel/host/desktop_electron.nim: runner(GitCall(argv: @["git"] & noIndexLockGitArgs(line), cwd: repository, env: line.env), proc(reply: GitReply) {.closure, gcsafe.} = {.cast(gcsafe).}: removeOwnDirectory(directory) if reply.exitCode == 0 and reply.complete: settle(succeeded(parse(reply.stdout))) else:
 frontend/viewmodel/host/desktop_electron.nim: runner(GitCall(argv: @["git"] & noIndexLockGitArgs(question.line), cwd: repository), proc(reply: GitReply) {.closure, gcsafe.} = {.cast(gcsafe).}: if reply.exitCode < 0 or (reply.exitCode > 1 and reply.stderr.strip().len > 0): # git's reason, or why there is no git. settle(failed[T](pkFailed, shown & " failed", reply.stderr.strip())) else:

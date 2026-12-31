@@ -1698,7 +1698,13 @@ test_lane_files() {
 		# answers for each address, navigation and permission a desktop page
 		# asks for.
 		echo src/frontend/tests/navigation_guard_test.nim
+		# `workspace_trust_main_test.nim`: how `index/workspace_trust.nim`
+		# reads `ct trust answer`, runs ct, and guards the trust dialog.
+		echo src/frontend/tests/workspace_trust_main_test.nim
 		echo src/frontend/tests/index_server_binds_loopback_test.nim
+		# `review_session_argument_test.nim`: `--review-session` through the real
+		# `parseArgs`: the session is there, its file and directory are gone.
+		echo src/frontend/tests/review_session_argument_test.nim
 		echo src/frontend/tests/facade_endpoint_verbs_test.nim
 		#
 		# `electron_vcs_content_id_async_test.nim` drives the Electron
