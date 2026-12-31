@@ -96,7 +96,7 @@
 ## selections are all mapped through this, and a silently-wrong side means a
 ## breakpoint drifts a line.
 
-import std/[algorithm, macros, strutils]
+import std/[algorithm, strutils]
 
 type
   SectionKind* = enum
@@ -611,33 +611,23 @@ func mapPosOr*(cs: ChangeSet; pos: int; side: Side): int =
 # THE SECTION ITERATOR — shared by `compose` and `mapOver`
 # ===========================================================================
 
-when defined(js):
-  # A JavaScript object is a reference already, and `unsafeAddr` of a
-  # parameter is not one: the iterator holds the parameter's object itself,
-  # taken through an import so it is not copied into the field.
-  type SetView = ChangeSet
-  func viewOf(cs: ChangeSet): SetView {.importjs: "#".}
-  template walkedSet(v: SetView): ChangeSet = v
-else:
-  type SetView = ptr ChangeSet
-  template viewOf(cs: ChangeSet): SetView = unsafeAddr cs
-  template walkedSet(v: SetView): ChangeSet = v[]
-
 type SectionIter = object
-  cs: SetView
-    ## The set walked, not a copy of it: a copy of its sections per
-    ## iterator made `rebase` and `compose` copy every section of a set on
-    ## every call (on JavaScript, 70 of the 84 seconds of typing at 1,000
-    ## cursors). The iterator never outlives the call that made it.
+  ## A walk over one change set's sections. It holds no reference to the set:
+  ## every step that reads a section takes the set walked as its argument,
+  ## the routine's own parameter. A copy of the sections per iterator made
+  ## `rebase` and `compose` copy every section of a set on every call (on
+  ## JavaScript, 70 of the 84 seconds of typing at 1,000 cursors), and a
+  ## pointer to the set needed a compile-time guard that it was a parameter;
+  ## an argument is neither copied nor kept.
   idx: int      ## the CURRENT section, or `sections.len` when exhausted
   len: int      ## old-document bytes left in the current section
   ins: int      ## -2 exhausted, -1 a keep, >= 0 insert bytes left
   off: int      ## how far into the current section this iterator has walked
 
-func advance(it: var SectionIter) =
-  if it.idx + 1 < walkedSet(it.cs).sections.len:
+func advance(it: var SectionIter; cs: ChangeSet) =
+  if it.idx + 1 < cs.sections.len:
     inc it.idx
-    template s: untyped = walkedSet(it.cs).sections[it.idx]   # read in place
+    template s: untyped = cs.sections[it.idx]   # read in place
     case s.kind
     of skKeep:
       it.len = s.keep
@@ -646,45 +636,14 @@ func advance(it: var SectionIter) =
       it.len = s.delete
       it.ins = s.insert.len
   else:
-    it.idx = walkedSet(it.cs).sections.len
+    it.idx = cs.sections.len
     it.len = 0
     it.ins = -2
   it.off = 0
 
-macro viewOfParam(cs: typed): untyped =
-  ## The iterator's pointer, refused at COMPILE time unless `cs` is the
-  ## calling routine's own parameter. A parameter cannot be reassigned,
-  ## moved or freed while its routine runs, and an iterator is a local of
-  ## that routine, so the set it points at outlives every use of it. A
-  ## local `var`, a field or an expression could change under the walk, and
-  ## does not compile here.
-  if cs.kind != nnkSym or cs.symKind != nskParam:
-    error("a SectionIter walks its routine's own ChangeSet parameter " &
-          "(which cannot change while it is walked), not " & cs.repr, cs)
-  result = quote do: viewOf(`cs`)
-
-template initSectionIter(walked: ChangeSet): SectionIter =
-  var iter = SectionIter(cs: viewOfParam(walked), idx: -1)
-  iter.advance()
-  iter
-
-proc sectionIterGuardHolds(p: ChangeSet) {.used.} =
-  ## THE GUARD'S OWN TEST, checked by every compile of this module: an
-  ## iterator over a parameter compiles, and one over a local, a field or
-  ## an expression does not. A change that loosens `viewOfParam` stops this
-  ## module from compiling, naming the case it let through.
-  var local = p
-  let holder = (s: p)
-  when not compiles(initSectionIter(p)):
-    {.error: "SectionIter guard: a ChangeSet parameter must be walkable".}
-  when compiles(initSectionIter(local)):
-    {.error: "SectionIter guard: it accepts a local variable".}
-  when compiles(initSectionIter(holder.s)):
-    {.error: "SectionIter guard: it accepts a field".}
-  when compiles(initSectionIter(identityChangeSet(1))):
-    {.error: "SectionIter guard: it accepts an expression".}
-  discard local
-  discard holder
+func initSectionIter(cs: ChangeSet): SectionIter =
+  result = SectionIter(idx: -1)
+  result.advance(cs)
 
 func done(it: SectionIter): bool = it.ins == -2
 
@@ -692,29 +651,29 @@ func newExtent(it: SectionIter): int =
   ## The section's length in the NEW document — CodeMirror's `len2`.
   if it.ins < 0: it.len else: it.ins
 
-func text(it: SectionIter): string =
-  if it.idx < walkedSet(it.cs).sections.len and walkedSet(it.cs).sections[it.idx].kind == skReplace:
-    walkedSet(it.cs).sections[it.idx].insert
+func text(it: SectionIter; cs: ChangeSet): string =
+  if it.idx < cs.sections.len and cs.sections[it.idx].kind == skReplace:
+    cs.sections[it.idx].insert
   else:
     ""
 
-func textBit(it: SectionIter; n: int): string =
-  let t = it.text
+func textBit(it: SectionIter; cs: ChangeSet; n: int): string =
+  let t = it.text(cs)
   if t.len == 0: return ""
   let a = min(it.off, t.len)
   let b = if n < 0: t.len else: min(it.off + n, t.len)
   if b <= a: "" else: t[a ..< b]
 
-func forward(it: var SectionIter; n: int) =
-  if n == it.len: it.advance()
+func forward(it: var SectionIter; cs: ChangeSet; n: int) =
+  if n == it.len: it.advance(cs)
   else:
     it.len -= n
     it.off += n
 
-func forwardNew(it: var SectionIter; n: int) =
+func forwardNew(it: var SectionIter; cs: ChangeSet; n: int) =
   ## Walk `n` bytes of the section's NEW-document extent.
-  if it.ins == -1: it.forward(n)
-  elif n == it.ins: it.advance()
+  if it.ins == -1: it.forward(cs, n)
+  elif n == it.ins: it.advance(cs)
   else:
     it.ins -= n
     it.off += n
@@ -752,11 +711,11 @@ proc compose*(a, b: ChangeSet): ChangeSet =
       # A deletion in `a`: `b` never sees those bytes, so they are deleted
       # from the composition outright.
       builder.addReplace(ia.len, "", open)
-      ia.advance()
+      ia.advance(a)
     elif ib.len == 0 and not ib.done:
       # An insertion in `b`, at a point in `a`'s output.
-      builder.addReplace(0, ib.text, open)
-      ib.advance()
+      builder.addReplace(0, ib.text(b), open)
+      ib.advance(b)
     elif ia.done or ib.done:
       raise newException(ChangeSetError,
         "compose: mismatched change set lengths")
@@ -767,16 +726,16 @@ proc compose*(a, b: ChangeSet): ChangeSet =
         if ib.ins == -1:
           builder.addKeep(n)
         else:
-          builder.addReplace(n, (if ib.off > 0: "" else: ib.text), open)
+          builder.addReplace(n, (if ib.off > 0: "" else: ib.text(b)), open)
       elif ib.ins == -1:
-        builder.addReplace((if ia.off > 0: 0 else: ia.len), ia.textBit(n), open)
+        builder.addReplace((if ia.off > 0: 0 else: ia.len), ia.textBit(a, n), open)
       else:
         builder.addReplace((if ia.off > 0: 0 else: ia.len),
-                           (if ib.off > 0: "" else: ib.text), open)
+                           (if ib.off > 0: "" else: ib.text(b)), open)
       open = (ia.ins > n or (ib.ins >= 0 and ib.len > n)) and
              (open or builder.secs.len > before)
-      ia.forwardNew(n)
-      ib.forward(n)
+      ia.forwardNew(a, n)
+      ib.forward(b, n)
 
 # ===========================================================================
 # THE REBASE PRIMITIVE — §6.1a
@@ -809,8 +768,8 @@ proc mapOver(setA, setB: ChangeSet; before: bool): ChangeSet =
     elif ia.ins == -1 and ib.ins == -1:
       let n = min(ia.len, ib.len)
       builder.addKeep(n)
-      ia.forward(n)
-      ib.forward(n)
+      ia.forward(setA, n)
+      ib.forward(setB, n)
     elif ib.ins >= 0 and (ia.ins < 0 or inserted == ia.idx or
                           (ia.off == 0 and (ib.len < ia.len or
                                             (ib.len == ia.len and not before)))):
@@ -824,11 +783,11 @@ proc mapOver(setA, setB: ChangeSet; before: bool): ChangeSet =
       while left > 0:
         let piece = min(ia.len, left)
         if ia.ins >= 0 and inserted < ia.idx and ia.len <= piece:
-          builder.addReplace(0, ia.text)
+          builder.addReplace(0, ia.text(setA))
           inserted = ia.idx
-        ia.forward(piece)
+        ia.forward(setA, piece)
         left -= piece
-      ib.advance()
+      ib.advance(setB)
     elif ia.ins >= 0:
       # The part of a change in `setA` up to the next non-deletion in `setB`.
       var n = 0
@@ -838,15 +797,15 @@ proc mapOver(setA, setB: ChangeSet; before: bool): ChangeSet =
           let piece = min(left, ib.len)
           n += piece
           left -= piece
-          ib.forward(piece)
+          ib.forward(setB, piece)
         elif ib.ins == 0 and ib.len < left:
           left -= ib.len
-          ib.advance()
+          ib.advance(setB)
         else:
           break
-      builder.addReplace(n, (if inserted < ia.idx: ia.text else: ""))
+      builder.addReplace(n, (if inserted < ia.idx: ia.text(setA) else: ""))
       inserted = ia.idx
-      ia.forward(ia.len - left)
+      ia.forward(setA, ia.len - left)
     elif ia.done and ib.done:
       return builder.finish()
     else:

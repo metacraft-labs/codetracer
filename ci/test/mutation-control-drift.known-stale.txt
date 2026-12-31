@@ -1619,3 +1619,8 @@ src/frontend/viewmodel/tests/unit/plat13-executable-mutation-control.sha256	src/
 # 2026-12-31, Alt+Space sends ESC before the space (shell_vm.keyBytes), as every other Alt key does:
 # this re-grade is owed.
 src/frontend/tui/tests/plat61-shell-mutation-control.sha256	src/frontend/viewmodel/viewmodels/shell_vm.nim	812073c0eba21235c4ecf69bdea75a7c6d5afa112bb86b344c233df9ab2a5f54	33da4e3a46f48b4ff9a6bd2a8ea583652a7db2357cff6429d826ad668c5779c6
+
+# 2026-12-31, the section iterator takes the walked set as an argument (change_set.nim):
+# compose and mapOver pass their own parameters, the pointer and its guard macro go. Arm M6's
+# needle reads `ib.text(b)` with the code. This re-grade is owed.
+src/frontend/viewmodel/tests/unit/plat25-change-algebra-mutation-control.sha256	src/frontend/viewmodel/editor/change_set.nim	6b3b3a9cbb9fc2315c6e890ba5a987741547981016ca4c9539ceb1bda7dfe93f	4e308ac250f47e5e2a0b7c7fdfae4ffa0bdb8f00d8fbe05a3d5b3afb3a6872bd

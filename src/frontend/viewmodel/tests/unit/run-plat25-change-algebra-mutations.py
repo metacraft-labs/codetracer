@@ -264,8 +264,8 @@ ARMS = [
     ),
     Arm(
         "M6", CHANGESET,
-        "          builder.addReplace(n, (if ib.off > 0: \"\" else: ib.text), open)\n",
-        "          builder.addReplace(n + 1, (if ib.off > 0: \"\" else: ib.text), open)\n",
+        "          builder.addReplace(n, (if ib.off > 0: \"\" else: ib.text(b)), open)\n",
+        "          builder.addReplace(n + 1, (if ib.off > 0: \"\" else: ib.text(b)), open)\n",
         L_A5_OVER,
         "the composed section deletes one byte more than the two it is made "
         "of did — §3.1's 'any off-by-one in the composed section lengths', in "
