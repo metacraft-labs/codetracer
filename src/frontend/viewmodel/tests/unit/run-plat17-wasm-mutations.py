@@ -549,11 +549,13 @@ ARMS = [
         # the pair ended at `test_plugin_process_host` (2026-11-21), then at
         # `test_native_file_tree_operations` (2026-10-26), and before K19 at
         # `test_project_action_runner`. Re-aimed 2026-12-03, when the Agent
-        # Harbor task link's native suite was appended after `test_ct_lens_plugins`.
-        find=("\t\t\t\t'/test_ct_lens_plugins\\.nim$' \\\n"
-              "\t\t\t\t'/test_agent_harbor_task_link_native\\.nim$'\n"),
-        replace=("\t\t\t\t'/test_ct_lens_plugins\\.nim$' \\\n"
-                 "\t\t\t\t'/test_agent_harbor_task_link_native\\.nim$' \\\n"
+        # Harbor task link's native suite was appended after `test_ct_lens_plugins`,
+        # and 2026-12-30, when `test_nested_tiling_socket` and
+        # `test_constraints_planted_nargo` were appended after that one.
+        find=("\t\t\t\t'/test_nested_tiling_socket\\.nim$' \\\n"
+              "\t\t\t\t'/test_constraints_planted_nargo\\.nim$'\n"),
+        replace=("\t\t\t\t'/test_nested_tiling_socket\\.nim$' \\\n"
+                 "\t\t\t\t'/test_constraints_planted_nargo\\.nim$' \\\n"
                  "\t\t\t\t'/test_sync\\.nim$'\n"),
         grader=G_PARITY_ONE,
         killer="(contract 1 — the documented exclusion set)",
