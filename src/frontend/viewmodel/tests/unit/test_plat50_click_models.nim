@@ -51,7 +51,9 @@ from viewmodels/calltrace_vm import callRowOf, ReturnArgName
 # 283 -> 284 (CTF-M3): K77, the top bar's Agent Harbor item (+1, its row).
 # 284 -> 285 (CTF-M7): K78, the top bar's inbox group (+1, its row).
 # 285 -> 307 (D-117): K22, the call row's menu is the spec's six entries (+22).
-const ExpectedAssertions = 307
+# 307 -> 300 (2026-12-31): `callMenuActionOf` was deleted (only tests called
+# it): its round trip over the six entries and its refusal (-7).
+const ExpectedAssertions = 300
 
 var countedAssertions = 0
 
@@ -253,12 +255,6 @@ suite "PLAT-50: the context menus are the desktop's":
     ck callTraceContextMenu(callRowOf(callLine(3, children = true,
                                                expanded = true), args)).labels ==
        openMenu.labels
-    for a in [caCallJumpToDefinition, caCallJumpToCallSite,
-              caCallExpandAllChildren, caCallCollapse,
-              caCallAddArgumentsToScratchpad, caCallCopyFunctionName]:
-      let (ok, back) = callMenuActionOf(a)
-      ck ok and contextActionOf(back) == a
-    ck not callMenuActionOf(caToggleCallChildren).ok
 
   test "an argument's, a variable's and an inline value's menus":
     let a = callArgumentContextMenu(4, "left", "2")

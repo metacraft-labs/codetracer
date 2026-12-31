@@ -346,19 +346,6 @@ func contextActionOf*(action: CallMenuAction): ContextAction =
   of cmAddArgumentsToScratchpad: caCallAddArgumentsToScratchpad
   of cmCopyFunctionName: caCallCopyFunctionName
 
-func callMenuActionOf*(action: ContextAction):
-    tuple[ok: bool, action: CallMenuAction] =
-  ## The call-trace row menu's entry a native action names; `ok` false for
-  ## any other action.
-  case action
-  of caCallJumpToDefinition: (true, cmJumpToDefinition)
-  of caCallJumpToCallSite: (true, cmJumpToCallSite)
-  of caCallExpandAllChildren: (true, cmExpandAllChildren)
-  of caCallCollapse: (true, cmCollapse)
-  of caCallAddArgumentsToScratchpad: (true, cmAddArgumentsToScratchpad)
-  of caCallCopyFunctionName: (true, cmCopyFunctionName)
-  else: (false, cmCopyFunctionName)
-
 func callTraceContextMenu*(line: CallLine;
                            args: openArray[CallArg]): ContextMenuModel =
   ## A call-trace row's right-click menu — the desktop's

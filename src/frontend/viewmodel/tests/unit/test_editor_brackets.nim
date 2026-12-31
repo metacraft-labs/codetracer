@@ -7,9 +7,10 @@
 ##
 ## Pure functions and the real operation vocabulary over literal documents;
 ## no stand-in. The highlight cases pin the desktop's behaviour from before
-## its matcher moved into the core (`editor_dom_frame.matchingBracket`, which
-## now delegates here): the bracket AT the caret wins over the one before it,
-## only `()[]{}` pair, and the scan is bounded.
+## its matcher moved into the core (the desktop now asks
+## `editor_display.bracketHighlight`, which calls `bracketPairAt`): the
+## bracket AT the caret wins over the one before it, only `()[]{}` pair, and
+## the scan is bounded.
 
 import std/[options, strutils, unittest]
 

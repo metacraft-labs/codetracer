@@ -8,8 +8,6 @@ import std/[json, strutils, tables, unittest]
 
 import ../../viewmodels/flow_condition_highlight
 import ../../viewmodels/flow_vm
-import ../../viewmodels/diff_document
-import ../../viewmodels/review_flow_overlay
 import ../../editor/[row_projection, document_version]
 import ../../backend/[backend_service, mock_backend]
 import ../../store/replay_data_store
@@ -472,7 +470,7 @@ suite "multi-language per-condition Flow highlighting (shared ViewModel)":
       let planned = computeFileConditionHighlights(elseLines, lang, outcomes)
       check planned.len == 0
 
-  test "12. Shared ViewModel + row_projection + editor_surface + replayRowRequests + reviewConditionDecorations":
+  test "12. Shared ViewModel + row_projection + editor_surface + replayRowRequests":
     let docLines = @[
       "fn settle(a: bool, b: bool) {",
       "    if a && b {",
@@ -587,18 +585,3 @@ suite "multi-language per-condition Flow highlighting (shared ViewModel)":
         check not r.options.isWholeLine
         check docText[r.fromOffset ..< r.toOffset] == "b"
     check sawCondTrue and sawCondFalse
-
-    # 4. `reviewConditionDecorations` maps spans onto DiffDocument model lines.
-    var diffLines: seq[DiffDocumentLine] = @[]
-    for idx, txt in docLines:
-      diffLines.add DiffDocumentLine(
-        kind: dlkAdded, text: txt, newNumber: idx + 1, fileIndex: 0, hunkIndex: 0)
-    let diffDoc = DiffDocument(lines: diffLines)
-    let reviewDecs = reviewConditionDecorations(diffDoc, 0, vmSpans)
-    check reviewDecs.len == 2
-    check reviewDecs[0].modelLine == 2
-    check reviewDecs[0].inlineClassName == FlowConditionTrueClass
-    check docLines[1][reviewDecs[0].startColumn - 1 ..< reviewDecs[0].endColumn - 1] == "a"
-    check reviewDecs[1].modelLine == 2
-    check reviewDecs[1].inlineClassName == FlowConditionFalseClass
-    check docLines[1][reviewDecs[1].startColumn - 1 ..< reviewDecs[1].endColumn - 1] == "b"

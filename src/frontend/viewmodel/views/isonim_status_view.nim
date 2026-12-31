@@ -293,7 +293,6 @@ type
       ## One of a notice's action buttons pressed.
 
 const
-  NotificationHistoryTitle* = "Notifications"
   NotificationHistoryEmptyText* = "No notifications."
     ## The list's empty state; `.problems-empty` centres it (D-78).
   NotificationHistoryFilterLabels*: array[NotificationHistoryFilter, string] =

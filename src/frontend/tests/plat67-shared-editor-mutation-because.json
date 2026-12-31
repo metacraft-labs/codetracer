@@ -22,7 +22,7 @@
   "F6": "foldEnd(ix, Source, 2) == 3",
   "F7": "lay.topOfLine(2) == 20 + 50",
   "F8": "sawAfter",
-  "F9": "matchingBracket(t, 1) == (true, 1, 11)",
+  "F9": "bracketPairAt(Doc, 1) == BracketPair(found: true, a: 1, b: 11)",
   "L1": "shown  -- a hover naming `greet` (got ``)",
   "L2": "moved  -- F12 moved the caret to line 9 (it is on 14)",
   "L3": "listed  -- the suggestion list opened",

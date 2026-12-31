@@ -1,7 +1,6 @@
 ## shader_trace_adapter.nim — Projects a GPU shader execution trace
 ## (`VisualReplayShaderDebugInfo`) into CodeTracer's standard debugger
-## ViewModels (`ReplayDataStore`, `StateVM`, `CalltraceVM`, `LowLevelCodeVM`,
-## and Omniscience `FlowDisplayScenario` / `FlowTimelineScenario`).
+## ViewModels (`ReplayDataStore`, `StateVM`, `CalltraceVM`, `LowLevelCodeVM`).
 ##
 ## Compiles cleanly on both C (headless VM tests) and JS (Desktop / Web /
 ## IsoNim Editor) with zero DOM dependencies.
@@ -11,47 +10,11 @@ import std/[json, options, strutils, tables]
 import isonim/core/signals
 
 import ../store/[replay_data_store, types]
-import ./flow_layout
 import ./low_level_code_vm
 import ./visual_replay_client
 
 const
   PbrShaderPath* = "shaders/pbr_lighting.frag"
-
-type
-  ShaderFlowLine* = object
-    line*: int
-    text*: string
-    active*: bool
-    dimmed*: bool
-    values*: seq[FlowExprValueInput]
-
-  ShaderFlowDisplay* = object
-    path*: string
-    title*: string
-    subtitle*: string
-    stopLine*: int
-    lines*: seq[ShaderFlowLine]
-
-  ShaderFlowTimeline* = object
-    path*: string
-    title*: string
-    subtitle*: string
-    stopLine*: int
-    sourceLines*: seq[string]
-    nonLoopLines*: seq[ShaderFlowLine]
-    loops*: seq[TimelineLoopSpec]
-    defaultFocusedLoopId*: int
-    defaultZoomScale*: float
-
-  ShaderCallFrameSpec* = object
-    index*: int64
-    name*: string
-    depth*: int
-    line*: int
-    stepIndex*: int
-    hasChildren*: bool
-    args*: seq[CallArg]
 
 proc shaderContextLabel*(info: VisualReplayShaderDebugInfo;
                          req: VisualReplayShaderDebugRequest): string =

@@ -3,7 +3,8 @@ import std/[sets, strutils, tables, unittest]
 import ../stories/[codetracer_stories, noir_design_stories]
 import ../ui/[agent_diff_review, flow_condition_highlight, flow_line_styles,
   flow_value_change_tracker, review_flow_selection]
-import ../viewmodel/viewmodels/[diff_document, review_flow_overlay]
+import ../viewmodel/viewmodels/[diff_document, omniscience_options,
+                                review_flow_overlay]
 
 proc findCondSpan(decs: seq[ReviewFlowDecoration]; srcLine: int; cls: string;
                   doc: DiffDocument): seq[string] =
@@ -170,7 +171,7 @@ suite "Noir design-iteration stories":
     let collapsed = noirAgentConversation("collapsed")
     check collapsed.len == 4
 
-  test "Noir video LiveDiff repro dataset matches +13 -3, 7 annotated lines, and row-below layout math":
+  test "Noir video LiveDiff repro dataset matches +13 -3, 7 annotated lines, values beside their lines":
     clearReviewFlowSelections()
     defer: clearReviewFlowSelections()
     let dataset = noirVideoLiveDiffDataset()
@@ -211,13 +212,26 @@ suite "Noir design-iteration stories":
     check checkLines1 == @[4, 5, 6, 8, 9, 10, 11]
     check line11ChipNames == @["vault_u64", "total_debit", "min_reserve"]
 
-    # Verify Call 1 falls back to row-below placement on typical split pane width
-    let charW = 9.6
-    let widest1 = float(reviewWidestColumnChars(anns1)) * charW
-    let maxOffset1 = 48.0 * charW
-    let contentW = 820.0
-    let bandLeft1 = reviewValueBandLeftPx(maxOffset1, contentW, widest1)
-    check not reviewValueBandFitsBeside(contentW, bandLeft1, widest1)
+    # What the story draws: `mountNoirLiveDiff` asks Inline or Timeline only of
+    # the "inline" and "timeline" fixtures, so this one renders in the default
+    # options' mode, Default, through `placeReviewOmniscience`. Default mode
+    # puts each annotation's `values` in a content widget on the annotation's
+    # own model line, after the code; nothing is placed below a line. So every
+    # annotated line carries its chips, on the model line of that source line.
+    var storyFixture = ""
+    for section in codeTracerStorySections():
+      for story in section.stories:
+        if story.exportName == "LiveDiffNoirValuesBelowLines":
+          storyFixture = story.fixture
+    check storyFixture == "video-values-below"
+    check storyFixture notin ["inline", "timeline"]
+    let storyOpts = getDefaultOmniscienceOptions()
+    check storyOpts.displayMode == odmDefault
+    check storyOpts.labelAlignment == olaAfterCode
+    for a in anns1:
+      if a.sourceLine in 3..15:
+        check a.values.len > 0
+        check doc.lines[a.modelLine - 1].newNumber == a.sourceLine
 
     # Switch check_solvency to Call 2 / 2: line 11 band disappears, total_debit -> 1250
     setReviewInvocationOrdinal(dataset.file.path, "check_solvency", checkZone1.nextOrdinal(1))

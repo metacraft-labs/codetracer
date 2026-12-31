@@ -4,8 +4,8 @@ import ../../viewmodels/[flow_layout, omniscience_options]
 suite "Omniscience Per-Editor Options & Multi-Select Context Menu":
   test "local editor modifications are isolated until Set as Default is invoked":
     var reg = initOmniscienceOptionsRegistry()
-    var edA = reg.newLocalOptions()
-    var edB = reg.newLocalOptions()
+    var edA = reg.defaults
+    var edB = reg.defaults
 
     check edA.displayMode == odmDefault
     check edA.valueFilter == fvdfBeforeAndAfter
@@ -63,7 +63,7 @@ suite "Omniscience Per-Editor Options & Multi-Select Context Menu":
     check reg.matchesDefaults(edA)
 
     # Newly opened Editor C inherits the new defaults; Editor B keeps its local settings!
-    let edC = reg.newLocalOptions()
+    let edC = reg.defaults
     check edC == edA
     check edB.labelAlignment == olaAfterCode
 

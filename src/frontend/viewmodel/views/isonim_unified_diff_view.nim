@@ -44,7 +44,6 @@ const
   UnifiedDiffToolbarHostClass* = "unified-diff-toolbar-host"
   UnifiedDiffFileHeaderHostClass* = "unified-diff-file-header-host"
   UnifiedDiffFileHeaderClass* = "unified-diff-file-header"
-  UnifiedDiffFileHeaderStatusClass* = "unified-diff-file-header-status"
   UnifiedDiffFileHeaderPathClass* = "unified-diff-file-header-path"
   UnifiedDiffFileHeaderStatsClass* = "unified-diff-file-header-stats"
   UnifiedDiffFileHeaderLinkClass* = "unified-diff-file-header-link"

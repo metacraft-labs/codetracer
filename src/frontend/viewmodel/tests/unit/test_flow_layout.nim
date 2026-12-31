@@ -377,15 +377,6 @@ suite "Omniscience — loop iteration windowing":
     check firstBodyStepIn(loop.iterationSteps[0], loop.first, loop.last,
                           stepCountLimit = 2) == NoStep
 
-  test "a step count is clamped into the loop's recorded span":
-    let loop = sampleLoop()
-    check closestIterationStepCount(loop, 3) == 3
-    check closestIterationStepCount(loop, 0) == 1
-    check closestIterationStepCount(loop, 99) == 6
-
-  test "a loop with no recorded steps answers rather than raising":
-    check closestIterationStepCount(FlowLayoutLoop(), 3) == NoStep
-
 # ---------------------------------------------------------------------------
 # 5. Legend columns  (spec: "Legend Columns", "Parallel Columns Overlay")
 # ---------------------------------------------------------------------------
@@ -924,78 +915,6 @@ suite "activeLoopBodyLineVisibility hides stale loop-iteration chips on skipped 
 # ---------------------------------------------------------------------------
 # 8. Display modes: Parallel Columns, Multiline, Inline, Zoomable Loop Timeline
 # ---------------------------------------------------------------------------
-
-suite "Omniscience — Parallel Columns grid + legends + indentation":
-
-  test "aligns distinct expressions into legend columns with indentation levels":
-    let lines = @[
-      FlowParallelLineInput(
-        line: 10,
-        sourceText: "    for i in 0..4 {",
-        values: @[
-          FlowExprValueInput(name: "i", beforeText: "1", afterText: "2",
-                             hasBefore: true, hasAfter: true),
-        ]),
-      FlowParallelLineInput(
-        line: 11,
-        sourceText: "        let debit = amount + fee;",
-        values: @[
-          FlowExprValueInput(name: "amount", beforeText: "250", hasBefore: true),
-          FlowExprValueInput(name: "fee", beforeText: "10", hasBefore: true),
-          FlowExprValueInput(name: "debit", afterText: "260", hasAfter: true),
-        ]),
-      FlowParallelLineInput(
-        line: 12,
-        sourceText: "        total = total + debit;",
-        values: @[
-          FlowExprValueInput(name: "debit", beforeText: "260", hasBefore: true),
-          FlowExprValueInput(name: "total", beforeText: "470", afterText: "730",
-                             hasBefore: true, hasAfter: true),
-        ]),
-    ]
-
-    let plan = computeParallelColumnGrid(lines, tabSize = 4, filter = fvdfBeforeAndAfter)
-    check plan.legend.len == 5
-    check plan.legend[0].name == "i"
-    check plan.legend[1].name == "amount"
-    check plan.legend[2].name == "fee"
-    check plan.legend[3].name == "debit"
-    check plan.legend[4].name == "total"
-
-    var shareSum = 0.0
-    for col in plan.legend:
-      check col.charWidth >= MinExpressionChars
-      shareSum += col.sharePercent
-    check abs(shareSum - 100.0) < 1e-6
-
-    check plan.rows.len == 3
-    check plan.rows[0].indentLevel == 1
-    check plan.rows[1].indentLevel == 2
-    check plan.rows[2].indentLevel == 2
-    check plan.rows[0].cells[0].present
-    check plan.rows[0].cells[0].displayText == "1→2"
-    check not plan.rows[0].cells[1].present
-    check plan.rows[2].cells[4].present
-    check plan.rows[2].cells[4].displayText == "470→730"
-    check plan.rows[2].cells[4].changed
-
-  test "respects Before and After value filters":
-    let lines = @[
-      FlowParallelLineInput(
-        line: 12,
-        sourceText: "        total += debit;",
-        values: @[
-          FlowExprValueInput(name: "total", beforeText: "470", afterText: "730",
-                             hasBefore: true, hasAfter: true),
-        ]),
-    ]
-    let beforePlan = computeParallelColumnGrid(lines, filter = fvdfBefore)
-    check beforePlan.rows[0].cells[0].displayText == "470"
-    check beforePlan.rows[0].cells[0].mode == fvmBefore
-
-    let afterPlan = computeParallelColumnGrid(lines, filter = fvdfAfter)
-    check afterPlan.rows[0].cells[0].displayText == "730"
-    check afterPlan.rows[0].cells[0].mode == fvmAfter
 
 suite "Omniscience — Multiline between-lines annotations (1 variable per sub-line)":
 

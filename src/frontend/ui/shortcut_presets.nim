@@ -439,19 +439,6 @@ proc hazardOf*(chord: string; mac: bool): ChordHazard =
         return chMacFunctionRow
   chNone
 
-proc hazardText*(h: ChordHazard): string =
-  ## The sentence the dialog prints beside a row. Empty when there is nothing
-  ## to say, so the caller renders nothing rather than the word "None".
-  case h
-  of chNone: ""
-  of chBrowserReserved:
-    "your browser takes this key before the page can see it"
-  of chMacFunctionRow:
-    "a media key on this Mac unless you hold Fn, or turn on " &
-      "\"Use F1, F2, etc. keys as standard function keys\""
-  of chShadowsBrowser:
-    "this is also your browser's reload — the page takes it here"
-
 proc hazardMarker*(h: ChordHazard): string =
   ## The stable token a test and the DOM both use for a hazard.
   case h

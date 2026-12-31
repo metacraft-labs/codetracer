@@ -189,12 +189,6 @@ proc rowPaddingLeft(item: proc(): VariableViewState; pxPerLevel: int): string =
 proc caretClass(item: proc(): VariableViewState): string =
   if item().isExpanded: "caret-expand" else: "caret-collapse"
 
-proc variableTypeTooltip*(item: VariableViewState): string =
-  ## Hover tooltip for a variable row's type (tooltip-only type display in the
-  ## Variables pane leaves full horizontal room for variable values).
-  if item.typeName.len > 0: "Type: " & item.typeName
-  else: ""
-
 proc variableNameTooltip*(item: VariableViewState): string =
   ## Hover tooltip for a variable row's name: the whole name, which a narrow
   ## pane cuts with "…" (D-120), then its type.

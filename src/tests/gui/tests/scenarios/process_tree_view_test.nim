@@ -1,16 +1,13 @@
 ## process_tree_view_test.nim
 ##
-## M42 §14.8 — coverage for the multi-process session sidebar: the
-## production consumer of the `ct/listProcesses` payload, the
-## SessionViewModel → view projection, the DOM renderer, and the
-## multi-process affordances the Origin Chain Panel gained alongside it
+## M42 §14.8 — coverage for the multi-process session: the production
+## consumer of the `ct/listProcesses` payload, and the multi-process
+## affordances the Origin Chain Panel gained alongside it
 ## (cross-process hop badge, hop seek into the owning recording,
 ## placeholder-span honesty, "Switch process" context-menu entry).
 ##
 ## What is NOT mocked: everything under test is real production code —
-## `SessionViewModel`, `ui/process_tree`, the IsoNim view rendered
-## through IsoNim's own `MockRenderer` (the framework's headless
-## renderer, not a hand-written stand-in), and the real
+## `SessionViewModel`, `ui/process_tree` and the real
 ## `isonim_origin_chain` helpers. The only substitute is
 ## `MockBackendService`, which stands in for the DAP socket because a
 ## SessionViewModel cannot be constructed without a backend and this
@@ -25,18 +22,16 @@
 ## (also runs as part of `just test-vm`, which globs
 ##  `src/tests/gui/tests/**/*_test.nim`.)
 
-import std/[json, options, sequtils, strutils, tables, unittest]
+import std/[json, options, sequtils, strutils, unittest]
 import vm_test_helpers
 import isonim/core/[signals, computation, owner]
 import isonim/viewmodel
-import isonim/testing/mock_dom
 import backend/mock_backend
 import session_vm
 import viewmodels/[state_vm, origin_chain_vm, origin_chain_types]
 from store/types import Location
 import ../../../../frontend/ui/process_tree
 import ../../../../frontend/ui/isonim_origin_chain
-import ../../../../frontend/viewmodel/views/isonim_process_tree_view
 from ../../../../frontend/viewmodel/views/isonim_state_view import
   buildVariableRowContextMenu
 from ../../../../frontend/viewmodel/views/state_view import VariableViewState
@@ -82,45 +77,6 @@ proc threeTraceListProcessesBody(): JsonNode =
       },
     ],
   }
-
-proc flatten(node: MockNode): string =
-  ## Serialise a MockNode tree to a markup-ish string so assertions can
-  ## be written against the emitted attributes and text directly.
-  if node.isNil:
-    return ""
-  if node.kind == mnkText:
-    return node.text
-  result = "<" & node.tag
-  for name, value in node.attributes.pairs:
-    result &= " " & name & "=\"" & value & "\""
-  result &= ">"
-  for child in node.children:
-    result &= flatten(child)
-  result &= "</" & node.tag & ">"
-
-proc renderedTree(model: ProcessTreeModel;
-                  callbacks = ProcessTreeCallbacks()): MockNode =
-  ## Render through IsoNim's own headless renderer — the same view code
-  ## the browser runs, minus the browser.
-  let r = MockRenderer()
-  renderProcessTree[MockRenderer, MockNode](r, model, callbacks)
-
-proc renderedMarkup(model: ProcessTreeModel): string =
-  flatten(renderedTree(model))
-
-proc clickRowWithRole(root: MockNode; role: string): bool =
-  ## Find the rendered row for `role` and fire its click listener,
-  ## exercising the wiring the browser's `onclick` would.
-  if root.isNil:
-    return false
-  if root.attributes.getOrDefault("data-process-role") == role:
-    for handler in root.eventListeners.getOrDefault("click"):
-      handler()
-    return true
-  for child in root.children:
-    if clickRowWithRole(child, role):
-      return true
-  false
 
 # ---------------------------------------------------------------------------
 # 1. The production consumer of `ct/listProcesses`.
@@ -190,131 +146,7 @@ suite "M42 §14.8 — process tree is fed by the session-load payload":
     check entry.routingThreadId() == 0
 
 # ---------------------------------------------------------------------------
-# 2. Projection + click wiring.
-# ---------------------------------------------------------------------------
-
-suite "M42 §14.8 — process tree projection and click dispatch":
-
-  test "verify_process_tree_renders_one_element_per_recording":
-    createRoot proc(disposeRoot: proc()) =
-      let session = makeSession()
-      session.consumeListProcessesEvent(threeTraceListProcessesBody())
-
-      let markup = renderedMarkup(session.processTreeModel())
-      for role in ["frontend-js", "frontend-wasm", "backend"]:
-        check markup.count("data-process-role=\"" & role & "\"") == 1
-      # Exactly one row per recording — no duplicates, no extras.
-      check markup.count("ct-process-tree-entry") == 3
-      # `data-process-role` is the settled selector; the tree must not
-      # also emit `data-role`, which the Origin Chain breadcrumb chips
-      # already use for the very same role tokens.
-      check not markup.contains("data-role=")
-
-      session.dispose()
-      disposeRoot()
-
-  test "process_tree_marks_the_active_recording":
-    createRoot proc(disposeRoot: proc()) =
-      let session = makeSession()
-      session.consumeListProcessesEvent(threeTraceListProcessesBody())
-
-      var model = session.processTreeModel()
-      check model.entries[0].active
-      check not model.entries[2].active
-      check renderedMarkup(model).count("aria-selected=\"true\"") == 1
-
-      session.onSwitchProcess("018f0000-0000-7000-8000-backendnode1")
-      model = session.processTreeModel()
-      check not model.entries[0].active
-      check model.entries[2].active
-      check renderedMarkup(model).contains(
-        "ct-process-tree-entry active")
-
-      session.dispose()
-      disposeRoot()
-
-  test "process_tree_click_rotates_the_active_recording_and_state_vm":
-    createRoot proc(disposeRoot: proc()) =
-      let session = makeSession()
-      session.consumeListProcessesEvent(threeTraceListProcessesBody())
-      var bridged: seq[string] = @[]
-      session.onSwitchProcessProc = proc(recordingId: string) =
-        bridged.add(recordingId)
-
-      let firstStateVM = session.activeStateVM()
-      # Drive the click through the rendered view, not the callback
-      # object directly, so the view's own handler wiring is covered.
-      let root = renderedTree(session.processTreeModel(),
-                              session.processTreeCallbacks())
-      check clickRowWithRole(root, "backend")
-
-      check session.activeProcessRecordingId.val ==
-        "018f0000-0000-7000-8000-backendnode1"
-      check bridged == @["018f0000-0000-7000-8000-backendnode1"]
-      # Each recording keeps its own per-step view state (§5.3).
-      check session.activeStateVM() != firstStateVM
-
-      # A redundant click on the already-active row must not re-fire the
-      # host bridge (which would re-issue a backend navigation).
-      session.processTreeCallbacks().onSelectProcess(
-        "018f0000-0000-7000-8000-backendnode1")
-      check bridged.len == 1
-
-      session.dispose()
-      disposeRoot()
-
-  test "process_tree_click_selects_the_clicked_row_not_the_last":
-    # codetracer#860 sweep: the rows are built in a loop, and a handler
-    # closing over a loop-body `let` sends every click to the LAST row --
-    # `backend`, the very row the test above clicks, so it could not see it.
-    # The first and middle rows tell them apart.
-    createRoot proc(disposeRoot: proc()) =
-      let session = makeSession()
-      session.consumeListProcessesEvent(threeTraceListProcessesBody())
-      var selected: seq[string] = @[]
-      let root = renderedTree(session.processTreeModel(),
-        ProcessTreeCallbacks(onSelectProcess: proc(recordingId: string) =
-          selected.add(recordingId)))
-
-      check clickRowWithRole(root, "frontend-js")
-      check clickRowWithRole(root, "frontend-wasm")
-      check selected == @["018f0000-0000-7000-8000-frontendjs01",
-                          "018f0000-0000-7000-8000-frontendwsm1"]
-
-      session.dispose()
-      disposeRoot()
-
-  test "single_recording_sessions_draw_no_tree":
-    # §14.8 describes the tree as a multi-process affordance; a
-    # one-row list that can never do anything is noise, and drawing it
-    # would move every single-recording layout.
-    let single = ProcessTreeModel(entries: @[
-      ProcessTreeEntryRecord(recordingId: "rec", role: "main",
-                             displayName: "main.ct", threadCount: 1,
-                             active: true)])
-    check not shouldRenderTree(single)
-    check shouldRenderTree(ProcessTreeModel(entries: @[
-      ProcessTreeEntryRecord(recordingId: "a", role: "frontend-js"),
-      ProcessTreeEntryRecord(recordingId: "b", role: "backend")]))
-
-  test "process_tree_row_shows_role_thread_count_and_recording_id":
-    # §14.8: "listing each trace's role + thread count".
-    let model = ProcessTreeModel(entries: @[
-      ProcessTreeEntryRecord(recordingId: "rec-a", role: "frontend-js",
-                             displayName: "frontend.ct", threadCount: 1),
-      ProcessTreeEntryRecord(recordingId: "rec-b", role: "backend",
-                             displayName: "backend.ct", threadCount: 4)])
-    let markup = renderedMarkup(model)
-    check markup.contains("frontend-js")
-    check markup.contains("frontend.ct")
-    check markup.contains("1 thread")
-    check markup.contains("4 threads")
-    check markup.contains("rec-b")
-    check threadCountLabel(1) == "1 thread"
-    check threadCountLabel(0) == "0 threads"
-
-# ---------------------------------------------------------------------------
-# 3. Origin Chain Panel multi-process affordances.
+# 2. Origin Chain Panel multi-process affordances.
 # ---------------------------------------------------------------------------
 
 proc chainWithPlaceholderTail(invertedRange = false): OriginChain =
@@ -430,7 +262,7 @@ suite "M42 §14.8 — chain panel multi-process affordances":
       disposeRoot()
 
 # ---------------------------------------------------------------------------
-# 4. "Switch process" right-click entry.
+# 3. "Switch process" right-click entry.
 # ---------------------------------------------------------------------------
 
 suite "M42 §14.8 — State Pane 'Switch process' menu entry":

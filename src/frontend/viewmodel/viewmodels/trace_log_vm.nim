@@ -114,20 +114,6 @@ proc fileLineText*(entry: TraceLogEntry): string =
   let filename = if lastSlash >= 0: path[lastSlash + 1 .. ^1] else: path
   filename & ":" & $entry.line
 
-proc rrTicksScale*(rrTicks, minRRTicks, maxRRTicks: int): int =
-  ## Percentage [0, 100] used to position the
-  ## ``event-rr-ticks-line`` indicator.  Mirrors the legacy
-  ## ``renderRRTicksLine`` arithmetic without the cstring HTML.
-  if maxRRTicks <= minRRTicks:
-    return 0
-  let span = maxRRTicks - minRRTicks
-  let offset = rrTicks - minRRTicks
-  let clamped =
-    if offset < 0: 0
-    elif offset > span: span
-    else: offset
-  result = clamped * 100 div span
-
 proc entryMatches*(entry: TraceLogEntry; query: string): bool =
   ## Whether `entry` is shown under the Find text `query` (D-129): its
   ## location, function or locals contain it, case ignored.

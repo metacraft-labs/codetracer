@@ -60,7 +60,7 @@
 ##
 ## Every proc below carries the `ui/flow.nim` proc it was moved out of. The move
 ## is verbatim where the original was already pure (`findExpressionColumn`,
-## `resolveFlowValueMode`, `closestIterationStepCount`) and a transcription
+## `resolveFlowValueMode`) and a transcription
 ## where the original wrote its answer into a `JsAssoc` graph hanging off
 ## `FlowComponent` (`computeLoopColumnPlan`, `assignExpressionColumns`).
 ## `ui/flow.nim` now calls back into here, so there is one implementation of
@@ -841,7 +841,7 @@ func groupStepsByLine*(window: FlowLayoutWindow): seq[FlowLineSteps] =
 # 6. Loop iteration windowing
 #    (from `ui/flow.nim:positionRRTicksToStepCount`,
 #     `activeLoopIterationStepCounts`, `firstLoopBodyStepForIteration`,
-#     `getClosestIterationStepCount`, `maxLoopIteration`)
+#     `maxLoopIteration`)
 # ---------------------------------------------------------------------------
 
 func maxIterationIndex*(loop: FlowLayoutLoop): int =
@@ -1138,7 +1138,10 @@ func tickInSelectedEnclosingPasses(window: FlowLayoutWindow;
                                    loopIndex, ticks: int;
                                    selectedPass: openArray[int]): bool =
   ## Whether trace tick `ticks` lies in the selected pass of every loop that
-  ## encloses loop `loopIndex` (see `inSelectedEnclosingPasses`).
+  ## encloses loop `loopIndex` (by source lines). `selectedPass[k]` is loop
+  ## `k`'s selected pass, or a negative number when it has none. A pass spans
+  ## `[rrTicksForIterations[i], rrTicksForIterations[i+1])`, the last to the
+  ## end of the loop.
   let inner = window.loops[loopIndex]
   for k, outer in window.loops:
     if k == loopIndex or k >= selectedPass.len or
@@ -1155,26 +1158,6 @@ func tickInSelectedEnclosingPasses(window: FlowLayoutWindow;
       return false
   true
 
-func inSelectedEnclosingPasses*(window: FlowLayoutWindow; loopIndex, step: int;
-                                selectedPass: openArray[int]): bool =
-  ## Whether `step`, chosen through a pass of loop `loopIndex`, lies within
-  ## the selected pass of every loop that encloses that loop (by source
-  ## lines). `selectedPass[k]` is loop `k`'s selected pass, or a negative
-  ## number when it has none.
-  ##
-  ## A nested loop that did not run in the selected pass of an enclosing loop
-  ## still has passes of its own, from earlier passes of the enclosing loop,
-  ## and its own selection is the last of them begun before the debugger's
-  ## position. Its step is then another pass's value; the line shows nothing
-  ## instead (Omniscience-Flow.md, "A loop line the selected pass did not
-  ## run"). A pass spans `[rrTicksForIterations[i], rrTicksForIterations[i+1])`,
-  ## the last to the end of the loop.
-  if loopIndex < 0 or loopIndex >= window.loops.len or
-     step < 0 or step >= window.steps.len:
-    return true
-  window.tickInSelectedEnclosingPasses(
-    loopIndex, window.steps[step].rrTicks, selectedPass)
-
 func shownPass*(window: FlowLayoutWindow; loopIndex: int;
                 selectedPass: openArray[int]): int =
   ## The pass of loop `loopIndex` whose values the editor shows:
@@ -1182,7 +1165,8 @@ func shownPass*(window: FlowLayoutWindow; loopIndex: int;
   ## the selected pass of every loop around it. A nested loop that the
   ## selected outer pass skipped keeps the last pass of an EARLIER outer pass
   ## as its own selection; its lines show nothing instead of that pass's
-  ## values (`inSelectedEnclosingPasses` is the same rule for one step).
+  ## values (Omniscience-Flow.md, "A loop line the selected pass did not
+  ## run").
   if loopIndex < 0 or loopIndex >= window.loops.len or
      loopIndex >= selectedPass.len:
     return NoPass
@@ -1319,23 +1303,6 @@ func firstBodyStepForIteration*(window: FlowLayoutWindow;
   if selected == NoStep:
     return iterationStepAt(window, loopIndex, iteration, loop.first)
   selected
-
-func closestIterationStepCount*(loop: FlowLayoutLoop; stepCount: int): int =
-  ## `stepCount` clamped into the loop's recorded span.
-  ##
-  ## Moved verbatim from `ui/flow.nim:getClosestIterationStepCount` (called from
-  ## `ui/editor.nim`). Returns `NoStep` for a loop with no steps, where the
-  ## original indexed `stepCounts[0]` and raised.
-  if loop.stepCounts.len == 0:
-    return NoStep
-  let first = loop.stepCounts[0]
-  let last = loop.stepCounts[^1]
-  if first < stepCount and stepCount < last:
-    stepCount
-  elif stepCount <= first:
-    first
-  else:
-    last
 
 func activeIteration*(loop: FlowLayoutLoop; locationTicks: int): int =
   ## Which pass through `loop` the debugger is currently inside.
@@ -1778,42 +1745,6 @@ type
     changed*: bool
     truncated*: bool
 
-  FlowParallelLineInput* = object
-    ## Input line for `computeParallelColumnGrid`.
-    line*: int
-    sourceText*: string
-    values*: seq[FlowExprValueInput]
-
-  FlowParallelLegendCol* = object
-    ## One header column in the Parallel Columns legend strip.
-    name*: string
-    charWidth*: int
-    sharePercent*: float
-
-  FlowParallelCell* = object
-    ## One grid cell aligned under its `FlowParallelLegendCol`.
-    present*: bool
-    name*: string
-    displayText*: string
-    beforeText*: string
-    afterText*: string
-    fullText*: string
-    mode*: FlowValueMode
-    changed*: bool
-    truncated*: bool
-
-  FlowParallelRowLayout* = object
-    ## One source line's row in the Parallel Columns overlay.
-    line*: int
-    indentLevel*: int
-    cells*: seq[FlowParallelCell]
-
-  FlowParallelGridPlan* = object
-    ## Complete aligned Parallel Columns table (legend + rows).
-    legend*: seq[FlowParallelLegendCol]
-    rows*: seq[FlowParallelRowLayout]
-    totalChars*: int
-
   FlowMultilineAnnotation* = object
     ## One between-lines annotation placed on its OWN separate sub-line
     ## (`rowIndex = 0, 1, ..., K - 1`) with its initial cell directly beneath
@@ -2028,7 +1959,6 @@ const
   DefaultFlowInlineMaxChars* = 30
   TimelineMinZoom* = 0.02
   TimelineMaxZoom* = 8.0
-  TimelineTopLevelGapPx* = 16.0
 
 func truncateFlowValue*(text: string;
                         maxChars: int = DefaultFlowInlineMaxChars):
@@ -2108,76 +2038,6 @@ func formatFlowExprValue*(item: FlowExprValueInput;
         mode: fvmBeforeAndAfter,
         changed: true,
         truncated: bTrunc or aTrunc)
-
-func computeParallelColumnGrid*(
-    lines: openArray[FlowParallelLineInput];
-    tabSize: int = 4;
-    filter: FlowValueDisplayFilter = fvdfBeforeAndAfter;
-    maxValueChars: int = DefaultFlowInlineMaxChars): FlowParallelGridPlan =
-  ## Build a strictly aligned Parallel Columns Overlay grid with column-header
-  ## legends and per-line indentation tracking.
-  result = FlowParallelGridPlan(legend: @[], rows: @[], totalChars: 0)
-  let effectiveTab = if tabSize > 0: tabSize else: 4
-
-  var colNames: seq[string] = @[]
-  var colWidths: seq[int] = @[]
-
-  for ln in lines:
-    for v in ln.values:
-      if v.name.len == 0:
-        continue
-      let formatted = formatFlowExprValue(v, filter, maxValueChars)
-      var idx = -1
-      for i, existing in colNames:
-        if existing == v.name:
-          idx = i
-          break
-      let needed = max(MinExpressionChars,
-                       min(max(v.name.len, formatted.displayText.len), 24))
-      if idx < 0:
-        colNames.add(v.name)
-        colWidths.add(needed)
-      elif needed > colWidths[idx]:
-        colWidths[idx] = needed
-
-  var total = 0
-  for w in colWidths:
-    total += w
-  result.totalChars = total
-
-  for i in 0 ..< colNames.len:
-    let share = if total > 0: float(colWidths[i]) * 100.0 / float(total) else: 0.0
-    result.legend.add(FlowParallelLegendCol(
-      name: colNames[i],
-      charWidth: colWidths[i],
-      sharePercent: share))
-
-  for ln in lines:
-    var row = FlowParallelRowLayout(
-      line: ln.line,
-      indentLevel: sourceIndentLevel(ln.sourceText, effectiveTab),
-      cells: newSeq[FlowParallelCell](colNames.len))
-    for i, colName in colNames:
-      row.cells[i] = FlowParallelCell(present: false, name: colName)
-    for v in ln.values:
-      var colIdx = -1
-      for i, colName in colNames:
-        if colName == v.name:
-          colIdx = i
-          break
-      if colIdx >= 0:
-        let formatted = formatFlowExprValue(v, filter, maxValueChars)
-        row.cells[colIdx] = FlowParallelCell(
-          present: true,
-          name: v.name,
-          displayText: formatted.displayText,
-          beforeText: formatted.beforeDisplay,
-          afterText: formatted.afterDisplay,
-          fullText: formatted.fullText,
-          mode: formatted.mode,
-          changed: formatted.changed,
-          truncated: formatted.truncated)
-    result.rows.add(row)
 
 func computeMultilineAnnotations*(
     sourceLine: string;

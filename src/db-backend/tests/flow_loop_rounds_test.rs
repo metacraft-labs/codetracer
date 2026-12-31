@@ -25,8 +25,8 @@
 //! step on that line of the loop's selected pass instead, the pass that began
 //! last at or before the stop (`flow_layout.passStepForLine`), or nothing
 //! when that pass did not run the line; and nothing when that step lies
-//! outside the selected pass of a loop enclosing its loop
-//! (`flow_layout.inSelectedEnclosingPasses`). It compares with the RECORDING:
+//! outside the selected pass of a loop enclosing its loop (the rule
+//! `flow_layout.shownPass` applies). It compares with the RECORDING:
 //!
 //! * a line inside loops (the `body:` .. `end:` ranges holding it) must show
 //!   a step of the stop's round of every one of them, where each run of a
@@ -645,8 +645,8 @@ enum Window {
     /// line (`flow_layout.passStepForLine`).
     PassOnly,
     /// `PassOnly`, and nothing when the step lies outside the selected pass
-    /// of a loop that encloses its loop
-    /// (`flow_layout.inSelectedEnclosingPasses`).
+    /// of a loop that encloses its loop (the rule `flow_layout.shownPass`
+    /// applies).
     Enclosing,
     /// `Enclosing`, and nothing when the step is the check that ended a
     /// loop and the debugger has not passed it

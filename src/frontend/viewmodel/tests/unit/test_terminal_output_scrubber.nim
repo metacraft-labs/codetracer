@@ -25,7 +25,8 @@ import ../../viewmodels/[
 import ../../views/[isonim_terminal_output_view, isonim_cell_history_view]
 
 # Single-line declaration read by `ci/lib/run-nim-test-lane.sh`.
-const ExpectedAssertions = 343
+# 343 -> 342 (2026-12-31): `CellHistoryHeading` was deleted (only tests read it).
+const ExpectedAssertions = 342
 
 var countedAssertions = 0
 
@@ -200,7 +201,6 @@ suite "Terminal Output Scrubber §5.1 / §5.3: CellHistoryVM symmetry with Pixel
     let store = createReplayDataStore(mock.toBackendService())
     let cellVm = createCellHistoryVM(store)
     ck cellVm.headerText() == "No cell selected"
-    ck CellHistoryHeading == "Cell History"
     ck ShowValueOriginLabel == "Show value origin"
 
     let events = @[
@@ -798,7 +798,7 @@ suite "Terminal Output & Cell History IsoNim DOM Views (MockRenderer)":
     ck termVm.shownWrite.val == 49
     let pctBefore = scrubberProgressPct(termVm)
     # Single click on `‹` moves by EXACTLY 1 write (49 -> 48), ~2% track delta!
-    let stepped1 = termVm.stepBackwardWrite()
+    let stepped1 = termVm.stepByteGroup(-1)
     ck stepped1 == 48
     ck termVm.shownWrite.val == 48
     let pctAfter1 = scrubberProgressPct(termVm)
@@ -807,9 +807,9 @@ suite "Terminal Output & Cell History IsoNim DOM Views (MockRenderer)":
     termVm.setCurrentRRTicks(evs[48].rrTicks)
     ck termVm.shownWrite.val == 48
     # Another single click moves 48 -> 47, then forward 47 -> 48
-    ck termVm.stepBackwardWrite() == 47
+    ck termVm.stepByteGroup(-1) == 47
     ck termVm.shownWrite.val == 47
-    ck termVm.stepForwardWrite() == 48
+    ck termVm.stepByteGroup(1) == 48
     ck termVm.shownWrite.val == 48
 
   test "3-scrubber precision timeline: Coarse + Precision zoomed vicinity + Zoom slider + Raw track":

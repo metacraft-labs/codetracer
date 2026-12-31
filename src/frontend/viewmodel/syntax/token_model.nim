@@ -158,11 +158,6 @@ func modifierBitmask*(mods: set[SemanticModifier]): int =
   for m in mods:
     result = result or (1 shl ord(m))
 
-func decodeModifierBitmask*(mask: int): set[SemanticModifier] =
-  for m in SemanticModifier:
-    if (mask and (1 shl ord(m))) != 0:
-      result.incl m
-
 func semanticTypeToTokenClass*(stt: SemanticTokenType;
                                mods: set[SemanticModifier] = {}): TokenClass =
   ## Project an LSP `SemanticTokenType` + modifiers into the shared `TokenClass`

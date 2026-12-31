@@ -292,8 +292,7 @@ func devOrderIterationSteps(candidates: seq[(int, int)]): seq[int] =
 
 # ---------------------------------------------------------------------------
 # Reference implementation 7 — `dev`'s
-# `ui/flow.nim:firstLoopBodyStepForIteration` body search, and
-# `getClosestIterationStepCount`.
+# `ui/flow.nim:firstLoopBodyStepForIteration` body search.
 # ---------------------------------------------------------------------------
 
 func devFirstLoopBodyStep(entries: seq[(int, int)];
@@ -310,16 +309,6 @@ func devFirstLoopBodyStep(entries: seq[(int, int)];
         selectedLine = line
         selectedStepCount = stepCount
   selectedStepCount
-
-func devClosestIterationStepCount(stepCounts: seq[int]; stepCount: int): int =
-  let firstStepCount = stepCounts[0]
-  let lastStepCount = stepCounts[^1]
-  if firstStepCount < stepCount and stepCount < lastStepCount:
-    return stepCount
-  elif stepCount <= firstStepCount:
-    return firstStepCount
-  elif lastStepCount <= stepCount:
-    return lastStepCount
 
 # ---------------------------------------------------------------------------
 # The parity assertions
@@ -477,12 +466,3 @@ suite "Flow layout extraction — parity with the pre-refactor ui/flow.nim":
             " last=" & $last)
           check firstBodyStepIn(typed, first, last, stepCountLimit = 100) ==
             devFirstLoopBodyStep(entries, first, last, 100)
-
-  test "the step-count clamp agrees over the loop's whole range":
-    let loops = @[@[1, 2, 3, 4, 5, 6], @[10], @[3, 9]]
-    for stepCounts in loops:
-      for stepCount in -3 .. 15:
-        checkpoint("stepCounts=" & $stepCounts & " stepCount=" & $stepCount)
-        check closestIterationStepCount(
-            FlowLayoutLoop(stepCounts: stepCounts), stepCount) ==
-          devClosestIterationStepCount(stepCounts, stepCount)

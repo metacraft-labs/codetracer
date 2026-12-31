@@ -31,10 +31,6 @@ import ./panel_host
 method register*(self: ExtensionsPageComponent, api: MediatorWithSubscribers) =
   self.api = api
 
-proc registerExtensionsPageComponent*(component: ExtensionsPageComponent,
-                                      api: MediatorWithSubscribers) {.exportc.} =
-  component.register(api)
-
 when defined(js):
   proc jsResolveMarketplaceUrl(): cstring {.importjs: """
     (function() {

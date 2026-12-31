@@ -2301,11 +2301,6 @@ type
     tvScreen = "screen"
     tvRaw = "raw"
 
-const
-  tvmScreen* = tvScreen
-  tvmLine* = tvLines
-  tvmRaw* = tvRaw
-
 func defaultViewFor*(offered: bool): TerminalView =
   ## A program that drives the terminal as a screen opens in the screen view;
   ## a plain line-oriented one in the line view (§3 "When it is offered").

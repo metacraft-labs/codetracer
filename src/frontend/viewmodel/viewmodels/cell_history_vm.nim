@@ -62,7 +62,6 @@ type
       ## refuses by name (never a fake chain).
 
 const
-  CellHistoryHeading* = "Cell History"
   CellHistoryEmptyText* = "Click a terminal cell"
   NoCellHistoryEntryText* =
     "No value origin: that cell write is no longer listed"

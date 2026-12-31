@@ -53,11 +53,6 @@ type
     misses*: int
     evictions*: int
 
-func defaultNimSemanticLegend*(): SemanticTokenLegend =
-  ## Exact 23 types & 10 modifiers matching `nimSemanticTokens.js`.
-  result.tokenTypes = @SemanticTokenTypeNames
-  result.tokenModifiers = @SemanticModifierNames
-
 const DefaultNimSemanticLegend* = SemanticTokenLegend(
   tokenTypes: @SemanticTokenTypeNames,
   tokenModifiers: @SemanticModifierNames

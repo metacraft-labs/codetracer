@@ -5,9 +5,10 @@
 ##
 ## One control for both of its uses: inside an Agent Harbor initiative's tab
 ## it selects the replays loaded for the initiative; for a multi-process
-## recording it selects the process. (The multi-process session keeps its
-## process tree sidebar, `isonim_process_tree_view.nim`; drawing its
-## processes with this control is a later slice.) The buttons are the
+## recording it selects the process. (The multi-process session shows its
+## processes in the Call Trace panel header's Process Picker,
+## `isonim_calltrace_view.nim`; drawing them with this control is a later
+## slice.) The buttons are the
 ## caption bar's small square controls: the active one raised like the
 ## active session tab, a loading one quiet, a failed one in the error text
 ## colour, a missing one in the warning colour; each tooltip names the

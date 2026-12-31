@@ -88,7 +88,6 @@ src/frontend/viewmodel/views/isonim_flow_view.nim click 5
 src/frontend/viewmodel/views/isonim_frame_viewer_view.nim click 4
 src/frontend/viewmodel/views/isonim_menu_shell_view.nim click 8
 src/frontend/viewmodel/views/isonim_no_source_view.nim click 1
-src/frontend/viewmodel/views/isonim_process_tree_view.nim click 1
 src/frontend/viewmodel/views/isonim_recording_switcher_view.nim click 2
 src/frontend/viewmodel/views/isonim_request_panel_view.nim click 9
 src/frontend/viewmodel/views/isonim_scratchpad_view.nim click 5  # raised 2026-12-31: issues/2026-12-31-input-routing-window-chrome-and-small-panes-presses-outside-the-router.md

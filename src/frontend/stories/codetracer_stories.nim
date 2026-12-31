@@ -1128,16 +1128,15 @@ func panelsSection(): CodeTracerStorySection =
           "and right-click mode switcher"),
       CodeTracerStory(
         exportName: "LiveDiffNoirValuesBelowLines",
-        name: "LiveDiff: Noir Values Below Lines (Video Repro)",
+        name: "LiveDiff: Noir Values Beside Lines (Video Repro)",
         frameTitle: "LiveDiff",
         kind: "panel",
         surface: "livediff-noir",
         fixture: "video-values-below",
         state: "data",
-        description: "Exact Noir v6 video reproduction of production LiveDiff when " &
-          "reviewValueBandFitsBeside is false: separate-line Monaco ViewZone value bands " &
-          "below lines 4, 5, 6, 8, 9, 10, 11 with zebra striping, duplicated gutter line " &
-          "numbers, repeated values, and interactive Call 1 / 2 <-> Call 2 / 2 vertical jump"),
+        description: "Production LiveDiff over the Noir v6 video dataset in Default " &
+          "Omniscience mode: value chips beside lines 4, 5, 6, 8, 9, 10, 11, after the " &
+          "code, and interactive Call 1 / 2 <-> Call 2 / 2 switching"),
       panel("Editor", "Editor", "editor", check = "editor-gutter"),
       CodeTracerStory(
         exportName: "GutterExplorationSharedEditor",
@@ -1637,11 +1636,11 @@ func layoutsSection(): CodeTracerStorySection =
             description = "Full-screen CodeTracer workbench matching the Noir video review " &
               "moment: interactive LiveDiff (Call 1 / 2 <-> Call 2 / 2 on settlement.nr) " &
               "beside Agent Activity with expanded MCP tool cards and Accept Changes"),
-      story("NoirLiveDiffVideoRepro", "Noir LiveDiff: Video Layout (Values Below Lines)", "layout",
+      story("NoirLiveDiffVideoRepro", "Noir LiveDiff: Video Layout (Values Beside Lines)", "layout",
             "noir-workbench", "livediff-video-repro",
-            description = "Full-screen 1920x1080 CodeTracer workbench faithfully reproducing " &
+            description = "Full-screen 1920x1080 CodeTracer workbench in the layout of " &
               "the Noir v6 video LiveDiff screen: src/main.nr / src/settlement.nr / active " &
-              "LiveDiff tabs with separate-line ViewZone value bands below code lines " &
+              "LiveDiff tabs with Default-mode value chips beside the code lines " &
               "alongside Agent Activity (top) and Variables / Scratchpad (bottom)"),
       story("NoirAgentActivityCollapsed", "Noir Agent Activity: Collapsed", "layout",
             "noir-workbench", "agent-activity-collapsed",

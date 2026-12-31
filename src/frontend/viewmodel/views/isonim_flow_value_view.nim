@@ -16,15 +16,11 @@
 ##     span.ct-omni-name : "x"                (renderFlowValueName)
 ##     span.flow-<mode>-value-box#id[iteration] : "10"   (renderFlowValueBox)
 ##
-##   div.flow-parallel.flow-parallel-loop[left]          (renderFlowValueBand)
-##     div.flow-parallel-loop-values.loop-N             (renderFlowValueLoopValues)
-##       div.flow-parallel-group                        (renderFlowValueGroup)
-##         div.flow-parallel-values.flow-parallel-values-width-W[width] …
-##                                                       (renderFlowValueColumn)
-##
-## The procs build one element each; a host composes them (the band's columns
-## and chips are appended by whoever knows which passes and values exist), as
-## the hand-built versions were composed.
+## The procs build one element each; a host composes them (the chips are
+## appended by whoever knows which values exist), as the hand-built versions
+## were composed. The parallel-column band is no longer built here: the
+## review's diff tab draws its values through
+## `ui/review_omniscience_overlay.placeReviewOmniscience`.
 
 import isonim/core/[signals, computation]
 import isonim/dsl/[ui, components]
@@ -37,15 +33,6 @@ const
     ## appearance (`styles/components/flow.styl` has no rule for the value box
     ## alone).
   FlowValueNameClass* = "ct-omni-name"
-  FlowValueColumnClass* = "flow-parallel-values"
-  FlowValueGroupClass* = "flow-parallel-group"
-  FlowValueLoopValuesClass* = "flow-parallel-loop-values"
-  FlowValueBandClass* = "flow-parallel"
-  FlowValueBandLoopClass* = "flow-parallel-loop"
-  FlowValueBandSingleClass* = "flow-parallel-value-single"
-  FlowValueEmptyClass* = "flow-parallel-value"
-    ## The span drawn where a name has no value at a step, or a whole pass
-    ## never reached the line.
 
 type
   FlowStyle* = seq[(string, string)]
@@ -85,63 +72,3 @@ proc renderFlowValueBox*[R, N](r: R; id, className, valueText: string;
     r.setStyle(result, "maxWidth", maxWidth)
   if tooltip.len > 0:
     r.setAttribute(result, "title", tooltip)
-
-proc renderFlowValueEmpty*[R, N](r: R; style: FlowStyle = @[];
-                                valueText = "no value"): N =
-  ## The placeholder drawn where a value is missing.
-  result = ui(r):
-    span(class = FlowValueEmptyClass):
-      text valueText
-  applyFlowStyle[R, N](r, result, style)
-
-proc renderFlowValueColumn*[R, N](r: R; id: string; widthPx: float): N =
-  ## One `.flow-parallel-values` column — the values of ONE pass through a
-  ## loop. The width goes into the style and into a class, because
-  ## `flow.styl` animates the column and Monaco reuses DOM nodes: a class that
-  ## changes with the width is what makes a re-render at a new width land.
-  let width = int(widthPx)
-  let klass = FlowValueColumnClass & " " & FlowValueColumnClass & "-width-" &
-    $width
-  result = ui(r):
-    tdiv(class = klass)
-  if id.len > 0:
-    r.setAttribute(result, "id", id)
-  r.setStyle(result, "width", $width & "px")
-
-proc renderFlowValueGroup*[R, N](r: R): N =
-  ## `div.flow-parallel-group` — the columns of one loop, side by side.
-  ui(r):
-    tdiv(class = FlowValueGroupClass)
-
-proc renderFlowValueLoopValues*[R, N](r: R; loopIndex: int): N =
-  ## `div.flow-parallel-loop-values.loop-N` — one loop's band.
-  ui(r):
-    tdiv(class = FlowValueLoopValuesClass & " loop-" & $loopIndex)
-
-proc flowValueBandClass*(isLoop: bool; extraClass = ""): string =
-  ## The band's class: a loop's band or a single line's.
-  result = FlowValueBandClass & " " &
-    (if isLoop: FlowValueBandLoopClass else: FlowValueBandSingleClass)
-  if extraClass.len > 0:
-    result.add " " & extraClass
-
-proc renderFlowValueBand*[R, N](r: R; leftPx: float; isLoop: bool;
-                               extraClass = ""; positioned = false;
-                               maxWidthPx = 0.0): N =
-  ## `div.flow-parallel…` — the row that holds one line's whole band.
-  ##
-  ## `left` is an offset from the editor's content left, and it is the SAME
-  ## for every line: that is what makes the values columns rather than
-  ## trailing strips (the debugger computes it as `maxFlowLineWidth +
-  ## distanceToSource`). `positioned` asks for `position: relative` — for a
-  ## host with no positioned wrapper (the review's diff tab), where `left`
-  ## would otherwise do nothing. `maxWidthPx` caps the row at the visible
-  ## width, so an empty stretch of a view zone as wide as the editor's scroll
-  ## width is not part of the band's box.
-  result = ui(r):
-    tdiv(class = flowValueBandClass(isLoop, extraClass))
-  r.setStyle(result, "left", $int(leftPx) & "px")
-  if positioned:
-    r.setStyle(result, "position", "relative")
-  if maxWidthPx > 0.0:
-    r.setStyle(result, "maxWidth", $int(maxWidthPx) & "px")

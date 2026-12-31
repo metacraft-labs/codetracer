@@ -152,9 +152,6 @@ func columnLeftX*(participantIdx, participantCount, viewportWidthPx: int;
   let rem = viewportWidthPx mod pCount
   participantIdx * baseW + min(participantIdx, rem)
 
-func columnCenterX*(participantIdx: int; colWidth: int = SequenceColWidthPx): int =
-  participantIdx * colWidth + (colWidth div 2)
-
 func columnCenterXFit*(participantIdx, participantCount, viewportWidthPx: int;
                        minColWidth: int = SequenceColWidthPx): int =
   columnLeftX(participantIdx, participantCount, viewportWidthPx, minColWidth) +

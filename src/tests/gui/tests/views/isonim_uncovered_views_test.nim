@@ -5,12 +5,14 @@
 ##
 ## ## What was uncovered, and how the number was established
 ##
-## `src/frontend/viewmodel/views/` holds 48 modules. `views/isonim_views_test
+## `src/frontend/viewmodel/views/` held 48 modules when this was counted (it
+## holds 120 on 2026-12-31). `views/isonim_views_test
 ## .nim` imports 37 of them and *invokes* every one of those 37 render procs
 ## (checked, not assumed — an import with no call would be coverage on paper).
-## Four more are rendered headlessly elsewhere: `state_view` and
+## Four more were rendered headlessly elsewhere: `state_view` and
 ## `debug_controls_view` in `views/views_test.nim`,
-## `isonim_process_tree_view` in `scenarios/process_tree_view_test.nim`, and
+## `isonim_process_tree_view` in `scenarios/process_tree_view_test.nim` (since
+## deleted with the retired process tree sidebar), and
 ## `isonim_editor_test_controls_view` in
 ## `viewmodel/tests/unit/test_editor_test_controls_m4.nim`. 37 + 4 = 41, and
 ## 48 − 41 = 7.

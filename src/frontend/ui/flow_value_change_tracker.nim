@@ -19,8 +19,6 @@ const
     ## time across the full duration lets mid-flight DOM redraws re-attach the
     ## class with a negative `animation-delay` (`-elapsedMs`) so the fade
     ## continues seamlessly instead of restarting or cutting off early.
-  FlowValueFlashPreserveMs* = FlowValueFlashDurationMs
-    ## Backward-compatible alias for `FlowValueFlashDurationMs`.
 
 type
   FlowValueSlotKey* = tuple[filePath: string, line: int, name: string]

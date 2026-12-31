@@ -9761,17 +9761,6 @@ suite "IsoNim Trace Log Panel — vm":
     let entryNoSlash = makeTraceEntry(0, path = "main.nim", line = 3)
     check fileLineText(entryNoSlash) == "main.nim:3"
 
-  test "rrTicksScale clamps to [0, 100]":
-    check rrTicksScale(0, 0, 100) == 0
-    check rrTicksScale(50, 0, 100) == 50
-    check rrTicksScale(100, 0, 100) == 100
-    # below-min and above-max clamp to the boundaries
-    check rrTicksScale(-10, 0, 100) == 0
-    check rrTicksScale(200, 0, 100) == 100
-    # degenerate range (max <= min) returns 0 to avoid div-by-zero
-    check rrTicksScale(50, 100, 100) == 0
-    check rrTicksScale(50, 100, 50) == 0
-
   test "rowClass adds the selected modifier when selected":
     check isonim_trace_log_view.rowClass(false) == "trace-log-row"
     check isonim_trace_log_view.rowClass(true) == "trace-log-row selected"

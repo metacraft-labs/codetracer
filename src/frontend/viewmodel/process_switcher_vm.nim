@@ -28,8 +28,8 @@
 ##   and its tooltip is the switcher's hint (`focusHint`): a host that draws
 ##   no tooltip shows it in its status line instead (the terminal).
 ##
-## The process tree sidebar (`isonim_process_tree_view.nim`) stays the
-## detail view; this viewmodel does not replace `SessionViewModel`'s
+## The Call Trace panel header's Process Picker (`isonim_calltrace_view.nim`)
+## stays the detail view; this viewmodel does not replace `SessionViewModel`'s
 ## process state. `fromProcessTree` converts the backend's rows and
 ## `onSwitch` is the hook a host binds to `SessionViewModel.onSwitchProcess`
 ## when the production session tab adopts the switcher (a later slice).

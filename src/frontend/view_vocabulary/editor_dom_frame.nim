@@ -38,7 +38,7 @@ import std/[algorithm, strutils, tables]
 
 import ../viewmodel/editing_core
 import ../viewmodel/editor/[change_set, decoration, range_set,
-                            document_version, brackets, folding, text_store]
+                            document_version, folding, text_store]
 from ../viewmodel/editor/selection import ColumnPolicy, DefaultColumnPolicy
 import ../viewmodel/syntax/lexical
 import ../viewmodel/syntax/token_class
@@ -874,19 +874,6 @@ func textOfSpans*(spans: openArray[FrameSpan]): string =
   ## The line's own text back out of its spans (injected content excluded).
   for s in spans:
     if s.kind == skText: result.add s.text
-
-# ---------------------------------------------------------------------------
-# Brackets
-# ---------------------------------------------------------------------------
-
-proc matchingBracket*(text: string; offset: int;
-                      limit = 200_000): tuple[found: bool; a, b: int] =
-  ## Monaco's bracket matching at the caret: the bracket at `offset`, else the
-  ## one just before it, and its partner, as document offsets. The editing
-  ## core's `brackets.bracketPairAt`, which the `matching-bracket` motion
-  ## shares its scan with.
-  let p = bracketPairAt(text, offset, CodeBracketPairs, limit)
-  (p.found, p.a, p.b)
 
 # ---------------------------------------------------------------------------
 # Word at a position (Monaco's `getWordAtPosition`)

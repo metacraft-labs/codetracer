@@ -1,9 +1,8 @@
 ## test_flow_pass_line.nim
 ##
 ## Which step stands beside a loop line while one pass is selected
-## (`flow_layout.passStepForLine`), and whether a nested loop's step lies in
-## the selected passes of the loops enclosing it
-## (`flow_layout.inSelectedEnclosingPasses`).
+## (`flow_layout.passStepForLine`), and which pass a nested loop shows within
+## the selected passes of the loops enclosing it (`flow_layout.shownPass`).
 ##
 ## Spec: `Omniscience-Flow.md`, "A loop line the selected pass did not run":
 ## such a line shows nothing, never a value of another pass.
@@ -117,46 +116,64 @@ suite "Omniscience — a nested loop whose selected pass is not in the enclosing
     check window.passStepForLine(2, 1, 6, intervalStep = 1) == 1
     check window.steps[1].rrTicks < 40
 
-  test "that step lies outside the enclosing loop's selected pass, so the line shows nothing":
-    let window = nestedWindow()
-    check not window.inSelectedEnclosingPasses(2, 1, [-1, 3, 1, 3, 3, 0])
-    # Outer pass 1, where the inner loop did not run either.
-    check not window.inSelectedEnclosingPasses(2, 0, [-1, 1, 0, 1, 1, 0])
+  # The cases below ask `shownPass`, which decides by the tick at which the
+  # loop's selected pass BEGAN: it must lie in the selected pass of every loop
+  # enclosing that loop (by source lines).
 
-  test "a nested loop that ran in the selected pass keeps its step":
+  test "that pass lies outside the enclosing loop's selected pass, so the line shows nothing":
     let window = nestedWindow()
-    check window.inSelectedEnclosingPasses(2, 1, [-1, 2, 1, 2, 2, 0])
-    check window.inSelectedEnclosingPasses(2, 0, [-1, 0, 0, 0, 0, 0])
-    # The last outer pass extends to the end of the loop.
-    check window.inSelectedEnclosingPasses(4, 5, [-1, 3, 1, 3, 3, 0])
+    # Inner pass 1 began at tick 33; outer pass 3 runs from 40.
+    check window.shownPass(2, [-1, 3, 1, 3, 3, 0]) == NoPass
+    # Outer pass 1 (ticks 20..30), where the inner loop did not run either;
+    # inner pass 0 began at 13.
+    check window.shownPass(2, [-1, 1, 0, 1, 1, 0]) == NoPass
 
-  test "three levels: the step must lie in both enclosing loops' selected passes":
+  test "a nested loop that ran in the selected pass keeps its pass":
     let window = nestedWindow()
-    check window.inSelectedEnclosingPasses(4, 3, [-1, 1, 0, 1, 1, 0])
-    # Within the outer pass, but not the middle loop's selected pass.
-    check not window.inSelectedEnclosingPasses(4, 3, [-1, 1, 0, 0, 1, 0])
-    # Within the middle loop's pass but outside the outer's.
-    check not window.inSelectedEnclosingPasses(4, 4, [-1, 1, 0, 2, 2, 0])
+    check window.shownPass(2, [-1, 2, 1, 2, 2, 0]) == 1
+    check window.shownPass(2, [-1, 0, 0, 0, 0, 0]) == 0
+    # The last outer pass extends to the end of the loop: loop 4's pass 3
+    # began at 46, after outer pass 3 began at 40 and loop 3's at 45.
+    check window.shownPass(4, [-1, 3, 1, 3, 3, 0]) == 3
+
+  test "three levels: the pass must lie in both enclosing loops' selected passes":
+    let window = nestedWindow()
+    # Loop 4's pass 1 began at 26: in outer pass 1 (20..30) and in loop 3's
+    # pass 1 (25..35).
+    check window.shownPass(4, [-1, 1, 0, 1, 1, 0]) == 1
+    # Within the outer pass, but not the middle loop's selected pass (15..25).
+    check window.shownPass(4, [-1, 1, 0, 0, 1, 0]) == NoPass
+    # Loop 4's pass 2 began at 36: within the middle loop's pass 2 (35..45)
+    # but outside the outer's pass 1.
+    check window.shownPass(4, [-1, 1, 0, 2, 2, 0]) == NoPass
 
   test "loops beside each other, or outside, are not consulted":
     let window = nestedWindow()
     # Loop 3 (lines 9..12) does not enclose loop 2 (lines 5..7), and loop 5
     # lies after the outer loop: their selections change nothing.
-    check window.inSelectedEnclosingPasses(2, 1, [-1, 2, 1, 0, 0, 0])
-    check window.inSelectedEnclosingPasses(5, 6, [-1, 0, 0, 0, 0, 0])
+    check window.shownPass(2, [-1, 2, 1, 0, 0, 0]) == 1
+    # Loop 5's pass 0 began at 50, outside outer pass 0 (10..20); the outer
+    # loop does not enclose it.
+    check window.shownPass(5, [-1, 0, 0, 0, 0, 0]) == 0
 
-  test "an enclosing loop with a single pass holds every step after it began":
+  test "an enclosing loop with a single pass holds every pass begun after it began":
     var window = nestedWindow()
     window.loops[1].rrTicksForIterations = window.loops[1].rrTicksForIterations[0 .. 0]
-    check window.inSelectedEnclosingPasses(2, 1, [-1, 0, 1, 0, 0, 0])
+    check window.shownPass(2, [-1, 0, 1, 0, 0, 0]) == 1
 
-  test "a selection that names no pass, or no loop, leaves the step alone":
+  test "an enclosing selection that names no pass leaves the loop's pass alone":
     let window = nestedWindow()
-    check window.inSelectedEnclosingPasses(2, 1, [-1, -1, 1, -1, -1, -1])
-    check window.inSelectedEnclosingPasses(2, 1, [-1, 9, 1, 0, 0, 0])
-    check window.inSelectedEnclosingPasses(2, 1, [])
-    check window.inSelectedEnclosingPasses(7, 1, [-1, 3, 1, 3, 3, 0])
-    check window.inSelectedEnclosingPasses(2, NoStep, [-1, 3, 1, 3, 3, 0])
+    check window.shownPass(2, [-1, -1, 1, -1, -1, -1]) == 1
+    check window.shownPass(2, [-1, 9, 1, 0, 0, 0]) == 1
+
+  test "a loop with no selection of its own, or no such loop, shows no pass":
+    # Unlike the step rule this replaced, which left a step alone here,
+    # `shownPass` has no pass to show when the loop itself is not selected.
+    let window = nestedWindow()
+    check window.shownPass(2, []) == NoPass
+    check window.shownPass(7, [-1, 3, 1, 3, 3, 0]) == NoPass
+    check window.shownPass(2, [-1, 3, NoPass, 3, 3, 0]) == NoPass
+    check window.shownPass(2, [-1, 3, 2, 3, 3, 0]) == NoPass
 
 proc endedLoopWindow(): FlowLayoutWindow =
   ## A `while (k < n or` / `total < 0):` loop over lines 2..4 (header 2..3,

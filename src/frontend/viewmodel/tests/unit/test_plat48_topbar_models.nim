@@ -25,7 +25,8 @@ import ../../../../common/terminal_graphics/[raster, path_raster]
 # asserts Theme was found in View and where the wrap lands, now that Theme is
 # not View's last item (badc0e929). +8 on 2026-12-05: a hover without motion
 # after Esc, and its arm (the stale menu of word-wrap-toggles-for-the-session).
-const ExpectedAssertions = 157
+# -1 on 2026-12-31: `scrollToShow` was deleted (only tests called it).
+const ExpectedAssertions = 156
 
 var countedAssertions = 0
 
@@ -349,7 +350,6 @@ suite "session tabs over HeadlessApp's slots":
     ck app.activeTabIndex() == 2      # the active session moved with its tab
     ck app.closeTab(0)
     ck app.tabsOf().len == 2
-    ck scrollToShow(@[5, 5, 5, 5], 3, 10, 0) == 2
     app.dispose()
 
 suite "the desktop's marks, rasterised":

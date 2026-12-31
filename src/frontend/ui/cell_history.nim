@@ -53,10 +53,6 @@ proc initCellHistoryVM(store: ReplayDataStore = nil) =
     createCellHistoryVM(store))
   wireCellHistoryJumpCallbacks(cellHistoryVMInstance)
 
-proc cellHistoryVM*(): CellHistoryVM =
-  initCellHistoryVM()
-  cellHistoryVMInstance
-
 proc initCellHistoryVMWithStore*(store: ReplayDataStore) =
   initCellHistoryVM(store)
 

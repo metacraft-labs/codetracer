@@ -330,14 +330,7 @@ suite "a line's spans":
       if s.text == "1": numberClass = s.tokenClass
     check numberClass == tcNumber
 
-suite "brackets and words":
-  test "the bracket at the caret and its partner":
-    let t = "f(a[1], {b})"
-    check matchingBracket(t, 1) == (true, 1, 11)
-    check matchingBracket(t, 12) == (true, 1, 11)
-    check matchingBracket(t, 3) == (true, 3, 5)
-    check matchingBracket(t, 8) == (true, 8, 10)
-    check not matchingBracket("abc", 1).found
+suite "words":
   test "the word at a column":
     let line = "  foo_bar(baz)"
     check wordAt(line, 3) == (true, 2, 9)

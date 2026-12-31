@@ -50,10 +50,6 @@ type
                                   startByte, endByte: int): seq[InjectionRegion] {.closure.}
     lastStats*: proc(handle: SyntaxTreeHandle): SyntaxParseStats {.closure.}
 
-  SyntaxLexerHook* = proc(languageId: string; lines: openArray[string];
-                          startByteOffsets: openArray[int];
-                          entryContext: string): seq[ResolvedSpan] {.closure.}
-
 proc pointAtOffset*(r: Rope; offset: int): SyntaxPoint =
   ## Compute `(row, byteCol)` at `offset` in `O(log n)` directly from `Rope`.
   let clamped = clamp(offset, 0, r.len)

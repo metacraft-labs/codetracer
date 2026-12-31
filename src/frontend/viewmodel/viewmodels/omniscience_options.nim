@@ -71,10 +71,6 @@ func initOmniscienceOptionsRegistry*(
     OmniscienceOptionsRegistry =
   OmniscienceOptionsRegistry(defaults: initial)
 
-func newLocalOptions*(reg: OmniscienceOptionsRegistry): OmniscienceEditorOptions =
-  ## Create an independent local options snapshot for a newly opened editor.
-  reg.defaults
-
 func matchesDefaults*(reg: OmniscienceOptionsRegistry;
                       opts: OmniscienceEditorOptions): bool =
   opts == reg.defaults

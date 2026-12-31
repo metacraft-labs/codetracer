@@ -12,8 +12,7 @@
 ## bar both render `tabsOf`.
 ##
 ## Which tabs are SCROLLED into view when the strip is too narrow is the
-## renderer's (it is a measurement); `scrollToShow` below is the one rule
-## both renderers use to keep the active tab visible.
+## renderer's (it is a measurement).
 
 import std/options
 
@@ -258,24 +257,6 @@ proc moveTab*(app: HeadlessApp; index, toIndex: int): bool =
   if index < 0 or index >= tabs.len:
     return false
   app.moveSlot(tabs[index].id, toIndex)
-
-func scrollToShow*(widths: seq[int]; active, budget, current: int): int =
-  ## The first tab to draw so that the ACTIVE tab is inside `budget` cells or
-  ## pixels, starting from the current first tab `current` — the strip
-  ## scrolls only as far as it must. `widths` are the tabs' extents.
-  if widths.len == 0 or active < 0:
-    return 0
-  var first = max(0, min(current, widths.high))
-  if active < first:
-    return active
-  while first < active:
-    var used = 0
-    for i in first .. active:
-      used += widths[i]
-    if used <= budget:
-      break
-    inc first
-  first
 
 proc overflowMenuOf*(tabs: openArray[SessionTabView];
                      hidden: openArray[int]): ContextMenuModel =

@@ -531,13 +531,6 @@ proc toggleRawOverlay*(vm: TerminalOutputVM) =
     vm.materializeLiveHistory()
   vm.rawOverlayOpen.val = not vm.rawOverlayOpen.val
 
-proc setRawOverlay*(vm: TerminalOutputVM; open: bool) =
-  if vm.isNil:
-    return
-  if open and vm.captureLiveHistory:
-    vm.materializeLiveHistory()
-  vm.rawOverlayOpen.val = open
-
 proc addHcrMarker*(vm: TerminalOutputVM; generation: int; symbol: string;
                    elapsedMs = -1'i64; writeIndex = -1; fraction = -1.0) =
   ## Record a live Hot Code Reload marker on the scrubber track.
@@ -1153,14 +1146,6 @@ proc stepByteGroup*(vm: TerminalOutputVM; delta: int): int =
     if not vm.screen.isNil and
        vm.screen.writeAtTick(vm.events.val[result].rrTicks) != result:
       vm.externalJumpPin = true
-
-proc stepBackwardWrite*(vm: TerminalOutputVM): int =
-  ## Convenience wrapper for stepping backward by exactly 1 write event (`‹`).
-  vm.stepByteGroup(-1)
-
-proc stepForwardWrite*(vm: TerminalOutputVM): int =
-  ## Convenience wrapper for stepping forward by exactly 1 write event (`›`).
-  vm.stepByteGroup(1)
 
 proc shownScreen*(vm: TerminalOutputVM): TermScreen =
   ## The screen the screen view shows now.

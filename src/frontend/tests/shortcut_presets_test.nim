@@ -55,7 +55,9 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 409
+const ExpectedAssertions = 407
+  ## 409 → 407 (2026-12-31): `hazardText` was deleted (no product caller), and
+  ## its two checks went with it.
   ## PLAT-68: 526 → 409. The cases about the retired key registries (the
   ## Monaco delegation whitelist, the hard-bound chords) and the tooltip that
   ## read the YAML went with them; the include-set case came (a preset's
@@ -280,8 +282,6 @@ suite "shortcut presets":
     # And the two hazards are spelled differently, so a dialog can tell them
     # apart.
     counted hazardMarker(chBrowserReserved) != hazardMarker(chMacFunctionRow)
-    counted hazardText(chBrowserReserved) != hazardText(chMacFunctionRow)
-    counted hazardText(chNone) == ""
     counted hazardMarker(chNone) == ""
 
   test "the browser-safe preset is hazard-free on EVERY platform":

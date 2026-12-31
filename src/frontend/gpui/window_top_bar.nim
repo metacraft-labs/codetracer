@@ -35,7 +35,7 @@ import ./window_geometry
 from ../styles/generated/design_tokens import DesignMode
 from ./chrome import chromeOf, crTabActiveBackground, crTabStripBackground
 from ../styles/agent_harbor_palette import AhPalette, ahPalette,
-  PieInks, pieInks, PieTabPx
+  PieInks, pieInks
 import ../../common/view_vocabulary/sessions_bar_fit
 
 export session_tabs, tables, sessions_bar_fit
@@ -282,11 +282,6 @@ proc sessionTabPieInks*(t: SessionTabView): Option[PieInks] =
     return none(PieInks)
   some(ahPalette(SessionTabPieMode).pieInks(pie.get.role,
                                             sessionTabGround(t.active)))
-
-func sessionTabPiePx*(t: SessionTabView): int =
-  ## The width a session tab's pie takes before its label, the gap after it
-  ## included: none for a tab with no agent.
-  if pieOf(t.agent).isSome: PieTabPx + SessionTabPieGapPx else: 0
 
 func omnibarDesktopPx*(width: int): int =
   ## PLAT-50: the omnibox's width in a `width`-pixel window — the desktop's

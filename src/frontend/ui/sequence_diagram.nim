@@ -5,26 +5,18 @@
 ##
 ## The view itself lives in `viewmodel/views/isonim_sequence_diagram_view.nim`
 ## and the strictly windowed ViewModel lives in
-## `viewmodel/viewmodels/sequence_diagram_vm.nim`. This module provides:
-## - `SequenceDiagramComponent` keyboard / restart / registration hooks
-## - `mountSequenceDiagramInto` for standalone / embedded mount targets
-## - `openSequenceDiagramPane` helper to open the pane on demand in multi-process
-##   sessions without altering default single-process layouts.
+## `viewmodel/viewmodels/sequence_diagram_vm.nim`. This module provides the
+## `SequenceDiagramComponent` keyboard / restart / registration hooks.
 
 import
   std/options,
   ui_imports,
   ../[ types, communication ]
 
-import isonim/core/[signals, computation, owner]
-
-when defined(js):
-  import isonim/web/dom_api as isonim_dom
-  import isonim/web/web_renderer
+import isonim/core/signals
 
 import ../viewmodel/session_vm
 import ../viewmodel/viewmodels/sequence_diagram_vm
-import ../viewmodel/views/isonim_sequence_diagram_view
 import ./panel_host
 
 proc activeSequenceDiagramVM(): SequenceDiagramVM =
@@ -71,23 +63,3 @@ method restart*(self: SequenceDiagramComponent) =
 
 method register*(self: SequenceDiagramComponent, api: MediatorWithSubscribers) =
   self.api = api
-
-proc registerSequenceDiagramComponent*(component: SequenceDiagramComponent,
-                                       api: MediatorWithSubscribers) {.exportc.} =
-  component.register(api)
-
-when defined(js):
-  proc mountSequenceDiagramInto*(host: isonim_dom.Element;
-                                 vm: SequenceDiagramVM): proc() =
-    ## Mount the Sequence Diagram IsoNim view into `host` and return its disposer.
-    var disposeFn: proc() = proc() = discard
-    createRoot proc(dispose: proc()) =
-      disposeFn = dispose
-      let r = WebRenderer()
-      let panel = renderSequenceDiagramPanel[WebRenderer, isonim_dom.Element](r, vm)
-      r.clearChildren(host)
-      r.appendChild(host, panel)
-    disposeFn
-else:
-  proc mountSequenceDiagramInto*(host: pointer; vm: SequenceDiagramVM): proc() =
-    proc() = discard

@@ -143,12 +143,6 @@ LIST_HOVER_BG ?= colors-ui-surface-primary-secondary-hover
   font-size: 0.9em
   margin-right: 0.625rem
 
-.flow-parallel-values
-  float: left
-  height: 1.25rem // border: box is 18px
-  transition: all 400ms ease
-  border-right: 0.0625rem solid FLOW_PARALLEL_BEFORE_VALUE_BACKGROUND_COLOR
-
 .flow-parallel-value
   display: inline-flex
   padding-right: 0.625rem
@@ -465,10 +459,6 @@ ICON_CODE_HIDDEN ?= embedurl('../../../public/resources/shared/code_icons_hidden
     margin: 0
     overflow: initial
 
-  .flow-parallel-loop-values
-    float: left
-    display: inline-block
-
   .flow-iteration-info
     width: 4.375rem
     float: left
@@ -610,9 +600,6 @@ ICON_CODE_HIDDEN ?= embedurl('../../../public/resources/shared/code_icons_hidden
   .flow-iteration-info
     height: 1rem !important
     line-height: 1rem !important
-
-  .flow-parallel-values
-    height: 1.125rem // border: box is 16px
 
   .flow-left-button
     position: fixed
@@ -1081,9 +1068,9 @@ FLOW_POPUP_HEADER_GAP = 0.25rem
 //
 // TWO surfaces draw them and they need different things:
 //
-//   * The **diff tab** (UD-3) draws the debugger's own parallel band — real
-//     `.ct-omni-value` chips inside `.flow-parallel-values` columns, inside a
-//     Monaco content widget.  Those chips need NO styling of their own: they
+//   * The **diff tab** (UD-3) draws real `.ct-omni-value` chips beside each
+//     line, in a Monaco content widget
+//     (`review_omniscience_overlay.placeReviewOmniscience`).  Those chips need NO styling of their own: they
 //     are the debugger's elements and take the debugger's appearance.  The
 //     rules under `.review-flow-band` below place the band and nothing else.
 //   * The **full file** (§5.3, `ui/editor.nim`) still draws Monaco *injected
@@ -1148,9 +1135,8 @@ FLOW_POPUP_HEADER_GAP = 0.25rem
   height: 100%
   // The band is capped at the room it has — `ui/unified_diff.nim` sets the
   // `max-width` from the measured pane. Nothing inside it is squeezed to make
-  // that true; `reviewChipsThatFit` decides how many WHOLE chips are drawn, so
-  // the cap is a statement about the box rather than a constraint the content
-  // has to bend to.
+  // that true; only WHOLE chips are drawn, so the cap is a statement about the
+  // box rather than a constraint the content has to bend to.
 
   // The source line a row-below band describes.  Styled off the editor's own
   // `.line-numbers`, so it reads as the gutter continuing rather than as a
@@ -1169,7 +1155,7 @@ FLOW_POPUP_HEADER_GAP = 0.25rem
   // tried and measured, and three fresh reviewers rated the result 3/10 for
   // the same reason: a shrunk chip clips its own value, so the row reads as
   // "a name with no value" — the brief's own disqualifying failure. What
-  // gives instead is the NUMBER of chips: see `reviewChipsThatFit`.
+  // gives instead is the NUMBER of chips.
   // A chip is never squeezed HORIZONTALLY (see above) — but it does have to
   // fit the row it is drawn in.
   //
@@ -1259,16 +1245,6 @@ FLOW_POPUP_HEADER_GAP = 0.25rem
   // selectors, not a style hook.  That is why the injected-text rules above
   // hang off `review-inline-value` and not off them.
 
-  // `float: left` (which `.flow-parallel-loop-values` and
-  // `.flow-parallel-values` carry for the debugger's own band) takes an
-  // element out of the flex flow, so without this the band's own layout does
-  // not apply to its columns at all. Overridden here and nowhere else, so the
-  // flow panel keeps the layout it has.
-  .flow-parallel-loop-values,
-  .flow-parallel-group
-    display: flex
-    float: none
-
   // The SELECTED column carries `flow-loop-step-container active-flow-step`,
   // because that is how `ui/flow.renderFlow` marks the pass the reader is on
   // and the review marks it the same way rather than inventing a highlight.
@@ -1288,35 +1264,6 @@ FLOW_POPUP_HEADER_GAP = 0.25rem
     position: static
     width: auto
     margin-right: 0
-
-  // The columns of one line's band, side by side.  `.flow-parallel-values`
-  // carries the rule that separates two passes.
-  //
-  // `flex: 0 0 auto` and NOT the default `0 1 auto`: the column's width is
-  // computed in `ui/unified_diff.applyFlowValueBands` and already capped at
-  // the room the band has (`reviewDrawnColumnChars`), so letting flex shrink
-  // it as well would make the drawn width disagree with the character budget
-  // its chips were chosen against. That disagreement is measurable and it was
-  // the reviewer finding "rows 1 and 3 end in `…`; row 2, identical content,
-  // does not": a plain band's column shrank to the cap and a loop band's — one
-  // wrapper further in, so `min-width: auto` held it — did not, and the same
-  // content truncated two different ways.
-  .flow-parallel-values
-    display: flex
-    align-items: center
-    float: none
-    flex: 0 0 auto
-
-    // The rule BETWEEN two columns is what separates two passes; the same rule
-    // after the last one is a dangling stroke, and two reviewers read it as
-    // one — "a thin vertical bar … it looks like a stray caret, not a
-    // terminator", "a trailing cursor-like `|` mark".
-    //
-    // `:last-of-type` and not `:last-child`, because the "more passes than
-    // fit" marker is a `span` that follows the last column: with `:last-child`
-    // the marker's presence would put the dangling stroke back.
-    &:last-of-type
-      border-right: 0
 
   // NO `overflow` on the chip container itself. Clipping there shaved the
   // chip's own right padding off — a reviewer read the result as a sheared

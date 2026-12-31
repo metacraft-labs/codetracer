@@ -168,9 +168,6 @@ type
 
 proc newRopeBuilder*(): RopeBuilder = RopeBuilder(pos: 0, leaves: @[])
 
-func builtBytes*(b: RopeBuilder): int = b.pos
-  ## How much of the text is cut into leaves so far.
-
 proc buildStep*(b: RopeBuilder; text: string; budget: int): bool =
   ## Cut the next `budget` bytes of `text` into leaves, rounded up to the
   ## end of a leaf (at most `MaxLeafBytes` more). True once the whole text

@@ -72,7 +72,10 @@ from ../../styles/agent_harbor_palette import inkContrast
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 243
+const ExpectedAssertions = 241
+  ## 243 -> 241 (2026-12-31): `MinCutTabCells` was deleted (only tests read
+  ## it), so the narrow-bar case loses its width floor check at each of two
+  ## widths.
   ## 214 -> 226 (CTF-M3): a lone Agent Harbor tab cut to a narrow bar, six
   ## checks at each of two widths.
   ## +16: CodeTracer's own agent tab draws its progress pie, counted per
@@ -841,7 +844,6 @@ suite "CTF-M3: an opened Agent Harbor session's tab in a narrow bar":
       paintTopBar(g, m, lay)
       let tab = lay.segmentOf(tpTab, 0)
       ck tab.col >= 0
-      ck tab.width >= MinCutTabCells
       let row = g.rowText(tab.row)
       checkpoint("width " & $width & ": tab at " & $tab.col & " x " & $tab.width &
                  ", row: " & row)

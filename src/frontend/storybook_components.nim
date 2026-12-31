@@ -3641,11 +3641,13 @@ proc mountNoirWorkbench(container: isonim_dom.Element; fixture: string): Dispose
       openDrawers = false, accepted = false)
     renderNoirStatusBar(r, rootContainer, "src/settlement.nr:15 (call 1 / 2)")
   of "livediff-video-repro":
-    # Exact Noir v6 video screen layout: left-center multi-tab stack (`src/main.nr` /
-    # `src/settlement.nr` / active `LiveDiff`) sized so `placeReviewValueBands` genuinely
-    # evaluates `reviewValueBandFitsBeside == false` on both Call 1 and Call 2 and renders
-    # separate-line ViewZone bands below lines 4, 5, 6, 8, 9, 10, 11 alongside the right
-    # sidebar (`CALLTRACE` / active `AGENT ACTIVITY` on top, `VARIABLES` / `SCRATCHPAD` below).
+    # Noir v6 video screen layout: left-center multi-tab stack (`src/main.nr` /
+    # `src/settlement.nr` / active `LiveDiff`) alongside the right sidebar
+    # (`CALLTRACE` / active `AGENT ACTIVITY` on top, `VARIABLES` / `SCRATCHPAD`
+    # below). The values of lines 4, 5, 6, 8, 9, 10, 11 are drawn by
+    # `review_omniscience_overlay.placeReviewOmniscience` in Default mode, as
+    # chips beside their lines whatever the pane's width. Nothing is drawn
+    # below a line in this mode; that is Timeline mode's placement.
     let liveDiffHost = storyMultiTabPanelStack(
       row, ["src/main.nr", "src/settlement.nr", "LiveDiff"], 2, "1 1 0")
     disposers.add mountNoirLiveDiff(liveDiffHost, "video-values-below")

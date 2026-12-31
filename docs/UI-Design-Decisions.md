@@ -1107,7 +1107,9 @@ Two panels were not layout panes: Value origin, fixed to the window's right
 edge, and Processes, which stands before the layout on the left. (Since D-119
 Value origin is a layout pane on the desktop, so GoldenLayout draws its frame,
 tab and ×; the drawn look below is kept for the VS Code extension's panel,
-which has no layout. Processes still stands outside it.) The layout
+which has no layout. The Processes sidebar is retired: the processes are
+listed in the Call Trace panel header's Process Picker, and its stylesheet is
+deleted, so what is said of Processes below is history.) The layout
 makes room for them. They still look like panes, in every part, and take each
 value from the panes' own rules (`golden_layout.styl`, "A panel outside the
 layout") instead of holding a copy:
@@ -1152,13 +1154,6 @@ src/frontend/styles/components/origin_chain_panel.styl :: tab-icon(LAYOUT_TAB_CL
 src/frontend/styles/components/origin_chain_panel.styl :: border-radius: 0 0 TAB_CORNER_RADIUS TAB_CORNER_RADIUS
 src/frontend/styles/components/origin_chain_panel.styl :: padding: PANEL_INSET
 src/frontend/ui/isonim_origin_chain.nim :: close.setAttribute(cstring"class", cstring"ct-origin-panel-close")
-src/frontend/styles/components/process_tree.styl :: padding-left: PANE_FRAME
-src/frontend/styles/components/process_tree.styl :: background-color: PANE_FRAME_COLOR
-src/frontend/styles/components/process_tree.styl :: top: LAYOUT_TAB_TOP
-src/frontend/styles/components/process_tree.styl :: border-radius: TAB_CORNER_RADIUS TAB_CORNER_RADIUS 0 0
-src/frontend/styles/components/process_tree.styl :: pane-tab-title()
-src/frontend/styles/components/process_tree.styl :: border-radius: 0 0 TAB_CORNER_RADIUS TAB_CORNER_RADIUS
-src/frontend/styles/components/process_tree.styl :: margin-top: PANEL_INSET
 ```
 
 ### D-59: Value chips never overlap, and the code editor scrolls sideways with a scrollbar

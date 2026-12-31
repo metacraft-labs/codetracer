@@ -44,7 +44,9 @@ import
 # Every element this module places in Monaco is a view generic over the
 # renderer (Shared-DOM-Front-Ends D7.4 (b)), rendered here under `WebRenderer`
 # and headlessly under `MockRenderer`. See isonim_flow_inline_view.nim.
-from isonim/web/web_renderer import WebRenderer
+# All of it: the views' renderer calls (`createElement` & co.) are resolved
+# where they are instantiated, which is here.
+import isonim/web/web_renderer
 from ../view_vocabulary/editor_replay_classes import flowInlineAnchorClass
 from ../viewmodel/views/isonim_flow_inline_view import
   FlowStyle, FlowInput, FlowValueSide, fvsBefore, fvsAfter,
@@ -88,7 +90,7 @@ from ../viewmodel/viewmodels/flow_layout import
   FlowTokenLanguage, flowTokenLanguage, nimFlowTokenLanguage,
   FlowSourceToken, tokenizeSourceExpressions, passOfStep,
   stepIndexForTicks, orderIterationSteps, activeLoopBodyLineVisibility, firstBodyStepIn,
-  closestIterationStepCount, FlowLayoutLoop, FlowLayoutStep, FlowLayoutWindow,
+  FlowLayoutLoop, FlowLayoutStep, FlowLayoutWindow,
   FlowLayoutEvent, FlowValueText, groupStepsByLine, passStepForLine,
   shownPass, selectionWithPass, linesOfSeveralLoops, innermostLoopAt,
   iterationStepAt, loopControlStep, beforeItsLoopEnded, NoStep, NoPass,
@@ -4241,17 +4243,6 @@ proc addLoopInfo(self: FlowComponent, step: FlowLayoutStep) =
         step.loopIndex, self.shownPassOf(step.loopIndex)):
       self.renderLoopIterationStepValue(self.flow.steps[stepCount])
     self.drawOwnStep(step.line)
-
-proc getClosestIterationStepCount*(self: FlowComponent, loop: FlowLayoutLoop, stepCount: int): int =
-  ## `stepCount` clamped into the loop's recorded span.
-  ##
-  ## Delegates to `flow_layout.closestIterationStepCount`, which is the same
-  ## clamp verbatim. One difference, in an error path: the version here indexed
-  ## `loop.stepCounts[0]` unguarded, so a loop with no recorded steps raised an
-  ## `IndexDefect` through `ui/editor.nim`'s caller; the SDK version answers
-  ## `NO_STEP_COUNT` instead. No working case changes.
-  closestIterationStepCount(
-    FlowLayoutLoop(stepCounts: loop.stepCounts), stepCount)
 
 proc updateIterationStepCount*(self: FlowComponent, line: int, stepCount: int, loopId: int, iteration: int): int =
   ## `flow_layout.passStepForLine`: the selected pass's step for `line`, and

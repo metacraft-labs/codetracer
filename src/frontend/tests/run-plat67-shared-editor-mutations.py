@@ -33,9 +33,12 @@ sys.path.insert(0, str(HERE.parent / "tui" / "tests"))
 import plat71_mutation_engine as engine  # noqa: E402
 
 FRAME = "src/frontend/view_vocabulary/editor_dom_frame.nim"
-# The frame's folds and bracket matching are the editing core's since the
-# core took one rule for each (`editor/folding`, `editor/brackets`); their arms
-# mutate the core, and the frame's unit tests still have to catch them.
+# The frame's folds are the editing core's since the core took one rule for
+# them (`editor/folding`); their arm mutates the core, and the frame's unit
+# tests still have to catch it. Bracket matching is the core's too
+# (`editor/brackets`), and the desktop asks it through
+# `editor_display.bracketHighlight`; its arm is caught by the core's own
+# bracket suite.
 FOLDING = "src/frontend/viewmodel/editor/folding.nim"
 BRACKETS = "src/frontend/viewmodel/editor/brackets.nim"
 EDITOR = "src/frontend/ui/shared_editor.nim"
@@ -47,11 +50,12 @@ SURFACE = "src/frontend/ui/editor_surface.nim"
 
 UNIT = "src/frontend/viewmodel/tests/unit/test_editor_dom_frame.nim"
 REGIONS_UNIT = "src/frontend/viewmodel/tests/unit/test_diff_regions.nim"
+BRACKETS_UNIT = "src/frontend/viewmodel/tests/unit/test_editor_brackets.nim"
 BROWSER = "src/frontend/tests/shared_editor_chromium_test.nim"
 LSP_SUITE = "src/frontend/tests/shared_editor_lsp_chromium_test.nim"
 
 SUBJECTS = [FRAME, FOLDING, BRACKETS, EDITOR, FACADE, LSP, DIFF, REGIONS, SURFACE]
-SUITES = [UNIT, REGIONS_UNIT, BROWSER, LSP_SUITE]
+SUITES = [UNIT, REGIONS_UNIT, BRACKETS_UNIT, BROWSER, LSP_SUITE]
 IN_BINARY = set()
 
 U_FOLLOW = "the moved index equals a rebuilt one, for edits anywhere"
@@ -62,7 +66,7 @@ U_INJECT = "injected content goes at the range's end"
 U_FOLD = "a fold hides the deeper lines and keeps the trailing blank one"
 U_LAYOUT = "zones push lines down and folds take them out"
 U_SPANS = "tokens cut at decoration edges, the text concatenates back"
-U_BRACKETS = "the bracket at the caret and its partner"
+U_BRACKETS = "the bracket at the caret, else the one just before it"
 U_DIFF = "removed, added and changed runs, and nothing for equal text"
 
 
@@ -72,6 +76,10 @@ def unit(test):
 
 def regions(test):
     return (REGIONS_UNIT, "*::" + test)
+
+
+def brackets(test):
+    return (BRACKETS_UNIT, "*::" + test)
 
 
 def browser(case):
@@ -119,7 +127,7 @@ ARMS = [
      "inline values: the injected value chip is dropped"),
     ("F9", [(BRACKETS, "    elif doc[i] == close:\n      dec depth\n      if depth == 0: return i",
              "    elif doc[i] == close:\n      dec depth\n      if depth == 0: return -1")],
-     [unit(U_BRACKETS)],
+     [brackets(U_BRACKETS)],
      "editing: bracket matching from an opening bracket finds nothing"),
     ("F10", [(FRAME, "      dp[i][j] = if a[i] == b[j]: dp[i + 1][j + 1] + 1",
               "      dp[i][j] = if a[i] == b[j]: dp[i + 1][j + 1]")],

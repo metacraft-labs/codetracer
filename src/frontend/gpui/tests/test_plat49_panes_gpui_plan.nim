@@ -38,7 +38,6 @@ import headless_app/session_tabs
 import gpui/chrome
 import gpui/window_geometry
 import gpui/window_top_bar
-from styles/agent_harbor_palette import PieTabPx
 import gpui/app/dock_projection
 import gpui/app/leaves      # the call trace's row geometry and colours
 import styles/generated/design_tokens
@@ -576,10 +575,9 @@ suite "PLAT-49 part B: the GPUI band's session tabs":
     # line, alike for every tab), so the pie sits inside that width rather
     # than widening the tab.
     ck sessionTabText(tabs[1]) == "agent" and
-       sessionTabPiePx(tabs[1]) == PieTabPx + SessionTabPieGapPx and
        t1.w == t0.w and
        t1.w in CaptionStripPx.tabMin .. CaptionStripPx.tabMax
-    ck sessionTabText(tabs[0]) == "calc" and sessionTabPiePx(tabs[0]) == 0 and
+    ck sessionTabText(tabs[0]) == "calc" and
        sessionTabPieInks(tabs[1]).get.ground == sessionTabGround(false)
 
 suite "PLAT-49 part B review: the GPUI band's + opens a recording in a new tab":

@@ -1024,8 +1024,7 @@ proc setLoopIterationTo(self: UnifiedDiffComponent; functionKey: string;
 
 proc applyFlowValueBands(self: UnifiedDiffComponent; doc: DiffDocument) =
   ## Draw the parallel value band for every annotated line of the document
-  ## (`review_diff_editor.placeReviewValueBands`, which says how a band is
-  ## placed beside the code or on its own row).
+  ## (`review_omniscience_overlay.placeReviewOmniscience`).
   if not self.editorInitialized or self.editor.isNil:
     return
   self.clearFlowValueWidgets()

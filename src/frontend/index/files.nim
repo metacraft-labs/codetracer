@@ -829,8 +829,6 @@ proc onOpenTab*(sender: js, response: js) {.async.} =
       mainWindow.webContents.send "CODETRACER::opened-tab",
         answerFor(response, js{path: file, lang: LangUnknown})
 
-var childProcessExec* {.importcpp: "helpers.childProcessExec(#, #)".}: proc(cmd: cstring, options: js = jsUndefined): Future[(cstring, cstring, js)]
-
 proc collectDirectoryFilenames(
     path: cstring,
     res: var seq[string],

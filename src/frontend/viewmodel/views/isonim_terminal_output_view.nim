@@ -65,17 +65,6 @@ proc emptyOverlayText(vm: TerminalOutputVM): string =
 proc fragmentClass*(focusRRTicks, fragRRTicks: uint64): string =
   $fragmentTense(focusRRTicks, fragRRTicks)
 
-proc scrubberLabel*(vm: TerminalOutputVM): string =
-  if vm.paneMode.val == tmdLive:
-    return "LIVE · " & formatScrubberClock(vm.liveElapsedMs.val)
-  let n = vm.events.val.len
-  let w = vm.shownWrite.val
-  if n == 0:
-    return formatScrubberClock(0) & " · no writes"
-  if w < 0:
-    return formatScrubberClock(0) & " · 0/" & $n
-  formatScrubberClock(vm.displayedClockMs()) & " · " & $(w + 1) & "/" & $n
-
 proc rawKindSlug(k: RawTokenKind): string =
   case k
   of rtText: "text"

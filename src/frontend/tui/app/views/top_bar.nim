@@ -344,9 +344,6 @@ const
     ## omnibox and the right-aligned session strip.
   TabMoreChipCells* = 4
     ## The `+N` chip ending the last row when the tabs pass the rows' cap.
-  MinCutTabCells* = 12
-    ## CTF-M3: the narrowest a cut tab is drawn (a few cells of its label and
-    ## its close control).
   SessionTabGapCells* = CaptionStripCells.gap
     ## PLAT-49 part B (finding 7): one cell of the bar between two session
     ## tabs, so each is a separate item on its own ground (the desktop's
