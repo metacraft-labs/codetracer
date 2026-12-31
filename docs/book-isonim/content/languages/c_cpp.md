@@ -11,9 +11,10 @@ Record native C and C++ applications built with `gcc`, `clang`, CMake, or MSVC, 
 
 ## Platform scope
 
-- **Linux (`x86_64`):** Full native recording (`rr` and MCR), Omniscience/Flow, typed variable extraction, memory views, and Visual Replay (`--use-interpose`).
+- **Linux (`x86_64`):** Native recording (`rr` and MCR), Omniscience/Flow, typed variable extraction, memory views, and Visual Replay (`--use-interpose`).
 - **Windows (`x86_64`):** Native recording defaults to MCR (`--backend mcr`); opt-in Windows TTD (`--backend ttd`) supports MSVC + `.pdb` symbols and NatVis container visualisers (requires an elevated Administrator shell to record; MinGW/GNU non-PDB binaries are not supported for TTD symbol extraction).
 - **macOS:** Replay portable `.ct` traces locally on macOS (or over SSH with `ct replay --ui=tui`). Native Apple Silicon recording is gated on nightly/dev.
+- **Programs with several threads:** support is in progress. A replay may stop early, and CodeTracer can't yet tell you when a value is uncertain.
 
 ## 1. Compile with debug symbols
 

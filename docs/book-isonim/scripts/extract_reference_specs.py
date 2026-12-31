@@ -164,7 +164,7 @@ def _parse_ct_cli_nim(src_path: Path) -> dict[str, Any]:
                     "commandSh": "ct print ./py-server --filter http --format json --limit 50",
                 },
                 {
-                    "title": "Verify recording quality in CI (exit 0 on valid, 1 on invalid)",
+                    "title": "Check in CI that a recording is readable (exit 0 if the checks pass, 1 if not)",
                     "commandSh": "ct print ./my-trace --verify",
                 },
             ],
@@ -574,7 +574,7 @@ def _parse_ct_cli_nim(src_path: Path) -> dict[str, Any]:
             ],
         },
         "exitCodes": [
-            {"code": 0, "name": "OK", "severity": "success", "meaning": "Command completed successfully (or verification passed).", "recovery": "No action required."},
+            {"code": 0, "name": "OK", "severity": "success", "meaning": "Command completed successfully (or the checks passed).", "recovery": "No action required."},
             {"code": 1, "name": "RUNTIME_ERROR", "severity": "error", "meaning": "Recording, replay, upload, or quality verification failed.", "recovery": "Inspect stderr diagnostics or run `ct doctor` to verify recorder and runtime readiness."},
             {"code": 2, "name": "USAGE_ERROR", "severity": "warning", "meaning": "Invalid command-line flags, missing required argument, or mutually exclusive options.", "recovery": "Run `ct <subcommand> --help` and place program arguments after `--`."},
         ],

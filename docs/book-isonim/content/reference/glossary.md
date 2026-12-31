@@ -21,7 +21,7 @@ The on-disk artefact storing a recorded execution. Production recorders and port
 
 ### Portable trace (`--portable`)
 
-A trace container produced with `ct record --portable` or `ct trace export --portable` that embeds mapped executables, shared libraries, and debug symbols so it replays identically on other machines or after local rebuilds.
+A trace container produced with `ct record --portable` or `ct trace export --portable` that embeds mapped executables, shared libraries, and debug symbols so it can be replayed on other machines or after local rebuilds.
 
 ### Tick
 

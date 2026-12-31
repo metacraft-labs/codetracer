@@ -1,13 +1,13 @@
 ---
 title: Value Origin Tracking
-description: Walk backward through assignments, parameter passes, return captures, and field accesses to find the exact expression or input that produced a variable's value.
+description: Walk backward through assignments, parameter passes, return captures, and field accesses to find the expression or input that produced a variable's value.
 kind: how-to
 persona: P2
 order: 7
 ---
 # Value Origin Tracking
 
-Trace any variable backward through recorded execution to find the exact assignment, function return, computation, or external input that produced its current value.
+Trace a variable backward through recorded execution to find the assignment, function return, computation, or external input that produced its current value.
 
 ## Value origin vs. value history
 

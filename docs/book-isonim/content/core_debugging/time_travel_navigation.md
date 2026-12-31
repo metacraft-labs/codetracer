@@ -7,7 +7,7 @@ persona: P2
 ---
 # Time-Travel Execution
 
-Move freely forward and backward across a recorded execution to isolate the exact step where state diverged from expectation.
+Move freely forward and backward across a recorded execution to find the step where state diverged from expectation.
 
 ## Stepping forward and backward
 

@@ -11,9 +11,10 @@ Record Rust executables and `cargo test` targets with native debug symbols, then
 
 ## Platform scope
 
-- **Linux (`x86_64`):** Full native recording (`rr` and MCR), Omniscience/Flow, typed Rust local variable extraction, and portable `.ct` replay.
+- **Linux (`x86_64`):** Native recording (`rr` and MCR), Omniscience/Flow, typed Rust local variable extraction, and portable `.ct` replay.
 - **Windows (`x86_64`):** Native recording defaults to MCR (`--backend mcr`); opt-in Windows TTD (`--backend ttd`) requires an elevated Administrator shell and MSVC+PDB builds (Flow Control and NatVis supported; typed Value Extraction is Linux-only today; GNU/MinGW non-PDB toolchains are not supported).
 - **macOS:** Replay portable `.ct` traces recorded on Linux locally on macOS (or open traces over SSH with `ct replay --ui=tui`). Native Apple Silicon recording is gated on nightly/dev.
+- **Programs with several threads:** support is in progress. A replay may stop early, and CodeTracer can't yet tell you when a value is uncertain.
 
 ## 1. Build with debug symbols
 

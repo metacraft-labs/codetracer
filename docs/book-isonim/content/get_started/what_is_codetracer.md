@@ -7,11 +7,11 @@ persona: P1
 ---
 # What is CodeTracer?
 
-CodeTracer is a time-travel debugger built around a record-once, replay-anywhere model: you record an execution into a self-contained trace container, then inspect any moment in that execution forward or backward without re-running the program.
+CodeTracer is a time-travel debugger built around a record-once, replay-anywhere model: you record an execution into a self-contained trace container, then move through that recording forward or backward without re-running the program.
 
 ## How time-travel debugging differs from step debuggers
 
-Conventional debuggers (`gdb`, `lldb`, `pdb`, Node inspector) attach to a live process and halt it at breakpoints. If you step past the faulty assignment, or if a bug reproduces only once in twenty runs, you have to restart the process and hope it happens again.
+Conventional debuggers (`gdb`, `lldb`, `pdb`, Node inspector) attach to a live process and halt it at breakpoints. If you step past the faulty assignment, you have to restart the process and get there again.
 
 CodeTracer separates **recording** from **analysis**:
 

@@ -17,7 +17,7 @@
       "code": 0,
       "name": "OK",
       "severity": "success",
-      "meaning": "Command completed successfully (or verification passed).",
+      "meaning": "Command completed successfully (or the checks passed).",
       "recovery": "No action required."
     },
     {
@@ -879,7 +879,7 @@
             "commandSh": "ct print ./py-server --filter http --format json --limit 50"
           },
           {
-            "title": "Verify recording quality in CI (exit 0 on valid, 1 on invalid)",
+            "title": "Check in CI that a recording is readable (exit 0 if the checks pass, 1 if not)",
             "commandSh": "ct print ./my-trace --verify"
           }
         ]

@@ -18,7 +18,7 @@ Install CodeTracer
 
 CodeTracer is a time-travel debugger that records a program's execution into a self-contained trace container you can step through forward and backward, inspect at any line, share with teammates, or query from an AI coding agent.
 
-Record a run once with `ct record` or `ct run`, open it in the Desktop GUI, Terminal UI (`ct replay --ui=tui`), or browser (`ct host`), and trace every bug back to the exact line and value that caused it.
+Record a run once with `ct record` or `ct run`, open it in the Desktop GUI, Terminal UI (`ct replay --ui=tui`), or browser (`ct host`), and trace a bug back to the line and value that caused it.
 
 ![CodeTracer Desktop GUI workspace showing source code, inline runtime values, terminal output, and timeline controls](/assets/img/core/workspace-overview.png)
 
