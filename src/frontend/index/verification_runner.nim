@@ -39,10 +39,11 @@
 import std / [ jsffi ]
 
 import electron_vars
+import ../../common/tool_lookup_node
 
-proc verificationRunnerStart(argv: JsObject; cwd: cstring;
+proc verificationRunnerStart(argv: JsObject; cwd: cstring; program, shown: proc(text: cstring): cstring;
                              send: proc(message: cstring; payload: JsObject))
-  {.importjs: """(function(argv, cwd, send) {
+  {.importjs: """(function(argv, cwd, program, shown, send) {
     var g = globalThis.__ctVerificationRunner ||
             (globalThis.__ctVerificationRunner = {});
     if (g.child) {
@@ -60,11 +61,11 @@ proc verificationRunnerStart(argv: JsObject; cwd: cstring;
     var child;
     g.cancelled = false;
     try {
-      child = cp.spawn(argv[0], argv.slice(1),
+      child = cp.spawn(program(argv[0]), argv.slice(1),
                        {cwd: cwd || undefined, shell: false, detached: posix,
                         env: process.env, windowsHide: true});
     } catch (e) {
-      send('CODETRACER::verification-failed-to-start', {reason: e.message});
+      send('CODETRACER::verification-failed-to-start', {reason: shown(e.message)});
       return;
     }
     g.child = child;
@@ -115,13 +116,13 @@ proc verificationRunnerStart(argv: JsObject; cwd: cstring;
         ended = true;
         process.removeListener('exit', stopGroup);
         g.child = null;
-        send('CODETRACER::verification-failed-to-start', {reason: e.message});
+        send('CODETRACER::verification-failed-to-start', {reason: shown(e.message)});
         return;
       }
       end(null, 'SIGTERM');
     });
     child.on('close', function(code, signal) { end(code, signal); });
-  })(#, #, #)""".}
+  })(#, #, #, #, #)""".}
 
 proc verificationRunnerCancel(): bool {.importjs: """(function() {
     var g = globalThis.__ctVerificationRunner;
@@ -151,7 +152,9 @@ proc onVerificationStart*(sender: JsObject; response: JsObject) =
   ## `CODETRACER::verification-start` {argv, cwd}: run it.
   let cwd = if response["cwd"].isUndefined or response["cwd"].isNull: cstring""
             else: response["cwd"].to(cstring)
-  verificationRunnerStart(response["argv"], cwd, sendToRenderer)
+  verificationRunnerStart(response["argv"], cwd,
+    proc(name: cstring): cstring = programToStart(name),
+    proc(text: cstring): cstring = asNodeSays(text), sendToRenderer)
 
 proc onVerificationCancel*(sender: JsObject; response: JsObject) =
   ## `CODETRACER::verification-cancel`: stop the run in flight, if any.

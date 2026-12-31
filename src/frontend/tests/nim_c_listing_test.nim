@@ -13,6 +13,10 @@ proc write(path, text: cstring) {.importjs: "require('fs').writeFileSync(#, #)".
 proc readText(path: cstring): cstring {.importjs: "require('fs').readFileSync(#, 'utf8')".}
 proc exists(path: cstring): bool {.importjs: "require('fs').existsSync(#)".}
 proc remove(path: cstring) {.importjs: "require('fs').rmSync(#, {recursive:true, force:true})".}
+proc makeFolder(path: cstring) {.importjs: "require('fs').mkdirSync(#, {recursive: true})".}
+proc makeProgram(path: cstring) {.importjs: "require('fs').chmodSync(#, 0o755)".}
+proc envOf(name: cstring): cstring {.importjs: "(process.env[#] || '')".}
+proc setEnvTo(name, value: cstring) {.importjs: "(process.env[#] = #)".}
 proc failProcess() {.importjs: "(process.exitCode = 1)".}
 
 let scratch = $tempDir()
@@ -73,6 +77,28 @@ proc main(): Future[void] {.async.} =
       doAssert got.message.startsWith("no `" & scratch / "no-such-nim" & "` to compile main.nim"),
         got.message
     )
+    await runCase("a compiler named by a relative path is refused, one beside the source does not run", proc(): Future[void] {.async.} =
+      let project = scratch / "project"
+      makeFolder(cstring(project))
+      write(cstring(project / "main.nim"), cstring("echo 1\n"))
+      write(cstring(project / "nim"), cstring("#!/bin/sh\n: >'" & project / "ran" & "'\n"))
+      makeProgram(cstring(project / "nim"))
+      let saved = [envOf(cstring"CODETRACER_NIM"), envOf(cstring"CODETRACER_NIM_EXE_PATH")]
+      # The control: the compile runs in the source's folder, so the relative
+      # path does reach that program there.
+      discard await compileNimCListing("./nim", project / "main.nim", scratch / "state3")
+      doAssert exists(cstring(project / "ran")), "control: ./nim is in reach"
+      remove(cstring(project / "ran"))
+      for setting in ["CODETRACER_NIM", "CODETRACER_NIM_EXE_PATH"]:
+        setEnvTo(cstring"CODETRACER_NIM", cstring"")
+        setEnvTo(cstring"CODETRACER_NIM_EXE_PATH", cstring"")
+        setEnvTo(cstring(setting), cstring"./nim")
+        let got = await compileNimCListing(nimCListingCompiler(), project / "main.nim", scratch / "state3")
+        doAssert not exists(cstring(project / "ran")), setting & " started the project's nim"
+        doAssert not got.ok and setting in got.message, got.message
+      setEnvTo(cstring"CODETRACER_NIM", saved[0])
+      setEnvTo(cstring"CODETRACER_NIM_EXE_PATH", saved[1])
+    )
     await runCase("the arguments are the native front-ends' own", proc(): Future[void] {.async.} =
       # One compile for every host: the desktop has no list of its own.
       let args = compileArgumentsOf(good, "/cache")
@@ -81,7 +107,7 @@ proc main(): Future[void] {.async.} =
       doAssert errorLineOf("Hint: x\nfoo.nim(3, 1) Error: bad\nlater\n") == "foo.nim(3, 1) Error: bad"
       doAssert errorLineOf("only\nlast line\n") == "last line"
     )
-    doAssert cases == 5
+    doAssert cases == 6
     if failures > 0:
       failProcess()
   finally:

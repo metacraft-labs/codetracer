@@ -116,6 +116,7 @@ import ../viewmodel/platform/settings
 import ../viewmodel/platform/endpoint_codec
 import ../viewmodel/host/node_certificate_host
 import ./content_id_service
+import ../../common/tool_lookup_node
 import ../../common/[config_file_write, git_own_directory_node,
   git_own_settings, git_version_queue]
 
@@ -761,7 +762,7 @@ proc runOutcomeOf(command: string; raw: JsObject): RunOutcome =
     let code = if isNullish(raw["error"]["code"]): ""
                else: $(raw["error"]["code"].to(cstring))
     let text = if isNullish(raw["error"]["message"]): ""
-               else: $(raw["error"]["message"].to(cstring))
+               else: $asNodeSays(raw["error"]["message"].to(cstring))
     return RunOutcome(ran: false, kind: errorKindForNodeCode(code),
                       message: "cannot run " & command & ": " & text)
 
@@ -808,7 +809,7 @@ proc runSpecLater(spec: ProcessSpec; done: proc(outcome: RunOutcome)) =
     answered = true
     done(outcome)
   try:
-    ctFacadeSpawn(cstring command, argv, options, cstring spec.stdinText,
+    ctFacadeSpawn(cstring(programToStart(command, searchPathOf(options))), argv, options, cstring spec.stdinText,
                   spec.timeoutMs, MaxChildOutput,
                   proc(raw: JsObject) =
                     var outcome: RunOutcome
@@ -858,16 +859,9 @@ proc hProcessWhich(ep: FacadeEndpoint; args: JsonNode): VerbReply =
     if isExecutableFile(program):
       return replyOk(encodeText(program))
     return replyErr(pkNotFound, program & " is not an executable file")
-  let separator = $(npath["delimiter"].to(cstring))
-  for directory in envValue("PATH").split(separator):
-    if directory.len == 0: continue
-    let candidate = joinPath(directory, program)
-    if isExecutableFile(candidate):
-      return replyOk(encodeText(candidate))
-  # `PATHEXT` is not consulted. The container deployment is Linux by
-  # definition (§1's table: "processes and a filesystem in the container"), and
-  # a half-done Windows search would be worse than none — it would answer for
-  # `git` and not for `git.cmd`.
+  let found = findToolOnNode(program)
+  if found.len > 0:
+    return replyOk(encodeText(found))
   replyErr(pkNotFound, program & " is not on the search path")
 
 # ---------------------------------------------------------------------------

@@ -13,6 +13,7 @@ import isonim/core/async_compat
 
 when defined(js):
   import std/jsffi
+  import ../../common/tool_lookup_node
 
 type
   VisualReplayPlayerState* = enum
@@ -748,9 +749,10 @@ when defined(js):
 
   proc visualReplayPipelineCommand(tracePath: string; gfxStreamDir: string; port: int):
       VisualReplayPipelineCommand =
-    let ctMcr = $envOrDefault(cstring"CODETRACER_CT_MCR_CMD", cstring"ct-mcr")
-    let gfxPlayer = $envOrDefault(
-      cstring"CODETRACER_CT_GFX_PLAYER_CMD", cstring"ct-gfx-player")
+    let ctMcr = configuredProgram("CODETRACER_CT_MCR_CMD",
+      $envOrDefault(cstring"CODETRACER_CT_MCR_CMD", cstring"ct-mcr"))
+    let gfxPlayer = configuredProgram("CODETRACER_CT_GFX_PLAYER_CMD",
+      $envOrDefault(cstring"CODETRACER_CT_GFX_PLAYER_CMD", cstring"ct-gfx-player"))
     let gfxPlayerBackend = $envOrDefault(
       cstring"CODETRACER_CT_GFX_PLAYER_BACKEND", cstring"")
     createVisualReplayPipelineCommand(

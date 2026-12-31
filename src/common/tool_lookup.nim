@@ -8,9 +8,92 @@
 ## ``startProcess`` do not keep to that; ``tool_lookup_test.nim`` finds both in
 ## the sources, except a bare name that is held in a variable.
 ##
-## The browser build has no tools to find; there it only judges folders.
+## A JavaScript build has the rules only: ``tool_lookup_node.nim`` finds tools with
+## them where there is a Node, and a browser has no tools to find.
+
+import std/strutils
+
+type
+  LookupRules* = enum
+    ## Whose rules hold. A parameter, so that the rules of both systems are
+    ## tested on either one; the shipped code never passes it.
+    unixRules, windowsRules
 
 when defined(js):
+  proc onWindows(): bool {.importjs:
+    "(typeof process !== 'undefined' && process.platform === 'win32')@".}
+  let HostRules* = if onWindows(): windowsRules else: unixRules
+else:
+  const HostRules* = when defined(windows): windowsRules else: unixRules
+
+func isFullyQualified*(folder: string, rules = HostRules): bool =
+  ## An entry that names the same folder in every working directory. On Windows
+  ## a drive with a root (``C:\tools``) or a UNC path: ``\tools`` and ``C:tools``
+  ## depend on the current drive or its current directory.
+  case rules
+  of unixRules: folder.startsWith("/")
+  of windowsRules:
+    (folder.len >= 3 and folder[0] in Letters and folder[1] == ':' and
+      folder[2] in {'\\', '/'}) or
+    (folder.len >= 3 and folder[0] in {'\\', '/'} and folder[1] == folder[0] and
+      folder[2] notin {'\\', '/'})
+
+func searchFolders*(searchPath: string, rules = HostRules): seq[string] =
+  ## The entries of ``searchPath`` that are searched, in order. Empty and
+  ## relative ones mean the working directory or depend on it: skipped.
+  let separator = if rules == windowsRules: ';' else: ':'
+  for entry in searchPath.split(separator):
+    var folder = entry
+    if rules == windowsRules and folder.len >= 2 and folder[0] == '"' and
+        folder[^1] == '"':
+      folder = folder[1 .. ^2]
+    if folder.isFullyQualified(rules):
+      result.add folder
+
+func fileNames*(name: string, batchFiles = false, rules = HostRules): seq[string] =
+  ## The file names that match the tool ``name``, in order. On Windows from a
+  ## fixed list, not from ``PATHEXT``, which a project's settings could change.
+  if rules == unixRules:
+    return @[name]
+  let accepted = if batchFiles: @[".exe", ".cmd", ".bat"] else: @[".exe"]
+  for extension in accepted:
+    if name.toLowerAscii.endsWith(extension):
+      return @[name]
+  for extension in accepted:
+    result.add name & extension
+
+func hasFolder*(value: string, rules = HostRules): bool =
+  ## Whether ``value`` names a file in some folder, and is not looked up.
+  '/' in value or (rules == windowsRules and '\\' in value)
+
+func relativePathProblem*(setting, value: string, rules = HostRules): string =
+  ## Why ``value``, which ``setting`` gives for a program, is refused, or "".
+  ## A path that is not absolute names another file in every folder.
+  if value.hasFolder(rules) and not value.isFullyQualified(rules):
+    setting & " is set to '" & value & "', which is not an absolute path. " &
+      "Set it to the full path of the program."
+  else: ""
+
+func fullPathProblem*(setting, value: string, rules = HostRules): string =
+  ## The same for a file that is not a program: nothing looks it up, so a bare
+  ## name is a relative path too.
+  if value.len > 0 and not value.isFullyQualified(rules):
+    setting & " is set to '" & value & "', which is not an absolute path. " &
+      "Set it to the full path of the file."
+  else: ""
+
+when defined(js):
+  var refusals: seq[string]
+
+  proc writeError(line: cstring) {.importjs: "console.error(#)".}
+
+  proc refuseSetting*(problem: string) =
+    ## Says why a setting is refused, once, where the native programs say it: on
+    ## standard error.
+    if problem notin refusals:
+      refusals.add problem
+      writeError(cstring("error: " & problem))
+
   proc configuredFolder*(setting, value: string): string =
     ## As below. A folder of the machine Node runs on, whichever that is.
     let absolute = value.len > 0 and value[0] == '/' or
@@ -19,17 +102,9 @@ when defined(js):
     if absolute: value else: ""
 
 when not defined(js):
-  import std/[ os, strutils ]
+  import std/os
   when defined(posix):
     import std/posix
-
-  type
-    LookupRules* = enum
-      ## Whose rules hold. A parameter, so that the rules of both systems are
-      ## tested on either one; the shipped code never passes it.
-      unixRules, windowsRules
-
-  const HostRules* = when defined(windows): windowsRules else: unixRules
 
   var toolSearches = 0
 
@@ -37,42 +112,6 @@ when not defined(js):
     ## How many searches this process has performed. ``paths_test.nim`` requires
     ## 0 before ``main``: no tool is looked for that the command does not need.
     toolSearches
-
-  func isFullyQualified*(folder: string, rules = HostRules): bool =
-    ## An entry that names the same folder in every working directory. On Windows
-    ## a drive with a root (``C:\tools``) or a UNC path: ``\tools`` and ``C:tools``
-    ## depend on the current drive or its current directory.
-    case rules
-    of unixRules: folder.startsWith("/")
-    of windowsRules:
-      (folder.len >= 3 and folder[0] in Letters and folder[1] == ':' and
-        folder[2] in {'\\', '/'}) or
-      (folder.len >= 3 and folder[0] in {'\\', '/'} and folder[1] == folder[0] and
-        folder[2] notin {'\\', '/'})
-
-  func searchFolders*(searchPath: string, rules = HostRules): seq[string] =
-    ## The entries of ``searchPath`` that are searched, in order. Empty and
-    ## relative ones mean the working directory or depend on it: skipped.
-    let separator = if rules == windowsRules: ';' else: ':'
-    for entry in searchPath.split(separator):
-      var folder = entry
-      if rules == windowsRules and folder.len >= 2 and folder[0] == '"' and
-          folder[^1] == '"':
-        folder = folder[1 .. ^2]
-      if folder.isFullyQualified(rules):
-        result.add folder
-
-  func fileNames*(name: string, batchFiles = false, rules = HostRules): seq[string] =
-    ## The file names that match the tool ``name``, in order. On Windows from a
-    ## fixed list, not from ``PATHEXT``, which a project's settings could change.
-    if rules == unixRules:
-      return @[name]
-    let accepted = if batchFiles: @[".exe", ".cmd", ".bat"] else: @[".exe"]
-    for extension in accepted:
-      if name.toLowerAscii.endsWith(extension):
-        return @[name]
-    for extension in accepted:
-      result.add name & extension
 
   proc isExecutable(path: string): bool =
     ## A regular file, or a link to one, that this user may execute.
@@ -113,14 +152,6 @@ when not defined(js):
 
   var refusals {.threadvar.}: seq[string]
     ## What has been said, so that a setting read twice is refused in one line.
-
-  proc relativePathProblem*(setting, value: string): string =
-    ## Why ``value``, which ``setting`` gives for a program, is refused, or "".
-    ## A path that is not absolute names another file in every folder.
-    if (DirSep in value or AltSep in value) and not value.isFullyQualified:
-      setting & " is set to '" & value & "', which is not an absolute path. " &
-        "Set it to the full path of the program."
-    else: ""
 
   proc refuse(problem: string) =
     if problem notin refusals:

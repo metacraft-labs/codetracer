@@ -48,7 +48,8 @@ when not defined(js):
 
 import std/[jsffi, strutils]
 
-import ../../../common/[git_args, git_own_directory_node, git_own_settings]
+import ../../../common/[git_args, git_own_directory_node, git_own_settings,
+  tool_lookup_node]
 import ../../../ct_test/certificate_content_id
 import ../../../ct_test/certificate_store_roots
 
@@ -217,7 +218,7 @@ proc replyOf(raw: JsObject): GitReply =
   ## not be launched", "git was killed" and "the output was cut" mean the same
   ## thing whichever ran it.
   let errorCode = $(raw["errorCode"].to(cstring))
-  let errorMessage = $(raw["errorMessage"].to(cstring))
+  let errorMessage = $asNodeSays(raw["errorMessage"].to(cstring))
   let status = raw["status"].to(int)
   let signal = $(raw["signal"].to(cstring))
   if errorCode == "ENOBUFS":
@@ -242,8 +243,9 @@ proc replyOf(raw: JsObject): GitReply =
 
 proc spawnArguments(call: GitCall): tuple[argv: seq[cstring];
                                           env: seq[seq[cstring]]] =
-  for a in call.argv:
-    result.argv.add cstring(a)
+  for i, a in call.argv:
+    result.argv.add cstring(
+      if i == 0: programToStart(a, searchPathIn(call.env)) else: a)
   for (key, value) in gitCallEnv(gckRead, call.argv[1 .. ^1]):
     result.env.add @[cstring(key), cstring(value)]
   for (key, value) in call.env:
@@ -433,8 +435,8 @@ proc storeAccountFor*(platform: StoreRootPlatform; uid: string;
 proc nodeAccountRunner(): AccountCommandRunner =
   result = proc(argv: seq[string]): GitReply {.closure.} =
     var args: seq[cstring] = @[]
-    for a in argv:
-      args.add cstring(a)
+    for i, a in argv:
+      args.add (if i == 0: programToStart(cstring(a)) else: cstring(a))
     replyOf(ctContentIdSpawn(args, cstring(""), @[], WhoamiOutputLimit))
 
 var nodeWindowsSid = ""

@@ -1,6 +1,6 @@
 ## test_store_session_scope.nim
 ##
-## The store holds the debugger session as an identity
+## The store holds the debugger session as a value that names it
 ## (`ReplayDataStore.debugSession`), and `perSession` runs a reader's per-session
 ## work in a scope that ends when the next session begins
 ## (`resetForNewSession`) or with the reader's owner. What a ViewModel
@@ -29,13 +29,17 @@ suite "the store's session":
   test "each new session is a different one":
     let store = newStore()
     let first = store.debugSession.val
-    check not first.isNil
     store.resetForNewSession()
     let second = store.debugSession.val
-    check not second.isNil
     check second != first
     store.resetForNewSession()
     check store.debugSession.val != second
+    check store.debugSession.val != first
+
+  test "two stores never hold the same session":
+    # One mirror follows several primaries of one host in turn: the session
+    # of the one it leaves must not be taken for the next one's.
+    check newStore().debugSession.val != newStore().debugSession.val
 
 suite "perSession":
 

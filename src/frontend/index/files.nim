@@ -4,7 +4,7 @@ import
   ../[ types, lang ],
   ../lib/[ jslib, electron_lib ],
   ../../common/git_args,
-  ../../common/[ ct_logging, trace_source_paths ]
+  ../../common/[ ct_logging, tool_lookup_node, trace_source_paths ]
 
 type FileFilter = ref object
   name*: cstring
@@ -930,7 +930,7 @@ proc gitText(path: cstring, args: seq[string]): Future[JsObject] {.async.} =
   var env: seq[seq[cstring]] = @[]
   for (name, value) in gitCallEnv(gckRead, args):
     env.add @[cstring(name), cstring(value)]
-  return await execFileText(cstring"git", argv, path, env)
+  return await execFileText(programToStart(cstring"git"), argv, path, env)
 
 proc loadFilenames*(paths: seq[cstring], traceFolder: cstring, selfContained: bool): Future[seq[string]] {.async.} =
   var res: seq[string] = @[]

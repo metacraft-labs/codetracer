@@ -24,7 +24,6 @@ binary(lean_flow_integration)           | Lean toolchain (none on Windows) | rr-
 
 binary(python_flow_dap_test)            | Python recorder | test-non-gui (Linux)
 binary(javascript_flow_dap_test)        | JavaScript recorder | test-non-gui (Linux)
-binary(autoformat_minified_python)      | black | test-non-gui (Linux)
 binary(ruby_flow_dap_test)              | ruby, Ruby recorder | test-non-gui (Linux)
 binary(erlang_flow_dap_test)            | BEAM recorder, erlc | test-non-gui (Linux)
 binary(elixir_flow_dap_test)            | BEAM recorder, elixirc | test-non-gui (Linux)

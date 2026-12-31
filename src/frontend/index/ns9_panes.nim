@@ -36,7 +36,7 @@ import std/[asyncjs, json, jsffi, os, strutils]
 
 import electron_vars
 import ../lib/[jslib, electron_lib]
-import ../../common/[ct_logging, noir_constraints]
+import ../../common/[ct_logging, noir_constraints, tool_lookup_node]
 import ../../ct_test/contracts
 # `noir_test_syntax`, NOT `noir_nargo`: the provider imports `process_exec`
 # and `native_m11_common`, which are C-backend modules — importing it here
@@ -210,11 +210,11 @@ proc nodeReadText(path: cstring): cstring {.importjs: """
   })(#)""".}
   ## The text of `path`, "" when it cannot be read.
 
-proc nodeNargoInfo(projectRoot: cstring; args: JsObject): JsObject {.importjs: """
-  (function (root, args) {
+proc nodeNargoInfo(nargo, projectRoot: cstring; args: JsObject): JsObject {.importjs: """
+  (function (nargo, root, args) {
     try {
       const cp = require('child_process');
-      const res = cp.spawnSync('nargo', args, {
+      const res = cp.spawnSync(nargo, args, {
         cwd: root, encoding: 'utf8', timeout: 60000,
         maxBuffer: 8 * 1024 * 1024 });
       if (res.error) {
@@ -229,7 +229,7 @@ proc nodeNargoInfo(projectRoot: cstring; args: JsObject): JsObject {.importjs: "
     } catch (e) {
       return { failed: true, output: '', message: String((e && e.message) || e) };
     }
-  })(#, #)""".}
+  })(#, #, #)""".}
   ## `nargo` with `args` run in `root`, as `{failed, message, output}` with
   ## JavaScript-string fields.
 
@@ -244,7 +244,8 @@ proc nargoInfoAnswer(projectRoot: string): ConstraintsAnswer =
   var args: seq[cstring] = @[]
   for arg in NargoInfoArgs:
     args.add cstring(arg)
-  let answer = nodeNargoInfo(cstring(projectRoot), args.toJs)
+  let answer = nodeNargoInfo(programToStart(cstring"nargo"), cstring(projectRoot),
+                             args.toJs)
   var run = NargoInfoRun(started: true)
   if answer.failed.to(bool):
     let message = $answer.message.to(cstring)

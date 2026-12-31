@@ -1,4 +1,12 @@
-//! Auto-formatter fallback for minified sources without a sourcemap.
+//! Formatted view of minified sources without a sourcemap.
+//!
+//! **No external formatter is started.** The programs this module knows are
+//! started only by its own unit tests (`cfg(test)`); in every build of the
+//! replay server [`autoformat`] answers [`AutoFormatError::NoTool`], and the
+//! caller shows the source as it was recorded. No setting changes that.
+//! `tests/no_external_formatter_test.rs` holds the server to it. What is below
+//! about the formatters describes the tests, and what a formatter that comes
+//! with CodeTracer would plug into.
 //!
 //! Spec: `codetracer-specs/Planned-Features/Column-Aware-Tracing-And-Deminification.milestones.org` §P4.
 //!
@@ -30,7 +38,8 @@
 //!
 //! ## Configuration
 //!
-//! * `CT_AUTOFORMAT={0|off|false|no}` — hard kill-switch (default on).
+//! * `CT_AUTOFORMAT={0|off|false|no}` — hard kill-switch (default on). It can
+//!   only switch the view off.
 //! * `CT_AUTOFORMAT_THRESHOLD=<chars>` — override the average-line-length
 //!   threshold the [`looks_minified`] heuristic uses (default 500).
 //!
@@ -39,10 +48,7 @@
 //! pathological input we want to bail on rather than hang the trace.
 
 use std::collections::HashMap;
-use std::io::Write;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
-use std::time::Duration;
 
 /// Default minified-source heuristic threshold: when the average line
 /// length over non-empty lines exceeds this many characters, we suspect
@@ -52,12 +58,6 @@ use std::time::Duration;
 /// even with long type annotations; rollup/webpack bundles routinely
 /// average 1000s of chars/line.  500 is a comfortable middle ground.
 pub const DEFAULT_MINIFIED_THRESHOLD: usize = 500;
-
-/// Hard subprocess timeout for the formatter call.  Prettier on a 70 KB
-/// bundle is well under a second; if we cross 10 s something is wrong
-/// (pathological input, hung tool, mis-configured npx) and we should
-/// bail rather than block the trace-open path indefinitely.
-const FORMATTER_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Result returned by a successful [`autoformat`] invocation.
 #[derive(Debug, Clone)]
@@ -77,8 +77,7 @@ pub struct AutoFormatResult {
 /// outcomes that the caller should fall through past.
 #[derive(Debug)]
 pub enum AutoFormatError {
-    /// Neither the language's native formatter (`prettier` / `black`)
-    /// nor a runner (`npx`) was found on `PATH`.
+    /// There is no formatter: always, outside this module's unit tests.
     NoTool,
     /// The formatter subprocess did not finish within
     /// [`FORMATTER_TIMEOUT`].
@@ -371,8 +370,8 @@ fn lang_of(path: &Path) -> Option<Lang> {
 pub fn autoformat(source_path: &Path, content: &str) -> Result<AutoFormatResult, AutoFormatError> {
     let lang = lang_of(source_path).ok_or(AutoFormatError::UnknownLanguage)?;
     let formatted = match lang {
-        Lang::JavaScript => run_prettier(source_path, content)?,
-        Lang::Python => run_black(content)?,
+        Lang::JavaScript => programs::run_prettier(source_path, content)?,
+        Lang::Python => programs::run_black(content)?,
     };
     let position_map = PositionMap::from_diff(content, &formatted);
     Ok(AutoFormatResult {
@@ -381,171 +380,204 @@ pub fn autoformat(source_path: &Path, content: &str) -> Result<AutoFormatResult,
     })
 }
 
-/// Locate prettier (or `npx` as a runner) and invoke it with the
-/// source content piped to stdin.
-///
-/// Resolution order:
-/// 1. `prettier` on `PATH` — fastest, no per-invocation Node-module
-///    resolution.
-/// 2. `npx prettier` — slower but works on machines that have
-///    Node.js but no globally installed prettier.
-fn run_prettier(source_path: &Path, content: &str) -> Result<String, AutoFormatError> {
-    let stdin_filepath = source_path
-        .file_name()
-        .map(|f| f.to_string_lossy().to_string())
-        .unwrap_or_else(|| "input.js".to_string());
+/// The formatters of a build without any.
+#[cfg(not(test))]
+mod programs {
+    use std::path::Path;
 
-    if which("prettier") {
-        return run_with_stdin(
-            Command::new("prettier")
-                .arg("--stdin-filepath")
-                .arg(&stdin_filepath)
+    use super::AutoFormatError;
+
+    pub(super) fn run_prettier(_: &Path, _: &str) -> Result<String, AutoFormatError> {
+        Err(AutoFormatError::NoTool)
+    }
+
+    pub(super) fn run_black(_: &str) -> Result<String, AutoFormatError> {
+        Err(AutoFormatError::NoTool)
+    }
+}
+
+/// The external formatters, for the unit tests of the formatted view.
+#[cfg(test)]
+mod programs {
+    use std::io::Write;
+    use std::path::Path;
+    use std::process::{Child, Command, Stdio};
+    use std::time::Duration;
+
+    use super::AutoFormatError;
+
+    /// Hard subprocess timeout for the formatter call.  Prettier on a 70 KB
+    /// bundle is well under a second; if we cross 10 s something is wrong
+    /// (pathological input, hung tool, mis-configured npx) and we should
+    /// bail rather than block the trace-open path indefinitely.
+    const FORMATTER_TIMEOUT: Duration = Duration::from_secs(10);
+
+    /// Locate prettier (or `npx` as a runner) and invoke it with the
+    /// source content piped to stdin.
+    ///
+    /// Resolution order:
+    /// 1. `prettier` on `PATH` — fastest, no per-invocation Node-module
+    ///    resolution.
+    /// 2. `npx prettier` — slower but works on machines that have
+    ///    Node.js but no globally installed prettier.
+    pub(super) fn run_prettier(source_path: &Path, content: &str) -> Result<String, AutoFormatError> {
+        let stdin_filepath = source_path
+            .file_name()
+            .map(|f| f.to_string_lossy().to_string())
+            .unwrap_or_else(|| "input.js".to_string());
+
+        if which("prettier") {
+            return run_with_stdin(
+                Command::new("prettier")
+                    .arg("--stdin-filepath")
+                    .arg(&stdin_filepath)
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped()),
+                content,
+            );
+        }
+        if which("npx") {
+            // `--no-install` makes sure we never spend 30+ seconds
+            // downloading prettier on the trace-open hot path.  If the
+            // user wants auto-format they should `npm install -g prettier`
+            // (or `npx -y prettier ...` once to warm the cache).
+            return run_with_stdin(
+                Command::new("npx")
+                    .arg("--no-install")
+                    .arg("prettier")
+                    .arg("--stdin-filepath")
+                    .arg(&stdin_filepath)
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped()),
+                content,
+            );
+        }
+        Err(AutoFormatError::NoTool)
+    }
+
+    /// Locate black (Python formatter) and run it on stdin.
+    ///
+    /// `black -` reads from stdin and writes to stdout — the same shape
+    /// as `prettier --stdin-filepath`.
+    pub(super) fn run_black(content: &str) -> Result<String, AutoFormatError> {
+        if !which("black") {
+            return Err(AutoFormatError::NoTool);
+        }
+        run_with_stdin(
+            Command::new("black")
+                .arg("-")
+                .arg("--quiet")
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped()),
             content,
-        );
-    }
-    if which("npx") {
-        // `--no-install` makes sure we never spend 30+ seconds
-        // downloading prettier on the trace-open hot path.  If the
-        // user wants auto-format they should `npm install -g prettier`
-        // (or `npx -y prettier ...` once to warm the cache).
-        return run_with_stdin(
-            Command::new("npx")
-                .arg("--no-install")
-                .arg("prettier")
-                .arg("--stdin-filepath")
-                .arg(&stdin_filepath)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped()),
-            content,
-        );
-    }
-    Err(AutoFormatError::NoTool)
-}
-
-/// Locate black (Python formatter) and run it on stdin.
-///
-/// `black -` reads from stdin and writes to stdout — the same shape
-/// as `prettier --stdin-filepath`.
-fn run_black(content: &str) -> Result<String, AutoFormatError> {
-    if !which("black") {
-        return Err(AutoFormatError::NoTool);
-    }
-    run_with_stdin(
-        Command::new("black")
-            .arg("-")
-            .arg("--quiet")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped()),
-        content,
-    )
-}
-
-/// Spawn a configured `Command`, pipe `input` to its stdin, and collect
-/// stdout — all subject to [`FORMATTER_TIMEOUT`].
-///
-/// If the subprocess exceeds the timeout we kill it (best-effort) and
-/// return [`AutoFormatError::Timeout`].  On non-zero exit we return
-/// [`AutoFormatError::SubprocessFailed`] with the captured stderr.
-fn run_with_stdin(cmd: &mut Command, input: &str) -> Result<String, AutoFormatError> {
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| AutoFormatError::SubprocessFailed(format!("spawn: {e}")))?;
-
-    // Write the input to the child's stdin in a separate scope so the
-    // pipe closes (signalling EOF to the formatter) before we wait.
-    if let Some(mut stdin) = child.stdin.take() {
-        let input = input.to_owned();
-        // Write on a helper thread so a hostile formatter that refuses
-        // to consume stdin can't deadlock us — the timeout below will
-        // still trip and kill the process.
-        std::thread::spawn(move || {
-            let _ = stdin.write_all(input.as_bytes());
-            // Closing `stdin` happens on drop here.
-        });
+        )
     }
 
-    let status = match wait_with_timeout(&mut child, FORMATTER_TIMEOUT) {
-        Ok(Some(s)) => s,
-        Ok(None) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(AutoFormatError::Timeout);
+    /// Spawn a configured `Command`, pipe `input` to its stdin, and collect
+    /// stdout — all subject to [`FORMATTER_TIMEOUT`].
+    ///
+    /// If the subprocess exceeds the timeout we kill it (best-effort) and
+    /// return [`AutoFormatError::Timeout`].  On non-zero exit we return
+    /// [`AutoFormatError::SubprocessFailed`] with the captured stderr.
+    fn run_with_stdin(cmd: &mut Command, input: &str) -> Result<String, AutoFormatError> {
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| AutoFormatError::SubprocessFailed(format!("spawn: {e}")))?;
+
+        // Write the input to the child's stdin in a separate scope so the
+        // pipe closes (signalling EOF to the formatter) before we wait.
+        if let Some(mut stdin) = child.stdin.take() {
+            let input = input.to_owned();
+            // Write on a helper thread so a hostile formatter that refuses
+            // to consume stdin can't deadlock us — the timeout below will
+            // still trip and kill the process.
+            std::thread::spawn(move || {
+                let _ = stdin.write_all(input.as_bytes());
+                // Closing `stdin` happens on drop here.
+            });
         }
-        Err(e) => {
-            return Err(AutoFormatError::SubprocessFailed(format!("wait: {e}")));
-        }
-    };
 
-    // Collect stdout / stderr after the process has exited — by this
-    // point both pipes have been fully written by the child.
-    let mut stdout_buf = String::new();
-    if let Some(mut out) = child.stdout.take() {
-        use std::io::Read;
-        out.read_to_string(&mut stdout_buf)
-            .map_err(|e| AutoFormatError::SubprocessFailed(format!("read stdout: {e}")))?;
-    }
-    if !status.success() {
-        let mut stderr_buf = String::new();
-        if let Some(mut err) = child.stderr.take() {
+        let status = match wait_with_timeout(&mut child, FORMATTER_TIMEOUT) {
+            Ok(Some(s)) => s,
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(AutoFormatError::Timeout);
+            }
+            Err(e) => {
+                return Err(AutoFormatError::SubprocessFailed(format!("wait: {e}")));
+            }
+        };
+
+        // Collect stdout / stderr after the process has exited — by this
+        // point both pipes have been fully written by the child.
+        let mut stdout_buf = String::new();
+        if let Some(mut out) = child.stdout.take() {
             use std::io::Read;
-            let _ = err.read_to_string(&mut stderr_buf);
+            out.read_to_string(&mut stdout_buf)
+                .map_err(|e| AutoFormatError::SubprocessFailed(format!("read stdout: {e}")))?;
         }
-        let trimmed = stderr_buf.trim().to_string();
-        return Err(AutoFormatError::SubprocessFailed(format!(
-            "exit {:?}: {trimmed}",
-            status.code()
-        )));
+        if !status.success() {
+            let mut stderr_buf = String::new();
+            if let Some(mut err) = child.stderr.take() {
+                use std::io::Read;
+                let _ = err.read_to_string(&mut stderr_buf);
+            }
+            let trimmed = stderr_buf.trim().to_string();
+            return Err(AutoFormatError::SubprocessFailed(format!(
+                "exit {:?}: {trimmed}",
+                status.code()
+            )));
+        }
+        Ok(stdout_buf)
     }
-    Ok(stdout_buf)
-}
 
-/// Poll-based wait with a hard deadline.  Returns:
-/// * `Ok(Some(status))` when the child exits before the deadline.
-/// * `Ok(None)` when the deadline elapses first — caller should kill.
-/// * `Err(_)` on a `try_wait` syscall error.
-fn wait_with_timeout(child: &mut Child, timeout: Duration) -> std::io::Result<Option<std::process::ExitStatus>> {
-    let poll = Duration::from_millis(25);
-    // `crate::wall_clock`, not `Instant::now()` — this module is compiled
-    // into the wasm build, where `Instant::now()` traps.
-    let started_ms = crate::wall_clock::monotonic_ms();
-    let timeout_ms = timeout.as_millis() as u64;
-    loop {
-        if let Some(status) = child.try_wait()? {
-            return Ok(Some(status));
+    /// Poll-based wait with a hard deadline.  Returns:
+    /// * `Ok(Some(status))` when the child exits before the deadline.
+    /// * `Ok(None)` when the deadline elapses first — caller should kill.
+    /// * `Err(_)` on a `try_wait` syscall error.
+    fn wait_with_timeout(child: &mut Child, timeout: Duration) -> std::io::Result<Option<std::process::ExitStatus>> {
+        let poll = Duration::from_millis(25);
+        // `crate::wall_clock`, not `Instant::now()` — this module is compiled
+        // into the wasm build, where `Instant::now()` traps.
+        let started_ms = crate::wall_clock::monotonic_ms();
+        let timeout_ms = timeout.as_millis() as u64;
+        loop {
+            if let Some(status) = child.try_wait()? {
+                return Ok(Some(status));
+            }
+            if crate::wall_clock::monotonic_ms().saturating_sub(started_ms) >= timeout_ms {
+                return Ok(None);
+            }
+            std::thread::sleep(poll);
         }
-        if crate::wall_clock::monotonic_ms().saturating_sub(started_ms) >= timeout_ms {
-            return Ok(None);
-        }
-        std::thread::sleep(poll);
     }
-}
 
-/// Cheap "is this binary on PATH" probe.  We deliberately avoid spawning
-/// `which` (a subprocess) and walk `PATH` directly — this is hot path
-/// on the lazy fallback and we don't want to pay 10ms per probe.
-fn which(binary: &str) -> bool {
-    let Some(path) = std::env::var_os("PATH") else {
-        return false;
-    };
-    for dir in std::env::split_paths(&path) {
-        let candidate = dir.join(binary);
-        if candidate.is_file() {
-            return true;
-        }
-        #[cfg(windows)]
-        {
-            let with_exe = dir.join(format!("{binary}.exe"));
-            if with_exe.is_file() {
+    /// Cheap "is this binary on PATH" probe.  We deliberately avoid spawning
+    /// `which` (a subprocess) and walk `PATH` directly — this is hot path
+    /// on the lazy fallback and we don't want to pay 10ms per probe.
+    pub(super) fn which(binary: &str) -> bool {
+        let Some(path) = std::env::var_os("PATH") else {
+            return false;
+        };
+        for dir in std::env::split_paths(&path) {
+            let candidate = dir.join(binary);
+            if candidate.is_file() {
                 return true;
             }
+            #[cfg(windows)]
+            {
+                let with_exe = dir.join(format!("{binary}.exe"));
+                if with_exe.is_file() {
+                    return true;
+                }
+            }
         }
+        false
     }
-    false
 }
 
 #[cfg(test)]
@@ -684,7 +716,7 @@ mod tests {
 
     #[test]
     fn autoformat_formats_minified_js_when_tool_available() {
-        if !which("prettier") && !which("npx") {
+        if !programs::which("prettier") && !programs::which("npx") {
             crate::test_prerequisite::skip_or_fail_missing_prerequisite(
                 "autoformat_formats_minified_js_when_tool_available",
                 "neither `prettier` nor `npx` is on PATH",

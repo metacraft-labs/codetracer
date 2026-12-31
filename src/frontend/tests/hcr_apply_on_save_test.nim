@@ -270,7 +270,7 @@ printf '{"status":"%s","surfaceRow":"","message":"m","remedy":""}' "$status" > "
 rmdir "$here/busy"
 """
 
-const ExpectedChecks = 63
+const ExpectedChecks = 68
 
 proc runCases(dir: cstring) {.async.} =
   let
@@ -555,15 +555,30 @@ proc runCases(dir: cstring) {.async.} =
   # 11. A kept report, and relative paths.
   let startedIn = currentDir()
   changeDir(dir)
-  setEnv(cstring"CODETRACER_HCR_APPLY_EDIT_CMD", cstring"bin/command.sh")
   setEnv(cstring"CODETRACER_HCR_REPORT", cstring"kept.json")
   proc typed2(edit: string): Future[cstring] {.async.} =
     let before = window.answers.len
     await onHcrApplyEdit(jsUndefined, js{edit: cstring(edit), tab: 6})
     return await answered(before + 1)
+  # The programs are the exception: named by a relative path they are refused.
+  proc refusedFor(variable, value, edit: string): Future[bool] {.async.} =
+    let was = nodeEnv(cstring(variable))
+    setEnv(cstring(variable), cstring(value))
+    let answer = await typed2(edit)
+    setEnv(cstring(variable), was)
+    return answer == cstring"not-configured/6" and variable in $window.lastAnswer and
+      value in $window.lastAnswer and ("|" & edit & "|") notin $calls()
+  ck await refusedFor("CODETRACER_HCR_APPLY_EDIT_CMD", "bin/command.sh", "r=1"),
+    "a command named by a relative path is refused: " & $window.lastAnswer
+  ck await refusedFor("CODETRACER_HCR_APPLY_EDIT_INTERPRETER", "bin/sh", "r=2"),
+    "and its interpreter: " & $window.lastAnswer
+  ck await refusedFor("CODETRACER_HCR_DRIVER", "bin/coordinator.sh", "r=3"),
+    "and the driver: " & $window.lastAnswer
+  ck await refusedFor("CODETRACER_HCR_DRIVER", "no-such-driver", "r=4"),
+    "and a bare name that is not there: " & $window.lastAnswer
   let kept = await typed2("a=3")
   ck kept == cstring"applied/6" and exists(dir & cstring"/kept.json"),
-    "relative paths are seen from where CodeTracer was started: " & $kept
+    "the report's relative path is seen from where CodeTracer was started: " & $kept
   let crashed = await typed2("crash")
   ck crashed == cstring"command-failed/6",
     "a command that crashes does not get the answer of the run before: " & $crashed
@@ -595,11 +610,12 @@ proc runCases(dir: cstring) {.async.} =
     "when it cannot be emptied the edit does not run, and the next one does: " &
     $refused
   changeDir(bin)
-  setEnv(cstring"CODETRACER_HCR_APPLY_EDIT_CMD", cstring"command.sh")
   setEnv(cstring"CODETRACER_HCR_APPLY_EDIT_INTERPRETER", cstring"sh")
+  ck await refusedFor("CODETRACER_HCR_APPLY_EDIT_CMD", "command.sh", "r=5"),
+    "an interpreter's script is named in full: " & $window.lastAnswer
   let interpreted = await typed2("a=5")
   ck interpreted == cstring"applied/6",
-    "an interpreter gets its script from there too: " & $interpreted
+    "and an interpreter named by a bare name is looked up: " & $interpreted
   unsetEnv(cstring"CODETRACER_HCR_APPLY_EDIT_INTERPRETER")
   setEnv(cstring"CODETRACER_HCR_APPLY_EDIT_CMD", bin & cstring"/command.sh")
   changeDir(startedIn)

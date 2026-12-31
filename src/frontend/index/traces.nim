@@ -9,7 +9,7 @@ import
   ../[ trace_metadata, config, types, file_conflicts ],
   ../viewmodel/viewmodels/visual_replay_layout,
   visual_replay_player, page_policy,
-  ../../common/[ ct_logging, paths, trace_source_paths ],
+  ../../common/[ ct_logging, paths, tool_lookup_node, trace_source_paths ],
   ../../ct/trace/recorder_output,
   # ../../common/common_types/codetracer_features/notifications,
   ./js_helpers,
@@ -184,12 +184,13 @@ when defined(ctIndex) or defined(ctTest) or defined(ctInCentralExtensionContext)
       # this output reaches the supervisor's log (the ReplayAgent logs every
       # line a replay prints).
       infoPrint "index: starting process ", path
-      let process = nodeStartProcess.spawn(path, args, options)
+      let process = nodeStartProcess.spawn(
+        cstring(programToStart($path, searchPathOf(options))), args, options)
       process.toJs.on("spawn", proc() =
         resolve(Result[NodeSubProcess, JsObject].ok(process)))
 
       process.toJs.on("error", proc(error: JsObject) =
-        resolve(Result[NodeSubProcess, JsObject].err(error)))
+        resolve(Result[NodeSubProcess, JsObject].err(asNodeSays(error))))
 
     var future = newPromise(futureHandler)
     return future
@@ -350,34 +351,14 @@ proc isDirectoryPath(path: cstring): bool =
   except:
     return false
 
-proc effectiveSearchPath(options: JsObject): cstring =
-  ## The `PATH` `spawn` will resolve a bare executable name against.
-  ##
-  ## **`options.env` wins when it is supplied**, and a re-record can supply one
-  ## built from `Trace.env` — a snapshot of the environment the program was
-  ## recorded in, possibly on another machine.  So the recorder can be perfectly
-  ## installed and still be unfindable, which is the third `ENOENT` cause of
-  ## issue #747 and the one nothing in the codebase acknowledged.
-  if not options.isNil:
-    try:
-      let envObject = options.env
-      if not envObject.isNil and not envObject.PATH.isNil:
-        return envObject.PATH.to(cstring)
-    except:
-      discard
-  try:
-    return nodeProcess.toJs.env.PATH.to(cstring)
-  except:
-    return cstring""
-
 proc resolveRecorderExe(exe: cstring; options: JsObject): cstring =
   ## Where `spawn(exe, …, options)` will actually find `exe`, or `""` when it
   ## will not find it at all.
   ##
-  ## `codetracerExe` is an absolute path when the install prefix is known and
-  ## the bare name `"ct"` otherwise (`src/common/paths.nim`,
-  ## `resolveCodetracerExe`), so both shapes are live and they fail for
-  ## different reasons.
+  ## `codetracerExe` is always a path (`src/common/paths.nim`,
+  ## `resolveCodetracerExe`): of the installed `ct`, or of a file that is not
+  ## there when none was found. A bare name is only what a caller of its own
+  ## passes.
   if exe.len == 0:
     return cstring""
   if looksLikeAPath($exe):
@@ -390,18 +371,11 @@ proc resolveRecorderExe(exe: cstring; options: JsObject): cstring =
     if isExecutableFile(windowsExe):
       return windowsExe
     return cstring""
-  let searchPath = $effectiveSearchPath(options)
-  if searchPath.len == 0:
-    return cstring""
-  let delimiter = $cast[JsObject](nodePath).delimiter.to(cstring)
-  let separator = if delimiter.len > 0: delimiter else: ":"
-  for directory in searchPath.split(separator):
-    if directory.len == 0:
-      continue
-    let candidate = nodePath.join(cstring(directory), exe)
-    if isExecutableFile(candidate):
-      return candidate
-  cstring""
+  # `options.env` wins when it is supplied, and a re-record can supply one built
+  # from `Trace.env`, the environment the program was recorded in, possibly on
+  # another machine: the recorder can be installed and still not be found, the
+  # third `ENOENT` cause of issue #747.
+  cstring(findToolOnNode($exe, searchPathOf(options)))
 
 proc materializedTraceRootHasEntries(trace: Trace; root: string): bool =
   let materializedPath = nodePath.join(trace.outputFolder, cstring"files", cstring(root))
@@ -728,7 +702,7 @@ proc recordLaunchFactsFor(exe: cstring; recordTarget: cstring;
   ## `src/frontend/file_conflicts.nim`.
   let requestedCwd = optionCwd(options)
   result = RecordLaunchFacts(
-    recorder: $exe,
+    recorder: $asNodeSays(exe),
     recorderResolved: $resolveRecorderExe(exe, options),
     recordTarget: $recordTarget,
     requestedCwd: $requestedCwd,

@@ -1,37 +1,8 @@
-//! §P6.6 acceptance test — Python `black` auto-format fallback.
+//! A minified Python source without a sourcemap is shown as recorded.
 //!
-//! Spec: `codetracer-specs/Planned-Features/Column-Aware-Tracing-And-Deminification.milestones.org` §P6.6.
-//!
-//! Mirrors the §P4 JS acceptance test (`autoformat_minified.rs`) but for
-//! the Python branch of [`db_backend::autoformat::autoformat`].  P4 wired
-//! `black` through the dispatcher + the `UnknownLanguage` path but never
-//! shipped an end-to-end test exercising the Python codepath.  P6.6
-//! closes that gap.
-//!
-//! Flow:
-//!
-//! 1. Build a synthetic trace whose only step references a hand-crafted
-//!    minified Python source (`minified.min.py`) that has **no companion
-//!    sourcemap**.
-//! 2. Open it through the production `Handler::construct_with_reader`
-//!    path and invoke `load_sourcemaps` (no `.map` sibling — load is a
-//!    no-op, but it still sets up the cache dir P4 materialises into).
-//! 3. Issue a DAP `stackTrace` request.  Assert that:
-//!    * The DAP frame's `source.path` points at the formatted sidecar
-//!      under `<trace_dir>/sourcemap-translate/autoformat_*.py` rather
-//!      than the recorded one-liner-ish `.min.py`.
-//!    * The formatted sidecar has strictly more lines than the original.
-//! 4. Re-open the same trace with `CT_AUTOFORMAT=0` and assert the DAP
-//!    frame's `source.path` is the recorded minified file unchanged.
-//!
-//! When `black` is not on `PATH`, or it does not finish within its budget,
-//! the test goes through `test_harness::skip_or_fail_missing_prerequisite`:
-//! a failure under `CODETRACER_ALLOW_GRACEFUL_TEST_SKIPPING=false`,
-//! otherwise a loud skip recorded in the lane's skip report.
+//! The Python twin of `autoformat_minified.rs`, over `minified.min.py`.
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
-mod test_harness;
 
 use std::path::PathBuf;
 use std::sync::mpsc;
@@ -63,32 +34,6 @@ use db_backend::trace_reader::TraceReader;
 /// crate's manifest dir.
 fn fixture_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/autoformat")
-}
-
-/// `true` when the host has `black` on `PATH`.  Used to skip-loud when
-/// the Python formatter is unavailable so the test isn't silently
-/// considered "passed" by CI.
-///
-/// Unlike the JS branch (which has the `npx` runner fallback) we don't
-/// have an equivalent universal Python launcher — `black` either is
-/// installed or it isn't.
-fn black_available() -> bool {
-    let path = match std::env::var_os("PATH") {
-        Some(p) => p,
-        None => return false,
-    };
-    for dir in std::env::split_paths(&path) {
-        if dir.join("black").is_file() {
-            return true;
-        }
-        #[cfg(windows)]
-        {
-            if dir.join("black.exe").is_file() || dir.join("black.cmd").is_file() {
-                return true;
-            }
-        }
-    }
-    false
 }
 
 /// Build a synthetic trace whose only step lands on the minified Python
@@ -219,155 +164,38 @@ fn p6_6_python_fixture_passes_minified_heuristic() {
 }
 
 #[test]
-fn p6_6_dap_source_returns_formatted_python() {
-    if !black_available() {
-        test_harness::skip_or_fail_missing_prerequisite(
-            "p6_6_dap_source_returns_formatted_python",
-            "`black` is not on PATH",
-            "run inside the codetracer dev shell, which provides it",
-        );
-        return;
-    }
-    // Acquire the env lock to serialize against the kill-switch test
-    // below.  `CT_AUTOFORMAT` is a process-global; tests that mutate
-    // it must not race.
+fn p6_6_minified_python_is_shown_as_recorded() {
     let _guard = env_lock().lock().expect("env lock not poisoned");
-    let orig_kill = std::env::var("CT_AUTOFORMAT").ok();
-    unsafe { std::env::remove_var("CT_AUTOFORMAT") };
-    assert!(autoformat_enabled());
+    let orig = std::env::var("CT_AUTOFORMAT").ok();
+    for switch in [None, Some("1"), Some("0")] {
+        restore_env("CT_AUTOFORMAT", switch.map(str::to_string));
+        assert_eq!(autoformat_enabled(), switch != Some("0"));
 
-    let scratch = tempfile::tempdir().expect("scratch tempdir");
-    let (reader, src_path, recorded_min_path) = build_trace_into_fixture(scratch.path());
-
-    let mut handler =
-        Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
-    // Pass the scratch dir as the trace_dir; load_sourcemaps will find
-    // no `.map` sidecars and populate nothing — but it does set up
-    // `sourcemap_cache_dir` which is the materialisation root P4 uses.
-    handler.load_sourcemaps(scratch.path());
-    assert!(
-        handler.sourcemap_cache.is_empty(),
-        "no sourcemap should be discovered for the autoformat fixture"
-    );
-
-    let body = issue_stack_trace(&mut handler);
-    assert!(!body.stack_frames.is_empty(), "stackTrace returned at least one frame");
-    let first = &body.stack_frames[0];
-    let source_path = first
-        .source
-        .as_ref()
-        .expect("frame has a source")
-        .path
-        .as_ref()
-        .expect("source has a path");
-
-    // Acceptance: source path is the autoformat sidecar, NOT the
-    // recorded one-liner.  Under CI contention `black` can exceed the
-    // 10s formatter budget — the negative cache then surfaces the
-    // recorded path again.  Detect that case and skip-loud rather than
-    // failing on a host-perf flake.  This mirrors the JS test's
-    // identical guard against `prettier` timeouts.
-    if source_path == &recorded_min_path {
-        restore_env("CT_AUTOFORMAT", orig_kill);
-        test_harness::skip_or_fail_missing_prerequisite(
-            "p6_6_dap_source_returns_formatted_python",
-            "`black` did not finish within its budget (the recorded minified path came back), \
-             most likely because the host is under load",
-            "rerun on an idle host; a lane with graceful skipping off reports this as a failure",
+        let scratch = tempfile::tempdir().expect("scratch tempdir");
+        let (reader, src_path, recorded_min_path) = build_trace_into_fixture(scratch.path());
+        let original = std::fs::read_to_string(&src_path).expect("read original");
+        let mut handler = Handler::construct_with_reader_reading_host(
+            TraceKind::Materialized,
+            RecreatorArgs::default(),
+            reader,
+            false,
         );
-        return;
-    }
-    let formatted_pathbuf = std::path::PathBuf::from(source_path);
-    assert!(
-        formatted_pathbuf.exists(),
-        "formatted sidecar should exist on disk at {}",
-        formatted_pathbuf.display()
-    );
-    let formatted_body = std::fs::read_to_string(&formatted_pathbuf).expect("read formatted sidecar");
-    let original_body = std::fs::read_to_string(&src_path).expect("read original");
-    assert!(
-        formatted_body.lines().count() > original_body.lines().count(),
-        "formatter should expand semicolon-joined statements into many lines; got {} -> {} lines",
-        original_body.lines().count(),
-        formatted_body.lines().count()
-    );
-    // Sanity: the auto-format sidecar lives under the documented
-    // cache layout `<trace_dir>/sourcemap-translate/autoformat_*.py`.
-    assert!(
-        source_path.contains("sourcemap-translate"),
-        "expected autoformat sidecar under sourcemap-translate/, got: {source_path}"
-    );
-    let basename = formatted_pathbuf.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    assert!(
-        basename.starts_with("autoformat_"),
-        "sidecar basename should start with 'autoformat_', got: {basename}"
-    );
-    // Extension preserved: the dispatcher keys on `.py` and the
-    // materialised sidecar should keep the `.py` suffix so the GUI
-    // picks the right syntax highlighter.
-    assert!(
-        basename.ends_with(".py"),
-        "sidecar basename should retain the .py extension, got: {basename}"
-    );
-
-    // The DAP frame's `line` should land at a sensible spot in the
-    // formatted output.  v1 line-only projection: the recorded
-    // (line=1) anchor projects to wherever `add` appears in the
-    // formatted output — almost certainly a small line number.
-    assert!(
-        first.line >= 1,
-        "translated frame.line should be at least 1, got {}",
-        first.line
-    );
-    // Column is the v1 "start of line" surrogate.  Anything ≥ 1 is
-    // acceptable — the spec accepts any "plausible" projection.
-    assert!(
-        first.column >= 1,
-        "translated frame.column should be at least 1, got {}",
-        first.column
-    );
-
-    restore_env("CT_AUTOFORMAT", orig_kill);
-}
-
-#[test]
-fn p6_6_kill_switch_returns_minified_python_unchanged() {
-    if !black_available() {
-        test_harness::skip_or_fail_missing_prerequisite(
-            "p6_6_kill_switch_returns_minified_python_unchanged",
-            "`black` is not on PATH",
-            "run inside the codetracer dev shell, which provides it",
+        handler.load_sourcemaps(scratch.path());
+        assert!(
+            handler.sourcemap_cache.is_empty(),
+            "no sourcemap should be discovered for the autoformat fixture"
         );
-        return;
+
+        let body = issue_stack_trace(&mut handler);
+        let first = body
+            .stack_frames
+            .first()
+            .expect("stackTrace returned at least one frame");
+        let source_path = first.source.as_ref().and_then(|source| source.path.as_ref());
+        assert_eq!(source_path, Some(&recorded_min_path), "CT_AUTOFORMAT={switch:?}");
+        assert_eq!(first.line, 1, "the recorded line");
+        let after = std::fs::read_to_string(&src_path).expect("read original");
+        assert_eq!(after, original, "the source is untouched");
     }
-    // Serialize against the happy-path test above — both mutate the
-    // shared CT_AUTOFORMAT env var.
-    let _guard = env_lock().lock().expect("env lock not poisoned");
-    let orig_kill = std::env::var("CT_AUTOFORMAT").ok();
-    unsafe { std::env::set_var("CT_AUTOFORMAT", "0") };
-    assert!(!autoformat_enabled());
-
-    let scratch = tempfile::tempdir().expect("scratch tempdir");
-    let (reader, _src_path, recorded_min_path) = build_trace_into_fixture(scratch.path());
-
-    let mut handler =
-        Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
-    handler.load_sourcemaps(scratch.path());
-
-    let body = issue_stack_trace(&mut handler);
-    assert!(!body.stack_frames.is_empty(), "stackTrace returned at least one frame");
-    let first = &body.stack_frames[0];
-    let source_path = first
-        .source
-        .as_ref()
-        .expect("frame has a source")
-        .path
-        .as_ref()
-        .expect("source has a path");
-    assert_eq!(
-        source_path, &recorded_min_path,
-        "with CT_AUTOFORMAT=0 the recorded minified path should flow through"
-    );
-
-    restore_env("CT_AUTOFORMAT", orig_kill);
+    restore_env("CT_AUTOFORMAT", orig);
 }

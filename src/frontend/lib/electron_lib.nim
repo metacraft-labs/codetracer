@@ -14,7 +14,7 @@ import
   std/[ jsffi, asyncjs, strutils, strformat, os ],
   results,
   jslib,
-  ../../common/[ ct_logging, paths ]
+  ../../common/[ ct_logging, paths, tool_lookup_node ]
 
 type
   ElectronApp* {.importc.} = ref object of JsObject
@@ -148,7 +148,8 @@ when defined(ctIndex) or defined(ctTest) or
       # Prevent spawned console apps from creating
       # visible console windows on Windows.
       options.windowsHide = true
-      let process = nodeStartProcess.spawn(path, args, options)
+      let process = nodeStartProcess.spawn(
+        cstring(programToStart($path, searchPathOf(options))), args, options)
 
       process.stdout.setEncoding(cstring"utf8")
 
@@ -156,7 +157,7 @@ when defined(ctIndex) or defined(ctTest) or
         debugPrint "spawn ok")
 
       process.toJs.on("error", proc(error: JsObject) =
-        resolve(Result[cstring, JsObject].err(error)))
+        resolve(Result[cstring, JsObject].err(asNodeSays(error))))
 
       process.stdout.toJs.on("data", proc(data: cstring) =
         raw.add(data))
@@ -184,7 +185,8 @@ when defined(ctIndex) or defined(ctTest) or
     let futureHandler = proc(resolve: proc(res: cstring)) =
       setupLdLibraryPath()
       options.windowsHide = true
-      let process = nodeStartProcess.spawn(path, args, options)
+      let process = nodeStartProcess.spawn(
+        cstring(programToStart($path, searchPathOf(options))), args, options)
       process.stdout.setEncoding(cstring"utf8")
       process.stdout.toJs.on("data", proc(data: cstring) =
         raw.add(data))
@@ -247,7 +249,8 @@ when defined(ctIndex) or defined(ctTest) or
       try:
         setupLdLibraryPath()
         options.windowsHide = true
-        let process = nodeStartProcess.spawn(path, args, options)
+        let process = nodeStartProcess.spawn(
+        cstring(programToStart($path, searchPathOf(options))), args, options)
         process.stdout.setEncoding(cstring"utf8")
         process.stderr.setEncoding(cstring"utf8")
         process.stdout.toJs.on("data", proc(data: cstring) =
@@ -257,7 +260,7 @@ when defined(ctIndex) or defined(ctTest) or
         process.toJs.on("error", proc(error: JsObject) =
           # `error` without a following `close` is how Node reports a binary
           # that could not be spawned; with one, `close` carries the status.
-          outcome.spawnError = nodeErrorText(error)
+          outcome.spawnError = asNodeSays(nodeErrorText(error))
           finish())
         process.toJs.on("close", proc(code: JsObject, signal: JsObject) =
           outcome.exitCode = nodeExitCode(code)
@@ -291,7 +294,8 @@ when defined(ctIndex) or defined(ctTest) or
       setupLdLibraryPath()
 
       options.windowsHide = true
-      let process = nodeStartProcess.spawn(path, args, options)
+      let process = nodeStartProcess.spawn(
+        cstring(programToStart($path, searchPathOf(options))), args, options)
 
       process.stdout.setEncoding(cstring"utf8")
 

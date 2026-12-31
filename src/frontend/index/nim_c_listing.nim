@@ -27,7 +27,7 @@
 
 import std / [ async, jsffi, strutils, algorithm ]
 import ../lib/[ electron_lib, jslib ]
-import ../../common/ct_home
+import ../../common/[ct_home, tool_lookup_node]
 import ../viewmodel/host/nim_c_compile_plan
 
 const
@@ -61,7 +61,7 @@ proc nimCListingCompiler*(): string =
   for name in [cstring"CODETRACER_NIM", cstring"CODETRACER_NIM_EXE_PATH"]:
     let path = ($nodeEnvOf(name)).strip
     if path.len > 0:
-      return path
+      return configuredProgram($name, path)
   "nim"
 
 proc nimCListingCacheOf*(source: string; stateRoot = ""): string =
@@ -105,7 +105,9 @@ proc compileNimCListing*(nim, source, cache: string;
     let why = $run.spawnError
     return NimCListingOutcome(message:
       if "ENOENT" in why:
-        "no `" & nim & "` to compile " & name & " with (set CODETRACER_NIM, " &
+        # A refused setting is named here, in the place of a program.
+        "no `" & $asNodeSays(cstring(nim)) & "` to compile " & name &
+          " with (set CODETRACER_NIM to the full path of `nim`, " &
           "or put `nim` on the PATH)"
       else: "could not start " & nim & ": " & why)
   if run.signal.len > 0:
