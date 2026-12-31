@@ -127,24 +127,40 @@ if (process.platform === "darwin" && !process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE
   // LD_LIBRARY_PATH, which is correct when this config runs, but Electron
   // strips LD_LIBRARY_PATH before spawning subprocesses on NixOS.  Running
   // the binary itself with --help catches that failure before the tests do.
+  //
+  // If a ct-native-replay-wrapper.sh exists next to the binary (created by
+  // developers building outside the native-backend nix shell, whose RPATH may
+  // point to the wrong LLDB version), use the wrapper for both the check and
+  // the CODETRACER_CT_NATIVE_REPLAY_CMD env var. The wrapper sets the correct
+  // LD_LIBRARY_PATH before exec-ing the binary.
   const rrBackendDir = path.join(workspaceRoot, "codetracer-native-backend");
   const ctNativeReplayBin = path.join(rrBackendDir, "target/debug/ct-native-replay");
+  const ctNativeReplayWrapper = path.join(rrBackendDir, "ct-native-replay-wrapper.sh");
+  // Prefer the wrapper when present: it sets the correct LD_LIBRARY_PATH for
+  // builds made outside the native-backend nix dev shell.
+  const ctNativeReplayExe = fs.existsSync(ctNativeReplayWrapper) ? ctNativeReplayWrapper : ctNativeReplayBin;
   let nativeReplayCanLoad = false;
-  if (fs.existsSync(ctNativeReplayBin)) {
+  if (fs.existsSync(ctNativeReplayExe)) {
     try {
       const { execSync } = require("child_process");
-      execSync(`"${ctNativeReplayBin}" --help 2>&1`, { encoding: "utf8", stdio: "pipe", timeout: 5000 });
+      execSync(`"${ctNativeReplayExe}" --help 2>&1`, { encoding: "utf8", stdio: "pipe", timeout: 5000 });
       nativeReplayCanLoad = true;
     } catch {
       nativeReplayCanLoad = false;
     }
   }
 
+  // The relative path for CODETRACER_CT_NATIVE_REPLAY_CMD: prefer the wrapper
+  // when present, otherwise the binary (relative to workspaceRoot).
+  const ctNativeReplayCmdRel = fs.existsSync(ctNativeReplayWrapper)
+    ? "codetracer-native-backend/ct-native-replay-wrapper.sh"
+    : "codetracer-native-backend/target/debug/ct-native-replay";
+
   // Only advertise ct-native-replay if it can actually run outside the nix shell.
   if (nativeReplayCanLoad) {
     setIfMissing(
       "CODETRACER_CT_NATIVE_REPLAY_CMD",
-      "codetracer-native-backend/target/debug/ct-native-replay",
+      ctNativeReplayCmdRel,
     );
     setIfMissing(
       "CT_RR_EXE",
