@@ -57,14 +57,15 @@ suite "FDR-4.5: shared ACP stdio mcpServers descriptor and deduplication":
     check not partialCfg.isConfigured()
     check buildUiMcpServersArray(partialCfg) == newJArray()
 
-  test "canonicalizes all 5 UI MCP tool names and timeout budgets":
-    check CodetracerUiMcpTools.len == 5
+  test "canonicalizes all 6 UI MCP tool names and timeout budgets":
+    check CodetracerUiMcpTools.len == 6
     check canonicalUiMcpToolName("codetracer_get_state") == ToolGetState
     check canonicalUiMcpToolName("Tool: codetracer-ui/codetracer_get_state") == ToolGetState
     check canonicalUiMcpToolName("mcp__codetracer-ui__codetracer_jump_to_value_origin") == ToolJumpToValueOrigin
     check canonicalUiMcpToolName("codetracer-ui/codetracer_add_tracepoint") == ToolAddTracepoint
     check canonicalUiMcpToolName("codetracer-ui:codetracer_step_to_tracepoint_row") == ToolStepToTracepointRow
     check canonicalUiMcpToolName("codetracer_re_record_trace()") == ToolReRecordTrace
+    check canonicalUiMcpToolName("mcp__codetracer-ui__codetracer_show_evidence") == ToolShowEvidence
     check canonicalUiMcpToolName("read_file") == ""
 
     # Real codex-acp wraps MCP arguments inside `{ server, tool, arguments }`
@@ -83,6 +84,7 @@ suite "FDR-4.5: shared ACP stdio mcpServers descriptor and deduplication":
     check uiMcpToolTimeoutMs(ToolGetState) == DefaultUiMcpToolTimeoutMs
     check uiMcpToolTimeoutMs(ToolAddTracepoint) == DefaultUiMcpToolTimeoutMs
     check uiMcpToolTimeoutMs(ToolReRecordTrace) == ReRecordUiMcpToolTimeoutMs
+    check uiMcpToolTimeoutMs(ToolShowEvidence) == DefaultUiMcpToolTimeoutMs
 
   test "deduplicator prevents double execution whether MCP arrives before or after ACP notification":
     var dedup = initUiMcpCallDeduplicator(windowMs = 5_000)
