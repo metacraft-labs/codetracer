@@ -8,6 +8,7 @@
 ## headlessly (zero terminal, zero window, zero DOM).
 
 import std/[monotimes, strutils, times, unittest]
+from isonim_tui/text/width import displayWidth
 import ../../../../common/assertion_tally
 import ../../editor/[rope, change_set, document_version, reconcile]
 import ../token_model
@@ -1495,9 +1496,9 @@ proc demo(arg: int): int =
     ck vm.applySemanticTokensRange(semPayload)
 
     let resolved = vm.viewportHighlights(1, vm.lineCount)
-    let tuiRows = vm.viewportTuiSpans(1, vm.lineCount)
-    let gpuiRows = vm.viewportGpuiRuns(1, vm.lineCount)
-    let webRows = vm.viewportWebSpans(1, vm.lineCount)
+    let tuiRows = vm.viewportTuiSpans(1, vm.lineCount, displayWidth)
+    let gpuiRows = vm.viewportGpuiRuns(1, vm.lineCount, displayWidth)
+    let webRows = vm.viewportWebSpans(1, vm.lineCount, displayWidth)
     let webWire = toWebSemanticTokens(resolved)
 
     ck tuiRows.len == lines.len

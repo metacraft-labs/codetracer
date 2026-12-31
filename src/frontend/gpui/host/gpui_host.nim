@@ -108,7 +108,7 @@ import ../../version_gpui
 # whole file as the terminal's session computes them (`tui_session
 # .serveSourceWindow`). `lexical` is the tree-sitter-free half of the
 # terminal's highlighter, so this links no grammar archive.
-import tui/app/syntax/lexical
+import viewmodel/syntax/lexical
 
 # PLAT-47 deliverable 4: the VCS pane's ViewModel is the desktop's (`VCSVM`),
 # filled through the platform's VCS facade over the system `git` — reading a

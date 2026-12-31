@@ -7,7 +7,7 @@
 
 import std/[json, unittest]
 
-import ../app/syntax/[lexical, monarch, token_class]
+import ../../viewmodel/syntax/[lexical, monarch, token_class]
 import ../app/theme/editor_theme
 import ../../view_vocabulary/editor_frame_view
 

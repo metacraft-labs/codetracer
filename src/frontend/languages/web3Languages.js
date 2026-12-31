@@ -3,8 +3,8 @@
 // `scripts/monarch-languages.mjs`).
 //
 // Each definition uses standard Monarch tokens mapped by
-// `editor_theme.classForMonacoToken` and regexes supported by both Monaco and
-// `src/frontend/tui/app/syntax/monarch.nim` (`js_regex.nim`).
+// `token_class.classForMonacoToken` and regexes supported by both Monaco and
+// `src/frontend/viewmodel/syntax/monarch.nim` (`js_regex.nim`).
 
 const cBlockComment = [
   [/[^/*]+/, 'comment'],

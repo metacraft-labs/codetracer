@@ -211,7 +211,7 @@ const
     ## part A built the same way, attributed by summing `nm -S` per Nim
     ## module: the desktop's Monaco tokenizers — the generated Monarch
     ## definitions `staticRead` into read-only data (~87 KB,
-    ## `app/syntax/monarch_languages.json`), the Monarch engine and its
+    ## `viewmodel/syntax/monarch_languages.json`), the Monarch engine and its
     ## JavaScript-regex matcher (`monarch.nim`, `js_regex.nim`, ~104 KB of
     ## code between them) and `lexical.nim`, less the hand port of Python's
     ## tokenizer they replace (-19 KB in `highlighter.nim`); the VCS pane on

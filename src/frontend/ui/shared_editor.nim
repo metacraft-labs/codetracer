@@ -59,8 +59,8 @@ import ../viewmodel/editor/find_match
 from ../viewmodel/viewmodels/word_wrap_setting import parseWordWrapMode,
   wrapColumnsFor, wrapRowsOf, rowOfByte, wrapSettingsFor, DefaultWordWrapColumn,
   DisplayRow
-import ../tui/app/syntax/[lexical, token_class]
-from ../tui/app/syntax/monarch import addMonarchDefinitions
+import ../viewmodel/syntax/[lexical, token_class]
+from ../viewmodel/syntax/monarch import addMonarchDefinitions
 import ../tui/app/theme/editor_theme
 import ../styles/generated/design_tokens
 import ../lib/gutter_icons

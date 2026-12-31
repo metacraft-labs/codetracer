@@ -36,7 +36,7 @@ import ../viewmodel/editing_core
 import ../viewmodel/editor/[change_set, document_version, selection]
 from ../viewmodel/viewmodels/word_wrap_setting import wrapRowsOf, DisplayRow
 from ./diff_regions import mergeSpans
-import ../tui/app/syntax/[lexical, token_class]
+import ../viewmodel/syntax/[lexical, token_class]
 import ./editor_frame_view
 
 export editor_frame_view

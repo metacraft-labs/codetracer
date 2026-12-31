@@ -407,7 +407,7 @@ proc editorLanguageForPath*(path: string; fallback: string): string
   ## ONE EXCEPTION: ``toml``. Monaco has no TOML tokenizer; the diff view
   ## reads it as ``ini``, an approximation, but the editor draws it plain —
   ## as it always has, and as the terminal's and GPUI's editors do
-  ## (``tui/app/syntax/lexical.LexerExtensions`` has no TOML on purpose) — so
+  ## (``viewmodel/syntax/lexical.LexerExtensions`` has no TOML on purpose) — so
   ## the three editors colour a TOML file the same way.
   let extension = diffFileExtension(path)
   if extension.len > 0 and extension notin EditorPlainExtensions:

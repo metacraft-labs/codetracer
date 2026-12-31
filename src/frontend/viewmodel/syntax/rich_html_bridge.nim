@@ -12,7 +12,7 @@
 
 import std/strutils
 import ../../../common/rich_html/code_highlight
-import ../../tui/app/syntax/lexical
+import ./lexical
 import ./token_model
 import ./syntax_backend
 import ./injection_scanner

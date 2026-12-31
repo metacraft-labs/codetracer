@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // monarch-languages.mjs — export Monaco's own Monarch language definitions
 // (the tokenizers the desktop's editor colours source with) as plain JSON the
-// terminal's highlighter interprets (`src/frontend/tui/app/syntax/monarch.nim`).
+// terminal's highlighter interprets (`src/frontend/viewmodel/syntax/monarch.nim`).
 //
 //   node scripts/monarch-languages.mjs <out.json> [<desktop-out.json>]
 //

@@ -5,7 +5,7 @@
 # `scripts/monarch-languages.mjs` turns Monaco's own language definitions
 # (`node_modules/monaco-editor/esm/vs/basic-languages/*`, the version the
 # desktop's editor links through `src/public/third_party/monaco-editor`) into
-# `src/frontend/tui/app/syntax/monarch_languages.json`, which the terminal's
+# `src/frontend/viewmodel/syntax/monarch_languages.json`, which the terminal's
 # highlighter compiles in (PLAT-47 B4). The JSON is committed, so it goes stale
 # when `monaco-editor` moves or when someone edits it by hand — and then the
 # terminal colours source with rules the desktop no longer uses. This gate
@@ -20,7 +20,7 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$repo_root"
 
-committed=src/frontend/tui/app/syntax/monarch_languages.json
+committed=src/frontend/viewmodel/syntax/monarch_languages.json
 committed_desktop=src/frontend/view_vocabulary/monarch_desktop_languages.json
 if ! command -v node >/dev/null 2>&1; then
 	echo "FAIL: monarch-languages-fresh needs node on PATH (the dev shell provides it)" >&2

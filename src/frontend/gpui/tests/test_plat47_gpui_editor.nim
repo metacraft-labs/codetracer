@@ -28,7 +28,7 @@ import isonim_gpui/renderer
 import isonim_gpui/bindings
 import gpui/app/leaves
 import view_vocabulary/pane_views
-import tui/app/syntax/lexical
+import viewmodel/syntax/lexical
 
 var CHECKS = 0
 template ck(cond: untyped) =

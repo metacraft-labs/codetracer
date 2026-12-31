@@ -17,7 +17,7 @@ import std/[strutils, tables, times, unittest]
 import ../../editing_core
 import ../../editor/[document_version, change_set]
 import ../../../view_vocabulary/editor_dom_frame
-import ../../../tui/app/syntax/[lexical, token_class]
+import ../../syntax/[lexical, token_class]
 
 const Source = """def main():
     x = 1

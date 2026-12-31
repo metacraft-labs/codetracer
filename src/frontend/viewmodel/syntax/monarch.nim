@@ -1,9 +1,9 @@
-## LAYER RULE — `src/frontend/tui/app/` is the SDK-CONSUMING half of the TUI.
-## See `app/cli.nim`'s header. This module reaches `std/*` and its sibling
-## `js_regex` and nothing else; it opens no file (the definitions are compiled
-## in with `staticRead`).
+## LAYER RULE — a ViewModel module (`src/frontend/viewmodel/`): it produces
+## Monaco token types, never a colour, and imports no view. It reaches
+## `std/*` and its sibling `js_regex` and nothing else; it opens no file (the
+## definitions are compiled in with `staticRead`).
 ##
-## app/syntax/monarch.nim — Monaco's Monarch tokenizer, run in the terminal
+## viewmodel/syntax/monarch.nim — Monaco's Monarch tokenizer, run in the terminal
 ## over Monaco's OWN language definitions (PLAT-47, B4).
 ##
 ## ## Why an interpreter rather than ports
@@ -45,7 +45,7 @@
 ##     `safeTokenize` / `nullTokenize`.
 ##
 ## The token types go to colours through the same resolution the desktop's
-## theme uses (`editor_theme.classForMonacoToken`).
+## theme uses (`token_class.classForMonacoToken`).
 ##
 ## ## No mocks
 ##

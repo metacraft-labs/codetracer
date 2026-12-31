@@ -40,8 +40,8 @@ import ../viewmodel/editing_core
 import ../viewmodel/editor/[change_set, decoration, range_set,
                             document_version, brackets, folding, text_store]
 from ../viewmodel/editor/selection import ColumnPolicy, DefaultColumnPolicy
-import ../tui/app/syntax/lexical
-import ../tui/app/syntax/token_class
+import ../viewmodel/syntax/lexical
+import ../viewmodel/syntax/token_class
 from ../../common/flow_condition_types import isConditionMarkClass
 
 export lexical.TokenRun, lexical.LexerId, token_class.TokenClass
