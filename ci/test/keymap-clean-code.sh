@@ -98,6 +98,14 @@ OUTPUT_SEQUENCES = {
     # The start-up width probe moves the cursor home before each probe text
     # and clears the probe row after the last (CUP, EL): written, never read.
     "src/frontend/tui/host/terminal_probe.nim": {"\\x1b[1;1H", "\\x1b[1;1H\\x1b[2K"},
+    # An inline image is drawn between a cursor save (`CSI s`)
+    # and its restore (`CSI u`), so the cursor is where it was when the
+    # picture is done: written, never read.
+    "src/common/rich_html/tui_graphics_bridge.nim": {"\\x1b[u"},
+    # The Markdown preview's header row is drawn from the top-left cell (CUP)
+    # and its picture strip ends with the same cursor restore: written, never
+    # read.
+    "src/frontend/tui/markdown_tui.nim": {"\\x1b[1;1H", "\\x1b[u"},
 }
 DATA_BASES = ["cua_keymap.nim", "emacs_keymap.nim", "navigation_keymap.nim"]
 GENERATED_BASES = {

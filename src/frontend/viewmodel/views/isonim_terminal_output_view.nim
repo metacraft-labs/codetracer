@@ -26,6 +26,7 @@ when defined(ctWasmCore):
   import isonim/web/frame_renderer
   import ./frame_mock_events
 import ./field_keys
+import ./shell_keys
 import ./tab_list_a11y
 
 import isonim/core/[signals, computation]
@@ -39,6 +40,7 @@ when defined(js):
 
 import ../store/types
 import ../viewmodels/terminal_output_vm
+from ../viewmodels/shell_vm import ShellKey, keyBytes
 
 const
   TermScreenTip* = "The full screen the program drew"
@@ -102,6 +104,7 @@ when defined(js):
   proc evKey(ev: isonim_dom.Event): cstring {.importjs: "(#.key || '')".}
   proc evCtrl(ev: isonim_dom.Event): bool {.importjs: "Boolean(#.ctrlKey)".}
   proc evAlt(ev: isonim_dom.Event): bool {.importjs: "Boolean(#.altKey)".}
+  proc evShift(ev: isonim_dom.Event): bool {.importjs: "Boolean(#.shiftKey)".}
   proc evMeta(ev: isonim_dom.Event): bool {.importjs: "Boolean(#.metaKey)".}
   proc inputValue(n: isonim_dom.Node): cstring {.importjs: "(#.value || '')".}
   proc setInputValue(n: isonim_dom.Node; v: cstring) {.importjs: "#.value = #".}
@@ -377,27 +380,18 @@ proc attachSvgIcon[R, N](r: R; host: N; iconName: string) =
   r.setAttribute(marker, "data-icon", iconName)
   r.appendChild(host, marker)
 
-proc keyToLiveBytes(key: string; ctrl, alt: bool): string =
-  if ctrl and key.len == 1:
-    let ch = key[0].toLowerAscii
-    if ch >= 'a' and ch <= 'z':
-      return $chr(ord(ch) - ord('a') + 1)
-  case key
-  of "Enter": "\r"
-  of "Backspace": "\x7f"
-  of "Tab": "\t"
-  of "Escape": "\x1b"
-  of "ArrowUp": "\x1b[A"
-  of "ArrowDown": "\x1b[B"
-  of "ArrowRight": "\x1b[C"
-  of "ArrowLeft": "\x1b[D"
-  of "Home": "\x1b[H"
-  of "End": "\x1b[F"
-  else:
-    if key.len == 1 and not ctrl:
-      (if alt: "\x1b" & key else: key)
-    else:
-      ""
+proc keyToLiveBytes(key: string; ctrl, alt, shift, appCursor: bool): string =
+  ## The bytes a key sends to the live terminal: named by the Shell pane's
+  ## decoder (`shell_keys.shellKeyOfDom`) and encoded by the Shell pane's
+  ## encoder (`shell_vm.keyBytes`), in the cursor mode the live program set:
+  ## one encoder for the two panes that type into a pty. A modifier on
+  ## its own, or a named key the encoder has no bytes for (it hands an
+  ## unknown name back as typed, and the bare name is asked so that Alt's
+  ## ESC cannot hide it), sends nothing.
+  if isModifierOnly(key): return ""
+  let k = shellKeyOfDom(key, ctrl, alt, shift)
+  if k.text.len == 0 and keyBytes(ShellKey(key: k.key)) == k.key: return ""
+  keyBytes(k, appCursor)
 
 proc stepKey*(vm: TerminalOutputVM; key: string): bool =
   if key == "Escape":
@@ -451,7 +445,8 @@ proc wireScreenKeys[R, N](r: R; node: N; vm: TerminalOutputVM) =
         let k = $evKey(ev)
         if vm.paneMode.val == tmdLive:
           if not evMeta(ev):
-            let bytes = keyToLiveBytes(k, evCtrl(ev), evAlt(ev))
+            let appCursor = not vm.liveModel.isNil and vm.liveModel.liveScreen.appCursor
+            let bytes = keyToLiveBytes(k, evCtrl(ev), evAlt(ev), evShift(ev), appCursor)
             if bytes.len > 0 and vm.sendLiveInput(bytes):
               stopEvent(ev)
               stopEventProp(ev)

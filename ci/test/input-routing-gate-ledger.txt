@@ -23,7 +23,7 @@ src/frontend/ui/auto_hide_overlay.nim click 2
 src/frontend/ui/caption_bar_progress.nim click 1
 src/frontend/ui/diff_expansion.nim click 1
 src/frontend/ui/editor.nim click 2
-src/frontend/ui/event_log.nim click 2
+src/frontend/ui/event_log.nim click 1
 src/frontend/ui/file_conflict_dialog.nim click 1
 src/frontend/ui/isonim_origin_chain.nim click 4
 src/frontend/ui/layout.nim click 2
@@ -68,7 +68,7 @@ src/frontend/viewmodel/views/isonim_state_view.nim click 7
 src/frontend/viewmodel/views/isonim_status_view.nim click 10
 src/frontend/viewmodel/views/isonim_step_list_view.nim click 1
 src/frontend/viewmodel/views/isonim_terminal_output_view.nim click 2
-src/frontend/viewmodel/views/isonim_test_results_view.nim click 4
+src/frontend/viewmodel/views/isonim_test_results_view.nim click 3
 src/frontend/viewmodel/views/isonim_toggle_view.nim click 1
 src/frontend/viewmodel/views/isonim_trace_log_view.nim click 1
 src/frontend/viewmodel/views/isonim_unified_diff_view.nim click 4

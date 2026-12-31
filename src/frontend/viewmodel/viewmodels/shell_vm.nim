@@ -654,7 +654,9 @@ proc keyBytes*(k: ShellKey; appCursor = false): string =
   of "F10": result = tildeKey(21, mods)
   of "F11": result = tildeKey(23, mods)
   of "F12": result = tildeKey(24, mods)
-  of "Space": result = (if k.ctrl: "\x00" else: " ")
+  of "Space":
+    result = (if k.ctrl: "\x00" else: " ")
+    if k.alt: result = "\e" & result
   else:
     var t = (if k.text.len > 0: k.text else: k.key)
     if t.len == 1 and k.ctrl:

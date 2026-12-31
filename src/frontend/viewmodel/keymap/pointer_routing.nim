@@ -1,18 +1,22 @@
-## keymap/pointer_routing.nim — a pointer gesture to its operation, without a
+## pointer_routing.nim — a pointer gesture to its operation, without a
 ## keyboard.
 ##
-## Input-Routing §5.1 resolves a gesture on an element through one table, the
-## pointer rows, user's before base's. `resolvePointer` is that resolution;
-## `keymap_router.routePointer` calls it with the user's rows and its base's.
-##
-## `routeBasePointer` is the same resolution over the shipped rows alone, for a
-## page that has no keymap of its own: a VS Code webview, a story, a site that
-## embeds the panes. Such a page used to build a `KeymapRouter` to route a
-## click, and a router holds a whole keyboard base: every key row, and the
-## editor's operation vocabulary to check them against, with its regular
+## Owns: Input-Routing §5.1's resolution of a gesture on an element through one
+## table, the pointer rows, user's before base's. `resolvePointer` is that
+## resolution; `keymap_router.routePointer` calls it with the user's rows and
+## its base's. `routeBasePointer` is the same resolution over the shipped rows
+## alone, for a page that has no keymap of its own: a VS Code webview, a story,
+## a site that embeds the panes. Such a page used to build a `KeymapRouter` to
+## route a click, and a router holds a whole keyboard base: every key row, and
+## the editor's operation vocabulary to check them against, with its regular
 ## expressions and character-width tables. Nothing here may reach those
-## (`tests/unit/test_pointer_routing.nim` compares the two routes;
-## the desktop checks the rows' operation names when it loads its base).
+## (`tests/unit/test_pointer_routing.nim` compares the two routes; the desktop
+## checks the rows' operation names when it loads its base).
+##
+## Refuses to own: the pointer rows themselves (`pointer_rows`), the key rows
+## and the router that holds them (`keymap_router`), hit-testing (a
+## front-end's own geometry, §5.3) and what an operation does (each
+## front-end's operation tables).
 
 import ./base_rows
 import ./context_keys
