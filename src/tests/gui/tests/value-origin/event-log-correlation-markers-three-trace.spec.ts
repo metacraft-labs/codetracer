@@ -7,13 +7,18 @@
  * `codetracer-specs/Planned-Features/Value-Origin-Tracking.milestones.org`.
  *
  * Renderer-side selectors come from
- * `src/frontend/viewmodel/views/isonim_event_log_view.nim`:
+ * `src/frontend/viewmodel/views/isonim_event_log_messages_view.nim`:
  *   - `div.event-log-marker-rows` — §5.1 marker-row host container
  *   - `div.marker-row[data-boundary-id=…][data-key-value=…]` — per row
  *   - `span.marker-boundary-chip` / `span.marker-direction-icon`
  *
- * and from `src/frontend/viewmodel/views/isonim_process_tree_view.nim`:
- *   - `.ct-process-tree-entry[data-process-role=…][aria-selected=…]`
+ * and from the Call Trace panel header's Process Picker
+ * (`src/frontend/viewmodel/views/isonim_calltrace_view.nim`), which replaced
+ * the process-tree sidebar (`.ct-process-tree-entry`; nothing draws it):
+ *   - `button.calltrace-process-picker-trigger[aria-expanded=…]` — opens the
+ *     menu of the session's recordings
+ *   - `.calltrace-process-picker-option[data-process-role=…][aria-selected=…]`
+ *     — one per recording, in the menu
  *
  * Skip discipline: SKIPs cleanly when the fixture isn't materialised
  * (any of frontend.ct / frontend-wasm.ct / backend.ct missing) or when
@@ -65,15 +70,38 @@ test.use({
   launchMode: "trace-folder",
 });
 
-/** One row of the §14.8 process tree, addressed by its manifest role. */
+/**
+ * One recording's option in the Call Trace header's Process Picker,
+ * addressed by its manifest role. The options are in the page while the
+ * menu is folded (only drawn while it is open), so their `aria-selected`
+ * can be read either way; a click needs the menu open
+ * (`switchToProcess`).
+ */
 const processEntry = (page: Page, role: string) =>
-  page.locator(`.ct-process-tree-entry[data-process-role="${role}"]`);
+  page.locator(
+    `.calltrace-process-picker-option[data-process-role="${role}"]`,
+  );
+
+/** The picker's trigger: it names the active recording and opens the menu. */
+const processPickerTrigger = (page: Page) =>
+  page.locator(".calltrace-process-picker-trigger");
+
+/** Open the Process Picker's menu and press `role`'s option. */
+async function switchToProcess(page: Page, role: string): Promise<void> {
+  await processPickerTrigger(page).click();
+  await expect(
+    processPickerTrigger(page),
+    "the Process Picker's trigger must open its menu",
+  ).toHaveAttribute("aria-expanded", "true", { timeout: 10_000 });
+  await processEntry(page, role).click();
+}
 
 /**
  * The role of the recording the session is currently debugging.
  *
- * Read off the process tree, which renders `aria-selected="true"` on the
- * row bound to `SessionViewModel.activeProcessRecordingId` — the signal
+ * Read off the Process Picker, which renders `aria-selected="true"` on the
+ * option bound to `CalltraceVM.activeProcessRecordingId` (set from
+ * `SessionViewModel.activeProcessRecordingId`) — the signal
  * that actually routes DAP requests (see `dap.nim`'s
  * `DapApi.setRoutingThreadId`).
  *
@@ -87,7 +115,7 @@ const processEntry = (page: Page, role: string) =>
 async function activeRecordingRole(page: Page): Promise<string | null> {
   return page.evaluate(() => {
     const active = document.querySelector(
-      '.ct-process-tree-entry[aria-selected="true"]',
+      '.calltrace-process-picker-option[aria-selected="true"]',
     );
     return active?.getAttribute("data-process-role") ?? null;
   });
@@ -193,10 +221,10 @@ test.describe("M25b §5.3 — Event Log correlation-marker rendering (three-trac
     // chip must therefore land the session in `frontend-js` — a value
     // observed on the server, explained by the browser that sent it,
     // which is the whole §14.8 story in one click.
-    await processEntry(ctPage, "backend").click();
+    await switchToProcess(ctPage, "backend");
     await expect(
       processEntry(ctPage, "backend"),
-      "clicking the backend row must select it",
+      "clicking the backend option must select it",
     ).toHaveAttribute("aria-selected", "true", { timeout: 30_000 });
 
     // The Event Log must follow the active recording: the backend's own

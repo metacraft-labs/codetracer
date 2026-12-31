@@ -15,18 +15,20 @@ stage:
 
 steps:
   - wait: { until: replay-idle, timeout: 180s }
-  - wait: { until: { at: process-tree, active: frontend-js }, timeout: 60s }
+  - wait: { until: { at: process-picker, active: frontend-js }, timeout: 60s }
   - click: 'pane-tab[label="EVENT LOG"]'
   - wait: { until: { at: 'event-log/event-marker[boundary="account-balance"]', present: true }, timeout: 60s }
   - expect: { at: 'event-log/event-marker[boundary="account-balance"]', chip: "[account-balance]", key-value: req-0001, direction: true }
   - expect: { at: event-log, assert: 'has-marker("js-wasm-realm", "[js-wasm-realm]")' }
 
-  - click: 'process-tree/process[name="backend"]'
+  - click: process-picker
+  - wait: { until: { at: process-picker, open: true }, timeout: 10s }
+  - click: 'process-picker/process[name="backend"]'
     settle: false
-  - wait: { until: { at: process-tree, active: backend }, timeout: 30s }
+  - wait: { until: { at: process-picker, active: backend }, timeout: 30s }
   - wait: { until: { at: 'event-log/event-marker[boundary="js-wasm-realm"]', present: false }, timeout: 60s }
   - wait: { until: { at: 'event-log/event-marker[boundary="account-balance"]', key-value: req-0001 }, timeout: 60s }
   - click: { at: 'event-log/event-marker[boundary="account-balance"]', anchor: chip }
     settle: false
-  - wait: { until: { at: process-tree, active: frontend-js }, timeout: 60s }
+  - wait: { until: { at: process-picker, active: frontend-js }, timeout: 60s }
   - wait: { until: { at: 'editor[file="app.js"]', present: true }, timeout: 60s }
