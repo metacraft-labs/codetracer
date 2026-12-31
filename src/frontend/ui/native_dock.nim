@@ -932,7 +932,14 @@ proc drop(dock: NativeDock; d: DragSession) =
     of gakStack, gakHeader:
       let target = d.nodes[a.stack]
       if d.decision.segment == segHeader:
-        dropOnHeader(dock.tree, target, leaf, max(0, d.decision.headerIndex))
+        # GoldenLayout's reorderOnTabMenuClick: when the dropped tab lands at the
+        # END of an existing strip (beyond the last-visible-tab index from before
+        # the drop), it is promoted to position 0.  Replicate that here: if
+        # headerIndex >= target.children.len (the strip already has tabs), insert
+        # at 0 instead so both renderers produce the same DOM order.
+        let headerIdx = max(0, d.decision.headerIndex)
+        let isEndDrop = headerIdx >= target.children.len and target.children.len > 0
+        dropOnHeader(dock.tree, target, leaf, if isEndDrop: 0 else: headerIdx)
       else:
         dropOnSegment(dock.tree, target, leaf, d.decision.segment)
   elif not d.origin.isNil and dock.tree.contains(d.origin):
