@@ -9300,6 +9300,11 @@ when not defined(ctWeb):
               # instantiation — the desktop's git settles inside the call, and
               # a redraw hook there would fire on nothing.
               setGitRefreshHook(proc() = redrawAll())
+              # A page that connects to a session already open draws its
+              # panes before this answer: their first read of the branches
+              # found no platform that runs git.
+              for tab in data.sessions:
+                syncBranchesOfTab(tab)
             of cbRefused, cbMalformed:
               console.error cstring"CODETRACER::facade: ", boot.message.cstring
               data.viewsApi.showNotification(newNotification(

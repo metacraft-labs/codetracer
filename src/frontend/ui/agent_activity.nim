@@ -2,8 +2,10 @@ import ../utils, ../communication, ../../common/ct_event, value, ui_imports, she
 import ../viewmodel/page_lifetime
 import ./session_viewmodels
 from unified_diff import registerAgentDiffEntry
-from git_cli import gitWorkingDirectory, gitExec, isGitRepository,
-  sessionHasNoProjectFolder
+from git_cli import gitWorkingDirectory, gitReadAllLater,
+  startOptionsHaveNoProjectFolder
+from vcs_reload import insideWorkTreeArgs, currentBranchArgs, branchListArgs,
+  branchesOf
 
 import std/json
 from ../viewmodel/backend/backend_service import BackendService, BackendFuture
@@ -544,31 +546,6 @@ proc syncLegacyAgentActivityIntoVM*(self: AgentActivityComponent) =
   vm.setReRecordInProgress(self.reRecordInProgress)
   vm.setPermissionInfo(safeStr(self.permissionDescription))
   vm.setPromptFlags(self.wantsPassword, self.wantsPermission)
-  # Push branch state into the VM. For worktree sessions, workspaceDir is set
-  # by the ACP session-init response and we run git from there. For all other
-  # sessions, we fall back to the project's working directory (the folder the
-  # user opened). Branch data is only loaded when the VM signals are still at
-  # their defaults, so the ACP backend can push authoritative values later
-  # without them being overwritten on every sync.
-  block branchSync:
-    # A session with no project folder (New File) has no branch to show:
-    # `gitWorkingDirectory` answers "" for it, and git would read the launch
-    # directory's repository instead (see `git_cli.sessionHasNoProjectFolder`).
-    # A worktree session names its own directory and is unaffected.
-    if self.workspaceDir.len == 0 and sessionHasNoProjectFolder(self.data):
-      break branchSync
-    let cwd = if self.workspaceDir.len > 0: self.workspaceDir
-              else: gitWorkingDirectory(self.data)
-    if not isGitRepository(cwd):
-      break branchSync
-    let current = $gitExec(@[cstring"branch", cstring"--show-current"], cwd)
-    let raw = $gitExec(@[cstring"branch", cstring"--format=%(refname:short)"], cwd)
-    var branchList: seq[string] = @[]
-    for line in raw.splitLines():
-      let t = line.strip()
-      if t.len > 0:
-        branchList.add(t)
-    vm.setBranchState(current, branchList)
   # RV-6 — last, so a review's loaded session survives this sync.
   #
   # The legacy carrier's conversation is the *live* ACP one, which on the
@@ -578,6 +555,74 @@ proc syncLegacyAgentActivityIntoVM*(self: AgentActivityComponent) =
   # empty conversation reads as "the agent did nothing" (DeepReview-GUI.md
   # §2.1).  A non-review session leaves this a no-op.
   replayReviewSessionInto(vm)
+
+proc syncBranchesIntoVM*(self: AgentActivityComponent) =
+  ## Read the branches of the folder this pane works in, and show them when
+  ## git has answered. The window does not wait: the three commands go through
+  ## `git_cli.gitReadAllLater`, and their answer sets the ViewModel itself, so
+  ## it needs no redraw where it comes from another machine.
+  ##
+  ## Not part of `syncLegacyAgentActivityIntoVM`, which runs for every chunk of
+  ## a streamed answer. It is called when the pane is mounted, when its session
+  ## or folder changes, when a prompt is sent or ends, and by
+  ## `syncBranchesOfTab`.
+  ## Nothing else writes the branches of this pane.
+  if self.isNil:
+    return
+  # Whatever this call finds, the answer to an earlier one is out of date.
+  inc self.branchRead
+  let thisRead = self.branchRead
+  let vm = ensureAgentActivityVM(self)
+  if vm.isNil:
+    return
+  # The pane's own tab, which is not always the one on screen.
+  let owner = data.sessionOfComponent(self)
+  let tab = if owner.isNil: data.sessions[data.activeSessionIndex] else: owner
+  # A session with no project folder (New File) has no branch to show: an
+  # empty directory would read the launch directory's repository instead (see
+  # `git_cli.sessionHasNoProjectFolder`). A worktree session names its own
+  # directory (`workspaceDir`) and is unaffected.
+  if self.workspaceDir.len == 0 and
+      startOptionsHaveNoProjectFolder(tab.startOptions):
+    return
+  let cwd = if self.workspaceDir.len > 0: self.workspaceDir
+            elif tab.startOptions.folder.isNil: cstring""
+            else: tab.startOptions.folder
+  gitReadAllLater(
+    @[insideWorkTreeArgs(), currentBranchArgs(), branchListArgs()], cwd,
+    proc(answers: seq[cstring]) =
+      if self.branchRead != thisRead or
+          data.sessionOfComponent(self) != owner:
+        return  # A later read has replaced this one, or the pane is closed.
+      if answers[0] != cstring"true":
+        return  # Not a repository.
+      var branches: seq[string] = @[]
+      for branch in branchesOf(answers[2]):
+        branches.add $branch
+      vm.setBranchState($answers[1], branches))
+
+proc syncBranchesOfTab*(tab: ReplaySession) =
+  ## Read the branches again in every agent pane of `tab`: its VCS panel has
+  ## found another branch checked out, or the page has just been given the
+  ## platform that runs git (`ui_js`, the container's handshake).
+  if tab.isNil or tab.ui.isNil or
+      tab.ui.componentMapping[Content.AgentActivity].isNil:
+    return
+  for _, pane in tab.ui.componentMapping[Content.AgentActivity]:
+    AgentActivityComponent(pane).syncBranchesIntoVM()
+
+proc adoptWorktreeSession*(self: AgentActivityComponent;
+                           sessionId, tabId, workspaceDir: cstring;
+                           running: bool): bool =
+  ## Bind the pane to the Agent Harbor worktree session the launcher shows,
+  ## which it does again at every poll. True when the branches must be read:
+  ## the session or its folder is another one, or the session's run has ended.
+  result = self.sessionId != sessionId or self.workspaceDir != workspaceDir or
+    (self.isLoading and not running)
+  self.sessionId = sessionId
+  self.pendingSessionId = tabId
+  self.workspaceDir = workspaceDir
+  self.isLoading = running
 
 proc requestAgentActivityPanelRefresh*(self: AgentActivityComponent) =
   ## Bring the pane's ViewModel up to the component's state; the mounted
@@ -678,6 +723,7 @@ proc updateAgentUi*(self: AgentActivityComponent, promptText: cstring) =
   sendAcpPrompt(self, promptText)
   self.promptInFlight = true
   self.clear()
+  self.syncBranchesIntoVM()
 
 proc submitPrompt(self: AgentActivityComponent) =
   # Use the latest input value to avoid stale data.
@@ -816,7 +862,9 @@ when defined(js):
     result.onInputChange = proc(value: string) =
       self.inputValue = cstring(value)
       autoResizeTextarea(INPUT_ID & fmt"-{self.id}{self.commandInputId}")
-      self.syncLegacyAgentActivityIntoVM()
+      # No sync: the view has written the value into the ViewModel already
+      # (`invokeInputChange`), and nothing else changed. A sync would convert
+      # the whole conversation again at every key.
     result.onSubmitPrompt = proc() =
       self.setActiveAgent()
       self.submitPrompt()
@@ -1007,6 +1055,7 @@ when defined(js):
         return isonim_dom_api.createElement(isonim_dom_api.document,
                                             cstring"div")
       component.syncLegacyAgentActivityIntoVM()
+      component.syncBranchesIntoVM()
       renderAgentActivityPanel[WebRenderer, isonim_dom_api.Element](
         r, vm, componentId, safeStr(component.commandInputId),
         component.buildAgentActivityCallbacks()))
@@ -1220,6 +1269,10 @@ proc onAcpReceiveResponse*(sender: js, response: JsObject) {.async.} =
     # No final stopReason yet: keep placeholder and collected diffs in place.
     discard
   self.requestAgentActivityPanelRefresh()
+  if isFinal:
+    # The turn is over, whether it finished, was stopped or failed: the agent
+    # may have changed the branch.
+    self.syncBranchesIntoVM()
 
 proc onAcpCreateTerminal*(sender: js, response: JsObject) {.async.} =
 
@@ -1500,6 +1553,7 @@ proc onAcpSessionReady*(sender: js, response: JsObject) {.async.} =
   comp.activeAgentMessageId = cstring""
   comp.flushPendingPrompts()
   comp.syncLegacyAgentActivityIntoVM()
+  comp.syncBranchesIntoVM()
 
 proc onAcpSessionLoadError*(sender: js, response: JsObject) {.async.} =
   let clientSessionId =

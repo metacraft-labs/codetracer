@@ -748,11 +748,6 @@ proc discardPatchFromWorkingTree*(patch, cwd: cstring; onDone: proc() = nil) =
     proc(message: string) =
       cerror "Failed to discard hunks: " & message)
 
-proc isGitRepository*(cwd: cstring): bool =
-  ## Check whether `cwd` is inside a git working tree.
-  let result_str = gitExec(@[cstring"rev-parse", cstring"--is-inside-work-tree"], cwd)
-  return result_str == cstring"true"
-
 proc gitWorkingDirectory*(data: Data): cstring =
   ## Working directory for git commands: the opened project folder, or empty to
   ## mean **the platform's default**.
