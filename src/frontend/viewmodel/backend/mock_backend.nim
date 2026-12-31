@@ -67,6 +67,11 @@ type
     eventHandlers*: seq[EventHandler]
       ## Event handlers registered via `onEvent`.
 
+    routingThreadId*: int
+      ## The routing `setRoutingThreadId` set (M42 §14.8), stamped on every
+      ## request's `threadId` as the stdio transport stamps it; `0` leaves
+      ## requests as given.
+
     autoRespond*: bool
       ## When true and no matching expectation exists, return an
       ## empty JSON object instead of raising.
@@ -288,7 +293,10 @@ proc toBackendService*(mock: MockBackendService): BackendService =
   let m = mock  # capture for closures
 
   let sendProc = proc(command: string,
-                      args: JsonNode): BackendFuture[JsonNode] =
+                      requested: JsonNode): BackendFuture[JsonNode] =
+    # Routed as the stdio transport routes (`routedArgs`), so a test reads
+    # the `threadId` a request really goes out with.
+    let args = routedArgs(requested, m.routingThreadId)
     m.receivedCommands.add((command, args))
 
     # Validate BEFORE answering, and raise synchronously on both backends.
@@ -361,4 +369,6 @@ proc toBackendService*(mock: MockBackendService): BackendService =
     sendProc: sendProc,
     onEventProc: onEventProc,
     disconnectProc: disconnectProc,
+    setRoutingThreadIdProc: proc(threadId: int) =
+      m.routingThreadId = threadId,
   )

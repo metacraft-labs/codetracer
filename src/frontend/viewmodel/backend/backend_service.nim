@@ -36,6 +36,15 @@ type
     disconnectProc*: proc()
       ## Tear down the connection to the backend.
 
+    setRoutingThreadIdProc*: proc(threadId: int)
+      ## Route this connection's subsequent requests to the recording that
+      ## owns `threadId` (a multi-recording session's composed thread id,
+      ## `ct/listProcesses`); `0` restores the default routing. The
+      ## transport stamps it as every request's `threadId`, as the
+      ## desktop's `DapApi` does (`dap.setRoutingThreadId`). Nil on a
+      ## transport whose host routes by other means (`RealBackendService`:
+      ## the page routes through its own `DapApi`).
+
 # ---------------------------------------------------------------------------
 # Convenience wrappers — callers use these instead of touching the procs
 # directly so that usage reads naturally and nil-safety is centralised.
@@ -51,6 +60,26 @@ proc onEvent*(b: BackendService, handler: EventHandler) =
   ## Register a backend event handler.
   assert b.onEventProc != nil, "BackendService.onEventProc is not set"
   b.onEventProc(handler)
+
+proc setRoutingThreadId*(b: BackendService; threadId: int): bool =
+  ## Route `b`'s subsequent requests to the recording owning `threadId`.
+  ## False, changing nothing, on a transport that does not route.
+  if b.isNil or b.setRoutingThreadIdProc.isNil:
+    return false
+  b.setRoutingThreadIdProc(threadId)
+  true
+
+proc routedArgs*(args: JsonNode; routingThreadId: int): JsonNode =
+  ## `args` as a request routed to `routingThreadId` carries them: its
+  ## `threadId` set to it (a copy; the caller's node is left alone), or
+  ## `args` itself when no routing is set (`0`), so a single-recording
+  ## session's requests stay byte-identical. The rule the desktop's single
+  ## send path applies (`dap.nim`, M42 §14.8), for the native transports.
+  if routingThreadId == 0:
+    return args
+  result = if args.isNil or args.kind != JObject: newJObject()
+           else: args.copy()
+  result["threadId"] = %routingThreadId
 
 proc disconnect*(b: BackendService) =
   ## Disconnect from the backend.

@@ -259,6 +259,12 @@ type
       ## A bounded stderr tail retained even after close releases the pipe.
     seqCounter: int
       ## Monotonically increasing sequence number for outgoing requests.
+    routingThreadId*: int
+      ## M42 §14.8: the composed thread id of the recording this session's
+      ## requests go to, stamped on every request's `threadId` by the two
+      ## send primitives below (`routedArgs`); `0`, the default, sends every
+      ## request as it was given. Set through
+      ## `BackendService.setRoutingThreadId` when the user switches process.
     closed: bool
       ## `close` has run: a second call (a host that closes the session it
       ## also handed to an SDK that disconnects it) does nothing.
@@ -850,6 +856,9 @@ proc sendDapRequest*(backend: DapStdioBackend; command: string;
   ## The wait for a ``SilentOperationCommands`` request's response is an
   ## operation read: untimed when ``bound.untimedOperations`` says so.
   let operation = command in SilentOperationCommands
+  # ROUTED FIRST, so a kept answer is this process's: the key includes the
+  # thread id the request goes out with.
+  let args = routedArgs(args, backend.routingThreadId)
   # A KEPT ANSWER is this stop's answer to this very request.
   let kept = backend.keptAnswer(command, args)
   if not kept.isNil:
@@ -913,6 +922,7 @@ proc sendDapRequestNoResponse*(backend: DapStdioBackend; command: string;
   ## event, passes it to ``waitForEvent`` as ``answerOf`` so that the refusal
   ## ends the wait.  DISCARDABLE because every other caller synchronises on
   ## events its request always produces and has no use for it.
+  let args = routedArgs(args, backend.routingThreadId)
   inc backend.seqCounter
   let seqId = backend.seqCounter
   result = seqId
@@ -1406,7 +1416,10 @@ proc toBackendService*(backend: DapStdioBackend): BackendService =
   let b = backend  # capture for closures
 
   let sendProc = proc(command: string;
-                      args: JsonNode): BackendFuture[JsonNode] =
+                      requested: JsonNode): BackendFuture[JsonNode] =
+    # Routed here as well as in the primitives (idempotent), so the answer
+    # keys below are the routed request's.
+    let args = routedArgs(requested, b.routingThreadId)
     # A refused recording answers what the session's own construction asks
     # with a failed response carrying the engine's sentence: the ViewModels
     # already read a failed response, and building them is what shows the
@@ -1484,4 +1497,6 @@ proc toBackendService*(backend: DapStdioBackend): BackendService =
     sendProc: sendProc,
     onEventProc: onEventProc,
     disconnectProc: disconnectProc,
+    setRoutingThreadIdProc: proc(threadId: int) =
+      b.routingThreadId = threadId,
   )

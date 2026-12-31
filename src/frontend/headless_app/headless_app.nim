@@ -45,6 +45,8 @@
 
 import std/[json, options, tables]
 
+import isonim/core/async_compat   # `onComplete`, for the process list's reply
+
 import codetracer_embed
 
 import ct_docking_layout/layout_model
@@ -80,6 +82,8 @@ type
       ## hold its own `Layout` beside the session's node — two authorities
       ## for one screen (Layout-ViewModel §5.1). Holding the `Layout` here is
       ## what makes the session's arrangement and a binding's ONE value.
+    processRoutingBound: bool
+      ## `bindProcessRouting` has run for this slot's session.
 
   HeadlessApp* = ref object
     ## The application. Not reactive, on purpose: every *pane's* state is
@@ -217,6 +221,94 @@ proc openSession*(app: HeadlessApp; backend: BackendService;
   ## placed is refused here exactly as a malformed tree is.
   openSessionWith(app, backend, title, layout.clone(), clock, adopt)
 
+const ListProcessesEventNames* = ["ct/listProcesses", "CtListProcesses"]
+  ## The process-list event as the engine names it, and as
+  ## `RealBackendService` spells it in `kind`.
+
+proc bindProcessRouting*(slot: HeadlessSessionSlot): bool =
+  ## M42 §14.8, for the native front-ends: make a session of several
+  ## recordings know its processes, and make a process switch move the
+  ## requests to the chosen one. What the desktop's page installs for every
+  ## tab (`ui_js.wireSessionViewModelHooks`), here once for every native
+  ## front-end:
+  ##
+  ##   * THE PROCESS LIST: the `ct/listProcesses` event the engine sends once
+  ##     per session load (`dap_server.rs::dispatch_session_load_event`, the
+  ##     desktop's `subscribeListProcesses`), and the same answer asked for
+  ##     once now (as the VS Code extension host asks, `vscode_host`), since
+  ##     a session the host opened before handing it over may have seen that
+  ##     event go by. Both are a whole snapshot
+  ##     (`applyListProcessesResponse`), so getting both is harmless.
+  ##   * THE SWITCH: `SessionViewModel.onSwitchProcessProc`, unless a host
+  ##     installed its own — the desktop's `installSwitchProcessBridge`: the
+  ##     chosen recording's routing thread id (`entryForRecording`,
+  ##     `routingThreadId`) is set on the session's connection
+  ##     (`BackendService.setRoutingThreadId`, which stamps every later
+  ##     request's `threadId`, as `dap.nim` does for the desktop), the stale
+  ##     locals and call trace are cleared, the Event Log is reloaded, and,
+  ##     unless the switch came from a jump (`skipRunToEntryOnSwitch`), the
+  ##     new recording runs to its entry (`ct/run-to-entry`). The desktop's
+  ##     one further step, `panel_host.notifyProcessSwitched`, tells its
+  ##     WebAssembly pane core, which a native front-end does not have.
+  ##
+  ## Run when the slot opens over a session that is already ready (every
+  ## native front-end adopts one, `openSession(adopt = …)`); a host that
+  ## launches the session later calls it once the session is ready. False,
+  ## doing nothing, when the session is not ready or this ran already.
+  if slot.isNil or slot.processRoutingBound or slot.session.isNil or
+     slot.session.phase.val != dspReady:
+    return false
+  let sdk = slot.session
+  let vm = sdk.session
+  let backend = sdk.backend
+  if vm.isNil or backend.isNil:
+    return false
+  slot.processRoutingBound = true
+  if vm.onSwitchProcessProc.isNil:
+    vm.onSwitchProcessProc = proc(recordingId: string) =
+      # A recording the list does not name, or one that names no thread,
+      # leaves the routing where it was, as on the desktop (which also
+      # logs it to the page's console; a native front-end has none).
+      let entry = vm.entryForRecording(recordingId)
+      if entry.isNone:
+        return
+      let threadId = entry.get.routingThreadId()
+      if threadId == 0:
+        return
+      if not backend.setRoutingThreadId(threadId):
+        return
+      if not vm.store.isNil:
+        vm.store.locals.locals.val = @[]
+        vm.store.locals.watches.val = @[]
+        vm.store.calltrace.lines.val = @[]
+        vm.store.calltrace.heldQuery = ""
+        vm.store.supersedeCalltraceRequests()
+      if not vm.eventLogVM.isNil:
+        vm.eventLogVM.resetLog()
+      if not vm.skipRunToEntryOnSwitch:
+        discard backend.send("ct/run-to-entry", newJObject())
+  backend.onEvent proc(event: JsonNode) =
+    if sdk.phase.val == dspDisposed or event.isNil or event.kind != JObject:
+      return
+    if event{"kind"}.getStr("") notin ListProcessesEventNames:
+      return
+    let body = if event.hasKey("data"): event["data"] else: event
+    vm.applyListProcessesResponse(body)
+  # A blocking transport sends here, inside `openSession`, and may raise
+  # before `onComplete` sees the request (a time-limited connection raises
+  # `DapStalledError`). The open must not fail for it: the event above
+  # still fills the list, and a stalled engine fails the next request the
+  # host sends, where the host handles a stall.
+  try:
+    onComplete(backend.send("ct/listProcesses", newJObject()),
+      proc(response: JsonNode) =
+        if sdk.phase.val != dspDisposed and responseSucceeded(response):
+          vm.applyListProcessesResponse(responseBody(response)),
+      proc(message: string) = discard)
+  except CatchableError:
+    discard
+  true
+
 proc openSessionWith(app: HeadlessApp; backend: BackendService;
                      title: string; source: Layout; clock: ClockBase;
                      adopt: DebuggerSession): HeadlessSessionSlot =
@@ -249,6 +341,9 @@ proc openSessionWith(app: HeadlessApp; backend: BackendService;
   inc app.nextId
   app.slots.add(slot)
   app.activeId = slot.id
+  # An adopted session is ready: its processes are asked for, and a switch
+  # routes, from now on.
+  discard slot.bindProcessRouting()
   slot
 
 proc activate*(app: HeadlessApp; id: HeadlessSessionId): bool =
