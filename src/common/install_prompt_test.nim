@@ -41,6 +41,17 @@ suite "the first-run installation prompt":
     for completed in [false, true]:
       check promptResult(allWell = false, anyCompleted = completed) == "problem"
 
+  test "the headline asks only before the installation":
+    check promptHeadline("") ==
+      @["CodeTracer is not installed.", "Do you want to install it now?"]
+    var said: seq[string]
+    for status in ["installing", promptResult(true, true),
+                   promptResult(true, false), promptResult(false, true)]:
+      check promptHeadline(status).len == 1
+      check promptHeadline(status)[0] notin said
+      said.add promptHeadline(status)[0]
+    check said[1] == "CodeTracer is installed."
+
   test "a box that isn't offered isn't carried out":
     let all = InstallBoxes(path: true, desktop: true, bpf: true, agentHarbor: true)
     check both(all, InstallBoxes(desktop: true)) == InstallBoxes(desktop: true)

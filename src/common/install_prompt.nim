@@ -27,6 +27,16 @@ func promptResult*(allWell, anyCompleted: bool): string =
   elif anyCompleted: "ok"
   else: "nothing"
 
+func promptHeadline*(status: string): seq[string] =
+  ## The dialog's headline: "" before the installation, "installing" during it,
+  ## then what ``promptResult`` gave.
+  case status
+  of "": @["CodeTracer is not installed.", "Do you want to install it now?"]
+  of "installing": @["Installing CodeTracer..."]
+  of "ok": @["CodeTracer is installed."]
+  of "nothing": @["CodeTracer is not installed."]
+  else: @["CodeTracer is not completely installed."]
+
 func offeredBoxes*(linux, hasBpfPrograms, fromAppImage, ctOnPath: bool): InstallBoxes =
   ## ``hasBpfPrograms``: this build contains them; without them setting up BPF
   ## monitoring has nothing to set up. ``ctOnPath``: another `ct` than this

@@ -722,8 +722,8 @@ proc ready*(): Future[void] {.async.} =
     # the main window and Playwright tests see only subwindow.html.
     if not data.startOptions.inTest:
       config.skipInstall = isCtInstalled(config)
-      if not config.skipInstall:
-        installDialogWindow = createInstallSubwindow()
+      if promptAtStart(config):
+        openInstallDialog()
         discard await waitForResponseFromInstall()
 
   debugPrint "index: creating window"
