@@ -1249,9 +1249,9 @@ suite "CTF-P1d: the web draws each site's pie from its viewmodel":
     # surface at 0.25 / 0.7 alpha (`.session-tab`, `session_tabs.styl`),
     # which the compiled sheet writes as 0.357, and the Agent Harbor strips
     # set its opacity to 1 (`.session-tab.ah-tab:not(.active)`), so the fill
-    # under its pie is that colour composited over the strip: #dddad6 in
-    # Light, #292929 in Dark, as measured in Chromium off the session-tabs
-    # stories. No pie ground has that colour. The tab's pie keeps the
+    # under its pie is that colour composited over the strip: #d9d7d3 in
+    # Light, #292929 in Dark (the light value computed with the code's
+    # formula on today's tokens; see below). No pie ground has that colour. The tab's pie keeps the
     # window's inks (`tabPieGround`), and each must hold the 3.3:1 ink floor
     # and its drawn ring 3:1 there (`chipInkProblems`); the margins are
     # printed. The day a fill or an ink change breaks one, the tab needs a
@@ -1261,7 +1261,10 @@ suite "CTF-P1d: the web draws each site's pie from its viewmodel":
       SessionTabsSheet
     check "  .session-tab.ah-tab:not(.active)\n    opacity: 1\n" in AgentHarborSheet
     check InactiveTabFillAlpha == round(0.25 / 0.7, 3)
-    check ahPalette(dmLight).inactiveTabFill == "#dddad6"
+    # #dddad6 was measured in Chromium on the tokens before dd59a5138; with
+    # the current tokens the code's own formula gives #d9d7d3 (computed, not
+    # measured in a browser, 2026-12-30).
+    check ahPalette(dmLight).inactiveTabFill == "#d9d7d3"
     check ahPalette(dmDark).inactiveTabFill == "#292929"
     for mode in DesignMode:
       let p = ahPalette(mode)
