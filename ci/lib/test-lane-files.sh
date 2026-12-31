@@ -2052,6 +2052,8 @@ test_lane_files() {
 		# `caption_pie_test.nim` holds the web caption indicator's progress pie
 		# (`ui/caption_bar_progress.captionPieOf`) to its role and words for
 		# every agent state; JS-only because the caption is a web-only module.
+		# `ci_log_tab_wiring_test.nim` holds `ui/ci_log_tabs`, the CI log tabs'
+		# hold on their `EditorVM` files; JS-only through `types.nim`'s maps.
 		# `component_ids_across_sessions_test.nim` (#835) imports `utils.nim`,
 		# whose `generateId` reads every tab's `componentMapping` through the same
 		# JS-only `Data`; it holds editor and diff ids unique across the window.
@@ -2064,6 +2066,7 @@ test_lane_files() {
 			src/frontend/tests/acp_notification_test.nim \
 			src/frontend/tests/acp_sessions_per_client_test.nim \
 			src/frontend/tests/caption_pie_test.nim \
+			src/frontend/tests/ci_log_tab_wiring_test.nim \
 			src/frontend/tests/component_ids_across_sessions_test.nim \
 			src/frontend/tests/component_registry_binding_test.nim \
 			src/frontend/tests/dap_refusal_surfaces_test.nim \

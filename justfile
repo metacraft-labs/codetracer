@@ -2365,6 +2365,7 @@ test-frontend-js:
   debug_toolbar_tooltips_test="$(mktemp "${TMPDIR:-/tmp}/codetracer-debug-toolbar-tooltips-test.XXXXXX.js")"
   component_registry_binding_test="$(mktemp "${TMPDIR:-/tmp}/codetracer-component-registry-binding-test.XXXXXX.js")"
   component_ids_across_sessions_test="$(mktemp "${TMPDIR:-/tmp}/codetracer-component-ids-across-sessions-test.XXXXXX.js")"
+  ci_log_tab_wiring_test="$(mktemp "${TMPDIR:-/tmp}/codetracer-ci-log-tab-wiring-test.XXXXXX.js")"
   stop_command_test="$(mktemp "${TMPDIR:-/tmp}/codetracer-stop-command-test.XXXXXX.js")"
   caption_pie_test="$(mktemp "${TMPDIR:-/tmp}/codetracer-caption-pie-test.XXXXXX.js")"
   run_to_cursor_test="$(mktemp "${TMPDIR:-/tmp}/codetracer-run-to-cursor-test.XXXXXX.js")"
@@ -2375,7 +2376,7 @@ test-frontend-js:
   # part-way through it can let the lane end without its result.
   html_sinks_done="$(mktemp "${TMPDIR:-/tmp}/codetracer-html-sinks-done.XXXXXX")"
   dap_refusal_test="$(mktemp "${TMPDIR:-/tmp}/codetracer-dap-refusal-test.XXXXXX.js")"
-  trap '_ct_rc=$?; rm -f "$nim_sourcemap_test" "$nim_c_listing_test" "$frontend_lang_test" "$scratchpad_dispatch_test" "$target_axes_js_test" "$ipc_registry_test" "$monaco_operations_test" "$desktop_list_operations_test" "$formatted_source_view_test" "$shortcut_presets_test" "$shortcut_dialog_test" "$about_dialog_test" "$debug_toolbar_tooltips_test" "$component_registry_binding_test" "$component_ids_across_sessions_test" "$stop_command_test" "$caption_pie_test" "$run_to_cursor_test" "$html_sinks_probe" "$dap_refusal_test"; if [ ! -s "$html_sinks_done" ]; then echo "test-frontend-js: htmlSinks.test.mjs did not finish with its assertion count right (a suite before it stopped the lane, it stopped part-way, or its count was off), so this lane fails" >&2; _ct_rc=1; fi; rm -f "$html_sinks_done"; ct_remove_scratch_codetracer_home frontend-js; ct_user_state_guard_exit frontend-js "$_ct_rc"' EXIT
+  trap '_ct_rc=$?; rm -f "$nim_sourcemap_test" "$nim_c_listing_test" "$frontend_lang_test" "$scratchpad_dispatch_test" "$target_axes_js_test" "$ipc_registry_test" "$monaco_operations_test" "$desktop_list_operations_test" "$formatted_source_view_test" "$shortcut_presets_test" "$shortcut_dialog_test" "$about_dialog_test" "$debug_toolbar_tooltips_test" "$component_registry_binding_test" "$component_ids_across_sessions_test" "$ci_log_tab_wiring_test" "$stop_command_test" "$caption_pie_test" "$run_to_cursor_test" "$html_sinks_probe" "$dap_refusal_test"; if [ ! -s "$html_sinks_done" ]; then echo "test-frontend-js: htmlSinks.test.mjs did not finish with its assertion count right (a suite before it stopped the lane, it stopped part-way, or its count was off), so this lane fails" >&2; _ct_rc=1; fi; rm -f "$html_sinks_done"; ct_remove_scratch_codetracer_home frontend-js; ct_user_state_guard_exit frontend-js "$_ct_rc"' EXIT
   echo "Running Nim Source Map V3 frontend tests..."
   nim -d:nodejs -d:chronicles_enabled=off -d:ctIndex -d:server \
     --out:"$nim_sourcemap_test" js src/frontend/tests/nim_sourcemap_test.nim
@@ -2503,6 +2504,15 @@ test-frontend-js:
   nim -d:nodejs -d:chronicles_enabled=off -d:ctRenderer -d:ctInExtension \
     --out:"$component_ids_across_sessions_test" js src/frontend/tests/component_ids_across_sessions_test.nim
   node src/frontend/tests/jsdom-run.mjs "$component_ids_across_sessions_test"
+  echo ""
+  # A CI log tab and the `EditorVM` file it shows (`ui/ci_log_tabs`): closing
+  # the tab closes the file, the shown tab's file is the active one, and a
+  # shown source tab makes none active. Over jsdom for the same IsoNim
+  # `core/nondet` reason as the suite above.
+  echo "Running CI log tab wiring tests..."
+  nim -d:nodejs -d:chronicles_enabled=off -d:ctRenderer -d:ctInExtension \
+    --out:"$ci_log_tab_wiring_test" js src/frontend/tests/ci_log_tab_wiring_test.nim
+  node src/frontend/tests/jsdom-run.mjs "$ci_log_tab_wiring_test"
   echo ""
   # *Stop* leaves Debug mode for Edit mode. `renderer.nim`'s `stopAction` was
   # `discard` from the initial open-source commit while `SHIFT+F5` dispatched

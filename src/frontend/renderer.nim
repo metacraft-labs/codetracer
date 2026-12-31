@@ -14,6 +14,9 @@ import
   # not drag the `ui/` tree in — `ui/` modules import THIS one, not the other
   # way round, and that direction is preserved.
   ui / stop_command,
+  # `ui/ci_log_tabs` is a leaf too (`../types` + the `EditorVM`), for the
+  # layout reset's CI log tabs.
+  ui / ci_log_tabs,
   communication, dap,
   event_helpers,
   .. / common / ct_event,
@@ -468,6 +471,13 @@ proc resetLayoutState*(data: Data) =
         component.unregister()
       except:
         cwarn fmt"layout: unregister failed for {content}#{id}: {getCurrentExceptionMsg()}"
+
+  # The CI log tabs go with the layout, so their virtual files are closed. A
+  # CI log tab the rebuilt layout restores is a new component with no log URI
+  # (`utils.makeComponent` gives a `Content.CiLog` component none), so nothing
+  # would show the old file, and left open it would stay the active file of
+  # its `EditorVM`.
+  ciLogTabsClosed(ciLogTabIds(data.ui.componentMapping[Content.CiLog]))
 
   if not data.ui.layout.isNil:
     try:

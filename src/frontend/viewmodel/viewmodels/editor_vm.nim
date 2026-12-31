@@ -219,10 +219,25 @@ proc openVirtualFile*(vm: EditorVM; tab: VirtualFileTab) =
     hook(nextTab)
 
 proc activateVirtualFile*(vm: EditorVM; uri: string) =
+  ## Makes the open virtual file `uri` the active one: a front end calls this
+  ## when that file's tab becomes the shown tab of its stack. A `uri` that is
+  ## not open is ignored.
   let tabs = vm.virtualFiles.val
   let idx = findVirtualFileIdx(tabs, uri)
   if idx >= 0:
     vm.activeVirtualUri.val = uri
+
+proc deactivateVirtualFile*(vm: EditorVM) =
+  ## No virtual file is the active one any more: a front end calls this when
+  ## a source tab becomes the shown tab. The virtual files stay open.
+  ## `activeFileName` then names the debugger's file again, and a log that
+  ## gains lines or is refilled no longer moves `cursorLine` and `scrollTop`.
+  ##
+  ## A procedure of its own rather than `activateVirtualFile(vm, "")`:
+  ## `activateVirtualFile` ignores a URI that is not open, and "" is such a
+  ## URI. Giving that one value the opposite meaning would make a caller that
+  ## passes an empty or stale URI clear the active file without saying so.
+  vm.activeVirtualUri.val = ""
 
 proc closeVirtualFile*(vm: EditorVM; uri: string) =
   var tabs = vm.virtualFiles.val

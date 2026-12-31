@@ -18,6 +18,7 @@ from ./pane_host_lookup import tabOfPaneHost
 import isonim/web/web_renderer
 import ../viewmodel/page_lifetime
 import ./panel_host
+from ./ci_log_tabs import rememberCiLogTab
 from ../viewmodel/session_vm import SessionViewModel
 from ../viewmodel/backend/mock_backend import newMockBackendService, toBackendService
 from ../viewmodel/store/replay_data_store import createReplayDataStore
@@ -256,8 +257,12 @@ setPanelRenderer(Content.CiLog,
        session: SessionViewModel): dom_api.Element =
     let comp = ciLogComponentForHost(host)
     let uri = if not comp.isNil and not comp.logUri.isNil: $comp.logUri else: ""
-    renderCiLogTab[WebRenderer, dom_api.Element](r,
-      editorVMForLogHost(host, session), uri))
+    let editor = editorVMForLogHost(host, session)
+    # The layout closes and activates this file through the tab's id
+    # (`ui/ci_log_tabs`).
+    if not comp.isNil:
+      rememberCiLogTab(comp.id, editor, uri)
+    renderCiLogTab[WebRenderer, dom_api.Element](r, editor, uri))
 
 method register*(self: CIComponent, api: MediatorWithSubscribers) =
   self.api = api

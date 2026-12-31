@@ -6,7 +6,7 @@ import
   # the panel host (`ui/panel_host`).
   trace, event_log, terminal_output,
   repl, request_panel, trace_log, scratchpad, filesystem,
-  test_results, constraints, ci_panel,
+  test_results, constraints, ci_panel, ci_log_tabs,
   frame_viewer, pixel_history, cell_history, shader_debug, video_player,
   vcs, unified_diff, verification,
   agent_activity, agent_workspace,
@@ -1313,6 +1313,38 @@ proc mountComponentContainer(host: Element, componentId: cstring) =
   host.appendChild(inner)
 
 
+proc watchEditorStackActivation(stack: GoldenContentItem)
+
+proc reconcileCiLogTabsAfterSwap(data: Data) =
+  ## After `swapLayout` built the new layout: only a CI log tab that is the
+  ## shown tab of its stack keeps its file active
+  ## (`ci_log_tabs.ciLogTabsRearranged`), and every stack that holds source or
+  ## CI log tabs gets the activation listener. The editor registration
+  ## attaches that listener only when its tab is the first open editor
+  ## (`openComponentIds[EditorView].len == 1`), which a swap does not make
+  ## true again, so without this a stack of the new layout would not report
+  ## its tab changes.
+  if data.ui.layout.isNil or data.ui.layout.groundItem.isNil:
+    return
+  var shown: seq[int] = @[]
+  var pending: seq[GoldenContentItem] = @[data.ui.layout.groundItem]
+  while pending.len > 0:
+    let item = pending.pop()
+    if item.isNil:
+      continue
+    if item.isComponent:
+      let state = cast[GoldenItemState](item.toConfig().componentState)
+      let stack = item.parent
+      if not state.isNil and state.content in {Content.EditorView, Content.CiLog} and
+         not stack.isNil and stack.isStack:
+        watchEditorStackActivation(stack)
+        if state.content == Content.CiLog and stack.getActiveContentItem() == item:
+          shown.add state.id
+    for child in item.contentItems:
+      pending.add child
+  ci_log_tabs.ciLogTabsRearranged(
+    ci_log_tabs.ciLogTabIds(data.ui.componentMapping[Content.CiLog]), shown)
+
 proc swapLayout*(data: Data, config: GoldenLayoutResolvedConfig) =
   ## Hand GoldenLayout a WHOLE new layout, and say so while it happens.
   ##
@@ -1350,6 +1382,7 @@ proc swapLayout*(data: Data, config: GoldenLayoutResolvedConfig) =
     data.ui.layout.loadLayout(config)
   finally:
     data.ui.isLoadingLayout = false
+  reconcileCiLogTabsAfterSwap(data)
 
 proc unpinAllPanels*(data: Data) =
   ## Put every panel pinned to a screen edge back into the GoldenLayout tree.
@@ -1630,6 +1663,13 @@ proc closeLayoutTab*(data: Data, content: Content, id: int) =
   if content == Content.UnifiedDiff:
     unified_diff.forgetDocumentSections(id)
     unified_diff.forgetUnifiedDiffTab(tabScopedKey(data.activeSession, id))
+
+  # A closed CI log tab closes its virtual file in the `EditorVM` it rendered
+  # from. Left open, that file stayed the active one, so the tab's
+  # `activeFileName` (the source identity `SourceVM` reads) named the
+  # `ct-ci://` log for good.
+  if content == Content.CiLog:
+    ci_log_tabs.ciLogTabClosed(id)
 
   # remove component from registry
   discard jsDelete(data.ui.componentMapping[content][id])
@@ -2084,11 +2124,17 @@ proc registerOpenComponent(state: GoldenItemState) =
   if data.ui.openComponentIds[state.content].find(state.id) == -1:
     data.ui.openComponentIds[state.content].add(state.id)
 
+proc sourceTabShown() =
+  ## A source tab is shown, so no CI log of this tab group is the active file.
+  ci_log_tabs.sourceTabActivated(
+    ci_log_tabs.ciLogTabIds(data.ui.componentMapping[Content.CiLog]))
+
 proc editorTabActivated(editorPath: cstring) =
   ## An editor tab became its stack's active tab (GoldenLayout's
   ## `activeContentItemChanged` on the editor's stack, or the native
   ## renderer's): the editor service, the flow, the generated-code listing
   ## and the tab history follow it.
+  sourceTabShown()
   if not data.ui.editors.hasKey(editorPath): return
   cdebug "layout: tab changed: active = " & $editorPath
   data.services.editor.active = editorPath
@@ -2123,6 +2169,31 @@ proc editorTabActivated(editorPath: cstring) =
     # because existing tab is added to history only if the user keeps it open
     # if the user switch to another tab before the limit expires - the tab should not be added to history
     data.services.editor.eventuallyUpdateTabHistory(tab)
+
+proc editorStackItemActivated(item: GoldenContentItem) =
+  ## A tab became the active tab of a stack that holds source or CI log
+  ## tabs (GoldenLayout's `activeContentItemChanged`).
+  let componentState = item.toConfig().componentState
+  case componentState.content.to(Content)
+  of Content.EditorView:
+    editorTabActivated(componentState.fullPath.to(cstring))
+  of Content.CiLog:
+    ci_log_tabs.ciLogTabActivated(componentState.id.to(int))
+  else:
+    discard
+
+proc jsHasActivationWatch(stack: GoldenContentItem): bool {.importjs: "(#.__ctActivationWatched === true)".}
+proc jsSetActivationWatch(stack: GoldenContentItem) {.importjs: "#.__ctActivationWatched = true".}
+
+proc watchEditorStackActivation(stack: GoldenContentItem) =
+  ## Listens, once per stack, for the stack's active tab changing. Once: an
+  ## editor and a CI log tab can share a stack, and a second listener would
+  ## activate every tab twice.
+  if stack.isNil or jsHasActivationWatch(stack):
+    return
+  jsSetActivationWatch(stack)
+  stack.toJs.on(cstring"activeContentItemChanged") do (event: GoldenContentItem):
+    editorStackItemActivated(event)
 
 proc genericTabTitle(state: GoldenItemState): cstring =
   ## A generic pane's tab title, as both layout renderers set it: a diff's
@@ -2342,6 +2413,8 @@ proc nativePaneActivated(host: kdom.Element; state: GoldenItemState) =
   ## handler does.
   if state.content == Content.EditorView and state.isEditor:
     editorTabActivated(state.fullPath)
+  elif state.content == Content.CiLog:
+    ci_log_tabs.ciLogTabActivated(state.id)
 
 proc updateNativeLayoutSize*() =
   ## The native renderer's `updateSize`, for the places that call
@@ -2568,16 +2641,7 @@ proc initGoldenLayout(root: kdom.Element;
           data.ui.activeEditorPanel = editorPanel
 
         if data.ui.openComponentIds[state.content].len == 1:
-          # add activeContentItemChanged event handler
-          editorPanel.toJs.on(cstring"activeContentItemChanged") do (event:  GoldenContentItem):
-            let config = event.toConfig()
-            let componentState = config.componentState
-
-            if componentState.content.to(Content) != Content.EditorView:
-              return
-
-            let editorPath = componentState.fullPath.to(cstring)
-            editorTabActivated(editorPath)
+          watchEditorStackActivation(editorPanel)
 
       # M21: Attach "Send to Window" context menu to the tab.
       addPanelTransferContextMenu(tab, cast[GoldenContentItem](tab.contentItem))
@@ -2657,6 +2721,10 @@ proc initGoldenLayout(root: kdom.Element;
       markPanelTab(tab.element, state.content)
       injectPinButton(tab.element, proc() =
         pinPanel(cast[GoldenLayout](layout), genericContentItem, AutoHideEdge.Left))
+      if state.content == Content.CiLog:
+        # A CI log tab can open in a stack no editor has been in, and the
+        # stack's active tab is what makes its log the active file.
+        watchEditorStackActivation(cast[GoldenContentItem](tab.contentItem.parent))
       if state.content == Content.LowLevelCode:
         let curSession = panelSession()
         if not curSession.isNil and not curSession.lowLevelCodeVM.isNil:
@@ -2762,6 +2830,29 @@ proc wireGoldenLayoutEvents(layout: GoldenLayout) =
       persistAutoHideState()
 
     dispatchLayoutUpdated()
+
+  # A TAB PRESSED WHILE IT IS ALREADY ITS STACK'S SHOWN TAB changes no
+  # stack's active tab, so `activeContentItemChanged` is silent; GoldenLayout
+  # 2.6 still focuses it (`Tab.notifyFocus` -> `Stack.setActiveComponentItem
+  # (item, true)` -> `setFocusedComponentItem` -> `ComponentItem.setFocused`),
+  # and that emits the bubbling `focus` this hears. It is how a CI log shown
+  # in one stack becomes the active file again after a source tab of another
+  # stack was shown. A source tab here only clears the CI logs: on a press
+  # that does change the shown tab, `focus` follows the stack's
+  # `activeContentItemChanged`, which already ran `editorTabActivated`, and a
+  # second run would count the tab in the tab history twice. Neither handler
+  # activates or focuses a GoldenLayout item, so they cannot feed each other.
+  layout.on(cstring"focus") do (event: js):
+    let target = cast[GoldenContentItem](event.target)
+    if target.isNil or not target.isComponent:
+      return
+    let state = cast[GoldenItemState](target.toConfig().componentState)
+    if state.isNil:
+      return
+    if state.content == Content.CiLog:
+      ci_log_tabs.ciLogTabActivated(state.id)
+    elif state.content == Content.EditorView:
+      sourceTabShown()
 
   layout.on(cstring"stackCreated") do (event: js):
     cdebug "layout event: stackCreated"

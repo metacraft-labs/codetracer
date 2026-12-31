@@ -42,6 +42,7 @@ from ../lsp_router import unregisterLspEditor
 from ./test_results import forgetTestResultsVM
 from ./ci_panel import forgetCiPanelVM
 from ./cell_history import forgetTerminalOutputCell
+from ./ci_log_tabs import ciLogTabsClosed, ciLogTabIds
 
 import kdom except Location
 
@@ -519,6 +520,9 @@ proc closeSession*(data: Data, targetIndex: int) =
   # that is still subscribed can write into the panel of a session the user
   # has already closed (#612).
   if not closingSession.ui.isNil:
+    # Its CI log tabs go with it, and so do their virtual files: the
+    # `EditorVM` a tab drew may outlive the tab group (`ui/ci_log_tabs`).
+    ciLogTabsClosed(ciLogTabIds(closingSession.ui.componentMapping[Content.CiLog]))
     for content, mapping in closingSession.ui.componentMapping:
       if mapping.isNil:
         continue

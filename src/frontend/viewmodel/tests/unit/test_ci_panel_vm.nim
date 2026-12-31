@@ -370,3 +370,65 @@ suite "CiPanelVM & Virtual-File Logs (CTFEAT-M4)":
     var tab = VirtualFileTab(lines: @[plainStdout, onStderr, plainStderr])
     tab.recomputeErrorIndices()
     check tab.errorLineIndices == @[2]
+
+  test "a source tab becoming active leaves the CI log open but no longer active, and the log stops moving the cursor":
+    # The desktop's editor stack calls `deactivateVirtualFile` when a source
+    # tab becomes the shown tab, and `activateVirtualFile` when a CI log tab
+    # does. While no log is active, `activeFileName` (which `SourceVM` reads
+    # as the source's identity) names the debugger's file, and neither a live
+    # chunk nor a refill of the log moves the editor's cursor.
+    let store = newTestStore()
+    let editor = createEditorVM(store)
+    let vm = createCiPanelVM(editor)
+    defer:
+      vm.dispose()
+      editor.dispose()
+
+    vm.setAuthenticated("dev@acme.test", "default", @[])
+    vm.setRuns(parseRunsJson(parseJson(SampleRunsJson)))
+    let run47 = "aaaa0001-0000-0000-0000-000000000047"
+    vm.setRunLogs(run47, @[
+      parseAnsiLogLine(1, "$ make integration-tests", "10:15:02", "stdout", some(2001)),
+    ], lastSequence = 1, isFinal = false)
+    let tab = vm.openRunLog(run47)
+    check tab.autoTail == true
+    check editor.activeFileName.val == tab.uri
+
+    editor.deactivateVirtualFile()
+    check editor.activeVirtualUri.val == ""
+    check editor.activeVirtualFile.val.isNone
+    check editor.hasOpenVirtualFile.val == false
+    check editor.activeFileName.val == store.debugger.val.location.file
+    check editor.activeFileName.val != tab.uri
+    check editor.virtualFiles.val.len == 1
+
+    # Follow output while the log is not shown: the lines land in the log,
+    # the cursor stays where the source editor left it.
+    editor.cursorLine.val = 7
+    editor.scrollTop.val = 0
+    vm.applyLiveLogChunk(run47, @[
+      parseAnsiLogLine(2, "Running suite 1/2...", "10:15:05", "stdout", some(2001)),
+      parseAnsiLogLine(3, "Running suite 2/2...", "10:15:07", "stdout", some(2001)),
+    ], sequence = 2, isFinal = false)
+    check editor.virtualFiles.val[0].lines.len == 3
+    check editor.cursorLine.val == 7
+    check editor.scrollTop.val == 0
+
+    # A refill (`ct ci logs` answering late) does not move it either.
+    vm.refreshOpenLogTabs(run47)
+    check editor.virtualFiles.val[0].lines.len == 3
+    check editor.cursorLine.val == 7
+
+    # The log tab is shown again: it is the active file and follows output.
+    editor.activateVirtualFile(tab.uri)
+    check editor.activeFileName.val == tab.uri
+    vm.applyLiveLogChunk(run47, @[
+      parseAnsiLogLine(4, "All integration tests passed!", "10:15:09", "stdout", some(2001)),
+    ], sequence = 3, isFinal = false)
+    check editor.cursorLine.val == 4
+
+    # Closing it forgets it, and `activeFileName` is the debugger's file again.
+    editor.closeVirtualFile(tab.uri)
+    check editor.virtualFiles.val.len == 0
+    check editor.activeVirtualUri.val == ""
+    check editor.activeFileName.val == store.debugger.val.location.file
