@@ -1,15 +1,16 @@
 ## token_model.nim — Unified, renderer-neutral syntax highlighting token model.
 ##
-## Shared by every CodeTracer front-end (TUI, GPUI, ZGUI, WebUI Monaco
-## replacement) and exercisable 100% headlessly without C FFI, I/O, or a
-## renderer. Compiles under C, JS, and WASM.
+## Exercisable 100% headlessly without C FFI, I/O, or a renderer. Compiles
+## under C, JS, and WASM.
 ##
 ## Re-exports the single canonical `TokenClass` enum from
 ## `viewmodel/syntax/token_class.nim`, extends it with the exact 23 LSP semantic
 ## token types and 10 modifiers matching `nim-langserver` and
 ## `src/frontend/languages/nimSemanticTokens.js`, defines the 4-layer precedence
-## lattice (`hlLexical < hlTreeSitter < hlInjection < hlSemantic`), and
-## provides deterministic projection helpers for every front-end surface.
+## lattice (`hlLexical < hlTreeSitter < hlInjection < hlSemantic`) and the
+## `ResolvedSpan` the core answers with. A consumer reads `ResolvedSpan`s
+## directly: the one in the product is `rich_html_bridge`, which colours
+## fenced code blocks.
 
 import std/[strutils, unicode]
 import ./token_class
@@ -83,47 +84,6 @@ type
     layer*: HighlightLayer
     languageId*: string
 
-  TuiSpan* = object
-    ## Terminal projection of a `ResolvedSpan` (cell-addressed).
-    startCell*: int
-    endCell*: int
-    class*: TokenClass
-    hasSemantic*: bool
-    semanticType*: SemanticTokenType
-    modifiers*: set[SemanticModifier]
-    layer*: HighlightLayer
-    languageId*: string
-
-  GpuiRun* = object
-    ## GPUI / ZGUI text-run projection of a line's `ResolvedSpan`s.
-    ## Concatenating `.text` across all runs reproduces the exact line text.
-    text*: string
-    startByte*: int
-    endByte*: int
-    startCell*: int
-    endCell*: int
-    class*: TokenClass
-    hasSemantic*: bool
-    semanticType*: SemanticTokenType
-    modifiers*: set[SemanticModifier]
-    layer*: HighlightLayer
-    languageId*: string
-
-  WebSpan* = object
-    ## WebUI (Monaco replacement) projection carrying deterministic CSS classes
-    ## plus byte/cell ranges and semantic metadata.
-    startByte*: int
-    endByte*: int
-    startCell*: int
-    endCell*: int
-    cssClasses*: seq[string]
-    class*: TokenClass
-    hasSemantic*: bool
-    semanticType*: SemanticTokenType
-    modifiers*: set[SemanticModifier]
-    layer*: HighlightLayer
-    languageId*: string
-
 const
   SemanticTokenTypeCount* =
     ord(high(SemanticTokenType)) - ord(low(SemanticTokenType)) + 1
@@ -153,10 +113,6 @@ func parseSemanticModifier*(name: string): tuple[ok: bool, kind: SemanticModifie
     if $m == name:
       return (true, m)
   (false, smDeclaration)
-
-func modifierBitmask*(mods: set[SemanticModifier]): int =
-  for m in mods:
-    result = result or (1 shl ord(m))
 
 func semanticTypeToTokenClass*(stt: SemanticTokenType;
                                mods: set[SemanticModifier] = {}): TokenClass =
@@ -310,31 +266,6 @@ proc syntaxCellOffsetAtByte*(line: string; byteOffset: int; tabSize: int;
     else:
       result += max(1, width(s))
 
-func tokenClassCssSlug*(cls: TokenClass): string =
-  case cls
-  of tcPlain: "plain"
-  of tcKeyword: "keyword"
-  of tcType: "type"
-  of tcString: "string"
-  of tcNumber: "number"
-  of tcComment: "comment"
-  of tcIdentifier: "identifier"
-  of tcOperator: "operator"
-  of tcPunctuation: "punctuation"
-  of tcStringEscape: "string-escape"
-  of tcBracket: "bracket"
-  of tcTag: "tag"
-  of tcTypeIdentifier: "type-identifier"
-  of tcKeywordType: "keyword-type"
-  of tcCommentDoc: "comment-doc"
-  of tcRegexp: "regexp"
-  of tcVariable: "variable"
-  of tcNamespace: "namespace"
-  of tcAttributeName: "attribute-name"
-  of tcMetatag: "metatag"
-  of tcFunction: "function"
-  of tcKeywordOperator: "keyword-operator"
-
 func coalesceResolvedSpans*(spans: openArray[ResolvedSpan]): seq[ResolvedSpan] =
   ## Drop empty spans and merge adjacent spans whose classification, semantic
   ## metadata, layer, and language all agree.
@@ -355,150 +286,3 @@ func coalesceResolvedSpans*(spans: openArray[ResolvedSpan]): seq[ResolvedSpan] =
       result[^1].endCell = sp.endCell
     else:
       result.add sp
-
-func toTuiSpans*(spans: openArray[ResolvedSpan]): seq[TuiSpan] =
-  ## Project `ResolvedSpan`s to terminal cell spans (dropping `tcPlain` spans
-  ## without semantic metadata, and coalescing adjacent identical spans).
-  result = @[]
-  for sp in spans:
-    if sp.endCell <= sp.startCell:
-      continue
-    if sp.class == tcPlain and not sp.hasSemantic:
-      continue
-    if result.len > 0 and
-       result[^1].endCell == sp.startCell and
-       result[^1].class == sp.class and
-       result[^1].hasSemantic == sp.hasSemantic and
-       (not sp.hasSemantic or result[^1].semanticType == sp.semanticType) and
-       result[^1].modifiers == sp.modifiers and
-       result[^1].layer == sp.layer and
-       result[^1].languageId == sp.languageId:
-      result[^1].endCell = sp.endCell
-    else:
-      result.add TuiSpan(
-        startCell: sp.startCell,
-        endCell: sp.endCell,
-        class: sp.class,
-        hasSemantic: sp.hasSemantic,
-        semanticType: sp.semanticType,
-        modifiers: sp.modifiers,
-        layer: sp.layer,
-        languageId: sp.languageId)
-
-proc toGpuiRuns*(line: string; spans: openArray[ResolvedSpan];
-                 tabSize: int; width: CellWidth): seq[GpuiRun] =
-  ## Project `ResolvedSpan`s over `line` into contiguous text runs covering
-  ## 100% of `line` (plain gaps filled with `tcPlain`). Shared by GPUI and ZGUI.
-  result = @[]
-  if line.len == 0:
-    return
-  var at = 0
-  for sp in spans:
-    let s = clamp(sp.startByte, 0, line.len)
-    let e = clamp(sp.endByte, s, line.len)
-    if e <= s or e <= at:
-      continue
-    let effStart = max(s, at)
-    if effStart > at:
-      let gapStartCell = syntaxCellOffsetAtByte(line, at, tabSize, width)
-      let gapEndCell = syntaxCellOffsetAtByte(line, effStart, tabSize, width)
-      result.add GpuiRun(
-        text: line[at ..< effStart],
-        startByte: at,
-        endByte: effStart,
-        startCell: gapStartCell,
-        endCell: gapEndCell,
-        class: tcPlain,
-        hasSemantic: false,
-        modifiers: {},
-        layer: hlLexical,
-        languageId: sp.languageId)
-    let startCell = if effStart == s and sp.endCell > sp.startCell: sp.startCell
-                    else: syntaxCellOffsetAtByte(line, effStart, tabSize, width)
-    let endCell = if effStart == s and sp.endCell > sp.startCell: sp.endCell
-                  else: syntaxCellOffsetAtByte(line, e, tabSize, width)
-    result.add GpuiRun(
-      text: line[effStart ..< e],
-      startByte: effStart,
-      endByte: e,
-      startCell: startCell,
-      endCell: endCell,
-      class: sp.class,
-      hasSemantic: sp.hasSemantic,
-      semanticType: sp.semanticType,
-      modifiers: sp.modifiers,
-      layer: sp.layer,
-      languageId: sp.languageId)
-    at = e
-  if at < line.len:
-    let lang = if spans.len > 0: spans[^1].languageId else: ""
-    result.add GpuiRun(
-      text: line[at .. ^1],
-      startByte: at,
-      endByte: line.len,
-      startCell: syntaxCellOffsetAtByte(line, at, tabSize, width),
-      endCell: syntaxCellOffsetAtByte(line, line.len, tabSize, width),
-      class: tcPlain,
-      hasSemantic: false,
-      modifiers: {},
-      layer: hlLexical,
-      languageId: lang)
-
-func cssClassesForSpan*(sp: ResolvedSpan): seq[string] =
-  ## Deterministic CSS class list for WebUI (Monaco replacement) rendering.
-  result = @["ct-tok-" & tokenClassCssSlug(sp.class)]
-  if sp.hasSemantic:
-    result.add "ct-sem-" & $sp.semanticType
-  for m in SemanticModifier:
-    if m in sp.modifiers:
-      result.add "ct-mod-" & $m
-  if sp.layer == hlInjection:
-    result.add "ct-layer-injection"
-  elif sp.layer == hlSemantic:
-    result.add "ct-layer-semantic"
-  if sp.languageId.len > 0:
-    result.add "ct-lang-" & sp.languageId
-
-func toWebCssClasses*(spans: openArray[ResolvedSpan]): seq[WebSpan] =
-  ## Project `ResolvedSpan`s to WebUI CSS-classified spans.
-  result = newSeqOfCap[WebSpan](spans.len)
-  for sp in spans:
-    if sp.endByte <= sp.startByte:
-      continue
-    if sp.class == tcPlain and not sp.hasSemantic:
-      continue
-    result.add WebSpan(
-      startByte: sp.startByte,
-      endByte: sp.endByte,
-      startCell: sp.startCell,
-      endCell: sp.endCell,
-      cssClasses: cssClassesForSpan(sp),
-      class: sp.class,
-      hasSemantic: sp.hasSemantic,
-      semanticType: sp.semanticType,
-      modifiers: sp.modifiers,
-      layer: sp.layer,
-      languageId: sp.languageId)
-
-func toWebSemanticTokens*(lineSpans: openArray[seq[ResolvedSpan]]): seq[int] =
-  ## Encode resolved semantic spans (in line-local byte coordinates) into the
-  ## exact 5-int delta-encoded LSP / Monaco wire format matching
-  ## `src/frontend/languages/nimSemanticTokens.js`.
-  result = @[]
-  var prevLine = 0
-  var prevStart = 0
-  for lineIdx, spans in lineSpans:
-    for sp in spans:
-      if not sp.hasSemantic or sp.endByte <= sp.startByte:
-        continue
-      let deltaLine = lineIdx - prevLine
-      let deltaStart = if deltaLine == 0: sp.startByte - prevStart
-                       else: sp.startByte
-      let length = sp.endByte - sp.startByte
-      result.add deltaLine
-      result.add deltaStart
-      result.add length
-      result.add ord(sp.semanticType)
-      result.add modifierBitmask(sp.modifiers)
-      prevLine = lineIdx
-      prevStart = sp.startByte

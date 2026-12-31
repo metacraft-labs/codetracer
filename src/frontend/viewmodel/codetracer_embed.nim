@@ -644,10 +644,10 @@ export about_vm
 # Unified Syntax Highlighting Core (Architecture/Unified-Syntax-Highlighting.md):
 # the single headless-exercisable syntax highlighting ViewModel, 4-layer
 # precedence model (`hlLexical < hlTreeSitter < hlInjection < hlSemantic`),
-# LSP semantic token decoder/cache (`pkSemanticTokens`), nested injection
-# scanner, and TUI / GPUI / ZGUI / WebUI projections. Pure Nim (zero C FFI,
-# zero I/O, compiles under C, JS, and WASM); native targets attach the
-# incremental Tree-sitter engine (`syntax/ts_incremental.newTreeSitterBackend`).
+# LSP semantic token decoder/cache (`pkSemanticTokens`) and nested injection
+# scanner. Pure Nim (zero C FFI, zero I/O, compiles under C, JS, and WASM);
+# native targets attach the incremental Tree-sitter engine
+# (`syntax/ts_incremental.newTreeSitterBackend`).
 import syntax/syntax_highlight_vm
 export syntax_highlight_vm except normalizeLanguageId
 

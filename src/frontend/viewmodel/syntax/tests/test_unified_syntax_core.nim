@@ -49,6 +49,30 @@ proc buildBigNimDoc(targetLines: int): string =
     lines += 9
     inc fnIdx
 
+proc viewportLines(vm: SyntaxHighlightVM; firstLine, rowCount: int): seq[string] =
+  ## Lines `[firstLine ..< firstLine + rowCount)` (1-based) of `vm.rope`, the
+  ## line texts the suites match spans against.
+  result = newSeq[string](max(0, rowCount))
+  if rowCount <= 0: return
+  let totalLines = vm.lineCount
+  let startLine0 = max(0, firstLine - 1)
+  let actualRows = min(rowCount, max(0, totalLines - startLine0))
+  if actualRows <= 0: return
+  let vpStart = vm.rope.lineStartOffset(startLine0)
+  let vpEnd = if startLine0 + actualRows < totalLines:
+                vm.rope.lineStartOffset(startLine0 + actualRows)
+              else:
+                vm.rope.len
+  let slice = vm.rope.sliceBytes(vpStart, vpEnd)
+  var at = 0
+  for i in 0 ..< actualRows:
+    let nl = slice.find('\n', at)
+    let rawEnd = if nl < 0: slice.len else: nl
+    let cleanEnd = if rawEnd > at and slice[rawEnd - 1] == '\r': rawEnd - 1
+                   else: rawEnd
+    result[i] = slice[at ..< cleanEnd]
+    at = if nl < 0: slice.len else: nl + 1
+
 proc encodeLspTokens(toks: openArray[tuple[line, startChar, length: int;
                                            stt: SemanticTokenType;
                                            mods: set[SemanticModifier]]]): seq[int] =
@@ -62,7 +86,10 @@ proc encodeLspTokens(toks: openArray[tuple[line, startChar, length: int;
     result.add dc
     result.add t.length
     result.add ord(t.stt)
-    result.add modifierBitmask(t.mods)
+    var bits = 0
+    for m in t.mods:
+      bits = bits or (1 shl ord(m))
+    result.add bits
     prevLine = t.line
     prevChar = t.startChar
 
@@ -1473,70 +1500,6 @@ proc run[T](paramVal: T): int =
     let truth = newSyntaxHighlightVM("race.nim", textV4, tier1 = backend)
     ck truth.applySemanticTokensRange(semDataV4)
     ck vm.viewportHighlights(1, vm.lineCount) == truth.viewportHighlights(1, truth.lineCount)
-
-# ===========================================================================
-suite "5. 4-Surface Parity (Headless VM -> TUI, GPUI, ZGUI, WebUI)":
-# ===========================================================================
-
-  test "identical token boundaries, classes & semantic metadata across all 4 surfaces":
-    let fixture = """## Doc header
-## ```nim
-## let embedded = 9
-## ```
-proc demo(arg: int): int =
-  let val = arg + 1
-  result = val
-"""
-    let backend = newTreeSitterBackend()
-    let vm = newSyntaxHighlightVM("parity.nim", fixture, tier1 = backend)
-    let lines = vm.viewportLines(1, vm.lineCount)
-    let semPayload = encodeLspTokens([
-      (4, lines[4].find("arg"), 3, sttParameter, {smDeclaration}),
-      (5, lines[5].find("val"), 3, sttVariable, {smReadonly, smDefinition}),
-    ])
-    ck vm.applySemanticTokensRange(semPayload)
-
-    let resolved = vm.viewportHighlights(1, vm.lineCount)
-    let tuiRows = vm.viewportTuiSpans(1, vm.lineCount, displayWidth)
-    let gpuiRows = vm.viewportGpuiRuns(1, vm.lineCount, displayWidth)
-    let webRows = vm.viewportWebSpans(1, vm.lineCount, displayWidth)
-    let webWire = toWebSemanticTokens(resolved)
-
-    ck tuiRows.len == lines.len
-    ck gpuiRows.len == lines.len
-    ck webRows.len == lines.len
-    ck webWire.len > 0 and webWire.len mod 5 == 0
-
-    for i in 0 ..< lines.len:
-      # GPUI / ZGUI runs MUST concatenate to the exact original line text
-      var recon = ""
-      for run in gpuiRows[i]:
-        recon.add run.text
-      ck recon == lines[i]
-
-      # Non-plain spans across TUI, GPUI/ZGUI, and WebUI MUST agree 1-to-1 on
-      # cell boundaries, TokenClass, semanticType, modifiers, layer, languageId!
-      var gpuiNonPlain: seq[GpuiRun] = @[]
-      for run in gpuiRows[i]:
-        if run.class != tcPlain or run.hasSemantic:
-          gpuiNonPlain.add run
-
-      ck tuiRows[i].len == webRows[i].len
-      ck gpuiNonPlain.len == webRows[i].len
-      for k in 0 ..< webRows[i].len:
-        let t = tuiRows[i][k]
-        let g = gpuiNonPlain[k]
-        let w = webRows[i][k]
-        ck t.startCell == g.startCell and g.startCell == w.startCell
-        ck t.endCell == g.endCell and g.endCell == w.endCell
-        ck t.class == g.class and g.class == w.class
-        ck t.hasSemantic == g.hasSemantic and g.hasSemantic == w.hasSemantic
-        if w.hasSemantic:
-          ck t.semanticType == g.semanticType and g.semanticType == w.semanticType
-          ck t.modifiers == g.modifiers and g.modifiers == w.modifiers
-          ck ("ct-sem-" & $w.semanticType) in w.cssClasses
-        ck t.layer == g.layer and g.layer == w.layer
-        ck t.languageId == g.languageId and g.languageId == w.languageId
 
 whenEveryTestRan "CHECKS":
   echo "CHECKS: ", CHECKS

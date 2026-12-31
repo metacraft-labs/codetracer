@@ -1,8 +1,13 @@
 ## syntax_highlight_vm.nim — Unified Headless Syntax Highlighting ViewModel.
 ##
-## ONE shared, headless-exercisable syntax highlighting core for TUI, GPUI,
-## ZGUI, and WebUI (Monaco replacement). Zero terminal, zero window, zero DOM,
-## zero C FFI in this module (compiles under C, JS, and WASM).
+## A headless-exercisable syntax highlighting core. Zero terminal, zero window,
+## zero DOM, zero C FFI in this module (compiles under C, JS, and WASM).
+##
+## Its product consumer is `rich_html_bridge`, which colours the fenced code
+## blocks of rich documents. The editors do not highlight through it: the
+## terminal's Edit pane uses `tui/app/syntax/highlight_producer`, GPUI's
+## `leaves.editorRunsOf` and the desktop's shared editor use
+## `lexical.tokenRuns`, and Monaco its own tokenizers.
 ##
 ## Architecture:
 ##   1. Owns a persistent O(log n) `Rope` + `VersionedDocument` timeline
@@ -289,41 +294,6 @@ proc applyChangeSet*(vm: SyntaxHighlightVM; cs: ChangeSet): seq[SyntaxByteRange]
         inc vm.incrementalParseCount
       if not vm.tier1.lastStats.isNil:
         vm.lastParseStats = vm.tier1.lastStats(vm.tsHandle)
-
-proc syncFromTimeline*(vm: SyntaxHighlightVM; timeline: VersionedDocument) =
-  ## Synchronize `vm` incrementally from a `VersionedDocument` timeline
-  ## (such as `EditingDocument.timeline`).
-  if vm.version == timeline.version and vm.rope.len == timeline.text.len:
-    return
-  if timeline.knows(vm.version) and vm.version < timeline.version:
-    let delta = timeline.delta(vm.version)
-    if delta.length == vm.rope.len:
-      discard vm.applyChangeSet(delta)
-      return
-  # Fallback: full re-sync when timeline gap was forgotten or doc reloaded
-  vm.rope = initRope(timeline.text)
-  vm.curVersion = timeline.version
-  vm.timelineActive = vm.rope.len <= TimelineMaterializeThreshold
-  if vm.timelineActive:
-    vm.timeline = timeline
-  vm.recordVersionRope(vm.curVersion, vm.rope)
-  vm.semanticCache.invalidate(vm.uri, vm.curVersion.ordinal)
-  vm.semanticSpans.setLen(0)
-  vm.injections =
-    if vm.shouldScanWholeDocInjections():
-      scanInjectionsInRange(vm.rope, vm.languageId, 0, vm.rope.len)
-    else:
-      @[]
-  if not vm.tier1.isNil and not vm.deferTreeSitter:
-    if vm.tier1SupportsRoot() or vm.injections.len > 0:
-      vm.tsHandle = vm.tier1.parseFull(vm.languageId, vm.rope, vm.injections)
-      inc vm.fullParseCount
-      if not vm.tier1.lastStats.isNil:
-        vm.lastParseStats = vm.tier1.lastStats(vm.tsHandle)
-
-proc syncFromEditingDocument*[T](vm: SyntaxHighlightVM; doc: T) =
-  ## Synchronize `vm` from any `EditingDocument`-shaped value carrying `.timeline`.
-  vm.syncFromTimeline(doc.timeline)
 
 # ---------------------------------------------------------------------------
 # Synchronous & Asynchronous Semantic Token & Tree-sitter Reconciliation
@@ -969,49 +939,3 @@ proc viewportHighlights*(vm: SyntaxHighlightVM; firstLine, rowCount: int;
         lineSpans.add localSp
       inc j
     result[i] = coalesceResolvedSpans(lineSpans)
-
-proc viewportLines*(vm: SyntaxHighlightVM; firstLine, rowCount: int): seq[string] =
-  ## Slice 1-based lines `[firstLine ..< firstLine + rowCount)` from `vm.rope`
-  ## in O(log n + viewportBytes).
-  result = newSeq[string](max(0, rowCount))
-  if rowCount <= 0: return
-  let totalLines = vm.lineCount
-  let startLine0 = max(0, firstLine - 1)
-  let actualRows = min(rowCount, max(0, totalLines - startLine0))
-  if actualRows <= 0: return
-  let vpStart = vm.rope.lineStartOffset(startLine0)
-  let vpEnd = if startLine0 + actualRows < totalLines:
-                vm.rope.lineStartOffset(startLine0 + actualRows)
-              else:
-                vm.rope.len
-  let slice = vm.rope.sliceBytes(vpStart, vpEnd)
-  var at = 0
-  for i in 0 ..< actualRows:
-    let nl = slice.find('\n', at)
-    let rawEnd = if nl < 0: slice.len else: nl
-    let cleanEnd = if rawEnd > at and slice[rawEnd - 1] == '\r': rawEnd - 1
-                   else: rawEnd
-    result[i] = slice[at ..< cleanEnd]
-    at = if nl < 0: slice.len else: nl + 1
-
-proc viewportTuiSpans*(vm: SyntaxHighlightVM; firstLine, rowCount: int;
-    width: CellWidth): seq[seq[TuiSpan]] =
-  let resolved = vm.viewportHighlights(firstLine, rowCount, width)
-  result = newSeq[seq[TuiSpan]](resolved.len)
-  for i, spans in resolved:
-    result[i] = toTuiSpans(spans)
-
-proc viewportGpuiRuns*(vm: SyntaxHighlightVM; firstLine, rowCount: int;
-    width: CellWidth): seq[seq[GpuiRun]] =
-  let resolved = vm.viewportHighlights(firstLine, rowCount, width)
-  let lines = vm.viewportLines(firstLine, rowCount)
-  result = newSeq[seq[GpuiRun]](resolved.len)
-  for i in 0 ..< resolved.len:
-    result[i] = toGpuiRuns(lines[i], resolved[i], vm.tabSize, width)
-
-proc viewportWebSpans*(vm: SyntaxHighlightVM; firstLine, rowCount: int;
-    width: CellWidth): seq[seq[WebSpan]] =
-  let resolved = vm.viewportHighlights(firstLine, rowCount, width)
-  result = newSeq[seq[WebSpan]](resolved.len)
-  for i, spans in resolved:
-    result[i] = toWebCssClasses(spans)
