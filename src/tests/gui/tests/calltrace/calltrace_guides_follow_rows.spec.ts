@@ -12,7 +12,7 @@
  * changed.
  *
  * WHAT IS ASSERTED. In the real Electron app, over a materialized and a native
- * (MCR) recording, for every pair of adjacent rendered rows k and k+1: the
+ * (rr) recording, for every pair of adjacent rendered rows k and k+1: the
  * horizontal connector between them lies on row k+1's top edge, and its ends
  * lie on the two rows' toggle centres, each within 1 px. Then the desktop's
  * own zoom key (`zoomIn`, CTRL+= in `default_config.yaml`) is pressed, which
@@ -39,7 +39,7 @@
  * lane), which drives the drawer at an advance that is neither the row box
  * nor a whole number of pixels, and runs in seconds.
  */
-import { test, expect } from "../../lib/fixtures";
+import { test, expect, readyOnEntryTest } from "../../lib/fixtures";
 import { LayoutPage } from "../../page-objects/layout-page";
 import { retry } from "../../lib/retry-helpers";
 import type { CallTracePane } from "../../page-objects/panes/call-trace/call-trace-pane";
@@ -160,22 +160,27 @@ interface TraceCase {
   deepen: "expand" | "step-in";
   /** For "step-in": the line of the first call into the program's own code. */
   callLine?: number;
+  /** Recording backend override passed to `ct record`. */
+  recordBackend?: string;
 }
 
 // Both trace kinds. The view draws the guides the same way for either, but the
 // desktop used to run a second, DOM-measured drawer over the same layer for
 // materialized traces only, so a check on one kind could not vouch for the
 // other. `py_sudoku_solver` records a materialized trace; `c_sudoku_solver`
-// records a native (MCR) one and needs the native recorder and replay
-// (`just build-siblings`); the fixture skips it where no `ct-native-replay`
-// is configured.
+// records a native (rr) one and needs the native recorder and replay;
+// the fixture skips it where no `ct-native-replay` is configured.
+// The rr backend is used for C because ct_interpose MCR replay's stage0
+// emulator starts after `main` has already begun, so entry detection fails
+// when replaying without an explicit rr backend.
 const TRACES: TraceCase[] = [
   { kind: "materialized", sourcePath: "py_sudoku_solver/main.py", minRows: 10, deepen: "expand" },
   {
-    kind: "native (MCR)", sourcePath: "c_sudoku_solver/main.c", minRows: 3, deepen: "step-in",
+    kind: "native (rr)", sourcePath: "c_sudoku_solver/main.c", minRows: 3, deepen: "step-in",
     // `if (solve_sudoku(test_boards[i]))` in `main`; stepping in from there
     // reaches `solve_sudoku` and then `find_empty_cell`: a stack of 3.
     callLine: 186,
+    recordBackend: "rr",
   },
 ];
 
@@ -258,7 +263,7 @@ async function reachRows(layout: LayoutPage, pane: CallTracePane, trace: TraceCa
 
 for (const trace of TRACES) {
   test.describe(`CallTrace guide lines follow the rows (#849), ${trace.kind} trace`, () => {
-    test.use({ sourcePath: trace.sourcePath, launchMode: "trace" });
+    test.use({ sourcePath: trace.sourcePath, launchMode: "trace", ...(trace.recordBackend ? { recordBackend: trace.recordBackend as "" | "rr" | "mcr" } : {}) });
 
     test("guides meet every rendered row, before and after a zoom in and out", async ({ ctPage }) => {
       // The fixture sets 120 s for a native (RR-based) test on Linux and macOS,
@@ -270,6 +275,10 @@ for (const trace of TRACES) {
 
       const layout = new LayoutPage(ctPage);
       await layout.waitForBaseComponentsLoaded();
+      // For native (rr) traces, run_to_entry may not have completed yet when
+      // waitForBaseComponentsLoaded resolves. The calltrace shows 0 rows until
+      // execution is at entry. Wait for the entry-point signal first.
+      await readyOnEntryTest(ctPage);
 
       const callTrace = (await layout.callTraceTabs())[0];
       await callTrace.clickTab();
