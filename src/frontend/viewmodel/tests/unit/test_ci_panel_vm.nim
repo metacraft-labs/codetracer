@@ -244,7 +244,7 @@ suite "CiPanelVM & Virtual-File Logs (CTFEAT-M4)":
     let run46 = "aaaa0002-0000-0000-0000-000000000046"
     vm.setRunProcesses(run46, parseProcessTreeJson(run46, parseJson(SampleProcessTreeJson)))
     vm.setRunTraces(run46, parseTracesJson(run46, parseJson(SampleTracesJson)))
-    vm.expandRun(run46)
+    vm.toggleRunExpanded(run46)
 
     for widthPx in [240, 300]:
       vm.setPanelWidth(widthPx)

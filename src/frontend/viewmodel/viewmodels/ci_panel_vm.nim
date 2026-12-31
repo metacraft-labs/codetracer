@@ -570,19 +570,6 @@ proc toggleRunExpanded*(vm: CiPanelVM; runId: string) =
     if hook != nil:
       hook(runId)
 
-proc expandRun*(vm: CiPanelVM; runId: string) =
-  vm.selectedRunId.val = runId
-  var expanded = vm.expandedRunIds.val
-  if expanded.find(runId) < 0:
-    expanded.add(runId)
-    vm.expandedRunIds.val = expanded
-  let hook = vm.onLoadRunDetails.val
-  if hook != nil:
-    hook(runId)
-
-proc selectRun*(vm: CiPanelVM; runId: string) =
-  vm.selectedRunId.val = runId
-
 proc firstTraceForRun(vm: CiPanelVM; runId: string;
                       pid = none(int)): Option[CiTraceItem] =
   let tracesTbl = vm.runTraces.val

@@ -30,7 +30,6 @@ import ../viewmodel/views/isonim_ci_panel_view
 import ../viewmodel/views/isonim_ci_log_tab_view
 
 var ciPanelVMInstance*: CiPanelVM
-var hostInstallers: seq[proc(vm: CiPanelVM)]
 var installedVMs: seq[CiPanelVM]
 var ciLogTabTitles = initTable[string, string]()
 var fallbackEditorVM: EditorVM = nil
@@ -144,21 +143,12 @@ proc applyHostInstallers(vm: CiPanelVM) =
   installedVMs.add vm
   installDefaultLogOpener(vm)
   installDesktopCiBridge(vm)
-  for install in hostInstallers:
-    install(vm)
 
 proc bindCiPanelVM*(vm: CiPanelVM) =
   if vm.isNil or vm == ciPanelVMInstance:
     return
   ciPanelVMInstance = vm
   applyHostInstallers(vm)
-
-proc onEachCiPanelVM*(install: proc(vm: CiPanelVM)) =
-  hostInstallers.add install
-  for vm in installedVMs:
-    install(vm)
-  if not ciPanelVMInstance.isNil and ciPanelVMInstance notin installedVMs:
-    applyHostInstallers(ciPanelVMInstance)
 
 proc forgetCiPanelVM*(vm: CiPanelVM) =
   if vm.isNil:
