@@ -56,7 +56,6 @@ binary(duplicate_launch_dedup_test)     | Python recorder | test-non-gui (Linux)
 binary(flow_loop_iteration_window_test) | Python recorder | test-non-gui (Linux)
 binary(origin_chain_dump_helper)        | Python recorder | test-non-gui (Linux)
 binary(origin_python_dap_test)          | Python recorder | origin-dap-windows (Windows, locked recorder)
-binary(autoformat_minified_python)      | black | test-non-gui (Linux)
 
 binary(ruby_flow_ctfs_integration)      | Ruby recorder | test-non-gui (Linux)
 binary(ruby_flow_dap_test)              | ruby, Ruby recorder | test-non-gui (Linux)

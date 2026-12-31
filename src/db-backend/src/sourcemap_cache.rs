@@ -310,7 +310,7 @@ impl SourcemapCache {
     /// Returns `None` when the path:
     /// * Doesn't exist on disk.
     /// * Doesn't look minified.
-    /// * The formatter isn't installed / failed / timed out.
+    /// * There is no formatter (`autoformat`: none is started), or it failed.
     /// * The position map projection didn't anchor the recorded line.
     ///
     /// In every `None` case the caller falls through to the recorded
@@ -398,7 +398,7 @@ impl SourcemapCache {
         let formatted = match autoformat::autoformat(path, &content) {
             Ok(r) => r,
             Err(AutoFormatError::NoTool) => {
-                info!("autoformat: no formatter on PATH; skipping {recorded_path}");
+                debug!("autoformat: no formatter; {recorded_path} is shown as recorded");
                 return None;
             }
             Err(AutoFormatError::Timeout) => {
@@ -845,6 +845,57 @@ mod tests {
         "names": ["alpha","beta"],
         "mappings": "AAAAA,KACEC,KAGE"
     }"#;
+
+    /// The formatted view, with the formatters only unit tests start.
+    fn formatted_view(fixture: &str, formatters: &[&str]) {
+        let found = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+            .any(|dir| formatters.iter().any(|name| dir.join(name).is_file()));
+        if !found {
+            crate::test_prerequisite::skip_or_fail_missing_prerequisite(
+                fixture,
+                &format!("none of {formatters:?} is on PATH"),
+                "run inside the codetracer dev shell, which provides them",
+            );
+            return;
+        }
+        let scratch = tempfile::tempdir().unwrap();
+        let recorded = scratch.path().join(fixture);
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/autoformat");
+        fs::copy(fixtures.join(fixture), &recorded).unwrap();
+        let recorded_path = recorded.display().to_string();
+
+        let mut cache = SourcemapCache::new();
+        cache.set_host_reads(crate::source_access::HostSourceReads::Allowed);
+        let Some(lookup) = cache.build_autoformat_entry(&recorded_path, Some(scratch.path())) else {
+            crate::test_prerequisite::skip_or_fail_missing_prerequisite(
+                fixture,
+                "the formatter is not installed or did not finish within its budget",
+                "rerun on an idle host inside the codetracer dev shell",
+            );
+            return;
+        };
+        let shown = project_through_autoformat(&lookup, 1, 1).expect("line 1 projects");
+        let view = Path::new(&shown.path);
+        let name = view.file_name().and_then(|name| name.to_str()).unwrap();
+        assert!(shown.path.contains("sourcemap-translate"), "{}", shown.path);
+        assert!(name.starts_with("autoformat_"), "{name}");
+        assert_eq!(view.extension(), recorded.extension(), "{name}");
+        let lines = |path: &Path| fs::read_to_string(path).unwrap().lines().count();
+        assert!(lines(view) > lines(&recorded), "one line became many");
+        assert!(shown.line >= 1 && shown.column >= 1);
+    }
+
+    #[test]
+    fn a_formatter_gives_minified_javascript_a_view_of_its_own() {
+        formatted_view("oneliner.min.js", &["prettier", "npx"]);
+    }
+
+    // No `black` in the Windows lanes.
+    #[test]
+    #[cfg(not(windows))]
+    fn a_formatter_gives_minified_python_a_view_of_its_own() {
+        formatted_view("minified.min.py", &["black"]);
+    }
 
     #[test]
     fn cache_empty_returns_none() {
