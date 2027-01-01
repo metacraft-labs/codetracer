@@ -1442,7 +1442,7 @@ src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/test/vm
 # the merged bytes; the owed plat54 re-grade covers both edits.
 # 2026-12-30: that workflow's steps enter a small shell of their own,
 # devShells.cargo-locks. The owed plat54 re-grade covers these bytes too.
-src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	.github/workflows/sibling-cargo-locks.yml	0a691def9bc7f14396131d6349390ca4ebbd00059860c5a6dd500d9c4423e35f	4232b992902f334688731d2090186435dac6db2b9b115cc90a76e0b1f4f68b6d
+src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	.github/workflows/sibling-cargo-locks.yml	0a691def9bc7f14396131d6349390ca4ebbd00059860c5a6dd500d9c4423e35f	96e8a8cc1d3042870ddb317b4d09dd43586786cae7096e46e9d2b6b90c2a24e7
 # The stop loader's per-pane async values (stop_loader.nim, the store's answer-rule
 # doc in replay_data_store.nim, test_stop_loader.nim, and the hsf-sdk arms R and LC
 # re-aimed); these re-grades are owed.
