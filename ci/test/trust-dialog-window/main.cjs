@@ -14,9 +14,18 @@ const fs = require('fs'), os = require('os'), path = require('path');
 // provides the modules the app's own node_modules holds (js-yaml, which the
 // compiled module loads).
 require('module')._initPaths();
-const trust = require(process.env.CT_TRUST_DIALOG_MODULE);
 
-const work = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-trust-dialog-'));
+// Real paths: a start's folder is compared with the workspace by its real path.
+const work = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ct-trust-dialog-')));
+// The recorder the main process starts (`<prefix>/bin/ct record ...`): it
+// only leaves a mark that it ran. Named before the module loads, which reads
+// the prefix once.
+const prefix = path.join(work, 'prefix');
+fs.mkdirSync(path.join(prefix, 'bin'), { recursive: true });
+const recorderMark = path.join(work, 'recorder-ran');
+fs.writeFileSync(path.join(prefix, 'bin', 'ct'), `#!/bin/sh\necho "$@" >> '${recorderMark}'\n`, { mode: 0o700 });
+process.env.CODETRACER_PREFIX = prefix;
+const trust = require(process.env.CT_TRUST_DIALOG_MODULE);
 const folder = path.join(work, 'projects', 'app');
 fs.mkdirSync(folder, { recursive: true });
 const log = path.join(work, 'calls'), state = path.join(work, 'state');
@@ -40,6 +49,11 @@ fs.writeFileSync(path.join(work, 'replaced.json'), answer({ identity: 'fs2:9:9:9
 const away = path.join(work, 'projects', 'away');
 fs.writeFileSync(path.join(work, 'away.json'), answer({ workspace: away, identity: 'fs2:4:5:6',
   levels: [level(away, ''), level(path.dirname(away), ''), level('/', "is the file system's root")] }));
+// A folder beside the workspace, trusted by a decision of its own.
+const beside = path.join(work, 'beside');
+fs.writeFileSync(path.join(work, 'beside.json'), answer({ workspace: beside, identity: 'fs2:7:7:7',
+  trusted: true, folder: beside, since: '2026-12-31T00:00:00Z',
+  levels: [level(beside, ''), level(path.dirname(beside), ''), level('/', "is the file system's root")] }));
 // The same folder, with another folder offered above it than before.
 const elsewhere = path.join(work, 'elsewhere');
 fs.writeFileSync(path.join(work, 'shifted.json'), answer({
@@ -55,12 +69,17 @@ printf '%s\\037' "$@" >> '${log}'; printf '\\n' >> '${log}'
 case "$2" in
   add) sleep 0.3; echo trusted > '${state}' ;;  # slow: a stray "not now" after it would be seen
   decline) echo declined > '${state}' ;;
-  answer) case "$5" in
+  answer) [ -e '${work}/fails' ] && exit 3
+          [ -e '${work}/hangs' ] && { sleep 6; exit 0; }
+          [ -e '${work}/garbage' ] && { echo 'not json'; exit 0; }
+          case "$5" in
             *slow) sleep 1.5; exec cat '${work}'/trusted.json ;;
             *slower) sleep 2.5; exec cat '${work}'/restricted.json ;;
             *esc) [ -e '${work}/fast' ] || sleep 0.5; exec cat '${work}'/"$(cat '${state}')".json ;;
             *slowr) [ -e '${work}/fast' ] || sleep 1; exec cat '${work}'/"$(cat '${state}')".json ;;
             *away) exec cat '${work}'/away.json ;;
+            *outside) exec cat '${work}'/restricted.json ;;  # a folder no decision covers
+            *beside) exec cat '${work}'/beside.json ;;  # a folder trusted by its own decision
             *twin) exec cat '${work}'/restricted.json ;;  # esc's folder, by another path
             *flip) if [ -e '${work}/flipped' ]; then exec cat '${work}'/restricted.json; fi
                    : > '${work}/flipped'; sleep 1.5; exec cat '${work}'/trusted.json ;;
@@ -91,6 +110,7 @@ async function fresh(start = 'restricted', at = folder) {
   fs.writeFileSync(state, start + '\n');
   fs.rmSync(log, { force: true });
   fs.rmSync(fast, { force: true });
+  for (const f of ['fails', 'hangs', 'garbage']) fs.rmSync(path.join(work, f), { force: true });
   const project = new BrowserWindow({ width: 800, height: 600, show: true,
     webPreferences: { nodeIntegration: true, contextIsolation: false, backgroundThrottling: false } });
   await project.loadFile(path.join(work, 'project.html'));
@@ -138,6 +158,15 @@ const press = (d, keyCode, ch) => { d.webContents.sendInputEvent({ type: 'keyDow
   d.webContents.sendInputEvent({ type: 'char', keyCode: ch }); d.webContents.sendInputEvent({ type: 'keyUp', keyCode }); };
 const recordedText = () => recorded().map((c) => c.join(' ')).join('|');
 const done = (project) => { if (!project.isDestroyed()) project.destroy(); };
+// A start that asks (`askToStart`), watched without waiting on it.
+const cargo = { program: 'cargo', args: ['build', '--release'], cwd: folder, env: [['RUSTFLAGS', '-C x']] };
+function start(project, kind, command = cargo) {
+  const t = { done: false, value: undefined };
+  trust.askToStart(project, kind, JSON.stringify(command)).then(
+    (v) => { t.done = true; t.value = v; }, () => { t.done = true; t.value = 'error'; });
+  return t;
+}
+const answers = () => calls().filter((c) => c[1] === 'answer').length;
 
 async function main() {
   console.log('[Suite] the workspace trust dialog in real windows');
@@ -495,6 +524,277 @@ async function main() {
     b.destroy();
   }
 
+  { // a start in a trusted folder runs, and asks ct afresh for it
+    const project = await fresh('trusted');
+    await wait(300);
+    const before = answers();
+    const t = start(project, 'task');
+    await until(() => t.done);
+    check(t.value === 'sgTrusted', 'a task in a trusted folder runs');
+    check(answers() === before + 1, 'and ct was asked again for that start');
+    check(!dialogOf(project), 'and no dialog opens');
+    done(project);
+  }
+
+  { // a language server in a restricted folder: nothing starts, no dialog
+    const project = await fresh('declined');
+    await wait(300);
+    const t = start(project, 'language server');
+    await until(() => t.done);
+    check(t.value === 'sgRefused', 'a language server does not start in a restricted folder');
+    check(!dialogOf(project), 'and no dialog opens for it');
+    done(project);
+  }
+
+  { // a task in a restricted folder: the dialog offers to run it once
+    const project = await fresh('declined');
+    await wait(300);
+    const t = start(project, 'task');
+    const d = await shown(project);
+    check(!!d && await js(d, 'document.getElementById("runOnceCommand").textContent') === 'cargo build --release',
+      'a task in a restricted folder opens the dialog with its exact command');
+    check(!!d && await js(d, 'document.getElementById("runOnceEnv").textContent') === "RUSTFLAGS='-C x'",
+      'and its environment changes');
+    check(!!d && await js(d, 'document.getElementById("runOnceFolder").textContent') === folder, 'and its folder');
+    await answerFrom(d, 'run-once', 0);
+    await wait(300);
+    check(!t.done && !d.isDestroyed(), '"Run this once" inside the quiet second runs nothing');
+    await wait(Math.max(0, shownAt + 1100 - Date.now()));
+    await answerFrom(d, 'run-once', 0);
+    await until(() => t.done);
+    check(t.value === 'sgOnce', '"Run this once" after the quiet second runs the task');
+    check(recorded().length === 0, 'and records nothing');
+    const again = start(project, 'task');
+    const d2 = await shown(project);
+    check(!again.done && !!d2, 'a second start asks again');
+    key(d2, 'Escape');
+    await until(() => again.done);
+    check(again.value === 'sgRefused' && recorded().length === 0, 'and Escape there runs nothing and records nothing new');
+    done(project);
+  }
+
+  { // trust given in that dialog lets the start run
+    const project = await fresh('declined');
+    await wait(300);
+    const t = start(project, 'build command');
+    const d = await shown(project);
+    await wait(Math.max(0, shownAt + 1100 - Date.now()));
+    await answerFrom(d, 'this-folder', 0);
+    await until(() => t.done, 4000);
+    check(recordedText() === `trust add -- ${folder}`, 'trust given in the dialog a start opened is recorded');
+    check(t.value === 'sgTrusted', 'and the start runs');
+    done(project);
+  }
+
+  { // a withdrawal that no watch saw stops the next start
+    const project = await fresh('trusted');
+    await wait(300);
+    const first = start(project, 'language server');
+    await until(() => first.done);
+    fs.writeFileSync(state, 'restricted\n');  // the ledger folder untouched: no watch fires
+    const next = start(project, 'language server');
+    await until(() => next.done);
+    check(first.value === 'sgTrusted', 'a language server starts while the folder is trusted');
+    check(next.value === 'sgRefused', 'after a withdrawal no watch saw, the next start does not');
+    done(project);
+  }
+
+  { // another folder put at the path: nothing starts for it
+    const project = await fresh('trusted');
+    await wait(300);
+    fs.writeFileSync(state, 'replaced\n');
+    const v = JSON.parse(await trust.mayStart(project, 'task'));
+    check(v.allowed === false && v.replaced === true, 'a task does not start in a folder replaced since the answer');
+    check(v.mayRunOnce === false, 'and is not offered to run once there');
+    done(project);
+  }
+
+  { // "Run this once" is for the folder that was shown
+    const project = await fresh('declined');
+    await wait(300);
+    const t = start(project, 'task');
+    const d = await shown(project);
+    fs.writeFileSync(state, 'replaced\n');
+    await wait(Math.max(0, shownAt + 1100 - Date.now()));
+    await answerFrom(d, 'run-once', 0);
+    await until(() => t.done, 4000);
+    check(t.value === 'sgRefused', '"Run this once" does not run in another folder put at the path meanwhile');
+    done(project);
+  }
+
+  { // a withdrawal ends what trust let run, and only that
+    const project = await fresh('trusted');
+    await wait(300);
+    let ended = 0, endedOnce = 0;
+    const t = start(project, 'task');
+    await until(() => t.done);
+    trust.endOnWithdrawal(project, 'task', () => { ended++; });
+    touchLedger();  // the ledger changed, the answer did not: nothing ends
+    await wait(600);
+    check(t.value === 'sgTrusted' && ended === 0, 'a start trust let run goes on while the folder stays trusted');
+    fs.writeFileSync(state, 'restricted\n');
+    touchLedger();
+    await until(() => ended > 0, 3000);
+    check(ended === 1, 'a withdrawal ends the start trust let run');
+    trust.endOnWithdrawal(project, 'again', () => { endedOnce++; });
+    touchLedger();
+    await until(() => endedOnce > 0, 3000);
+    check(endedOnce === 1, 'a start registered after the window lost its trust ends at the next answer');
+    done(project);
+  }
+
+  { // a start that ended is not ended again, and a newer one keeps its name
+    const project = await fresh('trusted');
+    await wait(300);
+    let first = 0, second = 0, finished = 0;
+    const done1 = () => { finished++; };
+    trust.endOnWithdrawal(project, 'build', done1);
+    trust.forgetStart(project, 'build', done1);
+    const s1 = () => { first++; }, s2 = () => { second++; };
+    trust.endOnWithdrawal(project, 'task', s1);
+    trust.endOnWithdrawal(project, 'task', s2);
+    trust.forgetStart(project, 'task', s1);
+    fs.writeFileSync(state, 'restricted\n');
+    touchLedger();
+    await until(() => second > 0, 3000);
+    await wait(300);
+    check(finished === 0, 'a start that has ended is not ended again by a withdrawal');
+    check(second === 1 && first === 0, 'forgetting an older start keeps the newer one under its name');
+    done(project);
+  }
+
+  { // the build command asks before it runs: refused, nothing runs
+    const project = await fresh('declined');
+    await wait(300);
+    const sent = [];
+    project.webContents.send = (channel, payload) => { sent.push([channel, payload]); };
+    trust.useMainWindow(project);
+    const built = path.join(work, 'build-ran');
+    fs.rmSync(built, { force: true });
+    trust.build(`echo ran > '${built}'`, folder);
+    const d = await shown(project);
+    if (d) key(d, 'Escape');  // no dialog: the build did not ask, and the check below says so
+    await until(() => sent.some(([c]) => c === 'CODETRACER::build-code'), 4000);
+    const code = sent.find(([c]) => c === 'CODETRACER::build-code');
+    const said = sent.filter(([c]) => c === 'CODETRACER::build-stderr').map(([, p]) => p.data).join('');
+    check(!!code && code[1].code === 126 && !fs.existsSync(built) && said.includes('ct trust'),
+      'a build in a restricted folder runs nothing and says how to trust the folder');
+    trust.useMainWindow(null);
+    done(project);
+  }
+
+  { // ...and runs in a trusted folder
+    const project = await fresh('trusted');
+    await wait(300);
+    const sent = [];
+    project.webContents.send = (channel, payload) => { sent.push([channel, payload]); };
+    trust.useMainWindow(project);
+    const built = path.join(work, 'build-ran');
+    fs.rmSync(built, { force: true });
+    trust.build(`echo ran > '${built}'`, folder);
+    await until(() => sent.some(([c]) => c === 'CODETRACER::build-code'), 4000);
+    const code = sent.find(([c]) => c === 'CODETRACER::build-code');
+    check(!!code && code[1].code === 0 && fs.existsSync(built), 'a build in a trusted folder runs');
+    trust.useMainWindow(null);
+    done(project);
+  }
+
+  { // a recording asks before ct record starts: refused, nothing runs
+    const project = await fresh('declined');
+    await wait(300);
+    const sent = [];
+    project.webContents.send = (channel, payload) => { sent.push([channel, payload]); };
+    trust.useMainWindow(project);
+    fs.rmSync(recorderMark, { force: true });
+    const run = trust.runProgram(undefined, { workspaceRoot: folder });
+    const d = await shown(project);
+    if (d) key(d, 'Escape');  // no dialog: the recording did not ask, and the check below says so
+    await run;
+    const settled = sent.find(([c]) => c === 'CODETRACER::program-run-settled');
+    check(!!settled && String(settled[1].errorMessage).includes('ct trust') && !fs.existsSync(recorderMark),
+      'a recording in a restricted folder starts nothing and says how to trust the folder');
+    trust.useMainWindow(null);
+    done(project);
+  }
+
+  { // ...and starts in a trusted folder
+    const project = await fresh('trusted');
+    await wait(300);
+    const sent = [];
+    project.webContents.send = (channel, payload) => { sent.push([channel, payload]); };
+    trust.useMainWindow(project);
+    fs.rmSync(recorderMark, { force: true });
+    await trust.runProgram(undefined, { workspaceRoot: folder });
+    check(fs.existsSync(recorderMark) && fs.readFileSync(recorderMark, 'utf8').startsWith('record '),
+      'a recording in a trusted folder starts ct record');
+    trust.useMainWindow(null);
+    done(project);
+  }
+
+  { // trust does not reach beyond the workspace
+    const project = await fresh('trusted');
+    await wait(300);
+    const outside = path.join(work, 'outside');
+    fs.mkdirSync(outside, { recursive: true });
+    const sub = path.join(folder, 'sub');
+    fs.mkdirSync(sub, { recursive: true });
+    const inside = start(project, 'task', { ...cargo, cwd: sub });
+    await until(() => inside.done);
+    check(inside.value === 'sgTrusted', 'a start in a folder inside the trusted workspace runs');
+    const out = start(project, 'task', { ...cargo, cwd: outside });
+    await until(() => out.done);
+    check(out.value === 'sgRefused' && !dialogOf(project),
+      'a start the trusted window asks for in a folder outside the workspace does not run, and asks nothing');
+    fs.mkdirSync(beside, { recursive: true });
+    const there = start(project, 'task', { ...cargo, cwd: beside });
+    await until(() => there.done);
+    check(there.value === 'sgTrusted', 'a start in a folder outside the workspace that is trusted itself runs');
+    const link = path.join(folder, 'leads-out');
+    fs.rmSync(link, { force: true });
+    fs.symlinkSync(outside, link);
+    const linked = start(project, 'task', { ...cargo, cwd: link });
+    await until(() => linked.done);
+    check(linked.value === 'sgRefused' && !dialogOf(project),
+      'a folder in the workspace that is a link to one outside it is judged where it leads');
+    const unnamed = start(project, 'task', { ...cargo, cwd: '' });
+    await until(() => unnamed.done);
+    check(unnamed.value === 'sgTrusted', 'a start that names no folder runs on the workspace\'s trust');
+    done(project);
+  }
+
+  { // another folder at the path ends what trust let run for the old one
+    const project = await fresh('trusted');
+    await wait(300);
+    let ended = 0;
+    trust.endOnWithdrawal(project, 'task', () => { ended++; });
+    fs.writeFileSync(state, 'replaced\n');
+    touchLedger();
+    await until(() => ended > 0, 3000);
+    check(ended === 1, 'another folder put at the path ends what trust let run for the old one');
+    done(project);
+  }
+
+  { // when the question itself fails, nothing starts, and the verdict says how it failed
+    const project = await fresh('trusted');
+    await wait(300);
+    const unreadable = 'the trust decisions could not be read';
+    const failing = async (marker, text, what) => {
+      fs.writeFileSync(path.join(work, marker), '');
+      const v = JSON.parse(await trust.mayStart(project, 'task'));
+      fs.rmSync(path.join(work, marker), { force: true });
+      check(v.allowed === false && v.reason === unreadable && v.detail === text && v.mayRunOnce === false, what);
+    };
+    await failing('fails', 'ct trust answer did not answer', 'a ct that exits with an error starts nothing, and says so');
+    await failing('garbage', 'the answer was not JSON', 'an answer that is not JSON starts nothing, and says so');
+    await failing('hangs', 'ct trust answer ran past its time', 'a ct that does not answer in time starts nothing, and says so');
+    trust.useCt(path.join(work, 'no-such-ct'));
+    const v = JSON.parse(await trust.mayStart(project, 'task'));
+    trust.useCt(ct);
+    check(v.allowed === false && v.reason === unreadable && v.detail === 'ct could not be started',
+      'a ct that cannot be started starts nothing, and says so');
+    done(project);
+  }
+
   { // nothing to offer
     const project = await fresh('declined');
     await wait(500);
@@ -579,7 +879,7 @@ async function main() {
 
   fs.rmSync(work, { recursive: true, force: true });
   console.log(`CHECKS: ${checks}`);
-  app.exit(failed > 0 || checks !== 61 ? 1 : 0);
+  app.exit(failed > 0 || checks !== 100 ? 1 : 0);
 }
 
 app.whenReady().then(main).catch((e) => { console.log(`  [FAILED] the suite raised: ${e && e.stack || e}`); app.exit(1); });

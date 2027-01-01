@@ -1,8 +1,15 @@
 ## The desktop's workspace trust (`src/frontend/index/workspace_trust.nim`,
 ## compiled with `-d:ctIndex -d:ctWorkspaceTrust`) as a node module, for
 ## `main.cjs`, which drives it in real Electron windows.
-import std/[asyncjs, jsffi]
+import std/[asyncjs, json, jsffi, strutils]
+# First: `index/config.nim` requires `./helpers` beside the file that loads it,
+# which here is the compiled harness; this finds the checkout's `src/` one
+# (run from the checkout's root, as the recipe does).
+import ../../../src/frontend/tests/lib/src_relative_require
 import ../../../src/frontend/index/workspace_trust
+# Two of the places that start a project's program, driven as the renderer's
+# messages would: they must ask before they start (Workspace-Trust.md §2.1).
+import ../../../src/frontend/index/[build_runner, electron_vars, traces]
 
 var module {.importc.}: JsObject
 module.exports.useCt = proc(path: cstring) = trustCt = $path
@@ -18,3 +25,37 @@ module.exports.levels = proc(window: JsObject): cstring =
   cstring(text)
 module.exports.answerChannel = cstring(AnswerChannel)
 module.exports.questionChannel = cstring(QuestionChannel)
+
+proc commandOf(text: cstring): StartCommand =
+  let j = parseJson($text)
+  result.program = j["program"].getStr
+  for a in j["args"]: result.args.add a.getStr
+  result.cwd = j["cwd"].getStr
+  for pair in j["env"]: result.env.add (pair[0].getStr, pair[1].getStr)
+
+module.exports.mayStart = proc(window: JsObject; kind: cstring): Future[cstring] {.
+    async.} =
+  let v = await mayStart(window, parseEnum[StartKind]($kind))
+  return cstring($(%*{"allowed": v.allowed, "replaced": v.replaced,
+                      "reason": v.reason, "detail": v.detail,
+                      "mayRunOnce": v.mayRunOnce}))
+module.exports.askToStart = proc(window: JsObject; kind, command: cstring):
+    Future[cstring] {.async.} =
+  return cstring($(await askToStart(window, parseEnum[StartKind]($kind),
+                                    commandOf(command))).grant)
+module.exports.endOnWithdrawal = proc(window: JsObject; name: cstring;
+                                      stop: proc()) =
+  endOnWithdrawal(window, $name, stop)
+module.exports.forgetStart = proc(window: JsObject; name: cstring;
+                                  stop: proc()) =
+  forgetStart(window, $name, stop)
+
+module.exports.useMainWindow = proc(window: JsObject) =
+  ## The window the main process sends its answers to.
+  electron_vars.mainWindow = window
+module.exports.build = proc(command, cwd: cstring) =
+  ## `CODETRACER::build-start`, as the toolbar sends it.
+  onBuildStart(jsUndefined, js{"command": command, "cwd": cwd})
+# `CODETRACER::run-program` (sender, {workspaceRoot}), as the toolbar sends it:
+# `ct record <workspaceRoot>`.
+module.exports.runProgram = toJs(onRunProgram)

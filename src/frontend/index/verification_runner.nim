@@ -36,10 +36,11 @@
 ## renderer reads it when the exit arrives, by VN-M4's rule (only after the
 ## run, so an earlier run's file cannot pass for this one's).
 
-import std / [ jsffi ]
+import std / [ asyncjs, jsffi ]
 
 import electron_vars
 import ../../common/tool_lookup_node
+from ./workspace_trust import nil
 
 proc verificationRunnerStart(argv: JsObject; cwd: cstring; program, shown: proc(text: cstring): cstring;
                              send: proc(message: cstring; payload: JsObject))
@@ -68,6 +69,7 @@ proc verificationRunnerStart(argv: JsObject; cwd: cstring; program, shown: proc(
       send('CODETRACER::verification-failed-to-start', {reason: shown(e.message)});
       return;
     }
+    g.runId = (g.runId || 0) + 1;
     g.child = child;
     var spawned = false;
     child.on('spawn', function() {
@@ -124,6 +126,14 @@ proc verificationRunnerStart(argv: JsObject; cwd: cstring; program, shown: proc(
     child.on('close', function(code, signal) { end(code, signal); });
   })(#, #, #, #, #)""".}
 
+proc verificationRunId(): int {.importjs: """(function() {
+    var g = globalThis.__ctVerificationRunner;
+    return (g && g.runId) || 0; })()""".}
+  ## The number of the newest verification started, 0 before the first.
+
+proc verificationRunning(): bool {.importjs:
+  "!!(globalThis.__ctVerificationRunner && globalThis.__ctVerificationRunner.child)".}
+
 proc verificationRunnerCancel(): bool {.importjs: """(function() {
     var g = globalThis.__ctVerificationRunner;
     if (!g || !g.child) return false;
@@ -148,13 +158,61 @@ proc sendToRenderer(message: cstring; payload: JsObject) =
   if not mainWindow.isNil:
     mainWindow.webContents.send(message, payload)
 
+when workspace_trust.ctWorkspaceTrust and not defined(server):
+  var lastVerificationStop: proc()
+    ## How a withdrawal ends the last verification trust let run.
+
 proc onVerificationStart*(sender: JsObject; response: JsObject) =
   ## `CODETRACER::verification-start` {argv, cwd}: run it.
   let cwd = if response["cwd"].isUndefined or response["cwd"].isNull: cstring""
             else: response["cwd"].to(cstring)
-  verificationRunnerStart(response["argv"], cwd,
-    proc(name: cstring): cstring = programToStart(name),
-    proc(text: cstring): cstring = asNodeSays(text), sendToRenderer)
+  let argv = response["argv"]
+  proc run() =
+    verificationRunnerStart(argv, cwd,
+      proc(name: cstring): cstring = programToStart(name),
+      proc(text: cstring): cstring = asNodeSays(text), sendToRenderer)
+  when workspace_trust.ctWorkspaceTrust and not defined(server):
+    # The project's verification action is one of its tasks: it runs in a
+    # trusted workspace, or once when the user says so (Workspace-Trust.md
+    # §2.1, §2.3).
+    proc words(a: JsObject): seq[cstring] {.importjs:
+      "((a) => (Array.isArray(a) ? a.map(String) : []))(#)".}
+    var all: seq[string]
+    for word in words(argv): all.add $word
+    if all.len == 0:
+      run()  # nothing to run: the runner answers that itself
+      return
+    proc gated() {.async.} =
+      let answer = await workspace_trust.askToStart(mainWindow,
+        workspace_trust.skTask, workspace_trust.StartCommand(
+          program: $programToStart(cstring(all[0])), args: all[1 .. ^1],
+          cwd: $cwd))
+      case answer.grant
+      of workspace_trust.sgRefused:
+        sendToRenderer(cstring"CODETRACER::verification-failed-to-start",
+          js{"reason": cstring(workspace_trust.notStarted(answer, "verification"))})
+      of workspace_trust.sgTrusted:
+        let before = verificationRunId()
+        run()
+        let mine = verificationRunId()
+        # Only a verification that started is ended by a withdrawal, and only
+        # while it runs: not one started later, nor one run once.
+        if mine != before:
+          # One runs at a time: the entry of the one before has nothing left
+          # to end.
+          if not lastVerificationStop.isNil:
+            workspace_trust.forgetStart(mainWindow, "verification",
+              lastVerificationStop)
+          lastVerificationStop = proc() =
+            if verificationRunId() == mine and verificationRunning():
+              discard verificationRunnerCancel()
+          workspace_trust.endOnWithdrawal(mainWindow, "verification",
+            lastVerificationStop)
+      of workspace_trust.sgOnce:
+        run()
+    discard gated()
+  else:
+    run()
 
 proc onVerificationCancel*(sender: JsObject; response: JsObject) =
   ## `CODETRACER::verification-cancel`: stop the run in flight, if any.

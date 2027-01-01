@@ -1412,7 +1412,7 @@ src/frontend/tui/tests/plat70e-origin-mutation-control.sha256	ci/lib/run-nim-tes
 src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/lib/run-nim-test-lane.sh	8e5eb0f614bbe69899a3a704227243ea8629c0f1e221989889730fe0c7562213	724e9e92288255f8bbcf41305f38b373eb312ae8db88eb9d338661349cdf9bbb
 # Re-grades owed for the entries below.
 src/frontend/tui/tests/plat41-pane-mutation-control.sha256	src/common/trace_source_paths.nim	fb67e65c46297b36f3227a2c896785a2d0cd2effa2e699f575f6443fd0c8b669	589e335e0af56fc34f851363d0a97b791a230344047c8c16b9c4dbd4a9536e83
-src/frontend/tui/tests/plat53-test-results-mutation-control.sha256	src/frontend/index/traces.nim	0edbc074907e16de563028961bc116c9a1718f4ac9480d1ded33ca94ad8adb20	b737ac3299224a67ec1074d1406e332379d40a81a1fd7299e5bb0d09e687cc89
+src/frontend/tui/tests/plat53-test-results-mutation-control.sha256	src/frontend/index/traces.nim	0edbc074907e16de563028961bc116c9a1718f4ac9480d1ded33ca94ad8adb20	603ca06e556cad0a16dc4cd13b8a0c09719a81b34b3e7a2eb778959d4ba6cbb7
 src/frontend/tui/tests/plat61-shell-mutation-control.sha256	src/ct/db_backend_record.nim	eece66b834736fb80e25bddf114a85a3542f2f06ad30cddd4641484d1acab2f8	0081541dc84b3869913f85c54a2ad71e0a938333ff48220afea4c844c49b215b
 # Re-grades owed for the entries below.
 src/frontend/tui/tests/plat40-producer-mutation-control.sha256	src/frontend/host/native_host.nim	f21fd329e9f9ac70b2750c1bc68ebaddf8c88653de40dcf59cc910f71644a253	ff82f78a68d83f6ea1c75fe9c73c4cdd9f79b4206842e3f18671502c8752fd0b
@@ -1619,7 +1619,7 @@ src/frontend/viewmodel/tests/unit/plat13-executable-mutation-control.sha256	src/
 # 2026-12-30, changed by the Markdown link commits of this day. Each
 # harness owes a grade of the named file.
 src/frontend/tui/tests/plat53-test-results-mutation-control.sha256	src/frontend/index/ns9_panes.nim	4c7c4a7c4061ad653e092a62eab7a0c3343da33d9abb419cd07e99a32406a0c3	e23fba4e440879e7c3d404866894875b3e618dc66457553fda9f301dc883c2d7
-src/frontend/tui/tests/plat63-verification-mutation-control.sha256	src/frontend/index/verification_runner.nim	61bff52761afd45a2b49fca557b1f5a528b240ef14a84e0aa283939dd5ed866d	664ce29666a55226bd98fef1b350878f40ae2001e157225024822466db3407cf
+src/frontend/tui/tests/plat63-verification-mutation-control.sha256	src/frontend/index/verification_runner.nim	61bff52761afd45a2b49fca557b1f5a528b240ef14a84e0aa283939dd5ed866d	4f7fb422c896335187cd839b062a6b59686fb5ef7134f34bdc0dfad6ad93388b
 src/frontend/tui/tests/plat81-node-plugin-host-mutation-control.sha256	src/frontend/viewmodel/plugin_host/process_link.nim	f7b71b2abcdd832adc2fd7967c6c708dea988d1bbafc5c93c72f2791691634d5	6d4eb287c788ba560a0f413e2c36b486342ebb20032a76cb8deaba09fb5aec1f
 src/frontend/tui/tests/plat81-plugin-process-mutation-control.sha256	src/frontend/viewmodel/plugin_host/process_link.nim	f7b71b2abcdd832adc2fd7967c6c708dea988d1bbafc5c93c72f2791691634d5	6d4eb287c788ba560a0f413e2c36b486342ebb20032a76cb8deaba09fb5aec1f
 
@@ -1644,3 +1644,4 @@ src/frontend/tui/tests/plat60-low-level-code-mutation-control.sha256	src/fronten
 # reachability move of test-only helpers); one import line each. This re-grade is owed.
 src/frontend/viewmodel/tests/unit/hsf-sdk-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_locals_store_decode.nim	d2dca3eed795e0505a315664f0e0e2a4e0ead94396e52f74ec53caca79e78ea4	31a934ac0c575ab4b200e1128d58706fd5471cd09dae9578d92150f8896ad063
 src/frontend/viewmodel/tests/unit/plat36-vim-import-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_editor_vim_import.nim	022973a51d0d3ee15df0baab0f8cbd1066bf33cdd1351dbd118d67ec58417e41	39303d21197b47d865ffb4bad147f6cc21fc554306e9e711432ba41114221fd8
+src/frontend/tui/tests/build-residuals-mutation-control.sha256	src/frontend/index/build_runner.nim	37487694e089953087c1ecd0a3e60d50eca7049ef3c8997fdef1f9dd09432b95	68b3dd2145be96eb019c38c2fd0dec3eeb9c1938a785292fff01b38ef6afc865

@@ -24,3 +24,4 @@ label.refused { color: GrayText; }
 .reason { display: block; margin-left: 1.5rem; }
 .buttons { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 1rem; }
 button[aria-disabled="true"] { opacity: 0.5; }
+#runOnceEnv { margin: 0 0 0.75rem; padding-left: 1.25rem; }

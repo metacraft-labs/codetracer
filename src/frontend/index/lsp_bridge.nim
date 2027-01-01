@@ -4,6 +4,7 @@ import
   ../lib/electron_lib,
   ../../common/[ct_logging, tool_lookup_node],
   electron_vars, page_policy
+from ./workspace_trust import nil
 
 const
   rustLspKind* = "rust"
@@ -217,7 +218,31 @@ proc languageServerOf*(kind: string; lsCommand = ""): string =
   elif lsCommand.len > 0: lsCommand
   else: cfg.defaultCommand
 
+when workspace_trust.ctWorkspaceTrust and not defined(server):
+  var languageServers = 0
+
+  proc gateLanguageServers() =
+    ## Language servers start only in a trusted workspace (Workspace-Trust.md
+    ## §2.1), asked at each start; a withdrawal ends the ones running (§2.5).
+    if not languageServerMayStart.isNil: return
+    languageServerMayStart = proc(command, cwd: string): Future[bool] {.
+        async.} =
+      let answer = await workspace_trust.askToStartMain(
+        workspace_trust.skLanguageServer,
+        workspace_trust.StartCommand(program: command, cwd: cwd))
+      if answer.grant == workspace_trust.sgRefused:
+        infoPrint "index:lsp ", workspace_trust.notStarted(answer,
+          "the language server " & command)
+      return answer.grant != workspace_trust.sgRefused
+    languageServerStarted = proc(stop: proc()): proc() =
+      inc languageServers
+      let name = "language server " & $languageServers
+      workspace_trust.endOnWithdrawal(mainWindow, name, stop)
+      return proc() = workspace_trust.forgetStart(mainWindow, name, stop)
+
 proc startLspBridge*(kind: string = rustLspKind; lsCommand: string = ""; lsCwd: string = ""): Future[void] {.async.} =
+  when workspace_trust.ctWorkspaceTrust and not defined(server):
+    gateLanguageServers()
   let cfg = getBridgeConfig(kind)
   let state = getBridgeState(kind)
   if not state.handle.isNil or state.starting:

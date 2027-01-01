@@ -29,6 +29,7 @@ import std / [ async, jsffi, strutils, algorithm ]
 import ../lib/[ electron_lib, jslib ]
 import ../../common/[ct_home, tool_lookup_node]
 import ../viewmodel/host/nim_c_compile_plan
+from ./workspace_trust import nil
 
 const
   NimCListingTimeoutMs* = 120_000
@@ -97,6 +98,19 @@ proc compileNimCListing*(nim, source, cache: string;
   var args: seq[cstring] = @[]
   for a in compileArgumentsOf(file, cache):
     args.add cstring(a)
+  when workspace_trust.ctWorkspaceTrust and defined(ctIndex) and
+      not defined(server):
+    # The compiler reads the project's NimScript configuration, which runs:
+    # a build in a trusted workspace, or once when the user says so
+    # (Workspace-Trust.md §2.1, §2.3).
+    var shownArgs: seq[string]
+    for a in args: shownArgs.add $a
+    let answer = await workspace_trust.askToStartMain(workspace_trust.skBuild,
+      workspace_trust.StartCommand(program: programToStart(nim), args: shownArgs,
+                                   cwd: $nodeDirName(cstring(file))))
+    if answer.grant == workspace_trust.sgRefused:
+      return NimCListingOutcome(message:
+        workspace_trust.notStarted(answer, "nim c for " & name))
   # `timeout` is node's own: past it the child gets SIGTERM, and `close`
   # reports the signal (https://nodejs.org/api/child_process.html).
   let run = await readProcessOutcome(cstring(nim), args,
