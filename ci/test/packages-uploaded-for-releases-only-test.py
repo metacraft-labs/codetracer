@@ -14,12 +14,24 @@ knows. In every other job, no artifact, cache or page may name a package.
 This test covers artifacts, caches, pages and the commands COMMAND knows,
 nothing else.
 
+A job that builds and sends out a package takes nothing from `repro`'s shared
+binary cache and puts nothing there: SWITCH is set for all its steps, and the
+step LOOK is its first, which is run here against an empty home and against
+homes that hold something. LOOK names the store for the later steps, and the
+step STILL, directly before the release's build, holds that it is the same.
+The job that publishes the web version may run on a runner that is used again,
+so its first step FRESH names new folders instead; it is run here too.
+
 Negative control: each planted fault must be reported.
 """
 
+import os
 import pathlib
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 
 import yaml
 
@@ -60,6 +72,15 @@ ALLOWED = {
     ("ct-build.yml", "ct-build", "build-once-diagnostics"): ("", "${{ runner.temp }}/build-once-diagnostics"),
     ("ct-build.yml", "ct-build", "ct-build-products"): ("", "${{ runner.temp }}/ct-build-products.tar.gz"),
 }
+SWITCH = "REPRO_CACHE_DISABLE"
+LOOK, STILL = "No earlier repro build on this runner", "Still the release's own repro store"
+BUILD = "./ci/build/appimage.sh"
+WEB, FRESH = ("deploy-web-codetracer.yml", "deploy"), "New, empty repro folders for this run"
+FOLDERS = ("REPRO_STORE_ROOT", "REPROBUILD_STORE_ROOT", "REPROBUILD_ACTION_CACHE_ROOT", "REPRO_LOCAL_STORE", "REPRO_WORKSPACE_CLONES", "REPRO_MANIFEST_CACHE")
+ELSEWHERE = (
+    "REPRO_STORE_ROOT", "REPROBUILD_STORE_ROOT", "REPROBUILD_ACTION_CACHE_ROOT", "REPRO_LOCAL_STORE", "REPRO_WORKSPACE_CLONES",
+    "REPRO_MANIFEST_CACHE", "REPROSTORED_ENDPOINT", "REPRO_DAEMON_ENDPOINT", "REPRO_DAEMON_RUNTIME_DIR", "REPRO_DAEMON_STATE_DIR",
+)
 # These sign or publish packages of a branch and stay off.
 OFF = ("sign-appimage", "sign-dmg", "windows-installer-publish", "create-release")
 NOTICE = 'echo "::notice::CodeTracer $version (publish=$publish)"'
@@ -94,10 +115,93 @@ def names_a_package(step):
     return bool(PACKAGE.search(text) or WHOLE_PACKAGE.search(text))
 
 
+def shared_cache_problems(workflow, body, start=LOOK):
+    steps = body.get("steps") or []
+    found = []
+    if str({**(workflow.get("env") or {}), **(body.get("env") or {})}.get(SWITCH)) != "1":
+        found.append(f'must build with {SWITCH}: "1"')
+    for step in steps:
+        if SWITCH in (step.get("env") or {}) or SWITCH in str(step.get("run", "")):
+            found.append(f"has a step that changes {SWITCH}: '{step.get('name')}'")
+    first = steps[0] if steps else {}
+    if first.get("name") != start or "if" in first or "continue-on-error" in first:
+        found.append(f"must start with the step '{start}', on every run")
+    return found
+
+
+def web_problems(workflow):
+    """The web version's job: the same, with the folders FOLDERS that its step FRESH names."""
+    body = workflow["jobs"][WEB[1]]
+    found = shared_cache_problems(workflow, body, FRESH)
+    if str({**(workflow.get("env") or {}), **(body.get("env") or {})}.get("REPRO_DAEMON")) != "off":
+        found.append('must build with REPRO_DAEMON: "off"')
+    for step in body["steps"][1:]:
+        script = str(step.get("run", ""))
+        found += [f"has a step that changes {v}: '{step.get('name')}'" for v in (*FOLDERS, "REPRO_DAEMON") if v in (step.get("env") or {}) or v in script]
+        starts = re.search(r"\brepro (exec|build|develop)\b|build-dist\.sh|build_wasm\.sh", script)
+        if starts and 'TMPDIR="$(mktemp -d "$RUNNER_TEMP/' not in script[: starts.start()]:
+            found.append(f"must build in a new temporary folder: '{step.get('name')}'")
+    with tempfile.TemporaryDirectory() as temp:
+        seen = []
+        for run in ("1", "2"):
+            out = pathlib.Path(temp, f"env{run}")
+            env = {"PATH": os.environ["PATH"], "RUNNER_TEMP": temp, "GITHUB_ENV": str(out), "REPRO_STORE_ROOT": "/elsewhere"}
+            subprocess.run([shutil.which("bash"), "-c", body["steps"][0].get("run", "")], env=env, capture_output=True)
+            seen.append(dict(line.split("=", 1) for line in (out.read_text() if out.exists() else "").splitlines()))
+        for v in FOLDERS:
+            a, b = (pathlib.Path(s.get(v, "/")) for s in seen)
+            if a == b or any(pathlib.Path(temp) not in p.parents or p.exists() and os.listdir(p) for p in (a, b)):
+                found.append(f"must give {v} a new, empty folder below RUNNER_TEMP in every run, got {a} and {b}")
+    return [f"{WEB[0]}, {WEB[1]}: the job {p}" for p in found]
+
+
+def look_problems(files):
+    """Runs the steps LOOK and STILL of the release's build as they are written there."""
+    steps = yaml.safe_load(files["release.yml"])["jobs"]["linux"]["steps"]
+    script = steps[0].get("run", "")
+    runtime = f"tmp/repro-{os.getuid()}"
+    # what there is: a folder in the home, or a variable; and whether it passes
+    cases = [(None, {}, True), (".cache/nix", {}, True), (runtime, {"XDG_RUNTIME_DIR": "run"}, True)]
+    for folder in (".cache/repro/store", ".cache/reprobuild", ".local/share/repro", ".local/state/repro/daemon", "tmp/repro-nimcache-provider", runtime):
+        cases.append((folder, {}, False))
+    for var, folder in (("XDG_CACHE_HOME", "x/repro/store"), ("XDG_STATE_HOME", "x/repro"), ("XDG_RUNTIME_DIR", "x/repro")):
+        cases.append((folder, {var: "x"}, False))
+    for var in ELSEWHERE:
+        cases.append((None, {var: "elsewhere"}, False))
+    cases.append((None, {"XDG_CACHE_HOME": "x"}, True))
+    found = []
+    for folder, given, passes in cases:
+        with tempfile.TemporaryDirectory() as home:
+            env = {"PATH": os.environ["PATH"], "HOME": home, "TMPDIR": f"{home}/tmp"}
+            env.update({k: f"{home}/{v}" for k, v in given.items()})
+            out = pathlib.Path(home, "github-env")
+            env["GITHUB_ENV"] = str(out)
+            if folder:
+                pathlib.Path(home, folder).mkdir(parents=True)
+            ran = subprocess.run([shutil.which("bash"), "-c", script], env=env, capture_output=True, text=True)
+            if (ran.returncode == 0) != passes or not passes and "::error::" not in ran.stdout:
+                found.append(f"release.yml, linux: '{LOOK}' exits with {ran.returncode} for {folder} and {given}: {ran.stderr}")
+            named = out.read_text() if out.exists() else ""
+            if passes and named != f"REPRO_STORE_ROOT={home}/{given.get('XDG_CACHE_HOME', '.cache')}/repro/store\n":
+                found.append(f"release.yml, linux: '{LOOK}' must name the runner's own store for the later steps, got {named!r}")
+    build = next(i for i, step in enumerate(steps) if BUILD in str(step.get("run", "")))
+    still = steps[build - 1]
+    if still.get("name") != STILL or "if" in still or "continue-on-error" in still:
+        return [*found, f"release.yml, linux: the step '{STILL}' must stand directly before the build, on every run"]
+    own = {"REPRO_STORE_ROOT": "/h/.cache/repro/store"}
+    for given, passes in [(own, True), ({}, False), *(({**own, var: "/elsewhere"}, False) for var in ELSEWHERE)]:
+        env = {"PATH": os.environ["PATH"], "HOME": "/h", **given}
+        ran = subprocess.run([shutil.which("bash"), "-c", still.get("run", "")], env=env, capture_output=True, text=True)
+        if (ran.returncode == 0) != passes or not passes and "::error::" not in ran.stdout:
+            found.append(f"release.yml, linux: '{STILL}' exits with {ran.returncode} for {given}: {ran.stderr}")
+    return found
+
+
 def problems(files):
     found = []
     for name, text in files.items():
-        for job, body in (yaml.safe_load(text).get("jobs") or {}).items():
+        workflow = yaml.safe_load(text)
+        for job, body in (workflow.get("jobs") or {}).items():
             steps = body.get("steps") or []
             if name == "codetracer.yml" and job in OFF and not off(body):
                 found.append(f"{name}: the job {job} is switched on")
@@ -122,6 +226,10 @@ def problems(files):
                     found.append(f"{where} must run only if: {want}")
                 elif (paths is None) == sends or sends and " ".join(str(given.get("path", "")).split()) != paths:
                     found.append(f"{where} no longer sends out what ALLOWED in this test says: {paths}")
+                if paths and PACKAGE.search(paths):
+                    found += [f"{name}, {job}: the job {p}" for p in shared_cache_problems(workflow, body)]
+        if name == WEB[0]:
+            found += web_problems(workflow)
     for name, pattern, lines in EXACT:
         got = [m.strip() for m in re.findall(pattern, files[name], re.M)]
         if sorted(got) != sorted(lines):
@@ -131,7 +239,7 @@ def problems(files):
 
 def main():
     files = {p.name: p.read_text() for p in sorted(WORKFLOWS.glob("*.y*ml"))}
-    found = problems(files)
+    found = problems(files) or look_problems(files)
     for p in found:
         print(f"  FAIL {p}")
     if found:
@@ -159,7 +267,18 @@ def main():
 
     appimage, dmg, installer = "Hand the AppImage to the signing job", "Hand the dmg to the signing job", "Upload installer artifact"
     release_if = f"        if: {RELEASE}\n        uses: actions/upload-artifact@"
+    web, web_start = WEB[0], f"      - name: {FRESH}\n"
     planted = {
+        "the web version with the shared cache": edit(web, f'      {SWITCH}: "1"\n', ""),
+        "the web version with a daemon": edit(web, '      REPRO_DAEMON: "off"\n', ""),
+        "the web version's folders for some runs": edit(web, web_start, web_start + "        if: github.event_name == 'push'\n"),
+        "a step before the web version's folders": edit(web, web_start, "      - name: Planted\n        run: 'true'\n\n" + web_start),
+        "the same folder in every run": edit(web, '"$(mktemp -d "$RUNNER_TEMP/repro.XXXXXX")"', '"$RUNNER_TEMP/repro"'),
+        "the web version's folders outside the run's": edit(web, '"$(mktemp -d "$RUNNER_TEMP/repro.XXXXXX")"', '"/elsewhere/$$"'),
+        **{f"the web version without {v}": edit(web, f" {v}={f}", "") for v, f in zip(FOLDERS, ("store", "store", "action-cache", "local-store", "clones", "manifests"))},
+        "a later step with another store": edit(web, "            bash browser-replay/build-dist.sh\n", "            export REPRO_STORE_ROOT=/elsewhere\n            bash browser-replay/build-dist.sh\n"),
+        "a new step that starts repro in the shared temporary folder": edit(web, "      - name: Verify bundle contents\n", "      - name: Planted\n        run: nix develop .#ci --command repro exec . -- true\n\n      - name: Verify bundle contents\n"),
+        "the web version in the shared temporary folder": edit(web, '            TMPDIR="$(mktemp -d "$RUNNER_TEMP/tmp.XXXXXX")"\n', ""),
         "the AppImage's upload switched on": on("codetracer-appimage"),
         "the dmg's upload switched on": on("codetracer-dmg"),
         "the installer's upload switched on": on("codetracer-setup-exe"),
@@ -187,6 +306,14 @@ def main():
         "a page": step(appimage, "        uses: actions/upload-pages-artifact@v3\n        with:\n          path: out\n"),
         "a release of its own": step(appimage, "        uses: softprops/action-gh-release@v2\n        with:\n          files: out\n"),
         "a bucket": step(appimage, '        run: aws --endpoint-url="$URL" s3 cp out s3://bucket/\n'),
+        "the release with the shared cache": edit("release.yml", f'  {SWITCH}: "1"\n', ""),
+        "the release's build with the shared cache": edit(
+            "release.yml", "    steps:\n      # It also starts", f'      {SWITCH}: "0"\n    steps:\n      # It also starts'
+        ),
+        "a step with the shared cache": edit("release.yml", "          CT_REQUIRE_LICENSING_DEFAULTS: ${{ needs.plan", f'          {SWITCH}: ""\n          CT_REQUIRE_LICENSING_DEFAULTS: ${{{{ needs.plan'),
+        "a step that turns the shared cache on": edit("release.yml", "          tar -cJf resources.tar.xz resources/\n", f"          unset {SWITCH}\n"),
+        "a release on top of an earlier build": edit("release.yml", f"      - name: {LOOK}\n", "      - name: Planted\n        run: 'true'\n\n" + f"      - name: {LOOK}\n"),
+        "the look at the runner for a tag only": edit("release.yml", f"      - name: {LOOK}\n", f"      - name: {LOOK}\n        if: {RELEASE}\n"),
         "a bucket in the release's build": edit("release.yml", "      - name: Upload build artifact\n", "      - name: Planted\n        run: aws s3 cp out s3://bucket/\n\n      - name: Upload build artifact\n"),
         "another request": step(appimage, '        run: curl --data-binary @out "$URL"\n'),
         **{f"{job} switched on": job_on(job) for job in OFF},
@@ -194,6 +321,22 @@ def main():
     failed = 0
     for what, (name, text) in planted.items():
         if text == files[name] or not problems({**files, name: text}):
+            print(f"  FAIL control '{what}' isn't reported")
+            failed += 1
+    own, last = '          echo "REPRO_STORE_ROOT=$cache/repro/store" >>"$GITHUB_ENV"\n', f"      - name: {STILL}\n"
+    for what, old, new in (
+        ("the look passes over folders", '[ ! -e "$dir" ]', "true"),
+        ("the look passes over settings", """[ -z "${!name:-}" ] || { echo "::error::$name is set; a release build uses the runner's own, empty""", 'true || { echo "'),
+        ("the look names no store", own, ""),
+        ("the look names another store", own, own.replace("$cache/repro/store", "/srv/store")),
+        ("no second look", last, "      - name: Planted\n"),
+        ("the second look for a tag only", last, f"{last}        if: {RELEASE}\n"),
+        ("the second look isn't the last step before the build", "      - name: Build the AppImage\n", "      - name: Planted\n        run: 'true'\n\n      - name: Build the AppImage\n"),
+        ("the second look passes over the store", '[ "${REPRO_STORE_ROOT:-}" = "$store" ]', "true"),
+        ("the second look passes over settings", """[ -z "${!name:-}" ] || { echo "::error::$name is set; a release build uses the runner's own folders""", 'true || { echo "'),
+    ):
+        name, text = edit("release.yml", old, new)
+        if not look_problems({**files, name: text}):
             print(f"  FAIL control '{what}' isn't reported")
             failed += 1
     if failed:

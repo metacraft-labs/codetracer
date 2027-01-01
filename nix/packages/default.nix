@@ -2859,6 +2859,42 @@
               --set-default REPLAY_SERVER_BIN ${db-backend}/bin/replay-server
           '';
 
+          # The installed terminal opens a recording on a machine that has no
+          # checkout and whose only `ct` is on `PATH`. The sources are still in
+          # the build folder here, so the marker by which a checkout is known
+          # (`replay_server_path.codetracerCheckoutRoot`) is moved away first.
+          # The real `ct` would bring the whole desktop build into this check,
+          # so a stand-in answers the one question an open asks it
+          # (`ct trace-metadata`) and notes that it was asked. The recording is
+          # a generated one (`gen_span_fixtures.nim`).
+          doInstallCheck = true;
+          installCheckPhase = ''
+            runHook preInstallCheck
+            check="$(mktemp -d)"
+            mkdir -p "$check/bin" "$check/home" "$check/recording"
+            cp src/db-backend/tests/fixtures/span_stream/no_spans.ct "$check/recording/"
+            printf '%s\n' '#!${pkgs.runtimeShell}' \
+              "echo \"\$*\" >> ''${check@Q}/asked" \
+              "echo '{\"ownRecording\":false}'" > "$check/bin/ct"
+            chmod +x "$check/bin/ct"
+            mv justfile "$check/justfile"
+            if ! env -u CT_BIN HOME="$check/home" CODETRACER_HOME="$check/home/ct" \
+              CODETRACER_RUNTIME_DIR="$check/run" CODETRACER_TUI_HANDSHAKE_MS=120000 \
+              PATH="$check/bin:$PATH" \
+              $out/bin/codetracer-tui --headless "$check/recording" > "$check/screen" 2>&1; then
+              cat "$check/screen"
+              echo "the installed codetracer-tui does not open a recording without a checkout" >&2
+              exit 1
+            fi
+            if ! grep -q '^trace-metadata ' "$check/asked"; then
+              cat "$check/screen"
+              echo "the installed codetracer-tui did not find the ct on PATH" >&2
+              exit 1
+            fi
+            mv "$check/justfile" justfile
+            runHook postInstallCheck
+          '';
+
           meta.mainProgram = "codetracer-tui";
         };
 
