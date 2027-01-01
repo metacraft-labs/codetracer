@@ -569,7 +569,8 @@ suite "the switch":
       readFile(root / "src" / "common" / "workspace_trust.nim")
     const skipped = ["libs", "node_modules", ".git", "examples", "docs",
                      "target", "nimcache", "build", "dist"]
-    const testRunners = ["ci/test/trust-dialog-window.sh"]
+    const testRunners = ["ci/test/trust-dialog-window.sh",
+                         "ci/test/trust-host.sh"]
       ## Suites that build the trust code with the switch on to test it.
       ## They build no release; a build file is not one of them.
     var scanned: seq[string]

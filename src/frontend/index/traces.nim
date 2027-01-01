@@ -696,6 +696,22 @@ proc recordTargetOf(recordArgs: seq[cstring]): cstring =
     return recordArgs[i]
   cstring""
 
+proc resolvingRecordTarget(recordArgs: seq[cstring]): seq[cstring] =
+  ## `recordArgs` with its program (`recordTargetOf`) taken before the
+  ## question, links followed (`workspace_trust.resolvedBeforeAsking`).
+  result = recordArgs
+  var i = 0
+  while i < result.len:
+    let arg = $result[i]
+    if arg == "-o":
+      i += 2
+      continue
+    if arg.len > 0 and arg[0] == '-':
+      i += 1
+      continue
+    result[i] = cstring(workspace_trust.resolvedBeforeAsking(arg))
+    return
+
 proc recordLaunchFactsFor(exe: cstring; recordTarget: cstring;
                           options: JsObject): RecordLaunchFacts =
   ## Observe everything `classifyRecordLaunch` needs, in the one process that
@@ -767,11 +783,23 @@ proc checkRecordLaunch(exe: cstring; recordTarget: cstring;
       newNotification(NotificationWarning, warning)
   true
 
+when workspace_trust.ctWorkspaceTrust and defined(server):
+  # `ct host` judges the workspace it has open, which is kept here.
+  workspace_trust.openWorkspace = proc(): string =
+    if data.workspaceFolder.isNil: "" else: $data.workspaceFolder
+
 type TrustGate = object
   ## What a start's question answered: why it may not start (`refusal`, ""
   ## when it may), and whether trust, not "Run this once", let it run.
   refusal: string
   trusted: bool
+  folder: string
+    ## The folder that was judged, links resolved, or "": it runs there.
+
+proc inFolder(gate: TrustGate; cwd: cstring): cstring =
+  ## Where a start that may go ahead runs: the folder that was judged, else
+  ## the caller's own.
+  if gate.folder.len > 0: cstring(gate.folder) else: cwd
 
 proc refusalToStart(kind: workspace_trust.StartKind; what: string;
                     args: seq[cstring]; cwd: cstring;
@@ -780,8 +808,9 @@ proc refusalToStart(kind: workspace_trust.StartKind; what: string;
   ## "" when the project's program may start now (`program`, `ct` when ""); otherwise the line that
   ## says why not and how to allow it (Workspace-Trust.md §2.1, §2.3). Asked
   ## last before the start, so that nothing is awaited between the answer and
-  ## the spawn. Nothing is asked with the switch off, or under `ct host`.
-  when workspace_trust.ctWorkspaceTrust and not defined(server):
+  ## the spawn. Nothing is asked with the switch off; under `ct host` nothing
+  ## is asked either, and a start no decision covers is refused.
+  when workspace_trust.ctWorkspaceTrust:
     var words: seq[string]
     for a in args: words.add $a
     let answer = await workspace_trust.askToStartMain(kind,
@@ -793,9 +822,11 @@ proc refusalToStart(kind: workspace_trust.StartKind; what: string;
     of workspace_trust.sgRefused:
       return TrustGate(refusal: workspace_trust.notStarted(answer, what))
     of workspace_trust.sgTrusted:
-      return TrustGate(trusted: true)
+      return TrustGate(trusted: true, folder:
+        workspace_trust.runIn(answer, (if cwd.isNil: "" else: $cwd)))
     of workspace_trust.sgOnce:
-      return TrustGate()
+      return TrustGate(folder:
+        workspace_trust.runIn(answer, (if cwd.isNil: "" else: $cwd)))
   return TrustGate()
 
 proc endsOnWithdrawal(gate: TrustGate; name: string): proc(child: JsObject) =
@@ -803,7 +834,7 @@ proc endsOnWithdrawal(gate: TrustGate; name: string): proc(child: JsObject) =
   ## withdrawal ends it (Workspace-Trust.md §2.5). The stop ends that child
   ## only, and only while it runs; once it exits, it is forgotten. nil for a
   ## start run once.
-  when workspace_trust.ctWorkspaceTrust and not defined(server):
+  when workspace_trust.ctWorkspaceTrust:
     if gate.trusted:
       return proc(child: JsObject) =
         let stop = proc() =
@@ -936,12 +967,20 @@ proc prepareForLiveTrace*(trace: Trace,
     " folder ", $liveRecordingDir
 
   # The live session runs the program the launch configuration names
-  # (`setup_live_program`): it starts only as a recording would.
+  # (`setup_live_program`): it starts only as a recording would. The program
+  # is taken before the question, links followed.
+  let program = cstring(workspace_trust.resolvedBeforeAsking($program, $cwd))
   let gate = await refusalToStart(workspace_trust.skRecord,
     "live recording", programArgs, cwd, program)
   if gate.refusal.len > 0:
     reportTraceLoadFailure(cstring(gate.refusal))
     return
+  # The program starts in the trace's folder, and the window is told the
+  # same: the folder that was judged, and the program that was.
+  let cwd = gate.inFolder(cwd)
+  if gate.folder.len > 0:
+    trace.workdir = cwd
+    trace.program = program
   let start = await startReplayProcess()
   if start.replayId < 0:
     # As for a recorded trace (`startReplayForTrace`): no live session is
@@ -1536,7 +1575,8 @@ proc onRecordWithLaunchConfig*(sender: js,
       return
 
   # Build record arguments
-  var recordArgs = @[config.program]
+  var recordArgs = @[cstring(workspace_trust.resolvedBeforeAsking(
+    $config.program, $config.cwd))]
   if not response.recordBackend.isNil and response.recordBackend.len > 0:
     recordArgs = @[cstring"--backend", response.recordBackend].concat(recordArgs)
   for arg in config.args:
@@ -1581,6 +1621,7 @@ proc onRecordWithLaunchConfig*(sender: js,
     mainWindow.webContents.send "CODETRACER::failed-record",
       forLoadTab(js{errorMessage: cstring(gate.refusal)})
     return
+  if gate.folder.len > 0: processOptions["cwd"] = cstring(gate.folder)
 
   let startedAtMs = nowMs()
   let processResult = await startProcess(
@@ -1871,6 +1912,7 @@ proc onNewRecord*(sender: js,
         nodeProcess.pid.to(int))
       return
 
+  recordArgs = resolvingRecordTarget(recordArgs)
   let finalRecordArgs = recordBackendArgs.concat(recordArgs)
   infoPrint "index: record with args: ", finalRecordArgs
   # Issue #747.  Everything `spawn` can answer `ENOENT` for is asked about here,
@@ -1885,6 +1927,7 @@ proc onNewRecord*(sender: js,
     mainWindow.webContents.send "CODETRACER::failed-record",
       forLoadTab(js{errorMessage: cstring(gate.refusal)})
     return
+  if gate.folder.len > 0: response.options["cwd"] = cstring(gate.folder)
   let startedAtMs = nowMs()
   let processResult = await startProcess(
     codetracerExe,
@@ -2165,9 +2208,10 @@ proc onRunProgram*(sender: JsObject,
     if gate.refusal.len > 0:
       settle(cstring"", cstring(gate.refusal))
       return
+    let there = gate.inFolder(cstring(root))
     let outcome = await readProcessOutcome(
-      codetracerExe, @[cstring"record", cstring(root)],
-      js{cwd: cstring(root)}, started = endsOnWithdrawal(gate, "recording"))
+      codetracerExe, @[cstring"record", there],
+      js{cwd: there}, started = endsOnWithdrawal(gate, "recording"))
     # `ct record` exits with the recorded program's code, so the
     # `recordingId:` line says whether there is a recording, not the code.
     let recordingId = cstring(recordingIdFromOutput($outcome.stdout))
@@ -2278,13 +2322,14 @@ proc onRunTestSuite*(sender: JsObject,
     infoPrint "index: run-test-suite: ct test run --workspace ", root,
               " --events ", $eventsPath
 
-    let suiteArgs = @[cstring"test", cstring"run", cstring"--workspace",
+    var suiteArgs = @[cstring"test", cstring"run", cstring"--workspace",
       cstring(root), cstring"--events", eventsPath]
     let gate = await refusalToStart(workspace_trust.skTask, "test suite",
       suiteArgs, cstring(root))
     if gate.refusal.len > 0:
       settle(cstring"", 126, cstring"", cstring(gate.refusal))
       return
+    suiteArgs[3] = gate.inFolder(cstring(root))  # the workspace judged
     let outcome = await readProcessOutcome(codetracerExe, suiteArgs,
       started = endsOnWithdrawal(gate, "test suite"))
 

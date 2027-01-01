@@ -453,8 +453,8 @@ ARMS = [
               "    # modified editor written first; the main process waits for the writes.\n    discard")],
      [(DSPEC, None)],
      "§9.4 / EMT-D17: the desktop records without writing the modified editors"),
-    ("E19", [(TRACES, '      codetracerExe, @[cstring"record", cstring(root)],',
-              '      codetracerExe, @[cstring"record-test", cstring(root)],')],
+    ("E19", [(TRACES, '      codetracerExe, @[cstring"record", there],',
+              '      codetracerExe, @[cstring"record-test", there],')],
      [(DSPEC, None)],
      "§9.4: the desktop's main process does not record the project"),
     # ---- the declared survivor ---------------------------------------------------

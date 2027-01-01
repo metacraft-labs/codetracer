@@ -82,10 +82,11 @@ module.exports.launchUnderHcr = proc(name: cstring): Future[void] =
   ## `CODETRACER::hcr-launch-target` {name}.
   onHcrLaunchTarget(jsUndefined, js{"name": name})
 module.exports.languageServerMayStart = proc(command, cwd: cstring):
-    Future[bool] =
-  ## What the LSP bridge asks before it starts a language server.
+    Future[bool] {.async.} =
+  ## What the LSP bridge asks before it starts a language server: whether it
+  ## may.
   gateLanguageServers()
-  languageServerMayStart($command, $cwd)
+  return (await languageServerMayStart($command, $cwd)).may
 module.exports.languageServerStarted = proc(stop: proc()): proc() =
   ## What the LSP bridge tells once a language server started; the answer
   ## is what it calls when the server's connection closes.

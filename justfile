@@ -8327,6 +8327,10 @@ test-page-policy-window:
 test-trust-dialog-window:
   bash ci/test/trust-dialog-window.sh
 
+# Workspace trust under `ct host`: refused without asking (needs node).
+test-trust-host:
+  bash ci/test/trust-host.sh
+
 # One keybindings.json read by the terminal (a real pty), GPUI (the window
 # plan) and the desktop (the real Electron app) in one run: a rebound pane
 # operation and a `-command` removal behave identically on all three.

@@ -43,9 +43,11 @@ type
 
 var
   notificationHandlers*: seq[LspNotificationHandler] = @[]
-  languageServerMayStart*: proc(command, cwd: string): Future[bool] = nil
+  languageServerMayStart*: proc(command, cwd: string):
+      Future[tuple[may: bool, cwd: string]] = nil
     ## Asked before each language server starts, when set: a server starts
-    ## only on `true` (the desktop's workspace trust, Workspace-Trust.md §2.1).
+    ## only when `may`, and in the `cwd` answered, the folder that was judged
+    ## (workspace trust, Workspace-Trust.md §2.1).
   languageServerStarted*: proc(stop: proc()): proc() = nil
     ## Told how to end each server that started, when set; what it returns is
     ## called when that server's connection closes.
@@ -82,7 +84,7 @@ proc startBridge*(port: cint = 3000; pathName: string = "/lsp"; lsCommand: strin
     let socket = call1(field(rpc, "toSocket"), wsConn)
     let reader = construct1(field(rpc, "WebSocketMessageReader"), socket)
     let writer = construct1(field(rpc, "WebSocketMessageWriter"), socket)
-    proc serve() =
+    proc serve(commandCwd = commandCwd) =
 
       let ls =
         if lsCommand.len == 0:
@@ -136,13 +138,14 @@ proc startBridge*(port: cint = 3000; pathName: string = "/lsp"; lsCommand: strin
       # between the answer and the spawn.
       proc gated() {.async.} =
         var may = false
+        var cwd = commandCwd
         try:
-          may = await languageServerMayStart(commandToRun, commandCwd)
+          (may, cwd) = await languageServerMayStart(commandToRun, commandCwd)
         except:
           may = false  # a question that failed starts nothing
         # The connection may have closed while the question was open: then
         # nothing starts, since nothing would end it.
-        if may and field(wsConn, "readyState").to(int) == 1: serve()
+        if may and field(wsConn, "readyState").to(int) == 1: serve(cwd)
         else: terminate(wsConn)
       discard gated()
   )

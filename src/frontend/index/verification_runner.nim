@@ -158,7 +158,7 @@ proc sendToRenderer(message: cstring; payload: JsObject) =
   if not mainWindow.isNil:
     mainWindow.webContents.send(message, payload)
 
-when workspace_trust.ctWorkspaceTrust and not defined(server):
+when workspace_trust.ctWorkspaceTrust:
   var lastVerificationStop: proc()
     ## How a withdrawal ends the last verification trust let run.
 
@@ -167,11 +167,11 @@ proc onVerificationStart*(sender: JsObject; response: JsObject) =
   let cwd = if response["cwd"].isUndefined or response["cwd"].isNull: cstring""
             else: response["cwd"].to(cstring)
   let argv = response["argv"]
-  proc run() =
+  proc run(cwd = cwd) =
     verificationRunnerStart(argv, cwd,
       proc(name: cstring): cstring = programToStart(name),
       proc(text: cstring): cstring = asNodeSays(text), sendToRenderer)
-  when workspace_trust.ctWorkspaceTrust and not defined(server):
+  when workspace_trust.ctWorkspaceTrust:
     # The project's verification action is one of its tasks: it runs in a
     # trusted workspace, or once when the user says so (Workspace-Trust.md
     # §2.1, §2.3).
@@ -182,6 +182,10 @@ proc onVerificationStart*(sender: JsObject; response: JsObject) =
     if all.len == 0:
       run()  # nothing to run: the runner answers that itself
       return
+    # The program, taken before the question, links followed: what is shown
+    # is what starts.
+    all[0] = workspace_trust.resolvedBeforeAsking(all[0], $cwd)
+    argv[0] = cstring(all[0])
     proc gated() {.async.} =
       let answer = await workspace_trust.askToStart(mainWindow,
         workspace_trust.skTask, workspace_trust.StartCommand(
@@ -193,7 +197,7 @@ proc onVerificationStart*(sender: JsObject; response: JsObject) =
           js{"reason": cstring(workspace_trust.notStarted(answer, "verification"))})
       of workspace_trust.sgTrusted:
         let before = verificationRunId()
-        run()
+        run(cstring(workspace_trust.runIn(answer, $cwd)))
         let mine = verificationRunId()
         # Only a verification that started is ended by a withdrawal, and only
         # while it runs: not one started later, nor one run once.

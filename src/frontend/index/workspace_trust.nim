@@ -391,7 +391,7 @@ func questionFor*(view: TrustView; question: int;
      "trust": "Trust", "notNow": NotNowLabel, "levels": levels,
      "runOnce": (if runOnce.isNil: newJNull() else: runOnce)}
 
-when defined(ctIndex) and not defined(server):
+when defined(ctIndex):
   import ./electron_vars
 
   type
@@ -404,7 +404,173 @@ when defined(ctIndex) and not defined(server):
     StartAnswer* = object
       grant*: StartGrant
       verdict*: StartVerdict  ## the last verdict: why not, when refused
+      folder*: string
+        ## The folder that was judged for the start, links resolved, when
+        ## one was: the start is given this path (`runIn`), not the one it
+        ## named, so a link in that is not followed a second time. The
+        ## program it starts is taken the same way (`resolvedBeforeAsking`):
+        ## its folder, not the program's own name if that is a link.
+        ## What this does not cover: a folder above the judged one swapped
+        ## for a link before the start (the path is followed again then), the
+        ## words of a build's shell command, a language server's command,
+        ## every argument after the program (an edited file, a recorded
+        ## program's arguments, the coordinator's) and the paths a start
+        ## hands on in its environment (the hot code reload agent's library):
+        ## they are passed as named.
 
+  proc inRealFolder(path, cwd: cstring): cstring {.importjs: """(function (p, c) {
+      const path = require('path');
+      // Joined as written, not normalised: a `..` after a link is taken
+      // from where the link leads, as the start itself would (`native` is
+      // the system's realpath, which follows a link before the `..`).
+      const full = path.isAbsolute(p) ? p : (c || process.cwd()) + path.sep + p;
+      try { return path.join(require('fs').realpathSync.native(path.dirname(full)), path.basename(full)); }
+      catch (e) { return ''; } })(#, #)""".}
+
+  proc resolvedBeforeAsking*(path: string; cwd = ""): string =
+    ## A program a start names by its path, taken before the question is
+    ## asked: the folder that holds it with links followed, then its name as
+    ## written. The start is given this, so a link re-pointed while the
+    ## question is open does not change what starts. A relative path is taken
+    ## in `cwd`, the folder the start runs in, as the start itself would
+    ## ("" is this process's). The name itself is kept, not followed: a
+    ## program that reads its own name (a compiler wrapper, a multi-call
+    ## program) is started under the name it was given. A bare name
+    ## (`python3`) is looked up on the PATH as before; a path whose folder
+    ## does not resolve stays as it is. With the switch off nothing changes.
+    when ctWorkspaceTrust:
+      if path.len == 0 or ('/' notin path and '\\' notin path): return path
+      let real = $inRealFolder(cstring(path), cstring(cwd))
+      if real.len > 0: real else: path
+    else:
+      path
+
+  proc runIn*(answer: StartAnswer; cwd: string): string =
+    ## The folder a start that may go ahead runs in: the one judged, else
+    ## the caller's own.
+    if answer.folder.len > 0: answer.folder else: cwd
+
+  proc processFolder(): cstring {.importjs: "process.cwd()".}
+  proc platformShell(): cstring {.importjs: """(process.platform === 'win32'
+    ? (process.env.ComSpec || 'cmd.exe') : '/bin/sh')""".}
+  proc onWindows(): bool {.importjs: "(process.platform === 'win32')".}
+
+  proc startFolder*(cwd: string): string =
+    ## The folder a start runs in, as the dialog shows it: the main process's
+    ## own when the caller names none, as a spawn without `cwd` does.
+    if cwd.len > 0: cwd else: $processFolder()
+
+  proc shellCommand*(command, cwd: string): StartCommand =
+    ## What Node runs for `spawn(command, {shell: true})`, as the dialog
+    ## shows it: the platform's shell, not a guess at one.
+    let shell = $platformShell()
+    if onWindows():
+      StartCommand(program: shell, args: @["/d", "/s", "/c", "\"" & command & "\""],
+                   cwd: cwd)
+    else:
+      StartCommand(program: shell, args: @["-c", command], cwd: cwd)
+
+  proc notStarted*(answer: StartAnswer; what: string): string =
+    ## The line a pane shows for a start that was refused.
+    notStartedLine(what, answer.verdict.reason, answer.verdict.detail,
+                   answer.verdict.lift)
+
+when defined(ctIndex) and defined(server):
+  # `ct host`: no window, and nobody at the host's screen to ask (§2.3). A
+  # start goes ahead only when a decision covers both the open workspace and
+  # the folder it runs in; otherwise it refuses and names the `ct trust add`
+  # line for the first of them that none covers. Nothing is offered once.
+
+  var openWorkspace*: proc(): string = nil
+    ## The workspace the host has open ("" for none), told by the module that
+    ## keeps it (`traces`). Until it is told, every start is refused.
+
+  proc realDir(path: cstring): cstring {.importjs: """(function (p) {
+      try { const fs = require('fs'); const r = fs.realpathSync(p);
+            return fs.statSync(r).isDirectory() ? r : ''; }
+      catch (e) { return ''; } })(#)""".}
+
+  proc refusedFor(reason, folder: string; lift = ""): StartAnswer =
+    StartAnswer(grant: sgRefused, verdict: StartVerdict(reason: reason,
+      detail: folder, lift: lift))
+
+  proc judged(folder: string; kind: StartKind;
+              ofStart: bool): Future[StartVerdict] {.async.} =
+    ## The verdict for `folder`, a real folder, from a fresh answer of `ct`.
+    let there = await askTrust(folder)
+    var v =
+      if there.state == tsUnread:
+        # No answer: nothing in it, not even the folder, is read.
+        StartVerdict(reason: Unreadable, detail: there.problem)
+      else:
+        verdictOf(StartFacts(workspace: there.workspace,
+          identityNow: there.identity, trusted: there.state == tsTrusted,
+          unkept: there.unkept), "", kind)
+    if v.allowed and not withinFolder(folder, there.workspace):
+      v = StartVerdict(reason: BeyondWorkspace)
+    v.mayRunOnce = false
+    if v.allowed: return v
+    if ofStart and v.reason == Restricted: v.reason = StartFolderRestricted
+    # Which folder it is about, whatever the reason.
+    v.detail = (if v.detail.len > 0: v.detail & ", about " else: "") & folder
+    # No line where none would help: undecidable decisions are read again
+    # by the next start, and refused again.
+    if v.lift.len == 0 and not there.unkept and v.reason != Unreadable:
+      v.lift = trustCommandLine(folder)
+    return v
+
+  proc askToStart*(window: JsObject; kind: StartKind;
+                   command: StartCommand): Future[StartAnswer] {.async.} =
+    ## MAY THIS START RUN NOW under `ct host`. Asks nobody; never fails: a
+    ## question that fails refuses. `window` is not used.
+    try:
+      if openWorkspace.isNil: return refusedFor(WorkspaceUnknown, "")
+      let workspace = openWorkspace()
+      # Every folder is resolved before the first question: what is judged
+      # is what was named when the start asked, whatever a link says later.
+      let asked = startFolder(command.cwd)
+      let start = $realDir(cstring(asked))
+      let real = if workspace.len > 0: $realDir(cstring(workspace)) else: ""
+      var besides: seq[tuple[asked, real: string]]
+      for other in command.also:
+        # What runs beside it, in a folder of its own.
+        let besideAsked = startFolder(other.cwd)
+        besides.add (besideAsked, $realDir(cstring(besideAsked)))
+      if workspace.len == 0 and start.len == 0:
+        return refusedFor(NoFolderKnown, asked)
+      if workspace.len > 0:
+        if real.len == 0: return refusedFor(NotAFolder, workspace)
+        let v = await judged(real, kind, ofStart = false)
+        if not v.allowed: return StartAnswer(grant: sgRefused, verdict: v)
+      if start.len == 0: return refusedFor(StartFolderMissing, asked)
+      for beside in besides:
+        if beside.real.len == 0:
+          return refusedFor(StartFolderMissing, beside.asked)
+        if beside.real != start:
+          let v = await judged(beside.real, kind, ofStart = true)
+          if not v.allowed: return StartAnswer(grant: sgRefused, verdict: v)
+      let v = await judged(start, kind, ofStart = true)
+      if not v.allowed: return StartAnswer(grant: sgRefused, verdict: v)
+      return StartAnswer(grant: sgTrusted, verdict: v, folder: start)
+    except:
+      let problem = getCurrentExceptionMsg()
+      errorPrint "ct host: workspace trust: the question failed: ", problem
+      return StartAnswer(grant: sgRefused,
+        verdict: StartVerdict(reason: Unreadable, detail: problem))
+
+  proc askToStartMain*(kind: StartKind; command: StartCommand):
+      Future[StartAnswer] =
+    askToStart(mainWindow, kind, command)
+
+  proc endOnWithdrawal*(window: JsObject; name: string; stop: proc()) =
+    ## `ct host` does not watch for a withdrawal: each start asks afresh.
+    discard
+
+  proc forgetStart*(window: JsObject; name: string; stop: proc()) =
+    discard
+
+when defined(ctIndex) and not defined(server):
+  type
     WindowTrust = ref object
       ## One project window's workspace and what is known about its trust.
       window: JsObject
@@ -877,12 +1043,13 @@ when defined(ctIndex) and not defined(server):
     ## A start the window's trust lets run, in `folder`. Trust does not cover
     ## what reaches beyond the workspace (§2.1): a folder outside it is judged
     ## by its own decision, with no dialog and nothing to run once.
-    let trusted = StartAnswer(grant: sgTrusted, verdict: verdict)
+    var trusted = StartAnswer(grant: sgTrusted, verdict: verdict)
     # No folder named: it runs in the main process's own, which the project
     # did not choose; only a folder the project names can reach beyond it.
     if folder.len == 0: return trusted
     let workspace = windowTrust(window).workspace
     let real = $realFolder(cstring(folder))
+    trusted.folder = real  # what was judged is where it runs
     if real.len > 0 and withinFolder(real, workspace): return trusted
     let there = await askTrust(if real.len > 0: real else: folder)
     if there.state == tsTrusted and there.workspace.len > 0 and
@@ -893,8 +1060,6 @@ when defined(ctIndex) and not defined(server):
     return StartAnswer(grant: sgRefused, verdict: StartVerdict(
       reason: BeyondWorkspace,
       lift: trustCommandLine(if real.len > 0: real else: folder)))
-
-  proc startFolder*(cwd: string): string
 
   proc askToStartOrFail(window: JsObject; kind: StartKind;
                         command: StartCommand): Future[StartAnswer] {.async.} =
@@ -949,35 +1114,10 @@ when defined(ctIndex) and not defined(server):
       return StartAnswer(grant: sgRefused,
         verdict: StartVerdict(reason: Unreadable, detail: problem))
 
-  proc processFolder(): cstring {.importjs: "process.cwd()".}
-  proc platformShell(): cstring {.importjs: """(process.platform === 'win32'
-    ? (process.env.ComSpec || 'cmd.exe') : '/bin/sh')""".}
-  proc onWindows(): bool {.importjs: "(process.platform === 'win32')".}
-
-  proc startFolder*(cwd: string): string =
-    ## The folder a start runs in, as the dialog shows it: the main process's
-    ## own when the caller names none, as a spawn without `cwd` does.
-    if cwd.len > 0: cwd else: $processFolder()
-
-  proc shellCommand*(command, cwd: string): StartCommand =
-    ## What Node runs for `spawn(command, {shell: true})`, as the dialog
-    ## shows it: the platform's shell, not a guess at one.
-    let shell = $platformShell()
-    if onWindows():
-      StartCommand(program: shell, args: @["/d", "/s", "/c", "\"" & command & "\""],
-                   cwd: cwd)
-    else:
-      StartCommand(program: shell, args: @["-c", command], cwd: cwd)
-
   proc askToStartMain*(kind: StartKind; command: StartCommand):
       Future[StartAnswer] =
     ## `askToStart` for the desktop's main window.
     askToStart(mainWindow, kind, command)
-
-  proc notStarted*(answer: StartAnswer; what: string): string =
-    ## The line a pane shows for a start that was refused.
-    notStartedLine(what, answer.verdict.reason, answer.verdict.detail,
-                   answer.verdict.lift)
 
   proc endOnWithdrawal*(window: JsObject; name: string; stop: proc()) =
     ## A start that trust let run (`sgTrusted`), and how to end it: when the

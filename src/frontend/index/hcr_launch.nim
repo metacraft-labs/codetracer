@@ -371,7 +371,7 @@ proc resolveHcrLaunchConfig(name: string, configs: seq[LaunchConfig],
         (config.hcr.platform.len == 0 or $config.hcr.platform == platform):
       return config
 
-when workspace_trust.ctWorkspaceTrust and not defined(server):
+when workspace_trust.ctWorkspaceTrust:
   var lastHcrStop: proc()
     ## How a withdrawal ends the last session trust let run.
 
@@ -523,16 +523,23 @@ proc launchUnderHcr(configName: string) {.async.} =
                 $(if settings.idleTimeoutMs > 0: settings.idleTimeoutMs
                   else: DefaultIdleTimeoutMs)]
 
+  # What starts is taken before the question, links followed: the program
+  # and coordinator that are shown and judged are the ones that start.
+  let programFile = cstring(workspace_trust.resolvedBeforeAsking(
+    $absoluteFile(config.program)))
+  let coordinatorFile = cstring(workspace_trust.resolvedBeforeAsking(
+    $absoluteFile(settings.coordinator)))
   var trustedHere = false  ## trust, not "Run this once", let it run
-  when workspace_trust.ctWorkspaceTrust and not defined(server):
+  var runFolder = config.cwd  ## where the program and its coordinator run
+  when workspace_trust.ctWorkspaceTrust:
     # The launch configuration's program and its coordinator are the
     # project's: they run in a trusted workspace, or once when the user says
     # so (Workspace-Trust.md §2.1, §2.3). Asked before the session is set up,
     # so that a refusal leaves no session behind; nothing below is awaited
     # before the start, so the answer and the start follow each other.
-    var shown = workspace_trust.StartCommand(program: $absoluteFile(config.program),
+    var shown = workspace_trust.StartCommand(program: $programFile,
       cwd: $config.cwd,
-      also: @[workspace_trust.StartCommand(program: $absoluteFile(settings.coordinator),
+      also: @[workspace_trust.StartCommand(program: $coordinatorFile,
         args: coordinatorWords("<the program's process id>"),
         cwd: $config.cwd)])
     for arg in config.args: shown.args.add $arg
@@ -549,6 +556,7 @@ proc launchUnderHcr(configName: string) {.async.} =
         cstring(workspace_trust.notStarted(answer, "the launch under hot code reload")))
       return
     trustedHere = answer.grant == workspace_trust.sgTrusted
+    runFolder = cstring(workspace_trust.runIn(answer, $config.cwd))
 
   # Prepared once the start may run: a refusal touches no folder.
   try:
@@ -611,7 +619,7 @@ proc launchUnderHcr(configName: string) {.async.} =
   var target: JsObject
   var coordinatorFd = -1
   var targetFd = -1
-  when workspace_trust.ctWorkspaceTrust and not defined(server):
+  when workspace_trust.ctWorkspaceTrust:
     if trustedHere:
       # A withdrawal ends the program and its coordinator (§2.5), while this
       # session is the active one.
@@ -632,8 +640,8 @@ proc launchUnderHcr(configName: string) {.async.} =
     coordinatorFd = fsOpenAppend(cstring(coordinatorLog))
     session.coordinatorStartedAtMs = nowMs()
     try:
-      coordinator = spawnChild(absoluteFile(settings.coordinator), coordinatorArgs, js{
-        cwd: config.cwd,
+      coordinator = spawnChild(coordinatorFile, coordinatorArgs, js{
+        cwd: runFolder,
         stdio: @[cstring"ignore".toJs, coordinatorFd.toJs,
           coordinatorFd.toJs]})
     except:
@@ -658,8 +666,8 @@ proc launchUnderHcr(configName: string) {.async.} =
     targetFd = fsOpenAppend(cstring(targetLog))
     session.targetStartedAtMs = nowMs()
     try:
-      target = spawnChild(absoluteFile(config.program), targetArgs, js{
-        cwd: config.cwd,
+      target = spawnChild(programFile, targetArgs, js{
+        cwd: runFolder,
         env: targetEnv,
         stdio: @[cstring"ignore".toJs, targetFd.toJs, targetFd.toJs]})
     except:
