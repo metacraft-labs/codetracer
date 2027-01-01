@@ -257,6 +257,7 @@ while [ $# -gt 0 ]; do [ "$1" = --socket ] && : > "$2"; shift; done\nsleep 3\n`,
     await host.runTest(undefined, { testName: 'test_it', path: path.join(link, 'case_test.py'), line: 1, column: 1 });
     check((recLines()[0] || '').startsWith(`record-test test_it ${path.join(W, 'case_test.py')} `),
       'a test recording in a trusted workspace records the test file in the folder judged');
+    check(recLines()[1] === W, 'a test recording runs in the folder judged, where its tools look for their settings');
     fs.writeFileSync(path.join(W, 'prog.c'), 'int main(void) { return 0; }\n');
     fs.writeFileSync(path.join(other, 'prog.c'), 'int main(void) { return 0; }\n');
     fresh(); gone(recorderMark); host.forgetRecordProcess();
@@ -273,6 +274,8 @@ while [ $# -gt 0 ]; do [ "$1" = --socket ] && : > "$2"; shift; done\nsleep 3\n`,
     await host.newRecord(undefined, { filename: path.join(link, 'prog.c'), args: [], options: {}, projectOnly: false, recordBackend: '' });
     check(recLines().includes(`build ${path.join(W, 'prog.c')}`),
       'a build before a recording in a trusted workspace builds the file in the folder judged');
+    check(recLines()[recLines().indexOf(`build ${path.join(W, 'prog.c')}`) + 1] === W,
+      'a build before a recording runs in the folder judged, where its tools look for their settings');
     // A program named relative to the folder the recording runs in: taken
     // in that folder, not in this process's.
     // (A script, which needs no build: the build step looks for a relative
@@ -336,7 +339,7 @@ while [ $# -gt 0 ]; do [ "$1" = --socket ] && : > "$2"; shift; done\nsleep 3\n`,
     'ct was only asked, never told to record a decision');
 
   console.log(`CHECKS: ${checks}`);
-  if (failed > 0 || checks !== 33) process.exitCode = 1;
+  if (failed > 0 || checks !== 35) process.exitCode = 1;
   fs.rmSync(work, { recursive: true, force: true });
 }
 // Nothing may hold the job: the whole suite takes a few seconds.

@@ -829,6 +829,13 @@ proc namedPath(path: cstring): NamedPath =
   result.isFolder = isFolderPath(whole)
   result.folder = if result.isFolder: whole else: pathFolder(whole)
 
+proc judgedFolderOptions(gate: TrustGate): JsObject =
+  ## The spawn options of a start that names no folder to run in: it runs in
+  ## the folder that was judged for it, when one was, so that what is judged
+  ## and shown as its folder is where its tools look for their settings.
+  ## Otherwise, and with the switch off, in this process's folder as before.
+  if gate.folder.len > 0: js{cwd: cstring(gate.folder)} else: js{}
+
 proc inJudgedFolder(gate: TrustGate; named: NamedPath): cstring =
   ## The named path as it lies in the folder that was judged for it: the
   ## start is given that, not the path it named.
@@ -1907,7 +1914,8 @@ proc onNewRecord*(sender: js,
     buildArgs = @[buildGate.inJudgedFolder(buildNamed)]
     let buildProcessResult = await readProcessOutput(
       codetracerExe,
-      @[cstring"build"].concat(buildArgs)
+      @[cstring"build"].concat(buildArgs),
+      judgedFolderOptions(buildGate)
     )
 
 
@@ -2118,7 +2126,7 @@ proc onRunTest*(sender: JsObject, response: RunTestOptions) {.async.} =
       return
     testArgs[2] = gate.inJudgedFolder(testNamed)
     let outcome = await readProcessOutcome(codetracerExe, testArgs,
-      started = endsOnWithdrawal(gate, "test"))
+      judgedFolderOptions(gate), started = endsOnWithdrawal(gate, "test"))
     if outcome.spawnError.len == 0 and outcome.signal.len == 0 and
        outcome.exitCode == 0:
       let output = outcome.stdout
