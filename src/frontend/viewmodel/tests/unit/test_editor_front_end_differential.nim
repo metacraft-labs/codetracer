@@ -92,7 +92,9 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 462
+const ExpectedAssertions = 464
+  ## 462 -> 464: the runtime names the routed resolution, so its two halves are
+  ## counted apart, and their order within one routine is checked.
   ## 460 -> 462: the twenty-sixth scanned keymap module (`pointer_routing`).
   ## 458 -> 460: the twenty-fifth scanned keymap module (`wincmd`).
   ## 452 -> 454: the twenty-second scanned keymap module
@@ -772,8 +774,41 @@ suite "PLAT-34: DIFF-1 — one editing core, two front-ends":
     # runtime has threaded `nowMs` through `handleToken` since CTUI-2 and the
     # editing path never asked for it.
     # PLAT-68: every key goes through the ROUTER with the clock, and its
-    # resolution reaches the buffer with the clock too.
-    counted "rt.runResolution(rt.routeKey(name, nowMs), nowMs, result)" in src
+    # resolution reaches the buffer with the clock too. The resolution is
+    # named so that a key unbound only on a read-only document can say why
+    # before it is run. So both halves are required, in order, in one routine:
+    # nothing between them opens a routine, binds or assigns `resolved` again,
+    # or leaves early.
+    counted "let resolved = rt.routeKey(name, nowMs)" in src
+    counted "rt.runResolution(resolved, nowMs, result)" in src
+    block:
+      const Routed = "let resolved = rt.routeKey(name, nowMs)"
+      let first = src.find(Routed)
+      let runAt = src.find("rt.runResolution(resolved, nowMs, result)")
+      let between =
+        if first >= 0 and runAt > first: src[first + Routed.len ..< runAt]
+        else: ""
+      checkpoint("between the routing and the run: " & between)
+      proc hasWord(text, word: string): bool =
+        var at = text.find(word)
+        while at >= 0:
+          let before = if at == 0: ' ' else: text[at - 1]
+          let after =
+            if at + word.len >= text.len: ' ' else: text[at + word.len]
+          if not (before.isAlphaNumeric or before == '_') and
+             not (after.isAlphaNumeric or after == '_'):
+            return true
+          at = text.find(word, at + 1)
+      var routedThenRun = first >= 0 and runAt > first
+      for line in between.splitLines:
+        let code = line.strip
+        for opener in ["proc ", "func ", "template ", "macro ", "iterator ",
+                       "method ", "let resolved", "var resolved",
+                       "resolved = "]:
+          if code.startsWith(opener): routedThenRun = false
+        for word in ["proc", "func", "return", "raise", "break", "quit"]:
+          if code.hasWord(word): routedThenRun = false
+      counted routedThenRun
     # Through the SESSION since PLAT-28 (2026-09-23), so the file's project
     # breakpoints are carried through the edit; the clock still goes with it.
     counted "rt.app.editSession.applyResolvedIn(buf, res, nowMs)" in src
