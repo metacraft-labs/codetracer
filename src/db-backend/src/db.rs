@@ -1557,6 +1557,45 @@ fn continue_step_delay_for_tests() -> Option<std::time::Duration> {
     })
 }
 
+/// The visits of one run of a line: the steps one frame records on that
+/// line one after another, the steps of the calls they make left out.
+#[derive(Debug)]
+struct VisitRun {
+    /// The run's last step.
+    last: StepId,
+    /// The first step of each visit, in step order.  The run's first step
+    /// is the first of them.
+    starts: Vec<StepId>,
+    /// The run's own steps, in order, the steps of the calls it makes left
+    /// out: a visit's steps are the part of them from its start to the next.
+    steps: Vec<StepId>,
+    /// How many steps working the run out read: what keeping it saves.
+    walked: usize,
+}
+
+/// [`VisitRun`]s by frame, and a frame's by the run's first step.
+#[derive(Debug, Default)]
+struct VisitRunCache {
+    /// By the frame's call key (its `.0`).
+    runs: HashMap<i64, std::collections::BTreeMap<i64, VisitRun>>,
+    count: usize,
+}
+
+/// How many runs [`VisitRunCache`] keeps.  When it is full, it keeps the
+/// asking frame's runs and the [`VISIT_RUN_CACHE_KEEP`] that took the longest
+/// walks: a long run (a tight one-line loop) is asked about at every one of
+/// its steps, and the runs of the calls it makes must not push it out.
+const VISIT_RUN_CACHE_LIMIT: usize = 4096;
+
+/// A run whose walk was shorter than this is not kept: working it out again
+/// costs no more than looking it up.  A run that walked a long call (a line
+/// `let a = compute();`) is kept, so the call is walked once.
+const VISIT_RUN_CACHE_MIN_WALK: usize = 64;
+
+/// How many of the other frames' runs a full [`VisitRunCache`] keeps: those
+/// whose walks were longest.
+const VISIT_RUN_CACHE_KEEP: usize = 64;
+
 #[derive(Debug)]
 pub struct MaterializedReplaySession {
     /// Shared, read-only access to trace data via the [`TraceReader`]
@@ -1668,6 +1707,10 @@ pub struct MaterializedReplaySession {
     /// is the regression test for this specific trap; it reddens the
     /// moment anyone collapses this field back down to a `bool`.
     breakpoint_suppression: Option<i64>,
+    /// The visits of the line runs a breakpoint has asked about, by frame
+    /// and by the run's first step (`visit_run_of`).  A recording never
+    /// changes under a session, so an entry stays right for its life.
+    visit_runs: std::cell::RefCell<VisitRunCache>,
     /// The session's source-reading rule, for the loaders this session
     /// makes for itself (`load_callstack`, `location_jump`, `jump_to_call`).
     /// See [`crate::source_access`].
@@ -1751,6 +1794,7 @@ impl MaterializedReplaySession {
             watchpoint_list: Vec::new(),
             pending_tracepoint_hits: Vec::new(),
             breakpoint_suppression: None,
+            visit_runs: Default::default(),
             source_access: crate::source_access::SourceAccessHandle::default(),
         }
     }
@@ -2236,22 +2280,278 @@ impl MaterializedReplaySession {
     /// breakpoints on one line are two stops, and a conditional breakpoint
     /// whose condition turns true part way through a statement fires there.
     ///
-    /// A step that executes its position again starts a visit of its own
-    /// (`step_repeats_position`): that is how a loop whose iterations never
-    /// leave the line shows in the recording.
+    /// In a JavaScript or TypeScript source a line slot's visits are those of
+    /// `visit_starts`: a loop whose rounds never leave the line is a visit per
+    /// round.  Elsewhere a line slot's step run again directly after itself
+    /// starts a visit of its own (`step_repeats_position`).  A column slot spans only
+    /// the steps at its own column, and one of them run again directly after
+    /// itself starts a visit of its own (`step_repeats_position`).
     fn breakpoint_slot_fires_at(&self, column: Option<i64>, step: &DbStep) -> bool {
         if !self.breakpoint_slot_live_at(column, step) {
             return false;
         }
         match self.step_continued_by(step) {
             Some(previous) if previous.path_id == step.path_id && previous.line == step.line => {
-                self.step_repeats_position(previous, step)
+                let starts_visit = if column.is_some() {
                     // A column slot spans only the steps at its own column.
-                    || (column.is_some() && previous.column != step.column)
-                    || !self.breakpoint_slot_live_at(column, previous)
+                    previous.column != step.column || self.step_repeats_position(previous, step)
+                } else if self.steps_loop_headers(step) {
+                    self.step_starts_visit(step)
+                } else {
+                    self.step_repeats_position(previous, step)
+                };
+                starts_visit || !self.breakpoint_slot_live_at(column, previous)
             }
             _ => true,
         }
+    }
+
+    /// Is `step` in a JavaScript or TypeScript source, whose recorder writes
+    /// one step per statement and, since it steps a loop's header on every
+    /// round, comes back to a position of a line only on a loop's next round?
+    ///
+    /// Other recorders write several steps for one statement, at columns that
+    /// can come and go within it (an EVM statement's opcodes), so for them a
+    /// position run again later on the line is no new round: their line
+    /// visits keep `step_repeats_position` alone.
+    fn steps_loop_headers(&self, step: &DbStep) -> bool {
+        self.reader.path(step.path_id).is_some_and(|path| {
+            matches!(
+                Path::new(path).extension().and_then(|e| e.to_str()),
+                Some("js" | "mjs" | "cjs" | "jsx" | "ts" | "mts" | "cts" | "tsx")
+            )
+        })
+    }
+
+    /// Does `step` start a visit of its line, in the run of that line it is
+    /// part of (`visit_starts`)?
+    fn step_starts_visit(&self, step: &DbStep) -> bool {
+        self.with_visit_run(step, |run| {
+            run.starts
+                .binary_search_by_key(&step.step_id.0, |start| start.0)
+                .is_ok()
+        })
+        .unwrap_or(true)
+    }
+
+    /// The steps of the visit `step` is part of, in order, the steps of the
+    /// calls they make left out.  Empty when `step` is not in the recording,
+    /// and for a recording whose line visits are not decided by
+    /// `visit_starts` (`steps_loop_headers`).
+    pub fn visit_steps_of(&self, step: &DbStep) -> Vec<StepId> {
+        if !self.steps_loop_headers(step) {
+            return Vec::new();
+        }
+        self.with_visit_run(step, |run| {
+            let index = run.starts.partition_point(|start| start.0 <= step.step_id.0);
+            let (start, next_start) = (run.starts[index - 1], run.starts.get(index));
+            let from = run.steps.partition_point(|id| id.0 < start.0);
+            let to = next_start.map_or(run.steps.len(), |next| run.steps.partition_point(|id| id.0 < next.0));
+            run.steps[from..to].to_vec()
+        })
+        .unwrap_or_default()
+    }
+
+    /// Run `f` over the [`VisitRun`] `step` is part of, worked out on the
+    /// first question about it and kept for the next.
+    fn with_visit_run<R>(&self, step: &DbStep, f: impl FnOnce(&VisitRun) -> R) -> Option<R> {
+        {
+            let cache = self.visit_runs.borrow();
+            if let Some((_, run)) = cache
+                .runs
+                .get(&step.call_key.0)
+                .and_then(|runs| runs.range(..=step.step_id.0).next_back())
+                && step.step_id.0 <= run.last.0
+                && run.steps.binary_search(&step.step_id).is_ok()
+            {
+                return Some(f(run));
+            }
+        }
+        let (first, run, walked) = self.visit_run_of(step)?;
+        let result = f(&run);
+        if walked >= VISIT_RUN_CACHE_MIN_WALK {
+            let mut cache = self.visit_runs.borrow_mut();
+            if cache.count >= VISIT_RUN_CACHE_LIMIT {
+                let frame = step.call_key.0;
+                let mut walks: Vec<usize> = cache
+                    .runs
+                    .iter()
+                    .filter(|(key, _)| **key != frame)
+                    .flat_map(|(_, runs)| runs.values().map(|run| run.walked))
+                    .collect();
+                walks.sort_unstable_by(|a, b| b.cmp(a));
+                let floor = walks.get(VISIT_RUN_CACHE_KEEP).copied().unwrap_or(0);
+                for (key, runs) in cache.runs.iter_mut() {
+                    if *key != frame {
+                        runs.retain(|_, run| run.walked > floor);
+                    }
+                }
+                cache.runs.retain(|_, runs| !runs.is_empty());
+                cache.count = cache.runs.values().map(|runs| runs.len()).sum();
+                if cache.count >= VISIT_RUN_CACHE_LIMIT {
+                    cache.runs.clear();
+                    cache.count = 0;
+                }
+            }
+            cache.runs.entry(step.call_key.0).or_default().insert(first.0, run);
+            cache.count += 1;
+        }
+        Some(result)
+    }
+
+    /// Work out the run of its line that `step` is part of: back to the
+    /// run's first step along the steps `step` continues (`step_continued_by`,
+    /// which the breakpoint check walks too), then forward from `step` to the
+    /// step after which the frame leaves the line or ends.  Forward, only the
+    /// steps of calls entered after the frame's last step are passed over
+    /// (the calls the line makes); a step of a call entered before it means
+    /// the frame was left (returned, or suspended as an `async` function is
+    /// at an `await`), and the run ends there.  The next step of the frame
+    /// then continues the last one taken (`step_continued_by` hops back over
+    /// exactly those calls), so both walks agree on which steps are the
+    /// run's.  Returns the run, its first step and how many steps the walks
+    /// read.  Backward, a step is taken by the same rule: only when the steps
+    /// between it and the one after it are all of calls entered after it.
+    fn visit_run_of(&self, step: &DbStep) -> Option<(StepId, VisitRun, usize)> {
+        let on_line = |other: &DbStep| other.path_id == step.path_id && other.line == step.line;
+        let mut steps: Vec<(StepId, Option<i64>)> = vec![(step.step_id, step.column.map(|c| c.0))];
+        let mut walked = 1;
+        let mut first = *step;
+        while let Some(previous) = self.step_continued_by(&first) {
+            walked += 1;
+            if !on_line(previous) {
+                break;
+            }
+            // The forward rule, read backwards: `first` continues `previous`
+            // in the same run only when every step between them is of a call
+            // entered after `previous`.  A step of a call entered before it
+            // (the caller an `async` frame returned to at an `await`) means
+            // the frame was left in between.
+            let mut id = previous.step_id;
+            let mut passes_only_its_calls = true;
+            while let Some(next_id) = self.reader.adjacent_step_id(id, true) {
+                if next_id.0 >= first.step_id.0 {
+                    break;
+                }
+                walked += 1;
+                if self
+                    .reader
+                    .step(next_id)
+                    .and_then(|between| self.reader.call(between.call_key))
+                    .is_none_or(|call| call.step_id.0 <= previous.step_id.0)
+                {
+                    passes_only_its_calls = false;
+                    break;
+                }
+                id = next_id;
+            }
+            if !passes_only_its_calls {
+                break;
+            }
+            first = *previous;
+            steps.push((first.step_id, first.column.map(|c| c.0)));
+        }
+        steps.reverse();
+        let mut id = step.step_id;
+        let mut last_own = step.step_id;
+        while let Some(next_id) = self.reader.adjacent_step_id(id, true) {
+            walked += 1;
+            let Some(next) = self.reader.step(next_id) else {
+                break;
+            };
+            if next.call_key == step.call_key {
+                if !on_line(next) {
+                    break;
+                }
+                steps.push((next.step_id, next.column.map(|c| c.0)));
+                last_own = next.step_id;
+            } else if self
+                .reader
+                .call(next.call_key)
+                .is_none_or(|call| call.step_id.0 <= last_own.0)
+            {
+                // A call entered before the frame's last step: not one the
+                // run made, so the frame has returned or been left.
+                break;
+            }
+            id = next_id;
+        }
+        let last = steps.last()?.0;
+        let starts = self.visit_starts(&steps);
+        let own = steps.iter().map(|(id, _)| *id).collect();
+        Some((
+            first.step_id,
+            VisitRun {
+                last,
+                starts,
+                steps: own,
+                walked,
+            },
+            walked,
+        ))
+    }
+
+    /// Where the visits of one run of a line start (`steps`: the run, in
+    /// order).
+    ///
+    /// A visit ends when its frame comes back to a position, line and column,
+    /// that the visit has already run, and goes on from there as it went the
+    /// first time: that is a loop's next round on a line the rounds never
+    /// leave.  The JavaScript recorder steps a loop's header on every round,
+    /// so `for (let i = 0; i < 5; i++) { var a = i; }` records `i < 5`, then
+    /// `var a = i`, five times, then `i < 5` once more: five visits, each
+    /// beginning at the header.  The last header step is the test that ends
+    /// the loop; nothing follows it on the line, so it closes the fifth
+    /// visit instead of opening a sixth for a round that never runs.  The
+    /// same holds for an inner loop's last test in nested one-line loops: it
+    /// is followed by the outer loop's header, not by the inner body.
+    ///
+    /// `a(); b(); a();` runs `a` twice at two columns and stays one visit;
+    /// a recursive call runs the line again in another frame, which is
+    /// another run.  Steps without a column never repeat a position.
+    ///
+    /// A position run again directly after itself is a new visit only under
+    /// `step_repeats_position`: no call in between and a recorded value
+    /// changed.  That is how a loop body shows when no header step separates
+    /// its rounds (older JavaScript recordings), and it keeps the program's
+    /// first position, which the JavaScript recorder writes twice with
+    /// nothing changed, one visit.
+    fn visit_starts(&self, steps: &[(StepId, Option<i64>)]) -> Vec<StepId> {
+        let Some(&(first, first_column)) = steps.first() else {
+            return Vec::new();
+        };
+        let mut starts = vec![first];
+        // The columns this visit has run, each with the index in `steps` of
+        // its first run in the visit.
+        let mut seen: HashMap<i64, usize> = HashMap::new();
+        if let Some(column) = first_column {
+            seen.insert(column, 0);
+        }
+        for index in 1..steps.len() {
+            let ((previous_id, previous_column), (step_id, column)) = (steps[index - 1], steps[index]);
+            let new_visit = match column {
+                None => false,
+                Some(_) if column == previous_column => {
+                    match (self.reader.step(previous_id), self.reader.step(step_id)) {
+                        (Some(previous), Some(step)) => self.step_repeats_position(previous, step),
+                        _ => false,
+                    }
+                }
+                // `earlier + 1 < index`: `earlier` is not the previous step,
+                // whose column is another.
+                Some(column) => seen
+                    .get(&column)
+                    .is_some_and(|&earlier| steps.get(index + 1).is_some_and(|next| next.1 == steps[earlier + 1].1)),
+            };
+            if new_visit {
+                starts.push(step_id);
+                seen.clear();
+            }
+            if let Some(column) = column {
+                seen.entry(column).or_insert(index);
+            }
+        }
+        starts
     }
 
     /// Does `step` execute the position of `previous`, the step it continues,
@@ -2866,6 +3166,13 @@ impl MaterializedReplaySession {
 impl ReplaySession for MaterializedReplaySession {
     fn breakpoints_stop_once_per_visit(&self) -> bool {
         true
+    }
+
+    fn visit_steps(&self, step_id: StepId) -> Vec<StepId> {
+        self.reader
+            .step(step_id)
+            .copied()
+            .map_or_else(Vec::new, |step| self.visit_steps_of(&step))
     }
 
     fn load_location(&mut self, expr_loader: &mut ExprLoader) -> Result<Location, Box<dyn Error>> {
@@ -5922,13 +6229,18 @@ mod breakpoint_condition_tests {
     /// breakpoint registry and the stop check; a value table is present only
     /// for the local `x`, because the tests here evaluate nothing else.
     fn session_with_visits(visits: &[Visit]) -> MaterializedReplaySession {
+        session_with_visits_in("synthetic.src", visits)
+    }
+
+    /// [`session_with_visits`] in a source at `path`.
+    fn session_with_visits_in(path: &str, visits: &[Visit]) -> MaterializedReplaySession {
         let trace_dir = PathBuf::from("/tmp/breakpoint-bracket-tests");
         let mut db = Db::new(&trace_dir);
 
         // PathId(0) is the sentinel reserved by the CTFS loader.
         db.paths.push(String::new());
-        db.paths.push("synthetic.src".to_string());
-        db.register_path_version("synthetic.src".to_string(), PathId(1));
+        db.paths.push(path.to_string());
+        db.register_path_version(path.to_string(), PathId(1));
 
         db.variable_names.push("<sentinel>".to_string());
         db.variable_names.push("x".to_string());
@@ -6349,6 +6661,320 @@ mod breakpoint_condition_tests {
         let mut session = session_with_visits(&visits);
         session.add_breakpoint("synthetic.src", 1, Some(31), None).unwrap();
         assert_eq!(continue_walk(&mut session, &[true, true, true]), vec![1, 2, 3]);
+    }
+
+    /// The source the JavaScript cases below are recorded from.
+    const JS: &str = "synthetic.js";
+
+    /// `for (let i = 0; i < 5; i++) { var a = i; }` as the JavaScript recorder
+    /// writes it since it steps a loop's header on every round: the `for`
+    /// statement at column 1, then the test `i < 5` at column 17 and the body
+    /// at column 31 five times, then the test once more, which ends the loop.
+    fn one_line_loop_with_header_steps() -> Vec<Visit> {
+        let mut visits = vec![at(9, 1), at(1, 1)];
+        for round in 0..5 {
+            visits.push(iteration(1, 17, round));
+            visits.push(iteration(1, 31, round));
+        }
+        visits.push(iteration(1, 17, 5));
+        visits.push(at(2, 1));
+        visits
+    }
+
+    /// A line breakpoint on a one-line loop whose rounds each begin with a
+    /// header step stops once per round, at the round's header (the first
+    /// round's visit begins at the `for` statement), and not at the test that
+    /// ends the loop: that round never runs.  The reverse walk retraces it.
+    #[test]
+    fn continue_stops_once_per_round_of_a_one_line_loop_with_header_steps() {
+        let mut session = session_with_visits_in(JS, &one_line_loop_with_header_steps());
+        session.add_breakpoint(JS, 1, None, None).unwrap();
+        assert_eq!(
+            continue_walk(&mut session, &[true, true, true, true, true]),
+            vec![1, 4, 6, 8, 10],
+            "forward Continue must stop at each round"
+        );
+        assert!(
+            !session.step(crate::task::Action::Continue, true).unwrap(),
+            "the test that ends the loop (step 12) is not a round"
+        );
+        assert_eq!(
+            continue_walk(&mut session, &[false, false, false, false, false]),
+            vec![10, 8, 6, 4, 1]
+        );
+    }
+
+    /// The visit a step is part of is the same whichever step of the run the
+    /// question starts from: the session's first question can be at any of
+    /// them, and the answer is kept for the next.
+    #[test]
+    fn a_visit_is_the_same_from_every_step_of_its_run() {
+        let visits = one_line_loop_with_header_steps();
+        let expected: Vec<Vec<i64>> = vec![vec![1, 2, 3], vec![4, 5], vec![6, 7], vec![8, 9], vec![10, 11, 12]];
+        for first_question in 1..=12 {
+            let session = session_with_visits_in(JS, &visits);
+            let mut order: Vec<i64> = (first_question..=12).chain(1..first_question).collect();
+            if first_question % 2 == 0 {
+                order.reverse();
+            }
+            for step_id in order {
+                let step = *session.reader.step(StepId(step_id)).unwrap();
+                let visit: Vec<i64> = session.visit_steps_of(&step).iter().map(|s| s.0).collect();
+                let want = expected.iter().find(|v| v.contains(&step_id)).unwrap();
+                assert_eq!(&visit, want, "step {step_id}, first question at {first_question}");
+            }
+        }
+    }
+
+    /// Nested one-line loops, `for (i < 2) for (j < 2) s;`: the outer `for`
+    /// (column 1) and test (17), the inner `for` (30) and test (46), the body
+    /// (60).  A visit is a round of the inner body: an inner loop's last test
+    /// is followed by the outer test, not by the body, so it is no round of
+    /// its own, and the outer round's steps join the inner round after them
+    /// only once that round's body runs.
+    #[test]
+    fn continue_stops_once_per_inner_round_of_nested_one_line_loops() {
+        let (outer_for, outer_test, inner_for, inner_test, body) = (1, 17, 30, 46, 60);
+        let mut visits = vec![at(9, 1)];
+        for (i, column) in [outer_for, outer_test].into_iter().enumerate() {
+            visits.push(iteration(1, column, i as i64));
+        }
+        for i in 0..2 {
+            if i > 0 {
+                visits.push(iteration(1, outer_test, i));
+            }
+            visits.push(iteration(1, inner_for, i));
+            for j in 0..2 {
+                visits.push(iteration(1, inner_test, 10 * i + j));
+                visits.push(iteration(1, body, 10 * i + j));
+            }
+            visits.push(iteration(1, inner_test, 10 * i + 2));
+        }
+        visits.push(iteration(1, outer_test, 2));
+        visits.push(at(2, 1));
+        // 0 entry | 1 for, 2 test, 3 for, 4 test, 5 body | 6 test, 7 body,
+        // 8 last test, 9 outer test, 10 for | 11 test, 12 body | 13 test,
+        // 14 body, 15 last test, 16 outer last test | 17 line 2
+        let mut session = session_with_visits_in(JS, &visits);
+        session.add_breakpoint(JS, 1, None, None).unwrap();
+        assert_eq!(
+            continue_walk(&mut session, &[true, true, true, true]),
+            vec![1, 6, 11, 13]
+        );
+        assert!(!session.step(crate::task::Action::Continue, true).unwrap());
+        assert_eq!(
+            continue_walk(&mut session, &[false, false, false, false]),
+            vec![13, 11, 6, 1]
+        );
+    }
+
+    /// `while (i < 3) i++;` on one line: the `while` statement (column 1),
+    /// then the condition (8) before every round, the body (15) after it.
+    /// Three rounds, three stops; the condition that ends the loop is none.
+    #[test]
+    fn continue_stops_once_per_round_of_a_one_line_while() {
+        let mut visits = vec![at(9, 1), at(1, 1)];
+        for round in 0..3 {
+            visits.push(iteration(1, 8, round));
+            visits.push(iteration(1, 15, round + 1));
+        }
+        visits.push(iteration(1, 8, 3));
+        visits.push(at(2, 1));
+        let mut session = session_with_visits_in(JS, &visits);
+        session.add_breakpoint(JS, 1, None, None).unwrap();
+        assert_eq!(continue_walk(&mut session, &[true, true, true]), vec![1, 4, 6]);
+        assert!(!session.step(crate::task::Action::Continue, true).unwrap());
+        assert_eq!(continue_walk(&mut session, &[false, false, false]), vec![6, 4, 1]);
+    }
+
+    /// `for (const x of xs) use(x);` on one line: the binding (column 12) is
+    /// stepped at the start of every round and nothing when the iterator ends,
+    /// so the last round is a visit like the others.
+    #[test]
+    fn continue_stops_once_per_round_of_a_one_line_for_of() {
+        let mut visits = vec![at(9, 1), at(1, 1)];
+        for round in 0..3 {
+            visits.push(iteration(1, 12, round));
+            visits.push(iteration(1, 21, round));
+        }
+        visits.push(at(2, 1));
+        let mut session = session_with_visits_in(JS, &visits);
+        session.add_breakpoint(JS, 1, None, None).unwrap();
+        assert_eq!(continue_walk(&mut session, &[true, true, true]), vec![1, 4, 6]);
+        assert!(!session.step(crate::task::Action::Continue, true).unwrap());
+        assert_eq!(continue_walk(&mut session, &[false, false, false]), vec![6, 4, 1]);
+    }
+
+    /// `a(); b(); a();` runs `a` twice at two columns: one visit.  A recursive
+    /// call runs the line again in another frame, which is another run of
+    /// the line: one visit per frame, and the caller's steps after the call
+    /// stay in the caller's visit.
+    #[test]
+    fn statements_at_other_columns_and_recursive_calls_are_no_new_round() {
+        let mut session = session_with_visits_in(JS, &[at(9, 1), at(1, 1), at(1, 6), at(1, 11), at(2, 1)]);
+        session.add_breakpoint(JS, 1, None, None).unwrap();
+        assert_eq!(continue_walk(&mut session, &[true]), vec![1]);
+        assert!(!session.step(crate::task::Action::Continue, true).unwrap());
+
+        let in_frame = |frame, column, x| Visit {
+            frame,
+            ..iteration(1, column, x)
+        };
+        let visits = [
+            at(9, 1),
+            in_frame(0, 17, 2),
+            in_frame(1, 17, 1),
+            in_frame(2, 17, 0),
+            in_frame(1, 30, 1),
+            in_frame(0, 30, 2),
+            at(2, 1),
+        ];
+        let mut session = session_with_visits_in(JS, &visits);
+        session.add_breakpoint(JS, 1, None, None).unwrap();
+        assert_eq!(continue_walk(&mut session, &[true, true, true]), vec![1, 2, 3]);
+        assert!(!session.step(crate::task::Action::Continue, true).unwrap());
+    }
+
+    /// The cost stays linear: a line breakpoint on a one-line loop of many
+    /// rounds, Continued through every round, works each run out once
+    /// instead of walking back through it at every step.
+    #[test]
+    fn continue_through_a_long_one_line_loop_works_its_run_out_once() {
+        const ROUNDS: i64 = 200_000;
+        let mut visits = vec![at(9, 1), at(1, 1)];
+        for round in 0..ROUNDS {
+            visits.push(iteration(1, 17, round));
+            visits.push(iteration(1, 31, round));
+        }
+        visits.push(iteration(1, 17, ROUNDS));
+        visits.push(at(2, 1));
+        let mut session = session_with_visits_in(JS, &visits);
+        session.add_breakpoint(JS, 1, None, None).unwrap();
+        // A healthy walk takes well under a second; a walk that works the
+        // run out again at each step takes hours, so it is stopped here.
+        let bound_ms: u64 = 60_000;
+        let started = crate::wall_clock::monotonic_ms();
+        let mut stops = 0;
+        while session.step(crate::task::Action::Continue, true).unwrap() {
+            stops += 1;
+            if stops == 2 {
+                assert_eq!(
+                    session.visit_runs.borrow().count,
+                    1,
+                    "the run is kept from the second stop on (the first, where the line begins, needs none)"
+                );
+            }
+            if stops % 1000 == 0 {
+                let took = crate::wall_clock::monotonic_ms() - started;
+                assert!(took < bound_ms, "{stops} stops took {took} ms");
+            }
+        }
+        let forward = crate::wall_clock::monotonic_ms() - started;
+        assert_eq!(stops, ROUNDS);
+        let started = crate::wall_clock::monotonic_ms();
+        let mut back = 0;
+        while session.step(crate::task::Action::Continue, false).unwrap() {
+            back += 1;
+            if back % 1000 == 0 {
+                let took = crate::wall_clock::monotonic_ms() - started;
+                assert!(took < bound_ms, "{back} stops back took {took} ms");
+            }
+        }
+        assert_eq!(back, ROUNDS, "every round again, back from the end");
+        eprintln!(
+            "{ROUNDS} rounds: forward {forward} ms, reverse {} ms, runs worked out {}",
+            crate::wall_clock::monotonic_ms() - started,
+            session.visit_runs.borrow().count
+        );
+        assert_eq!(session.visit_runs.borrow().count, 1, "one run, worked out once");
+    }
+
+    /// A frame left and resumed later on the same line (an `async` function
+    /// at an `await`, its caller running in between) is two runs: the visit
+    /// before the caller ran ends there, and the one after it begins anew.
+    #[test]
+    fn a_frame_resumed_on_its_line_after_its_caller_ran_is_a_new_run() {
+        let visits = vec![
+            at(9, 1),
+            at(1, 1),
+            Visit {
+                line: 5,
+                frame: 1,
+                column: Some(1),
+                x: Some(1),
+            },
+            at(2, 1),
+            Visit {
+                line: 5,
+                frame: 1,
+                column: Some(1),
+                x: Some(1),
+            },
+            at(3, 1),
+        ];
+        let session = session_with_visits_in(JS, &visits);
+        let visit_of = |id: i64| session.visit_steps_of(session.reader.step(StepId(id)).unwrap());
+        assert_eq!(visit_of(2), vec![StepId(2)], "the visit ends where the caller runs");
+        assert_eq!(visit_of(4), vec![StepId(4)]);
+    }
+
+    /// `await a(); await b();` on one line of an `async` frame: the frame
+    /// calls `a`, which suspends and returns to the caller; `a` resumes and
+    /// the frame goes on at its line.  The step before the second statement
+    /// is `a`'s, entered after the first statement, but the caller ran in
+    /// between, so the two statements are two runs, whichever is asked about
+    /// first.
+    #[test]
+    fn a_frame_resumed_after_a_call_it_made_returned_to_the_caller_is_a_new_run() {
+        let visits = vec![
+            at(9, 1),
+            Visit {
+                line: 5,
+                frame: 1,
+                column: Some(1),
+                x: Some(1),
+            },
+            Visit {
+                line: 7,
+                frame: 2,
+                column: Some(1),
+                x: None,
+            },
+            at(2, 1),
+            Visit {
+                line: 7,
+                frame: 2,
+                column: Some(1),
+                x: None,
+            },
+            Visit {
+                line: 5,
+                frame: 1,
+                column: Some(1),
+                x: Some(1),
+            },
+            at(3, 1),
+        ];
+        for order in [[1, 5], [5, 1]] {
+            let session = session_with_visits_in(JS, &visits);
+            for id in order {
+                let visit = session.visit_steps_of(session.reader.step(StepId(id)).unwrap());
+                assert_eq!(visit, vec![StepId(id)], "asked in the order {order:?}");
+            }
+        }
+    }
+
+    /// A recorder of another language keeps its rule: the same steps in a
+    /// source that is not JavaScript are one visit, as an EVM statement whose
+    /// opcodes move between two columns and back is one run of it.
+    #[test]
+    fn a_position_run_again_later_on_the_line_is_no_new_visit_outside_javascript() {
+        let mut session = session_with_visits(&one_line_loop_with_header_steps());
+        session.add_breakpoint("synthetic.src", 1, None, None).unwrap();
+        assert_eq!(continue_walk(&mut session, &[true]), vec![1]);
+        assert!(!session.step(crate::task::Action::Continue, true).unwrap());
+        let step = *session.reader.step(StepId(4)).unwrap();
+        assert!(session.visit_steps_of(&step).is_empty(), "no visits decided there");
     }
 
     /// The steps of ONE run of a statement are one visit wherever their
