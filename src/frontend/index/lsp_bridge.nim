@@ -221,7 +221,7 @@ proc languageServerOf*(kind: string; lsCommand = ""): string =
 when workspace_trust.ctWorkspaceTrust and not defined(server):
   var languageServers = 0
 
-  proc gateLanguageServers() =
+  proc gateLanguageServers*() =
     ## Language servers start only in a trusted workspace (Workspace-Trust.md
     ## §2.1), asked at each start; a withdrawal ends the ones running (§2.5).
     if not languageServerMayStart.isNil: return
