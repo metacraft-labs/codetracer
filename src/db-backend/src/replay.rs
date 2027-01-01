@@ -65,6 +65,14 @@ pub trait ReplaySession: std::fmt::Debug {
         false
     }
 
+    /// The steps of the visit to a line that `step_id` is part of, in order:
+    /// the steps a line breakpoint stops once for, at the first of them
+    /// (`breakpoints_stop_once_per_visit`).  Empty when the engine does not
+    /// decide visits from the recording.
+    fn visit_steps(&self, _step_id: StepId) -> Vec<StepId> {
+        Vec::new()
+    }
+
     /// M2 — statement-granularity step-over.
     ///
     /// Advance by exactly one /statement/ rather than by one source
@@ -490,4 +498,316 @@ pub trait ReplaySession: std::fmt::Debug {
     /// source-reading rule (see [`crate::source_access`]). Sessions that
     /// make none ignore it.
     fn set_source_access(&mut self, _source_access: crate::source_access::SourceAccessHandle) {}
+}
+
+/// A [`ReplaySession`] for tests that counts the seeks (`jump_to`) made of
+/// the session it wraps and answers everything else by it.  With
+/// `decides_visits` false it stands for an engine that does not decide visits
+/// from the recording (`visit_steps` empty), as a recreator replay.
+#[cfg(test)]
+pub(crate) mod seek_counting {
+    use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicUsize;
+
+    #[derive(Debug)]
+    pub(crate) struct SeekCounting {
+        pub(crate) inner: Box<dyn ReplaySession>,
+        pub(crate) jumps: Arc<AtomicUsize>,
+        pub(crate) decides_visits: bool,
+    }
+
+    impl ReplaySession for SeekCounting {
+        fn load_location(&mut self, expr_loader: &mut ExprLoader) -> Result<Location, Box<dyn Error>> {
+            self.inner.load_location(expr_loader)
+        }
+
+        fn cpu_watch(&self) -> Option<crate::recreator_session::WorkerCpuWatch> {
+            self.inner.cpu_watch()
+        }
+
+        fn set_waits_on_busy_motions(&mut self, _on: bool) {
+            self.inner.set_waits_on_busy_motions(_on)
+        }
+
+        fn last_c_location(&self) -> Option<Location> {
+            self.inner.last_c_location()
+        }
+
+        fn run_to_entry(&mut self) -> Result<(), Box<dyn Error>> {
+            self.inner.run_to_entry()
+        }
+
+        fn load_events(&mut self) -> Result<Events, Box<dyn Error>> {
+            self.inner.load_events()
+        }
+
+        fn step(&mut self, action: Action, forward: bool) -> Result<bool, Box<dyn Error>> {
+            self.inner.step(action, forward)
+        }
+
+        fn set_move_cancel(&mut self, _cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>) {
+            self.inner.set_move_cancel(_cancel)
+        }
+
+        fn supports_instruction_stepping(&mut self) -> bool {
+            self.inner.supports_instruction_stepping()
+        }
+
+        fn breakpoints_stop_once_per_visit(&self) -> bool {
+            self.inner.breakpoints_stop_once_per_visit()
+        }
+
+        fn visit_steps(&self, _step_id: StepId) -> Vec<StepId> {
+            if self.decides_visits {
+                self.inner.visit_steps(_step_id)
+            } else {
+                Vec::new()
+            }
+        }
+
+        fn step_over_statement(&mut self, forward: bool) -> Result<bool, Box<dyn Error>> {
+            self.inner.step_over_statement(forward)
+        }
+
+        fn step_back_statement(&mut self) -> Result<bool, Box<dyn Error>> {
+            self.inner.step_back_statement()
+        }
+
+        fn load_locals(&mut self, arg: CtLoadLocalsArguments) -> Result<Vec<VariableWithRecord>, Box<dyn Error>> {
+            self.inner.load_locals(arg)
+        }
+
+        fn load_value(
+            &mut self,
+            expression: &str,
+            depth_limit: Option<usize>,
+            lang: Lang,
+        ) -> Result<ValueRecordWithType, Box<dyn Error>> {
+            self.inner.load_value(expression, depth_limit, lang)
+        }
+
+        fn load_value_limited(
+            &mut self,
+            expression: &str,
+            depth_limit: Option<usize>,
+            count_limit: Option<usize>,
+            lang: Lang,
+        ) -> Result<ValueRecordWithType, Box<dyn Error>> {
+            self.inner
+                .load_value_limited(expression, depth_limit, count_limit, lang)
+        }
+
+        fn load_value_where_the_line_ended(&mut self, expression: &str, visit: StepId) -> Option<ValueRecordWithType> {
+            self.inner.load_value_where_the_line_ended(expression, visit)
+        }
+
+        fn load_stop_position(&mut self) -> Option<String> {
+            self.inner.load_stop_position()
+        }
+
+        fn load_return_value(
+            &mut self,
+            depth_limit: Option<usize>,
+            lang: Lang,
+        ) -> Result<ValueRecordWithType, Box<dyn Error>> {
+            self.inner.load_return_value(depth_limit, lang)
+        }
+
+        fn load_step_events(&mut self, step_id: StepId, exact: bool) -> Vec<DbRecordEvent> {
+            self.inner.load_step_events(step_id, exact)
+        }
+
+        fn load_callstack(&mut self) -> Result<Vec<CallLine>, Box<dyn Error>> {
+            self.inner.load_callstack()
+        }
+
+        fn load_asm_function(
+            &mut self,
+            _function: &crate::task::FunctionLocation,
+        ) -> Result<crate::task::Instructions, Box<dyn Error>> {
+            self.inner.load_asm_function(_function)
+        }
+
+        fn search_calls(
+            &mut self,
+            _pattern: &str,
+            _limit: usize,
+        ) -> Result<(Vec<crate::task::Call>, usize), Box<dyn Error>> {
+            self.inner.search_calls(_pattern, _limit)
+        }
+
+        fn load_history(
+            &mut self,
+            arg: &LoadHistoryArg,
+        ) -> Result<(Vec<HistoryResultWithRecord>, i64), Box<dyn Error>> {
+            self.inner.load_history(arg)
+        }
+
+        fn add_breakpoint(
+            &mut self,
+            path: &str,
+            line: i64,
+            column: Option<i64>,
+            condition: Option<String>,
+        ) -> Result<Breakpoint, Box<dyn Error>> {
+            self.inner.add_breakpoint(path, line, column, condition)
+        }
+
+        fn delete_breakpoint(&mut self, breakpoint: &Breakpoint) -> Result<bool, Box<dyn Error>> {
+            self.inner.delete_breakpoint(breakpoint)
+        }
+
+        fn delete_breakpoints(&mut self) -> Result<bool, Box<dyn Error>> {
+            self.inner.delete_breakpoints()
+        }
+
+        fn toggle_breakpoint(&mut self, breakpoint: &Breakpoint) -> Result<Breakpoint, Box<dyn Error>> {
+            self.inner.toggle_breakpoint(breakpoint)
+        }
+
+        fn enable_breakpoints(&mut self) -> Result<(), Box<dyn Error>> {
+            self.inner.enable_breakpoints()
+        }
+
+        fn disable_breakpoints(&mut self) -> Result<(), Box<dyn Error>> {
+            self.inner.disable_breakpoints()
+        }
+
+        fn add_tracepoint(
+            &mut self,
+            path: &str,
+            line: i64,
+            column: Option<i64>,
+            log_message: String,
+        ) -> Result<DapTracepoint, Box<dyn Error>> {
+            self.inner.add_tracepoint(path, line, column, log_message)
+        }
+
+        fn delete_tracepoints(&mut self) -> Result<bool, Box<dyn Error>> {
+            self.inner.delete_tracepoints()
+        }
+
+        fn has_per_step_values(&self) -> bool {
+            self.inner.has_per_step_values()
+        }
+
+        fn knows_variable(&self, name: &str) -> bool {
+            self.inner.knows_variable(name)
+        }
+
+        fn set_watchpoints(&mut self, names: Vec<String>) -> Result<(), Box<dyn Error>> {
+            self.inner.set_watchpoints(names)
+        }
+
+        fn drain_tracepoint_hits(&mut self) -> Vec<TracepointHit> {
+            self.inner.drain_tracepoint_hits()
+        }
+
+        fn jump_to(&mut self, step_id: StepId) -> Result<bool, Box<dyn Error>> {
+            self.jumps.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.inner.jump_to(step_id)
+        }
+
+        fn jump_to_call(&mut self, location: &Location) -> Result<Location, Box<dyn Error>> {
+            self.inner.jump_to_call(location)
+        }
+
+        fn event_jump(&mut self, event: &ProgramEvent) -> Result<bool, Box<dyn Error>> {
+            self.inner.event_jump(event)
+        }
+
+        fn callstack_jump(&mut self, depth: usize) -> Result<(), Box<dyn Error>> {
+            self.inner.callstack_jump(depth)
+        }
+
+        fn location_jump(&mut self, location: &Location) -> Result<(), Box<dyn Error>> {
+            self.inner.location_jump(location)
+        }
+
+        fn tracepoint_jump(&mut self, event: &ProgramEvent) -> Result<(), Box<dyn Error>> {
+            self.inner.tracepoint_jump(event)
+        }
+
+        fn evaluate_call_expression(
+            &mut self,
+            call_expression: &str,
+            lang: Lang,
+        ) -> Result<ValueRecordWithType, Box<dyn Error>> {
+            self.inner.evaluate_call_expression(call_expression, lang)
+        }
+
+        fn recording_head(&mut self) -> Result<u64, Box<dyn Error>> {
+            self.inner.recording_head()
+        }
+
+        fn restore_at(
+            &mut self,
+            geid: u64,
+            tid: Option<u32>,
+            tick: Option<u64>,
+            phase: Option<String>,
+        ) -> Result<bool, Box<dyn Error>> {
+            self.inner.restore_at(geid, tid, tick, phase)
+        }
+
+        fn seek_to_geid(&mut self, geid: u64) -> Result<bool, Box<dyn Error>> {
+            self.inner.seek_to_geid(geid)
+        }
+
+        fn serves_geid_positions(&self) -> bool {
+            self.inner.serves_geid_positions()
+        }
+
+        fn worker_death(&self) -> Option<String> {
+            self.inner.worker_death()
+        }
+
+        fn current_step_id(&mut self) -> StepId {
+            self.inner.current_step_id()
+        }
+
+        fn record_limits(&mut self) -> Option<(StepId, StepId)> {
+            self.inner.record_limits()
+        }
+
+        fn list_processes(&mut self) -> Result<Vec<ProcessInfo>, Box<dyn Error>> {
+            self.inner.list_processes()
+        }
+
+        fn has_unstarted_worker(&self) -> bool {
+            self.inner.has_unstarted_worker()
+        }
+
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+
+        fn omniscient_db(&self) -> Option<&dyn crate::omniscient_db::OmniscientDb> {
+            self.inner.omniscient_db()
+        }
+
+        fn data_watch_install(
+            &mut self,
+            address: u64,
+            size: u32,
+        ) -> Result<crate::data_watch::DataWatchHandle, crate::data_watch::DataWatchError> {
+            self.inner.data_watch_install(address, size)
+        }
+
+        fn data_watch_clear(
+            &mut self,
+            handle: crate::data_watch::DataWatchHandle,
+        ) -> Result<(), crate::data_watch::DataWatchError> {
+            self.inner.data_watch_clear(handle)
+        }
+
+        fn data_watch_reset(&mut self) {
+            self.inner.data_watch_reset()
+        }
+
+        fn set_source_access(&mut self, _source_access: crate::source_access::SourceAccessHandle) {
+            self.inner.set_source_access(_source_access)
+        }
+    }
 }

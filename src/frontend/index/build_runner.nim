@@ -19,11 +19,12 @@
 ## One build at a time, as on every front-end: a start while one runs is
 ## answered with a line on stderr and no second process.
 
-import std / [ jsffi ]
+import std / [ asyncjs, jsffi ]
 
 import electron_vars
 from files import savesInFlight
 from ../lib/jslib import windowSetTimeout
+from ./workspace_trust import nil
 
 proc buildRunnerStart(command, cwd: cstring;
                       send: proc(message: cstring; payload: JsObject))
@@ -38,6 +39,7 @@ proc buildRunnerStart(command, cwd: cstring;
     var posix = process.platform !== 'win32';
     var child;
     g.cancelled = false;
+    g.runId = (g.runId || 0) + 1;
     send('CODETRACER::build-command', {command: command});
     try {
       child = cp.spawn(command, [], {cwd: cwd || undefined, shell: true,
@@ -82,6 +84,14 @@ proc buildRunnerStart(command, cwd: cstring;
     child.on('close', function(code, signal) { end(code, signal); });
   })(#, #, #)""".}
 
+proc buildRunId(): int {.importjs: """(function() {
+    var g = globalThis.__ctBuildRunner;
+    return (g && g.runId) || 0; })()""".}
+  ## The number of the newest build started, 0 before the first.
+
+proc buildRunning(): bool {.importjs:
+  "!!(globalThis.__ctBuildRunner && globalThis.__ctBuildRunner.child)".}
+
 proc buildRunnerCancel(): bool {.importjs: """(function() {
     var g = globalThis.__ctBuildRunner;
     if (!g || !g.child) return false;
@@ -106,6 +116,10 @@ proc sendToRenderer(message: cstring; payload: JsObject) =
   if not mainWindow.isNil:
     mainWindow.webContents.send(message, payload)
 
+when workspace_trust.ctWorkspaceTrust and not defined(server):
+  var lastBuildStop: proc()
+    ## How a withdrawal ends the last build trust let run.
+
 proc onBuildStart*(sender: JsObject; response: JsObject) =
   ## `CODETRACER::build-start` {command, cwd}: run it.
   let command = response["command"].to(cstring)
@@ -121,7 +135,41 @@ proc onBuildStart*(sender: JsObject; response: JsObject) =
       waited += 20
       discard windowSetTimeout(startWhenSaved, 20)
     else:
-      buildRunnerStart(command, cwd, sendToRenderer)
+      when workspace_trust.ctWorkspaceTrust and not defined(server):
+        # The project's build command runs in a trusted workspace, or once
+        # when the user says so (Workspace-Trust.md §2.1, §2.3). Asked after
+        # the writes above, so that nothing is awaited between the answer and
+        # the start.
+        proc gated() {.async.} =
+          let answer = await workspace_trust.askToStart(mainWindow,
+            workspace_trust.skBuild,
+            workspace_trust.shellCommand($command, $cwd))
+          case answer.grant
+          of workspace_trust.sgRefused:
+            sendToRenderer(cstring"CODETRACER::build-stderr", js{"data":
+              cstring(workspace_trust.notStarted(answer, "build") & "\n")})
+            sendToRenderer(cstring"CODETRACER::build-code", js{"code": 126,
+              "cancelled": false, "runner": true})
+          of workspace_trust.sgTrusted:
+            let before = buildRunId()
+            buildRunnerStart(command, cwd, sendToRenderer)
+            let mine = buildRunId()
+            # Only a build that started is ended by a withdrawal, and only
+            # while it runs: not one started later, nor one run once.
+            if mine != before:
+              # One build runs at a time: the entry of the one before has
+              # nothing left to end.
+              if not lastBuildStop.isNil:
+                workspace_trust.forgetStart(mainWindow, "build", lastBuildStop)
+              lastBuildStop = proc() =
+                if buildRunId() == mine and buildRunning():
+                  discard buildRunnerCancel()
+              workspace_trust.endOnWithdrawal(mainWindow, "build", lastBuildStop)
+          of workspace_trust.sgOnce:
+            buildRunnerStart(command, cwd, sendToRenderer)
+        discard gated()
+      else:
+        buildRunnerStart(command, cwd, sendToRenderer)
   startWhenSaved()
 
 proc onBuildCancel*(sender: JsObject; response: JsObject) =

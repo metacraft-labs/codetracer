@@ -3,6 +3,8 @@
   The workspace trust dialog (Workspace-Trust.md §2.3): a window of the main
   process, apart from the project's page. Everything it shows comes from the
   main process as text; it answers with a level's number, never a path.
+  A start that needs trust opens it with "Run this once" and the exact
+  command, its folder and its environment changes.
   `index/workspace_trust.nim` accepts the answer only from this window, once,
   after a second of quiet.
 -->
@@ -20,8 +22,15 @@
     <p id="whole" class="path" title="The folder's full path"></p>
     <p id="detail"></p>
     <fieldset id="levels"><legend>Trust</legend></fieldset>
+    <section id="runOnce" hidden>
+      <p id="runOnceDetail"></p>
+      <p id="runOnceCommand" class="path" title="The command"></p>
+      <p id="runOnceFolder" class="path" title="Its folder"></p>
+      <ul id="runOnceEnv" class="path"></ul>
+    </section>
     <div class="buttons">
       <button type="button" id="notNow"></button>
+      <button type="button" id="runOnceButton" hidden></button>
       <button type="button" id="trust"></button>
     </div>
   </main>

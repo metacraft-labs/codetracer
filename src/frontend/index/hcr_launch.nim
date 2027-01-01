@@ -45,6 +45,7 @@ import
   electron_vars, config, launch_config,
   ../lib/[ jslib ],
   ../../common/[ ct_logging, paths ]
+from ./workspace_trust import nil
 
 # ---------------------------------------------------------------------------
 # Node bindings.
@@ -370,6 +371,10 @@ proc resolveHcrLaunchConfig(name: string, configs: seq[LaunchConfig],
         (config.hcr.platform.len == 0 or $config.hcr.platform == platform):
       return config
 
+when workspace_trust.ctWorkspaceTrust and not defined(server):
+  var lastHcrStop: proc()
+    ## How a withdrawal ends the last session trust let run.
+
 proc launchUnderHcr(configName: string) {.async.} =
   ## Start the target and coordinator in the transport's required order, then
   ## open the live-edit session.
@@ -484,16 +489,6 @@ proc launchUnderHcr(configName: string) {.async.} =
   var sessionDir = $settings.sessionDir
   if sessionDir.len == 0:
     sessionDir = $codetracerTmpPath / "hcr-live-edit" / $nodePid()
-  try:
-    # A session dir carrying a PREVIOUS run's `ready` would be read as this
-    # run's, and the launch would report a session that had never negotiated.
-    fsRmTree(cstring(sessionDir))
-    fsMkdirp(cstring(sessionDir))
-  except:
-    sendSessionStatus(hcrFailed, cstring"hcr-session-dir-unusable",
-      cstring("could not prepare the live-edit session directory " &
-        sessionDir & ": " & getCurrentExceptionMsg()))
-    return
 
   # AF_UNIX paths are capped at 108 bytes IN THE KERNEL, and a socket named
   # after a deep project path crosses it with a failure that names neither the
@@ -508,6 +503,64 @@ proc launchUnderHcr(configName: string) {.async.} =
   let startupOrder =
     if platform == "linux": "coordinator-first"
     else: "target-first"
+  let socketEnvName =
+    if settings.agentSocketEnv.len > 0: $settings.agentSocketEnv
+    else: DefaultAgentSocketEnv
+
+  proc coordinatorWords(targetPid: string): seq[string] =
+    ## The coordinator's arguments, as it gets them and as the trust dialog
+    ## shows them. On Windows the target's process id is known only once it
+    ## runs.
+    if platform == "linux":
+      result.add ["--socket", socketPath]
+    else:
+      result.add ["--pid", targetPid,
+                  "--target-image", $settings.targetImage,
+                  "--target-pdb", $settings.targetPdb,
+                  "--first-instruction-length", $settings.firstInstructionLength]
+    result.add ["--target-symbol", $settings.targetSymbol, "--session",
+                "--session-dir", sessionDir, "--session-idle-timeout-ms",
+                $(if settings.idleTimeoutMs > 0: settings.idleTimeoutMs
+                  else: DefaultIdleTimeoutMs)]
+
+  var trustedHere = false  ## trust, not "Run this once", let it run
+  when workspace_trust.ctWorkspaceTrust and not defined(server):
+    # The launch configuration's program and its coordinator are the
+    # project's: they run in a trusted workspace, or once when the user says
+    # so (Workspace-Trust.md §2.1, §2.3). Asked before the session is set up,
+    # so that a refusal leaves no session behind; nothing below is awaited
+    # before the start, so the answer and the start follow each other.
+    var shown = workspace_trust.StartCommand(program: $absoluteFile(config.program),
+      cwd: $config.cwd,
+      also: @[workspace_trust.StartCommand(program: $absoluteFile(settings.coordinator),
+        args: coordinatorWords("<the program's process id>"),
+        cwd: $config.cwd)])
+    for arg in config.args: shown.args.add $arg
+    for pair in config.env: shown.env.add ($pair.key, $pair.value)
+    # What the launch adds to the program's environment (below).
+    if platform == "linux":
+      shown.env.add (socketEnvName, socketPath)
+    else:
+      shown.env.add ("REPRO_HCR_AGENT_DLL", $settings.agentDll)
+    let answer = await workspace_trust.askToStart(mainWindow,
+      workspace_trust.skTask, shown)
+    if answer.grant == workspace_trust.sgRefused:
+      sendSessionStatus(hcrFailed, cstring"hcr-launch-restricted",
+        cstring(workspace_trust.notStarted(answer, "the launch under hot code reload")))
+      return
+    trustedHere = answer.grant == workspace_trust.sgTrusted
+
+  # Prepared once the start may run: a refusal touches no folder.
+  try:
+    # A session dir carrying a PREVIOUS run's `ready` would be read as this
+    # run's, and the launch would report a session that had never negotiated.
+    fsRmTree(cstring(sessionDir))
+    fsMkdirp(cstring(sessionDir))
+  except:
+    sendSessionStatus(hcrFailed, cstring"hcr-session-dir-unusable",
+      cstring("could not prepare the live-edit session directory " &
+        sessionDir & ": " & getCurrentExceptionMsg()))
+    return
 
   inc sessionsLaunched
   let session = HcrSession(
@@ -543,9 +596,6 @@ proc launchUnderHcr(configName: string) {.async.} =
   let targetEnv = envCopy(jsProcess.env)
   for pair in config.env:
     envSet(targetEnv, pair.key, pair.value)
-  let socketEnvName =
-    if settings.agentSocketEnv.len > 0: $settings.agentSocketEnv
-    else: DefaultAgentSocketEnv
   if platform == "linux":
     envSet(targetEnv, cstring(socketEnvName), cstring(socketPath))
     envDelete(targetEnv, cstring"REPRO_HCR_AGENT_DLL")
@@ -561,6 +611,19 @@ proc launchUnderHcr(configName: string) {.async.} =
   var target: JsObject
   var coordinatorFd = -1
   var targetFd = -1
+  when workspace_trust.ctWorkspaceTrust and not defined(server):
+    if trustedHere:
+      # A withdrawal ends the program and its coordinator (§2.5), while this
+      # session is the active one.
+      # One session is active at a time: the entry of the one before has
+      # nothing left to end.
+      if not lastHcrStop.isNil:
+        workspace_trust.forgetStart(mainWindow, "hot code reload", lastHcrStop)
+      lastHcrStop = proc() =
+        if activeSession == session:
+          if not target.isNil: killChild(target)
+          discard shutDownSession(session)
+      workspace_trust.endOnWithdrawal(mainWindow, "hot code reload", lastHcrStop)
 
   proc startCoordinator(coordinatorArgs: JsObject): bool =
     sendSessionStatus(hcrCoordinatorStarting, cstring"launching",
@@ -622,8 +685,7 @@ proc launchUnderHcr(configName: string) {.async.} =
   let coordinatorArgs = newJsArray()
   if platform == "linux":
     # Linux coordinator FIRST: the target's agent dials this socket once.
-    pushJs(coordinatorArgs, cstring"--socket")
-    pushJs(coordinatorArgs, cstring(socketPath))
+    discard
   else:
     # Windows target FIRST: the target's agent owns a PID-keyed named pipe.
     if not startTarget():
@@ -639,24 +701,8 @@ proc launchUnderHcr(configName: string) {.async.} =
     socketPath = "\\\\.\\pipe\\repro-hcr-" & $session.targetPid
     session.socketPath = socketPath
     writeLaunchRecord(session)
-    pushJs(coordinatorArgs, cstring"--pid")
-    pushJs(coordinatorArgs, cstring($session.targetPid))
-    pushJs(coordinatorArgs, cstring"--target-image")
-    pushJs(coordinatorArgs, settings.targetImage)
-    pushJs(coordinatorArgs, cstring"--target-pdb")
-    pushJs(coordinatorArgs, settings.targetPdb)
-    pushJs(coordinatorArgs, cstring"--first-instruction-length")
-    pushJs(coordinatorArgs, cstring($settings.firstInstructionLength))
-
-  pushJs(coordinatorArgs, cstring"--target-symbol")
-  pushJs(coordinatorArgs, settings.targetSymbol)
-  pushJs(coordinatorArgs, cstring"--session")
-  pushJs(coordinatorArgs, cstring"--session-dir")
-  pushJs(coordinatorArgs, cstring(sessionDir))
-  pushJs(coordinatorArgs, cstring"--session-idle-timeout-ms")
-  pushJs(coordinatorArgs, cstring($(
-    if settings.idleTimeoutMs > 0: settings.idleTimeoutMs
-    else: DefaultIdleTimeoutMs)))
+  for word in coordinatorWords($session.targetPid):
+    pushJs(coordinatorArgs, cstring(word))
 
   if not startCoordinator(coordinatorArgs):
     if platform == "win32" and not target.isNil:

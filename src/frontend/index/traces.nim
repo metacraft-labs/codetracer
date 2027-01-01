@@ -767,6 +767,53 @@ proc checkRecordLaunch(exe: cstring; recordTarget: cstring;
       newNotification(NotificationWarning, warning)
   true
 
+type TrustGate = object
+  ## What a start's question answered: why it may not start (`refusal`, ""
+  ## when it may), and whether trust, not "Run this once", let it run.
+  refusal: string
+  trusted: bool
+
+proc refusalToStart(kind: workspace_trust.StartKind; what: string;
+                    args: seq[cstring]; cwd: cstring;
+                    program = cstring"";
+                    env: seq[tuple[name, value: string]] = @[]): Future[TrustGate] {.async.} =
+  ## "" when the project's program may start now (`program`, `ct` when ""); otherwise the line that
+  ## says why not and how to allow it (Workspace-Trust.md §2.1, §2.3). Asked
+  ## last before the start, so that nothing is awaited between the answer and
+  ## the spawn. Nothing is asked with the switch off, or under `ct host`.
+  when workspace_trust.ctWorkspaceTrust and not defined(server):
+    var words: seq[string]
+    for a in args: words.add $a
+    let answer = await workspace_trust.askToStartMain(kind,
+      workspace_trust.StartCommand(
+        program: if program.len > 0: $program else: $codetracerExe, args: words,
+        cwd: (if cwd.isNil: "" else: $cwd),
+        env: env))
+    case answer.grant
+    of workspace_trust.sgRefused:
+      return TrustGate(refusal: workspace_trust.notStarted(answer, what))
+    of workspace_trust.sgTrusted:
+      return TrustGate(trusted: true)
+    of workspace_trust.sgOnce:
+      return TrustGate()
+  return TrustGate()
+
+proc endsOnWithdrawal(gate: TrustGate; name: string): proc(child: JsObject) =
+  ## For a start that trust let run: registers its child, so that a
+  ## withdrawal ends it (Workspace-Trust.md §2.5). The stop ends that child
+  ## only, and only while it runs; once it exits, it is forgotten. nil for a
+  ## start run once.
+  when workspace_trust.ctWorkspaceTrust and not defined(server):
+    if gate.trusted:
+      return proc(child: JsObject) =
+        let stop = proc() =
+          if child.exitCode.isNull and child.signalCode.isNull:
+            discard child.kill()
+        workspace_trust.endOnWithdrawal(mainWindow, name, stop)
+        discard child.once(cstring"exit", proc() =
+          workspace_trust.forgetStart(mainWindow, name, stop))
+  return nil
+
 proc sourceFoldersForLiveProgram(program, cwd: cstring): seq[cstring] =
   if cwd.len > 0 and pathExists(cwd):
     result.addUniquePath(cwd)
@@ -888,6 +935,13 @@ proc prepareForLiveTrace*(trace: Trace,
   infoPrint "index: requesting live replay worker for ", $trace.recordingId,
     " folder ", $liveRecordingDir
 
+  # The live session runs the program the launch configuration names
+  # (`setup_live_program`): it starts only as a recording would.
+  let gate = await refusalToStart(workspace_trust.skRecord,
+    "live recording", programArgs, cwd, program)
+  if gate.refusal.len > 0:
+    reportTraceLoadFailure(cstring(gate.refusal))
+    return
   let start = await startReplayProcess()
   if start.replayId < 0:
     # As for a recorded trace (`startReplayForTrace`): no live session is
@@ -1518,6 +1572,15 @@ proc onRecordWithLaunchConfig*(sender: js,
   # machine and not on this one.
   if not checkRecordLaunch(codetracerExe, config.program, processOptions):
     return
+  var shownEnv: seq[tuple[name, value: string]]
+  for pair in config.env: shownEnv.add ($pair.key, $pair.value)
+  let gate = await refusalToStart(workspace_trust.skRecord, "recording",
+    @[cstring"record"].concat(recordArgs), processOptions["cwd"].to(cstring),
+    env = shownEnv)
+  if gate.refusal.len > 0:
+    mainWindow.webContents.send "CODETRACER::failed-record",
+      forLoadTab(js{errorMessage: cstring(gate.refusal)})
+    return
 
   let startedAtMs = nowMs()
   let processResult = await startProcess(
@@ -1526,6 +1589,8 @@ proc onRecordWithLaunchConfig*(sender: js,
     processOptions)
 
   if processResult.isOk:
+    let registered = endsOnWithdrawal(gate, "recording")
+    if not registered.isNil: registered(processResult.value.toJs)
     infoPrint "index: record process started with pid " & $processResult.value.pid
     data.recordProcess = processResult.value
     let error = await waitProcessResult(processResult.value)
@@ -1753,6 +1818,12 @@ proc onNewRecord*(sender: js,
 
     let buildArgs = @[buildArg]
     infoPrint "index: build: ", buildArgs
+    let buildGate = await refusalToStart(workspace_trust.skBuild,
+      "build command", @[cstring"build"].concat(buildArgs), cstring"")
+    if buildGate.refusal.len > 0:
+      mainWindow.webContents.send "CODETRACER::failed-record",
+        forLoadTab(js{errorMessage: cstring(buildGate.refusal)})
+      return
     let buildProcessResult = await readProcessOutput(
       codetracerExe,
       @[cstring"build"].concat(buildArgs)
@@ -1807,6 +1878,13 @@ proc onNewRecord*(sender: js,
   if not checkRecordLaunch(
       codetracerExe, recordTargetOf(recordArgs), response.options):
     return
+  let gate = await refusalToStart(workspace_trust.skRecord, "recording",
+    @[cstring"record"].concat(finalRecordArgs),
+    response.options["cwd"].to(cstring))
+  if gate.refusal.len > 0:
+    mainWindow.webContents.send "CODETRACER::failed-record",
+      forLoadTab(js{errorMessage: cstring(gate.refusal)})
+    return
   let startedAtMs = nowMs()
   let processResult = await startProcess(
     codetracerExe,
@@ -1814,6 +1892,8 @@ proc onNewRecord*(sender: js,
     response.options)
 
   if processResult.isOk:
+    let registered = endsOnWithdrawal(gate, "recording")
+    if not registered.isNil: registered(processResult.value.toJs)
     infoPrint "index: record process started with pid " & $processResult.value.pid
     sendNotification(NotificationKind.NotificationInfo, "ct record process started")
     data.recordProcess = processResult.value
@@ -1934,9 +2014,7 @@ proc onRunTest*(sender: JsObject, response: RunTestOptions) {.async.} =
     # supported for this db-based language"; for a Noir test nargo cannot
     # find: "`<name>` does not match with any test function"). Never rejects,
     # so its outcome is one value to branch on.
-    let outcome = await readProcessOutcome(
-      codetracerExe,
-      @[cstring"record-test"].concat(
+    let testArgs = @[cstring"record-test"].concat(
           @[
             response.testName,
             response.path,
@@ -1947,7 +2025,13 @@ proc onRunTest*(sender: JsObject, response: RunTestOptions) {.async.} =
             # TODO: maybe session id or other
             cstring(fmt"--store-trace-folder-for-pid={pid}")
             ])
-    )
+    let gate = await refusalToStart(workspace_trust.skRecord,
+      "test recording", testArgs, cstring"")
+    if gate.refusal.len > 0:
+      settle(cstring"", cstring(gate.refusal))
+      return
+    let outcome = await readProcessOutcome(codetracerExe, testArgs,
+      started = endsOnWithdrawal(gate, "test"))
     if outcome.spawnError.len == 0 and outcome.signal.len == 0 and
        outcome.exitCode == 0:
       let output = outcome.stdout
@@ -2076,9 +2160,14 @@ proc onRunProgram*(sender: JsObject,
       await asyncSleep(20)
       waited += 20
     infoPrint "index: run-program: ct record ", root
+    let gate = await refusalToStart(workspace_trust.skRecord, "recording",
+      @[cstring"record", cstring(root)], cstring(root))
+    if gate.refusal.len > 0:
+      settle(cstring"", cstring(gate.refusal))
+      return
     let outcome = await readProcessOutcome(
       codetracerExe, @[cstring"record", cstring(root)],
-      js{cwd: cstring(root)})
+      js{cwd: cstring(root)}, started = endsOnWithdrawal(gate, "recording"))
     # `ct record` exits with the recorded program's code, so the
     # `recordingId:` line says whether there is a recording, not the code.
     let recordingId = cstring(recordingIdFromOutput($outcome.stdout))
@@ -2189,10 +2278,15 @@ proc onRunTestSuite*(sender: JsObject,
     infoPrint "index: run-test-suite: ct test run --workspace ", root,
               " --events ", $eventsPath
 
-    let outcome = await readProcessOutcome(
-      codetracerExe,
-      @[cstring"test", cstring"run", cstring"--workspace", cstring(root),
-        cstring"--events", eventsPath])
+    let suiteArgs = @[cstring"test", cstring"run", cstring"--workspace",
+      cstring(root), cstring"--events", eventsPath]
+    let gate = await refusalToStart(workspace_trust.skTask, "test suite",
+      suiteArgs, cstring(root))
+    if gate.refusal.len > 0:
+      settle(cstring"", 126, cstring"", cstring(gate.refusal))
+      return
+    let outcome = await readProcessOutcome(codetracerExe, suiteArgs,
+      started = endsOnWithdrawal(gate, "test suite"))
 
     if outcome.spawnError.len > 0:
       settle(cstring"", -1, outcome.stderr,

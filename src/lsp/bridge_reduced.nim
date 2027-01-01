@@ -43,6 +43,12 @@ type
 
 var
   notificationHandlers*: seq[LspNotificationHandler] = @[]
+  languageServerMayStart*: proc(command, cwd: string): Future[bool] = nil
+    ## Asked before each language server starts, when set: a server starts
+    ## only on `true` (the desktop's workspace trust, Workspace-Trust.md §2.1).
+  languageServerStarted*: proc(stop: proc()): proc() = nil
+    ## Told how to end each server that started, when set; what it returns is
+    ## called when that server's connection closes.
 
 proc registerLspNotificationHandler*(handler: LspNotificationHandler) = discard
 proc clearLspNotificationHandlers* = discard
@@ -70,48 +76,75 @@ proc startBridge*(port: cint = 3000; pathName: string = "/lsp"; lsCommand: strin
   let wss = construct1(field(wsModule, "WebSocketServer"), options)
 
   onEvent(wss, "connection", proc (wsConn: JsObject) {.closure.} =
+    # The reader is made at once, before the trust question below: it keeps
+    # what the editor sends meanwhile (its `initialize` first) until the
+    # connection listens, instead of losing it.
     let socket = call1(field(rpc, "toSocket"), wsConn)
     let reader = construct1(field(rpc, "WebSocketMessageReader"), socket)
     let writer = construct1(field(rpc, "WebSocketMessageWriter"), socket)
+    proc serve() =
 
-    let ls =
-      if lsCommand.len == 0:
-        if commandCwd.len == 0:
-          spawnDefault(childProcess, commandToRun.cstring)
+      let ls =
+        if lsCommand.len == 0:
+          if commandCwd.len == 0:
+            spawnDefault(childProcess, commandToRun.cstring)
+          else:
+            spawnDefaultCwd(childProcess, commandToRun.cstring, commandCwd.cstring)
         else:
-          spawnDefaultCwd(childProcess, commandToRun.cstring, commandCwd.cstring)
-      else:
-        if commandCwd.len == 0:
-          spawnNoArgs(childProcess, commandToRun.cstring)
-        else:
-          spawnNoArgsCwd(childProcess, commandToRun.cstring, commandCwd.cstring)
-    # onEvent(field(ls, "stdout"), "data", proc (chunk: JsObject) {.closure.} =
-    #   logInfo(toUtf8String(chunk))
-    # )
-    # onEvent(field(ls, "stderr"), "data", proc (chunk: JsObject) {.closure.} =
-    #   logError(toUtf8String(chunk))
-    # )
-    # onExit(ls, proc (codeObj: JsObject; signalObj: JsObject) {.closure.} =
-    #   logWarn2(toJs("Language server exited with code"), codeObj)
-    #   logWarn2(toJs("Language server exit signal"), signalObj)
-    # )
-    let lsReader = construct1(field(rpcStreams, "StreamMessageReader"), field(ls, "stdout"))
-    let lsWriter = construct1(field(rpcStreams, "StreamMessageWriter"), field(ls, "stdin"))
+          if commandCwd.len == 0:
+            spawnNoArgs(childProcess, commandToRun.cstring)
+          else:
+            spawnNoArgsCwd(childProcess, commandToRun.cstring, commandCwd.cstring)
+      # onEvent(field(ls, "stdout"), "data", proc (chunk: JsObject) {.closure.} =
+      #   logInfo(toUtf8String(chunk))
+      # )
+      # onEvent(field(ls, "stderr"), "data", proc (chunk: JsObject) {.closure.} =
+      #   logError(toUtf8String(chunk))
+      # )
+      # onExit(ls, proc (codeObj: JsObject; signalObj: JsObject) {.closure.} =
+      #   logWarn2(toJs("Language server exited with code"), codeObj)
+      #   logWarn2(toJs("Language server exit signal"), signalObj)
+      # )
+      let lsReader = construct1(field(rpcStreams, "StreamMessageReader"), field(ls, "stdout"))
+      let lsWriter = construct1(field(rpcStreams, "StreamMessageWriter"), field(ls, "stdin"))
 
-    let clientConnection = createConnection(rpcServer, reader, writer, proc () {.closure.} =
-      terminate(wsConn)
-    )
-    let serverConnection = createConnection(rpcServer, lsReader, lsWriter, proc () {.closure.} =
-      if not isKilled(ls):
-        kill(ls)
-    )
+      let clientConnection = createConnection(rpcServer, reader, writer, proc () {.closure.} =
+        terminate(wsConn)
+      )
+      let serverConnection = createConnection(rpcServer, lsReader, lsWriter, proc () {.closure.} =
+        if not isKilled(ls):
+          kill(ls)
+      )
 
-    forwardConnections(rpcServer, clientConnection, serverConnection)
+      forwardConnections(rpcServer, clientConnection, serverConnection)
 
-    onClose(wsConn, proc () {.closure.} =
-      if not isKilled(ls):
-        kill(ls)
-    )
+      var ended: proc() = nil
+      onClose(wsConn, proc () {.closure.} =
+        if not isKilled(ls):
+          kill(ls)
+        if not ended.isNil: ended()
+      )
+      if not languageServerStarted.isNil:
+        ended = languageServerStarted(proc() =
+          if not isKilled(ls):
+            kill(ls)
+          terminate(wsConn))
+    if languageServerMayStart.isNil:
+      serve()
+    else:
+      # Asked at each connection, right before the start: nothing is awaited
+      # between the answer and the spawn.
+      proc gated() {.async.} =
+        var may = false
+        try:
+          may = await languageServerMayStart(commandToRun, commandCwd)
+        except:
+          may = false  # a question that failed starts nothing
+        # The connection may have closed while the question was open: then
+        # nothing starts, since nothing would end it.
+        if may and field(wsConn, "readyState").to(int) == 1: serve()
+        else: terminate(wsConn)
+      discard gated()
   )
 
   await listenAsync(server, port)

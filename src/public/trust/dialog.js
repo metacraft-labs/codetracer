@@ -64,6 +64,21 @@ function show(q) {
     box.appendChild(label);
   }
   if (chosenLevel() < 0) document.getElementById('trust').hidden = true;
+  if (q.runOnce) {
+    document.getElementById('runOnceDetail').textContent = q.runOnce.detail;
+    document.getElementById('runOnceCommand').textContent = q.runOnce.command;
+    document.getElementById('runOnceFolder').textContent = q.runOnce.folder;
+    const env = document.getElementById('runOnceEnv');
+    for (const line of q.runOnce.env.concat(q.runOnce.also)) {
+      const item = document.createElement('li');
+      item.textContent = line;
+      env.appendChild(item);
+    }
+    const button = document.getElementById('runOnceButton');
+    button.textContent = q.runOnce.label;
+    button.hidden = false;
+    document.getElementById('runOnce').hidden = false;
+  }
   rearm();
 }
 
@@ -81,6 +96,7 @@ document.getElementById('trust').addEventListener('click', () => {
   if (level >= 0) answer(level === 0 ? 'this-folder' : 'folder-above', level);
 });
 document.getElementById('notNow').addEventListener('click', () => answer('not-now', 0));
+document.getElementById('runOnceButton').addEventListener('click', () => answer('run-once', 0));
 
 window.ctTrust.question().then((q) => { if (q) show(q); else window.close(); },
                               () => window.close());

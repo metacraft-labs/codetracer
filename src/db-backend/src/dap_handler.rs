@@ -6655,7 +6655,7 @@ impl Handler {
                                 continue;
                             }
                             let tracepoint = &tracepoints[*tracepoint_index];
-                            let locals = self.evaluate_tracepoint(
+                            let (row_step_id, locals) = self.evaluate_tracepoint_in_visit(
                                 &interpreter,
                                 *tracepoint_index,
                                 &tracepoint.expression,
@@ -6669,7 +6669,7 @@ impl Handler {
                                 path.clone(),
                                 location.line,
                                 locals,
-                                current_step_id.0 as usize,
+                                row_step_id.0 as usize,
                                 tracepoint.tracepoint_id,
                                 visit_index,
                                 StopType::Trace,
@@ -6844,6 +6844,59 @@ impl Handler {
         // }
 
         interpreter.evaluate(tracepoint_index, step_id, &mut *self.replay, lang)
+    }
+
+    /// Evaluate a tracepoint for the visit to its line that the replay
+    /// stopped at, `stop_step_id`: at the stop when it records every value
+    /// the expression logs, else at the first later step of the visit that
+    /// does, else at the stop.  Returns the step it was evaluated at, which
+    /// is where the row's jump goes, and the values.
+    ///
+    /// A JavaScript loop's round begins at its header step, which records
+    /// only the loop's own variables; the body's step after it records the
+    /// rest.  The replay is back on the stop when this returns: the sweep's
+    /// next Continue starts there, so the calls the visit makes after the
+    /// stop (a call in a loop's test) are still swept, and a second
+    /// tracepoint on the line is evaluated from the stop too.  The replay
+    /// moves only when a later step is tried, which only an engine that
+    /// decides visits from the recording (`visit_steps`) offers: a seek costs
+    /// a recreator replay a restart, and can land it on another step with
+    /// the same tick count.
+    fn evaluate_tracepoint_in_visit(
+        &mut self,
+        interpreter: &TracepointInterpreter,
+        tracepoint_index: usize,
+        tracepoint_expression: &str,
+        stop_step_id: StepId,
+        lang: Lang,
+    ) -> (StepId, Vec<StringAndValueTuple>) {
+        let all_recorded =
+            |locals: &[StringAndValueTuple]| locals.iter().all(|logged| tracepoint_value_is_recorded(&logged.field1));
+        let at_stop =
+            self.evaluate_tracepoint(interpreter, tracepoint_index, tracepoint_expression, stop_step_id, lang);
+        if all_recorded(&at_stop) {
+            return (stop_step_id, at_stop);
+        }
+        let mut row = (stop_step_id, at_stop);
+        let mut moved = false;
+        for step_id in self.replay.visit_steps(stop_step_id) {
+            if step_id.0 <= stop_step_id.0 {
+                continue;
+            }
+            moved = true;
+            if !matches!(self.replay.jump_to(step_id), Ok(true)) {
+                break;
+            }
+            let locals = self.evaluate_tracepoint(interpreter, tracepoint_index, tracepoint_expression, step_id, lang);
+            if all_recorded(&locals) {
+                row = (step_id, locals);
+                break;
+            }
+        }
+        if moved {
+            let _ = self.replay.jump_to(stop_step_id);
+        }
+        row
     }
 
     /// Move the replay to where a tracepoint run starts: the first step of
@@ -10627,6 +10680,38 @@ mod tests {
     /// A materialized trace whose steps sit at `positions`, all in the one
     /// frame, as a column-aware recorder writes them.
     fn setup_db_at_positions(positions: &[Position]) -> Db {
+        let recorded: Vec<(i64, i64, Option<ValueRecord>)> = positions
+            .iter()
+            .map(|&(line, column, x)| (line, column, x.map(|i| ValueRecord::Int { i, type_id: TypeId(1) })))
+            .collect();
+        setup_db_at_recorded_positions(&recorded)
+    }
+
+    /// One event of a [`setup_db_with`] trace.
+    enum Recorded {
+        /// A step at `(line, column)`, with the value recorded for `x`, if any.
+        At(i64, i64, Option<ValueRecord>),
+        /// A call of function 1, `lt` (defined at line 5).  As in a recorded
+        /// trace it follows the callee's first step, which it makes the
+        /// call's own.
+        Call,
+        /// The return from the call last made.
+        Return,
+    }
+
+    /// [`setup_db_at_positions`] with any value recorded for `x`: an `Int`
+    /// (type 1) or a `Raw` (type 2), such as the JavaScript recorder's
+    /// placeholder for a local a loop's header step does not capture.
+    fn setup_db_at_recorded_positions(positions: &[(i64, i64, Option<ValueRecord>)]) -> Db {
+        let events: Vec<Recorded> = positions
+            .iter()
+            .map(|(line, column, x)| Recorded::At(*line, *column, x.clone()))
+            .collect();
+        setup_db_with("/test/workdir", &events)
+    }
+
+    /// A materialized trace of `events` in the source `path`.
+    fn setup_db_with(path: &str, events: &[Recorded]) -> Db {
         let none_type = TypeRecord {
             kind: TypeKind::None,
             lang_type: "None".to_string(),
@@ -10638,11 +10723,16 @@ mod tests {
             specific_info: TypeSpecificInfo::None,
         };
         let mut trace: Vec<TraceLowLevelEvent> = vec![
-            TraceLowLevelEvent::Path(PathBuf::from("/test/workdir")),
+            TraceLowLevelEvent::Path(PathBuf::from(path)),
             TraceLowLevelEvent::Function(FunctionRecord {
                 path_id: PathId(0),
                 line: Line(1),
                 name: "<top-level>".to_string(),
+            }),
+            TraceLowLevelEvent::Function(FunctionRecord {
+                path_id: PathId(0),
+                line: Line(5),
+                name: "lt".to_string(),
             }),
             TraceLowLevelEvent::Call(CallRecord {
                 function_id: FunctionId(0),
@@ -10650,39 +10740,281 @@ mod tests {
             }),
             TraceLowLevelEvent::Type(none_type),
             TraceLowLevelEvent::Type(int_type),
+            TraceLowLevelEvent::Type(TypeRecord {
+                kind: TypeKind::Raw,
+                lang_type: "Raw".to_string(),
+                specific_info: TypeSpecificInfo::None,
+            }),
             TraceLowLevelEvent::VariableName("x".to_string()),
         ];
-        for (line, _, x) in positions {
-            trace.push(TraceLowLevelEvent::Step(StepRecord {
-                path_id: PathId(0),
-                line: Line(*line),
-            }));
-            if let Some(x) = x {
-                trace.push(TraceLowLevelEvent::Value(FullValueRecord {
-                    variable_id: VariableId(0),
-                    value: ValueRecord::Int {
-                        i: *x,
-                        type_id: TypeId(1),
-                    },
-                }));
+        let mut columns = Vec::new();
+        for event in events {
+            match event {
+                Recorded::At(line, column, x) => {
+                    columns.push(*column);
+                    trace.push(TraceLowLevelEvent::Step(StepRecord {
+                        path_id: PathId(0),
+                        line: Line(*line),
+                    }));
+                    if let Some(value) = x {
+                        trace.push(TraceLowLevelEvent::Value(FullValueRecord {
+                            variable_id: VariableId(0),
+                            value: value.clone(),
+                        }));
+                    }
+                }
+                Recorded::Call => trace.push(TraceLowLevelEvent::Call(CallRecord {
+                    function_id: FunctionId(1),
+                    args: vec![],
+                })),
+                Recorded::Return => trace.push(TraceLowLevelEvent::Return(codetracer_trace_types::ReturnRecord {
+                    return_value: ValueRecord::None { type_id: TypeId(0) },
+                })),
             }
         }
-        let mut db = Db::new(&PathBuf::from("/test/workdir"));
+        let mut db = Db::new(&PathBuf::from(path));
         let mut trace_processor = TraceProcessor::new(&mut db);
         trace_processor.postprocess(&trace).unwrap();
         // `StepRecord` carries no column; give each step the one the
         // column-aware reader would have decoded.
-        for (index, (_, column, _)) in positions.iter().enumerate() {
+        for (index, column) in columns.iter().enumerate() {
             db.steps[StepId(index as i64)].column = Some(Line(*column));
         }
         for per_path in db.step_map.iter_mut() {
             for steps in per_path.values_mut() {
                 for step in steps.iter_mut() {
-                    step.column = Some(Line(positions[step.step_id.0 as usize].1));
+                    step.column = Some(Line(columns[step.step_id.0 as usize]));
                 }
             }
         }
         db
+    }
+
+    /// The source the JavaScript tracepoint cases are recorded from.
+    const JS_SOURCE: &str = "/test/workdir/program.js";
+
+    /// A tracepoint row: its tracepoint, its step and its first logged value,
+    /// as text.
+    type TracepointRow = (usize, usize, String);
+
+    /// The rows the tracepoints `(line, expression)` log over `events` in
+    /// [`JS_SOURCE`]: each row's tracepoint, step and first logged value, as
+    /// text.
+    fn js_tracepoint_rows(
+        events: &[Recorded],
+        tracepoints: &[(usize, &str)],
+    ) -> Result<Vec<TracepointRow>, Box<dyn Error>> {
+        let (sender, _r) = mpsc::channel();
+        let mut handler = Handler::new_reading_host(
+            TraceKind::Materialized,
+            RecreatorArgs::default(),
+            Box::new(setup_db_with(JS_SOURCE, events)),
+        );
+        handler.event_load(dap::Request::default(), sender)?;
+        let mut args = make_tracepoints_args(0, 0);
+        let template = args.session.tracepoints[0].clone();
+        args.session.tracepoints = tracepoints
+            .iter()
+            .enumerate()
+            .map(|(id, (line, expression))| Tracepoint {
+                tracepoint_id: id,
+                line: *line,
+                name: JS_SOURCE.to_string(),
+                expression: expression.to_string(),
+                ..template.clone()
+            })
+            .collect();
+        let stops = handler.handle_trace_steps(&args)?;
+        Ok(stops
+            .iter()
+            .map(|stop| {
+                let logged = stop.locals.first().map(|l| l.field1.text_repr()).unwrap_or_default();
+                (stop.tracepoint_id, stop.rr_ticks, logged)
+            })
+            .collect())
+    }
+
+    /// [`js_tracepoint_rows`] with the handler's replay wrapped to count its
+    /// seeks.  With `decides_visits` false the replay stands for an engine
+    /// that does not decide visits from the recording.  Returns the rows'
+    /// steps and how many seeks the sweep made.
+    fn js_tracepoint_seeks(
+        events: &[Recorded],
+        tracepoints: &[(usize, &str)],
+        decides_visits: bool,
+    ) -> Result<(Vec<usize>, usize), Box<dyn Error>> {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (sender, _r) = mpsc::channel();
+        let mut handler = Handler::new_reading_host(
+            TraceKind::Materialized,
+            RecreatorArgs::default(),
+            Box::new(setup_db_with(JS_SOURCE, events)),
+        );
+        handler.event_load(dap::Request::default(), sender)?;
+        let jumps = Arc::new(AtomicUsize::new(0));
+        let placeholder: Box<dyn ReplaySession> = Box::new(MaterializedReplaySession::new(Arc::clone(&handler.reader)));
+        let inner = std::mem::replace(&mut handler.replay, placeholder);
+        handler.replay = Box::new(crate::replay::seek_counting::SeekCounting {
+            inner,
+            jumps: Arc::clone(&jumps),
+            decides_visits,
+        });
+        let mut args = make_tracepoints_args(0, 0);
+        let template = args.session.tracepoints[0].clone();
+        args.session.tracepoints = tracepoints
+            .iter()
+            .enumerate()
+            .map(|(id, (line, expression))| Tracepoint {
+                tracepoint_id: id,
+                line: *line,
+                name: JS_SOURCE.to_string(),
+                expression: expression.to_string(),
+                ..template.clone()
+            })
+            .collect();
+        let stops = handler.handle_trace_steps(&args)?;
+        Ok((
+            stops.iter().map(|stop| stop.rr_ticks).collect(),
+            jumps.load(Ordering::SeqCst),
+        ))
+    }
+
+    /// A seek costs a recreator replay a restart and can land it on another
+    /// step with the same tick count, so a tracepoint row moves the replay
+    /// only to try a later step of its visit, and back only after that.  The
+    /// sweep's own two seeks (to its start, and back where it was) are all
+    /// an engine that decides no visits sees, and all a sweep sees whose
+    /// rows are all evaluated at their stops.
+    #[test]
+    fn a_tracepoint_row_seeks_only_to_try_a_later_step_of_its_visit() -> Result<(), Box<dyn Error>> {
+        let mut events = vec![Recorded::At(9, 1, None), Recorded::At(1, 1, None)];
+        for round in 0..3 {
+            events.push(Recorded::At(1, 17, not_available()));
+            events.push(Recorded::At(1, 31, int_x(round)));
+        }
+        events.push(Recorded::At(1, 17, not_available()));
+        events.push(Recorded::At(2, 1, int_x(7)));
+        let (rows, seeks) = js_tracepoint_seeks(&events, &[(1, "log(x)")], false)?;
+        assert_eq!(rows, vec![1, 4, 6], "one row per round, each at its stop");
+        assert_eq!(seeks, 2, "an engine that decides no visits is never moved for a row");
+        let (rows, seeks) = js_tracepoint_seeks(&events, &[(2, "log(x)")], true)?;
+        assert_eq!(rows, vec![9]);
+        assert_eq!(seeks, 2, "a row evaluated at its stop moves nothing");
+        let (rows, seeks) = js_tracepoint_seeks(&events, &[(1, "log(x)")], true)?;
+        assert_eq!(rows, vec![3, 5, 7], "each round's row at its body step");
+        // Round 1 tries steps 2 and 3, rounds 2 and 3 their body step; each
+        // round then returns to its stop.
+        assert_eq!(seeks, 2 + (2 + 1) + (1 + 1) + (1 + 1));
+        Ok(())
+    }
+
+    /// The rows of one tracepoint `log(x)` on `line`: (step, value).
+    fn tracepoint_rows_of_x(
+        positions: &[(i64, i64, Option<ValueRecord>)],
+        line: usize,
+    ) -> Result<Vec<(usize, String)>, Box<dyn Error>> {
+        let events: Vec<Recorded> = positions
+            .iter()
+            .map(|(line, column, x)| Recorded::At(*line, *column, x.clone()))
+            .collect();
+        Ok(js_tracepoint_rows(&events, &[(line, "log(x)")])?
+            .into_iter()
+            .map(|(_, step, value)| (step, value))
+            .collect())
+    }
+
+    fn not_available() -> Option<ValueRecord> {
+        Some(ValueRecord::Raw {
+            r: "[not available]".to_string(),
+            type_id: TypeId(2),
+        })
+    }
+
+    fn int_x(i: i64) -> Option<ValueRecord> {
+        Some(ValueRecord::Int { i, type_id: TypeId(1) })
+    }
+
+    /// A call made in a loop's test (`for (let i = 0; lt(i, 3); i++) { var
+    /// x = i; }`) runs between the round's header step and its body step.
+    /// The row for the loop's line is evaluated at the body step, and the
+    /// sweep goes on from the header, so a tracepoint inside `lt` (line 5)
+    /// still logs each call.  Two tracepoints on the loop's line are each
+    /// evaluated where the value is.
+    #[test]
+    fn a_tracepoint_row_evaluated_later_in_its_round_leaves_the_rest_of_the_round_swept() -> Result<(), Box<dyn Error>>
+    {
+        let mut events = vec![Recorded::At(9, 1, None), Recorded::At(1, 1, None)];
+        for round in 0..4 {
+            events.push(Recorded::At(1, 17, not_available()));
+            events.push(Recorded::At(5, 3, int_x(round)));
+            events.push(Recorded::Call);
+            events.push(Recorded::Return);
+            if round < 3 {
+                events.push(Recorded::At(1, 31, int_x(round)));
+            }
+        }
+        events.push(Recorded::At(2, 1, None));
+        // Steps: 0 entry, 1 `for`, then per round header, `lt`, body:
+        // 2 3 4 | 5 6 7 | 8 9 10 | 11 12 (the last test), 13 line 2.
+        let rows = js_tracepoint_rows(&events, &[(1, "log(x)"), (5, "log(x)"), (1, "log(x)")])?;
+        let of = |id: usize| -> Vec<(usize, String)> {
+            rows.iter()
+                .filter(|row| row.0 == id)
+                .map(|row| (row.1, row.2.clone()))
+                .collect()
+        };
+        let body_rows = vec![(4, "0".to_string()), (7, "1".to_string()), (10, "2".to_string())];
+        assert_eq!(of(0), body_rows, "{rows:?}");
+        assert_eq!(of(2), body_rows, "the second tracepoint on the line: {rows:?}");
+        assert_eq!(
+            of(1),
+            (0..4)
+                .map(|round| (3 + 3 * round as usize, round.to_string()))
+                .collect::<Vec<_>>(),
+            "every call of lt, the one in the test that ends the loop included: {rows:?}"
+        );
+        Ok(())
+    }
+
+    /// A tracepoint on a one-line JavaScript loop whose rounds begin with a
+    /// header step logs one row per round, with the value the round has: a
+    /// header step records only the loop's own variables, so `x` reads the
+    /// recorder's placeholder there, and the row is evaluated at the body's
+    /// step after it, which is where its jump goes.  The test that ends the
+    /// loop logs nothing: that round never runs.
+    #[test]
+    fn tracepoint_logs_each_round_of_a_one_line_loop_with_header_steps_at_a_step_with_the_value()
+    -> Result<(), Box<dyn Error>> {
+        let int = int_x;
+        let mut positions = vec![(9, 1, None), (9, 1, None), (1, 1, None)];
+        for round in 0..5 {
+            positions.push((1, 17, not_available()));
+            positions.push((1, 31, int(round)));
+        }
+        positions.push((1, 17, not_available()));
+        positions.push((2, 1, int(4)));
+        let rows = tracepoint_rows_of_x(&positions, 1)?;
+        assert_eq!(
+            rows,
+            (0..5)
+                .map(|round| (4 + 2 * round as usize, round.to_string()))
+                .collect::<Vec<_>>(),
+            "one row per round, at the body's step, with the round's x"
+        );
+
+        // A round where no step records the value: the row stays at the
+        // round's first step, with what was logged there.
+        let mut positions = vec![(9, 1, None), (1, 1, not_available())];
+        for _ in 0..2 {
+            positions.push((1, 17, not_available()));
+            positions.push((1, 31, not_available()));
+        }
+        positions.push((1, 17, not_available()));
+        positions.push((2, 1, None));
+        let rows = tracepoint_rows_of_x(&positions, 1)?;
+        assert_eq!(rows.iter().map(|row| row.0).collect::<Vec<_>>(), vec![1, 4]);
+        assert!(rows.iter().all(|row| row.1 == "[not available]"), "{rows:?}");
+        Ok(())
     }
 
     /// The step ids a tracepoint on `line` logs over `positions`.
@@ -12663,3 +12995,14 @@ mod event_load_search_tests {
 //   * queries: e.g. if variable > 5 and in calltree x
 //   * exceptions/signal/return values more special
 //   * async?
+
+/// Does a value a tracepoint logged come from the recording?  Not when the
+/// expression could not be evaluated, nor when the recorder wrote the
+/// JavaScript recorder's placeholder for a local a step does not capture.
+fn tracepoint_value_is_recorded(value: &Value) -> bool {
+    !(value.kind == TypeKind::Error || (value.kind == TypeKind::Raw && value.r == NOT_AVAILABLE_PLACEHOLDER))
+}
+
+/// What the JavaScript recorder records, as a Raw value, for a local that a
+/// loop's header step does not capture.
+const NOT_AVAILABLE_PLACEHOLDER: &str = "[not available]";

@@ -2874,6 +2874,12 @@ proc wireGoldenLayoutEvents(layout: GoldenLayout) =
 
   layout.on(cstring"itemDestroyed") do (event: js):
     cdebug "layout event: itemDestroyed"
+    if data.ui.isNil or data.ui.layout != layout:
+      # Another session tab's layout, destroyed with that tab
+      # (`session_switch.closeSession`). What follows works on the shown tab,
+      # whose panes can have the same ids.
+      cdebug "layout event: itemDestroyed - of another tab's layout"
+      return
     if not data.ui.isNil and data.ui.isReparenting:
       cdebug "layout event: itemDestroyed - suppressed during reparenting"
       return

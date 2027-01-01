@@ -1441,6 +1441,12 @@ test_lane_files() {
 		# panel; an outdated answer is dropped. Needs `git` and `sh` on PATH;
 		# writes only under one `mkdtemp` directory, which it removes.
 		echo src/frontend/tests/agent_branches_read_moments_dom_test.nim
+		# `vcs_panel_close_dom_test.nim` holds the VCS panel's auto-refresh to
+		# the panel's life: none after it is closed, one after it is reset,
+		# and still one after another session tab is closed.
+		# Needs `git` and `sh` on PATH; writes only under one `mkdtemp`
+		# directory, which it removes.
+		echo src/frontend/tests/vcs_panel_close_dom_test.nim
 		echo src/frontend/tests/origin_chain_wiring_test.nim
 		# `wasm_pane_transport_test.nim` holds the WebAssembly panes' transport
 		# (`web_core/renderer_transport.nim`, -d:ctWasmPanes) to sharing this
@@ -1706,6 +1712,12 @@ test_lane_files() {
 		# `workspace_trust_main_test.nim`: how `index/workspace_trust.nim`
 		# reads `ct trust answer`, runs ct, and guards the trust dialog.
 		echo src/frontend/tests/workspace_trust_main_test.nim
+		# `ui_mcp_bridge_integration_test.nim`: the agent's UI MCP bridge
+		# (`acp_ipc`, `ui_mcp_bridge`) and the stdio server it starts,
+		# `index/codetracer_ui_mcp_server.mjs`, which the suite names by full
+		# path. A JavaScript program, so it runs here, under node, and not
+		# in the native lane.
+		echo src/frontend/tests/ui_mcp_bridge_integration_test.nim
 		echo src/frontend/tests/index_server_binds_loopback_test.nim
 		# `review_session_argument_test.nim`: `--review-session` through the real
 		# `parseArgs`: the session is there, its file and directory are gone.

@@ -14,10 +14,11 @@
 ## and a run without a report is its own named outcome, `command-failed`.
 
 import
-  std / [ jsffi, strformat ],
+  std / [ asyncjs, jsffi, strformat ],
   electron_vars, config, command_runner, hcr_launch, served_client, tab_answers,
   ../lib/[ jslib ],
   ../../common/[ ct_logging, tool_lookup, tool_lookup_node ]
+from ./workspace_trust import nil
 
 type
   ApplyEditRun* = ref object
@@ -286,14 +287,48 @@ proc start(run: ApplyEditRun) =
   if not clearFile(run.reportPath):
     raise newException(IOError, "the report of an earlier run cannot be removed: " &
       $run.reportPath)
-  runCommand(executable, args, run.folder, run.timeoutMs, hardKillDelayMs,
-      posixShell) do (outcome: CommandOutcome):
-    try:
-      finishRun(run, outcome)
-    except:
-      errorPrint "apply-edit result: ", getCurrentExceptionMsg()
-    running = false
-    startNext()
+  proc go() =
+    runCommand(executable, args, run.folder, run.timeoutMs, hardKillDelayMs,
+        posixShell) do (outcome: CommandOutcome):
+      try:
+        finishRun(run, outcome)
+      except:
+        errorPrint "apply-edit result: ", getCurrentExceptionMsg()
+      running = false
+      startNext()
+  when workspace_trust.ctWorkspaceTrust and not defined(server):
+    # The project's apply-edit command is one of its tasks: it runs in a
+    # trusted workspace, or once when the user says so (Workspace-Trust.md
+    # §2.1, §2.3). It ends within `timeoutMs`, so a withdrawal does not
+    # wait on it long.
+    proc words(a: JsObject): seq[cstring] {.importjs:
+      "((a) => (Array.isArray(a) ? a.map(String) : []))(#)".}
+    var shownArgs: seq[string]
+    for word in words(args): shownArgs.add $word
+    proc notRun(why: string) =
+      # Answered, its report folder let go, and the queue moves on.
+      try:
+        releaseReport(run)
+        refuseApplyEdit(run.request, cstring"command-failed", cstring(why))
+      except:
+        errorPrint "apply-edit result: ", getCurrentExceptionMsg()
+      running = false
+      startNext()
+    proc gated() {.async.} =
+      let answer = await workspace_trust.askToStart(mainWindow,
+        workspace_trust.skTask, workspace_trust.StartCommand(
+          program: $executable, args: shownArgs, cwd: $run.folder))
+      if answer.grant == workspace_trust.sgRefused:
+        notRun(workspace_trust.notStarted(answer, "the apply-edit command"))
+      else:
+        try:
+          go()
+        except:
+          notRun("the apply-edit command could not be started: " &
+            getCurrentExceptionMsg())
+    discard gated()
+  else:
+    go()
 
 proc startNext() =
   while not running and waiting.len > 0:

@@ -34,6 +34,13 @@ const
     "which disk this folder is on, so the decision is not kept: trust lasts " &
     "while this workspace is open, and the next opening asks again."
 
+  RunOnceLabel* = "Run this once"
+  RunOnceDetail* = "Or run only this command, now, without trusting the " &
+    "folder. The next start asks again."
+    ## Beside "Run this once" (§2.3), above the exact command, its folder and
+    ## its environment changes.
+  AlsoStarts* = "Also starts: "
+
   MarkTrusted* = "Trusted"
   MarkRestricted* = "Restricted"
   MarkUnread* = "Restricted: trust could not be read"
@@ -71,6 +78,14 @@ func trustCommandLine*(folder: string): string =
   if folder.len == 0 or not folder.allCharsInSet(Plain):
     quoted = "'" & folder.replace("'", "'\\''") & "'"
   "ct trust add " & quoted
+
+func notStartedLine*(what, reason, detail, lift: string): string =
+  ## What a pane says for a start that did not happen (§2.3): what, why, and
+  ## the `ct trust` line that would lift it.
+  result = "Not run: " & what & ". " & reason
+  if detail.len > 0: result.add " (" & detail & ")"
+  result.add "."
+  if lift.len > 0: result.add " To trust the folder: " & lift
 
 func markSince*(folder, at: string): string =
   ## What selecting the mark names (§2.5): "Trusted: folder ~/work, since

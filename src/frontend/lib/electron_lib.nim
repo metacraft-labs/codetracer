@@ -220,7 +220,8 @@ when defined(ctIndex) or defined(ctTest) or
   proc readProcessOutcome*(
       path: cstring,
       args: seq[cstring],
-      options: JsObject = js{}): Future[ProcessOutcome] =
+      options: JsObject = js{},
+      started: proc(child: JsObject) = nil): Future[ProcessOutcome] =
     ## Run a child to completion and resolve with its exit status AND both of
     ## its streams. NEVER REJECTS: a child that could not be started resolves
     ## with `spawnError` set, so a caller has one value to branch on and no
@@ -253,6 +254,9 @@ when defined(ctIndex) or defined(ctTest) or
         cstring(programToStart($path, searchPathOf(options))), args, options)
         process.stdout.setEncoding(cstring"utf8")
         process.stderr.setEncoding(cstring"utf8")
+        # `started` gets the child, so that a caller can end it (a start
+        # that workspace trust let run ends when trust is withdrawn).
+        if not started.isNil: started(process.toJs)
         process.stdout.toJs.on("data", proc(data: cstring) =
           outcome.stdout.add(data))
         process.stderr.toJs.on("data", proc(data: cstring) =
