@@ -2416,6 +2416,70 @@ proc nativePaneActivated(host: kdom.Element; state: GoldenItemState) =
   elif state.content == Content.CiLog:
     ci_log_tabs.ciLogTabActivated(state.id)
 
+const PaneFrameRem* = 0.25
+  ## The thickness of the gap between two panes, in `rem`: `PANE_FRAME` in
+  ## `styles/components/golden_layout.styl`, which the stylesheet forces on
+  ## every `.lm_splitter` over the inline size GoldenLayout writes. Change
+  ## one, change the other.
+
+proc goldenLayoutSplitterSize*(fontSize: int): float =
+  ## The splitter thickness in CSS pixels at root font size `fontSize`: what
+  ## GoldenLayout's `dimensions.borderWidth` has to be for its arithmetic to
+  ## match what the stylesheet draws (`PaneFrameRem`).
+  float(fontSize) * PaneFrameRem
+
+proc applyGoldenLayoutSplitterSize*(layout: GoldenLayout; fontSize: int) =
+  ## Tell GoldenLayout how thick its splitters are at root font size
+  ## `fontSize`. Call it whenever the root font size changes, before
+  ## `updateSize`.
+  ##
+  ## WHY: a row divides its width among its children after subtracting one
+  ## `borderWidth` per splitter, and lays children and splitters out as
+  ## `float: left` boxes. The stylesheet sizes the splitter in `rem`, so a
+  ## zoom (`ui_js.updateLayout` changes the root font size) thickens every
+  ## splitter while GoldenLayout still budgets the old pixel value. The
+  ## children then add up to more than the row, and the last float wraps
+  ## onto a line below the row, outside the window: the panes on the right
+  ## of the layout disappeared on the first Ctrl+=.
+  ##
+  ## `dimensions.borderWidth` covers rows and columns made from now on. The
+  ## live ones read it once, in their constructor
+  ## (`RowOrColumn._splitterSize`, golden-layout 2.6.0
+  ## `src/ts/items/row-or-column.ts`), and GoldenLayout has no public setter,
+  ## so that field is written here; their `Splitter`s keep the same number
+  ## (`_size`) for consistency, though they only read it when constructed.
+  ##
+  ## Total: a nil layout, or one that is not initialised yet, is left alone,
+  ## and a failure is logged instead of ending the zoom.
+  if layout.isNil:
+    return
+  let size = goldenLayoutSplitterSize(fontSize)
+  {.emit: """
+  try {
+    var lm_ = `layout`;
+    if (lm_.layoutConfig && lm_.layoutConfig.dimensions) {
+      lm_.layoutConfig.dimensions.borderWidth = `size`;
+    }
+    var pending_ = lm_.groundItem ? [lm_.groundItem] : [];
+    while (pending_.length > 0) {
+      var item_ = pending_.pop();
+      if (!item_) { continue; }
+      if (typeof item_._splitterSize === 'number') {
+        item_._splitterSize = `size`;
+        var splitters_ = item_._splitter || [];
+        for (var s_ = 0; s_ < splitters_.length; s_++) {
+          if (splitters_[s_]) { splitters_[s_]._size = `size`; }
+        }
+      }
+      var kids_ = item_.contentItems || [];
+      for (var k_ = 0; k_ < kids_.length; k_++) { pending_.push(kids_[k_]); }
+    }
+  } catch (e) {
+    console.warn('layout: could not apply the splitter size: ' +
+      (e && e.message ? e.message : String(e)));
+  }
+  """.}
+
 proc updateNativeLayoutSize*() =
   ## The native renderer's `updateSize`, for the places that call
   ## GoldenLayout's (`ui_js`); nothing under GoldenLayout.
@@ -3006,6 +3070,12 @@ proc initLayout*(initialLayout: GoldenLayoutResolvedConfig,
     initNativeLayout(rootElement, initialLayout)
   var layout: GoldenLayout = nil
   if not native:
+    # The splitter thickness GoldenLayout budgets is the one the stylesheet
+    # draws at this font size (`applyGoldenLayoutSplitterSize`), not the
+    # config's: a layout saved while zoomed carries that zoom's value, and a
+    # session tab opened while zoomed needs the current one.
+    let splitterSize = goldenLayoutSplitterSize(data.ui.fontSize)
+    {.emit: "`initialLayout`.dimensions.borderWidth = `splitterSize`;".}
     layout = initGoldenLayout(rootElement, initialLayout)
 
   # Auto-hide panes: initialise state and set up the edge strip renderer

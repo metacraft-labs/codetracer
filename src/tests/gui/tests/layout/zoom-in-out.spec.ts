@@ -218,4 +218,56 @@ test.describe("Zoom keyboard shortcuts", () => {
       ctPage.locator(READY_ON_ENTRY_SELECTOR).filter({ visible: true }).first(),
     ).toBeVisible({ timeout: 30_000 });
   });
+
+  /**
+   * Every pane group (`.lm_stack`) that lies outside the layout's root
+   * (`.lm_root`), as `[x, y, width, height]` strings. A zoom changes the root
+   * font size, and the gap between two panes is sized in `rem`, so it grows
+   * with it. GoldenLayout divides a row's width among its panes after
+   * subtracting the gaps, at the thickness it was told; told the old one, the
+   * panes and gaps add up to more than the row, and the last pane (a
+   * `float: left` box) wraps onto a line below the row, outside the window.
+   */
+  async function stacksOutsideLayout(ctPage: any): Promise<string[]> {
+    return ctPage.evaluate(() => {
+      const root = document.querySelector(".lm_root");
+      if (!root) return ["no .lm_root"];
+      const bounds = root.getBoundingClientRect();
+      const outside: string[] = [];
+      // A CSS pixel of slack: sizes at a fractional root font size are fractional.
+      const slack = 1;
+      for (const stack of Array.from(document.querySelectorAll(".lm_root .lm_stack"))) {
+        const r = stack.getBoundingClientRect();
+        if (r.width === 0 && r.height === 0) continue; // a hidden stack
+        if (r.left < bounds.left - slack || r.top < bounds.top - slack ||
+            r.right > bounds.right + slack || r.bottom > bounds.bottom + slack) {
+          outside.push([r.left, r.top, r.width, r.height].map((n) => Math.round(n)).join(","));
+        }
+      }
+      return outside;
+    });
+  }
+
+  test("zooming in and out keeps every pane inside the layout", async ({ ctPage }) => {
+    // The layout this checks has pane groups side by side, with gaps between
+    // them to get wrong.
+    const stacks = await ctPage.locator(".lm_root .lm_stack").count();
+    expect(stacks).toBeGreaterThanOrEqual(3);
+    expect(await stacksOutsideLayout(ctPage)).toEqual([]);
+
+    // Each step is checked: the first zoom in was already enough to lose the
+    // panes on the right.
+    for (let step = 1; step <= 4; step++) {
+      await ctPage.keyboard.press("Control+=");
+      await ctPage.waitForTimeout(400);
+      expect(await stacksOutsideLayout(ctPage), `after ${step} zoom in(s)`).toEqual([]);
+    }
+    // Back through the default size and below it.
+    for (let step = 1; step <= 6; step++) {
+      await ctPage.keyboard.press("Control+-");
+      await ctPage.waitForTimeout(400);
+      expect(await stacksOutsideLayout(ctPage), `after ${step} zoom out(s)`).toEqual([]);
+    }
+    expect(await ctPage.locator(".lm_root .lm_stack").count()).toBe(stacks);
+  });
 });
