@@ -296,9 +296,10 @@
 ## passing checks is not a result: a scanner that finds nothing satisfies every
 ## "must not contain" assertion written over it. So this file
 ##
-##   * asserts what the scan FOUND before asserting what it did not — the file
-##     count, the edge count, and one named edge (`codetracer_embed`) that must
-##     be there;
+##   * asserts what the scan FOUND before asserting what it did not — every
+##     file of `app/` by name, exactly the modules outside `app/` it reaches
+##     (`ReachedOutsideApp`), the edge count, and one named edge
+##     (`codetracer_embed`) that must be there;
 ##   * copies `app/` to a temporary tree, plants `import std/osproc` in one
 ##     module, and requires the same checker to report exactly that;
 ##   * plants an `import ../host/tui_session` and requires that to be reported
@@ -336,7 +337,8 @@
 ##     finding cannot be an artefact of the temporary tree.
 ##
 ## The temporary tree mirrors this repository's own layout
-## (`<tmp>/src/frontend/tui/{app,host}`) rather than being a flat pair of
+## (`<tmp>/src/frontend/tui/{app,host}`, plus the modules of
+## `ReachedOutsideApp` beside them) rather than being a flat pair of
 ## directories. That is what makes the third to seventh arms meaningful:
 ## `tui/host/…` is only a spelling of the host module — quoted or not, and on
 ## whichever kind of line — when there is a `src/frontend` above it for a
@@ -359,7 +361,7 @@ import ../../../common/assertion_tally
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling, and inside a `const` block the declaration is invisible to it.
-const ExpectedAssertions = 104
+const ExpectedAssertions = 106
 
 const
   ForbiddenSpecs = [
@@ -375,6 +377,16 @@ const
     ## Both the qualified and the bare spelling of each, because Nim resolves
     ## `import osproc` and `import std/osproc` to the same module and a rule
     ## that named only one of them would be satisfied by writing the other.
+
+  ReachedOutsideApp = ["sequence_diagram_view.nim"]
+    ## The modules of `tui/` OUTSIDE `app/` that `app/` reaches, relative to
+    ## `tui/`, and the only ones. `app/runtime.nim` draws the Sequence Diagram
+    ## pane through the terminal's view of it, which lives beside `app/`.
+    ## The walk follows imports, so it reaches these too, and grades them by
+    ## the same rules as an `app/` module: no host layer, no host capability,
+    ## nothing the facade withholds. The positive control holds the walk to
+    ## exactly this set, and every mutation arm copies these files into its
+    ## tree, so a second such module, or this one dropped, is red.
 
 var countedAssertions = 0
 
@@ -1113,6 +1125,12 @@ proc newMutantTree(appDir, hostDir, tag: string;
     sharedHostDir: normalizedPath(tmp / "src" / "frontend" / "host"))
   copyTree(appDir, result.appDir)
   copyTree(hostDir, result.hostDir)
+  # The `tui/` modules outside `app/` that `app/` imports, so that the copy is
+  # walked as the repository is.
+  for rel in ReachedOutsideApp:
+    let dst = result.tuiTree / rel
+    createDir(dst.parentDir)
+    copyFile(appDir.parentDir / rel, dst)
   if sharedHostDir.len > 0:
     copyTree(sharedHostDir, result.sharedHostDir)
 
@@ -1145,18 +1163,26 @@ suite "CTUI-0: the app/ layer stays inside the Embed SDK facade":
   test "the walk reached the app/ tree":
     # THE POSITIVE CONTROL, and it comes first because everything after it is
     # a universal quantification that an empty scan satisfies for free
-    # (Verification-Harness-Traps §4). The count is asserted rather than
-    # non-emptiness, because the membership is knowable: it is the set of
-    # `.nim` files in the directory (§4b).
+    # (Verification-Harness-Traps §4). The membership is asserted rather than
+    # non-emptiness, because it is knowable (§4b): every `.nim` file in the
+    # directory, by name, and outside `app/` exactly `ReachedOutsideApp`.
     var onDisk: seq[string] = @[]
     for path in walkDirRec(appDir):
       if path.endsWith(".nim"):
-        onDisk.add(path)
+        onDisk.add(normalizedPath(path))
+    let notWalked = onDisk.filterIt(it notin scan.files)
+    let outside = sorted(scan.files.filterIt(not it.isUnder(appDir)))
+    let expectedOutside =
+      sorted(ReachedOutsideApp.mapIt(normalizedPath(tuiTree / it)))
     checkpoint("app/ modules on disk: " & $onDisk.len)
     checkpoint("modules walked: " & $scan.files.len)
+    checkpoint("app/ modules not walked: " & $notWalked)
+    checkpoint("walked outside app/: " & $outside)
     checkpoint("import edges read: " & $scan.edges.len)
     ck onDisk.len >= 2
-    ck scan.files.len == onDisk.len
+    ck notWalked.len == 0
+    ck outside == expectedOutside
+    ck scan.files.len == onDisk.len + expectedOutside.len
     ck scan.edges.len >= scan.files.len
 
   test "the extractor actually reads imports, not just files":
