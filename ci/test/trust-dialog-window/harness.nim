@@ -62,6 +62,17 @@ module.exports.build = proc(command, cwd: cstring) =
 # `CODETRACER::run-program` (sender, {workspaceRoot}), as the toolbar sends it:
 # `ct record <workspaceRoot>`.
 module.exports.runProgram = toJs(onRunProgram)
+# `CODETRACER::run-test` (sender, {testName, path, line, column}):
+# `ct record-test <name> <path> ...`.
+module.exports.runTest = toJs(onRunTest)
+# `CODETRACER::new-record` (sender, {filename, args, options, projectOnly,
+# recordBackend}): `ct build <file>` first for a file that is no program.
+module.exports.newRecord = toJs(onNewRecord)
+module.exports.forgetRecordProcess = proc() =
+  ## The recording a case started is not the next case's, and no recording
+  ## is open.
+  data.recordProcess = nil
+  data.trace = nil
 module.exports.verify = proc(argv: JsObject; cwd: cstring) =
   ## `CODETRACER::verification-start` {argv, cwd}, as the panel sends it.
   onVerificationStart(jsUndefined, js{"argv": argv, "cwd": cwd})

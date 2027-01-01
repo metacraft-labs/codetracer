@@ -696,9 +696,10 @@ proc recordTargetOf(recordArgs: seq[cstring]): cstring =
     return recordArgs[i]
   cstring""
 
-proc resolvingRecordTarget(recordArgs: seq[cstring]): seq[cstring] =
+proc resolvingRecordTarget(recordArgs: seq[cstring]; cwd: cstring): seq[cstring] =
   ## `recordArgs` with its program (`recordTargetOf`) taken before the
-  ## question, links followed (`workspace_trust.resolvedBeforeAsking`).
+  ## question, links followed (`workspace_trust.resolvedBeforeAsking`), a
+  ## relative one in `cwd`, the folder the recording runs in.
   result = recordArgs
   var i = 0
   while i < result.len:
@@ -709,7 +710,7 @@ proc resolvingRecordTarget(recordArgs: seq[cstring]): seq[cstring] =
     if arg.len > 0 and arg[0] == '-':
       i += 1
       continue
-    result[i] = cstring(workspace_trust.resolvedBeforeAsking(arg))
+    result[i] = cstring(workspace_trust.resolvedBeforeAsking(arg, $cwd))
     return
 
 proc recordLaunchFactsFor(exe: cstring; recordTarget: cstring;
@@ -800,6 +801,40 @@ proc inFolder(gate: TrustGate; cwd: cstring): cstring =
   ## Where a start that may go ahead runs: the folder that was judged, else
   ## the caller's own.
   if gate.folder.len > 0: cstring(gate.folder) else: cwd
+
+proc isFolderPath(path: cstring): bool {.importjs: """(function (p) {
+    try { return require('fs').statSync(p).isDirectory(); }
+    catch (e) { return false; } })(#)""".}
+proc absolutePath(path: cstring): cstring {.importjs: "require('path').resolve(#)".}
+proc pathFolder(path: cstring): cstring {.importjs: "require('path').dirname(#)".}
+proc pathName(path: cstring): cstring {.importjs: "require('path').basename(#)".}
+proc pathJoin(folder, name: cstring): cstring {.importjs: "require('path').join(#, #)".}
+
+type NamedPath = object
+  ## A file or folder a start names with no folder to run in, as it was
+  ## when the start asked: looked at once, so a swap after the question
+  ## cannot turn the file into a folder or the other way round.
+  path: cstring      ## as named
+  folder: cstring    ## the folder it is judged by ("" when it names nothing)
+  isFolder: bool
+
+proc namedPath(path: cstring): NamedPath =
+  ## The folder a start that names `path` and no folder is judged by: `path`
+  ## itself when it is a folder, else the folder it lies in (§2.1). None
+  ## when it names nothing: this process's own folder is not judged for it.
+  result.path = path
+  result.folder = cstring""
+  if path.len == 0: return
+  let whole = absolutePath(path)
+  result.isFolder = isFolderPath(whole)
+  result.folder = if result.isFolder: whole else: pathFolder(whole)
+
+proc inJudgedFolder(gate: TrustGate; named: NamedPath): cstring =
+  ## The named path as it lies in the folder that was judged for it: the
+  ## start is given that, not the path it named.
+  if gate.folder.len == 0 or named.path.len == 0: named.path
+  elif named.isFolder: cstring(gate.folder)
+  else: pathJoin(cstring(gate.folder), pathName(absolutePath(named.path)))
 
 proc refusalToStart(kind: workspace_trust.StartKind; what: string;
                     args: seq[cstring]; cwd: cstring;
@@ -1857,14 +1892,19 @@ proc onNewRecord*(sender: js,
       #   e.g. project logic is look up for a folder with Cargo.toml for rust
       # we do this for now instead of having an explicit `--project` argument
 
-    let buildArgs = @[buildArg]
+    var buildArgs = @[buildArg]
     infoPrint "index: build: ", buildArgs
+    # It names a file or a project folder and no folder to run in: judged by
+    # that one's folder, not by the window's trust wherever it lies.
+    let buildNamed = namedPath(buildArg)
     let buildGate = await refusalToStart(workspace_trust.skBuild,
-      "build command", @[cstring"build"].concat(buildArgs), cstring"")
+      "build command", @[cstring"build"].concat(buildArgs),
+      buildNamed.folder)
     if buildGate.refusal.len > 0:
       mainWindow.webContents.send "CODETRACER::failed-record",
         forLoadTab(js{errorMessage: cstring(buildGate.refusal)})
       return
+    buildArgs = @[buildGate.inJudgedFolder(buildNamed)]
     let buildProcessResult = await readProcessOutput(
       codetracerExe,
       @[cstring"build"].concat(buildArgs)
@@ -1912,7 +1952,7 @@ proc onNewRecord*(sender: js,
         nodeProcess.pid.to(int))
       return
 
-  recordArgs = resolvingRecordTarget(recordArgs)
+  recordArgs = resolvingRecordTarget(recordArgs, optionCwd(response.options))
   let finalRecordArgs = recordBackendArgs.concat(recordArgs)
   infoPrint "index: record with args: ", finalRecordArgs
   # Issue #747.  Everything `spawn` can answer `ENOENT` for is asked about here,
@@ -2057,7 +2097,7 @@ proc onRunTest*(sender: JsObject, response: RunTestOptions) {.async.} =
     # supported for this db-based language"; for a Noir test nargo cannot
     # find: "`<name>` does not match with any test function"). Never rejects,
     # so its outcome is one value to branch on.
-    let testArgs = @[cstring"record-test"].concat(
+    var testArgs = @[cstring"record-test"].concat(
           @[
             response.testName,
             response.path,
@@ -2068,11 +2108,15 @@ proc onRunTest*(sender: JsObject, response: RunTestOptions) {.async.} =
             # TODO: maybe session id or other
             cstring(fmt"--store-trace-folder-for-pid={pid}")
             ])
+    # It names the test's file and no folder to run in: judged by the
+    # file's folder, not by the window's trust wherever the file lies.
+    let testNamed = namedPath(response.path)
     let gate = await refusalToStart(workspace_trust.skRecord,
-      "test recording", testArgs, cstring"")
+      "test recording", testArgs, testNamed.folder)
     if gate.refusal.len > 0:
       settle(cstring"", cstring(gate.refusal))
       return
+    testArgs[2] = gate.inJudgedFolder(testNamed)
     let outcome = await readProcessOutcome(codetracerExe, testArgs,
       started = endsOnWithdrawal(gate, "test"))
     if outcome.spawnError.len == 0 and outcome.signal.len == 0 and

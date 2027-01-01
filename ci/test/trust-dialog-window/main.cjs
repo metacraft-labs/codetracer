@@ -890,6 +890,41 @@ async function main() {
     done(project);
   }
 
+  { // a start that names a file and no folder is judged by the file's folder
+    const project = await fresh('trusted');
+    await wait(300);
+    const sent = [];
+    project.webContents.send = (channel, payload) => { sent.push([channel, payload]); };
+    trust.useMainWindow(project);
+    const outside = path.join(work, 'outside'), beside = path.join(work, 'beside');
+    for (const f of [outside, beside]) fs.mkdirSync(f, { recursive: true });
+    const said = (channel) => sent.filter(([c]) => c === channel).map(([, p]) => JSON.stringify(p)).join('');
+    const marks = () => (fs.existsSync(recorderMark) ? fs.readFileSync(recorderMark, 'utf8') : '');
+    // A test recording (`ct record-test <name> <path>`).
+    for (const f of [outside, beside]) fs.writeFileSync(path.join(f, 'case_test.py'), 'def test_it(): pass\n');
+    fs.rmSync(recorderMark, { force: true });
+    await trust.runTest(undefined, { testName: 'test_it', path: path.join(outside, 'case_test.py'), line: 1, column: 1 });
+    await until(() => said('CODETRACER::test-run-settled').length > 0, 4000);
+    check(!marks().includes('record-test') && said('CODETRACER::test-run-settled').includes('ct trust') && !dialogOf(project),
+      'a test in a restricted folder outside the trusted workspace records nothing, and asks nothing');
+    await trust.runTest(undefined, { testName: 'test_it', path: path.join(beside, 'case_test.py'), line: 1, column: 1 });
+    check(await until(() => marks().includes(`record-test test_it ${path.join(beside, 'case_test.py')}`), 4000),
+      'a test in a folder outside the workspace that is trusted itself is recorded');
+    // The build before a recording (`ct build <file>`).
+    for (const f of [outside, beside]) fs.writeFileSync(path.join(f, 'prog.c'), 'int main(void) { return 0; }\n');
+    fs.rmSync(recorderMark, { force: true }); sent.length = 0; trust.forgetRecordProcess();
+    await trust.newRecord(undefined, { filename: path.join(outside, 'prog.c'), args: [], options: {}, projectOnly: false, recordBackend: '' });
+    check(!marks().includes('build ') && said('CODETRACER::failed-record').includes('ct trust') && !dialogOf(project),
+      'a build of a file in a restricted folder outside the trusted workspace runs nothing, and asks nothing');
+    fs.rmSync(recorderMark, { force: true }); trust.forgetRecordProcess();
+    await trust.newRecord(undefined, { filename: path.join(beside, 'prog.c'), args: [], options: {}, projectOnly: false, recordBackend: '' });
+    check(marks().includes(`build ${path.join(beside, 'prog.c')}`),
+      'a build of a file in a folder outside the workspace that is trusted itself runs');
+    trust.forgetRecordProcess();
+    trust.useMainWindow(null);
+    done(project);
+  }
+
   { // another folder at the path ends what trust let run for the old one
     const project = await fresh('trusted');
     await wait(300);
@@ -1007,7 +1042,7 @@ async function main() {
 
   fs.rmSync(work, { recursive: true, force: true });
   console.log(`CHECKS: ${checks}`);
-  app.exit(failed > 0 || checks !== 111 ? 1 : 0);
+  app.exit(failed > 0 || checks !== 115 ? 1 : 0);
 }
 
 app.whenReady().then(main).catch((e) => { console.log(`  [FAILED] the suite raised: ${e && e.stack || e}`); app.exit(1); });

@@ -486,7 +486,9 @@ when defined(ctIndex) and defined(server):
     ## keeps it (`traces`). Until it is told, every start is refused.
 
   proc realDir(path: cstring): cstring {.importjs: """(function (p) {
-      try { const fs = require('fs'); const r = fs.realpathSync(p);
+      // `native`: the system's realpath, which follows a link before a `..`
+      // after it, as a start in that folder does.
+      try { const fs = require('fs'); const r = fs.realpathSync.native(p);
             return fs.statSync(r).isDirectory() ? r : ''; }
       catch (e) { return ''; } })(#)""".}
 
@@ -1036,7 +1038,8 @@ when defined(ctIndex) and not defined(server):
     return verdict
 
   proc realFolder(path: cstring): cstring {.importjs: """(function (p) {
-      try { return require('fs').realpathSync(p); } catch (e) { return ''; } })(#)""".}
+      // `native`, as `realDir`: a `..` after a link goes where the link leads.
+      try { return require('fs').realpathSync.native(p); } catch (e) { return ''; } })(#)""".}
 
   proc trustReaches(window: JsObject; kind: StartKind; folder: string;
                     verdict: StartVerdict): Future[StartAnswer] {.async.} =

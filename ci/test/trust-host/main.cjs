@@ -94,6 +94,15 @@ async function main() {
     host.build(`pwd -P > '${ran}'`, link);
     check(await until(() => firstLine(ran) !== '') && firstLine(ran) === W,
       'a build in a trusted workspace runs, in the folder judged');
+    // A folder named through a link and `..`: judged, and run in, where the
+    // system takes it (`hop` leads to a/b, so hop/.. is a), not where the
+    // text would (W).
+    fs.mkdirSync(path.join(W, 'a', 'b'), { recursive: true });
+    fs.symlinkSync('a/b', path.join(W, 'hop'));
+    fresh(W, path.join(W, 'a')); gone(ran);
+    host.build(`pwd -P > '${ran}'`, `${W}${path.sep}hop${path.sep}..`);
+    check(await until(() => firstLine(ran) !== '') && firstLine(ran) === path.join(W, 'a'),
+      'a build in a folder named through a link and .. runs where the system takes that folder');
   }
 
   { // verification
@@ -229,6 +238,56 @@ while [ $# -gt 0 ]; do [ "$1" = --socket ] && : > "$2"; shift; done\nsleep 3\n`,
       'a recording in a trusted workspace starts ct record on the folder judged, in it');
   }
 
+  { // a test recording and the build before a recording: they name a file
+    // and no folder, and are judged by the file's folder
+    const recLines = () => (fs.existsSync(recorderMark) ? fs.readFileSync(recorderMark, 'utf8').split('\n') : []);
+    fs.writeFileSync(path.join(W, 'case_test.py'), 'def test_it(): pass\n');
+    fs.writeFileSync(path.join(other, 'case_test.py'), 'def test_it(): pass\n');
+    fresh(); gone(recorderMark);
+    await host.runTest(undefined, { testName: 'test_it', path: path.join(W, 'case_test.py'), line: 1, column: 1 });
+    const settledTest = said('CODETRACER::test-run-settled').map((p) => JSON.stringify(p)).join('');
+    check(settledTest.includes(lineFor(W)) && !fs.existsSync(recorderMark),
+      'a test recording in a restricted workspace starts nothing and names its ct trust add line');
+    fresh(W); gone(recorderMark);
+    await host.runTest(undefined, { testName: 'test_it', path: path.join(other, 'case_test.py'), line: 1, column: 1 });
+    const settledOther = said('CODETRACER::test-run-settled').map((p) => JSON.stringify(p)).join('');
+    check(settledOther.includes(lineFor(other)) && !fs.existsSync(recorderMark),
+      'a test recording of a file outside the trusted workspace, in a folder not trusted, starts nothing and names that folder');
+    swapping(); gone(recorderMark);
+    await host.runTest(undefined, { testName: 'test_it', path: path.join(link, 'case_test.py'), line: 1, column: 1 });
+    check((recLines()[0] || '').startsWith(`record-test test_it ${path.join(W, 'case_test.py')} `),
+      'a test recording in a trusted workspace records the test file in the folder judged');
+    fs.writeFileSync(path.join(W, 'prog.c'), 'int main(void) { return 0; }\n');
+    fs.writeFileSync(path.join(other, 'prog.c'), 'int main(void) { return 0; }\n');
+    fresh(); gone(recorderMark); host.forgetRecordProcess();
+    await host.newRecord(undefined, { filename: path.join(W, 'prog.c'), args: [], options: {}, projectOnly: false, recordBackend: '' });
+    const failedRecord = said('CODETRACER::failed-record').map((p) => JSON.stringify(p)).join('');
+    check(failedRecord.includes(lineFor(W)) && !recLines().some((l) => l.startsWith('build ')),
+      'a build before a recording in a restricted workspace runs nothing and names its ct trust add line');
+    fresh(W); gone(recorderMark); host.forgetRecordProcess();
+    await host.newRecord(undefined, { filename: path.join(other, 'prog.c'), args: [], options: {}, projectOnly: false, recordBackend: '' });
+    const failedOther = said('CODETRACER::failed-record').map((p) => JSON.stringify(p)).join('');
+    check(failedOther.includes(lineFor(other)) && !recLines().some((l) => l.startsWith('build ')),
+      'a build of a file outside the trusted workspace, in a folder not trusted, runs nothing and names that folder');
+    swapping(); gone(recorderMark); host.forgetRecordProcess();
+    await host.newRecord(undefined, { filename: path.join(link, 'prog.c'), args: [], options: {}, projectOnly: false, recordBackend: '' });
+    check(recLines().includes(`build ${path.join(W, 'prog.c')}`),
+      'a build before a recording in a trusted workspace builds the file in the folder judged');
+    // A program named relative to the folder the recording runs in: taken
+    // in that folder, not in this process's.
+    // (A script, which needs no build: the build step looks for a relative
+    // program from this process's folder.)
+    for (const f of [W, other]) fs.writeFileSync(path.join(f, 'fake_rec.py'), 'print(1)\n');
+    swapping(); gone(recorderMark); host.forgetRecordProcess();
+    // What follows the recording, loading its trace, finds none: the stand-in
+    // records nothing. Only what it was started on is looked at.
+    await host.newRecord(undefined, { filename: './fake_rec.py', args: [], options: { cwd: link }, projectOnly: false, recordBackend: '' })
+      .catch(() => {});
+    check(recLines().some((l) => l.startsWith('record') && l.split(' ').includes(path.join(W, 'fake_rec.py'))),
+      'a recording of a program named relative to its folder records the program judged, in that folder');
+    host.forgetRecordProcess();
+  }
+
   { // a live session
     const program = path.join(work, 'fake-target');
     fresh();
@@ -277,7 +336,7 @@ while [ $# -gt 0 ]; do [ "$1" = --socket ] && : > "$2"; shift; done\nsleep 3\n`,
     'ct was only asked, never told to record a decision');
 
   console.log(`CHECKS: ${checks}`);
-  if (failed > 0 || checks !== 25) process.exitCode = 1;
+  if (failed > 0 || checks !== 33) process.exitCode = 1;
   fs.rmSync(work, { recursive: true, force: true });
 }
 // Nothing may hold the job: the whole suite takes a few seconds.

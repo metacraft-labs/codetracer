@@ -49,6 +49,16 @@ module.exports.languageServerMayStart = proc(command, cwd: cstring):
   return js{"may": may, "cwd": cstring(folder)}
 # `CODETRACER::run-program` (sender, {workspaceRoot}): `ct record <root>`.
 module.exports.runProgram = toJs(onRunProgram)
+# `CODETRACER::run-test` (sender, {testName, path, line, column}):
+# `ct record-test <name> <path> ...`.
+module.exports.runTest = toJs(onRunTest)
+# `CODETRACER::new-record` (sender, {filename, args, options, projectOnly,
+# recordBackend}): `ct build <file>` first for a file that is no program.
+module.exports.newRecord = toJs(onNewRecord)
+module.exports.forgetRecordProcess = proc() =
+  ## The recording a case started is not the next case's.
+  data.recordProcess = nil
+  data.trace = nil
 module.exports.startLive = proc(program, cwd: cstring): Future[cstring] {.
     async.} =
   ## A live session's start (`prepareForLiveTrace`), with no session manager
