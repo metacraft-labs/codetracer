@@ -29,4 +29,6 @@ All CodeTracer recorders run in user space with no custom kernel module or kerne
 
 ## Local-only operation and privacy
 
-Recordings remain strictly on your local disk unless you explicitly run `ct upload` or configure a remote CI / LiveDiff service. Inspect or prune local trace folders at any time, and strip secrets from environment variables or test fixtures before sharing a portable `.ct` archive.
+Recordings stay on your local disk unless you run `ct upload` or configure a remote CI or LiveDiff service. You can inspect or delete local trace folders at any time.
+
+A recording holds your program's data. It can also hold environment variables, tokens and passwords included. CodeTracer has no command that takes them out afterwards, so [start the recording without them](/core_debugging/recording_programs#what-a-recording-can-hold). Keep real credentials out of test data that you record, and give a recording only to people who may see what is in it.

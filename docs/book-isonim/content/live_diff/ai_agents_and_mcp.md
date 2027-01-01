@@ -58,7 +58,7 @@ session-manager trace exec --script inspect.py ./my-bug.ct
 ## Read-only and untrusted-data boundaries
 
 - **Read-only trace access:** Trace query tools inspect recorded artefacts and do not mutate your repository or re-execute arbitrary binaries.
-- **Untrusted browser content isolation:** Boundary-session tools (`list_boundary_sessions`, `get_session_narrative`, `get_boundary_events`, `materialize_session`, `get_divergence_report`) wrap browser-recorded values in `{"content_is_untrusted": true, ...}` envelopes with sensitive fields redacted to `‹sensitive›` before upload.
+- **Untrusted browser content isolation:** Boundary-session tools (`list_boundary_sessions`, `get_session_narrative`, `get_boundary_events`, `materialize_session`, `get_divergence_report`) wrap browser-recorded values in `{"content_is_untrusted": true, ...}` envelopes. What is typed into a password field, or into a text field that the page doesn't declare public, is masked in the browser, before upload, and shown as `‹sensitive›`. The recording can still hold parts of it, or the same text in another form, where the page sent or showed it. Other recorded content, such as addresses, labels and messages, can hold personal data too.
 - **Credential scoping:** Remote boundary-session requests use `CODETRACER_CI_BASE_URL` and `CODETRACER_GATEWAY_TOKEN` without following redirects or quoting credentials in error output.
 
 See the [JSON-RPC & MCP API Reference](/reference/mcp_tools) for the complete 15-tool schema and examples.

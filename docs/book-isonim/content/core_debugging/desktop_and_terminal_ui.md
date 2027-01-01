@@ -95,4 +95,6 @@ ct upload -t ./my-trace
 ct download https://ide.codetracer.com/<org-slug>/<artifact-id>
 ```
 
+A recording holds your program's data, and it can hold environment variables, tokens and passwords included. Everyone who can open the recording can read them. See [What a recording can hold](/core_debugging/recording_programs#what-a-recording-can-hold) before you share one. `ct upload --encrypt` encrypts the recording on your computer with a password that is never sent to the service.
+
 For offline sharing with no cloud service involved, export a self-contained `.ct` file using `ct trace export --portable` ([Recording Backends & Overhead](/core_debugging/backends_and_overhead)).
