@@ -347,6 +347,13 @@ jobs:
             REPRO_LOCAL_STORE=local-store REPRO_WORKSPACE_CLONES=clones REPRO_MANIFEST_CACHE=manifests; do
             echo "${folder%%=*}=$root/${folder#*=}" >>"$GITHUB_ENV"
           done
+          # `repro`'s helper for Nix listens in a new folder of this run. Its name
+          # is short: a socket's path may have about 100 bytes.
+          LC_ALL=C
+          helper="$(mktemp -d /tmp/rn.XXXXXX)"
+          socket="$helper/reprobuild-nix-daemon-${USER-default}-0123456789abcdef.sock"
+          [ "${#socket}" -le 100 ] || { echo "::error::$socket is too long for a socket's path"; exit 1; }
+          echo "REPROBUILD_NIX_DAEMON_SOCKET_DIR=$helper" >>"$GITHUB_ENV"
 
       - name: Mint installation token for cross-repo sibling access
         # Same mechanism as cross-repo-tests.yml: mint a per-run installation
@@ -803,9 +810,13 @@ jobs:
             REPROBUILD_PACKAGES_ROOT="$(cd ../reprobuild-packages && pwd)"
             export REPROBUILD_PACKAGES_ROOT
             test -f "$REPROBUILD_PACKAGES_ROOT/packages/interfaces/shellcheck/repro.nim"
-            # `repro` keeps compiled recipes here: a new folder as well.
+            # `repro` keeps compiled recipes in the cache folder, and other
+            # files in the temporary one: new folders as well. Nix keeps the
+            # cache it has, which the steps before this one filled.
+            NIX_CACHE_HOME="${NIX_CACHE_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/nix}"
+            XDG_CACHE_HOME="$(mktemp -d "$RUNNER_TEMP/cache.XXXXXX")"
             TMPDIR="$(mktemp -d "$RUNNER_TEMP/tmp.XXXXXX")"
-            export TMPDIR
+            export NIX_CACHE_HOME XDG_CACHE_HOME TMPDIR
             bash browser-replay/build-dist.sh
           '
 

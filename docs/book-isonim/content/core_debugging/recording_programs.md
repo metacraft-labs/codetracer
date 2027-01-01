@@ -47,6 +47,18 @@ Native recorders rely on DWARF (Linux) or PDB (Windows MSVC) debug symbols to ma
 - **Go:** Disable inlining and optimisations with `-gcflags="all=-N -l"`.
 - **Nim:** Compile with `nim c --debugger:native`.
 
+## What a recording can hold
+
+A recording holds your program's data, such as the values it computed. It can also hold the environment variables the program was started with, and those can hold secrets such as tokens and passwords. CodeTracer has no command that takes them out afterwards. So start the recording without a variable that shouldn't be in it:
+
+```sh
+env -u API_TOKEN ct record -o ./traces/api-run -- ./target/debug/server --port 8080
+```
+
+The program then runs without `API_TOKEN`. In PowerShell, run `Remove-Item Env:API_TOKEN` before `ct record`. That removes the variable for the rest of the PowerShell session.
+
+Secrets that the program reads from a file, receives over the network or prints can be in the recording as well. Give a recording only to people who may see what is in it.
+
 ## Creating portable traces (`--portable`)
 
 By default, native recordings reference the executables and shared libraries on disk by content hash, so they replay only on a machine where those exact files remain unchanged. Pass `--portable` to embed the mapped binaries, debug symbols, and recording machine metadata into the trace container:

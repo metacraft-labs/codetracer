@@ -7,9 +7,12 @@ import std/[asyncjs, json, jsffi, strutils]
 # (run from the checkout's root, as the recipe does).
 import ../../../src/frontend/tests/lib/src_relative_require
 import ../../../src/frontend/index/workspace_trust
-# Two of the places that start a project's program, driven as the renderer's
+# The places that start a project's program, driven as the renderer's
 # messages would: they must ask before they start (Workspace-Trust.md §2.1).
-import ../../../src/frontend/index/[build_runner, electron_vars, traces]
+import ../../../src/frontend/index/[build_runner, electron_vars, traces,
+  verification_runner, nim_c_listing, hcr_apply_edit, hcr_launch, lsp_bridge,
+  config]
+import ../../../src/lsp/bridge_reduced
 
 var module {.importc.}: JsObject
 module.exports.useCt = proc(path: cstring) = trustCt = $path
@@ -59,3 +62,44 @@ module.exports.build = proc(command, cwd: cstring) =
 # `CODETRACER::run-program` (sender, {workspaceRoot}), as the toolbar sends it:
 # `ct record <workspaceRoot>`.
 module.exports.runProgram = toJs(onRunProgram)
+# `CODETRACER::run-test` (sender, {testName, path, line, column}):
+# `ct record-test <name> <path> ...`.
+module.exports.runTest = toJs(onRunTest)
+# `CODETRACER::new-record` (sender, {filename, args, options, projectOnly,
+# recordBackend}): `ct build <file>` first for a file that is no program.
+module.exports.newRecord = toJs(onNewRecord)
+module.exports.forgetRecordProcess = proc() =
+  ## The recording a case started is not the next case's, and no recording
+  ## is open.
+  data.recordProcess = nil
+  data.trace = nil
+module.exports.verify = proc(argv: JsObject; cwd: cstring) =
+  ## `CODETRACER::verification-start` {argv, cwd}, as the panel sends it.
+  onVerificationStart(jsUndefined, js{"argv": argv, "cwd": cwd})
+module.exports.listing = proc(nim, source, cache: cstring): Future[cstring] {.
+    async.} =
+  ## Edit mode's generated C: the compile, and its message ("" when it ran).
+  return cstring((await compileNimCListing($nim, $source, $cache)).message)
+module.exports.useFolder = proc(folder: cstring) =
+  ## The project folder that is open (`data.workspaceFolder`).
+  data.workspaceFolder = folder
+module.exports.applyEdit = proc(command, reportPath: cstring;
+                                args: JsObject) =
+  ## A typed edit's apply-edit command, queued as `ipc_utils` queues it.
+  enqueueApplyEdit(ApplyEditRun(request: js{}, edit: cstring"edit",
+    command: command, interpreter: cstring"", args: args,
+    reportPath: reportPath, ownsReportDir: false, timeoutMs: 20_000))
+module.exports.launchUnderHcr = proc(name: cstring): Future[void] =
+  ## `CODETRACER::hcr-launch-target` {name}.
+  onHcrLaunchTarget(jsUndefined, js{"name": name})
+module.exports.languageServerMayStart = proc(command, cwd: cstring):
+    Future[bool] {.async.} =
+  ## What the LSP bridge asks before it starts a language server: whether it
+  ## may.
+  gateLanguageServers()
+  return (await languageServerMayStart($command, $cwd)).may
+module.exports.languageServerStarted = proc(stop: proc()): proc() =
+  ## What the LSP bridge tells once a language server started; the answer
+  ## is what it calls when the server's connection closes.
+  gateLanguageServers()
+  languageServerStarted(stop)

@@ -76,15 +76,25 @@ use crate::trace_reader::TraceReader;
 #[derive(Debug, Clone)]
 pub struct InMemoryTraceReader {
     pub db: Db,
+    /// Whether any step has a source position, for the step motions
+    /// (`TraceReader::source_positions_recorded`).
+    source_positions: crate::trace_reader::SourcePositionsRecorded,
 }
 
 impl InMemoryTraceReader {
     pub fn new(db: Db) -> Self {
-        Self { db }
+        Self {
+            db,
+            source_positions: Default::default(),
+        }
     }
 }
 
 impl TraceReader for InMemoryTraceReader {
+    fn source_positions_recorded(&self) -> bool {
+        self.source_positions.get(self)
+    }
+
     // ── Interning tables ────────────────────────────────────────────
 
     fn path(&self, id: PathId) -> Option<&str> {

@@ -98,8 +98,8 @@ proc compileNimCListing*(nim, source, cache: string;
   var args: seq[cstring] = @[]
   for a in compileArgumentsOf(file, cache):
     args.add cstring(a)
-  when workspace_trust.ctWorkspaceTrust and defined(ctIndex) and
-      not defined(server):
+  var runFolder = nodeDirName(cstring(file))  ## where the compiler runs
+  when workspace_trust.ctWorkspaceTrust and defined(ctIndex):
     # The compiler reads the project's NimScript configuration, which runs:
     # a build in a trusted workspace, or once when the user says so
     # (Workspace-Trust.md §2.1, §2.3).
@@ -107,14 +107,21 @@ proc compileNimCListing*(nim, source, cache: string;
     for a in args: shownArgs.add $a
     let answer = await workspace_trust.askToStartMain(workspace_trust.skBuild,
       workspace_trust.StartCommand(program: programToStart(nim), args: shownArgs,
-                                   cwd: $nodeDirName(cstring(file))))
+                                   cwd: $runFolder))
     if answer.grant == workspace_trust.sgRefused:
       return NimCListingOutcome(message:
         workspace_trust.notStarted(answer, "nim c for " & name))
+    runFolder = cstring(workspace_trust.runIn(answer, $runFolder))
+    if runFolder != nodeDirName(cstring(file)):
+      # The file in the folder that was judged, not through the path named:
+      # the compiler reads the configuration beside it.
+      args = @[]
+      for a in compileArgumentsOf($runFolder & "/" & name, cache):
+        args.add cstring(a)
   # `timeout` is node's own: past it the child gets SIGTERM, and `close`
   # reports the signal (https://nodejs.org/api/child_process.html).
   let run = await readProcessOutcome(cstring(nim), args,
-    js{cwd: nodeDirName(cstring(file)), timeout: timeoutMs})
+    js{cwd: runFolder, timeout: timeoutMs})
   if run.spawnError.len > 0:
     let why = $run.spawnError
     return NimCListingOutcome(message:

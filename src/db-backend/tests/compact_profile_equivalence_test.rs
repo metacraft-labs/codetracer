@@ -521,6 +521,32 @@ fn probes() -> Vec<Probe> {
             }
             out.join("|")
         }),
+        ("adjacent_source_step_id", |r| {
+            let mut out = Vec::new();
+            for id in probe_steps(r) {
+                for forward in [true, false] {
+                    out.push(format!("{:?}", r.adjacent_source_step_id(id, forward)));
+                }
+            }
+            out.join("|")
+        }),
+        ("source_positions_recorded", |r| {
+            let kept = r.source_positions_recorded();
+            assert_eq!(
+                kept,
+                r.scan_for_a_source_position(),
+                "the kept answer must be the scan's"
+            );
+            assert_eq!(
+                kept,
+                r.source_positions_recorded(),
+                "asked twice, the answer must not change"
+            );
+            kept.to_string()
+        }),
+        ("scan_for_a_source_position", |r| {
+            r.scan_for_a_source_position().to_string()
+        }),
         ("step_over_depths_step_id", |r| {
             let mut out = Vec::new();
             for id in probe_steps(r) {

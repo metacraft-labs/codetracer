@@ -20,7 +20,13 @@ step LOOK is its first, which is run here against an empty home and against
 homes that hold something. LOOK names the store for the later steps, and the
 step STILL, directly before the release's build, holds that it is the same.
 The job that publishes the web version may run on a runner that is used again,
-so its first step FRESH names new folders instead; it is run here too.
+so its first step FRESH names new folders instead; it is run here too, and so
+is its step BUNDLE, which builds in a new cache folder and a new temporary one.
+
+`repro`'s helper for Nix listens at HELPER*.sock, or in the folder SOCKETS
+names. Both first steps name a new, private folder there, and LOOK refuses when
+an earlier build's socket is left. Here they run with a folder of the test in
+place of /tmp, and look and write nowhere else.
 
 Negative control: each planted fault must be reported.
 """
@@ -29,6 +35,7 @@ import os
 import pathlib
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -75,12 +82,21 @@ ALLOWED = {
 SWITCH = "REPRO_CACHE_DISABLE"
 LOOK, STILL = "No earlier repro build on this runner", "Still the release's own repro store"
 BUILD = "./ci/build/appimage.sh"
+SOCKETS, HELPER = "REPROBUILD_NIX_DAEMON_SOCKET_DIR", "/tmp/reprobuild-nix-daemon-"
 WEB, FRESH = ("deploy-web-codetracer.yml", "deploy"), "New, empty repro folders for this run"
+BUNDLE = "Build browser-replay bundle"
 FOLDERS = ("REPRO_STORE_ROOT", "REPROBUILD_STORE_ROOT", "REPROBUILD_ACTION_CACHE_ROOT", "REPRO_LOCAL_STORE", "REPRO_WORKSPACE_CLONES", "REPRO_MANIFEST_CACHE")
 ELSEWHERE = (
     "REPRO_STORE_ROOT", "REPROBUILD_STORE_ROOT", "REPROBUILD_ACTION_CACHE_ROOT", "REPRO_LOCAL_STORE", "REPRO_WORKSPACE_CLONES",
-    "REPRO_MANIFEST_CACHE", "REPROSTORED_ENDPOINT", "REPRO_DAEMON_ENDPOINT", "REPRO_DAEMON_RUNTIME_DIR", "REPRO_DAEMON_STATE_DIR",
+    "REPRO_MANIFEST_CACHE", "REPROSTORED_ENDPOINT", "REPRO_DAEMON_ENDPOINT", "REPRO_DAEMON_RUNTIME_DIR", "REPRO_DAEMON_STATE_DIR", SOCKETS,
 )
+# `mktemp` that makes what belongs in /tmp in $BOX/tmp, and names it as in /tmp.
+# RUNNER_TEMP is a folder of the test, and may lie below /tmp itself.
+MKTEMP = """mktemp() {
+  [[ "${!#}" == /tmp/* && "${!#}" != "$RUNNER_TEMP"/* ]] || { command mktemp "$@"; return; }
+  local made; made="$(command mktemp "${@:1:$#-1}" "$BOX${!#}")" && printf '%s\\n' "${made#"$BOX"}"
+}
+"""
 # These sign or publish packages of a branch and stay off.
 OFF = ("sign-appimage", "sign-dmg", "windows-installer-publish", "create-release")
 NOTICE = 'echo "::notice::CodeTracer $version (publish=$publish)"'
@@ -115,6 +131,84 @@ def names_a_package(step):
     return bool(PACKAGE.search(text) or WHOLE_PACKAGE.search(text))
 
 
+def start(script, home, **given):
+    """Runs a job's first step with HOME/box/tmp in place of /tmp; what it did, and what it names for later steps."""
+    out, box = pathlib.Path(home, "github-env"), f"{home}/box"
+    out.write_text("")
+    os.makedirs(f"{box}/tmp", exist_ok=True)
+    env = {"PATH": os.environ["PATH"], "HOME": home, "RUNNER_TEMP": home, "TMPDIR": f"{home}/tmp", "GITHUB_ENV": str(out), "BOX": box, **given}
+    ran = subprocess.run([shutil.which("bash"), "-c", MKTEMP + script.replace(HELPER, box + HELPER)], env=env, capture_output=True, text=True)
+    return ran, dict(line.split("=", 1) for line in out.read_text().splitlines())
+
+
+def helper_problems(files):
+    """The first steps of both jobs: the folder for the helper's socket, and the release's look for an earlier one."""
+    found = []
+    for name, job in (("release.yml", "linux"), WEB):
+        script, where = yaml.safe_load(files[name])["jobs"][job]["steps"][0].get("run", ""), f"{name}, {job}: the first step"
+        with tempfile.TemporaryDirectory() as home:
+            seen, wrong = [], []
+            for _ in "12":
+                ran, named = start(script, home)
+                seen.append(named.get(SOCKETS, ""))
+                made = pathlib.Path(f"{home}/box{seen[-1]}")
+                if ran.returncode or not seen[-1].startswith("/tmp/") or not made.is_dir() or os.listdir(made) or stat.S_IMODE(made.stat().st_mode) != 0o700:
+                    wrong.append(f"{where} must name a new, private folder in /tmp as {SOCKETS}, got {seen[-1]!r}: {ran.stdout}{ran.stderr}")
+            if seen[0] == seen[1]:
+                wrong.append(f"{where} names the same folder in every run: {seen[0]!r}")
+            # the longest name of a user with which the socket's path has 100 bytes, and one more
+            most = 100 - len(f"{seen[0]}/reprobuild-nix-daemon--0123456789abcdef.sock")
+            for size, passes in () if wrong else ((32, True), (most, True), (most + 1, False)):
+                ran, _ = start(script, home, USER="u" * size)
+                if (ran.returncode == 0) != passes or not passes and "::error::" not in ran.stdout:
+                    wrong.append(f"{where} exits with {ran.returncode} for a user's name of {size} bytes: {ran.stdout}{ran.stderr}")
+            found += wrong
+        if (name, job) == WEB:
+            continue
+        if HELPER not in script:
+            found.append(f"{where} must look for {HELPER}*.sock")
+            continue
+        for user, link in (("me", False), ("me-0123456789abcdef", False), ("else-0123456789abcdef", False), ("", False), ("me", True)):
+            with tempfile.TemporaryDirectory() as home:
+                left, what = pathlib.Path(f"{home}/box{HELPER}{user}.sock"), f"{HELPER}{user}.sock" + " (a dangling link)" * link
+                left.parent.mkdir(parents=True)
+                if link:
+                    left.symlink_to(f"{home}/nothing")
+                else:
+                    left.touch()
+                ran, _ = start(script, home, USER="me")
+                if ran.returncode == 0:
+                    found.append(f"{where} goes on although {what} is there")
+                elif "::error::" not in ran.stdout:
+                    found.append(f"{where} ends without a message for {what}: {ran.stderr}")
+                elif not os.path.lexists(left):
+                    found.append(f"{where} must leave {what} where it is")
+    return found
+
+
+def bundle_problems(files):
+    """Runs the step BUNDLE with stand-ins for `nix develop` and the build, which writes down what it was given."""
+    script = next(s["run"] for s in yaml.safe_load(files[WEB[0]])["jobs"][WEB[1]]["steps"] if s.get("name") == BUNDLE)
+    found = []
+    for given, nix in (({"NIX_CACHE_HOME": "/nix-cache"}, "/nix-cache"), ({"XDG_CACHE_HOME": "/cache"}, "/cache/nix"), ({}, "/home/.cache/nix")):
+        with tempfile.TemporaryDirectory() as temp:
+            for path, text in (("reprobuild-packages/packages/interfaces/shellcheck/repro.nim", ""), ("codetracer/browser-replay/build-dist.sh", 'env >"$SEEN"\n')):
+                pathlib.Path(temp, path).parent.mkdir(parents=True)
+                pathlib.Path(temp, path).write_text(text)
+            env = {"PATH": os.environ["PATH"], "HOME": "/home", "RUNNER_TEMP": temp, "SEEN": f"{temp}/seen", **given}
+            command = [shutil.which("bash"), "-c", 'nix() { shift 3; "$@"; }\n' + script]
+            ran = subprocess.run(command, cwd=f"{temp}/codetracer", env=env, capture_output=True, text=True)
+            seen = pathlib.Path(temp, "seen")
+            got = dict(line.split("=", 1) for line in seen.read_text().splitlines() if "=" in line) if seen.exists() else {}
+            if got.get("NIX_CACHE_HOME") != nix:
+                found.append(f"{WEB[0]}: '{BUNDLE}' must leave Nix the cache {nix}, got {got.get('NIX_CACHE_HOME')}: {ran.stderr}")
+            for v in ("XDG_CACHE_HOME", "TMPDIR"):
+                new = pathlib.Path(got.get(v, "/"))
+                if pathlib.Path(temp) not in new.parents or not new.is_dir() or os.listdir(new):
+                    found.append(f"{WEB[0]}: '{BUNDLE}' must build in a new, empty {v}, got {new}: {ran.stderr}")
+    return found
+
+
 def shared_cache_problems(workflow, body, start=LOOK):
     steps = body.get("steps") or []
     found = []
@@ -137,17 +231,13 @@ def web_problems(workflow):
         found.append('must build with REPRO_DAEMON: "off"')
     for step in body["steps"][1:]:
         script = str(step.get("run", ""))
-        found += [f"has a step that changes {v}: '{step.get('name')}'" for v in (*FOLDERS, "REPRO_DAEMON") if v in (step.get("env") or {}) or v in script]
+        found += [f"has a step that changes {v}: '{step.get('name')}'" for v in (*FOLDERS, SOCKETS, "REPRO_DAEMON") if v in (step.get("env") or {}) or v in script]
         starts = re.search(r"\brepro (exec|build|develop)\b|build-dist\.sh|build_wasm\.sh", script)
-        if starts and 'TMPDIR="$(mktemp -d "$RUNNER_TEMP/' not in script[: starts.start()]:
-            found.append(f"must build in a new temporary folder: '{step.get('name')}'")
+        for v in ("XDG_CACHE_HOME", "TMPDIR"):
+            if starts and v + '="$(mktemp -d "$RUNNER_TEMP/' not in script[: starts.start()]:
+                found.append(f"must build in a new {v}: '{step.get('name')}'")
     with tempfile.TemporaryDirectory() as temp:
-        seen = []
-        for run in ("1", "2"):
-            out = pathlib.Path(temp, f"env{run}")
-            env = {"PATH": os.environ["PATH"], "RUNNER_TEMP": temp, "GITHUB_ENV": str(out), "REPRO_STORE_ROOT": "/elsewhere"}
-            subprocess.run([shutil.which("bash"), "-c", body["steps"][0].get("run", "")], env=env, capture_output=True)
-            seen.append(dict(line.split("=", 1) for line in (out.read_text() if out.exists() else "").splitlines()))
+        seen = [start(body["steps"][0].get("run", ""), temp, REPRO_STORE_ROOT="/elsewhere")[1] for _ in "12"]
         for v in FOLDERS:
             a, b = (pathlib.Path(s.get(v, "/")) for s in seen)
             if a == b or any(pathlib.Path(temp) not in p.parents or p.exists() and os.listdir(p) for p in (a, b)):
@@ -162,9 +252,10 @@ def look_problems(files):
     runtime = f"tmp/repro-{os.getuid()}"
     # what there is: a folder in the home, or a variable; and whether it passes
     cases = [(None, {}, True), (".cache/nix", {}, True), (runtime, {"XDG_RUNTIME_DIR": "run"}, True)]
-    for folder in (".cache/repro/store", ".cache/reprobuild", ".local/share/repro", ".local/state/repro/daemon", "tmp/repro-nimcache-provider", runtime):
+    compiled = (".cache/repro-nimcache-provider", ".cache/repro-nimcache-interface")
+    for folder in (".cache/repro/store", ".cache/reprobuild", ".local/share/repro", ".local/state/repro/daemon", *compiled, runtime):
         cases.append((folder, {}, False))
-    for var, folder in (("XDG_CACHE_HOME", "x/repro/store"), ("XDG_STATE_HOME", "x/repro"), ("XDG_RUNTIME_DIR", "x/repro")):
+    for var, folder in (("XDG_CACHE_HOME", "x/repro/store"), ("XDG_CACHE_HOME", "x/repro-nimcache-interface"), ("XDG_STATE_HOME", "x/repro"), ("XDG_RUNTIME_DIR", "x/repro")):
         cases.append((folder, {var: "x"}, False))
     for var in ELSEWHERE:
         cases.append((None, {var: "elsewhere"}, False))
@@ -172,24 +263,19 @@ def look_problems(files):
     found = []
     for folder, given, passes in cases:
         with tempfile.TemporaryDirectory() as home:
-            env = {"PATH": os.environ["PATH"], "HOME": home, "TMPDIR": f"{home}/tmp"}
-            env.update({k: f"{home}/{v}" for k, v in given.items()})
-            out = pathlib.Path(home, "github-env")
-            env["GITHUB_ENV"] = str(out)
             if folder:
                 pathlib.Path(home, folder).mkdir(parents=True)
-            ran = subprocess.run([shutil.which("bash"), "-c", script], env=env, capture_output=True, text=True)
+            ran, named = start(script, home, **{k: f"{home}/{v}" for k, v in given.items()})
             if (ran.returncode == 0) != passes or not passes and "::error::" not in ran.stdout:
                 found.append(f"release.yml, linux: '{LOOK}' exits with {ran.returncode} for {folder} and {given}: {ran.stderr}")
-            named = out.read_text() if out.exists() else ""
-            if passes and named != f"REPRO_STORE_ROOT={home}/{given.get('XDG_CACHE_HOME', '.cache')}/repro/store\n":
+            if passes and named.get("REPRO_STORE_ROOT") != f"{home}/{given.get('XDG_CACHE_HOME', '.cache')}/repro/store":
                 found.append(f"release.yml, linux: '{LOOK}' must name the runner's own store for the later steps, got {named!r}")
     build = next(i for i, step in enumerate(steps) if BUILD in str(step.get("run", "")))
     still = steps[build - 1]
     if still.get("name") != STILL or "if" in still or "continue-on-error" in still:
         return [*found, f"release.yml, linux: the step '{STILL}' must stand directly before the build, on every run"]
-    own = {"REPRO_STORE_ROOT": "/h/.cache/repro/store"}
-    for given, passes in [(own, True), ({}, False), *(({**own, var: "/elsewhere"}, False) for var in ELSEWHERE)]:
+    own = {"REPRO_STORE_ROOT": "/h/.cache/repro/store", SOCKETS: "/tmp/rn.a1B2c3"}
+    for given, passes in [(own, True), *(({k: v}, False) for k, v in own.items()), *(({**own, var: "/elsewhere"}, False) for var in ELSEWHERE)]:
         env = {"PATH": os.environ["PATH"], "HOME": "/h", **given}
         ran = subprocess.run([shutil.which("bash"), "-c", still.get("run", "")], env=env, capture_output=True, text=True)
         if (ran.returncode == 0) != passes or not passes and "::error::" not in ran.stdout:
@@ -239,7 +325,7 @@ def problems(files):
 
 def main():
     files = {p.name: p.read_text() for p in sorted(WORKFLOWS.glob("*.y*ml"))}
-    found = problems(files) or look_problems(files)
+    found = problems(files) or look_problems(files) or helper_problems(files) or bundle_problems(files)
     for p in found:
         print(f"  FAIL {p}")
     if found:
@@ -279,6 +365,10 @@ def main():
         "a later step with another store": edit(web, "            bash browser-replay/build-dist.sh\n", "            export REPRO_STORE_ROOT=/elsewhere\n            bash browser-replay/build-dist.sh\n"),
         "a new step that starts repro in the shared temporary folder": edit(web, "      - name: Verify bundle contents\n", "      - name: Planted\n        run: nix develop .#ci --command repro exec . -- true\n\n      - name: Verify bundle contents\n"),
         "the web version in the shared temporary folder": edit(web, '            TMPDIR="$(mktemp -d "$RUNNER_TEMP/tmp.XXXXXX")"\n', ""),
+        "the web version in the shared cache folder": edit(web, '            XDG_CACHE_HOME="$(mktemp -d "$RUNNER_TEMP/cache.XXXXXX")"\n', ""),
+        "a later step with another folder for the helper": edit(
+            web, "            bash browser-replay/build-dist.sh\n", f"            export {SOCKETS}=/tmp\n            bash browser-replay/build-dist.sh\n"
+        ),
         "the AppImage's upload switched on": on("codetracer-appimage"),
         "the dmg's upload switched on": on("codetracer-dmg"),
         "the installer's upload switched on": on("codetracer-setup-exe"),
@@ -332,6 +422,7 @@ def main():
         ("no second look", last, "      - name: Planted\n"),
         ("the second look for a tag only", last, f"{last}        if: {RELEASE}\n"),
         ("the second look isn't the last step before the build", "      - name: Build the AppImage\n", "      - name: Planted\n        run: 'true'\n\n      - name: Build the AppImage\n"),
+        ("the second look passes over the helper's folder", f'[[ "${{{SOCKETS}:-}}" == /tmp/rn.?????? ]]', "true"),
         ("the second look passes over the store", '[ "${REPRO_STORE_ROOT:-}" = "$store" ]', "true"),
         ("the second look passes over settings", """[ -z "${!name:-}" ] || { echo "::error::$name is set; a release build uses the runner's own folders""", 'true || { echo "'),
     ):
@@ -339,9 +430,43 @@ def main():
         if not look_problems({**files, name: text}):
             print(f"  FAIL control '{what}' isn't reported")
             failed += 1
+    release, every, there = "release.yml", f"{HELPER}*.sock", '[ -e "$path" ] || [ -L "$path" ]'
+    make, name_it = "$(mktemp -d /tmp/rn.XXXXXX)", f'          echo "{SOCKETS}=$helper" >>"$GITHUB_ENV"\n'
+    not_new = ("must name a new, private folder", "names the same folder")
+    nix, caches = '            NIX_CACHE_HOME="${NIX_CACHE_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/nix}"\n', "export NIX_CACHE_HOME XDG_CACHE_HOME TMPDIR"
+    # what, the fault, the check that must report it, and a text for each of its findings
+    faults = [
+        ("the release doesn't look for a helper", edit(release, every, "/nowhere/*"), helper_problems, ("must look for",)),
+        ("the release looks for a helper elsewhere", edit(release, every, '"$TMPDIR"' + every[4:]), helper_problems, ("must look for",)),
+        ("the release looks for one user's helper", edit(release, every, f"{HELPER}${{USER:-}}*.sock"), helper_problems, ("-else-0123456789abcdef.sock", "daemon-.sock")),
+        (
+            "the release looks for a name without a key",
+            edit(release, every, f"{HELPER}${{USER:-}}.sock"),
+            helper_problems,
+            ("-me-0123456789abcdef.sock", "-else-0123456789abcdef.sock", "daemon-.sock"),
+        ),
+        ("the release passes over a dangling link", edit(release, there, '[ -e "$path" ]'), helper_problems, ("dangling link",)),
+        ("the release goes on beside a helper", edit(release, 'repro build"\n              exit 1\n', 'repro build"\n'), helper_problems, ("goes on although",)),
+        ("the bundle without Nix's own cache", edit(web, nix, ""), bundle_problems, ("must leave Nix",)),
+        ("the bundle's cache folder isn't handed on", edit(web, caches, "export NIX_CACHE_HOME TMPDIR"), bundle_problems, ("empty XDG_CACHE_HOME",)),
+        ("the bundle's temporary folder isn't handed on", edit(web, caches, "export NIX_CACHE_HOME XDG_CACHE_HOME"), bundle_problems, ("empty TMPDIR",)),
+    ]
+    for job, name in (("the release", release), ("the web version", web)):
+        long = make.replace("XXXXXX", "folder-of-the-helper-of-this-run.XXXXXX")
+        faults += [
+            (f"{job} names no folder for the helper", edit(name, name_it, ""), helper_problems, not_new),
+            (f"{job} has one folder for the helper", edit(name, make, "/tmp/rn.000000"), helper_problems, not_new),
+            (f"{job} has a long folder for the helper", edit(name, make, long), helper_problems, ("name of 32 bytes",)),
+            (f"{job} doesn't look at the length", edit(name, '[ "${#socket}" -le 100 ]', "true"), helper_problems, ("exits with 0 for a user's name",)),
+        ]
+    for what, (name, text), check, whys in faults:
+        got = check({**files, name: text})
+        if not got or any(not any(why in g for why in whys) for g in got) or any(not any(why in g for g in got) for why in whys):
+            print(f"  FAIL control '{what}' brings {got}, not findings with {whys}")
+            failed += 1
     if failed:
         return 1
-    print(f"packages-uploaded-for-releases-only: OK ({len(files)} workflows, {len(planted)} planted faults reported)")
+    print(f"packages-uploaded-for-releases-only: OK ({len(files)} workflows, {len(planted) + len(faults)} planted faults reported)")
     return 0
 
 

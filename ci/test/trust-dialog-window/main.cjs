@@ -171,12 +171,12 @@ const answers = () => calls().filter((c) => c[1] === 'answer').length;
 async function main() {
   console.log('[Suite] the workspace trust dialog in real windows');
   // A window that never answers must fail the suite, not hold the job: the
-  // whole suite takes well under a minute.
+  // whole suite takes about two minutes on a loaded host.
   setTimeout(() => {
     console.log('  [FAILED] the suite ran past its time');
     console.log(`CHECKS: ${checks}`);
     app.exit(1);
-  }, 240000);
+  }, 420000);
 
   { // offered, not focused, and the project's window goes on
     const project = await fresh();
@@ -731,6 +731,134 @@ async function main() {
     done(project);
   }
 
+  // A window whose messages are kept, the one the main process answers to.
+  async function answering(start) {
+    const project = await fresh(start);
+    await wait(300);
+    const sent = [];
+    project.webContents.send = (channel, payload) => { sent.push([channel, payload]); };
+    trust.useMainWindow(project);
+    return { project, sent, said: (channel) => sent.filter(([c]) => c === channel).map(([, p]) => p) };
+  }
+  const finished = (w) => { trust.useMainWindow(null); done(w.project); };
+  const script = (name, body) => {
+    const file = path.join(work, name);
+    fs.writeFileSync(file, `#!/bin/sh\n${body}\n`, { mode: 0o700 });
+    return file;
+  };
+  // Refused starts in a restricted folder: the run-once dialog, answered "not now".
+  async function notNow(project) { const d = await shown(project); if (d) key(d, 'Escape'); }
+
+  { // the verification action asks before it runs
+    const ran = path.join(work, 'verification-ran');
+    fs.rmSync(ran, { force: true });
+    const argv = ['/bin/sh', '-c', `echo ran > '${ran}'`];
+    const w = await answering('declined');
+    trust.verify(argv, folder);
+    await notNow(w.project);
+    await until(() => w.said('CODETRACER::verification-failed-to-start').length > 0, 4000);
+    const why = w.said('CODETRACER::verification-failed-to-start').map((p) => String(p.reason)).join('');
+    check(why.includes('ct trust') && !fs.existsSync(ran),
+      'a verification in a restricted folder runs nothing and says how to trust the folder');
+    finished(w);
+    const t = await answering('trusted');
+    trust.verify(argv, folder);
+    check(await until(() => fs.existsSync(ran), 4000), 'a verification in a trusted folder runs');
+    finished(t);
+  }
+
+  { // the Nim-to-C listing asks before it compiles
+    const ran = path.join(work, 'listing-ran');
+    fs.rmSync(ran, { force: true });
+    const nim = script('fake-nim', `echo "$@" > '${ran}'`);
+    const source = path.join(folder, 'listed.nim');
+    fs.writeFileSync(source, 'echo 1\n');
+    const cache = path.join(work, 'listing-cache');
+    const w = await answering('declined');
+    const answer = trust.listing(nim, source, cache);
+    await notNow(w.project);
+    const message = await answer;
+    check(String(message).includes('ct trust') && !fs.existsSync(ran),
+      'the Nim-to-C listing in a restricted folder compiles nothing and says how to trust the folder');
+    finished(w);
+    const t = await answering('trusted');
+    await trust.listing(nim, source, cache);
+    check(fs.existsSync(ran), 'the Nim-to-C listing in a trusted folder compiles');
+    finished(t);
+  }
+
+  { // an apply-edit command asks before it runs, and the queue goes on after a refusal
+    const ran = path.join(work, 'edit-ran');
+    fs.rmSync(ran, { force: true });
+    const command = script('fake-apply-edit', `echo ran >> '${ran}'`);
+    const report = path.join(work, 'edit-report.json');
+    trust.useFolder(folder);
+    const w = await answering('declined');
+    trust.applyEdit(command, report, []);
+    await notNow(w.project);
+    await until(() => w.said('CODETRACER::hcr-apply-edit-result').length > 0, 4000);
+    const why = w.said('CODETRACER::hcr-apply-edit-result').map((p) => JSON.stringify(p)).join('');
+    check(why.includes('ct trust') && !fs.existsSync(ran),
+      'an apply-edit command in a restricted folder runs nothing and says how to trust the folder');
+    finished(w);
+    const t = await answering('trusted');
+    trust.applyEdit(command, report, []);
+    check(await until(() => fs.existsSync(ran), 4000), 'the next apply-edit, in a trusted folder, runs');
+    finished(t);
+    trust.useFolder(null);
+  }
+
+  { // a launch under hot code reload asks before it touches its session folder
+    const ranCoordinator = path.join(work, 'coordinator-ran');
+    fs.rmSync(ranCoordinator, { force: true });
+    const coordinator = script('fake-coordinator', `echo "$@" > '${ranCoordinator}'`);
+    const program = script('fake-target', 'exit 0');
+    const session = path.join(work, 'hcr-session');
+    fs.mkdirSync(session, { recursive: true });
+    const kept = path.join(session, 'kept');
+    fs.writeFileSync(kept, 'a file of the project\'s\n');
+    fs.mkdirSync(path.join(folder, '.vscode'), { recursive: true });
+    fs.writeFileSync(path.join(folder, '.vscode', 'launch.json'), JSON.stringify({ version: '0.2.0',
+      configurations: [{ name: 'live', type: 'cppdbg', request: 'launch', program, cwd: folder,
+        hcr: { coordinator, targetSymbol: 'step', sessionDir: session } }] }));
+    trust.useFolder(folder);
+    const w = await answering('declined');
+    const launched = trust.launchUnderHcr('live');
+    await notNow(w.project);
+    await launched;
+    const refused = w.said('CODETRACER::hcr-session-status').find((p) => String(p.status) === 'hcr-launch-restricted');
+    check(!!refused && String(refused.message).includes('ct trust') && fs.existsSync(kept) && !fs.existsSync(ranCoordinator),
+      'a launch under hot code reload in a restricted folder starts nothing, leaves its session folder as it was and says how to trust the folder');
+    finished(w);
+    const t = await answering('trusted');
+    trust.launchUnderHcr('live');
+    check(await until(() => fs.existsSync(ranCoordinator), 6000),
+      'a launch under hot code reload in a trusted folder starts its coordinator');
+    await wait(1000);
+    finished(t);
+    trust.useFolder(null);
+  }
+
+  { // a language server starts only in a trusted folder, and ends with its trust
+    const w = await answering('declined');
+    const may = await trust.languageServerMayStart('/bin/true', folder);
+    check(!may && !dialogOf(w.project), 'a language server in a restricted folder does not start, and asks nothing');
+    finished(w);
+    const t = await answering('trusted');
+    check(await trust.languageServerMayStart('/bin/true', folder), 'a language server in a trusted folder starts');
+    let closedEnded = 0, runningEnded = 0;
+    const closed = trust.languageServerStarted(() => { closedEnded++; });
+    trust.languageServerStarted(() => { runningEnded++; });
+    closed();  // its connection closed
+    fs.writeFileSync(state, 'restricted\n');
+    touchLedger();
+    await until(() => runningEnded > 0, 3000);
+    await wait(300);
+    check(runningEnded === 1 && closedEnded === 0,
+      'a withdrawal ends the running language server, not one whose connection closed');
+    finished(t);
+  }
+
   { // trust does not reach beyond the workspace
     const project = await fresh('trusted');
     await wait(300);
@@ -759,6 +887,41 @@ async function main() {
     const unnamed = start(project, 'task', { ...cargo, cwd: '' });
     await until(() => unnamed.done);
     check(unnamed.value === 'sgTrusted', 'a start that names no folder runs on the workspace\'s trust');
+    done(project);
+  }
+
+  { // a start that names a file and no folder is judged by the file's folder
+    const project = await fresh('trusted');
+    await wait(300);
+    const sent = [];
+    project.webContents.send = (channel, payload) => { sent.push([channel, payload]); };
+    trust.useMainWindow(project);
+    const outside = path.join(work, 'outside'), beside = path.join(work, 'beside');
+    for (const f of [outside, beside]) fs.mkdirSync(f, { recursive: true });
+    const said = (channel) => sent.filter(([c]) => c === channel).map(([, p]) => JSON.stringify(p)).join('');
+    const marks = () => (fs.existsSync(recorderMark) ? fs.readFileSync(recorderMark, 'utf8') : '');
+    // A test recording (`ct record-test <name> <path>`).
+    for (const f of [outside, beside]) fs.writeFileSync(path.join(f, 'case_test.py'), 'def test_it(): pass\n');
+    fs.rmSync(recorderMark, { force: true });
+    await trust.runTest(undefined, { testName: 'test_it', path: path.join(outside, 'case_test.py'), line: 1, column: 1 });
+    await until(() => said('CODETRACER::test-run-settled').length > 0, 4000);
+    check(!marks().includes('record-test') && said('CODETRACER::test-run-settled').includes('ct trust') && !dialogOf(project),
+      'a test in a restricted folder outside the trusted workspace records nothing, and asks nothing');
+    await trust.runTest(undefined, { testName: 'test_it', path: path.join(beside, 'case_test.py'), line: 1, column: 1 });
+    check(await until(() => marks().includes(`record-test test_it ${path.join(beside, 'case_test.py')}`), 4000),
+      'a test in a folder outside the workspace that is trusted itself is recorded');
+    // The build before a recording (`ct build <file>`).
+    for (const f of [outside, beside]) fs.writeFileSync(path.join(f, 'prog.c'), 'int main(void) { return 0; }\n');
+    fs.rmSync(recorderMark, { force: true }); sent.length = 0; trust.forgetRecordProcess();
+    await trust.newRecord(undefined, { filename: path.join(outside, 'prog.c'), args: [], options: {}, projectOnly: false, recordBackend: '' });
+    check(!marks().includes('build ') && said('CODETRACER::failed-record').includes('ct trust') && !dialogOf(project),
+      'a build of a file in a restricted folder outside the trusted workspace runs nothing, and asks nothing');
+    fs.rmSync(recorderMark, { force: true }); trust.forgetRecordProcess();
+    await trust.newRecord(undefined, { filename: path.join(beside, 'prog.c'), args: [], options: {}, projectOnly: false, recordBackend: '' });
+    check(marks().includes(`build ${path.join(beside, 'prog.c')}`),
+      'a build of a file in a folder outside the workspace that is trusted itself runs');
+    trust.forgetRecordProcess();
+    trust.useMainWindow(null);
     done(project);
   }
 
@@ -879,7 +1042,7 @@ async function main() {
 
   fs.rmSync(work, { recursive: true, force: true });
   console.log(`CHECKS: ${checks}`);
-  app.exit(failed > 0 || checks !== 100 ? 1 : 0);
+  app.exit(failed > 0 || checks !== 115 ? 1 : 0);
 }
 
 app.whenReady().then(main).catch((e) => { console.log(`  [FAILED] the suite raised: ${e && e.stack || e}`); app.exit(1); });

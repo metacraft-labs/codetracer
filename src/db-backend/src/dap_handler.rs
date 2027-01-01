@@ -2149,6 +2149,16 @@ impl Handler {
     /// Step In: to the next source line, or into the call the current line
     /// makes, whichever comes first (backwards: the previous one).
     ///
+    /// `forward = true` is **Step Into** (DAP `stepIn`): one logical source
+    /// step forward at any depth. `forward = false` is **Reverse Step Into**
+    /// (DAP `ct/reverseStepIn`): one logical source step backward at any
+    /// depth, so from the first step after a call returned it lands on that
+    /// call's LAST executed step (it enters the call from its end); anywhere
+    /// else it is the previous step. Contrast Reverse Step Out
+    /// ([`Self::step_out`] backward), which leaves the current call for the
+    /// caller's call site. The 2 x 4 motion contract is documented on
+    /// `dap_server::dap_command_to_step_action`.
+    ///
     /// A replay's `StepIn` moves one recorded step. On rr and MCR traces, and
     /// on materialized traces recorded one step per line, that is already the
     /// next line or the callee's first line. A column-aware materialized trace
@@ -2206,18 +2216,30 @@ impl Handler {
         Ok(())
     }
 
-    fn on_step_id_limit(&self, step_index: usize, forward: bool) -> bool {
-        self.reader
-            .adjacent_step_id(StepId(step_index as i64), forward)
-            .is_none()
+    /// Whether `step_id` is a step from which a source motion in `forward`'s
+    /// direction has nowhere to go.
+    fn on_step_id_limit(&self, step_id: StepId, forward: bool) -> bool {
+        self.reader.step(step_id).is_some() && self.reader.adjacent_source_step_id(step_id, forward).is_none()
     }
 
+    /// One source step in `forward`'s direction, skipping exec records with
+    /// no source position (`trace_reader::motion_may_stop_on`).
     fn single_step_line(&self, step_index: usize, forward: bool) -> usize {
         self.reader
-            .adjacent_step_id(StepId(step_index as i64), forward)
+            .adjacent_source_step_id(StepId(step_index as i64), forward)
             .map_or(step_index, |id| id.0 as usize)
     }
 
+    /// **Step Over** (`forward`, DAP `next`) / **Reverse Step Over**
+    /// (`!forward`, DAP `stepBack`) at line granularity: the first step, in
+    /// that direction, at the same or a shallower call depth whose
+    /// path, line or frame differs from the current one. Calls made in
+    /// between are stepped over (given recorders that attribute a callee's
+    /// definition-line step to the callee's frame). If no such step exists,
+    /// the motion ends at the last step in that direction that a motion may
+    /// stop on (`trace_reader::motion_may_stop_on`), whatever its depth. The
+    /// 2 x 4 motion contract is documented on
+    /// `dap_server::dap_command_to_step_action`.
     pub fn next(&mut self, forward: bool) -> Result<(), Box<dyn Error>> {
         self.replay.step(Action::Next, forward)?;
         self.step_id = self.replay.current_step_id();
@@ -2637,13 +2659,16 @@ impl Handler {
             //
             // Mirror the materialised session's ``step_in`` primitive
             // ([`crate::db::MaterializedReplaySession::step_in`]) which
-            // is just ``last_step_id + 1`` clamped to the trace
-            // boundary.  Replicating it inline (instead of calling the
+            // is the next record a source motion may stop on, clamped to
+            // the trace boundary.  Replicating it inline (instead of calling the
             // primitive) lets the inner loop keep the same shape as M3
             // and avoids redundant ``self.replay.step(...)`` driver
             // calls that would advance ``self.step_id`` on every
             // iteration.
-            let candidate = self.reader.adjacent_step_id(last_step_id, true).unwrap_or(last_step_id);
+            let candidate = self
+                .reader
+                .adjacent_source_step_id(last_step_id, true)
+                .unwrap_or(last_step_id);
             if candidate == last_step_id {
                 break;
             }
@@ -2864,12 +2889,24 @@ impl Handler {
         Ok(())
     }
 
+    /// **Step Out** (`forward`, DAP `stepOut`) / **Reverse Step Out**
+    /// (`!forward`, DAP `ct/reverseStepOut`): the first step, in that
+    /// direction, at a call depth strictly shallower than the current one.
+    /// Forward that is the caller right after the current call returns;
+    /// backward it is the caller's call site, just before the current call
+    /// was entered. The 2 x 4 motion contract is documented on
+    /// `dap_server::dap_command_to_step_action`.
     pub fn step_out(&mut self, forward: bool) -> Result<(), Box<dyn Error>> {
         self.replay.step(Action::StepOut, forward)?;
         self.step_id = self.replay.current_step_id();
         Ok(())
     }
 
+    /// **Continue** (`forward`, DAP `continue`) / **Reverse Continue**
+    /// (`!forward`, DAP `reverseContinue`): at any depth, to the next
+    /// (previous) breakpoint or watchpoint hit, or to the end (start) of the
+    /// trace when nothing is hit, which is reported as "No breakpoints were
+    /// hit!".
     pub fn step_continue(&mut self, forward: bool, sender: Sender<DapMessage>) -> Result<(), Box<dyn Error>> {
         let hit_breakpoint = self.replay.step(Action::Continue, forward)?;
         // M10 — drain any DAP-pipeline tracepoint (logpoint) hits the
@@ -2898,6 +2935,16 @@ impl Handler {
         Ok(())
     }
 
+    /// The dispatch point of the core stepping motions that reach the
+    /// handler through `dap_server::dap_command_to_step_action`
+    /// (`ct/reverseStepIn`, `ct/reverseStepOut`, `continue`,
+    /// `reverseContinue`, and the live-MCR actions): `arg.reverse` flips the
+    /// direction of [`Self::step_in`] (Step Into / Reverse Step Into),
+    /// [`Self::next`] (Step Over / Reverse Step Over), [`Self::step_out`]
+    /// (Step Out / Reverse Step Out) and [`Self::step_continue`] (Continue /
+    /// Reverse Continue). After the move, a motion that could not move
+    /// because it stood at a trace boundary reports that boundary
+    /// ([`Self::notify_record_limits`]).
     pub fn step(
         &mut self,
         request: dap::Request,

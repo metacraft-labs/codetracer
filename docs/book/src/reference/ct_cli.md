@@ -47,9 +47,15 @@ ct <command> [options] [<program>] [<args>]
 With `--record`, `ct ci exec` and `ct ci run` record the command with
 `ct record`. `ct` uploads the recording to the CI run when the command ends.
 In the run it is named after the recorded program. A recording holds the
-program's source files and the values it computed; everyone who may read the
-traces of the CI run can read them. The recording also stays in the local
-trace store.
+program's source files and the values it computed. It can also hold
+environment variables of the CI job, tokens and passwords included. Everyone
+who may read the traces of the CI run can read them. Give the job only the
+variables that the command needs, or start the command without one of them:
+`env -u NAME ct ci run --record <command>`. The recording also stays in the
+local trace store.
+
+`ct ci` reads its own token from `CODETRACER_TOKEN`, so the recording can hold
+that variable too. Everyone who can read such a recording can read the token.
 
 The exit code is the one `ct record` returns. For a program that fails, it
 depends on the language's recorder whether a recording is made and whether

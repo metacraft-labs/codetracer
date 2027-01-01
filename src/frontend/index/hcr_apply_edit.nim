@@ -277,18 +277,23 @@ proc finishRun(run: ApplyEditRun, outcome: CommandOutcome) =
       cstring("the apply-edit command produced no report: " & detail))
 
 proc start(run: ApplyEditRun) =
+  # Taken before the question, links followed: what is shown is what starts.
+  let command =
+    cstring(workspace_trust.resolvedBeforeAsking($run.command, $run.folder))
+  let interpreter =
+    cstring(workspace_trust.resolvedBeforeAsking($run.interpreter, $run.folder))
   let executable =
-    if run.interpreter.len > 0: run.interpreter else: run.command
+    if run.interpreter.len > 0: interpreter else: command
   let args =
-    if run.interpreter.len > 0: prependProcessArg(run.args, run.command)
+    if run.interpreter.len > 0: prependProcessArg(run.args, command)
     else: run.args
   # A report that is kept (`CODETRACER_HCR_REPORT`) may still be there from the
   # run before. It is not the answer to this one.
   if not clearFile(run.reportPath):
     raise newException(IOError, "the report of an earlier run cannot be removed: " &
       $run.reportPath)
-  proc go() =
-    runCommand(executable, args, run.folder, run.timeoutMs, hardKillDelayMs,
+  proc go(folder = run.folder) =
+    runCommand(executable, args, folder, run.timeoutMs, hardKillDelayMs,
         posixShell) do (outcome: CommandOutcome):
       try:
         finishRun(run, outcome)
@@ -296,7 +301,7 @@ proc start(run: ApplyEditRun) =
         errorPrint "apply-edit result: ", getCurrentExceptionMsg()
       running = false
       startNext()
-  when workspace_trust.ctWorkspaceTrust and not defined(server):
+  when workspace_trust.ctWorkspaceTrust:
     # The project's apply-edit command is one of its tasks: it runs in a
     # trusted workspace, or once when the user says so (Workspace-Trust.md
     # §2.1, §2.3). It ends within `timeoutMs`, so a withdrawal does not
@@ -322,7 +327,7 @@ proc start(run: ApplyEditRun) =
         notRun(workspace_trust.notStarted(answer, "the apply-edit command"))
       else:
         try:
-          go()
+          go(cstring(workspace_trust.runIn(answer, $run.folder)))
         except:
           notRun("the apply-edit command could not be started: " &
             getCurrentExceptionMsg())

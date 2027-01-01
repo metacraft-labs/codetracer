@@ -44,6 +44,10 @@ const
   Restricted* = "the workspace is restricted"
   Unreadable* = "the trust decisions could not be read"
   BeyondWorkspace* = "it would run outside the workspace, in a folder no decision covers"
+  StartFolderRestricted* = "the folder it would run in is restricted"
+  StartFolderMissing* = "the folder it would run in is not a folder"
+  NoFolderKnown* = "no workspace is open, and the folder it would run in is not a folder"
+  WorkspaceUnknown* = "which workspace is open is not known"
 
 func withinFolder*(path, folder: string): bool =
   ## `path` is `folder` or lies inside it. Both are real, absolute paths.

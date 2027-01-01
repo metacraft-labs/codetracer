@@ -116,7 +116,7 @@ proc sendToRenderer(message: cstring; payload: JsObject) =
   if not mainWindow.isNil:
     mainWindow.webContents.send(message, payload)
 
-when workspace_trust.ctWorkspaceTrust and not defined(server):
+when workspace_trust.ctWorkspaceTrust:
   var lastBuildStop: proc()
     ## How a withdrawal ends the last build trust let run.
 
@@ -135,7 +135,7 @@ proc onBuildStart*(sender: JsObject; response: JsObject) =
       waited += 20
       discard windowSetTimeout(startWhenSaved, 20)
     else:
-      when workspace_trust.ctWorkspaceTrust and not defined(server):
+      when workspace_trust.ctWorkspaceTrust:
         # The project's build command runs in a trusted workspace, or once
         # when the user says so (Workspace-Trust.md §2.1, §2.3). Asked after
         # the writes above, so that nothing is awaited between the answer and
@@ -152,7 +152,8 @@ proc onBuildStart*(sender: JsObject; response: JsObject) =
               "cancelled": false, "runner": true})
           of workspace_trust.sgTrusted:
             let before = buildRunId()
-            buildRunnerStart(command, cwd, sendToRenderer)
+            buildRunnerStart(command,
+              cstring(workspace_trust.runIn(answer, $cwd)), sendToRenderer)
             let mine = buildRunId()
             # Only a build that started is ended by a withdrawal, and only
             # while it runs: not one started later, nor one run once.

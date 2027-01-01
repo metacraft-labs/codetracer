@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The workspace trust dialog in real Electron windows (trust-dialog-window/main.cjs).
 # Needs `nim` and `electron`, and on Linux `Xvfb`: its windows never appear on
-# a display somebody uses. Takes about half a minute.
+# a display somebody uses. Takes about two minutes.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/lib/own-xvfb.sh
