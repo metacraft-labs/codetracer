@@ -74,27 +74,14 @@ env:
   # nothing there, in any job here.
   REPRO_CACHE_DISABLE: "1"
 
-# The AppImage build runs on `eph-linux-x64-release`, the release lane (infra
-# lib/infra-constants.nix `releaseLane`), which a tag push can reach by name and
-# whose runners have the dev shell's dependencies cached and Docker for the
-# package install check. The two short jobs, plan and publish, run where the
-# org's shared runner selector puts them (devops-modules
-# reusable-choose-runner.yml, as metacraft-desktop-packages' publisher does):
-# free GitHub-hosted for this public repository unless CI_RUNNER_MODE says
-# otherwise, so they do not hold the lane's single slot.
+# The job `linux` builds the AppImage and the packages on a self-hosted runner
+# that is new for each job and has Docker for the package install check. Every
+# other job runs on a GitHub-hosted runner. Each job names its runner itself
+# (ci/test/release-runners-test.py).
 jobs:
-  choose:
-    # Owner: zah. Same selector, pin and rationale as metacraft-desktop-packages'
-    # publish-release.yaml.
-    uses: metacraft-labs/devops-modules/.github/workflows/reusable-choose-runner.yml@146ea35853f859bcf78cc5da7fa53705a825da30
-    with:
-      preferred: ubuntu-24.04
-      fallback: '["eph-linux-x64-release"]'
-
   plan:
     name: Plan release
-    needs: choose
-    runs-on: ${{ fromJSON(needs.choose.outputs.runs_on) }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
       version: ${{ steps.plan.outputs.version }}
@@ -133,16 +120,12 @@ jobs:
   linux:
     name: Linux (x86_64) release build
     needs: plan
-    # Always the release lane, not the selector's choice. On a GitHub-hosted
-    # runner the default dev shell is not in any binary cache it can reach, so
-    # the dry run spent its whole two hours building ~7000 derivations
-    # (sui, forc, miden, ...) before the AppImage build began (run 36808054227).
-    runs-on: eph-linux-x64-release
-    # Measured on the release lane (dry run 36817835550): provisioning the dev
-    # shell takes about 50 minutes on a fresh runner and the AppImage build
-    # another hour or more, so the 120 minutes this started with cancelled
-    # the job mid-build. Packaging and the container install checks follow.
-    timeout-minutes: 300
+    # A new container for each job; `gpu` selects the ones with 24 GB of memory.
+    runs-on: [self-hosted, linux, x64, ephemeral, gpu]
+    # The dev shell takes up to two and a half hours on a new runner, and the
+    # AppImage build another hour or more. Packaging and the container install
+    # checks follow, with limits of their own of up to 110 minutes.
+    timeout-minutes: 480
     outputs:
       sha256sums: ${{ steps.digests.outputs.sha256sums }}
     env:
@@ -219,7 +202,7 @@ jobs:
         uses: ./.github/actions/setup-nix
         with:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
+          attic-token: ${{ secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ steps.ci_token.outputs.token }}
 
@@ -306,7 +289,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "${GITHUB_WORKSPACE}"
-          nix shell nixpkgs#dpkg nixpkgs#rpm nixpkgs#squashfsTools nixpkgs#zstd nixpkgs#xz -c \
+          nix shell --inputs-from . nixpkgs#dpkg nixpkgs#rpm nixpkgs#squashfsTools nixpkgs#zstd nixpkgs#xz -c \
             sh scripts/release/ct-build-packages.sh --version "${VERSION}" \
               --appimage "CodeTracer-${VERSION}-amd64.AppImage" --out . < /dev/null
           for f in "codetracer_${VERSION}-1_amd64.deb" "codetracer-${VERSION}-1.x86_64.rpm"; do
@@ -325,7 +308,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "${GITHUB_WORKSPACE}"
-          nix shell nixpkgs#dpkg nixpkgs#rpm nixpkgs#cpio nixpkgs#squashfsTools nixpkgs#findutils nixpkgs#coreutils -c \
+          nix shell --inputs-from . nixpkgs#dpkg nixpkgs#rpm nixpkgs#cpio nixpkgs#squashfsTools nixpkgs#findutils nixpkgs#coreutils -c \
             sh scripts/release/ct-verify-packages.sh --version "${VERSION}" \
               --appimage "CodeTracer-${VERSION}-amd64.AppImage" \
               --deb "codetracer_${VERSION}-1_amd64.deb" \
@@ -335,14 +318,14 @@ jobs:
       # the scripts the packaged `ct completion <shell>` prints, where that
       # platform's shells read them, and real bash, zsh and fish complete
       # `ct` from the unpacked .deb and .rpm. The dev shell has the shells,
-      # bash-completion and nim; rpm and squashfs-tools come from nixpkgs.
+      # bash-completion and nim; rpm and squashfs-tools come from its nixpkgs.
       - name: Check the packages carry ct's shell completion
         timeout-minutes: 20
         run: |
           set -euo pipefail
           cd "${GITHUB_WORKSPACE}"
           nix develop .#devShells.x86_64-linux.default --command \
-            nix shell nixpkgs#rpm nixpkgs#squashfsTools -c \
+            nix shell --inputs-from . nixpkgs#rpm nixpkgs#squashfsTools -c \
             bash ci/test/cs-m8d-packages-carry-completion-files.sh \
               --appimage "CodeTracer-${VERSION}-amd64.AppImage" \
               --deb "codetracer_${VERSION}-1_amd64.deb" \
@@ -397,16 +380,15 @@ jobs:
 
   sign:
     # Signs the release files and their SHA256SUMS with the release key in a job
-    # of its own, on a fresh single-job runner (the selector picks a
-    # GitHub-hosted one or eph-linux-x64-release) that checks out no code and
-    # runs no build step before the signing: the build job hands over the file
-    # and its sha256, and this job checks one against the other first. The key
-    # lives in the `release-signing` environment, and the job runs only on a
-    # push to a version tag, so no pull request or dispatch build is ever
-    # signed. Uploads come after the key is gone.
-    needs: [choose, plan, linux]
+    # of its own, on a GitHub-hosted runner, that checks out no code and runs no
+    # build step before the signing: the build job hands over the file and its
+    # sha256, and this job checks one against the other first. The key lives in
+    # the `release-signing` environment, and the job runs only on a push to a
+    # version tag, so no pull request or dispatch build is ever signed. Uploads
+    # come after the key is gone.
+    needs: [plan, linux]
     if: ${{ needs.plan.outputs.publish == 'true' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') }}
-    runs-on: ${{ fromJSON(needs.choose.outputs.runs_on) }}
+    runs-on: ubuntu-24.04
     # Download, check, sign and upload: minutes, not a build.
     timeout-minutes: 20
     environment: release-signing
@@ -545,10 +527,10 @@ jobs:
 
   verify-assets:
     name: Verify the release assets
-    needs: [choose, plan, linux]
+    needs: [plan, linux]
     # A dry run uploads nothing to verify; its `linux` job checks the files.
     if: needs.plan.outputs.publish == 'true'
-    runs-on: ${{ fromJSON(needs.choose.outputs.runs_on) }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: read
@@ -583,10 +565,10 @@ jobs:
 
   publish:
     name: Publish release (all-or-nothing)
-    needs: [choose, plan, linux, sign, verify-assets]
+    needs: [plan, linux, sign, verify-assets]
     # Signing and publishing jobs run only for release events.
     if: ${{ !cancelled() && needs.linux.result == 'success' && needs.verify-assets.result == 'success' && needs.sign.result == 'success' && needs.plan.outputs.publish == 'true' && github.event_name == 'push' && github.ref_type == 'tag' }}
-    runs-on: ${{ fromJSON(needs.choose.outputs.runs_on) }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
       contents: write
@@ -603,7 +585,7 @@ jobs:
         uses: ./.github/actions/setup-nix
         with:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
+          attic-token: ${{ secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ github.token }}
 
@@ -697,7 +679,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          gh() { nix shell nixpkgs#gh -c gh "$@"; }
+          gh() { nix shell --inputs-from . nixpkgs#gh -c gh "$@"; }
           # A PUBLISHED release for this tag is never replaced. A leftover
           # draft (from a failed earlier attempt) is, so a re-run starts clean.
           if state="$(gh release view "$TAG" --json isDraft -q .isDraft 2>/dev/null)"; then
@@ -726,7 +708,7 @@ jobs:
           BUCKET: ${{ vars.R2_CODETRACER_BUCKET_NAME }}
         run: |
           set -euo pipefail
-          put() { nix shell nixpkgs#awscli2 -c aws --endpoint-url="$ENDPOINT" s3 cp "dist/$1" "s3://$BUCKET/$2" --checksum-algorithm CRC32 --only-show-errors; }
+          put() { nix shell --inputs-from . nixpkgs#awscli2 -c aws --endpoint-url="$ENDPOINT" s3 cp "dist/$1" "s3://$BUCKET/$2" --checksum-algorithm CRC32 --only-show-errors; }
           for slot in "$VERSION" latest; do
             put "CodeTracer-${VERSION}-amd64.AppImage"     "CodeTracer-${slot}-amd64.AppImage"
             put "CodeTracer-${VERSION}-amd64.AppImage.asc" "CodeTracer-${slot}-amd64.AppImage.asc"
@@ -756,7 +738,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          nix shell nixpkgs#gh -c gh api --method POST repos/metacraft-labs/metacraft-desktop-packages/dispatches \
+          nix shell --inputs-from . nixpkgs#gh -c gh api --method POST repos/metacraft-labs/metacraft-desktop-packages/dispatches \
             -f event_type=publish-release \
             -f "client_payload[repository]=${GITHUB_REPOSITORY}" \
             -f "client_payload[tag]=${TAG}"

@@ -5645,6 +5645,12 @@ jobs:
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: python3 ci/test/release-key-consistency-test.py
 
+      - name: A release's jobs run where release.yml says, with what it names
+        # Its build on a new runner of our own, its other jobs on GitHub's
+        # machine, and nixpkgs from this flake.lock. python3 and PyYAML.
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: python3 ci/test/release-runners-test.py
+
       - name: Jobs that run a native rr-recording suite set rr up and build ct-native-replay first
         # `tui-tests` ran PLAT-60's terminal Low Level Code suite, which records
         # a native program under rr and replays it through `ct-native-replay`,

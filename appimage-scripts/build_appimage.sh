@@ -122,12 +122,13 @@ cp -L "${LIBUV}"/lib/libuv.so.1 "${APP_DIR}"/lib
 # pulls in libelf.so.1, which is also rarely shipped by base distro
 # images.  Bundling both keeps the AppImage self-contained on Debian/
 # Fedora/Arch where neither lib is installed by default.
-nix build --no-link "nixpkgs#libbpf"
-LIBBPF=$(nix eval --raw "nixpkgs#libbpf.out" 2>/dev/null)
+# `--inputs-from`: both from the nixpkgs of flake.lock, as ct_unwrapped's.
+nix build --no-link --inputs-from "${ROOT_PATH}" "nixpkgs#libbpf"
+LIBBPF=$(nix eval --raw --inputs-from "${ROOT_PATH}" "nixpkgs#libbpf.out" 2>/dev/null)
 cp -L "${LIBBPF}"/lib/libbpf.so.1 "${APP_DIR}"/lib
 
-nix build --no-link "nixpkgs#elfutils"
-LIBELF=$(nix eval --raw "nixpkgs#elfutils.out" 2>/dev/null)
+nix build --no-link --inputs-from "${ROOT_PATH}" "nixpkgs#elfutils"
+LIBELF=$(nix eval --raw --inputs-from "${ROOT_PATH}" "nixpkgs#elfutils.out" 2>/dev/null)
 cp -L "${LIBELF}"/lib/libelf.so.1 "${APP_DIR}"/lib
 
 # Copy over electron
