@@ -433,6 +433,8 @@ proc requestSnapshotCheck(self: VCSComponent) =
     proc(): cstring = self.getWorkingDirectory(),
     proc(): bool = self.hasNoProjectFolder(),
     proc(snapshot: string; current: bool) =
+      if self.refreshOnFocus.isNil:
+        return  # Closed while the check read.
       if current:
         if self.lastStatusSnapshot.isNil:
           self.lastStatusSnapshot = cstring(snapshot)
@@ -481,9 +483,36 @@ proc scheduleRefresh(self: VCSComponent) =
       self.scheduleRefresh(),
     refreshIntervalMs)
 
+proc stopFileWatching(self: VCSComponent) =
+  ## End what `startFileWatching` began, if it did. A check in flight changes
+  ## nothing when it answers, and none follows it.
+  if self.refreshOnFocus.isNil:
+    return
+  windowClearTimeout(self.refreshTimerId)
+  windowClearTimeout(self.debounceTimerId)
+  let listener = self.refreshOnFocus
+  {.emit: """
+    window.removeEventListener('focus', `listener`);
+  """.}
+  self.refreshOnFocus = nil
+  if not self.refreshCheck.isNil:
+    self.refreshCheck.followUp = false
+
 proc startFileWatching(self: VCSComponent) =
   ## Begin periodic auto-refresh and subscribe to window focus events.
-  ## Called once after the initial git data load.
+  ## Called after the initial git data load, and again after the load of a
+  ## panel that was reset (`resetAndRefreshVCS`): what runs already is ended
+  ## first, so there is one timer and one listener.
+  self.stopFileWatching()
+
+  # Subscribe to focus events so returning to the CodeTracer window
+  # triggers an immediate refresh.
+  let refreshOnFocus = proc() =
+    self.debouncedRefreshGitData()
+  self.refreshOnFocus = refreshOnFocus
+  {.emit: """
+    window.addEventListener('focus', `refreshOnFocus`);
+  """.}
 
   # Initialize timer IDs.
   self.refreshTimerId = -1
@@ -500,13 +529,13 @@ proc startFileWatching(self: VCSComponent) =
   # Start the periodic refresh cycle.
   self.scheduleRefresh()
 
-  # Subscribe to focus events so returning to the CodeTracer window
-  # triggers an immediate refresh.
-  let refreshOnFocus = proc() =
-    self.debouncedRefreshGitData()
-  {.emit: """
-    window.addEventListener('focus', `refreshOnFocus`);
-  """.}
+method unregister*(self: VCSComponent) =
+  ## A closed panel runs no git: its auto-refresh ends, and a load still in
+  ## flight neither starts one nor is followed by another load.
+  self.stopFileWatching()
+  self.watchAfterReload = false
+  self.reload.releaseInFlight()
+  procCall Component(self).unregister()
 
 proc ensureVCSVM(self: VCSComponent): VCSVM =
   if self.isNil:

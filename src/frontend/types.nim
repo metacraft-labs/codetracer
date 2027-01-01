@@ -828,6 +828,9 @@ type
       ## ID of the debounce ``windowSetTimeout``. -1 when idle.
     debounceActive*: bool
       ## True while the 1-second debounce window is open.
+    refreshOnFocus*: proc()
+      ## The window's focus listener, kept so that it can be removed. Nil
+      ## when the panel does not watch its repository.
     # Commit graph pagination state.
     commitOffset*: int
       ## Number of commits already fetched; used as the --skip argument when

@@ -1441,6 +1441,12 @@ test_lane_files() {
 		# panel; an outdated answer is dropped. Needs `git` and `sh` on PATH;
 		# writes only under one `mkdtemp` directory, which it removes.
 		echo src/frontend/tests/agent_branches_read_moments_dom_test.nim
+		# `vcs_panel_close_dom_test.nim` holds the VCS panel's auto-refresh to
+		# the panel's life: none after it is closed, one after it is reset,
+		# and still one after another session tab is closed.
+		# Needs `git` and `sh` on PATH; writes only under one `mkdtemp`
+		# directory, which it removes.
+		echo src/frontend/tests/vcs_panel_close_dom_test.nim
 		echo src/frontend/tests/origin_chain_wiring_test.nim
 		# `wasm_pane_transport_test.nim` holds the WebAssembly panes' transport
 		# (`web_core/renderer_transport.nim`, -d:ctWasmPanes) to sharing this
