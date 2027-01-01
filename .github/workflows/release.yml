@@ -70,6 +70,9 @@ env:
   CT_LICENSING_CLIENT_ID: ${{ vars.CT_LICENSING_CLIENT_ID }}
   CT_LICENSING_AUDIENCE: ${{ vars.CT_LICENSING_AUDIENCE }}
   CT_LICENSING_SERVER: ${{ vars.CT_LICENSING_SERVER }}
+  # A release takes nothing from `repro`'s shared binary cache and puts
+  # nothing there, in any job here.
+  REPRO_CACHE_DISABLE: "1"
 
 # The AppImage build runs on `eph-linux-x64-release`, the release lane (infra
 # lib/infra-constants.nix `releaseLane`), which a tag push can reach by name and
@@ -145,6 +148,30 @@ jobs:
     env:
       VERSION: ${{ needs.plan.outputs.version }}
     steps:
+      # It also starts without anything `repro` kept from an earlier build. The
+      # runner is new for every job and has none of these folders, so this only
+      # looks, and names its own store for the steps below, which create it.
+      # First, before any step can run it.
+      - name: No earlier repro build on this runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Settings that would place them elsewhere.
+          for name in REPRO_STORE_ROOT REPROBUILD_STORE_ROOT REPROBUILD_ACTION_CACHE_ROOT REPRO_LOCAL_STORE \
+            REPRO_WORKSPACE_CLONES REPRO_MANIFEST_CACHE REPROSTORED_ENDPOINT REPRO_DAEMON_ENDPOINT \
+            REPRO_DAEMON_RUNTIME_DIR REPRO_DAEMON_STATE_DIR; do
+            [ -z "${!name:-}" ] || { echo "::error::$name is set; a release build uses the runner's own, empty folders"; exit 1; }
+          done
+          cache="${XDG_CACHE_HOME:-$HOME/.cache}"
+          runtime="${TMPDIR:-/tmp}/repro-$(id -u)"
+          [ -z "${XDG_RUNTIME_DIR:-}" ] || runtime="$XDG_RUNTIME_DIR/repro"
+          for dir in "$cache/repro" "$cache/reprobuild" "$HOME/.local/share/repro" \
+            "${XDG_STATE_HOME:-$HOME/.local/state}/repro" "$runtime" "${TMPDIR:-/tmp}/repro-nimcache-provider"; do
+            [ ! -e "$dir" ] || { echo "::error::$dir exists already; a release build starts from an empty store"; exit 1; }
+          done
+          # Named here, so that no later step picks another store.
+          echo "REPRO_STORE_ROOT=$cache/repro/store" >>"$GITHUB_ENV"
+
       - name: Mint installation token for cross-repo sibling access
         id: ci_token
         uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
@@ -232,6 +259,18 @@ jobs:
             codetracer-rr
           # The build alone outlasts a token (dry run 36832102898).
           keep-refreshing: "true"
+
+      # Directly before the build: no step above has named another store.
+      - name: Still the release's own repro store
+        shell: bash
+        run: |
+          set -euo pipefail
+          store="${XDG_CACHE_HOME:-$HOME/.cache}/repro/store"
+          [ "${REPRO_STORE_ROOT:-}" = "$store" ] || { echo "::error::REPRO_STORE_ROOT is '${REPRO_STORE_ROOT:-}'; a release build uses its own store, $store"; exit 1; }
+          for name in REPROBUILD_STORE_ROOT REPROBUILD_ACTION_CACHE_ROOT REPRO_LOCAL_STORE REPRO_WORKSPACE_CLONES \
+            REPRO_MANIFEST_CACHE REPROSTORED_ENDPOINT REPRO_DAEMON_ENDPOINT REPRO_DAEMON_RUNTIME_DIR REPRO_DAEMON_STATE_DIR; do
+            [ -z "${!name:-}" ] || { echo "::error::$name is set; a release build uses the runner's own folders"; exit 1; }
+          done
 
       - name: Build the AppImage
         env:
