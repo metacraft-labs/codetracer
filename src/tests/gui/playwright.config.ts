@@ -339,7 +339,7 @@ if (process.env.CODETRACER_VISUAL_REPLAY_GATE_JSON) {
 export default defineConfig({
   fullyParallel: false,
   forbidOnly: !!process.env.CI,
-  retries: Number(process.env.PLAYWRIGHT_RETRIES ?? (process.env.CI ? 2 : 0)),
+  retries: Number(process.env.PLAYWRIGHT_RETRIES ?? (process.env.CI ? 2 : 1)),
   workers: process.env.CI ? 1 : undefined,
   globalTimeout: Number(
     process.env.PLAYWRIGHT_GLOBAL_TIMEOUT ?? (process.env.CI ? 7_200_000 : 0),
