@@ -464,6 +464,12 @@ lint_step "a stale extraHeader cannot outlive its token" \
 lint_step "a token refresh reaches NIX_CONFIG" \
 	bash ci/test/refresh-token-nix-config-test.sh
 
+# setup-nix stores the token where that refresh, Nix and git look for it.
+lint_step "setup-nix stores the GitHub token for Nix and git" \
+	python3 ci/test/setup-nix-github-token-test.py
+lint_step "shellcheck: setup-nix stores the GitHub token" \
+	shellcheck .github/actions/setup-nix/store-github-token.sh
+
 # A job pushes what it built to the cache, from dev and agents only, and never
 # fails for it.
 lint_step "a build job pushes its closure, best effort, from dev and agents" \

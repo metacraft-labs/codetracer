@@ -29,32 +29,24 @@ inputs:
 runs:
   using: "composite"
   steps:
-    # The next step installs the Nix of metacraft-github-actions' pins/nix.json
-    # at the commit a lock file names: by default devops-modules' own. This
-    # file names the commit of the setup-dev-env that the other jobs run, so
-    # both install the same Nix. A runner that brings its own Nix keeps it.
-    - name: Name the Nix version to install
-      shell: bash
-      run: echo "SETUP_NIX_FLAKE_LOCK=$GITHUB_ACTION_PATH/nix-pin.lock.json" >>"$GITHUB_ENV"
-
-    - uses: metacraft-labs/devops-modules/.github/setup-nix@dev
+    # Installs the Nix of its pins/nix.json, the same as the setup-dev-env that
+    # .github/actions/setup-db-backend-siblings runs. A runner that brings its
+    # own Nix keeps it. At this commit every action and download inside is named
+    # by its commit or its SHA-256. Check both again before naming another one.
+    # For the rest of the job git uses https where an address says ssh to GitHub.
+    - uses: metacraft-labs/metacraft-github-actions/setup-nix@8f3c0a24fc8689c876c18ca7f514b1b3aa3da225
       with:
-        push-to-cache: false
-        nix-github-token: ${{ inputs.gh-token }}
         substituters: ${{ inputs.substituters }}
         trusted-public-keys: ${{ inputs.trusted-public-keys }}
-        # devops-modules@ec644f2 writes this into the netrc that nix.conf's
-        # `netrc-file` names, so nix can READ the cache. Before that commit the
-        # action's `attic-token` fed only `attic login` -- the UPLOAD path,
-        # which writes nothing nix reads -- and a token passed here would have
-        # been inert while looking like the fix. That is why this forward
-        # could not land with piece 2 and lands now.
-        #
-        # `attic-cache` is deliberately NOT forwarded. It is the other half of
-        # `Start Attic watch-store`'s condition, so supplying it would turn on
-        # store UPLOADS from twenty-four more jobs. This change is about making
-        # the cache READABLE; widening who writes to it is a separate decision.
+        # For reading the cache. `attic-cache` is deliberately NOT forwarded:
+        # with it the action would also upload what each of these jobs builds.
         attic-token: ${{ inputs.attic-token }}
+
+    - name: Store the GitHub token for Nix and git
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.gh-token }}
+      run: bash "$GITHUB_ACTION_PATH/store-github-token.sh"
 
     - name: Fetch the Nim source
       shell: bash

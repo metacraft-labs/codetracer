@@ -67,7 +67,8 @@ except ImportError:  # pragma: no cover - reported, never silently skipped
 # setup-nix/write-nix-netrc.sh; setup-dev-env and setup-reprobuild are thin
 # wrappers that forward `attic-token`/`attic-cache` into it.
 #
-# devops-modules/.github/setup-nix joined this set in that repo's `ec644f2`,
+# devops-modules/.github/setup-nix, which .github/actions/setup-nix wrapped
+# until it named metacraft-github-actions', joined in that repo's `ec644f2`,
 # which taught its own `write-netrc.sh` to file `machine <attic host> password
 # <token>` in the netrc nix.conf's `netrc-file` names.  Before that commit its
 # `attic-token` input fed ONLY `attic login` -- the UPLOAD path, which writes

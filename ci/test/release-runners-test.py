@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """release-runners-test.py -- where the jobs of a release run, and what they take there.
 
-Read from .github/workflows/release.yml and the scripts that build the AppImage:
+Read from .github/workflows/release.yml, the actions of this repository that it
+runs, and the scripts that build the AppImage:
 
   * the job BUILD runs on a runner of our own that is new for each run (OWN);
     every other job runs on GitHub's machine (HOSTED), named in the job itself,
@@ -11,7 +12,11 @@ Read from .github/workflows/release.yml and the scripts that build the AppImage:
   * the cache's login is the one for reading, ATTIC_PULL_TOKEN;
   * `nixpkgs#...` is the nixpkgs of this repository's flake.lock: each such
     command says `--inputs-from .` and runs in the checkout, and the scripts
-    say `--inputs-from "${ROOT_PATH}"`, the checkout's root.
+    say `--inputs-from "${ROOT_PATH}"`, the checkout's root;
+  * every action and workflow of another repository is named by its full commit,
+    in release.yml and in the actions of this repository that it runs, however
+    deep. A branch or a tag can name other code tomorrow. What such an action
+    runs in turn isn't in this checkout: look there before naming a new commit.
 
 Negative control: each planted fault must be reported, and nothing else.
 """
@@ -26,6 +31,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 RELEASE = ".github/workflows/release.yml"
 APPIMAGE = "appimage-scripts/build_appimage.sh"
 SCRIPTS = ("appimage-scripts/*.sh", "ci/build/appimage.sh")
+ACTIONS = ".github/actions/*/action.y*ml"
+FIXED = re.compile(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}|docker://[^@\s]+@sha256:[0-9a-f]{64}")
 HOSTED = "ubuntu-24.04"
 BUILD, OWN = "linux", ["self-hosted", "linux", "x64", "ephemeral", "gpu"]
 BUILD_SECRETS = {"CI_TOKEN_PROVIDER_APP_ID", "CI_TOKEN_PROVIDER_PRIVATE_KEY", "ATTIC_PULL_TOKEN"}
@@ -117,10 +124,43 @@ def release_problems(text):
     return [f"{RELEASE}: {p}" for p in found]
 
 
+def uses(thing):
+    """What THING, a workflow or an action, names with `uses:`."""
+    if isinstance(thing, dict):
+        for key, value in thing.items():
+            if key == "uses":
+                yield str(value)
+            else:
+                yield from uses(value)
+    elif isinstance(thing, list):
+        for value in thing:
+            yield from uses(value)
+
+
+def names_problems(files):
+    """The actions and workflows that a release runs and that aren't named by a commit."""
+    found, queue, seen = [], [RELEASE], set()
+    while queue:
+        name = queue.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        for used in uses(yaml.safe_load(files[name])):
+            if used.startswith("./"):
+                path = used[2:].rstrip("/")
+                here = [p for p in (path, f"{path}/action.yml", f"{path}/action.yaml") if p in files]
+                queue += here
+                if not here:
+                    found.append(f"{name}: runs {used}, which this test doesn't find")
+            elif not FIXED.fullmatch(used):
+                found.append(f"{name}: {used} isn't named by its full commit")
+    return found
+
+
 def problems(files):
-    found = release_problems(files[RELEASE])
+    found = release_problems(files[RELEASE]) + names_problems(files)
     for name in sorted(files):
-        if name != RELEASE:
+        if name.endswith(".sh"):
             found += [f"{name}: {p}" for p in plain_nixpkgs(files[name], '"${ROOT_PATH}"')]
     if "\nROOT_PATH=$(git rev-parse --show-toplevel)\n" not in files[APPIMAGE]:
         found.append(f"{APPIMAGE}: ROOT_PATH must be the checkout's root")
@@ -128,7 +168,7 @@ def problems(files):
 
 
 def main():
-    paths = [ROOT / RELEASE] + [p for pattern in SCRIPTS for p in sorted(ROOT.glob(pattern))]
+    paths = [ROOT / RELEASE] + [p for pattern in (*SCRIPTS, ACTIONS) for p in sorted(ROOT.glob(pattern))]
     files = {p.relative_to(ROOT).as_posix(): p.read_text() for p in paths}
     text, script = files[RELEASE], files[APPIMAGE]
     found = problems(files)
@@ -168,7 +208,7 @@ def main():
         ("the build on that runner, in a list", job(BUILD, own, "    runs-on: [eph-linux-x64-release]\n"), (f"{BUILD} runs on ['eph-linux-x64-release']",)),
         ("the build on a runner that is used again", job(BUILD, own, "    runs-on: [self-hosted, linux, x64]\n"), (f"{BUILD} runs on ['self-hosted'",)),
         ("the build where a variable says", job(BUILD, own, "    runs-on: ${{ vars.RUNNER }}\n"), (f"{BUILD} runs on ${{{{ vars",)),
-        ("another workflow picks a runner", text.replace("\njobs:\n", "\n" + fallback, 1), ("choose calls another workflow",)),
+        ("another workflow picks a runner", text.replace("\njobs:\n", "\n" + fallback, 1), ("choose calls another workflow", "reusable-choose-runner.yml@dev isn't named by")),
         ("the signing on our runner", job("sign", hosted, own), ("sign runs on", "sign isn't on GitHub's machine and reads", "sign isn't on GitHub's machine and has the environment")),
         ("the signing on the other runner", job("sign", hosted, shared), ("sign runs on", "sign isn't on GitHub's machine and reads", "sign isn't on GitHub's machine and has the environment")),
         ("the publishing on our runner", job("publish", hosted, own), ("publish runs on", "publish isn't on GitHub's machine and reads", "publish isn't on GitHub's machine and may write")),
@@ -201,7 +241,32 @@ def main():
         ("the AppImage's script with the inputs of its folder", script_edit(f'{root} "nixpkgs#elfutils"', ' --inputs-from . "nixpkgs#elfutils"'), ('takes nixpkgs#elfutils" from elsewhere',)),
         ("another root in the AppImage's script", script_edit("\nROOT_PATH=$(git rev-parse --show-toplevel)\n", "\nROOT_PATH=$PWD\n"), ("must be the checkout's root",)),
     ]
-    planted = [(what, {RELEASE: faulty}, whys) for what, faulty, whys in planted] + [(what, {APPIMAGE: faulty}, whys) for what, faulty, whys in planted_scripts]
+    nix, siblings = (f".github/actions/{name}/action.yml" for name in ("setup-nix", "setup-db-backend-siblings"))
+    commit = re.search(r"/setup-nix@([0-9a-f]{40})\n", files[nix])[1]
+
+    def uses_step(name):
+        return step("publish", f"        uses: {name}")
+
+    def in_action(name, used):
+        assert files[name].count("\n  steps:\n") == 1, name
+        return files[name].replace("\n  steps:\n", f"\n  steps:\n    - uses: {used}\n")
+
+    deep = ".github/actions/planted/action.yml"
+    planted_names = [
+        *((f"an action named by {what}", {RELEASE: uses_step(f"actions/cache@{ref}")}, (f"{RELEASE}: actions/cache@{ref} isn't named",)) for what, ref in (("a tag", "v4"), ("a branch", "main"), ("a short commit", commit[:12]), ("a tag like a commit", commit + "0"))),
+        ("an action without a name for its version", {RELEASE: uses_step("actions/cache")}, ("actions/cache isn't named",)),
+        ("a container named by a tag", {RELEASE: uses_step("docker://alpine:3.20")}, ("docker://alpine:3.20 isn't named",)),
+        ("setup-nix named by a branch", {nix: files[nix].replace(commit, "dev")}, (f"{nix}: metacraft-labs/metacraft-github-actions/setup-nix@dev isn't named",)),
+        ("a tag in the siblings' action", {siblings: in_action(siblings, "actions/cache@v4")}, (f"{siblings}: actions/cache@v4 isn't named",)),
+        ("a tag in an action of an action", {nix: in_action(nix, "./.github/actions/planted"), deep: "runs:\n  steps:\n    - uses: actions/cache@v4\n"}, (f"{deep}: actions/cache@v4 isn't named",)),
+        ("an action that isn't here", {nix: in_action(nix, "./.github/actions/planted")}, (f"{nix}: runs ./.github/actions/planted, which",)),
+    ]
+    # A name that a release doesn't reach, and a container named by its digest, are no faults.
+    fine = {deep: "runs:\n  steps:\n    - uses: actions/cache@v4\n", RELEASE: uses_step("docker://alpine@sha256:" + "0" * 64)}
+    if problems({**files, **fine}):
+        print(f"  FAIL control 'names that are no faults' brings {problems({**files, **fine})}")
+        return 1
+    planted = [(what, {RELEASE: faulty}, whys) for what, faulty, whys in planted] + [(what, {APPIMAGE: faulty}, whys) for what, faulty, whys in planted_scripts] + planted_names
     failed = 0
     for what, faulty, whys in planted:
         got = problems({**files, **faulty})

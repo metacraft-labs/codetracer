@@ -84,7 +84,7 @@ echo "every job that runs nix installs Nix first"
 is_provisioning_step() { # $1 = a stripped YAML line
 	case "$1" in
 	*'.github/actions/setup-nix'*) return 0 ;;
-	# What `.github/actions/setup-nix` wraps, and the OTHER upstream action
+	# What `.github/actions/setup-nix` wrapped, and the OTHER upstream action
 	# beside it: `push-tag` and `create-release` call `install-nix@main`
 	# directly. Leaving this spelling out made the scanner report
 	# `create-release` as unprovisioned when it was not -- a false positive
@@ -383,47 +383,23 @@ else
 		"${unprovisioned[@]}"
 fi
 
-# Both ways to install Nix take one version: the one of the setup-dev-env that
-# .github/actions/setup-db-backend-siblings runs. .github/actions/setup-nix
-# gets it from a file that names the same commit, handed over in its first step.
-nix_pin=.github/actions/setup-nix/nix-pin.lock.json
+# Both ways to install Nix take one version: the setup-dev-env that
+# .github/actions/setup-db-backend-siblings runs and the setup-nix that
+# .github/actions/setup-nix runs. Each takes it from metacraft-github-actions'
+# pins/nix.json at the commit it is named by. This test can't read that file,
+# so it holds the two commits for which it was compared: the setup-nix folder
+# and pins/nix.json are the same in both. Compare again before changing one.
+compared_dev_env=8dbeb85223c8802e127716d0a1a9a8bccf5e9acb
+compared_setup_nix=8f3c0a24fc8689c876c18ca7f514b1b3aa3da225
 direct="$(sed -n 's/^ *uses: metacraft-labs\/metacraft-github-actions\/setup-dev-env@\([0-9a-f]\{40\}\)$/\1/p' .github/actions/setup-db-backend-siblings/action.yml)"
-expected_pin="$(
-	cat <<EOF
-{
-  "nodes": {
-    "metacraft-github-actions": {
-      "locked": {
-        "owner": "metacraft-labs",
-        "repo": "metacraft-github-actions",
-        "rev": "$direct",
-        "type": "github"
-      }
-    },
-    "root": {
-      "inputs": {
-        "metacraft-github-actions": "metacraft-github-actions"
-      }
-    }
-  },
-  "root": "root",
-  "version": 7
-}
-EOF
-)"
-first_step="$(sed -n '/^  steps:$/,/^    - uses: /p' .github/actions/setup-nix/action.yml | sed -e '1d' -e '/^ *#/d' -e '/^$/d')"
-# shellcheck disable=SC2016
-expected_step='    - name: Name the Nix version to install
-      shell: bash
-      run: echo "SETUP_NIX_FLAKE_LOCK=$GITHUB_ACTION_PATH/nix-pin.lock.json" >>"$GITHUB_ENV"
-    - uses: metacraft-labs/devops-modules/.github/setup-nix@dev'
-if [ "${#direct}" -eq 40 ] && [ "$(cat "$nix_pin")" = "$expected_pin" ] && [ "$first_step" = "$expected_step" ]; then
-	ok "both ways to install Nix take the version of one commit"
+wrapped="$(sed -n 's/^ *\(- \)\{0,1\}uses: *//p' .github/actions/setup-nix/action.yml)"
+if [ "$direct" = "$compared_dev_env" ] && [ "$wrapped" = "metacraft-labs/metacraft-github-actions/setup-nix@$compared_setup_nix" ]; then
+	ok "both ways to install Nix take the version of two compared commits"
 else
-	fail "both ways to install Nix take the version of one commit" \
-		"setup-db-backend-siblings runs setup-dev-env at '${direct:-no full commit}'." \
-		"$nix_pin must name that commit and nothing else, and the first step of" \
-		".github/actions/setup-nix must hand the file over before devops-modules' action."
+	fail "both ways to install Nix take the version of two compared commits" \
+		"setup-db-backend-siblings runs setup-dev-env at '${direct:-no full commit}', compared was $compared_dev_env." \
+		".github/actions/setup-nix must run metacraft-github-actions' setup-nix at" \
+		"$compared_setup_nix and no other action. It runs: '${wrapped:-none}'."
 fi
 
 # Every other job that runs setup-dev-env runs that commit too. The rest is
