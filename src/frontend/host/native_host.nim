@@ -80,25 +80,6 @@ type
 proc raiseHost(msg: string) {.noreturn.} =
   raise newException(TuiHostError, msg)
 
-proc repoRoot(): string =
-  ## The checkout this binary was built from, found by walking up from this
-  ## source file until a marker appears.
-  ##
-  ## `currentSourcePath` rather than `getAppDir`: the test lane's binaries live
-  ## in a nimcache directory that is nowhere near the checkout, and resolving
-  ## `replay-server` relative to the executable would find nothing there. The
-  ## markers are the same pair the ViewModel suites walk for.
-  var dir = currentSourcePath().parentDir
-  while true:
-    if dirExists(dir / "src" / "db-backend") and fileExists(dir / "justfile"):
-      return dir
-    let parent = dir.parentDir
-    if parent == dir:
-      break
-    dir = parent
-  raiseHost("could not locate the codetracer checkout from " &
-            currentSourcePath())
-
 proc findReplayServer*(): string =
   ## Where `replay-server` is, or "" when it has not been built.
   ##
@@ -126,7 +107,8 @@ proc traceFolderProblem*(path: string): string
 proc findCtBinary*(): string =
   ## PLAT-51: where `ct` is, for a welcome tab's "Record new trace" — `CT_BIN`,
   ## then beside `replay-server` (an installed suite ships them together), then
-  ## this checkout's debug build, then `PATH`. "" when there is none.
+  ## the debug build of the checkout this binary was built from (an installed
+  ## one has none), then `PATH`. "" when there is none.
   let envBin = getEnv("CT_BIN", "")
   if envBin.len > 0:
     let named = configuredTool("CT_BIN", envBin)
@@ -135,9 +117,11 @@ proc findCtBinary*(): string =
   let rs = findReplayServer()
   if rs.len > 0 and fileExists(rs.parentDir / "ct"):
     return rs.parentDir / "ct"
-  let candidate = repoRoot() / "src" / "build-debug-repro" / "bin" / "ct"
-  if fileExists(candidate):
-    return candidate
+  let checkout = codetracerCheckoutRoot()
+  if checkout.len > 0:
+    let candidate = checkout / "src" / "build-debug-repro" / "bin" / "ct"
+    if fileExists(candidate):
+      return candidate
   findTool("ct")
 
 proc nativeCtBinary*(): string =
