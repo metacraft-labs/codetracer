@@ -10,7 +10,7 @@ import { test, expect, readyOnEntryTest as readyOnEntry, READY_ON_ENTRY_SELECTOR
 import { LayoutPage } from "../../page-objects/layout-page";
 import { javascriptSpecSkipReason } from "../../lib/value-origin-fixtures";
 
-test.use({ sourcePath: "js_flow_test", launchMode: "trace" });
+test.use({ sourcePath: "js_flow_test/flow_test.js", launchMode: "trace" });
 test.setTimeout(180_000);
 
 test.beforeAll(() => {

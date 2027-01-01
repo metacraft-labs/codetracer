@@ -55,7 +55,7 @@
  * the toolbar tests use the real app and its live router, without mocks.
  */
 
-import { test, expect } from "../../lib/fixtures";
+import { test, expect, readyOnEntryTest as readyOnEntry } from "../../lib/fixtures";
 import type { Page } from "@playwright/test";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -366,8 +366,9 @@ withSharedSession(
   test.setTimeout(120_000);
 
   test.beforeEach(async () => {
+    await readyOnEntry(getPage());
     const ctPage = getPage();
-    await expect(ctPage.locator("#next-image")).toBeVisible({ timeout: 60_000 });
+    await expect(ctPage.locator("#next-image")).toBeVisible({ timeout: 10_000 });
     await restOffToolbar(ctPage as unknown as Page);
   });
 

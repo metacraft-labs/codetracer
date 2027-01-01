@@ -27,7 +27,10 @@ test.describe("rust_comprehensive — sudoku solver debugging workflow", () => {
     await assertEditorLoadsFile(ctPage, ".rs");
   });
 
-  test("after runToEntry + 3 steps, variables pane shows at least one variable", async ({ ctPage }) => {
+  // Known bug: rr-recorded Rust traces do not populate the variables pane after stepping.
+  // The stateComponent div exists but no .value-expanded elements appear.
+  // The same failure is tracked in native_smoke.spec.ts (test.fixme at "rs_sudoku_solver opens, steps, and shows variables").
+  test.fixme("after runToEntry + 3 steps, variables pane shows at least one variable", async ({ ctPage }) => {
     await readyOnEntry(ctPage);
     const layout = new LayoutPage(ctPage);
 

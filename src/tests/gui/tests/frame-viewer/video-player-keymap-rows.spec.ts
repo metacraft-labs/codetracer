@@ -81,6 +81,13 @@ test.describe("the Video Player's keys are keymap rows", () => {
     await ctPage.keyboard.press("p");
     await expect(ctPage.locator(".video-player-component.picker-active"))
       .toBeVisible();
+    // Re-focus the pane before Escape: under parallel execution another worker
+    // can steal focus, which deactivates the pane-owned VideoPickerTable layer
+    // and lets Escape go elsewhere instead of cancelling the picker.
+    await ctPage
+      .locator('[data-scope-kind="pane"][data-scope-id="videoPlayer"]')
+      .first()
+      .focus();
     await ctPage.keyboard.press("Escape");
     await expect(ctPage.locator(".video-player-component.picker-active"))
       .toHaveCount(0);

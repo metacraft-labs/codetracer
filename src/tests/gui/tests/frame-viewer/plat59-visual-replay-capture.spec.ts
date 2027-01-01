@@ -150,6 +150,9 @@ function quadColour(frame: number, q: number): string {
     .map((v) => v.toString(16).padStart(2, "0")).join("");
 }
 
+const gfxPlayerBin = path.join(repoRoot, "src", "build-debug-repro", "bin", "ct-gfx-player");
+const gfxPlayerMissing = !fs.existsSync(gfxPlayerBin);
+
 test.describe("PLAT-59: the desktop's Visual Replay panes, captured", () => {
   test.setTimeout(600_000);
   test.use({
@@ -160,6 +163,9 @@ test.describe("PLAT-59: the desktop's Visual Replay panes, captured", () => {
     launchMode: "trace",
     deploymentMode: "web",
     visualReplayTracePath: path.join(scratch || "missing-visual-recording", "trace.ct"),
+  });
+  test.beforeAll(() => {
+    test.skip(gfxPlayerMissing, "ct-gfx-player binary not built; run just build-once to include it");
   });
   test.afterAll(() => {
     if (scratch) fs.rmSync(scratch, { recursive: true, force: true });

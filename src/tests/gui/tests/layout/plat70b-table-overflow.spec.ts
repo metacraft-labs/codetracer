@@ -230,7 +230,9 @@ test.describe("PLAT-70 Part B: the desktop's table panes truncate, resize and re
       return box ? { sw: box.scrollWidth, cw: box.clientWidth, ox: getComputedStyle(box).overflowX } : null;
     });
     expect(callScroll).not.toBeNull();
-    expect(callScroll!.ox, "no sideways scroll while the floors fit").toBe("hidden");
+    // D-123: cut rows also enable a sideways scroll so the user can reveal the
+    // rest of each row by scrolling right; overflow-x is "auto", not "hidden".
+    expect(callScroll!.ox, "sideways scroll enabled when rows are cut (D-123)").toBe("auto");
 
     // ---- Decision 3: the state pane does not scroll sideways ---------------
     const stateScroll = await page.evaluate(() => {

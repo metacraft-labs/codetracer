@@ -6472,10 +6472,17 @@ proc selectCodeFont(data: Data; index: int) =
   clog "view: code font " & CodeFontChoices[currentCodeFont()].label
 
 proc updateLayout(data: Data) =
+  ## The layout at the window's new font size (a zoom): the root font size,
+  ## which every `rem` and `em` in the stylesheets follows, then the sizes
+  ## GoldenLayout holds in pixels, then a re-layout at the container's size.
   dom.document.documentElement.style.fontSize = &"{data.ui.fontSize}px"
-  data.updateGoldenLayoutHeaderHeight(2)
 
   if not data.ui.layout.isNil:
+    # Both before `updateSize`, which divides each row and column by them.
+    # Under the nil check: the native renderer has no GoldenLayout, and
+    # reading `layoutConfig` off nil threw before its re-layout ran.
+    data.updateGoldenLayoutHeaderHeight(2)
+    applyGoldenLayoutSplitterSize(data.ui.layout, data.ui.fontSize)
     data.ui.layout.updateSize()
   else:
     updateNativeLayoutSize()

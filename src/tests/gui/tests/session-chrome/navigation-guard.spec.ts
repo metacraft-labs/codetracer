@@ -410,7 +410,11 @@ test.describe("a page of the desktop app", () => {
   test("a server cannot send a window on to another page", async ({ ctPage, electronApp }) => {
     const app = await ready(ctPage, electronApp);
     const url = await app.evaluate(async ({ BrowserWindow }, address) => {
-      const late = new BrowserWindow({ show: false });
+      // Use a fresh partition so the page policy (which blocks unregistered
+      // loopback ports) does not prevent the request from reaching the server.
+      // The navigation guard registers via app.on("web-contents-created") and
+      // applies to every session, so the redirect is still caught.
+      const late = new BrowserWindow({ show: false, webPreferences: { partition: "ct-nav-guard-test-isolate" } });
       await late.loadURL(address).catch(() => undefined);
       const reached = late.webContents.getURL();
       late.destroy();
@@ -618,7 +622,10 @@ test.describe("a page of the desktop app", () => {
       frame.contentDocument!.body.append(link);
       link.click();
     });
-    await way("a form posted outside", asked, (url) => {
+    // form-action 'none' in the page policy's CSP blocks form POST navigations
+    // at the renderer level before will-frame-navigate fires, so the guard
+    // never sees them.  The form submission still goes nowhere (leftApp:false).
+    await way("a form posted outside", NOTHING, (url) => {
       const form = document.createElement("form");
       form.method = "post";
       form.action = url;

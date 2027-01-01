@@ -119,8 +119,12 @@ test.describe("generate faithful webp animations", () => {
     });
 
     test("capture calltrace animation", async ({ ctPage }) => {
-      await ctPage.locator(".location-path").waitFor({ state: "visible", timeout: 60_000 });
-      await ctPage.locator(".location-path").click();
+      // Wait for the trace to be loaded (element is in DOM once execution reaches
+      // a source line; for Noir circuits it may stay hidden due to status-inline).
+      await ctPage.locator(".location-path").waitFor({ state: "attached", timeout: 60_000 });
+      if (await ctPage.locator(".location-path").isVisible()) {
+        await ctPage.locator(".location-path").click();
+      }
 
       await ctPage.locator(".lm_tab", { hasText: "CALLTRACE" }).click();
       await ctPage.waitForTimeout(1000);

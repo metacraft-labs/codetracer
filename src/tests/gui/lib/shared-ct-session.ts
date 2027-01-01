@@ -46,7 +46,7 @@
  */
 
 import type { Page } from "@playwright/test";
-import { test } from "./fixtures";
+import { test, readyOnEntryTest } from "./fixtures";
 import {
   launchTraceElectron,
   launchTraceFolderElectron,
@@ -99,6 +99,12 @@ export function withSharedSession(
       } else {
         launchResult = await launchTraceFolderElectron(opts.sourcePath);
       }
+      // Wait for the trace to fully load (ct/complete-move) before the first
+      // beforeEach reload. Without this, the first reload fires before the
+      // session data is complete, leaving the reconnect with nothing to replay.
+      if (launchResult?.page !== undefined) {
+        await readyOnEntryTest(launchResult.page);
+      }
     });
 
     test.afterAll(async () => {
@@ -115,7 +121,6 @@ export function withSharedSession(
       const page = launchResult?.page;
       if (page !== undefined && !page.isClosed()) {
         await page.reload({ timeout: 30_000 });
-        await page.waitForLoadState("domcontentloaded", { timeout: 20_000 });
       }
     });
 
