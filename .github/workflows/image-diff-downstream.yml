@@ -194,6 +194,9 @@ jobs:
         with:
           env-flavor: nix
           gh-token: ${{ github.token }}
+          # This workflow is called from other repositories, and the job token
+          # is the calling repository's.
+          repositories: ${{ github.repository }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
           # The substituter is private: without its token nix reads it
