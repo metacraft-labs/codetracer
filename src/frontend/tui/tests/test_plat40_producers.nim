@@ -401,7 +401,10 @@ suite "PLAT-40 3 — the producer partition":
        "projectBackendSnapshotToStore"),
       ("src/frontend/viewmodel/store/replay_data_store.nim",
        "applyCalltraceResponse"),
-      ("src/frontend/viewmodel/sync/signal_serializer.nim", "applySignalUpdate")],
+      ("src/frontend/viewmodel/sync/signal_serializer.nim", "applySignalUpdate"),
+      # M42 §14.8: a process switch clears the stale call trace, the way
+      # `clearEventLog` stands in the eventLog row below.
+      ("src/frontend/headless_app/headless_app.nim", "bindProcessRouting")],
     # The desktop's Event Log is a view over `EventLogVM` since 1c18341dd, so
     # it writes no rows of its own: every front-end's rows come from the store.
     "eventLog": @[

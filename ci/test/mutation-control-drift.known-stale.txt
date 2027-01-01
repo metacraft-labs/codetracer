@@ -967,7 +967,7 @@ src/frontend/tui/tests/plat51-parity-mutation-control.sha256	src/frontend/tui/ma
 src/frontend/tui/tests/plat51-parity-mutation-control.sha256	src/frontend/tui/tests/real_terminal/test_plat51_pty.nim	94b60f822393ba8c0f3610b74dd3129ca4c94f2c687a0ece5e970b0cf772e5cb	59d4b4ab41d88a8fce7e659ce1cdbad46cb6f3f2931128ced478ee0c306c2a99
 src/frontend/tui/tests/plat51-parity-mutation-control.sha256	src/frontend/tui/tests/real_terminal/test_plat51b_pty.nim	cc04a391f55c619425c55dfef2eb01488b0c91475d419eb1b3556260614d7de3	2970cbd5eeefeb22552c4fd8e4a66ac16918347d36c3782af030fa341cefece5
 src/frontend/tui/tests/plat51-parity-mutation-control.sha256	src/frontend/tui/tests/real_terminal/test_plat52_terminal_output_pty.nim	6c301863b5a453d40461095550da69a2ee9a06a1e45c25136714dfc237c0ae37	6465d6b9f9c44456160edaa35fa3cbe81c3dfb7c273edd9110d989ebbd010996
-src/frontend/tui/tests/plat51-parity-mutation-control.sha256	src/frontend/tui/tests/test_plat40_producers.nim	6c58f03db66b1c654f676128b3efaa4e56e99918b57a4f7e5ea0d5ba50ed85df	eeb98e6c3cff49c14e906dcdc902ba78d6117a2668e0eea67aaa9e0b5a7d72ae
+src/frontend/tui/tests/plat51-parity-mutation-control.sha256	src/frontend/tui/tests/test_plat40_producers.nim	6c58f03db66b1c654f676128b3efaa4e56e99918b57a4f7e5ea0d5ba50ed85df	4d5b9ff6c83a052ff74aeb51ac56d7da827138295c600e33bd7f5d12832273a5
 src/frontend/tui/tests/plat51-parity-mutation-control.sha256	src/frontend/tui/tests/test_plat51_dropzones_reference.nim	52b041a06ba3afdd248aa42a6b1ae6ad3d86cd71e229ac86cb90f070fd0e7dd6	55192003cdbf050502153d89268a353cab75393aa180a44bc807a6cc6ba4ec3a
 src/frontend/tui/tests/plat51-parity-mutation-control.sha256	src/frontend/tui/tests/test_plat51_parity.nim	1197f66e9027ec9845a3f43f2e47c86f12f3fd02ebcba811ff44371c1f87c1da	49912a3a7699fd7118b7da9f5d84c9ad37381bd0dc824254affed8b5fb535d5a
 src/frontend/tui/tests/plat51-parity-mutation-control.sha256	src/frontend/tui/tests/test_plat51_scrubbers.nim	614d67e3bbfc9e0766ccc743908ab47f637448623f48c549c77aa1b20d34323f	12377cd177e624f3733c3a27ad299692d2296bc9254ea517cd2929bec55ab077
@@ -1659,3 +1659,8 @@ src/frontend/gpui/tests/plat21-mutation-control.sha256	src/frontend/tui/tests/te
 # (always shown, Screen greyed when the recording never used the full screen), not the
 # terminal-view-toggle class it replaced. This re-grade is owed.
 src/frontend/tui/tests/plat52-terminal-mutation-control.sha256	src/tests/gui/tests/visual/plat52-terminal-capture.spec.ts	0b10a957c9afee06205d7820fa760bcebc368e087d2f9b1d05e06480e4f0c3a4	e7440b9df3c3b6e5208845bc20742d9762707ca209b2816c32e5089bef59b8be
+
+# 2027-01-01, test_plat40_producers.nim declares the native process switch
+# (headless_app.bindProcessRouting, M42 §14.8) as a call-trace writer under the plat40
+# producer and plat51 parity records. This re-grade is owed.
+src/frontend/tui/tests/plat40-producer-mutation-control.sha256	src/frontend/tui/tests/test_plat40_producers.nim	eeb98e6c3cff49c14e906dcdc902ba78d6117a2668e0eea67aaa9e0b5a7d72ae	4d5b9ff6c83a052ff74aeb51ac56d7da827138295c600e33bd7f5d12832273a5
