@@ -103,11 +103,17 @@ workflow_job() {
   ' "$WORKFLOW"
 }
 
+# Reads its input to the END instead of exiting at the next step: callers pipe
+# a whole job into it with printf, and an early `exit` closes the pipe while
+# printf is still writing, so printf dies of SIGPIPE, `pipefail` makes that the
+# pipeline's status (141) and `set -e` ends this script without a word. `done`
+# stops the printing for good, as the `exit` did.
 workflow_step() {
 	local step="$1"
 	awk -v step="$step" '
+    done { next }
     $0 == "      - name: " step { active = 1; print; next }
-    active && $0 ~ /^      - name: / { exit }
+    active && $0 ~ /^      - name: / { active = 0; done = 1; next }
     active { print }
   '
 }
@@ -163,9 +169,7 @@ fi
 # inside `set +e` regions (see the required-mode route check above), and an ERR
 # trap fires there as well -- `set +e` suppresses the exit, not the trap.
 step_line() {
-	printf '%s\n' "$windows_per_pr" |
-		{ grep -nFx -- "      - name: $1" || true; } |
-		head -n1 | cut -d: -f1
+	{ grep -m1 -nFx -- "      - name: $1" <<<"$windows_per_pr" || true; } | cut -d: -f1
 }
 
 token_line="$(step_line 'Generate CI token')"
@@ -320,10 +324,10 @@ libs/tree-sitter-tolk"
 check_windows_checkout_contract() {
 	local job="$1" names git_n co_n verify_n fetch_n co_text verify_text fetch_text fetched
 	names="$(printf '%s\n' "$job" | sed -n 's/^      - name: //p')"
-	git_n="$({ grep -nFx 'Ensure Git and Git Bash are on PATH' <<<"$names" || true; } | head -n1 | cut -d: -f1)"
-	co_n="$({ grep -nFx 'Checkout' <<<"$names" || true; } | head -n1 | cut -d: -f1)"
-	verify_n="$({ grep -nFx 'Verify the checkout is a Git repository' <<<"$names" || true; } | head -n1 | cut -d: -f1)"
-	fetch_n="$({ grep -nFx 'Fetch the submodules this job uses' <<<"$names" || true; } | head -n1 | cut -d: -f1)"
+	git_n="$({ grep -m1 -nFx 'Ensure Git and Git Bash are on PATH' <<<"$names" || true; } | cut -d: -f1)"
+	co_n="$({ grep -m1 -nFx 'Checkout' <<<"$names" || true; } | cut -d: -f1)"
+	verify_n="$({ grep -m1 -nFx 'Verify the checkout is a Git repository' <<<"$names" || true; } | cut -d: -f1)"
+	fetch_n="$({ grep -m1 -nFx 'Fetch the submodules this job uses' <<<"$names" || true; } | cut -d: -f1)"
 	if [ -z "$git_n" ] || [ -z "$co_n" ] || [ "$git_n" -ge "$co_n" ]; then
 		echo "(a) Git must be installed before actions/checkout"
 		return 1
