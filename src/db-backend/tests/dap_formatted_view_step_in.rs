@@ -120,7 +120,10 @@ const FMT_COL_S3: u32 = 1;
 ///   step 1 (depth 1) — minified (1, 12)  → formatted (5,  1)
 ///   step 2 (depth 1) — minified (1, 23)  → formatted (6,  1)
 ///   step 3 (depth 0) — minified (2,  1)  → formatted (10, 1)
-fn build_trace_with_call(trace_dir: &PathBuf) -> (Arc<dyn TraceReader>, String) {
+///
+/// With `step2_is_marker`, step 2 is a marker record (`Raise`, `Catch`, a
+/// thread record) instead: no source position, the callee's frame.
+fn build_trace_with_call(trace_dir: &PathBuf, step2_is_marker: bool) -> (Arc<dyn TraceReader>, String) {
     let recorded = trace_dir.join(RECORDED_FILE).display().to_string();
     let mut db = Db::new(trace_dir);
 
@@ -178,12 +181,16 @@ fn build_trace_with_call(trace_dir: &PathBuf) -> (Arc<dyn TraceReader>, String) 
         call_key: call,
         global_call_key: call,
     };
-    let steps: [DbStep; 4] = [
+    let mut steps: [DbStep; 4] = [
         make_step(0, MIN_LINE_ONE, MIN_COL_S0, caller_call_key),
         make_step(1, MIN_LINE_ONE, MIN_COL_S1, callee_call_key),
         make_step(2, MIN_LINE_ONE, MIN_COL_S2, callee_call_key),
         make_step(3, MIN_LINE_TWO, MIN_COL_S3, caller_call_key),
     ];
+    if step2_is_marker {
+        steps[2].line = Line(0);
+        steps[2].column = None;
+    }
     for step in steps.iter() {
         db.steps.push(*step);
         db.variables.push(Vec::new());
@@ -195,7 +202,8 @@ fn build_trace_with_call(trace_dir: &PathBuf) -> (Arc<dyn TraceReader>, String) 
 
     db.step_map.push(HashMap::new());
     let mut path1_map: HashMap<usize, Vec<DbStep>> = HashMap::new();
-    path1_map.insert(MIN_LINE_ONE as usize, vec![steps[0], steps[1], steps[2]]);
+    let on_line_one = steps.iter().filter(|s| s.line.0 == MIN_LINE_ONE).copied().collect();
+    path1_map.insert(MIN_LINE_ONE as usize, on_line_one);
     path1_map.insert(MIN_LINE_TWO as usize, vec![steps[3]]);
     db.step_map.push(path1_map);
 
@@ -318,7 +326,16 @@ fn invoke_dap_step_in(handler: &mut Handler) -> StepId {
 }
 
 fn build_handler(activate_formatted_view: bool, trace_dir: &PathBuf, sourcemap_json: String) -> Handler {
-    let (reader, _recorded_path) = build_trace_with_call(trace_dir);
+    build_handler_over(activate_formatted_view, trace_dir, sourcemap_json, false)
+}
+
+fn build_handler_over(
+    activate_formatted_view: bool,
+    trace_dir: &PathBuf,
+    sourcemap_json: String,
+    step2_is_marker: bool,
+) -> Handler {
+    let (reader, _recorded_path) = build_trace_with_call(trace_dir, step2_is_marker);
     write_srcview_container(trace_dir, sourcemap_json);
     let mut handler =
         Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
@@ -448,4 +465,21 @@ fn formatted_view_step_in_skips_same_projection_candidates() {
          projection differs); landed at {landed:?}",
     );
     let _ = (FMT_LINE_S2, FMT_COL_S2, FMT_LINE_S3, FMT_COL_S3);
+}
+
+/// A marker record has no source position, but a source map still projects its
+/// line 0 somewhere, here to the call site's line. Step Into must pass over it
+/// as it does without a formatted view, and land on the caller's next line.
+#[test]
+fn formatted_view_step_in_passes_over_a_record_without_a_position() {
+    let trace_dir = trace_dir_for("marker");
+    let map_json = build_v3_map_standard(FORMATTED_VIEW_NAME);
+    let mut handler = build_handler_over(true, &trace_dir, map_json, true);
+    assert_eq!(handler.reader.step(StepId(2)).expect("the marker").line, Line(0));
+    assert_eq!(invoke_dap_step_in(&mut handler), StepId(1), "into the callee");
+    assert_eq!(
+        invoke_dap_step_in(&mut handler),
+        StepId(3),
+        "Step Into must land on the caller's next line, not on the marker"
+    );
 }

@@ -23,6 +23,68 @@ use crate::value::{Type, Value};
 pub(crate) use crate::call_run_line_index::count_function_last_step_reads;
 pub use crate::call_run_line_index::{CallRunLineIndex, max_line_over_call_run_from_line_map};
 
+/// Whether a step record has a source position, i.e. is a place a source
+/// motion (Step Over / Into / Out and their reverses) may stop.
+///
+/// The step table is indexed by exec record, so it also holds the records the
+/// trace format says are NOT steps: `Raise` and `Catch` markers and thread
+/// records carry no source line, and a reader of line-only recordings gives
+/// them line 0 to keep the index aligned. Lines are 1-based, so line 0 is "no
+/// position". A motion that stopped on one landed nowhere: the editor showed
+/// line 0 and the frame of whichever function the marker was filed under.
+///
+/// The native reader of COLUMN-AWARE recordings gives a marker the position
+/// of the step before it instead, so this does not recognise a marker there.
+pub fn has_source_position(step: &DbStep) -> bool {
+    step.line.0 > 0
+}
+
+/// Whether a source motion may stop on `candidate`, given
+/// [`TraceReader::source_positions_recorded`] for the recording.
+///
+/// In a recording with source positions only a step with one will do, from
+/// wherever the motion starts: also from a marker the session was put on by
+/// a jump, a motion must not go from marker to marker. A recording published
+/// without its sources has a position on no step at all; there any record
+/// will do, and a motion moves by the depth rule alone.
+pub fn motion_may_stop_on(positions_recorded: bool, candidate: &DbStep) -> bool {
+    !positions_recorded || has_source_position(candidate)
+}
+
+/// The cached answer of [`TraceReader::source_positions_recorded`] for one
+/// reader. "Yes" is kept for good. "No" is kept with the extent of the
+/// recording it was found for (its last step), and asked again when the
+/// recording has grown.
+#[derive(Debug, Default)]
+pub struct SourcePositionsRecorded(std::sync::Mutex<Option<(Option<StepId>, bool)>>);
+
+/// A copy asks again: the copy's recording may be changed apart from the
+/// original's.
+impl Clone for SourcePositionsRecorded {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl SourcePositionsRecorded {
+    /// The answer for `reader`, worked out by
+    /// [`TraceReader::scan_for_a_source_position`] only when not known yet.
+    pub fn get(&self, reader: &(impl TraceReader + ?Sized)) -> bool {
+        let extent = reader.last_step_id();
+        let Ok(mut cached) = self.0.lock() else {
+            return reader.scan_for_a_source_position();
+        };
+        if let Some((found_for, recorded)) = *cached
+            && (recorded || found_for == extent)
+        {
+            return recorded;
+        }
+        let recorded = reader.scan_for_a_source_position();
+        *cached = Some((extent, recorded));
+        recorded
+    }
+}
+
 /// Facade for reading trace data.
 ///
 /// Implementations may load data from in-memory arrays (current `Db`),
@@ -111,6 +173,10 @@ pub trait TraceReader: std::fmt::Debug + Send {
     }
 
     /// Next actual source step in the requested direction, across annotations.
+    ///
+    /// It counts every record of the step table, also the markers a source
+    /// motion may not stop on; the motions use
+    /// [`Self::adjacent_source_step_id`]. `None` at the trace boundary.
     fn adjacent_step_id(&self, start: StepId, forward: bool) -> Option<StepId> {
         if forward {
             let lo = start.0.saturating_add(1).max(0) as usize;
@@ -124,6 +190,50 @@ pub trait TraceReader: std::fmt::Debug + Send {
                 .map(|i| StepId(i as i64))
                 .find(|id| self.step(*id).is_some())
         }
+    }
+
+    /// The nearest step before (`!forward`) or after (`forward`) `start`
+    /// that a source motion may stop on: [`Self::adjacent_step_id`],
+    /// skipping the exec records [`motion_may_stop_on`] rules out. `None` at
+    /// a trace boundary, or when a DAP `pause` cancels the search; the motion
+    /// then keeps its position.
+    ///
+    /// The primitive of **Step Into** (`forward`) and **Reverse Step Into**
+    /// (`!forward`): one source step at any depth. Backward from the first
+    /// step after a call returned, it is that call's last executed step.
+    fn adjacent_source_step_id(&self, start: StepId, forward: bool) -> Option<StepId> {
+        let positions_recorded = self.source_positions_recorded();
+        let mut at = start;
+        loop {
+            let next = self.adjacent_step_id(at, forward)?;
+            if self
+                .step(next)
+                .is_some_and(|step| motion_may_stop_on(positions_recorded, step))
+            {
+                return Some(next);
+            }
+            // A DAP `pause` during a long run of markers: the motion keeps
+            // its position, as at a trace boundary.
+            if crate::move_cancel::requested() {
+                return None;
+            }
+            at = next;
+        }
+    }
+
+    /// Whether any step of the recording has a source position
+    /// ([`has_source_position`]); see [`motion_may_stop_on`]. A reader keeps
+    /// the answer in a [`SourcePositionsRecorded`]; this default works it out
+    /// on every call.
+    fn source_positions_recorded(&self) -> bool {
+        self.scan_for_a_source_position()
+    }
+
+    /// Read the recording from its first step to the first step with a
+    /// source position. Only a recording without any is read whole.
+    fn scan_for_a_source_position(&self) -> bool {
+        std::iter::successors(self.first_step_id(), |id| self.adjacent_step_id(*id, true))
+            .any(|id| self.step(id).is_some_and(has_source_position))
     }
 
     /// Local variable values captured at a particular step.
@@ -979,7 +1089,16 @@ pub trait TraceReader: std::fmt::Debug + Send {
     /// * `delta == 0` → "next" (same level or shallower)
     /// * `delta == 1` → "step out" (shallower level only)
     ///
-    /// Returns the new `StepId` (unchanged if no suitable step was found).
+    /// This is the depth rule of the core motions (codetracer-pm
+    /// `Debugger-Controls.md`, DM-REQ1), from a start at depth `d`:
+    /// `delta == 0` is the hop under **Step Over** / **Reverse Step Over**
+    /// (`depth <= d`, so a callee's steps are skipped), and `delta == 1` is
+    /// **Step Out** / **Reverse Step Out** (`depth < d`: forward the caller
+    /// right after the return, backward the caller's call site).
+    ///
+    /// Returns the new `StepId`. If no step meets the depth rule, it is the
+    /// last one in that direction a motion may stop on; it is unchanged only
+    /// if there is none.
     #[allow(clippy::expect_used)]
     fn step_over_depths_step_id(&self, start_step_id: StepId, forward: bool, delta: usize) -> StepId {
         let Some(initial_step) = self.step(start_step_id) else {
@@ -990,6 +1109,8 @@ pub trait TraceReader: std::fmt::Debug + Send {
             );
             return start_step_id;
         };
+        let initial_step = *initial_step;
+        let positions_recorded = self.source_positions_recorded();
         // A step whose `call_key` does not resolve to a recorded call is a
         // FRAMELESS step, not an error and not a dead end.  Event-driven
         // runtimes record them routinely: the JavaScript recorder emits
@@ -1033,11 +1154,22 @@ pub trait TraceReader: std::fmt::Debug + Send {
         // steps back from the current position.
         self.scan_steps_from(start_step_id, forward, &mut |new_step| {
             let new_call_key = new_step.call_key;
-            current_step_id = new_step.step_id;
+            // A record with no source position (a `Raise` / `Catch` /
+            // thread marker) is not a step a motion may stop on, so it is
+            // neither a destination nor the position a cancelled walk keeps
+            // (in a recording without any position, any record is; see
+            // `motion_may_stop_on`).
+            let may_stop = motion_may_stop_on(positions_recorded, new_step);
+            if may_stop {
+                current_step_id = new_step.step_id;
+            }
             // A DAP `pause`: a step-over or step-out walking a long call stops
             // where it has got to, inside it (`move_cancel`).
             if crate::move_cancel::requested() {
                 return false;
+            }
+            if !may_stop {
+                return true;
             }
             let Some(new_call) = self.call(new_call_key) else {
                 warn!(
@@ -1061,6 +1193,12 @@ pub trait TraceReader: std::fmt::Debug + Send {
 
     /// Find the step id after stepping out of the current call (one level shallower).
     ///
+    /// **Step Out** (`forward`, DAP `stepOut`): the caller's first step after
+    /// the current call returns. **Reverse Step Out** (`!forward`, DAP
+    /// `ct/reverseStepOut`): the caller's call site, the last step before the
+    /// current call was entered. Both are the first step strictly shallower
+    /// than the start (`depth < d`).
+    ///
     /// Returns `(new_step_id, moved)` where `moved` is `true` when
     /// the position actually changed.
     fn step_out_step_id_relative_to(&self, step_id: StepId, forward: bool) -> (StepId, bool) {
@@ -1070,6 +1208,14 @@ pub trait TraceReader: std::fmt::Debug + Send {
 
     /// Find the next step id at the same call depth (stepping over deeper calls),
     /// optionally requiring a different source line.
+    ///
+    /// With `step_to_different_line`, this is **Step Over** (`forward`, DAP
+    /// `next`) and **Reverse Step Over** (`!forward`, DAP `stepBack`): the
+    /// first step at the same or a shallower depth (`depth <= d`) on another
+    /// path, line or frame, or the last step in that direction when there is
+    /// none. It passes over a callee that returns, provided the recorder
+    /// attributes a callee's definition-line step to the callee's frame (it
+    /// is emitted after `register_call`).
     ///
     /// Returns `(new_step_id, moved)`.
     fn next_step_id_relative_to(&self, step_id: StepId, forward: bool, step_to_different_line: bool) -> (StepId, bool) {

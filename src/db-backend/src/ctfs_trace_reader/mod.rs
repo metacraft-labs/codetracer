@@ -274,6 +274,9 @@ pub struct CTFSTraceReader {
     /// describe; a query also refuses an index whose length is not the step
     /// count.
     call_run_line_index: std::sync::OnceLock<crate::trace_reader::CallRunLineIndex>,
+    /// Whether any step has a source position, for the step motions
+    /// (`TraceReader::source_positions_recorded`).
+    source_positions: crate::trace_reader::SourcePositionsRecorded,
     /// M26 — the prepopulated `step-map.ns` breakpoint index, when the `.ct`
     /// carries one. `Some` ONLY when [`open`](Self::open) found a parseable
     /// `step-map.ns` (container-internal file or sidecar). When present, the
@@ -759,6 +762,7 @@ impl CTFSTraceReader {
             lazy_steps_full: None,
             step_build_strategy: step_value_stream_source::StepBuildStrategy::default(),
             call_run_line_index: std::sync::OnceLock::new(),
+            source_positions: Default::default(),
             // No `.ct` path here (events come from an in-memory stream), so no
             // `step-map.ns` to attach. `open()` attaches it on the path-bearing
             // constructors.
@@ -1640,6 +1644,7 @@ impl CTFSTraceReader {
                 // wasm32 arm resolves to a single-threaded (sequential) build.
                 step_build_strategy: step_value_stream_source::StepBuildStrategy::default(),
                 call_run_line_index: std::sync::OnceLock::new(),
+                source_positions: Default::default(),
                 step_map: None,
                 linehits_db: None,
                 follow_ctfs: None,
@@ -1981,6 +1986,7 @@ impl CTFSTraceReader {
             lazy_steps_full: None,
             step_build_strategy: step_value_stream_source::StepBuildStrategy::default(),
             call_run_line_index: std::sync::OnceLock::new(),
+            source_positions: Default::default(),
             // BEAM sidecar bundles do not carry a `step-map.ns`; `open()` would
             // attach one if present, but these traces are fully materialized so
             // the whole-table path serves breakpoints.
@@ -2956,6 +2962,7 @@ impl CTFSTraceReader {
             // this path opens.
             step_build_strategy: step_value_stream_source::StepBuildStrategy::default(),
             call_run_line_index: std::sync::OnceLock::new(),
+            source_positions: Default::default(),
             // M26 — the prepopulated `step-map.ns` (if any) is attached centrally
             // by `open()`, which has the `.ct` path. Left `None` here so a
             // path-less reconstruction of this struct stays on the whole-table
@@ -3046,6 +3053,7 @@ impl CTFSTraceReader {
             lazy_steps_full: None,
             step_build_strategy: step_value_stream_source::StepBuildStrategy::default(),
             call_run_line_index: std::sync::OnceLock::new(),
+            source_positions: Default::default(),
             // M26 — attached centrally by `open()` (which has the `.ct` path).
             step_map: None,
             linehits_db: None,
@@ -3243,6 +3251,10 @@ impl CTFSTraceReader {
 // (steps.dat + calls.dat + ...) where those are attached.
 
 impl TraceReader for CTFSTraceReader {
+    fn source_positions_recorded(&self) -> bool {
+        self.source_positions.get(self)
+    }
+
     // ── Interning tables ────────────────────────────────────────────
 
     fn path(&self, id: PathId) -> Option<&str> {

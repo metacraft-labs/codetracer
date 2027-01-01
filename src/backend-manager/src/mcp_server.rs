@@ -489,19 +489,19 @@ access (`var['name']`).  Common aliases: `call['function']` for
 - `trace.language -> str` - Programming language of the traced program
 
 ### Navigation (all return Location; raise StopIteration at boundaries, NavigationError on failure)
-- `trace.step_over()` - Step to the next line (same scope)
-- `trace.step_in()` - Step into function call
-- `trace.step_out()` - Step out of current function
-- `trace.step_back()` - Step backward one line
-- `trace.continue_forward()` - Continue to next breakpoint/end
-- `trace.continue_reverse()` - Continue backward to previous breakpoint/start
+- `trace.step_over()` - Step Over: forward to the next line at the same or a shallower depth
+- `trace.step_in()` - Step Into: one step forward, entering a call this line makes
+- `trace.step_out()` - Step Out: forward to the caller, right after this call returns
+- `trace.step_back()` - Reverse Step Over: back to the previous line at the same or a shallower depth
+- `trace.continue_forward()` - Continue: forward to the next breakpoint or the end
+- `trace.continue_reverse()` - Reverse Continue: back to the previous breakpoint or the start
 - `trace.goto_ticks(ticks: int)` - Jump to a specific execution timestamp
 - `trace.goto_geid(geid: int)` - Native recordings: go to right after the event with global
   event id `geid` (a span marker's or dive-in link's geid). `ValueError` unless a positive int;
   a refused geid raises `NavigationError` with the replay's reason (`E02` beyond the end,
   `E09` an event nothing follows, such as a lock release)
-- `trace.reverse_step_in()` - Reverse step into
-- `trace.reverse_step_out()` - Reverse step out
+- `trace.reverse_step_in()` - Reverse Step Into: one step back; right after a return, enters that call at its last step
+- `trace.reverse_step_out()` - Reverse Step Out: back to the caller's call site of the current call
 
 ### Inspection
 - `trace.locals(depth=3, count_budget=3000) -> list[Variable]` - Local variables
