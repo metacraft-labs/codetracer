@@ -19,6 +19,8 @@ binary cache and puts nothing there: SWITCH is set for all its steps, and the
 step LOOK is its first, which is run here against an empty home and against
 homes that hold something. LOOK names the store for the later steps, and the
 step STILL, directly before the release's build, holds that it is the same.
+The job that publishes the web version may run on a runner that is used again,
+so its first step FRESH names new folders instead; it is run here too.
 
 Negative control: each planted fault must be reported.
 """
@@ -73,6 +75,8 @@ ALLOWED = {
 SWITCH = "REPRO_CACHE_DISABLE"
 LOOK, STILL = "No earlier repro build on this runner", "Still the release's own repro store"
 BUILD = "./ci/build/appimage.sh"
+WEB, FRESH = ("deploy-web-codetracer.yml", "deploy"), "New, empty repro folders for this run"
+FOLDERS = ("REPRO_STORE_ROOT", "REPROBUILD_STORE_ROOT", "REPROBUILD_ACTION_CACHE_ROOT", "REPRO_LOCAL_STORE", "REPRO_WORKSPACE_CLONES", "REPRO_MANIFEST_CACHE")
 ELSEWHERE = (
     "REPRO_STORE_ROOT", "REPROBUILD_STORE_ROOT", "REPROBUILD_ACTION_CACHE_ROOT", "REPRO_LOCAL_STORE", "REPRO_WORKSPACE_CLONES",
     "REPRO_MANIFEST_CACHE", "REPROSTORED_ENDPOINT", "REPRO_DAEMON_ENDPOINT", "REPRO_DAEMON_RUNTIME_DIR", "REPRO_DAEMON_STATE_DIR",
@@ -111,7 +115,7 @@ def names_a_package(step):
     return bool(PACKAGE.search(text) or WHOLE_PACKAGE.search(text))
 
 
-def shared_cache_problems(workflow, body):
+def shared_cache_problems(workflow, body, start=LOOK):
     steps = body.get("steps") or []
     found = []
     if str({**(workflow.get("env") or {}), **(body.get("env") or {})}.get(SWITCH)) != "1":
@@ -120,9 +124,35 @@ def shared_cache_problems(workflow, body):
         if SWITCH in (step.get("env") or {}) or SWITCH in str(step.get("run", "")):
             found.append(f"has a step that changes {SWITCH}: '{step.get('name')}'")
     first = steps[0] if steps else {}
-    if first.get("name") != LOOK or "if" in first or "continue-on-error" in first:
-        found.append(f"must start with the step '{LOOK}', on every run")
+    if first.get("name") != start or "if" in first or "continue-on-error" in first:
+        found.append(f"must start with the step '{start}', on every run")
     return found
+
+
+def web_problems(workflow):
+    """The web version's job: the same, with the folders FOLDERS that its step FRESH names."""
+    body = workflow["jobs"][WEB[1]]
+    found = shared_cache_problems(workflow, body, FRESH)
+    if str({**(workflow.get("env") or {}), **(body.get("env") or {})}.get("REPRO_DAEMON")) != "off":
+        found.append('must build with REPRO_DAEMON: "off"')
+    for step in body["steps"][1:]:
+        script = str(step.get("run", ""))
+        found += [f"has a step that changes {v}: '{step.get('name')}'" for v in (*FOLDERS, "REPRO_DAEMON") if v in (step.get("env") or {}) or v in script]
+        starts = re.search(r"\brepro (exec|build|develop)\b|build-dist\.sh|build_wasm\.sh", script)
+        if starts and 'TMPDIR="$(mktemp -d "$RUNNER_TEMP/' not in script[: starts.start()]:
+            found.append(f"must build in a new temporary folder: '{step.get('name')}'")
+    with tempfile.TemporaryDirectory() as temp:
+        seen = []
+        for run in ("1", "2"):
+            out = pathlib.Path(temp, f"env{run}")
+            env = {"PATH": os.environ["PATH"], "RUNNER_TEMP": temp, "GITHUB_ENV": str(out), "REPRO_STORE_ROOT": "/elsewhere"}
+            subprocess.run([shutil.which("bash"), "-c", body["steps"][0].get("run", "")], env=env, capture_output=True)
+            seen.append(dict(line.split("=", 1) for line in (out.read_text() if out.exists() else "").splitlines()))
+        for v in FOLDERS:
+            a, b = (pathlib.Path(s.get(v, "/")) for s in seen)
+            if a == b or any(pathlib.Path(temp) not in p.parents or p.exists() and os.listdir(p) for p in (a, b)):
+                found.append(f"must give {v} a new, empty folder below RUNNER_TEMP in every run, got {a} and {b}")
+    return [f"{WEB[0]}, {WEB[1]}: the job {p}" for p in found]
 
 
 def look_problems(files):
@@ -198,6 +228,8 @@ def problems(files):
                     found.append(f"{where} no longer sends out what ALLOWED in this test says: {paths}")
                 if paths and PACKAGE.search(paths):
                     found += [f"{name}, {job}: the job {p}" for p in shared_cache_problems(workflow, body)]
+        if name == WEB[0]:
+            found += web_problems(workflow)
     for name, pattern, lines in EXACT:
         got = [m.strip() for m in re.findall(pattern, files[name], re.M)]
         if sorted(got) != sorted(lines):
@@ -235,7 +267,18 @@ def main():
 
     appimage, dmg, installer = "Hand the AppImage to the signing job", "Hand the dmg to the signing job", "Upload installer artifact"
     release_if = f"        if: {RELEASE}\n        uses: actions/upload-artifact@"
+    web, web_start = WEB[0], f"      - name: {FRESH}\n"
     planted = {
+        "the web version with the shared cache": edit(web, f'      {SWITCH}: "1"\n', ""),
+        "the web version with a daemon": edit(web, '      REPRO_DAEMON: "off"\n', ""),
+        "the web version's folders for some runs": edit(web, web_start, web_start + "        if: github.event_name == 'push'\n"),
+        "a step before the web version's folders": edit(web, web_start, "      - name: Planted\n        run: 'true'\n\n" + web_start),
+        "the same folder in every run": edit(web, '"$(mktemp -d "$RUNNER_TEMP/repro.XXXXXX")"', '"$RUNNER_TEMP/repro"'),
+        "the web version's folders outside the run's": edit(web, '"$(mktemp -d "$RUNNER_TEMP/repro.XXXXXX")"', '"/elsewhere/$$"'),
+        **{f"the web version without {v}": edit(web, f" {v}={f}", "") for v, f in zip(FOLDERS, ("store", "store", "action-cache", "local-store", "clones", "manifests"))},
+        "a later step with another store": edit(web, "            bash browser-replay/build-dist.sh\n", "            export REPRO_STORE_ROOT=/elsewhere\n            bash browser-replay/build-dist.sh\n"),
+        "a new step that starts repro in the shared temporary folder": edit(web, "      - name: Verify bundle contents\n", "      - name: Planted\n        run: nix develop .#ci --command repro exec . -- true\n\n      - name: Verify bundle contents\n"),
+        "the web version in the shared temporary folder": edit(web, '            TMPDIR="$(mktemp -d "$RUNNER_TEMP/tmp.XXXXXX")"\n', ""),
         "the AppImage's upload switched on": on("codetracer-appimage"),
         "the dmg's upload switched on": on("codetracer-dmg"),
         "the installer's upload switched on": on("codetracer-setup-exe"),

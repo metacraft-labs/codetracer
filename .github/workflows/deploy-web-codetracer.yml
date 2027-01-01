@@ -329,8 +329,25 @@ jobs:
     environment:
       name: cloud
       url: ${{ steps.deploy.outputs.url }}
+    # What this job publishes takes nothing from `repro`'s shared binary cache
+    # and puts nothing there, and its daemon stays off.
+    env:
+      REPRO_CACHE_DISABLE: "1"
+      REPRO_DAEMON: "off"
 
     steps:
+      # A runner may be used for many jobs, so the folders `repro` keeps its
+      # stores in are new ones of this run. First, before any step can run it.
+      - name: New, empty repro folders for this run
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$(mktemp -d "$RUNNER_TEMP/repro.XXXXXX")"
+          for folder in REPRO_STORE_ROOT=store REPROBUILD_STORE_ROOT=store REPROBUILD_ACTION_CACHE_ROOT=action-cache \
+            REPRO_LOCAL_STORE=local-store REPRO_WORKSPACE_CLONES=clones REPRO_MANIFEST_CACHE=manifests; do
+            echo "${folder%%=*}=$root/${folder#*=}" >>"$GITHUB_ENV"
+          done
+
       - name: Mint installation token for cross-repo sibling access
         # Same mechanism as cross-repo-tests.yml: mint a per-run installation
         # token from the repo-local CI_TOKEN_PROVIDER_APP_ID +
@@ -786,6 +803,9 @@ jobs:
             REPROBUILD_PACKAGES_ROOT="$(cd ../reprobuild-packages && pwd)"
             export REPROBUILD_PACKAGES_ROOT
             test -f "$REPROBUILD_PACKAGES_ROOT/packages/interfaces/shellcheck/repro.nim"
+            # `repro` keeps compiled recipes here: a new folder as well.
+            TMPDIR="$(mktemp -d "$RUNNER_TEMP/tmp.XXXXXX")"
+            export TMPDIR
             bash browser-replay/build-dist.sh
           '
 
