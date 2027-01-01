@@ -70,7 +70,10 @@ echo "==========="
 #   node modules and webpack/frontend_bundle.js
 pushd "${ROOT_PATH}/node-packages"
 
-echo y | npx yarn
+# The yarn that node-packages/.yarnrc.yml names, which is in the repository.
+# `npx yarn` would fetch the newest yarn from npm, only to start this one.
+YARN=(node "${ROOT_PATH}/node-packages/.yarn/releases/yarn-4.5.0.cjs")
+"${YARN[@]}"
 
 popd
 
@@ -86,7 +89,7 @@ popd
 pushd "${ROOT_PATH}/node-packages"
 
 before="$(find node_modules -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')"
-echo y | npx yarn workspaces focus --production --all
+"${YARN[@]}" workspaces focus --production --all
 after="$(find node_modules -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')"
 echo "node_modules pruned to production: ${before} -> ${after} top-level entries"
 

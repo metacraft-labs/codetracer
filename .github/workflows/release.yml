@@ -241,12 +241,11 @@ jobs:
             codetracer-native-recorder
             codetracer-rr
 
-      - name: Resolve ct_emulator nimble dependencies
+      - name: Build the dev shell of codetracer-native-recorder
         run: |
-          ci/lib/build-quietly.sh "the emulator's dependencies" \
+          ci/lib/build-quietly.sh "the recorder's dev shell" \
             nix develop .#devShells.x86_64-linux.default -c \
-            direnv exec "${{ github.workspace }}/../codetracer-native-recorder" \
-              bash -c 'cd "${{ github.workspace }}/../codetracer-native-recorder/ct_emulator" && nimble install --depsOnly -y'
+            direnv exec "${{ github.workspace }}/../codetracer-native-recorder" true
 
       - name: Refresh the GitHub token
         uses: ./.github/actions/refresh-github-token
@@ -275,6 +274,12 @@ jobs:
       - name: Build the AppImage
         env:
           CT_REQUIRE_LICENSING_DEFAULTS: ${{ needs.plan.outputs.publish }}
+          # The Nim packages `results` and `stew` are the submodules in libs/, at
+          # their fixed commits. Without the first line the trace writer's build would
+          # install the newest ones with nimble. libs/nim-result stays last
+          # (ci/test/trace-format-nim-extra-paths-test.sh).
+          CODETRACER_TRACE_FORMAT_NIM_SKIP_NIMBLE_INSTALL: "1"
+          CODETRACER_TRACE_FORMAT_NIM_EXTRA_PATHS: ${{ github.workspace }}/libs/nim-stew/stew:${{ github.workspace }}/libs/nim-stew:${{ github.workspace }}/libs/nim-result
           CT_EMULATOR_EXTRA_NIM_PATHS: ${{ github.workspace }}/libs/nim-stew/stew:${{ github.workspace }}/libs/nim-stew:${{ github.workspace }}/libs/nim-result
         run: |
           set -euo pipefail

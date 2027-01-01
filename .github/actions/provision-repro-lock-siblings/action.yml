@@ -326,7 +326,8 @@ runs:
     # store refresh.sh knows, the job's credential files included, which every
     # new `nix` process reads. The runner ends it with the job. grep, sed and
     # awk come from the shell below because a nix-darwin runner has none on
-    # its PATH outside the dev shell.
+    # its PATH outside the dev shell, all from the nixpkgs of codetracer's
+    # flake.lock.
     # Only with the App credentials: a caller's gh-token is not renewed here.
     - name: Keep the token fresh for the rest of the job
       if: ${{ inputs.gh-token == '' }}
@@ -338,7 +339,7 @@ runs:
         GITHUB_TOKEN_REPOSITORIES: ${{ inputs.repositories }}
       run: |
         log="$RUNNER_TEMP/keep-refreshing-github-token.log"
-        nohup nix shell nixpkgs#openssl nixpkgs#curl nixpkgs#jq \
+        nohup nix shell --inputs-from . nixpkgs#openssl nixpkgs#curl nixpkgs#jq \
           nixpkgs#gnugrep nixpkgs#gnused nixpkgs#gawk nixpkgs#coreutils -c \
           bash "${CT_PROVISION_DIR}/.github/actions/refresh-github-token/keep-refreshing.sh" \
           >"$log" 2>&1 &

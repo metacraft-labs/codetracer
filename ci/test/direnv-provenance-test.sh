@@ -200,12 +200,12 @@ done
 # only that one file removed still yields exactly 12. It names `.#ci`, a dev
 # shell this repo defines, so the foreign-shell rule below still holds.
 # 13 -> 17: dev-build and appimage-build each gained a `direnv allow` and a
-# `direnv exec ... nimble install --depsOnly` site (four total), replicating
-# lint-rust's native-recorder setup so their db-backend build.rs takes the
-# direnv path. All four run `nix develop .#devShells.x86_64-linux.default -c
+# `direnv exec` site (four total), so that their db-backend build.rs takes the
+# direnv path. dev-build's runs `nimble install --depsOnly`, as lint-rust does;
+# appimage-build's only builds the recorder's shell. All four run `nix develop .#devShells.x86_64-linux.default -c
 # direnv ...`, naming `.`'s dev shell, so the foreign-shell rule below holds.
 # 17 -> 19: release.yml's `linux` job repeats appimage-build's two sites
-# (`direnv allow` and the ct_emulator `nimble install`), with the same
+# (`direnv allow` and the build of the recorder's shell), with the same
 # `.#devShells.x86_64-linux.default` shell.
 # 19 -> 22: php-recorder-downstream.yml's job checks that direnv is on PATH in
 # the ci shell, runs `direnv allow` on the fresh sibling clones, and runs the

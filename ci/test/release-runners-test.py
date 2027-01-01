@@ -11,8 +11,14 @@ runs, and the scripts that build the AppImage:
     with its token, and reads no secret but those in BUILD_SECRETS;
   * the cache's login is the one for reading, ATTIC_PULL_TOKEN;
   * `nixpkgs#...` is the nixpkgs of this repository's flake.lock: each such
-    command says `--inputs-from .` and runs in the checkout, and the scripts
-    say `--inputs-from "${ROOT_PATH}"`, the checkout's root;
+    command, in the actions too, says `--inputs-from .` and runs in the checkout,
+    and the scripts say `--inputs-from "${ROOT_PATH}"`, the checkout's root;
+  * no step, action or script here starts nimble, npx, corepack or a yarn from
+    PATH, or installs with npm or with yarn's dlx, add or up: each can take the
+    newest package there is. The
+    AppImage's build names the Nim packages in libs/, so that the build script of
+    the trace writer, in a sibling repository, doesn't install them either. What
+    else a sibling's build script downloads can't be seen here;
   * every action and workflow of another repository is named by its full commit,
     in release.yml and in the actions of this repository that it runs, however
     deep. A branch or a tag can name other code tomorrow. What such an action
@@ -38,6 +44,14 @@ BUILD, OWN = "linux", ["self-hosted", "linux", "x64", "ephemeral", "gpu"]
 BUILD_SECRETS = {"CI_TOKEN_PROVIDER_APP_ID", "CI_TOKEN_PROVIDER_PRIVATE_KEY", "ATTIC_PULL_TOKEN"}
 CHECKOUT = ('"${GITHUB_WORKSPACE}"', '"$GITHUB_WORKSPACE"')
 NIX = re.compile(r"\bnix (?:shell|build|run|eval|develop|profile)\b")
+NEWEST = re.compile(r"(?:^|[\s;&|(\"'`])((?:npx|corepack|yarn|yarnpkg)(?![\w./=-])|npm(?: +-\S+(?: +[^\s-]\S*)??)* +(?:install|i|add|exec|x|update)\b|nimble(?: +-\S+)* +\w+|\"\$\{YARN\[@\]\}\" +(?:dlx|add|up)\b|dlx\b)", re.M)
+# Where an action may run besides the workspace: the codetracer checkout that its caller names.
+NAMED_CHECKOUT = "${{ inputs.codetracer-dir || github.workspace }}"
+APPIMAGE_ENV = {
+    "CT_EMULATOR_EXTRA_NIM_PATHS": ":".join("${{ github.workspace }}/libs/" + lib for lib in ("nim-stew/stew", "nim-stew", "nim-result")),
+    "CODETRACER_TRACE_FORMAT_NIM_SKIP_NIMBLE_INSTALL": "1",
+}
+APPIMAGE_ENV["CODETRACER_TRACE_FORMAT_NIM_EXTRA_PATHS"] = APPIMAGE_ENV["CT_EMULATOR_EXTRA_NIM_PATHS"]
 NIXPKGS = re.compile(r"([\w:/.+-]*nixpkgs[\w/.-]*)#")
 
 
@@ -80,6 +94,12 @@ def plain_nixpkgs(script, root):
     return found
 
 
+def newest(script):
+    """The commands in SCRIPT that can take the newest version of a package."""
+    script = re.sub(r"^\s*#.*$", "", script.replace("\\\n", " "), flags=re.M)
+    return [f"runs `{m[1]}`, which can take the newest package: name its version and its hash" for m in NEWEST.finditer(script)]
+
+
 def nixpkgs_problems(step, body, workflow):
     script = str(step.get("run", "")).replace("\\\n", " ")
     found = plain_nixpkgs(script, ".")
@@ -91,14 +111,15 @@ def nixpkgs_problems(step, body, workflow):
         for folder in re.findall(r"\b(?:cd|pushd) +(?:-- +)?(\S+)", here):
             if folder not in CHECKOUT:
                 found.append(f"changes to {folder}, where `--inputs-from .` doesn't find flake.lock")
-        if any("working-directory" in str(level) for level in (step, body.get("defaults"), workflow.get("defaults"))):
+        folder = step.get("working-directory", NAMED_CHECKOUT)
+        if folder != NAMED_CHECKOUT or any("working-directory" in str(level.get("defaults")) for level in (body, workflow)):
             found.append("has a working-directory, where `--inputs-from .` may not find flake.lock")
     return found
 
 
 def release_problems(text):
     workflow = yaml.safe_load(text)
-    found = []
+    found, builds = [], []
     if secrets(workflow.get("env")):
         found.append("the workflow's env gives a secret to every job")
     if "permissions" not in workflow or writes(workflow["permissions"]):
@@ -120,7 +141,14 @@ def release_problems(text):
             if writes(body.get("permissions")):
                 found.append(f"{where} isn't on GitHub's machine and may write with its token")
         for step in body.get("steps") or []:
-            found += [f"{where}: the step '{step.get('name')}' {p}" for p in nixpkgs_problems(step, body, workflow)]
+            named = f"{where}: the step '{step.get('name')}'"
+            found += [f"{named} {p}" for p in nixpkgs_problems(step, body, workflow) + newest(str(step.get("run", "")))]
+            if "ci/build/appimage.sh" in str(step.get("run", "")):
+                builds.append(job)
+                env = step.get("env") or {}
+                found += [f"{named} needs {name}: {value}" for name, value in APPIMAGE_ENV.items() if str(env.get(name)) != value]
+    if builds != [BUILD]:
+        found.append(f"ci/build/appimage.sh runs in {builds}, not once in {BUILD}")
     return [f"{RELEASE}: {p}" for p in found]
 
 
@@ -137,15 +165,19 @@ def uses(thing):
             yield from uses(value)
 
 
-def names_problems(files):
-    """The actions and workflows that a release runs and that aren't named by a commit."""
+def chain_problems(files):
+    """What a release runs that isn't named by a commit, and what its local actions fetch by another name."""
     found, queue, seen = [], [RELEASE], set()
     while queue:
         name = queue.pop()
         if name in seen:
             continue
         seen.add(name)
-        for used in uses(yaml.safe_load(files[name])):
+        here = yaml.safe_load(files[name])
+        for step in (here.get("runs") or {}).get("steps") or []:
+            fetches = nixpkgs_problems(step, {}, {}) + newest(str(step.get("run", "")))
+            found += [f"{name}: the step '{step.get('name')}' {p}" for p in fetches]
+        for used in uses(here):
             if used.startswith("./"):
                 path = used[2:].rstrip("/")
                 here = [p for p in (path, f"{path}/action.yml", f"{path}/action.yaml") if p in files]
@@ -158,10 +190,10 @@ def names_problems(files):
 
 
 def problems(files):
-    found = release_problems(files[RELEASE]) + names_problems(files)
+    found = release_problems(files[RELEASE]) + chain_problems(files)
     for name in sorted(files):
         if name.endswith(".sh"):
-            found += [f"{name}: {p}" for p in plain_nixpkgs(files[name], '"${ROOT_PATH}"')]
+            found += [f"{name}: {p}" for p in plain_nixpkgs(files[name], '"${ROOT_PATH}"') + newest(files[name])]
     if "\nROOT_PATH=$(git rev-parse --show-toplevel)\n" not in files[APPIMAGE]:
         found.append(f"{APPIMAGE}: ROOT_PATH must be the checkout's root")
     return found
@@ -266,7 +298,41 @@ def main():
     if problems({**files, **fine}):
         print(f"  FAIL control 'names that are no faults' brings {problems({**files, **fine})}")
         return 1
-    planted = [(what, {RELEASE: faulty}, whys) for what, faulty, whys in planted] + [(what, {APPIMAGE: faulty}, whys) for what, faulty, whys in planted_scripts] + planted_names
+    fresh, provision = (f".github/actions/{name}/action.yml" for name in ("refresh-github-token", "provision-repro-lock-siblings"))
+    node_deps = "appimage-scripts/setup_node_deps.sh"
+
+    def changed(name, old, new):
+        assert files[name].count(old) == 1, (name, old)
+        return {name: files[name].replace(old, new)}
+
+    libs = APPIMAGE_ENV["CT_EMULATOR_EXTRA_NIM_PATHS"]
+    skip, writer = '          CODETRACER_TRACE_FORMAT_NIM_SKIP_NIMBLE_INSTALL: "1"\n', "CODETRACER_TRACE_FORMAT_NIM_EXTRA_PATHS"
+    planted_fetches = [
+        *(
+            (f"a plain nixpkgs in {name}", changed(name, " --inputs-from . nixpkgs#openssl", " nixpkgs#openssl"), tuple(f"takes nixpkgs#{tool} from elsewhere" for tool in tools.split()))
+            for name, tools in ((fresh, "openssl curl jq"), (provision, "openssl curl jq gnugrep gnused gawk coreutils"))
+        ),
+        ("the refresher in another folder", changed(fresh, "      if: inputs.keep-refreshing == 'true'\n", "      if: inputs.keep-refreshing == 'true'\n      working-directory: ..\n"), (f"{fresh}: the step 'Keep refreshing it in the background' has a working-directory",)),
+        ("nimble in the build", {RELEASE: step(BUILD, "        run: |\n          nix develop --command \\\n            bash -c 'cd ../x && nimble install --depsOnly -y'\n")}, ("runs `nimble install`",)),
+        ("npx in the build", {RELEASE: step(BUILD, "        run: echo y | npx yarn\n")}, ("runs `npx`", "runs `yarn`")),
+        ("npm in an action", {nix: in_action(nix, "./.github/actions/planted"), deep: "runs:\n  steps:\n    - name: P\n      run: npm install wrangler\n"}, (f"{deep}: the step 'P' runs `npm install`",)),
+        ("npx in the AppImage's script", changed(node_deps, '\n"${YARN[@]}"\n', "\necho y | npx yarn\n"), (f"{node_deps}: runs `npx`", f"{node_deps}: runs `yarn`")),
+        ("the yarn on PATH there", changed(node_deps, '\n"${YARN[@]}"\n', "\nyarn\n"), (f"{node_deps}: runs `yarn`",)),
+        *(
+            (f"in the AppImage's script: {line}", changed(node_deps, '\n"${YARN[@]}"\n', f"\n{line}\n"), (f"{node_deps}: runs `{seen}`",))
+            for line, seen in (
+                ("nimble -y install results", "nimble -y install"),
+                ("npm --prefix web install", "npm --prefix web install"),
+                ("yarnpkg install", "yarnpkg"),
+                ('"${YARN[@]}" dlx foo', '"${YARN[@]}" dlx'),
+            )
+        ),
+        ("the trace writer installs its packages", {RELEASE: job(BUILD, skip, "")}, ("needs CODETRACER_TRACE_FORMAT_NIM_SKIP_NIMBLE_INSTALL: 1",)),
+        ("the trace writer without results", {RELEASE: job(BUILD, f"{writer}: {libs}", f"{writer}: {libs.rpartition(':')[0]}")}, (f"needs {writer}: ",)),
+        ("the emulator without them", {RELEASE: job(BUILD, f"          CT_EMULATOR_EXTRA_NIM_PATHS: {libs}\n", "")}, ("needs CT_EMULATOR_EXTRA_NIM_PATHS: ",)),
+        ("no build of the AppImage", {RELEASE: job(BUILD, "./ci/build/appimage.sh", "./build.sh")}, ("ci/build/appimage.sh runs in []",)),
+    ]
+    planted = [(what, {RELEASE: faulty}, whys) for what, faulty, whys in planted] + planted_fetches + [(what, {APPIMAGE: faulty}, whys) for what, faulty, whys in planted_scripts] + planted_names
     failed = 0
     for what, faulty, whys in planted:
         got = problems({**files, **faulty})

@@ -72,8 +72,10 @@ runs:
         APP_ID: ${{ inputs.app-id }}
         APP_PRIVATE_KEY: ${{ inputs.private-key }}
         GITHUB_TOKEN_REPOSITORIES: ${{ inputs.repositories }}
+      # This step runs in the workspace, the checkout that holds this action, and
+      # takes its tools from the nixpkgs of that checkout's flake.lock.
       run: |
         log="$RUNNER_TEMP/keep-refreshing-github-token.log"
-        nohup nix shell nixpkgs#openssl nixpkgs#curl nixpkgs#jq -c \
+        nohup nix shell --inputs-from . nixpkgs#openssl nixpkgs#curl nixpkgs#jq -c \
           bash "${GITHUB_ACTION_PATH}/keep-refreshing.sh" > "$log" 2>&1 &
         echo "token refresher started (pid $!); log: $log"
