@@ -67,10 +67,27 @@ test("PLAT-49: the desktop's root menu, control tooltips and omnibar placeholder
   await ctPage.waitForFunction(() => typeof (globalThis as any).__ctMenuVM !== "undefined", undefined, {
     timeout: 120_000,
   });
+  // A null box is retried, for a bounded time. The caption bar is rebuilt
+  // whenever the menu shell's model changes, and a rebuild makes a new
+  // `#menu-root` (`renderMenuShellInto` keeps only the hosts other modules
+  // mount into). `boundingBox()` resolves the element and measures it in two
+  // steps, so an element replaced between them is detached when measured and
+  // has no box. While the trace loads the bar is rebuilt once or twice after
+  // `__ctMenuVM` appears, within tens of milliseconds of this spec's first
+  // measurement, which failed about one run in four with "no box for
+  // #menu-root". An element that stays without a box still fails, after
+  // `BOX_TIMEOUT_MS`.
+  const BOX_TIMEOUT_MS = 10_000;
   const box = async (selector: string): Promise<Box> => {
-    const b = await ctPage.locator(selector).first().boundingBox();
-    if (b === null) throw new Error("no box for " + selector);
-    return { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.width), h: Math.round(b.height) };
+    const deadline = Date.now() + BOX_TIMEOUT_MS;
+    for (;;) {
+      const b = await ctPage.locator(selector).first().boundingBox();
+      if (b !== null) {
+        return { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.width), h: Math.round(b.height) };
+      }
+      if (Date.now() >= deadline) throw new Error("no box for " + selector);
+      await ctPage.waitForTimeout(50);
+    }
   };
 
   // ---- 1. THE MENU ------------------------------------------------------------
