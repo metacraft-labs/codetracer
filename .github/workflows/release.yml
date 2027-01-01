@@ -150,7 +150,8 @@ jobs:
     steps:
       # It also starts without anything `repro` kept from an earlier build. The
       # runner is new for every job and has none of these folders, so this only
-      # looks, and names its own store for the steps below, which create it.
+      # looks, and names for the steps below its own store, which they create,
+      # and a folder for the socket of `repro`'s helper.
       # First, before any step can run it.
       - name: No earlier repro build on this runner
         shell: bash
@@ -159,18 +160,33 @@ jobs:
           # Settings that would place them elsewhere.
           for name in REPRO_STORE_ROOT REPROBUILD_STORE_ROOT REPROBUILD_ACTION_CACHE_ROOT REPRO_LOCAL_STORE \
             REPRO_WORKSPACE_CLONES REPRO_MANIFEST_CACHE REPROSTORED_ENDPOINT REPRO_DAEMON_ENDPOINT \
-            REPRO_DAEMON_RUNTIME_DIR REPRO_DAEMON_STATE_DIR; do
+            REPRO_DAEMON_RUNTIME_DIR REPRO_DAEMON_STATE_DIR REPROBUILD_NIX_DAEMON_SOCKET_DIR; do
             [ -z "${!name:-}" ] || { echo "::error::$name is set; a release build uses the runner's own, empty folders"; exit 1; }
           done
           cache="${XDG_CACHE_HOME:-$HOME/.cache}"
           runtime="${TMPDIR:-/tmp}/repro-$(id -u)"
           [ -z "${XDG_RUNTIME_DIR:-}" ] || runtime="$XDG_RUNTIME_DIR/repro"
           for dir in "$cache/repro" "$cache/reprobuild" "$HOME/.local/share/repro" \
-            "${XDG_STATE_HOME:-$HOME/.local/state}/repro" "$runtime" "${TMPDIR:-/tmp}/repro-nimcache-provider"; do
+            "${XDG_STATE_HOME:-$HOME/.local/state}/repro" "$runtime" \
+            "$cache/repro-nimcache-provider" "$cache/repro-nimcache-interface"; do
             [ ! -e "$dir" ] || { echo "::error::$dir exists already; a release build starts from an empty store"; exit 1; }
+          done
+          # Nor the socket of a helper that an earlier `repro` build started.
+          for path in /tmp/reprobuild-nix-daemon-*.sock; do
+            if [ -e "$path" ] || [ -L "$path" ]; then
+              echo "::error::$(printf %q "$path") exists already; a release build starts without a helper of an earlier repro build"
+              exit 1
+            fi
           done
           # Named here, so that no later step picks another store.
           echo "REPRO_STORE_ROOT=$cache/repro/store" >>"$GITHUB_ENV"
+          # `repro`'s helper for Nix listens in a new folder of this run. Its name
+          # is short: a socket's path may have about 100 bytes.
+          LC_ALL=C
+          helper="$(mktemp -d /tmp/rn.XXXXXX)"
+          socket="$helper/reprobuild-nix-daemon-${USER-default}-0123456789abcdef.sock"
+          [ "${#socket}" -le 100 ] || { echo "::error::$socket is too long for a socket's path"; exit 1; }
+          echo "REPROBUILD_NIX_DAEMON_SOCKET_DIR=$helper" >>"$GITHUB_ENV"
 
       - name: Mint installation token for cross-repo sibling access
         id: ci_token
@@ -267,6 +283,7 @@ jobs:
           set -euo pipefail
           store="${XDG_CACHE_HOME:-$HOME/.cache}/repro/store"
           [ "${REPRO_STORE_ROOT:-}" = "$store" ] || { echo "::error::REPRO_STORE_ROOT is '${REPRO_STORE_ROOT:-}'; a release build uses its own store, $store"; exit 1; }
+          [[ "${REPROBUILD_NIX_DAEMON_SOCKET_DIR:-}" == /tmp/rn.?????? ]] || { echo "::error::REPROBUILD_NIX_DAEMON_SOCKET_DIR is '${REPROBUILD_NIX_DAEMON_SOCKET_DIR:-}'; a release build uses the folder its first step made"; exit 1; }
           for name in REPROBUILD_STORE_ROOT REPROBUILD_ACTION_CACHE_ROOT REPRO_LOCAL_STORE REPRO_WORKSPACE_CLONES \
             REPRO_MANIFEST_CACHE REPROSTORED_ENDPOINT REPRO_DAEMON_ENDPOINT REPRO_DAEMON_RUNTIME_DIR REPRO_DAEMON_STATE_DIR; do
             [ -z "${!name:-}" ] || { echo "::error::$name is set; a release build uses the runner's own folders"; exit 1; }
