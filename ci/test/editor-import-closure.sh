@@ -972,7 +972,7 @@ for row in "${binding_table[@]}"; do
 		binding_findings+=("${b_name:-?}: a row needs five non-empty fields (routine, file, pragma, scenario, reason); this one has ${b_n}")
 		continue
 	fi
-	if ! [[ "${b_name}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+	if ! [[ ${b_name} =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
 		binding_findings+=("'${b_name}': the routine field must be a Nim identifier")
 		continue
 	fi

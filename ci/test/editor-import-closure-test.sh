@@ -230,8 +230,9 @@ run_case "the window control: a listed binding and nothing after it is green" 0 
 plant window-dollar "$(window '  proc `$`(x: int): string {.importjs: "JSON.stringify(@)".}')"
 table="${scratch}/window-dollar.nim"
 make_admission "${table}" "$(row plantedJs "${core}" importjs)"
-run_case "a proc \`\$\` after the binding is not admitted by its row" 1 \
-	"VIOLATION editor-core-binds-no-foreign-function: 1 finding(s)" "importjs (\`\$\`)" "1 failing"
+# shellcheck disable=SC2016 # a nim operator name, not a shell expansion
+run_case 'a proc `$` after the binding is not admitted by its row' 1 \
+	"VIOLATION editor-core-binds-no-foreign-function: 1 finding(s)" 'importjs (`$`)' "1 failing"
 
 plant window-overload "$(window '  proc plantedJs(x: int): cstring {.importjs: "String(@)".}')"
 table="${scratch}/window-overload.nim"
@@ -290,7 +291,7 @@ run_case "a '#' in a string, then a pragma on the same line, is seen" 1 \
 plant hash-pattern 'proc idJs(x: cstring): cstring {.importjs: "#".}'
 table="${scratch}/hash-pattern.nim"
 make_admission "${table}"
-run_case "{.importjs: \"#\".} is seen" 1 \
+run_case '{.importjs: "#".} is seen' 1 \
 	"VIOLATION editor-core-binds-no-foreign-function" "importjs (idJs)" "1 failing"
 
 plant hash-char 'proc charC(c = '"'#'"'): cint {.importc: "charC".}'
