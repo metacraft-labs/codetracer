@@ -829,12 +829,33 @@ proc namedPath(path: cstring): NamedPath =
   result.isFolder = isFolderPath(whole)
   result.folder = if result.isFolder: whole else: pathFolder(whole)
 
+proc environmentChanges(options: JsObject): JsObject {.importjs: """(function (o) {
+    const out = { changes: [], removes: false };
+    if (!o || o.env === undefined || o.env === null) return out;
+    const e = o.env, here = process.env;
+    for (const k of Object.keys(e))
+      if (here[k] !== String(e[k])) out.changes.push([k, String(e[k])]);
+    for (const k of Object.keys(here))
+      if (!Object.prototype.hasOwnProperty.call(e, k)) { out.removes = true; break; }
+    return out; })(#)""".}
+  ## What spawn options' `env`, which replaces this process's environment,
+  ## changes in it: the variables it sets or changes, and whether it also
+  ## takes any away.
+
 proc judgedFolderOptions(gate: TrustGate): JsObject =
   ## The spawn options of a start that names no folder to run in: it runs in
   ## the folder that was judged for it, when one was, so that what is judged
   ## and shown as its folder is where its tools look for their settings.
   ## Otherwise, and with the switch off, in this process's folder as before.
   if gate.folder.len > 0: js{cwd: cstring(gate.folder)} else: js{}
+
+proc folderGone(gate: TrustGate; what: string): string =
+  ## For a start given the folder judged for it that failed to spawn: the
+  ## line that says the folder is gone, when it is, rather than the spawn's
+  ## own error, which names the program (`ct`) and not the folder.
+  if gate.folder.len > 0 and not isFolderPath(cstring(gate.folder)):
+    "Not run: " & what & ". The folder it was to run in is gone: " & gate.folder
+  else: ""
 
 proc inJudgedFolder(gate: TrustGate; named: NamedPath): cstring =
   ## The named path as it lies in the folder that was judged for it: the
@@ -846,7 +867,8 @@ proc inJudgedFolder(gate: TrustGate; named: NamedPath): cstring =
 proc refusalToStart(kind: workspace_trust.StartKind; what: string;
                     args: seq[cstring]; cwd: cstring;
                     program = cstring"";
-                    env: seq[tuple[name, value: string]] = @[]): Future[TrustGate] {.async.} =
+                    env: seq[tuple[name, value: string]] = @[];
+                    envHidden = false): Future[TrustGate] {.async.} =
   ## "" when the project's program may start now (`program`, `ct` when ""); otherwise the line that
   ## says why not and how to allow it (Workspace-Trust.md §2.1, §2.3). Asked
   ## last before the start, so that nothing is awaited between the answer and
@@ -859,7 +881,7 @@ proc refusalToStart(kind: workspace_trust.StartKind; what: string;
       workspace_trust.StartCommand(
         program: if program.len > 0: $program else: $codetracerExe, args: words,
         cwd: (if cwd.isNil: "" else: $cwd),
-        env: env))
+        env: env, envHidden: envHidden))
     case answer.grant
     of workspace_trust.sgRefused:
       return TrustGate(refusal: workspace_trust.notStarted(answer, what))
@@ -1917,6 +1939,12 @@ proc onNewRecord*(sender: js,
       @[cstring"build"].concat(buildArgs),
       judgedFolderOptions(buildGate)
     )
+    if not buildProcessResult.isOk:
+      let gone = buildGate.folderGone("build command")
+      if gone.len > 0:
+        mainWindow.webContents.send "CODETRACER::failed-record",
+          forLoadTab(js{errorMessage: cstring(gone)})
+        return
 
 
     if buildProcessResult.isOk:
@@ -1968,9 +1996,18 @@ proc onNewRecord*(sender: js,
   if not checkRecordLaunch(
       codetracerExe, recordTargetOf(recordArgs), response.options):
     return
+  # `options.env` replaces the environment (a re-record builds it from the
+  # recording's own): the question shows what it changes, and a start that
+  # also takes variables away is not offered "Run this once".
+  let envChange = environmentChanges(response.options)
+  var shownEnv: seq[tuple[name, value: string]]
+  for i in 0 ..< envChange.changes.length.to(int):
+    let pair = envChange.changes[i]
+    shownEnv.add ($pair[0].to(cstring), $pair[1].to(cstring))
   let gate = await refusalToStart(workspace_trust.skRecord, "recording",
     @[cstring"record"].concat(finalRecordArgs),
-    response.options["cwd"].to(cstring))
+    response.options["cwd"].to(cstring), env = shownEnv,
+    envHidden = envChange.removes.to(bool))
   if gate.refusal.len > 0:
     mainWindow.webContents.send "CODETRACER::failed-record",
       forLoadTab(js{errorMessage: cstring(gate.refusal)})
@@ -2127,6 +2164,11 @@ proc onRunTest*(sender: JsObject, response: RunTestOptions) {.async.} =
     testArgs[2] = gate.inJudgedFolder(testNamed)
     let outcome = await readProcessOutcome(codetracerExe, testArgs,
       judgedFolderOptions(gate), started = endsOnWithdrawal(gate, "test"))
+    if outcome.spawnError.len > 0:
+      let gone = gate.folderGone("test recording")
+      if gone.len > 0:
+        settle(cstring"", cstring(gone))
+        return
     if outcome.spawnError.len == 0 and outcome.signal.len == 0 and
        outcome.exitCode == 0:
       let output = outcome.stdout

@@ -93,6 +93,8 @@ proc envCopy(source: JsObject): JsObject {.importjs: "Object.assign({}, #)".}
 proc envSet(env: JsObject, key: cstring, value: cstring) {.importjs:
   "(#[#] = #)".}
 proc envDelete(env: JsObject, key: cstring) {.importjs: "(delete #[#])".}
+proc inherited(name: cstring): bool {.importjs: "(process.env[#] !== undefined)".}
+  ## This process's environment has `name`.
 proc spawnChild(command: cstring, args: JsObject, options: JsObject): JsObject {.
   importjs: "require('child_process').spawn(#, #, #)".}
 proc absoluteFile(path: cstring): cstring {.importjs: "require('path').resolve(#)".}
@@ -549,6 +551,11 @@ proc launchUnderHcr(configName: string) {.async.} =
       shown.env.add (socketEnvName, socketPath)
     else:
       shown.env.add ("REPRO_HCR_AGENT_DLL", $settings.agentDll)
+    # ...and what it takes away from it (below), which the dialog does not
+    # show: then "Run this once" is not offered.
+    shown.envHidden = inherited(cstring"CODETRACER_HCR_SESSION_DIR") or
+      (if platform == "linux": inherited(cstring"REPRO_HCR_AGENT_DLL")
+       else: inherited(cstring(socketEnvName)))
     let answer = await workspace_trust.askToStart(mainWindow,
       workspace_trust.skTask, shown)
     if answer.grant == workspace_trust.sgRefused:

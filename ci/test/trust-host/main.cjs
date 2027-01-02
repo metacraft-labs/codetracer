@@ -23,6 +23,7 @@ const host = require(process.env.CT_TRUST_HOST_MODULE);
 const trustedList = path.join(work, 'trusted'), calls = path.join(work, 'calls');
 const unreadable = path.join(work, 'unreadable');
 const swap = path.join(work, 'swap');  // while it is there, each answer re-points the link
+const vanish = path.join(work, 'vanish');  // names a folder each answer moves aside
 const W = path.join(work, 'projects', 'app');        // the open workspace
 const other = path.join(work, 'projects', 'other');  // a folder beside it, never trusted here
 const link = path.join(work, 'link-to-app');         // leads to the workspace when judged
@@ -30,6 +31,7 @@ fs.writeFileSync(path.join(work, 'ct-trust'), `#!/bin/sh
 printf '%s\\n' "$*" >> '${calls}'
 [ -e '${unreadable}' ] && exit 3
 [ -e '${swap}' ] && ln -sfn '${other}' '${link}'
+[ -e '${vanish}' ] && d="$(cat '${vanish}')" && [ -d "$d" ] && mv "$d" "$d.moved"
 f="$5"
 if grep -qxF -- "$f" '${trustedList}' 2>/dev/null; then t=true; at="$f"; since=2026-12-31T00:00:00Z
 else t=false; at=; since=; fi
@@ -71,7 +73,7 @@ function twin(name, mark) {
 const both = (f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8').split('\n') : []);
 const lineFor = (folder) => `ct trust add ${folder}`;
 function fresh(...trusted) {
-  sent = []; trust(...trusted); gone(unreadable); gone(swap);
+  sent = []; trust(...trusted); gone(unreadable); gone(swap); gone(vanish);
   fs.unlinkSync(link); fs.symlinkSync(W, link);
   host.useFolder(W);
 }
@@ -90,6 +92,22 @@ async function main() {
     const text = said('CODETRACER::build-stderr').map((p) => p.data).join('');
     check(!!code && code.code === 126 && !fs.existsSync(ran) && text.includes(lineFor(W)),
       'a build in a restricted workspace runs nothing and names its ct trust add line');
+    // A question that fails refuses, saying how and about which folder.
+    fresh(W); gone(ran); host.breakQuestion(true);
+    host.build(`pwd -P > '${ran}'`, W);
+    await until(() => said('CODETRACER::build-code').length > 0);
+    host.breakQuestion(false);
+    const broke = said('CODETRACER::build-stderr').map((p) => p.data).join('');
+    check(broke.includes('the question broke') && broke.includes(`, about ${W}`) && !fs.existsSync(ran),
+      'a build whose question fails runs nothing and says how, and about which folder');
+    // ...and, naming no folder of its own, about the one it would run in.
+    fresh(W); gone(ran); host.breakQuestion(true);
+    host.build(`pwd -P > '${ran}'`, '');
+    await until(() => said('CODETRACER::build-code').length > 0);
+    host.breakQuestion(false);
+    const brokeHere = said('CODETRACER::build-stderr').map((p) => p.data).join('');
+    check(brokeHere.includes('the question broke') && brokeHere.includes(`, about ${process.cwd()}`) && !fs.existsSync(ran),
+      'a build naming no folder whose question fails names the folder it would have run in');
     swapping(); gone(ran);
     host.build(`pwd -P > '${ran}'`, link);
     check(await until(() => firstLine(ran) !== '') && firstLine(ran) === W,
@@ -258,6 +276,17 @@ while [ $# -gt 0 ]; do [ "$1" = --socket ] && : > "$2"; shift; done\nsleep 3\n`,
     check((recLines()[0] || '').startsWith(`record-test test_it ${path.join(W, 'case_test.py')} `),
       'a test recording in a trusted workspace records the test file in the folder judged');
     check(recLines()[1] === W, 'a test recording runs in the folder judged, where its tools look for their settings');
+    // The folder judged is moved away while `ct` answers: the start says so,
+    // naming the folder, not that `ct` could not be started.
+    const vanishing = path.join(W, 'vanishing');
+    fs.mkdirSync(vanishing, { recursive: true });
+    fs.writeFileSync(path.join(vanishing, 'case_test.py'), 'def test_it(): pass\n');
+    fresh(W, vanishing); gone(recorderMark); fs.writeFileSync(vanish, vanishing);
+    await host.runTest(undefined, { testName: 'test_it', path: path.join(vanishing, 'case_test.py'), line: 1, column: 1 });
+    const settledGone = said('CODETRACER::test-run-settled').map((p) => JSON.stringify(p)).join('');
+    check(settledGone.includes('is gone') && settledGone.includes(vanishing) && !fs.existsSync(recorderMark),
+      'a test recording whose folder is gone by the time it starts says so, naming the folder');
+    gone(vanish);
     fs.writeFileSync(path.join(W, 'prog.c'), 'int main(void) { return 0; }\n');
     fs.writeFileSync(path.join(other, 'prog.c'), 'int main(void) { return 0; }\n');
     fresh(); gone(recorderMark); host.forgetRecordProcess();
@@ -276,6 +305,16 @@ while [ $# -gt 0 ]; do [ "$1" = --socket ] && : > "$2"; shift; done\nsleep 3\n`,
       'a build before a recording in a trusted workspace builds the file in the folder judged');
     check(recLines()[recLines().indexOf(`build ${path.join(W, 'prog.c')}`) + 1] === W,
       'a build before a recording runs in the folder judged, where its tools look for their settings');
+    // The folder judged is moved away while `ct` answers: the build says so.
+    const vanishingBuild = path.join(W, 'vanishing-build');
+    fs.mkdirSync(vanishingBuild, { recursive: true });
+    fs.writeFileSync(path.join(vanishingBuild, 'prog.c'), 'int main(void) { return 0; }\n');
+    fresh(W, vanishingBuild); gone(recorderMark); host.forgetRecordProcess(); fs.writeFileSync(vanish, vanishingBuild);
+    await host.newRecord(undefined, { filename: path.join(vanishingBuild, 'prog.c'), args: [], options: {}, projectOnly: false, recordBackend: '' });
+    const failedGone = said('CODETRACER::failed-record').map((p) => JSON.stringify(p)).join('');
+    check(failedGone.includes('is gone') && failedGone.includes(vanishingBuild) && !recLines().some((l) => l.startsWith('build ')),
+      'a build whose folder is gone by the time it starts says so, naming the folder');
+    gone(vanish); host.forgetRecordProcess();
     // A program named relative to the folder the recording runs in: taken
     // in that folder, not in this process's.
     // (A script, which needs no build: the build step looks for a relative
@@ -339,7 +378,7 @@ while [ $# -gt 0 ]; do [ "$1" = --socket ] && : > "$2"; shift; done\nsleep 3\n`,
     'ct was only asked, never told to record a decision');
 
   console.log(`CHECKS: ${checks}`);
-  if (failed > 0 || checks !== 35) process.exitCode = 1;
+  if (failed > 0 || checks !== 39) process.exitCode = 1;
   fs.rmSync(work, { recursive: true, force: true });
 }
 // Nothing may hold the job: the whole suite takes a few seconds.

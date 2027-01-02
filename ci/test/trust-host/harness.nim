@@ -55,6 +55,16 @@ module.exports.runTest = toJs(onRunTest)
 # `CODETRACER::new-record` (sender, {filename, args, options, projectOnly,
 # recordBackend}): `ct build <file>` first for a file that is no program.
 module.exports.newRecord = toJs(onNewRecord)
+var keptWorkspace: proc(): string = nil
+module.exports.breakQuestion = proc(broken: bool) =
+  ## Makes the next questions fail (the workspace cannot be told), and
+  ## mends them again.
+  if broken:
+    keptWorkspace = workspace_trust.openWorkspace
+    workspace_trust.openWorkspace = proc(): string =
+      raise newException(IOError, "the question broke")
+  else:
+    workspace_trust.openWorkspace = keptWorkspace
 module.exports.forgetRecordProcess = proc() =
   ## The recording a case started is not the next case's.
   data.recordProcess = nil

@@ -180,6 +180,9 @@ type StartCommand* = object
   cwd*: string
   env*: seq[tuple[name, value: string]]
     ## The variables it sets or changes, not the whole environment.
+  envHidden*: bool
+    ## It also takes variables of this process's environment away, which
+    ## `env` cannot show: "Run this once" is not offered for it (§2.3).
   also*: seq[StartCommand]
     ## Programs the same start runs beside it (a coordinator, a server).
 
@@ -451,6 +454,8 @@ when defined(ctIndex):
     if answer.folder.len > 0: answer.folder else: cwd
 
   proc processFolder(): cstring {.importjs: "process.cwd()".}
+  proc processFolderIfAny(): cstring {.importjs:
+    "(() => { try { return process.cwd(); } catch (e) { return ''; } })()".}
   proc platformShell(): cstring {.importjs: """(process.platform === 'win32'
     ? (process.env.ComSpec || 'cmd.exe') : '/bin/sh')""".}
   proc onWindows(): bool {.importjs: "(process.platform === 'win32')".}
@@ -459,6 +464,12 @@ when defined(ctIndex):
     ## The folder a start runs in, as the dialog shows it: the main process's
     ## own when the caller names none, as a spawn without `cwd` does.
     if cwd.len > 0: cwd else: $processFolder()
+
+  proc aboutFolder(cwd: string): string =
+    ## ", about <the folder a start runs in>" for a refusal, never failing:
+    ## the main process's own folder can be gone.
+    let folder = if cwd.len > 0: cwd else: $processFolderIfAny()
+    if folder.len > 0: ", about " & folder else: ""
 
   proc shellCommand*(command, cwd: string): StartCommand =
     ## What Node runs for `spawn(command, {shell: true})`, as the dialog
@@ -558,7 +569,8 @@ when defined(ctIndex) and defined(server):
       let problem = getCurrentExceptionMsg()
       errorPrint "ct host: workspace trust: the question failed: ", problem
       return StartAnswer(grant: sgRefused,
-        verdict: StartVerdict(reason: Unreadable, detail: problem))
+        verdict: StartVerdict(reason: Unreadable, detail: problem &
+          aboutFolder(command.cwd)))
 
   proc askToStartMain*(kind: StartKind; command: StartCommand):
       Future[StartAnswer] =
@@ -1024,7 +1036,8 @@ when defined(ctIndex) and not defined(server):
       # answer in time, or its answer could not be read.
       # Nothing to run once: no folder is known that "Run this once" would
       # be for.
-      let unread = StartVerdict(reason: Unreadable, detail: v.problem)
+      let unread = StartVerdict(reason: Unreadable, detail: v.problem &
+        (if w.folder.len > 0: ", about " & w.folder else: ""))
       infoPrint "index: workspace trust: no ", $kind, ": ", unread.reason,
         ": ", unread.detail
       return unread
@@ -1076,7 +1089,8 @@ when defined(ctIndex) and not defined(server):
     var answer = StartAnswer(grant: sgRefused, verdict: verdict)
     if verdict.allowed:
       return await trustReaches(window, kind, command.cwd, verdict)
-    if not verdict.mayRunOnce: return answer
+    # "Run this once" shows the exact environment changes, or is not offered.
+    if not verdict.mayRunOnce or command.envHidden: return answer
     let id = window.id.to(int)
     if id notin windows: return answer
     let w = windows[id]
@@ -1115,7 +1129,8 @@ when defined(ctIndex) and not defined(server):
       let problem = getCurrentExceptionMsg()
       errorPrint "index: workspace trust: the question failed: ", problem
       return StartAnswer(grant: sgRefused,
-        verdict: StartVerdict(reason: Unreadable, detail: problem))
+        verdict: StartVerdict(reason: Unreadable, detail: problem &
+          aboutFolder(command.cwd)))
 
   proc askToStartMain*(kind: StartKind; command: StartCommand):
       Future[StartAnswer] =

@@ -945,6 +945,60 @@ async function main() {
     done(project);
   }
 
+  { // a recording whose options replace the environment: "Run this once"
+    // shows exactly what they change
+    const w = await answering('declined');
+    fs.writeFileSync(path.join(folder, 'env_case.py'), 'print(1)\n');
+    fs.rmSync(recorderMark, { force: true }); trust.forgetRecordProcess();
+    const env = { ...process.env, CT_CASE_ADDED: 'yes' };
+    const run = trust.newRecord(undefined, { filename: path.join(folder, 'env_case.py'), args: [], options: { cwd: folder, env }, projectOnly: false, recordBackend: '' });
+    const d = await shown(w.project);
+    check(!!d && await js(d, 'document.getElementById("runOnceEnv").textContent') === 'CT_CASE_ADDED=yes',
+      'a recording whose environment adds a variable shows exactly that change for "Run this once"');
+    if (d) key(d, 'Escape');
+    await Promise.race([run, wait(4000)]);
+    check(!fs.existsSync(recorderMark), 'and, answered "not now", records nothing');
+    trust.forgetRecordProcess();
+    finished(w);
+  }
+
+  { // ...and one that also takes a variable away is not offered it
+    process.env.CT_CASE_KEPT = 'here';
+    try {
+    const w = await answering('declined');
+    const env = { ...process.env };
+    delete env.CT_CASE_KEPT;
+    fs.rmSync(recorderMark, { force: true }); trust.forgetRecordProcess();
+    const run = trust.newRecord(undefined, { filename: path.join(folder, 'env_case.py'), args: [], options: { cwd: folder, env }, projectOnly: false, recordBackend: '' });
+    const d = await shown(w.project);
+    if (d) key(d, 'Escape');
+    await Promise.race([run, wait(4000)]);
+    const failed = w.said('CODETRACER::failed-record').map((p) => JSON.stringify(p)).join('');
+    check(!d && failed.includes('ct trust') && !fs.existsSync(recorderMark),
+      'a recording whose environment also takes a variable away asks nothing, records nothing and says how to trust the folder');
+    trust.forgetRecordProcess();
+    finished(w);
+    } finally { delete process.env.CT_CASE_KEPT; }
+  }
+
+  { // a launch under hot code reload that would take an inherited variable
+    // away from its program is not offered "Run this once" either
+    fs.rmSync(path.join(work, 'coordinator-ran'), { force: true });
+    process.env.CODETRACER_HCR_SESSION_DIR = path.join(work, 'inherited-session');
+    try {
+      trust.useFolder(folder);
+      const w = await answering('declined');
+      const launched = trust.launchUnderHcr('live');
+      const d = await shown(w.project);
+      if (d) key(d, 'Escape');
+      await Promise.race([launched, wait(4000)]);
+      const refused = w.said('CODETRACER::hcr-session-status').find((p) => String(p.status) === 'hcr-launch-restricted');
+      check(!d && !!refused && String(refused.message).includes('ct trust') && !fs.existsSync(path.join(work, 'coordinator-ran')),
+        'a launch under hot code reload that takes an inherited variable away asks nothing, starts nothing and says how to trust the folder');
+      finished(w);
+    } finally { delete process.env.CODETRACER_HCR_SESSION_DIR; trust.useFolder(null); }
+  }
+
   { // when the question itself fails, nothing starts, and the verdict says how it failed
     const project = await fresh('trusted');
     await wait(300);
@@ -953,7 +1007,8 @@ async function main() {
       fs.writeFileSync(path.join(work, marker), '');
       const v = JSON.parse(await trust.mayStart(project, 'task'));
       fs.rmSync(path.join(work, marker), { force: true });
-      check(v.allowed === false && v.reason === unreadable && v.detail === text && v.mayRunOnce === false, what);
+      // The folder it is about is named too (the window's).
+      check(v.allowed === false && v.reason === unreadable && v.detail === `${text}, about ${folder}` && v.mayRunOnce === false, what);
     };
     await failing('fails', 'ct trust answer did not answer', 'a ct that exits with an error starts nothing, and says so');
     await failing('garbage', 'the answer was not JSON', 'an answer that is not JSON starts nothing, and says so');
@@ -961,7 +1016,7 @@ async function main() {
     trust.useCt(path.join(work, 'no-such-ct'));
     const v = JSON.parse(await trust.mayStart(project, 'task'));
     trust.useCt(ct);
-    check(v.allowed === false && v.reason === unreadable && v.detail === 'ct could not be started',
+    check(v.allowed === false && v.reason === unreadable && v.detail === `ct could not be started, about ${folder}`,
       'a ct that cannot be started starts nothing, and says so');
     done(project);
   }
@@ -1050,7 +1105,7 @@ async function main() {
 
   fs.rmSync(work, { recursive: true, force: true });
   console.log(`CHECKS: ${checks}`);
-  app.exit(failed > 0 || checks !== 117 ? 1 : 0);
+  app.exit(failed > 0 || checks !== 121 ? 1 : 0);
 }
 
 app.whenReady().then(main).catch((e) => { console.log(`  [FAILED] the suite raised: ${e && e.stack || e}`); app.exit(1); });
