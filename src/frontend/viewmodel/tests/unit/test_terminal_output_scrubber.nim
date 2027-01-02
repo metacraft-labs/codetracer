@@ -10,8 +10,9 @@
 import std/[json, options, strutils, tables, unittest]
 import ../../../../common/assertion_tally
 
-import isonim/core/[async_compat, signals]
+import isonim/core/[async_compat, computation, signals]
 import isonim/testing/mock_dom
+import isonim/viewmodel
 
 import ../../backend/[backend_service, mock_backend]
 import ../../store/[replay_data_store, types]
@@ -26,7 +27,8 @@ import ../../views/[isonim_terminal_output_view, isonim_cell_history_view]
 
 # Single-line declaration read by `ci/lib/run-nim-test-lane.sh`.
 # 343 -> 342 (2026-12-31): `CellHistoryHeading` was deleted (only tests read it).
-const ExpectedAssertions = 342
+# 342 -> 365: the cases of the ViewModel's own origin and tick.
+const ExpectedAssertions = 365
 
 var countedAssertions = 0
 
@@ -529,6 +531,105 @@ suite "Terminal Output Scrubber §5.4: Kitty APC & Sixel DCS graphics attributio
     ck cellVm.entries.val[0].attribution.hasOrigin
     ck cellVm.entries.val[0].attribution.originLocation.procName == "ImageWidget.render"
 
+suite "Terminal Output position: the current tick derives from the debugger":
+  # The pane's position is the store's debugger position, read through a
+  # memo; the scrubber's landing is a reaction to that memo. A position the
+  # pane holds itself (a materialized live history, which has no engine to
+  # move) is the only local one, and the next MOVE of the debugger ends it.
+
+  proc jumpCount(backend: MockBackendService): int =
+    for c in backend.receivedCommands:
+      if c.command == "ct/event-jump":
+        inc result
+
+  proc screenEvents(): seq[TerminalOutputEvent] =
+    @[mkEv("\e[?1049h\e[1;1Ha", 10'u64, 0),
+      mkEv("\e[1;1Hb", 20'u64, 1),
+      mkEv("\e[1;1Hc", 30'u64, 2),
+      mkEv("\e[?1049l", 40'u64, 3)]
+
+  proc liveHistoryVm(store: ReplayDataStore): TerminalOutputVM =
+    ## A pane over three captured live writes (ticks 1000, 1100, 1200).
+    result = createTerminalOutputVM(store)
+    result.captureLiveHistory = true
+    for chunk in ["\e[?1049h\e[1;1Hone", "\e[1;1Htwo", "\e[1;1Hthree"]:
+      result.feedLiveOutput(chunk)
+      result.flushLiveHistoryChunk(force = true)
+    result.materializeLiveHistory()
+
+  test "the current tick is derived from the store, not a signal a host writes":
+    ck (TerminalOutputVM().currentRRTicks is Memo[uint64])
+
+  test "the shown write follows the debugger's tick":
+    let backend = newMockBackendService(autoRespond = true)
+    let store = createReplayDataStore(backend.toBackendService())
+    let termVm = createTerminalOutputVM(store)
+    termVm.setEvents(screenEvents())
+    ck termVm.shownWrite.val == -1
+    store.updateDebuggerPosition(20'u64)
+    ck termVm.currentRRTicks.val == 20'u64
+    ck termVm.shownWrite.val == 1
+    store.updateDebuggerPosition(40'u64)
+    ck termVm.shownWrite.val == 3
+    termVm.dispose()
+
+  test "a scrub lands once per move, and a change that is not a move lands nothing":
+    let backend = newMockBackendService(autoRespond = true)
+    let store = createReplayDataStore(backend.toBackendService())
+    let termVm = createTerminalOutputVM(store)
+    termVm.setEvents(screenEvents())
+    backend.clearReceivedCommands()
+    termVm.scrubTo(2)
+    ck backend.jumpCount() == 1
+    ck termVm.scrubInFlight
+    # The pointer crosses write 1 while the move is in flight: it waits.
+    termVm.scrubTo(1)
+    ck backend.jumpCount() == 1
+    # The debugger's location changes at the same tick: not a move.
+    store.updateDebuggerPosition(0'u64, file = "elsewhere.nim", line = 3)
+    ck backend.jumpCount() == 1
+    ck termVm.scrubInFlight
+    # The move lands: the waiting write is sent, once.
+    store.updateDebuggerPosition(30'u64)
+    ck backend.jumpCount() == 2
+    store.updateDebuggerPosition(30'u64, file = "elsewhere.nim", line = 4)
+    ck backend.jumpCount() == 2
+    # Its own landing ends the drag's queue: nothing more is sent.
+    store.updateDebuggerPosition(20'u64)
+    ck backend.jumpCount() == 2
+    ck termVm.shownWrite.val == 1
+    termVm.dispose()
+
+  test "a live-history position stays until the debugger moves":
+    let backend = newMockBackendService(autoRespond = true)
+    let store = createReplayDataStore(backend.toBackendService())
+    let termVm = liveHistoryVm(store)
+    ck termVm.events.val.len == 3
+    termVm.jumpToEvent(1)
+    ck termVm.currentRRTicks.val == 1100'u64
+    # A debugger change that is not a move leaves the pane where it is.
+    store.updateDebuggerPosition(0'u64, file = "elsewhere.nim", line = 3)
+    ck termVm.currentRRTicks.val == 1100'u64
+    # A move takes the pane back to the debugger, and coming back to the
+    # earlier tick does not bring the held position back.
+    store.updateDebuggerPosition(500'u64)
+    ck termVm.currentRRTicks.val == 500'u64
+    store.updateDebuggerPosition(0'u64)
+    ck termVm.currentRRTicks.val == 0'u64
+    termVm.dispose()
+
+  test "nothing breaks when there is no store":
+    let termVm = createTerminalOutputVM(nil)
+    termVm.setEvents(screenEvents())
+    ck termVm.currentRRTicks.val == 0'u64
+    ck termVm.shownWrite.val == -1
+    termVm.dispose()
+    let liveVm = liveHistoryVm(nil)
+    liveVm.jumpToEvent(2)
+    ck liveVm.currentRRTicks.val == 1200'u64
+    ck liveVm.shownWrite.val == 2
+    liveVm.dispose()
+
 suite "Terminal Output & Cell History IsoNim DOM Views (MockRenderer)":
 
   proc findAllByAttr(n: MockNode; attr, val: string): seq[MockNode] =
@@ -636,7 +737,7 @@ suite "Terminal Output & Cell History IsoNim DOM Views (MockRenderer)":
     ck not termVm.rawOverlayOpen.val
 
     # Screen view renders Kitty graphics overlay at write 1
-    termVm.setCurrentRRTicks(200'u64)
+    store.updateDebuggerPosition(200'u64)
     let overlays = findAllByClass(termPanel, "terminal-graphics-overlay")
     ck overlays.len == 1
     ck overlays[0].attributes.getOrDefault("data-graphics-protocol", "") == "kitty"
@@ -661,9 +762,9 @@ suite "Terminal Output & Cell History IsoNim DOM Views (MockRenderer)":
     # preserves shownWrite on the materialized write across the landing tick.
     termVm.pinWriteFromExternalJump(1)
     ck termVm.shownWrite.val == 1
-    termVm.setCurrentRRTicks(150'u64)
+    store.updateDebuggerPosition(150'u64)
     ck termVm.shownWrite.val == 1
-    termVm.setCurrentRRTicks(100'u64)
+    store.updateDebuggerPosition(100'u64)
     ck termVm.shownWrite.val == 0
 
     # Full-pane Raw view fallback still works cleanly (pills & Hex/ASCII + stderr filter)
@@ -753,7 +854,7 @@ suite "Terminal Output & Cell History IsoNim DOM Views (MockRenderer)":
     let row2 = "\e[3;1H  ⏮ ⏴ ⏵   │   return 0     │ ok   "
     let row3 = "\e[4;1H  plain   │   pass         │ done "
     termVm.setEvents(@[mkEv(row0 & row1 & row2 & row3, 100'u64, 0)], cols = 38, rows = 4)
-    termVm.setCurrentRRTicks(100'u64)
+    store.updateDebuggerPosition(100'u64)
     termVm.setView(tvScreen)
     termVm.selectScreenCell(4, 1)
 
@@ -793,7 +894,7 @@ suite "Terminal Output & Cell History IsoNim DOM Views (MockRenderer)":
       let ticks = uint64(100 + (i div 2) * 10)
       evs.add mkEv("\e[1;1Hstep-" & $i, ticks, i)
     termVm.setEvents(evs, cols = 40, rows = 6)
-    termVm.setCurrentRRTicks(evs[^1].rrTicks)
+    store.updateDebuggerPosition(evs[^1].rrTicks)
     termVm.setView(tvScreen)
     ck termVm.shownWrite.val == 49
     let pctBefore = scrubberProgressPct(termVm)
@@ -804,7 +905,7 @@ suite "Terminal Output & Cell History IsoNim DOM Views (MockRenderer)":
     let pctAfter1 = scrubberProgressPct(termVm)
     ck pctBefore - pctAfter1 > 1.0 and pctBefore - pctAfter1 < 3.0
     # Landing the shared tick does NOT snap back to 49!
-    termVm.setCurrentRRTicks(evs[48].rrTicks)
+    store.updateDebuggerPosition(evs[48].rrTicks)
     ck termVm.shownWrite.val == 48
     # Another single click moves 48 -> 47, then forward 47 -> 48
     ck termVm.stepByteGroup(-1) == 47
@@ -820,7 +921,7 @@ suite "Terminal Output & Cell History IsoNim DOM Views (MockRenderer)":
     for i in 0 ..< 60:
       evs.add mkEv("\e[1;1H\e[32mframe-" & $i, uint64(100 + i * 10), i)
     termVm.setEvents(evs, cols = 40, rows = 6)
-    termVm.setCurrentRRTicks(evs[30].rrTicks)
+    store.updateDebuggerPosition(evs[30].rrTicks)
     termVm.setView(tvScreen)
 
     let r = MockRenderer()

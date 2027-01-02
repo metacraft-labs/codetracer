@@ -175,7 +175,7 @@ proc syncVisualReplaySessionIntoPlayerVM*() =
           panes.frame.loadFrameForDraw(
             initialVisualReplayIndexingDraw, seekSource = false),
       onError = proc(message: string) =
-        panes.frame.error.val = message)
+        panes.frame.showError(message))
 
 proc initVideoPlayerVM(store: ReplayDataStore = nil) =
   # The panes' model joins a picked pixel to its history and its shader,
@@ -284,7 +284,7 @@ when defined(js):
   ##   - ``picker``: true | false
   ##   - ``currentFrame``: int
   ##   - ``frameCount``: int
-  ##   - ``error``: string (sets frameVm.error)
+  ##   - ``error``: string (shown as frameVm.error, `showError`)
   ##   - ``imageSrc``: data URL forced as the frame image source
   ##   - ``visualReplayAvailable``: bool
   ##   - ``playerUrl``: string
@@ -440,7 +440,7 @@ proc initVideoPlayerVMWithStore*(store: ReplayDataStore) =
                 cf.add item.getInt(0)
               vm.frameVm.clearFrames.val = cf
             if scenario.hasKey("error"):
-              vm.frameVm.error.val = scenario["error"].getStr("")
+              vm.frameVm.showError(scenario["error"].getStr(""))
             if scenario.hasKey("imageSrc"):
               vm.frameVm.frameImageSrc.val = scenario["imageSrc"].getStr("")
             if scenario.hasKey("visualReplayAvailable"):

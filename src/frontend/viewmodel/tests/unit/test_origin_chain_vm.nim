@@ -41,6 +41,7 @@ import isonim/testing/mock_dom
 
 import ../../backend/[backend_service, mock_backend]
 import ../../store/[replay_data_store, types]
+from ../../store/stop_timeline import stopIdentityOf
 import ../../viewmodels/[
   origin_chain_types,
   origin_chain_vm,
@@ -51,6 +52,7 @@ import ../../viewmodels/[
 ]
 import ../../views/[state_view, isonim_state_view, isonim_scratchpad_view]
 from ../../input/pane_presses import pressState
+import ../../../test_support/mock_backend_hooks
 
 proc drain() =
   ## Flush whatever the reactive layer resolved synchronously.
@@ -139,18 +141,17 @@ suite "M4 — OriginChainVM.activeChain updates on response":
     check not originVM.loading.val
 
   test "test_origin_chain_vm_cancellation":
-    ## Mirrors M5 verification (cancellation): cancel bumps the
-    ## request counter so a late chain is ignored.
-    let (originVM, _, _, _) = makeOriginVM()
-    originVM.loading.val = true
-    let beforeId = originVM.latestRequestId.val
+    ## Mirrors M5 verification (cancellation): a chain that arrives after
+    ## the cancel is ignored.
+    let (originVM, _, _, mock) = makeOriginVM()
+    mock.deferResponses = true
+    originVM.onShowOrigin("stale", Location(file: "fixture.py", line: 3))
+    check originVM.loading.val
     originVM.onCancelLoad()
     check not originVM.loading.val
-    check originVM.latestRequestId.val == beforeId + 1
-    # Apply a stale response using the older id — should be ignored.
-    let chain = OriginChain(queryVariable: "stale")
-    originVM.applyChainResponse(chain, requestId = beforeId)
+    mock.settleDeferred(%*{"queryVariable": "stale", "hops": []})
     check originVM.activeChain.val.isNone
+    check not originVM.loading.val
 
 # ---------------------------------------------------------------------------
 # M4 V#3: test_origin_chain_vm_seek_to_hop_triggers_goto_ticks
@@ -1777,72 +1778,397 @@ suite "M86 — the origin badge and Pin to scratchpad, through the production br
     check second.chainEntries.val.len == 1
     check originVM.pinnedChains.val.len == 3
 
-  test "on the transport, a row's request is never the side panel's":
-    # The renderer applies `ct/originChain` answers from the DAP channel
-    # (`ui_js.nim`: `applyChainAnswer`, then `openSidePanel`;
-    # `rejectChainAnswer` for an answer with no chain). The DAP transport
-    # names every tracked request from INSIDE `send`, before it writes the
-    # frame (`dap.dispatchCtRequest` → the `trackCtRequests` hook → `ui_js`'s
-    # `noteChainRequestSent`). The backend below does exactly that in front
-    # of the mock, so the VM sees the hook at the moment the real transport
-    # calls it; a legacy menu, which sends on the mediator without the VM,
-    # is the hook called with no VM send around it.
-    let mock = newMockBackendService(autoRespond = true)
-    var originRef: OriginChainVM = nil
-    var sentIds = 0
-    let inner = mock.toBackendService()
-    let tracked = BackendService(
-      sendProc: proc(command: string;
-                     args: JsonNode): BackendFuture[JsonNode] =
-        if command == "ct/originChain" and not originRef.isNil:
-          inc sentIds
-          originRef.noteChainRequestSent("req-" & $sentIds)
-        inner.sendProc(command, args),
-      onEventProc: inner.onEventProc,
-      disconnectProc: inner.disconnectProc,
-    )
-    let store = createReplayDataStore(tracked)
-    let stateVM = createStateVM(store)
-    let originVM = createOriginChainVM(store)
-    originRef = originVM
+  test "a row's request is never the side panel's":
+    let (originVM, stateVM, _, mock) = makeOriginVM()
     wireOriginChainBridges(stateVM, originVM,
       proc(): ScratchpadVM = nil)
-    drain()
     let loc = Location(file: "fixture.py", line: 3)
+    mock.deferResponses = true
 
     # The badge: its answer is not the side panel's to show.
     stateVM.onLoadOriginChainProc("c", loc)
-    check sentIds == 1
+    check originChainRequests(mock).len == 1
     check not originVM.loading.val
-    check not originVM.applyChainAnswer(
-      parseOriginChain(twoHopChainPayload("c")), "req-1")
+    mock.settleDeferred(twoHopChainPayload("c"))
     check originVM.activeChain.val.isNone
     check not originVM.sidePanelOpen.val
 
-    # A legacy menu's request, then another row's badge while it is
-    # outstanding: the badge supersedes nothing, and its failed answer
-    # cancels nothing, so the menu's answer still lands in the side panel.
-    originVM.noteChainRequestSent("menu-1")
+    # A question of the side panel's, then another row's badge while it is
+    # out: the badge supersedes nothing, and its failed answer cancels
+    # nothing, so the question's answer still lands in the side panel.
+    originVM.onShowOrigin("x", loc)
     check originVM.loading.val
     stateVM.onLoadOriginChainProc("d", loc)
-    check sentIds == 2
-    check not originVM.rejectChainAnswer("req-2")
+    check originChainRequests(mock).len == 3
+    mock.settleDeferredAt(1, %*{})
     check originVM.loading.val
-    check originVM.applyChainAnswer(
-      parseOriginChain(twoHopChainPayload("x")), "menu-1")
+    check originVM.refusal.val == ""
+    mock.settleDeferred(twoHopChainPayload("x"))
     check originVM.activeChain.val.isSome and
       originVM.activeChain.val.get.queryVariable == "x"
     check not originVM.loading.val
 
     # The context menu: `StateVM.onShowOrigin` sends one request, through its
-    # bridge — the side panel's, which opens the panel and whose failed
+    # bridge: the side panel's, which opens the panel and whose failed
     # answer ends the wait.
+    originVM.closeSidePanel()
     stateVM.onShowOrigin("c", loc)
-    check sentIds == 3
+    check originChainRequests(mock).len == 4
     check originVM.sidePanelOpen.val
     check originVM.loading.val
-    check originVM.rejectChainAnswer("req-3")
+    mock.settleDeferred(%*{})
     check not originVM.loading.val
+
+const Fixture = Location(file: "fixture.py", line: 3)
+
+suite "the side panel's question: asked, answered, refused, dropped":
+
+  test "a late answer to a replaced question writes nothing, in either order":
+    for lateFirst in [true, false]:
+      let (vm, _, _, mock) = makeOriginVM()
+      mock.deferResponses = true
+      vm.onShowOrigin("c", Fixture)
+      vm.onShowOrigin("d", Fixture)
+      check mock.pendingDeferredCount == 2
+      if lateFirst:
+        mock.settleDeferredAt(0, twoHopChainPayload("c"))
+        check vm.activeChain.val.isNone
+        check vm.loading.val
+        mock.settleDeferredAt(0, twoHopChainPayload("d"))
+      else:
+        mock.settleDeferredAt(1, twoHopChainPayload("d"))
+        mock.settleDeferredAt(0, twoHopChainPayload("c"))
+      check vm.activeChain.val.isSome and
+        vm.activeChain.val.get.queryVariable == "d"
+      check not vm.loading.val
+
+  test "a late refusal of a replaced question is not shown":
+    let (vm, _, _, mock) = makeOriginVM()
+    mock.deferResponses = true
+    vm.onShowOrigin("c", Fixture)
+    vm.onShowOrigin("d", Fixture)
+    mock.settleDeferredAt(0, %*{"message": "no such variable: c"})
+    check vm.refusal.val == ""
+    check vm.loading.val
+
+  test "the same question asked twice is asked of the engine twice":
+    let (vm, _, _, mock) = makeOriginVM()
+    mock.deferResponses = true
+    vm.onShowOrigin("c", Fixture)
+    vm.onShowOrigin("c", Fixture)
+    check originChainRequests(mock).len == 2
+    check vm.breadcrumbStack.val.len == 1
+    # The first one's answer is replaced with it.
+    mock.settleDeferred(%*{})
+    check vm.loading.val
+    check vm.refusal.val == ""
+    mock.settleDeferred(twoHopChainPayload("c"))
+    check vm.activeChain.val.isSome
+    # And once it was answered.
+    vm.onShowOrigin("c", Fixture)
+    check originChainRequests(mock).len == 3
+    check vm.loading.val
+
+  test "the previous chain is not shown under a new question":
+    let (vm, _, _, mock) = makeOriginVM()
+    mock.deferResponses = true
+    check not vm.sidePanelShown()
+    vm.onShowOrigin("c", Fixture)
+    # The first question: the panel opens at once and says it is asking.
+    check vm.sidePanelShown()
+    check vm.panelNotice() == ChainAskingText
+    mock.settleDeferred(twoHopChainPayload("c"))
+    check vm.panelNotice() == ""
+    # The editor marks the chain's hops while the panel is open on it.
+    check vm.sidePanelShowsChain()
+    vm.onShowOrigin("d", Fixture)
+    check vm.activeChain.val.isNone
+    check vm.sidePanelShown()
+    check not vm.sidePanelShowsChain()
+    check vm.panelNotice() == ChainAskingText
+    mock.settleDeferred(twoHopChainPayload("d"))
+    check vm.sidePanelShowsChain()
+    check vm.activeChain.val.isSome and
+      vm.activeChain.val.get.queryVariable == "d"
+    check vm.panelNotice() == ""
+
+  test "a question with no chain shows why":
+    let reasons = {
+      # The desktop's transport passes on the body alone.
+      "variable not found: c": %*{"originErrorCode": 6101,
+        "message": "variable not found: c", "detail": nil},
+      # The others pass on the whole response.
+      # The panel's words first (spec §10), then the engine's.
+      ChainUnsupportedText & ": emulator (no hint)": %*{"success": false,
+        "message": "emulator (no hint)",
+        "body": {"originErrorCode": 6103,
+                 "message": "emulator (no hint)"}},
+      "the handler failed": %*{"success": false,
+        "message": "the handler failed"},
+      ChainUnansweredText: %*{"timedOut": true},
+      ChainRefusedText: %*{},
+    }
+    for (reason, answer) in reasons:
+      let (vm, _, _, mock) = makeOriginVM()
+      mock.deferResponses = true
+      vm.onShowOrigin("c", Fixture)
+      mock.settleDeferred(answer)
+      check vm.refusal.val == reason
+      check vm.panelNotice() == reason
+      check vm.sidePanelShown()
+      check not vm.sidePanelShowsChain()
+      check vm.activeChain.val.isNone
+      check not vm.loading.val
+      # The next question clears it.
+      vm.onShowOrigin("d", Fixture)
+      check vm.panelNotice() == ChainAskingText
+
+  test "a session with no engine says so at once and asks nothing":
+    let (vm, _, _, mock) = makeOriginVM()
+    mock.deferResponses = true
+    var running = false
+    vm.hasEngine = proc(): bool = running
+    vm.onShowOrigin("c", Fixture)
+    check vm.panelNotice() == NoEngineText
+    check vm.sidePanelShown()
+    check not vm.loading.val
+    check mock.findCommand("ct/originChain").isNone
+    # The breadcrumb asks once there is an engine.
+    running = true
+    vm.onSelectBreadcrumb(0)
+    check vm.panelNotice() == ChainAskingText
+    mock.settleDeferred(twoHopChainPayload("c"))
+    check vm.activeChain.val.isSome
+    # And an engine that stops takes the chain's place at the next question.
+    running = false
+    vm.onShowOrigin("d", Fixture)
+    check vm.activeChain.val.isNone
+    check vm.panelNotice() == NoEngineText
+
+  test "a row with no engine to ask sends nothing, and asks once there is one":
+    let (vm, _, _, mock) = makeOriginVM()
+    mock.deferResponses = true
+    var running = false
+    vm.hasEngine = proc(): bool = running
+    vm.loadRowChain("c", Fixture)
+    check mock.findCommand("ct/originChain").isNone
+    running = true
+    vm.loadRowChain("c", Fixture)
+    check mock.findCommand("ct/originChain").isSome
+
+  test "a question that could not be asked shows the transport's reason":
+    let (vm, _, _, mock) = makeOriginVM()
+    mock.deferResponses = true
+    vm.onShowOrigin("c", Fixture)
+    mock.failDeferred("the connection is gone")
+    check "the connection is gone" in vm.refusal.val
+    check not vm.loading.val
+
+  test "going back to a question the engine refused asks it again":
+    let (vm, _, _, mock) = makeOriginVM()
+    mock.deferResponses = true
+    vm.onShowOrigin("c", Fixture)
+    mock.settleDeferred(%*{"timedOut": true})
+    vm.onShowOrigin("d", Fixture)
+    mock.settleDeferred(twoHopChainPayload("d"))
+    vm.onSelectBreadcrumb(0)
+    check originChainRequests(mock).len == 3
+    check originChainRequests(mock)[2]["variableName"].getStr == "c"
+    check vm.activeChain.val.isNone
+    check vm.loading.val
+
+  test "the editor marks the hops of the chain shown, also of an earlier one":
+    let (vm, _, _, mock) = makeOriginVM()
+    mock.deferResponses = true
+    let first = twoHopChainPayload("c")
+    let second = twoHopChainPayload("d")
+    second["hops"].elems.setLen(1)
+    vm.onShowOrigin("c", Fixture)
+    check vm.chainHopMarks().len == 0
+    mock.settleDeferred(first)
+    let marks = vm.chainHopMarks()
+    check marks.len == 2
+    vm.onShowOrigin("d", Fixture)
+    check vm.chainHopMarks().len == 0
+    mock.settleDeferred(second)
+    check vm.chainHopMarks().len == 1
+    vm.onSelectBreadcrumb(0)
+    check vm.chainHopMarks() == marks
+    vm.closeSidePanel()
+    check vm.chainHopMarks().len == 0
+
+  test "an answer after the transport gave up is shown when it comes":
+    let (vm, _, store, mock) = makeOriginVM()
+    mock.deferResponses = true
+    proc event(variable: string): JsonNode =
+      %*{"kind": OriginEventName, "data": twoHopChainPayload(variable)}
+    vm.onShowOrigin("c", Fixture)
+    # Beside an answer that is still expected, the event changes nothing.
+    mock.emitEvent(event("c"))
+    check vm.loading.val
+    mock.settleDeferred(%*{"timedOut": true})
+    check vm.panelNotice() == ChainUnansweredText
+    mock.emitEvent(event("other"))
+    check vm.panelNotice() == ChainUnansweredText
+    mock.emitEvent(event("c"))
+    check vm.panelNotice() == ""
+    check vm.activeChain.val.isSome and
+      vm.activeChain.val.get.queryVariable == "c"
+    # Not after another question took its place.
+    vm.onShowOrigin("d", Fixture)
+    mock.settleDeferred(%*{"timedOut": true})
+    vm.onShowOrigin("e", Fixture)
+    mock.emitEvent(event("d"))
+    check vm.activeChain.val.isNone
+    check vm.loading.val
+    mock.settleDeferred(twoHopChainPayload("e"))
+    # The next page of a row's chain is no answer, and nor is the chain at
+    # another stop. Last, because a move queues requests of its own.
+    vm.onShowOrigin("c", Fixture)
+    mock.settleDeferred(%*{"timedOut": true})
+    vm.continuing.val = toHashSet(["row"])
+    mock.emitEvent(event("c"))
+    check vm.panelNotice() == ChainUnansweredText
+    vm.continuing.val = initHashSet[string]()
+    let asked = store.debugger.val
+    var moved = asked
+    moved.rrTicks = moved.rrTicks + 7
+    store.debugger.val = moved
+    mock.emitEvent(event("c"))
+    check vm.panelNotice() == ChainUnansweredText
+    store.debugger.val = asked
+    mock.emitEvent(event("c"))
+    check vm.panelNotice() == ""
+
+  test "a breadcrumb asked again at another stop is not doubled":
+    let (vm, _, store, mock) = makeOriginVM()
+    mock.deferResponses = true
+    vm.onShowOrigin("c", Fixture)
+    mock.settleDeferred(%*{"timedOut": true})
+    var dbg = store.debugger.val
+    dbg.rrTicks = dbg.rrTicks + 7
+    store.debugger.val = dbg
+    vm.onSelectBreadcrumb(0)
+    check vm.breadcrumbStack.val.len == 1
+    vm.onShowOrigin("c", Fixture)
+    check vm.breadcrumbStack.val.len == 1
+
+  test "a question answered before keeps that chain when it is refused later":
+    let (vm, _, _, mock) = makeOriginVM()
+    mock.deferResponses = true
+    vm.onShowOrigin("c", Fixture)
+    mock.settleDeferred(twoHopChainPayload("c"))
+    vm.onShowOrigin("c", Fixture)
+    mock.settleDeferred(%*{"timedOut": true})
+    check vm.panelNotice() == ChainUnansweredText
+    vm.onShowOrigin("d", Fixture)
+    mock.settleDeferred(twoHopChainPayload("d"))
+    vm.onSelectBreadcrumb(0)
+    check originChainRequests(mock).len == 3
+    check vm.activeChain.val.isSome and
+      vm.activeChain.val.get.queryVariable == "c"
+
+  test "an answer after the ViewModel is disposed writes nothing":
+    let (vm, _, _, mock) = makeOriginVM()
+    mock.deferResponses = true
+    vm.onShowOrigin("c", Fixture)
+    vm.dispose()
+    mock.settleDeferred(twoHopChainPayload("c"))
+    check vm.activeChain.val.isNone
+
+  test "an answer about the current stop is that row's chain too":
+    let (vm, _, store, mock) = makeOriginVM()
+    let stop = stopIdentityOf(store.debugger.val)
+    mock.deferResponses = true
+    vm.onShowOrigin("c", Fixture)
+    mock.settleDeferred(twoHopChainPayload("c"))
+    check vm.rowChainAt("c", stop).isSome
+    vm.onShowOrigin("d", Fixture, stepId = 3)
+    mock.settleDeferred(twoHopChainPayload("d"))
+    check vm.rowChainAt("d", stop).isNone
+
+suite "the engine's event beside the answer (the terminal's wait)":
+  # The terminal takes the chain from `ct/updated-origin-chain`; the
+  # response's own continuation runs before or after it.
+
+  test "the event and the answer end in the same state, whichever is first":
+    for eventFirst in [true, false]:
+      let (vm, _, store, mock) = makeOriginVM()
+      let stop = stopIdentityOf(store.debugger.val)
+      let chain = parseOriginChain(twoHopChainPayload("c"))
+      mock.deferResponses = true
+      vm.onShowOrigin("c", Fixture)
+      if eventFirst:
+        check vm.applyChainEvent(chain)
+        check not vm.loading.val
+        check vm.activeChain.val.isSome
+        mock.settleDeferred(twoHopChainPayload("c"))
+      else:
+        mock.settleDeferred(twoHopChainPayload("c"))
+        check not vm.loading.val
+        check vm.applyChainEvent(chain)
+      check vm.activeChain.val.isSome and
+        vm.activeChain.val.get.queryVariable == "c"
+      check not vm.loading.val
+      check vm.refusal.val == ""
+      check vm.rowChainAt("c", stop).isSome
+      # One event answers one question.
+      check not vm.applyChainEvent(chain)
+
+  test "the answer after the event does not bring back a chain that went":
+    let (vm, _, _, mock) = makeOriginVM()
+    mock.deferResponses = true
+    vm.onShowOrigin("c", Fixture)
+    check vm.applyChainEvent(parseOriginChain(twoHopChainPayload("c")))
+    vm.activeChain.val = none(OriginChain)
+    mock.settleDeferred(twoHopChainPayload("c"))
+    check vm.activeChain.val.isNone
+
+  test "an event inside the send answers the question":
+    let mock = newMockBackendService(autoRespond = true)
+    let inner = mock.toBackendService()
+    var vm: OriginChainVM = nil
+    var taken = 0
+    let store = createReplayDataStore(BackendService(
+      sendProc: proc(command: string;
+                     args: JsonNode): BackendFuture[JsonNode] =
+        if command == "ct/originChain" and vm.applyChainEvent(
+            parseOriginChain(twoHopChainPayload("c"))):
+          inc taken
+        inner.sendProc(command, args),
+      onEventProc: inner.onEventProc,
+      disconnectProc: inner.disconnectProc))
+    vm = createOriginChainVM(store)
+    vm.onShowOrigin("c", Fixture)
+    drain()
+    check taken == 1
+    # The response had no chain (`{}`), and came too late to say so.
+    check vm.activeChain.val.isSome
+    check vm.refusal.val == ""
+    check not vm.loading.val
+
+  test "an event for a question no longer asked writes nothing":
+    let (vm, _, _, mock) = makeOriginVM()
+    let chain = parseOriginChain(twoHopChainPayload("c"))
+    check not vm.applyChainEvent(chain)
+    mock.deferResponses = true
+    # Cancelled.
+    vm.onShowOrigin("c", Fixture)
+    vm.onCancelLoad()
+    check not vm.applyChainEvent(chain)
+    check vm.activeChain.val.isNone
+    # Replaced.
+    vm.onShowOrigin("c", Fixture)
+    vm.onShowOrigin("d", Fixture)
+    check not vm.applyChainEvent(chain)
+    check vm.activeChain.val.isNone
+    check vm.loading.val
+    # Refused.
+    vm.onShowOrigin("c", Fixture)
+    mock.settleDeferredAt(mock.pendingDeferredCount - 1, %*{"message": "no"})
+    check not vm.applyChainEvent(chain)
+    check vm.activeChain.val.isNone
+    check vm.refusal.val == "no"
 
 proc cutOffChainPayload(variable: string): JsonNode =
   ## The first request's answer when the request's time limit cut the walk

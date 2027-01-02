@@ -16,6 +16,7 @@
 
 import std/[json, strutils, tables, unittest]
 
+import nim_everywhere/async_compat
 import isonim/core/[signals, owner]
 import isonim/testing/mock_dom
 
@@ -153,16 +154,17 @@ suite "the debugger controls panel":
   test "run-tests is disabled while its run is pending":
     let mock = newMockBackendService(autoRespond = true)
     let store = createReplayDataStore(mock.toBackendService())
-    var finish: proc(succeeded: bool)
     var commands = defaultDebugCommands(store)
-    commands.runTests = proc(done: proc(succeeded: bool)) = finish = done
+    # The run's answer is an already-settled future, whose callbacks run when
+    # the loop is next driven, on both backends: the run goes until then.
+    commands.runTests = proc(): PlatformFuture[bool] = newCompletedFuture(true)
     let vm = createDebugControlsVM(store, commands)
     let panel = renderDebugControlsPanel[MockRenderer, MockNode](MockRenderer(), vm)
     let button = panel.byId("run-tests-image")
     check not button.disabled
     fireEvent(button, "click")
     check button.disabled
-    finish(true)
+    drainPlatformCallbacks()
     check not button.disabled
 
 suite "the topbar host":

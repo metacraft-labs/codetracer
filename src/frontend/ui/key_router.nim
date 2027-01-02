@@ -62,6 +62,7 @@ import ./video_player   # `videoPlayerHasFocus`, `currentVideoPlayerVM`
 import ./menu_keys
 import ../viewmodel/input/[dom_pointer, dom_pane_presses]
 import ./panel_host
+from ./origin_chain_runtime import showValueOriginOrSay
 from ../viewmodel/session_vm import SessionViewModel
 import ../viewmodel/keymap/alt_tap
 from ../viewmodel/keymap/keymap_selection import selectKeymap
@@ -437,8 +438,8 @@ proc sendValueOrigin(expression: cstring)
 proc dispatchShowValueOrigin*() =
   ## `editor.jump-to-value-origin` on the desktop — `Ctrl+Shift+O`, and `o`
   ## in the read-only editor: the focused editor's selection (or the word at
-  ## the caret) sent as a `ct/originChain` request, as the right-click "Show
-  ## value origin" entry does (`ui/value.nim`).
+  ## the caret) traced in the side panel, as the right-click "Show value
+  ## origin" entry does (`ui/value.nim`).
   if data.isNil or data.activeSessionIndex < 0:
     return
   var expression: cstring = cstring""
@@ -466,22 +467,11 @@ proc dispatchShowValueOrigin*() =
   sendValueOrigin(expression)
 
 proc sendValueOrigin(expression: cstring) =
-  ## `ct/originChain` for `expression` at the current step — the row menu's
-  ## "Show value origin" (`ui/value.nim`), which the side panel answers.
+  ## The origin of `expression` at the current step, in the side panel: the
+  ## row menu's "Show value origin" (`ui/value.nim`).
   if data.isNil or data.activeSessionIndex < 0:
     return
-  let args = js{
-    variableName: expression,
-    variablePath: [],
-    frameId: -1,
-    stepId: -1,
-    threadId: 0,
-    maxHops: 16,
-    lazy: false,
-    sessionId: "",
-    classifySource: true,
-  }
-  data.dapApi.sendCtRequest(CtOriginChain, args)
+  showValueOriginOrSay(data.viewsApi, expression)
 
 proc syncVideoPickerLayer() =
   ## The Video Player's picker layer (`overlay_rows`: its `Escape`) is pushed,

@@ -42,8 +42,13 @@ import ../types
 import ../dap
 import ../dap_backend
 import ../middleware
+import ../communication
+import ../../common/ct_event
 import ../ui/state
 import ../ui/scratchpad
+# Imported whole: the module re-exports `origin_chain_vm`, whose name Nim takes
+# for `originChainVM`, so a `from` import of the accessor gets the module.
+import ../ui/origin_chain_runtime
 import ../viewmodel/session_vm
 import ../viewmodel/sdk/debugger_session
 from ../viewmodel/store/types as store_types import nil
@@ -55,10 +60,20 @@ import isonim/core/signals
 var checks = 0
 var failedChecks = 0
 template ck(cond: untyped) =
+  ## Evaluates `cond` twice: a call that acts (sends a request, opens a
+  ## panel) is made before the check, and its result is checked.
   inc checks
   if not (cond):
     inc failedChecks
   check cond
+
+type NoticeCatcher = ref object of Subscriber
+  ## Stands where the status bar's component subscribes.
+var notices: seq[string] = @[]
+
+method emitRaw(self: NoticeCatcher; eventKind: CtEventKind; value: JsObject;
+               sourceSubscriber: Subscriber) =
+  notices.add $(value[cstring"text"].to(cstring))
 
 var sentPackets: seq[JsObject] = @[]
 
@@ -175,6 +190,134 @@ proc answerChecks() {.async.} =
   stateVM.onLoadOriginChainProc("counter",
     store_types.Location(file: "fixture.py", line: 3))
   ck originChainRequests().len == before
+
+  # THE MENUS' "SHOW VALUE ORIGIN" (`ui/value.nim`, `ui/key_router.nim`) IS
+  # THE SIDE PANEL'S QUESTION: one request, and its answer or the engine's
+  # refusal is shown in the panel.
+  let asked = originChainRequests().len
+  let totalAsked = showValueOriginInPanel(cstring"total")
+  ck totalAsked
+  let question = originChainRequests()
+  ck question.len == asked + 1
+  ck question[^1]["arguments"]["variableName"].to(cstring) == cstring"total"
+  ck question[^1]["arguments"]["stepId"].to(int) == -1
+  ck originVM.sidePanelOpen.val
+  ck originVM.loading.val
+  deliverDapResponse(dapApi, dapApi,
+    chainAnswer(question[^1]["seq"].to(int), cstring"total"))
+  await settle()
+  ck not originVM.loading.val
+  ck originVM.activeChain.val.isSome and
+    originVM.activeChain.val.get.queryVariable == "total"
+
+  # A refusal: the engine's sentence is in the body, which is all the
+  # transport hands on.
+  let missingAsked = showValueOriginInPanel(cstring"missing")
+  ck missingAsked
+  let refusal = newJsObject()
+  refusal[cstring"originErrorCode"] = 6101
+  refusal[cstring"message"] = cstring"variable not found: missing"
+  deliverDapResponse(dapApi, dapApi,
+    JsObject{`type`: cstring"response",
+             request_seq: originChainRequests()[^1]["seq"].to(int),
+             success: false, command: cstring"ct/originChain",
+             message: cstring"variable not found: missing", body: refusal})
+  await settle()
+  ck not originVM.loading.val
+  ck originVM.activeChain.val.isNone
+  ck originVM.refusal.val == "variable not found: missing"
+
+  # A request sent past the ViewModel (an agent's headless query) is not the
+  # side panel's: its answer changes nothing there.
+  dapApi.sendCtRequest(CtOriginChain, JsObject{variableName: cstring"other"})
+  deliverDapResponse(dapApi, dapApi,
+    chainAnswer(originChainRequests()[^1]["seq"].to(int), cstring"other"))
+  await settle()
+  ck originVM.activeChain.val.isNone
+  ck originVM.refusal.val == "variable not found: missing"
+
+  # A tab whose origin panel could not be set up: the menus and the shortcut
+  # say so in the status bar, and ask nothing.
+  viewsApi.registerSubscriber(CtNotification,
+    NoticeCatcher(name: cstring"notices"))
+  let panelVM = originChainVM()
+  let sentBefore = originChainRequests().len
+  # The setup fails at once, over the tab set up before: that tab's panel must
+  # not be the one asked.
+  var failed = false
+  try: initStateVMFromSession(nil)
+  except: failed = true
+  ck failed
+  showValueOriginOrSay(viewsApi, cstring"total")
+  ck notices == @[NoOriginPanelText]
+  ck originChainRequests().len == sentBefore
+  # With the panel back the same gesture asks, and says nothing.
+  initStateVMFromSession(session.session.stateVM, panelVM)
+  showValueOriginOrSay(viewsApi, cstring"total")
+  ck notices.len == 1
+  ck originChainRequests().len == sentBefore + 1
+  deliverDapResponse(dapApi, dapApi,
+    chainAnswer(originChainRequests()[^1]["seq"].to(int), cstring"total"))
+  await settle()
+  ck originVM.activeChain.val.isSome
+  # The editor marks the shown chain's hops; none while a question is asked.
+  await settle()
+  ck originHopMarks() == originVM.chainHopMarks()
+  ck originHopMarks().len > 0
+  # A tab whose setup fails shows no chain: the one before marks nothing in it.
+  try: initStateVMFromSession(nil)
+  except: discard
+  await settle()
+  ck originHopMarks().len == 0
+  initStateVMFromSession(session.session.stateVM, panelVM)
+  await settle()
+  ck originHopMarks().len > 0
+  originVM.closeSidePanel()
+  await settle()
+  ck originHopMarks().len == 0
+  # Another tab is shown: what this one's panel does changes nothing there.
+  initStateVMFromSession(session.session.stateVM,
+    createSessionOriginChainVM(session.session.stateVM))
+  await settle()
+  originVM.sidePanelOpen.val = true
+  await settle()
+  ck originVM.chainHopMarks().len > 0
+  ck originHopMarks().len == 0
+
+  # WHO HAS AN ENGINE TO ASK (`connectOriginEngine`). On the desktop, a tab
+  # with a replay; anywhere else the page asks, replay or not.
+  let engineVM = createSessionOriginChainVM(session.session.stateVM)
+  let place = store_types.Location(file: "fixture.py", line: 3)
+  let connection = DapApi(ipc: recordingIpc(), seq: 0, sessionId: 1)
+  var sentSoFar = originChainRequests().len
+  engineVM.connectOriginEngine(connection, desktop = true)
+  engineVM.onShowOrigin("total", place)
+  ck originChainRequests().len == sentSoFar
+  ck engineVM.refusal.val == NoEngineText
+  connection.setReplay(4)
+  engineVM.onShowOrigin("total", place)
+  ck originChainRequests().len == sentSoFar + 1
+  ck engineVM.refusal.val == ""
+  deliverDapResponse(dapApi, dapApi,
+    chainAnswer(originChainRequests()[^1]["seq"].to(int), cstring"total"))
+  await settle()
+  # Stop: the tab has no replay any more.
+  connection.setReplay(-1)
+  engineVM.onShowOrigin("total", place)
+  ck originChainRequests().len == sentSoFar + 1
+  ck engineVM.refusal.val == NoEngineText
+  # Not the desktop. This program is no Electron window either, so the call
+  # `ui_js` makes, which names no platform, means the same here.
+  for named in [true, false]:
+    if named: engineVM.connectOriginEngine(connection, desktop = false)
+    else: engineVM.connectOriginEngine(connection)
+    sentSoFar = originChainRequests().len
+    engineVM.onShowOrigin("total", place)
+    ck originChainRequests().len == sentSoFar + 1
+    ck engineVM.refusal.val == ""
+    deliverDapResponse(dapApi, dapApi,
+      chainAnswer(originChainRequests()[^1]["seq"].to(int), cstring"total"))
+    await settle()
 
   echo "CHECKS: ", checks
   if failedChecks > 0:

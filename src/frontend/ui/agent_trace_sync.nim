@@ -531,21 +531,6 @@ const
     ## settle on the updated trace (slow toolchains like Noir/Rust/C++ need
     ## well beyond 24s).
 
-var headlessOriginQueryInFlight* = false
-  ## True synchronously while a headless MCP `codetracer_jump_to_value_origin`
-  ## request is dispatched so `trackCtRequests(CtOriginChain)` does not
-  ## register it as a user-initiated side-panel query and pop open
-  ## `#ct-origin-chain-side-panel` on top of Agent Activity.
-
-template withHeadlessOriginQueryGuard*(headless: bool; body: untyped) =
-  let prevHeadless = headlessOriginQueryInFlight
-  if headless:
-    headlessOriginQueryInFlight = true
-  try:
-    body
-  finally:
-    headlessOriginQueryInFlight = prevHeadless
-
 type
   CalltraceCalleeInput* = object
     name*: string
@@ -631,6 +616,7 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
   import ./trace
   import ./presented_value
   import ./panel_host
+  from ./origin_chain_runtime import showValueOriginInPanel
   import isonim/core/signals
   from isonim/core/async_compat import onComplete
   from ../viewmodel/backend/backend_service import send
@@ -1080,6 +1066,26 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
       "eventCount": eventCount
     }
 
+  proc queryValueOrigin(variable: string; reveal: bool) =
+    ## Ask for `variable`'s origin at the current stop; the chain is read off
+    ## the event the engine sends beside its answer. A jump that reveals in
+    ## the UI asks in the side panel, which shows the chain or why there is
+    ## none. A headless one stays off the panel, so the request goes straight
+    ## to the transport.
+    if reveal and showValueOriginInPanel(cstring(variable)):
+      return
+    data.dapApi.sendCtRequest(CtOriginChain, js{
+      variableName: cstring(variable),
+      variablePath: [],
+      frameId: -1,
+      stepId: -1,
+      threadId: 0,
+      maxHops: 16,
+      lazy: false,
+      sessionId: cstring"",
+      classifySource: true,
+    })
+
   proc executeDesktopJumpToValueOrigin*(cmd: AgentDebuggerCommand): bool =
     if not hasActiveDesktopTrace():
       return false
@@ -1088,18 +1094,7 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
     var acted = false
     if shouldQueryOriginChain(cmd) and not data.dapApi.isNil:
       pendingOriginPulse = reveal
-      let args = js{
-        variableName: cstring(cmd.variable),
-        variablePath: [],
-        frameId: -1,
-        stepId: -1,
-        threadId: 0,
-        maxHops: 16,
-        lazy: false,
-        sessionId: cstring"",
-        classifySource: true,
-      }
-      data.dapApi.sendCtRequest(CtOriginChain, args)
+      queryValueOrigin(cmd.variable, reveal)
       acted = true
     if cmd.line > 0 and reveal:
       revealAndPulseLine(cmd.path, cmd.line, AgentFocusPulseDurationMs)
@@ -1421,19 +1416,7 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
       var timedOut = false
       if shouldQueryOriginChain(cmd) and not data.dapApi.isNil:
         let waitFut = waitForOriginChain(2_500)
-        let reqArgs = js{
-          variableName: cstring(cmd.variable),
-          variablePath: [],
-          frameId: -1,
-          stepId: -1,
-          threadId: 0,
-          maxHops: 16,
-          lazy: false,
-          sessionId: cstring"",
-          classifySource: true,
-        }
-        withHeadlessOriginQueryGuard(not reveal):
-          data.dapApi.sendCtRequest(CtOriginChain, reqArgs)
+        queryValueOrigin(cmd.variable, reveal)
         originPayload = await waitFut
         timedOut = originPayload.isNull or originPayload.isUndefined
       let (hopPath, hopLine) = extractOriginTarget(originPayload)

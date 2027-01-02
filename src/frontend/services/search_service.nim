@@ -7,8 +7,8 @@ import
 # imports this service). Two hooks, installed there at module init, carry the
 # two directions: a search the omnibar's ``:grep`` starts goes INTO the pane's
 # ViewModel (``startFindInFilesHook`` → ``SearchResultsVM.search``), and the
-# main process's batches go into it too (``acceptFindInFilesBatchHook`` →
-# ``SearchResultsVM.acceptBatch``).
+# main process's batches go to the search that asked for them
+# (``acceptFindInFilesBatchHook``).
 var startFindInFilesHook*: proc(query: string)
 var acceptFindInFilesBatchHook*: proc(batch: SearchResultsBatch)
 var openFindInFilesFieldHook*: proc()
@@ -66,8 +66,8 @@ proc requestFindInFiles*(self: SearchService; runId: int; query: string;
     wholeWord: wholeWord, regex: regex})
 
 data.services.search.onSearchResultsUpdated = proc(self: SearchService, batch: SearchResultsBatch) {.async.} =
-  ## One batch of the shared runner's rows, handed to the pane's ViewModel,
-  ## which drops it unless it belongs to the latest search.
+  ## One batch of the shared runner's rows, handed to the pane's search,
+  ## which is gone when a newer one has replaced it.
   if not acceptFindInFilesBatchHook.isNil:
     acceptFindInFilesBatchHook(batch)
   self.data.redraw()

@@ -52,6 +52,7 @@ import std/[options, strutils, tables, unittest]
 
 import isonim/core/[signals, computation, owner]
 import isonim/core/async_compat
+import isonim/services/deferred
 import isonim/testing/mock_dom
 
 import viewmodels/frame_viewer_vm
@@ -455,7 +456,15 @@ suite "IsoNim Frame Viewer — structure":
 
   test "the four stage overlays are mutually exclusive by display":
     createRoot proc(dispose: proc()) =
-      let vm = createFrameViewerVM(makeClient())
+      # The stages come from real requests: GEID 1 is never answered (the
+      # loading stage), GEID 2 fails (the error stage) and frame 3 answers.
+      let held = newDeferred[VisualReplayFrame]("held")
+      let client = makeClient()
+      client.getFrameByGeidProc =
+        proc(geid: uint64): VisualReplayFuture[VisualReplayFrame] =
+          if geid == 1'u64: held.future
+          else: newFailedFuture[VisualReplayFrame]("player exited")
+      let vm = createFrameViewerVM(client)
 
       # Nothing loaded: only the empty placeholder shows.
       var panel = renderFrameViewerPanel[MockRenderer, MockNode](MockRenderer(), vm)
@@ -466,15 +475,18 @@ suite "IsoNim Frame Viewer — structure":
       check panel.findByClass("frame-viewer-image").displayOf ==
         "none"
 
-      vm.loading.val = true
+      vm.loadFrameForGeid(1'u64)
+      check vm.loading.val
       panel = renderFrameViewerPanel[MockRenderer, MockNode](MockRenderer(), vm)
       check panel.findByClass("frame-viewer-loading").displayOf ==
         "block"
       check panel.findByClass("frame-viewer-empty").displayOf ==
         "none"
 
-      vm.loading.val = false
-      vm.error.val = "player exited"
+      vm.loadFrameForGeid(2'u64)
+      drainPlatformCallbacks()
+      check not vm.loading.val
+      check vm.error.val == "player exited"
       panel = renderFrameViewerPanel[MockRenderer, MockNode](MockRenderer(), vm)
       check panel.findByClass("frame-viewer-error").displayOf ==
         "block"
@@ -482,13 +494,14 @@ suite "IsoNim Frame Viewer — structure":
       check panel.findByClass("frame-viewer-empty").displayOf ==
         "none"
 
-      vm.error.val = ""
-      vm.frameImageSrc.val = "data:image/png;base64,AAA"
+      vm.loadFrameByIndex(3)
+      drainPlatformCallbacks()
+      check vm.error.val == ""
       panel = renderFrameViewerPanel[MockRenderer, MockNode](MockRenderer(), vm)
       check panel.findByClass("frame-viewer-image").displayOf ==
         "block"
       check panel.findByClass("frame-viewer-image").attributes["src"] ==
-        "data:image/png;base64,AAA"
+        "frame-3"
       check panel.findByClass("frame-viewer-empty").displayOf ==
         "none"
       dispose()
@@ -990,7 +1003,7 @@ suite "IsoNim Video Player — structure":
   test "an error disables the transport, shows the badge and locks the scrub":
     createRoot proc(dispose: proc()) =
       let vm = makePlayer()
-      vm.frameVm.error.val = "player exited (2)"
+      vm.frameVm.showError("player exited (2)")
       let panel = renderVideoPlayerPanel[MockRenderer, MockNode](MockRenderer(), vm)
       check panel.findByClass("video-player-transport").attributes["class"] ==
         "video-player-transport disabled"
@@ -1008,9 +1021,9 @@ suite "IsoNim Video Player — structure":
       let panel = renderVideoPlayerPanel[MockRenderer, MockNode](MockRenderer(), vm)
       # `disabled` is boolean: present, even empty, it disables the slider
       check "disabled" notin panel.findByClass("video-player-scrub-range").attributes
-      vm.frameVm.error.val = "player exited (2)"
+      vm.frameVm.showError("player exited (2)")
       check panel.findByClass("video-player-scrub-range").attributes["disabled"] == "disabled"
-      vm.frameVm.error.val = ""
+      vm.frameVm.showError("")
       check "disabled" notin panel.findByClass("video-player-scrub-range").attributes
       dispose()
 

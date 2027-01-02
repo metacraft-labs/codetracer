@@ -28,7 +28,7 @@ from ../viewmodel/viewmodels/agent_activity_vm import
   AgentToolCallDetail, setToolCallDetail
 import ./agent_trace_sync
 when defined(js) and not defined(ctAgentTraceSyncPureTest):
-  export agent_trace_sync.onUiMcpRequest, agent_trace_sync.headlessOriginQueryInFlight
+  export agent_trace_sync.onUiMcpRequest
 from ../viewmodel/viewmodels/trace_open import
   TraceOpenService, TraceOpenRequest, TraceOpenPolicy, topCurrentTab, topNewTab
 from ../viewmodel/viewmodels/review_open import ReviewOpenService

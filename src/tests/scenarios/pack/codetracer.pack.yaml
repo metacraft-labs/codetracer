@@ -1211,7 +1211,8 @@ roles:
       # "Select a value to see its origin." is shown instead of a chain.
       empty: bool
       # Why the question asked has no chain, shown instead of one ("" when
-      # it is not refused): a Visual Replay pixel's origin, which the
+      # it is not refused, and while it is being asked): the engine's reason,
+      # or, for a Visual Replay pixel's origin, that the
       # recording has no CPU-side origin for ("The recording has no CPU-side
       # origin for pixel 12, 34 in frame 2 (draw 5, GEID 220): …").
       refusal: text

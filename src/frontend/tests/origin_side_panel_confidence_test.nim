@@ -15,7 +15,7 @@
 ##
 ## `renderPanelDom` itself, drawing into a real DOM (jsdom), over an
 ## `OriginChainVM` whose `activeChain` holds the chain. The VM is built with
-## only the two signals the renderer reads; no backend is involved, because
+## only the signals the renderer reads; no backend is involved, because
 ## the subject is what the panel draws from a chain it already holds. Nothing
 ## is mocked.
 ##
@@ -112,6 +112,47 @@ block frameTransitions:
     ck rows[1].querySelectorAll(".ct-origin-frame-transition").len == 1
     ck "↘ into helper" in rows[1].text
     ck "↗ back to main" in rows[2].text
+
+block noChain:
+  # A question that has no chain yet, or none at all, is drawn in words under
+  # its breadcrumb, with no hops: before this the panel drew nothing for the
+  # first question, and the previous question's hops under every later one.
+  let vm = OriginChainVM(
+    activeChain: createSignal(none(OriginChain)),
+    refusal: createSignal(""),
+    loading: createSignal(true),
+    breadcrumbStack: createSignal(@[
+      BreadcrumbEntry(variableName: "local", stepId: 40)]))
+  var panel = newOriginChainPanel()
+  let host = document.createElement("div")
+  renderPanelDom(host, vm, panel)
+  ck host.querySelectorAll("li.ct-origin-hop").len == 0
+  ck host.querySelectorAll("nav button").len == 1
+  let asking = host.querySelectorAll(".ct-origin-refusal")
+  ck asking.len == 1
+  if asking.len == 1:
+    ck asking[0].text == ChainAskingText
+    ck $asking[0].getAttribute("data-asking") == "true"
+  vm.loading.val = false
+  vm.refusal.val = "variable not found: local"
+  renderPanelDom(host, vm, panel)
+  let refused = host.querySelectorAll(".ct-origin-refusal")
+  ck refused.len == 1
+  if refused.len == 1:
+    ck refused[0].text == "variable not found: local"
+    ck not refused[0].hasAttribute("data-asking")
+    ck refused[0].querySelectorAll("a").len == 0
+  # A trace kind the engine cannot walk: the words of the specification, and
+  # a link.
+  vm.refusal.val = ChainUnsupportedText & ": emulator (no hint)"
+  renderPanelDom(host, vm, panel)
+  let links = host.querySelectorAll(".ct-origin-refusal a")
+  ck links.len == 1
+  if links.len == 1:
+    ck $links[0].getAttribute("href") ==
+      "https://docs.codetracer.com/usage_guide/value-origin-tracking/" &
+        "#per-language-coverage"
+    ck $links[0].getAttribute("target") == "_blank"
 
 echo "CHECKS: ", checks
 # The lane runner (ci/lib/run-nim-test-lane.sh) counts `[OK]` and `[FAILED]`

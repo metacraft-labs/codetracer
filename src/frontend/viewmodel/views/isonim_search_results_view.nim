@@ -238,7 +238,7 @@ when defined(js):
         inputNode.setInputNodeValue(cstring""))
 
 proc clearSearchHandler(vm: SearchResultsVM): proc() =
-  result = proc() = discard vm.beginSearch("")
+  result = proc() = vm.search("")
 
 proc renderSearchResultsPanel*[R, N](r: R; vm: SearchResultsVM): N =
   ## The Find in Files panel (see the module header for its structure).

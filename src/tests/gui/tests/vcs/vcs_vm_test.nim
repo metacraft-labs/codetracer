@@ -3,7 +3,10 @@
 
 import std/[strutils, unittest]
 
+import nim_everywhere/async_compat
 import isonim/core/[signals, computation, owner]
+import isonim/services/deferred
+import isonim/viewmodel
 import viewmodels/vcs_vm
 import viewmodels/context_expansion
 import viewmodels/diff_document
@@ -802,3 +805,285 @@ suite "VCSVM whole-commit document (the owner's 2026-10-23 decision on #753)":
                                 VCSDiffFileRow(fileIndex: 1, path: "b.nim")])
       check vm.isDiffDocument()
       dispose()
+
+# ---------------------------------------------------------------------------
+# The next page of history (`VCSVM.loadMoreCommits`)
+# ---------------------------------------------------------------------------
+
+type
+  PageAnswer = object
+    failure: string
+      ## The read fails with this; "" when it answers `page`.
+    page: VCSCommitPage
+
+  FakePager = ref object
+    ## A stand-in for the panel's `git log --skip` read. MOCK JUSTIFIED: what
+    ## is under test is which pages the ViewModel asks for, when it shows
+    ## them pending and what it does with each answer, including answers
+    ## that fail or arrive after the list was replaced or the ViewModel
+    ## ended. A real git repository cannot be told to fail, so it could
+    ## reproduce none of the cases below. The action, its lane, the signals
+    ## and the owner are the real ones.
+    ##
+    ## THE ANSWER IS SET BEFORE THE ASK and handed back as an already-settled
+    ## future. Its callbacks run only when the loop is next driven
+    ## (`settle`), on both backends, so between the ask and `settle` the read
+    ## is pending exactly as it is while git runs. A `Deferred` settled by the
+    ## test after the ask would read more naturally, but on JS its callbacks
+    ## run on a microtask, which a synchronous `unittest` case cannot wait
+    ## for: such a case passes on C and fails on JS. A read with no answer set
+    ## stays pending for the rest of the case.
+    answers: seq[PageAnswer]
+    reads: seq[VCSCommitPageAsk]
+    taken: seq[(VCSCommitPageAsk, VCSCommitPage)]
+
+proc answers(fake: FakePager; page: VCSCommitPage) =
+  fake.answers.add PageAnswer(page: page)
+
+proc fails(fake: FakePager; message: string) =
+  fake.answers.add PageAnswer(failure: message)
+
+proc pager(fake: FakePager): VCSCommitPager =
+  VCSCommitPager(
+    read: proc(ask: VCSCommitPageAsk): PlatformFuture[VCSCommitPage] =
+      fake.reads.add ask
+      if fake.answers.len == 0:
+        return newDeferred[VCSCommitPage]("unanswered commit page").future
+      # The future is made BEFORE the answer leaves the list: a `let` of a
+      # sequence element may borrow it, and the delete would free the strings
+      # the borrowed page still names (measured on C: the rows came back
+      # with empty hashes).
+      result =
+        if fake.answers[0].failure.len > 0:
+          newFailedFuture[VCSCommitPage](fake.answers[0].failure)
+        else:
+          newCompletedFuture(fake.answers[0].page)
+      fake.answers.delete(0),
+    taken: proc(ask: VCSCommitPageAsk; page: VCSCommitPage) =
+      fake.taken.add (ask, page))
+
+proc row(n: int): VCSCommitRow =
+  VCSCommitRow(hash: "c" & $n, fullHash: "full" & $n, message: "commit " & $n)
+
+proc rows(first, last: int): seq[VCSCommitRow] =
+  for n in first .. last: result.add row(n)
+
+proc settle() =
+  ## A future's callbacks run when the loop is next driven (on C, the next
+  ## poll; on JS, the queue a settled future's callbacks wait in): run them,
+  ## as the renderer's event loop would.
+  drainPlatformCallbacks()
+
+proc deliverOneAnswer() =
+  ## Run the one callback a settled read is waiting on, as the page's own
+  ## event would, and nothing that callback queues. On JS that is the head
+  ## of nim-everywhere's queue of settled futures' callbacks, which only an
+  ## explicit drain empties and a browser page never drains. On C a settled
+  ## future's callback needs a poll of the dispatcher, which also runs what
+  ## it queues, so the C arm cannot tell a run that ended inside the
+  ## delivery from one that ended a step later: the JS arm is the one that
+  ## grades it.
+  when defined(js):
+    doAssert pendingCallbacks.len == 1, $pendingCallbacks.len
+    let callback = pendingCallbacks[0]
+    pendingCallbacks.delete(0)
+    callback()
+  else:
+    drainPlatformCallbacks()
+
+proc repositoryPane(fake: FakePager; shown = rows(1, 2)): VCSVM =
+  ## A pane in a repository, showing `shown`, with more history to read.
+  result = createVCSVM(fake.pager())
+  result.setGitRepoState(true)
+  result.setCommits(shown, [])
+
+proc hashes(vm: VCSVM): seq[string] =
+  for r in vm.commits.val: result.add r.fullHash
+
+suite "VCSVM: the next page of history":
+
+  test "asking for more reads the page after the rows shown, pending until it answers":
+    createRoot proc(dispose: proc()) =
+      let fake = FakePager()
+      let vm = repositoryPane(fake)
+      check not vm.loadingMore.val
+      vm.loadMoreCommits()
+      check fake.reads == @[VCSCommitPageAsk(skip: 2, after: "full2")]
+      check vm.loadingMore.val
+      settle()
+      check vm.loadingMore.val
+      check vm.hashes == @["full1", "full2"]
+      dispose()
+
+  test "the answer appends the page and ends pending":
+    createRoot proc(dispose: proc()) =
+      let fake = FakePager()
+      let vm = repositoryPane(fake)
+      vm.setCommits(rows(1, 2), [1], lastClicked = 1)
+      fake.answers(VCSCommitPage(rows: rows(3, 4)))
+      vm.loadMoreCommits()
+      check vm.loadingMore.val
+      settle()
+      check not vm.loadingMore.val
+      check vm.hashes == @["full1", "full2", "full3", "full4"]
+      # The selection is the user's: a page does not move it.
+      check vm.selectedCommitIndices.val == @[1]
+      check fake.taken.len == 1
+      # The next ask starts after the page.
+      vm.loadMoreCommits()
+      check fake.reads == @[VCSCommitPageAsk(skip: 2, after: "full2"),
+                            VCSCommitPageAsk(skip: 4, after: "full4")]
+      dispose()
+
+  test "a failed read leaves the list, ends pending and can be asked again":
+    createRoot proc(dispose: proc()) =
+      let fake = FakePager()
+      let vm = repositoryPane(fake)
+      fake.fails("git log failed")
+      vm.loadMoreCommits()
+      check vm.loadingMore.val
+      settle()
+      check not vm.loadingMore.val
+      check vm.hashes == @["full1", "full2"]
+      check fake.taken.len == 0
+      # A failure is not the end of the history.
+      vm.loadMoreCommits()
+      check fake.reads.len == 2
+      dispose()
+
+  test "a read that refuses to start leaves the list and ends pending":
+    createRoot proc(dispose: proc()) =
+      var asked = 0
+      let vm = createVCSVM(VCSCommitPager(
+        read: proc(ask: VCSCommitPageAsk): PlatformFuture[VCSCommitPage] =
+          inc asked
+          raise newException(IOError, "no git")))
+      vm.setGitRepoState(true)
+      vm.setCommits(rows(1, 2), [])
+      vm.loadMoreCommits()
+      settle()
+      check asked == 1
+      check not vm.loadingMore.val
+      check vm.hashes == @["full1", "full2"]
+      dispose()
+
+  test "asking again while a page is read does not read it twice":
+    createRoot proc(dispose: proc()) =
+      let fake = FakePager()
+      let vm = repositoryPane(fake)
+      fake.answers(VCSCommitPage(rows: rows(3, 4)))
+      fake.answers(VCSCommitPage(rows: rows(5, 6)))
+      # The scroll sentinel fires every time it is attached or crosses the
+      # viewport edge, so several asks arrive while one page is read.
+      vm.loadMoreCommits()
+      vm.loadMoreCommits()
+      vm.loadMoreCommits()
+      check fake.reads.len == 1
+      check vm.loadingMore.val
+      settle()
+      # The asks made during the read asked for the page that came back:
+      # nothing more is read, and the page is appended once.
+      check fake.reads.len == 1
+      check vm.hashes == @["full1", "full2", "full3", "full4"]
+      check not vm.loadingMore.val
+      dispose()
+
+  test "an ask the list moved past ends when the page lands, with no further turn of the loop":
+    # A browser page delivers the read's answer through its own event (the
+    # Promise's microtask) and never drains nim-everywhere's queue of
+    # already-settled futures. So whatever the waiting ask does once the
+    # page lands must end inside that one delivery: `deliverOneAnswer` runs
+    # exactly the callback the answer is waiting on, and nothing it queues.
+    createRoot proc(dispose: proc()) =
+      settle()            # nothing left over from an earlier case
+      let fake = FakePager()
+      let vm = repositoryPane(fake)
+      fake.answers(VCSCommitPage(rows: rows(3, 4)))
+      vm.loadMoreCommits()
+      vm.loadMoreCommits()   # waits, asking for the page being read
+      check vm.loadingMore.val
+      deliverOneAnswer()
+      check vm.hashes == @["full1", "full2", "full3", "full4"]
+      check fake.reads.len == 1
+      check not vm.loadingMore.val
+      # Paging is not stuck: the next ask reads the next page.
+      vm.loadMoreCommits()
+      check fake.reads.len == 2
+      dispose()
+
+  test "a complete history reads nothing":
+    createRoot proc(dispose: proc()) =
+      let fake = FakePager()
+      let vm = repositoryPane(fake)
+      vm.setCommits(rows(1, 2), [], complete = true)
+      vm.loadMoreCommits()
+      check fake.reads.len == 0
+      check not vm.loadingMore.val
+      dispose()
+
+  test "a short page completes the history":
+    createRoot proc(dispose: proc()) =
+      let fake = FakePager()
+      let vm = repositoryPane(fake)
+      fake.answers(VCSCommitPage(rows: rows(3, 3), complete: true))
+      vm.loadMoreCommits()
+      settle()
+      check vm.hashes == @["full1", "full2", "full3"]
+      vm.loadMoreCommits()
+      check fake.reads.len == 1
+      dispose()
+
+  test "outside a repository, or with no pager, nothing is read":
+    createRoot proc(dispose: proc()) =
+      let fake = FakePager()
+      let vm = repositoryPane(fake)
+      vm.setGitRepoState(false, "Not a git repository")
+      vm.loadMoreCommits()
+      check fake.reads.len == 0
+      check not vm.loadingMore.val
+      # The terminal's and GPUI's panes read their history by viewport.
+      let native = createVCSVM()
+      native.setGitRepoState(true)
+      native.setCommits(rows(1, 2), [])
+      native.loadMoreCommits()
+      check not native.loadingMore.val
+      check native.hashes == @["full1", "full2"]
+      dispose()
+
+  test "a page read for a list a reload replaced is dropped, and the new list is read":
+    createRoot proc(dispose: proc()) =
+      let fake = FakePager()
+      let vm = repositoryPane(fake)
+      fake.answers(VCSCommitPage(rows: rows(3, 4)))
+      fake.answers(VCSCommitPage(rows: rows(2, 3)))
+      vm.loadMoreCommits()
+      # A reload replaces the first page: a commit was made meanwhile.
+      vm.setCommits(@[row(0), row(1)], [])
+      # The sentinel of the rebuilt list asks for the page after it.
+      vm.loadMoreCommits()
+      check fake.reads.len == 1
+      check vm.loadingMore.val
+      settle()
+      # The first page (full3, full4) was dropped; the ask made over the new
+      # list was read next and its page appended.
+      check fake.reads == @[VCSCommitPageAsk(skip: 2, after: "full2"),
+                            VCSCommitPageAsk(skip: 2, after: "full1")]
+      check vm.hashes == @["full0", "full1", "full2", "full3"]
+      check fake.taken.len == 1
+      check not vm.loadingMore.val
+      dispose()
+
+  test "a page that answers after the ViewModel ended is dropped":
+    createRoot proc(disposeRoot: proc()) =
+      let fake = FakePager()
+      let vm = repositoryPane(fake)
+      fake.answers(VCSCommitPage(rows: rows(3, 4)))
+      vm.loadMoreCommits()
+      vm.dispose()
+      settle()
+      check vm.hashes == @["full1", "full2"]
+      check fake.taken.len == 0
+      # A disposed pane reads nothing more.
+      vm.loadMoreCommits()
+      check fake.reads.len == 1
+      disposeRoot()

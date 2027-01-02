@@ -322,16 +322,18 @@ proc jumpToCallSite*(s: HeadlessDebugSession; index: int64): string =
   ""
 
 proc awaitOriginEvent*(s: HeadlessDebugSession;
-                       timeoutMs = OriginWaitMs): JsonNode =
+                       timeoutMs = OriginWaitMs;
+                       accept: proc(event: JsonNode): bool = nil): JsonNode =
   ## Wait for the chain an origin query (`ct/originChain`) asked for. No
   ## `stopped` comes for such a query, so a host must not settle a move here.
   ## nil when no chain arrived within `timeoutMs`; the session's own read
-  ## bound is restored either way.
+  ## bound is restored either way. `accept`: a chain it rejects is an earlier
+  ## query's or a row's, and the wait goes on past it.
   let saved = s.backend.bound
   if saved.timeoutMs == 0 or saved.timeoutMs > timeoutMs:
     s.backend.bound.timeoutMs = timeoutMs
   try:
-    result = s.backend.waitForEvent(OriginEventName)
+    result = s.backend.waitForEvent(OriginEventName, accept = accept)
   except CatchableError:
     result = nil
   s.backend.bound = saved

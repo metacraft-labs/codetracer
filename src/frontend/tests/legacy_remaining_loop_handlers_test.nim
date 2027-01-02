@@ -23,6 +23,13 @@ import ../viewmodel/input/[dom_pointer, element_press]
 import ../viewmodel/keymap/[base_keymaps, context_keys, editing_keymap, keymap_router]
 import ../viewmodel/viewmodels/product_mode
 from ../../common/key_names import kpNative
+from ../ui/origin_chain_runtime import setOriginChainVM
+from ../viewmodel/backend/mock_backend import newMockBackendService,
+  toBackendService, findCommand
+from ../viewmodel/store/replay_data_store import createReplayDataStore
+from ../viewmodel/viewmodels/origin_chain_vm import createOriginChainVM
+from std/options import isSome, get
+from std/json import `[]`, getInt
 
 const Desktop = KeyDelivery(frontEnd: feDesktop, platform: pkLinux,
                             keyProtocol: kpNative)
@@ -55,7 +62,8 @@ suite "legacy value, generated targets and review sliders retain each item":
       HistoryResult(location: types.Location(rrTicks: 11), value: intValue(1)),
       HistoryResult(location: types.Location(rrTicks: 22), value: intValue(2)),
       HistoryResult(location: types.Location(rrTicks: 33), value: intValue(3))])
-    let component = ValueComponent(state: state, api: api, baseAddress: NO_ADDRESS)
+    let component = ValueComponent(state: state, api: api, baseAddress: NO_ADDRESS,
+      baseExpression: cstring"x")
     let root = renderHistoryTableDom(component, cstring"x", ChartComponent(viewKind: ViewTable))
     let nodes = root.querySelectorAll(cstring".history-value")
     document.body.appendChild(root)
@@ -78,6 +86,18 @@ suite "legacy value, generated targets and review sliders retain each item":
     click(document.querySelector(cstring"#menu-item-0"))
     check sink.values == @[cstring"1", cstring"2"]
     if sink.values != @[cstring"1", cstring"2"]: failExit()
+    # "Show value origin" on an entry asks about that entry's step, not about
+    # the current stop (-1).
+    let engine = newMockBackendService(autoRespond = false)
+    setOriginChainVM(createOriginChainVM(
+      createReplayDataStore(engine.toBackendService())))
+    context(nodes[1])
+    click(document.querySelector(cstring"#menu-item-1"))
+    let asked = engine.findCommand("ct/originChain")
+    let step = if asked.isSome: asked.get.args["stepId"].getInt else: -2
+    setOriginChainVM(nil)
+    check step == 22
+    if step != 22: failExit()
 
   test "generated-code first and middle target handlers open their own targets":
     var opened: seq[(cstring, int, string)]

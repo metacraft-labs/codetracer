@@ -52,6 +52,12 @@
 ##      `refreshVCSData` calls `requestPanelReload` and runs no `gitExec`
 ##      itself — a source contract, because `ui/vcs.nim` needs a whole window
 ##      session to run (GoldenLayout, the isonim web renderer).
+##   6. **A later page goes to the panel on screen.** The pane's ViewModel
+##      outlives its component: a layout reset makes a new one under the same
+##      id. A page asked for after that is read in the new panel's directory
+##      and lands in its list, continuing the graph; the old panel is not
+##      touched. A page in flight when the panel is replaced lands in neither,
+##      and paging goes on.
 ##
 ## ## What is real, and the stand-ins
 ##
@@ -99,6 +105,11 @@ import ../lib/jslib
 import ../types
 import ../ui/git_cli
 import ../ui/vcs_reload
+import ../ui/vcs_commit_pages
+import ../viewmodel/page_lifetime
+import ../viewmodel/viewmodels/vcs_vm
+from isonim/core/signals import val
+from isonim/core/computation import val
 import ../../common/git_args
 
 const RunsPerReload = 9
@@ -287,7 +298,7 @@ proc samePanel(a, b: VCSComponent): bool =
   if a.isGitRepo != b.isGitRepo or a.errorMessage != b.errorMessage or
      a.currentBranch != b.currentBranch or
      a.workingTreeChanges != b.workingTreeChanges or a.branches != b.branches or
-     a.commits != b.commits or a.commitOffset != b.commitOffset or
+     a.commits != b.commits or
      a.allCommitsLoaded != b.allCommitsLoaded or a.changedFiles != b.changedFiles:
     return false
   for index in 0 ..< 60:
@@ -748,6 +759,96 @@ proc runCases() {.async.} =
     folderless = false
   setEnv(cstring"PATH", cstring(savedPath))
 
+  # -- claim 6 ----------------------------------------------------------
+  block:
+    let history = newRepository("history")
+    const Commits = 2 * CommitPageSize + 20
+    for n in 1 .. Commits:
+      discard git(history, "commit", "-q", "--allow-empty", "-m", "commit " & $n)
+    let allHashes = git(history, "log", "--format=%H").splitLines
+    let firstPage = panelStateOf(syncReloadReads(targetFor(history)))
+
+    proc hashesOf(panel: VCSComponent): seq[string] =
+      for commit in panel.commits: result.add $commit.fullHash
+
+    const PanelId = 7
+    let panels = JsAssoc[int, VCSComponent]{}
+    let before = panelOf(firstPage)
+    panels[PanelId] = before
+    # Where the panel made first looks for its repository. After the reset it
+    # is a directory outside any, so a page still read for that panel is empty.
+    var beforeDirectory = cstring(history)
+    let vm = createPageLived(proc(): VCSVM =
+      createVCSVM(commitPagerOf(panels, PanelId, before,
+        proc(panel: VCSComponent): cstring =
+          if panel == before: beforeDirectory else: cstring(history))))
+
+    proc show(panel: VCSComponent) =
+      ## What `ui/vcs.syncLegacyVCSIntoVM` does with a panel's commits.
+      panels[PanelId] = panel
+      vm.setGitRepoState(panel.isGitRepo)
+      vm.setCommits(commitRowsOf(panel.commits), newSeq[int](),
+                    complete = panel.allCommitsLoaded)
+
+    proc pageRead(): Future[void] {.async.} =
+      for _ in 0 ..< 500:
+        if not vm.loadingMore.val: break
+        await pause(10)
+
+    show(before)
+    vm.loadMoreCommits()
+    ck vm.loadingMore.val, "a later page: the read is in flight when the ask returns"
+    await pageRead()
+    ck allHashes.len == Commits and
+       before.hashesOf == allHashes[0 ..< 2 * CommitPageSize] and
+       vm.commits.val == commitRowsOf(before.commits),
+       "a later page: the panel and its ViewModel hold two pages (" &
+       $before.commits.len & ", " & $vm.commits.val.len & ")"
+
+    # The layout is reset: a new component under the same id, the same VM.
+    beforeDirectory = cstring(workspace)
+    let after = panelOf(firstPage)
+    show(after)
+    vm.loadMoreCommits()
+    await pageRead()
+    ck after.hashesOf == allHashes[0 ..< 2 * CommitPageSize] and
+       vm.commits.val == commitRowsOf(after.commits),
+       "after a layout reset: the page lands in the new panel (" &
+       $after.commits.len & ", " & $vm.commits.val.len & ")"
+    ck before.hashesOf == allHashes[0 ..< 2 * CommitPageSize],
+       "after a layout reset: the old panel is not touched"
+
+    # Reset again while a page is read; the new panel has loaded nothing yet.
+    vm.loadMoreCommits()
+    let readingAtReset = vm.loadingMore.val
+    let last = VCSComponent()
+    show(last)
+    await pageRead()
+    ck readingAtReset and not vm.loadingMore.val and last.commits.len == 0 and
+       after.commits.len == 2 * CommitPageSize and vm.commits.val.len == 0,
+       "a reset while a page is read: the page lands in neither panel"
+    last.applyPanelState(firstPage)
+    show(last)
+    for _ in 1 .. 2:
+      vm.loadMoreCommits()
+      await pageRead()
+    ck last.hashesOf == allHashes and last.allCommitsLoaded and
+       vm.historyComplete.val and vm.commits.val == commitRowsOf(last.commits),
+       "a reset while a page is read: paging goes on to the end of the history (" &
+       $last.commits.len & ")"
+
+  block:
+    # The window's wiring of claim 6: the registry the pager looks in is the
+    # one a sync writes, before it asks for the ViewModel.
+    let source = $(nodeFs.readFileSync(cstring"src/frontend/ui/vcs.nim",
+                                       cstring"utf8").to(cstring))
+    let start = source.find("proc syncLegacyVCSIntoVM*(self: VCSComponent) =")
+    let rest = if start >= 0: source[start .. ^1] else: ""
+    let registered = rest.find("vcsComponentRefs[data.tabScopedId(self)] = self")
+    ck registered >= 0 and rest.find("ensureVCSVM(self)") > registered and
+       "commitPagerOf(vcsComponentRefs, data.tabScopedId(self), self," in source,
+       "ui/vcs registers the panel on screen where its pager looks"
+
   # -- claim 5 ----------------------------------------------------------
   block:
     let source = $(nodeFs.readFileSync(cstring"src/frontend/ui/vcs.nim",
@@ -786,7 +887,7 @@ proc runCases() {.async.} =
     ck $panelStateOf(VcsReloadReads()).errorMessage == NotAGitRepositoryText,
        "a folder without a repository is still named as before"
 
-const ExpectedChecks = 73
+const ExpectedChecks = 80
 
 proc main() {.async.} =
   try:

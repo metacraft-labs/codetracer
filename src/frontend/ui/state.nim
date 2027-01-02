@@ -15,7 +15,8 @@ from std / dom import nil # imports dom, without directly its items: you need to
 import std/json
 import ../viewmodel/views/field_keys
 from ../viewmodel/backend/backend_service import BackendService, BackendFuture
-from ../dap import trackCtRequests, ctRequestIdOf, ctRequestSessionId
+from ../dap import DapApi, trackCtRequests, ctRequestIdOf, ctRequestSessionId
+from ../lib/electron_presence import inElectron
 import ./session_viewmodels
 import ./presented_value
 import ../viewmodel/store/replay_data_store
@@ -26,6 +27,7 @@ import ../viewmodel/viewmodels/origin_chain_types
 import ../viewmodel/viewmodels/origin_chain_bridges as origin_chain_bridges
 from ../viewmodel/viewmodels/scratchpad_vm import ScratchpadVM
 import isonim/core/[signals, computation]
+from isonim/core/owner import createRoot
 from isonim/web/dom_api import nil
 import ./panel_host
 from ../viewmodel/session_vm import SessionViewModel
@@ -168,6 +170,8 @@ when defined(js):
   var originSidePanelState = newOriginChainPanel()
   var originSidePanelEffectInstalled = false
   var originPaneWasShown = false
+  var endOriginPaneEffect: proc()
+    ## Ends the installed effect; nil when there is none.
 
   proc originPaneVM(session: SessionViewModel): OriginChainVM =
     ## The chain a pane over `session` shows: that session's, else the
@@ -185,6 +189,12 @@ when defined(js):
       let key = $keyEv.key
       if vm.isNil:
         return
+      # Esc works without a chain too: while the question is asked, and on
+      # the words that say why there is none.
+      if fieldKeyOf(key) == fkCancel:
+        dismissPanel(originSidePanelState)
+        vm.closeSidePanel()
+        return
       let chainOpt = vm.activeChain.val
       if chainOpt.isNone:
         return
@@ -200,9 +210,6 @@ when defined(js):
         expandFocusedOperands(originSidePanelState, chain)
       of fkLeft:
         collapseFocusedOperands(originSidePanelState)
-      of fkCancel:
-        dismissPanel(originSidePanelState)
-        vm.closeSidePanel()
       else:
         return
 
@@ -273,23 +280,32 @@ when defined(js):
       return
     originSidePanelEffectInstalled = true
     let vm = originChainVMInstance
-    createEffect proc() =
-      let shown = vm.sidePanelShown()
-      # A new chain brings an open pane forward.
-      discard vm.activeChain.val
-      let wasShown = originPaneWasShown
-      originPaneWasShown = shown
-      if shown:
+    # In a root of its own, which `releaseOriginSidePanelEffect` ends: the
+    # answers of a tab that is no longer shown open no pane here. A layout
+    # change already waiting for its turn asks whether the tab still is.
+    createRoot proc(endRoot: proc()) =
+      endOriginPaneEffect = endRoot
+      createEffect proc() =
+        let shown = vm.sidePanelShown()
+        # A new chain brings an open pane forward.
+        discard vm.activeChain.val
+        let wasShown = originPaneWasShown
+        originPaneWasShown = shown
+        if shown:
+          discard kdom_state.window.setTimeout(proc() =
+            if vm == originChainVMInstance and vm.sidePanelShown():
+              openValueOriginPane(), 0)
+        elif wasShown:
+          discard kdom_state.window.setTimeout(proc() =
+            if vm == originChainVMInstance and not vm.sidePanelShown():
+              closeValueOriginPane(), 0)
+        # The chain's marks in the code editor go with the chain (§8.1,
+        # #1030): closing the pane (× or Esc) or asking a new question takes
+        # them away, showing a chain brings its own. Redrawn on the next
+        # turn, like the layout change.
         discard kdom_state.window.setTimeout(proc() =
-          if vm.sidePanelShown(): openValueOriginPane(), 0)
-      elif wasShown:
-        discard kdom_state.window.setTimeout(proc() =
-          if not vm.sidePanelShown(): closeValueOriginPane(), 0)
-      # The chain's marks in the code editor go with the pane (§8.1, #1030):
-      # closing it (× or Esc) takes them away, showing a chain brings them
-      # back. Redrawn on the next turn, like the layout change.
-      discard kdom_state.window.setTimeout(proc() =
-        setOriginHopMarksVisible(vm.sidePanelShown()), 0)
+          if vm == originChainVMInstance:
+            setOriginHopMarks(vm.chainHopMarks()), 0)
 
   method unregister*(self: ValueOriginComponent) =
     ## The pane's tab was closed (or its layout torn down): the chain is
@@ -316,8 +332,15 @@ proc releaseOriginSidePanelEffect*() =
   ## ``sidePanelOpen`` / ``activeChain`` signals, so the real VM's
   ## chain arrives and the pane never opens.
   when defined(js):
+    if not endOriginPaneEffect.isNil:
+      endOriginPaneEffect()
+      endOriginPaneEffect = nil
     originSidePanelEffectInstalled = false
     originPaneWasShown = false
+    # With no tab's panel after this one (its setup failed), no chain is
+    # shown and the editors mark none. On the next turn, as the effect does.
+    discard kdom_state.window.setTimeout(proc() =
+      if originChainVMInstance.isNil: setOriginHopMarks(@[]), 0)
 
 var scratchpadForPins: proc(): ScratchpadVM
   ## Where "Pin to scratchpad" puts a chain: the Scratchpad pane's
@@ -383,6 +406,20 @@ proc createSessionOriginChainVM*(vm: StateVM;
     origin_chain_bridges.wireOriginChainBridges(vm, result,
       proc(): ScratchpadVM = target)
 
+proc connectOriginEngine*(vm: OriginChainVM; dapApi: DapApi;
+                          desktop = inElectron) =
+  ## Let `vm` ask only when there is an engine behind `dapApi`, its session's
+  ## connection. That is a desktop question: the desktop's main process drops
+  ## the requests of a tab with no replay (`index/ipc_subsystems/dap`). A page
+  ## in a browser may run its engine itself (`ui/web_replay_host`) and is
+  ## never told of a replay, so there `hasReplay` says nothing, and the page
+  ## always asks.
+  if vm.isNil:
+    return
+  vm.hasEngine =
+    if desktop: (proc(): bool = dapApi.hasReplay)
+    else: nil
+
 proc initStateVMFromSession*(vm: StateVM; originChain: OriginChainVM = nil) =
   ## Hand the pane the session's `StateVM` — the one
   ## `initializePanelViewModels` built on the session's store, so every
@@ -392,6 +429,11 @@ proc initStateVMFromSession*(vm: StateVM; originChain: OriginChainVM = nil) =
   ## `originChain` is that session's OriginChainVM
   ## (`createSessionOriginChainVM`); nil builds one here, for a host that keeps
   ## a single session.
+  # First, so that a setup that fails leaves no other tab's panel to ask
+  # (`showValueOriginOrSay` then says that there is none).
+  originChainVMInstance = nil
+  setOriginChainVM(nil)
+  releaseOriginSidePanelEffect()
   let store = vm.store
   stateVMStore = store
   stateVMInstance = vm
@@ -409,9 +451,6 @@ proc initStateVMFromSession*(vm: StateVM; originChain: OriginChainVM = nil) =
   originChainVMInstance =
     if originChain.isNil: createSessionOriginChainVM(vm)
     else: originChain
-  # The VM this replaces may already own the side panel's render
-  # effect; drop it so the panel re-binds to the new VM's signals.
-  releaseOriginSidePanelEffect()
   # Publish the VM through the shared runtime so other surfaces
   # (history popover in ``ui/value.nim``, omniscience-flow overlay in
   # ``ui/flow.nim``, scratchpad chain cards) can enqueue placeholder

@@ -5,6 +5,14 @@
 ## on the UI thread. The worker owns the complete read AND ViewModel evaluation.
 ## Only the resulting data-only model crosses a channel; no platform, closure,
 ## future or ViewModel is shared with the window.
+##
+## On the window's side one read is an IsoNim action (`reads`): its run hands
+## the folder to the worker and answers when `poll` receives the reply, so
+## whether a read is pending is the action's in-flight state, and "a later
+## folder supersedes the one being read" is its coalescing.
+import nim_everywhere/async_compat
+import isonim/core/owner
+import isonim/services/[actions, deferred]
 import ../../viewmodel/viewmodels/[certificate_indicator_vm,
                                   certificate_indicator_source]
 import ../../viewmodel/host/desktop_native
@@ -13,22 +21,23 @@ export certificate_indicator_vm
 
 type
   Request = object
-    generation: uint64
     directory: string
     stop: bool
-  Reply = object
-    generation: uint64
-    model: CertificateIndicatorModel
   Mailbox = object
     requests: Channel[Request]
-    replies: Channel[Reply]
+    replies: Channel[CertificateIndicatorModel]
   NativeCertificateIndicator* = ref object
     model*: CertificateIndicatorModel
     mailbox: ptr Mailbox
     worker: Thread[ptr Mailbox]
     directory: string
-    generation: uint64
-    busy: bool
+      ## The folder asked about last: the only one whose answer is shown.
+    reads: Action[string, CertificateIndicatorModel]
+      ## One read of a folder's facts on the worker, until its reply.
+    answer: Deferred[CertificateIndicatorModel]
+      ## The running read's answer, settled by `poll` when the worker replies.
+    endReads: proc()
+      ## Ends the reactive root `reads` lives in.
 
 proc failedModel(message: string): CertificateIndicatorModel =
   ## A failed computation is an honest complete answer, never a pending
@@ -58,70 +67,92 @@ proc workerMain(mailbox: ptr Mailbox) {.thread.} =
         model = vm.model
       except CatchableError as err:
         model = failedModel(err.msg)
-      mailbox.replies.send(Reply(generation: request.generation, model: model))
+      mailbox.replies.send(model)
 
 proc newNativeCertificateIndicator*(): NativeCertificateIndicator =
   ## Own one worker for this window, stopped by close after its loop ends.
-  result = NativeCertificateIndicator(
+  let self = NativeCertificateIndicator(
     model: newCertificateIndicatorVm(nil).model)
-  result.mailbox = cast[ptr Mailbox](allocShared0(sizeof(Mailbox)))
-  result.mailbox.requests.open()
-  result.mailbox.replies.open()
+  self.mailbox = cast[ptr Mailbox](allocShared0(sizeof(Mailbox)))
+  self.mailbox.requests.open()
+  self.mailbox.replies.open()
   try:
-    createThread(result.worker, workerMain, result.mailbox)
+    createThread(self.worker, workerMain, self.mailbox)
   except CatchableError as err:
-    result.mailbox.requests.close()
-    result.mailbox.replies.close()
-    deallocShared(result.mailbox)
-    result.mailbox = nil
-    result.model = failedModel(err.msg)
-
-proc start(self: NativeCertificateIndicator) =
-  self.busy = true
-  self.mailbox.requests.send(Request(generation: self.generation,
-                                     directory: self.directory))
+    self.mailbox.requests.close()
+    self.mailbox.replies.close()
+    deallocShared(self.mailbox)
+    self.mailbox = nil
+    self.model = failedModel(err.msg)
+  createRoot proc(dispose: proc()) =
+    self.endReads = dispose
+    # COALESCED: at most one read runs and one waits, with the folder asked
+    # about last, so navigation cannot queue reads without bound. A folder
+    # asked about while a read runs is read when it ends; one asked about
+    # after it replaces it.
+    self.reads = createAction(
+      proc(directory: string): PlatformFuture[CertificateIndicatorModel] =
+        self.answer = newDeferred[CertificateIndicatorModel]("certificate facts")
+        self.mailbox.requests.send(Request(directory: directory))
+        self.answer.future,
+      whenBusy = WhenBusy.coalesce,
+      onSettled = proc(directory: string;
+                       outcome: Outcome[CertificateIndicatorModel]) =
+        # A superseded folder's answer is dropped before any model field
+        # changes: the footer never shows a folder it has left, even once.
+        if directory != self.directory:
+          return
+        case outcome.kind
+        of OutcomeKind.answered: self.model = outcome.value
+        of OutcomeKind.failed: self.model = failedModel(outcome.error)
+        of OutcomeKind.refused, OutcomeKind.interrupted: discard)
+  self
 
 proc request*(self: NativeCertificateIndicator; directory: string) =
   ## Called by the footer's draw: reusing a folder does no work. A changed
-  ## folder supersedes the in-flight result. Keep at most one active read
-  ## and one latest request, so navigation cannot create an unbounded queue.
+  ## folder supersedes the in-flight result.
   if self.isNil or self.mailbox.isNil or self.directory == directory or
      directory.len == 0:
     return
   self.directory = directory
-  inc self.generation
-  if not self.busy:
-    self.start()
+  discard self.reads.call(directory)
 
 proc pending*(self: NativeCertificateIndicator): bool =
-  not self.isNil and self.busy
+  not self.isNil and not self.mailbox.isNil and self.reads.inFlight
 
 proc poll*(self: NativeCertificateIndicator): bool =
-  ## On the UI thread: apply a whole current answer and report completion
-  ## so the window redraws. A stale folder's result is discarded before any
-  ## model field changes, then the latest requested folder is read afresh.
-  if self.isNil or self.mailbox.isNil or not self.busy:
+  ## On the UI thread: hand the worker's reply, if one came, to the running
+  ## read, and report whether one did. The read settles, and `model`
+  ## changes, when the platform's callbacks next run
+  ## (`drainPlatformCallbacks`), which is the caller's to drive, on the
+  ## window's tick: never here, because the footer's draw calls this too,
+  ## and running every ready callback of the application in the middle of a
+  ## draw would run their work there.
+  if not self.pending:
     return false
-  let (received, reply) = self.mailbox.replies.tryRecv()
+  let (received, model) = self.mailbox.replies.tryRecv()
   if not received:
     return false
-  self.busy = false
-  if reply.generation == self.generation:
-    self.model = reply.model
-    result = true
-  else:
-    self.start()
+  self.answer.resolve(model)
+  true
 
 proc close*(self: NativeCertificateIndicator) =
   ## Once the window loop has ended, let the active read finish and join
   ## before freeing its channels. No worker can retain the window or redraw
   ## it after close, and closing twice is harmless.
-  if self.isNil or self.mailbox.isNil:
+  if self.isNil:
     return
-  self.mailbox.requests.send(Request(stop: true))
-  joinThread(self.worker)
-  self.mailbox.requests.close()
-  self.mailbox.replies.close()
-  deallocShared(self.mailbox)
-  self.mailbox = nil
-  self.busy = false
+  if not self.mailbox.isNil:
+    self.mailbox.requests.send(Request(stop: true))
+    joinThread(self.worker)
+    self.mailbox.requests.close()
+    self.mailbox.replies.close()
+    deallocShared(self.mailbox)
+    self.mailbox = nil
+  # A read the worker answered after its last poll is dropped with the
+  # channel, and ending the action silences it. The action ends here also
+  # when no worker ever started (`createThread` failed).
+  if not self.endReads.isNil:
+    let endReads = self.endReads
+    self.endReads = nil
+    endReads()

@@ -1539,8 +1539,9 @@ function readSurfacePw8(root: any): void {
       crumbs: crumbs.map((c) => text(c)),
       focused: within(panel),
       empty: !!panel.querySelector(".ct-origin-side-empty"),
-      // the named refusal drawn instead of a chain (a pixel's origin)
-      refusal: text(panel.querySelector(".ct-origin-refusal")),
+      // why there is no chain, drawn instead of one; not the same line's
+      // words while the question is being asked
+      refusal: text(panel.querySelector(".ct-origin-refusal:not([data-asking])")),
     });
     hops.forEach((h, i) => {
       const label = (h.getAttribute("aria-label") ?? "").replace(/^hop \d+:\s*/, "").replace(/\s+at step.*$/, "");

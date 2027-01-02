@@ -1415,6 +1415,65 @@ suite "a ct host page's mirror (Shared-DOM-Front-Ends D2)":
       host.dispose()
       done()
 
+  test "a mirror's side panel follows the question: asking, the chain, a refusal":
+    # The mirror has the side panel's signals and not the question behind
+    # them, so it asks nothing itself, and it must be told each state.
+    proc body(variable: string): JsonNode =
+      %*{"queryVariable": variable, "queryStepId": 3,
+         "hops": [{"kind": "trivialCopy", "targetExpr": variable,
+                   "stepId": 3}]}
+    createRoot proc(done: proc()) =
+      let (primary, mock) = newPrimary()
+      primary.attachOriginChainVM(createOriginChainVM(primary.store))
+      let host = newSyncHost(manual)
+      host.addPrimary("s1", primary)
+      let link = newInMemoryLink()
+      host.attach(link.a)
+      let mirror = createMirrorSession(link.b, relayActions = true,
+                                       originChain = true)
+      link.settle()
+      let asked = primary.originChainVM
+      let shown = mirror.session.originChainVM
+      ck not shown.isNil
+      proc requests(): int =
+        mock.receivedCommands.filterIt(it.command == "ct/originChain").len
+      mock.clearReceivedCommands()
+      mock.deferResponses = true
+
+      asked.onShowOrigin("c", Location(file: "main.py", line: 3))
+      link.settle()
+      ck shown.loading.val
+      ck shown.sidePanelShown()
+      ck shown.panelNotice() == ChainAskingText
+      mock.settleDeferred(body("c"))
+      link.settle()
+      ck not shown.loading.val
+      ck shown.activeChain.val.isSome and
+        shown.activeChain.val.get.queryVariable == "c"
+
+      asked.onShowOrigin("d", Location(file: "main.py", line: 3))
+      link.settle()
+      ck shown.activeChain.val.isNone
+      ck shown.loading.val
+      mock.settleDeferred(%*{"message": "variable not found: d"})
+      link.settle()
+      ck not shown.loading.val
+      ck shown.refusal.val == "variable not found: d"
+      ck requests() == 2
+
+      # A breadcrumb pressed in the mirror: the primary goes back, and shows
+      # the chain that question was answered with.
+      shown.onSelectBreadcrumb(0)
+      link.settle()
+      ck requests() == 2
+      ck shown.refusal.val == ""
+      ck shown.breadcrumbStack.val.len == 1
+      ck shown.activeChain.val.isSome and
+        shown.activeChain.val.get.queryVariable == "c"
+      mirror.dispose()
+      host.dispose()
+      done()
+
   test "the page's own panes ask over the page's connection":
     # The step list, the origin chain and the event log's counterpart chip
     # run on the page, with state the server's session does not have (the

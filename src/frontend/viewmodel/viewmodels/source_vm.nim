@@ -155,10 +155,6 @@ type
       ## line's context drops them all).
     heldRevision*: Signal[SourceRevision]
     totalLineCount*: Signal[int]
-    pendingRequests*: Signal[seq[SourceLineRequest]]
-      ## The requests the last `requestMissing` emitted, so a view can render
-      ## "loading" for exactly the ranges that are in flight rather than for
-      ## "anything I cannot see".
 
     # -- Derived state --
     revision*: Memo[SourceRevision]
@@ -472,13 +468,11 @@ proc requestMissing*(vm: SourceVM): seq[SourceLineRequest] =
   ## assertion rather than an upper bound.
   result = @[]
   if vm.revision.val.isEmpty:
-    vm.pendingRequests.val = result
     return
   vm.trimToWindow()
   let first = vm.windowFirstLine.val
   let last = vm.windowLastLine.val
   if last < first:
-    vm.pendingRequests.val = result
     return
   let heldFirst = vm.heldFirstLine.val
   let heldLast = vm.heldLastLine
@@ -489,7 +483,6 @@ proc requestMissing*(vm: SourceVM): seq[SourceLineRequest] =
       result.add(vm.requestFor(first, heldFirst - 1))
     if last > heldLast:
       result.add(vm.requestFor(heldLast + 1, last))
-  vm.pendingRequests.val = result
 
 proc fulfill*(vm: SourceVM; revision: SourceRevision; firstLine: int;
               lines: seq[string]; totalLineCount: int;
@@ -563,7 +556,6 @@ proc discardHeldText*(vm: SourceVM) =
   vm.heldFirstLine.val = 1
   vm.heldRevision.val = SourceRevision()
   vm.totalLineCount.val = 0
-  vm.pendingRequests.val = @[]
 
 # ---------------------------------------------------------------------------
 # Factory
@@ -594,7 +586,6 @@ proc createSourceVM*(store: ReplayDataStore; editor: EditorVM): SourceVM =
     let heldLineContexts = createSignal(newSeq[string]())
     let heldRevision = createSignal(SourceRevision())
     let totalLineCount = createSignal(0)
-    let pendingRequests = createSignal(newSeq[SourceLineRequest]())
 
     let revision = createMemo[SourceRevision] proc(): SourceRevision =
       SourceRevision(
@@ -644,7 +635,6 @@ proc createSourceVM*(store: ReplayDataStore; editor: EditorVM): SourceVM =
       heldLineContexts: heldLineContexts,
       heldRevision: heldRevision,
       totalLineCount: totalLineCount,
-      pendingRequests: pendingRequests,
       revision: revision,
       executionLine: executionLine,
       path: path,

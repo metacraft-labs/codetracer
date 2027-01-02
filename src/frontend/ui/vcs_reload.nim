@@ -13,9 +13,10 @@
 ## Three layers, kept apart so each can be tested without the next:
 ##
 ##   * THE READS. One argv per question (`insideWorkTreeArgs` …
-##     `commitNameStatusArgs`), shared by the reload and by the synchronous
-##     readers that remain (`commitPageNow`, `commitFilesNow`), so the two
-##     cannot ask git different questions. `readPanelReload` issues them
+##     `commitNameStatusArgs`), shared by the reload, by the read of a later
+##     page of commits (`ui/vcs_commit_pages`) and by the synchronous reader
+##     that remains (`commitFilesNow`), so they cannot ask git different
+##     questions. `readPanelReload` issues them
 ##     through `git_cli.gitReadAllLater` and answers with the raw outputs.
 ##   * THE STATE. `panelStateOf` turns raw outputs into the panel's values
 ##     with the parsers below — the ones the synchronous `load*` procs of
@@ -215,16 +216,14 @@ proc commitFilesOf*(numstat, nameStatus: cstring): seq[VCSChangedFile] =
     result = nameStatusFilesOf(nameStatus)
 
 # ---------------------------------------------------------------------------
-# The synchronous readers that remain
+# The synchronous reader that remains
 #
-# A user's own gesture — scrolling to the end of the commit list, expanding a
-# commit — still reads synchronously: those reads answer the gesture, the
-# result is shown in the same frame, and neither runs on a timer. They read
-# with the argv and parsers above, so the reload and they agree.
+# Expanding a commit still reads synchronously: the read answers the gesture,
+# its result is shown in the same frame, and it does not run on a timer. It
+# reads with the argv and parsers above, so the reload and it agree. (The
+# page read when the commit list is scrolled to its end no longer waits:
+# `ui/vcs_commit_pages`, whose "Loading…" row shows while git runs.)
 # ---------------------------------------------------------------------------
-
-proc commitPageNow*(cwd: cstring; skip: int): seq[VCSCommit] =
-  commitPageOf(gitExec(commitPageArgs(skip), cwd))
 
 proc commitFilesNow*(cwd, commitHash: cstring): seq[VCSChangedFile] =
   ## Only when `--numstat` names nothing is `--name-status` run at all.
@@ -234,16 +233,12 @@ proc commitFilesNow*(cwd, commitHash: cstring): seq[VCSChangedFile] =
 
 proc applyCommitPage*(component: VCSComponent; page: seq[VCSCommit]; skip: int) =
   ## Put a page of commits read at ``skip`` into the panel: the first page
-  ## replaces the list, a later one extends it.
-  ##
-  ## ``commitOffset`` advances by the rows that came back, so the
-  ## infinite-scroll sentinel can tell a full page from the last, short one —
-  ## see ``allCommitsLoaded`` in ``VCSComponent``.
+  ## replaces the list, a later one extends it. A short page is the last one
+  ## — see ``allCommitsLoaded`` in ``VCSComponent``.
   if skip == 0:
     component.commits = @[]
   for commit in page:
     component.commits.add commit
-  component.commitOffset = skip + page.len
   component.allCommitsLoaded = page.len < CommitPageSize
 
 # ---------------------------------------------------------------------------

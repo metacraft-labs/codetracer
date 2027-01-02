@@ -23,7 +23,9 @@
 ## reply that follows it is an acknowledgement naming that event
 ## (`isFlowAcknowledgement`, CodeTracer-DAP-Extensions.md, `ct/load-flow`), so
 ## a request is settled by whichever of the two delivers the window — never
-## by both.
+## by both. The event does not say which request it answers, so this ViewModel
+## keeps its requests in the order it sent them (`FlowRequests`), and only the
+## newest one's answer reaches the panel.
 ##
 ## That last part is the whole point (#593/#595). The Omniscience loop
 ## counter is not a free-standing widget: it must show which iteration the
@@ -157,6 +159,37 @@ type
     iteration*: int
     text*: string
 
+  FlowRequest = ref object
+    ## One `ct/load-flow` sent and not yet done with. It is told its outcome
+    ## once (`onDone`): when its event arrives, or its reply says that there
+    ## is none.
+    onDone: proc(applied: bool) {.closure.}
+    replaced: bool
+      ## A newer request of the same query was sent since: the panel shows
+      ## that one's state, and this one's answer writes nothing.
+    acknowledged: bool
+      ## Its reply was the acknowledgement; its event is still to come.
+    answered: bool
+      ## An event was taken for its answer (or the reply carried the window).
+    told: bool
+      ## `onDone` has been told.
+    held: JsonNode
+      ## The event taken for the answer of a replaced request, until the
+      ## reply confirms it: a refused request has no event, so the event was
+      ## then a later request's (`passOn`).
+    timedOut: bool
+      ## Nothing answered it in time, but the engine may still: it stays in
+      ## the list so that its late event is not taken for a later request's.
+
+  FlowRequests = ref object
+    ## The requests of one query (`call` or `diff`), in the order sent. The
+    ## engine serves its flow requests one at a time and in order, sends a
+    ## `ct/updated-flow` ahead of the acknowledgement, and sends none for a
+    ## request it refuses. The event names no request, and its location is
+    ## the entry of the call rather than the position asked for, so the order
+    ## is all that says which request an event answers.
+    list: seq[FlowRequest]
+
   FlowVM* = ref object of ViewModel
     ## Reactive state for the Flow panel.
     ##
@@ -221,37 +254,19 @@ type
       ## The function the window is on.
     appliedWindows*: int
       ## How many windows `applyFlowUpdate` has adopted. Not a signal: nothing
-      ## renders it. `requestWindow` compares it across a request to tell
-      ## whether that request's answer was a window.
-    answeredCallFlows*: int
-      ## How many call-flow updates the `ct/updated-flow` event has delivered,
-      ## a window or an error update alike. `requestWindow` compares it across
-      ## a request to learn whether the event already answered it — on a
-      ## synchronous transport (the native hosts' stdio adapter, the VS Code
-      ## debug-adapter tracker) the event is delivered before the reply.
-    answeredDiffFlows*: int
+      ## renders it. A host that waits for a window it asked for reads it
+      ## before and after (`HeadlessDebugSession.loadFlow`).
     lastCallFlowTimedOut*: bool
-      ## Whether the last call-flow request that failed got no answer at all
-      ## within the transport's timeout (`{"timedOut": true}`, the desktop's
-      ## `dap_backend`), rather than a refusal. The engine may still be
-      ## walking it and deliver the window on the event later, so the stop
-      ## loader does not retry it at the same stop (`StopLoader.loadStop`).
-      ## The same, for the `diff` query (`requestDiffFlow`).
-    awaitingWindow: seq[proc(applied: bool) {.closure.}]
-      ## Call-flow requests whose reply (the acknowledgement) arrived before
-      ## the event that answers them, oldest first. The engine answers its
-      ## flow requests in order, so the next call-flow event settles the
-      ## oldest one.
-    awaitingDiff: seq[proc(applied: bool) {.closure.}]
-      ## The same, for the `diff` query.
-    repliesOwed: int
-      ## Flow requests (call and diff) whose reply has not arrived.
-    sentCallFlows: int
-      ## How many call-flow requests `requestWindow` has sent. A request
-      ## compares it with its own number when it is refused: one that a newer
-      ## request followed leaves the panel to that newer one.
-    sentDiffFlows: int
-      ## The same, for the `diff` query (`requestDiffFlow`).
+      ## Whether the call-flow request that last reported its outcome got no
+      ## answer at all within the transport's timeout (`{"timedOut": true}`,
+      ## the desktop's `dap_backend`), rather than a refusal. The engine may
+      ## still be walking it and deliver the window on the event later, so the
+      ## stop loader does not retry it at the same stop
+      ## (`StopLoader.loadStop`), which reads this in the request's `onDone`.
+    callRequests: FlowRequests
+      ## The `call` queries sent (`requestWindow`).
+    diffRequests: FlowRequests
+      ## The `diff` queries sent (`requestDiffFlow`).
     styledLines*: Signal[seq[FlowStyledLine]]
       ## PLAT-42 — what the flow can say about each SOURCE line of the window:
       ## `flskHit` (the line ran in this window) or `flskSkip` (it lies inside
@@ -1213,10 +1228,10 @@ proc flowStepEventsOf*(view: JsonNode): seq[FlowStepEvent] =
         loop: jsonInt(st{"loop"}, 0),
         iteration: jsonInt(st{"iteration"}, 0))
 
-proc applyDiffFlowUpdate*(vm: FlowVM; response: JsonNode) =
+proc applyDiffFlowUpdate*(vm: FlowVM; response: JsonNode): bool {.discardable.} =
   ## Adopt the answer to the `diff` query: the flow of the recording's
   ## changed lines (`diffStyledLines`, `diffSteps`). The call window is left
-  ## as it is.
+  ## as it is. Whether it was adopted: an error update is not.
   let viewUpdates = response{"viewUpdates"}
   if response{"error"}.getBool(false) or viewUpdates.isNil or
      viewUpdates.kind != JArray or viewUpdates.len == 0:
@@ -1230,9 +1245,11 @@ proc applyDiffFlowUpdate*(vm: FlowVM; response: JsonNode) =
   vm.diffStyledLines.val = lines
   vm.diffSteps.val = steps
   vm.diffLoadingState.val = lsIdle
+  true
 
-proc applyFlowUpdate*(vm: FlowVM; response: JsonNode) =
-  ## Adopt a `ct/load-flow` response.
+proc applyFlowUpdate*(vm: FlowVM; response: JsonNode): bool {.discardable.} =
+  ## Adopt a `ct/load-flow` response. Whether it was adopted: an error update,
+  ## or one that cannot be read, is not.
   ##
   ## The critical line is the last one. A flow window is (re)loaded on every
   ## debugger move, and in the Karax UI a brand-new component is constructed
@@ -1251,14 +1268,14 @@ proc applyFlowUpdate*(vm: FlowVM; response: JsonNode) =
   let unreadable = restoreElidedFlowValues(response)
   if unreadable.len > 0:
     echo "FlowVM: ", unreadable
-    vm.loadingState.val = lsError
+    if isDiffFlowUpdate(response): vm.diffLoadingState.val = lsError
+    else: vm.loadingState.val = lsError
     return
   # A DIFF FLOW IS NOT THE CALL WINDOW. It arrives on the same event, and
   # adopting it here replaced the window of the call the debugger is in with
   # the changed lines of the whole recording.
   if isDiffFlowUpdate(response):
-    vm.applyDiffFlowUpdate(response)
-    return
+    return vm.applyDiffFlowUpdate(response)
 
   let viewUpdates = response{"viewUpdates"}
   if viewUpdates.isNil or viewUpdates.kind != JArray or viewUpdates.len == 0:
@@ -1314,6 +1331,7 @@ proc applyFlowUpdate*(vm: FlowVM; response: JsonNode) =
     if focused >= 0: loops[focused].rrTicksForIterations.len else: 0
   vm.loadingState.val = lsIdle
   inc vm.appliedWindows
+  result = true
 
   if focused >= 0:
     vm.selectedIteration.val =
@@ -1322,8 +1340,220 @@ proc applyFlowUpdate*(vm: FlowVM; response: JsonNode) =
     vm.selectedIteration.val = 0
 
 # ---------------------------------------------------------------------------
-# Factory
+# The requests and their answers
 # ---------------------------------------------------------------------------
+
+proc retire(requests: FlowRequests; request: FlowRequest) =
+  ## Forget `request`: nothing more is to come for it.
+  for i, r in requests.list:
+    if r == request:
+      requests.list.delete(i)
+      return
+
+proc settle(vm: FlowVM; requests: FlowRequests; request: FlowRequest;
+            applied: bool; timedOut = false) =
+  ## Tell `request` its outcome, once.
+  if request.told:
+    return
+  request.told = true
+  if requests == vm.callRequests:
+    vm.lastCallFlowTimedOut = timedOut
+  if not request.onDone.isNil:
+    request.onDone(applied)
+
+proc showsItsState(vm: FlowVM; request: FlowRequest): bool =
+  ## Whether the panel shows `request`'s state: nothing newer was asked, and
+  ## the ViewModel is alive.
+  not request.replaced and not vm.isDisposed
+
+proc answer(vm: FlowVM; requests: FlowRequests; request: FlowRequest;
+            update: JsonNode) =
+  ## Take `update` for `request`'s answer.
+  ## `request` must be the caller's own reference, never a loop variable over
+  ## `requests.list`: that one borrows the slot which retiring frees.
+  request.answered = true
+  if request.acknowledged:
+    requests.retire(request)
+  var applied = false
+  try:
+    if vm.showsItsState(request):
+      applied = vm.applyFlowUpdate(update)
+    elif not request.acknowledged:
+      request.held = update
+  finally:
+    # Also when an effect of the new window raises: a request that is never
+    # told would leave its load in flight.
+    vm.settle(requests, request, applied)
+
+proc requestAfter(requests: FlowRequests; request: FlowRequest): FlowRequest =
+  ## The request sent next after `request`, or nil.
+  for i, r in requests.list:
+    if r == request:
+      return if i + 1 < requests.list.len: requests.list[i + 1] else: nil
+
+proc oldestUnanswered(requests: FlowRequests): FlowRequest =
+  ## The request that the next event answers, or nil. None while every request
+  ## left has timed out: no reply is to come that could tell whose the event
+  ## is, and the latest window is the one to show.
+  var live = false
+  for r in requests.list:
+    if not r.timedOut: live = true
+    if result.isNil and not r.answered: result = r
+  if not live: result = nil
+
+proc passOn(vm: FlowVM; requests: FlowRequests; request: FlowRequest) =
+  ## The event held for `request` was not its answer: hand it to the next
+  ## request, whose own held event moves on in turn.
+  var update = request.held
+  if update.isNil:
+    return
+  request.held = nil
+  var later = requests.requestAfter(request)
+  while not later.isNil:
+    if not later.answered:
+      vm.answer(requests, later, update)
+      return
+    if later.held.isNil:
+      return   # the panel has shown its answer
+    swap(update, later.held)
+    later = requests.requestAfter(later)
+
+proc adoptFlowEvent(vm: FlowVM; update: JsonNode) =
+  ## A `ct/updated-flow` event. It answers the oldest request of its query
+  ## that has no answer. One that no request waits for is adopted all the same:
+  ## another sender's, or the late answer of a request that timed out.
+  if vm.isDisposed:
+    return
+  let requests =
+    if isDiffFlowUpdate(update): vm.diffRequests else: vm.callRequests
+  let request = requests.oldestUnanswered()
+  if request.isNil:
+    vm.applyFlowUpdate(update)
+  else:
+    vm.answer(requests, request, update)
+
+proc forgetTimedOut(requests: FlowRequests; request: FlowRequest;
+                    held: bool) =
+  ## `request` got its reply, and replies come in order: nothing more comes
+  ## for the timed-out requests ahead of it. `held`: also for one that holds
+  ## an event, which may be a later request's.
+  var kept: seq[FlowRequest] = @[]
+  var ahead = true
+  for r in requests.list:
+    if r == request: ahead = false
+    if not (ahead and r.timedOut and (held or r.held.isNil)):
+      kept.add r
+  requests.list = kept
+
+proc failed(vm: FlowVM; requests: FlowRequests; request: FlowRequest;
+            timedOut = false) =
+  ## `request` got no flow. The panel shows it only while it is the newest: a
+  ## request that a newer one superseded is refused by the engine, and showing
+  ## that as an error would flip the panel while the flow of the stop on
+  ## screen loads.
+  vm.passOn(requests, request)
+  if timedOut and not request.answered:
+    request.timedOut = true
+  else:
+    requests.retire(request)
+  if not request.told and vm.showsItsState(request):
+    if requests == vm.diffRequests: vm.diffLoadingState.val = lsError
+    else: vm.loadingState.val = lsError
+  vm.settle(requests, request, false, timedOut)
+
+proc holderBefore(requests: FlowRequests; request: FlowRequest): FlowRequest =
+  ## The oldest request ahead of `request` that an event is held for, or nil.
+  for older in requests.list:
+    if older == request:
+      return nil
+    if not older.held.isNil:
+      return older
+
+proc moveHeldOn(vm: FlowVM; requests: FlowRequests; request: FlowRequest) =
+  ## No reply is to come for a request ahead of `request`: the events held
+  ## there move on, until none is held ahead of it.
+  while true:
+    let holder = requests.holderBefore(request)
+    if holder.isNil: break
+    vm.passOn(requests, holder)
+
+proc windowOfReply(response: JsonNode): JsonNode =
+  ## The flow a `ct/load-flow` reply carries, bare or under a DAP envelope's
+  ## `body`; nil when it carries none. An engine that predates the
+  ## acknowledgement, or a backend-manager that turns the event into the
+  ## reply, answers so.
+  if response.isNil or response.kind != JObject:
+    return nil
+  result = response
+  if result{"viewUpdates"}.isNil and not result{"body"}.isNil:
+    result = result["body"]
+  if result.kind != JObject or result{"viewUpdates"}.isNil:
+    result = nil
+
+proc adoptReply(vm: FlowVM; requests: FlowRequests; request: FlowRequest;
+                response: JsonNode) =
+  ## The reply to `request`. After its event it only ends the request; ahead
+  ## of the event (an asynchronous transport) the request goes on waiting.
+  if vm.isDisposed:
+    vm.failed(requests, request)
+    return
+  var window = windowOfReply(response)
+  if requests == vm.diffRequests and not isDiffFlowUpdate(window):
+    window = nil   # not the diff's flow
+  if not window.isNil or isFlowAcknowledgement(response):
+    # Replies come in the order of the requests, so no reply is to come for an
+    # older one that still holds an event: it was lost, with an engine that was
+    # restarted for one, or timed out. The events move on by one request, also
+    # when this one has one already: that is then the next one's.
+    vm.moveHeldOn(requests, request)
+    requests.forgetTimedOut(request, held = true)
+    request.acknowledged = true
+    if not request.answered and not window.isNil:
+      vm.answer(requests, request, window)
+    elif request.answered:
+      requests.retire(request)
+    return
+  if request.answered and not response.isNil and response.kind == JObject and
+     response{"success"}.getBool(false):
+    # A success that says nothing more, after the event.
+    requests.retire(request)
+    return
+  # A refusal, or a reply that is neither the window nor the acknowledgement —
+  # which is how a body-only transport presents a refusal or a timeout. No
+  # event will follow it.
+  let timedOut = not response.isNil and response.kind == JObject and
+    response{"timedOut"}.getBool(false)
+  if not timedOut:
+    requests.forgetTimedOut(request, held = false)
+  elif not request.replaced:
+    # No reply is left that could tell whose a held event is: show it.
+    vm.moveHeldOn(requests, request)
+  vm.failed(requests, request, timedOut)
+
+proc sendRequest(vm: FlowVM; requests: FlowRequests; args: JsonNode;
+                 onDone: proc(applied: bool) {.closure.};
+                 onLost: proc() = nil) =
+  ## Send `ct/load-flow` with `args` as the newest request of its query.
+  ## `onLost` runs when the transport fails the request that the panel shows.
+  for older in requests.list:
+    older.replaced = true
+  let request = FlowRequest(onDone: onDone)
+  requests.list.add request
+  let lost = proc() =
+    if not request.told and vm.showsItsState(request) and not onLost.isNil:
+      onLost()
+    vm.failed(requests, request)
+  let sending =
+    try: vm.store.backend.send("ct/load-flow", args)
+    except CatchableError:
+      # A transport that raises instead of answering (the terminal hosts'
+      # stdio backend, on a stall or an interrupt): the load fails as a
+      # transport failure would, and the error goes on to the caller.
+      lost()
+      raise
+  onComplete(sending,
+    proc(response: JsonNode) = vm.adoptReply(requests, request, response),
+    proc(message: string) = lost())
 
 proc requestWindow*(vm: FlowVM;
                     onDone: proc(applied: bool) {.closure.} = nil) =
@@ -1357,84 +1587,16 @@ proc requestWindow*(vm: FlowVM;
     },
   }
   vm.loadingState.val = lsLoading
-  inc vm.sentCallFlows
-  inc vm.repliesOwed
-  let sentAs = vm.sentCallFlows
   # Consume the answer. Firing the request and dropping it is what made every
   # loop-iteration assertion at this layer vacuous; see the module header.
-  let appliedBefore = vm.appliedWindows
-  let answeredBefore = vm.answeredCallFlows
   let vmRef = vm
-  let done = proc(applied: bool) =
-    if not onDone.isNil: onDone(applied)
-  let failed = proc(message: string) =
-    dec vmRef.repliesOwed
-    if vmRef.sentCallFlows != sentAs:
-      # A newer request owns the panel (see the refusal case below).
-      done(false)
-      return
-    # A failed flow load must not leave the panel claiming to still be
-    # loading forever, and must not leave a stale window's loop shape in
-    # place attributed to the new position.
-    vmRef.loops.val = @[]
-    vmRef.focusedLoop.val = -1
-    vmRef.iterationCount.val = 0
-    vmRef.loadingState.val = lsError
-    done(false)
-  let sending =
-    try: store.backend.send("ct/load-flow", args)
-    except CatchableError as e:
-      # A transport that raises instead of answering (the terminal hosts'
-      # stdio backend, on a stall or an interrupt): the load fails as a
-      # transport failure would, and the error goes on to the caller.
-      failed(e.msg)
-      raise
-  onComplete(sending,
-    proc(response: JsonNode) =
-      dec vmRef.repliesOwed
-      # The window arrives on the queued `ct/updated-flow` event, and the reply
-      # after it is an acknowledgement. On a synchronous transport the
-      # event has already been applied here; a reply adopted on top of it
-      # would replace the window with nothing and flip the panel to `lsError`.
-      if vmRef.answeredCallFlows != answeredBefore:
-        done(vmRef.appliedWindows != appliedBefore)
-        return
-      # A DAP envelope carries anything it has under `body`.
-      let window =
-        if not response.isNil and response.kind == JObject and
-           response{"viewUpdates"}.isNil and
-           not response{"body"}.isNil: response["body"]
-        else: response
-      if not window.isNil and window.kind == JObject and
-         not window{"viewUpdates"}.isNil:
-        # A reply that carries the window: an engine that predates the
-        # acknowledgement, or a backend-manager that turns the event into
-        # the reply.
-        vmRef.applyFlowUpdate(window)
-        done(vmRef.appliedWindows != appliedBefore)
-        return
-      if isFlowAcknowledgement(response):
-        # The acknowledgement, ahead of the event (an asynchronous
-        # transport): the event that follows settles the request.
-        vmRef.awaitingWindow.add(done)
-        return
-      # A refusal, or a reply that is neither the window nor the
-      # acknowledgement — which is how a body-only transport presents a
-      # refusal or a timeout. No event will follow it.
-      vmRef.lastCallFlowTimedOut =
-        not response.isNil and response.kind == JObject and
-        response{"timedOut"}.getBool(false)
-      if vmRef.sentCallFlows != sentAs:
-        # A newer request is in flight, and the panel shows its state. This
-        # is how the engine answers a request a newer one superseded, before
-        # it started or while it ran (a `superseded` refusal): showing it as
-        # an error would flip the panel to an error while the flow of the
-        # stop on screen loads.
-        done(false)
-        return
-      vmRef.loadingState.val = lsError
-      done(false),
-    failed)
+  vm.sendRequest(vm.callRequests, args, onDone,
+    onLost = proc() =
+      # A failed flow load must not leave a stale window's loop shape in
+      # place attributed to the new position.
+      vmRef.loops.val = @[]
+      vmRef.focusedLoop.val = -1
+      vmRef.iterationCount.val = 0)
 
 proc requestDiffFlow*(vm: FlowVM;
                       onDone: proc(applied: bool) {.closure.} = nil) =
@@ -1445,48 +1607,11 @@ proc requestDiffFlow*(vm: FlowVM;
   ## `location`, and an empty one is what the desktop's editor sent. Like the
   ## call flow, it is answered on the `ct/updated-flow` event (routed by its
   ## `mode`), and the reply is an acknowledgement (`isFlowAcknowledgement`).
-  let vmRef = vm
-  let answeredBefore = vm.answeredDiffFlows
-  let done = proc(applied: bool) =
-    if not onDone.isNil: onDone(applied)
-  let settled = proc() = done(vmRef.diffLoadingState.val == lsIdle)
   vm.diffLoadingState.val = lsLoading
-  inc vm.sentDiffFlows
-  inc vm.repliesOwed
-  let sentAs = vm.sentDiffFlows
-  let failed = proc(message: string) =
-    dec vmRef.repliesOwed
-    if vmRef.sentDiffFlows == sentAs:
-      vmRef.diffLoadingState.val = lsError
-    done(false)
-  let sending =
-    try: vm.store.backend.send("ct/load-flow", %*{
-        "flowMode": FlowModeWireDiff,
-        "location": {"path": "", "line": 0, "rrTicks": 0, "callstackDepth": 0}})
-    except CatchableError as e:
-      failed(e.msg)   # as in `requestWindow`
-      raise
-  onComplete(sending,
-    proc(response: JsonNode) =
-      dec vmRef.repliesOwed
-      if vmRef.answeredDiffFlows != answeredBefore:
-        settled()
-        return
-      let body = responseBody(response)
-      if responseSucceeded(response) and isDiffFlowUpdate(body):
-        # An engine that answered on the reply.
-        vmRef.applyDiffFlowUpdate(body)
-        settled()
-        return
-      if isFlowAcknowledgement(response):
-        vmRef.awaitingDiff.add(done)
-        return
-      # A refusal, as either transport presents one (see `requestWindow`),
-      # unless a newer diff request owns the panel (also as there).
-      if vmRef.sentDiffFlows == sentAs:
-        vmRef.diffLoadingState.val = lsError
-      done(false),
-    failed)
+  vm.sendRequest(vm.diffRequests, %*{
+    "flowMode": FlowModeWireDiff,
+    "location": {"path": "", "line": 0, "rrTicks": 0, "callstackDepth": 0}},
+    onDone)
 
 proc flowEventsOwed*(vm: FlowVM): bool =
   ## Whether a flow request this ViewModel sent may still be answered on a
@@ -1496,8 +1621,18 @@ proc flowEventsOwed*(vm: FlowVM): bool =
   ## (Uniform-WASM-Core.md §11.4): the event settles the oldest owed
   ## request, so one dropped would settle the next window against the wrong
   ## request.
-  not vm.isNil and
-    (vm.repliesOwed > 0 or vm.awaitingWindow.len > 0 or vm.awaitingDiff.len > 0)
+  ## A request that timed out owes none: what comes late is adopted if it is
+  ## delivered, and nothing waits for it.
+  if vm.isNil:
+    return false
+  for requests in [vm.callRequests, vm.diffRequests]:
+    for request in requests.list:
+      if not request.timedOut:
+        return true
+
+# ---------------------------------------------------------------------------
+# Factory
+# ---------------------------------------------------------------------------
 
 proc createFlowVM*(store: ReplayDataStore): FlowVM =
   ## Create a FlowVM inside a reactive root owned by `withViewModel`.
@@ -1555,6 +1690,8 @@ proc createFlowVM*(store: ReplayDataStore): FlowVM =
       windowPath: createSignal(""),
       windowFunction: createSignal(""),
       appliedWindows: 0,
+      callRequests: FlowRequests(),
+      diffRequests: FlowRequests(),
       styledLines: styledLines,
       diffSession: diffSession,
       diffLoadingState: diffLoadingState,
@@ -1583,21 +1720,7 @@ proc createFlowVM*(store: ReplayDataStore): FlowVM =
         let payload =
           if event.hasKey("data"): event["data"]
           else: event
-        let appliedBefore = vmRef.appliedWindows
-        vmRef.applyFlowUpdate(payload)
-        # Settle the oldest request whose acknowledgement came first.
-        if isDiffFlowUpdate(payload):
-          inc vmRef.answeredDiffFlows
-          if vmRef.awaitingDiff.len > 0:
-            let done = vmRef.awaitingDiff[0]
-            vmRef.awaitingDiff.delete(0)
-            done(vmRef.diffLoadingState.val == lsIdle)
-        else:
-          inc vmRef.answeredCallFlows
-          if vmRef.awaitingWindow.len > 0:
-            let done = vmRef.awaitingWindow[0]
-            vmRef.awaitingWindow.delete(0)
-            done(vmRef.appliedWindows != appliedBefore)
+        vmRef.adoptFlowEvent(payload)
 
     # The window is loaded per stop by the session's stop loader
     # (`sdk/stop_loader`, pane `spFlow`), which calls `requestWindow`; this VM
@@ -1609,6 +1732,7 @@ proc createFlowVM*(store: ReplayDataStore): FlowVM =
 proc clearFlowWindow*(vm: FlowVM) =
   ## Reset the current flow window (e.g. across a `Ctrl+R` re-record) so
   ## editor watchers cannot re-adopt the previous recording's flow overlay.
+  ## A request under way is not dropped: it may be the new recording's.
   if vm.isNil:
     return
   batch(proc() =

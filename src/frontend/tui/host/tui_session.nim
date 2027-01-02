@@ -2710,7 +2710,9 @@ proc applyOutcome*(s: TuiSession; rt: TuiRuntime; outcome: RuntimeOutcome) =
     # PLAT-50: the chain `o` / `:origin` asked for — its event taken into
     # the Origin ViewModel, then the action run again to walk it. Bounded:
     # an engine that never answers leaves the note saying it is querying.
-    let event = s.session.awaitOriginEvent()
+    let origin = s.origin
+    let event = s.session.awaitOriginEvent(
+      accept = proc(event: JsonNode): bool = origin.answersOriginQuery(event))
     if event.isNil or applyOriginEvents(s.origin, @[event]) == 0:
       rt.app.notification = "no origin arrived for the query"
       return

@@ -41,12 +41,14 @@
 import std/[json, options, sets, strutils, unittest]
 
 import isonim/core/[signals, async_compat]
+import isonim/viewmodel
 
 import backend/[backend_service, mock_backend]
 import session_vm
 import store/[replay_data_store, types]
 import viewmodels/[state_vm, calltrace_vm, flow_vm]
 import sdk/[debugger_session, stop_loader, trace_source]
+from isonim/viewmodel import dispose
 
 proc localsAnswer(names: varargs[string]): JsonNode =
   ## A whole `ct/load-locals` response carrying an int local per name.
@@ -506,6 +508,264 @@ suite "a flow request a newer one superseded":
     check session.flowVM.diffLoadingState.val == lsLoading
     mock.settleDeferred(newJObject())          # the newer one, refused
     check session.flowVM.diffLoadingState.val == lsError
+
+suite "two flow requests out: each is told its own answer":
+  # The event names no request. The engine answers its flow requests in
+  # order, the event ahead of the acknowledgement, and sends no event for a
+  # request it refuses. A transport may bring an event ahead of the reply to
+  # an OLDER request (VS Code's debug-adapter tracker does).
+
+  const Superseded = "superseded: a newer ct/load-flow (request 2) for the " &
+    "same flow mode arrived while this one was running"
+
+  proc twoOut(mock: MockBackendService; session: SessionViewModel;
+              outcomes: ref seq[string]) =
+    ## Two call flows asked for, neither answered.
+    session.store.moveTo(40, 3)
+    mock.deferResponses = true
+    session.flowVM.requestWindow(proc(applied: bool) =
+      outcomes[].add "first " & $applied)
+    session.flowVM.requestWindow(proc(applied: bool) =
+      outcomes[].add "second " & $applied)
+    check mock.pendingDeferredCount == 2
+
+  proc shownTick(session: SessionViewModel): int =
+    ## The tick of the window shown; -1 when there is none.
+    let windows = session.flowVM.layoutWindows.val
+    if windows.len == 0: -1 else: windows[0].rrTicks
+
+  test "the first one's window changes nothing; the second one's is shown":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    let outcomes = new(seq[string])
+    twoOut(mock, session, outcomes)
+    mock.emitEvent(flowEvent(flowWindowAnswer(40, 3)))
+    check outcomes[] == @["first false"]
+    check session.shownTick == -1
+    check session.flowVM.loadingState.val == lsLoading
+    mock.settleDeferred(flowAcknowledgement())
+    check session.flowVM.loadingState.val == lsLoading
+    check session.flowVM.flowEventsOwed()
+    mock.emitEvent(flowEvent(flowWindowAnswer(41, 4)))
+    check outcomes[] == @["first false", "second true"]
+    check session.shownTick == 41
+    check session.flowVM.loadingState.val == lsIdle
+    check session.flowVM.flowEventsOwed()      # the second reply
+    mock.settleDeferred(flowAcknowledgement())
+    check not session.flowVM.flowEventsOwed()
+    check outcomes[] == @["first false", "second true"]
+
+  test "both acknowledgements ahead of both events":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    let outcomes = new(seq[string])
+    twoOut(mock, session, outcomes)
+    mock.settleAllDeferred(flowAcknowledgement())
+    check outcomes[].len == 0
+    mock.emitEvent(flowEvent(flowWindowAnswer(40, 3)))
+    check outcomes[] == @["first false"]
+    check session.shownTick == -1
+    check session.flowVM.loadingState.val == lsLoading
+    check session.flowVM.flowEventsOwed()
+    mock.emitEvent(flowEvent(flowWindowAnswer(41, 4)))
+    check outcomes[] == @["first false", "second true"]
+    check session.shownTick == 41
+    check session.flowVM.loadingState.val == lsIdle
+    check not session.flowVM.flowEventsOwed()
+
+  test "the second one refused after the first one's window: an error":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    let outcomes = new(seq[string])
+    twoOut(mock, session, outcomes)
+    mock.emitEvent(flowEvent(flowWindowAnswer(40, 3)))
+    mock.settleDeferred(flowAcknowledgement())
+    mock.settleDeferred(%*{"success": false, "message": "no flow here"})
+    check outcomes[] == @["first false", "second false"]
+    check session.flowVM.loadingState.val == lsError
+    check not session.flowVM.flowEventsOwed()
+
+  test "the second one's window ahead of the first one's refusal is shown":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    let outcomes = new(seq[string])
+    twoOut(mock, session, outcomes)
+    mock.emitEvent(flowEvent(flowWindowAnswer(41, 4)))
+    mock.settleDeferred(%*{"success": false, "message": Superseded})
+    check outcomes[] == @["first false", "second true"]
+    check session.shownTick == 41
+    check session.flowVM.loadingState.val == lsIdle
+    mock.settleDeferred(flowAcknowledgement())
+    check outcomes[] == @["first false", "second true"]
+    check session.flowVM.loadingState.val == lsIdle
+    check not session.flowVM.flowEventsOwed()
+
+  test "three out, two events ahead of the first one's refusal":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    let outcomes = new(seq[string])
+    twoOut(mock, session, outcomes)
+    session.flowVM.requestWindow(proc(applied: bool) =
+      outcomes[].add "third " & $applied)
+    mock.emitEvent(flowEvent(flowWindowAnswer(41, 4)))
+    mock.emitEvent(flowEvent(flowWindowAnswer(42, 5)))
+    check session.shownTick == -1
+    mock.settleDeferred(%*{"success": false, "message": Superseded})
+    check outcomes[] == @["first false", "second false", "third true"]
+    check session.shownTick == 42
+    mock.settleAllDeferred(flowAcknowledgement())
+    check session.flowVM.loadingState.val == lsIdle
+    check not session.flowVM.flowEventsOwed()
+
+  test "the second one's window is shown when the first reply never comes":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    let outcomes = new(seq[string])
+    twoOut(mock, session, outcomes)
+    mock.emitEvent(flowEvent(flowWindowAnswer(41, 4)))
+    mock.settleDeferredAt(1, flowAcknowledgement())
+    check outcomes[] == @["first false", "second true"]
+    check session.shownTick == 41
+    check session.flowVM.loadingState.val == lsIdle
+    check session.flowVM.flowEventsOwed()      # the first reply
+    mock.settleDeferred(%*{"timedOut": true})
+    check session.shownTick == 41
+    check session.flowVM.loadingState.val == lsIdle
+    check not session.flowVM.flowEventsOwed()
+
+  test "a call flow and a diff flow: each event settles its own":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.store.moveTo(40, 3)
+    mock.deferResponses = true
+    var outcomes: seq[string] = @[]
+    session.flowVM.requestWindow(proc(applied: bool) =
+      outcomes.add "call " & $applied)
+    session.flowVM.requestDiffFlow(proc(applied: bool) =
+      outcomes.add "diff " & $applied)
+    let diff = flowWindowAnswer(1, 4)
+    diff["mode"] = %"diff"
+    mock.emitEvent(flowEvent(diff))
+    check outcomes == @["diff true"]
+    check session.flowVM.diffLoadingState.val == lsIdle
+    check session.flowVM.loadingState.val == lsLoading
+    mock.emitEvent(flowEvent(flowWindowAnswer(40, 3)))
+    check outcomes == @["diff true", "call true"]
+    check session.shownTick == 40
+    check session.flowVM.loadingState.val == lsIdle
+    mock.settleDeferred(flowAcknowledgement())
+    check session.flowVM.flowEventsOwed()      # the diff's reply
+    mock.settleDeferred(flowAcknowledgement())
+    check not session.flowVM.flowEventsOwed()
+    check outcomes == @["diff true", "call true"]
+
+  test "a timeout is the first one's, not the second one's":
+    # The stop loader reads `lastCallFlowTimedOut` when a request reports a
+    # failure, and does not ask again after a timeout.
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.store.moveTo(40, 3)
+    mock.deferResponses = true
+    let flow = session.flowVM
+    var timedOut: seq[bool] = @[]
+    let report = proc(applied: bool) =
+      timedOut.add(not applied and flow.lastCallFlowTimedOut)
+    flow.requestWindow(report)
+    flow.requestWindow(report)
+    mock.settleDeferred(%*{"timedOut": true})
+    check timedOut == @[true]
+    check flow.loadingState.val == lsLoading
+    check flow.flowEventsOwed()
+    mock.emitEvent(flowEvent(%*{"viewUpdates": [], "error": true,
+                                "errorMessage": "no flow here",
+                                "finished": true}))
+    # It could still be the first one's, late: the reply behind it decides.
+    check timedOut == @[true]
+    mock.settleDeferred(flowAcknowledgement())
+    check timedOut == @[true, false]
+    check flow.loadingState.val == lsError
+    check not flow.flowEventsOwed()
+
+  test "a window that comes after its request timed out is not the next one's":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    let outcomes = new(seq[string])
+    twoOut(mock, session, outcomes)
+    mock.settleDeferred(%*{"timedOut": true})
+    check outcomes[] == @["first false"]
+    mock.emitEvent(flowEvent(flowWindowAnswer(40, 3)))
+    check outcomes[] == @["first false"]
+    check session.shownTick == -1
+    check session.flowVM.loadingState.val == lsLoading
+    mock.emitEvent(flowEvent(flowWindowAnswer(41, 4)))
+    check outcomes[] == @["first false", "second true"]
+    check session.shownTick == 41
+    mock.settleDeferred(flowAcknowledgement())
+    check session.shownTick == 41
+    check session.flowVM.loadingState.val == lsIdle
+    check not session.flowVM.flowEventsOwed()
+
+  test "a window held when the last reply is lost too is shown":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    let outcomes = new(seq[string])
+    twoOut(mock, session, outcomes)
+    mock.settleDeferred(%*{"timedOut": true})
+    mock.emitEvent(flowEvent(flowWindowAnswer(41, 4)))
+    check session.shownTick == -1
+    mock.settleDeferred(%*{"timedOut": true})
+    check outcomes[] == @["first false", "second true"]
+    check session.shownTick == 41
+    check session.flowVM.loadingState.val == lsIdle
+    check not session.flowVM.flowEventsOwed()
+
+  test "a late window is shown when no other request is out":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.store.moveTo(40, 3)
+    mock.deferResponses = true
+    session.flowVM.requestWindow()
+    mock.settleDeferred(%*{"timedOut": true})
+    check session.flowVM.loadingState.val == lsError
+    check not session.flowVM.flowEventsOwed()
+    mock.emitEvent(flowEvent(flowWindowAnswer(40, 3)))
+    check session.shownTick == 40
+    check session.flowVM.loadingState.val == lsIdle
+
+  test "a lost reply does not leave an older window in place of the newest":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    let outcomes = new(seq[string])
+    twoOut(mock, session, outcomes)
+    session.flowVM.requestWindow(proc(applied: bool) =
+      outcomes[].add "third " & $applied)
+    # The first request is lost whole: both events are the later ones'.
+    mock.emitEvent(flowEvent(flowWindowAnswer(41, 4)))
+    mock.emitEvent(flowEvent(flowWindowAnswer(42, 5)))
+    check session.shownTick == -1
+    mock.settleDeferredAt(1, flowAcknowledgement())
+    check outcomes[] == @["first false", "second false", "third true"]
+    check session.shownTick == 42
+    mock.settleDeferredAt(1, flowAcknowledgement())
+    check session.shownTick == 42
+    check session.flowVM.loadingState.val == lsIdle
+
+  test "an answer after dispose writes nothing":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.store.moveTo(40, 3)
+    mock.deferResponses = true
+    let flow = session.flowVM
+    var outcomes: seq[bool] = @[]
+    flow.requestWindow(proc(applied: bool) = outcomes.add applied)
+    flow.dispose()
+    mock.emitEvent(flowEvent(flowWindowAnswer(40, 3)))
+    check flow.layoutWindows.val.len == 0
+    mock.settleDeferred(flowAcknowledgement())
+    check outcomes == @[false]
+    check flow.layoutWindows.val.len == 0
+    check flow.appliedWindows == 0
+    check not flow.flowEventsOwed()
 
 suite "HSF-S1: an answer is applied to the stop it was asked at":
 
@@ -1219,3 +1479,52 @@ suite "V1 / Load More: the State pane's next elements":
     if session.store.locals.locals.val.len > 0 and
        session.store.locals.locals.val[0].name == "xs":
       check session.store.locals.locals.val[0].children.len <= 50
+
+  test "a move frees the row at once, before the late answer":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.store.moveTo(12, 2)
+    mock.expect("ct/load-locals", cutLocal("xs", 50, 120))
+    let loader = createStopLoader(session)
+    loader.loadStop()
+    drainPlatformCallbacks()
+    mock.expect("ct/load-value-elements", elementsAnswer(50, 50, true))
+    session.stateVM.loadMore("xs")
+    check "xs" in session.stateVM.loadingMore.val
+    session.store.moveTo(13, 3)
+    check session.stateVM.loadingMore.val.len == 0
+    drainPlatformCallbacks()
+
+  test "a request that cannot be sent leaves the row free to ask again":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.store.moveTo(12, 2)
+    mock.expect("ct/load-locals", cutLocal("xs", 50, 120))
+    let loader = createStopLoader(session)
+    loader.loadStop()
+    drainPlatformCallbacks()
+    let inner = session.store.backend.sendProc
+    session.store.backend.sendProc =
+      proc(command: string; args: JsonNode): BackendFuture[JsonNode] =
+        raise newException(ValueError, "the replay server is gone")
+    session.stateVM.loadMore("xs")
+    check session.stateVM.loadingMore.val.len == 0
+    session.store.backend.sendProc = inner
+    mock.expect("ct/load-value-elements", elementsAnswer(50, 50, true))
+    session.stateVM.loadMore("xs")
+    drainPlatformCallbacks()
+    check session.store.locals.locals.val[0].children.len == 100
+
+  test "an answer after the pane is disposed changes nothing":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.store.moveTo(12, 2)
+    mock.expect("ct/load-locals", cutLocal("xs", 50, 120))
+    let loader = createStopLoader(session)
+    loader.loadStop()
+    drainPlatformCallbacks()
+    mock.expect("ct/load-value-elements", elementsAnswer(50, 50, true))
+    session.stateVM.loadMore("xs")
+    session.stateVM.dispose()
+    drainPlatformCallbacks()
+    check session.store.locals.locals.val[0].children.len == 50

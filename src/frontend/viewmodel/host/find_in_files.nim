@@ -42,7 +42,7 @@
 ## cancels the run in flight before it starts the next one — the process is
 ## killed, the walk stopped — and a cancelled run never calls its sink again,
 ## so a pane can never show rows of two searches (PLAT-51's latest-wins rule;
-## the ViewModel also drops a batch whose run id is not its latest).
+## the ViewModel also drops what still arrives for a search that is over).
 
 import ../../../common/tool_lookup
 import std/[algorithm, base64, json, strutils]

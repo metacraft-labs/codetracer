@@ -20,7 +20,7 @@ from ../viewmodel/store/types as vmtypes import
   TerminalLine, TerminalEventFragment, TerminalOutputEvent
 from ../viewmodel/viewmodels/terminal_output_vm import
   TerminalOutputVM, createTerminalOutputVM, setEvents, clearLines,
-  setCurrentRRTicks, setRecordingKey, recordingKeyOf, viewMemoryFromJson,
+  setRecordingKey, recordingKeyOf, viewMemoryFromJson,
   viewMemoryToJson, windowed, heldLine, jumpToEvent, feedLiveOutput,
   newTerminalOutputModel, TerminalView, TerminalPaneMode, addHcrMarker,
   switchToRecorded, pinWriteFromExternalJump
@@ -256,25 +256,6 @@ proc syncTerminalOutputVM(self: TerminalOutputComponent) =
     return
   rememberTerminalViews(vm, self.data)
   vm.setEvents(terminalOutputEventsOf(self.cachedEvents), cols = 104, rows = 28)
-
-proc syncTerminalOutputDebuggerPosition(rrTicks: int) =
-  ## Mirror the debugger's rrTicks into the VM's ``currentRRTicks``
-  ## signal. Triggers the IsoNim view's per-fragment colour effect so
-  ## past/active/future classes track the user's position.
-  ##
-  ## NOTE: We do NOT call terminalOutputVMStore.updateDebuggerPosition here.
-  ## When the shared store is active, terminalOutputVMStore IS the same object
-  ## as calltraceVMStore / stateVMStore. Calling updateDebuggerPosition with
-  ## file="" would overwrite the real file/line written by syncCalltraceDebuggerPosition
-  ## and syncStoreDebuggerPosition, firing the calltrace/state reactive effects
-  ## with an empty position and causing repeated spurious loads (CPU spin).
-  ## The createEffect in terminal_output_vm.nim already mirrors rrTicks from
-  ## store.debugger.val automatically; setCurrentRRTicks is a direct update as
-  ## a belt-and-suspenders path for the stub-backed case.
-  if terminalOutputVMInstance.isNil:
-    return
-  let ticks = cast[uint64](rrTicks)
-  terminalOutputVMInstance.setCurrentRRTicks(ticks)
 
 # ---------------------------------------------------------------------------
 # Component event handlers

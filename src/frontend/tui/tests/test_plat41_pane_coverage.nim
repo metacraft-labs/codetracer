@@ -280,13 +280,13 @@ suite "PLAT-41 — the five panes DRAW DATA, not only reports":
     # grouped by file — a `Collapsible` per file holding a `List`.
     createRoot proc(dispose: proc()) =
       let vm = createSearchResultsVM(freshStore())
-      let id = vm.beginSearch("checksum")
-      discard vm.acceptBatch(id, @[
+      vm.setQuery("checksum")
+      vm.setResults(@[
         SearchResultLine(path: "/p/calc.py", line: 112, text: "checksum = 73",
                          matchStart: 0, matchLength: 8),
         SearchResultLine(path: "/p/calc.py", line: 44,
                          text: "return checksum", matchStart: 7,
-                         matchLength: 8)], true)
+                         matchLength: 8)])
       let pv = paneView(paneSearch, ViewModel(vm), GpuiPanelBudget, "gpui")
       ck pv.report.len == 0
       ck pkInput in pv.entries

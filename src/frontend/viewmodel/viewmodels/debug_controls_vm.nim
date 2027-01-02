@@ -41,6 +41,8 @@ import std/[json, options]
 
 import isonim/core/[signals, computation, owner, batch]
 import isonim/viewmodel
+import isonim/services/actions
+import nim_everywhere/async_compat
 
 import ../backend/backend_service
 import ../store/[replay_data_store, types, stop_timeline]
@@ -67,9 +69,10 @@ type
     reset*: proc()
       ## Restart the replay (the desktop restarts its replay server).
     stop*: proc()
-    runTests*: proc(done: proc(succeeded: bool))
-      ## Start the tests of the file the debugger is in; call `done` when the
-      ## run finishes, however it finishes.
+    runTests*: proc(): PlatformFuture[bool]
+      ## Start the tests of the file the debugger is in. The future answers
+      ## when the run finishes, whether it succeeded; a run the host could
+      ## not start answers `false` or fails.
     historyJump*: proc(entry: JumpEntry)
       ## Go to a position of the jump history.
 
@@ -88,6 +91,10 @@ type
       ## The entries older than the cursor, most recent first.
     hlAfter
       ## The entries newer than the cursor, oldest first.
+
+  ToolbarTestRun = object
+    ## What the toolbar's test run asks of the host: nothing of its own. The
+    ## host runs the tests of the file the debugger is in.
 
   DebugControlsVM* = ref object of ViewModel
     ## Reactive state for the debug control toolbar.
@@ -167,9 +174,12 @@ type
       ## history entry that move creates.
 
     # -- Test runs --
-    runTestsPending*: Signal[bool]
-      ## A test run started from the toolbar has not finished. Cleared by the
-      ## run's own completion (`DebugCommands.runTests`' callback).
+    testRuns: Action[ToolbarTestRun, bool]
+      ## The toolbar's test run. Its answer is not kept: the host reports how
+      ## the run went where its results are shown.
+    runTestsPending*: Memo[bool]
+      ## A test run started from the toolbar has not finished: the run's
+      ## action is in flight, until the host's future settles.
 
     # -- Which surface the toolbar host carries --
     toolbarMode*: Signal[ToolbarMode]
@@ -484,13 +494,11 @@ proc chooseHistoryEntry*(vm: DebugControlsVM; position: int) =
 # ---------------------------------------------------------------------------
 
 proc runTests*(vm: DebugControlsVM) =
-  ## Start the tests; pending until the run reports back.
-  if vm.commands.runTests.isNil or vm.runTestsPending.val:
+  ## Start the tests; pending until the run reports back. A press while a run
+  ## started here is going starts nothing (see `createDebugControlsVM`).
+  if vm.commands.runTests.isNil:
     return
-  vm.runTestsPending.val = true
-  let vmRef = vm
-  vm.commands.runTests(proc(succeeded: bool) =
-    vmRef.runTestsPending.val = false)
+  discard vm.testRuns.call(ToolbarTestRun())
 
 proc runToEntry*(vm: DebugControlsVM) =
   if not vm.commands.runToEntry.isNil:
@@ -731,6 +739,18 @@ proc createDebugControlsVM*(store: ReplayDataStore;
     let surface = createMemo[TopbarSurface] proc(): TopbarSurface =
       topbarSurface(toolbarMode.val, editToolbar.val.isSome)
 
+    # -- The toolbar's test run --
+    # REFUSED WHILE BUSY, not queued or coalesced: the button is disabled
+    # while a run goes, and a press that reaches the ViewModel anyway (a
+    # keyboard route, a second front-end's command) means "run the tests",
+    # which they are being. Queueing it would run the same tests again once
+    # they finish, which nobody asked for. A run that fails, or raises as it
+    # starts, settles like an answer and ends pending.
+    let testRuns = createAction(
+      proc(ask: ToolbarTestRun): PlatformFuture[bool] = commands.runTests(),
+      whenBusy = WhenBusy.refuse)
+    let runTestsPending = createMemo[bool] proc(): bool = testRuns.inFlight
+
     var vm: DebugControlsVM
     let vmRef = proc(): DebugControlsVM = vm
     vm = DebugControlsVM(
@@ -759,7 +779,8 @@ proc createDebugControlsVM*(store: ReplayDataStore;
       canGoForward: canGoForward,
       historyList: historyList,
       historyListEntries: historyListEntries,
-      runTestsPending: createSignal(false),
+      testRuns: testRuns,
+      runTestsPending: runTestsPending,
       toolbarMode: toolbarMode,
       editToolbar: editToolbar,
       topbarSurface: surface,

@@ -16,9 +16,10 @@
 ##        - P2 (`ofpTooltipBackfill`): Idle background chunked prefetch of
 ##                                    tooltip values radiating outward from the
 ##                                    active/hovered iteration.
-##   3. Epoch-based cancellation: any scroll, zoom, or Fit/focus change bumps
-##      `viewportEpoch`, immediately cancelling stale P1/P2 requests while
-##      preserving valid cached values for instant reuse.
+##   3. Replacement, not counting: any scroll, zoom, or Fit/focus change
+##      negotiates the viewport again (`syncViewport`), and the requests it
+##      queues replace every request still queued for the viewport before,
+##      while valid cached values are kept for instant reuse.
 
 import std/[algorithm, math, tables]
 import ./flow_layout
@@ -44,7 +45,6 @@ type
     activeIteration*: int
 
   OmniscienceViewportPlan* = object
-    epoch*: int
     firstVisibleLine*: int
     lastVisibleLine*: int
     scrollLeftPx*: float
@@ -80,7 +80,6 @@ type
 
   OmniscienceFetchRequest* = object
     priority*: OmniscienceFetchPriority
-    epoch*: int
     kind*: OmniscienceFetchKind
     loopId*: int
     line*: int
@@ -106,7 +105,6 @@ type
     deliveredBuckets*: int
 
   OmniscienceViewportProtocol* = object
-    viewportEpoch*: int
     maxCacheEntries*: int
     lastPlan*: OmniscienceViewportPlan
     cellCache*: Table[OmniscienceCellKey, OmniscienceCachedCell]
@@ -123,7 +121,6 @@ const
 func initOmniscienceViewportProtocol*(
     maxCacheEntries = DefaultMaxCacheEntries): OmniscienceViewportProtocol =
   OmniscienceViewportProtocol(
-    viewportEpoch: 0,
     maxCacheEntries: max(64, maxCacheEntries),
     cellCache: initTable[OmniscienceCellKey, OmniscienceCachedCell](),
     cacheOrder: @[],
@@ -135,7 +132,6 @@ func negotiateOmniscienceViewport*(
     firstVisibleLine, lastVisibleLine: int;
     scrollLeftPx, viewportWidthPx: float;
     activeIterations: Table[int, int];
-    epoch: int = 1;
     overscanIters: int = DefaultOverscanIters;
     maxPixelBuckets: int = DefaultMaxPixelBuckets): OmniscienceViewportPlan =
   ## Negotiate the minimal exact data budget needed from the Core for the
@@ -144,7 +140,6 @@ func negotiateOmniscienceViewport*(
   ## - Condensed (`ttShrinked`/`ttContinuous`) loops ask for `W = ceil(visiblePx)`
   ##   pixel buckets rather than raw per-iteration payloads.
   result = OmniscienceViewportPlan(
-    epoch: epoch,
     firstVisibleLine: firstVisibleLine,
     lastVisibleLine: lastVisibleLine,
     scrollLeftPx: max(0.0, scrollLeftPx),
@@ -277,7 +272,6 @@ proc enqueueUnique(proto: var OmniscienceViewportProtocol; req: OmniscienceFetch
       # Upgrade priority if a higher-priority request asks for the same data.
       if ord(req.priority) < ord(ex.priority):
         proto.pendingQueue[i].priority = req.priority
-        proto.pendingQueue[i].epoch = req.epoch
       return
   proto.pendingQueue.add(req)
   case req.priority
@@ -293,23 +287,16 @@ proc syncViewport*(
     activeIterations: Table[int, int];
     backfillRadius: int = 8) =
   ## Re-negotiate viewport budgets after scroll, zoom, or Fit/focus change.
-  ## Cancels stale P1/P2 requests from older epochs while keeping valid cache.
-  inc proto.viewportEpoch
-  let epoch = proto.viewportEpoch
-
-  # Cancel any queued requests from older epochs (P0 urgent hovers are re-evaluated
-  # by the pointer; stale P1/P2 work is dropped immediately).
-  var kept: seq[OmniscienceFetchRequest] = @[]
-  for q in proto.pendingQueue:
-    if q.epoch == epoch:
-      kept.add(q)
-    else:
-      inc proto.stats.cancelledRequests
-  proto.pendingQueue = kept
+  ## The requests queued for the new viewport REPLACE every request still
+  ## queued: what the old viewport asked for and was not fetched is dropped
+  ## (and counted in `stats.cancelledRequests`), P0 hovers included, which
+  ## the pointer asks again. The caches are kept.
+  proto.stats.cancelledRequests += proto.pendingQueue.len
+  proto.pendingQueue = @[]
 
   let vp = negotiateOmniscienceViewport(
     plan, firstVisibleLine, lastVisibleLine,
-    scrollLeftPx, viewportWidthPx, activeIterations, epoch = epoch)
+    scrollLeftPx, viewportWidthPx, activeIterations)
   proto.lastPlan = vp
 
   # Map loopId -> visible (line, varName) pairs.
@@ -333,7 +320,6 @@ proc syncViewport*(
           if not proto.cellCache.hasKey(key):
             proto.enqueueUnique(OmniscienceFetchRequest(
               priority: ofpVisibleScreen,
-              epoch: epoch,
               kind: ofkCellValue,
               loopId: b.loopId,
               line: r.line,
@@ -345,7 +331,6 @@ proc syncViewport*(
       if not proto.bucketCache.hasKey(bKey):
         proto.enqueueUnique(OmniscienceFetchRequest(
           priority: ofpVisibleScreen,
-          epoch: epoch,
           kind: ofkPixelBuckets,
           loopId: b.loopId,
           iterStart: b.firstIter,
@@ -359,7 +344,6 @@ proc syncViewport*(
         if not proto.cellCache.hasKey(actKey):
           proto.enqueueUnique(OmniscienceFetchRequest(
             priority: ofpVisibleScreen,
-            epoch: epoch,
             kind: ofkCellValue,
             loopId: b.loopId,
             line: r.line,
@@ -384,7 +368,6 @@ proc syncViewport*(
           if not proto.cellCache.hasKey(key):
             proto.enqueueUnique(OmniscienceFetchRequest(
               priority: ofpTooltipBackfill,
-              epoch: epoch,
               kind: ofkCellValue,
               loopId: b.loopId,
               line: r.line,
@@ -413,7 +396,6 @@ proc lookupOrRequestHoverTooltip*(
   inc proto.stats.cacheMisses
   proto.enqueueUnique(OmniscienceFetchRequest(
     priority: ofpUrgentHover,
-    epoch: proto.viewportEpoch,
     kind: ofkCellValue,
     loopId: loopId,
     line: line,

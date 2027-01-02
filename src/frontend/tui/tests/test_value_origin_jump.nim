@@ -148,7 +148,7 @@ import ./fixtures/fixture_provider
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count, and inside a `const` block the
 # declaration is invisible to it.
-const ExpectedAssertions = 228
+const ExpectedAssertions = 230
 
 var countedAssertions = 0
 
@@ -718,7 +718,18 @@ suite "CTUI-10: `o` lands on the origin OriginChainVM reports":
       ck ask.invocation.kind == cmdOrigin
       ck ask.dispatch.action == kaValueOrigin
       ck ask.message.startsWith(OriginPendingText)
-      ck applyOriginEvents(h.origin, h.session.drainEvents()) == 1
+      # The host's wait takes the query's own chain and passes over one about
+      # another variable (`answersOriginQuery`).
+      let arrived = h.session.drainEvents()
+      var own = 0
+      for event in arrived:
+        if answersOriginQuery(h.origin, event):
+          inc own
+          let other = event.copy()
+          other["body"]["queryVariable"] = %(bestVariable & "_other")
+          ck not answersOriginQuery(h.origin, other)
+      ck own == 1
+      ck applyOriginEvents(h.origin, arrived) == 1
       discard h.session.drainEvents()
       let jump = runCommand(d, ctx, ":o " & bestVariable)
       h.session.settleAfterSeek()

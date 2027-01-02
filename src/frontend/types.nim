@@ -184,17 +184,6 @@ const CALLSTACK_DEFAULT_LIMIT* = -1 # 8
 const MAX_WHITESPACE_WIDTH = 8
 
 type
-  OriginHopLineRef* = object
-    ## Value Origin Tracking (M4) — per-hop `(path, line)` reference
-    ## used by `ui/editor.nim` to colour origin-chain hop lines
-    ## with the spec §8.1 `ct-origin-hop-gutter` /
-    ## `ct-origin-hop-line` decorations. Kept here so the JS-only
-    ## `EditorViewComponent` field that holds them does not pull in
-    ## the platform-neutral ViewModel types.
-    path*: cstring
-    line*: int
-    stepId*: int64
-
   Service* = ref object of RootObj
     data*: Data
     rrTicks*: int
@@ -831,13 +820,8 @@ type
     refreshOnFocus*: proc()
       ## The window's focus listener, kept so that it can be removed. Nil
       ## when the panel does not watch its repository.
-    # Commit graph pagination state.
-    commitOffset*: int
-      ## Number of commits already fetched; used as the --skip argument when
-      ## loading the next page of commits for the infinite-scroll graph.
-    loadingMore*: bool
-      ## True while a background git-log call is in progress to load the
-      ## next commit page.  Prevents concurrent overlapping fetches.
+    # Commit graph pagination state. The next page is asked for by the
+    # pane's ViewModel (`VCSVM.loadMoreCommits`), after the rows it shows.
     allCommitsLoaded*: bool
       ## True once a page came back short (or empty), i.e. the repository has
       ## no commits beyond the ones already in ``commits``.
@@ -852,7 +836,7 @@ type
       ## at ~60 ``git log`` processes and ~440 DOM rebuilds per second, which is
       ## also why nothing in the panel could ever be clicked: every element was
       ## detached again before a click could land on it.
-      ## Reset wherever ``commitOffset`` is reset.
+      ## Reset wherever the commit list starts again from its first page.
 
   VerificationComponent* = ref object of Component
     ## VN-M5 / VN-M3. The GoldenLayout carrier for the verification panel.
@@ -1350,17 +1334,6 @@ type
     testDom*: JsAssoc[int, kdom.Node]
     testLines*: JsAssoc[int, FlowLine]
     activeTestId*: cstring
-
-    # Value Origin Tracking (M4) — list of `(path, line)` decorated by
-    # the active origin chain. Populated by the
-    # `OriginChainVM.activeChain` subscriber installed on the editor
-    # component; consumed by `originHopStyleLines` in `ui/editor.nim`
-    # to emit `ct-origin-hop-gutter` / `ct-origin-hop-line` Monaco
-    # decorations alongside (not on top of) the existing
-    # `line-flow-hit` / `line-flow-skip` / `flow-taken` /
-    # `flow-not-taken` layers. The gutter is wide enough to render
-    # both glyphs side-by-side (spec §8.1).
-    activeOriginHopLines*: seq[OriginHopLineRef]
 
   # LowLevelComponent* = ref object of Component
     # levels*:        array[LowLevelView, LLViewComponent]

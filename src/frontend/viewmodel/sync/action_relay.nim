@@ -418,6 +418,8 @@ proc applyAction*(session: SessionViewModel; msg: JsonNode): bool =
       return false
     of "continueActiveChain":
       v.continueActiveChain()
+    of "selectBreadcrumb":
+      v.onSelectBreadcrumb(a.arg("index", -1))
     else: return false
 
   of "pointList":

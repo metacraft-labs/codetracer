@@ -6192,7 +6192,9 @@ proc certificateLabel(): string =
   if gCertVm.isNil:
     gCertVm = newNativeCertificateIndicator()
   gCertVm.request(dir)
-  discard gCertVm.poll()
+  # The answer is taken on a tick (`pollCertificateIndicator`), not here:
+  # taking it settles the read through the platform's callbacks, which a
+  # draw does not run.
   if gCertVm.pending:
     armHoverTick()
   gCertVm.model.label
@@ -12332,9 +12334,18 @@ proc syncVideoPlayerLayers() =
   gRouter.syncOwnedLayers($paneVideoPlayer, wanted)
 
 proc pollCertificateIndicator(r: GpuiRenderer) =
-  ## Only whole current answers cross the worker's channel. drawTopBar
-  ## replaces the footer's old elements as well as drawing its new label.
-  if not gCertVm.isNil and gCertVm.poll():
+  ## On a tick, never in a draw: hand the worker's reply (if one came) to the
+  ## running read, run the platform's callbacks so the read settles (the
+  ## footer's draw may have handed it the reply already), and redraw the
+  ## footer when the label it shows changed. Only whole current answers cross
+  ## the worker's channel. drawTopBar replaces the footer's old elements as
+  ## well as drawing its new label.
+  if gCertVm.isNil or not gCertVm.pending:
+    return
+  let shown = gCertVm.model
+  discard gCertVm.poll()
+  drainPlatformCallbacks()
+  if gCertVm.model != shown:
     drawTopBar(r)
 
 proc certificateTick() {.cdecl.} =

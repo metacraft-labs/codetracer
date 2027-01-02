@@ -363,10 +363,6 @@ from viewmodel/store/types import liveMcr
 from ui/process_tree import consumeListProcessesEvent
 import viewmodel/viewmodels/state_vm
 from viewmodel/viewmodels/low_level_code_vm import instructionStepRequest
-import viewmodel/viewmodels/origin_chain_types
-from viewmodel/viewmodels/origin_chain_vm import OriginChainVM,
-  applyChainResponse, applyChainAnswer,
-  noteChainRequestSent, openSidePanel, rejectChainAnswer
 from isonim/core/signals import val, `val=`
 from isonim/core/computation import val
 from viewmodel/viewmodels/trace_open import
@@ -2853,13 +2849,6 @@ template initPanelVM(label: string; body: untyped) =
     # `[PIPELINE]` progress traces were demoted to DEBUG.
     cerror "[PIPELINE] configureSessionMiddleware: " & label & " failed: " & e.msg
 
-proc originChainVMForRequest(requestId: cstring): OriginChainVM =
-  ## The OriginChainVM of the tab whose `DapApi` sent `requestId`
-  ## (`dap.ctRequestId` names each request by its session), or nil.
-  let vm = sessionVMOf(
-    data.sessionWithDapSessionId(ctRequestSessionId(requestId)))
-  if vm.isNil: nil else: vm.originChainVM
-
 proc configureWindowMiddleware() =
   ## What the window sets up once, for every tab it will hold.
   if windowMiddlewareConfigured:
@@ -2875,25 +2864,6 @@ proc configureWindowMiddleware() =
     panel_host.setPanelSessionResolver(
       proc(host: isonim_dom.Element): SessionViewModel =
         data.sessionVMOfTab(tabOfPaneHost(host)))
-
-  # EVERY `ct/originChain` IS NAMED BY THE TRANSPORT as it is sent —
-  # the VM's own (`OriginChainVM.onShowOrigin`) and the legacy menus'
-  # (`ui/value.nim`, `ui/key_router.nim`, `ui/flow.nim`), which emit it
-  # on the mediator and never touch the VM — so only the answer to the
-  # LATEST request, not cancelled since, is applied
-  # (`OriginChainVM.applyChainAnswer`). The tracking is the transport's,
-  # one for every tab; each request is noted on the OriginChainVM of the
-  # tab that sent it. The companion `ct/updated-origin-chain` event carries
-  # no identity and the same body as the response, so the chain is taken
-  # from the response alone (`configureSessionMiddleware`).
-  initPanelVM("trackOriginChainRequests"):
-    trackCtRequests(CtOriginChain,
-      onSent = proc(requestId: cstring) =
-        if not headlessOriginQueryInFlight:
-          let ocvm = originChainVMForRequest(requestId)
-          if not ocvm.isNil:
-            ocvm.noteChainRequestSent($requestId),
-      onAnswered = proc(requestId: cstring) = discard)
 
 proc findSessionIndex(data: Data; target: ReplaySession): int =
   if data.isNil or target.isNil:
@@ -3322,6 +3292,7 @@ proc buildSessionViewModels(session: ReplaySession; vms: SessionViewModels;
       sessionVM.attachOriginChainVM(
         state.createSessionOriginChainVM(sessionVM.stateVM,
           sessionVM.scratchpadVM))
+    state.connectOriginEngine(sessionVM.originChainVM, dapRef)
 
 proc configureSessionMiddleware(session: ReplaySession; withDebugger = true;
     initializeDebugger = true) =
@@ -3472,53 +3443,6 @@ proc configureSessionMiddleware(session: ReplaySession; withDebugger = true;
             vms.vm.consumeListProcessesEvent(parseJsonFromJsObject(raw))
         except CatchableError as e:
           cerror "ct/listProcesses: failed to decode payload: " & e.msg)
-
-  # The `ct/originChain` reply had the same fate as `ct/listProcesses`
-  # before M42: `OriginChainVM.onShowOrigin` fires the request and
-  # discards the future (`asyncSendCtRequest` resolves immediately —
-  # real replies arrive out-of-band on the DAP channel), and nothing
-  # called `applyChainResponse`, so `activeChain` stayed `none` and
-  # the Origin Chain side panel never had a chain to draw. The
-  # backend emits `ct/updated-origin-chain` alongside every chain
-  # response — including the session-composed cross-process one, whose
-  # wire shape is deliberately identical — so one subscription feeds
-  # the VM for both the single- and multi-recording paths. Which request
-  # an answer is for is tracked window-wide (`configureWindowMiddleware`).
-  #
-  # The `ct/originChain` response carries the identical chain body
-  # and is the request's direct correlate, so it is consumed too:
-  # the companion event is emitted only on success, and a failed
-  # query would otherwise leave the panel silently shut with no
-  # trace of why.
-  initPanelVM("subscribeUpdatedOriginChain"):
-    dap.on[JsObject](dapRef, CtOriginChainResponse,
-      proc(kind: CtEventKind, raw: JsObject) =
-        if vms.vm.isNil:
-          return
-        let ocvm = vms.vm.originChainVM
-        if ocvm.isNil or raw.isNil:
-          return
-        try:
-          let body = parseJsonFromJsObject(raw)
-          if body.kind == JObject and body.hasKey("hops"):
-            # Spec §3.2.2 — "Show value origin" opens the dedicated side
-            # panel, whichever menu asked; a chain only arrives because a
-            # user asked for one. The origin badge is the one asker that
-            # does not: it expands its row in place (§3.2.1), so the VM
-            # never makes its request the side panel's
-            # (`noteChainRequestSent`) and `applyChainAnswer` declines its
-            # answer, which reaches the row through the request's own
-            # future instead.
-            if ocvm.applyChainAnswer(parseOriginChain(body),
-                                     $ctRequestIdOf(raw)):
-              ocvm.openSidePanel()
-          else:
-            # Only the side panel's own request ends its wait: a row's
-            # failed fetch leaves a pending "Show value origin" alone.
-            discard ocvm.rejectChainAnswer($ctRequestIdOf(raw))
-            cerror "ct/originChain: query returned no chain: " & $body
-        except CatchableError as e:
-          cerror "ct/originChain: failed to decode response: " & e.msg)
 
   wireSessionViewModelHooks(vms, dapRef)
 

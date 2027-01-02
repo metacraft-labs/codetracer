@@ -32,6 +32,7 @@ from unified_diff import requestDocumentScroll
 from ../viewmodel/viewmodels/diff_target import isWholeCommitTarget
 import ../viewmodel/viewmodels/vcs_vm
 import vcs_reload
+import vcs_commit_pages
 import ../viewmodel/viewmodels/review_entry
 from ../viewmodel/viewmodels/review_session import
   ReviewSession, reviewSessionFrom
@@ -61,174 +62,6 @@ const
     ## front-end's VCS pane refreshes at (`vcs_vm.VCSRefreshIntervalMs`).
   debounceMs = 1000
     ## Minimum interval between successive refreshes.
-
-# ---------------------------------------------------------------------------
-# Commit graph lane-tracking algorithm
-# ---------------------------------------------------------------------------
-
-
-const branchPalette = [
-  "#818CF8", "#FB923C", "#4ADE80",
-  "#F472B6", "#38BDF8", "#A78BFA",
-]
-  ## Colour palette cycled across branch lanes.
-  ## Mirrors ``branchColors`` in ``isonim_vcs_view.nim``.
-
-type GraphLane = object
-  waitingFor: string ## full hash this lane is tracking towards
-  colorIdx: int      ## index into branchPalette
-
-type GraphRow = object
-  ## Per-commit graph data: lane cells, dot position, and merge connectors.
-  cells: seq[VCSGraphCell]
-  dotLane: int                       ## column of the commit dot (-1 = none)
-  connectors: seq[VCSGraphConnector] ## bezier connectors for this row
-  dotStartsLane: bool ## no lane led into the dot (branch tip): no line above it
-  dotEndsLane: bool   ## the commit has no parent (root): no line below it
-
-proc computeGraphRows(commits: seq[VCSCommit]): seq[GraphRow] =
-  ## Assign branch-graph columns to each commit, computing merge/fork connectors.
-  ##
-  ## Algorithm (newest → oldest):
-  ##
-  ##  1. Collect ALL lanes waiting for this commit's hash.  The first match is
-  ##     the "primary" lane that becomes the dot position.  Any additional
-  ##     matches are lanes whose branches **converge** here (fork in forward
-  ##     time) — they get a connector drawn back to the dot lane and are then
-  ##     cleared.
-  ##  2. If no lane claims the commit, open a fresh lane (branch tip).
-  ##  3. Build the row cells: gckDot at the primary lane, gckLine at every other
-  ##     active lane, gckEmpty otherwise.
-  ##  4. Advance the primary lane to the first parent, or clear it for roots.
-  ##  5. For each additional merge parent open a new lane and record a connector
-  ##     so the view can draw a right-angle curve to it.
-  ##  6. **Lane compaction**: remove lanes whose ``waitingFor`` is empty so that
-  ##     the graph doesn't grow unboundedly wide.  Each row's cells are built
-  ##     using the pre-compaction indices so the visual stays correct.
-  result = newSeq[GraphRow](commits.len)
-  var lanes: seq[GraphLane] = @[]
-  var nextColor = 0
-
-  for i, commit in commits:
-    let myHash = $commit.fullHash
-    if myHash.len == 0:
-      result[i] = GraphRow(dotLane: -1)
-      continue
-
-    # Collect all lanes that converge on this commit.
-    var myLane = -1
-    var convergeLanes: seq[int] = @[]   ## additional lanes that end here
-    for j in 0 ..< lanes.len:
-      if lanes[j].waitingFor == myHash:
-        if myLane < 0:
-          myLane = j           ## primary dot lane
-        else:
-          convergeLanes.add(j) ## branch that merges back here
-
-    # No lane claimed us → new branch tip: its line starts at the dot.
-    let startsLane = myLane < 0
-    # Reuse the first freed (empty) slot before appending a new column so
-    # that lane positions stay stable and the graph doesn't grow unboundedly.
-    if myLane < 0:
-      for k in 0 ..< lanes.len:
-        if lanes[k].waitingFor.len == 0:
-          myLane = k
-          lanes[myLane] = GraphLane(
-            waitingFor: myHash,
-            colorIdx: nextColor mod branchPalette.len,
-          )
-          inc nextColor
-          break
-      if myLane < 0:
-        myLane = lanes.len
-        lanes.add(GraphLane(
-          waitingFor: myHash,
-          colorIdx: nextColor mod branchPalette.len,
-        ))
-        inc nextColor
-
-    # Build row cells (sized to current lane count).
-    # Converging lanes use gckEmpty: the top-half connector (vcs-gc-conn-tl /
-    # vcs-gc-conn-tr) provides the top-half vertical line and curve, so the
-    # slot only needs to exist for width reservation — no extra line is drawn.
-    var row = newSeq[VCSGraphCell](lanes.len)
-    for j in 0 ..< lanes.len:
-      if j == myLane:
-        row[j] = VCSGraphCell(kind: gckDot, colorIdx: lanes[j].colorIdx)
-      elif j in convergeLanes:
-        row[j] = VCSGraphCell(kind: gckEmpty)  # connector draws the visual
-      elif lanes[j].waitingFor.len > 0:
-        row[j] = VCSGraphCell(kind: gckLine, colorIdx: lanes[j].colorIdx)
-      # else gckEmpty (zero-value default)
-
-    # Connectors: start with converging lanes (branches that forked from here
-    # in forward time), then merge-parent lanes (extra parents of this commit).
-    var connectors: seq[VCSGraphConnector] = @[]
-
-    # Convergence connectors: curve from side lane back to dot lane.
-    # ``isTop = true`` tells the view to draw the top-half of the connector
-    # (from row top → row centre), matching the merge-in visual in the designer
-    # reference where a feature branch curves back into the main lane.
-    for cl in convergeLanes:
-      connectors.add(VCSGraphConnector(
-        fromLane: cl,
-        toLane:   myLane,
-        colorIdx: lanes[cl].colorIdx,
-        isTop:    true,
-      ))
-      lanes[cl].waitingFor = ""  # this lane is done after convergence
-
-    # Advance primary lane to first parent (or clear for root commits).
-    if commit.parents.len > 0:
-      lanes[myLane].waitingFor = $commit.parents[0]
-    else:
-      lanes[myLane].waitingFor = ""
-
-    # Merge-parent connectors: each extra parent opens a new lane.
-    # Reuse a freed slot before appending a new column; if no free slot
-    # exists, append.  The slot uses gckEmpty — the branch-out connector
-    # draws the bottom-half visual via its border-right / border-left.
-    for pIdx in 1 ..< commit.parents.len:
-      let extraColor = nextColor mod branchPalette.len
-      inc nextColor
-      var newLane = -1
-      for k in 0 ..< lanes.len:
-        if lanes[k].waitingFor.len == 0:
-          newLane = k
-          lanes[newLane] = GraphLane(
-            waitingFor: $commit.parents[pIdx],
-            colorIdx: extraColor,
-          )
-          break
-      if newLane < 0:
-        newLane = lanes.len
-        row.add(VCSGraphCell(kind: gckEmpty))  # slot for width; connector draws the visual
-        lanes.add(GraphLane(
-          waitingFor: $commit.parents[pIdx],
-          colorIdx: extraColor,
-        ))
-      connectors.add(VCSGraphConnector(
-        fromLane: myLane,
-        toLane:   newLane,
-        colorIdx: extraColor,
-      ))
-
-    result[i] = GraphRow(cells: row, dotLane: myLane, connectors: connectors,
-                         dotStartsLane: startsLane,
-                         dotEndsLane: commit.parents.len == 0)
-
-    # Trailing compaction: trim empty slots from the END of the lane array
-    # only.  Interior empty slots are kept in place so that active lanes to
-    # their right don't shift left (which would cause visual position jumps
-    # across rows).  New branches reuse interior empty slots before appending.
-    while lanes.len > 0 and lanes[^1].waitingFor.len == 0:
-      lanes.setLen(lanes.len - 1)
-
-proc loadCommits(self: VCSComponent; cwd: cstring; skip = 0) =
-  ## Fetch the page of commits starting at ``skip`` synchronously and put it
-  ## in the panel — `loadMoreCommits`' read, which answers the user's scroll.
-  ## A reload reads the first page without waiting (`ui/vcs_reload`).
-  self.applyCommitPage(commitPageNow(cwd, skip), skip)
 
 proc loadChangedFilesForIndex*(self: VCSComponent; cwd: cstring;
                                commitIndex: int) =
@@ -350,44 +183,26 @@ proc adoptExternalState*(self: VCSComponent) =
   self.reload.releaseInFlight()
   self.watchAfterReload = false
 
-proc commitRows(self: VCSComponent): seq[VCSCommitRow]
-
 proc loadMoreCommits*(self: VCSComponent) =
-  ## Append the next page of commits to ``self.commits`` and push the
-  ## updated list to the VM.  Guards against concurrent fetches with
-  ## ``self.loadingMore``.
+  ## Ask the pane's ViewModel for the next page of commits
+  ## (`VCSVM.loadMoreCommits`, which holds the rules: one read at a time,
+  ## nothing past the end of the history or outside a repository). The page
+  ## is read without waiting (`vcs_commit_pages`) and lands in the ViewModel and
+  ## in ``self.commits`` together when git answers.
   ##
   ## The caller is an IntersectionObserver on a sentinel at the bottom of the
-  ## commit list, which fires again every time the list is rebuilt.  It is
-  ## therefore this proc's job — not the observer's — to be a no-op once the
-  ## history is exhausted; see ``allCommitsLoaded``.
-  if self.loadingMore:
-    return
-  if self.allCommitsLoaded:
-    return
-  if not self.isGitRepo:
-    return
-  self.loadingMore = true
-  let vm = if vcsVMInstances.hasKey(data.tabScopedId(self)): vcsVMInstances[data.tabScopedId(self)] else: nil
-  if not vm.isNil:
-    vm.setLoadingMore(true)
-  let cwd = self.getWorkingDirectory()
-  self.loadCommits(cwd, skip = self.commitOffset)
-  self.loadingMore = false
-  if not vm.isNil:
-    vm.setLoadingMore(false)
-    vm.setCommits(self.commitRows(), self.selectedCommitIndices,
-                  self.lastClickedCommitIndex)
+  ## commit list, which fires again every time the list is rebuilt.
+  let id = data.tabScopedId(self)
+  if vcsVMInstances.hasKey(id):
+    vcsVMInstances[id].loadMoreCommits()
 
 proc resetAndRefreshVCS*(self: VCSComponent) =
   ## Force the panel to reload from the current workspace folder.
   if self.isNil:
     return
   self.initialized = false
-  self.commitOffset = 0
-  # Paired with `commitOffset`: a fresh paging window must be allowed to fetch
-  # again, otherwise a repo that grew since the last load can never show its
-  # new commits.
+  # A fresh paging window must be allowed to fetch again, otherwise a repo
+  # that grew since the last load can never show its new commits.
   self.allCommitsLoaded = false
   self.refreshVCSData()
   self.syncLegacyVCSIntoVM()
@@ -542,7 +357,9 @@ proc ensureVCSVM(self: VCSComponent): VCSVM =
     return nil
   if vcsVMInstances.hasKey(data.tabScopedId(self)):
     return vcsVMInstances[data.tabScopedId(self)]
-  result = createPageLived(proc(): VCSVM = createVCSVM())
+  let pager = commitPagerOf(vcsComponentRefs, data.tabScopedId(self), self,
+    proc(panel: VCSComponent): cstring = panel.getWorkingDirectory())
+  result = createPageLived(proc(): VCSVM = createVCSVM(pager))
   vcsVMInstances[data.tabScopedId(self)] = result
 
 proc isDeepReviewMode(self: VCSComponent): bool =
@@ -602,27 +419,7 @@ proc gitChangedRows(self: VCSComponent): seq[VCSFileRow] =
     ))
 
 proc commitRows(self: VCSComponent): seq[VCSCommitRow] =
-  ## Convert the stored ``VCSCommit`` list to ``VCSCommitRow`` values suitable
-  ## for the VM, including the pre-computed graph-lane cells, dot position,
-  ## and merge connectors.
-  let graphRows = computeGraphRows(self.commits)
-  result = @[]
-  for i, commit in self.commits:
-    let gr = if i < graphRows.len: graphRows[i]
-             else: GraphRow(dotLane: -1)
-    result.add(VCSCommitRow(
-      hash: safeStr(commit.hash),
-      message: safeStr(commit.message),
-      relativeTime: safeStr(commit.relativeTime),
-      date: safeStr(commit.date),
-      author: safeStr(commit.author),
-      fullHash: safeStr(commit.fullHash),
-      graphCells: gr.cells,
-      dotLane: gr.dotLane,
-      connectors: gr.connectors,
-      dotStartsLane: gr.dotStartsLane,
-      dotEndsLane: gr.dotEndsLane,
-    ))
+  commitRowsOf(self.commits)
 
 proc syncLegacyVCSIntoVM*(self: VCSComponent) =
   if self.isNil:
@@ -667,7 +464,7 @@ proc syncLegacyVCSIntoVM*(self: VCSComponent) =
                     self.branches.mapIt(safeStr(it)),
                     self.branchDropdownOpen)
   vm.setCommits(self.commitRows(), self.selectedCommitIndices,
-                self.lastClickedCommitIndex)
+                self.lastClickedCommitIndex, complete = self.allCommitsLoaded)
   # Push per-commit file lists from the cache so each expanded accordion shows
   # its own file list independently of the others.
   var fileEntries: seq[(int, seq[VCSFileRow])] = @[]
@@ -1053,7 +850,6 @@ proc vcsCallbacks(component: VCSComponent): VCSCallbacks =
       component.syncLegacyVCSIntoVM(),
     onCheckoutBranch: proc(branch: string) =
       component.branchDropdownOpen = false
-      component.commitOffset = 0
       component.allCommitsLoaded = false
       component.selectedCommitIndices = @[]
       component.lastClickedCommitIndex = -1
@@ -1142,8 +938,9 @@ proc vcsCallbacks(component: VCSComponent): VCSCallbacks =
         component.lastClickedCommitIndex = index
       component.syncLegacyVCSIntoVM(),
     onLoadMoreCommits: proc() =
-      component.loadMoreCommits()
-      component.syncLegacyVCSIntoVM(),
+      # Nothing of the panel changes until the page answers, and then the
+      # ViewModel and the panel take it together (`vcs_commit_pages`).
+      component.loadMoreCommits(),
   )
 
 # The panel host mounts each VCS pane into the container GoldenLayout creates

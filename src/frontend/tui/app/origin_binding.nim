@@ -96,21 +96,21 @@
 ## `OriginChainVM` already has that shape and this module uses it rather than
 ## inventing a second one:
 ##
-##   * `onShowOrigin` sets `loading = true`, bumps `latestRequestId`, pushes a
-##     breadcrumb and sends `ct/originChain`. `originQueryState` reads
-##     `oqPending` off that signal.
+##   * `onShowOrigin` sets `loading = true`, pushes a breadcrumb and sends
+##     `ct/originChain`. `originQueryState` reads `oqPending` off that signal.
 ##   * The chain comes back as the `ct/updated-origin-chain` EVENT that
 ##     `Handler::respond_origin_chain` emits beside the response — measured:
 ##     exactly one event is queued per `onShowOrigin`. `applyOriginEvents`
-##     decodes it and calls `applyChainResponse`, which clears `loading`.
-##   * `onCancelLoad` bumps the request id so a late answer is ignored, and
-##     `applyChainResponse` refuses a stale `requestId` on its own.
+##     decodes it and calls `applyChainEvent`, which clears `loading`.
+##   * `onCancelLoad` drops the question, and `applyChainEvent` refuses the
+##     event of a question that is no longer asked.
 ##
-## The response is taken from the EVENT rather than from `send`'s future because
-## `onShowOrigin` discards that future by design (it is the desktop's
-## fire-and-forget action proc). Reading the event is not a workaround: it is
-## the documented event-driven path — "so the event-driven UI can react to lazy
-## continuations without re-issuing a fresh request" — and it means this
+## The event is what this front-end WAITS for (`awaitOriginEvent`), because
+## its loop reads the engine's pipe and has no other sign that the answer is
+## in. The ViewModel also takes the response of its own request, whose
+## continuation runs at the event loop's next turn, or inside the send while
+## no loop has run yet: so before or after the event. Whichever is first is
+## shown and the other writes nothing (`OriginChainVM.applyChainEvent`). This
 ## front-end issues exactly ONE `ct/originChain` per `o`.
 ##
 ## ## WHAT `o` AND `O` MEAN, WHICH IS A READING OF §4.2 AND IS MARKED AS ONE
@@ -189,8 +189,8 @@ proc beginOriginQuery*(vm: OriginChainVM; expression: string;
   vm.onShowOrigin(expression, location, stepId)
 
 proc cancelOriginQuery*(vm: OriginChainVM) =
-  ## `Esc` at a pending query. `onCancelLoad` clears the spinner AND bumps the
-  ## request id, so the answer that is already on the wire is ignored when it
+  ## `Esc` at a pending query. `onCancelLoad` clears the spinner AND drops the
+  ## question, so the answer that is already on the wire is ignored when it
   ## lands rather than repainting a pane the user has left.
   if vm.isNil:
     return
@@ -212,18 +212,26 @@ proc chainFromEvent*(event: JsonNode): (bool, OriginChain) =
     return (false, OriginChain())
   (true, parseOriginChain(body))
 
+proc answersOriginQuery*(vm: OriginChainVM; event: JsonNode): bool =
+  ## Whether `event` is the chain the query on screen waits for, and not that
+  ## of an earlier query or of a row.
+  if vm.isNil:
+    return false
+  let (ok, chain) = chainFromEvent(event)
+  ok and vm.answersPanelQuestion(chain)
+
 proc applyOriginEvents*(vm: OriginChainVM;
                         events: openArray[JsonNode]): int =
   ## Apply every `ct/updated-origin-chain` in `events` to the ViewModel.
   ##
-  ## Returns HOW MANY were applied, not whether any were: "exactly one event
-  ## per query" is a property a test can count, and a path that answered twice
-  ## would otherwise be invisible.
+  ## Returns HOW MANY answered the question asked, not whether any did:
+  ## "exactly one event per query" is a property a test can count, and a path
+  ## that answered twice would otherwise be invisible. An event counts when
+  ## the request's own response was applied before it, too.
   result = 0
   if vm.isNil:
     return
   for event in events:
     let (ok, chain) = chainFromEvent(event)
-    if ok:
-      vm.applyChainResponse(chain, vm.latestRequestId.val)
+    if ok and vm.applyChainEvent(chain):
       inc result

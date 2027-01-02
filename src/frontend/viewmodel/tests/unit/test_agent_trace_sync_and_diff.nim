@@ -657,29 +657,8 @@ suite "GAP-3 & GAP-4: Tool call pills and Accept Changes / Discard DOM":
     check "location: src/main.nr:5" in recOut
     check "reloadSettled: true" in recOut
 
-  test "headlessOriginQueryInFlight guard, calleeChain extraction, event-load parsing, and re-record timeout":
+  test "calleeChain extraction, event-load parsing, and re-record timeout":
     check ReRecordTraceTimeoutMs == 90_000
-    check not headlessOriginQueryInFlight
-    var sawDuringHeadless = false
-    withHeadlessOriginQueryGuard(true):
-      sawDuringHeadless = headlessOriginQueryInFlight
-    check sawDuringHeadless
-    check not headlessOriginQueryInFlight
-
-    var sawDuringReveal = true
-    withHeadlessOriginQueryGuard(false):
-      sawDuringReveal = headlessOriginQueryInFlight
-    check not sawDuringReveal
-    check not headlessOriginQueryInFlight
-
-    # Guard must still reset if the wrapped call raises.
-    try:
-      withHeadlessOriginQueryGuard(true):
-        check headlessOriginQueryInFlight
-        raise newException(ValueError, "boom")
-    except ValueError:
-      discard
-    check not headlessOriginQueryInFlight
 
     # Callee chain picks latest matching call at or before hopTicks and slices its subtree.
     let callLines = @[

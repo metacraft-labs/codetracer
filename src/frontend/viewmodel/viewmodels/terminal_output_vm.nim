@@ -13,8 +13,8 @@
 ##   (PLAT-52: until then the desktop's `ansi_up` HTML) — and the SCREEN
 ##   VIEW's emulator model, with its snapshots and marks;
 ## - whether the pane is still waiting for its first load;
-## - the debugger's current ``rrTicks`` (fragments are past / active / future
-##   against it, and the screen view shows the screen as of it);
+## - a position the pane holds itself (``heldTicks``): only a materialized
+##   live history, which has no engine to move, sets one;
 ## - which view is shown (lines or screen), remembered per recording;
 ## - the built-in scrubber, which is REAL-TIME (the user, 2026-10-06):
 ##   dragging it moves the recording position (`ct/event-jump`) to each write
@@ -22,6 +22,10 @@
 ##   move is in flight.
 ##
 ## Derives:
+## - ``currentRRTicks`` — the position the pane shows: the store's debugger
+##   position, or the position the pane holds until the debugger next moves
+##   (fragments are past / active / future against it, and the screen view
+##   shows the screen as of it);
 ## - ``isLoading`` / ``isEmpty`` — the two overlays;
 ## - ``screenOffered`` — the output contains screen control;
 ## - ``shownWrite`` — the write whose screen the screen view shows (the
@@ -48,7 +52,8 @@
 import std/[json, math, options, strutils, tables]
 import ./action_sink
 
-import isonim/core/[signals, computation, owner, batch, async_compat]
+import isonim/core/[signals, computation, owner, batch, async_compat,
+                    split_effect]
 import isonim/viewmodel
 
 import ../backend/backend_service
@@ -84,8 +89,10 @@ type
       ## by ``setLines``).
     initialLoad*: Signal[bool]
       ## True until the first load lands.
-    currentRRTicks*: Signal[uint64]
-      ## The debugger's current position.
+    heldTicks: Signal[Option[uint64]]
+      ## A position the pane holds itself, none for none. Only a
+      ## materialized live history sets one (its writes have no engine to
+      ## move); the next move of the debugger drops it.
     view*: Signal[TerminalView]
       ## The view shown.
     scrubPreview*: Signal[int]
@@ -149,6 +156,9 @@ type
       ## names it too).
 
     # -- Derived state --
+    currentRRTicks*: Memo[uint64]
+      ## The position the pane shows: ``heldTicks`` while the pane holds one,
+      ## else the store's debugger position (0 without a store).
     isLoading*: Memo[bool]
     isEmpty*: Memo[bool]
     screenOffered*: Memo[bool]
@@ -356,13 +366,6 @@ proc clearLines*(vm: TerminalOutputVM) =
   vm.selectedCellCol.val = -1
   vm.selectedCellRow.val = -1
   vm.screenVersion.val = vm.screenVersion.val + 1
-
-proc landScrub(vm: TerminalOutputVM; rrTicks: uint64)
-
-proc setCurrentRRTicks*(vm: TerminalOutputVM; rrTicks: uint64) =
-  ## Update the debugger position so fragment tenses and the screen refresh.
-  vm.currentRRTicks.val = rrTicks
-  vm.landScrub(rrTicks)
 
 proc setRecordingKey*(vm: TerminalOutputVM; key: string;
                       memory: Table[string, TerminalView]) =
@@ -807,7 +810,7 @@ proc jumpToEvent*(vm: TerminalOutputVM; eventIndex: int) =
     for i, e in evs:
       if e.eventIndex == ev.eventIndex:
         vm.scrubPreview.val = i
-        vm.currentRRTicks.val = e.rrTicks
+        vm.heldTicks.val = some(e.rrTicks)
         return
   vm.store.requestHistoricalNavigation("ct/event-jump", eventJumpArgs(ev))
 
@@ -844,7 +847,7 @@ proc sendScrub(vm: TerminalOutputVM; write: int) =
   let ev = vm.screen.writes[write]
   if vm.captureLiveHistory and vm.liveHistoryMaterializedCount > 0:
     vm.scrubInFlight = false
-    vm.currentRRTicks.val = ev.rrTicks
+    vm.heldTicks.val = some(ev.rrTicks)
     return
   vm.scrubInFlight = ev.rrTicks != vm.lastTicks
   vm.store.requestHistoricalNavigation("ct/event-jump", eventJumpArgs(ev))
@@ -864,11 +867,13 @@ proc pinWriteFromExternalJump*(vm: TerminalOutputVM; eventIndex: int) =
 
 proc landScrub(vm: TerminalOutputVM; rrTicks: uint64) =
   ## The recording position moved to `rrTicks`: the move in flight landed,
-  ## so the newest write the pointer reached meanwhile is sent now.
+  ## so the newest write the pointer reached meanwhile is sent now. A
+  ## position the pane held gives way to the debugger's.
   let moved = rrTicks != vm.lastTicks
   vm.lastTicks = rrTicks
   if not moved:
     return
+  vm.heldTicks.val = none(uint64)
   if not vm.scrubInFlight:
     if vm.externalJumpPin:
       vm.externalJumpPin = false
@@ -1170,12 +1175,18 @@ proc currentLine*(vm: TerminalOutputVM): int =
 proc createTerminalOutputVM*(store: ReplayDataStore): TerminalOutputVM =
   ## Create a TerminalOutputVM inside a reactive root owned by
   ## ``withViewModel``; disposed via ``vm.dispose()``. ``currentRRTicks``
-  ## mirrors the store's debugger position.
+  ## derives from the store's debugger position.
   withViewModel proc(dispose: proc()): TerminalOutputVM =
     let events = createSignal(newSeq[TerminalOutputEvent]())
     let lines = createSignal(newSeq[TerminalLine]())
     let initialLoad = createSignal(true)
-    let currentRRTicks = createSignal(0'u64)
+    let heldTicks = createSignal(none(uint64))
+    # Only the tick: a debugger change that is not a move (its status, its
+    # location at the same tick) is nothing the pane shows or lands.
+    let debuggerTicks = createMemo[uint64] proc(): uint64 =
+      if store.isNil: 0'u64 else: store.debugger.val.rrTicks
+    let currentRRTicks = createMemo[uint64] proc(): uint64 =
+      heldTicks.val.get(debuggerTicks.val)
     let view = createSignal(tvLines)
     let scrubPreview = createSignal(-1)
     let screenVersion = createSignal(0)
@@ -1202,6 +1213,7 @@ proc createTerminalOutputVM*(store: ReplayDataStore): TerminalOutputVM =
       events: events,
       lines: lines,
       initialLoad: initialLoad,
+      heldTicks: heldTicks,
       currentRRTicks: currentRRTicks,
       view: view,
       scrubPreview: scrubPreview,
@@ -1248,12 +1260,14 @@ proc createTerminalOutputVM*(store: ReplayDataStore): TerminalOutputVM =
       else: vm.screen.writeAtTick(currentRRTicks.val)
 
     if not store.isNil:
-      createEffect proc() =
-        let ticks = store.debugger.val.rrTicks
-        currentRRTicks.val = ticks
-        # A landed scrub move sends the next one; what that reads (the
-        # store's session) is not this effect's dependency.
-        untrack(proc() = vm.landScrub(ticks))
+      # A move of the debugger lands the scrub move in flight, which may send
+      # the next one; what that reads (the store's session) is not this
+      # effect's dependency, so it is the untracked half.
+      createSplitEffect(
+        proc(): uint64 = debuggerTicks.val,
+        proc(ticks: uint64): EffectCleanup =
+          vm.landScrub(ticks)
+          nil)
 
     if not store.isNil and not store.backend.isNil:
       # THE LINE WINDOW (Viewport-Driven-Loading V2, Q3): the lines the view

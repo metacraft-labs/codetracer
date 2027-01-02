@@ -52,13 +52,20 @@ See [MCP Server Integration](/live_diff/ai_agents_and_mcp) and the [JSON-RPC & M
 
 When multiple recorded processes emit matching correlation markers (`send` and `recv`), CodeTracer links the outbound write in one process to the inbound read in another so origin queries cross service boundaries. See [Multi-Process Sessions](/live_replay/multi_process).
 
-## Backend coverage
+## Per-language coverage
 
-| Backend | Origin tracking capability |
-| --- | --- |
-| **Materialised traces** (Python, Ruby, JavaScript/TypeScript, PHP, Elixir, WASM, Smart Contracts & ZK) | Full assignment, call-argument, return-capture, and field/index origin chains. |
-| **Native (`rr`)** (C, C++, Rust, Nim, Go) | Watchpoint and reverse-continue origin traversal on native recordings. |
-| **MCR** (native `.ct` containers) | Hybrid undo-map and omniscient origin traversal. |
+What an origin chain covers depends on the language and on how the program was recorded:
+
+| Recording | Languages | Value origins |
+| --- | --- | --- |
+| **Materialised** | Python, Ruby, GDScript | Supported. |
+| **Materialised** | JavaScript, TypeScript | Supported. The recorder stores one snapshot per instrumented step, so a chain can skip a hop inside a tight expression. Sources ending in `.jsx`, `.mts` or `.cts` are not covered yet. |
+| **Materialised** | Noir, Cairo, Aiken, Leo, Circom, Sway, and Rust for Solana | Supported. |
+| **Materialised** | Rust, C, C++, Go and Nim compiled to WebAssembly, Stylus contracts included | Supported where the recording names the source files. |
+| **Materialised** | PHP, Elixir, Move, Miden and other languages | Not yet. The chain usually ends at once with an unknown source. |
+| **Native (`rr` and MCR), on the desktop** | C, C++, Rust, Nim, Go | Supported. CodeTracer sets a watchpoint on the value and runs back to the write. |
+| **Native (`rr` and MCR), on the desktop** | D and other languages | Not yet. |
+| **MCR, opened in a browser** | All | Not yet. |
 
 ## See also
 

@@ -17,13 +17,23 @@
 ##   renders ``changedFiles`` inline under that row.
 ##
 ## Infinite scroll:
-##   ``loadingMore`` is set to true by the legacy component while a background
-##   git-log page fetch is in progress.  The view shows a subtle loading row
-##   at the bottom of the commit list until it flips back to false.
+##   ``loadMoreCommits`` asks for the page of history after the rows shown,
+##   through the ``VCSCommitPager`` the pane was made with (on the desktop,
+##   ``git log --skip``, read without holding the window). The read is an
+##   action (``isonim/services/actions``): ``loadingMore`` is derived from it,
+##   so the view's loading row shows exactly while a page is being read, and
+##   asks that arrive meanwhile — the scroll sentinel fires every time it is
+##   attached — join one waiting run instead of reading the page again. The
+##   answer is appended only while the list still ends where it ended when
+##   the page was asked for, so a page read for a list a reload replaced is
+##   dropped; one that arrives after the ViewModel ended is dropped with it.
 
 import std/strutils
 
+import nim_everywhere/async_compat
+
 import isonim/core/[signals, computation, owner]
+import isonim/services/actions
 import isonim/viewmodel
 
 import ../platform/vcs as platform_vcs
@@ -97,6 +107,11 @@ type
     connectors*: seq[VCSGraphConnector]  ## merge/fork connectors for this row
     dotStartsLane*: bool ## the dot opens its line (a branch tip): no line above it
     dotEndsLane*: bool   ## the dot closes its line (a root commit): no line below it
+    parents*: seq[string]
+      ## Full hashes of the commit's parents (one for an ordinary commit, two
+      ## or more for a merge), which the graph above was laid out from. A
+      ## host that keeps its own copy of the history rebuilds it from the
+      ## rows of a page (`VCSCommitPager.taken`).
 
   VCSFileRow* = object
     status*: string
@@ -199,6 +214,39 @@ type
     serial*: int
       ## Grows with every request, so asking for the same file twice — after
       ## the reader scrolled away — is a change the view sees.
+
+  VCSCommitPageAsk* = object
+    ## Which page of the history a pane asks for: the one after the rows it
+    ## shows. Two asks are equal when they were made over the same list.
+    skip*: int
+      ## How many rows the pane shows: the page starts after them.
+    after*: string
+      ## The full hash of the last of them, "" when it shows none. A page is
+      ## appended only while the list still ends at this commit, so a page
+      ## read for a list a reload has since replaced is dropped.
+
+  VCSCommitPage* = object
+    ## The answer to a `VCSCommitPageAsk`.
+    rows*: seq[VCSCommitRow]
+      ## The page's commits, newest first, their graph laid out in
+      ## continuation of the rows before them. A row's graph depends only on
+      ## the commits above it, so the rows already shown stay as they are.
+    complete*: bool
+      ## The history has no commits after this page (it came back short).
+
+  VCSCommitPager* = object
+    ## How a pane reads the next page of its history: the service
+    ## `VCSVM.loadMoreCommits` asks. Desktop: `git log --skip` in the panel's
+    ## repository (`ui/vcs.nim`). A pane without one (the terminal's and
+    ## GPUI's, which read their history by viewport) pages nothing.
+    read*: proc(ask: VCSCommitPageAsk): PlatformFuture[VCSCommitPage]
+      ## Read the page `ask` names. It must change nothing: the answer may
+      ## arrive for a list the pane no longer shows, or after the ViewModel
+      ## ended, and is then dropped. A failed future is a failed read.
+    taken*: proc(ask: VCSCommitPageAsk; page: VCSCommitPage)
+      ## Optional: the ViewModel appended `page`. A host that keeps its own
+      ## copy of the history follows it here; never called for a dropped
+      ## answer.
 
   VCSVM* = ref object of ViewModel
     historyViewport*: Signal[Viewport]
@@ -308,7 +356,18 @@ type
     ## idempotence obligation is only assertable at all if the flag is
     ## reachable from a headless test.
     reviewEntered*: Signal[bool]
-    loadingMore*: Signal[bool]  ## true while next commit page is being fetched
+    historyComplete*: Signal[bool]
+      ## The repository has no commits after ``commits``: the last page read
+      ## came back short. Nothing more is read until the list is replaced.
+    loadingMore*: Memo[bool]
+      ## A page of history is being read (``loadMoreCommits``): derived from
+      ## the read's action, true from the ask until its answer is applied or
+      ## dropped, or its read fails.
+    pager: VCSCommitPager
+    commitPages: Action[VCSCommitPageAsk, VCSCommitPage]
+      ## Reads the page an ask names. One read at a time; an ask made while
+      ## one runs joins the one waiting run (``WhenBusy.coalesce``), which
+      ## reads only if the list has not moved past its ask by then.
 
     fileCount*: Memo[int]
     selectedHunkCount*: Memo[int]
@@ -326,7 +385,8 @@ proc `==`*(a, b: VCSCommitRow): bool {.noSideEffect.} =
     a.author == b.author and a.fullHash == b.fullHash and
     a.graphCells == b.graphCells and
     a.dotLane == b.dotLane and a.connectors == b.connectors and
-    a.dotStartsLane == b.dotStartsLane and a.dotEndsLane == b.dotEndsLane
+    a.dotStartsLane == b.dotStartsLane and a.dotEndsLane == b.dotEndsLane and
+    a.parents == b.parents
 
 proc `==`*(a, b: VCSFileRow): bool {.noSideEffect.} =
   a.status == b.status and a.path == b.path and
@@ -535,11 +595,14 @@ proc setBranchState*(vm: VCSVM; current: string; branches: openArray[string];
 
 proc setCommits*(vm: VCSVM; commits: openArray[VCSCommitRow];
                  selectedIndices: openArray[int];
-                 lastClicked: int = -1) =
+                 lastClicked: int = -1; complete = false) =
   ## Update the commit list and multi-select state.
   ## ``selectedIndices`` is the set of expanded commit indices; out-of-range
   ## values are silently dropped so callers don't need to clamp manually.
+  ## ``complete`` says the repository has no commits after ``commits``
+  ## (``historyComplete``); a list that may continue leaves it false.
   vm.commits.val = @commits
+  vm.historyComplete.val = complete
   var clamped: seq[int] = @[]
   for idx in selectedIndices:
     if idx >= 0 and idx < commits.len:
@@ -862,8 +925,28 @@ proc setHunkState*(vm: VCSVM; selected: openArray[(int, int)];
   vm.hunkToolbarVisible.val = toolbarVisible
   vm.hunkCopyFeedback.val = copyFeedback
 
-proc setLoadingMore*(vm: VCSVM; loading: bool) =
-  vm.loadingMore.val = loading
+proc nextCommitPageAsk(vm: VCSVM): VCSCommitPageAsk =
+  ## The ask for the page after the rows the pane shows now.
+  let shown = vm.commits.val
+  VCSCommitPageAsk(skip: shown.len,
+                   after: (if shown.len > 0: shown[^1].fullHash else: ""))
+
+proc wantsCommitPage(vm: VCSVM; ask: VCSCommitPageAsk): bool =
+  ## The domain rule of paging: a page is read, and its answer appended, only
+  ## for a pane that can read one, in a repository whose history is not
+  ## complete, and while the list is still the one ``ask`` was made over.
+  not vm.pager.read.isNil and vm.isGitRepo.val and
+    not vm.historyComplete.val and ask == vm.nextCommitPageAsk()
+
+proc loadMoreCommits*(vm: VCSVM) =
+  ## Ask for the page of history after the rows shown (the module
+  ## documentation, "Infinite scroll"). Does nothing when the pane has no
+  ## pager, is not in a repository or shows the whole history: the scroll
+  ## sentinel that calls this fires again every time the list is rebuilt, so
+  ## it is this procedure's job, not the sentinel's, to be a no-op then.
+  let ask = vm.nextCommitPageAsk()
+  if vm.wantsCommitPage(ask):
+    discard vm.commitPages.call(ask)
 
 # ---------------------------------------------------------------------------
 # Hunk editor (VCS-Panel.md, "Hunk Editor")
@@ -1099,9 +1182,11 @@ proc clearPanel*(vm: VCSVM) =
   # A cleared panel is no longer in a review, so the next review that starts
   # on it must open its first file again.
   vm.reviewEntered.val = false
-  vm.loadingMore.val = false
+  vm.historyComplete.val = false
 
-proc createVCSVM*(): VCSVM =
+proc createVCSVM*(pager = VCSCommitPager()): VCSVM =
+  ## A VCS pane's ViewModel. ``pager`` reads the next page of history for
+  ## ``loadMoreCommits``; a pane made without one pages nothing.
   withViewModel proc(dispose: proc()): VCSVM =
     let changedFiles = createSignal(newSeq[VCSFileRow]())
     let selectedHunks = createSignal(newSeq[(int, int)]())
@@ -1112,7 +1197,7 @@ proc createVCSVM*(): VCSVM =
     let selectedHunkCount = createMemo[int] proc(): int =
       selectedHunks.val.len
 
-    VCSVM(
+    let vm = VCSVM(
       historyViewport: createSignal(Viewport()),
       deepReviewMode: createSignal(false),
       headerTitle: createSignal(""),
@@ -1141,11 +1226,40 @@ proc createVCSVM*(): VCSVM =
       hunkCopyFeedback: createSignal(false),
       lastHunkClickOrdinal: createSignal(-1),
       reviewEntered: createSignal(false),
-      loadingMore: createSignal(false),
+      historyComplete: createSignal(false),
+      pager: pager,
       fileCount: fileCount,
       selectedHunkCount: selectedHunkCount,
       disposeProc: dispose,
     )
+
+    vm.commitPages = createAction(
+      proc(ask: VCSCommitPageAsk): PlatformFuture[VCSCommitPage] =
+        if not vm.wantsCommitPage(ask):
+          # A waiting ask the list has moved past (the page it named came
+          # back, or a reload replaced the list) reads nothing and ends
+          # here, at once: the run raises, which the action settles as a
+          # failure inside this call, and the settle hook drops it like
+          # any failure. It does not answer an already-settled future: on
+          # JS that future's callback waits for `drainPlatformCallbacks`,
+          # which a browser page never calls, so the run would stay in
+          # flight and paging would stop.
+          raise newException(ValueError,
+            "the list has moved past this page")
+        vm.pager.read(ask),
+      whenBusy = WhenBusy.coalesce,
+      onSettled = proc(ask: VCSCommitPageAsk;
+                       outcome: Outcome[VCSCommitPage]) =
+        # A failed read leaves the list as it was, and the history open, so
+        # the next ask reads the page again.
+        if outcome.kind == OutcomeKind.answered and vm.wantsCommitPage(ask):
+          vm.commits.val = vm.commits.val & outcome.value.rows
+          vm.historyComplete.val = outcome.value.complete
+          if not vm.pager.taken.isNil:
+            vm.pager.taken(ask, outcome.value))
+    vm.loadingMore = createMemo[bool] proc(): bool =
+      vm.commitPages.inFlight
+    vm
 
 # ---------------------------------------------------------------------------
 # PLAT-54: a review's Changed Files, in the words every front-end shows

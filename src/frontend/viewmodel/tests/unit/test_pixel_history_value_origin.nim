@@ -39,7 +39,7 @@
 ## answer would set them, so the suite needs no player and runs the same on
 ## the C and JS backends.
 
-import std/[options, strutils, unittest]
+import std/[json, options, strutils, unittest]
 
 import isonim/core/async_compat
 import isonim/core/[signals, computation, owner]
@@ -72,6 +72,12 @@ proc chainOf(variable: string): OriginChain =
               hops: @[OriginHop(kind: okTrivialCopy, stepId: 7,
                                 targetExpr: variable)],
               terminator: Terminator(kind: tkwLiteral, expression: "1"))
+
+proc chainBody(variable: string): JsonNode =
+  ## A `ct/originChain` answer about `variable`.
+  %*{"queryVariable": variable, "queryStepId": 7,
+     "hops": [{"kind": "trivialCopy", "stepId": 7, "targetExpr": variable}],
+     "terminator": {"kind": "literal", "expression": "1"}}
 
 suite "Pixel History: Show value origin":
 
@@ -121,6 +127,7 @@ suite "Pixel History: Show value origin":
     let (history, origin, mock) = makeVMs()
     check history.showValueOriginForEntry(0, origin)
     check origin.refusal.val.len > 0
+    mock.expect("ct/originChain", chainBody("total"))
     origin.onShowOrigin("total", Location(file: "main.py", line: 3))
     drain()
     check origin.refusal.val == ""
@@ -130,12 +137,14 @@ suite "Pixel History: Show value origin":
     check mock.findCommand("ct/originChain").isSome
 
   test "a chain asked before the pixel does not land on its refusal":
-    let (history, origin, _) = makeVMs()
+    let (history, origin, mock) = makeVMs()
+    mock.deferResponses = true
     origin.onShowOrigin("total", Location(file: "main.py", line: 3))
-    let asked = origin.latestRequestId.val
     check history.showValueOriginForEntry(1, origin)
     # The variable's answer arrives late: it is for the earlier question.
-    origin.applyChainResponse(chainOf("total"), asked)
+    check mock.pendingDeferredCount == 1
+    mock.settleDeferred(chainBody("total"))
+    check not origin.loading.val
     check origin.activeChain.val.isNone
     check "no CPU-side origin" in origin.refusal.val
 
@@ -144,7 +153,7 @@ suite "Pixel History: Show value origin":
     check history.showValueOriginForEntry(1, origin)
     let refusal = origin.refusal.val
     origin.onShowOrigin("total", Location(file: "main.py", line: 3))
-    origin.applyChainResponse(chainOf("total"), origin.latestRequestId.val)
+    origin.applyChainResponse(chainOf("total"))
     check origin.activeChain.val.isSome
     check origin.refusal.val == ""
     mock.clearReceivedCommands()

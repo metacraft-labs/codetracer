@@ -206,7 +206,7 @@ suite "VideoPlayerVM tickPlayback":
     vm.frameVm.frameCount.val = 600
     vm.frameVm.currentFrame.val = 5
     vm.fastForward()
-    vm.frameVm.error.val = "Player crashed"
+    vm.frameVm.showError("Player crashed")
     let before = vm.frameVm.currentFrame.val
     vm.tickPlayback(0.0)
     vm.tickPlayback(100.0)

@@ -8,7 +8,7 @@ import
   ../lib/[ jslib, electron_lib ],
   ../[ trace_metadata, config, types, file_conflicts ],
   ../viewmodel/viewmodels/visual_replay_layout,
-  visual_replay_player, page_policy,
+  visual_replay_player, visual_replay_stand_in_player, page_policy,
   ../../common/[ ct_logging, paths, tool_lookup_node, trace_source_paths ],
   ../../ct/trace/recorder_output,
   # ../../common/common_types/codetracer_features/notifications,
@@ -531,7 +531,7 @@ proc startVisualReplayForTrace(trace: Trace): Future[VisualReplayPlayerResult] {
     let tracePath = findTraceContainerPath($trace.outputFolder)
     let lifecycle = createVisualReplayPlayerLifecycle(
       tracePath,
-      defaultVisualReplayPlayerDeps())
+      visualReplayPlayerDepsForHost())
     let result = await lifecycle.start()
     if result.ok and selectedReplayId >= 0:
       registerVisualReplayPlayer(selectedReplayId, lifecycle)

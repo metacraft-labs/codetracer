@@ -331,8 +331,16 @@ ARMS = [
         U_SCOPE, "a source folder inside another is searched twice"),
     # --- the one model -----------------------------------------------------------
     Arm("V1", VM,
-        "  if runId != vm.runId:\n    return false\n",
-        "  if false:\n    return false\n",
+        "          if vm.latest.asked.value != ask:\n"
+        "            return   # replaced in a batch that has not ended the stream yet\n"
+        "          vm.acceptBatch(rows, done, note)\n"
+        "          if done:\n"
+        "            sink.finish()\n"
+        "        vm.findInFiles(ask.get.question, sink.wrap(land))),\n",
+        "          vm.acceptBatch(rows, done, note)\n"
+        "          if done:\n"
+        "            sink.finish()\n"
+        "        vm.findInFiles(ask.get.question, land)),\n",
         U_CANCEL, "the ViewModel takes a batch of a search that is not its latest"),
     Arm("V2", VM,
         "    result[at[key]].rows.add (i, r)\n",
@@ -355,8 +363,8 @@ ARMS = [
         "  if false:\n    vm.search(vm.query.val)\n",
         N_TOGGLE, "a toggle changes the option but not the rows"),
     Arm("V7", VM,
-        "    vm.onSearch(id, query, vm.options.val)\n",
-        "    vm.onSearch(id, query, TextMatchOptions())\n",
+        "      pattern: query, options: vm.options.val)))\n",
+        "      pattern: query, options: TextMatchOptions())))\n",
         N_TOGGLE, "the runner is asked without the pane's options"),
     Arm("V8", VM,
         "  of soRegex: o.regex = not o.regex\n",
@@ -431,9 +439,9 @@ ARMS = [
         '  of mrFindInFiles:\n    discard\n',
         P_ALL, "the Edit menu's Find in Files does nothing"),
     Arm("T8", THOST,
-        "        discard vm.acceptBatch(b.runId, b.rows, b.done, b.note))\n",
-        "        discard vm.acceptBatch(b.runId + 1, b.rows, b.done, b.note))\n",
-        P_ALL, "the native host hands every batch to the wrong run"),
+        "        reply(b.rows, b.done, b.note))\n",
+        "        reply(@[], b.done, b.note))\n",
+        P_ALL, "the native host hands on batches without their rows"),
     Arm("T9", TPANE,
         "        StyledSpan(text: r.hit, style: SearchHitStyle),\n",
         "        StyledSpan(text: r.hit, style: SearchTextStyle),\n",

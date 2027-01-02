@@ -65,7 +65,8 @@ from ../../ct/trace/trace_folder_meta import CtfsMetaDat, readTraceFolderMeta  #
 import ../../common/replay_server_path   # the one replay-server search order
 import ../viewmodel/host/find_in_files   # PLAT-57: the one search runner
 from ../viewmodel/host/native_visual_replay_host import recordingHasGraphics
-from viewmodels/search_results_vm import SearchResultsVM, acceptBatch
+from viewmodels/search_results_vm import SearchResultsVM,
+  FindInFilesQuestion, FindInFilesReply, Uninstall
 import ../../ct/trace/trace_kind   # the shared test-oracle refusal
 import ../../ct/trace/recorder_output   # `ct record-test`'s recording id
 export headless_session
@@ -1308,13 +1309,18 @@ var nativeFindInFiles* = newFindInFilesService()
 
 proc wireFindInFiles*(vm: SearchResultsVM; scope: proc(): FindInFilesScope) =
   ## Hand `vm`'s searches to the shared runner: each runs over `scope()` and
-  ## streams its batches into `vm`, which drops any that are not its latest.
+  ## streams its batches into `vm`, which ends it when a newer one starts.
   if vm.isNil:
     return
-  vm.onSearch = proc(runId: int; query: string; options: TextMatchOptions) =
-    discard nativeFindInFiles.search(runId, query, options, scope(),
+  vm.findInFiles = proc(question: FindInFilesQuestion;
+                        reply: FindInFilesReply): Uninstall =
+    let run = nativeFindInFiles.search(0, question.pattern, question.options,
+      scope(),
       proc(b: FindInFilesBatch) =
-        discard vm.acceptBatch(b.runId, b.rows, b.done, b.note))
+        reply(b.rows, b.done, b.note))
+    result = proc() =
+      if not run.finished:
+        run.cancel()
 
 proc expandAllFolders*(vm: FilesystemVM) =
   ## PLAT-50: mark every folder of `vm`'s tree expanded.

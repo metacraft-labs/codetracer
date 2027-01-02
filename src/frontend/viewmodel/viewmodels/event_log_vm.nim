@@ -12,7 +12,7 @@
 ## - `totalPages`: computed from the store's event log data and page size
 ## - `isLoading`: whether a data-fetch is currently in flight
 ##
-## Also creates an auto-load effect that calls the backend to request
+## Also creates an async value (`rowsLoad`) that calls the backend to request
 ## event log data whenever the page, sort, or search parameters change.
 ##
 ## ## M25b — Correlation-marker Event-Log surface
@@ -60,6 +60,7 @@ import ./action_sink
 
 import isonim/core/[signals, computation, owner, batch]
 import isonim/core/async_compat
+import isonim/services/async_value
 import isonim/viewmodel
 
 import ../backend/backend_service
@@ -101,6 +102,14 @@ type
     serial*: int
     targetRow*: int
     targetTick*: uint64
+
+  EventRowsAsk = object
+    ## One `ct/event-load` request: the question of `EventLogVM.rowsLoad`.
+    args: string        ## the request's arguments, as JSON
+    token: int          ## `reloadToken`: an equal request asked anew
+    start: int          ## the first row of the window
+    searched: bool      ## a search or a kind filter is in effect
+    followsStop: bool   ## the answer says which row the stop is at
 
   EventLogVisibleAnchor* = object
     ## Chronological anchor describing the top/center visible Event Log row
@@ -582,7 +591,7 @@ type
     ##   visibleRows      — the held rows the viewport shows
     ##   isLoading        — whether a request is in flight
     ##
-    ## The store reference is kept for the auto-load effect and
+    ## The store reference is kept for the rows' load and
     ## for navigation actions (double-click jump).
     actionSink*: ActionSink
       ## Set in a mirror session: user actions go to the primary
@@ -595,7 +604,7 @@ type
       ## The viewport the window REQUEST is cut from: the last of a burst of
       ## `setViewport` reports, written by `viewportGate` once the reports
       ## stop for `ViewportDebounceMs` (Viewport-Driven-Loading V2). The
-      ## auto-load effect reads it; `currentPage`, `pageSize` and
+      ## rows' load reads it; `currentPage`, `pageSize` and
       ## `totalPages` are derived from it, the settled page shared with
       ## collaboration. Nothing that acts on the position the user sees reads
       ## it: see `shownViewport`.
@@ -619,7 +628,7 @@ type
       ## .currentIndex`, the list scrubber's mark), and a move asks again
       ## (HSF-D6). The terminal and GPUI set it (`followStop`); the desktop's
       ## DataTables table does not, because a reload it did not ask for races
-      ## its own draws (see the window effect below).
+      ## its own draws (see `rowsLoad` in the constructor).
     currentPage*: Signal[int]
     pageSize*: Signal[int]
     searchQuery*: Signal[string]
@@ -723,6 +732,11 @@ type
       ## Bumped by `reload`: the log changed under an unchanged request (a
       ## tracepoint run added or removed trace-log rows), so the window is
       ## asked for again.
+    rowsLoad: AsyncValue[JsonNode]
+      ## The engine's answer to the window the pane asks for (`EventRowsAsk`):
+      ## asked again when the window, order, filter or `reloadToken` changes,
+      ## and, for a pane that follows the stop, on a move.
+      ## Its rows go into the store; what they show is read there.
     liveStops: seq[EventLogRow]
       ## The live session's debugger stops this ViewModel added
       ## (`appendLiveDebuggerStop`), in order. The engine's windows do not
@@ -916,7 +930,8 @@ proc setViewport*(vm: EventLogVM; v: Viewport) =
   ## tells this ViewModel what it shows (Viewport-Driven-Loading V1). The
   ## report is SHOWN at once (`shownViewport`, which the footer reads); the
   ## REQUEST is debounced on the store's `viewportScheduler`, and the
-  ## auto-load effect then asks for the window `viewport.listWindow` derives.
+  ## pane's load (`rowsLoad`) then asks for the window `viewport.listWindow`
+  ## derives.
   # A mirror reports its measured size to the primary and keeps it too.
   discard vm.actionSink.forwards("viewport", "set", %*{
     "pane": "eventLog", "rows": v.rows, "depth": v.cols,
@@ -1860,7 +1875,7 @@ proc createEventLogVM*(store: ReplayDataStore): EventLogVM =
   ## Sets up:
   ## 1. Mutable signals with sensible defaults
   ## 2. Derived memos for `totalPages` and `isLoading`
-  ## 3. An auto-load effect that requests the viewport's window of the
+  ## 3. The async value that loads the viewport's window of the
   ##    log when the viewport, the sort or the search changes
   withViewModel proc(dispose: proc()): EventLogVM =
     let selectedRow = createSignal(none(int))
@@ -2049,23 +2064,23 @@ proc createEventLogVM*(store: ReplayDataStore): EventLogVM =
       disposeProc: dispose,
     )
 
-    # Auto-load effect: whenever page, sort or search changes, request fresh
-    # event log data from the backend.  **The debugger's position is not one
-    # of those things**, and this effect must never reload because the reader
+    # THE ROWS SHOWN ARE AN ASYNC VALUE (`rowsLoad`): whenever page, sort or
+    # search changes, the question (`rowsAsk`) does, and the backend is asked
+    # for fresh event log data.  **The debugger's position is not one
+    # of those things**, and the pane must never reload because the reader
     # moved.  `GUI/Core-Panes/Event-Log-Pane.md` § "What a move changes, and
     # what it does not" states the contract: the row set is a property of the
     # recording, a move changes only which rows are dimmed, and the position
     # is not a parameter of the fetch.
     #
-    # The effect still *reads* ``store.debugger`` — the first load has to wait
-    # until a position exists — but the position takes no part in the decision
-    # to reload.  It used to: ``rrTicks`` sat in the dedup tuple below, so
-    # every jump changed the tuple and issued a fresh ``ct/event-load``.  That
+    # Only a pane that follows the stop (``followsStop``) names the position
+    # in its question.  Every pane used to: ``rrTicks`` sat in the request's
+    # dedup tuple, so every jump issued a fresh ``ct/event-load``.  That
     # was the mechanism behind "the event log completely disappears after some
     # jumps".  The chain is worth spelling out, because no single link looks
     # like a bug on its own:
     #
-    #   jump → ``updateDebuggerPosition`` → this effect refires
+    #   jump → ``updateDebuggerPosition`` → the auto-load effect refired
     #        → ``ct/event-load`` → the backend re-emits ``updatedEvents``
     #        → ``onUpdatedEvents`` → ``ajax.reload`` → ``ct/update-table``
     #        → ``onUpdatedTable``, which drops any response whose ``draw``
@@ -2073,7 +2088,7 @@ proc createEventLogVM*(store: ReplayDataStore): EventLogVM =
     #
     # ``store.debugger`` is reassigned once per panel per CtCompleteMove, and
     # those writes are not all equal — each panel syncs the position it saw,
-    # so a single jump can fire this effect several times and put several
+    # so a single jump could fire that effect several times and put several
     # draws in flight at once.
     #
     # THIS USED TO SAY "the signal does not compare values". THAT IS FALSE.
@@ -2099,7 +2114,7 @@ proc createEventLogVM*(store: ReplayDataStore): EventLogVM =
     # Nothing is given up by dropping ``rrTicks``: the backend's ``event_load``
     # cuts its window from ``start``/``count``, the sort and the search, and a
     # position (``atRRTicks``) only locates "now" in that list. Growth in a live
-    # session is not this effect's job either — ``event_log.nim``'s
+    # session is not this load's job either — ``event_log.nim``'s
     # CtCompleteMove subscriber emits ``CtEventLoad`` for a first load or a
     # source revision, which is where a genuinely growing event set is picked
     # up.
@@ -2107,9 +2122,9 @@ proc createEventLogVM*(store: ReplayDataStore): EventLogVM =
     # `count` from `listWindow` — the Electron GUI's 10 above / 20 below,
     # every windowed list's policy (Q1) — with the sort and the search, the
     # only arguments `ct/event-load` reads. An unmeasured pane asks nothing.
-    # The request key is every one of those arguments (Pattern 5).
-    var lastKey = ""
-    createEffect proc() =
+    # The question is every one of those arguments (Pattern 5).
+    var asked = none(EventRowsAsk)
+    proc rowsAsk(): Option[EventRowsAsk] =
       let v = viewport.val
       let query = searchQuery.val
       let kinds = selectedKinds.val
@@ -2119,7 +2134,9 @@ proc createEventLogVM*(store: ReplayDataStore): EventLogVM =
       let shown = vm.columns.val.visibleColumns
       let w = listWindow(v)
       if w.count <= 0:
-        return
+        # The last question stands: a pane that is not measured for a while
+        # keeps its rows, and asks nothing when it is back where it was.
+        return asked
       var args = %*{
         "start": w.start,
         "count": w.count,
@@ -2140,44 +2157,38 @@ proc createEventLogVM*(store: ReplayDataStore): EventLogVM =
         if vm.followsStop: int64(store.debugger.val.rrTicks) else: -1'i64
       if atTicks >= 0:
         args["atRRTicks"] = %atTicks
-      let key = $args & "#" & $token
-      if key == lastKey:
-        return
-      lastKey = key
-      let future = store.backend.send("ct/event-load", args)
-      let vmRef = vm
-      let storeRef = store
-      let start = w.start
-      let searched = query.len > 0 or kinds.len > 0
-      let asked = key
-      onComplete(future,
-        proc(response: JsonNode) =
-          # AN ANSWER TO A SUPERSEDED REQUEST IS DROPPED. Answers can arrive
-          # in another order than their requests left, and every answer
-          # replaces the store's window, so an older one landing last put
-          # back rows the pane no longer asks for — or none at all. A pane
-          # that follows the stop and is measured before the entry stop
-          # asks twice in quick succession (before the stop, and at it).
-          # Only the newest request's answer describes what it now shows.
-          if asked != lastKey:
-            return
-          # BOTH PROJECTIONS OF THE SAME ANSWER. The response carries
-          # `events` and `markers`; the rows go through the store rather
-          # than into `vm.eventRows` directly, so this effect is one
-          # producer among several rather than a second decoder.
-          # `applyEventLogResponse` leaves the store alone when the payload
-          # has no `events` key, so a marker-only answer cannot empty the log.
-          storeRef.applyEventLogResponse(response, start, searched = searched)
-          # The live session's stops, which no engine window carries, after
-          # the window that replaced them.
-          for stop in vmRef.liveStops:
-            discard storeRef.appendLiveEventRow(stop)
-          if atTicks >= 0 and responseSucceeded(response):
-            storeRef.eventLog.currentIndex.val =
-              responseBody(response).getOrDefault("indexAtTick").getInt(-1)
-          vmRef.applyMarkerRowsResponse(response),
-        proc(message: string) =
-          discard)
+      asked = some(EventRowsAsk(args: $args, token: token, start: w.start,
+                                searched: query.len > 0 or kinds.len > 0,
+                                followsStop: atTicks >= 0))
+      asked
+
+    # AN ANSWER TO A SUPERSEDED REQUEST IS DROPPED, by the async value.
+    # Answers can arrive in another order than their requests left, and every
+    # answer replaces the store's window, so an older one landing last put
+    # back rows the pane no longer asks for — or none at all. A pane that
+    # follows the stop and is measured before the entry stop asks twice in
+    # quick succession (before the stop, and at it).
+    vm.rowsLoad = createAsync(
+      rowsAsk,
+      proc(ask: Option[EventRowsAsk]): PlatformFuture[JsonNode] =
+        store.backend.send("ct/event-load", parseJson(ask.get.args)),
+      onDone = proc(ask: Option[EventRowsAsk]; response: JsonNode) =
+        # BOTH PROJECTIONS OF THE SAME ANSWER. The response carries
+        # `events` and `markers`; the rows go through the store rather
+        # than into `vm.eventRows` directly, so this load is one
+        # producer among several rather than a second decoder.
+        # `applyEventLogResponse` leaves the store alone when the payload
+        # has no `events` key, so a marker-only answer cannot empty the log.
+        store.applyEventLogResponse(response, ask.get.start,
+                                    searched = ask.get.searched)
+        # The live session's stops, which no engine window carries, after
+        # the window that replaced them.
+        for stop in vm.liveStops:
+          discard store.appendLiveEventRow(stop)
+        if ask.get.followsStop and responseSucceeded(response):
+          store.eventLog.currentIndex.val =
+            responseBody(response).getOrDefault("indexAtTick").getInt(-1)
+        vm.applyMarkerRowsResponse(response))
 
     # IMMEDIATE IN-WINDOW CURRENT-ROW SYNC: when the debugger moves (e.g.
     # clicking an event row or stepping), update `currentIndex` synchronously

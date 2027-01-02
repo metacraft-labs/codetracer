@@ -251,16 +251,13 @@ proc mountPanelStory*[R, N](r: R; container: N; surface, fixture: string;
       case fixture
       of "loading":
         vm.clearLines()
-        vm.setCurrentRRTicks(0'u64)
       of "empty":
         vm.setLines(@[])
-        vm.setCurrentRRTicks(0'u64)
       of "demo":
         vm.setEvents(demoTerminalEvents())
-        vm.setCurrentRRTicks(180'u64)
+        vm.store.updateDebuggerPosition(180'u64)
       else:
         vm.setLines(storyLines())
-        vm.setCurrentRRTicks(0'u64)
     do: renderTerminalOutputPanel[R, N](r, vm)
   of "low-level-code":
     panelStory(r, container, createLowLevelCodeVM):

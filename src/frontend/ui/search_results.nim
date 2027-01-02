@@ -17,10 +17,11 @@
 import ui_imports, auto_hide, ../[types, communication]
 import ../viewmodel/views/field_keys
 
-import std/json
+import std/[json, tables]
 from ../viewmodel/store/types as vmtypes import SearchResultLine
 from ../viewmodel/viewmodels/search_results_vm import
-  SearchResultsVM, search, acceptBatch, stepResult,
+  SearchResultsVM, FindInFilesQuestion, FindInFilesReply, Uninstall,
+  search, stepResult,
   openResult, toggleOption, searchOptionOf, openField,
   TextMatchOptions
 import ./panel_host
@@ -149,21 +150,39 @@ else:
   proc requestFixedSearchRender*() =
     discard
 
+var runningSearches: Table[int, FindInFilesReply]
+  ## Where the main process's batches of each search still running go, by
+  ## the id the search was sent under.
+var lastSearchId = 0
+  ## Counted over the window, not per tab: two tabs' searches never share an
+  ## id, so a batch cannot reach the other tab's pane.
+
 proc installSearchVMCallbacks*(vm: SearchResultsVM) =
   ## Wire the Find in Files pane's ViewModel to this window:
   ##
   ## * ``onSearch`` — show the pane (``openLayoutTab``: revealed when it is
   ##   docked, focused when placed, opened when not — Find-And-Incremental-
-  ##   Search.md §5.1) and hand the run to the main process, where THE shared
-  ##   runner executes it;
+  ##   Search.md §5.1);
+  ## * ``findInFiles`` — hand the search to the main process, where THE
+  ##   shared runner executes it;
   ## * ``onJumpToResult`` — open the row's file at its line through the same
   ##   ``data.openLocation`` path the editor uses. The recording position
   ##   does not move.
-  vm.onSearch = proc(runId: int; query: string; options: TextMatchOptions) =
+  vm.onSearch = proc() =
     data.openLayoutTab(Content.SearchResults)
-    data.services.search.requestFindInFiles(runId, query,
-                                            options.caseSensitive,
-                                            options.wholeWord, options.regex)
+
+  vm.findInFiles = proc(question: FindInFilesQuestion;
+                        reply: FindInFilesReply): Uninstall =
+    inc lastSearchId
+    let id = lastSearchId
+    runningSearches[id] = reply
+    # The main process stops a search when it is sent the next one; until
+    # then its batches find nobody here.
+    result = proc() = runningSearches.del(id)
+    data.services.search.requestFindInFiles(id, question.pattern,
+                                            question.options.caseSensitive,
+                                            question.options.wholeWord,
+                                            question.options.regex)
 
   vm.onJumpToResult = proc(row: SearchResultLine) =
     discard data.openLocation(cstring(row.path), row.line)
@@ -181,17 +200,15 @@ proc rowOf(r: SearchResultRow): SearchResultLine =
                    matchLength: r.matchLength)
 
 proc acceptFindInFilesBatch(batch: SearchResultsBatch) =
-  ## The main process's batch, into the pane — dropped by the ViewModel
-  ## unless it belongs to the latest search.
-  let vm = paneVM()
-  if vm.isNil:
+  ## The main process's batch, to the search it names; dropped when that
+  ## search is over.
+  let reply = runningSearches.getOrDefault(batch.id)
+  if reply.isNil:
     return
   var rows: seq[SearchResultLine] = @[]
   for r in batch.rows:
     rows.add rowOf(r)
-  discard vm.acceptBatch(
-    batch.id, rows, batch.done,
-    (if batch.note.isNil: "" else: $batch.note))
+  reply(rows, batch.done, (if batch.note.isNil: "" else: $batch.note))
 
 proc stepSearchResult*(delta: int) =
   ## `search.next-result` / `search.previous-result` (`F4` / `Shift+F4`):

@@ -1056,16 +1056,13 @@ proc mountTerminalOutput(container: isonim_dom.Element; fixture: string): Dispos
     case fixture
     of "loading":
       vm.clearLines()
-      vm.setCurrentRRTicks(0'u64)
     of "empty":
       vm.setLines(@[])
-      vm.setCurrentRRTicks(0'u64)
     of "demo":
       vm.setEvents(demoTerminalEvents())
-      vm.setCurrentRRTicks(180'u64)
+      store.updateDebuggerPosition(180'u64)
     else:
       vm.setLines(storyLines())
-      vm.setCurrentRRTicks(0'u64)
     mountIsoNimTerminalOutput(container, vm)
     return proc() = vm.dispose())
 

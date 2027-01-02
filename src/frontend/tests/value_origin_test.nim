@@ -146,8 +146,8 @@ proc loadScenarioOutcome(dumpOutDir, scenario: string):
 # `OriginChainVM` reactive signals".
 # ---------------------------------------------------------------------------
 
-proc makeOriginVM(): OriginChainVM =
-  let mock = newMockBackendService(autoRespond = false)
+proc makeOriginVM(mock = newMockBackendService(autoRespond = false)):
+    OriginChainVM =
   let store = createReplayDataStore(mock.toBackendService())
   createOriginChainVM(store)
 
@@ -213,17 +213,19 @@ suite "M5 — OriginChainVM reacts to real db-backend ct/originChain responses":
         skipReason("python/simple_trivial_chain: " & reason)
       let chain = parseOriginChain(chainOpt.get)
 
-      let vm = makeOriginVM()
+      let mock = newMockBackendService(autoRespond = false)
+      let vm = makeOriginVM(mock)
       # Pre-conditions — fresh VM.
       check vm.activeChain.val.isNone
       check not vm.loading.val
-      check vm.latestRequestId.val == 0
 
-      # Drive the VM the same way the production ``onShowOrigin`` does:
-      # bump the loading flag, then apply the (real, db-backend-sourced)
-      # chain via the production ``applyChainResponse`` proc.
-      vm.loading.val = true
-      vm.applyChainResponse(chain)
+      # The production path: ``onShowOrigin`` asks and raises the loading
+      # flag, and the (real, db-backend-sourced) body answers it.
+      mock.deferResponses = true
+      vm.onShowOrigin("c", Location())
+      check vm.loading.val
+      check vm.activeChain.val.isNone
+      mock.settleDeferred(%*{"success": true, "body": chainOpt.get})
 
       # Post-conditions — the real chain landed exactly once.
       check vm.activeChain.val.isSome
@@ -244,22 +246,21 @@ suite "M5 — OriginChainVM reacts to real db-backend ct/originChain responses":
 
   test "test_origin_chain_vm_cancellation":
     ## M5 V#2. Cancelling a pending query clears ``loading`` and
-    ## causes a late-arriving response (carrying the older request
-    ## id) to be ignored — the ``activeChain`` signal stays at
-    ## ``none``.
-    let vm = makeOriginVM()
-    vm.loading.val = true
-    let beforeId = vm.latestRequestId.val
+    ## causes a late-arriving response to be ignored — the
+    ## ``activeChain`` signal stays at ``none``.
+    let mock = newMockBackendService(autoRespond = false)
+    let vm = makeOriginVM(mock)
+    mock.deferResponses = true
+    vm.onShowOrigin("stale", Location())
+    check vm.loading.val
     vm.onCancelLoad()
     check not vm.loading.val
-    check vm.latestRequestId.val == beforeId + 1
 
-    # Apply a stale response using the pre-cancel request id; the
-    # production code path drops it on the floor.
-    let staleChain = OriginChain(queryVariable: "stale",
-                                 queryStepId: 0)
-    vm.applyChainResponse(staleChain, requestId = beforeId)
+    # The answer to the cancelled question arrives; it is dropped.
+    check mock.pendingDeferredCount == 1
+    mock.settleDeferred(%*{"queryVariable": "stale", "hops": []})
     check vm.activeChain.val.isNone
+    check not vm.loading.val
 
   test "test_origin_chain_vm_computational_operands_present":
     ## Extra coverage: the ``computational_origin`` fixture is the

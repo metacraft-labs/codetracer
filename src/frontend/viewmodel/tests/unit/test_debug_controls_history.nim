@@ -12,7 +12,10 @@
 
 import std/[json, options, unittest]
 
-import isonim/core/[signals, computation]
+import nim_everywhere/async_compat
+import isonim/core/[signals, computation, owner]
+import isonim/services/deferred
+import isonim/viewmodel
 
 import backend/[backend_service, mock_backend]
 import store/[replay_data_store, types]
@@ -127,20 +130,136 @@ suite "the history lists (jump-before / jump-after)":
     check vm.historyList.val == hlNone
     check mock.jumpsSent.len == 0
 
+type
+  TestRunHost = ref object
+    ## The host's test run, behind `DebugCommands.runTests`. MOCK JUSTIFIED:
+    ## the property under test is when the toolbar shows its run pending and
+    ## whether it asks the host twice, across answers that succeed, fail,
+    ## refuse to start or arrive after the toolbar ended. A real run needs
+    ## the desktop's index process and a project, and cannot be told to fail
+    ## or to answer late. The action, its lane, the signals and the owner are
+    ## the real ones.
+    ##
+    ## THE ANSWER IS SET BEFORE THE PRESS and handed back as an
+    ## already-settled future, whose callbacks run only when the loop is next
+    ## driven (`settle`), on both backends: between the press and `settle`
+    ## the run is going. A run with no answer set stays going. (A `Deferred`
+    ## settled after the press would read more naturally, but on JS its
+    ## callbacks run on a microtask a synchronous case cannot wait for.)
+    answers: seq[PlatformFuture[bool]]
+    started: int
+
+proc commandsFor(store: ReplayDataStore; host: TestRunHost): DebugCommands =
+  result = defaultDebugCommands(store)
+  result.runTests = proc(): PlatformFuture[bool] =
+    inc host.started
+    if host.answers.len == 0:
+      return newDeferred[bool]("a run still going").future
+    result = host.answers[0]
+    host.answers.delete(0)
+
+proc newVM(host: TestRunHost): DebugControlsVM =
+  let mock = newMockBackendService(autoRespond = true)
+  let store = createReplayDataStore(mock.toBackendService())
+  createDebugControlsVM(store, store.commandsFor(host))
+
+proc settle() =
+  ## Run what the loop runs next: the callbacks of the settled futures.
+  drainPlatformCallbacks()
+
 suite "a test run started from the toolbar":
 
-  test "pending until the run itself reports back":
+  test "pending while the run goes, and not once it answers":
+    let host = TestRunHost(answers: @[newCompletedFuture(true)])
+    let vm = newVM(host)
+    check not vm.runTestsPending.val
+    vm.invokeToolbarAction("run-tests")
+    check host.started == 1
+    check vm.runTestsPending.val
+    settle()
+    check not vm.runTestsPending.val
+
+  test "a run with no answer yet stays pending":
+    let host = TestRunHost()
+    let vm = newVM(host)
+    vm.runTests()
+    settle()
+    check vm.runTestsPending.val
+
+  test "a run whose tests failed ends pending, and can be started again":
+    let host = TestRunHost(answers: @[newCompletedFuture(false)])
+    let vm = newVM(host)
+    vm.runTests()
+    settle()
+    check not vm.runTestsPending.val
+    vm.runTests()
+    check host.started == 2
+
+  test "a run the host could not carry out ends pending":
+    let host = TestRunHost(answers: @[newFailedFuture[bool]("index gone")])
+    let vm = newVM(host)
+    vm.runTests()
+    check vm.runTestsPending.val
+    settle()
+    check not vm.runTestsPending.val
+    vm.runTests()
+    check host.started == 2
+
+  test "a run that raises as it starts does not stay pending":
     let mock = newMockBackendService(autoRespond = true)
     let store = createReplayDataStore(mock.toBackendService())
-    var finish: proc(succeeded: bool)
     var commands = defaultDebugCommands(store)
-    commands.runTests = proc(done: proc(succeeded: bool)) = finish = done
+    var started = 0
+    commands.runTests = proc(): PlatformFuture[bool] =
+      inc started
+      raise newException(IOError, "no index")
     let vm = createDebugControlsVM(store, commands)
-    vm.invokeToolbarAction("run-tests")
-    check vm.runTestsPending.val
-    vm.invokeToolbarAction("run-tests")   # a second press while pending: ignored
-    finish(true)
+    vm.runTests()
+    settle()
+    check started == 1
     check not vm.runTestsPending.val
+
+  test "a second press while the run goes starts nothing":
+    let host = TestRunHost(answers: @[newCompletedFuture(true),
+                                      newCompletedFuture(true)])
+    let vm = newVM(host)
+    vm.invokeToolbarAction("run-tests")
+    vm.invokeToolbarAction("run-tests")
+    vm.runTests()
+    check host.started == 1
+    settle()
+    # Refused, not queued: a press made while the tests ran does not start
+    # them again once they finish.
+    check host.started == 1
+    check not vm.runTestsPending.val
+
+  test "an answer after the toolbar ended changes nothing":
+    let answer = newCompletedFuture(true)
+    let host = TestRunHost(answers: @[answer])
+    let vm = newVM(host)
+    # Every change of what the toolbar shows about the run, as a view sees
+    # it: an effect of a root of its own, which outlives the toolbar.
+    var seen: seq[bool] = @[]
+    var endObserver: proc()
+    createRoot proc(disposeRoot: proc()) =
+      endObserver = disposeRoot
+      createEffect proc() =
+        seen.add vm.runTestsPending.val
+    vm.runTests()
+    check seen == @[false, true]
+    vm.dispose()
+    # The run is answered after the toolbar ended: the answer is delivered
+    # (the host's own callback on it runs) and nothing is written.
+    var delivered = false
+    answer.onComplete(proc(succeeded: bool) = delivered = true,
+                      proc(message: string) = discard)
+    settle()
+    check delivered
+    check seen == @[false, true]
+    endObserver()
+    # The ended toolbar asks for nothing more.
+    vm.runTests()
+    check host.started == 1
 
   test "a host without test runs offers none":
     let (_, vm, _) = newVM()

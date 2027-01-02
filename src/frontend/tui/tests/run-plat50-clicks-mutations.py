@@ -993,7 +993,7 @@ ARMS = [
     # RE-AIMED 2026-10-22: the wait moved into `session_driver.awaitOriginEvent`.
     # NOT YET GRADED, for TS6's reason above.
     Arm("TS10", SESSDRIVER,
-        "    result = s.backend.waitForEvent(OriginEventName)\n",
+        "    result = s.backend.waitForEvent(OriginEventName, accept = accept)\n",
         "    result = nil\n",
         K_VALUE, "the origin query's answer never read"),
     Arm("TS11", TUISESSION,

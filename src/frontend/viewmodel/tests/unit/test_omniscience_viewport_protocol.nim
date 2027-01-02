@@ -1,7 +1,7 @@
 ## Headless unit tests for `omniscience_viewport_protocol.nim` (C + JS).
 ## Verifies viewport pixel-budget negotiation, 3-tier priority ordering
-## (P0 urgent hover preempting P1 visible & P2 backfill), epoch cancellation,
-## and cache-hit behavior.
+## (P0 urgent hover preempting P1 visible & P2 backfill), what a new viewport
+## replaces, and cache-hit behavior.
 
 import std/[tables, unittest]
 import ../../viewmodels/[flow_layout, omniscience_viewport_protocol]
@@ -95,7 +95,7 @@ suite "Omniscience Viewport & Pixel-Budget Protocol":
     check not hit.pending
     check hit.cell.value == $(10 + (199 mod 40))
 
-  test "scroll or zoom bumps epoch and cancels stale backfill requests":
+  test "scroll or zoom replaces the requests the old viewport queued":
     let (src, loops) = makeStressLoops()
     let plan = computeMultilineLoopTableLayout(
       src, loops, focusedLoopId = 1, zoomScale = 1.0,
@@ -103,14 +103,20 @@ suite "Omniscience Viewport & Pixel-Budget Protocol":
     var proto = initOmniscienceViewportProtocol()
     let active = {1: 0, 2: 10}.toTable
     proto.syncViewport(plan, 1, 8, 0.0, 320.0, active, backfillRadius = 6)
-    let firstEpoch = proto.viewportEpoch
     let queuedBefore = proto.pendingQueue.len
     check queuedBefore > 0
+    # A hover on an uncached cell queues a P0 request for the old viewport.
+    discard proto.lookupOrRequestHoverTooltip(2, 0, "v", 200)
+    check proto.pendingQueue.len == queuedBefore + 1
 
-    # Zoom / focus change -> bumps epoch and cancels older unfulfilled requests.
+    # Zoom / focus change -> every request still queued is dropped and
+    # counted; what is queued now is what the new viewport asked for.
     proto.syncViewport(plan, 1, 8, 120.0, 320.0, {1: 2, 2: 40}.toTable, backfillRadius = 6)
-    check proto.viewportEpoch == firstEpoch + 1
-    check proto.stats.cancelledRequests == queuedBefore
+    check proto.stats.cancelledRequests == queuedBefore + 1
+    var fresh = initOmniscienceViewportProtocol()
+    fresh.syncViewport(plan, 1, 8, 120.0, 320.0, {1: 2, 2: 40}.toTable, backfillRadius = 6)
+    check proto.pendingQueue == fresh.pendingQueue
+    check proto.lastPlan == fresh.lastPlan
 
   test "pixel bucket builder condenses 256 iterations into exact W buckets":
     let (_, loops) = makeStressLoops()
@@ -155,7 +161,7 @@ suite "Omniscience Viewport & Pixel-Budget Protocol":
     let vpPlan = negotiateOmniscienceViewport(
       plan, firstVisibleLine = 1, lastVisibleLine = 10,
       scrollLeftPx = 1200.0, viewportWidthPx = 300.0,
-      activeIterations = {1: 0, 2: 20, 3: 4}.toTable, epoch = 2)
+      activeIterations = {1: 0, 2: 20, 3: 4}.toTable)
     var foundSib = false
     for b in vpPlan.budgets:
       if b.loopId == 3:

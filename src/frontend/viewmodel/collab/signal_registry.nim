@@ -344,16 +344,14 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
     vscSharedSessionViewState,
     "User-pinned chains, breadcrumb navigation, badge/chain preferences, and side-panel visibility are shared logical view state.")
   entries.addEntry("OriginChainVM", "refusal", vscSharedSessionViewState,
-    "The side panel's named refusal, shown in place of a chain (a Visual Replay pixel's origin, which no back end answers yet), follows the question the user asked: shared logical view state, like the breadcrumbs it answers.")
+    "The side panel's named refusal, shown in place of a chain (the engine's reason, or that no back end answers a Visual Replay pixel's origin yet), follows the question the user asked: shared logical view state, like the breadcrumbs it answers.")
   entries.addMany("OriginChainVM",
-    ["activeChain", "rowChains", "loading", "inFlightSummary",
-     "lastResolvedSummaries"],
+    ["activeChain", "rowChains", "loading", "lastResolvedSummaries"],
     vscBackendAuthoritative,
     "Resolved chains/summaries and their request-lifecycle loading flags come from ct/originChain + ct/originSummary backend responses.")
-  entries.addMany("OriginChainVM",
-    ["placeholderFillQueue", "latestRequestId"],
-    vscRendererLocal,
-    "Pending-fill queue and the stale-response request counter are local request-batching bookkeeping.")
+  entries.addEntry("OriginChainVM", "placeholderFillQueue", vscRendererLocal,
+    "The pending-fill queue is local request-batching bookkeeping.")
+  entries.addDerived("OriginChainVM", ["inFlightSummary"])
 
   entries.addEntry("EventLogVM", "selectedRow", vscSharedSessionViewState,
     "Event-log selection is logical session state.",
@@ -485,8 +483,8 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
   # their overrides, and two people in one session are expected to have
   # different ones. Publishing the counter would re-render everyone's toolbar
   # to say nothing new, and publishing what it stands for would put one
-  # participant's keyboard on another participant's screen. Same call as
-  # `OriginChainVM.latestRequestId`: a local invalidation token, not a value.
+  # participant's keyboard on another participant's screen: a local
+  # invalidation token, not a value.
   entries.addEntry("DebugControlsVM", "shortcutsRevision", vscRendererLocal,
     "Invalidation counter for this participant's own key bindings; the chords it stands for are a local preference.")
 
@@ -595,7 +593,7 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
     "A run this pane started is still going — the request-lifecycle half of " &
     "`summary`, covering the window before the worker emits `run-started` " &
     "and `summary.inProgress` can be true. Classified with the fact it " &
-    "guards, the same call as `VCSVM.loadingMore` and `SearchResultsVM.loading`.")
+    "guards, the same call as `SearchResultsVM.loading`.")
   entries.addEntry("TestResultsVM", "shiftHeld", vscRendererLocal,
     "Whether Shift is down RIGHT NOW, driven by document-level keydown/keyup " &
     "so the tooltip and the button can change under a resting pointer. It is " &
@@ -621,7 +619,7 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
   entries.addDerived("TraceLogVM", ["isEmpty", "rowCount"])
 
   entries.addMany("TerminalOutputVM",
-    ["events", "lines", "currentRRTicks", "screenVersion"],
+    ["events", "lines", "screenVersion"],
     vscBackendAuthoritative,
     "Terminal output (the writes, their lines, the screen model's rebuild count) is backend trace data.")
   entries.addMany("TerminalOutputVM",
@@ -646,7 +644,7 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
     vscRendererLocal,
     "Per-viewer terminal pane mode, live PTY session status/markers, raw stream filters, precision zoom, viewport dimensions, and cell-picker state are local terminal UI state.")
   entries.addDerived("TerminalOutputVM",
-    ["isLoading", "isEmpty", "screenOffered", "shownWrite"])
+    ["currentRRTicks", "isLoading", "isEmpty", "screenOffered", "shownWrite"])
 
   for f in ["selectedCell", "selectedCol", "selectedRow", "selectedEventIndex"]:
     entries.addEntry("CellHistoryVM", f, vscSharedSessionViewState,
@@ -752,10 +750,9 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
     vscRendererLocal,
     "Where this participant is looking and how much they render around it; the same call as `EditorVM.scrollTop`, and the reason follow-the-driver is opt-in.")
   entries.addMany("SourceVM",
-    ["heldFirstLine", "heldLines", "heldRevision", "totalLineCount",
-     "pendingRequests"],
+    ["heldFirstLine", "heldLines", "heldRevision", "totalLineCount"],
     vscBackendAuthoritative,
-    "The fetched source window, the revision it was fetched at, the file's extent and the requests still in flight: backend answers, cached in signals because a projection cannot issue a request.")
+    "The fetched source window, the revision it was fetched at, and the file's extent: backend answers, cached in signals because a projection cannot issue a request.")
   entries.addEntry("SourceVM", "heldLineContexts", vscRendererLocal,
     "PLAT-47 B4: each held line's highlighter state, derived by THIS front-end's highlighter from the fetched file; another front-end's lexer states are not this one's.")
   entries.addDerived("SourceVM",
@@ -937,8 +934,8 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
     stableIdNote = "Currently a commit row index; would need a commit hash if synchronized.")
   entries.addEntry("VCSVM", "commitFilesMap", vscBackendAuthoritative,
     "Per-commit file rows read from the local repository, alongside `commits` and `changedFiles`.")
-  entries.addEntry("VCSVM", "loadingMore", vscBackendAuthoritative,
-    "In-flight flag for the next commit page; a request-lifecycle fact of the fetch it guards.")
+  entries.addEntry("VCSVM", "historyComplete", vscBackendAuthoritative,
+    "Whether the repository has commits after `commits`; a local repository fact read with them.")
   entries.addEntry("VCSVM", "viewMode", vscRendererLocal,
     "What a file click opens in *this* panel instance (`vcs.defaultView`). " &
     "It never changes what the panel renders, and the docked panel and a " &
@@ -957,7 +954,7 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
     "Shift-click anchor for hunk range selection; a local pointer gesture.",
     requiresStableId = true,
     stableIdNote = "Would need stable diff hunk ids if synchronized.")
-  entries.addDerived("VCSVM", ["fileCount", "selectedHunkCount"])
+  entries.addDerived("VCSVM", ["fileCount", "selectedHunkCount", "loadingMore"])
 
   entries.addMany("DeepReviewVM",
     ["hasData", "sessionTitle", "commitDisplay", "statsText",
@@ -1135,10 +1132,11 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
 
   entries.addMany("FrameViewerVM",
     ["visualReplayAvailable", "playerUrl", "currentGeid", "currentFrame",
-     "frameCount", "frameImageSrc", "frameWidth", "frameHeight", "loading",
-     "error", "drawCalls", "clearFrames", "medianFetchMs"],
+     "frameCount", "frameImageSrc", "frameWidth", "frameHeight",
+     "drawCalls", "clearFrames", "medianFetchMs"],
     vscBackendAuthoritative,
     "Frame-viewer frame data is visual replay backend output.")
+  entries.addDerived("FrameViewerVM", ["loading", "error"])
   entries.addEntry("FrameViewerVM", "selectedPixel", vscSharedSessionViewState,
     "Pixel selection can be shared once tied to a stable frame.",
     requiresStableId = true,
@@ -1222,17 +1220,19 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
 
   # THE TOOLBAR (HSF-D2). The jump history is the session's: every viewer
   # of one session steps back and forward through the same jumps. Which
-  # history list is open, a pending test run and the edit toolbar a viewer
-  # shows are that viewer's own.
+  # history list is open and the edit toolbar a viewer shows are that
+  # viewer's own. A pending test run is derived from the viewer's own run
+  # action.
   entries.addMany("DebugControlsVM", ["history", "historyIndex"],
     vscSharedSessionViewState,
     "The session's jump history and the place in it.")
   entries.addMany("DebugControlsVM",
-    ["historyList", "runTestsPending", "toolbarMode", "editToolbar"],
+    ["historyList", "toolbarMode", "editToolbar"],
     vscRendererLocal,
-    "An open history list, a pending run and the toolbar a viewer shows are local.")
+    "An open history list and the toolbar a viewer shows are local.")
   entries.addDerived("DebugControlsVM",
-    ["canGoBack", "canGoForward", "historyListEntries", "topbarSurface"])
+    ["canGoBack", "canGoForward", "historyListEntries", "topbarSurface",
+     "runTestsPending"])
 
   # codetracer-pm issues/2026-11-20-collab-signal-registry-misses-46-viewmodel-
   # fields-on-agents: the fields panes gained after the registry was last
@@ -1275,7 +1275,7 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
   entries.addEntry("MacroExpansionVM", "message", vscRendererLocal,
     "The words a front-end shows on its status line after a toggle.")
   entries.addEntry("OriginChainVM", "continuing", vscBackendAuthoritative,
-    "Chains being continued now are requests in flight, like `inFlightSummary`.")
+    "Chains being continued now are requests in flight, like `loading`.")
   entries.addEntry("SearchResultsVM", "fieldRequest", vscRendererLocal,
     "A request for this front-end's panel to open a field; `selected` is local too.")
   entries.addMany("TestResultsVM",

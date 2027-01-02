@@ -1,9 +1,28 @@
 ## FrameViewerVM — ViewModel for MCR visual replay frames.
+##
+## The frame shown and the draw calls of its frame are two async values
+## owned by the ViewModel (`isonim/services/async_value`): each is the
+## player's answer to a question (`FrameAsk`, the frame number). A frame
+## request always asks the player, also for the frame shown: a live
+## recording may have redrawn it, and another player may answer. So whether a load is running and why
+## it failed are derived from the values (`loading`, `error`), an answer to
+## a replaced question never lands, and an answer that arrives after the
+## ViewModel was disposed writes nothing. What an answer changes (the image,
+## the frame's position, a seek of the debugger) is applied by the value's
+## settle hook. Frame loads by index keep ONE REQUEST IN FLIGHT
+## (UI-Data-Loading-Guidelines Pattern 6): playback ticks and scrub events
+## arrive faster than frames load, so a newer target waits for the
+## running load and replaces any target already waiting.
 
 import std/[algorithm, options, strutils]
 
-import isonim/core/[async_compat, clock, computation, graph, owner, signals]
+import isonim/core/[async_compat, batch, clock, computation, graph, owner,
+                    signals]
+import isonim/services/async_value
 import isonim/viewmodel
+
+# `loading` and `error` are memos: their readers read them with `val`.
+export computation.Memo, computation.val
 
 import ../store/replay_data_store
 import visual_replay_client
@@ -43,6 +62,27 @@ type
     pixels*: string
     frame*: int
 
+  FrameAskKind = enum
+    fakGeid         ## the frame at a GEID
+    fakIndex        ## a frame by its number
+    fakDraw         ## the framebuffer after a draw call of the recording
+    fakDrawInFrame  ## the framebuffer after a draw call within a frame
+    fakLive         ## the live recreator's latest frame (`loadLivePreviewFrame`)
+
+  FrameAsk = object
+    ## One frame request: the question of `FrameViewerVM.frameLoad`.
+    kind: FrameAskKind
+    geid: uint64              ## fakGeid
+    target: int
+      ## The frame (fakIndex, fakDrawInFrame, fakLive) or the draw call of
+      ## the recording (fakDraw).
+    draw, start: int
+      ## fakDrawInFrame: the draw call within the frame, and the frame's
+      ## first draw call when known (-1 otherwise).
+    sourceGeid: Option[uint64]
+      ## fakDraw: the draw call's own GEID, which the debugger moves to
+      ## (`FrameViewerVM.seekOnLanding`).
+
   FrameViewerVM* = ref object of ViewModel
     client*: VisualReplayClient
     store*: ReplayDataStore
@@ -50,21 +90,30 @@ type
     clock: ClockBase
       ## The clock fetch latencies are measured on: the real monotonic clock
       ## in production, a `TestClock` in tests (`createFrameViewerVM`).
-    frameRequestSerial: int
-    drawCallsFrame: int
-      ## The frame whose draw calls `drawCalls` holds; -1 for none. A frame
-      ## whose list is held is not asked for again.
-    frameInFlight: bool
-    pendingFrame: Option[int]
-      ## The frame asked for while another frame's load was in flight:
-      ## fetched when that load lands, the latest request winning.
+    frameAsk: Signal[Option[FrameAsk]]
+      ## The frame request whose answer `frameLoad` holds; none before the
+      ## first.
+    frameLoad: AsyncValue[VisualReplayFrame]
+    waitingFrame: Option[FrameAsk]
+      ## A frame asked for by number while another load by number was in
+      ## flight: asked when that load settles, the latest request winning.
+    seekOnLanding: bool
+      ## The draw call's frame asked for last moves the debugger when it
+      ## lands. Once: the same frame fetched again at a new size does not.
+    liveApplies: proc(): bool {.closure.}
+      ## Whether a live preview frame still applies when it lands (nil:
+      ## always); given by the last `loadLivePreviewFrame`.
+    drawCallsFor: Signal[Option[int]]
+      ## The frame whose draw calls `drawCallsLoad` holds.
+    drawCallsLoad: AsyncValue[seq[VisualReplayDrawCall]]
+    notice: Signal[string]
+      ## A message from outside the loads (the player's connection, its
+      ## process, `/info`), shown as `error` while no load has failed.
     lastStoreGeid: Option[uint64]
     fetchRing: FrameFetchRing
     imageWidth, imageHeight: int
       ## The shown image's own size — the framebuffer scaled to the size it
       ## was asked for (`setFrameSize`).
-    reloadShown: proc() {.closure.}
-      ## Fetch the frame shown again (at a new size): the last load's target.
 
     visualReplayAvailable*: Signal[bool]
     playerUrl*: Signal[string]
@@ -74,8 +123,13 @@ type
     frameImageSrc*: Signal[string]
     frameWidth*: Signal[int]
     frameHeight*: Signal[int]
-    loading*: Signal[bool]
-    error*: Signal[string]
+    loading*: Memo[bool]
+      ## A frame load runs and no image is shown: the "Loading frame"
+      ## state. Derived from the frame load.
+    error*: Memo[string]
+      ## Why the frame shown, or its draw calls, failed to load; otherwise
+      ## the last message from outside the loads (`showError`,
+      ## `setVisualReplayConnection`, `loadInfo`); "" when there is none.
     selectedPixel*: Signal[Option[FrameViewerPixel]]
     drawCalls*: Signal[seq[VisualReplayDrawCall]]
     selectedDrawCall*: Signal[Option[int]]
@@ -211,117 +265,159 @@ proc setFrame(vm: FrameViewerVM; frame: VisualReplayFrame) =
     vm.frameDrawCount.val = 0
     vm.drawInFrame.val = -1
 
-proc failFrame(vm: FrameViewerVM; message: string) =
-  vm.loading.val = false
-  vm.error.val = message
-  vm.frameImageSrc.val = ""
-  vm.drawCalls.val = @[]
-  vm.selectedDrawCall.val = none(int)
+proc stillApplies(vm: FrameViewerVM; ask: FrameAsk): bool =
+  ## Whether the answer to `ask` may be shown: a live preview only while its
+  ## asker still wants it.
+  ask.kind != fakLive or vm.liveApplies.isNil or vm.liveApplies()
 
-proc beginFrameLoad(vm: FrameViewerVM): int =
-  inc vm.frameRequestSerial
-  result = vm.frameRequestSerial
-  vm.loading.val = true
-  vm.error.val = ""
-  vm.frameImageSrc.val = ""
+proc showsFailure(vm: FrameViewerVM; ask: FrameAsk): bool =
+  ## Whether a failure of `ask` is shown (as `error`, with the image
+  ## cleared). A live preview fails quietly while a frame is shown, or once
+  ## its frame no longer applies.
+  ask.kind != fakLive or
+    (vm.frameImageSrc.val.len == 0 and vm.stillApplies(ask))
 
-proc isCurrentFrameRequest(vm: FrameViewerVM; serial: int): bool =
-  serial == vm.frameRequestSerial
+proc askDrawCalls(vm: FrameViewerVM; frame: int) =
+  ## The draw calls of `frame`. A frame whose list is held, or being asked
+  ## for, is not asked for again (the list is not fetched after every frame
+  ## load), unless asking it failed.
+  if vm.drawCallsFor.value == some(frame):
+    if vm.drawCallsLoad.status == AsyncStatus.failed:
+      vm.drawCallsLoad.refresh(pending = true)
+  else:
+    vm.drawCallsFor.val = some(frame)
 
 proc loadDrawCalls*(vm: FrameViewerVM) =
-  ## The draw calls of the frame shown — asked for only when the frame
-  ## changed (Viewport-Driven-Loading audit finding 20: it used to fetch the
-  ## whole list after every frame load).
-  let frame = vm.currentFrame.val
-  if frame == vm.drawCallsFrame:
+  ## The draw calls of the frame shown.
+  untrack(proc() = vm.askDrawCalls(vm.currentFrame.val))
+
+proc askFrame(vm: FrameViewerVM; ask: FrameAsk; blank: bool) =
+  ## Ask the player for `ask`, replacing the request in flight (whose
+  ## answer then never lands) and the one waiting. `blank` clears the image
+  ## shown until the answer arrives. An equal request asks the player again.
+  ## The draw calls that failed to load are forgotten with their error; the
+  ## frame that lands asks for its own.
+  untrack proc() =
+    batch proc() =
+      vm.waitingFrame = none(FrameAsk)
+      vm.notice.val = ""
+      if blank:
+        vm.frameImageSrc.val = ""
+      if vm.drawCallsLoad.status == AsyncStatus.failed:
+        vm.drawCallsFor.val = none(int)
+      if vm.frameAsk.value == some(ask):
+        # Shown as a wait when nothing is shown, or the error of a failure.
+        vm.frameLoad.refresh(pending = blank or
+          vm.frameLoad.status == AsyncStatus.failed)
+      else:
+        vm.frameAsk.val = some(ask)
+
+proc fetchFrame(vm: FrameViewerVM; ask: FrameAsk):
+    VisualReplayFuture[VisualReplayFrame] =
+  ## The player's request for `ask`, timed: its latency feeds
+  ## `medianFetchMs` whether it is answered or fails, and whether or not
+  ## its answer is still wanted.
+  let startMs = vm.nowMs()
+  result =
+    case ask.kind
+    of fakGeid: vm.client.getFrameByGeid(ask.geid)
+    of fakIndex, fakLive: vm.client.getFrameByFrame(ask.target)
+    of fakDraw: vm.client.getFrameByDraw(ask.target)
+    of fakDrawInFrame:
+      vm.client.getFrameInFrame(ask.target, ask.draw, ask.start)
+  vm.own(result,
+    proc(frame: VisualReplayFrame) = vm.recordFetchLatency(startMs),
+    proc(message: string) = vm.recordFetchLatency(startMs))
+
+proc seekToFrame(vm: FrameViewerVM; ask: FrameAsk; frame: VisualReplayFrame) =
+  ## Move the debugger to the GEID of a frame asked for by draw call: the
+  ## draw call's own GEID when the request named one, else the frame's.
+  let targetGeid =
+    if ask.sourceGeid.isSome: ask.sourceGeid
+    else: frame.geid
+  if targetGeid.isSome:
+    vm.lastStoreGeid = targetGeid
+    vm.store.requestSeekToGeid(targetGeid.get)
+
+proc showFrame(vm: FrameViewerVM; ask: FrameAsk; frame: VisualReplayFrame) =
+  ## Show `frame`, the answer to `ask`, unless it is a live preview that no
+  ## longer applies; then move the debugger and ask for the frame's draw
+  ## calls, as `ask` says.
+  if not vm.stillApplies(ask):
     return
-  vm.drawCallsFrame = frame
-  let fut = vm.client.getDrawCalls(frame)
-  async_compat.onComplete(fut,
-    onSuccess = proc(calls: seq[VisualReplayDrawCall]) =
-      vm.drawCalls.val = calls
-      if vm.selectedDrawCall.val.isSome and
-          vm.selectedDrawCall.val.get >= calls.len:
-        vm.selectedDrawCall.val = none(int),
-    onError = proc(message: string) =
-      vm.drawCallsFrame = -1
-      vm.error.val = message
-      vm.drawCalls.val = @[]
-      vm.selectedDrawCall.val = none(int))
+  vm.setFrame(frame)
+  if ask.kind == fakDraw and vm.seekOnLanding:
+    vm.seekOnLanding = false
+    if not vm.store.isNil:
+      vm.seekToFrame(ask, frame)
+  if ask.kind in {fakGeid, fakIndex, fakDraw}:
+    vm.askDrawCalls(vm.currentFrame.val)
+
+proc clearFailedFrame(vm: FrameViewerVM; ask: FrameAsk) =
+  ## `ask` failed: no frame, and no draw calls, are shown (`error` says
+  ## why), unless the failure is one that is not shown (`showsFailure`).
+  if vm.showsFailure(ask):
+    vm.frameImageSrc.val = ""
+    vm.drawCallsFor.val = none(int)
+    vm.drawCalls.val = @[]
+    vm.selectedDrawCall.val = none(int)
+
+proc landFrame(vm: FrameViewerVM; ask: FrameAsk;
+               outcome: Outcome[VisualReplayFrame]) =
+  ## The settle hook of `frameLoad`: apply the answer to `ask`, the current
+  ## request. A frame asked for meanwhile is asked next; the answer is still
+  ## shown (if it applies), but its draw calls are not asked for.
+  let waiting = vm.waitingFrame
+  vm.waitingFrame = none(FrameAsk)
+  if waiting.isSome and waiting.get != ask:
+    if outcome.kind == OutcomeKind.answered and vm.stillApplies(ask):
+      vm.setFrame(outcome.value)
+    # Only a frame by number waits (`loadFrameByIndex`).
+    vm.currentFrame.val = waiting.get.target
+    vm.currentGeid.val = none(uint64)
+    vm.askFrame(waiting.get, blank = false)
+  elif outcome.kind == OutcomeKind.answered:
+    vm.showFrame(ask, outcome.value)
+  elif outcome.kind == OutcomeKind.failed:
+    vm.clearFailedFrame(ask)
+
+proc landDrawCalls(vm: FrameViewerVM;
+                   outcome: Outcome[seq[VisualReplayDrawCall]]) =
+  ## The settle hook of `drawCallsLoad`.
+  case outcome.kind
+  of OutcomeKind.answered:
+    let calls = outcome.value
+    vm.drawCalls.val = calls
+    if vm.selectedDrawCall.val.isSome and
+        vm.selectedDrawCall.val.get >= calls.len:
+      vm.selectedDrawCall.val = none(int)
+  of OutcomeKind.failed:
+    vm.drawCalls.val = @[]
+    vm.selectedDrawCall.val = none(int)
+  else:
+    discard
 
 proc loadFrameForGeid*(vm: FrameViewerVM; geid: uint64) =
-  vm.reloadShown = proc() = vm.loadFrameForGeid(geid)
-  let serial = vm.beginFrameLoad()
-  let startMs = vm.nowMs()
   vm.currentGeid.val = some(geid)
-  let fut = vm.client.getFrameByGeid(geid)
-  async_compat.onComplete(fut,
-    onSuccess = proc(frame: VisualReplayFrame) =
-      vm.recordFetchLatency(startMs)
-      if not vm.isCurrentFrameRequest(serial):
-        return
-      vm.setFrame(frame)
-      vm.loading.val = false
-      vm.loadDrawCalls(),
-    onError = proc(message: string) =
-      vm.recordFetchLatency(startMs)
-      if vm.isCurrentFrameRequest(serial):
-        vm.failFrame(message))
+  vm.askFrame(FrameAsk(kind: fakGeid, geid: geid), blank = true)
 
 proc loadFrameByIndex*(vm: FrameViewerVM; frame: int) =
-  ## Show frame `frame`. ONE FRAME REQUEST AT A TIME (UI-Data-Loading-
-  ## Guidelines Pattern 6): playback ticks and scrub events arrive faster than
-  ## frames load, so while one is in flight a newer target replaces the
-  ## pending one instead of being sent, and the latest is fetched when the
-  ## in-flight load lands.
+  ## Show frame `frame`, one request at a time: while a load by number (or a
+  ## live preview) is in flight the frame waits for it, replacing the one
+  ## already waiting; a load by GEID or draw call is replaced at once. The
+  ## frame shown stays until the new one lands, so a scrub does not blank
+  ## to "Loading frame".
   let nextFrame = max(frame, 0)
-  vm.reloadShown = proc() = vm.loadFrameByIndex(nextFrame)
-  if vm.frameInFlight:
-    vm.pendingFrame = some(nextFrame)
+  let ask = FrameAsk(kind: fakIndex, target: nextFrame)
+  if untrack(proc(): bool =
+      vm.frameLoad.inFlight and vm.frameAsk.val.isSome and
+        vm.frameAsk.val.get.kind in {fakIndex, fakLive}):
+    vm.waitingFrame = some(ask)
     vm.currentFrame.val = nextFrame
     return
-  vm.frameInFlight = true
-  # Keep the previously displayed frame visible during interactive scrubbing so
-  # continuous Coarse/Fine drags update smoothly without blanking to "Loading frame...".
-  let hasShownFrame = vm.frameImageSrc.val.len > 0
-  let serial =
-    if hasShownFrame:
-      inc vm.frameRequestSerial
-      vm.error.val = ""
-      vm.frameRequestSerial
-    else:
-      vm.beginFrameLoad()
-  let startMs = vm.nowMs()
   vm.currentFrame.val = nextFrame
   vm.currentGeid.val = none(uint64)
-  let fut = vm.client.getFrameByFrame(nextFrame)
-  proc landed(vm: FrameViewerVM): bool =
-    ## Release the in-flight slot; `true` when a newer frame was asked for
-    ## meanwhile and has now been requested instead.
-    vm.frameInFlight = false
-    if vm.pendingFrame.isSome:
-      let next = vm.pendingFrame.get
-      vm.pendingFrame = none(int)
-      if next != nextFrame:
-        vm.loadFrameByIndex(next)
-        return true
-    false
-  async_compat.onComplete(fut,
-    onSuccess = proc(frameData: VisualReplayFrame) =
-      vm.recordFetchLatency(startMs)
-      if not vm.isCurrentFrameRequest(serial):
-        discard vm.landed()
-        return
-      vm.setFrame(frameData)
-      vm.loading.val = false
-      if not vm.landed():
-        vm.loadDrawCalls(),
-    onError = proc(message: string) =
-      vm.recordFetchLatency(startMs)
-      if vm.landed():
-        return
-      if vm.isCurrentFrameRequest(serial):
-        vm.failFrame(message))
+  vm.askFrame(ask, blank = false)
 
 proc reloadCurrentFrame*(vm: FrameViewerVM) =
   ## Re-fetch the currently displayed frame and its draw-call list from the
@@ -329,72 +425,40 @@ proc reloadCurrentFrame*(vm: FrameViewerVM) =
   ## the target IsoNim app's rendered view).
   if vm.isNil:
     return
-  vm.drawCallsFrame = -1
-  vm.loadFrameByIndex(vm.currentFrame.val)
+  untrack proc() =
+    let frame = vm.currentFrame.val
+    let ask = FrameAsk(kind: fakIndex, target: frame)
+    if vm.frameAsk.val == some(ask):
+      vm.frameLoad.refresh()
+    else:
+      vm.loadFrameByIndex(frame)
+    if vm.drawCallsFor.val == some(frame):
+      vm.drawCallsLoad.refresh()
 
 proc loadLivePreviewFrame*(vm: FrameViewerVM; frame: int;
                            shouldApply: proc(): bool = nil) =
   ## Flicker-free live recreator preview fetch: requests `frame` without
-  ## blanking `frameImageSrc` or flashing the loading overlay, and only applies
-  ## the landed frame if `shouldApply` still returns true (i.e. the user has not
-  ## scrubbed off the LIVE edge into History mode while the request was in flight).
-  if vm.isNil or vm.frameInFlight:
+  ## blanking `frameImageSrc`, and only applies the landed frame if
+  ## `shouldApply` still returns true (i.e. the user has not scrubbed off the
+  ## LIVE edge into History mode while the request was in flight). Skipped
+  ## while another frame load is in flight; its failure shows only when no
+  ## frame is shown.
+  if vm.isNil or untrack(proc(): bool = vm.frameLoad.inFlight):
     return
-  let nextFrame = max(frame, 0)
-  vm.frameInFlight = true
-  inc vm.frameRequestSerial
-  let serial = vm.frameRequestSerial
-  let startMs = vm.nowMs()
-  let fut = vm.client.getFrameByFrame(nextFrame)
-  async_compat.onComplete(fut,
-    onSuccess = proc(frameData: VisualReplayFrame) =
-      vm.frameInFlight = false
-      vm.recordFetchLatency(startMs)
-      if not vm.isCurrentFrameRequest(serial):
-        return
-      if not shouldApply.isNil and not shouldApply():
-        return
-      vm.error.val = ""
-      vm.setFrame(frameData)
-      vm.loading.val = false,
-    onError = proc(message: string) =
-      vm.frameInFlight = false
-      vm.recordFetchLatency(startMs)
-      if not shouldApply.isNil and not shouldApply():
-        return
-      if vm.isCurrentFrameRequest(serial) and vm.frameImageSrc.val.len == 0:
-        vm.failFrame(message))
+  vm.liveApplies = shouldApply
+  vm.askFrame(FrameAsk(kind: fakLive, target: max(frame, 0)), blank = false)
 
 proc loadFrameForDraw*(vm: FrameViewerVM; draw: int;
                        seekSource: bool = false;
                        sourceGeid: Option[uint64] = none(uint64)) =
   let nextDraw = max(draw, 0)
-  vm.reloadShown = proc() = vm.loadFrameForDraw(nextDraw)
-  let serial = vm.beginFrameLoad()
-  let startMs = vm.nowMs()
   vm.selectedDrawCall.val = some(nextDraw)
   if sourceGeid.isSome:
     vm.lastStoreGeid = sourceGeid
-  let fut = vm.client.getFrameByDraw(nextDraw)
-  async_compat.onComplete(fut,
-    onSuccess = proc(frame: VisualReplayFrame) =
-      vm.recordFetchLatency(startMs)
-      if not vm.isCurrentFrameRequest(serial):
-        return
-      vm.setFrame(frame)
-      vm.loading.val = false
-      if seekSource and not vm.store.isNil:
-        let targetGeid =
-          if sourceGeid.isSome: sourceGeid
-          else: frame.geid
-        if targetGeid.isSome:
-          vm.lastStoreGeid = targetGeid
-          vm.store.requestSeekToGeid(targetGeid.get)
-      vm.loadDrawCalls(),
-    onError = proc(message: string) =
-      vm.recordFetchLatency(startMs)
-      if vm.isCurrentFrameRequest(serial):
-        vm.failFrame(message))
+  vm.seekOnLanding = seekSource
+  vm.askFrame(FrameAsk(kind: fakDraw, target: nextDraw,
+                       sourceGeid: sourceGeid),
+              blank = true)
 
 proc loadDrawInFrame*(vm: FrameViewerVM; draw: int; frame = -1) =
   ## Show the framebuffer after draw call `draw` OF THE FRAME SHOWN, counted
@@ -403,52 +467,50 @@ proc loadDrawInFrame*(vm: FrameViewerVM; draw: int; frame = -1) =
   ## Clamped to the frame's draw calls when the player said how many there
   ## are. `frame` names another frame (the draw step's roll into the next
   ## one); its draw calls are then not known yet and `draw` is not clamped.
-  let other = frame >= 0 and frame != vm.currentFrame.val
-  let target = if frame >= 0: frame else: vm.currentFrame.val
-  let count = if other: 0 else: vm.frameDrawCount.val
+  let current = untrack(proc(): int = vm.currentFrame.val)
+  let other = frame >= 0 and frame != current
+  let target = if frame >= 0: frame else: current
+  let count = if other: 0 else: untrack(proc(): int = vm.frameDrawCount.val)
   let k = if count > 0: max(0, min(draw, count - 1)) else: max(0, draw)
-  let start = if other: -1 else: vm.frameDrawStart.val
-  vm.reloadShown = proc() = vm.loadDrawInFrame(k, target)
-  let serial = vm.beginFrameLoad()
-  let startMs = vm.nowMs()
+  let start =
+    if other: -1 else: untrack(proc(): int = vm.frameDrawStart.val)
   if not other:
     vm.drawInFrame.val = k
-  let fut = vm.client.getFrameInFrame(target, k, start)
-  async_compat.onComplete(fut,
-    onSuccess = proc(frameData: VisualReplayFrame) =
-      vm.recordFetchLatency(startMs)
-      if not vm.isCurrentFrameRequest(serial):
-        return
-      vm.setFrame(frameData)
-      vm.loading.val = false,
-    onError = proc(message: string) =
-      vm.recordFetchLatency(startMs)
-      if vm.isCurrentFrameRequest(serial):
-        vm.failFrame(message))
+  vm.askFrame(FrameAsk(kind: fakDrawInFrame, target: target, draw: k,
+                       start: start),
+              blank = true)
 
 proc setFrameSize*(vm: FrameViewerVM; width, height: int) =
   ## The size, in device pixels, the frame is shown at (Viewport-Driven-
   ## Loading, Decided Q5 — "Frames sized"): every frame is asked for scaled
   ## to fit it. 0 for no limit (the framebuffer as it is — the loupe's 1:1
-  ## pixels). The frame shown is fetched again only when the pane grew past
-  ## the image while the framebuffer is larger still; a smaller pane keeps
-  ## the larger image.
+  ## pixels). The frame shown is fetched again, keeping it shown meanwhile,
+  ## only when the pane grew past the image while the framebuffer is larger
+  ## still; a smaller pane keeps the larger image.
   let w = max(0, width)
   let h = max(0, height)
   if w == vm.client.maxFrameWidth and h == vm.client.maxFrameHeight:
     return
   vm.client.maxFrameWidth = w
   vm.client.maxFrameHeight = h
-  if vm.frameImageSrc.val.len == 0 or vm.reloadShown.isNil:
-    return
-  let want = fittedFrameSize(vm.frameWidth.val, vm.frameHeight.val, w, h)
-  if want.width > vm.imageWidth or want.height > vm.imageHeight:
-    vm.reloadShown()
+  untrack proc() =
+    if vm.frameImageSrc.val.len == 0 or vm.frameAsk.val.isNone:
+      return
+    let want = fittedFrameSize(vm.frameWidth.val, vm.frameHeight.val, w, h)
+    if want.width > vm.imageWidth or want.height > vm.imageHeight:
+      vm.frameLoad.refresh()
+
+proc showError*(vm: FrameViewerVM; message: string) =
+  ## Show `message` as the error, from outside the loads (the player's
+  ## process, its connection). A load that fails shows its own error over
+  ## it; the next frame request clears it. "" clears it.
+  vm.notice.val = message
 
 proc loadInfo*(vm: FrameViewerVM) =
-  let fut = vm.client.getInfo()
-  async_compat.onComplete(fut,
-    onSuccess = proc(info: VisualReplayInfo) =
+  ## Ask the player for the recording's extent (`/info`). An answer that
+  ## arrives after the ViewModel was disposed writes nothing.
+  vm.own(vm.client.getInfo(),
+    proc(info: VisualReplayInfo) =
       vm.frameCount.val = info.frameCount
       if vm.frameWidth.val == 0: vm.frameWidth.val = info.width
       if vm.frameHeight.val == 0: vm.frameHeight.val = info.height
@@ -457,7 +519,7 @@ proc loadInfo*(vm: FrameViewerVM) =
       ## case for legacy traces — the view degrades to no ticks via
       ## ``layoutScrubTicks``'s empty-input early return.
       vm.clearFrames.val = info.clearFrames,
-    onError = proc(message: string) = vm.error.val = message)
+    proc(message: string) = vm.notice.val = message)
 
 proc selectPixel*(vm: FrameViewerVM; x, y: int) =
   let clampedX = max(0, min(x, max(vm.frameWidth.val - 1, 0)))
@@ -508,13 +570,13 @@ proc setVisualReplayConnection*(vm: FrameViewerVM;
   vm.visualReplayAvailable.val = available
   vm.playerUrl.val = playerUrl
   if not available:
-    vm.error.val = "Visual replay is absent for this session."
+    vm.notice.val = "Visual replay is absent for this session."
   elif errorMessage.len > 0:
-    vm.error.val = errorMessage
+    vm.notice.val = errorMessage
   elif playerUrl.len == 0:
-    vm.error.val = "Visual replay is available, but no player is connected."
-  elif vm.error.val.startsWith("Visual replay is"):
-    vm.error.val = ""
+    vm.notice.val = "Visual replay is available, but no player is connected."
+  elif untrack(proc(): bool = vm.notice.val.startsWith("Visual replay is")):
+    vm.notice.val = ""
 
 proc bindReplayStore*(vm: FrameViewerVM; store: ReplayDataStore) =
   if store.isNil or vm.store == store:
@@ -545,8 +607,10 @@ proc createFrameViewerVM*(client: VisualReplayClient;
     let vm = FrameViewerVM(
       client: client,
       clock: fetchClock,
-      drawCallsFrame: -1,
       reactiveOwner: getOwner(),
+      frameAsk: createSignal(none(FrameAsk)),
+      drawCallsFor: createSignal(none(int)),
+      notice: createSignal(""),
       visualReplayAvailable: createSignal(false),
       playerUrl: createSignal(client.playerUrl),
       currentGeid: createSignal(none(uint64)),
@@ -555,8 +619,6 @@ proc createFrameViewerVM*(client: VisualReplayClient;
       frameImageSrc: createSignal(""),
       frameWidth: createSignal(0),
       frameHeight: createSignal(0),
-      loading: createSignal(false),
-      error: createSignal(""),
       selectedPixel: createSignal(none(FrameViewerPixel)),
       drawCalls: createSignal(newSeq[VisualReplayDrawCall]()),
       selectedDrawCall: createSignal(none(int)),
@@ -569,5 +631,32 @@ proc createFrameViewerVM*(client: VisualReplayClient;
       drawInFrame: createSignal(-1),
       disposeProc: dispose,
     )
+    # The questions are options: none asks nothing, and the call and the
+    # settle hook receive the `some` (`createAsync`).
+    vm.frameLoad = createAsync(
+      proc(): Option[FrameAsk] = vm.frameAsk.val,
+      proc(ask: Option[FrameAsk]): VisualReplayFuture[VisualReplayFrame] =
+        vm.fetchFrame(ask.get),
+      onSettled = proc(ask: Option[FrameAsk];
+                       outcome: Outcome[VisualReplayFrame]) =
+        vm.landFrame(ask.get, outcome))
+    vm.drawCallsLoad = createAsync(
+      proc(): Option[int] = vm.drawCallsFor.val,
+      proc(frame: Option[int]): VisualReplayFuture[seq[VisualReplayDrawCall]] =
+        vm.client.getDrawCalls(frame.get),
+      onSettled = proc(frame: Option[int];
+                       outcome: Outcome[seq[VisualReplayDrawCall]]) =
+        vm.landDrawCalls(outcome))
+    vm.loading = createMemo(proc(): bool =
+      vm.frameLoad.inFlight and vm.frameImageSrc.val.len == 0)
+    vm.error = createMemo(proc(): string =
+      let ask = vm.frameAsk.val
+      if vm.frameLoad.status == AsyncStatus.failed and ask.isSome and
+          vm.showsFailure(ask.get):
+        vm.frameLoad.error
+      elif vm.drawCallsLoad.status == AsyncStatus.failed:
+        vm.drawCallsLoad.error
+      else:
+        vm.notice.val)
     vm.bindReplayStore(store)
     vm

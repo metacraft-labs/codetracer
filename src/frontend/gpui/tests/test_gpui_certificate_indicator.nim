@@ -11,6 +11,9 @@
 ## the wrapper deliberately does not gate a git spawned by the main task).
 
 import std/[os, osproc, sequtils, streams, strutils, tempfiles, unittest]
+when defined(linux):
+  import std/posix
+import nim_everywhere/async_compat
 import ../host/certificate_indicator
 import ../../../ct_test/certificate
 import ../../viewmodel/viewmodels/certificate_indicator_source
@@ -81,9 +84,18 @@ putEnv("PATH", scratch / "bin" & PathSep & oldPath)
 proc waitEntered() =
   while not fileExists(entered): sleep(1)
 
+proc take(host: NativeCertificateIndicator): bool =
+  ## What the window's tick does (`pollCertificateIndicator`): hand the
+  ## worker's reply to the read, run the platform's callbacks so the read
+  ## settles, and answer whether the footer now shows something else.
+  let shown = host.model
+  if host.poll():
+    drainPlatformCallbacks()
+  host.model != shown
+
 proc settle(host: NativeCertificateIndicator): int =
   while host.pending:
-    if host.poll(): inc result
+    if host.take(): inc result
     sleep(1)
 
 suite "GPUI certificate indicator never runs git on its caller's thread":
@@ -105,7 +117,7 @@ suite "GPUI certificate indicator never runs git on its caller's thread":
       writeFile(released, "continue")
       var published = 0
       while host.pending:
-        if host.poll():
+        if host.take():
           inc published
           check host.model == expected
         sleep(1)
@@ -144,6 +156,42 @@ suite "GPUI certificate indicator never runs git on its caller's thread":
     finally:
       writeFile(released, "continue")
       host.close()
+
+when defined(linux):
+  var RLIMIT_NPROC {.importc, header: "<sys/resource.h>".}: cint
+
+  suite "GPUI certificate indicator without a worker":
+    test "a worker that cannot start shows the unverifiable model and reads nothing":
+      # The kernel refuses the worker's thread: with this process's limit on
+      # the user's processes at 1, `createThread`'s clone fails with EAGAIN,
+      # because the user already runs more than one (this suite, its
+      # shell). Nothing is stubbed. A process that may exceed the limit
+      # (root, CAP_SYS_RESOURCE) cannot be refused this way.
+      if geteuid() == 0:
+        skip()
+      else:
+        var saved: RLimit
+        doAssert getrlimit(RLIMIT_NPROC, saved) == 0
+        var one = saved
+        one.rlim_cur = 1
+        doAssert setrlimit(RLIMIT_NPROC, one) == 0
+        var host: NativeCertificateIndicator
+        try:
+          host = newNativeCertificateIndicator()
+        finally:
+          doAssert setrlimit(RLIMIT_NPROC, saved) == 0
+        check host.model.state == cisUnverifiable
+        check host.model.label == UnverifiableLabel
+        check host.model.summary.startsWith(
+          "The certificate facts could not be read: ")
+        let shown = host.model
+        host.request(second)
+        check not host.pending
+        check not host.poll()
+        check host.model == shown
+        host.close()
+        host.close()
+        check host.model == shown
 
 putEnv("PATH", oldPath)
 putEnv("TEST_CERTIFICATES_DIR", oldStore)

@@ -31,6 +31,8 @@ from shortcut_labels import toolbarChord
 from menu_render_gate import shouldFillToolbarHost
 
 import isonim/core/signals
+from isonim/services/deferred import Deferred, newDeferred, resolve
+from nim_everywhere/async_compat import PlatformFuture
 import isonim/web/web_renderer
 from isonim/web/dom_api import nil
 
@@ -53,8 +55,8 @@ var toolbarRootDispose: proc()
 var pendingEditToolbar: tuple[model: EditToolbarModel, invoke: proc(id: string),
                               installed: bool]
   ## An edit-mode toolbar a platform installed before a session existed.
-var pendingTestRun: proc(succeeded: bool)
-  ## The toolbar's test run's completion, until the index settles the run.
+var pendingTestRun: Deferred[bool]
+  ## The toolbar's test run's answer, until the index settles the run.
 
 proc settleToolbarTestRun*(succeeded: bool)
 var debugShellMountedCommandPaletteId = -2
@@ -182,14 +184,16 @@ proc desktopDebugCommands*(data: Data; store: ReplayDataStore): DebugCommands =
     clog "reset-operation: restarting replay-server"
     data.restartSubsystem(name = "replay-server")
   result.stop = proc() = stopAction()
-  result.runTests = proc(done: proc(succeeded: bool)) =
-    pendingTestRun = done
+  result.runTests = proc(): PlatformFuture[bool] =
+    let answer = newDeferred[bool]("toolbar test run")
+    pendingTestRun = answer
     let refusal = data.runTests(RunTestOptions(
       newWindow: true, path: data.services.debugger.location.path,
       testName: ""))
     if refusal.len > 0:
       data.viewsApi.warnMessage(cstring(refusal))
       settleToolbarTestRun(false)
+    answer.future
   result.historyJump = proc(entry: JumpEntry) =
     let api = toolbarApiFor(data)
     if api.isNil:
@@ -204,9 +208,9 @@ proc settleToolbarTestRun*(succeeded: bool) =
   ## The index reports a test run finished (`CODETRACER::test-run-settled`):
   ## the toolbar's run is no longer pending.
   if not pendingTestRun.isNil:
-    let done = pendingTestRun
+    let answer = pendingTestRun
     pendingTestRun = nil
-    done(succeeded)
+    answer.resolve(succeeded)
 
 # ---------------------------------------------------------------------------
 # The topbar in the menu shell's host

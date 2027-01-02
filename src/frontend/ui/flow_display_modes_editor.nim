@@ -2369,7 +2369,6 @@ proc mountOmniscienceInEditor*(
     surface.setAttribute(cstring"data-fit-zoom", cstring(fmt"{focusedFitZoom:.3f}"))
     surface.setAttribute(cstring"data-at-fit", cstring(if isAtFit: "true" else: "false"))
     surface.setAttribute(cstring"data-table-start-px", cstring($tableStartPx))
-    surface.setAttribute(cstring"data-protocol-epoch", cstring($viewportProto.viewportEpoch))
     surface.setAttribute(cstring"data-protocol-cached-cells", cstring($viewportProto.cellCache.len))
 
     proc findTrack(loopId: int): TimelineLoopTrack =

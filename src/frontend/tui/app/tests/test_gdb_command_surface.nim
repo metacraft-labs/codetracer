@@ -159,7 +159,7 @@ const
     # row names a different file from the ten above.
     ("seek", "timeline_binding.nim"),
     ("onShowOrigin", "origin_binding.nim"),
-    ("applyChainResponse", "origin_binding.nim"),
+    ("applyChainEvent", "origin_binding.nim"),
     ("onCancelLoad", "origin_binding.nim"),
   ]
 

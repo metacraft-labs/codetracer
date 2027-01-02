@@ -39,6 +39,8 @@
 import std/[json, options, sets, sequtils, hashes, tables]
 
 import isonim/core/[signals, computation, owner, async_compat]
+from isonim/core/batch import batch
+import isonim/services/[actions, async_value]
 import isonim/viewmodel
 
 import ../backend/backend_service
@@ -54,14 +56,40 @@ type
     stop*: string
     chain*: OriginChain
 
-  OriginQueryRequest* = object
-    ## Per-issued `ct/originChain` request. Tracking it on the VM lets
-    ## `onCancelLoad` ignore late responses by comparing the response's
-    ## request id against `latestRequestId`.
-    requestId*: int
-    expression*: string
-    location*: Location
-    stepId*: int64
+  ChainQuestion = object
+    ## One question of the side panel.
+    asking: int
+      ## Which asking of the panel's this is: the same question asked again
+      ## is asked of the engine again.
+    expression: string
+    stepId: int64
+      ## The step the engine walks back from; -1 is the current stop.
+    maxHops: int
+    stop: string
+      ## The stop it was asked at (`stop_timeline.stopIdentityOf`).
+
+  PanelChain = ref object
+    ## The side panel's question and the engine's answer to it. Behind a
+    ## `ref`, not fields of the ViewModel: every `Signal` field of a
+    ## ViewModel is mirrored (`sync/synced_signals`), and a mirror that
+    ## received the question would ask the engine itself. A mirror is told
+    ## the outcome: `loading`, `activeChain` and `refusal`.
+    question: Signal[Option[ChainQuestion]]
+      ## `none` when nothing is asked: before the first question, after a
+      ## cancel, and while the panel shows something no question of the
+      ## engine's answers (a pixel's refusal, an earlier breadcrumb's chain).
+    asked: int
+      ## How many questions were asked (`ChainQuestion.asking`).
+    timedOut: bool
+      ## The transport gave the question up unanswered. The engine may still
+      ## be walking, and its answer then comes as an event (`applyLateChain`).
+    listening: bool
+      ## The ViewModel hears the engine's chain events (`listenForLateChain`).
+    answer: AsyncValue[JsonNode]
+      ## The engine's answer. Its settle hook (`panelQuestionSettled`) is
+      ## the one writer of an answer; the answer to a question that was
+      ## replaced or dropped, or that arrives after the ViewModel is
+      ## disposed, never reaches it.
 
   OriginChainVM* = ref object of ViewModel
     ## Reactive state for Value Origin Tracking. Used by the State Pane
@@ -77,13 +105,13 @@ type
       ## expansion of the last-clicked badge.
     refusal*: Signal[string]
       ## Why the side panel's latest question has no chain, shown there in
-      ## place of one; "" when it is not refused. Today only a Visual Replay
-      ## pixel's question is refused (`onShowPixelOrigin`: no back end answers
-      ## it yet). An ordinary question (`onShowOrigin`, a host menu's
-      ## request, a chain arriving for the panel) clears it.
+      ## place of one; "" when it is not refused: the engine's reason, that
+      ## it did not answer in time, or that a Visual Replay pixel's question
+      ## has no back end to answer it (`onShowPixelOrigin`). The next question
+      ## clears it.
     loading*: Signal[bool]
-      ## Spinner flag. Cleared when the matching response arrives or
-      ## when `onCancelLoad` is called.
+      ## The side panel's question is being asked. A signal, and not derived
+      ## from the answer's value, because a mirror has only the signals.
     pinnedChains*: Signal[seq[OriginChain]]
       ## Chains the user pinned via the "Pin chain" affordance. Each
       ## entry is also pushed into the scratchpad VM as a
@@ -117,22 +145,12 @@ type
     placeholderFillQueue*: Signal[seq[string]]
       ## Pending placeholder tokens awaiting a batched
       ## `ct/originSummary` request (spec §3.2.3 batch fill).
-    inFlightSummary*: Signal[bool]
+    summaryFill: Action[seq[string], JsonNode]
+      ## Reads one batch of `placeholderFillQueue`, one at a time.
+    inFlightSummary*: Memo[bool]
       ## True while a batched `ct/originSummary` request is in flight.
-    latestRequestId*: Signal[int]
-    latestTransportRequest*: string
-      ## The transport's identity of the latest `ct/originChain` sent, by the
-      ## VM or by a host's own menu (`noteChainRequestSent`); "" when none is
-      ## outstanding or it was cancelled. `applyChainAnswer` accepts only its
-      ## answer.
-      ## Counter incremented on every `onShowOrigin`. Used by
-      ## `applyChainResponse` to ignore stale responses.
-    sendingRowChainRequest: bool
-      ## True only around `loadRowChain`'s own send: that request is a
-      ## State-pane row's (§3.2.1), not the side panel's, so
-      ## `noteChainRequestSent` does not make it the request whose answer
-      ## `applyChainAnswer` shows. A request a host menu sends without the VM
-      ## finds it false.
+    panel: PanelChain
+      ## The side panel's question to the engine and its answer.
     rowChains*: Signal[Table[string, RowChain]]
       ## The chain of each State-pane row, by variable name, with the stop it
       ## was asked at: what the in-row block draws (spec §3.2.1). Every
@@ -167,6 +185,10 @@ type
     onSeekProc*: proc(stepId: int64; location: Location)
       ## Optional bridge installed by the host so `onSeekToHop` can
       ## reuse the existing `ct/history-jump` / `ct/goto-ticks` wiring.
+    hasEngine*: proc(): bool
+      ## Whether the host's session has an engine to ask, for a host whose
+      ## sessions may have none (a dataset review, a stopped replay): it
+      ## drops their requests. Nil: it always has one.
     onPinChainProc*: proc(chain: OriginChain)
       ## Bridge to `ScratchpadVM.addChain`, installed by
       ## `origin_chain_bridges.wireOriginChainBridges` (which `ui/state.nim`
@@ -210,8 +232,6 @@ proc derivePreferences(vm: OriginChainVM; key: string;
 # Actions
 # ---------------------------------------------------------------------------
 
-proc applyChainResponse*(vm: OriginChainVM; chain: OriginChain;
-                         requestId: int = -1)
 proc applySummaryResponse*(vm: OriginChainVM; tokens: openArray[string];
                            summaries: openArray[OriginSummary])
 proc recordRowChain(vm: OriginChainVM; expression, stop: string;
@@ -219,6 +239,11 @@ proc recordRowChain(vm: OriginChainVM; expression, stop: string;
 proc forgetRowRequest(vm: OriginChainVM; expression, stop: string)
 proc onCancelLoad*(vm: OriginChainVM)
 proc rememberBreadcrumbChain(vm: OriginChainVM; chain: OriginChain)
+proc listenForLateChain(vm: OriginChainVM)
+
+proc engineMissing(vm: OriginChainVM): bool =
+  ## Whether the host says there is no engine to ask (`hasEngine`).
+  not vm.hasEngine.isNil and not vm.hasEngine()
 
 proc refusalText*(vm: OriginChainVM): string =
   ## The side panel's refusal (`refusal`), "" when there is none. Reactive.
@@ -235,58 +260,145 @@ proc setRefusal(vm: OriginChainVM; text: string) =
   else:
     vm.refusal.val = text
 
-proc sendChainQuery(vm: OriginChainVM; expression: string; stepId: int64;
-                    forSidePanel: bool) =
-  ## Send one `ct/originChain` (spec §5.3) for `expression`, asked about
-  ## `stepId`, and route its answer. Every current-stop answer (`stepId` -1)
-  ## is kept as that row's chain AT THE STOP IT WAS ASKED AT (`rowChains`),
-  ## whoever asked; only a side-panel request's answer becomes the side
-  ## panel's chain (`activeChain`), and only while it is the latest one.
-  ##
-  ## THE QUERY IS ABOUT `stepId`: the step the engine walks back from. -1 is
-  ## the current stop, which is what the State pane's rows are about; a caller
-  ## asking about another moment (a history entry, a hop) passes that step.
-  let prefs = vm.preferences.val
+const
+  UnsupportedTraceKindCode = 6103
+    ## The engine's `originErrorCode` for a trace kind it cannot walk (§5.3).
+  ChainUnsupportedText* = "Not yet supported for this trace kind"
+    ## What the side panel says then (spec §10), with a link to
+    ## `OriginDocsUrl`. The engine's own sentence follows it: the engine
+    ## answers with this code also when a walk it supports fails.
+  OriginDocsUrl* =
+    "https://docs.codetracer.com/usage_guide/value-origin-tracking/" &
+      "#per-language-coverage"
+    ## The public list of what each recorder supports. With the slash: the
+    ## address without it is a redirect stub.
+  ChainAskingText* = "Tracing the value…"
+    ## What the side panel says while its question is asked.
+  ChainUnansweredText* =
+    "The debugger did not answer in time. Ask again to retry."
+  NoEngineText* =
+    "No debugger is running in this tab, so there is nothing to ask."
+  ChainRefusedText* = "The debugger refused the question, without saying why."
+
+proc responseMessage(response: JsonNode): string =
+  ## The DAP error message of a failed response; "" when it has none.
+  if not response.isNil and response.kind == JObject and
+      response.hasKey("message") and response["message"].kind == JString:
+    response["message"].getStr
+  else:
+    ""
+
+proc chainRefusalText(response: JsonNode): string =
+  ## Why `response`, which holds no chain, holds none. The engine says it in
+  ## the body (`dap_handler.send_origin_error`), which is all the desktop's
+  ## transport passes on, and in the envelope, which the others pass on too.
+  ## An engine error of another kind may leave both empty.
+  let body = responseBody(response)
+  if body{"timedOut"}.getBool(false):
+    return ChainUnansweredText
+  if body{"originErrorCode"}.getInt == UnsupportedTraceKindCode:
+    let said = responseMessage(body)
+    return ChainUnsupportedText & (if said.len > 0: ": " & said else: "")
+  result = responseMessage(body)
+  if result.len == 0:
+    result = responseMessage(response)
+  if result.len == 0:
+    result = ChainRefusedText
+
+proc requestRowChain(vm: OriginChainVM; expression: string) =
+  ## Send the State-pane row `expression`'s `ct/originChain` (spec §5.3),
+  ## about the current stop. Its answer is kept as that row's chain AT THE
+  ## STOP IT WAS ASKED AT (`rowChains`), so a late one is never drawn as
+  ## another stop's.
   let args = originChainArgs(
     expression = expression,
-    stepId = stepId,
-    maxHops = prefs.defaultMaxHops,
+    stepId = -1,
+    maxHops = vm.preferences.val.defaultMaxHops,
   )
-  # The side panel applies the answer to THIS request when it arrives —
-  # unless a newer side-panel request or a cancel came first
-  # (`applyChainResponse`'s id check), so a late answer never replaces the
-  # chain the user asked for since. A row's request takes no id: it never
-  # supersedes the side panel's.
-  var panelId = -1
-  if forSidePanel:
-    panelId = vm.latestRequestId.val + 1
-    vm.latestRequestId.val = panelId
-    vm.loading.val = true
   let askedAt = stopIdentityOf(vm.store.debugger.val)
   let vmRef = vm
-  # The transport names the request from inside `send`
-  # (`dap.dispatchCtRequest` runs the `trackCtRequests` hook before it
-  # writes the frame, synchronously), so `noteChainRequestSent` sees this
-  # flag; clearing it afterwards keeps a later request from a host menu,
-  # which never passes through here, counted as the side panel's.
-  vm.sendingRowChainRequest = not forSidePanel
-  try:
-    async_compat.onComplete(vm.store.directBackend.send("ct/originChain", args),
-      onSuccess = proc(response: JsonNode) =
-        let body = responseBody(response)
-        if responseSucceeded(response) and body.hasKey("hops"):
-          let chain = parseOriginChain(body)
-          if stepId < 0:
-            vmRef.recordRowChain(expression, askedAt, chain)
-          if forSidePanel:
-            vmRef.applyChainResponse(chain, panelId)
-        elif not forSidePanel:
-          vmRef.forgetRowRequest(expression, askedAt),
-      onError = proc(message: string) =
-        if not forSidePanel:
-          vmRef.forgetRowRequest(expression, askedAt))
-  finally:
-    vm.sendingRowChainRequest = false
+  async_compat.onComplete(vm.store.directBackend.send("ct/originChain", args),
+    onSuccess = proc(response: JsonNode) =
+      let body = responseBody(response)
+      if responseSucceeded(response) and body.hasKey("hops"):
+        vmRef.recordRowChain(expression, askedAt, parseOriginChain(body))
+      else:
+        vmRef.forgetRowRequest(expression, askedAt),
+    onError = proc(message: string) =
+      vmRef.forgetRowRequest(expression, askedAt))
+
+proc askPanelChain(vm: OriginChainVM; expression: string; stepId: int64) =
+  ## Ask the engine for the side panel's chain: `expression`, asked about
+  ## `stepId`, the step the engine walks back from. -1 is the current stop;
+  ## a caller asking about another moment (a history entry, a hop) passes
+  ## that step. The question replaces the one before it, whose answer is
+  ## then not wanted any more, and the chain or refusal shown goes with it:
+  ## it answered another question.
+  if vm.panel.isNil:
+    return
+  inc vm.panel.asked
+  vm.panel.timedOut = false
+  if vm.engineMissing:
+    batch(proc() =
+      vm.activeChain.val = none(OriginChain)
+      vm.setRefusal(NoEngineText)
+      vm.loading.val = false
+      vm.panel.question.val = none(ChainQuestion))
+    return
+  let question = ChainQuestion(
+    asking: vm.panel.asked,
+    expression: expression,
+    stepId: stepId,
+    maxHops: vm.preferences.val.defaultMaxHops,
+    stop: stopIdentityOf(vm.store.debugger.val))
+  batch(proc() =
+    vm.activeChain.val = none(OriginChain)
+    vm.setRefusal("")
+    vm.loading.val = true
+    vm.panel.question.val = some(question))
+
+proc showPanelChain(vm: OriginChainVM; chain: OriginChain) =
+  ## Show `chain` in the side panel: it answers the latest breadcrumb.
+  batch(proc() =
+    vm.activeChain.val = some(chain)
+    vm.setRefusal("")
+    vm.loading.val = false
+    vm.rememberBreadcrumbChain(chain))
+
+proc answerPanelQuestion(vm: OriginChainVM; question: ChainQuestion;
+                         chain: OriginChain) =
+  ## `chain` answers the side panel's question. Asked about the current
+  ## stop, it is also that row's chain at the stop it was asked at.
+  if question.stepId < 0:
+    vm.recordRowChain(question.expression, question.stop, chain)
+  vm.showPanelChain(chain)
+
+proc panelQuestionSettled(vm: OriginChainVM; question: ChainQuestion;
+                          outcome: Outcome[JsonNode]) =
+  ## The engine answered the side panel's question, refused it, or could not
+  ## be asked. A refusal of the engine's is not kept with the breadcrumb, as
+  ## a pixel's is: going back to that breadcrumb asks again.
+  if vm.panel.question.value.isNone:
+    # The engine's event answered it first, inside the send
+    # (`applyChainEvent`).
+    return
+  var reason = ""
+  case outcome.kind
+  of OutcomeKind.answered:
+    let body = responseBody(outcome.value)
+    if responseSucceeded(outcome.value) and body.hasKey("hops"):
+      vm.answerPanelQuestion(question, parseOriginChain(body))
+      return
+    reason = chainRefusalText(outcome.value)
+    if body{"timedOut"}.getBool(false):
+      vm.panel.timedOut = true
+      vm.listenForLateChain()
+  of OutcomeKind.failed:
+    reason = if outcome.error.len > 0: outcome.error else: ChainRefusedText
+  of OutcomeKind.interrupted, OutcomeKind.refused:
+    return
+  vm.setRefusal(reason)
+  vm.loading.val = false
 
 proc onShowOrigin*(vm: OriginChainVM; expression: string; location: Location;
                    stepId: int64 = -1) =
@@ -295,8 +407,7 @@ proc onShowOrigin*(vm: OriginChainVM; expression: string; location: Location;
   ## (spec §5.3) for `expression` at `(location, stepId)` and, per spec §3.1 /
   ## §3.2.2 + M4 deliverable §9, open the dedicated Origin Chain side panel
   ## and push a breadcrumb, so the user sees the navigation even before the
-  ## response arrives. The request is tracked via `latestRequestId` so
-  ## `onCancelLoad` can ignore the late response.
+  ## response arrives.
   ##
   ## `location` is where the value is SHOWN — the source position the State
   ## pane's row belongs to — and does not change the question.
@@ -310,7 +421,6 @@ proc onShowOrigin*(vm: OriginChainVM; expression: string; location: Location;
   ## user went through (spec §3.3). The chain is still asked again.
   if vm.store.isNil or vm.store.directBackend.isNil:
     return
-  vm.setRefusal("")
   vm.sidePanelOpen.val = true
   let askedAt = stopIdentityOf(vm.store.debugger.val)
   var stack = vm.breadcrumbStack.val
@@ -333,12 +443,12 @@ proc onShowOrigin*(vm: OriginChainVM; expression: string; location: Location;
   # question's.
   if vm.breadcrumbRefusals.len >= stack.len:
     vm.breadcrumbRefusals.setLen(stack.len - 1)
-  vm.sendChainQuery(expression, stepId, forSidePanel = true)
+  vm.askPanelChain(expression, stepId)
 
 proc refuseSidePanel(vm: OriginChainVM; reason: string) =
   ## Answer the side panel's latest question (its top breadcrumb) with
-  ## `reason` instead of a chain: no chain is shown, and any chain request
-  ## still out is for an earlier question, so its late answer is dropped.
+  ## `reason` instead of a chain: no chain is shown, and a question still
+  ## asked of the engine is an earlier one, so it is dropped.
   vm.onCancelLoad()
   vm.activeChain.val = none(OriginChain)
   vm.setRefusal(reason)
@@ -430,13 +540,16 @@ proc loadRowChain*(vm: OriginChainVM; expression: string; location: Location) =
   let stop = stopIdentityOf(vm.store.debugger.val)
   if vm.rowChainAt(expression, stop).isSome:
     return
+  if vm.engineMissing:
+    # Not counted as asked: expanding the row again asks once there is one.
+    return
   if vm.rowChainsAskedStop != stop:
     vm.rowChainsAskedStop = stop
     vm.rowChainsAsked = initHashSet[string]()
   if expression in vm.rowChainsAsked:
     return
   vm.rowChainsAsked.incl(expression)
-  vm.sendChainQuery(expression, stepId = -1, forSidePanel = false)
+  vm.requestRowChain(expression)
 
 # ---------------------------------------------------------------------------
 # Continuing a cut-off chain (spec §5.3.1, "continue tracing")
@@ -477,20 +590,11 @@ proc cannotContinue(shown: OriginChain; reason: string): OriginChain =
     if reason.len > 0: "cannot continue: " & reason
     else: "cannot continue; trace the value again"
 
-proc responseMessage(response: JsonNode): string =
-  ## The DAP error message of a failed response; "" when it has none.
-  if not response.isNil and response.kind == JObject and
-      response.hasKey("message") and response["message"].kind == JString:
-    response["message"].getStr
-  else:
-    ""
-
 proc sendContinuation(vm: OriginChainVM; key: string; shown: OriginChain;
                       apply: proc(chain: OriginChain)) =
   ## Ask the engine to go on with `shown` from its continuation token and
-  ## hand `apply` the chain with the new hops appended. The request is
-  ## never the side panel's "latest request" (`noteChainRequestSent`): its
-  ## answer is a page of a chain, which `applyChainAnswer` must not take for
+  ## hand `apply` the chain with the new hops appended. It is not the side
+  ## panel's question (`askPanelChain`): its answer is a page of a chain, not
   ## a whole one.
   if vm.store.isNil or vm.store.directBackend.isNil or not shown.canContinue:
     return
@@ -510,21 +614,17 @@ proc sendContinuation(vm: OriginChainVM; key: string; shown: OriginChain;
     var keys = vmRef.continuing.val
     keys.excl(key)
     vmRef.continuing.val = keys
-  vm.sendingRowChainRequest = true
-  try:
-    async_compat.onComplete(vm.store.directBackend.send("ct/originChain", args),
-      onSuccess = proc(response: JsonNode) =
-        let body = responseBody(response)
-        if responseSucceeded(response) and body.hasKey("hops"):
-          apply(appendChainPage(shown, parseOriginChain(body)))
-        else:
-          apply(cannotContinue(shown, responseMessage(response)))
-        done(),
-      onError = proc(message: string) =
-        apply(cannotContinue(shown, message))
-        done())
-  finally:
-    vm.sendingRowChainRequest = false
+  async_compat.onComplete(vm.store.directBackend.send("ct/originChain", args),
+    onSuccess = proc(response: JsonNode) =
+      let body = responseBody(response)
+      if responseSucceeded(response) and body.hasKey("hops"):
+        apply(appendChainPage(shown, parseOriginChain(body)))
+      else:
+        apply(cannotContinue(shown, responseMessage(response)))
+      done(),
+    onError = proc(message: string) =
+      apply(cannotContinue(shown, message))
+      done())
 
 proc continueRowChain*(vm: OriginChainVM; expression: string) =
   ## "Continue tracing" under the State-pane row `expression`: walk the
@@ -564,56 +664,50 @@ proc continueActiveChain*(vm: OriginChainVM) =
         vmRef.activeChain.val = some(chain)
         vmRef.rememberBreadcrumbChain(chain))
 
-proc openSidePanel*(vm: OriginChainVM) =
-  ## Force-open the side panel (used by the command palette / keyboard
-  ## shortcut paths that already have an ``activeChain`` populated).
-  vm.sidePanelOpen.val = true
+proc isAsking*(vm: OriginChainVM): bool =
+  ## Whether the side panel's question is being asked. Reactive. A VM
+  ## assembled field by field may carry no `loading` signal: it asks nothing.
+  not vm.loading.isNil and vm.loading.val
+
+proc panelNotice*(vm: OriginChainVM): string =
+  ## What the side panel says in place of a chain: why there is none, or
+  ## that the question is being asked; "" when neither. Reactive: reads
+  ## `refusal` and `loading`.
+  let refusal = vm.refusalText()
+  let asking = vm.isAsking()
+  if refusal.len > 0: refusal
+  elif asking: ChainAskingText
+  else: ""
 
 proc sidePanelShown*(vm: OriginChainVM): bool =
   ## Whether a host draws the side panel now: it is open and has something
-  ## to show — a chain, or the named refusal that stands in for one.
-  ## Reactive: reads `sidePanelOpen`, `activeChain` and `refusal`, so a
-  ## host's render effect follows all three.
+  ## to show: a chain, the refusal that stands in for one, or that the
+  ## question is being asked. Reactive: reads `sidePanelOpen`, `activeChain`,
+  ## `refusal` and `loading`, so a host's render effect follows all four.
   let open = vm.sidePanelOpen.val
   let chain = vm.activeChain.val
-  let refusal = vm.refusalText()
-  open and (chain.isSome or refusal.len > 0)
+  let notice = vm.panelNotice()
+  open and (chain.isSome or notice.len > 0)
+
+proc sidePanelShowsChain*(vm: OriginChainVM): bool =
+  ## Whether the side panel is open on a chain, not on the words that stand
+  ## in for one: when the code editor marks the chain's hops (spec §8.1).
+  vm.sidePanelOpen.val and vm.activeChain.val.isSome
+
+proc chainHopMarks*(vm: OriginChainVM): seq[OriginLocation] =
+  ## The source lines a code editor marks: the hops of the chain the side
+  ## panel shows, whichever way it came to show it (an answer, an earlier
+  ## breadcrumb), and none while it shows no chain. Reactive.
+  if vm.sidePanelShowsChain():
+    for hop in vm.activeChain.val.get.hops:
+      if hop.location.path.len > 0 and hop.location.line > 0:
+        result.add hop.location
 
 proc closeSidePanel*(vm: OriginChainVM) =
   ## Dismiss the side panel without clearing ``activeChain`` (so the
   ## same chain can be re-opened without re-fetching). Wired to the
   ## panel's Esc key handler per spec §13.0.
   vm.sidePanelOpen.val = false
-
-proc noteChainRequestSent*(vm: OriginChainVM; transportId: string) =
-  ## A `ct/originChain` is being sent NOW, by whatever issued it (the VM or a
-  ## host's own menu), under the transport's identity. Every request but a
-  ## State-pane row's (`loadRowChain`) is the side panel's: it becomes the
-  ## request whose answer `applyChainAnswer` accepts and shows there. A
-  ## row's request leaves that tracking alone, so it neither supersedes a
-  ## side-panel request still outstanding nor has its own answer shown in
-  ## the side panel (spec §3.2.1 vs §3.2.2).
-  if vm.sendingRowChainRequest:
-    return
-  vm.latestTransportRequest = transportId
-  vm.loading.val = true
-  # A new question for the side panel: the previous one's refusal no longer
-  # answers what it shows.
-  vm.setRefusal("")
-
-proc rejectChainAnswer*(vm: OriginChainVM; transportId: string): bool =
-  ## A `ct/originChain` answer that arrived on the transport without a chain.
-  ## It ends the side panel's wait (`onCancelLoad`) only when it answers the
-  ## side panel's latest request — or names none while one is outstanding —
-  ## so a row's failed fetch never cancels the side panel's; `true` when it
-  ## did.
-  if transportId.len > 0:
-    if transportId != vm.latestTransportRequest:
-      return false
-  elif not vm.loading.val:
-    return false
-  vm.onCancelLoad()
-  true
 
 proc rememberBreadcrumbChain(vm: OriginChainVM; chain: OriginChain) =
   ## The side panel's chain just arrived: it answers the latest breadcrumb.
@@ -623,45 +717,97 @@ proc rememberBreadcrumbChain(vm: OriginChainVM; chain: OriginChain) =
   vm.breadcrumbChains.setLen(depth)
   vm.breadcrumbChains[depth - 1] = some(chain)
 
-proc applyChainAnswer*(vm: OriginChainVM; chain: OriginChain;
-                       transportId: string): bool =
-  ## Apply a chain that arrived on the transport, named by the request it
-  ## answers. Only the answer to the latest request sent, and not cancelled
-  ## since, is applied; `true` when it was. An answer that carries no
-  ## identity (a transport that names none) is applied while a request is
-  ## outstanding.
-  if transportId.len > 0:
-    if transportId != vm.latestTransportRequest:
-      return false
-  elif not vm.loading.val:
+proc dropPanelQuestion(vm: OriginChainVM) =
+  ## The side panel asks the engine nothing now: an answer still out is not
+  ## wanted any more and writes nothing.
+  batch(proc() =
+    vm.loading.val = false
+    if not vm.panel.isNil:
+      vm.panel.question.val = none(ChainQuestion))
+
+proc applyChainResponse*(vm: OriginChainVM; chain: OriginChain) =
+  ## Show `chain` in the side panel, in place of whatever question it was
+  ## asking: a caller that has a chain of its own.
+  batch(proc() =
+    vm.dropPanelQuestion()
+    vm.showPanelChain(chain))
+
+proc answersPanelQuestion*(vm: OriginChainVM; chain: OriginChain): bool =
+  ## Whether `chain`, from an event, is about the side panel's question. The
+  ## event does not name its request: the variable is compared, and the step
+  ## where both name one.
+  if vm.panel.isNil or vm.panel.question.value.isNone:
     return false
-  vm.activeChain.val = some(chain)
-  vm.setRefusal("")
-  vm.loading.val = false
-  vm.latestTransportRequest = ""
-  vm.rememberBreadcrumbChain(chain)
+  let question = vm.panel.question.value.get
+  let otherStep = question.stepId >= 0 and chain.queryStepId >= 0 and
+    chain.queryStepId != question.stepId
+  chain.queryVariable == question.expression and not otherStep
+
+proc applyLateChain*(vm: OriginChainVM; chain: OriginChain): bool =
+  ## An answer that came after the transport had given its request up: shown,
+  ## when it is about the question the side panel still says was not answered.
+  ##
+  ## The engine sends the same event for every chain, a State-pane row's too.
+  ## At the stop the question was asked at, that is the same chain; at another
+  ## stop it is not, and nor is the next page of a chain being continued.
+  if vm.panel.isNil or vm.isDisposed or not vm.panel.timedOut or
+      not vm.answersPanelQuestion(chain):
+    return false
+  let question = vm.panel.question.value.get
+  let moved = question.stepId < 0 and
+    stopIdentityOf(vm.store.debugger.value) != question.stop
+  if moved or vm.continuing.value.len > 0:
+    return false
+  batch(proc() =
+    vm.panel.timedOut = false
+    vm.answerPanelQuestion(question, chain)
+    vm.panel.question.val = none(ChainQuestion))
   true
 
-proc applyChainResponse*(vm: OriginChainVM; chain: OriginChain;
-                         requestId: int = -1) =
-  ## Apply a decoded `ct/originChain` response to the VM state.
-  ## `requestId` is the id of the request the chain answers; when it
-  ## is older than `latestRequestId` (i.e. `onCancelLoad` fired in
-  ## between) the chain is ignored.
-  if requestId >= 0 and requestId != vm.latestRequestId.val:
+proc listenForLateChain(vm: OriginChainVM) =
+  ## Hear the engine's chain events, from the first question that timed out
+  ## on: over the connection that carried it, which is a page's own where the
+  ## session's is another (`directBackend`).
+  let backend = vm.store.directBackend
+  if vm.panel.listening or backend.isNil or backend.onEventProc.isNil:
     return
-  vm.activeChain.val = some(chain)
-  vm.setRefusal("")
-  vm.loading.val = false
-  vm.rememberBreadcrumbChain(chain)
+  vm.panel.listening = true
+  let vmRef = vm
+  backend.onEvent proc(event: JsonNode) =
+    if event.isNil or event.kind != JObject or not vmRef.panel.timedOut:
+      return
+    if event{"kind"}.getStr notin [OriginEventName, "CtUpdatedOriginChain"]:
+      return
+    let body = if event.hasKey("data"): event["data"] else: event
+    if body.kind == JObject and body.hasKey("hops"):
+      discard vmRef.applyLateChain(parseOriginChain(body))
+
+proc applyChainEvent*(vm: OriginChainVM; chain: OriginChain): bool =
+  ## A chain that came in a `ct/updated-origin-chain` event, which the engine
+  ## sends beside each answer: for a host that waits for the event (the
+  ## terminal), whose answer's own continuation may run before or after it.
+  ## `true` when it answers the side panel's question, whichever of the two
+  ## came first; the later one then writes nothing.
+  ##
+  ## It is matched by what it is about (`answersPanelQuestion`), so the event
+  ## of a question that was cancelled, replaced by one about another value, or
+  ## refused, writes nothing and answers `false`.
+  if not vm.answersPanelQuestion(chain):
+    return false
+  let question = vm.panel.question.value.get
+  let asking = vm.loading.value
+  if not asking and vm.activeChain.value.isNone:
+    return false
+  batch(proc() =
+    if asking:
+      vm.answerPanelQuestion(question, chain)
+    vm.panel.question.val = none(ChainQuestion))
+  true
 
 proc onCancelLoad*(vm: OriginChainVM) =
-  ## Drop the spinner flag and bump the request counter so any future
-  ## arriving response is treated as stale — the VM's own and one named by
-  ## the transport alike.
-  vm.loading.val = false
-  vm.latestRequestId.val = vm.latestRequestId.val + 1
-  vm.latestTransportRequest = ""
+  ## Stop asking the side panel's question: its answer, when it comes,
+  ## writes nothing.
+  vm.dropPanelQuestion()
 
 proc onSeekToHop*(vm: OriginChainVM; hop: OriginHop) =
   ## Invoke the host-provided seek bridge (spec §3.3 "Click a hop").
@@ -772,9 +918,16 @@ proc onSelectBreadcrumb*(vm: OriginChainVM; index: int) =
   ##
   ## The chain shown is the one that breadcrumb was answered with, not a new
   ## query: a breadcrumb asked at the current stop (`stepId` -1) asked again
-  ## after a move would answer about a different moment. A breadcrumb whose
-  ## answer never arrived is asked again. Any request still in flight is
-  ## cancelled, so its late answer cannot replace the chain gone back to.
+  ## after a move would answer about a different moment. A breadcrumb that
+  ## holds no chain, because no answer arrived or the engine refused, is asked
+  ## again. One that was answered keeps that chain when it is asked again and
+  ## refused. A
+  ## question still asked is dropped, so its late answer cannot replace the
+  ## chain gone back to. A mirror (a VS Code panel) holds no answers and has
+  ## no connection to ask over: the primary goes back.
+  if vm.actionSink.forwards("originChain", "selectBreadcrumb",
+      %*{"index": index}):
+    return
   let stack = vm.breadcrumbStack.val
   if index < 0 or index >= stack.len:
     return
@@ -799,8 +952,12 @@ proc onSelectBreadcrumb*(vm: OriginChainVM; index: int) =
   if index < vm.breadcrumbChains.len and vm.breadcrumbChains[index].isSome:
     vm.activeChain.val = vm.breadcrumbChains[index]
   else:
-    vm.sendChainQuery(stack[index].variableName, stack[index].stepId,
-                      forSidePanel = true)
+    if stack[index].stepId < 0:
+      # Asked about the stop the debugger is at now: that is the question the
+      # breadcrumb stands for from here on (#1031).
+      vm.breadcrumbStops.setLen(index + 1)
+      vm.breadcrumbStops[index] = stopIdentityOf(vm.store.debugger.val)
+    vm.askPanelChain(stack[index].variableName, stack[index].stepId)
 
 proc toggleExpanded*(vm: OriginChainVM; row: VariableId) =
   ## Toggle the inline expansion state for `row`. The State Pane
@@ -829,44 +986,22 @@ proc enqueuePlaceholderFill*(vm: OriginChainVM; token: string) =
     vm.placeholderFillQueue.val = queue
 
 proc flushPlaceholderFill*(vm: OriginChainVM) =
-  ## Dispatch the queued `ct/originSummary` batch immediately.
-  ## Returns silently when the queue is empty or another batch is
-  ## already in flight (the next flush attempt picks up where this
-  ## one left off because the queue is only emptied after the
-  ## response handler clears `inFlightSummary`).
-  if vm.inFlightSummary.val:
-    return
+  ## Dispatch the queued `ct/originSummary` batch immediately. Does
+  ## nothing when the queue is empty, or while another batch is read: the
+  ## tokens stay queued, and the next batch takes them (`summaryFill`).
   let queue = vm.placeholderFillQueue.val
-  if queue.len == 0:
+  if queue.len == 0 or vm.summaryFill.isNil:
     return
   if vm.store.isNil or vm.store.directBackend.isNil:
     return
-  vm.inFlightSummary.val = true
-  let args = originSummaryArgs(queue)
-  # THE ANSWER IS APPLIED HERE, and the next batch follows: the fill used to
-  # set `inFlightSummary` and wait for a caller of `applySummaryResponse`
-  # that no host had, so it stopped after the first batch.
-  let vmRef = vm
-  let sent = queue
-  async_compat.onComplete(vm.store.directBackend.send("ct/originSummary", args),
-    onSuccess = proc(response: JsonNode) =
-      if responseSucceeded(response):
-        vmRef.applySummaryResponse(sent,
-          parseOriginSummariesResponse(responseBody(response)))
-      else:
-        vmRef.inFlightSummary.val = false
-      # Whatever was queued while this batch was in flight goes next.
-      vmRef.flushPlaceholderFill(),
-    onError = proc(message: string) =
-      vmRef.inFlightSummary.val = false)
+  discard vm.summaryFill.call(queue)
 
 proc applySummaryResponse*(vm: OriginChainVM; tokens: openArray[string];
                            summaries: openArray[OriginSummary]) =
   ## Apply a decoded `ct/originSummary` response. Populates
   ## `lastResolvedSummaries` so `[?]` pills know to upgrade
-  ## themselves, drains the resolved tokens from
-  ## `placeholderFillQueue`, and clears the in-flight flag so the next
-  ## scroll batch can fire.
+  ## themselves, and drains the resolved tokens from
+  ## `placeholderFillQueue`.
   var cache = vm.lastResolvedSummaries.val
   let n = min(tokens.len, summaries.len)
   for i in 0 ..< n:
@@ -876,7 +1011,18 @@ proc applySummaryResponse*(vm: OriginChainVM; tokens: openArray[string];
   var queue = vm.placeholderFillQueue.val
   queue = queue.filterIt(it notin tokens)
   vm.placeholderFillQueue.val = queue
-  vm.inFlightSummary.val = false
+
+proc summaryBatchSettled(vm: OriginChainVM; asked: seq[string];
+                         outcome: Outcome[JsonNode]) =
+  ## Apply a batch's answer, and go on with whatever was queued while it was
+  ## read. Tokens the engine refused stay queued and go with the next token
+  ## that asks: sent again at once, they would be refused without end.
+  if outcome.kind == OutcomeKind.answered and responseSucceeded(outcome.value):
+    vm.applySummaryResponse(asked,
+      parseOriginSummariesResponse(responseBody(outcome.value)))
+  if outcome.kind in {OutcomeKind.answered, OutcomeKind.failed} and
+      vm.placeholderFillQueue.val.anyIt(it notin asked):
+    vm.flushPlaceholderFill()
 
 proc setShowContainingFunction*(vm: OriginChainVM; inline: bool) =
   ## Update the inline-badge `showContainingFunction` preference
@@ -966,16 +1112,34 @@ proc createOriginChainVM*(store: ReplayDataStore): OriginChainVM =
       breadcrumbStack: createSignal(newSeq[BreadcrumbEntry]()),
       preferences: createSignal(defaultOriginPreferences()),
       placeholderFillQueue: createSignal(newSeq[string]()),
-      inFlightSummary: createSignal(false),
-      latestRequestId: createSignal(0),
       lastResolvedSummaries: createSignal(
         initTable[string, OriginSummary]()),
       sidePanelOpen: createSignal(false),
       continuing: createSignal(initHashSet[string]()),
       rowChains: createSignal(initTable[string, RowChain]()),
-      sendingRowChainRequest: false,
+      panel: PanelChain(question: createSignal(none(ChainQuestion))),
       disposeProc: dispose,
     )
+    vm.panel.answer = createAsync(
+      proc(): Option[ChainQuestion] = vm.panel.question.val,
+      proc(asked: Option[ChainQuestion]): PlatformFuture[JsonNode] =
+        let question = asked.get
+        vm.store.directBackend.send("ct/originChain", originChainArgs(
+          expression = question.expression,
+          stepId = question.stepId,
+          maxHops = question.maxHops)),
+      onSettled = proc(asked: Option[ChainQuestion];
+                       outcome: Outcome[JsonNode]) =
+        vm.panelQuestionSettled(asked.get, outcome))
+    vm.summaryFill = createAction(
+      proc(tokens: seq[string]): PlatformFuture[JsonNode] =
+        vm.store.directBackend.send("ct/originSummary",
+                                    originSummaryArgs(tokens)),
+      whenBusy = WhenBusy.refuse,
+      onSettled = proc(tokens: seq[string]; outcome: Outcome[JsonNode]) =
+        vm.summaryBatchSettled(tokens, outcome))
+    vm.inFlightSummary = createMemo[bool] proc(): bool =
+      vm.summaryFill.inFlight
     vm
 
 # Re-export `encodeLocation` so callers (`state.nim`, `value.nim`) can

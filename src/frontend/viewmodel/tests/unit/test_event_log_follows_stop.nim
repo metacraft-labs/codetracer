@@ -6,13 +6,18 @@
 ## its answer reports (`store.eventLog.currentIndex`), and asks again after a
 ## move; one that does not (the desktop's) asks nothing on a move.
 ##
+## And what the window's load promises: an answer to a replaced request or
+## after dispose writes nothing, one answer is one change of the store, and a
+## pane measured again where it was asks nothing.
+##
 ## The backend is a `MockBackendService` — the transport is the only stand-in;
 ## what is asserted is the request the real ViewModel sends and the store it
 ## fills.
 
 import std/[json, options, unittest]
 
-import isonim/core/[signals, owner, async_compat]
+import isonim/core/[signals, computation, owner, async_compat]
+import isonim/viewmodel
 
 import backend/[backend_service, mock_backend]
 import store/[replay_data_store, types]
@@ -140,6 +145,53 @@ suite "answers that arrive out of order":
       mock.settleDeferredAt(0, windowOf(6, 2))
       check store.eventLog.rows.val.len == 6
       check store.eventLog.currentIndex.val == 2
+      dispose()
+
+  test "an answer that arrives after dispose leaves the store alone":
+    createRoot proc(endRoot: proc()) =
+      let mock = newMockBackendService()
+      mock.deferResponses = true
+      let store = createReplayDataStore(mock.toBackendService())
+      let vm = createEventLogVM(store)
+      vm.setViewport(Viewport(rows: 5, firstRow: 0))
+      drainPlatformCallbacks()
+      check mock.pendingDeferredCount == 1
+      vm.dispose()
+      mock.settleDeferredAt(0, windowOf(6, 2))
+      check store.eventLog.rows.val.len == 0
+      endRoot()
+
+  test "the rows and the current row of an answer show together":
+    createRoot proc(dispose: proc()) =
+      let mock = newMockBackendService()
+      mock.deferResponses = true
+      let store = createReplayDataStore(mock.toBackendService())
+      let vm = createEventLogVM(store)
+      vm.followStop()
+      vm.setViewport(Viewport(rows: 5, firstRow: 0))
+      drainPlatformCallbacks()
+      var seen: seq[(int, int)]
+      createEffect proc() =
+        seen.add (store.eventLog.rows.val.len, store.eventLog.currentIndex.val)
+      check seen.len == 1
+      mock.settleDeferredAt(0, windowOf(6, 2))
+      check seen.len == 2
+      check seen[^1] == (6, 2)
+      dispose()
+
+  test "a pane measured again where it was asks nothing":
+    createRoot proc(dispose: proc()) =
+      let mock = newMockBackendService(autoRespond = true)
+      let store = createReplayDataStore(mock.toBackendService())
+      let vm = createEventLogVM(store)
+      vm.setViewport(Viewport(rows: 5, firstRow: 0))
+      drainPlatformCallbacks()
+      check mock.eventLoads.len == 1
+      vm.setViewport(Viewport())
+      drainPlatformCallbacks()
+      vm.setViewport(Viewport(rows: 5, firstRow: 0))
+      drainPlatformCallbacks()
+      check mock.eventLoads.len == 1
       dispose()
 
 suite "immediate past/current/future sync on debugger move":

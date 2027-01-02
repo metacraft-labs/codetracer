@@ -6,13 +6,14 @@
 ## terminal's pane and GPUI's leaf draw THIS model, and the one search runner
 ## (``host/find_in_files``) fills it. It owns the query, the pane's options
 ## (case, whole word, regular expression), the rows of the latest search, their grouping by file
-## (``groups``), the selected row, and the latest run id that keeps a late
-## batch of a cancelled search out (``acceptBatch``).
+## (``groups``) and the selected row.
 ##
 ## A search starts at ``search`` — the pane's field, the omnibar's ``:grep``
-## and a recent-search click all call it — which resets the state
-## (``beginSearch``) and hands the host the run (``onSearch``). The host
-## answers with batches (``acceptBatch``). A row opens through
+## and a recent-search click all call it — which resets the state and asks
+## the host's runner (``findInFiles``). The runner answers with batches. The
+## latest search is an async stream (``searchRun``): a newer search, a search
+## for nothing or the pane's end stops it, and nothing it still sends then
+## lands. A row opens through
 ## ``onJumpToResult`` and never moves the recording position (Editor-Pane.md:
 ## Find-in-Files row clicks deliberately do not).
 ##
@@ -32,9 +33,11 @@
 ## ``active`` is kept as the assertable stand-in for the retired
 ## ``search-results-active`` root modifier; no CSS reads it.
 
-import std/tables
+import std/[options, tables]
 
 import isonim/core/[signals, computation, owner]
+from isonim/core/batch import batch
+import isonim/services/[async_value, callbacks, streams]
 import isonim/viewmodel
 
 import ../store/[replay_data_store, types]
@@ -42,8 +45,36 @@ import ../viewport
 export viewport
 
 export types.TextMatchOptions
+export callbacks.Uninstall
 
 type
+  FindInFilesQuestion* = object
+    ## What the host's runner is asked.
+    pattern*: string
+    options*: TextMatchOptions
+
+  FindInFilesReply* = proc(rows: seq[SearchResultLine]; done: bool;
+                           note: string) {.closure.}
+    ## One batch of a search's rows. ``done`` on the last one, whose
+    ## ``note`` says why the search could read nothing, if it could not.
+
+  FindInFilesSource* = proc(question: FindInFilesQuestion;
+                            reply: FindInFilesReply): Uninstall {.closure.}
+    ## Starts a search and answers through ``reply``, at once or later. What
+    ## it returns stops the search and is called once, when the search is
+    ## over: replaced, finished, or ended with the pane. Nil: nothing to stop.
+    ## A source that cannot start raises, and its message is the ``note``.
+
+  SearchAsk = ref object
+    ## One asking. A ref, so the same search asked again is another one.
+    question: FindInFilesQuestion
+
+  LatestSearch = ref object
+    ## The latest search and its stream. Behind a ref, not a signal of the
+    ## ViewModel: a mirror copies those, and it asks nothing itself.
+    asked: Signal[Option[SearchAsk]]
+    run: AsyncValue[bool]
+
   RecentSearch* = object
     ## A past search kept in the "recent searches" empty-state list.
     query*: string
@@ -83,14 +114,11 @@ type
     ##   fileCount      — distinct file paths in ``results``.
     ##   groups         — ``results`` grouped by file, files in arrival order.
     ##
-    ## ``runId`` is the latest search's id; a batch carrying another one is
-    ## dropped (``acceptBatch``), so rows of two searches never mix.
-    ##
     ## Callbacks installed by the host:
-    ##   onSearch       — run the search ``runId`` for ``query`` with
-    ##                    ``options`` (the shared runner, in the host's
+    ##   findInFiles    — run a search (the shared runner, in the host's
     ##                    process: Electron's main process, or the native
     ##                    front-end's own loop).
+    ##   onSearch       — a search is about to be asked: show the pane.
     ##   onJumpToResult — open ``row``'s file at its line, the match
     ##                    selected (never moving the recording position).
     store*: ReplayDataStore
@@ -110,7 +138,7 @@ type
       ## fetched by window — the host's runner streams every match into
       ## memory — so the viewport decides only which rows a windowed view
       ## renders (`visibleResults`).
-    runId*: int
+    latest: LatestSearch
     fieldRequest*: Signal[FieldRequest]
     fieldHandled*: int
       ## The ``fieldRequest`` revision a view last acted on: a panel mounted
@@ -124,7 +152,8 @@ type
       ## The results the viewport shows; every result while unmeasured.
 
     # -- Callbacks installed by the host --
-    onSearch*: proc(runId: int; query: string; options: TextMatchOptions)
+    findInFiles*: FindInFilesSource
+    onSearch*: proc()
     onJumpToResult*: proc(row: SearchResultLine)
 
 # ---------------------------------------------------------------------------
@@ -187,31 +216,68 @@ proc addRecentSearch*(vm: SearchResultsVM; query: string; hitCount: int) =
     filtered.setLen(10)
   vm.recentSearches.val = filtered
 
-proc beginSearch*(vm: SearchResultsVM; query: string): int =
+proc beginSearch(vm: SearchResultsVM; query: string) =
   ## A new search's state: the previous one (if it found anything) kept in
-  ## the recent list, the rows cleared, the shimmer on — and a new run id,
-  ## which every batch of the new search carries and every batch of an
-  ## older one does not.
+  ## the recent list, the rows cleared, the shimmer on.
   let prevQuery = vm.query.val
   let prevCount = vm.results.val.len
   if prevQuery.len > 0 and prevCount > 0:
     vm.addRecentSearch(prevQuery, prevCount)
-  inc vm.runId
   vm.clearResults()
   vm.query.val = query
   vm.note.val = ""
   vm.loading.val = query.len > 0
   vm.searching.val = query.len > 0
   vm.active.val = query.len > 0
-  vm.runId
+
+proc acceptBatch(vm: SearchResultsVM; rows: seq[SearchResultLine];
+                 done: bool; note: string) =
+  ## A batch of the latest search's rows, or its end.
+  batch(proc() =
+    vm.appendResults(rows)
+    if done:
+      vm.searching.val = false
+      if note.len > 0:
+        vm.note.val = note)
+
+proc searchRun(vm: SearchResultsVM): AsyncValue[bool] =
+  ## The latest search, as the stream of its batches: each lands in the
+  ## signals the pane shows, which a mirror of the session is sent too. The
+  ## stream of a search that is over is stopped at the runner, and what the
+  ## runner still sends for it is dropped (``Sink.wrap``).
+  createAsyncStream[Option[SearchAsk], bool, bool](
+    input = proc(): Option[SearchAsk] = vm.latest.asked.val,
+    call = proc(ask: Option[SearchAsk]): ServiceStream[bool] =
+      fromCallbacks[bool](proc(sink: Sink[bool]): Uninstall =
+        let land = proc(rows: seq[SearchResultLine]; done: bool;
+                        note: string) =
+          if vm.latest.asked.value != ask:
+            return   # replaced in a batch that has not ended the stream yet
+          vm.acceptBatch(rows, done, note)
+          if done:
+            sink.finish()
+        vm.findInFiles(ask.get.question, sink.wrap(land))),
+    init = proc(ask: Option[SearchAsk]): bool = false,
+    fold = proc(acc: var bool; chunk: bool) = acc = chunk,
+    onSettled = proc(ask: Option[SearchAsk]; outcome: Outcome[bool]) =
+      if outcome.kind == OutcomeKind.failed:
+        vm.acceptBatch(@[], true, outcome.error))
 
 proc search*(vm: SearchResultsVM; query: string) =
-  ## Run a search for ``query`` with the pane's options: the state of a new
-  ## search, then the host's runner (``onSearch``). The one entry point the
-  ## pane's field, the omnibar's ``:grep`` and a recent search all take.
-  let id = vm.beginSearch(query)
-  if query.len > 0 and not vm.onSearch.isNil:
-    vm.onSearch(id, query, vm.options.val)
+  ## Run a search for ``query`` with the pane's options: the running search
+  ## ended, the state of a new one, then the host's runner
+  ## (``findInFiles``). The one entry point the pane's field, the omnibar's
+  ## ``:grep`` and a recent search all take. A search for nothing asks
+  ## nothing.
+  vm.latest.asked.val = none(SearchAsk)
+  batch(proc() = vm.beginSearch(query))
+  if query.len == 0:
+    return
+  if not vm.onSearch.isNil:
+    vm.onSearch()
+  if not vm.findInFiles.isNil:
+    vm.latest.asked.val = some(SearchAsk(question: FindInFilesQuestion(
+      pattern: query, options: vm.options.val)))
 
 func findInFilesSeed*(selection, query: string): string =
   ## PLAT-70 Part D (§5.2): what Find in Files' field opens on — the editor's
@@ -276,22 +342,6 @@ proc toggleOption*(vm: SearchResultsVM; which: SearchOption) =
   vm.options.val = o
   if vm.query.val.len > 0:
     vm.search(vm.query.val)
-
-proc acceptBatch*(vm: SearchResultsVM; runId: int;
-                  rows: seq[SearchResultLine]; done: bool;
-                  note = ""): bool =
-  ## A batch of the runner's rows. Dropped — answering false — when it
-  ## belongs to a search other than the latest, so the rows of a cancelled
-  ## search can never reach the pane, however late they arrive.
-  if runId != vm.runId:
-    return false
-  vm.appendResults(rows)
-  if done:
-    vm.searching.val = false
-    vm.loading.val = false
-    if note.len > 0:
-      vm.note.val = note
-  true
 
 proc selectResult*(vm: SearchResultsVM; index: int) =
   ## Select row ``index`` of ``results`` (-1 for none).
@@ -499,7 +549,8 @@ proc createSearchResultsVM*(store: ReplayDataStore): SearchResultsVM =
       let hi = clamp(v.firstRow + v.rows, 0, all.len)
       all[lo ..< hi]
 
-    SearchResultsVM(
+    let vm = SearchResultsVM(
+      latest: LatestSearch(asked: createSignal(none(SearchAsk))),
       store: store,
       query: query,
       options: options,
@@ -518,3 +569,5 @@ proc createSearchResultsVM*(store: ReplayDataStore): SearchResultsVM =
       groups: groups,
       disposeProc: dispose,
     )
+    vm.latest.run = vm.searchRun()
+    vm

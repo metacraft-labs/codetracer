@@ -1,8 +1,28 @@
 ## Headless tests for FrameViewerVM.
+##
+## MOCK POLICY (workspace rule: every mock justified in the header). One
+## stand-in, `FakeVisualReplayClient`: a `VisualReplayClient` whose requests
+## are answered in-process instead of by a visual replay player, because the
+## player needs a recorded graphics trace and a GPU, and because the tests
+## must choose what each request answers, when, and whether it fails. It also
+## records every request, which a real player would not report and which the
+## tests assert ("the draw calls are asked for once"). By default an answer
+## is an already-settled future. A request given a latency (`latencies`)
+## answers on the C backend through a real `Deferred` settled by a timer on
+## the nim-everywhere clock, driven by `FakeAsyncContext`, so the tests
+## decide the order in which answers arrive. The JS backend's futures are
+## promises whose callbacks run on a microtask a synchronous test cannot
+## wait for, so there a request with a latency answers at the next drain,
+## and the checks that need one answer to arrive after another are C-only,
+## marked where they are. The ViewModel, its signals, its async values and
+## its owner are the real ones.
 
-import std/[json, options, strutils, unittest]
+import std/[json, options, strutils, tables, unittest]
 
-import isonim/core/[clock, owner, signals]
+import nim_everywhere/fake_time
+from nim_everywhere/time import scheduleAt
+import isonim/core/[clock, computation, owner, signals]
+import isonim/services/deferred
 import isonim/viewmodel
 import backend/mock_backend
 import store/replay_data_store
@@ -26,10 +46,33 @@ type
       ## When set, every frame request advances it by `frameCostMs` before
       ## answering: the request "takes" that long on fake time.
     frameCostMs: float
+    latencies: Table[string, int]
+      ## Requests that answer after a latency, in milliseconds of fake time,
+      ## by key: `geid:<g>`, `frame:<f>`, `draw:<d>`, `calls:<f>`, `info`
+      ## (see the header for the JS backend).
+    tagDrawCalls: bool
+      ## When set, the draw calls of frame `f` are named `f<f>-<name>`, so a
+      ## test can tell whose list is shown.
+    failInfo: bool
 
 proc spendFrameCost(fake: FakeVisualReplayClient) =
   if not fake.clock.isNil:
     fake.clock.advance(fake.frameCostMs)
+
+proc answer[T](fake: FakeVisualReplayClient; key: string; value: T;
+               failure = ""): VisualReplayFuture[T] =
+  ## `value`, or the failure `failure` when it is not empty, answered after
+  ## the latency the test gave `key` (at once when it gave none).
+  when not defined(js):
+    let ms = fake.latencies.getOrDefault(key, 0)
+    if ms > 0:
+      let d = newDeferred[T](key)
+      discard scheduleAt(ms, proc() =
+        if failure.len > 0: d.reject(failure)
+        else: d.resolve(value))
+      return d.future
+  if failure.len > 0: newFailedFuture[T](failure)
+  else: newCompletedFuture(value)
 
 proc makeFakeClient(): FakeVisualReplayClient =
   result = FakeVisualReplayClient()
@@ -37,50 +80,47 @@ proc makeFakeClient(): FakeVisualReplayClient =
   fake.client = VisualReplayClient(
     playerUrl: "http://player.test/",
     getInfoProc: proc(): VisualReplayFuture[VisualReplayInfo] =
-      newCompletedFuture(VisualReplayInfo(frameCount: 4, width: 320, height: 200)),
+      fake.answer("info",
+        VisualReplayInfo(frameCount: 4, width: 320, height: 200),
+        if fake.failInfo: "info failed" else: ""),
     getFrameByGeidProc: proc(geid: uint64): VisualReplayFuture[VisualReplayFrame] =
       fake.geidRequests.add(geid)
       fake.spendFrameCost()
-      if fake.failFrames:
-        return newFailedFuture[VisualReplayFrame]("player failed")
-      newCompletedFuture(VisualReplayFrame(
+      fake.answer("geid:" & $geid, VisualReplayFrame(
         imageSrc: "frame-geid-" & $geid,
         geid: some(geid),
         frame: some(2),
         width: 320,
         height: 200,
-      )),
+      ), if fake.failFrames: "player failed" else: ""),
     getFrameByFrameProc: proc(frame: int): VisualReplayFuture[VisualReplayFrame] =
       fake.frameRequests.add(frame)
       fake.spendFrameCost()
-      if fake.failFrames:
-        return newFailedFuture[VisualReplayFrame]("frame failed")
-      newCompletedFuture(VisualReplayFrame(
+      fake.answer("frame:" & $frame, VisualReplayFrame(
         imageSrc: "frame-index-" & $frame,
         geid: some(uint64(100 + frame)),
         frame: some(frame),
         width: 320,
         height: 200,
-      )),
+      ), if fake.failFrames: "frame failed" else: ""),
     getFrameByDrawProc: proc(draw: int): VisualReplayFuture[VisualReplayFrame] =
       fake.drawRequests.add(draw)
       fake.spendFrameCost()
-      if fake.failFrames:
-        return newFailedFuture[VisualReplayFrame]("draw failed")
-      newCompletedFuture(VisualReplayFrame(
+      fake.answer("draw:" & $draw, VisualReplayFrame(
         imageSrc: "frame-draw-" & $draw,
         geid: some(uint64(200 + draw)),
         frame: some(draw),
         width: 320,
         height: 200,
-      )),
+      ), if fake.failFrames: "draw failed" else: ""),
     getDrawCallsProc: proc(frame: int): VisualReplayFuture[seq[VisualReplayDrawCall]] =
       inc fake.drawCallRequests
-      newCompletedFuture(@[
+      let tag = if fake.tagDrawCalls: "f" & $frame & "-" else: ""
+      fake.answer("calls:" & $frame, @[
         VisualReplayDrawCall(index: 0, geid: 100'u64,
-                             name: "glClear", pipeline: "clear"),
+                             name: tag & "glClear", pipeline: "clear"),
         VisualReplayDrawCall(index: 1, geid: 101'u64,
-                             name: "glDrawElements", pipeline: "mesh"),
+                             name: tag & "glDrawElements", pipeline: "mesh"),
       ]),
     getPixelHistoryProc: proc(x, y, frame: int):
         VisualReplayFuture[seq[VisualReplayPixelHistoryEntry]] =
@@ -690,3 +730,331 @@ suite "FrameViewerVM fetch latency":
     check vm.error.val == "player failed"
     check vm.medianFetchMs.val == 35
     vm.dispose()
+
+proc step(ctx: FakeAsyncContext; ms: int) =
+  ## Advance fake time one millisecond at a time, delivering the answers
+  ## that became due and the callbacks they queued.
+  for _ in 0 ..< ms:
+    ctx.advance(1)
+    ctx.runPending()
+    drain()
+    ctx.runPending()
+
+proc drawCallNames(vm: FrameViewerVM): seq[string] =
+  for call in vm.drawCalls.val:
+    result.add call.name
+
+suite "FrameViewerVM loads: loading, answer, failure, replaced, disposed":
+
+  test "a first frame is loading until its answer arrives, then shown":
+    let ctx = newFakeAsyncContext()
+    ctx.install()
+    defer: ctx.uninstall()
+    let fake = makeFakeClient()
+    fake.latencies["geid:7"] = 20
+    let vm = createFrameViewerVM(fake.client)
+    check not vm.loading.val
+    vm.loadFrameForGeid(7'u64)
+    check vm.loading.val
+    check vm.frameImageSrc.val == ""
+    check vm.error.val == ""
+    when not defined(js):
+      ctx.step(10)
+      check vm.loading.val
+      check vm.frameImageSrc.val == ""
+    ctx.step(20)
+    check not vm.loading.val
+    check vm.frameImageSrc.val == "frame-geid-7"
+    check vm.currentGeid.val == some(7'u64)
+    check vm.currentFrame.val == 2
+    check vm.error.val == ""
+    ctx.step(1)
+    check fake.drawCallRequests == 1
+    check vm.drawCalls.val.len == 2
+    vm.dispose()
+
+  test "a later frame keeps the shown one until its answer arrives":
+    let ctx = newFakeAsyncContext()
+    ctx.install()
+    defer: ctx.uninstall()
+    let fake = makeFakeClient()
+    fake.latencies["frame:2"] = 20
+    let vm = createFrameViewerVM(fake.client)
+    vm.loadFrameByIndex(1)
+    ctx.step(1)
+    check vm.frameImageSrc.val == "frame-index-1"
+    vm.loadFrameByIndex(2)
+    check vm.currentFrame.val == 2
+    check vm.frameImageSrc.val == "frame-index-1"
+    check not vm.loading.val
+    ctx.step(25)
+    check vm.frameImageSrc.val == "frame-index-2"
+    check not vm.loading.val
+    vm.dispose()
+
+  test "a failure shows as the error, and a new request recovers":
+    let ctx = newFakeAsyncContext()
+    ctx.install()
+    defer: ctx.uninstall()
+    let fake = makeFakeClient()
+    let vm = createFrameViewerVM(fake.client)
+    vm.loadFrameForGeid(4'u64)
+    ctx.step(2)
+    check vm.frameImageSrc.val == "frame-geid-4"
+    check vm.drawCalls.val.len == 2
+    vm.selectDrawCall(1)
+    fake.failFrames = true
+    vm.loadFrameForGeid(5'u64)
+    ctx.step(2)
+    check not vm.loading.val
+    check vm.error.val == "player failed"
+    check vm.frameImageSrc.val == ""
+    check vm.drawCalls.val.len == 0
+    check vm.selectedDrawCall.val.isNone
+    # Asking the failed frame again asks the player again.
+    fake.failFrames = false
+    vm.loadFrameForGeid(5'u64)
+    check fake.geidRequests == @[4'u64, 5'u64, 5'u64]
+    check vm.loading.val
+    check vm.error.val == ""
+    ctx.step(2)
+    check vm.frameImageSrc.val == "frame-geid-5"
+    check vm.error.val == ""
+    vm.dispose()
+
+  test "a draw-call failure shows as the error until the list is asked again":
+    let ctx = newFakeAsyncContext()
+    ctx.install()
+    defer: ctx.uninstall()
+    let fake = makeFakeClient()
+    let vm = createFrameViewerVM(fake.client)
+    let calls = fake.client.getDrawCallsProc
+    fake.client.getDrawCallsProc =
+      proc(frame: int): VisualReplayFuture[seq[VisualReplayDrawCall]] =
+        if frame == 1:
+          inc fake.drawCallRequests
+          return newFailedFuture[seq[VisualReplayDrawCall]]("no draw calls")
+        calls(frame)
+    vm.loadFrameByIndex(1)
+    ctx.step(2)
+    check vm.frameImageSrc.val == "frame-index-1"
+    check vm.error.val == "no draw calls"
+    check vm.drawCalls.val.len == 0
+    vm.loadFrameByIndex(2)
+    ctx.step(2)
+    check vm.error.val == ""
+    check vm.drawCalls.val.len == 2
+    vm.dispose()
+
+  test "the frame shown, asked for again, is fetched again and shown":
+    let ctx = newFakeAsyncContext()
+    ctx.install()
+    defer: ctx.uninstall()
+    let fake = makeFakeClient()
+    let vm = createFrameViewerVM(fake.client)
+    vm.loadFrameForGeid(4'u64)
+    ctx.step(2)
+    vm.loadFrameForGeid(4'u64)
+    check vm.loading.val
+    ctx.step(2)
+    check fake.geidRequests == @[4'u64, 4'u64]
+    check vm.frameImageSrc.val == "frame-geid-4"
+    check not vm.loading.val
+    # By number: the frame stays shown meanwhile, and keeps its GEID.
+    vm.loadFrameByIndex(1)
+    ctx.step(2)
+    vm.loadFrameByIndex(1)
+    check vm.frameImageSrc.val == "frame-index-1"
+    ctx.step(2)
+    check fake.frameRequests == @[1, 1]
+    check vm.currentGeid.val == some(101'u64)
+    vm.dispose()
+
+  test "a live preview of the same frame shows what the player redrew":
+    let ctx = newFakeAsyncContext()
+    ctx.install()
+    defer: ctx.uninstall()
+    let fake = makeFakeClient()
+    var served = 0
+    fake.client.getFrameByFrameProc =
+      proc(frame: int): VisualReplayFuture[VisualReplayFrame] =
+        inc served
+        newCompletedFuture(VisualReplayFrame(
+          imageSrc: "live-" & $served, frame: some(frame),
+          width: 320, height: 200))
+    let vm = createFrameViewerVM(fake.client)
+    vm.loadLivePreviewFrame(3)
+    ctx.step(2)
+    check vm.frameImageSrc.val == "live-1"
+    vm.loadLivePreviewFrame(3)
+    check vm.frameImageSrc.val == "live-1"
+    ctx.step(2)
+    check vm.frameImageSrc.val == "live-2"
+    vm.dispose()
+
+  test "a live preview left behind is not shown while another frame waits":
+    createRoot proc(endRoot: proc()) =
+      let ctx = newFakeAsyncContext()
+      ctx.install()
+      defer: ctx.uninstall()
+      let fake = makeFakeClient()
+      let vm = createFrameViewerVM(fake.client)
+      var live = true
+      var shown: seq[string]
+      createEffect proc() = shown.add vm.frameImageSrc.val
+      vm.loadLivePreviewFrame(3, proc(): bool = live)
+      # The user leaves the LIVE edge before the answer.
+      live = false
+      vm.loadFrameByIndex(1)
+      ctx.step(3)
+      check fake.frameRequests == @[3, 1]
+      check vm.frameImageSrc.val == "frame-index-1"
+      check "frame-index-3" notin shown
+      vm.dispose()
+      endRoot()
+
+  test "a frame by number replaces a load by GEID at once":
+    let ctx = newFakeAsyncContext()
+    ctx.install()
+    defer: ctx.uninstall()
+    let fake = makeFakeClient()
+    fake.latencies["geid:7"] = 500
+    let vm = createFrameViewerVM(fake.client)
+    vm.loadFrameForGeid(7'u64)
+    vm.loadFrameByIndex(2)
+    check fake.frameRequests == @[2]
+    ctx.step(2)
+    check vm.frameImageSrc.val == "frame-index-2"
+    vm.dispose()
+
+  test "a frame fetched again at a new size moves the debugger no more":
+    let ctx = newFakeAsyncContext()
+    ctx.install()
+    defer: ctx.uninstall()
+    let fake = makeFakeClient()
+    fake.client.getFrameByDrawProc =
+      proc(draw: int): VisualReplayFuture[VisualReplayFrame] =
+        fake.drawRequests.add(draw)
+        newCompletedFuture(VisualReplayFrame(
+          imageSrc: "small", geid: some(201'u64), frame: some(1),
+          width: 160, height: 100, sourceWidth: 320, sourceHeight: 200))
+    let mock = newMockBackendService(autoRespond = true)
+    let vm = createFrameViewerVM(fake.client,
+                                 createReplayDataStore(mock.toBackendService()))
+    vm.loadFrameForDraw(1, seekSource = true)
+    ctx.step(2)
+    vm.setFrameSize(320, 200)
+    ctx.step(2)
+    check fake.drawRequests == @[1, 1]
+    var seeks = 0
+    for command in mock.receivedCommands:
+      if command.command == SeekToGeidCommand: inc seeks
+    check seeks == 1
+    vm.dispose()
+
+  test "a draw-call failure goes with the next frame asked for":
+    let ctx = newFakeAsyncContext()
+    ctx.install()
+    defer: ctx.uninstall()
+    let fake = makeFakeClient()
+    fake.client.getDrawCallsProc =
+      proc(frame: int): VisualReplayFuture[seq[VisualReplayDrawCall]] =
+        newFailedFuture[seq[VisualReplayDrawCall]]("no draw calls")
+    let vm = createFrameViewerVM(fake.client)
+    vm.loadFrameByIndex(1)
+    ctx.step(2)
+    check vm.error.val == "no draw calls"
+    # A live preview asks for no draw calls.
+    vm.loadLivePreviewFrame(3)
+    ctx.step(2)
+    check vm.error.val == ""
+    vm.dispose()
+
+  test "an answer to a replaced frame request never lands":
+    let ctx = newFakeAsyncContext()
+    ctx.install()
+    defer: ctx.uninstall()
+    let fake = makeFakeClient()
+    fake.latencies["geid:7"] = 50
+    fake.latencies["geid:8"] = 10
+    let vm = createFrameViewerVM(fake.client)
+    vm.loadFrameForGeid(7'u64)
+    ctx.step(5)
+    vm.loadFrameForGeid(8'u64)
+    check vm.currentGeid.val == some(8'u64)
+    ctx.step(15)
+    check vm.frameImageSrc.val == "frame-geid-8"
+    # On C the replaced answer arrives here, after the newer one.
+    ctx.step(60)
+    check vm.frameImageSrc.val == "frame-geid-8"
+    check vm.currentGeid.val == some(8'u64)
+    check not vm.loading.val
+    vm.dispose()
+
+  when not defined(js):
+    # C-only: the replaced list has to arrive after the newer one.
+    test "the draw calls of a frame left before its list arrived never land":
+      let ctx = newFakeAsyncContext()
+      ctx.install()
+      defer: ctx.uninstall()
+      let fake = makeFakeClient()
+      fake.tagDrawCalls = true
+      fake.latencies["calls:1"] = 50
+      fake.latencies["calls:2"] = 5
+      let vm = createFrameViewerVM(fake.client)
+      vm.loadFrameByIndex(1)
+      ctx.step(2)
+      check vm.frameImageSrc.val == "frame-index-1"
+      vm.loadFrameByIndex(2)
+      ctx.step(10)
+      check vm.frameImageSrc.val == "frame-index-2"
+      check vm.drawCallNames == @["f2-glClear", "f2-glDrawElements"]
+      ctx.step(60)
+      check vm.drawCallNames == @["f2-glClear", "f2-glDrawElements"]
+      vm.dispose()
+
+  test "an answer that arrives after dispose writes nothing":
+    let ctx = newFakeAsyncContext()
+    ctx.install()
+    defer: ctx.uninstall()
+    let fake = makeFakeClient()
+    fake.latencies["geid:9"] = 20
+    fake.latencies["info"] = 20
+    let vm = createFrameViewerVM(fake.client)
+    vm.loadFrameForGeid(9'u64)
+    vm.loadInfo()
+    vm.dispose()
+    ctx.step(40)
+    check vm.frameImageSrc.val == ""
+    check vm.currentFrame.val == 0
+    check vm.frameCount.val == 0
+    check vm.medianFetchMs.val == -1
+    check fake.drawCallRequests == 0
+
+  test "a draw-call list that arrives after dispose writes nothing":
+    let ctx = newFakeAsyncContext()
+    ctx.install()
+    defer: ctx.uninstall()
+    let fake = makeFakeClient()
+    fake.latencies["calls:0"] = 20
+    let vm = createFrameViewerVM(fake.client)
+    vm.loadDrawCalls()
+    check fake.drawCallRequests == 1
+    vm.dispose()
+    ctx.step(40)
+    check vm.drawCalls.val.len == 0
+
+  test "a failure that arrives after dispose writes nothing":
+    let ctx = newFakeAsyncContext()
+    ctx.install()
+    defer: ctx.uninstall()
+    let fake = makeFakeClient()
+    fake.failFrames = true
+    fake.failInfo = true
+    fake.latencies["frame:3"] = 20
+    let vm = createFrameViewerVM(fake.client)
+    vm.loadFrameByIndex(3)
+    vm.loadInfo()
+    vm.dispose()
+    ctx.step(40)
+    check vm.error.val == ""

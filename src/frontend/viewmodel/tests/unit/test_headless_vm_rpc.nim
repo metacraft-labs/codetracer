@@ -93,6 +93,11 @@ proc makeTestBackend(tracePath: string; params: JsonNode): BackendService =
       let rows = @[
         %*{
           "eventId": 10, "eventIndex": 0, "kindId": 1, "kind": "TraceLog",
+          # `kind` is read as the numeric EventLogKind; the word a pane shows
+          # comes from `semanticKind`. The three chronology fields are the
+          # row's own, and are what `vm/chronology` has to pass on.
+          "semanticKind": "TraceLog",
+          "category": "http", "importance": "high_level", "schemaId": "http",
           "file": "api.py", "line": 12, "value": "enqueued job#1",
           "directLocationRRTicks": 100,
         },
@@ -164,8 +169,12 @@ suite "Headless ViewModel RPC Host (headless_vm_rpc)":
                     beforeValue: "1", afterValue: "2"),
     ])
     session.eventLogVM.eventRows.val = @[
+      # The same three labels as the mock's first row: `ct/event-load` is sent
+      # while these panes are driven, and its answer replaces this list, so the
+      # expectation below must hold for either.
       EventLogRow(eventId: 10, eventIndex: 0, kind: "TraceLog", file: "api.py", line: 12,
-                  value: "enqueued job#1", rrTicks: 100),
+                  value: "enqueued job#1", rrTicks: 100,
+                  category: ccHttp, importance: eiHighLevel, schemaId: "http"),
       EventLogRow(eventId: 11, eventIndex: 1, kind: "TraceLog", file: "api.py", line: 28,
                   value: "dropped job#2 timeout", rrTicks: 250),
     ]
@@ -213,6 +222,16 @@ suite "Headless ViewModel RPC Host (headless_vm_rpc)":
     })
     check chronResp{"ok"}.getBool(false)
     check chronResp["result"]{"items"}.len == 2
+
+    # A row is labelled by its OWN category, importance and schema, under the
+    # names the replay server uses for them, so the Python API reads the same
+    # labels on this transport as on the daemon one instead of inventing them.
+    let firstRow = chronResp["result"]{"items"}[0]
+    check firstRow{"category"}.getStr("") == "http"
+    check firstRow{"importance"}.getStr("") == "high_level"
+    check firstRow{"schemaId"}.getStr("") == "http"
+    # And the kind is still its own field beside them.
+    check firstRow{"kind"}.getStr("") == "TraceLog"
 
     # A lean preset answers from its own ViewModel: a search in the
     # transactions preset leaves the full Event Log's alone. That preset comes

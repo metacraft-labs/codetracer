@@ -414,10 +414,11 @@ when defined(js):
     header.appendChild(close)
     parent.appendChild(header)
 
-  proc renderRefusalDom(parent: Node; vm: OriginChainVM) =
-    ## The side panel when its question was refused (`OriginChainVM.refusal`,
-    ## a pixel's origin today): the questions' breadcrumbs, then why there is
-    ## no chain — in words, as a status the screen reader announces.
+  proc renderNoticeDom(parent: Node; vm: OriginChainVM) =
+    ## The side panel when its question has no chain (`panelNotice`): the
+    ## questions' breadcrumbs, then why there is none, or that the question
+    ## is being asked (`data-asking`), in words, as a status the screen reader
+    ## announces. (Not `aria-busy`: it would hold the announcement back.)
     let section = document.createElement(cstring"section")
     section.setAttribute(cstring"aria-label", cstring"Value origin chain")
     parent.appendChild(section)
@@ -428,7 +429,20 @@ when defined(js):
     let refusal = document.createElement(cstring"p")
     refusal.setAttribute(cstring"class", cstring"ct-origin-refusal")
     refusal.setAttribute(cstring"role", cstring"status")
-    refusal.textContent = cstring(vm.refusalText())
+    if vm.refusalText().len == 0:
+      refusal.setAttribute(cstring"data-asking", cstring"true")
+    refusal.textContent = cstring(vm.panelNotice())
+    if vm.refusalText().startsWith(ChainUnsupportedText):
+      # Spec §10: with a link to what is supported. The window asks before it
+      # leaves for it, as for any link (`index/navigation_guard`).
+      refusal.appendChild(document.createTextNode(cstring". "))
+      let link = document.createElement(cstring"a")
+      link.setAttribute(cstring"class", cstring"ct-origin-docs-link")
+      link.setAttribute(cstring"href", cstring(OriginDocsUrl))
+      link.setAttribute(cstring"target", cstring"_blank")
+      link.setAttribute(cstring"rel", cstring"noopener")
+      link.textContent = cstring"CodeTracer documentation"
+      refusal.appendChild(link)
     section.appendChild(refusal)
 
   proc renderPanelDom*(parent: Node;
@@ -437,8 +451,8 @@ when defined(js):
                        withTitle = true) {.discardable.} =
     ## Render the side panel into `parent`. Walks the active chain
     ## from `OriginChainVM.activeChain` and emits the semantic HTML
-    ## described in the module docstring; a refused question
-    ## (`OriginChainVM.refusal`) is drawn as its refusal instead.
+    ## described in the module docstring; a question that is being asked, or
+    ## was refused, is drawn as those words instead (`panelNotice`).
     ##
     ## `withTitle` draws the panel's own title row and ×. The desktop's Value
     ## origin pane (`ui/state`, D-119) passes false: it is a layout pane, so
@@ -447,8 +461,8 @@ when defined(js):
       parent.removeChild(parent.firstChild)
     if withTitle:
       appendPanelHeader(parent, vm)
-    if vm.refusalText().len > 0:
-      renderRefusalDom(parent, vm)
+    if vm.panelNotice().len > 0:
+      renderNoticeDom(parent, vm)
       return
     if vm.activeChain.val.isNone:
       let placeholder = document.createElement(cstring"p")

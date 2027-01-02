@@ -4941,7 +4941,7 @@ suite "IsoNim Terminal Output Panel — line rendering":
           makeTerminalFragment("c", eventIndex = 2, rrTicks = 15'u64),
         ]),
       ])
-      vm.setCurrentRRTicks(10'u64)
+      store.updateDebuggerPosition(10'u64)
 
       let lineNode = findByClass(panel, "terminal-line")
       check lineNode != nil
@@ -4965,12 +4965,12 @@ suite "IsoNim Terminal Output Panel — line rendering":
           makeTerminalFragment("a", eventIndex = 0, rrTicks = 100'u64),
         ]),
       ])
-      vm.setCurrentRRTicks(50'u64)
+      store.updateDebuggerPosition(50'u64)
       var lineNode = findByClass(panel, "terminal-line")
       check lineNode.children[0].attributes["class"] == "future"
 
       # Move past the fragment — class should flip to ``past``.
-      vm.setCurrentRRTicks(200'u64)
+      store.updateDebuggerPosition(200'u64)
       lineNode = findByClass(panel, "terminal-line")
       check lineNode.children[0].attributes["class"] == "past"
 
@@ -5146,7 +5146,7 @@ suite "IsoNim Terminal Output Panel — PLAT-52":
       check "disabled" notin views[0].attributes
       check views[0].attributes["aria-selected"] == "true"
       check views[1].attributes["aria-selected"] == "false"
-      vm.setCurrentRRTicks(20)
+      store.updateDebuggerPosition(20)
       let grid = findByClass(panel, "terminal-screen-grid")
       check grid.attributes["data-write"] == "1"
       check grid.attributes["data-cols"] == "80"
@@ -5201,7 +5201,7 @@ suite "IsoNim Terminal Output Panel — PLAT-52":
       check jumpTicks() == @[30]
       # The move lands (the engine's complete-move); the next write the
       # pointer reaches is sent at once.
-      vm.setCurrentRRTicks(30)
+      store.updateDebuggerPosition(30)
       r.setAttribute(range, "value", "1")
       range.fireEvent("input")
       check jumpTicks() == @[30, 20]
@@ -5215,10 +5215,10 @@ suite "IsoNim Terminal Output Panel — PLAT-52":
       check jumpTicks() == @[30, 20]
       check findByClass(panel, "terminal-screen-grid").attributes[
         "data-write"] == "0"
-      vm.setCurrentRRTicks(20)
+      store.updateDebuggerPosition(20)
       check jumpTicks() == @[30, 20, 10]
       # The release ends the drag where it is: no further jump.
-      vm.setCurrentRRTicks(10)
+      store.updateDebuggerPosition(10)
       range.fireEvent("change")
       check jumpTicks() == @[30, 20, 10]
       check vm.scrubPreview.val == -1
@@ -5233,7 +5233,7 @@ suite "IsoNim Terminal Output Panel — PLAT-52":
       vm.setEvents(@[
         terminalEvent("\e[?1049h\e[1;1Ha", 10, 0),
         terminalEvent("\e[1;1Hb", 20, 1)])
-      vm.setCurrentRRTicks(10)
+      store.updateDebuggerPosition(10)
       mock.clearReceivedCommands()
       let screen = findByClass(panel, "terminal-screen")
       let ev = MockEvent(`type`: "keydown", key: "ArrowRight")
@@ -6244,7 +6244,7 @@ suite "IsoNim Search Results Panel — structure":
       let panel = renderSearchResultsPanel[MockRenderer, MockNode](r, vm)
 
       let bar = findByClass(panel, "fif-search-bar")
-      # The panel's input is the SEARCH input (Enter → `vm.onSearch`), which
+      # The panel's input is the SEARCH input (Enter → `vm.search`), which
       # 529c8dd1 moved into the panel.  It is not the pre-redesign
       # `search-results-find-query` filter box: that box never filtered
       # anything in any renderer, and both it and the VM machinery it was
@@ -6613,7 +6613,7 @@ suite "IsoNim Search Results Panel — the runner's match highlighted":
 
 suite "IsoNim Search Results Panel — the options":
 
-  # The one stand-in: `onSearch` is the host's runner (Electron's main
+  # The one stand-in: `findInFiles` is the host's runner (Electron's main
   # process). It is replaced by a closure that RECORDS what the panel asked
   # for — not a mock of anything asserted here: the subject is what the
   # panel's toggles do to the ViewModel and which search they ask for.
@@ -6624,9 +6624,13 @@ suite "IsoNim Search Results Panel — the options":
       let vm = createSearchResultsVM(store)
       let r = MockRenderer()
 
-      var asked: seq[(int, string, TextMatchOptions)] = @[]
-      vm.onSearch = proc(runId: int; query: string; options: TextMatchOptions) =
-        asked.add((runId, query, options))
+      var asked: seq[FindInFilesQuestion] = @[]
+      var replies: seq[FindInFilesReply] = @[]
+      vm.findInFiles = proc(question: FindInFilesQuestion;
+                            reply: FindInFilesReply): Uninstall =
+        asked.add question
+        replies.add reply
+        nil
 
       let panel = renderSearchResultsPanel[MockRenderer, MockNode](r, vm)
       let caseBox = findByClass(panel, "fif-option-case")
@@ -6641,18 +6645,22 @@ suite "IsoNim Search Results Panel — the options":
 
       vm.search("Foo")
       check asked.len == 1
-      check asked[0][2].caseSensitive and not asked[0][2].wholeWord
+      check asked[0].options.caseSensitive and not asked[0].options.wholeWord
       wordBox.fireEvent("click")
       check asked.len == 2
-      check asked[1][1] == "Foo" and asked[1][2].wholeWord
+      check asked[1].pattern == "Foo" and asked[1].options.wholeWord
       let regexBox = findByClass(panel, "fif-option-regex")
       regexBox.fireEvent("click")
-      check asked.len == 3 and asked[2][2].regex and asked[2][2].wholeWord
+      check asked.len == 3
+      check asked[2].options.regex and asked[2].options.wholeWord
       check "fif-option-on" in regexBox.attributes["class"].split(' ')
-      # Each search is a new run: a batch of the first is dropped.
-      check asked[1][0] > asked[0][0]
-      check not vm.acceptBatch(asked[0][0], @[makeResult()], true)
+      # Each search replaces the one before: a batch of the first is dropped.
+      replies[0](@[makeResult()], true, "")
       check vm.resultCount.val == 0
+      check vm.searching.val
+      replies[2](@[makeResult()], true, "")
+      check vm.resultCount.val == 1
+      check not vm.searching.val
 
       dispose()
 

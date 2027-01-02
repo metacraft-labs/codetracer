@@ -198,7 +198,17 @@ proc serializeEventRow(row: EventLogRow): JsonNode =
     "index": row.eventIndex,
     "kindId": row.kindId,
     "kind": row.kind,
-    "category": row.kind,
+    # The row's OWN category, importance and schema, under the names the wire
+    # uses. Both enums carry those names as their values (`ccHttp = "http"`,
+    # `eiHighLevel = "high_level"`), and the replay server's `EventCategory`
+    # and `EventImportance` serialize to the same strings, so a client is
+    # labelled the same whichever transport answered it. This used to repeat
+    # `kind` as the category, which gave every row the name of its kind for a
+    # category and sent no importance and no schema at all, leaving the Python
+    # API to invent a label for every row.
+    "category": $row.category,
+    "importance": $row.importance,
+    "schemaId": row.schemaId,
     "path": row.file,
     "line": row.line,
     "message": row.value,

@@ -145,6 +145,8 @@ suite "a plugin's relayed actions, on the terminal's own routes":
         relayed("calltrace", "jumpToSearchResult", %*{"index": 3}), move)
       check "cannot show" in s.run(rt,
         relayed("state", "continueOriginChain", %*{"expression": "x"}), move)
+      check "cannot show" in s.run(rt,
+        relayed("originChain", "selectBreadcrumb", %*{"index": 0}), move)
       check "no event row 100000" in s.run(rt,
         relayed("eventLog", "doubleClickRow", %*{"row": 100000}), move)
       check "needs an expression" in s.run(rt, relayed("state", "addWatch"),

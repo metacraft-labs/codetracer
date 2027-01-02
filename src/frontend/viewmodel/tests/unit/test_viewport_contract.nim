@@ -851,22 +851,29 @@ suite "the omnibar's symbols are the recording's functions":
 suite "origin chains":
 
   test "only the answer to the latest request, not cancelled, is applied":
-    let (store, _) = storeWithMock()
+    let (store, mock) = storeWithMock()
     let vm = createOriginChainVM(store)
-    let chainA = OriginChain(hops: @[OriginHop(targetExpr: "a")])
-    let chainB = OriginChain(hops: @[OriginHop(targetExpr: "b")])
-    vm.noteChainRequestSent("0:1")
-    vm.noteChainRequestSent("0:2")
+    proc chainTo(target: string): JsonNode =
+      %*{"queryVariable": target, "hops": [{"targetExpr": target}]}
+    drain()
+    mock.deferResponses = true
+    vm.onShowOrigin("a", Location(file: "a.nim", line: 1))
+    vm.onShowOrigin("b", Location(file: "a.nim", line: 1))
+    check mock.pendingDeferredCount == 2
     # The older request's answer arrives late: not applied.
-    check not vm.applyChainAnswer(chainA, "0:1")
+    mock.settleDeferred(chainTo("a"))
     check vm.activeChain.val.isNone
-    check vm.applyChainAnswer(chainB, "0:2")
-    check vm.activeChain.val.get.hops[0].targetExpr == "b"
+    check vm.loading.val
+    mock.settleDeferred(chainTo("b"))
+    check vm.activeChain.val.isSome and
+      vm.activeChain.val.get.hops[0].targetExpr == "b"
+    check not vm.loading.val
     # After a cancel, the cancelled request's answer is not applied.
-    vm.noteChainRequestSent("0:3")
+    vm.onShowOrigin("a", Location(file: "a.nim", line: 1))
     vm.onCancelLoad()
-    check not vm.applyChainAnswer(chainA, "0:3")
-    check vm.activeChain.val.get.hops[0].targetExpr == "b"
+    mock.settleDeferred(chainTo("a"))
+    check vm.activeChain.val.isNone
+    check not vm.loading.val
 
   test "the summary fill goes on to the next batch":
     let mock = newMockBackendService(autoRespond = true)
@@ -881,6 +888,25 @@ suite "origin chains":
     check mock.sent("ct/originSummary").len == 2
     drain()
     check not vm.inFlightSummary.val
+
+  test "a refused summary batch waits for the next token, and goes with it":
+    let mock = newMockBackendService(autoRespond = true)
+    let store = createReplayDataStore(mock.toBackendService())
+    let vm = createOriginChainVM(store)
+    mock.expect("ct/originSummary", %*{"success": false, "message": "no"})
+    vm.enqueuePlaceholderFill("t1")
+    vm.flushPlaceholderFill()
+    check vm.inFlightSummary.val
+    drain()
+    check mock.sent("ct/originSummary").len == 1   # not asked again at once
+    check not vm.inFlightSummary.val
+    vm.enqueuePlaceholderFill("t2")
+    vm.flushPlaceholderFill()
+    drain()
+    let sent = mock.sent("ct/originSummary")
+    check sent.len == 2
+    check sent.len == 2 and sent[1]["tokens"] == %*["t1", "t2"]
+    check vm.placeholderFillQueue.val.len == 0
 
 suite "the VCS history reads what its list shows":
 

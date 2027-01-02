@@ -18,7 +18,7 @@
 ##
 ## ## No mocks
 ## The shipped ViewModels and editing core, over values written here. The
-## SearchResultsVM has no host: its `onSearch` is a capturing closure — the
+## SearchResultsVM has no host: its `findInFiles` is a capturing closure — the
 ## one stand-in, and not a mock: it records whether a run was asked for, which
 ## is the claim, and answers nothing.
 
@@ -54,11 +54,12 @@ suite "PLAT-70 Part D: Find in Files' field opens seeded":
   test "openField: the seed, requested once per call; nothing is searched":
     let vm = createSearchResultsVM(nil)
     var runs = 0
-    vm.onSearch = proc(runId: int; query: string; options: TextMatchOptions) =
+    vm.findInFiles = proc(question: FindInFilesQuestion;
+                          reply: FindInFilesReply): Uninstall =
       inc runs
+      nil
     vm.search("old")
     ck runs == 1
-    let id = vm.runId
     ck vm.openField("factor") == "factor"
     ck vm.fieldRequest.val.seed == "factor"
     ck vm.fieldRequest.val.revision == 1
@@ -68,7 +69,7 @@ suite "PLAT-70 Part D: Find in Files' field opens seeded":
     ck vm.openField("a\nb") == "old"
     ck vm.fieldRequest.val.revision == 3
     ck runs == 1
-    ck vm.runId == id
+    ck vm.searching.val     # the first search, still running
     ck vm.query.val == "old"
     discard vm
 

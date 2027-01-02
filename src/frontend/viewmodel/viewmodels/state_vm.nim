@@ -31,6 +31,8 @@ import std/[json, options, sets, tables, strutils]
 import ./action_sink
 
 import isonim/core/[signals, computation, owner, batch, async_compat]
+from isonim/core/graph import OwnerBase
+import isonim/services/async_value
 import isonim/viewmodel
 
 import ../backend/backend_service
@@ -150,11 +152,20 @@ type
       ## owner. Nil on the owner itself.
     expandedHistories*: Signal[HashSet[string]]
     viewport*: Signal[Viewport]
-    loadingMore*: Signal[HashSet[string]]
-      ## The row paths whose next elements are being fetched (`loadMore`) —
-      ## what a view shows as busy on that row's "Load More".
       ## What the state pane was given (`setViewport`): it sizes the value
       ## budget the stop loader asks for (`localsCountBudgetFor`).
+    loadingMore*: Signal[HashSet[string]]
+      ## The row paths whose next elements are being fetched (`loadMore`) —
+      ## what a view shows as busy on that row's "Load More". A signal, not
+      ## derived from `elementLoads`, because a window that shows this
+      ## session (`sync/synced_signals`) is told the rows and has no loads of
+      ## its own; written only where a load starts, settles or is dropped.
+    elementLoads: Table[string, AsyncValue[JsonNode]]
+      ## The load of each row's next elements, by row path, asked at the stop
+      ## shown now; all of them end when the debugger moves
+      ## (`dropElementLoads`).
+    owner: OwnerBase
+      ## This ViewModel's reactive root, which owns `elementLoads`.
     valueHistory*: Signal[Table[string, seq[ValueHistoryRow]]]
       ## Value history per variable path. Keyed by the dot-separated
       ## variable path (``VariableViewState.path``) — the same key
@@ -637,11 +648,60 @@ proc appendElements(v: var Variable; path: openArray[int];
     return
   appendElements(v.children[path[0]], path[1 .. ^1], added, more)
 
+type
+  ElementsAsk = object
+    ## One `ct/load-value-elements` request: the question of a row's load.
+    expression: string  ## the local the row belongs to
+    path: seq[int]      ## the element indices from the local to the row
+    start, count: int
+    rrTicks: uint64
+
+proc markLoadingMore(vm: StateVM; path: string; busy: bool) =
+  var rows = vm.loadingMore.val
+  if busy: rows.incl path
+  else: rows.excl path
+  vm.loadingMore.val = rows
+
+proc dropElementLoads(vm: StateVM) =
+  ## End every row's load: what it was asked about is no longer shown, and
+  ## its answer, if it still comes, writes nothing.
+  if vm.elementLoads.len == 0:
+    return
+  for load in vm.elementLoads.values:
+    load.dispose()
+  vm.elementLoads.clear()
+  vm.loadingMore.val = initHashSet[string]()
+
+proc addElements(vm: StateVM; path: string; resp: JsonNode) =
+  ## Append the slice `resp` answers with to the row `path`.
+  if not responseSucceeded(resp):
+    return
+  let store = vm.store
+  let body = responseBody(resp)
+  let first = body{"startIndex"}.getInt(-1)
+  var current: seq[int] = @[]
+  let now = variableAt(store.locals.locals.val, path, current)
+  # The slice continues what the row holds NOW; anything else (a reload
+  # in between) is not appended.
+  if now.isNone or first != now.get.children.len:
+    return
+  let expression = path.split('.')[0]
+  var added: seq[Variable] = @[]
+  for i, e in body{"elements"}.getElems:
+    added.add variableFromValue("[" & $(first + i) & "]", e)
+  var locals = store.locals.locals.val
+  for li in 0 ..< locals.len:
+    if locals[li].name == expression:
+      appendElements(locals[li], current, added,
+                     body{"more"}.getBool(false))
+      break
+  store.locals.locals.val = locals
+
 proc loadMore*(vm: StateVM; path: string) =
   ## "Load More" (UI-Data-Loading-Guidelines Pattern 3): the next
   ## `loadMoreCountFor(viewport)` elements of the collection at row `path`,
   ## which the locals budget cut short (`Variable.moreElements`), appended to
-  ## its children. Asked once at a time per row; an answer about a stop the
+  ## its children. Asked once at a time per row; a load about a stop the
   ## debugger has since left is dropped. A row with nothing more does nothing.
   if vm.actionSink.forwards("state", "loadMore", %*{"path": path}):
     return
@@ -652,46 +712,25 @@ proc loadMore*(vm: StateVM; path: string) =
   let row = variableAt(store.locals.locals.val, path, indices)
   if row.isNone or not row.get.moreElements:
     return
-  let expression = path.split('.')[0]
-  let start = row.get.children.len
-  let at = stopIdentityOf(store.debugger.val)
-  var busy = vm.loadingMore.val
-  busy.incl path
-  vm.loadingMore.val = busy
-  let theVm = vm
-  proc done() =
-    var b = theVm.loadingMore.val
-    b.excl path
-    theVm.loadingMore.val = b
-  onComplete(store.backend.send("ct/load-value-elements", %*{
-      "expression": expression, "path": indices, "startIndex": start,
-      "count": loadMoreCountFor(vm.viewport.val),
-      "rrTicks": store.debugger.val.rrTicks}),
-    onSuccess = proc(resp: JsonNode) =
-      done()
-      if not responseSucceeded(resp) or
-         stopIdentityOf(store.debugger.val) != at:
-        return
-      let body = responseBody(resp)
-      let first = body{"startIndex"}.getInt(-1)
-      var current: seq[int] = @[]
-      let now = variableAt(store.locals.locals.val, path, current)
-      # The slice continues what the row holds NOW; anything else (a reload
-      # in between) is not appended.
-      if now.isNone or first != now.get.children.len:
-        return
-      var added: seq[Variable] = @[]
-      for i, e in body{"elements"}.getElems:
-        added.add variableFromValue("[" & $(first + i) & "]", e)
-      var locals = store.locals.locals.val
-      for li in 0 ..< locals.len:
-        if locals[li].name == expression:
-          appendElements(locals[li], current, added,
-                         body{"more"}.getBool(false))
-          break
-      store.locals.locals.val = locals,
-    onError = proc(message: string) =
-      done())
+  let ask = ElementsAsk(
+    expression: path.split('.')[0], path: indices,
+    start: row.get.children.len, count: loadMoreCountFor(vm.viewport.val),
+    rrTicks: store.debugger.val.rrTicks)
+  if vm.elementLoads.hasKey(path):
+    vm.elementLoads[path].dispose()   # the row's previous slice, settled
+  vm.markLoadingMore(path, true)
+  runWithOwner(vm.owner, proc() =
+    vm.elementLoads[path] = createAsync(
+      proc(): ElementsAsk = ask,
+      proc(ask: ElementsAsk): PlatformFuture[JsonNode] =
+        store.backend.send("ct/load-value-elements", %*{
+          "expression": ask.expression, "path": ask.path,
+          "startIndex": ask.start, "count": ask.count,
+          "rrTicks": ask.rrTicks}),
+      onSettled = proc(ask: ElementsAsk; outcome: Outcome[JsonNode]) =
+        vm.markLoadingMore(path, false)
+        if outcome.kind == OutcomeKind.answered:
+          vm.addElements(path, outcome.value)))
 
 proc continueOriginChain*(vm: StateVM; expression: string) =
   ## "Continue tracing" under the row `expression`'s cut-off chain (spec
@@ -1074,6 +1113,12 @@ proc createStateVM*(store: ReplayDataStore;
     # the stop being left, whose answer can only ever be dropped.
     let stop = createMemo[string] proc(): string =
       stopIdentityOf(store.debugger.val)
+
+    # A "Load More" is about the stop it was asked at: a move ends them all.
+    vm.owner = getOwner()
+    createEffect proc() =
+      discard stop.val
+      untrack(proc() = vm.dropElementLoads())
 
     # VALUE ORIGIN (spec §3.2.1): A ROW LEFT EXPANDED ACROSS A MOVE SHOWS ITS
     # CHAIN AT THE NEW STOP. The in-row block draws only a chain answered at

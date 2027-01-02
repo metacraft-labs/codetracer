@@ -397,7 +397,7 @@ proc update*(self: ChartComponent, values: seq[Value], replace: bool) =
   else:
     self.results = lineData
 
-proc createHistoryContextMenu(self: ValueComponent, expression: cstring, value: Value, ev: Event): seq[ContextMenuItem] =
+proc createHistoryContextMenu(self: ValueComponent, expression: cstring, event: HistoryResult, ev: Event): seq[ContextMenuItem] =
   var addToScratchpad:  ContextMenuItem
   var showValueOrigin: ContextMenuItem
   var contextMenu: seq[ContextMenuItem]
@@ -406,7 +406,7 @@ proc createHistoryContextMenu(self: ValueComponent, expression: cstring, value: 
     name: "Add to scratchpad",
     hint: "",
     handler: proc(e: Event) =
-      self.state.api.emit(InternalAddToScratchpad, ValueWithExpression(expression: expression, value: value))
+      self.state.api.emit(InternalAddToScratchpad, ValueWithExpression(expression: expression, value: event.value))
   )
 
   contextMenu &= addToScratchpad
@@ -414,16 +414,14 @@ proc createHistoryContextMenu(self: ValueComponent, expression: cstring, value: 
   # Value Origin Tracking (M4) — "Show value origin" affordance on
   # every history popover row (spec §3.1 entry-point "Click on a
   # history entry in the value-history popover → 'Show origin'").
-  # The handler reuses the legacy event bus to forward into the
-  # backend via `CtOriginChain`; the response wires back into
-  # `OriginChainVM.activeChain` via the dap.nim dispatch table.
+  # The side panel asks and shows the answer (`showValueOriginOrSay`):
+  # about the step the entry represents, which its `rrTicks` names, as in
+  # the engine's own summary of the entry.
   showValueOrigin = ContextMenuItem(
     name: "Show value origin",
     hint: "Ctrl+Shift+O",
     handler: proc(e: Event) =
-      self.state.api.emit(CtOriginChain,
-                          ValueWithExpression(expression: expression,
-                                              value: value))
+      showValueOriginOrSay(self.state.api, expression, event.location.rrTicks)
   )
 
   contextMenu &= showValueOrigin
@@ -438,7 +436,7 @@ proc historyClick(self: ValueComponent, location: types.Location) =
 
 proc historyContextAction(self: ValueComponent, event: HistoryResult, ev: Event) =
   ev.stopPropagation()
-  let contextMenu = self.createHistoryContextMenu(self.baseExpression, event.value, ev)
+  let contextMenu = self.createHistoryContextMenu(self.baseExpression, event, ev)
   let e = ev.toJs
 
   if contextMenu != []:
@@ -537,15 +535,12 @@ proc renderHistoryTableDom*(self: ValueComponent, expression: cstring, chart: Ch
                 enqueueOriginPlaceholderToken(token)
                 flushPlaceholdersNow()
               elif not originVM.isNil:
-                # The ``OriginChainVM.onShowOrigin`` signature uses the
-                # store-types ``Location`` (file/line) — reach into the
-                # VM's own debugger position rather than try to convert
-                # the legacy ``types.Location`` (which uses ``path``,
-                # ``rrTicks``, …) on the fly.  The debugger position is
-                # the same one the row was rendered against so the chain
-                # query targets the right step.
+                # The location is where the value is shown; the
+                # question is about the entry's own step (spec §3.2.3:
+                # "the origin of that historic value").
                 let loc = originVM.store.debugger.val.location
-                originVM.onShowOrigin($expression, loc)
+                originVM.onShowOrigin($expression, loc,
+                                      int64(historyEvent.location.rrTicks))
           )
           if summary.isPlaceholder:
             observePlaceholderBadge(badge)
@@ -1301,16 +1296,12 @@ proc createContextMenuItems(self: ValueComponent, value: Value, ev: Event): seq[
 
     # Value Origin Tracking (M4) — right-click affordance per spec
     # §3.1 + §3.2.1: opens the chain in the dedicated side panel
-    # (not the in-row expansion). Reuses the legacy event bus
-    # (`CtOriginChain`) so the dap.nim dispatch table routes the
-    # request through `BackendService.send("ct/originChain", ...)`.
+    # (not the in-row expansion).
     showValueOrigin = ContextMenuItem(
       name: "Show value origin",
       hint: "Ctrl+Shift+O",
       handler: proc(e: Event) =
-        self.api.emit(CtOriginChain,
-                      ValueWithExpression(expression: self.baseExpression,
-                                          value: value))
+        showValueOriginOrSay(self.api, self.baseExpression)
     )
     contextMenu &= showValueOrigin
 

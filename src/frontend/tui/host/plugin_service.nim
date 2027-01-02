@@ -143,11 +143,12 @@ const LiveSessionModes = {liveMcr, liveMaterialized, historicalFromLive}
 
 const UnshownActions* = [
   ("state", "continueOriginChain"), ("originChain", "continueActiveChain"),
+  ("originChain", "selectBreadcrumb"),
   ("eventLog", "jumpToCounterpartOf")]
   ## Relayed actions the terminal cannot show, refused by name: it draws no
-  ## origin side panel and no "continue tracing" under a chain, and a
-  ## boundary counterpart lives in another recording, found by an answer
-  ## that arrives after the loop's turn.
+  ## origin side panel, so no breadcrumbs, and no "continue tracing" under a
+  ## chain, and a boundary counterpart lives in another recording, found by
+  ## an answer that arrives after the loop's turn.
 
 proc pluginMoveOf*(msg: JsonNode; session: SessionViewModel; rt: TuiRuntime;
                    move: var PluginMove; refusal: var string): bool =

@@ -42,6 +42,8 @@ export origin_badge, origin_chain_vm, signals
 when defined(js):
   import std/jsffi
   import std/dom
+  from ../communication import MediatorWithSubscribers
+  from ../event_helpers import warnMessage
 
   # ---------------------------------------------------------------------------
   # Module-level state.  All slots are nil/empty until the host wires
@@ -72,6 +74,30 @@ when defined(js):
     ## bootstrapped; the caller is expected to tolerate the nil.
     sharedOriginChainVM
 
+  proc showValueOriginInPanel*(expression: cstring; stepId = -1): bool =
+    ## "Show value origin" for `expression` at step `stepId`, -1 for the
+    ## current stop, in the tab on screen:
+    ## the side panel opens and asks (`OriginChainVM.onShowOrigin`,
+    ## the one sender of the panel's question). `false` before the tab has
+    ## its OriginChainVM.
+    let vm = sharedOriginChainVM
+    if vm.isNil or vm.store.isNil:
+      return false
+    vm.onShowOrigin($expression, vm.store.debugger.val.location, int64(stepId))
+    true
+
+  const NoOriginPanelText* =
+    "Show value origin: this tab's Value origin panel could not be set up."
+
+  proc showValueOriginOrSay*(api: MediatorWithSubscribers;
+                             expression: cstring; stepId = -1) =
+    ## What a menu entry or a shortcut runs: `showValueOriginInPanel`, or a
+    ## notice in the status bar of `api`'s tab when there is no panel to ask.
+    ## Every tab that shows values or an editor has one, unless setting up its
+    ## State pane failed.
+    if not showValueOriginInPanel(expression, stepId) and not api.isNil:
+      api.warnMessage(cstring NoOriginPanelText)
+
   # ---------------------------------------------------------------------------
   # The chain's marks in the code editor (spec §8.1: "Origin decorations only
   # appear while a chain is active in the right-hand panel; dismissing the
@@ -80,24 +106,23 @@ when defined(js):
   # installs the redraw of every open editor that runs when that changes.
   # ---------------------------------------------------------------------------
 
-  var originHopMarksShown = false
+  var originHopLines: seq[OriginLocation]
   var originHopMarksRestyle: proc()
 
-  proc originHopMarksVisible*(): bool =
-    ## Whether the code editor shows the chain's hop marks now: only while the
-    ## Value origin pane shows a chain.
-    originHopMarksShown
+  proc originHopMarks*(): seq[OriginLocation] =
+    ## The lines the code editor marks now: the hops of the chain the Value
+    ## origin pane shows (`OriginChainVM.chainHopMarks`), none otherwise.
+    originHopLines
 
   proc setOriginHopMarksRestyle*(restyle: proc()) =
     ## The editor's redraw of its open editors' line marks.
     originHopMarksRestyle = restyle
 
-  proc setOriginHopMarksVisible*(shown: bool) =
-    ## The pane started or stopped showing a chain: the editors redraw, so
-    ## its marks appear or go.
-    if shown == originHopMarksShown:
+  proc setOriginHopMarks*(marks: seq[OriginLocation]) =
+    ## The pane shows another chain, or none: the editors redraw.
+    if marks == originHopLines:
       return
-    originHopMarksShown = shown
+    originHopLines = marks
     if not originHopMarksRestyle.isNil:
       originHopMarksRestyle()
 

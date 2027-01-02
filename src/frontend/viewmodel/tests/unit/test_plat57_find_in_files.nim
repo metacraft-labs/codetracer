@@ -508,13 +508,18 @@ suite "streaming and cancellation":
     let service = newFindInFilesService()
     var firstAfterSecond = 0
     var secondStarted = false
-    let sink = proc(b: FindInFilesBatch) =
-      if secondStarted and b.runId != vm.runId:
-        inc firstAfterSecond
-      discard vm.acceptBatch(b.runId, b.rows, b.done, b.note)
-    vm.onSearch = proc(runId: int; query: string; options: TextMatchOptions) =
-      discard service.search(runId, query, options, scope, sink,
+    var replies: seq[FindInFilesReply] = @[]
+    vm.findInFiles = proc(question: FindInFilesQuestion;
+                          reply: FindInFilesReply): Uninstall =
+      replies.add reply
+      discard service.search(replies.len, question.pattern, question.options,
+                             scope,
+                             proc(b: FindInFilesBatch) =
+                               if secondStarted and b.runId == 1:
+                                 inc firstAfterSecond
+                               reply(b.rows, b.done, b.note),
                              engine = fieWalker)
+      nil
     vm.search("alpha")
     let first = service.current
     discard service.pump()          # the first search is streaming…
@@ -532,8 +537,8 @@ suite "streaming and cancellation":
     ck allBeta
     ck not vm.searching.val and vm.query.val == "beta"
     # A batch of the first search delivered late is dropped by the VM.
-    ck not vm.acceptBatch(vm.runId - 1, @[SearchResultLine(text: "alpha")],
-                          true)
+    replies[0](@[SearchResultLine(text: "alpha")], true, "late")
+    ck vm.note.val == ""
     ck vm.results.val.len == 2000
     vm.dispose()
     removeTree(root)
@@ -542,11 +547,15 @@ suite "the ViewModel's grouping and walking":
 
   test "rows grouped by file in arrival order; next and previous wrap":
     let vm = createSearchResultsVM(nil)
-    let id = vm.beginSearch("q")
-    ck vm.acceptBatch(id, @[
-      SearchResultLine(path: "/a.py", line: 1, text: "q1"),
-      SearchResultLine(path: "/b.py", line: 2, text: "q2"),
-      SearchResultLine(path: "/a.py", line: 3, text: "q3")], true)
+    vm.findInFiles = proc(question: FindInFilesQuestion;
+                          reply: FindInFilesReply): Uninstall =
+      reply(@[
+        SearchResultLine(path: "/a.py", line: 1, text: "q1"),
+        SearchResultLine(path: "/b.py", line: 2, text: "q2"),
+        SearchResultLine(path: "/a.py", line: 3, text: "q3")], true, "")
+      nil
+    vm.search("q")
+    ck not vm.searching.val       # a runner that answers while it is asked
     let groups = vm.groups.val
     ck groups.len == 2 and groups[0].path == "/a.py" and
        groups[0].rows.len == 2 and groups[0].rows[1].index == 2
@@ -627,8 +636,10 @@ suite "§5.3: walking the results is a key of every base that has one":
   test "a toggle flips the option and runs the search again, regex included":
     let vm = createSearchResultsVM(nil)
     var asked: seq[TextMatchOptions] = @[]
-    vm.onSearch = proc(runId: int; query: string; options: TextMatchOptions) =
-      asked.add options
+    vm.findInFiles = proc(question: FindInFilesQuestion;
+                          reply: FindInFilesReply): Uninstall =
+      asked.add question.options
+      nil
     vm.toggleOption(soRegex)          # no query yet: nothing runs
     ck vm.options.val.regex and asked.len == 0
     vm.search("fo+")
